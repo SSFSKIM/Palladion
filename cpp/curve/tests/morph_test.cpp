@@ -362,6 +362,13 @@ TEST(MorphTopology, Structure) {
   bad[3] = std::nan("");
   EXPECT_THROW(align(bad, square, MorphRule::Topology), std::invalid_argument);
   EXPECT_THROW(align(std::vector<double>{0, 0, 1, 1}, square, MorphRule::Topology), std::invalid_argument);
+  // Dashes far too short make contours without end: an error at once, not a build that does not end.
+  std::vector<double> dashes;
+  for (int i = 0; i < 100000; ++i) {
+    const double x = 0.001 * i;
+    dashes.insert(dashes.end(), {x, 0, x + 0.0001, 0, x + 0.0002, 0, x + 0.0003, 0});
+  }
+  EXPECT_THROW(align(dashes, square, MorphRule::Topology), std::invalid_argument);
 }
 
 // Every pair of shapes of the goldens, fixtures and the rest (open paths, a shape with useless

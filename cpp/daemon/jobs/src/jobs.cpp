@@ -365,10 +365,10 @@ ir::Hash build_id(const JobRequest& q) {
   return *h;
 }
 
-std::vector<std::int64_t> spread(std::int64_t n, std::uint32_t cells) {
+std::vector<std::int64_t> spread(std::int64_t n, std::uint32_t cells, std::int64_t first = 0) {
   std::vector<std::int64_t> frames;
   for (std::uint32_t k = 0; k < cells; ++k)
-    frames.push_back(cells == 1 || n <= 1 ? 0 : std::int64_t(std::llround(double(k) * double(n - 1) / double(cells - 1))));
+    frames.push_back(first + (cells == 1 || n <= 1 ? 0 : std::int64_t(std::llround(double(k) * double(n - 1) / double(cells - 1)))));
   return frames;
 }
 
@@ -640,13 +640,23 @@ JobReply sheet_job(const JobRequest& q) {
   require_frames(*pkg, "sheet");
   const fs::path out = resolve(q, r.out(), "sheet");
   const bool named = r.frames() && r.frames()->size();
-  const std::uint32_t cells = named ? r.frames()->size() : std::max(1u, r.cells()), columns = std::max(1u, std::min(r.columns(), cells));
+  const bool ranged = !named && (r.first_frame() != 0 || r.last_frame() != -1);
+  const std::int64_t first = ranged ? r.first_frame() : 0,
+                     last = ranged && r.last_frame() != -1 ? r.last_frame() : pkg->frame_count() - 1;
+  if (first < 0 || last < first || last >= pkg->frame_count())
+    throw JobError("frames " + std::to_string(first) + " to " + std::to_string(last) + " are not a run of the scene's " +
+                   std::to_string(pkg->frame_count()) + " frames");
+  const std::uint32_t even = std::max(1u, r.cells()),
+                      cells = named      ? r.frames()->size()
+                              : ranged ? std::uint32_t(std::min<std::int64_t>(even, last - first + 1))
+                                         : even,
+                      columns = std::max(1u, std::min(r.columns(), cells));
   const std::uint32_t rows = (cells + columns - 1) / columns, cw = std::max(8u, r.cell_width());
   if (cells > kSheetCells || cw > kSheetSide)
     throw JobError("a sheet takes at most " + std::to_string(kSheetCells) + " cells of at most " +
                    std::to_string(kSheetSide) + " pixels wide; the request asks for " + std::to_string(cells) +
                    " of " + std::to_string(r.cell_width()));
-  const std::vector<std::int64_t> frames = named ? frames_of(r.frames(), *pkg) : spread(pkg->frame_count(), cells);
+  const std::vector<std::int64_t> frames = named ? frames_of(r.frames(), *pkg) : spread(last - first + 1, cells, first);
 
   require_output_aspect(r.settings(), *pkg);
   Gpu& g = gpu();

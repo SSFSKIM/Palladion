@@ -116,6 +116,25 @@ TEST(JobsGpu, ASheetOfNamedFramesHasThemInOrderEachOverItsCaption) {
   EXPECT_GT(captioned.second, plain.second);
 }
 
+TEST(JobsGpu, ASheetOfARunOfFramesHasBothItsEndsAndNoMoreCellsThanFrames) {
+  if (!have_device()) GTEST_SKIP();
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "scene.pldn", out = daemon.dir / "strip.png";
+  const std::string hash = write_package(pkg, sliding_square(20));
+  using Frames = std::vector<std::int64_t>;
+  for (const auto& [first, last, want] : {std::tuple{std::int64_t(3), std::int64_t(12), Frames{3, 6, 9, 12}},
+                                          std::tuple{std::int64_t(7), std::int64_t(8), Frames{7, 8}},
+                                          std::tuple{std::int64_t(10), std::int64_t(-1), Frames{10, 13, 16, 19}},
+                                          std::tuple{std::int64_t(0), std::int64_t(0), Frames{0}}}) {
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateSheetRequestDirect(b, schema_id(), pkg.c_str(), size(b, 160, 90), out.c_str(), 4, 4, 160,
+                                         hash.c_str(), true, nullptr, true, 1, first, last));
+    const auto* r = daemon.call<W::SheetReply>("sheet", b);
+    EXPECT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+    EXPECT_EQ(Frames(r->frames()->begin(), r->frames()->end()), want);
+  }
+}
+
 TEST(JobsGpu, AnOutputLargerThanTheDeviceAllowsIsAJobError) {
   if (!have_device()) GTEST_SKIP();
   Daemon daemon;

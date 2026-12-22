@@ -43,7 +43,8 @@ struct Aligned {
 
 // `source` and `target` in Manim's layout. A count of points that is not a multiple of four
 // throws std::invalid_argument, and so does a coordinate that is not finite under the Topology
-// rule (Manim's rule carries what it is given, as Manim does).
+// rule (Manim's rule carries what it is given, as Manim does), and more than 8192 contours in either
+// under the Topology rule, whose cost grows with the product of the two counts.
 //
 // A contour of the result is closed when both its sides end on their start, within Manim's
 // tolerance for equal points (atol 1e-6 and rtol 1e-5 on each axis); a null side does. A curve

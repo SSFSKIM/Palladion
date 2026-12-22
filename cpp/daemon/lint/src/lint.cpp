@@ -8,12 +8,14 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string_view>
 #include <tuple>
 #include <utility>
 
 #include "elements.h"
 #include "ink.h"
+#include "jump.h"
 #include "palladion/daemon/lint/moments.h"
 #include "speech.h"
 #include "sweep.h"
@@ -385,6 +387,34 @@ void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, i
                  " letter outline(s) of " + e.name(text) + when,
              l.first, l.last);
     }
+  }
+
+  // -- jumps ------------------------------------------------------------------------------------
+  // One for a source line, with every frame it happens at: what a line makes jumps for one reason.
+  struct Again {
+    double far = 0;
+    std::int64_t worst = 0;
+    std::set<std::uint32_t> nodes;
+    std::set<std::int64_t> frames;
+  };
+  std::map<std::pair<std::string, std::uint32_t>, Again> by_place;  // -> a line, or a node without one
+  for (const Jump& j : jumps(e, *c, evaluator, frame)) {
+    const std::string line = e.where(j.nodes.front());
+    Again& a = by_place[{line, line.empty() ? j.nodes.front() : 0}];
+    if (j.far > a.far) a.far = j.far, a.worst = j.at;
+    a.nodes.insert(j.nodes.begin(), j.nodes.end()), a.frames.insert(j.at);
+  }
+  for (const auto& [place, a] : by_place) {
+    const std::uint32_t node = *a.nodes.begin();
+    const std::int64_t first = *a.frames.begin(), last = *a.frames.rbegin();
+    char b[96];
+    std::snprintf(b, sizeof b, " %.2f units from frame %lld to the next, with no motion between", a.far, static_cast<long long>(a.worst - 1));
+    ir::Diagnostic& d = report("JUMPS", node,
+                               e.name(node) + (a.nodes.size() > 1 ? " and " + std::to_string(a.nodes.size() - 1) + " more jump" : " jumps") + b +
+                                   (a.frames.size() > 1 ? "; so at " + std::to_string(a.frames.size()) + " frames, " + std::to_string(first - 1) +
+                                                              " to " + std::to_string(last - 1) : ""),
+                               first - 1, last);
+    d.measured = a.far, d.threshold = kJump;
   }
 
   dead_air(package, evaluator, diagnostics);

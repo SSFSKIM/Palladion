@@ -3,12 +3,10 @@
 // there is carried here with a fixture that fails without it (the plan's D2; the tripwire names
 // this file).
 //
-// K5.d (C3 V7, the float64 inline form, not on trunk yet) enters at one place: in `draws`, after
-// the unresolved check and before the plain form's geometry, where trunk's Realizer::draws will
-// take `rebased_draws` (the switch on overlay_magnitude against kRebaseM0, the cull, the fill's cut
-// first with its `refused`, the stroke's cut, the clamped anchor). The arguments it takes (the
-// fill's and stroke's alphas when they show, the width, the opacity, the overlay scene) are
-// computed there already, so the re-based form drops in where trunk's does. Its cut is then a
+// K5.d (the float64 inline form) enters at one place: in `draws`, after the unresolved check and
+// before the plain form's geometry, where Realizer::draws takes `rebased_draws`. The switch is
+// trunk's own `eval::decide_rebase`, called with the arguments computed there (the fill's and
+// stroke's alphas when they show, the width, the opacity, the overlay scene). Its cut is a
 // generator of the narrowing memo's kind, keyed by the source's identity, the world's bits, the
 // box's bits and whether it is the fill's or the stroke's cut, its value holding the cut's
 // `refused` count with its output (D11); and its inputs join `Kept`'s list (writer.h).

@@ -4,7 +4,8 @@
 //
 //   palladion render <package> [--preset NAME] [--size WxH] [--out DIR] [--frames LIST]
 //                    [--no-reuse] [--entity] [--no-cache]
-//   palladion sheet  <package> [--preset NAME] [--size WxH] [--out PNG] [--no-cache]
+//   palladion sheet  <package> [--preset NAME] [--size WxH] [--out PNG] [--frames LIST] [--cells N]
+//                    [--no-cache]
 //   palladion encode <package> [--preset NAME] [--size WxH] [--out FILE] [--sink hardware|readback|nv12]
 //                    [--frames LIST] [--no-cache] [--cache-write]
 //   palladion master <package> [--preset NAME] [--size WxH] [--out FILE] [--sink hardware|readback]
@@ -17,6 +18,7 @@
 //   palladion dump   <package> [--out FILE] [--frames LIST]
 //   palladion blobs  <package>
 //   palladion pick   <package> --frame N --at X,Y [--at X,Y ...] [--preset NAME] [--size WxH]
+//   palladion preview <script> [--at SECONDS] [--no-sheet] [the script's other flags]
 //   palladion blob-root
 //   palladion daemon start|stop|status [--wait SECONDS]
 //
@@ -24,6 +26,9 @@
 // Each entry of frames.json names its frame, file, frame_key, render_key and BLAKE3 (with "same_as" for a
 // frame that is another's file), and, when no frame can come from the cache (--no-cache, or --entity),
 // "tier1": whether the frame ran the 3D pass, as in frame's JSON.
+// sheet writes a PNG of stills, twelve or --cells, spread evenly over the scene. With --frames, each
+// has its number, frame and time under it: a run A-B gives even ones from A to B, all of a run no
+// longer than that, and any other list its own frames.
 // encode writes a video (default <package>.mp4 from the hardware sink, <package>.mkv from the
 // readback sink, lossless) and FILE.json listing each frame's render key.
 // storyboard writes DIR/<stem>.storyboard.md and, twelve cells a page, <stem>.storyboard.<page>.png
@@ -77,6 +82,7 @@
 #include "job_io.h"
 #include "json.h"
 #include "master.h"
+#include "preview.h"
 #include "palladion/daemon/cli/client.h"
 #include "palladion/daemon/jobs/schema_id.h"
 #include "palladion/daemon/jobs/wire/jobs_generated.h"
@@ -94,7 +100,7 @@ constexpr int kOk = 0, kError = 1, kUsage = 2, kDaemon = 3;
 const char* kUsageText =
     "usage: palladion render <package> [--preset NAME] [--size WxH] [--out DIR] [--frames LIST] [--no-reuse] "
     "[--entity] [--no-cache]\n"
-    "       palladion sheet  <package> [--preset NAME] [--size WxH] [--out PNG] [--no-cache]\n"
+    "       palladion sheet  <package> [--preset NAME] [--size WxH] [--out PNG] [--frames LIST] [--cells N] [--no-cache]\n"
     "       palladion encode <package> [--preset NAME] [--size WxH] [--out FILE] [--sink hardware|readback|nv12] "
     "[--frames LIST] [--no-cache] [--cache-write]\n"
     "       palladion master <package> [--preset NAME] [--size WxH] [--out FILE] [--sink hardware|readback] "
@@ -106,6 +112,7 @@ const char* kUsageText =
     "       palladion dump   <package> [--out FILE] [--frames LIST]\n"
     "       palladion blobs  <package>\n"
     "       palladion pick   <package> --frame N --at X,Y [--at X,Y ...] [--preset NAME] [--size WxH]\n"
+    "       palladion preview <script> [--at SECONDS] [--no-sheet] [the script's other flags]\n"
     "       palladion blob-root\n"
     "       palladion daemon start|stop|status [--wait SECONDS]\n";
 
@@ -119,7 +126,7 @@ struct Args {
   std::string preset = "preview", frames, sink = "hardware", descriptor;
   bool cache = true;
   bool cache_write = false;  // encode: also write the frame cache (it reads it whenever on)
-  std::uint32_t width = 0, height = 0;
+  std::uint32_t width = 0, height = 0, cells = 12;
   bool reuse = true, entity = false, preset_given = false;
   double wait = 10;
   std::int64_t frame = -1;
@@ -184,6 +191,7 @@ Args parse(int argc, char** argv) {
       a.at.push_back(p->second);
     }
     else if (s == "--frames") a.frames = value();
+    else if (s == "--cells") a.cells = positive(value(), "--cells");
     else if (s == "--no-reuse") a.reuse = false;
     else if (s == "--entity") a.entity = true;
     else if (s == "--wait") {
@@ -324,9 +332,13 @@ int render(cli::Client& c, const Args& a) {
 
 int sheet(cli::Client& c, const Args& a) {
   const fs::path out = a.out.empty() ? fs::path(a.package.string() + ".sheet.png") : fs::absolute(a.out);
+  const std::vector<std::int64_t> frames = a.frames.empty() ? std::vector<std::int64_t>{} : frame_list(a.frames);
+  const bool run = !frames.empty() && a.frames.find(',') == std::string::npos;  // A-B, or one frame
   flatbuffers::FlatBufferBuilder b;
   b.Finish(W::CreateSheetRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(), settings(b, a),
-                                       out.c_str(), 12, 4, 480, package_hash(a).c_str(), a.cache));
+                                       out.c_str(), a.cells, 4, 480, package_hash(a).c_str(), a.cache,
+                                       run || frames.empty() ? nullptr : &frames, !frames.empty(), 1,
+                                       run ? frames.front() : 0, run ? frames.back() : -1));
   const cli::Reply reply = c.call("sheet", bytes(b));
   const auto* r = reply_as<W::SheetReply>(reply);
   const bool ok = print_outcome(r->outcome());
@@ -558,6 +570,9 @@ int daemon(cli::Client& c, const Args& a) {
 
 int main(int argc, char** argv) {
   ::signal(SIGPIPE, SIG_IGN);
+  // Not this parser's: the flags are the script's, and the second is preview's own.
+  if (argc > 1 && std::strcmp(argv[1], "preview") == 0) return cli::preview(argc - 2, argv + 2);
+  if (argc > 1 && std::strcmp(argv[1], "spare-keeper") == 0) return cli::keep_spare(argc - 2, argv + 2);
   Args a;
   try {
     a = parse(argc, argv);
