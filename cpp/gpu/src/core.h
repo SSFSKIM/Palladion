@@ -5,6 +5,7 @@
 #pragma once
 
 #include "derive.h"
+#include "palladion/gpu/export.h"
 #include "watchdog.h"
 
 #include <atomic>
@@ -831,6 +832,7 @@ struct PassOpen {
     // Copy: from `src` at srcOffset to `dst` at dstOffset, `size` bytes (texture copies: level `level`, rows of
     // `bytesPerRow`). Fill: `size` bytes of `dst` at dstOffset, of the 32-bit `value`.
     SlotView src, dst;
+    std::vector<SlotView> surfaces;  // HandOff: the surfaces' slots it names
     uint64_t srcOffset = 0, dstOffset = 0, size = 0;
     uint32_t level = 0, bytesPerRow = 0, value = 0;
 };
@@ -887,6 +889,14 @@ public:
     virtual ~NativeUpload() = default;
 };
 
+// Whose timestamp: a submission can hold several recordings, whose passes are counted from 0 in each.
+struct StampKey {
+    Serial serial = 0;
+    uint64_t recording = 0;  // SegmentRec::recording
+    uint32_t pass = 0;
+    auto operator<=>(const StampKey&) const = default;
+};
+
 struct SubmissionRec {
     Serial serial = 0;
     uint32_t queue = 0;  // 0: main; 1: transfer
@@ -933,6 +943,10 @@ public:
     // of a submission that does not hold it initialises, or memory under one). Deciding and freeing are one
     // step of the backend's, so no submission can come to name it in between.
     virtual Serial free(const Allocation&) = 0;
+    // Surfaces for another API (export.h): whether MemKind::Surface buffers are made exportable, and one's memory as a
+    // new file descriptor (fd -1: refused by the driver, or no such memory).
+    virtual ExportFacts exportFacts() const { return {}; }
+    virtual ExportedPlane exportMemory(const Allocation&) { return {}; }
     // Bytes of device memory the backend has actually released, moved where the release happens (a free answered 0
     // that releases at once; Metal: a removal parked in the residency set, when it is released), by releasedHere. A
     // backend that does not move it (countsReleases false) has the core count a free answered 0 as released.
@@ -1001,6 +1015,9 @@ public:
     virtual ValidationState validationState() const { return {}; }
     // A list's native recording; null records nothing (the trace device).
     virtual std::unique_ptr<NativeList> list(const ListContext&) { return nullptr; }
+    // Starts reporting the system's memory level (Core::systemMemory), where the backend hears it: the level now, then
+    // each change until shutdown. Called once, as the core is ready for it.
+    virtual void watchSystemMemory() {}
     // Before the core's state goes: every submission made has finished and been reported, and no backend thread calls
     // into the core again.
     virtual void shutdown() {}
@@ -1090,7 +1107,7 @@ public:
     virtual uint64_t textureHandle(uint64_t texture, bool storage) = 0;
     // A Timestamp pass's value, once its submission completed: 0 for none (refused), kTimestampNotYet while its check
     // waits (Recording::timestamp); asked again for one not yet, under the device's lock.
-    virtual uint64_t timestamp(Serial, uint32_t pass) = 0;
+    virtual uint64_t timestamp(const StampKey&) = 0;
 
     Core* core = nullptr;
     // The last serial the backend took (submit, above): written only by submit, on the submitting thread, so it only
@@ -1116,9 +1133,15 @@ std::unique_ptr<Device> makeDevice(std::unique_ptr<BackendImpl>, const DeviceOpt
 // The core's entry points for backends and test hooks
 // ---------------------------------------------------------------------------------------------------------------------
 
+// How short of memory the system says it is, every program's use counted (BackendImpl::watchSystemMemory).
+enum class SystemMemory : uint8_t { Normal, Warning, Critical };
+
 class Core {
 public:
     virtual ~Core() = default;
+    // The system's level now, from a thread of the backend's that holds no lock of its own: what idle memory waits for
+    // changes with it (gpu.h, "Release").
+    virtual void systemMemory(SystemMemory) = 0;
     // A submission ended on the GPU: cleanly, or with the errors the backend found in it, each counted as an incident
     // of its own against it (the device's verdicts: on Metal each error a commit's feedback reported; a timestamp the
     // device did not write; Incident's source, domain, code, codeName and text, the rest the core's). Its GPU start
@@ -1155,6 +1178,8 @@ public:
     virtual FramePoolStats framePool() const = 0;
     virtual CompletionStats completions() const = 0;
     virtual ReclaimStats reclaimStats() const = 0;
+    // The system's memory level as the backend last reported it (BackendImpl::watchSystemMemory); none before a report.
+    virtual std::optional<SystemMemory> systemMemoryHeard() const = 0;
     // For tests (testkit::park): a thread that reaches an armed point stays there until the point is released. The
     // backend's queue submission (just before BackendImpl::submit) and the device allocation of a new pool chunk; the
     // backend's pipeline creation (just before BackendImpl::computePipeline or ::renderPipeline), where only the first
@@ -1179,8 +1204,12 @@ public:
 
 // The device's core, for its backend and for tests.
 Core& coreOf(Device&);
-// The device's backend, for the battery's hooks.
+// The device's backend, for the battery's hooks and export.cpp.
 BackendImpl& backendOf(Device&);
+// A surface's plane from its device's backend (export.h, exportFd).
+ExportedPlane exportPlane(Surface&, size_t plane);
+// The answer that nothing will ever serve (Refusal::never), for a refusal made before the core is asked.
+Refusal neverRefusal();
 // Testing: `a` freed as the reclaim step frees a retired allocation (the backend asked, and the release counted by the
 // core for a backend that does not count its own), with no lock of the layer's held. The serial the backend answered
 // (0: freed), and `a` replaced by what the core keeps to ask again (none once freed). For an allocation the test made

@@ -28,7 +28,7 @@
 //              whichever is, no frame is refused at the dispatch limits after a check said it fits, and the bytes are
 //              g.field's
 // Every arm requires one picture of the picture's size from each of its runs before it compares anything.
-// Not here (they need N2's M3, part 2): reuse, the four-way comparison across a shared product, other frames.
+// Part 2's arms, reuse and other frames, are in reuse_arms.h.
 #pragma once
 #include <cstdint>
 #include <map>

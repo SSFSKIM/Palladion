@@ -38,6 +38,8 @@ class CompositeFrame {
   std::span<const U> tiles() const { return tiles_; }
   // Whole for a dense fold, otherwise the clipped enclosure of exactly
   // the tiles visited by intermediate passes, including overlay changes.
+  // Whoever states this box as what it reads of a view (graph::Executable::input_region) promises to read only the
+  // active tiles in it, since the view may leave the others unwritten.
   Rect middle_bounds() const { return local() ? middle_ : Rect{0, 0, width_, height_}; }
 
  private:
