@@ -34,8 +34,7 @@ struct MotionPush {
   U width, height;
   float scale, tolerance;
   Address own;
-  U keep, pad;
-  Address color, depth, ow, s, motion, near, nearest;
+  Address color, depth, ow, s, motion, near;
 };
 static_assert(sizeof(MotionPush) == shaders::push::view_motion::g::size);
 
@@ -46,6 +45,8 @@ struct Params {
   U width, height, tiles_across, tiles_down;
   float apart, tolerance;
   U most, least, views, glass, fits, margin;
+  float close;
+  U pad[3];
   float nearness[4];
 };
 struct Push {
@@ -66,7 +67,7 @@ enum Port : U { Surfaces, Overlay };
 // Each view's own, twice; then one raster for both, and the lookup's.
 enum ViewSlot : U { Uniforms, Records, Motions, Ow, S, Motion, Near, kViewSlots };
 enum Slot : U { Color = kViews * kViewSlots, Depth, Tables, Values, Refs, Own, Counts, Over, Given, Lists, Kinds, Queue, kSlots,
-                Nearest = kSlots, Opened, Hidden, UnderOw, UnderS, UnderMotion, UnderNear, kUnderSlots };
+                Opened = kSlots, Hidden, UnderOw, UnderS, UnderMotion, UnderNear, kUnderSlots };
 constexpr U slot(U view, ViewSlot s) { return view * kViewSlots + s; }
 enum Pass : U { Raster1, Motion1, Raster0, Motion0, Views, ClearCounts, ClearOver, ClearKinds, ClearQueue, Sweep, Clear, Again, Distinct, Sort, Shade,
                 // With the layer under the nearest surfaces, over the samples that the still tiles have been copied from.
@@ -178,16 +179,16 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool unde
   for (U v = 0; v < kViews; ++v)
     f.slots.insert(f.slots.end(), {raster[0], raster[1], {"motions", Bytes, Stream}, texture("ow", gpu::Format::RGBA16Float),
                                    texture("s", gpu::Format::RGBA16Float), texture("motion", gpu::Format::RG16Float),
-                                   texture("near", gpu::Format::R32Float)});
+                                   texture("near", gpu::Format::RG16Float)});
   f.slots.push_back(raster[raster_step::kColor]);
   f.slots.push_back(raster[raster_step::kDepth]);
   f.slots.back().usage |= gpu::kTexSampled;
   f.slots.insert(f.slots.end(), {{"colour", Bytes, Stream}, {"values", Bytes, Stream}, {"views"}, {"own"}, {"counts"},
                                  {"over"}, {"given"}, {"lists"}, {"kinds"}, {"queue"}});
   if (under)
-    f.slots.insert(f.slots.end(), {texture("nearest", gpu::Format::R16Float), {"opened"}, {"hidden"}, texture("under.ow", gpu::Format::RGBA16Float),
+    f.slots.insert(f.slots.end(), {{"opened"}, {"hidden"}, texture("under.ow", gpu::Format::RGBA16Float),
                                    texture("under.s", gpu::Format::RGBA16Float), texture("under.motion", gpu::Format::RG16Float),
-                                   texture("under.near", gpu::Format::R32Float)});
+                                   texture("under.near", gpu::Format::RG16Float)});
   const auto fixed = Cost::Fs::fs(8'000'000'000ull);
   // The first view last: its samples stay in the raster for the tiles that are copied.
   for (U v : {1u, 0u}) {
@@ -200,7 +201,6 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool unde
     PassTemplate motion{"shutter.motion" + std::to_string(v), gpu::PassKind::Compute, 0, Axis::None,
                         {own(slot(v, Motions), Read, cs), own(Color, Read, cs), own(Depth, Read, cs), own(slot(v, Ow), Write, cs),
                          own(slot(v, S), Write, cs), own(slot(v, Motion), Write, cs), own(slot(v, Near), Write, cs), own(Own, v ? Write : ReadWrite, cs)}, {}, {}};
-    if (under && !v) motion.uses.push_back(own(Nearest, Write, cs));
     motion.cost = Cost{fixed, {}, {{"pixels", Cost::Fs::fs(200'000)}}};
     f.passes.push_back(std::move(motion));
   }
@@ -253,7 +253,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool unde
       use.slot.index = to[use.slot.index];
       if (use.slot.index == Color) use.access = ReadWrite;
     }
-  draw.uses.push_back(own(Nearest, Read, gpu::kStageFragment));
+  draw.uses.push_back(own(slot(0, Near), Read, gpu::kStageFragment));
   draw.uses.push_back(own(Opened, Read, gpu::kStageVertex | gpu::kStageIndirect));
   draw.name = "shutter.view0.under";
   f.passes.push_back(std::move(draw));
@@ -307,7 +307,7 @@ Sizes sizes(const SizeContext& c, bool under) {
   if (under) {
     s.slots[Opened] = 32 + n * 4;
     s.slots[Hidden] = 16 + Address(c.width) * c.height * 4;
-    for (U t : {Nearest, UnderOw, UnderS, UnderMotion, UnderNear}) s.extents[t] = {room.width, room.height};
+    for (U t : {UnderOw, UnderS, UnderMotion, UnderNear}) s.extents[t] = {room.width, room.height};
     if (one_light(c.frame)) s.extents[UnderS] = {1, 1};
   }
   s.slots[Own] = n * kViews * 2 * kList;
@@ -334,7 +334,7 @@ void upload(const CpuContext& c, U fits) {
   regions::composite_step::upload(c, Tables);
   const float scale = float(f.height()) / 2160;  // the distances are a 4K picture's
   const U width = f.width() + 2 * margin, height = f.height() + 2 * margin;
-  Params p{width, height, tiles(width), tiles(height), 5 * scale, tolerance(f.height()), kMost, 4, kViews, 0, fits, margin, {}};
+  Params p{width, height, tiles(width), tiles(height), 5 * scale, tolerance(f.height()), kMost, 4, kViews, 0, fits, margin, 2 * scale, {}, {}};
   const auto& cameras = f.description->view->steps;
   const auto& eye = cameras[std::min<std::size_t>(part(0, steps).step, cameras.size() - 1)];
   // prepare.cpp's projection.
@@ -366,7 +366,7 @@ void record(RecordContext& c, bool under) {
   };
   if (pass == RasterUnder)
     return raster_step::record_under(c, c.pipelines[DrawUnder], part(0, steps).step, target(c.width, c.height, margin),
-                                     {c.pipelines[DrawOpen], use(SlotRef::own(Nearest)), use(SlotRef::own(Opened))});
+                                     {c.pipelines[DrawOpen], use(SlotRef::own(slot(0, Near))), use(SlotRef::own(Opened))});
   auto* e = c.open();
   if (!e) return;
   const auto address = [&](SlotRef s) { const U u = use(s); return u == ~0u ? 0 : e->address(u); };
@@ -374,17 +374,15 @@ void record(RecordContext& c, bool under) {
   if (pass == Motion0 || pass == Motion1) {
     const U v = pass == Motion1;
     const Address own = address(SlotRef::own(Own)) + Address(v) * 2 * tiles(width) * tiles(height) * kList;
-    const bool keep = under && !v;
-    const MotionPush p{address(SlotRef::own(slot(v, Motions))), width, height, part(v, steps).scale, tolerance(c.height), own, keep, 0, handle(Color),
-                       handle(Depth), handle(slot(v, Ow)), one ? 0 : handle(slot(v, S)), handle(slot(v, Motion)), handle(slot(v, Near)),
-                       keep ? handle(Nearest) : 0};
+    const MotionPush p{address(SlotRef::own(slot(v, Motions))), width, height, part(v, steps).scale, tolerance(c.height), own, handle(Color),
+                       handle(Depth), handle(slot(v, Ow)), one ? 0 : handle(slot(v, S)), handle(slot(v, Motion)), handle(slot(v, Near))};
     e->dispatch(c.pipelines[one ? CsMotionOne : CsMotion], &p, sizeof p, tiles(width), tiles(height));
     e->end();
     return;
   }
   if (pass == MotionUnder) {
     const MotionPush p{address(SlotRef::own(slot(0, Motions))), width, height, part(0, steps).scale, tolerance(c.height), address(SlotRef::own(Opened)) + 32,
-                       0, 0, handle(Color), handle(Depth), handle(UnderOw), one ? 0 : handle(UnderS), handle(UnderMotion), handle(UnderNear), 0};
+                       handle(Color), handle(Depth), handle(UnderOw), one ? 0 : handle(UnderS), handle(UnderMotion), handle(UnderNear)};
     e->dispatchIndirect(c.pipelines[one ? CsUnderOne : CsUnder], &p, sizeof p, use(SlotRef::own(Opened)), 16);
     e->end();
     return;

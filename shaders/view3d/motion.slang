@@ -17,14 +17,12 @@ struct MotionPush {
     float scale;  // of the way between the two ends, where the later one is short of the interval's
     float tolerance;  // px between motions that count as one
     List* own;        // the tile's list, row after row; csUnder's: the tiles it resolves, a word each
-    uint keep, pad;
     DescriptorHandle<Texture2DMS<float4>> color;
     DescriptorHandle<Texture2DMS<float>> depth;
     DescriptorHandle<WTexture2D<float4>> ow;
     DescriptorHandle<WTexture2D<float4>> s;  // not bound with one light (regions/shutter.slang's ONE_LIGHT)
     DescriptorHandle<WTexture2D<float2>> motion;
-    DescriptorHandle<WTexture2D<float>> near;
-    DescriptorHandle<WTexture2D<float>> nearest;  // the nearest draw's code, 0 where there is none; bound with `keep`
+    DescriptorHandle<WTexture2D<float2>> near;  // the depth and the draw's code, 0 where there is none
 };
 [[vk::push_constant]] ConstantBuffer<MotionPush> g;
 
@@ -65,8 +63,7 @@ float2 resolve<let one : bool>(int2 xy) {
     g.ow.Store(xy, roundHalf4(ow * 0.25));
     if (!one) g.s.Store(xy, float4(roundHalf3(s * 0.25), 0.0));
     g.motion.Store(xy, motion);
-    g.near.Store(xy, code != 0.0 ? near : -1.0);  // farther than any surface
-    if (g.keep != 0u) g.nearest.Store(xy, abs(code));
+    g.near.Store(xy, float2(code != 0.0 ? near : -1.0, abs(code)));  // -1: farther than any surface
     return motion;
 }
 void tile<let one : bool>(uint2 group, uint2 place, uint i) {

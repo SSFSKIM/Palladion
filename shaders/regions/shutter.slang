@@ -17,7 +17,7 @@
 #include "distinct.slang"
 
 static const uint kTile = 16u, kGiven = 64u, kLayers = 2u, kKinds = 4u, kQueueHead = 4u * kKinds;
-static const float kFar = -1e30, kStill = 0.02;  // px
+static const float kFar = -2.0, kStill = 0.02;  // px
 
 struct ViewRef {
     float4 time;  // at, from, to
@@ -25,8 +25,8 @@ struct ViewRef {
     DescriptorHandle<Texture2D<float4>> s;
     DescriptorHandle<Texture2D<float2>> motion0;  // of the solid surfaces
     DescriptorHandle<Texture2D<float2>> motion1;  // of the transparent ones
-    DescriptorHandle<Texture2D<float>> near0;     // nearness; kFar where the layer has nothing
-    DescriptorHandle<Texture2D<float>> near1;
+    DescriptorHandle<Texture2D<float2>> near0;    // nearness, kFar where the layer has nothing; and the draw
+    DescriptorHandle<Texture2D<float2>> near1;
     DescriptorHandle<Texture2D<float4>> glass;
     DescriptorHandle<Texture2DMS<float4>> raster;  // the first view's: its samples, as the draws left them (view3d/draw_code.slang)
 };
@@ -37,6 +37,8 @@ struct Params {
     uint views, glass;
     uint fits;    // of the motions that reach a tile: at most kGiven, fewer in a test
     uint margin;  // px on each side, in whole tiles
+    float close;
+    uint3 pad;
     float4 nearness;  // (x z + y) / (z z + w) of the first view's depth z is one over the distance
 };
 struct LookupPush {
@@ -214,7 +216,9 @@ void csKinds(uint3 id : SV_DispatchThreadID) {
         if (see && alike(k, 1, tile)) code |= 2u << (16u + 2u * k);
         const float reach = longest[k] * 0.5 + 1.0;
         if (any(float2(lo) < reach) || any(float2(hi) + reach > float2(g.p->size))) plain = false;
-        code |= clamp(uint(ceil(longest[k] / g.p->apart)), g.p->least, 255u) << (8u * k);
+        // The instants lie `apart` px from each other, and closer where they are few, down to a px of a 1080p picture.
+        const uint few = min(uint(ceil(longest[k] / g.p->close)), g.p->least);
+        code |= clamp(uint(ceil(longest[k] / g.p->apart)), max(few, 1u), 255u) << (8u * k);
     }
     g.kinds[tile] = code;
     const uint kind = still && !see ? STILL : plain ? PLAIN : see ? GLASS : GENERAL;
@@ -273,9 +277,9 @@ int3 clamped(float2 at) { return int3(clamp(int2(floor(at)), int2(0), int2(g.p->
 
 float2 motionAt<let layer : uint>(ViewRef r, float2 at, out float near) {
     const int3 p = clamped(at);
-    near = layer == 1u ? r.near1.Load(p) : r.near0.Load(p);
+    near = layer == 1u ? r.near1.Load(p).x : r.near0.Load(p).x;
     if (layer == 1u && near == kFar) {
-        near = r.near0.Load(p);
+        near = r.near0.Load(p).x;
         return r.motion0.Load(p);
     }
     return layer == 1u ? r.motion1.Load(p) : r.motion0.Load(p);
@@ -358,7 +362,7 @@ bool lookUnder(float2 at, float f, float2 v, inout Hit hit) {
             const Bilinear b = bilinear(p);
             if (!inside(p) || !isOpen(b.a) || !isOpen(b.b) || !isOpen(int2(b.a.x, b.b.y)) || !isOpen(int2(b.b.x, b.a.y))) return false;
             hit.at = p;
-            hit.near = r.near0.Load(on);
+            hit.near = r.near0.Load(on).x;
             return true;
         }
         q = p;

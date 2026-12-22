@@ -14,7 +14,7 @@ struct Raster {
     BumpCounter* counter;
     uint* nodes;
 #ifdef VIEW_UNDER
-    DescriptorHandle<Texture2D<float>> nearest;  // the code of each pixel's nearest draw (draw_code.slang), which is left out
+    DescriptorHandle<Texture2D<float2>> nearest;  // in y, the code of each pixel's nearest draw (draw_code.slang), which is left out
 #else
     DescriptorHandle<Texture2DMS<float>> opaqueDepth;
 #endif
