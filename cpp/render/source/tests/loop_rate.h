@@ -287,7 +287,7 @@ class Facts {
     submissions_ = liveSum_ = frame_ = derived_ = estimates_ = granted_ = 0;
   }
   std::uint64_t peakFrame() const { return frame_; }
-  std::string json(std::uint32_t count, std::uint64_t alone, bool surface) const {
+  std::string json(std::uint32_t count, std::uint64_t alone, bool surface = false) const {
     std::size_t fewest = SIZE_MAX, most = 0;
     std::uint32_t leastViews = UINT32_MAX, mostViews = 0, leastFolds = UINT32_MAX, mostFolds = 0;
     std::uint32_t stepwise = UINT32_MAX;  // the fewest views recycled by a frame that folds in several passes
