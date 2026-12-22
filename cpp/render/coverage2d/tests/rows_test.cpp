@@ -159,7 +159,10 @@ TEST(CoverageRows, NeverMissAChangedPixel) {
       case 0: draws[i] = any(); break;
       case 1: draws[i].color[random() % 3] = within(0, 1); break;
       case 2: draws[i].opacity = random() % 3 ? within(0, 1) : 1; break;
-      case 3: (draws[i].place == Place::InView ? draws[i].placement[4] : draws[i].transform[4]) += within(-1, 1); break;
+      case 3:
+        if (draws[i].place == Place::InView) draws[i].placement[4] += within(-1, 1);
+        else draws[i].transform[4] += within(-1, 1);
+        break;
       case 4: draws[i].transform[5] += draws[i].place == Place::InView ? 0 : within(-.01f, .01f); break;
       case 5:
         if (random() % 8 == 0) {
