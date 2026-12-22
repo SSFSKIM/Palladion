@@ -536,16 +536,19 @@ std::vector<std::shared_ptr<const loop::Described>> with_rows(std::shared_ptr<co
   std::string why;
   auto preset = graph::resolve_preset(input, *registry, o.cls, gpu::trace::factsFor(o.cls), &why);
   EXPECT_TRUE(preset) << why;
-  auto device = gpu::trace::TraceDevice::running(o.cls);
-  loop::Engine engine(*device, {});
-  auto store = engine.residents();
+  std::shared_ptr device = gpu::trace::TraceDevice::running(o.cls);
+  const auto engine = std::shared_ptr<loop::Engine>(new loop::Engine(*device, {}), [device](loop::Engine* e) { delete e; });
+  auto store = engine->residents();
   const auto count = std::uint32_t(frames.size());
   PackageSource source(std::make_shared<SceneWorkers>(scene), std::move(frames), registry,
                        std::make_shared<const graph::ResolvedPreset>(std::move(*preset)), store,
                        {{graph::OutputKind::Rgba8}, false, o.ids}, ViewBounds::Whole, Positions::Frames, {}, o.rows, o.kept);
   std::vector<std::shared_ptr<const loop::Described>> out;
   for (std::uint32_t pos = 0; pos < count; ++pos) {
-    out.push_back(source.describe(0, pos));
+    // A frame that holds a mesh needs the engine and the device to let go of it: each keeps them for as long.
+    auto frame = source.describe(0, pos);
+    const loop::Described* at = frame.get();
+    out.emplace_back(at, [engine, frame = std::move(frame)](const loop::Described*) mutable { frame.reset(); });
     EXPECT_TRUE(out.back()->refusal.empty()) << out.back()->refusal;
   }
   return out;
