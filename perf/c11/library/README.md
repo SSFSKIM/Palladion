@@ -49,19 +49,23 @@ one, so it could not tell what a renderer does with an illustrated film.
 The art is original and all in the script. Colours are flat: the engine
 has no gradient fill yet, so a sky is a stack of bands.
 
-What each asks of a renderer, one frame in thirty, by
-`python3 -m perf.c11.load raindrop illustration` (it counts evaluated
-frames, draws nothing and times nothing):
+What each asks of a renderer, one frame in thirty. The counts are of
+evaluated frames; nothing is drawn or timed:
+
+```sh
+tools/env python3 -B -m perf.c11.load illustration
+tools/env python3 -B -m perf.c11.load raindrop --parts 330 330 300 360 270 210
+```
 
 | Median in view | Paths | Points | Ink, in frames | Reshaped | Only moved |
 |---|---:|---:|---:|---:|---:|
 | Cross-pollination | 1,034 | 22,520 | 1.07 | 0% | 67% |
-| **One raindrop** | **1,655** | **23,217** | **12.1** | **43%** | **55%** |
+| **One raindrop** | **1,655** | **23,161** | **12.1** | **43%** | **54%** |
 | the sea at dawn | 1,538 | 23,309 | 12.4 | 45% | 50% |
 | inside the cloud | 1,478 | 23,189 | 13.8 | 32% | 67% |
 | storm over a forest | 1,728 | 22,552 | 12.4 | 57% | 42% |
 | a town on the river | 1,764 | 23,139 | 9.1 | 28% | 71% |
-| under the sea | 1,826 | 24,145 | 8.7 | 59% | 34% |
+| under the sea | 1,727 | 22,858 | 8.7 | 62% | 31% |
 | the planet | 1,634 | 22,974 | 8.4 | 39% | 60% |
 
 Ink is the summed area of the fills inside the frame, so 12 means that a

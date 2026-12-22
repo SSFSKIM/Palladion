@@ -2,6 +2,7 @@
 no renderer and no timing. See "A film that never holds still" in library/README.md."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from itertools import accumulate
 import json
 import os
 from pathlib import Path
@@ -109,9 +110,12 @@ def frame_load(package, frame):
             seen[k] = d
     ink = sum(abs(sum(clipped_area(c, width/2, height/2) for c in contours(d["verbs"], d["points"])))
               for d in seen.values() if not d["stroke"])
-    reshaped = sum(k not in before or before[k]["geometry"] != d["geometry"] for k, d in seen.items())
-    moved = sum(k in before and before[k]["geometry"] == d["geometry"] and before[k]["transform"] != d["transform"] for k, d in seen.items())
-    return dict(frame=frame, draws=len(seen), points=sum(len(d["points"]) for d in seen.values()), ink=round(ink/(width*height), 2),
+    paths = {}  # a fill and the stroke round it are one
+    for k, d in seen.items():
+        paths.setdefault((k[0], d["geometry"], d["transform"]), k)
+    reshaped = sum(k not in before or before[k]["geometry"] != seen[k]["geometry"] for k in paths.values())
+    moved = sum(k in before and before[k]["geometry"] == seen[k]["geometry"] and before[k]["transform"] != seen[k]["transform"] for k in paths.values())
+    return dict(frame=frame, paths=len(paths), points=sum(len(seen[k]["points"]) for k in paths.values()), ink=round(ink/(width*height), 2),
                 strokes=sum(d["stroke"] > 0 for d in seen.values()), reshaped=reshaped, moved=moved)
 
 
@@ -122,8 +126,8 @@ def load(package, frames, step, jobs):
 
 def summary(rows):
     """Medians over the sampled frames; the shares are of the paths in view."""
-    return dict(sampled=len(rows), **{k: median(r[k] for r in rows) for k in ("draws", "points", "ink")}, most_draws=max(r["draws"] for r in rows),
-                **{k: round(mean(r[k]/max(1, r["draws"]) for r in rows), 3) for k in ("reshaped", "moved")})
+    return dict(sampled=len(rows), **{k: median(r[k] for r in rows) for k in ("paths", "points", "ink")}, least_paths=min(r["paths"] for r in rows), least_points=min(r["points"] for r in rows),
+                **{k: round(mean(r[k]/max(1, r["paths"]) for r in rows), 3) for k in ("reshaped", "moved")})
 
 
 if __name__ == "__main__":
@@ -132,12 +136,15 @@ if __name__ == "__main__":
     parser.add_argument("--step", type=int, default=30, help="one frame in this many")
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
     parser.add_argument("--rows", action="store_true", help="also every sampled frame")
+    parser.add_argument("--parts", type=int, nargs="+", default=[], help="frames in each scene of one shot, for a summary of each")
     args = parser.parse_args()
     def show(name, package, frames):
         rows = load(package, frames, args.step, args.jobs)
         if args.rows:
             print(*map(json.dumps, rows), sep="\n")
         print(name, json.dumps(summary(rows)), flush=True)
+        for at, n in zip(accumulate(args.parts, initial=0), args.parts):
+            print(f"{name} {at}-{at + n - 1}", json.dumps(summary([r for r in rows if at <= r["frame"] < at + n])), flush=True)
     for name in args.shots:
         if name.endswith(".pldn"):
             show(Path(name).parent.name, Path(name), len(subprocess.check_output([suite.IR, "keys", name]).splitlines()))
