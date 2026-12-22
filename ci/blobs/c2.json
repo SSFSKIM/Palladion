@@ -3,8 +3,8 @@
   "blobs": [
     {
       "name": "s2-illustrations.tar.gz",
-      "blob": "sha256:ff073d17cdc7b82a61476c02553c5218adb642b6de75c17b7e71bdb5499d785d",
-      "size": 10751795
+      "blob": "sha256:1bd68d64566135be280771c762037f86cf519a78057cd9cab393d2203a57e117",
+      "size": 10750858
     },
     {
       "name": "resvg-0.51.0.tar.gz",
