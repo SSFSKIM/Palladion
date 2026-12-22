@@ -164,6 +164,7 @@ public:
     void refusePassOpensAfter(uint64_t count);
     // Testing: every free and unplacing answers `until` (does nothing) while submission `until` has not completed, as
     // a backend whose own queued work still names what it was asked to free answers (BackendImpl::free); 0 ends it.
+    // `until` is a submission's serial: with a mark's, which completes nothing here, reclaim() asks again for ever.
     // And how many it answered so.
     void holdFrees(Serial until);
     uint64_t heldFrees() const;

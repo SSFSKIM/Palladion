@@ -2783,7 +2783,8 @@ TEST(TraceLoop, AJobNeverEndsForItsSpareRoom) {
 // Room that comes back without a word, from a thread that is late. The device: what had been made of a frame before the
 // device refused the rest is freed on the layer's reclaim thread, and that free calls nobody. The store: a pool task that
 // recorded or submitted a frame lets go of its instance, and so of the products it names, after its event. Here those
-// threads take far longer than the loop does to look. With room for a frame the job is drawn, and with less it ends by name.
+// threads take far longer than the loop does to look. With room for a frame the job is drawn, and with less it ends by
+// name, as a refusal: nothing failed, so another renderer may draw it (Engine::faulted, and no error of the device's).
 TEST(TraceLoop, AJobShortOfRoomEndsHoweverLateAThreadLetsGo) {
   enum class Late { Free, Record, Submit };
   const auto run = [](std::uint64_t holds, bool store, std::optional<Late> late) {
@@ -2808,6 +2809,8 @@ TEST(TraceLoop, AJobShortOfRoomEndsHoweverLateAThreadLetsGo) {
     if (!ended) w.r.engine->read([&](const Core& c) { std::printf("%s", c.describe().c_str()); });
     EngineTestPeer::slowThreads(*w.r.engine, 0us, 0us);
     w.r.w.td->slowFrees(0us);
+    EXPECT_FALSE(w.r.engine->faulted()) << w.r.engine->failureText(1);
+    EXPECT_EQ(w.r.w.td->device().errorCount(), 0u) << w.r.engine->failureText(1);
     return w.r.engine->failure(1);
   };
   for (const bool store : {false, true}) {
@@ -3843,7 +3846,7 @@ HeldFreeRun loneBindWithHeldFree(std::uint32_t past, const char* name, std::chro
   EXPECT_EQ(r.engine->failure(80), Failure::None) << r.engine->failureText(80);
   EXPECT_TRUE(r.engine->settle(10s));
   const std::vector<gpu::Serial> before = td.submitted();
-  const gpu::Serial last = before.empty() ? 0 : before.back();
+  const gpu::Serial last = dev.mark();  // the engine's marks take serials too, and `last + 1` is a submission's
   // A refused admission trims only its batch on #455. Lowering the root below every idle
   // chunk sends the entire fixture to its free, including sizes the next frame could borrow.
   const auto pressureStep = [&] {

@@ -2843,7 +2843,8 @@ public:
         if (!k.armed) return;
         // Only the first arrival is held at these: a test holds one call there and goes on with the rest.
         if ((p == ParkPoint::PipelineCreate || p == ParkPoint::Commit || p == ParkPoint::Pin || p == ParkPoint::Growth ||
-             p == ParkPoint::Create || p == ParkPoint::Made || p == ParkPoint::Driven || p == ParkPoint::Exiting) &&
+             p == ParkPoint::Create || p == ParkPoint::Made || p == ParkPoint::Freed || p == ParkPoint::Driven ||
+             p == ParkPoint::Exiting) &&
             k.parked)
             return;
         k.parked = true;
@@ -6158,7 +6159,7 @@ Reclaimed DeviceImpl::reclaimStep() {
     // Images before the chunks they sit in, entries, then memory (freeNow's order), outside the lock.
     std::vector<Retired> left;
     if (!todo.empty()) left = freeNow(todo);
-    if (!todo.empty()) parkAt(ParkPoint::Freed);  // testing: its frees made, the lock not yet taken again
+    parkAt(ParkPoint::Freed);  // testing: its frees made, the lock not yet taken again
     {
         DeviceLock l(m_);
         if (!todo.empty()) {
