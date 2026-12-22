@@ -332,9 +332,20 @@ def test_refused_by_name(fake, what, call, match) -> None:
         call(d)
 
 
-def test_background_rectangle_is_refused(fake) -> None:
-    with pytest.raises(NotImplementedError, match="BackgroundRectangle"):
-        DecimalNumber(time(), include_background_rectangle=True)
+@pytest.mark.parametrize("ask", [lambda v: DecimalNumber(v, include_background_rectangle=True),
+                                 lambda v: DecimalNumber(v).add_background_rectangle()], ids=["made with", "added"])
+def test_a_background_rectangle_follows_the_box_of_the_value_shown(fake, ask) -> None:
+    value = ValueTracker(1.0)
+    d = ask(value.value)
+    rect = d.background_rectangle
+    width = rect.get_right()[0] - rect.get_left()[0]
+    for v in (1.0, 12345.0, -7.5):
+        value.node.value = (v, 0.0)
+        assert resolve(width) == pytest.approx(DecimalNumber(v).width, abs=1e-6)
+    assert d.submobjects[0] is rect and rect.get_fill_opacity() == 0.75
+
+
+def test_a_constant_number_with_a_background_rectangle_is_not_made_to_follow(fake) -> None:
     d = DecimalNumber(2.0, include_background_rectangle=True)
     with pytest.raises(NotImplementedError, match="include_background_rectangle"):
         d.set_value(time())
