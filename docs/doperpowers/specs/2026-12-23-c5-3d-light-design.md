@@ -155,7 +155,7 @@ After this step, in the study's order: reflections by ray, water and glass, ligh
 
 ## Schema 41: the proposed shape
 
-Proposed by `3d-light`, 2026-12-23; open until palladion-e4 (schema), palladion-architecture-design (ledger) and C3-Manim-Advisor (names) have read it. The surfaces' half (a colour per corner, colour by value) joins from `L2`.
+Proposed by `3d-light`, 2026-12-23; open until palladion-architecture-design (ledger) and C3-Manim-Advisor (names) have read it. It follows schemas 39 (motion blur's options) and 40 (2D paints). The surfaces' half (a colour per corner, colour by value) joins from `L2`.
 
 **In the package.** `LightKind` gains `Rectangle`, `Sky` and `Fill`.
 
@@ -172,7 +172,14 @@ Proposed by `3d-light`, 2026-12-23; open until palladion-e4 (schema), palladion-
 - An automatic fill is written into the package at build as a `Fill` marked automatic, so that a reader never has to decide.
 - One sky and one fill at most, and at most eight lamps, as today. A picture as a sky comes with textures.
 
-**In the frame description** (`NX1`). A table of lamps, each with its kind, its values per shutter step and its constants. A lamp that does not change within the shutter is described once, and steps that are otherwise equal keep equal hashes, so a still view is still drawn once a frame. The look is a value of the view. Whether a surface casts is a value of its draw.
+**In the frame description** (`NX1`; palladion-e4 read it on 2026-12-23).
+
+- The distinct sets of lamp values stand in order of first appearance, and each shutter step names its set. A step's hash covers its set's content, never the index, so two steps are equal exactly when their lamps are, and a still view is still drawn once a frame. Kind and constants (`angle`, `width`, `height`, `two_sided`, `casts`) stand once, outside the sets.
+- What an author left out is resolved before anything is hashed: the sun's width, `casts`, the look, the automatic fill. That a fill is automatic is kept in the package for tools and left out of the description.
+- The look is a value of the view section that the composite alone reads. It is in the frame key and not in the 3D scene's section or the view node's hash, so another look costs one composite and draws no view again.
+- Whether a surface casts is a value of its draw. It leaves the camera view's hash once shadows are products of their own.
+
+**Which look wins.** The command's `--look`, then the shot's own, then its film's, then `film`.
 
 **What an author writes** (names to be settled): `Light(kind="rectangle", size=(3, 2))`, `lamp.aim(at=point, illuminance=3)`, which finds the rotation and the power that give 3 lux there, `Light(kind="sky", color=..., horizon=..., ground=...)`, `Light(kind="fill", color=...)`, `Scene(look="vivid")`, `surface.casts = False`.
 
