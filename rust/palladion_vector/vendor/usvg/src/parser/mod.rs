@@ -10,6 +10,7 @@ mod marker;
 mod mask;
 mod options;
 mod paint_server;
+mod path_data;
 mod shapes;
 mod style;
 mod svgtree;

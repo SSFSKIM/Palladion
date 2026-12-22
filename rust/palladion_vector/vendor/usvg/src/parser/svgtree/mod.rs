@@ -966,19 +966,11 @@ impl<'a, 'input: 'a> FromValue<'a, 'input> for Opacity {
 
 impl<'a, 'input: 'a> FromValue<'a, 'input> for Transform {
     fn parse(_: SvgNode, _: AId, value: &str) -> Option<Self> {
-        let ts = match svgtypes::Transform::from_str(value) {
+        let ts = match crate::parse_transform(value) {
             Ok(v) => v,
             Err(_) => return None,
         };
 
-        let ts = Transform::from_row(
-            ts.a as f32,
-            ts.b as f32,
-            ts.c as f32,
-            ts.d as f32,
-            ts.e as f32,
-            ts.f as f32,
-        );
 
         if ts.is_valid() {
             Some(ts)

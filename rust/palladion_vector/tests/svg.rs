@@ -409,6 +409,25 @@ fn a_file_of_deep_or_doubling_references_is_bounded() {
     assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
 }
 
+/// An import is baked into packages, so every host must give the same bits: these come from sines and cube roots.
+#[test]
+fn the_bits_are_the_same_everywhere() {
+    let mut body = String::new();
+    for i in 0..400 {
+        let (a, b, c) = (i * 7 % 60, i * 13 % 90 + 1, i * 29 % 360);
+        body += &format!(
+            r#"<path d="M{a} {b}A{b} {a}.5 {c} {} {} {b} {c}a{a} {b} 30 1 0 -{b} 5" transform="rotate({c}) skewX({a})"/>"#,
+            i % 2,
+            i / 2 % 2
+        );
+        body += &format!(r#"<ellipse rx="{b}" ry="{a}.1"/><rect width="99" height="{b}" rx="{a}.3"/>"#);
+    }
+    let hash = read(&body).document.to_svg().bytes().fold(0xcbf29ce484222325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
+    });
+    assert_eq!(hash, 0x665106bf909b987a, "{hash:#x}");
+}
+
 /// The document written back as SVG says the same as the file: importing that gives the same outlines, in
 /// the same places, with the same paints.
 #[test]

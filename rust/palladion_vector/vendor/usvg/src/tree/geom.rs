@@ -196,3 +196,32 @@ pub(crate) fn aligned_pos(align: Align, x: f32, y: f32, w: f32, h: f32) -> (f32,
         Align::XMaxYMax => (x + w, y + h),
     }
 }
+
+/// The value of a `transform` attribute. As `svgtypes::Transform`'s own reading, but with `libm`'s functions.
+pub(crate) fn parse_transform(value: &str) -> Result<Transform, svgtypes::Error> {
+    use svgtypes::TransformListToken as T;
+    let mut m = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0_f64];
+    for token in svgtypes::TransformListParser::from(value) {
+        let [a, b, c, d, e, f] = match token? {
+            T::Matrix { a, b, c, d, e, f } => [a, b, c, d, e, f],
+            T::Translate { tx, ty } => [1.0, 0.0, 0.0, 1.0, tx, ty],
+            T::Scale { sx, sy } => [sx, 0.0, 0.0, sy, 0.0, 0.0],
+            T::Rotate { angle } => {
+                let (sin, cos) = libm::sincos(angle.to_radians());
+                [cos, sin, -sin, cos, 0.0, 0.0]
+            }
+            T::SkewX { angle } => [1.0, 0.0, libm::tan(angle.to_radians()), 1.0, 0.0, 0.0],
+            T::SkewY { angle } => [1.0, libm::tan(angle.to_radians()), 0.0, 1.0, 0.0, 0.0],
+        };
+        m = [
+            m[0] * a + m[2] * b,
+            m[1] * a + m[3] * b,
+            m[0] * c + m[2] * d,
+            m[1] * c + m[3] * d,
+            m[0] * e + m[2] * f + m[4],
+            m[1] * e + m[3] * f + m[5],
+        ];
+    }
+    let [a, b, c, d, e, f] = m.map(|v| v as f32);
+    Ok(Transform::from_row(a, b, c, d, e, f))
+}

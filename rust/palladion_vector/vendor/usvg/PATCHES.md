@@ -39,8 +39,11 @@ lengths are worked out to a fixed error (and text on a path under a scale above 
 
 ## 5. The same bits on every host
 
-Rotations and the angle of text along a path use `libm`, not the platform's `sin`, `cos` and `atan2`, whose last
-bits differ between macOS and Linux.
+Rotations, skews, arcs and the angle of text along a path use `libm`, not the platform's `sin`, `cos`, `tan`,
+`atan2` and `pow`, whose last bits differ between macOS and Linux. So `transform` attributes are read by
+`parse_transform` (`src/tree/geom.rs`) in place of `svgtypes::Transform`, and path data by `src/parser/path_data.rs`
+(new) in place of `svgtypes::SimplifyingPathParser`, whose arcs are `kurbo`'s. Its test compares the two on random
+data; cargo runs it only with the crate as a workspace of its own.
 
 ## 6. An id on two elements means the first
 

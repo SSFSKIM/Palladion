@@ -54,15 +54,7 @@ pub(crate) fn convert_path_data(value: &str, node: SvgNode) -> Option<Arc<Path>>
         return None;
     }
     let mut builder = tiny_skia_path::PathBuilder::new();
-    for segment in svgtypes::SimplifyingPathParser::from(value) {
-        let segment = match segment {
-            Ok(v) => v,
-            Err(e) => {
-                node.note_value("d", format_args!("drawn up to the error: {e}"));
-                break;
-            }
-        };
-
+    let read = super::path_data::simplify(value, |segment| {
         match segment {
             svgtypes::SimplePathSegment::MoveTo { x, y } => {
                 builder.move_to(x as f32, y as f32);
@@ -89,6 +81,9 @@ pub(crate) fn convert_path_data(value: &str, node: SvgNode) -> Option<Arc<Path>>
                 builder.close();
             }
         }
+    });
+    if let Err(e) = read {
+        node.note_value("d", format_args!("drawn up to the error: {e}"));
     }
 
     builder.finish().map(Arc::new)
@@ -375,23 +370,18 @@ impl PathBuilderExt for tiny_skia_path::PathBuilder {
             sweep,
         };
 
-        match kurbo::Arc::from_svg_arc(&svg_arc) {
-            Some(arc) => {
-                let error = 0.1_f64.max(arc.radii.x.max(arc.radii.y) * 1e-12);
-                arc.to_cubic_beziers(error, |p1, p2, p| {
-                    self.cubic_to(
-                        p1.x as f32,
-                        p1.y as f32,
-                        p2.x as f32,
-                        p2.y as f32,
-                        p.x as f32,
-                        p.y as f32,
-                    );
-                });
-            }
-            None => {
-                self.line_to(x, y);
-            }
+        let curves = super::path_data::arc_to_cubics(&svg_arc, |p1, p2, p| {
+            self.cubic_to(
+                p1.x as f32,
+                p1.y as f32,
+                p2.x as f32,
+                p2.y as f32,
+                p.x as f32,
+                p.y as f32,
+            );
+        });
+        if curves.is_none() {
+            self.line_to(x, y);
         }
     }
 }

@@ -1,7 +1,6 @@
 // Copyright 2018 the Resvg Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-use std::str::FromStr;
 use std::sync::Arc;
 
 use super::converter;
@@ -118,7 +117,7 @@ fn resolve_clip_path_transform(node: SvgNode, state: &converter::State) -> Optio
         None => return Some(Transform::default()),
     };
 
-    let ts = match svgtypes::Transform::from_str(value) {
+    let ts = match crate::parse_transform(value) {
         Ok(v) => v,
         Err(_) => {
             node.note_value("transform", value);
@@ -126,14 +125,6 @@ fn resolve_clip_path_transform(node: SvgNode, state: &converter::State) -> Optio
         }
     };
 
-    let ts = Transform::from_row(
-        ts.a as f32,
-        ts.b as f32,
-        ts.c as f32,
-        ts.d as f32,
-        ts.e as f32,
-        ts.f as f32,
-    );
 
     if ts.is_valid() {
         Some(node.resolve_transform(AId::Transform, state))
