@@ -205,6 +205,8 @@ def finish(script, out, env, size, *flags):
     out.with_suffix(".log").write_text(done.stdout + done.stderr)
     require(done.returncode == 0, f"{out.name} failed: {done.stderr[-2000:]}")
     report = json.loads((out/"report.json").read_text())
+    for part, name in (("expression_nodes", "nodes"), ("wire_writer", "writer")):  # Python's own are several times slower
+        require(report[part][name] == "compiled", f"timed without the build's compiled {name}: {report[part].get('reason')}")
     jobs = {j["job"]: j for j in report["jobs"]}
     build, encode = jobs["build"], jobs["encode"]
     # A silent scene has no master job: its one job is the picture, joined, and its seconds are the whole command's.

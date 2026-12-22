@@ -80,10 +80,10 @@ the least), and the planet's, seen from close by (830 and 13,600).
   refused, none reused.
 - Its registered edit slows the mill wheel, 52 of the 1,760 paths in view in
   the town. It changes 359 positions, all in that scene.
-- The film is 11,531 paths. On `palladion-eng2`, with the release build's
-  compiled expression nodes, Python takes 2 s to build it and 9 s to write
-  its 20 MB wire file. An author waits for that after every edit, before
-  the engine starts.
+- The film is 11,531 paths. On `palladion-eng2` Python takes 2.0 s to build
+  it and 1.6 s to write its 20 MB wire file, before the engine starts. That
+  needs the build's `palladion_expr` and `palladion_wire`: on Python's own
+  expression nodes and writer the same took 14 s.
 
 ## What the edits exercise
 

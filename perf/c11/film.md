@@ -165,7 +165,8 @@ tools/env cmake --build --preset release --target palladion palladiond pld-ir pl
 tools/env python3 -B -m perf.c11.film check            # each also with --clock own
 tools/env python3 -B -m perf.c11.film cost "$NEW.json"
 tools/env python3 -B -m perf.c11.film hold
-# On a booked device:
+# On a booked device, with the SDK's compiled parts, which a sitting requires (its own commit had none):
+tools/env cmake --build --preset release --target palladion_expr palladion_wire
 tools/env tools/measure --quiet-gpu python3 -u -B -m perf.c11.film sitting "$NEW_DIRECTORY" --size 1920x1080  # and 3840x2160
 tools/env tools/measure --quiet-gpu python3 -u -B -m perf.c11.film alone "$NEW_DIRECTORY" --size 1920x1080
 ```
