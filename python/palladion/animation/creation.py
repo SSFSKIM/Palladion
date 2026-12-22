@@ -126,7 +126,7 @@ class ShowPartial(_Prepared):
                  else None for m in members]
         if len(members) > 1 and self.lag_ratio < 1:  # the lag is over the shapes (`dashed_reveal._InTurn`)
             n = len(members)
-            return [(_member(i, n), _revealed(m, start, end, what, self.site)) if p is None else
+            return [(_member(i, n), m._reveal(start, end)) if p is None else
                     (dashed_reveal._InTurn(m, p[0], i, n, p[1], p[2], what), m._reveal(None, lambda e: e))
                     for i, (m, p) in enumerate(zip(members, plans, strict=True)) if p is None or p[0]]
         total = sum(1 if p is None else len(p[0]) for p in plans)
