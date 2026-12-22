@@ -447,8 +447,6 @@ class Outline {
   // segment under Butt or Round caps exactly.
   void there_and_back(Poly& line) {
     line.closed = false;
-    line.v[0].in = {};
-    line.v[1].out = {};
     const Cap cap = cap_;
     cap_ = join_ == Join::Round ? Cap::Round : Cap::Butt;
     side(Walk<false>(line));

@@ -766,6 +766,36 @@ against `6490a2e64`) all threads together use 6.97 ms of CPU a frame, not
 (947–979). So the preparation is not what holds illustration back. What does
 is not known yet.
 
+**A film whose paths change in every picture** gains nothing from keeping
+them. `raindrop` (1,800 pictures) makes 868 new paths a picture: 556 fills and
+312 strokes, whose 3,800 centre-line points become 46,000 outline points. Most
+of the time went to allocations and copies: an outline passed through about
+ten small vectors and two conversions, a packed path was four allocations, and
+the store freed them one by one. Now the stroker writes contours as it walks a
+line, a picture's new paths are packed into a few blocks of memory, and the
+store takes and drops those blocks whole. The eight-curve form of a path is
+gathered when a bound asks for it, not kept: it was two thirds of the store.
+The words the kernels read are the same, but for the sign of a zero in a
+path's box. CPU time a changed picture, 1080p, `palladion-cpu`, 4 threads, the
+host lightly loaded:
+
+| | Before | Now |
+|---|---|---|
+| raindrop | 8.5 ms | 1.9 ms |
+| illustration | 1.09 ms | 0.53 ms |
+| linearity | 0.124 ms | 0.088 ms |
+| projectile | 0.100 ms | 0.071 ms |
+| recap | 0.144 ms | 0.095 ms |
+
+**Could the GPU make the outlines?** On NVIDIA it could: the stroker is
++, -, ×, ÷ and square root in doubles, which a shader matches once it corrects
+its division and root. Metal has no doubles, so there both members would need
+a stroker in floats. The host would keep the draws, the names, the store and a
+proven upper bound of each stroke's chords and tiles. What would go is the
+outlines (0.7 ms of raindrop's 1.9) and packing them (about 0.3), against 8 ms
+or more a picture for evaluating the same film's scene. Not built; it is worth
+another look when evaluation costs less than about 3 ms.
+
 GPU time of the node for direction only (a shared L4, medians, µs), 1080p /
 4K. The maths frames cost the GPU more with this member and the CPU less.
 
