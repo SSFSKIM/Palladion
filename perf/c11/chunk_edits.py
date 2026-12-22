@@ -168,7 +168,7 @@ def total(rows, change, rule):
 
 
 ARCHIVE = Path(__file__).with_name("chunk-edits.json.gz")
-RECORD = "6775a63fca082d88a22a75afc0fff3b4904b57aac01f7ec71112605afdcad2ba"
+RECORD = "c1cda87bd50c68e5c2e1166ddb1db0513582cf757d4de484485b98b5cfbec82e"
 
 
 def recorded():

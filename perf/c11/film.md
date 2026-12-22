@@ -56,11 +56,12 @@ objects that aren't on screen out of a frame.
   shot), and it still grows with the film: 0.01 ms with two shots, 0.05
   with four or eight, 0.10 with eleven. The cheapest shots show it most
   (`tangent_native`: 0.007 → 0.101 ms).
-- **The new renderer joins none of the film's repeats:** it draws 20,271
-  frames where 12,861 would do. A clock reader anywhere counts the whole
-  film as changing. (`pld-source-runs` at `f4602ae1d`, software Vulkan,
-  320×180: drawing joined runs and drawing every frame give the same
-  bytes, and 7,410 frames equal the one before and are in no run.)
+- **Before *presence* the new renderer joined none of the film's
+  repeats,** since a clock reader anywhere counted the whole film as
+  changing. With it, the renderer draws 14,827 of the 20,271 frames,
+  where equal keys would allow 12,925. (`pld-source-2d` at `e6b14b09f`,
+  validated software Vulkan, 320×180: the same pictures as with every
+  frame drawn.) #725 lets the daemon join the rest by their keys.
 
 The film's build is linear: 12.4 s, as long as its shots built one by
 one. But an edit anywhere repeats all of it.
@@ -68,10 +69,12 @@ one. But an edit anywhere repeats all of it.
 ## A longer hold near the start
 
 Ten more frames at the end of the first shot move the other ten shots.
-C7's chunk cuts then encode **1,186 of 20,281 frames** again, 10 of 139
-chunks. Cuts every eight seconds would encode 19,081.
+C7's chunk cuts then encode **1,370 of 20,281 frames** again, 10 of 137
+chunks. Cuts every eight seconds would encode 19,081. (`hold` at
+`ee693b418`, by the keys #735 gives frames. By the keys before it, 1,186
+frames.)
 
-1,110 of the 1,186 are `physics`: after the move its clock rounds
+Nearly all are `physics`: after the move its clock rounds
 differently, 67 of its frames are new, and they lie in all its chunks.
 The other nine keep every frame, `impulse` and `squeeze` too, which
 round the clock to a frame number first.
@@ -88,7 +91,7 @@ clock.animate(run_time=seconds, rate_func=P.linear).set_value(seconds)
 ```
 
 With such a clock in every shot (`--clock own`) the longer hold encodes
-152 frames in place of 1,186, and none are new. Before *presence* it
+288 frames in place of 1,370, and none are new. Before *presence* it
 also halved the new renderer's description (table above). Comparing it with a
 frame's exact time still rounds: `physics` differs at 16 frames. Compare
 half a frame earlier.
