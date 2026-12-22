@@ -24,3 +24,10 @@ add_test(NAME pld_motion_check_script_test COMMAND bash "${CMAKE_CURRENT_SOURCE_
 pld_library(pld_motion_reference SOURCES tests/reference.cpp PUBLIC_DEPS pld_motion_composite
   DEPS pld_motion_reference_shaders)
 pld_test(pld_motion_reference_test SOURCES tests/reference_test.cpp DEPS pld_motion_reference)
+
+# A trial: the shutter lookup alone, on views from the CPU study.
+add_executable(pld-shutter-lookup tests/shutter_lookup.cpp)
+target_include_directories(pld-shutter-lookup PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/frame/src")
+target_link_libraries(pld-shutter-lookup PRIVATE pld_motion_lookup_shaders pld_motion_shaders pld_gpu_battery_shaders pld_gpu_testkit
+  GTest::gtest_main pld_gpu_test_guard)
+set_target_properties(pld-shutter-lookup PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
