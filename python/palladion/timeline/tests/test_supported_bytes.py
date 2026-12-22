@@ -98,7 +98,7 @@ MODEL = {
         "foundation_seams": "124e059655820ec3e59a1bc042672d1f8db04e5b75776291b4bf183f93219d4b",
         "expr_surface": None,  # follows the host's BLAS kernel (the note above TRUNK)
         "vertex_form": "dab1652465887d6b4de96f90be08b6ed22dbb9f5ffc9aae4a1b247c4c926ca0a",  # moved as TRUNK's
-        "circle_area": "7c28e4b0f4e45c612313db9fc71d09bdb989d9a7f85d58ef79e6e06ffaf7d093",
+        "circle_area": "4717778b0ac04672345715af85f75de78364607a29c00452372cb356af099ec8",
         "camera_pixels": "52e4c3d7eea364401e4b45c9aa4ccda7d37996d5f81ab953d21c7b47d8f58149",
         # Sequential under Parallel takes the tree arm, dropping redundant PaintRank properties.
         "live_tangent": "b2a67cf864e958ffb2de11eab1b96b762003e29c80010ac460592c435072c776",
