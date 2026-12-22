@@ -356,9 +356,11 @@ TEST(Turns, ALongJobInTheOtherLaneIsNoEdit) {
   q.ask(kEditor, "text", "lint");
   q.wait_started("lint");
   const auto began = q.started_at("lint");
-  q.do_at_once(kMaster, "chunk", "a2");
+  q.ask(kMaster, "chunk", "a2");
+  q.wait_started("a2");
   EXPECT_GE(q.started_at("a2") - began, 150ms);
   EXPECT_EQ(q.waiting(), pd::Waiting::Nobody);
+  q.end("a2");
   q.end("lint");
 }
 

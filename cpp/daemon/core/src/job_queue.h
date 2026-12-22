@@ -7,7 +7,7 @@
 // what does. One queue holds every job in arrival order. A worker takes the first job that
 // waits in its lane, so jobs of a lane start in the order they arrived (but for the patient ones,
 // below); a job of Lane::Alone starts when it is the first of all and no worker has work, and
-// holds back whatever is behind it. Each worker has its own passage through the states below:
+// what is behind it starts when it is over. Each worker has its own passage through the states below:
 //
 //   queued --admit--> announcing --announced(true)--> running --finish--> handing off
 //      |                   \--announced(false)--> dropped    --handed_off()--> (next admit)
@@ -232,6 +232,7 @@ class JobQueue {
     bool session_done = false;    // ... or has returned without parking
     std::uint64_t conn = 0;       // whose job it has, unless it is free,
     bool patient = false;         // whether that is a patient one,
+    bool alone = false;           // or one of Lane::Alone,
     SteadyClock::time_point since{};  // and when it took it
     bool free() const { return state == State::Idle && !finishing; }
   };

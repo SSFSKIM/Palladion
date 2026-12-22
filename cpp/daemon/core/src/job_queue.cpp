@@ -298,6 +298,7 @@ SteadyClock::time_point JobQueue::edits_until_locked() const {
 
 std::deque<QueuedJob>::iterator JobQueue::next_locked(const Worker& worker, SteadyClock::time_point now,
                                                       std::optional<SteadyClock::time_point>& again) {
+  if (std::ranges::any_of(workers_, [](const Worker& w) { return !w.free() && w.alone; })) return queue_.end();
   auto patient = queue_.end(), other = queue_.end();  // the first of each in this lane
   for (auto it = queue_.begin(); it != queue_.end(); ++it) {
     const Lane lane = lane_locked(*it);
@@ -582,6 +583,7 @@ void JobQueue::work(std::size_t worker) {
         else cv_.wait(lock);
       }
       join_finished_locked();
+      own.alone = lane_locked(*next) == Lane::Alone;
       job = std::move(*next);
       queue_.erase(next);
       state = State::Announcing;
