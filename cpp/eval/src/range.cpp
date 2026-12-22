@@ -102,6 +102,7 @@
 // definition with tracks.cpp, captures.cpp, scene.cpp). Asked of V1: a public accessor;
 // the include stays until then.
 #include "equal_steps.h"
+#include "scene_impl.h"  // set_layout, for the nodes place() places
 
 namespace palladion::eval {
 
@@ -420,20 +421,12 @@ struct RangeEvaluator::Impl {
   // below the group (view_group_stroke_problem), or empty where it is.
   std::string stroke_problem;
 
-  // Point evaluation, made when first needed, on the package with every row place()
-  // wrote baked into it (`placed`: the package unpacked, the rows added, packed again).
-  // place() only queues its rows (`pending`); they are packed when the scene evaluator
-  // is next made (repack()), so a pass that needs no value at an instant packs nothing.
-  mutable std::unique_ptr<S::ScenePackageT> placed;
-  mutable std::vector<std::uint8_t> placed_ir;
-  mutable std::optional<ir::Container> placed_container;
-  struct Pending {
-    std::vector<std::unique_ptr<S::LayoutBoxT>> boxes;
-    std::vector<std::unique_ptr<S::LayoutTravelT>> travels;
-  };
-  mutable Pending pending;
+  // Point evaluation, made once, when first needed, on the creation package; each node in
+  // `placed` (those place() placed, once each) then takes its rows in `nodes`: at the
+  // evaluator's making for those placed before it, at place() after.
+  std::vector<std::uint32_t> placed;
   bool verified_full = false;  // the creation package's bytes were verified in full
-  void repack() const;
+  void lay_out(std::uint32_t node) const;  // gives `scene` the node's rows
   // What place() leaves cached: the answers of nodes the placed node's origin cannot
   // change (no value of theirs reaches it, no box of theirs holds one that does).
   void forget(std::uint32_t node) const;
@@ -1272,39 +1265,26 @@ bool RangeEvaluator::Impl::prepare(ir::Diagnostics& d) {
 
 // ------------------------------------------------------------------ point evaluation
 
-void RangeEvaluator::Impl::repack() const {
-  if (pending.boxes.empty() && pending.travels.empty()) return;
-  if (!placed) {
-    placed.reset(pkg->UnPack());
-    placed_container = *container;
-  }
-  if (!placed->baked) placed->baked = std::make_unique<S::BakedT>();
-  for (auto& b : pending.boxes) placed->baked->layout.push_back(std::move(b));
-  for (auto& t : pending.travels) placed->baked->layout_travel.push_back(std::move(t));
-  pending = {};
-  // The evaluator takes travels sorted by node, then start (as validation leaves them).
-  std::stable_sort(placed->baked->layout_travel.begin(), placed->baked->layout_travel.end(),
-                   [](const auto& a, const auto& b) { return std::pair{a->node, a->start} < std::pair{b->node, b->start}; });
-  flatbuffers::FlatBufferBuilder fbb(container->ir.size() + 1024);
-  fbb.ForceDefaults(true);
-  fbb.Finish(S::ScenePackage::Pack(fbb, placed.get()), S::ScenePackageIdentifier());
-  placed_ir.assign(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
-  placed_container->ir = placed_ir;
-  placed_container->verified = ir::Verify::Full;
-  ++work.repacks;
+void RangeEvaluator::Impl::lay_out(std::uint32_t node) const {
+  std::vector<NodePrep::Travel> travels;
+  for (const NodeInfo::Travel& t : nodes[node].travels)
+    travels.push_back({t.start, t.until, grid.frame_start(t.start), grid.frame_start(t.end), t.from, t.to, t.rate});
+  set_layout(*scene, node, nodes[node].poses, std::move(travels));
 }
 
 const SceneEvaluator* RangeEvaluator::Impl::evaluator(ir::Diagnostics& d) const {
   if (!scene_tried) {
     scene_tried = true;
-    repack();
     ir::Diagnostics why;
     // A package at layout has its springs and morphs unbaked: each query that reaches
     // one is refused (clip_memo, bakes_available), and one that reaches none is answered.
     EvaluatorOptions o;
     o.defer_missing_bakes = true;
-    scene = SceneEvaluator::create(placed_container ? *placed_container : *container, why, o);
+    ++work.scenes;
+    scene = SceneEvaluator::create(*container, why, o);
     if (!scene) scene_failure = why.items();
+    if (scene)
+      for (std::uint32_t node : placed) lay_out(node);
   }
   if (scene) return &*scene;
   std::string what;
@@ -2354,11 +2334,7 @@ void RangeEvaluator::Impl::forget(std::uint32_t node) const {
     return (std::get<0>(x) == 2 ? box : value)[n] != 0;
   });
   tried.clear();
-  // The package changed: the scene evaluator and its frame are made again when needed.
-  last_state.reset();
-  scene.reset();
-  scene_tried = false;
-  scene_failure.clear();
+  last_state.reset();  // the evaluated frame may hold the node, or what follows it
 }
 
 // ------------------------------------------------------------------ footprints and presence
@@ -3088,38 +3064,25 @@ bool RangeEvaluator::place(std::uint32_t node, std::span<const PlacedPose> poses
     moving.push_back(std::move(tr));
   }
   if (poses.empty() && travels.empty()) return true;
-  // The package with the rows baked is what point evaluation reads from now on. Its
-  // bytes were verified in full (by the caller's parse, or here once); the rows added
-  // change no resource. They are packed when a value at an instant is next needed.
+  // What a package holding the rows would be refused for: a row on the view group or a node that
+  // holds it (validate.cpp check_view_group), and bytes that are not what its hashes say (verified
+  // by the caller's parse, or here once).
+  if (e.view_group != kWorldFrame)
+    for (std::int64_t n = e.view_group; n >= 0; n = e.nodes[std::size_t(n)].parent)
+      if (std::uint32_t(n) == node)
+        return e.invalid(d, node, "a layout row on the view group or a node that holds it: its transform is the "
+                                  "camera's alone");
   if (!e.verified_full && e.container->verified != ir::Verify::Full) {
     if (!ir::parse_container(e.container->file, ir::Verify::Full, d)) return false;
   }
   e.verified_full = true;
-  for (const PlacedPose& p : poses) {
-    auto row = std::make_unique<S::LayoutBoxT>();
-    row->node = node;
-    row->frame = p.frame;
-    row->origin = std::make_unique<S::Vec2>(p.origin[0], p.origin[1]);
-    row->min = std::make_unique<S::Vec2>(p.origin[0], p.origin[1]);
-    row->max = std::make_unique<S::Vec2>(p.origin[0], p.origin[1]);
-    e.pending.boxes.push_back(std::move(row));
-    list.push_back({p.frame, p.origin});
-  }
+  for (const PlacedPose& p : poses) list.push_back({p.frame, p.origin});
   std::stable_sort(list.begin(), list.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-  for (const PlacedTravel& t : travels) {
-    auto row = std::make_unique<S::LayoutTravelT>();
-    row->node = node;
-    row->start = t.start;
-    row->end = t.end;
-    row->until = t.until;
-    row->from = std::make_unique<S::Vec2>(t.from[0], t.from[1]);
-    row->to = std::make_unique<S::Vec2>(t.to[0], t.to[1]);
-    row->rate = t.rate;
-    e.pending.travels.push_back(std::move(row));
-  }
   std::stable_sort(moving.begin(), moving.end(), [](const auto& a, const auto& b) { return a.start < b.start; });
   e.nodes[node].travels = std::move(moving);
-  e.forget(node);  // whatever reads the node, transitively, may change; the scene is made again
+  if (std::find(e.placed.begin(), e.placed.end(), node) == e.placed.end()) e.placed.push_back(node);
+  if (e.scene) e.lay_out(node);
+  e.forget(node);  // whatever reads the node, transitively, may change
   return true;
 }
 

@@ -212,6 +212,7 @@ class Call:
         shaped as `Node.base` gives it."""
         from palladion.core.nodes import Components
 
+        self._require_drawing(node, prop)
         comps = self.read(node, prop)
         return comps[0] if len(comps) == 1 else Components(comps)
 
@@ -235,6 +236,7 @@ class Call:
         from palladion.mobject.style import STROKE_WIDTH_UNIT
         from palladion.theme.colors import _computed
 
+        self._require_drawing(h, name)
         r = self.view(h)
         if name in r._paint:
             v = r._paint[name]
@@ -284,6 +286,7 @@ class Call:
         return r.style
 
     def background_of(self, h) -> dict:
+        self._require_drawing(h, "the background stroke")
         r = self.view(h)
         if r.background is None:
             r.background = dict(h.__dict__["_background"])
@@ -301,22 +304,29 @@ class Call:
         self.view(h)._values["value"] = tuple(fold(c) for c in components)
 
     def z_index(self, h):
+        self._require_drawing(h, "z_index")
         if h.node is None:
             return h.__dict__.get("_z_index", 0)
         return self.read(h.node, "z_index")[0]
 
     def visible(self, h):
+        self._require_drawing(h, "visibility")
         if h.node is None:
             return h.__dict__.get("_visible", True)
         return self.read(h.node, "visible")[0] != 0
 
+    def _require_drawing(self, h, what: str) -> None:
+        """The retired node still has readable properties, but none describe the morph."""
+        if self.role_change is not None and (start := self.role_change(h)) is not None:
+            self.refuse(UpdaterRefused(
+                f"{self.who()} reads {what} of {h!r}, whose drawing changed in a Transform at frame {start}. "
+                "Python cannot sample the displayed morph. Use a live attachment outside the step for its box, "
+                "or drive both the drawing and the step from a common tracker."))
+
     def boxes(self, h, which: str) -> list:
         """The box (`"anchor"` or `"points"`) of each carrier of `h` as the call has it: read
         through the source, then the call's journalled edits (`_View._box`)."""
-        if self.role_change is not None and (start := self.role_change(h)) is not None:
-            self.refuse(UpdaterRefused(
-                f"{self.who()} reads the box of {h!r}, whose drawing changed in a Transform at frame {start}. "
-                "Python cannot sample the displayed morph. Use a live attachment outside the step instead."))
+        self._require_drawing(h, "the box")
         out = []
         for m in h._carriers():
             self._refuse_laid_out(m)
@@ -439,6 +449,7 @@ class Call:
         coordinates)."""
         from palladion.mobject.membership import owner_of
 
+        self._require_drawing(h, "the points")
         node = h.node
         if h._pts.dtype == object:
             self.refuse(UpdaterRefused(f"{self.who()} reads the points of {h!r}, whose points are expressions, "

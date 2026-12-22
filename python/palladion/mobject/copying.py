@@ -4,7 +4,8 @@ A copy of a handle is a new handle whose node, and each node of its family, is a
 core node with the same properties and resources, unkeyed (a key names one node, and
 the original keeps it) and with no clips (the timeline acts on nodes it names). A
 handle met twice in one family is copied once, so the copy shares as the original
-does. Expressions are values and are shared.
+does. Expressions are shared except for reads within a copied family, which follow
+the corresponding copies.
 """
 
 from __future__ import annotations
@@ -54,11 +55,18 @@ def _copy_value(v, memo: dict):
     if isinstance(v, Node):
         return copy_node(v, memo)
     if isinstance(v, np.ndarray):
-        return v.copy()
+        result = v.copy()
+        if v.dtype == object:
+            for i, x in enumerate(v.flat):
+                result.flat[i] = _copy_value(x, memo)
+        return result
     if isinstance(v, list):
         return [_copy_value(x, memo) for x in v]
-    if isinstance(v, tuple) and any(isinstance(x, (Mobject, Node)) for x in v):
-        return tuple(_copy_value(x, memo) for x in v)
+    if isinstance(v, tuple):
+        values = tuple(_copy_value(x, memo) for x in v)
+        if all(a is b for a, b in zip(values, v, strict=True)):
+            return v
+        return type(v)(*values) if hasattr(v, "_fields") else values
     if isinstance(v, dict):
         return {k: _copy_value(x, memo) for k, x in v.items()}
     return v
@@ -89,7 +97,7 @@ def _copy_handle(handle, memo: dict):
     memo[id(handle)] = new
     new.__dict__["_parents"] = {}  # first: a copy reached again through its own values links to it
     for name, v in list(vars(handle).items()):
-        if name == "_members_view":  # the copy makes its own when read
+        if name in ("_members_view", "_slot_owner", "_cut_view"):  # no cached views or external slot links
             continue
         if name in ("_taken_by", "_read_only", "_named", "_edits"):  # a copy is a new handle: not taken, named
             # by no item, and the author's to write
@@ -221,6 +229,81 @@ def copy_at_poses(handle, family, poses: dict, memo: dict):
         _alias(real, new, memo)
 
     return copy_placed(handle, memo, family=family)
+
+
+def rebind_reads(memo: dict) -> None:
+    """Close an author's copy over its own drawing, once all aliases are known.
+
+    A read names both a physical node and, for a live box, the role that a
+    Transform follows. Rebind both, including reads in geometry the handle
+    may lower again. A reference outside the copy remains live. Revisit
+    earlier copies in the same deepcopy: a follower can precede its leader.
+    Internal shadows and compiler copies are not new authoring graphs.
+    """
+    from dataclasses import replace
+
+    from palladion import expr as X
+    from palladion.core.nodes import ReadTarget
+    from palladion.expr.containers import expressions, mapped
+
+    from .animate import RoleBox
+    from .collection import projection
+    from .handle import Mobject
+    from .membership import members_now
+
+    roles, proved = {}, set()
+
+    def role_of(h):
+        if id(h) in memo:
+            return memo[id(h)]
+        if h.node is not None:
+            return h
+        # A temporary selection (Group(a, b).live) is not itself a
+        # member of the copy. Its reduction still follows the copied roles.
+        if id(h) not in roles:
+            old = members_now(h)
+            now = [role_of(m) for m in old]
+            roles[id(h)] = projection(h, now) if any(a is not b for a, b in zip(old, now)) else h
+        return roles[id(h)]
+
+    def leaf(e):
+        if e.op != X.Op.Read or not isinstance(e.owner, ReadTarget):
+            return None
+        r = e.owner
+        node = memo.get(id(r.node), r.node)
+        frame = memo.get(id(r.frame), r.frame)
+        if r.channel == "world" and node is not r.node and id(node) not in proved:
+            from .constant_points import copy_world_reads
+
+            copy_world_reads(r.node, node, memo)
+            proved.add(id(node))
+        if isinstance(r, RoleBox):
+            role = role_of(r.role)
+            if role is not r.role:
+                return X.read(replace(r, node=node, frame=frame, role=role))
+        if node is not r.node or frame is not r.frame:
+            return X.read(replace(r, node=node, frame=frame))
+        return None
+
+    seen, roots, fields = set(), [], []
+    for obj in memo.values():
+        if not isinstance(obj, (Mobject, Node)) or id(obj) in seen:
+            continue
+        seen.add(id(obj))
+        for name, value in vars(obj).items():
+            if name.startswith("_") and name not in ("_props", "_pts", "_style", "_background", "_correction"):
+                continue
+            before = len(roots)
+            expressions(value, roots)
+            if len(roots) != before:
+                fields.append((obj, name, value))
+    if roots:
+        changes = {id(e): r for e, r in zip(roots, X.replace_leaves(roots, leaf), strict=True) if r is not e}
+        if changes:
+            # The typeset correction and the translation it marks share one tuple.
+            containers = {}
+            for obj, name, value in fields:
+                vars(obj)[name] = mapped(value, changes, containers)
 
 
 def _handles(handle) -> list:

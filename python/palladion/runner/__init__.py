@@ -56,7 +56,7 @@ bound words, of which only `trust: cue` ones place anything (the narration vocab
 The SDK has no file reference yet: when it gains one, it joins `_scoped`.
 
 `--rehearse` builds and renders such a scene before its speech is bought: each unbound narration
-plays silence with estimated word times (`palladion.narration.rehearsal`), a bound one its own
+gets silence with estimated word times (`palladion.narration.rehearsal`), a bound one keeps its own
 recording. It writes to `<stem>.rehearsal.out/` unless `--out` says otherwise, its video is
 `<stem>.rehearsal.mp4` wherever it goes, it names what it
 estimated in the report (`rehearsal`), and changes nothing in the lock directory; without the

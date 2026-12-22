@@ -48,6 +48,7 @@ from __future__ import annotations
 import copy
 import itertools
 import numbers
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -69,7 +70,7 @@ from .edits import name as _named
 from . import stepping as _stepping
 from .lowering import _check_move, _composed, _from_current, _placement_changes, _toward, _toward_arc
 from .placement import OWN_READS_LIVE
-from .style import STROKE_WIDTH_UNIT, _one_value, _paint_color
+from .style import STROKE_WIDTH_UNIT, _one_value, _paint_color, undrawn_field
 from .values import Lin, as_point, fold, is_expr, lin_mid, lin_reduce, point, split_constant
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
@@ -690,9 +691,11 @@ def _recorded(x):
         return x
     if isinstance(x, np.ndarray):
         return x.copy()
-    if type(x) in (list, tuple, set, frozenset):
+    if type(x) in (tuple, set, frozenset):
         return type(x)(_recorded(y) for y in x)
-    if type(x) is dict:
+    if isinstance(x, Sequence) and not isinstance(x, (str, bytes, tuple)):
+        return [_recorded(y) for y in x]
+    if isinstance(x, dict):
         return {k: _recorded(y) for k, y in x.items()}
     if isinstance(x, tuple) and hasattr(x, "_make"):  # a named tuple
         return type(x)._make(_recorded(y) for y in x)
@@ -754,6 +757,13 @@ def _membership(real, name: str, via: str = ".animate") -> Exception:
 
 
 # -- views --------------------------------------------------------------------------------------
+@dataclass(frozen=True)
+class _StyleRead:
+    """An undrawn opacity at the start of an edit. No node or clip."""
+    handle: object
+    name: str
+
+
 @dataclass(frozen=True, eq=False, repr=False)
 class RoleBox(ReadTarget):
     """A handle's live box, distinct from a raw read of its authored node.
@@ -1545,6 +1555,23 @@ class _View:
         v = self._real.node.read(MATERIAL_PAINT[name] if material else name, 0, captured=self._vs.captured)
         return v * (1 / STROKE_WIDTH_UNIT) if name == "stroke_width" else v
 
+    def _set_background(self, key, value):
+        super()._set_background(key, value)
+        self.__dict__.setdefault("_undrawn_paint", set()).add("background_stroke_" + key)
+
+    def fade(self, darkness=.5, family=True):
+        # The background stroke and a collection's own style have no clips.
+        # Read their starting record unless already written in this chain.
+        if self._vs.builder is not None and (family or not self._own_alone()):
+            props = ["background_stroke_opacity"]
+            if not self._paints() and not self._material():
+                props.extend(("fill_opacity", "stroke_opacity"))
+            for name in props:
+                if name not in self.__dict__.get("_undrawn_paint", ()):
+                    record, key = undrawn_field(self, name)
+                    record[key] = X.read(_StyleRead(self._real, name))
+        return super().fade(darkness, family)
+
     def fade_to(self, color, alpha, family: bool = True):
         """Manim's `fade_to`: fill and stroke both become the blend, `alpha` of the way to
         `color`, of the one colour Manim's `get_color` reads: the fill's, or the stroke's
@@ -1642,6 +1669,9 @@ class _View:
                                       "package draws: paint the shapes it holds instead")
         else:
             self._style[name] = value
+            # A collection has no clip of its own, but a script can read
+            # its paint record. Record actual writes, including resets.
+            self.__dict__.setdefault("_undrawn_paint", set()).add(name)
 
     @property
     def z_index(self):
@@ -1781,13 +1811,13 @@ def _toward_changes(builder: AnimationBuilder, index: int, count: int, node, tar
     out = []
     for prop, target in targets:
         if prop in points and arc is not None:
-            out.append(Change(node, prop, _toward_arc(target, r_of, arc)))
+            out.append(Change(node, prop, _toward_arc(target, r_of, arc), destination=target))
             continue
         numbers = all(isinstance(c, float) for c in target)
         tween = None
         if numbers and (count <= 1 or builder.lag_ratio == 0):
             tween = (_from_current(), target if len(target) > 1 else target[0], builder.rate_func)
-        out.append(Change(node, prop, _toward(target, r_of), tween=tween))
+        out.append(Change(node, prop, _toward(target, r_of), tween=tween, destination=target))
     return out
 
 

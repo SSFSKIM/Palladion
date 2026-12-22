@@ -104,6 +104,13 @@ std::optional<std::vector<NodeFacts>> facts_through_reads(const schema::ScenePac
                                                           std::span<const NodeFacts> facts,
                                                           ir::Diagnostics& diagnostics);
 
+/// Evaluates outputs whose binding time is Constant through the reads they reach, before any
+/// solve: a read of a base value nothing animates is resolved, in turn. Nothing for outputs that
+/// reach a world or box read, or anything else the build does not know yet. `package` and
+/// `graph` outlive the returned function, which keeps what it has resolved.
+std::function<std::optional<std::vector<double>>(std::span<const std::uint32_t>)> constant_evaluator(
+    const schema::ScenePackage& package, const Graph& graph);
+
 /// The expressions evaluation computes a node's values from, the ones facts_through_reads
 /// carries into a read of it: per property, its base value and every clip on its track
 /// (a tween's ends and rate, a clip's value or map, a spring's target); per node, its
