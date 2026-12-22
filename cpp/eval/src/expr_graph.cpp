@@ -1,6 +1,7 @@
 #include "palladion/eval/expr_graph.h"
 
 #include "palladion/eval/resources.h"
+#include "node_marks.h"
 
 #include <algorithm>
 #include <bit>
@@ -19,6 +20,40 @@ std::vector<std::uint32_t> ExprNode::operands() const {
     if (o != kNone) out.push_back(o);
   return out;
 }
+
+// ------------------------------------------------------------------ marks
+
+namespace {
+thread_local std::uint64_t t_slots_cleared = 0;
+}  // namespace
+
+std::uint64_t NodeMarks::slots_cleared() { return t_slots_cleared; }
+
+std::vector<std::unique_ptr<NodeMarks::Table>>& NodeMarks::free_tables() {
+  thread_local std::vector<std::unique_ptr<Table>> tables;
+  return tables;
+}
+
+NodeMarks::NodeMarks(std::size_t size) {
+  auto& tables = free_tables();
+  if (tables.empty()) {
+    table_ = std::make_unique<Table>();
+  } else {
+    table_ = std::move(tables.back());
+    tables.pop_back();
+  }
+  if (table_->slots.size() < size) {
+    t_slots_cleared += size - table_->slots.size();
+    table_->slots.resize(size);
+  }
+  if (++table_->walk == 0) {  // wrapped: an old mark could pass for this walk's
+    t_slots_cleared += table_->slots.size();
+    std::fill(table_->slots.begin(), table_->slots.end(), Slot{});
+    table_->walk = 1;
+  }
+}
+
+NodeMarks::~NodeMarks() { free_tables().push_back(std::move(table_)); }
 
 Graph from_schema(const schema::ExprGraph* graph) {
   Graph g;

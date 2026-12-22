@@ -1521,6 +1521,8 @@ bool layout_avoid(ir::PackageBuild& build, ir::Diagnostics& d, bool avoids, Avoi
     if (!placed_ok) return report(false);
   }
 
+  g_last.scenes = range->work().scenes;
+
   // Warnings of re-choice spans that show nothing of their own.
   for (const Avoider& a : avoiders)
     for (std::size_t k = 1; k < a.keys.size(); ++k) {

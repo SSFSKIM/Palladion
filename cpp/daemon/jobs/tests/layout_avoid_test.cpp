@@ -915,6 +915,45 @@ TEST(LayoutAvoid, ALaterNodeAvoidsAnEarlierOneWhereItWasPlaced) {
   EXPECT_EQ(jl::last_avoid_work().places, 1u);
 }
 
+// A chain: each label's obstacle takes, once, where the label before it was placed, so each choice
+// needs a value of the scene at an instant that the placement before it changed. Label k's obstacle
+// stands beside it at its predecessor's x, over the label's first candidate (x = 0) or its second
+// (x = 3), so the choices alternate; from a scene without the last placement every predecessor would
+// stand at its authored x = 0, and every label would take 3. One scene evaluator serves them all:
+// making one prepares the whole package, so one per avoiding node costs the square of a video's length.
+TEST(LayoutAvoid, AChainOfPlacementsIsReadFromOneScene) {
+  for (const int count : {4, 16}) {
+    SCOPED_TRACE(count);
+    et::Package p;
+    const std::uint32_t lead = p.frames(5), span = p.frames(10);
+    p.t().root = p.seq({lead, span});
+    std::vector<std::uint32_t> labels;
+    std::vector<double> want;
+    const std::uint32_t still = square(p, 0.2);
+    filled(p, still);
+    for (int k = 0; k < count; ++k) {
+      std::uint32_t o = still;
+      if (k > 0) {
+        // Between the two candidates and far above until its clip starts, then at (its predecessor's x, k).
+        o = square(p, 0.2, {1.5, 50});
+        filled(p, o);
+        progress(p, o, P::Translation, span,
+                 {captured(p, labels.back(), S::ReadChannel::World, 12), p.b.constant(double(k)), p.b.constant(0)});
+      }
+      const std::uint32_t label = square(p, 0.2);
+      avoid(p, label, {{0, double(k)}, {3, double(k)}}, {o});
+      labels.push_back(label);
+      want.push_back(k % 2 == 0 ? 3.0 : 0.0);
+    }
+    ir::Diagnostics d;
+    auto x = run(p, d);
+    ASSERT_TRUE(x) << et::messages(d);
+    for (int k = 0; k < count; ++k) expect_origins(*x, labels[std::size_t(k)], {{0, {want[std::size_t(k)], double(k)}}});
+    EXPECT_EQ(jl::last_avoid_work().places, std::uint32_t(count - 1));
+    EXPECT_EQ(jl::last_avoid_work().scenes, 1u);
+  }
+}
+
 // What the pass refuses before it chooses: a container that avoids, an item in a flow, an obstacle
 // that is the node's own parent, an obstacle that reads a later avoiding node, and a re-choice pose
 // on a node that does not avoid.
