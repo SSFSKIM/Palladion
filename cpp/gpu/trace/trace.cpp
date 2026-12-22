@@ -90,10 +90,25 @@ struct TraceList;
 
 struct TraceDevice::Backend final : detail::BackendImpl {
     DeviceFacts facts_;
+    // As on a discrete GPU: what the host writes or reads back through is the host's own memory.
+    static constexpr uint32_t kCounted = ((1u << detail::kMemKinds) - 1) & ~(1u << int(detail::MemKind::Staging) |
+        1u << int(detail::MemKind::Stream) | 1u << int(detail::MemKind::Readback));
+    uint64_t countedBytes() const {  // under m
+        uint64_t n = 0;
+        for (const auto& [id, a] : live) n += kCounted >> int(a.kind) & 1 ? a.size : 0;
+        return n;
+    }
     std::optional<MemoryBudget> memoryBudget() override {
-        std::lock_guard<std::mutex> l(m);
-        if (!systemBudget) return std::nullopt;
-        return MemoryBudget{*systemBudget, liveBytes};
+        std::optional<MemoryBudget> b;
+        std::function<void()> then;
+        {
+            std::lock_guard<std::mutex> l(m);
+            if (!systemBudget) return b;
+            b = MemoryBudget{*systemBudget, countedBytes(), kCounted};
+            then.swap(budgetRead);
+        }
+        if (then) then();
+        return b;
     }
     bool runsNoKernel() const override { return true; }
     bool suspendsRenderPasses() const override { return true; }  // modelled: the core's checks are what it shows
@@ -125,6 +140,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     uint64_t throwAfter = ~uint64_t(0);    // allocations still answered before one throws (throwOnAllocate)
     uint64_t liveBytes = 0;
     std::optional<uint64_t> systemBudget;  // TraceDevice::memoryBudget
+    std::function<void()> budgetRead;      // TraceDevice::onMemoryBudgetRead
     Serial holdUntil = 0;  // testing (holdFrees): frees answer this serial until it has ended
     std::atomic<bool> coreCounts{false};  // testing (releasesCountedByCore): countsReleases false, free counts nothing
     uint64_t heldFrees = 0;
@@ -863,6 +879,16 @@ void TraceDevice::capMemory(uint64_t bytes) {
 void TraceDevice::memoryBudget(std::optional<uint64_t> bytes) {
     std::lock_guard<std::mutex> l(backend_->m);
     backend_->systemBudget = bytes;
+}
+
+uint64_t TraceDevice::budgetedBytes() const {
+    std::lock_guard<std::mutex> l(backend_->m);
+    return backend_->countedBytes();
+}
+
+void TraceDevice::onMemoryBudgetRead(std::function<void()> then) {
+    std::lock_guard<std::mutex> l(backend_->m);
+    backend_->budgetRead = std::move(then);
 }
 
 void TraceDevice::systemMemory(detail::SystemMemory level) { backend_->core->systemMemory(level); }

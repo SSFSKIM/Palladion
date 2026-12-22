@@ -829,7 +829,8 @@ struct SurfaceAnswer {
 //    Each pool is trimmed to a floor of 16 MiB, its most recently used chunks staying, and the staging and kept ranges
 //    together to another.
 //  - the system short of memory, other programs' use included, where the backend hears it (Metal: the system's memory
-//    pressure, read as the device opens and followed from then; Vulkan: not heard). At its warning level the time above
+//    pressure, read as the device opens and followed from then; Vulkan hears no level, but reads a budget: Room, "The
+//    system's budget"). At its warning level the time above
 //    is at most DeviceOptions::reclaimWarnedIdleMs. At its critical level all idle memory is freed as for a device
 //    refusal, by the first reclaim step after the level arrives (none, if the level has gone by then), and while it
 //    lasts the time is at most 250 ms and no floor is kept.
@@ -864,22 +865,25 @@ struct SurfaceAnswer {
 // which is called at once. A placement's undo always answers that ticket: its request is its frame's room as its make
 // found it, which may have come back since, so its retry decides against the new limit. Nothing is protected, assigned
 // or earmarked, and no waiter holds or frees anything. Chunks go to their free for four reasons only: a batch's
-// shortfall; a lowered limit's excess (Budget::setLimit), or what the system's budget no longer covers (below); the
-// device's refusals (pressure on every pool, spent by the
-// next step, which frees every pool's idle chunks and the idle staging and kept ranges); and the trim past the floor
-// once the device has been idle for its time.
-// The system's budget, where the driver tells it (VK_EXT_memory_budget: what the process may hold now): each reclaim
-// step reads it, and none is read between steps. Once the process holds more, the idle staging, the kept ranges and as
-// much idle frame memory as it takes go, and new frames are held to what is left, instead of the frame budget's limit,
-// until the limit fits again: read each second meanwhile by the device's own thread. That bound is an estimate's, so it
-// never refuses for good: a larger frame is admitted alone, and an admitted frame's growth goes by the limit.
+// shortfall; a lowered limit's excess (Budget::setLimit); the device's refusals (pressure on every pool, spent by the
+// next step, which frees every pool's idle chunks and the idle staging and kept ranges), or the system's budget passed
+// (below); and the trim past the floor once the device has been idle for its time.
+// The system's budget, where the driver tells one (VK_EXT_memory_budget: what the process may hold now of the heap the
+// GPU's own memory comes from): each reclaim step reads it, and none is read between steps. It counts that heap's
+// memory alone, on a discrete GPU neither staging nor readback memory. While the process holds more than it, a step
+// frees everything idle of that heap. From then new frames are held to what is left of it beside the other frames',
+// and idle chunks beyond that go, until the frame budget's limit fits again. Meanwhile the device's reclaim thread
+// reads it once a second; on a device without one, each Device::reclaim its owner calls does. The bound is an
+// estimate's, so it refuses nothing for good: a frame larger than it waits until no other frame has memory of that
+// heap, and an admitted frame's growth goes by the limit. The budget's rise is a marked change (below).
 // Refusals (the fourth form; Refusal, RoomTicket). Every refusing entry answers with a Refusal, returned with the
 // refusal: None, Wait with a ticket, OwnEvent naming the caller's own event, or Never. An attempt meets its obstacles
 // in its entry's order and the first one met names its ticket, which is called by that obstacle's events alone:
 //  - its root's room (Bound: the frame pool's bound; Budget: its chain's credit; Surface: a busy surface; Growth: a
 //    waiting growth on its chain): on a marked change under its root since the refusal (a credit; a reservation
 //    released without a commit; a chunk lent, taken or being made going idle or back; device memory released and
-//    acknowledged, a refused call's own included; the limit changed; a surface freed; a growth that stops waiting), or
+//    acknowledged, a refused call's own included; the limit changed; the system's budget read higher, while new frames
+//    are held to it; a surface freed; a growth that stops waiting), or
 //    a lowered limit that makes its request impossible (its retry then answers never). What takes room is not marked
 //    (a commit, a placement's reservation, a growth granted, a free started): it returns none.
 //  - the device (Device: the device refused a make after the call's reservation): on a non-speculative return (memory

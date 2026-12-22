@@ -580,8 +580,9 @@ TEST(Budget, AMetalDeviceHearsTheSystemsMemoryLevel) {
 #endif
 }
 
-// A Vulkan device whose driver tells the system's budget reads it at a reclaim step, its own use of it included; no
-// other backend says one.
+// A Vulkan device whose driver has VK_EXT_memory_budget reads the budget at a reclaim step, and memory it makes shows in
+// what the process holds; no other backend says one. What a reading does to the pool is the trace device's to show
+// (core_test.cpp, FramePool.ItsBound...), where the case says what the system gives.
 TEST(Budget, AReclaimStepReadsWhatTheSystemLetsTheProcessHold) {
     PLD_GPU_OPEN(d, testkit::options());
     auto read = [&] {
@@ -590,18 +591,26 @@ TEST(Budget, AReclaimStepReadsWhatTheSystemLetsTheProcessHold) {
         return std::pair(s.systemBudget, s.systemUsed);
     };
     const auto [budget, used] = read();
-    if (d->facts().backend != Backend::Vulkan || !testkit::runsKernels(*d)) {
+    // The manifest's word for the extension is the driver's list, not what the backend made of it.
+    const bool told = d->facts().backend == Backend::Vulkan && testkit::runsKernels(*d) &&
+                      testkit::manifest(*d).find("\"VK_EXT_memory_budget\":true") != std::string::npos;
+    if (!told) {
         EXPECT_EQ(budget + used, 0u);
         return;
     }
-    if (!budget) GTEST_SKIP() << "the driver has no VK_EXT_memory_budget";
-    auto held = d->product(d->derivedBudget(), {{SlotKind::Bytes, 64 * kMiB, {}, "a"}}, "held");
+    ASSERT_GT(budget, 0u) << "the driver has the extension and the step read nothing";
+    constexpr uint64_t kHeld = 64 * kMiB, kGrain = 4 * kMiB;  // a driver counts in its own blocks
+    auto held = d->product(d->derivedBudget(), {{SlotKind::Bytes, kHeld, {}, "a"}}, "held");
     ASSERT_NE(held->state(), ProductState::Refused);
     const auto [later, more] = read();
     std::printf("[ budget   ] %s: %.1f of %.1f MiB held, then with 64 MiB made %.1f of %.1f MiB\n",
                 d->facts().adapter.c_str(), double(used) / double(kMiB), double(budget) / double(kMiB),
                 double(more) / double(kMiB), double(later) / double(kMiB));
     EXPECT_GT(later, 0u);
+    // lavapipe reports the whole machine's memory in use, and memory no page of which is touched is not in use yet: an
+    // allocation need not show there, and others' do.
+    if (d->facts().executor == Executor::Cpu) std::printf("[ budget   ] a CPU driver: its use is the machine's, not compared\n");
+    else EXPECT_GE(more + kGrain, used + kHeld) << "memory the device made is not in what the process holds";
     EXPECT_EQ(d->errorCount(), 0u);
 }
 

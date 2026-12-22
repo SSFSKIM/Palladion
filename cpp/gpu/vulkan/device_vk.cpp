@@ -428,18 +428,22 @@ public:
     bool init(const DeviceOptions&, std::string* error);
 
     DeviceFacts facts() const override { return facts_; }
-    // The device-local heap the system gives the most of.
+    // Of the heap scratch memory comes from. The kinds beside it on the heap are those whose first choice of memory type
+    // is there: on a discrete GPU not the staging and readback memory, which is the host's.
     std::optional<MemoryBudget> memoryBudget() override {
         if (!tellsBudget) return std::nullopt;
+        const auto heapOf = [&](MemKind k) {
+            const uint32_t t = bufferType(k, ~0u);
+            return t == ~0u ? ~0u : memProps.memoryTypes[t].heapIndex;
+        };
+        const uint32_t heap = heapOf(MemKind::Scratch);
+        if (heap == ~0u) return std::nullopt;
         VkPhysicalDeviceMemoryBudgetPropertiesEXT bp{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
         VkPhysicalDeviceMemoryProperties2 mp{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2};
         mp.pNext = &bp;
         vkGetPhysicalDeviceMemoryProperties2(phys, &mp);
-        MemoryBudget b;
-        for (uint32_t h = 0; h < memProps.memoryHeapCount; ++h)
-            if ((memProps.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) && bp.heapBudget[h] > b.budget)
-                b = {bp.heapBudget[h], bp.heapUsage[h]};
-        if (!b.budget) return std::nullopt;
+        MemoryBudget b{bp.heapBudget[heap], bp.heapUsage[heap], 0};
+        for (size_t k = 0; k < kMemKinds; ++k) b.kinds |= heapOf(MemKind(k)) == heap ? 1u << k : 0;
         return b;
     }
     bool allocate(MemKind, uint64_t bytes, Allocation& out) override;
@@ -595,6 +599,7 @@ public:
 
 private:
     uint32_t memoryType(uint32_t bits, std::initializer_list<VkMemoryPropertyFlags> prefs) const;
+    uint32_t bufferType(MemKind, uint32_t bits) const;  // the memory type a buffer of the kind takes among `bits`
     bool makeBuffer(MemKind, uint64_t bytes, VkBuf& out);
     void destroyBuffer(VkBuf&);
     uint32_t takeSlot();
@@ -1318,11 +1323,30 @@ uint32_t VkBackend::memoryType(uint32_t bits, std::initializer_list<VkMemoryProp
     return ~0u;
 }
 
+uint32_t VkBackend::bufferType(MemKind kind, uint32_t bits) const {
+    constexpr VkMemoryPropertyFlags L = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, V = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT,
+                                    C = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, H = VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+    switch (kind) {
+        case MemKind::Readback: return memoryType(bits, {V | C | H, V | C});
+        case MemKind::Staging: return memoryType(bits, {V | C});
+        case MemKind::Stream: return memoryType(bits, {L | V | C, V | C});
+        // What the host writes (Resident: ResidentRange::cpu, a staged copy's target) keeps the host-visible
+        // device-local type. What only the GPU touches (scratch, products, surfaces) takes plain device-local memory:
+        // the driver gives the host-visible device-local type about 10.5 GB of a 24.15 GB heap on the L4 (driver
+        // 615.71.10), reported by neither the heap size nor the budget extension, so a frame budget of half the heap
+        // was refused inside it. Under poison they keep a host view, which the binding's fill writes. On unified
+        // memory (lavapipe, KosmicKrisp) every device-local type is host-visible, so nothing changes there.
+        case MemKind::Resident:
+        case MemKind::ResidentIndex: return memoryType(bits, {L | V | C, L});
+        default:
+            return poison ? memoryType(bits, {L | V | C, L}) : memoryType(bits, {L});
+    }
+}
+
 bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
     const uint64_t size = std::max<uint64_t>(bytes, 256);
     out.kind = kind, out.size = size;
-    constexpr VkMemoryPropertyFlags L = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, V = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT,
-                                    C = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, H = VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+    constexpr VkMemoryPropertyFlags L = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, V = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
     VkMemoryRequirements req;
     if (kind == MemKind::Textures) {
         out.images = true;
@@ -1343,23 +1367,7 @@ bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
     countDriver(DriverOp::Made, DriverClass::Buffer);
     if (vkCreateBuffer(dev, &bci, nullptr, &out.buffer) != VK_SUCCESS) return false;
     vkGetBufferMemoryRequirements(dev, out.buffer, &req);
-    uint32_t type = ~0u;
-    switch (kind) {
-        case MemKind::Readback: type = memoryType(req.memoryTypeBits, {V | C | H, V | C}); break;
-        case MemKind::Staging: type = memoryType(req.memoryTypeBits, {V | C}); break;
-        case MemKind::Stream: type = memoryType(req.memoryTypeBits, {L | V | C, V | C}); break;
-        // What the host writes (Resident: ResidentRange::cpu, a staged copy's target) keeps the host-visible
-        // device-local type. What only the GPU touches (scratch, products, surfaces) takes plain device-local memory:
-        // the driver gives the host-visible device-local type about 10.5 GB of a 24.15 GB heap on the L4 (driver
-        // 615.71.10), reported by neither the heap size nor the budget extension, so a frame budget of half the heap
-        // was refused inside it. Under poison they keep a host view, which the binding's fill writes. On unified
-        // memory (lavapipe, KosmicKrisp) every device-local type is host-visible, so nothing changes there.
-        case MemKind::Resident:
-        case MemKind::ResidentIndex: type = memoryType(req.memoryTypeBits, {L | V | C, L}); break;
-        default:
-            type = poison ? memoryType(req.memoryTypeBits, {L | V | C, L}) : memoryType(req.memoryTypeBits, {L});
-            break;
-    }
+    const uint32_t type = bufferType(kind, req.memoryTypeBits);
     if (type == ~0u) {
         vkDestroyBuffer(dev, out.buffer, nullptr);
         out.buffer = VK_NULL_HANDLE;
