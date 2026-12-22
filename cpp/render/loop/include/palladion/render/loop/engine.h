@@ -285,7 +285,7 @@ class Engine {
   void doRecord(const Effect& e);
   bool remakeForRecord(const Effect&, Event&);
   std::uint64_t growthFor(const graph::Unit& unit, gpu::Frame& frame);
-  std::uint64_t frameRoom(JobId job) const;  // the most the frame budget can ever give one frame of the job
+  std::uint64_t frameRoom(JobId job) const;  // the most the frame budget gives one frame of the job, once edits are gone
   void registerPlacement(Req req, gpu::RoomTicket ticket = {}, bool product = false);  // empty to recheck
   static bool reclaimFreed(const gpu::Reclaimed&);  // whether this step returned non-speculative memory
   // Under coreM_ and eM_: takes out the attempts whose instances the core is done with; the caller destroys them outside
@@ -343,6 +343,7 @@ class Engine {
   // what the frame pins within the derived budget.
   bool keeps(const AttRt& a, Key key, const graph::ProductRequest& r, bool fits);
   void dropWants(JobRt& j, const Where& at);  // under eM_
+  void trimKept();                            // under eM_
 
   gpu::Device& dev_;
   EngineOptions options_;

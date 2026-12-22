@@ -417,6 +417,7 @@ struct Rig {
   std::unique_ptr<Gpu> gpu;
   std::unique_ptr<Engine> engine;
   std::shared_ptr<JobSource> source;  // null: every position the rig's graph
+  std::vector<std::shared_ptr<TodaySource>> each;  // seedEach's, by position
   Class cls = Class::Master;
   std::uint64_t estimateNs = 0;
 
@@ -486,7 +487,7 @@ struct Rig {
   }
   // A chain with a shared pool of another seed at each position: each publishes its own product.
   void seedEach(std::uint32_t positions) {
-    std::vector<std::shared_ptr<TodaySource>> each;
+    each.clear();
     for (std::uint32_t p = 0; p < positions; ++p) {
       auto gp = std::make_shared<const graph::Graph>(
           graph::test::chain(*w.snapshot(), {{"t.pool_shared", graph::test::seed(p + 1)}}));
@@ -495,7 +496,7 @@ struct Rig {
       each.push_back(std::make_shared<TodaySource>(
           gp, std::make_shared<const graph::Canonical>(std::move(made.canonical)), made.plan));
     }
-    source = std::make_shared<SeededSource>(std::move(each));
+    source = std::make_shared<SeededSource>(each);
   }
   Failure end() {
     if (!engine->wait(kJob, 30s)) {
@@ -1010,24 +1011,85 @@ TEST(SinkLoop, HoldRefusedInTheHookGoesColdWithoutALoan) {
   expectDelivered(r, 4);
 }
 
-// A cold replay has the units its position had: a product the first attempt kept is kept again, though the engine
-// remembers it as kept a moment ago (the core's marks for the replay name units, Position::noLoanUnits).
+// A sink whose ring of one surface stays taken until `free()`: its job's second position is described and goes no further.
+class HeldRing final : public Sink {
+ public:
+  std::uint32_t ring() const override { return 1; }
+  std::shared_ptr<gpu::Surface> surface(std::uint32_t) override { return nullptr; }
+  void onRelease(std::function<void(std::uint32_t)> wake) override { wake_ = std::move(wake); }
+  void commit(const Output& o) override {
+    bool now = false;
+    {
+      std::lock_guard l(m_);
+      now = free_;
+      if (!now) held_ = o.surface;
+    }
+    if (now && o.surface >= 0) wake_(std::uint32_t(o.surface));
+  }
+  void free() {
+    std::int32_t held = -1;
+    {
+      std::lock_guard l(m_);
+      free_ = true;
+      held = std::exchange(held_, -1);
+    }
+    if (held >= 0) wake_(std::uint32_t(held));
+  }
+  bool drain() override { return false; }
+  std::uint32_t finish() override { return 0; }
+
+ private:
+  std::mutex m_;
+  std::function<void(std::uint32_t)> wake_;
+  bool free_ = false;
+  std::int32_t held_ = -1;
+};
+
+// A cold replay has the units its position had: a product the first attempt kept is kept again, though by then another
+// described position wants it (the core's marks for the replay name units, Position::noLoanUnits).
 TEST(SinkLoop, AColdReplayKeepsWhatItsPositionKept) {
   std::mutex m;
   std::vector<std::size_t> units;
+  Rig* rig = nullptr;
+  const auto other = std::make_shared<HeldRing>();
   Rig r(true, 0, 0, [&](EngineOptions& o) {
     o.publishAll = false;
     o.refuseHold = [&](std::uint32_t, std::uint32_t, bool noLoan) { return !noLoan; };
-    o.onInstance = [&](JobId, std::uint32_t, bool, const graph::Instance& i) {
-      std::lock_guard l(m);
-      units.push_back(i.units.size());
+    o.onInstance = [&](JobId job, std::uint32_t, bool, const graph::Instance& i) {
+      if (job != kJob) return;
+      bool first = false;
+      {
+        std::lock_guard l(m);
+        first = units.empty();
+        units.push_back(i.units.size());
+      }
+      if (!first) return;
+      // The other job's second position wants what this one keeps.
+      EngineJob j;
+      j.spec.id = kJob + 1;
+      j.spec.window = 2;
+      j.spec.streams.push_back(StreamSpec{2, 0});
+      j.source = std::make_shared<SeededSource>(std::vector{rig->each.at(1), rig->each.at(0)});
+      j.registry = rig->w.snapshot();
+      j.preset = rig->preset;
+      j.pipelines = rig->w.pipelines();
+      j.sinks.push_back(other);
+      rig->engine->add(std::move(j));
+      const auto until = std::chrono::steady_clock::now() + 10s;
+      while (rig->engine->holding().described < 3 && std::chrono::steady_clock::now() < until)
+        std::this_thread::sleep_for(100us);
+      EXPECT_EQ(rig->engine->holding().described, 3u);
     };
-  });
+  }, {}, /*pool=*/true);
+  rig = &r;
+  r.seedEach(2);
   Collected c;
   r.start(1, 1, c.sink());
   ASSERT_EQ(r.end(), Failure::None) << r.text();
   expectFrames(c, 1);
-  EXPECT_EQ(r.counts().cold, 1u);
+  EXPECT_GE(r.counts().cold, 1u);
+  other->free();
+  EXPECT_TRUE(r.engine->settle(10s));
   std::lock_guard l(m);
   EXPECT_EQ(units, (std::vector<std::size_t>{1, 1}));
 }

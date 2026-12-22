@@ -1911,6 +1911,7 @@ struct ShotRig {
   std::mutex m;
   std::vector<Made> made;
   std::map<std::string, std::uint32_t> drawn;  // works recorded, by implementation
+  std::function<void(std::uint32_t pos)> onWalk;  // as an instantiation sizes the frame's first view, before it asks for a product
   Rig r;
 
   static constexpr std::uint32_t kPools = 3;
@@ -1928,6 +1929,12 @@ struct ShotRig {
               for (graph::UseTemplate& u : p.uses) u.parts = 0;
             }
           return f;
+        };
+      if (id == "standin.abuf")
+        x.sizes = [&w, inner = x.sizes](const graph::SizeContext& c) {
+          if (w.onWalk && c.nodes.front()->params.back().u == 0)
+            w.onWalk(test::position_of(regions::FrameContext::from(c.frame)));
+          return inner(c);
         };
       x.record = [&w, id, inner = x.record](graph::RecordContext& c) {
         if (c.template_index == 0 && c.repetition == 0) {
@@ -2178,6 +2185,17 @@ TEST(TraceLoop, AFrameTooLargeForWhatItKeepsIsPublished) {
   run(all);
   const std::uint64_t kept = roomy.of(1).back().charge, published = all.of(1).back().charge;
   ASSERT_LT(published, kept);
+  // An edit reserve held only while an edit is live leaves the kept frame room.
+  {
+    gpu::DeviceOptions device;
+    device.budgets.frame = kept + (1 << 19);
+    ShotRig w(false, device, [](EngineOptions& o) {
+      o.core.reserveForm = ReserveForm::WhileLive;
+      o.core.reserveBytes = 1 << 20;
+    });
+    run(w);
+    EXPECT_EQ(w.of(1).back().units, 1u);
+  }
   for (const std::uint64_t reserve : {std::uint64_t(0), std::uint64_t(1) << 20}) {
     SCOPED_TRACE("edit reserve " + std::to_string(reserve));
     // Under a reserve the budget alone would hold the kept frame, and what a master can get of it would not.
@@ -2295,8 +2313,41 @@ TEST(TraceLoop, ReclaimLooksAtWhatIsHeld) {
   std::printf("[trace] LongJob of %u positions: %zu claims, at most %zu products held, %zu claims looked at\n", kPositions,
               claims, held, looked);
   EXPECT_GT(claims, kPositions);
+  EXPECT_GT(looked, 0u);
   EXPECT_LT(held, 32u);
   EXPECT_LT(looked, 32u);
+}
+
+// The frame is too large for what it keeps, and the one product it publishes (the overlay the position before it kept) is
+// refused by the device: the refusal stands, and is not lost to the second walk, which would then read an overlay nobody
+// makes. The walk after it publishes everything, the overlay included.
+TEST(TraceLoop, AFrameMadeAgainKeepsARefusal) {
+  constexpr std::uint32_t kSteps = 4, kPositions = 2;
+  std::uint64_t limit = 0;
+  for (const bool tight : {false, true}) {
+    gpu::DeviceOptions device;
+    device.budgets.frame = limit;
+    ShotRig w(false, device);
+    std::atomic<bool> forced{false};
+    std::atomic<std::uint32_t> walks{0};
+    w.r.gpu->decide = [&](const std::vector<SubmittedSegment>&) {
+      Decision d;
+      d.overflow = !forced.exchange(true);
+      d.scale = 64;
+      return d;
+    };
+    if (tight)
+      w.onWalk = [&](std::uint32_t pos) {
+        if (pos == 1) w.r.w.td->refuseAllocationsAfter(walks++ == 0 ? 0 : ~0ull);
+      };
+    const auto sink = w.add(1, Class::Master, kSteps, kPositions, 1, kMoving, kStill);
+    w.delivered(1, *sink, kPositions);
+    if (!tight) limit = w.of(1).back().charge * 3 / 4;
+    if (tight) {
+      EXPECT_GE(walks, 2u);
+    }
+    EXPECT_EQ(w.r.w.td->device().errorCount(), 0u);
+  }
 }
 
 // A view that overflows in a frame of one unit: the frame is drawn again in its own frame, and delivered.

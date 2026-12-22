@@ -796,7 +796,8 @@ std::uint64_t Engine::frameRoom(JobId job) const {
   std::lock_guard cl(coreM_);
   std::lock_guard l(eM_);
   const Config& c = core_.config();
-  const bool child = c.reserveForm != ReserveForm::None && jobs_.at(job)->job.spec.cls == Class::Master;
+  // A reserve held only while an edit is live gives the room back: a master's frame waits for it.
+  const bool child = c.reserveForm == ReserveForm::Standing && jobs_.at(job)->job.spec.cls == Class::Master;
   return child ? c.frameLimit - std::min(c.frameLimit, c.reserveBytes) : c.frameLimit;
 }
 
@@ -1188,11 +1189,16 @@ bool Engine::keeps(const AttRt& a, Key key, const graph::ProductRequest& r, bool
     keep = !again && std::all_of(first, last, [&](const auto& w) { return w.second == at; });
   }
   picks.keep[key] = keep;
-  if (keep && before == keptBefore_.end()) {
+  if (keep) {
+    if (before != keptBefore_.end()) keptBefore_.erase(before);
     keptBefore_.emplace_back(key, at);
-    while (keptBefore_.size() > std::max(kKeptBefore, 2 * wants_.size())) keptBefore_.pop_front();
+    trimKept();
   }
   return keep;
+}
+
+void Engine::trimKept() {
+  while (keptBefore_.size() > std::max(kKeptBefore, 2 * wants_.size())) keptBefore_.pop_front();
 }
 
 void Engine::dropWants(JobRt& j, const Where& at) {
@@ -1241,10 +1247,11 @@ void Engine::reclaim() {
     std::lock_guard cl(coreM_);
     std::lock_guard l(eM_);
     drop = takeGone();
-    claimsLooked_ = products_.size();
+    claimsLooked_ = 0;
     for (auto it = products_.begin(); it != products_.end();) {
       const auto& [key, gen] = it->first;
       const auto c = core_.claims().find(key);
+      ++claimsLooked_;
       const bool passed = c != core_.claims().end() &&
                           (gen != c->second.gen || c->second.state == ClaimState::Failed ||
                            c->second.state == ClaimState::Abandoned);
@@ -1349,6 +1356,7 @@ void Engine::reapJob(JobId job) {
     for (std::uint32_t s = 0; s < j->job.spec.streams.size(); ++s) streams.push_back(streams_[j->firstStream + s].get());
     std::swap(gone, j->job);
     while (!j->picks.empty()) dropWants(*j, {job, j->picks.begin()->first.first, j->picks.begin()->first.second});
+    trimKept();  // not at each commit: the described positions are few for a moment then, and the job goes on
     described.swap(j->described);
     j->current.clear();
     j->cancelled.clear();
@@ -2159,8 +2167,9 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
       made = graph::retry(*prev, outcomes, ctx);
     } else {
       made = graph::instantiate(ctx);
-      // A frame its budget can never hold, because of what it keeps: made again with everything published.
-      if (made.instance && resolver->chose && tooLarge(*made.instance)) {
+      // A frame its budget can never hold, because of what it keeps: made again with everything published. Not when a
+      // product was refused: that answer stands, and the walk after it decides again.
+      if (made.instance && resolver->chose && !resolver->walk.error && tooLarge(*made.instance)) {
         made = {};  // its handles go before the second walk asks
         publishAll();
         resolver->restart(e.req);
