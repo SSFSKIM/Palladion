@@ -1,0 +1,45 @@
+// What a job of the frame loop needs beside its source and its sinks, made one way for everything that draws: the
+// daemon and the programs that measure and compare it, so that what is timed is what ships.
+#pragma once
+#include <functional>
+#include <memory>
+#include <string_view>
+
+#include "palladion/gpu/device_class.h"
+#include "palladion/graph/exec.h"
+#include "palladion/graph/preset.h"
+#include "palladion/graph/registry.h"
+#include "palladion/ir/hash.h"
+#include "palladion/render/loop/engine.h"
+#include "palladion/render/regions/composite.h"
+
+namespace palladion::render::source {
+
+// A program's controls. Everything that ships takes them as they are.
+struct Parts {
+  // ActiveTiles: the view's storage goes back tile by tile, and the folds read only what is there.
+  regions::ViewReads reads = regions::ViewReads::Whole;
+  // In place of the folds, and of the output kinds with their fused forms.
+  std::function<void(graph::Registry&)> folds, outputs;
+};
+
+// Every node, form and output a package's frames use on a device class, frozen.
+std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass, const Parts& = {});
+
+// A built-in preset on a device; `change` edits it first (its size, a program's own settings). The three below throw
+// std::runtime_error, by name, for what the device or the registry refuses.
+std::shared_ptr<const graph::ResolvedPreset> make_preset(std::string_view name, const graph::RegistrySnapshot&,
+                                                         gpu::Device&,
+                                                         const std::function<void(schema::PresetT&)>& change = {});
+// Every pipeline of the registry, compiled: the slow part, and the same for every preset.
+std::shared_ptr<const graph::Pipelines> warm_pipelines(const graph::RegistrySnapshot&, gpu::Device&);
+
+// Whose frames these are. The registry's content is the shader pack. The colour code has no hash of its own yet, so the
+// engine's build stands for it: two builds never share an epoch or a colour configuration.
+ir::Hash render_epoch(const ir::Hash& engine_build, const graph::RegistrySnapshot&, gpu::Device&);
+
+// All of it in a job with neither source nor sink.
+loop::EngineJob make_job(gpu::Device&, const ir::Hash& engine_build, std::string_view preset,
+                         const std::function<void(schema::PresetT&)>& change = {}, const Parts& = {});
+
+}  // namespace palladion::render::source

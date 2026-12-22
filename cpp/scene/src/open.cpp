@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <set>
 #include <span>
 
 #include "palladion/ir/container.h"
@@ -39,6 +40,15 @@ std::int64_t OpenedScene::duration() const { return impl_->evaluator->duration()
 const ir::Hash& OpenedScene::package_hash() const { return impl_->container.package_hash; }
 const OpenStages& OpenedScene::stages() const { return impl_->stages; }
 const OpenCounts& OpenedScene::counts() const { return impl_->counts; }
+
+std::vector<ir::Hash> OpenedScene::meshes() const {
+  std::vector<ir::Hash> out;
+  std::set<ir::Hash> seen;
+  for (const auto& n : impl_->e->nodes)
+    if (n.geometry.kind == eval::NodeGeometry::Kind::Mesh && seen.insert(n.geometry.resource).second)
+      out.push_back(n.geometry.resource);
+  return out;
+}
 
 std::shared_ptr<const OpenedScene> OpenedScene::open_file(const std::filesystem::path& path,
                                                           ir::Diagnostics& diagnostics, const OpenOptions& options) {

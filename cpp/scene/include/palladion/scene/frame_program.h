@@ -170,6 +170,10 @@ class OpenedScene {
   };
   std::vector<Run> runs(std::int64_t first, std::int64_t end, std::uint32_t shutter_steps) const;
 
+  /// Every mesh a frame of the scene can draw (Draw3::mesh), each once, in node order: what a renderer
+  /// that keeps meshes on the device can load before its first frame.
+  std::vector<ir::Hash> meshes() const;
+
   /// The resident realizations' counters (D7, D8's counts).
   SlotCounts slot_counts() const;
   /// Empties every resident slot (the control of D7; NA2's forced eviction): later frames realize
