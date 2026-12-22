@@ -891,7 +891,7 @@ TEST(StepTrail, BeforeTheTrailStageABoxOverATrailIsNaN) {
   ir::Diagnostics d;
   EvaluatorOptions options;
   options.defer_missing_bakes = true;
-  auto e = SceneEvaluator::create(*built->container, d, {}, options);
+  auto e = SceneEvaluator::create(*built->container, d, options);
   ASSERT_TRUE(e) << messages(d);
   const EvaluatedScene sc = e->evaluate(e->grid().frame_start(3));
   EXPECT_EQ(sc.nodes[t].geometry.last, 0u);

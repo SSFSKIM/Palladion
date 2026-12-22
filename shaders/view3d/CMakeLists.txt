@@ -7,7 +7,7 @@ set(_sources "")
 foreach(name opaque build card_build build_metal card_build_metal resolve
              count_build count_card_build count_build_metal count_card_build_metal shallow
              requested_build requested_card_build requested_build_metal requested_card_build_metal
-             tail_32 tail_128 tail_512 tail_4096)
+             tail_32 tail_128 tail_512 tail_4096 tail_parallel32)
   list(APPEND _modules "${_gen}/view_${name}.slang")
 endforeach()
 foreach(name opaque build card_build resolve card card_map depth list scene geometry abuf)

@@ -481,10 +481,17 @@ uint32_t gpuWrittenIndirectUses(const battery::GenGraph& G) {
 void runPack(Harness& h, const std::vector<battery::GenGraph>& graphs) {
     std::vector<std::shared_ptr<Recording>> recs;
     size_t steps = 0;
+    // A pack whose graphs draw indexed uploads its index range first, as Differential's packs do (its copy rides the
+    // pack's first submission).
+    std::shared_ptr<ResidentRange> index;
+    if (std::any_of(graphs.begin(), graphs.end(), [](const battery::GenGraph& G) { return battery::hasIndexed(G); }))
+        index = battery::uploadIndexRange(h.d(), 0);
     for (const battery::GenGraph& G : graphs) {
         Admission a = h.d().admit(h.d().frameBudget(), h.d().need(G.g));
         ASSERT_TRUE(a.frame) << a.what;
-        recs.push_back(h.record(a.frame, G.g));
+        std::vector<std::shared_ptr<ResidentRange>> ranges;
+        if (index && battery::hasIndexed(G)) ranges.push_back(index);
+        recs.push_back(h.record(a.frame, G.g, {}, ranges));
         steps = std::max(steps, G.g.segments.size());
     }
     for (uint32_t step = 0; step < steps; ++step) {
@@ -568,7 +575,8 @@ TEST(SymCheck, TheMutationArmHasNoHazardOnIndirectMemory) {
 // gpu-fuzz's precheck (ci/jobs.d/n2.toml): the graphs the job runs, ordered by the derivation before a GPU runs them, since
 // a fault on an edge into indirect arguments shows on a GPU as a dispatch sized by stale words (on an Apple GPU, a GPU
 // held long after the process ends), not as a differing capture. The job's window by the job's own variables
-// (PALLADION_DIFFERENTIAL_FIRST_SEED, default 25, and PALLADION_DIFFERENTIAL_SEEDS, default 1000); per seed the graphs
+// (PALLADION_DIFFERENTIAL_FIRST_SEED, default 25, and PALLADION_DIFFERENTIAL_SEEDS, default 1000, and the indexed arm's
+// PALLADION_DIFFERENTIAL_INDEXED, default 0); per seed the graphs
 // Differential.DerivedEqualsOracle* run (seedGraphs, which drops a graph of no pass as the job does), at the generator's
 // defaults (GPU-written arguments on) under each of the options the battery sets per device (vertex stores or not, one
 // list a graph or not), on a device of each class, in Differential's packs (packSeed the seed). It fails, as the job
@@ -581,6 +589,7 @@ TEST(SymCheck, TheDifferentialsSeedWindowIsOrdered) {
         for (bool oneList : {false, true}) {
             battery::GenOptions go;
             go.vertexWrites = vertexWrites, go.oneList = oneList;
+            go.indexedPercent = std::min(100u, battery::envOr("PALLADION_DIFFERENTIAL_INDEXED", 0));
             uint64_t graphs = 0, uses = 0;
             uint32_t dropped = 0;
             std::string droppedAt;
@@ -712,6 +721,18 @@ void uploadRead(Harness& h) {
 
 constexpr int kRAW = int(sc::Violation::ReadAfterWrite), kWAR = int(sc::Violation::WriteAfterRead);
 
+// A staged upload into a ResidentUsage::Index range, whose indices the next submission's first command (a Render pass
+// flagged kPassIndexPinned) fetches.
+void uploadIndexRead(Harness& h) {
+    auto range = h.upload("witness index range", ResidentUsage::Index);
+    Builder b;
+    b.render({{b.texture(), W, kStageColorTarget}}, kPassIndexPinned);
+    auto f = h.admit();
+    auto r = h.record(f, b.build(), {}, {range});
+    h.submit({{r, 0}});
+    h.completeAll();
+}
+
 // The in-list and earlier-list witnesses live in symcheck_witness.cpp: the GPU battery runs the same body in its own
 // process before it names one as an arm's carrier (battery/mutations_test.cpp).
 TEST(SymCheckWitness, InList) { EXPECT_EQ(symwitness::run(Mutation::InList), ""); }
@@ -750,6 +771,61 @@ TEST(SymCheckWitness, Upload) {
     witness(kMetal, Mutation::Upload, uploadRead, kRAW);
 }
 TEST(SymCheckWitness, TransferWait) { witness(kVulkanTransfer, Mutation::TransferWait, uploadRead, kRAW); }
+// The index fetch of an Index range is ordered after its upload on each lowering (the unmutated half of each witness),
+// and each mutation that drops the upload's ordering leaves a read-after-write whose later end is the fetch: on Vulkan
+// at INDEX_INPUT, on Metal at the vertex stage (the model's M7).
+TEST(SymCheckWitness, UploadIndexRead) {
+    witness(kVulkan, Mutation::Upload, uploadIndexRead, kRAW);
+    witness(kMetal, Mutation::Upload, uploadIndexRead, kRAW);
+    witness(kVulkanTransfer, Mutation::TransferWait, uploadIndexRead, kRAW);
+    const std::pair<Config, Mutation> arms[] = {{kVulkan, Mutation::Upload}, {kVulkanTransfer, Mutation::TransferWait}};
+    for (const auto& [c, m] : arms) {
+        Config mc = c;
+        mc.mutation = m;
+        Harness h(mc, 1, true);
+        uploadIndexRead(h);
+        const auto v = h.check();
+        EXPECT_TRUE(std::any_of(v.begin(), v.end(), [](const sc::Violation& x) {
+            return x.kind == sc::Violation::ReadAfterWrite && (x.later.stage & sc::vk::IndexInput);
+        })) << nameOf(c) << ": no finding at the index fetch";
+    }
+    EXPECT_EQ(sc::check([] {
+                  Harness h(kVulkan, 1, true);
+                  uploadIndexRead(h);
+                  return h.program();
+              }()).size(),
+              0u);
+}
+// What the index stage is for, in the model alone: an upload's dependency whose destination names every stage a graph
+// may name (the dependency of a Bytes range's upload) leaves an index fetch after it unordered on Vulkan, since
+// INDEX_INPUT runs before the vertex shader and no shader stage's scope reaches it; naming INDEX_INPUT and INDEX_READ
+// orders it. On Metal the vertex stage, which that dependency names, holds the fetch (M7).
+TEST(SymCheckIndexFetch, AShaderStagesDependencyDoesNotReachIt) {
+    using namespace detail;
+    for (bool named : {false, true}) {
+        sc::Program p;
+        p.api = sc::Api::Vulkan;
+        sc::Event e;
+        e.kind = sc::Event::Submit;
+        sc::Command copy;
+        copy.kind = sc::Command::Access;
+        copy.op = {1, sc::vk::Copy, sc::vk::TransferWrite, true, 1};
+        sc::Command bar;
+        bar.kind = sc::Command::Sync;
+        bar.barrier.kind = sc::Barrier::Pipeline;
+        bar.barrier.srcStages = vkStages(kStageCopy), bar.barrier.srcAccess = vkAccess(kAccCopyWrite);
+        bar.barrier.dstStages = vkStages(kStagesAll | (named ? uint32_t(kStageIndex) : 0u));
+        bar.barrier.dstAccess = vkAccess((kAccDevice & ~kAccWrites) | (named ? uint32_t(kAccIndexRead) : 0u));
+        sc::Command fetch;
+        fetch.kind = sc::Command::Access;
+        fetch.op = {1, sc::vk::IndexInput, sc::vk::IndexRead, false, 2};
+        e.submission.commands = {copy, bar, fetch};
+        p.events.push_back(e);
+        const auto v = sc::check(p);
+        if (named) EXPECT_TRUE(v.empty()) << sc::describe(p);
+        else EXPECT_EQ(v.size(), 1u) << sc::describe(p);
+    }
+}
 TEST(SymCheckWitness, CompletionAsVisibility) {
     witness(kMetal, Mutation::CompletionAsVisibility, productReadAfterCompletion, kRAW);
 }

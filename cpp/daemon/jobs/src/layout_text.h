@@ -62,7 +62,7 @@ std::optional<Giver> container_width(const Container& c);
 std::optional<Giver> reach(const Container& c, const Member* as_item, const Container* in,
                            const std::optional<Giver>& parent);
 
-/// How item `node` (extent `e`, members `m`) is set in container `in`, which `reached` reaches. An upright Text (its own positive uniform scale, so it has a baseline) is
+/// How item `node` (extent `e`, members `m`) is set in container `in`, which `reached` reaches. An upright Text (its own positive uniform scale) is
 /// a leaf where its own member or `reached` gives it a width; any other Text is set at its stated
 /// `width` where it states one; everything else, every Equation included, is a box.
 TextSetting text_setting(std::uint32_t node, const Extent& e, const Member& m, const Container& in,
