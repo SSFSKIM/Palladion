@@ -196,7 +196,7 @@ void coverageBudget(WorldConfig& w) {
       {"lead/edit-in-placement-turn", {0, 1'000}},
       {"lent-master-over-backlog", {0, 1'000}},
       {"non-winner-own-reclaim", {0, 1'000}},
-      {"pack-quarantine-retry", {300'000, 0}},
+      {"pack-quarantine-retry", {400'000, 0}},
       {"parked-holder/pooled", {0, 1'000}},
       {"pool-lends-larger-chunk", {0, 1'000}},
       {"pool-lends-larger-chunk/reclaim-thread", {0, 1'000}},
