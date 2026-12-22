@@ -1,6 +1,6 @@
 # The performance and quality team's research, 12-15 to 12-22: an index
 
-**Look here before you design or try something in rendering, motion blur, lighting, delivery or edit reuse.** The advisor session and its leads studied 131 topics in 278 notes that never reached `main`. Each row says what was asked, what came out, how strong the evidence is, and where the result went.
+**Look here before you design or try something in rendering, motion blur, lighting, delivery or edit reuse.** The advisor session and its leads studied 131 topics in 278 notes that are not on `main`. Each row says what was asked, what came out, how strong the evidence is, and where the result went.
 
 | Theme | Rows | keep / open / mixed / reference / drop |
 |---|---:|---|
@@ -21,7 +21,7 @@
 - **Taken** names a pull request or a document only where a search found the link. "Not traced" means none was found, not that nobody used it. States are as of 2026-12-22, 18:00 KST.
 - **Note** is `<commit>:<path>`. Read it with `git show <commit>:docs/doperpowers/ledgers/<path>`.
 
-**Where the notes are.** The commits are in the owner's MacBook repository, 149 of these 155 on branches that were never pushed; they are not on GitHub, because this repository is public and the notes were not written for it. A verified copy of every local branch as of 17:38 KST that day is on `mini`, `~/.local/share/palladion-backup/palladion-all-2026-12-22.bundle` (SHA-256 `6d25c21f…78fd51`). Restore it into an empty bare repository with `git fetch <bundle> '+refs/*:refs/*'`. Source files and raw `.counts` tables sit beside the notes in the same commits.
+**Where the notes are.** On GitHub since 2026-12-23, outside the branch list, so an ordinary fetch does not bring them: `refs/archive/2026-12-23/<branch>` holds 700 local branches of every lane, 3,683 commits that had never been pushed. Fetch them once with `git fetch origin 'refs/archive/2026-12-23/*:refs/archive/2026-12-23/*'`, or open one in a browser at `https://github.com/SSFSKIM/Palladion/blob/<commit>/docs/doperpowers/ledgers/<path>`. They are kept as they were written: nothing there is reviewed or current. Source files and raw `.counts` tables sit beside the notes in the same commits.
 
 ## Findings that `main` does not reflect
 
@@ -38,7 +38,7 @@ Each is worth a decision by whoever next works there. None is adopted by being l
 
 ## Whole-shot rates measured on `palladion-l4`, 2026-12-22
 
-These were in no document. The medians below were recomputed from the raw records, which are on `mini` beside the bundle (`l4-runs-2026-12-22.tgz`). Rendering only: frames reach memory, and nothing is encoded or copied out.
+These were in no document. The medians below were recomputed from the raw records, which are not in the repository. Rendering only: frames reach memory, and nothing is encoded or copied out.
 
 **2D, whole videos, frames a second** (core at `e7476cf81`, four runs each, natural clocks; "reuse" is today's renderer skipping frames that repeat):
 
