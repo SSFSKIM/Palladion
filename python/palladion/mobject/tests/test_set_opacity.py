@@ -151,6 +151,17 @@ def test_an_updater(tmp_path, pld_ir):  # noqa: F811
     assert at(10) == [(0, 0), (0, 0)] and at(last) == [(0, .5), (.5, .5)]
 
 
+def test_an_updater_that_steps():
+    from palladion.animation import bake
+
+    def written(m):
+        got = bake.Builder(bake._Working(None)).call(m, [(lambda m, dt: m.set_opacity(0).set_opacity(.5), .1)], 0)
+        return {name: tuple(v) for (_, name), (_, v, *_) in got.items() if name.endswith("opacity")}
+
+    assert written(ring()) == {"stroke_opacity": (.5,)}
+    assert written(disc()) == {"fill_opacity": (.5,), "stroke_opacity": (.5,)}
+
+
 def test_a_line_written_before_the_one_that_fills_it_is_refused():
     s = P.Scene(fps=10)
     r = ring()

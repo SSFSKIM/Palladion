@@ -223,9 +223,16 @@ class StyleMixin:
         none and keeps what it is told; a surface is its fill."""
         if not self._paints() or self.__dict__.get("_filled"):
             return True
-        if _IN_CALL and (call := CALL.get()) is not None and "fill_opacity" in call.view(self)._paint:
-            return True
-        clear = fold(self.node.base("fill_opacity"))
+        if _IN_CALL and (call := CALL.get()) is not None:
+            from .frame import authored
+
+            if "fill_opacity" in call.view(self)._paint:
+                return True
+            made = authored(self.node, "fill_opacity")  # as the author made it, else as it is drawn now
+            clear = made[0] if len(made) == 1 and not is_expr(made[0]) and made[0] != 0 else self.fill_opacity
+        else:
+            clear = self.node.base("fill_opacity")
+        clear = fold(clear)
         return is_expr(clear) or clear != 0
 
     def _note_fill(self, filled: bool | None) -> None:
