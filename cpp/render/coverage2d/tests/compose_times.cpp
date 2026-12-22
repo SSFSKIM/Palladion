@@ -1,9 +1,8 @@
 // The GPU time of the 2D node on the videos' frames (video_frames.h, from
-// packages.py's packages) and the first frame of captures, 1080p and 4K: N5's composite, its two
-// timed arms, the member that stores finished pixels, and today's node, on
-// the same frame in turns. Untimed, it proves nothing: run it alone on the
-// machine, with the clocks held (tools/measure --hold-clocks), without
-// validation (PALLADION_GPU_NO_VALIDATION=1).
+// packages.py's packages) and the first frame of captures, 1080p and 4K:
+// N5's and today's, on the same frame in turns. Untimed, it proves nothing:
+// run it alone on the machine, with the clocks held (tools/measure
+// --hold-clocks), without validation (PALLADION_GPU_NO_VALIDATION=1).
 //
 //   pld-n5-compose-times LAPS PACKAGES [CAPTURE...]
 //
@@ -27,8 +26,6 @@ namespace {
 struct Arm {
   const char* name;
   const char* group;
-  const char* member;
-  Options options;
 };
 
 double at(std::vector<uint64_t> v, double q) {
@@ -48,24 +45,17 @@ int main(int argc, char** argv) try {
   const auto validation = device->validationState();
   std::printf("{\"validation\": %s}\n", validation.api || validation.shader ? "true" : "false");
 
-  std::vector<Arm> arms{{"split", kGroup, kRecords, {}},
-                        {"one pass", kGroup, kRecords, {}},
-                        {"streams copied", kGroup, kRecords, {}},
-                        {"finished", kGroup, kFinished, {}},
-                        {"today", "tier0", "", {}}};
-  arms[1].options.one_pass = true;
-  arms[2].options.copied = true;
+  const std::vector<Arm> arms{{"records", kGroup}, {"today", "tier0"}};
   struct Warm {
     std::shared_ptr<const graph::RegistrySnapshot> reg;
     std::shared_ptr<const graph::Pipelines> pipelines;
-    test::Member member;
   };
   std::vector<Warm> warm;
   for (const Arm& a : arms) {
-    auto reg = test::registry(a.options, a.group);
+    auto reg = test::registry({}, a.group);
     auto pipelines = graph::Pipelines::warm(*reg, *device, nullptr, &why);
     if (!pipelines) throw std::runtime_error(why);
-    warm.push_back({std::move(reg), std::move(pipelines), test::Member(a.member)});
+    warm.push_back({std::move(reg), std::move(pipelines)});
   }
 
   const auto measure = [&](const std::string& name, const test::Frame& frame, test::Size size,
@@ -78,7 +68,7 @@ int main(int argc, char** argv) try {
       for (int each = 0; each < 2; ++each) {
         pair[size_t(each)] = std::make_unique<test::NodeFrame>(
             *device, warm[i].reg, frame, resources, size, 1,
-            test::Tuning{{"timed", 1}}, &warm[i].member, warm[i].pipelines, false);
+            test::Tuning{{"timed", 1}}, nullptr, warm[i].pipelines, false);
         pair[size_t(each)]->ic.time_each_pass = each == 1;
       }
     }

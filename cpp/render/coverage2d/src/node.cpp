@@ -25,14 +25,11 @@ static_assert(layout::g::size == sizeof(ComposePush) && layout::g::offset::found
               layout::g::offset::columns == offsetof(ComposePush, columns) &&
               layout::g::offset::ids == offsetof(ComposePush, ids));
 
-constexpr char kUploadPass[] = "coverage2d.upload.";
 constexpr char kPrefillPass[] = "coverage2d.prefill";
 constexpr uint64_t kY5Bytes = sizeof(Y5);
 
-// The composing passes' uses, in order. `found` and the ids come when asked.
-enum Use : uint32_t { kTiles, kWords, kPaints, kMain, kRest };
-constexpr const char* kLists[] = {kFlatPass, kEdgedPass, kComplexPass};
-constexpr const char* kAxes[] = {kFlatTiles, kEdgedTiles, kComplexTiles};
+// The pass's uses, in order. The ids and `found` come when asked.
+enum Use : uint32_t { kUseTiles, kUseWords, kUsePaints, kUseMain, kUseRest };
 
 const CostRow* row(const Options& o, gpu::DeviceClass c) {
   const std::span<const CostRow> rows = o.costs.empty() ? cost_rows() : std::span<const CostRow>(o.costs);
@@ -53,81 +50,23 @@ void prefill(Fragment& f, const Options& o) {
 
 Fragment plan_records(std::span<const NodeShape> shapes, const PlanContext& pc, const Options& o) {
   using enum gpu::Access;
-  const bool ids = shapes.front().ids;
   Fragment f;
   f.cpu = true;
   for (const char* name : {"tiles", "words", "paints"}) f.slots.push_back({name, gpu::SlotKind::Bytes, gpu::Memory::Stream});
-  uint32_t source = 0;
-  if (o.copied) {
-    source = uint32_t(f.slots.size());
-    for (const char* name : {"tiles.copy", "words.copy", "paints.copy"})
-      f.slots.push_back({name, gpu::SlotKind::Bytes, gpu::Memory::Scratch});
-    for (uint32_t k = 0; k < 3; ++k) {
-      PassTemplate p;
-      p.name = kUploadPass + std::to_string(k);
-      p.kind = gpu::PassKind::Copy;
-      p.uses.push_back({SlotRef::own(k), Read, gpu::kStageCopy});
-      p.uses.push_back({SlotRef::own(source + k), Write, gpu::kStageCopy});
-      f.passes.push_back(std::move(p));
-    }
+  PassTemplate p;
+  p.name = kComposePass;
+  p.cut = CutAxis{kTiles, 1, std::nullopt};
+  if (const CostRow* costs = row(o, pc.device_class)) p.cost = costs->compose;
+  for (uint32_t k = 0; k < 3; ++k) p.uses.push_back({SlotRef::own(k), Read, gpu::kStageCompute});
+  p.uses.push_back({SlotRef::output(Port::Main), Write, gpu::kStageCompute});
+  if (shapes.front().ids) {
+    prefill(f, o);
+    p.uses.push_back({SlotRef::output(Port::Ids), Write, gpu::kStageCompute});
   }
-  Complement set;
-  set.disjoint = true;
-  set.slots.push_back(SlotRef::output(Port::Main));
-  if (ids) set.slots.push_back(SlotRef::output(Port::Ids));
   if (o.found) {
-    set.slots.push_back(SlotRef::own(uint32_t(f.slots.size())));
+    p.uses.push_back({SlotRef::own(uint32_t(f.slots.size())), Write, gpu::kStageCompute});
     f.slots.push_back({"found", gpu::SlotKind::Bytes, gpu::Memory::Readback});
   }
-  if (ids) prefill(f, o);
-  const auto pass = [&](std::string name) {
-    PassTemplate p;
-    p.name = std::move(name);
-    for (uint32_t k = 0; k < 3; ++k) p.uses.push_back({SlotRef::own(source + k), Read, gpu::kStageCompute});
-    for (const SlotRef& s : set.slots) p.uses.push_back({s, Write, gpu::kStageCompute});
-    return p;
-  };
-  if (o.one_pass) {
-    PassTemplate p = pass("coverage2d.all");
-    Cost c;  // what the class asks of any dispatch; nothing cuts the arm
-    c.fixed = Cost::Fs::fs(1'000'000'000'000);
-    c.dispatches = 3;
-    p.cost = c;
-    f.passes.push_back(std::move(p));
-    return f;
-  }
-  const CostRow* costs = row(o, pc.device_class);
-  for (uint32_t k = 0; k < 3; ++k) {
-    PassTemplate p = pass(kLists[k]);
-    p.cut = CutAxis{kAxes[k], 1, std::nullopt};
-    if (costs) p.cost = k == 0 ? costs->flat : k == 1 ? costs->edged : costs->complex;
-    set.members.push_back(uint32_t(f.passes.size()));
-    f.passes.push_back(std::move(p));
-  }
-  f.complements.push_back(std::move(set));
-  return f;
-}
-
-Fragment plan_finished(std::span<const NodeShape> shapes, const PlanContext& pc, const Options& o) {
-  using enum gpu::Access;
-  Fragment f;
-  f.cpu = true;
-  f.slots.push_back({"pixels", gpu::SlotKind::Bytes, gpu::Memory::Stream});
-  PassTemplate store;
-  store.name = kStorePass;
-  store.kind = gpu::PassKind::Copy;
-  store.uses.push_back({SlotRef::own(0), Read, gpu::kStageCopy});
-  store.uses.push_back({SlotRef::output(Port::Main), Write, gpu::kStageCopy});
-  f.passes.push_back(std::move(store));
-  if (!shapes.front().ids) return f;
-  prefill(f, o);
-  f.slots.push_back({"entities", gpu::SlotKind::Bytes, gpu::Memory::Stream});
-  PassTemplate p;
-  p.name = kIdsPass;
-  p.cut = CutAxis{kIdRows, 1, std::nullopt};
-  if (const CostRow* costs = row(o, pc.device_class)) p.cost = costs->ids;
-  p.uses.push_back({SlotRef::own(1), Read, gpu::kStageCompute});
-  p.uses.push_back({SlotRef::output(Port::Ids), Write, gpu::kStageCompute});
   f.passes.push_back(std::move(p));
   return f;
 }
@@ -190,27 +129,17 @@ Sizes sizes_records(const SizeContext& c, const Options& o) {
     // A slot has at least one word.
     const StreamBytes n = stream_bytes(l, *step.drawn);
     for (const size_t bytes : {n.tiles, n.words, n.paints}) s.slots.push_back(std::max<uint64_t>(bytes, 4));
-    if (o.copied) s.slots.insert(s.slots.end(), {s.slots[0], s.slots[1], s.slots[2]});
     if (o.found) s.slots.push_back(tiles * kFoundWords * 4);
     const ListWork &e = l.edged_work, &x = l.complex_work;
-    s.counts = {{kFlatTiles, flat, 1},
-                {kEdgedTiles, l.edged.count, 1},
+    s.counts = {{kTiles, tiles + l.complex.count, 1},
+                {kEdgedTiles, l.edged.count, std::min(l.edged.count, 1u)},
                 {kEdgedEntries, e.entries, e.worst.entries},
                 {kEdgedPayload, e.payload, e.worst.payload},
                 {kEdgedDepth, e.worst.entries, e.worst.entries, true},
-                {kComplexTiles, l.complex.count, 1},
+                {kComplexTiles, l.complex.count, std::min(l.complex.count, 1u)},
                 {kComplexEntries, x.batch_entries, x.worst.batch_entries},
                 {kComplexMasks, x.payload, x.worst.payload},
                 {kComplexDepth, x.worst.batch_entries, x.worst.batch_entries, true}};
-  });
-}
-
-Sizes sizes_finished(const SizeContext& c) {
-  return sizes(c, [&](const StepData&, Sizes& s) {
-    const uint64_t pixels = uint64_t(c.width) * c.height;
-    s.slots.push_back(pixels * kY5Bytes);
-    if (c.fragment.slots.size() > 1) s.slots.push_back(pixels * 4);
-    s.counts = {{kIdRows, (c.height + kTile - 1) / kTile, 1}};
   });
 }
 
@@ -225,20 +154,6 @@ void cpu_records(const CpuContext& c) {
   count_stream(n.tiles + n.words + n.paints);
 }
 
-void cpu_finished(const CpuContext& c) {
-  const Drawn d = drawn(c.frame, c.nodes);
-  const Overlay* o = d.data.finished(d.hash);
-  if (!o) throw std::logic_error("coverage2d: a step that was not finished");
-  const auto put = [&](std::span<std::byte> to, auto& from) {
-    const auto bytes = std::as_bytes(std::span(from));
-    if (to.size() < bytes.size()) throw std::invalid_argument("coverage2d: short stream");
-    std::memcpy(to.data(), bytes.data(), bytes.size());
-    count_stream(bytes.size());
-  };
-  put(c.stream[0], o->pixels);
-  if (c.stream.size() > 1) put(c.stream[1], o->entity);
-}
-
 uint32_t point_samples() {
   const auto& bits = tier0::standard_pattern().bits;
   uint32_t packed = 0;
@@ -246,75 +161,49 @@ uint32_t point_samples() {
   return packed;
 }
 
-bool record_prefill(RecordContext& c, const Options& o, uint32_t pipeline) {
-  if (c.tmpl.name != kPrefillPass) return false;
+void record_prefill(RecordContext& c, const Options& o) {
   if (gpu::PassEncoder* e = c.open()) {
     const PrefillPush q{c.width, c.height, o.prefill_pattern, 0, e->handle(c.uses[0][0])};
-    e->dispatch(c.pipelines[pipeline], &q, sizeof q, (c.width + 7) / 8, (c.height + 7) / 8);
+    e->dispatch(c.pipelines[6], &q, sizeof q, (c.width + 7) / 8, (c.height + 7) / 8);
     e->end();
   }
-  return true;
 }
 
 void record_records(RecordContext& c, const Options& o) {
-  if (record_prefill(c, o, 6)) return;
-  if (c.tmpl.kind == gpu::PassKind::Copy) {  // the arm that copies the streams
-    c.list.copy(c.pass, 0, 0, c.sizes.slots[c.template_index]);
-    return;
-  }
+  if (c.tmpl.name == kPrefillPass) return record_prefill(c, o);
   const TileLists& l = drawn(c.frame, c.nodes).step.lists;
-  uint32_t next = kRest;
-  const bool ids = c.uses.size() > size_t(kRest) + (o.found ? 1 : 0);
+  uint32_t next = kUseRest;
+  const bool ids = c.uses.size() > size_t(kUseRest) + (o.found ? 1 : 0);
   gpu::PassEncoder* e = c.open();
   if (!e) return;
   ComposePush p;
-  p.tiles = e->address(c.uses[kTiles][0]);
-  p.words = e->address(c.uses[kWords][0]);
-  p.paints = e->address(c.uses[kPaints][0]);
-  p.overlay = e->address(c.uses[kMain][0]);
+  p.tiles = e->address(c.uses[kUseTiles][0]);
+  p.words = e->address(c.uses[kUseWords][0]);
+  p.paints = e->address(c.uses[kUsePaints][0]);
+  p.overlay = e->address(c.uses[kUseMain][0]);
   if (ids) p.ids = e->handle(c.uses[next++][0]);
   if (o.found) p.found = e->address(c.uses[next][0]);
   p.width = c.width, p.height = c.height;
   p.values = l.values.first;
   p.points = point_samples();
-  const auto dispatch = [&](uint32_t k, uint64_t begin, uint64_t end) {
+  // The chunk's part of each list. They write no pixel twice, so nothing
+  // waits between the dispatches.
+  uint64_t start = 0;
+  const auto dispatch = [&](uint32_t k, const char* name, const TileList& list, uint32_t empties) {
+    const uint64_t all = uint64_t(empties) + list.count, at = start;
+    start += all;
+    const uint64_t begin = std::max(c.chunk.begin, at), end = std::min(c.chunk.end, start);
     if (begin >= end) return;
-    ComposePush q = p;
-    q.begin = uint32_t(begin), q.count = uint32_t(end - begin);
-    q.list = (k == 0 ? l.flat : k == 1 ? l.edged : l.complex).first;
-    q.empties = k == 0 ? l.empty.count : 0;
-    q.columns = std::min(q.count, 65535u);
-    const uint32_t rows = uint32_t((uint64_t(q.count) + q.columns - 1) / q.columns);
-    if (o.observe) o.observe({kLists[k], c.pass, c.chunk, q, q.columns, rows});
-    e->dispatch(c.pipelines[2 * k + (ids ? 1 : 0)], &q, sizeof q, q.columns, rows);
+    p.begin = uint32_t(begin - at), p.count = uint32_t(end - begin);
+    p.list = list.first, p.empties = empties;
+    const uint32_t rows = (p.count - 1) / 65535 + 1;  // as few, and as full, as they can be
+    p.columns = (p.count - 1) / rows + 1;
+    if (o.observe) o.observe({name, c.pass, c.chunk, p, p.columns, rows});
+    e->dispatch(c.pipelines[2 * k + (ids ? 1 : 0)], &p, sizeof p, p.columns, rows);
   };
-  if (o.one_pass) {
-    dispatch(0, 0, uint64_t(l.empty.count) + l.flat.count);
-    dispatch(1, 0, l.edged.count);
-    dispatch(2, 0, l.complex.count);
-  } else {
-    const auto k = uint32_t(std::ranges::find(kLists, std::string_view(c.tmpl.name)) - std::begin(kLists));
-    dispatch(k, c.chunk.begin, c.chunk.end);
-  }
-  e->end();
-}
-
-void record_finished(RecordContext& c, const Options& o) {
-  if (record_prefill(c, o, 1)) return;
-  if (c.tmpl.kind == gpu::PassKind::Copy) {
-    c.list.copy(c.pass, 0, 0, uint64_t(c.width) * c.height * kY5Bytes);
-    return;
-  }
-  gpu::PassEncoder* e = c.open();
-  if (!e) return;
-  ComposePush p;
-  p.words = e->address(c.uses[0][0]);
-  p.ids = e->handle(c.uses[1][0]);
-  p.width = c.width, p.height = c.height;
-  p.begin = uint32_t(c.chunk.begin), p.count = uint32_t(c.chunk.end - c.chunk.begin);
-  const uint32_t x = (c.width + 63) / 64, y = p.count * kTile;
-  if (o.observe) o.observe({kIdsPass, c.pass, c.chunk, p, x, y});
-  e->dispatch(c.pipelines[0], &p, sizeof p, x, y);
+  dispatch(0, "flat", l.flat, l.empty.count);
+  dispatch(1, "edged", l.edged, 0);
+  dispatch(2, "complex", l.complex, 0);
   e->end();
 }
 
@@ -324,35 +213,26 @@ void register_coverage2d(Registry& r, const Options& o) {
   if (!r.form(regions::kOverlay)) throw std::logic_error("coverage2d: register the composite first, with its overlay form");
   if (o.found && !o.module) throw std::logic_error("coverage2d: the counts found need the check build");
   const auto module = o.module ? o.module : shaders::coverage2d_compose();
-  const auto add = [&](const char* id, std::vector<const char*> entries) {
-    Implementation i;
-    i.kind = kKind;
-    i.id = id;
-    i.group = kGroup;
-    i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-    i.forms = {regions::kOverlay, graph::kIds, {}};
-    i.exec.modules = {module};
-    for (const char* e : entries) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, e, "coverage2d." + std::string(e)});
-    if (o.prefill) {
-      i.exec.modules.push_back(o.prefill);
-      i.exec.pipelines.push_back(gpu::ComputePipelineDesc{o.prefill, "prefill_ids", "coverage2d.prefill_ids"});
-    }
-    return i;
-  };
+  Implementation i;
+  i.kind = kKind;
+  i.id = kRecords;
+  i.group = kGroup;
+  i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
+  i.forms = {regions::kOverlay, graph::kIds, {}};
+  i.exec.modules = {module};
+  for (const char* e : {"coverage_flat", "coverage_flat_ids", "coverage_edged", "coverage_edged_ids", "coverage_complex",
+                        "coverage_complex_ids"})
+    i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, e, "coverage2d." + std::string(e)});
+  if (o.prefill) {
+    i.exec.modules.push_back(o.prefill);
+    i.exec.pipelines.push_back(gpu::ComputePipelineDesc{o.prefill, "prefill_ids", "coverage2d.prefill_ids"});
+  }
+  i.exec.plan = [o](auto shapes, const PlanContext& pc) { return plan_records(shapes, pc, o); };
+  i.exec.sizes = [o](const SizeContext& c) { return sizes_records(c, o); };
+  i.exec.cpu = cpu_records;
+  i.exec.record = [o](RecordContext& c) { record_records(c, o); };
   std::string error;
-  Implementation records = add(kRecords, {"coverage_flat", "coverage_flat_ids", "coverage_edged", "coverage_edged_ids",
-                                          "coverage_complex", "coverage_complex_ids"});
-  records.exec.plan = [o](auto shapes, const PlanContext& pc) { return plan_records(shapes, pc, o); };
-  records.exec.sizes = [o](const SizeContext& c) { return sizes_records(c, o); };
-  records.exec.cpu = cpu_records;
-  records.exec.record = [o](RecordContext& c) { record_records(c, o); };
-  if (!r.add_implementation(records, &error)) throw std::logic_error(error);
-  Implementation finished = add(kFinished, {"coverage_ids"});
-  finished.exec.plan = [o](auto shapes, const PlanContext& pc) { return plan_finished(shapes, pc, o); };
-  finished.exec.sizes = sizes_finished;
-  finished.exec.cpu = cpu_finished;
-  finished.exec.record = [o](RecordContext& c) { record_finished(c, o); };
-  if (!r.add_implementation(finished, &error)) throw std::logic_error(error);
+  if (!r.add_implementation(i, &error)) throw std::logic_error(error);
 }
 
 }  // namespace palladion::render::coverage2d

@@ -442,7 +442,9 @@ points (P's count).
 ## G.1, as it will be built
 
 Written on 2026-12-22 from the overlay node (#535), `cpp/graph` and
-`cpp/gpu` as they are in the 43rd landing. Nothing here is built yet.
+`cpp/gpu` as they are in the 43rd landing. **Built the same day** in
+`node.cpp`, `node_cost.cpp` and `shaders/coverage2d/`; what came out
+differently is marked "as built".
 
 ### What the node is
 
@@ -525,9 +527,10 @@ operation, so lavapipe can run them.
   refused (`L5.chunks`). It would also end a segment for every overlay. And in
   G.1 there is nothing to guess: the counts are read from the very words the
   kernels loop over. So the check build writes what each tile's kernel found,
-  one word a pass and tile, as a third slot of the set (an edged tile writes
-  0 for a complex pass that will not come), and the test compares it with the
-  CPU's count. N5's gate jobs run that build on both backends, on the scenes with
+  four words a pass and tile, as a third slot of the set (an edged tile writes
+  0 for a complex pass that will not come). The test compares them with the
+  CPU's counts tile by tile, and their sums with the terms the instance was
+  cut by. N5's gate jobs run that build on both backends, on the scenes with
   the largest counts. **G.2 does need the report in production,** since its promises
   are bounds. There every pass that can be empty must have its counter written
   whole elsewhere, or N3 must allow the case.
@@ -583,10 +586,53 @@ bytes a pixel and an id texture, so its empty tiles will cost more.
 | `W-illus-flat-paint` | 0.78 / 1.71 | 6.08 / 13.55 |
 | `S-60k` | 0.72 / 1.39 | 6.36 / 9.93 |
 
+**As built, the Mac's starting prices are the overlay node's own provisional
+row,** not the L4's times 32: 1 µs a tile, 0.5 µs an entry, 8 ns a word, 4 µs a
+trip of the deepest lane. Its groups are 256 pixels too, and at 32 times the L4's
+price a 4K frame of empty tiles would be cut into about 13 dispatches.
+
+**What the checks found** (`n5-compose`; validated):
+
+| Executor | Frames equal to P's pixels and ids |
+|---|---|
+| lavapipe | 12 made, 56 of the gate captures (1080p and 4K), 14 real |
+| A third L4 | 12 made, 14 real at 1080p and 4K, 4 real in 8 steps |
+
+Each also passed one tile a dispatch, stepped recording, a retried frame, two
+poison patterns and four faults that must be seen.
+
 **Left for later:** the very deep tile through the loop needs request C and the
 L4's dispatch limit, so it closes with G.2. Until then this group refuses such
 a frame by name on Apple, and runs it unbounded on Vulkan, which has no limit. The upload of invisible draws' paints stays
 (56 KB on `W-math` frame 0); leaving them out would mean rewriting records.
+
+## G.2's front passes, measured in counts
+
+P0 to P5 are on `c12/n5-g2` (`bin.cpp`, `coverage2d_bin.slang`, layout in
+`bin_layout.h`). Their bins equal the oracle's, tile by tile, on all 548
+frames of the 14 gate captures at both sizes on lavapipe, and on the real
+frames on lavapipe and an L4.
+
+**Every buffer is reserved at the size the CPU proves. No grown retry.** On
+illustration 173, the heaviest of the seven real frames, in MB:
+
+| | 1080p, reserved / used | 4K |
+|---|---|---|
+| Segments | 11.1 / 1.5 | 29.2 / 2.2 |
+| Work slot, all | 12.1 / 2.3 | 32.4 / 4.9 |
+| Everything in front of P6 | 14.5 / 4.7 | 35.4 / 7.9 |
+
+**The bounds for one unit are far too loose, and that is about price, not
+memory:** at 4K the worst verb is charged 38,280 incidences where 150 are
+found, and the densest tile 1,300 segments for 130. A price made of these
+would refuse frames the GPU can draw. They follow the box's area; they
+should follow the control polygon's length.
+
+**What the graph has to give:** a slot of 65 words (P6's group count, six
+error words, 28 pairs of promised and found) that P0 writes whole and P1 to
+P5 read and write, over their chunks; it is outside any complementary set, so
+`L5.chunks` does not meet it. And a pin per kept path, whose address the
+CPU writes into a stream.
 
 ## What gets admitted
 
