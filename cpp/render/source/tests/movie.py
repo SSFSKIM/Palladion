@@ -189,19 +189,31 @@ def sample_stacks(shots, out):
     subprocess.run(["cc", "-O2", "-shared", "-fPIC", "-o", library, Path(__file__).with_name("stacks.c"), "-lpthread"],
                    check=True)
     report = dict(client_startup_ms=client_startup(), videos={})
+    programs = ("palladiond", Path(sys.executable).resolve().name)
+    # Every video is made and its numbers are saved before any is analysed: the samples are what cannot be repeated.
     for name, shot in shots.items():
         folder = out / f"1080-{name}-stacks"
-        exe = f"palladiond,{Path(sys.executable).resolve().name}"
-        extra = dict(LD_PRELOAD=str(library), PLD_STACKS_OUT=str(out / name), PLD_STACKS_EXE=exe)
+        extra = dict(LD_PRELOAD=str(library), PLD_STACKS_OUT=str(out / name), PLD_STACKS_EXE=",".join(programs))
         result = take(shot, "master-1080p", (1920, 1080), folder, extra=extra)
+        (folder / "take.json").write_text(json.dumps(result) + "\n")
+        print(name, f"{result['elapsed_ns'] / 1e9:.2f} s", flush=True)
+    for name, shot in shots.items():
+        folder = out / f"1080-{name}-stacks"
         got = identity(delivery.verify(folder / "file"), shot["frames"])
         (folder / "file/scene.mp4").unlink()
-        report["videos"][name] = dict(drawn=got["drawn"], delivered=got["delivered"], take=result,
-                                      **stacks.analyse(out, name, got["drawn"], result))
-        print(name, f"{result['elapsed_ns'] / 1e9:.2f} s", flush=True)
-        print(stacks.table(report["videos"][name]), flush=True)
+        result = json.loads((folder / "take.json").read_text())
+        report["videos"][name] = row = dict(drawn=got["drawn"], delivered=got["delivered"], take=result)
+        try:
+            row.update(stacks.analyse(out, name, got["drawn"], result, programs))
+            print(name)
+            print(stacks.table(row), flush=True)
+        except Exception as error:  # the samples are kept: they can be read again elsewhere
+            row["failed"] = repr(error)
+            print(name, "not analysed:", row["failed"], flush=True)
         (out / "stacks.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report["client_startup_ms"]))
+    if any("failed" in row for row in report["videos"].values()):
+        sys.exit("some videos were not analysed; their samples are in the output folder")
 
 
 def main():

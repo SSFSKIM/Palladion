@@ -107,12 +107,15 @@ The encode job runs a video's frames on one thread, one stage after another, and
 threads help inside some stages. For each stage, per drawn frame:
 
 - **wall**: how long the job's thread was in it. These add up to the loop's time.
-- **CPU**: the work of all threads in it.
-- **waits**: the part of `wall` in which the job's thread was not on a CPU.
+- **CPU**: how long all threads together were seen running in it.
+- **waits**: the part of `wall` in which the job's thread was seen blocked.
 - **CPUs**: CPU over wall. Near 1 means that nothing helped the job's thread.
 
-A stage's time is known to about one sample, 4 ms, each time it is entered, so only
-averages over many frames mean anything. "wait for a drawn frame" is the wait for the GPU
+Every figure counts samples, so only averages over many frames mean anything. The threads'
+own CPU clocks check the total, and the report prints the ratio: far from 1 means that the
+samples missed or invented work. The period is random between 2 and 6 ms: with a fixed one,
+a test program's short bursts fell into step with the samples and 95% of its work was missed;
+with a random one its 6.4 s were seen as 6.0 to 6.7. "wait for a drawn frame" is the wait for the GPU
 to finish a frame. Work a driver does in threads of its own is under `not named`, and
 `unnamed` in `stacks.json` lists it. `client_startup_ms` times Python's imports, once more
 with numpy's thread pool off.
