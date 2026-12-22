@@ -8,6 +8,7 @@ mod clip;
 pub mod document;
 mod import;
 pub mod lower;
+mod noise;
 mod print;
 mod raise;
 mod source;

@@ -1,7 +1,7 @@
 //! What a document is in the renderer's terms: names and places stay, equal effects become equal items however a
 //! program wrote them, and what can't be said is refused by name.
 use kurbo::{Affine, Shape as _};
-use palladion_vector::svg::lower::{Draw, Ground, Group, Ink, Item, Lowered, Soft};
+use palladion_vector::svg::lower::{Draw, Ground, Group, Ink, Item, Lowered, Pixels, Soft};
 use palladion_vector::svg::{Color, Document, Fonts, import};
 
 fn read(body: &str) -> (Document, Lowered) {
@@ -152,17 +152,17 @@ fn a_colour_matrix_goes_into_the_colours() {
 fn what_cannot_be_said_is_refused_with_its_element() {
     let (doc, l) = read(
         r##"<pattern id="p" width="5" height="5" patternUnits="userSpaceOnUse"><rect width="2" height="2"/></pattern>
-        <filter id="n"><feTurbulence baseFrequency="0.1"/></filter>
-        <filter id="unread"><feTurbulence baseFrequency="0.1"/><feOffset in="SourceGraphic" dx="1"/></filter>
+        <filter id="n"><feTile/></filter>
+        <filter id="unread"><feTile/><feOffset in="SourceGraphic" dx="1"/></filter>
         <rect id="a" width="9" height="9" fill="url(#p)"/><rect id="b" width="9" height="9" filter="url(#n)"/>
         <rect id="c" width="9" height="9" style="mix-blend-mode:hue"/><rect id="d" width="9" height="9" filter="url(#unread)"/>
         <rect id="e" width="9" height="9" shape-rendering="crispEdges"/>"##,
     );
     let refused: Vec<_> = l.refused.iter().map(|r| (r.what.as_str(), r.node)).collect();
     let at = |id: &str| doc.find(id).unwrap();
-    assert_eq!(refused, [("pattern", at("a")), ("feTurbulence", at("b")), ("blend mode hue", at("c"))]);
+    assert_eq!(refused, [("pattern", at("a")), ("feTile", at("b")), ("blend mode hue", at("c"))]);
     assert_eq!((l.altered.len(), l.altered[0].node), (1, at("e")));
-    assert!(l.listing(&doc).contains("refused feTurbulence: <rect> #b line"), "{}", l.listing(&doc));
+    assert!(l.listing(&doc).contains("refused feTile: <rect> #b line"), "{}", l.listing(&doc));
     assert!(item(&doc, &l.items, "d").is_some() && item(&doc, &l.items, "a").is_none());
 }
 
@@ -177,4 +177,65 @@ fn a_stroke_that_no_width_can_say_is_an_outline() {
     assert!(matches!(ink("plain"), Ink::Stroke { width: 4.0, .. }));
     assert!(matches!((ink("squeezed"), ink("dashed")), (Ink::Fill(_), Ink::Fill(_))));
     assert_eq!(draw(&doc, &l, "dashed").outline.bounding_box().height(), 4.0);
+}
+
+fn pixels(d: &Draw) -> &Pixels {
+    match &d.paint {
+        Ground::Pixels(p) => p,
+        p => panic!("{p:?}"),
+    }
+}
+
+#[test]
+fn an_image_is_a_paint_and_its_shadow_its_alpha() {
+    // One red pixel.
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+    let (doc, l) = read(&format!(
+        r##"<filter id="f" x="-1" y="-1" width="3" height="3" color-interpolation-filters="sRGB"><feDropShadow dx="3" dy="4" stdDeviation="2"/></filter>
+        <image id="i" x="10" y="20" width="30" height="30" opacity="0.5" href="data:image/png;base64,{png}"/>
+        <g id="g" filter="url(#f)"><image width="5" height="5" href="data:image/png;base64,{png}"/></g>"##
+    ));
+    assert!(l.refused.is_empty() && l.altered.is_empty(), "{:?} {:?}", l.refused, l.altered);
+    let all = draws(&l.items);
+    let p = pixels(all[0]);
+    let over = all[0].place * p.place;
+    assert_eq!((p.media_type, all[0].node, all[0].opacity), ("image/png", doc.find("i").unwrap(), 0.5));
+    assert_eq!(over.transform_rect_bbox(p.frame()), kurbo::Rect::new(10.0, 20.0, 40.0, 50.0));
+    let [shadow, graphic] = draws(&group(&doc, &l, "g").items)[..] else { panic!() };
+    let alpha = draws(&soft(shadow).content)[0];
+    assert_eq!((soft(shadow).tint, soft(alpha).sigma), (Some(Color { r: 0, g: 0, b: 0 }), [0.0; 2]));
+    assert_eq!(pixels(draws(&soft(alpha).content)[0]).data, pixels(graphic).data);
+}
+
+#[test]
+fn noise_is_a_picture_as_fine_as_it_needs() {
+    let grain = |body: &str, frequency: f64, octaves: u32, more: &str| {
+        read(&format!(
+            r##"<filter id="f" filterUnits="userSpaceOnUse" x="10" y="10" width="40" height="20">
+            <feTurbulence baseFrequency="{frequency}" numOctaves="{octaves}" result="n"/>{body}</filter>
+            <g id="g" filter="url(#f)"><circle cx="20" cy="20" r="9" fill="red"/>{more}</g>"##
+        ))
+    };
+    let masked = r#"<feComposite in="SourceGraphic" in2="n" operator="in"/>"#;
+    // A red shape through it is the shape in a paint: the noise, in red.
+    let (doc, l) = grain(masked, 0.02, 1, "");
+    let [one] = draws(&group(&doc, &l, "g").items)[..] else { panic!("{l:?}") };
+    assert_eq!((one.outline.bounding_box().width(), soft(one).tint), (18.0, Some(Color { r: 255, g: 0, b: 0 })));
+    let p = pixels(draws(&soft(one).content)[0]);
+    assert!(l.altered.is_empty());
+    // Several shapes need the mask.
+    let (doc, l) = grain(masked, 0.02, 1, r#"<circle cx="30" cy="20" r="9" fill="blue"/>"#);
+    let Item::Group(Group { mask: Some(mask), items, .. }) = &group(&doc, &l, "g").items[0] else { panic!("{l:?}") };
+    assert_eq!((items.len(), mask.alpha, &pixels(draws(&mask.items)[0]).data), (2, true, &p.data));
+    // 64 pixels for each of the 0.8 and 0.4 cells it has, right over the region.
+    assert_eq!(p.size, [52.0, 26.0]);
+    let over = p.place.transform_rect_bbox(p.frame());
+    assert!((over.x0 - 10.0).abs() < 1e-9 && (over.x1 - 50.0).abs() < 1e-9 && (over.y1 - 30.0).abs() < 1e-9, "{over}");
+    // Its colour is kept only where it is read: byte 25 is the kind of the PNG's pixels.
+    let (doc, colored) = grain("", 0.02, 1, "");
+    assert_eq!((p.data[25], pixels(draws(&group(&doc, &colored, "g").items)[0]).data[25]), (4, 6));
+    // Finer noise than a film's frame of the whole file shows gets that frame's pixels, and says so.
+    let (_, fine) = grain(masked, 0.5, 9, "");
+    assert_eq!(fine.altered.len(), 1);
+    assert!(fine.altered[0].what.contains("38.4 times"), "{:?}", fine.altered);
 }

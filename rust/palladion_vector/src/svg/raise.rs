@@ -1,4 +1,6 @@
 //! What was lowered as a document again, so that a program that draws SVG shows what the lowered form says.
+use std::sync::Arc;
+
 use kurbo::{Affine, Rect, Shape as _};
 
 use super::document::*;
@@ -10,7 +12,7 @@ struct Raise {
 }
 
 impl Lowered {
-    /// The same picture, of paths, groups, gradients and four filter primitives.
+    /// The same picture, of paths, groups, gradients, images and four filter primitives.
     pub fn to_document(&self) -> Document {
         let mut r = Raise { nodes: vec![Node::new(Kind::Group)] };
         r = super::deep(|| {
@@ -71,6 +73,7 @@ impl Raise {
         let paint = match &d.paint {
             Ground::Color(c) => Paint::Color(*c),
             Ground::Gradient(g) => Paint::Server(self.gradient(g)),
+            Ground::Pixels(p) => return self.pixels(d, p),
             Ground::Soft(s) => return self.soft(d, s),
         };
         let mut node = match d.ink {
@@ -93,6 +96,19 @@ impl Raise {
         let Ramped { ends, spread, linear_light, .. } = *g;
         let gradient = Gradient { ends, transform: Affine::IDENTITY, spread, linear_light, stops };
         own(self.add(Node::new(Kind::Gradient(gradient))), g.place)
+    }
+
+    fn pixels(&mut self, d: &Draw, p: &Pixels) -> NodeId {
+        let Ink::Fill(rule) = d.ink else { unreachable!("a picture shows in a fill") };
+        let Pixels { size, media_type, pixelated, .. } = *p;
+        let image = Image { size, media_type, data: Arc::clone(&p.data), pixelated, visible: true };
+        let mut node = Node { place: p.place, ..Node::new(Kind::Image(image)) };
+        if d.outline != p.frame().to_path(0.1) || p.place != Affine::IDENTITY {
+            node = Node { children: vec![self.add(node)], ..Node::new(Kind::Group) };
+            node.clip = Some(self.clip(d.outline.clone(), rule));
+        }
+        (node.place, node.opacity, node.blend) = (d.place, d.opacity, d.blend);
+        self.add(node)
     }
 
     /// The picture through a filter, cut to the shape of the draw that shows it.

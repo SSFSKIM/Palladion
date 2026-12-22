@@ -1,4 +1,5 @@
 # Files whose picture in the renderer's terms (src/svg/lower.rs) differs from the original's, and why.
+commons/Saltwater_Limpet_Diagram-en.svg	Repeats ids, as known.tsv says.
 suite/filters/feBlend/mode=screen.svg	A filter blends in linear light, and the renderer in encoded values.
 suite/filters/feBlend/with-subregion-on-input-1.svg	As above.
 suite/filters/feBlend/with-subregion-on-input-2.svg	As above.

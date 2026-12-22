@@ -1,13 +1,16 @@
 //! A document in the terms the 2D function draws: fills and strokes whose paint is a colour, a gradient or a
-//! blurred picture, and groups that fade, clip, mask and blend
+//! picture, blurred or read from a file, and groups that fade, clip, mask and blend
 //! (`docs/doperpowers/specs/2026-12-23-c2-paints-groups-effects-design.md`).
 //!
 //! The tree stays: a group keeps its place, and every item names the node it was made from. A filter is
 //! evaluated by what its primitives mean, so programs that write the same shadow differently get the same
 //! items. What the terms can't say is refused by name, and its node is not drawn.
+use std::sync::Arc;
+
 use kurbo::{Affine, BezPath, Rect, Shape as _, Vec2};
 
 use super::document::*;
+use super::noise;
 use crate::shape::{FillRule, Op, Region, combine};
 
 #[derive(Clone, Debug)]
@@ -57,6 +60,7 @@ pub enum Ink {
 pub enum Ground {
     Color(Color),
     Gradient(Ramped),
+    Pixels(Pixels),
     Soft(Soft),
 }
 
@@ -69,6 +73,19 @@ pub struct Ramped {
     pub linear_light: bool,
     /// Two at least.
     pub stops: Ramp,
+}
+
+/// The pixels of a file, over the rectangle from the origin to `size`.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Pixels {
+    pub size: [f64; 2],
+    /// Maps the space of that rectangle to the draw's own.
+    pub place: Affine,
+    /// `image/png`, `image/jpeg`, `image/gif` or `image/webp`.
+    pub media_type: &'static str,
+    pub data: Arc<Vec<u8>>,
+    /// Pixels keep their edges when enlarged.
+    pub pixelated: bool,
 }
 
 /// A picture of its own, blurred, read as a paint by the draw that shows it.
@@ -128,6 +145,14 @@ struct Lower<'a> {
     altered: Vec<Remark>,
 }
 
+/// What of a primitive's result the later ones read.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Read {
+    No,
+    Alpha,
+    All,
+}
+
 /// What a filter can't be lowered for.
 type Refused = String;
 
@@ -148,7 +173,7 @@ impl Lower<'_> {
         let mut items = match &node.kind {
             Kind::Path(p) if p.visible => self.path(id, p, to),
             Kind::Path(_) => Vec::new(),
-            Kind::Image(i) if i.visible => return self.refuse("raster image", id),
+            Kind::Image(i) if i.visible => vec![image(id, i)],
             Kind::Image(_) => Vec::new(),
             _ => node.children.iter().flat_map(|&c| self.node(c, to)).collect(),
         };
@@ -258,19 +283,20 @@ impl Lower<'_> {
         f.primitives.iter().for_each(|p| { all.push(p.clone()); });
         let regions = all.subregions();
         // Only what the last one reads is drawn, or refused.
-        let mut read = vec![false; f.primitives.len()];
-        read.last_mut().iter_mut().for_each(|r| **r = true);
+        let mut read = vec![Read::No; f.primitives.len()];
+        read.last_mut().into_iter().for_each(|r| *r = Read::All);
         for (i, p) in f.primitives.iter().enumerate().rev() {
-            for input in p.inputs.iter().filter(|_| read[i]).collect::<Vec<_>>() {
+            for (nth, input) in p.inputs.iter().enumerate().filter(|_| read[i] != Read::No).collect::<Vec<_>>() {
                 if let Input::Result(at) = input {
-                    read[*at] = true;
+                    let cuts = matches!(&p.primitive, P::Composite(c) if matches!(c.operator, C::In | C::Out));
+                    read[*at] = read[*at].max(if cuts && nth == 1 { Read::Alpha } else { Read::All });
                 }
             }
         }
         let graphic = cut(id, graphic, f.region);
         let mut made: Vec<Vec<Item>> = Vec::new();
         for (i, p) in f.primitives.iter().enumerate() {
-            if !read[i] {
+            if read[i] == Read::No {
                 made.push(Vec::new());
                 continue;
             }
@@ -310,8 +336,8 @@ impl Lower<'_> {
                 }
                 P::ColorMatrix(v) => {
                     let items = input(0);
-                    if depth(&items) > 0 && matches!(v, filter::ColorMatrix::Matrix(m) if m[18] >= 100.0) {
-                        self.altered.push(Remark { what: "the hard outline of a blurred picture".into(), node: id });
+                    if graded(&items) && matches!(v, filter::ColorMatrix::Matrix(m) if m[18] >= 100.0) {
+                        self.altered.push(Remark { what: "the hard outline of a soft picture".into(), node: id });
                     }
                     tinted(id, items, v, linear).ok_or("feColorMatrix")?
                 }
@@ -352,7 +378,19 @@ impl Lower<'_> {
                 P::SpecularLighting(_) => return Err("feSpecularLighting".into()),
                 P::DisplacementMap(_) => return Err("feDisplacementMap".into()),
                 P::Tile(_) => return Err("feTile".into()),
-                P::Turbulence(_) => return Err("feTurbulence".into()),
+                P::Turbulence(_) if region.is_zero_area() => Vec::new(),
+                P::Turbulence(v) => {
+                    let [a, b, c, d, ..] = to.as_coeffs();
+                    let (scale, side) = ([a.hypot(b), c.hypot(d)], self.doc.size[0].max(self.doc.size[1]));
+                    let (noise, soft) = noise::picture(v, linear, region, scale, side, read[i] == Read::Alpha);
+                    if let Some(by) = soft {
+                        let what = format!("noise made for the file at {by:.1} times its size, and soft when drawn larger");
+                        self.altered.push(Remark { what, node: id });
+                    }
+                    let (outline, ink) = (region.to_path(0.1), Ink::Fill(FillRule::NonZero));
+                    let (place, paint) = (Affine::IDENTITY, Ground::Pixels(noise));
+                    vec![Item::Draw(Draw { node: id, place, outline, ink, paint, opacity: 1.0, blend: Blend::Normal })]
+                }
             };
             made.push(cut(id, items, region));
         }
@@ -362,6 +400,25 @@ impl Lower<'_> {
 
 const BLACK: Color = Color { r: 0, g: 0, b: 0 };
 const WHITE: Color = Color { r: 255, g: 255, b: 255 };
+
+fn image(node: NodeId, i: &Image) -> Item {
+    let Image { size, media_type, pixelated, .. } = *i;
+    let picture = Pixels { size, place: Affine::IDENTITY, media_type, data: Arc::clone(&i.data), pixelated };
+    let (outline, ink) = (picture.frame().to_path(0.1), Ink::Fill(FillRule::NonZero));
+    let (place, paint) = (Affine::IDENTITY, Ground::Pixels(picture));
+    Item::Draw(Draw { node, place, outline, ink, paint, opacity: 1.0, blend: Blend::Normal })
+}
+
+impl Pixels {
+    pub fn frame(&self) -> Rect {
+        Rect::new(0.0, 0.0, self.size[0], self.size[1])
+    }
+
+    /// The format has no alpha.
+    pub fn opaque(&self) -> bool {
+        self.media_type == "image/jpeg"
+    }
+}
 
 /// A group that does nothing to its items.
 fn group(node: NodeId, items: Vec<Item>) -> Group {
@@ -459,6 +516,12 @@ fn recolored(items: &[Item], color: Color, full: bool) -> Vec<Item> {
                     let opaque = g.stops.iter().all(|s| s.opacity == 1.0) && g.covers();
                     if opaque { Ground::Color(color) } else { Ground::Gradient(g) }
                 }
+                Ground::Pixels(ref p) if p.opaque() => Ground::Color(color),
+                Ground::Pixels(_) => {
+                    let shown = Draw { place: Affine::IDENTITY, opacity: 1.0, ..d.clone() };
+                    let (content, tint) = (vec![Item::Draw(shown)], Some(color));
+                    Ground::Soft(Soft { content, sigma: [0.0; 2], linear_light: false, tint, inverse: false })
+                }
                 Ground::Soft(s) => Ground::Soft(Soft { tint: Some(color), ..s }),
             };
             if full {
@@ -513,6 +576,7 @@ fn one_color(items: &[Item]) -> Option<Color> {
                 let c = g.stops[0].color;
                 g.stops.iter().all(|s| s.color == c).then_some(c)
             }
+            Ground::Pixels(_) => None,
             Ground::Soft(s) => s.tint,
         },
         Item::Group(g) if g.blend == Blend::Normal => one_color(&g.items),
@@ -532,6 +596,7 @@ fn hard(items: &[Item]) -> bool {
                     let steps = |w: &[Stop]| w[0].opacity == w[1].opacity || w[0].offset == w[1].offset;
                     g.stops.iter().all(|s| matches!(s.opacity, 0.0 | 1.0)) && g.stops.windows(2).all(steps)
                 }
+                Ground::Pixels(p) => p.opaque(),
                 Ground::Soft(_) => false,
             };
             paint && d.opacity == 1.0
@@ -543,7 +608,9 @@ fn hard(items: &[Item]) -> bool {
 /// Opaque wherever they are.
 fn solid(items: &[Item]) -> bool {
     items.iter().all(|item| match item {
-        Item::Draw(d) => d.opacity == 1.0 && matches!(d.paint, Ground::Color(_)),
+        Item::Draw(d) => {
+            d.opacity == 1.0 && matches!(&d.paint, Ground::Color(_) | Ground::Pixels(Pixels { media_type: "image/jpeg", .. }))
+        }
         Item::Group(g) => g.opacity == 1.0 && g.mask.is_none() && solid(&g.items),
     })
 }
@@ -558,6 +625,17 @@ fn depth(items: &[Item]) -> usize {
         Item::Group(g) => depth(&g.items).max(g.mask.as_ref().map_or(0, |m| depth(&m.items))),
     };
     items.iter().map(one).max().unwrap_or(0)
+}
+
+/// Whether something in them has an alpha that only its pixels know.
+fn graded(items: &[Item]) -> bool {
+    items.iter().any(|item| match item {
+        Item::Draw(d) => match &d.paint {
+            Ground::Pixels(p) => !p.opaque(),
+            p => matches!(p, Ground::Soft(_)),
+        },
+        Item::Group(g) => graded(&g.items) || g.mask.as_ref().is_some_and(|m| graded(&m.items)),
+    })
 }
 
 /// A box around everything the items paint.
@@ -734,6 +812,7 @@ fn mapped(items: &mut [Item], f: &impl Fn(Color) -> Color) -> bool {
         Item::Draw(d) => {
             match &mut d.paint {
                 Ground::Color(c) => *c = f(*c),
+                Ground::Pixels(_) => return false,
                 Ground::Soft(Soft { tint: Some(c), .. }) => *c = f(*c),
                 Ground::Soft(s) => return d.blend == Blend::Normal && mapped(&mut s.content, f),
                 Ground::Gradient(g) => g.stops = finer(&g.stops).map(|s| Stop { color: f(s.color), ..s }).collect(),
@@ -769,6 +848,19 @@ fn inside(node: NodeId, items: Vec<Item>, by: Vec<Item>) -> Vec<Item> {
             let r = d.outline.bounding_box();
             if d.outline == r.to_path(0.1) && holds(r + d.place.translation(), all) {
                 return faded(node, recolored(&by, *c, false), d.opacity);
+            }
+        }
+        // A shape in one colour through a paint over all of it has that paint, in its colour.
+        if let ([Item::Draw(over)], Ground::Color(c), Ink::Fill(rule)) = (&by[..], &d.paint, d.ink) {
+            let (r, shape) = (over.outline.bounding_box(), d.place * d.outline.clone());
+            if let Some(by) = moved(over.place).filter(|by| holds(r + *by, shape.bounding_box())) {
+                let mut paint = recolored(std::slice::from_ref(&Item::Draw(over.clone())), *c, false);
+                let [Item::Draw(made)] = &mut paint[..] else { unreachable!("a draw stays one") };
+                if over.outline == r.to_path(0.1) && matches!(over.ink, Ink::Fill(_)) {
+                    (made.outline, made.ink) = (Affine::translate(-by) * shape, Ink::Fill(rule));
+                    made.opacity *= d.opacity;
+                    return paint;
+                }
             }
         }
     }
