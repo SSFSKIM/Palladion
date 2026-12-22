@@ -10,9 +10,9 @@
 #                    gives the install view only its `env` (in env.sh), whose paths may name a package not built here.
 #                    `tools/bootstrap --require-extra <name>` checks the apt packages and the built packages
 #
-# The CPU Vulkan driver of the machines without a GPU (the `linux` role): lavapipe from Mesa 25.3.6 with one patch,
-# and the tools that build it. The job gpu-derivation-cpu (ci/jobs.d/n2.toml) runs the GPU layer's battery on it.
-# A bootstrap that does not ask for cpu-vulkan builds none of it and needs none of its apt packages. The driver's
+# The CPU Vulkan driver of the machines without a GPU (the `linux` role): lavapipe from Mesa 25.3.6 with two
+# patches, and the tools that build it. The job gpu-derivation-cpu (ci/jobs.d/n2.toml) runs the GPU layer's battery on
+# it. A bootstrap that does not ask for cpu-vulkan builds none of it and needs none of its apt packages. The driver's
 # version reaches no frame the engine ships.
 
 [system.linux-x86_64]
@@ -95,8 +95,10 @@ args = ["-Ddefault_library=static", "-Dintel=disabled", "-Dradeon=disabled", "-D
 
 [[dep]]
 # Lavapipe alone (swrast Vulkan on llvmpipe), against the machine's LLVM 20, with no window system, GL or video.
-# The patch: the uniform path of visit_load_global (src/gallium/auxiliary/gallivm/lp_bld_nir_soa.c) loaded through a
-# null pointer behind a false condition in a fragment kernel (its header says more; Mesa's licence is beside it).
+# The patches (their headers say more; Mesa's licences are beside them): the uniform path of visit_load_global
+# (src/gallium/auxiliary/gallivm/lp_bld_nir_soa.c) loaded through a null pointer behind a false condition in a fragment
+# kernel; and lp_build_unsigned_norm_to_float (lp_bld_conv.c there) rounded an unsigned normalized load twice, so 126 of
+# the 256 8-bit codes were one unit in the last place off code / 255.
 # glslangValidator, which the swrast driver's BVH shaders need, is the Vulkan SDK's.
 name = "mesa"
 version = "25.3.6"
@@ -106,7 +108,8 @@ kind = "meson"
 url = "https://archive.mesa3d.org/mesa-25.3.6.tar.xz"
 sha256 = "59217efeac3b64e7ced958324b9db7494f1e0741aeb22d780276514cc1b8f206"
 strip = 1
-patches = [{ path = "deps.d/n2/mesa/llvmpipe-uniform-global-load-mask.patch", sha256 = "39486bc54bd4642455691ff9b5ce607f358969087d51d50544694b077061f2c9" }]
+patches = [{ path = "deps.d/n2/mesa/llvmpipe-uniform-global-load-mask.patch", sha256 = "39486bc54bd4642455691ff9b5ce607f358969087d51d50544694b077061f2c9" },
+           { path = "deps.d/n2/mesa/llvmpipe-unorm-load-divide.patch", sha256 = "fa1b866df317445295354469cc5039599807c580f2d414a6dd2e96081d2d35f0" }]
 after = ["vulkan-sdk", "m4", "bison", "flex", "mesa-build-py", "libdrm"]
 native = { llvm-config = "llvm-config-20", python3 = "{dep:mesa-build-py}/bin/python3" }
 args = ["-Dvulkan-drivers=swrast", "-Dgallium-drivers=llvmpipe", "-Dllvm=enabled", "-Dshared-llvm=enabled",

@@ -94,7 +94,7 @@ timeout = 10
 
 [[job]]
 # On demand (no group: `tools/gate run gpu-derivation-cpu`; request 3 of the plan). The battery's lavapipe arm on the
-# `linux` role, where no GPU is: Mesa 25.3.6's lavapipe with one patch (deps.d/n2.lock, the extra cpu-vulkan, built on
+# `linux` role, where no GPU is: Mesa 25.3.6's lavapipe with two patches (deps.d/n2.lock, the extra cpu-vulkan, built on
 # that machine by `tools/bootstrap --extra cpu-vulkan`), the Vulkan SDK's loader and validation layers from the install.
 # What it shows: the derivation check, Derived equal to Oracle on the differential generator's fixed seeds, under
 # synchronisation validation, with zero backend errors. It does not show that validation flags each mutated run: the

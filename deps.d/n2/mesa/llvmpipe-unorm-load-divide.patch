@@ -1,0 +1,57 @@
+llvmpipe: an unsigned normalized load is the correctly rounded quotient
+
+What it fixes. In Mesa 25.3.6, src/gallium/auxiliary/gallivm/lp_bld_conv.c,
+lp_build_unsigned_norm_to_float turns an n-bit code into code * (1 / (2^n - 1)),
+where the reciprocal is itself rounded, so the result is rounded twice. At
+n = 8, 126 of the 256 codes come out one unit in the last place (binary32) away
+from the correctly rounded code / 255: code 100 loads as 0x3ec8c8ca, and the
+quotient is 0x3ec8c8c9. The GPUs this engine runs on return the correctly rounded
+quotient, and graph-check's CPU model and the fused kernels compute it, so on
+lavapipe a pass that loads an 8-bit texture differed in its last bits from both.
+With this patch the function divides by 2^n - 1, which binary32 holds exactly:
+one rounding. The division survives compilation because 25.3.6's gallivm sets no
+fast-math flag, and without `arcp` LLVM may not turn a division by such a constant
+into a multiplication by its reciprocal; a later Mesa that set it would undo this
+patch, and graph-check would fail on lavapipe again.
+
+What changes. Every unsigned normalized width the function takes this way: up to
+24 bits in binary32, of which 4, 5, 6, 10, 11, 12 and 16 also had codes one unit
+off, in texture and image loads and wherever else gallivm turns such a code into a
+float. 0 and 2^n - 1 still load as 0 and 1. Unchanged: wider codes, signed
+normalized and sRGB formats, and every float-to-code conversion.
+
+Not reported upstream. Mesa 26.3.2 and 26.3.3 have the same code; the patch
+applies there too (offset -2 lines).
+
+Licence: the MIT-style licence of the file it changes (lp_bld_conv.c: Copyright
+2009 VMware, Inc.; its notice is in LICENSE beside this file). This change is
+offered under the same terms.
+
+Applied by tools/bootstrap (deps.d/n2.lock, the mesa recipe's `patches`) with
+`patch -p1 --fuzz=0` to the source of the mesa-25.3.6.tar.xz release, after
+llvmpipe-uniform-global-load-mask.patch, whose file it does not touch. The lock
+pins this file's sha256 as committed, this header included.
+
+--- a/src/gallium/auxiliary/gallivm/lp_bld_conv.c
++++ b/src/gallium/auxiliary/gallivm/lp_bld_conv.c
+@@ -418,14 +418,15 @@
+    if (src_width <= (mantissa + 1)) {
+       /*
+        * The source width matches fits what can be represented in floating
+-       * point (i.e., mantissa + 1 bits). So do a straight multiplication
+-       * followed by casting. No further rounding is necessary.
++       * point (i.e., mantissa + 1 bits). So cast it, which is exact, and
++       * divide: the quotient is rounded once. The reciprocal of the divisor
++       * is not exact, so a multiplication by it would round a second time.
+        */
+ 
+-      scale = 1.0/(double)((1ULL << src_width) - 1);
++      double ones = (double)((1ULL << src_width) - 1);
+       res = LLVMBuildSIToFP(builder, src, vec_type, "");
+-      res = LLVMBuildFMul(builder, res,
+-                          lp_build_const_vec(gallivm, dst_type, scale), "");
++      res = LLVMBuildFDiv(builder, res,
++                          lp_build_const_vec(gallivm, dst_type, ones), "");
+       return res;
+    }
+    else {
