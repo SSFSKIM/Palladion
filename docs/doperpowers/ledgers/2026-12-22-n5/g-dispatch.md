@@ -54,7 +54,8 @@ total = worst = the heaviest lane's trip count, even on the finest cut.
 
 | Pass | Axis, finest one | L4 work terms per chunk, besides fixed | Serial chains to price separately |
 |---|---|---|---|
-| G.1 S, empty and simple | tiles | 32/tile + 16/entry visit + 1/payload word + 0.25/id | longest record and payload walk |
+| E, empty tiles ([below](#what-an-empty-tile-costs)) | G.1: empty tiles; G.2: all tiles | 32/tile + 0.25/id + output bytes | none |
+| G.1 S, simple pixels | nonempty tiles | 32/tile + 16/entry visit + 1/payload word + 0.25/id | longest record and payload walk |
 | G.1 C32, complex complement | complex tiles | 32/tile + 32/batch-entry + 1/mask word + 1/fragment update + 0.25/id | batches × entries, mask and fragment walks |
 | P0 draws and stripe clears | max(draws, clear stripes) | 4/draw + 0.25/cleared word + 1/bound point if scanned | longest bounds/stripe walk |
 | P1 prep | one group | 8/draw scanned + 1/scan combine | longest scan chain |
@@ -62,10 +63,10 @@ total = worst = the heaviest lane's trip count, even on the finest cut.
 | P3 rows | draw rows | 4/row + 40/path tile | widest row prefix |
 | P4 scan | one group | 2/tile or row scanned + 1/scan combine | longest scan chain |
 | P5 place | rows + verbs | P2 terms again + 4/row + 2/path tile + 4/entry placed | max of placement and repeated geometry chains |
-| P6 fine | tiles | 32/tile + 2/pre-cut entry + 0.0625/rank pair + 16/survivor + 2/edge-row + 1/pixel-edge visit + 0.125/sample-edge test + 1/fragment update + 0.25/id | rank loop, prefix, segment/row work, longest pixel walk including queued tests |
+| P6 fine | nonempty tiles, indirect; extent charged as all tiles | 32/tile + 2/pre-cut entry + 0.0625/rank pair + 16/survivor + 2/edge-row + 1/pixel-edge visit + 0.125/sample-edge test + 1/fragment update + 0.25/id | rank loop, prefix, segment/row work, longest pixel walk including queued tests |
 | Report readback | Copy | not a compute Cost | none |
 
-S and C32 are disjoint complements on **both** outputs. A batch is up to
+E, S and C32 are disjoint complements on **every** output, and so are E and P6. A batch is up to
 32 complex pixels of one tile. If S also scans complex tiles, charge those
 visits. No discount for culling without proof. For P6 count pre-cut
 `n × n` per tile; all later loops use conservative surviving counts.
@@ -101,6 +102,86 @@ unit and spread over the frame. A cost must rise with its loop. Require
 two stamp-free sweeps and an upper envelope within the swept ranges for
 Calibrated; retain Provisional outside. Prices are time, not the slot sizes
 or the extra traffic estimated in the lowering ledger.
+
+## What an empty tile costs
+
+Most of a maths frame is empty. In the median timed `W-math` frame at most
+540 of 8,160 tiles at 1080p and 1,168 of 32,400 at 4K have an entry (those
+are the entry counts), so **at least 93% / 96% are empty**.
+
+**Rule for G and O.** An empty tile gets no paint, coverage, transfer or
+threshold work. Its output words are constants of the frame: the CPU runs
+F's `composite` on zero `Y5` for the frame's background and step count, then
+the matching F encode, once, and the kernel only stores them. The bytes are
+those of the stored chain because the inputs and the arithmetic are.
+What remains is the store itself:
+
+| Per empty tile (256 px) | Shader bytes | L4 GPU time |
+|---|---|---|
+| Today, or N5 stored: overlay, composite, RGBA8 | 17,408 (68 B/px) | not measured |
+| The same to packed NV12 | 20,864 (81.5 B/px) | not measured |
+| N5 stored, the overlay's zeros alone | 4,096 | about 9–14 ns, extrapolated |
+| **Fused RGBA8** | **1,024** | **6.3–6.9 ns**, device-local, measured in the spike |
+| **Fused NV12** | **384** | no more than RGBA8 expected; not measured |
+| Ids, if asked for | + 1,024 texture, + 1,024 picking | not measured |
+
+Add 20–28 B of tile bookkeeping, and in G.2 about 1.3 ns in P4's scan.
+The first two rows are the per-pixel counts of today's path (loop #643 at
+`9a9a90ce6`, one step, no ids) times 256. The measured row is the spike's
+fine pass on an empty frame, 0.0559 / 0.2049 ms, over its tiles. The
+extrapolation adds the `W-math-bs` rows' extra cost per byte, which differs
+between 1080p and 4K. So a wholly empty
+4K frame still costs about 0.2 ms, and 33 MB, to write.
+
+**Those times leave out the bus.** The spike wrote device-local memory. A
+Readback slot on the L4 prefers cached host memory
+(`cpp/gpu/vulkan/device_vk.cpp`, `MemKind::Readback`), so a fused output
+stored straight into it sends 33.2 MB (RGBA8) or 12.4 MB (NV12) per 4K
+frame over the bus, whatever is empty. That may cost more than all the shading
+of a maths frame. gpu-driven-rendering's L4 pair (device-local encode plus a
+copy, against direct stores) decides where the fused output writes. Until
+then charge 0.125 ns per output byte to a host-memory destination in E, S,
+C32 and P6: an allowance, not a measurement.
+
+**How: a tile list, not a fill.**
+
+- **E** is a small kernel with no shared memory that stores the constants.
+  G.1 runs it over the CPU's exact list of empty tiles. G.2 runs it over
+  all tiles and returns at once where the count is not zero.
+- **S, C32 and P6 see only nonempty tiles.** In G.2, P4 already scans the
+  counts, so it also writes the list (4 B per nonempty tile) and P6's
+  indirect group count. A chunk's writer clamps it to its range of the list.
+- **Measured.** The spike has both kernels, off by default (`--tile-list`,
+  `g2_fine_e`; `notes/g2.md`, 2⁻⁸ grid). Output was byte-identical. L4 fine
+  pass on `W-math`: 0.124 → 0.100 / 0.306 → 0.201 ms, or 19% / 34% less.
+  Illustration and stress moved by under 2%, slightly slower.
+  **Apple is not measured.**
+- **Why not fill the output first.** A fill writes every nonempty tile
+  twice, over the bus if the slot is host memory. It needs a barrier before
+  the fine pass, and `List::fill` takes byte slots only, so not NV12 planes
+  or `ids.v1`. It becomes the better choice if the output is encoded in
+  device-local memory and one fill measures faster than E.
+- **Worth trying in E:** several words per thread. Tripling the bytes per
+  pixel cost far less than three times as much, which suggests launching
+  threads is a large part of the 6 ns.
+
+**Uniform tiles are the next case, and this rule misses them.** A scene with
+a full-frame opaque rectangle has no empty tile at all. A tile whose entries
+are all solids still has one `Y5` and one id for all its pixels, so it needs
+one evaluation and 256 stores. Today each pixel repeats the walk. Count
+these tiles beside the empty ones before building it.
+
+**Limits.** With several shutter steps the constant applies only where the
+tile is empty in every step. With a 3D view the composite must still read
+the view at each pixel, and an empty tile saves only the overlay read; that
+frame does not fuse anyway. A stored `Y5` must still be written whole.
+Going below these stores means keeping bytes already delivered in an
+earlier frame, which is reuse (R and the loop), not G.
+
+**Checks.** All tiles empty; none; alternating; ragged edges and odd NV12
+extents; opaque backgrounds that round differently, at 1, 3 and 8 steps;
+ids zero; every target poisoned; forced retry and finest cuts. Two controls
+must fail: E skipping one empty tile, and P6's list missing one entry.
 
 ## Where ranking matters
 
@@ -161,11 +242,12 @@ clearing and updating in one dispatch.
 | P5 | placement cursors and repeated expansion maxima against their promises |
 | P6 | max incidences in a tile, survivors, longest rank/prefix and pixel walks, sample and fragment work |
 
-For a loop stopped at its bound record at least promise + 1 with a
-lower-bound flag, reserving representability for that sentinel. Skip
+For a loop stopped at its bound record at least promise + 1, reserving
+representability for that sentinel. No flag: the report already reads as
+"at least". Skip
 downstream work on invalid upstream input, not the upstream report.
 An absent required pair is a defect. A promise exceeded is
-`Judgement::exceeded(promised, reported)` → `broken_fit` → named Defect,
+`Judgement::exceeded(what, promised, reported)` → `broken_fit` → named Defect,
 even if capacity also overflowed. Capacity too small **within** the
 promise is the only retry. Controls: understate a bound and verify both
 figures and name; separately shrink a capacity and verify a successful
