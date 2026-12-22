@@ -443,7 +443,8 @@ TEST_F(PackageTest, TheOverlayIsTodaysUnlessN5sIsAskedForByName) {
     };
     const auto today = make_registry(c);
     EXPECT_TRUE(today->members(overlay2d::kKind, coverage2d::kGroup).empty());
-    for (const char* preset : {"preview", "master-1080p", "master-4k"}) EXPECT_EQ(drawn_by(*today, preset), overlay2d::kGroup) << preset;
+    const auto kernels = add_kernels(*today, workers->formulas);  // the masters name a scene's own formula kernels
+    for (const char* preset : {"preview", "master-1080p", "master-4k"}) EXPECT_EQ(drawn_by(*kernels, preset), overlay2d::kGroup) << preset;
     std::set<ir::Hash> contents{today->content_hash()};
     for (const char* name : {coverage2d::kGroup, coverage2d::kFront, coverage2d::kRecords}) {
       Parts parts;
