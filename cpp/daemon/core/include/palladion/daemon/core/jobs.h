@@ -67,6 +67,9 @@ struct JobRequest {
   // bound: the client gets status Failed with the message, and the daemon exits with the job
   // still running. Its other clients find it gone and start it again, as after a shutdown.
   const std::function<void(std::string)>* hung = nullptr;
+  // Whether another job waits for the worker. A long job that can stop between two pieces of
+  // its work, and be asked for the rest, looks here to let an edit's job through.
+  const std::function<bool()>* waiting = nullptr;
 };
 
 struct JobReply {

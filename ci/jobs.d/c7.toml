@@ -20,3 +20,14 @@ needs = ["build"]
 run = 'python3 cpp/media/tests/master_check.py --out "$PALLADION_ARTIFACTS"'
 blobs = "ci/blobs/k9.json"
 timeout = 15
+
+[[job]]
+# chunk-check: what an edit, a killed daemon, a damaged chunk and a neighbour cost a video made in chunks (A2's
+# incremental render, A4's chunk bullet, C7's resume), and that the chunks join to exactly their own frames.
+name = "chunk-check"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'python3 cpp/media/tests/chunk_check.py --out "$PALLADION_ARTIFACTS"'
+blobs = "ci/blobs/k9.json"
+groups = ["premerge"]
+timeout = 15

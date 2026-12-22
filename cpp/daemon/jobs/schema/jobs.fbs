@@ -377,3 +377,76 @@ table SessionBuildReply {
   rebuild_moves: [ubyte];     // the Rebuild answer's bytes
   queries_per_call: [uint];   // queries served in each call, in call order (its length the calls made)
 }
+
+// A video in chunks (C7): what `palladion master` asks for in place of `encode`.
+//
+// chunk_plan: where the package's video is cut and what each chunk is called (media/chunks.h),
+// with every frame's frame key. It draws nothing. Replay::Yes.
+table ChunkSpec {
+  first: long;
+  count: long;
+  key: string;           // 64 hex digits (media::chunkKey)
+}
+table ChunkPlanRequest {
+  jobs_schema: string;
+  package: string;
+  package_hash: string;
+  settings: RenderSettings;
+  sink: string;          // "hardware" when empty (HEVC), or "readback" (FFV1, lossless)
+}
+table ChunkPlanReply {
+  outcome: Outcome;
+  render_epoch: string;
+  preset_key: string;
+  width: uint;
+  height: uint;
+  rate_num: uint;
+  rate_den: uint;
+  device: string;
+  frame_keys: [ubyte];   // 32 bytes for each frame, in order
+  chunks: [ChunkSpec];   // in order, covering every frame once
+  job_seconds: double;
+}
+
+// chunk_encode: makes `chunks` (of a plan of the same package, settings and sink) entries of the
+// directory `out` (media/store.h), and of the store at `store` too when one is given. One that
+// either already holds is not made again. A chunk is published when all its frames were delivered
+// and the backend reported no error, and stays when a later one fails, or the daemon goes.
+// When another job waits, the job returns after the chunk it is on: the client asks for the rest.
+// Replay::Yes: every effect is content-addressed.
+table ChunkEncodeRequest {
+  jobs_schema: string;
+  package: string;
+  package_hash: string;
+  settings: RenderSettings;
+  sink: string;
+  render_epoch: string;  // the plan's; refused under another
+  chunks: [ChunkSpec];
+  out: string;
+  store: string;         // <cache root>/chunks, or empty: neither looked in nor written
+  cache: bool = true;    // the frame cache, as in EncodeRequest
+  cache_write: bool = false;
+}
+enum ChunkFrameSource : ubyte { Rendered, Reused, Cached }
+table ChunkDone {
+  key: string;
+  found: bool;           // already there: not made by this job
+  sources: [ChunkFrameSource];  // where each frame came from; empty when found
+}
+table ChunkEncodeReply {
+  outcome: Outcome;
+  done: [ChunkDone];     // in the request's order, a prefix of its chunks
+  frames: ulong;         // of the chunks made
+  rendered: ulong;
+  reused: ulong;
+  cached: ulong;
+  bitstream_bytes: ulong;
+  frame_bytes_read_on_cpu: ulong;
+  host_barriers: ulong;
+  readbacks: ulong;
+  cache_readback_bytes: ulong;
+  typeset_calls: ulong;
+  backend_errors: uint;
+  store_error: string;   // the first chunk the store did not take (only a later miss), and why
+  job_seconds: double;
+}

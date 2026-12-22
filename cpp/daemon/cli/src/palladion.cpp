@@ -549,6 +549,7 @@ int main(int argc, char** argv) {
       m.out = a.out.empty() ? a.package.parent_path() / a.package.stem().concat(a.sink == "readback" ? ".mkv" : ".mp4")
                             : fs::absolute(a.out).lexically_normal();
       m.blobs = o.roots.blobs;
+      m.cache_root = o.roots.cache;
       m.package_hash = a.expected_hash;
       m.build_id = a.expected_build;
       m.preset = a.preset, m.width = a.width, m.height = a.height;

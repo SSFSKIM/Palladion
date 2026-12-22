@@ -141,6 +141,10 @@ struct HardwareSinkOptions {
     // new to the sink), so encode-check knows what the early hand-off's read must show.
     std::vector<int64_t>* surfaceHistory = nullptr;
 };
+// Every option that shapes the stream createHardwareSink makes on `backend`, the frame size left out, as one line: what a
+// chunk's key names its encoding by (media/chunks.h). What is fixed in the code is not there: another build of it is
+// another render epoch.
+std::string streamSettings(rhi::Backend backend, const HardwareSinkOptions&);
 // HEVC in MP4 through the platform's hardware encoder, zero-copy: VideoToolbox on a Metal device, NVENC through CUDA on
 // a Vulkan device with external memory. Null, with the reason in *error, where the device or host has neither.
 std::unique_ptr<FrameSink> createHardwareSink(rhi::Device&, const HardwareSinkOptions&, std::string* error = nullptr);
@@ -162,6 +166,7 @@ struct ReadbackSinkOptions {
     std::vector<std::string> codecArgs;
     uint32_t buffers = 4;             // readback buffers in rotation (more than the frames in flight)
 };
+std::string streamSettings(const ReadbackSinkOptions&);
 // Frames read back and fed to the ffmpeg binary over a pipe: FFV1, the lossless path, by default.
 std::unique_ptr<FrameSink> createReadbackSink(rhi::Device&, const ReadbackSinkOptions&, std::string* error = nullptr);
 

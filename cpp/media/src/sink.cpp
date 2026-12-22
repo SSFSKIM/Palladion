@@ -1,5 +1,8 @@
 #include "palladion/media/sink.h"
 
+#include <algorithm>
+#include <cstdio>
+
 namespace palladion::media {
 
 #ifdef __APPLE__
@@ -24,6 +27,22 @@ std::string checkFinalTarget(const rhi::Texture& t, const VideoFormat& f, bool c
         why = "it is " + std::to_string(d.width) + "x" + std::to_string(d.height) + " and the sink's frames are " +
               std::to_string(f.width) + "x" + std::to_string(f.height);
     return why.empty() ? why : std::string("final target '") + d.label + "' refused: " + why;
+}
+
+std::string streamSettings(rhi::Backend backend, const HardwareSinkOptions& o) {
+    char b[160];
+    const uint32_t gop = o.keyframeInterval ? o.keyframeInterval : std::max(1u, 2 * o.format.rate.num / o.format.rate.den);
+    if (backend == rhi::Backend::Metal)
+        std::snprintf(b, sizeof b, "hevc videotoolbox quality=%.6g keyframes=%u rate=%s", o.quality, gop, o.format.rate.str().c_str());
+    else
+        std::snprintf(b, sizeof b, "hevc nvenc qp=%u keyframes=%u rate=%s", o.qp, gop, o.format.rate.str().c_str());
+    return b;
+}
+
+std::string streamSettings(const ReadbackSinkOptions& o) {
+    std::string s = o.codecArgs.empty() ? "ffv1" : "";
+    for (const std::string& a : o.codecArgs) s += (s.empty() ? "" : " ") + a;
+    return s + (o.layout == FrameLayout::Rgba8 ? " rgba8" : " nv12") + " rate=" + o.format.rate.str();
 }
 
 std::unique_ptr<FrameSink> createHardwareSink(rhi::Device& dev, const HardwareSinkOptions& o, std::string* error) {

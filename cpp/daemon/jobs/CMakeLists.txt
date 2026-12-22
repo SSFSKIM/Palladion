@@ -1,6 +1,6 @@
 # cpp/daemon/jobs/ — owner K9 (C1 FD2, FD3, FD14): the build job's stages (pld_daemon_build: K1's
 # stages with the typeset and blob stages among them, no daemon needed) and palladiond's jobs
-# (pld_daemon_jobs: build, render, sheet, keys, lint, dump, blobs, pick, encode, frame, and the CPU jobs
+# (pld_daemon_jobs: build, render, sheet, keys, lint, dump, blobs, pick, encode, frame, chunk_plan, chunk_encode, and the CPU jobs
 # solve, layout_boxes and session.build from their object libraries, registered through
 # PALLADION_DAEMON_JOBS and linked whole into palladiond by
 # cpp/daemon/core). The Python runner's
@@ -45,8 +45,8 @@ add_dependencies(pld_daemon_jobs_wire pld_daemon_jobs_generated)
 target_include_directories(pld_daemon_jobs_wire INTERFACE "${_gen}")
 target_link_libraries(pld_daemon_jobs_wire INTERFACE flatbuffers::flatbuffers)
 
-pld_library(pld_daemon_jobs SOURCES src/jobs.cpp src/png.cpp
-  PUBLIC_DEPS pld_daemon_build pld_daemon_core pld_render_delegate pld_daemon_lint pld_daemon_jobs_wire pld_media)
+pld_library(pld_daemon_jobs SOURCES src/jobs.cpp src/chunks.cpp src/png.cpp
+  PUBLIC_DEPS pld_daemon_build pld_daemon_core pld_render_delegate pld_daemon_lint pld_daemon_jobs_wire pld_media pld_media_chunks)
 
 # The `solve` job (src/solve.cpp, C3 V3 B9, on leave in this path): the timing solve alone, which
 # touches no device, renderer or frame state. Its own object library, and a test that links it
