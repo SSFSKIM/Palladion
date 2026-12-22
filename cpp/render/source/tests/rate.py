@@ -29,21 +29,24 @@ def orders(arms, blocks=6):
 
 
 def setting(text):
-    """POOLxWINDOW or POOLxWINDOWxQUEUE: the loop's pool threads, the most frames of a job it works on at once, and the
-    ms of estimated GPU work a video may have on the queue. The loop keeps that to 4 so that an edit never waits long."""
+    """POOLxWINDOW[xQUEUE[xAHEAD]]: the loop's pool threads, the most frames of a job it works on at once, the ms of
+    estimated GPU work a video may have on the queue, and how many frames may wait behind the running one whatever
+    their estimates. The loop keeps these to 4 and 1, so that an edit never waits long."""
     values = tuple(map(int, text.split("x")))
-    if not 2 <= len(values) <= 3 or min(values) < 1:
+    if not 2 <= len(values) <= 4 or min(values[:3]) < 1 or min(values) < 0:
         raise ValueError(text)
-    return (*values, QUEUE_MS)[:3]
+    return (*values, *(QUEUE_MS, AHEAD)[len(values) - 2:])
 
 
 def loop_arms(kind, settings):
-    return {f"{kind}-{pool}x{window}" + (f"x{queue}" if queue != QUEUE_MS else ""): (kind, pool, window, queue)
-            for pool, window, queue in settings}
+    def name(pool, window, queue, ahead):
+        tail = f"x{queue}x{ahead}" if ahead != AHEAD else f"x{queue}" if queue != QUEUE_MS else ""
+        return f"{kind}-{pool}x{window}{tail}"
+    return {name(*s): (kind, *s) for s in settings}
 
 
-QUEUE_MS = 4
-FIRST_RUN = (3, 3, QUEUE_MS)  # what the first comparison ran with
+QUEUE_MS, AHEAD = 4, 1  # the loop's own
+FIRST_RUN = (3, 3, QUEUE_MS, 0)  # what the first comparison ran with
 
 
 def default_settings(steps, height):
@@ -51,8 +54,8 @@ def default_settings(steps, height):
     run's settings too. At 4K a 24 GB card holds seven frames at most: a wider window would only wait for memory."""
     cpus = os.cpu_count() or 3
     windows = (4, 7) if height > 1080 else (4, 16) if steps == 1 else (4, 8, 16)
-    return [*([] if steps == 1 else [FIRST_RUN]), *((cpus, window, QUEUE_MS) for window in windows),
-            (cpus, windows[-1], 10_000)]
+    return [*([] if steps == 1 else [FIRST_RUN]), *((cpus, window, QUEUE_MS, AHEAD) for window in windows),
+            (cpus, windows[-1], 10_000, AHEAD)]
 
 
 def check_references(refs):
@@ -381,7 +384,7 @@ def main():
     parser.add_argument("--verify-only", action="store_true", help="no rate or profile runs")
     parser.add_argument("--sizes", type=int, nargs="+", choices=list(SIZES), default=list(SIZES), help="frame heights")
     parser.add_argument("--steps", type=int, nargs="+", choices=(1, 8), default=[1, 8], help="shutter steps")
-    parser.add_argument("--settings", type=setting, nargs="+", metavar="POOLxWINDOW[xQUEUE_MS]",
+    parser.add_argument("--settings", type=setting, nargs="+", metavar="POOLxWINDOW[xQUEUE_MS[xAHEAD]]",
                         help="what the loop runs with, in place of default_settings()")
     parser.add_argument("--copy", action="store_true",
                         help="copy every frame into the program's memory; else read samples where the frame lies, and "
@@ -410,7 +413,7 @@ def main():
             subprocess.run(cmd, env=environment(mode == "verify", out, args.copy), stdout=log, stderr=subprocess.STDOUT,
                            timeout=720, check=True)
         row = json.loads(path.read_text())
-        if arm != "legacy" and [row["workers"], row["slots"], row["queue_ms"]] != settings:
+        if arm != "legacy" and [row["workers"], row["slots"], row["queue_ms"], row["ahead"]] != settings:
             raise ValueError(f"{path.name}: ran with other settings")
         if (row["arm"], "passes" if "node_ns" in row else row["mode"], row["width"], row["height"], row["count"]) != (kind, mode, width, height, COUNT):
             raise ValueError(f"{path.name}: wrong sample identity")
@@ -452,7 +455,7 @@ def main():
                           driver_allocations_per_frame=row["driver_allocations"] / COUNT,
                           driver_frees_per_frame=row["driver_frees"] / COUNT, driver_bytes=row["driver_bytes"])
             result.update({k: row[k] for k in ("units", "live_frames", "frame_bytes_at_submission",
-                                              "store_bytes_at_submission", "queue_ms", "gpu_gap_ns", "frame_gpu_ns",
+                                              "store_bytes_at_submission", "queue_ms", "ahead", "gpu_gap_ns", "frame_gpu_ns",
                                               "estimated_unit_ns", "frame_budget_bytes") if k in row})
             print(json.dumps(result), flush=True)
             return result

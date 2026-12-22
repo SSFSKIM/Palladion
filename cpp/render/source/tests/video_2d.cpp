@@ -44,7 +44,7 @@ void require(bool ok, const std::string& message) {
 U number(std::string_view s) {
   U n = 0;
   auto [p, error] = std::from_chars(s.begin(), s.end(), n);
-  require(error == std::errc{} && p == s.end() && n, "invalid number: " + std::string(s));
+  require(error == std::errc{} && p == s.end(), "invalid number: " + std::string(s));
   return n;
 }
 
@@ -106,7 +106,7 @@ loop::EngineJob prepare(gpu::Device& d, const media::VideoFormat& format, const 
 }
 
 void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& scene, const media::VideoFormat& format,
-         U count, const std::filesystem::path& output, const std::string& asked, const ir::Hash& build, U pool, U window, U queueMs,
+         U count, const std::filesystem::path& output, const std::string& asked, const ir::Hash& build, U pool, U window, U queueMs, U ahead,
          rate::Pixels* pixels) {
   const bool passes = asked == "passes";  // a profile that also times every node, and so runs in another order
   const std::string mode = passes ? "profile" : asked;
@@ -120,6 +120,7 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
   options.core.residentLimit = store->seal();
   options.poolThreads = pool;
   options.core.tq = std::uint64_t(queueMs) * 1'000'000;
+  options.mastersAhead = ahead;
   std::optional<rate::Facts> facts;
   std::optional<rate::GpuTimes> times;
   if (verify || profile) facts.emplace(device, options);
@@ -128,7 +129,7 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
   if (passes) nodes.emplace(device), nodes->hook(options);
   rate::LoopThreads threads;
   loop::Engine engine(device, options);
-  threads.engine_made(options.poolThreads);
+  threads.engine_made(engine.poolThreads());
   if (facts) facts->attach(engine);
 
   rate::Used used;
@@ -203,7 +204,7 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
   require(!after.loadPauses, "load guard interrupted measurement");
 
   std::string extra = ",\"row\":\"core\",\"drawn\":" + std::to_string(count) +
-                      ",\"reused\":0,\"queue_ms\":" + std::to_string(queueMs) + used.json();
+                      ",\"reused\":0,\"queue_ms\":" + std::to_string(queueMs) + ",\"ahead\":" + std::to_string(ahead) + used.json();
   if (facts) extra += facts->json(count, 0);
   if (verify) extra += ",\"overlay_builds\":" + std::to_string(builds);
   if (pixels) extra += pixels->json();
@@ -216,13 +217,14 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
 
 int main(int argc, char** argv) try {
   const std::string mode = argc >= 7 ? argv[6] : "", executor = argc >= 8 ? argv[7] : "";
-  require((argc == 11 || argc == 12) && (mode == "verify" || mode == "rate" || mode == "profile" || mode == "passes") &&
-              (executor == "hardware" || executor == "cpu") && (argc == 11 || mode == "verify"),
-          "usage: pld-source-2d PACKAGE OUTPUT COUNT WIDTH HEIGHT verify|rate|profile|passes hardware|cpu POOL_THREADS WINDOW QUEUE_MS "
+  require((argc == 12 || argc == 13) && (mode == "verify" || mode == "rate" || mode == "profile" || mode == "passes") &&
+              (executor == "hardware" || executor == "cpu") && (argc == 12 || mode == "verify"),
+          "usage: pld-source-2d PACKAGE OUTPUT COUNT WIDTH HEIGHT verify|rate|profile|passes hardware|cpu POOL_THREADS WINDOW QUEUE_MS AHEAD "
           "[write:FD|compare:FD]");
   std::optional<rate::Pixels> pixels;
-  if (argc == 12) pixels.emplace(argv[11]);
-  const U pool = number(argv[8]), window = number(argv[9]), queueMs = number(argv[10]);
+  if (argc == 13) pixels.emplace(argv[12]);
+  const U pool = number(argv[8]), window = number(argv[9]), queueMs = number(argv[10]), ahead = number(argv[11]);
+  require(pool && window && queueMs, "the loop needs a pool thread, a frame in flight and room on the queue");
   ir::Diagnostics diag;
   auto scene = scene::OpenedScene::open_file(argv[1], diag);
   for (const auto& item : diag.items()) std::cerr << item.to_json() << '\n';
@@ -248,7 +250,7 @@ int main(int argc, char** argv) try {
           "validated runs need full validation, and timed ones none");
   require(d->facts().executor == (executor == "cpu" ? gpu::Executor::Cpu : gpu::Executor::Hardware), "unexpected executor");
   try {
-    run(*d, scene, format, count, argv[2], mode, build, pool, window, queueMs, pixels ? &*pixels : nullptr);
+    run(*d, scene, format, count, argv[2], mode, build, pool, window, queueMs, ahead, pixels ? &*pixels : nullptr);
     d->wait(d->mark());
     require(!d->errorCount(), "GPU errors after teardown");
   } catch (...) {

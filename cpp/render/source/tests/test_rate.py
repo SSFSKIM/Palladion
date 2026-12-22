@@ -23,17 +23,17 @@ class RateTest(unittest.TestCase):
 
     def test_one_step_leaves_out_the_first_runs_settings(self):
         one, eight = rate.default_settings(1, 1080), rate.default_settings(8, 1080)
-        self.assertEqual([s[1:] for s in one], [(4, 4), (16, 4), (16, 10_000)])
+        self.assertEqual([s[1:] for s in one], [(4, 4, 1), (16, 4, 1), (16, 10_000, 1)])
         self.assertEqual(eight[0], rate.FIRST_RUN)
         self.assertLess(set(one), set(eight))
         for steps in (1, 8):
             self.assertEqual(max(s[1] for s in rate.default_settings(steps, 2160)), 7)
 
     def test_a_loop_arm_names_its_settings(self):
-        self.assertEqual(rate.loop_arms("regions", [rate.setting(x) for x in ("3x3", "16x8x4", "16x8x900")]),
-                         {"regions-3x3": ("regions", 3, 3, 4), "regions-16x8": ("regions", 16, 8, 4),
-                          "regions-16x8x900": ("regions", 16, 8, 900)})
-        for bad in ("16", "0x4", "4x0", "axb", "4x4x0", "4x4x4x4"):
+        self.assertEqual(rate.loop_arms("regions", [rate.setting(x) for x in ("3x3", "16x8x4", "16x8x900", "16x8x4x0", "16x8x4x1")]),
+                         {"regions-3x3": ("regions", 3, 3, 4, 1), "regions-16x8": ("regions", 16, 8, 4, 1),
+                          "regions-16x8x900": ("regions", 16, 8, 900, 1), "regions-16x8x4x0": ("regions", 16, 8, 4, 0)})
+        for bad in ("16", "0x4", "4x0", "axb", "4x4x0", "4x4x4x-1", "4x4x4x1x1"):
             with self.subTest(setting=bad), self.assertRaises(ValueError):
                 rate.setting(bad)
 

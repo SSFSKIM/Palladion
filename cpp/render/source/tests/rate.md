@@ -55,9 +55,12 @@ neither stationary hold. No frame-cache hits or repeat shortcuts.
   window of 4 and 16, and at eight steps also 3x3 and a window of 8. At 4K,
   where a frame is charged 1.4 GB or more, the widest is 7. A third
   number is the ms of estimated GPU work the loop lets a video have on the
-  queue, 4 unless given, so that an edit never waits long. When a frame takes
-  longer than that, the next is not queued behind it; the last arm lifts the
-  limit to show what that costs. `--settings` replaces all of this. With
+  queue, 4 unless given, so that an edit never waits long. The last arm lifts
+  that limit to show what it costs. A fourth is how many frames may wait behind
+  the running one whatever their estimates, 1 unless given: with 0, a frame
+  estimated at over half the limit leaves the GPU idle until the next is
+  submitted. The first run had 0. `16x16x4x0 16x16 16x16x10000` compares the
+  three. `--settings` replaces all of this. With
   `--regions`, plain is drawn once for its pixels and not timed;
   at 4K and eight steps it is left out.
   Plain uses stored views. The

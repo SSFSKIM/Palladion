@@ -357,7 +357,7 @@ class EngineThreads {
 inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr<const scene::OpenedScene>& scene,
                 std::uint32_t first, const media::VideoFormat& format, const std::filesystem::path& output,
                 std::string_view asked, std::string_view arm, std::uint32_t pool,
-                std::uint32_t window, std::uint32_t queueMs) {
+                std::uint32_t window, std::uint32_t queueMs, std::uint32_t ahead) {
   const bool passes = asked == "passes";  // a profile that also times every node, and so runs in another order
   const std::string_view mode = passes ? "profile" : asked;
   // Twice what a job holds at once, so that no measured frame is the first to ask for its memory.
@@ -390,6 +390,7 @@ inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr
   options.core.residentLimit = store->seal();
   options.poolThreads = pool;
   options.core.tq = std::uint64_t(queueMs) * 1'000'000;
+  options.mastersAhead = ahead;
   std::optional<Facts> facts;
   if (mode == "verify" || mode == "profile") facts.emplace(device, options);
   std::optional<GpuTimes> gpu;
@@ -402,7 +403,7 @@ inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr
   LoopThreads names;
   Used used;
   loop::Engine engine(device, options);
-  names.engine_made(options.poolThreads);
+  names.engine_made(engine.poolThreads());
   if (facts) facts->attach(engine);
   auto submit = [&](std::uint32_t id, std::uint32_t start, std::uint32_t n, Capture& capture, std::uint32_t inFlight) {
     loop::EngineJob job = base;
@@ -468,7 +469,7 @@ inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr
   submit(2, first, count, measured, window);
   const auto after = counts();
   if (after.loadPauses) throw std::runtime_error("load guard interrupted measurement");
-  std::string extra = used.json() + ",\"queue_ms\":" + std::to_string(queueMs);
+  std::string extra = used.json() + ",\"queue_ms\":" + std::to_string(queueMs) + ",\"ahead\":" + std::to_string(ahead);
   if (facts) extra += facts->json(count, alone);
   if (gpu) gpu->finish(), extra += gpu->json();
   if (nodes) extra += nodes->json(count);
@@ -478,7 +479,7 @@ inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr
     o << ",\"engine_cpu_ns\":[" << cpuAt[0] << ',' << cpuAt[1] << ',' << cpuAt[2] << ',' << cpuAt[3] << ']';
     extra += o.str();
   }
-  measured.write(output, mode, arm, scene->package_hash().hex(), device.facts().adapter, window, options.poolThreads,
+  measured.write(output, mode, arm, scene->package_hash().hex(), device.facts().adapter, window, engine.poolThreads(),
                  gpu ? gpu->busy() : 0, after.retries - before.retries, extra);
 }
 
