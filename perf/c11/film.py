@@ -192,6 +192,31 @@ def finish(script, out, env, size, *flags):
 PRESETS = {"1920x1080": "master-1080p", "3840x2160": "master-4k"}
 
 
+def keys(package, frames, jobs):
+    """Every frame's key by today's evaluator, a stretch to a process."""
+    edges = [frames*i//(4*jobs) for i in range(4*jobs + 1)]
+    def stretch(at):
+        out = subprocess.run([suite.IR, "keys", package, "--steps", "1", "--frames", f"{at[0]}:{at[1]}"],
+                             capture_output=True, text=True, check=True).stdout
+        return [json.loads(line) for line in out.splitlines()]
+    with ThreadPoolExecutor(jobs) as pool:
+        rows = [r for part in pool.map(stretch, zip(edges, edges[1:])) for r in part]
+    require([r["frame"] for r in rows] == list(range(frames)), "not every frame has a key")
+    return [r["frame_key"] for r in rows]
+
+
+def as_video(names, out):
+    """cpp/render/source/tests/video.py's build_packages, for the one video "film"."""
+    require(list(names) == ["film"], "only --shots film")
+    with Built(SHOTS, alone=False) as built:
+        path = out/"film.pldn"
+        shutil.copyfile(built.film, path)
+        info = json.loads(subprocess.check_output([suite.IR, "verify", path], env=built.env))
+        found = keys(path, sum(s["frames"] for s in built.shots), os.cpu_count() or 4)
+    print("film", len(found), "frames,", 1 + sum(a != b for a, b in zip(found, found[1:])), "runs", flush=True)
+    return dict(film=dict(path=path, keys=found, hash=info["package_hash"], fps=FPS))
+
+
 def host():
     ask = ["nvidia-smi", "--query-gpu=name,driver_version,clocks.applications.graphics", "--format=csv,noheader"]
     gpu = subprocess.run(ask, capture_output=True, text=True).stdout.strip() if shutil.which("nvidia-smi") else None
@@ -247,6 +272,8 @@ if __name__ == "__main__":
     p.add_argument("--size", choices=PRESETS, default="1920x1080")
     p.add_argument("--shots", nargs="+", choices=SHOTS, default=list(SHOTS), help="a shorter film, for a check")
     p.add_argument("--edits", nargs="+", choices=SHOTS, help="default: every shot's")
+    p = sub.add_parser("encoded", help="cpp/render/source/tests/encoded.py on the film: today's renderer and the new one to a closed file")
+    p.add_argument("arguments", nargs=argparse.REMAINDER, help="encoded.py's, its fresh directory first")
     args = parser.parse_args()
     if args.command == "stage":
         args.directory.mkdir()
@@ -257,6 +284,12 @@ if __name__ == "__main__":
         for row in rows:
             print(*row)
         require(not any(r[2] for r in rows), "a shot looks different in the film")
+    elif args.command == "encoded":
+        sys.path.insert(0, str(suite.ROOT/"cpp/render/source/tests"))
+        import encoded
+        encoded.video.build_packages = as_video
+        sys.argv = ["encoded.py", *args.arguments, "--shots", "film"]
+        encoded.main()
     elif args.command == "sitting":
         sitting(args.directory.resolve(), args.size, args.shots, args.edits or args.shots)
     else:
