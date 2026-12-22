@@ -281,20 +281,19 @@ def _member_changes(v, node, r_of) -> list[Change]:
                          local_point=lambda p: _solve(W, [add(p[i], -frame_t()[i]) for i in range(3)]))
 
 
-def member_frame(node, captured: bool, what: str, subject, *, turns: bool = False, sizes: bool = False,
+def member_frame(node, captured: bool, what: str, subject, *, turns: bool = False,
                  stretches: bool = False, depth=None, call=None):
     """The coordinates `node` is drawn in, where a map of the scene is written on the
     node's own transform (`.animate`'s lowering, and any animation that writes such a map
     on a member): None at the scene's root; else `(W, t)`, `W` the linear part of its
     parent's world transform (its columns) and `t()` its world translation less `W` times
     its own, what the engine places before the node's own transform (a glyph's origin)
-    included, read once; both read at the clip's start where `captured`.
+    or an item's slot included, read once; both read at the clip's start where `captured`.
 
-    Validated for the map: `turns` about the scene's OUT, `sizes` (a scale), `stretches`
+    Validated for the map: `turns` about the scene's OUT, `stretches`
     (unevenly along the scene's axes), and `depth=(A, b)` the map `x -> A x + b`, for a
     node drawn flat on an in-world card. Refused, naming `what` (the animation) and
-    `subject`: a node inside another that no owner stands for; a layout item turned or
-    sized; a turn under an owner stretched unevenly or turned out of the plane, a stretch
+    `subject`: a node inside another that no owner stands for; a turn under an owner stretched unevenly or turned out of the plane, a stretch
     under a turned one (a shear in its coordinates); an owner collapsed by its base; a
     depth off the card's plane; a turn of a node whose own `rotation` is turned (its
     `angle` is then not about the scene's OUT). The bases are read; what a clip does

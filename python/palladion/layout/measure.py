@@ -336,6 +336,26 @@ def _reads_and_varies(v) -> tuple[bool, bool]:
     return reads, varies
 
 
+_BEFORE_PLAYS = "_before_plays"
+
+
+def keep_laid_out(node: Node, prop: str) -> None:
+    """Before the script's copy of `node` takes the end of a play in `prop`: the layout still
+    measures what the author gave it, since no play makes a container lay out its items again."""
+    vars(node).setdefault(_BEFORE_PLAYS, {}).setdefault(prop, node.base(prop))
+
+
+def laid_out_base(node: Node, prop: str):
+    """The base of `prop` the build's layout measures: the author's, under any play."""
+    kept = vars(node).get(_BEFORE_PLAYS)
+    return node.base(prop) if kept is None or prop not in kept else kept[prop]
+
+
+def forget_plays(node: Node) -> None:
+    """An author's copy is laid out as it stands."""
+    vars(node).pop(_BEFORE_PLAYS, None)
+
+
 def _base(node: Node, prop: str, unset: tuple, *, refuse: bool = False) -> tuple:
     """A property's constant base value (`Node.base`: authored, never evaluated); `unset`
     where it varies or is FROM_CURRENT: the stage measures only the constant part, and a
@@ -345,7 +365,7 @@ def _base(node: Node, prop: str, unset: tuple, *, refuse: bool = False) -> tuple
     cannot be evaluated before layout). The stage measures such a read as varying when a
     clip animates the node it reads; Python, asking before the timeline exists, cannot tell
     the two apart, so it refuses both."""
-    v = node.base(prop)
+    v = laid_out_base(node, prop)
     comps = v if isinstance(v, tuple) else (v,)
     if refuse:
         facts = [_reads_and_varies(c) for c in comps if isinstance(c, Expr)]

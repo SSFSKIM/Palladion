@@ -401,7 +401,12 @@ class Lens:
         def authored_carriers(role):
             if not any(self._box_versions(role)):
                 return None  # no substitutions: keep the original reads
-            return {id(h) for h in role._carriers()}
+            out, stack = set(), list(role._carriers())
+            while stack:
+                out.add(id(h := stack.pop()))
+                if getattr(h, "LAYS_OUT", False):
+                    stack += [c for m in h.submobjects for c in m._carriers()]
+            return out
 
         @cache
         def projection(role, which, component, frame, attachment):
@@ -437,13 +442,14 @@ class Lens:
             def branch(h, authored, guide=None):
                 current = (0., False)
                 if authored:
-                    if id(h) in carriers:
+                    lays_out = getattr(h, "LAYS_OUT", False)
+                    if id(h) in carriers and not lays_out:
                         current = edge(h.node), True
                     # An independent selection has no alignment of its
                     # own. Retiring children should converge on the live
                     # bounds of its survivors, regardless of list order.
                     fading = []
-                    for child in h._geometry_children():
+                    for child in h.submobjects if lays_out else h._geometry_children():
                         child_box = branch(child, True)
                         if attachment and child_box[1] is not True:
                             fading.append(child)

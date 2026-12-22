@@ -1068,6 +1068,8 @@ class ScriptState:
 
     def settle_field(self, item, h, prop, result, style, reason):
         """Publish known components and replace this channel's unknown set."""
+        from palladion.layout.measure import keep_laid_out
+
         from .settled import TRANSFORM
 
         shadow = self.touch(h)
@@ -1082,6 +1084,8 @@ class ScriptState:
             if missing:
                 old = shadow.node.base(prop)
                 result = tuple(old[i] if v is None else v for i, v in enumerate(result))
+            if prop in TRANSFORM:
+                keep_laid_out(shadow.node, prop)
             setattr(shadow.node, prop, result if len(result) > 1 else result[0])
             if prop in TRANSFORM:
                 shadow._cut_view = None

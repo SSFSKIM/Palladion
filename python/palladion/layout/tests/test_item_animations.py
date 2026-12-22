@@ -442,6 +442,52 @@ def test_a_pose_after_an_items_morph_says_what_to_write(morph) -> None:
         s.to_wire()
 
 
+def pair():
+    """The same three objects at the same places, held by a stack and by a group."""
+    def cast():
+        return P.MathTex("a+b", font_size=50, key="line"), P.Text("under", font_size=36), P.Square(.5)
+
+    stack = P.Flex(*cast(), direction="column", gap=.3).shift((-1.5, .3, 0))
+    return stack, P.VGroup(*[x.move_to(centre(m)) for x, m in zip(cast(), stack, strict=True)])
+
+
+def test_what_follows_a_stack_follows_the_new_shape_of_its_item(films) -> None:
+    def film(whole):
+        dot = P.Dot()
+        dot.always.next_to(whole, P.RIGHT)
+        wide = P.MathTex("a+b+c+d+e", font_size=50).move_to(centre(whole[0]))
+        return films(P.Sequential(P.Transform(whole[0], wide), whole.animate.shift(P.UP)), whole, dot)
+
+    same_picture(*[film(w) for w in pair()])
+
+
+# -- a line of the script after a play -------------------------------------------------------------
+
+READS = {
+    "a size": lambda s, w: s.play(w[1].animate.scale(1.5)),
+    "a turn": lambda s, w: s.play(P.Rotate(w[1], P.PI / 2)),
+    "a part": lambda s, w: s.play(w[1][0].animate.shift(P.UP)),
+    "the whole": lambda s, w: s.play(w.animate.scale(1.4)),
+    "both": lambda s, w: (s.play(w[2].animate.scale(2)), s.play(w.animate.shift(P.UP)), s.play(w[1].animate.scale(.5))),
+}
+
+
+@pytest.mark.parametrize("play", READS.values(), ids=list(READS))
+def test_a_read_after_a_play_finds_the_item_where_it_is_drawn(play, tmp_path, pld_ir) -> None:  # noqa: F811
+    found = []
+    for k, whole in enumerate(pair()):
+        s = P.Scene(fps=8)
+        s.add(whole)
+        play(s, whole)
+        twin = whole[1].copy()
+        s.play(P.FadeIn(P.Dot().next_to(whole[1], P.RIGHT)), P.FadeIn(twin.shift(2 * P.RIGHT)))
+        out = tmp_path / str(k)
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert runner.run(s, ["--build", "--out", str(out)], script=out / "film.py") == runner.EXIT_OK
+        found.append(Film.read(out / "film.pldn", pld_ir=pld_ir, jobs=1))
+    same_picture(*found)
+
+
 # -- an object of several parts is one item --------------------------------------------------------
 
 def test_an_arrow_is_one_item_with_its_tip(pld_ir, tmp_path) -> None:  # noqa: F811

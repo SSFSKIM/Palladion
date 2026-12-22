@@ -66,7 +66,7 @@ The vertical axis now ends at 1 and numbers itself in finer steps. Three of the 
 - `P.data_range` gives round limits around lists of numbers and functions.
 - `P.LabelColumn({mark: label})` puts labels beside their marks, apart from each other, also while the marks move. `P.FadeIn(labels)` shows them all; `labels[mark]` is one label with its line.
 
-A stack of lines is one object: `area.place(P.Flex(first, second, direction="column", gap=.3))`. For a mark that leaves the plot, mix two maps in one expression: `mark.move_to((1 - u.value) * ax.c2p(1, v) + u.value * line.n2p(v))` flies from the axes to a number line as `u` goes from 0 to 1.
+A stack of lines is one object: `area.place(P.Flex(first, second, direction="column", gap=.3))`, and each of its lines is still animated by itself ([Animate one item of a layout](#animate-one-item-of-a-layout)). For a mark that leaves the plot, mix two maps in one expression: `mark.move_to((1 - u.value) * ax.c2p(1, v) + u.value * line.n2p(v))` flies from the axes to a number line as `u` goes from 0 to 1.
 
 ## Let one number drive the picture
 
@@ -349,6 +349,31 @@ Change only `width=9.0` to `width=4.4` and run the script again. The words now t
 For a backdrop behind each in-flow item in a static grid, use `for item, box in grid.base_slots():` instead of reading each item separately. This asks for all the slots at once. Each `box` gives the space allotted to the item (`x0`, `y0`, `x1`, `y1`), its local origin (`origin_x`, `origin_y`) and its baseline, all in the container’s coordinates. These are the initial slots, before an item's extra shift or any animation. Items outside the flow have no slot and are omitted.
 
 A fixed `Integer` or `DecimalNumber` takes the space of its arranged digits, including custom spacing and units. Moving a digit before the timeline changes the slot; shifting the whole number offsets it from the slot. Animated digits move over that initial layout. Place a number that follows a tracker beside the container with `next_to`, not in its flow.
+
+### Animate one item of a layout
+
+An item of a `Flex` or a `Grid` is animated like any other object: it turns and grows about its own centre, writes itself, and morphs.
+
+```python
+import palladion as P
+
+scene = P.Scene(fps=30)
+rule = P.MathTex(r"A = \pi r^2", font_size=60, key="rule")
+note = P.Text("The area of a disc", font_size=36, key="note")
+dot = P.Dot(color="#ffbe68", key="dot")
+card = P.Flex(rule, note, dot, direction="column", align="center", gap=.4, key="card")
+scene.play(P.Write(rule), P.FadeIn(note), P.FadeIn(dot))
+scene.play(rule.animate.scale(1.2))
+scene.play(P.Indicate(note), dot.animate.scale(2))
+scene.play(P.TransformMatchingTex(rule, P.MathTex(r"A = \pi (2r)^2", font_size=72).move_to(rule)))
+scene.play(card.animate.shift(2 * P.LEFT))
+P.run(scene)
+```
+
+- **The other items stay where they are.** The container is laid out once, from its items as they stand before the first play, so an item that grows can reach its neighbours. Leave room for it in `gap`, or open the room in the same play: `scene.play(rule.animate.scale(1.5), card.animate.layout(gap=.8))`.
+- A size given before the timeline (`rule.scale(1.2)` with no `.animate`) does change the layout.
+- After an item is morphed, `card` still moves, turns, sizes and fades whole, with the new shape in place of the old. The new shape has no slot, so play a pose of the container (`card.animate.layout(...)`, `.add(...)`, `.reorder(...)`) before the morph.
+- `item.copy()` stands where the item is drawn. Put in another container, it takes its slot there.
 
 ## Review the motion
 

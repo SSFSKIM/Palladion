@@ -25,9 +25,9 @@ the unwrapped line's. A read of a letter's geometry (its extent, its centre, a p
 relative to it) is refused where a width reaches the text: at the read, when one reaches it
 by then; at the hand-over, naming the read's line, when one reaches it afterwards; and at
 the compile, through `_width_reached` (which the layout stage's record of a pose calls),
-when a pose declared there gives the width. Declaring the letters is not refused, so a
-per-glyph animation of a wrapped text works; the build draws each letter where the lines
-put it.
+when a pose declared there gives the width. Declaring the letters is not refused: the
+hand-over writes such a text on the lines the build gives it (`palladion.layout.lettered`),
+so its letters are written, morphed and animated where those lines put them.
 
 **Its face.** `font` names a linked family ("Noto Serif", "Palladion Text"); left empty,
 the text takes the current theme's `font` when it is built (`palladion.theme.default`),

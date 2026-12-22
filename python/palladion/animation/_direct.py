@@ -35,13 +35,15 @@ class Frame:
     `y -> W y + t` the kernel's lowering reads for a member's `.animate` (`member_frame`):
     `W` the linear part of its parent's world transform, `t` its world translation less
     `W` times its own (what the engine places before the node's own transform, a glyph's
-    origin, included), both captured reads.
+    origin or an item's slot, included), both captured reads.
 
     A direct form writes a scene map `x -> c + M (x - c) + v` on such a node as the same
     map in these coordinates, which holds where `M` commutes with `W`: always for a move
     and a uniform scale, for a turn about OUT where every owner above is turned only
     about OUT and scaled evenly in its plane (checked on the bases by `member_frame`; the
-    compile refuses a clip that breaks it beside or before the turn, `Change.from_scene`)."""
+    compile refuses a clip that breaks it beside or before the turn, `Change.from_scene`),
+    and for a turn about another axis only where nothing above turns at all and every scale is
+    even (`_only_laid_out` on the bases, `uncollapsed` for the clips)."""
 
     def __init__(self, read=None):
         self.W, self._t = (None, None) if read is None else read
@@ -73,14 +75,14 @@ def member_frame(node, captured: bool, what: str, subject, **checks):
     return kernel(node, captured, what, subject, **checks)
 
 
-def _framed(node, handle, what: str, turns: bool, scales: bool, tilts: bool) -> Frame:
+def _framed(node, handle, what: str, turns: bool, tilts: bool) -> Frame:
     """The frame of `node` (`member_frame`, captured when the animation starts), where a
     direct form's map can be written there; refused as the kernel refuses a member's
     `.animate`, and beyond it where the compile cannot weigh the map yet (a turn out of
-    the plane) or this package cannot prove it keeps a member on an in-world card."""
+    the plane, but of an item of upright containers) or this package cannot prove it keeps a member on an in-world card."""
     from palladion.mobject.embed import _card_above, _draws_flat
 
-    read = member_frame(node, True, what, handle, turns=turns, sizes=scales)
+    read = member_frame(node, True, what, handle, turns=turns)
     if read is None:
         return ROOT
     framed = _FRAMING.get()
@@ -205,12 +207,11 @@ def _fmt(components) -> str:
     return "?" if components is None else "(" + ", ".join(f"{c:g}" for c in components) + ")"
 
 
-def placed(handle, what: str, members=None, *, turns: bool = False, scales: bool = False,
-           tilts: bool = False) -> list[tuple]:
+def placed(handle, what: str, members=None, *, turns: bool = False, tilts: bool = False) -> list[tuple]:
     """`(node, index, count, frame)` of each node a map of `handle`'s family moves: each
     node no other node of the family draws, at the scene's root (or still to be put
     there) or drawn inside an owner (its `Frame`, where the map can be written there:
-    `turns` about OUT, `scales` uniformly, `tilts` out of the plane); one drawn inside
+    `turns` about OUT, `tilts` out of the plane); one drawn inside
     another of the family moves with it. Under a lag, `members` are the drawn members in
     Manim's order (`family_members_with_points()`, asked at the hand-over), and each node
     is one of them, at its index."""
@@ -225,7 +226,7 @@ def placed(handle, what: str, members=None, *, turns: bool = False, scales: bool
         while p is not None and not _is_root(p) and id(p) not in ids:
             p = p.parent
         if p is None or _is_root(p):  # no other node of the family draws it
-            top.append((n, _framed(n, handle, what, turns, scales, tilts)))
+            top.append((n, _framed(n, handle, what, turns, tilts)))
     if members is None:
         return [(n, 0, 1, f) for n, f in top]
     index = {id(m.node): i for i, m in enumerate(members) if m.node is not None}

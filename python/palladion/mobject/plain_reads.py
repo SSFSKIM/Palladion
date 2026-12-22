@@ -215,6 +215,9 @@ def _there(handle, name: str, depth: int, *, copy_memo=None):
 
 def deepcopy_at_line(handle, memo):
     """All handle copies read the whole pose and share one alias map per operation."""
+    from palladion.core import Node
+    from palladion.layout.measure import forget_plays
+
     from .copying import copy_placed, rebind_reads
 
     if _OFF or _IN_CALL or "_real" in handle.__dict__:
@@ -222,6 +225,9 @@ def deepcopy_at_line(handle, memo):
     there = _there(handle, "copy", 2, copy_memo=memo)
     result = copy_placed(handle, memo) if there is None else there
     rebind_reads(memo)
+    for v in memo.values():
+        if isinstance(v, Node):
+            forget_plays(v)
     return result
 
 
@@ -386,6 +392,18 @@ def _elements(v) -> list:
         raise _NotNumbers from None
 
 
+def _drawing(h) -> list:
+    """Whose geometry the engine's box of `h`'s node is over: a layout container's is what its
+    items draw, where a plain read of it (`get_center`) answers the room it was laid out in."""
+    from palladion.layout.measure import flowing
+
+    from .membership import held
+
+    if not getattr(h, "LAYS_OUT", False):
+        return [h]
+    return [x for m in held(h) if flowing(m.node) for x in _drawing(m)]
+
+
 def _box_component(h, channel: str, component: int):
     """Component (0-2 min x, y, z; 3-5 max) of the box placement reads reduce for handle `h`
     at its base, over its anchors ("anchor_box") or every point ("points_box"): what the
@@ -393,7 +411,7 @@ def _box_component(h, channel: str, component: int):
     from .placement import _end
     from .values import lin_reduce
 
-    groups = [g for g in h._placed_groups(channel == "anchor_box") if len(g[0])]
+    groups = [g for m in _drawing(h) for g in m._placed_groups(channel == "anchor_box") if len(g[0])]
     if not groups:
         raise _NotNumbers
     d, low = component % 3, component < 3

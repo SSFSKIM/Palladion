@@ -591,6 +591,10 @@ class Flex(_Container):
     `sort`'s key runs once in Python on base values; and a read is the base layout's,
     whatever poses the timeline declares (the timed place is `item.live`'s).
 
+    An item is animated as any object is (`item.animate.scale(1.2)`, `Indicate(item)`), about
+    its own centre. The other items keep their slots: give the room it needs in `gap`, or in
+    a pose played with it (`self.animate.layout(gap=...)`).
+
     A named limit, CSS's own: a text stretched (`align="stretch"`) in a wrapping column
     keeps the height of the lines it was measured on at the column's width when another
     item of its flex line is wider than the column, which leaves a gap below it; give it
