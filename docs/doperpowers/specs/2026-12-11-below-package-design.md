@@ -739,7 +739,7 @@ Each child's `C1` milestones are named in its Edges line, as `P1-D2` asks; all a
   - a cold contact sheet is slower than production's on 18 of 24 packages: a finding, no row yet;
   - the empty-stroke drop of 4.4, after `C3`'s half;
   - the redraw carry above, waiting for an emitter;
-  - *deferred:* **the tagged ranged geometry of 4.4** (its plan's `D11`; source `C3`'s #337, on `main`), a third kind of geometry reference, equal byte for byte, after expansion, to what `C3`'s narrowing gives. No scene we have uses it. It is built when the first scene calls `plot.trail` or an exported `TracedPath`; `N5`'s advisory on a growing stroke rests on it.
+  - *deferred:* **the tagged ranged geometry of 4.4** (its plan's `D11`; source `C3`'s #337, on `main`), a third kind of geometry reference, equal byte for byte, after expansion, to what `C3`'s narrowing gives. For `N1` alone it is worth under 5% of its time on every package we have (counted 2026-12-22, in its plan). It is built when the first scene calls `plot.trail` or an exported `TracedPath`, or when `N5` counts growing strokes as about a tenth or more of its own work on a frame; 50 to 92% of such a stroke's segments equal the frame before's.
 
 #### N2: The GPU Layer — Both Backends and Its Battery — `plan`
 
