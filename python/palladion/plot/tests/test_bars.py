@@ -100,9 +100,10 @@ def test_names_stand_under_their_bars_without_ticks() -> None:
     (lambda: axes(chances(6)).plot_bars(chances(6), color={9: P.RED}), "names the bar 9"),
     (lambda: axes(chances(6)).plot_bars(chances(6))[9], "no such bar; the bars are 0, 1, 2, 3, ..., 6"),
     (lambda: axes(chances(6)).plot_bars(chances(6))[1:3], "bars.select"),
+    (lambda: axes(chances(6)).plot_bars(chances(6)).select(3), r"bars\[key\]"),
 ])
 def test_what_cannot_be_is_said(make, words) -> None:
-    with pytest.raises((TypeError, ValueError, KeyError), match=words):
+    with pytest.raises((TypeError, ValueError, LookupError), match=words):
         make()
 
 
@@ -138,6 +139,16 @@ def test_colors_by_key_by_a_function_or_as_a_gradient() -> None:
     assert [b.get_color() for b in ax.plot_bars(d, color={1: P.RED})] == [blue, red, blue]
     grade = [b.get_color() for b in ax.plot_bars(d, color=[P.RED, P.BLUE])]
     assert grade[0] == red and grade[2] == blue and grade[1] not in (red, blue)
+
+
+def test_what_a_trimmed_range_leaves_out_is_not_drawn_and_not_an_error() -> None:
+    d = chances(10)
+    ax = axes(d, trim=.2)
+    bars = ax.plot_bars(d)
+    assert tuple(ax.x_range[:2]) == (2.5, 7.5) and len(bars) == 5
+    assert list(bars.select(lambda k: k < 4)) == [bars[3]]
+    with pytest.raises(LookupError, match="bar lies outside the axis's range"):
+        bars[1]
 
 
 def test_a_selection_is_a_group_of_the_bars_themselves() -> None:
@@ -344,3 +355,22 @@ def test_names_stand_on_one_line_whatever_their_letters() -> None:
         ax = P.Axes(P.bar_range(d), P.data_range(d, zero=True), within=AREA, axis_config={"font_size": 20})
         bases = [box(m)[1] - m.ink_box()[1] for m in ax.x_axis.labels]
         assert max(bases) - min(bases) < 1e-9 and max(box(m)[3] for m in ax.x_axis.labels) < ax.c2p(0, 0)[1] - .1
+
+
+def test_a_bar_chart_takes_manims_arguments_and_is_axes_with_bars() -> None:
+    chart = P.BarChart([3, 5, 2], bar_names=["a", "b", "c"], y_range=[0, 6, 2], x_length=6, y_length=4, key="chart")
+    assert chart.bars["b"] is chart.bars[1] and [m.node.source for m in chart.x_axis.labels] == ["a", "b", "c"]
+    np.testing.assert_allclose(box(chart.bars["b"]), [*chart.c2p(.7, 0)[:2], *chart.c2p(1.3, 5)[:2]], atol=1e-9)
+    assert written(chart.y_axis) == ["0", "2", "4", "6"] and len({b.get_color() for b in chart.bars}) == 3
+    assert [m.node.source for m in chart.get_bar_labels()] == ["3", "5", "2"]
+    more = chart.plot_bars([1, 6, 4])
+    assert more.values == {"a": 1, "b": 6, "c": 4} and [b.get_color() for b in more] == [b.get_color() for b in chart.bars]
+    chart.change_bar_values([1, 6, 4])
+    assert box(chart.bars["c"])[3] == pytest.approx(chart.c2p(2, 4)[1]) and chart.bars in chart.submobjects
+    with pytest.raises(NotImplementedError, match="ReplacementTransform"):
+        chart.animate.change_bar_values([1, 1, 1])
+    fitted = P.BarChart({"a": 1, "b": -2}, within=AREA)
+    inside(fitted, AREA)
+    assert fitted.y_range[0] == -2 and P.BarChart([1, 2]).bars[1].height > 0
+    with pytest.raises(ValueError, match="2 values for 3 names"):
+        chart.plot_bars([1, 2])

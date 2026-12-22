@@ -64,6 +64,22 @@ What leaves the range: a curve is cut at the plot's edge and a mark fades there.
 
 Scope: linear `Axes` and `NumberLine`, with plots, marks and fills under one curve. Logarithmic axes, `NumberPlane` and Riemann strips refuse a live range by name. Before the syntax is promised, one shot must work: draw the curve with `Create`, change the range, then fill under it. Today each step meets a refusal or a constant path (`functions.py`, `graphing.py`, `axes.py`).
 
+### 3b. Bars, where axes cross, and plots that share edges
+
+```python
+ax = P.Axes(x_range=P.bar_range(chances), y_range=P.data_range(chances, zero=True), within=page.area("plot"), numbers=True)
+bars = ax.plot_bars(chances)
+rows = P.aligned_axes([page.area("top"), page.area("bottom")], x_range=..., y_range=[..., ...], numbers=True)
+```
+
+Asked for by the sampling trial, whose revision (another share, larger samples) repaired 21 lines of bars and axes drawn by hand.
+
+- **The axis is made from the bars**, so `bar_range` carries what the axes must know: half a bar of room at each end, ticks that fall on bars, and the names of named bars. With it the vertical axis stands at the left and, where bars go below 0, the horizontal one lies along the bottom with a line at 0. `cross_at=` overrides that, for any axes.
+- **Bars finer than their gaps** are one outline, since two-pixel gaps shimmer. A bar or a range is still taken by key: the outline is cut there, which is possible only before the first animation has it.
+- **A change of the number of bars** is matched by place: both sets are cut at the edges of all their bars, and each piece changes height where it stands. A morph in Manim's order would slide bars along the axis, which says something false about the data. Named bars are matched by name.
+- **Edges** are shared by fitting each plot alone, taking the innermost edges, and fitting again between them, so `aligned_axes` makes the plots together: a plot made alone cannot know what another's numbers need.
+- **`BarChart`** exists for authors who know Manim CE: its arguments and look over the same bars. It does not animate `change_bar_values`; `ReplacementTransform(chart.bars, chart.plot_bars(values))` does.
+
 ### 4. The guide teaches this first
 
 Neither script of the fourth trial used `Axes`, `NumberLine`, `Flex`, `Grid` or `avoid`, and the guide did not invite it: its second example types coordinates. The guide will open with a page, its areas and axes inside one, followed by a revision that refits. Refusals name the form to write. Without this the other parts go unused.

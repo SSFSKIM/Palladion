@@ -9,6 +9,8 @@ from .aligned import *  # noqa: F401,F403
 from .aligned import __all__ as _aligned
 from .axes import *  # noqa: F401,F403
 from .axes import __all__ as _axes
+from .bar_chart import *  # noqa: F401,F403
+from .bar_chart import __all__ as _bar_chart
 from .bars import *  # noqa: F401,F403
 from .bars import __all__ as _bars
 from .field import *  # noqa: F401,F403
@@ -22,4 +24,4 @@ from .plane import __all__ as _plane
 from .scale import *  # noqa: F401,F403
 from .scale import __all__ as _scale
 
-__all__ = [*_aligned, *_axes, *_bars, *_field, *_functions, *_number_line, *_plane, *_ranges_names, *_scale]
+__all__ = [*_aligned, *_axes, *_bar_chart, *_bars, *_field, *_functions, *_number_line, *_plane, *_ranges_names, *_scale]

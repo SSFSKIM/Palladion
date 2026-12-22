@@ -317,6 +317,7 @@ class Axes(Owner, CoordinateSystem):
         for config in (self.x_axis_config, self.y_axis_config):
             config["exclude_origin_tick"] = (config.get("scaling") is None
                                              or isinstance(config.get("scaling"), LinearBase))
+        self._trimmed = x_range.trim if isinstance(x_range, BarRange) else 0.0
         cross = self._settle_cross(cross_at, (x_range, y_range), (axis_config, x_axis_config, y_axis_config))
         if within is not None or names is not None or numbers is not None or equal_units or cross != (None, None):
             fit = self._settle_fit(within, names, numbers, (x_range, y_range), (axis_config, x_axis_config, y_axis_config),
@@ -337,6 +338,7 @@ class Axes(Owner, CoordinateSystem):
                                   stroke_width=x.get_stroke_width(), key=self._role_key("zero_line"))
             self.add(self.zero_line)
 
+    _trimmed = 0.0  # what a `bar_range` left out (`Bars._in_range`)
     _cross = None, None  # the value of each axis the other crosses at, where it is not `_origin_shift`'s
     _CROSSES = True  # takes `cross_at=`
 

@@ -55,6 +55,7 @@ class BarRange(DataRange):
 
     first = 0.0                          # where the first bar stands (`step`: from each to the next)
     names: dict[float, str] | None = None
+    trim = 0.0                           # how low the bars left out at the ends are, of the highest
 
     def steps(self):
         """Each step an axis can tick bars at, finest first, and its ticks."""

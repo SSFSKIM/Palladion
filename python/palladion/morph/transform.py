@@ -29,6 +29,7 @@ from __future__ import annotations
 
 from palladion.core import Glyph
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject.handle import is_view
 from palladion.rate import smooth
 from palladion.theme.constants import OUT
 
@@ -68,8 +69,9 @@ class ReplacementTransform(Morphing):
     _own_changes = None  # set where the source draws the change itself
 
     def _set_up(self):
-        draw = getattr(self.mobject, "_draw_change", None)
-        self.__dict__["_own_changes"] = None if draw is None or type(self) is not ReplacementTransform else draw(self)
+        draw = None if type(self) is not ReplacementTransform or is_view(self.mobject) else getattr(
+            self.mobject, "_draw_change", None)
+        self.__dict__["_own_changes"] = None if draw is None else draw(self)
         return super()._set_up() if self._own_changes is None else []
 
     def changes(self) -> list:

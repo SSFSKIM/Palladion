@@ -152,7 +152,7 @@ def bar_range(values, at=None, *, trim: float = 0.) -> BarRange:
         ends.append((at_[0] - half, at_[-1] + half))
     coarse = max(sets, key=lambda d: d.step)
     out = BarRange(_tidy(min(a for a, _ in ends)), _tidy(max(b for _, b in ends)), coarse.step)
-    out.first = coarse.at[0]
+    out.first, out.trim = coarse.at[0], float(trim)
     out.names = None if coarse.names is None else dict(zip(coarse.at, coarse.names))
     return out
 
@@ -189,7 +189,7 @@ class Bars(KeyedGroup):
         self.values = dict(zip(d.keys, d.values))
         self.names, self._at, self.step = d.names, d.at, d.step
         self.baseline = self._base(baseline, says)
-        shown = self._shown(d, says)
+        shown = self._in_range(d, says)
         colors = _colors(color, d.keys)
         drawn = self._gap(self._share, stroke_width)
         self.outlined = len(shown) > 1 and drawn < FINE
@@ -203,7 +203,7 @@ class Bars(KeyedGroup):
                 self._runs.append((i, i + 1))
         for a, b in self._runs:
             corners = [axes.c2p(x, y) for x, y in self._outline(a, b)]
-            member = _Bar if contains_expr(corners) else _FixedBar
+            member = _LiveBar if contains_expr(corners) else Bar
             self.add(member(corners, key=self._bar_key(a), color=colors[a], fill_opacity=fill_opacity,
                             stroke_width=stroke_width, stroke_color=colors[a] if stroke_color is None else stroke_color))
 
@@ -218,7 +218,7 @@ class Bars(KeyedGroup):
                              "P.data_range(values, zero=True), or say where they stand, baseline=")
         raise ValueError(f"{says}: baseline={base:g} is outside y_range=({lo:g}, {hi:g})")
 
-    def _shown(self, d: _Data, says: str) -> list[int]:
+    def _in_range(self, d: _Data, says: str) -> list[int]:
         """The bars inside the axis's range; what to say of one that is not and would be seen."""
         ax = self.axes
         lo, hi, bottom, top = ax.x_axis.x_min, ax.x_axis.x_max, ax.y_axis.x_min, ax.y_axis.x_max
@@ -227,8 +227,10 @@ class Bars(KeyedGroup):
         half, slack = d.step * self._share / 2, 1e-6 * d.step
         inside = [i for i, x in enumerate(d.at) if lo - slack <= x - half and x + half <= hi + slack]
         out = set(range(len(d.at))) - set(inside)
-        seen = [i for i in sorted(out) if isinstance(d.values[i], Expr)
-                or abs(d.values[i] - self.baseline) > .01 * abs(top - bottom)]
+        # Too low to see, or left out by the range the author trimmed.
+        left_out = max(.01 * abs(top - bottom), getattr(ax, "_trimmed", 0.) * max(
+            (abs(v) for v in d.values if not isinstance(v, Expr)), default=0.) * (1 + 1e-9))
+        seen = [i for i in sorted(out) if isinstance(d.values[i], Expr) or abs(d.values[i] - self.baseline) > left_out]
         if seen or not inside:
             i = (seen or sorted(out))[0]
             raise ValueError(f"{says}: the bar {d.keys[i]!r}, {d.step * self._share:g} wide at {d.at[i]:g}, is not inside "
@@ -279,7 +281,7 @@ class Bars(KeyedGroup):
         made = [type(old)([left, *corners[1:k], foot], key=old.key),
                 type(old)([foot, *corners[k:-1], right], key=self._bar_key(i))]
         for m in made:
-            m.match_style(old)
+            m.match_style(old).set_z_index(old.z_index)
         members = list(self.submobjects)
         members[n:n + 1] = made
         self._runs = [*self._runs[:n], (a, i), (i, b), *self._runs[n + 1:]]
@@ -304,7 +306,7 @@ class Bars(KeyedGroup):
             if abs(self._at[i] - key) < 1e-6 * self.step:
                 return i
         near = ", ".join(map(repr, self.keys[:4])) + (f", ..., {self.keys[-1]!r}" if len(self.keys) > 4 else "")
-        raise KeyError(f"bars[{key!r}]: there is no such bar; the bars are {near}")
+        raise LookupError(f"bars[{key!r}]: there is no such bar; the bars are {near}")
 
     def _drawn(self, i: int) -> bool:
         return any(a <= i < b for a, b in self._runs)
@@ -312,7 +314,7 @@ class Bars(KeyedGroup):
     def __getitem__(self, key):
         i = self._find(key)
         if not self._drawn(i):
-            raise KeyError(f"bars[{key!r}]: this bar lies outside the axis's range and is not drawn")
+            raise LookupError(f"bars[{key!r}]: this bar lies outside the axis's range and is not drawn")
         self._cut(i)
         if self._drawn(i + 1):
             self._cut(i + 1)
@@ -320,6 +322,9 @@ class Bars(KeyedGroup):
 
     def select(self, which) -> VGroup:
         """The bars whose key passes the test `which`, or the bars of a list of keys, as a group."""
+        if not callable(which) and (isinstance(which, str) or not isinstance(which, Iterable)):
+            raise TypeError(f"bars.select({which!r}): a test of the key, bars.select(lambda k: k > 3), or a list of keys; one "
+                            "bar is bars[key]")
         found = [i for i, k in enumerate(self.keys) if which(k)] if callable(which) else [self._find(k) for k in which]
         cells = {i for i in found if self._drawn(i)}
         if not cells:
@@ -424,7 +429,7 @@ class Bars(KeyedGroup):
         return f"<{type(self).__name__} of {len(self.keys)}, {self.keys[0]!r} to {self.keys[-1]!r}>"
 
 
-class _Bar(MovingRegion):
+class _LiveBar(MovingRegion):
     """A bar, or an outline of several, that follows a value: `Bars._outline`'s corners."""
 
     def __init__(self, corners, **style):
@@ -437,7 +442,7 @@ class _Bar(MovingRegion):
         return np.array([list(self._vertex(i)) for i in range(len(self._vertices))], dtype=object)
 
 
-class _FixedBar(Polygon):
+class Bar(Polygon):
     """The same with numbers for corners."""
 
     def __init__(self, corners, **style):
@@ -445,6 +450,9 @@ class _FixedBar(Polygon):
 
     def _corners(self, scene: bool = False) -> np.ndarray:
         return np.asarray(self.get_start_anchors() if scene else self._local_points(False)[0::4])
+
+
+_LiveBar.__name__ = _LiveBar.__qualname__ = "Bar"  # what a message calls it
 
 
 def _colors(color, keys) -> list[Color]:
@@ -474,7 +482,7 @@ class GrowBars(GrowFromPoint):
 
     def _start(self, target) -> None:
         bar = next((m for m in self.mobjects[0].get_family() if m.node is not None), None)
-        if not isinstance(bar, (_Bar, _FixedBar)):
+        if not isinstance(bar, (_LiveBar, Bar)):
             raise TypeError(f"GrowBars grows the bars of ax.plot_bars, all or some of them, not {self.mobjects[0]!r}")
         x, y = bar._corners()[0][:2]  # its foot, where it stands when this starts
         world = [bar.node.read_world(i, captured=True) for i in range(16)]

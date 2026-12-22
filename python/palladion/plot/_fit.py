@@ -356,8 +356,10 @@ class Plan:
             mob.next_to(point, direction=line.label_direction, buff=line.line_to_number_buff)
         (l, b, _), (r, t, _) = (mob.get_corner(c) - point for c in (DL, UR))
         base = None
-        if (self.named or self.write is not None) and isinstance(given, str) and type(mob).__name__ == "Text":
-            base = float(b) - mob.ink_box()[1]
+        if (self.named or self.write is not None) and isinstance(given, str):
+            from palladion.text import Text
+
+            base = float(b) - mob.ink_box()[1] if isinstance(mob, Text) else None
         return _Label(v, self.fraction(v), (float(l), float(b), float(r), float(t)), text, mob, point, base)
 
     def _written(self, shown: list[float]):
