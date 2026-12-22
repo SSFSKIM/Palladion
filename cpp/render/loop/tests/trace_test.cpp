@@ -54,6 +54,8 @@ struct EngineTestPeer {
     std::function<void(const Event&)> stepped;  // after each step of the core
     Sync(gpu::Device& dev, EngineOptions o) : engine(new Engine(dev, std::move(o), &probe)) {}
     const Core& core() const { return engine->core_; }
+    void learn(const graph::CapacityId& id, std::uint64_t demand) { engine->learnCapacity(id, demand); }
+    void beforeProduct(std::function<void()> f) { probe.before = [f = std::move(f)](Key) { f(); }; }
     void run(const Effect& x) {
       if (x.lane == Lane::Stream) engine->execStream(*engine->streams_.at(x.stream), x);
       else engine->execPool(x);
@@ -1711,6 +1713,91 @@ TEST(TraceLoop, DeviceHoldIsCountedAndTimed) {
   EXPECT_EQ(counters(s.core()).deviceHolds, 1u);
   EXPECT_EQ(counters(s.core()).deviceHoldNs, served - lost);
   EXPECT_EQ(a->committed().size() + b->committed().size(), 2u);
+}
+
+// ---- A size learned while a frame waits ------------------------------------------------------------------------------
+
+// A frame's first view is made, and the store refuses its second. While it waits, another frame's overflow teaches a
+// larger size for every view (written straight into the loop's table here). Its ticket is called, and it asks for its
+// first view again, unproduced and held at the old size: it goes on in a new generation of the new size.
+// `reader`: the next position's frame reads that first view, and holds the old one when the producer leaves it.
+// `limit`: the store's once the size is learned (0: ample).
+struct Resized {
+  Failure failure = Failure::None;
+  std::string text;
+  std::uint64_t used = 0;  // the store's charge at the end
+};
+Resized resizedWhileWaiting(bool reader, std::uint64_t limit, Mutation mutation = Mutation::None) {
+  class ByPosition final : public JobSource {
+   public:
+    std::vector<std::shared_ptr<TodaySource>> at;
+    std::shared_ptr<const Described> describe(std::uint32_t stream, std::uint32_t pos) override {
+      return at.at(pos)->describe(stream, pos);
+    }
+  };
+  Rig r(0, 0, 3, 0, [](const graph::RegistrySnapshot& reg) { return graph::test::today_3d(reg, 2); });
+  r.engine.reset();
+  gpu::trace::TraceDevice& td = *r.w.td;
+  gpu::Budget& store = td.device().derivedBudget();
+  // Another owner's memory: the frame's own products fit the store beside nothing, so its refusal is a wait.
+  const auto other = td.device().product(store, {{gpu::SlotKind::Bytes, 1 << 20, {}, "other"}}, "another owner's");
+  EngineOptions o;
+  o.core.mutation = mutation;
+  EngineTestPeer::Sync s(td.device(), std::move(o));
+  const auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
+  const std::uint32_t positions = reader ? 2 : 1;
+  EngineJob j = jobAt(r, 1, Class::Master, 64, positions, positions, sink);
+  auto source = std::make_shared<ByPosition>();
+  source->at.push_back(std::make_shared<TodaySource>(r.g, r.canonical, r.plan));
+  if (reader) {  // one view, the first of the two, under the same overlay
+    auto g = std::make_shared<const graph::Graph>(graph::test::built(graph::test::today_3d(*r.w.snapshot(), 1)));
+    graph::test::Planned p = graph::test::plan_of(*g, *j.preset, r.w.r);
+    EXPECT_TRUE(p.plan) << p.error;
+    source->at.push_back(std::make_shared<TodaySource>(g, std::make_shared<const graph::Canonical>(std::move(p.canonical)), p.plan));
+  }
+  j.source = source;
+  const graph::CapacityId stores{"engine.view3d", "standin.abuf", "store", j.preset->key};
+  std::uint32_t asks = 0;
+  s.beforeProduct([&] {
+    ++asks;
+    if (asks == 2) store.setLimit(store.used());       // the frame's second view is refused
+    if (asks == 3 && reader) store.setLimit(1 << 30);  // the reader's overlay has room, and the frame's ticket is called
+  });
+  bool learned = false;
+  s.stepped = [&](const Event& e) {
+    if (learned || e.kind != Event::Kind::Instantiated || e.answer != (reader ? Answer::Granted : Answer::Wait)) return;
+    learned = true;
+    if (reader) EXPECT_EQ(s.core().phase(e.att), Phase::WaitingClaims);
+    s.learn(stores, 1024);  // four times the first size
+    store.setLimit(limit ? limit : 1 << 30);
+  };
+  s.engine->add(std::move(j));
+  for (int i = 0; i < 4000 && !s.core().jobDone(1); ++i)
+    if (!s.next() && !td.complete()) break;
+  while (s.next()) {}
+  EXPECT_TRUE(learned);
+  EXPECT_TRUE(s.core().jobDone(1)) << s.core().describe();
+  Resized out{s.core().failure(1), s.core().failureText(1), store.used()};
+  if (mutation == Mutation::None) {
+    EXPECT_EQ(counters(s.core()).generationsResized, 1u);
+    EXPECT_EQ(sink->committed().size(), positions);
+    EXPECT_EQ(td.device().errorCount(), 0u);
+  }
+  std::printf("[trace] resized while waiting%s, store %llu: %s, used %llu, attempts %zu %s\n", reader ? " with a reader" : "",
+              (unsigned long long)limit, name(out.failure), (unsigned long long)out.used,
+              s.core().attemptRecords().size(), out.text.c_str());
+  return out;
+}
+TEST(TraceLoop, ResizedWhileWaiting) {
+  for (const bool reader : {false, true}) {
+    const Resized ample = resizedWhileWaiting(reader, 0);
+    EXPECT_EQ(ample.failure, Failure::None) << ample.text;
+    // What the new sizes need and nothing more: the old view's room has to come back first.
+    const Resized tight = resizedWhileWaiting(reader, ample.used);
+    EXPECT_EQ(tight.failure, Failure::None) << tight.text;
+    EXPECT_EQ(tight.used, ample.used);
+    EXPECT_EQ(resizedWhileWaiting(reader, 0, Mutation::LayoutEndsJob).failure, Failure::Instantiation);
+  }
 }
 
 }  // namespace

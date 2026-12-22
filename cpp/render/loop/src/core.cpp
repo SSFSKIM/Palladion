@@ -111,6 +111,7 @@ const char* name(Mutation m) {
     case Mutation::WalkBesideDerivedWait: return "walk-beside-derived-wait";
     case Mutation::WaitSkipsChild: return "wait-skips-child";
     case Mutation::SupersededLosesTurn: return "superseded-loses-turn";
+    case Mutation::LayoutEndsJob: return "layout-ends-job";
     case Mutation::DeviceTurnOutlivesWinner: return "device-turn-outlives-winner";
     case Mutation::ProductTurnOutlivesWinner: return "product-turn-outlives-winner";
     case Mutation::ImmediateReplay: return "immediate-replay";
@@ -621,10 +622,18 @@ ProductStep Core::productAsk(AttemptId att, ProductWalk& walk, Key key, ProductO
   s.gen = claims_.at(key).gen;
   s.acquire = offer.stored != s.gen;
   if (!s.acquire && s.answer == Resolved::Publish && !offer.sameLayout) {
-    // A reader may have bound this generation before its producer.
     s.answer = Resolved::Keep;
-    s.explain = !walk.error;
-    walk.error = true;
+    if (config_.mutation == Mutation::LayoutEndsJob) {
+      s.explain = !walk.error;
+      walk.error = true;
+      return s;
+    }
+    // A generation nobody has produced is its producer's to size. One made at another layout (an earlier walk of its
+    // own, before a larger size was learned, or a reader's) is left for a new one, and the caller asks again. Sizes only
+    // grow, so this ends.
+    s.reopened = s.gen;
+    s.gen = openAnew(*attempt(att), key, ClaimState::Abandoned, claims_.at(key).state);
+    tally_.add(&CoreCounters::generationsResized);
   }
   s.pin = s.answer != Resolved::Keep;
   return s;
@@ -676,15 +685,19 @@ std::uint64_t Core::renewFailedProducer(AttemptId att, Key key) {
   Attempt* a = attempt(att);
   auto it = claims_.find(key);
   if (!a || a->death != Death::None || it == claims_.end() || it->second.producer != att) return 0;
-  Claim& c = it->second;
-  const auto old = std::pair{key, c.gen};
   // Only the rejected unit's own production failed. Other recorded units keep their generations.
-  c.state = ClaimState::Failed;
+  return openAnew(*a, key, ClaimState::Failed, ClaimState::Admitted);
+}
+
+std::uint64_t Core::openAnew(Attempt& a, Key key, ClaimState left, ClaimState next) {
+  Claim& c = claims_.at(key);
+  const auto old = std::pair{key, c.gen};
+  c.state = left;
   wakeWaiters(c);
-  std::erase(a->claims, old);
-  resolve(att, key);  // Failed -> a new Publish, preserving the old generation's reader count
-  c.state = ClaimState::Admitted;
-  for (auto& kg : a->ownReads)
+  std::erase(a.claims, old);
+  resolve(a.id, key);  // failed or abandoned: a new Publish, preserving the old generation's reader count
+  c.state = next;
+  for (auto& kg : a.ownReads)
     if (kg == old) kg.second = c.gen;
   return c.gen;
 }

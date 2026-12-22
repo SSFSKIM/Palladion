@@ -3752,7 +3752,7 @@ WorldConfig editInCreation() {
 // The walk to the refused creation, no edit arrived yet: the turn begins at its ticket's call.
 std::optional<std::vector<Action>> toTheRefusedCreation(const WorldConfig& w) {
   return steer(w, [](const World&, const Core&, const std::vector<Action>& acts) {
-    return std::size_t(std::ranges::find_if(acts, [](const Action& a) { return a.kind != Action::Kind::AddJob; }) - acts.begin());
+    return std::size_t(std::ranges::find_if(acts, [](const Action& a) { return a.kind != Action::Kind::AddJob && a.kind != Action::Kind::Learn; }) - acts.begin());
   }, [](const World& x, const Core&) { return !x.productWaiters.empty(); });
 }
 TEST(Lead, EditInATurn) {
@@ -3818,6 +3818,41 @@ TEST(DeviceRoom, SupersededWalk) {
   expectComplete(r);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
   expectHeldRed(w, prefix, Mutation::SupersededLosesTurn, "return: non-winner's product walk started");
+}
+
+// A larger size is learned while a producer waits for the room of its next product: the first, made at the old size, is
+// left for a new generation, and its room is back before the new one is asked for (the store holds the new sizes and
+// nothing more). `reader`: another position reads the first product, holds it, and has to let it go.
+WorldConfig resized(bool reader) {
+  WorldConfig w = world(reader ? "layout/reader" : "layout/own", 16);
+  w.pooled = true;
+  w.derivedLimit = 3;
+  w.productBytes = 1;
+  w.productSizes[kK] = 2;          // an earlier frame's, which leaves room for one product of the next
+  w.learnedSizes[kK + 1] = 2;
+  w.jobs = {job(1, reader ? 3 : 2, 1, 0, reader ? 3 : 2)};
+  for (Key k : {kK, kK + 1, kK + 2}) w.products[k] = UnitPlan{};
+  w.jobs[0].positions[0].reads = {kK};
+  w.jobs[0].positions[1].reads = {kK + 1, kK + 2};
+  if (reader) w.jobs[0].positions[2].reads = {kK + 1};
+  return w;
+}
+TEST(Layout, Resized) {
+  for (const bool reader : {false, true}) {
+    const WorldConfig w = resized(reader);
+    // The reader's from the refused creation, the size not learned yet.
+    const auto prefix = reader ? toTheRefusedCreation(w) : std::optional(std::vector<Action>{});
+    ASSERT_TRUE(prefix);
+    const Result r = run(w, *prefix);
+    ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
+    expectComplete(r);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+    EXPECT_GT(r.witness.generationsResized, 0u);
+  }
+}
+TEST(Layout, EndsJob) {
+  expectRed(resized(false), Mutation::LayoutEndsJob, "progress: a job failed");
+  expectRed(resized(true), Mutation::LayoutEndsJob, "progress: a job failed");
 }
 
 // The later worker has resolved K but not its next key. The head takes

@@ -212,6 +212,7 @@ class Engine {
   struct Inbox;
   void post(Event e);
   std::uint64_t now() const;
+  void learnCapacity(const graph::CapacityId& id, std::uint64_t demand);  // later instantiations read it
   void reclaim();  // on the scheduler thread: drops what gone attempts, passed generations and committed positions held
 
   void schedulerLoop();

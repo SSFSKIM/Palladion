@@ -41,6 +41,7 @@ const char* name(Action::Kind k) {
     case Action::Kind::DeviceLost: return "device-lost";
     case Action::Kind::ExpireReserve: return "expire-reserve";
     case Action::Kind::EvictProduct: return "evict-product";
+    case Action::Kind::Learn: return "learn";
     case Action::Kind::WorkerReturn: return "worker-return";
   }
   return "?";
@@ -390,6 +391,7 @@ std::vector<Action> World::actions(const Core& core) const {
   // Plan holdings :202, residency :354. A store MAY evict after the last
   // reader. Never rely on this optional action to satisfy a winner's wait.
   for (std::uint32_t i = 0; i < workerTails.size(); ++i) v.push_back({Action::Kind::WorkerReturn, i});
+  if (!cfg.learnedSizes.empty() && !learned) v.push_back({Action::Kind::Learn, 0});
   if (cfg.productBytes) {
     std::uint32_t i = 0;
     for (const auto& [kg, product] : products) {
@@ -513,6 +515,7 @@ bool World::final(const Core& core) const {
       case Action::Kind::CancelJob:
       case Action::Kind::LoadHigh:
       case Action::Kind::EvictProduct:
+      case Action::Kind::Learn:
       case Action::Kind::ReturnInWindow: continue;
       default: return false;  // a late job yet to arrive is not a final state
     }
@@ -722,15 +725,39 @@ bool World::workerRuns(const Core& core, const Effect& x) const {
          x.att == core.winnerAttempt() || productWaiters.empty();
 }
 
-std::uint64_t World::productSize(Key key) const {
+std::uint64_t World::productSize(Key key, bool large) const {
+  if (large)
+    if (const auto it = cfg.learnedSizes.find(key); it != cfg.learnedSizes.end()) return it->second;
   const auto it = cfg.productSizes.find(key);
   return it != cfg.productSizes.end() ? it->second : cfg.productBytes;
 }
 
+std::uint64_t World::heldBytes(Generation kg, std::uint64_t otherwise) const {
+  const auto it = products.find(kg);
+  return it != products.end() ? it->second.bytes : otherwise;
+}
+
 std::uint64_t World::productUsed() const {
   std::uint64_t total = 0;
-  for (const auto& [kg, p] : products) total += productSize(kg.first);
+  for (const auto& [kg, p] : products) total += p.bytes;
   return total;
+}
+
+// A generation left for another layout: the store gives its handle up before the new one is asked for. Its charge comes
+// back then, or when the last instance reading it goes (collectProducts).
+void World::leaveProduct(Generation kg) {
+  for (const auto& [att, inst] : insts)
+    if (std::ranges::find(inst.reads, kg) != inst.reads.end()) return;
+  if (workerPin(kg)) return;
+  products.erase(kg);
+  moved(Derived);
+  moved(Device);
+  for (Req req : std::exchange(productWaiters, {})) {
+    Event x;
+    x.kind = Event::Kind::Room;
+    x.req = req;
+    post(x);
+  }
 }
 
 bool World::workerPin(Generation kg) const {
@@ -1370,32 +1397,47 @@ void World::execPool(Core& core, const Effect& e) {
       ProductWalk state;
       state.epoch = e.req;
       std::vector<Generation> accepted;
+      const bool large = resume ? insts.at(e.att).learned : learned;
+      inst.learned = large;
       const auto ask = [&](Key key) {
-        ProductOffer offer;
-        if (auto c = core.claims().find(key); c != core.claims().end() && products.contains({key, c->second.gen}))
-          offer.stored = c->second.gen;
-        auto step = core.productAsk(e.att, state, key, offer);
+        const std::uint64_t size = productSize(key, large);
+        const auto once = [&] {
+          ProductOffer offer;
+          if (auto c = core.claims().find(key); c != core.claims().end())
+            if (auto p = products.find({key, c->second.gen}); p != products.end()) {
+              offer.stored = c->second.gen;
+              offer.sameLayout = p->second.bytes == size;
+            }
+          return core.productAsk(e.att, state, key, offer);
+        };
+        auto step = once();
+        while (step.reopened) {
+          leaveProduct({key, step.reopened});
+          step = once();
+        }
+        if (step.explain) d.text = "a product held at another layout";
         const auto gen = step.gen;
         if (step.acquire && (cfg.derivedLimit || (cfg.deviceLimit && cfg.productBytes))) {
-          const auto total = productUsed() + productSize(key);
+          const auto total = productUsed() + size;
           const bool root = cfg.derivedLimit && total > cfg.derivedLimit;
           if (root || (cfg.deviceLimit && held3() + residentUsed + pendingDevice + total > cfg.deviceLimit)) {
             const auto why = root ? Obstacle::Root : Obstacle::Device;
             if (!root) deviceProducts.insert(e.req);
-            step = core.productRefused(e.att, state, key, step, true, why, productSize(key));
+            step = core.productRefused(e.att, state, key, step, true, why, size);
             if (step.takeTicket) {
               ++witness_.productWaits;
               productWaiters.insert(e.req);
               asked[e.req] = accepted;
               asked[e.req].emplace_back(key, gen);
+              refusedBytes[e.req] = size;
             }
             return step;
           }
           acquisition(core, e, true);
-          products.emplace(std::pair{key, gen}, Product{});
+          products[{key, gen}].bytes = size;
         }
         if (!step.pin) return step;
-        core.productAccepted(state, key, step, {productSize(key)}, 1);
+        core.productAccepted(state, key, step, {heldBytes({key, gen}, size)}, 1);
         accepted.emplace_back(key, gen);
         return step;
       };
@@ -1412,7 +1454,7 @@ void World::execPool(Core& core, const Effect& e) {
         accepted = inst.reads;
         for (const auto& [k, gen] : inst.reads) {
           seen.insert(k);
-          core.productAccepted(state, k, ProductStep{Resolved::Read, gen, false, true}, {productSize(k)}, 1);
+          core.productAccepted(state, k, ProductStep{Resolved::Read, gen, false, true}, {heldBytes({k, gen}, 0)}, 1);
           if (std::find(inst.publishes.begin(), inst.publishes.end(), k) != inst.publishes.end()) {
             if (auto it = cfg.productInputs.find(k); it != cfg.productInputs.end())
               walk.insert(walk.end(), it->second.begin(), it->second.end());
@@ -1837,7 +1879,7 @@ void World::execPool(Core& core, const Effect& e) {
           violation = "single flight: a second producer bound a generation already produced";
           break;
         }
-        p = Product{};
+        p = Product{.bytes = p.bytes};
         p.state = Product::State::Producing;
       }
       if (e.unit + 1 == inst.plans.size()) {
@@ -2392,9 +2434,11 @@ void World::apply(Core& core, const Action& a) {
       for (Req q : e.detached) {
         tickets.erase(q);
         asked.erase(q);
+        refusedBytes.erase(q);
       }
       if (e.kind == Event::Kind::Room) {
         asked.erase(e.req);
+        refusedBytes.erase(e.req);
         deviceProducts.erase(e.req);
       }
       if (judged && !badEnd.empty() && core.failure(judged) == Failure::Impossible && violation.empty())
@@ -2757,6 +2801,7 @@ void World::apply(Core& core, const Action& a) {
     case Action::Kind::WorkerReturn:
       workerTails.erase(std::next(workerTails.begin(), a.index));
       break;
+    case Action::Kind::Learn: learned = true; break;
     case Action::Kind::EvictProduct:
       if (collectProducts(core, a.index)) memoryReturned();
       break;
@@ -2846,6 +2891,7 @@ void World::apply(Core& core, const Action& a) {
   witness_.staleOther = std::max(witness_.staleOther, c.staleOther);
   witness_.coverExclusionPasses = std::max(witness_.coverExclusionPasses, c.coverExclusionPasses);
   witness_.coverLostAsksTogether = std::max(witness_.coverLostAsksTogether, c.coverLostAsksTogether);
+  witness_.generationsResized = std::max(witness_.generationsResized, c.generationsResized);
   witness_.maxLive = std::max<std::uint64_t>(witness_.maxLive, core.liveAttempts());
   for (const auto& [kg, p] : products)
     if (doneFaulted.count(p.by) && !p.tainted)
@@ -3082,7 +3128,7 @@ void World::observeWait(const Core& core, const Event& e) {
   const auto pos = pk(a.job, a.stream, a.pos);
   const auto role = product ? asked.at(e.req).back().first : std::get<2>(ownerOf(e.att, e.unit, nullptr));
   const bool child = admit ? masterWaiters.contains(e.req) : e.frame && frames.at(e.frame).master;
-  const auto bytes = product ? productSize(role) : admit ? insts.at(e.att).plans.at(e.unit).bytes :
+  const auto bytes = product ? refusedBytes.at(e.req) : admit ? insts.at(e.att).plans.at(e.unit).bytes :
                      grow ? frames.at(e.frame).growBytes : e.placementBytes;
   const auto added = place ? bytes - std::min(bytes, frames.at(e.frame).bytes) : bytes;
   const bool deviceProduct = product && deviceProducts.contains(e.req);
@@ -3248,9 +3294,9 @@ std::string World::finalError(const Core& core, const Ticket& t) const {
     std::uint64_t sum = 0;
     for (const auto& [key, gen] : asked.at(t.request)) {
       if (core.claims().at(key).gen != gen) return "return: false product finality: superseded resolution";
-      sum += productSize(key);
+      sum += heldBytes({key, gen}, 0);
     }
-    if (sum <= cfg.derivedLimit)
+    if (sum + refusedBytes.at(t.request) <= cfg.derivedLimit)
       return "return: false product finality: the required generations fit";
     return {};
   }
@@ -3793,6 +3839,7 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
     w.push_back(0x7790);
     R(req);
     for (const auto& [key, gen] : keys) w.insert(w.end(), {key, gen});
+    w.push_back(refusedBytes.at(req));
   }
   for (const auto& [req, keys] : workerTails) {
     w.push_back(0x7791);
@@ -3809,13 +3856,14 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
                        std::uint64_t(r.submitted) | std::uint64_t(r.delivered) << 8 | std::uint64_t(r.state) << 16 |
                            std::uint64_t(r.failed) << 24 | std::uint64_t(r.doneSent) << 25,
                        r.pendingErrors, r.gen, std::uint64_t(r.surface + 1)});
+  if (learned) w.push_back(0x77a0);
   w.push_back(0x8888);
   for (const Sub& s : subs)
     w.insert(w.end(), {s.serial, s.errors, std::uint64_t(s.hooks | s.final << 1 | s.rejected << 2) | std::uint64_t(s.outcome) << 4,
                        s.copies.size()});
   for (const Sub& s : subs)
     for (Req c : s.copies) R(c);
-  for (const auto& [k, p] : products) w.insert(w.end(), {k.first, k.second, std::uint64_t(p.state) | p.tainted << 4, p.by});
+  for (const auto& [k, p] : products) w.insert(w.end(), {k.first, k.second, std::uint64_t(p.state) | p.tainted << 4, p.by, p.bytes});
   w.push_back(0x9999);
   for (const auto& ss : surfaces)
     for (const Surface& s : ss) w.insert(w.end(), {std::uint64_t(s.state), s.att, s.by});
@@ -4205,11 +4253,11 @@ std::string endOf(const WorldConfig& config, const Core& core) {
 
 // The coverage run's seeded walks from `root`: each step picks among the enabled actions by its seed's sequence, until
 // no action is left or (at a final state, by the sequence) it stops; every step is checked as the exploration checks.
-// `late`: more walks, in which each late job arrives at a step drawn below it. An even pick takes an arrival, always
-// enabled, within a few steps, so what one does deep in a run goes unseen.
+// `late`: more walks, in which each late event (a job's arrival, a size learned) comes at a step drawn below it. An even
+// pick takes one, always enabled, within a few steps, so what one does deep in a run goes unseen.
 void walks(const WorldConfig& config, const std::vector<Action>& prefix, const Core& root, const World& rootWorld,
            std::uint32_t count, Result& res, std::uint64_t late = 0) {
-  const auto arrival = [](const Action& a) { return a.kind == Action::Kind::AddJob; };
+  const auto arrival = [](const Action& a) { return a.kind == Action::Kind::AddJob || a.kind == Action::Kind::Learn; };
   for (std::uint32_t seed = 1; seed <= count; ++seed) {
     Core core = root;
     World world = rootWorld;
@@ -4221,7 +4269,7 @@ void walks(const WorldConfig& config, const std::vector<Action>& prefix, const C
       z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
       return z ^ (z >> 31);
     };
-    std::uint64_t at = late ? next() % late : 0;  // the next arrival's step
+    std::uint64_t at = late ? next() % late : 0;  // the next late event's step
     for (std::uint32_t depth = 0;; ++depth) {
       std::vector<Action> acts = world.actions(core);
       if (late && std::ranges::any_of(acts, arrival) && !std::ranges::all_of(acts, arrival)) {
@@ -4434,9 +4482,8 @@ Result explore(const WorldConfig& config, const std::vector<Action>& prefix) {
     const std::uint32_t count = config.coverageWalks ? config.coverageWalks : coverageWalks();
     const std::uint64_t explored = res.states;
     walks(config, prefix, *rootCore, *rootWorld, count, res);
-    if (res.ok && count && std::ranges::any_of(config.jobs, &JobPlan::late))
-      walks(config, prefix, *rootCore, *rootWorld, coverageWalks(), res,
-            (res.states - explored) / count + 1);  // the length of a walk
+    if (res.ok && count && (!config.learnedSizes.empty() || std::ranges::any_of(config.jobs, &JobPlan::late)))
+      walks(config, prefix, *rootCore, *rootWorld, coverageWalks(), res, (res.states - explored) / count + 1);  // a walk's length
   }
   return res;
 }

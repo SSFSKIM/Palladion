@@ -235,6 +235,7 @@ enum class Mutation : std::uint8_t {
   AdmitInProductTurn,        // a non-winner is admitted beside the winner's queued Device creation          -> return
   DerivedTicketNoTurn,       // ... walks beside the winner's queued retry at the derived budget             -> return
   SupersededLosesTurn,       // the winner's superseded walk starts again without the turn its ticket began     -> return
+  LayoutEndsJob,             // a producer that finds its generation at another layout fails its job           -> product
   // One item of what the winner has only by leading (Core::Lead) not let go when the lead passes (its other three are
   // HoldOutlivesWinner, DisplacedPlacementWaits and DisplacedGrowerWaits):
   DeviceTurnOutlivesWinner,  // a placement's turn                                                          -> lead
@@ -304,6 +305,7 @@ struct CoreCounters {
                 masterSubmits = 0, editAdmits = 0, editSubmits = 0;
   // The load guard: its pauses, and its breaches (a master admission or submission asked while paused: stay zero).
   std::uint64_t loadPauses = 0, masterAdmitsPaused = 0, masterSubmitsPaused = 0;
+  std::uint64_t generationsResized = 0;  // generations left because their producer asked for another layout
   std::uint64_t poolFallbacks = 0;  // the pool fallback's firings (point 2's liveness rule)
   std::uint64_t reserveLowers = 0, reserveRaises = 0;
   std::uint64_t bindRefusals = 0, bindWaits = 0, bindWakes = 0;
@@ -639,6 +641,8 @@ struct ProductStep {
   std::uint64_t gen = 0;
   bool acquire = false, pin = false;
   bool takeTicket = false, saveLineage = false, explain = false;
+  // The generation asked for was held at another layout and is left behind: its holder gives it up, then asks again.
+  std::uint64_t reopened = 0;
 };
 
 // ---- The credit ledger (S6) ---------------------------------------------------------------------------------------
@@ -1137,6 +1141,8 @@ class Core {
   void settleLead();  // ... and the attempts' own waits that only a winner may stand on; run at every pass of the pump
   void letGo(bool all);
   void lostToWinner(Attempt& a);                   // S4's cover rule: its position lost to the winner           // the cover rule's room: the winner's next need and its own                     // an edit attempt with a unit not yet admitted or grown
+  // `a`'s claim on `key` at a new generation in state `next`, the old one left `left` and its readers woken.
+  std::uint64_t openAnew(Attempt& a, Key key, ClaimState left, ClaimState next);
   bool unitSubmittedOrSubmitting(const Attempt& p, Key key) const;
   void editClaims();                               // Takeover: an edit takes over a master's unsubmitted claim
   void takeOver(Attempt& w, AttemptId victim);     // the generation of every claim `w` reads from `victim` moves to `w`

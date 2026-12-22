@@ -133,6 +133,7 @@ struct WorldConfig {
   std::uint64_t derivedLimit = 0;  // productBytes charged when the resolver creates each generation
   bool refusePlacedTexture = false;  // physical placement in an existing arena; no new budget charge
   std::map<Key, std::uint64_t> productSizes;   // differing whole creation charges, in bytes
+  std::map<Key, std::uint64_t> learnedSizes;   // ... once a larger capacity has been learned (Action::Learn, any step)
   std::map<Key, std::vector<Key>> productInputs;  // inputs visited only when their consumer misses
   bool delayWorkerReturn = false;  // the worker can pause after posting its result
   bool splitProducts = false;  // suspend each resolver after its first generation
@@ -187,6 +188,7 @@ struct Action {
     ExpireReserve,  // the linger timer fires once nothing else can end the wait
     EvictProduct,  // optional store eviction after the last reader
     WorkerReturn,  // after publishing the answer, no new scheduler event
+    Learn,  // another frame's overflow teaches the larger sizes (WorldConfig::learnedSizes): later walks ask at them
   };
   Kind kind = Kind::CoreStep;
   std::uint32_t index = 0;
@@ -234,6 +236,7 @@ struct Witness {
                 // An edit's arrival that passed the lead inside a turn: a placement's, a Device creation's, a creation's at
                 // the derived budget.
                 leadPassedInPlacement = 0, leadPassedInDeviceCreation = 0, leadPassedInCreation = 0,
+                generationsResized = 0,  // left for another layout (the core's)
                 // Device turns begun; positions held out after losing on the device, by how they lost; how holds
                 // ended (the winner's round recorded, or its job cancelled, ended by name, stopped or displaced);
                 // products a served winner had made anew; and, with countRevocations, a position revoked twice for one
@@ -374,6 +377,7 @@ class World {
     enum class State : std::uint8_t { Empty, Producing, Complete, Failed } state = State::Empty;
     Serial by = 0;
     bool tainted = false;  // truth: a serial that produced it did not end clean
+    std::uint64_t bytes = 0;  // its layout: the size it was made at
   };
   struct Surface {
     enum class State : std::uint8_t { Free, Bound, Finished, Consumer } state = State::Free;
@@ -397,6 +401,7 @@ class World {
   };
   struct Inst {  // what the world instantiated for an attempt's round
     bool cold = false;
+    bool learned = false;  // its walk reads the learned sizes
     std::vector<std::optional<Key>> publishes;
     std::vector<UnitPlan> plans;
     std::vector<std::int32_t> continues;
@@ -457,6 +462,8 @@ class World {
   using Generation = std::pair<Key, std::uint64_t>;
   std::map<Req, std::vector<Generation>> workerTails;
   std::map<Req, std::vector<Generation>> asked;  // prefix through the first refusal
+  std::map<Req, std::uint64_t> refusedBytes;     // ... whose size was this
+  bool learned = false;  // Action::Learn was taken
   std::set<Req> productWaiters;
   std::set<Req> deviceProducts;  // typed device refusals, kept independently of the core's routing
   // At device close, a detached callback can run on the last resident
@@ -536,9 +543,11 @@ class World {
   void retryTurn(const Core&, const Event&, const std::vector<Effect>&);
   std::map<NeedKey, unsigned> frontier;
   void moved(Scope scope, const Core::PositionKey* from = nullptr);
-  std::uint64_t productSize(Key key) const;
+  std::uint64_t productSize(Key key, bool large) const;  // what a walk asks for
   std::uint64_t productUsed() const;
   bool workerPin(Generation kg) const;
+  void leaveProduct(Generation kg);
+  std::uint64_t heldBytes(Generation kg, std::uint64_t otherwise) const;  // what the store holds it at
   bool collectProducts(Core&, std::optional<std::uint32_t> spontaneous = {});
   bool workerRuns(const Core&, const Effect&) const;
   void observeWait(const Core&, const Event&);

@@ -307,6 +307,18 @@ class Engine::Resolver final : public graph::Resolver {
   graph::Resolution resolve(const graph::ProductRequest& r) override { return product(r, false); }
   graph::Resolution product(const graph::ProductRequest& r, bool renewing) {
     const Key k = e_.keyOf(r.key);
+    std::shared_ptr<gpu::Product> left;  // one held at another layout, left for a new generation
+    for (;;) {
+      // Destroyed outside both locks and before the new one is asked for, so its charge is back by then. A reader that
+      // still holds it was woken and lets it go; the wait for room, if any, ends by that return.
+      left.reset();
+      if (auto answer = ask(r, k, renewing, left)) return *std::move(answer);
+    }
+  }
+
+ private:
+  std::optional<graph::Resolution> ask(const graph::ProductRequest& r, Key k, bool renewing,
+                                       std::shared_ptr<gpu::Product>& left) {
     // The publisher and its readers see one atomic answer and handle.
     std::lock_guard l(e_.coreM_);
     std::lock_guard el(e_.eM_);
@@ -323,6 +335,10 @@ class Engine::Resolver final : public graph::Resolver {
     }
     auto s = e_.core_.productAsk(att_, walk, k, offer);
     if (s.explain) refused = "product '" + r.label + "' of this generation was bound by a reader at another layout";
+    if (s.reopened) {
+      left = std::move(e_.products_.extract({k, s.reopened}).mapped().first);
+      return std::nullopt;
+    }
     if (s.acquire) {
       const auto lin = e_.productLineage_.find(k);
       if (e_.productProbe_) e_.productProbe_->before(k);
@@ -357,7 +373,6 @@ class Engine::Resolver final : public graph::Resolver {
     return reply({graph::Answer::Read, p, split});
   }
 
- private:
   Engine& e_;
   AttemptId att_;
 };
@@ -654,6 +669,8 @@ bool Engine::reclaimFreed(const gpu::Reclaimed& r) {
 // today the core's order alone keeps it (one unit per frame, a retry round's placement after the previous round's),
 // which the model checks ("placement"), so the engine counts a contention at the placement call rather than waiting.
 std::uint64_t Engine::growthFor(const graph::Unit& unit, gpu::Frame& frame) { return graph::growth(unit, frame); }
+
+void Engine::learnCapacity(const graph::CapacityId& id, std::uint64_t demand) { capacities_->learn(id, demand); }
 
 std::size_t Engine::learnedShapes() {
   std::lock_guard l(estM_);
@@ -1576,7 +1593,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
     return {};
   }
   // The cold route's interim (L6): what the retry asked for is learned into the loop's table.
-  for (const auto& [id, demand] : made.instance->demands) capacities_->learn(id, demand);
+  for (const auto& [id, demand] : made.instance->demands) learnCapacity(id, demand);
   auto inst = std::make_shared<const graph::Instance>(std::move(*made.instance));
   for (std::uint32_t u = 0; u < inst->units.size(); ++u) {
     const graph::Unit& unit = inst->units[u];
