@@ -310,6 +310,35 @@ frame, 1080p. A busy tile has an entry; there are 8,160 tiles:
 
 Also not times. `n5-cpu-pairs` on the mini gives the time, and decides R.
 
+## Stroke outlines that stay on the GPU
+
+light-transport found that illustration's flattening row (about 10 ms of CPU
+a frame) is mostly stroke outlines, and that 98.7% of them, weighted by path
+size, equal the previous frame's apart from a shift. The proposed rule builds
+an outline without the draw's translation and applies the translation
+afterwards, as for a fill. This is what it means for G.
+
+- **G.1 is not affected.** It receives finished records, with no path or
+  outline in them.
+- **G.2's input already has the right form.** The spike keeps paths resident,
+  and P0, P2 and P5 apply each draw's own 2×3 transform to them. A stroke
+  becomes a draw whose path is its outline and whose transform is what the
+  outline left out.
+- **It adds no work per segment.** P2 and P5 transform every point today.
+  P6 sees only snapped, placed segments. Binning still runs every frame:
+  P0–P5 are 0.70 / 1.41 ms on `W-illus-flat`.
+- **What G.2's contract must keep:** an outline is a path of its own, named by
+  the content it was built from. It is never merged into a buffer built per
+  frame, and no position is baked into its points.
+- **The spike's times leave this cost out.** Its files hold outlines already
+  expanded, and its paths are resident before the timed frames. So the
+  3.3 / 6.7 ms above do not include building or uploading a new outline. The
+  findings give uploading whole frames of paths 0.5–3.8 ms of CPU and
+  3.6–9.2 MB, with GPU time unchanged.
+
+Not built in G.1. G.2 decides residency, its memory bound and eviction when
+it has the count of outlines per video.
+
 ## Fully transparent draws
 
 **G drops them on the CPU, before any upload, bound or bin.** A draw is
