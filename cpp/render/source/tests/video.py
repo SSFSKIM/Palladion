@@ -105,13 +105,18 @@ def default_window():
 
 
 def nodes(row, kind):
-    """GPU ms of each node, for a new and for a held frame, and over all delivered frames."""
+    """GPU ms of each node, for a new and for a held frame, and over all delivered frames; and what the rules estimate
+    for it in a new frame, which only the new core's have."""
     result = {}
+    rules = rate.node_ns(row, "node_estimate_ns") if "node_estimate_ns" in row else {}
     for name, spent in rate.node_ns(row).items():
         result[name] = {"every frame": sum(spent) / len(spent) / 1e6}
         for which in KINDS:
             ours = [ns for ns, k in zip(spent, kind, strict=True) if k == which]
             result[name][which] = median(ours) / 1e6 if ours else None
+        if name in rules:
+            ours = [ns for ns, k in zip(rules[name], kind, strict=True) if k == "new"]
+            result[name]["rules, new"] = median(ours) / 1e6 if ours else None
     return result
 
 

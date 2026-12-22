@@ -63,6 +63,9 @@ class RateTest(unittest.TestCase):
     def test_a_node_is_one_whatever_its_number_in_the_graph(self):
         row = dict(node_ns={"engine.composite#0.x": [0, 0, 5], "engine.composite#1.x": [3, 4, 0], "out#2.y": [1, 1, 1]})
         self.assertEqual(rate.node_ns(row), {"engine.composite.x": [3, 4, 5], "out.y": [1, 1, 1]})
+        self.assertEqual(rate.nodes(row, "node_estimate_ns"), {})  # today's renderer has none
+        row["node_estimate_ns"] = {"engine.composite#0.x": [0, 0, 2e6], "engine.composite#1.x": [2e6, 2e6, 0]}
+        self.assertEqual(rate.nodes(row, "node_estimate_ns"), {"engine.composite.x": 2})
 
     def test_own_validated_stream_only(self):
         reference = {"arm": "legacy", "mode": "verify", "adapter": "gpu", "package": "p",

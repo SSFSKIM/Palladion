@@ -91,7 +91,8 @@ must match each other's bytes, whatever their settings.
   quarter of the video, where a cost that grows with the job's length shows.
 - `nodes` is one more run of `draw` and of the new core's first row, with each renderer's own
   timestamps around its passes or nodes: GPU ms for a new, a held and a repeated frame (medians) and over every delivered
-  frame (mean). It runs in program order, so its nodes add up to more than a production frame.
+  frame (mean). `rules, new` is what the graph's rules estimate for the node in a new frame
+  ([rate.md](rate.md#which-node)). It runs in program order, so its nodes add up to more than a production frame.
   A node that publishes its product, the overlay here, is `published product`.
 - `pressure` is [rate.md](rate.md)'s reading, and withholds an answer if profiling changed
   the rate by more than 5%.
