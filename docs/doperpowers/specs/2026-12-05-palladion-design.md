@@ -43,6 +43,7 @@ The rule on mechanical checkers above holds for 3D unchanged. Two candidate clas
 - **`palladion-materializer`:** The process that makes provider calls, outside the frame loop. It turns declarative generation requests into locked assets and keeps the ledger that makes a paid result paid for once.
 - **Blob store:** Content-addressed store, with a durable remote, for every external byte a package reads: materialized media (speech, images, video) and imported assets (illustrations, models, fonts beyond the bundled set). Lockfiles and packages name blobs by hash.
 - **`ScenePackage` (`.pldn`):** Closed, Python-free bundle of one scene: canonical Composition IR, baked timing/layout/simulation tracks, package shaders (their Slang source and their code compiled at build), and blob references. Renderable locally or on Linux shards. A package has no input that is set while it plays; the independent `P5` designs its own if it wants one.
+- **Film:** a long video as a list of shots, each a scene of its own, built in its own process into its own package; the engine joins them, and an edit rebuilds only the shot it touches (owner's ruling, 2026-12-22). The film file names the packages by hash, the cut points and the film's own sound, so a film renders without Python as a package does. One long scene stays allowed. Design: `docs/doperpowers/specs/2026-12-22-film-of-shots-design.md`.
 
 ## Parent-Level Acceptance
 
