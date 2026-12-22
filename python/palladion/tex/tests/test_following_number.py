@@ -21,6 +21,7 @@ from palladion.mobject import ValueTracker, VGroup
 from palladion.tex import DecimalNumber, Integer, Variable
 from palladion.tex.digits import NUMBERS, rounded
 from palladion.tex import MathTex
+from palladion.theme.colors import BLUE, RED, interpolate_color
 from palladion.theme.constants import ORIGIN, RIGHT, UP
 
 
@@ -420,3 +421,18 @@ def test_a_plain_read_does_not_hold_back_a_widening(fake) -> None:
         OWN_READS_LIVE.reset(token)
     with pytest.raises(NotImplementedError, match="box was read already"):
         e.set_value(-12345.678)
+
+
+def test_a_live_colour_reaches_every_digit_and_on_the_numbers_own_node_is_refused(fake) -> None:
+    """The number's node draws nothing: what is set on it alone would change nothing in the picture."""
+    t = ValueTracker(0)
+    mixed = interpolate_color(RED, BLUE, t.value)
+    d = DecimalNumber(t.value)
+    d.set_color(mixed)
+    d._hand_over()
+    assert all(isinstance(g.node.base("fill_color")[0], Expr) for g in d._glyphs)
+    e = DecimalNumber(t.value)
+    e.node.fill_color = mixed
+    with pytest.raises(ValueError, match=r"DecimalNumber: its node's fill_color follows a value, but the node draws "
+                                         r"nothing.*`mob\.set_color\(\.\.\.\)`"):
+        e._hand_over()

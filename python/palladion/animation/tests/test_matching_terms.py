@@ -213,3 +213,18 @@ def test_pin_upper_bounds_checked_against_both_held_formulas(pin, release):
                               P.TransformMatchingTex(a, b, term_pairs=[pin]))
     with pytest.raises(ValueError, match="term_pairs"):
         s.to_wire()
+
+
+@pytest.mark.parametrize("make", [lambda: P.MathTex("a=", "10")[1], lambda: P.Text("10"),
+                                  lambda: P.DecimalNumber(10, num_decimal_places=0)], ids=["a part", "a text", "a number"])
+@pytest.mark.parametrize("back", [False, True])
+def test_a_run_of_glyphs_and_a_whole_equation_pair_glyph_by_glyph(make, back, release):
+    """Not one glyph into both of the other's, as a group of one part would align in Manim."""
+    from palladion.morph.family import align, tree
+
+    run, whole = make(), P.MathTex("10")
+    for x in (run, whole):
+        getattr(x, "_declare", lambda: None)()
+    a, b = (whole, run) if back else (run, whole)
+    pairs = align(tree(a), tree(b), "a test")
+    assert len(pairs) == 2 and not any(e.faded or e.point for pair in pairs for e in pair)

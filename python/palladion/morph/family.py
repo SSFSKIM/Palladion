@@ -21,6 +21,11 @@ Aligning two families makes them the same shape, level by level:
   `VectorizedPoint` at its centre in its style (`get_point_mobject`; an empty group's
   centre is the origin), which the engine morphs as a path of one null curve.
 
+One case is not Manim's. An equation of one part holds a group that holds its glyphs, so facing a run
+of glyphs (a part of another equation, a text, a number) Manim repeats that group for every glyph of the
+run, and each glyph turns into all of them. Here the run faces the group's glyphs (`_same_depth`), one by
+one: `TransformFromCopy(line[2], MathTex("10"))` is `TransformFromCopy(line[2], MathTex("10")[0])`.
+
 So each aligned pair has two ends (`End`), each a leaf handle's node, a faded copy of
 it, or a point of it. V6's `_align` (`palladion.tex.matching`) aligns item trees for
 `TransformMatchingTex` and keeps what it needs there (a pair faded at both ends is
@@ -126,7 +131,35 @@ def _add_n_more(m: _Mob, n: int, what: str) -> None:
     m.kids = out
 
 
+def _run(m: _Mob) -> bool:
+    """Whether its members are two or more single drawings (a glyph, or a group of one)."""
+    def one(k: _Mob) -> bool:
+        while not k.points and len(k.kids) == 1:
+            k = k.kids[0]
+        return k.points and not k.kids
+
+    return not m.points and len(m.kids) > 1 and all(map(one, m.kids))
+
+
+def _one_part(m: _Mob) -> bool:
+    """Whether it is an equation of one part of two or more glyphs."""
+    from palladion.tex.mathtex import SingleStringMathTex
+
+    return (isinstance(m.handle, SingleStringMathTex) and not m.points and len(m.kids) == 1
+            and not m.kids[0].points and _run(m.kids[0]))
+
+
+def _same_depth(source: _Mob, target: _Mob) -> None:
+    """An equation of one part facing a run of glyphs faces it with its own (the module's
+    docstring). The target takes the level or loses it: a source's tree is what later items read."""
+    if _one_part(source) and _run(target):
+        target.kids = [_Mob(None, False, target.kids)]
+    elif _one_part(target) and _run(source):
+        target.kids = target.kids[0].kids
+
+
 def _align(m1: _Mob, m2: _Mob, what: str) -> None:
+    _same_depth(m1, m2)
     for a, b in ((m1, m2), (m2, m1)):  # null_point_align
         if not a.points and b.points:
             _push(b)

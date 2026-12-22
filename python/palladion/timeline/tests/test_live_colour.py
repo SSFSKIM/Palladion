@@ -78,20 +78,3 @@ def test_what_a_live_colour_cannot_do_is_refused_by_name():
         P.ParametricSurface(lambda u, v: (u, v, 0)).set_color(_mix(t))
     with pytest.raises(AttributeError, match="no attribute 'nonsense'"):
         square.get_color().nonsense
-
-
-def test_a_live_colour_on_the_node_of_a_number_is_refused_and_on_the_number_reaches_its_glyphs():
-    def number(put):
-        s, t = P.Scene(fps=10), P.ValueTracker(0)
-        n = P.DecimalNumber(t.value)
-        put(n, _mix(t))
-        s.add(t, n)
-        s.play(t.animate.set_value(1))
-        s.to_wire()
-        return n
-
-    with pytest.raises(ValueError, match=r"DecimalNumber: its node's fill_color follows a value, but the node draws "
-                                         r"nothing.*`mob\.set_color\(\.\.\.\)`"):
-        number(lambda n, c: setattr(n.node, "fill_color", c))
-    n = number(lambda n, c: n.set_color(c))
-    assert all(isinstance(g.node.base("fill_color")[0], X.Expr) for g in n._glyphs)

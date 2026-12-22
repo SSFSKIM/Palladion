@@ -73,7 +73,7 @@ Two things keep it from taking apart what a reader sees as one:
 
 - **A term goes whole where it can.** A part of its own that these rules would send to two parts
   of the other side, where one part there holds all of it, is matched with that one first, the one with
-  the least beside it (`P(\text{ill})` goes into `P(\text{ill} \mid A)`, and no letter of it to
+  the least beside it (`P(\\text{ill})` goes into `P(\\text{ill} \\mid A)`, and no letter of it to
   `P(A)`); so is a part that would be made from two, where one holds it all. A part no other
   holds, as the `a(b + c)` above, still splits.
 - **Letters of text pair only between texts that share most of them** (`_phrases`): more than half
