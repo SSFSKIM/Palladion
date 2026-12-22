@@ -258,7 +258,12 @@ def main():
 
     report = dict(shots={k: dict(fps=p["fps"], package=p["hash"], frames=len(p["keys"]), runs=runs(p["keys"]),
                                  distinct=len(set(p["keys"]))) for k, p in packages.items()},
-                  whole=args.frames is None, shutter_steps=1, cpus=os.cpu_count(), executor="cpu" if args.cpu else "hardware", sizes={})
+                  whole=args.frames is None, shutter_steps=1, cpus=os.cpu_count(),
+                  executor="cpu" if args.cpu else "hardware", sizes={})
+
+    def save():  # after every size
+        (out / "summary.json").write_text(json.dumps(report, indent=2) + "\n")
+
     began = time.monotonic()
     for width, height in sizes:
         refs = {}
@@ -275,12 +280,14 @@ def main():
             shot: {row: {k: v for k, v in r.items() if k != "delivered_ns"} for row, r in rows.items()}
             for shot, rows in refs.items()}}
         if args.verify_only:
+            save()
             continue
 
         def sample(shot, row, mode, index):
-            got = launch(shot, row, mode, width, height, index)
+            with rate.Clocks() as clocks:
+                got = launch(shot, row, mode, width, height, index)
             match(refs[shot][row], got)
-            return metrics(got, kinds(packages[shot]["keys"]))
+            return dict(metrics(got, kinds(packages[shot]["keys"])), clocks=clocks.over(got))
 
         # Profiles first: one that cannot be read should fail before the timed blocks are spent.
         profiles = {shot: {row: sample(shot, row, "profile", 0) for row in rows} for shot in packages}
@@ -298,7 +305,9 @@ def main():
                               pressure=rate.pressure(samples[shot][row], profile))
                 data["rows"][shot][row] = result
                 print(height, shot, row, json.dumps({k: v for k, v in result.items() if k != "samples"}), flush=True)
-    (out / "summary.json").write_text(json.dumps(report, indent=2) + "\n")
+            lines = [rate.overview(row, refs[shot][row], d["samples"], d["profile"]) for row, d in data["rows"][shot].items()]
+            print(f"{height} {shot}\n{rate.table(lines)}", flush=True)
+        save()
     print(f"complete, {time.monotonic() - began:.0f} s", flush=True)
 
 

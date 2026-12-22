@@ -113,6 +113,17 @@ Time a thread waits for a lock is not CPU time and is not here.
 the Vulkan driver for memory, by a definition of the two calls that stands in
 front of the loader's. In a warm loop they should be near zero.
 
+## The card's clocks
+
+An idle card slows down, and an arm that leaves gaps lets it idle. Around every timed
+sample and profile, of today's renderer too, `nvidia-smi` is read every 100 ms, and
+`clocks` gives the P-state, core and memory clock over the measured stream alone: lowest,
+median, and the most the card allows. Nothing holds them, since nothing does for a user. If an
+arm's are below the most, its fps is not its work's alone: repeat it with the clocks held.
+
+After each case one line an arm says first whether the loop did what it should (`units` a
+frame, one frame's charge, allocations), then its speed, then what may have held it back.
+
 ## The long job
 
 A cost that grows with the length of a job cannot show in 96 frames. `--long`
