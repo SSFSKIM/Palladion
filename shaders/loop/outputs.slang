@@ -59,9 +59,7 @@ struct Rgba8Push {
 };
 [[vk::push_constant]] ConstantBuffer<Rgba8Push> gRgba8;
 
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void csRgba8(uint3 t : SV_DispatchThreadID) {
+void rgbaAt(uint3 t) {
     if (t.x >= gRgba8.width || t.y >= gRgba8.rows) return;
     const uint y = gRgba8.row0 + t.y;
     const uint3 c = finalCode(gRgba8.picture.Load(int3(int(t.x), int(y), 0)).rgb);
@@ -126,9 +124,7 @@ uint2 nv12Chroma(uint x, uint y) {
 // One thread per word. x below width / 2: the pair's luma words (its two rows hold width / 2 words, word-aligned, as
 // width is even); past it, the CbCr words the pair owns, those whose first byte is in its CbCr row. A CbCr word starts
 // at an even byte of the plane (the plane starts at width * height, a multiple of 4), so it holds two whole pairs.
-[shader("compute")]
-[numthreads(64, 1, 1)]
-void csNv12(uint3 t : SV_DispatchThreadID) {
+void wordAt(uint3 t) {
     if (t.y >= gNv12.pairs) return;  // the local pair index, before the base
     const uint w = gNv12.width, h = gNv12.height, p = gNv12.pair0 + t.y;
     const uint lumaWords = w / 2u;
@@ -158,6 +154,42 @@ void csNv12(uint3 t : SV_DispatchThreadID) {
     }
     gNv12.bytes[word] = v;
 }
+
+// Trial: each row is word-aligned. Code each texel once, sharing it
+// between the luma and chroma words. A width of 2 mod 4 retains the
+// original ownership (including chroma words crossing a row boundary).
+void packAt(uint3 t) {
+    const uint w = gNv12.width;
+    if ((w & 3u) != 0u || t.y >= gNv12.pairs || t.x >= w / 4u) return;
+    const uint p = gNv12.pair0 + t.y;
+    uint top = 0, bottom = 0, uv = 0;
+    for (uint i = 0; i < 4; i += 2) {
+        const uint x = t.x * 4u + i, y = p * 2u;
+        const float3 a = nv12Texel(x, y), b = nv12Texel(x, y + 1u);
+        const float3 c = nv12Texel(x + 1u, y), d = nv12Texel(x + 1u, y + 1u);
+        const uint2 cc = chromaCode(gNv12.rows, (a + b) + (c + d));
+        top |= (lumaCode(gNv12.rows, a) | (lumaCode(gNv12.rows, c) << 8)) << (8u * i);
+        bottom |= (lumaCode(gNv12.rows, b) | (lumaCode(gNv12.rows, d) << 8)) << (8u * i);
+        uv |= (cc.x | (cc.y << 8)) << (8u * i);
+    }
+    const uint stride = w / 4u;
+    gNv12.bytes[2u * p * stride + t.x] = top;
+    gNv12.bytes[(2u * p + 1u) * stride + t.x] = bottom;
+    gNv12.bytes[(gNv12.height + p) * stride + t.x] = uv;
+}
+
+#define OUTPUT_KERNEL(NAME, X, Y, FN) \
+    [shader("compute")] [numthreads(X, Y, 1)] void NAME(uint3 t : SV_DispatchThreadID) { FN(t); }
+OUTPUT_KERNEL(csRgba8, 8, 8, rgbaAt)
+OUTPUT_KERNEL(csRgba64, 64, 1, rgbaAt)
+OUTPUT_KERNEL(csRgba32, 32, 2, rgbaAt)
+OUTPUT_KERNEL(csNv12, 64, 1, wordAt)
+OUTPUT_KERNEL(csWord8, 8, 8, wordAt)
+OUTPUT_KERNEL(csPack4, 4, 8, packAt)
+OUTPUT_KERNEL(csPack8, 8, 8, packAt)
+OUTPUT_KERNEL(csPack32, 32, 2, packAt)
+OUTPUT_KERNEL(csPack64, 64, 1, packAt)
+#undef OUTPUT_KERNEL
 
 // ---- NV12 into an encoder surface's planes ------------------------------------------------------------------------
 

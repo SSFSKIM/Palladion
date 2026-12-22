@@ -10,7 +10,9 @@
 // the binary32 neighbourhoods of every threshold, where alone the two can differ.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
+#include <stdexcept>
 #include <bit>
 #include <cstdlib>
 #include <set>
@@ -199,7 +201,69 @@ Implementation staged(OutputKind kind) {
   return i;
 }
 
-enum class World { Production, Present, Staged };
+enum class World { Production, Present, Staged, Pack4, Pack4Copy, Word8, Pack64, Pack8, Pack32, Pack8Copy, Pack32Copy, Rgba64, Rgba32 };
+
+bool via_copy(World w) {
+  return w == World::Staged || w == World::Pack4Copy || w == World::Pack8Copy || w == World::Pack32Copy;
+}
+
+Implementation trial(World w, OutputKind kind) {
+  auto i = via_copy(w) ? staged(kind) : output_implementation_of(kind);
+  const bool rgba = kind == OutputKind::Rgba8;
+  const char* entry = nullptr;
+  if (rgba) {
+    if (w == World::Rgba64) entry = "csRgba64";
+    if (w == World::Rgba32) entry = "csRgba32";
+  } else {
+    if (w == World::Word8) entry = "csWord8";
+    if (w == World::Pack64) entry = "csPack64";
+    if (w == World::Pack32 || w == World::Pack32Copy) entry = "csPack32";
+    if (w == World::Pack8 || w == World::Pack8Copy) entry = "csPack8";
+    if (w == World::Pack4 || w == World::Pack4Copy) entry = "csPack4";
+  }
+  if (!entry) return i;
+  auto& x = i.exec;
+  const auto m = x.modules.at(0);
+  auto it = std::ranges::find(m->entries, entry, &gpu::ShaderEntry::name);
+  if (!m->noContract || it == m->entries.end()) throw std::logic_error("missing pinned output arm");
+  const U gx = it->threads[0], gy = it->threads[1];
+  i.id += std::string(".") + entry;
+  x.pipelines.push_back(gpu::ComputePipelineDesc{m, entry, i.id});
+  x.record = [gx, gy, rgba, w, original = x.record](RecordContext& c) {
+    if (c.template_index || (!rgba && w != World::Word8 && even_extent(c.width, c.height).width % 4))
+      return original(c);  // staged copy, or word-owner fallback for 2 mod 4
+    auto* e = c.open();
+    if (!e) return;
+    const U begin = U(c.chunk.begin), n = U(c.chunk.end - c.chunk.begin);
+    const auto address = e->address(c.uses[1][0]), texture = e->handle(c.uses[0][0]);
+    if (rgba) {
+      const abi::Rgba8 p{address, c.width, c.height, begin, n, texture};
+      e->dispatch(c.pipelines[1], &p, sizeof p, (c.width + gx - 1) / gx, (n + gy - 1) / gy);
+    } else {
+      const auto x = even_extent(c.width, c.height);
+      const auto rows = video_rows();
+      abi::Nv12 p{};
+      p.bytes = address;
+      p.picture = texture;
+      p.width = x.width;
+      p.height = x.height;
+      p.src_width = c.width;
+      p.src_height = c.height;
+      p.pair0 = begin;
+      p.pairs = n;
+      for (int k = 0; k < 4; ++k) {
+        p.rows.y[k] = rows.y[k];
+        p.rows.cb[k] = rows.cb[k];
+        p.rows.cr[k] = rows.cr[k];
+      }
+      const bool pack = w != World::Word8 && x.width % 4 == 0;
+      const U threads = pack ? x.width / 4 : x.width / 2 + (x.width + 3) / 4;
+      e->dispatch(c.pipelines[1], &p, sizeof p, (threads + gx - 1) / gx, (n + gy - 1) / gy);
+    }
+    e->end();
+  };
+  return i;
+}
 
 std::shared_ptr<const RegistrySnapshot> registry(World which) {
   Registry r;
@@ -212,7 +276,7 @@ std::shared_ptr<const RegistrySnapshot> registry(World which) {
     c.memory = gpu::Memory::Readback;
     std::string error;
     ASSERT_TRUE(r.add_form({kPlanesForm, {c}, "", false}, &error)) << error;
-    auto output = [which](OutputKind k) { return which == World::Staged ? staged(k) : output_implementation_of(k); };
+    auto output = [which](OutputKind k) { return trial(which, k); };
     for (Implementation i : {which == World::Present ? present_rgba8() : output(OutputKind::Rgba8),
                              output(OutputKind::Nv12), planes_check()}) {
       ASSERT_TRUE(r.add_implementation(i, &error)) << error;
@@ -316,6 +380,7 @@ void run(gpu::Device& dev, const std::shared_ptr<const RegistrySnapshot>& reg, c
   ctx.pipelines = pl;
   ctx.device = &dev;
   ctx.frame = &pic;
+  ctx.time_each_pass = bracket && kinds.contains(OutputKind::Surface);
   if (bracket) ctx.bracket_only = [](const Work& w) { return w.nodes.front()->kind->id.starts_with("engine.out."); };
   const Instantiated inst = instantiate(ctx);
   ASSERT_TRUE(inst.instance) << inst.error;
@@ -355,7 +420,11 @@ void run(gpu::Device& dev, const std::shared_ptr<const RegistrySnapshot>& reg, c
       std::vector<U> stamps;
       for (U pass = 0; pass < unit.passes.size(); ++pass)
         if (unit.passes[pass].kind == PassSite::Kind::Timestamp) stamps.push_back(pass);
-      ASSERT_EQ(stamps.size(), 2u);
+      ASSERT_EQ(stamps.size(), ctx.time_each_pass ? 4u : 2u);
+      if (ctx.time_each_pass) {
+        const auto& s = unit.passes.at(stamps[0] + 1);
+        ASSERT_EQ(inst.instance->works.at(s.work).fragment->passes.at(s.tmpl).name, "planes");
+      }
       ASSERT_EQ(stamps[1] - stamps[0], 1 + out.chunks + out.copies);
       for (U pass = stamps[0] + 1; pass < stamps[1]; ++pass)
         ASSERT_TRUE(inst.instance->works.at(unit.passes[pass].work).nodes.front()->kind->id.starts_with("engine.out."));
@@ -516,21 +585,40 @@ TEST(OutputKindsGpu, ReportedDifferencesFromThePresentWriteFinal) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
-// The timed interval starts after the picture producer and ends after
-// the output node, including its copy and dependency in the staged arm.
-// Use both varying and mostly constant codes: threshold divergence differs.
+// Every arm uses the same picture, pinned conversion and CPU reference.
+// For planes bracket only the production pass, never the capture shader.
+struct Trial {
+  const char* label;
+  World world;
+  OutputKind kind;
+};
+constexpr Trial trials[] = {
+    {"word64", World::Production, OutputKind::Nv12}, {"word8", World::Word8, OutputKind::Nv12},
+    {"pack4", World::Pack4, OutputKind::Nv12}, {"pack4copy", World::Pack4Copy, OutputKind::Nv12},
+    {"pack64", World::Pack64, OutputKind::Nv12}, {"pack8", World::Pack8, OutputKind::Nv12},
+    {"pack32", World::Pack32, OutputKind::Nv12}, {"pack8copy", World::Pack8Copy, OutputKind::Nv12},
+    {"pack32copy", World::Pack32Copy, OutputKind::Nv12}, {"planes", World::Production, OutputKind::Surface},
+    {"rgba8", World::Production, OutputKind::Rgba8}, {"rgba64", World::Rgba64, OutputKind::Rgba8},
+    {"rgba32", World::Rgba32, OutputKind::Rgba8}, {"rgba8copy", World::Staged, OutputKind::Rgba8}};
+constexpr U arms = std::size(trials);
+
 void output_pairs(gpu::Device& d, bool measure) {
   const bool software = d.facts().executor == gpu::Executor::Cpu;
-  std::array regs = {registry(World::Production), registry(World::Staged)};
-  std::array<std::shared_ptr<const Pipelines>, 2> pipelines;
-  for (U arm = 0; arm < 2; ++arm) {
+  std::array<std::shared_ptr<const RegistrySnapshot>, arms> regs;
+  std::array<std::shared_ptr<const Pipelines>, arms> pipelines;
+  for (U arm = 0; arm < arms; ++arm) {
     std::string why;
+    regs[arm] = registry(trials[arm].world);
     pipelines[arm] = Pipelines::warm(*regs[arm], d, nullptr, &why);
-    ASSERT_TRUE(pipelines[arm]) << why;
+    ASSERT_TRUE(pipelines[arm]) << trials[arm].label << ": " << why;
   }
-  for (Extents x : {Extents{1366, 11}, Extents{1920, 1080}, Extents{3840, 2160}}) {
-    if (software && x.width > 1366) continue;
-    if (measure && x.width < 1920) continue;
+  constexpr Extents sizes[] = {{1366, 11}, {1367, 13}, {1368, 11}, {1, 1}, {65, 33},
+                               {1920, 1080}, {3840, 540}, {960, 2160}, {3840, 720},
+                               {2560, 1440}, {3840, 1080}, {3840, 2160}};
+  for (Extents x : sizes) {
+    const bool small = x.height < 100;
+    if ((software && !small) || (measure && small)) continue;
+    SCOPED_TRACE(std::to_string(x.width) + "x" + std::to_string(x.height));
     for (bool sparse : {false, true}) {
       auto pic = picture(x.width, x.height, 42);
       if (sparse) {
@@ -538,28 +626,40 @@ void output_pairs(gpu::Device& d, bool measure) {
           if ((i * 17u / x.width) % 32 != 0)
             for (U k = 0; k < 3; ++k) pic.rgba[4 * i + k] = 0;
       }
-      for (auto kind : {OutputKind::Rgba8, OutputKind::Nv12}) {
-        const auto expected = kind == OutputKind::Rgba8 ? reference::rgba8(pic) : reference::nv12(pic);
-        const auto name = output_kind_id(kind);
-        for (U lap = 0; lap < (measure ? 10u : 1u); ++lap) {
-          A ns[2]{}, scratch[2]{};
-          for (U arm : {lap % 2, 1u - lap % 2}) {
-            Captured out;
-            ASSERT_NO_FATAL_FAILURE(run(d, regs[arm], pipelines[arm], pic, 0, out, {kind}, true));
-            ASSERT_EQ(out.copies, arm);
-            ASSERT_EQ(out.chunks, 1u);
-            ASSERT_EQ(out.bytes.size(), 1u);
-            ASSERT_EQ(first_difference(out.bytes.at(std::string(name)), expected), "");
-            ns[arm] = out.interval;
-            scratch[arm] = out.scratch;
+      const auto rgba = reference::rgba8(pic);
+      const auto nv12 = reference::nv12(pic);
+      const auto planes = reference::planes(pic);
+      // Rotate an even balanced order through every start position; two warm rows.
+      for (U lap = 0; lap < (measure ? arms + 2 : 1u); ++lap) {
+        std::array<A, arms> ns{};
+        for (U j = 0; j < arms; ++j) {
+          const U arm = (lap + (j % 2 ? (j + 1) / 2 : arms - j / 2)) % arms;
+          const auto [label, world, kind] = trials[arm];
+          SCOPED_TRACE(label);
+          Captured out;
+          ASSERT_NO_FATAL_FAILURE(run(d, regs[arm], pipelines[arm], pic, small ? 9000 : 0, out, {kind}, true));
+          const bool copy = via_copy(world);
+          ASSERT_EQ(out.copies, U(copy));
+          if (!small) ASSERT_EQ(out.chunks, 1u);
+          ASSERT_EQ(out.bytes.size(), 1u);
+          const auto& bytes = out.bytes.at(std::string(output_kind_id(kind)));
+          if (kind == OutputKind::Surface) {
+            const auto got = planes_of(bytes, x.width, x.height);
+            ASSERT_EQ(first_difference(got.luma, planes.luma), "");
+            ASSERT_EQ(first_difference(got.chroma, planes.chroma), "");
+          } else {
+            const auto& expected = kind == OutputKind::Nv12 ? nv12 : rgba;
+            ASSERT_EQ(first_difference(bytes, expected), "");
+            if (copy) ASSERT_GE(out.scratch, expected.size());
           }
-          ASSERT_GE(scratch[1], scratch[0] + expected.size());
-          if (measure && lap >= 2)
-            std::printf("outputPair kind=%s width=%u height=%u sparse=%u lap=%u first=%u bytes=%zu "
-                        "direct_ns=%llu copy_ns=%llu saved_ns=%lld extra_scratch=%llu\n",
-                        std::string(name).c_str(), x.width, x.height, U(sparse), lap, lap % 2, expected.size(),
-                        (unsigned long long)ns[0], (unsigned long long)ns[1], (long long)ns[0] - (long long)ns[1],
-                        (unsigned long long)(scratch[1] - scratch[0]));
+          ns[arm] = out.interval;
+        }
+        if (measure && lap >= 2) {
+          std::printf("outputScale width=%u height=%u sparse=%u lap=%u first=%u",
+                      x.width, x.height, U(sparse), lap, lap % arms);
+          for (U i = 0; i < arms; ++i)
+            std::printf(" %s_ns=%llu", trials[i].label, (unsigned long long)ns[i]);
+          std::printf("\n");
         }
       }
     }

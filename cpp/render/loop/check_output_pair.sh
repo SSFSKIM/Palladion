@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Test-only: validate both writers before the isolated output-node timing.
+# Test-only: validate every writer before the isolated output-node timing.
 set -euo pipefail
 [[ ${PALLADION_GATE_HOST-} == l4 ]]
 unset PALLADION_GPU_EXECUTOR PALLADION_GPU_NO_VALIDATION PALLADION_GPU_API_VALIDATION_ONLY PALLADION_GPU_HANG_TESTS \
@@ -19,4 +19,4 @@ tools/measure --quiet-gpu env PALLADION_GPU_EXECUTOR=vulkan PALLADION_REQUIRE_GP
   PALLADION_OUTPUT_PAIR=1 PALLADION_GPU_ARTIFACTS="$2/cost" "$1" --gtest_filter=OutputPair.Timed \
   --gtest_repeat=1 --gtest_fail_if_no_test_selected 2>&1 | tee "$2/cost.log"
 grep -Fq '[       OK ] OutputPair.Timed ' "$2/cost.log"
-[[ $(grep -c '^outputPair ' "$2/cost.log") == 64 ]]
+[[ $(grep -c '^outputScale ' "$2/cost.log") == 196 ]]  # 7 sizes x 2 pictures x 14 rotations
