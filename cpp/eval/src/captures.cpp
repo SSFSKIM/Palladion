@@ -695,6 +695,10 @@ void SceneEvaluator::Impl::make(const Memo& m) const {
   ClipMemo& memo = *c.memo;
   auto once = [&](std::once_flag& flag, auto&& body) {
     std::call_once(flag, [&] {
+      {
+        std::lock_guard lock(taken.mutex);
+        taken.memos.push_back(m);
+      }
       body();
       memo.made[std::size_t(m.kind)].store(true, std::memory_order_release);
     });
@@ -731,7 +735,8 @@ void SceneEvaluator::Impl::in_state(const TrackEval& tr, const ClipEval& c, Memo
   const ClipGraph::Walk* walk = plan.walk.get();
   if (walk && !walk->ensured.load(std::memory_order_acquire)) {  // a shared walk's needs, made once
     for (const Memo& n : walk->needs) ensure(n);
-    walk->ensured.store(true, std::memory_order_release);
+    std::lock_guard lock(taken.mutex);
+    if (!walk->ensured.exchange(true, std::memory_order_acq_rel)) taken.walks.push_back(plan.walk);
   }
   const std::int64_t t = plan.leave.at == clip_graph->clip(m.track, m.clip).start ? c.start : c.end;
   const Activation activation{t, plan.leave.self ? &c : nullptr, plan.leave.steps};
@@ -795,9 +800,10 @@ void SceneEvaluator::Impl::in_state(const TrackEval& tr, const ClipEval& c, Memo
 }
 
 namespace {
-thread_local std::uint64_t t_node_steps = 0;
+thread_local std::uint64_t t_node_steps = 0, t_instants_dropped = 0;
 }  // namespace
 std::uint64_t node_steps_run() { return t_node_steps; }
+std::uint64_t instants_dropped() { return t_instants_dropped; }
 
 std::shared_ptr<const EvaluatedScene> SceneEvaluator::Impl::nodes_at(std::int64_t t, InstantState state,
                                                                      std::span<const std::uint32_t> whole,
@@ -856,12 +862,11 @@ void SceneEvaluator::Impl::recycle(std::shared_ptr<SharedState> st) const {
 }
 
 void SceneEvaluator::Impl::forget_instants() {
-  for (TrackEval& tr : tracks)
-    for (ClipEval& c : tr.clips)
-      if (c.memo && std::any_of(std::begin(c.memo->made), std::end(c.memo->made),
-                                [](const auto& made) { return made.load(std::memory_order_acquire); }))
-        c.memo = std::make_shared<ClipMemo>();
-  if (clip_graph) clip_graph->forget_ensured();
+  t_instants_dropped += taken.memos.size() + taken.walks.size();
+  for (const Memo& m : taken.memos) tracks[m.track].clips[m.clip].memo = std::make_shared<ClipMemo>();
+  for (const auto& walk : taken.walks) walk->ensured.store(false, std::memory_order_release);
+  taken.memos.clear();
+  taken.walks.clear();
   for (auto& kept = states.kept; !kept.empty();) {
     std::shared_ptr<SharedState> st = std::move(kept.back().second);
     kept.pop_back();

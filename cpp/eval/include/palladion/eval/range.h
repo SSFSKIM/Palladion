@@ -229,7 +229,8 @@ class RangeEvaluator {
   /// placed), so that later answers are those of a package with the same rows baked,
   /// the values clips take once included. All or nothing: PACKAGE_INVALID, and no row
   /// placed, for a node out of range, an origin that is not finite, a frame that
-  /// already has a pose (in the package or the batch), a travel whose frames are out of
+  /// already has a pose (in the package or the batch), the view group or a node that holds
+  /// it, a package whose bytes do not match its hashes, a travel whose frames are out of
   /// order, that overlaps another of the node's or whose rate reads; a Glyph's
   /// placement is its item's and is refused.
   /// Answers of nodes the placed node's origin cannot change stay cached, and the scene

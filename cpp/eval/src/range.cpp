@@ -425,6 +425,7 @@ struct RangeEvaluator::Impl {
   // `placed` (those place() placed, once each) then takes its rows in `nodes`: at the
   // evaluator's making for those placed before it, at place() after.
   std::vector<std::uint32_t> placed;
+  bool verified_full = false;  // the creation package's bytes were verified in full
   void lay_out(std::uint32_t node) const;  // gives `scene` the node's rows
   // What place() leaves cached: the answers of nodes the placed node's origin cannot
   // change (no value of theirs reaches it, no box of theirs holds one that does).
@@ -3063,6 +3064,18 @@ bool RangeEvaluator::place(std::uint32_t node, std::span<const PlacedPose> poses
     moving.push_back(std::move(tr));
   }
   if (poses.empty() && travels.empty()) return true;
+  // What a package holding the rows would be refused for: a row on the view group or a node that
+  // holds it (validate.cpp check_view_group), and bytes that are not what its hashes say (verified
+  // by the caller's parse, or here once).
+  if (e.view_group != kWorldFrame)
+    for (std::int64_t n = e.view_group; n >= 0; n = e.nodes[std::size_t(n)].parent)
+      if (std::uint32_t(n) == node)
+        return e.invalid(d, node, "a layout row on the view group or a node that holds it: its transform is the "
+                                  "camera's alone");
+  if (!e.verified_full && e.container->verified != ir::Verify::Full) {
+    if (!ir::parse_container(e.container->file, ir::Verify::Full, d)) return false;
+  }
+  e.verified_full = true;
   for (const PlacedPose& p : poses) list.push_back({p.frame, p.origin});
   std::stable_sort(list.begin(), list.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
   std::stable_sort(moving.begin(), moving.end(), [](const auto& a, const auto& b) { return a.start < b.start; });

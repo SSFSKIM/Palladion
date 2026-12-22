@@ -810,11 +810,19 @@ struct SceneEvaluator::Impl {
                 const std::function<void(EvaluatedScene&, const Activation&)>& take) const;
   Memo memo_of(const TrackEval& tr, const ClipEval& c, Memo::Kind kind) const;
   /// Drops every value computed since creation that a node's layout origin can change: what each
-  /// clip took once (ClipMemo), which walks have their needs made, and the instants' shared states.
+  /// clip took once (ClipMemo), which walks have their needs made, and the instants' shared states;
+  /// it costs what was made since it last ran (`taken`), nothing the size of the scene.
   /// What is kept does not depend on a placement: a curve's samplings and a slot's placed paths are
   /// keyed by the values they were made from, and which memos a state needs is the clips' spans'.
   /// A value kept between queries that a placement can change must be dropped here.
   void forget_instants();
+  /// What forget_instants drops: each clip's memo made in part, and each walk marked ensured.
+  struct Taken {
+    std::mutex mutex;
+    std::vector<Memo> memos;
+    std::vector<std::shared_ptr<const ClipGraph::Walk>> walks;
+  };
+  mutable Taken taken;
   /// Whether some frame state can need `m` (SceneEvaluator::clip_memo), from the set
   /// found once, when first asked: what the states select, closed under ClipGraph::plan.
   bool needed(const Memo& m) const;
@@ -1010,6 +1018,8 @@ std::array<double, 6> subtree_box(std::uint32_t node, bool anchors, const StepSc
                                   const std::function<std::optional<LocalPath>(std::uint32_t)>& path,
                                   const std::function<const Mat4&(std::uint32_t)>& in_frame);
 
+/// The memos and walks forget_instants has dropped on this thread, for tests that count its work.
+std::uint64_t instants_dropped();
 /// Places `node` by these rows from now on, in place of its Baked.layout and layout_travel rows (all
 /// of them: poses by frame, travels by start and disjoint, as creation leaves them): every answer is
 /// then a fresh evaluator's on the package with those rows baked, at the cost of the values already

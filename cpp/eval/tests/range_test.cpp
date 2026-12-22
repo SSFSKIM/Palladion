@@ -2196,6 +2196,74 @@ TEST(RangeEvaluator, ASceneGivenANodesRowsIsAFreshOneOnThePackageThatHoldsThem) 
   EXPECT_EQ(p.r->work().scenes, 1u);
 }
 
+TEST(RangeEvaluator, APlacementCostsWhatWasTakenSinceTheLast) {
+  // Dropping what a placement can change visits what was made since the last one, not the scene's
+  // clips: with `count` clips that each took a capture, all are dropped once, and later placements,
+  // each after one more value is asked, drop one's worth however many clips there are.
+  const auto dropped = [](int count) {
+    Package s;
+    const auto a = s.path(0, unit_square());
+    const auto span = s.frames(10);
+    s.t().root = s.seq({span});
+    for (int k = 0; k < count; ++k)
+      progress(s, s.path(0, unit_square()), P::Translation, span,
+               {captured(s, a, C::World, 12) + s.b.param(0), s.b.param(2), s.b.param(3)});
+    Subject x(s);
+    EXPECT_TRUE(x.ok());
+    ir::Diagnostics d;
+    const auto take = [&](std::uint32_t track) { EXPECT_TRUE(x.e->clip_memo({Memo::Kind::Capture, track, 0}, d)); };
+    for (int k = 0; k < count; ++k) take(std::uint32_t(k));
+    set_layout(*x.e, a, {{0, {1, 0}}}, {});
+    const std::uint64_t before = instants_dropped();
+    for (int k = 0; k < 4; ++k) {
+      take(0);
+      set_layout(*x.e, a, {{0, {double(k), 0}}}, {});
+    }
+    return instants_dropped() - before;
+  };
+  const std::uint64_t few = dropped(3), many = dropped(48);
+  EXPECT_GT(few, 0u);
+  EXPECT_EQ(many, few);
+}
+
+TEST(RangeEvaluator, APlacementIsRefusedWhereAPackageHoldingItWouldBe) {
+  // On the view group, and on a package whose bytes were verified in structure alone and are not
+  // what its hash says: PACKAGE_INVALID, with no row placed.
+  Package s;
+  const auto g = s.group();
+  s.pkg->composition->view_group = g;
+  const auto a = s.path(g, unit_square());
+  s.t().root = s.frames(10);
+  Subject x(s);
+  ASSERT_TRUE(x.ok());
+  const PlacedPose pose[1] = {{0, {3, 0}}};
+  ir::Diagnostics d;
+  EXPECT_FALSE(x.r->place(g, pose, d));
+  EXPECT_TRUE(says(d, "PACKAGE_INVALID", {"view group"})) << messages(d);
+  EXPECT_TRUE(x.r->place(a, pose, d)) << messages(d);
+
+  Package t;
+  const auto c = t.path(0, unit_square());
+  t.t().root = t.frames(10);
+  auto built = build(t);
+  ASSERT_TRUE(built);
+  std::vector<std::uint8_t> file = built->file;
+  const auto& hash = built->container->package_hash.bytes;
+  const auto at = std::search(file.begin(), file.end(), hash.begin(), hash.end());
+  ASSERT_NE(at, file.end());
+  *at ^= 1;
+  ir::Diagnostics why;
+  auto loose = ir::parse_container(file, ir::Verify::Structure, why);
+  ASSERT_TRUE(loose) << messages(why);
+  auto r = RangeEvaluator::create(*loose, why);
+  ASSERT_TRUE(r) << messages(why);
+  const auto before = r->box(c, 0, t.frame, why);
+  EXPECT_FALSE(r->place(c, pose, why));
+  const auto after = r->box(c, 0, t.frame, why);
+  ASSERT_TRUE(before && after);
+  EXPECT_EQ(before->components[0].lo, after->components[0].lo);
+}
+
 TEST(RangeEvaluator, APlacementReachesTheInstantAskedLast) {
   // The one evaluated frame kept is the last asked: asked again there, after a is placed, for a trim
   // that reads a's place, the answer is the placed package's.

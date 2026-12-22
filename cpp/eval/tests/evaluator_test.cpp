@@ -10,6 +10,7 @@
 #include <functional>
 #include <map>
 #include <random>
+#include <thread>
 
 #include "../src/node_marks.h"
 #include "palladion/eval/expr_program.h"
@@ -746,21 +747,38 @@ TEST(Program, CompilingEveryExpressionOfAGraphCostsTheGraphOnce) {
   const E x = b.param(0);  // shared by every expression
   std::vector<std::uint32_t> outs;
   for (int i = 0; i < 2000; ++i) outs.push_back((x * double(i + 2) + b.read(std::uint32_t(i))).id);
-  const std::uint64_t before = NodeMarks::slots_cleared();
   std::vector<double> reads(outs.size());
   for (std::size_t i = 0; i < reads.size(); ++i) reads[i] = double(i) / 8;
-  for (std::uint32_t i = 0; i < outs.size(); ++i) {
-    const std::uint32_t out[1] = {outs[i]};
-    std::string error;
-    const auto p = Program::compile(b.graph, out, 1, error);
-    ASSERT_TRUE(p) << error;
-    const double at[1] = {3};
-    double v = 0;
-    p->evaluate(Point{0, at, reads}, std::span<double>(&v, 1));
-    ASSERT_EQ(v, 3.0 * (i + 2) + reads[i]) << i;
-    ASSERT_EQ(reads_of(b.graph, out), std::vector<std::uint32_t>{i});
-  }
-  EXPECT_LE(NodeMarks::slots_cleared() - before, b.graph.nodes.size());
+  // On a thread of its own, whose table starts empty: exactly the graph's length, so an operation
+  // that walks past the counted table shows as 0.
+  const auto cleared = [](const std::function<void()>& run) {
+    std::uint64_t slots = 0;
+    std::thread([&] {
+      run();
+      slots = NodeMarks::slots_cleared();
+    }).join();
+    return slots;
+  };
+  const auto compile_all = [&] {
+    for (std::uint32_t i = 0; i < outs.size(); ++i) {
+      const std::uint32_t out[1] = {outs[i]};
+      std::string error;
+      const auto p = Program::compile(b.graph, out, 1, error);
+      ASSERT_TRUE(p) << error;
+      const double at[1] = {3};
+      double v = 0;
+      p->evaluate(Point{0, at, reads}, std::span<double>(&v, 1));
+      ASSERT_EQ(v, 3.0 * (i + 2) + reads[i]) << i;
+    }
+  };
+  const auto read_all = [&] {
+    for (std::uint32_t i = 0; i < outs.size(); ++i) {
+      const std::uint32_t out[1] = {outs[i]};
+      ASSERT_EQ(reads_of(b.graph, out), std::vector<std::uint32_t>{i});
+    }
+  };
+  EXPECT_EQ(cleared(compile_all), b.graph.nodes.size());
+  EXPECT_EQ(cleared(read_all), b.graph.nodes.size());
 }
 
 TEST(NodeMarks, AWalkSeesNoMarkOfAnother) {
