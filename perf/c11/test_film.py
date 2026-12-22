@@ -32,6 +32,17 @@ def test_an_edit_changes_one_shot_and_nothing_else(tmp_path):
         film.stage(tmp_path/"c", film.SHOTS[:2], edit="mvt_native")
 
 
+def test_the_recorded_costs_are_the_pages():
+    films = json.loads((suite.ROOT/"perf/c11/film-cost.json").read_text())["films"]
+    page = (suite.ROOT/"perf/c11/film.md").read_text()
+    for name, row in dict(two="two shots", four="four", no_clock="the eight that never read the clock", all="all eleven").items():
+        cells = next(line for line in page.splitlines() if line.startswith(f"| {row} |")).split("|")[3:5]
+        for renderer, cell in zip(("today", "new"), cells):
+            alone, whole = (film.total(films[name]["rows"], side, renderer) for side in ("alone", "film"))
+            stated = [float(x) for x in cell.replace("→", " ").replace("s (", " ").replace("×)", " ").split()]
+            assert stated == pytest.approx([alone, whole, whole/alone], rel=.03), (name, renderer)
+
+
 @needs_tools
 def test_a_shot_looks_the_same_in_the_film_as_alone():
     """Physics holds objects from its first frame, reads the clock and paints over later ones; recap leaves many to cut."""

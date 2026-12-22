@@ -22,8 +22,8 @@ raster, 960×540).
 One thread of an x86-64 build host, one process at a time, the middle 200
 frames of each shot, weighted by the shot's length. *Today* is the
 evaluator with its frame key. *New* is the description of C12's
-renderer. Record: 2026-12-22, `0d689b82f`, on C7's branch before it
-landed.
+renderer. [Record](film-cost.json): 2026-12-22, `0d689b82f`, on C7's
+branch before it landed.
 
 | Film | Frames | Today: shots alone → film | New: shots alone → film |
 |---|---:|---:|---:|
