@@ -34,7 +34,7 @@ groupshared uint groupWords[8 * 20];
 
 void resolveGroup(uint2 gid, uint lane, uint width) {
     uint s = lane & 3u, localPixel = lane >> 2;
-    int2 p = int2(gid.x * 8 + localPixel, gid.y + gRes.firstRow);
+    int2 p = int2(gid.x * 8 + localPixel, gid.y);
     // One ticket owner per pixel even if subgroups are partial. Every
     // thread reaches the barrier, including padding and deferred pixels.
     bool shallow = uint(p.x) < width;
@@ -70,7 +70,8 @@ void resolveGroup(uint2 gid, uint lane, uint width) {
 [shader("compute")]
 [numthreads(32, 1, 1)]
 void csResolve(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
-    resolveGroup(gid.xy, lane, gRes.width);
+    // The dispatch covers only what is needed of the view: its origin is packed as abi.h says.
+    resolveGroup(gid.xy + uint2(gRes.firstRow >> 16, gRes.firstRow & 0xffffu), lane, gRes.width);
 }
 
 // Same chunk and cost, one dispatch. Only small group limits need
@@ -80,8 +81,7 @@ void csResolve(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
 void csLimited(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     uint width = gScene.step[0].size.x;
     uint stride = gScene.step[0].size.z;
-    uint rows = gRes.width - gRes.firstRow;
-    for (uint y = gid.y; y < rows; y += stride)
+    for (uint y = gid.y + gRes.firstRow; y < gRes.width; y += stride)
         for (uint x = gid.x; x < (width + 7) / 8; x += stride) {
             resolveGroup(uint2(x, y), lane, width);
             GroupMemoryBarrierWithGroupSync();

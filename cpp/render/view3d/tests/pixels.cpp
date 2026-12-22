@@ -1021,8 +1021,8 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   if (cycle.view_profile) {
     auto& meter = *cycle.view_profile;
     ASSERT_NO_FATAL_FAILURE(breakdown::bracket(*inst.instance, d, meter));
-    meter.outer.fold = meter.outer.resolve;
-    meter.middle.fold = view.local() ? A(view.active()) * 64 * (steps - 2) : meter.middle.resolve;
+    meter.outer.fold = 2 * A(pixels);
+    meter.middle.fold = (steps - 2) * (view.local() ? A(view.active()) * 64 : A(pixels));
   }
   const auto& need = inst.instance->units.front().reservation;
   if (cycle.capacity_only || cycle.compare_policy) {
@@ -1381,6 +1381,9 @@ void check_regions(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   ASSERT_EQ(whole.work.restricted_views, 0u);
   ASSERT_EQ(restricted.work.restricted_views, steps - 2);
   ASSERT_LT(restricted.work.view_raster_pixels, whole.work.view_raster_pixels);
+  // The resolve visits what the scissor admits: the grant is already whole tiles.
+  ASSERT_EQ(whole.work.view_resolve_pixels, count * steps);
+  ASSERT_EQ(restricted.work.view_resolve_pixels, restricted.work.view_raster_pixels);
   Result retry;
   c.fail = 3;
   ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, retry,
@@ -1868,7 +1871,8 @@ void breakdown_round(U frame_number, bool camera, U round, bool timed, auto run,
     const auto& o = meter.outer;
     const auto& m = meter.middle;
     ASSERT_EQ(o.resolve, 2 * A(f.width) * f.height);
-    ASSERT_EQ(m.resolve, (steps - 2) * A(f.width) * f.height);
+    ASSERT_EQ(o.resolve + m.resolve, f.work.view_resolve_pixels);
+    ASSERT_EQ(m.resolve < (steps - 2) * A(f.width) * f.height, arm == Restricted);
     ASSERT_EQ(f.work.view_triangles, o.opaque + o.transparent + m.opaque + m.transparent);
     ASSERT_EQ(f.work.view_raster_pixels, o.raster + m.raster);
     ASSERT_EQ(f.work.view_triangles == 0, arm == Empty);
