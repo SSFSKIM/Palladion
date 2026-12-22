@@ -1,6 +1,7 @@
 // A whole 2D video on the new core, as raw RGBA8 in memory: the third row of video.py. See video.md.
 #include <algorithm>
 #include <charconv>
+#include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <map>
@@ -112,7 +113,9 @@ loop::EngineJob prepare(gpu::Device& d, const media::VideoFormat& format, const 
   auto& settings = *preset.settings;
   settings.output_width = format.width;
   settings.output_height = format.height;
-  settings.shutter_steps = 1;
+  // Only draws.py asks for more: a video here is what every built-in preset draws, one step.
+  const char* steps = std::getenv("PLD_SHUTTER_STEPS");
+  settings.shutter_steps = steps ? number(steps) : 1;
   require(settings.samples_3d == 4 && settings.view_transform == "AgX" && settings.output_transform == "sRGB",
           "expected 4x AgX to sRGB");
   if (passes) rate::time_nodes(preset);

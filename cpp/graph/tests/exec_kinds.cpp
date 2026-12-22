@@ -793,7 +793,7 @@ BuildResult today_3d_window(const RegistrySnapshot& r, std::uint32_t steps, std:
     const std::function<NodeRef(std::int64_t)> view = [&](std::int64_t g) {
       const std::string at = still ? "" : " " + std::to_string(g);
       return b.add("engine.view3d", {Value::of(made_up("view" + at)), Value::of(made_up("scene3" + at)), Value::u32(steps == 1 ? 0 : s)},
-                   {}, place, std::int32_t(g - f));
+                   {{}}, place, std::int32_t(g - f));
     };
     const NodeRef host = view(f);
     std::vector<Input> frames;

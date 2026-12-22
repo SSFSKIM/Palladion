@@ -8,6 +8,7 @@
 #include "folds.h"
 #include "palladion/gpu/trace.h"
 #include "palladion/graph/forms.h"
+#include "palladion/graph/instance.h"
 #include "palladion/graph/key.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/exprnodes/node.h"
@@ -237,6 +238,66 @@ TEST_F(PackageTest, RefusesBadPositionOrMeshInsteadOfDroppingTheDraw) {
   EXPECT_TRUE(refusal.contains(device->residentBudget().name())) << refusal;
   EXPECT_TRUE(refusal.contains("view3d.mesh") && refusal.contains("entity")) << refusal;
   EXPECT_EQ(device->residentBudget().used(), 0u);
+}
+
+// Surfaces given as a formula: one node per distinct evaluation, however many draws and shutter steps read it, and the
+// scene's formulas lowered once. The trace device runs no shader, but the loop records every pass of the job.
+TEST_F(PackageTest, SurfacesGivenAsAFormulaAreEvaluatedOnceAndDrawn) {
+  using eval::test::constant;
+  eval::test::Package p;
+  const auto span = p.frames(10);
+  p.t().root = span;
+  p.camera();
+  const auto u = p.b.param(0), v = p.b.param(1), t = p.b.time();
+  const auto moving = p.surface(0, u, v, u * v);
+  p.surface(0, u, v, u * v);       // the same evaluation at another place
+  p.surface(0, u, v, u * v * t);  // changes inside the shutter
+  p.tween(moving, schema::PropertyId::Translation, span, constant({0, 0, 0}), constant({3, 0, 0}));
+  auto package = eval::test::build(p);
+  ASSERT_TRUE(package);
+  ir::Diagnostics diag;
+  auto scene = scene::OpenedScene::open(std::move(package->file), diag);
+  ASSERT_TRUE(scene) << eval::test::messages(diag);
+  EXPECT_EQ(scene->formulas().size(), 2u);
+  EXPECT_TRUE(scene->meshes().empty());
+  auto device = gpu::trace::TraceDevice::running(cls);
+  auto store = std::make_shared<FixedStore>(*device);
+  store->seal();
+  const auto shared = std::make_shared<SceneWorkers>(scene);
+  ASSERT_EQ(shared->formulas->surfaces().size(), 2u);
+  for (const auto& s : shared->formulas->surfaces()) EXPECT_EQ(s.error + s.tape_error, "");
+  const auto source = std::make_shared<PackageSource>(shared, std::vector<std::int64_t>{2, 3}, registry, preset, store);
+  const auto frame = source->describe(0, 0);
+  ASSERT_TRUE(frame->refusal.empty()) << frame->refusal;
+  std::size_t evaluated = 0, views = 0;
+  for (const auto& node : frame->graph->nodes()) {
+    evaluated += node.kind->id == exprnodes::kKind;
+    if (node.kind->id != "engine.view3d") continue;
+    ++views;
+    ASSERT_EQ(node.inputs.at(0).size(), 3u);
+    EXPECT_EQ(node.inputs[0][0].node, node.inputs[0][1].node);
+    EXPECT_NE(node.inputs[0][0].node, node.inputs[0][2].node);
+  }
+  EXPECT_EQ(evaluated, 2u);
+  EXPECT_EQ(views, 2u);
+  ASSERT_TRUE(frame->context->producers.expressions);
+  EXPECT_EQ(frame->context->producers.expressions->nodes().size(), 2u);
+  EXPECT_EQ(frame->context->producers.view->view3d.surfaces.size(), 3u);
+
+  graph::InstanceContext ctx;
+  ctx.device = device.get();
+  ctx.graph = &*frame->graph;
+  ctx.canonical = frame->canonical.get();
+  ctx.plan = frame->plan.get();
+  ctx.registry = registry;
+  ctx.preset = preset.get();
+  ctx.frame = frame->context->context();
+  ctx.frame_at = [&](std::int32_t) { return ctx.frame; };
+  std::string why;
+  ctx.pipelines = graph::Pipelines::warm(*registry, *device, nullptr, &why);
+  ASSERT_TRUE(ctx.pipelines) << why;
+  const auto made = graph::instantiate(ctx);
+  EXPECT_TRUE(made.instance) << made.error;
 }
 
 // A 2D shot needs nothing resident. The same picture at another frame is the same graph, so its overlay is
