@@ -4,7 +4,7 @@ Second draft, for Palladion-advisor. palladion-e4 has reviewed the first and its
 
 **Proposal.** When an author edits a shot and renders it again, start each expensive frame from the previous version's stored frame and redraw only the area the edit could have changed. The result must equal a full draw byte for byte. Start with 3D objects under an unchanged camera. Whatever the engine cannot bound is drawn in full, as today.
 
-**Recommendation: finish the design, but don't build it yet.** It would do almost nothing for the owner's existing work. By scene class, 49 of the 2,780 scenes in 210 finished videos are 3D (1.8%, in 16 videos). The other 98% are 2D, where a full draw is cheaper than loading a stored frame. Build it when expensive 3D shots are being edited regularly, which is the direction Phase 2 takes. The count is by name in the Manim source, so it shows how many scenes are 3D, not what they would cost here. Some of the 49 also move the camera, which rules repair out.
+**Recommendation: finish the design, but don't build it yet.** It would do almost nothing for the owner's existing work. By scene class, 49 of the 2,780 scenes in 210 finished videos are 3D (1.8%, in 16 videos). The other 98% are 2D, and the loop's cache rule never stores 2D-only frames, because drawing them again is about as cheap as loading them. (Heavy 2D illustration may turn out to be an exception once N5 bounds 2D draws.) Build it when expensive 3D shots are being edited regularly, which is the direction Phase 2 takes. The count is by name in the Manim source, so it shows how many scenes are 3D, not what they would cost here. Some of the 49 also move the camera, which rules repair out.
 
 **Evidence.** One scene (W-3d, frame 317), one object's emission edited, 4K, 8 shutter steps, L4. Median ms to a finished frame in host memory:
 
@@ -13,7 +13,7 @@ Second draft, for Palladion-advisor. palladion-e4 has reviewed the first and its
 | Full draw | 203.5 | 204.0 | 206.1 | 189.6 | 206.2 |
 | Repair | 36.7 | 38.6 | 54.0 | 85.4 | 15.5 |
 
-This excludes loading the old frame from disk. About 15 ms of the small cases is a host copy that pin 5087c020d should remove (not run yet). #641 makes the full draw about 25% faster, so the comparison must be repeated with it. At 1080p, or in a lighter scene, a full draw may cost no more than the repair's fixed part, so those rows are still needed: the first whole-shot run put the classroom at about 13 ms of GPU time a frame at 1080p (palladion-e4).
+This excludes loading the old frame from disk. About 15 ms of the small cases is a host copy that pin 5087c020d should remove (not timed yet). #641 makes the full draw about 25% faster, so the comparison must be repeated with it. At 1080p, or in a lighter scene, a full draw may cost no more than the repair's fixed part, so those rows are still needed: the first whole-shot run put the classroom at about 13 ms of GPU time a frame at 1080p (palladion-e4).
 
 ## 1. Which edits qualify
 
@@ -33,7 +33,7 @@ Outside that area both versions run the same draws in the same order on the same
 | Expression surfaces | Full draw until they have bounds |
 | Camera, light, environment, preset | Full draw |
 | Timing | A frame that only moved in time keeps its render key, so the cache already serves it. The rest follow the rows above |
-| Anything in a 2D-only frame | Full draw: it is cheap enough that `auto` never caches it |
+| Anything in a 2D-only frame | Full draw: `auto` never stores these frames |
 
 **Step count is a trap.** `build_today` uses one step when nothing moves. Summing eight equal steps can round differently from using one, so an edit that makes a still frame move is a full draw unless equality is proved. So far only an emission edit and moving the object out of view have been tested; the other mesh edits rest on the same argument.
 
