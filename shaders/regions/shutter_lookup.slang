@@ -5,6 +5,8 @@
 //   csRefs    stores one view's textures where the later kernels find them (a push cannot hold two views')
 //   csOwn     the distinct motions of a tile's own pixels, one view and layer
 //   csSweep   gives each of them to the tiles it reaches
+//   csClear, csAgain   for the tiles that more reach than fit: all of them once more, into a table where the longest wins a
+//             place, then the later tile, so that what is kept does not depend on the order in which they arrive
 //   csLists   the distinct ones of those a tile was given
 //   csKinds   sorts the tiles: nothing moves, all of it alike, several motions, those with a transparent layer
 //   csStill, csPlain, csGeneral, csGlass   the picture, tone-mapped
@@ -29,6 +31,7 @@ struct Params {
     float apart, tolerance;
     uint most, least;
     uint views, glass;
+    uint fits;  // of the motions that reach a tile: at most kGiven, fewer in a test
 };
 struct List {
     uint n;  // bit 31: some pixel of the layer itself
@@ -40,7 +43,8 @@ struct LookupPush {
     Params* p;
     ViewRef* views;
     List* own;      // [view][layer][tile]
-    uint* counts;   // [view][layer][near, far][tile], then the motions left out
+    uint* counts;   // [view][layer][near, far][tile]
+    uint* over;     // csClear's and csAgain's arguments: no groups while every tile's motions fit
     uint* given;    // the same with kGiven each
     List* lists;    // the same
     uint* kinds;    // [tile]
@@ -119,9 +123,19 @@ void csOwn(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_Gro
     distinct(i, ours, g.own + g.which * tileCount() + gid.y * g.p->tiles.x + gid.x);
 }
 
-[shader("compute")]
-[numthreads(64, 1, 1)]
-void csSweep(uint3 id : SV_DispatchThreadID) {
+// Motions that count as one mostly share a place.
+uint placeOf(uint v) {
+    const int2 cell = int2(floor(unpacked(v) / max(g.p->tolerance, 0.25)));
+    const uint h = uint(cell.x) * 0x9e3779b1u ^ uint(cell.y) * 0x85ebca77u;
+    return (h ^ h >> 15u) % kGiven;
+}
+// Its length in px, then where csOwn put it: 2^20 hold an 8K picture's tiles, kMost each. Never zero.
+uint keyOf(uint v, uint tile, uint m) { return (min(uint(length(unpacked(v))), 4094u) << 20u | tile * kMost + m) + 1u; }
+void sweep<let again : bool>(uint3 id) {
+    if (!again && id.x == 0u) {
+        g.over[1] = 1u;
+        g.over[2] = 1u;
+    }
     const uint2 tiles = g.p->tiles;
     const uint tile = id.x, count = tiles.x * tiles.y;
     if (tile >= count) return;
@@ -145,10 +159,14 @@ void csSweep(uint3 id : SV_DispatchThreadID) {
                         if (any(int2(x, y) < 0) || any(int2(x, y) >= int2(tiles)) || u == last) continue;
                         last = u;
                         const uint slot = slotOf(view, layer, whole, uint(u));
+                        if (again) {
+                            if (g.counts[slot] > g.p->fits) InterlockedMax(g.given[slot * kGiven + placeOf(own.v[m])], keyOf(own.v[m], tile, m));
+                            continue;
+                        }
                         uint place;
                         InterlockedAdd(g.counts[slot], 1u, place);
-                        if (place < kGiven) g.given[slot * kGiven + place] = own.v[m];
-                        else InterlockedAdd(g.counts[slotOf(g.p->views, 0, 0, 0)], 1u);
+                        if (place < g.p->fits) g.given[slot * kGiven + place] = own.v[m];
+                        else InterlockedMax(g.over[0], (count + 63u) / 64u);
                         // Whether the transparent layer reaches a tile at all is kept beside the shutter's list.
                         if (whole != 0u && (own.n >> 31u) != 0u) InterlockedOr(g.kinds[u], 1u);
                     }
@@ -159,12 +177,35 @@ void csSweep(uint3 id : SV_DispatchThreadID) {
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
+void csSweep(uint3 id : SV_DispatchThreadID) { sweep<false>(id); }
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csAgain(uint3 id : SV_DispatchThreadID) { sweep<true>(id); }
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csClear(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= tileCount()) return;
+    for (uint whole = 0; whole < 2u; ++whole) {
+        const uint slot = slotOf(g.which / kLayers, g.which % kLayers, whole, id.x);
+        if (g.counts[slot] > g.p->fits)
+            for (uint i = 0; i < kGiven; ++i) g.given[slot * kGiven + i] = 0u;
+    }
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
 void csLists(uint3 gid : SV_GroupID, uint i : SV_GroupIndex) {
     const uint slot = slotOf(g.which / kLayers, g.which % kLayers, gid.y, gid.x);
-    const uint n = min(g.counts[slot], kGiven);
-    const bool ours = i < n;
+    const uint n = g.counts[slot], at = g.given[slot * kGiven + i];
+    bool ours = i < min(n, kGiven);
+    uint motion = at;
+    if (n > g.p->fits) {
+        ours = at != 0u;
+        const uint from = ours ? (at - 1u) & 0xfffffu : 0u;
+        motion = g.own[g.which * tileCount() + from / kMost].v[from % kMost];
+    }
     if (i == 0u) sharedGlass = 0u;
-    if (ours) sharedMotion[i] = g.given[slot * kGiven + i];
+    sharedMotion[i] = motion;
     GroupMemoryBarrierWithGroupSync();
     distinct(i, ours, g.lists + slot);
 }
@@ -195,7 +236,7 @@ void csKinds(uint3 id : SV_DispatchThreadID) {
         code |= min(n, 255u) << (8u * k);
     }
     g.kinds[tile] = code;
-    const uint kind = still ? STILL : plain ? PLAIN : see ? GLASS : GENERAL;
+    const uint kind = still && !see ? STILL : plain ? PLAIN : see ? GLASS : GENERAL;
     uint at;
     InterlockedAdd(g.queue[4u * kind], 1u, at);
     g.queue[kQueueHead + kind * tileCount() + at] = tile;
@@ -306,7 +347,7 @@ void shade<let kind : uint>(uint3 gid, uint3 lid) {
         if (n == 0u) {
             float4 a = r.ow.Load(int3(xy, 0));
             float3 b = r.s.Load(int3(xy, 0)).xyz;
-            if ((kind == GLASS || kind == STILL) && g.p->glass != 0u) {
+            if (kind == GLASS) {
                 const float4 c = r.glass.Load(int3(xy, 0));
                 a *= 1.0 - c.w;
                 b *= 1.0 - c.w;

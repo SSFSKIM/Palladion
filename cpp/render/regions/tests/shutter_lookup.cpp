@@ -29,10 +29,10 @@ constexpr u32 kTile = 16, kMost = 8, kGiven = 64, kKinds = 4, kList = 8 + 4 * kM
 struct Params {
   u32 w, h, tw, th;
   float apart, tolerance;
-  u32 most, least, views, glass;
+  u32 most, least, views, glass, fits, pad = 0;
 };
 struct Push {
-  u64 tables = 0, p = 0, views = 0, own = 0, counts = 0, given = 0, lists = 0, kinds = 0, queue = 0;
+  u64 tables = 0, p = 0, views = 0, own = 0, counts = 0, over = 0, given = 0, lists = 0, kinds = 0, queue = 0;
   u32 flags = 0, which = 0;
   u64 picture = 0;
 };
@@ -88,15 +88,17 @@ double encode(double x) {
 struct Kernels {
   std::map<std::string, std::shared_ptr<Pipeline>> at;
   explicit Kernels(Device& d) {
-    for (const char* e : {"csRefs", "csOwn", "csSweep", "csLists", "csKinds", "csStill", "csPlain", "csGeneral", "csGlass"})
+    for (const char* e : {"csRefs", "csOwn", "csSweep", "csClear", "csAgain", "csLists", "csKinds", "csStill", "csPlain", "csGeneral", "csGlass"})
       EXPECT_TRUE(at[e] = d.computePipeline({shaders::motion_lookup(), e, e})) << e;
   }
   Pipeline* operator[](const char* e) const { return at.at(e).get(); }
 };
 
-void lookup(Device& d, const Kernels& k, const File& f, const std::string& name, u32 rounds, bool timed) {
+// `fits`: how many motions may reach a tile before it is swept again; `most`: how many of them it lists, or the study's.
+void lookup(Device& d, const Kernels& k, const File& f, const std::string& name, u32 rounds, bool timed, u32 fits = kGiven,
+            u32 most = 0, std::vector<std::uint8_t>* picture_bytes = nullptr) {
   const u32 tw = (f.w + kTile - 1) / kTile, th = (f.h + kTile - 1) / kTile, tiles = tw * th, layers = f.glass ? 2 : 1;
-  const Params params{f.w, f.h, tw, th, f.knobs[0], f.knobs[2], u32(f.knobs[1]), u32(f.knobs[3]), 2, f.glass};
+  const Params params{f.w, f.h, tw, th, f.knobs[0], f.knobs[2], most ? most : u32(f.knobs[1]), u32(f.knobs[3]), 2, f.glass, fits};
   u32 view = ~0u;
   const auto& ocio = frame::detail::kOcio;
   for (std::size_t i = 0; i < ocio.count; ++i)
@@ -145,8 +147,8 @@ void lookup(Device& d, const Kernels& k, const File& f, const std::string& name,
   }
 
   const u64 lists = u64(tiles) * 2 * 2 * 2;  // view, layer, near and far
-  const u32 own = b.scratch(u64(tiles) * 4 * kList), counts = b.scratch((lists + 1) * 4), given = b.scratch(lists * kGiven * 4),
-            list = b.scratch(lists * kList), kinds = b.scratch(u64(tiles) * 4), queue = b.scratch((4 + u64(tiles)) * kKinds * 4),
+  const u32 own = b.scratch(u64(tiles) * 4 * kList), counts = b.scratch(lists * 4), given = b.scratch(lists * kGiven * 4),
+            over = b.scratch(16), list = b.scratch(lists * kList), kinds = b.scratch(u64(tiles) * 4), queue = b.scratch((4 + u64(tiles)) * kKinds * 4),
             picture = b.texture(kTexStorage | kTexCopySrc, Format::RGBA32Float, f.w, f.h);
   std::vector<std::pair<std::string, u32>> stamps;  // the stage that ends there
   const auto stamp = [&](const std::string& stage) {
@@ -159,7 +161,7 @@ void lookup(Device& d, const Kernels& k, const File& f, const std::string& name,
     const PassDecl& decl = graph->passes[pass];
     for (u32 i = 0; i < decl.useCount; ++i) {
       const u32 slot = graph->uses[decl.firstUse + i].slot;
-      for (const auto& [s, to] : {std::pair{tab, &p.tables}, {par, &p.p}, {refs, &p.views}, {own, &p.own}, {counts, &p.counts},
+      for (const auto& [s, to] : {std::pair{tab, &p.tables}, {par, &p.p}, {refs, &p.views}, {own, &p.own}, {counts, &p.counts}, {over, &p.over},
                                   {given, &p.given}, {list, &p.lists}, {kinds, &p.kinds}, {queue, &p.queue}})
         if (s == slot) *to = e.address(i);
       if (slot == picture) p.picture = e.handle(i);
@@ -185,7 +187,7 @@ void lookup(Device& d, const Kernels& k, const File& f, const std::string& name,
   for (u32 round = 0; round < rounds; ++round) {
     starts.push_back(u32(b.g.passes.size()));
     stamp("start");
-    for (const auto& [slot, bytes] : {std::pair{counts, (lists + 1) * 4}, {kinds, u64(tiles) * 4}, {queue, u64(16 * kKinds)}}) {
+    for (const auto& [slot, bytes] : {std::pair{counts, lists * 4}, {over, u64(16)}, {kinds, u64(tiles) * 4}, {queue, u64(16 * kKinds)}}) {
       b.fill(slot);
       record.push_back([bytes](List& l, u32 at) { return l.fill(at, 0, bytes, 0); });
     }
@@ -196,11 +198,15 @@ void lookup(Device& d, const Kernels& k, const File& f, const std::string& name,
       each([&](u32 which) { p.which = which, e.dispatch(k["csOwn"], &p, sizeof p, tw, th); });
     });
     stamp("own motions");
-    pass({{own, R, C}, {counts, RW, C}, {given, W, C}, {kinds, RW, C}}, [&, each](PassEncoder& e, Push& p, u32) {
+    pass({{own, R, C}, {counts, RW, C}, {given, W, C}, {over, RW, C}, {kinds, RW, C}}, [&, each](PassEncoder& e, Push& p, u32) {
       each([&](u32 which) { p.which = which, e.dispatch(k["csSweep"], &p, sizeof p, (tiles + 63) / 64); });
     });
+    for (const char* kernel : {"csClear", "csAgain"})
+      pass({{own, R, C}, {counts, R, C}, {given, RW, C}, {kinds, RW, C}, {over, R, C | kStageIndirect}}, [&, each, kernel](PassEncoder& e, Push& p, u32 at) {
+        each([&](u32 which) { p.which = which, e.dispatchIndirect(k[kernel], &p, sizeof p, useOf(*graph, at, over), 0); });
+      });
     stamp("sweep");
-    pass({{counts, R, C}, {given, R, C}, {list, W, C}}, [&, each](PassEncoder& e, Push& p, u32) {
+    pass({{own, R, C}, {counts, R, C}, {given, R, C}, {list, W, C}}, [&, each](PassEncoder& e, Push& p, u32) {
       each([&](u32 which) { p.which = which, e.dispatch(k["csLists"], &p, sizeof p, tiles, 2); });
     });
     stamp("lists");
@@ -218,8 +224,8 @@ void lookup(Device& d, const Kernels& k, const File& f, const std::string& name,
       stamp(shade[i]);
     }
   }
-  const u32 out = b.readback(u64(f.w) * f.h * 16), outQueue = b.readback(16 * kKinds), outCounts = b.readback((lists + 1) * 4);
-  for (const auto& [from, to, bytes] : {std::tuple{picture, out, u64(0)}, {queue, outQueue, u64(16 * kKinds)}, {counts, outCounts, (lists + 1) * 4}}) {
+  const u32 out = b.readback(u64(f.w) * f.h * 16), outQueue = b.readback(16 * kKinds), outCounts = b.readback(lists * 4);
+  for (const auto& [from, to, bytes] : {std::tuple{picture, out, u64(0)}, {queue, outQueue, u64(16 * kKinds)}, {counts, outCounts, lists * 4}}) {
     b.copy(from, to);
     record.push_back([bytes](List& l, u32 at) { return l.copy(at, 0, 0, bytes); });
   }
@@ -234,8 +240,9 @@ void lookup(Device& d, const Kernels& k, const File& f, const std::string& name,
   ASSERT_EQ(got.size(), 3u);
   const auto args = gpu::battery::words(got[1]);
   const auto many = gpu::battery::words(got[2]);
-  std::printf("%s: tiles still %u, plain %u, general %u, glass %u; most given %u; left out %u\n", name.c_str(), args[0], args[4], args[8],
-              args[12], *std::max_element(many.begin(), many.end() - 1), many.back());
+  std::printf("%s: tiles still %u, plain %u, general %u, glass %u; most given %u%s\n", name.c_str(), args[0], args[4], args[8],
+              args[12], *std::ranges::max_element(many), *std::ranges::max_element(many) > fits ? ", so swept again" : "");
+  if (picture_bytes) *picture_bytes = got[0];
   if (testkit::runsKernels(d)) {
     const auto* c = reinterpret_cast<const float*>(got[0].data());
     double sum = 0, worst = 0;
@@ -248,7 +255,7 @@ void lookup(Device& d, const Kernels& k, const File& f, const std::string& name,
       }
     std::printf("%s: codes from the CPU's: mean %.4f, largest %.1f at (%zu, %zu), over 1: %.4f%%, over 4: %.4f%%\n", name.c_str(), sum / double(values),
                 worst, where % f.w, where / f.w, 100. * double(over1) / double(values), 100. * double(over4) / double(values));
-    EXPECT_LT(sum / double(values), .1);
+    if (!most && fits == kGiven) EXPECT_LT(sum / double(values), .001);
     if (const char* to = std::getenv("PALLADION_LOOKUP_PICTURES")) {  // ours, the study's, and eight times the difference
       const auto ppm = [&](const std::string& kind, auto&& value) {
         std::ofstream file(std::string(to) + "/" + name + "." + kind + ".ppm", std::ios::binary);
@@ -298,7 +305,22 @@ TEST(ShutterLookup, Views) {
   const Kernels k(*d);
   ASSERT_FALSE(HasFailure());
   std::stringstream all(paths);
-  for (std::string path; std::getline(all, path, ':');) lookup(*d, k, load(path), path.substr(path.rfind('/') + 1), timed ? u32(std::atoi(n)) : 1, timed);
+  for (std::string path; std::getline(all, path, ':');) {
+    const std::string name = path.substr(path.rfind('/') + 1);
+    const File f = load(path);
+    if (!timed) {
+      lookup(*d, k, f, name, 1, false);
+      // Tiles forced over full: another picture, perhaps, but the same one each time.
+      for (u32 fits : {1u, 8u}) {
+        std::vector<std::uint8_t> first, again;
+        const std::string row = name + " fits " + std::to_string(fits);
+        for (auto* to : {&first, &again}) ASSERT_NO_FATAL_FAILURE(lookup(*d, k, f, row, 4, false, fits, 0, to));
+        EXPECT_EQ(first, again) << row;
+      }
+      continue;
+    }
+    for (u32 most : {0u, 4u, 2u}) lookup(*d, k, f, most ? name + " most " + std::to_string(most) : name, u32(std::atoi(n)), true, kGiven, most);
+  }
   EXPECT_TRUE(testkit::noErrors(*d));
 }
 
