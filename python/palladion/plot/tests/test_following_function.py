@@ -273,21 +273,17 @@ def test_each_form_the_refusal_names_builds(form) -> None:
     assert _wire(_scene(make))
 
 
-@pytest.mark.parametrize("case", ["nothing it reads changes", "a runtime input", "another object is animated",
+@pytest.mark.parametrize("case", ["nothing it reads changes", "another object is animated",
                                   "the play warps it", "the change is the play's own, of the tracker"])
 def test_a_plot_whose_reads_stand_still_while_it_plays_is_not_refused(case) -> None:
     """Following is holding where nothing the function reads changes while the play runs:
-    a runtime input is fixed for the render; a warp of the plot holds what it captured."""
+    a warp of the plot holds what it captured."""
 
     def make(s, ax, a):
-        if case == "a runtime input":
-            k = s.core.runtime_input("k", 1.0, min=0.0, max=2.0)
-            g = ax.plot(lambda x: k * x ** 2, key="g")
-        else:
-            g = ax.plot(lambda x: a.get_value() * x ** 2, key="g")
+        g = ax.plot(lambda x: a.get_value() * x ** 2, key="g")
         s.add(g)
         change = a.animate(run_time=1.0).set_value(2.0)
-        if case in ("nothing it reads changes", "a runtime input"):
+        if case == "nothing it reads changes":
             return Sequential(Create(g, suspend_mobject_updating=True))
         if case == "another object is animated":
             return Sequential(Parallel(Indicate(ax, run_time=1.0), change))

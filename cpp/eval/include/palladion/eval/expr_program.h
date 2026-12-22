@@ -21,21 +21,18 @@
 
 namespace palladion::eval {
 
-/// A point: absolute time in seconds, every runtime-input slot's value, the
-/// domain parameters (a Program reads Param i < its param count), and the value of
-/// every read (Composition.reads, by index; C3 AD6), which a Read leaf reads.
+/// A point: absolute time in seconds, the domain parameters (a Program reads
+/// Param i < its param count), and the value of every read (Composition.reads, by
+/// index; C3 AD6), which a Read leaf reads.
 struct Point {
   double time = 0;
-  std::span<const double> inputs;
   std::span<const double> params;
   std::span<const double> reads;
 };
 
-/// A box: the same, each as an interval. A time or input pinned to a value is a
-/// point interval; a slider's whole range is its slot's [min, max].
+/// A box: the same, each as an interval. A time pinned to a value is a point interval.
 struct Box {
   Interval time = Interval::point(0);
-  std::span<const Interval> inputs;
   std::span<const Interval> params;
   std::span<const Interval> reads;
 };
@@ -71,13 +68,12 @@ class Program {
  public:
   /// Compiles what `outputs` (graph node indices) reach. Fails, naming the node, on
   /// an invalid graph, an output that is a Loop or depends on an unbound loop leaf,
-  /// a Param at or above `param_count` or a RuntimeInput at or above `input_count`.
+  /// or a Param at or above `param_count`.
   static std::optional<Program> compile(const Graph& graph, std::span<const std::uint32_t> outputs,
-                                        std::uint32_t param_count, std::uint32_t input_count, std::string& error);
+                                        std::uint32_t param_count, std::string& error);
 
   std::size_t output_count() const { return outputs_.size(); }
   std::uint32_t param_count() const { return param_count_; }
-  std::uint32_t input_count() const { return input_count_; }
 
   /// `out` has output_count() entries. Bool outputs are 0 or 1.
   void evaluate(const Point& p, std::span<double> out) const;
@@ -113,7 +109,7 @@ class Program {
   std::vector<std::uint32_t> outputs_;         // into nodes_
   std::vector<std::shared_ptr<const SampledTable>> tables_;  // what Sampled nodes read
   std::uint32_t loops_ = 0;
-  std::uint32_t param_count_ = 0, input_count_ = 0;
+  std::uint32_t param_count_ = 0;
 };
 
 }  // namespace palladion::eval

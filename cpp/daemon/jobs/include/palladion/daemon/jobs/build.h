@@ -51,6 +51,17 @@ bool typeset_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics);
 /// of its own in the build's sequence, so it can move to after layout when text re-wraps (V8).
 bool glyph_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics);
 
+// Measurement-only outputs. Ordinary builds store only child placements;
+// text ink is available while the layout stage owns the typesetter's answer.
+struct LayoutMeasurement {
+  struct Ink {
+    std::uint32_t node;
+    double x0, y0, x1, y1;
+  };
+  schema::LayoutBoxT root;
+  std::vector<Ink> text_ink;
+};
+
 /// Lays out every flex and grid container at its key poses with the library's layout (Y6) and
 /// writes `baked.layout`: what an item's box is, the coordinates, and what a key pose is are in
 /// src/layout.cpp's header. Refusals are LAYOUT_UNSUPPORTED or TYPESET_*, naming the node.
@@ -61,7 +72,9 @@ bool glyph_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics);
 /// on one line; or none. Before it, in a build where a turned, stretched or mirrored text in a
 /// container's flow states `width`, or a pose assigns it one, one more, setting those texts
 /// alone in one batch.
-bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics);
+/// For a static read, also fill the named root's own box (measurement->root.node);
+/// unlike its items it has no placement in a parent and never goes into baked.layout.
+bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics, LayoutMeasurement* measurement = nullptr);
 
 /// The layout trees this process has sent to the library: one per root container per key pose
 /// of that root (a measure of the stage's work, for its tests).

@@ -538,7 +538,7 @@ TEST(Captures, AProgressClipReadingElapsedTimeVaries) {
   const E fixed = cur + capture * 2.0;
   const S::ScenePackage& pkg = s.pack();
   std::string error;
-  const auto own = validate(s.b.graph, 0, error);
+  const auto own = validate(s.b.graph, error);
   ASSERT_FALSE(own.empty()) << error;
   ir::Diagnostics d;
   const auto facts = facts_through_reads(pkg, s.b.graph, own, d);

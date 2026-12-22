@@ -79,9 +79,22 @@ def ssh_status(rc: int) -> int:
     return SSH_LOST if rc < 0 else rc
 
 
+# The far side's rsync, its soft open-file limit raised (never lowered) for that command: a macOS ssh session starts
+# at 256, too few for openrsync's receiver, which holds a file open per basis file a large --link-dest delta copies.
+# Quote-free (openrsync splits it into words and drops quotes), silent (the far side's stdout is rsync's protocol),
+# and rsync runs whatever the raise did, under a shell's errexit too.
+RSYNC_PATH = "{ [ $(ulimit -Sn) -ge 32768 ] || ulimit -Sn 32768 || ulimit -Sn $(ulimit -Hn) || :; } >/dev/null 2>&1; rsync"
+
+
 def rsync_shell(ssh: list[str] = SSH) -> str:
     """rsync's `-e`: ssh with these options, through ssh_relay."""
     return shlex.join([sys.executable, str(RELAY), *ssh[1:]])
+
+
+def rsync_over(ssh: list[str] = SSH) -> list[str]:
+    """rsync's options for a copy over ssh: its remote shell (rsync_shell) and the far side's rsync
+    (RSYNC_PATH)."""
+    return ["-e", rsync_shell(ssh), f"--rsync-path={RSYNC_PATH}"]
 
 
 def links(record: Path) -> list[dict]:
@@ -105,7 +118,7 @@ def rsync(args: list[str], ssh: list[str] = SSH) -> int:
     added to the caller's record ($PALLADION_SSH_RECORD), when there is one."""
     with tempfile.TemporaryDirectory(prefix="pld-rsync-") as tmp:
         record = Path(tmp) / "links"
-        rc = subprocess.run(["rsync", "-e", rsync_shell(ssh), *args],
+        rc = subprocess.run(["rsync", *rsync_over(ssh), *args],
                             env={**os.environ, RECORD_ENV: str(record)}).returncode
         seen = links(record)
     outer = os.environ.get(RECORD_ENV)

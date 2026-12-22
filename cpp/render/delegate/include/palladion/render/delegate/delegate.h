@@ -144,6 +144,13 @@ class RenderDelegate {
   frame::FrameOutput finish(frame::Ticket ticket);
   frame::CpuFrame read(const frame::FrameOutput& output);
   std::vector<std::uint32_t> read_entities(const frame::FrameOutput& output, std::span<const std::uint64_t> pixels);
+  /// frame::FrameRenderer's reads that do not wait for their copy (frame.h).
+  std::optional<frame::PendingRead> read_async(const frame::FrameOutput& output, std::uint32_t buffers);
+  bool read_completed(const frame::PendingRead& read);
+  frame::ReadPixels map_read(const frame::PendingRead& read);
+  void cancel_read(const frame::PendingRead& read);
+  void wait_read_released(std::uint32_t buffers);
+  void trim_reads();
 
  private:
   rhi::Device& device_;
@@ -193,6 +200,12 @@ struct RenderStats {
   std::uint64_t store_errors = 0;
   std::string store_error;     // the first store's failure
   std::uint64_t readback_bytes = 0;  // frame bytes read back off the GPU (FrameResult::pixels, entries)
+  /// Copies for entries submitted without waiting (RenderOptions::cache_store_sync false; 0 on the
+  /// synchronous route, and for a frame the consumer had read itself, whose pixels are reused).
+  std::uint64_t cache_async_copies = 0;
+  /// Times a copy could not be submitted because every read buffer was busy, so the producer
+  /// waited for the oldest copy or for a writer to release a buffer (back-pressure).
+  std::uint64_t cache_ring_waits = 0;
   EntryWriter::Counts cache_writes;  // where the cache's writes spent their time (the cost table)
 };
 
@@ -208,6 +221,14 @@ struct RenderOptions {
   bool cache_read = true;   // serve a frame whose entry verifies
   bool cache_write = true;  // write an entry for each frame rendered (which reads it back)
   unsigned cache_writers = 0;  // the writers' threads; 0: EntryWriter's default
+  /// How a rendered frame's pixels reach the cache's writers. false (production): the copy is
+  /// submitted and not waited for; the frame's entry is queued once its copy has completed, seen at
+  /// the producer's next frame, and the writers read the pixels from the GPU read buffer (one of the
+  /// writers' threads + 2; when all are busy, the producer waits for the oldest copy or a writer).
+  /// true: the frame is read back on this thread (FrameResult::pixels: copy, wait, de-pad) before
+  /// its entry is queued, the route before asynchronous stores, kept for interleaved timings. The
+  /// entries' bytes, and which entries are published, are the same either way.
+  bool cache_store_sync = false;
   /// Whether `frame`'s entry may be published, asked on this call's thread before the entry is
   /// queued and again when its turn to be published comes (EntryWriter): false at a frame ends the
   /// cache's writes for the rest of the call, and no entry from that frame on is published (the

@@ -181,4 +181,41 @@ table TypesetCacheEntry {
   result: MeasureResult;
 }
 
+// The read-only layout_boxes job. Resource 0 is one static layout tree
+// in the build's wire format. Map request order (root first, then items
+// in source order, depth first) to composition indices. Flow order can
+// differ: replies use this same vector order, never CSS order.
+table LayoutRequest {
+  nodes: [uint];
+}
+
+// Scene units, y up, local to the parent container. The root is centred
+// on (0, 0). Children carry the exact values of the built LayoutBox.
+struct MeasuredBox {
+  x0: double;
+  y0: double;
+  x1: double;
+  y1: double;
+  origin_x: double;
+  origin_y: double;
+  baseline: double;
+}
+
+// Local ink after the layout engine re-sets a Text. A CSS border box
+// cannot substitute for ink: it can be wider or narrower than the lines.
+// Node is the composition index, not a position in the reply vector.
+struct LayoutInk {
+  node: uint;
+  x0: double;
+  y0: double;
+  x1: double;
+  y1: double;
+}
+
+table LayoutReply {
+  boxes: [MeasuredBox];  // one per requested index, or none on error
+  diagnostics: [string];  // the build's Diagnostic JSON entries
+  text_ink: [LayoutInk];
+}
+
 root_type MeasureRequest;

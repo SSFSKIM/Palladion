@@ -61,9 +61,10 @@ def _sum4(w0, p0, w1, p1, w2, p2, w3, p3):
     control point's component of 0 adds nothing (its term is a signed zero)."""
     total = None
     for w, p in ((w0, p0), (w1, p1), (w2, p2), (w3, p3)):
-        p = float(p)
-        if p == 0:
-            continue
+        if not is_expr(p):
+            p = float(p)
+            if p == 0:
+                continue
         term = w * p
         total = term if total is None else total + term
     return 0.0 if total is None else total
@@ -122,9 +123,8 @@ def _select(cond, a, b):
 def point_from_proportion(path, alpha):
     """`path.point_from_proportion(alpha)` for an `alpha` that is an expression: a point of
     expressions in the scene's coordinates, the path's base state (its curves as they
-    read, plus a translation that is an expression). A path whose control points are
-    expressions has no constant table: the read raises root I1's guard there, as the
-    number form does."""
+    read, plus a translation that is an expression). Multiple curves require a constant
+    length table; VMobject handles a single moving cubic directly."""
     from .values import point
 
     path.throw_error_if_no_points()

@@ -28,16 +28,16 @@
 //   would make, and reaches no Spring or Morph without its bake (clip_memo refuses it).
 // - It never guesses: a construct not enclosed is a refusal with a diagnostic naming
 //   the node, the construct and the chain of reads that reached it (BAKE_INPUT_UNAVAILABLE
-//   for a later stage's output: a Spring, a Morph; RUNTIME_INPUT_IN_BAKED_SINK for a
-//   runtime input; LAYOUT_UNSUPPORTED for geometry or content not enclosed yet), never
+//   for a later stage's output: a Spring, a Morph; LAYOUT_UNSUPPORTED for geometry or
+//   content not enclosed yet), never
 //   an unbounded or default answer. Every schema enum it reads is switched over in
 //   full, and a value it does not know is refused.
 //
 // Coordinates (binding): a box or footprint of a node strictly below the 2D camera's view
 // group (package.fbs Composition.view_group) is answered in the group's coordinates, the
 // local transforms below the group composed as scene.cpp's relative() composes them, so that
-// no answer for camera content depends on the camera's value (constant, animated or driven by
-// a runtime input); of any other node, in world coordinates. A read keeps what playback
+// no answer for camera content depends on the camera's value (constant or animated);
+// of any other node, in world coordinates. A read keeps what playback
 // answers: a World or box read in a frame (Read.frame: the node or an ancestor) is the
 // product of the locals below that frame, and an unframed one is in world coordinates
 // (validation refuses an unframed read of camera content). Avoid.clearance is a length in the frame its answers share:
@@ -126,9 +126,9 @@ struct RangeWork {
   std::uint64_t boundaries = 0;
   /// Whole evaluated frames held now (a trimmed path's points are kept per node): 0 or 1.
   std::uint64_t frames_held = 0;
-  /// Packages packed with place()'s rows: once per scene evaluator made after a
-  /// place(), none while no value at an instant is needed.
-  std::uint64_t repacks = 0;
+  /// Scene evaluators made (each prepares the whole package): one at most, however many
+  /// nodes are placed, and none while no value at an instant is needed.
+  std::uint64_t scenes = 0;
   /// Nodes whose reach sets are held (one per node tried at a trial origin; place()
   /// keeps none of its own).
   std::uint64_t reach_sets_held = 0;
@@ -229,11 +229,12 @@ class RangeEvaluator {
   /// placed), so that later answers are those of a package with the same rows baked,
   /// the values clips take once included. All or nothing: PACKAGE_INVALID, and no row
   /// placed, for a node out of range, an origin that is not finite, a frame that
-  /// already has a pose (in the package or the batch), a travel whose frames are out of
+  /// already has a pose (in the package or the batch), the view group or a node that holds
+  /// it, a package whose bytes do not match its hashes, a travel whose frames are out of
   /// order, that overlaps another of the node's or whose rate reads; a Glyph's
   /// placement is its item's and is refused.
-  /// Answers of nodes the placed node's origin cannot change stay cached; the rows are
-  /// packed only when a value at an instant is next needed (RangeWork::repacks).
+  /// Answers of nodes the placed node's origin cannot change stay cached, and the scene
+  /// evaluator, once made, takes the rows in place (RangeWork::scenes).
   bool place(std::uint32_t node, std::span<const PlacedPose> poses, ir::Diagnostics& diagnostics,
              std::span<const PlacedTravel> travels = {});
 

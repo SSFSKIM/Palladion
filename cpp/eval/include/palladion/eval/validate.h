@@ -11,14 +11,14 @@
 //   frame period (C3 AD13);
 //   none elsewhere), and holding a captured read only in a ProgressClip's value,
 //   a WarpClip's map or a StepClip's step, which have a start to take it at (C3 AD7).
-// - Binding times are computed transitively, and every field marked `baked_sink` in
-//   the schema rejects a value that depends on a RuntimeInput
-//   (RUNTIME_INPUT_IN_BAKED_SINK): every ExprRef inside a table or union field's
-//   value, or the node a field naming ExprGraph nodes directly holds (a
-//   ParametricCurve coordinate). The walk is driven by the attribute through the
-//   binary schema, so a sink added to the schema needs no code here. A sink whose
-//   value reads another node waits for its bake (SCHEMA_MEMBER_UNIMPLEMENTED), except
-//   StepClip.step, which the step stage evaluates with its reads (C3 AD13).
+// - A node's binding time (Constant or Time) is computed transitively, through reads too.
+// - Every field marked `baked_sink` in the schema is baked by a stage that does not
+//   evaluate the scene, so its value may vary with time but may not read another node
+//   (SCHEMA_MEMBER_UNIMPLEMENTED): every ExprRef inside a table or union field's value,
+//   or the node a field naming ExprGraph nodes directly holds (a rate). The walk is
+//   driven by the attribute through the binary schema, so a sink added to the schema
+//   needs no code here. A StepClip's step is baked too and is no such sink: the step
+//   stage evaluates it with its reads (C3 AD13).
 // - A Glyph's Choice (C3 AD9) is refused on any other node kind, when it varies with
 //   time on a glyph whose geometry a WarpClip writes, and as a constant that selects
 //   no item (not an integer from 0 to the number of the glyph's alternates).
@@ -26,9 +26,7 @@
 //   is checked, poses and travels included. A node that states avoid (package.fbs Avoid)
 //   has well-formed members and is no container nor an item in a flow, a pose with no
 //   sets is a re-choice of such a node (or a container's re-layout that changes
-//   nothing), and a runtime input reaching what its choice reads (the geometry,
-//   transform and presence of it and of its obstacles, an obstacle's paint) is
-//   RUNTIME_INPUT_IN_BAKED_SINK, as in a baked sink, naming Node.avoid and the chain.
+//   nothing).
 #pragma once
 #include <cstdint>
 #include <functional>
@@ -63,7 +61,7 @@ enum class ReadRule : std::uint8_t {
 ReadRule read_rule(const schema::Composition& comp, std::uint32_t node, schema::ReadChannel channel,
                    schema::PropertyId property, std::uint32_t frame);
 
-/// Adds PACKAGE_INVALID or RUNTIME_INPUT_IN_BAKED_SINK diagnostics, and MORPH_ENDPOINT for a
+/// Adds PACKAGE_INVALID or SCHEMA_MEMBER_UNIMPLEMENTED diagnostics, and MORPH_ENDPOINT for a
 /// Morph on the other side of the view group from its source or its target
 /// (Composition.view_group); true when none.
 bool validate_expressions(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
@@ -128,16 +126,6 @@ bool check_deferred_choices(const ir::Container& package, std::span<const std::u
 /// rule names, a table-valued one or one naming ExprGraph nodes directly.
 using SinkRule = std::function<bool(const reflection::Object& table, const reflection::Field& field)>;
 bool validate_expressions(const schema::ScenePackage& package, ir::Diagnostics& diagnostics, const SinkRule& is_sink);
-
-/// A baked sink holding expressions, as the walk found it.
-struct BakedSink {
-  std::string path;                    // e.g. "Composition.nodes[3].kind<FlexContainer>.gap"
-  std::string field;                   // e.g. "FlexContainer.gap"
-  std::vector<std::uint32_t> outputs;  // the ExprGraph nodes its value names
-};
-
-/// Every baked-sink field in the package whose value holds an ExprRef.
-std::vector<BakedSink> baked_sinks(const schema::ScenePackage& package);
 
 /// The fields that name ExprGraph nodes themselves, as "Table.field": ExprRef.outputs
 /// and the node indices of ParametricCurve, ParametricSurface, Tween.rate, LayoutPose.rate

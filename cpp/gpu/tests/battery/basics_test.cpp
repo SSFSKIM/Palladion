@@ -84,7 +84,7 @@ TEST(Memory, StreamScratchReadback) {
         },
         {RB, R2}, {},
         [&](Frame& f) {
-            auto s = f.stream(g.slots[S].key, kN * 4);
+            auto s = f.stream(g.slots[S].key, kN * 4).bytes;
             ASSERT_EQ(s.size(), kN * 4u);
             auto* w = reinterpret_cast<uint32_t*>(s.data());
             for (uint32_t i = 0; i < kN; ++i) w[i] = i * 7 + 1;
@@ -126,7 +126,7 @@ TEST(PointerForms, EveryFormAgainstCpuValues) {
     const PassGraph g = b.build();
     std::shared_ptr<Frame> f = testkit::admit(*d, g);
     ASSERT_TRUE(f);
-    auto s = f->stream(g.slots[nodesSlot].key, n * sizeof(Node));
+    auto s = f->stream(g.slots[nodesSlot].key, n * sizeof(Node)).bytes;
     ASSERT_EQ(s.size(), n * sizeof(Node));
     auto r = d->record(f, g);
     ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
@@ -253,7 +253,7 @@ TEST(Copies, BuffersTexturesAndFills) {
         },
         {R1, R2, R3}, {},
         [&](Frame& f) {
-            auto s = f.stream(g.slots[S].key, n * 4);
+            auto s = f.stream(g.slots[S].key, n * 4).bytes;
             for (uint32_t i = 0; i < n; ++i) reinterpret_cast<uint32_t*>(s.data())[i] = 0xA000 + i * 3;
         });
     ASSERT_EQ(out.size(), 3u);
@@ -325,7 +325,7 @@ TEST(Work, DirectAndIndirectDrawsAndDispatches) {
         },
         {D1, D2, D3, RT1, RT2, RT3}, {},
         [&](Frame& f) {
-            auto s = f.stream(g.slots[SA].key, 64);
+            auto s = f.stream(g.slots[SA].key, 64).bytes;
             const uint32_t a[8] = {n / 64, 1, 1, 0, 3, 1, 0, 0};
             std::memcpy(s.data(), a, sizeof a);
         });
@@ -479,7 +479,7 @@ BumpRound bumpRound(Device& d, Pipeline& bump, uint32_t threads, uint32_t capaci
         {rc, rp}, {.last = &done},
         [&](Frame& f) {
             const uint32_t c[4] = {0, capacity, 0, 0};
-            std::memcpy(f.stream(g.slots[init].key, 16).data(), c, 16);
+            std::memcpy(f.stream(g.slots[init].key, 16).bytes.data(), c, 16);
         });
     BumpRound r;
     if (out.size() != 2) return r;
@@ -529,7 +529,7 @@ TEST(Bump, AScriptedInterleavingOverlapsTheTakeBackFormAndNotTheShippedForms) {
         {rb, rc}, {},
         [&](Frame& f) {
             const uint32_t c[12] = {2, 10, 0, 0, 2, 10, 0, 0, 2, 10, 0, 0};  // used 2, capacity 10, demand 0; thrice
-            std::memcpy(f.stream(g.slots[init].key, 48).data(), c, 48);
+            std::memcpy(f.stream(g.slots[init].key, 48).bytes.data(), c, 48);
         });
     ASSERT_EQ(out.size(), 2u);
     const auto v = words(out[0]), c = words(out[1]);
@@ -580,7 +580,7 @@ TEST(Bump, AGuardedRefusalCountsOnlyItsWordsPastTheCapacity) {
             return true;
         },
         {rb, rc}, {},
-        [&](Frame& f) { std::memcpy(f.stream(g.slots[init].key, 48).data(), start, 48); });
+        [&](Frame& f) { std::memcpy(f.stream(g.slots[init].key, 48).bytes.data(), start, 48); });
     ASSERT_EQ(out.size(), 2u);
     EXPECT_EQ(words(out[0]), std::vector<uint32_t>(4, ~0u)) << "every request refused";
     BumpCounterWords gap, cross, full;
@@ -725,7 +725,7 @@ BumpRound costRound(Device& d, Pipeline& p, uint32_t threads, uint32_t capacity,
         {rc, rp}, o,
         [&](Frame& f) {
             const uint32_t c[4] = {0, capacity, restStart, 0};
-            std::memcpy(f.stream(g.slots[init].key, 16).data(), c, 16);
+            std::memcpy(f.stream(g.slots[init].key, 16).bytes.data(), c, 16);
         });
     BumpRound r;
     r.restStart = restStart;
@@ -818,7 +818,7 @@ TEST(Bump, AnIndirectDispatchsGuardHoldsAGpuWrittenCountAboveItsMaximum) {
         {rc, rp, ra}, {},
         [&](Frame& f) {
             const uint32_t c[4] = {0, capacity, 0, 0};
-            std::memcpy(f.stream(g.slots[init].key, 16).data(), c, 16);
+            std::memcpy(f.stream(g.slots[init].key, 16).bytes.data(), c, 16);
         });
     ASSERT_EQ(out.size(), 3u);
     const auto a = words(out[2]);

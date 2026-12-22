@@ -192,14 +192,14 @@ def test_an_arc_with_members_fading_out_is_refused() -> None:
         scene.to_wire()
 
 
-def _expression_path(scene):
-    """A path whose points are expressions (one follows a runtime input): Python holds
+def _expression_path():
+    """A path whose points are expressions (one follows time): Python holds
     no numbers for its shape, so it has no shape key."""
     from palladion import RIGHT, UP
+    from palladion.expr import time
     from palladion.mobject import VMobject, point
 
-    r = scene.core.runtime_input("r", 1.0, min=0.5, max=2.0)
-    return VMobject(expression_points=True).set_points_as_corners([point([r, 0, 0]), UP, RIGHT])
+    return VMobject(expression_points=True).set_points_as_corners([point([time() + 1, 0, 0]), UP, RIGHT])
 
 
 def test_a_member_with_no_shape_key_is_refused_unless_key_map_pairs_it(pld_ir, tmp_path) -> None:
@@ -211,12 +211,12 @@ def test_a_member_with_no_shape_key_is_refused_unless_key_map_pairs_it(pld_ir, t
     scene = Scene(fps=30)
     a = VGroup(Square())
     scene.add(a)
-    scene.timeline = Sequential(TransformMatchingShapes(a, VGroup(_expression_path(scene))))
+    scene.timeline = Sequential(TransformMatchingShapes(a, VGroup(_expression_path())))
     with pytest.raises(NotImplementedError, match=r"has no shape key: .*Pair it in key_map by its handle"):
         scene.to_wire()
     scene = Scene(fps=30)
     square, triangle = Square(), Triangle()
-    a, b = VGroup(square, triangle), VGroup(Square(2.0), _expression_path(scene))
+    a, b = VGroup(square, triangle), VGroup(Square(2.0), _expression_path())
     t = TransformMatchingShapes(a, b, key_map={triangle: b[1]}, key="t")
     scene.add(a)
     scene.timeline = Sequential(Wait(1 / 30), t, Wait(1 / 30))

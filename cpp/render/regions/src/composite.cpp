@@ -7,6 +7,8 @@
 #include <stdexcept>
 
 #include "ocio_views.h"
+#include "palladion/curve/path.h"
+#include "palladion/scene/leaf4.h"
 #include "palladion/graph/forms.h"
 #include "palladion/graph/graph.h"
 #include "palladion/render/regions/counters.h"
@@ -21,6 +23,77 @@ using Address = std::uint64_t;
 
 constexpr U kGroup = 8;
 constexpr U groups(U pixels) { return 1 + (pixels - 1) / kGroup; }
+
+// Tier 0 buckets by four-row strip, including the strip containing the
+// maximum endpoint. Even a covered edge can affect other draws' arithmetic
+// there. Keep whole tile rows, not just the outline or the visible ink.
+bool tier0_rows(const scene::FrameDescription& d, U width, U height, Region& changed) {
+  static_assert(kGroup % 4 == 0);
+  if (width > 65536 || height > 65536 || !d.view || d.view->steps.size() != 1) return false;
+  const float fw = d.view->frame_size[0];
+  if (!(fw > 0) || !std::isfinite(fw)) return false;
+  const float scale = float(width) / fw;
+  const curve::Affine pixels{scale, 0, 0, -scale, width * .5f, height * .5f};
+  std::vector<bool> rows(groups(height));
+  auto mark = [&](const scene::Draw2& draw) {
+    const auto& path = draw.geometry.path;
+    if (draw.place != scene::Place::Direct || draw.stroke || !path ||
+        draw.geometry.kind != scene::GeometryRef::Kind::Generated) return false;
+    for (auto v : path->verbs)
+      if (v != U(curve::Verb::Move) && v != U(curve::Verb::Line) && v != U(curve::Verb::Close)) return false;
+    // Same binary32 composition as overlay_lists / overlay2d::display_list.
+    const auto& m = draw.transform;
+    const auto map = pixels * curve::Affine{m[0], m[1], m[2], m[3], m[4], m[5]};
+    // bucket_all uses the padded height. Even an edge just below the
+    // raster can change classification for real pixels in the last strip.
+    const U padded = (height + 3) / 4 * 4;
+    float lo = float(padded), hi = -1;
+    for (auto [x, y] : path->points) {
+      const float py = map.apply({x, y}).y;
+      if (!std::isfinite(py)) return false;
+      lo = std::min(lo, py);
+      hi = std::max(hi, py);
+    }
+    if (hi >= 0 && lo < float(padded)) {
+      const U first = U(std::max(0.f, lo)) / kGroup;
+      const U last = U(std::min(float(padded - 1), hi)) / kGroup;
+      std::fill(rows.begin() + first, rows.begin() + last + 1, true);
+    }
+    return true;
+  };
+  // Compare each pose to the opening in paint order. A common prefix
+  // and suffix may include resources and strokes; never suppress the
+  // changed middle based on the opacity of a suffix. IDs do not enter
+  // the colour encoding and are resolved separately at opening.
+  auto same = [](const scene::Draw2* a, const scene::Draw2* b) {
+    if (a == b) return true;
+    std::uint8_t x[scene::kRecordMax], y[scene::kRecordMax];
+    const auto n = scene::encode_draw2(*a, x);
+    return n == scene::encode_draw2(*b, y) && std::memcmp(x, y, n) == 0;
+  };
+  for (const auto& step : d.overlay)
+    if (!step || step->header) return false;
+  for (size_t k = 1; k < d.overlay.size(); ++k) {
+    auto a = d.overlay.front()->draws, b = d.overlay[k]->draws;
+    while (!a.empty() && !b.empty() && same(a.front(), b.front())) {
+      a = a.subspan(1);
+      b = b.subspan(1);
+    }
+    while (!a.empty() && !b.empty() && same(a.back(), b.back())) {
+      a = a.first(a.size() - 1);
+      b = b.first(b.size() - 1);
+    }
+    for (auto draw : a) if (!mark(*draw)) return false;
+    for (auto draw : b) if (!mark(*draw)) return false;
+  }
+  for (U i = 0; i < rows.size();) {
+    const U first = i++;
+    if (!rows[first]) continue;
+    while (i < rows.size() && rows[i]) ++i;
+    changed.push_back({0, first * kGroup, width, std::min(height, i * kGroup)});
+  }
+  return true;
+}
 
 // All per-step data is bound through the declared uses. A single view or overlay
 // can be broadcast for an n-step shutter; the arithmetic still has n contributions.
@@ -210,7 +283,7 @@ void record(RecordContext& c) {
 }  // namespace
 
 CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::PresetSettingsT& s,
-                               const Footprint& bounds, bool restrict)
+                               const Footprint& bounds, bool restrict, OverlaySource source)
     : width_(s.output_width), height_(s.output_height), steps_(s.shutter_steps), view_(0) {
   if (!width_ || !height_ || !steps_ || s.samples_3d != 4 || Address(width_) * height_ > UINT32_MAX)
     throw std::invalid_argument("motion composite requires a nonempty 4x raster and exposure");
@@ -231,11 +304,16 @@ CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::P
   // With a held screen overlay every pixel has exactly one run, even with
   // camera motion. This changes storage, not the number or order of adds.
   single_run_ = restrict && steps_ > 1 && d.overlay.size() <= 1;
-  if (!single_run_ || steps_ < 3) return;
+  if (!restrict || steps_ < 3) return;
+  Region ink;
+  if (!single_run_ && (source != OverlaySource::Tier0 || !tier0_rows(d, width_, height_, ink))) return;
 
+  // Outside the union both inputs hold, so the last pass can reproduce
+  // all contributions locally. Inside, a varying overlay still needs the
+  // general accumulator even where the view alone is stationary.
   // A compact list drives the middle passes. Its inverse maps first/last passes to run slots,
   // so even a wide gap between moving objects costs no intermediate traffic.
-  const auto regions = changes(d, s, bounds);
+  const auto regions = changes(d, s, bounds, std::span<const Rect>(ink));
   const U cols = groups(width_), count = cols * groups(height_);
   if (count > UINT32_MAX / (kGroup * kGroup)) return;
   tiles_.resize(count);
@@ -251,7 +329,12 @@ CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::P
     tiles_.push_back(i);
   }
   active_ = U(tiles_.size()) - count;
-  if (active_ == count) tiles_.clear();
+  // On a ragged grid even a strict subset can cost more than dense.
+  // Decline the varying-overlay specialization when padding and its two
+  // tile maps would consume the entire saving.
+  if (active_ == count || (!single_run_ && run_bytes() + tiles().size_bytes() >=
+                          Address(width_) * height_ * run_stride(false) + sizeof(U)))
+    tiles_.clear();
 }
 
 std::uint64_t CompositeFrame::run_bytes() const {

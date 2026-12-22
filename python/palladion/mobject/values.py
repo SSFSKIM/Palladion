@@ -4,8 +4,8 @@ A point whose components are numbers is a float64 numpy array, as in Manim. A po
 with an expression among its components is a `Vector`: a numpy array of objects whose
 arithmetic, indexing and numpy ufuncs (those `palladion.expr.UFUNCS` traces) give
 expressions, and whose constant components stay numbers. `float()` of a component
-obeys root I1's escape rule: a constant reads as a number, a time-varying or
-runtime-input value raises its diagnostic.
+obeys root I1's escape rule: a constant reads as a number, a time-varying
+value raises its diagnostic.
 
 Base reads reduce a handle's points plus its translation (AD2, AD4). Inside a
 reduction a value is held as `Lin(c, e)`, the number `c` plus the expression `e`
@@ -26,13 +26,13 @@ from . import guards
 
 
 def fold(v):
-    """A number for a number or a constant expression (one that reads no time, runtime
-    input, domain parameter or loop leaf, however it is built: the core's evaluation of
+    """A number for a number or a constant expression (one that reads no time,
+    domain parameter or loop leaf, however it is built: the core's evaluation of
     it, AD3); the expression otherwise."""
     if isinstance(v, Expr):
         if v.op == ExprOp.Const:
             return v.value
-        if v.has_time or v.has_runtime_input or v.has_param or v.has_loop:
+        if v.has_time or v.has_param or v.has_loop:
             return v
         return float(v)
     if isinstance(v, (bool, np.bool_)):

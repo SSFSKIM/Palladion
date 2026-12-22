@@ -44,13 +44,15 @@
 //     InstanceContext::time_each_dispatch, a timestamp before and after each dispatch instead, and with the test-only
 //     InstanceContext::time_each_pass, before and after each pass template's consecutive dispatches. With the
 //     test-only InstanceContext::empty_bracket, two timestamps with nothing between open each unit.
-//     A segment ends after the last write of each judged point's readbacks and its closing timestamp if adjacent
-//     (in a Producer unit, no later than its product's last write, so the product's last write lies in its
-//     last segment); lists follow `lists_per_frame` inside segments. On apple_tile no list starts inside a run of
-//     consecutive render passes on the same colour and depth targets: a list start inside one moves to the run's end,
-//     and so does a segment's end (the run's later passes then run before the verdict), refused by name where that
-//     would pass a Producer unit's product's last write. A product slot whose last write lies before the
-//     unit's last segment, and a root's, is kept, so a retry can carry it; a shadow slot never is.
+//     A segment ends after the last write of each judged point's readbacks and its closing timestamp if adjacent,
+//     no later than a Producer unit's product's last write and each Readback root's last write, so each of those
+//     lies in its unit's last segment; lists follow `lists_per_frame` inside segments. On apple_tile no list starts
+//     inside a run of consecutive render passes on the same colour and depth targets: a list start inside one moves to
+//     the run's end, and so does a segment's end (the run's later passes then run before the verdict), refused by name
+//     where that would pass a Producer unit's product's last write or a Readback root's. A product slot whose last
+//     write lies before the unit's last segment, and a root's other than a Readback root's, is kept, so a retry can
+//     carry it; a shadow slot never is. A Readback root is so never kept: its owner holds its bytes in the last
+//     segment's hook (gpu::Recording::holdReadback refuses a kept slot), and a retry writes it again.
 //     After ordering, compatible private GPU temporaries with disjoint lifetimes may be one slot. Its SlotSite
 //     names the first user and the segment of the last write; all uses name that slot for dependency derivation.
 // L5. The checks every instance passes before it is handed over (check_unit), each refused by name:
@@ -87,8 +89,9 @@
 //     with no pixel of a product computed twice; the passes of the unit's other works keep their order around the run.
 //     The band height is the smaller of the bytes rule, `band_bytes` (per class, tuning) over the bytes a row of the
 //     run's products holds, and the time rule, the most rows one dispatch of each stage may compute within
-//     `dispatch_ns` (exec.h, Cost), at least one row; the last band's rectangle of a lagged stage is cut again to the
-//     time rule. A band's uses carry their rows (UsePart), and L5.parts checks reads by rows against the writes before
+//     `dispatch_ns` (exec.h, Cost), rounded down to a multiple of the stages' row quanta and at least one
+//     (Fragment::row_quantum, whose multiples a lagged stage's lag and its rows per dispatch are too); the last band's
+//     rectangle of a lagged stage is cut again to the time rule. A band's uses carry their rows (UsePart), and L5.parts checks reads by rows against the writes before
 //     them. Where the answers or the picks leave fewer than two stages, the stages lower whole-extent, except that a
 //     regional work the time rule cuts is a run of one node (RunSite::kAlone), whatever `band_bytes` is.
 // The bound on one dispatch (exec.h, Cost and CutAxis; tuning `dispatch_ns`). When a work is sized, each pass's
@@ -505,7 +508,8 @@ struct RunSite {
   std::uint32_t run = 0;                // the plan's run, or kAlone
   std::vector<std::uint32_t> works;     // its stages, in chain order (a fused form taken inside it is one)
   std::vector<std::uint32_t> reaches;   // per stage: its vertical reach in rows (a fused stage: its links' summed)
-  std::vector<std::uint32_t> lags;      // per stage: rows behind the band (0 for the first)
+  std::vector<std::uint32_t> lags;      // per stage: rows behind the band (0 for the first), a multiple of its quantum
+  std::vector<std::uint32_t> quanta;    // per stage: its row quantum (Fragment::row_quantum); band_rows is a multiple of each
   std::uint32_t width = 0, height = 0;  // the stages' raster
   std::uint32_t band_rows = 0, bands = 0;
   /// Per stage: the most rows one dispatch of it may compute within dispatch_ns (the time rule; the raster's height
@@ -648,11 +652,26 @@ std::string check_unit(const Unit& unit, gpu::DeviceClass device_class);
 /// L5.read: every product the unit reads from the store is complete or being produced: "" or "L5.read: ...".
 std::string check_reads(const Instance& instance, std::uint32_t unit);
 
+/// What a prepare that failed met at a stream region (Frame::StreamAnswer::refused): the layer's refusal, as it
+/// answered it (its state, action, ticket and lineage), and the region asked for (its slot key and bytes). The refusal
+/// is None when prepare failed for another reason (L5.read, a retry's region written at another size).
+struct PrepareRefusal {
+  gpu::Refusal refusal;
+  std::uint32_t key = 0;
+  std::uint64_t bytes = 0;
+};
+
+/// prepare's options: none changes what prepare does, only what it tells its caller.
+struct PrepareOptions {
+  PrepareRefusal* refused = nullptr;  // when set: reset at the call, filled when a stream region is refused
+};
+
 /// Checks L5.read, hands the frame's stream regions out for the unit's Stream slots (frame.stream) and runs its CPU
 /// work, except, in a retry's unit, a work whose every Stream slot is a region already written (Unit::written). Before recording, on the scheduler's side (the layer's Admitting role: frame.stream may grow a pool and wait
-/// for room); the unit's frame is admitted with its reservation.
+/// for room); the unit's frame is admitted with its reservation. A refused stream region fails it, with the refusal in
+/// options.refused (a caller that waits for room retries the whole call).
 bool prepare(const Instance& instance, std::uint32_t unit, gpu::Frame& frame, const InstanceContext& ctx,
-             std::string* error = nullptr);
+             std::string* error = nullptr, const PrepareOptions& options = {});
 
 /// Records list `list` of the unit's recording: each pass by its implementation's record callback (or opened as
 /// declared), each hand-off and timestamp by the lowering. In the layer's threading model it is the Recording role:

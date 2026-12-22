@@ -6,7 +6,7 @@
 //
 // Ported from cpp/rhi/tests/sync_model.{h,cpp} (C1 K2.d), not linked. What differs: the layer keeps every image in one
 // layout (Vulkan's general layout; Metal has none), so layout transitions and their rules (V2, V2b) are gone; the
-// indirect-argument stage is added; and assumption M5 is added for Metal.
+// indirect-argument and index-input stages are added; and assumptions M5 and M7 are added for Metal.
 //
 // Its limits:
 // - It checks the derivation's commands as the trace device records them (barriers, semaphore waits; laid out by
@@ -24,6 +24,10 @@
 //   - M6: on Metal, the writes of a command buffer the host has seen complete are visible to the CPU. MTLResource.h,
 //     MTLStorageModeShared: "CPU and device will nominally both use the same underlying memory ... However, coherency
 //     is only guaranteed at command buffer boundaries". The layer's Readback rule leans on it.
+//   - M7: on Metal, an indexed draw's fetch of its indices is vertex-stage work (MTLStageVertex). MTLStages names no
+//     stage for it: MTLCommandEncoder.h has MTLStageVertex as "all vertex shader stage work in a render pass", and
+//     MTLRenderCommandEncoder.h MTLRenderStageVertex as "all vertex work prior to rasterization"; neither names index
+//     buffers. The layer leans on it for an Index range's upload (the battery's Indexed cases are its evidence).
 //   - Vulkan host reads (V7) assume host-coherent memory, which the layer's Readback memory is (M2 confirms): what is
 //     available in the host domain is visible to the host.
 //   - M5: on Metal, a write ordered after an earlier write through the host's observation of the earlier one's
@@ -60,6 +64,7 @@ enum Stage : uint32_t {
     Clear = 1u << 8,
     AllCommands = 1u << 9,  // ALL_COMMANDS: every stage above
     Host = 1u << 10,        // HOST: a pseudo-stage, the host's accesses; not among ALL_COMMANDS' (no queue runs it)
+    IndexInput = 1u << 11,  // INDEX_INPUT: an indexed draw's fetch of its indices
 };
 // VkAccessFlags2 bits the layer records.
 enum Access : uint32_t {
@@ -76,6 +81,7 @@ enum Access : uint32_t {
     MemoryRead = 1u << 10,   // "all read accesses"
     MemoryWrite = 1u << 11,  // "all write accesses"
     HostRead = 1u << 12,
+    IndexRead = 1u << 13,
 };
 }  // namespace vk
 namespace mtl {

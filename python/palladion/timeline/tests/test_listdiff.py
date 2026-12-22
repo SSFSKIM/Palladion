@@ -99,7 +99,6 @@ def test_the_ratchet_holds_with_every_case_built(pld_ir) -> None:
 # Without the solve, structural ordering alone cannot coalesce all
 # rank steps on one frame. A production build requires the solver.
 RANK_UNSETTLED_ON_WINDOWS = {
-    "own0063": "two rank steps of x3 on frame 121",
     "own0108": "two rank steps of x0 on frame 60",
 }
 
@@ -120,7 +119,7 @@ def test_the_ratchet_holds_on_the_windows_route_with_every_case_built(windows_ro
 
     listed, cases = LD.listed(windows=True), LD.cases()
     assert {n: listed.get(n) for n in RANK_UNSETTLED_ON_WINDOWS} == {
-        "own0063": {"rejected": True}, "own0108": {"rejected": True},
+        "own0108": {"rejected": True},
     }
     on_tree = {n: LD.reading(cases[n], build, TREE) for n in RANK_UNSETTLED_ON_WINDOWS}
     assert all(r == {"rejected": True} for r in on_tree.values()), on_tree

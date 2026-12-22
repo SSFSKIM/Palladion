@@ -64,8 +64,8 @@ def test_a_bare_mobject_is_a_group_and_a_wrapped_node_is_a_handle():
 def test_the_diagnosed_methods_of_ad3():
     sq = VMobject().set_points_as_corners([(0, 0, 0), (1, 0, 0), (1, 1, 0)])
     s = Scene()
-    _raises(lambda: s.wait_until(lambda: True), "Wait((F - 0.5) / fps")
-    _raises(lambda: s.pause(1), "frozen_frame=True")
+    _raises(lambda: s.wait_until(lambda: True), "scene.wait(F / fps)")
+    _raises(lambda: s.pause(1), "scene.wait(d)")
     _raises(lambda: sq.get_updaters(), "expression")
     _raises(lambda: palladion.always_redraw(lambda: sq), "tracker.value")
     _raises(lambda: sq.generate_target(), "mob.animate")

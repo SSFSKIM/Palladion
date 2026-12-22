@@ -121,12 +121,14 @@ struct Package : Scene {
     k.Set(std::move(p));
     return add(std::move(k), parent, "Path", embedding);
   }
-  std::uint32_t curve(std::uint32_t parent, E x, E y, double t0, double t1) {
+  std::uint32_t curve(std::uint32_t parent, E x, E y, double t0, double t1,
+                      std::vector<double> cuts = {}) {
     S::ParametricCurveT c;
     c.x = x.id;
     c.y = y.id;
     c.t_min = t0;
     c.t_max = t1;
+    c.cuts = std::move(cuts);
     S::Path2DT p;
     p.source.Set(std::move(c));
     S::NodeKindUnion k;
@@ -292,9 +294,9 @@ inline void add_bakes(ir::PackageBuild& pb, const std::vector<HandBake>& rows) {
             [](const auto& a, const auto& b) { return std::pair(a->track, a->clip) < std::pair(b->track, b->clip); });
 }
 
-inline std::optional<SceneEvaluator> evaluator(const Built& b, std::span<const double> inputs = {}) {
+inline std::optional<SceneEvaluator> evaluator(const Built& b) {
   ir::Diagnostics d;
-  auto e = SceneEvaluator::create(*b.container, d, inputs);
+  auto e = SceneEvaluator::create(*b.container, d);
   EXPECT_TRUE(e) << messages(d);
   return e;
 }

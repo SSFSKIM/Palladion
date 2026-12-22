@@ -111,6 +111,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string_view>
@@ -263,6 +264,26 @@ struct CpuFrame {
   std::vector<std::uint32_t> entity;   // empty unless the frame has an entity buffer
 };
 
+// A copy of a finished frame's colour target that was submitted and not waited for
+// (FrameRenderer::read_async). It holds one of the renderer's read buffers until map_read or
+// cancel_read takes it.
+struct PendingRead {
+  std::uint32_t buffer = ~0u;  // the read buffer the copy writes
+  rhi::SubmitSerial serial = 0;   // the copy's submission
+  rhi::SubmitSerial through = 0;  // read()'s window: the output's slot's last frame at the copy
+  std::uint32_t width = 0, height = 0, row_bytes = 0;
+};
+
+// A completed read's pixels where the copy left them, in the renderer's read buffer: `height` rows
+// `row_bytes` apart (a multiple of 256, at least width x 4), top row first, each row's first
+// width x 4 bytes the frame's (the bytes read() returns, before it drops the padding).
+struct ReadPixels {
+  std::uint32_t width = 0, height = 0, row_bytes = 0;
+  // Holds the read buffer: while any copy lives the buffer is not reused. Any thread may read
+  // through it and release it (the release calls nothing on the device).
+  std::shared_ptr<const std::uint8_t> pixels;
+};
+
 class FrameRenderer {
  public:
   FrameRenderer(rhi::Device& device, const rhi::ResolvedPreset& preset, FrameOptions options = {});
@@ -276,6 +297,31 @@ class FrameRenderer {
 
   // Copies a finished frame's target (and entity buffer) to the CPU; blocks.
   CpuFrame read(const FrameOutput&);
+
+  // Colour reads that do not wait for their copy (no entity ids), for a consumer that must not stall
+  // recording on one (the frame cache's writes, render/delegate). All on the recording thread, but for
+  // the release of ReadPixels::pixels. read_async records a copy of a finished frame's target into one
+  // of the renderer's read buffers and submits it without waiting; nothing (no copy) when `buffers` of
+  // them exist and every one is busy: copying (a PendingRead not yet mapped or cancelled) or held (a
+  // ReadPixels' pixels not yet released). Like read(), called while the output still owns its slot.
+  std::optional<PendingRead> read_async(const FrameOutput&, std::uint32_t buffers);
+  // Whether the copy has completed (rhi Device::completed): map_read then waits for no copy.
+  bool read_completed(const PendingRead&);
+  // The read's pixels, through read()'s gate (it waits for the copy if it has not completed): FrameFailed
+  // when the copy failed, the window up to the output's slot's last frame at the copy holds a failure,
+  // or the device refuses the buffer; the buffer is then free again. Once per PendingRead.
+  ReadPixels map_read(const PendingRead&);
+  // Frees a read's buffer without mapping it (its copy may still run: a later copy into the buffer is
+  // ordered after it). Once per PendingRead, instead of map_read.
+  void cancel_read(const PendingRead&);
+  // Blocks until read_async(…, buffers) could take a buffer, or none of them is held (returns at once
+  // then): for a caller that read_async refused and that holds no PendingRead it could map instead.
+  void wait_read_released(std::uint32_t buffers);
+  // Destroys the free read buffers (read_async makes them again when needed, up to its new limit).
+  // Every ReadPixels is
+  // released before the renderer is destroyed; one still held then keeps its buffer, which is not
+  // destroyed (its memory stays readable, and is leaked).
+  void trim_reads();
 
   // IDs in request order (including duplicates) at row-major pixel indices. No colour readback.
   // Requires a finished frame with entity IDs (invalid_argument); an index outside it throws

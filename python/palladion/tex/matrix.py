@@ -52,6 +52,7 @@ import itertools as it
 
 import numpy as np
 
+from palladion.mobject.typeset import _grid_measurements
 from palladion.mobject import VGroup
 from palladion.mobject.handle import is_view
 from palladion.theme.constants import DOWN, DR, LEFT, MED_SMALL_BUFF, RIGHT
@@ -181,7 +182,8 @@ class Matrix(KeyedGroup):
         self.stretch_brackets = stretch_brackets
         super().__init__(key=key, **kwargs)
         mob_matrix = self._matrix_to_mob_matrix(matrix)
-        self._organize_mob_matrix(mob_matrix)
+        with _grid_measurements(mob_matrix):
+            self._organize_mob_matrix(mob_matrix)
         self.elements = VGroup(*it.chain(*mob_matrix))
         self.add(self.elements)
         self._add_brackets(self.left_bracket, self.right_bracket, **({} if bracket_config is None else bracket_config))
@@ -248,9 +250,15 @@ class Matrix(KeyedGroup):
         add_as_drawn(self, l_bracket, r_bracket)
         return self
 
+    def _slot_selection(self, members) -> VGroup:
+        group = VGroup(*members)
+        group._slot_owner = self.elements
+        return group
+
     def get_columns(self) -> VGroup:
         """Each column as a collection of its entries, left to right."""
-        return VGroup(*(VGroup(*(row[i] for row in self.mob_matrix)) for i in range(len(self.mob_matrix[0]))))
+        return VGroup(*(self._slot_selection(row[i] for row in self.mob_matrix)
+                        for i in range(len(self.mob_matrix[0]))))
 
     def set_column_colors(self, *colors):
         for color, column in zip(colors, self.get_columns(), strict=False):
@@ -259,7 +267,7 @@ class Matrix(KeyedGroup):
 
     def get_rows(self) -> VGroup:
         """Each row as a collection of its entries, top to bottom."""
-        return VGroup(*(VGroup(*row) for row in self.mob_matrix))
+        return VGroup(*(self._slot_selection(row) for row in self.mob_matrix))
 
     def set_row_colors(self, *colors):
         for color, row in zip(colors, self.get_rows(), strict=False):

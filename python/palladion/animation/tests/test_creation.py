@@ -362,6 +362,8 @@ def _warp_cases():
     return {"after": lambda g: Sequential(ApplyMatrix(SHEAR, g, run_time=1), Uncreate(g, rate_func=R.linear,
                                                                                     run_time=1)),
             "beside": lambda g: AnimationGroup(ApplyMatrix(SHEAR, g, run_time=1), Create(g, run_time=1)),
+            "beside, reveal listed first": lambda g: AnimationGroup(Create(g, run_time=1),
+                                                                    ApplyMatrix(SHEAR, g, run_time=1)),
             "on a part": lambda g: Sequential(Create(g, rate_func=lambda t: 0.5 * t, run_time=1),
                                               ApplyMatrix(SHEAR, g, run_time=1))}
 
@@ -417,22 +419,22 @@ def test_the_remedy_as_the_refusal_types_it_draws_the_releases_run_at_every_fram
         np.testing.assert_allclose(got, want, rtol=0, atol=bound, err_msg=f"{case}, frame {frame}")
 
 
-def test_the_remedy_beside_a_warp_builds_and_draws_the_engines_composition(pld_ir, tmp_path) -> None:
-    """The case beside: the path the remedy makes builds, and the engine composes the warp with the
-    reveal, as two animations of one play on one object compose on the default clock (C3 AD18's
-    named difference, docs/doperpowers/plans/2026-12-05-p1-c3-authoring-math-charts.md): halfway,
-    Manim's first 20 curves under half the shear; at the end, the whole curve sheared. The pinned
-    release shows only the animation listed last (here `Create`, from its unsheared start: every
-    frame from 1 differs, by 1.5 units at the end), so this is held to the engine's composition,
-    not to the release."""
-    with pytest.warns(UserWarning, match="PLAY_COWRITE_COMPOSED") as warnings:
-        plot, ev = _remedy_evaluated("beside", pld_ir, tmp_path)
-    assert [w.message.code for w in warnings] == ["PLAY_COWRITE_COMPOSED"]
+@pytest.mark.parametrize("case", ["beside", "beside, reveal listed first"])
+def test_the_remedy_beside_a_warp_builds_quietly_and_composes_in_either_order(case, pld_ir, tmp_path) -> None:
+    """The case beside: the path the remedy makes builds without a warning, and the warp and the
+    reveal of one play compose, each its own channel, whichever is listed first: halfway, the
+    first half of the curves under half the shear; at the end, the whole curve sheared."""
+    import warnings
+
+    with warnings.catch_warnings(record=True) as got:
+        warnings.simplefilter("always")
+        plot, ev = _remedy_evaluated(case, pld_ir, tmp_path)
+    assert not got, [str(w.message) for w in got]
     n = len(plot.points) // 4
     for frame, k, shear in ((15, n // 2, 0.25), (len(ev.frames) - 1, n, 0.5)):
         want = plot.points[:4 * k, :2] @ np.array([[1.0, shear], [0.0, 1.0]]).T
         got = _without_curves_of_no_length(ev.points("path", frame)[:, :2])
-        np.testing.assert_allclose(got, want, atol=1e-9, err_msg=f"frame {frame}")
+        np.testing.assert_allclose(got, want, atol=1e-9, err_msg=f"{case}, frame {frame}")
 
 
 @pytest.mark.parametrize("order", ["before", "beside", "after a part"])

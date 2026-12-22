@@ -422,8 +422,19 @@ std::shared_ptr<const EvaluatedPath> apply_curve_ops(const PathOpsPrep& ops, con
     // The visible range sampled anew (5.5); at equal ends, or on a range of one parameter whose
     // sampling holds no point, the curve's single point there, written twice.
     auto out = std::make_shared<EvaluatedPath>();
-    if (ta == tb) {
-      const std::array<double, 2> q = context.at(ta);
+    // Two ends strictly inside one declared gap have no retained range to resample.
+    // Prefer its exact preceding endpoint even if the whole search ran out before
+    // reaching it. If undefined, use the nearest sampled piece in traversal order.
+    const auto cuts = sampling.cuts;
+    const auto edge = std::lower_bound(cuts.begin(), cuts.end(), std::min(ta, tb));
+    const bool in_gap = edge != cuts.end() && (edge - cuts.begin()) % 2 && std::max(ta, tb) < *edge;
+    if (in_gap || ta == tb) {
+      auto q = context.at(in_gap ? (descending ? *edge : edge[-1]) : ta);
+      if (in_gap && !(std::isfinite(q[0]) && std::isfinite(q[1])) && !sampling.params->empty()) {
+        const auto cut = cut_ends(path, *sampling.params, descending, ta, tb, context);
+        const auto k = std::size_t(cut.from.vertex);
+        q = {path.points[2 * k], path.points[2 * k + 1]};
+      }
       if (std::isfinite(q[0]) && std::isfinite(q[1])) {
         out->verbs = {std::uint8_t(S::PathVerb::MoveTo), std::uint8_t(S::PathVerb::LineTo)};
         out->points = {q[0], q[1], q[0], q[1]};

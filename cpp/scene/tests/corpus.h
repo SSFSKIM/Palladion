@@ -193,11 +193,10 @@ inline ::testing::AssertionResult clean(const VerifyResult& r) {
 /// Every mode of `--all-modes` over frames [0, duration + 2): no differing frame, no frame refused
 /// by one side only, no class split or merged (a split allowed with a view group, D18). Returns the
 /// results, for a fixture's own checks.
-inline std::vector<VerifyResult> expect_same(const std::string& name, const Built& b,
-                                             std::vector<double> inputs = {}) {
+inline std::vector<VerifyResult> expect_same(const std::string& name, const Built& b) {
   std::vector<VerifyResult> out;
   ir::Diagnostics d;
-  auto e = eval::SceneEvaluator::create(*b.container, d, inputs);
+  auto e = eval::SceneEvaluator::create(*b.container, d);
   EXPECT_TRUE(e) << name << "\n" << messages(d);
   if (!e) return out;
   // The reduced corpus (reduced_corpus) takes turns over the run's calls: the walk below at 1 step
@@ -209,7 +208,7 @@ inline std::vector<VerifyResult> expect_same(const std::string& name, const Buil
   const std::uint32_t walk_steps = call % 2 ? 8u : 1u, turn = call % kReducedShare;
   // The direct-store encoder (leaf4.h) writes the Encoder's bytes for every record of the fixture:
   // every overlay and card draw of every frame, at 1 and 8 shutter steps.
-  if (const auto o = OpenedScene::open(b.file, d, OpenOptions{inputs})) {
+  if (const auto o = OpenedScene::open(b.file, d, OpenOptions{})) {
     Worker w(o);
     std::size_t records = 0;
     for (std::uint32_t steps : {1u, 8u})
@@ -244,7 +243,7 @@ inline std::vector<VerifyResult> expect_same(const std::string& name, const Buil
     (runs ? ran : left) += (runs ? ran : left).empty() ? m.name : " " + m.name;
     if (!runs) continue;
     ir::Diagnostics x;
-    const auto r = verify(b.file, m, 0, e->duration() + 2, x, inputs);
+    const auto r = verify(b.file, m, 0, e->duration() + 2, x);
     EXPECT_TRUE(r) << name << " " << m.name << "\n" << messages(x);
     if (!r) continue;
     std::string why;

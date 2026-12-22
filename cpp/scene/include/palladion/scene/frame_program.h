@@ -46,8 +46,6 @@ namespace palladion::scene {
 class SceneCache;
 
 struct OpenOptions {
-  /// A value per runtime-input slot; empty takes each slot's default (SceneEvaluator::create).
-  std::vector<double> inputs;
   /// Every evaluation step is treated as varying over every span: nothing is resident and every
   /// frame runs every step again. The descriptions are the same bytes (the plan's D5 soundness
   /// property; `--all-modes`' variant).

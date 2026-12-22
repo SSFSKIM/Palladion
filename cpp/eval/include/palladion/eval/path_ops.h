@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -87,6 +88,7 @@ struct CurveSampling {
   std::shared_ptr<const EvaluatedPath> path;
   std::shared_ptr<const std::vector<double>> params;  // parallel to the path's vertices
   double t_min = 0, t_max = 0;                        // the curve's range, as authored
+  std::span<const double> cuts;                       // open gaps, ascending even on a descending range
 };
 /// The curve evaluated as its sampling was, at the same shutter step (the same time, runtime
 /// inputs and reads): its point at a parameter, and its sampling of a range at the same tolerance.
@@ -118,7 +120,8 @@ double curve_param(double s, double t_min, double t_max);
 /// dashed curve needs its whole sampling: where that is incomplete, so is the result.
 ///
 /// Where the sampling is incomplete (C3 V7 5.5) and there is no dash, the visible range is
-/// sampled anew (`context.sample`), and its own completeness decides the frame; at equal ends,
+/// sampled anew (`context.sample`), still omitting declared gaps, and its own completeness
+/// decides the frame. Two ends inside one such gap take the preceding point as above; at equal ends elsewhere,
 /// the curve's point there, written twice (nothing where it is not finite). So is a range of one
 /// parameter (t_min == t_max), whose sampling holds no point: every trim but the whole one is the
 /// curve's point there.

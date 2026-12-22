@@ -164,14 +164,15 @@ def test_runs_namespace_is_its_own_at_each_call() -> None:
 # -- builds ---------------------------------------------------------------------------------------
 
 def test_a_wire_the_writer_takes_and_the_engine_refuses_does_not_build() -> None:
-    # a run-time input in a flex gap (a sink baked at build): the writer writes it, and only the
-    # engine's validator refuses it, so `native` is what tells the two apart
-    from palladion.core import Flex
+    # a flex gap that reads another node (its layout is solved before any read is evaluated): the writer
+    # writes it, and only the engine's validator refuses it, so `native` is what tells the two apart
+    from palladion.core import Flex, Tracker
     from palladion.core import Scene as CoreScene
 
     s = CoreScene(fps=30)
-    k = s.runtime_input("k", 0.5)
-    s.add(Flex(gap=k * 0.5))
+    k = Tracker()
+    k.value = (0.5, 0.0)
+    s.add(k, Flex(gap=k.read("value") * 0.5))
     s.timeline = s.beat(1)
     wire = s.to_wire()
     assert wire
@@ -219,7 +220,7 @@ def test_text_the_bake_meets_untypeset_is_validated_only_where_asked_and_nothing
     assert not _untypeset('{"code":"PACKAGE_INVALID","message":"built without typesetting"}')
     assert not _untypeset('{"code":"PACKAGE_INVALID","message":"narration \'a (node 1): no typeset result; the '
                           'package was built without typesetting its text\' lies outside the timeline"}')
-    assert not _untypeset('{"code":"RUNTIME_INPUT_IN_BAKED_SINK","message":"MathTex (node 1): no typeset '
+    assert not _untypeset('{"code":"GRID_INFEASIBLE","message":"MathTex (node 1): no typeset '
                           'result; the package was built without typesetting its text"}')
     assert not _untypeset("pld-ir: cannot read")
     assert _untypeset('{"code":"PACKAGE_INVALID","message":"MathTex[term[0]] (node 3): no typeset result; the '

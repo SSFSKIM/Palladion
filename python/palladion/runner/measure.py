@@ -1,10 +1,10 @@
 """The measure provider `palladion.run` installs (C1 FD3's first talk with the daemon; C3 Z4).
 
 A typeset handle (`MathTex`, `Text`) asks its provider for its ink box at first need
-(`palladion.mobject.typeset`). This provider answers each question with one `measure`
-job through the run's client and returns the reply's ink box: em, y up from the first
+(`palladion.mobject.typeset`). This provider uses the run's client to batch nearby
+requests for table and matrix cells and returns the reply's ink box: em, y up from the first
 baseline, which is the node's own coordinates at the identity transform, since the build
-draws the library's outlines times the font size with no offset. It keeps nothing: the
+draws the library's outlines times the font size with no offset. After placement only the
 handle keeps its box, and the daemon caches measurements by content under the cache root.
 
 The request is the one the build's typeset stage makes for the same node: a math source
@@ -16,9 +16,11 @@ diagnostic for it, raised at the author's line.
 from __future__ import annotations
 
 import threading
+from typing import NamedTuple
 
 from palladion.client import DaemonError, MeasureStatus, ProtocolError, measure_item
 from palladion.expr import call_site
+from palladion.mobject.typeset import TypesetMeasureError, TypesetRequest, _grid_batch
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.glyphs.structure import from_measure
 
@@ -26,6 +28,13 @@ from palladion.glyphs.structure import from_measure
 CODES = {MeasureStatus.CONVERT: "TYPESET_CONVERT", MeasureStatus.COMPILE: "TYPESET_COMPILE",
          MeasureStatus.LIMIT: "TYPESET_LIMIT", MeasureStatus.GLYPH: "TYPESET_GLYPH",
          MeasureStatus.INTERNAL: "TYPESET_INTERNAL"}
+
+
+def _layout_failed(error):
+    """Keep the scene script's report and status even for reads before run()."""
+    site = call_site()
+    cause = error if isinstance(error, DaemonError) else DaemonError(str(error))
+    raise TypesetMeasureError(f"{site[0]}:{site[1]}: could not measure the layout: {error}", site=site) from cause
 
 
 class DaemonMeasure:
@@ -37,9 +46,86 @@ class DaemonMeasure:
     def __init__(self, connect):
         self._connect = connect
         self._lock = threading.Lock()
+        self._layout_wire = None
 
     def ink_box(self, request) -> tuple[float, float, float, float]:
-        return self._measure(request).ink
+        grid = _grid_batch(self, self._grid_index) if type(self) is DaemonMeasure else None
+        key = _wire_key(request) if grid is not None else None
+        if key is None or key not in grid.chunk_of:
+            return self._measure(request).ink
+        chunk = grid.chunks[grid.chunk_of[key]]
+        if key not in grid.replies:
+            # A chunk is asked for by its first read, which reports what it raises.
+            grid.replies.update(zip(chunk, self._send(request, [measure_item(r) for r in chunk]), strict=True))
+        return self._checked(request, grid.replies[key]).ink
+
+    def _grid_index(self, rows):
+        """A grid's distinct canonical cell requests in chunks of at most 64 (and bounded
+        payload), none sent yet. Replies are em, not transformed boxes, and each is checked
+        at its own read so a bad cell reports its own site."""
+        from palladion.tex.mathtex import MathTex, SingleStringMathTex, Tex
+        from palladion.text import Text
+
+        unique = {}
+        for row in rows:
+            for cell in row:
+                if type(cell) not in (Text, MathTex, SingleStringMathTex, Tex):
+                    continue
+                ink = cell.__dict__.get("_ink")
+                if cell.__dict__.get("_external_tex") or (ink is not None and cell._ink_current(ink)):
+                    continue
+                key = _wire_key(cell._request())
+                if key is not None:
+                    unique[key] = None
+        keys = list(unique)
+        chunks = [keys[i:i + 64] for i in range(0, len(keys), 64)]
+        return _GridIndex(chunks, {k: i for i, c in enumerate(chunks) for k in c}, {})
+
+    def _prepare_layout(self, request, nodes):
+        """The daemon build id covers its linked typesetter. Do not reuse
+        even the same tree across builds or protocol revisions."""
+        from palladion.client import layout, protocol
+        from palladion.layout.projection import project, projection_key
+
+        # Reuse the last serialization, not its answer. Even on a hit we
+        # check the connected engine and protocol before looking up a reply.
+        key = projection_key(request, nodes)
+        last = self._layout_wire
+        if key is not None and last is not None and key == last[0]:
+            wire, indices = last[1]
+        else:
+            wire, indices = project(request, nodes)
+            self._layout_wire = None if key is None else (key, (wire, indices))
+        try:
+            with self._lock:
+                build_id = self._connect().build_id
+        except (OSError, ProtocolError, DaemonError) as e:
+            _layout_failed(e)
+        return layout.LayoutQuery(indices, layout.encode(indices), wire, protocol.protocol_id(), build_id)
+
+    def layout_boxes(self, request):
+        """The solved boxes of the static wire produced by _prepare_layout."""
+        from palladion.client import BuildMismatch, layout, protocol
+        from palladion.ir.diagnostics import registry
+        from palladion.layout.measure import LayoutResult
+
+        try:
+            with self._lock:
+                client = self._connect()
+                if (client.build_id, protocol.protocol_id()) != (request.build_id, request.protocol_id):
+                    raise BuildMismatch("the layout provider changed during measurement; rebuild the scene "
+                                        "with one matching client and daemon")
+                reply = client.call("layout_boxes", request.payload, (request.wire,), deadline=60)
+            boxes, inks, errors = layout.decode(reply.payload, request.nodes)
+        except (OSError, ProtocolError, DaemonError) as e:
+            _layout_failed(e)
+        if errors:
+            d = errors[0]
+            if d["code"] not in registry():
+                _layout_failed(DaemonError(f"unknown layout diagnostic {d['code']}: {d['message']}"))
+            site = (d["file"], d["line"]) if d.get("file") and d.get("line") else call_site()
+            raise DiagnosticError(d["code"], d["message"], *site)
+        return LayoutResult(tuple(boxes), inks)
 
     def structure(self, request):
         """A request's Structure (C3 AD9), an equation's or a text's, converted on V6's side
@@ -51,16 +137,49 @@ class DaemonMeasure:
         if request.kind in ("math", "tex") and request.engine != "typst":
             raise DiagnosticError("TYPESET_INVALID", f'engine="{request.engine}" is not built in Phase 1\'s '
                                   "foundation, so the build refuses it; use the default engine", *call_site())
-        item = measure_item(request, structure)
-        try:
-            with self._lock:
-                [m] = self._connect().measure([item])
-        except (OSError, ProtocolError) as e:  # the daemon could not be started or reached, or its reply not read
-            raise DaemonError(f"measuring {request.kind} {request.source!r} through the daemon failed: {e}") from e
+        [m] = self._send(request, [measure_item(request, structure)])
+        return self._checked(request, m)
+
+    @staticmethod
+    def _checked(request, m):
         if not m.ok:
             raise DiagnosticError(CODES.get(m.status, "TYPESET_INVALID"),
                                   f"{request.kind} {request.source!r}: {m.message}", *call_site())
         return m
+
+    def _send(self, request, items):
+        try:
+            with self._lock:
+                return self._connect().measure(items)
+        except (OSError, ProtocolError) as e:  # the daemon could not be started or reached, or its reply not read
+            raise DaemonError(f"measuring {request.kind} {request.source!r} through the daemon failed: {e}") from e
+
+
+class _GridIndex(NamedTuple):
+    chunks: list
+    chunk_of: dict
+    replies: dict
+
+
+def _wire_key(r):
+    """`r` as a request of exact built-in types the client encodes as they are, or None:
+    a malformed, unsupported, external or oversized request (or one only equal to such a
+    request, as 400.0 is to 400) is measured on its own. `measure_item` reads only these
+    fields, so the key is what is asked."""
+    if type(r) is not TypesetRequest:
+        return None
+    strings = (r.kind, r.source, r.engine, r.font_family, r.environment)
+    if not all(type(v) is str for v in strings) or type(r.weight) is not int or type(r.italic) is not bool:
+        return None
+    if type(r.markers) is not tuple or not all(type(m) is int and 0 <= m < 2**32 for m in r.markers):
+        return None
+    if r.engine != "typst" or r.kind not in ("math", "text", "tex") or not 0 <= r.weight < 2**16:
+        return None
+    try:
+        size = sum(len(v.encode()) for v in strings) + 4 * len(r.markers)
+    except UnicodeEncodeError:
+        return None
+    return r if size <= 4096 else None
 
 
 __all__ = ["DaemonMeasure"]

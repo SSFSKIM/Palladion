@@ -54,6 +54,7 @@ inline uint32_t vkStages(uint32_t s) {
     if (s & kStageCopy) v |= sc::vk::Copy | sc::vk::Clear;  // copies at COPY, fills (vkCmdFillBuffer) at CLEAR
     if (s & kStageIndirect) v |= sc::vk::DrawIndirect;
     if (s & detail::kStageHost) v |= sc::vk::Host;
+    if (s & kStageIndex) v |= sc::vk::IndexInput;
     return v;
 }
 inline uint32_t vkAccess(uint32_t a) {
@@ -68,6 +69,7 @@ inline uint32_t vkAccess(uint32_t a) {
     if (a & detail::kAccCopyWrite) v |= sc::vk::TransferWrite;
     if (a & detail::kAccIndirectRead) v |= sc::vk::IndirectCommandRead;
     if (a & detail::kAccHostRead) v |= sc::vk::HostRead;
+    if (a & detail::kAccIndexRead) v |= sc::vk::IndexRead;
     return v;
 }
 inline uint32_t mtlStages(uint32_t s) {
@@ -78,6 +80,7 @@ inline uint32_t mtlStages(uint32_t s) {
     if (s & kStageCopy) m |= sc::mtl::Blit;
     if (s & kStageIndirect) m |= sc::mtl::Dispatch | sc::mtl::Vertex;
     if (s & kStageTile) m |= sc::mtl::Tile;
+    if (s & kStageIndex) m |= sc::mtl::Vertex;  // the model's M7
     return m;
 }
 
@@ -124,14 +127,25 @@ public:
         EXPECT_TRUE(a.frame) << a.what;
         return a.frame;
     }
-    // Records every pass of every list (attachments as the uses say), with the stream regions the graph names.
-    std::shared_ptr<Recording> record(const std::shared_ptr<Frame>& f, const PassGraph& g, const Bindings& b = {}) {
+    // Records every pass of every list (attachments as the uses say), with the stream regions the graph names. A Render
+    // pass flagged kPassIndexPinned draws three indices from one of `indexRanges` (each pinned first; ResidentUsage::
+    // Index ranges), the pass's index modulo their count.
+    std::shared_ptr<Recording> record(const std::shared_ptr<Frame>& f, const PassGraph& g, const Bindings& b = {},
+                                      const std::vector<std::shared_ptr<ResidentRange>>& indexRanges = {}) {
         for (const SlotDecl& s : g.slots)
             if (s.own == Ownership::FrameLocal && s.kind == SlotKind::Bytes && s.memory == Memory::Stream)
-                EXPECT_FALSE(f->stream(s.key, s.bytes).empty());
+                EXPECT_FALSE(f->stream(s.key, s.bytes).bytes.empty());
         auto r = d().record(f, g, b);
         ++graphs_;
         EXPECT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+        std::vector<Pin> indexPins;
+        for (const auto& range : indexRanges) indexPins.push_back(r->pin(range));
+        if (!indexRanges.empty() && !indexPipe_) {
+            RenderPipelineDesc rp;
+            rp.module = trace::module("symcheck indexed", false, true), rp.vertex = "vs", rp.fragment = "fs";
+            rp.colors.push_back({Format::RGBA8Unorm});
+            indexPipe_ = d().renderPipeline(rp);
+        }
         for (uint32_t l = 0; l < g.lists.size() && r->state() == RecordingState::Recording; ++l) {
             List* list = r->list(l);
             for (uint32_t p = g.lists[l].firstPass; p < g.lists[l].firstPass + g.lists[l].passCount; ++p) {
@@ -150,7 +164,11 @@ public:
                             a.use = i, a.load = u.access != Access::Write, a.store = u.access != Access::Read;
                             atts.push_back(a);
                         }
-                        list->render(p, atts)->end();
+                        PassEncoder* e = list->render(p, atts);
+                        if (e && (pd.flags & kPassIndexPinned) && !indexPins.empty())
+                            e->drawIndexed(indexPipe_.get(), nullptr, 0,
+                                           IndexSource::pinned(indexPins[p % indexPins.size()]), 3);
+                        if (e) e->end();
                         break;
                     }
                     case PassKind::Copy: list->copy(p, 0, 0, 16); break;
@@ -186,8 +204,8 @@ public:
         while (complete()) {
         }
     }
-    std::shared_ptr<ResidentRange> upload(const std::string& label) {
-        auto r = d().allocate(d().residentBudget(), 256, label);
+    std::shared_ptr<ResidentRange> upload(const std::string& label, ResidentUsage usage = ResidentUsage::Bytes) {
+        auto r = d().allocate(d().residentBudget(), 256, label, {}, usage);
         auto s = d().stage(r);
         EXPECT_FALSE(s->bytes().empty());
         EXPECT_TRUE(s->commit());
@@ -240,6 +258,7 @@ private:
     bool fill_ = false;  // the pass being laid out is a fill (vkCmdFillBuffer runs at CLEAR)
     std::set<std::pair<uint64_t, uint32_t>> writtenInGraph_;  // (recording, slot) whose first write was laid out
     std::set<int> indirect_;
+    std::shared_ptr<Pipeline> indexPipe_;  // the indexed draws' (record)
 };
 
 // The op of one access, at a layer stage bit, in the model's stage and access types. `family`: what a shader reaches it
@@ -260,12 +279,14 @@ inline void Harness::op(std::vector<sc::Command>& out, int res, uint32_t stage, 
             case kStageDepthTarget: c.op.stage = chance(50) ? sc::vk::EarlyFragmentTests : sc::vk::LateFragmentTests; break;
             case kStageCopy: c.op.stage = fill_ ? sc::vk::Clear : sc::vk::Copy; break;
             case kStageIndirect: c.op.stage = sc::vk::DrawIndirect; break;
+            case kStageIndex: c.op.stage = sc::vk::IndexInput; break;
             default: break;
         }
         if (stage == kStageColorTarget) c.op.access = write ? sc::vk::ColorAttachmentWrite : sc::vk::ColorAttachmentRead;
         else if (stage == kStageDepthTarget) c.op.access = write ? sc::vk::DepthStencilWrite : sc::vk::DepthStencilRead;
         else if (stage == kStageCopy) c.op.access = write ? sc::vk::TransferWrite : sc::vk::TransferRead;
         else if (stage == kStageIndirect) c.op.access = sc::vk::IndirectCommandRead;
+        else if (stage == kStageIndex) c.op.access = sc::vk::IndexRead;
         else c.op.access = write ? sc::vk::ShaderStorageWrite : family ? sc::vk::ShaderSampledRead : sc::vk::ShaderStorageRead;
     }
     out.push_back(c);
@@ -324,6 +345,12 @@ inline void Harness::passOps(std::vector<sc::Command>& out, const detail::Segmen
             if (w && bit != kStageIndirect && (!optional || chance(80))) op(writes, res, bit, true, family, passId);
         }
     }
+    // An indexed draw's fetch of its indices, as the trace device recorded the draw: fixed-function work that runs
+    // whenever the pass's draws run vertices, before any of its shaders.
+    if (pd.kind == PassKind::Render && (pd.flags & kPassIndexPinned) && vertices)
+        for (const TraceDevice::IndexedDraw& x : t_->indexedDraws())
+            if (x.recording == seg.recording && x.pass == p)
+                op(reads, resource(x.buffer, 0), kStageIndex, false, 0, passId);
     // Resident memory the recording pinned, read by some of its passes that ran shaders.
     if (ran && (pd.kind == PassKind::Compute || pd.kind == PassKind::Render || pd.kind == PassKind::Native))
         for (uint64_t range : pinned)
@@ -373,7 +400,12 @@ inline sc::Program Harness::program() {
     auto barrier = [&](const detail::Barrier& b, std::vector<sc::Command>& out) {
         sc::Command c;
         c.kind = sc::Command::Sync;
-        if (cfg_.api == sc::Api::Vulkan) {
+        if (cfg_.api == sc::Api::Vulkan && b.dep == detail::kFullDep) {
+            // As the backend records the full dependency (device_vk.cpp, recordBarrier).
+            c.barrier.kind = sc::Barrier::Pipeline;
+            c.barrier.srcStages = c.barrier.dstStages = sc::vk::AllCommands;
+            c.barrier.srcAccess = c.barrier.dstAccess = sc::vk::MemoryRead | sc::vk::MemoryWrite;
+        } else if (cfg_.api == sc::Api::Vulkan) {
             c.barrier.kind = sc::Barrier::Pipeline;
             c.barrier.srcStages = vkStages(b.dep.srcStages), c.barrier.dstStages = vkStages(b.dep.dstStages);
             c.barrier.srcAccess = vkAccess(b.dep.srcAccess), c.barrier.dstAccess = vkAccess(b.dep.dstAccess);

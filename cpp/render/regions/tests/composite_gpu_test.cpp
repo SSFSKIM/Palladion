@@ -38,11 +38,12 @@ static_assert(sizeof(ViewPush) == 64 && sizeof(OverlayPush) == 32 && sizeof(Capt
 
 struct Inputs : CompositeFrame {
   const scene::FrameDescription& desc;
-  Inputs(const scene::FrameDescription& d, const schema::PresetSettingsT& s, bool local, bool shrink)
+  Inputs(const scene::FrameDescription& d, const schema::PresetSettingsT& s, bool local, bool shrink,
+         OverlaySource source)
       : CompositeFrame(d, s, [&](size_t i, U k) {
           const U x = U(d.scene3->draws[i].model[k][12]);
           return shrink ? Rect{0, 0, 1, 1} : Rect{x, 9, x + 6, 19};
-        }, local), desc(d) {}
+        }, local, source), desc(d) {}
 };
 
 enum Producer { View, Overlay, Capture };
@@ -95,7 +96,7 @@ void fixture(Registry& r, Producer what, std::string kind, PortForms forms, cons
       for (auto& step : d.overlay) {
         if (step->hash != c.nodes[0]->params[0].hash) continue;
         auto& draw = *step->draws[0];
-        emit(OverlayPush{e->address(u[0]), width, height, ids ? draw.entity : 0, U(draw.opacity == 1),
+        emit(OverlayPush{e->address(u[0]), width, height, ids ? draw.entity : 0, draw.opacity == .5f ? 2u : U(draw.opacity == 1),
                          ids ? e->handle(c.uses[1][0]) : 0});
         break;
       }
@@ -118,7 +119,7 @@ struct Runner {
   std::shared_ptr<const Pipelines> pipelines;
 
   void run(const scene::FrameDescription& d, U steps, std::string view, bool local, bool shrink, bool ids, Output& result,
-           U rows = 0) {
+           U rows = 0, OverlaySource source = OverlaySource::Unknown, bool expect_sparse_ink = false) {
     auto p = builtin_preset("preview", *registry);
     ASSERT_TRUE(p);
     auto band = std::make_unique<schema::TuningEntryT>();
@@ -130,8 +131,8 @@ struct Runner {
     s.output_width = width;
     s.output_height = height;
     s.view_transform = std::move(view);
-    Inputs data(d, s, local, shrink);
-    EXPECT_EQ(data.local(), local && steps >= 3 && d.overlay.size() <= 1);
+    Inputs data(d, s, local, shrink, source);
+    EXPECT_EQ(data.local(), local && steps >= 3 && (d.overlay.size() <= 1 || expect_sparse_ink));
     std::string why;
     const auto preset = resolve_preset(*p, *registry, device.deviceClass(), device.facts(), &why);
     ASSERT_TRUE(preset) << why;
@@ -197,7 +198,7 @@ struct Runner {
   }
 };
 
-std::shared_ptr<const scene::FrameDescription> scene_for(U n, bool moving, bool split, U id) {
+std::shared_ptr<const scene::FrameDescription> scene_for(U n, bool moving, bool split, U id, bool flash = false, bool omit_corner = false) {
   scene::DescriptionBuilder builder;
   scene::View v;
   v.frame_size = {width, height};
@@ -218,17 +219,29 @@ std::shared_ptr<const scene::FrameDescription> scene_for(U n, bool moving, bool 
     scene::Draw2 draw;
     draw.entity = id + 1;
     draw.opacity = split && k >= n / 2 ? 1.f : .25f;
+    if (flash) draw.opacity = k == 3 ? .5f : .25f;
     draw.color = {0, 0, 1, 1};
     draw.transform = {1, 0, 0, 1, 0, 0};
-    builder.overlay_step({draw});
+    if (!flash) {
+      builder.overlay_step({draw});
+      continue;
+    }
+    // The fixture shader uses opacity as its switch. These two screen
+    // footprints bound the resulting changes, not the constant blue column.
+    draw.geometry = scene::GeometryRef::generated(scene::make_path32(
+        {0,1,1,1,4}, {{0,0}, {1,0}, {1,-1}, {0,-1}}));
+    draw.transform[4] = 3 - width * .5f;
+    draw.transform[5] = height * .5f - 9;
+    auto corner = draw;
+    corner.transform[4] += 61;
+    corner.transform[5] -= 23;
+    if (omit_corner) builder.overlay_step({draw});
+    else builder.overlay_step({draw, corner});
   }
   return builder.finish();
 }
 
-TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) {
-  PLD_GPU_OPEN(d, tk::options());
-  ASSERT_TRUE(tk::options().validation && d->validationState().api);
-  if (d->facts().backend == gpu::Backend::Metal) ASSERT_TRUE(d->validationState().shader);
+void setup(Runner& runner) {
   Registry r;
   register_today_kinds(r);
   register_engine_forms(r);
@@ -243,10 +256,52 @@ TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) {
   fixture(r, View, "engine.view3d", {kY10, kIds, {}}, "csView");
   fixture(r, Overlay, "engine.overlay2d", {kOverlay, kIds, {}}, "csOverlay");
   fixture(r, Capture, "engine.out.rgba8", {"check.out", "", {{kPicture}}}, "csCapture");
-  Runner runner{*d, r.freeze(), {}};
+  runner.registry = r.freeze();
   std::string why;
-  runner.pipelines = Pipelines::warm(*runner.registry, *d, nullptr, &why);
+  runner.pipelines = Pipelines::warm(*runner.registry, runner.device, nullptr, &why);
   ASSERT_TRUE(runner.pipelines) << why;
+}
+
+TEST(RegionsGpu, LocalInkOverStaticAndMovingViews) {
+  PLD_GPU_OPEN(d, tk::options());
+  ASSERT_TRUE(tk::options().validation && d->validationState().api);
+  if (d->facts().backend == gpu::Backend::Metal) ASSERT_TRUE(d->validationState().shader);
+  Runner runner{*d, {}, {}};
+  ASSERT_NO_FATAL_FAILURE(setup(runner));
+  // Only step 3 changes: an edge inside the moving region and a disjoint,
+  // doubly ragged corner. Opening and closing records are identical.
+  for (bool moving : {false, true}) {
+    const auto scene = scene_for(8, moving, true, 42, true);
+    Output oracle;
+    ASSERT_NO_FATAL_FAILURE(runner.run(*scene, 8, "AgX", false, false, true, oracle));
+    ASSERT_EQ(oracle.ids[10 * width + 3], 42u);
+    ASSERT_EQ(oracle.ids[10 * width + 4], 43u);
+    ASSERT_EQ(oracle.ids.back(), 0u);
+    ASSERT_GE(oracle.picture.back()[2], .124f);  // One opaque blue step; the view may lift black.
+    for (U rows : {0u, 1u, 7u}) {
+      SCOPED_TRACE(::testing::Message() << "moving=" << moving << " rows=" << rows);
+      Output result;
+      ASSERT_NO_FATAL_FAILURE(runner.run(*scene, 8, "AgX", true, false, true, result, rows,
+                                         OverlaySource::Tier0, true));
+      EXPECT_EQ(oracle.ids, result.ids);
+      EXPECT_EQ(std::memcmp(oracle.picture.data(), result.picture.data(), width * height * 16), 0);
+    }
+    Output wrong;
+    // Deliberately lie about the shader's support: a flash at just the edge.
+    const auto incomplete = scene_for(8, moving, true, 42, true, true);
+    ASSERT_NO_FATAL_FAILURE(runner.run(*incomplete, 8, "AgX", true, false, true, wrong, 0,
+                                       OverlaySource::Tier0, true));
+    EXPECT_NE(oracle.picture.back(), wrong.picture.back());
+  }
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
+TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) {
+  PLD_GPU_OPEN(d, tk::options());
+  ASSERT_TRUE(tk::options().validation && d->validationState().api);
+  if (d->facts().backend == gpu::Backend::Metal) ASSERT_TRUE(d->validationState().shader);
+  Runner runner{*d, {}, {}};
+  ASSERT_NO_FATAL_FAILURE(setup(runner));
   auto sliced = [&](const scene::FrameDescription& scene, U steps, const char* view, const Output& oracle,
                     U rows, bool local, bool ids) {
     SCOPED_TRACE(::testing::Message() << "rows " << rows << ", local " << local << ", ids " << ids);

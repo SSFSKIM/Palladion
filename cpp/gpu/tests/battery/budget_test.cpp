@@ -130,13 +130,13 @@ TEST(Budget, FramesOf4KFillTheBudgetEveryAdmittedFrameCompletesAndAWaitingOneIsA
     while (!holding.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     // Admit and submit until the budget says wait; none is waited for meanwhile.
     std::vector<Submitted> inFlight;
-    uint64_t refusedAt = 0;  // the refusal's epoch, for whenRoom
+    RoomTicket refusedAt;  // the refusal's ticket, for whenRoom
     for (uint32_t i = 0;; ++i) {
         Admission a = d->admit(budget, need);
         if (!a.frame) {
-            ASSERT_FALSE(a.never) << a.what;
+            ASSERT_FALSE(a.refused.never()) << a.what;
             ASSERT_TRUE(a.what.empty()) << "the device refused memory the budget had room for: " << a.what;
-            refusedAt = a.roomEpoch;
+            refusedAt = a.refused.ticket();
             break;
         }
         if (i + 1 == 100000u) filled = true;  // never filled: the hold goes before the assertion below fails
@@ -288,7 +288,7 @@ TEST(Budget, TwoFramesThatFillABudgetAndBothGrowTheYoungerIsRefusedAndTheElderGr
         EXPECT_EQ(events[1], "older granted");
     }
     // The elder uses what it grew into: its stream region of the key, read by a kernel.
-    auto s = older.frame->stream(kKey, n * 4);
+    auto s = older.frame->stream(kKey, n * 4).bytes;
     ASSERT_EQ(s.size(), n * 4u);
     for (uint32_t i = 0; i < n; ++i) reinterpret_cast<uint32_t*>(s.data())[i] = i ^ 0x5555u;
     Builder b;
@@ -404,7 +404,15 @@ TEST(Budget, MemoryDroppedUnderWorkInFlightIsHeldUntilItEndsThenAWaiterIsCalled)
     EXPECT_GT(testkit::reclaim(*d).retired, retired0) << "dropped under work in flight, and counted freed at once";
     EXPECT_GT(testkit::removalsHeld(*d), 0u);
     std::atomic<bool> called{false};
-    d->derivedBudget().whenRoom(d->derivedBudget().roomEpoch(), [&called] { called = true; });
+    // A ticket on the resident root's marks (a wait needs a refusal: a range as large as its budget, refused beside one
+    // that holds), which every release the device acknowledges calls; it waits on its own scope, whichever budget of
+    // the device it is registered on.
+    auto holder = d->allocate(d->residentBudget(), 256, "holder");
+    ASSERT_NE(holder->state(), RangeState::Refused) << holder->refusal();
+    const RoomTicket ticket =
+        d->allocate(d->residentBudget(), d->residentBudget().limit(), "room ticket")->refused().ticket();
+    ASSERT_TRUE(ticket);
+    d->derivedBudget().whenRoom(ticket, [&called] { called = true; });
     EXPECT_FALSE(called.load()) << "a waiter was called while the memory was still held";
     hold->open();
     d->wait(second.serial);
@@ -547,7 +555,7 @@ TEST(Budget, AnAdmissionChargesTheBudgetAndTheFrameExactlyItsFrameCharge) {
             Budget& tight = *d->frameBudget().child("charge less a byte: " + name, figure - 1);
             const Admission n = d->admit(tight, r);
             EXPECT_FALSE(n.frame) << name;
-            EXPECT_TRUE(n.never) << name;
+            EXPECT_TRUE(n.refused.never()) << name;
             EXPECT_EQ(tight.used(), 0u) << name;
         }
         ASSERT_TRUE(d->reclaim()) << name;  // the next case meets a pool trimmed to its floor
@@ -584,7 +592,7 @@ TEST(Budget, ARefusedReservationStillHasItsFigureAndChargesNothing) {
     EXPECT_GT(figure, 1 * kMiB + 64 * kKiB);
     const Admission a = d->admit(b, r);
     EXPECT_FALSE(a.frame);
-    EXPECT_TRUE(a.never) << a.what;
+    EXPECT_TRUE(a.refused.never()) << a.what;
     EXPECT_NE(a.what.find(std::to_string(figure)), std::string::npos) << "the refusal names another figure: " << a.what;
     EXPECT_EQ(b.used(), 0u);
     EXPECT_EQ(d->frameBudget().used(), 0u);
@@ -609,17 +617,17 @@ TEST(Budget, AGrantedGrowthChargesItsGrowChargeAndItsNewChunkNothingMore) {
         Budget& b = *d->frameBudget().child("growth", 64 * kMiB);
         Admission a = d->admit(b, r);
         ASSERT_TRUE(a.frame) << a.what;
-        ASSERT_FALSE(a.frame->stream(kKey, c.region).empty());
+        ASSERT_FALSE(a.frame->stream(kKey, c.region).bytes.empty());
         const uint64_t before = b.used(), reserved = a.frame->reserved();
         ASSERT_EQ(before, d->frameCharge(r));
         // The larger region does not fit what the frame holds: it grows by the region's bytes (the old region is let
         // go only once the new one is placed), then takes it, in a new chunk.
-        EXPECT_TRUE(a.frame->stream(kKey, c.grow).empty()) << c.grow << ": the reservation held the larger region";
+        EXPECT_TRUE(a.frame->stream(kKey, c.grow).bytes.empty()) << c.grow << ": the reservation held the larger region";
         ASSERT_EQ(a.frame->grow(kKey, c.grow, {}), Grow::Granted);
         EXPECT_EQ(b.used() - before, d->growCharge(c.grow)) << c.grow;
         EXPECT_EQ(a.frame->reserved() - reserved, d->growCharge(c.grow)) << c.grow;
         const testkit::FramePool pool0 = testkit::framePool(*d);
-        ASSERT_FALSE(a.frame->stream(kKey, c.grow).empty()) << c.grow;
+        ASSERT_FALSE(a.frame->stream(kKey, c.grow).bytes.empty()) << c.grow;
         const testkit::FramePool pool1 = testkit::framePool(*d);
         EXPECT_EQ(pool1.made + pool1.reused, pool0.made + pool0.reused + 1) << c.grow << ": no new chunk was taken";
         EXPECT_EQ(b.used() - before, d->growCharge(c.grow)) << c.grow << ": the new chunk charged more";
@@ -668,7 +676,7 @@ TEST(Budget, AGraphInAFrameAdmittedForItsNeedIsChargedItsFrameChargeAndARegionPa
         ASSERT_TRUE(a.frame) << a.what;
         const uint64_t figure = d->frameCharge(r);
         // The scratch chunk is idle; a stream region larger than the stream part fits the frame's total.
-        ASSERT_FALSE(a.frame->stream(1, 1 * kMiB + 512 * kKiB).empty());
+        ASSERT_FALSE(a.frame->stream(1, 1 * kMiB + 512 * kKiB).bytes.empty());
         EXPECT_GT(b.used(), figure) << "a region past its kind's part was placed in no new chunk";
         EXPECT_EQ(a.frame->reserved(), b.used());
         a.frame->release();

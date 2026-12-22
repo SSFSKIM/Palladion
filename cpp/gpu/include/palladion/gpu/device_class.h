@@ -40,12 +40,22 @@ constexpr uint32_t kAppleVendorId = 0x106B;  // a Vulkan driver whose vendor id 
 // NSUInteger; the mini's Metal ran 65,536 groups in one dimension), so a Metal device reports the API's own bound until
 // one is. Vulkan's comes from maxComputeWorkGroupCount.
 constexpr uint32_t kMetalMaxDispatch = 0xFFFFFFFFu;
+// The largest drawable index value on any backend (DeviceLimits::maxDrawIndexValue). Metal's: no query exists and
+// Apple's feature set tables give no such row; its documentation of drawIndexedPrimitives (MTLRenderCommandEncoder)
+// makes 0xFFFFFFFF, "the largest unsigned integer possible for indexType", a sentinel that "finishes the current
+// primitive and begins drawing a new one", so the largest value that names a vertex is one below it. A Vulkan device's
+// fact is capped at it, so a mesh one backend draws, the other draws too.
+constexpr uint32_t kMaxDrawIndexValue = 0xFFFFFFFEu;
 
 struct DeviceLimits {
     uint64_t maxSlotBytes = 0;  // the largest single slot or binding
     uint32_t maxTextureExtent = 0;
     uint32_t maxDispatch[3] = {0, 0, 0};  // groups per dimension
     uint32_t timestampsPerSubmission = 0, timestampsInFlight = 0;
+    // The largest uint32 index value an indexed draw may hold (PassEncoder::drawIndexed). Metal: kMaxDrawIndexValue.
+    // Vulkan: kMaxDrawIndexValue where the device has fullDrawIndexUint32 (the layer enables it where present), else
+    // maxDrawIndexedIndexValue (at least 2^24 - 1), never above kMaxDrawIndexValue.
+    uint32_t maxDrawIndexValue = 0;
     uint64_t memoryBudget = 0;  // what the device reports it can hold (Metal: recommendedMaxWorkingSetSize, MTLDevice.h;
                                 // Vulkan: the device-local heap's budget, VK_EXT_memory_budget, else its size)
     bool operator==(const DeviceLimits&) const = default;

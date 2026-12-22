@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import pytest
 
+from palladion import expr as X
 from palladion import mobject as M
 from palladion import timeline as TL
 from palladion.core import Group as CoreGroup
@@ -88,9 +89,9 @@ def test_may_change_during_asks_the_tree_whether_another_leaf_may_overlap() -> N
     assert _probe(lambda p, a, b: TL.Parallel(p, Fade(b))) is False  # another node
     assert _probe(lambda p, a, b: TL.Parallel(p, Fade(a).at(5.0))) is True  # the tree does not order them
     assert _probe(lambda p, a, b: TL.LaggedStart(p, Fade(a))) is True
-    # inside a lagged group a captured read is taken at the group's start: a member before
-    # this one in the group may change the node between that start and this member's end
-    assert _probe(lambda p, a, b: TL.LaggedStart(Fade(a), p, lag_ratio=1)) is True
+    # Overlapping members share a capture; at a full lag the first member has settled.
+    assert _probe(lambda p, a, b: TL.LaggedStart(Fade(a), p, lag_ratio=.5)) is True
+    assert _probe(lambda p, a, b: TL.LaggedStart(Fade(a), p, lag_ratio=1)) is False
     assert _probe(lambda p, a, b: TL.Succession(Fade(a), p)) is False  # a Succession's member starts on its own
     assert _probe(lambda p, a, b: TL.Sequential(TL.Wait(1), p)) is False
 
@@ -410,9 +411,9 @@ def test_held_after_a_turn_to_a_quaternion_that_is_not_unit_is_the_evaluators() 
     assert r.got == (0.0, 0.0, 0.0, 1.0)  # normalized, and the shortest arc from the identity
 
 
-def test_held_after_a_turn_to_a_quaternion_of_an_input_is_none() -> None:
+def test_held_after_a_turn_to_a_quaternion_that_varies_is_none() -> None:
     s = TL.Scene(fps=30)
-    angle = s.core.runtime_input("angle", 0.5)
+    angle = X.time()
 
     class Turn(Animation):
         def emit(self, compiler, interval) -> None:
@@ -806,7 +807,7 @@ def test_a_clocked_clip_and_another_clip_of_the_property_while_the_group_plays_a
         s.timeline = TL.AnimationGroup(clocked, Dim(a), lag_ratio=1)
         names = r"DimOnClock.*Dim\b"
     elif other == "the group's clip":
-        s.timeline = TL.AnimationGroup(Slide(b), clocked, FadesTo(a), lag_ratio=1)
+        s.timeline = TL.AnimationGroup(Slide(b), clocked, FadesTo(a), lag_ratio=.5)
         names = r"DimOnClock.*AnimationGroup"
     else:
         s.timeline = TL.Parallel(TL.AnimationGroup(Slide(b), clocked, lag_ratio=1), FadesTo(a))
@@ -820,6 +821,8 @@ def test_a_clocked_clip_beside_writers_the_tree_orders_is_written() -> None:
     s = TL.Scene(fps=30)
     s.add(a, b)
     s.timeline = TL.Sequential(FadesTo(a), TL.AnimationGroup(Slide(b), DimOnClock(a), lag_ratio=1), Dim(a))
+    s.to_wire()
+    s.timeline = TL.AnimationGroup(Slide(b), DimOnClock(a), FadesTo(a), lag_ratio=1)
     s.to_wire()
 
 

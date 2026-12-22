@@ -8,6 +8,7 @@ import pytest
 
 from palladion import mobject as M
 from palladion import timeline as TL
+from palladion.animation.tests.golden import Evaluated
 from palladion.core import Path as CorePath
 from palladion.core import Tracker
 from palladion.ir import schema_fb as fb
@@ -40,27 +41,39 @@ def subject(key: str) -> M.Mobject:
     return M.Mobject(Tracker(key=key))
 
 
-def group_values(g, subject_handle, frames: int, prop=P.Opacity) -> list:
+def group_values(pld_ir, g, x, frames: int) -> list:
     s = TL.Scene(fps=30)
-    s.add(subject_handle)
+    s.add(x)
     g.key = "g"
     s.timeline = g
-    pl = Played(s, "g")
-    return [pl.model.value(pl.index(subject_handle), prop, k, pl.spans, unset=(1.0,))[0] for k in range(frames + 1)]
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    assert ev.spans["g"] == (0, frames)
+    return [ev.prop("x", "opacity", k)[0] for k in range(frames + 1)]
 
 
-def test_two_members_on_one_property_show_the_last_listed_inside_its_window() -> None:
+@pytest.mark.parametrize("lag", [0, .5, .999999])
+def test_a_lagged_group_does_not_hide_overlapping_property_writers(lag) -> None:
+    from palladion.ir.diagnostics import DiagnosticError
+
     x = subject("x")
-    got = group_values(TL.LaggedStart(Write(x, 1), Write(x, 2), lag_ratio=0.5), x, 45)
-    # A over [0, 30], B over [15, 45]: A alone, then B (last listed) where both are open
-    assert got[0] == pytest.approx(10.0) and got[10] == pytest.approx(10 + 10 / 30)
-    assert got[15] == pytest.approx(20.0) and got[30] == pytest.approx(20.5)
-    assert got[45] == pytest.approx(21.0)
+    with pytest.raises(DiagnosticError, match="PROPERTY_CONFLICT.*opacity.*Write.*Succession"):
+        s = TL.Scene(fps=30)
+        s.add(x)
+        s.timeline = TL.LaggedStart(Write(x, 1), Write(x, 2), lag_ratio=lag)
+        s.to_wire()
 
 
-def test_between_windows_the_value_last_written_holds() -> None:
+def test_touching_member_windows_hand_off_on_the_boundary(pld_ir) -> None:
     x = subject("x")
-    got = group_values(TL.LaggedStart(Write(x, 1), Write(x, 2), lag_ratio=1.5), x, 75)
+    got = group_values(pld_ir, TL.LaggedStart(Write(x, 1), Write(x, 2), lag_ratio=1), x, 60)
+    assert got[29] == pytest.approx(10 + 29 / 30)
+    assert got[30] == pytest.approx(20.)
+    assert got[60] == pytest.approx(21.)
+
+
+def test_between_windows_the_value_last_written_holds(pld_ir) -> None:
+    x = subject("x")
+    got = group_values(pld_ir, TL.LaggedStart(Write(x, 1), Write(x, 2), lag_ratio=1.5), x, 75)
     assert got[30] == pytest.approx(11.0) and got[40] == pytest.approx(11.0)  # A ended, B not begun
     assert got[45] == pytest.approx(20.0) and got[75] == pytest.approx(21.0)
 
@@ -968,7 +981,7 @@ def test_the_wire_is_the_same_whichever_line_asks_for_it() -> None:
     assert _scene_for_bytes().to_wire() == first
 
 
-def test_a_succession_nested_in_groups_is_placed_at_its_offset() -> None:
+def test_a_succession_nested_in_groups_is_placed_at_its_offset(pld_ir) -> None:
     from palladion.theme import constants as C
 
     from .test_animate import square
@@ -981,9 +994,9 @@ def test_a_succession_nested_in_groups_is_placed_at_its_offset() -> None:
     s.timeline = TL.AnimationGroup(Write(x, 1), inner, lag_ratio=1)
     model = Model(s.to_wire())
     assert model.clips(model.node("sq"), P.Translation), "the nested Succession wrote nothing"
-    t = model.comp.Timing()
-    lags = [t.Intervals(i).Preferred() for i, lab in enumerate(model.labels) if lab == "lag"]
-    assert lags == [45 * 705_600_000 // 30]  # 1 s of x, then 0.5 s of the inner wait
+    built = pld_ir.build(s)
+    assert built.returncode == 0, built.stderr
+    assert ("S", 45, 75) in pld_ir.spans()  # 1 s of x, then 0.5 s of the inner wait
 
 
 def test_a_succession_two_groups_deep_is_not_dropped() -> None:
@@ -1238,15 +1251,16 @@ def test_a_replacement_takes_the_sources_slot_at_the_start(pld_ir, case) -> None
     assert {f: "".join(paint_order(pld_ir, f)) for f in want} == want
 
 
-def test_a_succession_of_dependent_morphs_is_refused_naming_the_sequential() -> None:
-    a, b, c, m1, m2 = (subject(k) for k in ("a", "b", "c", "m1", "m2"))
+@pytest.mark.parametrize("sequence", [TL.Sequential, TL.Succession])
+def test_a_chain_uses_the_first_target_at_the_second_morphs_start(sequence, pld_ir) -> None:
+    h = keyed(a=None, b=None, c=None, m1=None, m2=None)
     s = TL.Scene(fps=30)
-    s.add(a)
-    s.timeline = TL.Succession(ReplacementTransformish(a, b, m1), ReplacementTransformish(b, c, m2))
-    with pytest.raises(NotImplementedError, match=r"Sequential\(ReplacementTransformish"):
-        s.to_wire()
-    s.timeline = TL.Sequential(ReplacementTransformish(a, b, m1), ReplacementTransformish(b, c, m2))
-    s.to_wire()  # two plays: b is on screen when the second begins
+    s.add(h["a"])
+    s.timeline = TL.Sequential(sequence(ReplacementTransformish(h["a"], h["b"], h["m1"]),
+                                        ReplacementTransformish(h["b"], h["c"], h["m2"])), TL.Wait(1))
+    built = pld_ir.build(s)
+    assert built.returncode == 0, built.stderr
+    assert [drawn_keys(pld_ir, f) for f in (29, 30, 60)] == [["m1"], ["m2"], ["c"]]
 
 
 def test_introductions_of_a_parallels_members_at_one_instant_are_taken_in_authored_order() -> None:
@@ -1429,16 +1443,15 @@ def test_a_morph_of_a_node_drawn_inside_an_owner_never_on_screen_builds(pld_ir) 
     assert {f: drawn_keys(pld_ir, f) for f in want} == want
 
 
-def test_a_replacement_of_a_part_whose_owner_a_succession_brings_on_only_at_its_end_is_refused() -> None:
-    """The Succession's cleanup brings the owner on with every member it draws, the part
-    taken off included: the same refusal as for the part itself, naming the Sequential."""
+@pytest.mark.parametrize("sequence", [TL.Sequential, TL.Succession])
+def test_an_owner_introduced_at_a_handoff_does_not_restore_a_replaced_part(sequence, pld_ir) -> None:
     h, owner = _owned("src", "sib", src=None, sib=None, m=None)
     s = TL.Scene(fps=30)
-    s.timeline = TL.Succession(IntroduceAt(owner, "front"), Replace(h["m"], h["src"]))
-    with pytest.raises(NotImplementedError, match=r"Sequential\(IntroduceAt"):
-        s.to_wire()
-    s.timeline = TL.Sequential(IntroduceAt(owner, "front"), Replace(h["m"], h["src"]))
-    s.to_wire()
+    s.timeline = TL.Sequential(sequence(IntroduceAt(owner, "front"), Replace(h["m"], h["src"])), TL.Wait(1))
+    built = pld_ir.build(s)
+    assert built.returncode == 0, built.stderr
+    for frame in (30, 60):
+        assert sorted(drawn_keys(pld_ir, frame)) == ["m", "sib"]
 
 
 class FadeOwner(Animation):
@@ -2034,3 +2047,86 @@ def test_a_group_handed_control_after_its_lagged_start_is_refused_with_the_facts
     assert text == ("Succession: Succession at SITE is a group with intervals of its own whose window in the "
                     "Succession runs frames 30 to 45 where its members' times give 15 to 45, which Manim samples "
                     "frame by frame: write the Succession as a Sequential.")
+
+
+# -- hand-offs on exact boundaries, and instant edits that join a member's start ---------------
+def test_a_handoff_off_the_binary_grid_lands_on_its_frame(pld_ir) -> None:
+    """1/10 s then 1/2 s at 30 fps: the hand-off is frame 3 of 18, where the group's
+    time in floats, (3/18) · 0.6, falls just short of 0.1."""
+    from fractions import Fraction
+
+    x, y = subject("x"), subject("y")
+    g = TL.LaggedStart(Write(x, 1, run_time=Fraction(1, 10)), Write(y, 3, run_time=0),
+                       Write(x, 2, run_time=Fraction(1, 2)), lag_ratio=1)
+    s = TL.Scene(fps=30)
+    s.add(x, y)
+    g.key = "g"
+    s.timeline = g
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    got = [ev.prop("x", "opacity", k)[0] for k in range(19)]
+    at = [ev.prop("y", "opacity", k)[0] for k in range(19)]
+    assert got[2] == pytest.approx(10 + 2 / 3)
+    assert got[3] == pytest.approx(20.0) and got[18] == pytest.approx(21.0)
+    assert at[2] == pytest.approx(1.0) and at[3] == pytest.approx(31.0)  # the instant member finishes on frame 3
+
+
+def _two_squares():
+    from .test_animate import square
+
+    a, b = square(), square(at=(3.0, 0.0))
+    a.node.key, b.node.key = "a", "b"
+    return a, b
+
+
+_JOINS = {
+    "same property, instant first": lambda a, b: (a.animate(run_time=0).shift(C.RIGHT), a.animate.shift(C.UP)),
+    "same property, instant second": lambda a, b: (a.animate.shift(C.UP), a.animate(run_time=0).shift(C.RIGHT)),
+    "a capture, instant first": lambda a, b: (a.animate(run_time=0).shift(C.RIGHT), b.animate.move_to(a)),
+    "a capture, instant second": lambda a, b: (b.animate.move_to(a), a.animate(run_time=0).shift(C.RIGHT)),
+    "a capture by another instant edit": lambda a, b: (a.animate(run_time=0).shift(C.RIGHT),
+                                                       b.animate(run_time=0).move_to(a)),
+}
+
+
+@pytest.mark.parametrize("case", list(_JOINS))
+@pytest.mark.parametrize("form", [TL.AnimationGroup, TL.Parallel])
+def test_an_instant_join_applies_the_edit_before_a_capture(case, form, pld_ir):
+    a, b = _two_squares()
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = TL.Sequential(form(*_JOINS[case](a, b)), TL.Wait(.1))
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    if "same property" in case:
+        assert ev.prop("a", "translation", 15) == pytest.approx((1.0, .5, 0.0))
+        assert ev.prop("a", "translation", 30) == pytest.approx((1.0, 1.0, 0.0))
+    else:
+        f = len(ev.frames) - 1
+        assert ev.prop("a", "translation", f) == pytest.approx((1.0, 0.0, 0.0))
+        assert ev.prop("b", "translation", f) == pytest.approx((-2.0, 0.0, 0.0))
+
+
+def test_an_instant_after_a_move_takes_its_end_state(pld_ir):
+    a, _ = _two_squares()
+    s = TL.Scene(fps=30)
+    s.add(a)
+    s.timeline = TL.AnimationGroup(a.animate.shift(C.UP), a.animate(run_time=0).shift(C.RIGHT), lag_ratio=1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    assert ev.prop("a", "translation", 15) == pytest.approx((0, .5, 0))
+    assert ev.prop("a", "translation", 30) == pytest.approx((1, 1, 0))
+
+
+def test_instant_edits_a_group_can_order_still_build(pld_ir) -> None:
+    x = subject("x")
+    got = group_values(pld_ir, TL.AnimationGroup(Write(x, 1, run_time=0), Write(x, 2)), x, 30)
+    assert got[0] == pytest.approx(20.0) and got[30] == pytest.approx(21.0)
+    x = subject("x")
+    got = group_values(pld_ir, TL.AnimationGroup(Write(x, 1), Write(x, 2, run_time=0), lag_ratio=1), x, 30)
+    assert got[15] == pytest.approx(10.5) and got[30] == pytest.approx(21.0)
+
+
+def test_the_explicit_legacy_clock_keeps_its_group_join() -> None:
+    a, b = _two_squares()
+    s = TL.Scene(fps=30, frame_clock="manim")
+    s.add(a, b)
+    s.timeline = TL.AnimationGroup(a.animate(run_time=0).shift(C.RIGHT), b.animate.move_to(a), key="g")
+    s.to_wire()

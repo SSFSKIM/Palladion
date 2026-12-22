@@ -84,7 +84,17 @@ def test_subframe_replacement(pld_ir, tmp_path, clock, fps):
         assert [ev.visible(src.key, f) or ev.visible("m0.morph", f) for f in range(n)] == [True] + [False] * (n - 1)
 
 
-def _cowriters(clock, form, separate=False, only_fade=False, shorter=False, rate=None, updater=False):
+def _quiet(make):
+    """`make()` run with every warning recorded: a legal composition builds without one."""
+    with warnings.catch_warnings(record=True) as got:
+        warnings.simplefilter("always")
+        out = make()
+    assert not got, [str(w.message) for w in got]
+    return out
+
+
+def _cowriters(clock, form, separate=False, only_fade=False, shorter=False, rate=None, updater=False,
+               reverse=False):
     scene = Scene(fps=30 if form == "scale" else 10, frame_clock=clock)
     if form == "scale":
         g = P.VGroup(P.Dot([1, 1, 0], key="g0"), P.Dot([1, -1, 0], key="g1"))
@@ -98,6 +108,8 @@ def _cowriters(clock, form, separate=False, only_fade=False, shorter=False, rate
         z = P.Dot([2, 2, 0], key="z")
         scene.add(z)
         items = (P.Write(z, run_time=1, rate_func=rate or P.linear), P.FadeIn(z, run_time=1))
+    if reverse:
+        items = items[::-1]
     if only_fade:
         scene.timeline = Sequential(fade, Wait(1))
     else:
@@ -106,17 +118,52 @@ def _cowriters(clock, form, separate=False, only_fade=False, shorter=False, rate
 
 
 @pytest.mark.parametrize("form", ["scale", "write"])
-def test_two_writers_on_both_clocks_and_the_remedy(pld_ir, tmp_path, form):
+def test_two_writers_are_refused_on_manims_clock_and_the_remedy_builds_on_both(pld_ir, tmp_path, form):
     detail = "Keep .*FadeOut alone" if form == "scale" else "point.*collapsed"
     with pytest.raises(NotImplementedError, match=f"both write .*{detail}.*separate plays.*Sequential.*change") as e:
         _cowriters("manim", form).to_wire()
     assert e.value.code == "PLAY_COWRITE"
-    with pytest.warns(UserWarning, match=f"PLAY_COWRITE_COMPOSED.*{detail}") as caught:
-        Evaluated(pld_ir.exe, _cowriters("exact", form), tmp_path)
-    assert [w.message.code for w in caught] == ["PLAY_COWRITE_COMPOSED"]
     for clock in ("exact", "manim"):
         # The remedy changes timing and can change the drawing, but must build.
         Evaluated(pld_ir.exe, _cowriters(clock, form, separate=True), tmp_path)
+
+
+def _channels(ev):
+    """Per frame: visibility, then (when visible) the box and the drawn style, for every keyed node."""
+    return [[(ev.visible(k, f), *((_box(ev, k, f), ev.style(k, f).tolist()) if ev.visible(k, f) else ()))
+             for k in sorted(ev.ids)] for f in range(len(ev.frames))]
+
+
+@pytest.mark.parametrize("form", ["scale", "write"])
+def test_two_writers_of_one_object_compose_on_the_default_clock_in_either_order(pld_ir, tmp_path, form):
+    """Each writer keeps its own channel, whichever is listed first, with no warning. The scale:
+    the dots spread about the group's centre over the scale's 23 frames (0.77 s on the 30 fps
+    grid) while the fade takes their opacity to 0 over 39 frames and then takes them off. The
+    write: the outline is drawn and then filled (a linear Write), every channel multiplied by
+    the FadeIn's opacity."""
+    runs = [_quiet(lambda r=r: Evaluated(pld_ir.exe, _cowriters("exact", form, reverse=r), tmp_path, name=f"r{r}"))
+            for r in (False, True)]
+    assert _channels(runs[0]) == _channels(runs[1])
+    ev = runs[0]
+    if form == "scale":
+        assert len(ev.frames) == 70
+        for f in range(69):
+            if f >= 39:
+                assert not ev.visible("g0", f) and not ev.visible("g1", f)
+                continue
+            k, alpha = 1 + 0.5 * P.smooth(min(f / 23, 1)), 1 - P.smooth(f / 39)
+            for key, y in (("g0", 1), ("g1", -1)):
+                np.testing.assert_allclose(_box(ev, key, f), [1, y * k, .16 * k, .16 * k], atol=1e-9)
+                np.testing.assert_allclose(ev.style(key, f)[[3, 7]], [alpha, alpha], atol=1e-9)
+    else:
+        assert len(ev.frames) == 21
+        for f in range(21):
+            t = min(f / 10, 1)
+            fill, stroke, width = max(0.0, 2 * t - 1) * P.smooth(t), P.smooth(t), 2 * min(1.0, 2 * (1 - t))
+            assert ev.visible("z", f)
+            np.testing.assert_allclose(ev.style("z", f)[[3, 7, 8]], [fill, stroke, width], atol=1e-9)
+            if f >= 5:  # the outline is whole by the Write's half
+                np.testing.assert_allclose(_box(ev, "z", f), [2, 2, .16, .16], atol=1e-9)
 
 
 @pytest.mark.parametrize("clock", ["exact", "manim"])
@@ -155,90 +202,135 @@ def test_a_shorter_fade_only_offers_separate_plays(pld_ir, tmp_path):
     Evaluated(pld_ir.exe, _cowriters("manim", "scale", shorter=True, separate=True), tmp_path)
 
 
-@pytest.mark.parametrize("clock", ["exact", "manim"])
-@pytest.mark.parametrize("kind", ["group", "member", "intersecting"])
-def test_a_later_rewriter_of_a_shared_member_is_not_disjoint(clock, kind):
-    a, b, c = P.Dot(), P.Dot([1, 0, 0]), P.Dot([2, 0, 0])
+
+def _refused_on_manims_clock(scene):
+    with pytest.raises(NotImplementedError) as err:
+        scene.to_wire()
+    assert err.value.code == "PLAY_COWRITE"
+
+
+def _rises_and_fades(ev, moved=(), faded=(), step=P.UP, start=0, n=10, gone=None):
+    """Every keyed dot's channels on their own, at every frame: one in `moved` goes by `step`,
+    one in `faded` goes to opacity 0, each along `smooth` over frames [start, start + n); a
+    faded dot is off screen from `gone` (the play's end, start + n by default)."""
+    gone = start + n if gone is None else gone
+    for key in ev.ids:
+        x0, y0 = _box(ev, key, 0)[:2]
+        for f in range(len(ev.frames)):
+            p = P.smooth(min(max((f - start) / n, 0), 1))
+            if key in faded and f >= gone:
+                assert not ev.visible(key, f), (key, f)
+                continue
+            assert ev.visible(key, f), (key, f)
+            dx, dy = (step[0] * p, step[1] * p) if key in moved else (0, 0)
+            np.testing.assert_allclose(_box(ev, key, f), [x0 + dx, y0 + dy, .16, .16], atol=1e-9, err_msg=(key, f))
+            assert ev.style(key, f)[3] == pytest.approx(1 - p if key in faded else 1, abs=1e-9), (key, f)
+
+
+_SHARED = {"group": (("a", "b"), ("b",)), "member": (("b",), ("b", "c")), "intersecting": (("a", "b"), ("b", "c"))}
+
+
+def _shared(kind, clock="exact", reverse=False):
+    a, b, c = P.Dot(key="a"), P.Dot([1, 0, 0], key="b"), P.Dot([2, 0, 0], key="c")
     first = P.VGroup(a, b) if kind != "member" else b
     second = b if kind == "group" else P.VGroup(b, c)
     scene = Scene(fps=30, frame_clock=clock)
     scene.add(a, b, c)
-    scene.timeline = Sequential(Parallel(first.animate.shift(P.UP), P.FadeOut(second)))
-    _check_clock(scene)
+    items = (first.animate.shift(P.UP), P.FadeOut(second))
+    scene.timeline = Sequential(Parallel(*(items[::-1] if reverse else items)))
+    return scene
 
 
-def test_ce_writer_table_covers_every_exported_animation():
-    from palladion.timeline.cowrites import WRITES
-    from palladion.timeline.tests.test_frame_clock import _RECEIVERS
-
-    assert WRITES.keys() == _RECEIVERS.keys()
+@pytest.mark.parametrize("kind", sorted(_SHARED))
+def test_a_later_rewriter_of_a_shared_member_is_refused_on_manims_clock(kind):
+    _refused_on_manims_clock(_shared(kind, "manim"))
 
 
-def _move_scene(first, later, clock="exact"):
+@pytest.mark.parametrize("reverse", [False, True], ids=["listed", "reversed"])
+@pytest.mark.parametrize("kind", sorted(_SHARED))
+def test_a_shift_and_a_fade_sharing_a_member_compose_on_the_default_clock(pld_ir, tmp_path, kind, reverse):
+    """A dot both moved and faded does both; one only moved or only faded does that alone."""
+    moved, faded = _SHARED[kind]
+    ev = _quiet(lambda: Evaluated(pld_ir.exe, _shared(kind, reverse=reverse), tmp_path))
+    assert len(ev.frames) == 31
+    _rises_and_fades(ev, moved, faded, n=30)
+
+
+def _move_scene(first, later, clock="exact", reverse=False):
     d = P.Dot(key="d")
     s = Scene(fps=10, frame_clock=clock)
     s.add(d)
     make = {"fill": lambda: d.animate.set_fill(opacity=.25), "scale": lambda: d.animate.scale(1.5),
             "move": lambda: P.MoveAlongPath(d, P.Line(P.ORIGIN, 2 * P.RIGHT)), "fade": lambda: P.FadeOut(d),
             "wiggle": lambda: P.Wiggle(d, run_time=1), "flow": lambda: P.PhaseFlow(lambda p: P.UP, d)}
-    s.timeline = Sequential(Parallel(make[first](), make[later]()), Wait(.5))
+    items = (make[first](), make[later]())
+    s.timeline = Sequential(Parallel(*(items[::-1] if reverse else items)), Wait(.5))
     return s
 
 
+@pytest.mark.parametrize("reverse", [False, True], ids=["listed", "reversed"])
 @pytest.mark.parametrize("first", ["fill", "fade"])
-@pytest.mark.parametrize("later", ["move", "wiggle"])
-def test_later_motion_keeps_the_first_writers_paint(pld_ir, tmp_path, first, later):
-    # CE 0.20.1, 10 fps. MoveAlongPath moves the current object, not a
-    # starting copy. At frame 5 both runs have x=1; reversing the pair
-    # (MoveAlongPath then .animate.set_fill) leaves x=0 on all 15 frames.
-    with warnings.catch_warnings(record=True) as seen:
-        warnings.simplefilter("always")
-        ev = Evaluated(pld_ir.exe, _move_scene(first, later), tmp_path)
-    assert not any(getattr(w.message, "code", "") == "PLAY_COWRITE_COMPOSED" for w in seen)
-    xs = [0, .022893159077, .082571319572, .228073060179, .531613156098, 1,
-          1.468386843902, 1.771926939821, 1.917428680428, 1.977106840923] + [2] * 5
+@pytest.mark.parametrize("later", ["move", "wiggle", "flow"])
+def test_motion_and_paint_of_one_object_compose_in_either_order(pld_ir, tmp_path, first, later, reverse):
+    """A paint change (a fill to 0.25 or a fade out) and a motion of the same dot in one play, 10
+    fps: the motion is drawn as it is alone (along the path with `smooth`; Wiggle's scale, which
+    peaks at 1.1 halfway; PhaseFlow's unit speed upwards, linear) and the paint as it is alone,
+    whichever is listed first, with no warning. The fade takes the dot off at the play's end."""
+    ev = _quiet(lambda: Evaluated(pld_ir.exe, _move_scene(first, later, reverse=reverse), tmp_path))
     widths = [.16, .16002868, .16015325, .1610192, .17073074, .176, .17073074,
               .1610192, .16015325, .16002868] + [.16] * 5
-    assert len(ev.frames) == len(xs) + 1
-    for k, x in enumerate(xs):
+    assert len(ev.frames) == 16
+    for k in range(15):
         if first == "fade" and k >= 10:
             assert not ev.visible("d", k)
             continue
         assert ev.visible("d", k)
-        want = [x, 0, .16, .16] if later == "move" else [0, 0, widths[k], widths[k]]
+        p = P.smooth(min(k / 10, 1))
+        want = {"move": [2 * p, 0, .16, .16], "wiggle": [0, 0, widths[k], widths[k]],
+                "flow": [0, min(k / 10, 1), .16, .16]}[later]
         np.testing.assert_allclose(_box(ev, "d", k), want, atol=1e-8)
-        assert ev.style("d", k)[3] == pytest.approx(1 - (.375 if first == "fill" else .5) * x)
+        assert ev.style("d", k)[3] == pytest.approx(1 - (.75 if first == "fill" else 1) * p)
 
 
-@pytest.mark.parametrize("clock", ["exact", "manim"])
 @pytest.mark.parametrize("pair", [("move", "fill"), ("fill", "flow")])
-def test_later_rewrite_or_incremental_step_is_named(clock, pair):
-    _check_clock(_move_scene(*pair, clock))
+def test_later_rewrite_or_incremental_step_is_refused_on_manims_clock(pair):
+    _refused_on_manims_clock(_move_scene(*pair, "manim"))
 
 
-def _check_clock(scene):
-    if scene.frame_clock == "manim":
-        with pytest.raises(NotImplementedError) as err:
-            scene.to_wire()
-        assert err.value.code == "PLAY_COWRITE"
-    else:
-        with pytest.warns(UserWarning, match="PLAY_COWRITE_COMPOSED") as caught:
-            scene.to_wire()
-        assert [w.message.code for w in caught] == ["PLAY_COWRITE_COMPOSED"]
-
-
-@pytest.mark.parametrize("wrap", ["Parallel", "AnimationGroup", "LaggedStart", "ChangeSpeed"])
-def test_a_wrapper_does_not_hide_a_simultaneous_writer(wrap):
+def _wrapped(wrap, shifted, faded, reverse=False):
+    """`wrap` holding a shift right of `shifted` and a fade out of `faded` (each "d" or "e")."""
     s = Scene(fps=10)
-    d = P.Dot()
-    s.add(d)
-    a, b = d.animate.shift(P.RIGHT), P.FadeOut(d)
-    item = {"Parallel": lambda: Parallel(a, b),
-            "AnimationGroup": lambda: P.AnimationGroup(a, b),
-            "LaggedStart": lambda: P.LaggedStart(a, b, lag_ratio=.5),
-            "ChangeSpeed": lambda: Parallel(P.ChangeSpeed(a, speedinfo={.5: 2.}), b)}[wrap]()
-    s.timeline = Sequential(item)
-    _check_clock(s)
+    dots = {"d": P.Dot(key="d"), "e": P.Dot([0, -2, 0], key="e")}
+    s.add(*dots.values())
+    a, b = dots[shifted].animate.shift(P.RIGHT), P.FadeOut(dots[faded])
+    if reverse:
+        a, b = b, a
+    s.timeline = Sequential({"Parallel": lambda: Parallel(a, b),
+                             "AnimationGroup": lambda: P.AnimationGroup(a, b),
+                             "LaggedStart": lambda: P.LaggedStart(a, b, lag_ratio=.5),
+                             "ChangeSpeed": lambda: Parallel(P.ChangeSpeed(a, speedinfo={.5: 2.}), b)}[wrap]())
+    return s
+
+
+@pytest.mark.parametrize("reverse", [False, True], ids=["listed", "reversed"])
+@pytest.mark.parametrize("wrap", ["Parallel", "AnimationGroup", "LaggedStart", "ChangeSpeed"])
+def test_a_wrapper_keeps_each_writers_channel_on_one_object(pld_ir, tmp_path, wrap, reverse):
+    """A shift and a fade of one dot in any wrapper, either listed first, build with no warning:
+    at every frame the dot is where the shift alone puts it and as opaque (and as present) as the
+    fade alone leaves it, each run with the other writer on a second dot."""
+    def run(shifted, faded):
+        return Evaluated(pld_ir.exe, _wrapped(wrap, shifted, faded, reverse), tmp_path, name=shifted + faded)
+
+    both = _quiet(lambda: run("d", "d"))
+    moved, fading = run("d", "e"), run("e", "d")
+    assert len(both.frames) == len(moved.frames) == len(fading.frames)
+    for f in range(len(both.frames)):
+        assert both.visible("d", f) == fading.visible("d", f), f
+        if both.visible("d", f):
+            np.testing.assert_allclose(_box(both, "d", f), _box(moved, "d", f), atol=1e-9, err_msg=f)
+            assert both.style("d", f)[3] == pytest.approx(fading.style("d", f)[3], abs=1e-9), f
+    last = len(both.frames) - 1
+    assert _box(moved, "d", last)[0] == pytest.approx(1) and not fading.visible("d", last)  # both writers ran
 
 
 def test_same_family_in_turn_and_disjoint_families_in_parallel_build():
@@ -250,33 +342,48 @@ def test_same_family_in_turn_and_disjoint_families_in_parallel_build():
     s.to_wire()
 
 
-@pytest.mark.parametrize("clock", ["exact", "manim"])
-def test_the_receivers_drawn_children_count_but_not_siblings(clock):
+def _owned(siblings, clock="exact", reverse=False):
     from palladion.animation.tests.golden import Owned
 
-    def scene(siblings):
-        a, b = P.Dot(), P.Dot(P.RIGHT)
-        owner = Owned(a, b)
-        s = Scene(fps=10, frame_clock=clock)
-        s.add(owner)
-        s.timeline = Sequential(Parallel((a if siblings else owner).animate.shift(P.UP), P.FadeOut(b)))
-        return s
-
-    _check_clock(scene(False))
-    scene(True).to_wire()
+    a, b = P.Dot(key="a"), P.Dot(P.RIGHT, key="b")
+    owner = Owned(a, b)
+    s = Scene(fps=10, frame_clock=clock)
+    s.add(owner)
+    items = ((a if siblings else owner).animate.shift(P.UP), P.FadeOut(b))
+    s.timeline = Sequential(Parallel(*(items[::-1] if reverse else items)))
+    return s
 
 
+def test_the_receivers_drawn_children_count_but_not_siblings_on_manims_clock():
+    _refused_on_manims_clock(_owned(False, "manim"))
+    _owned(True, "manim").to_wire()
+
+
+@pytest.mark.parametrize("reverse", [False, True], ids=["listed", "reversed"])
+@pytest.mark.parametrize("siblings", [False, True], ids=["owner", "sibling"])
+def test_a_shift_of_an_owner_or_a_sibling_beside_a_fade_of_a_child_composes(pld_ir, tmp_path, siblings, reverse):
+    """Shifting the owner moves both its children, the faded one included; shifting one child
+    moves that one only. The other child fades out either way."""
+    ev = _quiet(lambda: Evaluated(pld_ir.exe, _owned(siblings, reverse=reverse), tmp_path))
+    assert len(ev.frames) == 11
+    _rises_and_fades(ev, ("a",) if siblings else ("a", "b"), ("b",))
+
+
+@pytest.mark.parametrize("reverse", [False, True], ids=["listed", "reversed"])
 @pytest.mark.parametrize("placement", ["pinned", "nested"])
-def test_placing_a_play_does_not_hide_its_internal_writers(placement):
+def test_a_placed_play_composes_its_writers_where_it_is_placed(pld_ir, tmp_path, placement, reverse):
     s = Scene(fps=10)
-    d = P.Dot()
+    d = P.Dot(key="d")
     s.add(d)
-    pair = Parallel(d.animate.shift(P.UP), P.FadeOut(d))
+    items = (d.animate.shift(P.UP), P.FadeOut(d))
+    pair = Parallel(*(items[::-1] if reverse else items))
     s.timeline = Sequential(pair.at(1) if placement == "pinned" else Parallel(Wait(2), Sequential(Wait(1), pair)))
-    _check_clock(s)
+    ev = _quiet(lambda: Evaluated(pld_ir.exe, s, tmp_path))
+    assert len(ev.frames) == 21
+    _rises_and_fades(ev, ("d",), ("d",), start=10)
 
 
-def _group_pair(pair, window):
+def _group_pair(pair, window, reverse=False):
     s = Scene(fps=10)
     d = P.Dot(key="d")
     s.add(d)
@@ -288,87 +395,52 @@ def _group_pair(pair, window):
         if window == "offset":
             first.set_rate_func(lambda t: .25 + .75 * t)
         last = P.FadeOut(d, run_time=.5 if window == "short" else 1)
-    s.timeline = Sequential(P.AnimationGroup(first, last, lag_ratio=.5 if window == "stagger" else 0), Wait(.5))
+    items = (last, first) if reverse else (first, last)
+    s.timeline = Sequential(P.AnimationGroup(*items, lag_ratio=.5 if window == "stagger" else 0), Wait(.5))
     return s
 
 
-@pytest.mark.parametrize("window", ["same", "covered", "stagger", "short", "offset"])
+_WINDOWS = ["same", "covered", "stagger", "short", "offset"]
+
+
+@pytest.mark.parametrize("reverse", [False, True], ids=["listed", "reversed"])
+@pytest.mark.parametrize("window", _WINDOWS)
 @pytest.mark.parametrize("pair", ["in-out", "out-out"])
-def test_later_fade_must_cover_an_unchanged_start(pld_ir, tmp_path, pair, window):
-    # CE 0.20.1: begin() of the first fade sets the opacity copied by
-    # the next. These are the release's drawn frames, before cleanup.
-    fade = [1, .98855342, .95871434, .88596347, .73419342, .5, .26580658,
-            .11403653, .04128566, .01144658]
-    prefix = fade[:5] if window == "stagger" else []
-    with warnings.catch_warnings(record=True) as got:
-        warnings.simplefilter("always")
-        ev = Evaluated(pld_ir.exe, _group_pair(pair, window), tmp_path)
-    n = len(prefix) + len(fade)
-    assert len(ev.frames) == n + 6
-    assert [ev.visible("d", i) for i in range(n + 5)] == [True] * n + [False] * 5
-    alpha = [ev.style("d", i)[3] for i in range(n)]
-    warnings_here = [w for w in got if getattr(w.message, "code", None) == "PLAY_COWRITE_COMPOSED"]
-    if pair == "out-out" and window in ("same", "covered"):
-        np.testing.assert_allclose(alpha, fade, atol=1e-8)
-        assert not warnings_here
-    elif window == "stagger" and pair == "out-out":
-        # This sampling happens to agree; the later window does not
-        # cover the earlier window, so there is no structural proof.
-        np.testing.assert_allclose(alpha, prefix + fade, atol=1e-8)
-        assert len(warnings_here) == 1
-    else:
-        assert len(warnings_here) == 1
-        if pair == "in-out" and window not in ("short", "offset"):
-            # CE stays transparent once FadeOut starts. Exact, drawing
-            # FadeOut from the group's start value, is opaque there.
-            assert alpha[len(prefix)] == pytest.approx(1)
-            if not prefix:
-                assert "alpha 0" in str(warnings_here[0].message) and "1 to 0" in str(warnings_here[0].message)
-        if window == "short":
-            assert alpha[6] > .25  # CE still has the second FadeOut's 0
+def test_two_overlapping_fades_cannot_silently_pick_a_winner(pair, window, reverse):
+    from palladion.ir.diagnostics import DiagnosticError
+
+    with pytest.raises(DiagnosticError, match="PROPERTY_CONFLICT.*opacity.*FadeOut.*Succession"):
+        _group_pair(pair, window, reverse).to_wire()
 
 
-_COVER_FADES = {
-    "out_out_same": lambda d: (P.FadeOut(d), P.FadeOut(d)),
-    "out_out_covered": lambda d: (P.FadeOut(d, run_time=.5), P.FadeOut(d)),
-    "fill_out_same": lambda d: (d.animate.set_fill(opacity=.3), P.FadeOut(d)),
-}
+_FILL_FADE = {"listed": lambda d: (d.animate.set_fill(opacity=.3), P.FadeOut(d)),
+              "reversed": lambda d: (P.FadeOut(d), d.animate.set_fill(opacity=.3))}
 
 
-@pytest.mark.parametrize("case", sorted(_COVER_FADES))
-def test_siblings_covered_by_a_later_fade_are_unwarned_only_where_they_draw_manims_frames(
-        pld_ir, tmp_path, case):
-    # `cover_fades_manim.json`: the pinned Manim's drawn frames of these plays (its generator,
-    # `cover_fades_manim.py`, beside this file). Two writers that are siblings in one group,
-    # here inside a Sequential, are the flat form's, not the nested co-write's (AD18's named
-    # difference): it leaves them unwarned where the later fade covers an unchanged start
-    # (`cowrites._covered`), and that stands on these rows: unwarned, the exact build draws
-    # Manim's opacities, zeros included, to 1/255, and its visibility frame for frame.
-    import json
-    from pathlib import Path
-
-    record = json.loads((Path(__file__).with_name("cover_fades_manim.json")).read_text())[case]
+@pytest.mark.parametrize("order", sorted(_FILL_FADE))
+def test_a_fill_change_beside_a_fade_of_one_object_composes(pld_ir, tmp_path, order):
+    """The fill goes to 0.3 while the fade takes the whole dot to 0: the drawn fill opacity is
+    their product, the stroke's the fade's alone, and the dot is off after the group."""
     s = Scene(fps=10)
     d = P.Dot(key="d")
     s.add(d)
-    s.timeline = Sequential(P.AnimationGroup(*_COVER_FADES[case](d)), Wait(.5))
-    with warnings.catch_warnings(record=True) as got:
-        warnings.simplefilter("always")
-        ev = Evaluated(pld_ir.exe, s, tmp_path)
-    warned = [w for w in got if getattr(w.message, "code", None) == "PLAY_COWRITE_COMPOSED"]
-    assert len(ev.frames) >= len(record)
-    drawn = [(ev.style("d", i)[3], ev.style("d", i)[7], ev.visible("d", i)) for i in range(len(record))]
-    agree = all(vis == r[2] and (not vis or (abs(f - r[0]) <= 1 / 255 and abs(k - r[1]) <= 1 / 255))
-                for (f, k, vis), r in zip(drawn, record))
-    if not warned:
-        assert agree, (drawn, record)
-    assert case == "fill_out_same" or not warned
+    s.timeline = Sequential(P.AnimationGroup(*_FILL_FADE[order](d)), Wait(.5))
+    ev = _quiet(lambda: Evaluated(pld_ir.exe, s, tmp_path))
+    assert len(ev.frames) == 16
+    for i in range(15):
+        if i >= 10:
+            assert not ev.visible("d", i)
+            continue
+        p = P.smooth(i / 10)
+        assert ev.visible("d", i)
+        np.testing.assert_allclose(ev.style("d", i)[[3, 7]], [(1 - .7 * p) * (1 - p), 1 - p], atol=1e-9)
 
 
+@pytest.mark.parametrize("reverse", [False, True], ids=["listed", "reversed"])
 @pytest.mark.parametrize("window", ["same", "stagger"])
-def test_two_replacements_of_the_same_source_name_the_release_error(pld_ir, tmp_path, window):
-    # On CE 0.20.1 the second replace raises "Could not find Dot in
-    # scene" on cleanup. The exact build keeps both targets.
-    with pytest.warns(UserWarning, match="PLAY_COWRITE_COMPOSED.*raises.*cleanup.*two morph.*both targets"):
-        ev = Evaluated(pld_ir.exe, _group_pair("replace", window), tmp_path)
-    assert sorted(ev.drawn(len(ev.frames) - 2)) == ["a", "b"]
+def test_two_replacements_of_the_same_source_keep_both_targets(pld_ir, tmp_path, window, reverse):
+    ev = _quiet(lambda: Evaluated(pld_ir.exe, _group_pair("replace", window, reverse), tmp_path))
+    end = len(ev.frames) - 2
+    assert sorted(ev.drawn(end)) == ["a", "b"]
+    np.testing.assert_allclose([_box(ev, "a", end), _box(ev, "b", end)], [[0, 1, .16, .16], [2, 0, .16, .16]],
+                               atol=1e-9)

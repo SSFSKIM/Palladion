@@ -258,6 +258,15 @@ std::vector<std::uint32_t> RenderDelegate::read_entities(const frame::FrameOutpu
   return renderer_->read_entities(output, pixels);
 }
 
+std::optional<frame::PendingRead> RenderDelegate::read_async(const frame::FrameOutput& output, std::uint32_t buffers) {
+  return renderer_->read_async(output, buffers);
+}
+bool RenderDelegate::read_completed(const frame::PendingRead& read) { return renderer_->read_completed(read); }
+frame::ReadPixels RenderDelegate::map_read(const frame::PendingRead& read) { return renderer_->map_read(read); }
+void RenderDelegate::cancel_read(const frame::PendingRead& read) { renderer_->cancel_read(read); }
+void RenderDelegate::wait_read_released(std::uint32_t buffers) { renderer_->wait_read_released(buffers); }
+void RenderDelegate::trim_reads() { renderer_->trim_reads(); }
+
 // ------------------------------------------------------------------ render_frames
 
 RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package, std::span<const std::int64_t> frames,
@@ -310,6 +319,42 @@ RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package
   if (use_cache && o.cache_write) writer.emplace(*o.cache, width, height, o.may_store, o.cache_writers);
   // At most this many entries' pixels wait in `pending` behind a frame in flight.
   constexpr std::size_t kHeld = 4;
+  // The asynchronous store route (RenderOptions::cache_store_sync false): a stored frame's copy is
+  // submitted after its delivery and not waited for; its entry joins `stores`, which goes to the
+  // writer in frame order, each entry once its copy has completed (polled, never waited for, while
+  // frames are recorded), so the writers read the pixels in the read buffer. The renderer keeps
+  // `ring` read buffers: one per writer thread, which holds a buffer while it encodes, and two for
+  // the copies in flight. Mapping stays on this thread (rhi.h's threads: mapRead is a Device call).
+  struct Store {
+    std::int64_t frame;
+    ir::Hash render_key;
+    std::optional<frame::PendingRead> read;  // its copy, or
+    std::shared_ptr<frame::CpuFrame> cpu;    // the pixels the consumer read itself
+  };
+  std::deque<Store> stores;
+  const bool store_async = writer && !o.cache_store_sync;
+  const std::uint32_t ring = writer ? writer->counts().threads + 2 : 0;
+  // Queues the oldest store's entry, waiting for its copy when it has not completed. A copy that
+  // failed (FrameFailed, as read() throws) ends publication at its frame, as a failed read did.
+  auto retire_store = [&] {
+    Store s = std::move(stores.front());
+    stores.pop_front();
+    if (s.cpu) {
+      writer->push(s.frame, s.render_key, std::shared_ptr<const std::vector<std::uint8_t>>(s.cpu, &s.cpu->rgba8));
+      return;
+    }
+    frame::ReadPixels px;
+    try {
+      px = delegate.map_read(*s.read);
+    } catch (...) {
+      writer->end_before(s.frame);
+      throw;
+    }
+    writer->push(s.frame, s.render_key, std::move(px.pixels), px.row_bytes);
+  };
+  auto retire_completed = [&] {
+    while (!stores.empty() && (stores.front().cpu || delegate.read_completed(*stores.front().read))) retire_store();
+  };
 
   const std::function<const frame::CpuFrame&()> fetch = [&]() -> const frame::CpuFrame& {
     if (!last.have_cpu) {
@@ -339,6 +384,7 @@ RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package
         last.output = delegate.finish(*p.ticket);
         last.have_cpu = false;
         ++stats.rendered;
+        if (store_async) retire_completed();
         break;
       case FrameSource::Cached:
         --held;
@@ -361,15 +407,33 @@ RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package
     ++stats.frames;
     deliver(r);
     if (p.source == FrameSource::Rendered && writer && writer->accepting()) {
-      if (o.may_store && !o.may_store(p.frame))
+      if (o.may_store && !o.may_store(p.frame)) {
+        while (!stores.empty()) retire_store();  // the frames before it, in order
         writer->end_before(p.frame);  // nothing from this frame on is published
-      else
-      {
+      } else if (!store_async) {
         fetch();
         // The writer shares the pixels (no copy of the frame on this thread).
         writer->push(p.frame, p.render_key, std::shared_ptr<const std::vector<std::uint8_t>>(last.cpu, &last.cpu->rgba8));
+      } else if (last.have_cpu) {
+        stores.push_back({p.frame, p.render_key, std::nullopt, last.cpu});  // no second copy
+      } else {
+        for (;;) {
+          if (std::optional<frame::PendingRead> r = delegate.read_async(*last.output, ring)) {
+            stores.push_back({p.frame, p.render_key, *r, nullptr});
+            ++stats.cache_async_copies;
+            stats.readback_bytes += std::uint64_t(r->width) * r->height * 4;
+            break;
+          }
+          // Every read buffer is busy: copying (the oldest store's is waited for) or held by a writer.
+          ++stats.cache_ring_waits;
+          if (!stores.empty())
+            retire_store();
+          else
+            delegate.wait_read_released(ring);
+        }
       }
     }
+    if (store_async) retire_completed();
     if (writer) writer->publish_ready();
   };
   // Delivers the front frame and every frame behind it that needs no wait, before anything is
@@ -425,6 +489,7 @@ RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package
       while (!pending.empty() && !pending.front().ticket) deliver_front();
     }
     while (!pending.empty()) deliver_front();
+    while (!stores.empty()) retire_store();
   } catch (...) {
     // The renderer refuses a submit on a slot whose frame is unfinished, and the delegate
     // outlives this call (the daemon keeps one per preset): finish every frame still in flight.
@@ -434,11 +499,20 @@ RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package
         } catch (...) {
         }
     // What was published stays (each was known good); the staged tail is lost.
+    for (const Store& s : stores)
+      if (s.read) try {
+          delegate.cancel_read(*s.read);
+        } catch (...) {
+        }
+    stores.clear();
     if (writer) writer->finish(false);
+    if (store_async) delegate.trim_reads();
     throw;
   }
   if (writer) {
     writer->finish(true);  // the rest, in order, each while may_store holds
+    // Every read buffer is free once the writers are joined: none is kept between calls.
+    if (store_async) delegate.trim_reads();
     const EntryWriter::Counts c = writer->counts();
     stats.stored = c.published;
     stats.store_errors = c.errors;

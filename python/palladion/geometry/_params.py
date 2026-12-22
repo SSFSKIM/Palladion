@@ -47,28 +47,18 @@ class Params:
         return [*self.expression, *self.structural, *self.targets, *self.passed, *self.inert]
 
 
-def refuse_varying(cls_name: str, why: str, *values) -> None:
-    """AD3's guard at the author's line for what has no expression form, `why` naming
-    it, given the values that vary (an expression, or points holding one)."""
-    found = [c for v in values for c in (np.asarray(v, dtype=object).reshape(-1) if not isinstance(v, Expr) else [v])
-             if isinstance(c, Expr)]
+def refuse_varying(cls_name: str, why: str) -> None:
+    """AD3's guard at the author's line for what has no expression form, `why` naming it."""
     file, line = call_site()
-    timed = any(e.has_time for e in found)
-    raise DiagnosticError("TIME_VARYING_READ" if timed else "RUNTIME_INPUT_READ", why, file, line)
+    raise DiagnosticError("TIME_VARYING_READ", why, file, line)
 
 
-def _refuse_mobject(cls_name: str, name: str, decides: str, mobject) -> None:
+def _refuse_mobject(cls_name: str, name: str, decides: str) -> None:
     """AD3's guard, at the author's line: a parameter that decides structure was given a
     mobject that varies (an expression path, a path an expression moves, a live view)."""
-    found = []
-    if getattr(mobject, "_real", None) is None:  # a live view's reads follow the timeline: no points to read
-        found = [c for m in mobject.get_family() if getattr(m, "expression_points", False)
-                 for c in np.asarray(m.points, dtype=object).reshape(-1) if isinstance(c, Expr)]
-        found += [t for m in mobject.get_family() for t in getattr(m, "_T", ()) if isinstance(t, Expr)]
-    runtime = found and not any(e.has_time for e in found) and any(e.has_runtime_input for e in found)
     file, line = call_site()
     raise DiagnosticError(
-        "RUNTIME_INPUT_READ" if runtime else "TIME_VARYING_READ",
+        "TIME_VARYING_READ",
         f"{cls_name}'s `{name}` is given a mobject that varies (an expression path, a path an expression moves, or a "
         f"live view), but it decides {decides}, which is read from its points as numbers when the shape is built: "
         "give one built from numbers, and move or scale the shape as a whole", file, line)
@@ -76,13 +66,12 @@ def _refuse_mobject(cls_name: str, name: str, decides: str, mobject) -> None:
 
 def _refuse(cls_name: str, name: str, decides: str, value: Expr) -> None:
     """AD3's guard, at the author's line: a parameter that decides structure was given a
-    value that varies (with time or a runtime input) or has no single value."""
-    if value.has_time or value.has_runtime_input:
+    value that varies with time or has no single value."""
+    if value.has_time:
         file, line = call_site()
-        code, varies = (("TIME_VARYING_READ", "varies with time") if value.has_time else
-                        ("RUNTIME_INPUT_READ", "depends on a runtime input"))
         raise DiagnosticError(
-            code, f"{cls_name}'s `{name}` is given a value that {varies}, but it decides {decides}, which is "
+            "TIME_VARYING_READ",
+            f"{cls_name}'s `{name}` is given a value that varies with time, but it decides {decides}, which is "
             f"fixed when the shape is built: give it a number. For a shape whose {decides} changes as the scene "
             "runs, build one per value and animate from one to the next", file, line)
     raise TypeError(f"{cls_name}'s `{name}` decides {decides} and needs one number; it was given an expression "
@@ -96,7 +85,7 @@ def _number(v):
     if isinstance(v, Expr):
         e = fold(v)
         if isinstance(e, Expr):
-            if e.has_time or e.has_runtime_input or e.has_param or e.has_loop:
+            if e.has_time or e.has_param or e.has_loop:
                 raise _Varies(e)
             e = float(e)  # a constant expression: its read is allowed (I1)
         return (int(e) if float(e).is_integer() else float(e)), True
@@ -117,7 +106,7 @@ def _constants(v):
     from that number (the constant path, Manim's arithmetic). Returns `(value, changed)`."""
     if isinstance(v, Expr):
         e = fold(v)
-        if isinstance(e, Expr) and (e.has_time or e.has_runtime_input or e.has_param or e.has_loop):
+        if isinstance(e, Expr) and (e.has_time or e.has_param or e.has_loop):
             return v, False
         return float(e), True
     if isinstance(v, (list, tuple)) or (isinstance(v, np.ndarray) and v.dtype == object):
@@ -172,7 +161,7 @@ def classified(*, expression=(), structural: dict[str, str] | None = None, targe
                     given = ba.arguments[name]
                     for m in (given if isinstance(given, (list, tuple)) else (given,)):
                         if isinstance(m, Mobject) and _follows(m):
-                            _refuse_mobject(type(self).__name__, name, decides, m)
+                            _refuse_mobject(type(self).__name__, name, decides)
                     if c:
                         ba.arguments[name], changed = value, True
             for name in params.expression:  # a constant expression is the number it is
@@ -217,7 +206,7 @@ def _follows(v) -> bool:
     view (`.live`) of a mobject."""
     if isinstance(v, Expr):
         v = fold(v)
-        return isinstance(v, Expr) and (v.has_time or v.has_runtime_input or v.has_param or v.has_loop)
+        return isinstance(v, Expr) and (v.has_time or v.has_param or v.has_loop)
     if isinstance(v, Mobject):
         return getattr(v, "_real", None) is not None or any(
             getattr(m, "expression_points", False) or any(_follows(t) for t in getattr(m, "_T", ()))

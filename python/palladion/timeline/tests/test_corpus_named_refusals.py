@@ -147,7 +147,11 @@ def test_a_succession_whose_clock_maps_a_morph_names_the_sequential_which_builds
         g0, t2 = VGroup(x1), VGroup(t3)
         s.add(g0, x1)
         i_a3 = ReplacementTransform(g0, t2)
-        i_a4 = LaggedStart(FadeIn(x1), FadeOut(g0))  # 1.05 s: not whole frames
+        # Keep the non-integral duration without a second, independent
+        # error (fading x1 in and out over overlapping windows).
+        other = Dot()
+        s.add(other)
+        i_a4 = LaggedStart(FadeIn(x1), FadeOut(other))  # 1.05 s: not whole frames
         i_a7 = Sequential(i_a3, i_a4) if remedy else Succession(i_a3, i_a4)  # the remedy as worded
         s.timeline = Sequential(Succession(ReplacementTransform(x1, t1)), i_a7)
         return s, i_a7

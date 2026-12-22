@@ -208,6 +208,16 @@ void items(ir::PackageBuild& build, const PldTsResults& arena, const PldTsConten
   }
 }
 
+// Preserve the same tight Bézier extrema as the SDK's structure query. The
+// outline's control box can be larger. Publish only with a successful batch.
+void remember_ink(ir::PackageBuild& build, const Job& j, const PldTsContent& content, double units) {
+  if (!j.items) return;
+  auto& ink = build.glyph_ink[j.node];
+  ink.resize(content.item_count);
+  for (std::size_t i = 0; i < content.item_count; ++i)
+    for (std::size_t k = 0; k < 4; ++k) ink[i][k] = units * double(content.items[i].ink[k]);
+}
+
 // One node's outlines in frame units: each item's outline through its transform (em, y up),
 // scaled by the font size. Every item names an outline of the batch (result_of checks this first).
 std::vector<std::uint8_t> outlines(const PldTsResults& arena, const PldTsContent& content, double size) {
@@ -347,8 +357,10 @@ bool rewrite_typeset_results(ir::PackageBuild& build, std::span<const TypesetRew
     made.push_back(result_of(build, jobs[i], *r.arena, *r.content, r.units, resource_of[r.arena], diagnostics));
     if (!made.back()) return false;
   }
-  for (std::size_t i = 0; i < jobs.size(); ++i)
+  for (std::size_t i = 0; i < jobs.size(); ++i) {
+    remember_ink(build, jobs[i], *rewrites[i].content, rewrites[i].units);
     *slot[jobs[i].node] = std::move(made[i]);  // the replaced results' resources stay unreferenced
+  }
   return true;
 }
 
@@ -429,6 +441,10 @@ bool typeset_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics) {
   if (!ok) return false;
   S::ScenePackageT& pkg = build.object();
   if (!pkg.baked) pkg.baked = std::make_unique<S::BakedT>();
+  for (std::size_t q = 0; q < requests.size(); ++q) {
+    const Job& j = jobs[sent[q]];
+    remember_ink(build, j, arena.r->results[q].content, j.size);
+  }
   pkg.baked->typeset = std::move(results);
   return true;
 }

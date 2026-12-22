@@ -57,7 +57,7 @@ def _made(cls):
 def test_the_scan_finds_the_sdk_warnings():
     found = {name for _m, name in CLASSES}
     assert {"ScriptDroppedWarning", "BaseEditWarning", "PlainReadWarning",
-            "GenerationWarning", "PlayComposedWarning", "SurfaceKeywordWarning"} <= found
+            "GenerationWarning", "SurfaceKeywordWarning"} <= found
 
 
 @pytest.mark.parametrize("module,name", CLASSES, ids=[n for _m, n in CLASSES])

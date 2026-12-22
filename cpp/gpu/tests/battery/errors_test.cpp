@@ -681,18 +681,18 @@ TEST(ImageInitialisation, APlacedTextureFreedUnderArenaPressureWaitsForTheSubmis
     want.scratch = 4ull << 20;
     Admission b = d->admit(d->frameBudget(), want);
     ASSERT_FALSE(b.frame) << "the pool's bound did not hold";
-    EXPECT_FALSE(b.never) << b.what;
+    EXPECT_FALSE(b.refused.never()) << b.what;
     // The image only: the pressure step frees other idle chunks' memory under the flight, rightly.
     const uint64_t textures = releasedOf(testkit::DriverClass::Texture);
     ASSERT_LT(d->finished(), busy.serial) << "the flight initialising the image ended before the reclaim, held";
-    const uint64_t epoch = d->frameBudget().roomEpoch();
+    const uint64_t marks = detail::roomMarks(*d, d->frameBudget());
     ASSERT_TRUE(d->reclaim());  // under pressure: the idle chunk, the image kept in it first
     EXPECT_EQ(releasedOf(testkit::DriverClass::Texture), textures)
         << "the placed image was freed under the flight initialising it, held pending";
-    EXPECT_EQ(d->frameBudget().roomEpoch(), epoch) << "room came back while the image's initialisation was queued";
+    EXPECT_EQ(detail::roomMarks(*d, d->frameBudget()), marks) << "room came back while the image's initialisation was queued";
     b = d->admit(d->frameBudget(), want);
     EXPECT_FALSE(b.frame) << "admitted while the image's initialisation was queued";
-    EXPECT_FALSE(b.never) << b.what;
+    EXPECT_FALSE(b.refused.never()) << b.what;
     if (b.frame) b.frame->release();
     held.open();
     EXPECT_EQ(outcomeSaying(*d, held.first.serial, "the holding submission (placed texture)"), Outcome::Completed);

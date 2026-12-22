@@ -241,12 +241,12 @@ def test_a_staggered_chain_states_no_number() -> None:
     assert texts and all("moves it to" not in t and "may move it" in t for t in texts), texts
 
 
-def test_a_clip_two_chains_write_together_states_no_number() -> None:
-    """Two chains of one object in one group write one clip: neither view is its end."""
+def test_a_lagged_pair_with_a_handoff_knows_the_first_chains_endpoint() -> None:
+    """Two disjoint moves have separate clips: the first really does finish at this point."""
     d = P.Dot()
     s = _scene(d)
-    both = TL.AnimationGroup(d.animate.shift(P.RIGHT), d.animate.shift(P.UP))
+    both = TL.LaggedStart(d.animate.shift(P.RIGHT), d.animate.shift(P.UP), lag_ratio=1)
     x = d.get_left()
     s.timeline = TL.Sequential(both, P.Create(_line_at(x)))
     texts = [str(w.message) for w in named(s)]
-    assert texts and all("moves it to" not in t and "may move it" in t for t in texts), texts
+    assert any("moves it to (0.92, 0, 0)" in t for t in texts), texts

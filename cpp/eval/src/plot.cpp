@@ -34,7 +34,7 @@ PlotBreaks plot_breaks(const Program& program, double t0, double t1, const Box& 
     const PlotPiece r = stack.back();
     stack.pop_back();
     params[0] = Interval::of(r.t0, r.t1);
-    program.evaluate(Box{context.time, context.inputs, params, context.reads}, values);
+    program.evaluate(Box{context.time, params, context.reads}, values);
     ++evaluations;
     bool undefined = false, marked = false;
     for (const Interval& v : values) {
@@ -118,23 +118,39 @@ Interval sum(const Interval& a, const Interval& b) { return Interval::of(a.lo + 
 // midpoint off the chord by more than the tolerance splits at once: no certificate
 // can hold there.
 EvaluatedPath sample_curve(const Program& program, double t0, double t1, double seconds,
-                           std::span<const double> inputs, std::span<const double> reads, double tolerance,
-                           std::vector<double>* params) {
+                           std::span<const double> reads, double tolerance, std::vector<double>* params,
+                           std::span<const double> cuts) {
   EvaluatedPath out;
   if (params) params->clear();
   auto at = [&](double t, double xy[2]) {
     const double param[1] = {t};
-    program.evaluate(Point{seconds, inputs, param, reads}, std::span<double>(xy, 2));
+    program.evaluate(Point{seconds, param, reads}, std::span<double>(xy, 2));
   };
-  std::vector<Interval> input_box, read_box;
-  for (double v : inputs) input_box.push_back(Interval::point(v));
+  std::vector<Interval> read_box;
   for (double v : reads) read_box.push_back(Interval::point(v));  // a read at an instant is a point (AD6)
   const Interval none[1] = {};
   // A descending range is drawn in its own direction, as a SampledCurve's is.
   const bool descending = t1 < t0;
-  const PlotBreaks breaks = plot_breaks(program, std::min(t0, t1), std::max(t0, t1),
-                                        Box{Interval::point(seconds), input_box, none, read_box});
-  if (breaks.truncated) out.complete = false;
+  const Box box{Interval::point(seconds), none, read_box};
+  PlotBreaks breaks;
+  retained_spans(t0, t1, cuts, [&](double lo, double hi) {
+    auto part = plot_breaks(program, lo, hi, box);
+    if (part.truncated) out.complete = false;
+    // A declared endpoint belongs to the drawing even when the break search
+    // stops short of it. Keep it separate from the neighboring run; the
+    // writer drops a nonfinite point. Domain and trim ends get no such override.
+    if (!cuts.empty()) {
+      auto& pieces = part.pieces;
+      if ((pieces.empty() || pieces.front().t0 != lo) && std::binary_search(cuts.begin(), cuts.end(), lo))
+        pieces.insert(pieces.begin(), PlotPiece{lo, lo});
+      if ((pieces.empty() || pieces.back().t1 != hi) && std::binary_search(cuts.begin(), cuts.end(), hi))
+        pieces.push_back({hi, hi});
+    }
+    if (breaks.pieces.empty())
+      breaks.pieces = std::move(part.pieces);
+    else
+      breaks.pieces.insert(breaks.pieces.end(), part.pieces.begin(), part.pieces.end());
+  });
 
   struct Sample {
     double t, xy[2];
@@ -160,7 +176,7 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
       if (!std::isfinite(a.xy[j]) || !std::isfinite(b.xy[j])) return false;
     const double lo = std::min(a.t, b.t), hi = std::max(a.t, b.t), h = hi - lo;
     range[0] = Interval::of(lo, hi);
-    program.evaluate(Box{Interval::point(seconds), input_box, range, read_box}, std::span<IntervalDual>(enclosure, 2));
+    program.evaluate(Box{Interval::point(seconds), range, read_box}, std::span<IntervalDual>(enclosure, 2));
     for (const IntervalDual& e : enclosure)
       if (e.v.empty() || e.v.may_jump || e.v.may_be_nan) return false;
     // The chord, from the lower parameter's end.
@@ -235,7 +251,17 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
   };
   for (std::size_t k = 0; k < breaks.pieces.size(); ++k) {
     const PlotPiece& piece = breaks.pieces[descending ? breaks.pieces.size() - 1 - k : k];
-    if (!(piece.t0 < piece.t1)) continue;
+    if (!(piece.t0 < piece.t1)) {
+      // A declared endpoint isolated by a trim or automatic break: a dot, as in undashed_cut.
+      // The uncut degenerate domain keeps its original empty sampling.
+      if (!cuts.empty()) {
+        writer.lift();
+        const Sample dot = probe(piece.t0);
+        put(dot);
+        put(dot);
+      }
+      continue;
+    }
     const double from = descending ? piece.t1 : piece.t0, to = descending ? piece.t0 : piece.t1;
     std::vector<Sample> samples(kCurveSegments + 1);
     for (std::uint32_t i = 0; i <= kCurveSegments; ++i) {

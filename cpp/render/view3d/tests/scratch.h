@@ -15,10 +15,15 @@ inline gpu::Admission serial_admit(gpu::Device& d, const gpu::Reservation& r) {
   // This untimed serial probe has no concurrent admissions or outstanding
   // frames. A different size class can leave incompatible idle chunks in
   // the pool. One pressure reclaim is enough here; never spin on Never.
+  // The retry presents the refusal's lineage, so a device refusal it still
+  // meets is judged as a retry's (Never once nothing left could make room),
+  // not answered as an arrival's Wait.
   auto& budget = d.frameBudget();
   auto a = d.admit(budget, r);
-  if (a.frame || a.never || budget.used() || !d.reclaim()) return a;
-  return d.admit(budget, r);
+  if (a.frame || a.refused.never() || budget.used() || !d.reclaim()) return a;
+  auto retry = r;
+  retry.retryOf = a.refused.lineage();
+  return d.admit(budget, retry);
 }
 
 // Same binary, same allocator, same passes. Remove only the view's

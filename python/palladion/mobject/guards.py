@@ -23,8 +23,8 @@ case):
   The sentence the core's own refusal of `format()`, `round()` and `bool()` ends with
   is given to it the same way (`set_reactive_form`).
 
-A guarded value never reaches the core as a constant or an estimate. K1's two cases are
-the core's own (time, runtime input) and are listed here for the SDK's points. Later
+A guarded value never reaches the core as a constant or an estimate. K1's case is
+the core's own (time) and is listed here for the SDK's points. Later
 cases join with one `register` call beside the value that carries them and one row of
 the guard matrix (`mobject/tests/test_guard_matrix.py`): the container read
 (`UNFINISHED_LAYOUT_READ`, V8), the external-TeX width (`UNMATERIALIZED_EXTERNAL_TEX`, V6).
@@ -78,8 +78,6 @@ _BRANCH = ("for the larger or smaller of two values use `maximum(a, b)` / `minim
 CASES: dict[str, Case] = {
     "TIME_VARYING_READ": Case("TIME_VARYING_READ", lambda c: isinstance(c, Expr) and c.has_time,
                               "varies with time", _POINT),
-    "RUNTIME_INPUT_READ": Case("RUNTIME_INPUT_READ", lambda c: isinstance(c, Expr) and c.has_runtime_input,
-                               "depends on a runtime input", _POINT),
 }
 
 
@@ -147,15 +145,15 @@ def register(case: Case, *, replace: bool = False) -> Case:
     return case
 
 
-_K1 = ("TIME_VARYING_READ", "RUNTIME_INPUT_READ")
+_K1 = "TIME_VARYING_READ"
 
 
 def case_of(value) -> tuple[Case, object] | None:
     """The case `value` meets, with the component that meets it: registered cases first,
-    in registration order, then K1's two, as the core asks them on a scalar, so a
-    specific case wins over the broad ones whichever component carries it."""
+    in registration order, then K1's, as the core asks it on a scalar, so a
+    specific case wins over the broad one whichever component carries it."""
     components = _components(value)
-    order = [c for k, c in CASES.items() if k not in _K1] + [CASES[k] for k in _K1]
+    order = [c for k, c in CASES.items() if k != _K1] + [CASES[_K1]]
     for case in order:
         for c in components:
             if case.applies(c):

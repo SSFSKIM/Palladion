@@ -1,0 +1,344 @@
+#include "palladion/render/loop/outputs.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <stdexcept>
+#include <string>
+
+#include "palladion/graph/registry.h"
+#include "palladion/render/regions/composite.h"
+#include "palladion/shaders/pld_loop_shaders.h"
+
+namespace palladion::render::loop {
+namespace {
+
+using namespace graph;
+using U = std::uint32_t;
+namespace push = shaders::push::outputs;
+
+// The pushed blocks as record writes them, against the shader tool's layout of outputs.slang's.
+static_assert(sizeof(abi::Rgba8) == push::gRgba8::size && sizeof(abi::Rgba8) <= gpu::kPushBytes);
+static_assert(offsetof(abi::Rgba8, bytes) == push::gRgba8::offset::bytes);
+static_assert(offsetof(abi::Rgba8, width) == push::gRgba8::offset::width);
+static_assert(offsetof(abi::Rgba8, row0) == push::gRgba8::offset::row0);
+static_assert(offsetof(abi::Rgba8, rows) == push::gRgba8::offset::rows);
+static_assert(offsetof(abi::Rgba8, picture) == push::gRgba8::offset::picture);
+static_assert(sizeof(abi::Nv12) == push::gNv12::size && sizeof(abi::Nv12) <= gpu::kPushBytes);
+static_assert(offsetof(abi::Nv12, bytes) == push::gNv12::offset::bytes);
+static_assert(offsetof(abi::Nv12, src_width) == push::gNv12::offset::srcWidth);
+static_assert(offsetof(abi::Nv12, rows) == push::gNv12::offset::rows);
+static_assert(offsetof(abi::Nv12, pair0) == push::gNv12::offset::pair0);
+static_assert(offsetof(abi::Nv12, pairs) == push::gNv12::offset::pairs);
+static_assert(offsetof(abi::Nv12, picture) == push::gNv12::offset::picture);
+static_assert(sizeof(abi::Planes) == push::gPlanes::size && sizeof(abi::Planes) <= gpu::kPushBytes);
+static_assert(offsetof(abi::Planes, rows) == push::gPlanes::offset::rows);
+static_assert(offsetof(abi::Planes, width) == push::gPlanes::offset::width);
+static_assert(offsetof(abi::Planes, pair0) == push::gPlanes::offset::pair0);
+static_assert(offsetof(abi::Planes, picture) == push::gPlanes::offset::picture);
+static_assert(offsetof(abi::Planes, luma) == push::gPlanes::offset::luma);
+static_assert(offsetof(abi::Planes, chroma) == push::gPlanes::offset::chroma);
+
+constexpr U groups(std::uint64_t n, U size) { return U((n + size - 1) / size); }
+
+// The NV12 kernel's threads along x for one pair: its luma words (width / 2), then the most CbCr words a pair owns
+// (ceil(width / 4): a CbCr row of an even width starts at a word boundary or two bytes into one).
+constexpr std::uint64_t nv12_threads(U width) { return width / 2 + (width + 3) / 4; }
+
+abi::Rows rows_of(const VideoRows& v) {
+  abi::Rows r{};
+  for (int i = 0; i < 4; ++i) r.y[i] = v.y[i], r.cb[i] = v.cb[i], r.cr[i] = v.cr[i];
+  return r;
+}
+
+Fragment plan(OutputKind k, const PlanContext& pc) {
+  using enum gpu::Access;
+  PassTemplate p;
+  p.name = k == OutputKind::Rgba8 ? "rgba8" : k == OutputKind::Nv12 ? "nv12" : "planes";
+  p.uses.push_back({SlotRef::input(0), Read, gpu::kStageCompute});
+  if (k == OutputKind::Surface) {
+    p.uses.push_back({SlotRef::output(Port::Main, 0), Write, gpu::kStageCompute});
+    p.uses.push_back({SlotRef::output(Port::Main, 1), Write, gpu::kStageCompute});
+  } else {
+    p.uses.push_back({SlotRef::output(), Write, gpu::kStageCompute});
+  }
+  p.cost = output_cost(k, pc.device_class);
+  p.cut = CutAxis{output_axis(k), 1, std::nullopt};
+  Fragment f;
+  f.passes.push_back(std::move(p));
+  return f;
+}
+
+// The work counts: the axis (rows, or row pairs of the even extent), each unit's worst being itself, and the pixels the
+// pass computes, a unit's worst being its rows' (one row of the picture, or two of the even extent).
+Sizes sizes(OutputKind k, const SizeContext& c) {
+  Sizes s;
+  if (!c.width || !c.height) {
+    s.error = "an output kind of an empty picture";
+    return s;
+  }
+  if (k == OutputKind::Rgba8) {
+    s.counts = {{kRowsAxis, c.height, 1}, {kPixelsCount, std::uint64_t(c.width) * c.height, c.width}};
+    if (c.slot_bytes_limit && rgba8_bytes(c.width, c.height) > c.slot_bytes_limit)
+      s.error = "engine.out.rgba8 needs one contiguous slot of " + std::to_string(rgba8_bytes(c.width, c.height)) +
+                " bytes, past the slot limit";
+    return s;
+  }
+  const Extent e = even_extent(c.width, c.height);
+  s.counts = {{kPairsAxis, e.height / 2, 1}, {kPixelsCount, std::uint64_t(e.width) * e.height, 2ull * e.width}};
+  if (k == OutputKind::Nv12 && c.slot_bytes_limit && nv12_bytes(c.width, c.height) > c.slot_bytes_limit)
+    s.error = "engine.out.nv12 needs one contiguous slot of " + std::to_string(nv12_bytes(c.width, c.height)) +
+              " bytes, past the slot limit";
+  return s;
+}
+
+std::vector<std::vector<std::uint64_t>> outputs(OutputKind k, const SizeContext& c) {
+  if (k == OutputKind::Rgba8) return {{rgba8_bytes(c.width, c.height)}, {}};
+  if (k == OutputKind::Nv12) return {{nv12_bytes(c.width, c.height)}, {}};
+  return {{0, 0}, {}};  // the surface's planes are textures
+}
+
+// The texture a use of the pass binds (its slot's descriptor).
+const gpu::TextureDesc& texture_of(const RecordContext& c, U use) {
+  const gpu::PassDecl& p = c.graph.passes[c.pass];
+  return c.graph.slots[c.graph.uses[p.firstUse + c.uses[use].at(0)].slot].texture;
+}
+
+void record(OutputKind k, RecordContext& c) {
+  for (U u = 0; u < c.uses.size(); ++u)
+    if (c.uses[u].size() != 1) throw std::runtime_error(std::string(output_implementation(k)) + " received a split product");
+  auto* e = c.open();
+  if (!e) return;
+  const std::uint64_t begin = c.chunk.begin, end = c.chunk.end;
+  if (end <= begin) {
+    e->end();
+    return;
+  }
+  const U units = U(end - begin);
+  auto* pipeline = c.pipelines[0];
+  if (k == OutputKind::Rgba8) {
+    const abi::Rgba8 p{e->address(c.uses[1][0]), c.width, c.height, U(begin), units, e->handle(c.uses[0][0])};
+    e->dispatch(pipeline, &p, sizeof p, groups(c.width, abi::kRgba8Group[0]), groups(units, abi::kRgba8Group[1]));
+  } else {
+    const Extent x = even_extent(c.width, c.height);
+    const abi::Rows rows = rows_of(video_rows());
+    if (k == OutputKind::Nv12) {
+      abi::Nv12 p{};
+      p.bytes = e->address(c.uses[1][0]);
+      p.width = x.width;
+      p.height = x.height;
+      p.src_width = c.width;
+      p.src_height = c.height;
+      p.rows = rows;
+      p.pair0 = U(begin);
+      p.pairs = units;
+      p.picture = e->handle(c.uses[0][0]);
+      e->dispatch(pipeline, &p, sizeof p, groups(nv12_threads(x.width), abi::kNv12Group[0]),
+                  groups(units, abi::kNv12Group[1]));
+    } else {
+      // The surface's planes are the sink's. The engine refuses a surface that does not fit before it binds one
+      // (surface_refusal), so a binding of another extent here is a caller's broken contract: thrown rather than
+      // written past or short of (a record callback has no refusal to return).
+      const gpu::TextureDesc &luma = texture_of(c, 1), &chroma = texture_of(c, 2);
+      if (luma.width != x.width || luma.height != x.height || chroma.width != x.width / 2 || chroma.height != x.height / 2)
+        throw std::runtime_error("engine.out.surface: the surface's planes are " + std::to_string(luma.width) + "x" +
+                                 std::to_string(luma.height) + " and " + std::to_string(chroma.width) + "x" +
+                                 std::to_string(chroma.height) + ", not the picture's even extent " +
+                                 std::to_string(x.width) + "x" + std::to_string(x.height) + " and its half");
+      abi::Planes p{};
+      p.rows = rows;
+      p.width = x.width;
+      p.height = x.height;
+      p.src_width = c.width;
+      p.src_height = c.height;
+      p.pair0 = U(begin);
+      p.pairs = units;
+      p.picture = e->handle(c.uses[0][0]);
+      p.luma = e->handle(c.uses[1][0]);
+      p.chroma = e->handle(c.uses[2][0]);
+      e->dispatch(pipeline, &p, sizeof p, groups(x.width / 2, abi::kPlanesGroup[0]), groups(units, abi::kPlanesGroup[1]));
+    }
+  }
+  e->end();
+}
+
+constexpr Cost::Fs fs(std::uint64_t v) { return Cost::Fs::fs(v); }
+constexpr std::uint64_t kNs = 1'000'000;  // femtoseconds
+
+}  // namespace
+
+const char* output_implementation(OutputKind k) {
+  switch (k) {
+    case OutputKind::Rgba8: return "loop.out.rgba8";
+    case OutputKind::Nv12: return "loop.out.nv12";
+    case OutputKind::Surface: return "loop.out.surface";
+  }
+  return "?";
+}
+
+const char* output_form(OutputKind k) {
+  switch (k) {
+    case OutputKind::Rgba8: return kRgba8Form;
+    case OutputKind::Nv12: return kNv12Form;
+    case OutputKind::Surface: return kSurfaceForm;
+  }
+  return "?";
+}
+
+const char* output_axis(OutputKind k) { return k == OutputKind::Rgba8 ? kRowsAxis : kPairsAxis; }
+std::uint32_t output_rows_per_unit(OutputKind k) { return k == OutputKind::Rgba8 ? 1 : 2; }
+
+Extent even_extent(std::uint32_t width, std::uint32_t height) { return {width + (width & 1u), height + (height & 1u)}; }
+
+std::uint64_t rgba8_bytes(std::uint32_t width, std::uint32_t height) { return 4ull * width * height; }
+
+std::uint64_t nv12_bytes(std::uint32_t width, std::uint32_t height) {
+  const Extent e = even_extent(width, height);
+  const std::uint64_t bytes = std::uint64_t(e.width) * e.height * 3 / 2;
+  return (bytes + 3) / 4 * 4;
+}
+
+VideoRows video_rows() {
+  // kVideoTags (cpp/media/include/palladion/media/video.h): BT.709's luma weights Kr = 0.2126 and Kb = 0.0722, limited
+  // range (luma 219 codes from 16, chroma 224 about 128), applied to the sRGB-encoded R'G'B'. The rows as the present
+  // Converter's rows() makes them (cpp/media/src/convert.cpp): each coefficient in binary64, then rounded to binary32.
+  constexpr double kr = 0.2126, kb = 0.0722, kg = 1.0 - kr - kb;
+  constexpr double ys = 219.0, yo = 16.0, cs = 224.0;
+  // Cb = (B' - Y') / (2 (1 - kb)), Cr = (R' - Y') / (2 (1 - kr)), each in [-1/2, 1/2].
+  const double y[3] = {kr, kg, kb};
+  const double cb[3] = {-kr / (2 * (1 - kb)), -kg / (2 * (1 - kb)), 0.5};
+  const double cr[3] = {0.5, -kg / (2 * (1 - kr)), -kb / (2 * (1 - kr))};
+  VideoRows r{};
+  for (int i = 0; i < 3; ++i) {
+    r.y[i] = float(y[i] * ys);
+    r.cb[i] = float(cb[i] * cs);
+    r.cr[i] = float(cr[i] * cs);
+  }
+  r.y[3] = float(yo);
+  r.cb[3] = r.cr[3] = 128.0f;
+  return r;
+}
+
+// Each kind's estimate of one dispatch, per class: Provisional, conservative, until a timed row calibrates it (M2's
+// entry item; each sits on the provisional list of the loop's guard). Every term is a figure scaled from a measured one,
+// named here:
+//   fixed    apple_tile 6.5 us and vulkan_core 8 us: the high end of N3's L8 added dispatch costs, as engine.composite
+//            declares them (cpp/render/regions/src/composite.cpp).
+//   pixels   per texel of the extent the pass computes (the even extent for the NV12 kinds), its worst unit one unit's
+//            rows, from the bytes it moves:
+//     apple_tile, from the composite's Fold.Matrix rate on the mini (7aba48366: up to 898 ps a texel a step for a kernel
+//     moving about 132 bytes a texel a step), about 7 ps a byte, doubled for the code's eight-step search on each
+//     channel and margin:
+//       rgba8    20 bytes a texel (16 read, 4 written): 140 ps, declared 300 ps;
+//       nv12     each texel loaded and coded twice (its luma word and its CbCr word), 32 read and 1.5 written: 235 ps,
+//                declared 500 ps;
+//       surface  each texel loaded and coded once, 16 read and 1.5 written to the planes: 125 ps, declared 300 ps.
+//     vulkan_core, from the L4's direct RGBA32F readback (cpp/render/regions/tests/composite_gpu_test.cpp: 156.66 ms for
+//     4K including the composite, about 18.9 ns a texel for 16 bytes written to Readback memory, about 1.2 ns a byte
+//     written there):
+//       rgba8    4 bytes written to Readback: 4.7 ns, declared 6 ns;
+//       nv12     1.5 bytes written to Readback, each texel loaded twice: 1.8 ns, declared 3 ns;
+//       surface  device memory, not Readback: the composite's L4 rate (656 ps a texel a step, a heavier kernel), declared
+//                1 ns.
+// One dispatch a chunk (Cost::dispatches 1): record makes exactly one.
+Cost output_cost(OutputKind k, gpu::DeviceClass c) {
+  const bool apple = c == gpu::DeviceClass::AppleTile;
+  std::uint64_t pixel_fs = 0;
+  switch (k) {
+    case OutputKind::Rgba8: pixel_fs = apple ? 300'000 : 6 * kNs; break;
+    case OutputKind::Nv12: pixel_fs = apple ? 500'000 : 3 * kNs; break;
+    case OutputKind::Surface: pixel_fs = apple ? 300'000 : 1 * kNs; break;
+  }
+  Cost cost;
+  cost.fixed = fs(apple ? 6'500 * kNs : 8'000 * kNs);
+  cost.counts = {{kPixelsCount, fs(pixel_fs)}};
+  cost.dispatches = 1;
+  cost.provenance = Cost::Provenance::Provisional;
+  return cost;
+}
+
+void register_output_forms(Registry& r) {
+  std::string error;
+  auto require = [&](bool ok) {
+    if (!ok) throw std::logic_error("register_output_forms: " + error);
+  };
+  Component rgba8;
+  rgba8.name = "rgba8";
+  rgba8.kind = gpu::SlotKind::Bytes;
+  rgba8.record_bytes = 4;
+  rgba8.memory = gpu::Memory::Readback;
+  Component nv12 = rgba8;
+  nv12.name = "nv12";
+  Component luma;
+  luma.name = "luma";
+  luma.format = gpu::Format::R8Unorm;
+  luma.usage = gpu::kTexStorage;
+  Component chroma = luma;
+  chroma.name = "chroma";
+  chroma.format = gpu::Format::RG8Unorm;
+  require(r.add_form({kRgba8Form, {rgba8}, "", false}, &error));
+  require(r.add_form({kNv12Form, {nv12}, "", false}, &error));
+  require(r.add_form({kSurfaceForm, {luma, chroma}, "", true}, &error));
+}
+
+Implementation output_implementation_of(OutputKind k) {
+  auto module = shaders::outputs();
+  Implementation i;
+  i.kind = output_kind_id(k);
+  i.id = output_implementation(k);
+  i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
+  i.forms = {output_form(k), "", {{regions::kPicture}}};
+  i.exec.modules = {module};
+  const char* entry = k == OutputKind::Rgba8 ? "csRgba8" : k == OutputKind::Nv12 ? "csNv12" : "csPlanes";
+  i.exec.pipelines = {gpu::ComputePipelineDesc{module, entry, i.id}};
+  i.exec.plan = [k](std::span<const NodeShape>, const PlanContext& pc) { return plan(k, pc); };
+  i.exec.sizes = [k](const SizeContext& c) { return sizes(k, c); };
+  i.exec.outputs = [k](const SizeContext& c) { return outputs(k, c); };
+  i.exec.record = [k](RecordContext& c) { record(k, c); };
+  return i;
+}
+
+std::string surface_refusal(const Form& form, const gpu::Surface& surface, U width, U height) {
+  const std::string what = "the sink's surface for form '" + form.id + "'";
+  if (surface.planes() != form.components.size())
+    return what + " has " + std::to_string(surface.planes()) + " planes, not the form's " +
+           std::to_string(form.components.size());
+  for (std::size_t i = 0; i < form.components.size(); ++i) {
+    const Component& c = form.components[i];
+    const gpu::PlaneDesc& p = surface.plane(i);
+    const std::string plane = what + "'s plane " + std::to_string(i) + " ('" + c.name + "')";
+    if (p.kind != c.kind) return plane + " is not of the component's kind";
+    if (c.kind != gpu::SlotKind::Texture) continue;
+    if (p.texture.format != c.format)
+      return plane + " is of format " + std::to_string(int(p.texture.format)) + ", not the component's " +
+             std::to_string(int(c.format));
+    if ((p.texture.usage & c.usage) != c.usage) return plane + " lacks the component's usage";
+    // A component is one 2D texture of one level and one sample (the kernels' RWTexture2D): an array, a mip chain or
+    // a multisampled plane would bind a view of another type.
+    if (p.texture.layers != 1 || p.texture.levels != 1 || p.texture.samples != 1)
+      return plane + " has " + std::to_string(p.texture.layers) + " layers, " + std::to_string(p.texture.levels) +
+             " levels and " + std::to_string(p.texture.samples) + " samples, not one of each";
+  }
+  if (form.id == kSurfaceForm) {
+    const Extent x = even_extent(width, height);
+    const gpu::TextureDesc &luma = surface.plane(0).texture, &chroma = surface.plane(1).texture;
+    if (luma.width != x.width || luma.height != x.height || chroma.width != x.width / 2 ||
+        chroma.height != x.height / 2)
+      return what + " has planes " + std::to_string(luma.width) + "x" + std::to_string(luma.height) + " and " +
+             std::to_string(chroma.width) + "x" + std::to_string(chroma.height) + ", not the picture's even extent " +
+             std::to_string(x.width) + "x" + std::to_string(x.height) + " and its half";
+  }
+  return {};
+}
+
+void register_output_kinds(Registry& r) {
+  register_output_forms(r);
+  std::string error;
+  for (OutputKind k : {OutputKind::Rgba8, OutputKind::Nv12, OutputKind::Surface}) {
+    Implementation i = output_implementation_of(k);
+    bool ok = r.add_implementation(i, &error);
+    for (auto cls : i.classes) ok = ok && r.prefer(i.kind, cls, {i.id}, &error);
+    if (!ok) throw std::logic_error("register_output_kinds: " + error);
+  }
+}
+
+}  // namespace palladion::render::loop

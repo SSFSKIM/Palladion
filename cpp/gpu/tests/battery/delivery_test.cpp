@@ -338,7 +338,7 @@ TEST(Delivery, AReadbackHoldKeepsItsBytesWhileLaterFramesRun) {
     auto f = testkit::admit(*d, wg.g);
     auto r = d->record(f, wg.g);
     std::unique_ptr<ReadbackHold> hold;
-    r->onSegment([&](SegmentEvent&) { hold = r->holdReadback(wg.RB); });
+    r->onSegment([&](SegmentEvent&) { hold = r->holdReadback(wg.RB).hold; });
     const Serial s = recordAndSubmit(*d, r, wg.g, 0, *f, writeSalt(*write, 7));
     ASSERT_EQ(outcomeOf(*d, s), Outcome::Completed);
     d->wait(d->mark());

@@ -88,7 +88,8 @@ def test_a_replacement_writes_into_one_plain_group_only_at_cleanup():
     # The default Succession makes its own Group(x, g); replace would
     # write x there instead of in g. Choose the list whose edit we observe.
     lens = lens_for(g, timeline=Sequential(P.Succession(replace, inside, group=g), after))
-    assert lens.at(inside, g).nodes == (x.node, y.node)
+    # on the default clock the replacement hands over at its own end, before the Indicate
+    assert lens.at(inside, g).nodes == (z.node, y.node)
     assert lens.at(after, g).nodes == (z.node, y.node)
     assert lens.at(after, also).nodes == (x.node,)
     assert g.submobjects == [x, y]

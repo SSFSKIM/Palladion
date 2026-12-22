@@ -27,19 +27,18 @@ from palladion.mobject import CurvesAsSubmobjects, InWorld, ValueTracker, Vector
 from palladion.theme import DL, DOWN, DR, LEFT, ORIGIN, OUT, RIGHT, UL, UP, UR
 
 V = fb.PathVerb
-S = TL.Scene()
-R = S.core.runtime_input("radius", 1.0, min=0.5, max=3)
+R = X.time()
 
 
 class _At(X._Eval):
-    """An expression's value with its reads and runtime inputs bound by `env(leaf)`."""
+    """An expression's value with its reads and time bound by `env(leaf)`."""
 
     def __init__(self, env):
         super().__init__()
         self.env = env
 
     def value(self, e, frame):
-        if e.op in (Op.Read, Op.RuntimeInput, Op.Time):
+        if e.op in (Op.Read, Op.Time):
             return np.float64(self.env(e))
         return super().value(e, frame)
 
@@ -706,26 +705,21 @@ def test_a_point_replacement_on_a_view_is_refused_before_the_node_changes(view) 
 
 def test_next_to_with_an_expression_buff_moves_no_depth() -> None:
     s = TL.Scene()
-    r = s.core.runtime_input("buff", 0.5, min=0, max=1)
     p = VMobject(expression_points=True).set_points_as_corners([ORIGIN, RIGHT, UP, ORIGIN])
-    p.next_to(ORIGIN, RIGHT, buff=r)
+    p.next_to(ORIGIN, RIGHT, buff=R)
     assert all(not is_expr(c) and c == 0 for c in p.get_all_points()[:, 2])
     s.add(InWorld(p))
     s.to_wire()  # a horizontal move on an in-world plane: no depth to refuse
 
 
 def test_the_off_plane_check_classifies_symbolic_depths_without_reading_them() -> None:
-    def scene():
-        s = TL.Scene()
-        return s, s.core.runtime_input("depth", 1.0, min=0, max=2)
-
-    s, r = scene()
-    p = VMobject(expression_points=True).set_points_as_corners([ORIGIN, RIGHT, (0, 1, r), ORIGIN])
+    s = TL.Scene()
+    p = VMobject(expression_points=True).set_points_as_corners([ORIGIN, RIGHT, (0, 1, R), ORIGIN])
     s.add(InWorld(p))
     with pytest.raises(ValueError, match="depth varies with an expression.*InWorld of its own"):
-        s.to_wire()  # the plane's refusal with its rewrite, not a read of the runtime input
-    s, r = scene()
-    flat = VMobject(expression_points=True).set_points_as_corners([ORIGIN, RIGHT, (0, 1, r), ORIGIN])
+        s.to_wire()  # the plane's refusal with its rewrite, not a read of the expression
+    s = TL.Scene()
+    flat = VMobject(expression_points=True).set_points_as_corners([ORIGIN, RIGHT, (0, 1, R), ORIGIN])
     flat.node.scale = (1.0, 1.0, 0.0)  # the node flattens z: the points' depths draw nothing
     s.add(InWorld(flat))
     s.to_wire()

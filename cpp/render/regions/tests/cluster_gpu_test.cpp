@@ -112,7 +112,7 @@ void render(gpu::Device& d, gpu::Pipeline* pipeline, const Sheet& sheet, std::sp
 
   auto frame = testkit::admit(d, graph);
   ASSERT_TRUE(frame);
-  auto v = frame->stream(1, vertices.size()), i = frame->stream(2, indices.size());
+  auto v = frame->stream(1, vertices.size()).bytes, i = frame->stream(2, indices.size()).bytes;
   ASSERT_GE(v.size(), vertices.size());
   ASSERT_GE(i.size(), indices.size());
   std::memcpy(v.data(), vertices.data(), vertices.size());

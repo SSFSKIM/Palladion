@@ -1,0 +1,15 @@
+# N5's jobs (C12; docs/doperpowers/specs/2026-12-22-c12-n5-2d-function-design.md).
+
+[[job]]
+# Child F, the 2D function's oracle, on the CPU. Its unit tests (deep zoom, tiny floats, the tile
+# key's altered frames), then FD15's four fixtures, four frames each at 1080p and 4K, against the
+# exact-area reference, with a seam control that has to be caught
+# (cpp/render/coverage2d/tests/fixtures.py). Both parts run whichever fails. In no group: it runs
+# when named.
+name = "n5-function"
+hosts = ["mac", "linux"]
+needs = ["build"]
+run = '''t=0; ctest --preset release -R '^pld_coverage2d_test$' || t=$?
+f=0; python3 cpp/render/coverage2d/tests/fixtures.py --bin build/release/bin --json "$PALLADION_ARTIFACTS/n5-fixtures.json" || f=$?
+exit $(( t ? t : f ))'''
+timeout = 30

@@ -282,6 +282,20 @@ EntryWriter::EntryWriter(const FrameCache& cache, std::uint32_t width, std::uint
 EntryWriter::~EntryWriter() { finish(false); }
 
 void EntryWriter::push(std::int64_t frame, const ir::Hash& key, std::shared_ptr<const std::vector<std::uint8_t>> rgba8) {
+  const std::size_t bytes = rgba8 ? rgba8->size() : 0;
+  const std::uint8_t* first = rgba8 ? rgba8->data() : nullptr;
+  push_item(frame, key, std::shared_ptr<const std::uint8_t>(std::move(rgba8), first), bytes, std::size_t(width_) * 4);
+}
+
+void EntryWriter::push(std::int64_t frame, const ir::Hash& key, std::shared_ptr<const std::uint8_t> top_row,
+                       std::size_t row_bytes) {
+  if (row_bytes < std::size_t(width_) * 4) throw std::invalid_argument("EntryWriter::push: rows shorter than the frame");
+  const std::size_t bytes = height_ ? row_bytes * (height_ - 1) + std::size_t(width_) * 4 : 0;
+  push_item(frame, key, std::move(top_row), bytes, row_bytes);
+}
+
+void EntryWriter::push_item(std::int64_t frame, const ir::Hash& key, std::shared_ptr<const std::uint8_t> data,
+                            std::size_t bytes, std::size_t row_bytes) {
   // Only the waits on the writers count as push_wait (publication at the cap is publish_ms).
   const auto waited = [this](auto&& wait) {  // called with m_ held
     const auto t0 = std::chrono::steady_clock::now();
@@ -305,7 +319,7 @@ void EntryWriter::push(std::int64_t frame, const ir::Hash& key, std::shared_ptr<
   if (ended_ || stopped_ || closing_) return;
   const std::uint64_t seq = next_++;
   slots_.push_back({frame, key, State::Writing, {}});
-  queue_.push_back({seq, key, std::move(rgba8)});
+  queue_.push_back({seq, key, std::move(data), bytes, row_bytes});
   ready_.notify_one();
 }
 
@@ -336,8 +350,23 @@ void EntryWriter::work() {
     }
     std::string error;
     FrameCache::WriteCost cost;
-    std::optional<std::filesystem::path> tmp = cache_.stage(item.key, width_, height_, *item.rgba8, &error, &cost);
-    item.rgba8.reset();
+    std::span<const std::uint8_t> rgba8(item.data.get(), item.bytes);
+    const std::size_t tight = std::size_t(width_) * 4;
+    std::optional<std::filesystem::path> tmp;
+    try {
+      if (item.row_bytes != tight) {
+        // Rows of a GPU read buffer: the entry's are tightly packed (this thread's scratch, reused).
+        thread_local std::vector<std::uint8_t> packed;
+        packed.resize(tight * height_);
+        for (std::uint32_t y = 0; y < height_; ++y)
+          std::memcpy(packed.data() + y * tight, item.data.get() + y * item.row_bytes, tight);
+        rgba8 = packed;
+      }
+      tmp = cache_.stage(item.key, width_, height_, rgba8, &error, &cost);
+    } catch (const std::exception& e) {  // the scratch's allocation: a failed entry, as stage's own
+      error = e.what();
+    }
+    item.data.reset();  // the pixels go back (a read buffer, to its renderer) as soon as they are encoded
     std::lock_guard<std::mutex> l(m_);
     counts_.writers.hash_ms += cost.hash_ms;
     counts_.writers.zstd_ms += cost.zstd_ms;

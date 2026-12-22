@@ -165,11 +165,16 @@ def test_an_area_given_colours_moving_is_the_middle_of_their_gradient() -> None:
     assert area.get_fill_opacity() == 0.3
 
 
-def test_a_graph_that_needs_a_number_is_refused_at_moving_bounds() -> None:
+def test_a_graph_that_needs_a_number_keeps_its_samples_at_moving_bounds() -> None:
     ax = Axes()
     g = ax.plot(lambda x: math.sin(x))  # sampled at build
-    with pytest.raises(TypeError, match="numpy"):
-        ax.get_area(g, x_range=(0, Tracker().read("value")))
+    end = _tracker(1.)
+    area = ax.get_area(g, x_range=(0, end.read("value")))
+    for t in (1., 2.):
+        end.value = (t, 0.)
+        vertices = area._base_vertices()
+        assert vertices[:, 0].max() == pytest.approx(ax.c2p(t)[0])
+        assert vertices[-2, 1] == pytest.approx(ax.c2p(t, math.sin(t))[1], abs=3e-5)
 
 
 def _tracker(v: float) -> Tracker:
@@ -393,12 +398,9 @@ def test_the_reviews_inputs_on_placement_relative_to_the_axes() -> None:
 
 
 def test_a_bounded_area_whose_end_python_cannot_evaluate_is_built() -> None:
-    from palladion.timeline import Scene
-
     ax = Axes()
-    for end in (ax.live.get_right()[0], Scene().core.runtime_input("end", 1.0, max=5)):
-        area = ax.get_area(ax.plot(np.sin), x_range=(0, end), bounded_graph=ax.plot(np.cos))
-        assert isinstance(area.node, ExprPath)
+    area = ax.get_area(ax.plot(np.sin), x_range=(0, ax.live.get_right()[0]), bounded_graph=ax.plot(np.cos))
+    assert isinstance(area.node, ExprPath)
 
 
 def _signed_area(v) -> float:

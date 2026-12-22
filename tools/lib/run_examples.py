@@ -31,6 +31,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -70,6 +71,30 @@ def claim(d: Path) -> None:
 def selected(run: Path) -> list[Path]:
     """The files of a run's output directory a reader needs (KEPT), never a raw frame."""
     return sorted({f for pattern in KEPT for f in run.glob(pattern) if f.is_file() and not f.is_symlink()})
+
+
+def compact_sheet(png: bytes) -> bytes:
+    """A daemon sheet (cpp/daemon/jobs/src/png.cpp: one IDAT of stored deflate blocks, about 4.8 MB
+    at the examples' size) repacked at zlib level 3, scanlines and every other chunk unchanged; any
+    other PNG, or one that does not check, is returned as it is. The daemon stores for speed; the
+    gate transfers this job's --out from every host, so the job packs what it keeps."""
+    header = 8 + 12 + 13  # the signature and the IHDR chunk
+    if not png.startswith(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") or png[header + 4:header + 8] != b"IDAT":
+        return png
+    size = int.from_bytes(png[header:header + 4], "big")
+    end = header + 8 + size
+    if len(png) != end + 4 + 12 or png[end + 8:end + 12] != b"IEND":
+        return png
+    if zlib.crc32(png[header + 4:end]) != int.from_bytes(png[end:end + 4], "big"):
+        return png
+    try:
+        packed = zlib.compress(zlib.decompress(png[header + 8:end]), level=3)
+    except zlib.error:
+        return png
+    if len(packed) >= size:
+        return png
+    chunk = b"IDAT" + packed
+    return png[:header] + len(packed).to_bytes(4, "big") + chunk + zlib.crc32(chunk).to_bytes(4, "big") + png[end + 4:]
 
 
 def artifact_bytes(out: Path) -> int:
@@ -148,8 +173,11 @@ def main() -> int:
             if subprocess.run(picks, cwd=ROOT).returncode != 0:
                 failed.append(name)
 
-    # The whole job's selection, measured in scratch, against the room --out has left.
+    # The whole job's selection, measured in scratch, against the room --out has left; sheets are
+    # packed in scratch first (compact_sheet), after every check that reads them has run.
     picked = {name: selected(run) for name, run in runs.items()}
+    for f in (f for files in picked.values() for f in files if f.name.endswith(".sheet.png")):
+        f.write_bytes(compact_sheet(f.read_bytes()))
     size = (artifact_bytes(out_root) if out_root.exists() else 0) + sum(f.stat().st_size for files in picked.values() for f in files)
     fits = size <= ARTIFACT_CAP
     summaries = {name: json.dumps({"reason": f"the job's artifacts ({size} bytes) exceed the cap ({ARTIFACT_CAP} bytes)",

@@ -21,7 +21,7 @@ HOT="__ZNK9palladion4eval14SceneEvaluator8snapshotE snapshot
 __ZNK9palladion4eval12_GLOBAL__N_18Realizer3runE Realizer::run
 __ZN9palladion5curve6strokeERKNS0_4PathERKNS0_11StrokeStyleEf curve::stroke
 __ZN9palladion5scene6Worker8describeE Worker::describe"
-hot() { nm -defined-only "$1" > "$1.nm"; echo "$HOT" | while read -r p n; do awk -v p="$p" -v n="$n" 'index($3,p)==1 {printf " %s=%s", n, $1; exit}' "$1.nm"; done; echo; }
+hot() { nm --defined-only "$1" > "$1.nm"; echo "$HOT" | while read -r p n; do awk -v p="$p" -v n="$n" 'index($3,p)==1 {printf " %s=%s", n, $1; exit}' "$1.nm"; done; echo; }
 
 link_seeds() {  # link_seeds <seed>...: the seeds' links; 1 when one fails
   [ -x $B/bin/pld-scene ] || { log "no $B/bin/pld-scene: prep.sh build first"; return 1; }
@@ -30,8 +30,9 @@ link_seeds() {  # link_seeds <seed>...: the seeds' links; 1 when one fails
   case "$link" in *"-o bin/pld-scene "*) ;; *) log "CHECK FAILED: no '-o bin/pld-scene' in the release link"; return 1 ;; esac
   mkdir -p build/orderfile
   # The symbols: every text symbol the release link defines (external and not).
-  nm -defined-only $B/bin/pld-scene | awk '$2 == "t" || $2 == "T" {print $3}' | sort -u > build/orderfile/symbols.txt
+  nm --defined-only $B/bin/pld-scene | awk '$2 == "t" || $2 == "T" {print $3}' | sort -u > build/orderfile/symbols.txt
   log "order files over $(wc -l < build/orderfile/symbols.txt | tr -d ' ') text symbols of $B/bin/pld-scene"
+  [ -s build/orderfile/symbols.txt ] || { log "no text symbols read from $B/bin/pld-scene: every order file would be empty"; return 1; }
   for seed in "$@"; do
     d=$ROOT/build/orderfile/seeds/s$seed; mkdir -p "$d"
     shuffled "$seed" build/orderfile/symbols.txt "$d/order.txt"

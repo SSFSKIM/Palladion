@@ -152,6 +152,7 @@ class VMobject(VectorFamily, Mobject):
     _PATH = True
     n_points_per_cubic_curve = 4
     tolerance_for_point_equality = 1e-6
+    _breaks: tuple[int, ...] = ()  # point offsets of explicit pen lifts, even at coincident anchors
     expression_points = False  # a class whose points are expressions sets it (AD6)
 
     def __init__(self, fill_color=None, fill_opacity=None, stroke_color=None, stroke_opacity=None,
@@ -268,6 +269,15 @@ class VMobject(VectorFamily, Mobject):
         if _IN_CALL and (call := CALL.get()) is not None:
             return call.points(self)
         node = self.node
+        # Only a script shadow retains a mapped view. Its node must keep the
+        # original local path for live point reads; repeated ordinary reads at
+        # the same cut needn't multiply that path by the same matrix again.
+        if "_cut_view" in self.__dict__:
+            held = self._cut_view
+            key = (self._pts, node.stored("translation"), node.stored("angle"),
+                   node.stored("rotation"), node.stored("scale"))
+            if held is not None and all(x is y for x, y in zip(held[0], key)):
+                return held[1]
         T, c = [], np.zeros(3)
         for i, v in enumerate(node.base("translation")):
             e, c[i] = split_constant(v)
@@ -277,7 +287,10 @@ class VMobject(VectorFamily, Mobject):
             A = map_rows(A, linear_of(node))
         if c.any():
             A = map_rows(A, None, c)
-        return A, tuple(T)
+        result = A, tuple(T)
+        if "_cut_view" in self.__dict__:
+            self._cut_view = key, result
+        return result
 
     def _clear_transform(self) -> None:
         """Leaves the node only its translation's expression parts."""
@@ -421,18 +434,21 @@ class VMobject(VectorFamily, Mobject):
             return point(list(p)) if p.dtype == object else static(np.array(p, dtype=float))
         return point(list(_stack(to_scene(self, [(p.reshape(1, 3), T)]))[0]))
 
-    def _set_points(self, points, keep: bool = False) -> VMobject:
+    def _set_points(self, points, keep: bool = False, *, breaks: tuple[int, ...] | None = None) -> VMobject:
         """Numbers, or numbers and `Expr`s on an expression path (the shape's own Manim
         arithmetic gives either). New points drop the aliases; `keep` is for points made
         from the path's own as they read (reversed, repeated, appended to, subdivided),
         which keep the values the aliases name: the node's transform is folded first, so
-        those values are the path's own."""
+        those values are the path's own. Explicit breaks likewise survive
+        `keep` edits; an edit that remaps curves supplies their new offsets."""
         if keep:
             self._admit(points)  # refused before the fold writes anything
             self._fold()
         self._points = points
         if not keep:
             self._alias = self._alias_closed = frozenset()
+        if breaks is not None or not keep:
+            self._breaks = breaks or ()
         self._lower_to_node()
         return self
 
@@ -494,6 +510,8 @@ class VMobject(VectorFamily, Mobject):
             cut = idx[~_equal_2d(P[idx - 1], P[idx], tol)] if idx.size else idx
         else:
             cut = [i for i in idx if not _same(P[i - 1], P[i], 2, tol, alias=alias)]
+        if self._breaks:
+            cut = sorted(set(cut).union(self._breaks))
         bounds = [0, *[int(i) for i in cut], len(P)]
         return [(i1, i1 + 4 * ((i2 - i1) // 4)) for i1, i2 in zip(bounds[:-1], bounds[1:], strict=True)
                 if i2 - i1 >= 4]
@@ -662,7 +680,7 @@ class VMobject(VectorFamily, Mobject):
             points = self._points - about
             points = func(points)
             points += about
-            self._set_points(points)
+            self._set_points(points, breaks=self._breaks)
             return
         if L is None:
             raise TypeError(f"{type(self).__name__}: a map that is not linear cannot move a path whose position "
@@ -690,10 +708,12 @@ class VMobject(VectorFamily, Mobject):
         return self._pts[:, 2]
 
     def _repeat_points(self, count: int) -> None:
-        self._set_points(np.concatenate([self._points] * count), keep=True)
+        breaks = tuple(i * len(self._pts) + k for i in range(count) for k in self._breaks)
+        self._set_points(np.concatenate([self._points] * count), keep=True, breaks=breaks)
 
     def _reverse_points(self) -> None:
-        self._set_points(self._points[::-1], keep=True)
+        breaks = tuple(len(self._pts) - k for k in reversed(self._breaks))
+        self._set_points(self._points[::-1], keep=True, breaks=breaks)
 
     def _local_points(self, anchors: bool) -> np.ndarray:
         """The path's points in its node's own coordinates (what the engine draws under the
@@ -866,7 +886,9 @@ class VMobject(VectorFamily, Mobject):
         self._admit(points)  # refused before the aliases change
         self._alias = self._alias | vectorized_mobject._alias | draw
         self._alias_closed = self._alias_closed | vectorized_mobject._alias_closed | smooth
-        self._set_points(points, keep=True)
+        offset = len(points) - len(new)
+        breaks = self._breaks + tuple(offset + k for k in vectorized_mobject._breaks)
+        self._set_points(points, keep=True, breaks=breaks)
 
     def _scale_handles_own(self, factor: float) -> None:
         if len(self._points) < 4:
@@ -888,7 +910,7 @@ class VMobject(VectorFamily, Mobject):
 
     def _set_function_mapped(self, points) -> None:
         self._fold()
-        self._set_points(points)
+        self._set_points(points, breaks=self._breaks)
 
     # -- reading points (Manim's names) -------------------------------------------------
     def consider_points_equals(self, p0, p1) -> bool:
@@ -939,6 +961,8 @@ class VMobject(VectorFamily, Mobject):
         # an expression path's own points, whose values its aliases name; a constant path's as read
         P = self._pts if self._expression_path else self._points
         split = [n for n in range(4, len(P), 4) if not self.consider_points_equals(P[n - 1], P[n])]
+        if self._breaks:
+            split = sorted(set(split).union(self._breaks))
         bounds = [0, *split, len(P)]
         return [(i1, i2) for i1, i2 in zip(bounds[:-1], bounds[1:], strict=True) if i2 - i1 >= 4]
 
@@ -1036,13 +1060,22 @@ class VMobject(VectorFamily, Mobject):
         """Manim's: the point at proportion `alpha` of the path's length, by its curves'
         length table. A number outside [0, 1] raises, as Manim's does. An expression is
         a point of expressions (`proportion.py`, a choice over the curves); outside
-        [0, 1] it holds the nearer end, since an expression cannot raise at the frame."""
+        [0, 1] it holds the nearer end, since an expression cannot raise at the frame.
+        A single cubic (including a straight segment) needs no table and can have
+        moving control points. This is the cubic parameter, not true arc length."""
         alpha = fold(alpha)
-        if is_expr(alpha):  # a choice over the curves by the constant length table (V5's)
+        if not is_expr(alpha) and (alpha < 0 or alpha > 1):
+            raise ValueError(f"Alpha {alpha} not between 0 and 1.")
+        if self._points.dtype == object and len(self._points) == 4:
+            # One cubic needs no length table. Its residue is alpha even
+            # while its handles move; if it collapses every alpha agrees.
+            if is_expr(alpha):
+                alpha = X.minimum(X.maximum(alpha, 0.), 1.)
+            from .proportion import cubic
+            return self._world_point(np.asarray(cubic(self._points, alpha), dtype=object))
+        if is_expr(alpha):
             from .proportion import point_from_proportion
             return point_from_proportion(self, alpha)
-        if alpha < 0 or alpha > 1:
-            raise ValueError(f"Alpha {alpha} not between 0 and 1.")
         self.throw_error_if_no_points()
         if alpha == 1:
             return self.get_last_point()
@@ -1101,7 +1134,11 @@ class VMobject(VectorFamily, Mobject):
         new_points = self.insert_n_curves_to_point_list(n, self._points)
         if new_path_point is not None:
             new_points = np.concatenate([new_points, [new_path_point]])
-        return self._set_points(new_points, keep=True)
+        # bezier_remap assigns output curve j to input floor(j * old / new).
+        # The first output at an input break k is therefore ceil(k * new / old).
+        old, new = len(self._pts) // 4, len(new_points) // 4
+        breaks = tuple(4 * ((k // 4 * new + old - 1) // old) for k in self._breaks)
+        return self._set_points(new_points, keep=True, breaks=breaks)
 
     def insert_n_curves_to_point_list(self, n: int, points) -> np.ndarray:
         if len(points) == 1:
@@ -1119,7 +1156,7 @@ class VMobject(VectorFamily, Mobject):
             aliases = aliases[0] | draw, aliases[1] | smooth
             self._T = vmobject._T
             self._alias, self._alias_closed = self._alias | aliases[0], self._alias_closed | aliases[1]
-            return self._set_points(vmobject._points, keep=True)
+            return self._set_points(vmobject._points, keep=True, breaks=vmobject._breaks)
         num_curves = vmobject.get_num_curves()
         if num_curves == 0:
             return self
@@ -1135,7 +1172,9 @@ class VMobject(VectorFamily, Mobject):
             points[-4:] = mm.partial_bezier_points(vp[4 * upper_index:4 * (upper_index + 1)], 0, upper_residue)
         self._T = vmobject._T
         self._alias, self._alias_closed = self._alias | aliases[0], self._alias_closed | aliases[1]
-        return self._set_points(points, keep=True)
+        start = 4 * lower_index
+        breaks = tuple(k - start for k in vmobject._breaks if start < k <= 4 * upper_index)
+        return self._set_points(points, keep=True, breaks=breaks)
 
     def get_subcurve(self, a: float, b: float) -> VMobject:
         if self.is_closed() and a > b:
@@ -1158,7 +1197,8 @@ class VMobject(VectorFamily, Mobject):
         return mm.shoelace_direction(self._numbers(self._points[::4], "get_direction"))
 
     def reverse_direction(self) -> VMobject:
-        return self._set_points(self._points[::-1], keep=True)
+        self._reverse_points()
+        return self
 
     def force_direction(self, target_direction: str) -> VMobject:
         if target_direction not in ("CW", "CCW"):

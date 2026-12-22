@@ -8,7 +8,7 @@ namespace palladion::ir {
 namespace {
 
 TEST(Diagnostics, RegistryHoldsTheCodesOfG2) {
-  for (const char* c : {"RUNTIME_INPUT_IN_BAKED_SINK", "GRID_INFEASIBLE", "AMBIGUOUS_PREDECESSOR", "PROPERTY_CONFLICT"}) {
+  for (const char* c : {"GRID_INFEASIBLE", "AMBIGUOUS_PREDECESSOR", "PROPERTY_CONFLICT"}) {
     const DiagnosticCode* d = find_diagnostic_code(c);
     ASSERT_NE(d, nullptr) << c;
     EXPECT_EQ(d->severity, Severity::Error);

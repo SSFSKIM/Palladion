@@ -13,7 +13,7 @@ import pytest
 from palladion.ir import diagnostics, regen
 from palladion.ir import container
 
-G2_CODES = ["RUNTIME_INPUT_IN_BAKED_SINK", "GRID_INFEASIBLE", "AMBIGUOUS_PREDECESSOR", "PROPERTY_CONFLICT"]
+G2_CODES = ["GRID_INFEASIBLE", "AMBIGUOUS_PREDECESSOR", "PROPERTY_CONFLICT"]
 
 
 def test_registry_holds_the_codes_of_g2() -> None:

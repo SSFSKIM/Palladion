@@ -27,7 +27,7 @@
 //
 // The frame. Boxes, footprints and the clearance are in one frame: the 2D camera's view group's
 // coordinates where the node lies below it (package.fbs Composition.view_group; range.h's
-// coordinates), so a camera's value, constant, animated or driven by a slider, changes no choice;
+// coordinates), so a camera's value, constant or animated, changes no choice;
 // frame units elsewhere. A node and an obstacle on the two sides of the group, or an obstacle that
 // holds it, are refused (LAYOUT_UNSUPPORTED); so is an avoider whose box, or an obstacle whose
 // footprint, reads the camera (SinkReach), on either side of the group.
@@ -67,6 +67,7 @@ struct AvoidWork {
   std::uint64_t candidates = 0; // candidates tried, one per key pose and candidate
   std::uint64_t ranges = 0;     // ranges over which the node's box was tested against obstacles
   std::uint32_t places = 0;     // RangeEvaluator::place calls (one per avoiding node but the last)
+  std::uint64_t scenes = 0;     // scene evaluators made (RangeWork::scenes): one at most, whatever `nodes` is
   std::int64_t close_ns = 0;    // the package closed and the range evaluator made
   std::int64_t choose_ns = 0;   // candidates tried, per node in total
   std::int64_t place_ns = 0;    // place() calls in total

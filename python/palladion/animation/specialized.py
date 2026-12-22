@@ -25,7 +25,7 @@ from palladion.theme import constants as C
 from palladion.timeline.animation import Change, _handles_only
 from palladion.timeline.composition import LaggedStart
 
-from ._base import ManimGroup
+from ._base import ManimGroup, ScoreValue
 from ._direct import own_scale
 from .indication import child_key, key_copy
 from .recorded import Recorded
@@ -35,6 +35,8 @@ class _Restore(Recorded):
     """One copy's member, Manim's `Restore(mob)`: from the copy at `initial_width` about
     the focal point (its base paint is the start's) to the copy at full size there (the
     end's paint recorded on the chain)."""
+
+    focal_point = ScoreValue(vector=True)
 
     def __init__(self, copy, focal_point, initial_width: float, final_opacity: float, fill: bool, remover: bool):
         super().__init__(copy, introducer=True, remover=remover)
@@ -101,6 +103,8 @@ class Broadcast(ManimGroup, LaggedStart):
     The copies are made here, when the animation is constructed, as Manim makes them in
     its constructor: a member added to `mobject` after this line is in no copy, and the
     copies draw the family it had when the animation was built."""
+
+    focal_point = ScoreValue(vector=True)
 
     def __init__(self, mobject, focal_point=C.ORIGIN, n_mobs: int = 5, initial_opacity: float = 1,
                  final_opacity: float = 0, initial_width: float = 0.0, remover: bool = True, lag_ratio: float = 0.2,

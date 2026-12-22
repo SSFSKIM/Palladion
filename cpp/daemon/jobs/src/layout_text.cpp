@@ -31,7 +31,7 @@ std::optional<Giver> reach(const Container& c, const Member* as_item, const Cont
 TextSetting text_setting(std::uint32_t node, const Extent& e, const Member& m, const Container& in,
                          const std::optional<Giver>& reached) {
   if (!e.text) return {};
-  if (e.baseline) {
+  if (e.scale > 0) {
     if (std::optional<Giver> g = own_width(node, m, in)) return {Setting::Leaf, g};
     if (reached) return {Setting::Leaf, reached};
     return {};

@@ -1069,25 +1069,17 @@ def test_pause_is_written_as_a_frozen_wait_of_its_own_length(monkeypatch, d) -> 
     assert _lone_wait_frames(monkeypatch, TL.Wait(d, frozen_frame=True)) == int(d / (1 / 30))
 
 
-def test_the_three_rows_name_the_form_under_the_option() -> None:
-    """compat/table.py's rows for `wait_until`, `pause` and the `Wait` row's `stop_condition`
-    say what a translation writes under the option, one remedy each (the Wait row keeps the
-    default clock's `Hold()` beside it, one per clock); `wait_until` and `pause` raise with it."""
-    from palladion.compat.table import ROWS
+def test_historical_scenes_still_get_their_measured_wait_recipes() -> None:
+    from palladion.ir.diagnostics import DiagnosticError
 
-    clock = "under Manim's frame clock (`Scene(frame_clock=\"manim\")`), "
-    row = {(r.name, r.section): r.form for r in ROWS}
-    assert row["wait_until", "scenes"].endswith(
-        "For example: " + clock + "a `wait_until` that ran F frames is `Wait((F - 0.5) / fps, frozen_frame=False)`")
-    assert row["pause", "scenes"].endswith("For example: " + clock + "`pause(d)` is `Wait(d, frozen_frame=True)`")
-    assert row["Wait", "animations"].endswith(
-        "end an elastic `Hold()` at a cue; " + clock + "a wait with a `stop_condition` that ran F frames is "
-        "`Wait((F - 0.5) / fps, frozen_frame=False)`")
     s = TL.Scene(fps=30, frame_clock="manim")
-    for name, form in (("wait_until", "`Wait((F - 0.5) / fps, frozen_frame=False)`"),
-                       ("pause", "`Wait(d, frozen_frame=True)`")):
-        with pytest.raises(Exception, match=re.escape(form)):
-            getattr(s, name)(1)
+    measured = re.escape("`Wait((F - 0.5) / fps, frozen_frame=False)`")
+    with pytest.raises(DiagnosticError, match=measured):
+        s.wait_until(lambda: True)
+    with pytest.raises(DiagnosticError, match=measured):
+        s.wait(stop_condition=lambda: True)
+    with pytest.raises(DiagnosticError, match=re.escape("`Wait(d, frozen_frame=True)`")):
+        s.pause(1)
 
 
 # -- group timings in the release's float64 (review finding 1), and a Succession whose time
@@ -1970,14 +1962,10 @@ def test_a_succession_remover_before_its_last_member_is_refused(name, shape) -> 
         f": under {CLOCK} this build does not yet draw a remover inside a Succession the way the release does") + ".*")
 
 
-@pytest.mark.xfail(strict=True, reason="the remover restored at a Succession hand-off, on the default clock (issue #2, "
-                   "comment 7649985243; AD18's to fix): a remover member's end restore is placed at its own end, its "
-                   "removal at the Succession's clean-up, so the build draws it restored in between where the release "
-                   "keeps its end state. AD18's fix makes this pass: then take the mark off")
 def test_a_remover_at_a_succession_hand_off_keeps_its_end_state_on_the_default_clock(pld_ir) -> None:
     """handoff_restore.out: Succession(FadeOut(a, 0.5 s), Wait(0.5)) at 10 fps, a a red square of side 1 at (0, 0)
     on the scene, then a 0.1 s marker play. The release holds a at opacity 0 on frames 5-9 and takes it off at
-    frame 10; on the default clock this build draws it at 1 on frames 5-9 (section 10's known differences)."""
+    frame 10. On the default clock removal at frame 5 keeps it out of the picture throughout the wait."""
     want = [(m.group(1) == "on", float(m.group(2))) for m in re.finditer(
         r"^  frame \d+: a (on|off) opacity (\S+)$", (RUNS / "handoff_restore.out").read_text(), re.M)]
     assert len(want) == 11
@@ -3041,12 +3029,36 @@ def test_admitted_shapes_build_the_releases_frames_or_are_refused_by_name(pld_ir
     assert not bad, f"{block}: {len(bad)} frames differ, first {bad[0]}"
 
 
+# refused_default.out's digests of the branch's merge base with main (1a07ae137), but for two: a member
+# leaves at its own hand-off, not at the outer end (Circumscribe is itself a Succession; the hand-off
+# test checks that removal against the drawn frames). Retaken at schema 36, which has no runtime
+# inputs: each wire dumps equal to the one before it.
+_REFUSED_DEFAULT = {
+    "Succession in an AnimationGroup":
+        "76f0cf467bca1e57c22734b619da8d5e89acf9775ecaba65b51a22263a391fc5",
+    "AnimationGroup in a Succession":
+        "51c9b63e7ae2a9ef7f72f9452ab538fb4b642d26b456c33b4621a02a2c96ee57",
+    "AnimationGroup in an AnimationGroup":
+        "4ae920ac263e99eb52031667b686a0448eec4242047a2d7d5a2134f298fbebfc",
+    "Succession in a Succession":
+        "c0d987da70997acff42c3cc957432958b5f00b67cfa1617df76707ee30ebc32f",
+    "Circumscribe in an AnimationGroup":
+        "356098c89348760a89518497d8cb1c5b85a1c392e53692fa337ce1a4a09d3692",
+    "a Succession with a remover before its last member":
+        "1ed3128fb567190c8f2bfdfac4f291b8bb99232c5324c8621d3aafd17f418280",
+    "Blink":
+        "cb82cef9d8101dd09c00c3c79a207d36438fd3a447ac143d3ddeb6a87e80e7d3",
+    "a short MoveAlongPath before a writer of its path":
+        "b4848b8834b8c3ed46796dcd5a79218e63f88ac38bbf3ab7d95d160bac159133",
+}
+
+
 def test_the_shapes_refused_under_the_option_build_on_the_default_clock_as_on_the_base() -> None:
     """C3's condition (2026-12-12): part 1's refusals exist under frame_clock="manim" alone. Each refused
     shape and play of refused_default.py (a group in a group, either way and of either kind, a library
     composite in a group, a Succession with a remover before its last member, Blink, a short reader before a
     writer of what it reads) is refused under the option and builds on the default clock a wire equal, schema
-    version aside, to the base's (refused_default.out: the branch's merge base with main, 1a07ae137), drawn by
+    version aside, to the base's (`_REFUSED_DEFAULT`), drawn by
     the tree's presence (`listpresence.TREE`: the base's default; since C3 AD17's stage C the default is the
     scene-list model's arm, under which each builds too)."""
     import runpy
@@ -3055,11 +3067,7 @@ def test_the_shapes_refused_under_the_option_build_on_the_default_clock_as_on_th
 
     root = Path(__file__).resolve().parents[4]
     rel = RUNS.relative_to(root) / "refused_default.py"
-    base, here = {}, {}
-    for line in (RUNS / "refused_default.out").read_text().splitlines():
-        if line.startswith("base-1a07ae137 "):
-            name, digest = line[len("base-1a07ae137 "):].rsplit(": ", 1)
-            base[name] = digest
+    here = {}
     # run as the .out was made: the script from the repository's root (a wire's sites name files from there)
     tree = ("import runpy, sys\n"
             "import palladion.timeline.compile as C, palladion.timeline.listpresence as LP\n"
@@ -3072,7 +3080,7 @@ def test_the_shapes_refused_under_the_option_build_on_the_default_clock_as_on_th
     for line in out.stdout.splitlines():
         name, digest = line[len("now "):].rsplit(": ", 1)
         here[name] = digest
-    assert here == base
+    assert here == _REFUSED_DEFAULT
     for name, s in runpy.run_path(str(RUNS / "refused_default.py"))["shapes"]():
         s.to_wire()  # builds on the default clock, on the default arm
         s.frame_clock = "manim"

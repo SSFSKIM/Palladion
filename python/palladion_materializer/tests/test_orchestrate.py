@@ -70,6 +70,21 @@ def test_a_lock_that_cannot_be_read_for_the_push_stops_the_run(tmp_path, monkeyp
         assert not log.ok and log.steps[-1]["step"] == "stop" and "Permission denied" in log.stopped
 
 
+def test_a_rehearsal_is_never_taken_for_the_build(tmp_path):
+    """`--rehearse` exits 0 with its speech unbound: a silent package over estimated words."""
+    class Rehearsing(FakeBuilder):
+        def build(self):
+            b = super().build()
+            b.status, b.package = 0, tmp_path / "rehearsed"
+            return b
+
+    lock = tmp_path / "riemann.lock"
+    with _materializer(tmp_path) as m:
+        log = run(Rehearsing(lambda bound: ([speech(), image()], True), lock), m, lock)
+        assert not log.ok and "rehearsal" in log.stopped and not lock.exists()
+        assert [s["step"] for s in log.steps] == ["build", "stop"]
+
+
 def test_an_utterance_that_changes_once_bound_is_drift_and_nothing_is_spent_on_it(tmp_path):
     lock = tmp_path / "riemann.lock"
 

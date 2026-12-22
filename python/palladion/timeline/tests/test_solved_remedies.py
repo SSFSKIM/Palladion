@@ -9,6 +9,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import subprocess
+from functools import cache
 from pathlib import Path
 
 import pytest
@@ -19,6 +21,7 @@ from . import base_outcomes as B
 from .test_owners import _by_hand
 
 ROOT = Path(__file__).resolve().parents[4]
+_sources = cache(B.sources)  # immutable source strings and leaf names; each compile gets a fresh namespace
 MOVED = json.loads(Path(__file__).with_name("base_outcomes.json").read_text())["outcomes"]
 
 # (case, remedy, [(written, rewritten), ...] as the refusal's text words it, and the outcome after it:
@@ -56,7 +59,7 @@ _TAIL = "\nfor _n in _leaves:\n    globals()[_n].node.key = _n\n_wire = s.to_wir
 def _run(monkeypatch, name: str, source: str):
     """The scene's compile: (None, its namespace) where it builds, else (the refusal, its namespace)."""
     monkeypatch.chdir(ROOT)  # sites name files from the working directory, as the recorded run's do
-    ns: dict = {"_leaves": B.sources()[name]["leaves"]}
+    ns: dict = {"_leaves": _sources()[name]["leaves"]}
     try:
         exec(compile(source + _TAIL, f"<{name}>", "exec"), ns)  # noqa: S102
     except ImportError:
@@ -72,9 +75,9 @@ def _recorded(err) -> str:  # `base_outcomes.outcome`'s record of a refusal
 
 @pytest.mark.parametrize("name,remedy,edits,code", EDITS, ids=[f"{e[0]}-{e[1]}" for e in EDITS])
 def test_a_remedy_as_worded_gets_past_its_refusal(monkeypatch, needs_solver, name, remedy, edits, code) -> None:
-    before, _ = _run(monkeypatch, name, B.sources()[name]["source"])
+    before, _ = _run(monkeypatch, name, _sources()[name]["source"])
     assert before is not None and _recorded(before) == MOVED[name], f"{name} no longer meets its recorded refusal"
-    source = B.sources()[name]["source"]
+    source = _sources()[name]["source"]
     for written, rewritten in edits:
         assert source.count(written) == 1, (name, written)
         source = source.replace(written, rewritten)
@@ -86,13 +89,20 @@ def test_a_remedy_as_worded_gets_past_its_refusal(monkeypatch, needs_solver, nam
         assert type(err).__name__ == code[0] and str(err).startswith(code[1]), f"{type(err).__name__}: {err}"
 
 
-def test_the_owner_refusal_satisfied_by_hand_gets_past_it(monkeypatch, needs_solver) -> None:
-    """own0843: the later ReplacementTransform names g1 after Manim's clean-up replaced its
-    member x1. With Manim's members written out in its place, as the message lists them
-    (`test_owners._by_hand`), the scene gets past that refusal. It then reaches the morph
-    opacity refusal of the ReplacementTransform beside the FadeIn of its source."""
+def test_the_owner_refusal_satisfied_by_hand_gets_past_it(monkeypatch, needs_solver, pld_ir) -> None:
+    """Two branches try to replace x1 at the same cut. Playing the branch
+    that brings x1 back first resolves it; the opposite order exposes a
+    changed collection whose new membership can be named explicitly."""
     name = "own0843"
-    source = B.sources()[name]["source"]
+    source = _sources()[name]["source"]
+    err, _ = _run(monkeypatch, name, source)
+    assert isinstance(err, O.OwnerRefused) and err.kind == "unresolved"
+    assert "same source" in str(err) and "Sequential" in str(err), str(err)
+    assert _recorded(err) == MOVED[name]
+
+    pair = "Parallel(i_a4, i_a5)"
+    _package(monkeypatch, name, source.replace(pair, "i_a4, i_a5"), pld_ir)
+    source = source.replace(pair, "i_a5, i_a4")
     met = []
     for _ in range(3):
         err, ns = _run(monkeypatch, name, source)
@@ -104,8 +114,45 @@ def test_the_owner_refusal_satisfied_by_hand_gets_past_it(monkeypatch, needs_sol
         source = source.replace(line.group(0), f"{handle} = {_by_hand(line.group(1), err, ns)}")
     else:
         pytest.fail(f"{name}: still refused after three owners written by hand: {met[-1]}")
-    assert met and _recorded(met[0]) == MOVED[name], f"{name} no longer meets the recorded owner refusal"
-    assert isinstance(err, NotImplementedError) and str(err) == (
-        "ReplacementTransform at <own0843>:16: FadeIn changes its source's opacity while it plays; a morph's "
-        "opacity changing during it is not supported yet. Fade before the morph, or fade the result after it"), \
-        f"{type(err).__name__}: {err}"
+    assert met and err is None, str(err)
+
+
+# Group numbers in the recorded scripts, not line numbers. Four scripts also
+# have conflicting Parallels outside the group (already rejected by the
+# engine on trunk). Separate those too: a valid wire alone isn't a remedy.
+CONFLICTS = {
+    "gen0204": (8,), "gen0309": (3,), "own0063": (5,), "own0116": (3,), "own0152": (8,),
+    "own0183": (5,), "own0311": (3, 10), "own0432": (7,), "own0434": (4,), "own0558": (5,),
+    "own0750": (3,), "own0775": (6, 9), "own0784": (3,),
+}
+
+
+def _package(monkeypatch, name, source, pld_ir):
+    err, ns = _run(monkeypatch, name, source)
+    assert err is None, str(err)
+    wire = pld_ir.tmp / "fixed.wire"
+    wire.write_bytes(ns["_wire"])
+    built = subprocess.run([pld_ir.exe, "build", wire, "-o", pld_ir.tmp / "fixed.pldn"], capture_output=True, text=True)
+    assert built.returncode == 0, built.stderr
+
+
+@pytest.mark.parametrize("name", CONFLICTS)
+def test_separating_conflicting_writers_builds_a_package(monkeypatch, needs_solver, name, pld_ir):
+    source = _sources()[name]["source"]
+    err, _ = _run(monkeypatch, name, source)
+    assert getattr(err, "code", None) == "PROPERTY_CONFLICT" and "Succession" in str(err), str(err)
+    for n in CONFLICTS[name]:
+        source, count = re.subn(rf"i_a{n} = (?:LaggedStart|AnimationGroup)\(", f"i_a{n} = Succession(", source)
+        assert count == 1
+    if name in {"gen0204", "own0311", "own0434", "own0775"}:
+        source = source.replace("Parallel(", "Sequential(")
+    _package(monkeypatch, name, source, pld_ir)
+
+
+def test_separating_two_removals_with_overlapping_windows_builds_without_the_solver(monkeypatch, windows_route, pld_ir):
+    from palladion.timeline.scenelist import OrderRefused
+
+    source = _sources()["own0348"]["source"]
+    err, _ = _run(monkeypatch, "own0348", source)
+    assert isinstance(err, OrderRefused) and "LaggedStart" in str(err) and "Succession" in str(err)
+    _package(monkeypatch, "own0348", source.replace("Parallel(i_a7, i_a10)", "Sequential(i_a7, i_a10)"), pld_ir)

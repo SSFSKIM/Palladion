@@ -236,14 +236,18 @@ KEPT = {
 # -- forms ---------------------------------------------------------------------------------
 # A form to write, added to (or, for an empty note, standing for) a raising row's note.
 # Keyed by (section, family), or by (section, family, name) for one name.
+_SCENE_TIME = (
+    "`from palladion import expr`, then use `expr.time()` for live seconds, not a Python number. To follow a beat, "
+    "sequence the next play or use `next_clip.at(beat.end)` in a parallel timeline")
 EXAMPLES = {
     ("methods", "timeline"): "scene.timeline = Sequential(FadeIn(a), Wait(1), Parallel(FadeIn(b), FadeIn(c)))",
     ("scenes", "Scene: timeline"): "scene.timeline = Sequential(FadeIn(a), Wait(1), Parallel(FadeIn(b), FadeIn(c)))",
     ("scenes", "Scene: timeline", "wait_until"): (
-        "under Manim's frame clock (`Scene(frame_clock=\"manim\")`), a `wait_until` that ran F frames is "
-        "`Wait((F - 0.5) / fps, frozen_frame=False)`"),
+        "use `scene.wait(F / fps)` for a known count of F frames, or `Hold().until(cue)` on the timeline "
+        "for a known cue. A package cannot poll a Python condition"),
     ("scenes", "Scene: timeline", "pause"): (
-        "under Manim's frame clock (`Scene(frame_clock=\"manim\")`), `pause(d)` is `Wait(d, frozen_frame=True)`"),
+        "use `scene.wait(d)` to let d seconds pass. Live motion continues; to freeze it, hold its controls explicitly"),
+    ("scenes", "Scene: timeline", "time"): _SCENE_TIME,
     ("hooks", "scene-construct"): "scene = Scene(); scene.add(...); scene.timeline = Sequential(...); run(scene)",
     ("scenes", "Scene: body"): "scene = Scene(); scene.add(...); scene.timeline = Sequential(...); run(scene)",
     ("animations", "base and timing", "Animation"): (
@@ -260,13 +264,7 @@ EXAMPLES = {
         "`offset = dot.get_center() - sq.get_center(); dot.always.move_to(sq.live.get_center() + offset)` "
         "keeps `dot` at its offset from `sq` from the line it is written, for the rest of the scene (Manim's "
         "stops with the animation)"),
-    ("methods", "renderer"): (
-        "keep the time in the script, under `Scene(frame_clock=\"manim\")`, each length raised to one frame "
-        "(`1 / fps`) where it is shorter, as Manim's `validate_run_time` raises it: add "
-        "`len(np.arange(0, run_time, 1 / fps)) / fps` for each play, and `int(d / (1 / fps)) / fps` for a static "
-        "`Wait(d)`, which is one with `frozen_frame=True`, or with no `frozen_frame` while no mobject of the scene "
-        "has a time-based updater (one that takes `dt`) and nothing stops it early; any other wait counts as a play "
-        "(`frozen_frame=False` included)"),
+    ("methods", "renderer"): _SCENE_TIME,
     ("methods", "updaters"): (
         "an updater is attached with `mob.add_updater(fn)` (at the scene's start) or `AddUpdater(mob, fn)` (during "
         "the scene); what is attached is not read back or stepped by hand"),

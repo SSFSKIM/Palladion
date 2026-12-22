@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "harness.h"
+#include "take.h"
 #include "palladion/gpu/gpu.h"
 #include "palladion/graph/registry.h"
 
@@ -122,7 +123,9 @@ struct Dispatched {
     bool hardware = false;
   };
   std::vector<RunDigest> runs;
-  double first_ms = 0;       // the first run's wall time: a creation left undone would land here
+  /// The first run's wall time (take.h, ColdSample): a creation left undone would land here. None where the first run
+  /// failed or waited for room; no later, warmed run stands in for it.
+  ColdSample first;
   std::string error;         // the first run that failed, and why
 };
 Dispatched dispatch_every(const Exec& ex);

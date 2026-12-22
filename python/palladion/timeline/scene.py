@@ -60,7 +60,7 @@ def scenes() -> list:
 class Scene:
     # The SDK's declarations and settings are part of the score. A scene subclass
     # can still carry its author's own Python state between callbacks.
-    _SETTINGS = ("plane_lines", "frame_clock", "core", "lock_dir", "blob_store", "narrations", "generated")
+    _SETTINGS = ("plane_lines", "frame_clock", "core", "lock_dir", "blob_store", "rehearse", "narrations", "generated")
 
     def __setattr__(self, name, value):
         if name in self._SETTINGS:
@@ -143,6 +143,9 @@ class Scene:
         # The materializer is imported only by a scene that narrates, so core-only callers
         # of `palladion` need nothing beyond `python/` on their path.
         self._blob_store = None
+        # Whether an unbound narration gets estimated words over silence (`--rehearse`). None:
+        # as this process's command line says; set it before `narrate`, as a caller of `run(argv)` does.
+        self.rehearse: bool | None = None
         self._tex_measurements: dict = {}  # construct runs once; its measured literals survive every hand-over
         _made.append(weakref.ref(self, _made.remove))
 
@@ -176,6 +179,13 @@ class Scene:
         if not self._lock_read:
             self._lock_dir, self._lock_read = Path(self._lock_dir).absolute(), True  # `..` kept: looked up as written
         return self._lock_dir
+
+    def _rehearsing(self) -> bool:
+        if self.rehearse is None:
+            from palladion.narration.rehearsal import asked_for
+
+            return asked_for()
+        return bool(self.rehearse)
 
     def _lock_sources(self):
         """`(lock_dir, store)` as `_lock_dir_read()` and `blob_store` would give them, changing
@@ -305,16 +315,14 @@ class Scene:
         A `stop_condition` is Python asked each frame, which a package does not run: refused,
         naming its form."""
         _guard_score("Scene.wait")
-        from palladion.compat import idioms as _idioms
 
         from .animation import Wait
 
         self._require_active_script("wait")
         if stop_condition is not None:
-            r = _idioms.row("Scene", "wait_until")
+            r = idioms.scene_row(self, idioms.row("Scene", "wait_until"))
             file, line = call_site()
-            raise DiagnosticError("MANIM_IDIOM", f"`scene.wait(stop_condition=...)` is Python asked at each frame, "
-                                                 f"which a package does not run: {r.form}.", file, line)
+            raise DiagnosticError("MANIM_IDIOM", f"`scene.wait(stop_condition=...)`: {r.form}.", file, line)
         if self._timeline is not None:
             _refuse_both(call_site(), None, played_first=False)
         self._append(Wait(duration, frozen_frame=frozen_frame), call_site())
@@ -790,7 +798,7 @@ class Scene:
         malformed = [d for d in self._declared if d.malformed is not None]
         if malformed:
             raise MalformedLockEntry(malformed)
-        unbound = [n for n in self.narrations if not n.bound]
+        unbound = [n for n in self.narrations if n.entry is None]
         if unbound:
             raise UnboundSpeech(unbound)
         rejected = [g for g in self.generated if g.rejected]

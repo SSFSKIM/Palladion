@@ -236,7 +236,8 @@ def test_the_verifier_reads_every_table_of_the_schema():
     schema = verify.daemon_schema(protocol.SCHEMA_DIR)
     import re
     assert sorted(schema.tables) == sorted(re.findall(r"^table (\w+)", text, re.M))
-    assert schema.structs == {"Ink": (16, 4), "SyntaxNode": (16, 4), "MeasuredItem": (76, 4)}
+    assert schema.structs == {"Ink": (16, 4), "SyntaxNode": (16, 4), "MeasuredItem": (76, 4),
+                              "MeasuredBox": (56, 8), "LayoutInk": (40, 8)}
     assert [f for f, _t in schema.tables["Result"]] == ["request", "status", "message", "payload", "resources"]
 
 

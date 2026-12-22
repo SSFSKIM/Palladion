@@ -6,6 +6,7 @@
 // concurrency tests the thread-sanitize job runs (ci/jobs.d/n4-loop.toml).
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <chrono>
@@ -22,8 +23,26 @@
 
 namespace palladion::render::loop {
 
-// The engine's test seam (Engine's friend): a hook between a commit's check and the posting of its answer.
+// The engine's test seams: refusal evidence, ticket lifetimes and the gap after a commit check.
 struct EngineTestPeer {
+  static bool reclaimFreed(const gpu::Reclaimed& r) { return Engine::reclaimFreed(r); }
+  static void handoff(Engine& e, const gpu::RoomTicket& ticket) {
+    e.registerPlacement({}, ticket);
+    Event a;
+    a.kind = Event::Kind::Recorded;
+    a.refusal = Refusal::Bind;
+    a.flag = true;
+    e.post(a);
+  }
+  static void probe(Engine& e) {
+    Effect x;
+    x.kind = Effect::Kind::Reclaim;
+    x.flag = true;
+    e.execSched(x);
+  }
+  static std::string lastStageRefusal(const Engine& e) { return e.lastStageRefusal(); }
+  static void callLastStageWaiter(Engine& e) { e.callLastStageWaiter(); }
+  static std::uint64_t productTicketsOutstanding(const Engine& e) { return e.productTicketsOutstanding(); }
   static void onCommitChecked(Engine& e, std::function<void(std::uint32_t, AttemptId, CommitResult)> f) {
     e.onCommitChecked_ = std::move(f);
   }
@@ -32,6 +51,28 @@ namespace {
 
 using namespace std::chrono_literals;
 using graph::test::World;
+
+// Treating permission, pressure, a parked free or a speculative rollback as progress can prevent the pool
+// fallback forever. A step can also finish an older free without starting a new one.
+TEST(TraceLoop, ReclaimCountsOnlyCompletedReturns) {
+  gpu::Reclaimed r;
+  r.allowed = true;
+  EXPECT_FALSE(EngineTestPeer::reclaimFreed(r));
+  r.pressure = true;
+  r.deferredBytes[0] = 64;
+  EXPECT_FALSE(EngineTestPeer::reclaimFreed(r));
+  r.pressure = false;
+  r.deferredBytes[0] = 0;
+  r.speculativeBytes = 64;
+  r.frameChunks = 1;
+  EXPECT_FALSE(EngineTestPeer::reclaimFreed(r));
+  r.retiredBytes = 32;
+  EXPECT_TRUE(EngineTestPeer::reclaimFreed(r));
+}
+
+TEST(TraceLoopDeathTest, ReclaimRefusedIsASchedulerDefect) {
+  EXPECT_DEATH_IF_SUPPORTED(EngineTestPeer::reclaimFreed(gpu::Reclaimed{}), "reclaim");
+}
 
 constexpr JobId kJob = 1;
 
@@ -119,8 +160,8 @@ class TestSink final : public Sink {
 class TodaySource final : public JobSource {
  public:
   TodaySource(std::shared_ptr<const graph::Graph> g, std::shared_ptr<const graph::Canonical> c,
-         std::shared_ptr<const graph::Plan> p)
-      : g_(std::move(g)), c_(std::move(c)), p_(std::move(p)) {}
+         std::shared_ptr<const graph::Plan> p, std::vector<RangeNeed> ranges = {})
+      : g_(std::move(g)), c_(std::move(c)), p_(std::move(p)), ranges_(std::move(ranges)) {}
   std::shared_ptr<const Described> describe(std::uint32_t, std::uint32_t pos) override {
     auto d = std::make_shared<Described>();
     d->context = std::make_shared<standin::FrameContext>();
@@ -128,6 +169,7 @@ class TodaySource final : public JobSource {
     d->canonical = c_;
     d->plan = p_;
     d->frameKey = 1000 + pos;
+    d->ranges = ranges_;  // resident ranges every position needs (none by default)
     return d;
   }
 
@@ -135,6 +177,7 @@ class TodaySource final : public JobSource {
   std::shared_ptr<const graph::Graph> g_;
   std::shared_ptr<const graph::Canonical> c_;
   std::shared_ptr<const graph::Plan> p_;
+  std::vector<RangeNeed> ranges_;
 };
 
 // ---- The GPU, played by the test ----------------------------------------------------------------------------------
@@ -673,13 +716,258 @@ TEST(TraceLoop, OffsetPlanRefusedByName) {
   EXPECT_TRUE(r.sink->committed().empty());
 }
 
-// A product the derived budget refuses is never bound: the instantiation fails by its name.
+// A product the derived budget can never hold is never bound: the instantiation fails by its name (the layer's size
+// Never, on the first creation already).
 TEST(TraceLoop, RefusedProductFailsByName) {
   Rig r(0, 0, 3, /*derived=*/256);
   r.start(2, 1);
   EXPECT_EQ(r.end(), Failure::Instantiation);
   EXPECT_NE(r.failureText().find("refused"), std::string::npos) << r.failureText();
   EXPECT_TRUE(r.sink->committed().empty());
+}
+
+// An admission and a resident range's allocation larger than the device's budget can ever hold, with the core's own
+// limit configured above the device's: each ends its job by name (the frame limit clamped to the device's, the core's
+// size check; the allocation, which no core check guards, the layer's size Never, which needs no lineage).
+gpu::DeviceOptions budgetsOf(std::uint64_t frame, std::uint64_t resident) {
+  gpu::DeviceOptions o;
+  o.budgets.frame = frame;
+  o.budgets.resident = resident;
+  return o;
+}
+TEST(TraceLoop, TooLargeAdmissionEndsByName) {
+  Rig r(0, 0, 3, 0, {}, false, budgetsOf(/*frame=*/4096, 0));
+  r.reopen([](EngineOptions& o) { o.core.frameLimit = std::uint64_t(1) << 40; });
+  r.start(2, 1);
+  EXPECT_EQ(r.end(), Failure::Impossible);
+  EXPECT_NE(r.failureText().find("ever hold"), std::string::npos) << r.failureText();
+  EXPECT_TRUE(r.sink->committed().empty());
+}
+TEST(TraceLoop, TooLargeAllocationEndsByName) {
+  Rig r(0, 0, 3, 0, {}, false, budgetsOf(0, /*resident=*/1 << 20));
+  r.reopen([](EngineOptions& o) { o.core.residentLimit = std::uint64_t(1) << 40; });
+  r.source = std::make_shared<TodaySource>(r.g, r.canonical, r.plan,
+                                           std::vector<RangeNeed>{RangeNeed{1, 16 << 20, false, true, 0}});
+  r.start(2, 1);
+  EXPECT_EQ(r.end(), Failure::Impossible);
+  EXPECT_NE(r.failureText().find("can ever hold"), std::string::npos) << r.failureText();
+  EXPECT_TRUE(r.sink->committed().empty());
+}
+// A staged range (2 MiB, not mappable) that fits the resident budget (3 MiB) while its staging beside it never can.
+// The layer answers that staging Wait, not Never: the range's own allocation is the obstacle, and its owner can retire
+// it. The core's own guard ends it by name before anything is staged (its peak, the range and its staging, exceeds the
+// resident limit), with the limit the device's (0 configured) or configured above it (the engine clamps it to the
+// device's: above, the guard would be off and the job would wait for ever). No stage answer can depend on its lineage
+// (the range it stages is held memory that can come back: N2), so its carriage, through the same per-range map as the
+// allocation's, is checked there (DeviceRefusalEndsByName).
+TEST(TraceLoop, ImpossibleStagingEndsByName) {
+  for (std::uint64_t configured : {std::uint64_t(0), std::uint64_t(1) << 40}) {
+    Rig r(0, 0, 3, 0, {}, false, budgetsOf(0, /*resident=*/3 << 20));
+    r.reopen([&](EngineOptions& o) { o.core.residentLimit = configured; });
+    r.source = std::make_shared<TodaySource>(r.g, r.canonical, r.plan,
+                                             std::vector<RangeNeed>{RangeNeed{1, 2 << 20, true, false, 1}});
+    r.start(2, 1);
+    EXPECT_EQ(r.end(), Failure::Impossible) << "configured " << configured;
+    EXPECT_NE(r.failureText().find("exceeds the resident limit"), std::string::npos) << r.failureText();
+    EXPECT_TRUE(r.sink->committed().empty());
+  }
+}
+
+// Use a real root ticket to drive the placement handoff in isolation. An immediate callback
+// must not run ahead of Recorded; two registrations on a live ticket must deliver only one Room.
+TEST(TraceLoop, PlacementWakeOrder) {
+  for (bool early : {false, true}) {
+    Rig r(0, 0, 3, 0, {}, false, budgetsOf(4096, 0));
+    auto& d = r.w.td->device();
+    gpu::Reservation ask;
+    ask.scratch = 4096;
+    auto holder = d.admit(d.frameBudget(), ask);
+    ASSERT_TRUE(holder.frame);
+    const auto wait = d.admit(d.frameBudget(), ask);
+    ASSERT_TRUE(wait.refused.waits());
+    if (early) holder.frame->release();
+    EngineTestPeer::handoff(*r.engine, wait.refused.ticket());
+    if (!early) {
+      EngineTestPeer::probe(*r.engine);
+      holder.frame->release();
+    }
+    ASSERT_TRUE(r.engine->settle(5s));
+    std::vector<Event::Kind> order;
+    r.engine->read([&](const Core& c) {
+      for (const auto& e : c.log())
+        if (e.kind == Event::Kind::Recorded || e.kind == Event::Kind::Room) order.push_back(e.kind);
+    });
+    EXPECT_EQ(order, (std::vector{Event::Kind::Recorded, Event::Kind::Room})) << "early=" << early;
+  }
+}
+
+// A physical refusal on a multi-unit instance. A sibling frame cannot be returned before the
+// refusing unit records; no serial can release it. The cold no-loan round must end by name.
+TEST(TraceLoop, JointDevicePlacementEndsByName) {
+  Rig r;
+  r.w.td->refuseTexturePlacementsAfter(0);
+  r.start(1, 1);
+  const bool ended = r.engine->wait(kJob, 1s);
+  r.engine->read([&](const Core& c) {
+    std::printf("[trace] joint ended %d attempts %zu refusals %llu reclaims %llu failure %s: %s\n%s",
+                int(c.jobDone(kJob)), c.attemptRecords().size(), (unsigned long long)counters(c).bindRefusals,
+                (unsigned long long)counters(c).reclaims, name(c.failure(kJob)), c.failureText(kJob).c_str(),
+                c.describe().c_str());
+  });
+  if (!ended) r.engine->cancel(kJob);
+  ASSERT_TRUE(ended);
+  EXPECT_EQ(r.end(), Failure::Impossible);
+  const std::string reason = r.failureText();
+  EXPECT_TRUE(reason.starts_with("the loop judged the instance final:")) << reason;
+  r.engine->read([&](const Core& c) {
+    const auto& stages = c.positionRecords().at(Core::positionKey(kJob, 0, 0)).stages;
+    EXPECT_TRUE(std::ranges::any_of(stages, [&](const StageNote& n) { return !n.done && n.reason == reason; }));
+  });
+  EXPECT_NE(r.failureText().find("sibling"), std::string::npos) << r.failureText();
+  EXPECT_TRUE(r.w.td->submitted().empty());
+}
+
+// The lineage carried (gpu.h, the gate form): the device refuses every make, with nothing else held on the device. The
+// first call is refused and puts the device under pressure (Wait), the second makes a gated entry and is refused again
+// (Wait, handing back a lineage), and the third, presenting that lineage with nothing moved, gets the standing refusal:
+// Never, since nothing the device holds can come back. Without the lineage the third is an arrival, refused at a fresh
+// gated entry and answered Wait again, and so on for ever: the end's bound fails the test. One test each for the entries
+// a retry presents a lineage to: a derived product (today's graph, whose first make is one), an admission (a graph of
+// no products, whose first make is the frame's) and a resident range's allocation (made before instantiation).
+TEST(TraceLoop, DeviceRefusalEndsByName) {
+  struct Site {
+    const char* name;
+    Failure expected;
+    std::function<graph::BuildResult(const graph::RegistrySnapshot&)> build;
+    std::vector<RangeNeed> ranges;
+  };
+  const std::vector<Site> sites = {
+      {"product", Failure::Instantiation, {}, {}},
+      {"admission", Failure::Impossible, [](const graph::RegistrySnapshot& s) {
+         // A frame of no products: the composite's background alone.
+         graph::GraphBuilder b(s);
+         const std::array<float, 2> size{64, 64};
+         const graph::NodeRef comp =
+             b.add("engine.composite", {graph::Value::f32s(std::array<float, 3>{0.1f, 0.1f, 0.1f}), graph::Value::f32s(size)},
+                   {{graph::Input::absent()}, {graph::Input::absent()}});
+         b.picture(comp);
+         b.root(graph::RootKind::Output, b.add("engine.out.rgba8", {}, {{graph::Input::of(comp)}}));
+         return b.build();
+       }, {}},
+      {"allocation", Failure::Impossible, {}, {RangeNeed{1, 1 << 20, false, true, 0}}},
+  };
+  for (const Site& site : sites) {
+    Rig r(0, 0, 3, 0, site.build);
+    if (!site.ranges.empty()) r.source = std::make_shared<TodaySource>(r.g, r.canonical, r.plan, site.ranges);
+    r.w.td->refuseAllocationsAfter(0);
+    r.start(1, 1);
+    EXPECT_EQ(r.end(), site.expected) << site.name << ": " << r.failureText();
+    EXPECT_NE(r.failureText().find("nothing the device holds can come back"), std::string::npos)
+        << site.name << ": " << r.failureText();
+    EXPECT_TRUE(r.sink->committed().empty()) << site.name;
+  }
+}
+
+TEST(TraceLoopDeathTest, PoolTaskCannotWait) {
+  EXPECT_DEATH({
+    class BlockingSource final : public JobSource {
+     public:
+      explicit BlockingSource(Engine& e) : engine(e) {}
+      std::shared_ptr<const Described> describe(std::uint32_t, std::uint32_t) override {
+        engine.wait(kJob, 1ms);
+        return {};
+      }
+      Engine& engine;
+    };
+    Rig r;
+    r.source = std::make_shared<BlockingSource>(*r.engine);
+    r.start(1, 1);
+    r.engine->wait(kJob, 2s);
+  }, "pool task must not block");
+}
+
+// Measure the real components (including texture alignment) in the trace graph.
+// Either generation fits alone, their union fits exactly, but one quantum less
+// must fail by the owner's name rather than sleep on the other generation.
+TEST(TraceLoop, JointDerivedLimit) {
+  Rig probe;
+  probe.start(1, 1);
+  ASSERT_EQ(probe.end(), Failure::None);
+  ASSERT_TRUE(probe.engine->settle(5s));
+  const auto need = probe.w.td->device().derivedBudget().used();
+  ASSERT_GT(need, 256u);
+  ASSERT_GT(probe.engine->holding().products, 1u);
+  for (const auto limit : {need, need - 256}) {
+    Rig r(0, 0, 3, limit);
+    r.start(1, 1);
+    const bool ended = r.engine->wait(kJob, 3s);
+    std::printf("[trace] JointDerivedLimit %llu/%llu ended %d %s\n",
+                (unsigned long long)limit, (unsigned long long)need, int(ended), r.failureText().c_str());
+    if (!ended) {
+      r.engine->cancel(kJob);
+      r.w.td->device().derivedBudget().setLimit(need);
+    }
+    ASSERT_TRUE(ended);
+    EXPECT_EQ(r.end(), limit == need ? Failure::None : Failure::Impossible);
+    if (limit < need) EXPECT_TRUE(r.failureText().starts_with("the loop judged the instance final:"));
+    ASSERT_TRUE(r.engine->settle(5s));
+    EXPECT_EQ(EngineTestPeer::productTicketsOutstanding(*r.engine), 0u);
+  }
+}
+
+// Two products of one instantiation under a device that refuses every make (today's 3D frame: the view's and the
+// overlay's). Each round one product presents its lineage and is answered Never while its sibling, an arrival, waits:
+// the instantiation fails by the Never's name and does not wait on the sibling, whose next try would make the refused
+// product an arrival again and the two trade the Never for ever (ProductNeverIgnored, the red arm). Nothing registered
+// for the failed instantiation outlives it: every product ticket the engine registered has been called (a late call
+// would find no waiting attempt: a stale Room), and the engine holds nothing once the job has ended.
+TEST(TraceLoop, ProductNeverEndsThoughSiblingWaits) {
+  {
+    Rig r;
+    r.w.td->refuseAllocationsAfter(0);
+    r.start(1, 1);
+    EXPECT_EQ(r.end(), Failure::Instantiation) << r.failureText();
+    EXPECT_NE(r.failureText().find("nothing the device holds can come back"), std::string::npos) << r.failureText();
+    ASSERT_TRUE(r.engine->settle(10s));
+    EXPECT_EQ(EngineTestPeer::productTicketsOutstanding(*r.engine), 0u);
+    const Engine::Holding h = r.engine->holding();
+    EXPECT_EQ(h.attempts + h.products + h.frames, 0u) << h.attempts << " " << h.products << " " << h.frames;
+  }
+  {
+    Rig r;
+    r.reopen([](EngineOptions& o) { o.core.mutation = Mutation::ProductNeverIgnored; });
+    r.w.td->refuseAllocationsAfter(0);
+    r.start(1, 1);
+    EXPECT_FALSE(r.engine->wait(kJob, 3s)) << "the red arm ended: " << r.failureText();
+    r.engine->cancel(kJob);
+    EXPECT_TRUE(r.engine->wait(kJob, 10s));
+  }
+}
+
+// The stage's lineage (gpu.h, the gate form): a staged range's staging memory is refused by the device after its
+// resident allocation is granted. The range the job holds is memory that can come back, so the standing refusal is a
+// Wait, never a Never (N2), and no end shows the lineage; its text does: a retry carrying the lineage is answered by its
+// last attempt's marks, which name it ("the device refused its last attempt ... nothing it waits on has moved since"),
+// while a retry without it is an arrival, refused afresh by the device. Nothing the device holds comes back, so its
+// ticket is never called: the test calls the waiter itself, spuriously, as the layer may. Cancelled once the text reads.
+TEST(TraceLoop, StageRetryPresentsItsLineage) {
+  Rig r(0, 0, 3, 0, {}, false, budgetsOf(0, /*resident=*/8 << 20));
+  r.source = std::make_shared<TodaySource>(r.g, r.canonical, r.plan,
+                                           std::vector<RangeNeed>{RangeNeed{1, 1 << 20, true, false, 1}});
+  r.w.td->refuseAllocationsAfter(1);
+  r.start(1, 1);
+  const std::string standing = "has moved since";
+  std::string text;
+  const auto deadline = std::chrono::steady_clock::now() + 20s;
+  while (std::chrono::steady_clock::now() < deadline) {
+    text = EngineTestPeer::lastStageRefusal(*r.engine);
+    if (text.find(standing) != std::string::npos) break;
+    EngineTestPeer::callLastStageWaiter(*r.engine);
+    std::this_thread::sleep_for(10ms);
+  }
+  r.engine->cancel(kJob);
+  EXPECT_NE(text.find(standing), std::string::npos) << "the last staged-copy refusal: " << text;
+  r.end();
 }
 
 // A description with no plan fails its instantiation by name, before anything reads the plan.
@@ -744,6 +1032,58 @@ EngineJob jobAt(Rig& r, JobId id, Class cls, std::uint32_t side, std::uint32_t p
   j.pipelines = r.w.pipelines();
   j.sinks.push_back(std::move(sink));
   return j;
+}
+
+// Two distinct keys with the same layout. Once the first is trusted, keep exactly its charge
+// available: only the loop can unpin that generation to let the second instantiation finish.
+void productWaitEvicts(bool reclaimThread) {
+  gpu::DeviceOptions o;
+  o.reclaimThread = reclaimThread;
+  Rig r(0, 0, 3, 0, [](const auto& reg) { return graph::test::today_2d(reg); }, false, o);
+  auto first = std::make_shared<TestSink>(0, Consumer::Eager);
+  auto next = std::make_shared<TestSink>(0, Consumer::Eager);
+  r.gpu->start();
+  r.engine->add(jobAt(r, 1, Class::Master, 64, 1, 1, first));
+  ASSERT_TRUE(r.engine->wait(1, 10s));
+  ASSERT_EQ(r.engine->failure(1), Failure::None);
+  ASSERT_TRUE(r.engine->settle(5s));
+  auto& derived = r.w.td->device().derivedBudget();
+  const auto charge = derived.used();
+  ASSERT_GT(charge, 0u);
+  ASSERT_EQ(r.engine->holding().products, 1u);
+  derived.setLimit(charge);
+  auto job = jobAt(r, 2, Class::Master, 64, 1, 1, next);
+  job.renderEpoch = ir::blake3(std::span<const std::uint8_t>{});
+  r.engine->add(std::move(job));
+  const bool ended = r.engine->wait(2, 5s);
+  r.engine->read([&](const Core& c) {
+    std::printf("[trace] ProductWaitEvicts reclaimThread %d job 2 ended %d product tickets outstanding %llu\n%s",
+                int(reclaimThread), int(c.jobDone(2)), (unsigned long long)EngineTestPeer::productTicketsOutstanding(*r.engine),
+                c.describe().c_str());
+  });
+  if (!ended) {
+    ADD_FAILURE() << "Engine::wait: job 2 never ended";
+    r.engine->cancel(2);
+    derived.setLimit(charge * 2);
+    return;
+  }
+  ASSERT_EQ(r.engine->failure(2), Failure::None) << r.engine->failureText(2);
+  ASSERT_TRUE(r.engine->settle(5s));
+  EXPECT_EQ(next->committed(), std::vector<std::uint32_t>{0});
+  EXPECT_EQ(derived.used(), charge);
+  r.engine->read([&](const Core& c) {
+    std::size_t evicted = 0, trusted = 0;
+    for (const auto& [key, claim] : c.claims()) {
+      evicted += claim.state == ClaimState::Abandoned;
+      trusted += claim.state == ClaimState::Trusted;
+    }
+    EXPECT_EQ(evicted, 1u);
+    EXPECT_EQ(trusted, 1u);
+  });
+}
+
+TEST(TraceLoop, ProductWaitEvictsStoreOnlyGeneration) {
+  for (bool reclaimThread : {false, true}) productWaitEvicts(reclaimThread);
 }
 
 // What one frame of today's graph at `side` charges the frame pool (its chunks, exact below 1 MiB): one position on a
@@ -1143,7 +1483,7 @@ TEST(TraceLoop, EstimatesLearnedFromCompletions) {
 
 // ---- A lone bind refusal whose room sits in a free the backend still holds ------------------------------------------
 
-// The shape (Core::onRecorded's Refusal::Bind with no other holder, its terminal branch): a position alone on the device
+// The shape (Core::onRecorded's Refusal::Bind with no other job): a position alone on the device
 // whose record asks a chunk past its frame's admission, refused uncounted at the frame pool's bound, while the room it
 // needs is idle memory the reclaim step freed and the backend still holds (holdFrees: Retired::after undelivered).
 // On this layer the record-time chunk is a retry round's: Frame::grow(kWholeFrame) charges the budget and takes no
@@ -1151,10 +1491,10 @@ TEST(TraceLoop, EstimatesLearnedFromCompletions) {
 // chunks its admission took (admitOnce: one per part of Device::need).
 //
 // The setup: a device with no reclaim thread (only the core asks the reclaim step) and a frame budget of a warm frame's
-// chunks, a lone frame's and 4096 bytes (the lone frame's first learned delta). Pressure steps free the warm job's idle
+// chunks, a lone frame's and a small extra chunk. Pressure steps free the warm job's idle
 // chunks while frees are held until serial `last + past`, and a chunk of 4096 while they are held until the lone job's
-// first submission; frees are real after. Each of the lone job's first four attempts' producer overflows (each asking
-// twice the last), so each retry's grown block is asked at record, past the pool's bound while the warm chunks count.
+// first submission. A single large overflow requires a fresh chunk at record while the warm chunks still count.
+// Several smaller overflows on #455 borrow from previous rounds and can hit LoansEnd instead of a bind wait.
 struct HeldFreeRun {
   Failure failure = Failure::None;
   std::string text;
@@ -1166,8 +1506,7 @@ HeldFreeRun loneBindWithHeldFree(std::uint32_t past, const char* name, std::chro
                                  Mutation mutation = Mutation::None) {
   HeldFreeRun out;
   constexpr std::uint32_t kSide = 64, kWarm = 128;
-  constexpr std::uint64_t kGrowth = 4096;  // the lone frame's learned delta after one overflow (measured)
-  constexpr std::uint32_t kOverflows = 4;
+  constexpr std::uint64_t kGrowth = 4096;
   const std::uint64_t warmBytes = frameBytesAt(kWarm), loneBytes = frameBytesAt(kSide);
   gpu::DeviceOptions o;
   o.reclaimThread = false;
@@ -1176,6 +1515,17 @@ HeldFreeRun loneBindWithHeldFree(std::uint32_t past, const char* name, std::chro
   if (mutation != Mutation::None) r.reopen([&](EngineOptions& eo) { eo.core.mutation = mutation; });
   gpu::trace::TraceDevice& td = *r.w.td;
   gpu::Device& dev = td.device();
+  std::atomic<std::uint32_t> overflows{0};
+  r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
+    Decision d;
+    for (const SubmittedSegment& s : segs)
+      if (s.job == 81 && s.producer && !s.readbacks.empty() && s.round == 0 && !overflows) {
+        d.overflow = true;
+        d.scale = 4;
+        ++overflows;
+      }
+    return d;
+  };
   r.gpu->start();
   auto warm = std::make_shared<TestSink>(0, Consumer::Eager);
   r.engine->add(jobAt(r, 80, Class::Master, kWarm, 1, 1, warm));
@@ -1184,22 +1534,20 @@ HeldFreeRun loneBindWithHeldFree(std::uint32_t past, const char* name, std::chro
   EXPECT_TRUE(r.engine->settle(10s));
   const std::vector<gpu::Serial> before = td.submitted();
   const gpu::Serial last = before.empty() ? 0 : before.back();
-  // An admission past the pool's bound, with only idle chunks that do not hold it: pressure, then the step frees every
-  // idle chunk (each answered as the hold says).
+  // A refused admission trims only its batch on #455. Lowering the root below every idle
+  // chunk sends the entire fixture to its free, including sizes the next frame could borrow.
   const auto pressureStep = [&] {
-    gpu::Reservation big{};
-    big.scratch = warmBytes / 2 + loneBytes;
-    gpu::Admission a = dev.admit(dev.frameBudget(), big);
-    EXPECT_FALSE(a.frame) << "the pressure admission was granted";
-    if (a.frame) a.frame->release();
-    dev.reclaim();
+    dev.frameBudget().setLimit(0);
+    const auto step = dev.reclaim();
+    dev.frameBudget().setLimit(o.budgets.frame);
+    EXPECT_TRUE(step.allowed);
+    EXPECT_EQ(step.freed(), 0u);
   };
   // The warm frame's chunks: held until serial `last + past`.
   td.holdFrees(last + past);
   pressureStep();
   const std::uint64_t held = td.heldFrees();
-  // One chunk of the growth's room (kGrowth): held until the lone job's first submission, so that the reclaim after the
-  // first refusal frees it and the readmission's admission fits.
+  // A small return alone cannot pay the placement. The past-the-loop case must survive that wake too.
   {
     gpu::Reservation one{};
     one.scratch = kGrowth;
@@ -1219,16 +1567,6 @@ HeldFreeRun loneBindWithHeldFree(std::uint32_t past, const char* name, std::chro
               (unsigned long long)fp0.idleChunks, (unsigned long long)fp0.limit);
   EXPECT_GT(held, 0u) << "no free was held";
   EXPECT_EQ(fp0.idleChunks, 0u);
-  std::atomic<std::uint32_t> overflows{0};
-  r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
-    Decision d;
-    for (const SubmittedSegment& s : segs)
-      if (s.job == 81 && s.producer && !s.readbacks.empty() && s.round == 0 && overflows < kOverflows) {
-        d.overflow = true;
-        d.scale = 1u << overflows.fetch_add(1);
-      }
-    return d;
-  };
   auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
   r.engine->add(jobAt(r, 81, Class::Master, kSide, 1, 1, sink));
   out.ended = r.engine->wait(81, bound);
@@ -1268,24 +1606,19 @@ HeldFreeRun loneBindWithHeldFree(std::uint32_t past, const char* name, std::chro
   return out;
 }
 
-// The loop's own serial (`past` 8: the readmission's first submission, after the warm job's one and the seven before
-// it): the warm chunks are still held when the first lone refusal's reclaim runs, and due once that submission is
-// delivered. The job completes. Each refusal comes after its own attempt's submission is delivered, so the core's
-// in-flight gate (Core::maybeReclaim) is already open; and a readmission's round 0 records whole (its admission took
-// every chunk it needs), which ends the position's bind marker (onRecorded), so its retry's refusal is judged as a first
-// lone refusal again and the terminal branch is not reached on this layer.
+// The first submission carries the overflow. Its completion makes the held frees due; only the
+// scheduler's reclaim can finish them and wake the kept retry (no reclaim thread).
 TEST(TraceLoop, LoneBindWithHeldFreeCompletes) {
-  const HeldFreeRun run = loneBindWithHeldFree(8, "LoneBindHeldFree/own");
+  const HeldFreeRun run = loneBindWithHeldFree(1, "LoneBindHeldFree/own");
   EXPECT_TRUE(run.ended);
   EXPECT_GE(run.bindRefusals, 1u) << "the lone record was never refused: the shape was not reached";
   EXPECT_EQ(run.failure, Failure::None) << run.text;
 }
 
 // Its red arm: the core never asks the reclaim step (Mutation::NoReclaim). With no reclaim thread nothing else frees
-// the held chunks, so the job must not complete within the bound. Dropping only the lone refusal's own reclaim
-// (BindAloneNoReclaim) stays green: the readmission's admission waits, and that wait asks the step.
+// the held chunks, so the job must not complete within the bound.
 TEST(TraceLoop, LoneBindWithHeldFreeNeedsTheReclaim) {
-  const HeldFreeRun run = loneBindWithHeldFree(8, "LoneBindHeldFree/no-reclaim", 3s, Mutation::NoReclaim);
+  const HeldFreeRun run = loneBindWithHeldFree(1, "LoneBindHeldFree/no-reclaim", 3s, Mutation::NoReclaim);
   EXPECT_GE(run.bindRefusals, 1u) << "the lone record was never refused: the shape was not reached";
   EXPECT_FALSE(run.ended && run.failure == Failure::None) << "completed without the reclaim: the test shows nothing";
 }

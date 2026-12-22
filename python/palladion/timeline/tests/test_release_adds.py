@@ -169,10 +169,13 @@ FACTS = {
 }
 
 
-def scene(name: str, remove=None, **kw) -> TL.Scene:
+def scene(name: str, remove=None, *, declared=False, **kw) -> TL.Scene:
     added, plays, *setup = SHAPES[name]
     o = _objs()
     s = TL.Scene(fps=FPS, **kw)
+    if declared:
+        assert name == "lagged"
+        added = ("a", "b")
     s.add(o["bys"], *[o[k] for k in added])
     for f in setup:
         f(s, o)
@@ -268,8 +271,22 @@ def differences(pld_ir, name: str, *, arm, **kw) -> list:
 @pytest.mark.parametrize("fact", sorted(FACTS))
 def test_each_release_fact_draws_the_releases_frames(fact, pld_ir, needs_solver) -> None:
     """Every shape of the fact, on the historical replay's arm (solved route)."""
-    wrong = {n: d for n in FACTS[fact] if (d := differences(pld_ir, n, arm=LP.MODEL))}
+    # The historical clock below still checks the implicit introductions.
+    # A native handoff requires declaring the subjects that should fade.
+    wrong = {n: d for n in FACTS[fact] if (d := differences(pld_ir, n, arm=LP.MODEL, declared=n == "lagged"))}
     assert not wrong, wrong
+
+
+def test_disjoint_fades_release_only_the_subjects_declared_on_screen(pld_ir):
+    from .test_listpresence import _stop_of
+
+    assert not differences(pld_ir, "lagged", arm=None, declared=True)
+    # Replaying a shared cleanup over separate clips used to draw a again at
+    # full opacity during b's fade. Neither subject was added in this version.
+    assert "member intervals" in (_stop_of(scene("lagged")) or "")
+    for arm in (None, LP.MODEL):
+        frames = built(pld_ir, scene("lagged"), range(21), arm)
+        assert all([key for key, _ in row] == ["bys"] for row in frames.values())
 
 
 @pytest.mark.parametrize("name", ["first", "succession"])

@@ -1,6 +1,7 @@
 #include "palladion/eval/expr_graph.h"
 
 #include "palladion/eval/resources.h"
+#include "node_marks.h"
 
 #include <algorithm>
 #include <bit>
@@ -19,6 +20,40 @@ std::vector<std::uint32_t> ExprNode::operands() const {
     if (o != kNone) out.push_back(o);
   return out;
 }
+
+// ------------------------------------------------------------------ marks
+
+namespace {
+thread_local std::uint64_t t_slots_cleared = 0;
+}  // namespace
+
+std::uint64_t NodeMarks::slots_cleared() { return t_slots_cleared; }
+
+std::vector<std::unique_ptr<NodeMarks::Table>>& NodeMarks::free_tables() {
+  thread_local std::vector<std::unique_ptr<Table>> tables;
+  return tables;
+}
+
+NodeMarks::NodeMarks(std::size_t size) {
+  auto& tables = free_tables();
+  if (tables.empty()) {
+    table_ = std::make_unique<Table>();
+  } else {
+    table_ = std::move(tables.back());
+    tables.pop_back();
+  }
+  if (table_->slots.size() < size) {
+    t_slots_cleared += size - table_->slots.size();
+    table_->slots.resize(size);
+  }
+  if (++table_->walk == 0) {  // wrapped: an old mark could pass for this walk's
+    t_slots_cleared += table_->slots.size();
+    std::fill(table_->slots.begin(), table_->slots.end(), Slot{});
+    table_->walk = 1;
+  }
+}
+
+NodeMarks::~NodeMarks() { free_tables().push_back(std::move(table_)); }
 
 Graph from_schema(const schema::ExprGraph* graph) {
   Graph g;
@@ -121,7 +156,7 @@ std::string shape_error(const ExprNode& n, std::uint32_t i) {
   return {};
 }
 
-std::vector<NodeFacts> validate(const Graph& graph, std::uint32_t input_count, std::string& error) {
+std::vector<NodeFacts> validate(const Graph& graph, std::string& error) {
   const auto& nodes = graph.nodes;
   std::vector<NodeFacts> facts(nodes.size());
   auto fail = [&](std::uint32_t i, const std::string& what) {
@@ -176,8 +211,6 @@ std::vector<NodeFacts> validate(const Graph& graph, std::uint32_t input_count, s
           if (row->result == Operand::Bool && n.type != ExprType::Bool) return fail(i, "the result is Bool");
       }
     }
-    if (n.op == ExprOp::RuntimeInput && n.index >= input_count)
-      return fail(i, "runtime-input slot " + std::to_string(n.index) + " is not declared");
     if (n.op == ExprOp::Sampled)
       if (auto t = graph.tables.find(n.resource); t != graph.tables.end() && t->second && n.index >= t->second->dims)
         return fail(i, "reads component " + std::to_string(n.index) + " of a sampled function of " +
@@ -185,12 +218,10 @@ std::vector<NodeFacts> validate(const Graph& graph, std::uint32_t input_count, s
 
     // Facts.
     f.has_time = n.op == ExprOp::Time;
-    f.has_runtime_input = n.op == ExprOp::RuntimeInput;
     f.has_read = n.op == ExprOp::Read;
     f.params = n.op == ExprOp::Param ? n.index + 1 : 0;
     for (std::uint32_t o : ops) {
       f.has_time |= facts[o].has_time;
-      f.has_runtime_input |= facts[o].has_runtime_input;
       f.has_read |= facts[o].has_read;
       f.params = std::max(f.params, facts[o].params);
     }
@@ -247,7 +278,6 @@ Builder::E Builder::boolean(bool v) {
 }
 Builder::E Builder::time() { return add({.op = ExprOp::Time}); }
 Builder::E Builder::param(std::uint32_t i) { return add({.op = ExprOp::Param, .index = i}); }
-Builder::E Builder::runtime_input(std::uint32_t slot) { return add({.op = ExprOp::RuntimeInput, .index = slot}); }
 Builder::E Builder::read(std::uint32_t index) { return add({.op = ExprOp::Read, .index = index}); }
 Builder::E Builder::sampled(std::shared_ptr<const SampledTable> table, std::uint32_t resource, E x, std::uint32_t component) {
   // A resource index names one table, the first bound; none bound: unbound, which a

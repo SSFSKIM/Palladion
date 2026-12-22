@@ -8,22 +8,17 @@ timings (`build_animations_with_timings`), the group's run time (`init_run_time`
 progress through its rate function (`interpolate`), and the defaults as executed (a
 `LaggedStartMap` gives its keywords to its members, not to itself).
 
-What changed: Manim plays a group frame by frame, mutating its members' objects. Here a
-lagged group (`AnimationGroup`, `LaggedStart`, `LaggedStartMap`) makes no intervals of
-its own: it is one leaf of the timeline, and per node and property one clip whose value
-is piecewise in the group's progress, every member computing its change from the state
-at the group's start (Manim's `AnimationGroup.begin` begins every member at once). A
-`Succession` is a `Sequential` of its members, each a clip that starts from what the one
-before it left, handing off on the frame grid. Two members that write one property of
-one object compose as AD5 states (a named difference): the last listed of those inside
-their own windows shows, the value last written holds where none is, and the group ends
-on what the last listed writer's `finish()` leaves (Manim finishes every member, in order,
-only when the play ends: a member at progress 1 inside the group is not finished). Members are introduced at the group's start and
-removed at its end, as Manim's `_setup_scene` and `clean_up_from_scene` do.
+On the native timeline a plain group whose members never overlap (lag at least one)
+is a Succession with waits for any gaps. Instant edits at an ordinary parallel start
+have their own intervals too. Both use the solver's release and capture order. The
+remaining overlapping or remapped groups share one clip per channel and their
+members capture at the group's start; two writers cannot share such a clip. The explicit
+legacy clock keeps its own object-level refusals.
 """
 
 from __future__ import annotations
 
+import copy
 import math
 from fractions import Fraction
 
@@ -31,7 +26,7 @@ from palladion import expr as X
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.rate import linear
 
-from .animation import Animation, Change, played
+from .animation import Animation, Change, Wait, played
 
 
 class LiveMemberRefused(DiagnosticError, NotImplementedError):
@@ -105,6 +100,63 @@ class AnimationGroup(Animation):
                 if not any(m is x for x in out):
                     out.append(m)
         return out
+
+    def _native_intervals(self):
+        """Give member boundaries to the same interval compiler that handles
+        explicit Successions. A shared progress clip cannot recapture at a
+        hand-off, release a remover there, or apply an instant before the
+        other members take their start state. Never edit the authored score.
+        """
+        if type(self) not in (AnimationGroup, LaggedStart, LaggedStartMap) or len(self.animations) < 2:
+            return self
+        # Updater and Do items have no playback interval. Their placement
+        # check needs the authored container to give the root-only remedy.
+        if any(getattr(a, "_no_play", False) for a in self.animations):
+            return self
+        if self.lag_ratio >= 1:
+            # Clip-only hooks already own intervals and explicitly choose
+            # between those and the enclosing clock (including subframes).
+            if all(a._writes_own_clips() and type(a).changes is Animation.changes for a in self.animations):
+                return self
+            if self.length[0] != "fixed":
+                raise NotImplementedError(
+                    f"{type(self).__name__}: use a Sequential for an elastic group with separate member intervals")
+            if self.__dict__.get("suspend_mobject_updating"):
+                raise NotImplementedError(
+                    f"{type(self).__name__} cannot hold across separate clips: set "
+                    "suspend_mobject_updating=True on each member to hold it over its own clip instead")
+            members = []
+            end = 0
+            for a, (start, stop) in zip(self.animations, self.timings, strict=True):
+                if start > end:
+                    gap = Wait(run_time=start - end, frozen_frame=None, key=None)
+                    gap.site = self.site
+                    members.append(gap)
+                members.append(a)
+                end = stop
+            group = Succession(*members, group=self.group, run_time=self.run_time,
+                               rate_func=self.rate_func, lag_ratio=1, key=self.key)
+            group._at, group._until, group.site = self._at, self._until, self.site
+            for flag in ("introducer", "remover", "_authored_args"):
+                if flag in vars(self):
+                    setattr(group, flag, vars(self)[flag])
+        elif self._linear() and self.length[0] == "fixed" and self.lag_ratio == 0 and any(
+                a.run_time == 0 and not isinstance(a, Succession) for a in self.animations):
+            group = copy.copy(self)
+            vars(group).pop("_play_site", None)
+            group.animations = []
+            for a in self.animations:
+                if a.run_time == 0 and not isinstance(a, Succession):
+                    step = Succession(a, run_time=0, rate_func=linear, lag_ratio=1)
+                    step.site = a.site
+                    step._native_step = True
+                    a = step
+                group.animations.append(a)
+        else:
+            return self
+        group._copy_of = self
+        group._native_beat = True
+        return group
 
     def _build_timings(self, lag_ratio) -> None:
         """Manim's `build_animations_with_timings`: (start, end) of each member in the
@@ -188,7 +240,7 @@ class AnimationGroup(Animation):
                 inner = a._branches()
                 if inner:
                     k = _exact(a.run_time) / a.max_end_time if a.max_end_time else Fraction(0)
-                    if not a._linear() or (k != 1 and any(isinstance(x, Succession) for x, _, _ in inner)):
+                    if not a._linear() or (k != 1 and _has_sequence(inner)):
                         raise NotImplementedError(
                             f"a Succession, or a member that writes clips of its own, inside a {type(a).__name__} "
                             "whose rate function is not linear (or a Succession inside one whose run time is not "
@@ -257,7 +309,15 @@ class AnimationGroup(Animation):
         for k, a in enumerate(members):
             if isinstance(a, Succession):
                 continue
-            for c in self._member_changes(k, a):
+            changes = self._member_changes(k, a)
+            if (len(members) > 1 and a.run_time == 0 and getattr(self, "_frame_clock", "exact") != "manim"
+                    and (changes or (a._handles() and not getattr(a, "_no_play", False)))):
+                raise DiagnosticError(
+                    "GROUP_INSTANT_JOIN",
+                    f"{type(self).__name__}: the instant {_written(a)} has no separate interval on this "
+                    "group's clock. Use Parallel for a shared start or Sequential for separate steps.",
+                    *(a.site or (None, None)))
+            for c in changes:
                 key = (id(c.node), c.prop)
                 if key not in writers:
                     writers[key] = []
@@ -268,13 +328,21 @@ class AnimationGroup(Animation):
         for key in order:
             ws = writers[key]
             node, prop = ws[0][1].node, ws[0][1].prop
+            conflict = ws[0][1].conflict
+            if len(ws) > 1 and getattr(self, "_frame_clock", "exact") != "manim":
+                a, b = (self.animations[k] for k, _ in ws[:2])
+                conflict = DiagnosticError(
+                    "PROPERTY_CONFLICT",
+                    f"{_node_name(node)}.{prop} has two writers sharing one clip in {type(self).__name__}: "
+                    f"{_written(a)} and {_written(b)}; use a Succession to play them in turn",
+                    *(b.site or (None, None)))
             for k, c in ws:
                 self._holds(k, c)
             by = tuple(dict.fromkeys(m for k, c in ws for m in (c.by or (members[k],))))
             out.append(Change(node, prop, self._composed(ws), finish=_finish_of(ws[-1][1]),
                               stretches=any(c.stretches for _, c in ws), from_scene=any(c.from_scene for _, c in ws),
                               deepens=any(c.deepens for _, c in ws),
-                              chain=_one_chain_of(ws), by=by))
+                              chain=_one_chain_of(ws), by=by, conflict=conflict))
         return out
 
     def _turns_after_stretch(self, writers: dict) -> None:
@@ -352,23 +420,21 @@ class AnimationGroup(Animation):
             f"of the {group}, the member as written", file, line)
 
     def _composed(self, ws: list):
-        """The value of one property under its writers `ws` ((member index, change), in
-        listing order), as a function of the group's linear progress and the value at
-        its start. Windows are compared in the floats `member_progress` reads (the release's
-        under Manim's frame clock: group_winner.out), ties on the exact ends under the default."""
-        timings = self.timings
+        """A single writer on the group's clock. Only the explicit legacy clock
+        samples competing writers; on the native clock the compiler reports the
+        conflict after checking for more specific errors."""
         starts, ends, _ = self._float_timings()
-        manim = getattr(self, "_frame_clock", "exact") == "manim"
+        single = len(ws) == 1 or getattr(self, "_frame_clock", "exact") != "manim"
 
         def value(p, cur):
             tau = self.group_time(p)
-            if len(ws) == 1:  # its own progress (a member at progress 1 is not finished: see finish)
+            if single:
                 k, c = ws[0]
                 return tuple(c.value(self.member_progress(k, tau), cur))
-            last_k, last = ws[-1]
+            _, last = ws[-1]
             v = list(last.value(0.0, cur))  # before every window: begin()'s writes, the last listed last
             # where no window is open: the value last written, the latest end (ties: the last listed)
-            for k, c in sorted(ws, key=lambda w: (ends[w[0]] if manim else timings[w[0]][1], w[0])):
+            for k, c in sorted(ws, key=lambda w: (ends[w[0]], w[0])):
                 done = _gt(tau, ends[k])
                 v = [_where(done, a, b) for a, b in zip(c.value(1.0, cur), v, strict=True)]
             for k, c in ws:  # inside its own window, the last listed of those open
@@ -467,7 +533,7 @@ class Succession(AnimationGroup):
             return []  # a rate function that does not take numbers: the compile says so
         return [k for k, (_, e) in enumerate(self.timings) if reached < T.to_flicks(_exact(e))]
 
-    def clock(self, frame_flicks: int) -> tuple[int, list[int]]:
+    def clock(self, frame_flicks: int, *, frames: int | None = None) -> tuple[int, list[int]]:
         """The group on the frame grid of `frame_flicks`: `N`, its run time in whole frames,
         and the frame at which each member begins, `bounds[k]` (`bounds[-1] == N`): the
         first frame `i` whose group time, `rate_func(i / N) · max_end_time`, reaches the
@@ -480,7 +546,7 @@ class Succession(AnimationGroup):
         from palladion.core import timing as T
 
         R = T.to_flicks(_exact(self.run_time))
-        N = (2 * R + frame_flicks) // (2 * frame_flicks)
+        N = (2 * R + frame_flicks) // (2 * frame_flicks) if frames is None else frames
         if N * frame_flicks > ENGINE_FLICKS:
             raise ValueError(f"{type(self).__name__}: a run of {R / T.FLICKS_PER_SECOND:g} s is longer than the "
                              f"engine's timing holds (2^48 Flicks, about {ENGINE_FLICKS / T.FLICKS_PER_SECOND / 86400:.1f} "
@@ -687,6 +753,11 @@ def _reads_live(exprs) -> bool:
 
 
 __all__ = ["AnimationGroup", "LaggedStart", "LaggedStartMap", "Succession", "DEFAULT_LAGGED_START_LAG_RATIO"]
+
+
+def _has_sequence(branches) -> bool:
+    """A synthesized step has no clock of its own to rescale."""
+    return any(isinstance(a, Succession) and not getattr(a, "_native_step", False) for a, _, _ in branches)
 
 
 def _unsequenced(g: AnimationGroup) -> list:

@@ -41,12 +41,15 @@
 #include <map>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <type_traits>
 #include <variant>
 #include <vector>
 
 #include "arms.h"
 #include "kinds.h"
+#include "graph_open.h"
+#include "take.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/shaders/pld_graph_control_shaders.h"
 #include "palladion/shaders/pld_graph_hw_shaders.h"
@@ -113,19 +116,30 @@ struct Graph {
 /// Records a pass of the graph: the case's own calls. Timestamps and copies are recorded by `time_graph`.
 using Recorder = std::function<void(gpu::List&, std::uint32_t pass, gpu::PassEncoder* e)>;
 
-/// Runs the graph once and gives the nanoseconds between its first and last Timestamp pass, per kernel (over kReps).
-double time_graph(gpu::Device& d, const gpu::PassGraph& g, const Recorder& rec,
-                  const std::function<void(gpu::Frame&)>& stream = {}) {
-  std::shared_ptr<gpu::Frame> f = testkit::admit(d, g);
-  if (!f) return -1;
+/// Runs the graph once: the nanoseconds between its first and last Timestamp pass, per kernel (over kReps), judged
+/// (take.h, stampInterval), or why there are none. `waits`: the rounds its admission and placement waited for room.
+Measured<double> time_graph_once(gpu::Device& d, const gpu::PassGraph& g, const Recorder& rec,
+                                 const std::function<void(gpu::Frame&)>& stream, std::uint64_t& waits) {
+  using M = Measured<double>;
+  Admitted adm = admitWaiting(d, d.frameBudget(), d.need(g), "the cost graph");
+  waits = adm.waits;
+  if (!adm.frame) return M::failed(adm.error);
+  std::shared_ptr<gpu::Frame> f = adm.frame;
+  std::shared_ptr<gpu::Recording> r;
+  struct LetGo {
+    std::shared_ptr<gpu::Recording>& r;
+    std::shared_ptr<gpu::Frame>& f;
+    ~LetGo() {
+      r.reset();
+      if (f) f->release();
+    }
+  } let_go{r, f};
   if (stream) stream(*f);
-  std::shared_ptr<gpu::Recording> r = d.record(f, g);
-  if (r->state() != gpu::RecordingState::Recording) {
-    ADD_FAILURE() << "the cost graph was refused: " << r->refusal();
-    r.reset();
-    f->release();
-    return -1;
-  }
+  const Readmit again{&d.frameBudget(), d.need(g), nullptr, stream};
+  Recorded recorded = recordWaiting(d, f, g, {}, {}, "the cost graph", &again);
+  waits += recorded.waits;
+  if (!recorded.rec) return M::failed(recorded.error);
+  r = std::move(recorded.rec);
   gpu::List* l = r->list(0);
   std::vector<std::uint32_t> stamps;
   for (std::uint32_t p = 0; p < g.passes.size(); ++p) {
@@ -143,24 +157,35 @@ double time_graph(gpu::Device& d, const gpu::PassGraph& g, const Recorder& rec,
       }
     }
   }
-  EXPECT_TRUE(l->end()) << r->refusal();
+  if (!l->end()) return M::failed("the cost graph's list did not end: " + r->refusal());
+  if (stamps.size() < 2) return M::failed("the cost graph has fewer than two Timestamp passes");
   const gpu::SegmentRef ref{r, 0};
-  double ns = -1;
   // A refused submission has no serial (0): nothing to wait for, and the refusal named.
   const gpu::Serial serial = d.submit({&ref, 1});
-  if (!serial) ADD_FAILURE() << "the cost graph's segment was not submitted: " << r->refusal();
+  if (!serial) return M::failed("the cost graph's segment was not submitted: " + r->refusal());
   try {
-    if (serial) {
-      d.wait(serial);
-      const auto a = r->timestamp(stamps.front()), b = r->timestamp(stamps.back());
-      if (a && b && *a != gpu::kTimestampNotYet && *b != gpu::kTimestampNotYet && *b > *a) ns = double(*b - *a) / kReps;
-    }
+    d.wait(serial);
   } catch (const gpu::SubmissionFailed& e) {
-    ADD_FAILURE() << e.what();
+    return M::failed(std::string("the cost graph's segment failed: ") + e.what());
   }
-  r.reset();
-  f->release();
-  return ns;
+  const Measured<std::uint64_t> t = stampInterval("the cost graph", BracketKind::Work, r->timestamp(stamps.front()),
+                                                  r->timestamp(stamps.back()), gpu::kTimestampNotYet);
+  if (!t.value) return M::failed(t.error);
+  return M::ok(double(*t.value) / kReps);
+}
+
+/// One timed sample of the graph (take.h): accepted, or failed by name; a sample that waited for room is void and
+/// re-taken, and the voided count is printed beside the case's timing.
+Taken<double> time_graph(gpu::Device& d, const gpu::PassGraph& g, const Recorder& rec,
+                         const std::function<void(gpu::Frame&)>& stream = {}) {
+  Taken<double> t = take<double>("graph-cost timed sample", [&](std::uint64_t& waits) {
+    return time_graph_once(d, g, rec, stream, waits);
+  });
+  if (t.voided) {
+    std::printf("graph-cost timed sample: %u voided (its admission or placement waited for room), re-taken\n", t.voided);
+    std::fflush(stdout);
+  }
+  return t;
 }
 
 std::uint32_t groups(std::uint32_t n, std::uint32_t s) { return s ? (n + s - 1) / s : 0; }
@@ -217,13 +242,20 @@ struct Bench {
 /// Times `a` and `b` alternately, kRounds each, and prints their medians, per repetition of the kernel. `bytes_a` and
 /// `bytes_b`, a texel's bytes read plus written by one repetition of each side (from the formats: the case's reads and
 /// writes as its passes declare them), give each side's bytes per repetition and the rate they imply.
-void compare(gpu::Device& d, const char* what, const char* ra, const std::function<double()>& a, const char* rb,
-             const std::function<double()>& b, std::uint32_t w, std::uint32_t h, double bytes_a, double bytes_b,
-             const char* traffic) {
+void compare(gpu::Device& d, const char* what, const char* ra, const std::function<Taken<double>()>& a,
+             const char* rb, const std::function<Taken<double>()>& b, std::uint32_t w, std::uint32_t h, double bytes_a,
+             double bytes_b, const char* traffic) {
+  // Only accepted samples enter the medians: a failed one fails the case by name, and nothing stands in for it.
   std::vector<double> ta, tb;
   for (std::uint32_t i = 0; i < kRounds; ++i) {
-    ta.push_back(a());
-    tb.push_back(b());
+    for (auto [side, take_one, into] : {std::tuple{ra, &a, &ta}, std::tuple{rb, &b, &tb}}) {
+      const Taken<double> t = (*take_one)();
+      if (!t.value) {
+        ADD_FAILURE() << what << " (" << side << "): " << t.error;
+        return;
+      }
+      into->push_back(*t.value);
+    }
   }
   std::sort(ta.begin(), ta.end());
   std::sort(tb.begin(), tb.end());
@@ -239,7 +271,7 @@ void compare(gpu::Device& d, const char* what, const char* ra, const std::functi
 }
 
 /// One kernel reading A and writing an output texture of `fmt`, kReps times, between two timestamps.
-double one_kernel(gpu::Device& d, Pipes& pipes, gpu::Pipeline* source, gpu::Pipeline* k, gpu::Format fmt, std::uint32_t w,
+Taken<double> one_kernel(gpu::Device& d, Pipes& pipes, gpu::Pipeline* source, gpu::Pipeline* k, gpu::Format fmt, std::uint32_t w,
                   std::uint32_t h, const std::function<std::vector<std::uint8_t>(std::uint64_t in, std::uint64_t out)>& push,
                   std::uint32_t flags = 0) {
   Bench b(w, h);
@@ -275,8 +307,8 @@ class GraphCost : public ::testing::TestWithParam<std::pair<std::uint32_t, std::
 };
 
 #define PLD_COST_OPEN(d)                                                              \
-  gpu::DeviceOptions o_ = testkit::options();                                         \
-  PLD_GPU_OPEN(d, o_);                                                                \
+  gpu::DeviceOptions o_ = graphCheckOptions();                                        \
+  PLD_GRAPH_OPEN(d, o_);                                                              \
   ASSERT_TRUE(testkit::unvalidated(*d));                                              \
   if (!d->facts().timestamps) GTEST_SKIP() << "the device reports no timestamps";     \
   const std::uint32_t w = GetParam().first, h = GetParam().second
@@ -345,7 +377,7 @@ TEST_P(GraphCost, ParamsInThePushedBlockOrATexture) {
         return as_bytes(p);
       }, gpu::kPassNoAddress);
     };
-    const auto in_texture = [&]() -> double {
+    const auto in_texture = [&]() -> Taken<double> {
       // The params texture (2 texels) from a stream slot, then the kernel kReps times.
       Bench b(w, h);
       const std::uint32_t stream = b.g.bytes(32, gpu::Memory::Stream);
@@ -374,7 +406,7 @@ TEST_P(GraphCost, ParamsInThePushedBlockOrATexture) {
             e->dispatch(textured, &q, sizeof q, pp.gx(textured, w), pp.gy(textured, h));
           },
           [&](gpu::Frame& f) {
-            auto s = f.stream(g.slots[stream].key, 32);
+            auto s = f.stream(g.slots[stream].key, 32).bytes;
             if (s.size() >= 32) std::memcpy(s.data(), &tp, 32);
           });
     };
@@ -398,7 +430,7 @@ TEST_P(GraphCost, SeparatePackageKernelOrSpecialised) {
     const std::vector<RecordRange> ranges =
         record_ranges(n, std::min(pp.line_threads(encode), pp.line_threads(fused)), d->facts().limits.maxDispatch[0]);
     ASSERT_FALSE(ranges.empty()) << "no dispatch of " << n << " records (an entry is not one-dimensional)";
-    const auto run = [&](bool separate) -> double {
+    const auto run = [&](bool separate) -> Taken<double> {
       Bench b(w, h);
       const std::uint32_t mid = b.g.texture(gpu::Format::RGBA16Float, w, h);
       const std::uint32_t out = b.g.bytes(std::uint64_t(n) * 16);
@@ -651,8 +683,8 @@ std::string dispatched(gpu::Device& d, const std::shared_ptr<const Pipelines>& s
   char line[256];
   std::snprintf(line, sizeof line,
                 "%zu distinct pipelines held, %zu dispatched with no error (%zu by the job's runs, the rest by the "
-                "coverage runs); the first run %.1f ms; digest %016llx",
-                u.distinct, u.by_all, u.by_job, u.first_ms, (unsigned long long)u.digest);
+                "coverage runs); the first run %s; digest %016llx",
+                u.distinct, u.by_all, u.by_job, u.first.text().c_str(), (unsigned long long)u.digest);
   return line;
 }
 
@@ -660,20 +692,59 @@ double ms_since(std::chrono::steady_clock::time_point t0) {
   return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 }
 
+/// A wall time of work that admits no frame (pipeline or library creation), as one take (take.h), so that every printed
+/// figure is a take's: it asks for no room, so its waits are 0 and nothing voids it, and it is never re-taken (bound 0:
+/// a second creation would be warm). `fn` does the work and answers its wall time, or its failure by name, every check
+/// made inside it.
+template <class M>
+Taken<M> take_creation(const std::string& what, const std::function<Measured<M>()>& fn) {
+  return take<M>(what, [&](std::uint64_t& waits) {
+    waits = 0;  // no frame is admitted or recorded: there is no room to wait for
+    return fn();
+  }, 0);
+}
+
+/// Pipelines::warm of `w`'s registry on `d`, timed as a creation take.
+struct Warmed {
+  std::shared_ptr<const Pipelines> set;
+  double ms = 0;
+};
+Taken<Warmed> warm_taken(const std::string& what, const ArmWorld& w, gpu::Device& d) {
+  return take_creation<Warmed>(what, [&]() -> Measured<Warmed> {
+    const auto t0 = std::chrono::steady_clock::now();
+    std::string e;
+    std::shared_ptr<const Pipelines> set = Pipelines::warm(*w.registry, d, nullptr, &e);
+    const double ms = ms_since(t0);
+    if (!set) return Measured<Warmed>::failed(what + ": " + e);
+    if (!(ms > 0)) return Measured<Warmed>::failed(what + ": no positive wall time");
+    return Measured<Warmed>::ok(Warmed{std::move(set), ms});
+  });
+}
+
+/// A library step's result judged inside its creation take: its error, every module's library made, a positive wall time.
+template <class L>
+Measured<L> judged_libraries(L r, std::size_t modules, const std::string& what) {
+  if (!r.error.empty()) return Measured<L>::failed(what + ": " + r.error);
+  if (r.libraries != modules)
+    return Measured<L>::failed(what + ": " + std::to_string(r.libraries) + " libraries for " + std::to_string(modules) +
+                               " modules");
+  if (!(r.ms > 0)) return Measured<L>::failed(what + ": no positive wall time");
+  return Measured<L>::ok(std::move(r));
+}
+
 // Every pipeline of the class made once by Pipelines::warm, the layer's cache off, salted or not as the script says.
 TEST(GraphCostWarm, PipelinesOfAClassAgainstWhatTheJobUses) {
   if (!wanted()) GTEST_SKIP() << "PALLADION_GRAPH_COST=1 runs the cost cases";
   ArmWorld w = arm_world();
   ASSERT_TRUE(w.registry) << w.error;
-  PLD_GPU_OPEN(d, testkit::options());
+  PLD_GRAPH_OPEN(d, graphCheckOptions());
   ASSERT_TRUE(testkit::unvalidated(*d));
   {
     const std::vector<PipelineDecl> decls = warm_declarations(*w.registry, *d);
-    const auto t0 = std::chrono::steady_clock::now();
-    std::string e;
-    std::shared_ptr<const Pipelines> all = Pipelines::warm(*w.registry, *d, nullptr, &e);
-    const double ms = ms_since(t0);
-    ASSERT_TRUE(all) << e;
+    const Taken<Warmed> warmed = warm_taken("Pipelines::warm of the class", w, *d);
+    ASSERT_TRUE(warmed.value) << warmed.error;
+    const std::shared_ptr<const Pipelines>& all = warmed.value->set;
+    const double ms = warmed.value->ms;
 #ifdef PLD_GRAPH_COST_COLD
     if (testkit::executor() == "metal") {
       // The eviction probe's processes: no file of Apple's cache open outside the probe's folder is required (the
@@ -703,17 +774,16 @@ TEST(GraphCostWarmCache, PersistentCacheAcrossProcesses) {
       << "the persistent-cache arm runs only as run_graph_check.sh launches it (its directory and which launch)";
   ArmWorld w = arm_world();
   ASSERT_TRUE(w.registry) << w.error;
-  gpu::DeviceOptions o = testkit::options();
+  gpu::DeviceOptions o = graphCheckOptions();
   o.pipelineCache = dir;
-  PLD_GPU_OPEN(d, o);
+  PLD_GRAPH_OPEN(d, o);
   ASSERT_TRUE(testkit::unvalidated(*d));
   {
     const std::vector<PipelineDecl> decls = warm_declarations(*w.registry, *d);
-    const auto t0 = std::chrono::steady_clock::now();
-    std::string e;
-    std::shared_ptr<const Pipelines> all = Pipelines::warm(*w.registry, *d, nullptr, &e);
-    const double ms = ms_since(t0);
-    ASSERT_TRUE(all) << e;
+    const Taken<Warmed> warmed = warm_taken("Pipelines::warm, layer cache on", w, *d);
+    ASSERT_TRUE(warmed.value) << warmed.error;
+    const std::shared_ptr<const Pipelines>& all = warmed.value->set;
+    const double ms = warmed.value->ms;
     // Read before the dispatches: what the warm found, not what running the job looked up.
     const testkit::CacheStats c = testkit::pipelineCacheStats(*d);
     // The label is the counts': an empty directory finds nothing, and every later process finds every pipeline. On
@@ -765,17 +835,16 @@ TEST(GraphCostColdCache, AppleCacheEmpty) {
   ASSERT_EQ(bundle_identifier(), expect) << "this process does not run under the arm's own bundle identifier";
   ArmWorld w = arm_world();
   ASSERT_TRUE(w.registry) << w.error;
-  gpu::DeviceOptions o = testkit::options();
+  gpu::DeviceOptions o = graphCheckOptions();
   o.pipelineCache = dir;
-  PLD_GPU_OPEN(d, o);
+  PLD_GRAPH_OPEN(d, o);
   ASSERT_TRUE(testkit::unvalidated(*d));
   {
     const std::vector<PipelineDecl> decls = warm_declarations(*w.registry, *d);
-    const auto t0 = std::chrono::steady_clock::now();
-    std::string e;
-    std::shared_ptr<const Pipelines> all = Pipelines::warm(*w.registry, *d, nullptr, &e);
-    const double ms = ms_since(t0);
-    ASSERT_TRUE(all) << e;
+    const Taken<Warmed> warmed = warm_taken("Pipelines::warm, layer cache on", w, *d);
+    ASSERT_TRUE(warmed.value) << warmed.error;
+    const std::shared_ptr<const Pipelines>& all = warmed.value->set;
+    const double ms = warmed.value->ms;
     // Apple's cache must be this binary's alone before anything else counts: the eviction probe's small cap is applied
     // only behind this (a cap honoured on the shared folder would trim every unbundled program's cache).
     std::string isolated;
@@ -814,6 +883,7 @@ TEST(GraphCostColdCache, AppleCacheEmpty) {
 // so the front end's module is built there and the figure against the shared folder's bounds what that build costs.
 TEST(GraphCostText, MetalTextToLibraryAlone) {
   if (!wanted()) GTEST_SKIP() << "PALLADION_GRAPH_COST=1 runs the cost cases";
+  validateFramePoolOverride();  // its device is Metal's own (text_to_library.h), with no frame pool to pin
   ASSERT_EQ(testkit::executor(), "metal") << "the text-to-library step alone is Metal's (the script launches it there)";
   const char* v = std::getenv("PALLADION_GRAPH_COST_SALT");
   ASSERT_TRUE(v && *v) << "the text-to-library step alone runs on a salt the script draws for it";
@@ -827,7 +897,11 @@ TEST(GraphCostText, MetalTextToLibraryAlone) {
   // open under the arm's com.apple.metal is what shows the step used the arm's folder, and without it the line says
   // the folder's use is unproven rather than claiming it.
   Isolation iso;
-  const TextToLibrary r = text_to_library(mods, [&] { iso = apple_isolation(); });
+  const Taken<TextToLibrary> lib = take_creation<TextToLibrary>("text to library", [&]() -> Measured<TextToLibrary> {
+    return judged_libraries(text_to_library(mods, [&] { iso = apple_isolation(); }), mods.size(), "text to library");
+  });
+  ASSERT_TRUE(lib.value) << lib.error;
+  const TextToLibrary& r = *lib.value;
   EXPECT_TRUE(iso.alone) << "Apple's cache is not the arm's alone: " << iso.what;
   const char* parts = std::getenv("PALLADION_GRAPH_COST_APPLE_PARTS");
   const std::string where = "in the archive arm's folder, every entry of it (" + std::string(parts ? parts : "") +
@@ -835,12 +909,14 @@ TEST(GraphCostText, MetalTextToLibraryAlone) {
                             (iso.shown || !iso.alone ? "" : "; that this step used the arm's folder is UNPROVEN (no file open under its "
                                           "com.apple.metal)");
 #else
-  const TextToLibrary r = text_to_library(mods);
+  const Taken<TextToLibrary> lib = take_creation<TextToLibrary>("text to library", [&]() -> Measured<TextToLibrary> {
+    return judged_libraries(text_to_library(mods), mods.size(), "text to library");
+  });
+  ASSERT_TRUE(lib.value) << lib.error;
+  const TextToLibrary& r = *lib.value;
   const std::string where = "in Apple's shared cache folder, where earlier processes on this machine left the front "
                             "end's precompiled module";
 #endif
-  EXPECT_EQ(r.error, "");
-  EXPECT_EQ(r.libraries, mods.size());
   std::printf("graph-cost metal text to library alone: %zu modules' Metal text compiled to %zu libraries in %.1f ms "
               "(%.2f ms each); %s; through an MTL4Compiler and a device of its own, the layer's options mirrored "
               "(MTLCompileOptions mathMode MTLMathModeSafe, preserveInvariance YES; each library named by its module "
@@ -876,6 +952,7 @@ TEST(GraphCostMsl, WriteSaltedModules) {
 // line (paid at build).
 TEST(GraphCostOffline, MetalLibraryFromData) {
   if (!wanted()) GTEST_SKIP() << "PALLADION_GRAPH_COST=1 runs the cost cases";
+  validateFramePoolOverride();  // its device is Metal's own (library_from_data.h), with no frame pool to pin
   ASSERT_EQ(testkit::executor(), "metal") << "the load from data is Metal's (the script launches it there)";
   const char* dir = std::getenv("PALLADION_GRAPH_COST_METALLIB_DIR");
   const char* v = std::getenv("PALLADION_GRAPH_COST_SALT");
@@ -889,9 +966,11 @@ TEST(GraphCostOffline, MetalLibraryFromData) {
   ASSERT_EQ(bytes.size(), mods.size()) << e;
   std::size_t total = 0;
   for (const auto& b : bytes) total += b.size();
-  const DataToLibrary r = data_to_library(mods, bytes);
-  EXPECT_EQ(r.error, "");
-  EXPECT_EQ(r.libraries, mods.size());
+  const Taken<DataToLibrary> lib = take_creation<DataToLibrary>("library from data", [&]() -> Measured<DataToLibrary> {
+    return judged_libraries(data_to_library(mods, bytes), mods.size(), "library from data");
+  });
+  ASSERT_TRUE(lib.value) << lib.error;
+  const DataToLibrary& r = *lib.value;
   std::printf("graph-cost metal library from data: %zu modules' metallibs (%zu KB, compiled by the job before this "
               "process) loaded into %zu libraries in %.1f ms (%.2f ms each), every entry present; newLibraryWithData: "
               "on a device of its own, sharing nothing with the layer's memo, no pipeline made; %s\n",
@@ -912,20 +991,29 @@ TEST_P(GraphCostWarmThreads, TheClassOnAPoolOfThreads) {
   if (!wanted()) GTEST_SKIP() << "PALLADION_GRAPH_COST=1 runs the cost cases";
   ArmWorld w = arm_world();
   ASSERT_TRUE(w.registry) << w.error;
-  PLD_GPU_OPEN(d, testkit::options());
+  PLD_GRAPH_OPEN(d, graphCheckOptions());
   ASSERT_TRUE(testkit::unvalidated(*d));
   {
     const std::uint32_t threads = GetParam();
     const std::vector<PipelineDecl> decls = warm_declarations(*w.registry, *d);
-    const Pool pool = create_on_pool(*d, decls, threads);  // salt.h: the pool graph-check meets under validation
+    // salt.h: the pool graph-check meets under validation; its wall time a creation take, its checks inside it.
+    const Taken<Pool> pooled = take_creation<Pool>("the pool of threads", [&]() -> Measured<Pool> {
+      Pool p = create_on_pool(*d, decls, threads);
+      if (p.refused)
+        return Measured<Pool>::failed("the pool: " + std::to_string(p.refused) + " pipelines the device refused");
+      if (p.distinct != decls.size())
+        return Measured<Pool>::failed("the pool: " + std::to_string(p.distinct) + " distinct pipelines for " +
+                                      std::to_string(decls.size()) + " declarations (one handed out twice)");
+      if (!(p.ms > 0)) return Measured<Pool>::failed("the pool: no positive wall time");
+      return Measured<Pool>::ok(std::move(p));
+    });
+    ASSERT_TRUE(pooled.value) << pooled.error;
+    const Pool& pool = *pooled.value;
     const double ms = pool.ms;
-    EXPECT_EQ(pool.refused, 0u) << "pipelines the device refused";
-    EXPECT_EQ(pool.distinct, decls.size() - pool.refused) << "the pool was handed one pipeline object twice";
-    const auto t1 = std::chrono::steady_clock::now();
-    std::string e;
-    std::shared_ptr<const Pipelines> again = Pipelines::warm(*w.registry, *d, nullptr, &e);
-    const double again_ms = ms_since(t1);
-    ASSERT_TRUE(again) << e;
+    const Taken<Warmed> warmed = warm_taken("the same snapshot warmed again", w, *d);
+    ASSERT_TRUE(warmed.value) << warmed.error;
+    const std::shared_ptr<const Pipelines>& again = warmed.value->set;
+    const double again_ms = warmed.value->ms;
     const std::string arm = "on " + std::to_string(threads) + (threads == 1 ? " thread" : " threads");
     char after[160];
     std::snprintf(after, sizeof after, "the same snapshot warmed again in this process took %.1f ms, and of that set ",

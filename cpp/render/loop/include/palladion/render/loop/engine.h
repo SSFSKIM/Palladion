@@ -177,6 +177,14 @@ class Engine {
 
  private:
   friend struct EngineTestPeer;  // the trace tests' seam (tests/trace_test.cpp), outside the production interface
+  // The refusal text of the last staged copy the layer answered Wait (a test's check of what a retry presented: a
+  // stage's standing Wait names its last attempt only when the retry carries its lineage).
+  std::string lastStageRefusal() const;
+  // Calls that staged copy's room waiter as the layer may spuriously (a test's way to make a retry while no mark the
+  // layer reads has moved: the one retry whose answer the lineage changes).
+  void callLastStageWaiter();
+  // Product subscriptions still waiting for a callback or detachment.
+  std::uint64_t productTicketsOutstanding() const { return productTickets_->registered - productTickets_->called - productTickets_->detached; }
   // Called on the stream thread after a commit's check and before its answer is posted, with the position, the attempt
   // and the check's result (a schedule that puts a core event between the check and the answer). Set before the first
   // job is added.
@@ -184,6 +192,18 @@ class Engine {
   class Resolver;
   class Capacities;
   struct UnitTrack;
+  // The product conformance driver runs the same worker synchronously;
+  // no thread or scheduler can race a forced resolver interleaving.
+  struct ProductProbe {
+    std::function<void(Key)> before;
+    std::function<void(Key, std::uint64_t, const graph::Resolution&, const ProductWalk&, const gpu::RoomTicket&)> after;
+    std::function<void(const Event&)> posted;
+    std::shared_ptr<gpu::ResidentRange> resident;  // a release deliberately later than engine teardown
+  };
+  Engine(gpu::Device&, EngineOptions, ProductProbe*);
+  void seedJob(EngineJob, std::uint32_t, std::shared_ptr<const Described>);
+  bool takePosted(Event&);
+  ProductProbe* productProbe_ = nullptr;
   struct AttRt;
   struct JobRt;
   struct StreamRt;
@@ -208,9 +228,13 @@ class Engine {
   void execStream(StreamRt& s, const Effect& e);
 
   void doInstantiate(const Effect& e, bool retry);
+  gpu::RoomTicket buildInstance(const Effect& e, bool retry, Event& answer);
   void doRecord(const Effect& e);
+  bool remakeForRecord(const Effect&, Event&);
   std::uint64_t growthFor(const graph::Unit& unit, gpu::Frame& frame);
-  bool reclaimFreed();  // the reclaim step; whether it freed anything (the seam N2's reporting reclaim replaces)
+  void registerPlacement(Req req, gpu::RoomTicket ticket = {}, bool product = false);  // empty to recheck
+  static bool reclaimFreed(const gpu::Reclaimed&);  // whether this step returned non-speculative memory
+  void evictProducts();  // Device pressure: retire store-only generations before the layer's reclaim
   void doSubmit(const Effect& e);
   void doCommit(StreamRt& s, const Effect& e);
   bool dead(AttemptId att) const;
@@ -238,7 +262,7 @@ class Engine {
   std::atomic<std::uint32_t> streamBusy_{0};
   std::uint64_t steps_ = 0;     // the scheduler's, for its reclaim
 
-  std::mutex eM_;  // the engine's state below
+  mutable std::mutex eM_;  // the engine's state below
   std::map<JobId, std::unique_ptr<JobRt>> jobs_;
   std::vector<std::unique_ptr<StreamRt>> streams_;  // by the core's stream index
   std::map<AttemptId, std::unique_ptr<AttRt>> atts_;
@@ -247,6 +271,14 @@ class Engine {
   std::map<ir::Hash, Key> keys_;
   std::map<std::pair<Key, std::uint64_t>, std::pair<std::shared_ptr<gpu::Product>, std::vector<std::uint32_t>>> products_;
   std::map<RangeId, std::unique_ptr<RangeRt>> ranges_;
+  // Lineages (gpu.h, Lineage): what a refused admission or creation handed back, presented by its retry so that the
+  // layer tells a retry from an arrival (only a retry carrying its lineage can be answered Never). Kept from a Wait to
+  // the retry's grant or Never. An admission's by its unit (attempt, round, unit), dropped with its attempt; a resident
+  // range's allocation and staging by the loop's range id (each retry makes a new range object), dropped when the range
+  // retires; a derived product's by its key (each retry makes a new product).
+  std::map<std::tuple<AttemptId, std::uint32_t, std::uint32_t>, gpu::Lineage> admitLineage_;
+  std::map<RangeId, gpu::Lineage> allocLineage_, stageLineage_;
+  std::map<Key, gpu::Lineage> productLineage_;
   std::vector<JobId> accepted_;  // every job add() took
   std::map<JobId, std::string> refused_;  // jobs add() refused, by name
 
@@ -269,6 +301,13 @@ class Engine {
   std::set<const gpu::Frame*> placing_;  // under placeM_: frames inside their placement call
   std::uint64_t placeContended_ = 0;
   RecordTimes recordTimes_;
+  std::string lastStageRefusal_;  // under eM_
+  Req lastStageWait_;             // under eM_
+  // Only an actual callback counts as called. An obsolete subscription can also detach.
+  struct TicketCounts {
+    std::atomic<std::uint64_t> registered{0}, called{0}, detached{0};
+  };
+  std::shared_ptr<TicketCounts> productTickets_ = std::make_shared<TicketCounts>();
   gpu::Budget* masterBudget_ = nullptr;  // the master class's child of the frame budget, under an edit reserve
   std::thread sampler_;  // the load sampler while a ceiling is set; the reserve's linger tick
   std::mutex sM_;

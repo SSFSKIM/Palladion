@@ -1,6 +1,6 @@
 // A ParametricCurve that varies only by what it reads keeps its latest sampling with
 // the values it was sampled from (scene_impl.h NodePrep::LastSampling): an instant
-// whose read values, runtime inputs and tolerance exponent are the same bits reuses
+// whose read values and tolerance exponent are the same bits reuses
 // it, any other samples again. Reuse is observed as the same EvaluatedPath; every
 // sampling, reused or not, is checked against a fresh evaluator's, which has no slot
 // history, so frames stay a pure function of the package and the instant.
@@ -70,9 +70,8 @@ std::shared_ptr<const EvaluatedPath> path_at(const SceneEvaluator& e, std::uint3
 /// Node `node`'s sampling at each frame on one evaluator, in order: whether each one
 /// reused the frame before's (the same path), and each one checked against a fresh
 /// evaluator's at that frame, point for point.
-std::vector<bool> reuse_by_frame(const Built& built, std::uint32_t node, std::int64_t frames,
-                                 std::span<const double> inputs = {}) {
-  auto e = evaluator(built, inputs);
+std::vector<bool> reuse_by_frame(const Built& built, std::uint32_t node, std::int64_t frames) {
+  auto e = evaluator(built);
   EXPECT_TRUE(e);
   std::vector<bool> reused;
   std::shared_ptr<const EvaluatedPath> before;
@@ -80,7 +79,7 @@ std::vector<bool> reuse_by_frame(const Built& built, std::uint32_t node, std::in
     const auto now = path_at(*e, node, f);
     EXPECT_TRUE(now) << f;
     if (!now) return reused;
-    auto fresh = evaluator(built, inputs);
+    auto fresh = evaluator(built);
     const auto want = path_at(*fresh, node, f);
     EXPECT_EQ(now->points, want->points) << "frame " << f;
     EXPECT_EQ(now->verbs, want->verbs) << "frame " << f;
@@ -345,28 +344,6 @@ TEST(CurveReuse, ANewToleranceExponentResamples) {
   const auto twenty = path_at(*one, plot, 20);
   EXPECT_NE(twenty.get(), nine.get());
   EXPECT_EQ(twenty->points, nine->points);
-}
-
-TEST(CurveReuse, EachRuntimeInputSetSamplesItsOwnCurve) {
-  // A curve reading a still tracker and a slider. An evaluator's runtime inputs are
-  // fixed when it is created (SceneEvaluator::create), so one slot never sees them
-  // change: each input set reuses its own sampling, and the two differ.
-  Package s;
-  Spans span{s, {}};
-  const E k = s.slider("k");
-  const auto r = tracker(s);
-  s.base(r, P::Value, constant({1, 0}));
-  span.finish(10);
-  const E t = s.b.param(0);
-  const auto plot = s.curve(0, t * 2.0, sin(t * 6.0) * k * read(s, r, C::Property, 0, P::Value), 0, 1);
-  auto built = build(s);
-  ASSERT_TRUE(built);
-  const double low[] = {0.25}, high[] = {0.75};
-  expect_reuse(reuse_by_frame(*built, plot, 10, low), 1, 10, true, "low");
-  expect_reuse(reuse_by_frame(*built, plot, 10, high), 1, 10, true, "high");
-  auto a = evaluator(*built, low), b = evaluator(*built, high);
-  ASSERT_TRUE(a && b);
-  EXPECT_NE(path_at(*a, plot, 0)->points, path_at(*b, plot, 0)->points);
 }
 
 /// A tracker revealing a plot over [5, 25), a box read of a scaling square, and a

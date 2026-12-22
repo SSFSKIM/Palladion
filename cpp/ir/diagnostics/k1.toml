@@ -4,11 +4,6 @@
 # (palladion.ir.diagnostics) are both generated from these files; a code defined
 # in two files fails both, naming the two files.
 
-[RUNTIME_INPUT_IN_BAKED_SINK]
-severity = "error"
-summary = "A value that depends on a RuntimeInput reaches a field that is baked at build."
-fix = "Make the value independent of the runtime input (a constant or a Time-only expression), or drive a property that is evaluated at run time instead."
-
 [GRID_INFEASIBLE]
 severity = "error"
 summary = "The timing constraints can be met in continuous time but not on the scene's frame grid."
@@ -47,11 +42,6 @@ fix = "Rebuild the package from its script with this engine build's SDK."
 [TIME_VARYING_READ]
 severity = "error"
 summary = "float() or bool() was called on a value that varies with time."
-fix = "Keep the value symbolic: pass the expression where a value is expected, and use where()/select() instead of a Python if."
-
-[RUNTIME_INPUT_READ]
-severity = "error"
-summary = "float() or bool() was called on a value that depends on a RuntimeInput."
 fix = "Keep the value symbolic: pass the expression where a value is expected, and use where()/select() instead of a Python if."
 
 [SNAPSHOT_INVALID]

@@ -287,21 +287,19 @@ def test_a_morph_from_an_object_never_added_that_reads_a_tracker_nothing_moves_b
             == _frames(pld_ir, _morph_from(form, "number", moving=False, reader=reader)[0], "number", MORPH_FRAMES))
 
 
-@pytest.mark.parametrize("leaf", ["time", "runtime input"])
-def test_a_morph_from_an_object_never_added_that_follows_time_or_an_input_names_a_number_which_builds(
-        leaf, pld_ir) -> None:
+def test_a_morph_from_an_object_never_added_that_follows_time_names_a_number_which_builds(pld_ir) -> None:
     from palladion import expr as X
 
     def case(remedy: bool):
         s = Scene(fps=30)
         dot = Dot(key="dot")
-        dot.set_x(0.0 if remedy else X.time() if leaf == "time" else s.core.runtime_input("k", 0.5))
+        dot.set_x(0.0 if remedy else X.time())
         s.timeline = Sequential(Wait(1), TransformFromCopy(dot, Circle(key="target")))
         return s, dot
 
     s, dot = case(False)
-    message = _refused(s.to_wire, rf"this scene morphs from Dot 'dot', which nothing puts on screen, and Dot 'dot' "
-                                  rf"holds a value that follows {'time' if leaf == 'time' else 'a runtime input'}:",
+    message = _refused(s.to_wire, r"this scene morphs from Dot 'dot', which nothing puts on screen, and Dot 'dot' "
+                                  r"holds a value that follows time:",
                        dot.node.site)
     assert message.split(" Fix:")[0].endswith("then takes: a number in place of the expression")
     assert_built(pld_ir.build(case(True)[0]))

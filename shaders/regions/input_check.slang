@@ -52,7 +52,8 @@ void csOverlay(uint3 t : SV_DispatchThreadID) {
     uint2 p = t.xy;
     if (any(p >= o.extent)) return;
     bool edge = p.y == 1u || p.y == 9u;
-    bool blue = p.x == 4u || o.opaque != 0u;
+    bool flash = o.opaque == 2u && (all(p == uint2(3, 9)) || all(p == uint2(64, 32)));
+    bool blue = p.x == 4u || o.opaque == 1u || flash;
     uint4 packed = blue ? uint4(0, 0x3c003c00u, 0x3c003c00u, 0x3c003c00u) :
                    edge ? uint4(0, 0x34000000u, 0x3c00u, 0u) : uint4(0u);
     if (p.y == 1u && p.x == 0u) packed.y = 0u;

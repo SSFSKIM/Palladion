@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <vector>
 
+#include "plane_proxy.h"
 #include "palladion/perf/w3d.h"
 #include "palladion/render/view3d/prepare.h"
 #include "palladion/scene/bridge.h"
@@ -205,6 +206,63 @@ TEST(View3dPrepare, EmptyOutlinesKeepTheirSlotsAndMapsRetainSubpixelPrecision) {
     EXPECT_NEAR(row(map.mvp, 32, -17) / w, 0.975 - i, 1e-11);
     EXPECT_NEAR(row(map.model, 32, -17) / w, 0.495, 1e-11);
   }
+}
+
+// The analytic filter sees the whole pixel, not four point samples of the
+// outline. The proxy must launch it at every lane of this positive pixel.
+// Check the prepared vertex inputs, not a second implementation of padding.
+TEST(View3dPrepare, CardSupportIsIndependentOfPathCoordinates) {
+  auto s = preset();
+  s.output_width = s.output_height = 64;
+  using namespace plane_trial;
+  const auto desc = squares(s.output_width, s.output_height);
+  ASSERT_FALSE(scene::validate_description(*desc, s.shutter_steps).has_errors());
+  auto p = prepare_view(*desc, s, {});
+  ASSERT_EQ(p.glyphs.size(), std::size(bases));
+  const auto boxes = plane_boxes(p, 64, 64);
+  ASSERT_TRUE(boxes);
+  const auto& clip = p.records.at(0).mvp;
+  ASSERT_EQ(clip[0], 1.f/32);
+  ASSERT_EQ(clip[5], 1.f/32);
+  ASSERT_EQ(clip[15], 1.f);
+  ASSERT_GT(clip[14], 0.f);
+  ASSERT_LT(clip[14], 1.f);
+  constexpr scene::Vec2 samples[] = {{.375f,.125f}, {.875f,.375f}, {.125f,.625f}, {.625f,.875f}};
+  constexpr uint32_t legacy[] = {0, 9, 6, 15, 6};
+  for (size_t k = 0; k < p.glyphs.size(); ++k) {
+    SCOPED_TRACE(k);
+    const auto& source = p.glyphs[k];
+    const auto& path = desc->scene3->cards.front().content->draws[k].geometry.path->points;
+    ASSERT_EQ(path.size(), 4u);
+    const auto& [a, b, c, d] = source.xf;
+    for (size_t i = 0; i < path.size(); ++i) {
+      const auto [x, y] = path[i];
+      ASSERT_EQ(a*x + c*y + source.xfe[0], centre(int(k)) + radius * corners[i][0]);
+      ASSERT_EQ(b*x + d*y + source.xfe[1], -.5f + radius * corners[i][1]);
+    }
+    auto support = [&](const CardGlyph& g) {
+      const auto& [aa, bb, cc, dd] = g.xf;
+      uint32_t mask = 0;
+      for (uint32_t j = 0; j < 4; ++j) {
+        const double x = samples[j][0] + centre(int(k)) - .5 - g.xfe[0];
+        const double y = -samples[j][1] - g.xfe[1];
+        const double u = (dd*x - cc*y) / (aa*dd - bb*cc);
+        const double v = (aa*y - bb*x) / (aa*dd - bb*cc);
+        if (g.box[0] < u && u < g.box[2] && g.box[1] < v && v < g.box[3]) mask |= 1u << j;
+      }
+      return mask;
+    };
+    EXPECT_EQ(support(source), legacy[k]);  // The failing default remains a control.
+    const auto& g = boxes->at(k);
+    EXPECT_EQ(support(g), 15u);
+    EXPECT_EQ(g.box[2] - g.box[0], 2 + 2*radius);  // Even after shear by 32.
+    EXPECT_EQ(g.box[3] - g.box[1], 2 + 2*radius);
+  }
+  p.records[0].meta[0] &= ~kFlagDisplay;
+  EXPECT_FALSE(plane_boxes(p, 64, 64));
+  p.records[0].meta[0] |= kFlagDisplay;
+  p.records[0].mvp[3] = .25f;
+  EXPECT_FALSE(plane_boxes(p, 64, 64));
 }
 
 TEST(View3dPrepare, RefusesUnsupportedGeometryAndMissingCardResources) {

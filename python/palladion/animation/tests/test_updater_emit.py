@@ -1027,11 +1027,12 @@ def test_a_resume_whose_updaters_edit_nothing_builds(emitting, steps):
     assert len(on(steps, d.node)) == 1
 
 
-@pytest.mark.parametrize("where", ["Parallel", "Succession", "LaggedStart", ".at"])
+@pytest.mark.parametrize("where", ["Parallel", "Succession", "LaggedStart", "AnimationGroup", ".at"])
 def test_an_item_off_the_roots_sequential_is_refused_and_the_remedy_builds(emitting, where):
     d = dot("d")
     item = AddUpdater(d, _placing())
     inner = {"Parallel": lambda: Parallel(Wait(0.5), item), "Succession": lambda: Succession(Wait(0.5), item),
+             "AnimationGroup": lambda: AnimationGroup(Wait(0.5), item),
              "LaggedStart": lambda: LaggedStart(Wait(0.5), item), ".at": lambda: item.at(0.5)}[where]()
     with pytest.raises(UpdaterRefused, match=rf"^AddUpdater\(.*, move\) at .*(inside {where}|placed with \.at)"
                                              rf".*\. Put AddUpdater\(.*, move\) between two children of the "
