@@ -444,7 +444,9 @@ points (P's count).
 Written on 2026-12-22 from the overlay node (#535), `cpp/graph` and
 `cpp/gpu` as they are in the 43rd landing. **Built the same day** in
 `node.cpp`, `node_cost.cpp` and `shaders/coverage2d/`; what came out
-differently is marked "as built".
+differently is marked "as built". The [L4's times](#what-the-l4-said) then
+decided its final form: one member and one pass. Where the text below still
+says two members or three passes, it is the plan.
 
 ### What the node is
 
@@ -591,15 +593,47 @@ row,** not the L4's times 32: 1 µs a tile, 0.5 µs an entry, 8 ns a word, 4 µs
 trip of the deepest lane. Its groups are 256 pixels too, and at 32 times the L4's
 price a 4K frame of empty tiles would be cut into about 13 dispatches.
 
-**What the checks found** (`n5-compose`; validated):
+**What the checks found** (`n5-compose` at `30e610953`; validated):
 
 | Executor | Frames equal to P's pixels and ids |
 |---|---|
 | lavapipe | 12 made, 56 of the gate captures (1080p and 4K), 14 real |
+| `palladion-l4`, and Metal on the mini | 12 made, 56 of the gate captures, 14 real, 4 real in 8 steps |
 | A third L4 | 12 made, 14 real at 1080p and 4K, 4 real in 8 steps |
 
 Each also passed one tile a dispatch, stepped recording, a retried frame, two
 poison patterns and four faults that must be seen.
+
+### What the L4 said
+
+`n5-compose-times` at `30e610953`: held clocks, no validation, 21 laps in
+turns, the advisor's run `20261222-103825`. The whole node, median µs, 1080p / 4K.
+"Split" is three passes with barriers, "one" the same three dispatches in one
+pass.
+
+| Frame | Today's node | Split | **One** | Split, its flat pass |
+|---|---|---|---|---|
+| linearity 1203 | 69 / 453 | 44 / 423 | **42 / 424** | 39 / 411 |
+| linearity 2163 | 72 / 465 | 45 / 434 | **43 / 435** | 38 / 399 |
+| recap 604 | 76 / 480 | 52 / 436 | **45 / 437** | 36 / 380 |
+| recap 899 | 80 / 499 | 60 / 453 | **53 / 447** | 34 / 365 |
+| projectile 1474 | 75 / 477 | 54 / 443 | **47 / 438** | 36 / 388 |
+| projectile 2628 | 79 / 488 | 56 / 451 | **49 / 446** | 34 / 367 |
+| illustration 173 | 217 / 786 | 101 / 527 | **95 / 520** | 23 / 283 |
+| `W-math` 0 | 74 / 470 | 53 / 438 | **48 / 435** | 38 / 402 |
+| `W-illus-flat` 0 | 1,035 / 2,834 | 426 / 986 | **417 / 978** | 19 / 247 |
+| `S-60k` 0 | 786 / 2,113 | 611 / 1,467 | **601 / 1,462** | 0 / 9 |
+
+- **G.1 beats today's node on every frame at both sizes.**
+- **One pass is the form kept.** It is the best in 17 of 20 rows and at most 1 µs
+  behind in the other three. It is one ordinary cut pass, so it needs no
+  complementary set: its axis is the three lists in a row, and a chunk that
+  runs from one list into the next has a dispatch in each. N3 is owed nothing.
+- **Dropped:** the streams copied to device memory first (slower in every row),
+  and `coverage2d.cpu`, which stores finished pixels (slower on every real frame).
+- **At 4K, storing the empty tiles is 54–97% of a video frame's time:** 12 to
+  14 ns a tile, where 1080p takes 5. The ink itself is 12 to 88 µs on a maths frame.
+  That is what `motion.overlay.v2` removes.
 
 **Left for later:** the very deep tile through the loop needs request C and the
 L4's dispatch limit, so it closes with G.2. Until then this group refuses such
