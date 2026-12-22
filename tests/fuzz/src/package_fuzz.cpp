@@ -13,6 +13,7 @@
 #include "palladion/daemon/jobs/build.h"
 #include "palladion/eval/scene.h"
 #include "palladion/ir/container.h"
+#include "palladion/ir/verifier.h"
 
 namespace {
 
@@ -28,6 +29,20 @@ void show(const char* outcome, const ir::Diagnostics& d) {
   std::fprintf(stderr, "defect: %s\n", what);
   for (const ir::Diagnostic& x : d.items()) std::fprintf(stderr, "  %s\n", x.message.c_str());
   std::abort();
+}
+
+// A kept input stays useful after the schema's version moves: the schema only ever gains fields, so
+// its package is still one, under a number the build would refuse at the door.
+void renumber(std::span<std::uint8_t> wire) {
+  std::uint64_t at = 0, size = 0;
+  if (wire.size() < ir::kHeaderSize) return;
+  std::memcpy(&at, wire.data() + 16, 8), std::memcpy(&size, wire.data() + 24, 8);
+  if (at % ir::kAlignment != 0 || at > wire.size() || size > wire.size() - at) return;
+  flatbuffers::Verifier verifier(wire.data() + at, size, ir::verifier_options());
+  if (!schema::VerifyScenePackageBuffer(verifier)) return;
+  std::uint8_t* const version = flatbuffers::GetMutableRoot<flatbuffers::Table>(wire.data() + at)
+                                    ->GetAddressOf(schema::ScenePackage::VT_SCHEMA_VERSION);
+  if (version) std::memcpy(version, &ir::kSchemaVersion, sizeof ir::kSchemaVersion);
 }
 
 void run(std::span<const std::uint8_t> wire) {
@@ -61,6 +76,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
   // The container is read as mapped: at a 64-byte boundary, and with nothing readable past its end.
   auto* const wire = static_cast<std::uint8_t*>(std::aligned_alloc(64, (size + 63) / 64 * 64 + 64));
   std::memcpy(wire, data, size);
+  renumber({wire, size});
   try {
     run({wire, size});
   } catch (const std::exception& e) {
