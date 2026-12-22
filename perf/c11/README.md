@@ -418,6 +418,11 @@ streams as a time estimate.
 the shipped chunk cuts over 32 videos, each with an edit and with a
 longer hold.
 
+## One long video
+
+[Eleven of the library's shots as one narrated scene](film.md): what a
+frame costs once its shot stands inside eleven minutes of others.
+
 Use `suite: revision`, `endpoint: master`, `method: wall` and a nonempty
 `requests` list on the case. See [one complete synthetic take](test_interaction.py)
 and [the reader](interaction.py). This is the C11 projection of the loop's
