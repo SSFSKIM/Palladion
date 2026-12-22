@@ -37,10 +37,12 @@ void foundStart(uint lane) {
     if (lane == 0u) [ForceUnroll] for (uint k = 0u; k < 4u; ++k) sFound[k] = 0u;
     GroupMemoryBarrierWithGroupSync();
 }
-void foundAdd(uint entries, uint payload, uint batches) {
-    InterlockedMax(sFound[0], entries);
+// A lane's trips through the loop over the entries, the payload words it
+// read, the most of them for one pixel, and its trips through the batches.
+void foundAdd(uint trips, uint payload, uint pixel, uint batches) {
+    InterlockedMax(sFound[0], trips);
     InterlockedAdd(sFound[1], payload);
-    InterlockedMax(sFound[2], payload);
+    InterlockedMax(sFound[2], pixel);
     InterlockedMax(sFound[3], batches);
 }
 void foundEnd(uint lane, uint tile, uint at) {
@@ -175,13 +177,16 @@ void edgedTile<let IDS : bool>(uint3 group, uint q) {
     const bool mine = !w.isComplex();
 #ifdef COVERAGE2D_FOUND
     foundStart(q);
-    uint read = 0u;
+    uint read = 0u, trips = 0u;
 #endif
     if (mine && (kCheck || inside(p))) {
         uint4 c = uint4(0u, 0u, 0u, 0u);
         Points at;
         at.reset();
         for (uint j = 0u; j < w.entries; ++j) {
+#ifdef COVERAGE2D_FOUND
+            ++trips;
+#endif
             const uint entry = w.record[w.first + j];
             const uint hit = w.next(entry);
             if (hit == 0u) continue;
@@ -201,7 +206,7 @@ void edgedTile<let IDS : bool>(uint3 group, uint q) {
         if (inside(p)) store<IDS>(p, packY5(c, at.keep), at.entity);
     }
 #ifdef COVERAGE2D_FOUND
-    foundAdd(w.entries, read, 0u);
+    foundAdd(trips, read, read, 0u);
     foundEnd(q, tile, 0u);
     // A tile with no complex pixel is in no later pass, which would write these.
     uint any = 0u;
@@ -238,7 +243,7 @@ void complexTile<let IDS : bool>(uint3 group, uint lane) {
     }
 #ifdef COVERAGE2D_FOUND
     foundStart(lane);
-    uint read = 0u, most = 0u;
+    uint read = 0u, most = 0u, trips = 0u, batches = 0u;
 #endif
     for (uint n = lane; n < total; n += 32u) {
         uint r = 0u, in_ = rows[0], start = 0u;
@@ -261,8 +266,12 @@ void complexTile<let IDS : bool>(uint3 group, uint lane) {
         at.reset();
 #ifdef COVERAGE2D_FOUND
         uint here = 0u;
+        ++batches;
 #endif
         for (uint j = 0u; j < w.entries; ++j) {
+#ifdef COVERAGE2D_FOUND
+            ++trips;
+#endif
             const uint entry = w.record[w.first + j];
             const uint hit = w.next(entry);
             if (hit == 0u) continue;
@@ -291,10 +300,7 @@ void complexTile<let IDS : bool>(uint3 group, uint lane) {
 #endif
     }
 #ifdef COVERAGE2D_FOUND
-    InterlockedMax(sFound[0], record[0]);
-    InterlockedAdd(sFound[1], read);
-    InterlockedMax(sFound[2], most);
-    InterlockedMax(sFound[3], (total + 31u) / 32u);
+    foundAdd(trips, read, most, batches);
     foundEnd(lane, tile, 4u);
 #endif
 }

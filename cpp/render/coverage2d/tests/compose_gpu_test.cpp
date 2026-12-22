@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstdio>
+#include <map>
 #include <sstream>
 
 #include "cpu_corpus.h"
@@ -144,6 +145,7 @@ struct Arm {
   Options options;
   const char* member = kRecords;
   Tuning tuning;
+  bool stepped = false;  // the stepped capture, which has no ids
 };
 
 // One registry and its pipelines on a device, for many frames.
@@ -153,20 +155,24 @@ struct Bench {
   std::shared_ptr<const graph::Pipelines> pipelines;
   Member member;
   Tuning tuning;
+  bool stepped;
   std::string error;
 
-  Bench(gpu::Device& d, const Arm& arm) : device(d), reg(registry(arm.options)), member(arm.member), tuning(arm.tuning) {
+  Bench(gpu::Device& d, const Arm& arm) : device(d), reg(registry(arm.options, kGroup, arm.stepped)), member(arm.member), tuning(arm.tuning), stepped(arm.stepped) {
     pipelines = graph::Pipelines::warm(*reg, device, nullptr, &error);
   }
   // Runs one frame; `after` sees the frame's data too.
   template <class F>
   void frame(const Input& in, F&& after) {
     ASSERT_TRUE(pipelines) << error;
-    NodeFrame f(device, reg, in.frame, in.resources, in.size, in.steps, tuning, &member, pipelines);
+    NodeFrame f(device, reg, in.frame, in.resources, in.size, in.steps, tuning, &member, pipelines, !stepped);
+    ASSERT_TRUE(f.error.empty()) << in.name << ": " << f.error;
+    const auto made = graph::instantiate(f.ic);
+    ASSERT_TRUE(made.instance) << in.name << ": " << made.error;
     std::string why;
-    const Pixels got = run(f, why);
+    const Pixels got = run(f, *made.instance, why);
     ASSERT_TRUE(why.empty()) << in.name << ": " << why;
-    after(f, got);
+    after(f, *made.instance, got);
   }
 };
 
@@ -183,7 +189,7 @@ Differences against_cpu(gpu::Device& device, const char* name, const Arm& arm, b
   Differences d;
   const auto start = std::chrono::steady_clock::now();
   const auto one = [&](const Input& in) {
-    bench.frame(in, [&](const NodeFrame& f, const Pixels& got) { compare(in.name, got, finished(f), d); });
+    bench.frame(in, [&](const NodeFrame& f, const graph::Instance&, const Pixels& got) { compare(in.name, got, finished(f), d); });
   };
   for (const Input& in : made()) one(in);
   if (real) each_real(one);
@@ -222,13 +228,26 @@ TEST(CoverageCompose, OneTileADispatchGivesTheSameBytes) {
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
+// The order this moves is checked in node_test.cpp.
 TEST(CoverageCompose, SteppedRecordingGivesTheSameBytes) {
   PLD_GPU_OPEN(d, tk::options());
   PLD_GPU_COMPARES_KERNEL_BYTES(*d);
   for (const uint64_t stream : {0u, 1u}) {
     Arm arm;
-    arm.tuning = {{"lists_per_frame", 4}, {"stream_steps", stream}};
-    EXPECT_EQ(against_cpu(*d, stream ? "stepped" : "not stepped", arm, false).all(), 0u);
+    arm.stepped = true;
+    arm.tuning = {{"stream_steps", stream}};
+    Bench bench(*d, arm);
+    Differences diff;
+    const auto one = [&](const Input& in) {
+      if (in.steps != 8 || in.frame->overlay.size() != 8 ||
+          !std::ranges::all_of(in.frame->overlay, [](const auto& o) { return o && !o->draws.empty(); }))
+        return;
+      bench.frame(in, [&](const NodeFrame& f, const graph::Instance&, const Pixels& got) { compare(in.name, got, finished(f), diff); });
+    };
+    for (const Input& in : made()) one(in);
+    each_video_frame(one);
+    EXPECT_GT(diff.frames, 1u);
+    EXPECT_EQ(diff.all(), 0u) << diff.first;
   }
   EXPECT_TRUE(tk::noErrors(*d));
 }
@@ -261,7 +280,8 @@ TEST(CoverageCompose, ARetriedFrameGivesTheSameBytes) {
 }
 
 // The passes are priced by counts the CPU made from the records. The check
-// build counts again in the kernels' own loops.
+// build counts again in the kernels' own loops; tile by tile they are the
+// CPU's, and summed they are the terms the instance was cut by.
 TEST(CoverageCompose, TheKernelsLoopAsOftenAsThePassesWerePriced) {
   PLD_GPU_OPEN(d, tk::options());
   PLD_GPU_COMPARES_KERNEL_BYTES(*d);
@@ -270,42 +290,70 @@ TEST(CoverageCompose, TheKernelsLoopAsOftenAsThePassesWerePriced) {
   arm.options.found = true;
   Bench bench(*d, arm);
   Differences diff;
-  uint64_t tiles = 0;
-  ListWork most_edged, most_complex;
+  uint64_t tiles = 0, priced = 0;
+  std::map<std::string, graph::Count> greatest;
   const auto one = [&](const Input& in) {
-    bench.frame(in, [&](const NodeFrame& f, const Pixels& got) {
+    bench.frame(in, [&](const NodeFrame& f, const graph::Instance& instance, const Pixels& got) {
       compare(in.name, got, finished(f), diff);
       if (in.steps != 1) return;  // which slot is which step's is not known here
       ASSERT_EQ(got.found.size(), 1u) << in.name;
       const StepData& s = *f.data->find(in.frame->overlay[0]->hash);
+      std::map<std::string, graph::Count> counts;
+      const auto add = [&](const char* name, uint64_t n) {
+        auto& c = counts.try_emplace(name, graph::Count{name, 0, 0}).first->second;
+        c.total += n, c.worst = std::max(*c.worst, n);
+      };
       const uint32_t* w = got.found[0].data();
       for (size_t t = 0; t < got.found[0].size() / kFoundWords; ++t, w += kFoundWords) {
         const TileWork e = edged_work(*s.drawn, t), x = complex_work(*s.drawn, t);
-        const bool flat = s.drawn->counts()[t].edged == 0 || s.drawn->view().index[t].length == 0;
-        const std::array<uint32_t, kFoundWords> want =
-            flat ? std::array<uint32_t, kFoundWords>{}
-                 : std::array<uint32_t, kFoundWords>{e.entries, e.payload, e.pixel_payload, 0,
-                                                     x.batches ? x.entries : 0, x.payload, x.pixel_payload, x.batches};
-        ASSERT_TRUE(std::equal(want.begin(), want.end(), w))
-            << in.name << " tile " << t << ": found " << w[0] << " " << w[1] << " " << w[2] << " " << w[3] << " " << w[4]
-            << " " << w[5] << " " << w[6] << " " << w[7] << ", priced by " << want[0] << " " << want[1] << " " << want[2]
-            << " " << want[3] << " " << want[4] << " " << want[5] << " " << want[6] << " " << want[7];
+        const TileCounts& c = s.drawn->counts()[t];
+        const bool flat = !s.drawn->view().index[t].length || !c.edged;
+        std::array<uint64_t, kFoundWords> want{};
+        if (!flat)
+          want = {e.entries, e.payload, e.pixel_payload, 0, x.batch_entries, x.payload, x.pixel_payload, x.batches};
+        // The edged pass goes over a wholly complex tile, whose pixels all leave it before the loop.
+        if (c.complex == 256) want[0] = 0;
+        ASSERT_TRUE(std::equal(want.begin(), want.end(), w)) << in.name << " tile " << t << ": " << w[0] << " trips, "
+            << w[1] << " words; complex " << w[4] << " trips, " << w[5] << " words, " << w[7] << " batches";
         ++tiles;
+        if (flat) continue;
+        add(kEdgedEntries, c.complex == 256 ? e.entries : w[0]), add(kEdgedPayload, w[1]);
+        if (w[7]) add(kComplexEntries, w[4]), add(kComplexMasks, w[5]);
       }
-      const auto keep = [](ListWork& most, const ListWork& l) {
-        most.entries = std::max(most.entries, l.entries), most.batch_entries = std::max(most.batch_entries, l.batch_entries);
-        most.worst.entries = std::max(most.worst.entries, l.worst.entries);
-        most.worst.batch_entries = std::max(most.worst.batch_entries, l.worst.batch_entries);
-      };
-      keep(most_edged, s.lists.edged_work), keep(most_complex, s.lists.complex_work);
+      for (const auto& [name, depth] : {std::pair{kEdgedEntries, kEdgedDepth}, {kComplexEntries, kComplexDepth}})
+        if (const auto at = counts.find(name); at != counts.end())
+          counts[depth] = {depth, *at->second.worst, *at->second.worst, true};
+      for (const auto& [name, c] : counts)
+        if (auto& g = greatest[name]; c.total > g.total) g = c;
+      const CostRow* row = nullptr;
+      for (const CostRow& each : cost_rows())
+        if (each.device_class == d->deviceClass()) row = &each;
+      ASSERT_NE(row, nullptr);
+      for (const auto& work : instance.works)
+        for (size_t p = 0; p < work.fragment->passes.size() && p < work.cuts.size(); ++p) {
+          const std::string& name = work.fragment->passes[p].name;
+          const auto* cost = name == kEdgedPass ? &row->edged : name == kComplexPass ? &row->complex : nullptr;
+          if (!cost) continue;
+          ASSERT_EQ(work.cuts[p].terms.size(), (*cost)->counts.size());
+          for (size_t k = 0; k < work.cuts[p].terms.size(); ++k) {
+            const auto& term = work.cuts[p].terms[k];
+            const auto at = counts.find((*cost)->counts[k].name);
+            const graph::Count want = at == counts.end() ? graph::Count{"", 0, 0, term.per_dispatch} : at->second;
+            EXPECT_EQ(term.total, want.total) << in.name << " " << (*cost)->counts[k].name;
+            EXPECT_EQ(term.per_unit, *want.worst) << in.name << " " << (*cost)->counts[k].name;
+            EXPECT_EQ(term.per_dispatch, want.per_dispatch) << in.name << " " << (*cost)->counts[k].name;
+            ++priced;
+          }
+        }
     });
   };
   for (const Input& in : made()) one(in);
   each_real(one);
-  std::printf("{\"arm\": \"found\", \"tiles\": %llu, \"most_entries\": %llu, \"deepest\": %u, \"most_batch_entries\": %llu, "
-              "\"deepest_batches\": %llu}\n",
-              (unsigned long long)tiles, (unsigned long long)most_edged.entries, most_edged.worst.entries,
-              (unsigned long long)most_complex.batch_entries, (unsigned long long)most_complex.worst.batch_entries);
+  EXPECT_GT(priced, 0u);
+  std::printf("{\"arm\": \"found\", \"tiles\": %llu", (unsigned long long)tiles);
+  for (const auto& [name, c] : greatest)
+    std::printf(", \"%s\": [%llu, %llu]", name.c_str(), (unsigned long long)c.total, (unsigned long long)*c.worst);
+  std::printf("}\n");
   EXPECT_EQ(diff.all(), 0u) << diff.first;
   EXPECT_TRUE(tk::noErrors(*d));
 }
@@ -337,7 +385,7 @@ TEST(CoverageCompose, EveryByteIsWritten) {
         arm.member = c.member;
         Bench bench(device, arm);
         tk::Captures out(2);
-        bench.frame(in, [&](const NodeFrame&, const Pixels& got) {
+        bench.frame(in, [&](const NodeFrame&, const graph::Instance&, const Pixels& got) {
           const auto put = [](auto& to, const std::vector<uint32_t>& from) {
             to.resize(from.size() * 4);
             std::memcpy(to.data(), from.data(), to.size());

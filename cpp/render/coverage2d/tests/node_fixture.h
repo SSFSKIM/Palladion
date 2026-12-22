@@ -6,11 +6,13 @@
 #pragma once
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cstring>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -32,14 +34,56 @@ using overlay2d::test::Fixture;
 using overlay2d::test::fixtures;
 using overlay2d::test::PathStore;
 
+// A composite whose one pass takes the steps in turn into one slot, as the
+// real one sums them, so `stream_steps` moves it. Every step must be there.
+inline void register_stepped_capture(graph::Registry& r) {
+  using namespace graph;
+  std::string error;
+  Component y5;
+  y5.name = "records", y5.kind = gpu::SlotKind::Bytes, y5.record_bytes = 16, y5.memory = gpu::Memory::Readback;
+  Implementation i;
+  i.kind = "engine.composite";
+  i.id = "check.coverage2d.stepped";
+  i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
+  if (!r.add_form({overlay2d::test::kCaptureY5, {y5}, "exact"}, &error)) throw std::logic_error(error);
+  i.forms = {overlay2d::test::kCaptureY5, {}, {{}, {regions::kOverlay}}};
+  i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
+    PassTemplate p;
+    p.name = "capture.fold";
+    p.kind = gpu::PassKind::Copy;
+    p.repeat = Axis::Step;
+    p.uses.push_back({SlotRef::input(1, SlotRef::kStep), gpu::Access::Read, gpu::kStageCopy});
+    UseTemplate sum{SlotRef::output(Port::Main), gpu::Access::Write, gpu::kStageCopy};
+    sum.accumulate = true;
+    p.uses.push_back(sum);
+    Fragment f;
+    f.passes.push_back(std::move(p));
+    return f;
+  };
+  i.exec.outputs = [](const SizeContext& c) {
+    const auto& settings = regions::FrameContext::from(c.frame).settings;
+    return std::vector<std::vector<uint64_t>>{{uint64_t(c.width) * c.height * 16 * settings.shutter_steps}};
+  };
+  i.exec.sizes = [](const SizeContext&) { return Sizes{}; };
+  i.exec.record = [](RecordContext& c) {
+    const uint64_t bytes = uint64_t(c.width) * c.height * 16;
+    c.list.copy(c.pass, 0, bytes * c.repetition, bytes);
+  };
+  if (!r.add_implementation(i, &error)) throw std::logic_error(error);
+  for (const auto cls : i.classes)
+    if (!r.prefer(i.kind, cls, {i.id}, &error)) throw std::logic_error(error);
+}
+
 // `group`: which of the two a preset resolves to, N5's or today's.
-inline std::shared_ptr<const graph::RegistrySnapshot> registry(const Options& o = {}, const char* group = kGroup) {
+inline std::shared_ptr<const graph::RegistrySnapshot> registry(const Options& o = {}, const char* group = kGroup,
+                                                              bool stepped = false) {
   graph::Registry r;
   graph::register_today_kinds(r);
   graph::register_engine_forms(r);
   graph::register_graph_tuning(r);
   overlay2d::ensure_overlay_form(r);
-  overlay2d::test::register_capture(r);
+  if (stepped) register_stepped_capture(r);
+  else overlay2d::test::register_capture(r);
   // Beside the overlay node of today, as S will find it.
   overlay2d::Options today;
   today.line = false;
@@ -273,9 +317,17 @@ inline Pixels run(NodeFrame& f, const graph::Instance& in, std::string& error, s
       open = q;
       continue;
     }
-    const auto a = r.recording->timestamp(open), b = r.recording->timestamp(q);
-    if (a && b && *a != gpu::kTimestampNotYet && *b != gpu::kTimestampNotYet)
-      p.times.push_back({u.labels.passes[open + 1], *b - *a});
+    const auto stamp = [&](uint32_t pass) {  // Metal may still be checking its bracket
+      auto at = r.recording->timestamp(pass);
+      for (int k = 0; k < 200 && at == gpu::kTimestampNotYet; ++k) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        at = r.recording->timestamp(pass);
+      }
+      return at == gpu::kTimestampNotYet ? std::nullopt : at;
+    };
+    const auto a = stamp(open), b = stamp(q);
+    if (a && b) p.times.push_back({u.labels.passes[open + 1], *b - *a});
+    else error = "no time for " + u.labels.passes[open + 1];
     open = UINT32_MAX;
   }
   release();
@@ -300,13 +352,13 @@ inline Pixels finished(const NodeFrame& f) {
   Pixels p{f.settings.output_width, f.settings.output_height, f.settings.shutter_steps, {}, {}, {}, 0, {}};
   const uint64_t plane = uint64_t(p.width) * p.height;
   p.y5.assign(plane * 4 * p.steps, 0);
-  p.ids.assign(plane, 0);
+  p.ids.assign(plane, 0);  // and stay so if none are asked for
   for (uint32_t k = 0; k < p.steps && !f.d->overlay.empty(); ++k) {
     const auto& step = f.d->overlay[f.d->overlay.size() == 1 ? 0 : k];
     const Overlay* o = step ? f.data->finished(step->hash) : nullptr;
     if (!o) continue;
     std::memcpy(p.y5.data() + plane * 4 * k, o->pixels.data(), plane * sizeof(Y5));
-    if (k == 0) p.ids = o->entity;
+    if (k == 0 && f.ids) p.ids = o->entity;
   }
   return p;
 }

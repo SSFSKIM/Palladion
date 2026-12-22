@@ -87,7 +87,9 @@ Options watched(Options o, Seen& seen) {
     auto& t = seen.tiles[std::string(d.pass)];
     for (uint32_t i = 0; i < d.push.count; ++i) t.push_back(d.push.begin + i);
     EXPECT_GE(uint64_t(d.x) * d.y, d.push.count) << d.pass;
-    EXPECT_LT(uint64_t(d.x) * (d.y - 1), d.push.count) << d.pass;
+    EXPECT_LT(uint64_t(d.x) * d.y - d.push.count, d.y) << d.pass << ": groups with nothing to do";
+    EXPECT_EQ(d.push.columns, d.x) << d.pass;
+    EXPECT_LE(d.x, 65535u) << d.pass;
   };
   return o;
 }
@@ -215,6 +217,36 @@ TEST(CoverageNode, AnEmptyListGivesNoDispatch) {
   EXPECT_EQ(seen.tiles[kEdgedPass].size(), 1u);
 }
 
+TEST(CoverageNode, MoreTilesThanAGridRowTakeTwoFullRows) {
+  const Frame d = frame({{square(9, {1, 0, 0, 1, 0, 0}, {1, 1, 1, 1}, 1)}}, 4112, 4112);
+  auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
+  Seen seen;
+  NodeFrame f(*dev, registry(watched({}, seen)), d, nothing(), {4112, 4112});
+  std::string error;
+  run(f, error);
+  EXPECT_TRUE(error.empty() || error == "not captured") << error;
+  ASSERT_FALSE(seen.calls.empty());
+  EXPECT_GT(seen.calls[0].push.count, 65535u);
+  EXPECT_EQ(seen.calls[0].y, 2u);
+}
+
+// With stream_steps a step's fold comes before a later step's drawing.
+TEST(CoverageNode, SteppedRecordingFoldsAStepBeforeTheNextIsDrawn) {
+  PathStore paths;
+  for (const Fixture& x : fixtures(paths)) {
+    if (x.name != "every-step-different") continue;
+    for (const uint64_t stream : {0u, 1u}) {
+      auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
+      NodeFrame f(*dev, registry({}, kGroup, true), x.d, std::cref(paths), {}, x.steps, {{"stream_steps", stream}}, nullptr, {}, false);
+      ASSERT_TRUE(f.error.empty()) << f.error;
+      const auto in = graph::instantiate(f.ic);
+      ASSERT_TRUE(in.instance) << in.error;
+      const auto& u = in.instance->units.at(0);
+      EXPECT_EQ(node_passes(u, "capture.fold").front() < node_passes(u).back(), stream == 1);
+    }
+  }
+}
+
 TEST(CoverageNode, EachDistinctStepIsBuiltAndSentOnce) {
   PathStore paths;
   for (const Fixture& x : fixtures(paths)) {
@@ -332,6 +364,15 @@ TEST(CoverageNode, RefusalsAreNamed) {
 }
 
 TEST(CoverageNode, EveryPassHasAPriceForEachOfItsLoops) {
+  const auto names = [](const std::optional<graph::Cost>& c) {
+    std::set<std::string> out;
+    for (const auto& n : c->counts) out.insert(n.name);
+    return out;
+  };
+  for (const CostRow& r : cost_rows()) {
+    EXPECT_EQ(names(r.edged), (std::set<std::string>{kEdgedEntries, kEdgedPayload, kEdgedDepth}));
+    EXPECT_EQ(names(r.complex), (std::set<std::string>{kComplexEntries, kComplexMasks, kComplexDepth}));
+  }
   for (const CostRow& r : cost_rows())
     for (const auto* c : {&r.flat, &r.edged, &r.complex, &r.ids}) {
       ASSERT_TRUE(*c);

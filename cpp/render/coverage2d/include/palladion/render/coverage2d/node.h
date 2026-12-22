@@ -101,9 +101,11 @@ struct Options {
   std::function<void(const Dispatched&)> observe;
 };
 
-// Of a tile: the edged pass's entries, payload words, the most one pixel
-// read, 0; then the complex pass's, with its batches last. A flat tile's
-// are 0, as is the second half of a tile in no complex list.
+// Of a tile, as the edged pass went over it: the most trips of a lane
+// through the loop over the entries, the payload words read, the most of
+// them for one pixel, 0. Then the same of the complex pass, with the
+// batches last. A flat tile's are 0, as is the second half of a tile in no
+// complex list.
 inline constexpr uint32_t kFoundWords = 8;
 
 // On a registry that has the kind and both forms. Adds no preset line.

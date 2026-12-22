@@ -283,8 +283,8 @@ void record_records(RecordContext& c, const Options& o) {
     q.begin = uint32_t(begin), q.count = uint32_t(end - begin);
     q.list = (k == 0 ? l.flat : k == 1 ? l.edged : l.complex).first;
     q.empties = k == 0 ? l.empty.count : 0;
-    q.columns = std::min(q.count, 65535u);
-    const uint32_t rows = uint32_t((uint64_t(q.count) + q.columns - 1) / q.columns);
+    const uint32_t rows = (q.count - 1) / 65535 + 1;  // as few, and as full, as they can be
+    q.columns = (q.count - 1) / rows + 1;
     if (o.observe) o.observe({kLists[k], c.pass, c.chunk, q, q.columns, rows});
     e->dispatch(c.pipelines[2 * k + (ids ? 1 : 0)], &q, sizeof q, q.columns, rows);
   };
