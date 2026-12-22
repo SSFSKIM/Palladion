@@ -189,14 +189,16 @@ struct Recycled {
 /// the verdicts' demands retries on a store that did not grow).
 Recycled recycle_run(const Exec& ex, const recycle::Cell& cell, int overflow, const RecycleHook& hook = {},
                      const std::function<void(std::vector<UnitOutcome>&)>& before_retry = {});
-/// Every gpu_subset() cell of the device's class (recycle_cells.h), its overflow at the view of its step, run recycled
-/// (declared) and staged (not): each attempt of the recycled run recycles every view in one group, declining nothing;
+/// Every gpu_subset() cell of the device's class (recycle_cells.h), and every batch_cells() one of fewer views a pass than
+/// steps, its overflow at the view of its step, run recycled (declared) and staged (not): each attempt of the recycled
+/// run recycles every view in one group that holds the cell's batch at a time, declining nothing;
 /// a banded cell joins the two regional posts into a run and a whole one joins no stages;
 /// the staged run recycles none; an overflow cell is retried once; and, where the device runs kernels (Exec::kernels),
 /// the two pictures are equal, byte for byte. With
 /// `force_off` the recycled run's world declares nothing: the arm's negative control, which must fail.
 void recycle_arm(const Exec& base, const RecycleHook& hook = {}, bool force_off = false);
-/// What is needed of a view (Executable::input_region, RecordContext::needed), over every gpu_subset() cell of the class:
+/// What is needed of a view (Executable::input_region, RecordContext::needed), over every gpu_subset() and
+/// batch_cells() cell of the class:
 /// views that write nothing outside what they are granted, under a fold that reads a rectangle of each. Its honest
 /// form, which states what it reads, gives the bytes of the same fold stating nothing (every view whole), with the
 /// per-lifetime fill off and under two fills. Its lying form states less than it reads: under each fill the picture is

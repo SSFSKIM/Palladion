@@ -2164,6 +2164,15 @@ class Build {
       std::vector<std::uint32_t> products;    // in element order
       std::vector<std::uint32_t> producers;   // per product: its work
       std::vector<std::string> declined;      // non-empty: not recycled, each product's reason
+      std::vector<std::uint32_t> batch;       // per product: its batch, from 0 (assemble, on the order's dependencies)
+      std::string joined;                     // the use that holds its largest batch together, where that is several
+      std::vector<std::optional<Region>> stated;  // per product: stated_reads' answers, empty until asked
+      /// The most products of one batch: what the group holds at a time.
+      std::uint32_t held() const {
+        std::uint32_t most = 1;
+        for (std::uint32_t b : batch) most = std::max(most, std::uint32_t(std::count(batch.begin(), batch.end(), b)));
+        return most;
+      }
     };
     std::vector<Group> groups;
     std::set<std::uint32_t> transposed;  // readers in a run of one, emitted a step at a time
@@ -2831,10 +2840,13 @@ class Build {
           if (writes_readback[i]) ++readback_writes[w];
         }
       }
-      // Recycling's last condition, on the order's dependencies: no use of a group's product may wait, through any chain
-      // of them, on the work of a later product of its group (a reader that reads a later step first, say), which L4's
-      // rule takes only after every use of this one. A group that breaks it declines here by name, so the rule never
-      // stalls the sort; the fallback below is a backstop.
+      // Recycling's last condition, on the order's dependencies: a group's batches. L4's rule takes a product's work only
+      // once every use of the batch before its own has been, so a use that waits, through any chain of the dependencies,
+      // on the work of a later product of its group (a pass that reads several, say) puts the two, and every product
+      // between them, in one batch. Between batches no use waits on later work, so the rule never stalls the sort over
+      // one group; the fallback below is a backstop. A group that is one batch of several products would share no
+      // storage and keep nothing for a retry, so it declines here by name, unless its reader's grant is worth that:
+      // a rectangle smaller than the whole of at least one of them (states_part).
       {
         std::map<std::size_t, std::vector<std::vector<std::size_t>>> uses_of;  // group -> per product: its passes
         for (std::size_t i = 0; i < n; ++i)
@@ -2848,9 +2860,13 @@ class Build {
         std::set<std::size_t> broken;
         for (auto& [gi, per] : uses_of) {
           Recycle::Group& gr = rc.groups[gi];
-          std::vector<std::int64_t> from(n, -1);  // per pass: the later product of the group whose work it waits on
+          const std::size_t count = gr.products.size();
+          std::vector<std::int64_t> from(n, -1);  // per pass: the last product of the group whose work it waits on
           std::vector<std::size_t> stack;
-          for (std::size_t k = gr.products.size(); k-- > 1 && !broken.count(gi);) {
+          std::vector<std::size_t> reach(count);     // per product: the last one whose work a use of it waits on
+          std::vector<std::size_t> waits(count, n);  // per product: the first use of it that waits on a later one's
+          for (std::size_t k = 0; k < count; ++k) reach[k] = k;
+          for (std::size_t k = count; k-- > 1;) {
             for (std::size_t i = 0; i < n; ++i)
               if (work_of_pass[i] == gr.producers[k] && from[i] < 0) from[i] = std::int64_t(k), stack.push_back(i);
             while (!stack.empty()) {
@@ -2861,35 +2877,58 @@ class Build {
             }
             for (std::size_t i : per[k - 1]) {
               if (from[i] < 0) continue;
-              const std::uint32_t q = gr.products[k - 1], later = gr.products[std::size_t(from[i])];
-              gr.declined.push_back("product " + std::to_string(q) + " of " + who(P.products[q].node) + ": its use by " +
-                                    prog[i].label + " waits on the work of product " + std::to_string(later) + " of " +
-                                    who(P.products[later].node) +
-                                    ", later in its group, so no order takes every use of it before that work");
-              broken.insert(gi);
-              break;
+              if (waits[k - 1] == n) waits[k - 1] = i;
+              reach[k - 1] = std::max(reach[k - 1], std::size_t(from[i]));
             }
           }
+          gr.batch.assign(count, 0);
+          for (std::size_t k = 1, end = reach[0]; k < count; ++k) {
+            gr.batch[k] = gr.batch[k - 1] + (k > end);
+            end = std::max(end, reach[k]);
+          }
+          const std::uint32_t most = gr.held();
+          if (most < 2) continue;
+          const auto waiting = [&](std::size_t k) {
+            const std::uint32_t q = gr.products[k], later = gr.products[std::size_t(from[waits[k]])];
+            return "product " + std::to_string(q) + " of " + who(P.products[q].node) + ": its use by " +
+                   prog[waits[k]].label + " waits on the work of product " + std::to_string(later) + " of " +
+                   who(P.products[later].node);
+          };
+          if (most == count && !states_part(gr)) {
+            std::size_t k = count - 1;  // the last product with such a use
+            while (waits[k] == n) --k;
+            gr.declined.push_back(waiting(k) + ", later in its group, so no order takes every use of it before that work");
+            broken.insert(gi);
+            continue;
+          }
+          for (std::size_t k = 0; k < count && gr.joined.empty(); ++k)
+            if (waits[k] != n && std::uint32_t(std::count(gr.batch.begin(), gr.batch.end(), gr.batch[k])) == most)
+              gr.joined = waiting(k);
         }
         std::erase_if(member, [&](const auto& m) { return broken.count(m.second.first) != 0; });
       }
-      // L4's recycling rule (Recycling): a pass of a recycled product's work is taken only once every use of the group's
-      // previous product has been (`gate`, that product; `touches`, per pass the recycled products it uses).
+      // L4's recycling rule (Recycling): a pass of a recycled product's work is taken only once every use of the batch
+      // before its own has been (`gate`, that batch; `touches`, per pass the batches it uses).
       std::vector<std::int64_t> gate(n, -1);
       std::vector<std::vector<std::uint32_t>> touches(n);
-      std::vector<std::uint32_t> left;  // per recycled product (by `place`): its passes
-      std::map<std::pair<std::size_t, std::size_t>, std::uint32_t> place;
-      for (const auto& [slot, at] : member) place.emplace(at, std::uint32_t(place.size()));
+      std::vector<std::uint32_t> left;  // per batch (by `place`): its passes
+      std::map<std::pair<std::size_t, std::uint32_t>, std::uint32_t> place;  // (group, batch)
+      std::map<std::uint32_t, std::uint32_t> gate_of;                        // a recycled product's work -> its gate
+      const auto batch_of = [&](const std::pair<std::size_t, std::size_t>& at) {
+        return std::pair{at.first, rc.groups[at.first].batch[at.second]};
+      };
+      for (const auto& [slot, at] : member) place.emplace(batch_of(at), std::uint32_t(place.size()));
+      for (const auto& [slot, at] : member)
+        if (const auto [group, batch] = batch_of(at); batch > 0)
+          gate_of[rc.groups[group].producers[at.second]] = place.at({group, batch - 1});
       left.assign(place.size(), 0);
       for (std::size_t i = 0; i < n; ++i) {
         for (const gpu::UseDecl& use : prog[i].uses)
           if (auto m = member.find(use.slot); m != member.end()) {
-            const std::uint32_t t = place.at(m->second);
+            const std::uint32_t t = place.at(batch_of(m->second));
             if (std::find(touches[i].begin(), touches[i].end(), t) == touches[i].end()) touches[i].push_back(t), ++left[t];
           }
-        for (const auto& [at, t] : place)
-          if (at.second > 0 && rc.groups[at.first].producers[at.second] == work_of_pass[i])
-            gate[i] = place.at({at.first, at.second - 1});
+        if (const auto it = gate_of.find(work_of_pass[i]); it != gate_of.end()) gate[i] = it->second;
       }
       const std::vector<std::uint32_t> indeg0 = indeg;
       const auto take = [&](bool gated) {
@@ -2951,8 +2990,8 @@ class Build {
         return true;
       };
       if (!take(!member.empty())) {
-        // No order keeps the rule (a reader that needs a later product before it is done with an earlier one): every
-        // group declines by name, and the unit is ordered without the rule.
+        // No order keeps the rule (two groups whose batches wait on each other): every group declines by name, and the
+        // unit is ordered without the rule.
         std::set<std::size_t> held;
         for (const auto& [slot, at] : member) held.insert(at.first);
         for (std::size_t gi : held)
@@ -3310,6 +3349,14 @@ class Build {
         if (applied.count(gi)) {
           u.recycling.views += std::uint32_t(gr.products.size());
           ++u.recycling.groups;
+          if (gr.held() < 2) continue;
+          u.recycling.largest = std::max(u.recycling.largest, gr.held());
+          std::string sizes;
+          for (std::uint32_t b = 0; b <= gr.batch.back(); ++b)
+            sizes += (b ? ", " : "") + std::to_string(std::count(gr.batch.begin(), gr.batch.end(), b));
+          u.recycling.batches += (u.recycling.batches.empty() ? "" : " | ") + std::string("a group of ") +
+                                 std::to_string(gr.products.size()) + " read by " + who(I_.works[gr.reader].node) +
+                                 " in batches of " + sizes + ": " + gr.joined;
           continue;
         }
         std::string reasons;
@@ -3378,24 +3425,33 @@ class Build {
     std::vector<std::uint32_t> slot_of;
     std::vector<std::uint8_t> cut_slot;
     if (ctx_.reuse_scratch) reuse_scratch(u, cls_, declared, cut_group, whole, &slot_of, &cut_slot);
-    // The recycled groups hold, component by component, no more storage than one product per group: reuse and the
-    // recycling check agree. Reuse pools by descriptor and component, not by group, so a group's next product may take
-    // storage another group released; what it may not do is take storage of its own beyond that. A disagreement is
+    // The recycled groups hold, component by component, no more storage than one batch of each group, its largest: reuse
+    // and the recycling check agree. Reuse pools by descriptor and component, not by group, so a group's next batch may
+    // take storage another group released; what it may not do is take storage of its own beyond that. A disagreement is
     // refused as a defect, never reported recycled over separate storage.
     {
-      std::set<std::size_t> groups;
-      std::map<std::uint32_t, std::pair<std::uint32_t, std::set<std::uint32_t>>> held;  // component -> (a node, physical slots)
+      struct Held {
+        std::uint32_t node = kNone;      // one whose product has the component
+        std::set<std::size_t> groups;    // the groups whose products do
+        std::set<std::uint32_t> slots;   // the physical slots they hold for it
+      };
+      std::map<std::uint32_t, Held> held;  // per component
       for (const auto& [slot, at] : member) {
-        groups.insert(at.first);
-        auto& h = held.try_emplace(a.sites[slot].component, a.sites[slot].node, std::set<std::uint32_t>{}).first->second;
-        h.second.insert(slot < slot_of.size() ? slot_of[slot] : slot);
+        Held& h = held[a.sites[slot].component];
+        if (h.node == kNone) h.node = a.sites[slot].node;
+        h.groups.insert(at.first);
+        h.slots.insert(slot < slot_of.size() ? slot_of[slot] : slot);
       }
-      for (const auto& [component, h] : held)
-        if (h.second.size() > groups.size())
-          return refuse(Refusal::Kind::Defect, h.first,
-                        "recycle: component " + std::to_string(component) + " of " + std::to_string(groups.size()) +
-                            " recycled group(s) was checked recyclable and reuse gave it " +
-                            std::to_string(h.second.size()) + " slots");
+      for (const auto& [component, h] : held) {
+        std::size_t most = 0;
+        for (std::size_t gi : h.groups) most += rc.groups[gi].held();
+        if (h.slots.size() > most)
+          return refuse(Refusal::Kind::Defect, h.node,
+                        "recycle: component " + std::to_string(component) + " of " + std::to_string(h.groups.size()) +
+                            " recycled group(s), holding at most " + std::to_string(most) +
+                            " product(s) at a time, was checked recyclable and reuse gave it " +
+                            std::to_string(h.slots.size()) + " slots");
+      }
     }
     if (std::string e = grant_needed(u, unit_id, rc, member, slot_of); !e.empty()) return e;
     if (ctx_.lifetime_fill && !slot_of.empty()) {
@@ -3445,7 +3501,7 @@ class Build {
   /// maps) of the products still recycled after every check, and nothing after this declines one or keeps a slot. Being
   /// recycled is the whole condition on the product but its ids: a recycled product is private, read by this one unfused
   /// work alone, and never kept.
-  std::string grant_needed(Unit& u, std::uint32_t unit_id, const Recycle& rc,
+  std::string grant_needed(Unit& u, std::uint32_t unit_id, Recycle& rc,
                            const std::map<std::uint32_t, std::pair<std::size_t, std::size_t>>& member,
                            const std::vector<std::uint32_t>& slot_of) {
     const Plan& P = *ctx_.plan;
@@ -3484,8 +3540,35 @@ class Build {
     return {};
   }
 
+  /// What a group's reader states it reads of each of its products (Executable::input_region), asked once: none where it
+  /// states nothing, and of a product whose ids are demanded, which is needed whole and not asked for.
+  const std::vector<std::optional<Region>>& stated_reads(Recycle::Group& g) {
+    if (!g.stated.empty()) return g.stated;
+    g.stated.resize(g.products.size());
+    const Work& W = I_.works[g.reader];
+    if (!W.exec->input_region) return g.stated;
+    std::vector<CapacityId> caps;
+    for (std::uint32_t c : W.capacities) caps.push_back(I_.capacities[c]);
+    std::vector<std::optional<std::uint64_t>> l;
+    std::vector<std::uint8_t> dm;
+    const SizeContext sc = size_context(W, l, dm, caps);
+    for (std::size_t k = 0; k < g.products.size(); ++k)
+      if (!I_.works[g.producers[k]].ids) g.stated[k] = W.exec->input_region(sc, g.port, g.elements[k]);
+    return g.stated;
+  }
+
+  /// Whether a group's reader states less than the whole of one of its products: a grant, were the group recycled (or
+  /// the refusal of a rectangle outside the raster, need).
+  bool states_part(Recycle::Group& g) {
+    const std::vector<std::optional<Region>>& stated = stated_reads(g);
+    for (std::size_t k = 0; k < stated.size(); ++k)
+      if (stated[k] && *stated[k] != Region{0, 0, I_.works[g.producers[k]].width, I_.works[g.producers[k]].height})
+        return true;
+    return false;
+  }
+
   /// One input's verdict (NeededInput), its grant added to `granted`; or the refusal of the reader's answer.
-  std::string need(const Unit& u, std::uint32_t unit_id, const Recycle& rc,
+  std::string need(const Unit& u, std::uint32_t unit_id, Recycle& rc,
                    const std::map<std::uint32_t, std::pair<std::size_t, std::size_t>>& member,
                    const std::vector<std::uint32_t>& slot_of, NeededInput& in, std::map<std::uint32_t, Region>& granted) {
     using Verdict = NeededInput::Verdict;
@@ -3512,9 +3595,9 @@ class Build {
                          : std::string("no work of this unit produces it"));
     }
     // Recycled: the group of this reader that holds it is one whose slots are in `member`.
-    const Recycle::Group* group = nullptr;
+    Recycle::Group* group = nullptr;
     std::size_t place = 0;
-    for (const Recycle::Group& g : rc.groups)
+    for (Recycle::Group& g : rc.groups)
       for (std::size_t k = 0; k < g.products.size(); ++k)
         if (g.reader == in.reader && g.port == in.port && g.elements[k] == in.element && g.products[k] == in.product)
           group = &g, place = k;
@@ -3535,11 +3618,7 @@ class Build {
     }
     if (I_.works[from].ids) return decline(Verdict::IdsDemanded, "its producer writes its ids too");
     const Work& W = I_.works[in.reader];
-    std::vector<CapacityId> caps;
-    for (std::uint32_t c : W.capacities) caps.push_back(I_.capacities[c]);
-    std::vector<std::optional<std::uint64_t>> l;
-    std::vector<std::uint8_t> dm;
-    const std::optional<Region> r = W.exec->input_region(size_context(W, l, dm, caps), in.port, in.element);
+    const std::optional<Region> r = stated_reads(*group)[place];
     const std::uint32_t width = I_.works[from].width, height = I_.works[from].height;
     if (!r || *r == Region{0, 0, width, height})
       return decline(Verdict::AnsweredWhole, "its reader answered the whole of it");
@@ -4688,6 +4767,7 @@ std::string Instance::print() const {
          std::to_string(u.reservation.textures) + " surfaces " + std::to_string(u.reservation.surfaces.size()) + "\n";
     if (u.recycling.views)
       o += "  recycle " + std::to_string(u.recycling.views) + " views in " + std::to_string(u.recycling.groups) + " groups\n";
+    if (!u.recycling.batches.empty()) o += "  recycle batches: " + u.recycling.batches + "\n";
     if (!u.recycling.declined.empty()) o += "  recycle declined: " + u.recycling.declined + "\n";
     for (const NeededInput& in : u.needed)
       o += "  needed product " + std::to_string(in.product) + " by node " + std::to_string(in.node) +

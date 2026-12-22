@@ -39,10 +39,10 @@
 //     before a segment that can be judged to have overflowed), then (with stream_steps) ready unjudged Step accumulations, then
 //     on apple_tile the current encoder kind, then program order (canonical node order, production before shadow,
 //     fragment order). A judged work writes all its judged readbacks before another judged work's pass is taken. In a
-//     recycled group (Recycling) no pass of a product's work is taken before every use of the group's previous product
-//     has been, and a reader in a run of one is emitted a step at a time (each template's bands before the next's), so
-//     the rule never meets the band order; a unit that cannot be ordered so declines the group by name and is ordered
-//     without it. `timed` with a declared product is refused by name (Defect): its program order bypasses the rule.
+//     recycled group (Recycling) no pass of a product's work is taken before every use of the batch before its own has
+//     been (a batch: the products its reader's passes read together), and a reader in a run of one is emitted a step at
+//     a time (each template's bands before the next's), so the rule never meets the band order; a unit that cannot be
+//     ordered so declines the group by name and is ordered without it. `timed` with a declared product is refused by name (Defect): its program order bypasses the rule.
 //     A reader that states what it may read of an input (Executable::input_region) has that rectangle granted to the
 //     input's producer (RecordContext::needed) where the input is a recycled product whose producer writes no ids. The
 //     grant is made after every check that can still decline a group, and is never changed: a
@@ -565,15 +565,24 @@ struct StreamWrite {
 };
 
 /// What a unit did with the main products its works declare recyclable (Fragment::recyclable). A group is the declared
-/// products one work reads through one list port, in element order (a shutter's views, read by its fold a step at a
+/// products one work reads through one list port, in element order (a shutter's views, read by its fold a few at a
 /// time). A group is recycled when every product in it is private with that one reader, written whole first by its own
-/// work, neither it nor its reader fused or a stage of a run of several, and its reader not judged: L4 then takes no
-/// pass of a product's work before every use of the product before it in the group (L4's recycling rule), so that
-/// product is dead before the next is written, and reuse gives it that product's storage. Its slots are then never kept,
-/// so a retry carries nothing of them. Each declared product that is not recycled is named in `declined`, with why.
+/// work, neither it nor its reader fused or a stage of a run of several, and its reader not judged.
+///
+/// Its products then go in batches, consecutive in element order: two neighbours are in one batch where a use of the
+/// first or of one before it waits, through the unit's dependencies, on the work of the second or of one after it (one
+/// pass reading both; a table of every product written by the first pass, which makes one batch of them all). L4 takes
+/// no pass of a batch's work before every use of the batch before it (L4's recycling rule), so those products are dead
+/// before the next are written, and reuse gives them that storage: a group holds its largest batch at a time. Its slots
+/// are never kept, so a retry carries nothing of them. A group of several products that is one batch would only lose
+/// that, so it is recycled only where its reader states less than the whole of one of them (Executable::input_region),
+/// for the grant. Each declared product that is not recycled is named in `declined`, with why.
 struct Recycling {
   std::uint32_t views = 0;   // declared products recycled
   std::uint32_t groups = 0;  // the groups they are in
+  std::uint32_t largest = 1; // the most products a recycled group holds at a time
+  std::string batches;       // empty where that is 1; else each group with a larger batch: its batches, and the use that
+                             // holds its largest together
   std::string declined;      // empty where every declared product was recycled; else each one that was not, and why
 };
 

@@ -413,8 +413,8 @@ struct Fragment {
   std::vector<std::string> capacities;
   bool cpu = false;  // it has CPU work (Executable::cpu)
   /// Declares its main product recyclable: private per view, so that where one work reads a list of such products a
-  /// step at a time (a shutter's fold), each step's product may take the storage of the step before it once that one
-  /// has been read (instance.cpp, L4's recycling rule; Unit::recycling says whether it applied, or why not). The property
+  /// few at a time (a shutter's fold), each batch may take the storage of the batch before it once that one has been
+  /// read (instance.cpp, L4's recycling rule; Unit::recycling says whether it applied, or why not). The property
   /// it states, as SlotTemplate::lifetime_local does of an own slot:
   ///   - each of its components begins its lifetime with a whole Write by this work (a Write the time rule cuts counts
   ///     when its chunks cover the cut axis exactly, the proof reuse makes of a cut whole Write): the declared access,
@@ -785,9 +785,10 @@ struct Executable {
   /// product's own raster (Region); none, the whole of it. Zero in width or height: it reads nothing of it. One that
   /// does not lie inside the product's raster is refused by name (Defect).
   /// It is a promise: what lies outside is undefined (RecordContext::needed), so every pass of the work, in every path
-  /// it may take, stays inside. Pure: a function of the node's values and the frame's immutable data, asked once per
-  /// input once a unit's recycling and reuse are settled, and only for an input the lowering may grant (a recycled
-  /// product whose ids are not demanded; Unit::needed). Read of an implementation only: a fused form is never asked.
+  /// it may take, stays inside. Pure: a function of the node's values and the frame's immutable data, asked at most once
+  /// per input, and only for one the lowering may grant (a product whose ids are not demanded, of a group nothing has
+  /// declined; Unit::needed): once a unit's recycling and reuse are settled, or before, where the answer decides whether
+  /// a group read as one batch is recycled (Recycling). Read of an implementation only: a fused form is never asked.
   std::function<std::optional<Region>(const SizeContext& reader, std::uint32_t port, std::uint32_t element)> input_region;
   /// Optional: whether it can run this frame within the device's dispatch limits. Asked while the node is first needed,
   /// before the resolver is asked for its product (so on a hit too) and before anything is sized, once per fragment the

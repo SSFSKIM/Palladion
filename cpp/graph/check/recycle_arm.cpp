@@ -24,14 +24,15 @@ constexpr std::uint32_t kRecycleW = 64, kRecycleH = 64;
 constexpr std::uint32_t kMaxAttempts = 4;
 
 /// The cell's frame: `steps` views (g.rview, or g.rview.cut for a cut cell; the view of step `overflow` asking for
-/// `demand` store records), folded (g.rfold, or g.rfold.acc), then g.rsep and two g.rpost, encoded.
+/// `demand` store records), folded (g.rfold, g.rfold.acc, or g.rfold.4 and .8 for a cell's batch), then g.rsep and two g.rpost, encoded.
 BuildResult recycle_graph(const RegistrySnapshot& r, const recycle::Cell& c, int overflow, std::uint32_t demand) {
   GraphBuilder b(r);
   std::vector<Input> views;
   for (std::uint32_t k = 0; k < c.steps; ++k)
     views.push_back(Input::of(b.add(c.cut ? "g.rview.cut" : "g.rview",
                                      {Value::u32(k), Value::u32(int(k) == overflow ? demand : 0)})));
-  NodeRef last = b.add(c.accumulate ? "g.rfold.acc" : "g.rfold", {}, {views});
+  NodeRef last = b.add(c.accumulate ? "g.rfold.acc" : c.batch > 1 ? "g.rfold." + std::to_string(c.batch) : "g.rfold", {},
+                       {views});
   last = b.add("g.rsep", {Value::f32(0.5f)}, {{Input::of(last)}});
   for (std::uint32_t k = 0; k < 2; ++k) last = b.add("g.rpost", {Value::f32(1.0f + float(k))}, {{Input::of(last)}});
   b.picture(last);
@@ -283,7 +284,11 @@ void recycle_arm(const Exec& base, const RecycleHook& hook, bool force_off) {
   const Exec staged = recycle_exec(base, false, &error);
   ASSERT_TRUE(staged.pipelines) << error;
   std::uint32_t ran = 0;
-  for (const recycle::GpuCase& g : recycle::gpu_subset()) {
+  std::vector<recycle::GpuCase> cells = recycle::gpu_subset();
+  if (!force_off)  // one batch of a whole group is recycled for a grant alone: needed_arm's
+    for (const recycle::GpuCase& g : recycle::batch_cells())
+      if (g.cell.batch < g.cell.steps) cells.push_back(g);
+  for (const recycle::GpuCase& g : cells) {
     if (g.cell.cls != base.device->deviceClass()) continue;
     ++ran;
     const std::string where = g.cell.name() + " overflow " + std::to_string(g.overflow);
@@ -297,6 +302,7 @@ void recycle_arm(const Exec& base, const RecycleHook& hook, bool force_off) {
     for (std::size_t k = 0; k < a.recycling.size(); ++k) {
       EXPECT_EQ(a.recycling[k].views, g.cell.steps) << where << ", attempt " << k << ": recycling did not apply";
       EXPECT_EQ(a.recycling[k].groups, 1u) << where << ", attempt " << k << ": recycling's groups";
+      if (!force_off) EXPECT_EQ(a.recycling[k].largest, g.cell.batch) << where << ", attempt " << k << ": the views it holds at a time";
       EXPECT_EQ(a.recycling[k].declined, "") << where << ", attempt " << k << ": recycling declined";
     }
     for (std::size_t k = 0; k < b.recycling.size(); ++k)
@@ -332,7 +338,9 @@ void needed_arm(const Exec& base, const RecycleHook& hook) {
     return x >= r.x && x - r.x < r.width && y >= r.y && y - r.y < r.height;
   };
   std::uint32_t ran = 0;
-  for (const recycle::GpuCase& g : recycle::gpu_subset()) {
+  std::vector<recycle::GpuCase> cells = recycle::gpu_subset();
+  for (const recycle::GpuCase& g : recycle::batch_cells()) cells.push_back(g);
+  for (const recycle::GpuCase& g : cells) {
     if (g.cell.cls != base.device->deviceClass()) continue;
     ++ran;
     const std::string cell = g.cell.name() + " overflow " + std::to_string(g.overflow);
@@ -358,6 +366,7 @@ void needed_arm(const Exec& base, const RecycleHook& hook) {
         // Each attempt grants every view but one the fold states whole: step 0's, honestly.
         ASSERT_EQ(got.needed.size(), attempts) << where;
         for (std::size_t a = 0; a < attempts; ++a) {
+          EXPECT_EQ(got.recycling[a].largest, g.cell.batch) << where << ", attempt " << a << ": " << got.recycling[a].declined;
           ASSERT_EQ(got.needed[a].size(), g.cell.steps) << where << ", attempt " << a;
           for (const NeededInput& n : got.needed[a]) {
             const bool all = !lie && n.element == 0;
@@ -368,8 +377,9 @@ void needed_arm(const Exec& base, const RecycleHook& hook) {
                                       : recycle_read(n.element, kRecycleW, kRecycleH))
                   << where << ", attempt " << a << ", step " << n.element;
           }
-          // The five slots of y10.v1, once for each view.
-          if (fill) EXPECT_GE(got.fills[a], 5 * g.cell.steps) << where << ", attempt " << a;
+          // The five slots of y10.v1, once for each view; but not for one needed whole and alone in its slots.
+          const std::uint32_t filled = g.cell.steps - (g.cell.batch >= g.cell.steps && !lie);
+          if (fill) EXPECT_GE(got.fills[a], 5 * filled) << where << ", attempt " << a;
           else EXPECT_EQ(got.fills[a], 0u) << where << ", attempt " << a;
         }
         ASSERT_EQ(got.picture.size(), want.picture.size()) << where;
