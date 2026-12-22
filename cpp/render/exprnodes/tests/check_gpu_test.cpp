@@ -1438,8 +1438,11 @@ TEST_F(Check, CalibrateStampFree) {
     // The filler alone (recording, submission, wait and release), against its 3 to 4 ms target: a finding, not a veto.
     std::vector<std::uint64_t> costs;
     std::string error;
-    for (std::size_t i = 0; i < check::kTimingRepeats && error.empty(); ++i) costs.push_back(aw->filler_wall_ns(error));
+    std::uint64_t filler_waits = 0;
+    for (std::size_t i = 0; i < check::kTimingRepeats && error.empty(); ++i)
+      costs.push_back(aw->filler_wall_ns(error, &filler_waits));
     ASSERT_EQ(error, "");
+    ASSERT_EQ(filler_waits, 0u) << "a filler that waited for room was timed: the median is void";
     std::sort(costs.begin(), costs.end());
     const std::uint64_t cost = costs[costs.size() / 2];
     std::string all;
@@ -1530,6 +1533,8 @@ TEST_F(Check, CalibrateStampFree) {
       std::string error;
       const check::SubmissionArm a = aw->submission_arm(separate, error);
       EXPECT_EQ(error, "") << "the submission pair";
+      EXPECT_EQ(a.waits, 0u) << "the submission pair's filler waited for room: its figures are void";
+      if (a.waits) continue;
       std::printf("calibrate-expr submission-pair segments=2 submissions=%u waits=%llu wall_including_filler_ns=%llu "
                   "handover_sum_ns=%llu empty_sum_ns=%llu work_sum_ns=%llu (reported, never fitted)\n",
                   a.submissions, (unsigned long long)a.waits, (unsigned long long)a.wall_ns,

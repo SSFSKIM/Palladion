@@ -416,7 +416,7 @@ inline Products run_frame(FrameSetup& f, const Waited& waited = {}, const graph:
     try {
       const gpu::Completion done = f.device.wait(last);
       if (done.outcome != gpu::Outcome::Completed) out.error = "not completed: " + done.what;
-      else if (waited) {
+      else if (waited && out.error.empty()) {  // a void sample tells its caller nothing
         if (measured) *measured = last;
         waited(*in.instance, ui, *rec);
       }

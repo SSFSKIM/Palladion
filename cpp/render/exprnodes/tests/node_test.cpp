@@ -591,7 +591,8 @@ TEST(ExprNode, ATapeUnderTheBoundInOneDispatchIsAdmitted) {
   FrameSetup f(*dev, tape_registry(), w.d, w.pkg, w.res, 1, Answer::Keep, {}, {});
   ASSERT_TRUE(f.error.empty()) << f.error;
   const Instantiated in = instantiate(f.ic);
-  EXPECT_TRUE(in.instance) << in.error;
+  ASSERT_TRUE(in.instance) << in.error;
+  EXPECT_EQ(in.instance->over_bound_chunks, 0u) << "within the bound, not only under the hard ceiling";
 }
 
 // D21: N3's lowering reads the declaration. A fixture row whose whole pass is over dispatch_ns is cut into the fewest
