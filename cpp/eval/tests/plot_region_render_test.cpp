@@ -3,7 +3,7 @@
 // must draw, inside the frame, the pixels of the same polygon built constant and clipped to
 // the plot's box at build (graphing.clip_to_box, Sutherland-Hodgman). Both are built here
 // from the same doubles: an area under k f(x) on default Axes, the edge at n + 1 fixed
-// fractions of a fixed interval, k a run-time input read at 1.
+// fractions of a fixed interval, k an expression of time, 1 at the frame drawn.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -66,8 +66,7 @@ std::vector<float> alpha(Package& s) {
   auto b = build(s);
   if (!b) return {};
   ir::Diagnostics d;
-  const double k = 1.0;
-  auto e = SceneEvaluator::create(*b->container, d, std::span<const double>(&k, s.pkg->runtime_inputs.size()));
+  auto e = SceneEvaluator::create(*b->container, d);
   EXPECT_TRUE(e) << messages(d);
   if (!e) return {};
   const auto bytes = snapshot_of(*e, 0);
@@ -97,7 +96,7 @@ std::vector<float> alpha(Package& s) {
 /// The moving form: one closed ExprPath, each edge vertex's y an expression of k.
 std::vector<float> moving(const Area& r, Paint paint) {
   Package s;
-  const E k = s.slider("k");
+  const E k = s.b.time() + 1.0;
   std::vector<E> xy;
   std::vector<V> verbs;
   for (std::size_t i = 0; i < r.x.size(); ++i) {

@@ -104,12 +104,18 @@ std::optional<std::vector<NodeFacts>> facts_through_reads(const schema::ScenePac
                                                           std::span<const NodeFacts> facts,
                                                           ir::Diagnostics& diagnostics);
 
+/// Evaluates outputs whose binding time is Constant through the reads they reach, before any
+/// solve: a read of a base value nothing animates is resolved, in turn. Nothing for outputs that
+/// reach a world or box read, or anything else the build does not know yet. `package` and
+/// `graph` outlive the returned function, which keeps what it has resolved.
+std::function<std::optional<std::vector<double>>(std::span<const std::uint32_t>)> constant_evaluator(
+    const schema::ScenePackage& package, const Graph& graph);
+
 /// The expressions evaluation computes a node's values from, the ones facts_through_reads
 /// carries into a read of it: per property, its base value and every clip on its track
 /// (a tween's ends and rate, a clip's value or map, a spring's target); per node, its
 /// geometry's own expressions (a curve's or a surface's coordinates, an ExprPath's
-/// points). With facts_through_reads' facts, what a runtime input or time reaches of a
-/// node, as a check of a value baked at build asks (validate.cpp's of avoidance).
+/// points).
 class ValueRoots {
  public:
   explicit ValueRoots(const schema::Composition& composition);
@@ -127,31 +133,13 @@ class ValueRoots {
 /// What a read's value is computed from, as facts_through_reads carries its binding times:
 /// each (node, property) whose base value and clips it carries, and each node whose
 /// geometry's own expressions it carries (`property` empty), with a frame's boundary and a
-/// box's curve and warp terms as the header says. For a diagnostic that follows a read to
-/// the value that carries an input. Nothing for a read out of range.
+/// box's curve and warp terms as the header says.
 struct ReadSource {
   std::uint32_t node = 0;
   std::optional<schema::PropertyId> property;
 };
-std::vector<ReadSource> read_sources(const schema::Composition& composition, std::uint32_t read);
-/// The same for any read by what it names (in range: read_entry_invalid).
+/// For any read by what it names (in range: read_entry_invalid).
 std::vector<ReadSource> read_sources(const schema::Composition& composition, const ReadAt& read);
-
-/// Whether a read's value carries a runtime input, as facts_through_reads carries binding times
-/// into a Read leaf (`facts` are its), for any read by what it names: the external step stage
-/// refuses such a read as a baked sink refuses one (step_bake.h, refusal 7 of the stage page).
-class ReadInputs {
- public:
-  ReadInputs(const schema::ScenePackage& package, std::vector<NodeFacts> facts);
-  ~ReadInputs();
-  ReadInputs(const ReadInputs&) = delete;
-  ReadInputs& operator=(const ReadInputs&) = delete;
-  bool carries(const ReadAt& read) const;
-
- private:
-  struct Impl;
-  std::unique_ptr<Impl> impl_;
-};
 
 /// The Read leaves an expression reaches, by Composition.reads index (sorted, unique).
 std::vector<std::uint32_t> reads_of(const Graph& graph, std::span<const std::uint32_t> roots);

@@ -15,6 +15,7 @@ from pathlib import Path as FsPath
 import numpy as np
 import pytest
 
+from palladion import expr as E
 from palladion.core import (Dash, Equation, ExprPath, Glyph, Group, Morph, Path, Scene, TextStyle, Tracker)
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
@@ -35,13 +36,12 @@ def package(scene: Scene):
 def every_member() -> tuple[Scene, dict]:
     """A scene that uses every member once."""
     s = Scene(fps=30)
-    k = s.runtime_input("k", 0.5)
     tracker = Tracker(key="t")
     a = Path(*SQUARE, key="a", join="round", cap="square", miter_limit=10.0, trim_mode="arc_length",
              dash=Dash(count=7, ratio=0.25, equal_lengths=False, pattern=(0.1, 0.2)))
     a.stroke_scale = 2.0
     a.trim_start, a.trim_end, a.dash_offset = 0.25, 0.75, 0.5
-    curve = ExprPath([V.MoveTo, V.CubicTo], [(0, 0), (tracker.read("value"), 1), (2, k), (3, 0)], key="e")
+    curve = ExprPath([V.MoveTo, V.CubicTo], [(0, 0), (tracker.read("value"), 1), (2, E.time()), (3, 0)], key="e")
     eq = Equation("x+y", Glyph((0, 1), key="x"), Glyph(None, 2, key="u"), style=TextStyle(font_size=0.5))
     b1, b2 = s.beat(1), s.beat(1)
     s.timeline = s.seq(b1, b2)
@@ -232,7 +232,8 @@ def test_a_glyph_without_alternates_writes_todays_bytes(monkeypatch) -> None:
     assert wire() == wire(alternates=())
     # The wire of glyphs without alternates as the emitter before them wrote it (the merge parent
     # 6d490b25), at schema version 15: every site in the fixture, the script's name and the version
-    # pinned, so only the encoding moves the digest.
+    # pinned, so only the encoding moves the digest. Retaken at schema 36, which has no runtime-input
+    # table: the wire dumps equal to the one before it.
     import hashlib
 
     from palladion import ir
@@ -242,7 +243,7 @@ def test_a_glyph_without_alternates_writes_todays_bytes(monkeypatch) -> None:
     monkeypatch.setattr("sys.argv", ["glyph_fixture.py"])
     ns = {"Scene": Scene, "Glyph": Glyph, "Equation": Equation, "Text": Text}
     exec(compile(GLYPH_FIXTURE, "glyph_fixture.py", "exec"), ns)
-    assert hashlib.sha256(ns["wire"]).hexdigest() == "fbbd4dac6454f4e4f0701ef14fd15d2bdce7ce14cdfa9bcd2326a22050a37064"
+    assert hashlib.sha256(ns["wire"]).hexdigest() == "b4c6662ab8c39f8bc78e870476729abbfeed97489e8e388bd9864c9d4b0b2bf3"
 
 
 GLYPH_FIXTURE = """

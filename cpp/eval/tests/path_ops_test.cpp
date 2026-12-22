@@ -772,8 +772,8 @@ std::vector<double> with_extent(const std::vector<double>& p) {
 
 /// One golden DashedLine, built as a line with a dash length and compared with Manim's dashes.
 /// `step` is its construction, ["new", "m", "DashedLine", start?, end?, {dash_length?,
-/// dashed_ratio?}], a coordinate being {"sampled": "v"} where the case's value goes: a
-/// runtime input here. False when the construction has what a dash length does not hold (a
+/// dashed_ratio?}], a coordinate being {"sampled": "v"} where the case's value goes: the
+/// value plus the time, at time 0, here. False when the construction has what a dash length does not hold (a
 /// buff, an arc, a point off the plane).
 bool dashed_line_equals_manims(const json_lite::Value& c, const json_lite::Value& step, std::optional<double> value,
                                double& worst) {
@@ -801,15 +801,14 @@ bool dashed_line_equals_manims(const json_lite::Value& c, const json_lite::Value
   auto coordinate = [&](std::size_t end, std::size_t axis) {
     if (ends.empty()) return s.b.constant(axis == 1 ? 0.0 : end == 0 ? -1.0 : 1.0);  // LEFT to RIGHT
     const json_lite::Value& v = ends[end]->a[axis];
-    return v.kind == K::Number ? s.b.constant(v.n) : s.slider("v");
+    return v.kind == K::Number ? s.b.constant(v.n) : s.b.time() + value.value();
   };
   const auto i = s.expr_path(0, path_verbs(std::vector<V>{V::MoveTo, V::LineTo}),
                              {coordinate(0, 0), coordinate(0, 1), coordinate(1, 0), coordinate(1, 1)});
   s.pkg->composition->nodes[i]->kind.AsPath2D()->dash = std::make_unique<S::DashT>(by_length(length, ratio));
   auto built = build(s);
   if (!built) return true;  // failed already
-  const std::vector<double> inputs = value ? std::vector<double>{*value} : std::vector<double>{};
-  auto e = evaluator(*built, inputs);
+  auto e = evaluator(*built);
   if (!e) return true;
   const EvaluatedPath& p = geometry(e->evaluate(0), i);
 
@@ -875,8 +874,8 @@ bool dashed_line_equals_manims(const json_lite::Value& c, const json_lite::Value
 // V4's goldens of Manim's DashedLine, through a package built from the wire with a dash
 // length: v4_expression.json sweeps a line's end and start across counts (lengths 2.0 and 3.0,
 // and the diagonal (1.8, 2.4) of length 3.0, sit exactly on a count change) and the dash
-// length itself; v4_dashed.json holds the constructor's own cases. A swept coordinate is a
-// runtime input, so the count is this evaluator's. Manim cuts each dash from a cubic and the
+// length itself; v4_dashed.json holds the constructor's own cases. A swept coordinate varies
+// with time, so the count is the evaluator's, at the frame. Manim cuts each dash from a cubic and the
 // engine from a line, so the points agree to rounding, and the count exactly.
 TEST(DashLength, ADashedLineEqualsManimsDashedLine) {
   double worst = 0;
