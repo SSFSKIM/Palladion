@@ -121,6 +121,20 @@ TEST(StripRule, ACameraMoveInAPartOfStripsEndsIt) {
     EXPECT_EQ(held.text(), run('s', 'S', 29) + "k");
 }
 
+// The sessions are asked for when the first strips are due, and a short part's are due as the next part's key frame comes.
+TEST(StripRule, RefusedStripsLoseNoPictureThatIsHeld) {
+    Stream s;
+    for (uint32_t n = 0; n < 4; ++n) s.add(40, 50, 1, false, true, 4);
+    EXPECT_EQ(s.out.size(), 0u);
+    s.add(40, 50, 1, false, true, 4);
+    ASSERT_EQ(s.out.size(), 4u);
+    EXPECT_TRUE(s.out[0].strips);
+    ASSERT_EQ(s.rule.held(), 1u);
+    s.rule.refuse();
+    s.add(40, 50, 10, false, true, 4);
+    EXPECT_EQ(s.text().substr(4), "kWWWkWWWkWW");
+}
+
 TEST(StripRule, APartsEndClosesTheChoice) {
     Stream s;
     s.add(40, 50, 4, true);

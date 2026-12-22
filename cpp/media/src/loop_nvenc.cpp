@@ -215,6 +215,10 @@ std::vector<uint32_t> stripRows(const LoopEncoderOptions& o) {
     return rows;
 }
 
+// How many pictures behind a key frame the choice of strips looks at. The loop needs the rest of the ring: a fixed share
+// of it, so that the choice does not depend on which surfaces happen to be free.
+uint32_t ahead(uint32_t ring) { return std::min(8u, ring / 4); }
+
 class NvencLoopEncoder final : public LoopEncoder {
 public:
     NvencLoopEncoder(const LoopEncoderOptions& o, std::shared_ptr<NvencHost> host)
@@ -725,18 +729,10 @@ public:
     bool drain() override {
         std::unique_lock l(m_);
         const uint64_t before = released_;
-        const auto wait = [&] {
-            return freed_.wait_for(l, kDrainBound, [&] { return released_ != before || queue_.empty(); });
-        };
-        bool ok = wait();
-        // The whole ring waits for the choice of strips: only a ring too small for its look ahead (see ahead()).
-        if (ok && released_ == before && rule_ && rule_->held()) {
-            l.unlock();
-            decide();
-            l.lock();
-            ok = wait();
-        }
-        return ok && released_ != before;
+        // What the choice of strips holds back stays: it is a quarter of the ring at most, so another surface is always the
+        // encoder's or on its way, and to choose early here would let the load choose.
+        return freed_.wait_for(l, kDrainBound, [&] { return released_ != before || queue_.empty(); }) &&
+               released_ != before;
     }
 
     std::uint32_t finish() override {
@@ -779,10 +775,6 @@ private:
         bool last = true;               // the surface goes back once this picture's bitstream is here
         bool ends = false;              // its part
     };
-
-    // How many pictures behind a key frame the choice of strips looks at. The loop needs the rest of the ring: a fixed
-    // share of it, so that the choice does not depend on which surfaces happen to be free.
-    static uint32_t ahead(uint32_t ring) { return std::min(8u, ring / 4); }
 
     // The committer's own, with every picture in order: gives one to the encoder. Whatever becomes of it, its surface
     // comes back with the last picture of its commit.
@@ -830,7 +822,7 @@ private:
             encode(p.picture, p.key, strips, strips ? p.changed : 0);
         }
         planned_.clear();
-        if (stripsReady_ && !*stripsReady_) rule_.reset();  // nothing is left to choose
+        if (stripsReady_ && !*stripsReady_) rule_->refuse();
     }
     // Waits for the strips' sessions: a file must not depend on how soon they open. Without them the stream stays whole.
     bool stripsOpen() {
@@ -1017,7 +1009,8 @@ private:
 
 std::string streamSettings(const LoopEncoderOptions& o) {
     return "loop/1 nvenc hevc p1 hq qp " + std::to_string(o.qp) + " key " + std::to_string(keyInterval(o)) +
-           (o.repeats ? " repeats" : " every") + (stripRows(o).empty() ? "" : " strips/1 " + std::to_string(kStrips));
+           (o.repeats ? " repeats" : " every") + 
+           (stripRows(o).empty() ? "" : " strips/1 " + std::to_string(kStrips) + " ahead " + std::to_string(ahead(std::max(o.ring, 1u))));
 }
 
 std::shared_ptr<LoopEncoderHost> createLoopEncoderHost(gpu::Device& d, std::string* error) {

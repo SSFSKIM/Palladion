@@ -943,6 +943,9 @@ TEST_F(Encode, TheLoopsSinkWritesTheSameWholePicturesBesideStrips) {
 
     LoopEncoderOptions o = StripsVideo::options(true);
     EXPECT_NE(streamSettings(o), streamSettings(StripsVideo::options(false)));
+    LoopEncoderOptions shorter = o;
+    shorter.ring = 16;
+    EXPECT_NE(streamSettings(o), streamSettings(shorter)) << "a shorter ring looks less far ahead";
     o.format.height = 1080, o.format.width = 1920;
     LoopEncoderOptions small = o;
     small.strips = false;

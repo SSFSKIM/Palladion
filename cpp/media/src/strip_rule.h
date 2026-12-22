@@ -49,7 +49,7 @@ public:
         const bool known = bool(rows);
         last_ = std::move(rows);
         if (key) {
-            choosing_ = known;  // without hashes nothing can speak for strips
+            choosing_ = known && !refused_;  // without hashes nothing can speak for strips
             inStrips_ = false;
             seenStrips_ = seenWhole_ = 0;
         } else if (choosing_) {
@@ -59,9 +59,11 @@ public:
         held_.push_back({std::move(picture), key, false, changed});
         if (!choosing_ || ends || held_.size() > ahead_) decide(out);
     }
-    // Decides over what there is: at the stream's end, and where the caller cannot wait.
+    // From now on every picture is whole, those still held included.
+    void refuse() { refused_ = true, inStrips_ = false; }
+    // Decides over what there is: at the stream's end.
     void decide(std::vector<Planned>& out) {
-        if (std::exchange(choosing_, false)) inStrips_ = 10 * seenStrips_ < 7 * seenWhole_;
+        if (std::exchange(choosing_, false)) inStrips_ = !refused_ && 10 * seenStrips_ < 7 * seenWhole_;
         for (Planned& p : held_) {
             p.strips = inStrips_;
             out.push_back(std::move(p));
@@ -102,7 +104,7 @@ private:
     uint64_t allCost_ = 0;
     Rows last_;  // the last picture's
     std::vector<Planned> held_;
-    bool choosing_ = false, inStrips_ = false;
+    bool choosing_ = false, inStrips_ = false, refused_ = false;
     uint64_t seenStrips_ = 0, seenWhole_ = 0;
     uint32_t full_ = 0;  // pictures in a row that changed nearly everything
 };
