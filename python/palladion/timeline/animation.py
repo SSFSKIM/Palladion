@@ -176,6 +176,23 @@ def _length(run_time, what: str):
     return ("fixed", _seconds(run_time, what))
 
 
+def _pin(point, item, what: str, late):
+    from palladion.narration.narration import NarrationCue
+
+    point = _point(point, item, what)
+    if late is not None:
+        _seconds(late, f"{what}(late=...)")
+    if not isinstance(point, NarrationCue):
+        if late:
+            raise ValueError(f"{what}: late= is for a narration cue; seconds and item edges are exact")
+        return point
+    # Each use of the same word can have its own allowance and source line.
+    pin = _copy.copy(point)
+    pin.late = .5 if late is None else late
+    pin.site = call_site()
+    return pin
+
+
 def _point(point, item, what: str):
     from palladion.narration.narration import NarrationCue
 
@@ -294,17 +311,20 @@ class Item:
         left as it is. None by default."""
         return []
 
-    def at(self, point):
+    def at(self, point, *, late=None):
         """Starts this item at `point`: a narration cue, another item's `.start` or
         `.end`, either with seconds added or taken (`cue + .5`, `fade.end - .4`), or
-        seconds from the scene's start. Returns the item."""
-        self._at = _point(point, self, f"{type(self).__name__}.at")
+        seconds from the scene's start. A cue can slip up to half a second if
+        necessary, with a warning; late=0 requires the word exactly, late=1 allows
+        a second. All other points are exact. Returns the item."""
+        self._at = _pin(point, self, f"{type(self).__name__}.at", late)
         return self
 
-    def until(self, point):
+    def until(self, point, *, late=None):
         """Ends this item at `point` (as `at` takes it): elastic content stretches to it,
-        fixed content must already end there. Returns the item."""
-        self._until = _point(point, self, f"{type(self).__name__}.until")
+        fixed content must already end there. As with at(), a cue allows up to
+        half a second late unless you set late=; never early. Returns the item."""
+        self._until = _pin(point, self, f"{type(self).__name__}.until", late)
         return self
 
     def copy(self):
@@ -324,8 +344,9 @@ class Item:
                 if isinstance(point, TimePoint) and id(point.item) in made:
                     setattr(it, name, TimePoint(made[id(point.item)], point.which) + point.later)
                 elif isinstance(point, NarrationCue) and id(point.narration) in made:
-                    setattr(it, name, NarrationCue(made[id(point.narration)], point.phrase, point.occurrence,
-                                                   point.offset) + point.later)
+                    pin = _copy.copy(point)
+                    pin.narration = made[id(point.narration)]
+                    setattr(it, name, pin)
         return new
 
     def _copy_tree(self, made: dict):

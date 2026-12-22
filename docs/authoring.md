@@ -410,7 +410,7 @@ scene.wait(1)
 P.run(scene)
 ```
 
-Rewrite either sentence and every action moves with its word.
+Rewrite either sentence and every action moves with its word. If an earlier action is still playing, `.at(cue)` waits for it and warns at the line that slipped; `.until(cue)` allows the same half-second of lateness without breaking a `run_time=(min, max)` window. Use `.at(cue, late=0)` to require the word exactly or `.until(cue, late=1)` to allow a second. Neither goes early, and seconds and item edges such as `.at(fade.end)` stay exact.
 
 - **What may share an object.** Two actions on one object must follow one another: list them in one `Sequential`, or start the second `.at(first.end)`. Actions on different objects may overlap, so give those their own place in the play.
 - **Between two words.** `x.animate(run_time=(2, 12)).set_value(1).at(cue).until(later_cue)` lasts as long as the voice takes. In a `Sequential`, `.at` waits by itself; an action with only `.until` needs a `P.Hold()` before it to wait in.

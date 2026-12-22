@@ -50,6 +50,7 @@ from .animation import _STAND_INS, Animation, Change, Hold, Item, Parallel, Sequ
 from .composition import AnimationGroup, Succession, _finish_of, _has_sequence, _written
 from .replacements import _ACTIVE as _REPLACEMENTS
 from .replacements import Replacements
+from . import late_cues
 from . import owners
 from . import solve
 from . import trails
@@ -242,6 +243,8 @@ class Compiler(PresenceMixin):
         self.replacements.admit([*self.items, *self.__dict__.get("_wrappers", ())])
         self.intervals: dict[int, T.Interval] = {}
         self.cues: dict[tuple, T.Cue] = {}
+        self.word_pins: list[late_cues.Pin] = []
+        self.slips: dict[int, int] = {}  # id(item) -> extra Flicks after its start cue
         self.brief: set[int] = set()  # intervals of a fixed length that rounds to no frames
         self.instant_ivs: dict[int, object] = {}  # intervals of length 0: their start is their end
         self.fixed_flicks: dict[int, int] = {}  # interval id -> its fixed length in flicks (`beat`)
@@ -286,13 +289,28 @@ class Compiler(PresenceMixin):
 
     def _solve_now(self) -> None:
         """Step 3 of the compile on the default clock: the solve of the timing table as it
-        stands, asked once, where the scene-list model has something only solved frames
-        order (`_needs_solve`). Without a solver the model answers from the tree, as
-        before the solve was asked (`solve.py`)."""
-        if self._manim_clock() or not _needs_solve(self.root_item):
+        stands. Where no order depends on it, ask only to check narration
+        timing and leave the on-time compile alone."""
+        if self._manim_clock():
             return
-        self.__dict__["_asked_solve"] = True
-        got = self._read_solve(self.core.timing_wire)
+        ordering = _needs_solve(self.root_item)
+        if not ordering and not self.word_pins:
+            return
+        try:
+            if not ordering:
+                if self._ask_solver(self.core.timing_wire) is None and self.for_build:
+                    raise solve.NoSolverAnswered(solve.why_missing())
+                return
+            self.__dict__["_asked_solve"] = True
+            got = self._read_solve(self.core.timing_wire)
+        except solve.SolveRefused as error:
+            if not self.word_pins or error.code not in ("TIMING_CONFLICT", "GRID_INFEASIBLE"):
+                raise
+            late_cues.recover(self, error)
+            self.__dict__.pop("_solve_refused", None)
+            got = self._read_solve(self.core.timing_wire)
+            if got is not None:
+                late_cues.warn(self, got)
         if got is not None:
             self.__dict__["_model_solved"] = {k: got.intervals[i] for k, i in self._interval_indices().items()}
         elif self.for_build:
@@ -2215,6 +2233,8 @@ class Compiler(PresenceMixin):
         return iv
 
     def pins(self) -> None:
+        from palladion.narration.narration import NarrationCue
+
         # An anchor can name a member in a later branch. Only now do we
         # know which beat edge it follows. A free leaf, unlike an empty
         # sequence, cannot pull a movable handoff earlier to shorten a wait.
@@ -2229,8 +2249,10 @@ class Compiler(PresenceMixin):
                 if point is None:
                     continue
                 anchor, offset = self.point(point, it.site)
-                self.core.constrain(anchor, edge, lo=offset, hi=offset, label=f"{type(it).__name__}.{what}",
-                                    site=it.site)
+                pin = self.core.constrain(anchor, edge, lo=offset, hi=offset, label=f"{type(it).__name__}.{what}",
+                                          site=it.site)
+                if isinstance(point, NarrationCue):
+                    self.word_pins.append(late_cues.Pin(it, point, what, pin, int(offset)))
 
     def point(self, p, site=None):
         """The anchor a pin is written from and its offset in Flicks."""
@@ -2256,7 +2278,7 @@ class Compiler(PresenceMixin):
             return self.intervals[id(n)].start, self.core.frame_offset(p.offset + T.to_flicks(p.later))
         return self.cue(f"t={p}", T.to_flicks(p), site), T.Flicks(0)
 
-    def anchor_key(self, p, site=None) -> tuple:
+    def anchor_key(self, p, site=None, item=None) -> tuple:
         """A point's instant as the tree names it, by what persists: an item's interval and
         edge, a narration's interval and offset, or a time's cue (one per frame)."""
         from palladion.narration.narration import NarrationCue
@@ -2265,7 +2287,7 @@ class Compiler(PresenceMixin):
         if isinstance(p, TimePoint):
             return ("item", id(self.intervals[id(p.item)]), p.which, int(offset))
         if isinstance(p, NarrationCue):
-            return ("narration", id(self.intervals[id(self.own(p.narration))]), int(offset))
+            return ("narration", id(self.intervals[id(self.own(p.narration))]), int(offset) + self.slips.get(id(item), 0))
         return ("time", int(self.core.frame_offset(T.to_flicks(p))))
 
     def cue(self, name: str, flicks: int, site) -> T.Cue:
