@@ -8,7 +8,7 @@
 // - the keeper (`palladion spare-keeper`, about 2 MB): the spare's parent. It starts the spare
 //   and, when that one's run has ended, the next; it hands a request over, and gives the
 //   caller the run's own exit status. Being the parent it learns that from the kernel, whatever
-//   way the run ends, which the command cannot. It leaves within seconds of its daemon.
+//   way the run ends, which the command cannot. It leaves with its daemon.
 //
 // Between them the caller sees what `python3 <script>` gives. The script has the caller's
 // standard streams, arguments, environment and working directory; the caller's signals reach it;

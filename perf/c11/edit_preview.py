@@ -133,6 +133,10 @@ def main() -> None:
                     print(f"{name:14s}{arm:9s}" + "".join(f"{statistics.median(r[p] for r in runs)*1e3:9.0f}" for p in parts), flush=True)
     finally:
         subprocess.run([PALLADION, "daemon", "stop"], env=env, capture_output=True)
+        for _ in range(100):  # the keeper sees its daemon go, and goes
+            if not list(runtime.glob("spare-*.sock")):
+                break
+            time.sleep(.02)
         shutil.rmtree(tmp, ignore_errors=True)
         shutil.rmtree(runtime, ignore_errors=True)
 

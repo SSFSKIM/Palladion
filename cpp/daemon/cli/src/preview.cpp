@@ -47,7 +47,7 @@ using namespace std::chrono_literals;
 constexpr auto kAnswerWithin = 10s;  // the keeper's yes or no; a spare still loading is waited for
 constexpr char kCommit = 0;  // the caller's word that this run is the keeper's; its later bytes are signals
 constexpr auto kDaemonWithin = 60s;  // from the keeper's start, whose caller may be starting the daemon
-constexpr auto kDaemonBackWithin = 2s;
+constexpr auto kDaemonBackWithin = 2s;  // a run under way starts another when it loses one
 constexpr std::size_t kLargestRequest = 16 << 20;
 constexpr std::size_t kMostDescriptors = 64;
 
@@ -442,7 +442,7 @@ class Keeper {
     else if (p[4].revents) hear_waiting();
     reap();
     if (listen_ && !daemon_) seek_daemon();
-    else if (p[2].revents) daemon_.reset(), daemon_until_ = Clock::now() + kDaemonBackWithin;
+    else if (p[2].revents) daemon_.reset(), daemon_until_ = Clock::now() + (runs_.empty() ? 0s : kDaemonBackWithin);
     if (listen_ && p[1].revents) {
       Fd caller(::accept(listen_.fd, nullptr, nullptr));
       if (caller) {
@@ -541,8 +541,7 @@ class Keeper {
     spare_ = {};
   }
 
-  // Watches the daemon at this keeper's side. None there for a while, and the keeper leaves; a run
-  // under way may start another in that time.
+  // Finds the daemon this keeper stands beside, or leaves when there has been none for its time.
   void seek_daemon() {
     try {
       if (client_.running()) {

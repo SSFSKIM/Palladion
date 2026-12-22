@@ -68,6 +68,35 @@ def _leads_to(name, module):
         return False
 
 
+def _home(module):
+    """The directory whose listing holds a top-level module; None for one that is built in."""
+    file = getattr(module, "__file__", None)
+    if file is None:
+        return None
+    return os.path.dirname(os.path.dirname(file) if hasattr(module, "__path__") else file)
+
+
+def _lead_to(modules):
+    """`_leads_to` for every one of `modules` (by name), looking closer only at a name that some
+    directory earlier on the path than the module's own lists: a hundred lookups take 30 ms."""
+    left = {n: home for n, m in modules.items() if (home := _home(m)) is not None}
+    for entry in sys.path:
+        if not left:
+            break
+        try:
+            listed = {f.partition(".")[0] for f in os.listdir(entry or ".")}
+        except OSError:
+            if os.path.exists(entry):
+                break  # a zip file: its finder is asked
+            continue
+        for n in left.keys() & listed:
+            if left[n] == entry or _leads_to(n, modules[n]):
+                del left[n]
+            else:
+                return False
+    return all(_leads_to(n, modules[n]) for n in left)
+
+
 class _Kept:
     """Loaded modules out of `sys.modules`, each given back by the import that asks for it: a finder
     that is its own loader. Importing any module of a group gives the whole group, after the groups
@@ -128,12 +157,15 @@ class _Kept:
         for above, attribute, m in binds:
             setattr(above, attribute, m)
 
-    def _all_found(self, name):
-        """Whether the path leads to the modules of other packages that `name`'s group would give."""
+    def _others(self, name):
+        """The top-level modules of other packages that `name`'s group would give, by name."""
         if name not in self.groups:
-            return True  # given already
+            return {}  # given already
         group, _, needs = self.groups[name]
-        return (_ours(name) or "." in name or name not in group or _leads_to(name, group[name])) and all(map(self._all_found, needs))
+        found = {name: group[name]} if not _ours(name) and "." not in name and name in group else {}
+        for need in needs:
+            found |= self._others(need)
+        return found
 
     # What the import system calls.
 
@@ -145,7 +177,7 @@ class _Kept:
         if self.loading is None:
             top = name.partition(".")[0]
             forget = None
-            if not self._all_found(key):  # read against the script's own modules, as a fresh Python reads it
+            if not _lead_to(self._others(key)):  # read against the script's own modules, as a fresh Python reads it
                 forget = {n for n in self.group_of if (_ours(n) if name == "palladion" else self.group_of[n] == key)}
             elif name == top and not _leads_to(name, module):  # all of that package, or of the SDK
                 forget = {n for n in self.group_of if (_ours(n) if _ours(name) else n.partition(".")[0] == top)}
@@ -265,17 +297,18 @@ def _hide_these_frames():
     sys.excepthook = excepthook
 
 
-if not sys.flags.safe_path:
-    del sys.path[0]  # `-c` put the working directory there
-with socket.socket(fileno=3) as _channel:
-    _kept = _load(_channel)
-    _scene = _Run(_channel).begin(_kept)
-try:
-    with open(_scene["__file__"], "rb") as _source:
-        _code = _source.read()
-    exec(compile(_code, _scene["__file__"], "exec", dont_inherit=True), _scene)
-except SystemExit:
-    raise
-except BaseException:
-    _hide_these_frames()
-    raise
+if __name__ == "__main__":  # the keeper's line; imported by whatever walks the package, it does nothing
+    if not sys.flags.safe_path:
+        del sys.path[0]  # `-c` put the working directory there
+    with socket.socket(fileno=3) as _channel:
+        _kept = _load(_channel)
+        _scene = _Run(_channel).begin(_kept)
+    try:
+        with open(_scene["__file__"], "rb") as _source:
+            _code = _source.read()
+        exec(compile(_code, _scene["__file__"], "exec", dont_inherit=True), _scene)
+    except SystemExit:
+        raise
+    except BaseException:
+        _hide_these_frames()
+        raise
