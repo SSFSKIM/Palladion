@@ -33,7 +33,6 @@ uint64_t nanos(Clock::time_point start) {
 }
 
 constexpr int kTileGrid = kTile * kGrid, kMaxShortcut = 8;
-constexpr int64_t kGridLimit = int64_t(1) << (24 - kGridBits);
 constexpr int kHalf = kGrid / 2;
 constexpr int64_t kAreaUnit = 65536 / kGrid;
 constexpr float kInvGrid = 1.f / float(kGrid);

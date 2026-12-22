@@ -8,6 +8,7 @@
 #include <cstring>
 #include <future>
 
+#include "boundary_cases.h"
 #include "palladion/render/coverage2d/oracle.h"
 #include "palladion/render/tier0/overlay.h"
 #include "palladion/scene/bridge.h"
@@ -162,6 +163,37 @@ TEST(CoverageCpu, ClosedTileBoundsOnBothAxesAndLastColumn) {
     const auto& step = frame.sizes(0, ex);
     for (const auto& ix : step.view().index) EXPECT_GT(ix.length, 0u);
     compare(step, *f, 0);
+  }
+}
+
+TEST(CoverageCpu, SharedBoundaryPairsKeepSliverComplex) {
+  CpuExecutor ex(2);
+  for (const auto& pair : testing::boundary_pairs()) {
+    SCOPED_TRACE(pair.name);
+    auto polygon = [](const testing::Polygon& points) {
+      auto d = shape();
+      std::vector<uint8_t> verbs(points.size(), 1);
+      verbs[0] = 0;
+      verbs.push_back(4);
+      std::vector<Vec2> xy;
+      for (auto p : points) xy.push_back({p.x, p.y});
+      d.geometry = GeometryRef::generated(make_path32(std::move(verbs), std::move(xy)));
+      d.transform = {1, 0, 0, -1, -8, 8};  // (7,7) maps to (15,15)
+      return d;
+    };
+    DescriptionBuilder db;
+    View view;
+    view.frame_size = {32, 32};
+    db.view(view);
+    db.overlay_step({polygon(pair.first), polygon(pair.second)});
+    auto f = db.finish();
+    CpuFrame frame(f, 32, 32);
+    auto& step = frame.sizes(0, ex);
+    compare(step, *f, 0);
+    auto tile = step.view().tile(0);
+    ASSERT_GE(tile.size(), 10u);
+    ASSERT_TRUE(tile[1] & kHasComplex);
+    EXPECT_NE(tile[9] & (1u << 31), 0u);
   }
 }
 
