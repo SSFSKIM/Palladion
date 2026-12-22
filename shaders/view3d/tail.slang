@@ -34,6 +34,9 @@ void csTail(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     uint start = 0;
 #if TAIL_LIMIT > 512
     start = 5 * TAIL_LIMIT * gid.x;
+#ifdef VIEW_COMPOSED
+    start += gScene.step[0].size.x * gScene.step[0].size.y;  // the heads name the records now
+#endif
 #endif
 #endif
     // Coordinate the whole workgroup even if it spans partial subgroups.

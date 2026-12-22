@@ -15,6 +15,7 @@ if(NOT _pld_regions_gen)
 endif()
 pld_gpu_shader_library(pld_loop_fused_shaders NAMESPACE palladion::render::loop::shaders NO_CONTRACT
   SOURCES fused_bytes.slang fused_planes.slang raster_bytes.slang raster_planes.slang
+          lists_bytes.slang lists_planes.slang
   INCLUDES "${CMAKE_SOURCE_DIR}/shaders/graph" "${_pld_regions_gen}")
 add_dependencies(pld_loop_fused_shaders pld_motion_shaders)
 

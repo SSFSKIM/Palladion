@@ -12,6 +12,8 @@ using Counts = std::array<U, 4>;
 // small raster allow at least one large-class group to use those words.
 inline constexpr std::uint64_t key_words = 5 * 4096;
 inline std::uint64_t scratch_words(std::uint64_t pixels) { return std::max(2 * pixels, key_words); }
+// The same where the first plane outlives the tail (view.cpp's composed samples): only the second is its to use.
+inline std::uint64_t kept_scratch_words(std::uint64_t pixels) { return pixels + std::max(pixels, key_words); }
 
 struct Rates {
   Time fixed;

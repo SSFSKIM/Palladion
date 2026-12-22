@@ -11,6 +11,18 @@ uint finishSample(uint start, int2 p, uint s, Acc a, uint layers) {
     return acc.front;
 }
 
+#ifdef VIEW_COMPOSED
+// No picture of the view: the four composed samples of a pixel with a list, for the pass that goes on to read them
+// (shaders/loop/fused_picture.slang, FUSED_LISTS). Its head holds one more than its record by now (shallow.slang).
+void finishPixel(uint start, int2 p, uint front) {
+    uint most = 0;
+    for (uint s = 0; s < 4; ++s) most = max(most, groupWords[start + 16 + s]);
+    if (most > 0) gRes.report->layers.max(most);
+    const uint record = gRes.heads[uint(p.y) * gScene.step[0].size.x + uint(p.x)] - 1u;
+    if (record >= ((BumpCounter*)gRes.report)->capacity / 16u) return;  // refused: the frame is made again
+    for (uint k = 0; k < 16; ++k) gRes.store[16u * record + k] = groupWords[start + k];
+}
+#else
 void finishPixel(uint start, int2 p, uint front) {
     uint4 words[4];
     uint most = 0;
@@ -39,3 +51,4 @@ void finishPixel(uint start, int2 p, uint front) {
         gRes.outEntity.Store(p, front != kNoDraw ? gRes.entities[entitySlot(front)] : 0u);
     gRes.outDepth.Store(p, loadMS(gRes.opaqueDepth, p, 0));
 }
+#endif

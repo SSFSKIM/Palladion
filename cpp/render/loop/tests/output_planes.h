@@ -58,10 +58,12 @@ inline graph::Executable captured(graph::Executable x, const std::string& id, st
   x.plan = [plan = x.plan, link, passes](std::span<const NodeShape> s, const PlanContext& pc) {
     Fragment f = plan(s, pc);
     const std::uint32_t luma = std::uint32_t(f.slots.size()), chroma = luma + 1;
-    for (UseTemplate& u : f.passes.at(passes - 1).uses) {
-      if (u.slot == SlotRef::output(Port::Main, 0, link)) u.slot = SlotRef::own(luma);
-      else if (u.slot == SlotRef::output(Port::Main, 1, link)) u.slot = SlotRef::own(chroma);
-    }
+    if (f.passes.size() != passes) throw std::logic_error(id + " has other passes than the capture follows");
+    for (PassTemplate& pass : f.passes)
+      for (UseTemplate& u : pass.uses) {
+        if (u.slot == SlotRef::output(Port::Main, 0, link)) u.slot = SlotRef::own(luma);
+        else if (u.slot == SlotRef::output(Port::Main, 1, link)) u.slot = SlotRef::own(chroma);
+      }
     constexpr auto usage = gpu::kTexStorage | gpu::kTexSampled;
     f.slots.push_back({"luma", gpu::SlotKind::Texture, gpu::Memory::Scratch, gpu::Format::R8Unorm, usage});
     f.slots.push_back({"chroma", gpu::SlotKind::Texture, gpu::Memory::Scratch, gpu::Format::RG8Unorm, usage});

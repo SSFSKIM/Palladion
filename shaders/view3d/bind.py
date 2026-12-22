@@ -117,11 +117,16 @@ import palladion.gpu.bump;
     shallow = replace(shallow, "page < (kMaxWalk + kReg - 1) / kReg", "page < 1")
     emit("view_shallow", "#define VIEW_RESOLVE\n" + shallow)
     emit("view_opaque_resolve", "#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow)
+    # The same up to a pixel's four composed samples, for a form that stores no view (view3d/raster_outputs.h).
+    emit("view_lists", "#define VIEW_RESOLVE\n#define VIEW_COMPOSED\n" + shallow)
     emit("view_poison", "#define VIEW_RESOLVE\n#define VIEW_POISON_EXTERIOR\n" + shallow)
     tail = (here / "tail.slang").read_text()
     for limit in (32, 128, 512, 4096):
         emit(f"view_tail_{limit}", f"#define TAIL_LIMIT {limit}u\n" + tail)
-    emit("view_tail_parallel32", "#define TAIL_LIMIT 32u\n#define TAIL_PARALLEL32\n" + tail)
+        emit(f"view_lists_tail_{limit}", f"#define VIEW_COMPOSED\n#define TAIL_LIMIT {limit}u\n" + tail)
+    parallel = "#define TAIL_LIMIT 32u\n#define TAIL_PARALLEL32\n" + tail
+    emit("view_tail_parallel32", parallel)
+    emit("view_lists_tail_parallel32", "#define VIEW_COMPOSED\n" + parallel)
 
 
 if __name__ == "__main__":

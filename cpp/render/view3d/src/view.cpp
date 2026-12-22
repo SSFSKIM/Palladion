@@ -174,7 +174,8 @@ static_assert(offsetof(abi::Resolve, depth) == ResolveBlock::offset::outDepth);
 
 enum Slot : U {
   Step, Draws, Glyphs, Curves, Words, Entities, Initial, Counters, Readback,
-  Color, DrawId, Depth, RasterExtent, Heads, Nodes, Indirect
+  Color, DrawId, Depth, RasterExtent, Heads, Nodes, Indirect,
+  Samples  // Resolved::Samples alone
 };
 enum Pass : U { Opaque, ClearHeads, InitCounters, Build, Resolve, Arguments, Tail, ReportPools };
 constexpr std::array opaque_passes{Opaque, InitCounters, Resolve, ReportPools};
@@ -194,6 +195,12 @@ Cost raster_cost(bool apple, const char* triangles) {
           {{"pixels", Price::fs(pixel_fs(apple))}, {triangles, Price::fs(apple ? 20'000'000 : 9'000'000)}}};
 }
 
+// What the lists' passes leave: the view as a product of five components, or, for a form that goes on from there
+// (list_step), only the four composed samples of each pixel with a list, in the slot that follows the member's own.
+enum class Resolved : U { View, Samples };
+constexpr U kOutputUse = 8;  // of the resolve and the tail
+constexpr U kGroupSamples = 8 * 16;  // words
+
 // The products of the surfaces given as a formula follow a drawing pass's own uses, each product once.
 constexpr U kSurfacePort = 0, kOpaqueUses = 5, kBuildUses = 11, kStepUses = 4;
 void use_surfaces(PassTemplate& pass, const NodeShape& view) {
@@ -203,7 +210,7 @@ void use_surfaces(PassTemplate& pass, const NodeShape& view) {
       pass.uses.push_back({SlotRef::input(kSurfacePort, std::int32_t(e)), Read, gpu::kStageVertex});
 }
 
-Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool lists) {
+Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool lists, Resolved to = Resolved::View) {
   constexpr U color = gpu::kTexColorTarget | gpu::kTexSampled;
   const bool apple = pc.device_class == gpu::DeviceClass::AppleTile;
   const U extent = gpu::kTexDepthTarget | (apple ? U(gpu::kTexTransient) : 0u);
@@ -250,7 +257,11 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
     {"tail", Compute, 0, Axis::Band, {}, {}, {}},
     {"report", Copy, 0, Axis::None, {own(Counters, Read, copy), own(Slot::Readback, Write, copy)}, {}, {}}};
   for (const auto pass : {Opaque, Build}) use_surfaces(f.passes[pass], nodes.front());
-  if (nodes.front().ids) {
+  if (to == Resolved::Samples) {
+    f.slots.push_back({"samples"});
+    f.passes[Resolve].name = "lists";
+    f.passes[Resolve].uses[kOutputUse].slot = SlotRef::own(Samples);
+  } else if (nodes.front().ids) {
     auto& uses = f.passes[Resolve].uses;
     uses.push_back(own(Entities, Read, cs));
     uses.push_back({SlotRef::output(Port::Ids), Write, cs});
@@ -259,8 +270,8 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
   // class reuses the dead head and count planes for private depth keys.
   auto& uses = f.passes[Tail].uses;
   uses = f.passes[Resolve].uses;
-  uses[8].access = ReadWrite;
-  if (nodes.front().ids) uses[10].access = ReadWrite;
+  uses[kOutputUse].access = ReadWrite;
+  if (to == Resolved::View && nodes.front().ids) uses[10].access = ReadWrite;
   uses.push_back(own(Indirect, Read, gpu::kStageIndirect));
   using Price = Cost::Fs;
   const auto fixed = Price::fs(1'000 * tail::rates(apple).fixed);
@@ -299,6 +310,13 @@ Bytes edge_records(const SizeContext& c, bool lists) {
   return std::min(pixels, c.learned[lists ? 1 : 0].value_or(std::max<Bytes>(1, pixels / 16)));
 }
 
+// The pool of samples: an edge's of the product, or the slot's of the form.
+Bytes sample_bytes(const Sizes& s, Resolved to) { return to == Resolved::View ? s.output_bytes[0][4] : s.slots[Samples]; }
+// The words before the tail's tickets.
+Bytes scratch_words(Bytes pixels, Resolved to) {
+  return to == Resolved::View ? tail::scratch_words(pixels) : tail::kept_scratch_words(pixels);
+}
+
 // The first four counts are the queue extents: total tickets, maximum
 // tickets in any of that class's bands. They also key the Stream headers.
 tail::Reservation pages(const Sizes& s) {
@@ -312,7 +330,7 @@ tail::Reservation pages(const Sizes& s) {
 
 // Store the resolved group bound beside the queue quanta: both CPU
 // upload and recording must see the same value on every replay.
-U group_limit(const Sizes& s) { return U(s.counts.back().total); }
+U group_limit(const Sizes& s) { return U(std::ranges::find(s.counts, "group limit", &Count::name)->total); }
 
 Bytes triangles(const FrameData& f, std::span<const U> draws) {
   Bytes n = 0;
@@ -352,7 +370,7 @@ std::string mismatch(const SizeContext& c, const FrameData& f) {
   return "view does not match the prepared description, step or preset";
 }
 
-Sizes sizes(const SizeContext& c, bool apple, bool lists, TileResolve choice) {
+Sizes sizes(const SizeContext& c, bool apple, bool lists, TileResolve choice, Resolved to = Resolved::View) {
   Sizes s;
   const FrameData* data;
   try {
@@ -368,8 +386,8 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, TileResolve choice) {
   const Bytes pixels = Bytes(c.width) * c.height;
   const Bytes edges = edge_records(c, lists);
   // Capacities are in records at the graph boundary and words at the GPU boundary.
-  auto fits = [](Bytes count, U words) {
-    return count && count <= (UINT32_MAX - gpu::kBumpInFlight * words) / words;
+  auto fits = [](Bytes count, U words, U request = 0) {
+    return count && count <= (UINT32_MAX - gpu::kBumpInFlight * std::max(words, request)) / words;
   };
   const Bytes nodes = lists ? c.learned[0].value_or(pixels) : 0;
   if (lists && nodes == kUnmeetableDemand) {
@@ -378,7 +396,7 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, TileResolve choice) {
   }
   // The resolve packs its dispatch's origin into 16 bits a side.
   if (!pixels || c.width > 65535 || c.height > 65535 || (lists && (pixels > UINT32_MAX / 2 || !fits(nodes, 8))) ||
-      !fits(edges, 16)) {
+      !fits(edges, 16, to == Resolved::Samples ? kGroupSamples : 0)) {
     s.error = "view exceeds guarded pool addressing";
     return s;
   }
@@ -397,7 +415,8 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, TileResolve choice) {
     return s;
   }
   const auto cost = tail::rates(apple);
-  const auto limits = PoolLimits::for_view(c, apple);
+  auto limits = PoolLimits::for_view(c, apple);
+  limits.heads_kept = to == Resolved::Samples;
   const U limit = limits.groups();
   // Start with at most one page per class. Learn actual ticket demands,
   // never a multiple of a different frame's node pool high-water mark.
@@ -407,7 +426,7 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, TileResolve choice) {
     const U initial = tail::initial(cost, c.dispatch_bound_ps, limit, pixels, k);
     requested[k] = U(std::min(pixels, demand && demand != kUnmeetableDemand ? demand : initial));
   }
-  const Bytes scratch = tail::scratch_words(pixels);
+  const Bytes scratch = scratch_words(pixels, to);
   const auto q = limits.pages(requested);
   Bytes cells = scratch / 2;
   for (U k = 0; k < 4; ++k) {
@@ -427,11 +446,12 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, TileResolve choice) {
               {"peak page work ps", std::max<Bytes>(1, q.max_ps - cost.fixed), std::nullopt},
               {"transparent", triangles(f, v.translucent) + 2 * v.glyphs.size(), std::nullopt}});
   s.slots.insert(s.slots.end(), {0, cells * 8, nodes * 32, Bytes(s.bands) * 12});
+  if (to == Resolved::Samples) s.slots.push_back(edges * 64);
   finish(limit);
   return s;
 }
 
-void prepare_step(const CpuContext& c, bool lists, TileResolve choice) {
+void prepare_step(const CpuContext& c, bool lists, TileResolve choice, Resolved to = Resolved::View) {
   const auto& v = frame(c.frame).view3d;
   const U k = c.nodes.front()->params[2].u;
   std::uint64_t written = 0;
@@ -440,7 +460,7 @@ void prepare_step(const CpuContext& c, bool lists, TileResolve choice) {
     std::memcpy(c.stream[slot].data(), data.data(), data.size_bytes());
     written += data.size_bytes();
   };
-  SampleReport samples{{0, U(c.sizes.output_bytes[0][4] / 4)}, 0, 0};
+  SampleReport samples{{0, U(sample_bytes(c.sizes, to) / 4)}, 0, 0};
   if (lists) {
     Report report{{0, U(c.sizes.slots[Nodes] / 4)}, samples.samples, 0, 0, {}};
     const auto q = pages(c.sizes);
@@ -558,8 +578,7 @@ bool draw_meshes(RecordContext& c, gpu::PassEncoder& e, gpu::Pipeline* pipeline,
 
 enum Pipeline : U { OpaqueMesh, BuildMesh, BuildCards, ResolveLists, MakeArguments, FirstTail, LimitedResolve = FirstTail + 4, ListedResolve };
 
-void record(RecordContext& c, bool requested, bool lists, TileResolve choice) {
-  const U pass = lists ? c.template_index : opaque_passes.at(c.template_index);
+void record(RecordContext& c, U pass, bool requested, bool lists, TileResolve choice, Resolved to = Resolved::View) {
   switch (pass) {
     case ClearHeads: c.list.fill(c.pass, 0, c.sizes.slots[Heads], 0); return;
     case InitCounters:
@@ -578,7 +597,10 @@ void record(RecordContext& c, bool requested, bool lists, TileResolve choice) {
   const gpu::RenderArea area = restricted && !empty ? gpu::RenderArea{r.x, r.y, r.width, r.height}
                                                    : gpu::RenderArea{};
   const gpu::Attachment extent{.use = 10, .discard = true, .store = false};
-  const gpu::Attachment targets[] = {{.use = 2}, {.use = 3}, {.use = 4}};
+  gpu::Attachment targets[] = {{.use = 2}, {.use = 3}, {.use = 4}};
+  // A pixel with neither a draw nor a list is read from the raster itself there.
+  if (to == Resolved::Samples)
+    std::ranges::copy(std::span(v.steps[c.nodes.front()->params[2].u].background).first(3), targets[0].clear);
   auto* e = build ? c.list.render(c.pass, {&extent, 1}, area)
                   : opaque ? c.list.render(c.pass, targets, area) : c.open();
   if (!e) return;
@@ -608,13 +630,18 @@ void record(RecordContext& c, bool requested, bool lists, TileResolve choice) {
                  gpu::BumpForm::Guarded});
     }
     const U offset = lists ? offsetof(Report, samples) : 0;
-    e->bump({counter, offset, U(c.sizes.output_bytes[0][4] / 4), 16, 0, gpu::BumpForm::Guarded});
-    const U ticket = deep && page.count ? U(tail::scratch_words(Bytes(c.width) * c.height) + 2 * page.first) : 0;
+    // A group of eight pixels asks for all its records at once where only they are kept.
+    const bool view = to == Resolved::View;
+    e->bump({counter, offset, U(sample_bytes(c.sizes, to) / 4), view ? 16u : kGroupSamples, 0, gpu::BumpForm::Guarded});
+    const U ticket = deep && page.count ? U(scratch_words(Bytes(c.width) * c.height, to) + 2 * page.first) : 0;
     abi::Resolve push{addr(0), addr(1), lists ? addr(2) : 0, lists ? addr(3) : 0, ids ? addr(output + 1) : 0,
-                            addr(counter) + offset, e->address(y[4]), deep ? page.count : U(c.chunk.begin),
+                            addr(counter) + offset, e->address(y[view ? 4 : 0]), deep ? page.count : U(c.chunk.begin),
                             deep ? ticket : c.width,
-                            tex(counter + 1), tex(counter + 2), tex(counter + 3), e->handle(y[0]), e->handle(y[1]),
-                            e->handle(y[2]), ids ? tex(output + 2) : 0, e->handle(y[3])};
+                            tex(counter + 1), tex(counter + 2), tex(counter + 3), 0, 0, 0, 0, 0};
+    if (view) {
+      push.ow = e->handle(y[0]), push.s = e->handle(y[1]), push.edge = e->handle(y[2]), push.depth = e->handle(y[3]);
+      if (ids) push.entity = tex(output + 2);
+    }
     if (deep)
       e->dispatchIndirect(c.pipelines[FirstTail + page.bucket], &push, sizeof push,
                           c.uses.back().front(), Bytes(c.repetition) * 12);
@@ -788,10 +815,68 @@ void record(RecordContext& c, gpu::Pipeline* pipeline) {
 
 }  // namespace raster_step
 
-static gpu::ComputePipelineDesc tail32_pipeline(TailSort sort) {
-  if (sort == TailSort::Parallel) return {shaders::view_tail_parallel32(), "csTail", "view3d.tail.parallel32"};
-  return {shaders::view_tail_32(), "csTail", "view3d.tail0"};
+static gpu::ComputePipelineDesc tail32_pipeline(TailSort sort, Resolved to = Resolved::View) {
+  const bool view = to == Resolved::View;
+  if (sort == TailSort::Parallel)
+    return {view ? shaders::view_tail_parallel32() : shaders::view_lists_tail_parallel32(), "csTail",
+            view ? "view3d.tail.parallel32" : "view3d.lists.tail.parallel32"};
+  return {view ? shaders::view_tail_32() : shaders::view_lists_tail_32(), "csTail", view ? "view3d.tail0" : "view3d.lists.tail0"};
 }
+
+// The modules and pipelines of a view with lists, in Pipeline's order. All that draws is the same code in both cases.
+static void list_kernels(Executable& x, gpu::DeviceClass cls, CountLinks counts, Resolved to) {
+  const bool metal = cls == gpu::DeviceClass::AppleTile, view = to == Resolved::View;
+  const auto tail32 = tail32_pipeline(device_tail_sort(cls), to);
+  x.modules = {shaders::view_opaque(), metal ? shaders::view_count_build_metal() : shaders::view_count_build(),
+               metal ? shaders::view_count_card_build_metal() : shaders::view_count_card_build(), view ? shaders::view_shallow() : shaders::view_lists(),
+               shaders::tail_args(), tail32.module, view ? shaders::view_tail_128() : shaders::view_lists_tail_128(),
+               view ? shaders::view_tail_512() : shaders::view_lists_tail_512(),
+               view ? shaders::view_tail_4096() : shaders::view_lists_tail_4096()};
+  if (counts == CountLinks::Requested) {
+    x.modules[1] = metal ? shaders::view_requested_build_metal() : shaders::view_requested_build();
+    x.modules[2] = metal ? shaders::view_requested_card_build_metal() : shaders::view_requested_card_build();
+  }
+  auto p = raster_step::pipeline("view3d.opaque");
+  p.colors.push_back({gpu::Format::R32Uint});
+  x.pipelines.push_back(p);
+  p.colors.clear();
+  p.depthCompare = gpu::CompareOp::Always;
+  p.depthWrite = false;
+  for (bool card : {false, true}) {
+    p.module = x.modules[card ? 2 : 1];
+    p.vertex = card ? "vsCard" : "vsMesh";
+    p.fragment = std::string(card ? "fsCardBuild" : "fsBuild") + (metal ? "Gated" : "");
+    p.label = "view3d." + p.fragment;
+    x.pipelines.push_back(p);
+  }
+  x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[3], "csResolve", view ? "view3d.resolve" : "view3d.lists"});
+  x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[4], "csTailArgs", "view3d.arguments"});
+  x.pipelines.push_back(tail32);
+  for (U k = 1; k < 4; ++k)
+    x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[5 + k], "csTail", (view ? "view3d.tail" : "view3d.lists.tail") + std::to_string(k)});
+  x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[3], "csLimited", view ? "view3d.resolve.limited" : "view3d.lists.limited"});
+  if (view) x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[3], "csTiles", "view3d.resolve.tiles"});
+}
+
+namespace list_step {
+
+static_assert(kSlots == Samples + 1 && kHeads == Heads && kSamples == Samples && kColor == Color);
+static_assert(kPasses == ReportPools + 1 && kReport == ReportPools);
+
+Fragment plan(const NodeShape& view, const PlanContext& pc) { return view3d::plan({&view, 1}, pc, true, Resolved::Samples); }
+void kernels(Executable& x, gpu::DeviceClass cls, CountLinks counts) { list_kernels(x, cls, counts, Resolved::Samples); }
+Sizes sizes(const SizeContext& c, gpu::DeviceClass cls) {
+  return view3d::sizes(c, cls == gpu::DeviceClass::AppleTile, true, TileResolve::Never, Resolved::Samples);
+}
+void upload(const CpuContext& c) { prepare_step(c, true, TileResolve::Never, Resolved::Samples); }
+void record(RecordContext& c, U pass, CountLinks counts) {
+  view3d::record(c, pass, counts == CountLinks::Requested, true, TileResolve::Never, Resolved::Samples);
+}
+Judgement judge(gpu::DeviceClass cls, CountLinks counts, std::span<const std::span<const std::byte>> words) {
+  return judge_pools(counts == CountLinks::Requested, cls == gpu::DeviceClass::AppleTile, words);
+}
+
+}  // namespace list_step
 
 static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStorage storage, CountLinks counts,
                              TileResolve tiles) {
@@ -814,37 +899,9 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   };
   exprnodes::ensure_streams_form(r);
   i.forms = {graph::kY10, graph::kIds, {std::vector<std::string>{exprnodes::kForm}}};
-  const auto tail32 = tail32_pipeline(device_tail_sort(cls));
   auto& x = i.exec;
-  x.modules = {shaders::view_opaque(), metal ? shaders::view_count_build_metal() : shaders::view_count_build(),
-               metal ? shaders::view_count_card_build_metal() : shaders::view_count_card_build(), shaders::view_shallow(),
-               shaders::tail_args(), tail32.module, shaders::view_tail_128(),
-               shaders::view_tail_512(), shaders::view_tail_4096()};
+  list_kernels(x, cls, counts, Resolved::View);
   const bool requested = counts == CountLinks::Requested;
-  if (requested) {
-    x.modules[1] = metal ? shaders::view_requested_build_metal() : shaders::view_requested_build();
-    x.modules[2] = metal ? shaders::view_requested_card_build_metal() : shaders::view_requested_card_build();
-  }
-  auto p = raster_step::pipeline("view3d.opaque");
-  p.colors.push_back({gpu::Format::R32Uint});
-  x.pipelines.push_back(p);
-  p.colors.clear();
-  p.depthCompare = gpu::CompareOp::Always;
-  p.depthWrite = false;
-  for (bool card : {false, true}) {
-    p.module = x.modules[card ? 2 : 1];
-    p.vertex = card ? "vsCard" : "vsMesh";
-    p.fragment = std::string(card ? "fsCardBuild" : "fsBuild") + (metal ? "Gated" : "");
-    p.label = "view3d." + p.fragment;
-    x.pipelines.push_back(p);
-  }
-  x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[3], "csResolve", "view3d.resolve"});
-  x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[4], "csTailArgs", "view3d.arguments"});
-  x.pipelines.push_back(tail32);
-  for (U k = 1; k < 4; ++k)
-    x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[5 + k], "csTail", "view3d.tail" + std::to_string(k)});
-  x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[3], "csLimited", "view3d.resolve.limited"});
-  x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[3], "csTiles", "view3d.resolve.tiles"});
   std::string error;
   auto add = [&](Implementation member, bool lists) {
     auto& exec = member.exec;
@@ -859,7 +916,9 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     };
     exec.sizes = [metal, lists, tiles](const SizeContext& c) { return sizes(c, metal, lists, tiles); };
     exec.cpu = [lists, tiles](const CpuContext& c) { prepare_step(c, lists, tiles); };
-    exec.record = [requested, lists, tiles](RecordContext& c) { record(c, requested, lists, tiles); };
+    exec.record = [requested, lists, tiles](RecordContext& c) {
+      record(c, lists ? c.template_index : opaque_passes.at(c.template_index), requested, lists, tiles);
+    };
     if (lists) {
       exec.judge = [requested, metal](U, std::span<const std::span<const std::byte>> words) {
         return judge_pools(requested, metal, words);

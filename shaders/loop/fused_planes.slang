@@ -9,7 +9,11 @@ struct FusedPlanesPush {
     uint flags;
     uint records;
     DescriptorHandle<Backdrop> ow;
+#ifdef FUSED_LISTS
+    uint* heads;
+#else
     DescriptorHandle<Texture2D<float4>> s;
+#endif
     DescriptorHandle<Texture2D<uint>> edge;
     DescriptorHandle<RWTexture2D<float>> luma;
     DescriptorHandle<RWTexture2D<float2>> chroma;

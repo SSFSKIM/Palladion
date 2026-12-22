@@ -25,6 +25,7 @@ class RasterOutputs : public ::testing::TestWithParam<gpu::DeviceClass> {
   }
   std::string view() const { return view_implementation(GetParam(), CountLinks::Granted); }
   std::string raster(FusedOutput o) const { return raster_output_id(o, GetParam()); }
+  std::string lists(FusedOutput o) const { return list_output_id(o, GetParam()); }
   bool runs(FusedOutput o) const { return o != FusedOutput::Linear || GetParam() == gpu::DeviceClass::VulkanCore; }
 
   std::unique_ptr<gpu::trace::TraceDevice> trace;
@@ -45,6 +46,31 @@ TEST_P(RasterOutputs, AnOpaqueFrameOfOneStepIsOneWork) {
     EXPECT_EQ(ran({.formula = true}, {.form = o}), (Ran{exprnodes::kTapeImplementation, exprnodes::kTapeImplementation, raster(o)}));
     EXPECT_EQ(ran({}, {.form = o, .width = 1366, .height = 11, .dispatch_ns = 20'000}), (Ran{raster(o)}));
   }
+}
+
+// With something translucent the form with lists takes the same frames, whatever its pools hold.
+TEST_P(RasterOutputs, AFrameWithListsIsOneWork) {
+  for (FusedOutput o : loop::kFusedOutputs) {
+    if (!runs(o)) continue;
+    SCOPED_TRACE(loop::name(o));
+    EXPECT_EQ(ran({.translucent = true}, {.form = o}), (Ran{lists(o)}));
+    EXPECT_EQ(ran({.overlay = true, .layers = 40, .formula = true}, {.form = o, .links = 48}),
+              (Ran{exprnodes::kTapeImplementation, exprnodes::kTapeImplementation, lists(o), kOverlay}));
+    EXPECT_EQ(ran({.translucent = true}, {.form = o, .width = 1366, .height = 11, .dispatch_ns = 20'000}), (Ran{lists(o)}));
+  }
+}
+
+TEST_P(RasterOutputs, WithListsItHoldsLessAndDrawsTheSameTriangles) {
+  const Ask ask{.width = 640, .height = 360};
+  const Scene scene{.translucent = true, .layers = 5};
+  regions::ProducerCounts form, chain;
+  ASSERT_EQ(ran(scene, ask, true, &form), (Ran{lists(ask.form)}));
+  const A with = reserved;
+  ASSERT_EQ(ran(scene, ask, false, &chain), (Ran{view(), loop::name(ask.form)}));
+  EXPECT_LT(with, reserved);
+  EXPECT_EQ(form.view_draws, chain.view_draws);
+  EXPECT_EQ(form.view_triangles, chain.view_triangles);
+  EXPECT_EQ(form.view_raster_pixels, chain.view_raster_pixels);
 }
 
 TEST_P(RasterOutputs, ItHoldsLessAndDrawsTheSameTriangles) {
@@ -87,7 +113,9 @@ TEST_P(RasterOutputs, OtherFramesGoAsBefore) {
     Ran expected;
   };
   const Case cases[] = {
-      {"something translucent", {.translucent = true}, {}, {view(), two}},
+      {"lists, two steps", {.translucent = true, .steps = 2}, {.steps = 2}, {view(), view(), "motion.composite", "loop.out.rgba8"}},
+      {"lists, unfused", {.translucent = true}, {.fused = false}, {view(), "motion.composite", "loop.out.rgba8"}},
+      {"lists, a kept view", {.translucent = true}, {.store = publish}, {view(), two}},
       {"two steps", {.steps = 2}, {.steps = 2}, {view() + ".opaque", view() + ".opaque", "motion.composite", "loop.out.rgba8"}},
       {"unfused", {}, {.fused = false}, {view() + ".opaque", "motion.composite", "loop.out.rgba8"}},
       {"a kept view", {}, {.store = publish}, {view() + ".opaque", two}},
@@ -113,7 +141,7 @@ INSTANTIATE_TEST_SUITE_P(Class, RasterOutputs, ::testing::ValuesIn(kClasses),
                          [](const auto& p) { return p.param == gpu::DeviceClass::AppleTile ? "Apple" : "Vulkan"; });
 
 // Registering is where the forms' claims are checked: over the member that the count policy names, and over no other.
-TEST(RasterOutputsRegistry, EachFormStandsForTheOpaqueMemberOfItsPolicy) {
+TEST(RasterOutputsRegistry, EachFormStandsForOneMemberOfItsPolicy) {
   for (CountLinks counts : {CountLinks::Granted, CountLinks::Requested}) {
     Registry r;
     register_today_kinds(r);
@@ -130,12 +158,12 @@ TEST(RasterOutputsRegistry, EachFormStandsForTheOpaqueMemberOfItsPolicy) {
     ASSERT_TRUE(snapshot) << why;
     U found = 0;
     for (const FusedForm* f : snapshot->fused_forms())
-      if (f->id.starts_with("view3d.raster.")) {
+      if (const bool lists = f->id.starts_with("view3d.lists."); lists || f->id.starts_with("view3d.raster.")) {
         ++found;
-        EXPECT_EQ(f->chain[0].member, std::string(view_implementation(f->classes.at(0), counts)) + ".opaque");
+        EXPECT_EQ(f->chain[0].member, std::string(view_implementation(f->classes.at(0), counts)) + (lists ? "" : ".opaque"));
         EXPECT_EQ(check_declared_costs(*snapshot, f->classes[0]), std::vector<std::string>{});
       }
-    EXPECT_EQ(found, 7u);  // the linear plane is Vulkan's alone
+    EXPECT_EQ(found, 14u);  // the linear plane is Vulkan's alone
   }
 }
 

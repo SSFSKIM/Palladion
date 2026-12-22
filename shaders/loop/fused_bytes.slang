@@ -17,7 +17,11 @@ struct FusedBytesPush {
     uint records;
     uint pad;
     DescriptorHandle<Backdrop> ow;
+#ifdef FUSED_LISTS
+    uint* heads;
+#else
     DescriptorHandle<Texture2D<float4>> s;
+#endif
     DescriptorHandle<Texture2D<uint>> edge;
 };
 [[vk::push_constant]] ConstantBuffer<FusedBytesPush> g;

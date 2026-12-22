@@ -30,7 +30,8 @@ void draw(gpu::Device& d, const std::shared_ptr<const RegistrySnapshot>& reg, co
     ask.fused = on;
     Frame f;
     ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, desc, meshes, store, ask, f));
-    ASSERT_EQ(f.ran().contains(raster_output_id(ask.form, d.deviceClass())), on);
+    const bool lists = scene.translucent || scene.layers;
+    ASSERT_EQ(f.ran().contains((lists ? list_output_id : raster_output_id)(ask.form, d.deviceClass())), on);
     ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, on ? out.fused : out.chain));
   }
   ASSERT_FALSE(out.chain.empty());
@@ -61,7 +62,10 @@ TEST(RasterOutputsGpu, EveryFormWritesTheBytesOfThePassesItReplaces) {
     const char* transform;
   };
   constexpr Look looks[] = {{{}, "AgX"}, {{.overlay = true}, "AgX"}, {{.empty = true}, "AgX"}, {{.overlay = true}, "test:reinhard-w4"},
-                            {{.overlay = true, .formula = true}, "AgX"}};
+                            {{.overlay = true, .formula = true}, "AgX"},
+                            // Lists: short ones, then of up to 64 and of up to 300 links, so that every size of the tail runs.
+                            {{.translucent = true}, "AgX"}, {{.overlay = true, .translucent = true, .layers = 30, .formula = true}, "AgX"},
+                            {{.overlay = true, .layers = 280}, "test:reinhard-w4"}};
   for (FusedOutput form : loop::kFusedOutputs) {
     if (form == FusedOutput::Linear && dev->deviceClass() != gpu::DeviceClass::VulkanCore) continue;
     const auto reg = registry(form == FusedOutput::Linear);
@@ -72,11 +76,12 @@ TEST(RasterOutputsGpu, EveryFormWritesTheBytesOfThePassesItReplaces) {
     for (const Look& look : looks)
       for (const auto& [width, height] : extents)
         for (A ns : {0, 20'000}) {
-          SCOPED_TRACE(std::string(loop::name(form)) + (look.scene.overlay ? " overlay" : "") + (look.scene.empty ? " empty" : "") + (look.scene.formula ? " formula" : "") + " " +
+          SCOPED_TRACE(std::string(loop::name(form)) + (look.scene.overlay ? " overlay" : "") + (look.scene.empty ? " empty" : "") + (look.scene.formula ? " formula" : "") + " layers " + std::to_string(look.scene.layers) + " " +
                        look.transform + " " + std::to_string(width) + "x" + std::to_string(height) + " dispatch_ns " + std::to_string(ns));
           Pair p;
           ASSERT_NO_FATAL_FAILURE(draw(*dev, reg, pl, meshes, store, look.scene,
-                                       {.form = form, .width = width, .height = height, .dispatch_ns = ns, .transform = look.transform}, p));
+                                       {.form = form, .width = width, .height = height, .dispatch_ns = ns,
+                                        .links = look.scene.layers ? 640u : 8u, .transform = look.transform}, p));
           EXPECT_TRUE(same(p));
           shown += std::set<std::uint8_t>(p.chain.begin(), p.chain.end()).size() > 32;
         }
@@ -103,8 +108,8 @@ TEST(RasterOutputsGpu, AMovingCameraOverTrianglesSmallerThanAPixel) {
     for (int k = 0; k < (hardware ? 24 : 3); ++k) {
       SCOPED_TRACE(::testing::Message() << width << "x" << height << " camera " << k);
       Pair p;
-      const Scene scene{.overlay = k % 2 == 1, .hills = true, .camera = .0137f * float(k - 8)};
-      ASSERT_NO_FATAL_FAILURE(draw(*dev, reg, pl, meshes, store, scene, {.width = width, .height = height}, p));
+      const Scene scene{.overlay = k % 2 == 1, .translucent = k % 4 > 1, .hills = true, .camera = .0137f * float(k - 8), .layers = k % 4 == 3 ? 12u : 0u};
+      ASSERT_NO_FATAL_FAILURE(draw(*dev, reg, pl, meshes, store, scene, {.width = width, .height = height, .links = 24}, p));
       EXPECT_TRUE(same(p));
       EXPECT_GT(std::set<std::uint8_t>(p.chain.begin(), p.chain.end()).size(), 128u);
     }
