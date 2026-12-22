@@ -67,6 +67,8 @@ LoopGpu& loop_gpu(const std::filesystem::path& cache_root) {
   // Part of a device's name. For the checks: the CPU's driver is taken only when it is asked for ("llvmpipe").
   o.adapter = setting("PALLADION_GPU_ADAPTER");
   o.pipelineCache = pipelines_folder(cache_root);
+  // In bytes; also for the checks (cpp/media/tests/loop_check.py): a package whose meshes do not fit.
+  o.budgets.resident = std::strtoull(setting("PALLADION_RESIDENT_LIMIT").c_str(), nullptr, 10);
   std::string why;
   std::unique_ptr<gpu::Device> device = gpu::Device::create(o, &why);
   if (!device) throw JobError("the frame loop has no device on this host: " + why);
@@ -197,14 +199,6 @@ LoopRequest::Making LoopRequest::make() {
   Making out;
   out.pipelines = pipelines.get();  // throws what the compile threw
   lap("pipelines");
-  out.store = std::make_shared<source::PreloadedStore>(*g.device);
-  try {
-    out.store->load(*from.scene);
-    out.engine.core.residentLimit = out.store->seal();
-  } catch (const std::runtime_error& e) {
-    throw JobError(std::string(e.what()) + kElsewhere);
-  }
-  lap("meshes");
   out.registry = drawing.plain, out.preset = preset;
   if (preset->table.settings->expr_evaluator == schema::ExprEvaluator::Kernel && !from.formulas->surfaces().empty()) {
     const auto start = std::chrono::steady_clock::now();
@@ -244,6 +238,12 @@ void LoopRequest::refuse_on_errors() const {
   if (const std::uint32_t n = errors())
     throw JobError(std::string(job) + ": the GPU backend reported " + std::to_string(n) +
                    " error(s) during this job (see palladiond's log), so its frames are not trusted");
+}
+
+void LoopRequest::refuse_failure(loop::Engine& engine, loop::JobId id) const {
+  const loop::Failure failure = engine.failure(id);
+  if (failure == loop::Failure::None) return;
+  throw JobError(engine.failureText(id) + (failure == loop::Failure::Impossible ? kElsewhere : ""));
 }
 
 void LoopRequest::refuse(const std::runtime_error& e) const {

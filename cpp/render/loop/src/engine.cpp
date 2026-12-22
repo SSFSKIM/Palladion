@@ -1,6 +1,8 @@
 // The frame loop's production driver: engine.h.
 #include "palladion/render/loop/engine.h"
 
+#include "residents.h"
+
 #include <algorithm>
 #include <charconv>
 #include <cstdio>
@@ -164,8 +166,8 @@ struct Engine::Inbox {
       const auto& answer = q.back();
       if ((answer.kind == Event::Kind::Recorded && answer.flag) ||
           (answer.kind == Event::Kind::Instantiated && answer.answer == Answer::Wait) ||
-          ((answer.kind == Event::Kind::Admitted || answer.kind == Event::Kind::RangeAnswer ||
-            answer.kind == Event::Kind::StageAnswer) && answer.obstacle == Obstacle::Device)) {
+          ((answer.kind == Event::Kind::Admitted || answer.kind == Event::Kind::Loaded) &&
+           answer.obstacle == Obstacle::Device)) {
         auto& placement = placements.at(answer.req);
         placement.recorded = true;
         if (placement.due) queueRoom(answer.req);
@@ -447,11 +449,6 @@ struct Engine::StreamRt {
   std::thread th;      // changed under eM_: joined once its job is let go of. The rest stays: the core's index names it
 };
 
-struct Engine::RangeRt {
-  std::shared_ptr<gpu::ResidentRange> range;
-  std::unique_ptr<gpu::Staged> staged;
-};
-
 // What a product of these components charges the derived budget, as Core::productAccepted counts it.
 static std::uint64_t productCharge(const std::vector<gpu::ComponentDesc>& components) {
   std::uint64_t total = 0;
@@ -697,6 +694,7 @@ Engine::Engine(gpu::Device& device, EngineOptions options, ProductProbe* probe)
       inbox_(std::make_shared<Inbox>()),
       rng_(options_.shuffleSeed),
       capacities_(std::make_shared<Capacities>()),
+      residents_(std::make_shared<Residents>(device, core_.config().residentLimit, options_.stageResident)),
       estimates_(core_.config().tq) {
   inbox_->start = start_;
   if (probe) return;
@@ -786,7 +784,6 @@ Engine::~Engine() {
   std::map<AttemptId, std::unique_ptr<AttRt>> atts;
   std::map<FrameId, std::shared_ptr<gpu::Frame>> frames;
   decltype(products_) products;
-  std::map<RangeId, std::unique_ptr<RangeRt>> ranges;
   std::deque<Over> over;
   {
     std::lock_guard l(eM_);
@@ -794,8 +791,8 @@ Engine::~Engine() {
     atts.swap(atts_);
     frames.swap(frames_);
     products.swap(products_);
-    ranges.swap(ranges_);
   }
+  residents_->clear();
 }
 
 void Engine::add(EngineJob job) {
@@ -1067,22 +1064,12 @@ Engine::RecordTimes Engine::recordTimes() const {
   return recordTimes_;
 }
 
-std::string Engine::lastStageRefusal() const {
-  std::lock_guard l(eM_);
-  return lastStageRefusal_;
-}
+std::shared_ptr<ResidentStore> Engine::residents() const { return residents_; }
 
-void Engine::callLastStageWaiter() {
-  Req req;
-  {
-    std::lock_guard l(eM_);
-    req = lastStageWait_;
-  }
-  if (!req) return;
-  Event x;  // a spurious call, which a room waiter allows (gpu.h): the core asks again if the staging still waits
-  x.kind = Event::Kind::Room;
-  x.req = req;
-  post(x);
+void Engine::letGoResidents() {
+  Event e;
+  e.kind = Event::Kind::LetGoIdle;
+  post(e);
 }
 
 Engine::Holding Engine::holding() {
@@ -2055,119 +2042,7 @@ void Engine::execSched(const Effect& e) {
       });
       return;
     }
-    case Effect::Kind::Allocate: {
-      gpu::Lineage retryOf;
-      {
-        std::lock_guard l(eM_);
-        if (auto lin = allocLineage_.find(e.range); lin != allocLineage_.end()) retryOf = lin->second;
-      }
-      auto r = dev_.allocate(dev_.residentBudget(), e.value, "loop range " + std::to_string(e.range), retryOf);
-      {
-        std::lock_guard l(eM_);
-        if (r->state() == gpu::RangeState::Refused && r->refused().waits())
-          allocLineage_[e.range] = r->refused().lineage();
-        else
-          allocLineage_.erase(e.range);
-      }
-      Event a;
-      a.kind = Event::Kind::RangeAnswer;
-      a.req = e.req;
-      if (r->state() == gpu::RangeState::Refused) {
-        const gpu::Refusal why = r->refused();
-        if (why.waits() && obstacle(why.obstacle()) == Obstacle::Device) {
-          // As an admission's: its ticket is rechecked before a judgement and detached once its attempt is dead.
-          registerPlacement(e.req, why.ticket(), true);
-          a.answer = Answer::Wait;
-          a.obstacle = Obstacle::Device;
-        } else if (why.waits() && dev_.residentBudget().whenRoom(why.ticket(), [in = inbox_, req = e.req] {
-              Event x;
-              x.kind = Event::Kind::Room;
-              x.req = req;
-              in->post(x);
-            })) {
-          a.answer = Answer::Wait;
-        } else {
-          // Never ends the job by name with the layer's reason (the device's final refusal, or a request larger than
-          // the budget can ever hold); a state the range's contract excludes does too.
-          a.answer = Answer::Never;
-          a.text = why.never() ? r->refusal() : contractBreach("a resident range's allocation", why, r->refusal());
-        }
-        post(a);
-        return;
-      }
-      {
-        std::lock_guard l(eM_);
-        auto& rt = ranges_[e.range];
-        if (!rt) rt = std::make_unique<RangeRt>();
-        if (productProbe_) productProbe_->resident = r;
-        rt->range = std::move(r);
-      }
-      post(a);
-      return;
-    }
-    case Effect::Kind::Stage: {
-      std::shared_ptr<gpu::ResidentRange> r;
-      {
-        std::lock_guard l(eM_);
-        if (auto it = ranges_.find(e.range); it != ranges_.end()) r = it->second->range;
-      }
-      Event a;
-      a.kind = Event::Kind::StageAnswer;
-      a.req = e.req;
-      if (!r) {
-        a.answer = Answer::Never;
-        post(a);
-        return;
-      }
-      gpu::Lineage retryOf;
-      {
-        std::lock_guard l(eM_);
-        if (auto lin = stageLineage_.find(e.range); lin != stageLineage_.end()) retryOf = lin->second;
-      }
-      std::unique_ptr<gpu::Staged> s = dev_.stage(r, retryOf);
-      {
-        std::lock_guard l(eM_);
-        if (s && s->bytes().empty() && s->refused().waits()) {
-          stageLineage_[e.range] = s->refused().lineage();
-          lastStageRefusal_ = s->refusal();
-          lastStageWait_ = e.req;
-        } else
-          stageLineage_.erase(e.range);
-      }
-      if (!s || s->bytes().empty()) {
-        const gpu::Refusal why = s ? s->refused() : gpu::Refusal{};
-        if (why.waits() && obstacle(why.obstacle()) == Obstacle::Device) {
-          registerPlacement(e.req, why.ticket(), true);
-          a.answer = Answer::Wait;
-          a.obstacle = Obstacle::Device;
-        } else if (why.waits() && dev_.residentBudget().whenRoom(why.ticket(), [in = inbox_, req = e.req] {
-              Event x;
-              x.kind = Event::Kind::Room;
-              x.req = req;
-              in->post(x);
-            })) {
-          a.answer = Answer::Wait;
-        } else {
-          const std::string text = s ? s->refusal() : std::string("the layer returned no staged copy");
-          a.answer = Answer::Never;
-          a.text = why.never() ? text : contractBreach("a staged copy", why, text);
-        }
-        post(a);
-        return;
-      }
-      {
-        std::lock_guard l(eM_);
-        ranges_[e.range]->staged = std::move(s);
-      }
-      post(a);
-      return;
-    }
     case Effect::Kind::CommitCopy: {
-      std::unique_ptr<gpu::Staged> s;
-      {
-        std::lock_guard l(eM_);
-        if (auto it = ranges_.find(e.range); it != ranges_.end()) s = std::move(it->second->staged);
-      }
       // Under the upload lock: the copy is queued, its bookkeeping and its CopyQueued posted before any submission or
       // flush can carry it (S6: its debt passes to the serial that carries it).
       std::lock_guard u(uploadM_);
@@ -2175,18 +2050,9 @@ void Engine::execSched(const Effect& e) {
       q.kind = Event::Kind::CopyQueued;
       q.req = e.req;
       q.value = dev_.errorCount();
-      q.flag = s && s->commit();
+      q.flag = residents_->commit(e.range);
       if (q.flag) queuedCopies_.push_back(e.req);  // the trace device has no transfer queue: the next submission carries it
       post(q);
-      return;
-    }
-    case Effect::Kind::MappedWrite: {
-      std::shared_ptr<gpu::ResidentRange> r;
-      {
-        std::lock_guard l(eM_);
-        if (auto it = ranges_.find(e.range); it != ranges_.end()) r = it->second->range;
-      }
-      if (r) r->publish();
       return;
     }
     case Effect::Kind::Flush: {
@@ -2209,6 +2075,7 @@ void Engine::execSched(const Effect& e) {
         carries = core_.pendingNext() > 0 && gen != carriedGen_;
       }
       const gpu::Serial s = dev_.flushUploads();
+      if (options_.onSubmitted) options_.onSubmitted(s, {});
       if (s && carries) carriedGen_ = gen;
       f.serial = s;
       f.copies.swap(queuedCopies_);
@@ -2225,27 +2092,7 @@ void Engine::execSched(const Effect& e) {
       inbox_->announce(s, f);
       return;
     }
-    case Effect::Kind::RetireRange: {
-      std::unique_ptr<RangeRt> r;
-      {
-        std::lock_guard l(eM_);
-        if (auto it = ranges_.find(e.range); it != ranges_.end()) {
-          r = std::move(it->second);
-          ranges_.erase(it);
-        }
-        allocLineage_.erase(e.range);
-        stageLineage_.erase(e.range);
-      }
-      if (r && r->range) r->range->retire();
-      if (e.att) {
-        r.reset();  // a synchronous free posts Room before the retiring lease returns
-        Event done;
-        done.kind = Event::Kind::RangeRetired;
-        done.att = e.att;
-        post(done);
-      }
-      return;
-    }
+    case Effect::Kind::RetireRange: residents_->retire(e.range); return;
     case Effect::Kind::ReturnSurface: {
       // The ring's state is the core's. A surface given at its frame's release and never committed comes back here,
       // before the core can hand it to another attempt; one never given is refused by the layer and goes with its frame.
@@ -2366,8 +2213,10 @@ void Engine::execPool(const Effect& e) {
       d.pos = e.pos;
       if (in.src) {
         std::shared_ptr<const Described> desc = describe(*in.src, local, e.pos);
-        const std::string refusal = desc->refusal;
-        if (refusal.empty()) d.ranges = desc->ranges;
+        std::string refusal = desc->refusal;
+        if (refusal.empty() && desc->residents && !(d.set = residents_->rangeSet(desc->residents)))
+          refusal = "its resident set is not of this engine's store";
+        d.text = desc->name;
         std::vector<Key> wants;
         if (refusal.empty())
           for (const ir::Hash& key : sharedKeys(*desc, preset.get(), epoch)) wants.push_back(keyOf(key));
@@ -2388,6 +2237,7 @@ void Engine::execPool(const Effect& e) {
       post(d);
       return;
     }
+    case Effect::Kind::Load: doLoad(e); return;
     case Effect::Kind::Instantiate: doInstantiate(e, false); return;
     case Effect::Kind::Retry: doInstantiate(e, true); return;
     case Effect::Kind::Prepare: {
@@ -2434,6 +2284,50 @@ void Engine::execPool(const Effect& e) {
     case Effect::Kind::Submit: doSubmit(e); return;
     default: return;
   }
+}
+
+void Engine::doLoad(const Effect& e) {
+  Event a;
+  a.kind = Event::Kind::Loaded;
+  a.req = e.req;
+  a.att = e.att;
+  std::shared_ptr<const Described> of;
+  {
+    std::lock_guard l(eM_);
+    if (const auto job = jobs_.find(e.job); job != jobs_.end())
+      if (const auto d = job->second->described.find({e.stream, e.pos}); d != job->second->described.end()) of = d->second;
+  }
+  if (!of) {  // its job is over
+    post(a);
+    return;
+  }
+  Residents::Load r = residents_->load(*of->residents, e.ranges, [&] { return dead(e.att); });
+  if (productProbe_ && r.loaded) productProbe_->resident = residents_->range(e.ranges.front());
+  a.value = r.loaded;
+  a.flag = r.threw;
+  a.text = std::move(r.text);
+  a.demand = obstacle(r.refused.obstacle()) == Obstacle::Gate ? 0 : r.asked;  // another call is making memory: nothing goes
+  if (r.refused.waits() || r.refused.never() || r.asked) {
+    if (r.refused.waits() && obstacle(r.refused.obstacle()) == Obstacle::Device) {
+      // As an admission's: its ticket is rechecked before a judgement and detached once its attempt is dead.
+      registerPlacement(e.req, r.refused.ticket(), true);
+      a.answer = Answer::Wait;
+      a.obstacle = Obstacle::Device;
+    } else if (r.refused.waits() && dev_.residentBudget().whenRoom(r.refused.ticket(), [in = inbox_, req = e.req] {
+          Event x;
+          x.kind = Event::Kind::Room;
+          x.req = req;
+          in->post(x);
+        })) {
+      a.answer = Answer::Wait;
+    } else {
+      // Never ends the job by name with the layer's reason (the device's final refusal, or a request larger than the
+      // budget can ever hold); a state the range's contract excludes does too.
+      a.answer = Answer::Never;
+      if (!r.refused.never() && !r.final) a.text = contractBreach("a resident range", r.refused, a.text);
+    }
+  }
+  post(a);
 }
 
 void Engine::doInstantiate(const Effect& e, bool retry) {

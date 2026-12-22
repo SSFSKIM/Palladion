@@ -2,9 +2,9 @@
 // gpu::Device, and for each request its preset, its scene, and an engine. A daemon on this path never opens an rhi::Device
 // (render_job.h, gpu()).
 //
-// While an engine runs, nothing else allocates on its device. So a request loads the package's meshes and makes what its
-// sinks need first, then makes the engine with what the budget has left, and lets it settle before it goes. The device, its
-// pipelines, the encoder's host and the last session stay for the next request.
+// While an engine runs, nothing else allocates on its device. So a request makes what its sinks need first, then the engine,
+// whose store loads each frame's meshes as the frame comes, and lets it settle before it goes. The device, its pipelines,
+// the encoder's host and the last session stay for the next request.
 #pragma once
 #include <cstdint>
 #include <future>
@@ -18,7 +18,6 @@
 #include "palladion/media/loop_encoder.h"
 #endif
 #include "palladion/render/loop/engine.h"
-#include "palladion/render/source/meshes.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
 #include "palladion/render/tier0/thread_pool.h"
@@ -72,12 +71,11 @@ class LoopRequest {
   // The package's scene, opened at the first call.
   const std::shared_ptr<render::source::SceneWorkers>& scene();
 
-  // What an engine's jobs are made with. `store` outlives the engine.
+  // What an engine and its jobs are made with. The jobs' sources read the engine's own store, so they are made after it.
   struct Making {
     std::shared_ptr<const graph::RegistrySnapshot> registry;
     std::shared_ptr<const graph::ResolvedPreset> preset;
     std::shared_ptr<const graph::Pipelines> pipelines;
-    std::shared_ptr<render::source::PreloadedStore> store;
     std::uint32_t window = 0;
     render::loop::EngineOptions engine;
   };
@@ -89,6 +87,9 @@ class LoopRequest {
   // Errors the backend has reported since the request began.
   std::uint32_t errors() const { return std::uint32_t(g.device->errorCount() - errors_); }
   void refuse_on_errors() const;
+  // Throws where a job did not end well: its engine's words, and that the present renderer draws what this device can
+  // never hold, such as a frame's meshes.
+  void refuse_failure(render::loop::Engine&, render::loop::JobId) const;
   // The request's error for what failed under it, with the backend's own words in the log.
   [[noreturn]] void refuse(const std::runtime_error&) const;
 

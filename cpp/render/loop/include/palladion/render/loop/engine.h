@@ -83,6 +83,7 @@
 #include "palladion/graph/registry.h"
 #include "palladion/render/loop/core.h"
 #include "palladion/render/loop/estimates.h"
+#include "palladion/render/loop/residency.h"
 #include "palladion/render/loop/sink.h"
 #include "palladion/render/regions/context.h"
 
@@ -94,8 +95,10 @@ struct Described {
   std::shared_ptr<const graph::Graph> graph;
   std::shared_ptr<const graph::Canonical> canonical;
   std::shared_ptr<const graph::Plan> plan;
-  std::vector<RangeNeed> ranges;  // resident ranges the position needs (NX9)
+  // What the position reads from resident memory: one set, of this engine's store (Engine::residents()); null: nothing.
+  std::shared_ptr<const ResidentSet> residents;
   std::uint64_t frameKey = 0;     // the record's join key beside the position
+  std::string name;               // the position to a person, where a refusal of its resident set says it: "scene frame 42"
   // For the sink, with the position's commit (Output::rows): only from a source that knows everything its rows' pixels
   // depend on. Null, for a sink to take the whole picture as changed, is always right.
   std::shared_ptr<const RowHashes> rows;
@@ -175,6 +178,8 @@ struct EngineOptions {
   std::function<void(bool held, double load)> onLoadGuard;
   // Every product is published, whatever else wants it.
   bool publishAll = false;
+  // Tests only: resident ranges are written through staging copies, as where the device maps no resident memory.
+  bool stageResident = false;
   // The percent more than an earlier frame needed that a later one asks for (0: none), so that one which needs a little
   // more is not drawn twice. A frame that its room to spare would keep from being made is made without it.
   std::uint32_t capacityMargin = 12;
@@ -198,6 +203,8 @@ struct EngineOptions {
   std::function<void(JobId, std::uint32_t pos, bool retry, const graph::Instance&)> onInstance;
 };
 
+class Residents;
+
 class Engine {
  public:
   Engine(gpu::Device& device, EngineOptions options);
@@ -206,6 +213,13 @@ class Engine {
   ~Engine();
   Engine(const Engine&) = delete;
   Engine& operator=(const Engine&) = delete;
+
+  // The device's resident store, which lives as long as the engine (a source may keep it longer, and ask no more of it).
+  std::shared_ptr<ResidentStore> residents() const;
+  // Lets go of every resident range that no position in line names and no attempt holds: for memory something outside the
+  // loop needs, or an engine with nothing to do. The memory is back at the device once settle() returns true. What a
+  // later frame needs of it is loaded again.
+  void letGoResidents();
 
   void add(EngineJob job);
   void cancel(JobId job);
@@ -252,12 +266,6 @@ class Engine {
 
  private:
   friend struct EngineTestPeer;  // the trace tests' seam (tests/trace_test.cpp), outside the production interface
-  // The refusal text of the last staged copy the layer answered Wait (a test's check of what a retry presented: a
-  // stage's standing Wait names its last attempt only when the retry carries its lineage).
-  std::string lastStageRefusal() const;
-  // Calls that staged copy's room waiter as the layer may spuriously (a test's way to make a retry while no mark the
-  // layer reads has moved: the one retry whose answer the lineage changes).
-  void callLastStageWaiter();
   // Product subscriptions still waiting for a callback or detachment.
   std::uint64_t productTicketsOutstanding() const { return productTickets_->registered - productTickets_->called - productTickets_->detached; }
   // Called on the stream thread after a commit's check and before its answer is posted, with the position, the attempt
@@ -289,7 +297,6 @@ class Engine {
   struct AttRt;
   struct JobRt;
   struct StreamRt;
-  struct RangeRt;
 
   struct Inbox;
   void post(Event e);
@@ -316,6 +323,7 @@ class Engine {
   void execPool(const Effect& e);
   void execStream(StreamRt& s, const Effect& e);
 
+  void doLoad(const Effect& e);
   void doInstantiate(const Effect& e, bool retry);
   gpu::RoomTicket buildInstance(const Effect& e, bool retry, Event& answer);
   void doRecord(const Effect& e);
@@ -465,14 +473,13 @@ class Engine {
   // shot: a second render of it would then publish every view.
   static constexpr std::size_t kKeptBefore = 64;
   std::deque<std::pair<Key, Where>> keptBefore_;
-  std::map<RangeId, std::unique_ptr<RangeRt>> ranges_;
+  std::shared_ptr<Residents> residents_;
   // Lineages (gpu.h, Lineage): what a refused admission or creation handed back, presented by its retry so that the
   // layer tells a retry from an arrival (only a retry carrying its lineage can be answered Never). Kept from a Wait to
-  // the retry's grant or Never. An admission's by its unit (attempt, round, unit), dropped with its attempt; a resident
-  // range's allocation and staging by the loop's range id (each retry makes a new range object), dropped when the range
-  // retires; a derived product's by its key (each retry makes a new product).
+  // the retry's grant or Never. An admission's by its unit (attempt, round, unit), dropped with its attempt; a
+  // resident range's and its staging's by the store, with the content; a derived product's by its key (each retry makes
+  // a new product).
   std::map<std::tuple<AttemptId, std::uint32_t, std::uint32_t>, gpu::Lineage> admitLineage_;
-  std::map<RangeId, gpu::Lineage> allocLineage_, stageLineage_;
   std::map<Key, gpu::Lineage> productLineage_;
   std::vector<JobId> accepted_;  // the jobs add() took and the reaper has not yet let go of
   std::size_t dropping_ = 0;     // under eM_: what was taken out (Over) and is not destroyed yet
@@ -502,8 +509,6 @@ class Engine {
   std::set<const gpu::Frame*> placing_;  // under placeM_: frames inside their placement call
   std::uint64_t placeContended_ = 0;
   RecordTimes recordTimes_;
-  std::string lastStageRefusal_;  // under eM_
-  Req lastStageWait_;             // under eM_
   // Only an actual callback counts as called. An obsolete subscription can also detach.
   struct TicketCounts {
     std::atomic<std::uint64_t> registered{0}, called{0}, detached{0};

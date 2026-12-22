@@ -129,14 +129,16 @@ class LoopChunks final : public ChunkPath {
       }
   }
 
-  std::shared_ptr<source::PackageSource> source_of(const LoopRequest::Making& by, std::span<ChunkFile> files, graph::OutputKind kind) {
+  std::shared_ptr<source::PackageSource> source_of(const LoopRequest::Making& by, const loop::Engine& engine,
+                                                   std::span<ChunkFile> files, graph::OutputKind kind) {
     std::vector<std::int64_t> frames;
     std::vector<ir::Hash> keys;
     for (const ChunkFile& f : files) {
       for (std::int64_t k = 0; k < f.count; ++k) frames.push_back(f.first + k);
       keys.insert(keys.end(), f.keys.begin(), f.keys.end());
     }
-    auto s = std::make_shared<source::PackageSource>(by_.scene(), std::move(frames), by.registry, by.preset, by.store,
+    auto s = std::make_shared<source::PackageSource>(by_.scene(), std::move(frames), by.registry, by.preset,
+                                                     engine.residents(),
                                                      graph::TodayRoots{{kind}, false, false}, source::ViewBounds::Whole,
                                                      source::Positions::Runs, keys);
     tell_sources(*s, files);
@@ -166,11 +168,11 @@ class LoopChunks final : public ChunkPath {
       std::string why;
       const std::shared_ptr<loop::Sink> sink = media::createLoopReadbackSink(o, &why);
       if (!sink) throw JobError("no readback sink: " + why);
-      const auto s = source_of(by, order.files.subspan(i, 1), graph::OutputKind::Rgba8);
+      const auto s = source_of(by, run.engine, order.files.subspan(i, 1), graph::OutputKind::Rgba8);
       const loop::JobId id = run.add(by_.job_of(by, s, sink));
       while (!run.engine.wait(id, 1h)) {}
       run.settle();
-      if (run.engine.failure(id) != loop::Failure::None) throw JobError(run.engine.failureText(id));
+      by_.refuse_failure(run.engine, id);
       if (sink->finish() != order.files[i].count || !sink->failure().empty())
         throw JobError("the readback sink failed: " + sink->failure());
       by_.refuse_on_errors();
@@ -216,7 +218,7 @@ class LoopChunks final : public ChunkPath {
       }
       if (const std::string failure = parts.failure(); !failure.empty()) throw JobError(failure);
     };
-    const loop::JobId id = run.add(by_.job_of(by, source_of(by, order.files, graph::OutputKind::Surface), sink));
+    const loop::JobId id = run.add(by_.job_of(by, source_of(by, run.engine, order.files, graph::OutputKind::Surface), sink));
     bool stopped = false;
     while (!run.engine.wait(id, 10ms)) {
       const std::size_t before = made;
@@ -229,9 +231,7 @@ class LoopChunks final : public ChunkPath {
     run.settle();
     sink->finish();  // the engine's own call came first, or the job was stopped: nothing is collected from here on
     take();
-    const loop::Failure failure = run.engine.failure(id);
-    if (failure != loop::Failure::None && !(stopped && failure == loop::Failure::Cancelled))
-      throw JobError(run.engine.failureText(id));
+    if (!stopped || run.engine.failure(id) != loop::Failure::Cancelled) by_.refuse_failure(run.engine, id);
     if (!sink->failure().empty()) throw JobError("the hardware sink failed: " + sink->failure());
     if (!stopped && made != order.files.size())
       throw JobError("the hardware sink ended after " + std::to_string(made) + " of " + std::to_string(order.files.size()) +

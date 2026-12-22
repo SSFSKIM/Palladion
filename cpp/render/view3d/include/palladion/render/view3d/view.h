@@ -8,22 +8,28 @@ namespace palladion::render::view3d {
 
 // Prepared by the owner only for candidates that need a view. The caller
 // supplies the same description and settings to the shared FrameContext.
-// The recording borrows no worker scratch, device address or cache entry.
+// The recording borrows no worker scratch or device address.
 struct FrameData final {
   FrameData(std::shared_ptr<const scene::FrameDescription>, const schema::PresetSettingsT&,
             const ResourceFn&, loop::ResidentStore&);
   const std::shared_ptr<const scene::FrameDescription> source;
   const std::uint32_t width, height, steps;
   const PreparedView view3d;
-  // Draw i's mesh; for a surface given as a formula, one with no entry.
-  const ResidentMesh& mesh(std::size_t i) const { return meshes_.at(i); }
+  // The meshes the frame reads, each once and in the order of their names, so that frames which draw the same ones in
+  // another order or number read the same set. Null: it reads none.
+  const std::shared_ptr<const loop::ResidentSet>& residents() const { return residents_; }
+  struct Mesh : PackedMesh {
+    std::uint32_t place;  // in residents()
+  };
+  const Mesh& mesh(std::size_t draw) const { return meshes_.at(draw); }  // not for a surface given as a formula
   std::uint32_t index_count(std::uint32_t draw) const {
     const auto* s = view3d.surface(draw);
     return s ? s->indices() : mesh(draw).index_count;
   }
 
  private:
-  std::vector<ResidentMesh> meshes_;
+  std::shared_ptr<const loop::ResidentSet> residents_;
+  std::vector<Mesh> meshes_;
 };
 
 // Optional bounds for restricted composition. Same draws, every shutter step.

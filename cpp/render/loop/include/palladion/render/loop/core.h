@@ -34,6 +34,7 @@
 
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <tuple>
@@ -83,6 +84,7 @@ class Req {
 using Serial = std::uint64_t;     // the layer's; 0 is none
 using FrameId = std::uint64_t;    // the world's name for one gpu::Frame
 using RangeId = std::uint64_t;    // a resident range's content id
+using SetId = std::uint64_t;      // a set of them (RangeSet); 0 is none
 
 enum class Class : std::uint8_t { Edit = 0, Master = 1 };  // lower is ahead (S5)
 // A position's key: the whole (job, the stream's index in it, position), none of it truncated.
@@ -177,7 +179,7 @@ enum class Mutation : std::uint8_t {
   ReturnOnEmission,          // a replacement takes its own victim's room before release reports -> progress
   PostponeOnMaker,           // let a stream of fresh makers keep the winner from revoking        -> progress
   PostponeEveryFree,         // wait on every pending free instead of giving one retry            -> progress
-  RevokeDespiteFree,         // re-take a maker before an independent free returns                -> progress
+  RevokeDespiteFree,         // re-take a maker before an independent free returns                -> return: revoked for memory a free gives
   DeviceTurnEndsAtRoom,      // a revoked maker takes the winner's room before its retry answers -> progress
   DeviceTurnUntilService,    // a standing Wait continues to gate other candidates                -> device turn
   ImmediateReplay,           // retry a non-winner without a room event                            -> progress
@@ -197,7 +199,6 @@ enum class Mutation : std::uint8_t {
   ReclaimForLiveOnly,        // a reclaim is asked only for a live attempt's wait                   -> no leak
   LentSkipsCredit,           // master work lent an edit's class skips the backlog's bound          -> credit
   StagingKeptAfterCarrier,   // a carried copy's staging is still counted after its carrier ends    -> progress
-  CoverOwnRangesOnly,        // the winner's resident wait is covered only for ranges it makes       -> progress
   DisplacedGrowerWaits,      // a growth wait outlives its attempt's place as the winner             -> lead
   ReadmitWithoutCover,       // a position that lost to the winner is readmitted without the cover   -> progress
   CoverWaitLatched,          // ... its deferral judged again only when the winner's attempt changes -> cover-wait
@@ -239,12 +240,6 @@ enum class Mutation : std::uint8_t {
   CreationUnreported,        // a product creation's owner judgement leaves out the device's report       -> device finality
   LoserReturnsEarly,         // a position that lost on the device starts again beside the winner's wait      -> hold
   ParkedReturnsEarly,        // ... one unwound because it held memory behind the winner's refused bind      -> hold
-  DeviceRangeAsResident,     // a range the device refused waits for resident room alone                      -> progress
-  DetachedRangeWaits,        // a detached request leaves its range waiting                                 -> progress
-  RangeMakerKept,            // the winner is judged on another's refused ask for its range                 -> device finality
-  RangeBesideFrames,         // no frame is revoked for a range the device refused                          -> return
-  TurnWithoutRange,          // the winner's turn begins on a range only another attempt may stage           -> progress
-  LaterRangeTakesTurn,       // ... or on a range behind the one its walk stands at                          -> progress
   LastAskUnsaid,             // the engine is not told that a refusal of this attempt ends its job            -> progress
   ViewsByNumber,             // the composite steps down to fewer views whatever they need (engine)          -> the trace
   HoldNamesAttempt,          // the hold ends with the winner's attempt, before its cold replay              -> hold
@@ -260,7 +255,22 @@ enum class Mutation : std::uint8_t {
   WaitSkipsRestart,          // the winner's superseded walk holds no room until it has asked again            -> return
   KeepFinishedClaims,        // a claim stays when its generation has ended and nobody names it                -> claims
   GenerationStartsOver,      // a key whose claim left comes back at its first generation                      -> claims
-  SettledRangeStaysOpen,     // a published range stays among those a step walks                               -> index
+  LoadRefusedAsBudget,       // a load the device refused waits as for resident room                          -> progress
+  LoadBesideFrames,          // no frame is revoked for a load the device refused                            -> return
+  EvictPinnedRange,          // a range is evicted though an attempt's set holds it                          -> lease
+  EvictNearerSet,            // ... or though a position ahead of the one that asks names it                 -> evict
+  PinBesideShortWinner,      // a loser takes a set nobody holds while the winner waits for resident room        -> progress
+  HalfSetLoaded,             // a load starts though its whole set does not fit                              -> progress
+  LoadBesideRefused,         // ... or though the budget refused the winner's load, which has asked again       -> progress
+  WinnerMissingUncounted,    // ... though the room it takes is what a set ahead still misses                 -> evict
+  RefusedLoaderKeeps,        // a loser whose load the device refused keeps its set pinned                   -> wait-hold (ii)
+  UnpinAtDeath,              // a dead attempt's set is let go while its work is on the device                -> lease
+  PinSetUntilCommit,         // ... a finished one's only at its commit                                      -> progress
+  RangeTrustedEarly,         // a staged copy is trusted before its carrier has ended                         -> trust
+  FailedRangeStays,          // a range whose copy failed is never let go                                    -> progress
+  JudgeBeforeEvicting,       // the device's refusal ends a job while a range nobody holds stands             -> device finality
+  SettledRangeStaysOpen,     // a settled range stays among those a step walks                               -> index
+  RoomNotLookedAtAgain,      // an attempt refused room is not judged again when some may have come           -> index
   AttemptSearchesRecords,    // an attempt's start looks for its position in every attempt's record            -> growth
   OrderKeepsDead,            // the attempts' order is not made again when one of them dies                    -> index
   // One item of what the winner has only by leading (Core::Lead) not let go when the lead passes (its other three are
@@ -376,6 +386,10 @@ struct CoreCounters {
   std::uint64_t coverLostAsksTogether = 0;
   std::uint64_t displacedUnwinds = 0;  // a grower the winner's place passed from, unwound cold (S4)
   std::uint64_t lossesAtBind = 0;  // a refused bind taken for a loss to the winner (S4's cover rule)
+  // The resident store: ranges loaded, those already there when a set was first named, those given up, those of them no
+  // frame had read, and the entries walked to choose them.
+  std::uint64_t rangeLoads = 0, rangeHits = 0, rangeEvictions = 0, rangesUnused = 0, evictionWalk = 0;
+  std::uint64_t loadBytes = 0, loadTasks = 0, loadRefusals = 0;
   std::uint64_t regrows = 0;  // budget-kind refusals after a grant answered by growing again (at most 3 a unit)
   std::uint64_t conservativeYields = 0;  // a conservative master revoked for an edit's head (S5 under the baseline)
   std::uint64_t noLoanAdmits = 0;        // admissions asked without a loan (a replay after a sibling's refusal)
@@ -432,13 +446,19 @@ struct UnitSpec {
   std::int32_t continues = -1;    // a retry's unit: the previous round's unit whose frame it records on
 };
 
-// A resident range a position needs (NX9): made resident by the first attempt that needs it, pinned by every one.
+// A resident range a frame reads (NX9).
 struct RangeNeed {
   RangeId id = 0;
-  std::uint64_t bytes = 0;
-  bool staged = false;    // a staged copy (staging memory of `bytes` until the copy completes), else a mapped write
-  bool mappable = true;   // a staged range whose peak is over the limit may take a mapped write instead
-  std::uint64_t estimate = 0;  // the copy's estimated GPU time, ns
+  std::uint64_t bytes = 0;     // what the resident budget is charged for it
+  bool staged = false;         // its memory is not mapped: a staging copy of `bytes`, charged until the copy completes
+  std::uint64_t estimate = 0;  // that copy's estimated GPU time, ns
+};
+// All that one frame needs resident. It is loaded, pinned and waited for as one, so a frame costs the same whatever the
+// scene's size. Two frames that need the same ranges name the same set.
+struct RangeSet {
+  SetId id = 0;
+  std::vector<RangeNeed> needs;  // each range once
+  std::string what;              // for the text that ends a job by it: the largest of them, by name
 };
 
 struct StreamSpec {
@@ -505,7 +525,7 @@ struct Event {
   enum class Kind : std::uint8_t {
     AddJob,          // spec
     Cancel,          // job
-    Described,       // stream, pos; ranges the position needs
+    Described,       // stream, pos; the set of ranges the position needs; text: its name to a person
     Instantiated,    // att, req; units (round's), or text on failure; answer Wait: a derived product waits (its ticket
                      // kept); flag: a product was refused, and it had asked for more than it needs (its last ask does not)
     Admitted,        // att, req; answer; frame; value = reserved bytes, or a Wait's whole charge; its obstacle
@@ -527,8 +547,10 @@ struct Event {
     DrainAnswer,     // req; flag = something was released
     Finished,        // stream
     Released,        // frame: the release effect ran
-    RangeAnswer,     // req; answer; a Wait's obstacle (Device, or the resident budget)
-    StageAnswer,     // the same
+    Loaded,          // att, req; value = how many of the ranges asked for are there, in order (one that needs a staged
+                     // copy is written and not committed). All of them, or: Granted, the rest was skipped for a dead
+                     // attempt; Wait, its obstacle (Device, or the resident budget) and demand = the bytes refused; Never;
+                     // flag: the writer failed (text)
     CopyQueued,      // req; flag = committed (false: nothing to commit); serial = its own submission when the transfer
                      // queue took it at once (0: queued for the next submission)
     Flushed,         // req; serial; copies
@@ -537,11 +559,11 @@ struct Event {
     Reclaimed,       // req; flag = the reclaim step freed something
     LoadSampled,     // value = the one-minute load average, in hundredths (S5's load guard)
     Tick,            // the clock moved (ns): what waits on time alone, the edit reserve's linger, is judged again
-    RangeRetired,    // att: a Device-pressure victim's retirement effect has run
     Fail,            // job; value = Failure; text; att (0: none): the engine fails the job by name (a readback hold
                      // refused for good, ignored once that attempt is dead; a sink's failed I/O)
     HoldReleased,    // att, frame: the readback holds it kept for its output out of that (released) frame are dropped, its
                      // commit's I/O ended or DiscardHold ran; value = the charge that came back; reported after the drop
+    LetGoIdle,       // every resident range that no described position names and no attempt holds is given up
   };
   Kind kind = Kind::AddJob;
   JobId job = 0;
@@ -569,7 +591,7 @@ struct Event {
   FrameId frame = 0;
   JobSpec spec;
   std::vector<UnitSpec> units;
-  std::vector<RangeNeed> ranges;
+  std::shared_ptr<const RangeSet> set;  // Described: null where the position needs none
   std::vector<Req> detached;  // Reclaimed: no Room was or can still be posted for these obsolete subscriptions
   std::vector<Req> copies;
   std::string text;
@@ -602,12 +624,9 @@ struct Effect {
     Drop,         // att, unit, round: drop its recording (nothing more of it is submitted)
     ReadCount,    // read the count, tagged with the core's processed-event count (answered by CountRead)
     MarkTrust,    // req: onComplete(mark()) once the producer's final completion is delivered; reads the count there
-    Allocate,     // req; range, value = bytes
-    Stage,        // req; range
     CommitCopy,   // req; range (Staged::commit: the copy is queued)
-    MappedWrite,  // range (a mapped write, published at once)
     Flush,        // req (flushUploads; answered by Flushed)
-    RetireRange,  // range
+    RetireRange,  // range; att: for whose load or wait it goes (0: it failed, or nobody came for it)
     ReturnSurface,// stream, value = surface: back to the ring unused
     Reclaim,      // req: Device::reclaim(); flag: winner's Device pressure (evict first, then take one snapshot)
     SetLimit,     // value: the master class's frame budget limit (S5's edit reserve: Budget::setLimit on its child)
@@ -617,6 +636,7 @@ struct Effect {
     Retry,        // att, req
     Prepare,      // att, req, unit
     Record,       // att, req, unit
+    Load,         // att, job, stream, pos, req; ranges: each allocated and written, and published where its memory is mapped
     Submit,       // req; entries (att, unit): every segment of each, in order. The step that makes the device's next
                   // non-mark submission while an incident is pending-next stops that submission's jobs under their
                   // locks as it submits (S7); the core stops them again when Submitted reaches it
@@ -636,6 +656,7 @@ struct Effect {
   std::uint32_t stream = 0, pos = 0, unit = 0, round = 0;
   FrameId frame = 0;
   RangeId range = 0;
+  std::vector<RangeId> ranges;  // Load
   bool flag = false;
   // Admit: exact idle chunks or fresh memory only, never a larger idle chunk lent at the pool's bound (gpu.h,
   // Reservation::noLoan, #455). Set for a unit unwound because a sibling was refused, until its position records a
@@ -801,6 +822,8 @@ const char* name(EditDependency);
 struct Config {
   std::uint64_t frameLimit = 0;     // the frame budget's limit (S4's view of it)
   std::uint64_t residentLimit = 0;  // the resident budget's
+  // What one Load asks for at most, unless its first range alone is more (0: no limit): a set loads on several threads.
+  std::uint64_t loadBytes = 8u << 20;
   std::uint64_t reportedBudget = 0;  // device's report at open: diagnostic only, not a hard limit
   std::uint64_t tq = 4'000'000;
   std::uint32_t packMax = 1;        // units per submission (S3: off by default)
@@ -913,8 +936,8 @@ class Core {
   bool quiescent() const;  // every job finished or failed, nothing held
   // S4's waits, as a state property (the model judges it after every step): empty while they hold, else the clause
   // broken. (leadHolds has the first clause: only the winner waits while holding.) (ii) A parked non-winner holds only
-  // what is revocable or what its own submitted work uses. (iii) While a range waits for resident room, no resident
-  // return waits on a pool request.
+  // what is revocable or what its own submitted work uses, and one whose load was refused holds no set. (iii) While an
+  // attempt waits for resident room, no resident return waits on a pool request.
   std::string waitHolds() const;
   bool jobDone(JobId) const;
   bool loadPaused() const { return loadPaused_; }  // the load guard holds the master jobs back
@@ -988,10 +1011,20 @@ class Core {
   std::vector<ReaderCount> readers() const;
   // A product's generation that failed or was abandoned, whose claim no attempt names: none stands after a step.
   std::vector<Key> finishedClaims() const;
-  // What a step walks in place of the whole (openJobs_, openStreams_, making_, unfinished_), against the whole: empty
+  // What a step walks in place of the whole (openJobs_, openStreams_, openRanges_, unfinished_), against the whole: empty
   // while they agree, else what differs.
   std::string indexFault() const;
   Visits visits() const;
+  // The resident memory as the core counts it: every range asked for or there, with the staging of its copy.
+  std::uint64_t residentHeld() const { return residentHeld_; }
+  // The live sets and the idle ones, and the entries the idle ones still list: what bounds them is residents().
+  std::size_t liveSets() const { return sets_.size(); }
+  std::size_t idleSets() const { return idle_.size(); }
+  std::size_t residents() const { return ranges_.size(); }
+  bool pinsSet(AttemptId) const;
+  Req loadWaitOf(AttemptId) const;  // the ticket its refused load waits on
+  // The range is there and no attempt's set holds it (the model's check of what a judgement left).
+  std::vector<RangeId> unpinnedRanges() const;
   static PositionKey positionKey(JobId j, std::uint32_t stream, std::uint32_t pos) { return {j, stream, pos}; }
 
   // A digest of the whole state (the model's visited set). A request token's word is its value, and its index is
@@ -1063,8 +1096,17 @@ class Core {
     Req req;                  // the Instantiate or Retry outstanding
     std::vector<Round> rounds;
     std::int32_t surface = -1;
-    std::vector<RangeNeed> ranges;
-    std::set<RangeId> pinned;
+    bool pinned = false;      // it holds its position's set: nothing of it is evicted
+    bool roomShort = false;   // the winner, or a loader with part of its set asked for: it waits for resident room
+    std::uint32_t loads = 0;  // Loads in flight
+    Req loadWait;             // the ticket of a refused one, which asks again on its Room
+    Obstacle loadObstacle = Obstacle::None;
+    std::uint64_t loadRequest = 0;
+    std::string loadText;      // the store's word on the refusal, for people
+    std::uint64_t noRoomAt = 0;    // roomEpoch_ when its set last found no room ...
+    std::uint64_t noRoomNeed = 0;  // ... for so much
+    bool loadRefused = false;  // the resident budget refused it: others' loads wait until its set is there
+    bool loadAsk = false;     // its Loads in flight, or its next, are the retry of one the device refused, in its turn
     std::vector<std::pair<Key, std::uint64_t>> claims;  // keys it publishes, with their generation
     std::vector<std::pair<Key, std::uint64_t>> reads;   // keys it reads from other instances
     std::vector<std::pair<Key, std::uint64_t>> ownReads;// keys it reads that it produced (speculative)
@@ -1085,7 +1127,7 @@ class Core {
     AttemptId current = 0;
     bool described = false, describing = false, committed = false, stopped = false;
     bool tried = false;  // an attempt of it was started: the next is cold
-    std::vector<RangeNeed> ranges;
+    SetId set = 0;  // the ranges its frame needs; live (sets_) until the position is committed or stopped
     std::uint64_t learned = 0;  // what its frames needed (the capacity table's entry for this position)
     std::uint32_t refusals = 0;  // attempts refused before recording (not placement refusals)
     // A refused bind's room condition: the refused attempt, while its cold successor's admission waits for memory
@@ -1146,20 +1188,36 @@ class Core {
   };
   struct Range {
     RangeNeed need;
-    enum class State : std::uint8_t {
-      Absent, Allocating, Allocated, Staging, Staged, Committing, Queued, Carried, Published, Failed
-    }
+    enum class State : std::uint8_t { Absent, Loading, Staged, Committing, Queued, Carried, Published, Failed }
         state = State::Absent;
-    AttemptId maker = 0;
-    Req req;
-    bool waiting = false, roomSeen = false;
-    Obstacle obstacle = Obstacle::None;  // while it waits: the resident budget, or the device
-    bool deviceAsk = false;              // its request out now is the retry of one the device refused, in the winner's turn
+    bool trusted = false;
+    std::uint64_t staging = 0;  // what its staged copy is charged, until the copy's carrier ends
     Serial carrier = 0;
     Req debt;
     std::uint64_t countBefore = 0;
-    bool trusted = false;
-    std::uint64_t stagingHeld = 0;
+    std::vector<SetId> sets;  // the live sets it is in
+    SetId idleIn = 0;         // the last of the idle sets that lists it
+    bool used = false;        // a frame read it since it was loaded: counted only, no decision
+    bool there() const { return state >= State::Queued && state <= State::Published; }
+    bool settled() const { return state == State::Published && trusted; }  // what an eviction may take, unpinned
+  };
+  // A set some described position not yet committed names, or an attempt pins.
+  struct Set {
+    std::shared_ptr<const RangeSet> of;
+    std::set<std::pair<std::uint32_t, std::uint32_t>> named;  // (stream, position)
+    std::uint32_t pins = 0;       // attempts that hold it
+    std::uint32_t missing = 0;    // of its ranges, those not there
+    std::uint32_t untrusted = 0;  // ... and those there and not trusted yet
+    std::uint32_t failed = 0;
+    std::uint64_t absent = 0;     // the bytes of those nobody is loading
+    std::uint64_t bytes = 0;      // of all of them
+    std::uint64_t settled = 0;    // of those there and trusted: at most what giving it up can bring
+    bool taken = false;           // an attempt went on with it: counted only (Range::used)
+  };
+  // A set nobody names any more, for the ranges it was the last to use: the oldest goes first when room is short.
+  struct IdleSet {
+    SetId id = 0;
+    std::vector<RangeId> left;
   };
   struct Submission {
     std::vector<Effect::Entry> entries;
@@ -1195,6 +1253,7 @@ class Core {
     Effect::Kind kind = Effect::Kind::Describe;
     std::vector<Effect::Entry> entries;
     RangeId range = 0;
+    std::vector<RangeId> ranges;  // a Load's
     std::uint32_t stream = 0;
     std::uint32_t pos = 0;
     std::uint64_t returnsEpoch = 0;
@@ -1247,13 +1306,14 @@ class Core {
   bool coverMet(const Attempt& a, bool countAsks, bool exclude) const;
   // Everything the winner still waits to be given, whatever refused it. Whether another attempt may go ahead beside the
   // winner is asked of mayTake, coverMet and parkedBehindBind, and they read this alone: a new wait of the winner's is
-  // added here. (A wait for resident room is read by mayTake, only where a range is asked for: it walks every range.)
+  // added here. (What its set still misses is counted where a set asks for room: Core::claimed.)
   struct WinnerWait {
     std::optional<std::uint64_t> frame;  // the frame bytes its stream takes next (winnerNextNeed); none: not known yet
     std::pair<std::uint32_t, std::uint32_t> at{~0u, ~0u};  // whose need that is (stream index, position)
     AttemptId from = 0;                                    // ... and the round it is the remainder of
     bool device = false;       // a creation or placement the device refused waits on its ticket
     bool deviceRetry = false;  // ... its ticket was called and the retry is not answered
+    bool resident = false;     // its set does not fit beside what others hold, or the budget refused its load
     bool products = false;     // what a walk makes would take the winner's room: a retry at either budget (the device,
                                // the derived root) is not answered, its creation waits at the derived root, or its
                                // superseded walk has still to ask again
@@ -1288,8 +1348,7 @@ class Core {
   void onDrainAnswer(const Event&);
   void onFinished(const Event&);
   void onReleased(const Event&);
-  void onRangeAnswer(const Event&);
-  void onStageAnswer(const Event&);
+  void onLoaded(const Event&);
   void onCopyQueued(const Event&);
   void onFlushed(const Event&);
   void onRevoke(const Event&);
@@ -1299,7 +1358,42 @@ class Core {
   void pump();
   bool advance(Attempt& a, bool winner);
   bool takeSurface(Attempt& a, bool winner);
-  bool takeRanges(Attempt& a, bool winner);
+  bool setOfWinner(SetId id) const;
+  bool takeSet(Attempt& a, bool winner);          // whether its set is pinned with every range there
+  bool haveSet(Attempt& a, bool winner);          // ... with nothing done yet for the copies among them
+  bool makeRoom(Attempt& a, bool winner, const Set& s, std::uint64_t need);
+  bool couldHaveRoom(const Attempt& a, const Set& s, bool winner) const;
+  std::uint64_t roomNeed(const Set& s) const;
+  void roomChanged();
+  std::uint64_t claimed(const Attempt& a, const Set& s) const;  // what other sets still miss and come before it
+  void askLoads(Attempt& a, const Set& s);
+  void commitStaged(Attempt& a, const Set& s);
+  // Ranges no pinned set holds, those of the sets needed last first, until `bytes` of them: given up. `behind`: only
+  // those of sets needed after it. What it gave up, in bytes.
+  using Rank = std::tuple<int, Class, std::uint32_t, std::uint64_t, std::uint32_t>;
+  std::uint64_t evict(AttemptId by, std::uint64_t bytes, const Set* keep, std::optional<Rank> behind, bool all);
+  Rank rankOf(std::uint32_t stream, std::uint32_t pos) const;
+  Rank rankOf(const Set& s) const;
+  void revokePins(Attempt& w, const Set& s, std::uint64_t need);
+  std::map<SetId, std::uint32_t> revocableSets(const Attempt& w, const Set& s) const;
+  AttemptId pinToRevoke(const Attempt& w, const Set& s, std::uint64_t need, const std::map<SetId, std::uint32_t>& free,
+                        std::uint64_t& walked) const;
+  void nameSet(std::uint32_t stream, std::uint32_t pos, const std::shared_ptr<const RangeSet>&);
+  void unnameSet(std::uint32_t stream, std::uint32_t pos);
+  void pin(Attempt& a);
+  void unpin(Attempt& a);
+  void maybeIdle(SetId id);
+  void compactIdle();
+  bool listedIn(const IdleSet& i, RangeId id) const;  // for eviction
+  bool rangePinned(const Range& r) const;
+  void letGoIdle();
+  void settleRanges();  // a range that failed, or was written and never committed, goes once nobody holds it
+  void retire(Range& r, AttemptId by = 0);
+  void endLoadWait(Attempt& a);
+  const Attempt* deviceLoad() const;  // the winner, when it waits on the device for a load
+  void flushDebt();
+  void failRange(Range& r);
+  void settleReaders(const Range& r);
   bool admitUnits(Attempt& a, bool winner);
   bool submitUnits(Attempt& a);
   void judge(Attempt& a);
@@ -1308,7 +1402,6 @@ class Core {
   void startAttempts();
   bool windowOpen(const Stream& st, std::uint32_t end) const;  // Config::firstAlone
   bool winnerCover(Attempt& w, std::uint64_t need);  // revoke others for `need` bytes; false: nothing independent
-  bool residentCover(Attempt& w, std::uint64_t need);  // the same for resident memory
   void coverWinner();  // the winner's outstanding waits, judged again
   void onLoad(const Event&);
   FrameId chargedFrame(const Event&) const;
@@ -1330,9 +1423,6 @@ class Core {
   void placementFinal(Attempt& a, const std::string& text);
   Req deviceWait() const;
   const Unit* deviceUnit() const;  // the winner's unit whose placement or admission waits on a Device ticket
-  const Range* deviceRange() const;
-  void endRangeWait(RangeId id, Req req);
-  bool rangeOnDevice(Pending& p, Obstacle obstacle);
   void judgeDevice(Req probe, const DeviceRoom& room);
   bool revokeDeviceHolders(Attempt& winner);
   void served(AttemptId id);
@@ -1355,7 +1445,7 @@ class Core {
   void stopWaiting(const Attempt& a);  // it waits on no claim it reads any more
   void letNames(const Attempt& a);     // it is about to name none of its generations: their claims may be finished
   static bool names(const Attempt& a, Key key);
-  void rangeState(Range& r, Range::State s);  // every change of a range's state, but Queued to Carried
+  void rangeState(Range& r, Range::State s, bool trusted = false);  // every change of a range's state or trust
   void carryCopies(const Event&);
   Submission& submission(Serial s);  // its entry, made unfinished
   void stopJob(Job& j, Failure f, const std::string& text);
@@ -1376,7 +1466,6 @@ class Core {
   std::uint64_t heldBy(const Attempt& a) const;  // frames it holds
   std::uint64_t revocable(const Attempt& a) const;
   bool revocableAttempt(const Attempt& a) const;
-  std::uint64_t residentHeld() const;
   // The live attempts in decision order: the winner first, then class, distance from the head, age. Kept between the
   // changes it follows (an attempt starts, dies or goes; a head moves; the winner changes), and made by orderNow().
   const std::vector<AttemptId>& priority() const;
@@ -1406,10 +1495,23 @@ class Core {
   Counted<std::map<Key, Claim>> claims_;
   std::uint64_t genFloor_ = 0;
   std::vector<Key> loose_;  // keys whose claim may be finished: a generation of theirs ended, or an attempt let it go
-  Counted<std::map<RangeId, Range>> ranges_;
-  std::set<RangeId> making_;           // ranges between Absent and Published (or Failed): what a step walks
-  std::uint64_t publishedBytes_ = 0;   // what the Published ones hold
-  std::set<RangeId> masterRanges_;     // ranges a described position of a master job needs
+  Counted<std::map<RangeId, Range>> ranges_;  // those there or on their way, and the rest of the live sets'
+  std::map<SetId, Set> sets_;
+  std::vector<IdleSet> idle_;          // the oldest first
+  std::size_t idleEntries_ = 0;        // the ranges they list; past a few times ranges_, each is listed by its latest only
+  std::uint64_t idleSettled_ = 0;      // the bytes of those in no live set, there and trusted
+  std::set<RangeId> openRanges_;       // written, being copied, not yet trusted, or failed: what a step walks
+  std::uint64_t residentHeld_ = 0;
+  // Moves when a set that found no room might find some; only then is it judged again, so none of this decides anything
+  // (indexFault checks that) and none is in the state's hash.
+  std::uint64_t roomEpoch_ = 1;
+  std::optional<std::pair<JobId, std::uint32_t>> roomWinner_;  // winnerHead() then
+  struct KeptPins {  // the pins the winner found not worth revoking
+    AttemptId by = 0;
+    std::uint64_t at = 0, need = 0;
+    std::map<SetId, std::uint32_t> free;
+  };
+  std::optional<KeptPins> keptPins_;
   Counted<std::map<Serial, Submission>> submissions_;
   std::set<Serial> unfinished_;        // ... whose final completion has not come
   std::map<FrameId, FrameRec> frames_;
