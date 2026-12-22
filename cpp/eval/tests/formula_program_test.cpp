@@ -6,6 +6,7 @@
 
 #include <bit>
 #include <cmath>
+#include <cstdio>
 #include <random>
 
 #include "../src/formula_program.h"
@@ -93,6 +94,7 @@ TEST(FormulaLanes, EveryKernelIsTheTablesRule) {
       const lanes::Kernels* kernels = lanes::kernels_named(wide, build);
       if (!kernels) continue;
       const std::size_t w = wide ? W : 1;
+      std::printf("kernels: %s, %zu lane(s)\n", build, w);  // a CPU without a build leaves it out
       for (const Case& c : cases) {
         const OpRow& row = op_row(c.op);
         const lanes::GeneralOp general{row.value, {}};
@@ -220,6 +222,47 @@ TEST(FormulaProgram, RandomGraphsOfEveryOperation) {
       ASSERT_TRUE(agrees(program, formulas, inputs, kReads + 1)) << "graph " << graph << " round " << round;
     }
   }
+}
+
+/// What a refused formula wrote before it was refused is read by the next only where it is whole: a loop
+/// cut short is no loop, whichever of its results, or of a loop around it, the next formula reads.
+TEST(FormulaProgram, WhatARefusedFormulaLeftIsNotReadCutShort) {
+  Builder b;
+  const E shared = sin(b.time()) + b.read(0);  // whole before the loop: the last formula reads it as written
+  const auto halving = [&](std::uint32_t trips, E from) {
+    return b.loop(trips, {from, b.constant(0)}, [&](E, std::span<const E> s) -> std::vector<E> {
+      return {s[0] * 0.5 + 0.25, s[1] + s[0]};
+    });
+  };
+  const auto flat = halving(40000, shared);
+  const auto nested = b.loop(300, {shared}, [&](E, std::span<const E> s) -> std::vector<E> {
+    return {halving(200, s[0])[0] + s[0] * 0.125};
+  });
+  const auto within = halving(100, shared);
+  std::vector<Program> formulas;
+  for (const std::vector<std::uint32_t>& outputs : std::vector<std::vector<std::uint32_t>>{
+           {flat[0].id}, {flat[1].id}, {(flat[0] + flat[1]).id}, {nested[0].id}, {(nested[0] * 2.0).id},
+           {within[0].id, within[1].id, shared.id}, {(shared * shared).id}})
+    formulas.push_back(compiled(b.graph, outputs));
+  Leaves leaves;
+  leaves.reads.push_back({FormulaProgram::Leaf::Kind::Input, 1, 0, nullptr, 0});
+  // A formula that only wires one refused, by a read of it: refused as well.
+  const E reader = b.read(1) + 1.0;
+  formulas.push_back(compiled(b.graph, {reader.id}));
+  leaves.reads.push_back({FormulaProgram::Leaf::Kind::Wire, 0, 0, &formulas[1], 0});
+
+  FormulaProgram::Writer writer(b.graph.nodes.size());
+  std::vector<Program> accepted;
+  std::vector<bool> taken;
+  for (const Program& p : formulas) {
+    taken.push_back(writer.add(p, leaves));
+    if (taken.back()) accepted.push_back(p);
+  }
+  EXPECT_EQ(taken, (std::vector<bool>{false, false, false, false, false, true, true, false}));
+  const FormulaProgram program = writer.make(2);
+  std::vector<double> inputs(2 * W);
+  for (std::size_t l = 0; l < W; ++l) inputs[l] = 0.1 * double(l), inputs[W + l] = 1000.0 + double(l);
+  EXPECT_TRUE(agrees(program, accepted, inputs, 2));
 }
 
 /// A read a formula answers is that formula's value, and one nothing varies is folded away.
