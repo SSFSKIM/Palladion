@@ -65,7 +65,7 @@ if __name__ == "__main__":
 
 **What the film's run does with a flag:** `--lint`, `--strict`, `--dump`, `--storyboard`, `--render`, `--rehearse`, `--preset`, `--size`, `--no-cache` and `--blob-root` go to every shot. `--sheet` is the film's own sheet, and `--at` a time in the film. `--strip` asks for a shot by name. `--encode` and `--all` are refused until step 2. The status is the worst of the shots'. When one fails, the others are still built, and no film file is left.
 
-**The film file,** `<out>/<stem>.film.json`, written last:
+**The film file,** `<out>/<stem>.film.json`, is written last, and the film's run removes an earlier one before it builds a shot. A script that fails before that (an error of its own, a list `P.Film` refuses, a flag that doesn't parse) leaves what the last run made, as a scene's script does: the exit status says so.
 
 ```json
 {"format": "palladion.film/1",

@@ -91,7 +91,7 @@ def scene_script() -> Path | None:
 
 
 scene_name: str | None = None  # the scene `--scene` picked, while a film's script is that scene's (palladion.film)
-scene_lines: range | None = None  # and the lines of the script that are its own, once a lint asks
+scene_lines: tuple[Path, range] | None = None  # and the file and the lines its callable is written on, once a lint asks
 
 
 def named(script: Path, scene: str | None = None) -> Path:
