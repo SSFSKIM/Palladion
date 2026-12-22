@@ -109,12 +109,12 @@ def _planar_rows(out, n: int, name: str):
 
 
 def _reads_varying(node) -> bool:
-    """Whether a traced curve reads a value that varies (a tracker, an input, time)."""
+    """Whether a traced curve reads a value that varies (a tracker, time)."""
     from palladion.ir.schema_fb import ExprOp as Op
 
     if not isinstance(node, CoreCurve):
         return False  # a sampled curve holds numbers
-    return any(isinstance(c, Expr) and any(leaf.op in (Op.Read, Op.RuntimeInput, Op.Time) for leaf in X.leaves(c))
+    return any(isinstance(c, Expr) and any(leaf.op in (Op.Read, Op.Time) for leaf in X.leaves(c))
                for c in node.components)
 
 

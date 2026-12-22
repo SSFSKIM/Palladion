@@ -183,7 +183,7 @@ class Pass {
     if (fresh) {
       std::string error;
       const std::uint32_t out[1] = {r};
-      it->second = eval::Program::compile(graph_(), out, 1, 0, error);
+      it->second = eval::Program::compile(graph_(), out, 1, error);
       if (!it->second)
         at(d_, pkg_, ir::code("LAYOUT_UNSUPPORTED"), node, named(pkg_, node) + ": a re-choice pose's rate does not compile: " + error);
     }
@@ -217,7 +217,7 @@ class Pass {
       }
       double r = 0;
       const double param[1] = {progress};
-      p->evaluate(eval::Point{eval::FrameGrid::seconds(t), {}, param, {}}, std::span<double>(&r, 1));
+      p->evaluate(eval::Point{eval::FrameGrid::seconds(t), param, {}}, std::span<double>(&r, 1));
       return r;
     };
     a.travels = lp::travels(a.slots, spans, gov, reached);
@@ -276,7 +276,7 @@ class Pass {
       const Interval params[1] = {r};
       const Interval time = Interval::of(std::max(0.0, below(eval::FrameGrid::seconds(t0))),
                                          above(eval::FrameGrid::seconds(t1)));
-      prog->evaluate(eval::Box{time, {}, params, {}}, std::span<Interval>(&r, 1));
+      prog->evaluate(eval::Box{time, params, {}}, std::span<Interval>(&r, 1));
     }
     std::array<Interval, 2> out;
     for (std::size_t j = 0; j < 2; ++j) {
@@ -414,7 +414,7 @@ class Pass {
   // the witness in its place: a gap at the clearance, or within rounding of it, is not a hit.
   // Limit: the spread bounds a translating box's motion; a turning hull within one Flick may be
   // called in the way when it is only unproven (this words a refusal; it never accepts a candidate).
-  // A box of a node whose points box is not answered (a trim that varies or reads a slider, a
+  // A box of a node whose points box is not answered (a trim that varies, a
   // function curve), though its footprint was, has no spread: it is not known to meet, and the
   // points box's refusal is no cause of anything (the footprint, which the proof used, stood).
   // Nothing, with the diagnostics, where the range evaluator refuses what the proof itself asked.

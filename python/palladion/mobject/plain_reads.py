@@ -87,7 +87,8 @@ SCRIPT_READS = ("get_color", "get_colors", "get_fill_color", "get_fill_colors", 
                 "get_anchors_and_handles", "get_points_defining_boundary", "get_last_point", "get_num_curves",
                 "get_nth_curve_function", "get_nth_curve_function_with_length", "get_nth_curve_length",
                 "get_nth_curve_length_pieces", "get_curve_functions", "get_curve_functions_with_lengths",
-                "get_direction", "proportion_from_point", "get_subcurve", "_plot_pose", "_plot_data")
+                "get_direction", "proportion_from_point", "get_subcurve", "get_gradient_start_and_end_points",
+                "_plot_pose", "_plot_data")
 PROPERTY_READS = ("color", "fill_color", "stroke_color", "points")
 # The play form's script state while a play-form scene answers reads (`script_state.ScriptState`),
 # else None: set by the scene at its first play.
@@ -134,7 +135,7 @@ def _holds_expr(value) -> bool:
     from palladion.expr import Expr
 
     def varies(v) -> bool:
-        return isinstance(v, Expr) and bool(v.has_time or v.has_runtime_input or v.has_param or v.has_loop)
+        return isinstance(v, Expr) and bool(v.has_time or v.has_param or v.has_loop)
 
     if isinstance(value, Expr):
         return varies(value)
@@ -207,9 +208,9 @@ def _there(handle, name: str, depth: int, *, copy_memo=None):
     inside = copy_memo is None and _internal(sys._getframe(depth).f_code.co_filename)
     if guard is not None:
         guard(handle, name, state, inside)
-    if state is None:
-        return None
-    return state.answer(handle, name, inside_edit=inside, copy_memo=copy_memo)
+    if state is not None:
+        return state.answer(handle, name, inside_edit=inside, copy_memo=copy_memo)
+    return None
 
 
 def deepcopy_at_line(handle, memo):
@@ -238,8 +239,28 @@ def _at_line(state, value):
     numbers = {id(e): fold(new) for e, new in zip(roots, held, strict=True)}
     if any(isinstance(v, X.Expr) for v in numbers.values()):
         return value  # no hybrid of a literal prefix and a live dependency
-    out = mapped(value, numbers)
-    return pack(out) if isinstance(out, np.ndarray) else out
+
+    def concrete(v):
+        # Repack numeric arrays inside composite getters too: they must
+        # support the same NumPy operations as a top-level point.
+        if type(v) in (tuple, list):
+            return type(v)(concrete(x) for x in v)
+        if type(v) is dict:
+            return {key: concrete(x) for key, x in v.items()}
+        out = mapped(v, numbers)
+        return pack(out) if isinstance(out, np.ndarray) else out
+
+    return concrete(value)
+
+
+def for_decision(value):
+    """A nested read consumed by Python before the enclosing getter can
+    return. Prove just that choice; values returned in a composite stay
+    symbolic until _at_line can prove the whole result."""
+    state = HOOK[0]
+    if state is None or not state.reading or _OFF or _IN_CALL or not _holds_expr(value):
+        return value
+    return _at_line(state, value)
 
 
 def _recorded(name: str, fn, *, record: bool = True):
@@ -251,7 +272,7 @@ def _recorded(name: str, fn, *, record: bool = True):
             state = HOOK[0]
             if state.reading:
                 return fn(there, *args, **kwargs)
-            state.reading = True  # resolve one complete result, never its intermediate reads
+            state.reading = True  # resolve the complete result, apart from Python decisions
             try:
                 out = fn(there, *args, **kwargs)
                 return _at_line(state, out) if _holds_expr(out) else out

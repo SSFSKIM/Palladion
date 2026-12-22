@@ -1,6 +1,6 @@
 """palladion.branch — choosing by a value that may vary (C3 AD3, "A branch on a value"; owner V3).
 
-A Python `if`, `max()` or `min()` on a value that varies with time or a runtime input
+A Python `if`, `max()` or `min()` on a value that varies with time
 asks for a number the value does not have in Python (root I1). These are the forms that
 choose inside the expression instead, re-exported from `palladion.expr` (C1's) under
 the names authors write: `maximum`/`minimum` for the larger or smaller, `where` and

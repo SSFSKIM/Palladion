@@ -14,6 +14,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from palladion import expr as X
 from palladion import timeline as TL
 from palladion.ir import schema_fb as fb
 from palladion.rate import linear
@@ -279,7 +280,7 @@ def test_a_brief_animation_that_may_take_a_frame_keeps_its_released_clip() -> No
     assert releases(s, a, P.Translation) == []
 
 
-# -- the node's effective suspension, runtime inputs, a path's points ----------------------------
+# -- the node's effective suspension, expressions, a path's points ----------------------------
 class SteadyTrim(Animation):
     """Does not suspend updating, and writes its subject's `trim_end` through the compiler
     on its own interval (`_write_clips`)."""
@@ -320,18 +321,17 @@ def test_a_member_that_does_not_suspend_writes_where_its_group_suspends_its_node
     assert [(c.kind, c.release) for c in clips if c.kind == "tween"] == [("tween", True)]  # its clip, released
 
 
-def test_a_runtime_input_is_an_expression_a_property_follows() -> None:
+def test_a_property_follows_an_expression_again_after_a_suspension() -> None:
     from .test_compile_hooks import Probe
 
     a = square()
     s = TL.Scene(fps=30)
-    x = s.core.runtime_input("x", 0.0, min=-2, max=2)
-    a.node.translation = (x, 0.0, 0.0)
+    a.node.translation = (X.time(), 0.0, 0.0)
     s.add(a)
     probe = Probe(a)
     probe.suspend_mobject_updating = True
     s.timeline = TL.Sequential(probe, a.animate.shift(C.UP))
-    assert releases(s, a, P.Translation) == [True, True]  # the probe's hold, the shift: then the input again
+    assert releases(s, a, P.Translation) == [True, True]  # the probe's hold, the shift: then the time again
     assert probe.answer is True
 
 

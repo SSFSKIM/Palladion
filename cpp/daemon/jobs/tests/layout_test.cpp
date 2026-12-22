@@ -209,12 +209,18 @@ TEST(LayoutStage, RefusesWhatIsNotAnItem) {
   EXPECT_TRUE(camera && group) << et::messages(d);
 }
 
-// A runtime input cannot reach a container's gap: the validator refuses it at the baked sink,
-// before layout runs.
-TEST(LayoutStage, RuntimeInputGapIsRefusedBeforeLayout) {
+// A read of another node cannot reach a container's gap: the validator refuses it at the baked
+// sink, before layout runs.
+TEST(LayoutStage, AGapThatReadsAnotherNodeIsRefusedBeforeLayout) {
   et::Package p;
-  const ev::E s = p.slider("spread");
-  const std::uint32_t row = flex(p, 0, et::expr({s.id}));
+  S::NodeKindUnion k;
+  k.Set(S::TrackerT{});
+  auto r = std::make_unique<S::ReadT>();
+  r->node = p.add(std::move(k), 0, "Tracker");
+  r->channel = S::ReadChannel::Property;
+  r->property = S::PropertyId::Value;
+  p.pkg->composition->reads.push_back(std::move(r));
+  const std::uint32_t row = flex(p, 0, et::expr({p.b.read(0).id}));
   p.path(row, et::unit_square());
   p.t().root = p.seq({p.frames(1)});
   ir::Diagnostics d;
@@ -222,7 +228,7 @@ TEST(LayoutStage, RuntimeInputGapIsRefusedBeforeLayout) {
   EXPECT_FALSE(build(p, d));
   EXPECT_EQ(jobs::typeset_calls(), calls);
   ASSERT_FALSE(d.items().empty());
-  EXPECT_NE(et::messages(d).find("spread"), std::string::npos) << et::messages(d);
+  EXPECT_NE(et::messages(d).find("SCHEMA_MEMBER_UNIMPLEMENTED"), std::string::npos) << et::messages(d);
 }
 
 TEST(LayoutStage, WrapWithoutAWidthIsAWarning) {

@@ -10,11 +10,11 @@
 //   shutter interval, narrowed to float32 (snapshot.fbs), in its one encoding
 //   (validate_snapshot), which keys.h hashes into the frame key.
 //
-// Any frame is a pure function of (package, time, inputs): a SceneEvaluator holds
+// Any frame is a pure function of (package, time): a SceneEvaluator holds
 // what it derived from the package at creation, plus, computed at first use, the
 // start and end values of clips whose values read another node (C3 AD6). Each of
 // those is the value at the clip's own solved instant, evaluated from the package
-// and the inputs alone, never from the frame that asked; so frames come out
+// alone, never from the frame that asked; so frames come out
 // identical in any order, from any number of evaluators, from several threads and
 // from a fresh process.
 //
@@ -299,12 +299,11 @@ class SceneEvaluator {
   /// Prepares a built package: verifies it in full unless `package.verified` says
   /// parse_container already did (every resource against its digest, and the package
   /// hash), checks every index and resource evaluation reads, compiles its
-  /// expressions and computes what does not change with time. `inputs`
-  /// holds a value per runtime-input slot; empty takes each slot's default. Adds
+  /// expressions and computes what does not change with time. Adds
   /// PACKAGE_INVALID, or EVAL_UNSUPPORTED for content evaluation does not support yet,
   /// and returns nothing on error. `package` and its bytes must outlive the evaluator.
   static std::optional<SceneEvaluator> create(const ir::Container& package, ir::Diagnostics& diagnostics,
-                                              std::span<const double> inputs = {}, EvaluatorOptions options = {});
+                                              EvaluatorOptions options = {});
   SceneEvaluator(SceneEvaluator&&) noexcept;
   SceneEvaluator& operator=(SceneEvaluator&&) noexcept;
   ~SceneEvaluator();
@@ -312,7 +311,6 @@ class SceneEvaluator {
   const FrameGrid& grid() const;
   /// The scene's length in frames: the solved end of its root interval.
   std::int64_t duration() const;
-  std::span<const double> inputs() const;
 
   /// The entity a frame's entity buffer and its snapshot's draws hold for `node` (FD5; the
   /// entries are package.fbs's table Entity): the lowest entry naming the node with sub_element
@@ -328,7 +326,7 @@ class SceneEvaluator {
   /// The scene at `t` in S1 (LeftLimit) or S2 (StepsApplied), the states of an
   /// instant before what starts there is active (the track-semantics paragraph
   /// above), for every node at once, no reading clip left out. Pure and thread-safe,
-  /// as evaluate is, on the evaluator's own runtime inputs.
+  /// as evaluate is.
   ///
   /// A package may hold two writers of a property that neither comes before,
   /// zero-length steps at one instant, where no frame and no reader the build knows

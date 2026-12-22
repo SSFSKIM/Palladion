@@ -177,8 +177,7 @@ std::array<double, 4> Items::base(std::uint32_t node, S::PropertyId id, ir::Diag
     const eval::Graph& graph = graph_();
     if (!facts_) {
       std::string error;
-      const auto* inputs = pkg_.runtime_inputs();
-      const std::vector<eval::NodeFacts> own = eval::validate(graph, inputs ? inputs->size() : 0, error);
+      const std::vector<eval::NodeFacts> own = eval::validate(graph, error);
       ir::Diagnostics ignored;  // the validate stage has checked the reads already
       facts_ = eval::facts_through_reads(pkg_, graph, own, ignored).value_or(std::vector<eval::NodeFacts>{});
     }
@@ -187,7 +186,7 @@ std::array<double, 4> Items::base(std::uint32_t node, S::PropertyId id, ir::Diag
     for (const std::uint32_t o : *r->outputs()) {
       if (o >= facts_->size()) return info.unset;  // an invalid graph has no facts
       const eval::NodeFacts& f = (*facts_)[o];
-      if (f.has_time || f.has_runtime_input || f.free || f.params) return info.unset;
+      if (f.has_time || f.free || f.params) return info.unset;
       read |= f.has_read;
       outputs.push_back(o);
     }
@@ -207,7 +206,7 @@ std::array<double, 4> Items::base(std::uint32_t node, S::PropertyId id, ir::Diag
       return info.unset;
     }
     std::string error;
-    const std::optional<eval::Program> program = eval::Program::compile(graph, outputs, 0, 0, error);
+    const std::optional<eval::Program> program = eval::Program::compile(graph, outputs, 0, error);
     if (!program) return info.unset;
     std::vector<double> out(outputs.size());
     program->evaluate(eval::Point{}, out);
