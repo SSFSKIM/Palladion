@@ -724,6 +724,9 @@ struct RecordContext {
   /// (InstanceContext::count_dispatches). Where nothing is granted, all that `region` and `chunk` give is written.
   /// InstanceContext::lifetime_fill shows a reader that breaks its side.
   ///
+  /// The frame data may say that the granting reader uses less still of its rectangle, where the two kinds share it (the
+  /// motion composite's tiles, which its views read there): the producer may leave the rest unwritten on the same terms.
+  ///
   /// It speaks of the main product only (never granted where the work writes ids), and only here: sizes, output layout,
   /// CPU work, estimates and cuts are those of the whole raster.
   Region needed{};
