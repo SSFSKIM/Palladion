@@ -224,6 +224,15 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
 
   VerifyResult r;
   r.mode = mode.name;
+  for (std::int64_t at = first; const OpenedScene::Run& run : opened->runs(first, last, mode.steps)) {
+    const std::int64_t end = at + run.length;
+    bool same = run.first == at && run.length > 0 && end <= last;
+    if (run.length > 1) same = same && opened->holds_between(at, end - 1, mode.steps);
+    for (std::int64_t f = std::max(at, first + 1); same && f < end; ++f)
+      same = opened->holds_between(f - 1, f, mode.steps) == (f > at);
+    r.runs_differing += !same;
+    at += run.length;
+  }
   auto add = [](MemoCounts& a, const MemoCounts& b) {
     a.made += b.made;
     a.hits += b.hits;
@@ -295,7 +304,7 @@ std::string summary(const VerifyResult& r) {
   return r.mode + ": frames " + std::to_string(r.frames) + ", differing " + std::to_string(r.differing) +
          ", refused_one_side " + std::to_string(r.refused_one_side) + ", split " + std::to_string(r.split) +
          (r.split_view ? " (and " + std::to_string(r.split_view) + " by overlay headers alone, allowed)" : std::string()) +
-         ", merged " + std::to_string(r.merged) +
+         ", merged " + std::to_string(r.merged) + ", runs_differing " + std::to_string(r.runs_differing) +
          " (refused by both " + std::to_string(r.refused_both) +
          ", by the shortcut " + std::to_string(r.shortcut) + ", scene copies " + std::to_string(r.scene_copies) +
          ", steps run " + std::to_string(r.steps_run) + ", records made " + std::to_string(r.records_made) +

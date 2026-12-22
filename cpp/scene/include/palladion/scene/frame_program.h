@@ -162,6 +162,14 @@ class OpenedScene {
   /// is out of range or shutter_steps is 0.
   bool holds_between(std::int64_t a, std::int64_t b, std::uint32_t shutter_steps) const;
 
+  /// Frames [first, end) as the longest runs holds_between proves, in order and without a gap (a frame that
+  /// equals neither neighbour is a run of one). One pass over the frames and over what changes in the scene.
+  struct Run {
+    std::int64_t first = 0, length = 0;
+    bool operator==(const Run&) const = default;
+  };
+  std::vector<Run> runs(std::int64_t first, std::int64_t end, std::uint32_t shutter_steps) const;
+
   /// The resident realizations' counters (D7, D8's counts).
   SlotCounts slot_counts() const;
   /// Empties every resident slot (the control of D7; NA2's forced eviction): later frames realize

@@ -266,6 +266,71 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
     ever_flag_[s] = 1;
     node_varies_[e.order[s].node] = 1;
   }
+  join_changes();
+}
+
+// What own_varies and read_varies ask of a span, as intervals of time. A step varies by itself or because one before it
+// does, so a span over which nothing here changes is one over which no step varies, and the reverse.
+void Varies::join_changes() {
+  always_ = every_step_ && !ever_.empty();
+  std::vector<char> track(tracks_.size(), 0), placed(e_.nodes.size(), 0);
+  auto take_track = [&](std::int32_t t) {
+    if (t < 0 || track[std::size_t(t)]) return;
+    track[std::size_t(t)] = 1;
+    const auto& [ends, moving, stepped] = tracks_[std::size_t(t)];
+    for (std::int64_t b : ends) changes_.push_back({b, b});
+    for (const auto& [start, end] : moving) changes_.push_back({start, end});
+    for (const Track::Stepped& c : stepped) changes_.push_back({c.first, c.last});
+  };
+  auto at_frame = [&](std::int64_t f) {
+    if (e_.grid.frame_in_range(f)) return e_.grid.frame_start(f);
+    return f < 0 ? std::numeric_limits<std::int64_t>::min() : std::numeric_limits<std::int64_t>::max();
+  };
+  auto take_placement = [&](std::uint32_t node) {
+    if (placed[node]) return;
+    placed[node] = 1;
+    const eval::NodePrep& p = e_.nodes[node];
+    if (p.layout.size() > 1)
+      for (const auto& [frame, box] : p.layout) changes_.push_back({at_frame(frame), at_frame(frame)});
+    for (const eval::NodePrep::Travel& x : p.travels) changes_.push_back({at_frame(x.start), at_frame(x.until)});
+  };
+  for (std::uint32_t s : ever_) {
+    if (always_) break;
+    const EvalStep& step = e_.order[s];
+    const eval::NodePrep& p = e_.nodes[step.node];
+    switch (step.kind) {
+      case Kind::Property:
+        if (step.property == P::Geometry) break;
+        always_ |= base_time_[std::size_t(step.node) * eval::kPropertyCount + std::size_t(step.property)] != 0;
+        take_track(p.track[std::size_t(step.property)]);
+        break;
+      case Kind::Transform: take_placement(step.node); break;
+      case Kind::Paint: break;
+      case Kind::Geometry:
+        always_ |= geometry_time_[step.node] != 0;
+        take_track(p.trail ? std::int32_t(p.trail->track) : p.track[std::size_t(P::Geometry)]);
+        break;
+      default: always_ = true;
+    }
+    for (std::uint32_t r : step.reads) {
+      if (r >= reads_.size() || reads_[r].always) {
+        always_ = true;
+        break;
+      }
+      for (std::uint32_t d : reads_[r].steps) always_ |= d >= s;  // not yet reached there: taken as varying
+      for (std::uint32_t n : reads_[r].placed) take_placement(n);
+    }
+  }
+  if (always_) changes_.clear();
+  std::sort(changes_.begin(), changes_.end(), [](const Change& a, const Change& b) { return a.first < b.first; });
+  std::size_t n = 0;
+  for (const Change& c : changes_)
+    if (n > 0 && c.first <= changes_[n - 1].last)
+      changes_[n - 1].last = std::max(changes_[n - 1].last, c.last);
+    else
+      changes_[n++] = c;
+  changes_.resize(n);
+  changes_.shrink_to_fit();
 }
 
 void Varies::index_nodes() {
