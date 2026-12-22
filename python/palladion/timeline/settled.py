@@ -14,8 +14,8 @@ from palladion import expr as X
 from palladion.mobject import plain_reads
 from palladion.mobject.animate import AnimationBuilder, _StyleRead
 from palladion.mobject.handle import settling
-from palladion.mobject.lowering import _base_frame
-from palladion.mobject.membership import reachable
+from palladion.mobject.frame import add, linear_of, mul
+from palladion.mobject.membership import reachable, scene_affine, scene_linear
 from palladion.mobject.typeset import Typeset
 
 TRANSFORM = frozenset(("translation", "angle", "rotation", "scale"))
@@ -24,6 +24,26 @@ _UNKNOWN = plain_reads._NotNumbers
 
 def _components(value):
     return value if isinstance(value, tuple) else (value,)
+
+
+def _world(h, component):
+    """The same owner map as a placed read or a detached copy. Slot
+    origins aren't node properties; a linear read doesn't need them."""
+    col, row = divmod(component, 4)
+    if row == 3:
+        return float(col == 3)
+    if col < 3:
+        M, A = linear_of(h.node), scene_linear(h)
+        return (M if A is None else A @ M)[row, col]
+    t = h.node.base("translation")
+    above = scene_affine(h)
+    if above is None:
+        return t[row]
+    A, b = above
+    value = b[row]
+    for k in range(3):
+        value = add(value, mul(A[row, k], t[k]))
+    return value
 
 
 class Cut:
@@ -77,18 +97,7 @@ class Cut:
             self.reason = _placed_why(h, placed)
             raise _UNKNOWN
         if world:
-            W, b = _base_frame(start.node)
-            col, row = divmod(t.component, 4)
-            if row == 3:
-                value = float(col == 3)
-            elif linear and W is not None:
-                value = W[row, col]
-            elif not linear and b is not None:
-                value = b[row]
-            elif not linear and start.node.parent is None:
-                value = start.node.base("translation")[row]
-            else:
-                raise _UNKNOWN
+            value = _world(start, t.component)
         elif t.channel in ("points_box", "anchor_box"):
             value = plain_reads._box_component(start, t.channel, t.component)
         else:
@@ -135,8 +144,6 @@ class Cut:
             # _decide proved the chain ends at full progress, including
             # when a wrapper changed its rate.
             vars(item)["rate_func"] = lambda p: 1.
-            if item._layout_calls:
-                raise _UNKNOWN("layout key poses are placed at build")
             chain = item
         else:
             item._prepare()

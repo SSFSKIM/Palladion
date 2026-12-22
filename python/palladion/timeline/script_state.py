@@ -125,6 +125,11 @@ def _paints_only(item) -> bool:
 def _touched(item) -> list:
     """The objects a leaf writes: the one Manim animates where that is not its first
     argument (a TransformFromCopy's target, `_grouped_mobjects`), else its subjects."""
+    if getattr(item, "_layout_calls", None):
+        # The compile adopts these items at hand-over. They already
+        # participate in the pose even though they have no owner yet.
+        joins, leaves = item._presence()
+        return [*item.mobjects, *joins, *leaves]
     grouped = getattr(item, "_grouped_mobjects", None)
     return list(grouped()) if callable(grouped) else list(getattr(item, "mobjects", ()) or ())
 
@@ -788,6 +793,8 @@ class ScriptState:
         # any rate. Cases "fade_transform", "fade_transform_there_and_back", "fade_transform_pieces".
         if kind in (FadeTransform, FadeTransformPieces):
             return _NOOP_DECISION
+        if kind is AnimationBuilder and item._layout_calls:
+            return _Decision.unknown("has layout key poses whose slots are placed at build")
         if kind in (AnimationBuilder, Rotate):
             r = _ends(item, 1.0, end)
             if r == 0.0:
