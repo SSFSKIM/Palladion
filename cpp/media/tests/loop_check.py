@@ -1,11 +1,13 @@
-"""C12's `loop-check`: `palladion master` drawn by the frame loop (PALLADION_FRAME_PATH=loop), on a package of shapes, one
-of meshes, one of both, and two with a surface given as a formula, which the `master` presets draw with code of each
-package's own.
+"""C12's `loop-check`: `palladion master` and the picture commands drawn by the frame loop (PALLADION_FRAME_PATH=loop), on a
+package of shapes, one of meshes, one of both, and two with a surface given as a formula, which the `master` presets draw with
+code of each package's own.
 
 - the lossless video's frames are the bytes the loop's own program draws (pld-source-runs); a second request in a row,
   its chunks thrown away, gives them again from the same daemon;
 - a row of frames of one key is drawn once, over a cut between two chunks too where one stream holds both (hardware), also
   in a scene that reads the clock, where only the keys can tell;
+- `render`, `frame` and `sheet` show the video's frames, at any size, each row drawn once and an equal frame anywhere in
+  `render` a name of its first file; `keys` gives the keys the video's listing has;
 - where the device has an encoder, the finished video shows those frames, each its own; where it has none, refused by name;
 - a job the loop does not have yet, and a renderer nobody knows: refused by name;
 - its daemon ends when it is told to, or is idle, with an encoder open;
@@ -146,6 +148,12 @@ def main() -> int:
                        "-"]).stdout
         return np.frombuffer(data, np.uint8).reshape(-1, height, width, 4)
 
+    def picture(file: Path) -> np.ndarray:
+        size = out_of([tool("ffprobe"), "-v", "error", "-show_entries", "stream=width,height", "-of", "csv=p=0", file]).stdout
+        w, h = map(int, size.split(b","))
+        data = out_of([tool("ffmpeg"), "-v", "error", "-i", file, "-f", "rawvideo", "-pix_fmt", "rgba", "-"]).stdout
+        return np.frombuffer(data, np.uint8).reshape(h, w, 4)
+
     def rows(listing: dict, chunks: list[dict]) -> int:
         """Rows of frames of one key, a new one at the start of each of `chunks`."""
         starts, keys = {c["first"] for c in chunks}, [f["render_key"] for f in listing["frames"]]
@@ -215,9 +223,45 @@ def main() -> int:
             rms = float(np.sqrt(np.mean(by.astype(np.float32) ** 2)))
             hold(rms < 0.1 and (name != "meshes" or not by.any()), f"{name}: preset master-1080p's frames are {rms:.4f} rms from "
                  f"preview's, {int(by.max())} at most ({result['encode']['seconds']:.2f} s)")
-        p = run("render", packages["shapes"], "--size", a.size, "--out", scratch / "raw")
-        hold(p.returncode == 1 and "PALLADION_FRAME_PATH=loop" in p.stderr,
-             "`palladion render` on this daemon: refused by name")
+        for name, package in packages.items():
+            count, raw, listing = lengths[name], scratch / f"{name}-raw", json.loads((scratch / f"{name}.mkv.json").read_text())
+            keys = [f["render_key"] for f in listing["frames"]]
+            p = run("render", package, "--preset", "preview", "--size", a.size, "--out", raw)
+            if p.returncode:
+                hold(False, f"{name}: render: {p.stderr.strip()[-300:]}")
+                continue
+            frames = json.loads((raw / "frames.json").read_text())["frames"]
+            hold(f"rendered {len(set(keys))} of {count} " in p.stdout and [f["render_key"] for f in frames] == keys and
+                 all((raw / f["file"]).read_bytes() == drawn[name][k].tobytes() for k, f in enumerate(frames)),
+                 f"{name}: `render` writes the video's {count} frames, {len(set(keys))} of them drawn, under its keys")
+            at = [count - 1, count // 2, 0, count // 2]
+            (scratch / "frames.json").write_text(json.dumps([{"v": 1, "frame": k} for k in at]))
+            p = run("keys", package, "--preset", "preview", "--size", a.size, "--frames", scratch / "frames.json")
+            hold(p.returncode == 0 and [f["render_key"] for f in json.loads(p.stdout)["frames"]] == [keys[k] for k in at],
+                 f"{name}: `keys` gives them too {p.stderr.strip()[-200:]}")
+            png = scratch / f"{name}.png"
+            p = run("frame", package, "--preset", "preview", "--size", a.size, "--frame", at[1], "--png", png)
+            shown = p.returncode == 0 and pixels(png)
+            hold(shown is not False and np.array_equal(shown[0], drawn[name][at[1]]),
+                 f"{name}: `frame` is the video's frame {at[1]} {p.stderr.strip()[-200:]}")
+            sheets = []
+            for kind, path in (("loop", env), *((("present", present),) if not a.alone else ())):
+                sheet = scratch / f"{name}-{kind}-sheet.png"
+                p = run("sheet", package, "--preset", "preview", "--size", a.size, "--out", sheet, "--no-cache", env=path)
+                sheets.append(picture(sheet) if p.returncode == 0 else p.stderr)
+            hold(isinstance(sheets[0], np.ndarray) and len(np.unique(sheets[0].reshape(-1, 4), axis=0)) > 8 and
+                 (a.alone or sheets[0].shape == sheets[1].shape and
+                  float(np.abs(sheets[0].astype(int) - sheets[1]).mean()) < 0.5),
+                 f"{name}: `sheet`{'' if a.alone else ', and the present renderer draws one like it'}")
+        odd = scratch / "odd.png"
+        p = run("frame", packages["both"], "--preset", "preview", "--size", "854x480", "--frame", 60, "--png", odd)
+        hold(p.returncode == 0 and picture(odd).shape == (480, 854, 4),
+             f"a picture of a size no video has {p.stderr.strip()[-200:]}")
+        for command in (("render", packages["shapes"], "--entity", "--out", scratch / "ids"),
+                        ("pick", packages["shapes"], "--frame", 0, "--at", "5,5")):
+            p = run(*command)
+            hold(p.returncode == 1 and "PALLADION_FRAME_PATH=loop" in p.stderr and not (scratch / "ids").exists(),
+                 f"`{command[0]}{' --entity' * (command[0] == 'render')}` on this daemon: refused by name")
         p = run("daemon", "status", env={**env, "PALLADION_FRAME_PATH": "fast"})
         hold(p.returncode != 0 and "PALLADION_FRAME_PATH=fast" in p.stderr, "another value of the variable: refused by name")
 

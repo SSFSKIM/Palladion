@@ -63,7 +63,6 @@ struct ChunkAsk {
   const JobRequest& q;
   const char* job;  // which opens the messages
   const dl::PackageFrames& package;
-  std::filesystem::path package_file;
   const W::RenderSettings* settings;
   std::string sink;  // "hardware" or "readback"
 };

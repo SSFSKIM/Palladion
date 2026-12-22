@@ -45,7 +45,7 @@ struct Gpu {
 };
 
 /// The present renderer's device, the daemon's one, created by the first job that needs it. JobError where the daemon
-/// draws through the frame loop: its device is chunks_loop.cpp's, and no job of the present renderer runs there.
+/// draws through the frame loop: its device is loop_request.h's, and no job of the present renderer runs there.
 Gpu& gpu();
 std::uint32_t backend_errors(Gpu& g);
 /// Whether the backend reported an error since `before`; then every renderer is dropped (jobs.cpp says why).
@@ -84,6 +84,17 @@ JobReply reply_of(flatbuffers::FlatBufferBuilder& fbb, flatbuffers::Offset<T> ro
 }
 
 double seconds_since(std::chrono::steady_clock::time_point t0);
+/// Where a job's time went, part after part, for the daemon's log.
+class Laps {
+ public:
+  /// Ends a part: what passed since the one before it, or since this was made.
+  void operator()(const char* part);
+  const std::string& text() const { return text_; }  // "package 1.2, picture 3.4"; in ms
+
+ private:
+  std::chrono::steady_clock::time_point last_ = std::chrono::steady_clock::now();
+  std::string text_;
+};
 ir::Hash build_id(const JobRequest& q);
 
 bool same_package(const flatbuffers::String* want, const ir::Hash& have, ir::Diagnostics& d);
