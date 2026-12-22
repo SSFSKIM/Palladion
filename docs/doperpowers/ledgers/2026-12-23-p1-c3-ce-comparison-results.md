@@ -18,7 +18,7 @@ The 36 [registered tasks](2026-12-22-p1-c3-ce-comparison-tasks.md), each made an
 | probability and counting (31) | 0 / 4 | 1 / 0 / 0 | 5 / 3 | 5 / 4 |
 | **All 36** | **4 / 46** | **25 / 6 / 5** | **149 / 115** | **347 / 393** |
 
-- **Can it be said:** all 36, on the first attempt at the guide. Three needed a workaround: a picture from an array and a magnifier (4, 19), and a value painted over an area (30, about 1,000 bands).
+- **Can it be said:** all 36, by authors who had only the public guide. Three needed a workaround: a picture from an array and a magnifier (4, 19), and a value painted over an area (30, about 1,000 bands).
 - **Is it right:** three judges measured each film against the registered facts without knowing the tools; letters were shuffled per scene. A fault in both films of a side counts twice.
 - **Looks:** the same judges. Of the first versions 26 were better in Palladion, 8 equal, 2 better in CE.
 - **Repair:** one reader counted all 72 changes by one rule: a line about something already there that the change displaced, or whose form could not take the change. By that rule the changes come to 519 added lines in P and 510 in CE. The authors' own counts, more lenient, give 76 repair lines and 75.
@@ -29,9 +29,9 @@ The 36 [registered tasks](2026-12-22-p1-c3-ce-comparison-tasks.md), each made an
 
 **What limits the result**
 - The Manim originals are existing scripts, and their flaws had to stay; the Palladion films were composed fresh from the description. Part of the difference in looks and in failed facts is that, not the tool. The gallery scenes in particular were never meant as finished films.
-- Many of CE's failed facts are times 0.7 to 2 s from the description, in scenes whose times came from narration.
+- At least 9 of CE's 46 failed facts are times 0.7 to 2 s from the description, in scenes whose times came from narration.
 - One reader made the count. Criterion 4 of the plan (does it compose) was not tested by itself.
 
-**By family** Palladion is ahead in the look and equal or ahead on facts in every family but geometry, where the changed films of 2 and 7 look slightly better in CE. On repair it is behind in geometry, tables, equations, waves and networks, ahead in matrices, motion and camera, equal in plots. So the owner's aim, "as well or better", is met for what can be shown and how it looks, not yet for the cost of a change.
+**By family** Palladion is equal or ahead on facts everywhere and ahead in the look in all but two families: geometry, where the changed films of 2 and 7 look slightly better in CE, and fields and waves, which is level. On repair it is behind in geometry, tables, equations, waves and networks, ahead in matrices, motion and camera, equal in plots. So the owner's aim, "as well or better", is met for what can be shown and how it looks, not yet for the cost of a change.
 
 What the authors met is being fixed on `c3/fix-placing` and `c3/fix-motion`.
