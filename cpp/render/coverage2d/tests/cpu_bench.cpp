@@ -149,6 +149,7 @@ void matrix(const std::string& dir, const char* name, bool timed, int width, std
           auto v = step.view();
           require(digest(v) == expected, "P hash mismatch");
           require(v.index.size() == ref.index.size(), "wrong tile count");
+          require(step.keyed() == (keys == Keys::Write), "wrong key mode");
           for (size_t i = 0; i < ref.index.size(); ++i)
             require(v.index[i].key == (step.keyed() ? ref.index[i].key : Key{}), "P key mismatch");
           if (check_pixels) compare(step, ref);
@@ -207,15 +208,23 @@ void matrix(const std::string& dir, const char* name, bool timed, int width, std
           uint64_t a, b;
           if (lap % 2) { b = current(nullptr, false); a = historic(); }
           else { a = historic(); b = current(nullptr, false); }
-          const uint64_t keyless = current(nullptr, false, Keys::Skip);  // the prototype's team has slept by now
           sizes.push_back(b);
           label();
-          out << " lap=" << lap << " closed_b083dec1b_ns=" << a << " sizes_ns=" << b << " keyless_ns=" << keyless << '\n';
+          out << " lap=" << lap << " closed_b083dec1b_ns=" << a << " sizes_ns=" << b << '\n';
         }
         // The synchronous whole-call wait and one tile's work are
         // different questions. Never include per-tile clocks above.
         std::sort(sizes.begin(), sizes.end());
-        block.check();  // before the diagnostic, which would widen its allowance
+        block.check();  // before other work, which would widen its allowance
+        // What keys cost: P against itself, in its own window.
+        block.begin();
+        for (int lap = 0; lap < 4; ++lap) {
+          uint64_t ns[2];
+          for (int arm : {lap % 2, 1 - lap % 2}) ns[arm] = current(nullptr, false, arm ? Keys::Skip : Keys::Write);
+          label();
+          out << " keylap=" << lap << " keyed_ns=" << ns[0] << " keyless_ns=" << ns[1] << '\n';
+        }
+        block.check();
         CpuProfile p;
         block.begin();
         current(&p, false);

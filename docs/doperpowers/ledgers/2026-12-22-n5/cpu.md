@@ -102,8 +102,9 @@ not copy because it takes cores from other loop workers. Eight workers are withi
 
 `CpuFrame(..., Keys::Skip)` writes no tile key. Only a later lookup needs one, and the first cost
 run put them at 3 to 7% of coverage. A step built that way answers false to `keyed()`: all its keys
-are zero, so they equal any other such step's, and nothing may look up in it or from it. The
-default still writes them. `n5-cpu-cost` rows carry both (`sizes_ns`, `keyless_ns`).
+are zero, and `rebase()` treats an all-zero key as proving nothing, so two such steps never match.
+The default still writes them. `n5-cpu-cost` pairs the two in rows of their own (`keyed_ns`,
+`keyless_ns`).
 
 `n5-cpu-pairs` answers whether tile reuse is worth building on the CPU. It opens the packages of
 three animated videos and one illustration, describes frames i−1 and i as the loop would (strokes,

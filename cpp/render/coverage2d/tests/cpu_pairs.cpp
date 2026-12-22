@@ -1,6 +1,6 @@
 // What P costs on real videos, and how much of it lies in tiles the
 // frame before already holds. "check" compares both frames of every pair
-// with F and reads no clock. "cost" requires a booked, locked, quiet host.
+// with F and reports no time. "cost" requires a booked, locked, quiet host.
 #include "cpu_quiet.h"
 
 #include <flatbuffers/flatbuffers.h>
@@ -57,14 +57,17 @@ void measure(const std::string& dir, const Pair& pair, bool timed, std::ostream&
     }, .05f, lists);
     Output ref;
     oracle.render(lists.steps.at(0), ref);
-    CpuFrame frame(f, kWidth, kHeight, resources);
-    const auto& step = frame.sizes(0, exec);
-    require(step.view().index.size() == ref.index.size(), "wrong tile count");
-    for (size_t t = 0; t < ref.index.size(); ++t)
-      require(step.view().index[t].key == ref.index[t].key && canonical(step.view().tile(t)) == canonical(ref.view().tile(t)),
-              "P differs from F");
-    const auto y = step.finish();
-    require(y.pixels == ref.pixels && y.entity == ref.entity, "P's pixels differ from F's");
+    for (Keys keys : {Keys::Write, Keys::Skip}) {
+      CpuFrame frame(f, kWidth, kHeight, resources, .05f, keys);
+      const auto& step = frame.sizes(0, exec);
+      const bool keyed = keys == Keys::Write;
+      require(step.keyed() == keyed && step.view().index.size() == ref.index.size(), "wrong mode or tile count");
+      for (size_t t = 0; t < ref.index.size(); ++t)
+        require(step.view().index[t].key == (keyed ? ref.index[t].key : Key{}) &&
+                canonical(step.view().tile(t)) == canonical(ref.view().tile(t)), "P differs from F");
+      const auto y = step.finish();
+      require(y.pixels == ref.pixels && y.entity == ref.entity, "P's pixels differ from F's");
+    }
     return ref.index;
   };
   const auto held = expected(before), index = expected(now);
@@ -87,11 +90,10 @@ void measure(const std::string& dir, const Pair& pair, bool timed, std::ostream&
   };
   label() << " exact=1 draws=" << draws << " clear=" << clear << " strokes=" << strokes << " tiles=" << index.size()
           << " busy=" << busy_tiles << " same_key=" << same << " whole_frame_same=" << whole << '\n';
-  if (!timed) return;
 
   Guard guard;
-  guard.begin();
-  for (int lap = 0; lap < 15; ++lap) {
+  if (timed) guard.begin();
+  for (int lap = 0; lap < (timed ? 15 : 1); ++lap) {  // check runs the same code, and reports no time
     // The worker comes from the frame before, as in a run of frames.
     auto build = [&](Keys keys, CpuProfile* profile, auto&& read) {
       CpuFrame last(before, kWidth, kHeight, resources, .05f, keys);
@@ -114,11 +116,13 @@ void measure(const std::string& dir, const Pair& pair, bool timed, std::ostream&
         if (held[t].key == index[t].key) hit += p.tile_ns[t];
       }
     });
+    require(all > 0 && hit <= all && (!whole || hit == all), "bad tile times");
+    if (!timed) continue;
     label() << " lap=" << lap << " sizes_ns=" << ns[0] << " keyless_ns=" << ns[1] << " geometry_ns=" << p.geometry_ns
             << " lists_ns=" << p.lists_ns << " tiles_ns=" << p.tiles_ns << " pack_ns=" << p.pack_ns
             << " key_replay_ns=" << p.key_replay_ns << " tile_sum_ns=" << all << " same_key_tile_ns=" << hit << '\n';
   }
-  guard.check();
+  if (timed) guard.check();
 }
 }  // namespace
 

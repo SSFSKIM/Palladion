@@ -206,6 +206,20 @@ TEST(CoverageCpu, KeysAreOnlyWrittenOnRequest) {
   }
   EXPECT_EQ(p.finish().pixels, k.finish().pixels);
   EXPECT_EQ(p.finish().entity, k.finish().entity);
+  // Another picture with the same entries and flags in some tile.
+  b.transform[4] += .25f;
+  DescriptionBuilder moved;
+  moved.view(view);
+  moved.overlay_step({a, b});
+  CpuFrame other(moved.finish(), 80, 80, {}, .05f, Keys::Skip);
+  const auto& o = other.sizes(0, worker);
+  size_t proven = 0;
+  for (size_t t = 0; t < p.view().index.size(); ++t) {
+    EXPECT_FALSE(rebase(o.view(), p.view(), t)) << t;
+    EXPECT_FALSE(rebase(p.view(), p.view(), t)) << t;
+    proven += rebase(k.view(), k.view(), t).has_value();
+  }
+  EXPECT_GT(proven, 0u);
 }
 
 // Same tile count in another shape, then back: positions, not counts,
