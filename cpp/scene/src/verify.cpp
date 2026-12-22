@@ -81,17 +81,16 @@ std::vector<VerifyMode> all_modes() {
 }
 
 std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const VerifyMode& mode, std::int64_t first,
-                                   std::int64_t last, ir::Diagnostics& diagnostics, std::span<const double> inputs) {
+                                   std::int64_t last, ir::Diagnostics& diagnostics) {
   OpenOptions options;
   options.every_step_varies = mode.every_step_varies;
-  options.inputs.assign(inputs.begin(), inputs.end());
   const auto opened = OpenedScene::open(std::vector<std::uint8_t>(package.begin(), package.end()), diagnostics, options);
   if (!opened) return std::nullopt;
   // The oracle: the bytes parsed a second time, a second evaluator.
   const std::vector<std::uint8_t> copy(package.begin(), package.end());
   auto container = ir::parse_container(copy, ir::Verify::Full, diagnostics);
   if (!container) return std::nullopt;
-  auto oracle = eval::SceneEvaluator::create(*container, diagnostics, inputs);
+  auto oracle = eval::SceneEvaluator::create(*container, diagnostics);
   if (!oracle) return std::nullopt;
 
   if (last < 0) last = std::max(opened->duration(), first + 1);  // a scene of no length still has frame 0
@@ -355,7 +354,7 @@ std::optional<SheetResult> contact_sheet(std::span<const std::uint8_t> package, 
   r.realized_paths = realized.paths.size();
   for (const Draw2* x : realized.draws) r.referenced_draws += drawn.count(x);
   for (const Path32* x : realized.paths) r.referenced_paths += named.count(x);
-  // (2) The same package and inputs again.
+  // (2) The same package again.
   const std::uint64_t opened_before = cache.counts().opened, made_before = opened->slot_counts().made;
   const auto again = cache.open(package, diagnostics);
   if (!again) return std::nullopt;

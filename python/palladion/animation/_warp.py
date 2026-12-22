@@ -329,7 +329,7 @@ def affine_map(roots) -> bool:
     inf = float("inf")
     memo: dict[int, float] = {}
     Op = X.Op
-    leaf = {Op.Const, Op.Time, Op.RuntimeInput, Op.Read, Op.LoopIndex, Op.LoopState}
+    leaf = {Op.Const, Op.Time, Op.Read, Op.LoopIndex, Op.LoopState}
 
     def degree(e) -> float:
         if not isinstance(e, X.Expr):
