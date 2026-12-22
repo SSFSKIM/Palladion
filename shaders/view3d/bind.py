@@ -32,8 +32,7 @@ def generate(old, out):
     # The GPU tool's include path is shaders/gpu only. Keep the relative includes
     # local to this directory; use the same sources for the depth and half helpers.
     (out / "palladion").mkdir(exist_ok=True)
-    for name in ("msaa", "light32"):
-        emit(f"palladion/{name}", (old / f"../common/palladion/{name}.slang").read_text())
+    emit("palladion/msaa", (old / "../common/palladion/msaa.slang").read_text())
     emit("half16", (old / "half16.slang").read_text())
     for name in ("list", "depth", "card_map"):
         emit("tier1_" + name, read(name))
