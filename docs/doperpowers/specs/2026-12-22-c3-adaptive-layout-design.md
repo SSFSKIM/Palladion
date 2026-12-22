@@ -1,6 +1,6 @@
 # Adaptive layout: a revision refits the picture
 
-Status: draft for the owner. Nothing here is built except a prototype. Parent: workstream 4 of `docs/doperpowers/plans/2026-12-05-p1-c3-authoring-math-charts.md` ("Production readiness beyond Phase 1").
+Status: approved by the owner on 2026-12-22, as designed: content that cannot fit stops the build, and live ranges are the second stage. Parent: workstream 4 of `docs/doperpowers/plans/2026-12-05-p1-c3-authoring-math-charts.md` ("Production readiness beyond Phase 1").
 
 ## Purpose
 
