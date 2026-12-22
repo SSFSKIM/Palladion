@@ -1,0 +1,221 @@
+"""C7's `master-check`: a finished video of more than eight minutes, made as an author makes one and read back.
+
+Builds a 60 fps scene whose narration is the repository's two locked takes in turn (nothing is synthesized), runs
+`scene.py --encode`, and holds the delivered files to what the package says:
+- the picture: every frame, HEVC as `hvc1`, at the package's rate; the sound: 48 kHz stereo, exactly as long;
+- each take: a passage from its middle found in the decoded sound within one sample of the clip's solved start;
+- the loudness: -14 LUFS within 1, true peak at most -0.5 dBTP after the codec;
+- the captions: every spoken word once and in order, each caption at its first word's time;
+- `palladion master` alone, with no Python on the path, gives the same captions and as many frames;
+- a master killed while it works leaves the previous video as it was;
+- a caption-only change of the package is refused where the caller asked for the old one.
+
+    python3 cpp/media/tests/master_check.py --out DIR [--minutes 8.2] [--preset preview] [--size 640x360]
+
+Runs a daemon of its own. Writes DIR/master-check.json (what was measured, times included); the videos stay in a
+scratch directory. Exit 0 when everything holds.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[3]
+BIN = ROOT / "build" / "release" / "bin"
+TAKES = [ROOT / "examples/foundation_seams/scene.lock/assets/narr/seams.json",
+         ROOT / "examples/circle_area/scene.lock/assets/narr/area.json"]
+FLICKS, RATE = 705_600_000, 48_000
+
+SCENE = '''
+import json, sys
+from pathlib import Path
+import palladion as P
+
+plan = json.loads(Path(__file__).with_name("plan.json").read_text())
+s = P.Scene(fps=60)
+beats = []
+for i, spec in enumerate(plan):
+    spec = dict(spec)
+    n = s.narrate(f"narr/s{i:02d}", spec.pop("text"), key=f"part {i}", **spec)
+    square = P.Square(side_length=1 + i % 3, color=P.BLUE if i % 2 else P.YELLOW, key=f"square{i}")
+    beats += [P.Parallel(n, P.Sequential(P.Create(square, run_time=2.0), P.FadeOut(square, run_time=1.0))),
+              P.Wait(0.35)]
+s.timeline = P.Sequential(*beats)
+if __name__ == "__main__":
+    P.run(s)
+'''
+
+
+def tool(name: str) -> str:
+    install = os.environ.get("PALLADION_INSTALL")
+    return str(Path(install) / "bin" / name) if install else name
+
+
+def out_of(cmd, **kw) -> subprocess.CompletedProcess:
+    p = subprocess.run([str(c) for c in cmd], capture_output=True, **kw)
+    if p.returncode:
+        sys.exit(f"{cmd[0]} failed ({p.returncode}): {p.stderr[-3000:]!r}")
+    return p
+
+
+def pcm(file) -> np.ndarray:
+    return np.frombuffer(out_of([tool("ffmpeg"), "-v", "error", "-i", file, "-map", "0:a:0", "-af", "pan=mono|c0=c0",
+                                 "-ar", RATE, "-f", "f32le", "-"]).stdout, np.float32)
+
+
+def clips(package: Path):
+    """(frames, flicks per frame, [(start flicks, blob, words, text)])."""
+    sys.path.insert(0, str(ROOT / "python"))
+    from palladion.ir import schema_fb as fb
+    from palladion.ir.container import read
+    pkg = fb.ScenePackage.GetRootAs(read(package.read_bytes()).ir)
+    frame = FLICKS * pkg.FrameRate().Den() // pkg.FrameRate().Num()
+    comp, solved = pkg.Composition(), pkg.Baked()
+    out = []
+    for i in range(comp.NarrationsLength()):
+        n = comp.Narrations(i)
+        digest = bytes(pkg.Blobs(n.Blob()).Digest().Bytes())
+        words = [(w.C0(), w.C1(), w.T0(), w.T1()) for w in map(n.Words, range(n.WordsLength()))]
+        out.append((solved.Solved(n.Interval()).Start() * frame, digest.hex(), words, n.Text().decode()))
+    return solved.Solved(comp.Timing().Root()).End(), frame, sorted(out)
+
+
+def lag(sound: np.ndarray, take: np.ndarray, start: int) -> int:
+    """Where a second from the middle of `take` lies in `sound`, from where a start at `start` puts it, in samples."""
+    at, n, reach = len(take) // 2, RATE, 2000
+    a, b = take[at:at + n], sound[start + at - reach:start + at + n + reach]
+    return int(np.argmax(np.correlate(b, a, "valid"))) - reach
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", required=True, type=Path)
+    ap.add_argument("--minutes", type=float, default=8.2)
+    ap.add_argument("--preset", default="preview")
+    ap.add_argument("--size", default="640x360")
+    a = ap.parse_args()
+    a.out.mkdir(parents=True, exist_ok=True)
+    scratch = Path(tempfile.mkdtemp(prefix="pld-master-"))
+    env = {**os.environ, "PALLADION_RUNTIME_DIR": str(scratch / "run"), "PALLADION_CACHE_DIR": str(scratch / "cache"),
+           "PALLADION_DAEMON": str(BIN / "palladiond")}
+    failed: list[str] = []
+
+    def hold(ok: bool, what: str) -> None:
+        print(("ok    " if ok else "FAIL  ") + what, flush=True)
+        if not ok:
+            failed.append(what)
+
+    try:
+        (scratch / "run").mkdir(mode=0o700)
+        entries = [json.loads(t.read_text()) for t in TAKES]
+        plan, length = [], 0.0
+        while length < a.minutes * 60:
+            e = entries[len(plan) % 2]
+            plan.append(e["request"]["spec"])
+            length += e["media"]["duration_flicks"] / FLICKS + 0.35
+        (scratch / "palladion.json").write_text('{"format": "palladion.project/1", "project": "palladion-master-check"}\n')
+        lock = scratch / "scene.lock"
+        (lock / "assets/narr").mkdir(parents=True)
+        (lock / "lock.json").write_text('{"format": "palladion.lock/1", "project": "palladion-master-check", "scene": "scene"}\n')
+        for i in range(len(plan)):
+            shutil.copy(TAKES[i % 2], lock / f"assets/narr/s{i:02d}.json")
+        (scratch / "plan.json").write_text(json.dumps(plan))
+        (scratch / "scene.py").write_text(SCENE)
+        out = scratch / "out"
+        t0 = time.perf_counter()
+        p = subprocess.run([sys.executable, str(scratch / "scene.py"), "--encode", "--out", str(out), "--preset", a.preset,
+                            "--size", a.size], env=env, capture_output=True, text=True)
+        if p.returncode:
+            sys.exit(f"scene.py --encode exited {p.returncode}:\n{p.stderr[-4000:]}")
+        report = json.loads((out / "report.json").read_text())
+        jobs = {j["job"]: j for j in report["jobs"]}
+        video, vtt, package = out / "scene.mp4", out / "scene.vtt", out / "scene.pldn"
+        frames, frame, spoken = clips(package)
+        seconds = frames * frame / FLICKS
+        hold(seconds >= a.minutes * 60, f"{seconds / 60:.2f} minutes, {frames} frames, {len(spoken)} takes")
+
+        probe = json.loads(out_of([tool("ffprobe"), "-v", "error", "-show_streams", "-count_packets", "-of", "json",
+                                   video]).stdout)["streams"]
+        v = next(s for s in probe if s["codec_type"] == "video")
+        s = next(s for s in probe if s["codec_type"] == "audio")
+        hold((v["codec_name"], v["codec_tag_string"], v["avg_frame_rate"], int(v["nb_read_packets"])) ==
+             ("hevc", "hvc1", "60/1", frames), f"picture: {v['codec_name']} {v['codec_tag_string']} "
+             f"{v['avg_frame_rate']} fps, {v['nb_read_packets']} frames, transfer {v.get('color_transfer')}")
+        hold(abs(float(v["duration"]) - seconds) < 1e-3 and abs(float(s["duration"]) - seconds) < 1e-3 and
+             (s["codec_name"], s["sample_rate"], s["channels"]) == ("aac", "48000", 2),
+             f"sound: {s['codec_name']} {s['sample_rate']} x{s['channels']}, {s['duration']} s beside {v['duration']} s")
+
+        sound = pcm(video)
+        store = Path(out_of([BIN / "palladion", "blob-root"], env=env).stdout.decode().strip())
+        takes = {d: pcm(store / "sha256" / d[:2] / d) for d in {c[1] for c in spoken}}
+        lags = [lag(sound, takes[d], round(start * RATE / FLICKS)) for start, d, _, _ in spoken]
+        hold(all(abs(x) <= 1 for x in lags), f"takes off their solved starts by {lags} samples")
+
+        meter = out_of([tool("ffmpeg"), "-hide_banner", "-nostats", "-i", video, "-map", "0:a:0", "-af",
+                        "ebur128=peak=true:framelog=quiet", "-f", "null", "-"]).stderr.decode()
+        loud = float(re.findall(r"I:\s*(-?[\d.]+) LUFS", meter)[-1])
+        peak = float(re.findall(r"Peak:\s*(-?[\d.]+) dBFS", meter)[-1])
+        hold(abs(loud + 14) <= 1 and peak <= -0.5, f"{loud} LUFS, peak {peak} dBTP")
+
+        text = vtt.read_text()
+        cues = re.findall(r"(\d\d):(\d\d):(\d\d)\.(\d{3}) --> (\d\d):(\d\d):(\d\d)\.(\d{3})\n((?:.+\n)+)", text)
+        at = [int(h) * 3600 + int(m) * 60 + int(x) + int(ms) / 1000 for h, m, x, ms, *_ in cues]
+        words = [w for c in cues for w in c[8].split()]
+        want = [(start + t0, text[c0:c1]) for start, _, ws, text in spoken for c0, c1, t0, _ in ws]
+        hold(words == [w for _, w in want], f"{len(cues)} captions say the {len(want)} words in order")
+        k, off = 0, 0.0
+        for t, c in zip(at, cues, strict=True):
+            off = max(off, abs(t - want[k][0] / FLICKS))
+            k += len(c[8].split())
+        hold(off <= 0.00051, f"each at its first word, at most {off * 1000:.2f} ms off")
+
+        bare = {**env, "PATH": "/nonexistent"}
+        alone = scratch / "alone"
+        alone.mkdir()
+        n = out_of([BIN / "palladion", "master", package, "--preset", a.preset, "--size", a.size, "--out",
+                    alone / "again.mp4", "--json"], env=bare)
+        again = json.loads(n.stdout)
+        hold(again["ok"] and again["encode"]["frames"] == frames and (alone / "again.vtt").read_bytes() == vtt.read_bytes(),
+             "palladion master with no Python: the same captions, as many frames")
+
+        before = video.read_bytes()
+        q = subprocess.Popen([str(BIN / "palladion"), "master", str(package), "--preset", a.preset, "--size", a.size,
+                              "--out", str(video)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(1.0)
+        q.send_signal(signal.SIGKILL)
+        killed = q.wait() == -signal.SIGKILL
+        hold(killed and video.read_bytes() == before and vtt.exists(), "a master killed at work leaves the previous video")
+
+        r = subprocess.run([str(BIN / "palladion"), "master", str(package), "--out", str(video), "--package-hash",
+                            "0" * 64], env=env, capture_output=True, text=True)
+        hold(r.returncode == 1 and "PACKAGE_CHANGED" in r.stderr and video.read_bytes() == before,
+             "another package than the caller's is refused")
+
+        measured = {"minutes": seconds / 60, "frames": frames, "wall_seconds": time.perf_counter() - t0,
+                    "encode": jobs["encode"], "master": jobs["master"], "video_bytes": len(before), "failed": failed}
+        (a.out / "master-check.json").write_text(json.dumps(measured, indent=2) + "\n")
+        shutil.copy(vtt, a.out / "scene.vtt")
+        m = jobs["master"]
+        print(f"encode {jobs['encode']['seconds']} s, mix {m['mix_seconds']} s, join {m['join_seconds']} s, "
+              f"master {m['seconds']} s")
+    finally:
+        subprocess.run([str(BIN / "palladion"), "daemon", "stop"], env=env, capture_output=True)
+        shutil.rmtree(scratch, ignore_errors=True)
+    print("failed: " + "; ".join(failed) if failed else "master-check: all held")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

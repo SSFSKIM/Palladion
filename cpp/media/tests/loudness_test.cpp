@@ -8,6 +8,9 @@
 #include <fstream>
 #include <random>
 
+#include <stdlib.h>
+#include <unistd.h>
+
 using namespace palladion::media;
 
 namespace {
@@ -40,7 +43,8 @@ double number(const std::string& text, const std::string& after) {
 TEST(Loudness, AgreesWithFfmpegsMeter) {
     for (uint32_t channels : {1u, 2u}) {
         const std::vector<float> s = bursts(20, channels);
-        const std::string file = ::testing::TempDir() + "pld_loudness_" + std::to_string(channels) + ".f32";
+        std::string file = ::testing::TempDir() + "pld_loudness_XXXXXX";  // this run's own
+        ::close(::mkstemp(file.data()));
         std::ofstream(file, std::ios::binary)
             .write(reinterpret_cast<const char*>(s.data()), std::streamsize(s.size() * sizeof(float)));
         // One channel is measured as the two equal ones it is played as.
@@ -48,6 +52,7 @@ TEST(Loudness, AgreesWithFfmpegsMeter) {
                                 {"-hide_banner", "-nostats", "-f", "f32le", "-ar", "48000", "-ch_layout",
                                  channels == 1 ? "mono" : "stereo", "-i", file, "-af",
                                  std::string(channels == 1 ? "pan=stereo|c0=c0|c1=c0," : "") + "ebur128=peak=true:framelog=quiet", "-f", "null", "-"});
+        ::unlink(file.c_str());
         ASSERT_EQ(r.status, 0) << r.err;
         const Loudness l = measure(s, channels);
         EXPECT_NEAR(l.integrated, number(r.err, "I:"), 0.1) << channels;

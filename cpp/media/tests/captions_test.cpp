@@ -105,6 +105,32 @@ TEST(Captions, WideTextWithoutSpacesIsCutByWidth) {
     EXPECT_LT(cs[1].start, 12 * kS);
 }
 
+TEST(Captions, SentencesOfAnUnspacedParagraphAreSeen) {
+    // Ten characters and a full stop, seven and a comma, ten: one word to the aligner.
+    const std::string ten = "円円円円円円円円円円", seven = "円円円円円円円";
+    Utterance u{ten + "。" + seven + "、" + ten + " 3.14", {{0, 29, 0, 9 * kS}, {30, 34, 9 * kS, 10 * kS}}, 0};
+    const std::vector<Caption> cs = captionsOf({&u, 1}, 20 * kS);
+    holds(cs, 20 * kS);
+    ASSERT_EQ(cs.size(), 2u);
+    EXPECT_EQ(cs[0].lines, std::vector<std::string>{ten + "。"});
+    EXPECT_EQ(cs[1].lines.back(), "円円円円円円円円円円 3.14") << "a number is not a sentence's end";
+}
+
+TEST(Captions, WordsWithNoTimeOfTheirOwnStillGetTheirCaptions) {
+    // Six words of 40 columns at one instant, then one at the very end.
+    Utterance u;
+    for (uint32_t i = 0; i < 6; ++i) {
+        u.text += (i ? " " : "") + std::string(40, 'x');
+        u.words.push_back({i * 41, i * 41 + 40, kS, kS});
+    }
+    u.text += " end";
+    u.words.push_back({246, 249, 2 * kS, 2 * kS});
+    const std::vector<Caption> cs = captionsOf({&u, 1}, 2 * kS);
+    EXPECT_GE(cs.size(), 4u);
+    holds(cs, 2 * kS);
+    EXPECT_EQ(joined(cs), u.text);
+}
+
 TEST(Captions, HangulCountsTwoColumns) {
     EXPECT_EQ(columnsOf("원의 넓이"), 9);
     EXPECT_EQ(columnsOf("r²"), 2);

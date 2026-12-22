@@ -7,6 +7,9 @@
 //   palladion sheet  <package> [--preset NAME] [--size WxH] [--out PNG] [--no-cache]
 //   palladion encode <package> [--preset NAME] [--size WxH] [--out FILE] [--sink hardware|readback|nv12]
 //                    [--frames LIST] [--no-cache] [--cache-write]
+//   palladion master <package> [--preset NAME] [--size WxH] [--out FILE] [--sink hardware|readback]
+//                    [--loudness LUFS] [--no-cache] [--cache-write] [--json]
+//                    [--project DIR] [--package-hash HEX]
 //   palladion frame  <package> --preset NAME [--size WxH] --frame DESCRIPTOR --png PATH [--no-cache]
 //   palladion keys   <package> --preset NAME [--size WxH] --frames FILE
 //   palladion lint   <package>
@@ -22,6 +25,11 @@
 // "tier1": whether the frame ran the 3D pass, as in frame's JSON.
 // encode writes a video (default <package>.mp4 from the hardware sink, <package>.mkv from the
 // readback sink, lossless) and FILE.json listing each frame's render key.
+// master writes the finished video (master.h): what encode writes, with the package's narration
+// mixed in at -14 LUFS (or --loudness), and FILE's name with .vtt beside it, the captions, when
+// the narration has words. It needs the package's narration in the blob store. --json prints
+// what it did as one JSON object; --project names the project whose cache it uses (default: the
+// package's); --package-hash refuses a file that holds another package than the caller built.
 // frame renders one frame, by its index, to a PNG and prints {"frame", "index", "png",
 // "frame_key", "render_key", "render_epoch", "preset_key", "source", "tier1"}; DESCRIPTOR is an
 // index or a descriptor of the index form {"v": 1, "frame": N} (an anchor is resolved by keys,
@@ -62,7 +70,9 @@
 #include <flatbuffers/flatbuffers.h>
 
 #include "args.h"
+#include "job_io.h"
 #include "json.h"
+#include "master.h"
 #include "palladion/daemon/cli/client.h"
 #include "palladion/daemon/jobs/schema_id.h"
 #include "palladion/daemon/jobs/wire/jobs_generated.h"
@@ -73,6 +83,8 @@ namespace fs = std::filesystem;
 
 namespace {
 
+using namespace cli::io;
+
 constexpr int kOk = 0, kError = 1, kUsage = 2, kDaemon = 3;
 
 const char* kUsageText =
@@ -81,6 +93,8 @@ const char* kUsageText =
     "       palladion sheet  <package> [--preset NAME] [--size WxH] [--out PNG] [--no-cache]\n"
     "       palladion encode <package> [--preset NAME] [--size WxH] [--out FILE] [--sink hardware|readback|nv12] "
     "[--frames LIST] [--no-cache] [--cache-write]\n"
+    "       palladion master <package> [--preset NAME] [--size WxH] [--out FILE] [--sink hardware|readback] "
+    "[--loudness LUFS] [--no-cache] [--cache-write] [--json] [--project DIR] [--package-hash HEX]\n"
     "       palladion frame  <package> --preset NAME [--size WxH] --frame DESCRIPTOR --png PATH [--no-cache]\n"
     "       palladion keys   <package> --preset NAME [--size WxH] --frames FILE\n"
     "       palladion lint   <package>\n"
@@ -105,6 +119,10 @@ struct Args {
   double wait = 10;
   std::int64_t frame = -1;
   std::vector<std::uint32_t> at;  // x, y pairs
+  fs::path project;               // master
+  std::string expected_hash;      // master
+  double loudness = -14;          // master
+  bool json = false;              // master
 };
 
 std::uint32_t positive(const std::string& s, const std::string& what) {
@@ -126,6 +144,16 @@ Args parse(int argc, char** argv) {
     else if (s == "--no-cache") a.cache = false;
     else if (s == "--cache-write") a.cache_write = true;
     else if (s == "--png") a.png = value();
+    else if (s == "--project") a.project = fs::absolute(value()).lexically_normal();
+    else if (s == "--package-hash") a.expected_hash = value();
+    else if (s == "--json") a.json = true;
+    else if (s == "--loudness") {
+      const std::string v = value();
+      char* end = nullptr;
+      a.loudness = std::strtod(v.c_str(), &end);
+      if (v.empty() || *end || !(a.loudness >= -40 && a.loudness <= -5))
+        throw Usage("--loudness takes LUFS from -40 to -5, got " + v);
+    }
     else if (s == "--sink") {
       a.sink = value();
       if (a.sink != "hardware" && a.sink != "readback" && a.sink != "nv12")
@@ -187,7 +215,7 @@ Args parse(int argc, char** argv) {
     a.sub = pos[1];
   } else if (a.command == "render" || a.command == "sheet" || a.command == "keys" || a.command == "lint" ||
              a.command == "dump" || a.command == "blobs" || a.command == "pick" || a.command == "encode" ||
-             a.command == "frame") {
+             a.command == "frame" || a.command == "master") {
     if (pos.size() != 2) throw Usage("palladion " + a.command + " takes one package");
     a.package = fs::absolute(pos[1]).lexically_normal();
   } else {
@@ -233,19 +261,6 @@ std::vector<std::pair<cli::json::Value, cli::args::FrameDescriptor>> descriptors
   return out;
 }
 
-std::string escape(const std::string& s) {
-  std::string o = "\"";
-  for (char c : s) {
-    if (c == '"' || c == '\\') o += '\\', o += c;
-    else if (static_cast<unsigned char>(c) < 0x20) {
-      char b[8];
-      std::snprintf(b, sizeof b, "\\u%04x", c);
-      o += b;
-    } else o += c;
-  }
-  return o + "\"";
-}
-
 // A descriptor written back as it was given, with its fields in the order of the file's keys.
 std::string write_json(const cli::json::Value& v) {
   using T = cli::json::Value::Type;
@@ -269,35 +284,6 @@ std::string write_json(const cli::json::Value& v) {
   return "null";
 }
 
-// The outcome's diagnostics, printed as file:line: severity CODE: message (fix); true when ok.
-bool print_outcome(const W::Outcome* o) {
-  if (o && o->diagnostics())
-    for (const auto* d : *o->diagnostics()) {
-      std::string error;
-      auto v = cli::json::parse(d->string_view(), error);
-      if (!v) {
-        std::fprintf(stderr, "%s\n", d->c_str());
-        continue;
-      }
-      auto str = [&](const char* k) { const auto* x = v->get(k); return x ? x->text : std::string(); };
-      const auto* line = v->get("line");
-      std::string where = str("file").empty() ? "" : str("file") + ":" + (line ? line->text : "0") + ": ";
-      std::fprintf(stderr, "%s%s %s: %s%s\n", where.c_str(), str("severity").c_str(), str("code").c_str(),
-                   str("message").c_str(), str("fix").empty() ? "" : (" (" + str("fix") + ")").c_str());
-    }
-  return o && o->ok();
-}
-
-template <class T>
-const T* reply_as(const cli::Reply& r) {
-  flatbuffers::Verifier v(r.payload.data(), r.payload.size());
-  if (!v.VerifyBuffer<T>(nullptr)) throw cli::DaemonError("the daemon's reply does not verify");
-  return flatbuffers::GetRoot<T>(r.payload.data());
-}
-// The reply must outlive the table read from it.
-template <class T>
-const T* reply_as(const cli::Reply&&) = delete;
-
 flatbuffers::Offset<W::RenderSettings> settings(flatbuffers::FlatBufferBuilder& b, const Args& a) {
   return W::CreateRenderSettingsDirect(b, a.preset.c_str(), a.width, a.height);
 }
@@ -308,10 +294,6 @@ fs::path project_of(const fs::path& p) {
     if (d == d.parent_path()) break;
   }
   return p.parent_path();
-}
-
-std::vector<std::uint8_t> bytes(flatbuffers::FlatBufferBuilder& b) {
-  return {b.GetBufferPointer(), b.GetBufferPointer() + b.GetSize()};
 }
 
 int render(cli::Client& c, const Args& a) {
@@ -545,7 +527,8 @@ int main(int argc, char** argv) {
   try {
     cli::ClientOptions o;
     if (!a.package.empty())
-      o.roots = cli::Roots::for_project(project_of(a.package), a.package.parent_path(), a.blob_root);
+      o.roots = cli::Roots::for_project(a.project.empty() ? project_of(a.package) : a.project,
+                                        a.package.parent_path(), a.blob_root);
     cli::Client c(o);
     if (a.command == "render") return render(c, a);
     if (a.command == "sheet") return sheet(c, a);
@@ -556,6 +539,19 @@ int main(int argc, char** argv) {
     if (a.command == "pick") return pick(c, a);
     if (a.command == "encode") return encode(c, a);
     if (a.command == "frame") return frame(c, a);
+    if (a.command == "master") {
+      if (a.sink == "nv12") throw Usage("palladion master writes a video: --sink takes hardware or readback");
+      cli::MasterOptions m;
+      m.package = a.package;
+      m.out = a.out.empty() ? a.package.parent_path() / a.package.stem().concat(a.sink == "readback" ? ".mkv" : ".mp4")
+                            : fs::absolute(a.out).lexically_normal();
+      m.blobs = o.roots.blobs;
+      m.package_hash = a.expected_hash;
+      m.preset = a.preset, m.width = a.width, m.height = a.height;
+      m.sink = a.sink, m.cache = a.cache, m.cache_write = a.cache_write;
+      m.loudness = a.loudness, m.json = a.json;
+      return cli::master(c, m) ? kOk : kError;
+    }
     return daemon(c, a);
   } catch (const Usage& u) {
     std::fprintf(stderr, "palladion: %s\n%s", u.what(), kUsageText);

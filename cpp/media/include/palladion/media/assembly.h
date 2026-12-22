@@ -23,8 +23,8 @@ struct Stem {
     std::string name;                 // for messages; `file` when empty
 };
 
-// The whole mix takes one gain to `loudness`, then a true-peak limiter: nothing in it moves against the rest. A silent
-// mix takes none, and none takes more than `mostGainDb`, so a near-silent track is not raised into noise.
+// The whole mix takes one gain to `loudness`, then a true-peak limiter: nothing in it moves against the rest. A mix
+// with no measurable loudness takes none, and none takes more than `mostGainDb`, so a near-silent track is not raised into noise.
 struct MixOptions {
     double loudness = -14;     // LUFS, integrated
     double truePeakDb = -1;    // dBTP, before the audio codec

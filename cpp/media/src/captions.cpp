@@ -52,11 +52,13 @@ int width(std::span<const char32_t> cs) {
     return w;
 }
 
+constexpr std::u32string_view kClosing = U"\"')]}\u2019\u201D\u300D\u300F\uFF09";
+constexpr std::u32string_view kFullWidthMarks = U"\u3002\u3001\uFF01\uFF1F\uFF0C\uFF1B\uFF1A";
+
 enum Break { kWord = 0, kClause = 1, kSentence = 2 };
 
 // What follows a piece that ends in `cs`, seen past closing quotes and brackets.
 Break breakAfter(std::span<const char32_t> cs) {
-    static constexpr std::u32string_view kClosing = U"\"')]}\u2019\u201D\u300D\u300F\uFF09";
     while (!cs.empty() && kClosing.find(cs.back()) != std::u32string_view::npos) cs = cs.first(cs.size() - 1);
     if (cs.empty()) return kWord;
     static constexpr std::u32string_view kEnds = U".!?\u2026\u3002\uFF01\uFF1F", kPauses = U",;:\u2014\u2013\u3001\uFF0C\uFF1B\uFF1A";
@@ -86,13 +88,16 @@ std::vector<Piece> piecesOf(const Utterance& u, int columns) {
             size_t n = 0;
             int cols = 0;
             size_t punctuation = 0;  // the end of the last clause that fits
+            bool ended = false;      // at a mark of a script written without spaces, which always ends a piece
             while (i + n < all.size() && cols + width(all[i + n]) <= columns) {
                 cols += width(all[i + n]);
+                if (ended && kClosing.find(all[i + n]) == std::u32string_view::npos) break;
+                ended |= kFullWidthMarks.find(all[i + n]) != std::u32string_view::npos;
                 ++n;
                 if (breakAfter(all.subspan(i, n)) != kWord) punctuation = n;
             }
             n = std::max<size_t>(n, 1);
-            if (i + n < all.size() && punctuation) n = punctuation;
+            if (i + n < all.size() && punctuation && !ended) n = punctuation;
             const std::span<const char32_t> part = all.subspan(i, n);
             Piece p;
             p.text.assign(part.begin(), part.end());
@@ -188,9 +193,20 @@ std::vector<Caption> captionsOf(std::span<const Utterance> utterances, int64_t v
             out.push_back(std::move(cap));
         }
     }
+    // On the file's millisecond grid, where every caption starts after the one before it and in time to be seen: words
+    // may share a time (a sign the aligner gave none), and rounding may make two starts one.
+    constexpr int64_t kMs = kFlicksPerSecond / 1000;
+    const int64_t end = videoEnd / kMs * kMs;
     for (size_t i = 0; i < out.size(); ++i) {
-        const int64_t limit = i + 1 < out.size() ? std::min(videoEnd, out[i + 1].start) : videoEnd;
-        out[i].end = std::max(out[i].start, std::min(out[i].end, limit));
+        out[i].start = (out[i].start + kMs / 2) / kMs * kMs;
+        out[i].end = (out[i].end + kMs / 2) / kMs * kMs;
+        if (i) out[i].start = std::max(out[i].start, out[i - 1].start + kMs);
+    }
+    for (size_t i = out.size(); i-- > 0;)
+        out[i].start = std::max<int64_t>(0, std::min(out[i].start, (i + 1 < out.size() ? out[i + 1].start : end) - kMs));
+    for (size_t i = 0; i < out.size(); ++i) {
+        const int64_t limit = i + 1 < out.size() ? std::min(end, out[i + 1].start) : end;
+        out[i].end = std::max(out[i].start + kMs, std::min(out[i].end, limit));
     }
     return out;
 }
@@ -206,9 +222,7 @@ std::string webVtt(std::span<const Caption> captions) {
     const auto ms = [](int64_t flicks) { return (flicks + 352'800) / 705'600; };
     std::string o = "WEBVTT\n";
     for (const Caption& c : captions) {
-        // A cue lasts at least a millisecond, or a reader drops it with its words.
-        const int64_t t0 = ms(c.start), t1 = std::max(ms(c.end), t0 + 1);
-        o += "\n" + stamp(t0) + " --> " + stamp(t1) + "\n";
+        o += "\n" + stamp(ms(c.start)) + " --> " + stamp(ms(c.end)) + "\n";
         for (const std::string& line : c.lines) {
             for (char ch : line) {
                 if (ch == '&') o += "&amp;";

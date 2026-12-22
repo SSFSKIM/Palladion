@@ -118,10 +118,11 @@ bool sameParameters(const AssemblyRequest& q, bool* hevc, std::string* error) {
 // Reads back what was written: every frame at n / rate, and the sound as long as the mix.
 bool check(const AssemblyRequest& q, const std::string& file, bool matroska, std::string* error) {
     const RunResult v = run(q.ffprobe, {"-v", "error", "-select_streams", "v:0", "-show_entries",
-                                        "packet=pts_time", "-of", "csv=p=0", "file:" + file});
+                                        "packet=pts_time,duration_time", "-of", "csv=p=0", "file:" + file});
     if (v.status != 0) return fail(error, "the assembled file cannot be read back: " + lastLines(v.err));
     const double tolerance = matroska ? 0.00051 : 0.000002;  // Matroska's 1 ms clock; ffprobe's 6 decimals
     uint64_t n = 0;
+    double last = 0;
     for (const char *p = v.out.c_str(); *p; ++n) {
         char* end = nullptr;
         const double t = std::strtod(p, &end);
@@ -129,12 +130,16 @@ bool check(const AssemblyRequest& q, const std::string& file, bool matroska, std
         if (end == p || std::fabs(t - want) > tolerance)
             return fail(error, "the assembled file's frame " + std::to_string(n) + " is not at " + std::to_string(want) +
                                    " s");
+        last = *end == ',' ? t + std::strtod(end + 1, nullptr) : -1;
         p = std::strchr(end, '\n');
         if (!p) p = v.out.c_str() + v.out.size();
         else ++p;
     }
     if (n != q.frames)
         return fail(error, "the assembled file has " + std::to_string(n) + " frames, not " + std::to_string(q.frames));
+    if (std::fabs(last - double(n) * q.rate.den / q.rate.num) > 2 * tolerance)
+        return fail(error, "the assembled file's picture ends at " + std::to_string(last) + " s, not at " +
+                               std::to_string(double(n) * q.rate.den / q.rate.num));
     if (!q.audio) return true;
     const RunResult a = run(q.ffprobe, {"-v", "error", "-select_streams", "a:0", "-show_entries",
                                         matroska ? "packet=pts_time,duration_time" : "stream=start_time,duration", "-of",
@@ -201,8 +206,12 @@ bool mix(const std::vector<Stem>& stems, int64_t length, const MixOptions& o, Mi
     }
     const Loudness before = measure(out->samples, channels);
     out->loudnessIn = out->loudness = before.integrated;
-    if (before.integrated < -1e8) return true;
     const double ceiling = std::pow(10, o.truePeakDb / 20);
+    if (before.integrated < -1e8) {
+        // Silence, or too short or too faint to have a loudness: no gain, and still no peak over the ceiling.
+        if (before.truePeak > ceiling) out->limitedDb = 20 * std::log10(limit(out->samples, channels, 1, ceiling));
+        return true;
+    }
     double gainDb = std::min(o.loudness - before.integrated, o.mostGainDb);
     if (before.truePeak * std::pow(10, gainDb / 20) <= ceiling) {
         limit(out->samples, channels, std::pow(10, gainDb / 20), ceiling);
@@ -251,8 +260,11 @@ bool assemble(const AssemblyRequest& q, std::string* error) {
                                  q.audio->channels == 1 ? "mono" : "stereo", "-i", "pipe:0"});
     // Packet n's time from its index alone, in whatever clock the chunks' container gave the stream: the chunks' own
     // lengths, rounded in Matroska, never add up. It holds because no chunk reorders frames.
-    const std::string at = "round(N*" + std::to_string(q.rate.den) + "/" + std::to_string(q.rate.num) + "/TB)";
-    args.insert(args.end(), {"-map", "0:v:0", "-c:v", "copy", "-bsf:v", "setts=pts='" + at + "':dts='" + at + "'"});
+    const auto at = [&](const std::string& n) {
+        return "round(" + n + "*" + std::to_string(q.rate.den) + "/" + std::to_string(q.rate.num) + "/TB)";
+    };
+    args.insert(args.end(), {"-map", "0:v:0", "-c:v", "copy", "-bsf:v", "setts=pts='" + at("N") + "':dts='" + at("N") +
+                                                                            "':duration='" + at("(N+1)") + "-" + at("N") + "'"});
     if (q.audio) {
         args.insert(args.end(), {"-map", "1:a:0"});
         // Two channels always: the one-channel form is what some players put on one side only. The one is copied, where

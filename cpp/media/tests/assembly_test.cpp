@@ -9,6 +9,9 @@
 #include <fstream>
 #include <sstream>
 
+#include <stdlib.h>
+#include <unistd.h>
+
 using namespace palladion::media;
 namespace fs = std::filesystem;
 
@@ -26,10 +29,9 @@ Stem stem(std::string file, int64_t start) {
 struct Assembly : ::testing::Test {
     fs::path dir;
     void SetUp() override {
-        dir = fs::path(::testing::TempDir()) /
-              (std::string("pld_assembly_") + ::testing::UnitTest::GetInstance()->current_test_info()->name());
-        fs::remove_all(dir);
-        fs::create_directories(dir);
+        std::string name = ::testing::TempDir() + "pld_assembly_XXXXXX";  // this run's own
+        ASSERT_NE(::mkdtemp(name.data()), nullptr);
+        dir = name;
     }
     void TearDown() override {
         if (!HasFailure()) fs::remove_all(dir);
@@ -179,6 +181,30 @@ TEST_F(Assembly, SilenceIsNotRaised) {
     EXPECT_EQ(m.frames(), 48000u);
     EXPECT_EQ(m.gainDb, 0);
     EXPECT_EQ(m.samples, std::vector<float>(48000));
+}
+
+TEST_F(Assembly, AMixTooShortToMeasureIsStillHeldUnderTheCeiling) {
+    Stem s = stem(click("one.wav", 48000, 0.3), kS / 10);
+    s.gainDb = 20;
+    Mix m;
+    std::string error;
+    ASSERT_TRUE(mix({s}, 3 * kS / 10, {}, &m, &error)) << error;
+    EXPECT_LT(m.loudness, -1e8);
+    EXPECT_EQ(loudest(m.samples, 0, m.frames()), 4800u);
+    EXPECT_NEAR(m.samples[4800], std::pow(10, -1 / 20.0), 0.01);
+}
+
+// A chunk whose own clock is another: the file's is the request's, its end included.
+TEST_F(Assembly, TheRateIsTheRequestsWhateverTheChunksSay) {
+    for (const char* ext : {".mp4", ".mkv"}) {
+        AssemblyRequest q;
+        q.chunks = {chunk(std::string("a") + ext, 0, 11, "30", std::string(ext) == ".mkv" ? kFfv1 : kMpeg4)};
+        q.frames = 11;
+        q.rate = {60, 1};
+        q.output = at(std::string("out") + ext);
+        std::string error;
+        EXPECT_TRUE(assemble(q, &error)) << error;
+    }
 }
 
 TEST_F(Assembly, RefusalsNameTheirCauseAndLeaveTheOldFile) {
