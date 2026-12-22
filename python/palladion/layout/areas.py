@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import math
+import numbers
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -32,6 +33,13 @@ class Area:
     name: str | None = None
     type_scale: float | None = None
     _settled_by: str | None = field(default=None, init=False, repr=False)  # what settled `type_scale`; None: its author
+
+    def __post_init__(self) -> None:
+        edges = (self.x0, self.y0, self.x1, self.y1)
+        if not (all(map(_finite, edges)) and self.x0 < self.x1 and self.y0 < self.y1):
+            raise ValueError(f"P.Area({', '.join(map(str, edges))}): the left, bottom, right and top edges of a "
+                             "rectangle, as numbers with left < right and bottom < top")
+        _check_type_scale(self.type_scale)
 
     @property
     def width(self) -> float:
@@ -88,11 +96,18 @@ class Area:
         return f"P.Area({self.x0:g}, {self.y0:g}, {self.x1:g}, {self.y1:g}, type_scale={{:g}})"
 
 
+def _finite(v) -> bool:
+    return isinstance(v, numbers.Real) and math.isfinite(v)
+
+
+def _check_type_scale(v) -> None:
+    if v is not None and not (_finite(v) and v > 0):
+        raise ValueError(f"type_scale={v!r}: a number above 0, 1 for type at the size it was given")
+
+
 def page_area(grid, name: str, type_scale) -> Area:
     """`Grid.area`."""
-    if type_scale is not None and not (isinstance(type_scale, (int, float)) and math.isfinite(type_scale)
-                                       and type_scale > 0):
-        raise ValueError(f"type_scale={type_scale!r}: a number above 0, 1 for type at the size it was given")
+    _check_type_scale(type_scale)
     node = grid.node
     names = list(dict.fromkeys(n for row in node.areas or () for n in row.split() if n != "."))
     what = f"{measure.label(node)}.area({name!r})"
@@ -100,6 +115,7 @@ def page_area(grid, name: str, type_scale) -> Area:
         raise ValueError(f"{what}: " + (f"its areas are {', '.join(map(repr, names))}" if names else
                                         "it names no areas: write them as `areas=[\"math plot\"]`, one string per row"))
     grid._guard(what)
+    measure.check_flow(node, what)
     _refuse_content_sized(node, what)
     b = measure.solve_areas(grid, names)[name]
     corners = np.array([[b.x0, b.y0, 0.0], [b.x1, b.y0, 0.0], [b.x1, b.y1, 0.0], [b.x0, b.y1, 0.0]])
@@ -112,6 +128,9 @@ def page_area(grid, name: str, type_scale) -> Area:
     x0, y0, x1, y1 = (round(float(v), 6) for v in (*at[:, :2].min(axis=0), *at[:, :2].max(axis=0)))
     if np.any(np.abs(at[0] - [x0, y0, 0.0]) > 1e-5) or np.any(np.abs(at[2] - [x1, y1, 0.0]) > 1e-5):
         raise ValueError(f"{what}: the grid is turned or off the picture plane, and an area is an upright rectangle")
+    if min(x1 - x0, y1 - y0) <= 0:
+        raise ValueError(f"{what}: it is {x1 - x0:.2f} wide and {y1 - y0:.2f} high: the other tracks, the gaps and the "
+                         f"padding take all of {measure.label(node)}: make them smaller, or it larger")
     areas = grid.__dict__.setdefault("_areas", {})
     area = areas.get(name)
     if area is None or max(abs(area.x0 - x0), abs(area.y0 - y0), abs(area.x1 - x1), abs(area.y1 - y1)) > 1e-5:

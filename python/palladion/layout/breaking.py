@@ -23,7 +23,7 @@ INDENT = 1.0  # a continuation line starts this far in
 LEADING = 0.45  # at least this between the ink of two lines,
 BASELINE = 1.2  # and this between their baselines
 SHORT = 2.0  # a left side no wider than this does not stand on a line by itself
-_TOUCH = 0.15  # neighbours may overlap by this (a slanted letter's overhang) and still be cut apart
+TOUCH = 0.15  # neighbours may overlap by this (a slanted letter's overhang) and still be cut apart
 
 # Break ranks, the best first.
 STATEMENT, RELATION, SIGN = 0, 1, 2
@@ -242,7 +242,7 @@ def _rank(atoms: list[Atom]) -> None:
         right[i] = min(right[i + 1], atoms[i].box[0]) if atoms[i].box else right[i + 1]
     left = float("-inf")
     for i, a in enumerate(atoms):
-        if a.rank is not None and left > right[i] + _TOUCH:
+        if a.rank is not None and left > right[i] + TOUCH:
             a.rank = None
         if a.box:
             left = max(left, a.box[2])
@@ -276,34 +276,75 @@ def _extent(atoms: list[Atom], a: int, b: int) -> tuple[float, float, float, flo
     return min(x[0] for x in boxes), min(x[1] for x in boxes), max(x[2] for x in boxes), max(x[3] for x in boxes)
 
 
-def choose(atoms: list[Atom], width: float, *, few: bool = False) -> list[int] | None:
-    """The atoms that start a line so that every line is within `width`; None where no
-    breaking is. The fewest weak breaks (at a sign, or stranding a short left side), then the fewest lines (the other way round
-    for `few`), then the fewest at a plain relation; among equals the fullest first lines."""
-    n = len(atoms)
-    starts = [0] + [i for i in range(1, n) if atoms[i].rank is not None]
-    # From each start to the end: (weak breaks, lines, breaks at a relation, where the next line starts).
-    best: dict[int, tuple] = {n: (0, 0, 0, None)}
-    for s in reversed(starts):
-        room = width - (0.0 if _starts_flush(atoms, s) else INDENT)
-        found = []
-        for e in [x for x in [*starts, n] if x > s]:
-            x0, _, x1, _ = _extent(atoms, s, e)
-            if x1 - x0 > room + 1e-6:
-                break
-            if e in best:
-                weak = e < n and atoms[e].weak
-                plain = e < n and atoms[e].rank == RELATION
-                signs, lines, relations, _ = best[e]
-                found.append((signs + weak, lines + 1, relations + plain, e))
-        if found:
-            best[s] = min(found, key=lambda f: (f[1], f[0], f[2], -f[3]) if few else (f[0], f[1], f[2], -f[3]))
-    if not atoms or 0 not in best:
-        return None
-    out, at = [], 0
-    while (at := best[at][3]) != n:
-        out.append(at)
-    return out
+class _Choices:
+    """Every way to break `atoms` on lines within `width`, by what each costs: its weak breaks
+    (at a sign, or stranding a short left side), its lines, its breaks at a plain relation.
+
+    `below[s, e]`, for a line of the atoms `s` to `e`, maps the cost of the breaks after
+    that line's start to how far under its baseline the last line then ends, at the least. A
+    cost that a smaller one goes no lower than is left out: nothing chooses it."""
+
+    def __init__(self, atoms: list[Atom], width: float):
+        n = len(atoms)
+        self.atoms, starts = atoms, [0] + [i for i in range(1, n) if atoms[i].rank is not None] if n else []
+        self.lines: dict[int, list] = {n: []}  # from each start: (end, floor, top) of the lines there may be
+        self.below: dict[tuple[int, int], dict] = {}
+        for s in reversed(starts):
+            room = width - (0.0 if _starts_flush(atoms, s) else INDENT)
+            self.lines[s] = []
+            for e in [x for x in [*starts, n] if x > s]:
+                x0, y0, x1, y1 = _extent(atoms, s, e)
+                if x1 - x0 > room + 1e-6:
+                    break
+                best = {(0, 0, 0): -y0} if e == n else {}
+                for after, _, top in self.lines[e]:
+                    for cost, depth in self.below[e, after].items():
+                        cost = tuple(map(sum, zip(cost, self.step(e))))
+                        best[cost] = min(best.get(cost, float("inf")), _drop(y0, top) + depth)
+                if best:
+                    self.lines[s].append((e, y0, y1))
+                    kept = self.below[s, e] = {}
+                    for cost in sorted(best):
+                        if best[cost] < min(kept.values(), default=float("inf")) - 1e-9:
+                            kept[cost] = best[cost]
+        self.first = self.lines[0] if n else []
+
+    def step(self, e: int) -> tuple[int, int, int]:
+        """What a break before atom `e` costs."""
+        return int(self.atoms[e].weak), 1, int(self.atoms[e].rank == RELATION)
+
+    def starts(self, cost, height: float) -> list[int]:
+        """The breaks of that cost within `height`, the first lines as full as they can be."""
+        out, s, y0 = [], 0, None
+        while True:
+            for e, floor, top in reversed(self.lines[s]):
+                left = height - (top if y0 is None else _drop(y0, top))
+                if cost in self.below[s, e] and self.below[s, e][cost] <= left + 1e-6:
+                    break
+            if e == len(self.atoms):
+                return out
+            out.append(e)
+            cost, height, s, y0 = tuple(a - b for a, b in zip(cost, self.step(e))), left, e, floor
+
+
+def _drop(floor: float, top: float) -> float:
+    """From a line's baseline to the next one's, for ink that ends at `floor` and begins at `top`."""
+    return max(LEADING + top - floor, BASELINE)
+
+
+def choose(atoms: list[Atom], width: float, height: float = float("inf")) -> list[int] | None:
+    """The atoms that start a line so that every line is within `width` and all of them within
+    `height`; None where no breaking is. The fewest weak breaks, then the fewest lines, then
+    the fewest at a plain relation; among equals the fullest first lines."""
+    c = _Choices(atoms, width)
+    costs = [cost for e, _, top in c.first for cost, depth in c.below[0, e].items() if top + depth <= height + 1e-6]
+    return c.starts(min(costs), height) if costs else None
+
+
+def least_height(atoms: list[Atom], width: float) -> float | None:
+    """The height of the lowest breaking within `width`; None where there is none."""
+    c = _Choices(atoms, width)
+    return min((top + depth for e, _, top in c.first for depth in c.below[0, e].values()), default=None)
 
 
 def set_lines(atoms: list[Atom], starts: list[int], *, indent: float = INDENT, leading: float = LEADING) -> Lines:
@@ -363,4 +404,4 @@ def wrap(st: Structure, found: list[tuple[int, int | None]], width: float) -> li
     return starts
 
 
-__all__ = ["Atom", "Line", "Lines", "atom_of", "atoms_of", "choose", "set_lines", "stated", "words", "wrap"]
+__all__ = ["Atom", "Line", "Lines", "atom_of", "atoms_of", "choose", "least_height", "set_lines", "stated", "words", "wrap"]

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+import math
 import random
 
 import pytest
@@ -99,13 +100,14 @@ def test_stated_breaks_are_found_in_order_at_the_top_level(tool):
     assert B.stated(atoms, source, ["= c", "= c"]) == "= c"
 
 
-def made(rng, n):
-    """An equation of `n` atoms side by side, with breaks before some."""
+def made(rng, n, tall=0.0):
+    """An equation of `n` atoms side by side, with breaks before some; `tall`: how much some rise above others."""
     atoms, x = [], 0.0
     for i in range(n):
         w = rng.uniform(0.2, 2.0)
         rank = rng.choice([None, None, B.STATEMENT, B.RELATION, B.RELATION, B.SIGN]) if i else None
-        atoms.append(B.Atom([i], i, None, "", rank=rank, box=(x, -rng.random(), x + w, rng.random() + 0.1),
+        top = rng.random() + 0.1 + (tall if tall and rng.random() < 0.3 else 0.0)
+        atoms.append(B.Atom([i], i, None, "", rank=rank, box=(x, -rng.random(), x + w, top),
                             strands=rank == B.RELATION and rng.random() < 0.3))
         x += w + rng.choice([0.0, 0.3])
     return atoms
@@ -117,29 +119,36 @@ def widths(atoms, starts):
             for a, b in zip(edges, edges[1:])]
 
 
-@pytest.mark.parametrize("few", [False, True])
-def test_the_breaks_chosen_are_the_best_of_all_that_fit(few):
+@pytest.mark.parametrize("low", [False, True])
+def test_the_breaks_chosen_are_the_best_of_all_that_fit(low):
+    """In `width`, and where `low` in a height too, by trying every set of breaks."""
     rng = random.Random(4)
-    none = 0
+    none = differs = 0
     for _ in range(400):
-        atoms = made(rng, rng.randint(1, 9))
-        width = rng.uniform(1.5, 9.0)
+        atoms = made(rng, rng.randint(6, 11), 3.0) if low else made(rng, rng.randint(1, 9))
+        width = rng.uniform(3.0, 9.0) if low else rng.uniform(1.5, 9.0)
         places = [i for i, a in enumerate(atoms) if a.rank is not None]
-        fitting = [s for k in range(len(places) + 1) for s in itertools.combinations(places, k)
-                   if max(widths(atoms, s)) <= width]
-        got = B.choose(atoms, width, few=few)
+        narrow = [s for k in range(len(places) + 1) for s in itertools.combinations(places, k)
+                  if max(widths(atoms, s)) <= width]
+        height = rng.choice([B.set_lines(atoms, s).height for s in narrow] or [1.0]) * rng.choice([0.9, 1.0, 1.1]) \
+            if low else math.inf
+        fitting = [s for s in narrow if B.set_lines(atoms, s).height <= height + 1e-9]
+        got = B.choose(atoms, width, height)
+        least = B.least_height(atoms, width)
+        assert least == (pytest.approx(min(B.set_lines(atoms, s).height for s in narrow)) if narrow else None)
         if not fitting:
             assert got is None
             none += 1
             continue
 
         def cost(starts):
-            ranks = [atoms[i].rank for i in starts]
-            signs, lines = sum(atoms[i].weak for i in starts), len(ranks)
-            return ((lines, signs) if few else (signs, lines)) + (ranks.count(B.RELATION),)
+            """Weak breaks, lines, breaks at a relation; then the fullest first lines."""
+            return (sum(atoms[i].weak for i in starts), len(starts), sum(atoms[i].rank == B.RELATION for i in starts),
+                    [-i for i in starts])
 
-        assert tuple(got) in fitting and cost(got) == min(map(cost, fitting))
-    assert 20 < none < 300
+        assert tuple(got) == min(fitting, key=cost)
+        differs += tuple(got) != min(narrow, key=cost)
+    assert 20 < none < 300 and (differs > 5) == low
 
 
 def test_lines_never_touch_and_keep_what_is_on_them_together():

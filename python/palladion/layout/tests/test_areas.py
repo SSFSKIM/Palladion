@@ -289,3 +289,211 @@ def test_an_equation_in_a_row_breaks_in_the_width_it_is_given():
     area.place(row)
     assert inside(row, area) and eq.height > 1.5 and eq.get_right()[0] <= area.x1 + 1e-3
     scene(row).to_wire()
+
+
+# -- what a stack draws, and where ---------------------------------------------------------
+TWO_FRACTIONS = r"abcdefg+\frac{x}{y}+\frac{z}{t}"
+PARAGRAPH = ("Let us write a long paragraph whose words do not fit on one line of the width LaTeX gives it, so that "
+             "$a = b + c$ stands on a line that nobody broke by hand")
+
+
+def ink(mob):
+    return (*mob.get_corner(P.DL)[:2], *mob.get_corner(P.UR)[:2])
+
+
+def misfit(mob):
+    found = mob.__dict__.get("_area_misfit")
+    return found and found.message
+
+
+@pytest.mark.parametrize("made, width, said", [
+    (lambda: P.Square(6.0), 3.0, r"too small for Square in it, 6\.00 wide where there is 3\.00"),
+    (lambda: P.MathTex(r"\frac{aaaaaaaaaaaa}{bbbbbbbbbbbbbbb}"), 2.0, r"MathTex .* wide where there is 2\.00"),
+    (lambda: P.Text("a incomprehensibilities"), 2.0, r"Text .* wide where there is 2\.00"),
+])
+def test_what_overflows_the_width_its_container_gives_it_is_named(made, width, said):
+    item = made()
+    row = P.Flex(item, P.Text("a"), gap=0.2)
+    row.layout(item, width=width)
+    with pytest.raises(DiagnosticError, match=said):
+        scene(page().area("math").place(row)).to_wire()
+
+
+def test_an_item_its_author_moved_out_of_the_area_is_named():
+    square = P.Square(1.0)
+    stack = P.Flex(P.Text(WORDS), square, direction="column", gap=0.2)
+    square.shift(5 * P.RIGHT)
+    with pytest.raises(DiagnosticError, match=r"too small for Square in it, which ends 0\.\d\d past the area's right"):
+        scene(page().area("math").place(stack)).to_wire()
+
+
+@pytest.mark.parametrize("align", [P.UL, P.DR])
+def test_the_ink_of_a_stack_is_inside_the_area_and_not_only_its_lines(align):
+    area = page().area("math")
+    top, low = P.Text("Áb"), P.Text("jpg")
+    area.place(P.Flex(top, low, direction="column", gap=0.2), align=align)
+    assert inside(top, area) and inside(low, area) and area.type_scale == 1.0
+    tight = P.Area(0, 0, 3, 0.5)  # the line of a text is 0.48 high, its letters 0.67
+    assert "high where there is 0.50" in misfit(tight.place(P.Flex(P.Text("jpgl"), direction="column")))
+
+
+@pytest.mark.parametrize("scale", [0.5, 2.0])
+def test_a_scaled_stack_breaks_its_equations_at_the_size_they_are_drawn(scale):
+    area = page().area("math")
+    eq = P.MathTex(LONG, font_size=48 / scale)
+    stack = area.place(P.Flex(eq, direction="column", padding=0.1 / scale).scale(scale))
+    alone = page().area("math").place(P.MathTex(LONG))
+    assert misfit(stack) is None and area.type_scale == 1.0 and inside(eq, area)
+    assert eq.height == pytest.approx(alone.height, abs=1e-3)
+    inner = P.MathTex(LONG, font_size=48 / scale)
+    nested = P.Flex(P.Flex(inner, direction="column").scale(scale), direction="column")
+    assert misfit(page().area("math").place(nested)) is None
+    assert inner.height == pytest.approx(alone.height, abs=1e-3)
+
+
+def test_breaks_that_fit_the_height_are_taken_before_smaller_type():
+    big = P.Area(0, 0, 13, 7)
+    low = big.place(P.MathTex(TWO_FRACTIONS), breaks=[r"+\frac{x}"])
+    tall = big.place(P.MathTex(TWO_FRACTIONS), breaks=[r"+\frac{z}"])
+    width = max(low.width, tall.width) + 0.01
+    assert width < P.MathTex(TWO_FRACTIONS).width and low.height < tall.height - 0.1
+    assert P.Area(0, 0, width, 7).place(P.MathTex(TWO_FRACTIONS)).height == pytest.approx(tall.height)
+    area = P.Area(0, 0, width, low.height + 0.01)
+    assert area.place(P.MathTex(TWO_FRACTIONS)).height == pytest.approx(low.height) and area.type_scale == 1.0
+
+    def stack():
+        return P.Flex(P.Text("so"), P.MathTex(TWO_FRACTIONS), direction="column", gap=0.2)
+
+    free = P.Area(0, 0, width, 7).place(stack())
+    assert free[1].height == pytest.approx(tall.height, abs=1e-3)
+    area = P.Area(0, 0, width, free.height - 0.1)
+    kept = area.place(stack())
+    assert kept[1].height == pytest.approx(low.height, abs=1e-3) and area.type_scale == 1.0 and misfit(kept) is None
+
+
+def test_a_paragraph_latex_broke_takes_the_lines_of_its_area():
+    area = page().area("math")
+    t = area.place(P.Tex(PARAGRAPH))
+    assert inside(t, area) and area.type_scale == 1.0 and t.height > 1.5
+    assert t.select_tex("a = b + c").height < 0.5
+    glyphs = t.declare_glyphs()
+    boxes = np.array([ink(g) for g in glyphs])
+    lines = np.split(boxes, np.flatnonzero(np.diff(boxes[:, 0]) < -1) + 1)
+    assert len(lines) > 3
+    for above, below in zip(lines, lines[1:]):  # from the area's left side, one under the other
+        assert below[0, 0] == pytest.approx(area.x0, abs=0.06) and below[:, 3].max() < above[:, 1].min() + 0.02
+    rows = P.Tex(r"one two three four five\\six seven eight nine ten")
+    height = rows.height
+    assert "wide where there is 2.00" in misfit(P.Area(0, 0, 2, 7).place(rows))  # its author's rows
+    assert rows.height == pytest.approx(height * 0.85) or rows.height == pytest.approx(height)
+    scene(t).to_wire()
+
+
+def test_a_stack_with_no_type_leaves_the_type_scale_to_the_first_that_has_some():
+    area = page(columns=(3.0, "1fr")).area("math")
+    area.place(P.Flex(P.Square(1.0)))
+    assert area.type_scale is None
+    with pytest.warns(AreaFitWarning):
+        area.place(P.MathTex(r"\frac{aaaaaaaaaaaa}{bbbbbbbbbbbbbb}"))
+    assert area.type_scale == 0.94
+    said = misfit(page(columns=(3.0, "1fr")).area("math").place(P.Flex(P.Square(4.0))))
+    assert "4.00 wide where there is 3.00" in said and "type scale" not in said
+
+
+# -- placing again, and what is refused ----------------------------------------------------
+def test_letters_first_used_on_broken_lines_go_back_with_the_text():
+    wide = P.Area(-6, -1, 7, 0)
+    text = page().area("math").place(P.Text(WORDS))
+    text[0].set_color(P.RED)
+    wide.place(text, align=P.DR)
+    fresh = P.Text(WORDS)
+    fresh[0].set_color(P.RED)
+    wide.place(fresh, align=P.DR)
+    assert text.text == WORDS and np.allclose(ink(text), ink(fresh), atol=1e-4)
+    assert np.allclose(text.node.translation, fresh.node.translation, atol=1e-4)
+    for a, b in zip(text, fresh, strict=True):
+        assert np.allclose(ink(a), ink(b), atol=1e-4)
+
+
+def drawn(mob):
+    return [ink(g) for g in mob.copy().declare_glyphs()]
+
+
+@pytest.mark.parametrize("made, again", [
+    (lambda: P.Text(WORDS), dict(breaks=["two"])),
+    (lambda: P.MathTex(LONG), dict(breaks=["=z"])),
+    (lambda: P.MathTex(LONG), dict(warned=True)),
+])
+def test_a_placement_that_is_refused_leaves_the_one_before_it(made, again):
+    mob = page().area("math", type_scale=0.9).place(made())
+    before, source = drawn(mob), mob.node.source
+    area = page(columns=(3.0, "1fr"), height=1.0).area("math")
+    if again.pop("warned", False):
+        area = page(columns=(5.2, "1fr"), height=2.0).area("math")
+        with warnings.catch_warnings(), pytest.raises(AreaFitWarning):
+            warnings.simplefilter("error")
+            area.place(mob)
+    else:
+        with pytest.raises(ValueError):
+            area.place(mob, **again)
+    assert area.type_scale is None and mob.node.source == source
+    assert np.allclose(before, drawn(mob), atol=1e-6)
+
+
+def test_a_refused_placement_does_not_hide_the_misfit_before_it():
+    text = P.Area(0, 0, 1, 1).place(P.Text("incomprehensibilities"))
+    with pytest.raises(ValueError, match="breaks between words"):
+        page().area("math").place(text, breaks=["a"])
+    with pytest.raises(DiagnosticError, match="AREA_MISFIT|does not fit"):
+        scene(text).to_wire()
+
+
+@pytest.mark.parametrize("edges, scale", [
+    ((0, 0, 0, 1), None), ((1, 0, 0, 1), None), ((0, 0, 1, float("nan")), None), ((0, 0, float("inf"), 1), None),
+    ((0, 0, 1, 1), 0), ((0, 0, 1, 1), -2), ((0, 0, 1, 1), float("nan")),
+])
+def test_an_area_that_is_no_rectangle_or_has_no_type_scale_is_refused(edges, scale):
+    with pytest.raises(ValueError, match="P.Area|type_scale"):
+        P.Area(*edges, type_scale=scale)
+
+
+def test_a_track_with_no_room_left_is_refused_by_its_area():
+    with pytest.raises(ValueError, match=r"area\('plot'\): it is 0\.00 wide"):
+        page(columns=(13.2, "1fr"), column_gap=0).area("plot")
+
+
+def test_a_page_out_of_the_flow_is_refused_by_name():
+    inner = page()
+    outer = P.Flex(inner, P.Square())
+    outer.layout(inner, in_flow=False)
+    with pytest.raises(TypeError, match="out of the flow"):
+        inner.area("math")
+
+
+def test_the_type_scale_that_fits_is_found_below_a_fraction_of_a_percent():
+    area = P.Area(0, 0, 13, 1)
+    width = P.MathTex(r"\frac{aaaa}{b}").width
+    said = P.Area(0, 0, width * 0.8505, 3, type_scale=0.854).place(P.MathTex(r"\frac{aaaa}{b}"))
+    assert said.__dict__["_area_misfit"].needs == 0.85
+    lost = P.Area(0, 0, width * 0.5, 3, type_scale=0.854).place(P.MathTex(r"\frac{aaaa}{b}"))
+    assert "None" not in misfit(lost) and "wide where there is" in misfit(lost) and area.type_scale is None
+
+
+def test_misfits_that_read_alike_are_counted_one_by_one():
+    area = P.Area(0, 0, 1, 1)
+    texts = [area.place(P.Text("incomprehensibilities")) for _ in range(3)]
+    with pytest.raises(DiagnosticError, match=r"3 objects do not fit(.|\n)*, 3 times\."):
+        scene(*texts, texts[0].copy()).to_wire()
+
+
+def test_a_scene_stopped_by_a_misfit_lets_the_next_one_start():
+    text = P.Area(0, 0, 1, 1).place(P.Text("incomprehensibilities"))
+    s = P.Scene(fps=30)
+    s.play(P.FadeIn(text))
+    with pytest.raises(DiagnosticError):
+        s.to_wire()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        after = P.Scene(fps=30)
+        after.play(P.FadeIn(P.Square()))
+        after.to_wire()
