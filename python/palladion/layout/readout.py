@@ -17,9 +17,9 @@ from palladion.mobject.membership import owner_of
 from palladion.mobject.owner import Owner
 from palladion.mobject.typeset import Typeset
 from palladion.mobject.values import fold
-from palladion.tex.mathtex import EM_PER_FONT_SIZE
 from palladion.tex.numbers import DecimalNumber
 from palladion.text import Text
+from palladion.text.text import EM_PER_FONT_SIZE
 from palladion.theme.colors import WHITE
 from palladion.theme.constants import DL, UR
 
@@ -41,13 +41,13 @@ class Readout(Owner):
     text, equation or drawing. The words are written as in one sentence: where a string begins or
     ends with a space there is a space, and where it does not, the parts touch.
 
-    A number that follows a value states how far it goes, `value_range=(low, high)`. It keeps its
-    left edge, and what comes after it stands clear of the widest value of that range, so a range
-    wider than the values leaves a gap there. `readout[0]`, `readout[1]`, ... are the parts, each
+    A number that follows a value states how far it goes, `value_range=(low, high)`: the line keeps
+    the room of its widest value and is placed by that room. A number keeps its left edge, and what
+    comes after it moves only where the count of its digits changes. `readout[0]`, `readout[1]`, ... are the parts, each
     animated by itself; to change a value animate the tracker it reads.
 
-    The strings take the size of the first number or text given with them (or `font_size`), and
-    `color`, `font`, `weight` and `slant`, as `P.Text` does."""
+    The strings are as large as the first number, equation or text given with them, or of
+    `font_size`; they take `color`, `font`, `weight` and `slant` as `P.Text` does."""
 
     _VECTOR = True
     KEEPS_ROOM = True  # its box is the room its numbers are kept, whatever they show
@@ -57,8 +57,7 @@ class Readout(Owner):
             raise ValueError('P.Readout needs its parts: P.Readout("speed ", P.DecimalNumber(v.value, value_range=(0, 9)))')
         for p in parts:
             _check(p)
-        sizes = [p._font_size for p in parts if isinstance(getattr(p, "_font_size", None), (int, float))]
-        size = font_size or (sizes[0] if sizes else 48)
+        size = font_size or next((_size_beside(p) for p in parts if isinstance(p, Typeset)), 48)
         written = [p if isinstance(p, Mobject) or not p.strip() else
                    Text(p.strip(), font_size=size, color=color, **text) for p in parts]
         lines = [_Line(m) for m in written if isinstance(m, Mobject)]
@@ -73,8 +72,10 @@ class Readout(Owner):
         x0, y0, x1, y1 = a[:, 0].min(), a[:, 1].min(), a[:, 2].max(), a[:, 3].max()
         middle = np.array([(x0 + x1) / 2, (y0 + y1) / 2, 0.])
         members = [line.mob for line in lines]
-        for m in members:
-            m.shift(-middle)
+        lacks = 0.
+        for line in lines:  # what comes after a number of fewer digits than it has room for closes up to it
+            line.mob.shift((lacks - middle[0], -middle[1], 0.))
+            lacks = lacks if line.lacks is None else lacks + line.lacks
         self._room = [float(v) for v in (x0 - middle[0], y0 - middle[1], x1 - middle[0], y1 - middle[1])]
         super().__init__(_CoreGroup(key=key, type_name="Readout"), *members)
 
@@ -101,6 +102,13 @@ def _at_start(v) -> float:
         return 0. if v is None else float(at_base(v, "Readout"))
     except (NotImplementedError, ValueError):  # what it is placed by is read as the frame is drawn
         return 0.
+
+
+def _size_beside(p) -> float:
+    """The font size of words as large as `p`: digits of the text's font stand higher than an
+    equation's of the same em."""
+    em = p.node.style.font_size * (_scene_scale(p) or 1.)
+    return (em if isinstance(p, Text) else .9 * em) / EM_PER_FONT_SIZE
 
 
 def _with_lines(parts, lines):
@@ -141,14 +149,15 @@ class _Line:
     """One part where it was made: its room (left, bottom, right, top) and its baseline's height."""
 
     def __init__(self, mob):
-        self.mob, self.em, self.base = mob, 0., None
+        self.mob, self.em, self.base, self.lacks = mob, 0., None, None  # `lacks`: its width now less its room's
         if isinstance(mob, Typeset):
             scale = _scene_scale(mob)
             if scale is None:
                 raise ValueError(f"P.Readout: {mob!r} is turned or stretched: turn the readout, not a part of it")
             self.em = mob.node.style.font_size * scale
         if _follows(mob):
-            room = scale * np.array(mob._keep_room())
+            room, now = mob._keep_room()
+            room, self.lacks = scale * np.array(room), scale * (now - room[2])
             x, self.base = self._drawn(0.)
             self.room = room + [x, self.base, x, self.base]
         else:

@@ -27,7 +27,8 @@ def test_the_parts_stand_on_one_baseline_in_their_order_with_the_spaces_written(
     gaps = [b[0] - a[2] for a, b in zip(boxes, boxes[1:])]
     assert gaps[0] > 3 * gaps[2] > 0  # "ab " and then "cd" against 12
     assert gaps[1] > 2 * boxes[1][2] / 100 and gaps[3] == pytest.approx(gaps[0], abs=.02)
-    assert line[0]._font_size == 36
+    cap, digit = P.Text("H", font_size=line[0]._font_size).height, P.MathTex("1", font_size=36).height
+    assert cap == pytest.approx(digit, rel=.06)  # the words are as large as the number
     assert boxes[2][0] - boxes[1][0] >= P.DecimalNumber(100., num_decimal_places=1, font_size=36).width
 
 
@@ -57,22 +58,25 @@ def test_what_it_is_placed_by_does_not_change_with_the_value(pld_ir, tmp_path): 
     assert np.ptp(digits[:, 0]) < .03 and np.ptp(digits[:, 2]) > np.ptp(digits[:, 0])
 
 
-def test_every_value_of_its_range_stands_in_its_room(pld_ir, tmp_path):  # noqa: F811
-    v = P.ValueTracker(-100.)
+def test_the_words_after_a_number_move_only_with_the_count_of_its_digits(pld_ir, tmp_path):  # noqa: F811
+    v = P.ValueTracker(-10.)
     n = number(v.value, -100, 2000)
-    line = P.Readout("total", n, "euros")
-    before, after = read(line[0]), read(line[2])
+    line = P.Readout("total ", n, " euros", ", ", number(v.value * 2, -200, 4000))
+    before, room = read(line[0]), read(line)
+    line[2].node.key = "euros"
     name(n)
-    s = P.Scene(fps=30)
+    s = P.Scene(fps=60)
     s.add(v, line)
-    s.play(v.animate(rate_func=P.linear).set_value(2000))
-    ev, low, high = _run(s, tmp_path, pld_ir), [], []
-    for f in range(31):
-        box = ink(ev, n, f)
-        low.append(box[0])
-        high.append(box[2])
-    assert min(low) >= before[2] and read(line)[0] == pytest.approx(before[0])
-    assert after[0] > before[2] + P.DecimalNumber(2000., num_decimal_places=1, font_size=36).width
+    s.play(v.animate(rate_func=P.linear, run_time=2).set_value(2000))
+    ev, seen, ends = _run(s, tmp_path, pld_ir), {}, []
+    for f in range(121):
+        value = -10 + 2010 * f / 120
+        at, box = float.fromhex(ev.node("euros", f)["world"][12]), ink(ev, n, f)
+        seen.setdefault((len(f"{abs(round(value, 1)):,.1f}"), round(value, 1) < 0), set()).add(round(at, 6))
+        ends.append(at - box[2])
+        assert box[0] > before[2]
+    assert all(len(places) == 1 for places in seen.values()) and len(seen) >= 4
+    assert max(ends) - min(ends) < .1 and read(line) == pytest.approx(room)
 
 
 def test_it_moves_and_scales_as_one_object():
