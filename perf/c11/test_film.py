@@ -40,7 +40,8 @@ def test_the_recorded_costs_are_the_pages():
         for renderer, cell in zip(("today", "new"), cells):
             alone, whole = (film.total(films[name]["rows"], side, renderer) for side in ("alone", "film"))
             stated = [float(x) for x in cell.replace("→", " ").replace("s (", " ").replace("×)", " ").split()]
-            assert stated == pytest.approx([alone, whole, whole/alone], rel=.03), (name, renderer)
+            assert stated[:2] == pytest.approx([alone, whole], rel=.005, abs=.006), (name, renderer)
+            assert stated[2] == pytest.approx(whole/alone, abs=.06), (name, renderer)
 
 
 @needs_tools

@@ -27,7 +27,7 @@ branch before it landed.
 
 | Film | Frames | Today: shots alone → film | New: shots alone → film |
 |---|---:|---:|---:|
-| two shots | 3,239 | 0.74 → 1.27 s (1.7×) | 0.22 → 0.45 s (2.1×) |
+| two shots | 3,239 | 0.74 → 1.27 s (1.7×) | 0.22 → 0.45 s (2.0×) |
 | four | 5,933 | 1.26 → 5.39 s (4.3×) | 0.57 → 3.11 s (5.5×) |
 | the eight that never read the clock | 14,506 | 4.70 → 28.6 s (6.1×) | 1.80 → 6.55 s (3.6×) |
 | all eleven | 20,271 | 7.68 → 113.7 s (14.8×) | 3.45 → 35.3 s (10.2×) |
