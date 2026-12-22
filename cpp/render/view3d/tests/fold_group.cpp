@@ -1,8 +1,7 @@
 // The members of the composite's identity group on W-3d's frame 317 at eight steps: equal words, and their times.
 // The first member keeps one view and writes its run out after every step; the other folds all eight in one pass and
 // needs them all at once. Under the moving camera every tile folds. Under a fixed one, only models moving, both pass
-// over the tiles where nothing moves, but only the first is granted views drawn in part: the graph recycles, and so
-// restricts, no view of a list that a pass reads several of.
+// over the tiles where nothing moves and ask for their other views only where something does.
 #include <flatbuffers/flatbuffers.h>
 #include <gtest/gtest.h>
 
@@ -128,6 +127,7 @@ void register_overlay(Registry& r, const scene::FrameDescription& desc) {
 struct Shot {
   const char* name;
   bool fixed_camera = false, transparent = false, ink = false;
+  U movers = 0;  // still opaque draws that move too
 };
 
 std::shared_ptr<const scene::FrameDescription> describe(const perf::w3d::Workload& w, const Shot& shot) {
@@ -136,6 +136,12 @@ std::shared_ptr<const scene::FrameDescription> describe(const perf::w3d::Workloa
   if (shot.fixed_camera) {
     snap->view->steps.resize(1);
     for (auto& card : snap->tier1->cards) card->plane.resize(1);
+  }
+  for (U left = shot.movers; auto& draw : snap->tier1->draws) {
+    if (!left || draw->translucent || draw->model.size() != 1) continue;
+    --left;
+    draw->model.resize(8, draw->model.front());
+    for (U k = 0; k < 8; ++k) draw->model[k].mutable_m()->Mutate(12, draw->model[k].m()->Get(12) + .01f * float(k));
   }
   if (!shot.ink) {
     snap->overlay->steps.resize(1);
@@ -156,6 +162,7 @@ struct Arm {
   const char* name;
   bool views8 = false;
   bool bounded = false;  // told where the view moves
+  bool regions = true;   // and asks for the views only there
 };
 
 struct Pick final : Chooser {
@@ -226,7 +233,7 @@ void run(gpu::Device& d, gpu::trace::TraceDevice* trace, const std::shared_ptr<c
   register_graph_tuning(r);
   register_view3d(r, ViewStorage::Recyclable);
   regions::register_composite(r, regions::ViewReads::ActiveTiles);
-  regions::register_composite_views(r, regions::ViewReads::ActiveTiles);
+  regions::register_composite_views(r, arm.regions ? regions::ViewReads::ActiveTiles : regions::ViewReads::Whole);
   ASSERT_NO_FATAL_FAILURE(register_overlay(r, *desc));
   ASSERT_NO_FATAL_FAILURE(register_sink(r, capture));
   const auto registry = r.freeze();
@@ -250,10 +257,10 @@ void run(gpu::Device& d, gpu::trace::TraceDevice* trace, const std::shared_ptr<c
   resolver.policy = [](const ProductRequest&) { return Answer::Keep; };
   // Warm pools: about what this frame asks for at any size, measured at 4K (12.0M links and 0.18M
   // edges on 8.3M pixels, 0.54M tickets). A miss runs the frame again rather than timing a retry.
-  const std::string impl = view_implementation(d.deviceClass(), CountLinks::Granted);
+  const std::string general = view_implementation(d.deviceClass(), CountLinks::Granted);
   const A pixels = A(width) * height;
   const bool small = pixels < 1'000'000;  // smaller pixels, more triangle edges in each
-  if (!capacities.size()) for (auto [role, n] : {std::pair{"nodes", pixels * (small ? 8 : 2)}, {"edges", pixels / (small ? 1 : 8)}, {"tail32", pixels / 4},
+  if (!capacities.size()) for (const std::string impl : {general, general + ".opaque"}) for (auto [role, n] : {std::pair{"nodes", pixels * (small ? 8 : 2)}, {"edges", pixels / (small ? 1 : 8)}, {"tail32", pixels / 4},
                          {"tail128", small ? pixels / 8 : 4096}})
     capacities.learn({"engine.view3d", impl, role, resolved->key}, std::string_view(role) == "nodes" ? pixels / 4 : n);
   regions::Producers data;
@@ -285,8 +292,8 @@ void run(gpu::Device& d, gpu::trace::TraceDevice* trace, const std::shared_ptr<c
   const auto stamps = bracket(*inst.instance, d);
   const auto& u = inst.instance->units.front();
   ASSERT_EQ(u.judged.size(), 8u);
-  ASSERT_EQ(u.recycling.views, arm.views8 ? 0u : 8u) << u.recycling.declined;
-  ASSERT_EQ(std::ranges::count(u.needed, NeededInput::Verdict::Granted, &NeededInput::verdict), arm.bounded && !arm.views8 ? 6 : 0);
+  ASSERT_EQ(u.recycling.views, arm.views8 && !(arm.bounded && arm.regions) ? 0u : 8u) << u.recycling.declined;
+  ASSERT_EQ(std::ranges::count(u.needed, NeededInput::Verdict::Granted, &NeededInput::verdict), !arm.bounded || !arm.regions ? 0 : arm.views8 ? 7 : 6);
   out.reserved = u.reservation.total();
   const auto box = frame.middle_bounds();
   out.active = arm.bounded ? double(frame.active()) * 64 / (double(width) * height) : 1;
@@ -340,9 +347,10 @@ void run(gpu::Device& d, gpu::trace::TraceDevice* trace, const std::shared_ptr<c
 
 // The pixels of a shot's first arm are the reference for the others.
 constexpr Arm moving[] = {{"first"}, {"views8", true}};
-constexpr Arm fixed[] = {{"first_whole"}, {"first", false, true}, {"views8", true, true}};
+constexpr Arm fixed[] = {{"first", false, true}, {"views8_whole", true, true, false}, {"views8", true, true}};
 constexpr Shot shots[] = {{"moving_opaque"}, {"moving_opaque_ink", false, false, true}, {"moving_transparent", false, true},
-                          {"fixed_opaque", true}, {"fixed_transparent", true, true}};
+                          {"fixed_opaque", true}, {"fixed_opaque_half", true, false, false, 40},
+                          {"fixed_transparent", true, true}};
 
 void fold_group(gpu::Device& d, gpu::trace::TraceDevice* trace, bool timed) {
   const perf::w3d::Workload workload({.frames = 417});
