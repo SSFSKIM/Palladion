@@ -54,19 +54,24 @@ std::shared_ptr<const scene::FrameDescription> SceneWorkers::describe(std::int64
   return description;
 }
 
+OverlayStores OverlayStores::make() {
+  return {std::make_shared<coverage2d::OutlineStore>(), std::make_shared<coverage2d::bin::PathStore>()};
+}
+
 PackageSource::PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<std::int64_t> frames,
                              std::shared_ptr<const graph::RegistrySnapshot> registry,
                              std::shared_ptr<const graph::ResolvedPreset> preset,
                              std::shared_ptr<loop::ResidentStore> store, graph::TodayRoots roots, ViewBounds bounds,
-                             Positions positions, std::span<const ir::Hash> keys, Rows rows)
+                             Positions positions, std::span<const ir::Hash> keys, Rows rows,
+                             OverlayStores kept)
     : workers_(std::move(workers)), registry_(std::move(registry)), preset_(std::move(preset)),
       store_(std::move(store)), roots_(std::move(roots)), bounds_(bounds), rows_(rows) {
   if (!workers_ || !registry_ || !preset_ || !preset_->table.settings || !store_)
     throw std::invalid_argument("package source requires an opened scene, registry, preset settings and resident store");
   if (preset_->group("engine.overlay2d") == coverage2d::kGroup) {
-    outlines_ = std::make_shared<coverage2d::OutlineStore>();
+    outlines_ = kept.outlines ? std::move(kept.outlines) : std::make_shared<coverage2d::OutlineStore>();
+    paths_ = kept.paths ? std::move(kept.paths) : std::make_shared<coverage2d::bin::PathStore>();
     reuse_ = std::make_shared<coverage2d::CpuReuse>();
-    paths_ = std::make_shared<coverage2d::bin::PathStore>();
   }
   if (!keys.empty() && keys.size() != frames.size()) throw std::invalid_argument("package source: one key for each frame");
   // A frame before the scene or past its end is refused by name when it is described, so it joins no other.

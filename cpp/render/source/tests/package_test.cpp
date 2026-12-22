@@ -467,6 +467,7 @@ struct RowsAsked {
   std::uint32_t steps = 1;
   bool ids = false;
   Rows rows = Rows::Hashed;
+  OverlayStores kept = {};
 };
 std::vector<std::shared_ptr<const loop::Described>> with_rows(std::shared_ptr<const scene::OpenedScene> scene,
                                                               std::vector<std::int64_t> frames, const RowsAsked& o = {}) {
@@ -485,7 +486,7 @@ std::vector<std::shared_ptr<const loop::Described>> with_rows(std::shared_ptr<co
   const auto count = std::uint32_t(frames.size());
   PackageSource source(std::make_shared<SceneWorkers>(scene), std::move(frames), registry,
                        std::make_shared<const graph::ResolvedPreset>(std::move(*preset)), store,
-                       {{graph::OutputKind::Rgba8}, false, o.ids}, ViewBounds::Whole, Positions::Frames, {}, o.rows);
+                       {{graph::OutputKind::Rgba8}, false, o.ids}, ViewBounds::Whole, Positions::Frames, {}, o.rows, o.kept);
   std::vector<std::shared_ptr<const loop::Described>> out;
   for (std::uint32_t pos = 0; pos < count; ++pos) {
     out.push_back(source.describe(0, pos));
@@ -577,6 +578,36 @@ TEST_F(PackageTest, RowsEndWhereTheFrontPassesBegin) {
   EXPECT_FALSE(front->rows);
   EXPECT_FALSE(front->context->producers.coverage->find(front->context->description->overlay[0]->hash));  // nor drawn for it
   EXPECT_TRUE(with_rows(many, {0}, {.cls = gpu::DeviceClass::AppleTile})[0]->rows);
+}
+
+// What an edit's first picture finds of the render before it: another package's, whose content is the same but for an
+// animation, beside a job that still runs.
+TEST_F(PackageTest, SourcesOfSeveralPackagesShareWhatTheCallerKeeps) {
+  const auto before = flat_scene(), after = flat_scene();
+  ASSERT_TRUE(before && after && before != after);
+  const auto kept = OverlayStores::make();
+  const auto laid_out = [&](const loop::Described& f) {
+    const auto& step = f.context->description->overlay[0]->hash;
+    const auto* front = f.context->producers.coverage->front(step, *f.context);
+    EXPECT_TRUE(front && front->upload.refusal.empty());
+    std::vector<std::byte> bytes(front ? 4 * std::size_t(front->upload.path_words) : 0);
+    if (front) coverage2d::bin::write_paths(front->upload, bytes);
+    return bytes;
+  };
+  const RowsAsked with{.kept = kept};
+  const auto first = laid_out(*with_rows(before, {1}, with)[0]);
+  EXPECT_FALSE(first.empty());
+  const auto outlines = kept.outlines->built();
+  const auto bytes = kept.paths->bytes();
+  EXPECT_EQ(outlines, 2u);
+  EXPECT_GT(bytes, 0u);
+  std::vector<std::future<std::vector<std::byte>>> jobs;
+  for (int i = 0; i < 4; ++i)
+    jobs.push_back(std::async(std::launch::async, [&, i] { return laid_out(*with_rows(i % 2 ? before : after, {2 + i}, with)[0]); }));
+  for (auto& j : jobs) EXPECT_EQ(j.get(), first);  // the same paths, elsewhere
+  EXPECT_EQ(kept.outlines->built(), outlines);
+  EXPECT_EQ(kept.paths->bytes(), bytes);
+  EXPECT_EQ(laid_out(*with_rows(after, {3})[0]), first);  // and what a source of its own makes
 }
 
 // N5's group of the same kind: the source makes that group's data in place of today's, and its frames share the

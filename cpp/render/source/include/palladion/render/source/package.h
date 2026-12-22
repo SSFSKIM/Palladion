@@ -53,6 +53,16 @@ class SceneWorkers final {
   std::vector<scene::Worker> idle_;
 };
 
+// The strokes' outlines and the packed paths that N5's overlay has made, named by content alone: a program that lives on
+// keeps one pair for all its sources, of any package and size, beside each other too, and then an edit's first picture
+// makes only what is new in it. Bounded (32 and 128 MB), what was not used lately leaving first. The same bytes with or
+// without them.
+struct OverlayStores {
+  std::shared_ptr<coverage2d::OutlineStore> outlines;
+  std::shared_ptr<coverage2d::bin::PathStore> paths;
+  static OverlayStores make();
+};
+
 // Supply the same frozen registry and resolved preset as the EngineJob.
 // The store must serve all mesh requests synchronously. It owns their
 // budget charges; no RangeNeed is emitted for an already resident range.
@@ -68,13 +78,14 @@ class PackageSource final : public loop::JobSource {
                 std::shared_ptr<const graph::ResolvedPreset> preset, std::shared_ptr<loop::ResidentStore> store,
                 graph::TodayRoots roots = {{graph::OutputKind::Rgba8}, false, false},
                 ViewBounds bounds = ViewBounds::Whole, Positions positions = Positions::Runs,
-                std::span<const ir::Hash> keys = {}, Rows rows = Rows::None);
+                std::span<const ir::Hash> keys = {}, Rows rows = Rows::None, OverlayStores kept = {});
 
   std::shared_ptr<const loop::Described> describe(std::uint32_t stream, std::uint32_t pos) override;
   std::uint32_t frames(std::uint32_t stream, std::uint32_t pos) const override;
   // Frames that don't follow one another in the scene never share a position.
   std::uint32_t positions() const { return std::uint32_t(runs_.size()); }
-  // The strokes' outlines this source's frames share. Null unless the preset resolved the overlay to N5's group.
+  // The strokes' outlines this source's frames share, the caller's where it gave them. Null unless the preset resolved
+  // the overlay to N5's group.
   const std::shared_ptr<coverage2d::OutlineStore>& outlines() const { return outlines_; }
 
  private:
@@ -89,7 +100,8 @@ class PackageSource final : public loop::JobSource {
   const ViewBounds bounds_;
   const Rows rows_;
   graph::PlanMemo plans_;
-  // Made with the source, because several workers describe at once. One reuse, since a source is one stream.
+  // The caller's, or made with the source, because several workers describe at once. One reuse, since a source is one
+  // stream.
   std::shared_ptr<coverage2d::OutlineStore> outlines_;
   std::shared_ptr<coverage2d::CpuReuse> reuse_;
   std::shared_ptr<coverage2d::bin::PathStore> paths_;

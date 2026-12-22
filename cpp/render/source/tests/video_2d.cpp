@@ -177,7 +177,7 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
     const auto packaged = std::make_shared<source::PackageSource>(
         workers, std::move(frames), base.registry, base.preset, store,
         graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false}, source::ViewBounds::Whole,
-        measured ? positions : source::Positions::Frames, {}, rows_asked());
+        measured ? positions : source::Positions::Frames, std::span<const ir::Hash>{}, rows_asked());
     job.spec.streams.push_back({packaged->positions(), 0});
     if (measured) drawn = packaged->positions();
     job.source = packaged;
@@ -310,7 +310,8 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
       std::iota(frames.begin(), frames.end(), first);
       return std::make_shared<source::PackageSource>(
           workers, std::move(frames), base.registry, base.preset, store,
-          graph::TodayRoots{{graph::OutputKind::Surface}, false, false}, source::ViewBounds::Whole, positions, {}, rows_asked());
+          graph::TodayRoots{{graph::OutputKind::Surface}, false, false}, source::ViewBounds::Whole, positions,
+          std::span<const ir::Hash>{}, rows_asked());
     };
     // One job for each encoder, on a segment each with as many pictures to draw, cut between two runs of equal frames.
     const auto submit = [&](U id, U n, const std::filesystem::path& path, bool measured) {
