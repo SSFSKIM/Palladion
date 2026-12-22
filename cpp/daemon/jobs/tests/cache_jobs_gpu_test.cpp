@@ -519,6 +519,7 @@ TEST(CacheJobsGpu, PicturesBesideTheLoopsVideoAreTheLoops) {
   const auto* plan = film.chunk_plan("loop");
   ASSERT_TRUE(plan->outcome()->ok()) << diagnostics(plan->outcome());
   const fs::path beside = film.daemon.dir / "beside", alone = film.daemon.dir / "alone";
+  fs::create_directories(beside);
   std::atomic<bool> over{false};
   const W::ChunkEncodeReply* made = nullptr;
   std::string failed;
@@ -530,6 +531,7 @@ TEST(CacheJobsGpu, PicturesBesideTheLoopsVideoAreTheLoops) {
     }
     over = true;
   });
+  while (!over && fs::is_empty(beside)) std::this_thread::yield();  // it makes its first chunk's file once it is in the loop
   std::map<std::int64_t, std::vector<std::uint8_t>> pictures;
   int during = 0;
   for (std::int64_t f = 0; !over || f < 3; f = (f + 1) % 100) {
