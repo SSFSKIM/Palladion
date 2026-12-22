@@ -523,8 +523,8 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--announce", default="~/.local/state/ci-quiet.d/palladion", help=argparse.SUPPRESS)
     ap.add_argument("--ci-jobs", default="Runner.Worker|com.apple.Virtualization.VirtualMachine",
                     help=argparse.SUPPRESS)
-    ap.add_argument("--ci-after", type=float, default=60, help=argparse.SUPPRESS)
-    ap.add_argument("--ci-max", type=float, default=20, help=argparse.SUPPRESS)
+    ap.add_argument("--ci-after", type=float, default=30, help=argparse.SUPPRESS)
+    ap.add_argument("--ci-max", type=float, default=30, help=argparse.SUPPRESS)
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("show", help="what runs, what waits, and how long at most")
     r = sub.add_parser("run", help="wait in line, then run a command with the machine's slot")

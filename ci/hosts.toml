@@ -163,8 +163,9 @@ announce_file = "~/.local/state/ci-quiet.d/palladion"
 foreign_job = "Runner.Worker|com.apple.Virtualization.VirtualMachine"
 foreign_wait_min = 45
 # once our jobs have held the other CI off this long without a break, it gets a turn: up to max_min,
-# 3 minutes when it has nothing to run. A landing neither gives one nor waits for one.
-ci_turn = { after_min = 60, max_min = 20, jobs = "Runner.Worker|com.apple.Virtualization.VirtualMachine" }
+# 3 minutes when it has nothing to run. A landing neither gives one nor waits for one. Equal shares
+# while both have work: at 60 and 20, 25 of its jobs were waiting after a day (2026-12-22).
+ci_turn = { after_min = 30, max_min = 30, jobs = "Runner.Worker|com.apple.Virtualization.VirtualMachine" }
 
 [machine.palladion-l4]
 description = "the rented NVIDIA L4, paused when idle (tools/l4)"
