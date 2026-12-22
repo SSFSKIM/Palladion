@@ -598,6 +598,14 @@ Ruled in direction by `C12`'s writer (2026-12-16), built after the 07:00Z sittin
 - **Known gap closed by v4** (logged on #2): the offline `graph-calibrate-refit` re-judges clause (a) without the sitting's spread, and exits 0 while printing a refused fit.
 - **Order.** This section lands first as a document. Then `graph-run-cause` gets its head, and its Apple slot is asked of the peer. Then the v4 row, the refit with the run column, and the mid shapes measured again.
 
+**Rules carried here from the composite when it was cut (2026-12-22; binding as they were there).**
+
+- *A count's prefix sums (to build).* A count may carry `prefix`, a saturating monotone array, so that a chunk is charged the count's sum over its own units and not the worst unit times the chunk: today one heavy tile prices every tile. The partition is then greedy, left to right, in multiples of the finest unit. The array has extent + 1 entries, starts at zero, ends at the declared total and has no increment above the declared worst unit; any breach is a named `Defect`, because an inconsistent prefix underprices a long dispatch. Regional rows, fused forms and plan hashes are unchanged.
+- *What comes to the composite's writer before a row is offered:* a term rounded up by more than 5%, and any chunk production emits outside the swept ranges.
+- *The chain verdict* (production's run chains at 1440p and 2160p under the row's estimate) is taken only in a timed, guarded job at the head that carries the row. Until it is read the row is "fitted, chain verdict owed". The Apple filter row stands as `Calibrated`.
+- *A sweep's own plan* is admitted on a price its design states for itself, never on the row it will fit.
+- *A quiet sitting is owed* for the Apple filter row and the expression rows, out to the largest chunks production plans, with one reported pair (N small segments as N submissions against one) that shows whether about 40 µs a submission is real and unpriced.
+
 ### M6 — Cross-lane rows after the thirty-fifth's queue (ruled by `C12`'s writer, 2026-12-17)
 
 The rulings are in `~/.local/share/palladion-archrev/tmp/crosslane-rulings-1217.md`, outside the repository. They are built in this order once the thirty-fifth's queue is done: the Readback-root rule, then the row quantum, then the split rule.
