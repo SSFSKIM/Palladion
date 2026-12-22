@@ -481,7 +481,7 @@ struct Cycle {
   bool restrict_views = false;
   bool poison = false, shrink = false;
   bool region_pair = false;
-  breakdown::Meter* meter = nullptr;
+  breakdown::Meter* view_profile = nullptr;
 };
 
 A node_capacity(const Work& w) {
@@ -604,7 +604,7 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
   ASSERT_TRUE(prepare(inst, 0, *frame, ctx, &why)) << why;
   auto rec = d.record(frame, u.graph, u.bindings, u.labels);
   ASSERT_TRUE(record(inst, 0, *rec, d, ctx, &why)) << why;
-  const bool proxy = cycle.meter && cycle.meter->proxy != breakdown::Proxy::None;
+  const bool proxy = cycle.view_profile && cycle.view_profile->proxy != breakdown::Proxy::None;
   ASSERT_EQ(work.restricted_views, proxy ? steps : grants);
   if (trace) {
     ASSERT_NO_FATAL_FAILURE(trace_inputs(*trace, *rec, inst, *ctx.plan, overlay));
@@ -632,7 +632,7 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
       }
     }
   }
-  if (cycle.meter) {
+  if (cycle.view_profile) {
     ASSERT_EQ(u.graph.passes.front().kind, gpu::PassKind::Timestamp);
     ASSERT_EQ(u.graph.passes.back().kind, gpu::PassKind::Timestamp);
   }
@@ -707,12 +707,12 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
   ASSERT_EQ(done.outcome, gpu::Outcome::Completed) << done.what;
   ASSERT_EQ(d.errorCount(), 0u);
   if (!(cycle.region_pair && cycle.capture_large)) result.gpu.add(done);
-  if (cycle.meter) {
+  if (cycle.view_profile) {
     std::optional<A> whole;
     if (!trace) whole = result.gpu.first;
-    const auto split = breakdown::collect(cycle.meter->sites, [&](U p) { return rec->timestamp(p); }, whole);
+    const auto split = breakdown::collect(cycle.view_profile->sites, [&](U p) { return rec->timestamp(p); }, whole);
     ASSERT_TRUE(split) << "incomplete or reversed GPU intervals";
-    cycle.meter->split = *split;
+    cycle.view_profile->split = *split;
     if (trace) {
       // The trace clock increments once per pass, including a boundary.
       ASSERT_EQ(split->span(), u.passes.size() - 1);
@@ -877,7 +877,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   if (cycle.previous) ASSERT_NE(cycle.history, nullptr);
   const auto storage = cycle.enabled ? ViewStorage::Recyclable : ViewStorage::Stored;
   const auto counts = cycle.requested ? CountLinks::Requested : CountLinks::Granted;
-  const auto proxy = cycle.meter ? cycle.meter->proxy : breakdown::Proxy::None;
+  const auto proxy = cycle.view_profile ? cycle.view_profile->proxy : breakdown::Proxy::None;
   if (proxy != breakdown::Proxy::None) {
     ASSERT_TRUE(cycle.capacity_only && cycle.enabled && cycle.history && !cycle.restrict_views);
     ASSERT_NO_FATAL_FAILURE(breakdown::register_proxy(r, proxy));
@@ -954,7 +954,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   if (proxy != breakdown::Proxy::None) {
     // Copy the colour run's forecast to this private implementation.
     impl += breakdown::suffix(proxy);
-    auto id = cycle.meter->source;
+    auto id = cycle.view_profile->source;
     for (const auto* role : {"nodes", "edges", "tail32", "tail128", "tail512", "tail4096"}) {
       id.role = role;
       if (auto n = cycle.history->get(id)) cycle.history->learn({id.kind, impl, role, resolved->key}, *n);
@@ -1011,8 +1011,8 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   auto inst = instantiate(ctx);
   ASSERT_TRUE(inst.instance) << inst.error;
   ASSERT_EQ(inst.instance->units.size(), 1u);
-  if (cycle.meter) {
-    auto& meter = *cycle.meter;
+  if (cycle.view_profile) {
+    auto& meter = *cycle.view_profile;
     ASSERT_NO_FATAL_FAILURE(breakdown::bracket(*inst.instance, d, meter));
     meter.outer.fold = meter.outer.resolve;
     meter.middle.fold = view.local() ? A(view.active()) * 64 * (steps - 2) : meter.middle.resolve;
@@ -1081,7 +1081,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
     ASSERT_NO_FATAL_FAILURE(submit_attempt(d, trace, ctx, *inst.instance, a.frame, !y.records.empty(),
                                           cycle, result, out, id_segment));
     if (!cutoff(out)) break;
-    ASSERT_FALSE(cycle.meter) << "breakdown requires a warm first-fit submission";
+    ASSERT_FALSE(cycle.view_profile) << "breakdown requires a warm first-fit submission";
     ASSERT_TRUE(cycle.history || cycle.fail != UINT32_MAX) << "pre-sized control overflowed";
     ASSERT_LT(result.attempts, cycle.history ? 8u : 2u) << "unexpected repeated overflow";
     ASSERT_NO_FATAL_FAILURE(replay(ctx, inst, a.frame, out, cycle, result, id_segment));
@@ -1905,7 +1905,7 @@ void breakdown_round(U frame_number, bool camera, U round, bool timed, auto run)
 // Anchor both arms to colour-checked demand on this device. Only the
 // subsequent pairs use CapacityViews' roots (no colour readback). Alternate
 // order and require one submission with the same whole-frame forecast.
-void paired_frames(gpu::Device& d, gpu::trace::TraceDevice* trace, bool breakdown) {
+void paired_frames(gpu::Device& d, gpu::trace::TraceDevice* trace, bool profile) {
   const perf::w3d::Workload workload({.frames = 417});
   const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
   TestStore cache(d);
@@ -1976,12 +1976,12 @@ void paired_frames(gpu::Device& d, gpu::trace::TraceDevice* trace, bool breakdow
       ids = std::move(seed.entity);
     }  // Release both 4K colour captures before the pairs.
     c.capacity_only = true;
-    if (breakdown) {
+    if (profile) {
       auto run = [&](Result& f, bool restrict_views, breakdown::Meter* meter) {
         auto capacities = hints;
         c.history = &capacities;
         c.restrict_views = restrict_views;
-        c.meter = meter;
+        c.view_profile = meter;
         if (meter) meter->source = source_pool;
         ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, f,
                                           fold, Arithmetic::Pinned, false, false, c));
