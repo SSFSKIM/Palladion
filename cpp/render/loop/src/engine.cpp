@@ -199,6 +199,10 @@ struct Engine::Inbox {
     }
     cv.notify_one();
   }
+  bool inFlight() {  // a submission the core has heard of, its last completion not yet posted
+    std::lock_guard l(m);
+    return !announced.empty();
+  }
   bool idle() {
     std::lock_guard l(m);
     return q.empty() && early.empty() && stepping == 0;
@@ -383,20 +387,57 @@ class Engine::Resolver final : public graph::Resolver {
   graph::Resolution resolve(const graph::ProductRequest& r) override { return product(r, false); }
   graph::Resolution product(const graph::ProductRequest& r, bool renewing) {
     const Key k = e_.keyOf(r.key);
-    // The publisher and its readers see one atomic answer and handle.
-    std::lock_guard l(e_.coreM_);
-    std::lock_guard el(e_.eM_);
-    renewing |= made.contains(k);
-    if (!renewing && !r.fresh && !walk.waiting && !e_.core_.attemptDead(att_)) {
-      const auto c = e_.core_.claims().find(k);
-      const bool standing = c != e_.core_.claims().end() && c->second.gen && c->second.state != ClaimState::Failed &&
-                            c->second.state != ClaimState::Abandoned;
-      const bool fits = walk.held + productCharge(r.components) <= e_.dev_.derivedBudget().limit();
-      if (!standing && e_.keeps(*e_.atts_.at(att_), k, r, fits)) {
-        chose |= fits;
-        return {};
+    // Room for it is made first: the finished attempts let go of what their instances pin, then the store of what nothing
+    // does. A destroyed product's charge is back at once, so a round that still finds no room lost it to another thread's
+    // ask, and evicts for what is short now.
+    for (bool letGo = true;; letGo = false) {
+      std::vector<std::unique_ptr<AttRt>> gone;
+      std::vector<std::shared_ptr<gpu::Product>> evicted;
+      {
+        // The publisher and its readers see one atomic answer and handle.
+        std::lock_guard l(e_.coreM_);
+        std::lock_guard el(e_.eM_);
+        const bool again = renewing || made.contains(k);
+        if (!r.fresh && !walk.waiting && !e_.core_.attemptDead(att_)) {
+          const auto c = e_.core_.claims().find(k);
+          const bool standing = c != e_.core_.claims().end() && c->second.gen && c->second.state != ClaimState::Failed &&
+                                c->second.state != ClaimState::Abandoned;
+          const AttRt& a = *e_.atts_.at(att_);
+          const gpu::Budget& store = e_.dev_.derivedBudget();
+          const std::uint64_t limit = store.limit(), charge = productCharge(r.components);
+          const bool fits = walk.held + charge <= limit;
+          if (!standing && !again && e_.keeps(a, k, r, fits)) {
+            chose |= fits;
+            return {};
+          }
+          const std::uint64_t want = store.used() + charge;
+          if (want > limit && !(standing && e_.products_.contains({k, c->second.gen}))) {
+            if (letGo) gone = e_.takeGone();
+            if (gone.empty()) {
+              Room room = e_.makeRoom(want - limit, {a.job, a.stream, a.pos});
+              evicted = std::move(room.out);
+              // Nothing to evict, and nothing in flight whose end could change that: a wait here might never end.
+              if (evicted.empty() && !again && !(room.later && e_.inbox_->inFlight()) && e_.keeps(a, k, r, false)) return {};
+            }
+            e_.dropping_ += !gone.empty();
+          }
+        }
+        if (gone.empty() && evicted.empty()) return ask(r, k, again);
       }
+      // Destroyed outside both locks; the ask is then decided afresh.
+      if (gone.empty()) continue;
+      gone.clear();
+      {
+        std::lock_guard el(e_.eM_);
+        --e_.dropping_;
+      }
+      e_.reapDue();
     }
+  }
+
+ private:
+  // Under both locks.
+  graph::Resolution ask(const graph::ProductRequest& r, Key k, bool renewing) {
     ProductOffer offer;
     offer.fresh = r.fresh;
     offer.renewing = renewing;
@@ -405,7 +446,7 @@ class Engine::Resolver final : public graph::Resolver {
       const auto it = e_.products_.find({k, c->second.gen});
       if (it != e_.products_.end()) {
         offer.stored = c->second.gen;
-        offer.sameLayout = sameLayout(*it->second.first, it->second.second, r);
+        offer.sameLayout = sameLayout(*it->second.product, it->second.split, r);
       }
     }
     auto s = e_.core_.productAsk(att_, walk, k, offer);
@@ -426,14 +467,15 @@ class Engine::Resolver final : public graph::Resolver {
                                 : "the derived budget refused product '" + r.label + "': " + p->refusal();
       }
       if (!s.saveLineage) e_.productLineage_.erase(k);
-      if (s.pin) e_.products_[{k, s.gen}] = {std::move(p), r.split};
+      if (s.pin) e_.products_[{k, s.gen}] = {std::move(p), r.split, productCharge(r.components), 0};
     }
     const auto reply = [&](graph::Resolution answer) {
       if (e_.productProbe_) e_.productProbe_->after(k, s.gen, answer, walk, waitOn);
       return answer;
     };
     if (!s.pin) return reply({});
-    const auto& [p, split] = e_.products_.at({k, s.gen});
+    auto& [p, split, charge, used] = e_.products_.at({k, s.gen});
+    used = ++e_.useClock_;
     std::vector<std::uint64_t> bytes;
     for (std::size_t i = 0; i < p->components(); ++i) {
       const auto& c = p->component(i);
@@ -447,7 +489,6 @@ class Engine::Resolver final : public graph::Resolver {
     return reply({graph::Answer::Read, p, split});
   }
 
- private:
   Engine& e_;
   AttemptId att_;
 };
@@ -1123,7 +1164,7 @@ Key Engine::keyOf(const ir::Hash& h) {
   return it->second;
 }
 
-bool Engine::keeps(AttRt& a, Key key, const graph::ProductRequest& r, bool fits) {
+bool Engine::keeps(const AttRt& a, Key key, const graph::ProductRequest& r, bool fits) {
   if (options_.publishAll) return false;
   const Where at{a.job, a.stream, a.pos};
   JobRt& j = *jobs_.at(a.job);
@@ -1199,17 +1240,7 @@ void Engine::reclaim() {
     // Both locks, in the resolver's order: a product enters the store under them, so none here is newer than its claim.
     std::lock_guard cl(coreM_);
     std::lock_guard l(eM_);
-    for (auto it = atts_.begin(); it != atts_.end();) {
-      const AttemptId id = it->first;
-      if (core_.needsInstance(id)) {
-        ++it;
-        continue;
-      }
-      keepHolds(id, *it->second);  // its frame's release may still be to come (another thread's eviction)
-      drop.push_back(std::move(it->second));
-      it = atts_.erase(it);
-      admitLineage_.erase(admitLineage_.lower_bound({id, 0, 0}), admitLineage_.lower_bound({id + 1, 0, 0}));
-    }
+    drop = takeGone();
     claimsLooked_ = products_.size();
     for (auto it = products_.begin(); it != products_.end();) {
       const auto& [key, gen] = it->first;
@@ -1220,7 +1251,7 @@ void Engine::reclaim() {
       if (!passed) {
         ++it;
       } else {
-        dropProducts.push_back(std::move(it->second.first));
+        dropProducts.push_back(std::move(it->second.product));
         it = products_.erase(it);
       }
     }
@@ -1239,7 +1270,7 @@ void Engine::reclaim() {
         j.described.erase(first, last);
       }
     }
-    dropping_ = true;
+    ++dropping_;
   }
   // Destroyed here, outside the engine's lock, and before the reaper may let go of a job: what an attempt shares with
   // its job is then destroyed on the reaper's thread, not on this one.
@@ -1248,9 +1279,25 @@ void Engine::reclaim() {
   dropDescribed.clear();
   {
     std::lock_guard l(eM_);
-    dropping_ = false;
+    --dropping_;
   }
   if (ended) reapDue();
+}
+
+std::vector<std::unique_ptr<Engine::AttRt>> Engine::takeGone() {
+  std::vector<std::unique_ptr<AttRt>> gone;
+  for (auto it = atts_.begin(); it != atts_.end();) {
+    const AttemptId id = it->first;
+    if (core_.needsInstance(id)) {
+      ++it;
+      continue;
+    }
+    keepHolds(id, *it->second);  // its frame's release may still be to come (another thread's eviction)
+    gone.push_back(std::move(it->second));
+    it = atts_.erase(it);
+    admitLineage_.erase(admitLineage_.lower_bound({id, 0, 0}), admitLineage_.lower_bound({id + 1, 0, 0}));
+  }
+  return gone;
 }
 
 void Engine::reapDue() {
@@ -1328,6 +1375,31 @@ void Engine::reapJob(JobId job) {
   std::erase(accepted_, job);
 }
 
+Engine::Room Engine::makeRoom(std::uint64_t bytes, const Where& at) {
+  std::vector<std::tuple<bool, std::uint64_t, std::pair<Key, std::uint64_t>>> order;  // wanted, last used, which
+  std::uint64_t now = 0, later = 0;
+  for (const auto& [which, p] : products_) {
+    const auto [first, last] = wants_.equal_range(which.first);
+    if (std::any_of(first, last, [&](const auto& w) { return w.second == at; })) continue;  // its own
+    later += p.charge;
+    if (p.product.use_count() != 1) continue;
+    now += p.charge;
+    order.emplace_back(first != last, p.used, which);
+  }
+  Room room;
+  room.later = later >= bytes;
+  if (now < bytes) return room;
+  std::ranges::sort(order);
+  for (const auto& [wanted, used, which] : order) {
+    if (!bytes) break;
+    if (!core_.evictProduct(which.first, which.second)) continue;
+    Stored p = std::move(products_.extract(which).mapped());
+    bytes -= std::min(bytes, p.charge);
+    room.out.push_back(std::move(p.product));
+  }
+  return room;
+}
+
 void Engine::evictProducts() {
   reclaim();  // drop gone instances and passed generations before checking what is still pinned
   decltype(products_) retired;
@@ -1338,7 +1410,7 @@ void Engine::evictProducts() {
     std::lock_guard storeLock(eM_);
     for (auto it = products_.begin(); it != products_.end();) {
       const auto [key, gen] = it->first;
-      if (it->second.first.use_count() == 1 && core_.evictProduct(key, gen))
+      if (it->second.product.use_count() == 1 && core_.evictProduct(key, gen))
         retired.insert(products_.extract(it++));
       else
         ++it;
@@ -2167,13 +2239,13 @@ bool Engine::remakeForRecord(const Effect& e, Event& r) {
         const Key key = keys_.at(answer.key);
         const auto gen = core_.claims().at(key).gen;
         const auto it = products_.find({key, gen});
-        if (it == products_.end() || it->second.first != answer.product ||
+        if (it == products_.end() || it->second.product != answer.product ||
             !core_.renewFailedProducer(e.att, key)) return false;
         auto x = std::make_unique<AttRt::Replacement>();
         x->answer = *q;
         x->request.key = answer.key;
         x->request.label = answer.product->label();
-        x->request.split = it->second.second;
+        x->request.split = it->second.split;
         for (std::size_t i = 0; i < answer.product->components(); ++i)
           x->request.components.push_back(answer.product->component(i));
         for (std::uint32_t u = 0; u < fresh->units.size(); ++u) {

@@ -2195,6 +2195,85 @@ TEST(TraceLoop, AFrameTooLargeForWhatItKeepsIsPublished) {
   }
 }
 
+// Everything published into a store a few frames fill: each ask takes the room it needs from what nothing pins, so no
+// product waits, the scheduler never drains the window to empty the store, and the store stays full of the latest.
+TEST(TraceLoop, APublishMakesItsOwnRoom) {
+  constexpr std::uint32_t kPositions = 60, kSteps = 4, kWindow = 3, kFrames = 6;
+  const auto oneFrame = [&] {
+    ShotRig w(false, {}, [](EngineOptions& o) { o.publishAll = true; });
+    const auto sink = w.add(1, Class::Master, kSteps, 1, 1, kMoving, kStill);
+    w.delivered(1, *sink, 1);
+    return w.r.w.td->device().derivedBudget().used();
+  }();
+  gpu::DeviceOptions device;
+  device.budgets.derived = kFrames * oneFrame;
+  ShotRig w(false, device, [](EngineOptions& o) { o.publishAll = true; });
+  const gpu::Budget& store = w.r.w.td->device().derivedBudget();
+  std::uint64_t least = ~0ull;
+  const auto sink = w.add(1, Class::Master, kSteps, kPositions, kWindow, kMoving, kStill, 64, [&](const Output& o) {
+    if (o.position >= 2 * kFrames) least = std::min(least, store.used());
+  });
+  w.delivered(1, *sink, kPositions);
+  std::uint64_t waits = 0, reclaims = 0;
+  w.r.engine->read([&](const Core& c) {
+    reclaims = counters(c).reclaims;
+    for (const auto& [k, p] : c.positionRecords())
+      for (const StageNote& n : p.stages) waits += n.reason == "a derived product waits for room";
+  });
+  std::printf("[trace] Evict: a frame publishes %llu bytes, the store holds %llu and at least %llu after its first fill; "
+              "waits %llu, reclaims %llu\n",
+              (unsigned long long)oneFrame, (unsigned long long)store.limit(), (unsigned long long)least,
+              (unsigned long long)waits, (unsigned long long)reclaims);
+  EXPECT_EQ(waits, 0u);
+  EXPECT_EQ(reclaims, 0u);
+  EXPECT_GE(least + oneFrame, store.limit()) << "an ask evicted more than it needed";
+}
+
+// A store one edit fills exactly: the next edit's new overlay takes the old one's place, never that of a view the same
+// frame reads after it.
+TEST(TraceLoop, AFrameEvictsNothingItStillWants) {
+  constexpr std::uint32_t kSteps = 4;
+  std::uint64_t all = 0;
+  gpu::DeviceOptions device;
+  for (const bool exact : {false, true}) {
+    device.budgets.derived = all;
+    ShotRig w(false, device);
+    const auto first = w.add(1, Class::Edit, kSteps, 1, 1, kStill, named("overlay 1"));
+    w.delivered(1, *first, 1);
+    if (!exact) {
+      all = w.r.w.td->device().derivedBudget().used();
+      continue;
+    }
+    for (std::uint32_t k = 2; k < 6; ++k) {
+      const auto next = w.add(k, Class::Edit, kSteps, 1, 1, kStill, named("overlay " + std::to_string(k)));
+      w.delivered(k, *next, 1);
+    }
+    EXPECT_EQ(w.draws("standin.abuf"), kSteps) << "an edit drew a view its own overlay had pushed out";
+    EXPECT_EQ(w.r.w.td->device().derivedBudget().used(), all);
+  }
+}
+
+// A store held full by something that never lets go, with nothing in it to evict and nothing in flight: a frame that
+// would publish keeps its products, and is delivered. A wait would never end.
+TEST(TraceLoop, AFullStoreWithNothingToEvictIsNotWaitedFor) {
+  constexpr std::uint32_t kSteps = 4;
+  for (const Class cls : {Class::Edit, Class::Master}) {
+    SCOPED_TRACE(cls == Class::Edit ? "edit" : "master");
+    gpu::DeviceOptions device;
+    device.budgets.derived = 1 << 20;
+    ShotRig w(false, device);
+    gpu::Device& d = w.r.w.td->device();
+    gpu::ComponentDesc filler;
+    filler.kind = gpu::SlotKind::Bytes;
+    filler.bytes = (1 << 20) - 4096;
+    const auto held = d.product(d.derivedBudget(), {filler}, "another owner's");
+    ASSERT_NE(held->state(), gpu::ProductState::Refused);
+    const auto sink = w.add(1, cls, kSteps, 6, 3, kStill, kStill);
+    w.delivered(1, *sink, 6);
+    EXPECT_EQ(d.derivedBudget().used(), filler.bytes);
+  }
+}
+
 // A long job over a small store: what the engine's reclaim looks at follows the products held, though the core remembers
 // a claim for each of the job's hundreds.
 TEST(TraceLoop, ReclaimLooksAtWhatIsHeld) {

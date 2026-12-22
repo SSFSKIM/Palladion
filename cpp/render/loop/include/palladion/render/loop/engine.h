@@ -44,9 +44,12 @@
 // the same key, or a position kept that key not long ago. Everything else is kept: drawn into the frame's own slots,
 // where views are recycled and scratch is shared, and gone with the frame. What a position chose holds for its later
 // attempts, so a replay has the units it had, unless the store has the key by then. A key the store holds or an attempt
-// is making is read, whatever the job. Two limits override the choice: a product that would take what one frame pins
-// past the derived budget is kept, and a master's frame too large for its budget because of what it keeps is made again
-// with everything published.
+// is making is read, whatever the job. A product the store has no room for takes the place of those nothing pins,
+// before it is asked for and no more of them than it needs: first what no described position wants, then the rest, each
+// least recently used first, and never what its own frame may still ask for. Where that makes no room, and nothing in
+// flight could make it, it is kept rather than waited for. Two limits override the choice: a product that would take
+// what one frame pins past the derived budget is kept, and a master's frame too large for its budget because of what it
+// keeps is made again with everything published.
 //
 // The frame's data and the worker's scratch (S11, S12). The loop holds an attempt's regions::FrameContext from its start
 // until its last recording completes, retries included, and hands InstanceContext::frame its context(); a producer gets
@@ -249,6 +252,8 @@ class Engine {
   void seedJob(EngineJob, std::uint32_t, std::shared_ptr<const Described>);
   bool takePosted(Event&);
   ProductProbe* productProbe_ = nullptr;
+  // A position of any job, by the core's stream index.
+  using Where = std::tuple<JobId, std::uint32_t, std::uint32_t>;
   struct AttRt;
   struct JobRt;
   struct StreamRt;
@@ -283,6 +288,17 @@ class Engine {
   std::uint64_t frameRoom(JobId job) const;  // the most the frame budget can ever give one frame of the job
   void registerPlacement(Req req, gpu::RoomTicket ticket = {}, bool product = false);  // empty to recheck
   static bool reclaimFreed(const gpu::Reclaimed&);  // whether this step returned non-speculative memory
+  // Under coreM_ and eM_: takes out the attempts whose instances the core is done with; the caller destroys them outside
+  // both locks, counted in dropping_ meanwhile.
+  std::vector<std::unique_ptr<AttRt>> takeGone();
+  // Under coreM_ and eM_: what the store can give up for `bytes` more of a frame of position `at`. The products it may
+  // take out now, taken out if they are enough (the caller destroys them outside both locks); and whether it could be
+  // enough once other frames let go of theirs.
+  struct Room {
+    std::vector<std::shared_ptr<gpu::Product>> out;
+    bool later = false;
+  };
+  Room makeRoom(std::uint64_t bytes, const Where& at);
   void evictProducts();  // Device pressure: retire store-only generations before the layer's reclaim
   void doSubmit(const Effect& e);
   void doCommit(StreamRt& s, const Effect& e);
@@ -323,11 +339,9 @@ class Engine {
   void failJob(JobId job, Failure f, const std::string& text);
   bool dead(AttemptId att) const;
   Key keyOf(const ir::Hash& h);
-  // A position of any job, by the core's stream index.
-  using Where = std::tuple<JobId, std::uint32_t, std::uint32_t>;
   // Under eM_: whether the attempt keeps a product that is neither stored nor being made. `fits`: publishing it leaves
   // what the frame pins within the derived budget.
-  bool keeps(AttRt& a, Key key, const graph::ProductRequest& r, bool fits);
+  bool keeps(const AttRt& a, Key key, const graph::ProductRequest& r, bool fits);
   void dropWants(JobRt& j, const Where& at);  // under eM_
 
   gpu::Device& dev_;
@@ -359,9 +373,16 @@ class Engine {
   std::map<FrameId, std::shared_ptr<gpu::Frame>> frames_;
   FrameId nextFrame_ = 0;
   std::map<ir::Hash, Key> keys_;
-  std::map<std::pair<Key, std::uint64_t>, std::pair<std::shared_ptr<gpu::Product>, std::vector<std::uint32_t>>> products_;
-  std::multimap<Key, Where> wants_;  // the products each described position not yet committed can ask for
+  struct Stored {
+    std::shared_ptr<gpu::Product> product;
+    std::vector<std::uint32_t> split;  // its publisher's
+    std::uint64_t charge = 0;          // on the derived budget
+    std::uint64_t used = 0;            // when it was last answered, by useClock_
+  };
+  std::map<std::pair<Key, std::uint64_t>, Stored> products_;
+  std::uint64_t useClock_ = 0;
   std::size_t claimsLooked_ = 0;
+  std::multimap<Key, Where> wants_;  // the products each described position not yet committed can ask for
   // Products kept of late and who kept them, oldest first: as many as this, or twice what the described positions can ask
   // for, whichever is more, so a product held across frames is found again when its next position asks. Not as long as a
   // shot: a second render of it would then publish every view.
@@ -377,7 +398,7 @@ class Engine {
   std::map<RangeId, gpu::Lineage> allocLineage_, stageLineage_;
   std::map<Key, gpu::Lineage> productLineage_;
   std::vector<JobId> accepted_;  // the jobs add() took and the reaper has not yet let go of
-  bool dropping_ = false;        // the reclaim is destroying what it took out: attempts of a job may be among it
+  std::uint32_t dropping_ = 0;   // threads destroying what they took out: attempts of a job may be among it
   std::map<JobId, std::string> refused_;  // jobs add() refused, by name
 
   std::unique_ptr<Capacities> capacities_;
