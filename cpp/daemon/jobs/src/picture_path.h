@@ -12,6 +12,7 @@
 
 #include "palladion/ir/hash.h"
 #include "palladion/render/delegate/delegate.h"
+#include "palladion/render/tier0/thread_pool.h"
 #include "render_job.h"
 
 namespace palladion::daemon::jobs::detail {
@@ -61,6 +62,8 @@ class PicturePath {
   virtual std::optional<std::vector<ir::Hash>> keys(std::span<const std::int64_t> frames, ir::Diagnostics&) = 0;
   // Makes what draws, and refuses what cannot be drawn: before the job changes a file.
   virtual void ready(ir::Diagnostics&) = 0;
+  // Free during a delivery and between draws, for the job's own work on the pixels. After ready().
+  virtual render::tier0::ThreadPool& threads() = 0;
   // Delivers a picture for each of `frames`, in order, one at a time from a thread of the path's. JobError when one fails
   // or the backend reports an error: then none of those delivered is to be trusted.
   virtual dl::RenderStats draw(std::span<const std::int64_t> frames, const PictureOrder&,

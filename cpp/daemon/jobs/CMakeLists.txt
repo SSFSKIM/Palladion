@@ -57,6 +57,7 @@ target_compile_definitions(pld_daemon_jobs PRIVATE $<$<TARGET_EXISTS:pld_loop_en
 # The PNG writer, read back by Python's zlib. The probe also times it.
 add_executable(pld-png-probe tests/png_probe.cpp src/png.cpp)
 target_include_directories(pld-png-probe PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(pld-png-probe PRIVATE pld_render_tier0)
 target_compile_options(pld-png-probe PRIVATE -Wall -Wextra)
 add_test(NAME pld_daemon_png
   COMMAND "${PALLADION_PYTHON3}" -m pytest -q -p no:cacheprovider "${CMAKE_CURRENT_SOURCE_DIR}/tests/png_test.py")

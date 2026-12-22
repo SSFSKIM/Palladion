@@ -32,11 +32,13 @@ class PresentPictures final : public PicturePath {
     return out;
   }
 
-  void ready(ir::Diagnostics& d) override { delegate_for(g_, preset_, d); }
+  void ready(ir::Diagnostics& d) override { delegate_ = &delegate_for(g_, preset_, d); }
+
+  render::tier0::ThreadPool& threads() override { return delegate_->workers(); }
 
   dl::RenderStats draw(std::span<const std::int64_t> frames, const PictureOrder& order,
                        const std::function<void(const Picture&)>& deliver, ir::Diagnostics& d) override {
-    dl::RenderDelegate& delegate = delegate_for(g_, preset_, d);
+    ready(d);
     const std::optional<dl::FrameCache> cache = cache_of(a_.q, order.cache, m_.render_epoch);
     dl::RenderOptions o = render_options(g_, errors_, m_.render_epoch, cache);
     o.entity = a_.entity;
@@ -44,7 +46,7 @@ class PresentPictures final : public PicturePath {
     o.repeat = order.repeat;
     dl::RenderStats stats;
     try {
-      stats = dl::render_frames(delegate, a_.package, frames, [&](const dl::FrameResult& f) {
+      stats = dl::render_frames(*delegate_, a_.package, frames, [&](const dl::FrameResult& f) {
         deliver({f.frame, f.frame_key, f.render_key, f.source, f.repeats, f.output && f.output->stats.tier1, f.digest,
                  [&f] {
                    const render::frame::CpuFrame& px = f.pixels();
@@ -69,6 +71,7 @@ class PresentPictures final : public PicturePath {
   const std::uint32_t errors_;
   const rhi::ResolvedPreset preset_;
   PictureMaker m_;
+  dl::RenderDelegate* delegate_ = nullptr;
 };
 
 }  // namespace

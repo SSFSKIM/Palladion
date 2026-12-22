@@ -38,6 +38,11 @@ class LoopPictures final : public PicturePath {
 
   void ready(ir::Diagnostics&) override { making(); }
 
+  render::tier0::ThreadPool& threads() override {
+    if (!by_.g.threads) by_.g.threads = std::make_unique<render::tier0::ThreadPool>(int(loop::usableCpus()));
+    return *by_.g.threads;
+  }
+
   dl::RenderStats draw(std::span<const std::int64_t> frames, const PictureOrder& order,
                        const std::function<void(const Picture&)>& deliver, ir::Diagnostics& d) override {
     try {

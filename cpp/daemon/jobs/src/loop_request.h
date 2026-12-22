@@ -21,6 +21,7 @@
 #include "palladion/render/source/meshes.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
+#include "palladion/render/tier0/thread_pool.h"
 #include "render_job.h"
 
 namespace palladion::daemon::jobs::detail {
@@ -38,6 +39,7 @@ struct Drawing {
 struct LoopGpu {
   std::unique_ptr<gpu::Device> device;
   std::map<std::string, Drawing> drawings;  // by the function's name, each made when first asked for
+  std::unique_ptr<render::tier0::ThreadPool> threads;  // for a job's own work on a picture (picture_path.h)
 #ifdef PLD_LOOP_ENCODER
   std::shared_ptr<media::LoopEncoderHost> host;
   std::shared_ptr<media::LoopEncoder> encoder;
