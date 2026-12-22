@@ -140,6 +140,7 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
         data.expressions = exprnodes::FrameData::make(*description, workers_->formulas);
       if ((node.kind->id == "engine.view3d" || node.kind->id == view3d::kShutter) && !data.view)
         data.view = std::make_shared<const view3d::FrameData>(description, settings, resources, *store_);
+      if (node.kind->id == view3d::kShutter) data.shutter = std::make_shared<const view3d::ShutterData>(data.view);
     }
     // A held overlay folds with half the general fold's record per pixel. Without bounds a moving view folds whole.
     const auto bounds = data.view && bounds_ == ViewBounds::Swept ? view3d::footprint(data.view) : regions::Footprint{};

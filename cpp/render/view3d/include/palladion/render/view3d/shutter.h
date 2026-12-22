@@ -15,8 +15,11 @@
 // the frame's description alone (graph::TodayRoots::two_views, shutter_draws).
 #pragma once
 #include <cstdint>
+#include <memory>
+#include <vector>
 
 #include "palladion/graph/registry.h"
+#include "palladion/render/view3d/prepare.h"
 #include "palladion/scene/description.h"
 
 namespace palladion::render::view3d {
@@ -24,6 +27,17 @@ namespace palladion::render::view3d {
 inline constexpr const char* kShutter = "engine.shutter";
 /// A draw's number is a normal half (draw_code.slang's kCodedDraws).
 inline constexpr std::uint32_t kCodedDraws = 30720;
+
+struct FrameData;
+
+/// What the node needs beside the frame's view (regions::Producers::shutter): the margin of its two views, the least that
+/// holds what comes into the frame, as far as the draws' boxes tell; and each draw's motion in them, in px of such a view.
+struct ShutterData {
+  explicit ShutterData(std::shared_ptr<const FrameData>);
+  const std::shared_ptr<const FrameData> view;
+  std::uint32_t margin = 0;
+  std::vector<DrawMotion> motions[2];
+};
 
 /// Whether the node draws the frame at this size: nothing translucent and no card, no surface that changes its shape
 /// during the shutter, and a picture of no more tiles than one dispatch takes.

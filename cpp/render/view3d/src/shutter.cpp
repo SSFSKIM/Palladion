@@ -1,10 +1,13 @@
 #include "palladion/render/view3d/shutter.h"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstring>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #include "palladion/graph/graph.h"
 #include "palladion/render/exprnodes/form.h"
@@ -12,6 +15,7 @@
 #include "palladion/render/regions/composite_step.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/view3d/raster_step.h"
+#include "palladion/render/view3d/view.h"
 #include "palladion/shaders/pld_shutter_shaders.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
 
@@ -66,8 +70,9 @@ constexpr const char* kKernels[] = {"csRefs", "csSweep", "csClear", "csAgain", "
 constexpr U kShades = 3;  // still, plain, general: no view here has a transparent layer
 
 U tiles(U pixels) { return (pixels + kTile - 1) / kTile; }
-// Whole tiles, 96 px at 4K: a quarter of the longest motion in the shutter is what a view needs.
-U margin_of(U height) { return tiles((48 * height + 1079) / 1080) * kTile; }
+// The widest margin of a view, 256 px at 4K, in whole tiles, and what one has that a surface of unknown extent is in.
+U most_margin(U height) { return tiles((128 * height + 1079) / 1080) * kTile; }
+U usual_margin(U height) { return tiles((48 * height + 1079) / 1080) * kTile; }
 
 float tolerance(U height) { return 4 * float(height) / 2160; }  // px between motions that count as one
 // Whether a pixel's light fits one texture, the rest of it being background (shutter.slang's ONE_LIGHT).
@@ -87,6 +92,57 @@ Part part(U view, U steps) {
   const U half = steps / 2;
   return {view * half + half / 2, view * half, view ? steps - 1 : half, view ? float(half) / float(half - 1) : 1.f,
           float(2 * view + 1) / 4, float(view) / 2, float(view + 1) / 2};
+}
+
+using Point = std::array<double, 4>;  // clip space
+using Face = std::vector<Point>;
+// The part of a face where `inside` is not negative; it is linear.
+template <class F>
+void cut(Face& face, F&& inside) {
+  Face out;
+  for (std::size_t i = 0; i < face.size(); ++i) {
+    const Point &a = face[i], &b = face[(i + 1) % face.size()];
+    const double at = inside(a), bt = inside(b);
+    if (at >= 0) out.push_back(a);
+    if ((at < 0) != (bt < 0)) {
+      Point p;
+      for (int k = 0; k < 4; ++k) p[k] = a[k] + (b[k] - a[k]) * (at / (at - bt));
+      out.push_back(p);
+    }
+  }
+  face = std::move(out);
+}
+// The longest motion, in px along either side, that a draw has where a view with the widest margin shows the faces of its
+// box. A box round the camera has things nearer than its faces; they are left out.
+double longest_motion(const regions::Box& box, const float (&mvp)[16], const DrawMotion& motion, double scale, U width, U height) {
+  const double across = 1 + 2. * most_margin(height) / width, down = 1 + 2. * most_margin(height) / height;
+  Point corner[8];
+  for (int i = 0; i < 8; ++i)
+    for (int k = 0; k < 4; ++k)
+      corner[i][k] = double(mvp[k]) * (i & 1 ? box.hi : box.lo)[0] + double(mvp[4 + k]) * (i & 2 ? box.hi : box.lo)[1] +
+                     double(mvp[8 + k]) * (i & 4 ? box.hi : box.lo)[2] + mvp[12 + k];
+  const auto shift = [&](const float (&e)[3][4], double x, double y, double z) {
+    const auto dot = [&](const float (&r)[4]) { return r[0] * x + r[1] * y + r[2] * z + r[3]; };
+    const double w = dot(e[2]);
+    return std::array{(dot(e[0]) - x * w) / std::max(1 + w, 1e-3), (dot(e[1]) - y * w) / std::max(1 + w, 1e-3)};
+  };
+  constexpr int kFaces[6][4] = {{0, 1, 3, 2}, {4, 5, 7, 6}, {0, 1, 5, 4}, {2, 3, 7, 6}, {0, 2, 6, 4}, {1, 3, 7, 5}};
+  double longest = 0;
+  for (const auto& f : kFaces) {
+    Face face{corner[f[0]], corner[f[1]], corner[f[2]], corner[f[3]]};
+    cut(face, [](const Point& p) { return p[3] - p[2]; });  // the near plane
+    cut(face, [](const Point& p) { return p[3] - 1e-6; });
+    cut(face, [&](const Point& p) { return across * p[3] - p[0]; });
+    cut(face, [&](const Point& p) { return across * p[3] + p[0]; });
+    cut(face, [&](const Point& p) { return down * p[3] - p[1]; });
+    cut(face, [&](const Point& p) { return down * p[3] + p[1]; });
+    for (const Point& p : face) {
+      const double x = (p[0] / p[3] * .5 + .5) * width, y = (.5 - p[1] / p[3] * .5) * height, z = p[2] / p[3];
+      const auto a = shift(motion.end[0], x, y, z), b = shift(motion.end[1], x, y, z);
+      longest = std::max({longest, std::fabs(b[0] - a[0]) * scale, std::fabs(b[1] - a[1]) * scale});
+    }
+  }
+  return longest;
 }
 
 Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
@@ -161,7 +217,8 @@ std::string mismatch(const SizeContext& c) {
   const auto& p = c.nodes.front()->params;
   const auto& f = regions::FrameContext::from(c.frame);
   const auto& view = f.producers.view;
-  if (!view || view->source != f.description || view->width != c.width || view->height != c.height)
+  if (!view || !f.producers.shutter || f.producers.shutter->view != view || view->source != f.description || view->width != c.width ||
+      view->height != c.height)
     return "the shutter's views have no prepared data, or another frame's";
   if (p[View].hash != f.description->view->hash || p[Scene].hash != f.description->scene3->hash || p[Steps].u != view->view3d.steps3d)
     return "the shutter does not match the prepared description";
@@ -175,7 +232,7 @@ Sizes sizes(const SizeContext& c) {
   s.error = mismatch(c);
   if (!s.error.empty()) return s;
   const auto& f = regions::FrameContext::from(c.frame);
-  const U margin = margin_of(c.height), width = c.width + 2 * margin, height = c.height + 2 * margin;
+  const U margin = f.producers.shutter->margin, width = c.width + 2 * margin, height = c.height + 2 * margin;
   const Address n = Address(tiles(width)) * tiles(height), lists = n * kViews * kLists;
   s.slots.assign(kSlots, 0);
   s.extents.assign(kSlots, {0, 0});
@@ -204,11 +261,11 @@ Sizes sizes(const SizeContext& c) {
 
 void upload(const CpuContext& c, U fits) {
   const auto& f = regions::FrameContext::from(c.frame);
-  const U steps = c.nodes.front()->params[Steps].u, margin = margin_of(f.height());
+  const U steps = c.nodes.front()->params[Steps].u, margin = f.producers.shutter->margin;
   for (U v = 0; v < kViews; ++v) {
     const Part p = part(v, steps);
     raster_step::upload(c.frame, p.step, margin, c.stream[slot(v, Uniforms)], c.stream[slot(v, Records)]);
-    const auto motions = prepare_motion(*f.description, f.width(), f.height(), margin, p.step, p.from, p.to);
+    const auto& motions = f.producers.shutter->motions[v];
     if (!motions.empty()) std::memcpy(c.stream[slot(v, Motions)].data(), motions.data(), motions.size() * sizeof(DrawMotion));
   }
   regions::composite_step::upload(c, Tables);
@@ -220,7 +277,7 @@ void upload(const CpuContext& c, U fits) {
 
 void record(RecordContext& c) {
   const auto pass = Pass(c.template_index);
-  const U steps = c.nodes.front()->params[Steps].u, margin = margin_of(c.height);
+  const U steps = c.nodes.front()->params[Steps].u, margin = regions::FrameContext::from(c.frame).producers.shutter->margin;
   const U width = c.width + 2 * margin, height = c.height + 2 * margin;
   const bool one = one_light(c.frame);
   switch (pass) {
@@ -298,7 +355,7 @@ bool fits(const FitContext& c) {
 
 bool shutter_draws(const scene::FrameDescription& d, U width, U height) {
   if (!d.scene3 || !d.view || !width || !height || d.scene3->draws.size() > kCodedDraws) return false;
-  const U margin = margin_of(height);
+  const U margin = most_margin(height);
   if (width > 32768 || height > 32768 || Address(tiles(width + 2 * margin)) * tiles(height + 2 * margin) > 65535) return false;
   if (std::ranges::any_of(d.scene3->cards, [](const scene::Card& c) { return c.content && !c.content->draws.empty(); })) return false;
   return std::ranges::none_of(d.scene3->draws, [](const scene::Draw3& draw) {
@@ -309,6 +366,34 @@ bool shutter_draws(const scene::FrameDescription& d, U width, U height) {
       if (std::memcmp(&k.params[i], &k.params[i - k.leaf_count], sizeof k.params[i])) return true;
     return false;
   });
+}
+
+ShutterData::ShutterData(std::shared_ptr<const FrameData> data) : view(std::move(data)) {
+  const auto& f = *view;
+  const auto& v = f.view3d;
+  double longest = 0;
+  bool unknown = false;
+  for (U k = 0; k < kViews; ++k) {
+    const Part p = part(k, v.steps3d);
+    motions[k] = prepare_motion(*f.source, f.width, f.height, p.step, p.from, p.to);
+    for (U draw : v.opaque) {
+      const auto& m = motions[k][draw];
+      if (std::ranges::all_of(std::as_bytes(std::span(&m, 1)), [](std::byte b) { return b == std::byte{}; })) continue;
+      if (!f.mesh(draw).entry) unknown = true;
+      else longest = std::max(longest, longest_motion(f.mesh(draw).bounds, v.records[std::size_t(p.step) * v.record_count + draw].mvp, m, p.scale, f.width, f.height));
+    }
+  }
+  // A view stands for as long before its instant as after it. Two px more, for the reads between pixels.
+  margin = std::min(most_margin(f.height), tiles(U(std::min(longest / 2 + 2, 65535.))) * kTile);
+  if (unknown) margin = std::max(margin, usual_margin(f.height));
+  // The same motions where the frame begins `margin` px in: with x = x' - margin, and all of it moved by as much.
+  for (auto& view_motions : motions)
+    for (auto& m : view_motions)
+      for (auto& e : m.end) {
+        for (int row : {0, 1})
+          for (int k = 0; k < 4; ++k) e[row][k] = float(double(e[row][k]) + double(margin) * e[2][k]);
+        for (auto& row : e) row[3] = float(double(row[3]) - double(margin) * (double(row[0]) + row[1]));
+      }
 }
 
 void register_shutter(Registry& r, U most) {
