@@ -100,7 +100,7 @@ TEST_F(Store, ALinkedEntryOutlivesTheOneItCameFrom) {
     const EntryDir mine(w->path());
     EXPECT_FALSE(mine.link(store, "other", &error));
     ASSERT_TRUE(mine.link(store, "k", &error)) << error;
-    EXPECT_LT(fs::file_time_type::clock::now() - fs::last_write_time(store.dir() / "k" / "record"), std::chrono::hours(1))
+    EXPECT_TRUE(fs::file_time_type::clock::now() - fs::last_write_time(store.dir() / "k" / "record") < std::chrono::hours(1))
         << "marked used";
     EXPECT_EQ(boundStore(root, 0), 0u);
     EXPECT_FALSE(store.find("k"));
