@@ -359,7 +359,15 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
     require(!after.loadPauses, "load guard interrupted measurement");
     retries = after.retries - before.retries;
   }
-  const media::LoopEncoderOpening opening = encoders[0]->opening();
+  // Of two, from the first one's start to both being open: the surfaces are made one ring after the other, and the
+  // sessions open beside each other.
+  media::LoopEncoderOpening opening;
+  for (const auto& encoder : encoders) {
+    const media::LoopEncoderOpening o = encoder->opening();
+    opening.readyNs = std::max(opening.readyNs, opening.surfacesNs + o.readyNs);
+    opening.surfacesNs += o.surfacesNs;
+    opening.hostNs = std::max(opening.hostNs, o.hostNs), opening.sessionNs = std::max(opening.sessionNs, o.sessionNs);
+  }
   rate::Encoded::span(clock.close, [&] {
     encoders.clear();
     if (!cold) session.host.reset();  // a cold video did not open it either
