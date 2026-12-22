@@ -43,3 +43,21 @@ Counts are the authors', from their diffs; this session read the decay repairs l
 | The script's own: three colours for three cases, a table chosen over labels, a diagram whose distances shrank | the rest, about 45 | nothing: teaching or programming choices |
 
 **What stopped authors most often, whatever the subject:** plain reads refused after any `play` that holds a narration; a morph and a later fade of its result refused in one `play`; the second name in `TransformMatchingTex(a, b)` fading nothing; one line of a stack that cannot be scaled; `palladion.json` and the timing windows missing from the guide. Each is being fixed on its own branch.
+
+## Second round, registered before any draft
+
+The SDK is the first round's with the wave its results called for (live ranges, equal units, curve names, bars, trails, plain reads in narrated scenes, turning lines of a stack) on the forty-third landing; its commit is written here when the first author starts, and it is frozen until the last film is in. New authors, new lessons, the same rules for authors, and each saves every script a render showed to be wrong before repairing it.
+
+1. **Fit.** Six points, a line that turns about their mean, the squares of the misses, their total against the slope, b = Σ(x − x̄)(y − ȳ) / Σ(x − x̄)².
+2. **Test.** A 95% test for an illness one person in a hundred has: 10,000 people split and split again, Bayes' rule, the answer against how common the illness is.
+3. **Wave.** A square wave from 1, 2, 3 and 10 sine waves, the size of each, 4/(πn) derived, and the corner that always overshoots.
+
+Each gets a revision of the first round's kind after its draft is in: other data, more cases, a longer formula, another order, a new section, narration rewritten. They are written and withheld; SHA-256 `1528a3b4…a66da6fa` (fit), `24600ed7…c537f7b8` (test), `b24edb76…6ee55825` (wave).
+
+The changed lines that repair layout (first round's definition) are counted from the diff in three groups:
+
+- **S**: nothing public would have followed the change, or what is there failed.
+- **G**: something public would have followed it, and the author did not find it or used it wrongly.
+- **A**: the author's own programming or teaching choice, which no layout form could make for them.
+
+*Passes* if S and G are both 0 in all three. The author counts first, then a reader who has seen neither the SDK work nor the author's count, then this session; a line they place differently is named here. Films are judged as in the first round. The bar is on S + G because A is what any script in any library costs; A is reported beside it.
