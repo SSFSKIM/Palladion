@@ -14,11 +14,16 @@ needs #636 and its graph prerequisite. No daemon. From the project root in
 python3 -u cpp/render/source/tests/rate.py build/classroom-rate
 # On a build with #636, include the third renderer in the same experiment:
 python3 -u cpp/render/source/tests/rate.py build/classroom-rate-regions --regions
+# One size, or one step count, alone. Neither option changes what a case measures:
+python3 -u cpp/render/source/tests/rate.py build/classroom-rate-1080 --regions --sizes 1080 --steps 1 8
+# The loop's own cost as a job gets longer. Linux and lavapipe, no GPU, no booking:
+python3 -u cpp/render/source/tests/rate.py build/classroom-long --long
 ```
 
 The output directory must not exist. The same built Classroom package,
-camera move, 30 fps grid, preview 4× AgX to sRGB and eight shutter steps
-are used at 1920×1080 and 3840×2160. There is no fallback to a smaller
+camera move, 30 fps grid and preview 4× AgX to sRGB are used at 1920×1080
+and 3840×2160, each at one shutter step (what every built-in preset uses)
+and at eight (motion blur, the stress case). There is no fallback to a smaller
 resolution, shutter or queue if a configuration runs out of memory.
 Each sample launches one arm in a fresh process. Warm frames 96–101 are
 disjoint from the 96 measured frames 102–197. The latter span includes
@@ -55,6 +60,36 @@ neither stationary hold. No frame-cache hits or repeat shortcuts.
   legacy-vs-loop arithmetic differences are not a same-arm stability test.
   Before timing, the regions reference must also match plain exactly:
   restricting work is not a change of arithmetic.
+
+## What the frames were made of
+
+Every loop reference (untimed, validation on) and every profile reports the
+fewest and most `units` a frame took, the views each output unit recycled and
+why any were declined, the verdicts on `needed`, the live attempts at each
+submission (peak and mean), and the peak charged to the frame budget and to
+the product store. The reference also renders one frame by itself first:
+`one_frame_bytes` is that frame's charge. These come from the engine's test
+hooks, which a rate run does not install, and frames in flight depend on
+timing, so read those from the profile. The legacy renderer has no such
+counters: its frames in flight are its `slots`.
+
+`device_peak_bytes` is the same measure for every arm: the whole device's
+peak during the reference, sampled from outside, over what it held before.
+It needs `nvidia-smi` and a machine nothing else uses; elsewhere it is null.
+
+At eight steps the regions arm is refused before any timing unless every
+frame recycles all its views. Without that it measures the fold alone.
+
+## The long job
+
+A cost that grows with the length of a job cannot show in 96 frames. `--long`
+renders 3,000 distinct frames at 64×36 and eight steps, of the same camera move
+stretched to fit and the scene's three smallest meshes, and compares the CPU time
+of the engine's own threads over the first and the last 500. The driver's
+threads and the main thread are left out. It runs twice: `plain` has a product store of
+about six frames, as 1080p has on a 24 GB device, and `kept` one that never
+fills. It fails if either arm's last 500 cost more than 1.25 times its first. Compare the two ends, not
+the milliseconds, across machines.
 
 ## Interpretation
 

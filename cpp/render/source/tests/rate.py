@@ -7,9 +7,12 @@ from pathlib import Path
 from statistics import median
 import subprocess
 import sys
+import threading
 
 ROOT = Path(__file__).resolve().parents[4]
-FIRST, COUNT, STEPS = 102, 96, 8
+FIRST, COUNT = 102, 96
+SIZES = {1080: (1920, 1080), 2160: (3840, 2160)}
+LONG_COUNT, LONG_ENDS, LONG_LIMIT = 3000, 500, 1.25
 
 
 def orders(arms, blocks):
@@ -26,6 +29,27 @@ def check_references(refs):
         raise ValueError("package or device differs between arms")
     if "regions" in refs and refs["regions"]["hash"] != refs["plain"]["hash"]:
         raise ValueError("regions changed plain pixels in validation")
+
+
+def check_recycling(refs, views):
+    """The regions arm is only that arm if every frame reuses one view's storage for all of them.
+    With one view there is nothing to reuse."""
+    row = refs.get("regions")
+    if row and views > 1 and row["recycled_views"] != [views, views]:
+        raise ValueError(f"regions recycled {row['recycled_views']} of {views} views a frame (fewest, most): "
+                         f"{row['recycling_declined'] or 'no view is made in the unit that holds the output'}")
+
+
+def growth(row):
+    a, b, c, d = row["engine_cpu_ns"]
+    first, last = (b-a)/LONG_ENDS/1e6, (d-c)/LONG_ENDS/1e6
+    return dict(first_ms_per_frame=first, last_ms_per_frame=last, ratio=last/first)
+
+
+def check_growth(report):
+    slow = [f"{arm} {row['ratio']:.2f}" for arm, row in report.items() if row["ratio"] > LONG_LIMIT]
+    if slow:
+        raise ValueError(f"the engine's CPU per frame grew more than {LONG_LIMIT} times over the job: {', '.join(slow)}")
 
 
 def match(reference, sample):
@@ -99,6 +123,73 @@ def pressure(rows, profile):
     return dict(profile_to_rate=speed, interpretation=why)
 
 
+def device_memory():
+    out = subprocess.run(["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits", "--id=0"],
+                         capture_output=True, text=True, check=True, timeout=30).stdout
+    return int(out) * 2**20
+
+
+class DeviceMemory:
+    """The whole device's peak over what it held before: the same measure for every arm, meaningful on a machine
+    nothing else uses. Only around the untimed references. A tool that is missing or fails gives no figure, never a
+    failed run."""
+    def __init__(self, read=device_memory):
+        self.read, self.done = read, threading.Event()
+        self.base = self.peak = self.sample()
+        self.thread = threading.Thread(target=self.watch)
+
+    def sample(self):
+        try:
+            return self.read()
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return None
+
+    def watch(self):
+        while self.peak is not None and not self.done.wait(.1):
+            now = self.sample()
+            self.peak = None if now is None else max(self.peak, now)
+
+    def __enter__(self):
+        self.thread.start()
+        return self
+
+    def __exit__(self, *_):
+        self.done.set()
+        self.thread.join()
+
+    def bytes(self):
+        return None if self.peak is None else self.peak - self.base
+
+
+def build_package(build, out, name, **variant):
+    sys.path.insert(0, str(ROOT / "perf/c11/library/classroom"))
+    from scene import classroom
+    wire, package = out / f"{name}.wire", out / f"{name}.pldn"
+    classroom(revised=False, **variant).write_wire(wire)
+    subprocess.run([build / "cpp/ir/pld-ir", "build", wire, "-o", package], check=True, timeout=300)
+    return package
+
+
+def long_job(build, out):
+    """The loop's own CPU per frame at the two ends of one long job. No GPU; see rate.md."""
+    package = build_package(build, out, "long", move_seconds=(FIRST+LONG_COUNT)//30, smallest=3)
+    env = environment(False, out)
+    env["VK_DRIVER_FILES"] = os.environ["PALLADION_LAVAPIPE_ICD"]
+    if lib := os.getenv("PALLADION_LAVAPIPE_LIBRARY_PATH"):
+        env["LD_LIBRARY_PATH"] = ":".join(filter(None, (lib, os.getenv("LD_LIBRARY_PATH"))))
+    report = {}
+    for arm in ("plain", "kept"):
+        path = out / f"long-{arm}.json"
+        with path.with_suffix(".log").open("x") as log:
+            subprocess.run([build / "bin/pld-first-3d", package, path,
+                            *map(str, (FIRST, LONG_COUNT, 64, 36, 8)), "long", arm],
+                           env=env, stdout=log, stderr=subprocess.STDOUT, timeout=600, check=True)
+        report[arm] = growth(json.loads(path.read_text()))
+        print(arm, json.dumps(report[arm]), flush=True)
+    (out / "long.json").write_text(json.dumps(report, indent=2) + "\n")
+    check_growth(report)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="fresh directory for the complete result set")
@@ -106,21 +197,22 @@ def main():
     parser.add_argument("--regions", action="store_true", help="add #636 on builds that support it")
     parser.add_argument("--blocks", type=int, help="multiple of two (or six with --regions)")
     parser.add_argument("--verify-only", action="store_true", help="no rate or profile runs")
+    parser.add_argument("--sizes", type=int, nargs="+", choices=list(SIZES), default=list(SIZES), help="frame heights")
+    parser.add_argument("--steps", type=int, nargs="+", choices=(1, 8), default=[1, 8], help="shutter steps")
+    parser.add_argument("--long", action="store_true", help="only the long job on the CPU executor: no GPU, no rates")
     args = parser.parse_args()
     arms = ["legacy", "plain"] + (["regions"] if args.regions else [])
     schedule = orders(arms, args.blocks if args.blocks is not None else (6 if args.regions else 4))
     out = args.output.resolve()
     out.mkdir()
-    sys.path.insert(0, str(ROOT / "perf/c11/library/classroom"))
-    from scene import classroom
-    wire, package = out / "classroom.wire", out / "classroom.pldn"
-    classroom(revised=False).write_wire(wire)
-    subprocess.run([args.build / "cpp/ir/pld-ir", "build", wire, "-o", package], check=True, timeout=300)
+    if args.long:
+        return long_job(args.build, out)
+    package = build_package(args.build, out, "classroom")
 
-    def launch(arm, mode, width, height, index=0):
-        path = out / f"{height}-{mode}-{index}-{arm}.json"
+    def launch(arm, mode, width, height, steps, index=0):
+        path = out / f"{height}-{steps}step-{mode}-{index}-{arm}.json"
         binary = "pld-source-legacy" if arm == "legacy" else "pld-first-3d"
-        cmd = [args.build / "bin" / binary, package, path, *map(str, (FIRST, COUNT, width, height, STEPS)), mode]
+        cmd = [args.build / "bin" / binary, package, path, *map(str, (FIRST, COUNT, width, height, steps)), mode]
         if arm != "legacy":
             cmd.append(arm)
         print(path.name, flush=True)
@@ -132,20 +224,28 @@ def main():
             raise ValueError(f"{path.name}: wrong sample identity")
         return row
 
-    report = {"first": FIRST, "count": COUNT, "steps": STEPS, "order": schedule, "sizes": {}}
-    for width, height in [(1920, 1080), (3840, 2160)]:
-        refs = {arm: launch(arm, "verify", width, height) for arm in arms}
+    def reference(arm, width, height, steps):
+        with DeviceMemory() as memory:
+            row = launch(arm, "verify", width, height, steps)
+        return dict(row, device_peak_bytes=memory.bytes())
+
+    report = {"first": FIRST, "count": COUNT, "order": schedule, "cases": {}}
+    for height, steps in [(h, s) for h in args.sizes for s in args.steps]:
+        width = SIZES[height][0]
+        refs = {arm: reference(arm, width, height, steps) for arm in arms}
         check_references(refs)
+        check_recycling(refs, steps)
         info = {arm: {k: v for k, v in r.items() if k != "delivered_ns"} for arm, r in refs.items()}
         print(json.dumps(info), flush=True)
-        report["sizes"][height] = data = {"references": info}
+        report["cases"][f"{height}p-{steps}step"] = data = {"references": info}
         if args.verify_only:
             continue
 
         def sample(arm, mode, index):
-            row = launch(arm, mode, width, height, index)
+            row = launch(arm, mode, width, height, steps, index)
             match(refs[arm], row)
             result = dict(metrics(row), retries=row["retries"])
+            result.update({k: row[k] for k in ("units", "live_frames", "peak_frame_bytes", "peak_store_bytes") if k in row})
             print(json.dumps(result), flush=True)
             return result
 

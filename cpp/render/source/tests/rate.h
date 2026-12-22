@@ -61,7 +61,7 @@ class Capture {
   }
   void write(const std::filesystem::path& path, std::string_view mode, std::string_view arm,
              std::string_view package, const std::string& adapter, std::uint32_t slots,
-             std::uint32_t workers, std::uint64_t gpuNs, std::uint32_t retries) const {
+             std::uint32_t workers, std::uint64_t gpuNs, std::uint32_t retries, std::string_view facts = {}) const {
     if (next_ != times_.size() || measure_ != (mode != "verify") || (mode == "profile") != (gpuNs != 0))
       throw std::runtime_error("incomplete measurement");
     if (std::filesystem::exists(std::filesystem::symlink_status(path)))
@@ -74,7 +74,7 @@ class Capture {
       << ",\"slots\":" << slots << ",\"workers\":" << workers << ",\"width\":" << width_
       << ",\"height\":" << height_ << ",\"count\":" << next_ << ",\"hash\":\"" << ir::blake3(bytes_).hex()
       << "\",\"elapsed_ns\":" << wall_ << ",\"cpu_ns\":" << cpu_ << ",\"gpu_ns\":" << gpuNs
-      << ",\"retries\":" << retries << ",\"delivered_ns\":[";
+      << ",\"retries\":" << retries << facts << ",\"delivered_ns\":[";
     for (std::size_t i = 0; i < next_; ++i) f << (i ? "," : "") << times_[i];
     f << "]}\n";
     f.close();

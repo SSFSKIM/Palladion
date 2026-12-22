@@ -258,7 +258,7 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
 int main(int argc, char** argv) try {
   require(argc == 9 || argc == 10, "usage: pld-first-3d PACKAGE OUTPUT FIRST COUNT WIDTH HEIGHT STEPS "
                                   "trace|lavapipe|hardware|default-contraction|old-encode|both or "
-                                  "verify|lavapipe|rate|profile plain|regions");
+                                  "verify|lavapipe|rate|profile plain|regions or long plain|kept");
   const U first = number(argv[3]), count = number(argv[4]), steps = number(argv[7]);
   const media::VideoFormat format{number(argv[5]), number(argv[6]), {30, 1}};
   const std::string_view mode(argv[8]);
@@ -266,8 +266,12 @@ int main(int argc, char** argv) try {
   const bool control = mode == "default-contraction" || mode == "old-encode" || mode == "both";
   const std::string_view arm = argc == 10 ? argv[9] : "";
   const bool timed = mode == "rate" || mode == "profile";
+  // The long job runs on the CPU executor: its question is the loop's own cost as a job grows. Its arms differ in the
+  // product store only: plain, a store of a few frames, as at 1080p on a 24 GB device; kept, one that never fills.
+  const bool lengthy = mode == "long";
   require(argc == 9 ? trace || mode == "lavapipe" || mode == "hardware" || control
-                    : (timed || mode == "verify" || mode == "lavapipe") && (arm == "plain" || arm == "regions"),
+            : lengthy ? (arm == "plain" || arm == "kept") && count >= 4 * source::rate::kLongEnds
+                      : (timed || mode == "verify" || mode == "lavapipe") && (arm == "plain" || arm == "regions"),
           "unknown executor or rate arm");
   require(media::validate(format).empty() && count >= 3 && steps, "invalid movie settings");
   ir::Diagnostics diag;
@@ -279,9 +283,13 @@ int main(int argc, char** argv) try {
   std::string why;
   const auto build = ir::blake3(ir::read_file(argv[0], why).value());
   gpu::DeviceOptions options;
-  options.validation = !trace && !timed;
+  options.validation = !trace && !timed && !lengthy;
   options.submissionTiming = mode == "profile";
-  if (mode == "lavapipe") options.adapter = "llvmpipe";
+  if (mode == "lavapipe" || lengthy) options.adapter = "llvmpipe";
+  // About six frames of eight views, at 64 bytes a pixel for so small a view.
+  if (lengthy)
+    options.budgets.derived = arm == "kept" ? std::uint64_t(64) << 30
+                                            : std::uint64_t(6) * 8 * 72 * format.width * format.height;
   auto d = trace ? gpu::trace::TraceDevice::running(gpu::DeviceClass::VulkanCore)
                  : gpu::Device::create(options, &why);
   require(d != nullptr, why);
@@ -289,11 +297,11 @@ int main(int argc, char** argv) try {
   std::cerr << mode << " adapter=" << d->facts().adapter << " driver=" << d->facts().driver
             << " validation: api=" << state.api << " shader=" << state.shader << " " << state.detail << '\n';
   if (!trace) {
-    if (timed)
+    if (timed || lengthy)
       require(!state.on(), "validation is active during a rate run");
     else
       require(state.api && (d->facts().backend != gpu::Backend::Metal || state.shader), "validation required");
-    require(d->facts().executor == (mode == "lavapipe" ? gpu::Executor::Cpu : gpu::Executor::Hardware),
+    require(d->facts().executor == (mode == "lavapipe" || lengthy ? gpu::Executor::Cpu : gpu::Executor::Hardware),
             "unexpected executor");
   }
   try {

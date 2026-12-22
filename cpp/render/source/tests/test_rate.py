@@ -33,6 +33,38 @@ class RateTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "device"):
             rate.check_references(dict(refs, legacy=dict(legacy, adapter="other")))
 
+    def test_regions_must_recycle_every_view_before_timing(self):
+        plain = dict(package="p", adapter="gpu", hash="new", recycled_views=[0, 0])
+        good = dict(plain, recycled_views=[8, 8], recycling_declined="")
+        rate.check_recycling(dict(plain=plain, regions=good), 8)
+        rate.check_recycling(dict(plain=plain), 8)  # an arm that asks for nothing owes nothing
+        rate.check_recycling(dict(regions=dict(good, recycled_views=[0, 0])), 1)  # one view: nothing to reuse
+        for bad in ([0, 0], [0, 8], [7, 8]):
+            with self.subTest(views=bad), self.assertRaisesRegex(ValueError, "stored shared"):
+                rate.check_recycling(dict(regions=dict(good, recycled_views=bad,
+                                                       recycling_declined="it is stored shared (publish)")), 8)
+
+    def test_memory_is_the_peak_over_the_baseline_or_nothing(self):
+        readings = iter([100, 700, 300])
+        with rate.DeviceMemory(lambda: next(readings, 200)) as memory:
+            memory.done.wait(.5)
+        self.assertEqual(memory.bytes(), 600)
+
+        def broken():
+            raise OSError("no such tool")
+        with rate.DeviceMemory(broken) as memory:
+            pass
+        self.assertIsNone(memory.bytes())
+
+    def test_a_long_job_must_not_slow_down(self):
+        # Four samples of the engine's own CPU: the first 500 frames begin and end, then the last 500.
+        flat = dict(engine_cpu_ns=[0, 500_000_000, 9_000_000_000, 9_600_000_000])
+        self.assertAlmostEqual(rate.growth(flat)["ratio"], 1.2)
+        rate.check_growth({"plain": rate.growth(flat)})
+        slow = dict(flat, engine_cpu_ns=[0, 500_000_000, 9_000_000_000, 9_630_000_000])
+        with self.assertRaisesRegex(ValueError, "kept.*1.26"):
+            rate.check_growth({"plain": rate.growth(flat), "kept": rate.growth(slow)})
+
     def test_steady_excludes_fill_and_drain(self):
         # 96 ordered callbacks: 100 ms startup, 10 ms cadence, 1 second drain.
         row = dict(count=96, delivered_ns=[100_000_000 + i * 10_000_000 for i in range(96)],
