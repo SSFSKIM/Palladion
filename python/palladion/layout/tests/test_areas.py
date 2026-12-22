@@ -96,6 +96,31 @@ def test_a_grid_that_says_nothing_of_its_columns_is_told_the_three_ways():
         P.Grid(areas=["a b", "c"])
 
 
+def test_an_area_of_a_plot_whose_range_moves_is_where_the_axes_show_it_at_that_line():
+    view = P.LiveRange((0, 7), (3, 8))
+    ax = P.Axes(x_range=view, y_range=(0, 9), within=P.Area(-5, -3, 5, 3), numbers=True)
+    left = ax.x_axis.get_start()[0]
+    s = P.Scene(fps=30)
+    s.add(ax)
+
+    def part():
+        return P.Area(*ax.c2p(4, 0)[:2], *ax.c2p(7, 3)[:2])
+
+    right = part().x1  # 7, the end of the range
+    assert np.allclose(part().x0, left + 4 / 7 * (right - left))
+    s.play(view.to(1))
+    assert np.allclose(part().x0, left + 1 / 5 * (right - left)) and np.allclose(part().x1, left + 4 / 5 * (right - left))
+    edge = P.ValueTracker(5.)
+    assert np.allclose(P.Area(*ax.c2p(4, 0)[:2], *ax.c2p(edge.value, 3)[:2]).x1, left + 2 / 5 * (right - left))
+
+
+@pytest.mark.parametrize("edge", [lambda: P.expr.time(), lambda: P.ValueTracker(P.expr.time()).value])
+def test_an_edge_that_follows_the_time_is_refused_shortly(edge):
+    with pytest.raises(ValueError, match="an edge follows a value that has no number known at this line") as said:
+        P.Area(0, 0, 1 + edge(), 3)
+    assert len(str(said.value)) < 500
+
+
 def test_an_unknown_area_and_a_turned_page_are_refused():
     with pytest.raises(ValueError, match="its areas are 'math', 'plot'"):
         page().area("maths")
