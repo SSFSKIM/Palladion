@@ -151,7 +151,7 @@ class _Follow:
     once declared, its registers, its layout and its nodes."""
 
     def __init__(self, fmt: NumberFormat, value: ValueTracker, anchor, edge):
-        self.fmt, self.value, self.anchor, self.edge = fmt, value, anchor, tuple(float(c) for c in edge)
+        self.fmt, self.value, self.anchor, self.edge = fmt, value, anchor, tuple(None if c is None else float(c) for c in edge)
         self.composition = compose(fmt)
         self.registers: list = []
         self.layout = None
@@ -652,6 +652,33 @@ class DecimalNumber(SingleStringMathTex):
                 groups += h._point_groups(True)
         pts = np.vstack([a for a, _ in groups]).astype(float)
         return float(pts[:, 0].min()), float(pts[:, 0].max()), float(pts[:, 1].min()), float(pts[:, 1].max())
+
+    def _digits_bottom(self) -> float:
+        """The height a constant number's digits stand on, in its own coordinates."""
+        self._declare()
+        first = next(i for i, (role, _) in enumerate(self._shown(float(self.number))) if role == "digit")
+        return min(float(a[:, 1].min()) for a, _ in self._glyphs[first]._local_groups())
+
+    def _keep_room(self) -> tuple[float, float, float, float]:
+        """Sets a following number so that at every value its left edge is at x = 0 and its digits
+        stand on y = 0 of its own coordinates, and gives the box (left, bottom, right, top) there of
+        everything its `value_range` lets it show, each digit as large as the largest."""
+        follow = self._follow
+        follow.anchor, follow.edge = (0.0, 0.0), (-1.0, None, 0.0)
+        if self._glyphs is not None:  # placed already by the edge it kept
+            self._become_following(None, ())
+        self._declare()
+        follow = self._follow
+        typeset = follow.fmt, follow.composition, self._structure
+        boxes, fmt = CHOICE.boxes(*typeset, self.node.style.font_size), CHOICE.layout_format(*typeset)
+        widths, heights = zip(*(boxes[str(d)] for d in range(10)), strict=True)
+        largest = {**boxes, **dict.fromkeys(map(str, range(10)), (max(widths), max(heights)))}
+        buff, gap = self._buffs()
+        start = self._start_value(self.get_value())
+        shown = [lay_out(NUMBERS, v, fmt, largest, buff=buff, unit_gap=gap, anchor=(0.0, 0.0), edge=follow.edge).box
+                 for v in (*self.value_range, *(() if start is None else (start,)))]
+        l, r, b, t = (np.array(side, dtype=float) for side in zip(*shown, strict=True))
+        return float(l.min()), float(b.min()), float(r.max()), float(t.max())
 
     def _describe(self) -> str:
         return repr(self.number)

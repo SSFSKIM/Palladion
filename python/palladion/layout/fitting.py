@@ -591,9 +591,11 @@ def _against(area, side, mob) -> np.ndarray:
 
 # -- numbers that follow a value -------------------------------------------------------------
 def _is_live(mob) -> bool:
+    """Whether it is a number that changes and that nothing keeps room for (a `Readout` does)."""
     from palladion.tex.numbers import DecimalNumber
 
-    return isinstance(mob, DecimalNumber) and mob.value_tracker is not None
+    return (isinstance(mob, DecimalNumber) and mob.value_tracker is not None
+            and not getattr(owner_of(mob), "KEEPS_ROOM", False))
 
 
 def _live_numbers(mob) -> list:
@@ -638,8 +640,15 @@ def _check_numbers(mob, site, who: str | None = None) -> None:
     that gives no range that no room is kept for it."""
     from .ink import pieces
 
-    if not any(_is_live(h) for h in mob.get_family()):
+    live = [h for h in mob.get_family() if _is_live(h)]
+    if not live:
         return
+    for n in live:
+        if n._start_value(n.get_value()) is None:  # `.live` of something: no box of it is a number
+            raise ValueError(
+                f"{who or f'place({label(mob)})'}: {label(n)} follows what another object draws (`.live`), so how wide "
+                "it starts is not known here. Write the line as P.Readout(\"words \", P.DecimalNumber(value, "
+                "value_range=(low, high)), \" words\"), which keeps the room of the widest value and stands still")
     parts = pieces(mob)
     for n in parts:
         if not _is_live(n):
@@ -657,7 +666,8 @@ def _check_numbers(mob, site, who: str | None = None) -> None:
                 raise ValueError(
                     f"{who or f'place({label(mob)})'}: {label(n)} is {now[2] - now[0]:.2f} wide and grows to {most[2] - most[0]:.2f} "
                     f"within its value_range={n.value_range}, over {label(other)} beside it. Put the number last in the "
-                    "row, give its unit as unit=, keep its other edge (edge_to_fix=P.RIGHT), or leave more room between")
+                    "row, give its unit as unit=, keep its other edge (edge_to_fix=P.RIGHT), or write the line as "
+                    "P.Readout(\"words \", number, \" words\"), which leaves the room")
 
 
 def _overlap(a, b) -> bool:

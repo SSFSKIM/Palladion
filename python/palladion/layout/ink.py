@@ -301,8 +301,8 @@ def _hull(values) -> tuple[float, float]:
 # -- the points ------------------------------------------------------------------------------
 
 def pieces(mob) -> list:
-    """The parts of `mob` that draw, each text or equation whole."""
-    if isinstance(mob, Typeset):
+    """The parts of `mob` that draw, each text or equation, and each `Readout`, whole."""
+    if isinstance(mob, Typeset) or getattr(mob, "KEEPS_ROOM", False):
         return [mob]
     return ([mob] if mob._reads_own(False) else []) + [p for m in mob.submobjects for p in pieces(m)]
 
