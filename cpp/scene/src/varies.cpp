@@ -31,11 +31,6 @@ using P = S::PropertyId;
 
 static_assert(eval::kPropertyCount <= 32, "Scratch::properties holds a property per bit");
 
-// static_path.cpp's lists, restated.
-constexpr P kTransformProps[] = {P::Translation, P::Rotation, P::Angle, P::Scale, P::Choice};
-constexpr P kPaintProps[] = {P::Visible, P::Opacity, P::StrokeScale};
-constexpr P kGeometryProps[] = {P::TrimStart, P::TrimEnd, P::DashOffset, P::MorphProgress, P::Geometry, P::Choice};
-
 bool any_of(std::uint32_t bits, std::span<const P> ids) {
   for (P p : ids)
     if (bits & (1u << std::uint32_t(p))) return true;
@@ -129,6 +124,7 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
     const S::Track* pt = ptracks && t < ptracks->size() ? ptracks->Get(std::uint32_t(t)) : nullptr;
     const bool parallel = pt && pt->clips() && pt->clips()->size() == tr.clips.size();
     Track& out = tracks_[t];
+    out.constant.assign(tr.clips.size(), 0);
     for (std::size_t c = 0; c < tr.clips.size(); ++c) {
       const eval::ClipEval& ce = tr.clips[c];
       out.bounds.push_back(ce.start);
@@ -143,6 +139,7 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
           constant = !eval::progress_clip_varies(*e.pkg, e.graph, own.facts, outputs, tr.components);
         }
       }
+      out.constant[c] = constant;
       const eval::PropertyInfo* info = eval::property_info(tr.property);
       const bool stepped = ce.kind == S::ClipContent::StepClip && info && info->discrete && !trail_track[t];
       if (stepped && ce.start < ce.end) {
@@ -267,60 +264,15 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
     node_varies_[e.order[s].node] = 1;
   }
   join_changes();
+  one_epoch();
 }
 
 // What own_varies and read_varies ask of a span, as intervals of time. A step varies by itself or because one before it
 // does, so a span over which nothing here changes is one over which no step varies, and the reverse.
 void Varies::join_changes() {
   always_ = every_step_ && !ever_.empty();
-  std::vector<char> track(tracks_.size(), 0), placed(e_.nodes.size(), 0);
-  auto take_track = [&](std::int32_t t) {
-    if (t < 0 || track[std::size_t(t)]) return;
-    track[std::size_t(t)] = 1;
-    const auto& [ends, moving, stepped] = tracks_[std::size_t(t)];
-    for (std::int64_t b : ends) changes_.push_back({b, b});
-    for (const auto& [start, end] : moving) changes_.push_back({start, end});
-    for (const Track::Stepped& c : stepped) changes_.push_back({c.first, c.last});
-  };
-  auto at_frame = [&](std::int64_t f) {
-    if (e_.grid.frame_in_range(f)) return e_.grid.frame_start(f);
-    return f < 0 ? std::numeric_limits<std::int64_t>::min() : std::numeric_limits<std::int64_t>::max();
-  };
-  auto take_placement = [&](std::uint32_t node) {
-    if (placed[node]) return;
-    placed[node] = 1;
-    const eval::NodePrep& p = e_.nodes[node];
-    if (p.layout.size() > 1)
-      for (const auto& [frame, box] : p.layout) changes_.push_back({at_frame(frame), at_frame(frame)});
-    for (const eval::NodePrep::Travel& x : p.travels) changes_.push_back({at_frame(x.start), at_frame(x.until)});
-  };
-  for (std::uint32_t s : ever_) {
-    if (always_) break;
-    const EvalStep& step = e_.order[s];
-    const eval::NodePrep& p = e_.nodes[step.node];
-    switch (step.kind) {
-      case Kind::Property:
-        if (step.property == P::Geometry) break;
-        always_ |= base_time_[std::size_t(step.node) * eval::kPropertyCount + std::size_t(step.property)] != 0;
-        take_track(p.track[std::size_t(step.property)]);
-        break;
-      case Kind::Transform: take_placement(step.node); break;
-      case Kind::Paint: break;
-      case Kind::Geometry:
-        always_ |= geometry_time_[step.node] != 0;
-        take_track(p.trail ? std::int32_t(p.trail->track) : p.track[std::size_t(P::Geometry)]);
-        break;
-      default: always_ = true;
-    }
-    for (std::uint32_t r : step.reads) {
-      if (r >= reads_.size() || reads_[r].always) {
-        always_ = true;
-        break;
-      }
-      for (std::uint32_t d : reads_[r].steps) always_ |= d >= s;  // not yet reached there: taken as varying
-      for (std::uint32_t n : reads_[r].placed) take_placement(n);
-    }
-  }
+  std::vector<std::uint32_t> seen;
+  for (std::uint32_t slot = 0; slot < ever_.size() && !always_; ++slot) always_ = own_changes(slot, changes_, seen);
   if (always_) changes_.clear();
   std::sort(changes_.begin(), changes_.end(), [](const Change& a, const Change& b) { return a.first < b.first; });
   std::size_t n = 0;
@@ -331,6 +283,53 @@ void Varies::join_changes() {
       changes_[n++] = c;
   changes_.resize(n);
   changes_.shrink_to_fit();
+}
+
+bool Varies::own_changes(std::uint32_t slot, std::vector<Change>& out, std::vector<std::uint32_t>& seen) const {
+  const std::uint32_t s = ever_[slot];
+  const EvalStep& step = e_.order[s];
+  const eval::NodePrep& p = e_.nodes[step.node];
+  auto take_track = [&](std::int32_t t) {
+    if (t < 0) return;
+    const auto& [ends, moving, stepped, constant] = tracks_[std::size_t(t)];
+    for (std::int64_t b : ends) out.push_back({b, b});
+    for (const auto& [start, end] : moving) out.push_back({start, end});
+    for (const Track::Stepped& c : stepped) out.push_back({c.first, c.last});
+  };
+  auto at_frame = [&](std::int64_t f) {
+    if (e_.grid.frame_in_range(f)) return e_.grid.frame_start(f);
+    return f < 0 ? std::numeric_limits<std::int64_t>::min() : std::numeric_limits<std::int64_t>::max();
+  };
+  seen.clear();
+  auto take_placement = [&](std::uint32_t node) {
+    if (std::find(seen.begin(), seen.end(), node) != seen.end()) return;
+    seen.push_back(node);
+    const eval::NodePrep& q = e_.nodes[node];
+    if (q.layout.size() > 1)
+      for (const auto& [frame, box] : q.layout) out.push_back({at_frame(frame), at_frame(frame)});
+    for (const eval::NodePrep::Travel& x : q.travels) out.push_back({at_frame(x.start), at_frame(x.until)});
+  };
+  switch (step.kind) {
+    case Kind::Property:
+      if (step.property == P::Geometry) break;
+      if (base_time_[std::size_t(step.node) * eval::kPropertyCount + std::size_t(step.property)]) return true;
+      take_track(p.track[std::size_t(step.property)]);
+      break;
+    case Kind::Transform: take_placement(step.node); break;
+    case Kind::Paint: break;
+    case Kind::Geometry:
+      if (geometry_time_[step.node]) return true;
+      take_track(p.trail ? std::int32_t(p.trail->track) : p.track[std::size_t(P::Geometry)]);
+      break;
+    default: return true;
+  }
+  for (std::uint32_t r : step.reads) {
+    if (r >= reads_.size() || reads_[r].always) return true;
+    for (std::uint32_t d : reads_[r].steps)
+      if (d >= s) return true;  // not yet reached there: taken as varying
+    for (std::uint32_t n : reads_[r].placed) take_placement(n);
+  }
+  return false;
 }
 
 void Varies::index_nodes() {
@@ -444,12 +443,12 @@ bool Varies::read_varies(std::uint32_t r, std::uint32_t at, Span span, Scratch& 
 }
 
 template <bool C>
-bool Varies::step_varies(std::uint32_t slot, Span span, Scratch& sc) const {
+bool Varies::step_varies(std::uint32_t slot, Span span, Scratch& sc, bool forced) const {
   const std::uint32_t s = ever_[slot];
   const EvalStep& step = e_.order[s];
   const std::uint32_t i = step.node;
   const eval::NodePrep& p = e_.nodes[i];
-  bool out = own_varies(step, span);
+  bool out = forced || own_varies(step, span);
   for (std::size_t k = 0; !out && k < step.reads.size(); ++k) out = read_varies(step.reads[k], s, span, sc);
   // A node's flags by its place among the nodes with a step of ever_ (a parent with none holds).
   const std::size_t at = std::size_t(node_slot_[i]);
@@ -553,6 +552,174 @@ bool Varies::any(Span span, Scratch& sc) const {
   for (std::uint32_t slot = 0; slot < ever_.size() && !out; ++slot) out = step_varies<true>(slot, span, sc);
   clear<true>(sc);
   return out;
+}
+
+// -- Presence's queries: the same tests over the stretches of slots an epoch needs ------------------
+
+void Varies::one_epoch() {
+  presence_ = false;
+  epoch_first_.assign(1, std::numeric_limits<std::int64_t>::min());
+  ranges_.clear();
+  if (!ever_.empty()) ranges_.push_back({0, std::uint32_t(ever_.size())});
+  epoch_at_ = {0, std::uint32_t(ranges_.size())};
+  epoch_always_.assign(1, always_ ? 1 : 0);
+  tagged_.clear();
+  present_.clear();
+  opacity_.clear();
+}
+
+std::uint32_t Varies::epoch(std::int64_t frame) const {
+  if (epoch_first_.size() == 1) return 0;
+  return std::uint32_t(std::upper_bound(epoch_first_.begin(), epoch_first_.end(), frame) - epoch_first_.begin() - 1);
+}
+
+bool Varies::same_ranges(std::uint32_t a, std::uint32_t b) const {
+  if (a == b) return true;
+  const Range *x = ranges_begin(a), *xe = ranges_end(a), *y = ranges_begin(b), *ye = ranges_end(b);
+  if (xe - x != ye - y) return false;
+  for (; x != xe; ++x, ++y)
+    if (x->begin != y->begin || x->end != y->end) return false;
+  return true;
+}
+
+template <bool C>
+void Varies::clear_in(const Range* begin, const Range* end, Scratch& sc) const {
+  for (const Range* r = begin; r != end; ++r)
+    for (std::uint32_t slot = r->begin; slot < r->end; ++slot) {
+      const std::size_t at = std::size_t(node_slot_[e_.order[ever_[slot]].node]);
+      sc.step[slot] = 0;
+      sc.properties[at] = 0;
+      sc.transform[at] = 0;
+      sc.paint[at] = 0;
+      if (C) sc.transform_carried[at] = sc.paint_carried[at] = sc.paint_vo[at] = 0;
+    }
+  for (std::uint32_t r : sc.touched_reads) sc.read[r] = -1;
+  sc.touched_reads.clear();
+}
+
+template <bool C>
+void Varies::steps_in(std::uint32_t to, std::uint32_t from, Span span, Scratch& sc, std::vector<std::uint32_t>& out) const {
+  const Range *r = ranges_begin(to), *re = ranges_end(to);
+  if (to == from) {
+    for (const Range* x = r; x != re; ++x)
+      for (std::uint32_t slot = x->begin; slot < x->end; ++slot)
+        if (step_varies<C>(slot, span, sc)) out.push_back(ever_[slot]);
+  } else {
+    // A step needed at `to` and not at `from` runs whatever its inputs: its value is older than `from`.
+    const Range *f = ranges_begin(from), *fe = ranges_end(from);
+    for (const Range* x = r; x != re; ++x)
+      for (std::uint32_t slot = x->begin; slot < x->end; ++slot) {
+        while (f != fe && f->end <= slot) ++f;
+        if (step_varies<C>(slot, span, sc, f == fe || slot < f->begin)) out.push_back(ever_[slot]);
+      }
+  }
+  clear_in<C>(r, re, sc);
+}
+
+template <bool C>
+bool Varies::any_in(std::uint32_t epoch, Span span, Scratch& sc) const {
+  const Range *r = ranges_begin(epoch), *re = ranges_end(epoch), *x = r;
+  bool out = false;
+  for (; x != re && !out; ++x)
+    for (std::uint32_t slot = x->begin; slot < x->end && !out; ++slot) out = step_varies<C>(slot, span, sc);
+  clear_in<C>(r, x, sc);
+  return out;
+}
+
+void Varies::steps(std::int64_t from, std::int64_t to, Scratch& sc, std::vector<std::uint32_t>& out) const {
+  out.clear();
+  if (every_step_) {
+    out = ever_;
+    return;
+  }
+  if (ever_.empty()) return;
+  const Span span = Span::between(from, to);
+  const std::uint32_t et = epoch_at(to), ef = epoch_at(from);
+  if (carried_)
+    steps_in<true>(et, ef, span, sc, out);
+  else
+    steps_in<false>(et, ef, span, sc, out);
+}
+
+void Varies::needed(std::int64_t t, std::vector<std::uint32_t>& out) const {
+  out.clear();
+  if (every_step_ || !presence_) {
+    out = ever_;
+    return;
+  }
+  const std::uint32_t e = epoch_at(t);
+  for (const Range* x = ranges_begin(e); x != ranges_end(e); ++x)
+    for (std::uint32_t slot = x->begin; slot < x->end; ++slot) out.push_back(ever_[slot]);
+}
+
+bool Varies::any(std::int64_t frame, Span span, Scratch& sc) const {
+  if (every_step_) return !ever_.empty();
+  if (ever_.empty()) return false;
+  const std::uint32_t e = epoch(frame);
+  return carried_ ? any_in<true>(e, span, sc) : any_in<false>(e, span, sc);
+}
+
+bool Varies::holds(std::int64_t a, std::int64_t b, Span span, Scratch& sc) const {
+  if (every_step_) return ever_.empty();
+  if (ever_.empty()) return true;
+  const std::uint32_t ea = epoch(a), eb = epoch(b);
+  if (!same_ranges(ea, eb)) return false;
+  return !(carried_ ? any_in<true>(ea, span, sc) : any_in<false>(ea, span, sc));
+}
+
+bool Varies::present_at(std::uint32_t node, std::int64_t frame) const {
+  if (!presence_) return true;
+  const Frames& f = present_[node];
+  const auto x = std::upper_bound(f.begin(), f.end(), frame, [](std::int64_t v, const auto& g) { return v < g.first; });
+  return x != f.begin() && frame < std::prev(x)->second;
+}
+
+bool Varies::needed_at(std::uint32_t s, std::int64_t frame) const {
+  if (!presence_ || !ever_flag_[s]) return true;
+  const std::uint32_t slot = std::uint32_t(std::lower_bound(ever_.begin(), ever_.end(), s) - ever_.begin());
+  const std::uint32_t e = epoch(frame);
+  const Range *r = ranges_begin(e), *re = ranges_end(e);
+  const Range* x = std::upper_bound(r, re, slot, [](std::uint32_t v, const Range& g) { return v < g.begin; });
+  return x != r && slot < std::prev(x)->end;
+}
+
+void Varies::runs(std::int64_t first, std::int64_t end, std::uint32_t shutter_steps,
+                  std::vector<OpenedScene::Run>& out) const {
+  const eval::FrameGrid& grid = e_.grid;
+  out.clear();
+  const bool never = shutter_steps == 0 || (!presence_ && always_);
+  std::size_t at = 0;  // presence off: the first change not over before the pair asked about
+  // Presence on: the own changes begun by the pair's last instant and not over before its first, by index.
+  std::size_t next = 0;
+  std::vector<std::uint32_t> live;
+  for (std::int64_t f = first; f < end; ++f) {
+    bool holds = !never && f > first && grid.frame_in_range(f - 1) && grid.frame_in_range(f);
+    if (holds) {
+      const std::int64_t from = grid.frame_start(f - 1), start = grid.frame_start(f);
+      const std::int64_t to =
+          start + std::int64_t(__int128(shutter_steps - 1) * (grid.frame_start(f + 1) - start) / shutter_steps);
+      if (!presence_) {
+        while (at < changes_.size() && changes_[at].last <= from) ++at;
+        holds = at == changes_.size() || changes_[at].first > to;
+      } else {
+        while (next < tagged_.size() && tagged_[next].first <= to) live.push_back(std::uint32_t(next++));
+        std::erase_if(live, [&](std::uint32_t k) { return tagged_[k].last <= from; });
+        // Neighbours in two epochs need different steps (consecutive epochs differ): not one run.
+        const std::uint32_t e = epoch(f);
+        holds = epoch(f - 1) == e && !epoch_always_[e];
+        const Range *r = ranges_begin(e), *re = ranges_end(e);
+        for (std::size_t k = 0; holds && k < live.size(); ++k) {
+          const std::uint32_t slot = tagged_[live[k]].slot;
+          const Range* x = std::upper_bound(r, re, slot, [](std::uint32_t v, const Range& g) { return v < g.begin; });
+          holds = !(x != r && slot < std::prev(x)->end);
+        }
+      }
+    }
+    if (holds)
+      ++out.back().length;
+    else
+      out.push_back({f, 1});
+  }
 }
 
 }  // namespace palladion::scene::detail
