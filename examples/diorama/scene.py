@@ -292,9 +292,10 @@ for k, (x, y, z, size) in enumerate(((-2.35, 1.35, 4.55, 1.0), (0.75, 3.2, 4.15,
 # drops come out of the cloud and go into the mountain, and the seam is never seen.
 SPAN = 0.48
 drops = []
-for _ in range(26):
-    x, y, z, long = rng.uniform(-0.72, 0.72), rng.uniform(-0.42, 0.34), rng.uniform(0, SPAN), rng.uniform(0.12, 0.24)
-    drops += [moved(lathe([(0, 0), (0.013, 0.02), (0.008, long), (0, long + 0.02)], 8), (x, y, z - 1.75 + SPAN * j)) for j in range(4)]
+while len(drops) < 4 * 24:
+    x, y, z, long = rng.uniform(-0.62, 0.62), rng.uniform(-0.42, 0.34), rng.uniform(0, SPAN), rng.uniform(0.12, 0.20)
+    if land(x - 2.35, y + 1.35) > 3:  # over the mountain only
+        drops += [moved(lathe([(0, 0), (0.013, 0.02), (0.008, long), (0, long + 0.02)], 8), (x, y, z - 1.85 + SPAN * j)) for j in range(4)]
 rain = solid(join(*drops), key="rain", **PAINT["rain"])
 rain.translation = (-2.35 + 0.03 * t, 1.35 - 0.0105 * t, 4.55 - mod(2.2 * t, SPAN))
 
