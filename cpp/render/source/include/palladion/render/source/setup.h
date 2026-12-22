@@ -3,6 +3,7 @@
 #pragma once
 #include <functional>
 #include <memory>
+#include <string>
 #include <string_view>
 
 #include "palladion/gpu/device_class.h"
@@ -22,6 +23,10 @@ struct Parts {
   regions::ViewReads reads = regions::ViewReads::Whole;
   // In place of the folds, and of the output kinds with their fused forms.
   std::function<void(graph::Registry&)> folds, outputs;
+  // Who draws the overlay: today's nodes, or N5's 2D function where it is asked for by name, "coverage2d". Then its group
+  // is in the registry, and "preview" and the masters of that registry name it. By a member's name, "coverage2d.front" or
+  // "coverage2d.records", that member alone, the first wherever it fits. Any other name throws std::runtime_error.
+  std::string overlay = "tier0";
 };
 
 // Every node, form and output a package's frames use on a device class, frozen. Of the surfaces given as a formula, only

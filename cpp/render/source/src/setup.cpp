@@ -8,6 +8,8 @@
 #include "palladion/graph/forms.h"
 #include "palladion/graph/key.h"
 #include "palladion/graph/today.h"
+#include "palladion/render/coverage2d/frame_data.h"
+#include "palladion/render/coverage2d/node.h"
 #include "palladion/render/exprnodes/node.h"
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/outputs.h"
@@ -16,6 +18,24 @@
 #include "palladion/scene/math_identity.h"
 
 namespace palladion::render::source {
+namespace {
+
+void register_overlay(graph::Registry& r, const std::string& name) {
+  overlay2d::Options today;
+  today.line = name == overlay2d::kGroup;
+  overlay2d::register_overlay2d(r, today);
+  if (today.line) return;
+  coverage2d::Options n5;
+  if (name == coverage2d::kRecords) n5.members = coverage2d::Options::Members::Records;
+  else if (name == coverage2d::kFront) n5.front_from = 0;
+  else if (name != coverage2d::kGroup) throw std::runtime_error("no 2D function \"" + name + "\"");
+  coverage2d::register_coverage2d(r, n5);
+  std::string why;
+  for (const gpu::DeviceClass c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
+    if (!r.prefer(coverage2d::kKind, c, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
+}
+
+}  // namespace
 
 std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cls, const Parts& parts) {
   graph::Registry r;
@@ -34,7 +54,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
     regions::register_composite(r, parts.reads);
     if (cls != gpu::DeviceClass::AppleTile) regions::register_composite_views(r, parts.reads);
   }
-  overlay2d::register_overlay2d(r);
+  register_overlay(r, parts.overlay);
   if (parts.outputs) {
     parts.outputs(r);
   } else {

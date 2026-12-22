@@ -1,10 +1,10 @@
 # The residency interface exports the loop headers without the engine.
 pld_library(pld_package_source SOURCES src/package.cpp src/setup.cpp src/meshes.cpp
   PUBLIC_DEPS pld_loop_residency pld_scene pld_render_context pld_motion_composite pld_exprnodes
-  DEPS pld_overlay2d pld_view3d pld_loop_outputs pld_loop_fused_outputs)
+  DEPS pld_overlay2d pld_coverage2d_frame pld_coverage2d_node pld_view3d pld_loop_outputs pld_loop_fused_outputs)
 
 pld_test(pld_package_source_test SOURCES tests/package_test.cpp
-  DEPS pld_package_source pld_exprnodes pld_ir_build pld_overlay2d pld_view3d pld_gpu_trace pld_loop_engine pld_loop_outputs pld_loop_sinks)
+  DEPS pld_package_source pld_exprnodes pld_ir_build pld_overlay2d pld_coverage2d_frame pld_coverage2d_node pld_view3d pld_gpu_trace pld_loop_engine pld_loop_outputs pld_loop_sinks)
 target_include_directories(pld_package_source_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
 add_test(NAME pld_classroom_rate_report_test COMMAND "${Python3_EXECUTABLE}" -m unittest discover
   -s "${CMAKE_CURRENT_SOURCE_DIR}/tests" -p "test_*.py")
@@ -16,7 +16,7 @@ target_link_libraries(pld-first-3d PRIVATE pld_package_source pld_exprnodes pld_
   pld_loop_sinks pld_view3d pld_gpu_trace pld_motion_reference pld_loop_present_shaders Vulkan::Vulkan ${CMAKE_DL_LIBS})
 add_executable(pld-source-2d tests/video_2d.cpp tests/driver_memory.cpp)
 target_link_libraries(pld-source-2d PRIVATE pld_package_source pld_exprnodes pld_loop_engine pld_loop_outputs pld_loop_fused_outputs
-  pld_loop_sinks pld_overlay2d pld_view3d Vulkan::Vulkan ${CMAKE_DL_LIBS})
+  pld_loop_sinks pld_overlay2d pld_coverage2d_node pld_view3d Vulkan::Vulkan ${CMAKE_DL_LIBS})
 # cpp/media comes later, and has an encoder for the loop on Linux only.
 target_link_libraries(pld-source-2d PRIVATE $<TARGET_NAME_IF_EXISTS:pld_loop_encoder>)
 target_compile_definitions(pld-source-2d PRIVATE $<$<TARGET_EXISTS:pld_loop_encoder>:PLD_LOOP_ENCODER>)

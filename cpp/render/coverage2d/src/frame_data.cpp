@@ -12,30 +12,33 @@ namespace palladion::render::coverage2d {
 
 struct FrameData::Slot {
   ir::Hash hash;
-  std::once_flag once, finish;
-  std::atomic<bool> ready{false};
+  std::once_flag once, finish, front_once;
+  std::atomic<bool> ready{false}, front_ready{false};
   std::atomic<size_t> bytes{0};
   StepData data;
   Overlay pixels;
+  FrontData front;
 };
 
 FrameData::FrameData() = default;
 FrameData::~FrameData() = default;
 
 std::shared_ptr<const FrameData> FrameData::make(std::shared_ptr<const scene::FrameDescription> frame,
-                                                 std::shared_ptr<OutlineStore> outlines, std::shared_ptr<CpuReuse> reuse) {
+                                                 std::shared_ptr<OutlineStore> outlines, std::shared_ptr<CpuReuse> reuse,
+                                                 std::shared_ptr<bin::PathStore> paths) {
   if (!frame) throw std::invalid_argument("coverage2d: missing frame");
   std::shared_ptr<FrameData> out(new FrameData);
   for (uint32_t k = 0; k < frame->overlay.size(); ++k) {
     if (!frame->overlay[k] || out->slot(frame->overlay[k]->hash)) continue;
     auto s = std::make_unique<Slot>();
     s->hash = frame->overlay[k]->hash;
-    s->data.step = k;
+    s->data.step = s->front.step = k;
     out->slots_.push_back(std::move(s));
   }
   out->frame_ = std::move(frame);
   out->outlines_ = std::move(outlines);
   out->reuse_ = std::move(reuse);
+  out->paths_ = std::move(paths);
   return out;
 }
 
@@ -81,6 +84,36 @@ const StepData* FrameData::build(const ir::Hash& step, const regions::FrameConte
 const StepData* FrameData::find(const ir::Hash& step) const {
   const Slot* s = slot(step);
   return s && s->ready.load(std::memory_order_acquire) ? &s->data : nullptr;
+}
+
+const FrontData* FrameData::front(const ir::Hash& step, const regions::FrameContext& context) const {
+  Slot* s = slot(step);
+  if (!s) return nullptr;
+  if (context.description != frame_) throw std::invalid_argument("coverage2d: another frame's context");
+  std::call_once(s->front_once, [&] {
+    auto& u = s->front.upload;
+    try {
+      OutlineStore own(outlines_ ? 0 : size_t(1) << 20);
+      u = bin::build(*frame_, s->front.step, int(context.settings.output_width), int(context.settings.output_height),
+                     outlines_ ? *outlines_ : own, context.resources, tier0::kFlattenTolerance, paths_.get());
+    } catch (const std::exception& e) {
+      u = {};
+      u.refusal = *e.what() ? e.what() : "coverage2d: a step could not be laid out";
+    }
+    s->bytes += u.draws.capacity() * sizeof(bin::Draw) + u.paths.capacity() * sizeof(bin::Path);
+    s->front_ready.store(true, std::memory_order_release);
+  });
+  return &s->front;
+}
+
+uint64_t FrameData::points(const ir::Hash& step, const regions::FrameContext& context) const {
+  const Slot* s = slot(step);
+  return s ? bin::drawn_points(*frame_, s->front.step, context.resources) : 0;
+}
+
+const FrontData* FrameData::find_front(const ir::Hash& step) const {
+  const Slot* s = slot(step);
+  return s && s->front_ready.load(std::memory_order_acquire) ? &s->front : nullptr;
 }
 
 const Overlay* FrameData::finished(const ir::Hash& step) const {

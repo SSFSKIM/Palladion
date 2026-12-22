@@ -398,6 +398,18 @@ Y5 pack(const C4& c, const float (&t)[4]) {
 
 void Model::render(const t0::DisplayList& dl, Output& out, std::span<const uint8_t> demand, float tolerance,
                    std::span<const LastMap> maps) {
+  run(dl, out, demand, tolerance, maps, nullptr);
+}
+
+OracleBins Model::bins(const t0::DisplayList& dl, std::span<const LastMap> maps, float tolerance) {
+  OracleBins bins;
+  Output unused;
+  run(dl, unused, {}, tolerance, maps, &bins);
+  return bins;
+}
+
+void Model::run(const t0::DisplayList& dl, Output& out, std::span<const uint8_t> demand, float tolerance,
+                std::span<const LastMap> maps, OracleBins* bins) {
   if (dl.width > kGridLimit || dl.height > kGridLimit || dl.draws.size() > size_t(kIndexMask) + 1 ||
       !(tolerance > 0 && tolerance <= curve::kMaxDeviceTolerance))
     throw std::invalid_argument("coverage2d: invalid dimensions, draw index or tolerance");
@@ -546,6 +558,23 @@ void Model::render(const t0::DisplayList& dl, Output& out, std::span<const uint8
       int tx = w.tx0 + int(pt) % bw, ty = w.ty0 + int(pt) / bw;
       tiles[size_t(ty) * size_t(TX) + size_t(tx)].push_back({di, pt, edged});
     }
+  }
+
+  if (bins) {
+    bins->resize(tiles.size());
+    for (size_t i = 0; i < tiles.size(); ++i) {
+      for (const auto& e : tiles[i]) {
+        const auto& w = work[e.draw];
+        OracleEntry entry{e.draw, w.backdrop[e.pt], bool(w.paint.rule), w.paint.opaque, {}};
+        for (uint32_t k = w.first[e.pt]; k < w.first[e.pt + 1]; ++k) {
+          const auto& s = w.segs[w.inc[k].second];
+          entry.segments.push_back({s.x0, s.y0, s.x1, s.y1});
+        }
+        std::sort(entry.segments.begin(), entry.segments.end());
+        bins->at(i).push_back(std::move(entry));
+      }
+    }
+    return;
   }
 
   // ---- 4: per tile, per pixel
