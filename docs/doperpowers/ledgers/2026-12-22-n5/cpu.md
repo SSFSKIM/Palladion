@@ -164,21 +164,9 @@ that: today's answer changes as a draw moves, the new one does not. As a yardsti
 from points composed in binary64 (a scratch program, not kept) is about as far from today's outlines
 as from the new ones on `illustration`, `recap` and `birthday`, up to 8 codes for either. The new
 ones are farther in two places: `linearity` at rest (about 40 pixels a frame against 13), and
-`tangent_zoom` beyond a zoom of about 20, where up to 6,000 edge pixels move by one code.
-
-That second case is rounding in the last map, where a large product and a large translation cancel in
-binary32, and today's form has it too. A scratch test zoomed slowly on a small polygon, drawn as far
-from its origin as the writer allows before it re-bases a draw (1,024 frame units). The farthest
-vertex from its place in binary64, at 1080p:
-
-| Zoom | in place, as today | kept |
-|---|---|---|
-| 20 | 0.003 px | 0.003 px |
-| 200 | 0.020 px | 0.025 px |
-| 2,000 | 0.020 px | 0.034 px |
-
-Building deep zooms in place would therefore not cure it. The design's *The last map* does, for fills
-and strokes alike; it comes with F, and changes neither an outline nor its key.
+`tangent_zoom` beyond a zoom of about 20, where up to 6,000 edge pixels move by one code. There a
+straight line is drawn between ends far outside the view. At such a distance binary32 steps by
+0.004 to 0.008 px, in either form, and the two forms round the ends differently.
 
 **Reuse** over each whole video, in frame order with one store: `illustration` builds 2,894 outlines
 for 338,624 strokes, `projectile` 5,908 for 53,449, `recap` 3,311 for 10,810, `linearity` 4,436 for
@@ -189,3 +177,30 @@ direction, not a result), `illustration` frame 173: 25.3 ms without a store, 21.
 geometry phase falls from 7.0 to 3.6 ms; 6 of 1,184 strokes are expanded. What is left there is
 flattening, clipping and binning, of fills and outlines alike. `n5-cpu-pairs` now times both ways
 (`no_store_ns`, `no_store_geometry_ns`).
+
+## The last map
+
+P takes F's `last_map` (#669) for every draw: a fill through `fill_map`, a stroke through
+`plan_stroke`, whose `to_px` it now is. Both hand it the draw's map as today's renderer forms it,
+in binary32, and the same map from the description's binary64 values. Where the translation is
+within 4,096 px the bytes are the present ones. Outlines and their keys do not change.
+
+A slow zoom on a small polygon, drawn as far from its origin as the writer allows before it re-bases
+a draw (1,024 frame units), at 1080p. The farthest vertex from its place in binary64, for a fill and
+for a kept outline alike:
+
+| Zoom | plain map | last map |
+|---|---|---|
+| 20 | 0.022 px | 0.0001 px |
+| 200 | 0.024 px | 0.0001 px |
+| 2,000 | 0.023 px | 0.0001 px |
+
+**Checks** (`palladion-eng1`, x86, release): the unit tests, among them a deep zoom that P and F draw
+alike; all seven frame pairs in both key modes, with and without a store; the first frame of all 14
+corpus files at both scales. Over the 18 example scenes and the four videos, kept outlines equal
+fresh ones on every changed frame. The pixel counts against today's renderer stay as in the table
+above, but for `linearity`: 14,000 pixels for 13,940, and 585 over one code for 595.
+
+What it does not cure is a vertex itself far outside the view, as with the line above.
+`W-illus-flat-move` at 4K has draws beyond 4,096 px, so the benchmark holds the historical prototype
+to F without the last map, and P to F with it.

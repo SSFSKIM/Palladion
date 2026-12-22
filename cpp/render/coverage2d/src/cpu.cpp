@@ -191,7 +191,6 @@ scene::Path32 resource_path(const CpuResources& resources, const ir::Hash& hash)
   return result;
 }
 
-curve::Affine affine(const scene::Affine2& a) { return {a[0],a[1],a[2],a[3],a[4],a[5]}; }
 
 struct Input {
   const scene::Draw2* draw;
@@ -301,7 +300,7 @@ struct CpuExecutor::Impl {
       lane_ge[v] = int8_t(k);
     }
   }
-  void geometry(const scene::Path32& path, const curve::Affine& transform, DrawW& w, const Grid& grid,
+  void geometry(const scene::Path32& path, const LastMap& map, DrawW& w, const Grid& grid,
                 int TX, int TY, float tolerance, Scratch& s) {
     w.visible = !path.verbs.empty();
     if (!w.visible) return;
@@ -312,7 +311,7 @@ struct CpuExecutor::Impl {
         const curve::Point p = fl::flushed(curve::Point{p0[0], p0[1]});
         lx0 = std::min(lx0, p.x), lx1 = std::max(lx1, p.x), ly0 = std::min(ly0, p.y), ly1 = std::max(ly1, p.y);
       }
-      const curve::Affine m = fl::flushed(transform);
+      const LastMap m = fl::flushed(map);
       float xs[4], ys[4];
       const curve::Point cs[4] = {{lx0, ly0}, {lx1, ly0}, {lx0, ly1}, {lx1, ly1}};
       for (int k = 0; k < 4; ++k) {
@@ -324,7 +323,7 @@ struct CpuExecutor::Impl {
       float y0 = std::min(std::min(ys[0], ys[1]), std::min(ys[2], ys[3]));
       float y1 = std::max(std::max(ys[0], ys[1]), std::max(ys[2], ys[3]));
       float mag = std::max(std::max(std::max(std::fabs(x0), std::fabs(x1)), std::max(std::fabs(y0), std::fabs(y1))),
-                           std::max(std::fabs(m.e), std::fabs(m.f)));
+                           std::max(std::fabs(m.at.x), std::fabs(m.at.y)));
       float margin = 1.f + mag * 0x1p-16f;
       auto tile_of = [](float v, int n) {
         float t = std::floor(v * 0.0625f);
@@ -340,7 +339,7 @@ struct CpuExecutor::Impl {
       return;
     }
     s.raw.clear();
-    fl::flatten(path, transform, tolerance, s.raw, grid.v, s.fb);
+    fl::flatten(path, map, tolerance, s.raw, grid.v, s.fb);
     for (const auto& line : s.raw) clip(grid, line.x0, line.y0, line.x1, line.y1, 0, s.segs);
     // A winding can include the corner, both endpoint corrections and a side per segment.
     if (s.segs.size() > INT32_MAX / 4) throw std::length_error("coverage2d: winding overflow");
@@ -950,7 +949,6 @@ struct CpuExecutor::Impl {
     const float b = guard_band(WA, HA);
     const Grid grid{{-b, -b, float(WA) + b, float(HA) + b}, {-1, -1, float(WA + 1), float(HA + 1)}};
     const float scale = float(W) / fw;
-    const curve::Affine view{scale, 0, 0, -scale, float(W)*.5f, float(H)*.5f};
     std::optional<OutlineStore::Reader> kept;
     if (outlines) kept = outlines->read();
     out.width_ = W;
@@ -1009,7 +1007,7 @@ struct CpuExecutor::Impl {
             ++s.built;
             geometry(build_outline(s.plan.key, *p), s.plan.to_px, w, grid, TX, TY, tolerance, s);
           }
-        } else geometry(*p, view * affine(scene::composed_transform(d, step.header)), w, grid, TX, TY, tolerance, s);
+        } else geometry(*p, fill_map(d, step.header, scale, W, H), w, grid, TX, TY, tolerance, s);
         heads[i] = {w.ents.data(), w.ent_row.data(), w.pseg.data(), w.ty0, uint8_t(w.rule), w.opaque};
         s.entries += w.visible ? w.ents.size() : 0;
       }

@@ -49,13 +49,14 @@ void measure(const std::string& dir, const Pair& pair, int laps, bool guarded, s
   CpuExecutor exec(1, store), fresh;
   size_t outline_points = 0;
   // From N1 through the snapshot and the display list: independent of P,
-  // but for the one definition of a stroke's outline.
+  // but for the one definition of a stroke's outline and of the last map.
   auto expected = [&](const std::shared_ptr<const scene::FrameDescription>& f) {
     t0::OverlayLists lists;
     testing::tier0_lists(*f, kWidth, kHeight, resources, .05f, lists);
-    outline_points = testing::n5_strokes(*f, kWidth, kHeight, resources, .05f, lists);
+    std::vector<std::vector<LastMap>> maps;
+    outline_points = testing::n5_lists(*f, kWidth, kHeight, resources, .05f, lists, maps);
     Output ref;
-    oracle.render(lists.steps.at(0), ref);
+    oracle.render(lists.steps.at(0), ref, {}, .05f, maps.at(0));
     for (auto [keys, by] : {std::pair{Keys::Write, &exec}, {Keys::Skip, &exec}, {Keys::Write, &fresh}}) {
       CpuFrame frame(f, kWidth, kHeight, resources, .05f, keys);
       const auto& step = frame.sizes(0, *by);

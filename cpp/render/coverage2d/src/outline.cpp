@@ -31,6 +31,19 @@ curve::Cap cap(schema::LineCap c) {
          c == schema::LineCap::Round  ? curve::Cap::Round : curve::Cap::Butt;
 }
 
+// Frame units, y up from the middle, to px, y down from the corner.
+std::array<double, 6> device(const scene::Affine2d& m, double px, int width, int height) {
+  return {px * m[0], -px * m[1], px * m[2], -px * m[3], px * m[4] + .5 * width, .5 * height - px * m[5]};
+}
+
+// The draw's transform before it is narrowed, where the description has that.
+scene::Affine2d widest(const scene::Draw2& d, const std::optional<scene::OverlayHeader>& header) {
+  if (d.place == scene::Place::InView && header) return scene::composed_affine(header->transform, d.placement);
+  scene::Affine2d m;
+  std::ranges::copy(d.transform, m.begin());
+  return m;
+}
+
 }  // namespace
 
 bool OutlineKey::operator==(const OutlineKey& o) const {
@@ -58,6 +71,14 @@ double camera_step(double k) {
   return m <= kRootHalf ? std::ldexp(kRootHalf, e) : std::ldexp(1., e);
 }
 
+LastMap fill_map(const scene::Draw2& d, const std::optional<scene::OverlayHeader>& header, float px, int width,
+                 int height) {
+  const auto t = scene::composed_transform(d, header);
+  const curve::Affine view{px, 0, 0, -px, float(width) * .5f, float(height) * .5f};
+  return last_map(view * curve::Affine{t[0], t[1], t[2], t[3], t[4], t[5]},
+                  device(widest(d, header), px, width, height), width, height);
+}
+
 void plan_stroke(const scene::Draw2& d, const std::optional<scene::OverlayHeader>& header, const scene::Path32& path,
                  float px, int width, int height, float tolerance, StrokePlan& out) {
   auto& [key, to_px] = out;
@@ -70,7 +91,6 @@ void plan_stroke(const scene::Draw2& d, const std::optional<scene::OverlayHeader
   s.join = uint32_t(join);
   s.cap = uint32_t(cap(line_cap));
   s.miter_limit = miter_limit;
-  const float cx = float(width) * .5f, cy = float(height) * .5f;
   if (d.place == scene::Place::InView && header && uniform(header->transform, header->stroke_scale)) {
     // Each value is computed in binary64 and narrowed once.
     const auto& h = header->transform;
@@ -82,14 +102,18 @@ void plan_stroke(const scene::Draw2& d, const std::optional<scene::OverlayHeader
     s.tolerance = float(tolerance / step);
     s.closing = float(kCairoStep / step);
     // The camera between two frames whose y points down.
-    to_px = {float(h[0]), float(-h[1]), float(-h[2]), float(h[3]), float(at * m[4] + cx), float(cy - at * m[5])};
+    const auto to = device(m, at, width, height);
+    to_px = last_map({float(h[0]), float(-h[1]), float(-h[2]), float(h[3]), float(to[4]), float(to[5])},
+                     {h[0], -h[1], -h[2], h[3], to[4], to[5]}, width, height);
   } else {
     const auto t = scene::composed_transform(d, header);
     s.linear = {px * t[0], -px * t[1], px * t[2], -px * t[3]};
     s.width = scene::composed_width(d, header) * px;
     s.tolerance = tolerance;
     s.closing = kCairoStep;
-    to_px = {1, 0, 0, 1, px * t[4] + cx, -px * t[5] + cy};
+    const auto to = device(widest(d, header), px, width, height);
+    to_px = last_map({1, 0, 0, 1, px * t[4] + float(width) * .5f, -px * t[5] + float(height) * .5f},
+                     {1, 0, 0, 1, to[4], to[5]}, width, height);
   }
   const auto u = scene::scene_units_map(d);
   curve::closed_subpaths(path.verbs, path.points, {u[0], u[1], u[2], u[3], u[4], u[5]}, key.closed);

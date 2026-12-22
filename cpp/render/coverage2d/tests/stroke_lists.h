@@ -1,10 +1,12 @@
 // F's input for a frame description: overlay_lists' display lists, reached
-// through the snapshot and so independent of P, with each stroke's outline
-// and map from N5's rule, built afresh, in place of the renderer's own.
+// through the snapshot and so independent of P, with N5's rules in place of
+// the renderer's own: each stroke's outline, built afresh, and every draw's
+// last map.
 #pragma once
 #include <flatbuffers/flatbuffers.h>
 
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 
 #include "palladion/render/coverage2d/cpu.h"
@@ -45,11 +47,13 @@ inline void tier0_lists(const scene::FrameDescription& f, int width, int height,
                        }, tolerance, out);
 }
 
-// N5's rule in its place. Returns the outlines' points.
-inline size_t n5_strokes(const scene::FrameDescription& f, int width, int height, const CpuResources& resources,
-                         float tolerance, tier0::OverlayLists& lists) {
+// N5's rules in its place; `maps` is per step. Returns the outlines' points.
+inline size_t n5_lists(const scene::FrameDescription& f, int width, int height, const CpuResources& resources,
+                       float tolerance, tier0::OverlayLists& lists, std::vector<std::vector<LastMap>>& maps) {
   StrokePlan plan;
+  const float px = float(width) / f.view->frame_size[0];
   size_t points = 0;
+  maps.assign(f.overlay.size(), {});
   for (size_t s = 0; s < f.overlay.size(); ++s) {
     const auto& step = *f.overlay[s];
     auto& draws = lists.steps.at(s).draws;
@@ -57,13 +61,18 @@ inline size_t n5_strokes(const scene::FrameDescription& f, int width, int height
     for (const auto* d : step.draws) {
       if (!scene::composed_shows(*d, step.header)) continue;
       auto& draw = draws.at(i++);
-      if (!d->stroke) continue;
+      if (!d->stroke) {
+        const auto map = maps[s].emplace_back(fill_map(*d, step.header, px, width, height));
+        const bool far = std::max(std::fabs(draw.transform.e), std::fabs(draw.transform.f)) > 4096;
+        if (!far && !(map == plain_map(draw.transform))) throw std::logic_error("a fill's map is not the renderer's");
+        continue;
+      }
       const auto path = local_path(d->geometry, resources);
-      plan_stroke(*d, step.header, path, float(width) / f.view->frame_size[0], width, height, tolerance, plan);
+      plan_stroke(*d, step.header, path, px, width, height, tolerance, plan);
       lists.paths.push_back(curve_path(build_outline(plan.key, path)));
       points += lists.paths.back().points().size();
       draw.path = &lists.paths.back();
-      draw.transform = plan.to_px;
+      maps[s].push_back(plan.to_px);
     }
     if (i != draws.size()) throw std::logic_error("the display list has other draws than the description");
   }

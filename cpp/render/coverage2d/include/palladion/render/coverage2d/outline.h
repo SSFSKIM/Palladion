@@ -22,6 +22,7 @@
 #include <memory>
 
 #include "palladion/curve/stroke.h"
+#include "palladion/render/coverage2d/last_map.h"
 #include "palladion/scene/description.h"
 
 namespace palladion::render::coverage2d {
@@ -45,8 +46,12 @@ struct OutlineKey {
 
 struct StrokePlan {
   OutlineKey key;
-  curve::Affine to_px;  // from the outline to device px, still to be applied
+  LastMap to_px;  // from the outline to device px, still to be applied
 };
+
+// The last map of a fill's own path. `px` as below.
+LastMap fill_map(const scene::Draw2& draw, const std::optional<scene::OverlayHeader>& header, float px, int width,
+                 int height);
 
 // `path`: the draw's geometry, decoded; its points beyond each subpath's
 // ends are not read. `px`: output px per frame unit. Reuses `out`'s memory.
