@@ -398,11 +398,21 @@ class _Cuts:
     def __init__(self, compiler):
         self.compiler, self.known = compiler, {}
 
+    def instant(self, iv) -> bool:
+        """Whether `iv` has no frame: its length rounds to none, or its pins leave it none."""
+        c = self.compiler
+        frames = c._interval_frames(iv, solved) if (solved := c.__dict__.get("_solved")) else None
+        return id(iv) in c.brief or (frames is not None and frames[0] == frames[1])
+
     def follows(self, b, a) -> bool:
         """Whether instant `b` comes after instant `a`, at the same frame."""
         c, key = self.compiler, (id(b), id(a))
-        if a is b or id(a) not in c.brief or id(b) not in c.brief:
+        if a is b or not self.instant(a) or not self.instant(b):
             return False
+        if solved := c.__dict__.get("_solved"):  # the cheap answer first: most instants share no frame
+            frames = [c._interval_frames(iv, solved) for iv in (a, b)]
+            if None not in frames and frames[0][0] != frames[1][0]:
+                return False
         if key not in self.known:
             items = [c.item_of.get(id(iv)) for iv in (a, b)]
             out = all(x is not None and id(x) in c.places for x in items) and c.before(*items)
@@ -427,7 +437,7 @@ def _compose(node, clip, cuts) -> None:
             return
         if clip.kind == "progress":
             if first.kind == "tween":
-                if first.rate is not None and X._evaluate(X.substitute((first.rate,), (1.,))[0]) != 1.:
+                if first.rate is not None and X._evaluate(X.substitute((first.rate,), {0: 1.})[0]) != 1.:
                     return
                 end = first.end if isinstance(first.end, tuple) else (first.end,)
             else:
@@ -445,7 +455,7 @@ class _Before:
 
     def __init__(self, compiler, cuts, now, interval, live, drawings):
         self.compiler, self.cuts, self.now, self.interval = compiler, cuts, now, interval
-        self.live = live  # {(id(node), property)}: the live places this instant edits
+        self.live = live  # {(id(node), property)}: the live places this instant edits, or a later one of its frame
         self.drawings = drawings or (lambda r: [r.node])
         self.copies = {}
 
@@ -476,7 +486,12 @@ class _Before:
         return iv is self.interval or self.cuts.follows(iv, self.interval)
 
     def _changed(self, node, prop, but=None) -> bool:
-        return (id(node), prop) in self.live or any(c is not but and self._late(c.interval) for c in node.clips(prop))
+        clips = node.clips(prop)
+        if (id(node), prop) in self.live or any(c is not but and self._late(c.interval) for c in clips):
+            return True
+        # An earlier step of the frame gives way to this instant's own (`_compose`): the copy keeps it.
+        return any(c.interval is self.interval for c in clips) and any(
+            self.cuts.follows(self.interval, c.interval) for c in clips)
 
     def _reached(self, r, but, seen) -> bool:
         """Whether a step of the instant other than `but` moves what `r` reads."""
@@ -561,6 +576,17 @@ class _Before:
     def _rewire(self, old, node) -> None:
         """Makes a copy follow what the original does as the instant finds it, and an earlier
         instant's clip, whose captures leave out only the clip itself, capture the copy."""
+        family, owner = [*_subtree(old)], old.parent
+        while owner is not None:
+            family.append(owner)
+            owner = owner.parent
+        within = {id(n): self.copies[id(n)] for n in family if id(n) in self.copies}
+
+        def carried(e):  # what the clip's own node moves: its items, and the box of a row it is in
+            if e.op == X.Op.Read and e.owner.captured and id(e.owner.node) in within:
+                r = e.owner
+                return X.read(replace(r, node=within[id(r.node)], frame=r.frame and within.get(id(r.frame), r.frame)))
+
         def before(v):
             exprs = v if isinstance(v, tuple) else (v,)
             if not any(isinstance(e, X.Expr) for e in exprs):
@@ -577,10 +603,8 @@ class _Before:
             for name in ("start", "end", "expr"):
                 v = getattr(clip, name)
                 if isinstance(v, tuple) and any(isinstance(e, X.Expr) for e in v):
-                    if id(clip.interval) in self.compiler.brief:
-                        v = X.replace_leaves(v, lambda e: X.read(replace(e.owner, node=node))
-                                             if e.op == X.Op.Read and e.owner.captured and e.owner.node is old
-                                             and e.owner.frame is None else None)
+                    if self.cuts.instant(clip.interval):
+                        v = X.replace_leaves(v, carried)
                     setattr(clip, name, before(v))
 
     def _holder(self, owner):
@@ -654,8 +678,12 @@ class Maps:
         lens = compiler.__dict__.get("lens")
         drawings = lens.box_drawings if lens is not None else None
         self._check_order(compiler)
+        core = compiler.core
+        if core._constraints and any(iv.min == 0 and id(iv) in compiler.fixed_flicks and id(iv) not in compiler.brief
+                                     for iv in core._intervals):
+            compiler._frames(need=False)  # what starts at a cue can leave a step of about a frame none
         cuts = _Cuts(compiler)
-        for iv, edits, clips in self._in_order(compiler):
+        for iv, edits, clips in self._in_order(compiler, cuts):
             moves, made = {}, []
             for _, c, writer, fn in edits:
                 if id(writer) not in moves:
@@ -663,8 +691,10 @@ class Maps:
                 expr, inputs = moves[id(writer)].expression(c, fn, X.param())
                 given = [X.lift(_components(base(n, p))[i]) for n, p, i in inputs]
                 made.append((c.node, c.prop, tuple(map(X.lift, expr)), given))
-            if id(iv) in compiler.brief:
-                before = _Before(compiler, cuts, now, iv, {(id(c.node), c.prop) for _, c, _, _ in edits}, drawings)
+            if cuts.instant(iv):
+                live = {(id(c.node), c.prop) for x, es in self.edits.values()
+                        if x is iv or cuts.follows(x, iv) for _, c, _, _ in es}
+                before = _Before(compiler, cuts, now, iv, live, drawings)
                 made = [(node, prop, before.expr(expr), given) for node, prop, expr, given in made]
                 for _, clip in clips:
                     before.take(clip)
@@ -683,20 +713,25 @@ class Maps:
             if (id(node), "translation") in now:
                 clip.expr = tuple(b + d for b, d in zip(node.base("translation"), delta, strict=True))
 
-    def _in_order(self, compiler) -> list:
+    def _in_order(self, compiler, cuts) -> list:
         """`(interval, edits, clips)` in time: the live places edited over each interval, and the
         clips of an instant, each with its node. Of two at one frame an instant is first, else as
         listed; those that overlap move different bindings (`_check_order`)."""
         out = {k: (iv, edits, []) for k, (iv, edits) in self.edits.items()}
-        if compiler.brief:
-            for node in _subtree(compiler.core.root):
+        solved = compiler.__dict__.get("_solved")  # None where the tree alone puts them in order
+        if compiler.brief or (solved and any(a == b for a, b in solved.intervals)):
+            tops = {id(compiler.core.root): compiler.core.root}  # and what presence has yet to place (a new shape)
+            for node, _ in compiler.touched.values():
+                while node.parent is not None:
+                    node = node.parent
+                tops.setdefault(id(node), node)
+            for node in (n for top in tops.values() for n in _subtree(top)):
                 for c in node.clips():
-                    if id(c.interval) in compiler.brief and c.prop is not Node.visible:
+                    if c.prop is not Node.visible and c.interval is not None and cuts.instant(c.interval):
                         out.setdefault(id(c.interval), (c.interval, [], []))[2].append((node, c))
         if len(out) < 2:
             return list(out.values())
         listed = {id(iv): i for i, iv in enumerate(compiler.core._intervals)}
-        solved = compiler.__dict__.get("_solved")  # None where the tree alone puts them in order
 
         def when(entry):
             iv = entry[0]

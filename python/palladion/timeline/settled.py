@@ -23,6 +23,8 @@ from .animation import TRANSFORM
 from .mapped import Move, maps
 
 _UNKNOWN = plain_reads._NotNumbers
+_HELD = ("moves a live value that another animation of its play holds (suspend_mobject_updating=True), and "
+         "nothing here says whether the two play at once: the move lasts only where they do not")
 
 
 def _components(value):
@@ -52,8 +54,8 @@ def _world(h, component):
 class Cut:
     """An edit at full progress. Its rate end is proved by ScriptState."""
 
-    def __init__(self, state, item, writing):
-        self.writing = writing
+    def __init__(self, state, item, writing, held):
+        self.writing, self.held = writing, held
         self.state, self.item = state, item
         self.handles = {}
         self.cache = {}
@@ -203,7 +205,13 @@ class Cut:
         for change in item.changes():
             h = self.handles[id(change.node)]
             if resumes_binding(change.node, change.prop, historical=historical):
-                if not historical and maps(item, change.prop) and not item._expression_hold_roots():
+                held = self.held.get(id(change.node), False)
+                if historical or held or not maps(item, change.prop):
+                    continue  # the live value comes back at the end
+                if held is None:
+                    self.reason = self.reason or _HELD
+                    yield h, change.prop, (None,) * len(_components(change.node.base(change.prop))), False
+                else:
                     yield h, change.prop, tuple(self._map(h, change, item)), False
                 continue
             yield h, change.prop, tuple(map(self._number, self._end(h, change))), False

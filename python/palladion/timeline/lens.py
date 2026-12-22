@@ -697,8 +697,8 @@ def at_script_cut(item, slots):
     from palladion.mobject.handle import settling
     from palladion.mobject.plain_reads import Off
 
-    if not can_project_slots(item):
-        return item
+    if not can_project_slots(item) or getattr(item, "_layout_calls", None):
+        return item  # a key pose sets the slots of the items the layout was made with: the build refuses it
     views = {id(h): slots.view(h) for h in _operands(item)}
     if not any(id(v) != k for k, v in views.items()):
         return item

@@ -13,7 +13,7 @@ from __future__ import annotations
 from palladion.core import timing as T
 from palladion.narration.narration import Narration, NarrationCue
 
-from .animation import Animation, Item, Parallel, Sequential, TimePoint
+from .animation import Animation, Item, Parallel, Sequential, TimePoint, played
 from .composition import AnimationGroup, Succession
 
 
@@ -24,6 +24,26 @@ def _chain(item) -> list | None:
     if isinstance(item, AnimationGroup) and (isinstance(item, Succession) or item.lag_ratio >= 1):
         return item.animations
     return None
+
+
+def compiled(item, clock="exact"):
+    """`item` as the compile plays it: a wrapper's stand-in, and a group whose members need
+    intervals of their own as the sequence that gives them."""
+    item = played(item)
+    return item._native_intervals() if isinstance(item, AnimationGroup) and clock != "manim" else item
+
+
+def _one_interval(item) -> bool:
+    """Whether the compile gives `item` one interval of its own length. A group with members on
+    intervals of their own only lasts at least as long as they do: what waits for its end can
+    hold it open."""
+    try:
+        shown = compiled(item)
+        if getattr(shown, "_native_beat", False):
+            return True
+        return not isinstance(shown, AnimationGroup) or not (isinstance(shown, Succession) or shown._branches())
+    except NotImplementedError:  # the build refuses it
+        return False
 
 
 def _parts(item) -> int:
@@ -41,7 +61,7 @@ class Order:
         self.has_words = False
         self.places: dict[int, tuple] = {}  # id(item) -> (its group, its index there)
         self.edges: dict[tuple, list] = {}  # point -> [(a later point, by at least this many flicks)]
-        self._reach: dict[tuple, dict] = {}
+        self._reach: dict[tuple, tuple] = {}  # point -> (how far each point comes after it, the steps to take)
         self._walk(play, timed=True)
 
     # -- the requirements ------------------------------------------------------------------
@@ -87,7 +107,7 @@ class Order:
             overrun = False
             if self.on_words and isinstance(member._at, NarrationCue):
                 anchor, offset = self._anchor(member._at)
-                overrun = self.on_words._from(anchor).get(last, -T.INT64_MAX) > offset
+                overrun = self.on_words._least_after(anchor, last, offset + 1)
             if not overrun:
                 (self._same if joined and member._at is None else self._least)(last, a, 0)
             self._least(b, end, 0)
@@ -104,7 +124,7 @@ class Order:
         parts = _parts(item)
         if not parts:
             self._least(start, end, lo)
-        if hi is not None:  # a group's members are each put on whole frames
+        if hi is not None and _one_interval(item):  # a group's members are each put on whole frames
             self._least(end, start, -(hi + parts * self.core.frame))
 
     def _anchor(self, point) -> tuple[tuple, int]:
@@ -121,12 +141,41 @@ class Order:
     def before(self, a, b) -> bool:
         """Whether `a` ends no later than `b` starts. Two instants that must fall together are
         in no order unless a chain lists them."""
-        listed = self._listed(a, b)
+        listed = self.listed(a, b)
         if listed is not None:
             return listed
-        return self._no_later(a, b) and not self._no_later(b, a)
+        if not self._no_later(a, b):
+            return False
+        # Each before the other: the same instant, which one that takes a frame cannot be.
+        return self.lasts(a) or self.lasts(b) or not self._no_later(b, a)
 
-    def _listed(self, a, b) -> bool | None:
+    def apart(self, a, b, edge: str = "start") -> bool:
+        """Whether `a`'s start (or its `edge`) is at least one frame before `b` starts."""
+        return self._least_after((id(a), edge), (id(b), "start"), self.core.frame)
+
+    def lasts(self, item) -> bool:
+        """Whether `item` is on for a frame or more, however its length is rounded."""
+        if not isinstance(item, Animation):
+            return False
+        kind, lo, *_ = item.length
+        frame = self.core.frame
+        flicks = T.make_interval(lo, frame=frame).min if kind == "fixed" else T.to_flicks(lo)
+        group = self.places.get(id(item), (None,))[0]
+        if not isinstance(group, AnimationGroup):
+            return flicks >= frame
+        while isinstance(group, AnimationGroup):  # a member's bounds are rounded on the group's own clock
+            if not group._linear() or group.run_time != group.max_end_time:
+                return False
+            group = self.places.get(id(group), (None,))[0]
+        return flicks >= 2 * frame
+
+    def together(self, a, b) -> bool:
+        """Whether `a` and `b` start on one frame."""
+        a, b = (id(a), "start"), (id(b), "start")
+        return self._least_after(a, b, 0) and self._least_after(b, a, 0)
+
+    def listed(self, a, b) -> bool | None:
+        """Whether a chain lists `a` before `b`; None where no chain holds them both."""
         def path(item):
             out = [(item, None)]
             while id(item) in self.places:
@@ -143,25 +192,32 @@ class Order:
         return None
 
     def _no_later(self, a, b) -> bool:
-        return self._from((id(a), "end")).get((id(b), "start"), -1) >= 0
+        return self._least_after((id(a), "end"), (id(b), "start"), 0)
 
-    def _from(self, point: tuple) -> dict:
-        """How far each point must come after `point`, at least."""
-        got = self._reach.get(point)
-        if got is None:
-            got = self._reach[point] = {point: 0}
-            now = {point}
-            for _ in range(2 * len(self.edges) + 2):  # requirements that contradict each other never settle
-                later = set()
-                for a in now:
-                    for b, flicks in self.edges.get(a, ()):
-                        if got[a] + flicks > got.get(b, -T.INT64_MAX):
-                            got[b] = got[a] + flicks
-                            later.add(b)
-                if not later:
-                    break
-                now = later
-        return got
+    def _least_after(self, a: tuple, b: tuple, flicks: int) -> bool:
+        """Whether `b` must come at least `flicks` after `a`. The requirements are followed only as
+        far as the question needs, and the next one about `a` goes on from there."""
+        if a not in self._reach:
+            got = {a: 0}
+            self._reach[a] = got, self._steps(got, {a})
+        got, steps = self._reach[a]
+        while got.get(b, -T.INT64_MAX) < flicks and next(steps, None):
+            pass
+        return got.get(b, -T.INT64_MAX) >= flicks
+
+    def _steps(self, got: dict, now: set):
+        """Follows the requirements one further at a time, until none puts a point later."""
+        for _ in range(2 * len(self.edges) + 2):  # requirements that contradict each other never settle
+            later = set()
+            for a in now:
+                for b, flicks in self.edges.get(a, ()):
+                    if got[a] + flicks > got.get(b, -T.INT64_MAX):
+                        got[b] = got[a] + flicks
+                        later.add(b)
+            if not later:
+                return
+            now = later
+            yield True
 
 
-__all__ = ["Order"]
+__all__ = ["Order", "compiled"]
