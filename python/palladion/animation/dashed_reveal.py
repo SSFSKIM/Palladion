@@ -31,6 +31,12 @@ where Manim's estimate can miss (V4's named difference: nothing on a line or a c
 0.035 units on one cubic whose speed varies): the moving end is still Manim's, and only
 where a dash begins and ends differs, by that.
 
+**A group at a lag below 1** (`Create(VGroup(a, b), lag_ratio=0)`). Manim counts every dash of
+every shape in the one lag, so below 1 all of them grow at once, and no dash waits for the one before
+it. Here such a group's lag is over its shapes, each dashed one a single member that draws its own dashes
+one after another in its turn (`_InTurn`), as a `Create` of it alone does: a named difference. One
+dashed shape by itself has no other member to lag, and is refused.
+
 A form whose drawn dashes are not such a run is refused by name (`plan` and
 `_ByDash.check`).
 
@@ -192,7 +198,8 @@ class _ByDash:
             raise _refuse(
                 f"{what} of {shape} with a lag ratio of {lag:g}: Manim draws its {n} dashes one after another by "
                 "the lag, and below 1 a dash begins before the one before it is whole, which the dashed path's one "
-                "visible range cannot hold. Give it a lag ratio of 1 or more (Create's default is 1): "
+                "visible range cannot hold. (In a group, a lag ratio below 1 is over its shapes, and draws each dashed one "
+                "dash after dash in its turn.) Give it a lag ratio of 1 or more (Create's default is 1): "
                 f"`{what}(mob, lag_ratio=1)`", anim.site)
         reach = (self.total - 1) * lag
         rate = anim.rate_func
@@ -210,6 +217,30 @@ class _ByDash:
 
     def _shape(self) -> str:
         return f"{type(self.member).__name__} {self.node.key or ''}".rstrip()
+
+
+class _InTurn(_ByDash):
+    """A dashed shape as member `i` of `n` of a group whose lag is below 1: over its turn it draws
+    its dashes one after another, as `Create` of it alone does."""
+
+    def __init__(self, member, spans: list, i: int, n: int, offset: float, equal_lengths: bool, what: str):
+        super().__init__(member, spans, 0, len(spans), offset, equal_lengths, what)
+        self.turn = i, n
+
+    def __call__(self, anim, p):
+        i, n = self.turn
+        lag = anim.lag_ratio
+        return super().__call__(_Alone(anim), _clip(p * ((n - 1) * lag + 1) - i * lag, 0.0, 1.0))
+
+
+class _Alone:
+    """The animation as it would draw one shape by itself: its rate function, at a lag of 1."""
+
+    lag_ratio = 1.0
+
+    def __init__(self, anim):
+        self.rate_func, self.reverse_rate_function, self.site = anim.rate_func, anim.reverse_rate_function, anim.site
+        self.alpha = anim.alpha  # of one dash: no lag enters it
 
 
 def stand(member) -> bool:

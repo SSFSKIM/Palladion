@@ -450,3 +450,22 @@ def test_a_plain_line_beside_a_dashed_one_keeps_its_own_slot() -> None:
     (f0, made0), (f1, _) = c._ready()
     assert (f1.first, f1.total) == (1, 6)
     assert made0[0].value(f0(c, 1 / 6), (0.0,)) == (pytest.approx(R.smooth(1.0)),)
+
+
+@pytest.mark.parametrize("lag", [0.0, 0.25])
+def test_a_group_below_a_lag_of_one_draws_each_dashed_shape_as_its_own_create_does(lag) -> None:
+    """Its lag is over its shapes: at 0 all of them are drawn together, each dash after dash."""
+    def shapes():
+        return _dashed_circle(), _dashed_circle(num_dashes=3), Square()
+
+    together = Create(VGroup(*shapes()), lag_ratio=lag)
+    _wire(together)
+    turns = [f for f, _ in together._ready()]
+    for i, shape in enumerate(shapes()[:2]):
+        alone = Create(shape)
+        _wire(alone)
+        (f, _), = alone._ready()
+        for k in range(21):
+            p = k / 20
+            own = min(max(p * (2 * lag + 1) - i * lag, 0.0), 1.0)  # its turn, of three members
+            assert turns[i](together, p) == pytest.approx(f(alone, own), abs=1e-9)

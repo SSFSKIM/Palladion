@@ -32,7 +32,7 @@ from __future__ import annotations
 import numpy as np
 
 from palladion import expr as X
-from palladion.theme.colors import BLACK, Color, _computed, linear_to_srgb, srgb_to_linear
+from palladion.theme.colors import BLACK, Color, _computed, _live, linear_to_srgb, srgb_to_linear
 from palladion.theme.colors import color as _color
 
 from . import manim_math as mm
@@ -69,6 +69,8 @@ def apply_style(node, *, color=None, fill_color=None, fill_opacity=None, stroke_
 
 
 def _paint_color(c) -> Color:
+    if _live(c):
+        return _color(c)
     if isinstance(c, (list, tuple)) and c and not isinstance(c, Color) and not isinstance(c[0], (int, float)):
         if len(c) == 1:
             return BLACK if c[0] is None else _color(c[0])
@@ -197,6 +199,9 @@ class StyleMixin:
         node = self.node
         value = fold(value)  # a closed expression is its number
         if name == "fill_color":
+            if _live(value):
+                raise NotImplementedError(f"{type(self).__name__}: the colour of a lit surface does not follow a value "
+                                          "yet: give it one colour, or animate it with `.animate.set_color(...)`")
             node.base_color = srgb_to_linear(value)
             self._style["material_color"] = value
         elif name == "fill_opacity":

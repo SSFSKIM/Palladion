@@ -124,6 +124,11 @@ class ShowPartial(_Prepared):
         # dashes have no one place is drawn as a path is, by one visible range.
         plans = [dashed_reveal.plan(m, what, self.site) if dashed_reveal.is_dashed(m) and dashed_reveal.stand(m)
                  else None for m in members]
+        if len(members) > 1 and self.lag_ratio < 1:  # the lag is over the shapes (`dashed_reveal._InTurn`)
+            n = len(members)
+            return [(_member(i, n), _revealed(m, start, end, what, self.site)) if p is None else
+                    (dashed_reveal._InTurn(m, p[0], i, n, p[1], p[2], what), m._reveal(None, lambda e: e))
+                    for i, (m, p) in enumerate(zip(members, plans, strict=True)) if p is None or p[0]]
         total = sum(1 if p is None else len(p[0]) for p in plans)
         out, k = [], 0
         for m, p in zip(members, plans, strict=True):
@@ -315,8 +320,10 @@ def _keeps_cut(w, equal_lengths: bool) -> str | None:
 class Create(ShowPartial):
     """Draws `mobject` from the start of each of its paths to the end, one member after
     another (`lag_ratio` 1), and puts it on screen. A dashed path is drawn dash after
-    dash, each dash a member of the lag as in Manim (`dashed_reveal.py`); one whose dashes
-    move with a live value is drawn along its path, dashes and gaps, by one visible range."""
+    dash, each dash a member of the lag as in Manim (`dashed_reveal.py`); in a group with
+    a `lag_ratio` below 1 each dashed path is one member, `lag_ratio=0` drawing all of them
+    together. One whose dashes move with a live value is drawn along its path, dashes and
+    gaps, by one visible range."""
 
     _by_dash = True
 

@@ -70,11 +70,48 @@ class Color(tuple):
         return f"Color({self.hex!r})"
 
 
+class LiveColor(tuple):
+    """A colour that follows a value: red, green and blue, sRGB-encoded, at least one of them an
+    expression. `interpolate_color(a, b, x.value)` and `expr.where(x.value > 0, a, b)` give one, and
+    every colour setter takes it. It has no hex form and no colour arithmetic, which are of numbers."""
+
+    def __new__(cls, value):
+        rgb = tuple(value)
+        if len(rgb) != 3:
+            raise ValueError(f"a colour has 3 components, got {len(rgb)}")
+        return super().__new__(cls, rgb)
+
+    def __getattr__(self, name: str):
+        if hasattr(ManimColor, name):
+            from palladion.expr import call_site
+            from palladion.ir.diagnostics import DiagnosticError
+
+            raise DiagnosticError(
+                "TIME_VARYING_READ", f"a colour that follows a value has no .{name}: it is three expressions, not the "
+                "numbers of one colour. Compute from the fixed colours first and mix them last, with "
+                "interpolate_color(a, b, value) or expr.where(condition, a, b)", *call_site())
+        raise AttributeError(f"'LiveColor' object has no attribute {name!r}")
+
+    def __repr__(self) -> str:
+        return "LiveColor(...)"
+
+
+def _live(value) -> bool:
+    """Whether `value` is three components of which one is an expression."""
+    from palladion.expr import Expr
+
+    return isinstance(value, LiveColor) or (isinstance(value, (tuple, list, np.ndarray)) and len(value) == 3
+                                            and any(isinstance(c, Expr) for c in value))
+
+
 def color(value) -> ManimColor:
     """A colour from a `Color`, a string ('#RRGGBB' or 'RRGGBB', Manim's other hex forms, a
-    colour name) or three numbers in [0, 1] (others are refused: `Color`), as a `ManimColor`."""
+    colour name) or three numbers in [0, 1] (others are refused: `Color`), as a `ManimColor`; three of
+    which one is an expression are a `LiveColor`."""
     if isinstance(value, ManimColor):
         return value
+    if _live(value):
+        return LiveColor(value)
     if isinstance(value, Color):
         return ManimColor._of(value, 1.0)
     if isinstance(value, str):
@@ -86,7 +123,8 @@ def _computed(values) -> ManimColor:
     """An opaque colour the SDK computed (a blend, a decoded material, a paint read back):
     three numbers, which may lie outside [0, 1] (Manim's unclamped arithmetic). Not for an
     author's input, which `color()` checks."""
-    return ManimColor._of(_triple(values), 1.0)
+    values = tuple(values)
+    return LiveColor(values) if _live(values) else ManimColor._of(_triple(values), 1.0)
 
 
 def srgb_to_linear(c: Color) -> tuple[float, float, float]:
@@ -217,7 +255,9 @@ class ManimColor(Color):
 
     def interpolate(self, other: ManimColor, alpha: float) -> ManimColor:
         """The colour `alpha` of the way to `other`, over red, green, blue and alpha in encoded sRGB."""
-        alpha = float(alpha)  # a varying alpha raises the read guard here (root I1)
+        if _varies(alpha) or isinstance(other, LiveColor):
+            return _mixed(self, other, alpha)
+        alpha = float(alpha)
         return self._from_internal(self._rgba() * (1 - alpha) + ManimColor(other)._rgba() * alpha)
 
     def darker(self, blend: float = 0.2) -> ManimColor:
@@ -409,8 +449,23 @@ def color_gradient(reference_colors, length_of_output: int) -> list[ManimColor]:
             for i, alpha in zip(floors, alphas_mod1, strict=True)]
 
 
+def _varies(alpha) -> bool:
+    from palladion.expr import Expr
+
+    return isinstance(alpha, Expr) and alpha.has_time
+
+
+def _mixed(a, b, alpha) -> LiveColor:
+    """The colour `alpha` of the way from `a` to `b`, one of the three an expression."""
+    return LiveColor(x * (1 - alpha) + y * alpha for x, y in zip(color(a), color(b), strict=True))
+
+
 def interpolate_color(color1: ParsableManimColor, color2: ParsableManimColor, alpha: float) -> ManimColor:
-    """`color1.interpolate(color2, alpha)`: over red, green, blue and alpha in encoded sRGB."""
+    """`color1.interpolate(color2, alpha)`: over red, green, blue and alpha in encoded sRGB. An `alpha`
+    that follows a value gives a colour that follows it (`LiveColor`); outside 0 to 1 it goes past
+    the two colours, as numbers do."""
+    if _varies(alpha) or isinstance(color1, LiveColor):
+        return _mixed(color1, color2, alpha)
     return ManimColor(color1).interpolate(color2, alpha)
 
 
