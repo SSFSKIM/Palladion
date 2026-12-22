@@ -93,32 +93,36 @@ def encode(which, encoder, setting, path, ffmpeg):
         top, bottom = BAND * H // SLICES, (BAND + 1) * H // SLICES
         return ((y[top:bottom], u[top // 2:bottom // 2], v[top // 2:bottom // 2]) for y, u, v in frames("x", setting == "own-still"))
 
+    # The picture a strip is joined into is constrained too: its own slices must not look into the strip.
+    write(source(), encoder, not (setting == "plain" or own and setting == "own-plain"), height, count, 600, path, ffmpeg)
+
+
+def write(source, encoder, constrained, height, count, gop, path, ffmpeg):
+    """YUV planes to an HEVC stream of `count` slices a picture. x265 has no constrained mode."""
     if encoder == "nvenc":
-        # The picture a strip is joined into is constrained too: its own slices must not look into the strip.
-        constrained = not (setting == "plain" or own and setting == "own-plain")
         options, env = ["-constrained-encoding", "1"] if constrained else [], dict(os.environ)
         if constrained:
             env.update(BAND_REAL_NVENC=driver_library(), LD_LIBRARY_PATH=os.pathsep.join(
                 filter(None, [str(wrapper(path.parent)), env.get("LD_LIBRARY_PATH")])))
         cmd = [ffmpeg, "-v", "warning", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", f"{W}x{height}", "-r", "30", "-i", "-",
-               "-c:v", "hevc_nvenc", "-preset", "p1", "-tune", "hq", "-rc", "constqp", "-qp", "20", "-bf", "0", "-g", "600",
+               "-c:v", "hevc_nvenc", "-preset", "p1", "-tune", "hq", "-rc", "constqp", "-qp", "20", "-bf", "0", "-g", str(gop),
                "-slices", str(count), *options, "-f", "hevc", str(path)]
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, env=env)
-        for planes in source():
+        for planes in source:
             for plane in planes:
                 proc.stdin.write(plane.tobytes())
         proc.stdin.close()
         if proc.wait():
-            raise RuntimeError(f"{setting}: the encoder refused")
+            raise RuntimeError(f"{path.name}: the encoder refused")
         return
     import av  # its wheel carries x265
-    params = f"slices={count}:bframes=0:keyint=600:scenecut=0:qp=20:ref=1:repeat-headers=1:ctu=32:wpp=1:cutree=0:aq-mode=0:log-level=error"
+    params = f"slices={count}:bframes=0:keyint={gop}:min-keyint={gop}:open-gop=0:scenecut=0:qp=20:ref=1:repeat-headers=1:ctu=32:wpp=1:cutree=0:aq-mode=0:log-level=error"
     with av.open(str(path), "w", format="hevc") as out:
         stream = out.add_stream("libx265", rate=30)
         context = stream.codec_context
         context.width, context.height, context.pix_fmt, context.time_base = W, height, "yuv420p", Fraction(1, 30)
         context.options = {"preset": "medium", "x265-params": params}
-        for i, planes in enumerate(source()):
+        for i, planes in enumerate(source):
             frame = av.VideoFrame.from_ndarray(np.concatenate([p.reshape(-1) for p in planes]).reshape(height * 3 // 2, W), format="yuv420p")
             frame.pts = i
             out.mux(stream.encode(frame))
@@ -251,7 +255,7 @@ def decode(path, ffmpeg, height=H):
                          capture_output=True, check=True)
     if raw.stderr:
         raise RuntimeError(raw.stderr.decode()[:500])
-    return np.frombuffer(raw.stdout, np.uint8).reshape(N, height * 3 // 2, W)
+    return np.frombuffer(raw.stdout, np.uint8).reshape(-1, height * 3 // 2, W)
 
 
 def rows_of(video, top, bottom):
