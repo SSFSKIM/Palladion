@@ -113,7 +113,7 @@ TEST(Captions, SentencesOfAnUnspacedParagraphAreSeen) {
     holds(cs, 20 * kS);
     ASSERT_EQ(cs.size(), 2u);
     EXPECT_EQ(cs[0].lines, std::vector<std::string>{ten + "。"});
-    EXPECT_EQ(cs[1].lines.back(), "円円円円円円円円円円 3.14") << "a number is not a sentence's end";
+    EXPECT_EQ(cs[1].lines, std::vector<std::string>{seven + "、" + ten + " 3.14"}) << "a number is not a sentence's end";
 }
 
 TEST(Captions, WordsWithNoTimeOfTheirOwnStillGetTheirCaptions) {

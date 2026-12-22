@@ -53,15 +53,17 @@ NAMES = list(dict.fromkeys(line.split()[0] for line in (ROOT / "examples" / "SUP
 # All of them, here and in MODEL, were retaken at schema 36, which has no runtime inputs: the
 # expression ops after the third have lower numbers and the package has no table of inputs. Each
 # wire dumps (`pld-ir dump`, its ops by name) equal to the wire before it.
+# foundation_seams' and circle_area's were retaken at schema 37, which puts a narration's text and
+# words in its clip; the other scenes' did not move.
 TRUNK = {
     "linux": {
-        "foundation_seams": "5a452ab5b4cf3acb385fd202ab82d1cfadb5e3c39b79958ff4e98bbc81dbcb60",
+        "foundation_seams": "124e059655820ec3e59a1bc042672d1f8db04e5b75776291b4bf183f93219d4b",
         "expr_surface": None,  # its wire follows the host's BLAS kernel (the note above TRUNK)
         # Native expressions stay live through the fades. Compared with the previous wire, the
         # only tracks removed were the released translation holds for vertex and rider and the
         # identity warps for drop and tangent. No other track changed on either arm.
         "vertex_form": "97a1cff67de434a57348ba0806e8e2f67bb28a3d41d2f45860439ffb8d7fd347",
-        "circle_area": "298e8aaf9e04cc852e003c7f28f50543febcd283f4436a3a03fdccc43c8429e1",
+        "circle_area": "4f3f717732933ea9db9e56059324ae9c4f1c1322c001e8729df1535e38931cb5",
         "camera_pixels": "d7bf87e478b208a85473e9c366c2c501a83e260f273172e4467490a5db6d0947",
         # The comparison's independent wait and capture add two timing intervals;
         # all 207 default frames keep their snapshot hashes on both arms.
@@ -93,7 +95,7 @@ TRUNK = {
 # picture of a supported example moved.
 MODEL = {
     "linux": {
-        "foundation_seams": "5a452ab5b4cf3acb385fd202ab82d1cfadb5e3c39b79958ff4e98bbc81dbcb60",
+        "foundation_seams": "124e059655820ec3e59a1bc042672d1f8db04e5b75776291b4bf183f93219d4b",
         "expr_surface": None,  # follows the host's BLAS kernel (the note above TRUNK)
         "vertex_form": "dab1652465887d6b4de96f90be08b6ed22dbb9f5ffc9aae4a1b247c4c926ca0a",  # moved as TRUNK's
         "circle_area": "7c28e4b0f4e45c612313db9fc71d09bdb989d9a7f85d58ef79e6e06ffaf7d093",
