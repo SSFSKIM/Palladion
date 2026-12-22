@@ -932,9 +932,11 @@ void sweep(bool timed) {
         else if (!pooled) f = "the rows' points are not one sitting's: " + not_one_sitting;
         else if (::testing::Test::HasFailure()) f = "a test failure was recorded before the verdict";
         else if (c.provenance != graph::Cost::Provenance::Calibrated) f = c.refusal.empty() ? "no calibrated fit" : c.refusal;
-        else
-          f = plan_charge_failure(print_plan_charges("calibrate", rn + "." + name, *d, c, points[ri], plan, sits, row),
-                                  c.charges.size());
+        else {
+          const std::vector<PlanCharge> charges = plan_charges(*d, c, points[ri], plan, sits, row);
+          print_plan_charges("calibrate", rn + "." + name, c, charges, row);
+          f = plan_charge_failure(charges, c.charges.size());
+        }
         return f;
       };
       const std::string chosen = publishable_fit(specs[ri], [&](const std::string& n) { return failure_of(n).empty(); });
