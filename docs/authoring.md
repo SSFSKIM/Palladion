@@ -130,6 +130,49 @@ Add the rates 3 and 4, and draw the curves only to `set_value(.6)`: three names 
 - Where a label has no clear place, first the labels get smaller, down to 85%, with a warning. Then the build stops and says which label, and what is in its way.
 - A number that follows a value never leaves its area: `area.place` keeps the room of the widest value in its `value_range`, alone or in a row or stack (`P.VGroup(words, number).arrange(P.RIGHT)`). It grows away from its left edge; `edge_to_fix=P.RIGHT` keeps the right one still.
 
+## Show a distribution
+
+Ask more people and the answers draw together. Each row below is the exact chance of every share a poll can find, and the bars close to the truth stay bright:
+
+```python
+import math
+import palladion as P
+
+TRUTH, NEAR, SIZES = .5, .1, (10, 40, 160)
+COLORS = ("#ff8d6a", "#f4c95d", "#5cc6e0")
+
+def chances(n):
+    return {k/n: math.comb(n, k) * TRUTH**k * (1 - TRUTH)**(n - k) for k in range(n + 1)}
+
+polls = [chances(n) for n in SIZES]
+scene = P.Scene(fps=30)
+page = P.Grid(width=13.2, height=7, columns=(2, "1fr"), rows=("1fr",) * len(SIZES), column_gap=.4, row_gap=.3,
+              areas=[f"name{n} plot{n}" for n in SIZES])
+rows = P.aligned_axes([page.area(f"plot{n}") for n in SIZES], x_range=P.bar_range(polls, trim=.002),
+                      y_range=[P.data_range(poll, zero=True) for poll in polls],
+                      numbers=(lambda share: f"{100*share:g}%", True), tips=False)
+
+for n, poll, ax, color in zip(SIZES, polls, rows, COLORS):
+    name = page.area(f"name{n}").place(P.MathTex(f"n = {n}", font_size=44, color=color), align=P.LEFT)
+    bars = ax.plot_bars(poll, color=color)
+    far = bars.select(lambda share: abs(share - TRUTH) > NEAR + 1e-9)
+    scene.play(P.FadeIn(ax, name, run_time=.5), P.GrowBars(bars))
+    scene.play(far.animate.set_opacity(.3))
+scene.wait(1)
+P.run(scene)
+```
+
+The bars of the largest poll are too fine for gaps between them, so they are drawn as one outline, and `select` still finds its share of it.
+
+For the edit, ask about something rare and ask more people: `TRUTH, NEAR, SIZES = .04, .02, (25, 100, 400)`. The axis now runs from 0% to 20%, numbered at the bars of the smallest poll. The bar at 0% is as wide as the others, and the vertical axis stands to its left.
+
+- `ax.plot_bars` takes a dict by place, `{0: .2, 1: .5}`, or by name, `{"walk": 12, "bus": 7}`; a list with `at=[...]`; or a function with `at=range(11)`. A value may be an expression of trackers: its bar follows.
+- `P.bar_range(values)` is the axis for them, with room for the whole first and last bar and the names of named bars. `trim=.002` leaves off the tails, the bars at either end under that share of the tallest.
+- `bars[3]` is one bar, `bars.select(test)` a group, `bars.values[3]` the value it is drawn from, and `bars.top(3)` the point for an arrow or a label. `bars.get_bar_labels()` writes the values over the bars; leave them room with `P.data_range(values, zero=True, headroom=.15)`.
+- `P.ReplacementTransform(bars, ax.plot_bars(others))` changes the data. When the number of bars changes, they split or join where they stand.
+- `P.aligned_axes(areas, ...)` makes plots whose edges line up, one above another or side by side. A list gives each plot its own value of a keyword. `one_scale=True` also gives them one unit and one ground line.
+- `P.Axes(cross_at=("low", None))` says where the axes cross. Without it they cross at 0, or at the end of the range nearest 0.
+
 ## Let one number drive the picture
 
 Start with the relationship the viewer should see. Here a point travels along a parabola, and its label stays above it. The fade lasts half a second; the motion lasts two seconds and starts **during** the fade.

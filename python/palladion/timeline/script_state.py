@@ -882,6 +882,7 @@ class ScriptState:
         from palladion.morph.kin import TransformFromCopy
         from palladion.morph.terms import TransformMatchingTex
         from palladion.morph.transform import ReplacementTransform, Transform
+        from palladion.plot.bars import GrowBars
 
         from .animation import Hold, Wait
 
@@ -928,7 +929,7 @@ class ScriptState:
                 return _NOOP_DECISION
             return _Decision.edit(item.mobjects[0], _operands_of([item.about_point]))
         if kind in (FadeToColor, ScaleInPlace, Indicate, GrowFromPoint, GrowFromCenter, GrowFromEdge, GrowArrow,
-                    SpinInFromNothing):
+                    SpinInFromNothing, GrowBars):
             # A Transform to a copy edited by the subject's own methods (`_record`); an
             # introducer's edits build its start (`backwards`). At the end the shape is 1
             # (the edits) or 0 (as it was), each proved only where a record covers it:

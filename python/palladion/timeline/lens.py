@@ -551,7 +551,7 @@ class Lens:
                     paint = read.channel == "property" and read.property in paints
                     if not read.captured and (paint or read.channel in ("anchor_box", "points_box")):
                         for edge in affected.get(id(read.node), ()):
-                            if paint and read.node is edge.owner.node:
+                            if paint and read.node is edge.owner.node or item is edge.item:
                                 continue  # list edits do not change the owner's own paint
                             if not before(item, edge.item):
                                 candidates[id(node), id(edge)] = (node, edge, paint)
@@ -567,10 +567,13 @@ class Lens:
         nodes = _subtree(compiler.core.root)
         if (view := compiler.s.__dict__.get("_view")) is not None:
             nodes += _subtree(view)
+        # What a replacement draws itself shows while it plays, and reads its two ends for that.
+        drawn_by = {id(n): it for it in compiler.items if getattr(it, "_own_changes", None) is not None
+                    for n in _subtree(it.morph.node)}
         for node in nodes:
             if node.parent is not None and node.parent.type_name == "MorphPoints":
                 continue  # an invisible point or a copy the bake samples
-            check(node, _stated_exprs(node))
+            check(node, _stated_exprs(node), drawn_by.get(id(node)))
             for clip in node.clips():
                 fields = (clip.start, clip.end, clip.rate, clip.expr, clip.spring)
                 check(node, _exprs(fields, []), compiler.item_of.get(id(clip.interval)))

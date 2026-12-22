@@ -355,7 +355,7 @@ class NumberLine(Line):
         """Adds the numbers a fit made and measured, as `self.numbers` (or `self.labels`)."""
         if plan.numbers is False:
             return
-        role = "label" if plan.named or self.scaling.custom_labels else "number"
+        role = "label" if plan.named or plan.write is not None or self.scaling.custom_labels else "number"
         for label in plan.labels:
             if label.mob.key is None:
                 label.mob.node.key = self._part_key(role)
@@ -494,7 +494,8 @@ class NumberLine(Line):
         self._range_view = view
         lo, hi, _ = self.x_range
         self._data_fraction = (hi - lo) / (hi - lo + self._over)
-        self._cross_at = (min(max(0., lo), hi) - lo) / (hi - lo + self._over)
+        cross = min(max(0., lo), hi) if plan.cross is None else plan.cross
+        self._cross_at = (cross - lo) / (hi - lo + self._over)
         self.x_range = (view.low, view.high)
         self.x_step = None
         self.x_min, self.x_max = view.low, view.high
