@@ -5668,6 +5668,12 @@ DeviceImpl::DeviceImpl(std::unique_ptr<BackendImpl> b, const DeviceOptions& o, D
 //     the pools' idle chunks). Last, the backend stops naming the core.
 DeviceImpl::~DeviceImpl() {
     std::vector<Upload> queued;
+    if (!tlDelivering) {
+        // wait returns as soon as its submission is delivered, and the delivering thread lets go of the submission after
+        // that: the last handle of a recording, or of its frame, may still be that thread's.
+        DeviceUniqueLock l(m_);
+        l.waitOn(cv_, [&] { return !delivering_; });
+    }
     {
         DeviceLock l(m_);
         const char* what = nullptr;
@@ -7782,6 +7788,7 @@ void DeviceImpl::pump() {
         lastDeliveredAtNs_ = nowNs();
     }
     delivering_ = false;
+    cv_.notify_all();  // a close waits for it
 }
 
 void DeviceImpl::onComplete(Serial serial, std::function<void(const Completion&)> fn) {
