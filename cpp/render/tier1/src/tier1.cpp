@@ -1215,14 +1215,15 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
   const uint32_t first_colour = p->record_count;
   for (uint32_t i = 0; i < ndraws; ++i)
     if (const S::ValueColor* c = t1.draws()->Get(i)->material()->color_by()) {
+      const S::Vec4f& base = *t1.draws()->Get(i)->material()->base_color();
       scene::StopList list;
       for (flatbuffers::uoffset_t s = 0; s < c->stops()->places()->size(); ++s) {
         const S::Vec4f& rgba = *c->stops()->colors()->Get(s);
         list.stops.push_back({c->stops()->places()->Get(s), {rgba.x(), rgba.y(), rgba.z(), rgba.w()}});
       }
       list.interpolation = c->stops()->interpolation();
-      tables.push_back(scene::linear_table(list, kColours));
-      colours[i] = {{c->value(), c->low(), c->high(), nullptr}, p->record_count};
+      tables.push_back(scene::linear_table(list, c->share(), {base.x(), base.y(), base.z(), 1}, kColours));
+      colours[i] = {{c->value(), c->low(), c->high(), nullptr, 1}, p->record_count};
       p->record_count += kColourRecords;
     }
   p->records.resize(size_t(p->steps3d) * p->record_count);

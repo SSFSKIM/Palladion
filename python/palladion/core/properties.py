@@ -52,6 +52,7 @@ UNSET: dict[int, tuple[float, ...]] = {
     P.StopOffset: (0.0,),
     P.GradientFrom: (0.0, 0.0, 0.0),
     P.GradientTo: (1.0, 0.0, 0.0),
+    P.ColorByShare: (1.0,),
 }
 
 # The discrete properties (C3 AD13): a step clip's samples of them are held for the

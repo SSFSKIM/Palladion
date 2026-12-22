@@ -317,20 +317,23 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
   p.record_count = p.draw_count + uint32_t(s.cards.size()) + uint32_t(p.glyphs.size());
   // Each distinct list of colours after them, once.
   constexpr uint32_t kColours = 256, kColourRecords = kColours / 4;  // tier1_geometry.slang
-  std::vector<const scene::StopList*> lists;
+  std::vector<const scene::Draw3*> lists;
+  const auto alike = [](const scene::Draw3& a, const scene::Draw3& b) {
+    return a.color_by->stops->hash == b.color_by->stops->hash && a.color_by->share == b.color_by->share &&
+           (a.color_by->share == 1 || a.material.base_color == b.material.base_color);
+  };
   p.colours.assign(s.draws.size(), 0);
   for (std::size_t i = 0; i < s.draws.size(); ++i) {
     if (!s.draws[i].color_by) continue;
-    const auto* list = s.draws[i].color_by->stops.get();
-    auto at = std::ranges::find_if(lists, [&](const auto* l) { return l->hash == list->hash; });
-    if (at == lists.end()) at = lists.insert(at, list);
+    auto at = std::ranges::find_if(lists, [&](const auto* d) { return alike(*d, s.draws[i]); });
+    if (at == lists.end()) at = lists.insert(at, &s.draws[i]);
     p.colours[i] = p.record_count + uint32_t(at - lists.begin()) * kColourRecords;
   }
   const uint32_t first_colour = p.record_count;
   p.record_count += uint32_t(lists.size()) * kColourRecords;
   p.records.resize(size_t(p.steps3d) * p.record_count);
   for (std::size_t l = 0; l < lists.size(); ++l) {
-    const auto table = scene::linear_table(*lists[l], kColours);
+    const auto table = scene::linear_table(*lists[l]->color_by->stops, lists[l]->color_by->share, lists[l]->material.base_color, kColours);
     for (uint32_t k = 0; k < p.steps3d; ++k)
       for (uint32_t e = 0; e < kColours; ++e)
         std::copy_n(table[e].data(), 4,

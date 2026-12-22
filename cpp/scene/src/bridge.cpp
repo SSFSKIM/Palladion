@@ -251,7 +251,7 @@ class Reader {
       const S::GradientStops* stops = need(c->stops(), path + ".material.color_by.stops");
       auto list = stops ? stop_list(*stops, path + ".material.color_by.stops") : nullptr;
       if (!list) return std::nullopt;
-      r.color_by = ValueColor{c->value(), c->low(), c->high(), std::move(list)};
+      r.color_by = ValueColor{c->value(), c->low(), c->high(), std::move(list), c->share()};
     }
     const auto& table = reinterpret_cast<const flatbuffers::Table&>(d);  // a table's private base
     const auto translucent = flag(table, S::Tier1Draw::VT_TRANSLUCENT, path + ".translucent");
@@ -472,6 +472,7 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
         c->value = r.color_by->value;
         c->low = r.color_by->low;
         c->high = r.color_by->high;
+        c->share = r.color_by->share;
         c->stops = gradient_stops(*r.color_by->stops);
         draw->material->color_by = std::move(c);
       }

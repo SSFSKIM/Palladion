@@ -12,15 +12,29 @@ namespace {
 constexpr std::uint32_t kGrid = 33;
 constexpr std::int64_t kInstants = 61;
 
-std::pair<double, double> percentiles(std::vector<double>& values) {
-  if (values.empty()) return {0, 0};
-  const auto at = [&](double share) {
-    const auto k = std::ptrdiff_t(std::llround(share * double(values.size() - 1)));
-    std::nth_element(values.begin(), values.begin() + k, values.end());
-    return values[std::size_t(k)];
+constexpr double kTail = .03;  // of the surface's area, at either end
+
+struct Sample {
+  double value, area;
+};
+
+/// The values below and above which kTail of the area lies.
+std::pair<double, double> ends(std::vector<Sample>& samples) {
+  double total = 0;
+  for (const Sample& s : samples) total += s.area;
+  if (!(total > 0) || !std::isfinite(total)) {
+    for (Sample& s : samples) s.area = 1;
+    total = double(samples.size());
+  }
+  if (samples.empty()) return {0, 0};
+  std::sort(samples.begin(), samples.end(), [](const Sample& a, const Sample& b) { return a.value < b.value; });
+  const auto beyond = [&](auto from, auto to) {
+    double sum = 0;
+    for (; from != to; ++from)
+      if ((sum += from->area) >= kTail * total) return from->value;
+    return samples.back().value;
   };
-  const double low = at(.02);
-  return {low, at(.98)};
+  return {beyond(samples.begin(), samples.end()), beyond(samples.rbegin(), samples.rend())};
 }
 
 }  // namespace
@@ -40,9 +54,9 @@ std::optional<std::vector<ColorRangeBaked>> bake_color_ranges(const ir::Containe
   if (!evaluator) return std::nullopt;
   const SceneEvaluator::Impl& e = impl_of(*evaluator);
   const std::int64_t frames = std::max<std::int64_t>(evaluator->duration(), 1), count = std::min(frames, kInstants);
-  std::vector<std::vector<double>> shown(nodes.size()), hidden(nodes.size());
+  std::vector<std::vector<Sample>> shown(nodes.size()), hidden(nodes.size());
 
-  const auto sample = [&](const NodePrep& p, const EvaluatedScene& scene, std::vector<double>& into) {
+  const auto sample = [&](const NodePrep& p, const EvaluatedScene& scene, std::vector<Sample>& into) {
     const std::size_t component = std::size_t(p.color_by->value);
     const KernelInfo& k = p.kernel;
     const std::uint32_t nu = std::min(k.u_samples, kGrid), nv = std::min(k.v_samples, kGrid);
@@ -50,9 +64,11 @@ std::optional<std::vector<ColorRangeBaked>> bake_color_ranges(const ir::Containe
       for (std::uint32_t x = 0; x < nu; ++x) {
         const double uv[2] = {k.domain[0] + (k.domain[1] - k.domain[0]) * x / (nu - 1),
                               k.domain[2] + (k.domain[3] - k.domain[2]) * y / (nv - 1)};
-        double xyz[3];
-        p.surface->evaluate(Point{FrameGrid::seconds(scene.time), uv, scene.reads}, std::span<double>(xyz, 3));
-        if (std::isfinite(xyz[component])) into.push_back(xyz[component]);
+        Dual p3[3];
+        p.surface->evaluate(Point{FrameGrid::seconds(scene.time), uv, scene.reads}, std::span<Dual>(p3, 3));
+        const auto cross = [&](int a, int b) { return p3[a].d[0] * p3[b].d[1] - p3[b].d[0] * p3[a].d[1]; };
+        const double area = std::hypot(cross(1, 2), cross(2, 0), cross(0, 1));
+        if (std::isfinite(p3[component].v)) into.push_back({p3[component].v, std::isfinite(area) ? area : 0});
       }
   };
   const bool moving = std::any_of(nodes.begin(), nodes.end(), [&](std::uint32_t i) { return e.nodes[i].surface_varies; });
@@ -70,14 +86,14 @@ std::optional<std::vector<ColorRangeBaked>> bake_color_ranges(const ir::Containe
   std::vector<ColorRangeBaked> out;
   for (std::size_t j = 0; j < nodes.size(); ++j) {
     const NodePrep& p = e.nodes[nodes[j]];
-    std::vector<double>& values = shown[j].empty() ? hidden[j] : shown[j];
+    std::vector<Sample>& values = shown[j].empty() ? hidden[j] : shown[j];
     if (!p.surface) {
       const auto* source = package.package()->composition()->nodes()->Get(nodes[j])->kind_as_Surface()->source_as_MeshResource();
       const auto* mesh = flatbuffers::GetRoot<schema::MeshData>(package.resource(source->data()->index()).data());
       for (std::uint32_t k = std::uint32_t(p.color_by->value); mesh->positions() && k < mesh->positions()->size(); k += 3)
-        values.push_back(mesh->positions()->Get(k));
+        values.push_back({mesh->positions()->Get(k), 1});
     }
-    const auto [low, high] = percentiles(values);
+    const auto [low, high] = ends(values);
     out.push_back({nodes[j], low, high});
   }
   return out;

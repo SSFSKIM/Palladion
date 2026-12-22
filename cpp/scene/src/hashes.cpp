@@ -91,7 +91,7 @@ Hash draw3_leaf(const Draw3& d, Bytes* preimage) {
   e.f32s(m.base_color).f32(m.metalness).f32(m.roughness).f32s(m.emission);
   e.u8(d.translucent ? 1 : 0).u8(std::uint8_t(d.domain)).u8(d.double_sided ? 1 : 0);
   if (const auto& c = d.color_by)  // absent: the bytes from before it
-    e.u8(std::uint8_t(c->value)).f32(c->low).f32(c->high).hash(c->stops ? c->stops->hash : Hash{});
+    e.u8(std::uint8_t(c->value)).f32(c->low).f32(c->high).hash(c->stops ? c->stops->hash : Hash{}).f32(c->share);
   return e.done();
 }
 

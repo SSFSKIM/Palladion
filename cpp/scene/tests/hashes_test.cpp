@@ -310,6 +310,7 @@ Pre draw3_pre(const Draw3& d) {
   for (const Mat4& m : d.model) p.f32s(m);
   p.f32s(d.material.base_color).f32(d.material.metalness).f32(d.material.roughness).f32s(d.material.emission);
   p.u8(d.translucent).u8(std::uint8_t(d.domain)).u8(d.double_sided);
+  if (d.color_by) p.u8(std::uint8_t(d.color_by->value)).f32(d.color_by->low).f32(d.color_by->high).hash(d.color_by->stops->hash).f32(d.color_by->share);
   return p;
 }
 

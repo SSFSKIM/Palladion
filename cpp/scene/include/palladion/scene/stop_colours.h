@@ -66,9 +66,9 @@ struct StopColours {
   }
 };
 
-/// An opaque list at `n` even places from 0 to 1, in linear light: what a surface's shading reads, straight between
-/// two entries. A hard stop is as wide as one step of the table.
-inline std::vector<std::array<float, 4>> linear_table(const StopList& list, std::size_t n) {
+/// An opaque list at `n` even places from 0 to 1, in linear light, mixed with `base` by `share`: what a surface's shading
+/// reads, straight between two entries. A hard stop is as wide as one step of the table.
+inline std::vector<std::array<float, 4>> linear_table(const StopList& list, float share, const Vec4& base, std::size_t n) {
   std::vector<std::array<float, 4>> out(n);
   const auto& s = list.stops;
   std::size_t next = 0;  // the first stop beyond the place
@@ -80,7 +80,7 @@ inline std::vector<std::array<float, 4>> linear_table(const StopList& list, std:
     const StopColours between{list.interpolation, list.premultiplied, StopColours::into(lo.color, list.interpolation, list.premultiplied),
                               StopColours::into(hi.color, list.interpolation, list.premultiplied)};
     const auto c = between.at(to > from ? std::clamp((t - from) / (to - from), 0., 1.) : 0);
-    for (std::size_t k = 0; k < 3; ++k) out[i][k] = float(StopColours::decoded(c[k]));
+    for (std::size_t k = 0; k < 3; ++k) out[i][k] = share == 1 ? float(StopColours::decoded(c[k])) : float(base[k] + (StopColours::decoded(c[k]) - base[k]) * share);
     out[i][3] = 1;
   }
   return out;

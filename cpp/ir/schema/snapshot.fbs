@@ -131,12 +131,14 @@ table KernelGeometry {
 
 union Tier1Geometry { MeshGeometry, KernelGeometry }
 
-/// package.fbs ColorBy as a frame holds it; `Formula` is the kernel's fourth output.
+/// package.fbs ColorBy as a frame holds it; `Formula` is the kernel's fourth output. Its colour is mixed with
+/// base_color by `share`, over 0 and at most 1, in linear light; absent at 0.
 table ValueColor {
   value:SurfaceValue (id: 0);
   low:float (id: 1);
   high:float (id: 2);
   stops:GradientStops (id: 3);
+  share:float (id: 4);
 }
 
 table Material {
@@ -144,7 +146,7 @@ table Material {
   metalness:float (id: 1);
   roughness:float (id: 2);
   emission:Vec3f (id: 3);       // scene-linear radiance
-  /// The colour in place of base_color's rgb, which is zero, where the surface is coloured by value.
+  /// The colour in place of base_color's rgb, which is zero where `share` is 1.
   color_by:ValueColor (id: 4);
 }
 

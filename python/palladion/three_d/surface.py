@@ -27,8 +27,8 @@ class ParametricSurface(Mobject):
     own z), "x", "y", or a function of (u, v) or of (x, y, z), which may read time() and trackers as `fn` may.
     `palette=` is a name of `palladion.theme.palettes.PALETTES`, a list of colours spread evenly, or a
     list of (colour, value) pairs. `color_range=(low, high)` is what its ends mean; not given, the build
-    takes the range from the 2nd to the 98th percentile of the values over the whole scene, so that colours stay put while
-    the surface moves. State it where colours are to be read as numbers: a longer scene can have another range.
+    takes the range that all but 3% of the surface lies below, and above, over the whole scene, so that colours stay
+    put while the surface moves. State it where colours are to be read as numbers: a longer scene can have another range.
     Both sides are drawn unless `double_sided=False`."""
 
     def __init__(self, fn, *, u_range=(0, 1), v_range=(0, 1), resolution=32, color=None, color_by=None, palette=None,

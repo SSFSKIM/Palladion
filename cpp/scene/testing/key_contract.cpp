@@ -158,6 +158,15 @@ std::vector<std::uint8_t> rich_snapshot() {
   kernel->geometry.Set(std::move(kg));
   kernel->model = {translation(-3)};
   kernel->material = material(1.0f);
+  kernel->material->color_by = std::make_unique<S::ValueColorT>();
+  kernel->material->color_by->value = S::SurfaceValue::X;
+  kernel->material->color_by->low = -0.5f;
+  kernel->material->color_by->high = 1.5f;
+  kernel->material->color_by->share = 0.625f;
+  kernel->material->color_by->stops = std::make_unique<S::GradientStopsT>();
+  kernel->material->color_by->stops->places = {0.25f, 0.75f};
+  kernel->material->color_by->stops->colors = {S::Vec4f(0.125f, 0.25f, 0.5f, 1.0f), S::Vec4f(0.75f, 0.625f, 0.375f, 1.0f)};
+  kernel->material->color_by->stops->interpolation = S::Interpolation::OkLab;
   kernel->translucent = false;
   kernel->domain = S::RadiometricDomain::SceneReferred;
   kernel->double_sided = false;

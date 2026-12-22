@@ -180,6 +180,7 @@ class PropertyId(object):
     StopOffset = 32
     GradientFrom = 33
     GradientTo = 34
+    ColorByShare = 35
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.
@@ -4037,7 +4038,7 @@ def CreatePaletteStop(builder, place, color_x, color_y, color_z):
     return builder.Offset()
 
 
-# A surface's colour by a number at each of its points, in place of BaseColor: `palette`'s colour at that number's
+# A surface's colour by a number at each of its points, in place of BaseColor as far as ColorByShare says: `palette`'s colour at that number's
 # place between `low` (place 0) and `high` (place 1), the end colours beyond them. Places never fall, and two at one
 # place are a hard edge.
 class ColorBy(object):
@@ -8146,8 +8147,8 @@ def LayoutTravelEnd(builder):
 
 
 
-# The range of an automatic ColorBy, one for the whole scene, so that a moving surface keeps its colours: the 2nd and
-# the 98th percentile of the number over the surface's grid and the frames that show it.
+# The range of an automatic ColorBy, one for the whole scene, so that a moving surface keeps its colours: 3% of
+# the surface's area, over the frames that show it, has a lower number and 3% a higher one.
 class ColorRange(object):
     __slots__ = ['_tab']
 
@@ -9994,7 +9995,8 @@ def KernelGeometryEnd(builder):
 
 
 
-# package.fbs ColorBy as a frame holds it; `Formula` is the kernel's fourth output.
+# package.fbs ColorBy as a frame holds it; `Formula` is the kernel's fourth output. Its colour is mixed with
+# base_color by `share`, over 0 and at most 1, in linear light; absent at 0.
 class ValueColor(object):
     __slots__ = ['_tab']
 
@@ -10048,8 +10050,15 @@ class ValueColor(object):
             return obj
         return None
 
+    # ValueColor
+    def Share(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 0.0
+
 def ValueColorStart(builder):
-    builder.StartObject(4)
+    builder.StartObject(5)
 
 def ValueColorAddValue(builder, value):
     builder.PrependUint8Slot(0, value, 0)
@@ -10062,6 +10071,9 @@ def ValueColorAddHigh(builder, high):
 
 def ValueColorAddStops(builder, stops):
     builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(stops), 0)
+
+def ValueColorAddShare(builder, share):
+    builder.PrependFloat32Slot(4, share, 0.0)
 
 def ValueColorEnd(builder):
     return builder.EndObject()
@@ -10124,7 +10136,7 @@ class Material(object):
             return obj
         return None
 
-    # The colour in place of base_color's rgb, which is zero, where the surface is coloured by value.
+    # The colour in place of base_color's rgb, which is zero where `share` is 1.
     # Material
     def ColorBy(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))

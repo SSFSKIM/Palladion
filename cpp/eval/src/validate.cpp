@@ -349,6 +349,10 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::GradientFrom:
     case schema::PropertyId::GradientTo:
       return kind != schema::NodeKind::LinearGradient && kind != schema::NodeKind::RadialGradient;
+    case schema::PropertyId::ColorByShare: {
+      const schema::Surface* s = n.kind_as_Surface();
+      return !s || !s->color_by();
+    }
     default: return false;
   }
 }
@@ -384,6 +388,10 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   auto kind_name = [&](std::uint32_t i) { return std::string(schema::EnumNameNodeKind(nodes->Get(i)->kind_type())); };
   for (const auto& [i, id] : wrong) {
     const schema::NodeKind kind = nodes->Get(i)->kind_type();
+    if (id == P::ColorByShare) {
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): color_by_share", " is a surface's that is coloured by value", "");
+      continue;
+    }
     if (id == P::StopOffset || id == P::GradientFrom || id == P::GradientTo) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name),
              id == P::StopOffset ? " is a GradientStop's place" : " is an end of a LinearGradient or a RadialGradient", "");

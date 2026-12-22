@@ -921,13 +921,14 @@ class Realizer {
     d->material->metalness = f32(n[S::PropertyId::Metalness][0]);
     d->material->roughness = f32(n[S::PropertyId::Roughness][0]);
     d->material->emission = std::make_unique<S::Vec3f>(f32(emission[0]), f32(emission[1]), f32(emission[2]));
-    if (p.color_by) {
+    if (const float share = p.color_by ? f32(clamp01(n[S::PropertyId::ColorByShare][0])) : 0; share > 0) {
       const NodePrep::ColorByPrep& by = *p.color_by;
-      d->material->base_color = std::make_unique<S::Vec4f>(0, 0, 0, alpha);
+      if (share == 1) d->material->base_color = std::make_unique<S::Vec4f>(0, 0, 0, alpha);
       auto c = std::make_unique<S::ValueColorT>();
       c->value = by.value;
       c->low = by.low;
       c->high = by.high;
+      c->share = share;
       c->stops = std::make_unique<S::GradientStopsT>();
       c->stops->interpolation = by.interpolation;
       for (const auto& [place, rgb] : by.stops) {

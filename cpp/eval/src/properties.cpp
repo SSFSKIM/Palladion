@@ -53,6 +53,7 @@ constexpr PropertyInfo kRows[] = {
     {P::StopOffset, "stop_offset", 1, {0}},
     {P::GradientFrom, "gradient_from", 3, {0, 0, 0}},
     {P::GradientTo, "gradient_to", 3, {1, 0, 0}},
+    {P::ColorByShare, "color_by_share", 1, {1}},
 };
 
 constexpr bool in_order() {

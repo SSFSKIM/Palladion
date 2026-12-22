@@ -158,12 +158,13 @@ struct Material {
   Vec3 emission{};
 };
 
-/// A surface's colour by the number at each of its points (snapshot.fbs ValueColor), in place of base_color's rgb,
-/// which is zero: the list's colour at the number's place between `low` and `high`.
+/// A surface's colour by the number at each of its points (snapshot.fbs ValueColor): the list's colour at the number's
+/// place between `low` and `high`, mixed with base_color by `share`, over 0 and at most 1. At 1 base_color's rgb is zero.
 struct ValueColor {
   schema::SurfaceValue value = schema::SurfaceValue::Z;
   float low = 0, high = 0;
   std::shared_ptr<const StopList> stops;
+  float share = 1;
 };
 
 /// A Tier-1 draw (Tier1Draw): a mesh by its hash, or a kernel surface.
