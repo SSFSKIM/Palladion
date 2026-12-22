@@ -12191,6 +12191,80 @@ TEST(FramePool, TheReclaimThreadTrimsAfterTheIdleTimeAndNotBefore) {
     EXPECT_EQ(detail::coreOf(f.d()).reclaimStats().pressureFrees, 0u);
 }
 
+// What the system says of its memory changes how long idle memory waits, not what a running loop reuses: at the warning
+// the time is at most a minute (longer than any pause here), at the critical level everything idle goes as it
+// arrives, floor or not, and what goes idle after it goes a quarter of a second later; back at normal, idle memory
+// waits its time again.
+TEST(FramePool, IdleMemoryGoesWhenTheSystemIsShortOfMemory) {
+    for (bool thread : {false, true}) {
+        SCOPED_TRACE(thread ? "reclaim thread" : "the owner's calls alone");
+        DeviceOptions o;
+        o.budgets.frame = 64 * MiB;
+        Fixture f(DeviceClass::AppleTile, o, thread);
+        const auto idle = [&] { return f.t->framePool().idleBytes; };
+        const auto step = [&] {
+            if (!thread) EXPECT_TRUE(f.d().reclaim());
+        };
+        for (int i = 0; i < 6; ++i) frameOf(f, 4 * MiB);
+        f.t->completeAll();
+        f.t->systemMemory(detail::SystemMemory::Warning);
+        step();
+        std::this_thread::sleep_for(std::chrono::milliseconds(400));
+        step();
+        EXPECT_EQ(idle(), 24 * MiB) << "a warning alone cost a short pause its memory";
+        ::testing::internal::CaptureStderr();
+        const uint64_t runs = detail::coreOf(f.d()).reclaimStats().runs;
+        f.t->systemMemory(detail::SystemMemory::Critical);
+        step();
+        EXPECT_TRUE(within10s([&] { return idle() == 0 && detail::coreOf(f.d()).reclaimStats().runs > runs; }))
+            << "idle memory kept while the system has none";
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));  // the reclaim thread writes its line after it
+        const std::string said = ::testing::internal::GetCapturedStderr();
+        EXPECT_NE(said.find("critical level: 24.0 MiB"), std::string::npos) << "in the log: " << said;
+        // Still critical: a running loop reuses its chunk; the pause after it does not keep one.
+        auto open = f.admit(4 * KiB);
+        frameOf(f, 4 * MiB);
+        f.t->completeAll();
+        std::this_thread::sleep_for(std::chrono::milliseconds(400));
+        step();
+        EXPECT_EQ(idle(), 4 * MiB) << "trimmed with a frame in flight";
+        open->release();
+        open.reset();
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        step();
+        EXPECT_TRUE(within10s([&] { return idle() == 0; })) << "under the floor, and kept at the critical level";
+        f.t->systemMemory(detail::SystemMemory::Normal);
+        for (int i = 0; i < 6; ++i) frameOf(f, 4 * MiB);
+        f.t->completeAll();
+        std::this_thread::sleep_for(std::chrono::milliseconds(400));
+        step();
+        EXPECT_EQ(idle(), 24 * MiB) << "back at normal, and not kept";
+    }
+}
+
+// The warning's shorter time, passed: a trim to the floor, as the idle time's own is, and a line in the log that says
+// why; before it, nothing goes.
+TEST(FramePool, IdleMemoryIsTrimmedSoonerWhileTheSystemWarns) {
+    EXPECT_EQ(DeviceOptions{}.reclaimWarnedIdleMs, 60'000u);
+    DeviceOptions o;
+    o.budgets.frame = 64 * MiB;
+    o.reclaimWarnedIdleMs = 1500;
+    Fixture f(DeviceClass::AppleTile, o, /*reclaimThread=*/true);
+    ::testing::internal::CaptureStderr();
+    for (int i = 0; i < 6; ++i) frameOf(f, 4 * MiB);
+    const auto t0 = std::chrono::steady_clock::now();
+    f.t->completeAll();
+    f.t->systemMemory(detail::SystemMemory::Warning);
+    EXPECT_TRUE(within10s([&] { return f.t->framePool().freed != 0; })) << "the warned time passed and nothing went";
+    EXPECT_GE(std::chrono::steady_clock::now() - t0, std::chrono::milliseconds(1500)) << "trimmed before its time";
+    EXPECT_TRUE(within10s([&] { return f.t->framePool().idleBytes == 16 * MiB; }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));  // its line comes after the step; no more goes
+    EXPECT_EQ(f.t->framePool().idleBytes, 16 * MiB);
+    const std::string said = ::testing::internal::GetCapturedStderr();
+    EXPECT_NE(said.find("warning level: 8.0 MiB"), std::string::npos) << "in the log: " << said;
+    EXPECT_EQ(said.find("level", said.find("level") + 1), std::string::npos) << "said more than once: " << said;
+}
+
 // Device::reclaim gives back what was let go and what a need sent to its free. A wait on another budget gains nothing
 // from the frame pool, so the call an owner makes for it takes nothing from the pool.
 TEST(FramePool, AReclaimForAWaitOnAnotherBudgetKeepsTheFramePool) {

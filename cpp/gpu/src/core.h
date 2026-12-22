@@ -1001,6 +1001,9 @@ public:
     virtual ValidationState validationState() const { return {}; }
     // A list's native recording; null records nothing (the trace device).
     virtual std::unique_ptr<NativeList> list(const ListContext&) { return nullptr; }
+    // Starts reporting the system's memory level (Core::systemMemory): the level now, before it returns, and each
+    // change until shutdown. Called once, as the core is ready for it. False where the backend hears none.
+    virtual bool watchSystemMemory() { return false; }
     // Before the core's state goes: every submission made has finished and been reported, and no backend thread calls
     // into the core again.
     virtual void shutdown() {}
@@ -1116,9 +1119,15 @@ std::unique_ptr<Device> makeDevice(std::unique_ptr<BackendImpl>, const DeviceOpt
 // The core's entry points for backends and test hooks
 // ---------------------------------------------------------------------------------------------------------------------
 
+// How short of memory the system says it is, every program's use counted (BackendImpl::watchSystemMemory).
+enum class SystemMemory : uint8_t { Normal, Warning, Critical };
+
 class Core {
 public:
     virtual ~Core() = default;
+    // The system's level now, from a thread of the backend's that holds no lock of its own: what idle memory waits for
+    // changes with it (gpu.h, "Release").
+    virtual void systemMemory(SystemMemory) = 0;
     // A submission ended on the GPU: cleanly, or with the errors the backend found in it, each counted as an incident
     // of its own against it (the device's verdicts: on Metal each error a commit's feedback reported; a timestamp the
     // device did not write; Incident's source, domain, code, codeName and text, the rest the core's). Its GPU start
@@ -1155,6 +1164,8 @@ public:
     virtual FramePoolStats framePool() const = 0;
     virtual CompletionStats completions() const = 0;
     virtual ReclaimStats reclaimStats() const = 0;
+    // The system's memory level as last heard; none where the backend hears none (BackendImpl::watchSystemMemory).
+    virtual std::optional<SystemMemory> systemMemoryHeard() const = 0;
     // For tests (testkit::park): a thread that reaches an armed point stays there until the point is released. The
     // backend's queue submission (just before BackendImpl::submit) and the device allocation of a new pool chunk; the
     // backend's pipeline creation (just before BackendImpl::computePipeline or ::renderPipeline), where only the first

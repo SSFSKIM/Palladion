@@ -16,6 +16,10 @@
 #include <mutex>
 #include <thread>
 
+#if defined(__APPLE__)
+#include <sys/sysctl.h>
+#endif
+
 namespace palladion::gpu::battery {
 namespace {
 
@@ -547,6 +551,34 @@ std::vector<std::pair<std::string, Reservation>> chargeTable() {
     // readback.
     add("a 4K frame", 3840ull * 2160 * 4, 2 * kMiB + 3, 4 * kKiB, 3840ull * 2160 * 8);
     return t;
+}
+
+// A Metal device follows the system's memory level from its opening (gpu.h, "Release"); no other backend hears one.
+TEST(Budget, AMetalDeviceHearsTheSystemsMemoryLevel) {
+    PLD_GPU_OPEN(d, testkit::options());
+    const auto heard = [&] { return detail::coreOf(*d).systemMemoryHeard(); };
+    if (d->facts().backend != Backend::Metal || !testkit::runsKernels(*d)) {
+        EXPECT_FALSE(heard());
+        return;
+    }
+#if defined(__APPLE__)
+    ASSERT_TRUE(heard());
+    const auto system = [] {
+        int level = 0;
+        size_t size = sizeof level;
+        EXPECT_EQ(sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nullptr, 0), 0);
+        return level == 4   ? detail::SystemMemory::Critical
+               : level == 2 ? detail::SystemMemory::Warning
+                            : detail::SystemMemory::Normal;
+    };
+    // The system may change its level between the two reads: they agree within the time it takes to say so.
+    bool agree = false;
+    for (int i = 0; i < 500 && !agree; ++i) {
+        agree = *heard() == system();
+        if (!agree) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    EXPECT_TRUE(agree) << "the device's level is not the system's";
+#endif
 }
 
 // The reclaim step runs only where the case calls it: between cases, at an idle point. On the device's reclaim thread

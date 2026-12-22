@@ -53,7 +53,9 @@
 #include "../src/pools.h"
 #include "../src/watchdog.h"
 
+#include <dispatch/dispatch.h>
 #include <mach/mach_time.h>
+#include <sys/sysctl.h>
 
 #include <algorithm>
 #include <atomic>
@@ -373,6 +375,7 @@ public:
         return hold;
     }
     void observeDeviceEnds() override;
+    bool watchSystemMemory() override;
     std::vector<int64_t> observerLateness() const override {
         std::lock_guard<std::mutex> ll(lateM);
         return lateness;
@@ -765,6 +768,9 @@ private:
     // lost between a submit and its wait), so submit carries nothing of it.
     EndStamps<4096> endStamps;
     std::atomic<bool> observerOn{false}, obsStop{false};
+    // The system's memory pressure (watchSystemMemory): the source, on a queue of its own, and its end's signal.
+    dispatch_source_t memorySource;
+    dispatch_semaphore_t memorySourceEnded;
     std::mutex obsM;  // starting and joining it
     std::thread observer;
     void observe();
@@ -1000,6 +1006,11 @@ MtlBackend::~MtlBackend() {
 }
 
 void MtlBackend::shutdown() {
+    if (memorySource) {
+        dispatch_source_cancel(memorySource);
+        dispatch_semaphore_wait(memorySourceEnded, DISPATCH_TIME_FOREVER);
+        memorySource = nil;
+    }
     {
         std::unique_lock<std::mutex> l(m);
         if (stopping) return;
@@ -1019,6 +1030,36 @@ void MtlBackend::shutdown() {
         std::lock_guard<std::mutex> ol(obsM);
         if (observer.joinable()) observer.join();
     }
+}
+
+// The source reports changes only, so the level the system is at already is read here first. Its handlers run one at a
+// time on the source's queue; once its cancellation is signalled (shutdown) none runs again.
+bool MtlBackend::watchSystemMemory() {
+    dispatch_queue_t q = dispatch_queue_create("palladion.gpu.system-memory", DISPATCH_QUEUE_SERIAL);
+    dispatch_source_t s = dispatch_source_create(
+        DISPATCH_SOURCE_TYPE_MEMORYPRESSURE, 0,
+        DISPATCH_MEMORYPRESSURE_NORMAL | DISPATCH_MEMORYPRESSURE_WARN | DISPATCH_MEMORYPRESSURE_CRITICAL, q);
+    if (!s) return false;
+    const auto report = [this](unsigned long level) {
+        core->systemMemory(level & DISPATCH_MEMORYPRESSURE_CRITICAL ? SystemMemory::Critical
+                           : level & DISPATCH_MEMORYPRESSURE_WARN   ? SystemMemory::Warning
+                                                                    : SystemMemory::Normal);
+    };
+    memorySourceEnded = dispatch_semaphore_create(0);
+    dispatch_semaphore_t ended = memorySourceEnded;
+    __unsafe_unretained dispatch_source_t self = s;  // the source keeps its handler: no cycle
+    dispatch_source_set_event_handler(s, ^{ report(dispatch_source_get_data(self)); });
+    dispatch_source_set_cancel_handler(s, ^{ dispatch_semaphore_signal(ended); });
+    memorySource = s;
+    // On the source's queue, so that a change it reports is handled after the level read here.
+    dispatch_sync(q, ^{
+        dispatch_activate(s);
+        int level = 0;  // the values are the source's: 1 normal, 2 warning, 4 critical
+        size_t size = sizeof level;
+        if (sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nullptr, 0) == 0)
+            report((unsigned long)level);
+    });
+    return true;
 }
 
 void MtlBackend::observeDeviceEnds() {
