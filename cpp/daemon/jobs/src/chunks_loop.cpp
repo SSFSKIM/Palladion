@@ -297,10 +297,14 @@ class LoopChunks final : public ChunkPath {
 
   std::shared_ptr<source::PackageSource> source_of(const Making& by, std::span<ChunkFile> files, graph::OutputKind kind) {
     std::vector<std::int64_t> frames;
-    for (const ChunkFile& f : files)
+    std::vector<ir::Hash> keys;
+    for (const ChunkFile& f : files) {
       for (std::int64_t k = 0; k < f.count; ++k) frames.push_back(f.first + k);
+      keys.insert(keys.end(), f.keys.begin(), f.keys.end());
+    }
     auto s = std::make_shared<source::PackageSource>(by.workers, std::move(frames), g_.registry, preset_, by.store,
-                                                     graph::TodayRoots{{kind}, false, false});
+                                                     graph::TodayRoots{{kind}, false, false}, source::ViewBounds::Whole,
+                                                     source::Positions::Runs, keys);
     tell_sources(*s, files);
     return s;
   }

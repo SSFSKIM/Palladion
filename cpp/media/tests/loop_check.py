@@ -3,6 +3,8 @@ of meshes, and one of both.
 
 - the lossless video's frames are the bytes the loop's own program draws (pld-source-runs); a second request in a row,
   its chunks thrown away, gives them again from the same daemon;
+- a row of frames of one key is drawn once, over a cut between two chunks too where one stream holds both (hardware), also
+  in a scene that reads the clock, where only the keys can tell;
 - where the device has an encoder, the finished video shows those frames, each its own; where it has none, refused by name;
 - a scene the loop cannot draw, a job it does not have yet, and a renderer nobody knows: refused by name, no file left;
 - --cache-write says that nothing was stored;
@@ -35,6 +37,7 @@ SOLID = '''
 import numpy as np
 import palladion as P
 from palladion import core
+from palladion import expr as X
 
 s = P.Scene(fps=60)
 corners = np.array([(x, y, z) for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)], float)
@@ -61,6 +64,12 @@ BOTH = '''
 title = P.Text("a box, moved", font_size=40, key="title")
 title.shift(P.UP * 3)
 s.timeline = P.Parallel(solid, P.Sequential(P.Wait(0.5), P.FadeIn(title, run_time=0.5)))
+'''
+# Still but for frame 270, and it reads the clock at every frame. The two waits meet at frame 180: a cut inside the first row.
+CLOCK = '''
+s.add(P.Mobject(core.Surface(positions=corners - (0, 0, 3), indices=faces, key="stepping"))
+      .shift([X.where(X.time() >= 4.5, 1.0, -1.0), 0, 0]))
+s.timeline = P.Sequential(P.Wait(3.0), P.Wait(3.0))
 '''
 RUN = '''
 if __name__ == "__main__":
@@ -101,6 +110,11 @@ def main() -> int:
                        "-"]).stdout
         return np.frombuffer(data, np.uint8).reshape(-1, height, width, 4)
 
+    def rows(listing: dict, chunks: list[dict]) -> int:
+        """Rows of frames of one key, a new one at the start of each of `chunks`."""
+        starts, keys = {c["first"] for c in chunks}, [f["render_key"] for f in listing["frames"]]
+        return sum(k in starts or keys[k] != keys[k - 1] for k in range(len(keys)))
+
     def scene(name: str, text: str) -> Path:
         (scratch / name).mkdir()
         (scratch / name / "scene.py").write_text(text)
@@ -108,8 +122,8 @@ def main() -> int:
 
     try:
         packages = {"shapes": b.beats("shapes", [(1, 200), (2, 180), (3, 60)]), "meshes": scene("meshes", SOLID + RUN),
-                    "both": scene("both", SOLID + BOTH + RUN)}
-        lengths = {"shapes": 440, "meshes": 150, "both": 150}
+                    "both": scene("both", SOLID + BOTH + RUN), "clock": scene("clock", SOLID + CLOCK + RUN)}
+        lengths = {"shapes": 440, "meshes": 150, "both": 150, "clock": 360}
         drawn: dict[str, np.ndarray] = {}
         encoder = None
         for name, package in packages.items():
@@ -117,12 +131,16 @@ def main() -> int:
             result, listing, _ = b.master(package, lossless, "--sink", "readback")
             drawn[name] = pixels(lossless)
             oracle = scratch / f"{name}.rgba"
-            out_of([ROOT / "build/release/bin/pld-source-runs", package, width, height, 1, 0, count, oracle], env=env)
+            out_of([ROOT / "build/release/bin/pld-source-runs", package, width, height, 1, 0, count, oracle],
+                   env={**env, "PALLADION_GPU_ADAPTER": result["encode"]["device"].split(" ", 1)[1]})
             hold(len(listing["frames"]) == count and (name != "shapes" or len(listing["chunks"]) > 1) and
                  drawn[name].tobytes() == oracle.read_bytes() and len(np.unique(drawn[name][-1].reshape(-1, 4), axis=0)) > 2,
                  f"{name}: {result['encode']['rendered']} frames drawn for {count} in {len(listing['chunks'])} chunks: "
                  f"the bytes of the loop's own program ({result['encode']['seconds']:.2f} s)")
             measured[name] = result["encode"]
+            hold(result["encode"]["rendered"] == rows(listing, listing["chunks"]) and
+                 (name != "clock" or [result["encode"]["rendered"], len(listing["chunks"])] == [3, 2]),
+                 f"{name}: one frame drawn for each row of one key in a chunk")
             before = pid(env)
             shutil.rmtree(b.store())
             again, _, _ = b.master(package, lossless, "--sink", "readback")
@@ -144,7 +162,10 @@ def main() -> int:
             hold(len(shown) == count and max(error) < 6 and moved <= count // 50,
                  f"{name}: the finished video shows its {len(shown)} frames: rms at most {max(error):.2f}, {moved} nearer a "
                  "neighbour's")
-            measured[f"{name} finished"] = json.loads(p.stdout)["encode"]
+            measured[f"{name} finished"] = encode = json.loads(p.stdout)["encode"]
+            listing = json.loads(Path(f"{finished}.json").read_text())
+            hold(encode["jobs"] == 1 and encode["rendered"] == rows(listing, listing["chunks"][:1]),
+                 f"{name}: {encode['rendered']} drawn for the finished video: one for each row, over the cuts too")
 
         p = run("master", packages["shapes"], "--size", "320x180", "--sink", "readback", "--cache-write", "--out",
                 scratch / "cached.mkv", "--json")

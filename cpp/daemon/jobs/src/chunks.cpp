@@ -267,12 +267,12 @@ JobReply chunk_encode_job(const JobRequest& q) {
 
   ChunkCounts counts;
   if (!todo.empty()) {
-    // A chunk under a key its frames do not have is never made.
     const FrameKeys keys = frame_keys(package, pkg->container().package_hash, maker.shutter_steps, d);
     if (!keys) throw JobError("chunk_encode: the package has a frame that cannot be drawn");
+    const auto keys_of = [&](const Chunk& c) { return std::span(*keys).subspan(std::size_t(c.first), std::size_t(c.count)); };
+    // A chunk under a key its frames do not have is never made.
     for (const Chunk* c : todo)
-      if (media::chunkKey(maker.stream, maker.preset_key,
-                          std::span(*keys).subspan(std::size_t(c->first), std::size_t(c->count))).hex() != c->key)
+      if (media::chunkKey(maker.stream, maker.preset_key, keys_of(*c)).hex() != c->key)
         throw JobError("chunk_encode: the frames from " + std::to_string(c->first) + " on are not those of chunk " + c->key);
 
     std::vector<ChunkFile> files;
@@ -280,7 +280,7 @@ JobReply chunk_encode_job(const JobRequest& q) {
       std::optional<media::EntryDir::Staged> s = mine.stage(&error);
       if (!s) throw JobError("chunk_encode: " + error);
       c->staged = std::move(*s);
-      files.push_back({c->first, c->count, c->staged.path() / file, {}});
+      files.push_back({c->first, c->count, c->staged.path() / file, keys_of(*c), {}});
     }
     counts = path->draw({.files = files,
                          .cache = r.cache(),

@@ -8,6 +8,7 @@ then the same video again (`again`). No frame or chunk is kept between the two (
     tools/env python3 cpp/media/tests/loop_time.py --out DIR [--blocks 3] [--presets master-1080p,master-4k]
         [--packages film,shot,titled] [--cold-driver]
 
+A package made beforehand goes in as NAME=FILE.pldn (perf/c11/film.py's eleven minutes: long=film.pldn).
 --cold-driver gives each daemon an empty NVIDIA shader cache, so that `first` compiles every pipeline. Under a host hold: it
 takes none itself. Needs palladion, palladiond and pld-ir built in release. Writes DIR/loop-time.json: for every run the
 command's wall time, the plan's and the jobs' own seconds, and the frames drawn beside the frames of the video.
@@ -34,7 +35,7 @@ PRESETS = ("master-1080p", "master-4k")
 
 def packages(names: list[str], at: Path) -> dict[str, Path]:
     sys.path[:0] = [str(ROOT / "python"), str(ROOT / "cpp/render/source/tests"), str(ROOT / "perf/c11/library/classroom")]
-    found = {}
+    found = {n.split("=")[0]: Path(n.split("=")[1]).resolve(strict=True) for n in names if "=" in n}
     if "film" in names:
         from video import build_packages
         found["film"] = build_packages(["linearity"], at)["linearity"]["path"]

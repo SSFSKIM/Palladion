@@ -29,6 +29,7 @@ struct ChunkMaker {
 struct ChunkFile {
   std::int64_t first = 0, count = 0;  // frames
   std::filesystem::path path;         // where it goes; its directory is there
+  std::span<const ir::Hash> keys;     // of its frames: equal ones show the same picture
   std::vector<W::ChunkFrameSource> sources;  // where each frame came from: draw() writes it
 };
 
