@@ -1,0 +1,34 @@
+{
+  "name": "area_scale_native",
+  "input_sha256": "3efb4a91d2ad51b67eb904b00f9c17276ba4b2c5ed5f56bcea131ae484eb9976",
+  "movie_sha256": "3d4cfc1e08592cabe39c0d3a4c06fa139d4f5db695d20ed617c8722f1d6766ae",
+  "package_hash": "918981455cf2749bd894d4f52c10109e7438dc782388a4cfcd849644d32dac29",
+  "key_digest": "550aa5ad1ba3b216c440bc093ad173b2d42e3bb94d967765a540630a457a2354",
+  "reference_to_port": [
+    [
+      284,
+      0,
+      0
+    ],
+    [
+      87,
+      145,
+      1
+    ],
+    [
+      0,
+      0,
+      107
+    ]
+  ],
+  "only_reference_broad": [],
+  "only_port_broad": [
+    221
+  ],
+  "ink": {
+    "intersection": 46021664,
+    "union": 49313599,
+    "worst_position": 15,
+    "worst_iou": 0.0625
+  }
+}

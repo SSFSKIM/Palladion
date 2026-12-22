@@ -401,7 +401,9 @@ def _dashed_source(vmobject):
             "`DashedVMobject(ax.plot(lambda x: f(x, v)))`, with `v` the number the value holds where the dashes are "
             "made (a tracker's `tracker.base` before the timeline)", file, line)
     path = VMobject()
-    path._set_points(np.array(vmobject.points, dtype=float))
+    # A plot declares pen lifts independently of how close its pieces land.
+    breaks = tuple(piece.start for piece in getattr(vmobject, "_piece_slices", ())[1:])
+    path._set_points(np.array(vmobject.points, dtype=float), breaks=breaks)
     path.match_style(vmobject, family=False)
     return path
 
@@ -442,7 +444,7 @@ class DashedVMobject(_Dashed, VMobject):
             self._T = base._T
             self.append_vectorized_mobject(base)
         else:
-            self._set_points(base._points)
+            self._set_points(base._points, breaks=base._breaks)
             self._T = base._T
         self._set_dash(num_dashes, dashed_ratio, dash_offset, equal_lengths)
         self.match_style(vmobject, family=False)

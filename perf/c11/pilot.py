@@ -72,6 +72,8 @@ def main(argv=()):
     args = parser.parse_args(argv)
     job = os.environ["PALLADION_GATE_JOB"]
     validate = job == "c11-revision-check"
+    evidence.require(not validate or args.workload != "unroll" or args.decode_quality,
+                     "cue validation requires decoded quality")
     evidence.require(not args.decode_quality or (validate and not args.isolate_cache),
                      "decode quality needs validation with a direct redraw")
     run_id = os.environ["PALLADION_GATE_RUN_ID"]

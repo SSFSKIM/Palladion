@@ -1,0 +1,3193 @@
+{
+  "device": "vulkan NVIDIA L4",
+  "driver": "NVIDIA 615.71.10 (615.71.10; Vulkan 1.4.351)",
+  "binary": "8736660b95319e40a6b0d5d5af53ad56110cd2a0c287cfabd39b0111eac466f8",
+  "commit": "1859df3dd4352262e2a2584be819ab500e131cea",
+  "case": {
+    "name": "unroll-master-1080p-1080h",
+    "workload": "unroll",
+    "project": "examples",
+    "split": "development",
+    "family": "math",
+    "asset_family": "typeset-shapes",
+    "edit": "cue",
+    "suite": "revision",
+    "extent": [
+      1920,
+      1080
+    ],
+    "preset": "master-1080p",
+    "steps": 1,
+    "endpoint": "file",
+    "method": "wall",
+    "sink": "hardware",
+    "cache": "cold-then-revise",
+    "budget": "engine-default",
+    "frames": 331,
+    "rate": [
+      30,
+      1
+    ],
+    "input_sha256": "5355700ca82bdd8c9022962fc975b23a49549d638cfe2dd26836928d3af761a3",
+    "verified_original": true
+  },
+  "plan_sha256": "b63ce3823be207b5b9b655cceb63eb5ef1f7e778b8fc6d8e70cef4b1e779d106",
+  "quiet_run": "20261221-065710-c11-pilot-c9038ca5-1859df3-81234",
+  "validated_run": "20261221-064649-c11-pilot-c9038ca5-1859df3-70990",
+  "parity_ref": "cd6d42dff0db17bdf3b491d98011205e9e3ea8f4cb63c245bcac7bd05aeea07a",
+  "observations_sha256": "6509780d3b3763b408b865585b10fb0ef73ee46ac296f2296a5e04703d16bb60",
+  "takes": [
+    {
+      "index": 0,
+      "arm": "redraw",
+      "first_ns": 1818902905,
+      "wall_ns": 1311101427,
+      "busy_cpus": 0.0,
+      "file_stages": {
+        "first": {
+          "wire_ns": 108600000,
+          "calls_ns": {
+            "build": 17800000,
+            "encode": 1000700000
+          },
+          "jobs_ns": {
+            "build": 16900000,
+            "encode": 999895000
+          },
+          "package_write_ns": 262000,
+          "build_stages_ns": [
+            [
+              "from_wire",
+              1246000
+            ],
+            [
+              "validate",
+              4631000
+            ],
+            [
+              "typeset",
+              818000
+            ],
+            [
+              "glyph",
+              325000
+            ],
+            [
+              "solve",
+              913000
+            ],
+            [
+              "resolve",
+              1609000
+            ],
+            [
+              "layout",
+              304000
+            ],
+            [
+              "bake",
+              294000
+            ],
+            [
+              "blob",
+              3468000
+            ],
+            [
+              "entity",
+              7000
+            ],
+            [
+              "finish",
+              2523000
+            ]
+          ],
+          "host_barriers": 0,
+          "frame_bytes_read_on_cpu": 0,
+          "bitstream_bytes": 372797
+        },
+        "edit": {
+          "wire_ns": 99500000,
+          "calls_ns": {
+            "build": 12700000,
+            "encode": 633900000
+          },
+          "jobs_ns": {
+            "build": 12060000,
+            "encode": 633126000
+          },
+          "package_write_ns": 204000,
+          "build_stages_ns": [
+            [
+              "from_wire",
+              887000
+            ],
+            [
+              "validate",
+              4054000
+            ],
+            [
+              "typeset",
+              730000
+            ],
+            [
+              "glyph",
+              389000
+            ],
+            [
+              "solve",
+              920000
+            ],
+            [
+              "resolve",
+              1470000
+            ],
+            [
+              "layout",
+              273000
+            ],
+            [
+              "bake",
+              247000
+            ],
+            [
+              "blob",
+              39000
+            ],
+            [
+              "entity",
+              5000
+            ],
+            [
+              "finish",
+              2327000
+            ]
+          ],
+          "host_barriers": 0,
+          "frame_bytes_read_on_cpu": 0,
+          "bitstream_bytes": 377615
+        }
+      },
+      "revision_work": {
+        "changed_positions": 75,
+        "prior_keys": 104,
+        "prior_cache_hits": 0
+      },
+      "files": [
+        {
+          "review_clip_sha256": "936f321d1eb447dff8202188961707215531c336b7ed66681bad32c6d802ebdc",
+          "file_bytes": 374535,
+          "sources": {
+            "rendered": 104,
+            "reused": 227
+          },
+          "readbacks": 0,
+          "cache_readback_bytes": 0,
+          "distinct_keys": 104,
+          "key_runs": 104
+        },
+        {
+          "review_clip_sha256": "4fb250c1ce7f74c8ba7fee9d896c43cb18a9d8432c3c217749258893f14d0c6c",
+          "file_bytes": 379353,
+          "sources": {
+            "rendered": 104,
+            "reused": 227
+          },
+          "readbacks": 0,
+          "cache_readback_bytes": 0,
+          "distinct_keys": 104,
+          "key_runs": 104
+        }
+      ]
+    },
+    {
+      "index": 1,
+      "arm": "seed-redraw",
+      "first_ns": 2086015443,
+      "wall_ns": 1296117414,
+      "busy_cpus": 0.009993753903810118,
+      "file_stages": {
+        "first": {
+          "wire_ns": 101500000,
+          "calls_ns": {
+            "build": 16300000,
+            "encode": 1281100000
+          },
+          "jobs_ns": {
+            "build": 15566000,
+            "encode": 1280411000
+          },
+          "package_write_ns": 194000,
+          "build_stages_ns": [
+            [
+              "from_wire",
+              1087000
+            ],
+            [
+              "validate",
+              4211000
+            ],
+            [
+              "typeset",
+              696000
+            ],
+            [
+              "glyph",
+              299000
+            ],
+            [
+              "solve",
+              867000
+            ],
+            [
+              "resolve",
+              1462000
+            ],
+            [
+              "layout",
+              272000
+            ],
+            [
+              "bake",
+              267000
+            ],
+            [
+              "blob",
+              3296000
+            ],
+            [
+              "entity",
+              7000
+            ],
+            [
+              "finish",
+              2411000
+            ]
+          ],
+          "host_barriers": 104,
+          "frame_bytes_read_on_cpu": 0,
+          "bitstream_bytes": 372797
+        },
+        "edit": {
+          "wire_ns": 99200000,
+          "calls_ns": {
+            "build": 12700000,
+            "encode": 622200000
+          },
+          "jobs_ns": {
+            "build": 12089000,
+            "encode": 621458000
+          },
+          "package_write_ns": 216000,
+          "build_stages_ns": [
+            [
+              "from_wire",
+              850000
+            ],
+            [
+              "validate",
+              4100000
+            ],
+            [
+              "typeset",
+              647000
+            ],
+            [
+              "glyph",
+              409000
+            ],
+            [
+              "solve",
+              852000
+            ],
+            [
+              "resolve",
+              1545000
+            ],
+            [
+              "layout",
+              280000
+            ],
+            [
+              "bake",
+              273000
+            ],
+            [
+              "blob",
+              41000
+            ],
+            [
+              "entity",
+              7000
+            ],
+            [
+              "finish",
+              2318000
+            ]
+          ],
+          "host_barriers": 0,
+          "frame_bytes_read_on_cpu": 0,
+          "bitstream_bytes": 377615
+        }
+      },
+      "revision_work": {
+        "changed_positions": 75,
+        "prior_keys": 104,
+        "prior_cache_hits": 0
+      },
+      "files": [
+        {
+          "review_clip_sha256": "936f321d1eb447dff8202188961707215531c336b7ed66681bad32c6d802ebdc",
+          "file_bytes": 374535,
+          "sources": {
+            "rendered": 104,
+            "reused": 227
+          },
+          "readbacks": 104,
+          "cache_readback_bytes": 862617600,
+          "distinct_keys": 104,
+          "key_runs": 104
+        },
+        {
+          "review_clip_sha256": "4fb250c1ce7f74c8ba7fee9d896c43cb18a9d8432c3c217749258893f14d0c6c",
+          "file_bytes": 379353,
+          "sources": {
+            "rendered": 104,
+            "reused": 227
+          },
+          "readbacks": 0,
+          "cache_readback_bytes": 0,
+          "distinct_keys": 104,
+          "key_runs": 104
+        }
+      ]
+    },
+    {
+      "index": 2,
+      "arm": "seed-read",
+      "first_ns": 2076785132,
+      "wall_ns": 1550965553,
+      "busy_cpus": 0.009993753903810118,
+      "file_stages": {
+        "first": {
+          "wire_ns": 101800000,
+          "calls_ns": {
+            "build": 16600000,
+            "encode": 1277900000
+          },
+          "jobs_ns": {
+            "build": 15867000,
+            "encode": 1277211000
+          },
+          "package_write_ns": 199000,
+          "build_stages_ns": [
+            [
+              "from_wire",
+              1137000
+            ],
+            [
+              "validate",
+              4269000
+            ],
+            [
+              "typeset",
+              745000
+            ],
+            [
+              "glyph",
+              300000
+            ],
+            [
+              "solve",
+              863000
+            ],
+            [
+              "resolve",
+              1482000
+            ],
+            [
+              "layout",
+              267000
+            ],
+            [
+              "bake",
+              281000
+            ],
+            [
+              "blob",
+              3315000
+            ],
+            [
+              "entity",
+              7000
+            ],
+            [
+              "finish",
+              2524000
+            ]
+          ],
+          "host_barriers": 104,
+          "frame_bytes_read_on_cpu": 0,
+          "bitstream_bytes": 372797
+        },
+        "edit": {
+          "wire_ns": 99700000,
+          "calls_ns": {
+            "build": 12600000,
+            "encode": 864400000
+          },
+          "jobs_ns": {
+            "build": 12033000,
+            "encode": 863675000
+          },
+          "package_write_ns": 191000,
+          "build_stages_ns": [
+            [
+              "from_wire",
+              878000
+            ],
+            [
+              "validate",
+              4102000
+            ],
+            [
+              "typeset",
+              703000
+            ],
+            [
+              "glyph",
+              388000
+            ],
+            [
+              "solve",
+              857000
+            ],
+            [
+              "resolve",
+              1498000
+            ],
+            [
+              "layout",
+              286000
+            ],
+            [
+              "bake",
+              248000
+            ],
+            [
+              "blob",
+              40000
+            ],
+            [
+              "entity",
+              5000
+            ],
+            [
+              "finish",
+              2309000
+            ]
+          ],
+          "host_barriers": 0,
+          "frame_bytes_read_on_cpu": 0,
+          "bitstream_bytes": 377615
+        }
+      },
+      "revision_work": {
+        "changed_positions": 75,
+        "prior_keys": 104,
+        "prior_cache_hits": 104
+      },
+      "files": [
+        {
+          "review_clip_sha256": "936f321d1eb447dff8202188961707215531c336b7ed66681bad32c6d802ebdc",
+          "file_bytes": 374535,
+          "sources": {
+            "rendered": 104,
+            "reused": 227
+          },
+          "readbacks": 104,
+          "cache_readback_bytes": 862617600,
+          "distinct_keys": 104,
+          "key_runs": 104
+        },
+        {
+          "review_clip_sha256": "4fb250c1ce7f74c8ba7fee9d896c43cb18a9d8432c3c217749258893f14d0c6c",
+          "file_bytes": 379353,
+          "sources": {
+            "cached": 104,
+            "reused": 227
+          },
+          "readbacks": 0,
+          "cache_readback_bytes": 0,
+          "distinct_keys": 104,
+          "key_runs": 104
+        }
+      ]
+    },
+    {
+      "index": 3,
+      "arm": "seed-read",
+      "first_ns": 2057666177,
+      "wall_ns": 1695688801,
+      "busy_cpus": 0.0,
+      "file_stages": {
+        "first": {
+          "wire_ns": 100200000,
+          "calls_ns": {
+            "build": 16500000,
+            "encode": 1264100000
+          },
+          "jobs_ns": {
+            "build": 15695000,
+            "encode": 1263420000
+          },
+          "package_write_ns": 213000,
+          "build_stages_ns": [
+            [
+              "from_wire",
+              1096000
+            ],
+            [
+              "validate",
+              4253000
+            ],
+            [
+              "typeset",
+              675000
+            ],
+            [
+              "glyph",
+              345000
+            ],
+            [
+              "solve",
+              860000
+            ],
+            [
+              "resolve",
+              1486000
+            ],
+            [
+              "layout",
+              258000
+            ],
+            [
+              "bake",
+              261000
+            ],
+            [
+              "blob",
+              3305000
+            ],
+            [
+              "entity",
+              8000
+            ],
+            [
+              "finish",
+              2444000
+            ]
+          ],
+          "host_barriers": 104,
+          "frame_bytes_read_on_cpu": 0,
+          "bitstream_bytes": 372797
+        },
+        "edit": {
+          "wire_ns": 99700000,
+          "calls_ns": {
+            "build": 12900000,
+            "encode": 1020800000
+          },
+          "jobs_ns": {
+            "build": 11993000,
+            "encode": 1020104000
+          },
+          "package_write_ns": 222000,
+          "build_stages_ns": [
+            [
+              "from_wire",
+              888000
+            ],
+            [
+              "validate",
+              4081000
+            ],
+            [
+              "typeset",
+              701000
+            ],
+            [
+              "glyph",
+              376000
+            ],
+            [
+              "solve",
+              900000
+            ],
+            [
+              "resolve",
+              1429000
+            ],
+            [
+              "layout",
+              280000
+            ],
+            [
+              "bake",
+              246000
+            ],
+            [
+              "blob",
+              37000
+            ],
+            [
+              "entity",
+              6000
+            ],
+            [
+              "finish",
+              2339000
+            ]
+          ],
+          "host_barriers": 0,
+          "frame_bytes_read_on_cpu": 0,
+          "bitstream_bytes": 377615
+        }
+      },
+      "revision_work": {
+        "changed_positions": 75,
+        "prior_keys": 104,
+        "prior_cache_hits": 104
+      },
+      "files": [
+        {
+          "review_clip_sha256": "936f321d1eb447dff8202188961707215531c336b7ed66681bad32c6d802ebdc",
+          "file_bytes": 374535,
+          "sources": {
+            "rendered": 104,
+            "reused": 227
+          },
+          "readbacks": 104,
+          "cache_readback_bytes": 862617600,
+          "distinct_keys": 104,
+          "key_runs": 104
+        },
+        {
+          "review_clip_sha256": "4fb250c1ce7f74c8ba7fee9d896c43cb18a9d8432c3c217749258893f14d0c6c",
+          "file_bytes": 379353,
+          "sources": {
+            "cached": 104,
+            "reused": 227
+          },
+          "readbacks": 0,
+          "cache_readback_bytes": 0,
+          "distinct_keys": 104,
+          "key_runs": 104
+        }
+      ]
+    },
+    {
+      "index": 4,
+      "arm": "seed-redraw",
+      "first_ns": 2076857927,
+      "wall_ns": 1303676404,
+      "busy_cpus": 0.01,
+      "file_stages": {
+        "first": {
+          "wire_ns": 101500000,
+          "calls_ns": {
+            "build": 16400000,
+            "encode": 1274400000
+          },
+          "jobs_ns": {
+            "build": 15649000,
+            "encode": 1273750000
+          },
+          "package_write_ns": 195000,
+          "build_stages_ns": [
+            [
+              "from_wire",
+              1099000
+            ],
+            [
+              "validate",
+              4234000
+            ],
+            [
+              "typeset",
+              668000
+            ],
+            [
+              "glyph",
+              313000
+            ],
+            [
+              "solve",
+              886000
+            ],
+            [
+              "resolve",
+              1506000
+            ],
+            [
+              "layout",
+              258000
+            ],
+            [
+              "bake",
+              272000
+            ],
+            [
+              "blob",
+              3304000
+            ],
+            [
+              "entity",
+              7000
+            ],
+            [
+              "finish",
+              2402000
+            ]
+          ],
+          "host_barriers": 104,
+          "frame_bytes_read_on_cpu": 0,
+          "bitstream_bytes": 372797
+        },
+        "edit": {
+          "wire_ns": 100300000,
+          "calls_ns": {
+            "build": 12700000,
+            "encode": 623400000
+          },
+          "jobs_ns": {
+            "build": 12089000,
+            "encode": 622678000
+          },
+          "package_write_ns": 194000,
+          "build_stages_ns": [
+            [
+              "from_wire",
+              884000
+            ],
+            [
+              "validate",
+              4144000
+            ],
+            [
+              "typeset",
+              692000
+            ],
+            [
+              "glyph",
+              399000
+            ],
+            [
+              "solve",
+              886000
+            ],
+            [
+              "resolve",
+              1457000
+            ],
+            [
+              "layout",
+              276000
+            ],
+            [
+              "bake",
+              252000
+            ],
+            [
+              "blob",
+              37000
+            ],
+            [
+              "entity",
+              6000
+            ],
+            [
+              "finish",
+              2321000
+            ]
+          ],
+          "host_barriers": 0,
+          "frame_bytes_read_on_cpu": 0,
+          "bitstream_bytes": 377615
+        }
+      },
+      "revision_work": {
+        "changed_positions": 75,
+        "prior_keys": 104,
+        "prior_cache_hits": 0
+      },
+      "files": [
+        {
+          "review_clip_sha256": "936f321d1eb447dff8202188961707215531c336b7ed66681bad32c6d802ebdc",
+          "file_bytes": 374535,
+          "sources": {
+            "rendered": 104,
+            "reused": 227
+          },
+          "readbacks": 104,
+          "cache_readback_bytes": 862617600,
+          "distinct_keys": 104,
+          "key_runs": 104
+        },
+        {
+          "review_clip_sha256": "4fb250c1ce7f74c8ba7fee9d896c43cb18a9d8432c3c217749258893f14d0c6c",
+          "file_bytes": 379353,
+          "sources": {
+            "rendered": 104,
+            "reused": 227
+          },
+          "readbacks": 0,
+          "cache_readback_bytes": 0,
+          "distinct_keys": 104,
+          "key_runs": 104
+        }
+      ]
+    },
+    {
+      "index": 5,
+      "arm": "redraw",
+      "first_ns": 1728058414,
+      "wall_ns": 1316303133,
+      "busy_cpus": 0.009993753903810118,
+      "file_stages": {
+        "first": {
+          "wire_ns": 99700000,
+          "calls_ns": {
+            "build": 16400000,
+            "encode": 932600000
+          },
+          "jobs_ns": {
+            "build": 15642000,
+            "encode": 931986000
+          },
+          "package_write_ns": 185000,
+          "build_stages_ns": [
+            [
+              "from_wire",
+              1088000
+            ],
+            [
+              "validate",
+              4212000
+            ],
+            [
+              "typeset",
+              675000
+            ],
+            [
+              "glyph",
+              305000
+            ],
+            [
+              "solve",
+              879000
+            ],
+            [
+              "resolve",
+              1514000
+            ],
+            [
+              "layout",
+              278000
+            ],
+            [
+              "bake",
+              248000
+            ],
+            [
+              "blob",
+              3297000
+            ],
+            [
+              "entity",
+              7000
+            ],
+            [
+              "finish",
+              2461000
+            ]
+          ],
+          "host_barriers": 0,
+          "frame_bytes_read_on_cpu": 0,
+          "bitstream_bytes": 372797
+        },
+        "edit": {
+          "wire_ns": 100200000,
+          "calls_ns": {
+            "build": 12900000,
+            "encode": 632900000
+          },
+          "jobs_ns": {
+            "build": 12217000,
+            "encode": 632069000
+          },
+          "package_write_ns": 227000,
+          "build_stages_ns": [
+            [
+              "from_wire",
+              890000
+            ],
+            [
+              "validate",
+              4121000
+            ],
+            [
+              "typeset",
+              653000
+            ],
+            [
+              "glyph",
+              437000
+            ],
+            [
+              "solve",
+              949000
+            ],
+            [
+              "resolve",
+              1452000
+            ],
+            [
+              "layout",
+              306000
+            ],
+            [
+              "bake",
+              260000
+            ],
+            [
+              "blob",
+              39000
+            ],
+            [
+              "entity",
+              7000
+            ],
+            [
+              "finish",
+              2346000
+            ]
+          ],
+          "host_barriers": 0,
+          "frame_bytes_read_on_cpu": 0,
+          "bitstream_bytes": 377615
+        }
+      },
+      "revision_work": {
+        "changed_positions": 75,
+        "prior_keys": 104,
+        "prior_cache_hits": 0
+      },
+      "files": [
+        {
+          "review_clip_sha256": "936f321d1eb447dff8202188961707215531c336b7ed66681bad32c6d802ebdc",
+          "file_bytes": 374535,
+          "sources": {
+            "rendered": 104,
+            "reused": 227
+          },
+          "readbacks": 0,
+          "cache_readback_bytes": 0,
+          "distinct_keys": 104,
+          "key_runs": 104
+        },
+        {
+          "review_clip_sha256": "4fb250c1ce7f74c8ba7fee9d896c43cb18a9d8432c3c217749258893f14d0c6c",
+          "file_bytes": 379353,
+          "sources": {
+            "rendered": 104,
+            "reused": 227
+          },
+          "readbacks": 0,
+          "cache_readback_bytes": 0,
+          "distinct_keys": 104,
+          "key_runs": 104
+        }
+      ]
+    },
+    {
+      "index": 6,
+      "arm": "seed-redraw",
+      "first_ns": 2219242378,
+      "wall_ns": 1289316690,
+      "busy_cpus": 0.0,
+      "file_stages": {
+        "first": {
+          "wire_ns": 100600000,
+          "calls_ns": {
+            "build": 16600000,
+            "encode": 1407900000
+          },
+          "jobs_ns": {
+            "build": 15868000,
+            "encode": 1407241000
+          },
+          "package_write_ns": 245000,
+          "build_stages_ns": [
+            [
+              "from_wire",
+              1084000
+            ],
+            [
+              "validate",
+              4347000
+            ],
+            [
+              "typeset",
+              641000
+            ],
+            [
+              "glyph",
+              327000
+            ],
+            [
+              "solve",
+              864000
+            ],
+            [
+              "resolve",
+              1503000
+            ],
+            [
+              "layout",
+              260000
+            ],
+            [
+              "bake",
+              261000
+            ],
+            [
+              "blob",
+              3396000
+            ],
+            [
+              "entity",
+              7000
+            ],
+            [
+              "finish",
+              2444000
+            ]
+          ],
+          "host_barriers": 104,
+          "frame_bytes_read_on_cpu": 0,
+          "bitstream_bytes": 372797
+        },
+        "edit": {
+          "wire_ns": 99200000,
+          "calls_ns": {
+            "build": 12700000,
+            "encode": 616200000
+          },
+          "jobs_ns": {
+            "build": 12052000,
+            "encode": 615566000
+          },
+          "package_write_ns": 194000,
+          "build_stages_ns": [
+            [
+              "from_wire",
+              885000
+            ],
+            [
+              "validate",
+              4160000
+            ],
+            [
+              "typeset",
+              682000
+            ],
+            [
+              "glyph",
+              412000
+            ],
+            [
+              "solve",
+              872000
+            ],
+            [
+              "resolve",
+              1507000
+            ],
+            [
+              "layout",
+              272000
+            ],
+            [
+              "bake",
+              247000
+            ],
+            [
+              "blob",
+              61000
+            ],
+            [
+              "entity",
+              7000
+            ],
+            [
+              "finish",
+              2272000
+            ]
+          ],
+          "host_barriers": 0,
+          "frame_bytes_read_on_cpu": 0,
+          "bitstream_bytes": 377615
+        }
+      },
+      "revision_work": {
+        "changed_positions": 75,
+        "prior_keys": 104,
+        "prior_cache_hits": 0
+      },
+      "files": [
+        {
+          "review_clip_sha256": "936f321d1eb447dff8202188961707215531c336b7ed66681bad32c6d802ebdc",
+          "file_bytes": 374535,
+          "sources": {
+            "rendered": 104,
+            "reused": 227
+          },
+          "readbacks": 104,
+          "cache_readback_bytes": 862617600,
+          "distinct_keys": 104,
+          "key_runs": 104
+        },
+        {
+          "review_clip_sha256": "4fb250c1ce7f74c8ba7fee9d896c43cb18a9d8432c3c217749258893f14d0c6c",
+          "file_bytes": 379353,
+          "sources": {
+            "rendered": 104,
+            "reused": 227
+          },
+          "readbacks": 0,
+          "cache_readback_bytes": 0,
+          "distinct_keys": 104,
+          "key_runs": 104
+        }
+      ]
+    },
+    {
+      "index": 7,
+      "arm": "seed-read",
+      "first_ns": 2164898136,
+      "wall_ns": 1531739318,
+      "busy_cpus": 0.01,
+      "file_stages": {
+        "first": {
+          "wire_ns": 100600000,
+          "calls_ns": {
+            "build": 16400000,
+            "encode": 1364400000
+          },
+          "jobs_ns": {
+            "build": 15630000,
+            "encode": 1363758000
+          },
+          "package_write_ns": 234000,
+          "build_stages_ns": [
+            [
+              "from_wire",
+              1072000
+            ],
+            [
+              "validate",
+              4241000
+            ],
+            [
+              "typeset",
+              641000
+            ],
+            [
+              "glyph",
+              320000
+            ],
+            [
+              "solve",
+              821000
+            ],
+            [
+              "resolve",
+              1488000
+            ],
+            [
+              "layout",
+              265000
+            ],
+            [
+              "bake",
+              243000
+            ],
+            [
+              "blob",
+              3324000
+            ],
+            [
+              "entity",
+              7000
+            ],
+            [
+              "finish",
+              2491000
+            ]
+          ],
+          "host_barriers": 104,
+          "frame_bytes_read_on_cpu": 0,
+          "bitstream_bytes": 372797
+        },
+        "edit": {
+          "wire_ns": 99100000,
+          "calls_ns": {
+            "build": 12700000,
+            "encode": 856600000
+          },
+          "jobs_ns": {
+            "build": 12075000,
+            "encode": 855856000
+          },
+          "package_write_ns": 203000,
+          "build_stages_ns": [
+            [
+              "from_wire",
+              883000
+            ],
+            [
+              "validate",
+              4098000
+            ],
+            [
+              "typeset",
+              804000
+            ],
+            [
+              "glyph",
+              402000
+            ],
+            [
+              "solve",
+              857000
+            ],
+            [
+              "resolve",
+              1426000
+            ],
+            [
+              "layout",
+              263000
+            ],
+            [
+              "bake",
+              246000
+            ],
+            [
+              "blob",
+              36000
+            ],
+            [
+              "entity",
+              6000
+            ],
+            [
+              "finish",
+              2370000
+            ]
+          ],
+          "host_barriers": 0,
+          "frame_bytes_read_on_cpu": 0,
+          "bitstream_bytes": 377615
+        }
+      },
+      "revision_work": {
+        "changed_positions": 75,
+        "prior_keys": 104,
+        "prior_cache_hits": 104
+      },
+      "files": [
+        {
+          "review_clip_sha256": "936f321d1eb447dff8202188961707215531c336b7ed66681bad32c6d802ebdc",
+          "file_bytes": 374535,
+          "sources": {
+            "rendered": 104,
+            "reused": 227
+          },
+          "readbacks": 104,
+          "cache_readback_bytes": 862617600,
+          "distinct_keys": 104,
+          "key_runs": 104
+        },
+        {
+          "review_clip_sha256": "4fb250c1ce7f74c8ba7fee9d896c43cb18a9d8432c3c217749258893f14d0c6c",
+          "file_bytes": 379353,
+          "sources": {
+            "cached": 104,
+            "reused": 227
+          },
+          "readbacks": 0,
+          "cache_readback_bytes": 0,
+          "distinct_keys": 104,
+          "key_runs": 104
+        }
+      ]
+    },
+    {
+      "index": 8,
+      "arm": "redraw",
+      "first_ns": 1742979097,
+      "wall_ns": 1295788368,
+      "busy_cpus": 0.0,
+      "file_stages": {
+        "first": {
+          "wire_ns": 100100000,
+          "calls_ns": {
+            "build": 16700000,
+            "encode": 938800000
+          },
+          "jobs_ns": {
+            "build": 15885000,
+            "encode": 938127000
+          },
+          "package_write_ns": 192000,
+          "build_stages_ns": [
+            [
+              "from_wire",
+              1086000
+            ],
+            [
+              "validate",
+              4355000
+            ],
+            [
+              "typeset",
+              758000
+            ],
+            [
+              "glyph",
+              304000
+            ],
+            [
+              "solve",
+              879000
+            ],
+            [
+              "resolve",
+              1521000
+            ],
+            [
+              "layout",
+              258000
+            ],
+            [
+              "bake",
+              254000
+            ],
+            [
+              "blob",
+              3298000
+            ],
+            [
+              "entity",
+              6000
+            ],
+            [
+              "finish",
+              2472000
+            ]
+          ],
+          "host_barriers": 0,
+          "frame_bytes_read_on_cpu": 0,
+          "bitstream_bytes": 372797
+        },
+        "edit": {
+          "wire_ns": 100400000,
+          "calls_ns": {
+            "build": 13000000,
+            "encode": 619000000
+          },
+          "jobs_ns": {
+            "build": 12395000,
+            "encode": 618224000
+          },
+          "package_write_ns": 190000,
+          "build_stages_ns": [
+            [
+              "from_wire",
+              908000
+            ],
+            [
+              "validate",
+              4282000
+            ],
+            [
+              "typeset",
+              709000
+            ],
+            [
+              "glyph",
+              421000
+            ],
+            [
+              "solve",
+              929000
+            ],
+            [
+              "resolve",
+              1519000
+            ],
+            [
+              "layout",
+              271000
+            ],
+            [
+              "bake",
+              283000
+            ],
+            [
+              "blob",
+              36000
+            ],
+            [
+              "entity",
+              7000
+            ],
+            [
+              "finish",
+              2290000
+            ]
+          ],
+          "host_barriers": 0,
+          "frame_bytes_read_on_cpu": 0,
+          "bitstream_bytes": 377615
+        }
+      },
+      "revision_work": {
+        "changed_positions": 75,
+        "prior_keys": 104,
+        "prior_cache_hits": 0
+      },
+      "files": [
+        {
+          "review_clip_sha256": "936f321d1eb447dff8202188961707215531c336b7ed66681bad32c6d802ebdc",
+          "file_bytes": 374535,
+          "sources": {
+            "rendered": 104,
+            "reused": 227
+          },
+          "readbacks": 0,
+          "cache_readback_bytes": 0,
+          "distinct_keys": 104,
+          "key_runs": 104
+        },
+        {
+          "review_clip_sha256": "4fb250c1ce7f74c8ba7fee9d896c43cb18a9d8432c3c217749258893f14d0c6c",
+          "file_bytes": 379353,
+          "sources": {
+            "rendered": 104,
+            "reused": 227
+          },
+          "readbacks": 0,
+          "cache_readback_bytes": 0,
+          "distinct_keys": 104,
+          "key_runs": 104
+        }
+      ]
+    },
+    {
+      "index": 9,
+      "arm": "redraw",
+      "first_ns": 1740153840,
+      "wall_ns": 1307864396,
+      "busy_cpus": 0.01,
+      "file_stages": {
+        "first": {
+          "wire_ns": 102500000,
+          "calls_ns": {
+            "build": 16500000,
+            "encode": 942800000
+          },
+          "jobs_ns": {
+            "build": 15603000,
+            "encode": 942129000
+          },
+          "package_write_ns": 197000,
+          "build_stages_ns": [
+            [
+              "from_wire",
+              1085000
+            ],
+            [
+              "validate",
+              4213000
+            ],
+            [
+              "typeset",
+              657000
+            ],
+            [
+              "glyph",
+              302000
+            ],
+            [
+              "solve",
+              863000
+            ],
+            [
+              "resolve",
+              1484000
+            ],
+            [
+              "layout",
+              277000
+            ],
+            [
+              "bake",
+              246000
+            ],
+            [
+              "blob",
+              3324000
+            ],
+            [
+              "entity",
+              7000
+            ],
+            [
+              "finish",
+              2460000
+            ]
+          ],
+          "host_barriers": 0,
+          "frame_bytes_read_on_cpu": 0,
+          "bitstream_bytes": 372797
+        },
+        "edit": {
+          "wire_ns": 99500000,
+          "calls_ns": {
+            "build": 12600000,
+            "encode": 631200000
+          },
+          "jobs_ns": {
+            "build": 12000000,
+            "encode": 630373000
+          },
+          "package_write_ns": 184000,
+          "build_stages_ns": [
+            [
+              "from_wire",
+              886000
+            ],
+            [
+              "validate",
+              4088000
+            ],
+            [
+              "typeset",
+              683000
+            ],
+            [
+              "glyph",
+              394000
+            ],
+            [
+              "solve",
+              864000
+            ],
+            [
+              "resolve",
+              1482000
+            ],
+            [
+              "layout",
+              266000
+            ],
+            [
+              "bake",
+              263000
+            ],
+            [
+              "blob",
+              35000
+            ],
+            [
+              "entity",
+              6000
+            ],
+            [
+              "finish",
+              2308000
+            ]
+          ],
+          "host_barriers": 0,
+          "frame_bytes_read_on_cpu": 0,
+          "bitstream_bytes": 377615
+        }
+      },
+      "revision_work": {
+        "changed_positions": 75,
+        "prior_keys": 104,
+        "prior_cache_hits": 0
+      },
+      "files": [
+        {
+          "review_clip_sha256": "936f321d1eb447dff8202188961707215531c336b7ed66681bad32c6d802ebdc",
+          "file_bytes": 374535,
+          "sources": {
+            "rendered": 104,
+            "reused": 227
+          },
+          "readbacks": 0,
+          "cache_readback_bytes": 0,
+          "distinct_keys": 104,
+          "key_runs": 104
+        },
+        {
+          "review_clip_sha256": "4fb250c1ce7f74c8ba7fee9d896c43cb18a9d8432c3c217749258893f14d0c6c",
+          "file_bytes": 379353,
+          "sources": {
+            "rendered": 104,
+            "reused": 227
+          },
+          "readbacks": 0,
+          "cache_readback_bytes": 0,
+          "distinct_keys": 104,
+          "key_runs": 104
+        }
+      ]
+    },
+    {
+      "index": 10,
+      "arm": "seed-read",
+      "first_ns": 2092249980,
+      "wall_ns": 1540884230,
+      "busy_cpus": 0.0,
+      "file_stages": {
+        "first": {
+          "wire_ns": 100500000,
+          "calls_ns": {
+            "build": 16400000,
+            "encode": 1286100000
+          },
+          "jobs_ns": {
+            "build": 15663000,
+            "encode": 1285350000
+          },
+          "package_write_ns": 205000,
+          "build_stages_ns": [
+            [
+              "from_wire",
+              1084000
+            ],
+            [
+              "validate",
+              4255000
+            ],
+            [
+              "typeset",
+              649000
+            ],
+            [
+              "glyph",
+              324000
+            ],
+            [
+              "solve",
+              853000
+            ],
+            [
+              "resolve",
+              1476000
+            ],
+            [
+              "layout",
+              261000
+            ],
+            [
+              "bake",
+              266000
+            ],
+            [
+              "blob",
+              3317000
+            ],
+            [
+              "entity",
+              7000
+            ],
+            [
+              "finish",
+              2469000
+            ]
+          ],
+          "host_barriers": 104,
+          "frame_bytes_read_on_cpu": 0,
+          "bitstream_bytes": 372797
+        },
+        "edit": {
+          "wire_ns": 100200000,
+          "calls_ns": {
+            "build": 12600000,
+            "encode": 864100000
+          },
+          "jobs_ns": {
+            "build": 12027000,
+            "encode": 863402000
+          },
+          "package_write_ns": 202000,
+          "build_stages_ns": [
+            [
+              "from_wire",
+              890000
+            ],
+            [
+              "validate",
+              4172000
+            ],
+            [
+              "typeset",
+              634000
+            ],
+            [
+              "glyph",
+              382000
+            ],
+            [
+              "solve",
+              889000
+            ],
+            [
+              "resolve",
+              1443000
+            ],
+            [
+              "layout",
+              281000
+            ],
+            [
+              "bake",
+              255000
+            ],
+            [
+              "blob",
+              38000
+            ],
+            [
+              "entity",
+              6000
+            ],
+            [
+              "finish",
+              2315000
+            ]
+          ],
+          "host_barriers": 0,
+          "frame_bytes_read_on_cpu": 0,
+          "bitstream_bytes": 377615
+        }
+      },
+      "revision_work": {
+        "changed_positions": 75,
+        "prior_keys": 104,
+        "prior_cache_hits": 104
+      },
+      "files": [
+        {
+          "review_clip_sha256": "936f321d1eb447dff8202188961707215531c336b7ed66681bad32c6d802ebdc",
+          "file_bytes": 374535,
+          "sources": {
+            "rendered": 104,
+            "reused": 227
+          },
+          "readbacks": 104,
+          "cache_readback_bytes": 862617600,
+          "distinct_keys": 104,
+          "key_runs": 104
+        },
+        {
+          "review_clip_sha256": "4fb250c1ce7f74c8ba7fee9d896c43cb18a9d8432c3c217749258893f14d0c6c",
+          "file_bytes": 379353,
+          "sources": {
+            "cached": 104,
+            "reused": 227
+          },
+          "readbacks": 0,
+          "cache_readback_bytes": 0,
+          "distinct_keys": 104,
+          "key_runs": 104
+        }
+      ]
+    },
+    {
+      "index": 11,
+      "arm": "seed-redraw",
+      "first_ns": 2110123764,
+      "wall_ns": 1318554844,
+      "busy_cpus": 0.0,
+      "file_stages": {
+        "first": {
+          "wire_ns": 101800000,
+          "calls_ns": {
+            "build": 16500000,
+            "encode": 1311200000
+          },
+          "jobs_ns": {
+            "build": 15693000,
+            "encode": 1310399000
+          },
+          "package_write_ns": 202000,
+          "build_stages_ns": [
+            [
+              "from_wire",
+              1107000
+            ],
+            [
+              "validate",
+              4223000
+            ],
+            [
+              "typeset",
+              696000
+            ],
+            [
+              "glyph",
+              305000
+            ],
+            [
+              "solve",
+              871000
+            ],
+            [
+              "resolve",
+              1495000
+            ],
+            [
+              "layout",
+              281000
+            ],
+            [
+              "bake",
+              249000
+            ],
+            [
+              "blob",
+              3313000
+            ],
+            [
+              "entity",
+              7000
+            ],
+            [
+              "finish",
+              2463000
+            ]
+          ],
+          "host_barriers": 104,
+          "frame_bytes_read_on_cpu": 0,
+          "bitstream_bytes": 372797
+        },
+        "edit": {
+          "wire_ns": 98900000,
+          "calls_ns": {
+            "build": 12600000,
+            "encode": 644800000
+          },
+          "jobs_ns": {
+            "build": 11975000,
+            "encode": 643311000
+          },
+          "package_write_ns": 211000,
+          "build_stages_ns": [
+            [
+              "from_wire",
+              893000
+            ],
+            [
+              "validate",
+              4082000
+            ],
+            [
+              "typeset",
+              641000
+            ],
+            [
+              "glyph",
+              381000
+            ],
+            [
+              "solve",
+              873000
+            ],
+            [
+              "resolve",
+              1446000
+            ],
+            [
+              "layout",
+              269000
+            ],
+            [
+              "bake",
+              283000
+            ],
+            [
+              "blob",
+              37000
+            ],
+            [
+              "entity",
+              7000
+            ],
+            [
+              "finish",
+              2306000
+            ]
+          ],
+          "host_barriers": 0,
+          "frame_bytes_read_on_cpu": 0,
+          "bitstream_bytes": 377615
+        }
+      },
+      "revision_work": {
+        "changed_positions": 75,
+        "prior_keys": 104,
+        "prior_cache_hits": 0
+      },
+      "files": [
+        {
+          "review_clip_sha256": "936f321d1eb447dff8202188961707215531c336b7ed66681bad32c6d802ebdc",
+          "file_bytes": 374535,
+          "sources": {
+            "rendered": 104,
+            "reused": 227
+          },
+          "readbacks": 104,
+          "cache_readback_bytes": 862617600,
+          "distinct_keys": 104,
+          "key_runs": 104
+        },
+        {
+          "review_clip_sha256": "4fb250c1ce7f74c8ba7fee9d896c43cb18a9d8432c3c217749258893f14d0c6c",
+          "file_bytes": 379353,
+          "sources": {
+            "rendered": 104,
+            "reused": 227
+          },
+          "readbacks": 0,
+          "cache_readback_bytes": 0,
+          "distinct_keys": 104,
+          "key_runs": 104
+        }
+      ]
+    },
+    {
+      "index": 12,
+      "arm": "seed-read",
+      "first_ns": 2164086015,
+      "wall_ns": 1539180812,
+      "busy_cpus": 0.01,
+      "file_stages": {
+        "first": {
+          "wire_ns": 99200000,
+          "calls_ns": {
+            "build": 16900000,
+            "encode": 1359200000
+          },
+          "jobs_ns": {
+            "build": 16186000,
+            "encode": 1358515000
+          },
+          "package_write_ns": 193000,
+          "build_stages_ns": [
+            [
+              "from_wire",
+              1228000
+            ],
+            [
+              "validate",
+              4527000
+            ],
+            [
+              "typeset",
+              646000
+            ],
+            [
+              "glyph",
+              325000
+            ],
+            [
+              "solve",
+              906000
+            ],
+            [
+              "resolve",
+              1542000
+            ],
+            [
+              "layout",
+              301000
+            ],
+            [
+              "bake",
+              271000
+            ],
+            [
+              "blob",
+              3314000
+            ],
+            [
+              "entity",
+              7000
+            ],
+            [
+              "finish",
+              2435000
+            ]
+          ],
+          "host_barriers": 104,
+          "frame_bytes_read_on_cpu": 0,
+          "bitstream_bytes": 372797
+        },
+        "edit": {
+          "wire_ns": 101500000,
+          "calls_ns": {
+            "build": 12700000,
+            "encode": 862900000
+          },
+          "jobs_ns": {
+            "build": 11942000,
+            "encode": 862195000
+          },
+          "package_write_ns": 206000,
+          "build_stages_ns": [
+            [
+              "from_wire",
+              865000
+            ],
+            [
+              "validate",
+              4109000
+            ],
+            [
+              "typeset",
+              614000
+            ],
+            [
+              "glyph",
+              387000
+            ],
+            [
+              "solve",
+              854000
+            ],
+            [
+              "resolve",
+              1487000
+            ],
+            [
+              "layout",
+              270000
+            ],
+            [
+              "bake",
+              254000
+            ],
+            [
+              "blob",
+              34000
+            ],
+            [
+              "entity",
+              6000
+            ],
+            [
+              "finish",
+              2316000
+            ]
+          ],
+          "host_barriers": 0,
+          "frame_bytes_read_on_cpu": 0,
+          "bitstream_bytes": 377615
+        }
+      },
+      "revision_work": {
+        "changed_positions": 75,
+        "prior_keys": 104,
+        "prior_cache_hits": 104
+      },
+      "files": [
+        {
+          "review_clip_sha256": "936f321d1eb447dff8202188961707215531c336b7ed66681bad32c6d802ebdc",
+          "file_bytes": 374535,
+          "sources": {
+            "rendered": 104,
+            "reused": 227
+          },
+          "readbacks": 104,
+          "cache_readback_bytes": 862617600,
+          "distinct_keys": 104,
+          "key_runs": 104
+        },
+        {
+          "review_clip_sha256": "4fb250c1ce7f74c8ba7fee9d896c43cb18a9d8432c3c217749258893f14d0c6c",
+          "file_bytes": 379353,
+          "sources": {
+            "cached": 104,
+            "reused": 227
+          },
+          "readbacks": 0,
+          "cache_readback_bytes": 0,
+          "distinct_keys": 104,
+          "key_runs": 104
+        }
+      ]
+    },
+    {
+      "index": 13,
+      "arm": "redraw",
+      "first_ns": 1752879291,
+      "wall_ns": 1311343741,
+      "busy_cpus": 0.0,
+      "file_stages": {
+        "first": {
+          "wire_ns": 100700000,
+          "calls_ns": {
+            "build": 16400000,
+            "encode": 947500000
+          },
+          "jobs_ns": {
+            "build": 15614000,
+            "encode": 946814000
+          },
+          "package_write_ns": 190000,
+          "build_stages_ns": [
+            [
+              "from_wire",
+              1081000
+            ],
+            [
+              "validate",
+              4227000
+            ],
+            [
+              "typeset",
+              676000
+            ],
+            [
+              "glyph",
+              305000
+            ],
+            [
+              "solve",
+              857000
+            ],
+            [
+              "resolve",
+              1508000
+            ],
+            [
+              "layout",
+              275000
+            ],
+            [
+              "bake",
+              249000
+            ],
+            [
+              "blob",
+              3302000
+            ],
+            [
+              "entity",
+              8000
+            ],
+            [
+              "finish",
+              2444000
+            ]
+          ],
+          "host_barriers": 0,
+          "frame_bytes_read_on_cpu": 0,
+          "bitstream_bytes": 372797
+        },
+        "edit": {
+          "wire_ns": 99800000,
+          "calls_ns": {
+            "build": 12700000,
+            "encode": 631100000
+          },
+          "jobs_ns": {
+            "build": 12072000,
+            "encode": 630360000
+          },
+          "package_write_ns": 184000,
+          "build_stages_ns": [
+            [
+              "from_wire",
+              880000
+            ],
+            [
+              "validate",
+              4095000
+            ],
+            [
+              "typeset",
+              687000
+            ],
+            [
+              "glyph",
+              372000
+            ],
+            [
+              "solve",
+              875000
+            ],
+            [
+              "resolve",
+              1526000
+            ],
+            [
+              "layout",
+              284000
+            ],
+            [
+              "bake",
+              244000
+            ],
+            [
+              "blob",
+              36000
+            ],
+            [
+              "entity",
+              6000
+            ],
+            [
+              "finish",
+              2370000
+            ]
+          ],
+          "host_barriers": 0,
+          "frame_bytes_read_on_cpu": 0,
+          "bitstream_bytes": 377615
+        }
+      },
+      "revision_work": {
+        "changed_positions": 75,
+        "prior_keys": 104,
+        "prior_cache_hits": 0
+      },
+      "files": [
+        {
+          "review_clip_sha256": "936f321d1eb447dff8202188961707215531c336b7ed66681bad32c6d802ebdc",
+          "file_bytes": 374535,
+          "sources": {
+            "rendered": 104,
+            "reused": 227
+          },
+          "readbacks": 0,
+          "cache_readback_bytes": 0,
+          "distinct_keys": 104,
+          "key_runs": 104
+        },
+        {
+          "review_clip_sha256": "4fb250c1ce7f74c8ba7fee9d896c43cb18a9d8432c3c217749258893f14d0c6c",
+          "file_bytes": 379353,
+          "sources": {
+            "rendered": 104,
+            "reused": 227
+          },
+          "readbacks": 0,
+          "cache_readback_bytes": 0,
+          "distinct_keys": 104,
+          "key_runs": 104
+        }
+      ]
+    },
+    {
+      "index": 14,
+      "arm": "seed-redraw",
+      "first_ns": 2142374368,
+      "wall_ns": 1294824305,
+      "busy_cpus": 0.0,
+      "file_stages": {
+        "first": {
+          "wire_ns": 99900000,
+          "calls_ns": {
+            "build": 16600000,
+            "encode": 1347800000
+          },
+          "jobs_ns": {
+            "build": 15764000,
+            "encode": 1347087000
+          },
+          "package_write_ns": 206000,
+          "build_stages_ns": [
+            [
+              "from_wire",
+              1092000
+            ],
+            [
+              "validate",
+              4317000
+            ],
+            [
+              "typeset",
+              693000
+            ],
+            [
+              "glyph",
+              302000
+            ],
+            [
+              "solve",
+              864000
+            ],
+            [
+              "resolve",
+              1498000
+            ],
+            [
+              "layout",
+              263000
+            ],
+            [
+              "bake",
+              248000
+            ],
+            [
+              "blob",
+              3321000
+            ],
+            [
+              "entity",
+              6000
+            ],
+            [
+              "finish",
+              2447000
+            ]
+          ],
+          "host_barriers": 104,
+          "frame_bytes_read_on_cpu": 0,
+          "bitstream_bytes": 372797
+        },
+        "edit": {
+          "wire_ns": 99700000,
+          "calls_ns": {
+            "build": 12700000,
+            "encode": 622900000
+          },
+          "jobs_ns": {
+            "build": 11981000,
+            "encode": 622206000
+          },
+          "package_write_ns": 219000,
+          "build_stages_ns": [
+            [
+              "from_wire",
+              866000
+            ],
+            [
+              "validate",
+              4157000
+            ],
+            [
+              "typeset",
+              645000
+            ],
+            [
+              "glyph",
+              356000
+            ],
+            [
+              "solve",
+              869000
+            ],
+            [
+              "resolve",
+              1462000
+            ],
+            [
+              "layout",
+              273000
+            ],
+            [
+              "bake",
+              244000
+            ],
+            [
+              "blob",
+              35000
+            ],
+            [
+              "entity",
+              6000
+            ],
+            [
+              "finish",
+              2311000
+            ]
+          ],
+          "host_barriers": 0,
+          "frame_bytes_read_on_cpu": 0,
+          "bitstream_bytes": 377615
+        }
+      },
+      "revision_work": {
+        "changed_positions": 75,
+        "prior_keys": 104,
+        "prior_cache_hits": 0
+      },
+      "files": [
+        {
+          "review_clip_sha256": "936f321d1eb447dff8202188961707215531c336b7ed66681bad32c6d802ebdc",
+          "file_bytes": 374535,
+          "sources": {
+            "rendered": 104,
+            "reused": 227
+          },
+          "readbacks": 104,
+          "cache_readback_bytes": 862617600,
+          "distinct_keys": 104,
+          "key_runs": 104
+        },
+        {
+          "review_clip_sha256": "4fb250c1ce7f74c8ba7fee9d896c43cb18a9d8432c3c217749258893f14d0c6c",
+          "file_bytes": 379353,
+          "sources": {
+            "rendered": 104,
+            "reused": 227
+          },
+          "readbacks": 0,
+          "cache_readback_bytes": 0,
+          "distinct_keys": 104,
+          "key_runs": 104
+        }
+      ]
+    },
+    {
+      "index": 15,
+      "arm": "seed-redraw",
+      "first_ns": 2099338374,
+      "wall_ns": 1310806390,
+      "busy_cpus": 0.0,
+      "file_stages": {
+        "first": {
+          "wire_ns": 99800000,
+          "calls_ns": {
+            "build": 16700000,
+            "encode": 1299400000
+          },
+          "jobs_ns": {
+            "build": 15813000,
+            "encode": 1298691000
+          },
+          "package_write_ns": 246000,
+          "build_stages_ns": [
+            [
+              "from_wire",
+              1087000
+            ],
+            [
+              "validate",
+              4212000
+            ],
+            [
+              "typeset",
+              702000
+            ],
+            [
+              "glyph",
+              316000
+            ],
+            [
+              "solve",
+              873000
+            ],
+            [
+              "resolve",
+              1535000
+            ],
+            [
+              "layout",
+              285000
+            ],
+            [
+              "bake",
+              253000
+            ],
+            [
+              "blob",
+              3332000
+            ],
+            [
+              "entity",
+              7000
+            ],
+            [
+              "finish",
+              2485000
+            ]
+          ],
+          "host_barriers": 104,
+          "frame_bytes_read_on_cpu": 0,
+          "bitstream_bytes": 372797
+        },
+        "edit": {
+          "wire_ns": 99800000,
+          "calls_ns": {
+            "build": 12600000,
+            "encode": 629000000
+          },
+          "jobs_ns": {
+            "build": 12000000,
+            "encode": 628277000
+          },
+          "package_write_ns": 218000,
+          "build_stages_ns": [
+            [
+              "from_wire",
+              869000
+            ],
+            [
+              "validate",
+              4110000
+            ],
+            [
+              "typeset",
+              683000
+            ],
+            [
+              "glyph",
+              365000
+            ],
+            [
+              "solve",
+              867000
+            ],
+            [
+              "resolve",
+              1486000
+            ],
+            [
+              "layout",
+              286000
+            ],
+            [
+              "bake",
+              248000
+            ],
+            [
+              "blob",
+              36000
+            ],
+            [
+              "entity",
+              6000
+            ],
+            [
+              "finish",
+              2317000
+            ]
+          ],
+          "host_barriers": 0,
+          "frame_bytes_read_on_cpu": 0,
+          "bitstream_bytes": 377615
+        }
+      },
+      "revision_work": {
+        "changed_positions": 75,
+        "prior_keys": 104,
+        "prior_cache_hits": 0
+      },
+      "files": [
+        {
+          "review_clip_sha256": "936f321d1eb447dff8202188961707215531c336b7ed66681bad32c6d802ebdc",
+          "file_bytes": 374535,
+          "sources": {
+            "rendered": 104,
+            "reused": 227
+          },
+          "readbacks": 104,
+          "cache_readback_bytes": 862617600,
+          "distinct_keys": 104,
+          "key_runs": 104
+        },
+        {
+          "review_clip_sha256": "4fb250c1ce7f74c8ba7fee9d896c43cb18a9d8432c3c217749258893f14d0c6c",
+          "file_bytes": 379353,
+          "sources": {
+            "rendered": 104,
+            "reused": 227
+          },
+          "readbacks": 0,
+          "cache_readback_bytes": 0,
+          "distinct_keys": 104,
+          "key_runs": 104
+        }
+      ]
+    },
+    {
+      "index": 16,
+      "arm": "redraw",
+      "first_ns": 1773919692,
+      "wall_ns": 1316754714,
+      "busy_cpus": 1.0012515644555695,
+      "file_stages": {
+        "first": {
+          "wire_ns": 104400000,
+          "calls_ns": {
+            "build": 16600000,
+            "encode": 951600000
+          },
+          "jobs_ns": {
+            "build": 15747000,
+            "encode": 950925000
+          },
+          "package_write_ns": 226000,
+          "build_stages_ns": [
+            [
+              "from_wire",
+              1091000
+            ],
+            [
+              "validate",
+              4286000
+            ],
+            [
+              "typeset",
+              673000
+            ],
+            [
+              "glyph",
+              343000
+            ],
+            [
+              "solve",
+              846000
+            ],
+            [
+              "resolve",
+              1514000
+            ],
+            [
+              "layout",
+              269000
+            ],
+            [
+              "bake",
+              269000
+            ],
+            [
+              "blob",
+              3294000
+            ],
+            [
+              "entity",
+              7000
+            ],
+            [
+              "finish",
+              2452000
+            ]
+          ],
+          "host_barriers": 0,
+          "frame_bytes_read_on_cpu": 0,
+          "bitstream_bytes": 372797
+        },
+        "edit": {
+          "wire_ns": 101200000,
+          "calls_ns": {
+            "build": 12900000,
+            "encode": 630100000
+          },
+          "jobs_ns": {
+            "build": 12209000,
+            "encode": 629299000
+          },
+          "package_write_ns": 185000,
+          "build_stages_ns": [
+            [
+              "from_wire",
+              865000
+            ],
+            [
+              "validate",
+              4131000
+            ],
+            [
+              "typeset",
+              707000
+            ],
+            [
+              "glyph",
+              400000
+            ],
+            [
+              "solve",
+              909000
+            ],
+            [
+              "resolve",
+              1497000
+            ],
+            [
+              "layout",
+              306000
+            ],
+            [
+              "bake",
+              256000
+            ],
+            [
+              "blob",
+              35000
+            ],
+            [
+              "entity",
+              6000
+            ],
+            [
+              "finish",
+              2378000
+            ]
+          ],
+          "host_barriers": 0,
+          "frame_bytes_read_on_cpu": 0,
+          "bitstream_bytes": 377615
+        }
+      },
+      "revision_work": {
+        "changed_positions": 75,
+        "prior_keys": 104,
+        "prior_cache_hits": 0
+      },
+      "files": [
+        {
+          "review_clip_sha256": "936f321d1eb447dff8202188961707215531c336b7ed66681bad32c6d802ebdc",
+          "file_bytes": 374535,
+          "sources": {
+            "rendered": 104,
+            "reused": 227
+          },
+          "readbacks": 0,
+          "cache_readback_bytes": 0,
+          "distinct_keys": 104,
+          "key_runs": 104
+        },
+        {
+          "review_clip_sha256": "4fb250c1ce7f74c8ba7fee9d896c43cb18a9d8432c3c217749258893f14d0c6c",
+          "file_bytes": 379353,
+          "sources": {
+            "rendered": 104,
+            "reused": 227
+          },
+          "readbacks": 0,
+          "cache_readback_bytes": 0,
+          "distinct_keys": 104,
+          "key_runs": 104
+        }
+      ]
+    },
+    {
+      "index": 17,
+      "arm": "seed-read",
+      "first_ns": 2126569023,
+      "wall_ns": 1613165400,
+      "busy_cpus": 1.1214017521902377,
+      "file_stages": {
+        "first": {
+          "wire_ns": 102900000,
+          "calls_ns": {
+            "build": 16700000,
+            "encode": 1311600000
+          },
+          "jobs_ns": {
+            "build": 15802000,
+            "encode": 1310853000
+          },
+          "package_write_ns": 209000,
+          "build_stages_ns": [
+            [
+              "from_wire",
+              1088000
+            ],
+            [
+              "validate",
+              4281000
+            ],
+            [
+              "typeset",
+              713000
+            ],
+            [
+              "glyph",
+              343000
+            ],
+            [
+              "solve",
+              877000
+            ],
+            [
+              "resolve",
+              1505000
+            ],
+            [
+              "layout",
+              281000
+            ],
+            [
+              "bake",
+              252000
+            ],
+            [
+              "blob",
+              3305000
+            ],
+            [
+              "entity",
+              7000
+            ],
+            [
+              "finish",
+              2458000
+            ]
+          ],
+          "host_barriers": 104,
+          "frame_bytes_read_on_cpu": 0,
+          "bitstream_bytes": 372797
+        },
+        "edit": {
+          "wire_ns": 102300000,
+          "calls_ns": {
+            "build": 13700000,
+            "encode": 911100000
+          },
+          "jobs_ns": {
+            "build": 13016000,
+            "encode": 910301000
+          },
+          "package_write_ns": 236000,
+          "build_stages_ns": [
+            [
+              "from_wire",
+              901000
+            ],
+            [
+              "validate",
+              4472000
+            ],
+            [
+              "typeset",
+              708000
+            ],
+            [
+              "glyph",
+              396000
+            ],
+            [
+              "solve",
+              953000
+            ],
+            [
+              "resolve",
+              1555000
+            ],
+            [
+              "layout",
+              280000
+            ],
+            [
+              "bake",
+              298000
+            ],
+            [
+              "blob",
+              36000
+            ],
+            [
+              "entity",
+              8000
+            ],
+            [
+              "finish",
+              2619000
+            ]
+          ],
+          "host_barriers": 0,
+          "frame_bytes_read_on_cpu": 0,
+          "bitstream_bytes": 377615
+        }
+      },
+      "revision_work": {
+        "changed_positions": 75,
+        "prior_keys": 104,
+        "prior_cache_hits": 104
+      },
+      "files": [
+        {
+          "review_clip_sha256": "936f321d1eb447dff8202188961707215531c336b7ed66681bad32c6d802ebdc",
+          "file_bytes": 374535,
+          "sources": {
+            "rendered": 104,
+            "reused": 227
+          },
+          "readbacks": 104,
+          "cache_readback_bytes": 862617600,
+          "distinct_keys": 104,
+          "key_runs": 104
+        },
+        {
+          "review_clip_sha256": "4fb250c1ce7f74c8ba7fee9d896c43cb18a9d8432c3c217749258893f14d0c6c",
+          "file_bytes": 379353,
+          "sources": {
+            "cached": 104,
+            "reused": 227
+          },
+          "readbacks": 0,
+          "cache_readback_bytes": 0,
+          "distinct_keys": 104,
+          "key_runs": 104
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "file_ns": 1762351676,
+    "verified_ns": 8402128056,
+    "stages": {
+      "builder_s": 0.1018,
+      "build_job_s": 0.015622,
+      "build_stages_s": [
+        [
+          "from_wire",
+          0.001076
+        ],
+        [
+          "validate",
+          0.004223
+        ],
+        [
+          "typeset",
+          0.000669
+        ],
+        [
+          "glyph",
+          0.000303
+        ],
+        [
+          "solve",
+          0.00084
+        ],
+        [
+          "resolve",
+          0.001499
+        ],
+        [
+          "layout",
+          0.000262
+        ],
+        [
+          "bake",
+          0.000247
+        ],
+        [
+          "blob",
+          0.003327
+        ],
+        [
+          "entity",
+          7e-06
+        ],
+        [
+          "finish",
+          0.002451
+        ]
+      ],
+      "package_write_s": 0.000217,
+      "encode_job_s": 0.958927,
+      "frame_bytes_read_on_cpu": 0,
+      "host_barriers": 0
+    },
+    "file_sha256": "936f321d1eb447dff8202188961707215531c336b7ed66681bad32c6d802ebdc"
+  },
+  "versions": {
+    "first": {
+      "clip": {
+        "device": "vulkan NVIDIA L4",
+        "sink": "hardware",
+        "committed": 331,
+        "drained": true,
+        "review_clip_sha256": "936f321d1eb447dff8202188961707215531c336b7ed66681bad32c6d802ebdc",
+        "preset": "master-1080p",
+        "extent": [
+          1920,
+          1080
+        ],
+        "rate": [
+          30,
+          1
+        ],
+        "cache": false,
+        "package_hash": "770375e8b4950a832c9c4e88f86e938ba1b021c06ea74f4bf2c2f0293b2217df",
+        "preset_key": "d8a1776c9b5908172b91ca544e0e72afb8c7dd419f7ad924d7714040983f74da",
+        "render_epoch": "9c2ddfd77f1d904b7b7996913ae0d7a999bb1a09bc29380200419b9b83c4ac4f",
+        "codec": "hevc",
+        "decoded_sha256": "0dc30734804c5d842b41a86eb2d6b0b0fe7c0feb2afa82168963e6e621b3cde7",
+        "file_bytes": 374535,
+        "readbacks": 0,
+        "cache_readback_bytes": 0,
+        "sources": {
+          "rendered": 104,
+          "reused": 227
+        },
+        "distinct_keys": 104,
+        "key_runs": 104,
+        "keys_sha256": "3ff8bda3a8bca7adc1fd17987593bfda4fe8225afdc88ab726424362aba70f22"
+      },
+      "source_sha256": "79f4fe48f018aa47a81b5945d20f7d6b28e4b63ac97b189c70ed5931a7d60310",
+      "decoded_nv12_sha256": "dc9ab83640f8041ef87f0b7d036c58eccd0dcebdc548c49cf7af7c64835081cb",
+      "windows": [
+        {
+          "start": 0,
+          "end": 43,
+          "sha256": "598beeba20375674b90ddc5ef6e1880bdf6557818fbe3583be967d93de841b1c",
+          "passed": true
+        },
+        {
+          "start": 42,
+          "end": 85,
+          "sha256": "a91298e30d4a27841328bdefdf927fc79237a4a537e376f1841196b4e16f7654",
+          "passed": true
+        },
+        {
+          "start": 84,
+          "end": 127,
+          "sha256": "62e843aed8212d8d5f4940dce759785479d5de1d0ff95a8d9cfb400e39729070",
+          "passed": true
+        },
+        {
+          "start": 126,
+          "end": 169,
+          "sha256": "2761f21845d91e8fc222c63bc4f5b32f3e61dbea057538921d07c823c95545df",
+          "passed": true
+        },
+        {
+          "start": 168,
+          "end": 211,
+          "sha256": "f4cefa6b8dfe7c830b4b5b0b5722d071d52333a535c508e02232653f902b03f5",
+          "passed": true
+        },
+        {
+          "start": 210,
+          "end": 253,
+          "sha256": "035247733f7abd55129a4d2e6eaecdd5587057d124c8ddd7b6b8882b6a7f1057",
+          "passed": true
+        },
+        {
+          "start": 252,
+          "end": 295,
+          "sha256": "ad2fb603ae84b97653ca98486550f3491826812fd7e5528b9120993bbf3829cb",
+          "passed": true
+        },
+        {
+          "start": 294,
+          "end": 331,
+          "sha256": "dc33e5b1ef010eba20d65f80f9ff4fb52c9913526aba28f3ddb9a2a065cf7752",
+          "passed": true
+        }
+      ],
+      "all_windows_pass": true
+    },
+    "edit": {
+      "clip": {
+        "device": "vulkan NVIDIA L4",
+        "sink": "hardware",
+        "committed": 331,
+        "drained": true,
+        "review_clip_sha256": "4fb250c1ce7f74c8ba7fee9d896c43cb18a9d8432c3c217749258893f14d0c6c",
+        "preset": "master-1080p",
+        "extent": [
+          1920,
+          1080
+        ],
+        "rate": [
+          30,
+          1
+        ],
+        "cache": false,
+        "package_hash": "aecfc9db15c91b27a8585c6766ab7da6e2cb518753ce89c8a4958e4266cf44ba",
+        "preset_key": "d8a1776c9b5908172b91ca544e0e72afb8c7dd419f7ad924d7714040983f74da",
+        "render_epoch": "9c2ddfd77f1d904b7b7996913ae0d7a999bb1a09bc29380200419b9b83c4ac4f",
+        "codec": "hevc",
+        "decoded_sha256": "6272f6e98a863d1c64cf9f16fe81cf48d56f5eade81b30cbeaada1715723c346",
+        "file_bytes": 379353,
+        "readbacks": 0,
+        "cache_readback_bytes": 0,
+        "sources": {
+          "rendered": 104,
+          "reused": 227
+        },
+        "distinct_keys": 104,
+        "key_runs": 104,
+        "keys_sha256": "f4ad6c07b4b0ace1d93b63944c61cc96d22ccf06be45fa34a1656760f0ed17a8"
+      },
+      "source_sha256": "1e8314ba403ae0e7bd7275bc775f68298e1ad5eda13bc6fcf075e325dcb8c5d0",
+      "decoded_nv12_sha256": "cc0bd00a64328a8ab8b9074673aab90a251048cac726d8d9f51c5a17770a525e",
+      "windows": [
+        {
+          "start": 0,
+          "end": 43,
+          "sha256": "598beeba20375674b90ddc5ef6e1880bdf6557818fbe3583be967d93de841b1c",
+          "passed": true
+        },
+        {
+          "start": 42,
+          "end": 85,
+          "sha256": "3794a1d7b86fd47b726f82df22c3fda374a1044b98ab35db792ba46fd52eb190",
+          "passed": true
+        },
+        {
+          "start": 84,
+          "end": 127,
+          "sha256": "5cc75c084dc16b7bc1aa91ab3ca84ead1d1d0140f6497486859d03a5298f77c8",
+          "passed": true
+        },
+        {
+          "start": 126,
+          "end": 169,
+          "sha256": "f4c9148a80c039b054059c999432ecf69af529bb52387a09425fcb066f5d98dc",
+          "passed": true
+        },
+        {
+          "start": 168,
+          "end": 211,
+          "sha256": "5723fe8fe78454c4532a9410361dde5b949b6fca1fe28417aca3e7a6d0b7d286",
+          "passed": true
+        },
+        {
+          "start": 210,
+          "end": 253,
+          "sha256": "5c49f2548ae3dc5cd664f68088e7fe0acc0c8f9c489195a95dabc6b843d92a62",
+          "passed": true
+        },
+        {
+          "start": 252,
+          "end": 295,
+          "sha256": "ad2fb603ae84b97653ca98486550f3491826812fd7e5528b9120993bbf3829cb",
+          "passed": true
+        },
+        {
+          "start": 294,
+          "end": 331,
+          "sha256": "dc33e5b1ef010eba20d65f80f9ff4fb52c9913526aba28f3ddb9a2a065cf7752",
+          "passed": true
+        }
+      ],
+      "all_windows_pass": true
+    }
+  },
+  "frame_metrics_sha256": "3fa0c98b9d7e162d00a4f1a0cf45a897b1873c13c710f5f2b51b751f916d524d"
+}

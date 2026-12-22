@@ -1,0 +1,41 @@
+{
+  "name": "thin_film",
+  "input_sha256": "2a08b41bc3ce6f037b81d082cda3f55e16a32ff84d0b8f3103f1d8571cb77b32",
+  "movie_sha256": "d6ebbfe6366f9bcb02420f531f9bdcb17ed994604da2825f645d64da2a4c892a",
+  "package_hash": "37aceccb28824ca1ae2910a633d037ab8e5af6bb84a697b3c5188c5168ab5c80",
+  "key_digest": "4c294bddfae2453aed3086cab008b1abcc24c4254629a68116e576f0527f62dc",
+  "reference_to_port": [
+    [
+      467,
+      0,
+      0
+    ],
+    [
+      137,
+      565,
+      0
+    ],
+    [
+      0,
+      8,
+      29
+    ]
+  ],
+  "only_reference_broad": [
+    3,
+    28,
+    369,
+    370,
+    371,
+    374,
+    375,
+    379
+  ],
+  "only_port_broad": [],
+  "ink": {
+    "intersection": 53473022,
+    "union": 70449568,
+    "worst_position": 36,
+    "worst_iou": 0.6819504578039606
+  }
+}

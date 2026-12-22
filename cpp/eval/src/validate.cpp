@@ -307,21 +307,40 @@ bool refuse_spring_reads(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   return ok;
 }
 
+/// Each pair removes an open interval. The domain can descend, but the
+/// endpoints in the vector are always in strictly increasing parameter order.
+bool valid_cuts(const schema::ParametricCurve& c) {
+  const auto* cuts = c.cuts();
+  if (!cuts || cuts->size() == 0) return true;
+  if (cuts->size() % 2 || !std::isfinite(c.t_min()) || !std::isfinite(c.t_max())) return false;
+  double previous = std::min(c.t_min(), c.t_max());
+  for (const double t : *cuts) {
+    if (!std::isfinite(t) || t <= previous) return false;
+    previous = t;
+  }
+  return previous < std::max(c.t_min(), c.t_max());
+}
+
 /// A Path2D's miter limit is finite and at least 1, Cairo's and SVG's range (below 1
 /// means nothing there). Its join and cap are enums, walked at load (reflect.cpp).
-bool check_stroke_styles(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
+bool check_path_attributes(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   bool ok = true;
   each_path(pkg, [&](std::uint32_t i, const schema::Path2D& p) {
+    auto refuse = [&](const std::string& message) {
+      auto& x = d.add(ir::code("PACKAGE_INVALID"), "node " + std::to_string(i) + ": " + message);
+      Context ctx;
+      ctx.node = i;
+      locate(x, pkg, ctx);
+      ok = false;
+    };
+    if (const auto* curve = p.source_as_ParametricCurve(); curve && !valid_cuts(*curve))
+      refuse("ParametricCurve.cuts: supply disjoint (left, right) pairs of finite endpoints, strictly increasing "
+             "and strictly inside the parameter range, or omit the cuts");
     const double limit = p.miter_limit();
     if (std::isfinite(limit) && limit >= 1) return;
     char value[32];  // the shortest form that reads back as `limit`, nan and inf included
     const auto end = std::to_chars(value, value + sizeof value, limit).ptr;
-    ir::Diagnostic& x = d.add(ir::code("PACKAGE_INVALID"), "node " + std::to_string(i) + ": a Path2D's miter_limit is " +
-                                                               std::string(value, end) + "; it must be finite and >= 1");
-    Context ctx;
-    ctx.node = i;
-    locate(x, pkg, ctx);
-    ok = false;
+    refuse("a Path2D's miter_limit is " + std::string(value, end) + "; it must be finite and >= 1");
   });
   return ok;
 }
@@ -1904,7 +1923,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   const schema::Composition* comp = pkg.composition();
   if (comp == nullptr) return true;
   // V2's checks, and the node kinds a trim or a choice may sit on (validate.h).
-  bool members = check_stroke_styles(pkg, diagnostics);
+  bool members = check_path_attributes(pkg, diagnostics);
   members = check_property_kinds(pkg, diagnostics) && members;
   members = check_path_ops(pkg, diagnostics) && members;
   members = check_morphs(pkg, diagnostics) && members;

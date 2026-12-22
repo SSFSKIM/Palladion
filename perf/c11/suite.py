@@ -90,11 +90,24 @@ SHOTS = {
                  "PARA_OPACITY = 0.35", "PARA_OPACITY = 0.5"),
     "projectile": ("illustration", "ap1-u1c03-frames-projectiles", "science-diagrams", 3025, 30,
                    "sampled-tables trail vectors replay", "ball", "C_SUBJECT = YELLOW", "C_SUBJECT = ORANGE"),
+    "impulse": ("illustration", "ap1-u4c01-momentum-impulse", "science-diagrams", 2722, 30,
+                "cart-motion equations morph live-readouts bars flashes holds",
+                "push-force", "PUSH_F = 6.0", "PUSH_F = 5.0"),
+    "squeeze": ("illustration", "apchem-u7c05-le-chatelier-q-vs-k", "science-diagrams", 1933, 30,
+                "baked-collisions reactions compression live-readouts equations flashes",
+                "reaction-halo", "FLASH_LIFE = 0.5", "FLASH_LIFE = 0.8"),
+    "thin_film": ("illustration", "ap2-u14c05-thin-film", "science-diagrams", 1207, 30,
+                  "waves expression-paths refraction morph equations holds",
+                  "inverted-stroke", "FLIP_WIDTH = 7", "FLIP_WIDTH = 10"),
     "standing_wave": ("illustration", "ap2-u14c03-superposition-standing-waves", "science-diagrams", 1518, 30,
                       "sampled-tables expression-paths interference", "sum-width", "SUM_W = 6", "SUM_W = 8"),
+    "classroom": ("3d", "japanese-classroom", "novazeeke-classroom", 300, 30,
+                  "opaque indexed-mesh dolly occlusion holds", "material",
+                  "classroom(revised=False)", "classroom(revised=True)"),
 }
 
-SIDECARS = {"flask": "input.json", "discs": "geometry.json.gz"}
+SIDECARS = {"squeeze": "checkpoints.json", "flask": "input.json", "discs": "geometry.json.gz",
+            "classroom": "geometry.json.gz"}
 
 
 def _inputs(path):
@@ -111,7 +124,10 @@ def _inputs(path):
 
 # Same source movie, frame count and revision, independent staged bytes.
 # Never change the input digest of a historical study when adding a cut.
-NATIVE_CUTS = {"recap_native": "recap"}
+NATIVE_CUTS = {name + "_native": name for name in (
+    "recap", "area_scale", "row_swap", "standing_wave", "mvt", "tangent", "linearity",
+    "tetrahedron", "projectile",
+)}
 
 
 def catalog(names):
@@ -121,6 +137,10 @@ def catalog(names):
     shots, gaps = [], {}
     for name, timeline in zip(names, timelines, strict=True):
         family, project, asset, frames, fps, features, edit_name, old, new = SHOTS[timeline]
+        if name == "standing_wave_native":
+            features = "phase-tracker expression-paths interference"
+        elif name == "projectile_native":
+            features = "expression-paths trail vectors replay"
         source = "examples" if project == "examples" else "perf/c11/library"
         folder = ROOT/source/timeline
         script = (folder/"native" if name in NATIVE_CUTS else folder)/"scene.py"
@@ -159,10 +179,10 @@ def edit(shot, dest):
     dest.write_text(source.replace(old, new))
 
 
-def _build(shot, dest, out, env):
+def _build(shot, dest, out, env, *, args=()):
     from palladion.ir import container, schema_fb as fb
 
-    proc = subprocess.run([sys.executable, str(dest), "--build", "--no-cache", "--out", str(out)],
+    proc = subprocess.run([sys.executable, str(dest), *args, "--build", "--no-cache", "--out", str(out)],
                           env=env, cwd=ROOT, capture_output=True, timeout=180)
     evidence.require(proc.returncode != 4, "missing locked asset")
     evidence.require(proc.returncode == 0, f"scene build exit {proc.returncode}")

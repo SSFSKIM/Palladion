@@ -11,12 +11,15 @@ else:
 require = evidence.require
 
 
-def _series(plan, rows):
+def _series(plan, rows, *, seeded=False):
     report = evidence.judge(plan, rows)
     require(not report["gaps"], "incomplete or invalid sitting")
-    pair, = report["comparisons"]
+    expected = ([("redraw", "seed-redraw"), ("redraw", "seed-read"), ("seed-redraw", "seed-read")]
+                if seeded else [("redraw", "write-cache")])
+    require([(p["control"], p["candidate"]) for p in report["comparisons"]] == expected,
+            "unexpected revision comparisons")
+    pair = report["comparisons"][0]
     require(pair["provenance"] == "implementation" and pair["case"]["cache"] == "cold-then-revise"
-            and pair["control"] == "redraw" and pair["candidate"] == "write-cache"
             and plan["spec"]["mode"] == "same-executable", "expected the paired revision pilot")
     first = rows[0]
     evidence._text(first, "validated_run quiet_run")
@@ -56,9 +59,9 @@ def compare(base, head):
                 case=before["case"], base=a, head=b, **identity)
 
 
-def _size_point(records, height):
+def _size_point(records, height, *, seeded=False):
     plan, rows = records
-    data, _ = _series(plan, rows)
+    data, _ = _series(plan, rows, seeded=seeded)
     case, = plan["spec"]["cases"]
     first = rows[0]
     require(case["extent"] == [height*16//9, height] and case["sink"] == "hardware"

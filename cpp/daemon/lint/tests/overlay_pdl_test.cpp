@@ -358,6 +358,32 @@ TEST(OverlayPdl, ExactReferenceRendersWhereTheFrameSays) {
   EXPECT_EQ(ref::to_code(img.at(85, 30)[3]), 255);  // opaque over the background
 }
 
+TEST(OverlayPdl, OnlyOffGridPaintUsesTheFloatEncoding) {
+  Snapshot s;
+  const float code = 128.f / 255.f;
+  s.draw(square(), {code, 1, 0, .33f});
+  EXPECT_EQ(s.pdl_bytes().at(4), 1);
+  const float near = std::nextafter(code, 1.f);
+  Snapshot boundary;
+  boundary.draw(square(), {near, 0, 0, 1});
+  EXPECT_EQ(boundary.pdl_bytes().at(4), 2);
+  EXPECT_EQ(boundary.pdl().paints.at(0).geom[0], near);
+  s.draw(Outline().move(0, 1).line(1, 1).line(1, 2).line(0, 2).close(), {near, .3f, 1, .5f}, .5f);
+  EXPECT_EQ(s.pdl_bytes().at(4), 2);
+  auto dl = s.pdl();
+  ASSERT_EQ(dl.paints.size(), 2u);
+  EXPECT_EQ(dl.paints[0].kind, 0u);
+  EXPECT_EQ(dl.paints[0].rgba[0], 128);
+  EXPECT_EQ(dl.paints[1].kind, 3u);
+  EXPECT_EQ(dl.paints[1].geom[0], near);
+  EXPECT_EQ(dl.paints[1].geom[1], .3f);
+  EXPECT_EQ(dl.paints[1].geom[3], 1.f);
+  EXPECT_EQ(dl.nodes[1].opacity, .25f);
+  dl.nodes[0].opacity = 0;
+  const auto img = ref::render_exact(dl, 0, 1.0);
+  EXPECT_EQ(img.at(85, 30)[1], .3f * .25f);
+}
+
 TEST(OverlayPdl, Refusals) {
   {
     Snapshot s;
@@ -371,21 +397,12 @@ TEST(OverlayPdl, Refusals) {
   }
   {
     Snapshot s;
-    s.draw(square(), {0.3f, 0, 0, 1});  // 76.5: not a code
+    s.draw(square(), {0.3f, -0.1f, 0, 1});
     EXPECT_THROW(s.pdl_bytes(), std::invalid_argument);
   }
   {
     Snapshot s({0.5f, 0, 0});
     EXPECT_THROW(s.pdl_bytes(), std::invalid_argument);
-  }
-  {
-    // One float32 step from 128 / 255: off the grid PDL stores, though within 1e-3 of a code.
-    Snapshot s;
-    s.draw(square(), {std::nextafter(float(128 / 255.0), 1.f), 0, 0, 1});
-    EXPECT_THROW(s.pdl_bytes(), std::invalid_argument);
-    Snapshot t;
-    t.draw(square(), {float(128 / 255.0), 0, 0, 1});
-    EXPECT_NO_THROW(t.pdl_bytes());
   }
   {
     // A fill 2^25 pixels out (10 px a unit): beyond the int range pld-exact's bounds can take.

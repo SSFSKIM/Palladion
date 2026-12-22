@@ -31,8 +31,9 @@ struct Producers {
 class FrameContext final : public CompositeFrame {
  public:
   FrameContext(std::shared_ptr<const scene::FrameDescription> d, const schema::PresetSettingsT& s,
-               ResourceFn lookup = {}, Producers data = {}, const Footprint& bounds = {}, bool restrict = false)
-      : CompositeFrame(d ? *d : throw std::invalid_argument("missing frame description"), s, bounds, restrict),
+               ResourceFn lookup = {}, Producers data = {}, const Footprint& bounds = {}, bool restrict = false,
+               OverlaySource source = OverlaySource::Unknown)
+      : CompositeFrame(d ? *d : throw std::invalid_argument("missing frame description"), s, bounds, restrict, source),
         description(std::move(d)), settings(s), resources(std::move(lookup)), producers(std::move(data)) {}
 
   // Pass this base pointer for both InstanceContext::frame and frame_at.

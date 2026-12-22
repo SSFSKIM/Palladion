@@ -6,6 +6,11 @@ evidence separate from the [executable library](library/README.md),
 The [full narrated revision](panel/ripple.md) measures work through
 actual file assembly and verification, not time from a Palladion scene.
 
+[Replay the four native file trials](confidence.md#how-much-faster-does-an-inner-clock-look)
+with `tools/env python3 -B -m perf.c11.endpoints`. On the same files,
+counting only the daemon encode job overstates the delivered position
+rate by 15–94%. This comparison uses no GPU timestamps.
+
 The [native revision panel](native-panel.md) measures six silent
 examples and their edits, including duration changes. Its ordered CPU
 keys, solved timings and 1080p overlay digests are separate from the
@@ -140,6 +145,11 @@ does render fresh work while encoding. It provides a decoded quality
 record, not an isolated timing. See [quality and delivery](quality.md).
 
 ## One paired revision
+
+For the [word-cue retime](cue.md), use the special `unroll` workload,
+not the historical `circle_area` title edit. It compares direct redraw
+with paying for the first write and reading or bypassing that cache
+on the edit. No observed write is expected on an all-hit revision.
 
 [Measured delivery and cache attribution](delivery.md): two completed
 1080p experiments on a second L4. Neither is a reference-machine baseline.
@@ -318,6 +328,33 @@ A single local edit does not estimate warm sheet latency under master load
 or how often actual projects hit this cache. Identical decoded hashes are
 a deliberately strict first control; investigate a nondeterministic codec
 before comparing rates, rather than accepting unequal images on trust.
+
+### Archiving a measured revision
+
+For a pilot with `--decode-quality` in validation and a verified original,
+use the accepted collection and its corresponding validation directory.
+This supports redraw vs write-cache, or redraw alongside both seeded
+controls (populate then ignore, populate then read). A seeded-only
+comparison has no direct original and cannot use this join.
+
+```sh
+tools/env python3 -B -m perf.c11.revision_archive "$RESULT" \
+  "$CHECK/$ROLE/c11-revision-check/artifacts/decode-quality" "$NEW_DIRECTORY"
+```
+
+This offline step binds both validation clips to the measured files,
+checks each K4 window's digest and the overlap, and preserves the
+incoming temporal difference at each join. It retains failures rather
+than turning a series of window verdicts into a whole-clip pass.
+`receipt.json` records the per-take route counts, file hashes, stage
+clocks, verification probe and the digest of `frames.json.gz` (the
+original and edit position series). Distinguish matching decoded samples
+from identical containers. Inspect the extract before publishing; keep
+the gate logs and observations separately. A compact receipt cannot
+attest isolation, re-decode a movie or reproduce an independent render.
+
+The [native cube comparison](cube4k/README.md) uses these receipts
+at two resolutions with a single frozen forecast.
 
 ## Lossless closed-part comparison (offline reader only)
 

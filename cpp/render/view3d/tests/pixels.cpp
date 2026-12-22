@@ -17,6 +17,7 @@
 #include "closedform_render.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/gpu/trace.h"
+#include "plane_proxy.h"
 #include "pressure_graph.h"
 #include "forecast.h"
 #include "cold.h"
@@ -106,7 +107,7 @@ struct Capture {
   }
 };
 
-enum class Shot { Workload, NoOverlay, Movers, Frozen };
+enum class Shot { Workload, NoOverlay, Movers, Frozen, InkMovers, InkStatic };
 
 std::vector<std::uint8_t> snapshot(const perf::w3d::Workload& scene, Shot shot, U frame = 17) {
   auto bytes = scene.snapshot(frame);
@@ -115,10 +116,10 @@ std::vector<std::uint8_t> snapshot(const perf::w3d::Workload& scene, Shot shot, 
   if (shot != Shot::NoOverlay) {
     snap->view->steps.resize(1);
     for (auto& card : snap->tier1->cards) card->plane.resize(1);
-    if (shot == Shot::Frozen)
+    if (shot == Shot::Frozen || shot == Shot::InkStatic)
       for (auto& draw : snap->tier1->draws) draw->model.resize(1);
   }
-  {
+  if (shot != Shot::InkMovers && shot != Shot::InkStatic) {
     snap->overlay->steps.resize(1);
     snap->overlay->steps.front()->draws.clear();
   }
@@ -266,6 +267,9 @@ void fixture(Registry& r, const scene::FrameDescription& desc, const Overlay& y,
   for (auto cls : i.classes) ASSERT_TRUE(r.prefer(i.kind, cls, {i.id}, &why)) << why;
 }
 
+// Keep the synthetic step marker in the real progress-bar strip so the
+// recording-only input also respects the locality proof.
+constexpr U marker_word = (173 * width + 50) * 4;
 void trace_inputs(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Instance& instance, const Plan& plan, bool overlay) {
   const auto& u = instance.units.front();
   const auto& wiring = plan.nodes[plan.picture].wiring[1];
@@ -278,7 +282,7 @@ void trace_inputs(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Ins
       auto b = trace.bytes(rec, i);
       ASSERT_EQ(b.size(), count * 16);
       U mark;
-      std::memcpy(&mark, b.data(), sizeof mark);
+      std::memcpy(&mark, b.data() + marker_word * sizeof(U), sizeof mark);
       EXPECT_EQ(mark, k + 1);
       ++checked;
     }
@@ -292,7 +296,35 @@ void trace_inputs(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Ins
   }
 }
 
-enum class Fold { Whole, Swept };
+// A private implementation identity: never publish a changed picture
+// under the ordinary view key. Only replace the quad in the CPU upload.
+void register_plane_trial(Registry& r) {
+  Registry base = r;
+  register_view3d(base);
+  for (const auto& item : base.implementations()) {
+    if (item->kind != "engine.view3d") continue;
+    auto copy = *item;
+    copy.id += ".plane";
+    copy.exec.cpu = [prepare = item->exec.cpu](const CpuContext& c) {
+      prepare(c);
+      const auto& frame = regions::FrameContext::from(c.frame);
+      const auto& p = frame.producers.view->view3d;
+      auto glyphs = plane_trial::plane_boxes(p, frame.width(), frame.height());
+      // Slot 2 is the stock glyph stream; check the whole source before
+      // replacing it so a layout change cannot corrupt a different slot.
+      const auto bytes = p.glyphs.size() * sizeof(CardGlyph);
+      if (!glyphs || c.stream.size() <= 2 || c.stream[2].size() != bytes ||
+          std::memcmp(c.stream[2].data(), p.glyphs.data(), bytes) != 0)
+        throw std::logic_error("unexpected affine card trial input");
+      std::memcpy(c.stream[2].data(), glyphs->data(), bytes);
+    };
+    std::string error;
+    ASSERT_TRUE(r.add_implementation(copy, &error)) << error;
+    for (auto cls : copy.classes) ASSERT_TRUE(r.prefer(copy.kind, cls, {copy.id}, &error)) << error;
+  }
+}
+
+enum class Fold { Whole, Swept, Tier0 };
 enum class Arithmetic { Pinned, Default };
 
 // Under-size one real node pool for one view, not its output or its
@@ -390,6 +422,7 @@ struct Cycle {
   bool early_test = false, requested = false;
   bool capture_large = false;
   U group_limit = 0;
+  bool plane_proxy = false;
 };
 
 A node_capacity(const Work& w) {
@@ -740,6 +773,8 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   } else if (control) {
     ASSERT_NE(trace, nullptr);
     ASSERT_NO_FATAL_FAILURE(testing::register_undeclared(r));
+  } else if (cycle.plane_proxy) {
+    ASSERT_NO_FATAL_FAILURE(register_plane_trial(r));
   } else {
     register_view3d(r, storage, counts);
   }
@@ -793,7 +828,8 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   resolver.policy = [](const ProductRequest&) { return Answer::Keep; };
   LocalCapacityTable capacities;
   // A wiring test, not the overflow test. A non-fitting report fails this control.
-  const auto impl = view_implementation(d.deviceClass(), counts);
+  std::string impl = view_implementation(d.deviceClass(), counts);
+  if (cycle.plane_proxy) impl += ".plane";
   capacities.learn({"engine.view3d", impl, "nodes", resolved->key}, count * 16);
   capacities.learn({"engine.view3d", impl, "edges", resolved->key}, count);
   // Pre-size the comparison, as for nodes and edges. Growth and replay
@@ -808,7 +844,25 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
     regions::WorkerScope scope(nullptr, &shapes);
     data.view = std::make_shared<const FrameData>(source, s, resources, meshes);
   }
-  const regions::FrameContext view(source, s, resources, data, footprint(data.view), fold == Fold::Swept);
+  const bool ink = fold == Fold::Tier0;
+  const regions::FrameContext view(source, s, resources, data, footprint(data.view), fold != Fold::Whole,
+                                   ink ? regions::OverlaySource::Tier0 : regions::OverlaySource::Unknown);
+  if (ink) {
+    ASSERT_EQ(desc.overlay.size(), steps);
+    ASSERT_EQ(view.local(), desc.view->steps.size() == 1);
+    if (view.local()) {
+      if (scene::scene3_steps(desc) == 1) EXPECT_EQ(view.active(), width / 8);
+      // Every packed word must actually hold on the tiles the fold skips.
+      ASSERT_EQ(y.records.size(), count * 4 * steps);
+      for (U pixel = 0; pixel < count; ++pixel) {
+        const U tile = (pixel / width / 8) * (width / 8) + pixel % width / 8;
+        if (view.tiles()[tile]) continue;
+        for (U k = 1; k < steps; ++k)
+          if (std::memcmp(y.records.data() + pixel * 4, y.records.data() + (k * count + pixel) * 4, 16))
+            FAIL() << "overlay changed outside the union at pixel " << pixel << " step " << k;
+      }
+    }
+  }
   InstanceContext ctx;
   ctx.graph = &*built.graph;
   ctx.canonical = &canon;
@@ -857,7 +911,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
     const bool expect_split = cut || (large && d.deviceClass() == gpu::DeviceClass::AppleTile);
     ASSERT_EQ(split, expect_split ? u.judged.size() : 0u);
   }
-  if (fold == Fold::Swept) {
+  if (fold == Fold::Swept || (ink && view.local())) {
     ASSERT_TRUE(view.local());
     ASSERT_GT(view.active(), 0u);
     // Only recorded work has sizes. An earlier colour-only draft for
@@ -872,7 +926,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
     ASSERT_NE(slot, slots.end());
     const auto runs = work.sizes.slots.at(slot - slots.begin());
     EXPECT_EQ(runs, view.run_bytes());
-    EXPECT_LT(runs, pixels * 32);
+    EXPECT_LT(runs, pixels * (ink ? 64u : 32u));
   }
   std::cout << "composite: " << view.active() << " active tiles, " << view.run_bytes()
             << " run bytes, unit reservation " << u.reservation.total() << "\n";
@@ -940,9 +994,38 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   }
 }
 
+void check_card_support(gpu::Device& d, gpu::trace::TraceDevice* trace) {
+  TestStore cache(d);
+  ShapeCache shapes;
+  const auto desc = plane_trial::squares(width, height);
+  ASSERT_FALSE(scene::validate_description(*desc, steps).has_errors());
+  for (bool proxy : {false, true}) {
+    Result result;
+    ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, {}, cache, shapes, {}, result, Fold::Whole,
+                                      Arithmetic::Pinned, false, false, {.plane_proxy = proxy}));
+    if (trace) continue;
+    constexpr U codes[] = {0, 69, 69, 96, 69};
+    constexpr bool picked[] = {false, true, false, true, false};
+    for (U i = 0; i < count; ++i) {
+      int k = -1;
+      if (i / width == height / 2) {
+        const int x = int(i % width) - int(width / 2) + 8;
+        if (x >= 0 && x <= 16 && x % 4 == 0) k = x / 4;
+      }
+      const U code = k < 0 ? 0 : proxy ? 96 : codes[k];
+      const U id = k >= 0 && (proxy || picked[k]) ? 42u + U(k) : 0u;
+      if (result.entity[i] != id || result.rgba8[4*i] != code || result.rgba8[4*i+1] != code ||
+          result.rgba8[4*i+2] != code || result.rgba8[4*i+3] != 255)
+        FAIL() << "plane=" << proxy << " pixel=" << i << " code=" << U(result.rgba8[4*i])
+               << " expected=" << code << " ID=" << result.entity[i] << " expected=" << id;
+    }
+  }
+}
+
 // The producer still renders all eight 3D views. Change only how their
 // pixels are combined, and compare before the output transform as well.
 void check_movers(gpu::Device& d, gpu::trace::TraceDevice* trace) {
+  ASSERT_NO_FATAL_FAILURE(check_card_support(d, trace));
   const perf::w3d::Workload workload;
   const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
   const auto bytes = snapshot(workload, Shot::Movers);
@@ -1486,6 +1569,30 @@ TEST(ViewControl, FourMoversWithFixedCameraAndCards) {
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
+// The camera and card variants change only the backdrop. Verify the
+// captured Tier 0 sections still correspond to every replayed step.
+void check_ink(gpu::Device& d, gpu::trace::TraceDevice* trace, const perf::w3d::Workload& workload,
+               const scene::FrameDescription& original, const ResourceFn& resources,
+               TestStore& cache, ShapeCache& shapes, const Overlay& y) {
+  for (const auto shot : {Shot::InkStatic, Shot::InkMovers}) {
+    SCOPED_TRACE(U(shot));
+    ir::Diagnostics diagnostics;
+    const auto bytes = snapshot(workload, shot);
+    const auto desc = scene::describe_snapshot(bytes, diagnostics);
+    ASSERT_TRUE(desc);
+    ASSERT_FALSE(scene::validate_description(*desc, steps).has_errors());
+    ASSERT_EQ(scene::scene3_steps(*desc), shot == Shot::InkStatic ? 1u : steps);
+    ASSERT_EQ(desc->view->frame_size, original.view->frame_size);
+    ASSERT_EQ(desc->overlay.size(), steps);
+    ASSERT_EQ(original.overlay.size(), steps);
+    for (U k = 0; k < steps; ++k) ASSERT_EQ(desc->overlay[k]->hash, original.overlay[k]->hash);
+    Result whole, local;
+    ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, y, whole));
+    ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, y, local, Fold::Tier0));
+    if (!trace) ASSERT_NO_FATAL_FAILURE(exact(whole, local));
+  }
+}
+
 void check_legacy() {
   // Never compare a trace or a software executor with a native reference.
 #ifdef __APPLE__
@@ -1540,6 +1647,12 @@ void check_legacy() {
     ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, y, actual));
     ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, y, repeat));
     compare_pixels(actual, repeat);
+    if (with_overlay) {
+      Result orbit;
+      ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, y, orbit, Fold::Tier0));
+      ASSERT_NO_FATAL_FAILURE(exact(actual, orbit));
+      ASSERT_NO_FATAL_FAILURE(check_ink(*d, nullptr, workload, *desc, resources, cache, shapes, y));
+    }
     Result sliced;
     ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, y, sliced,
                                       Fold::Whole, Arithmetic::Pinned, true));
@@ -1581,7 +1694,8 @@ TEST(ViewControlTrace, EveryCapturedStepReachesItsOwnUpload) {
   ASSERT_EQ(desc->overlay.size(), steps);
   Overlay y;
   y.ids.assign(count, 42);
-  for (U i = 0; i < steps; ++i) y.records.insert(y.records.end(), count * 4, i + 1);
+  y.records.resize(steps * count * 4);
+  for (U i = 0; i < steps; ++i) y.records[i * count * 4 + marker_word] = i + 1;
   for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
     auto trace = gpu::trace::TraceDevice::create(cls);
     auto& d = trace->device();
@@ -1591,6 +1705,7 @@ TEST(ViewControlTrace, EveryCapturedStepReachesItsOwnUpload) {
     ASSERT_NO_FATAL_FAILURE(run_graph(d, trace.get(), desc, resources, cache, shapes, y, result));
     ASSERT_NO_FATAL_FAILURE(run_graph(d, trace.get(), desc, resources, cache, shapes, y, result,
                                       Fold::Whole, Arithmetic::Pinned, true));
+    ASSERT_NO_FATAL_FAILURE(check_ink(d, trace.get(), workload, *desc, resources, cache, shapes, y));
     EXPECT_EQ(d.errorCount(), 0u);
     EXPECT_EQ(trace->lifetimeViolations(), 0u);
   }

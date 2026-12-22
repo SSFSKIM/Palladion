@@ -1,0 +1,174 @@
+{
+  "versions": {
+    "mvt": {
+      "edit_sha256": "3d117dfe4321b546c6e0ea09971ad2f1cd61e07b452158bab9fcc34fc52e5abf",
+      "original": {
+        "package_hash": "fe5ba3a61efcc5c98e99e79855612f74445c5fe34bd99276a738539989d06f3b",
+        "schema_version": 34,
+        "positions": 2115,
+        "nodes": {
+          "Group": 2,
+          "Path2D": 47,
+          "Equation": 14,
+          "Glyph": 162,
+          "Text": 5,
+          "Tracker": 12
+        },
+        "blobs": 0,
+        "key_digest": "b3fa159dfb743ed69a453b65c0576235c6ae3e9d754756cc6a61492888ead5c9",
+        "distinct": 1766,
+        "runs": 1766,
+        "eight_step_digest": "0ee75937987a867870b7a371ba0d7a570638db2b2b15f539fac2496cb8f46a45"
+      },
+      "edit": {
+        "package_hash": "5e3bdfce17a7f3cdc34cfbbfc4ab4cb948b1c2dcc31eace51cdb7fb818d5991e",
+        "schema_version": 34,
+        "positions": 2115,
+        "nodes": {
+          "Group": 2,
+          "Path2D": 47,
+          "Equation": 14,
+          "Glyph": 162,
+          "Text": 5,
+          "Tracker": 12
+        },
+        "blobs": 0,
+        "key_digest": "9fd148f00feebaaac1980ecf9c52c5b4e05b3491c974377ccc5e606159b57bef",
+        "distinct": 1766,
+        "runs": 1766,
+        "eight_step_digest": "6707893c9c8db2ba0c743ca8915261ca31998dce89d507a9ea6cb9d45501c094"
+      },
+      "revision": {
+        "one": {
+          "changed": 460,
+          "changed_ranges": [
+            [
+              1655,
+              2115
+            ]
+          ],
+          "shared_distinct": 1350,
+          "new_distinct": 416
+        },
+        "eight": {
+          "changed": 461,
+          "changed_ranges": [
+            [
+              1654,
+              2115
+            ]
+          ],
+          "shared_distinct": 1351,
+          "new_distinct": 418
+        }
+      }
+    },
+    "mvt_native": {
+      "edit_sha256": "ad5e07b6b42d6a7a282cf0c65722f6fbc793f1546753221dd20c3a9164034b1d",
+      "original": {
+        "package_hash": "f59156f3db41bd7c3ee1d942ea272775552096e9f2fcfc24a7a43d7b06479016",
+        "schema_version": 34,
+        "positions": 2115,
+        "nodes": {
+          "Group": 2,
+          "Path2D": 47,
+          "Equation": 14,
+          "Glyph": 162,
+          "Text": 5,
+          "Tracker": 12
+        },
+        "blobs": 0,
+        "key_digest": "b3fa159dfb743ed69a453b65c0576235c6ae3e9d754756cc6a61492888ead5c9",
+        "distinct": 1766,
+        "runs": 1766,
+        "eight_step_digest": "0ee75937987a867870b7a371ba0d7a570638db2b2b15f539fac2496cb8f46a45"
+      },
+      "edit": {
+        "package_hash": "f2bfb1777b586131c67dc09b807d24ca4689cd1a85c777723732aa97154f0058",
+        "schema_version": 34,
+        "positions": 2115,
+        "nodes": {
+          "Group": 2,
+          "Path2D": 47,
+          "Equation": 14,
+          "Glyph": 162,
+          "Text": 5,
+          "Tracker": 12
+        },
+        "blobs": 0,
+        "key_digest": "9fd148f00feebaaac1980ecf9c52c5b4e05b3491c974377ccc5e606159b57bef",
+        "distinct": 1766,
+        "runs": 1766,
+        "eight_step_digest": "6707893c9c8db2ba0c743ca8915261ca31998dce89d507a9ea6cb9d45501c094"
+      },
+      "revision": {
+        "one": {
+          "changed": 460,
+          "changed_ranges": [
+            [
+              1655,
+              2115
+            ]
+          ],
+          "shared_distinct": 1350,
+          "new_distinct": 416
+        },
+        "eight": {
+          "changed": 461,
+          "changed_ranges": [
+            [
+              1654,
+              2115
+            ]
+          ],
+          "shared_distinct": 1351,
+          "new_distinct": 418
+        }
+      }
+    }
+  },
+  "migration": {
+    "original": {
+      "one": {
+        "changed": 0,
+        "changed_ranges": [],
+        "shared_distinct": 1766,
+        "new_distinct": 0
+      },
+      "eight": {
+        "changed": 0,
+        "changed_ranges": [],
+        "shared_distinct": 1769,
+        "new_distinct": 0
+      },
+      "overlay_1080p_one_step": {
+        "positions": 0,
+        "equal": 0,
+        "pixels": 0,
+        "cells": 0
+      },
+      "peak_pixels": 0
+    },
+    "edit": {
+      "one": {
+        "changed": 0,
+        "changed_ranges": [],
+        "shared_distinct": 1766,
+        "new_distinct": 0
+      },
+      "eight": {
+        "changed": 0,
+        "changed_ranges": [],
+        "shared_distinct": 1769,
+        "new_distinct": 0
+      },
+      "overlay_1080p_one_step": {
+        "positions": 0,
+        "equal": 0,
+        "pixels": 0,
+        "cells": 0
+      },
+      "peak_pixels": 0
+    }
+  }
+}
