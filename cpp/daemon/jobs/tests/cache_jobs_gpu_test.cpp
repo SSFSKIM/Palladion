@@ -512,7 +512,7 @@ TEST(CacheJobsGpu, AFailedChunkLeavesTheOnesBeforeIt) {
 }
 
 // While the frame loop makes a video, it draws the pictures asked for beside it too, and neither changes the other: what a
-// picture shows, and every byte of the video.
+// picture shows, and every frame of the video.
 TEST(CacheJobsGpu, PicturesBesideTheLoopsVideoAreTheLoops) {
   if (!have_device()) GTEST_SKIP();
   Scene film(sliding_square(1500)), edit(two_beats());
@@ -555,11 +555,19 @@ TEST(CacheJobsGpu, PicturesBesideTheLoopsVideoAreTheLoops) {
   ASSERT_TRUE(ids->outcome()->ok()) << diagnostics(ids->outcome());
   EXPECT_NE(ids->render_epoch()->str(), plan->render_epoch()->str());
   film.chunk_encode(*plan, alone, "loop");
+  // The frames of a chunk's file, each as its hash: a Matroska file has an id of its own.
+  const auto shown = [&](const fs::path& file) {
+    const fs::path out = film.daemon.dir / "frames.md5";
+    const media::RunResult r = media::run(media::pinnedTool("ffmpeg"), {"-v", "error", "-y", "-i", file.string(), "-f", "framemd5",
+                                                                       out.string()});
+    EXPECT_EQ(r.status, 0) << r.err;
+    return text_of(out);
+  };
   std::size_t files = 0;
   for (const auto& e : fs::recursive_directory_iterator(alone))
     if (e.is_regular_file() && e.path().extension() == ".mkv") {
       ++files;
-      EXPECT_EQ(bytes_of(beside / fs::relative(e.path(), alone)), bytes_of(e.path())) << e.path();
+      EXPECT_EQ(shown(beside / fs::relative(e.path(), alone)), shown(e.path())) << e.path();
     }
   EXPECT_EQ(files, plan->chunks()->size());
 }
