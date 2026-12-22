@@ -16,6 +16,7 @@ import pytest
 
 from palladion.core import Glyph, Tracker
 from palladion.core.nodes import ReadTarget
+from palladion.glyphs.typeset import UnseenColorWarning
 from palladion.expr import Expr, Op, replace_leaves, time
 from palladion.mobject import ValueTracker, VGroup
 from palladion.tex import DecimalNumber, Integer, Variable
@@ -446,7 +447,7 @@ def test_a_plain_read_does_not_hold_back_a_widening(fake) -> None:
         e.set_value(-12345.678)
 
 
-def test_a_live_colour_reaches_every_digit_and_on_the_numbers_own_node_is_refused(fake) -> None:
+def test_a_live_colour_reaches_every_digit_and_on_the_numbers_own_node_is_warned_of(fake) -> None:
     """The number's node draws nothing: what is set on it alone would change nothing in the picture."""
     t = ValueTracker(0)
     mixed = interpolate_color(RED, BLUE, t.value)
@@ -456,6 +457,6 @@ def test_a_live_colour_reaches_every_digit_and_on_the_numbers_own_node_is_refuse
     assert all(isinstance(g.node.base("fill_color")[0], Expr) for g in d._glyphs)
     e = DecimalNumber(t.value)
     e.node.fill_color = mixed
-    with pytest.raises(ValueError, match=r"DecimalNumber: its node's fill_color follows a value, but the node draws "
-                                         r"nothing.*`mob\.set_color\(\.\.\.\)`"):
+    with pytest.warns(UnseenColorWarning, match=r"DecimalNumber: its node's fill_color follows a value, but the node "
+                                                r"draws nothing.*`mob\.set_color\(\.\.\.\)`"):
         e._hand_over()
