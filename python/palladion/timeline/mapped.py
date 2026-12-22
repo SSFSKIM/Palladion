@@ -445,7 +445,7 @@ class _Before:
 
     def __init__(self, compiler, cuts, now, interval, live, drawings):
         self.compiler, self.cuts, self.now, self.interval = compiler, cuts, now, interval
-        self.live = live  # {(id(node), property)}: the live places this instant edits
+        self.live = live  # {(id(node), property)}: the live places this instant edits, or a later one of its frame
         self.drawings = drawings or (lambda r: [r.node])
         self.copies = {}
 
@@ -476,7 +476,12 @@ class _Before:
         return iv is self.interval or self.cuts.follows(iv, self.interval)
 
     def _changed(self, node, prop, but=None) -> bool:
-        return (id(node), prop) in self.live or any(c is not but and self._late(c.interval) for c in node.clips(prop))
+        clips = node.clips(prop)
+        if (id(node), prop) in self.live or any(c is not but and self._late(c.interval) for c in clips):
+            return True
+        # An earlier step of the frame gives way to this instant's own (`_compose`): the copy keeps it.
+        return any(c.interval is self.interval for c in clips) and any(
+            self.cuts.follows(self.interval, c.interval) for c in clips)
 
     def _reached(self, r, but, seen) -> bool:
         """Whether a step of the instant other than `but` moves what `r` reads."""
@@ -561,6 +566,13 @@ class _Before:
     def _rewire(self, old, node) -> None:
         """Makes a copy follow what the original does as the instant finds it, and an earlier
         instant's clip, whose captures leave out only the clip itself, capture the copy."""
+        within = {id(n): self.copies[id(n)] for n in _subtree(old) if id(n) in self.copies}
+
+        def carried(e):  # what the clip moves besides its own node: an owner's items
+            if e.op == X.Op.Read and e.owner.captured and id(e.owner.node) in within:
+                r = e.owner
+                return X.read(replace(r, node=within[id(r.node)], frame=r.frame and within.get(id(r.frame), r.frame)))
+
         def before(v):
             exprs = v if isinstance(v, tuple) else (v,)
             if not any(isinstance(e, X.Expr) for e in exprs):
@@ -578,9 +590,7 @@ class _Before:
                 v = getattr(clip, name)
                 if isinstance(v, tuple) and any(isinstance(e, X.Expr) for e in v):
                     if id(clip.interval) in self.compiler.brief:
-                        v = X.replace_leaves(v, lambda e: X.read(replace(e.owner, node=node))
-                                             if e.op == X.Op.Read and e.owner.captured and e.owner.node is old
-                                             and e.owner.frame is None else None)
+                        v = X.replace_leaves(v, carried)
                     setattr(clip, name, before(v))
 
     def _holder(self, owner):
@@ -664,7 +674,9 @@ class Maps:
                 given = [X.lift(_components(base(n, p))[i]) for n, p, i in inputs]
                 made.append((c.node, c.prop, tuple(map(X.lift, expr)), given))
             if id(iv) in compiler.brief:
-                before = _Before(compiler, cuts, now, iv, {(id(c.node), c.prop) for _, c, _, _ in edits}, drawings)
+                live = {(id(c.node), c.prop) for x, es in self.edits.values()
+                        if x is iv or cuts.follows(x, iv) for _, c, _, _ in es}
+                before = _Before(compiler, cuts, now, iv, live, drawings)
                 made = [(node, prop, before.expr(expr), given) for node, prop, expr, given in made]
                 for _, clip in clips:
                     before.take(clip)
@@ -689,7 +701,12 @@ class Maps:
         listed; those that overlap move different bindings (`_check_order`)."""
         out = {k: (iv, edits, []) for k, (iv, edits) in self.edits.items()}
         if compiler.brief:
-            for node in _subtree(compiler.core.root):
+            tops = {id(compiler.core.root): compiler.core.root}  # and what presence has yet to place (a new shape)
+            for node, _ in compiler.touched.values():
+                while node.parent is not None:
+                    node = node.parent
+                tops.setdefault(id(node), node)
+            for node in (n for top in tops.values() for n in _subtree(top)):
                 for c in node.clips():
                     if id(c.interval) in compiler.brief and c.prop is not Node.visible:
                         out.setdefault(id(c.interval), (c.interval, [], []))[2].append((node, c))

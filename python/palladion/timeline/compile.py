@@ -2480,8 +2480,9 @@ class Compiler(PresenceMixin):
         maps = by is not None and len(writers) == 1 and mapped.maps(writers[0], prop)
         if id(interval) in self.brief:
             # A hold gives the binding back at its end, which is where an instant is.
+            # A Succession's members each hold for their own time.
             held = any(id(node) in self._expression_holds(x) for x in (item, *self._ancestors(item))
-                       if isinstance(x, Animation))
+                       if isinstance(x, Animation) and not isinstance(x, Succession))
             return _Write.MAP if maps and not held else _Write.SKIP
         if self._held_for_write(node, prop, interval, absolute=absolute):
             return _Write.OVERRIDE

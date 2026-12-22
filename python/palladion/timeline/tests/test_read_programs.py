@@ -61,20 +61,56 @@ def test_a_step_comes_before_the_edits_that_start_with_it(pld_ir):
     np.testing.assert_allclose(_middle(Evaluated(pld_ir.exe, s, pld_ir.tmp), "a"), got, atol=1e-9)
 
 
-@pytest.mark.parametrize("apart", [False, True])
-def test_a_step_reads_after_the_steps_of_its_frame(pld_ir, apart):
+@pytest.mark.parametrize("first, second", [
+    (lambda a, b: a.animate(run_time=0).move_to(b), lambda a, b: b.animate(run_time=0).shift(P.UP)),
+    (lambda a, b: a.animate(run_time=0).next_to(P.ORIGIN, P.UP), lambda a, b: a.animate(run_time=.01).move_to(b)),
+    (lambda a, b: P.VGroup(a, b).animate(run_time=0).move_to(P.UP), lambda a, b: a.animate(run_time=0).scale(2)),
+], ids=["what it reads", "itself", "a member"])
+@pytest.mark.parametrize("live", [False, True])
+def test_steps_of_one_frame_each_find_what_the_one_before_left(pld_ir, first, second, live):
     s = P.Scene(fps=10)
-    a, b = P.Dot(key="a"), P.Dot(P.RIGHT, key="b")
-    s.add(a, b)
-    s.play(P.Sequential(a.animate(run_time=0).move_to(b), *([P.Wait(.1)] if apart else []),
-                        b.animate(run_time=0).shift(P.UP)))
-    np.testing.assert_allclose(b.get_center(), (1, 1, 0), atol=1e-9)
-    if apart:
-        np.testing.assert_allclose(a.get_center(), (1, 0, 0), atol=1e-9)
-    else:
-        assert "P.Wait of a frame between" in _refused(a.get_center)
+    t = P.ValueTracker(1)
+    a, b = P.Square(1, key="a").shift(P.LEFT), P.Square(1, key="b").shift((t.value if live else 1, 0, 0))
+    s.add(a, b, t)
+    s.play(P.Sequential(first(a, b), second(a, b)))
+    got = {"a": a.get_center(), "b": b.get_center()}
     s.wait(.1)
-    np.testing.assert_allclose(_middle(Evaluated(pld_ir.exe, s, pld_ir.tmp), "a"), (1, 0 if apart else 1, 0), atol=1e-9)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    for key, center in got.items():
+        np.testing.assert_allclose(center, _middle(ev, key), atol=1e-9, err_msg=key)
+
+
+def test_a_step_reads_its_operand_before_the_next_step_moves_it(pld_ir):
+    s = P.Scene(fps=10)
+    t = P.ValueTracker(1)
+    a, b = P.Dot(key="a"), P.Dot((t.value, 0, 0), key="b")
+    s.add(a, b, t)
+    s.play(P.Sequential(a.animate(run_time=0).move_to(b), b.animate(run_time=0).shift(P.UP)))
+    np.testing.assert_allclose([a.get_center(), b.get_center()], [(1, 0, 0), (1, 1, 0)], atol=1e-9)
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    np.testing.assert_allclose([_middle(ev, "a"), _middle(ev, "b")], [(1, 0, 0), (1, 1, 0)], atol=1e-9)
+
+
+def test_two_edits_that_may_share_a_frame_leave_the_reader_unknown():
+    """0.06 s at 10 frames a second is no frame or one, as the solve needs."""
+    s = P.Scene(fps=10)
+    a, b = P.Dot(), P.Dot(P.RIGHT)
+    s.add(a, b)
+    s.play(P.Sequential(a.animate(run_time=.06).move_to(b), b.animate(run_time=0).shift(P.UP)))
+    np.testing.assert_allclose(b.get_center(), (1, 1, 0), atol=1e-9)
+    assert "P.Wait of a frame between" in _refused(a.get_center)
+
+
+def test_an_instant_scale_of_a_new_shape_keeps_its_place(pld_ir):
+    s = P.Scene(fps=10)
+    a, new = P.Dot(key="a"), P.Square(1, key="new").shift(P.RIGHT)
+    s.add(a)
+    s.play(P.ReplacementTransform(a, new))
+    s.play(new.animate(run_time=0).scale(2))
+    assert new.width == pytest.approx(2)
+    s.wait(.1)
+    np.testing.assert_allclose(_middle(Evaluated(pld_ir.exe, s, pld_ir.tmp), "new"), (1, 0, 0), atol=1e-9)
 
 
 def test_words_that_slip_keep_two_steps_on_two_frames(pld_ir):
@@ -137,6 +173,25 @@ def test_a_row_moved_after_an_item_is_replaced_takes_all_its_items(pld_ir, runti
         np.testing.assert_allclose(_middle(ev, key), center, atol=1e-7)
     points = np.vstack([ev.points(k, -1) for k in got])
     np.testing.assert_allclose((points.min(0) + points.max(0)) / 2, whole, atol=1e-7)
+
+
+@needs_daemon
+def test_a_row_placed_beside_its_own_item_then_moved_in_no_time(pld_ir, runtime):  # noqa: F811
+    with (Client(roots=Roots.for_project(pld_ir.tmp)) as client,
+          using_measure_provider(DaemonMeasure(client.connect))):
+        s = P.Scene(fps=10)
+        a, b, new = P.Square(1, key="a"), P.Square(1, key="b"), P.Square(1, key="new").shift(3 * P.LEFT)
+        row = P.Flex(a, b, gap=.5)
+        s.add(row)
+        s.play(row.animate(run_time=0).next_to(a, P.UP))
+        s.play(P.ReplacementTransform(a, new))
+        s.play(row.animate(run_time=0).move_to(P.ORIGIN))
+        got = {"b": b.get_center(), "new": new.get_center()}
+        s.wait(.1)
+        ev = evaluated(pld_ir.exe, s, pld_ir.tmp, True)
+    np.testing.assert_allclose(got["b"], -got["new"], atol=1e-7)
+    for key, center in got.items():
+        np.testing.assert_allclose(_middle(ev, key), center, atol=1e-7)
 
 
 @needs_daemon

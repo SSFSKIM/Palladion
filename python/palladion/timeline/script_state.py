@@ -3,7 +3,8 @@
 The proved list (_decide) establishes the endpoint. A play's animations
 are taken one by one, each after those it follows in time (order.py).
 Two that share an object in no order leave it unknown, but for edits with
-a common start and disjoint writes. Cut evaluates the compiler's
+a common start and disjoint writes, taken as one. A live value that a hold
+covers comes back at the end of its clip. Cut evaluates the compiler's
 per-carrier writes into a private graph of shadows. The originals still build the timeline. A read
 consults those shadows, including inside new selections; a copy gets its
 own graph. Unknown writes, updaters and placement left to the solve
@@ -98,25 +99,29 @@ class _Leaf:
     or the outermost group or wrapper that gives it none). `written`: the animation as the
     script wrote it, where `item` acts on what now stands in its groups' slots, and `end` the
     progress a ChangeSpeed leaves it at. `clip`: the item whose clip carries its changes.
-    `group_holds`: whether a group on that clip asks for its members' live values to be held;
+    `groups`: the animation groups it is in, out to the nearest sequence (`sealed` once met). `group_holds`:
+    whether one of them asks for its members' live values to be held;
     `held`: the nodes a hold covers while it plays (`ScriptState._held`). `tangle`: another
     leaf it shares an object with in no usable order, why, and a remedy."""
 
-    __slots__ = ("item", "decision", "place", "written", "end", "clip", "group_holds", "held", "tangle")
+    __slots__ = ("item", "decision", "place", "written", "end", "clip", "groups", "group_holds", "held",
+                 "tangle", "sealed")
 
     def __init__(self, item, decision: _Decision, place, written=None, end=None):
         self.item, self.decision, self.place, self.written, self.end = item, decision, place, written, end
-        self.clip, self.group_holds, self.held, self.tangle = place, False, {}, None
+        self.clip, self.groups, self.group_holds, self.held = place, (), False, {}
+        self.tangle, self.sealed = None, False
 
 
 class _Uses:
-    """The ids of what a leaf writes, of the owners above that, and of what it reads. Two
-    leaves meet where one writes what the other writes or reads."""
+    """The ids of what a leaf writes, of the owners above that, and of what it reads; `own`,
+    whether it reads the box of what it writes. Two leaves meet where one writes what the
+    other writes or reads."""
 
-    __slots__ = ("writes", "above", "reads")
+    __slots__ = ("writes", "above", "reads", "own")
 
-    def __init__(self, writes: set, above: set, reads: set):
-        self.writes, self.above, self.reads = writes, above, reads
+    def __init__(self, writes: set, above: set, reads: set, own: bool):
+        self.writes, self.above, self.reads, self.own = writes, above, reads, own
 
     def both_write(self, other) -> bool:
         return not (self.writes.isdisjoint(other.writes) and self.writes.isdisjoint(other.above)
@@ -236,6 +241,13 @@ def _paints_only(item) -> bool:
         return True
     return type(item) is AnimationBuilder and bool(item._calls) and not item._layout_calls and \
         not any(v._ops or v._values for v in item._views.views.values())
+
+
+def _only_shifts(item) -> bool:
+    """Whether a leaf adds a displacement and reads no place, its subject's included."""
+    from palladion.mobject.animate import AnimationBuilder
+
+    return type(item) is AnimationBuilder and all(name == "shift" for name, _, _ in item._calls)
 
 
 def _touched(item) -> list:
@@ -733,7 +745,7 @@ class ScriptState:
         if leaf.written is None:
             return leaf
         now = self._leaf(leaf.written, leaf.end, leaf.place)
-        now.clip, now.group_holds, now.tangle = leaf.clip, leaf.group_holds, leaf.tangle
+        now.clip, now.groups, now.group_holds, now.tangle = leaf.clip, leaf.groups, leaf.group_holds, leaf.tangle
         return now
 
     @staticmethod
@@ -758,17 +770,16 @@ class ScriptState:
         """The nodes a hold covers for the whole of `leaf`'s clip, `{id(node): True}`: their live
         values come back at the end, so what `leaf` makes of them does not last. None where
         nothing says whether the two play at once."""
-        brief = self._brief(leaf, order) if holds else True
-        if brief:
-            return {}  # a step moves a live value, held or not
-        out = {}
+        if not holds:
+            return {}
+        out, brief = {}, self._brief(leaf, order)
         for node, others in holds.items():
             for other in others:
-                if other.clip is leaf.clip:
-                    out[node] = None if brief is None else True
+                if other.clip is leaf.clip or (brief and any(g is x for g in leaf.groups for x in other.groups)):
+                    out[node] = True
                     break
                 short = self._brief(other, order)
-                if short or order.before(leaf.place, other.place) or order.before(other.place, leaf.place):
+                if brief or short or order.before(leaf.place, other.place) or order.before(other.place, leaf.place):
                     continue
                 if brief is False and short is False and order.together(leaf.clip, other.clip):
                     out[node] = True  # the build takes only equal windows
@@ -786,8 +797,8 @@ class ScriptState:
         if kind != "fixed":
             return False
         flicks = T.to_flicks(lo)
-        if leaf.clip is not leaf.place:  # a member of a sequence inside a lagged group
-            return not flicks or (False if flicks >= 2 * order.core.frame else None)
+        if leaf.clip is not leaf.place:  # a member of a sequence inside a lagged group, or an instant one
+            return True if not flicks else False if flicks >= 2 * order.core.frame else None
         if not flicks or not isinstance(order.places.get(id(leaf.clip), (None,))[0], AnimationGroup):
             return order.core.frame_offset(flicks) == 0
         return False if order.lasts(leaf.clip) else None
@@ -862,7 +873,8 @@ class ScriptState:
             read = [self._occupants.view(h) for h in read]
         writes = with_given(touched)
         return _Uses(writes.keys(), {id(x) for h in touched for x in _owners_above(h)},
-                     {id(x) for x in _contributors(with_given(read).values())} - writes.keys())
+                     {id(x) for x in _contributors(with_given(read).values())} - writes.keys(),
+                     not _paints_only(item) and not _only_shifts(item))
 
     def _in_order(self, play, leaves: list, order) -> list:
         """`leaves` with each after what it follows in time, in lists of one (edits of one object
@@ -907,6 +919,8 @@ class ScriptState:
         def on_one_frame(i, j, *, step=True):
             """Whether `i`, before `j`, can be a step at the frame where `j` starts, or is one (`step`)."""
             a, b = leaves[i].place, leaves[j].place
+            if step and order.listed(a, b) and self._brief(leaves[i], order) and self._brief(leaves[j], order):
+                return False  # steps in a chain: each finds what the one before it left
             if lasts(leaves[i]) or (step and lasts(leaves[j])):
                 return False
             edge = "start" if leaves[i].clip is a else "end"  # a step inside a group can be at its end
@@ -940,7 +954,7 @@ class ScriptState:
                             swapped = earlier
                     if later is not None:
                         after[later].add(i)
-                        if (k in ux.reads or k in ux.above) and on_one_frame(i, later):
+                        if (k not in ux.writes or ux.own) and on_one_frame(i, later):
                             reads_late = later
             if swapped is not None and not beside:
                 x.tangle = (leaves[swapped], "a member is replaced on the frame where this one starts, and nothing says "
@@ -959,8 +973,8 @@ class ScriptState:
                     why = f"it is given an object, {read!r}, whose state it reads while the other changes it"
                     x.tangle = y, why, _CONSTANT
                 else:
-                    x.tangle = (y, f"it is given an object, {read!r}, and reads it after every step of its "
-                                  "frame, the other included", _ONE_FRAME)
+                    x.tangle = (y, f"it reads {read!r}, and the two can fall on one frame, where nothing says which "
+                                   "comes first", _ONE_FRAME)
         together = []
         while sharing:
             stack, unit = [next(iter(sharing))], set()
@@ -1085,12 +1099,17 @@ class ScriptState:
             shown = compiled(group, self._scene().frame_clock)
         except NotImplementedError:
             return  # the build refuses it
-        apart = isinstance(shown, Succession) or (shown is not group and not member.run_time)
+        sequence = isinstance(shown, Succession)
+        step = shown is not group and not member.run_time
         for leaf in leaves:
-            if apart:
-                leaf.clip = leaf.item if leaf.clip is place else leaf.clip
-            elif leaf.clip is place or leaf.clip is member:
-                leaf.clip = place
+            if leaf.sealed:
+                continue
+            if leaf.clip is place or leaf.clip is member:
+                leaf.clip = member if sequence or step else place
+            if sequence:
+                leaf.sealed = True
+            else:
+                leaf.groups = *leaf.groups, group
                 leaf.group_holds = leaf.group_holds or bool(vars(group).get("suspend_mobject_updating"))
 
     def _decide(self, item, end) -> "_Decision":

@@ -77,9 +77,7 @@ def _tree(r, depth, subjects, replacements, *, nested=False):
     return out
 
 
-def program(seed: int, *, every_instant=False) -> dict:
-    """`every_instant`: also the instant edits the build misplaces today, so that they are found
-    again once it does not: a scale or a turn, and a placement of a live item of a layout."""
+def program(seed: int) -> dict:
     r = random.Random(seed)
     group = r.choice([None, "group", "flex"])
     outer = group is not None and r.random() < .3
@@ -100,9 +98,6 @@ def program(seed: int, *, every_instant=False) -> dict:
         for node in _items(play):
             if quick and node.get("time"):
                 node["time"] = r.choice([0, 0, .01, .04])
-            if not every_instant and (node.get("what") in ("scale", "turn") or (
-                    group == "flex" and node.get("what") in ("move", "read", "beside") and node["subject"] == doc["live"])):
-                node["time"] = max(node["time"], .2)
     return doc
 
 
@@ -314,13 +309,13 @@ def _run(doc, exe, tmp, blobs):
     return counts, wrong, None
 
 
-def search(start, count, exe, every_instant=False):
+def search(start, count, exe):
     """The outcomes of the programs of `count` seeds from `start`, and those with a wrong read."""
     counts, failures = Counter(), []
     with (tempfile.TemporaryDirectory(prefix="pld-read-programs-") as tmp,
           Client(roots=Roots.for_project(Path(tmp))) as client, using_measure_provider(DaemonMeasure(client.connect))):
         for seed in range(start, start + count):
-            doc = program(seed, every_instant=every_instant)
+            doc = program(seed)
             try:
                 seen, wrong, error = _run(doc, exe, tmp, Path(tmp) / "blobs")
             except Exception as e:
@@ -378,19 +373,18 @@ if __name__ == "__main__":
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--reduce", type=int)
     parser.add_argument("--show", type=int, default=20)
-    parser.add_argument("--every-instant", action="store_true", help=program.__doc__)
     args = parser.parse_args()
     import os
 
     exe = os.environ["PALLADION_PLD_IR"]
     if args.reduce is not None:
         with tempfile.TemporaryDirectory(prefix="pld-read-programs-") as tmp:
-            doc = _reduce(program(args.reduce, every_instant=args.every_instant), exe, tmp)
+            doc = _reduce(program(args.reduce), exe, tmp)
             print(describe(doc))
             print(run(doc, exe, tmp, Path(tmp) / "blobs")[1])
         raise SystemExit
     chunk = max(1, min(50, args.count // args.jobs))
-    work = [(seed, min(chunk, args.seed + args.count - seed), exe, args.every_instant)
+    work = [(seed, min(chunk, args.seed + args.count - seed), exe)
             for seed in range(args.seed, args.seed + args.count, chunk)]
     counts, failures = Counter(), []
     with ProcessPoolExecutor(max_workers=args.jobs) as pool:
