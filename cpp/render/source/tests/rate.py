@@ -463,6 +463,7 @@ def main():
         print(json.dumps(data["pressure"]), flush=True)
         data["overview"] = [overview(arm, refs[arm], [b[arm] for b in data["blocks"]], data["profiles"][arm])
                             for arm in arms]
+        save()
         # Once more with the graph's timestamps around each node: in program order, which a recycled view refuses.
         # Today's renderer names its own passes; `step3d` there contains the ones after it.
         data["nodes"] = {arm: nodes(launch(arm, "passes", width, height, steps))
