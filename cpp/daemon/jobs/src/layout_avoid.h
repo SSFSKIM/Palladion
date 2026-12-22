@@ -67,6 +67,7 @@ struct AvoidWork {
   std::uint64_t candidates = 0; // candidates tried, one per key pose and candidate
   std::uint64_t ranges = 0;     // ranges over which the node's box was tested against obstacles
   std::uint32_t places = 0;     // RangeEvaluator::place calls (one per avoiding node but the last)
+  std::uint64_t scenes = 0;     // scene evaluators made (RangeWork::scenes): one at most, whatever `nodes` is
   std::int64_t close_ns = 0;    // the package closed and the range evaluator made
   std::int64_t choose_ns = 0;   // candidates tried, per node in total
   std::int64_t place_ns = 0;    // place() calls in total
