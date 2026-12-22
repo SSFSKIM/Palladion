@@ -163,6 +163,17 @@ class OpenedScene {
   const OpenStages& stages() const;
   const OpenCounts& counts() const;
 
+  /// The meshes the scene's nodes name, each once, in node order.
+  std::vector<ir::Hash> meshes() const;
+
+  /// The formulas of the scene's surfaces, each once, in node order: what a draw's Kernel names of them.
+  struct Formula {
+    ir::Hash kernel;
+    std::vector<std::uint32_t> outputs;
+    auto operator<=>(const Formula&) const = default;
+  };
+  std::vector<Formula> formulas() const;
+
   /// Whether frames `a` and `b` under `shutter_steps` have the same description because nothing
   /// the frame program evaluates can vary from the first shutter step of the earlier to the last
   /// of the later (a run of identical frames found without describing them). False when a frame

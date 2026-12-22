@@ -747,7 +747,7 @@ BuildResult today_3d(const RegistrySnapshot& r, std::uint32_t steps, bool ids, b
   const NodeRef ov = b.add("engine.overlay2d", {Value::of(made_up("overlay step")), Value::f32s(size)});
   for (std::uint32_t k = 0; k < steps; ++k) {
     views.push_back(Input::of(b.add("engine.view3d", {Value::of(made_up("view")), Value::of(made_up("scene3")),
-                                                      Value::u32(steps == 1 ? 0 : k)})));
+                                                      Value::u32(steps == 1 ? 0 : k)}, {{}})));
     overlays.push_back(Input::of(ov));
   }
   const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)},
@@ -793,7 +793,7 @@ BuildResult today_3d_window(const RegistrySnapshot& r, std::uint32_t steps, std:
     const std::function<NodeRef(std::int64_t)> view = [&](std::int64_t g) {
       const std::string at = still ? "" : " " + std::to_string(g);
       return b.add("engine.view3d", {Value::of(made_up("view" + at)), Value::of(made_up("scene3" + at)), Value::u32(steps == 1 ? 0 : s)},
-                   {}, place, std::int32_t(g - f));
+                   {{}}, place, std::int32_t(g - f));
     };
     const NodeRef host = view(f);
     std::vector<Input> frames;

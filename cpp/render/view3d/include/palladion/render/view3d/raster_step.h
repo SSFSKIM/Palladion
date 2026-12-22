@@ -15,8 +15,8 @@ namespace palladion::render::view3d::raster_step {
 /// alpha 1 where it is radiance and 0 where it is display-linear, the background included.
 std::vector<graph::SlotTemplate> slots();
 inline constexpr std::uint32_t kSlots = 4, kColor = 2;
-/// The pass that draws it, and its pipeline.
-graph::PassTemplate pass(gpu::DeviceClass);
+/// The pass that draws it, for the first link's shape, and its pipeline.
+graph::PassTemplate pass(gpu::DeviceClass, const graph::NodeShape& view);
 gpu::RenderPipelineDesc pipeline(std::string label);
 
 /// Each context is the form's own, its first node the view's.

@@ -2,7 +2,8 @@
 pld_library(pld_view3d_mesh SOURCES src/mesh.cpp PUBLIC_DEPS pld_loop_residency pld_regions DEPS pld_eval)
 pld_test(pld_view3d_mesh_test SOURCES tests/mesh_test.cpp DEPS pld_view3d_mesh pld_gpu_trace)
 
-pld_library(pld_view3d_prepare SOURCES src/prepare.cpp src/card.cpp ../tier1/src/slug.cpp PUBLIC_DEPS pld_scene)
+pld_library(pld_view3d_prepare SOURCES src/prepare.cpp src/card.cpp ../tier1/src/slug.cpp
+  PUBLIC_DEPS pld_scene pld_exprnodes_layout)
 target_include_directories(pld_view3d_prepare PRIVATE ../tier1/src)
 pld_test(pld_view3d_prepare_test SOURCES tests/prepare_test.cpp DEPS pld_view3d_prepare pld_perf_w3d)
 
@@ -15,7 +16,7 @@ pld_test(pld_view3d_record_test SOURCES tests/record_test.cpp DEPS pld_view3d pl
 pld_library(pld_view3d_raster_outputs SOURCES src/raster_outputs.cpp PUBLIC_DEPS pld_view3d pld_loop_fused_outputs
   DEPS pld_view3d_shaders)
 set(_raster_deps pld_view3d_raster_outputs pld_loop_outputs pld_loop_output_reference pld_loop_check_shaders
-  pld_motion_composite pld_gpu_testkit pld_gpu_trace)
+  pld_motion_composite pld_exprnodes pld_gpu_testkit pld_gpu_trace)
 pld_test(pld_view3d_raster_test SOURCES tests/raster_test.cpp DEPS ${_raster_deps})
 pld_test(pld_view3d_raster_gpu_test SOURCES tests/raster_gpu_test.cpp DEPS ${_raster_deps} LABELS gpu)
 foreach(test pld_view3d_raster_test pld_view3d_raster_gpu_test)

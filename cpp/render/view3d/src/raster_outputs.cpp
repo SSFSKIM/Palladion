@@ -50,12 +50,12 @@ FusedForm raster_output(FusedOutput o, gpu::DeviceClass cls, CountLinks links) {
   f.exec.modules = {shaders::view_opaque(), kernel};
   f.exec.pipelines = {raster_step::pipeline(f.id + ".view")};
   for (auto& p : fused::pipelines(o, kernel, f.id)) f.exec.pipelines.push_back(std::move(p));
-  f.exec.plan = [o, id = f.id](std::span<const NodeShape>, const PlanContext& pc) {
+  f.exec.plan = [o, id = f.id](std::span<const NodeShape> nodes, const PlanContext& pc) {
     Fragment g;
     g.cpu = true;
     g.slots = raster_step::slots();
     g.slots.push_back(step::tables());
-    g.passes = {raster_step::pass(pc.device_class),
+    g.passes = {raster_step::pass(pc.device_class, nodes.front()),
                 fused::pass(o, pc.device_class, step::raster_uses(kTables, SlotRef::own(raster_step::kColor), kComposite), kOutput)};
     g.passes[Compose].name = id;
     return g;

@@ -1,11 +1,13 @@
-// A 2D package drawn twice through the loop: every frame a position of its own, then runs of equal frames as one. The
-// bytes and the frame key of every frame have to be the same. Prints the positions, the frames and the time of each, and
-// how many frames equal the one before, by their bytes, that no run covers: what the scene's proof leaves on the table.
+// A 2D package drawn three times through the loop: every frame a position of its own, then runs of equal frames as one,
+// first those the scene proves and then those the descriptions' digests show, as the daemon passes them. The bytes and
+// the frame key of every frame have to be the same. Prints the positions, the frames and the time of each, and how many
+// frames equal the one before, by their bytes, that no run of either kind covers.
 //   pld-source-runs PACKAGE WIDTH HEIGHT STEPS [FIRST COUNT]
 #include <chrono>
 #include <cstdio>
 #include <iostream>
 #include <numeric>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -16,6 +18,7 @@
 #include "palladion/graph/key.h"
 #include "palladion/ir/container.h"
 #include "palladion/media/loop_sinks.h"
+#include "palladion/render/exprnodes/node.h"
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/node.h"
@@ -38,6 +41,8 @@ loop::EngineJob prepare(gpu::Device& d, U width, U height, U steps, const ir::Ha
   loop::EngineJob job;
   graph::Registry registry;
   graph::register_today_kinds(registry);
+  exprnodes::register_kind(registry);
+  exprnodes::register_tape(registry);
   graph::register_engine_forms(registry);
   graph::register_graph_tuning(registry);
   view3d::register_view3d(registry);
@@ -91,16 +96,18 @@ class Keyed final : public loop::Sink {
 };
 
 std::vector<Frame> draw(gpu::Device& device, const loop::EngineJob& base, const std::shared_ptr<source::SceneWorkers>& workers,
-                        std::int64_t first, U count, U width, U height, source::Positions positions) {
+                        std::int64_t first, U count, U width, U height, source::Positions positions, const char* label,
+                        U& drawn, std::span<const ir::Hash> keys = {}) {
   auto store = std::make_shared<source::test::FixedStore>(device);
+  store->load(*workers->scene);
   loop::EngineOptions options;
-  options.core.residentLimit = store->seal();  // nothing in a 2D frame is resident
+  options.core.residentLimit = store->seal();
   loop::Engine engine(device, options);
   std::vector<std::int64_t> asked(count);
   std::iota(asked.begin(), asked.end(), first);
   auto source = std::make_shared<source::PackageSource>(workers, std::move(asked), base.registry, base.preset, store,
                                                         graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false},
-                                                        source::ViewBounds::Whole, positions);
+                                                        source::ViewBounds::Whole, positions, keys);
   std::vector<Frame> out(count);
   media::LoopRawSinkOptions raw;
   raw.format = {width, height, {30, 1}};
@@ -126,13 +133,24 @@ std::vector<Frame> draw(gpu::Device& device, const loop::EngineJob& base, const 
   const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
   require(engine.failure(1) == loop::Failure::None, engine.failureText(1));
   require(!device.errorCount(), "GPU errors");
-  std::printf("%s: %u positions, %u frames, %.2f s\n", positions == source::Positions::Runs ? "runs" : "frames",
-              source->positions(), count, s);
+  drawn = source->positions();
+  std::printf("%s: %u positions, %u frames, %.2f s\n", label, drawn, count, s);
   return out;
 }
-U positions(const loop::EngineJob& base, const std::shared_ptr<source::SceneWorkers>& workers, std::int64_t first, U count) {
-  const auto runs = workers->scene->runs(first, first + count, base.preset->table.settings->shutter_steps);
-  return U(runs.size());
+// What each frame shows, as the daemon keys frames.
+std::vector<ir::Hash> digests(const scene::OpenedScene& scene, source::SceneWorkers& workers, std::int64_t first, U count, U steps) {
+  std::vector<ir::Hash> out(count);
+  for (U k = 0; k < count; ++k) {
+    if (k && scene.holds_between(first + k - 1, first + k, steps)) {
+      out[k] = out[k - 1];
+      continue;
+    }
+    ir::Diagnostics diag;
+    const auto shown = workers.describe(first + k, steps, diag);
+    require(shown != nullptr, "a frame has no description");
+    out[k] = scene::sections_digest(*shown);
+  }
+  return out;
 }
 }  // namespace
 
@@ -155,15 +173,16 @@ int main(int argc, char** argv) try {
   const auto build = ir::blake3(ir::read_file(argv[0], why).value());
   const loop::EngineJob base = prepare(*device, width, height, U(number(4)), build);
   auto workers = std::make_shared<source::SceneWorkers>(scene);
-  const auto frames = draw(*device, base, workers, first, count, width, height, source::Positions::Frames);
-  const auto runs = draw(*device, base, workers, first, count, width, height, source::Positions::Runs);
-  U bytes = 0, keys = 0, same = 0;
-  for (U k = 0; k < count; ++k) {
-    bytes += frames[k].bytes != runs[k].bytes, keys += frames[k].key != runs[k].key;
-    same += k && frames[k].bytes == frames[k - 1].bytes;
-  }
-  std::printf("%u frames: %u differ in bytes, %u in keys; %u equal the one before, %u of them in no run\n", count, bytes, keys,
-              same, same - (count - positions(base, workers, first, count)));
+  using enum source::Positions;
+  U drawn = 0, proved = 0, keyed = 0, bytes = 0, keys = 0, same = 0;
+  const auto frames = draw(*device, base, workers, first, count, width, height, Frames, "frames", drawn);
+  const auto digest = digests(*scene, *workers, first, count, U(number(4)));
+  for (const auto& runs : {draw(*device, base, workers, first, count, width, height, Runs, "runs", proved),
+                           draw(*device, base, workers, first, count, width, height, Runs, "keyed", keyed, digest)})
+    for (U k = 0; k < count; ++k) bytes += frames[k].bytes != runs[k].bytes, keys += frames[k].key != runs[k].key;
+  for (U k = 1; k < count; ++k) same += frames[k].bytes == frames[k - 1].bytes;
+  std::printf("%u frames: %u differ in bytes, %u in keys; %u equal the one before, %u of them in no run and %u in no keyed run\n",
+              count, bytes, keys, same, same - (count - proved), same - (count - keyed));
   device->wait(device->mark());
   return bytes || keys;
 } catch (const std::exception& e) {

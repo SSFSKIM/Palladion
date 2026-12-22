@@ -639,7 +639,7 @@ Graph frame_of(const RegistrySnapshot& r, const std::vector<std::optional<std::u
       overlay.emplace(*k, b.add("engine.overlay2d", {Value::of(section("overlay " + std::to_string(*k))), Value::f32s(size)}));
   for (const auto& k : views)
     if (k && !view.contains(*k))
-      view.emplace(*k, b.add("engine.view3d", {Value::of(section("view")), Value::of(section("scene3")), Value::u32(*k)}));
+      view.emplace(*k, b.add("engine.view3d", {Value::of(section("view")), Value::of(section("scene3")), Value::u32(*k)}, {{}}));
   for (const auto& k : views) vs.push_back(k ? Input::of(view.at(*k)) : Input::absent());
   for (const auto& k : overlays) os.push_back(k ? Input::of(overlay.at(*k)) : Input::absent());
   const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)},
@@ -1274,6 +1274,7 @@ std::string hash_before_band_bytes(const Plan& p) {
 /// element each: pinned at the commit before a kind could declare which elements' ids it reads. A compatibility test,
 /// which passes there as here (the plan's hash taken without band_bytes, dispatch_ns and the estimates, which came
 /// later).
+/// Re-pinned when engine.view3d gained its list of surfaces: the hashes of a view, and of what reads one, moved.
 TEST(IdsRead, EveryGraphWhoseKindsReadEveryElementPlansAsBefore) {
   std::vector<std::string> got;
   const auto pin = [&](const std::string& name, World& w, const Graph& g, const ResolvedPreset& pr) {
@@ -1297,7 +1298,7 @@ TEST(IdsRead, EveryGraphWhoseKindsReadEveryElementPlansAsBefore) {
                      "three segments 68709ffa32e753d0 44fecbb00034b26e",
                      "ids chain 3efcb2e2dcb0784a be5a17a46cbd6c4f",
                      "today 2d with ids 210b795542c0b58d 1474e4d3a48673e3",
-                     "today 3d at one step with ids 4a702f3a8e6d3063 a70d4646cce265b9",
+                     "today 3d at one step with ids bf891a9dc733ea47 13dc5636bb622579",
                  }));
   // At eight steps with no ids asked for, the plan is as before too. Every value here is main's own, printed by the
   // same graphs at main without this change (3885a2a97): the plan print's tuning line carries main's stream_steps. Re-pinned
@@ -1305,7 +1306,7 @@ TEST(IdsRead, EveryGraphWhoseKindsReadEveryElementPlansAsBefore) {
 // plan print changed, and the shape hashes of graphs holding that node with them.
   const Planned eight = plan_of(built(today_3d(*s.snapshot(), 8)), s.preset({}, 8), s.r);
   ASSERT_TRUE(eight.plan) << eight.error;
-  EXPECT_EQ(hash_before_band_bytes(*eight.plan), "9ea84dd0e1a344fb");
+  EXPECT_EQ(hash_before_band_bytes(*eight.plan), "95c19720f42c4ccc");
 }
 
 // A slot declared lifetime-local (SlotTemplate::lifetime_local) is marked in the plan's print, so the plan's hash
@@ -1530,7 +1531,7 @@ Graph wired(const RegistrySnapshot& r, const std::vector<std::uint32_t>& view_of
   for (std::size_t k = 0; k < view_of.size(); ++k) {
     const std::uint32_t v = view_of[k], o = overlay_of[k];
     if (!views.contains(v))
-      views.emplace(v, b.add("engine.view3d", {Value::of(section("view")), Value::of(section("scene3")), Value::u32(v)}));
+      views.emplace(v, b.add("engine.view3d", {Value::of(section("view")), Value::of(section("scene3")), Value::u32(v)}, {{}}));
     if (o != kNone && !overlays.contains(o))
       overlays.emplace(o, b.add("engine.overlay2d", {Value::of(section("overlay " + std::to_string(o))), Value::f32s(size)}));
     vs.push_back(Input::of(views.at(v)));
@@ -1565,6 +1566,7 @@ std::vector<FirstSameCase> first_same_cases() {
 /// Re-pinned with output kinds: the three graphs over today's kinds hold engine.out.rgba8 where they held engine.encode
 /// (their shape hash, plan hash, and the memo key's preset part, whose test line names the output kind, moved), and
 /// the registry's content changed in both worlds (the memo key's registry part).
+/// Re-pinned when engine.view3d gained its list of surfaces: the hashes of a view, and of what reads one, moved.
 TEST(FirstSame, TheShapeHashMemoKeyAndPlanHashAreAsBefore) {
   std::vector<std::string> got;
   for (const FirstSameCase& c : first_same_cases()) {
@@ -1583,9 +1585,9 @@ TEST(FirstSame, TheShapeHashMemoKeyAndPlanHashAreAsBefore) {
   // `dispatch_ns` joined the tuning and the registry's tuning names (the memo key's tuning and registry parts moved);
   // the plan hash is taken without it and without the passes' estimates, and holds, as do the shape and preset parts.
   EXPECT_EQ(got, (std::vector<std::string>{
-                     "moving overlay, one view f4f088f3d615f1ee key f4f088f3e4aebcc27aa385d3a7bdc828 2592f3e07942f590",
-                     "today 3d at eight steps c67dbe50fc668952 key c67dbe50e4aebcc27aa385d3a7bdc828 9ea84dd0e1a344fb",
-                     "partial repeat 531a2013bb549ff9 key 531a2013e4aebcc27aa385d3a7bdc828 db9f088d8c0f4c7e",
+                     "moving overlay, one view f9958bcb2df149b3 key f9958bcbe4aebcc27aa385d365c1d428 3ae8b6ff456cf85f",
+                     "today 3d at eight steps 9f4b515706746dd8 key 9f4b5157e4aebcc27aa385d365c1d428 95c19720f42c4ccc",
+                     "partial repeat 73fe4598f5680e6f key 73fe4598e4aebcc27aa385d365c1d428 f3b9f62c1e5c797c",
                      "other frames, still 373907566b37022b key 373907566313b7bd7aa385d35691c4dc 839c7032862f8dd7",
                  }));
 }

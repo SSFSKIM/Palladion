@@ -1,3 +1,5 @@
+#include <stdlib.h>
+
 #include <future>
 #include <mutex>
 #include <numeric>
@@ -8,8 +10,10 @@
 #include "folds.h"
 #include "palladion/gpu/trace.h"
 #include "palladion/graph/forms.h"
+#include "palladion/graph/instance.h"
 #include "palladion/graph/key.h"
 #include "palladion/media/loop_sinks.h"
+#include "palladion/render/exprnodes/node.h"
 #include "palladion/render/loop/engine.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/node.h"
@@ -23,6 +27,7 @@ namespace {
 class PackageTest : public ::testing::Test {
  protected:
   void SetUp() override {
+    ::unsetenv("PALLADION_LOAD_CEILING");  // as the loop's tests do (their no_load_guard.h)
     using eval::test::constant;
     eval::test::Package p;
     const auto span = p.frames(10);
@@ -46,6 +51,8 @@ class PackageTest : public ::testing::Test {
   static std::shared_ptr<const graph::RegistrySnapshot> registry_for(gpu::DeviceClass c) {
     graph::Registry r;
     graph::register_today_kinds(r);
+    exprnodes::register_kind(r);
+    exprnodes::register_tape(r);
     graph::register_engine_forms(r);
     graph::register_graph_tuning(r);
     view3d::register_view3d(r);
@@ -234,6 +241,115 @@ TEST_F(PackageTest, RefusesBadPositionOrMeshInsteadOfDroppingTheDraw) {
   EXPECT_TRUE(refusal.contains(device->residentBudget().name())) << refusal;
   EXPECT_TRUE(refusal.contains("view3d.mesh") && refusal.contains("entity")) << refusal;
   EXPECT_EQ(device->residentBudget().used(), 0u);
+}
+
+// Surfaces given as a formula: one node per distinct evaluation, however many draws and shutter steps read it, and the
+// scene's formulas lowered once. The trace device runs no shader, but the loop records every pass of the job.
+TEST_F(PackageTest, SurfacesGivenAsAFormulaAreEvaluatedOnceAndDrawn) {
+  using eval::test::constant;
+  eval::test::Package p;
+  const auto span = p.frames(10);
+  p.t().root = span;
+  p.camera();
+  const auto u = p.b.param(0), v = p.b.param(1), t = p.b.time();
+  const auto moving = p.surface(0, u, v, u * v);
+  p.surface(0, u, v, u * v);       // the same evaluation at another place
+  p.surface(0, u, v, u * v * t);  // changes inside the shutter
+  p.tween(moving, schema::PropertyId::Translation, span, constant({0, 0, 0}), constant({3, 0, 0}));
+  auto package = eval::test::build(p);
+  ASSERT_TRUE(package);
+  ir::Diagnostics diag;
+  auto scene = scene::OpenedScene::open(std::move(package->file), diag);
+  ASSERT_TRUE(scene) << eval::test::messages(diag);
+  EXPECT_EQ(scene->formulas().size(), 2u);
+  EXPECT_TRUE(scene->meshes().empty());
+  auto device = gpu::trace::TraceDevice::running(cls);
+  auto store = std::make_shared<FixedStore>(*device);
+  store->seal();
+  const auto shared = std::make_shared<SceneWorkers>(scene);
+  ASSERT_EQ(shared->formulas->surfaces().size(), 2u);
+  for (const auto& s : shared->formulas->surfaces()) EXPECT_EQ(s.error + s.tape_error, "");
+  // Eight steps, one view a fold: the views still take turns with one view's storage, as without surfaces.
+  graph::Registry r;
+  graph::register_today_kinds(r);
+  exprnodes::register_kind(r);
+  exprnodes::register_tape(r);
+  graph::register_engine_forms(r);
+  graph::register_graph_tuning(r);
+  view3d::register_view3d(r, view3d::ViewStorage::Recyclable);
+  regions::register_composite(r);
+  loop::register_output_kinds(r);
+  const auto registry = r.freeze();
+  auto input = graph::builtin_preset("preview", *registry).value();
+  input.settings->shutter_steps = 8;
+  auto resolved = graph::resolve_preset(input, *registry, cls, gpu::trace::factsFor(cls));
+  ASSERT_TRUE(resolved);
+  const auto preset = std::make_shared<const graph::ResolvedPreset>(std::move(*resolved));
+  PackageSource source(shared, {2, 3}, registry, preset, store);
+  const auto frame = source.describe(0, 0);
+  ASSERT_TRUE(frame->refusal.empty()) << frame->refusal;
+  std::size_t evaluated = 0, views = 0;
+  for (const auto& node : frame->graph->nodes()) {
+    evaluated += node.kind->id == exprnodes::kKind;
+    if (node.kind->id != "engine.view3d") continue;
+    ++views;
+    ASSERT_EQ(node.inputs.at(0).size(), 3u);
+    EXPECT_EQ(node.inputs[0][0].node, node.inputs[0][1].node);
+    EXPECT_NE(node.inputs[0][0].node, node.inputs[0][2].node);
+  }
+  EXPECT_EQ(evaluated, 2u);
+  EXPECT_EQ(views, 8u);
+  ASSERT_TRUE(frame->context->producers.expressions);
+  EXPECT_EQ(frame->context->producers.expressions->nodes().size(), 2u);
+  EXPECT_EQ(frame->context->producers.view->view3d.surfaces.size(), 3u);
+
+  graph::InstanceContext ctx;
+  ctx.device = device.get();
+  ctx.graph = &*frame->graph;
+  ctx.canonical = frame->canonical.get();
+  ctx.plan = frame->plan.get();
+  ctx.registry = registry;
+  ctx.preset = preset.get();
+  ctx.frame = frame->context->context();
+  ctx.frame_at = [&](std::int32_t) { return ctx.frame; };
+  std::string why;
+  ctx.pipelines = graph::Pipelines::warm(*registry, *device, nullptr, &why);
+  ASSERT_TRUE(ctx.pipelines) << why;
+  graph::LocalResolver resolver(*device, device->derivedBudget());
+  resolver.policy = [](const graph::ProductRequest&) { return graph::Answer::Keep; };
+  ctx.resolver = &resolver;
+  const auto made = graph::instantiate(ctx);
+  ASSERT_TRUE(made.instance) << made.error;
+  std::uint32_t recycled = 0;
+  std::string declined;
+  for (const auto& unit : made.instance->units) recycled += unit.recycling.views, declined += "[" + unit.recycling.declined + "]";
+  EXPECT_EQ(recycled, 8u) << declined;
+}
+
+// A scene that reads its clock could change at any frame, so the scene proves none equal; the caller's keys may.
+TEST_F(PackageTest, TheCallersKeysJoinWhatTheSceneCannotProve) {
+  auto device = gpu::trace::TraceDevice::running(cls);
+  auto store = std::make_shared<FixedStore>(*device);
+  using Lengths = std::vector<std::uint32_t>;
+  const auto lengths = [&](std::vector<std::int64_t> frames, const std::vector<int>& keyed, bool ids = false,
+                           Positions positions = Positions::Runs) {
+    std::vector<ir::Hash> keys;
+    for (const int k : keyed) keys.push_back(ir::blake3({reinterpret_cast<const std::uint8_t*>(&k), sizeof k}));
+    PackageSource source(workers, std::move(frames), registry, preset, store, {{graph::OutputKind::Rgba8}, false, ids},
+                         ViewBounds::Whole, positions, keys);
+    Lengths out;
+    for (std::uint32_t p = 0; p < source.positions(); ++p) out.push_back(source.frames(0, p));
+    return out;
+  };
+  const std::vector<std::int64_t> six{0, 1, 2, 3, 4, 5};
+  EXPECT_EQ(lengths(six, {}), (Lengths{1, 1, 1, 1, 1, 1}));
+  EXPECT_EQ(lengths(six, {0, 1, 2, 2, 2, 5}), (Lengths{1, 1, 3, 1}));
+  EXPECT_EQ(lengths(six, {0, 1, 2, 2, 2, 5}, true), (Lengths{1, 1, 1, 1, 1, 1})) << "keys say nothing of the entity ids";
+  EXPECT_EQ(lengths(six, {0, 1, 2, 2, 2, 5}, false, Positions::Frames), (Lengths{1, 1, 1, 1, 1, 1}));
+  EXPECT_EQ(lengths({2, 3, 7, 8}, {0, 0, 0, 0}), (Lengths{2, 2})) << "frames that do not follow one another";
+  const std::int64_t end = opened->duration();
+  EXPECT_EQ(lengths({end - 1, end, end + 1, -1, 0}, {0, 0, 0, 0, 0}), (Lengths{1, 1, 1, 1, 1})) << "each refused by its own name";
+  EXPECT_THROW(lengths({2, 3}, {0}), std::invalid_argument);
 }
 
 // A 2D shot needs nothing resident. The same picture at another frame is the same graph, so its overlay is

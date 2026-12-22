@@ -1,6 +1,7 @@
 // A whole 2D video on the new core, as raw RGBA8 in memory: the third row of video.py. See video.md.
 #include <algorithm>
 #include <charconv>
+#include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <map>
@@ -27,6 +28,7 @@
 #include "palladion/media/loop_encoder.h"
 #endif
 #include "palladion/media/loop_sinks.h"
+#include "palladion/render/exprnodes/node.h"
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/frame_data.h"
@@ -98,6 +100,8 @@ loop::EngineJob prepare(gpu::Device& d, const media::VideoFormat& format, const 
   loop::EngineJob job;
   graph::Registry registry;
   graph::register_today_kinds(registry);
+  exprnodes::register_kind(registry);
+  exprnodes::register_tape(registry);
   graph::register_engine_forms(registry);
   graph::register_graph_tuning(registry);
   view3d::register_view3d(registry);
@@ -111,7 +115,9 @@ loop::EngineJob prepare(gpu::Device& d, const media::VideoFormat& format, const 
   auto& settings = *preset.settings;
   settings.output_width = format.width;
   settings.output_height = format.height;
-  settings.shutter_steps = 1;
+  // Only draws.py asks for more: a video here is what every built-in preset draws, one step.
+  const char* steps = std::getenv("PLD_SHUTTER_STEPS");
+  settings.shutter_steps = steps ? number(steps) : 1;
   require(settings.samples_3d == 4 && settings.view_transform == "AgX" && settings.output_transform == "sRGB",
           "expected 4x AgX to sRGB");
   if (passes) rate::time_nodes(preset);
@@ -133,8 +139,8 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
   const std::string mode = passes ? "profile" : asked;
   const bool verify = mode == "verify", profile = mode == "profile";
   const loop::EngineJob base = prepare(device, format, build, passes);
-  // Nothing in a 2D frame is resident. A shot with a mesh is refused by the mesh's name.
   auto store = std::make_shared<source::test::FixedStore>(device);
+  store->load(*scene);
   auto workers = std::make_shared<source::SceneWorkers>(scene);
 
   loop::EngineOptions options;

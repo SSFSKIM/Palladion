@@ -42,6 +42,7 @@ TEST_P(RasterOutputs, AnOpaqueFrameOfOneStepIsOneWork) {
     EXPECT_EQ(ran({}, {.form = o}), (Ran{raster(o)}));
     EXPECT_EQ(ran({.overlay = true}, {.form = o}), (Ran{raster(o), kOverlay}));
     EXPECT_EQ(ran({.empty = true}, {.form = o}), (Ran{raster(o)}));
+    EXPECT_EQ(ran({.formula = true}, {.form = o}), (Ran{exprnodes::kTapeImplementation, exprnodes::kTapeImplementation, raster(o)}));
     EXPECT_EQ(ran({}, {.form = o, .width = 1366, .height = 11, .dispatch_ns = 20'000}), (Ran{raster(o)}));
   }
 }
@@ -49,9 +50,9 @@ TEST_P(RasterOutputs, AnOpaqueFrameOfOneStepIsOneWork) {
 TEST_P(RasterOutputs, ItHoldsLessAndDrawsTheSameTriangles) {
   const Ask ask{.width = 640, .height = 360};
   regions::ProducerCounts form, chain;
-  ASSERT_EQ(ran({}, ask, true, &form), (Ran{raster(ask.form)}));
+  ASSERT_TRUE(ran({.formula = true}, ask, true, &form).contains(raster(ask.form)));
   const A with = reserved;
-  ASSERT_EQ(ran({}, ask, false, &chain), (Ran{view() + ".opaque", loop::name(ask.form)}));
+  ASSERT_TRUE(ran({.formula = true}, ask, false, &chain).contains(view() + ".opaque"));
   EXPECT_LT(with, reserved);
   EXPECT_EQ(form.view_draws, chain.view_draws);
   EXPECT_EQ(form.view_triangles, chain.view_triangles);
@@ -66,7 +67,9 @@ TEST(RasterOutputsRegistry, EveryTargetHasMemory) {
       const FusedForm f = raster_output(o, cls);
       PlanContext pc;
       pc.device_class = cls;
-      for (const SlotTemplate& s : f.exec.plan({}, pc).slots) EXPECT_EQ(s.usage & gpu::kTexTransient, 0u) << f.id << " " << s.role;
+      std::vector<NodeShape> chain(f.chain.size());
+      chain[0].inputs.resize(1);  // no surface given as a formula
+      for (const SlotTemplate& s : f.exec.plan(chain, pc).slots) EXPECT_EQ(s.usage & gpu::kTexTransient, 0u) << f.id << " " << s.role;
     }
 }
 

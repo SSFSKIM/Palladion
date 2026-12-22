@@ -60,7 +60,8 @@ TEST(RasterOutputsGpu, EveryFormWritesTheBytesOfThePassesItReplaces) {
     Scene scene;
     const char* transform;
   };
-  constexpr Look looks[] = {{{}, "AgX"}, {{.overlay = true}, "AgX"}, {{.empty = true}, "AgX"}, {{.overlay = true}, "test:reinhard-w4"}};
+  constexpr Look looks[] = {{{}, "AgX"}, {{.overlay = true}, "AgX"}, {{.empty = true}, "AgX"}, {{.overlay = true}, "test:reinhard-w4"},
+                            {{.overlay = true, .formula = true}, "AgX"}};
   for (FusedOutput form : loop::kFusedOutputs) {
     if (form == FusedOutput::Linear && dev->deviceClass() != gpu::DeviceClass::VulkanCore) continue;
     const auto reg = registry(form == FusedOutput::Linear);
@@ -71,7 +72,7 @@ TEST(RasterOutputsGpu, EveryFormWritesTheBytesOfThePassesItReplaces) {
     for (const Look& look : looks)
       for (const auto& [width, height] : extents)
         for (A ns : {0, 20'000}) {
-          SCOPED_TRACE(std::string(loop::name(form)) + (look.scene.overlay ? " overlay" : "") + (look.scene.empty ? " empty" : "") + " " +
+          SCOPED_TRACE(std::string(loop::name(form)) + (look.scene.overlay ? " overlay" : "") + (look.scene.empty ? " empty" : "") + (look.scene.formula ? " formula" : "") + " " +
                        look.transform + " " + std::to_string(width) + "x" + std::to_string(height) + " dispatch_ns " + std::to_string(ns));
           Pair p;
           ASSERT_NO_FATAL_FAILURE(draw(*dev, reg, pl, meshes, store, look.scene,

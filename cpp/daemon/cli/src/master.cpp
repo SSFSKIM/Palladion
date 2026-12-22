@@ -113,9 +113,13 @@ std::optional<Plan> plan_of(const MasterOptions& o) {
     }
   if (const auto* clips = comp->generated())
     for (const S::GeneratedClip* c : *clips) {
+      const std::string name = "generated clip \"" + (c->key() ? c->key()->str() : std::string()) + "\"";
+      // No renderer draws a clip yet (C7 M4): said, since the video is whole without it.
+      std::fprintf(stderr, "palladion: warning: the picture of %s is not in the video: the engine does not draw generated clips yet%s\n",
+                   name.c_str(), c->file() && c->file()->sound() ? "; its sound is" : "");
       if (!c->file() || !c->file()->sound()) continue;
       media::Stem s;
-      s.name = "generated clip \"" + (c->key() ? c->key()->str() : std::string()) + "\"";
+      s.name = name;
       s.start = solved->Get(c->interval())->start() * frame;
       // The track may run past the picture by an AAC packet or two: cut with it, over 5 ms so that it does not click.
       s.duration = c->duration();

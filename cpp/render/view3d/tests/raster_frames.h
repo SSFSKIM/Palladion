@@ -12,11 +12,14 @@
 #include <set>
 
 #include "output_planes.h"
+#include "palladion/eval/expr_graph.h"
 #include "palladion/gpu/trace.h"
 #include "palladion/graph/forms.h"
 #include "palladion/graph/instance.h"
 #include "palladion/graph/plan.h"
 #include "palladion/graph/preset.h"
+#include "palladion/render/exprnodes/frame_data.h"
+#include "palladion/render/exprnodes/node.h"
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/regions/composite.h"
 #include "palladion/render/regions/counters.h"
@@ -74,6 +77,8 @@ inline void register_overlay(Registry& r) {
 inline std::shared_ptr<const RegistrySnapshot> registry(bool linear, bool raster = true) {
   Registry r;
   register_today_kinds(r);
+  exprnodes::register_kind(r);
+  exprnodes::register_tape(r);
   register_engine_forms(r);
   register_graph_tuning(r);
   register_view3d(r);
@@ -113,6 +118,9 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool linear, bool raster
 struct Meshes {
   std::map<ir::Hash, std::vector<std::uint8_t>> bytes;
   ir::Hash cube, fan, hills;
+  // Beside them, a ring given as a formula of u, v and one leaf: its graph, its x, y and z.
+  ir::Hash ring;
+  std::vector<U> ring_outputs;
   Meshes() {
     std::vector<double> p, n;
     std::vector<U> at;
@@ -147,6 +155,13 @@ struct Meshes {
           for (U q : {i, i + 1, i + side + 1, i, i + side + 1, i + side}) at.push_back(q);
       }
     hills = add(p, {}, at);
+    eval::Builder b;
+    const auto u = b.param(0) * 6.283185307179586, v = b.param(1) * 6.283185307179586;
+    const auto wide = 1.0 + 0.15 * eval::sin(b.time()) + 0.35 * eval::cos(v);
+    ring_outputs = {(wide * eval::cos(u)).id, (wide * eval::sin(u)).id, (0.35 * eval::sin(v)).id};
+    const auto graph = eval::serialize(b.graph);
+    ring = ir::blake3(graph);
+    bytes[ring] = graph;
   }
   std::span<const std::uint8_t> operator()(const ir::Hash& h) const { return bytes.at(h); }
 
@@ -163,6 +178,7 @@ struct Meshes {
 
 struct Scene {
   bool overlay = false, translucent = false, empty = false, hills = false;
+  bool formula = false;  // three rings, two of them the same surface in two places
   float camera = 0;  // where the camera is on its way
   U steps = 1;
 };
@@ -202,6 +218,19 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
     put(meshes.cube, 4.6f, 1.9f, .2f, 1.1f, .8f, false, {.15f, .35f, .75f, 1});
   }
   if (scene.hills) put(meshes.hills, .2f, -.3f, -1, 4.4f, .15f, true, {.7f, .65f, .5f, 1});
+  if (scene.formula)
+    for (const auto& [x, y, time, samples] : {std::tuple{-1.9f, -1.6f, .4f, 24u}, {2.2f, 1.4f, 1.9f, 33u}, {.4f, 1.7f, .4f, 24u}}) {
+      scene::Draw3 d;
+      d.kind = scene::Draw3::Kind::Kernel;
+      d.kernel = {meshes.ring, meshes.ring_outputs, 1, {}, samples, 17, {0, 1, 0, 1}};
+      for (U k = 0; k < scene.steps; ++k) d.kernel.params.push_back(time + .1f * float(k));
+      d.model = {{1, 0, 0, 0, 0, .8f, .6f, 0, 0, -.6f, .8f, 0, x, y, 1.5f, 1}};
+      d.domain = schema::RadiometricDomain::SceneReferred;
+      d.material = {{.3f, .6f, .8f, 1}, .1f, .4f, {}};
+      d.entity = samples;
+      scene::seal(d);
+      b.draw3(d);
+    }
   if (scene.translucent) put(meshes.cube, 0, 0, 2.f, .8f, .3f, true, {.5f, .5f, .5f, .4f}, 1, true);
   if (scene.overlay)
     for (U k = 0; k < scene.steps; ++k) b.overlay_step({scene::Draw2{}});
@@ -272,6 +301,7 @@ inline void instantiate_frame(gpu::Device& d, const std::shared_ptr<const Regist
   const ResourceFn resources = [&meshes](const ir::Hash& h) { return meshes(h); };
   regions::Producers producers;
   producers.view = std::make_shared<const FrameData>(desc, *p->settings, resources, store);
+  producers.expressions = exprnodes::FrameData::make(*desc, exprnodes::Package::open(resources, exprnodes::surfaces_of({&desc, 1})));
   f.data = std::make_shared<const regions::FrameContext>(desc, *p->settings, resources, producers);
   f.resolver = std::make_unique<LocalResolver>(d, d.derivedBudget());
   f.resolver->policy = ask.store;
