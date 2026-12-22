@@ -65,6 +65,18 @@ TEST(Jobs, TheFrameLoopsDaemonRefusesThePresentRenderersJobs) {
   EXPECT_FALSE(fs::exists(out / "frames.json"));
 }
 
+// Nor does the present renderer draw with a 2D function that only the loop has.
+TEST(Jobs, ThePresentRendererRefusesAnother2DFunction) {
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "scene.pldn", out = daemon.dir / "render";
+  const std::string hash = write_package(pkg, sliding_square(6));
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(W::CreateRenderRequestDirect(b, schema_id(), pkg.c_str(), W::CreateRenderSettingsDirect(b, "preview", 0, 0, "coverage2d"),
+                                        out.c_str(), nullptr, true, false, hash.c_str()));
+  expect_refused([&] { daemon.call<W::RenderReply>("render", b); }, "PALLADION_2D=coverage2d");
+  EXPECT_FALSE(fs::exists(out / "frames.json"));
+}
+
 // One build holds both renderers, and the epoch is the chunk store's directory: equal inputs still give two.
 TEST(Jobs, TheTwoRenderersEpochsAreNeverEqual) {
   const ir::Hash one = ir::blake3(std::span<const std::uint8_t>());

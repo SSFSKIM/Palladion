@@ -8,6 +8,7 @@
 #include <thread>
 
 #include "job_io.h"
+#include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/daemon/jobs/schema_id.h"
 #include "palladion/media/store.h"
 
@@ -55,12 +56,13 @@ std::vector<char> whole(const media::EntryDir& mine, const media::EntryDir* kept
 }  // namespace
 
 std::optional<Picture> make_picture(Client& client, const PictureOptions& o) {
+  const std::string overlay = ipc::overlay_from_env();
   Picture p;
   media::Facts maker;  // what a chunk made here says of its maker, the build left out
   {
     flatbuffers::FlatBufferBuilder b;
     b.Finish(W::CreateChunkPlanRequestDirect(b, jobs::kJobsSchemaId, o.package.c_str(), o.package_hash.c_str(),
-                                             W::CreateRenderSettingsDirect(b, o.preset.c_str(), o.width, o.height),
+                                             W::CreateRenderSettingsDirect(b, o.preset.c_str(), o.width, o.height, overlay.c_str()),
                                              o.sink.c_str()));
     const Reply reply = client.call("chunk_plan", bytes(b));
     const auto* r = reply_as<W::ChunkPlanReply>(reply);
@@ -145,7 +147,7 @@ std::optional<Picture> make_picture(Client& client, const PictureOptions& o) {
       specs.push_back(W::CreateChunkSpecDirect(b, wanted[k]->first, wanted[k]->count, k.c_str()));
     b.Finish(W::CreateChunkEncodeRequestDirect(
         b, jobs::kJobsSchemaId, o.package.c_str(), o.package_hash.c_str(),
-        W::CreateRenderSettingsDirect(b, o.preset.c_str(), o.width, o.height), o.sink.c_str(), p.render_epoch.c_str(),
+        W::CreateRenderSettingsDirect(b, o.preset.c_str(), o.width, o.height, overlay.c_str()), o.sink.c_str(), p.render_epoch.c_str(),
         &specs, o.out.c_str(), o.store.c_str(), o.cache, o.cache_write));
     const Reply reply = client.call("chunk_encode", bytes(b));
     const auto* r = reply_as<W::ChunkEncodeReply>(reply);

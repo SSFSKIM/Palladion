@@ -63,8 +63,15 @@ class RenderSettings(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 0
 
+    # RenderSettings
+    def Overlay(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
 def RenderSettingsStart(builder):
-    builder.StartObject(3)
+    builder.StartObject(4)
 
 def RenderSettingsAddPreset(builder, preset):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(preset), 0)
@@ -74,6 +81,9 @@ def RenderSettingsAddWidth(builder, width):
 
 def RenderSettingsAddHeight(builder, height):
     builder.PrependUint32Slot(2, height, 0)
+
+def RenderSettingsAddOverlay(builder, overlay):
+    builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(overlay), 0)
 
 def RenderSettingsEnd(builder):
     return builder.EndObject()

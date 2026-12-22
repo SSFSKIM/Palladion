@@ -31,6 +31,8 @@ table RenderSettings {
   preset: string;     // "preview" when empty
   width: uint;
   height: uint;
+  // Which 2D function draws ($PALLADION_2D): today's when empty; "coverage2d", which only the frame loop has.
+  overlay: string;
 }
 
 // What every reply carries: whether the job did what it was asked, and the diagnostics (C1
