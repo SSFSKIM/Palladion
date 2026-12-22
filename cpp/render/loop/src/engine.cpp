@@ -339,6 +339,7 @@ struct Engine::StreamRt {
   JobId job = 0;
   std::uint32_t index = 0, local = 0;
   std::shared_ptr<Sink> sink;
+  std::uint32_t given = 0;  // its thread's own: the frames the sink was given
   std::mutex m;
   std::condition_variable cv;
   std::deque<Effect> q;
@@ -1200,6 +1201,17 @@ void Engine::streamLoop(StreamRt* s) {
   }
 }
 
+bool Engine::stopped(JobId job) {
+  JobRt* j = nullptr;
+  {
+    std::lock_guard l(eM_);
+    if (auto it = jobs_.find(job); it != jobs_.end()) j = it->second.get();
+  }
+  if (!j) return true;
+  std::lock_guard l(j->lock);
+  return j->stopped;
+}
+
 bool Engine::dead(AttemptId att) const {
   std::lock_guard l(coreM_);
   return core_.attemptDead(att);
@@ -1298,9 +1310,9 @@ void Engine::reclaim() {
       const auto& [key, gen] = it->first;
       const auto c = core_.claims().find(key);
       ++claimsLooked_;
-      const bool passed = c != core_.claims().end() &&
-                          (gen != c->second.gen || c->second.state == ClaimState::Failed ||
-                           c->second.state == ClaimState::Abandoned);
+      // A claim leaves the core once its generation has ended and no attempt names it: one that isn't there has passed.
+      const bool passed = c == core_.claims().end() || gen != c->second.gen || c->second.state == ClaimState::Failed ||
+                          c->second.state == ClaimState::Abandoned;
       if (!passed) {
         ++it;
       } else {
@@ -2197,6 +2209,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
     if (n.frame != 0) {
       d.text = "the plan holds a node of frame offset " + std::to_string(n.frame) +
                ", and the loop builds no neighbour frame context yet (S11)";
+      // Once it does, a run of equal frames (JobSource::frames) has to be proved over the neighbours' frames too.
       return {};
     }
   graph::Instantiated made;
@@ -2763,8 +2776,12 @@ void Engine::execStream(StreamRt& s, const Effect& e) {
     }
     case Effect::Kind::Finish: {
       if (s.sink) {
-        s.sink->finish();
-        if (std::string why = s.sink->failure(); !why.empty()) failJob(s.job, Failure::Sink, why);
+        const std::uint32_t put = s.sink->finish();
+        if (std::string why = s.sink->failure(); !why.empty())
+          failJob(s.job, Failure::Sink, why);
+        else if (put != s.given && !stopped(s.job))
+          failJob(s.job, Failure::Sink,
+                  "the sink put out " + std::to_string(put) + " of the " + std::to_string(s.given) + " frames it was given");
       }
       Event f;
       f.kind = Event::Kind::Finished;
@@ -2781,10 +2798,12 @@ void Engine::execStream(StreamRt& s, const Effect& e) {
 void Engine::doCommit(StreamRt& s, const Effect& e) {
   JobRt* j = nullptr;
   std::uint64_t frameKey = 0;
+  std::shared_ptr<JobSource> source;  // asked before the core hears of the commit, after which the job can go
   {
     std::lock_guard l(eM_);
     if (auto it = jobs_.find(e.job); it != jobs_.end()) {
       j = it->second.get();
+      source = j->job.source;
       if (auto d = j->described.find({s.index, e.pos}); d != j->described.end() && d->second) frameKey = d->second->frameKey;
     }
   }
@@ -2824,6 +2843,8 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
   // attempt can go.
   KeptSet kept;
   if (c.commit == CommitResult::Done) kept = takeHolds(e.att);
+  const std::uint32_t frames = source ? std::max(1u, source->frames(s.local, e.pos)) : 1;
+  source.reset();
   if (onCommitChecked_) onCommitChecked_(e.pos, e.att, c.commit);
   c.ns = now();
   post(c);
@@ -2835,7 +2856,6 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
       for (const Held& h : k->holds)
         if (!output || std::pair(h.round, h.unit) >= std::pair(output->round, output->unit)) output = &h;
     Output o;
-    o.position = e.pos;
     o.attempt = e.att;
     o.surface = e.value == kNoSurface ? -1 : std::int32_t(e.value);
     o.frameKey = frameKey;
@@ -2848,7 +2868,18 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
       held->h = output->hold.get();
       o.bytes = std::move(held);
     }
-    s.sink->commit(o);
+    if (s.sink->ring() || s.sink->takesCounts()) {
+      o.position = s.given;
+      o.count = frames;
+      s.given += frames;
+      s.sink->commit(o);
+    } else {
+      // The run's frames one by one. The attempt's check stands for all of them; a stop or a failed write ends them.
+      for (std::uint32_t k = 0; k < frames && (!k || (s.sink->failure().empty() && !stopped(e.job))); ++k) {
+        o.position = s.given++;
+        s.sink->commit(o);
+      }
+    }
     o.bytes.reset();
   }
   dropHolds(e.att, std::move(kept));
