@@ -159,48 +159,51 @@ WorldConfig world(std::string name, std::uint64_t frameLimit) {
 }
 
 // The coverage run's raised budgets (the coordinator's ruling: a world that cannot meet its coverage assertion inside
-// the default budget gets its budget raised, never the assertion dropped). Each is the smallest tried (30 thousand,
-// 100 thousand, 300 thousand, a million transitions; 300 or 3,000 walks) under which the world takes every transition
-// kind its release run takes; the kinds these worlds miss below it come late in a run (room, reclaim, a dropped or
-// discarded hold), which the depth-first budget reaches only past its early branchings and the walks rarely.
-// edit-parks-behind-master's budget is its whole space (3.33 million transitions): it takes a discarded hold only there;
-// so is empty-after-refusal's (354 thousand), and edit-reserve/none/2's is its release run's bound (a million): below
-// those, walks included, they miss a dropped schedule (empty-after-refusal) or a discarded hold (edit-reserve/none/2).
-// edit-reserve/standing/2's dropped recording and winner-on-two-neighbours' reclaim are past 300 thousand (since the rank
-// form's digest: 5e41aa909's run takes them). cover-same-stream has no line: its late kinds need three million from the
-// start, so its coverage run also starts from walks to them (coverLate).
+// the default budget gets its budget raised, never the assertion dropped). The kinds these worlds miss below it come late
+// in a run and need somebody to be late for long (room, reclaim, a dropped schedule or recording, a discarded hold): the
+// depth-first budget reaches them only past its early branchings, up to a million transitions and more in, and even
+// walks rarely. Walks that keep one actor waiting (WorldConfig::starvedWalks) reach them in 1,000 or 3,000. Two worlds
+// keep a depth-first budget, because even 6,000 of those walks miss the recording dropped after its attempt's end.
+// cover-same-stream has no line: its late kinds need three million from the start, so its coverage run also starts from
+// walks to them (coverLate).
 // Keyed by the world's name up to its first " (".
 void coverageBudget(WorldConfig& w) {
-  static const std::map<std::string, std::pair<std::uint64_t, std::uint32_t>> budgets = {
-      {"bind-block-ends-with-the-edit", {100'000, 0}},
-      {"carried-arena-order/4", {100'000, 0}},
-      {"cross-instance-reader/before-bind", {300'000, 0}},
+  struct Budget {
+    std::uint64_t states = 0;
+    std::uint32_t starved = 0;
+  };
+  static const std::map<std::string, Budget> budgets = {
+      {"bind-block-ends-with-the-edit", {0, 1'000}},
+      {"carried-arena-order/4", {0, 3'000}},
+      {"cross-instance-reader/before-bind", {0, 1'000}},
       {"cross-instance-reader/after-bind", {300'000, 0}},
-      {"cross-instance-reader/after-submit", {300'000, 0}},
-      {"device/covered-neighbour", {100'000, 0}},  // admission beside the standing Device wait
-      {"edit-parks-behind-master", {3'400'000, 0}},
-      {"edit-reserve/none/2", {1'000'000, 0}},
-      {"edit-reserve/standing/2", {0, 3'000}},
-      {"empty-after-refusal", {360'000, 0}},
-      {"joint/hold-ends/displaced", {0, 3'000}},  // kind 263, past 100 thousand transitions depth first
-      {"joint/three-jobs", {200'000, 0}},  // kinds 257 and 263; 100 thousand miss them, and 4,000 walks miss 257
-      {"lead/edit-in-placement-turn", {200'000, 0}},  // kind 263
-      {"lent-master-over-backlog", {300'000, 0}},
+      {"cross-instance-reader/after-submit", {0, 1'000}},
+      {"device/covered-neighbour", {0, 1'000}},
+      {"edit-parks-behind-master", {0, 3'000}},
+      {"edit-reserve/none/2", {0, 1'000}},
+      {"edit-reserve/standing/2", {0, 1'000}},
+      {"empty-after-refusal", {0, 1'000}},
+      {"joint/hold-ends/displaced", {0, 1'000}},
+      {"joint/three-jobs", {0, 1'000}},
+      {"joint/ticket-in-turn", {0, 1'000}},
+      {"lead/edit-in-placement-turn", {0, 1'000}},
+      {"lent-master-over-backlog", {0, 1'000}},
+      {"non-winner-own-reclaim", {0, 1'000}},
       {"pack-quarantine-retry", {300'000, 0}},
-      {"parked-holder/pooled", {100'000, 0}},
-      {"pool-lends-larger-chunk", {300'000, 0}},
-      {"pool-lends-larger-chunk/reclaim-thread", {300'000, 0}},
-      {"producer-parks-under-waiting-winner", {300'000, 0}},
-      {"queued-x-stage-y/early-room-retired", {1'000'000, 0}},
-      {"shared-claim-two-classes/takeover", {0, 3'000}},
-      {"winner-on-producer-waiting-on-claim", {400'000, 0}},  // kind 263 first reached at transition 333,516
-      {"winner-on-two-neighbours", {1'000'000, 0}},
-      {"winner-reads-submitted-sibling/three-jobs/keep-clean/from-window", {100'000, 0}},
+      {"parked-holder/pooled", {0, 1'000}},
+      {"pool-lends-larger-chunk", {0, 1'000}},
+      {"pool-lends-larger-chunk/reclaim-thread", {0, 1'000}},
+      {"producer-parks-under-waiting-winner", {0, 1'000}},
+      {"queued-x-stage-y/early-room-retired", {0, 3'000}},
+      {"shared-claim-two-classes/takeover", {0, 1'000}},
+      {"winner-on-producer-waiting-on-claim", {0, 3'000}},
+      {"winner-on-two-neighbours", {0, 3'000}},
+      {"winner-reads-submitted-sibling/three-jobs/keep-clean/from-window", {0, 1'000}},
   };
   const auto it = budgets.find(w.name.substr(0, w.name.find(" (")));
   if (it == budgets.end()) return;
-  if (!w.coverageStates) w.coverageStates = it->second.first;
-  if (!w.coverageWalks) w.coverageWalks = it->second.second;
+  if (!w.coverageStates) w.coverageStates = it->second.states;
+  if (!w.starvedWalks) w.starvedWalks = it->second.starved;
 }
 
 // Runs a world (from the end of a walk, when given one) and reports it: its states, depth, whether the space closed,
@@ -234,6 +237,9 @@ Result run(const WorldConfig& world, const std::vector<Action>& prefix = {},
   for (const std::string& e : r.witness.ends) std::printf(" {%s}", e.c_str());
   if (r.walks) std::printf("  (coverage: walks seeded 1..%u)", r.walks);
   if (r.witness.displacedUnwinds) std::printf("  (displaced growers unwound)");
+  if (r.witness.ownSteps)
+    std::printf("  (the reclaim thread freed idle chunks %llu, by the time alone %llu)", (unsigned long long)r.witness.ownSteps,
+                (unsigned long long)r.witness.idlePoints);
   if (r.witness.lostReadmitsRevoked) std::printf("  (lost readmits revoked %llu)", (unsigned long long)r.witness.lostReadmitsRevoked);
   if (r.witness.coverStalePasses)
     std::printf("  (stale passes %llu: recorded %llu, revoked %llu, wait %llu, other %llu)",
@@ -2937,6 +2943,7 @@ WorldConfig replayOrder() {
   WorldConfig w = world("yield/replay-order", 3);
   w.checkReplayOrder = true;
   w.pooled = true;
+  w.attemptBound = 10;  // the most a position takes, over the whole space: it closes (33,628,096 states) with no cycle
   JobPlan j = job(1, 3, 1, 0, 3);
   j.positions[0].frame.bytes = 2;
   j.positions[0].frame.parts = {{0, 2}};
@@ -2945,6 +2952,15 @@ WorldConfig replayOrder() {
     j.positions[p].frame.bindCharge = 2;
   }
   w.jobs.push_back(j);
+  return w;
+}
+// An edit that arrives at any point and takes the replays' room: a replay it revokes was refused before the other
+// position, and its position still goes first. Bounded by design (six million states without closing).
+WorldConfig replayOrderPassed() {
+  WorldConfig w = replayOrder();
+  w.name = "yield/replay-passed (bounded by design)";
+  w.jobs.push_back(editJob(2, 1, 2, true));
+  w.maxStates = std::min<std::uint64_t>(w.maxStates, longRun() ? kBoundedLong : 300'000);
   return w;
 }
 WorldConfig waitingWinner() {
@@ -3011,6 +3027,16 @@ TEST(Stall, GrowthAndPlacement) {
 }
 TEST(Stall, BothWait) { expectRed(growthAndPlacement(), Mutation::BothWait, "two waits"); }
 TEST(Stall, ReAgeReplays) { expectRed(replayOrder(), Mutation::ReAgeReplays, "progress"); }
+TEST(Stall, AgeEndsWithReplay) {
+  expectRed(replayOrderPassed(), Mutation::AgeEndsWithReplay, "progress: a younger replay overtook");
+}
+TEST(Stall, ReplayPassedByAnEdit) {
+  const Result r = run(replayOrderPassed());
+  ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+  EXPECT_GT(r.witness.lateJobs, 0u);
+  EXPECT_GT(r.witness.bindRefusals, 0u);
+}
 TEST(Stall, ReadmitTogether) { expectRed(replayOrder(), Mutation::ReadmitTogether, "progress"); }
 TEST(Stall, TwoRefusedPlacements) {
   WorldConfig w = replayOrder();
@@ -3177,7 +3203,7 @@ WorldConfig editStream() {
   return w;
 }
 TEST(DeviceRoom, EditStream) {
-  const WorldConfig w = editStream();
+  WorldConfig w = editStream();
   // The walk to the first turn, both edits arrived by then.
   const auto prefix = steer(w, [](const World& x, const Core&, const std::vector<Action>& acts) {
     std::size_t work = acts.size();
@@ -3189,9 +3215,9 @@ TEST(DeviceRoom, EditStream) {
     return work;
   }, [](const World& x, const Core&) { return x.witness().deviceTurns > 0; });
   ASSERT_TRUE(prefix) << "the walk did not reach the first turn";
-  const Result r = run(w, *prefix);
+  const Result r = run(longWorld(w), *prefix);
   ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
-  expectComplete(r);
+  expectClosed(r, true);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;none;"});
   EXPECT_EQ(r.witness.mostRevocations, 2u);
   EXPECT_EQ(r.witness.revokedAgain, 0u);
@@ -3307,7 +3333,10 @@ WorldConfig holdEnds(HoldEnd end) {
     w.productBytes = 1;
   }
   if (end == HoldEnd::DeviceLost) w.jobs[1].positions[0].frame.bindCharge = 3;  // refused beside the submitted position
-  if (end == HoldEnd::Displaced) w.jobs.push_back(editJob(3, 1, 1, true));
+  if (end == HoldEnd::Displaced) {
+    w.jobs.push_back(editJob(3, 1, 1, true));
+    w.attemptBound = 40;  // as lead/edit-in-placement-turn
+  }
   if (end == HoldEnd::Cancelled) w.jobCancels = w.cancelOnly = 1;
   w.impossibleAllowed = end == HoldEnd::ByName;
   w.deliveryWithheld = w.watchdog = end == HoldEnd::DeviceLost;
@@ -3431,7 +3460,7 @@ TEST(DeviceAdmit, Worlds) {
 }
 TEST(DeviceAdmit, AsRoom) {
   expectRed(admitBesideForeign(), Mutation::DeviceAdmitAsRoom, "return: stranded Device ticket");
-  expectRed(admitBesideProduct(false), Mutation::DeviceAdmitAsRoom, "progress: job 1 never finished");
+  expectRed(admitBesideProduct(false), Mutation::DeviceAdmitAsRoom, "return: stranded Device ticket");
 }
 TEST(DeviceAdmit, JudgeBesideReturns) {
   expectRed(admitBesideJob("draining-frame", false), Mutation::JudgeBesideReturns, "return: false Device judgement");
@@ -3897,6 +3926,10 @@ TEST(DeviceRoom, BesideDerivedWait) {
 WorldConfig editInPlacementTurn() {
   WorldConfig w = deviceWorld(true);
   w.name = "lead/edit-in-placement-turn";
+  // The displaced position is let back at each return, and refused again while the edit's returned chunk stands idle on
+  // the device. How often is not this bound's to say (the hash leaves it out, so runs that meet are one): the space
+  // closes without a cycle.
+  w.attemptBound = 40;
   w.jobs.push_back(editJob(2, 1, 1, true));
   return w;
 }
@@ -3932,17 +3965,18 @@ TEST(Lead, EditInATurn) {
     WorldConfig world;
     std::uint64_t Witness::*passed;
     const char* ends;
-    bool walk = false;
+    bool walk = false, closesOnlyLong = false;
   };
-  for (const Case& c : {Case{editInPlacementTurn(), &Witness::leadPassedInPlacement, "none;none;"},
+  for (const Case& c : {Case{editInPlacementTurn(), &Witness::leadPassedInPlacement, "none;none;", false, true},
                         Case{editInAdmission(), &Witness::leadPassedInAdmission, "none;none;"},
                         Case{editInDeviceCreation(), &Witness::leadPassedInDeviceCreation, "none;none;"},
                         Case{editInCreation(), &Witness::leadPassedInCreation, "none;none;none;", true}}) {
     const auto prefix = c.walk ? toTheRefusedCreation(c.world) : std::optional(std::vector<Action>{});
     ASSERT_TRUE(prefix) << c.world.name;
-    const Result r = run(c.world, *prefix);
+    WorldConfig world = c.world;
+    const Result r = run(c.closesOnlyLong ? longWorld(world) : world, *prefix);
     ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
-    expectComplete(r);
+    expectClosed(r, c.closesOnlyLong);
     EXPECT_EQ(r.witness.ends, std::set<std::string>{c.ends});
     EXPECT_GT(r.witness.*c.passed, 0u) << c.world.name << ": no edit arrived inside the turn";
   }
