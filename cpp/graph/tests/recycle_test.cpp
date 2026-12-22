@@ -3433,6 +3433,11 @@ TEST(Hosted, EightViewsWithRisingDemandsNeedOneRetry) {
       const Instance& first = *m->in.instance;
       EXPECT_EQ(first.units[0].graph.segments.size(), 1u);
       EXPECT_EQ(first.units[0].judged.size(), 8u);
+      // As the store does: a view an attempt completed is read, not made again.
+      m->resolver->by = [&, inner = m->resolver->by](const ProductRequest& r) {
+        const std::shared_ptr<gpu::Product> held = m->resolver->find(r.key);
+        return inner(r) == Answer::Publish && held && held->state() == gpu::ProductState::Complete ? Answer::Read : inner(r);
+      };
       Model model;
       const Attempts a = until_it_fits(w, *m, demand, &model);
       EXPECT_TRUE(a.fits);
@@ -3537,6 +3542,12 @@ TEST(Hosted, ARejectedFramesProductsAreNeverRead) {
     ASSERT_EQ(first.units.size(), 1u);
     const std::vector<std::uint32_t> views = products_of(*m->planned.plan, 8, kEveryView);
     ASSERT_TRUE(std::ranges::includes(first.units[0].products, views));
+    // Described again before it is recorded, the frame publishes into the same products, hosted as before.
+    const Instantiated twice = instantiate(m->ctx);
+    ASSERT_TRUE(twice.instance) << twice.error;
+    ASSERT_EQ(twice.instance->units.size(), 1u);
+    EXPECT_EQ(twice.instance->units[0].products, first.units[0].products);
+    for (const std::uint32_t q : views) EXPECT_EQ(twice.instance->answers[q].product, first.answers[q].product);
     Instantiated during;
     Runner run(*w.td);
     run.before = [&](std::uint32_t, std::uint32_t, gpu::Recording& rec) {
