@@ -156,6 +156,9 @@ class Server {
   Clock::time_point last_activity_ = Clock::now();
   bool stopping_ = false;
   const char* stopping_why_ = "the shutdown job";
+  // After a job that did not end: how long its client may take to read the answer. The daemon must
+  // go, since what is stuck in it still uses a core.
+  std::optional<Clock::time_point> stop_by_;
   std::optional<std::uint64_t> shutdown_conn_;
   // What the worker waits for on a socket: the whole Started of the admitted job before
   // it runs, or the first byte of the finished job's Result before the next is admitted.
@@ -587,7 +590,10 @@ void Server::handle_events() {
     }
     if (e.reply.shutdown) {
       stopping_ = true;
-      if (e.status != wire::JobStatus::Ok) stopping_why_ = "a job that did not end";
+      if (e.status != wire::JobStatus::Ok) {
+        stopping_why_ = "a job that did not end";
+        stop_by_ = Clock::now() + std::chrono::seconds(5);
+      }
       if (it != conns_.end()) shutdown_conn_ = e.conn;
     }
     if (it == conns_.end()) {
@@ -760,7 +766,7 @@ int Server::run() {
         for (std::uint64_t id : others) close_conn(id);
       }
       const auto it = shutdown_conn_ ? conns_.find(*shutdown_conn_) : conns_.end();
-      if (it == conns_.end() || it->second.out_pos >= it->second.out.size()) {
+      if (it == conns_.end() || it->second.out_pos >= it->second.out.size() || (stop_by_ && Clock::now() >= *stop_by_)) {
         why = stopping_why_;
         break;
       }

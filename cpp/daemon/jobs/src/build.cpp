@@ -58,8 +58,12 @@ std::atomic<TypesetRunning> g_running{&pld_typeset_running};
 thread_local const std::function<void(std::string)>* t_hang_report = nullptr;
 
 std::chrono::duration<double> call_limit(std::size_t count) {
-  if (const char* s = std::getenv("PALLADION_TYPESET_LIMIT"))
-    if (const double v = std::strtod(s, nullptr); v > 0 && v < 1e6) return std::chrono::duration<double>(v);
+  // Taken only as a whole: "1m" is not one second.
+  if (const char* s = std::getenv("PALLADION_TYPESET_LIMIT")) {
+    char* end = nullptr;
+    if (const double v = std::strtod(s, &end); end != s && *end == '\0' && v > 0 && v < 1e6)
+      return std::chrono::duration<double>(v);
+  }
   return std::chrono::seconds(60) * double((count + 63) / 64);
 }
 
