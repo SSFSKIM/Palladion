@@ -55,7 +55,7 @@ def test_the_places_are_the_best_ones_at_every_frame(film):
     """Marks spread from one point, past the area at both ends, and come back, driven by a
     tracker; one of them is moved by its own animation too."""
     t, dots, labels = P.ValueTracker(0.), marks(*[(0, 0)] * 4), tags(4)
-    rates = -1.6, -.4, 1.1, 1.3
+    rates = 1.3, 1.1, -.4, -1.6  # they start at one point, so the given order is kept, first on top
     for d, k in zip(dots, rates):
         d.move_to((0., k * t.value, 0.))
     area = Area(1., -1.5, 2.5, 1.7, "ends")
@@ -63,14 +63,14 @@ def test_the_places_are_the_best_ones_at_every_frame(film):
     scene = P.Scene(fps=20)
     scene.add(*dots, column)
     scene.play(t.animate(run_time=1.5).set_value(1.5))
-    scene.play(dots[3].animate(run_time=.5).shift(.5 * P.UP), t.animate(run_time=1).set_value(.3))
+    scene.play(dots[0].animate(run_time=.5).shift(.5 * P.UP), t.animate(run_time=1).set_value(.3))
     scene.wait(.2)
     f = film(scene)
     before = None
     for frame in range(f.length):
         levels = [f.middle(f"d{k}", frame)[1] for k in range(4)]
         places = [f.middle(f"l{k}", frame)[1] for k in range(4)]
-        np.testing.assert_allclose(places, least_squares(levels, [.4] * 4, .12, area.y0, area.y1), atol=1e-6)
+        np.testing.assert_allclose(places, least_squares(levels[::-1], [.4] * 4, .12, area.y0, area.y1)[::-1], atol=1e-6)
         assert f.box("l0", frame)[0][0] == pytest.approx(1.)
         for k in range(4):
             attached(f, k, frame)
@@ -185,81 +185,219 @@ def test_a_live_number_in_a_group_keeps_its_edge(film):
         np.testing.assert_allclose(f.middle("edge", frame)[:2], want, atol=1e-6)
 
 
-def crossing(**kw):
-    dots = marks((0, 0), (0, 1))
-    column = P.LabelColumn(dict(zip(dots, [P.Text("wind"), P.Text("coal")])), key="c", **kw)
+def pair(*places, **kw):
+    dots = marks(*(places or ((0, 0), (0, 1))))
+    column = P.LabelColumn(dict(zip(dots, tags(len(dots)))), key="c", **kw)
     scene = P.Scene(fps=10)
     scene.add(*dots)
     return scene, dots, column
 
 
-def test_marks_that_change_places_stop_the_build():
-    scene, (a, _), column = crossing()
-    scene.add(column)
-    scene.play(a.animate(run_time=1, rate_func=P.there_and_back).shift(2 * P.UP))
-    with pytest.raises(ValueError, match=r"test_columns_built.py:\d+\): the marks of the label 'wind' and the label "
-                                         r"'coal' have changed places by 0.\d+ s.*crossing=True"):
-        scene.to_wire()
+def heights(f, frame, n=2):
+    return [f.middle(f"l{k}", frame)[1] for k in range(n)]
 
 
-def test_crossed_leaders_can_be_allowed(film):
-    scene, (a, _), column = crossing(crossing=True)
+def test_marks_that_change_places_keep_their_labels_and_the_leaders_cross(film):
+    scene, (a, b), column = pair()
     scene.add(column)
     scene.play(a.animate(run_time=1).shift(2 * P.UP))
     scene.wait(.1)
     f = film(scene)
-    assert f.opacity("c.leader.0", f.length - 1) == 1.
+    last = f.length - 1
+    assert heights(f, 0) == pytest.approx([0, 1])
+    assert heights(f, last)[0] < heights(f, last)[1] and f.middle("d0", last)[1] > f.middle("d1", last)[1]
+    assert f.opacity("c.leader.0", last) == f.opacity("c.leader.1", last) == 1.
+    steps = np.abs(np.diff([heights(f, x) for x in range(f.length)], axis=0)).max()
+    assert steps <= .35  # the mark's own fastest step
 
 
-def test_only_the_time_a_label_shows_counts(film):
-    """The marks change places before the column arrives, which then has their new order."""
-    scene, (a, _), column = crossing()
-    scene.play(a.animate(run_time=1).shift(2 * P.UP))
-    scene.play(P.FadeIn(column, run_time=.5))
+def test_the_order_is_the_marks_when_the_labels_first_show(film):
+    """The first mark passes the second before the column comes in, by a move or by a value
+    it follows; it passes back later, and the labels stay."""
+    for follows in (False, True):
+        dots, t = marks((0, 0), (0, 1)), P.ValueTracker(0.)
+        if follows:
+            dots[0].move_to((0, 2 * t.value, 0))
+        column = P.LabelColumn(dict(zip(dots, tags(2))), key="c")
+        scene = P.Scene(fps=10)
+        scene.add(*dots)
+        if not follows:
+            scene.play(dots[0].animate(run_time=.5).shift(2 * P.UP))
+        else:
+            scene.play(t.animate(run_time=.5).set_value(1.))
+        scene.play(P.FadeIn(column, run_time=.3))
+        if not follows:
+            scene.play(dots[0].animate(run_time=.5).shift(2 * P.DOWN))
+        else:
+            scene.play(t.animate(run_time=.5).set_value(0.))
+        scene.wait(.1)
+        f = film(scene)
+        assert heights(f, 7) == pytest.approx([2, 1]), follows
+        assert max(f.opacity(f"c.leader.{k}", 7) for k in range(2)) == 0.
+        assert heights(f, f.length - 1)[0] > heights(f, f.length - 1)[1]
+
+
+def test_text_marks_have_an_order_too(film):
+    """Their boxes are the build's to measure, and the order is still theirs, not the given one."""
+    dots = [P.Text("low", key="d0"), P.Text("high", key="d1").shift(2 * P.UP)]
+    column = P.LabelColumn(dict(zip(dots, tags(2))), key="c")
+    scene = P.Scene(fps=10)
+    scene.add(*dots, column)
+    scene.play(dots[0].animate(run_time=.5).shift(.4 * P.UP))
     scene.wait(.1)
     f = film(scene)
-    assert max(f.opacity(f"c.leader.{k}", f.length - 1) for k in range(2)) == 0.
+    for frame in range(f.length):
+        assert heights(f, frame)[0] < 1 < heights(f, frame)[1]
 
 
-def test_a_label_without_its_leader_is_refused():
-    scene, dots, column = crossing()
-    scene.play(P.FadeIn(column[0].label))
-    scene.wait(.1)
-    scene.to_wire()  # its mark stays level with it, so it never has a leader
-    scene, (a, b), column = crossing()
+def test_a_place_no_read_answers_leaves_the_given_order_to_all(film):
+    """In a timeline tree there is no line at which the marks can be read once they moved."""
+    dots = marks((0, 0), (0, 1), (0, 3))
+    column = P.LabelColumn(dict(zip(dots, tags(3))), key="c")
+    scene = P.Scene(fps=10)
+    scene.add(*dots)
+    scene.timeline = P.Sequential(dots[0].animate(run_time=.5).shift(2 * P.UP), P.FadeIn(column, run_time=.3), P.Wait(.1))
+    f = film(scene)
+    got = heights(f, f.length - 1, 3)
+    assert got == sorted(got, reverse=True)
+    dots = marks((0, 0), (0, 1), (0, 3))
+    still = P.LabelColumn(dict(zip(dots, tags(3))), key="c")
+    scene = P.Scene(fps=10)
+    scene.add(*dots)
+    scene.timeline = P.Sequential(P.Wait(.2), P.FadeIn(still, run_time=.3))
+    f = film(scene)
+    assert heights(f, f.length - 1, 3) == pytest.approx([0, 1, 3])
+
+
+def test_a_label_comes_and_goes_as_the_author_says():
+    """Marks that pass while no label shows, a label without its leader: none stops the build."""
+    scene, (a, b), column = pair()
+    scene.play(P.FadeIn(column))
+    scene.play(P.FadeOut(column))
+    scene.play(a.animate.shift(2 * P.UP))
+    scene.play(a.animate.shift(2 * P.DOWN))
     scene.play(P.FadeIn(column[0].label))
     scene.play(a.animate.shift(.9 * P.UP))
-    with pytest.raises(ValueError, match=r"'wind' is shown without its leader. Write FadeIn\(column\[mark\]\)"):
-        scene.to_wire()
-    scene, (a, b), column = crossing()
-    scene.add(column)
-    scene.play(a.animate.shift(.9 * P.UP), P.FadeOut(column[1].label))
-    with pytest.raises(ValueError, match=r"'coal' is removed without its leader"):
-        scene.to_wire()
+    scene.wait(.1)
+    scene.to_wire()
 
 
 def test_a_column_that_is_moved_is_refused():
-    scene, dots, column = crossing()
+    scene, dots, column = pair()
     P.VGroup(*dots, column).shift(P.UP)
     scene.add(column)
     with pytest.raises(ValueError, match="moved after the column was made.*make the column last"):
         scene.to_wire()
-    scene, dots, column = crossing(within=Area(1, -2, 4, 2))
+    moves = [lambda dots, c: c[0].animate.shift(P.UP),
+             lambda dots, c: P.VGroup(dots[0], c[0]).animate.shift(P.UP),
+             lambda dots, c: P.VGroup(*dots, c).animate(lag_ratio=.5).shift(P.UP),
+             lambda dots, c: P.VGroup(*dots, c).animate.shift(P.UP).scale(2),
+             lambda dots, c: P.VGroup(*dots, c).animate.scale(2),
+             lambda dots, c: P.VGroup(*dots, c[0]).animate.shift(P.UP),
+             lambda dots, c: P.AnimationGroup(P.VGroup(*dots, c).animate.shift(P.UP), P.Wait(2))]
+    for move in moves:
+        scene, dots, column = pair()
+        scene.add(column)
+        scene.play(move(dots, column))
+        with pytest.raises(ValueError, match=r"LabelColumn \(made at .*The labels follow their marks.*leave the column"):
+            scene.to_wire()
+    column = P.LabelColumn([((0, 0), tags(1)[0])], key="c")
+    scene = P.Scene(fps=10)
     scene.add(column)
-    scene.play(P.VGroup(*dots, column).animate.shift(P.UP))
-    with pytest.raises(ValueError, match="The column stays in its area: animate the marks"):
-        scene.to_wire()
-    scene, dots, column = crossing()
-    scene.add(column)
-    scene.play(column[0].animate.shift(P.UP))
+    scene.play(column.animate.shift(P.UP))
     with pytest.raises(ValueError, match="The labels follow their marks"):
         scene.to_wire()
 
 
+@pytest.mark.parametrize("within", [None, Area(1, -.5, 3, 1.5, "ends")])
+def test_the_plot_moves_with_its_labels_whatever_else_moves(film, within):
+    """One shift of all the marks and the column, while one mark grows longer; the area goes
+    with it. No label leaves its place beside its mark, or jumps after."""
+    t, dots = P.ValueTracker(.1), marks((0, 0), (0, .1), (-1, 1))
+    dots[0] = P.Line((-.1, 0, 0), (t.value, 0, 0), key="d0")
+    column = P.LabelColumn(dict(zip(dots, tags(3))), within=within, key="c")
+    scene = P.Scene(fps=20)
+    scene.add(*dots, column)
+    scene.play(P.VGroup(*dots, column).animate(run_time=1).shift((-1, 2, 0)),
+               t.animate(run_time=1).set_value(1.))
+    scene.play(dots[1].animate(run_time=1).shift(1.2 * P.UP))
+    scene.play(P.VGroup(*dots, column).animate(run_time=.5).move_to((0, 0, 0)))
+    scene.play(P.VGroup(*dots, column).animate(run_time=0).shift((.5, -1, 0)))
+    scene.wait(.2)
+    f = film(scene)
+    before = None
+    for frame in range(f.length):
+        now = np.array([f.middle(f"l{k}", frame)[:2] for k in range(3)])
+        levels = [f.middle(f"d{k}", frame)[1] for k in range(3)]
+        offset = f.middle("d2", frame)[:2] - (-1, 1)
+        low, high = (None, None) if within is None else (within.y0 + offset[1], within.y1 + offset[1])
+        np.testing.assert_allclose(now[:, 1], least_squares(levels, [.4] * 3, .12, low, high), atol=2e-6)
+        reach = max(f.box(f"d{k}", frame)[1][0] for k in range(3))
+        want = reach + .5 if within is None else max(reach + .5, within.x0 + offset[0])
+        assert f.box("l0", frame)[0][0] == pytest.approx(want, abs=1e-5)
+        if before is not None:  # no label goes further than a mark did
+            assert np.abs(now[:, 1] - before[0]).max() <= np.abs(np.subtract(levels, before[1])).max() + 1e-5
+        before = now[:, 1], levels
+
+
+@pytest.mark.parametrize("side, dim, sign", [(P.RIGHT, 0, 1), (P.LEFT, 0, -1), (P.UP, 1, 1), (P.DOWN, 1, -1)])
+@pytest.mark.parametrize("mark", ["point", "dot"])
+def test_a_number_keeps_the_edge_beside_its_mark_as_it_grows(film, side, dim, sign, mark):
+    """Beside a point that never moves too, and its neighbour keeps clear of it."""
+    t = P.ValueTracker(1.)
+    n = P.DecimalNumber(t.value, value_range=(0, 9999), num_decimal_places=0, font_size=36)
+    at = (0., 0.) if mark == "point" else marks((0, 0))[0]
+    column = P.LabelColumn([(at, n), ((.3, .3), tags(1)[0])], side, key="c")
+    lo, hi = P.Dot(key="lo"), P.Dot(key="hi")
+    lo.move_to(n.live.get_corner(P.DL))
+    hi.move_to(n.live.get_corner(P.UR))
+    scene = P.Scene(fps=10)
+    scene.add(*([] if mark == "point" else [at]), column, lo, hi)
+    scene.play(t.animate(run_time=1).set_value(9999.))
+    scene.wait(.1)
+    f = film(scene)
+    edges, widths = [], []
+    for frame in range(f.length):
+        a, b = (f.middle(k, frame)[:2] for k in ("lo", "hi"))
+        edges.append((a if sign > 0 else b)[dim])
+        widths.append((b - a)[0])
+        other = f.box("l0", frame)
+        apart = [max(other[0][d] - b[d], a[d] - other[1][d]) for d in (0, 1)]
+        assert max(apart) >= .12 - 1e-6, frame
+    np.testing.assert_allclose(edges, [edges[0]] * len(edges), atol=1e-6)
+    assert sign * edges[0] >= .5 - 1e-6 and widths[-1] > 3 * widths[0]
+
+
+def test_a_number_that_starts_to_change_after_the_column_was_made_is_refused():
+    number, (dot,) = P.DecimalNumber(3, num_decimal_places=0), marks((0, 0))
+    column = P.LabelColumn({dot: number}, key="c")
+    scene = P.Scene(fps=10)
+    scene.add(dot, column)
+    scene.play(P.ChangeDecimalToValue(number, 900))
+    with pytest.raises(ValueError, match=r"P.DecimalNumber\(tracker.value, value_range=\(low, high\)"):
+        scene.to_wire()
+
+
+def test_a_lane_a_still_mark_covers_is_refused_and_a_moving_one_pushes_the_labels_out(film):
+    area = Area(1, -1, 2, 1, "ends")
+    scene, dots, column = pair((1.2, 0), (0, .5), within=area)
+    scene.add(column)
+    with pytest.raises(ValueError, match=r"made at .*'ends' is 0.58 too narrow"):  # 1.2 + .08 + .5 + .8 - 2
+        scene.to_wire()
+    scene, dots, column = pair((0, 0), (0, .5), within=area)
+    scene.add(column)
+    scene.play(dots[0].animate(run_time=1).shift(1.2 * P.RIGHT))
+    scene.wait(.1)
+    f = film(scene)
+    assert f.box("l0", 0)[0][0] == pytest.approx(1)
+    assert f.box("l0", f.length - 1)[0][0] == pytest.approx(1.2 + .08 + .5)
+
+
 def test_a_compile_leaves_the_column_as_it_was():
-    scene, (a, _), column = crossing()
+    scene, (a, _), column = pair()
     scene.play(a.animate(run_time=1).shift(2 * P.UP))
     scene.play(P.FadeIn(column))
+    scene.play(P.VGroup(a, _, column).animate.shift(P.UP))
     assert scene.to_wire() == scene.to_wire()
 
 
@@ -278,3 +416,18 @@ def test_a_copy_goes_on_following_the_marks(film):
     for frame in range(f.length):
         for k in range(2):
             np.testing.assert_allclose(f.middle(f"t{k}", frame), f.middle(f"l{k}", frame), atol=1e-9)
+
+
+def test_a_copy_checks_its_own_rows():
+    scene, dots, column = pair()
+    twin = column.copy()
+    scene.add(twin)
+    scene.play(twin.animate.shift(2 * P.UP))
+    with pytest.raises(ValueError, match="The labels follow their marks"):
+        scene.to_wire()
+    scene, dots, column = pair()
+    twin = column.copy().shift(P.UP)
+    scene.add(twin)
+    with pytest.raises(ValueError, match="moved after the column was made"):
+        scene.to_wire()
+    assert twin[twin[1].label] is twin[1] is twin[dots[1]]

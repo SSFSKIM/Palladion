@@ -58,6 +58,10 @@ def data_range(values, zero: bool = False, *, over=None) -> DataRange:
         P.data_range([.32, .35, .36, 1], zero=True)    # (0.0, 1.0, 0.2)
         P.data_range(lambda t: P.expr.exp(-t), over=(0, 2), zero=True)
 
+    A function's extremes are looked for on a sampled grid: a spike narrower than about
+    1/250 of the domain can be missed, so list its value beside the function,
+    `data_range([f, 4], over=(0, 1))`.
+
     `zero=True` takes 0 in. Equal data get room on both sides."""
     found, functions = [], []
     _collect(values, found, functions)

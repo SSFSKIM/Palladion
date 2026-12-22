@@ -197,6 +197,7 @@ class CoordinateSystem(GraphMethods):
         raise NotImplementedError()
 
     _fitted = False  # made `within=` an area
+    _UNITS = "", ""  # written after the numbers of each axis
 
     def _refuse_late(self, what: str, form: str) -> None:
         if self._fitted:
@@ -326,7 +327,7 @@ class Axes(Owner, CoordinateSystem):
         excluded = [next((c["numbers_to_exclude"] for c in (own, configs[0]) if c and "numbers_to_exclude" in c), ())
                     for own in configs[1:]]
         fit = _fit.of_axes(f"{type(self).__name__}(within=...)" if within is not None else type(self).__name__,
-                           ranges, lengths, (self.x_axis_config, self.y_axis_config), excluded, within, names, numbers_)
+                           ranges, lengths, (self.x_axis_config, self.y_axis_config), excluded, within, names, numbers_, self._UNITS)
         for plan, name in zip(fit.plans, "xy"):
             if within is not None or plan.numbers is not False:
                 setattr(self, f"{name}_range", plan.terms)
@@ -413,17 +414,18 @@ class Axes(Owner, CoordinateSystem):
             return None
         xa = self.x_axis
         origin = xa.number_to_point(self._origin_shift([xa.x_min, xa.x_max]))
-        lines = [(a.get_start(), a.get_end(), a.scaling, a.x_range[0], a.x_range[1] + a._over) for a in self.axes]
+        lines = [(a.get_start(), a.get_end(), a.scaling, a.x_range[0], a.x_range[1] - a.x_range[0] + a._over)
+                 for a in self.axes]
         if any(type(v) is not np.ndarray or v.dtype != np.float64 for v in (origin, *(e for s in lines for e in s[:2]))):
             return None
 
         def on_line(nums: np.ndarray, line) -> np.ndarray:  # NumberLine.number_to_point, a row per number
-            start, end, scaling, lo, hi = line
+            start, end, scaling, lo, size = line
             if type(scaling) is LinearBase:
                 inv = scaling.inverse_function(nums)
             else:  # a transcendental inverse is taken a number at a time, as a single conversion takes it
                 inv = np.array([scaling.inverse_function(np.asarray(n)) for n in nums], dtype=np.float64)
-            alphas = ((inv - lo) / (hi - lo))[:, None]
+            alphas = ((inv - lo) / size)[:, None]
             return (1 - alphas) * start + alphas * end
 
         def points(xs, ys) -> np.ndarray:

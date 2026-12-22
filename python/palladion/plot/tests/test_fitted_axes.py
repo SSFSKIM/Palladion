@@ -271,3 +271,90 @@ def test_a_number_line_fits_the_same_way(tip) -> None:
     up = P.NumberLine((0, 10), within=Area(0, -3, 2, 3), rotation=90 * P.DEGREES, label_direction=P.LEFT,
                       include_numbers=True)
     inside(up, Area(0, -3, 2, 3))
+
+
+def xs_of(lines) -> list[float]:
+    return sorted({round(float(m.get_center()[0]), 9) for m in lines})
+
+
+@pytest.mark.parametrize("terms, wanted", [
+    ((.2, 10), True), ((0, 10), True), ((-3, 3), True), ((-9.5, -1.2), True), ((0, 10, 2.5), True),
+    ((0, 10), [1, 2, 7])])
+@pytest.mark.parametrize("ratio", [1, 2])
+def test_the_lines_of_a_fitted_plane_stand_at_its_ticks(terms, wanted, ratio) -> None:
+    plane = P.NumberPlane(terms, (0, 5), within=Area(0, 0, 7, 5), numbers=(wanted, True), faded_line_ratio=ratio)
+    shown = [float(m.node.source) for m in plane.x_axis.numbers]
+    at = [round(float(plane.c2p(v, 0)[0]), 9) for v in shown]
+    lines = xs_of(plane.y_lines)
+    assert set(at) <= set(lines) and len(lines) <= len(at) + 1  # (the number the other axis covers has a line)
+    faded = xs_of(m for m in plane.faded_lines if m.width < 1e-6)
+    assert not faded if ratio == 1 else all(a not in lines for a in faded) and len(faded) >= len(lines) - 1
+    lattice = plane._lattices
+    if ratio == 1 and wanted is True and terms[0] in (0, -3):  # steps from where the axes cross: lines for any zoom
+        node, step = lattice["grid"].node, plane.x_range[2]
+        np.testing.assert_allclose([node.origin[0] + i * node.step[0] for i in range(node.first[0], node.last[0] + 1)],
+                                   lines, atol=1e-9)
+        assert node.step[0] == pytest.approx(plane.c2p(step, 0)[0] - plane.c2p(0, 0)[0])
+    else:
+        assert not lattice
+
+
+def test_a_fitted_complex_plane_numbers_its_second_axis_in_i() -> None:
+    plane = P.ComplexPlane((-2, 2, 1), (-2, 2, 1), within=AREA, numbers=True)
+    assert written(plane.x_axis) == ["-2", "-1", "0", "1", "2"] and written(plane.y_axis) == ["-2i", "-1i", "1i", "2i"]
+    corner = P.ComplexPlane((0, 2, 1), (0, 2, 1), within=AREA, numbers=True)
+    assert written(corner.y_axis) == ["1i", "2i"]
+    small = P.ComplexPlane((0, 1), (0, 6e-7, 3e-7), within=AREA, numbers=True)
+    assert written(small.y_axis)[-1] == r"6\times 10^{-7}i"
+    for p in (plane, corner, small):
+        inside(p, AREA)
+        clear(p)
+
+
+@pytest.mark.parametrize("low, high", [(0, 1e20), (0, 1e-20), (1e16, 1e16 + 64), (-3e200, 1e200)])
+@pytest.mark.parametrize("tips", [True, False])
+def test_data_of_any_size_are_drawn_at_the_scenes_size(low, high, tips) -> None:
+    area = Area(0, 0, 7, 4)
+    wide = low == 1e16  # its numbers have 17 digits: no two fit
+    ax = P.Axes((low, high), (0, 1), within=area, numbers=(not wide, True), tips=tips)
+    inside(ax, area)
+    clear(ax)
+    a, b = ax.c2p(low, 0)[0], ax.c2p(high, 0)[0]
+    middle = ax.c2p(low / 2 + high / 2, 0)[0]
+    assert b - a > 4 and middle == pytest.approx((a + b) / 2)
+    assert ax.p2c(ax.c2p(high, 0))[0] == pytest.approx(high, rel=1e-12)
+    centers = [m.get_center()[0] for m in (ax.x_axis.ticks if wide else ax.x_axis.numbers)]
+    assert len(centers) > 1 and min(np.diff(centers)) > .3
+    line = P.NumberLine((low, high), within=area, include_numbers=not wide)
+    inside(line, area)
+    assert line.n2p(high)[0] - line.n2p(low)[0] > 4
+
+
+def test_no_numbers_asked_for_and_an_empty_list_of_them_differ() -> None:
+    for none in ([], {}, ()):
+        ax = P.Axes((0, 2), (0, 1), within=AREA, numbers=(none, True))
+        assert len(ax.x_axis.ticks) > 1 and not any(len(getattr(ax.x_axis, k, ())) for k in ("numbers", "labels"))
+        assert len(ax.y_axis.numbers) > 1
+    line = P.NumberLine((0, 2), within=AREA, numbers_to_include=[])
+    assert len(line.numbers) == 0
+
+
+def test_numbers_an_author_excludes_are_left_out_of_a_list_too() -> None:
+    ax = P.Axes((0, 3), (0, 1), within=AREA, numbers=([1, 2, 3], [0, 1]),
+                x_axis_config={"numbers_to_exclude": [2]}, y_axis_config={"numbers_to_exclude": [0, 1]})
+    assert written(ax.x_axis) == ["1", "3"] and len(ax.y_axis.numbers) == 0
+    assert len(ax.x_axis.ticks) == 3  # the tick stays, as in Manim
+    line = P.NumberLine((0, 3), within=AREA, numbers_to_include=[1, 2, 3], numbers_to_exclude=[2])
+    assert written(line) == ["1", "3"]
+
+
+@pytest.mark.parametrize("terms, whole", [((0, 10), True), ((-4, -1), True), ((.2, 10), False)])
+def test_a_fitted_plane_builds_in_either_form(release, pld_ir, tmp_path, terms, whole) -> None:
+    from palladion.animation.tests.test_transform_owned_build import _run
+
+    plane = P.NumberPlane(terms, (0, 5), within=AREA, numbers=True, key="plane")
+    s = Scene(fps=10)
+    s.add(plane)
+    s.wait(.2)
+    _run(s, tmp_path, pld_ir)
+    assert (getattr(plane, "_lowered", "fixed") is None) == whole

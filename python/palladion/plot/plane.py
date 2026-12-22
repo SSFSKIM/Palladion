@@ -41,7 +41,9 @@ Seen at construction:
   one line two ways);
 - an x or y range that does not ascend, or a step that is not above 0;
 - an axis with a scaling other than linear (`LinearBase`);
-- an axis that does not run along the plane's x or y direction at construction.
+- an axis that does not run along the plane's x or y direction at construction;
+- axes `within=` an area or with `numbers=`, whose ticks are not whole steps from where
+  the axes cross: the lines stand at the ticks, whatever they are.
 Seen when the scene is compiled:
 - `Scene(plane_lines="manim")`;
 - the plane drawn on an in-world card (`PlanarInWorld`);
@@ -265,6 +267,14 @@ class NumberPlane(Axes):
                          axis_config=self.axis_config, y_axis_config=self.y_axis_config, **kwargs)
         self._init_background_lines()
 
+    _planned = (None, None)  # each axis's ticks, where a fit settled them
+
+    def _settle_fit(self, *args):
+        fit = super()._settle_fit(*args)
+        self._planned = tuple(p.ticks if config.get("_plan") is p else None
+                              for p, config in zip(fit.plans, (self.x_axis_config, self.y_axis_config)))
+        return fit
+
     def _create_axis(self, range_terms, axis_config: dict, length, role: str) -> NumberLine:
         axis_config["length"] = length
         axis = _PlaneAxis(range_terms, **{"key": self._role_key(role), **axis_config})
@@ -306,6 +316,9 @@ class NumberPlane(Axes):
         """Manim's, operation for operation; also the count of lines on each side of the
         axis (the arange counts), which give the lattice's first and last."""
         line = _GridLine(axis_parallel_to.get_start(), axis_parallel_to.get_end())
+        ticks = self._planned[0 if axis_perpendicular_to is self.x_axis else 1]
+        if ticks is not None:
+            return self._lines_at(line, axis_perpendicular_to, ticks, freq, ratio_faded_lines or 1)
         if ratio_faded_lines == 0:  # don't show faded lines
             ratio_faded_lines = 1  # i.e. set ratio to 1
         step = (1 / ratio_faded_lines) * freq
@@ -326,6 +339,23 @@ class NumberPlane(Axes):
                     lines2.add(new_line)
         return lines1, lines2, (len(ranges[1]), len(ranges[2]))
 
+    def _lines_at(self, line, axis, ticks, freq: float, ratio: int) -> tuple:
+        """The lines at the ticks a fit settled for `axis`, and `ratio - 1` faded ones between
+        two of them. The counts are None where the ticks are not whole steps from the crossing."""
+        linear, shown = axis.scaling.inverse_function, axis.scaling.function
+        crossing = float(linear(self._origin_shift([axis.x_min, axis.x_max])))
+        origin = axis.number_to_point(shown(crossing))
+
+        def at(values):
+            return VGroup(*(line.copy().shift(axis.number_to_point(shown(v)) - origin) for v in values))
+
+        faded = [a + (b - a) * k / ratio for a, b in zip(ticks, ticks[1:]) for k in range(1, ratio)]
+        steps = [(v - crossing) / freq for v in ticks]
+        first, last = round(steps[0]), round(steps[-1])
+        whole = first <= 0 <= last and len(steps) == last - first + 1 and \
+            all(abs(s - i) < 1e-6 for s, i in zip(steps, range(first, last + 1)))
+        return at(ticks), at(faded), (last, -first) if whole else None
+
     # -- the lattice ---------------------------------------------------------------------
     def _static_cause(self) -> str | None:
         """Why the plane has no lattice, seen at construction (the module's docstring), or None."""
@@ -333,6 +363,8 @@ class NumberPlane(Axes):
             return 'NumberPlane(lines="manim")'
         if self.faded_line_ratio not in (0, 1):
             return f"faded_line_ratio={self.faded_line_ratio!r}"
+        if self._x_counts is None or self._y_counts is None:
+            return "its lines stand at ticks that are not whole steps from where its axes cross"
         for name, axis in (("x", self.x_axis), ("y", self.y_axis)):
             lo, hi, step = (float(v) for v in axis.x_range)
             if not (lo < hi and step > 0):
@@ -601,6 +633,8 @@ def _spans(clips: tuple) -> list:
 
 class ComplexPlane(NumberPlane):
     """Manim's `ComplexPlane`: a `NumberPlane` whose points are complex numbers."""
+
+    _UNITS = "", "i"
 
     def number_to_point(self, number):
         number = complex(number)

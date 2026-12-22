@@ -21,29 +21,27 @@ shares nothing between two properties' programs. A store is a `Tracker` node
 from __future__ import annotations
 
 from collections.abc import Mapping
-from functools import cmp_to_key
 import math
 
 import numpy as np
 
 from palladion import expr as X
 from palladion.core import Tracker
-from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.expr import call_site
 from palladion.geometry import Line
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import VGroup
-from palladion.mobject.handle import Mobject, is_view
+from palladion.mobject.handle import Mobject, family_nodes, is_view
 from palladion.mobject.values import as_point, fold, is_expr
 from palladion.tex.matrix import KeyedGroup
+from palladion.tex.numbers import DecimalNumber
 from palladion.theme.constants import DOWN, LEFT, RIGHT, UP
 
 from .areas import Area
-from .instants import Instants, Unknown
 
 LEADERS = "moved", "always", "never"
+_PLACING = "translation", "rotation", "angle", "scale"
 _PAD = .06  # between a mark and its leader, and between the leader and its label
-_NEAR = 1e-3  # levels closer than this are one level
 
 
 # -- the rule ----------------------------------------------------------------------------
@@ -101,20 +99,25 @@ class LabelColumn(KeyedGroup):
     `labels` maps marks to labels, or is a list of `(mark, label)` pairs. A mark is an object
     or a point `(x, y)`, whose numbers may be expressions (a point from `ax.c2p` is an array,
     which cannot key a dict: use pairs). A label is any object made of text, equations,
-    numbers and shapes; a number may follow a value.
+    numbers and shapes. A number may follow a value: it keeps the edge beside its mark as it
+    grows, and says how far it goes, `P.DecimalNumber(v.value, value_range=(0, 100))`, so
+    that its room is kept.
 
     `side` is where the labels stand: `RIGHT` or `LEFT` of the marks, each at its mark's
     height; `UP` or `DOWN` of them, each at its mark's x (marks on a number line).
 
     `within` is the area the labels stay in. They stand along its edge nearest the marks, or
-    further in where a mark comes closer than `buff`. Labels that cannot fit stop the build.
+    further in where a mark comes closer than `buff`. Labels that cannot fit stop the build;
+    only a mark that moves too close pushes them out of the area, rather than under itself.
     Without it the labels stand `buff` beyond the outermost mark and nothing bounds them.
 
-    The labels follow their marks at every instant and never jump. They keep one order: the
-    marks' own when the labels are first on screen; marks that coincide there take the order
-    in which they part, or the given order, first on top (or leftmost). Marks that change
-    places while their labels show stop the build; `crossing=True` allows it, and their
-    leaders then cross.
+    The labels follow their marks at every instant and never jump: move the marks, not the
+    column. (`P.VGroup(plot, *marks, column).animate.shift(...)`, one shift of all the marks
+    and the whole column, works too, and takes the area along.) They keep one order: the
+    marks' own when the column, or its first `column[mark]`, is first shown; the given order,
+    first on top (or leftmost), for marks that coincide there, and for all of them where a
+    mark's place then cannot be read. Marks that change places later keep their labels where
+    they are, and the leaders cross.
 
     `gap` is the least space between two labels. `leaders` is `"moved"` (every label gets one
     as soon as any label leaves its mark's level, so a column has all or none), `"always"` or
@@ -126,30 +129,43 @@ class LabelColumn(KeyedGroup):
     """
 
     def __init__(self, labels, side=RIGHT, *, within: Area | None = None, gap: float = .12, buff: float = .5,
-                 leaders: str = "moved", crossing: bool = False, leader_style: dict | None = None,
-                 key: str | None = None):
+                 leaders: str = "moved", leader_style: dict | None = None, key: str | None = None):
         super().__init__(key=key)
-        self._plan = plan = _Plan(_pairs(labels), side, within, gap, buff, leaders, crossing)
-        rows = plan.build(dict(leader_style or {}), self.child_key)
-        self.add(*rows)
-        for h in (h for row in rows for h in row):
-            # The column itself may never be on the scene, only its rows or a bare label.
-            h._column_plan = plan
-            if getattr(h, "_settle_form", None) is None:
-                h._settle_form = _settle
+        self._plan = _Plan(_pairs(labels), side, within, gap, buff, leaders)
+        self.add(*self._plan.build(dict(leader_style or {}), self.child_key))
 
     def __getitem__(self, which):
         if isinstance(which, (int, np.integer, slice)):
             return super().__getitem__(which)
+        for row in self:
+            if row.label is which:
+                return row
         return self._submobjects[self._plan.find(which)]
 
 
 class _Row(VGroup):
     """One label with its leader; `leader` is None where the column draws none."""
 
-    def __init__(self, label, leader):
-        self.label, self.leader = label, leader
+    def __init__(self, plan, label, leader):
+        self._plan, self.label, self.leader = plan, label, leader
         super().__init__(*(h for h in (leader, label) if h is not None))
+        for h in self:
+            # A label may be shown without its row. A copy of it checks its own places.
+            h._column_places = plan, [(m, _stands(m)) for m in h.get_family() if m.node is not None]
+            if getattr(h, "_settle_form", None) is None:
+                h._settle_form = _settle
+
+    def _taken_with(self) -> list:
+        """Asked as a play takes the row, before the play moves anything: the marks can still
+        be read where they are at that line."""
+        item = vars(self).get("_taken_by")
+        if self._plan.first is None and item is not None and "_play_site" in vars(item):
+            self._plan.first = self._plan.levels_now(self) or ()
+        return super()._taken_with()
+
+    def _declare_steps(self, compiler) -> None:
+        super()._declare_steps(compiler)
+        _follow_shifts(compiler)
 
 
 def _pairs(labels) -> list:
@@ -171,6 +187,11 @@ def _pairs(labels) -> list:
             raise ValueError(f"LabelColumn has {_named(label)} for two marks: give each mark its own label, "
                              "a copy() of it")
         seen.add(id(label))
+        for n in _numbers(label):
+            if n.value_tracker is not None and n.value_range is None:
+                raise ValueError(f"LabelColumn: {_named(label)} holds a number that changes, and the column keeps room "
+                                 "for the widest it can be: say how far it goes, P.DecimalNumber(value, "
+                                 "value_range=(low, high))")
     return pairs
 
 
@@ -206,20 +227,14 @@ class _Mark:
         with plain_reads.Off():
             return self._read(self.mark)
 
-    def moved_by(self, item) -> bool:
-        """Whether an animation moves the mark along with whatever else it moves."""
-        from palladion.mobject.handle import family_nodes
-
-        if not isinstance(self.mark, Mobject) or not hasattr(item, "subjects"):
-            return False
-        moved = {id(n) for n in item.subjects()}
-        return all(id(n) in moved for n in family_nodes([self.mark], "LabelColumn"))
+    def level_now(self):
+        """The level at the script's line: what a plain read there answers."""
+        return self._read(self.mark)[0] if isinstance(self.mark, Mobject) else self.live[0]
 
     def moves_to_stay(self, compiler) -> bool:
         """Whether something on the timeline puts the mark elsewhere. A fade that slides it in
         or an `Indicate` does not: the labels do not follow those, which end where they began."""
         from palladion.core import Flex, Grid
-        from palladion.mobject.handle import family_nodes
 
         nodes = {id(n): n for n in family_nodes([self.mark], "LabelColumn")}
         for n in list(nodes.values()):
@@ -238,10 +253,10 @@ class _Mark:
 
 
 class _Plan:
-    """One column's marks, labels, stores and checks. Its copies share it: a copied label goes
-    on following the same marks."""
+    """One column's marks, labels, stores and checks, which its copies share: a copied label
+    goes on following the same marks."""
 
-    def __init__(self, pairs, side, within, gap, buff, leaders, crossing):
+    def __init__(self, pairs, side, within, gap, buff, leaders):
         self.site = call_site()
         side = np.asarray(side, dtype=float)
         k = next((i for i, d in enumerate((RIGHT, LEFT, UP, DOWN)) if np.array_equal(side, d)), None)
@@ -256,17 +271,15 @@ class _Plan:
         for name, v in (("gap", gap), ("buff", buff)):
             if not math.isfinite(v) or v < 0:
                 raise ValueError(f"{name} is a distance in scene units, not {v!r}")
-        self.within, self.gap, self.buff = within, float(gap), float(buff)
-        self.leaders, self.crossing = leaders, bool(crossing)
+        self.within, self.gap, self.buff, self.leaders = within, float(gap), float(buff), leaders
         self.marks = [_Mark(m, self.axis, self.out, self.sign, side) for m, _ in pairs]
         self.labels = [label for _, label in pairs]
-        self.lines: list = []
+        self.live = [n for label in self.labels for n in _numbers(label) if n.value_tracker is not None]
+        self.first = None  # the marks' levels when the labels first show (() where they are not known)
         self.sizes = [_extent(label, self.axis) for label in self.labels]
         self.widest = max(_extent(label, self.out) for label in self.labels)
         self.low, self.slack = self._room()
-
-    def __deepcopy__(self, memo):
-        return self
+        self._check_lane([m.live[1] for m in self.marks if not isinstance(m.mark, Mobject)], "LabelColumn")
 
     def find(self, which) -> int:
         for k, (m, label) in enumerate(zip(self.marks, self.labels)):
@@ -274,7 +287,7 @@ class _Plan:
                 return k
         for k, m in enumerate(self.marks):
             if isinstance(which, tuple) and isinstance(m.mark, tuple) and len(which) == len(m.mark) and \
-                    all(a is b or (not is_expr(a) and not is_expr(b) and a == b) for a, b in zip(which, m.mark)):
+                    all(_same(a, b) for a, b in zip(which, m.mark)):
                 return k
         raise KeyError(f"{which!r} is neither a mark nor a label of this column")
 
@@ -285,7 +298,7 @@ class _Plan:
             return 0., math.inf
         spans = (area.x0, area.x1), (area.y0, area.y1)
         what = ("width", "height")
-        where = f"the area {area.name!r}" if area.name else "the area"
+        where = _where(area)
         low, high = spans[self.axis]
         need = stacked(self.sizes, self.gap)[1]
         if need > high - low + 1e-9:
@@ -303,11 +316,58 @@ class _Plan:
                              f"{where} has {far - near:.2f}. Give smaller type, shorter words or a larger area")
         return low, max(0., high - low - need)
 
+    def _check_lane(self, reaches, who: str) -> None:
+        """Refuses labels that would stand past their area, beside marks that do not move."""
+        reaches = [r for r in reaches if not is_expr(r)]
+        if self.within is None or not reaches:
+            return
+        reach, far = max(reaches), self._lane()[1]
+        over = reach + self.buff + self.widest - far
+        if over > 1e-9:
+            what = ("width", "height")[self.out]
+            raise ValueError(f"{who}: {_where(self.within)} is {over:.2f} too {('narrow', 'short')[self.out]} beside the "
+                             f"marks: one reaches {'xy'[self.out]}={self.sign * reach:.2f}, and the labels, with a {what} "
+                             f"of {self.widest:.2f}, stand {self.buff:g} from it (buff). Give smaller type, a smaller buff "
+                             "or an area further from the marks")
+
+    def _lane(self) -> tuple[float, float]:
+        """The area's near and far edge, counted outward."""
+        a = self.within
+        low, high = ((a.x0, a.x1), (a.y0, a.y1))[self.out]
+        return (low, high) if self.sign > 0 else (-high, -low)
+
+    # -- the order ---------------------------------------------------------------------
+    def levels_now(self, row=None) -> list | None:
+        """The marks' levels at the script's line, as a read there answers them; None where one
+        of them has no answer. `row` is the row being shown, whose line it is."""
+        from palladion.mobject import plain_reads
+        from palladion.plot.regions import at_base
+
+        state = plain_reads.HOOK[0]
+        if state is not None and row is not None:
+            state._include([row])  # as this play is about to: the values the marks follow are then known
+        out = []
+        try:
+            for m in self.marks:
+                v = m.level_now()
+                if is_expr(v):
+                    v = at_base(v, "LabelColumn") if state is None else fold(state.resolve_controls((v,))[0])
+                out.append(float(v))
+        except (DiagnosticError, NotImplementedError, TypeError, ValueError):
+            return None
+        return out
+
+    def _ordered(self, levels) -> list:
+        """The labels from the lowest (or leftmost), those of marks at one level as given, the
+        first on top (or leftmost); all as given where there are no levels."""
+        given = list(range(len(self.marks)))[::-1 if self.axis else 1]
+        return sorted(given, key=lambda k: round(levels[k], 6)) if levels else given
+
     # -- the places --------------------------------------------------------------------
     def build(self, style: dict, child_key) -> list:
         n = len(self.marks)
-        self.fixed = not any(is_expr(v) for m in self.marks for v in m.live)
-        self.order = self._ordered([0], [[_start(m)] for m in self.marks], [(0, 0)] * n)
+        self.fixed = not self.live and not any(is_expr(v) for m in self.marks for v in m.live)
+        self.order = self._ordered(self.levels_now())
         if self.fixed:
             levels = [m.live[0] for m in self.marks]
             places = self.places(levels)
@@ -315,24 +375,21 @@ class _Plan:
             need = self._need(levels, places)
         else:
             # Stores: each mark's level and reach, the running sums, the edge the labels stand
-            # on, and the places, two to a tracker.
+            # on, the places, two to a tracker, and how far the area went with the plot.
             self._marks = [Tracker(label="mark") for _ in self.marks]
             self._sums = [Tracker(label="sums") for _ in range((n + 1) // 2)]
             self._line = Tracker(label="edge")
             self._places = [Tracker(label="places") for _ in range((n + 1) // 2)]
+            self._gone = Tracker(label="area")
             self._wire()
             levels = [t.read("value", 0) for t in self._marks]
             places = [self._places[k // 2].read("value", k % 2) for k in range(n)]
             edge, need = (self._line.read("value", i) for i in range(2))
-        rows, self._set = [], []
+        rows = []
         for k, (mark, label) in enumerate(zip(self.marks, self.labels)):
             label.move_to(self._point(edge, places[k]), aligned_edge=-self.side)
             reach = mark.live[1] if self.fixed else self._marks[k].read("value", 1)
-            line = self._leader(k, style, child_key, reach, levels[k], edge, places[k], need)
-            self.lines.append(line)
-            rows.append(_Row(label, line))
-            self._set.append([(h.node, h.node.base("translation")) for h in rows[-1].get_family()
-                              if h.node is not None])
+            rows.append(_Row(self, label, self._leader(k, style, child_key, reach, levels[k], edge, places[k], need)))
         return rows
 
     def _point(self, out, along):
@@ -348,35 +405,34 @@ class _Plan:
             out[k] = y
         return out
 
-    def _edge(self, reaches):
+    def _edge(self, reaches, gone=0.):
+        """The edge the labels stand on, counted outward."""
         out = reaches[0]
         for r in reaches[1:]:
             out = X.maximum(out, r)
         out = out + self.buff
-        if (a := self.within) is not None:
-            near, far = ((a.x0, a.x1), (a.y0, a.y1))[self.out] if self.sign > 0 else \
-                ((-a.x1, -a.x0), (-a.y1, -a.y0))[self.out]
-            out = X.minimum(X.maximum(out, near), far - self.widest)
-        return fold(out)
+        return fold(out if self.within is None else X.maximum(out, self._lane()[0] + gone))
 
-    def _wire(self) -> None:
-        """What the stores hold, for the order and the reads the column has now."""
+    def _wire(self, taken_along=False) -> None:
+        """What the stores hold, for the order and the reads the column has now;
+        `taken_along` where a shift takes the area along."""
+        gone = [self._gone.read("value", i) for i in range(2)] if taken_along else (0., 0.)  # outward, along
         for t, m in zip(self._marks, self.marks):
             t.value = m.reads
-        self._line.value = (self._edge([t.read("value", 1) for t in self._marks]),
+        self._line.value = (self._edge([t.read("value", 1) for t in self._marks], gone[0]),
                             self._need([t.read("value", 0) for t in self._marks],
                                        [self._places[k // 2].read("value", k % 2) for k in range(len(self.marks))]))
         offsets, _ = stacked([self.sizes[k] for k in self.order], self.gap)
-        sums = [0.]
+        low, sums = self.low + gone[1], [0.]
         for j, t in enumerate(self._sums):
             total, pair = sums[-1], []
             for k, offset in zip(self.order[2 * j:2 * j + 2], offsets[2 * j:2 * j + 2]):
-                total = total + self._marks[k].read("value", 0) - offset - self.low
+                total = total + self._marks[k].read("value", 0) - offset - low
                 pair.append(total)
             t.value = (*pair, 0.)[:2]
             sums += [t.read("value", i) for i in range(len(pair))]
         places = [0.] * len(self.order)
-        for k, y in zip(self.order, apart_live(sums, offsets, self.low, self.slack)):
+        for k, y in zip(self.order, apart_live(sums, offsets, low, self.slack)):
             places[k] = y
         for j, t in enumerate(self._places):
             t.value = (*places[2 * j:2 * j + 2], 0.)[:2]
@@ -410,17 +466,13 @@ class _Plan:
         return fold(u * u * (3. - 2. * u))
 
     # -- at the compile ----------------------------------------------------------------
-    def settle(self, compiler) -> None:
-        """Checks the column against the finished timeline and settles its order. The stores
-        go back to what they were when the compile is done, so this writes them each time.
-
-        A mark Python cannot place at some frame (moving text, whose outline the build makes;
-        a spring; a place in a layout) is left out of the check there: its label still keeps
-        its order and its distance, and a change of places goes unreported."""
+    def settle(self, compiler, held) -> None:
+        """Checks the column against the finished timeline, and gives it the marks' order and
+        the reads it follows. `held` are the labels and leaders the scene reaches, a copy's
+        among them. The stores go back to what they were when the compile is done, so this
+        writes them each time."""
         who = f"LabelColumn (made at {self.site[0]}:{self.site[1]})"
-        film = _Film(compiler)
-        self._refuse_moves(compiler, who)
-        shown = [film.window(label) for label in self.labels]
+        self._refuse_moves(compiler, held, who)
         for m in self.marks:
             m.reads = m.live
             if isinstance(m.mark, Mobject) and not m.moves_to_stay(compiler):
@@ -428,81 +480,104 @@ class _Plan:
                     m.reads = m.base()
                 except (DiagnosticError, NotImplementedError, TypeError, ValueError):
                     pass  # Python cannot read it: the engine does
-        frames, levels = film.sample([m.reads[0] for m in self.marks], shown)
-        self.order = self._ordered(frames, levels, shown)
-        if not self.crossing:
-            self._refuse_crossing(frames, levels, shown, film, who)
-        self._refuse_bare(frames, levels, shown, film, who)
-        if not self.fixed:
-            compiler.core.enroll(*self._marks, *self._sums, self._line, *self._places)
-            self._wire()
+        self._check_lane([m.reads[1] for m in self.marks], who)
+        if self.fixed:
+            return
+        self.order = self._ordered(self._levels_shown(compiler, held))
+        shifts = self._shifts(compiler, held) if self.within is not None else []
+        compiler.core.enroll(*self._marks, *self._sums, self._line, *self._places, self._gone)
+        self._wire(bool(shifts))
+        for item, by in shifts:
+            self._take_along(compiler, item, by)
 
-    def _ordered(self, frames, levels, shown) -> list:
-        """The marks from the lowest (or leftmost): by the first instant at which two of them
-        stand apart while both labels show, else as given, the first on top (or leftmost)."""
-        first = -1 if self.axis else 1
+    def _levels_shown(self, compiler, held) -> list | tuple | None:
+        """The marks' levels when the labels first show, where they are known."""
+        levels = [m.reads[0] for m in self.marks]
+        if not any(map(is_expr, levels)):
+            return levels  # they never move
+        if self.first is None:  # no play took a row: a still scene, or a timeline given as a tree
+            present = vars(compiler).get("present")
+            present = compiler._present_now() if present is None else present
+            if any(id(m.node) in present for h in held for m, _ in h._column_places[1]):
+                return self.levels_now()
+        return self.first
 
-        def compare(i, j):
-            for f, a, b in zip(frames, levels[i], levels[j]):
-                if a is not None and b is not None and abs(a - b) > _NEAR and _both(shown[i], shown[j], f):
-                    return -1 if a < b else 1
-            return first * (i - j)
+    def _refuse_moves(self, compiler, held, who) -> None:
+        for h in held:
+            for m, stood in h._column_places[1]:
+                now = _stands(m)
+                if len(now) != len(stood) or not all(map(_same, now, stood)):
+                    raise ValueError(f"{who}: {_named(h)} was moved after the column was made, or its size changed. The "
+                                     "column places its labels: place the plot and its marks first and make the column "
+                                     "last")
+                for prop in _PLACING:
+                    for w in compiler.writers(m.node, prop):
+                        if not _returns(w):  # (a fade ends where the column has the label)
+                            raise ValueError(
+                                f"{who}: {type(w).__name__} at {w.site[0]}:{w.site[1]} moves, turns or scales "
+                                f"{_named(h)}. The labels follow their marks, at their own size: animate the marks and "
+                                "leave the column out, and the labels go with them. (One plain shift of all the marks "
+                                "and the whole column, in a play and not inside a group of animations, is the exception)")
+            for n in _numbers(h):
+                if n.value_tracker is not None and all(n is not known for known in self.live):
+                    raise ValueError(f"{who}: {_named(h)} holds a number that changes, and was a constant when the "
+                                     "column was made. Make it follow a value from the start, "
+                                     "P.DecimalNumber(tracker.value, value_range=(low, high)), and animate the tracker")
 
-        return sorted(range(len(levels)), key=cmp_to_key(compare))
+    # -- one shift of the plot and its labels ----------------------------------------------
+    def _shifts(self, compiler, held) -> list:
+        """The animations that shift all the marks and all of `held` as one, with the vector."""
+        marks = [m.mark for m in self.marks]
+        if not all(isinstance(m, Mobject) for m in marks):
+            return []
+        out = []
+        for item in compiler.items:
+            by, moved = _one_shift(compiler, item)
+            if moved and all(_reaches(n, moved) for n in family_nodes([*marks, *held], "LabelColumn")):
+                out.append((item, by))
+        return out
 
-    def _refuse_crossing(self, frames, levels, shown, film, who) -> None:
-        met = [(f, i, j) for p, i in enumerate(self.order) for j in self.order[p + 1:]
-               for f, a, b in zip(frames, levels[i], levels[j])
-               if a is not None and b is not None and a - b > _NEAR and _both(shown[i], shown[j], f)]
-        if met:
-            f, i, j = min(met)
-            raise ValueError(f"{who}: the marks of {_named(self.labels[i])} and {_named(self.labels[j])} have changed "
-                             f"places by {f / film.fps:.2f} s, and a column keeps its labels in one order. Pass "
-                             "crossing=True to let their leaders cross, or show a new column after the change")
+    def _take_along(self, compiler, item, by) -> None:
+        """The area goes with the plot, on the animation's own progress."""
+        from palladion.timeline.animation import Change
 
-    def _refuse_bare(self, frames, levels, shown, film, who) -> None:
-        """A label shown or removed on its own would leave its leader behind."""
-        for k, (label, line) in enumerate(zip(self.labels, self.lines)):
-            if line is None or shown[k] is None:
-                continue
-            on, off = film.changes(label)
-            line_on, line_off = film.changes(line)
-            what = "shown" if not line_on else "removed" if off and not line_off else None
-            if what is None or self._stays_level(frames, levels, shown[k]):
-                continue
-            verb = "FadeIn" if what == "shown" else "FadeOut"
-            raise ValueError(f"{who}: {_named(label)} is {what} without its leader. Write {verb}(column[mark]) in "
-                             f"place of {verb}(label): it is the label with its leader (column[mark].leader alone is the "
-                             "leader). A column with leaders=\"never\" draws none")
+        out, along = self.sign * by[self.out], by[self.axis]
+        compiler.current = item
+        compiler.change(Change(self._gone, "value", lambda p, cur: (cur[0] + item.alpha(p) * out,
+                                                                    cur[1] + item.alpha(p) * along)),
+                        compiler.intervals[id(item)])
 
-    def _stays_level(self, frames, levels, window) -> bool:
-        if self.leaders == "always":
-            return False
-        for n, f in enumerate(frames):
-            if window[0] <= f <= window[1]:
-                now = [row[n] for row in levels]
-                if None in now or any(abs(p - y) > .2 * size for p, y, size in zip(self.places(now), now, self.sizes)):
-                    return False
-        return True
 
-    def _refuse_moves(self, compiler, who) -> None:
-        for mark, label, nodes in zip(self.marks, self.labels, self._set):
-            for node, was in nodes:
-                if not all(a is b or not is_expr(a) and not is_expr(b) and abs(a - b) < 1e-9
-                           for a, b in zip(node.base("translation"), was, strict=True)):
-                    raise ValueError(f"{who}: {_named(label)} was moved after the column was made. The column places "
-                                     "its labels: place the plot and its marks first and make the column last")
-                for prop in ("translation", "rotation", "angle", "scale"):
-                    for w in compiler.writers(node, prop):
-                        if _returns(w):
-                            continue  # it ends where the column has the label
-                        if prop == "translation" and self.within is None and mark.moved_by(w):
-                            continue
-                        why = "The column stays in its area" if self.within is not None else \
-                            "The labels follow their marks, at their own size"
-                        raise ValueError(f"{who}: {type(w).__name__} at {w.site[0]}:{w.site[1]} moves, turns or scales "
-                                         f"{_named(label)}. {why}: animate the marks and leave the column out, and "
-                                         "the labels go with them")
+def _one_shift(compiler, item) -> tuple:
+    """`(vector, ids of the nodes)` of an animation that only shifts, all by one vector."""
+    from palladion.mobject.animate import AnimationBuilder
+    from palladion.timeline.composition import AnimationGroup
+
+    if type(item) is not AnimationBuilder or item.lag_ratio or item._layout_calls or \
+            isinstance(compiler.places[id(item)].parent, AnimationGroup):
+        return None, ()
+    moved = {id(v._real.node): v._ops for v in item._views.views.values() if v._ops}
+    if any(op[0] != "shift" for ops in moved.values() for op in ops):
+        return None, ()
+    by = [[fold(sum(op[1][i] for op in ops)) for i in range(3)] for ops in moved.values()]
+    return (by[0], moved) if by and all(all(map(_same, v, by[0])) for v in by) else (None, ())
+
+
+def _reaches(node, moved) -> bool:
+    while node is not None and id(node) not in moved:
+        node = node.parent
+    return node is not None
+
+
+def _stands(m) -> list:
+    """Where a member's node has it, and a path's own points, which an edit may move instead."""
+    return [v for part in (*map(m.node.base, _PLACING), vars(m).get("_pts", ()))
+            for v in np.asarray(part, dtype=object).ravel()]
+
+
+def _same(a, b) -> bool:
+    return a is b or not is_expr(a) and not is_expr(b) and abs(a - b) < 1e-9
+
 
 
 def _returns(item) -> bool:
@@ -516,129 +591,62 @@ def _returns(item) -> bool:
     return isinstance(item, (_Fade, GrowFromPoint, _Prepared, Indicate, Wiggle))
 
 
-def _both(a, b, frame) -> bool:
-    """Whether two labels show at the frame; one that never shows does not decide."""
-    return all(w is None or w[0] <= frame <= w[1] for w in (a, b))
-
-
-class _Film:
-    """What a check asks of the finished timeline: when an object shows, and where marks are."""
-
-    def __init__(self, compiler):
-        self.compiler, self.fps = compiler, FLICKS_PER_SECOND / compiler.core.frame
-        self.items = compiler.__dict__.get("items", ())
-        self.present = compiler.__dict__.get("present")
-        if self.present is None:  # a still scene
-            self.present = compiler._present_now()
-        self.end = max((s[1] for s in map(self.frames, self.items) if s is not None), default=0)
-
-    def frames(self, x) -> tuple[int, int] | None:
-        """The frames of an item or an interval; None where nothing here solves the timing."""
-        from palladion.animation.bake import _frames
-        from palladion.animation.updaters import UpdaterRefused
-        from palladion.timeline.solve import NoSolverAnswered, SolverMissing
-
-        try:
-            return _frames(self.compiler, x, "a label column")
-        except (UpdaterRefused, SolverMissing, NoSolverAnswered):
-            return None
-
-    def changes(self, handle) -> tuple[list, list]:
-        """The first frames it comes on at, and the last frames it goes off at."""
-        from palladion.mobject.handle import family_nodes
-        from palladion.timeline.composition import AnimationGroup
-
-        mine = {id(n) for n in family_nodes([handle], "LabelColumn")}
-
-        def holds(handles) -> bool:
-            return any(id(n) in mine for n in family_nodes(list(handles), "LabelColumn"))
-
-        on, off = [0] if mine & self.present else [], []
-        for item in self.items:
-            if not hasattr(item, "introduces") or isinstance(item, AnimationGroup):
-                continue
-            starts = holds([*item.introduces(), *(h for h, _ in item.replaces())])
-            ends = holds(h for h, _ in item.introduces_at_end())
-            gone = holds([*item.removes(), *(h for _, h in item.replaces() if h is not None)])
-            if starts or ends or gone:
-                first, last = self.frames(item) or (0, self.end)
-                on += [first] * starts + [last] * ends
-                off += [last] * gone
-        return on, off
-
-    def window(self, handle) -> tuple[int, int] | None:
-        on, off = self.changes(handle)
-        if not on:
-            return None
-        return min(on), max(off) if off and max(off) > max(on) else self.end
-
-    def sample(self, values, shown) -> tuple[list, list]:
-        """The frames looked at while a label shows, and each value there (None where Python
-        cannot tell): where labels come and go, both ends of every clip the values rest on,
-        and frames between, 12 to a stretch (120 where a value reads the time itself)."""
-        book = Instants(self.frames, self.fps, lambda read: _replaced(self.compiler, read))
-        windows = [w for w in shown if w is not None] or [(0, self.end)]
-        first, last = min(w[0] for w in windows), max(w[1] for w in windows)
-        table: dict[int, list] = {}
-
-        def look(frames) -> None:
-            for f in frames:
-                if f not in table:
-                    table[f] = [_number(book, v, f) for v in values]
-
-        look(f for w in windows for f in w)
-        while more := {c for c in book.cuts if first < c < last} - table.keys():
-            look(more)
-        cuts = sorted(table)
-        if len(book.cuts) or book.timed:
-            for a, b in zip(cuts, cuts[1:]):
-                n = 120 if book.timed else 12
-                look({a + round((b - a) * k / n) for k in range(1, n)})
-        frames = sorted(table)
-        return frames, [list(row) for row in zip(*(table[f] for f in frames))]
-
-
-def _number(book, value, frame):
-    try:
-        return book.number(value, frame)
-    except (Unknown, ArithmeticError, RecursionError):
-        return None
-
-
-def _start(mark):
-    """A mark's level as authored, where Python can tell it: the order until the compile."""
-    try:
-        level = mark.base()[0] if isinstance(mark.mark, Mobject) else mark.live[0]
-    except (DiagnosticError, NotImplementedError, TypeError, ValueError):
-        return None
-    return _number(Instants(lambda interval: None, 1.), level, 0)
-
-
 def _replaced(compiler, read) -> bool:
     """Whether a morph on the timeline draws something else for what a live box reads."""
     lens = compiler.__dict__.get("lens")
     return lens is not None and len(list(lens.box_drawings(read))) > 1
 
 
-def _extent(label, dim: int) -> float:
-    """A label's size along x (0) or y (1), a number that follows a value taken at the widest
-    its `value_range` allows."""
-    from palladion.tex.numbers import DecimalNumber
+def _numbers(label) -> list:
+    return [h for h in label.get_family() if isinstance(h, DecimalNumber)]
 
-    size = fold(label.length_over_dim(dim))
-    if is_expr(size):
-        size = _number(Instants(lambda interval: None, 1.), size, 0)
-    if size is None or not math.isfinite(size) or size <= 0:
+
+def _extent(label, dim: int) -> float:
+    """A label's size along x (0) or y (1), its numbers at the largest their range allows."""
+    from palladion.plot.regions import at_base
+
+    try:
+        size = float(at_base(label.length_over_dim(dim), "LabelColumn"))
+    except (NotImplementedError, TypeError, ValueError):
+        size = 0.
+    if not math.isfinite(size) or size <= 0:
         raise ValueError(f"LabelColumn cannot measure {_named(label)}: give a label with ink, and a number whose "
                          "value is known at the start")
-    if dim == 0:
-        for h in label.get_family():
-            if isinstance(h, DecimalNumber) and h.value_tracker is not None and h.value_range is not None:
-                now = _number(Instants(lambda interval: None, 1.), h.get_value(), 0)
-                if now is not None:
-                    long = max(len(h._get_num_string(v)) for v in h.value_range)
-                    size += h.width * max(0., long / len(h._get_num_string(now)) - 1.)
-    return float(size)
+    more = [_growth(n, dim) for n in _numbers(label) if n.value_tracker is not None]
+    # Beside each other their growths add; upward each grows about its own middle.
+    return size + (max if dim else sum)(more or [0.])
+
+
+def _growth(number, dim: int) -> float:
+    """How much larger a number that follows a value can become, by its own arrangement
+    (`tex.arrangement`) with each digit as large as the largest. A number between the ends of
+    its range has no more digits than one of them, and no other signs."""
+    from palladion.plot.regions import at_base
+    from palladion.tex.arrangement import lay_out
+    from palladion.tex.digits import NUMBERS
+    from palladion.tex.following import CHOICE
+
+    number._declare()
+    follow = number._follow
+    typeset = follow.fmt, follow.composition, number._structure
+    boxes, fmt = CHOICE.boxes(*typeset, number.node.style.font_size), CHOICE.layout_format(*typeset)
+    buff, gap = number._buffs()
+
+    def size(value, boxes) -> float:
+        box = lay_out(NUMBERS, value, fmt, boxes, buff=buff, unit_gap=gap).box
+        return box[2 * dim + 1] - box[2 * dim]
+
+    widths, heights = zip(*(boxes[str(d)] for d in range(10)))
+    largest = {**boxes, **dict.fromkeys(map(str, range(10)), (max(widths), max(heights)))}
+    start = float(at_base(number.get_value(), "LabelColumn"))
+    now, most = size(start, boxes), max(size(v, largest) for v in (start, *number.value_range))
+    if dim and min(start, *number.value_range) < 0:  # a minus hangs lower after a short digit
+        most += (max(heights) - min(heights)) / 2
+    return (most / now - 1.) * float(at_base(number.length_over_dim(dim), "LabelColumn"))
+
+
+def _where(area) -> str:
+    return f"the area {area.name!r}" if area.name else "the area"
 
 
 def _named(label) -> str:
@@ -651,14 +659,36 @@ def _color(label):
     return (inked[0] if inked else label).get_color()
 
 
+def _columns(compiler) -> list:
+    """Each column the scene reaches, with those of its labels and leaders, and of its
+    copies', that it reaches."""
+    found: dict = {}
+    for h in compiler._declaring_handles():
+        if (places := vars(h).get("_column_places")) is not None:
+            found.setdefault(id(places[0]), (places[0], []))[1].append(h)
+    return list(found.values())
+
+
+def _follow_shifts(compiler) -> None:
+    """Before any clip is written: while the plot and its labels are shifted as one, the
+    labels go on following the marks and take no clip of their own, which would hold them to
+    the places they had."""
+    if vars(compiler).get("_column_shifts_declared"):
+        return
+    compiler._column_shifts_declared = True
+    for plan, held in _columns(compiler):
+        for item, _ in plan._shifts(compiler, held):
+            for n in family_nodes(held, "LabelColumn"):
+                compiler.live(n, "translation", item)
+
+
 def _settle(compiler) -> None:
     """Every reached label and leader asks for this; each column is settled once."""
     if vars(compiler).get("_columns_settled"):
         return
     compiler._columns_settled = True
-    plans = [vars(h).get("_column_plan") for h in compiler._declaring_handles()]
-    for plan in {id(p): p for p in plans if p is not None}.values():
-        plan.settle(compiler)
+    for plan, held in _columns(compiler):
+        plan.settle(compiler, held)
 
 
 __all__ = ["LabelColumn"]
