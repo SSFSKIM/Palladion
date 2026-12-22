@@ -97,12 +97,14 @@ def main():
                         help="also the new core with every frame a position of its own, held ones drawn and encoded again")
     parser.add_argument("--cold", action="store_true",
                         help="also the new core with the video's own encoder, opened inside the clock beside its first frames")
+    parser.add_argument("--two", action="store_true",
+                        help="also the new core with two encoder sessions, on one half of the video's pictures each")
     args = parser.parse_args()
     if args.frames is not None and args.frames < 60:
         parser.error("need at least 60 frames")
     core = rate.loop_arms("core", args.settings)
     core.update({f"{row}-{name}": (*setting, how) for row, setting in list(core.items())
-                 for name, how, asked in (("each", "frames", args.frames_too), ("cold", "cold", args.cold)) if asked})
+                 for name, how, asked in (("each", "frames", args.frames_too), ("cold", "cold", args.cold), ("two", "two", args.two)) if asked})
     rows = ["reuse", *(["draw"] if args.draw else []), *core]
     sizes = [tuple(map(int, s.split("x"))) for s in args.size] if args.size else video.SIZES
     out = args.output.resolve()
