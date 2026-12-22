@@ -82,7 +82,7 @@ film = P.Film("shots/01_question.py", formula, "shots/04_end.py", music=[
 - The file follows the rule for every file that a script names (C6): one inside the project is read as it is at each run and put in the blob store; one from outside it has to be in the film's lock directory, by `palladion-materializer import`. So a film with music needs the project's `palladion.json`, as a scene with speech does.
 - `gain_db` is its level beside the speech. The film's loudness is set after that, over everything.
 
-**The film file,** `<out>/<stem>.film.json`, written once every shot is built; the film's pictures and its video are made from it:
+**The film file,** `<out>/<stem>.film.json`, is written once every shot is built, and the film's pictures and its video are made from it. The film's run removes an earlier one before it builds a shot. A script that fails before that (an error of its own, a list `P.Film` refuses, a flag that doesn't parse) leaves what the last run made, as a scene's script does: the exit status says so.
 
 ```json
 {"format": "palladion.film/1",

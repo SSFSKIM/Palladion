@@ -18,7 +18,7 @@ counted apart. Only warnings are accepted: an error stops the run whatever the s
 A comment that accepts nothing is itself reported (`ACCEPTANCE_UNUSED`), so none outlives what
 it was written for, and so is one with no reason, an unknown code or more than one finding to
 choose from (`ACCEPTANCE_INVALID`), which accepts nothing. In a script of several scenes
-(`--scene`), an unused comment outside the scene's own lines may be another's, and isn't reported.
+(`--scene`), an unused comment outside the scene's own function may be another's, and isn't reported.
 """
 
 from __future__ import annotations
@@ -112,10 +112,10 @@ def _files(diagnostics: list[dict], script: Path) -> tuple[list[Path | None], li
     return where, list(dict.fromkeys([*own, *(f for f in where if f)]))
 
 
-def accept(diagnostics: list[dict], script: Path, own: range | None = None) -> list[dict]:
+def accept(diagnostics: list[dict], script: Path, own: tuple[Path, range] | None = None) -> list[dict]:
     """`diagnostics` with the accepted ones marked, and a warning for each comment that accepts
-    nothing. A finding is changed only by the mark. `own`: the lines of `script` that are the
-    scene's, where the script holds others."""
+    nothing. A finding is changed only by the mark. `own`: the file and
+    the lines that are the scene's, in a script of several."""
     from palladion.core.scene import _site_path
     from palladion.ir.diagnostics import registry
 
@@ -160,6 +160,6 @@ def accept(diagnostics: list[dict], script: Path, own: range | None = None) -> l
     for m in marks:
         if id(m) in problems:
             out.append(about(m, "ACCEPTANCE_INVALID", problems[id(m)]))
-        elif not m.used and (own is None or m.file != script.resolve() or m.line in own):
+        elif not m.used and (own is None or m.file == own[0] and m.line in own[1]):
             out.append(about(m, "ACCEPTANCE_UNUSED", f"`# lint: ok {m.code}` accepts nothing: no such finding here"))
     return out

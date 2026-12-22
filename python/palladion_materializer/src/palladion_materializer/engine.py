@@ -160,10 +160,14 @@ class ScriptBuilder:
         manifest = manifest_id = None
         if proc.returncode in (EXIT_OK, EXIT_UNBOUND):
             manifest, manifest_id = _read_manifest(self.out / "requests.json")
-            if self.scene is not None and manifest and manifest.get("scene") != f"{self.script.stem}.{self.scene}":
-                # a shot that is a file: its lock directory is that file's, not the film's
-                raise EngineError(f"--scene {self.scene} of {self.script.name} is the scene {manifest.get('scene')}, a "
-                                  "script of its own: run this command on that script")
+            if self.scene is not None and manifest:
+                mine = self.script.with_name(f"{self.script.stem}.{self.scene}.lock")
+                its = (report.get("requests") or {}).get("lock_dir")
+                if manifest.get("scene") != mine.stem or its is not None and its != os.path.realpath(mine):
+                    # a shot that is a file: its lock directory is that file's, not the film's
+                    raise EngineError(f"--scene {self.scene} of {self.script.name} reads its speech from "
+                                      f"{its or manifest.get('scene') + '.lock'}: it is a script of its own, so run this "
+                                      "command on that script")
         # The package this build's report names (a file left by an earlier build is not this one's).
         built = [j for j in report.get("jobs", []) if j.get("job") == "build" and j.get("ok") and j.get("package")]
         package = Path(built[-1]["package"]) if proc.returncode == EXIT_OK and built else None

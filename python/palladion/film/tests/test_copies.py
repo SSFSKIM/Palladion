@@ -70,6 +70,14 @@ def test_a_script_does_what_it_does_in_its_own_python(bench, how):
         bench.env["PYTHONPATH"] = f"{SDK}:{SDK / 'palladion_materializer' / 'src'}"
 
 
+@pytest.mark.parametrize("flags", [["-X", "dev"], ["-X", "importtime"]])  # a Python that may print as it starts
+def test_a_python_that_prints_at_every_start_builds_a_film(bench, flags):
+    film = bench.write("film.py", FILM.format("'argv.py', 'status.py'"))
+    p = subprocess.run([sys.executable, *flags, str(film), "--out", str(bench.root / "out")], cwd=bench.root,
+                       env=bench.env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=180)
+    assert "argv: ['" in p.stdout and "status: last" in p.stdout and p.returncode == 1, p.stderr[-2000:]
+
+
 def test_unseeded_draws_differ(bench):
     draw = "import random, numpy as np\nprint(random.random(), np.random.rand())\n"
     for n in "xyz":

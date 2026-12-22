@@ -178,6 +178,54 @@ def test_one_scene_of_a_films_script_has_a_lock_of_its_own(world, fake):
     assert not (world.proj / "lesson.other.lock").exists() and len(fake.charged()) == 1
 
 
+def test_a_films_scene_in_a_script_of_the_same_stem_is_not_the_films(world, fake):
+    """Its speech is bound beside its own script, whatever the names say."""
+    script, own = world.proj / "lesson.py", world.proj / "part" / "lesson.py"
+    own.parent.mkdir()
+    script.write_text(HEAD + 'if __name__ == "__main__":\n    palladion.run(palladion.Film('
+                             'palladion.Shot("part/lesson.py", scene="intro")))\n')
+    own.write_text(HEAD + textwrap.dedent("""\
+        def intro():
+            scene = Scene(fps=30)
+            scene.timeline = Parallel(scene.narrate("narr/a", "A first sentence to say.", **V))
+            return scene
+
+
+        if __name__ == "__main__":
+            palladion.run(palladion.Film(intro))
+        """))
+    p = subprocess.run([sys.executable, "-m", "palladion_materializer.cli", "run", str(script), "--scene", "intro"],
+                       env=world.env(), capture_output=True, text=True, timeout=600)
+    assert p.returncode and "a script of its own" in p.stderr and not fake.charged(), p.stderr
+    p, _ = _run(world, own, "--scene", "intro")
+    assert p.returncode == 0 and (own.parent / "lesson.intro.lock").is_dir(), p.stdout + p.stderr
+
+
+def test_the_commands_bind_a_films_scene_where_its_build_reads(world, fake):
+    script = world.proj / "lesson.py"
+    script.write_text(HEAD + textwrap.dedent("""\
+        def intro():
+            scene = Scene(fps=30)
+            scene.timeline = Parallel(scene.narrate("narr/a", "A first sentence to say.", **V))
+            return scene
+
+
+        if __name__ == "__main__":
+            palladion.run(palladion.Film(intro))
+        """))
+    out = world.proj / "out"
+    build = [world.env()["PALLADION_PYTHON"], str(script), "--scene", "intro", "--build", "--out", str(out)]
+    assert subprocess.run(build, env=world.env(), capture_output=True, timeout=600).returncode == 4
+    tool = [sys.executable, "-m", "palladion_materializer.cli", "materialize", "--manifest", str(out / "requests.json")]
+    p = subprocess.run([*tool, "--lock-dir", str(world.proj / "lesson.lock")], env=world.env(), capture_output=True,
+                       text=True, timeout=600)
+    assert p.returncode and "lesson.intro.lock" in p.stderr and not fake.charged(), p.stderr
+    p = subprocess.run([*tool, "--scene", str(script)], env=world.env(), capture_output=True, text=True, timeout=600)
+    assert p.returncode == 0 and list(read_lock(world.proj / "lesson.intro.lock").assets) == ["narr/a"], p.stderr
+    assert not (world.proj / "lesson.lock").exists()
+    assert subprocess.run(build, env=world.env(), capture_output=True, timeout=600).returncode == 0
+
+
 def test_lengths_read_at_module_level_at_two_places_take_three_builds(world, fake):
     script = _script(world.proj, """\
         scene = Scene(fps=30)

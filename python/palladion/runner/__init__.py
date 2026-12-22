@@ -1007,7 +1007,9 @@ def _requests(runner: Runner, scene, script: Path, out: Path, blob_root: str | N
         # `complete`: the scene `run` was handed, every request it declared; false for the exit
         # hook's union of the scenes made before a module-level raise (C6's driver tells them apart).
         runner.report["requests"] = {"file": "requests.json", "project": doc["project"],
-                                     "ids": [r["id"] for r in doc["requests"]], "complete": complete}
+                                     "ids": [r["id"] for r in doc["requests"]], "complete": complete,
+                                     "lock_dir": None if (lock := getattr(scene, "lock_dir", None)) is None
+                                     else os.path.realpath(lock)}
     if blob_root is not None:
         from palladion_materializer.blobstore.local import BlobStore
         changed = _rebound(scene, BlobStore(blob_root))
@@ -1034,7 +1036,9 @@ def _requests(runner: Runner, scene, script: Path, out: Path, blob_root: str | N
         return True
     then = ("run again: --rehearse has no silence for " + ", ".join(sorted(set(unbound) - {n.asset_id for n in played}))
             if rehearse else "run again; or look at the scene first with --rehearse")
-    print(f"palladion: speech not bound by its lock directory: {why or ', '.join(unbound)}. Materialize "
+    lock = getattr(scene, "lock_dir", None)
+    print(f"palladion: speech not bound by its lock directory{f' {lock}' if lock else ''}: "
+          f"{why or ', '.join(unbound)}. Materialize "
           f"{out / 'requests.json'}, then {then}", file=sys.stderr)
     return False
 

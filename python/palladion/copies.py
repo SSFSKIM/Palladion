@@ -93,7 +93,7 @@ class Builder:
         self.channel, its = socket.socketpair()
         self._text = b""
         line = (f"import sys; FRESH = set(sys.modules); CHANNEL = {its.fileno()}; EACH = {each!r}; p = {str(SPARE)!r}; "
-                "exec(compile(open(p, 'rb').read(), p, 'exec'))")
+                "f = open(p, 'rb'); text = f.read(); f.close(); exec(compile(text, p, 'exec'))")
         with its:
             self.process = subprocess.Popen(
                 [sys.executable, *subprocess._args_from_interpreter_flags(), "-c", line], stdin=subprocess.DEVNULL,
@@ -126,9 +126,10 @@ class Builder:
     def _ready(self) -> None:
         """Waits for the load."""
         while line := self._line():
-            if line == ["ready"] and os.fstat(self.printed.fileno()).st_size == 0:
-                return
             if line == ["ready"]:
+                # Of what one that loads nothing prints, every script's own Python prints the same.
+                if self.each == "started" or os.fstat(self.printed.fileno()).st_size == 0:
+                    return
                 break
         said = os.pread(self.printed.fileno(), 4096, 0).decode(errors="replace").strip()
         each = self.each
