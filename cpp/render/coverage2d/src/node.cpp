@@ -132,11 +132,11 @@ Sizes sizes_records(const SizeContext& c, const Options& o) {
     if (o.found) s.slots.push_back(tiles * kFoundWords * 4);
     const ListWork &e = l.edged_work, &x = l.complex_work;
     s.counts = {{kTiles, tiles + l.complex.count, 1},
-                {kEdgedTiles, l.edged.count, 1},
+                {kEdgedTiles, l.edged.count, std::min(l.edged.count, 1u)},
                 {kEdgedEntries, e.entries, e.worst.entries},
                 {kEdgedPayload, e.payload, e.worst.payload},
                 {kEdgedDepth, e.worst.entries, e.worst.entries, true},
-                {kComplexTiles, l.complex.count, 1},
+                {kComplexTiles, l.complex.count, std::min(l.complex.count, 1u)},
                 {kComplexEntries, x.batch_entries, x.worst.batch_entries},
                 {kComplexMasks, x.payload, x.worst.payload},
                 {kComplexDepth, x.worst.batch_entries, x.worst.batch_entries, true}};

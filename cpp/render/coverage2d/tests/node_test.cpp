@@ -152,7 +152,8 @@ TEST(CoverageNode, AChunkMayRunFromOneListIntoTheNext) {
   auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
   Seen seen;
   Options o = watched(finest(), seen);
-  NodeFrame f(*dev, registry(o), d, std::cref(paths), {320, 180}, 1, {{"dispatch_ns", 7 * kFinestNs}});
+  for (auto& row : o.costs) row.compose.unit = graph::Cost::Fs::fs(kFinestNs * 1'000'000 / 7);
+  NodeFrame f(*dev, registry(o), d, std::cref(paths), {320, 180}, 1, finest_bound());
   std::string error;
   run(f, error);
   EXPECT_TRUE(error.empty() || error == "not captured") << error;

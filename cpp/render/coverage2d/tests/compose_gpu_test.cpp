@@ -292,9 +292,6 @@ TEST(CoverageCompose, TheKernelsLoopAsOftenAsThePassWasPriced) {
         const TileWork e = edged_work(*s.drawn, t), x = complex_work(*s.drawn, t);
         const TileCounts& c = s.drawn->counts()[t];
         const bool flat = !s.drawn->view().index[t].length || !c.edged;
-        // Which list a tile is in is the CPU's to say; its loops are checked here.
-        if (!flat) add(kEdgedTiles, 1);
-        if (c.complex) add(kComplexTiles, 1);
         std::array<uint64_t, kFoundWords> want{};
         if (!flat)
           want = {e.entries, e.payload, e.pixel_payload, 0, x.batch_entries, x.payload, x.pixel_payload, x.batches};
@@ -304,6 +301,8 @@ TEST(CoverageCompose, TheKernelsLoopAsOftenAsThePassWasPriced) {
             << w[1] << " words; complex " << w[4] << " trips, " << w[5] << " words, " << w[7] << " batches";
         ++tiles;
         if (flat) continue;
+        add(kEdgedTiles, 1);
+        if (c.complex) add(kComplexTiles, 1);
         add(kEdgedEntries, c.complex == 256 ? e.entries : w[0]), add(kEdgedPayload, w[1]);
         if (w[7]) add(kComplexEntries, w[4]), add(kComplexMasks, w[5]);
       }
