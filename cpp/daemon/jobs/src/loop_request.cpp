@@ -399,10 +399,13 @@ loop::Engine& LoopRequest::engine() {
   return *g.engine;
 }
 
-void LoopRequest::let_go() {
+bool LoopRequest::let_go() {
+  bool left = false;
   g.presence.alone([&] {
     if (!empty(g)) end_daemon(q, "the frame loop did not settle; the daemon ends");
+    left = std::exchange(g.last_request, {}) != std::chrono::steady_clock::time_point{};
   });
+  return left;
 }
 
 LoopRequest::~LoopRequest() {
