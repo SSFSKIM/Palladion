@@ -71,6 +71,7 @@ struct Result : frame::CpuFrame {
   regions::Rect middle{};
   A pages = 0, active_pages = 0;
   U readmissions = 0, early_mask = 0;
+  std::array<A, steps> failed_node_words{};
   std::array<std::array<A, 4>, steps> early_tickets{};
   std::array<A, 6> demand{};  // maxima of accepted views only
   std::array<std::array<A, 6>, steps> accepted{};
@@ -739,6 +740,11 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
       const auto& w = inst.works.at(j.work);
       const U step = w.nodes.front()->params[2].u;
       const auto& report = reports.at(step);
+      if (cycle.build_arm && (report[2] || report[3])) {
+        gpu::BumpCounterWords nodes{};
+        std::memcpy(&nodes, report.data(), sizeof nodes);
+        result.failed_node_words.at(step) = nodes.demand(gpu::BumpForm::Guarded);
+      }
       const bool suppressed = cycle.requested && (report[2] || report[3]);
       if (suppressed) {
         const bool repeated = result.early_mask & (1u << step);
@@ -2127,7 +2133,12 @@ void check_build(gpu::Device& d, gpu::trace::TraceDevice* trace) {
                                         Fold::Swept, Arithmetic::Pinned, false, false, c));
       ASSERT_GT(r.attempts, 1u);
       ASSERT_EQ(r.work.restricted_views, (steps - 2) * r.attempts);
-      if (!trace) ASSERT_NO_FATAL_FAILURE(check_w3d_capture(r));
+      if (!trace) {
+        ASSERT_NO_FATAL_FAILURE(check_w3d_capture(r));
+        if (!large) ASSERT_GT(r.failed_node_words[3], 0u);
+        for (U k = 0; k < steps; ++k)
+          if (r.failed_node_words[k]) ASSERT_EQ(r.failed_node_words[k], 8 * r.accepted[k][0]);
+      }
       if (arm == 'A') reference = std::move(r);
       else {
         ASSERT_EQ(reference.accepted, r.accepted);
