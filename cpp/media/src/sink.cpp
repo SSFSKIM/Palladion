@@ -46,7 +46,7 @@ std::string streamSettings(const ReadbackSinkOptions& o) {
 }
 
 std::unique_ptr<FrameSink> createHardwareSink(rhi::Device& dev, const HardwareSinkOptions& o, std::string* error) {
-    if (std::string why = validate(o.format); !why.empty()) {
+    if (std::string why = validateEightBits(o.format); !why.empty()) {
         if (error) *error = why;
         return nullptr;
     }

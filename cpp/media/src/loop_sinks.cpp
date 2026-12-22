@@ -116,7 +116,7 @@ private:
 }  // namespace
 
 std::shared_ptr<render::loop::Sink> createLoopRawSink(const LoopRawSinkOptions& o, std::string* error) {
-    std::string why = validate(o.format);
+    std::string why = validateEightBits(o.format);
     if (why.empty() && !o.deliver) why = "a raw sink needs a deliver callback";
     if (!why.empty()) {
         if (error) *error = why;
@@ -126,7 +126,7 @@ std::shared_ptr<render::loop::Sink> createLoopRawSink(const LoopRawSinkOptions& 
 }
 
 std::shared_ptr<render::loop::Sink> createLoopReadbackSink(const LoopReadbackSinkOptions& o, std::string* error) {
-    if (std::string why = validate(o.format); !why.empty()) {
+    if (std::string why = validateEightBits(o.format); !why.empty()) {
         if (error) *error = why;
         return nullptr;
     }

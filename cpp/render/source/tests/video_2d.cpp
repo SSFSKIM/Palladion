@@ -344,7 +344,7 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
       std::iota(frames.begin(), frames.end(), first);
       return std::make_shared<source::PackageSource>(
           workers, std::move(frames), base.registry, base.preset, store,
-          graph::TodayRoots{{graph::OutputKind::Surface}, false, false}, source::ViewBounds::Whole, positions,
+          graph::TodayRoots{{format.bits == 10 ? graph::OutputKind::Surface10 : graph::OutputKind::Surface}, false, false}, source::ViewBounds::Whole, positions,
           keys.empty() ? keys : keys.subspan(first, n), strips ? source::Rows::Hashed : rows_asked());
     };
     // One job for each encoder, on a segment each with as many pictures to draw, cut between two runs of equal frames.
@@ -447,7 +447,7 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
                format.height, drawn, stats.bitstreamBytes},
               ",\"overlay\":\"" + overlay + "\",\"workers\":" + std::to_string(pool) + ",\"slots\":" + std::to_string(window) + ",\"ring\":" +
                   std::to_string(session.ring) + ",\"queue_ms\":" + std::to_string(queueMs) + ",\"ahead\":" + std::to_string(ahead) + ",\"retries\":" +
-                  std::to_string(retries) + ",\"start_ns\":" + std::to_string(starts) + ",\"sessions\":" + std::to_string(two ? 2 : 1) + ",\"held_bytes\":" +
+                  std::to_string(retries) + ",\"start_ns\":" + std::to_string(starts) + ",\"bits\":" + std::to_string(format.bits) + ",\"sessions\":" + std::to_string(two ? 2 : 1) + ",\"held_bytes\":" +
                   std::to_string(held) + ",\"cold\":" + (cold ? "true" : "false") +
                   ",\"opening\":{\"surfaces_ns\":" + std::to_string(opening.surfacesNs) + ",\"host_ns\":" +
                   std::to_string(opening.hostNs) + ",\"session_ns\":" + std::to_string(opening.sessionNs) + ",\"slots_ns\":" +
@@ -469,15 +469,18 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
 int main(int argc, char** argv) try {
   const std::string mode = argc >= 7 ? argv[6] : "", executor = argc >= 8 ? argv[7] : "";
   const std::string overlay = argc >= 14 ? argv[12] : "";
-  const std::string_view how = argc >= 14 ? argv[13] : "";
+  std::string_view how = argc >= 14 ? argv[13] : "";
+  const U bits = how.ends_with("-10") ? 10 : 8;
+  if (bits == 10) how.remove_suffix(3);
   const bool encoding = mode == "encode" || mode == "encode-verify", validated = mode == "verify" || mode == "encode-verify";
-  require((executor == "hardware" || executor == "cpu") &&
+  require((executor == "hardware" || executor == "cpu") && (encoding || bits == 8) &&
               (how == "frames" || how == "runs" || (encoding && (how == "cold" || how == "two" || how == "cold-two" || how == "strips" || how == "cold-strips"))) &&
               (argc == 14 || (argc == 15 && mode == "verify")) &&
               (encoding || mode == "verify" || mode == "rate" || mode == "profile" || mode == "passes"),
           "usage: pld-source-2d PACKAGE OUTPUT COUNT WIDTH HEIGHT MODE hardware|cpu POOL_THREADS WINDOW QUEUE_MS AHEAD "
           "tier0|coverage2d|coverage2d.front|coverage2d.records HOW [write:FD|compare:FD], where MODE is verify, rate, profile or passes and HOW "
-          "frames or runs, or MODE is encode or encode-verify and HOW those or cold, two, cold-two, strips or cold-strips");
+          "frames or runs, or MODE is encode or encode-verify and HOW those or cold, two, cold-two, strips or cold-strips, with "
+          "-10 behind it for samples of 10 bits");
   std::optional<rate::Pixels> pixels;
   if (argc == 15) pixels.emplace(argv[14]);
   // A finished file draws a run of equal frames once and the writer repeats it, unless every frame is asked for.
@@ -489,7 +492,7 @@ int main(int argc, char** argv) try {
   for (const auto& item : diag.items()) std::cerr << item.to_json() << '\n';
   require(scene && !diag.has_errors() && !scene->package_hash().is_zero(), "expected a built package");
   const auto& grid = scene->evaluator().grid();
-  const media::VideoFormat format{number(argv[4]), number(argv[5]), {U(grid.num()), U(grid.den())}};
+  const media::VideoFormat format{number(argv[4]), number(argv[5]), {U(grid.num()), U(grid.den())}, bits};
   const U count = number(argv[3]);
   require(media::validate(format).empty() && count <= scene->duration(), "invalid video settings");
   // The frames' keys, as the daemon has them before it draws: from another opened scene, so that the timed one is new to
