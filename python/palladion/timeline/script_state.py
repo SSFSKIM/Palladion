@@ -1343,7 +1343,8 @@ class ScriptState:
             return False
         why, remedy = None, ""
         # A replacement takes its target's whole state, so its subject's own need not be known.
-        if self._marked(d.subject, whole=False) if d.kind == _EDIT else \
+        moves = d.kind == _EDIT and self.item_unknown and _only_shifts(leaf.item) and self._items_apart(d.subject)
+        if (not moves and self._marked(d.subject, whole=False)) if d.kind == _EDIT else \
                 any(id(x) in self.unknown for x in _owners_above(d.subject)):
             earlier = self._left(d.subject)
             why = f"edits {d.subject!r}, which holds an object {earlier or 'whose state at this line is not known here'}"
@@ -1528,6 +1529,9 @@ class ScriptState:
             if inside_edit:
                 return None
             raise
+        items = self._items_apart(h) if copy_memo is None and self.item_unknown and _category(name) == "box" else None
+        if items:
+            return self._made_for_read(h, _handles(h), {}, base=items)
         partly = False  # a mark that leaves this read answered: the answer is not kept for another read
         placed = taken = False
         whole = False  # a read a placement leaves answered, of an object it moves as a whole
@@ -1580,6 +1584,34 @@ class ScriptState:
             return h if taken else None
         return self._made_for_read(h, _handles(h), {})
 
+    def _items_apart(self, h) -> set:
+        """The ids of what `h`'s layouts hold, where all that is not known of `h` is what an item of
+        a layout now draws; else none. A layout's box is the room its items were laid out in, which
+        no play lays out again whatever becomes of an item, so it is known where the layout stands."""
+        from palladion.mobject.membership import reachable
+        from palladion.mobject.owner import LayoutOwner
+
+        outside, items, stack = {}, set(), [h]
+        while stack:
+            x = stack.pop()
+            if id(x) in outside:
+                continue
+            outside[id(x)] = x
+            if isinstance(x, LayoutOwner) and id(x) in self.item_unknown:
+                items.update(id(m) for m in reachable([x])[1:])
+            else:
+                stack.extend(x._placed_members())
+        items -= outside.keys()
+        slots = {id(m) for targets in self._replacements.values() for m in targets} | self._replacements.keys()
+        if slots & (items | outside.keys()):  # which shape stands in a slot is not known
+            return set()
+        for x in _contributors(outside.values()):
+            if (id(x) in self.unknown or id(x) in self.updated or _carries_updater(x) is not None or _avoids(x)
+                    or getattr(x, "_grows_within", None) is not None
+                    or (id(x) in self.item_unknown and id(x) in outside and not isinstance(x, LayoutOwner))):
+                return set()
+        return items
+
     def _is_shadow(self, h) -> bool:
         ref = self._temps.get(id(h))
         if ref is not None and ref() is h:
@@ -1607,13 +1639,16 @@ class ScriptState:
         except TypeError:  # a handle no weak reference reaches: asked again each read
             pass
 
-    def _made_for_read(self, h, family, memo):
-        """A fresh graph for a whole copy or a read spanning several poses."""
+    def _made_for_read(self, h, family, memo, *, base=()):
+        """A fresh graph for a whole copy or a read spanning several poses; `base`: the ids of the
+        handles that stand in it as they do before the timeline."""
         from palladion.mobject.copying import copy_at_poses
         from palladion.mobject.plain_reads import Off
 
         with Off():
-            return copy_at_poses(h, family, self.memo, memo)
+            poses = {k: v for k, v in self.memo.items() if (k[-1] if type(k) is tuple else k) not in base} if base else \
+                self.memo
+            return copy_at_poses(h, family, poses, memo)
 
 
 def _is_handle(v) -> bool:
