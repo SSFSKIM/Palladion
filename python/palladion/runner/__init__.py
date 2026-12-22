@@ -138,6 +138,7 @@ from palladion.ir.diagnostics import DiagnosticError
 
 from . import jobs_fb as J
 from .measure import DaemonMeasure
+from .measured import Measured, _code
 
 SCHEMA = Path(__file__).resolve().parents[3] / "cpp" / "daemon" / "jobs" / "schema" / "jobs.fbs"
 EXIT_OK, EXIT_ERROR, EXIT_USAGE, EXIT_DAEMON, EXIT_UNBOUND = 0, 1, 2, 3, 4
@@ -181,13 +182,19 @@ def preload() -> tuple[str, ...]:
     """Reads now what every run reads from the source tree beside its modules, for the spare
     process (spare.py): the paths read, a directory's among them where a run reads all it holds.
     Nothing is decided here that a script can still change."""
+    from palladion.client import protocol
+    from palladion.client.verify import daemon_schema
     from palladion.expr import _NODES
     from palladion.ir import _VERSION_FILE, builder, diagnostics
+    from palladion.timeline.solve import in_process
 
-    _schema_id(), _schema(), diagnostics.registry()
-    compiled, _ = builder._compiled(builder.DIRECTORY)  # so that the run's own load of it is a short one
-    codes = diagnostics.DEFAULT_DIR
-    return tuple(map(str, (SCHEMA, _VERSION_FILE, _NODES.__file__, codes, *codes.glob("*.toml"), *([compiled.__file__] if compiled else []))))
+    _schema_id(), _schema(), diagnostics.registry(), protocol.protocol_id(), daemon_schema(protocol.SCHEMA_DIR)
+    _parser(True), _parser(False), _code()
+    compiled, _ = builder._compiled(builder.DIRECTORY)
+    codes, wire = diagnostics.DEFAULT_DIR, protocol.SCHEMA_DIR
+    return tuple(map(str, (SCHEMA, _VERSION_FILE, _NODES.__file__, codes, *codes.glob("*.toml"),
+                           wire / "daemon.fbs", wire / "measure.fbs",
+                           *(m.__file__ for m in (compiled, in_process()) if m))))
 
 
 class FlagError(ValueError):
@@ -195,9 +202,16 @@ class FlagError(ValueError):
 
 
 class _Parser(argparse.ArgumentParser):
+    made = False  # whether its arguments are all added
+
     def __init__(self, *args, strict: bool, **kw):
         super().__init__(*args, **kw)
         self._strict = strict
+
+    def _get_formatter(self):
+        # Each argument added is tried on a formatter, which reads the terminal's size: the spare process, whose
+        # caller's terminal is not known yet, adds them.
+        return super()._get_formatter() if self.made else argparse.HelpFormatter(self.prog, width=80)
 
     def error(self, message: str) -> NoReturn:
         if self._strict:
@@ -210,8 +224,20 @@ def main_flags(argv: list[str] | None = None, *, strict: bool = True) -> argpars
     ends the process with the usage text and status, and `--help` prints the help and ends it;
     with `strict=False` either raises FlagError, whose message names the argument, and nothing
     is printed (no `--help` there: it would print and exit)."""
-    p = _Parser(prog=Path(sys.argv[0]).name, description="Build and render this scene.", strict=strict,
-                add_help=strict)
+    p = _parser(strict)
+    p.prog = os.path.basename(sys.argv[0])
+    flags = p.parse_args(argv)
+    try:
+        _size(flags.size)
+        _strip(flags.strip)
+    except ValueError as e:
+        p.error(str(e))  # the usage status, before anything is written
+    return flags
+
+
+@functools.cache
+def _parser(strict: bool) -> _Parser:
+    p = _Parser(description="Build and render this scene.", strict=strict, add_help=strict)
     for flag, what in (("--build", "write the package (the default)"), ("--lint", "the swept checks"),
                        ("--dump", "the layout dump"), ("--sheet", "a contact sheet"),
                        ("--storyboard", "every picture the scene settles into, with its texts and actions"),
@@ -241,13 +267,8 @@ def main_flags(argv: list[str] | None = None, *, strict: bool = True) -> argpars
                         "scene's speech differently from the store the scene used (default: the "
                         "scene's blob_store when it sets one, else C6's rule: $PALLADION_BLOB_ROOT, "
                         "else $PALLADION_HOME/blobs)")
-    flags = p.parse_args(argv)
-    try:
-        _size(flags.size)
-        _strip(flags.strip)
-    except ValueError as e:
-        p.error(str(e))  # the usage status, before anything is written
-    return flags
+    p.made = True
+    return p
 
 
 def _seconds(text: str) -> Fraction:
@@ -435,6 +456,14 @@ class Runner:
             self._same_build(client)
             self.client = client.connect()
         return self.client
+
+    def measured(self, script: Path) -> Measured:
+        """What earlier runs of `script` measured: one for the process, whichever client asks."""
+        global _measured
+        mine = Measured(script, Roots.for_project(self.project).cache)
+        if _measured is None or _measured.path != mine.path:  # tests run several scripts in one process
+            _measured = mine
+        return _measured
 
     def _same_build(self, client: Client) -> None:
         """Refuses a client whose daemon build is not the one the peer's client is on: glyphs
@@ -1121,6 +1150,7 @@ def _exit(status: int) -> NoReturn:
     raise SystemExit(status)
 
 
+_measured: Measured | None = None  # what the script's earlier runs measured, once a provider is made
 _measuring: Runner | None = None  # the default provider's runner, once made in this process
 
 
@@ -1167,7 +1197,7 @@ def default_measure_provider() -> DaemonMeasure:
             "set a provider with palladion.mobject.set_measure_provider(provider)") from e
     runner = Runner(out=out, stem=script_path.stem, project=_project_root(script_path.parent),
                     label="measure provider")
-    runner.provider = DaemonMeasure(runner.connect)
+    runner.provider = DaemonMeasure(runner.connect, runner.measured(script_path))
     _measuring = runner
     return runner.provider
 
@@ -1273,7 +1303,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     early = None
     if measuring is None and current_measure_provider() is None:
         early = Runner(out=out, stem=stem, project=runner.project, label="measure provider")
-        early.provider = DaemonMeasure(early.connect)
+        early.provider = DaemonMeasure(early.connect, early.measured(script_path))
         early.attach(runner)
         set_measure_provider(early.provider)
     try:
@@ -1299,12 +1329,14 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
             if not _requests(runner, scene, script_path, out, _other_store(flags, scene), rehearse=flags.rehearse):
                 raise _Stop(EXIT_UNBOUND)
             if provide:
-                set_measure_provider(DaemonMeasure(runner.connect))
+                set_measure_provider(DaemonMeasure(runner.connect, runner.measured(script_path)))
             if flags.at is not None and scene is not core:
                 runner.first_frame(scene, out / f"{stem}.frame.png", flags.preset, size, flags.at, cache=cache)
             t0 = time.perf_counter()
             wire = scene.to_wire(for_build=True) if scene is not core else scene.to_wire()
         runner.report["builder_seconds"] = round(time.perf_counter() - t0, 4)
+        if _measured is not None:
+            _measured.save()
         runner.report["expression_nodes"] = expression_nodes()
         runner.report["wire_writer"] = wire_writer()  # which one wrote it, and why when not the compiled one
         package = out / f"{stem}.pldn"
