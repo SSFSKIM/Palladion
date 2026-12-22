@@ -26,8 +26,8 @@
 // encode writes a video (default <package>.mp4 from the hardware sink, <package>.mkv from the
 // readback sink, lossless) and FILE.json listing each frame's render key.
 // master writes the finished video (master.h): what encode writes, with the package's narration
-// mixed in at -14 LUFS (or --loudness), and FILE's name with .vtt beside it, the captions, when
-// the narration has words. It needs the package's narration in the blob store. --json prints
+// mixed in at -14 LUFS (or --loudness), and its captions beside it when the narration has words
+// (scene.vtt for scene.mp4, scene.mkv.vtt for scene.mkv). It needs the package's narration in the blob store. --json prints
 // what it did as one JSON object; --project names the project whose cache it uses (default: the
 // package's); --package-hash refuses a file that holds another package than the caller built, and
 // --build-id a palladiond of another build.

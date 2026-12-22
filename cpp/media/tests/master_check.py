@@ -1,4 +1,4 @@
-"""C7's `master-check`: a finished video of more than eight minutes, made as an author makes one and read back.
+"""C7's `master-check`: a finished narrated video, made as an author makes one and read back.
 
 Builds a 60 fps scene whose narration is the repository's two locked takes in turn (nothing is synthesized), runs
 `scene.py --encode`, and holds the delivered files to what the package says:
@@ -8,6 +8,7 @@ Builds a 60 fps scene whose narration is the repository's two locked takes in tu
 - the captions: every spoken word once and in order, each caption at its first word's time;
 - `palladion master` alone, with no Python on the path, gives the same captions and as many frames;
 - a master killed while it joins leaves the previous video and captions as they were, and nothing writes them later;
+- the lossless video of a changed package has its own captions, and the finished video keeps its own;
 - a word spoken a little later, and nothing else, makes another package: refused where the caller asked for the old one,
   and mastered with the captions moved.
 
@@ -237,10 +238,15 @@ def main() -> int:
         r = subprocess.run([*command, "--package-hash", old], env=env, capture_output=True, text=True)
         hold(r.returncode == 1 and "PACKAGE_CHANGED" in r.stderr and (short_out / "scene.mp4").read_bytes() == video_before and
              (short_out / "scene.vtt").read_text() == first, "a package whose words changed is not the caller's")
+        lossless = short_out / "scene.mkv"
+        out_of([*command[:-1], str(lossless), "--sink", "readback"], env=env)
+        own = (short_out / "scene.mkv.vtt").read_text()
+        hold(lossless.exists() and own != first and (short_out / "scene.vtt").read_text() == first,
+             "the lossless video of the new package has captions of its own")
         out_of(command, env=env)
         moved = (short_out / "scene.vtt").read_text()
         words_only = re.compile(r"^.*-->.*$", re.M)
-        hold(moved != first and words_only.sub("", moved) == words_only.sub("", first),
+        hold(moved == own and words_only.sub("", moved) == words_only.sub("", first),
              "mastered again, the same captions at their new time")
 
         measured = {"minutes": seconds / 60, "frames": frames, "wall_seconds": time.perf_counter() - t0,

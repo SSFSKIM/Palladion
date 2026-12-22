@@ -155,6 +155,12 @@ bool publish(const fs::path& out, const fs::path& video, const fs::path& list, c
   return rename(video, out) && rename(list, list_path) && (!captions || rename(*captions, captions_path));
 }
 
+// The captions of the video `out`: scene.vtt for scene.mp4, the name players look for, and scene.mkv.vtt for the lossless
+// scene.mkv, so that each of the two keeps the captions of its own version.
+fs::path captions_of(const fs::path& out) {
+  return out.extension() == ".mp4" ? fs::path(out).replace_extension(".vtt") : fs::path(out.string() + ".vtt");
+}
+
 double seconds_since(std::chrono::steady_clock::time_point t0) {
   return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
 }
@@ -231,7 +237,7 @@ bool master(Client& client, const MasterOptions& o) {
         ok = say("writing the captions: " + error);
     }
     if (ok) {
-      const fs::path captions_path = fs::path(o.out).replace_extension(".vtt");
+      const fs::path captions_path = captions_of(o.out);
       ok = publish(o.out, sound ? work.finished : work.picture, work.list, words ? &work.captions : nullptr, captions_path);
       if (ok && words) captions = captions_path.string();
     }

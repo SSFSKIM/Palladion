@@ -23,8 +23,8 @@ struct MasterOptions {
 };
 
 /// Writes `out`, `out`.json (the encode job's list of its frames' render keys) and, when the
-/// package's narration has words, the captions beside it with the extension .vtt; captions an
-/// earlier run left go. The package file is read once, and the encode is asked for the package read:
+/// package's narration has words, its captions beside it (scene.vtt for scene.mp4, scene.mkv.vtt
+/// for scene.mkv); captions an earlier run left for it go. The package file is read once, and the encode is asked for the package read:
 /// one replaced meanwhile is refused (PACKAGE_CHANGED). False when it could not, the reason printed
 /// on standard error, and `out` as it was unless only the captions failed. DaemonError as
 /// Client::call throws it.

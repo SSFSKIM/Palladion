@@ -26,7 +26,7 @@ What a run leaves in `--out` (default `<script stem>.out/` beside the script):
                        with the scene's narration mixed in at -14 LUFS; with --sink readback,
                        <stem>.mkv, lossless (FFV1, FLAC); and <stem>.mp4.json (or .mkv.json)
                        listing each frame's render key
-    <stem>.vtt         its captions (--encode), from the narration's words
+    <stem>.vtt         its captions (--encode), from the narration's words; <stem>.mkv.vtt for the .mkv
     report.json        each job's result, diagnostics, timings, and the client's report lines
 
 The frame cache (FD6, FD14): every job that makes frames serves a frame whose render key has an
@@ -1058,7 +1058,8 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
             if want_encode:
                 narrated = _composition(wire).NarrationsLength() > 0
                 if not narrated:  # captions of an earlier run, when the scene still had words
-                    video.with_suffix(".vtt").unlink(missing_ok=True)
+                    (video.with_suffix(".vtt") if video.suffix == ".mp4" else
+                     video.with_name(video.name + ".vtt")).unlink(missing_ok=True)
                 if not (runner.master if narrated else runner.encode)(
                         package, video, flags.preset, size, sink=flags.sink, cache=cache,
                         cache_write=cache and flags.cache_write):
