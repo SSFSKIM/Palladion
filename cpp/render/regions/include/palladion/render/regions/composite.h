@@ -53,7 +53,7 @@ class CompositeFrame {
 // only to private recyclable producers with this fold as sole reader.
 enum class ViewReads { Whole, ActiveTiles };
 void register_composite(graph::Registry&, ViewReads = ViewReads::Whole);
-// Trial, after register_composite: prefer a fold that adds `views` (1, 2, 4 or 8) shutter steps in each pass and keeps
+// Trial, instead of register_composite: a fold that adds `views` (1, 2, 4 or 8) shutter steps in each pass and keeps
 // its run in registers between them. Whole frames and stored views only; no opening IDs; no edge of a band.
 void register_grouped_composite(graph::Registry&, U views);
 

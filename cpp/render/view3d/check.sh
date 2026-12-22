@@ -26,11 +26,13 @@ case "${3-pixels}" in
   colour) cases=(LargeColour) ;;
   regions) cases=(ViewRegions LargeColour RegionPairs) ;;
   breakdown) cases=(Breakdown) ;;
+  foldgroup) suite=FoldGroup cases=(Validated) ;;
   # The gate requires the validated job first and holds the measurement
   # lock. Do not use the battery here: it would enable Metal validation.
-  regions-time|breakdown-time)
+  regions-time|breakdown-time|foldgroup-time)
     timing=ViewTiming.LargeColour
     if [[ $3 == breakdown-time ]]; then timing=ViewTiming.Breakdown; fi
+    if [[ $3 == foldgroup-time ]]; then timing=FoldGroupTiming.Passes; fi
     export PALLADION_GPU_EXECUTOR="$PALLADION_BATTERY_EXECUTORS" PALLADION_REQUIRE_GPU=1
     export PALLADION_GPU_NO_VALIDATION=1 PALLADION_VIEW_TIMING=1
     "$1" --gtest_filter="$timing" --gtest_repeat=1 --gtest_fail_if_no_test_selected |

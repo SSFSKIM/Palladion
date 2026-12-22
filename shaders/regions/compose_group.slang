@@ -6,11 +6,11 @@
 struct ViewRef {
     uint4* samples;
     uint4* overlay;
+    uint records;
+    uint has;
     DescriptorHandle<Texture2D<float4>> ow;
     DescriptorHandle<Texture2D<float4>> s;
     DescriptorHandle<Texture2D<uint>> edge;
-    uint records;
-    uint has;
 };
 static ViewRef v;
 
@@ -18,10 +18,10 @@ struct GroupPush {
     Run* runs;
     float* tables;
     ViewRef* refs;  // of this pass's first step
-    DescriptorHandle<RWTexture2D<float4>> picture;
     uint2 extent;
     uint flags;
     uint pad;
+    DescriptorHandle<RWTexture2D<float4>> picture;
 };
 [[vk::push_constant]] ConstantBuffer<GroupPush> g;
 

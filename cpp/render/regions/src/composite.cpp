@@ -426,16 +426,18 @@ void register_composite(graph::Registry& r, ViewReads views) {
 // ---- Trial: several steps' views in one pass (compose_group.slang).
 namespace {
 struct ViewRef {
-  Address samples, overlay, ow, s, edge;
+  Address samples, overlay;
   U records, has;
+  Address ow, s, edge;
 };
 struct RefPush {
   Address row, pad;
   ViewRef view;
 };
 struct GroupPush {
-  Address runs, tables, refs, picture;
+  Address runs, tables, refs;
   U width, height, flags, pad;
+  Address picture;
 };
 static_assert(sizeof(ViewRef) == 48 && sizeof(RefPush) == 64 && sizeof(GroupPush) == 48);
 enum GroupSlot : U { GroupTables, GroupTiles, GroupRefs, GroupRuns };
@@ -469,6 +471,7 @@ Fragment group_plan(U views, std::span<const NodeShape> nodes, const PlanContext
   refs.cost = Cost{fixed, {}, {}};
   refs.uses.push_back({SlotRef::own(GroupRefs), Write, gpu::kStageCompute});
   reads(refs, 0, steps);
+  refs.uses.push_back({SlotRef::own(GroupTiles), Read, gpu::kStageCompute});  // unread: the shared upload fills it
   f.passes.push_back(std::move(refs));
   for (U k = 0; k < steps; k += views) {
     PassTemplate pass;
@@ -549,10 +552,12 @@ void group_record(U views, RecordContext& c) {
 
 void register_grouped_composite(graph::Registry& r, U views) {
   std::string error;
-  const auto* base = r.implementation("engine.composite", "motion.composite");
-  if (!base || (views != 1 && views != 2 && views != 4 && views != 8))
-    throw std::logic_error("register the composite first, then groups of 1, 2, 4 or 8");
-  auto i = *base;
+  if (views != 1 && views != 2 && views != 4 && views != 8) throw std::logic_error("groups of 1, 2, 4 or 8");
+  graph::Registry source = r;
+  register_composite(source);
+  for (auto form : {kPicture, kOverlay, kPicking})
+    if (!r.add_form(*source.form(form), &error)) throw std::logic_error(error);
+  auto i = *source.implementation("engine.composite", "motion.composite");
   i.id = "trial.composite.group" + std::to_string(views);
   auto module = group::motion_group();
   const auto n = std::to_string(views);
