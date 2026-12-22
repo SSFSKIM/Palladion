@@ -816,9 +816,7 @@ def is_view(handle) -> bool:
     `at_start(mob)`. A method that reads differently through a view than on the real
     handle (a view's reads are expressions of the engine's state, the real one's are its
     base) asks this; the real handle is the view's `_real`."""
-    from .animate import _View
-
-    return isinstance(handle, _View)
+    return getattr(type(handle), "_IS_VIEW", False)
 
 
 def take_with(owner, *handles) -> None:

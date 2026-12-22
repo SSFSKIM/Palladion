@@ -157,13 +157,7 @@ def list_update(l1, l2) -> list:
 
 def _remove_list_redundancies(items) -> list:
     """Manim's `remove_list_redundancies`: each object once, at its last place (identity)."""
-    seen, out = set(), []
-    for x in reversed(list(items)):
-        if id(x) not in seen:
-            seen.add(id(x))
-            out.append(x)
-    out.reverse()
-    return out
+    return [*{id(x): x for x in reversed(list(items))}.values()][::-1]
 
 
 def _authored(h) -> tuple:
