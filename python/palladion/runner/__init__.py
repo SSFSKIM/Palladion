@@ -120,6 +120,7 @@ from palladion.client.client import BuildMismatch
 from palladion.core import invocation
 from palladion.core.invocation import scene_script
 from palladion.client.verify import VerifyError, parse_schema, verify
+from palladion.expr._nodes import report as expression_nodes
 from palladion.ir.builder import report as wire_writer
 from palladion.ir.diagnostics import DiagnosticError
 
@@ -168,12 +169,13 @@ def preload() -> tuple[str, ...]:
     """Reads now what every run reads from the source tree beside its modules, for the spare
     process (spare.py): the paths read, a directory's among them where a run reads all it holds.
     Nothing is decided here that a script can still change."""
+    from palladion.expr import _NODES
     from palladion.ir import _VERSION_FILE, builder, diagnostics
 
     _schema_id(), _schema(), diagnostics.registry()
     compiled, _ = builder._compiled(builder.DIRECTORY)  # so that the run's own load of it is a short one
     codes = diagnostics.DEFAULT_DIR
-    return tuple(map(str, (SCHEMA, _VERSION_FILE, codes, *codes.glob("*.toml"), *([compiled.__file__] if compiled else []))))
+    return tuple(map(str, (SCHEMA, _VERSION_FILE, _NODES.__file__, codes, *codes.glob("*.toml"), *([compiled.__file__] if compiled else []))))
 
 
 class FlagError(ValueError):
@@ -1223,6 +1225,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
             t0 = time.perf_counter()
             wire = scene.to_wire(for_build=True) if scene is not core else scene.to_wire()
         runner.report["builder_seconds"] = round(time.perf_counter() - t0, 4)
+        runner.report["expression_nodes"] = expression_nodes()
         runner.report["wire_writer"] = wire_writer()  # which one wrote it, and why when not the compiled one
         package = out / f"{stem}.pldn"
         if not runner.build(wire, package):

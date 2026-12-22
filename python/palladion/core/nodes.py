@@ -23,7 +23,7 @@ import weakref
 from collections.abc import Callable, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass
-from types import MappingProxyType
+from types import FunctionType, MappingProxyType
 
 import numpy as np
 
@@ -197,6 +197,14 @@ def _takes_one_more(fn: Callable, n: int) -> bool:
     """Whether `fn` is called with n + 1 positional arguments rather than n: only
     when n do not bind its signature and n + 1 do. A function that n bind (a default
     argument after them, *args) keeps the n it was given before."""
+    if type(fn) is FunctionType and not fn.__dict__:  # a scene's clips by the hundred: what inspect would read
+        code = fn.__code__
+        least, most = code.co_argcount - len(fn.__defaults__ or ()), code.co_argcount
+        if code.co_flags & inspect.CO_VARARGS:
+            most = math.inf
+        if code.co_kwonlyargcount > len(fn.__kwdefaults__ or ()):
+            return False
+        return not least <= n <= most and least <= n + 1 <= most
     try:
         sig = inspect.signature(fn)
     except (TypeError, ValueError):

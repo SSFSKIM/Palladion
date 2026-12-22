@@ -1,0 +1,182 @@
+"""The two makers of expression nodes (`palladion.expr._nodes`): the compiled one and Python's build the same graphs,
+refuse the same things, and keep a node no longer than what holds it."""
+
+import gc
+import json
+import os
+import subprocess
+import sys
+import weakref
+
+import pytest
+
+from palladion import expr as X
+from palladion.expr import Expr, Op, Type, _nodes, const, param, read, time
+
+# Every operator on every kind of operand, then a thousand random nodes over what came out: printed as the graph's bytes,
+# the reprs, and what was refused with which words.
+PROGRAM = r"""
+import hashlib, json, operator, random, sys
+import numpy as np
+from palladion import expr as X
+from palladion.expr import Expr, Graph, Op, Type
+t, p, q = X.time(), X.param(0), X.param(1)
+operands = {"expr": t * 2, "bool expr": t < 1, "float": 1.5, "minus zero": -0.0, "nan": float("nan"), "int": 3, "big": 10**400,
+            "true": True, "np.float64": np.float64(2.5), "np.float32": np.float32(.1), "np.int64": np.int64(7),
+            "np.bool_": np.bool_(True), "0-d": np.array(4.0), "0-d object": np.array(p, dtype=object), "1-d": np.array([1.0, 2.0]),
+            "objects": np.array([p, 2.0], dtype=object), "list": [1.0], "none": None, "text": "a", "complex": 1j}
+operators = {n: getattr(operator, n) for n in ("add", "sub", "mul", "truediv", "pow", "mod", "floordiv", "eq", "ne", "lt", "le", "gt",
+                                               "ge", "and_", "or_")}
+g, seen, said = Graph(), [], []
+def note(label, f):
+    try:
+        with np.errstate(all="ignore"):
+            r = f()
+    except Exception as e:
+        said.append([label, type(e).__name__, str(e)]); return
+    said.append([label, type(r).__name__, repr(r)])
+    for x in (r.flat if isinstance(r, np.ndarray) else r if isinstance(r, tuple) else (r,)):
+        if isinstance(x, Expr):
+            seen.append(x); g.index(x)
+            said.append([x.has_time, x.has_param, x.has_loop, x.op, x.type, x.index, len(x.args), repr(x.value)])
+for name, f in operators.items():
+    for k, v in operands.items():
+        note(f"p {name} {k}", lambda: f(p, v)); note(f"{k} {name} p", lambda: f(v, p))
+for name, f in (("neg", operator.neg), ("pos", operator.pos), ("abs", abs), ("invert", operator.invert), ("float", float), ("bool", bool),
+                ("lift", X.lift), ("const", X.const), ("sin", X.sin)):
+    for k, v in operands.items(): note(f"{name} {k}", lambda: f(v))
+note("loop", lambda: X.loop(5, (0.0, p), lambda k, a, b: (a + k * t, X.where(a < b, X.loop(3, b, lambda j, s: s + j * k), b))))
+table = lambda: X.SampledTable(0., 1., [1., 2., 4.])
+note("tables", lambda: (X.sampled(table(), t), X.sampled(table(), t)))
+r = random.Random(3); pool = [e for e in seen if e.type == Type.F64 and not e.has_loop]
+for i in range(1000):
+    a, b = r.choice(pool), r.choice([r.choice(pool), r.random(), r.randrange(5)])
+    f = r.choice([operator.add, operator.sub, operator.mul, operator.truediv, operator.pow, X.minimum, X.where])
+    e = X.where(a < b, a, b) if f is X.where else f(a, b); pool.append(e); g.index(e)
+print(json.dumps({"nodes": X._nodes.report()["nodes"], "count": len(g.nodes),
+                  "graph": hashlib.sha256(g.to_bytes({t: i for i, t in enumerate(g.tables)})).hexdigest(), "said": said}))
+"""
+
+
+def compiled() -> None:
+    module, why = _nodes.compiled()
+    if module is None:
+        if os.environ.get("PALLADION_REQUIRE_PLD_IR") == "1":
+            pytest.fail(why)
+        pytest.skip(why)
+
+
+def test_both_build_the_same_graph_and_refuse_the_same_operands():
+    compiled()
+    got = []
+    for which in ("python", "compiled"):
+        p = subprocess.run([sys.executable, "-c", PROGRAM], capture_output=True, text=True,
+                           env={**os.environ, "PALLADION_EXPR_NODES": which})
+        assert p.returncode == 0, p.stderr
+        got.append(json.loads(p.stdout))
+        assert got[-1].pop("nodes") == which
+    python, native = got
+    assert [x for x in zip(python.pop("said"), native.pop("said"), strict=True) if x[0] != x[1]] == []
+    assert python["count"] > 200 and python == native
+
+
+def test_one_node_for_one_key():
+    x = time() * 2 + param(0)
+    assert time() * 2 + param(0) is x and Expr(x.op, x.type, list(x.args)) is x
+    assert const(0.0) is not const(-0.0) and const(1.0) is not const(True) and const(1) is const(1.0)
+    assert Expr(op=Op.Param, type_=Type.F64, index=3) is param(3)
+    a, b = object(), object()
+    k = Expr(Op.LoopIndex, Type.F64, owner=a)
+    assert Expr(Op.LoopIndex, Type.F64, owner=a) is k and Expr(Op.LoopIndex, Type.F64, owner=b) is not k
+
+
+def test_a_node_is_immutable():
+    e = time() + 1
+    for change in (lambda: setattr(e, "value", 2.0), lambda: setattr(e, "other", 2), lambda: delattr(e, "args")):
+        with pytest.raises(AttributeError, match="an Expr is immutable"):
+            change()
+
+
+def test_a_node_lives_as_long_as_what_holds_it():
+    e = time() * 123.25
+    gone = [weakref.ref(e), weakref.ref(e.args[1])]
+    del e
+    assert [r() for r in gone] == [None, None]
+    assert (time() * 123.25).args[1].value == 123.25
+
+    if _nodes.report()["nodes"] != "compiled":
+        return  # Python's table holds its keys, a read's target among them: this ring stays
+
+    class Target:  # what a read's target is: it holds nodes, and a node holds it
+        pass
+
+    target = Target()
+    target.value = read(target) + 1
+    gone = weakref.ref(target)
+    del target
+    gc.collect()
+    assert gone() is None
+
+
+def test_nodes_come_and_go_by_the_thousand():
+    """The table finds what lives, whatever died around it."""
+    kept = {}
+    for i in range(20000):
+        e = param(i % 97) * float(i)
+        if i % 7 == 0:
+            kept[i] = e
+        if i % 11 == 0:
+            kept.pop(i - 770, None)
+    assert all(param(i % 97) * float(i) is e for i, e in kept.items())
+
+
+@pytest.mark.skipif(_nodes.report()["nodes"] != "compiled", reason="Python's dict searches again for ever here")
+def test_a_target_whose_equality_makes_nodes():
+    class Target:
+        def __init__(self, k):
+            self.k = k
+
+        def __hash__(self):
+            return 5
+
+        def __eq__(self, other):
+            made = [param(i) + self.k for i in range(3000)]  # the table grows and shrinks under the search
+            return len(made) == 3000 and self.k == other.k
+
+    reads = [read(Target(i)) for i in range(5)]
+    assert all(read(Target(i)) is r for i, r in enumerate(reads))
+
+
+def test_a_deep_chain_ends_without_the_stack():
+    e = time()
+    for i in range(200_000):
+        e = e + 1.0
+    del e
+    assert X.time().has_time
+
+
+def test_the_choice(tmp_path, monkeypatch):
+    module, why = _nodes.compiled(tmp_path)
+    assert module is None and "build the release preset" in why
+    monkeypatch.setenv("PALLADION_EXPR_NODES", "fast")
+    with pytest.raises(_nodes.ExprNodesUnavailable, match="it is `python`, `compiled` or unset"):
+        _nodes.choose()
+
+
+def test_a_second_import_has_nodes_of_its_own():
+    """What a script gets that puts another checkout first on its path: both SDKs work, apart."""
+    program = """
+import sys
+from palladion import expr as first
+a = first.time() + 1
+for name in [n for n in sys.modules if n.startswith('palladion')]: del sys.modules[name]
+from palladion import expr as second
+b = second.time() + 1
+assert first.Expr is not second.Expr and type(a) is first.Expr and type(b) is second.Expr
+assert type(a * 2) is first.Expr and type(2 * b) is second.Expr and first.time() + 1 is a and second.time() + 1 is b
+for f in (lambda: a + b, lambda: b * a, lambda: a < b):
+    try: f()
+    except TypeError as e: assert 'is not a number or an Expr' in str(e), e
+    else: raise SystemExit('two SDKs in one expression')
+"""
+    subprocess.run([sys.executable, "-c", program], check=True)
