@@ -431,8 +431,18 @@ MAX_SOCKET_PATH = 103 if sys.platform == "darwin" else 107
 
 def socket_path(build_id: str, directory: Path | None = None) -> Path:
     """The socket of the daemon of `build_id` for this user (FD14): the user's runtime
-    directory and the first 128 bits of the build id; the handshake checks all 256."""
-    return (directory or runtime_dir()) / f"palladiond-{build_id[:32]}.sock"
+    directory, what the daemon draws with and the first 128 bits of the build id; the handshake checks all 256."""
+    return (directory or runtime_dir()) / f"palladiond-{_frame_path()}{build_id[:32]}.sock"
+
+
+def _frame_path() -> str:
+    """The part of a daemon's socket name for what it draws with, by $PALLADION_FRAME_PATH: "" for the present renderer
+    (unset or empty), "loop-" for the frame loop (cpp/daemon/ipc's frame_path.h, the same rule)."""
+    path = os.environ.get("PALLADION_FRAME_PATH", "")
+    if path in ("", "loop"):
+        return path and "loop-"
+    raise DaemonError(f"PALLADION_FRAME_PATH={path[:40]}{'...' if len(path) > 40 else ''} names no renderer: \"loop\" is "
+                      "the frame loop, and unset is the present renderer")
 
 
 @dataclass(frozen=True)

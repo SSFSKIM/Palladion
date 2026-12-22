@@ -1,14 +1,19 @@
+#include <stdlib.h>
+
 #include <future>
+#include <mutex>
 #include <numeric>
+#include <set>
 #include <gtest/gtest.h>
 
-#include "fixed_store.h"
 #include "palladion/gpu/trace.h"
-#include "palladion/graph/forms.h"
 #include "palladion/graph/key.h"
-#include "palladion/render/loop/outputs.h"
-#include "palladion/render/overlay2d/node.h"
+#include "palladion/media/loop_sinks.h"
+#include "palladion/render/loop/engine.h"
+#include "palladion/render/overlay2d/frame_data.h"
+#include "palladion/render/source/meshes.h"
 #include "palladion/render/source/package.h"
+#include "palladion/render/source/setup.h"
 #include "palladion/render/view3d/view.h"
 #include "scene_build.h"
 
@@ -18,6 +23,7 @@ namespace {
 class PackageTest : public ::testing::Test {
  protected:
   void SetUp() override {
+    ::unsetenv("PALLADION_LOAD_CEILING");  // as the loop's tests do (their no_load_guard.h)
     using eval::test::constant;
     eval::test::Package p;
     const auto span = p.frames(10);
@@ -30,21 +36,14 @@ class PackageTest : public ::testing::Test {
     opened = scene::OpenedScene::open(std::move(package->file), diag);
     ASSERT_TRUE(opened) << eval::test::messages(diag);
     workers = std::make_shared<SceneWorkers>(opened);
-    graph::Registry r;
-    graph::register_today_kinds(r);
-    graph::register_engine_forms(r);
-    graph::register_graph_tuning(r);
-    view3d::register_view3d(r);
-    regions::register_composite(r);
-    overlay2d::register_overlay2d(r);
-    loop::register_output_kinds(r);
-    registry = r.freeze();
+    registry = make_registry(cls);
     auto input = graph::builtin_preset("preview", *registry).value();
     input.settings->shutter_steps = 2;
     auto resolved = graph::resolve_preset(input, *registry, cls, gpu::trace::factsFor(cls));
     ASSERT_TRUE(resolved);
     preset = std::make_shared<const graph::ResolvedPreset>(std::move(*resolved));
   }
+
 
   static constexpr auto cls = gpu::DeviceClass::VulkanCore;
   std::shared_ptr<const scene::OpenedScene> opened;
@@ -55,7 +54,7 @@ class PackageTest : public ::testing::Test {
 
 TEST_F(PackageTest, ArbitraryPositionsAndRepeatedFramesKeepTheirOwnValuesAndPins) {
   auto device = gpu::trace::TraceDevice::running(cls);
-  auto store = std::make_shared<FixedStore>(*device);
+  auto store = std::make_shared<PreloadedStore>(*device);
   auto source = std::make_unique<PackageSource>(workers, std::vector<std::int64_t>{8, 1, 8}, registry, preset, store);
   auto first = source->describe(0, 0);
   ASSERT_TRUE(first->refusal.empty()) << first->refusal;
@@ -106,7 +105,7 @@ TEST_F(PackageTest, NeighboursTheSceneProvesEqualAreOnePosition) {
     workers = std::make_shared<SceneWorkers>(opened);
   }
   auto device = gpu::trace::TraceDevice::running(cls);
-  auto store = std::make_shared<FixedStore>(*device);
+  auto store = std::make_shared<PreloadedStore>(*device);
   const std::int64_t end = opened->duration();
   std::vector<std::int64_t> all(end), around{end - 1, end, 0, 1, 3, 3, 4};
   std::iota(all.begin(), all.end(), 0);
@@ -148,6 +147,33 @@ TEST_F(PackageTest, NeighboursTheSceneProvesEqualAreOnePosition) {
   EXPECT_EQ(back.positions(), 4u);
 }
 
+TEST_F(PackageTest, ThePreloadedStoreHasEveryMeshOrSaysWhatTheyTake) {
+  ASSERT_EQ(opened->meshes().size(), 1u);
+  {
+    auto device = gpu::trace::TraceDevice::running(cls);
+    auto store = std::make_shared<PreloadedStore>(*device);
+    store->load(*opened);
+    const auto used = device->residentBudget().used();
+    EXPECT_GT(used, 0u);
+    EXPECT_EQ(store->seal(), device->residentBudget().limit() - used);
+    PackageSource source(workers, {4}, registry, preset, store);
+    EXPECT_EQ(source.describe(0, 0)->refusal, "");
+    EXPECT_EQ(device->residentBudget().used(), used) << "a mesh was loaded again";
+  }
+  gpu::DeviceOptions small;
+  small.budgets.resident = 64;  // the triangle takes 84 bytes
+  auto device = gpu::trace::TraceDevice::running(cls, small);
+  PreloadedStore store(*device);
+  try {
+    store.load(*opened);
+    FAIL() << "a mesh larger than the budget was loaded";
+  } catch (const std::runtime_error& e) {
+    const std::string why = e.what();
+    EXPECT_TRUE(why.contains("the package's 1 meshes take 0.0 MiB") && why.contains("budget for them is") &&
+                why.contains("view3d.mesh " + opened->meshes()[0].hex())) << why;
+  }
+}
+
 TEST_F(PackageTest, AChangeInsideAHoldSplitsItWhateverItsEndsSay) {
   {  // rests over frames 0 to 3, is somewhere else over 4 and 5, and rests where it was from 6 to 9
     using eval::test::constant;
@@ -166,7 +192,7 @@ TEST_F(PackageTest, AChangeInsideAHoldSplitsItWhateverItsEndsSay) {
     workers = std::make_shared<SceneWorkers>(opened);
   }
   auto device = gpu::trace::TraceDevice::running(cls);
-  auto store = std::make_shared<FixedStore>(*device);
+  auto store = std::make_shared<PreloadedStore>(*device);
   std::vector<std::int64_t> all(opened->duration());
   std::iota(all.begin(), all.end(), 0);
   PackageSource runs(workers, all, registry, preset, store);
@@ -189,7 +215,7 @@ TEST_F(PackageTest, AChangeInsideAHoldSplitsItWhateverItsEndsSay) {
 TEST_F(PackageTest, SequentialHandoffBetweenThreadsAndJobsPreservesFrameValues) {
   std::weak_ptr<const scene::OpenedScene> lifetime = opened;
   auto device = gpu::trace::TraceDevice::running(cls);
-  auto store = std::make_shared<FixedStore>(*device);
+  auto store = std::make_shared<PreloadedStore>(*device);
   {
     // Only one N1 call is ever live: force the warm worker to move
     // from this thread to the other and back, with a backwards seek.
@@ -216,7 +242,7 @@ TEST_F(PackageTest, RefusesBadPositionOrMeshInsteadOfDroppingTheDraw) {
   gpu::DeviceOptions options;
   options.budgets.resident = 1;
   auto device = gpu::trace::TraceDevice::running(cls, options);
-  auto store = std::make_shared<FixedStore>(*device);
+  auto store = std::make_shared<PreloadedStore>(*device);
   PackageSource source(workers, {2, -1, opened->duration()}, registry, preset, store);
   for (auto pos : {1u, 2u}) EXPECT_TRUE(source.describe(0, pos)->refusal.contains("duration"));
   EXPECT_TRUE(source.describe(0, 3)->refusal.contains("position"));
@@ -225,6 +251,32 @@ TEST_F(PackageTest, RefusesBadPositionOrMeshInsteadOfDroppingTheDraw) {
   EXPECT_TRUE(refusal.contains(device->residentBudget().name())) << refusal;
   EXPECT_TRUE(refusal.contains("view3d.mesh") && refusal.contains("entity")) << refusal;
   EXPECT_EQ(device->residentBudget().used(), 0u);
+}
+
+// A scene that reads its clock could change at any frame, so the scene proves none equal; the caller's keys may.
+TEST_F(PackageTest, TheCallersKeysJoinWhatTheSceneCannotProve) {
+  auto device = gpu::trace::TraceDevice::running(cls);
+  auto store = std::make_shared<PreloadedStore>(*device);
+  using Lengths = std::vector<std::uint32_t>;
+  const auto lengths = [&](std::vector<std::int64_t> frames, const std::vector<int>& keyed, bool ids = false,
+                           Positions positions = Positions::Runs) {
+    std::vector<ir::Hash> keys;
+    for (const int k : keyed) keys.push_back(ir::blake3({reinterpret_cast<const std::uint8_t*>(&k), sizeof k}));
+    PackageSource source(workers, std::move(frames), registry, preset, store, {{graph::OutputKind::Rgba8}, false, ids},
+                         ViewBounds::Whole, positions, keys);
+    Lengths out;
+    for (std::uint32_t p = 0; p < source.positions(); ++p) out.push_back(source.frames(0, p));
+    return out;
+  };
+  const std::vector<std::int64_t> six{0, 1, 2, 3, 4, 5};
+  EXPECT_EQ(lengths(six, {}), (Lengths{1, 1, 1, 1, 1, 1}));
+  EXPECT_EQ(lengths(six, {0, 1, 2, 2, 2, 5}), (Lengths{1, 1, 3, 1}));
+  EXPECT_EQ(lengths(six, {0, 1, 2, 2, 2, 5}, true), (Lengths{1, 1, 1, 1, 1, 1})) << "keys say nothing of the entity ids";
+  EXPECT_EQ(lengths(six, {0, 1, 2, 2, 2, 5}, false, Positions::Frames), (Lengths{1, 1, 1, 1, 1, 1}));
+  EXPECT_EQ(lengths({2, 3, 7, 8}, {0, 0, 0, 0}), (Lengths{2, 2})) << "frames that do not follow one another";
+  const std::int64_t end = opened->duration();
+  EXPECT_EQ(lengths({end - 1, end, end + 1, -1, 0}, {0, 0, 0, 0, 0}), (Lengths{1, 1, 1, 1, 1})) << "each refused by its own name";
+  EXPECT_THROW(lengths({2, 3}, {0}), std::invalid_argument);
 }
 
 // A 2D shot needs nothing resident. The same picture at another frame is the same graph, so its overlay is
@@ -243,7 +295,7 @@ TEST_F(PackageTest, TwoDimensionalFramesCarryTheirOverlaySections) {
   auto flat = scene::OpenedScene::open(std::move(package->file), diag);
   ASSERT_TRUE(flat) << eval::test::messages(diag);
   auto device = gpu::trace::TraceDevice::running(cls);
-  auto store = std::make_shared<FixedStore>(*device);
+  auto store = std::make_shared<PreloadedStore>(*device);
   store->seal();
   PackageSource source(std::make_shared<SceneWorkers>(flat), {1, 7, 8}, registry, preset, store,
                        {{graph::OutputKind::Rgba8}, false, false}, ViewBounds::Whole, Positions::Frames);
@@ -254,7 +306,7 @@ TEST_F(PackageTest, TwoDimensionalFramesCarryTheirOverlaySections) {
     EXPECT_FALSE(data.view);
     ASSERT_TRUE(data.overlay);
     EXPECT_GE(data.overlay->sections(), 1u);
-    EXPECT_EQ(data.overlay->counters().strip_builds, 0u);
+    for (const auto& step : frame->context->description->overlay) EXPECT_FALSE(data.overlay->find(step->hash));
   }
   EXPECT_NE(moving->frameKey, held->frameKey);
   EXPECT_EQ(held->frameKey, again->frameKey);
@@ -263,7 +315,7 @@ TEST_F(PackageTest, TwoDimensionalFramesCarryTheirOverlaySections) {
 
 TEST_F(PackageTest, RefusesAResolvedOutputTransformTheEncoderCannotWrite) {
   auto device = gpu::trace::TraceDevice::running(cls);
-  auto store = std::make_shared<FixedStore>(*device);
+  auto store = std::make_shared<PreloadedStore>(*device);
   auto input = graph::builtin_preset("preview", *registry).value();
   input.settings->output_transform = "Rec.709";
   auto resolved = graph::resolve_preset(input, *registry, cls, device->facts());
@@ -273,6 +325,50 @@ TEST_F(PackageTest, RefusesAResolvedOutputTransformTheEncoderCannotWrite) {
   auto frame = source.describe(0, 0);
   EXPECT_TRUE(frame->refusal.contains("Rec.709")) << frame->refusal;
   EXPECT_EQ(device->residentBudget().used(), 0u);
+}
+
+// The fold a job at eight steps takes on each class. The trace device draws nothing, so how the job ends isn't asked.
+TEST_F(PackageTest, AnAppleJobKeepsTheFoldOfOneView) {
+  for (const auto& [c, fold] : {std::pair{gpu::DeviceClass::VulkanCore, "motion.composite.views8"},
+                                std::pair{gpu::DeviceClass::AppleTile, "motion.composite"}}) {
+    SCOPED_TRACE(gpu::className(c));
+    auto device = gpu::trace::TraceDevice::running(c);
+    std::string why;
+    loop::EngineJob job;
+    job.registry = make_registry(c);
+    ASSERT_TRUE(job.registry);
+    auto input = graph::builtin_preset("preview", *job.registry).value();
+    input.settings->shutter_steps = 8;
+    auto resolved = graph::resolve_preset(input, *job.registry, c, device->facts(), &why);
+    ASSERT_TRUE(resolved) << why;
+    job.preset = std::make_shared<const graph::ResolvedPreset>(std::move(*resolved));
+    job.pipelines = graph::Pipelines::warm(*job.registry, *device, nullptr, &why);
+    ASSERT_TRUE(job.pipelines) << why;
+    auto store = std::make_shared<PreloadedStore>(*device);
+    job.source = std::make_shared<PackageSource>(workers, std::vector<std::int64_t>{1}, job.registry, job.preset, store);
+    ASSERT_TRUE(job.source->describe(0, 0)->refusal.empty());
+    store->seal();
+    media::LoopRawSinkOptions raw;
+    raw.format.width = input.settings->output_width;
+    raw.format.height = input.settings->output_height;
+    raw.deliver = [](std::uint32_t, auto) { return true; };
+    job.sinks.push_back(media::createLoopRawSink(raw, &why));
+    ASSERT_TRUE(job.sinks.front()) << why;
+    job.spec.id = 1;
+    job.spec.streams.push_back({1, 0});
+    std::mutex m;
+    std::set<std::string> folds;
+    loop::EngineOptions options;
+    options.onInstance = [&](loop::JobId, std::uint32_t, bool, const graph::Instance& i) {
+      std::lock_guard l(m);
+      for (const auto& w : i.works)
+        if (w.implementation.starts_with("motion.composite")) folds.insert(w.implementation);
+    };
+    loop::Engine engine(*device, options);
+    engine.add(std::move(job));
+    ASSERT_TRUE(engine.settle(std::chrono::seconds(30)));
+    EXPECT_EQ(folds, std::set<std::string>{fold}) << engine.failureText(1);
+  }
 }
 
 }  // namespace

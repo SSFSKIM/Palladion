@@ -62,6 +62,11 @@ severity = "warning"
 summary = "Frames were rendered and delivered, but their entries in the frame cache could not be written (a full or read-only cache root); each such frame is rendered again next time."
 fix = "Free space under the cache root ($PALLADION_CACHE_DIR, else .palladion-cache/ at the project root), or make it writable."
 
+[FRAME_CACHE_UNUSED]
+severity = "warning"
+summary = "The frame cache was asked for (--cache-write), and the renderer in use has none: the frame loop (PALLADION_FRAME_PATH=loop) neither stores nor looks up frames yet. The video is the same."
+fix = "Drop --cache-write, or unset PALLADION_FRAME_PATH to render with the frame cache."
+
 [FRAME_UNRESOLVED]
 severity = "error"
 summary = "A frame descriptor names no frame of the scene: its anchor is no generated clip's key, or the index it reaches (an index as given, or a clip's solved start or end plus the offset) is outside the scene's frames. It is never clamped."

@@ -64,6 +64,9 @@ Extent even_extent(std::uint32_t width, std::uint32_t height);
 /// The bytes of each kind's Readback product for a picture of this extent (whole 4-byte records).
 std::uint64_t rgba8_bytes(std::uint32_t width, std::uint32_t height);
 std::uint64_t nv12_bytes(std::uint32_t width, std::uint32_t height);
+/// The threads for one row pair of a word kernel of NV12 (nv12Word) of an even width: its luma words (width / 2), then the most CbCr
+/// words a pair owns (a CbCr row of an even width starts at a word boundary or two bytes into one).
+constexpr std::uint64_t nv12_threads(std::uint32_t width) { return width / 2 + (width + 3) / 4; }
 /// The linear surface form's row pitch (256-byte aligned, as today's NVENC sink lays its buffer out) and its plane's bytes.
 std::uint32_t surface_pitch(std::uint32_t width);
 std::uint64_t linear_surface_bytes(std::uint32_t width, std::uint32_t height);
@@ -103,6 +106,8 @@ struct alignas(16) Planes {
   std::uint32_t width, height, src_width, src_height, pair0, pairs, pad0, pad1;
   std::uint64_t picture, luma, chroma;
 };
+/// video_rows() as the blocks hold them.
+Rows video_rows_block();
 /// The threads of one group of each kernel (x, y).
 inline constexpr std::uint32_t kRgba8Group[2] = {8, 8};
 inline constexpr std::uint32_t kWideGroup[2] = {32, 2};  // csRgba32 and csPack32
@@ -128,5 +133,10 @@ void register_output_kinds(graph::Registry& r);
 /// name and is never indexed past its planes or written past them.
 std::string surface_refusal(const graph::Form& form, const gpu::Surface& surface, std::uint32_t width,
                             std::uint32_t height);
+
+/// For a record callback that writes the two planes, by its uses of them: throws where they are not the picture's even
+/// extent and half of it. The engine refuses such a surface before it binds one, so this is a caller's broken contract,
+/// thrown rather than written past or short of (a record callback has no refusal to return).
+void check_bound_planes(const graph::RecordContext& c, std::uint32_t luma_use, std::uint32_t chroma_use);
 
 }  // namespace palladion::render::loop

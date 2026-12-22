@@ -1,6 +1,6 @@
 // The encoder's own memory as a Surface (C12 N2, NX5; the plan's "Encoder surfaces"): on Metal the planes of an
 // IOSurface of VideoToolbox's pool, written by a frame and read by the encoder with no copy between. Vulkan's surfaces
-// go the other way, out of our memory (export.h, which takes this header in once it lands).
+// go the other way, out of our memory (export.h).
 //
 // Who holds it when is Surface's (gpu.h), unchanged. A HandOff records nothing on Metal: a completed submission's writes
 // are visible outside the GPU. The consumer therefore touches the IOSurface only after give() on its Surface answered

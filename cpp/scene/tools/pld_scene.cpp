@@ -147,7 +147,18 @@ std::string d19_json(const scene::OpenCounts& c) {
                 "\"read_nodes\": %u, \"inexact_nodes\": %u, \"owned_under_group\": %u, \"group_opacity_varies\": %s}",
                 scene::carry_name(c.carry), why.c_str(), c.camera_moves ? "true" : "false", c.under_group,
                 c.read_nodes, c.inexact_nodes, c.owned_under_group, c.group_opacity_varies ? "true" : "false");
-  return buf;
+  std::string off;
+  for (char ch : c.presence_off) {
+    if (ch == '"' || ch == '\\') off += '\\';
+    off += ch;
+  }
+  char more[768];
+  std::snprintf(more, sizeof more,
+                ", \"presence\": {\"on\": %s, \"off\": \"%s\", \"epochs\": %u, \"ranges\": %u, \"walk_epochs\": %u, "
+                "\"walk_ranges\": %u}",
+                c.presence ? "true" : "false", off.c_str(), c.presence_epochs, c.presence_ranges, c.walk_epochs,
+                c.walk_ranges);
+  return std::string(buf) + more;
 }
 
 /// D19's switch on the worker's frames: kept stretches certified by their bound and not, nodes tested
@@ -398,11 +409,11 @@ int open_table(const Args& a) {
       "\"resident_scene_bytes\": %zu, \"duration\": %lld,\n"
       " \"production_ms\": {\"read\": %.3f, \"verify\": %.3f, \"create\": %.3f},\n"
       " \"n1_ms\": {\"read\": %.3f, \"verify\": %.3f, \"create\": %.3f, \"analysis\": %.3f, \"resident\": %.3f, "
-      "\"records\": %.3f}",
+      "\"records\": %.3f, \"presence\": %.3f}",
       path.c_str(), c.nodes, c.steps, c.varying_steps, c.varying_nodes, c.resident_nodes, c.memo_nodes,
       c.paint_order_static ? "true" : "false", c.overlay_resident ? "true" : "false", c.resident_scene_bytes,
       static_cast<long long>(opened->duration()), p_read, p_verify, p_create, s.read_ms,
-      s.verify_ms, s.create_ms, s.analysis_ms, s.resident_ms, s.records_ms);
+      s.verify_ms, s.create_ms, s.analysis_ms, s.resident_ms, s.records_ms, s.presence_ms);
   std::printf(",\n %s", d19_json(c).c_str());
   scene::WorkerOptions worker_options;
   worker_options.stretch_bound = !a.has("--no-stretch");

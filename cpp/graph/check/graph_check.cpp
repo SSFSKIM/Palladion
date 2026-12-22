@@ -20,6 +20,7 @@
 #include "arms.h"
 #include "evidence.h"
 #include "memory_arms.h"
+#include "reuse_arms.h"
 #include "salt.h"
 #ifdef __APPLE__
 #include "library_from_data.h"
@@ -90,6 +91,8 @@ void runs_at_sizes(const Exec& ex) {
 }
 PLD_ARM(Runs, runs_at_sizes)
 
+PLD_ARM(DefinedByAnother, defined_arm)
+
 // The recycling row's GPU cells (recycle_cells.h) on real kernels: recycled against staged at zero tolerance, the
 // overflows at the first and the last step retried, recycling applied in every attempt (recycle_arm).
 void recycle_cells(const Exec& ex) { recycle_arm(ex); }
@@ -100,6 +103,13 @@ PLD_ARM(Recycle, recycle_cells)
 // (needed_arm).
 void needed_cells(const Exec& ex) { needed_arm(ex); }
 PLD_ARM(NeededAndALyingReader, needed_cells)
+
+// Part 2 (reuse_arms.h): a reader's bytes with a shared product read in each of the layer's three states, published, kept
+// and fused, and kept and unfused, for every fused form across one; and frames that read other frames' products.
+void reuse_cases(const Exec& ex) { reuse_arm(ex); }
+PLD_ARM(ReuseEqualsRenderingAgain, reuse_cases)
+void other_frames(const Exec& ex) { other_frames_arm(ex); }
+PLD_ARM(OtherFrames, other_frames)
 
 // The bound on one dispatch (case f): each dispatch's GPU interval against its estimate, at 1440p and 4K. Every case
 // here runs under validation, so this one records each ratio and judges none (dispatch_timing.h); the judged form is
@@ -197,8 +207,8 @@ TEST(GraphCheck, Unorm8EncodeEqualsTheModel) {
   EXPECT_TRUE(testkit::noErrors(*d));
 }
 
-// The acceptance runs' captures, then the 8-bit encode's words (Unorm8EncodeEqualsTheModel's inputs and helper): the
-// oracle and poison passes cross-check every required case.
+// The acceptance runs' captures and part 2's, then the 8-bit encode's words (Unorm8EncodeEqualsTheModel's inputs and
+// helper): the oracle and poison passes cross-check every required case.
 testkit::Case whole_job(bool reuse_scratch = true, std::uint32_t lifetime_fill = 0) {
   return [reuse_scratch, lifetime_fill](gpu::Device& d) {
     EXPECT_TRUE(validated(d));
@@ -207,6 +217,10 @@ testkit::Case whole_job(bool reuse_scratch = true, std::uint32_t lifetime_fill =
     ex.reuse_scratch = reuse_scratch;
     ex.lifetime_fill = lifetime_fill;
     testkit::Captures out = job_captures(ex);
+    // The oracle's submit waits for its own delivery, so nothing is in flight there (reuse.h, Bench::submit_waits).
+    const bool submit_waits = testkit::fullBarriers(d) != 0;
+    reuse_arm(ex, submit_waits, &out);
+    other_frames_arm(ex, submit_waits, &out);
     const std::vector<float> in = unorm8_boundary_inputs();
     std::string error;
     const std::vector<std::uint32_t> w = run_unorm8_probe(d, palladion::graph::shaders::unorm8_check(), in, {}, &error);

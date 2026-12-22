@@ -434,6 +434,25 @@ public:
     bool init(const DeviceOptions&, std::string* error);
 
     DeviceFacts facts() const override { return facts_; }
+    // Of the heap scratch memory comes from. The kinds beside it on the heap are those whose first choice of memory type
+    // is there: on a discrete GPU not the staging and readback memory, which is the host's.
+    bool tellsMemoryBudget() const override { return tellsBudget; }
+    std::optional<MemoryBudget> memoryBudget() override {
+        if (!tellsBudget) return std::nullopt;
+        const auto heapOf = [&](MemKind k) {
+            const uint32_t t = bufferType(k, ~0u);
+            return t == ~0u ? ~0u : memProps.memoryTypes[t].heapIndex;
+        };
+        const uint32_t heap = heapOf(MemKind::Scratch);
+        if (heap == ~0u) return std::nullopt;
+        VkPhysicalDeviceMemoryBudgetPropertiesEXT bp{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
+        VkPhysicalDeviceMemoryProperties2 mp{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2};
+        mp.pNext = &bp;
+        vkGetPhysicalDeviceMemoryProperties2(phys, &mp);
+        MemoryBudget b{bp.heapBudget[heap], bp.heapUsage[heap], 0, memProps.memoryHeaps[heap].size};
+        for (size_t k = 0; k < kMemKinds; ++k) b.kinds |= heapOf(MemKind(k)) == heap ? 1u << k : 0;
+        return b;
+    }
     bool allocate(MemKind, uint64_t bytes, Allocation& out) override;
     bool allocateTexture(MemKind, const TextureDesc&, Allocation& out) override;
     Serial free(const Allocation&) override;
@@ -456,7 +475,7 @@ public:
     std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&, std::string& error) override;
     std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&, std::string& error) override;
     uint64_t textureHandle(uint64_t texture, bool storage) override;
-    uint64_t timestamp(Serial, uint32_t pass) override;
+    uint64_t timestamp(const StampKey&) override;
     void shutdown() override;
     void observeDeviceEnds() override;
     bool armNext(Hook h) override {
@@ -557,6 +576,7 @@ public:
     uint32_t family = 0;
     VkPhysicalDeviceProperties props{};
     VkPhysicalDeviceMemoryProperties memProps{};
+    bool tellsBudget = false;  // VK_EXT_memory_budget
     VkDescriptorSetLayout tableLayout = VK_NULL_HANDLE;
     VkDescriptorPool tablePool = VK_NULL_HANDLE;
     VkDescriptorSet tableSet = VK_NULL_HANDLE;
@@ -590,6 +610,7 @@ public:
 
 private:
     uint32_t memoryType(uint32_t bits, std::initializer_list<VkMemoryPropertyFlags> prefs) const;
+    uint32_t bufferType(MemKind, uint32_t bits) const;  // the memory type a buffer of the kind takes among `bits`
     bool makeBuffer(MemKind, uint64_t bytes, VkBuf& out);
     void destroyBuffer(VkBuf&);
     uint32_t takeSlot();
@@ -673,7 +694,7 @@ private:
         std::string what;  // a failure's verdict
     };
     std::deque<Flight> flights;
-    std::map<std::pair<Serial, uint32_t>, uint64_t> stampsDone;
+    std::map<StampKey, uint64_t> stampsDone;
     bool armFail = false, armLose = false, armRefuse = false;
     bool armThrow = false;  // testing (Hook::ThrowSubmission): submit throws before its batch reaches the queue
     VkResult armLoseDevice = VK_SUCCESS;
@@ -1015,6 +1036,7 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     F.limits.timestampsInFlight = F.timestamps ? 1024 : 0;
     F.limits.memoryBudget = localHeap;
     if (budgetExt) {
+        tellsBudget = true;
         // VK_EXT_memory_budget: the device-local heap's budget, what the process may use of it now.
         VkPhysicalDeviceMemoryBudgetPropertiesEXT bp{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
         VkPhysicalDeviceMemoryProperties2 mp2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2};
@@ -1328,11 +1350,30 @@ uint32_t VkBackend::memoryType(uint32_t bits, std::initializer_list<VkMemoryProp
     return ~0u;
 }
 
+uint32_t VkBackend::bufferType(MemKind kind, uint32_t bits) const {
+    constexpr VkMemoryPropertyFlags L = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, V = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT,
+                                    C = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, H = VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+    switch (kind) {
+        case MemKind::Readback: return memoryType(bits, {V | C | H, V | C});
+        case MemKind::Staging: return memoryType(bits, {V | C});
+        case MemKind::Stream: return memoryType(bits, {L | V | C, V | C});
+        // What the host writes (Resident: ResidentRange::cpu, a staged copy's target) keeps the host-visible
+        // device-local type. What only the GPU touches (scratch, products, surfaces) takes plain device-local memory:
+        // the driver gives the host-visible device-local type about 10.5 GB of a 24.15 GB heap on the L4 (driver
+        // 615.71.10), reported by neither the heap size nor the budget extension, so a frame budget of half the heap
+        // was refused inside it. Under poison they keep a host view, which the binding's fill writes. On unified
+        // memory (lavapipe, KosmicKrisp) every device-local type is host-visible, so nothing changes there.
+        case MemKind::Resident:
+        case MemKind::ResidentIndex: return memoryType(bits, {L | V | C, L});
+        default:
+            return poison ? memoryType(bits, {L | V | C, L}) : memoryType(bits, {L});
+    }
+}
+
 bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
     const uint64_t size = std::max<uint64_t>(bytes, 256);
     out.kind = kind, out.size = size;
-    constexpr VkMemoryPropertyFlags L = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, V = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT,
-                                    C = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, H = VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+    constexpr VkMemoryPropertyFlags L = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, V = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
     VkMemoryRequirements req;
     if (kind == MemKind::Textures) {
         out.images = true;
@@ -1357,23 +1398,7 @@ bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
     countDriver(DriverOp::Made, DriverClass::Buffer);
     if (vkCreateBuffer(dev, &bci, nullptr, &out.buffer) != VK_SUCCESS) return false;
     vkGetBufferMemoryRequirements(dev, out.buffer, &req);
-    uint32_t type = ~0u;
-    switch (kind) {
-        case MemKind::Readback: type = memoryType(req.memoryTypeBits, {V | C | H, V | C}); break;
-        case MemKind::Staging: type = memoryType(req.memoryTypeBits, {V | C}); break;
-        case MemKind::Stream: type = memoryType(req.memoryTypeBits, {L | V | C, V | C}); break;
-        // What the host writes (Resident: ResidentRange::cpu, a staged copy's target) keeps the host-visible
-        // device-local type. What only the GPU touches (scratch, products, surfaces) takes plain device-local memory:
-        // the driver gives the host-visible device-local type about 10.5 GB of a 24.15 GB heap on the L4 (driver
-        // 615.71.10), reported by neither the heap size nor the budget extension, so a frame budget of half the heap
-        // was refused inside it. Under poison they keep a host view, which the binding's fill writes. On unified
-        // memory (lavapipe, KosmicKrisp) every device-local type is host-visible, so nothing changes there.
-        case MemKind::Resident:
-        case MemKind::ResidentIndex: type = memoryType(req.memoryTypeBits, {L | V | C, L}); break;
-        default:
-            type = poison ? memoryType(req.memoryTypeBits, {L | V | C, L}) : memoryType(req.memoryTypeBits, {L});
-            break;
-    }
+    const uint32_t type = bufferType(kind, req.memoryTypeBits);
     if (type == ~0u) {
         vkDestroyBuffer(dev, out.buffer, nullptr);
         out.buffer = VK_NULL_HANDLE;
@@ -2349,9 +2374,9 @@ void VkBackend::drain(Serial serial) {
     cv.wait(l, [&] { return doneSerial.load() >= serial || stopping; });
 }
 
-uint64_t VkBackend::timestamp(Serial serial, uint32_t pass) {
+uint64_t VkBackend::timestamp(const StampKey& k) {
     std::lock_guard<std::mutex> l(m);
-    auto it = stampsDone.find({serial, pass});
+    auto it = stampsDone.find(k);
     return it == stampsDone.end() ? 0 : it->second;
 }
 
@@ -2401,7 +2426,7 @@ void VkBackend::complete() {
             unpin(serial);  // it ended: what its head initialises is no longer named by it
         }
         // Its timestamps (ns), read before the core reads them at delivery.
-        std::map<std::pair<Serial, uint32_t>, uint64_t> stamps;
+        std::map<StampKey, uint64_t> stamps;
         if (facts_.timestamps)
             for (const SegmentRec& s : f->rec->segments)
                 for (const auto& n : s.native) {
@@ -2412,7 +2437,7 @@ void VkBackend::complete() {
                         if (lostOnError(vkGetQueryPoolResults(dev, vl.set.queries, q, 1, sizeof v, &v, sizeof v,
                                                               VK_QUERY_RESULT_64_BIT),
                                         serial, "reading a pass's timestamp failed") == VK_SUCCESS)
-                            stamps[{serial, pass}] = uint64_t(double(v) * tsPeriod);
+                            stamps[{serial, s.recording, pass}] = uint64_t(double(v) * tsPeriod);
                     }
                 }
         const bool failed = f->fail;

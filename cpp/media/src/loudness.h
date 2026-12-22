@@ -17,7 +17,8 @@ struct Loudness {
     double integrated = -1e9;  // LUFS; -1e9 where every block is under the absolute gate (silence)
     double truePeak = 0;       // linear, from four-times interpolation
 };
-Loudness measure(std::span<const float> samples, uint32_t channels);
+// The true peak, the larger part of the work, is left at 0 unless asked for.
+Loudness measure(std::span<const float> samples, uint32_t channels, bool truePeak = true);
 
 // Scales by `gain`, then holds the true peak under `ceiling` (linear) with a gain that starts falling 5 ms ahead of a
 // peak and recovers over about 50 ms. Nothing moves in time. Returns the lowest gain the limiter took (1: none).

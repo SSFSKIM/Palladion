@@ -65,15 +65,19 @@ def test_reference_must_match_every_position_and_setting():
                  committed=3, keys_sha256=evidence.digest(keys))
     frames = [dict(frame=i, render_key=k, source="reused" if i == 1 else "rendered")
               for i, k in enumerate(keys)]
+    delivered = dict(frames=frames)
+    frames = [dict(f, render_key=f["render_key"].replace("a", "c")) for f in frames]  # the replay's keys are its own
     source = dict(format="palladion.encode/0", sink="nv12", width=8, height=4,
                   rate="60/1", preset_key="p", render_epoch="e", frames=frames)
-    assert paired_clip.match_source(source, video) == [1]
+    assert paired_clip.match_source(source, video, delivered) == [1]
     for change in [dict(rate="30/1"), dict(render_epoch="z"), dict(preset_key="q"),
                    dict(sink="hardware"), dict(height=8), dict(frames=frames[:2]),
                    dict(frames=[frames[0], dict(frames[1], source="cached"), frames[2]]),
-                   dict(frames=[frames[0], frames[1], dict(frames[2], render_key=keys[0])])]:
+                   dict(frames=[frames[0], frames[1], dict(frames[2], render_key=frames[0]["render_key"])])]:
         with pytest.raises(ValueError):
-            paired_clip.match_source(dict(source, **change), video)
+            paired_clip.match_source(dict(source, **change), video, delivered)
+    with pytest.raises(ValueError):
+        paired_clip.match_source(source, video, dict(frames=delivered["frames"][::-1]))
 
 
 def test_chunk_boundary_is_not_a_temporal_reset(tmp_path):

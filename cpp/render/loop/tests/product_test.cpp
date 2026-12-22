@@ -12,6 +12,7 @@
 
 #include "palladion/graph/key.h"
 #include "palladion/render/loop/engine.h"
+#include "no_load_guard.h"
 #include "product_cases.h"
 #include "support.h"
 
@@ -161,7 +162,7 @@ struct EngineTestPeer {
     EXPECT_EQ(rooms + detached, refusals);
     if (resident) EXPECT_GT(detached, 0u);
     EXPECT_EQ(e.core_.attemptRecords().size(), 2u);
-    EXPECT_TRUE(e.core_.attemptRecords().rbegin()->second.cold);
+    EXPECT_TRUE(e.core_.attemptRecords().uncounted().rbegin()->second.cold);
     EXPECT_EQ(e.core_.failure(1), Failure::Impossible);
     EXPECT_TRUE(e.core_.failureText(1).starts_with("the loop judged the instance final: a product creation"));
     EXPECT_EQ(e.productTicketsOutstanding(), 0u);

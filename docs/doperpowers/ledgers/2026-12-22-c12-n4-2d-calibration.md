@@ -48,3 +48,20 @@ Interleaved in the same sitting, 3 rounds of 7. Report only.
 | mixed, 5440x3088 | 35.09 ms | 27.15 ms | 0.77 | 0.77 |
 
 The fused entry runs simple tiles at the complex body's occupancy. Boundary took less time on the simple-only frame and the three mixed ones, and more on the complex-only one. Where the two cross was not measured; the nearest frames on either side are 41% complex groups (mixed, 640x360: boundary 14% less) and 100% (boundary 8% more). On a third NVIDIA L4 (2026-12-17) the same frames read 0.936, 1.015, 1.016 and 0.918–0.919 (both 5440-wide frames), so there the small mixed frame does not favour boundary.
+
+## Why the rows price no commands term
+
+The sitting of 2026-12-16 (run `20261216-214946-c12-n4-2d-mini2-64b321c-18707`, the fused form, one chunk a point; median less the empty bracket) measured the same content at width 8 and width 64. Within a pair only the command count differs, by eight times:
+
+| shape | groups | commands w8 / w64 | w8 | w64 |
+|---|---|---|---|---|
+| tiled.solid.n8 | 256 | 16,384 / 2,048 | 47,250 ns | 63,666 ns |
+| tiled.solid.n32 | 256 | 65,536 / 8,192 | 135,584 ns | 162,084 ns |
+| tiled.stripes.n8 | 256 | 16,384 / 2,048 | 168,041 ns | 239,125 ns |
+| tiled.stripes.n32 | 128 | 32,768 / 4,096 | 290,958 ns | 397,459 ns |
+| tiled.crossing_full.n8 | 64 | 4,096 / 512 | 183,125 ns | 209,792 ns |
+| tiled.crossing_full.n32 | 32 | 8,192 / 1,024 | 475,875 ns | 430,250 ns |
+| mixed.mixed.n8, 640x360 | 900 | 57,600 / 7,200 | 315,416 ns | 461,667 ns |
+| mixed.mixed.n32, 640x360 | 900 | 230,400 / 28,800 | 1,091,250 ns | 1,559,667 ns |
+
+Seven of eight run faster at eight times the commands, so time follows each thread's depth and not the command count. The fused fit priced the term at zero beside the depth terms, and a refit without it left every other coefficient unchanged. Swept range: 1 to 230,400 commands a chunk; the supported scenes' frames carried 0 to 9,918 at 640x360.

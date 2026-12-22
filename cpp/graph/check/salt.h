@@ -60,10 +60,11 @@ std::vector<std::vector<std::uint8_t>> read_metallibs(const std::string& dir,
                                                       std::string* error);
 
 /// FNV-1a over the distinct modules the declarations name, in the order of their ids: each id, SPIR-V and Metal text.
-/// The unsalted warming lines print it beside kShippedTextAtCf709b7d1, the same hash of the shipped modules as built
-/// from cf709b7d1's sources (Slang 2026.23.1), so a run on a rebuilt binary says whether its kernel text is that run's.
+/// The unsalted warming lines print it beside kShippedText, the shipped modules' hash pinned when their text last moved
+/// (Slang 2026.23.1; the records kernels' 128 threads a group), so a line says whether its text is the pinned one, and a
+/// change of the kernels moves the pin in the open: figures before and after it are of different code.
 std::uint64_t text_hash(const std::vector<PipelineDecl>& decls);
-constexpr std::uint64_t kShippedTextAtCf709b7d1 = 0x0823be078dbb3856ull;
+constexpr std::uint64_t kShippedText = 0xffd03dc4b727145full;
 
 /// Paths for the archive arm's read-back (cost.cpp), here so a CPU test reaches them. `physical`: the path with every
 /// link and dot resolved (realpath), "" when it cannot be. `cache_relative`: a physical `file` named relative to the
