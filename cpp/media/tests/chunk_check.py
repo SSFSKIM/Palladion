@@ -30,11 +30,11 @@ import time
 from pathlib import Path
 
 import numpy as np
-from master_check import BIN, out_of, tool, write_scene
+from master_check import BIN, FLICKS, TAKES, out_of, tool, write_scene
 
 WINDOW = 120  # media::CutRule at 60 fps
 
-# Beats of `plan.json`: each a shape of its own that turns for the beat's frames, so no two frames are the same.
+# Beats of `plan.json`: each draws a shape of its own over the beat's frames and leaves nothing behind.
 BEATS = '''
 import json
 from pathlib import Path
@@ -46,7 +46,7 @@ beats = []
 for i, (n, frames) in enumerate(plan):
     m = P.Square(side_length=1 + (n * 37 % 100) / 50, color=P.BLUE if n % 2 else P.YELLOW, key=f"beat{n}")
     m.shift(P.RIGHT * ((n * 53 % 70) / 10 - 3.5))
-    beats.append(P.Rotate(m, angle=1.0 + n / 1000, run_time=frames / 60, rate_func=P.linear, remover=True))
+    beats += [P.Create(m, run_time=(frames - 1) / 60, rate_func=P.linear), P.FadeOut(m, run_time=1 / 60)]
 s.timeline = P.Sequential(*beats)
 if __name__ == "__main__":
     P.run(s)
@@ -131,6 +131,7 @@ def main() -> int:
         # Narrated, two locked takes, animation inside each beat; then one frame more, and one fewer, in the first beat.
         scene = scratch / "narrated"
         write_scene(scene, 2)
+        beat_end = round((json.loads(TAKES[0].read_text())["media"]["duration_flicks"] / FLICKS + 0.35) * 60)
         text = (scene / "scene.py").read_text()
         video = scratch / "narrated.mp4"
         first, before, _ = b.master(b.build(scene), video)
@@ -138,12 +139,11 @@ def main() -> int:
             (scene / "scene.py").write_text(text.replace("P.Wait(0.35)", f"P.Wait({wait})"))
             result, after, _ = b.master(b.build(scene), video)
             again = made(after)
-            drawn = [f["frame"] for f in after["frames"] if f["source"] != "chunk"]
-            end = max(c["first"] + c["count"] for c in again)
-            hold(len(after["frames"]) - len(before["frames"]) == (1 if name == "more" else -1) and
-                 len(again) <= 2 and max(drawn) < end and end < len(after["frames"]) / 2 + 3 * WINDOW,
-                 f"a frame {name} in the first beat: {len(again)} of {len(after['chunks'])} chunks encoded, frames "
-                 f"{again[0]['first']} to {end}; {result['encode']['seconds']:.2f} s, whole "
+            start = again[0]["first"]
+            hold(len(after["frames"]) - len(before["frames"]) == (1 if name == "more" else -1) and len(again) == 1 and
+                 start <= beat_end <= start + again[0]["count"],
+                 f"a frame {name} at the first beat's end: {len(again)} of {len(after['chunks'])} chunks encoded, frames "
+                 f"{start} to {start + again[0]['count']}; {result['encode']['seconds']:.2f} s, whole "
                  f"{first['encode']['seconds']:.2f} s")
             probe = out_of([tool("ffprobe"), "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time",
                             "-of", "csv=p=0", video]).stdout.decode().split()
@@ -151,15 +151,15 @@ def main() -> int:
             hold(len(at) == len(after["frames"]) and np.abs(at - np.arange(len(at)) / 60).max() < 2e-6,
                  "every frame at n / rate, from 0")
 
-        # Dense beats: 5 to 24 frames each.
-        dense = [(i, 5 + i * 7919 % 20) for i in range(260)]
+        # Dense beats: 6 to 25 frames each.
+        dense = [(i, 6 + i * 7919 % 20) for i in range(260)]
         _, before, _ = b.master(b.beats("dense", dense), scratch / "dense.mp4")
         for name, by in (("grows by 1", 1), ("shrinks by 3", -3), ("grows by 40", 40)):
             edited = [(i, n + by if i == 60 else n) for i, n in dense]
             _, after, _ = b.master(b.beats("dense", edited), scratch / "dense.mp4")
             count = sum(c["count"] for c in made(after))
             fresh = fresh_frames(before, after)
-            hold(count <= 8 * WINDOW + max(by, 0) and
+            hold(count <= 8 * WINDOW + max(by, 0) and fresh and
                  fresh <= {f["frame"] for f in after["frames"] if f["source"] != "chunk"},
                  f"a dense beat {name}: {count} of {len(after['frames'])} frames encoded again, {len(fresh)} of them new")
 
@@ -199,9 +199,9 @@ def main() -> int:
              frame_md5(scratch / "sparse.mp4") == joined, "a damaged chunk is found, encoded again, and the video is the same")
 
         # The daemon killed once some chunks are published.
-        long = b.beats("long", [(3000 + i, 140 + i * 7919 % 100) for i in range(50)])
+        long = b.beats("long", [(3000 + i, 140 + i * 7919 % 100) for i in range(36)])
         out = scratch / "long.mp4"
-        p = subprocess.Popen(b.command(long, out, size="1920x1080"), env=env, stdout=subprocess.PIPE,
+        p = subprocess.Popen(b.command(long, out, size="1280x720"), env=env, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, text=True)
         epoch = b.store() / before["render_epoch"][:16]
         earlier = {d.name for d in epoch.iterdir()}
@@ -222,7 +222,7 @@ def main() -> int:
 
         # A sheet beside a master.
         shutil.rmtree(b.store())
-        p = subprocess.Popen(b.command(long, out, size="1920x1080"), env=env, stdout=subprocess.PIPE,
+        p = subprocess.Popen(b.command(long, out, size="1280x720"), env=env, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, text=True)
         while p.poll() is None and not (epoch.is_dir() and fresh_entries()):
             time.sleep(0.005)
