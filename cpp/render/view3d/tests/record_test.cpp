@@ -581,6 +581,70 @@ TEST(View3dRecord, OrbitKeepsTheBackgroundHeldAndEveryDrawAndCardActive) {
   EXPECT_TRUE(bounds(v.meshes.size(), out));
   EXPECT_FALSE(out.empty());                      // the first card has glyphs
   EXPECT_FALSE(bounds(v.draw_count, out));     // no such draw: unbounded, not empty
+  // A device may flush the shear and lose what it adds to the quad. No bound then, not a narrow one.
+  auto copy = std::make_shared<scene::FrameDescription>(*desc);
+  auto scene3 = std::make_shared<scene::Scene3>(*desc->scene3);
+  auto content = std::make_shared<scene::CardContent>(*scene3->cards.front().content);
+  content->draws.front().transform[2] = 0x1p-127f;
+  scene3->cards.front().content = content;
+  copy->scene3 = scene3;
+  const auto sheared = std::make_shared<const FrameData>(copy, settings, resources, cache);
+  ASSERT_EQ(sheared->view3d.glyphs.front().xf[2], 0x1p-127f);
+  EXPECT_FALSE(footprint(sheared)(v.meshes.size(), out));
+}
+
+// Bounding draws must stay cheap next to the fold it shortens: this raster allows 64 silhouettes.
+TEST(View3dRecord, CrowdsFallBackToRectanglesOrUnderAMovingCameraToTheWholeFrame) {
+  constexpr scene::Mat4 identity{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+  schema::PresetSettingsT settings;
+  settings.output_width = 256;
+  settings.output_height = 128;
+  settings.shutter_steps = 3;
+  settings.samples_3d = 4;
+  flatbuffers::FlatBufferBuilder fb;
+  const std::vector<double> positions{-1.5,-.01,0, 1.5,-.01,0, 1.5,.01,0};
+  const std::vector<U> indices{0,1,2};
+  fb.Finish(schema::CreateMeshDataDirect(fb, &positions, nullptr, nullptr, &indices));
+  const std::span<const std::uint8_t> bytes(fb.GetBufferPointer(), fb.GetSize());
+  const ResourceFn resources = [&](const ir::Hash&) { return bytes; };
+  const auto trace = gpu::trace::TraceDevice::create(gpu::DeviceClass::VulkanCore);
+  TestStore cache(trace->device());
+  auto covered = [&](U movers, U still, bool orbit) {
+    scene::View view;
+    view.frame_size = {8, 4};
+    auto& cam = view.steps.emplace_back();
+    cam.view_from_world = identity;
+    cam.view_from_world[14] = -5;
+    cam.projection = schema::Projection::Orthographic;
+    cam.ortho_height = 4;
+    cam.near = 1;
+    cam.far = 9;
+    if (orbit) view.steps.assign(3, view.steps[0]), view.steps[2].view_from_world[12] = .01f;
+    scene::DescriptionBuilder b;
+    b.view(view);
+    scene::Draw3 draw;
+    draw.mesh = ir::blake3(bytes);
+    scene::Mat4 slant = identity;  // a thin diagonal: its rectangle is mostly empty
+    slant[0] = slant[1] = slant[5] = std::sqrt(.5f);
+    slant[4] = -slant[0];
+    draw.model = {slant};
+    for (U i = 0; i < still; ++i) b.draw3(draw);
+    draw.model.assign(3, slant);
+    draw.model[1][12] = .01f;
+    for (U i = 0; i < movers; ++i) b.draw3(draw);
+    b.overlay_step({});
+    regions::Producers data;
+    const auto desc = b.finish();
+    data.view = std::make_shared<const FrameData>(desc, settings, resources, cache);
+    return regions::FrameContext(desc, settings, resources, data, footprint(data.view), true).active();
+  };
+  const U silhouette = covered(1, 0, false), rectangle = covered(65, 0, false);
+  EXPECT_LT(2 * silhouette, rectangle);
+  EXPECT_LT(rectangle, 32u * 16);
+  EXPECT_EQ(covered(64, 0, false), silhouette);
+  EXPECT_EQ(covered(64, 5, false), silhouette);  // held draws are never projected
+  EXPECT_EQ(covered(0, 64, true), silhouette);
+  EXPECT_EQ(covered(0, 65, true), 0u);           // no tile list: dense
 }
 
 // No estimate of mesh density decides a frame. CPU only: even a packed

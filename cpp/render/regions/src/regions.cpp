@@ -79,34 +79,33 @@ bool silhouette(const Box& b, const scene::Mat4& clip, double width, double heig
     refused |= bits >= 0x7f800000u || (bits != 0 && bits < 0x00800000u);
   }
   if (refused) return false;
-  std::array<double, 8> c[3];
-  double error = 0;
-  constexpr int row[3] = {0, 1, 3};
-  for (int q = 0; q < 3; ++q) {
-    const double t = clip[12 + row[q]];
+  std::array<double, 8> c[4];
+  double error[4];
+  for (int q = 0; q < 4; ++q) {  // z too: a depth the shader overflows is refused, not placed
+    const double t = clip[12 + q];
     double lo[3], hi[3], scale = std::abs(t), flush = 0;
     for (int j = 0; j < 3; ++j) {
-      const double m = clip[4 * j + row[q]];
+      const double m = clip[4 * j + q];
       lo[j] = m * b.lo[j];
       hi[j] = m * b.hi[j];
       scale += std::max(std::abs(lo[j]), std::abs(hi[j]));
       flush += std::abs(m) * F::min();
     }
     if (!(scale < F::max() / 2)) return false;
-    error = std::max(error, 8 * (scale * F::epsilon() + F::min()) + flush);
+    error[q] = 8 * (scale * F::epsilon() + F::min()) + flush;
     for (int i = 0; i < 8; ++i) c[q][i] = t + (i & 1 ? hi : lo)[0] + (i & 2 ? hi : lo)[1] + (i & 4 ? hi : lo)[2];
   }
-  const double w = *std::ranges::min_element(c[2]) - error;
+  const double w = *std::ranges::min_element(c[3]) - error[3];
   if (!(w > F::min())) return false;
   double ndc = 0;
   for (int i = 0; i < 8; ++i) {
-    s.x[i] = c[0][i] / c[2][i];
-    s.y[i] = c[1][i] / c[2][i];
+    s.x[i] = c[0][i] / c[3][i];
+    s.y[i] = c[1][i] / c[3][i];
     ndc = std::max({ndc, std::abs(s.x[i]), std::abs(s.y[i])});
   }
-  // (x + e) / (w + e) lies within e (1 + |x / w|) / (w - e) of x / w.
+  // (x + e) / (w + f) lies within (e + |x / w| f) / (w - f) of x / w.
   const double n = std::max(width, height);
-  s.pad = 2 + 8 * F::epsilon() * n + .5 * n * error * (1 + ndc) / w;
+  s.pad = 2 + 8 * F::epsilon() * n + .5 * n * (std::max(error[0], error[1]) + ndc * error[3]) / w;
   for (int i = 0; i < 8; ++i) {
     s.x[i] = (.5 + .5 * s.x[i]) * width;
     s.y[i] = (.5 - .5 * s.y[i]) * height;

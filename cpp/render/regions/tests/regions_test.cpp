@@ -179,6 +179,22 @@ TEST(Regions, SpansContainFloatVerticesOfEveryPoseAndRefuseTheNearPlane) {
   EXPECT_LT(spans_area, .85 * rect_area);  // not the rectangle again
 }
 
+// Refusal agrees with project() where the random boxes do not reach.
+TEST(Regions, SpansRefuseAnUnsafeDepthButNotAFarOffscreenTranslation) {
+  scene::Mat4 m{};
+  m[0] = m[5] = m[10] = m[15] = 1;
+  const Box box{{-.1f, -.1f, 0}, {.1f, .1f, 2}};
+  Region out;
+  m[10] = 0x1p127f;  // the shader's z overflows, though x, y and w are safe
+  EXPECT_FALSE(project({&box, 1}, m, 800, 800));
+  EXPECT_FALSE(project_spans(box, {&m, 1}, 800, 800, 8, out));
+  m[10] = 1;
+  m[12] = 0x1p20f;  // x's error exceeds w = 1, whose own error is tiny
+  ASSERT_TRUE(project({&box, 1}, m, 800, 800));
+  EXPECT_TRUE(project_spans(box, {&m, 1}, 800, 800, 8, out));
+  EXPECT_TRUE(out.empty());
+}
+
 // The case the rectangle cannot express: a flat square seen edge to edge along its diagonal.
 TEST(Regions, SpansFollowADiagonalThatFillsItsRectangleCornerToCorner) {
   const Box box{{-1, -.02f, 0}, {1, .02f, 0}};

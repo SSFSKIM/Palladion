@@ -248,11 +248,14 @@ kernel or a missing bound falls back to the whole frame. Card bounds come
 from the uploaded glyph quads, margins included, so a producer that
 widens a quad widens its bound.
 
-**CPU cost.** W-3d on a shared engineering host: 0.12 ms a frame fixed,
-0.41 ms moving, next to 0.89 ms for the view's preparation. It is linear
-in moving draws, about 3 µs each for 900-pixel-tall boxes at eight poses
-(5,200 of them: 18 ms). Marking stops once an eighth of the tiles or less
-is left, so a scene that fills the frame early does not pay for the rest.
+**CPU cost.** W-3d at 4K on a shared engineering host: 0.13 ms a frame
+fixed, 0.40 ms moving, next to 0.89 ms for the view's preparation. It is
+linear in moving draws, about 3 µs each for 900-pixel-tall boxes at eight
+poses, so `footprint` allows 64 of them or one per 32,768 pixels (253 at
+4K, about 1.2 ms). Past that a moving camera folds the whole frame, at no
+cost, and a fixed one bounds the remaining movers by rectangles. The limit
+is a count, so a frame always folds the same tiles. Marking also stops
+once an eighth of the tiles or less is left.
 
 **Expected, not timed.** Middle fold about −3.4 ms fixed and −5.2 ms
 moving, from the rate above; about −3 ms of build through the scissor
