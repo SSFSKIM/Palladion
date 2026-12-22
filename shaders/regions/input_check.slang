@@ -4,6 +4,8 @@ struct ViewPush {
     uint2 extent;
     uint x;       // high bit: leave a stale index wherever there is no edge
     uint id;
+    uint2 lo;     // outside [lo, hi) the view is wrong, as a region its reader did not ask for may be
+    uint2 hi;
     DescriptorHandle<RWTexture2D<float4>> ow;
     DescriptorHandle<RWTexture2D<float4>> s;
     DescriptorHandle<RWTexture2D<uint>> edge;
@@ -21,7 +23,8 @@ void csView(uint3 t : SV_DispatchThreadID) {
     uint x = v.x & 0x7fffffffu;
     bool mover = p.x >= x && p.x < x + 6 && p.y >= 9 && p.y < 19;
     bool edge = p.y == 1u || p.y == 9u;
-    float light = mover ? 2.0 : 0.0;
+    bool lit = mover || any(p < v.lo) || any(p >= v.hi);
+    float light = lit ? 2.0 : 0.0;
     v.ow[p] = float4(0, 0, 0, 1);
     v.s[p] = float4(light, 0, 0, 0);
     v.edge[p] = edge ? i + 1u : 0u;
@@ -31,7 +34,7 @@ void csView(uint3 t : SV_DispatchThreadID) {
     v.depth[p] = mover ? 0.5 : 0.0;
     // Only sample zero has green light. The overlay occludes just this sample.
     for (uint j = 0; j < 4u; ++j) {
-        uint rg = (mover ? 0x4000u : 0u) | (j == 0 ? 0x40000000u : 0u);
+        uint rg = (lit ? 0x4000u : 0u) | (j == 0 ? 0x40000000u : 0u);
         // Display red 1/2 in one of three equally weighted samples: 8 adds of
         // its binary32 contribution and a division round differently from one.
         if (p.y == 1u && p.x == 0u)

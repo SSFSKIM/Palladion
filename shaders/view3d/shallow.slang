@@ -54,13 +54,19 @@ void resolveGroup(uint2 gid, uint lane, uint width) {
         }
     }
 #endif
+#ifndef VIEW_OPAQUE_ONLY
     if (shallow) shallow = !deferred(p, s, width);
+#endif
     uint front = kNoDraw;
     if (shallow) {
         Acc acc = emptyAcc();
+#ifdef VIEW_OPAQUE_ONLY
+        uint layers = 0;
+#else
         bool cut;
         uint layers = compositeList(gRes.heads[uint(p.y) * width + uint(p.x)], s, acc, cut);
         if (cut) gRes.report->truncated.max(1u);
+#endif
         front = finishSample(localPixel * 20, p, s, acc, layers);
     }
     GroupMemoryBarrierWithGroupSync();

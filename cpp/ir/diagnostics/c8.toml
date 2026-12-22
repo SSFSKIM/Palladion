@@ -26,6 +26,11 @@ severity = "warning"
 summary = "In a narrated scene nothing on screen changes and no word is spoken for four seconds or longer, other than the hold the film closes on."
 fix = "Shorten the wait after the line named, start what comes next sooner, or let something move or be said there; the message gives the frames."
 
+[JUMPS]
+severity = "warning"
+summary = "An element stands somewhere else from one frame to the next, with no motion leading there or away."
+fix = "Start the motion where the element stands, or move it with an animation; where the cut is meant, say so. The message gives the frame: look at it and the one before."
+
 [ACCEPTANCE_UNUSED]
 severity = "warning"
 summary = "A `# lint: ok` comment accepts nothing: lint reports no finding of that code at its statement."

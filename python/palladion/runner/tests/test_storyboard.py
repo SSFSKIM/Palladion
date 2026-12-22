@@ -1,5 +1,5 @@
 """The storyboard's pages (`--storyboard`): the frames the daemon names, twelve a page, numbered on
-from page to page, and nothing left of an earlier run's."""
+from page to page, and nothing left of an earlier run's. The strip (`--strip A-B`): a run of frames."""
 
 from __future__ import annotations
 
@@ -65,3 +65,25 @@ def test_only_an_earlier_runs_pages_are_cleared(tmp_path, monkeypatch):
     monkeypatch.setattr(r, "_job", lambda *a, **k: (_reply("StoryboardReply"), 0.1))
     assert r.storyboard(tmp_path / "a[b].pldn", tmp_path, "preview", (0, 0))
     assert sorted(p.name for p in tmp_path.iterdir()) == sorted([*kept, "a[b].storyboard.4.png"])
+
+
+def test_a_strip_asks_for_even_frames_of_its_run_and_the_sheet_for_the_scenes(tmp_path, monkeypatch):
+    r = runner.Runner(out=tmp_path, stem="scene", project=tmp_path)
+    asked = []
+
+    def job(name, payload, resources=(), root=""):
+        q = J.SheetRequest.GetRootAs(payload, 0)
+        asked.append((q.FirstFrame(), q.LastFrame(), q.FramesLength(), q.Cells(), q.Captions(), q.FirstCell()))
+        return _reply("SheetReply"), 0.1
+
+    monkeypatch.setattr(r, "_job", job)
+    assert r.sheet(tmp_path / "scene.pldn", tmp_path / "scene.strip.png", "preview", (0, 0), run=(832, 870))
+    assert r.sheet(tmp_path / "scene.pldn", tmp_path / "scene.sheet.png", "preview", (0, 0))
+    assert asked == [(832, 870, 0, 12, True, 1), (0, -1, 0, 12, False, 1)]
+
+
+@pytest.mark.parametrize("text", ["12", "9-3", "-3-9", "3-", "3-9,12", "3-99999999999"])
+def test_a_strip_is_a_first_and_a_last_frame(text):
+    assert runner.main_flags(["--strip", "3-3"]).strip == "3-3"
+    with pytest.raises(runner.FlagError, match="--strip"):
+        runner.main_flags([f"--strip={text}"], strict=False)

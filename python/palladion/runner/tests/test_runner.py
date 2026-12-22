@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+from fractions import Fraction
 from pathlib import Path
 
 import pytest
@@ -30,6 +31,18 @@ def test_flags():
     with pytest.raises(ValueError):
         runner._size("640")
     assert runner._size(f"{runner.SIZE_LIMIT - 1}x1") == (runner.SIZE_LIMIT - 1, 1)
+
+
+@pytest.mark.parametrize("at, frame", [("0", 0), ("0.1", 6), ("0.0999", 5), ("1/60", 1), ("2", 119), ("1e9", 119)])
+def test_the_frame_at_a_time_is_the_one_on_screen(at, frame):
+    assert runner._frame_at(runner.main_flags(["--at", at]).at, 120, Fraction(60)) == frame
+
+
+@pytest.mark.parametrize("at", ["-1", "soon", "nan", "1/0", ""])
+def test_a_time_that_is_none_is_a_usage_error(at, capsys):
+    with pytest.raises(SystemExit) as e:
+        runner.main_flags([f"--at={at}"])
+    assert e.value.code == runner.EXIT_USAGE and "--at" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("size", ["0x360", "640x0", "4294967296x360", f"{1 << 20}x360", "640x+360", "640",

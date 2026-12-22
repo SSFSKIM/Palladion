@@ -14,11 +14,13 @@
 // resolution reads (kind, id, classes, needs, identity group) and its executable half (exec.h: forms, the plan fragment,
 // sizes, record, judge, CPU work). One registered without an executable half resolves, and fails when it is lowered.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
 #include <map>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -134,13 +136,15 @@ class Registry : public RegistryContent {
   Registry() = default;
   /// A builder holding what `base` holds, to extend it.
   explicit Registry(const RegistrySnapshot& base) : RegistryContent(base) {}
-  /// The registry as it is now, as an immutable value.
-  std::shared_ptr<const RegistrySnapshot> freeze() const;
+  /// The registry as it is now, as an immutable value. Null, with the reason in `error`, where a fused form's link names
+  /// a member its group has not (ChainLink::member): the two may be registered in either order, so it is seen here.
+  std::shared_ptr<const RegistrySnapshot> freeze(std::string* error = nullptr) const;
 
   /// Each refuses, with the reason in `error` and nothing registered: a kind that is not well formed or whose id is
   /// taken; an implementation of a kind not registered, with an empty or taken id, with no class, on a class the
   /// schema does not name (named_class), declaring a pipeline from a module that is not one of its modules, or joining
-  /// a group that a registered fused form replaces with a module that lacks the noContract mark; a line on a class the
+  /// a group that a registered fused form replaces with a module that lacks the noContract mark, or with a fit check
+  /// (Executable::fits) where the form has none and its link names no other member; a line on a class the
   /// schema does not name, for a kind or class that already has one, that is empty, or that names a group with no
   /// member registered for the class; a tuning field with an empty or taken name, no default or no sweep.
   bool add_kind(NodeKind k, std::string* error = nullptr);
@@ -152,11 +156,13 @@ class Registry : public RegistryContent {
   /// component no record size, or a surface form has a byte component.
   bool add_form(Form f, std::string* error = nullptr);
   /// A fused form: refused when its id is empty or taken, its chain has fewer than two links, a link names a kind not
-  /// registered or a group with no member, it runs on no class, a link after the first names a port its kind has not or
-  /// a port reading other frames (same-frame lists need one step or an explicit reduction), a link's `absent` names a
+  /// registered, or a group with no member and names none (ChainLink::member), it runs on no class, a link after the
+  /// first names a port its kind has not or a port reading other frames (same-frame lists need one step or an explicit reduction), a link's `absent` names a
   /// port its kind has not, the port it reads the chain on or one that cannot be absent, it declares a pipeline from
-  /// outside its modules, or a shader module of it or a member it replaces lacks the layer's noContract mark
-  /// (fusion's fourth condition). Register it after the members of the groups it replaces.
+  /// outside its modules, a shader module of it or a member it replaces lacks the layer's noContract mark
+  /// (fusion's fourth condition), or a member it replaces (the one a link names, where it names one) has a fit check
+  /// (Executable::fits) and it has none. Register it after the members of the groups it replaces; only a member it
+  /// names may come later.
   bool add_fused(FusedForm f, std::string* error = nullptr);
 
  private:
@@ -196,6 +202,28 @@ constexpr std::uint64_t hard_dispatch_ns(gpu::DeviceClass c) {
     case gpu::DeviceClass::VulkanCore: return 0;
   }
   return 0;
+}
+
+/// A Vulkan device whose hard ceiling was measured: the adapter it is named by (DeviceFacts::adapter, exactly), the
+/// driver it was measured under (recorded, not matched: a driver update does not lift a safety limit) and the ceiling
+/// in ns, not 0.
+struct MeasuredCeiling {
+  std::string_view adapter, driver;
+  std::uint64_t ns = 0;
+};
+/// The measured Vulkan devices: none yet. An entry holds every kind on its device, so it lands only with its rows run
+/// under it (C12 N3's plan, item `C`).
+inline constexpr std::array<MeasuredCeiling, 0> kMeasuredVulkanCeilings{};
+/// The hard ceiling on a device: its class's figure, or on a Vulkan device `measured` names, that entry's; every other
+/// Vulkan device keeps none. A safety limit, so no tuning and no preset moves it. An instance reads it from its device's
+/// facts (one with no device, to inspect only, from its class); the one-argument form is for code with no device at
+/// hand, and is every device's answer while nothing is measured.
+std::uint64_t hard_dispatch_ns(gpu::DeviceClass c, const gpu::DeviceFacts& facts,
+                               std::span<const MeasuredCeiling> measured = kMeasuredVulkanCeilings);
+/// The bound an instance cuts its passes by: the smaller of dispatch_ns and the hard ceiling, of those that are not 0
+/// (0: neither holds one). So a device with a ceiling is cut within it though its preset sets no bound.
+constexpr std::uint64_t held_dispatch_ns(std::uint64_t dispatch_ns, std::uint64_t ceiling_ns) {
+  return !dispatch_ns ? ceiling_ns : !ceiling_ns ? dispatch_ns : dispatch_ns < ceiling_ns ? dispatch_ns : ceiling_ns;
 }
 
 }  // namespace palladion::graph

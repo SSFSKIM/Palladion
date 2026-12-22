@@ -98,6 +98,7 @@ const char* name(Mutation m) {
     case Mutation::DeviceTurnEndsAtRoom: return "device-turn-ends-at-room";
     case Mutation::DeviceTurnUntilService: return "device-turn-until-service";
     case Mutation::LoserReturnsEarly: return "loser-returns-early";
+    case Mutation::ParkedReturnsEarly: return "parked-returns-early";
     case Mutation::HoldNamesAttempt: return "hold-names-attempt";
     case Mutation::HoldOutlivesWinner: return "hold-outlives-winner";
     case Mutation::HeldClaimKept: return "held-claim-kept";
@@ -2018,6 +2019,8 @@ int Core::bindPark(Attempt& a, bool grow) {
   if (heldBy(a) == 0 || config_.mutation == Mutation::ParkHolding) return 1;
   tally_.job(a.job, &JobCounts::parkUnwinds);
   tally_.add(&CoreCounters::parkUnwinds);
+  // Beside the winner's wait on the device it lost to the winner, as one revoked or refused there did.
+  if (config_.mutation != Mutation::ParkedReturnsEarly) holdOut(a);
   unwindCold(a);
   if (a.death == Death::None) kill(a, Death::Cold);
   return 2;

@@ -153,6 +153,12 @@ bool Registry::add_implementation(Implementation i, std::string* error) {
                              i.group_id() + "': what one member stores another must read");
   for (const auto& [fid, f] : fused_)
     for (const ChainLink& link : f->chain)
+      if (link.kind == i.kind && link.group == i.group_id() && (link.member.empty() || link.member == i.id) && i.exec.fits &&
+          !f->exec.fits)
+        return fail(error, who + " joins group '" + link.group + "' with a fit check (Executable::fits), and fused form '" +
+                               fid + "', which replaces the group, has none: it would count as always fitting");
+  for (const auto& [fid, f] : fused_)
+    for (const ChainLink& link : f->chain)
       if (link.kind == i.kind && link.group == i.group_id())
         for (const auto& m : i.exec.modules)
           if (!m || !m->noContract)
@@ -256,7 +262,7 @@ bool Registry::add_fused(FusedForm f, std::string* error) {
     const NodeKind* k = kind(link.kind);
     if (!k) return fail(error, who + ": link " + std::to_string(l) + " names kind '" + link.kind + "', which is not registered");
     const auto ms = members(link.kind, link.group);
-    if (ms.empty())
+    if (ms.empty() && link.member.empty())  // a member named may be the group's first, and come later (freeze)
       return fail(error, who + ": link " + std::to_string(l) + " names group '" + link.group + "' of kind '" + link.kind +
                              "', which has no member");
     if (l > 0 && (link.port >= k->inputs.size() || k->inputs[link.port].other_frames))
@@ -282,6 +288,10 @@ bool Registry::add_fused(FusedForm f, std::string* error) {
       if (std::string u = unmarked(m->exec); !u.empty())
         return fail(error, who + ": member '" + m->id + "' of group '" + link.group + "' it replaces has module '" + u +
                                "' without the noContract mark");
+    for (const Implementation* m : ms)
+      if ((link.member.empty() || link.member == m->id) && m->exec.fits && !f.exec.fits)
+        return fail(error, who + " has no fit check (Executable::fits), and member '" + m->id + "' of group '" + link.group +
+                               "' it replaces has one: it would count as always fitting");
   }
   Item item(5);
   item.text(f.id).u8(f.ids).u32(f.reduction_steps).u32(std::uint32_t(f.chain.size()));
@@ -298,13 +308,25 @@ bool Registry::add_fused(FusedForm f, std::string* error) {
       item.u32(~0u).u32(std::uint32_t(l)).u32(std::uint32_t(ports.size()));
       for (std::uint32_t p : ports) item.u32(p);
     }
+  // The member a link names, only where it names one, after a word that is neither of those above.
+  for (std::size_t l = 0; l < f.chain.size(); ++l)
+    if (const std::string& m = f.chain[l].member; !m.empty()) item.u32(~1u).u32(std::uint32_t(l)).text(m);
   extend(item.b);
   std::string id = f.id;
   fused_.emplace(std::move(id), std::make_shared<const FusedForm>(std::move(f)));
   return true;
 }
 
-std::shared_ptr<const RegistrySnapshot> Registry::freeze() const {
+std::shared_ptr<const RegistrySnapshot> Registry::freeze(std::string* error) const {
+  for (const auto& [id, f] : fused_)
+    for (std::size_t l = 0; l < f->chain.size(); ++l) {
+      const ChainLink& link = f->chain[l];
+      const Implementation* m = link.member.empty() ? nullptr : implementation(link.kind, link.member);
+      if (link.member.empty() || (m && m->group_id() == link.group)) continue;
+      fail(error, "fused form '" + id + "': link " + std::to_string(l) + " names member '" + link.member + "', which group '" +
+                      link.group + "' of kind '" + link.kind + "' has not");
+      return nullptr;
+    }
   std::shared_ptr<RegistrySnapshot> s(new RegistrySnapshot());
   static_cast<RegistryContent&>(*s) = *this;  // the items' pointers: shared, never copied
   return s;
@@ -354,6 +376,13 @@ std::vector<const TuningField*> RegistryContent::tuning_fields() const {
   std::vector<const TuningField*> out;
   for (const auto& [name, f] : tuning_) out.push_back(f.get());
   return out;
+}
+
+std::uint64_t hard_dispatch_ns(gpu::DeviceClass c, const gpu::DeviceFacts& facts, std::span<const MeasuredCeiling> measured) {
+  if (c == gpu::DeviceClass::VulkanCore)
+    for (const MeasuredCeiling& m : measured)
+      if (m.adapter == facts.adapter) return m.ns;
+  return hard_dispatch_ns(c);
 }
 
 void register_graph_tuning(Registry& r) {
