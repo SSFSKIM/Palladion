@@ -100,7 +100,7 @@ MACHINE_KEYS = {"description", "ssh", "slots", "min_free_gb", "announce_file", "
                 "hold_dir", "wake_s", "build_load", "test_workers", "budget_gb", "ci_turn"}
 # a file without [machine.*] tables keeps the machine's keys on its roles
 LEGACY_HOST_KEYS = (HOST_KEYS | MACHINE_KEYS) - {"machine", "prefer", "standby", "others", "wake_s", "build_load", "test_workers",
-                                                  "budget_gb", "ci_turn"}
+                                                  "budget_gb"}
 KEEP_RUNS_DAYS = 14
 ARRIVED = "=== on the machine\n"  # what a remote node prints first
 STARTED = "=== started\n"  # and once it holds its slot

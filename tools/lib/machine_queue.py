@@ -17,7 +17,8 @@ machine: a gate node runs detached there, so neither a dropped link nor a sleepi
 
 A landing between two jobs keeps the machine for KEEP_S, longer than the gaps its driver leaves
 (1 to 29 s over six premerges), so no other job slips in; when it really has nothing to run here
-(its other machine is still working) the next waiter starts.
+(its other machine is still working) the next waiter starts. Only a machine with an announcement
+is kept so: there a run says when it has no more jobs (the gate's `release`).
 
 The other projects. While a line of theirs is in force in the directory of quiet lines, only a
 landing starts (the owner's rulings of 2026-12-08 and 12-21 put landings before their lines; every
@@ -202,7 +203,7 @@ class Queue:
     def left(self, s: Slot) -> None:
         with contextlib.suppress(FileNotFoundError):
             (self.q / f"running-{s.i}").unlink()
-        if s.who.landing and self.slots == 1 and not s.run_over:
+        if s.who.landing and self.slots == 1 and self.announce_file and not s.run_over:
             write_json(self.q / "landing", {"run": s.who.run, "until": self.now() + KEEP_S})
         if self.turn:
             write_json(self.q / "stretch", {**read_json(self.q / "stretch"), "end": self.now()})

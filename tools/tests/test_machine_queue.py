@@ -99,7 +99,7 @@ def test_a_dead_waiter_blocks_nobody(tmp_path, clock):
 
 
 def test_a_landing_keeps_the_machine_between_its_jobs_and_no_longer(tmp_path, clock):
-    q = queue(tmp_path, clock)
+    q = queue(tmp_path, clock, announce_file=str(tmp_path / "d/palladion"))
     q.take(who(clock, "land", landing=True), quiet).close()
     t, said = clock.now(), []
     q.take(who(clock, "other"), said.append).close()
@@ -185,12 +185,20 @@ def test_a_landing_waits_for_no_turn_and_ends_one(tmp_path, clock):
     q.take(who(clock, "land", landing=True), quiet).close()
     q.run_over("land")
     assert clock.now() == t
-    ran, landing = [], q.ticket(mq.Who("land2", "j", 1, True, clock.now()))
-    clock.at(100, landing.__enter__)
-    clock.at(200, lambda: (ran.append(q.try_slot()), landing.__exit__(None, None, None), ran[0].close()))
+    ticket, ran = q.ticket(who(clock, "land2", landing=True)), []
+
+    def landing_runs():
+        ticket.__exit__(None, None, None)
+        s = q.take(who(clock, "land2", landing=True), quiet)
+        ran.append(clock.now() - t)
+        clock.sleep(300)
+        s.close()
+        q.run_over("land2")
+    clock.at(100, ticket.__enter__)
+    clock.at(110, landing_runs)
     q.take(who(clock), quiet).close()
-    assert ran[0] is not None  # the slot was free for it 100 s into the turn
-    assert clock.now() - t >= 200 + 20 * 60  # and the CI's whole turn came after
+    assert ran and ran[0] < 115  # the slot was free for it within a poll or two of its arrival
+    assert clock.now() - t >= 110 + 300 + 20 * 60  # and the CI's whole turn came after
 
 
 def test_show_names_what_runs_what_waits_and_the_longest_wait(tmp_path, clock):
