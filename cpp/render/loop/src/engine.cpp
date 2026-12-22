@@ -495,17 +495,18 @@ class Engine::Resolver final : public graph::Resolver {
 
 // ---- Life ---------------------------------------------------------------------------------------------------------
 
+static std::uint64_t chunkOf(std::uint64_t bytes) {
+  if (!bytes) return 0;
+  const std::uint64_t b = (bytes + 255) & ~std::uint64_t(255);
+  if (b <= (std::uint64_t(1) << 20)) return b;
+  std::uint64_t top = std::uint64_t(1) << 63;
+  while (!(b & top)) top >>= 1;
+  const std::uint64_t step = top / 8;
+  return (b + step - 1) / step * step;
+}
+
 std::uint64_t frameCharge(const gpu::Reservation& r) {
-  const auto chunk = [](std::uint64_t bytes) -> std::uint64_t {
-    if (!bytes) return 0;
-    const std::uint64_t b = (bytes + 255) & ~std::uint64_t(255);
-    if (b <= (std::uint64_t(1) << 20)) return b;
-    std::uint64_t top = std::uint64_t(1) << 63;
-    while (!(b & top)) top >>= 1;
-    const std::uint64_t step = top / 8;
-    return (b + step - 1) / step * step;
-  };
-  return chunk(r.scratch) + chunk(r.stream) + chunk(r.readback) + chunk(r.textures);
+  return chunkOf(r.scratch) + chunkOf(r.stream) + chunkOf(r.readback) + chunkOf(r.textures);
 }
 
 namespace {
@@ -792,13 +793,25 @@ bool Engine::reclaimFreed(const gpu::Reclaimed& r) {
 // which the model checks ("placement"), so the engine counts a contention at the placement call rather than waiting.
 std::uint64_t Engine::growthFor(const graph::Unit& unit, gpu::Frame& frame) { return graph::growth(unit, frame); }
 
-std::uint64_t Engine::frameRoom(JobId job) const {
-  std::lock_guard cl(coreM_);
-  std::lock_guard l(eM_);
-  const Config& c = core_.config();
-  // A reserve held only while an edit is live gives the room back: a master's frame waits for it.
-  const bool child = c.reserveForm == ReserveForm::Standing && jobs_.at(job)->job.spec.cls == Class::Master;
-  return child ? c.frameLimit - std::min(c.frameLimit, c.reserveBytes) : c.frameLimit;
+bool Engine::fitsAFrame(const graph::Instance& frame, JobId job) const {
+  std::uint64_t room = 0;
+  {
+    std::lock_guard cl(coreM_);
+    std::lock_guard l(eM_);
+    const Config& c = core_.config();
+    room = c.frameLimit;
+    // A reserve held only while an edit is live gives the room back: a master's frame waits for it.
+    if (c.reserveForm == ReserveForm::Standing && jobs_.at(job)->job.spec.cls == Class::Master)
+      room -= std::min(room, c.reserveBytes);
+  }
+  const std::uint64_t most = dev_.facts().limits.maxSlotBytes;
+  std::uint64_t whole = 0;
+  for (const graph::Unit& u : frame.units) {
+    const gpu::Reservation& r = u.reservation;
+    whole += frameCharge(r);
+    if (most && std::max({chunkOf(r.scratch), chunkOf(r.stream), chunkOf(r.readback), chunkOf(r.textures)}) > most) return false;
+  }
+  return whole <= room;
 }
 
 std::size_t Engine::learnedShapes() {
@@ -2136,20 +2149,6 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
                ", and the loop builds no neighbour frame context yet (S11)";
       return {};
     }
-  const auto publishAll = [&] {
-    std::lock_guard l(eM_);
-    jobs_.at(e.job)->picks[{e.stream, e.pos}].all = true;
-  };
-  // Larger than any frame the budget can give this job.
-  const auto tooLarge = [&, limit = frameRoom(e.job)](const graph::Instance& frame) {
-    std::uint64_t total = 0;
-    for (const graph::Unit& u : frame.units) {
-      const std::shared_ptr<gpu::Frame> f =
-          u.continues && *u.continues < prevFrames.size() ? prevFrames[*u.continues] : nullptr;
-      total += f ? f->reserved() + growthFor(u, *f) : frameCharge(u.reservation);
-    }
-    return total > limit;
-  };
   graph::Instantiated made;
   resolver->restart(e.req);
   resolver->made.clear();
@@ -2167,11 +2166,14 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
       made = graph::retry(*prev, outcomes, ctx);
     } else {
       made = graph::instantiate(ctx);
-      // A frame its budget can never hold, because of what it keeps: made again with everything published. Not when a
+      // A frame that can never be admitted, because of what it keeps: made again with everything published. Not when a
       // product was refused: that answer stands, and the walk after it decides again.
-      if (made.instance && resolver->chose && !resolver->walk.error && tooLarge(*made.instance)) {
+      if (made.instance && resolver->chose && !resolver->walk.error && !fitsAFrame(*made.instance, e.job)) {
         made = {};  // its handles go before the second walk asks
-        publishAll();
+        {
+          std::lock_guard l(eM_);
+          jobs_.at(e.job)->picks[{e.stream, e.pos}].all = true;
+        }
         resolver->restart(e.req);
         made = graph::instantiate(ctx);
       }
@@ -2190,8 +2192,6 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
   // The cold route's interim (L6): what the retry asked for is learned into the loop's table.
   for (const auto& [id, demand] : made.instance->demands) capacities_->learn(id, demand);
   auto inst = std::make_shared<const graph::Instance>(std::move(*made.instance));
-  // A retry that outgrows it is refused its growth, and the cold attempt that follows publishes.
-  if (retry && tooLarge(*inst)) publishAll();
   if (options_.onInstance) options_.onInstance(e.job, e.pos, retry, *inst);
   for (std::uint32_t u = 0; u < inst->units.size(); ++u) {
     const graph::Unit& unit = inst->units[u];

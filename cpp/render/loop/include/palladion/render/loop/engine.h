@@ -48,8 +48,8 @@
 // before it is asked for and no more of them than it needs: first what no described position wants, then the rest, each
 // least recently used first, and never what its own frame may still ask for. Where that makes no room, and nothing in
 // flight could make it, it is kept rather than waited for. Two limits override the choice: a product that would take
-// what one frame pins past the derived budget is kept, and a master's frame too large for its budget because of what it
-// keeps is made again with everything published.
+// what one frame pins past the derived budget is kept, and a master's frame that its budget, or the
+// device in one allocation, can never give because of what it keeps is made again with everything published.
 //
 // The frame's data and the worker's scratch (S11, S12). The loop holds an attempt's regions::FrameContext from its start
 // until its last recording completes, retries included, and hands InstanceContext::frame its context(); a producer gets
@@ -285,7 +285,9 @@ class Engine {
   void doRecord(const Effect& e);
   bool remakeForRecord(const Effect&, Event&);
   std::uint64_t growthFor(const graph::Unit& unit, gpu::Frame& frame);
-  std::uint64_t frameRoom(JobId job) const;  // the most the frame budget gives one frame of the job, once edits are gone
+  // Whether the frame budget can give one frame of the job this much, once edits are gone, and the device each of the
+  // chunks it is made of.
+  bool fitsAFrame(const graph::Instance& frame, JobId job) const;
   void registerPlacement(Req req, gpu::RoomTicket ticket = {}, bool product = false);  // empty to recheck
   static bool reclaimFreed(const gpu::Reclaimed&);  // whether this step returned non-speculative memory
   // Under coreM_ and eM_: takes out the attempts whose instances the core is done with; the caller destroys them outside
