@@ -56,16 +56,6 @@ constexpr U groups(std::uint64_t n, U size) { return U((n + size - 1) / size); }
 constexpr bool packable(U even_width) { return even_width % 4 == 0; }
 constexpr char kVulkanCodes[] = "vulkan_codes";
 
-// The word kernel's threads along x for one pair: its luma words (width / 2), then the most CbCr words a pair owns
-// (ceil(width / 4): a CbCr row of an even width starts at a word boundary or two bytes into one).
-constexpr std::uint64_t nv12_threads(U width) { return width / 2 + (width + 3) / 4; }
-
-abi::Rows rows_of(const VideoRows& v) {
-  abi::Rows r{};
-  for (int i = 0; i < 4; ++i) r.y[i] = v.y[i], r.cb[i] = v.cb[i], r.cr[i] = v.cr[i];
-  return r;
-}
-
 Cost cost_of(Out k, gpu::DeviceClass c);
 
 Fragment plan(Out k, const PlanContext& pc) {
@@ -154,7 +144,7 @@ void record(Out k, RecordContext& c) {
     e->dispatch(c.pipelines[vk ? 1 : 0], &p, sizeof p, groups(c.width, group[0]), groups(units, group[1]));
   } else {
     const Extent x = even_extent(c.width, c.height);
-    const abi::Rows rows = rows_of(video_rows());
+    const abi::Rows rows = abi::video_rows_block();
     if (k == Out::Nv12 || k == Out::Linear) {
       // The linear plane's bytes are the slot's, which the layer holds equal to the surface's (gpu.h, Bindings).
       abi::Nv12 p{};
@@ -260,6 +250,13 @@ VideoRows video_rows() {
   }
   r.y[3] = float(yo);
   r.cb[3] = r.cr[3] = 128.0f;
+  return r;
+}
+
+abi::Rows abi::video_rows_block() {
+  const VideoRows v = video_rows();
+  Rows r{};
+  for (int i = 0; i < 4; ++i) r.y[i] = v.y[i], r.cb[i] = v.cb[i], r.cr[i] = v.cr[i];
   return r;
 }
 
