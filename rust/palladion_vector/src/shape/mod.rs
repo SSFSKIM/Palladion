@@ -1,9 +1,11 @@
 //! Operations on filled shapes whose results are curves, not polygons.
 mod boolean;
 mod check;
+mod fillet;
 mod offset;
 
 pub use boolean::{Op, combine};
+pub use fillet::{Corner, corners, fillet};
 pub use offset::{Join, offset};
 
 use kurbo::{BezPath, PathEl, Shape as _};
@@ -96,6 +98,8 @@ pub enum ShapeError {
     NotFinite,
     /// A path has a segment before its first move.
     NoMove,
+    /// Not one finite radius for each corner.
+    Radii,
     /// `SHAPE_OP_FAILED` (cpp/ir/diagnostics/c2.toml): no attempt gave a result that holds up against the operands; the message is the last one's.
     Internal(String),
 }
@@ -105,6 +109,7 @@ impl std::fmt::Display for ShapeError {
         match self {
             ShapeError::NotFinite => f.write_str("a coordinate or parameter is not finite"),
             ShapeError::NoMove => f.write_str("a path draws before its first move"),
+            ShapeError::Radii => f.write_str("a fillet takes one finite radius for each of the shape's corners"),
             ShapeError::Internal(m) => write!(f, "SHAPE_OP_FAILED: these shapes could not be combined ({m}); move or simplify one of them slightly"),
         }
     }

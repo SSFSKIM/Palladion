@@ -307,7 +307,7 @@ impl Side {
 
 /// Cubics from `centre + a`, where the pen is, to `centre + b`, turning by at most half a turn the way
 /// `hand` says, within `error` of the circle. Built by halving the angle, so with square roots alone.
-fn arc(p: &mut BezPath, centre: Point, a: Vec2, b: Vec2, hand: f64, radius: f64, error: f64) {
+pub(super) fn arc(p: &mut BezPath, centre: Point, a: Vec2, b: Vec2, hand: f64, radius: f64, error: f64) {
     let (a_, b_) = (a / radius, b / radius);
     let cos = a_.dot(b_).clamp(-1.0, 1.0);
     let half_cos = (0.5 * (1.0 + cos)).max(0.0).sqrt();
@@ -349,17 +349,17 @@ fn lowest(at: &[f64], f: impl Fn(f64) -> f64) -> Vec<f64> {
 }
 
 /// Whether the curve runs within the angle of `cos` from `direction` all along.
-fn steady(c: &CubicBez, direction: Vec2, cos: f64) -> bool {
+pub(super) fn steady(c: &CubicBez, direction: Vec2, cos: f64) -> bool {
     [c.p1 - c.p0, c.p2 - c.p1, c.p3 - c.p2].iter().all(|l| l.dot(direction) >= cos * (l.hypot2() * direction.hypot2()).sqrt())
 }
 
-fn unit(v: Vec2) -> Option<Vec2> {
+pub(super) fn unit(v: Vec2) -> Option<Vec2> {
     let l = v.dot(v).sqrt();
     (l > 0.0).then(|| v / l)
 }
 
 /// Unit tangents where the curve starts and ends, from the first control point that differs.
-fn ends(c: &CubicBez) -> Option<(Vec2, Vec2)> {
+pub(super) fn ends(c: &CubicBez) -> Option<(Vec2, Vec2)> {
     let near = |v: &Vec2| v.dot(*v) > 0.0;
     let from = [c.p1 - c.p0, c.p2 - c.p0, c.p3 - c.p0].into_iter().find(near)?;
     let to = [c.p3 - c.p2, c.p3 - c.p1, c.p3 - c.p0].into_iter().find(near)?;
