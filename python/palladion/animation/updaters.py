@@ -2828,7 +2828,9 @@ class _Value:
             return "g", v.dtype.str, v.tobytes()
         if isinstance(v, weakref.ref):
             got = v()
-            return "w", None if got is None else self._v(got, f"{where}()")
+            if got is None or isinstance(got, (Node, Mobject)):  # by the link's identity: a handle keeps such links to
+                return "w", id(v)  # groups it was in, and one dies whenever Python next collects its garbage
+            return "w", id(v), self._v(got, f"{where}()")
         if isinstance(v, (tuple, list)) and type(v) in (tuple, list):
             return type(v).__name__, tuple(self._v(x, f"{where}[{i}]") for i, x in enumerate(v))
         if type(v) is dict:
