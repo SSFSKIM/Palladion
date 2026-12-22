@@ -96,11 +96,14 @@ struct SliceHeader {
     uint32_t ppsId = 0, address = 0;
     uint32_t orderLsb = 0;
     RefSet refs;
+    int32_t reference = 0;  // the distance to the one picture a P slice predicts from; 0 in an I slice
     BitReader orderAt, refsEnd;  // before the picture order field, and behind the reference set; unset for an IDR
     uint64_t end = 0;            // the header's payload bits, without its alignment
     size_t data = 0;             // the NAL unit's first byte of slice data
 };
 
+// A video parameter set matters only for the timing it can declare.
+bool checkVps(std::span<const uint8_t> nal, bool& orderFollowsTime, Failure&);
 bool parse(std::span<const uint8_t> nal, Sps&, Failure&);
 bool parse(std::span<const uint8_t> nal, Pps&, Failure&);
 // The caller's look-up of a parameter set: null when the stream has not sent it.

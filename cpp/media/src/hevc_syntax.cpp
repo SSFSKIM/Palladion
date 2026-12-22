@@ -11,6 +11,8 @@ using enum HevcRefusal;
 constexpr uint32_t kMaxLumaSamples = 35651584, kMaxLumaSide = 16888;  // level 6.2
 constexpr int32_t kMaxOrderDistance = 1 << 15;                        // a reference set's
 
+constexpr const char* kHrd = "the stream carries buffer timing (HRD), which repeats would break";
+
 bool cutShort(const char* what, Failure& fail) { return fail(Malformed, std::string(what) + " is cut short"); }
 
 bool readRefSet(BitReader& r, uint32_t index, uint32_t count, const std::vector<RefSet>& sets, RefSet& out,
@@ -130,7 +132,7 @@ bool readVui(BitReader& r, Sps& s, Failure& fail) {
         r.u(32), r.u(32);
         s.orderFollowsTime = r.flag();
         if (s.orderFollowsTime) r.ue();
-        if (r.flag()) return fail(HrdParameters, "the stream carries buffer timing (HRD), which repeats would break");
+        if (r.flag()) return fail(HrdParameters, kHrd);
     }
     if (r.flag()) {  // bitstream restrictions
         r.u(3);
@@ -154,6 +156,28 @@ void skipWeights(BitReader& r, bool chroma, uint32_t references) {
 }
 
 }  // namespace
+
+bool checkVps(std::span<const uint8_t> nal, bool& orderFollowsTime, Failure& fail) {
+    orderFollowsTime = false;
+    BitReader r(nal);
+    r.u(16);
+    r.u(12);  // number, base layer flags, layers
+    const uint32_t subLayers = r.u(3);
+    r.u(17);
+    if (subLayers > 6) return fail(Malformed, "the video parameter set has too many temporal layers");
+    skipProfileTierLevel(r, subLayers);
+    for (uint32_t i = r.flag() ? 0 : subLayers; i <= subLayers; ++i) r.ue(), r.ue(), r.ue();
+    const uint32_t layers = r.u(6) + 1, sets = r.ue();
+    if (sets > 1023) return fail(Malformed, "the video parameter set has too many layer sets");
+    for (uint32_t i = 0; i < sets * layers; ++i) r.flag();
+    if (r.flag()) {
+        r.u(32), r.u(32);
+        orderFollowsTime = r.flag();
+        if (orderFollowsTime) r.ue();
+        if (r.ue()) return fail(HrdParameters, kHrd);
+    }
+    return r.ok() || cutShort("the video parameter set", fail);
+}
 
 uint32_t ceilLog2(uint32_t v) { return v > 1 ? uint32_t(std::bit_width(v - 1)) : 0; }
 
@@ -334,7 +358,7 @@ bool parse(std::span<const uint8_t> nal, const ParameterSets& sets, SliceHeader&
         if (type == 0) return fail(BSlices, "a B slice: the pictures must be I and P only");
         if (type > 2) return fail(Malformed, "a slice's type is out of range");
         h.p = type == 1;
-        if (p->outputFlag) r.flag();
+        if (p->outputFlag && !r.flag()) return fail(HiddenPicture, "a picture is not shown, so it cannot be a frame");
         uint32_t current = 0;  // NumPicTotalCurr: the references this picture may use
         if (!isIdr(h.type)) {
             h.orderAt = r;
@@ -372,8 +396,10 @@ bool parse(std::span<const uint8_t> nal, const ParameterSets& sets, SliceHeader&
             // the rounding is not the same after pictures are inserted.
             if (current > 1 && references > 1)
                 return fail(SeveralReferences, "a P slice uses more than one reference picture: encode with one");
-            if (p->listModification && current > 1 && r.flag())
-                for (uint32_t i = 0; i < references; ++i) r.u(ceilLog2(current));
+            uint32_t which = 0;  // one entry only: more than one reference picture has one active
+            if (p->listModification && current > 1 && r.flag()) which = r.u(ceilLog2(current));
+            for (uint32_t i = 0, used = 0; i < h.refs.nBefore; ++i)
+                if (h.refs.before[i].used && used++ == which) h.reference = h.refs.before[i].delta;
             if (p->cabacInit) r.flag();
             if (h.temporalMv && references > 1) r.ue();  // the collocated picture
             if (p->weighted) skipWeights(r, s->chromaFormat != 0, references);

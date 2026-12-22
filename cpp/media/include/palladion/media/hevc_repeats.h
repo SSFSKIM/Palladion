@@ -32,10 +32,11 @@ enum class HevcRefusal : uint8_t {
     Reordering,           // the picture order does not rise from one access unit to the next, or a leading picture
     SeveralReferences,    // a P slice with more than one active reference picture
     LongTermReferences,
+    HiddenPicture,        // a picture the decoder does not show
     Tiles,
     Extension,            // a range, multilayer, 3D, screen-content or unknown extension of a parameter set
     Layers,               // a NAL unit of another layer
-    HrdParameters,        // buffer timing, which inserted pictures would break
+    HrdParameters,        // buffer timing (in the VPS or the SPS), which inserted pictures would break
     FieldPictures,
     SeparateColourPlanes,
     PictureSize,          // beyond level 6.2, or not whole coding blocks
@@ -47,7 +48,8 @@ enum class HevcRefusal : uint8_t {
     AccessUnit,           // not one picture with its parameter sets before it
     NoKeyFrame,           // a part whose first picture is not a key frame
     LongestRunNeeded,     // temporal motion prediction in a part opened without its longest run
-    RunTooLong,           // longer than the part's longest run, or than a reference set can reach
+    UnevenMotion,         // `longestRun` where temporal motion prediction spans two different distances
+    RunTooLong,           // longer than the part's longest run, or than a reference set can reach (2^15 pictures)
     OrderBits,            // the picture order field is too narrow
     OrderFollowsTime,     // `longestRun` in a stream that declares its picture order proportional to time
     PictureBuffer,        // a repeat would need a picture more than the stream's decoded picture buffer
@@ -72,7 +74,7 @@ struct HevcRepeatPart {
     // Unset: a picture after a run moves up by the run's length. It needs no knowledge of the runs ahead, and slices
     // without temporal motion prediction (NVENC's and VideoToolbox's, at the media sinks' settings).
     // Set: the longest run the part will hold; every picture order count is multiplied by one more than that, which
-    // keeps the ratios temporal motion prediction scales by (x265's default).
+    // keeps equal distances equal, and temporal motion prediction (on by default in x265) does not scale by those.
     std::optional<uint32_t> longestRun;
     // The width of the picture order field, 4 to 16 bits and never narrower than the encoder's. 0: without `longestRun`
     // the encoder's own, so the parameter sets, and every picture before the first run, pass through untouched; with it
@@ -95,7 +97,8 @@ public:
     bool beginPart(const HevcRepeatPart& = {});
     // One encoded frame in Annex B, and how many frames repeat it. The encoder's picture is written before this
     // returns; its repeats are written by the next frame() or endPart(), because a repeat must keep the pictures the
-    // encoder's next one refers to.
+    // encoder's next one refers to. A run with the oldest picture kept across it spans at most 2^15 pictures (nine
+    // minutes at 60 a second): a longer hold needs a key frame inside it.
     bool frame(std::span<const uint8_t> annexB, uint32_t repeats);
     bool endPart();
 

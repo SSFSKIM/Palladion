@@ -91,18 +91,19 @@ int time(const std::vector<Bytes>& units, HevcRepeatPart part) {
     if (part.longestRun) part.longestRun = kRun;
     for (int pass = 0; pass < 30; ++pass)
         for (Row& r : rows) {
-            const auto before = w.stats();
+            const uint64_t before = w.stats().writtenBytes;
             const uint64_t allocations = gAllocations;
             const double start = seconds();
             if (!w.beginPart(part)) return fail(w);
             for (size_t i = 0; i < units.size(); ++i)
-                if (!w.frame(units[i], i == 0 ? r.first : i + 1 == units.size() ? r.last : 0)) return fail(w);
+                if (!w.frame(units[i], i + 1 == units.size() ? r.last : i == 0 ? r.first : 0)) return fail(w);
             const double middle = seconds();
+            const uint64_t made = w.stats().writtenBytes, allocated = gAllocations;
             if (!w.endPart()) return fail(w);
             const double end = seconds();
             r.best = std::min(r.best, r.last ? end - middle : middle - start);
-            r.made = w.stats().writtenBytes - before.writtenBytes;
-            r.allocations = gAllocations - allocations;
+            r.made = r.last ? w.stats().writtenBytes - made : made - before;
+            r.allocations = r.last ? gAllocations - allocated : allocated - allocations;
         }
     for (const Row& r : rows) {
         const double n = r.last ? r.last : double(units.size());

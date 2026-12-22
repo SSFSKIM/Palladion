@@ -15,6 +15,8 @@
 #include <random>
 #include <sstream>
 
+#include <unistd.h>
+
 using namespace palladion::media;
 using namespace palladion::media::hevc;
 
@@ -291,10 +293,16 @@ namespace {
 
 // Each picture's MD5 as the pinned ffmpeg decodes the stream.
 std::vector<std::string> decode(const std::vector<Unit>& units, const std::string& label) {
-    const std::string path = ::testing::TempDir() + "pld_hevc_repeats_" + label + ".hevc";
-    std::FILE* f = std::fopen(path.c_str(), "wb");
-    for (const Unit& u : units) std::fwrite(u.bytes.data(), 1, u.bytes.size(), f);
-    std::fclose(f);
+    std::string path = ::testing::TempDir() + "pld_hevc_repeats_XXXXXX";  // other checkouts run this test too
+    const int fd = mkstemp(path.data());
+    std::FILE* f = fd < 0 ? nullptr : fdopen(fd, "wb");
+    if (!f) {
+        ADD_FAILURE() << "cannot make " << path;
+        return {};
+    }
+    bool written = true;
+    for (const Unit& u : units) written &= std::fwrite(u.bytes.data(), 1, u.bytes.size(), f) == u.bytes.size();
+    EXPECT_TRUE(std::fclose(f) == 0 && written) << path;
     const char* install = std::getenv("PALLADION_INSTALL");
     const std::string ffmpeg = install && *install ? std::string(install) + "/bin/ffmpeg" : "ffmpeg";
     const std::string command = "'" + ffmpeg + "' -v error -xerror -err_detect explode -threads 2 -f hevc -i '" + path +
@@ -368,7 +376,7 @@ struct Stream {
     // Parameter sets
     uint32_t width = 64, height = 64, orderBits = 8, pictureBuffer = 3, longTermSets = 0, sets = 0;
     bool longTerm = false, temporalMvSps = false, vui = false, fields = false, timing = false, proportional = false;
-    bool hrd = false, planes = false, tiles = false;
+    bool hrd = false, planes = false, tiles = false, outputFlag = false;
     uint32_t spsExtension = 0, ppsExtension = 0;  // the byte of extension flags; 0: none
     // The second picture
     uint32_t sliceType = 1, order = 1, references = 1, nalType = 1, temporalId = 0, longTermUsed = 0, layer = 0;
@@ -418,7 +426,8 @@ struct Stream {
     }
     Bytes pps() const {
         return unit(kPps, 0, 0, [&](BitWriter& w) {
-            w.ue(0), w.ue(0), w.u(7, 0), w.ue(0), w.ue(0), w.se(0), w.u(3, 0), w.se(0), w.se(0), w.u(4, 0);
+            w.ue(0), w.ue(0), w.flag(false), w.flag(outputFlag), w.u(5, 0), w.ue(0), w.ue(0), w.se(0);
+            w.u(3, 0), w.se(0), w.se(0), w.u(4, 0);
             w.flag(tiles), w.flag(false), w.flag(false), w.u(3, 0), w.ue(0), w.flag(false), w.flag(ppsExtension != 0);
             if (ppsExtension) w.u(8, ppsExtension);
         }, false);
@@ -426,7 +435,11 @@ struct Stream {
     Bytes key() const {
         Bytes out = sps();
         const Bytes p = pps();
-        const Bytes s = unit(kIdrWRadl, 0, 0, [](BitWriter& w) { w.u(2, 2), w.ue(0), w.ue(2), w.se(0); }, true);
+        const Bytes s = unit(kIdrWRadl, 0, 0, [&](BitWriter& w) {
+            w.u(2, 2), w.ue(0), w.ue(2);
+            if (outputFlag) w.flag(true);
+            w.se(0);
+        }, true);
         out.insert(out.end(), p.begin(), p.end());
         out.insert(out.end(), s.begin(), s.end());
         return out;
@@ -436,6 +449,7 @@ struct Stream {
             w.flag(true);
             if (nalType >= 16) w.flag(false);
             w.ue(0), w.ue(sliceType);
+            if (outputFlag) w.flag(false);
             w.u(orderBits, order & ((1u << orderBits) - 1));
             w.flag(false);
             RefSet refs;
@@ -494,6 +508,7 @@ TEST(HevcRepeats, RefusesByName) {
     EXPECT_EQ(refusalWith([](Stream& s) { s.longTerm = true, s.longTermUsed = 1; }), LongTermReferences);
     EXPECT_EQ(refusalWith([](Stream& s) { s.longTerm = true, s.longTermSets = 2; }, {}, 1), None);
     EXPECT_EQ(refusalWith([](Stream& s) { s.longTerm = true, s.longTermSets = 2; }, {{}, 16}), LongTermReferences);
+    EXPECT_EQ(refusalWith([](Stream& s) { s.outputFlag = true; }), HiddenPicture);
     EXPECT_EQ(refusalWith([](Stream& s) { s.tiles = true; }), Tiles);
     for (uint32_t extension : {0x80, 0x40, 0x20, 0x10, 0x01}) {
         EXPECT_EQ(refusalWith([&](Stream& s) { s.spsExtension = extension; }), Extension) << extension;
@@ -524,6 +539,46 @@ TEST(HevcRepeats, RefusesByName) {
     EXPECT_EQ(refusalOf({}, {}, 32767), None);
     EXPECT_EQ(refusalOf({}, {}, 32768), RunTooLong);
     EXPECT_EQ(refusalOf({}, {}, 0, 32769), RunTooLong);
+}
+
+// Temporal motion prediction scales a vector by the ratio of two distances, and the scale is rounded and clipped, so it
+// survives spacing only where the distances are equal.
+TEST(HevcRepeats, SpacedPartsNeedEvenDistancesUnderTemporalMotionPrediction) {
+    const auto refusal = [](uint32_t third, std::vector<int32_t> before, uint32_t longest, bool temporal) {
+        Stream s;
+        s.temporalMvSps = true;
+        const Bytes key = s.key(), second = s.picture();
+        s.temporalMv = temporal, s.order = third, s.before = std::move(before);
+        Collected out;
+        rewrite(out, {longest, 0}, {key, second, s.picture()}, {0, 0, 0});
+        return out.writer.refusal();
+    };
+    EXPECT_EQ(refusal(2, {-1}, 300, true), HevcRefusal::None);
+    EXPECT_EQ(refusal(3, {-2}, 300, true), HevcRefusal::UnevenMotion);
+    EXPECT_EQ(refusal(3, {-2}, 0, true), HevcRefusal::None) << "nothing is spaced";
+    EXPECT_EQ(refusal(3, {-2}, 300, false), HevcRefusal::None);
+    EXPECT_EQ(refusal(2, {-2}, 300, true), HevcRefusal::None) << "a key frame has no motion to take";
+}
+
+TEST(HevcRepeats, TimingInTheVideoParameterSetIsRefused) {
+    const auto refusal = [](bool proportional, uint32_t hrd, const HevcRepeatPart& part) {
+        Bytes key = Stream::unit(kVps, 0, 0, [&](BitWriter& w) {
+            w.u(16, 0x0C01), w.u(16, 0xFFFF), w.u(32, 0), w.u(32, 0), w.u(32, 120);
+            w.flag(true), w.ue(1), w.ue(0), w.ue(0), w.u(6, 0), w.ue(0), w.flag(true), w.u(32, 1), w.u(32, 60);
+            w.flag(proportional);
+            if (proportional) w.ue(0);
+            w.ue(hrd), w.flag(false);
+        }, false);
+        const Bytes rest = Stream{}.key();
+        key.insert(key.end(), rest.begin(), rest.end());
+        Collected out;
+        rewrite(out, part, {key}, {1});
+        return out.writer.refusal();
+    };
+    EXPECT_EQ(refusal(false, 0, {300, 0}), HevcRefusal::None);
+    EXPECT_EQ(refusal(true, 0, {}), HevcRefusal::None);
+    EXPECT_EQ(refusal(true, 0, {300, 0}), HevcRefusal::OrderFollowsTime);
+    EXPECT_EQ(refusal(false, 1, {}), HevcRefusal::HrdParameters);
 }
 
 // Repeats of a picture in a higher temporal layer do not carry the picture order on, so there a run is limited by half

@@ -368,7 +368,7 @@ class Synthetic:
         return self.nal(t, w, tid, escape(body + b"\x80"))
 
     def stream(self, frames):
-        r, units, kept, poc, at = self.r, [], [], 0, 0
+        r, units, kept, poc, at = self.r, [], {}, 0, 0  # kept: the distance each picture predicts across, 0 for none
         ctbs = ((self.width - 1 >> self.log2_ctb) + 1) * ((self.height - 1 >> self.log2_ctb) + 1)
         restart = r.choice([0, 0, frames // 2])
         for i in range(frames):
@@ -378,12 +378,13 @@ class Synthetic:
             if key:
                 t = r.choice([19, 20, 21, 18] if i == 0 else [19, 20, 18])
                 poc = 0 if t in (19, 20) else r.randrange(1 << self.lsb_bits)
-                refs = []
+                refs, used = [], []
             else:
                 poc += self.gap
                 options = [s for s in self.sets if all(poc + d in kept for d, _ in s)]
                 refs = r.choice(options) if options and self.b(0.8) else \
                     [(o - poc, int(o == at or self.b(0.3))) for o in sorted(kept, reverse=True)[:self.max_refs]]
+                used = [d for d, u in refs if u]
                 # Pictures of a higher temporal layer, and ones no other of their layer refers to.
                 if self.sub_layers and self.lsb_bits > 8 and self.b(0.3):
                     tid = self.sub_layers
@@ -397,13 +398,15 @@ class Synthetic:
                 self.sets_sent = unit[-2:]
             if self.b(0.2):
                 unit.append(bytes([78, 1, 5, 4, 1, 2, 3, 4, 0x80]))
-            tmvp = self.tmvp and self.b(0.7)
+            # The picture predicts from its closest used reference, and takes motion only across the same distance.
+            motion = used[0] if used else 0
+            tmvp = self.tmvp and kept.get(poc + motion, 0) in (0, motion) and self.b(0.7)
             starts = [0] + sorted(r.sample(range(1, ctbs), min(self.slices, ctbs) - 1))
             unit += [self.slice(t, tid, a, ctbs, poc, refs, tmvp, bool(a) and self.pps["dependent"] and self.b())
                      for a in starts]
             if self.b(0.1):
                 unit.append(bytes([80, 1, 132, 1, 9, 0x80]))
-            kept = [poc] + [poc + d for d, _ in refs]
+            kept = {poc: motion, **{poc + d: kept[poc + d] for d, _ in refs}}
             at = poc
             units.append(join(unit))
         return units

@@ -18,6 +18,7 @@ const char* name(HevcRefusal r) {
         case HevcRefusal::Reordering: return "reordering";
         case HevcRefusal::SeveralReferences: return "several references";
         case HevcRefusal::LongTermReferences: return "long-term references";
+        case HevcRefusal::HiddenPicture: return "hidden picture";
         case HevcRefusal::Tiles: return "tiles";
         case HevcRefusal::Extension: return "extension";
         case HevcRefusal::Layers: return "layers";
@@ -33,6 +34,7 @@ const char* name(HevcRefusal r) {
         case HevcRefusal::AccessUnit: return "access unit";
         case HevcRefusal::NoKeyFrame: return "no key frame";
         case HevcRefusal::LongestRunNeeded: return "longest run needed";
+        case HevcRefusal::UnevenMotion: return "uneven motion";
         case HevcRefusal::RunTooLong: return "run too long";
         case HevcRefusal::OrderBits: return "order bits";
         case HevcRefusal::OrderFollowsTime: return "order follows time";
@@ -110,7 +112,9 @@ struct Unit {
 // A picture's number in the encoder's stream and in ours.
 struct Order {
     int64_t encoder = 0, ours = 0;
+    int32_t motion = 0;  // the distance its motion vectors span: 0 without any, kMixed if its slices' differ
 };
+constexpr int32_t kMixed = 1;
 
 }  // namespace
 
@@ -161,6 +165,11 @@ struct HevcRepeats::Impl {
 
     bool fail(HevcRefusal code, std::string why) { return failure(code, std::move(why)); }
 
+    bool failOrderFollowsTime() {
+        return fail(HevcRefusal::OrderFollowsTime,
+                    "the stream declares its picture order proportional to time, which spacing it would break");
+    }
+
     // -- reading
 
     bool readSps(Bytes nal) {
@@ -190,9 +199,7 @@ struct HevcRepeats::Impl {
         } else if (s.sps.orderBits != encoderBits) {
             return fail(HevcRefusal::OrderBits, "the picture order field changes its width within a part");
         }
-        if (spacing && s.sps.orderFollowsTime)
-            return fail(HevcRefusal::OrderFollowsTime,
-                        "the stream declares its picture order proportional to time, which spacing it would break");
+        if (spacing && s.sps.orderFollowsTime) return failOrderFollowsTime();
         if (orderBits != encoderBits && s.widenedTo != orderBits) {
             if (s.sps.longTermSets)
                 return fail(HevcRefusal::LongTermReferences,
@@ -258,6 +265,11 @@ struct HevcRepeats::Impl {
                            (type >= 48 && type <= 55);
         if (opens && !slices.empty())
             return fail(HevcRefusal::AccessUnit, "more than one access unit was given as one frame");
+        if (type == kVps) {
+            bool orderFollowsTime = false;
+            if (!checkVps(nal, orderFollowsTime, failure)) return false;
+            return !(spacing && orderFollowsTime) || failOrderFollowsTime();
+        }
         if (type == kSps) return readSps(nal);
         if (type == kPps) return readPps(nal);
         return true;
@@ -411,6 +423,10 @@ struct HevcRepeats::Impl {
 
     bool frame(Bytes in, uint32_t repeats) {
         if (!open) return fail(HevcRefusal::CallOrder, "a frame outside a part");
+        if (repeats > kMaxOrderDistance)
+            return fail(HevcRefusal::RunTooLong, "a run of " + std::to_string(repeats) +
+                                                     " repeats is longer than a reference can reach: start a new key "
+                                                     "frame inside it");
         if (part.longestRun && repeats > *part.longestRun)
             return fail(HevcRefusal::RunTooLong, "a run of " + std::to_string(repeats) +
                                                      " repeats in a part opened for runs of up to " +
@@ -440,6 +456,17 @@ struct HevcRepeats::Impl {
         for (uint32_t i = 0; i < h.refs.nBefore; ++i)
             if (fresh || !find(order.encoder + h.refs.before[i].delta))
                 return fail(HevcRefusal::MissingReference, "a picture refers to one that was not kept");
+        for (const SliceHeader& slice : slices) {
+            if (!slice.p) continue;
+            order.motion = !order.motion || order.motion == slice.reference ? slice.reference : kMixed;
+            // Motion taken from the reference picture is scaled by the ratio of the two distances unless they are
+            // equal, and the scale is rounded and clipped, so it is not the same for spaced distances (8.5.3.2.8).
+            const int32_t taken = find(order.encoder + slice.reference)->motion;
+            if (spacing > 1 && slice.temporalMv && taken && taken != slice.reference)
+                return fail(HevcRefusal::UnevenMotion, "a slice predicts motion across a different distance than the "
+                                                       "picture it takes it from: encode without temporal motion "
+                                                       "prediction");
+        }
 
         if (!fresh) gap = order.encoder - held.order.encoder;
         if (!writeRun(spacing ? 1 : gap, fresh ? nullptr : &h.refs)) return false;
