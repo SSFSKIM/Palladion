@@ -428,7 +428,7 @@ Each row is a decision `N3`'s section leaves open. None reopens what the composi
 | `D7` | `keep` or `remap` for a node with reach; a package kernel is `keep` only | a spread adds light and not objects; a warp moves objects; a package's inverse map has no signature yet |
 | `D8` | Fusion is a choice among kernels built beforehand, matched by a deterministic rule; nothing is composed at run time | the daemon links no compiler front end (4.11, root `I5`), and a pipeline is cached by content hash |
 | `D9` | Forms round in the kernel | the Vulkan specification leaves a half-float store's rounding to the device (root `I6`); a fused kernel can copy a function and cannot copy a device's store |
-| `D10` | Each product an instance produces and publishes is a unit of its own, with its unpublished ancestors, admitted before its readers | the layer invalidates every later segment of a recording after a failed one (`N2`'s `NX3`), and two frames may read each other's products |
+| `D10` | Each product an instance produces and publishes is a unit of its own, with its unpublished ancestors, admitted before its readers (to be relaxed: *Publishing inside the frame's unit*) | the layer invalidates every later segment of a recording after a failed one (`N2`'s `NX3`), and two frames may read each other's products |
 | `D11` | The resolved preset is a new table, `ClassPreset`; the registry is new code beside the frozen one | a field on `ResolvedPreset` moves every present-path preset key (`hash.cpp:130-161`); a move of `preset.h` breaks its six includers outside `cpp/rhi/`, which `C1` owns |
 | `D12` | The built-in presets' settings are checked equal against the present registry by a test that links it | two registries until `N7`; a drift would compare the new path with the old under different settings |
 | `D13` | Tuning fields are named values with a registered sweep each | `FD8` lets a field out of the key only with a standing identity test; `N4`, `N5` and `C11` will add fields, and a schema change each time rebuilds every package |
@@ -617,7 +617,7 @@ The rulings are in `~/.local/share/palladion-archrev/tmp/crosslane-rulings-1217.
 
 ### `N5`'s requests of the graph (ruled by `C12`'s writer, 2026-12-21)
 
-`N5`'s design (`docs/doperpowers/specs/2026-12-22-c12-n5-2d-function-design.md`) asks five things of the graph. `A` and `C` are built, in that order, after the reader's region grant (`c12/n3-needed-region`).
+`N5`'s design (`docs/doperpowers/specs/2026-12-22-c12-n5-2d-function-design.md`) asks five things of the graph. `A` and `C` are built, in that order, after the reader's region grant (`c12/n3-needed-region`). *Publishing inside the frame's unit* (below) follows them, or goes before `C` if the frame loop is ready for it first.
 
 - **`A`, a fused form that needs an input absent.** A chain link may list input ports whose every element must be absent. The registry checks the ports at registration (they exist, are not the link's own port, and can be absent) and puts the list in the form's identity; a form that lists none keeps its item, so no plan hash moves. A chain or a reduction matches only where the list holds.
   - **An unread input is a refusal.** Where a fused form matches and its fragment names no use of a present input from outside the chain, the lowering refuses it by name. Such a form would draw the frame without that input and report nothing, and a guard that each author must remember does not prevent that. Every registered form is run against the check before it lands; one that it catches goes to `C12`'s writer.
@@ -639,6 +639,38 @@ The rulings are in `~/.local/share/palladion-archrev/tmp/crosslane-rulings-1217.
 - **`E`, exact stream sizes, needs nothing here.** `sizes` runs after the resolver has answered, only for the member picked and never under a hit. An implementation may build its data there, keep it in the frame's data behind a once-only lock, return exact lengths and copy it out in `cpu`. One frame context can serve attempts that run at once, and `sizes` can run more than once in an attempt, so such a result is built once per node under its own lock, holds nothing of an attempt or a position, calls nothing of the loop while it is built, and reports its bytes. It runs on the loop's pool, where an edit waits behind it, so its longest stretch is measured.
 - **`B`, a reduction that ends in an output, is accepted for when `O.steps` nears.** One ordinary link after an exact reduction, with the step count taken from the reduction and not from the output node. First `N5` measures composite to output fused over stored `Y5`s, which needs nothing new and lets the steps share storage.
 - **`D`, a store for kept coverage, is designed when `R`'s GPU half nears.** The starting form: at instantiation the loop hands a work at most one completed store to read and one new store to fill. Nobody waits for either, either may be missing, and the new one is visible only after the frame's last accepted verdict. Open: the new store is sized from a learned capacity, and what an overflow there does. The CPU executor's records can be kept in host memory without it.
+
+### Publishing inside the frame's unit (agreed with the frame loop's plan author; accepted by `C12`'s writer, 2026-12-22; no code yet)
+
+**The problem.** `L4` gives every published product a unit of its own (`D10`), and units share no scratch. An edit publishes its 3D views, so a frame of 8 shutter steps is 9 units and pays for the views' scratch many times over. A master that keeps its views is one unit already. A separate unit is worth its memory only where another frame needs the product before this frame is done.
+
+**The change.** A product may be written into the store by the frame's own unit and read there; it is *hosted*. The answer stays `Publish`, with one more fact on `Resolution`: whether the product needs its own unit. Keys, the layout check, fusion and what the resolver is asked do not change, and the plan says nothing of it, as today. The layer needs no change: one recording may produce several products, and each settles with the segment that holds its last write.
+
+**Binding, each with its reason:**
+- **An instance hosts only if every product it reads from the store is already trusted.** Otherwise all its publishes get their own units. It is decided once, after the walk. A frame that hosts then waits for no other frame's product, so no circular wait can pass through it. "No other frame is waiting for it" is not enough, because products are asked for one at a time. With `q` made from `p`: frame A hosts `p`; frame B, described afterwards, gives `q` a unit of its own, which reads A's `p`; A then reads B's `q`, and each waits for the other. The loop gives the trust state with each `Read` answer.
+- **A product that one of the instance's own separate units needs is not hosted.** That unit comes before the frame's, so it would wait for the unit that reads it.
+- **A unit that hosts is one segment.** With a segment per view, the first overflow is rejected, the later segments are `Invalidated` and their demands are never read; each retry may then learn one view's demand, and the loop's bound of four retries can fail the job. In one segment one verdict carries every demand.
+
+**What it costs:**
+- *A retry* draws the whole frame again, normally once, where separate units redo only what overflowed. A master with recycled views pays the same: nothing of a recycled view or of the partly folded picture is carried. Its overflow is private and so not rejected, which is why every view's demand is read in the same round without the one-segment rule. A second redraw is possible where one pool's overflow hid another's demand.
+- *A reader in another frame* waits for the whole frame, since the loop submits a unit's segments in one call and trusts a product at that submission's end.
+- *A stored view* is neither recycled nor granted a region: the store needs it whole.
+
+**Memory at 4K, 8 views** (arithmetic at cold sizes, not measured). A `y10.v1` view is 24 bytes a pixel and a store of one 64-byte record per 16 pixels: 232 MB.
+
+| | Size |
+|---|---|
+| 8 views in the store | 1.86 GB |
+| The frame's charge without them | about 1.55 GB |
+| Total | about 3.4 GB |
+
+- The charge is the 1.78 GB `C12`'s writer gives for the view test, less one view, on the assumption that it includes one recycled view.
+- Scratch is shared across stored views as it is across recycled ones: the design's trace-device figures for kept and recycled views differ by 1.62 GB on both backends, which is 7 views.
+- The L4's store is about 2.8 GB, so it holds the views of one such frame and not of two. Until this is built, the loop keeps in the frame whatever the store cannot hold for one frame, so 4K edits run with fewer views to reuse.
+
+**What it touches here:** a unit's one product becomes a list (`Unit::product`), with the walk's stopping rule, the units' order, the produced slots, the segment rule and the retry's record of what each unit continues. The loop's half is in its plan (Progress, *Products published inside the frame's own unit*).
+
+**Tests:** the bytes and keys of hosted, separate and kept agree; the `p` and `q` case above and the separate unit that needs a hosted product each end with separate units; eight views with rising demands need one retry; a unit hosting 8 views charges the recycled unit's bytes less one view.
 
 ### Design note: declared carry identity (for the cut after the thirty-sixth; not ruled, no code; asked for by `C12`'s writer, 2026-12-19)
 
