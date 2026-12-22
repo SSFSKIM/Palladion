@@ -4,6 +4,8 @@
 curves; one that ripples finely, or has a corner, leaves the edge between two of them. Here the edge
 is compared with the curve, `KEPT` units being close enough to keep the vertices as they are, and is
 else taken at inputs so chosen that no chord between two is further than `FINE` from the curve.
+A plot that is filled itself is drawn by the engine, exactly, but in pieces where its formula jumps, each
+filled on its own: `check_fill` refuses one whose pieces join to another shape than these.
 
 A curve or bounds that follow values are compared once the timeline is written, over all the values
 the clips take them to (`MovingRegion._settle_form`), and take one set of inputs for all of these: an
@@ -191,6 +193,74 @@ def _apart(side, points, line) -> float:
     return max(float(_distance(p[:, None], line[:-1], way).min(axis=1).max()) for p in parts)
 
 
+def check_fill(curve, compiler) -> None:
+    """Refuses a filled curve whose formula jumps (`where`, `mod`, `floor`, a `clip`, which is two of the first) where the curve does not:
+    the engine breaks it there, and each piece is filled between its own ends."""
+    node = curve.node
+    shown = node.base("fill_opacity")
+    if not node.clips("fill_opacity") and not isinstance(shown, Expr) and not shown > 0:
+        return
+    jumps = _jumps(node.components[:2])
+    if not jumps:
+        return
+    from palladion.layout.ink import Unread
+
+    try:
+        values = _Values(compiler, list(node.components[:2]), ())
+    except (Unread, NotImplementedError):
+        return
+    n, (a, b) = VALUES[1] if values.moves else 1, node.t_range
+    t = np.linspace(a, b, MOST + 1)
+
+    def over(exprs, at) -> np.ndarray:
+        held = {**values.held(n), "along": at}
+        return np.stack([np.broadcast_to(np.asarray(_value(e, held), dtype=float), (n, len(at))) for e in exprs], axis=-1)
+
+    cells = over(jumps, t)
+    for row in range(n):
+        at = np.flatnonzero(np.any(cells[row, 1:] != cells[row, :-1], axis=-1))
+        if not 0 < len(at) <= 200:
+            continue
+        low, high, was = t[at], t[at + 1], cells[row, at]
+        for _ in range(40):  # to where it jumps
+            middle = (low + high) / 2
+            same = np.all(over(jumps, middle)[row] == was, axis=-1)
+            low, high = np.where(same, middle, low), np.where(same, high, middle)
+        ends = over(node.components[:2], np.array([a, b]))[row]
+        before, after = over(node.components[:2], low)[row], over(node.components[:2], high)[row]
+        meets = np.hypot(*(after - before).T) < .01
+        corners = np.concatenate([ends[:1], before, ends[1:]])
+        if not (meets.all() and np.isfinite(corners).all()):
+            continue  # pieces apart from each other
+        x, y = corners.T
+        if .5 * abs(np.sum(x * np.roll(y, -1) - np.roll(x, -1) * y)) > .02:  # what the pieces leave out or take in
+            made = getattr(node, "site", None)
+            raise ValueError(
+                f"{type(curve).__name__}{f' (made at {made[0]}:{made[1]})' if made else ''}: its formula jumps at "
+                f"t = {round(float(low[0]), 6) + 0.:g} (where, mod, floor, clip), though the curve goes on there, so it is drawn in pieces and each "
+                "is filled between its own ends. Fill under a plotted curve with ax.get_area(graph); or write the formula "
+                "without the jump, with abs, expr.minimum(a, b) and expr.maximum(a, b)")
+
+
+def _jumps(formula) -> list:
+    """What changes at once in a formula as its parameter goes on: the whole part of a `mod`, a `floor`, the
+    condition of a `where`."""
+    found, seen, stack = [], set(), list(formula)
+    while stack:
+        e = stack.pop()
+        if id(e) in seen or not e.has_param or e.has_loop:
+            continue
+        seen.add(id(e))
+        if e.op in (Op.Floor, Op.Ceil):
+            found.append(e)
+        elif e.op == Op.Mod:
+            found.append(X.floor(e.args[0] / e.args[1]))
+        elif e.op == Op.Select:
+            found.append(X.where(e.args[0], 1., 0.))
+        stack.extend(e.args)
+    return found
+
+
 class _Values:
     """The values an area follows, over what the timeline takes them to: each between its ends, all the
     others anywhere between theirs."""
@@ -252,6 +322,7 @@ _PRIMES = 2, 3, 5, 7, 11, 13, 17, 19
 
 
 def _value(e, held: dict):
+    """An expression, its reads as `held` has them and its parameter `along`."""
     from palladion.layout.ink import _Over
 
     class Over(_Over):
@@ -261,4 +332,4 @@ def _value(e, held: dict):
     if not isinstance(e, Expr):
         return float(e)
     with np.errstate(all="ignore"):
-        return Over([], held).value(e, None)
+        return Over([held.get("along")], held).value(e, None)

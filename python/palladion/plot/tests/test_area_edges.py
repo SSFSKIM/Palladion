@@ -112,3 +112,25 @@ def test_an_area_in_a_window_that_zooms_is_the_curve(pld_ir, tmp_path) -> None:
     curve = np.stack([left + x / 4 * (right - left), bottom + (1 + np.sin(40 * x)) / 2.2 * (top - bottom)], 1)
     side = _area_edge.Side(None, (), (-math.inf, -math.inf, math.inf, math.inf))
     assert _area_edge._apart(side, curve, polygon) < .006
+
+
+def test_a_filled_curve_the_engine_fills_in_pieces_is_refused(pld_ir, tmp_path) -> None:
+    def scene(f, **kw):
+        s = P.Scene(fps=10)
+        s.add(P.ParametricFunction(f, t_range=(-3, 3), key="c", **({"fill_opacity": .5} | kw)))
+        s.wait(.1)
+        return s
+
+    def tent(t):
+        return t, X.where(t < 0, 1 + t / 3, 1 - t / 3)
+
+    def peaks(t):
+        return t, (X.mod(t, 2) - 1)**2 * X.maximum(0, 1 - abs(t) / 3)
+
+    for f, at in ((tent, "0"), (peaks, "-2")):
+        with pytest.raises(ValueError, match=rf"formula jumps at t = {at} .*get_area.*expr.minimum"):
+            scene(f).to_wire()
+        scene(f, fill_opacity=0).to_wire()
+    scene(lambda t: (t, 1 - abs(t) / 3)).to_wire()             # no jump
+    scene(lambda t: (t, X.floor(t))).to_wire()                 # and one the curve makes too
+    scene(lambda t: (X.sin(t * P.PI / 3), X.where(t < 0, -1., 1.) * X.sin(t * P.PI / 3)**2)).to_wire()  # each half a loop
