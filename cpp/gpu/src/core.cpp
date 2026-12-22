@@ -967,6 +967,9 @@ struct ChunkHold {
     BudgetImpl* budget = nullptr;  // from the frame's finish: the frame's budget, still charged `charged` for it
     uint64_t charged = 0;
     uint32_t holds = 0;
+    // ReadbackHold::chunk(): unique in the process, never reused (a pointer would be, by a later chunk's hold).
+    const uint64_t id = nextId.fetch_add(1, std::memory_order_relaxed);
+    static inline std::atomic<uint64_t> nextId{1};
 };
 
 struct Arena {
@@ -4604,10 +4607,13 @@ class ReadbackHoldImpl final : public ReadbackHold {
 public:
     ReadbackHoldImpl(DeviceImpl* d, std::shared_ptr<ChunkHold> h, std::span<const std::byte> b, uint32_t slot,
                      BudgetImpl* budget)
-        : dev_(d), hold_(std::move(h)), bytes_(b), slot_(slot), budget_(budget) {}
+        : dev_(d), hold_(std::move(h)), bytes_(b), slot_(slot), budget_(budget), chunk_(hold_->id),
+          chunkCharge_(hold_->alloc.bytes) {}
     ~ReadbackHoldImpl() override;
     std::span<const std::byte> bytes() const override { return bytes_; }
     uint32_t slot() const override { return slot_; }
+    uint64_t chunkCharge() const override { return chunkCharge_; }
+    uint64_t chunk() const override { return chunk_; }
 
 private:
     DeviceImpl* dev_;
@@ -4615,6 +4621,10 @@ private:
     std::span<const std::byte> bytes_;
     uint32_t slot_;
     BudgetImpl* budget_;  // its frame's: the scopes the hold is counted in (a budget lives as long as its device)
+    // Fixed at the grant (gpu.h, ReadbackHold): the chunk's id and its whole bytes, which holdReadback has made the
+    // arena's charge before it grants, and which the frame's finish keeps charged for it (ChunkHold::charged).
+    uint64_t chunk_;
+    uint64_t chunkCharge_;
 };
 
 Recording::ReadbackAnswer RecordingImpl::holdReadback(uint32_t slot) {
