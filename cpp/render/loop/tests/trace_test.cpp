@@ -910,8 +910,9 @@ TEST(TraceLoop, DeviceRefusalEndsByName) {
 // The device refuses a frame's admission (its chunks are made there) while something no return of a frame can free is
 // held: the loop's own published range, or a range a store outside the loop made. The layer answers Wait for ever, since
 // a budget is in use, so the owner's judgement ends the job by name. Every count of allocations let through before the
-// device is full, up to the one that is enough for the job, for a frame of no products and for today's 3D frame (whose
-// first ones are its products').
+// device is full, up to the one that is enough for the job, for a frame of no products and for today's 3D frame. The
+// latter's products are made before its chunks; the refused admission has them evicted, and it is their remaking the
+// job ends by.
 struct RefusedAdmission {
   bool ended = false;
   Failure failure = Failure::None;
@@ -946,12 +947,14 @@ TEST(TraceLoop, RefusedAdmissionEndsByName) {
         const RefusedAdmission a = refusedAdmission(products, outside, allowed);
         const std::string at = std::string(products ? "today's frame" : "no products") + (outside ? ", outside store" : ", own range") +
                                ", allowed " + std::to_string(allowed) + ": ";
-        std::printf("[trace] refused admission: %s%s %s\n", at.c_str(), a.ended ? name(a.failure) : "WAITING", a.text.substr(0, 200).c_str());
+        std::printf("[trace] refused admission: %s%s, %llu admissions refused, %s\n", at.c_str(),
+                    a.ended ? name(a.failure) : "WAITING", (unsigned long long)a.refusals, a.text.substr(0, 200).c_str());
         EXPECT_TRUE(a.ended) << at << "still waiting";
         enough = a.ended && a.failure == Failure::None;
-        if (!a.ended || !a.refusals || a.text.find("an admission of ") == std::string::npos) continue;
+        if (!a.ended || !a.refusals || enough) continue;
         ++refused;
         EXPECT_EQ(a.failure, Failure::Impossible) << at << a.text;
+        EXPECT_NE(a.text.find(products ? "a product creation of " : "an admission of "), std::string::npos) << at << a.text;
         EXPECT_EQ(a.text.find("resident bytes that are not the loop's") != std::string::npos, outside) << at << a.text;
       }
       EXPECT_TRUE(enough);
