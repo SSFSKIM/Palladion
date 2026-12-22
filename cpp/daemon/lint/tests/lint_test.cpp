@@ -498,6 +498,23 @@ TEST(Lint, HiddenThroughoutIsNeverShown) {
   EXPECT_EQ(codes(held(anchor)), "");
 }
 
+TEST(Lint, ATextNeverShownWhoseWordsAnotherShowsKeepsAPlace) {
+  for (const bool shown : {true, false}) {
+    et::Package p;
+    p.t().root = p.seq({p.frames(60)});
+    const et::HandEquation one = et::three_items(p, false), spare = et::three_items(p, false);
+    p.base(spare.node, P::Opacity, constant({0}));
+    if (!shown) p.base(one.node, P::Opacity, constant({0}));
+    auto built = et::build_typeset(p, [&](ir::PackageBuild& pb) { one.typeset(pb), spare.typeset(pb); });
+    ASSERT_TRUE(built);
+    auto e = et::evaluator(*built);
+    ASSERT_TRUE(e);
+    ir::Diagnostics d;
+    lint::lint(*built->container, *e, d);
+    EXPECT_EQ(codes(d).empty(), shown) << et::messages(d);
+  }
+}
+
 TEST(Lint, OnlyAStrokeThatShowsReachesTheFrame) {
   for (const auto& [opacity, says] : {std::pair{1.0, ""}, std::pair{0.0, "OFF_FRAME"}}) {
     et::Package p;  // 0.39 outside, with a stroke 0.5 wide on each side of its outline
