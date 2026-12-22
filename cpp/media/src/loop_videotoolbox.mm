@@ -242,9 +242,11 @@ public:
         deliver_ = std::move(deliver);
         format_ = o.format;
         const VideoFormat& f = format_;
+        const bool ten = f.bits == 10;
         NSDictionary* spec = @{(id)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder : @YES};
         NSDictionary* surfaces = @{
-            (id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange),
+            (id)kCVPixelBufferPixelFormatTypeKey : @(ten ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
+                                                               : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange),
             (id)kCVPixelBufferWidthKey : @(f.width),
             (id)kCVPixelBufferHeightKey : @(f.height),
             (id)kCVPixelBufferIOSurfacePropertiesKey : @{},
@@ -266,7 +268,7 @@ public:
         const std::pair<CFStringRef, CFTypeRef> properties[] = {
             {kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, kCFBooleanTrue},
             {kVTCompressionPropertyKey_RealTime, kCFBooleanFalse},
-            {kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_HEVC_Main_AutoLevel},
+            {kVTCompressionPropertyKey_ProfileLevel, ten ? kVTProfileLevel_HEVC_Main10_AutoLevel : kVTProfileLevel_HEVC_Main_AutoLevel},
             {kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse},
             {kVTCompressionPropertyKey_ExpectedFrameRate, (__bridge CFTypeRef) @(double(f.rate.num) / f.rate.den)},
             {kVTCompressionPropertyKey_MaxKeyFrameInterval, (__bridge CFTypeRef) @(interval)},
@@ -938,7 +940,7 @@ std::string streamSettings(const LoopEncoderOptions& o) {
     char quality[32];
     std::snprintf(quality, sizeof quality, "%.17g", o.quality);
     return std::string("loop/1 videotoolbox ") + build + " hevc speed quality " + quality + " key " +
-           std::to_string(keyInterval(o)) + (o.repeats ? " repeats" : " every");
+           std::to_string(keyInterval(o)) + (o.format.bits == 10 ? " main10" : "") + (o.repeats ? " repeats" : " every");
 }
 
 std::shared_ptr<LoopEncoderHost> createLoopEncoderHost(gpu::Device& d, std::string* error) {
@@ -949,7 +951,7 @@ std::shared_ptr<LoopEncoderHost> createLoopEncoderHost(gpu::Device& d, std::stri
 
 std::shared_ptr<LoopEncoder> createLoopEncoder(gpu::Device& d, const LoopEncoderOptions& o, std::string* error) {
     @autoreleasepool {
-        std::string why = validateEightBits(o.format);  // first: the encoder divides by the rate
+        std::string why = validate(o.format);  // first: the encoder divides by the rate
         if (why.empty()) {
             auto e = std::make_shared<VtLoopEncoder>(o);
             why = e->open(d);
