@@ -599,7 +599,7 @@ class Scene:
         screen then and no other (`core/reach.py`)."""
         if self._broken:
             raise RuntimeError(f"the scene is unusable: {self._broken}")
-        return _Emitter(self).emit(at)
+        return _Emitter(self, at).emit()
 
     def intervals(self) -> tuple[T.Interval, ...]:
         """The scene's intervals in wire order: element i is interval i of the timing table
@@ -792,9 +792,9 @@ WRITTEN_CHECKS: list = []
 
 
 class _Emitter:
-    def __init__(self, scene: Scene):
-        self.s = scene
-        self.only = None  # what one frame needs (`core/reach.py`), where the wire is that frame's alone
+    def __init__(self, scene: Scene, at=None):
+        self.s, self.at = scene, at
+        self.only = None  # what the frame `at` needs (`core/reach.py`), where the wire is that frame's alone
         self.b = builder(1 << 20)
         self.b.ForceDefaults(True)
         # The compiled writer's own way with a property of numbers, None for any other: what `property` does
@@ -1352,22 +1352,22 @@ class _Emitter:
         return table[id(p.target)]
 
     # -- the package ---------------------------------------------------------------
-    def emit(self, at=None) -> bytes:
+    def emit(self) -> bytes:
         """The wire: the one place one is written. Every check of `WIRE_CHECKS` passes over
         the scene first, and every check of `WRITTEN_CHECKS` over the bytes written before
         they are returned. What a `WIRE_CHECKS` check returns only disarms what it armed: it
         is called once the wire is written or not, each one whatever another raises. The wire
-        of the frame `at` alone leaves the checks of its bytes, which only refuse, to the whole
+        of one frame alone (`at`) leaves the checks of its bytes, which only refuse, to the whole
         scene's."""
         with contextlib.ExitStack() as stack:
             for check in WIRE_CHECKS:
                 done = check(self.s)
                 if done is not None:
                     stack.callback(done)
-            if at is not None:
+            if self.at is not None:
                 from .reach import of_frame
 
-                self.only = of_frame(self.s, at)
+                self.only = of_frame(self.s, self.at)
                 return self._emit()
             wire = self._emit()
             for check in WRITTEN_CHECKS:
