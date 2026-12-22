@@ -19,6 +19,7 @@ from palladion.expr import Expr, Graph, Op
 
 from . import nodes as N
 from . import timing as T
+from .bounds import Bounds
 
 ALL = -1  # as an instant: every one of the timeline
 
@@ -91,6 +92,7 @@ class Reached:
         self._by_end: dict[int, tuple] = {}  # id(a property's clips) -> those that hold, by (end, start)
         self._tracks: dict[int, dict] = {}  # id(node) -> property id -> its clips as (start, end, clip)
         self._done: set = set()
+        self._bounds = Bounds(at, core.frame, self._track, self._end)
         self._walked: dict[tuple, Graph] = {}  # (an instant, a capture's) -> the expressions followed there
         self._todo: list = []
         self._starts: list = []  # clips that start from what their property was, still to follow
@@ -176,9 +178,11 @@ class Reached:
         tracks = self._track(n)
         if first:
             self._whole(n)
-            shows = tracks.get(N.Node.visible.pid)
-            if shows and t != self.at:  # a node read at another instant still shows, or not, at the frame
-                self._holding(n, shows, self.at)
+            if t != self.at:  # a node read at another instant still shows, or not, at the frame
+                for prop in (N.Node.visible.pid, N.Node.opacity.pid):
+                    self._read(_exprs(n._props.get(prop)), self.at, self.at)
+                    if prop in tracks:
+                        self._holding(n, tracks[prop], self.at)
         for prop, clips in tracks.items():
             if t == ALL or any(c.kind in ("step", "spring") for *_, c in clips):
                 for start, _, c in clips:
@@ -194,6 +198,9 @@ class Reached:
             start, end = self.frames[id(n.during)]
             self.need(n.source, start)
             self.need(n.target, end)
+            if n.parent is not None:  # the build takes both in its coordinates, each at its instant
+                self.need(n.parent, start)
+                self.need(n.parent, end)
         if isinstance(n, N.StepTrail):
             self.need(n.holder, ALL)
         if isinstance(n, (N._Container, *self.traced)):
@@ -304,23 +311,6 @@ class Reached:
         return got
 
     def _hidden(self, n: N.Node) -> bool:
-        """Whether `n` is certainly off at the frame, by a number."""
-        last = None
-        for start, end, c in self._track(n).get(N.Node.visible.pid, ()):
-            if start > self.at or (c.release and end <= self.at):
-                continue
-            if end > self.at or c.additive:
-                return False
-            if last is None or (end, start) >= last[:2]:
-                last = end, start, c
-        if last is None:
-            v = n._props.get(N.Node.visible.pid)
-        else:
-            c = self._end(last[2])
-            if c.rate is not None:
-                return False
-            v = c.end if c.kind == "tween" else c.expr
-        if v is None or isinstance(v, N.FromCurrent):
-            return False
-        x = v[0]
-        return (x.value if x.op == Op.Const else None) == 0.0 if isinstance(x, Expr) else x == 0.0
+        """Whether `n` is certainly off all through the frame, or drawn with no opacity, and all under
+        it with it."""
+        return self._bounds.zero(n, N.Node.visible) or self._bounds.zero(n, N.Node.opacity)

@@ -14,7 +14,7 @@ import pytest
 
 from palladion.core import nodes as N
 from palladion.core import Scene
-from palladion.expr import sin, time
+from palladion.expr import maximum, minimum, sin, time, where
 
 ROOT = Path(__file__).resolve().parents[4]
 PLD_IR = Path(os.environ.get("PALLADION_PLD_IR") or ROOT / "build/release/cpp/ir/pld-ir")
@@ -31,6 +31,11 @@ def scene(seed: int) -> Scene:
     s.timeline = s.seq(*([inner] if inner else beats[:2]), *beats[2:])
     nodes: list[N.Node] = []  # each reads the ones before it alone, and a box that was read gets no more children
     boxed: list[N.Node] = []
+    clocks: list[N.Node] = []  # each on over one beat, as (the seconds since its start, 1)
+    for _ in range(r.randrange(3)):
+        clocks.append(n := N.Tracker())
+        s.add(n)
+        n.follow("value", lambda t: (t, 1), during=r.choice(beats), release=r.random() < .7)
     world = [False]  # whether one reads world coordinates, which a view group would change
 
     def number(reads: str = "now"):  # or "captured" too, or "none"
@@ -52,9 +57,18 @@ def scene(seed: int) -> Scene:
         boxed.append(n)
         return x + n.read_box("points", r.randrange(2), captured=captured) / 5
 
+    def on() -> object:
+        """Whether something shows, by a number, the clock or a tracker."""
+        at = r.randrange(0, 40) / 13  # most of them inside a frame
+        a, b = r.choice([(time(), at), (at, time()), (time() - at, time() * .5), *[(n.read("value", r.randrange(2)), .5) for n in clocks]])
+        return r.choice([a < b, a >= b, (a < b) & (time() > .4), a == b, ~(a < b)])
+
     def values(prop: str, reads: str = "now") -> tuple:
         if prop == "visible":
-            return (float(r.random() < .5),)
+            return (on() if r.random() < .5 else float(r.random() < .5),)
+        if prop == "opacity" and reads == "now" and r.random() < .5:
+            at = r.randrange(0, 40) / 13  # most of them inside a frame
+            return (r.choice([where(on(), 0, number()), maximum(0, 1 - abs(time() - at) * 9), .5 * maximum(0, minimum(1, 3 * (time() - at)))]),)
         return tuple(number(reads) for _ in range(SIZES[prop]))
 
     def animate(n: N.Node) -> None:
@@ -122,14 +136,19 @@ def scene(seed: int) -> Scene:
     return s
 
 
-def keys(wire: bytes, folder: Path, *frames: str) -> list[str] | str:
-    """The frame keys of `wire`'s package, or why it was refused."""
+def keys(wire: bytes, folder: Path, *frames: str) -> list | str:
+    """The frame keys of `wire`'s package, with one instant a frame and with four, or why it was refused."""
     (folder / "s.wire").write_bytes(wire)
     p = subprocess.run([str(PLD_IR), "build", str(folder / "s.wire"), "-o", str(folder / "s.pldn")], capture_output=True, text=True)
     if p.returncode:
         return p.stdout + p.stderr
-    p = subprocess.run([str(PLD_IR), "keys", str(folder / "s.pldn"), *frames], capture_output=True, text=True)
-    return [json.loads(line)["frame_key"] for line in p.stdout.splitlines()] if p.returncode == 0 else p.stderr
+    each = []
+    for steps in ("1", "4"):
+        p = subprocess.run([str(PLD_IR), "keys", str(folder / "s.pldn"), "--steps", steps, *frames], capture_output=True, text=True)
+        if p.returncode:
+            return p.stderr
+        each.append([json.loads(line)["frame_key"] for line in p.stdout.splitlines()])
+    return list(zip(*each, strict=True))
 
 
 def wrong(s: Scene, folder: Path, some: int | None = None) -> list | str:
@@ -151,8 +170,7 @@ def wrong(s: Scene, folder: Path, some: int | None = None) -> list | str:
 pytestmark = pytest.mark.skipif(not PLD_IR.exists(), reason="no pld-ir built")
 
 
-# Among the later ones are scenes that a walk without a morph's two ends, or without what a change starts from, gets wrong.
-@pytest.mark.parametrize("seed", [*range(30), 47, 100, 127, 611])
+@pytest.mark.parametrize("seed", range(30))
 def test_a_frame_by_itself_is_the_whole_scenes(seed, tmp_path) -> None:
     got = wrong(scene(seed), tmp_path, seed)
     assert isinstance(got, str) or got == []
@@ -177,12 +195,40 @@ def _hidden(s, first, second, third, a, b) -> None:
     b.translation = (group.read_box("points", 3), 0., 0.)
 
 
-@pytest.mark.parametrize("made", [_captured, _hidden])
+def _off(s, first, second, third, a, b) -> None:
+    """What was read before it went off the screen is off it still: by a clock, and by a change."""
+    s.add(away := N.Group(clock := N.Tracker()), c := N.Path([0, 1], [(0., 0.), (1., 0.)]))
+    away.visible = False
+    clock.follow("value", lambda t: (t, 1), during=third, release=True)
+    a.visible = clock.read("value", 1) < .5
+    c.tween("visible", start=0., to=0., during=third)
+    for x in (a, c):
+        x.tween("opacity", start=1., to=.3, during=first)
+    b.progress("translation", lambda p, x, y, z: (x + p * a.read("opacity", captured=True),
+                                                  y + p * c.read("opacity", captured=True), z),
+               during=s.timeline.children[1])
+
+
+def _morphed(s, first, second, third, a, b) -> None:
+    """A morph's ends are taken at its start and its end, each where it and the morph's group are then."""
+    for x in (a, b):
+        for i, during in enumerate((first, second, third)):
+            x.tween("scale", start=(1., 1., 1.), to=(2. + i, 1., 1.), during=during)
+    for during, moves in ((third, second), (s.timeline.children[1], third)):
+        s.add(group := N.Group())
+        group.tween("scale", start=(1., 1., 1.), to=(.5, 1., 1.), during=moves)
+        group.add(morph := N.Morph(a, b, during=during))
+        morph.tween("morph_progress", start=0., to=1., during=during)
+
+
+@pytest.mark.parametrize("made", [_captured, _hidden, _off, _morphed])
 def test_what_a_frame_takes_from_elsewhere(made, tmp_path) -> None:
     s = Scene(fps=10)
     beats = [s.beat(.4) for _ in range(3)]
     s.timeline = s.seq(beats[0], s.seq(*beats[1:]))
     pair = [N.Path([0, 1, 1, 4], [(0., 0.), (1., 0.), (0., 1.)]) for _ in range(2)]
     s.add(*pair)
+    for x in pair:
+        x.fill_opacity = 1.
     made(s, *beats, *pair)
     assert wrong(s, tmp_path) == []
