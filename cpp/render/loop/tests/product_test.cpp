@@ -233,10 +233,10 @@ struct EngineTestPeer {
     const bool pending = entry != c.pending_.end();
     Drain status = Drain::Once;
     if (consumedRoom) {
-      if (pending || c.productWaiters_ != 0) status = Drain::RoomMismatch;
+      if (pending || c.ticketWaiters_ != 0) status = Drain::RoomMismatch;
     } else if (!pending || entry->second.att || !entry->second.roomWait ||
-               entry->second.kind != work.kind || entry->second.deviceProduct != (d.obstacle == Obstacle::Device) ||
-               c.productWaiters_ != 1) status = Drain::TickMismatch;
+               entry->second.kind != work.kind || entry->second.onDevice != (d.obstacle == Obstacle::Device) ||
+               c.ticketWaiters_ != 1) status = Drain::TickMismatch;
 
     // A superseded budget wait (before answer consumption) has no
     // Device detach. Grant real credit, so even a store of claimed
@@ -260,7 +260,7 @@ struct EngineTestPeer {
       c.step(event, effects);
     }
     const auto& tickets = *e.productTickets_;
-    if (status == Drain::Once && (rooms + detaches != 1 || c.productWaiters_ || c.pending_.contains(q) ||
+    if (status == Drain::Once && (rooms + detaches != 1 || c.ticketWaiters_ || c.pending_.contains(q) ||
         c.earlyRoom_.contains(q) || tickets.registered != 1 || tickets.called != rooms || tickets.detached != detaches))
       status = Drain::Unbalanced;
     return status;

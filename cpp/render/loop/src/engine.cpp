@@ -105,7 +105,7 @@ struct Engine::Inbox {
   std::condition_variable cv;
   std::deque<Event> q;
   // A Device judgement can register the same ticket again. Its first callback wins, and even a
-  // synchronous callback waits for Recorded or Instantiated. Erasing and queuing are one FIFO operation: a second
+  // synchronous callback waits for Recorded, Instantiated or Admitted. Erasing and queuing are one FIFO operation: a second
   // callback cannot see a delivery claimed but not yet posted and let Reclaimed overtake it.
   struct Placement {
     gpu::RoomTicket ticket;
@@ -155,7 +155,8 @@ struct Engine::Inbox {
       q.push_back(std::move(e));
       const auto& answer = q.back();
       if ((answer.kind == Event::Kind::Recorded && answer.flag) ||
-          (answer.kind == Event::Kind::Instantiated && answer.answer == Answer::Wait)) {
+          (answer.kind == Event::Kind::Instantiated && answer.answer == Answer::Wait) ||
+          (answer.kind == Event::Kind::Admitted && answer.obstacle == Obstacle::Device)) {
         auto& placement = placements.at(answer.req);
         placement.recorded = true;
         if (placement.due) queueRoom(answer.req);
@@ -341,6 +342,18 @@ class Engine::Resolver final : public graph::Resolver {
   graph::Resolution resolve(const graph::ProductRequest& r) override { return product(r, false); }
   graph::Resolution product(const graph::ProductRequest& r, bool renewing) {
     const Key k = e_.keyOf(r.key);
+    std::shared_ptr<gpu::Product> left;  // one held at another layout, left for a new generation
+    for (;;) {
+      // Destroyed outside both locks and before the new one is asked for, so its charge is back by then. A reader that
+      // still holds it was woken and lets it go; the wait for room, if any, ends by that return.
+      left.reset();
+      if (auto answer = ask(r, k, renewing, left)) return *std::move(answer);
+    }
+  }
+
+ private:
+  std::optional<graph::Resolution> ask(const graph::ProductRequest& r, Key k, bool renewing,
+                                       std::shared_ptr<gpu::Product>& left) {
     // The publisher and its readers see one atomic answer and handle.
     std::lock_guard l(e_.coreM_);
     std::lock_guard el(e_.eM_);
@@ -357,6 +370,10 @@ class Engine::Resolver final : public graph::Resolver {
     }
     auto s = e_.core_.productAsk(att_, walk, k, offer);
     if (s.explain) refused = "product '" + r.label + "' of this generation was bound by a reader at another layout";
+    if (s.reopened) {
+      left = std::move(e_.products_.extract({k, s.reopened}).mapped().first);
+      return std::nullopt;
+    }
     if (s.acquire) {
       const auto lin = e_.productLineage_.find(k);
       if (e_.productProbe_) e_.productProbe_->before(k);
@@ -391,7 +408,6 @@ class Engine::Resolver final : public graph::Resolver {
     return reply({graph::Answer::Read, p, split});
   }
 
- private:
   Engine& e_;
   AttemptId att_;
 };
@@ -694,6 +710,8 @@ bool Engine::reclaimFreed(const gpu::Reclaimed& r) {
 // today the core's order alone keeps it (one unit per frame, a retry round's placement after the previous round's),
 // which the model checks ("placement"), so the engine counts a contention at the placement call rather than waiting.
 std::uint64_t Engine::growthFor(const graph::Unit& unit, gpu::Frame& frame) { return graph::growth(unit, frame); }
+
+void Engine::learnCapacity(const graph::CapacityId& id, std::uint64_t demand) { capacities_->learn(id, demand); }
 
 std::size_t Engine::learnedShapes() {
   std::lock_guard l(estM_);
@@ -1307,6 +1325,13 @@ void Engine::execSched(const Effect& e) {
           if (e.noLoan) it->second->noLoan.insert(a.frame);
         }
         post(a);
+      } else if (adm.refused.waits() && obstacle(adm.refused.obstacle()) == Obstacle::Device) {
+        // As a creation's: its ticket is rechecked before a judgement and detached once its attempt is dead.
+        registerPlacement(e.req, adm.refused.ticket(), true);
+        a.answer = Answer::Wait;
+        a.obstacle = Obstacle::Device;
+        a.value = adm.refused.bytes();
+        post(a);
       } else if (adm.refused.waits() && budget.whenRoom(adm.refused.ticket(), [in = inbox_, req = e.req] {
                    Event r;
                    r.kind = Event::Kind::Room;
@@ -1316,7 +1341,8 @@ void Engine::execSched(const Effect& e) {
         // Registered before the answer is posted: a ticket already due posts its Room first, which the core keeps for
         // the answer (the waiter ran before the answer was processed).
         a.answer = Answer::Wait;
-        if (obstacle(adm.refused.obstacle()) == Obstacle::Root) a.value = adm.refused.bytes();
+        a.obstacle = obstacle(adm.refused.obstacle());
+        if (a.obstacle == Obstacle::Root) a.value = adm.refused.bytes();
         post(a);
       } else {
         // Never: the layer's text says why it is final. Anything else breaks the admission's contract (gpu.h).
@@ -1639,7 +1665,7 @@ void Engine::execSched(const Effect& e) {
         // is read after pressure has evicted the store entries no live instance still holds.
         const auto o = dev_.outstanding();
         r.room = DeviceRoom{o.pendingFrees, o.makersInFlight, o.idleBytes, o.stagingBytes, o.spareRanges,
-                            dev_.derivedBudget().used()};
+                            dev_.derivedBudget().used(), dev_.residentBudget().used()};
         // A release can already be visible under the device lock while its callback has not yet
         // posted Room. Re-register the original ticket after a quiescent sample: whenRoom calls
         // back here before returning if its marks moved (gpu.h). One check per possible judgement,
@@ -1967,7 +1993,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
     return {};
   }
   // The cold route's interim (L6): what the retry asked for is learned into the loop's table.
-  for (const auto& [id, demand] : made.instance->demands) capacities_->learn(id, demand);
+  for (const auto& [id, demand] : made.instance->demands) learnCapacity(id, demand);
   auto inst = std::make_shared<const graph::Instance>(std::move(*made.instance));
   for (std::uint32_t u = 0; u < inst->units.size(); ++u) {
     const graph::Unit& unit = inst->units[u];
