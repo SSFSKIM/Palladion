@@ -2940,6 +2940,7 @@ WorldConfig replayOrder() {
   WorldConfig w = world("yield/replay-order", 3);
   w.checkReplayOrder = true;
   w.pooled = true;
+  w.attemptBound = 10;  // the most a position takes, over the whole space: it closes (33,628,096 states) with no cycle
   JobPlan j = job(1, 3, 1, 0, 3);
   j.positions[0].frame.bytes = 2;
   j.positions[0].frame.parts = {{0, 2}};
@@ -2948,6 +2949,15 @@ WorldConfig replayOrder() {
     j.positions[p].frame.bindCharge = 2;
   }
   w.jobs.push_back(j);
+  return w;
+}
+// An edit that arrives at any point and takes the replays' room: a replay it revokes was refused before the other
+// position, and its position still goes first. Bounded by design (six million states without closing).
+WorldConfig replayOrderPassed() {
+  WorldConfig w = replayOrder();
+  w.name = "yield/replay-passed (bounded by design)";
+  w.jobs.push_back(editJob(2, 1, 2, true));
+  w.maxStates = std::min<std::uint64_t>(w.maxStates, longRun() ? kBoundedLong : 300'000);
   return w;
 }
 WorldConfig waitingWinner() {
@@ -3014,6 +3024,16 @@ TEST(Stall, GrowthAndPlacement) {
 }
 TEST(Stall, BothWait) { expectRed(growthAndPlacement(), Mutation::BothWait, "two waits"); }
 TEST(Stall, ReAgeReplays) { expectRed(replayOrder(), Mutation::ReAgeReplays, "progress"); }
+TEST(Stall, AgeEndsWithReplay) {
+  expectRed(replayOrderPassed(), Mutation::AgeEndsWithReplay, "progress: a younger replay overtook");
+}
+TEST(Stall, ReplayPassedByAnEdit) {
+  const Result r = run(replayOrderPassed());
+  ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+  EXPECT_GT(r.witness.lateJobs, 0u);
+  EXPECT_GT(r.witness.bindRefusals, 0u);
+}
 TEST(Stall, ReadmitTogether) { expectRed(replayOrder(), Mutation::ReadmitTogether, "progress"); }
 TEST(Stall, TwoRefusedPlacements) {
   WorldConfig w = replayOrder();
