@@ -398,7 +398,7 @@ class Scene:
     # of its attributes are fixed at construction (tests enumerate both).
     _RESTORED = ("timeline", "background", "frame_size", "_intervals", "_grouped", "_constraints", "_cues",
                  "_blobs", "_narrations", "_generated", "_layout_poses", "_view_group")
-    _FIXED = ("_frame", "_frame_rate", "root", "_compiling", "_saved", "_broken")
+    _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "_compiling", "_saved", "_broken")
 
     @contextlib.contextmanager
     def compiling(self, also=()):
