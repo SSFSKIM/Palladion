@@ -63,6 +63,17 @@ inline uint64_t chunkSize(uint64_t bytes) {
 }
 }  // namespace framepool
 
+// Memory of no owner kept for reuse (gpu.h, "Release"): resident byte ranges and idle staging.
+namespace kept {
+// The size a resident byte range takes of the device and is charged: eight a doubling, at most 12.5% over, so that sizes
+// that differ from frame to frame find what was kept. Up to 2 KiB, where the steps are the alignment, its bytes aligned.
+inline uint64_t sizeClass(uint64_t bytes) {
+    const uint64_t b = alignUpSat(bytes);
+    const uint64_t step = std::max<uint64_t>(kAlign, std::bit_floor(b) / 8);
+    return b > UINT64_MAX - (step - 1) ? UINT64_MAX : (b + step - 1) / step * step;
+}
+}  // namespace kept
+
 // What the layer charges a budget: the one definition that admission, Frame::grow and Device::stage charge by and
 // that Device::frameCharge, growCharge and stagingCharge answer (gpu.h). Each saturates at UINT64_MAX.
 namespace charges {

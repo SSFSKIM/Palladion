@@ -179,6 +179,9 @@ struct DeviceOptions {
     bool reclaimThread = true;
     std::optional<uint32_t> reclaimIdleMs;  // none given: defaultReclaimIdleMs of the device's class, as options() says
     uint32_t reclaimWarnedIdleMs = 60'000;  // at most this while the system warns that its memory is short (Release)
+    // How long a resident range's memory or idle staging is kept for reuse without being reused, of the time the device
+    // has work (Release). Provisional: far past a frame loop's reuse, which is a few frames.
+    uint32_t reclaimKeptMs = 1000;
     // Where the driver tells a budget: the system warns while the budget leaves this process less than this beyond what
     // it holds (Room, "The system's budget"). None given: 1/16 of the heap, provisional: nothing has measured it.
     std::optional<uint64_t> lowHeadroomBytes;
@@ -821,9 +824,9 @@ struct SurfaceAnswer {
 // go at an idle point (a thread that is not admitting, recording, committing, submitting or delivering, with no frame
 // in flight): then it is retired like the rest and its memory returns to the device. Otherwise, let go with a frame in
 // flight, or on one of those threads whether a frame is in flight or not (a completion callback's drop, say), it is
-// kept for the next allocation of its size and kind (reused, never freed on the thread either), and counts among the
-// kept ranges the trim below reaches; a device's refusal gives them all up at the next step (Room: a kept range is
-// memory that can come back). Only the reclaim step frees, and what it frees depends on what it is. What is retired is
+// kept for the next allocation of its size class and kind (Device::allocate; reused, never freed on the thread either),
+// and counts among the kept ranges the reasons below reach; a device's refusal gives them all up at the next step
+// (Room: a kept range is memory that can come back). Only the reclaim step frees, and what it frees depends on what it is. What is retired is
 // asked of the backend at the reclaim thread's next step, with frames in flight or not (nothing reuses it, so waiting
 // gains nothing). The backend frees it then unless a submission still uses it; then it answers with that submission's
 // serial, the entry is asked again once that serial is delivered, and the backend may answer with a later serial still:
@@ -838,13 +841,19 @@ struct SurfaceAnswer {
 //  - time: nothing in flight (no frame, no submission) for DeviceOptions::reclaimIdleMs, never a count of submissions.
 //    Each pool is trimmed to a floor of 16 MiB, its most recently used chunks staying, and the staging and kept ranges
 //    together to another.
+//  - the kept memory's own bound and age, with frames in flight or not. The kept ranges and the idle staging are held
+//    beside what the budgets are charged, so a root's never exceed what its limit leaves of it: a charge, a credit or a
+//    lowered limit that puts them past it sends the longest kept to their free at once, on no thread but the reclaim
+//    step's, and no request is refused or waits for it (the device holds more than the limit until that step, by what
+//    was sent). And what was kept for DeviceOptions::reclaimKeptMs without being reused goes at the next step; an idle
+//    device's time does not count, so a pause ages nothing. A root with no limit is bounded by the age alone.
 //  - the system short of memory, other programs' use included, where the backend hears it (Metal: the system's memory
 //    pressure, read as the device opens and followed from then; Vulkan: a budget that leaves little room is the warning
 //    level, Room, "The system's budget"); the more severe where both speak. At its warning level the time above is at
 //    most DeviceOptions::reclaimWarnedIdleMs. At its critical level all idle memory is freed as for a device
 //    refusal, by the first reclaim step after the level arrives (none, if the level has gone by then), and while it
 //    lasts the time is at most 250 ms and no floor is kept.
-// Until one of them comes, an idle device keeps all of it, each pool within its root's limit. A device with no reclaim
+// Until one of them comes, a device keeps all of it, each pool within its root's limit. A device with no reclaim
 // thread is trimmed for time only by a call its owner makes after the time has passed.
 // A refusal frees nothing on the refused thread, but for the batch it schedules (Room): the reclaim step frees, each
 // free counted, and the room it makes wakes the waiters. A device with no reclaim thread makes progress by
@@ -1951,6 +1960,9 @@ public:
     // the budget or the device refused it, or it has no bytes (a texture of no texels among them).
     // `retryOf`, on every creation: a retry presents its refusal's lineage (Refusal::lineage); empty, an arrival.
     // `usage` Index: a range an indexed draw may read its indices from (ResidentUsage); Bytes otherwise.
+    // A byte range takes, and is charged, the size class of its bytes, at most an eighth more, so that sizes which differ
+    // a little find each other's kept memory (Release); its aligned bytes alone where the budget has no room for the
+    // class, so no request is refused or waits for the rounding.
     std::shared_ptr<ResidentRange> allocate(Budget& budget, uint64_t bytes, std::string label, Lineage retryOf = {}) {
         return allocate(budget, bytes, std::move(label), retryOf, ResidentUsage::Bytes);
     }

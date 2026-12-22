@@ -86,6 +86,8 @@ struct Fixture {
         if (!o.budgets.resident) o.budgets.resident = 64 * KiB;
         if (!o.budgets.derived) o.budgets.derived = 64 * KiB;
         if (!o.budgets.surface) o.budgets.surface = 64 * KiB;
+        // A slow host ages nothing that a case left kept: the case of the age sets its own.
+        if (o.reclaimKeptMs == DeviceOptions{}.reclaimKeptMs) o.reclaimKeptMs = 600'000;
         o.reclaimThread = reclaimThread;  // by default the reclaim step runs only where a test calls Device::reclaim
         t = TraceDevice::create(c, o);
     }
@@ -12648,6 +12650,159 @@ TEST(FramePool, ItsBoundFollowsWhatTheSystemLetsTheProcessHold) {
     EXPECT_NE(said.find(": idle memory goes, and new frames get 16 MiB of the frame pool's 64 MiB\n"), std::string::npos) << said;
     EXPECT_NE(said.find("the system has device memory again"), std::string::npos) << said;
     EXPECT_EQ(std::count(said.begin(), said.end(), '\n'), 2) << said;
+}
+
+// A range replaced every frame, as an animated mesh is: its memory comes back to it, with no allocation and no free
+// after the first two, whether or not its budget has room for its size class (Device::allocate).
+TEST(Device, ARangeReplacedEveryFrameKeepsItsTwoMemories) {
+    const uint64_t bytes = 40'000, exact = detail::alignUp(bytes), rounded = detail::kept::sizeClass(exact);
+    ASSERT_GT(rounded, exact);
+    for (bool roomy : {true, false}) {
+        SCOPED_TRACE(roomy ? "room for the class" : "room for two of its aligned bytes alone");
+        DeviceOptions o;
+        o.budgets.resident = roomy ? 1 * MiB : 2 * exact;
+        Fixture f(DeviceClass::VulkanCore, o);
+        detail::resetInstruments();
+        std::shared_ptr<ResidentRange> mesh;
+        for (int i = 0; i < 100; ++i) {
+            auto frame = f.admit(256);
+            auto next = f.d().allocate(f.d().residentBudget(), bytes, "mesh");
+            ASSERT_EQ(next->state(), RangeState::Allocated) << "frame " << i << ": " << next->refusal();
+            mesh = std::move(next);  // the last frame's goes
+            EXPECT_EQ(f.d().residentBudget().used(), roomy ? rounded : exact);
+            EXPECT_EQ(f.d().outstanding().spareRanges, i ? 1u : 0u);
+            ASSERT_TRUE(f.d().reclaim());
+            frame->release();
+        }
+        const detail::Instruments in = detail::instruments();
+        EXPECT_EQ(in.backendAllocs[size_t(detail::MemKind::Resident)], 2u);
+        EXPECT_EQ(in.backendFrees[size_t(detail::MemKind::Resident)], 0u);
+    }
+}
+
+// Ranges whose size changes every frame, with frames always in flight (graph-entries-cost's case at a 32nd of its size:
+// 32 MB in a budget of 1 GiB). What the layer keeps for reuse stays within what the live ones leave of the budget, by
+// frees that are the reclaim step's alone; nothing is refused, and most ranges find memory of their size class.
+TEST(Device, WhatIsKeptForReuseStaysWithinItsBudget) {
+    for (bool ramp : {false, true}) {
+        SCOPED_TRACE(ramp ? "every size new" : "random sizes");
+        DeviceOptions o;
+        o.budgets.resident = 32 * MiB;
+        Fixture f(DeviceClass::VulkanCore, o);
+        Budget& b = f.d().residentBudget();
+        auto open = f.admit(256);
+        detail::resetInstruments();
+        uint32_t x = 12345;
+        std::deque<std::shared_ptr<ResidentRange>> live;
+        const uint32_t frames = 1500;
+        uint64_t asked = 0, most = 0;
+        for (uint32_t i = 0; i < frames; ++i) {
+            x = x * 1664525u + 1013904223u;
+            // 0.5 to 1.5 MiB; or 256 bytes more a frame.
+            const uint64_t bytes = ramp ? 768 * KiB + i * 256 : 512 * KiB + (x >> 8) % (1 * MiB);
+            auto range = f.d().allocate(b, bytes, "range");
+            ASSERT_EQ(range->state(), RangeState::Allocated) << "frame " << i << ": " << range->refusal();
+            asked += bytes;
+            live.push_back(std::move(range));
+            if (live.size() > 16) live.pop_front();
+            const uint64_t kept = f.d().outstanding().spareBytes;
+            ASSERT_LE(kept + b.used(), b.limit()) << "frame " << i;
+            most = std::max(most, kept);
+            ASSERT_TRUE(f.d().reclaim());
+            ASSERT_LE(f.t->liveBytes(), b.limit() + 1 * MiB) << "freed by no step, frame " << i;
+        }
+        const uint64_t made = detail::instruments().backendAllocs[size_t(detail::MemKind::Resident)];
+        std::printf("[kept] %s: %.0f MiB asked for in %u ranges, %llu allocations, at most %.1f MiB kept of 32\n",
+                    ramp ? "every size new" : "random sizes", double(asked) / double(MiB), frames, (unsigned long long)made,
+                    double(most) / double(MiB));
+        EXPECT_GT(most, 8 * MiB) << "little was ever kept: the case says nothing";
+        EXPECT_LT(made, frames / 3) << "sizes that differ a little did not find each other's memory";
+        open->release();
+    }
+}
+
+// The size a resident byte range takes: aligned, at most an eighth more than asked, few sizes a doubling.
+TEST(Device, AResidentRangesSizeClassIsAtMostAnEighthMore) {
+    std::set<uint64_t> classes;
+    for (uint64_t n = 1; n < 64 * MiB; n += 1 + n / 97) {
+        const uint64_t c = detail::kept::sizeClass(n);
+        ASSERT_GE(c, detail::alignUp(n));
+        ASSERT_LE((c - detail::alignUp(n)) * 8, detail::alignUp(n)) << n;
+        ASSERT_EQ(c % detail::kAlign, 0u);
+        ASSERT_EQ(detail::kept::sizeClass(c), c) << n;
+        if (n > 1 * MiB) classes.insert(c);
+    }
+    EXPECT_LE(classes.size(), 6 * 8 + 1u);
+    EXPECT_EQ(detail::kept::sizeClass(~uint64_t(0)), ~uint64_t(0));
+}
+
+// What was kept for DeviceOptions::reclaimKeptMs and not reused goes, by the reclaim thread, with a frame in flight the
+// whole time; an idle device's time does not count.
+TEST(Device, AKeptRangeGoesOnceItWasUnusedForItsTime) {
+    using namespace std::chrono_literals;
+    EXPECT_EQ(DeviceOptions{}.reclaimKeptMs, 1000u);
+    for (bool pause : {false, true}) {
+        SCOPED_TRACE(pause ? "with an idle time between" : "a frame in flight throughout");
+        DeviceOptions o;
+        o.reclaimKeptMs = 1500;
+        Fixture f(DeviceClass::VulkanCore, o, /*reclaimThread=*/true);
+        auto open = f.admit(256);
+        const auto kept = std::chrono::steady_clock::now();
+        f.d().allocate(f.d().residentBudget(), 16 * KiB, "dropped").reset();
+        ASSERT_EQ(f.d().outstanding().spareRanges, 1u);
+        if (pause) {
+            open->release();
+            open.reset();
+            std::this_thread::sleep_for(2000ms);
+            EXPECT_EQ(f.d().outstanding().spareRanges, 1u) << "a pause aged it";
+            open = f.admit(256);
+        }
+        EXPECT_TRUE(within10s([&] { return f.d().outstanding().spareRanges == 0; })) << "kept for ever";
+        EXPECT_GE(std::chrono::steady_clock::now() - kept, pause ? 3000ms : 1500ms) << "gone before its time";
+        open->release();
+    }
+}
+
+// The device full of memory the layer keeps for reuse: a request it refuses says so, waits, and is served by the memory
+// the next step frees, called for it. With nothing kept, the refusal is the device's.
+TEST(Device, ARefusalWithKeptMemoryWaitsForItsSweepAndIsServed) {
+    for (bool some : {true, false}) {
+        SCOPED_TRACE(some ? "four ranges kept" : "nothing kept");
+        DeviceOptions o;
+        o.budgets.resident = 1 * MiB;
+        Fixture f(DeviceClass::VulkanCore, o);
+        Budget& b = f.d().residentBudget();
+        auto open = f.admit(256);
+        std::vector<std::shared_ptr<ResidentRange>> ranges;
+        for (int i = 0; i < 4; ++i) ranges.push_back(f.d().allocate(b, 32 * KiB, "range"));
+        if (some) ranges.clear();
+        f.t->capMemory(f.t->liveBytes());
+        int calls = 0, asked = 0;
+        std::shared_ptr<ResidentRange> r;
+        const auto ask = [&](Lineage lineage) {
+            ++asked;
+            r = f.d().allocate(b, 100 * KiB, "larger", lineage);
+            if (r->refused().waits()) EXPECT_TRUE(b.whenRoom(r->refused().ticket(), [&] { ++calls; }));
+        };
+        ask({});
+        ASSERT_TRUE(r->refused().waits()) << r->refusal();
+        EXPECT_EQ(r->refused().obstacle(), RoomObstacle::Device);
+        EXPECT_EQ(r->refusal() == "refused by the device", !some) << r->refusal();
+        ASSERT_EQ(calls, 1) << "the recovery";
+        ask(r->refused().lineage());
+        ASSERT_TRUE(r->refused().waits()) << r->refusal();
+        ASSERT_EQ(calls, 1);
+        ASSERT_TRUE(f.d().reclaim());
+        EXPECT_EQ(f.d().outstanding().spareRanges, 0u);
+        EXPECT_EQ(calls, some ? 2 : 1) << "the sweep did not call the ticket";
+        if (some) {
+            ask(r->refused().lineage());
+            EXPECT_EQ(r->state(), RangeState::Allocated) << r->refusal();
+            EXPECT_EQ(asked, 3);
+        }
+        f.t->capMemory(~uint64_t(0));
+        open->release();
+    }
 }
 
 // The lowered bound is no limit: a larger frame waits until it is the only one with memory and gets in alone, a frame
