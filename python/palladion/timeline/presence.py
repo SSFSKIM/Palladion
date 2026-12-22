@@ -1805,7 +1805,7 @@ class PresenceMixin:
         mine = [] if view is None else _stated_exprs(view)
         reads = _reads_in_scene(self.core.root, self.extra_exprs + mine)
         stack = [r.node for r in reads] + [n for n, _ in self.touched.values()]
-        seen, others = set(), []
+        seen, others, trackers = set(), [], []
         while stack:
             n = stack.pop()
             if id(n) in seen:
@@ -1814,6 +1814,7 @@ class PresenceMixin:
             if not isinstance(n, Tracker):
                 others.append(n)
                 continue
+            trackers.append(n)
             top = n
             while top.parent is not None:
                 top = top.parent
@@ -1827,6 +1828,9 @@ class PresenceMixin:
                         f"timeline, and read `mine` (tracker being {what!r})", *n.site[:2])
                 self.core.root.add(top)
                 stack.extend(r.node for r in _reads_in_scene(top, ()))
+        from palladion.animation.updaters import refuse_idle
+
+        refuse_idle(self, [*trackers, *others])
         kept: set[int] = set()
         for n in others:
             self._keep_read_node(n, view, kept)
@@ -1895,9 +1899,9 @@ class PresenceMixin:
         """A node the scene reads that nothing puts on it (`d2.always.next_to(d1, UP)` of a `d1`
         never added: Manim's updater reads it where it stands, and never draws it) is kept, off:
         its outermost owner joins the scene at its top level with `visible` 0, so no group's
-        box that something reads takes it in, and a box read ignores the visibility. Its
-        updaters are not stepped (the scene does not reach it), as Manim's never-added object's
-        do not run. Refused by name, at the node's line: one another scene added (a copy made
+        box that something reads takes it in, and a box read ignores the visibility. Under
+        Manim's clock its updaters are not stepped (the scene does not reach it), as Manim's
+        never-added object's do not run; else one that has any was refused (`refuse_idle`). Refused by name, at the node's line: one another scene added (a copy made
         for this scene reads the same), and one whose owner's family follows something that
         changes (`_follows`), where Manim's object stands still and the one kept would move."""
         top, outer = n, n
