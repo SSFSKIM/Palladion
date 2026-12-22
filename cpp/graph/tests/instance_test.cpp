@@ -697,6 +697,12 @@ struct Tap {
           std::to_string(at));
       in->drawIndirect(p, push, n, use, at);
     }
+    void drawIndexed(gpu::Pipeline* p, const void* push, std::uint32_t n, const gpu::IndexSource& src,
+                     std::uint32_t count, std::uint32_t i) override {
+      put("drawIndexed " + std::to_string(std::uintptr_t(p)) + " " + bytes(push, n) + " " + std::to_string(src.offset) +
+          " " + std::to_string(count) + " " + std::to_string(i));
+      in->drawIndexed(p, push, n, src, count, i);
+    }
     void bump(const gpu::BumpPool& b) override {
       put("bump " + std::to_string(b.use) + " " + std::to_string(b.offset) + " " + std::to_string(b.capacity));
       in->bump(b);
@@ -869,9 +875,9 @@ TEST(LifetimeLocal, ARenderPassOpenedOnTheListIsCheckedToo) {
 }
 
 // The per-lifetime fill (InstanceContext::lifetime_fill), structurally on the trace device, which runs no kernel:
-// today's 3D frame at 8 steps with the view's "heads" declared. Every Scratch byte slot reuse made hold several
-// lifetimes gets a Fill before the first use of each, that use a whole Write of the same slot; the patterns differ per
-// lifetime and per fill; off, or with reuse off, there is none; and the instance records and completes.
+// today's 3D frame at 8 steps with the view's "heads" declared. Every Scratch slot reuse made hold several lifetimes
+// gets a fill (a texture a clear) before the first use of each, that use a whole Write of the same slot; the patterns
+// differ per lifetime and per fill; off, or with reuse off, there is none; and the instance records and completes.
 TEST(LifetimeLocal, TheLifetimeFillGoesBeforeEachLifetimesFirstWrite) {
   ExecOptions o;
   o.wrap = lifetime_local("standin.abuf", 5);
@@ -895,15 +901,23 @@ TEST(LifetimeLocal, TheLifetimeFillGoesBeforeEachLifetimesFirstWrite) {
       EXPECT_EQ(gpu::validate(u.graph, u.labels), "");
       EXPECT_EQ(check_unit(u, DeviceClass::AppleTile), "");
       std::map<std::uint32_t, std::uint32_t> fills;  // per slot
+      std::uint32_t textures = 0;                    // of textures
       for (std::uint32_t q = 0; q < u.passes.size(); ++q) {
         if (u.passes[q].kind != PassSite::Kind::LifetimeFill) continue;
         const gpu::PassDecl& f = u.graph.passes[q];
-        ASSERT_EQ(f.kind, gpu::PassKind::Fill);
         ASSERT_EQ(f.useCount, 1u);
         const std::uint32_t s = u.graph.uses[f.firstUse].slot;
         EXPECT_EQ(u.graph.slots[s].memory, gpu::Memory::Scratch);
-        EXPECT_EQ(u.graph.slots[s].kind, gpu::SlotKind::Bytes);
-        EXPECT_EQ(u.passes[q].pattern, lifetime_fill_pattern(fill, fills[s]));
+        if (u.graph.slots[s].kind == gpu::SlotKind::Bytes) {
+          ASSERT_EQ(f.kind, gpu::PassKind::Fill);
+          EXPECT_EQ(u.passes[q].pattern, lifetime_fill_pattern(fill, fills[s]));
+        } else {
+          ASSERT_EQ(f.kind, gpu::PassKind::Render);
+          float v = 0;
+          std::memcpy(&v, &u.passes[q].pattern, 4);
+          EXPECT_EQ(v, lifetime_fill_texel(fill, fills[s], u.graph.slots[s].texture.format));
+          ++textures;
+        }
         ++fills[s];
         // The next pass that is no fill uses the slot first in its lifetime, by a whole Write.
         std::uint32_t n = q + 1;
@@ -919,6 +933,7 @@ TEST(LifetimeLocal, TheLifetimeFillGoesBeforeEachLifetimesFirstWrite) {
         EXPECT_TRUE(fills.empty());
         continue;
       }
+      EXPECT_GT(textures, 0u) << "no texture reuse shared was filled";
       // The heads: one slot holding all eight views' lifetimes, filled eight times with eight patterns.
       std::size_t heads = 0;
       for (const auto& [s, n] : fills)
@@ -3337,10 +3352,11 @@ class CountingDevice final : public gpu::Device {
   gpu::Serial mark() override { return d_->mark(); }
   gpu::Completion wait(gpu::Serial s) override { return d_->wait(s); }
   gpu::Serial finished() const override { return d_->finished(); }
+  using gpu::Device::allocate;
   std::shared_ptr<gpu::ResidentRange> allocate(gpu::Budget& b, std::uint64_t n, std::string l,
-                                               gpu::Lineage retryOf = {}) override {
+                                               gpu::Lineage retryOf, gpu::ResidentUsage usage) override {
     ++created;
-    return d_->allocate(b, n, std::move(l), retryOf);
+    return d_->allocate(b, n, std::move(l), retryOf, usage);
   }
   std::shared_ptr<gpu::ResidentRange> allocateTexture(gpu::Budget& b, const gpu::TextureDesc& t, std::string l,
                                                       gpu::Lineage retryOf = {}) override {

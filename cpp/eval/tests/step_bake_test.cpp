@@ -163,7 +163,7 @@ std::optional<SceneEvaluator> stage_evaluator(const Built& b) {
   EvaluatorOptions o;
   o.defer_missing_bakes = true;
   o.step_stage = true;
-  auto e = SceneEvaluator::create(*b.container, d, {}, o);
+  auto e = SceneEvaluator::create(*b.container, d, o);
   EXPECT_TRUE(e) << messages(d);
   return e;
 }
@@ -215,7 +215,7 @@ void samples_equal_evaluation(const Built& b, const Expect& x) {
   const auto* outs = cl.content_as_StepClip()->step()->outputs();
   const std::vector<std::uint32_t> outputs(outs->begin(), outs->end());
   std::string error;
-  const auto program = Program::compile(graph, outputs, 3 + dims, std::uint32_t(e->inputs().size()), error);
+  const auto program = Program::compile(graph, outputs, 3 + dims, error);
   ASSERT_TRUE(program) << error;
   const auto& grid = e->grid();
   const std::int64_t F = grid.frame_start(1);
@@ -251,7 +251,7 @@ void samples_equal_evaluation(const Built& b, const Expect& x) {
     params[1 + dims] = FrameGrid::seconds(local);
     params[2 + dims] = FrameGrid::seconds(F);
     std::array<double, 4> out{};
-    program->evaluate(Point{FrameGrid::seconds(grid.frame_start(k)), e->inputs(),
+    program->evaluate(Point{FrameGrid::seconds(grid.frame_start(k)),
                             std::span<const double>(params, 3 + dims), taken},
                       std::span<double>(out.data(), dims));
     for (std::uint32_t c = 0; c < dims; ++c)
@@ -920,8 +920,8 @@ TEST(StepBake, ADivergenceEndsTheLoopAtItsFrame) {
 
 TEST(StepBake, AMorphWhoseSourceIsSteppedByAReadingStepBakes) {
   // The morph bake's clip roots (morph_bake.cpp each_clip_root) list no StepClip's step: at the
-  // morph bake a step clip's value is its samples, and refusals 3 and 7 keep a runtime input and
-  // a morph out of its step. A run through those call sites: the morph's source is stepped by a
+  // morph bake a step clip's value is its samples, and refusal 7 keeps a morph
+  // out of its step. A run through those call sites: the morph's source is stepped by a
   // step that reads a tweened tracker, the morph starting while the step is in force; the same
   // track ends in a spring after a set (so check_springs_before_morphs walks the step clip's
   // track too). Through the whole bake stage: the build has no diagnostic, the step's samples

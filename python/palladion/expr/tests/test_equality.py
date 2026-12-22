@@ -27,7 +27,7 @@ def test_equality_builds_a_condition_by_the_rule_of_less_than() -> None:
 @pytest.mark.parametrize("make, code", [
     (lambda: E.time() == 0, "TIME_VARYING_READ"),
     (lambda: E.time() != 0, "TIME_VARYING_READ"),
-    (lambda: E.runtime_input(0) == 1.5, "RUNTIME_INPUT_READ"),
+    (lambda: E.read(object()) == 1.5, "TIME_VARYING_READ"),
     (lambda: E.time() == E.time(), "TIME_VARYING_READ"),  # the same node: still a condition
 ])
 def test_a_branch_on_a_varying_equality_raises_naming_where(make, code) -> None:
@@ -96,7 +96,7 @@ def test_identity_is_is_and_hashing_stays_identity() -> None:
 def test_hash_consing_and_loops_do_not_compare_operands() -> None:
     # The intern table and loop substitution key operands by identity: building over
     # varying operands never evaluates an equality.
-    t, k = E.time(), E.runtime_input(0)
+    t, k = E.time(), E.read(object())
     a, b = t * k + 1, t * k + 1
     assert a is b and (a == b) is not True
     r = E.loop(4, (t, k), lambda i, s, u: (s * u + i, u + t))
@@ -113,8 +113,12 @@ def test_the_intern_key_holds_only_what_the_node_holds() -> None:
     assert isinstance(n.args, tuple) and n.args[0] is x and -x is n and -y is not n and (-y).args[0] is y
     with pytest.raises(AttributeError):
         del n.args
-    # A runtime input's owner is told apart by identity, as the emitter does; an owner
+    # A loop leaf's owner is told apart by identity, as the emitter does; an owner
     # that is an expression never meets `==` in the lookup.
     t = E.time()
-    a, b = E.runtime_input(0, t), E.runtime_input(0, hash(t))
-    assert a is not b and a is E.runtime_input(0, t)
+
+    def leaf(owner):
+        return E.Expr(Op.LoopIndex, E.Type.F64, (), 0.0, 0, owner)
+
+    a, b = leaf(t), leaf(hash(t))
+    assert a is not b and a is leaf(t)
