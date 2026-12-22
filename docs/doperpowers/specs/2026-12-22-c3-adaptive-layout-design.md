@@ -16,47 +16,59 @@ The author still composes the picture: which areas the frame has, what goes in e
 
 ## The design
 
-Four parts. Each works alone.
+Built in two stages: areas, fitting, label columns and the guide first; live ranges second.
 
 ### 1. Areas that content is fitted to
 
-The frame is divided once, by the `Grid` that exists. An area can be used before anything is in it:
+The frame is divided once, by the `Grid` that exists. An area with fixed or `fr` tracks can be used before anything is in it:
 
 ```python
 page = P.Grid(width=13.2, height=7.0, columns=(5.4, "1fr"), column_gap=.7, areas=["math plot"])
-ax = P.Axes(x_range=(0, 1), y_range=(0, 1), within=page.area("plot"))
-short, long = page.area("math").place(P.MathTex(...), P.MathTex(...), align=P.UL)
+ax = P.Axes(x_range=(0, 1), y_range=P.data_range(values, zero=True),
+            within=page.area("plot"), names=("year", "grams"), numbers=True)
+math = page.area("math")
+short = math.place(P.MathTex(...), align=P.UL)
+longer = math.place(P.MathTex(...), align=P.UL)     # replaces it later, at the same type size
 ```
 
-- `within=` sizes the axes so that ticks, tick labels, axis names and end labels are inside the area, from their measured sizes.
-- `place` positions one object, or several forms that replace each other, at one common type size. They stay ordinary objects: they can be morphed, animated and shifted.
-- **Fit rule**, for text and equations: natural size; then break (text at words, an equation before a relation, then before a sum's operator, continuation lines indented); then smaller type, down to 85%; then the build stops and says what does not fit and by how much. The author can state the breaks or forbid them. Nothing overflows silently.
-- `Flex` takes the same rule for a stack in an area, so a column too tall is reported too.
+- `within=` sizes the axes so that ticks, numbers and names stand inside the area, from their measured sizes. What needs room is declared in the constructor. A label column gets its own area, or is declared there too. An addition that needs room the axes no longer have is refused.
+- `data_range` gives round limits that contain the data. It is the remedy for the commonest repair: the data changed and nothing moves.
+- `ax.c2p` is the one map for everything drawn on the plot, in any expression, including a flight from one plot to another. An author who gets that has no reason to write a private map.
+- `place` positions and fits an object and leaves it an ordinary object: it can be morphed, animated and shifted.
+- **Fit rule**, for text and equations, width and height together: natural size; then break (text at words, an equation before a relation, then before a sum's operator, continuation lines indented); then smaller type, down to 85%; then the build stops. The first placement in an area fixes the type size of the forms after it; a later form that needs less stops the build and names the size that fits them all. Every shrink is reported and all misfits come in one run. The author can state the breaks or forbid them.
+- `Flex` takes the same rule for a stack in an area.
 
-### 2. Labels that keep apart and keep clear
+### 2. A column of labels that keep apart
 
 ```python
-P.LabelColumn({dot: label, ...}, side=P.RIGHT)      # end labels of curves, marks on an axis
-label.always.next_to(dot, clear_of=[curve, ax])     # one label beside a moving point
+P.LabelColumn({dot: label, ...}, side=P.RIGHT, within=page.area("ends"))
 ```
 
-- **The column** puts each label level with its mark, or as near as a minimum gap allows (least squares in a fixed order), with a leader where it had to move. The positions are a closed formula of the marks, so they hold while the marks move, with no jumps. Labels keep their order; if marks change order, leaders cross. The ranked charts already contain a private version of this rule; they and the column should share one.
-- **Beside a point:** the eight sides are the candidates, relative to the moving point; the existing swept check picks the first that stays clear and refuses when none does. Changing side during the shot stays an explicit act (`Rechoose`).
-- **Axes check their own labels:** tick labels never touch each other or the axis name.
+Each label stands level with its mark, or as near as a minimum gap allows (least squares in a fixed order), with a leader where it had to move. The positions are a closed formula of the marks, so they hold while the marks move, with no jumps. The order is the marks' order at the start, and the given order where they coincide. A change of order during the scene stops the build unless the author allows crossed leaders. The ranked charts contain a private version of this rule; both should share one.
 
-### 3. Ranges that follow a value
+`Axes` checks its own labels: numbers never touch each other or the axis name.
+
+Choosing a clear side for a single label stays with the existing `avoid`. A label riding a moving point is not in this design: one side rarely stays clear for a whole sweep.
+
+### 3. Second stage: ranges that follow a value
 
 ```python
 years = P.ValueTracker(1)
-ax = P.Axes(x_range=(0, years.value), y_range=P.data_range(values, zero=True), within=...)
+ax = P.Axes(x_range=(0, years.value), x_limits=(0, 2), within=...)
 scene.play(years.animate.set_value(2))
 ```
 
-A range may be live, like any other value in the SDK. The plot stays in its area; curves, marks and everything placed through the axes' coordinates follow; type and stroke keep their size. Ticks come from round steps, and a finer step fades in when its labels have room and out before they touch. `NumberLine` does the same. `data_range` gives round limits that contain the data, for the case where the data changed and nothing moves.
+The plot stays in its area; curves, marks and everything placed through the axes follow; type and stroke keep their size. The limits are declared, because the room for the numbers and the set of ticks are fixed when the axes are made. Ticks come from round steps, and a finer step fades in when its numbers have room and out before they touch; at rest every number is fully on or off. This is a change of the plot's scale, not the camera's: a camera zoom enlarges type.
 
-This is a change of scale of the plot, not of the camera: the camera's zoom enlarges type.
+What leaves the range: a curve is cut at the plot's edge and a mark fades there. The engine has no general clip, so the cut is made on the curve's own domain.
 
-### 4. What does not fit is said
+Scope: linear `Axes` and `NumberLine`, with plots, marks and fills under one curve. Logarithmic axes, `NumberPlane` and Riemann strips refuse a live range by name. Before the syntax is promised, one shot must work: draw the curve with `Create`, change the range, then fill under it. Today each step meets a refusal or a constant path (`functions.py`, `graphing.py`, `axes.py`).
+
+### 4. The guide teaches this first
+
+Neither script of the fourth trial used `Axes`, `NumberLine`, `Flex`, `Grid` or `avoid`, and the guide did not invite it: its second example types coordinates. The guide will open with a page, its areas and axes inside one, followed by a revision that refits. Refusals name the form to write. Without this the other parts go unused.
+
+### 5. What does not fit is said
 
 A placement this design owns either fits or stops the build with the object, the area and the shortfall. Text over other ink, or off the frame, by free placement stays with lint (`C8`); the production counts above are evidence for its priorities.
 
@@ -68,19 +80,21 @@ A placement this design owns either fits or stops the build with the object, the
 
 ## Evidence that it can be built
 
-A prototype in an ordinary scene script, on the public SDK with no engine change: growth sweeps continuously into decay, then the axis extends from one year to two, then back. Five end labels, both axes' ticks and the vertical range follow the one number; the equation breaks into two lines by itself. 10.8 s of 720p film in 1.1 s of wall time on the mini. Inspected as a contact sheet, not frame by frame. The label formula agrees with an independent least-squares routine on 20,000 random cases to 4e-15.
+A prototype in an ordinary scene script, on the public SDK with no engine change, but with its own small axes and not the SDK's `Axes` or `plot`: growth sweeps continuously into decay, then the axis extends from one year to two, then back. Five end labels, both axes' numbers and the vertical range follow the one number; the equation breaks into two lines. 10.8 s of 720p film in 1.1 s of wall time on the mini. Inspected as a contact sheet, not frame by frame. It shows two flaws the design has to answer: numbers half faded at rest, and leaders crossing the curve once the plot runs past the marks.
 
-The open risks: a live range needs a bounded set of ticks (from the values its tracker takes over the scene, known at the compile, as `NumberPlane` already settles its form there); and the formula for a column grows with the cube of its length, so past about a dozen labels it needs stored intermediate values.
+The label formula agrees with an independent least-squares routine on 20,000 random cases to 4e-15. `TransformMatchingTex` was tried across a one-line and a two-line form: matching terms travel to their new places and the rest fades.
+
+Open risks: live ranges in the existing plot code (above); finding the relations inside an equation given as one string; and the label formula, which grows with the cube of its length and past about a dozen labels needs stored intermediate values.
 
 ## Acceptance
 
-1. **The lesson that failed.** Rewrite the growth lesson with these forms, same picture. Then make the decay revision again, changing mathematics, words and order. Layout repairs: at most 5 lines (56–82 before). This is regression evidence, since the case is known.
-2. **A lesson nobody here has seen,** with its revision, by an author using only the public guide: no repair of layout or dependent animation. This counts toward the twelve.
-3. **Every frame of both,** checked from the built package and independently of the layout code: no two labels touch, no text leaves its area or the frame, every mark is where its data says.
-4. **Generated cases:** random marks, ranges, equations and area sizes, including ties, crossings, an empty range and an area too small; either the properties in 3 hold or the build stops by name.
-5. **In motion:** no jump in any label or tick between frames, reviewed by eye; the rendered speed of a scene without these features does not change.
-6. **Against Manim CE:** the same growth-to-decay task written idiomatically in CE, judged by the six criteria in the C3 plan.
+1. **The lesson that failed.** Rewrite the growth lesson with these forms, same picture. Then make the decay revision again, changing mathematics, words and order. Layout repairs: at most 5 lines (56–82 before). Regression evidence only, since the case is known.
+2. **Unseen lessons:** two authors with only the public guide, each a new lesson and its revision: no repair of layout or dependent animation. Record whether they chose these forms without being told. These count toward the twelve.
+3. **In every frame of these films,** checked from the built package and independently of the layout code: no two texts touch, no text leaves the frame, every mark is where its data says, no leader crosses a curve at rest, no number rests half faded.
+4. **Generated cases** for the arithmetic of columns, ticks and breaks as plain functions, with ties and areas too small, and a handful of full builds.
+5. **In motion:** no jump in any label or number between frames, reviewed by eye. Scenes that use none of this render as fast as before.
+6. **Against Manim CE:** the layout tasks of the comparison in the C3 plan, chosen before either side is written and including one with static axes, which CE does well.
 
 ## Order
 
-Parts 1–3 are independent and can be built side by side on top of the four corrective branches; then the growth lesson is rewritten and the revision repeated. The checks of acceptance 3 come first, since every part is judged by them.
+The checks of acceptance 3 and the guide's opening page; areas, fitting and `data_range`; the label column; the decay lesson again and the unseen lessons; then live ranges. The first stage does not wait for the second.
