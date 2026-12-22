@@ -13,21 +13,29 @@
 //!       linear|radial SPREAD encoded|linear  a b c d e f  x0 y0 r0  x1 y1 r1  N  (place r g b a)...
 //!                                          its own coordinates to the path's; its circles at 0 and 1; its stops
 //!       opacity A
+//!     group OPACITY BLEND plain|isolated open|clipped none|alpha|luminance
+//!     ... mask ... close                   its draws, the first of them its clip; then with a mask, the mask's
 //!     end
 //!
 //! A stroke that a dash cuts, or whose map to pixels is not a uniform scale, is outlined here and filled.
 use std::fmt::Write as _;
 use std::path::Path as File;
 
-use kurbo::{Affine, BezPath, PathEl};
+use kurbo::{Affine, BezPath, PathEl, Shape};
 use palladion_vector::svg::{
     Blend, Cap, Document, Ends, Fonts, Join, Kind, NodeId, Paint, Path, Spread, Stop, Stroke, Use, import,
 };
+use palladion_vector::shape::FillRule;
 
 struct Draws<'a> {
     document: &'a Document,
     notes: Vec<String>,
-    draws: Vec<(String, f64)>, // all but the opacity
+    draws: Vec<Item>,
+}
+
+enum Item {
+    Draw(String, f64), // all but the opacity
+    Border(String),
 }
 
 fn numbers(v: &[f64]) -> String {
@@ -80,18 +88,79 @@ impl Draws<'_> {
             _ => node.children.iter().for_each(|&c| self.node(c, to)),
         }
         // An effect on nothing is nothing; an opacity on one draw is the draw's.
-        let made = self.draws.len() - first;
-        if made > 0 {
-            let mut outside = |what: &str| self.notes.push(format!("outside: {what}"));
-            (!node.filters.is_empty()).then(|| outside("a filter"));
-            node.clip.is_some().then(|| outside("a clip"));
-            node.mask.is_some().then(|| outside("a mask"));
-            (node.blend != Blend::Normal).then(|| outside("a blend mode"));
-            (node.opacity != 1.0 && made > 1).then(|| outside("the opacity of a group"));
-            if made == 1 {
-                self.draws[first].1 *= node.opacity;
+        if self.draws.len() == first {
+            return;
+        }
+        if !node.filters.is_empty() {
+            self.notes.push("outside: a filter".into());
+        }
+        if node.clip.is_none() && node.mask.is_none() && node.blend == Blend::Normal {
+            match &mut self.draws[first..] {
+                [Item::Draw(_, opacity)] => return *opacity *= node.opacity,
+                _ if node.opacity == 1.0 && !node.isolate => return,
+                _ => {}
             }
         }
+        let content = self.draws.split_off(first);
+        self.group(id, content, to);
+    }
+
+    /// A node's own effects around its content.
+    fn group(&mut self, id: NodeId, mut content: Vec<Item>, to: Affine) {
+        let document = self.document;
+        let node = &document.nodes[id];
+        let border = |s: String| Item::Border(s);
+        let solid = |path: &BezPath, even_odd: bool| {
+            let rule = if even_odd { "evenodd" } else { "nonzero" };
+            Item::Draw(format!("draw\n  {}\n  to{}\n  rule {rule}\n  color 0 0 0\n", verbs(path), numbers(&to.as_coeffs())), 1.0)
+        };
+        let mut clip = None;
+        if let Some(u) = &node.clip {
+            match document.clip_region(&document.clips(u, id)) {
+                Ok(region) => clip = region.map(|r| solid(&r.path, r.rule == FillRule::EvenOdd)),
+                Err(e) => self.notes.push(format!("outside: a clip, {e}")),
+            }
+        }
+        // All but the innermost of a chain of masks are groups of their own.
+        let masks = match &node.mask {
+            Some(u) => match document.masks(u, id) {
+                Some(masks) => masks,
+                None => return,
+            },
+            None => Vec::new(),
+        };
+        let blend = blend_name(node.blend);
+        let mut open = |all: &mut Vec<Item>, opacity: f64, blend: &str, isolate: bool, clip: Option<Item>, mask: &str| {
+            let (isolate, clipped) = (if isolate { "isolated" } else { "plain" }, if clip.is_some() { "clipped" } else { "open" });
+            all.push(border(format!("group {opacity} {blend} {isolate} {clipped} {mask}")));
+            all.extend(clip);
+        };
+        if masks.is_empty() {
+            open(&mut self.draws, node.opacity, blend, node.isolate, clip, "none");
+            self.draws.append(&mut content);
+            self.draws.push(border("close".into()));
+            return;
+        }
+        let last = masks.len() - 1;
+        for (k, (mask, region, map)) in masks.into_iter().enumerate() {
+            let Kind::Mask(m) = &document.nodes[mask].kind else { unreachable!() };
+            if m.linear_light && !m.alpha {
+                self.notes.push("outside: a mask of linear light".into());
+            }
+            let first = self.draws.len();
+            let (opacity, blend) = if k == last { (node.opacity, blend) } else { (1.0, "normal") };
+            open(&mut self.draws, opacity, blend, false, clip.take(), if m.alpha { "alpha" } else { "luminance" });
+            self.draws.append(&mut content);
+            self.draws.push(border("mask".into()));
+            open(&mut self.draws, 1.0, "normal", false, Some(solid(&region.to_path(0.1), false)), "none");
+            for &c in &document.nodes[mask].children {
+                self.node(c, to * map);
+            }
+            self.draws.push(border("close".into()));
+            self.draws.push(border("close".into()));
+            content = self.draws.split_off(first);
+        }
+        self.draws.append(&mut content);
     }
 
     fn path(&mut self, id: NodeId, p: &Path, to: Affine) {
@@ -128,7 +197,7 @@ impl Draws<'_> {
         let rule = if even_odd { "evenodd" } else { "nonzero" };
         let text =
             format!("draw\n  {}\n  to{}\n  rule {rule}\n{stroke}  {paint}\n", verbs(path), numbers(&to.as_coeffs()));
-        self.draws.push((text, opacity * own));
+        self.draws.push(Item::Draw(text, opacity * own));
     }
 
     /// The paint and what it adds to the opacity; `None` where it doesn't draw.
@@ -160,6 +229,27 @@ impl Draws<'_> {
             write!(out, " {}{}", numbers(&[s.offset]), numbers(&color(s))).unwrap();
         }
         Some((out, 1.0))
+    }
+}
+
+fn blend_name(b: Blend) -> &'static str {
+    match b {
+        Blend::Normal => "normal",
+        Blend::Multiply => "multiply",
+        Blend::Screen => "screen",
+        Blend::Darken => "darken",
+        Blend::Lighten => "lighten",
+        Blend::Overlay => "overlay",
+        Blend::SoftLight => "soft-light",
+        Blend::ColorDodge => "color-dodge",
+        Blend::ColorBurn => "color-burn",
+        Blend::HardLight => "hard-light",
+        Blend::Difference => "difference",
+        Blend::Exclusion => "exclusion",
+        Blend::Hue => "hue",
+        Blend::Saturation => "saturation",
+        Blend::Color => "color",
+        Blend::Luminosity => "luminosity",
     }
 }
 
@@ -230,8 +320,11 @@ fn main() {
         }
         all.notes.dedup();
         all.notes.iter().for_each(|n| writeln!(text, "note {n}").unwrap());
-        for (draw, opacity) in &all.draws {
-            write!(text, "{draw}  opacity {opacity}\n").unwrap();
+        for item in &all.draws {
+            match item {
+                Item::Draw(draw, opacity) => writeln!(text, "{draw}  opacity {opacity}").unwrap(),
+                Item::Border(line) => writeln!(text, "{line}").unwrap(),
+            }
         }
         text += "end\n";
         let name = File::new(file).file_stem().unwrap().to_string_lossy();

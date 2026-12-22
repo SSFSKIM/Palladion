@@ -77,6 +77,8 @@ void draw(const std::string& file, const std::filesystem::path& to) {
   Reader r{std::ifstream(file), file};
   int width = 0, height = 0;
   std::vector<scene::Draw2> draws;
+  std::vector<scene::DrawGroup> groups;
+  std::vector<size_t> open;
   for (std::string word; (word = r.get<std::string>()) != "end";) {
     if (word == "size") width = r.get<int>(), height = r.get<int>();
     else if (word == "note") std::getline(r.in, word);
@@ -84,6 +86,19 @@ void draw(const std::string& file, const std::filesystem::path& to) {
       draws.emplace_back();
       draws.back().entity = uint32_t(draws.size());
     }
+    else if (word == "group") {
+      auto& g = groups.emplace_back();
+      open.push_back(groups.size() - 1);
+      g.first = uint32_t(draws.size());
+      g.opacity = float(r.number());
+      using B = schema::BlendMode;
+      g.blend = r.one_of<B>({{"normal", B::Normal}, {"multiply", B::Multiply}, {"screen", B::Screen}, {"darken", B::Darken},
+                             {"lighten", B::Lighten}, {"overlay", B::Overlay}, {"soft-light", B::SoftLight}});
+      g.isolate = r.one_of<bool>({{"plain", false}, {"isolated", true}});
+      g.clipped = r.one_of<bool>({{"open", false}, {"clipped", true}});
+      g.mask = r.one_of<scene::MaskKind>({{"none", scene::MaskKind::None}, {"alpha", scene::MaskKind::Alpha}, {"luminance", scene::MaskKind::Luminance}});
+    } else if (word == "mask" && !open.empty()) groups[open.back()].mask_first = uint32_t(draws.size());
+    else if (word == "close" && !open.empty()) groups[open.back()].last = uint32_t(draws.size()), open.pop_back();
     else if (draws.empty()) throw std::runtime_error(file + ": " + word);
     else {
       auto& d = draws.back();
@@ -116,7 +131,7 @@ void draw(const std::string& file, const std::filesystem::path& to) {
   scene::View view;
   view.frame_size = {float(width), float(height)};
   db.view(view);
-  db.overlay_step(std::move(draws));
+  db.overlay_step(std::move(draws), std::nullopt, std::nullopt, std::move(groups));
   CpuFrame frame(db.finish(), width, height);
   CpuExecutor worker;
   const auto pixels = frame.sizes(0, worker).finish().pixels;
@@ -131,8 +146,13 @@ void draw(const std::string& file, const std::filesystem::path& to) {
 
 int main(int argc, char** argv) try {
   if (argc < 2) throw std::runtime_error("usage: pld-n5-svg OUT FILE.draws...");
-  for (int i = 2; i < argc; ++i) draw(argv[i], std::filesystem::path(argv[1]) / (std::filesystem::path(argv[i]).stem().string() + ".pam"));
-  return 0;
+  int failed = 0;
+  for (int i = 2; i < argc; ++i) try {
+    draw(argv[i], std::filesystem::path(argv[1]) / (std::filesystem::path(argv[i]).stem().string() + ".pam"));
+  } catch (const std::exception& e) {
+    std::fprintf(stderr, "%s\n", e.what()), failed = 1;
+  }
+  return failed;
 } catch (const std::exception& e) {
   std::fprintf(stderr, "%s\n", e.what());
   return 1;
