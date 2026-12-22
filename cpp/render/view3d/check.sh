@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# Hardware validation first. Only the explicit card-cost job then
-# measures; never inherit cost, sharding or a software executor.
+# Hardware validation first. Only the explicit tail and card-cost jobs
+# then measure; never inherit cost, churn, sharding or a software executor.
 unset PALLADION_GPU_HANG_TESTS PALLADION_GPU_FRAME_CHURN PALLADION_GPU_PIPELINED_RATE \
   PALLADION_GPU_NO_VALIDATION PALLADION_GPU_API_VALIDATION_ONLY PALLADION_GPU_COST \
   PALLADION_GPU_MUTATIONS PALLADION_GPU_EXECUTOR PALLADION_VIEW_TIMING \
@@ -26,6 +26,7 @@ case "${3-pixels}" in
   requested) cases=(RequestedViews) ;;
   colour) cases=(LargeColour) ;;
   cards|card-cost) cases=(CardCost) ;;
+  tail) cases=(ParallelTail ParallelTailLarge) ;;
   cycle) cases=(RecycledViews) ;;
   learn) cases=(LearnedViews) ;;
   *) echo "n4-view3d: unknown job" >&2; exit 2 ;;
@@ -46,17 +47,22 @@ for test in "${cases[@]}"; do
       }'
 done
 
-if [[ ${3-} == card-cost ]]; then
+case "${3-pixels}" in
+  tail) cost=ParallelTail ;;
+  card-cost) cost=CardCost ;;
+  *) cost= ;;
+esac
+if [[ -n $cost ]]; then
   # check.sh and the battery run in separate processes: no validation
   # environment from the first device can leak into the cost device.
   unset GTEST_FILTER
   mkdir -p "$2/cost"
-  # NVIDIA's utilization sample looks back across validation's exit.
+  # The NVIDIA utilization sample can still include the validation run.
   # Let that interval expire before (not instead of) the quiet check.
   if [[ $PALLADION_GATE_HOST == l4 ]]; then sleep 2; fi
   tools/measure --quiet-gpu env PALLADION_GPU_EXECUTOR="$PALLADION_BATTERY_EXECUTORS" \
     PALLADION_REQUIRE_GPU=1 PALLADION_GPU_NO_VALIDATION=1 PALLADION_VIEW_TIMING=1 \
-    PALLADION_GPU_ARTIFACTS="$2/cost" "$1" --gtest_filter=ViewCost.CardCost \
+    PALLADION_GPU_ARTIFACTS="$2/cost" "$1" --gtest_filter="ViewCost.$cost" \
     --gtest_repeat=1 --gtest_fail_if_no_test_selected 2>&1 | tee "$2/cost.log"
-  grep -q '^\[       OK \] ViewCost\.CardCost ' "$2/cost.log"
+  grep -q "^\[       OK \] ViewCost\.$cost " "$2/cost.log"
 fi

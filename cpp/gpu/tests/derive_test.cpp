@@ -164,7 +164,7 @@ TEST(Lowering, EveryStageBitIsClassifiedAsTransferOrNot) {
     } classified[] = {
         {kStageCompute, false},     {kStageVertex, false}, {kStageFragment, false}, {kStageColorTarget, false},
         {kStageDepthTarget, false}, {kStageCopy, true},    {kStageIndirect, false}, {kStageTile, false},
-        {detail::kStageHost, false},
+        {detail::kStageHost, false}, {kStageIndex, false},
     };
     uint32_t all = 0, transfer = 0;
     for (const auto& c : classified) {
@@ -172,7 +172,7 @@ TEST(Lowering, EveryStageBitIsClassifiedAsTransferOrNot) {
         all |= c.bit;
         if (c.transfer) transfer |= c.bit;
     }
-    EXPECT_EQ(all, kStagesPhase1 | detail::kStageHost)
+    EXPECT_EQ(all, kStagesPhase1 | detail::kStageHost | kStageIndex)
         << "a stage bit is defined and not classified here: classify it as a transfer stage or not, and add a transfer "
            "stage to kTransferStages (derive.h)";
     EXPECT_EQ(transfer, detail::kTransferStages);
@@ -372,6 +372,37 @@ TEST(Shape, EqualExactlyWhenTheDerivationsInputsAre) {
     }
     EXPECT_GT(equal, 1000u);
     EXPECT_GT(unequal, 1000u);
+}
+
+// The upload dependency of a range allocated ResidentUsage::Index reaches the index fetch, and only its: without the
+// mark the dependency is, on both APIs and in both modes, what it was before the usage existed (written out here), and
+// the Oracle's full dependency is the same either way. Under Mutation::Upload there is none either way.
+TEST(Lowering, OnlyAnIndexRangesUploadReachesTheIndexFetch) {
+    using namespace detail;
+    const Dep before{kStageCopy, kAccCopyWrite, kStagesAll, kAccDevice & ~kAccWrites};
+    for (Api api : {Api::Vulkan, Api::Metal}) {
+        std::vector<Command> bytes, index, oracleBytes, oracleIndex, mutBytes, mutIndex;
+        lowerUploadBatch(bytes, api, SyncMode::Derived, Mutation::None);
+        lowerUploadBatch(index, api, SyncMode::Derived, Mutation::None, true);
+        lowerUploadBatch(oracleBytes, api, SyncMode::Oracle, Mutation::None);
+        lowerUploadBatch(oracleIndex, api, SyncMode::Oracle, Mutation::None, true);
+        lowerUploadBatch(mutBytes, api, SyncMode::Derived, Mutation::Upload);
+        lowerUploadBatch(mutIndex, api, SyncMode::Derived, Mutation::Upload, true);
+        ASSERT_EQ(bytes.size(), 1u);
+        ASSERT_EQ(index.size(), 1u);
+        EXPECT_EQ(bytes[0].barrier.dep, before) << "a Bytes range's upload dependency changed";
+        EXPECT_EQ(index[0].barrier.dep,
+                  (Dep{kStageCopy, kAccCopyWrite, kStagesAll | kStageIndex, (kAccDevice & ~kAccWrites) | kAccIndexRead}));
+        EXPECT_EQ(bytes[0].barrier.kind, index[0].barrier.kind);
+        EXPECT_EQ(oracleBytes, oracleIndex);
+        ASSERT_EQ(oracleBytes.size(), 1u);
+        EXPECT_EQ(oracleBytes[0].barrier.dep, kFullDep);
+        EXPECT_TRUE(mutBytes.empty() && mutIndex.empty());
+    }
+    EXPECT_EQ(transferWaitStages(false), kStagesAll) << "a wait for Bytes ranges' copies changed";
+    EXPECT_EQ(transferWaitStages(true), kStagesAll | kStageIndex);
+    EXPECT_EQ(accessOf(kStageIndex, true, false), kAccIndexRead);
+    EXPECT_EQ(accessOf(kStageIndex, false, true), 0u) << "an index fetch writes nothing";
 }
 
 }  // namespace

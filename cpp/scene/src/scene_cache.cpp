@@ -1,6 +1,5 @@
 #include "palladion/scene/scene_cache.h"
 
-#include <bit>
 #include <chrono>
 #include <vector>
 
@@ -10,23 +9,10 @@ namespace palladion::scene {
 
 namespace {
 
-/// The runtime-input values a scene is opened with: the caller's, or, when it gives none, each
-/// slot's default from the package (as SceneEvaluator::create resolves them), so an implicit and an
-/// explicit default are one key.
-std::vector<double> resolved_inputs(const ir::Container& c, const OpenOptions& options) {
-  if (!options.inputs.empty()) return options.inputs;
-  std::vector<double> out;
-  if (const auto* slots = c.package()->runtime_inputs())
-    for (flatbuffers::uoffset_t i = 0; i < slots->size(); ++i) out.push_back(slots->Get(i)->default_value());
-  return out;
-}
-
-/// The cache's key: the package hash, the resolved runtime-input values by their bits, and the
-/// options.
-ir::Hash key_of(const ir::Hash& package, const std::vector<double>& inputs, const OpenOptions& options) {
-  Encoder h("palladion.scene.opened-scene.v1");
-  h.hash(package).u8(options.every_step_varies ? 1 : 0).count(inputs);
-  for (double v : inputs) h.u64(std::bit_cast<std::uint64_t>(v));
+/// The cache's key: the package hash and the options that change the opened scene.
+ir::Hash key_of(const ir::Hash& package, const OpenOptions& options) {
+  Encoder h("palladion.scene.opened-scene.v2");
+  h.hash(package).u8(options.every_step_varies ? 1 : 0);
   return h.done();
 }
 
@@ -60,7 +46,7 @@ std::shared_ptr<const OpenedScene> SceneCache::open(std::span<const std::uint8_t
     if (out) ++counts_.opened;
     return out;
   }
-  return lookup_or_open(container->package_hash, resolved_inputs(*container, options), bytes, diagnostics, options);
+  return lookup_or_open(container->package_hash, bytes, diagnostics, options);
 }
 
 std::shared_ptr<const OpenedScene> SceneCache::open(const ir::Container& verified, ir::Diagnostics& diagnostics,
@@ -70,11 +56,10 @@ std::shared_ptr<const OpenedScene> SceneCache::open(const ir::Container& verifie
     std::lock_guard lock(mutex_);
     counts_.last_verify_ms = 0;
   }
-  return lookup_or_open(verified.package_hash, resolved_inputs(verified, options), verified.file, diagnostics, options);
+  return lookup_or_open(verified.package_hash, verified.file, diagnostics, options);
 }
 
 std::shared_ptr<const OpenedScene> SceneCache::lookup_or_open(const ir::Hash& package,
-                                                              const std::vector<double>& inputs,
                                                               std::span<const std::uint8_t> bytes,
                                                               ir::Diagnostics& diagnostics,
                                                               const OpenOptions& options) {
@@ -87,7 +72,7 @@ std::shared_ptr<const OpenedScene> SceneCache::lookup_or_open(const ir::Hash& pa
     if (out) ++counts_.opened;
     return out;
   }
-  const ir::Hash key = key_of(package, inputs, options);
+  const ir::Hash key = key_of(package, options);
   std::shared_ptr<Opening> opening;
   {
     std::lock_guard lock(mutex_);

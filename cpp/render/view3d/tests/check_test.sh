@@ -5,7 +5,7 @@ set -euo pipefail
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cp "$(dirname "$0")/../check.sh" "$tmp/check.sh"
-mkdir -p "$tmp/cpp/gpu/testkit"
+mkdir -p "$tmp/cpp/gpu/testkit" "$tmp/tools"
 cd "$tmp"
 export TMPDIR="$tmp"
 export MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 VK_INSTANCE_LAYERS=bad VK_DRIVER_FILES=bad
@@ -28,30 +28,32 @@ if [[ $mode == skip ]]; then echo "[  SKIPPED ] $GTEST_FILTER"; exit 0; fi
 if [[ $mode == other ]]; then echo "[       OK ] ViewControl.Other"; exit 0; fi
 echo "[       OK ] $GTEST_FILTER (3 ms)"
 STUB
-chmod +x cpp/gpu/testkit/run_battery.sh stub
-mkdir tools
-cat > tools/measure <<'MEASURE'
+cat > tools/measure <<'STUB'
 #!/usr/bin/env bash
 set -eu
 [[ $1 == --quiet-gpu ]]
 shift
 exec "$@"
-MEASURE
-cat > bin <<'COST'
+STUB
+cat > bin <<'STUB'
 #!/usr/bin/env bash
 set -eu
 [[ $PALLADION_GPU_EXECUTOR == "$expected" && $PALLADION_GPU_NO_VALIDATION == 1 && $PALLADION_VIEW_TIMING == 1 ]]
 [[ -z ${MTL_DEBUG_LAYER-}${MTL_SHADER_VALIDATION-}${VK_DRIVER_FILES-}${GTEST_TOTAL_SHARDS-} ]]
-echo "ViewCost.CardCost" >> calls
-echo "[       OK ] ViewCost.CardCost (4 ms)"
-COST
-chmod +x tools/measure bin
+case $1 in
+  --gtest_filter=ViewCost.ParallelTail|--gtest_filter=ViewCost.CardCost) test=${1#--gtest_filter=} ;;
+  *) exit 1 ;;
+esac
+echo "$test" >> calls
+echo "[       OK ] $test (4 ms)"
+STUB
+chmod +x cpp/gpu/testkit/run_battery.sh stub tools/measure bin
 export PALLADION_GPU_NO_VALIDATION=1 PALLADION_GPU_FRAME_CHURN=1 PALLADION_GPU_PIPELINED_RATE=1 GTEST_TOTAL_SHARDS=2
 export expected mode PALLADION_GATE_HOST
 for PALLADION_GATE_HOST in l4 mac; do
   expected=vulkan
   if [[ $PALLADION_GATE_HOST == mac ]]; then expected=metal; fi
-  for job in pixels cycle learn forecast capacity policy requested colour cards card-cost; do
+  for job in pixels cycle learn forecast capacity policy requested colour cards card-cost tail; do
     for mode in good fail skip other; do
       : > calls
       rc=0
@@ -74,6 +76,12 @@ CASES
         elif [[ $job == cycle ]]; then
           diff -u - calls <<'CASES'
 ViewControl.RecycledViews
+CASES
+        elif [[ $job == tail ]]; then
+          diff -u - calls <<'CASES'
+ViewControl.ParallelTail
+ViewControl.ParallelTailLarge
+ViewCost.ParallelTail
 CASES
         elif [[ $job == colour ]]; then
           diff -u - calls <<'CASES'

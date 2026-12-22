@@ -59,7 +59,7 @@ public:
         return uint32_t(g.passes.size() - 1);
     }
     uint32_t compute(std::initializer_list<U> uses, uint32_t flags = 0) { return pass(PassKind::Compute, uses, flags); }
-    uint32_t render(std::initializer_list<U> uses) { return pass(PassKind::Render, uses); }
+    uint32_t render(std::initializer_list<U> uses, uint32_t flags = 0) { return pass(PassKind::Render, uses, flags); }
     uint32_t copy(uint32_t from, uint32_t to) {
         return pass(PassKind::Copy, {{from, Access::Read, kStageCopy}, {to, Access::Write, kStageCopy}});
     }

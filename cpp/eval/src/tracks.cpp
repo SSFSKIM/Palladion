@@ -68,9 +68,6 @@ class Resolver {
   void conflicts(std::uint32_t t);
   void zero_length_releases(std::uint32_t t);
   void zero_length_steps(std::uint32_t t);
-  /// RUNTIME_INPUT_IN_BAKED_SINK for each resolved clip of `kind` whose start value
-  /// depends on a runtime input (`facts_`'s binding times), naming the clip as `name`.
-  void baked_starts(std::span<const Predecessor> resolved, S::ClipContent kind, const std::string& name);
   /// BAKE_INPUT_UNAVAILABLE for each resolved Spring that starts from a StepClip's end,
   /// directly or through clips that start from the current value (C3 AD13): springs are
   /// baked before step clips.
@@ -78,25 +75,13 @@ class Resolver {
   /// The predecessor, -1 for the base value, or nothing (reported) when ambiguous.
   std::optional<std::int32_t> predecessor(std::uint32_t t, std::uint32_t c);
   void held_ambiguity(std::uint32_t t);
-  /// The runtime input a clip's end value depends on, through its own values and its
-  /// predecessors', or nothing.
-  std::optional<std::uint32_t> input_of_end(std::uint32_t t, std::int32_t c);
-  std::optional<std::uint32_t> input_of(S::Value type, const void* value);
-  std::optional<std::uint32_t> input_of_nodes(std::span<const std::uint32_t> nodes);
-  /// input_of's result for a runtime input reached only through what a value reads of
-  /// another node (facts through reads), which names no slot.
-  static constexpr std::uint32_t kThroughReads = 0xFFFFFFFFu;
-
   const S::ScenePackage& pkg_;
   const S::Composition& comp_;
   std::span<const S::SolvedInterval> solved_;
   ir::Diagnostics& d_;
   FrameGrid grid_;
   EqualSteps equal_;
-  Graph graph_;
-  std::vector<NodeFacts> facts_;
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::int32_t> resolved_;
-  std::map<std::pair<std::uint32_t, std::int32_t>, std::optional<std::uint32_t>> taint_;
 };
 
 std::string Resolver::where(std::uint32_t t, std::uint32_t c) const {
@@ -563,101 +548,6 @@ void Resolver::held_ambiguity(std::uint32_t t) {
   }
 }
 
-std::optional<std::uint32_t> Resolver::input_of_nodes(std::span<const std::uint32_t> nodes) {
-  bool through = false;
-  for (std::uint32_t o : nodes) {
-    if (o >= facts_.size() || !facts_[o].has_runtime_input) continue;
-    std::vector<std::uint32_t> stack{o};  // the first slot it reads
-    std::vector<char> seen(graph_.nodes.size(), 0);
-    while (!stack.empty()) {
-      const std::uint32_t x = stack.back();
-      stack.pop_back();
-      if (seen[x]) continue;
-      seen[x] = 1;
-      if (graph_.nodes[x].op == ExprOp::RuntimeInput) return graph_.nodes[x].index;
-      for (std::uint32_t k : graph_.nodes[x].operands()) stack.push_back(k);
-    }
-    through = true;  // carried by a read (facts through reads): no slot of its own
-  }
-  return through ? std::optional<std::uint32_t>(kThroughReads) : std::nullopt;
-}
-
-std::optional<std::uint32_t> Resolver::input_of(S::Value type, const void* value) {
-  if (type != S::Value::ExprRef || value == nullptr) return std::nullopt;
-  const auto* o = static_cast<const S::ExprRef*>(value)->outputs();
-  if (!o) return std::nullopt;
-  const std::vector<std::uint32_t> outs(o->begin(), o->end());
-  return input_of_nodes(outs);
-}
-
-std::optional<std::uint32_t> Resolver::input_of_end(std::uint32_t t, std::int32_t c) {
-  const auto key = std::make_pair(t, c);
-  if (auto it = taint_.find(key); it != taint_.end()) return it->second;
-  std::optional<std::uint32_t> in;
-  if (c < 0) {  // the base value
-    const S::Node& n = *comp_.nodes()->Get(track(t).node());
-    if (n.properties())
-      for (const S::Property* p : *n.properties())
-        if (p->id() == track(t).property()) in = input_of(p->value_type(), p->value());
-  } else {
-    const S::Clip& cl = clip(t, std::uint32_t(c));
-    auto from_current = [&]() -> std::optional<std::uint32_t> {
-      const auto it = resolved_.find({t, std::uint32_t(c)});
-      return it == resolved_.end() ? std::nullopt : input_of_end(t, it->second);
-    };
-    switch (cl.content_type()) {
-      case S::ClipContent::Tween: {
-        const S::Tween& tw = *cl.content_as_Tween();
-        in = tw.from_type() == S::Value::FromCurrent ? from_current() : input_of(tw.from_type(), tw.from());
-        if (!in) in = input_of(tw.to_type(), tw.to());
-        if (!in && tw.rate() != kNone) {
-          const std::uint32_t r[1] = {tw.rate()};
-          in = input_of_nodes(r);
-        }
-        break;
-      }
-      case S::ClipContent::ExprClip: in = input_of(S::Value::ExprRef, cl.content_as_ExprClip()->value()); break;
-      case S::ClipContent::ProgressClip:
-        in = from_current();
-        if (!in) in = input_of(S::Value::ExprRef, cl.content_as_ProgressClip()->value());
-        break;
-      case S::ClipContent::Spring: {
-        const S::Spring& sp = *cl.content_as_Spring();
-        in = from_current();
-        if (!in) in = input_of(sp.target_type(), sp.target());
-        break;
-      }
-      case S::ClipContent::StepClip:  // C3 AD13: from the current value, then its step
-        in = from_current();
-        if (!in) in = input_of(S::Value::ExprRef, cl.content_as_StepClip()->step());
-        break;
-      default: break;
-    }
-  }
-  taint_[key] = in;
-  return in;
-}
-
-void Resolver::baked_starts(std::span<const Predecessor> resolved, S::ClipContent kind, const std::string& name) {
-  for (const Predecessor& p : resolved) {
-    if (clip(p.track, p.clip).content_type() != kind) continue;
-    const auto slot = input_of_end(p.track, p.predecessor);
-    if (!slot) continue;
-    std::string input = "a runtime input";
-    if (*slot == kThroughReads)
-      input = "a runtime input, read from another node,";
-    else if (pkg_.runtime_inputs() && *slot < pkg_.runtime_inputs()->size() &&
-             pkg_.runtime_inputs()->Get(*slot)->name())
-      input = "runtime input '" + pkg_.runtime_inputs()->Get(*slot)->name()->str() + "'";
-    add(ir::code("RUNTIME_INPUT_IN_BAKED_SINK"), p.track, p.clip,
-        subject(p.track) + ": the " + std::string(S::EnumNameClipContent(kind)) + " at " + where(p.track, p.clip) +
-            " is baked at build from the current value, which depends on " + input + " through " +
-            (p.predecessor < 0 ? std::string("the property's base value")
-                               : where(p.track, std::uint32_t(p.predecessor)) + " and what it starts from") +
-            ". Give the property a value independent of the runtime input before the " + name + ".");
-  }
-}
-
 void Resolver::springs_from_steps(std::span<const Predecessor> resolved) {
   for (const Predecessor& p : resolved) {
     if (clip(p.track, p.clip).content_type() != S::ClipContent::Spring) continue;
@@ -709,36 +599,8 @@ std::optional<std::vector<Predecessor>> Resolver::run() {
   }
   if (d_.items().size() != before) return std::nullopt;
 
-  // A spring's start is baked: it may not depend on a runtime input.
-  std::string error;
-  graph_ = from_schema(comp_.expr());
-  facts_ = validate(graph_, pkg_.runtime_inputs() ? pkg_.runtime_inputs()->size() : 0, error);
-  baked_starts(out, S::ClipContent::Spring, "spring");
   springs_from_steps(out);
   if (d_.items().size() != before) return std::nullopt;
-  // A step clip's start is baked too (C3 AD13), and the value it starts from may read the
-  // scene: its binding times are taken through reads.
-  if (std::any_of(out.begin(), out.end(), [&](const Predecessor& p) {
-        return clip(p.track, p.clip).content_type() == S::ClipContent::StepClip;
-      })) {
-    // Validation refused any malformed read or cycle of reads already, so a refusal here is a
-    // defect: the check fails rather than take facts without reads, which would let a runtime
-    // input reach the start through a read unseen.
-    ir::Diagnostics why;
-    auto through = facts_through_reads(pkg_, graph_, facts_, why);
-    if (!through) {
-      std::string what;
-      for (const ir::Diagnostic& x : why.items()) what += (what.empty() ? "" : "; ") + x.message;
-      d_.add(ir::code("BUILD_INTERNAL"),
-             "track stage: a step clip's start could not take binding times through the scene's reads, which "
-             "validation accepted: " + what + ": a defect of the engine, not of the scene.");
-      return std::nullopt;
-    }
-    facts_ = std::move(*through);
-    taint_.clear();
-    baked_starts(out, S::ClipContent::StepClip, "step clip");
-    if (d_.items().size() != before) return std::nullopt;
-  }
   // Captures (C3 AD7): computations that need one another at one instant.
   if (!check_captures(pkg_, solved_, out, d_)) return std::nullopt;
   return out;
