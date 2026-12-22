@@ -64,10 +64,11 @@ TEST(Captions, ALongNarrationKeepsEveryWordInOrder) {
     holds(cs, 60 * kS);
     EXPECT_EQ(joined(cs), u.text);
     EXPECT_EQ(cs.front().start, 0);
-    // The sentences end captions: none has a full stop in the middle of a line here.
-    ASSERT_EQ(cs.size(), 3u);
+    // The middle sentence is too wide for one caption and breaks at its comma.
+    ASSERT_EQ(cs.size(), 4u);
     EXPECT_EQ(cs[0].lines, std::vector<std::string>{"Take a circle of radius r."});
-    EXPECT_EQ(cs[2].lines, std::vector<std::string>{"Its area is pi r squared."});
+    EXPECT_EQ(cs[1].lines, std::vector<std::string>{"Unroll its thin rings into a triangle,"});
+    EXPECT_EQ(cs[3].lines, std::vector<std::string>{"Its area is pi r squared."});
 }
 
 TEST(Captions, StartAndEndFollowTheWordsOnTheTimeline) {

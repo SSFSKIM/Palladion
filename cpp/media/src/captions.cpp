@@ -165,11 +165,13 @@ std::vector<Caption> captionsOf(std::span<const Utterance> utterances, int64_t v
                 if (j < n) {
                     static constexpr double kEnd[] = {3, 1, 0};  // by Break: after a word, a clause, a sentence
                     const double pause = double(ps[j].t0 - ps[j - 1].t1) / kFlicksPerSecond;
-                    cost += std::max(0.0, kEnd[ps[j - 1].after] - 2 * std::clamp(pause, 0.0, 1.0));
+                    cost += std::max(0.0, kEnd[ps[j - 1].after] - 3 * std::clamp(pause, 0.0, 1.0));
                 }
                 for (size_t k = i; k + 1 < j; ++k) {
-                    if (ps[k].after == kSentence) cost += 0.75;                         // a sentence ends inside it
-                    if (ps[k + 1].t0 - ps[k].t1 > kFlicksPerSecond) cost += 2;           // it spans a silence
+                    if (ps[k].after == kSentence) cost += 1.5;  // a sentence ends inside it: only to save a caption too short to read
+                    // It spans a silence.
+                    const double pause = double(ps[k + 1].t0 - ps[k].t1) / kFlicksPerSecond;
+                    if (pause > 1) cost += 2 * pause;
                 }
                 if (ps[j - 1].t1 - ps[i].t0 < o.shortest) cost += 1;  // gone before it is read
                 if (cost + best[j] < best[i]) best[i] = cost + best[j], next[i] = j;

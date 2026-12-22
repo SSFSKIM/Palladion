@@ -16,6 +16,13 @@ namespace {
 
 constexpr int64_t kS = kFlicksPerSecond;
 
+Stem stem(std::string file, int64_t start) {
+    Stem s;
+    s.file = std::move(file);
+    s.start = start;
+    return s;
+}
+
 struct Assembly : ::testing::Test {
     fs::path dir;
     void SetUp() override {
@@ -66,7 +73,7 @@ struct Assembly : ::testing::Test {
     }
     std::vector<float> sound(const std::string& file) {
         const RunResult r = run(pinnedTool("ffmpeg"), {"-hide_banner", "-loglevel", "error", "-i", file, "-map", "0:a:0",
-                                                       "-ac", "1", "-ar", "48000", "-f", "f32le", "-"});
+                                                       "-af", "pan=mono|c0=c0", "-ar", "48000", "-f", "f32le", "-"});
         EXPECT_EQ(r.status, 0) << r.err;
         std::vector<float> s(r.out.size() / 4);
         std::memcpy(s.data(), r.out.data(), s.size() * 4);
@@ -109,7 +116,8 @@ TEST_F(Assembly, LosslessChunksJoinToTheirOwnFramesAt29_97) {
 
 TEST_F(Assembly, SoundSitsOnItsSampleInBothContainers) {
     // Clicks at 0.5 s and at 2.75 s, from takes at two rates; the picture lasts 3 s.
-    const std::vector<Stem> stems = {{click("one.wav", 24000, 0.4), kS / 2}, {click("two.wav", 48000, 0.4), 11 * kS / 4}};
+    const std::vector<Stem> stems = {stem(click("one.wav", 24000, 0.4), kS / 2),
+                                     stem(click("two.wav", 48000, 0.4), 11 * kS / 4)};
     Mix m;
     std::string error;
     ASSERT_TRUE(mix(stems, 3 * kS, {}, &m, &error)) << error;
@@ -130,6 +138,7 @@ TEST_F(Assembly, SoundSitsOnItsSampleInBothContainers) {
         ASSERT_GE(s.size(), 144000u);
         EXPECT_NEAR(double(loudest(s, 0, 72000)), 24000, 1) << ext;
         EXPECT_NEAR(double(loudest(s, 72000, 144000)), 132000, 1) << ext;
+        if (mkv) EXPECT_NEAR(s[24000], m.samples[24000], 1e-4) << "as loud as the mix";
     }
 }
 
@@ -139,7 +148,10 @@ TEST_F(Assembly, TheMixIsTheSumAtOneGain) {
     ASSERT_EQ(r.status, 0) << r.err;
     Mix one, two, faded;
     std::string error;
-    const Stem a{at("t.wav"), 0}, b{at("t.wav"), kS, kS / 2, -6};
+    const Stem a = stem(at("t.wav"), 0);
+    Stem b = stem(at("t.wav"), kS);
+    b.duration = kS / 2;
+    b.gainDb = -6;
     Stem c = b;
     c.fadeIn = c.fadeOut = kS / 10;
     ASSERT_TRUE(mix({a}, 3 * kS, {}, &one, &error)) << error;
@@ -198,7 +210,7 @@ TEST_F(Assembly, RefusalsNameTheirCauseAndLeaveTheOldFile) {
     Mix m;
     EXPECT_FALSE(mix({{at("gone.wav"), 0, 0, 0, 0, 0, "narration \"intro\""}}, kS, {}, &m, &error));
     EXPECT_NE(error.find("narration \"intro\""), std::string::npos) << error;
-    EXPECT_FALSE(mix({{a, 0}}, kS, {}, &m, &error)) << "a file with no sound";
+    EXPECT_FALSE(mix({stem(a, 0)}, kS, {}, &m, &error)) << "a file with no sound";
 }
 
 // 29.97 fps: a frame is 1601.6 samples, so neither a start nor the end falls on one.
@@ -206,7 +218,7 @@ TEST_F(Assembly, FramesThatAreNotWholeSamplesRoundOnceEach) {
     const int64_t frame = kS * 1001 / 30000;
     Mix m;
     std::string error;
-    ASSERT_TRUE(mix({{click("one.wav", 48000, 0.2), 1003 * frame}}, 1024 * frame, {}, &m, &error)) << error;
+    ASSERT_TRUE(mix({stem(click("one.wav", 48000, 0.2), 1003 * frame)}, 1024 * frame, {}, &m, &error)) << error;
     EXPECT_EQ(m.frames(), 1640038u);  // 1024 x 1601.6 = 1640038.4
     EXPECT_EQ(loudest(m.samples, 0, m.frames()), 1606405u);  // 1003 x 1601.6 = 1606404.8
     AssemblyRequest q;

@@ -119,8 +119,11 @@ double limit(std::span<float> s, uint32_t channels, double gain, double ceiling)
     const double release = 1 - std::exp(-1.0 / (0.050 / 3 * kMixRate));
     const auto need = [&](size_t i) { return peak[i] > ceiling ? ceiling / peak[i] : 1.0; };
     std::deque<size_t> low;  // indices of rising needed gains, the window's minimum first
-    std::vector<double> held(kAhead, 1.0);
-    double state = 1, sum = double(kAhead), lowest = 1;
+    // Before the track the gain already stands where its first samples need it.
+    double state = 1, lowest = 1;
+    for (size_t i = 0; i < std::min(n, kAhead); ++i) state = std::min(state, need(i));
+    std::vector<double> held(kAhead, state);
+    double sum = state * double(kAhead);
     size_t seen = 0;
     for (size_t i = 0; i < n; ++i) {
         for (; seen < n && seen < i + kAhead; ++seen) {

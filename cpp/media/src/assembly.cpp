@@ -255,9 +255,11 @@ bool assemble(const AssemblyRequest& q, std::string* error) {
     args.insert(args.end(), {"-map", "0:v:0", "-c:v", "copy", "-bsf:v", "setts=pts='" + at + "':dts='" + at + "'"});
     if (q.audio) {
         args.insert(args.end(), {"-map", "1:a:0"});
-        // Two channels always: the one-channel form is what some players put on one side only.
-        if (matroska) args.insert(args.end(), {"-c:a", "flac", "-sample_fmt", "s32", "-ac", "2"});
-        else args.insert(args.end(), {"-c:a", "aac", "-b:a", "192k", "-ac", "2"});
+        // Two channels always: the one-channel form is what some players put on one side only. The one is copied, where
+        // ffmpeg's own up-mix would take 3 dB off it.
+        if (q.audio->channels == 1) args.insert(args.end(), {"-af", "pan=stereo|c0=c0|c1=c0"});
+        if (matroska) args.insert(args.end(), {"-c:a", "flac", "-sample_fmt", "s32"});
+        else args.insert(args.end(), {"-c:a", "aac", "-b:a", "192k"});
     }
     if (matroska) {
         args.insert(args.end(), {"-f", "matroska"});

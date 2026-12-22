@@ -47,7 +47,7 @@ TEST(Loudness, AgreesWithFfmpegsMeter) {
         const RunResult r = run(pinnedTool("ffmpeg"),
                                 {"-hide_banner", "-nostats", "-f", "f32le", "-ar", "48000", "-ch_layout",
                                  channels == 1 ? "mono" : "stereo", "-i", file, "-af",
-                                 "aformat=channel_layouts=stereo,ebur128=peak=true:framelog=quiet", "-f", "null", "-"});
+                                 std::string(channels == 1 ? "pan=stereo|c0=c0|c1=c0," : "") + "ebur128=peak=true:framelog=quiet", "-f", "null", "-"});
         ASSERT_EQ(r.status, 0) << r.err;
         const Loudness l = measure(s, channels);
         EXPECT_NEAR(l.integrated, number(r.err, "I:"), 0.1) << channels;
