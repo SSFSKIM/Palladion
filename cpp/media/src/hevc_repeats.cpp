@@ -130,12 +130,12 @@ struct HevcRepeats::Impl {
     // The part's.
     bool open = false, opened = false;  // opened: it has a picture
     HevcRepeatPart part;
-    int64_t spacing = 0;  // 0: pictures after a run move up; otherwise every number is multiplied by it
+    int64_t spacing = 0;  // 0: pictures after a run move up; otherwise what every distance is multiplied by
     std::array<const Sps*, 16> sps{};
     std::array<const Pps*, 64> pps{};
     uint32_t encoderBits = 0, orderBits = 0;  // the picture order field's width in the encoder's stream and in ours
     OrderCounter encoderCounter, ourCounter;
-    int64_t shift = 0, gap = 1;  // what runs have added since the key frame; the last distance between two pictures
+    int64_t gap = 1;             // the last distance between two of the encoder's pictures
     std::vector<Order> kept;     // the decoded picture buffer behind the last picture: what the next may refer to
 
     // The last encoded picture, whose repeats wait for the next one.
@@ -444,19 +444,18 @@ struct HevcRepeats::Impl {
         if (!fresh) gap = order.encoder - held.order.encoder;
         if (!writeRun(spacing ? 1 : gap, fresh ? nullptr : &h.refs)) return false;
         if (fresh) {
-            shift = 0;
-            encoderCounter.anchor = ourCounter.anchor = 0;
-        } else if (!spacing) {
-            shift += held.repeats * gap;
+            // A key frame's number is its low bits alone, which only matter as the start the later ones count from.
+            order.ours = ourCounter.low(order.encoder * std::max<int64_t>(spacing, 1));
+        } else {
+            order.ours = held.order.ours + gap * (spacing ? spacing : int64_t(held.repeats) + 1);
+            if (h.refs.nBefore) {
+                const Order& oldest = *find(order.encoder + h.refs.before[h.refs.nBefore - 1].delta);
+                if (order.ours - oldest.ours > kMaxOrderDistance)
+                    return fail(HevcRefusal::RunTooLong, "a picture after a run refers to one farther back than a "
+                                                         "reference can reach: start a new key frame inside the run");
+            }
+            if (!derives(ourCounter.low(order.ours), order.ours)) return false;
         }
-        order.ours = spacing ? order.encoder * spacing : order.encoder + shift;
-        if (!fresh && h.refs.nBefore) {
-            const Order& oldest = *find(order.encoder + h.refs.before[h.refs.nBefore - 1].delta);
-            if (order.ours - oldest.ours > kMaxOrderDistance)
-                return fail(HevcRefusal::RunTooLong, "a picture after a run refers to one farther back than a reference "
-                                                     "can reach: start a new key frame inside the run");
-        }
-        if (!derives(ourCounter.low(order.ours), order.ours)) return false;
 
         std::shared_ptr<const Configuration> configuration;
         if (repeats && !(configuration = configurationOf(p))) return false;
@@ -519,7 +518,6 @@ struct HevcRepeats::Impl {
         sps.fill(nullptr);
         pps.fill(nullptr);
         encoderBits = orderBits = 0;
-        shift = 0;
         gap = 1;
         kept.clear();
         held = {};

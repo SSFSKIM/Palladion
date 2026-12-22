@@ -22,9 +22,10 @@ constexpr uint8_t kRangeLps[64][4] = {
     {11, 13, 15, 18},     {10, 12, 15, 17},     {10, 12, 14, 16},     {9, 11, 13, 15},      {9, 11, 12, 14},
     {8, 10, 12, 14},      {8, 9, 11, 13},       {7, 9, 11, 12},       {7, 9, 10, 12},       {7, 8, 10, 11},
     {6, 8, 9, 11},        {6, 7, 9, 10},        {6, 7, 8, 9},         {2, 2, 2, 2}};
-constexpr uint8_t kNextLps[64] = {0,  0,  1,  2,  2,  4,  4,  5,  6,  7,  8,  9,  9,  11, 11, 12, 13, 13, 15, 15, 16, 16,
-                                  18, 18, 19, 19, 21, 21, 22, 22, 23, 24, 24, 25, 26, 26, 27, 27, 28, 29, 29, 30, 30, 30,
-                                  31, 32, 32, 33, 33, 33, 34, 34, 35, 35, 35, 36, 36, 36, 37, 37, 37, 38, 38, 63};
+constexpr uint8_t kNextLps[64] = {0,  0,  1,  2,  2,  4,  4,  5,  6,  7,  8,  9,  9,  11, 11, 12,
+                                  13, 13, 15, 15, 16, 16, 18, 18, 19, 19, 21, 21, 22, 22, 23, 24,
+                                  24, 25, 26, 26, 27, 27, 28, 29, 29, 30, 30, 30, 31, 32, 32, 33,
+                                  33, 33, 34, 34, 35, 35, 35, 36, 36, 36, 37, 37, 37, 38, 38, 63};
 
 struct Context {
     uint8_t state = 0;
@@ -260,7 +261,8 @@ bool SkipSlice::build(const Sps& s, const Pps& p, CtbRegion region, uint32_t ord
     return true;
 }
 
-void SkipSlice::writeHeader(std::vector<uint8_t>& out, uint32_t orderLsb, const RefSet& refs, uint8_t temporalId) const {
+void SkipSlice::writeHeader(std::vector<uint8_t>& out, uint32_t orderLsb, const RefSet& refs,
+                            uint8_t temporalId) const {
     BitWriter w(out);
     w.u(16, uint32_t(kTrailR) << 9 | (temporalId + 1u));
     w.flag(true);  // the picture's first slice

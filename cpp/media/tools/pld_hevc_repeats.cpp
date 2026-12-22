@@ -64,7 +64,8 @@ double seconds() {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-// The least time of several passes over the stream, a frame `frames` or repeats `repeats` at a time.
+// The least time of several passes over the stream: without a run, with one behind the first frame, and with a long one
+// behind the last.
 int time(const std::vector<Bytes>& units, HevcRepeatPart part) {
     size_t written = 0;
     const auto take = [&](const HevcAccessUnit& u) {
@@ -75,7 +76,8 @@ int time(const std::vector<Bytes>& units, HevcRepeatPart part) {
     getloadavg(load, 1);
     size_t bytes = 0;
     for (const Bytes& u : units) bytes += u.size();
-    std::printf("%zu frames, %.0f bytes each; load %.1f\n", units.size(), double(bytes) / double(units.size()), load[0]);
+    std::printf("%zu frames, %.0f bytes each; load %.1f\n", units.size(), double(bytes) / double(units.size()),
+                load[0]);
 
     struct Row {
         const char* what;
@@ -83,7 +85,7 @@ int time(const std::vector<Bytes>& units, HevcRepeatPart part) {
         double best = 1e9;
         uint64_t made = 0, allocations = 0;
     };
-    constexpr uint32_t kRun = 20000;
+    constexpr uint32_t kRun = 5000;
     Row rows[] = {{"passed on", 0, 0}, {"new headers", 1, 0}, {"repeats", 0, kRun}};
     HevcRepeats w(take);
     if (part.longestRun) part.longestRun = kRun;
@@ -124,8 +126,8 @@ int time(const std::vector<Bytes>& units, HevcRepeatPart part) {
             if (!fresh.endPart()) return fail(fresh);
             if (n) repeat = data;
         }
-    std::printf("%-12s %8.1f us once; a repeat is %zu bytes (%zu written in all)\n", "skip slice", (with - without) * 1e6,
-                repeat, written);
+    std::printf("%-12s %8.1f us once; a repeat is %zu bytes (%zu written in all)\n", "skip slice",
+                (with - without) * 1e6, repeat, written);
     return 0;
 }
 

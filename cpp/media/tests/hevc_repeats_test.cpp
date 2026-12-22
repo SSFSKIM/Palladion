@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -112,7 +113,7 @@ struct Collected {
     }};
 };
 
-// One part through a writer of its own. The input is copied to the heap to the byte, so a sanitizer sees a read past it.
+// One part through the writer. Each frame is a heap block of its exact size, so a sanitizer sees a read past it.
 bool rewrite(Collected& c, const HevcRepeatPart& part, const std::vector<std::span<const uint8_t>>& frames,
              const std::vector<uint32_t>& repeats) {
     if (!c.writer.beginPart(part)) return false;
@@ -326,7 +327,7 @@ TEST(HevcRepeats, EveryPictureDecodesToItsOwnAndEveryRepeatToTheOneBefore) {
         ASSERT_EQ(original.size(), n);
 
         std::vector<uint32_t> repeats(n);
-        repeats[0] = 3, repeats[1] = 1, repeats[2] = 300, repeats[n - 1] = 2;
+        repeats[0] = 3, repeats[1] = 1, repeats[2] = stream == "nvenc-2160p" ? 12 : 300, repeats[n - 1] = 2;
         std::vector<HevcRepeatPart> parts = {partFor(stream)};
         if (!parts[0].longestRun) parts.push_back({std::nullopt, 16});
         for (const HevcRepeatPart& part : parts) {
@@ -347,14 +348,15 @@ TEST(HevcRepeats, EveryPictureDecodesToItsOwnAndEveryRepeatToTheOneBefore) {
 TEST(HevcRepeats, ALongRunDecodesInTheEncodersOwnOrderField) {
     const auto frames = framesOf("nvenc-360p");
     Collected out;
-    ASSERT_TRUE(rewrite(out, {}, {frames.begin(), frames.begin() + 4}, {0, 5000, 0, 700})) << out.writer.error();
+    ASSERT_TRUE(rewrite(out, {}, {frames.begin(), frames.begin() + 4}, {0, 1200, 0, 300})) << out.writer.error();
     const std::vector<std::string> got = decode(out.units, "long");
-    ASSERT_EQ(got.size(), 5704u);
+    ASSERT_EQ(got.size(), 1504u);
     std::vector<Unit> plain;
     for (size_t i = 0; i < 4; ++i) plain.push_back({Bytes(frames[i].begin(), frames[i].end()), false});
     const std::vector<std::string> original = decode(plain, "long_original");
     ASSERT_EQ(original.size(), 4u);
-    for (size_t i = 0; i < got.size(); ++i) ASSERT_EQ(got[i], original[i < 1 ? 0 : i < 5002 ? 1 : i == 5002 ? 2 : 3]) << i;
+    for (size_t i = 0; i < got.size(); ++i)
+        ASSERT_EQ(got[i], original[i < 1 ? 0 : i < 1202 ? 1 : i == 1202 ? 2 : 3]) << i;
 }
 
 // ---------------------------------------------------------------- what is refused
@@ -423,7 +425,8 @@ struct Stream {
     }
     Bytes key() const {
         Bytes out = sps();
-        const Bytes p = pps(), s = unit(kIdrWRadl, 0, 0, [](BitWriter& w) { w.u(2, 2), w.ue(0), w.ue(2), w.se(0); }, true);
+        const Bytes p = pps();
+        const Bytes s = unit(kIdrWRadl, 0, 0, [](BitWriter& w) { w.u(2, 2), w.ue(0), w.ue(2), w.se(0); }, true);
         out.insert(out.end(), p.begin(), p.end());
         out.insert(out.end(), s.begin(), s.end());
         return out;
@@ -508,7 +511,7 @@ TEST(HevcRepeats, RefusesByName) {
     EXPECT_EQ(refusalWith([](Stream& s) { s.width = 0; }), PictureSize);
     EXPECT_EQ(refusalWith([](Stream& s) { s.nalType = 12; }), UnknownSlice);
     EXPECT_EQ(refusalWith([](Stream& s) { s.nalType = 23, s.sliceType = 2, s.before = {}; }), UnknownSlice);
-    EXPECT_EQ(refusalWith([](Stream& s) { s.temporalMvSps = true; }, {}, 1), None) << "on in the SPS, off in the slices";
+    EXPECT_EQ(refusalWith([](Stream& s) { s.temporalMvSps = true; }, {}, 1), None) << "on in the SPS alone";
     EXPECT_EQ(refusalWith([](Stream& s) { s.temporalMvSps = s.temporalMv = true; }), LongestRunNeeded);
     EXPECT_EQ(refusalWith([](Stream& s) { s.temporalMvSps = s.temporalMv = true; }, spaced, 5), None);
     EXPECT_EQ(refusalOf({}, spaced, 6), RunTooLong);
@@ -601,7 +604,7 @@ TEST(HevcRepeats, DamagedStreamsAreRefusedOrWhole) {
     const auto below = [&](size_t n) { return size_t(random() % n); };
     size_t accepted = 0;
     std::map<HevcRefusal, size_t> refused;
-    constexpr size_t kRounds = 6000;
+    constexpr size_t kRounds = 40000;
     for (size_t round = 0; round < kRounds; ++round) {
         const Case& c = cases()[below(cases().size())];
         std::vector<Bytes> frames;

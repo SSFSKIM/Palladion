@@ -3,13 +3,13 @@
 //
 // The writer sits between a hardware encoder and its file and works on the encoder's bytes alone: it decodes nothing,
 // and holds no device, encoder or file. It is given one encoded frame at a time with the number of frames that repeat
-// it, and hands on one access unit for every frame, in frame order: the encoder's own, then its repeats. A repeat is a P picture
-// whose every block is skipped with zero motion, so it decodes to exactly the picture before it. The encoder's later
-// pictures, up to the next key frame, get a new picture order count and reference set in their slice headers, and their
-// slice data is passed on by reference, never copied.
+// it, and hands on one access unit for every frame, in frame order: the encoder's own, then its repeats. A repeat is a
+// P picture whose every block is skipped with zero motion, so it decodes to exactly the picture before it. The
+// encoder's later pictures, up to the next key frame, get a new picture order count and reference set in their slice
+// headers, and their slice data is passed on by reference, never copied.
 //
 // What it accepts: I and P pictures in output order with one active reference picture, any number of slices, each part
-// opening with a key frame. Anything else is refused by name (HevcRefusal), and nothing more is written after a refusal.
+// opening with a key frame. Anything else is refused by name (HevcRefusal), and nothing more is written after that.
 //
 // The reference is the ledger 2026-12-22-c7-repeat-pictures-decoders and hevc.py beside it: the writer's NAL units are
 // hevc.py's, byte for byte. Between them the encoder's own start codes are kept, where hevc.py writes four-byte ones.
@@ -93,9 +93,9 @@ public:
     HevcRepeats& operator=(const HevcRepeats&) = delete;
 
     bool beginPart(const HevcRepeatPart& = {});
-    // One encoded frame in Annex B, and how many frames repeat it. The encoder's picture is written before this returns;
-    // its repeats are written by the next frame() or endPart(), because a repeat must keep the pictures the encoder's
-    // next one refers to.
+    // One encoded frame in Annex B, and how many frames repeat it. The encoder's picture is written before this
+    // returns; its repeats are written by the next frame() or endPart(), because a repeat must keep the pictures the
+    // encoder's next one refers to.
     bool frame(std::span<const uint8_t> annexB, uint32_t repeats);
     bool endPart();
 

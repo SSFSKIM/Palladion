@@ -88,7 +88,8 @@ def encoder_cases():
         patterns = {"ends": first_and_last, "inside": inside, "none": [0] * n}
         for pattern, repeats in patterns.items():
             if name.startswith("x265"):
-                lines += case(f"{name}/{pattern}", name + ".hevc", 0, units, repeats, 300, 0)
+                # The reference spaces nothing in a stream without a run, so such a part is opened for none.
+                lines += case(f"{name}/{pattern}", name + ".hevc", 0, units, repeats, 300 if any(repeats) else 0, 0)
             else:
                 for bits in (0, 16):
                     lines += case(f"{name}/{pattern}/bits-{bits}", name + ".hevc", 0, units, repeats, None, bits)
@@ -229,9 +230,9 @@ class Synthetic:
         vui = self.b()
         w.flag(vui)
         if vui:
-            for present, write in ((self.b(), lambda: (w.u(8, 255), w.u(32, 0x00010001))), (self.b(), lambda: w.flag(1)),
-                                   (self.b(), lambda: (w.u(4, 10), w.flag(1), w.u(24, 0x010D01))),
-                                   (self.b(), lambda: (w.ue(1), w.ue(1)))):
+            for write in (lambda: (w.u(8, 255), w.u(32, 0x00010001)), lambda: w.flag(1),
+                          lambda: (w.u(4, 10), w.flag(1), w.u(24, 0x010D01)), lambda: (w.ue(1), w.ue(1))):
+                present = self.b()
                 w.flag(present)
                 if present:
                     write()
@@ -388,7 +389,7 @@ class Synthetic:
                     tid = self.sub_layers
                 t = r.choice([1, 1, 1, 0, 2 if tid else 1, 5 if tid else 1])
                 if self.b(0.05):
-                    t = 21
+                    t, tid = 21, 0
             if self.aud:
                 unit.append(bytes([70, tid + 1, 0x50]))
             if key:
@@ -421,8 +422,9 @@ def synthetic_cases(seed, count, file):
         if rnd.random() < 0.1:
             repeats[rnd.randrange(frames)] = 300
         spaced = s.tmvp or rnd.random() < 0.2
-        longest = max(repeats) + rnd.choice([0, 0, 3]) if spaced else None
-        bits = rnd.choice([0, 0, 16] + ([] if spaced else [12]))
+        longest = (max(repeats) + rnd.choice([0, 0, 3]) if any(repeats) else 0) if spaced else None
+        # Never narrower than the encoder's: the reference then narrows a stream without a run, and no other.
+        bits = rnd.choice([0, 0, 16] + ([12] if not spaced and s.lsb_bits <= 12 else []))
         try:
             lines += case(f"synthetic-{seed}-{i - 1}", file, len(data), units, repeats, longest, bits)
         except (hevc.Unsupported, ValueError) as e:

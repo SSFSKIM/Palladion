@@ -315,6 +315,7 @@ bool parse(std::span<const uint8_t> nal, const ParameterSets& sets, SliceHeader&
     const uint32_t temporal = r.u(3);
     if (!temporal) return fail(Malformed, "a slice's temporal layer is out of range");
     h.temporalId = uint8_t(temporal - 1);
+    if (isKeyFrame(h.type) && h.temporalId) return fail(Malformed, "a key frame in a higher temporal layer");
     h.first = r.flag();
     if (h.type >= 16 && h.type <= 23) r.flag();  // no_output_of_prior_pics_flag
     h.ppsId = r.ue();
