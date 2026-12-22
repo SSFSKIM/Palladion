@@ -56,7 +56,7 @@
 //       Frames a second as threads rise, production beside N1, everything made before the clock;
 //       each worker's memo counts (threads_cmd, below).
 //   pld-scene describe <package> [--steps n] [--threads n] [--block k] [--frames a:b] [--laps n]
-//                      [--no-memo] [--no-gate] [--digests <file>]
+//                      [--no-memo] [--no-formulas] [--no-gate] [--digests <file>]
 //       Describing alone, for a profiler: the frames dealt to the threads in blocks of k (1) as each comes
 //       free, as the frame loop deals them; what a frame cost by part, and with --digests a line per frame,
 //       its digest and the hash of its snapshot's bytes (untimed). (describe_cmd, below)
@@ -113,7 +113,8 @@ Args parse(int argc, char** argv) {
     std::string s = argv[i];
     if (s.rfind("--", 0) == 0) {
       const bool flag = s == "--all-modes" || s == "--every-step" || s == "--no-shortcut" || s == "--no-memo" ||
-                        s == "--empty-memos" || s == "--no-stretch" || s == "--production-only" || s == "--no-gate";
+                        s == "--empty-memos" || s == "--no-stretch" || s == "--production-only" || s == "--no-formulas" ||
+                        s == "--no-gate";
       a.opt[s] = flag || i + 1 >= argc ? "" : argv[++i];
     } else {
       a.pos.push_back(s);
@@ -2089,6 +2090,7 @@ int describe_cmd(const Args& a) {
     std::vector<scene::Worker> workers;
     scene::WorkerOptions options;
     if (a.has("--no-memo")) options.memo_entries = 0;
+    options.formulas = !a.has("--no-formulas");
     options.memo_gate = !a.has("--no-gate");
     for (std::uint32_t k = 0; k < lanes; ++k) workers.emplace_back(opened, options);
     std::atomic<std::int64_t> next{first};
@@ -2097,8 +2099,12 @@ int describe_cmd(const Args& a) {
     const double wall = released_together(lanes, [&](std::uint32_t k) {
       using Clock = std::chrono::steady_clock;
       const auto t0 = Clock::now();
-      for (std::int64_t at; (at = next.fetch_add(block)) < last;)
-        for (std::int64_t f = at; f < std::min(at + block, last); ++f) {
+      std::vector<std::int64_t> asked;
+      for (std::int64_t at; (at = next.fetch_add(block)) < last;) {
+        asked.clear();
+        for (std::int64_t f = at; f < std::min(at + block, last); ++f) asked.push_back(f);
+        workers[k].expect(asked, steps);
+        for (std::int64_t f : asked) {
           ir::Diagnostics x;
           const auto desc = workers[k].describe(f, steps, x);
           if (!desc) ++refused;
@@ -2107,6 +2113,7 @@ int describe_cmd(const Args& a) {
                 std::to_string(f) + (desc ? " " + hex(desc->digest) + " " + hex(ir::blake3(scene::to_snapshot(*desc)))
                                           : " refused " + messages(x));
         }
+      }
       busy[k] = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
     });
     scene::WorkerCounts c;

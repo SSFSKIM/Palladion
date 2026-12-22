@@ -62,6 +62,13 @@ std::vector<OpenedScene::Formula> OpenedScene::formulas() const {
   return out;
 }
 
+const std::shared_ptr<const eval::Formulas>& OpenedScene::Impl::formulas() const {
+  std::call_once(formulas_once, [&] {
+    formulas_made = std::make_shared<const eval::Formulas>(*e, resident.nodes, varies->labels());
+  });
+  return formulas_made;
+}
+
 std::shared_ptr<const OpenedScene> OpenedScene::open_file(const std::filesystem::path& path,
                                                           ir::Diagnostics& diagnostics, const OpenOptions& options) {
   const auto t0 = Clock::now();
