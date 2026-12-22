@@ -354,6 +354,8 @@ class Engine {
     bool taken = false;        // by the commit or DiscardHold, which drops it
   };
   using KeptSet = std::vector<std::shared_ptr<Kept>>;
+  // Under eM_: gives the attempt's surface to its consumer, if `frame` finished it.
+  void giveSurfaces(AttRt& a, FrameId frame);
   // Under eM_: moves the holds of an attempt's units into kept_, one record a frame (all, or one frame's).
   void keepHolds(AttemptId att, AttRt& a, std::optional<FrameId> frame = {});
   KeptSet takeHolds(AttemptId att);
