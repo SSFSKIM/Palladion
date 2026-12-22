@@ -3176,10 +3176,11 @@ TEST(Device, TheReclaimThreadFreesWhatAnIdleOwnerDrops) {
     EXPECT_EQ(f.t->freesUnderLock(), 0u);
 }
 
-// The mode a daemon runs in. A wait on the device (a Device ticket, registered, nothing in flight, the refusal's own
-// pressure step spent) is served by a drop on another root without the idle wait: the drop frees nothing on its thread,
-// but the device's decision finds memory that can come back under a waiter that stays, presses, and the reclaim thread
-// frees it at once. reclaimIdleMs is a minute here, so a free that waited for the idle time fails the case.
+// The mode a daemon runs in: a reclaim thread, here with reclaimIdleMs at a minute, so a free that waited for the idle
+// time fails the case. A wait on the device that stays (the gated retry's Device ticket, registered and not called) is
+// served by a drop on another root without the idle wait: the drop frees nothing on its thread, but the device's
+// decision finds a retired entry that can be taken under a waiter that stays, presses (pressForDevice), and the
+// reclaim thread frees it at once; the memory's return calls the waiter, and its retry fits.
 TEST(Device, ADropUnderADeviceWaitIsFreedAtOnceByTheReclaimThread) {
     DeviceOptions o;
     o.reclaimIdleMs = 60000;
@@ -3188,37 +3189,92 @@ TEST(Device, ADropUnderADeviceWaitIsFreedAtOnceByTheReclaimThread) {
         const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
         while (!pred() && std::chrono::steady_clock::now() < until)
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        return pred();
     };
     const uint64_t before = f.t->liveAllocations();
     auto p = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 8 * KiB, {}, "a"}}, "p");
     ASSERT_NE(p->state(), ProductState::Refused) << p->refusal();
     f.t->capMemory(f.t->liveBytes());
-    auto r = f.d().allocate(f.d().residentBudget(), 8 * KiB, "r");
-    ASSERT_TRUE(r->refused().waits()) << r->refusal();
-    ASSERT_EQ(r->refused().ticket().obstacle(), RoomObstacle::Device);
-    // The refusal's pressure step runs and finds nothing: no pressure is pending when the product is dropped.
-    const uint64_t runs = detail::coreOf(f.d()).reclaimStats().runs;
-    ASSERT_TRUE(wait([&] { return detail::coreOf(f.d()).reclaimStats().runs > runs || runs > 0; }));
+    // The first refusal opens a recovery and waits for it; its retry, gated, is refused by the device and stays.
+    auto first = f.d().allocate(f.d().residentBudget(), 8 * KiB, "r");
+    ASSERT_TRUE(first->refused().waits()) << first->refusal();
+    auto gated = f.d().allocate(f.d().residentBudget(), 8 * KiB, "r", first->refused().lineage());
+    ASSERT_TRUE(gated->refused().waits()) << gated->refusal();
+    ASSERT_EQ(gated->refused().ticket().obstacle(), RoomObstacle::Device);
     std::atomic<int> calls{0};
-    f.d().residentBudget().whenRoom(r->refused().ticket(), [&] { ++calls; });
+    ASSERT_TRUE(f.d().residentBudget().whenRoom(gated->refused().ticket(), [&] { ++calls; }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));  // the refusals' own pressure steps, spent
+    ASSERT_EQ(calls.load(), 0) << "the ticket did not stay: the case shows nothing";
     ASSERT_EQ(f.t->liveAllocations(), before + 1);
     detail::resetInstruments();
     const auto t0 = std::chrono::steady_clock::now();
     p.reset();
-    ASSERT_TRUE(wait([&] { return f.t->liveAllocations() == before; })) << "the drop under a device wait was not freed";
+    wait([&] { return calls.load() >= 1 && f.t->liveAllocations() == before; });
+    ASSERT_EQ(calls.load(), 1) << "the waiter was not called";
+    EXPECT_EQ(f.t->liveAllocations(), before) << "the drop under a device wait was not freed";
     EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::seconds(5));
-    EXPECT_TRUE(wait([&] { return calls.load() >= 1; })) << "the waiter was not called";
     const detail::Instruments in = detail::instruments();
     EXPECT_EQ(in.backendFrees[size_t(detail::MemKind::Product)], 1u);
     EXPECT_EQ(in.backendFreesOffReclaimThread, 0u) << "freed off the reclaim thread";
-    // Its retry fits (asked until the acknowledgement of the free has been published: the call above may be the
-    // credit's, ahead of the free).
+    // Its retry fits (asked until the free's acknowledgement is published: the step's thread publishes it after the
+    // backend's count moved).
     std::shared_ptr<ResidentRange> retry;
-    EXPECT_TRUE(wait([&] {
-        if (!retry || retry->state() != RangeState::Allocated) retry = f.d().allocate(f.d().residentBudget(), 8 * KiB, "r");
+    wait([&] {
+        if (!retry || retry->state() != RangeState::Allocated)
+            retry = f.d().allocate(f.d().residentBudget(), 8 * KiB, "r", gated->refused().lineage());
         return retry->state() == RangeState::Allocated;
-    })) << retry->refusal();
+    });
+    EXPECT_EQ(retry->state(), RangeState::Allocated) << retry->refusal();
+}
+
+// A kept range strands no waiter. A plain range let go with a frame in flight is kept for reuse, not retired, so
+// nothing is due and no memory returns by itself. The drop calls the waiter on the device all the same (what can come
+// back has changed); its retry is refused by the device, which presses it, and the pressure step gives every kept
+// range up at once on the reclaim thread, with the frame still in flight and the idle time a minute away; the next
+// retry fits. The range is of another size than the request, so no retry can reuse it.
+TEST(Device, AKeptRangeUnderADeviceWaitIsGivenUpAtOnce) {
+    DeviceOptions o;
+    o.reclaimIdleMs = 60000;
+    Fixture f(DeviceClass::VulkanCore, o, /*reclaimThread=*/true);
+    const auto wait = [](auto pred) {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (!pred() && std::chrono::steady_clock::now() < until)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    };
+    auto kept = f.d().allocate(f.d().residentBudget(), 16 * KiB, "kept");
+    ASSERT_EQ(kept->state(), RangeState::Allocated) << kept->refusal();
+    auto frame = f.admit();
+    f.t->capMemory(f.t->liveBytes());
+    auto first = f.d().allocate(f.d().residentBudget(), 8 * KiB, "r");
+    ASSERT_TRUE(first->refused().waits()) << first->refusal();
+    auto gated = f.d().allocate(f.d().residentBudget(), 8 * KiB, "r", first->refused().lineage());
+    ASSERT_TRUE(gated->refused().waits()) << gated->refusal();
+    ASSERT_EQ(gated->refused().ticket().obstacle(), RoomObstacle::Device);
+    std::atomic<int> calls{0};
+    ASSERT_TRUE(f.d().residentBudget().whenRoom(gated->refused().ticket(), [&] { ++calls; }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    ASSERT_EQ(calls.load(), 0) << "the ticket did not stay: the case shows nothing";
+    const uint64_t live = f.t->liveAllocations();
+    detail::resetInstruments();
+    kept.reset();  // a frame is in flight: kept, not retired
+    ASSERT_EQ(f.d().outstanding().spareRanges, 1u) << "the range was not kept: the case shows nothing";
+    wait([&] { return calls.load() >= 1; });
+    ASSERT_GE(calls.load(), 1) << "the drop did not call the waiter on the device";
+    // The waiter's retries, as its owner makes them: each one refused presents its lineage to the next.
+    std::shared_ptr<ResidentRange> retry;
+    Lineage lineage = gated->refused().lineage();
+    wait([&] {
+        retry = f.d().allocate(f.d().residentBudget(), 8 * KiB, "r", lineage);
+        if (retry->state() == RangeState::Allocated) return true;
+        if (retry->refused().waits()) lineage = retry->refused().lineage();
+        return false;
+    });
+    EXPECT_EQ(retry->state(), RangeState::Allocated) << retry->refusal();
+    EXPECT_EQ(f.d().outstanding().spareRanges, 0u) << "the kept range was not given up under the device's refusal";
+    EXPECT_EQ(f.t->liveAllocations(), live) << "the kept range gone, the retry's made";
+    const detail::Instruments in = detail::instruments();
+    EXPECT_EQ(in.backendFrees[size_t(detail::MemKind::Resident)], 1u);
+    EXPECT_EQ(in.backendFreesOffReclaimThread, 0u) << "freed off the reclaim thread";
+    frame->release();
 }
 
 // The backend's allocations are counted by what they are for: a product's component, a resident range and a resident
