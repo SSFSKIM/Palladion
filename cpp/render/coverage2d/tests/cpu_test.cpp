@@ -80,11 +80,13 @@ TEST(CoverageCpu, ViewStrokeEvenOddDeepAndEmptyReuseOneWorker) {
     CpuExecutor exec(workers);
     CpuFrame frame(f, 47, 23, {}, .03125f);
     for (size_t i = 0; i < 3; ++i) {
+      EXPECT_THROW(frame.prepared(i), std::logic_error);
       auto& step = frame.sizes(i, exec);
       ASSERT_EQ(step.view().width, 47);
       ASSERT_EQ(step.view().height, 23);
       compare(step, *f, i, {}, .03125f);
       EXPECT_EQ(&step, &frame.sizes(i, exec));
+      EXPECT_EQ(&step, &frame.prepared(i));
       if (i == 1) {
         ASSERT_FALSE(step.view().tile(0).empty());
         EXPECT_EQ(step.view().tile(0)[0], 515u);
@@ -129,6 +131,7 @@ TEST(CoverageCpu, RejectInvalidPremultiplicationAndMalformedInlinePaths) {
     db.overlay_step({d, shape()});
     CpuFrame frame(db.finish(), 32, 32);
     EXPECT_THROW(frame.sizes(0, worker), std::invalid_argument);
+    EXPECT_THROW(frame.prepared(0), std::logic_error);
   };
   auto d = shape();
   d.color[0] = -.5f;
@@ -239,6 +242,7 @@ TEST(CoverageCpu, ResourceOnceAcrossConcurrentSizingAndExactCopy) {
   auto future = std::async(std::launch::async, run);
   auto* step = run();
   ASSERT_EQ(step, future.get());
+  ASSERT_EQ(step, &frame.prepared(0));  // both executor leases ended
   EXPECT_EQ(calls, 1);
   compare(*step, *f, 0, data);
   auto v = step->view();

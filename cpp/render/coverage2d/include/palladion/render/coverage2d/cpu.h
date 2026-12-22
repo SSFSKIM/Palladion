@@ -65,6 +65,9 @@ class CpuFrame {
   // Index into the description's overlay steps, not the expanded shutter.
   const CpuStep& sizes(size_t step, CpuExecutor& worker, CpuProfile* profile = nullptr) const &;
   const CpuStep& sizes(size_t, CpuExecutor&, CpuProfile* = nullptr) const && = delete;
+  // cpu needs no worker lease. Throws before successful sizing.
+  const CpuStep& prepared(size_t step) const &;
+  const CpuStep& prepared(size_t) const && = delete;
   size_t retained_bytes() const;
 
  private:

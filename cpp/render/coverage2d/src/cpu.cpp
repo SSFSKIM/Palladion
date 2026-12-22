@@ -1150,6 +1150,7 @@ CpuExecutor::~CpuExecutor() = default;
 struct CpuFrame::Impl {
   struct Slot {
     std::once_flag once;
+    std::atomic<bool> ready{false};
     CpuStep value;
   };
   std::shared_ptr<const scene::FrameDescription> frame;
@@ -1184,7 +1185,15 @@ const CpuStep& CpuFrame::sizes(size_t step, CpuExecutor& worker, CpuProfile* pro
     f.retained += value.index_.capacity()*sizeof(Index) + size_t(value.word_count_)*sizeof(uint32_t)
                   + value.paints_.capacity()*sizeof(Paint);
     slot.value = std::move(value);
+    slot.ready.store(true, std::memory_order_release);
   });
+  return slot.value;
+}
+
+const CpuStep& CpuFrame::prepared(size_t step) const & {
+  if (step >= impl_->frame->overlay.size()) throw std::out_of_range("coverage2d: no such step");
+  const auto& slot = impl_->steps[step];
+  if (!slot.ready.load(std::memory_order_acquire)) throw std::logic_error("coverage2d: step not prepared");
   return slot.value;
 }
 

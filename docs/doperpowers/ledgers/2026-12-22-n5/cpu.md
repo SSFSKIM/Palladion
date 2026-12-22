@@ -14,7 +14,7 @@ Sources: spike A §16, `spike/tier0-native-cpux` (grid 10, 64 lanes); N3's frame
   extra threads. Size a private team explicitly when assigning several cores to one frame;
   avoid one full team per pool worker. `bytes()` is the exact index/records/paint stream size;
   `retained_bytes()` charges retained allocations and frame metadata, not the separately pinned
-  N1 package or worker scratch. `copy_to` writes those ranges once in CPU preparation; a zero
+  N1 package or worker scratch. `prepared(i).copy_to` needs no worker lease and writes those ranges once in CPU preparation; a zero
   count leaves even a nonempty sentinel alone. `finish()` uses F's CPU replay from the very same
   bytes and finishes to Y5 plus point-zero entity ids; the deep fallback needs no GPU.
 - The paint table follows the snapshot's composed draws. Drop strokes which disappear under
