@@ -48,24 +48,17 @@ inline void world(graph::Registry& r, const std::function<void(graph::Registry&)
 }
 
 /// One picture (engine.composite with no inputs, the background and the frame size its parameters) under an output root
-/// for each kind of `kinds` (`each` of them), and the cache write on the RGBA8 node when asked: today's roots (graph::build_today's).
+/// for each kind of `kinds`, and the cache write on the RGBA8 node when asked: today's roots (graph::build_today's).
 inline graph::BuildResult picture_graph(const graph::RegistrySnapshot& s, const std::set<graph::OutputKind>& kinds,
-                                        std::uint32_t width, std::uint32_t height, bool cache_write = false,
-                                        std::uint32_t each = 1) {
+                                        std::uint32_t width, std::uint32_t height, bool cache_write = false) {
   graph::GraphBuilder b(s);
   const std::array<float, 2> size{float(width), float(height)};
   const graph::NodeRef comp =
       b.add("engine.composite", {graph::Value::f32s(std::array<float, 3>{0.f, 0.f, 0.f}), graph::Value::f32s(size)},
             {{graph::Input::absent()}, {graph::Input::absent()}});
   b.picture(comp);
-  for (std::uint32_t i = 0; i < each; ++i) {  // equal nodes are one node, so each further root has a picture of its own
-    const graph::NodeRef picture =
-        i ? b.add("engine.composite", {graph::Value::f32s(std::array<float, 3>{0.f, 0.f, float(i)}), graph::Value::f32s(size)},
-                  {{graph::Input::absent()}, {graph::Input::absent()}})
-          : comp;
-    for (graph::OutputKind k : kinds)
-      b.root(graph::RootKind::Output, b.add(graph::output_kind_id(k), {}, {{graph::Input::of(picture)}}));
-  }
+  for (graph::OutputKind k : kinds)
+    b.root(graph::RootKind::Output, b.add(graph::output_kind_id(k), {}, {{graph::Input::of(comp)}}));
   if (cache_write)
     b.root(graph::RootKind::CacheWrite,
            b.add(graph::output_kind_id(graph::OutputKind::Rgba8), {}, {{graph::Input::of(comp)}}));

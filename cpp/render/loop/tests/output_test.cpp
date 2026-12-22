@@ -90,9 +90,9 @@ struct Planned {
   std::string error;
 };
 Planned plan_of(const World& w, const graph::ResolvedPreset& p, const std::set<OutputKind>& kinds, U width, U height,
-                bool cache = false, U each = 1) {
+                bool cache = false) {
   Planned out;
-  graph::BuildResult b = test::picture_graph(*w.snapshot, kinds, width, height, cache, each);
+  graph::BuildResult b = test::picture_graph(*w.snapshot, kinds, width, height, cache);
   if (!b.graph) {
     out.error = b.errors.empty() ? "no graph" : b.errors[0].rule + ": " + b.errors[0].message;
     return out;
@@ -721,12 +721,12 @@ struct EngineRun {
 };
 
 EngineRun run_engine(gpu::DeviceClass cls, const std::set<OutputKind>& kinds, U ring, bool tokens, U positions,
-                     const MakeSurface& make = {}, U hold = 0, U cancel_after = 0, U each = 1) {
+                     const MakeSurface& make = {}, U hold = 0, U cancel_after = 0) {
   World w(cls);
   auto p = w.preset(65, 33);
   EngineRun out;
   if (!p) return out;
-  Planned pl = plan_of(w, *p, kinds, 65, 33, false, each);
+  Planned pl = plan_of(w, *p, kinds, 65, 33);
   EXPECT_TRUE(pl.plan) << pl.error;
   if (!pl.plan) return out;
   auto sink = std::make_shared<SurfaceSink>(*w.td, ring, 65, 33, tokens, make, hold);
@@ -816,19 +816,16 @@ TEST(OutputKinds, SurfaceRootWithoutASurfaceFailsByName) {
   EXPECT_TRUE(r.committed.empty());
 }
 
-// A surface sink whose frames would never write its surface, or would write it twice: refused before anything renders,
-// where a consumer would otherwise read what an earlier frame left there.
-TEST(OutputKinds, ASurfaceSinkWithoutOneSurfaceRootFailsByName) {
+// A surface sink whose frames would never write its surface: refused before anything renders, where a consumer would
+// otherwise read what an earlier frame left there. (Two such roots cannot be built: a graph's outputs all read its one
+// picture, and equal nodes are one node.)
+TEST(OutputKinds, ASurfaceSinkWithoutASurfaceRootFailsByName) {
   for (gpu::DeviceClass cls : kClasses) {
     SCOPED_TRACE(gpu::className(cls));
     const EngineRun none = run_engine(cls, {OutputKind::Rgba8}, 2, false, 2);
     EXPECT_NE(none.failure, Failure::None);
     EXPECT_NE(none.text.find("the plan has no engine.out.surface root"), std::string::npos) << none.text;
     EXPECT_TRUE(none.committed.empty());
-    const EngineRun two = run_engine(cls, {OutputKind::Surface}, 2, false, 2, {}, 0, 0, /*each=*/2);
-    EXPECT_NE(two.failure, Failure::None);
-    EXPECT_NE(two.text.find("the plan has 2 engine.out.surface roots"), std::string::npos) << two.text;
-    EXPECT_TRUE(two.committed.empty());
   }
 }
 
