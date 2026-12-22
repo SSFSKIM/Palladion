@@ -11,6 +11,9 @@
 #include <gtest/gtest.h>
 
 #include <stdlib.h>
+#ifdef __linux__
+#include <sched.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -308,8 +311,8 @@ class Gpu {
   // Whether that segment's judged readbacks report an overflow (`peek`: asked again later, nothing to record).
   std::function<bool(const SubmittedSegment&, bool peek)> overflow;
   std::uint32_t scale = 1;  // an overflow's words scaled by this (how much more its retry asks for)
-  // A submission that overflows waits (up to 1 s) for this many submissions pending before it completes: the ones behind
-  // it then complete right after it, before its retry is made.
+  // A submission that overflows waits (up to 10 s) for this many submissions, itself among them, pending or completed
+  // before it: the ones behind it then complete right after it, before its retry is made.
   std::size_t overflowBehind = 0;
   // True: that submission is not completed yet (asked again).
   std::function<bool(const std::vector<SubmittedSegment>&)> pause;
@@ -327,7 +330,7 @@ class Gpu {
     outputs_[{att, round}] = std::move(slots);
   }
   void start() {
-    waitUntil_ = std::chrono::steady_clock::now() + 1s;
+    waitUntil_ = std::chrono::steady_clock::now() + 10s;
     th_ = std::thread([this] { run(); });
   }
   void stop() {
@@ -338,6 +341,7 @@ class Gpu {
  private:
   std::chrono::steady_clock::time_point waitUntil_;
   void run() {
+    std::size_t done = 0;
     while (!stop_) {
       const std::vector<gpu::Serial> p = td_.pending();
       if (p.empty()) {
@@ -359,7 +363,7 @@ class Gpu {
         std::this_thread::sleep_for(50us);
         continue;
       }
-      if (overflowBehind && overflow && p.size() < overflowBehind &&
+      if (overflowBehind && overflow && p.size() + done < overflowBehind &&
           std::chrono::steady_clock::now() < waitUntil_) {
         bool over = false;
         for (const SubmittedSegment& s : segs) over |= overflow(s, true);
@@ -390,6 +394,7 @@ class Gpu {
         around(segs, complete);
       else
         complete();
+      ++done;
       if (jitter_) std::this_thread::sleep_for(std::chrono::microseconds(rng_() % jitter_));
     }
   }
@@ -412,6 +417,7 @@ struct Rig {
   std::unique_ptr<Gpu> gpu;
   std::unique_ptr<Engine> engine;
   std::shared_ptr<JobSource> source;  // null: every position the rig's graph
+  std::vector<std::shared_ptr<TodaySource>> each;  // seedEach's, by position
   Class cls = Class::Master;
   std::uint64_t estimateNs = 0;
 
@@ -441,6 +447,7 @@ struct Rig {
     plan = p.plan;
     gpu = std::make_unique<Gpu>(*w.td, jitterUs, 7);
     EngineOptions o;
+    o.publishAll = true;  // the tests are over units that make and read one another's products
     o.poolThreads = 4;
     o.shuffleSeed = shuffle;
     o.onSubmitted = [this](gpu::Serial s, const std::vector<SubmittedSegment>& segs) { gpu->submitted(s, segs); };
@@ -480,7 +487,7 @@ struct Rig {
   }
   // A chain with a shared pool of another seed at each position: each publishes its own product.
   void seedEach(std::uint32_t positions) {
-    std::vector<std::shared_ptr<TodaySource>> each;
+    each.clear();
     for (std::uint32_t p = 0; p < positions; ++p) {
       auto gp = std::make_shared<const graph::Graph>(
           graph::test::chain(*w.snapshot(), {{"t.pool_shared", graph::test::seed(p + 1)}}));
@@ -489,7 +496,7 @@ struct Rig {
       each.push_back(std::make_shared<TodaySource>(
           gp, std::make_shared<const graph::Canonical>(std::move(made.canonical)), made.plan));
     }
-    source = std::make_shared<SeededSource>(std::move(each));
+    source = std::make_shared<SeededSource>(each);
   }
   Failure end() {
     if (!engine->wait(kJob, 30s)) {
@@ -659,6 +666,102 @@ TEST(SinkLoop, EachStreamsSinkGetsItsOwnBytes) {
     expectFrames(first, 5);
     expectFrames(second, 9, kFrame, kOther);
     EXPECT_EQ(r.engine->holding().holds, 0u);
+  }
+}
+
+// Two threads add a job each at the same moment, for many rounds on one engine: each job's sink is given its own job's
+// bytes, all of them, in order. The core numbers streams as it hears of jobs, so a job posted out of the order the
+// engine numbered them in would have its outputs delivered to the other's sink. The first of a round to be inside add()
+// holds the engine's lock until the other waits for it. On Linux the two share a CPU and the first yields it to the other
+// at the lock's release (SCHED_IDLE), so a post after the release comes second.
+TEST(SinkLoop, JobsAddedAtOnceKeepTheirStreams) {
+  constexpr std::uint32_t kRounds = 30, kLengths[2] = {1, 3};
+  struct Round {
+    std::atomic<std::uint32_t> ready{0}, inside{0};
+  };
+  struct Racing final : Sink {
+    Round* round = nullptr;
+    std::mutex m;
+    std::vector<std::vector<std::uint8_t>> frames;
+    std::uint32_t ring() const override { return 0; }
+    bool readsBytes() const override { return true; }
+    std::shared_ptr<gpu::Surface> surface(std::uint32_t) override { return nullptr; }
+    void onRelease(std::function<void(std::uint32_t)>) override {  // called by add(), under the engine's lock
+      if (round->inside.fetch_add(1)) return;
+#ifdef __linux__
+      const sched_param none{};
+      sched_setscheduler(0, SCHED_IDLE | SCHED_RESET_ON_FORK, &none);  // this thread alone, not the stream's it makes
+#endif
+      std::this_thread::sleep_for(200us);
+    }
+    void commit(const Output& o) override {
+      const std::span<const std::byte> b = o.bytes->bytes();
+      const auto* p = reinterpret_cast<const std::uint8_t*>(b.data());
+      std::lock_guard l(m);
+      frames.emplace_back(p, p + b.size());
+    }
+    bool drain() override { return false; }
+    std::uint32_t finish() override {
+      std::lock_guard l(m);
+      return std::uint32_t(frames.size());
+    }
+  };
+  Rig r;
+  const auto picture = [](JobId job, std::uint32_t pos) { return std::uint32_t(job) * 4 + pos; };
+  r.gpu->picture = [&](const SubmittedSegment& s) { return picture(s.job, s.pos); };
+  r.gpu->start();
+  const auto source = std::make_shared<TodaySource>(r.g, r.canonical, r.plan);
+  for (std::uint32_t k = 0; k < kRounds; ++k) {
+    SCOPED_TRACE("round " + std::to_string(k));
+    Round round;  // read by the two add() calls alone
+    std::shared_ptr<Racing> sinks[2];
+    const auto idOf = [k](std::uint32_t t) { return JobId(2 * k + t + 1); };
+    EngineJob jobs[2];
+    for (std::uint32_t t = 0; t < 2; ++t) {
+      auto sink = std::make_shared<Racing>();
+      sink->round = &round;
+      EngineJob& j = jobs[t];
+      j.spec.id = idOf(t);
+      j.spec.window = 2;
+      j.spec.streams.push_back(StreamSpec{kLengths[t], 0});
+      j.source = source;
+      j.registry = r.w.snapshot();
+      j.preset = r.preset;
+      j.pipelines = r.w.pipelines();
+      j.sinks.push_back(sink);
+      sinks[t] = std::move(sink);
+    }
+    {
+#ifdef __linux__
+      const int cpu = std::max(0, sched_getcpu());
+#endif
+      std::vector<std::jthread> adders;
+      for (EngineJob& j : jobs)
+        adders.emplace_back([&] {
+#ifdef __linux__
+          cpu_set_t one;
+          CPU_ZERO(&one);
+          CPU_SET(cpu, &one);
+          sched_setaffinity(0, sizeof one, &one);
+#endif
+          round.ready.fetch_add(1);
+          while (round.ready < 2) std::this_thread::yield();
+          r.engine->add(std::move(j));
+        });
+    }
+    for (std::uint32_t t = 0; t < 2; ++t) {
+      const JobId id = idOf(t);
+      ASSERT_TRUE(r.engine->wait(id, 10s)) << "job " << id << " did not end";
+      ASSERT_EQ(r.engine->failure(id), Failure::None) << r.engine->failureText(id);
+    }
+    ASSERT_TRUE(r.engine->settle(10s));
+    for (std::uint32_t t = 0; t < 2; ++t) {
+      Racing& s = *sinks[t];
+      std::lock_guard l(s.m);
+      ASSERT_EQ(s.frames.size(), kLengths[t]) << "job " << idOf(t) << "'s sink was given another job's outputs";
+      for (std::uint32_t p = 0; p < kLengths[t]; ++p)
+        ASSERT_TRUE(s.frames[p] == outputOf(picture(idOf(t), p), kFrame)) << "job " << idOf(t) << ", position " << p;
+    }
   }
 }
 
@@ -897,9 +1000,98 @@ TEST(SinkLoop, HoldRefusedInTheHookGoesColdWithoutALoan) {
   EXPECT_EQ(lent.load(), 1u) << "the position borrowed again";
   EXPECT_EQ(unlent.load(), 1u);
   EXPECT_EQ(k.retries, 0u) << "a refused hold was counted as a retry";
-  EXPECT_EQ(k.cold, 1u);
+  // Its producer's death can cost a reader of the shared product a turn too (LostSource): counted apart.
+  std::vector<std::uint32_t> refused;
+  r.engine->read([&](const Core& core) {
+    for (const auto& [id, a] : core.attemptRecords())
+      if (a.cause == Cause::HoldRefused) refused.push_back(a.pos);
+  });
+  EXPECT_EQ(refused, std::vector<std::uint32_t>{1});
   expectFrames(c, 4);
   expectDelivered(r, 4);
+}
+
+// A sink whose ring of one surface stays taken until `free()`: its job's second position is described and goes no further.
+class HeldRing final : public Sink {
+ public:
+  std::uint32_t ring() const override { return 1; }
+  std::shared_ptr<gpu::Surface> surface(std::uint32_t) override { return nullptr; }
+  void onRelease(std::function<void(std::uint32_t)> wake) override { wake_ = std::move(wake); }
+  void commit(const Output& o) override {
+    bool now = false;
+    {
+      std::lock_guard l(m_);
+      now = free_;
+      if (!now) held_ = o.surface;
+    }
+    if (now && o.surface >= 0) wake_(std::uint32_t(o.surface));
+  }
+  void free() {
+    std::int32_t held = -1;
+    {
+      std::lock_guard l(m_);
+      free_ = true;
+      held = std::exchange(held_, -1);
+    }
+    if (held >= 0) wake_(std::uint32_t(held));
+  }
+  bool drain() override { return false; }
+  std::uint32_t finish() override { return 0; }
+
+ private:
+  std::mutex m_;
+  std::function<void(std::uint32_t)> wake_;
+  bool free_ = false;
+  std::int32_t held_ = -1;
+};
+
+// A cold replay has the units its position had: a product the first attempt kept is kept again, though by then another
+// described position wants it (the core's marks for the replay name units, Position::noLoanUnits).
+TEST(SinkLoop, AColdReplayKeepsWhatItsPositionKept) {
+  std::mutex m;
+  std::vector<std::size_t> units;
+  Rig* rig = nullptr;
+  const auto other = std::make_shared<HeldRing>();
+  Rig r(true, 0, 0, [&](EngineOptions& o) {
+    o.publishAll = false;
+    o.refuseHold = [&](std::uint32_t, std::uint32_t, bool noLoan) { return !noLoan; };
+    o.onInstance = [&](JobId job, std::uint32_t, bool, const graph::Instance& i) {
+      if (job != kJob) return;
+      bool first = false;
+      {
+        std::lock_guard l(m);
+        first = units.empty();
+        units.push_back(i.units.size());
+      }
+      if (!first) return;
+      // The other job's second position wants what this one keeps.
+      EngineJob j;
+      j.spec.id = kJob + 1;
+      j.spec.window = 2;
+      j.spec.streams.push_back(StreamSpec{2, 0});
+      j.source = std::make_shared<SeededSource>(std::vector{rig->each.at(1), rig->each.at(0)});
+      j.registry = rig->w.snapshot();
+      j.preset = rig->preset;
+      j.pipelines = rig->w.pipelines();
+      j.sinks.push_back(other);
+      rig->engine->add(std::move(j));
+      const auto until = std::chrono::steady_clock::now() + 10s;
+      while (rig->engine->holding().described < 3 && std::chrono::steady_clock::now() < until)
+        std::this_thread::sleep_for(100us);
+      EXPECT_EQ(rig->engine->holding().described, 3u);
+    };
+  }, {}, /*pool=*/true);
+  rig = &r;
+  r.seedEach(2);
+  Collected c;
+  r.start(1, 1, c.sink());
+  ASSERT_EQ(r.end(), Failure::None) << r.text();
+  expectFrames(c, 1);
+  EXPECT_GE(r.counts().cold, 1u);
+  other->free();
+  EXPECT_TRUE(r.engine->settle(10s));
+  std::lock_guard l(m);
+  EXPECT_EQ(units, (std::vector<std::size_t>{1, 1}));
 }
 
 // ... and refused again in the attempt admitted without a loan, the job ends by name: the position, slot and action.
@@ -1116,6 +1308,7 @@ TEST(SinkLoop, KeptHoldIsRevokedForAWaitingPlacement) {
     return s.pos == 0 && s.round == 0 && !s.readbacks.empty() && !(peek ? forced.load() : forced.exchange(true));
   };
   r.gpu->overflowBehind = 2;  // position 1 completes (and keeps its hold) right after position 0's overflow
+  r.estimateNs = 1000;        // ... so both are in flight at once
   Collected c;
   r.start(4, 2, c.sink());
   ASSERT_EQ(r.end(), Failure::None) << r.text();
