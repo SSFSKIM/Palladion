@@ -165,7 +165,7 @@ TEST(LayoutText, TheSettingOfATypesetItem) {
   auto typeset = [](bool text, bool upright) {
     lc::Extent e;
     e.w = 2, e.h = 1, e.oy = 0.8;
-    e.baseline = upright;
+    if (upright) e.baseline = e.oy, e.scale = 1;
     e.text = text;
     return e;
   };
