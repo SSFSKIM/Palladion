@@ -28,6 +28,13 @@ enum class ViewBounds { Whole, Swept };
 // caller has them, are one position, drawn once.
 // Frames: each frame is a position of its own (what a run is checked against).
 enum class Positions { Runs, Frames };
+// Hashed: with a picture goes what each of its rows shows (Described::rows), for a sink that can leave out the rows
+// that did not change. Only where N5's group draws the overlay, over a plain background in one step and without ids.
+// Of a step with fewer path points than its front passes take (coverage2d::CostRow::front_from) the coverage is then
+// drawn as the frame is described, also where its section is already published, and a row is named when a tile of it
+// changed. Of any other step the draws alone say it: a row is named when a draw that reaches into it changed. Which of
+// the two it is follows from the description, and the hashes of one never equal the other's.
+enum class Rows { None, Hashed };
 
 // Share one of these between jobs using the same opened scene. Workers
 // are exclusive during N1 evaluation, not tied to an OS thread. At most
@@ -47,6 +54,16 @@ class SceneWorkers final {
   std::vector<scene::Worker> idle_;
 };
 
+// The strokes' outlines and the packed paths that N5's overlay has made, named by content alone: a program that lives on
+// keeps one pair for all its sources, of any package and size, beside each other too, and then an edit's first picture
+// makes only what is new in it. Bounded (32 and 128 MB), what was not used lately leaving first. The same bytes with or
+// without them.
+struct OverlayStores {
+  std::shared_ptr<coverage2d::OutlineStore> outlines;
+  std::shared_ptr<coverage2d::bin::PathStore> paths;
+  static OverlayStores make();
+};
+
 // Supply the same frozen registry and resolved preset as the EngineJob.
 // The store is the engine's (loop::Engine::residents), so the engine is made
 // first. Describing a frame loads nothing.
@@ -62,16 +79,19 @@ class PackageSource final : public loop::JobSource {
                 std::shared_ptr<const graph::ResolvedPreset> preset, std::shared_ptr<loop::ResidentStore> store,
                 graph::TodayRoots roots = {{graph::OutputKind::Rgba8}, false, false},
                 ViewBounds bounds = ViewBounds::Whole, Positions positions = Positions::Runs,
-                std::span<const ir::Hash> keys = {});
+                std::span<const ir::Hash> keys = {}, Rows rows = Rows::None, OverlayStores kept = {});
 
   std::shared_ptr<const loop::Described> describe(std::uint32_t stream, std::uint32_t pos) override;
   std::uint32_t frames(std::uint32_t stream, std::uint32_t pos) const override;
   // Frames that don't follow one another in the scene never share a position.
   std::uint32_t positions() const { return std::uint32_t(runs_.size()); }
-  // The strokes' outlines this source's frames share. Null unless the preset resolved the overlay to N5's group.
+  // The strokes' outlines this source's frames share, the caller's where it gave them. Null unless the preset resolved
+  // the overlay to N5's group.
   const std::shared_ptr<coverage2d::OutlineStore>& outlines() const { return outlines_; }
 
  private:
+  std::shared_ptr<const loop::RowHashes> rows_of(const graph::Graph&, const regions::FrameContext&) const;
+
   const std::shared_ptr<SceneWorkers> workers_;
   std::vector<scene::OpenedScene::Run> runs_;
   const std::shared_ptr<const graph::RegistrySnapshot> registry_;
@@ -79,8 +99,10 @@ class PackageSource final : public loop::JobSource {
   const std::shared_ptr<loop::ResidentStore> store_;
   const graph::TodayRoots roots_;
   const ViewBounds bounds_;
+  const Rows rows_;
   graph::PlanMemo plans_;
-  // Made with the source, because several workers describe at once. One reuse, since a source is one stream.
+  // The caller's, or made with the source, because several workers describe at once. One reuse, since a source is one
+  // stream.
   std::shared_ptr<coverage2d::OutlineStore> outlines_;
   std::shared_ptr<coverage2d::CpuReuse> reuse_;
   std::shared_ptr<coverage2d::bin::PathStore> paths_;
