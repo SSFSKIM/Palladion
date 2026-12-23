@@ -72,7 +72,7 @@ import numpy as np
 from palladion.animation._base import ManimAnimation
 from palladion.core import Group as CoreGroup
 from palladion.core import Morph, Path
-from palladion.core.nodes import _Shape, Tracked
+from palladion.core.nodes import _Path2D, _Shape, Tracked
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.handle import Mobject, family_nodes, read_only
@@ -262,6 +262,11 @@ class Morphing(ManimAnimation):
             for attr in ("fill_rule", "join", "cap", "miter_limit"):  # the stroke the bake does not carry
                 if drawn is not None and hasattr(drawn, attr):
                     setattr(node, attr, getattr(drawn, attr))
+            worn = _drawn_node(t)
+            if isinstance(worn, _Path2D) and not _unstroked(t):  # the target's ends and corners from the first
+                node.cap = worn.cap  # frame on, since the picture keeps them when the morph has ended
+                if node.join != worn.join:
+                    node.join, node.miter_limit = worn.join, worn.miter_limit
             if grouped:  # its member's band, among the pairs
                 node.z_index = _band(self._subject(s, t))
             pairs.append(_Pair(s, t, node.source, node.target, node))

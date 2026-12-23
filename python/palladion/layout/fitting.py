@@ -139,10 +139,11 @@ def _set_source(mob, source: str) -> None:
     spaces are line ends: its letters stay the same objects, each where the new lines have it."""
     mob.text = mob.node.source = source
     if mob._glyphs is None:
-        return
+        return mob._space_lines()
     mob._structure = mob._ask_structure()
     for glyph, item in zip(mob._glyphs, mob._structure.items, strict=True):
         glyph.item, glyph._typeset_from = item, source
+    mob._space_lines()
 
 
 def _rescale(mob, k: float) -> None:
@@ -250,7 +251,8 @@ class _Type:
             x0, y0, x1, y1 = _kept_room(self.mob)
             return _Setting(None, x1 - x0, y1 - y0)
         x0, y0, x1, y1 = self.mob.ink_box()
-        return _Setting(None, (x1 - x0) * self.scale, (y1 - y0) * self.scale)
+        more = self.mob._taller(self.mob.text) if self.kind == "text" else 0.0
+        return _Setting(None, (x1 - x0) * self.scale, (y1 - y0 + more) * self.scale)
 
     def _atoms_of(self) -> list[breaking.Atom]:
         if self._atoms is None:
@@ -291,7 +293,8 @@ class _Type:
             from palladion.glyphs.structure import ask_structure
 
             x0, y0, x1, y1 = ask_structure(replace(self.mob._request(), source=source)).ink
-            self._measured[source] = _Setting(source, (x1 - x0) * self.em, (y1 - y0) * self.em)
+            self._measured[source] = _Setting(source, (x1 - x0) * self.em,
+                                              (y1 - y0) * self.em + self.mob._taller(source) * self.scale)
         return self._measured[source] if starts else None
 
     def _paragraph(self, width: float, _height) -> _Setting | None:
@@ -331,8 +334,9 @@ class _Type:
 
 
 def _moved(glyph) -> bool:
-    f = frame_of(glyph)
-    return bool(np.any(f.M != np.identity(3))) or any(is_expr(v) or v != 0 for v in f.t)
+    f, line = frame_of(glyph), (0.0, getattr(glyph, "_dropped", 0.0), 0.0)  # with its line, by its text's line_spacing
+    return bool(np.any(f.M != np.identity(3))) or any(is_expr(v) or abs(v - d) > 1e-12 * abs(d)
+                                                      for v, d in zip(f.t, line, strict=True))
 
 
 # -- what is fitted ------------------------------------------------------------------------

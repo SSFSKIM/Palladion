@@ -146,6 +146,24 @@ def set_evenly(item) -> None:
             h._set_evenly()
 
 
+def as_large(item, side: float | None = None):
+    """What a matrix or a table arranges and stands beside for its entry `item`: the entry; where a number in it
+    changes and says how far, a box as large as its room, which nothing draws. `side`, of -1 to 1, is the edge the
+    entry is aligned by, which the number then keeps, as what stands above and below it does."""
+    live = [h for h in numbers(item) if h.value_range is not None]
+    if not live:
+        return item
+    from .fitting import _kept_room, check_start
+
+    for h in live:
+        check_start(h, "a number in a matrix or a table")
+        if side is not None:
+            h._set_evenly(side=side)
+    room = Room()
+    room.hold(_kept_room(item))
+    return room
+
+
 def needs_room(item) -> bool:
     """Whether `item` changes and says how far: a number without a `value_range` has no room to
     keep, and is refused as it is measured (`DecimalNumber._check_layout_item`)."""
@@ -272,5 +290,5 @@ def outside_of(owner) -> list | None:
     return out
 
 
-__all__ = ["Line", "NumberRoom", "Room", "changing", "corners", "needs_room", "numbers", "outside_of", "room_of", "same",
-           "set_evenly", "state_of"]
+__all__ = ["Line", "NumberRoom", "Room", "as_large", "changing", "corners", "needs_room", "numbers", "outside_of", "room_of",
+           "same", "set_evenly", "state_of"]

@@ -288,8 +288,10 @@ class _Tracing:
         if keep and rest is not None:
             step(holder, lambda s: tuple(s.value), self.updater, self._during(b, rest))
         line = N.StepTrail(holder, holder, keep=keep, join="round", cap="round", type_name="TracedLine")
-        if sharp:
+        if sharp or node.cap != N.CAPS["butt"]:  # round where pieces meet, unless another was asked
             line.cap = node.cap
+        if "joint_type" in self.handle._stroke_forms:
+            line.join = node.join
         line.site = self.site
         for prop in _PAINT:  # the trail's own paint, as it changes
             n = getattr(type(node), prop).components

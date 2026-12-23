@@ -37,6 +37,9 @@ it. Here such a group's lag is over its shapes, each dashed one a single member 
 one after another in its turn (`_InTurn`), as a `Create` of it alone does: a named difference. One
 dashed shape by itself has no other member to lag, and is refused.
 
+Dashes with round ends appear one after another as others do, where Cairo's round cap draws each dash not
+yet begun, a curve of no length in Manim, as a dot at its start: a named difference.
+
 A form whose drawn dashes are not such a run is refused by name (`plan` and
 `_ByDash.check`).
 
@@ -54,7 +57,6 @@ import math
 import numpy as np
 
 from palladion import expr as X
-from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import manim_math as mm
 
@@ -303,14 +305,6 @@ def plan(member, what: str, site=None):
                 "a dash past the open path's end makes it again at the start), so it draws them out of order "
                 "along the path, which one visible range cannot hold. Give it a dash offset of 0: "
                 "`DashedVMobject(path, dash_offset=0)`", site)
-    if len(spans) > 1 and node.cap == fb.LineCap.Round:
-        # Cairo draws a round cap on a curve of no length as a dot, and a square cap as
-        # nothing (pinned Manim: a square-capped three-dash line draws no pixel at progress 0).
-        raise _refuse(
-            f"{what} of {shape}, whose stroke has round caps: Manim holds each dash not yet begun as a curve of "
-            "no length, which Cairo's round cap draws as a dot at its start, and here a dash past the trim draws "
-            "nothing. Give it butt or square caps to Create it dash after dash: `set_theme(Theme(line_cap=\"butt\"))` "
-            "before the shape is made (butt is Manim's and the default theme's cap)", site)
     return spans, offset, dash.equal_lengths
 
 

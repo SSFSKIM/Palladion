@@ -132,7 +132,7 @@ from palladion.theme.colors import WHITE
 
 from .parts import TexGlyph, TexSelection
 from .resolution import resolve, ship_parts
-from .source import Source, prepare_tex_strings
+from .source import Source, prepare_tex_strings, spell_logos
 from .structure import Structure
 
 EM_PER_FONT_SIZE = 72 / (96 * 72.27)
@@ -190,20 +190,20 @@ class SingleStringMathTex(GlyphTypeset):
         if tex_template is not None and engine != "tex":
             raise ValueError("tex_template: a LaTeX preamble is honoured as written only by engine='tex'; the "
                              "in-process engine takes its font and macro choices from the theme")
-        self._source = Source(strings, separator, paragraph=self._PARAGRAPH, external=engine == "tex")
+        spelled = strings if engine == "tex" else [spell_logos(s, self._PARAGRAPH) for s in strings]
+        self._source = Source(spelled, separator, paragraph=self._PARAGRAPH, external=engine == "tex")
         # The one resolution of Manim's groups (`resolution.py`): the markers, the
         # constructor's painting and the parts all come from it.
         self._resolution = resolve(self._source, list(isolate or ()))
         paragraph = ({"mode": "paragraph", "environment": _paragraph_environment(type(self).__name__, tex_environment),
                       "markers": self._resolution.markers} if self._PARAGRAPH else {})
-        node = Equation(self._source.source, style=TextStyle(font_size=font_size * EM_PER_FONT_SIZE), engine=engine,
-                        key=key, type_name=type(self).__name__, **paragraph)
+        node = self._new_node(font_size, engine=engine, key=key, type_name=type(self).__name__, **paragraph)
         self._init_glyph_typeset(apply_style(node, color=color, fill_opacity=1.0, stroke_width=0.0),
                                  glyph_trim_mode=glyph_trim_mode)
         self._parts = [TexSelection(self, _part_finder(i), tex_string=s, what=f"part {i} {s!r}")
                        for i, s in enumerate(strings)] if self._PARTS else []
         self.tex_strings = strings
-        self.tex_string = self._source.author
+        self.tex_string = separator.join(strings)
         self.tex_environment = tex_environment
         self.tex_template = tex_template
         if engine == "tex":
@@ -231,6 +231,10 @@ class SingleStringMathTex(GlyphTypeset):
         else:
             self._initial_size(height, width)
         self._selections_hear = True
+
+    def _new_node(self, font_size: float, **given):
+        """The node that draws `_source`."""
+        return Equation(self._source.source, style=TextStyle(font_size=font_size * EM_PER_FONT_SIZE), **given)
 
     def _initial_size(self, height, width):
         # Manim's move_into_position, then its font size: a given height is kept; a given

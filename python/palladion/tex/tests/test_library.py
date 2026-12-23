@@ -219,3 +219,30 @@ def test_a_spaced_less_than_in_a_run_is_literal(tool) -> None:
     """`\\text{a < b}` sets its three characters, each with its own range (before K3.f the
     `<` and `b` carried the whole run's range, not a generated item)."""
     literal(Tex("a < b"), "b")
+
+
+@pytest.mark.parametrize("make, logo, letters", [
+    (lambda: Tex(r"\LaTeX"), slice(None), "LATEX"), (lambda: Tex(r"$\LaTeX$"), slice(None), "LATEX"),
+    (lambda: MathTex(r"\LaTeX"), slice(None), "LATEX"), (lambda: Tex(r"\TeX{} is"), slice(3), "TEX"),
+    (lambda: Tex(r"in $x$ and \LaTeX\ too"), slice(-8, -3), "LATEX"),
+])
+def test_latex_and_tex_are_drawn_as_their_logos(tool, make, logo, letters) -> None:
+    """The A raised and small, the E lowered, all closer than a word's letters: before, a paragraph
+    refused the command and mathematics set the letters of "LATEX" on one line."""
+    eq = make()
+    drawn = [g.item for g in eq.declare_glyphs() if g.item.ink is not None][logo]
+    assert "".join(eq.node.source.encode()[a:b].decode()[-1] for a, b in (i.source for i in drawn)) == letters
+    bottom, top = ({c: i.ink[k] for c, i in zip(letters, drawn, strict=True)} for k in (1, 3))
+    assert bottom["E"] < bottom["T"] - .1 and bottom["X"] == pytest.approx(bottom["T"], abs=.02)
+    assert drawn[-2].ink[0] < drawn[-3].ink[2], "the E goes under the T's arm"
+    if letters == "LATEX":
+        assert bottom["A"] > bottom["T"] + .1 and top["A"] == pytest.approx(top["T"], abs=.02)
+
+
+def test_a_logo_is_found_by_its_name_and_a_longer_command_is_left_alone(tool) -> None:
+    t = Tex(r"written in \LaTeX, not \TeX")
+    assert [len(t.select_tex(name)) for name in (r"\LaTeX", r"\TeX")] == [5, 3]
+    assert t.tex_string == r"written in \LaTeX, not \TeX"
+    assert MathTex(r"\LaTeX", engine="tex").tex_string == r"\LaTeX", "LaTeX itself knows its name"
+    with pytest.raises(Exception, match="LaTeXe"):
+        Tex(r"\LaTeXe").width

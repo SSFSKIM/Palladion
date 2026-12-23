@@ -457,6 +457,7 @@ class NumberPlane(Axes):
                 v = src.stored(name)
                 if v is not None:
                     setattr(lat.node, name, v)
+            lat.node.cap, lat.node.join = src.cap, src.join
 
     @keeping
     def get_vector(self, coords, **kwargs) -> Arrow:
@@ -587,6 +588,8 @@ class NumberPlane(Axes):
                     if _spans(t.node.clips(name)) != _spans(lat.node.clips(name)):
                         return f"a line's {name} is animated apart from the plane"
             for t in lat._twins[1:]:
+                if (t.node.cap, t.node.join) != (first.cap, first.join):
+                    return "a line's ends are drawn unlike line 0's"
                 for name in (*_PAINT, *_CARRIED):
                     if not _same(t.node.stored(name), first.stored(name)) or \
                             not _same_clips(t.node.clips(name), first.clips(name)):

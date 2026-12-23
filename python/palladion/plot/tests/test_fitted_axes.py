@@ -182,6 +182,29 @@ def test_the_number_at_the_crossing_shows_where_no_line_covers_it() -> None:
     assert written(excluded.x_axis) == ["2"]
 
 
+@pytest.mark.parametrize("within", [{"within": AREA}, {"x_length": 9, "y_length": 5}], ids=["area", "lengths"])
+def test_a_number_asked_for_at_the_crossing_stands_beside_the_other_line(within) -> None:
+    def beside(ax, m) -> bool:
+        x0, y0, x1, y1 = box(m)
+        ox, oy, _ = ax.c2p(ax._crosses_at(0, ax.x_axis), ax._crosses_at(1, ax.y_axis))
+        return x1 < ox and (y1 < oy or y0 > oy)
+
+    x, y = [-2, -1, 0, 1], [-1, 0, 1]
+    ax = P.Axes((-2, 2), (-2, 2), numbers=(x, True), **within)
+    assert written(ax.x_axis) == ["-2", "-1", "0", "1"] and beside(ax, ax.x_axis.numbers[2])
+    ax = P.Axes((-2, 2), (-2, 2), numbers=(True, y), **within)
+    assert written(ax.y_axis) == ["-1", "0", "1"] and beside(ax, ax.y_axis.numbers[1])
+    ax = P.Axes((-2, 2), (-2, 2), numbers=(x, y), **within)  # one 0 for both
+    assert written(ax.x_axis) == ["-2", "-1", "0", "1"] and written(ax.y_axis) == ["-1", "1"]
+    clear(ax)
+    ax = P.Axes((0, 4), (0, 5), cross_at=(2, 3), numbers=([1, 2, 3], [1, 3]), **within)  # two that differ
+    two, three = ax.x_axis.numbers[1], ax.y_axis.numbers[1]
+    assert beside(ax, two) and beside(ax, three) and box(two)[3] < box(three)[1]
+    clear(ax)
+    ax = P.Axes((-2, 2), (-2, 2), numbers=({0: "O"}, False), **within)
+    assert beside(ax, ax.x_axis.labels[0])
+
+
 def test_numbers_are_written_as_their_values_need() -> None:
     def xs(*terms, **kw):
         return written(P.Axes(terms, (0, 1), within=Area(-6, -3, 6, 3), numbers=(True, False), **kw).x_axis)
