@@ -196,6 +196,16 @@ def _member_scene(make, *, owner=None, pose=None):
     return s
 
 
+@pytest.mark.parametrize("make", [lambda a, b, box: Rotate(a, 1.0, axis=UP),
+                                  lambda a, b, box: a.animate.rotate(1.0, axis=UP)], ids=["Rotate", "animate"])
+def test_a_member_turns_out_of_the_plane_in_the_scenes_directions(make, pld_ir, tmp_path) -> None:
+    ev = golden.Evaluated(pld_ir, _member_scene(make), tmp_path)
+    start, end = ev.points("a", 0), ev.points("a", -1)
+    middle = (start.min(axis=0) + start.max(axis=0)) / 2
+    c, s = np.cos(1.0), np.sin(1.0)
+    np.testing.assert_allclose(end, middle + (start - middle) @ np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]]).T, atol=1e-9)
+
+
 @pytest.mark.parametrize("make", [lambda a, b, box: Wiggle(a), lambda a, b, box: SpinInFromNothing(a)],
                          ids=["Wiggle", "SpinInFromNothing"])
 def test_a_turn_or_scale_of_a_layout_item_is_written_on_the_item(make) -> None:

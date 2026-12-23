@@ -147,3 +147,34 @@ def test_the_profile_turns_out_of_where_it_is_drawn() -> None:
         assert np.linalg.norm(p - corner, axis=1).min() < 1e-9
     turned = np.array((3, 2 * math.cos(1), 2 * math.sin(1)))
     assert np.linalg.norm(p - turned, axis=1).min() < 1e-9
+
+
+@pytest.mark.parametrize("profile", [lambda: P.Circle(.5).shift(2 * P.RIGHT), lambda: GEAR_SIDE, lambda: P.Annulus(.2, .5).shift(
+    2 * P.RIGHT), lambda: P.CubicBezier((0, -1, 0), (3, -1, 0), (1, 2, 0), (1, 1, 0))],
+    ids=["a circle", "corners", "with a hole", "a curve"])
+def test_an_angle_that_follows_a_value_sweeps_the_same_solid(profile) -> None:
+    """The sides as formulas against the points of the solid of a fixed angle, and both cut faces."""
+    from palladion.three_d.coloring import grid_points
+
+    turned = P.ValueTracker(2.)
+    live, fixed = P.SolidOfRevolution(profile(), angle=turned.value), solid(P.SolidOfRevolution(profile(), angle=2.))[0]
+    sides = [m for m in live.get_family() if type(m).__name__ == "_Sweep"]
+    assert len(sides) < 14 and len(live.get_family()) == 1 + len(sides) + 2
+    points = []
+    for m in sides:
+        m.node.components = P.expr.trace(lambda u, v, m=m: tuple(_at_two(c, u, v) for c in m.node.components), 2)
+        points.append(grid_points(m.node))
+    points = np.vstack(points)
+    for some, others in ((points, fixed), (fixed[::7], points)):
+        far = np.array([np.linalg.norm(others - q, axis=1).min() for q in some[::5]])
+        assert far.max() < .1
+
+
+GEAR_SIDE = [(1, 0), (2, 0), (2, .5), (1.5, .5), (1.5, 1), (1, 1), (1, 0)]
+
+
+def _at_two(e, u, v):
+    from palladion import expr as X
+
+    e, = X.substitute((e,), {0: u, 1: v})
+    return X.replace_leaves((e,), lambda leaf: X._lift(2.) if leaf.op == X.Op.Read else leaf)[0]

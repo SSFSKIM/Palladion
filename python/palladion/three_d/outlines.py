@@ -296,3 +296,53 @@ def covers(loops: list, found: np.ndarray) -> bool:
     each = _cross(p[found[:, 0]], p[found[:, 1]], p[found[:, 2]]) / 2
     whole = sum(area(q) for q in loops)
     return bool((each >= -1e-12 * abs(whole)).all() and abs(each.sum() - whole) <= 1e-9 * abs(whole))
+
+
+class Arc(NamedTuple):
+    """A stretch of a line without corners as a pair of polynomials in `t` from -1 to 1, lowest power first, and how many
+    straight sides draw it."""
+
+    x: tuple
+    y: tuple
+    sides: int
+
+
+def arcs(line: Line, a: int, b: int) -> list[Arc]:
+    """The line from its point `a` to its point `b` (counted on past the end of a closed one), which has no corner
+    between, as few polynomials within a tenth of a pixel of it."""
+    k = np.arange(a, b + 1) % len(line.points)
+    p, out, back = line.points[k], line.leave[k], line.arrive[k]
+    s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
+    return _fitted(p, out, back, s, OUTLINE_ERROR / PIXELS_PER_UNIT)
+
+
+def _fitted(p, out, back, s, error) -> list[Arc]:
+    f = np.linspace(0, 1, 9)[:, None]
+    rows = []
+    for i in range(len(p) - 1):  # the curve through the points along their directions
+        h = s[i + 1] - s[i]
+        rows.append((1 + 2 * f) * (1 - f) ** 2 * p[i] + f * (1 - f) ** 2 * h * out[i] + f * f * (3 - 2 * f) * p[i + 1]
+                    + f * f * (f - 1) * h * back[i + 1])
+    dense = np.vstack([r[:-1] for r in rows] + [p[-1:]])
+    at = np.r_[np.concatenate([s[i] + f[:-1, 0] * (s[i + 1] - s[i]) for i in range(len(p) - 1)]), s[-1]]
+    t = 2 * (at - s[0]) / (s[-1] - s[0]) - 1
+    for degree in (1, 2, 3, 5, 8, 11):
+        if degree >= len(t):
+            break
+        c = np.polynomial.polynomial.polyfit(t, dense, degree)
+        for end, sign in ((dense[0], -1), (dense[-1], 1)):  # its ends exactly where its neighbours begin
+            miss = end - np.polynomial.polynomial.polyval(float(sign), c).T
+            c[0] += miss / 2
+            c[1] += sign * miss / 2
+        if np.linalg.norm(np.polynomial.polynomial.polyval(t, c).T - dense, axis=1).max() <= error:
+            bend = np.polynomial.polynomial.polyval(np.linspace(-1, 1, 33), np.polynomial.polynomial.polyder(c, 2))
+            most = float(np.linalg.norm(bend, axis=0).max())
+            return [Arc(tuple(map(float, c[:, 0])), tuple(map(float, c[:, 1])),
+                        min(_MOST_SIDES, max(1, math.ceil(math.sqrt(most / (2 * error))))))]
+    if len(p) < 3:
+        middle = len(dense) // 2
+        way = _unit(dense[middle + 1:middle + 2] - dense[middle - 1:middle])[0]
+        p, out, back = np.stack([p[0], dense[middle], p[1]]), np.stack([out[0], way, out[1]]), np.stack([back[0], way, back[1]])
+        s = np.array([s[0], at[middle], s[1]])
+    m = len(p) // 2
+    return _fitted(p[:m + 1], out[:m + 1], back[:m + 1], s[:m + 1], error) + _fitted(p[m:], out[m:], back[m:], s[m:], error)

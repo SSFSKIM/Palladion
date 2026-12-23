@@ -291,7 +291,7 @@ def _curves(outline, what: str, name: str) -> tuple[list, float, object]:
         if p.ndim != 2 or p.shape[1] not in (2, 3) or len(p) < 2 or not np.isfinite(p).all():
             _refuse(f"{what}({name}=...): its corners as two or three numbers each, and at least two of them")
         z = p[:, 2] if p.shape[1] == 3 else np.zeros(1)
-        runs, ink = [(p[:, :2], False)], None
+        runs, ink = [(p[:, :2], len(p) > 2 and bool(np.linalg.norm(p[0] - p[-1]) < 1e-9))], None
     else:
         shapes_ = [m for m in outline.get_family() if m._has_own_points()]
         if not shapes_ or not all(hasattr(m, "get_subpaths") for m in shapes_):
@@ -380,14 +380,18 @@ class _Turned(Solid):
 
 
 class _Sweep(SurfaceHandle):
-    """The side of a solid of revolution whose angle follows a value: a run of the profile without corners, turned."""
+    """The side of a solid of revolution whose angle follows a value: a stretch of the profile without corners, turned."""
 
-    def __init__(self, r, z, angle, n: int, color, metalness, roughness, casts_shadows, key):
-        table = X.SampledTable(0.0, 1.0, np.column_stack([r, z]))
-        node = Surface(lambda u, v: (X.sampled(table, v, 0) * X.cos(u * angle), X.sampled(table, v, 0) * X.sin(u * angle),
-                                     X.sampled(table, v, 1)),
-                       u_range=(0, 1), v_range=(0, 1), samples=(n + 1, len(r)), casts_shadows=casts_shadows, key=key,
-                       type_name="Sweep")
+    def __init__(self, arc, angle, n: int, color, metalness, roughness, casts_shadows, key):
+        def at(powers, t):
+            out = powers[-1]
+            for c in powers[-2::-1]:
+                out = add(mul(out, t), c)
+            return out
+
+        node = Surface(lambda u, v: (mul(at(arc.x, v), X.cos(u * angle)), mul(at(arc.x, v), X.sin(u * angle)), at(arc.y, v)),
+                       u_range=(0, 1), v_range=(-1, 1), samples=(n + 1, arc.sides + 1), casts_shadows=casts_shadows,
+                       key=key, type_name="Sweep")
         surface_color(node, "SolidOfRevolution", color=color, default=BLUE, color_by=None, palette=None, color_range=None)
         node.metalness, node.roughness = metalness, roughness
         super().__init__(node)
@@ -470,6 +474,8 @@ class SolidOfRevolution(Owner):
 
     @staticmethod
     def _swept(pieces, angle, n: int, look: dict) -> list:
+        from . import outlines
+
         half = mul(0.5, angle)
         parts = []
         for piece in pieces:
@@ -478,9 +484,9 @@ class SolidOfRevolution(Owner):
                 corner = ~line.smooth() | (p[:, 0] == 0)
                 starts = np.nonzero(corner)[0] if corner.any() else np.array([0])
                 for a, b in zip(starts, np.r_[starts[1:], starts[0] + m]):
-                    run = p[np.arange(a, b + 1) % m]
-                    if (run[:, 0] > 0).any():
-                        parts.append(_Sweep(run[:, 0], run[:, 1], angle, n, key=f"side{len(parts)}", **look))
+                    if (p[np.arange(a, b + 1) % m, 0] > 0).any():
+                        parts += [_Sweep(arc, angle, n, key=f"side{len(parts) + i}", **look)
+                                  for i, arc in enumerate(outlines.arcs(line, a, b))]
             for name, facing, spin in (("start", -1.0, (0., 0., 0., 1.)), ("end", 1.0, (0., 0., X.sin(half), X.cos(half)))):
                 face = Shape(*shapes.cut(piece[0], piece[1:], 0.0, facing))
                 parts.append(_Turned(face, turn=spin, key=f"{name}{len(parts)}", **look))
