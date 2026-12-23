@@ -26,7 +26,7 @@ struct ViewRef {
     DescriptorHandle<Texture2D<float4>> s;
     DescriptorHandle<Texture2D<float2>> motion0;  // of the solid surfaces
     DescriptorHandle<Texture2D<float2>> motion1;  // of the transparent ones
-    DescriptorHandle<Texture2D<float2>> near0;    // nearness, and the draw's code (view3d/draw_code.slang)
+    DescriptorHandle<Texture2D<float2>> near0;    // the depth as draw_code.slang keeps it, and the draw's code (view3d/draw_code.slang)
     DescriptorHandle<Texture2D<float2>> near1;    // the same, 0 where the layer has nothing
     DescriptorHandle<Texture2D<float4>> glass;    // the transparent layer's radiance, and the coverage of what has it
     DescriptorHandle<Texture2D<float4>> display;  // its display-linear light, and what it takes of the light behind it
@@ -44,8 +44,8 @@ struct Params {
     uint fits;    // of the motions that reach a tile: at most kGiven, fewer in a test
     uint margin;  // px on each side, in whole tiles
     float close;  // px between a view's instants where they are few
-    uint pad0, pad1, pad2;
-    float4 nearness;  // (x z + y) / (z z + w) of the first view's depth z is one over the distance
+    float far;    // what makes a kept depth (view3d/draw_code.slang) of the first view one over the distance, times something
+    uint pad0, pad1;
 };
 struct LookupPush {
     float* tables;
@@ -266,7 +266,7 @@ void openAround(float2 at) {
 void hide(uint2 xy) {
     uint n;  // where the counts were: a dispatch's three words, how many, then the pixels
     InterlockedAdd(g.counts[3], 1u, n);
-    if (n % 64u == 0u) InterlockedAdd(g.counts[0], 1u);
+    if (n % 256u == 0u) InterlockedAdd(g.counts[0], 1u);
     g.counts[1] = 1u;
     g.counts[2] = 1u;
     g.counts[kHiddenHead + n] = xy.y << 16u | xy.x;
@@ -404,7 +404,7 @@ bool lookUnder(float2 at, float f, float2 v, inout Hit hit) {
     return false;
 }
 // Whether what has the depth `far` lies behind what has `near`, by more than one object's own depth would explain.
-float nearnessOf(float z) { const float4 n = g.p->nearness; return z < 0.0 ? 0.0 : (n.x * z + n.y) / (n.z * z + n.w); }
+float nearnessOf(float kept) { return kept < 0.0 ? 0.0 : kept + g.p->far; }
 bool behind(float far, float near) { return nearnessOf(near) - nearnessOf(far) > 0.02 * nearnessOf(near); }
 
 // The layer's place at `t` of the shutter: where view `k` shows it, else where the other one does, else beside what hides it.
@@ -416,7 +416,7 @@ Hit place<let layer : uint, let again : bool, let compare : bool>(uint k, uint t
     Hit hit = {at - f * here, 0.0, here};
     if ((g.kinds[tile] >> (16u + 2u * k + layer) & 1u) != 0u) {
         if (inside(hit.at)) {
-            if (compare) hit.near = nearAt<layer>(r, at);
+            if (compare) hit.near = nearAt<layer>(r, hit.at);
             return hit;
         }
     } else if (look<layer>(r, at, f, slotOf(k, layer, 0, tile), n, own, hit)) return hit;
@@ -610,8 +610,8 @@ void shadeHidden<let glass : bool>(uint i) {
     else shade<GENERAL, true>(tile, xy);
 }
 [shader("compute")]
-[numthreads(64, 1, 1)]
+[numthreads(256, 1, 1)]
 void csHidden(uint3 id : SV_DispatchThreadID) { shadeHidden<false>(id.x); }
 [shader("compute")]
-[numthreads(64, 1, 1)]
+[numthreads(256, 1, 1)]
 void csHiddenGlass(uint3 id : SV_DispatchThreadID) { shadeHidden<true>(id.x); }

@@ -1,6 +1,7 @@
 // The motion of the surfaces that change their shape during engine.shutter's shutter (view3d/shutter.h), which follows from
 // no matrix: each of the view's samples of them gets, beside its depth and its draw's code, how far the place it shows goes
 // on the screen over the view's part of the shutter, from where the surface's formula puts its corners at the two ends.
+#include "draw_code.slang"
 struct Ends {  // object space to (x px, y px, 1) times w
     float4 from[3], to[3];
 };
@@ -14,7 +15,8 @@ struct ShapePush {
     float scale;   // of the way between the two ends, as motion.slang's
     float code;    // draw_code.slang's
     uint cull;     // 0: both faces are drawn; else one more than whether the front faces are the culled ones
-    uint pad;
+    uint under;    // of the layer under the nearest surfaces: not where the draw is a pixel's nearest
+    DescriptorHandle<Texture2D<float2>> nearest;  // in y, the code of each pixel's nearest draw
 };
 [[vk::push_constant]] ConstantBuffer<ShapePush> g;
 
@@ -44,6 +46,7 @@ Corner vsShape(uint v : SV_VertexID) {
 [shader("fragment")]
 float4 fsShape(Corner i, bool front : SV_IsFrontFace) : SV_Target0 {
     if (g.cull != 0u && front == (g.cull == 2u)) discard;
+    if (g.under != 0u && g.nearest.Load(int3(int2(i.pos.xy), 0)).y == g.code) discard;
     const float2 way = i.to.xy / max(i.to.z, 1e-3) - i.from.xy / max(i.from.z, 1e-3);
     return float4(clamp(way * g.scale, -8192.0, 8192.0), i.pos.z, g.code);
 }

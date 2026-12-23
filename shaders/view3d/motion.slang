@@ -35,6 +35,8 @@ struct MotionPush {
     BumpCounter* queues;  // of those lists, for the view's own kernels (resolve_store.slang, tail.slang)
     uint* seen;       // the tiles that have one: a dispatch's three words, one more, the tiles
     uint2 target;
+    float range;      // draw_code.slang's
+    uint pad;
     DescriptorHandle<Texture2DMS<float4>> color;
     DescriptorHandle<Texture2DMS<float>> depth;
     DescriptorHandle<WTexture2D<float4>> ow;
@@ -83,7 +85,7 @@ float2 resolve<let one : bool>(int2 xy) {
     g.ow.Store(xy, roundHalf4(ow * 0.25));
     if (!one) g.s.Store(xy, float4(roundHalf3(s * 0.25), 0.0));
     g.motion.Store(xy, motion);
-    g.near.Store(xy, float2(code != 0.0 ? near : -1.0, abs(code)));  // -1: farther than any surface
+    g.near.Store(xy, float2(code != 0.0 ? roundHalf(keptDepth(near, g.range)) : -1.0, abs(code)));  // -1: farther than any surface
     return motion;
 }
 // A ticket for each pixel with transparent surfaces, in the queue of its list's length (tail_route.slang). A quarter of
@@ -163,6 +165,8 @@ struct GlassPush {
     float tolerance;
     List* own;
     uint* seen;
+    float range;
+    uint pad;
     DescriptorHandle<Texture2D<float2>> near;
     DescriptorHandle<Texture2D<float2>> solid;
     DescriptorHandle<WTexture2D<float2>> motion;
@@ -184,7 +188,7 @@ void csGlassMotion(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i 
         float2 motion;
         if (near.y != 0.0) {
             const DrawMotion d = layer.draws[drawOf(near.y)];
-            const float4 p = float4(float2(xy) + 0.5, near.x, 1.0);
+            const float4 p = float4(float2(xy) + 0.5, depthOf(near.x, layer.range), 1.0);
             if (changes(d)) motion = shapeMotion(layer.shapes, int2(xy), near.y);
             else motion = clamp((shift(d.to, p) - shift(d.from, p)) * layer.scale, -8192.0, 8192.0);
             layer.motion.Store(xy, motion);

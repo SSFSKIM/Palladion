@@ -19,6 +19,9 @@ struct Shutter {
   int deep = 0;           // so many more transparent cubes, one inside another, that cross
   float turn = 1.2f;      // radians, times `way`, of the crossing cube
   bool covered = false;   // a small still cube that the crossing one, going twice as far, hides in both views, not at its ends
+  bool covered_shape = false;  // a small surface there that changes its shape and moves
+  bool ortho = false;     // an orthographic camera with a long range, whose `pan` goes sideways: all of it moves alike
+  bool close = false;     // a slow wall, and right behind it a fast cube
 };
 
 inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes& meshes, const Shutter& s, U width, U height) {
@@ -31,8 +34,9 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
     if (s.only < 0 || int(k) == s.only) times.push_back(s.way * float(k) / float(s.steps));
   for (float t : s.pan ? times : std::vector{0.f}) {
     const float a = .12f * t;
-    v.steps.push_back({{std::cos(a), 0, std::sin(a), 0, 0, 1, 0, 0, -std::sin(a), 0, std::cos(a), 0, 0, 0, -9, 1},
-                       schema::Projection::Perspective, .9f, 0, .1f, 100.f});
+    if (s.ortho) v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, .6f * t, 0, -9, 1}, schema::Projection::Orthographic, 0, 8, .1f, 12000.f});
+    else v.steps.push_back({{std::cos(a), 0, std::sin(a), 0, 0, 1, 0, 0, -std::sin(a), 0, std::cos(a), 0, 0, 0, -9, 1},
+                            schema::Projection::Perspective, .9f, 0, .1f, 100.f});
   }
   b.view(v);
   b.light({{-.3f, -.5f, -1}, {1, .9f, .8f}, 3});
@@ -62,6 +66,21 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
   put(meshes.cube, [&](float t) { return P{1.2f + 1.1f * t, -.4f + .5f * t, .8f, .7f, .3f + s.turn * t}; }, {.2f, .7f, .4f, 1});
   put(meshes.cube, [](float t) { return P{7.6f - 1.8f * t, 2.3f, 0, .6f, .9f}; }, {.4f, .5f, .9f, 1});
   if (s.covered) put(meshes.cube, [](float) { return P{2.86f, .15f, -1.2f, .2f, .3f}; }, {.95f, .1f, .8f, 1});
+  if (s.close) {
+    put(meshes.cube, [](float t) { return P{1.5f + .1f * t, -1.8f, 2.f, .8f, 0}; }, {.9f, .9f, .9f, 1});
+    put(meshes.cube, [](float t) { return P{-.5f + 2.6f * t, -1.9f, .9f, .4f, 0}; }, {.9f, .1f, .1f, 1});
+  }
+  if (s.covered_shape) {
+    scene::Draw3 d;
+    d.kind = scene::Draw3::Kind::Kernel;
+    d.kernel = {meshes.ring, meshes.ring_outputs, 1, {}, 33, 17, {0, 1, 0, 1}};
+    for (float t : times) d.kernel.params.push_back(.36f + .05f * t), d.model.push_back({.35f, 0, 0, 0, 0, .35f, 0, 0, 0, 0, .35f, 0, 2.86f, .05f + .2f * t, -1.2f, 1});
+    d.domain = schema::RadiometricDomain::SceneReferred;
+    d.material = {{.95f, .1f, .8f, 1}, .1f, .4f, {}};
+    d.double_sided = true;
+    scene::seal(d);
+    b.draw3(d);
+  }
   if (s.glass) {
     put(meshes.cube, [](float) { return P{-2.9f, -.5f, 1.6f, .8f, .3f}; }, {.5f, .5f, .7f, .4f}, !s.display_glass, true);
     put(meshes.cube, [](float t) { return P{-.2f + 1.3f * t, .9f, 1.7f, .6f, .3f + .8f * t}; }, {.9f, .5f, .2f, .45f}, !s.display_glass, true);

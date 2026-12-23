@@ -19,6 +19,8 @@ struct Resolve {
     uint4* overlayTiles;  // (../regions/overlay_record.slang)
     uint extent;          // px of the frame, its height in the high half; it begins `margin` px in
     uint flags;           // the margin in the low half, then GLASS_*
+    float range;          // draw_code.slang's
+    uint pad;
     DescriptorHandle<Texture2DMS<float4>> raster;
     DescriptorHandle<WTexture2D<float4>> light;    // radiance and the coverage of what has it
     DescriptorHandle<WTexture2D<float4>> display;  // display-linear light, and all that is taken from what lies behind

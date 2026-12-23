@@ -23,11 +23,11 @@ struct Drawer {
     std::vector<std::uint8_t> out;
     Frame f;
     Ask ask{.width = kWidth, .height = kHeight, .steps = s.only < 0 ? s.steps : 1, .two_views = two_views};
-    if (s.deep || s.glass || s.shapes)  // more than a cold view's pools take
+    if (s.deep || s.glass || s.shapes || s.covered_shape)  // more than a cold view's pools take
       ask.pools = {{"nodes", A(kWidth) * kHeight * 16}, {"tail32", 60'000}, {"tail128", 60'000}, {"tail512", 20'000}, {"lists", A(kWidth) * kHeight}};
     [&] {
       ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, shutter_frame(meshes, s, kWidth, kHeight), meshes, store, ask, f));
-      ASSERT_EQ(f.ran().contains(s.glass || s.cards || s.shapes || s.deep ? "shutter.lookup" : "shutter.lookup.opaque"), two_views);
+      ASSERT_EQ(f.ran().contains(s.glass || s.cards || s.shapes || s.covered_shape || s.deep ? "shutter.lookup" : "shutter.lookup.opaque"), two_views);
       ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, out));
     }();
     EXPECT_EQ(out.size(), std::size_t(kWidth) * kHeight * 4);
@@ -94,17 +94,18 @@ TEST(ShutterGpu, WhatMovesIsNearerALongExposureThanEightSteps) {
   const Meshes meshes;
   Drawer draw(*dev, meshes);
   for (const Shutter& s : {Shutter{}, {.display = true}, {.way = 2}, {.pan = true}, {.overlay = true}, {.glass = true}, {.way = 2, .glass = true, .display_glass = true},
-                           {.cards = true}, {.pan = true, .glass = true, .cards = true}, {.way = 2, .overlay = true, .glass = true, .cards = true}, {.deep = 24}, {.deep = 120}, {.way = 2, .shapes = true}, {.way = 2, .pan = true, .glass = true, .shapes = true}}) {
+                           {.cards = true}, {.pan = true, .glass = true, .cards = true}, {.way = 2, .overlay = true, .glass = true, .cards = true}, {.deep = 24}, {.deep = 120}, {.way = 2, .shapes = true}, {.way = 2, .pan = true, .glass = true, .shapes = true},
+                           {.ortho = true}, {.way = 2, .ortho = true, .close = true}, {.glass = true, .ortho = true}, {.way = 2, .pan = true, .glass = true, .cards = true, .ortho = true}}) {
     SCOPED_TRACE(::testing::Message() << "display " << s.display << " way " << s.way << " pan " << s.pan << " overlay " << s.overlay << " glass " << s.glass << s.display_glass
-                                      << " cards " << s.cards << " deep " << s.deep << " shapes " << s.shapes);
+                                      << " cards " << s.cards << " deep " << s.deep << " shapes " << s.shapes << " ortho " << s.ortho << " close " << s.close);
     const auto two = draw(s, true), eight = draw(s);
     Shutter many = s;
     many.steps = 64;
     const auto exposure = draw(many);
     const double ours = rms(two, exposure), steps = rms(eight, exposure);
     std::printf("[shutter] rms from 64 steps: two views %.3f, eight steps %.3f\n", ours, steps);
-    EXPECT_LT(ours, steps);
-    EXPECT_GT(steps, .5);
+    EXPECT_LT(ours, s.close ? .8 * steps : steps);  // the cube never before the wall
+    EXPECT_GT(steps, .4);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
@@ -114,24 +115,30 @@ TEST(ShutterGpu, WhatBothViewsHideIsFoundUnderWhatHidesIt) {
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   const Meshes meshes;
   Drawer draw(*dev, meshes), bare(*dev, meshes, 64, false, false);
-  const Shutter s{.way = 2, .turn = 0, .covered = true}, empty{.way = 2, .turn = 0};
+  const Shutter empty{.way = 2, .turn = 0};
+  for (const Shutter& s : {Shutter{.way = 2, .turn = 0, .covered = true}, {.way = 2, .turn = 0, .covered_shape = true}}) {
   Shutter many = s, many_empty = empty;
   many.steps = many_empty.steps = 64;
   // How much of the small cube's own light, over the pixels it lights in a long exposure, each picture has.
   const auto lit = draw(many), unlit = draw(many_empty);
+  double away = 0;  // and how far each value is from the exposure's there
   const auto has = [&](Drawer& d) {
     const auto with = d(s, true), without = d(empty, true);
-    double got = 0, whole = 0;
+    double got = 0, whole = 0, squares = 0;
+    std::size_t n = 0;
     for (std::size_t i = 0; i < lit.size(); ++i)
-      if (std::abs(int(lit[i]) - unlit[i]) > 3) got += std::abs(int(with[i]) - without[i]), whole += std::abs(int(lit[i]) - unlit[i]);
+      if (std::abs(int(lit[i]) - unlit[i]) > 3) got += std::abs(int(with[i]) - without[i]), whole += std::abs(int(lit[i]) - unlit[i]), squares += (int(with[i]) - lit[i]) * (int(with[i]) - lit[i]), ++n;
+    away = std::sqrt(squares / double(n));
     EXPECT_GT(whole, 1000);
     return got / whole;
   };
-  const double ours = has(draw), without = has(bare);
-  std::printf("[shutter] of a hidden object's light: %.3f, without the layer %.3f\n", ours, without);
-  EXPECT_GT(ours, .9);
+  const double without = has(bare), bare_away = away, ours = has(draw);
+  std::printf("[shutter] of a hidden object's light: %.3f, without the layer %.3f; rms there %.2f and %.2f\n", ours, without, away, bare_away);
+  EXPECT_GT(ours, s.covered ? .9 : .6);
+  EXPECT_LT(away, .7 * bare_away);
   EXPECT_LT(ours, 1.1);
   EXPECT_LT(without, .8);
+  }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

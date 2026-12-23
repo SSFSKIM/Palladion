@@ -38,8 +38,8 @@ def generate(old, out):
         emit("tier1_" + name, read(name))
     # The glass of engine.shutter wants the nearest layer's depth beside its draw: the depth as a half above the draw's
     # code, so that the largest is the nearest, and of equal ones the later draw.
-    emit("tier1_list", replace(read("list"), "    if (acc.front == kNoDraw && alpha > 0.0) acc.front = f.id;", """#ifdef VIEW_GLASS
-    if (acc.front == kNoDraw) acc.front = f2h(f.z) << 16 | (draw + 0x400u);
+    emit("tier1_list", replace(read("list"), "    if (acc.front == kNoDraw && alpha > 0.0) acc.front = f.id;", """#if defined(VIEW_GLASS) && defined(VIEW_RESOLVE)
+    if (acc.front == kNoDraw) acc.front = f2h(keptDepth(f.z, gScene.range)) << 16 | (draw + 0x400u);
 #else
     if (acc.front == kNoDraw && alpha > 0.0) acc.front = f.id;
 #endif"""))

@@ -51,6 +51,7 @@ void declare_queues(gpu::PassEncoder&, U use, U view, const graph::Sizes&);
 struct Layer {
   std::uint64_t overlay = 0, overlay_tiles = 0;
   U extent = 0, flags = 0;
+  float range = 0;  // draw_code.slang's
   std::uint64_t raster = 0, light = 0, display = 0, near = 0, sharp_ow = 0, sharp_s = 0;
 };
 inline constexpr U kDisplay = 1u << 16, kSharp = 1u << 17, kOne = 1u << 18;

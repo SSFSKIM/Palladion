@@ -37,6 +37,8 @@ struct MotionPush {
   Address own;
   Address heads = 0, queues = 0, seen = 0;  // csMotionGlass'
   U target_width = 0, target_height = 0;
+  float range = 0;
+  U pad = 0;
   Address color, depth, ow, s, motion, near, shapes = 0;
 };
 static_assert(sizeof(MotionPush) == shaders::push::view_motion::g::size && sizeof(MotionPush) <= gpu::kPushBytes);
@@ -44,14 +46,18 @@ struct GlassPush {
   Address draws;
   U width, height;
   float scale, tolerance;
-  Address own, seen, near, solid, motion, shapes = 0;
+  Address own, seen;
+  float range;
+  U pad;
+  Address near, solid, motion, shapes = 0;
 };
 static_assert(sizeof(GlassPush) == shaders::push::view_motion::layer::size);
 // shape.slang's.
 struct ShapePush {
   Address clip, ends, now, from, to, indices;
   float scale, code;
-  U cull, pad;
+  U cull, under;
+  Address nearest = 0;
 };
 static_assert(sizeof(ShapePush) == shaders::push::view_shape::g::size);
 
@@ -62,9 +68,8 @@ struct Params {
   U width, height, tiles_across, tiles_down;
   float apart, tolerance;
   U most, least, views, glass, fits, margin;
-  float close;
-  U pad[3];
-  float nearness[4];
+  float close, far;
+  U pad[2];
 };
 struct Push {
   Address tables = 0, params = 0, views = 0, own = 0, counts = 0, over = 0, given = 0, lists = 0, kinds = 0, overlay = 0, queue = 0;
@@ -103,7 +108,7 @@ Glass glass_of(bool under) { return {under ? U(kUnderSlots) : U(kSlots)}; }
 enum Pass : U { Raster, ClearHeads, InitPools, ClearSeen, ClearGlass, ClearDisplay, BuildGlass, ShapesOf, MotionOf, GlassArguments, GlassResolve, ShapesOfGlass, MotionOfGlass, ReportGlass,
                 Views, ClearCounts, ClearOver, ClearKinds, ClearQueue, Sweep, Clear, Again, Distinct, Sort, Shade,
                 // The layer under the nearest surfaces, over the samples that the still tiles have been copied from.
-                RasterUnder, MotionUnder, ViewUnder, ShadeHidden, ClearOpened, ClearHidden };
+                RasterUnder, ShapesUnder, MotionUnder, ViewUnder, ShadeHidden, ClearOpened, ClearHidden };
 struct Member {
   bool under = true, glass = false;
 };
@@ -129,7 +134,9 @@ std::vector<Placed> order(const Member& m) {
   for (Pass p : {Views, ClearCounts, ClearOver, ClearKinds, ClearQueue, Sweep, Clear, Again, Distinct, Sort}) out.push_back({p});
   if (m.under) for (Pass p : {ClearOpened, ClearHidden}) out.push_back({p});  // what the picture's kernels count in
   out.push_back({Shade});
-  if (m.under) for (Pass p : {RasterUnder, MotionUnder, ViewUnder, ShadeHidden}) out.push_back({p});
+  if (m.under)
+    for (Pass p : {RasterUnder, ShapesUnder, MotionUnder, ViewUnder, ShadeHidden})
+      if (p != ShapesUnder || m.glass) out.push_back({p});
   return out;
 }
 
@@ -213,6 +220,14 @@ void cut(Face& face, F&& inside) {
   }
   face = std::move(out);
 }
+// draw_code.slang's, of a step's camera. Of a range that begins at the eye, as fine as one 10,000 times as long as it is
+// far away.
+float depth_range(const void* frame, U step) {
+  const auto& cameras = regions::FrameContext::from(frame).description->view->steps;
+  const auto& c = cameras[std::min<std::size_t>(step, cameras.size() - 1)];
+  if (c.projection == schema::Projection::Perspective) return 0;
+  return c.near > 0 ? std::min((c.far - c.near) / c.near, 1e4f) : 1e4f;
+}
 // The longest motion, in px along either side, that a draw has where a view with the widest margin shows the faces of its
 // box. A box round the camera has things nearer than its faces; they are left out.
 double longest_motion(const regions::Box& box, const float (&mvp)[16], const DrawMotion& motion, double scale, U width, U height) {
@@ -275,6 +290,7 @@ std::string name_of(Pass p, U view) {
     case Sort: return "shutter.kinds";
     case Shade: return "shutter.picture";
     case RasterUnder: return "shutter.view0.under";
+    case ShapesUnder: return "shutter.shapes0.under";
     case MotionUnder: return "shutter.motion0.under";
     case ViewUnder: return "shutter.views.under";
     case ShadeHidden: return "shutter.hidden";
@@ -394,13 +410,15 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
         return compute({own(slot(v, Motions), Read, cs), own(Own, ReadWrite, cs), own(glass.shared(Seen), Read, indirect), own(glass.layer(v, GlassNear), Read, cs),
                         own(slot(v, Motion), Read, cs), own(glass.layer(v, GlassMotion), Write, cs), own(glass.shared(Shapes), Read, cs)}, 1, 100'000);
       case ShapesOf:
-      case ShapesOfGlass: {
+      case ShapesOfGlass:
+      case ShapesUnder: {
         PassTemplate p{"", gpu::PassKind::Render, 0, Axis::None,
                        {own(glass.shared(Shapes), Write, gpu::kStageColorTarget), own(glass.shared(ShapeDepth), Write, gpu::kStageDepthTarget),
                         own(slot(v, Motions), Read, gpu::kStageVertex), own(slot(v, Records), Read, gpu::kStageVertex)}, {}, {}};
         const auto& surfaces = nodes.front().inputs[Surfaces];
         for (U e = 0; e < surfaces.size(); ++e)
           if (surfaces[e].first_same == e) p.uses.push_back({SlotRef::input(Surfaces, std::int32_t(e)), Read, gpu::kStageVertex});
+        if (which == ShapesUnder) p.uses.push_back(own(slot(0, Near), Read, gpu::kStageFragment));
         p.cost = Cost{fixed, {}, {{"changing", Cost::Fs::fs(9'000'000)}}};
         return p;
       }
@@ -561,17 +579,15 @@ void upload(const CpuContext& c, U fits, const Member& member) {
   regions::composite_step::upload(c, Tables);
   const float scale = float(f.height()) / 2160;  // the distances are a 4K picture's
   const U width = f.width() + 2 * margin, height = f.height() + 2 * margin;
-  Params p{width, height, tiles(width), tiles(height), 5 * scale, tolerance(f.height()), kMost, 4, kViews, member.glass && has_glass(c.frame), fits, margin, 2 * scale, {}, {}};
+  Params p{width, height, tiles(width), tiles(height), 5 * scale, tolerance(f.height()), kMost, 4, kViews, member.glass && has_glass(c.frame), fits, margin, 2 * scale, 0, {}};
   const auto& cameras = f.description->view->steps;
   const auto& eye = cameras[std::min<std::size_t>(part(0, steps).step, cameras.size() - 1)];
-  // prepare.cpp's projection.
-  if (eye.projection == schema::Projection::Perspective) p.nearness[0] = 1, p.nearness[1] = eye.near / (eye.far - eye.near), p.nearness[3] = 1;
-  else p.nearness[1] = 1, p.nearness[2] = eye.near - eye.far, p.nearness[3] = eye.far;
+  if (eye.projection == schema::Projection::Perspective) p.far = eye.near / (eye.far - eye.near);  // prepare.cpp's projection
   std::memcpy(c.stream[Values].data(), &p, sizeof p);
 }
 
 // The draws that change their shape, the opaque ones or the transparent ones, each sample with its motion.
-void record_shapes(RecordContext& c, U view, U steps, const raster_step::Target& room, bool translucent) {
+void record_shapes(RecordContext& c, U view, U steps, const raster_step::Target& room, bool translucent, bool under = false) {
   const auto& f = regions::FrameContext::from(c.frame);
   const auto& s = *f.producers.shutter;
   const auto& data = *f.producers.view;
@@ -581,6 +597,7 @@ void record_shapes(RecordContext& c, U view, U steps, const raster_step::Target&
   if (!e) return;
   const auto& list = c.nodes.front()->inputs.at(Surfaces);
   const Part p = part(view, steps);
+  const Address nearest = under ? e->handle(c.uses.back()[0]) : 0;
   for (std::size_t i = 0; any && i < s.changing.size(); ++i) {
     const U draw = s.changing[i];
     if (f.description->scene3->draws[draw].translucent != translucent) continue;
@@ -592,7 +609,7 @@ void record_shapes(RecordContext& c, U view, U steps, const raster_step::Target&
     const ShapePush push{e->address(c.uses[3][0]) + draw * sizeof(DrawRecord), e->address(c.uses[2][0]) + s.motions[view].size() * sizeof(DrawMotion) + i * sizeof(DrawEnds),
                          streams + surface->layout.draw_offset(p.step), streams + surface->layout.draw_offset(p.from), streams + surface->layout.draw_offset(p.to),
                          streams + surface->layout.index_offset(p.step), p.scale, draw_code(draw),
-                         data.view3d.double_sided[draw] ? 0u : 1u + data.view3d.mirrored(p.step, draw), 0};
+                         data.view3d.double_sided[draw] ? 0u : 1u + data.view3d.mirrored(p.step, draw), under, nearest};
     e->draw(c.pipelines[DrawShape], &push, sizeof push, surface->indices());
   }
   e->end();
@@ -617,6 +634,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     case ClearSeen: c.list.fill(c.pass, 0, 16, 0); return;
     case ShapesOf:
     case ShapesOfGlass: return record_shapes(c, view, steps, room, pass == ShapesOfGlass);
+    case ShapesUnder: return record_shapes(c, 0, steps, room, false, true);
     case BuildGlass:
       if (!glassy) {
         const gpu::Attachment extent{.use = 10, .discard = true, .store = false};
@@ -651,11 +669,13 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
   if (!e) return;
   const auto address = [&](SlotRef s) { const U u = use(s); return u == ~0u ? 0 : e->address(u); };
   const auto handle = [&](U s) { return e->handle(use(SlotRef::own(s))); };
+  const float range = depth_range(c.frame, part(view, steps).step);
   const Address own_lists = Address(view) * 2 * tiles(width) * tiles(height) * kList;
   if (pass == MotionOf) {
     const auto o = glass.own(view);
     MotionPush p{address(SlotRef::own(slot(view, Motions))), width, height, part(view, steps).scale, tolerance(c.height), address(SlotRef::own(Own)) + own_lists,
-                 0, 0, 0, 0, 0, handle(Color), handle(Depth), handle(slot(view, Ow)), one ? 0 : handle(slot(view, S)), handle(slot(view, Motion)), handle(slot(view, Near))};
+                 0, 0, 0, 0, 0, 0, 0, handle(Color), handle(Depth), handle(slot(view, Ow)), one ? 0 : handle(slot(view, S)), handle(slot(view, Motion)), handle(slot(view, Near))};
+    p.range = range;
     if (member.glass) p.shapes = handle(glass.shared(Shapes));
     if (glassy) {
       p.heads = address(SlotRef::own(o(glass_step::Heads)));
@@ -671,7 +691,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
   if (pass == GlassResolve) {
     const bool display = display_glass(c.frame);
     glass_step::Layer l;
-    l.extent = c.height << 16 | c.width;
+    l.extent = c.height << 16 | c.width, l.range = range;
     l.flags = margin | (display ? glass_step::kDisplay : 0) | (view ? 0 : glass_step::kSharp) | (one && !display ? glass_step::kOne : 0);
     l.raster = handle(Color), l.light = handle(glass.layer(view, Light)), l.near = handle(glass.layer(view, GlassNear));
     if (display) l.display = handle(glass.layer(view, Display));
@@ -686,14 +706,15 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
   }
   if (pass == MotionOfGlass) {
     const GlassPush p{address(SlotRef::own(slot(view, Motions))), width, height, part(view, steps).scale, tolerance(c.height), address(SlotRef::own(Own)) + own_lists,
-                      address(SlotRef::own(glass.shared(Seen))), handle(glass.layer(view, GlassNear)), handle(slot(view, Motion)), handle(glass.layer(view, GlassMotion)), handle(glass.shared(Shapes))};
+                      address(SlotRef::own(glass.shared(Seen))), range, 0, handle(glass.layer(view, GlassNear)), handle(slot(view, Motion)), handle(glass.layer(view, GlassMotion)), handle(glass.shared(Shapes))};
     e->dispatchIndirect(c.pipelines[CsGlassMotion], &p, sizeof p, use(SlotRef::own(glass.shared(Seen))), 0);
     e->end();
     return;
   }
   if (pass == MotionUnder) {
     MotionPush p{address(SlotRef::own(slot(0, Motions))), width, height, part(0, steps).scale, tolerance(c.height), address(SlotRef::own(Opened)) + 32,
-                       0, 0, 0, 0, 0, handle(Color), handle(Depth), handle(UnderOw), one ? 0 : handle(UnderS), handle(UnderMotion), handle(UnderNear)};
+                       0, 0, 0, 0, 0, 0, 0, handle(Color), handle(Depth), handle(UnderOw), one ? 0 : handle(UnderS), handle(UnderMotion), handle(UnderNear)};
+    p.range = range;
     if (member.glass) p.shapes = handle(glass.shared(Shapes));
     e->dispatchIndirect(c.pipelines[one ? CsUnderOne : CsUnder], &p, sizeof p, use(SlotRef::own(Opened)), 16);
     e->end();
