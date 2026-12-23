@@ -7281,5 +7281,161 @@ TEST(HostedProducts, ARejectedFramesSurfaceIsNotGivenAndItsRetryWritesBoth) {
   EXPECT_EQ(rt.instance->answers[q].product->state(), gpu::ProductState::Complete);
 }
 
+// ---- What a retry's frame is asked to grow by (growth) ------------------------------------------------------------
+
+/// Today's 3D frame of two steps, its composite's stream slot of `uniforms` bytes, on a trace device; run once, and
+/// retried. The runner's own growth is not used: what a test grows by is its own.
+struct Retried {
+  static constexpr std::uint64_t kNone = ~std::uint64_t(0);
+  static ExecOptions options(std::uint64_t uniforms, std::uint64_t draws) {
+    ExecOptions o;
+    o.wrap = [uniforms, draws](const std::string& id, Executable& x) {
+      if (id == "standin.tier0")
+        x.sizes = [draws, base = x.sizes](const SizeContext& c) {
+          Sizes s = base(c);
+          s.slots[0] = draws;
+          return s;
+        };
+      if (id == "standin.composite")
+        x.sizes = [uniforms, base = x.sizes](const SizeContext& c) {
+          Sizes s = base ? base(c) : Sizes{};
+          s.slots.assign(1, uniforms);
+          return s;
+        };
+    };
+    return o;
+  }
+  World w;
+  ResolvedPreset pr;
+  Graph g;
+  Planned p;
+  FixedResolver res;
+  InstanceContext ctx;
+  Runner run;
+  Instantiated first, again;
+  std::string error;
+  explicit Retried(std::uint64_t uniforms = 256, std::uint64_t draws = 4096)
+      : w(true, DeviceClass::VulkanCore, options(uniforms, draws)), pr(w.preset({}, 2)), g(built(today_3d(*w.snapshot(), 2))),
+        p(plan_of(g, pr, w.r)), res(w.td->device(), Answer::Keep), run(*w.td) {
+    ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  }
+  /// Runs the frame, its last view's nodes demanding `nodes` (kNone: its last segment fails instead), and retries it.
+  void go(std::uint64_t nodes) {
+    first = instantiate(ctx);
+    ASSERT_TRUE(first.instance) << first.error;
+    const Unit& u = first.instance->units.back();
+    const std::uint32_t frame = std::uint32_t(first.instance->units.size() - 1);
+    if (nodes == kNone) {
+      run.fail = [&u, frame](std::uint32_t ui, std::uint32_t seg) { return ui == frame && seg + 1 == u.graph.segments.size(); };
+    } else {
+      const JudgedSegment& last = *std::ranges::max_element(u.judged, {}, &JudgedSegment::segment);
+      run.before = [this, &last, frame, nodes](std::uint32_t ui, std::uint32_t seg, gpu::Recording& rec) {
+        if (ui == frame && seg == last.segment) run.words(rec, last.readbacks[0], over(1024, std::uint32_t(nodes)));
+      };
+    }
+    const std::vector<UnitOutcome> out = run.run(*first.instance, ctx, &error);
+    ASSERT_FALSE(out.empty()) << error;
+    ASSERT_TRUE(cutoff(out[frame]));
+    after(out);
+    again = retry(*first.instance, out, ctx);
+    ASSERT_TRUE(again.instance) << again.error;
+  }
+  std::function<void(const std::vector<UnitOutcome>&)> after = [](const std::vector<UnitOutcome>&) {};
+  gpu::Frame& frame() { return *run.frames.back(); }
+  const Unit& unit() const { return again.instance->units.back(); }
+  /// Whether the retry's unit is prepared and recorded on the frame as it is.
+  std::string placed() {
+    std::string e;
+    if (!prepare(*again.instance, std::uint32_t(again.instance->units.size() - 1), frame(), ctx, &e)) return "prepare: " + e;
+    const auto rec = w.td->device().record(run.frames.back(), unit().graph, unit().bindings, unit().labels);
+    if (rec->state() == gpu::RecordingState::Refused) return "record: " + rec->refusal();
+    rec->drop();
+    return "";
+  }
+  std::uint64_t reserved() { return frame().reserved(); }
+  /// Leaves the frame budget no room beyond what is charged, and its pool no idle chunk.
+  void full() {
+    w.td->device().frameBudget().setLimit(w.td->device().frameBudget().used());
+    w.td->device().reclaim();
+  }
+};
+
+void show(const char* what, Retried& r) {
+  std::printf("%s: reserved %llu used %llu, unit reserves %llu of which stream %llu; growth %llu, shortfall %llu\n", what,
+              (unsigned long long)r.frame().reserved(), (unsigned long long)r.frame().used(),
+              (unsigned long long)r.unit().reservation.total(), (unsigned long long)r.unit().reservation.stream,
+              (unsigned long long)growth(r.unit(), r.frame()), (unsigned long long)r.frame().shortfall(r.unit().graph));
+}
+
+// Too small.
+TEST(Growth, ARetryWhoseGraphDoesNotPlaceIsToldItNeedsLess) {
+  Retried r;
+  ASSERT_NO_FATAL_FAILURE(r.go(40000));
+  show("too small", r);
+  const std::uint64_t today = growth(r.unit(), r.frame()), short_by = r.frame().shortfall(r.unit().graph);
+  EXPECT_LT(today, short_by);
+  if (today) EXPECT_EQ(r.frame().grow(gpu::kWholeFrame, today, nullptr), gpu::Grow::Granted);
+  r.full();  // nothing more to be had
+  std::printf("  placed after today's growth: %s\n", r.placed().c_str());
+  r.run.release();
+}
+
+// Too large.
+TEST(Growth, ARetryWhoseGraphPlacesIsAskedToGrowByTheStreamItsFrameHolds) {
+  Retried r(4 << 20);
+  ASSERT_NO_FATAL_FAILURE(r.go(Retried::kNone));
+  show("too large", r);
+  EXPECT_EQ(r.frame().shortfall(r.unit().graph), 0u);
+  r.full();
+  std::printf("  grow by today's: %d\n", int(r.frame().grow(gpu::kWholeFrame, growth(r.unit(), r.frame()), nullptr)));
+  std::printf("  placed as it is: %s\n", r.placed().c_str());
+  r.run.release();
+}
+
+// A new stream region.
+TEST(Growth, ARetryThatMakesWhatItReadHasAStreamRegionToPlace) {
+  constexpr std::uint64_t kDraws = 256 << 10;
+  // What the retry is grown by past Frame::grow(graph), with room in the budget or none after it.
+  for (const auto& [plus, tight] : {std::pair{std::uint64_t(0), false}, {std::uint64_t(0), true}, {kDraws, true}}) {
+    Retried r(256, kDraws);
+    std::optional<ir::Hash> overlay;
+    Answer now = Answer::Publish;
+    r.res.by = [&](const ProductRequest& q) { return overlay && q.key == *overlay ? now : Answer::Keep; };
+    {
+      const Instantiated probe = instantiate(r.ctx);
+      ASSERT_TRUE(probe.instance) << probe.error;
+      overlay = probe.instance->answers[*r.p.plan->nodes[node_of(r.p, "engine.overlay2d")].main].key;
+      const Instantiated other = instantiate(r.ctx);
+      ASSERT_TRUE(other.instance) << other.error;
+      ASSERT_EQ(other.instance->units.size(), 2u);
+      Runner run(*r.w.td);
+      ASSERT_FALSE(run.run(*other.instance, r.ctx, &r.error).empty()) << r.error;
+      run.release();
+    }
+    gpu::Budget& b = r.w.td->device().frameBudget();
+    for (int k = 0; k < 4; ++k) r.w.td->device().reclaim();
+    now = Answer::Read;
+    r.after = [&](const std::vector<UnitOutcome>&) { now = Answer::Keep; };
+    ASSERT_NO_FATAL_FAILURE(r.go(4096));
+    ASSERT_EQ(r.again.instance->units.size(), 1u);
+    show("new stream", r);
+    ASSERT_EQ(r.frame().grow(r.unit().graph, nullptr), gpu::Grow::Granted);
+    if (plus) r.frame().grow(gpu::kWholeFrame, plus, nullptr);
+    const std::uint64_t grown = r.reserved();
+    const std::uint64_t limit = b.limit();
+    if (tight) {
+      b.setLimit(b.used());
+      for (int k = 0; k < 4; ++k) r.w.td->device().reclaim();
+    }
+    const auto pool = r.w.td->framePool();
+    std::printf("  grow(graph) + %llu, %s, pool holds %llu of %llu with %llu idle: %s\n", (unsigned long long)plus,
+                tight ? "budget full" : "budget open", (unsigned long long)pool.bytes, (unsigned long long)b.limit(),
+                (unsigned long long)pool.idleBytes, r.placed().c_str());
+    std::printf("  charged late %llu\n", (unsigned long long)(r.reserved() - grown));
+    b.setLimit(limit);
+    r.run.release();
+  }
+}
+
 }  // namespace
 }  // namespace palladion::graph
