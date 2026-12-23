@@ -69,7 +69,8 @@ void register_reader(Registry& r) {
     f.slots = {{"camera", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"chunks", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"words"}};
     PassTemplate p, q;
     p.name = "read", p.cost = loop::test::fixture_cost(pc);
-    p.uses = {{SlotRef::own(0), Read, cs}, {SlotRef::own(1), Read, cs}, {SlotRef::own(2), Write, cs}, {SlotRef::input(0), Read, cs}};
+    p.uses = {{SlotRef::own(0), Read, cs}, {SlotRef::own(1), Read, cs}, {SlotRef::own(2), Write, cs}};
+    for (const U component : {SurfacesK, SurfacesS, SurfacesMore, SurfacesRest}) p.uses.push_back({SlotRef::input(0, 0, component), Read, cs});
     q.name = "back", q.kind = gpu::PassKind::Copy;
     q.uses = {{SlotRef::own(2), Read, copy}, {SlotRef::output(), Write, copy}};
     f.passes = {p, q};
@@ -95,13 +96,14 @@ void register_reader(Registry& r) {
     }
     auto* e = c.open();
     if (!e) return;
-    const auto& in = c.uses[3];
+    const auto in = [&](U component) { return c.uses[3 + component][0]; };
     const Push push{e->address(c.uses[0][0]), e->address(c.uses[1][0]), e->address(c.uses[2][0]), {c.width, c.height},
-                    {e->address(in[SurfacesRest]), e->handle(in[SurfacesK]), e->handle(in[SurfacesS]), e->handle(in[SurfacesMore])}};
+                    {e->address(in(SurfacesRest)), e->handle(in(SurfacesK)), e->handle(in(SurfacesS)), e->handle(in(SurfacesMore))}};
     e->dispatch(c.pipelines[0], &push, sizeof push, (c.width + 7) / 8, (c.height + 7) / 8);
     e->end();
   };
   ASSERT_TRUE(r.add_implementation(std::move(i), &why)) << why;
+  ASSERT_TRUE(r.prefer(kRead, gpu::DeviceClass::VulkanCore, {"read"}, &why)) << why;
 }
 
 struct Reader {
