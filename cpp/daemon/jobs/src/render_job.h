@@ -66,8 +66,8 @@ bool drop_present_renderers();
 /// The other way round (loop_request.cpp): before the present renderer draws. Waits for a picture that the loop draws; while
 /// it makes a video it keeps all.
 void drop_loop_memory();
-/// Whether the loop draws the pictures: while it makes a video, and for a moment after. The present renderer would have
-/// them wait for a part of the video, or empty the loop's memory. From any thread, as the next two.
+/// Whether the loop makes a video, or did a moment ago: then it draws the pictures too, on every platform. The present
+/// renderer would have them wait for a part of the video, or empty the loop's memory. From any thread, as the next two.
 bool loop_draws_pictures();
 /// The queue's answer for the videos' jobs: Now while the loop makes one, ahead of whose frames it draws pictures, and Soon
 /// where the next one is expected to be the loop's.

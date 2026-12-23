@@ -286,8 +286,7 @@ TEST(JobsGpu, ASheetOfPartsHasTheCellsOfEachPackagesOwnSheet) {
                                                   "    {\"cell\": 0, \"frame\": 7, \"seconds\": 0.1167}\n  ]\n}\n");
 
   // Again: the present renderer has every frame in its cache, the loop keeps none.
-  const char* path = std::getenv("PALLADION_FRAME_PATH");
-  const bool loop = path && std::string(path) == "loop";
+  const bool loop = r->renderer()->str() == "loop";
   const auto* again = sheet_of_parts(daemon, parts, 2);
   EXPECT_EQ(again->cached(), loop ? 0u : 5u);
   EXPECT_EQ(again->rendered(), loop ? 5u : 0u);
