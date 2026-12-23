@@ -2724,10 +2724,14 @@ void World::apply(Core& core, const Action& a) {
       if (e.kind == Event::Kind::Reclaimed && !e.flag && e.room && e.room->pendingFrees)
         for (const auto& [q, t] : tickets)
           if (deviceTicket(t) && t.att == winnerBefore) freeComes = triedBesideFree.insert(q).second;
-      const std::uint64_t revokedBefore = counters(core).revocations;
+      // As sure to come: the frame of a dead attempt, though an effect on it has still to return its lease first.
+      const bool frameComes = std::ranges::any_of(frames, [&](const auto& f) { return !f.second.released && core.attemptDead(f.second.att); });
+      const std::uint64_t revokedBefore = counters(core).revocations, fallbacksBefore = counters(core).poolFallbacks;
       core.step(e, out);
       if (freeComes && counters(core).revocations != revokedBefore)
         violation = "return: a position was revoked for memory that a free on its way back may give";
+      if (frameComes && counters(core).poolFallbacks != fallbacksBefore)
+        violation = "return: the pool fallback revoked positions while a dead attempt's frame was on its way back";
       if (e.kind == Event::Kind::Described) described.insert(core.keyOf(e.stream, e.pos));
       loadChecks(core, out);
       if (e.kind == Event::Kind::SerialFinal && violation.empty())  // a count that moved withholds trust from good work too

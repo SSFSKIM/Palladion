@@ -296,6 +296,7 @@ enum class Mutation : std::uint8_t {
   RetryHidesRejection,       // an overflow private to its frame passes for the rejection of its pack    -> clean
   RetryLostToEarlierRound,   // a retry is judged by the submission its own rejection ended, too         -> lost
   CopyLostToRejection,       // a rejection fails the copies its submission carried                      -> lost
+  FallbackBesideDead,        // the pool fallback doesn't wait for the frame of an attempt already revoked    -> return
   PackedAgain,               // a position that lost its work to another's rejection is packed again     -> progress
 };
 const char* name(Mutation);

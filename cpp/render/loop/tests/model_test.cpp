@@ -2257,6 +2257,24 @@ TEST(Credit, PoolLendsLargerChunk) {
     EXPECT_GT(r.witness.poolFallbacks, 0u);
   }
 }
+// revoked-under-a-lease: the holders of the whole budget are still being prepared when the frame ahead of them waits for
+// room, more of it than was foreseen. One of them covers it, and gives its frame back only once its work on the CPU ends.
+// The others stay.
+WorldConfig revokedUnderALease() {
+  WorldConfig w = world("revoked-under-a-lease", 3);
+  JobPlan j = job(1, 3, 1, 0, 3);
+  j.positions[0].frame.bytes = 2;
+  w.jobs.push_back(j);
+  return w;
+}
+TEST(Credit, RevokedUnderALease) {
+  const Result r = run(revokedUnderALease());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_GT(r.witness.revocations, 0u);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+}
+TEST(Mutant, FallbackBesideDead) { expectRed(revokedUnderALease(), Mutation::FallbackBesideDead, "return"); }
 TEST(Mutant, NoPoolFallback) { expectRed(poolLendsLargerChunk(false), Mutation::NoPoolFallback, "return: stranded frame ticket"); }
 
 // bind-past-part-charges-chunk (the coordinator's ruling on point 2; N2's exactness condition): a frame is charged past

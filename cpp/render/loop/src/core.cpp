@@ -196,6 +196,7 @@ const char* name(Mutation m) {
     case Mutation::RetryHidesRejection: return "retry-hides-rejection";
     case Mutation::RetryLostToEarlierRound: return "retry-lost-to-earlier-round";
     case Mutation::CopyLostToRejection: return "copy-lost-to-rejection";
+    case Mutation::FallbackBesideDead: return "fallback-beside-dead";
     case Mutation::PackedAgain: return "packed-again";
   }
   return "?";
@@ -2586,8 +2587,10 @@ void Core::poolFallback() {
   if (config_.mutation == Mutation::NoPoolFallback || config_.mutation == Mutation::CoverAtAnswerOnly ||
       !winnerRoomWait() || inFlight())
     return;
+  // A return is under way: also a dead attempt's, which may have to wait for an effect's lease first. One revoked by the
+  // winner's cover while it was prepared is such, and the next answer decides whether the others go too.
   for (const auto& [id, f] : frames_)
-    if (f.releasing) return;  // a return is under way
+    if (f.releasing || (attemptDead(f.att) && config_.mutation != Mutation::FallbackBesideDead)) return;
   if (holdReturning()) return;
   Attempt* w = attempt(winnerAttempt());
   std::vector<AttemptId> victims;
