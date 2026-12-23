@@ -16,8 +16,7 @@ struct Case {
 struct Result {
     float4 diffuse;   // w: the share of the half-sphere round the normal that a rectangle fills
     float4 mirrored;  // w: the share of the lobe it fills
-    float4 total;     // the emission, the environment if the lamp is one, and the lamp, in today's order
-    float4 today;     // sceneRadiance of the same
+    float4 total;     // csTotal alone: emission, a constant environment and the lamp; and csToday, the same by today's
     float4 bounces;   // manyBounces; w: Lobe.whole
 };
 struct CasePush {
@@ -57,23 +56,43 @@ void csLamps(uint3 t : SV_DispatchThreadID) {
         r.mirrored.w = fluxAbove(a, b, d, float3(a.z, b.z, d.z), float3(0.0, 0.0, 1.0)).z;
     }
 
-    // Today's whole sum: the emission, the environment, then the lamps.
-    const float3 around = float3(0.3, 0.4, 0.55);
+    r.total = float4(0.0);
+    gCases.results[t.x] = r;
+}
+
+// A pixel under one directional lamp, as a kernel shades it and as today's fragment shader does. Each stands alone, as it
+// will: a compiler that may contract does so by what else a kernel computes.
+static const float3 kEmitted = float3(0.0625, 0.03, 0.2);
+static const float3 kAround = float3(0.3, 0.4, 0.55);
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csTotal(uint3 t : SV_DispatchThreadID) {
+    if (t.x >= gCases.count) return;
+    const Case c = gCases.cases[t.x];
+    const Scattering s = metalRough(c.base, c.metal, c.roughness, kEmitted, c.position, normalize(c.normal), normalize(c.eye - c.position));
+    const Lobe none = {};
     float3 sum = s.emitted;
-    sum += evenLight(s, around).total();
-    sum += light.total();
-    r.total = float4(sum, 0.0);
+    sum += evenLight(s, kAround).total();
+    sum += lampLight<1u << kLampDirectional>(s, none, c.lamp).total();
+    gCases.results[t.x].total = float4(sum, 0.0);
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csToday(uint3 t : SV_DispatchThreadID) {
+    if (t.x >= gCases.count) return;
+    const Case c = gCases.cases[t.x];
     DrawRec d;
     d.base = float4(c.base, 1.0);
-    d.emission = float4(emitted, c.roughness);
+    d.emission = float4(kEmitted, c.roughness);
     d.params = float4(c.metal, 0.0, 0.0, 0.0);
     d.meta = uint4(0u);
     gScene.step.camPos = float4(c.eye, 1.0);
-    gScene.step.env = float4(around, 0.0);
+    gScene.step.env = float4(kAround, 0.0);
     gScene.step.lightDir[0] = float4(c.lamp.at, 0.0);
     gScene.step.lightE[0] = float4(c.lamp.light, 0.0);
-    r.today = float4(sceneRadiance<1>(d, c.position, c.normal, true), 0.0);
-    gCases.results[t.x] = r;
+    gCases.results[t.x].total = float4(sceneRadiance<1>(d, c.position, c.normal, true), 0.0);
 }
 
 // Glass is shaded in a fragment shader: the same functions there. Compiled, not run.

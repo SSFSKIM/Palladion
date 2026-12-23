@@ -38,7 +38,7 @@ struct Case {
 static_assert(sizeof(Case) == 128);
 using Four = std::array<float, 4>;
 struct Result {
-  Four diffuse, mirrored, total, today, bounces;
+  Four diffuse, mirrored, total, bounces;
 };
 
 Vec3 single(V a) { return {float(a.x), float(a.y), float(a.z)}; }
@@ -110,7 +110,7 @@ std::shared_ptr<gpu::Pipeline> pipeline(gpu::Device& d, const char* entry, bool 
 
 struct LampsGpu : ::testing::Test {
   std::unique_ptr<gpu::Device> d;
-  std::shared_ptr<gpu::Pipeline> pipes[2];
+  std::shared_ptr<gpu::Pipeline> pipe;
 
   void SetUp() override {
     std::string why;
@@ -120,16 +120,16 @@ struct LampsGpu : ::testing::Test {
       GTEST_SKIP() << "no device: " << why;
     }
     if (!tk::runsKernels(*d)) GTEST_SKIP() << tk::kRunsNoKernels;
-    for (int exact : {0, 1}) pipes[exact] = pipeline(*d, "csLamps", exact);
+    pipe = pipeline(*d, "csLamps");
   }
   void TearDown() override {
     if (!d) return;
     EXPECT_TRUE(tk::noErrors(*d));
-    for (auto& p : pipes) p.reset();
+    pipe.reset();
     tk::drain(d);
   }
 
-  std::vector<Result> run(const std::vector<Case>& cases, bool exact = false) {
+  std::vector<Result> run(const std::vector<Case>& cases, gpu::Pipeline* with = nullptr) {
     std::vector<Result> out(cases.size());
     compute(*d,
             {scratch(cases.size() * sizeof(Result)), stream(std::span(cases)), stream(lobe_table())}, out.data(),
@@ -138,7 +138,7 @@ struct LampsGpu : ::testing::Test {
                 std::uint64_t cases, results, lobes;
                 U count, pad;
               } push{e.address(1), e.address(0), e.address(2), U(cases.size()), 0};
-              e.dispatch(pipes[exact].get(), &push, sizeof push, U(cases.size() + 63) / 64);
+              e.dispatch(with ? with : pipe.get(), &push, sizeof push, U(cases.size() + 63) / 64);
             });
     return out;
   }
@@ -219,11 +219,12 @@ TEST_F(LampsGpu, ADirectionalLampHasTheBitsOfToday) {
   }
   ASSERT_GT(below, 5000);
   for (bool exact : {false, true}) {
-    const auto got = run(cases, exact);
+    auto ours = pipeline(*d, "csTotal", exact), theirs = pipeline(*d, "csToday", exact);
+    const auto got = run(cases, ours.get()), today = run(cases, theirs.get());
     int apart = 0, lit = 0;
-    for (const auto& g : got) {
-      apart += std::memcmp(&g.total, &g.today, sizeof g.total) != 0;
-      lit += g.mirrored[0] > 0;
+    for (std::size_t i = 0; i < got.size(); ++i) {
+      apart += std::memcmp(&got[i].total, &today[i].total, sizeof got[i].total) != 0;
+      lit += ref::dot(twice(cases[i].normal), twice(cases[i].lamp.at)) > 0 && today[i].total[0] > .0625f;
     }
     EXPECT_EQ(apart, 0) << (exact ? "without" : "with") << " contraction";
     EXPECT_GT(lit, 5000);
