@@ -482,13 +482,16 @@ struct Engine::AttRt {
   graph::InstanceContext ctx;
   std::unique_ptr<Resolver> resolver;
   std::unique_ptr<ViewsChooser> chooser;
-  // Only while replacing a failed producer after a pass-open refusal. The old handles are dropped before
-  // asking the derived budget again; an allocation Wait keeps the request and the now-empty binding sites.
+  // Only while replacing what a unit publishes after a pass-open refusal. The old handles are dropped before
+  // asking the derived budget again; an allocation Wait keeps the requests not served yet and the now-empty binding sites.
   struct Replacement {
+    struct Failed {
+      graph::ProductRequest request;
+      std::vector<std::pair<std::uint32_t, std::uint32_t>> sites;
+      std::uint32_t answer = 0;
+    };
     std::shared_ptr<graph::Instance> instance;
-    graph::ProductRequest request;
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> sites;
-    std::uint32_t answer = 0;
+    std::vector<Failed> failed;
   };
   std::unique_ptr<Replacement> replacement;
   std::vector<std::shared_ptr<const graph::Instance>> rounds;
@@ -1464,8 +1467,16 @@ Estimates::Key Engine::estimateKey(const std::shared_ptr<const graph::Plan>& pla
     if (w < inst.works.size()) extent = std::max<std::uint64_t>(extent, std::uint64_t(inst.works[w].width) * inst.works[w].height);
   if (!extent)
     for (const graph::PassSite& p : u.passes) extent += p.count;
+  // Not its index: that is the frame's in one instance of the plan and a producer's in the next.
+  std::uint64_t makes = 0;  // the frame's unit, publishing nothing
+  if (!u.products.empty()) {
+    std::vector<std::uint32_t> of = u.products;
+    of.push_back(std::uint32_t(u.kind));
+    const ir::Hash h = ir::blake3({reinterpret_cast<const std::uint8_t*>(of.data()), of.size() * sizeof of[0]});
+    std::memcpy(&makes, &h, sizeof makes);
+  }
   std::lock_guard l(estM_);
-  return Estimates::Key{planHash(plan), unit, extent};
+  return Estimates::Key{planHash(plan), makes, extent};
 }
 
 std::uint64_t Engine::planHash(const std::shared_ptr<const graph::Plan>& plan) {
@@ -2858,7 +2869,8 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
     } else {
       s.bytes = dev_.frameCharge(unit.reservation);
     }
-    if (unit.kind == graph::Unit::Kind::Producer && unit.product) s.publishes = keyOf(inst->answers[*unit.product].key);
+    s.producer = unit.kind == graph::Unit::Kind::Producer;
+    for (const std::uint32_t q : unit.products) s.publishes.push_back(keyOf(inst->answers[q].key));
     d.units.push_back(s);
   }
   {
@@ -2894,36 +2906,37 @@ bool Engine::remakeForRecord(const Effect& e, Event& r) {
       old = a.rounds.at(e.round);
       auto fresh = std::make_shared<graph::Instance>(*old);
       // N3 has one publishing unit per product, and a slot is produced only in its own unit
-      // (instance.cpp, units and slot_product). settleBad fails this recording's product as a whole,
+      // (instance.cpp, units and slot_product). settleBad fails each of this recording's products as a whole,
       // including every component whose last write was in a later segment, never a sibling's product.
-      const auto q = fresh->units.at(e.unit).product;
-      if (q && fresh->answers.at(*q).product->state() == gpu::ProductState::Failed) {
-        auto& answer = fresh->answers.at(*q);
+      auto x = std::make_unique<AttRt::Replacement>();
+      x->instance = fresh;
+      for (const std::uint32_t q : fresh->units.at(e.unit).products) {
+        auto& answer = fresh->answers.at(q);
+        if (answer.product->state() != gpu::ProductState::Failed) continue;
         const Key key = keys_.at(answer.key);
         const auto gen = core_.claims().at(key).gen;
         const auto it = products_.find({key, gen});
         if (it == products_.end() || it->second.product != answer.product ||
             !core_.renewFailedProducer(e.att, key)) return false;
-        auto x = std::make_unique<AttRt::Replacement>();
-        x->answer = *q;
-        x->request.key = answer.key;
-        x->request.label = answer.product->label();
-        x->request.split = it->second.split;
+        AttRt::Replacement::Failed& f = x->failed.emplace_back();
+        f.answer = q;
+        f.request.key = answer.key;
+        f.request.label = answer.product->label();
+        f.request.split = it->second.split;
         for (std::size_t i = 0; i < answer.product->components(); ++i)
-          x->request.components.push_back(answer.product->component(i));
+          f.request.components.push_back(answer.product->component(i));
         for (std::uint32_t u = 0; u < fresh->units.size(); ++u) {
           auto& slots = fresh->units[u].bindings.slots;
           for (std::uint32_t s = 0; s < slots.size(); ++s)
             if (slots[s].product == answer.product) {
               slots[s].product.reset();
-              x->sites.emplace_back(u, s);
+              f.sites.emplace_back(u, s);
             }
         }
         answer.product.reset();
         products_.erase(it);
-        x->instance = fresh;
-        a.replacement = std::move(x);
       }
+      if (!x->failed.empty()) a.replacement = std::move(x);
       // Nothing of this round has submitted. Previous units cannot yet run their segment hooks and the
       // refused unit's onDone returned its lease before this effect. No earlier round is rewritten.
       for (auto& [at, track] : a.tracks)
@@ -2937,8 +2950,16 @@ bool Engine::remakeForRecord(const Effect& e, Event& r) {
 
   // This Record effect's lease keeps its runtime alive. A step which kills it can only mark it until we return.
   Resolver resolver(*this, e.att);
-  auto renewed = resolver.product(replacement->request, true);
-  if (!renewed.product) {
+  for (; !replacement->failed.empty(); replacement->failed.pop_back()) {
+    const AttRt::Replacement::Failed& f = replacement->failed.back();
+    const auto renewed = resolver.product(f.request, true);
+    if (renewed.product) {
+      std::lock_guard l(eM_);
+      auto& instance = *replacement->instance;
+      instance.answers[f.answer].product = renewed.product;
+      for (const auto& [u, s] : f.sites) instance.units[u].bindings.slots[s].product = renewed.product;
+      continue;
+    }
     if (resolver.refused.empty()) return false;
     r.passOpen = true;
     r.answer = resolver.waitOn ? Answer::Wait : Answer::Never;
@@ -2951,13 +2972,8 @@ bool Engine::remakeForRecord(const Effect& e, Event& r) {
     post(r);
     return false;
   }
-  {
-    std::lock_guard l(eM_);
-    auto& instance = *replacement->instance;
-    instance.answers[replacement->answer].product = renewed.product;
-    for (const auto& [u, s] : replacement->sites) instance.units[u].bindings.slots[s].product = renewed.product;
-    atts_.at(e.att)->replacement.reset();
-  }
+  std::lock_guard l(eM_);
+  atts_.at(e.att)->replacement.reset();
   return true;
 }
 

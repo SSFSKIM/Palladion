@@ -255,8 +255,8 @@ std::optional<std::vector<std::pair<Part, int>>> World::dry3(const std::vector<P
 
 World::NeedKey World::ownerOf(AttemptId att, std::uint32_t unit, JobId* job) const {
   std::uint64_t role = ~std::uint64_t(0);  // the frame's own unit
-  if (const auto it = insts.find(att); it != insts.end() && unit < it->second.publishes.size() && it->second.publishes[unit])
-    role = *it->second.publishes[unit];
+  if (const auto it = insts.find(att); it != insts.end() && unit < it->second.units.size() && it->second.units[unit].producer)
+    role = it->second.units[unit].writes.front().first;
   for (const auto& [j, g] : guards)
     for (const auto& [p, a] : g.current)
       if (a == att) {
@@ -265,6 +265,51 @@ World::NeedKey World::ownerOf(AttemptId att, std::uint32_t unit, JobId* job) con
       }
   if (job) *job = 0;
   return {0, Core::PositionKey{~JobId(0), ~std::uint32_t(0), att}, role};  // no guard written yet: keyed by the attempt
+}
+
+// L4's rules (graph/instance.h): what reads a product that is not trusted hosts nothing, so a frame that others wait for
+// waits for no claim; and a product that a unit of its own reads has one too.
+bool World::mayHost(const Core& core, const Inst& inst) const {
+  return std::ranges::all_of(inst.reads, [&](const Generation& g) {
+    const auto c = core.claims().find(g.first);
+    return inst.makes(g.first) ||
+           (c != core.claims().end() && c->second.gen == g.second && c->second.state == ClaimState::Trusted);
+  });
+}
+
+bool World::host(const Core& core, Inst& inst, const PositionPlan::Hosting& h) const {
+  if (inst.units.size() < 2 || h.unit.bytes > cfg.core.frameLimit || !mayHost(core, inst)) return false;
+  std::set<Key> own = h.own;
+  for (bool grew = true; grew;) {
+    grew = false;
+    for (const Key k : std::set(own))
+      if (const auto in = cfg.productInputs.find(k); inst.makes(k) && in != cfg.productInputs.end())
+        for (const Key i : in->second) grew |= own.insert(i).second;
+  }
+  Inst out = inst;
+  out.plans.clear(), out.units.clear(), out.continues.clear();
+  Inst::Made frame;
+  for (std::size_t u = 0; u + 1 < inst.units.size(); ++u) {
+    if (own.contains(inst.units[u].writes.front().first)) out.add(inst.plans[u], inst.units[u]);
+    else frame.writes.push_back(inst.units[u].writes.front());
+  }
+  if (frame.writes.empty()) return false;
+  out.add(h.unit, std::move(frame));
+  inst = std::move(out);
+  return true;
+}
+
+void World::ownUnits(Inst& inst) const {
+  const UnitPlan plan = inst.plans.back();
+  const Inst::Made frame = inst.units.back();
+  const std::int32_t on = inst.continues.back();
+  inst.plans.pop_back(), inst.units.pop_back(), inst.continues.pop_back();
+  for (const Generation& g : frame.writes) {
+    UnitPlan own = cfg.products.at(g.first);
+    own.overflow = false;
+    inst.add(own, {true, {g}});
+  }
+  inst.add(plan, {}, on);
 }
 
 void World::openNeed(const NeedKey& k, JobId job, std::vector<Part> parts, std::uint64_t charge, bool master) {
@@ -1654,7 +1699,7 @@ void World::execPool(Core& core, const Effect& e) {
         for (const auto& [k, gen] : inst.reads) {
           seen.insert(k);
           core.productAccepted(state, k, ProductStep{Resolved::Read, gen, false, true}, {heldBytes({k, gen}, 0)}, 1);
-          if (std::find(inst.publishes.begin(), inst.publishes.end(), k) != inst.publishes.end()) {
+          if (inst.makes(k)) {
             if (auto it = cfg.productInputs.find(k); it != cfg.productInputs.end())
               walk.insert(walk.end(), it->second.begin(), it->second.end());
           }
@@ -1682,10 +1727,7 @@ void World::execPool(Core& core, const Effect& e) {
             inputs(false);
             UnitPlan up = cfg.products.at(key);
             if ((e.flag || e.value) && !untaught.contains(positionOf(core, e.att))) up.overflow = false;
-            inst.plans.push_back(up);
-            inst.publishes.push_back(key);
-            inst.continues.push_back(-1);
-            inst.gens.push_back(gen);
+            inst.add(up, {true, {{key, gen}}});
           }
           inst.reads.emplace_back(key, gen);
           inst.external.push_back(step.answer == Resolved::Read && core.claims().at(key).producer != e.att);
@@ -1698,14 +1740,18 @@ void World::execPool(Core& core, const Effect& e) {
           break;
         }
         UnitPlan fp = e.lastAsk && pp.least ? *pp.least : pp.frame;
-        if ((e.flag || e.value >= fp.demand) && !untaught.contains(positionOf(core, e.att))) {
-          if (fp.overflow) fp.bytes = std::max(fp.bytes, fp.demand);
-          fp.overflow = fp.overflow && !(e.flag || e.value >= fp.demand);
+        const auto teach = [&](UnitPlan& p) {
+          if (!(e.flag || e.value >= p.demand) || untaught.contains(positionOf(core, e.att))) return;
+          if (p.overflow) p.bytes = std::max(p.bytes, p.demand);
+          p.overflow = false;
+        };
+        teach(fp);
+        inst.add(fp, {});
+        if (pp.hosting && !e.lastAsk && host(core, inst, *pp.hosting)) {
+          UnitPlan& hp = inst.plans.back();
+          teach(hp);
+          ++witness_.hostings;
         }
-        inst.plans.push_back(fp);
-        inst.publishes.push_back(std::nullopt);
-        inst.continues.push_back(-1);
-        inst.gens.push_back(0);
       } else {
         // The retry: each unit with a cutoff again on its frame, sized at its demand; the rest done and gone.
         const Inst& prev = insts[e.att];
@@ -1719,14 +1765,15 @@ void World::execPool(Core& core, const Effect& e) {
           if (!cutoff) {
             // graph::retry asks the resolver again for the inputs it shares: a clean producer of this attempt is read;
             // one quarantined with its submission is claimed again and produced again, on its frame.
-            if (!prev.publishes[u] || !rec) continue;
-            if (ask(*prev.publishes[u]).answer != Resolved::Publish) continue;
-            UnitPlan again = prev.plans[u];  // graph::retry carries only cut-off units: a fresh unit, admitted whole
-            again.overflow = false;
-            inst.plans.push_back(again);
-            inst.publishes.push_back(prev.publishes[u]);
-            inst.continues.push_back(-1);
-            inst.gens.push_back(core.claims().at(*prev.publishes[u]).gen);
+            if (!rec) continue;
+            for (const Generation& g : prev.units[u].writes) {
+              if (ask(g.first).answer != Resolved::Publish) continue;
+              // graph::retry carries only cut-off units: a fresh unit, admitted whole. What a frame's unit that is done
+              // hosted has no unit left to write it, but one of its own.
+              UnitPlan again = prev.units[u].producer ? prev.plans[u] : cfg.products.at(g.first);
+              again.overflow = false;
+              inst.add(again, {true, {{g.first, core.claims().at(g.first).gen}}});
+            }
             continue;
           }
           UnitPlan up = prev.plans[u];
@@ -1734,16 +1781,12 @@ void World::execPool(Core& core, const Effect& e) {
               rec->overflow ? (up.carryGrowth ? up.carryGrowth : (up.demand > up.bytes ? up.demand - up.bytes : 0)) : 0;
           up.bytes = growth;
           up.overflow = false;
-          std::uint64_t gen = 0;
-          if (prev.publishes[u]) {
-            // The retry asks the resolver again: a product now another attempt's is read, not produced here.
-            if (ask(*prev.publishes[u]).answer != Resolved::Publish) continue;
-            gen = core.claims().at(*prev.publishes[u]).gen;
-          }
-          inst.plans.push_back(up);
-          inst.publishes.push_back(prev.publishes[u]);
-          inst.continues.push_back(std::int32_t(u));
-          inst.gens.push_back(gen);
+          // The retry asks the resolver again: a product now another attempt's is read, not produced here.
+          Inst::Made made{prev.units[u].producer, {}};
+          for (const Generation& g : prev.units[u].writes)
+            if (ask(g.first).answer == Resolved::Publish) made.writes.emplace_back(g.first, core.claims().at(g.first).gen);
+          if (made.producer && made.writes.empty()) continue;
+          inst.add(up, std::move(made), std::int32_t(u));
         }
         if (core.productResult(state, cfg.derivedLimit, d) != Answer::Granted) {
           post(d);
@@ -1765,6 +1808,10 @@ void World::execPool(Core& core, const Effect& e) {
           inst.reads.emplace_back(key, gen);
           inst.external.push_back(external);
         }
+        if (!inst.units.empty() && !inst.units.back().producer && !inst.units.back().writes.empty()) {
+          if (mayHost(core, inst)) ++witness_.hostedAgain;
+          else ownUnits(inst), ++witness_.hostsNothingAgain;
+        }
         roundsOf[e.att] = round + 1;
       }
       for (std::uint32_t u = 0; u < inst.plans.size(); ++u) {
@@ -1772,7 +1819,8 @@ void World::execPool(Core& core, const Effect& e) {
         s.bytes = inst.plans[u].bytes;
         s.segments = inst.plans[u].segments;
         s.estimate = inst.plans[u].estimate;
-        s.publishes = inst.publishes[u];
+        s.producer = inst.units[u].producer;
+        for (const Generation& g : inst.units[u].writes) s.publishes.push_back(g.first);
         s.continues = inst.continues[u];
         d.units.push_back(s);
       }
@@ -1799,8 +1847,8 @@ void World::execPool(Core& core, const Effect& e) {
       // N3's prepare checks its reads (L5.read): every earlier unit of the round, a producer of what later units read,
       // is recorded first, or prepare refuses (an Empty product).
       if (const auto ii = insts.find(e.att); ii != insts.end())
-        for (std::uint32_t k = 0; k < e.unit && k < ii->second.publishes.size(); ++k) {
-          if (!ii->second.publishes[k]) continue;
+        for (std::uint32_t k = 0; k < e.unit && k < ii->second.units.size(); ++k) {
+          if (ii->second.units[k].writes.empty()) continue;
           bool recorded = false;
           for (const Rec& rr : recs)
             recorded |= rr.att == e.att && rr.round == e.round && rr.unit == k && rr.state != Rec::State::Refused;
@@ -1849,13 +1897,13 @@ void World::execPool(Core& core, const Effect& e) {
       if (e.remake) {
         ++witness_.passOpenRemakes;
         if (!e.waitOnRefusal || !fr.passOpens) violation = "pass-open: retry lost its frame or policy";
-        if (const auto key = inst.publishes[e.unit]) {
-          const auto old = std::pair{*key, inst.gens[e.unit]};
+        for (Generation& g : inst.units[e.unit].writes) {
+          const Generation old = g;
           if (products.at(old).state != Product::State::Failed) violation = "product: remake of a live product";
-          inst.gens[e.unit] = core.renewFailedProducer(e.att, *key);
+          g.second = core.renewFailedProducer(e.att, g.first);
           if (cfg.core.mutation != Mutation::ReaderKeepsFailedBinding)
             for (auto& kg : inst.reads)
-              if (kg == old) kg.second = inst.gens[e.unit];
+              if (kg == old) kg = g;
           ++witness_.renewedProducts;
         }
       }
@@ -2045,8 +2093,7 @@ void World::execPool(Core& core, const Effect& e) {
         r.passOpen = true;
         ++fr.passOpens;
         ++witness_.passOpenRefusals;
-        if (const auto key = inst.publishes[e.unit])
-          products[{*key, inst.gens[e.unit]}].state = Product::State::Failed;
+        for (const Generation& g : inst.units[e.unit].writes) products[g].state = Product::State::Failed;
         if (cfg.passOpen == WorldConfig::PassOpen::MakeOnRetry && fr.passOpens == 2) {
           fr.deviceEntered = false;  // a fresh make was served before the pass's refusal
           ++witness_.makeOnRetry;
@@ -2077,7 +2124,7 @@ void World::execPool(Core& core, const Effect& e) {
       // A round that makes the output again drops what an earlier one held of it (the engine, before its placement).
       if (!rec.outputs.empty()) dropHolds(e.att, e.frame);
       if (carried && it->second.held) ++witness_.heldRecorded;
-      rec.publishes = e.unit < inst.publishes.size() ? inst.publishes[e.unit] : std::nullopt;
+      if (e.unit < inst.units.size()) rec.producer = inst.units[e.unit].producer, rec.writes = inst.units[e.unit].writes;
       rec.stream = e.stream;
       for (const RangeNeed& n : positionPlan(core.jobOf(e.att), core.attemptRecords().at(e.att).pos).ranges) {
         const auto rit = ranges.find(n.id);
@@ -2088,9 +2135,8 @@ void World::execPool(Core& core, const Effect& e) {
         rec.ranges.emplace_back(n.id, rit->second.gen);
         rit->second.read = cfg.noWaste;
       }
-      if (rec.publishes) {
-        rec.gen = e.unit < inst.gens.size() ? inst.gens[e.unit] : core.claims().at(*rec.publishes).gen;
-        Product& p = products[{*rec.publishes, rec.gen}];
+      for (const Generation& g : rec.writes) {
+        Product& p = products[g];
         if (p.state == Product::State::Producing || p.state == Product::State::Complete) {
           violation = "single flight: a second producer bound a generation already produced";
           break;
@@ -2100,6 +2146,7 @@ void World::execPool(Core& core, const Effect& e) {
       }
       if (e.unit + 1 == inst.plans.size()) {
         rec.reads = inst.reads;
+        std::erase_if(rec.reads, [&](const Generation& g) { return std::ranges::count(rec.writes, g) > 0; });
         const auto& at = core.attemptRecords().at(e.att);
         if (const auto& beside = positionPlan(at.job, at.pos).beside; !beside.empty())
           std::erase_if(rec.reads, [&](const Generation& g) { return std::ranges::count(beside, g.first) > 0; });
@@ -2179,7 +2226,7 @@ void World::execPool(Core& core, const Effect& e) {
                             (producedHere.count({key, gen}) || pit->second.by)));
           bool producerSubmitted = producedHere.count({key, gen}) > 0;
           for (const Rec& o : recs)
-            if (o.publishes && *o.publishes == key && o.gen == gen && o.submitted == o.segments) producerSubmitted = true;
+            if (std::ranges::count(o.writes, Generation{key, gen}) && o.submitted == o.segments) producerSubmitted = true;
           if (!ok || !producerSubmitted) {
             if (pit != products.end() && pit->second.state == Product::State::Failed && producerSubmitted) continue;
             ++errorCount;  // refused at submit, counted
@@ -2189,7 +2236,7 @@ void World::execPool(Core& core, const Effect& e) {
             return;
           }
         }
-        if (r.publishes) producedHere.insert({*r.publishes, r.gen});
+        producedHere.insert(r.writes.begin(), r.writes.end());
       }
       std::set<AttemptId> atts;
       std::uint64_t masterWork = 0;
@@ -2208,7 +2255,7 @@ void World::execPool(Core& core, const Effect& e) {
         r.state = Rec::State::Submitted;
         sub.atts.insert(r.att);
         sub.jobs.insert(core.jobOf(r.att));
-        if (r.publishes) products[{*r.publishes, r.gen}].by = sub.serial;
+        for (const Generation& g : r.writes) products[g].by = sub.serial;
         atts.insert(r.att);
       }
       if (atts.size() > 1) ++witness_.packs;
@@ -2355,7 +2402,7 @@ void World::execStream(Core& core, const Effect& e) {
           // segment submitted, each in a submission that ended final and clean.
           const Rec* out = nullptr;
           for (const Rec& r : recs)
-            if (r.att == e.att && !r.publishes && r.state != Rec::State::Refused && r.state != Rec::State::Dropped &&
+            if (r.att == e.att && !r.producer && r.state != Rec::State::Refused && r.state != Rec::State::Dropped &&
                 (!out || r.round >= out->round))
               out = &r;
           bool ok = out && out->submitted == out->segments && !out->overflow && !out->failed;
@@ -2531,7 +2578,7 @@ void World::deliver(Core& core) {
       if (o == Outcome::Completed && last && r.overflow) {
         d.retry = true;
         d.demand = r.demand;
-        if (r.publishes) {
+        if (!r.writes.empty()) {
           d.reject = true;
           s.rejected = true;
           s.rejectedBy.insert(r.att);
@@ -2541,12 +2588,15 @@ void World::deliver(Core& core) {
       if (o != Outcome::Completed || d.reject) r.failed = true;
       d.outcome = o;
       if (o > worst) worst = o;
-      if (r.publishes && last) {
-        Product& p = products[{*r.publishes, r.gen}];
-        p.state = o == Outcome::Completed && !d.reject ? Product::State::Complete : Product::State::Failed;
-        p.by = s.serial;
+      for (const Generation& g : r.writes) {
+        Product& p = products[g];
+        if (last) {
+          p.state = o == Outcome::Completed && !d.reject ? Product::State::Complete : Product::State::Failed;
+          p.by = s.serial;
+        } else if (o != Outcome::Completed) {
+          p.state = Product::State::Failed;
+        }
       }
-      if (r.publishes && !last && o != Outcome::Completed) products[{*r.publishes, r.gen}].state = Product::State::Failed;
       if (r.surface >= 0 && last) {
         Surface& sf = surfaces[r.stream][r.surface];
         if (sf.state == Surface::State::Bound && sf.att == r.att) {
@@ -3969,7 +4019,7 @@ std::string World::check(const Core& core) const {
   for (const auto& [key, c] : core.claims()) {
     std::uint32_t live = 0;
     for (const Rec& r : recs)
-      if (r.publishes && *r.publishes == key && r.gen == c.gen && !r.doneSent && r.state != Rec::State::Refused) ++live;
+      if (std::ranges::count(r.writes, Generation{key, c.gen}) && !r.doneSent && r.state != Rec::State::Refused) ++live;
     if (live > 1) return "single flight: two live producers of one generation";
   }
   // Credit: the ledger's backlog covers every master act on the queue, its grants and its debts (S6).
@@ -4288,7 +4338,11 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
                          d.spareRanges, d.pinnedProducts});
     }
     w.push_back(e.units.size());
-    for (const UnitSpec& u : e.units) w.push_back(u.bytes << 8 ^ u.continues);
+    for (const UnitSpec& u : e.units) {
+      w.push_back(u.bytes << 8 ^ u.continues);
+      if (!u.producer)
+        for (const Key k : u.publishes) w.push_back(k ^ 0x4057100000000000ull);
+    }
     for (Req c : e.copies) R(c);
     for (Req q : e.detached) w.push_back(0x7793), R(q);
     if (readsTag(e)) w.push_back(rank(e.tag) ^ 0x4400000000ull);
@@ -4434,7 +4488,10 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
     w.insert(w.end(), {std::uint64_t(r.att) << 32 | r.unit << 16 | r.round, r.frame,
                        std::uint64_t(r.submitted) | std::uint64_t(r.delivered) << 8 | std::uint64_t(r.state) << 16 |
                            std::uint64_t(r.failed) << 24 | std::uint64_t(r.doneSent) << 25,
-                       r.pendingErrors, r.gen, std::uint64_t(r.surface + 1)});
+                       r.pendingErrors, r.producer ? r.writes.front().second : 0, std::uint64_t(r.surface + 1)});
+  for (const Rec& r : recs)
+    if (!r.producer)
+      for (const Generation& g : r.writes) w.push_back((g.first << 32 | g.second) ^ 0x4057200000000000ull);
   if (learned) w.push_back(0x77a0);
   for (AttemptId att : remade) w.push_back(0x77a5000000000000ull ^ att);
   for (const auto& [job, stream, pos] : untaught) w.insert(w.end(), {0x77a4, job, std::uint64_t(stream) << 32 | pos});
@@ -4481,6 +4538,8 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
     w.push_back(a | std::uint64_t(i.cold) << 60 | std::uint64_t(i.learned) << 61);
     for (const auto& [k, g] : i.reads) w.push_back(k << 32 | g);
     for (const UnitPlan& p : i.plans) w.push_back(p.bytes | std::uint64_t(p.overflow) << 60);
+    if (!i.units.empty() && !i.units.back().producer)
+      for (const Generation& g : i.units.back().writes) w.push_back((g.first << 32 | g.second) ^ 0x4057000000000000ull);
   }
   for (const auto& [a, r] : roundsOf) w.push_back(std::uint64_t(a) << 32 | r);
   for (const Core::PositionKey& p : refusedPositions) w.push_back(hk(p));

@@ -155,7 +155,7 @@ struct SubmittedSegment {
   AttemptId att = 0;
   JobId job = 0;
   std::uint32_t pos = 0, unit = 0, round = 0, segment = 0;
-  bool producer = false;  // its unit publishes a product
+  bool producer = false;  // its unit is made for one product; else it is the frame's own, which may publish some too
   std::shared_ptr<gpu::Recording> recording;
   std::vector<std::uint32_t> readbacks;  // the judged readback slots this segment writes
 };

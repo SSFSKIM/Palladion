@@ -32,6 +32,7 @@
 // stay behind the sink seam (sink.h).
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -253,6 +254,7 @@ enum class Mutation : std::uint8_t {
   LayoutEndsJob,             // a producer that finds its generation at another layout fails its job           -> product
   SpareEndsJob,              // the store's refusal of a product asked for with room to spare fails its job    -> progress
   WaitSkipsRestart,          // the winner's superseded walk holds no room until it has asked again            -> return
+  HostsOneKey,               // of the products a unit publishes only the first follows it                      -> progress
   KeepFinishedClaims,        // a claim stays when its generation has ended and nobody names it                -> claims
   GenerationStartsOver,      // a key whose claim left comes back at its first generation                      -> claims
   LoadRefusedAsBudget,       // a load the device refused waits as for resident room                          -> progress
@@ -450,7 +452,10 @@ struct UnitSpec {
                                // that continues a frame: the growth it needs, charged exactly (0: none)
   std::uint32_t segments = 1;  // all submitted in one call (S3)
   std::uint64_t estimate = 0;  // estimated GPU time, ns (S6)
-  std::optional<Key> publishes;   // a producer unit: the product it publishes (the attempt's claim)
+  // The products it writes into the store, the attempt's claims: a producer's one, or those the frame's own unit hosts
+  // (graph::Unit::products). They are trusted, fail and are rejected together.
+  std::vector<Key> publishes{};
+  bool producer = false;  // made for one product, publishes' only; else the frame's own unit, whatever it publishes
   std::int32_t continues = -1;    // a retry's unit: the previous round's unit whose frame it records on
 };
 
@@ -1169,9 +1174,9 @@ class Core {
     // at bind while the winner held frames); its next readmission waits for room that covers the winner's next need as
     // well as its own, unless it becomes the winner. Cleared when it is readmitted.
     bool lostToWinner = false;
-    // What its units needed, learned when it lost (unit index -> bytes): a revoked attempt's charges, or a refused
+    // What its units needed, learned when it lost (unitRole -> bytes): a revoked attempt's charges, or a refused
     // bind's lower bound (its frame's charge and all the room free then, and one more). The cover rule's own need.
-    std::map<std::uint32_t, std::uint64_t> lostNeeds;
+    std::map<std::uint64_t, std::uint64_t> lostNeeds;
     // The units admitted when an attempt of it was unwound because a sibling was refused (markNoLoan), by role
     // (unitRole): each replays without a loan (Effect::noLoan) until the position records a round.
     std::set<std::uint64_t> noLoanUnits;
@@ -1441,7 +1446,10 @@ class Core {
   int bindPark(Attempt& a, bool grow);  // 0: not parked; 1: parked, holding nothing; 2: it held frames and was unwound cold
   // Its admitted units but `refused` replay without a loan (an unwind a sibling's refusal caused).
   void markNoLoan(Attempt& a, std::optional<std::uint32_t> refused = std::nullopt);
-  static std::uint64_t unitRole(const Unit& u);  // the product a unit publishes, or ~0 for the frame's own unit
+  static std::uint64_t unitRole(const Unit& u);  // the product a producer is made for, or ~0 for the frame's own unit
+  static bool writes(const Unit& u, Key key) { return std::ranges::count(u.spec.publishes, key) > 0; }
+  // Each claim of `a` that `u` publishes and that is still its own, the generation it holds.
+  template <class Act> void eachPublished(Attempt& a, const Unit& u, Act act);
   void selfUnwind(Attempt& w);
   bool coldWithoutLoans(const Attempt&) const;
   bool jointLimit(Attempt&, const Unit&, bool reclaimed);
