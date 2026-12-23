@@ -239,8 +239,10 @@ pub fn nearest(w: usize, h: usize, from: impl Fn(usize) -> bool) -> Option<(Vec<
 /// The largest value within an eight-sided window of that radius.
 pub fn largest(of: &Grid<f32>, radius: usize) -> Grid<f32> {
     // A regular octagon is a square and a diamond, one after the other: along rows and columns, then both diagonals.
-    let diagonal = (radius as f64 * 0.293).round() as usize;
-    let straight = radius - diagonal;
+    // A step along a diagonal is one across and one down; both diagonals together make the diamond.
+    // It has every other pixel, which the square fills if it is more than one.
+    let steps = ((radius as f64 * 0.293).round() as usize).min(radius.saturating_sub(1) / 2);
+    let straight = radius - 2 * steps;
     let (w, h) = (of.w, of.h);
     let mut out = of.clone();
     for y in 0..h {
@@ -249,8 +251,6 @@ pub fn largest(of: &Grid<f32>, radius: usize) -> Grid<f32> {
     for x in 0..w {
         slide(&mut out.at, x, w, h, straight);
     }
-    // A step of k pixels along a diagonal is k across and k down; both diagonals of half the length make the diamond.
-    let steps = diagonal.div_ceil(2);
     if steps > 0 {
         for x in 0..w {
             slide(&mut out.at, x, w + 1, h.min(w - x), steps);

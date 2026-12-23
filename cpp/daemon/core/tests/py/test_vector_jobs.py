@@ -285,3 +285,27 @@ def test_the_client_the_tool_and_the_providers_take_the_same_options(client):  #
         def options(f):
             return {p for p in inspect.signature(f).parameters if p not in ("self", "deadline", "exe", "name")}
         assert options(getattr(client, name)) == options(getattr(tool, name)) == options(getattr(DaemonMeasure, name))
+
+
+def test_a_picture_becomes_an_svg_file(client):  # noqa: F811
+    def png(at) -> bytes:
+        chunk = lambda t, d: len(d).to_bytes(4, "big") + t + d + zlib.crc32(t + d).to_bytes(4, "big")  # noqa: E731
+        rows = b"".join(b"\0" + b"".join(bytes(at(x, y)) for x in range(40)) for y in range(30))
+        return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", bytes([0, 0, 0, 40, 0, 0, 0, 30, 8, 6, 0, 0, 0])) + chunk(b"IDAT", zlib.compress(rows))
+                + chunk(b"IEND", b""))
+
+    halves = png(lambda x, y: (200, 30, 20, 255) if x < 20 else (20, 40, 200, 255))
+    labels = png(lambda x, y: (0, 255, 0, 255) if y < 15 else (0, 0, 0, 0))
+    for how in ({}, {"lines": True, "colors": 2, "tolerance": 1.0}, {"colors": [(255, 0, 0), (0, 0, 255)], "ground": (200, 30, 20)},
+                {"crop": (10, 0, 20, 30), "parts": [("left", (0.0, 0.0, 20.0, 30.0))]}):
+        svg = client.trace_picture(halves, **how)
+        assert svg == tool.trace_picture(halves, **how, exe=_tool())
+        assert client.import_svg(svg).drawing[3] == pytest.approx(1)
+        assert svg.count(b"<path") == (1 if "ground" in how else 2)
+    named = client.trace_picture(halves, labels, parts=[("top", (0, 255, 0))])
+    assert named == tool.trace_picture(halves, labels, parts=[("top", (0, 255, 0))], exe=_tool())
+    assert named.count(b"<path") == 4 and b'<g id="top">' in named
+    for ask, says in ((lambda c: c.trace_picture(b"nothing"), "PICTURE_UNREADABLE: "), (lambda c: c.trace_picture(halves, tolerance=0), "above 0"),
+                      (lambda c: c.trace_picture(halves, crop=(30, 0, 20, 5)), "40 by 30")):
+        with pytest.raises(JobFailed, match=says):
+            ask(client)

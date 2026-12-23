@@ -133,16 +133,27 @@ impl Pull {
     }
 }
 
-/// Whether these are lines someone drew, thin and even, and not the narrow shapes of a picture that has none.
+/// Whether these are lines someone drew and not the narrow shapes of a picture that has none: thin for a picture whose
+/// shorter side is `side`, about as wide as one another, and as wide at their ends, where a shape runs out in a point.
 pub fn drawn(lines: &[Line], side: usize) -> bool {
-    let uneven = |l: &Line| {
-        let n = l.widths.len() as f64;
-        let mean = l.widths.iter().sum::<f64>() / n;
-        (l.widths.iter().map(|w| (w - mean).powi(2)).sum::<f64>() / n).sqrt() / mean + 30.0 * l.width / side as f64
-    };
     let all: f64 = lines.iter().map(Line::length).sum();
-    let sum: f64 = lines.iter().map(|l| uneven(l) * l.length()).sum();
-    all > side as f64 && sum < 0.67 * all
+    let mean = |of: &dyn Fn(&Line) -> f64| lines.iter().map(|l| of(l) * l.length()).sum::<f64>() / all;
+    let ends = |l: &Line| {
+        let n = l.widths.len();
+        let k = (n / 8).max(1);
+        l.widths[..k].iter().chain(&l.widths[n - k..]).sum::<f64>() / (2 * k) as f64 / l.width
+    };
+    let mut widths: Vec<(f64, f64)> = lines.iter().map(|l| (l.width, l.length())).collect();
+    widths.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let at = |share: f64| {
+        let mut sum = 0.0;
+        let found = widths.iter().find(|w| {
+            sum += w.1;
+            sum >= share * all
+        });
+        found.map_or(0.0, |w| w.0)
+    };
+    all > side as f64 && mean(&ends) > 1.0 && mean(&|l| l.width) < (0.0052 * side as f64).max(3.5) && at(0.8) < 3.0 * at(0.2)
 }
 
 fn trace([depth, measured]: &[Grid<f32>; 2], colors: &Grid<Lab>, solid: &Grid<bool>, high: f32, radius: usize) -> Vec<Line> {
