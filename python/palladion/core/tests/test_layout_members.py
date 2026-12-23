@@ -101,7 +101,7 @@ def container_scene() -> Scene:
 
 
 def wire_structure_scene() -> Scene:
-    s = Scene(fps=30)
+    s = Scene(fps=30, default_lights=False)
     a = Path([0, 1, 4], [[0, 0], [1, 0]], key="a")
     a.fill_color = (1.0, 0.0, 0.0)
     a.opacity = E.sin(E.time()) * 0.5
