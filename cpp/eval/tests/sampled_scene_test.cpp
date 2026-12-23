@@ -11,6 +11,7 @@
 #include <cmath>
 #include <memory>
 
+#include "palladion/eval/expr_program.h"
 #include "palladion/eval/resources.h"
 #include "palladion/ir/snapshot.h"
 #include "scene_build.h"
@@ -230,7 +231,7 @@ TEST(SampledInPackages, ASurfaceIsGivenWhatItReadsAtOnePlaceOfATable) {
     // A Read's index is its place among the leaves.
     const double uv[] = {0.25, 0.75};
     double xyz[3];
-    program->evaluate(Point{x, uv, inputs}, xyz);
+    program->evaluate(Point{x, uv, inputs}, std::span<double>(xyz));
     EXPECT_DOUBLE_EQ(xyz[0], 0.25 * (wide * high + x));
     EXPECT_DOUBLE_EQ(xyz[1], 0.75 + 111);
     EXPECT_DOUBLE_EQ(xyz[2], (wide < 1.5 ? 0.25 : 0.75) * wide);

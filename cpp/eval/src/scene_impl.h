@@ -183,8 +183,8 @@ struct KernelInfo {
 };
 inline constexpr std::uint32_t kTimeLeaf = 0xFFFFFFFFu;
 inline constexpr std::uint32_t kReadLeaf = 0x80000000u;
-/// The values of the kernel's leaves in `scene`, a step's.
-std::vector<double> leaf_values(const KernelInfo& k, const EvaluatedScene& scene);
+/// The values of the kernel's leaves at the instant `time` with the scene's `reads` there.
+std::vector<double> leaf_values(const KernelInfo& k, std::int64_t time, std::span<const double> reads);
 
 class FormulaTable;  // formulas.h
 

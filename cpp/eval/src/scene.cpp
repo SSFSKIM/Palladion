@@ -2854,16 +2854,16 @@ void SceneEvaluator::release_scratch() const {
 }
 
 std::vector<double> SceneEvaluator::surface_inputs(std::uint32_t node, const EvaluatedScene& scene) const {
-  return leaf_values(impl_->nodes[node].kernel, scene);
+  return leaf_values(impl_->nodes[node].kernel, scene.time, scene.reads);
 }
 
-std::vector<double> leaf_values(const KernelInfo& k, const EvaluatedScene& scene) {
-  const double seconds = FrameGrid::seconds(scene.time);
+std::vector<double> leaf_values(const KernelInfo& k, std::int64_t time, std::span<const double> reads) {
+  const double seconds = FrameGrid::seconds(time);
   std::vector<double> values(k.values ? k.values->output_count() : 0), out;
-  if (k.values) k.values->evaluate(Point{seconds, {}, scene.reads}, values);
+  if (k.values) k.values->evaluate(Point{seconds, {}, reads}, std::span<double>(values));
   out.reserve(k.leaves.size());
   for (std::uint32_t leaf : k.leaves)
-    out.push_back(leaf == kTimeLeaf ? seconds : leaf & kReadLeaf ? scene.reads[leaf & ~kReadLeaf] : values[leaf]);
+    out.push_back(leaf == kTimeLeaf ? seconds : leaf & kReadLeaf ? reads[leaf & ~kReadLeaf] : values[leaf]);
   return out;
 }
 

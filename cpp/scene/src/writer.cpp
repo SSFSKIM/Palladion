@@ -280,7 +280,7 @@ void Writer::sections_at(const Scene& sc) {
   for (Placed3& p : placed3_) p.per_step.push_back(mat4f(relative(world(at(sc, p.node), Reader::W9))));
   for (Kernel3& kd : kernels3_) {
     std::vector<float> slice;
-    for (double v : eval::leaf_values(prep(kd.node).kernel, sc)) slice.push_back(f32(v));
+    for (double v : eval::leaf_values(prep(kd.node).kernel, sc.time, sc.reads)) slice.push_back(f32(v));
     kd.slices.push_back(std::move(slice));
   }
   if (scene3_ && (!scene3_->draws.empty() || !scene3_->cards.empty())) {
