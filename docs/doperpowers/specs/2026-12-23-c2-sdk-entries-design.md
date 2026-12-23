@@ -1,6 +1,6 @@
 # C2's SDK entries: what an author writes
 
-Child of `C2` (`2026-12-05-phase1-studio-visual-core.md`), beside its engine half (`2026-12-23-c2-paints-groups-effects-design.md`). The owner started it on 2026-12-23. This page is agreed before any of it is built; names with `C3-Manim-Advisor`, defaults with `light-transport`, taste with the owner.
+Child of `C2` (`2026-12-05-phase1-studio-visual-core.md`), beside its engine half (`2026-12-23-c2-paints-groups-effects-design.md`). The owner started it on 2026-12-23. The names are agreed with `C3-Manim-Advisor`, the defaults with `light-transport`, what a part of an imported picture is with `C2-rigs` (all 2026-12-23); questions of taste go to the owner with pictures.
 
 **Purpose.** An author can make a film in the look the owner chose (gradients, soft shadows, glows, blend modes), and can bring in artwork and animate its parts. The 2D bar is cinematic (the owner, the same day), so nothing here may shut out what comes next: lines whose width varies, painted backgrounds, focus by depth, rigs, drawn substitutions.
 
@@ -28,6 +28,7 @@ scene.play(sky.animate(run_time=6).set_fill(P.LinearGradient(*DUSK)), sun.animat
 - It spans the object's own box and stays with it as it moves, turns, morphs. `start=` and `end=` (points of the scene) or `across=group` give one gradient to many objects: `for hill in hills: hill.set_fill(P.LinearGradient(A, B, across=hills))`.
 - `mix="oklab"` (the default), `"srgb"` or `"linear"`; `spread="pad"`, `"repeat"` or `"reflect"`.
 - Any colour, place or opacity in it may follow a tracker. One gradient animates to another whatever their stops are, and to and from a plain colour; linear to radial is refused.
+- `get_fill_color()` gives the gradient back. What needs one colour (`interpolate_color`, `get_color`) refuses one by name. `set_opacity` multiplies the opacities of its colours, so one of 0 stays 0. While a shape is drawn by `Create`, its gradient spans the finished shape.
 - `color=[A, B]` and `set_sheen_direction` mean what they mean in Manim, mixed in OKLab. `set_color_by_gradient` still colours the members of a group one by one.
 
 ### A lamp with a glow
@@ -41,7 +42,7 @@ curve = ax.plot(f, color=P.BLUE, glow=True)                         # a neon cur
 pool = P.Circle(2, fill_color=P.RadialGradient("#ffd070", ("#ffd070", 0)), fill_opacity=1, stroke_width=0, blend="screen")
 ```
 
-- `glow=True` is the owner's neon one: the object's own colours, spread by two blurs (0.037 and 0.15 units, which are 5 and 20 pixels at 1080p), added to what lies below, under the object. `glow=P.RED` is a red one; `P.Glow(color=, size=, strength=, light="srgb" | "linear")` says more.
+- `glow=True` is the owner's neon one: the object's own colours, spread by two blurs (0.037 and 0.15 units, which are 5 and 20 pixels at 1080p), added to what lies below, under the object. `glow=P.RED` is a red one; `P.Glow(color=, size=, strength=, mix="srgb" | "linear")` says more. A strength above 1 is that many draws of the one blurred picture, at most 8.
 - The glow follows what the object draws at each instant: its trim, morph, dashes, opacity, presence.
 - `blend=` on any 2D object: `"normal"`, `"plus"`, `"screen"`, `"multiply"`, `"overlay"`, `"soft-light"` and SVG's others. Fixed for the scene.
 
@@ -55,8 +56,9 @@ note = P.Layer(card, words, picture, shadow=True)                               
 scene.play(note.animate.set_opacity(.4))                                                      # faded as one picture
 ```
 
-- `shadow=True`, `P.Shadow(color=, opacity=, blur=, offset=)`, or a list of them. `P.Shadow(..., inner=True)` falls inside. The offset is the scene's: a card that turns keeps its shadow on the same side. Lengths are units; `blur` is the Gaussian's standard deviation.
+- `shadow=True`, `P.Shadow(color=, opacity=, blur=, offset=)`, or a list of them. `P.Shadow(..., inner=True)` falls inside. The offset is the scene's: a card that turns keeps its shadow on the same side. It is a shadow of what is drawn: of the outline where there is no fill, and one under a half-transparent object shows through it, unless both are in a `Layer` that is faded as one. Lengths are units; `blur` is the Gaussian's standard deviation.
 - **`P.Layer(*mobs)`** is a `VGroup` drawn as one picture: `opacity=` fades it without its parts showing through one another, `clip=shape`, `mask=anything` (`mask_by="alpha" | "luminance"`), `blur=`, `blend=`, `shadow=`, `glow=`. Everything but `blend` and `mask_by` animates; `layer.clip` and `layer.mask` are the objects themselves, so an iris is `layer.clip.animate.scale(20)` and a pull of focus `layer.animate.set_blur(0)`. An object is in one layer.
+- A shadow and a glow don't count in the object's box: `width`, `next_to`, layouts and `area.place` go by the shape.
 - A plain `VGroup` has no picture of its own, so `shadow`, `glow` and `blur` on one are refused, naming `Layer`.
 
 ### A character, imported and waving
@@ -74,6 +76,7 @@ scene.play(fox.select(".fur").animate.set_fill("#7a8ba8"), P.Transform(fox["mout
 
 - `fox["arm"]` is the element with that id, else the layer or group with that name. `fox.select(".fur")`, `"#arm path"`, `"g.leg"` are a small part of CSS and give a `VGroup`. `fox[0]` stays Manim's index. A name that is not there says the nearest ones.
 - **A part is an ordinary object.** A `<g>` is a `Layer` holding its children, a drawn shape a `VMobject`. Each has its own node under its parent's, whose translation, angle and scale are the file's transform; so what moves the fox carries the arm, and a rig may write a part's own three. `set_fill`, `Transform`, `get_center`, `.live`, `always`, `Create`, `FadeOut` work as on anything drawn here.
+- What the file marks hidden is carried as parts that aren't shown: the other mouths and hands are there to swap in.
 - Colours, gradients, shadows, clips are the file's; `fox["hat"].set_fill(...)` replaces one. `fill_color=` in the constructor paints the whole file, as in Manim.
 - What the file has that could not be carried is said once, by the element's name and line. `strict=True` stops there.
 - `palladion parts art/fox.svg` prints the same tree and draws the file with its parts named, for choosing them.
@@ -84,19 +87,19 @@ scene.play(fox.select(".fur").animate.set_fill("#7a8ba8"), P.Transform(fox["mout
 ```python
 shield = P.Union(P.Circle(1.2), P.Square(2.4).shift(1.2*P.UP)).round_corners(.2)
 face = P.Difference(shield, P.Star(5, outer_radius=.7), fill_color=P.LinearGradient(P.GOLD, P.ORANGE), fill_opacity=1)
-rim = P.Offset(shield, .15, color=P.WHITE)            # .15 outside; a negative amount is inside
+rim = P.Outset(shield, .15, color=P.WHITE)            # .15 outside; a negative amount is inside
 badge = P.Layer(rim, face, shadow=True)
 scene.play(P.Create(rim), P.FadeIn(face), P.Transform(shield, face))
 ```
 
 - `P.Union`, `P.Difference`, `P.Intersection`, `P.Exclusion`: Manim's names and arguments, on any filled shapes, with exact curves. The result is a new `VMobject`.
-- `P.Offset(shape, amount, joints="round")`. `shape.round_corners(radius)` on any path, as Manim's polygons have it: a corner too tight for the radius takes the largest that fits.
+- `P.Outset(shape, amount, joints="round")`: the offset path of a shape, inward for a negative amount. `offset` stays the word for a shift. `shape.round_corners(radius)` on any path, as Manim's polygons have it: a corner too tight for the radius takes the largest that fits.
 - **Moving operands.** A shape that follows a value makes the result follow it: `P.Difference(plate, P.Circle(r.value))`, `shape.round_corners(r.value)`. That is computed in the engine at each frame and needs a node of its own, so it comes after the plain ones; until then it is refused by name.
 
 ## What holds for all of them
 
 - Any frame drawn alone is the frame of the film (`Scene.to_wire(at=)`).
-- What the renderer refuses, the SDK refuses at the author's line: over 3D content only `plus` and `normal`; no shadow, glow or blur on a card in 3D; no gradient on the letters of a text yet (mask a gradient with the text: `P.Layer(panel, mask=words)`).
+- What the renderer refuses, the SDK refuses at the author's line: over 3D content only `plus` and `normal`, and no blur under a pixel wide; no shadow, glow or blur on a card in 3D; no gradient on the letters of a text yet (mask a gradient with the text: `P.Layer(panel, mask=words)`).
 - The guide teaches each entry in the change that brings it.
 
 ## Order
@@ -104,14 +107,15 @@ scene.play(P.Create(rim), P.FadeIn(face), P.Transform(shield, face))
 1. Gradients, `blend=`, a list of colours.
 2. `SVGMobject` and its parts, `ImageMobject`, `ImagePaint`, `palladion parts`.
 3. `Layer`, shadows, glows, blur.
-4. `Union` and its kin, `Offset`, `round_corners`; then moving operands.
+4. `Union` and its kin, `Outset`, `round_corners`; then moving operands.
 
 The importer's own groups, clips and shadows need the nodes of step 3, so the handles for those are built with step 2 and opened to authors with step 3.
 
-## Open
+## Open, for the owner, with pictures from the engine
 
-For `C3`: `Layer` as the word for a group drawn as one picture; whether `set_opacity` on it fades the picture (it does here) where a `VGroup`'s sets its members' paint; `fox["arm"]` beside `fox[0]`; `Offset`.
+- Whether an object that glows also turns nearly white in its middle, as in the panel they chose, or keeps its colour.
+- How strong `shadow=True` is, on dark and on light ground.
 
-For `light-transport`: `glow=True` as above is the panel the owner chose, whose strength is 2.1 times what one blur carries. An alpha stops at 1, so it takes two or three draws of one kept picture. Is that cheap, or should strength be a field?
+## Later
 
-For the owner, with pictures from the engine: whether an object that glows also turns nearly white in its middle, as in the panel they chose, or keeps its colour; and how strong `shadow=True` is, on dark and on light ground.
+`across=` takes a rig, so that light falls across a body and not each part (`C2-rigs`). A line whose width and texture vary along it, and large painted backgrounds (the cinematic bar).
