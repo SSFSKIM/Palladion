@@ -128,7 +128,7 @@ float ggxVisible(float nv, float nl, float a) {
 LampLight directionLight(Scattering s, float3 l, float3 illuminance) {
     float nl = dot(s.normal, l);
     bool behind = nl <= 0.0;
-    l = select(behind, s.normal, l);  // any direction in front: finite, times a cosine of zero
+    l = select(behind, s.normal, l);  // any direction in front: finite, and its cosine is taken as zero
     float3 h = normalize(s.toEye + l);
     float nh = saturate(dot(s.normal, h));
     float vh = saturate(dot(s.toEye, h));
@@ -405,16 +405,23 @@ static const uint kLampAll = 0x3Fu;
 // Whether a set of kinds needs a Lobe. Where it does not, any value will do.
 bool lampsNeedLobe(uint kinds) { return (kinds & (1u << kLampRectangle | 1u << kLampSky)) != 0u; }
 
-// The light of one lamp. KINDS names the kinds that can come; the others cost nothing and give nothing.
+[ForceInline]
+bool isLamp<let KINDS : uint>(Lamp lamp, uint kind) {
+    const uint bit = 1u << kind;
+    return (KINDS & bit) != 0u && (KINDS == bit || lamp.kind == kind);
+}
+
+// The light of one lamp. KINDS names the kinds that can come; the others cost nothing. With one kind alone nothing is
+// asked of lamp.kind.
 [ForceInline]
 LampLight lampLight<let KINDS : uint>(Scattering s, Lobe lobe, Lamp lamp) {
-    if ((KINDS & 1u << kLampDirectional) != 0u && lamp.kind == kLampDirectional) return directionLight(s, lamp.at, lamp.light);
-    if ((KINDS & 1u << kLampSun) != 0u && lamp.kind == kLampSun) return discLight(s, lamp.at, lamp.size, lamp.light);
-    if ((KINDS & 1u << kLampRectangle) != 0u && lamp.kind == kLampRectangle)
+    if (isLamp<KINDS>(lamp, kLampDirectional)) return directionLight(s, lamp.at, lamp.light);
+    if (isLamp<KINDS>(lamp, kLampSun)) return discLight(s, lamp.at, lamp.size, lamp.light);
+    if (isLamp<KINDS>(lamp, kLampRectangle))
         return rectangleLight(s, lobe, lamp.at, lamp.x, lamp.y, (lamp.flags & kLampTwoSided) != 0u, lamp.light);
-    if ((KINDS & 1u << kLampSky) != 0u && lamp.kind == kLampSky) return skyLight(s, lobe, lamp.light, lamp.x, lamp.y);
-    if ((KINDS & 1u << kLampEven) != 0u && lamp.kind == kLampEven) return evenLight(s, lamp.light);
-    if ((KINDS & 1u << kLampSphere) != 0u && lamp.kind == kLampSphere) {
+    if (isLamp<KINDS>(lamp, kLampSky)) return skyLight(s, lobe, lamp.light, lamp.x, lamp.y);
+    if (isLamp<KINDS>(lamp, kLampEven)) return evenLight(s, lamp.light);
+    if (isLamp<KINDS>(lamp, kLampSphere)) {
         float3 to = lamp.at - s.position;
         float d2 = max(dot(to, to), lamp.size * lamp.size * 1.0001), one = rsqrt(d2);
         float sine2 = lamp.size * lamp.size * one * one;
