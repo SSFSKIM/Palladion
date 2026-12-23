@@ -39,6 +39,7 @@
 #include "encode_seam.h"
 #include "frame_files.h"
 #include "png.h"
+#include "publish_order.h"
 #include "render_job.h"
 #include "hang_report.h"
 #include "opened_packages.h"
@@ -252,15 +253,7 @@ void write(const fs::path& path, std::span<const std::uint8_t> bytes) {
 }
 
 void write_in_order(const JobRequest& q, const fs::path& path, std::span<const std::uint8_t> bytes) {
-  constexpr std::size_t kPaths = 1024;
-  static std::mutex m;
-  static std::map<fs::path, std::uint64_t> last;  // by path: the arrival of the request whose file it holds
-  std::lock_guard lock(m);
-  std::uint64_t& at = last[path.lexically_normal()];
-  if (q.arrival < at) return;
-  write(path, bytes);
-  at = q.arrival;
-  if (last.size() > kPaths) last.erase(std::ranges::min_element(last, {}, [](const auto& e) { return e.second; }));
+  publish_in_order(q.arrival, path, [&] { write(path, bytes); });
 }
 
 EncodeSinkWrapper& encode_sink_wrapper() {

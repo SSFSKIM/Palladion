@@ -121,7 +121,7 @@ enum class Lane : std::uint8_t {
   Picture,
   // The processor alone: never waits for the device. Several at once, beside each other and beside
   // the device's job, so such a job shares only what is made for several threads, opens no device,
-  // and publishes a file so that the latest request's stays (write_in_order, in the jobs library).
+  // and publishes a file so that the latest request's stays (publish_in_order, in the jobs library).
   Processor,
   // Nothing beside it but parked sessions: it starts when every job before it is over (a patient one
   // that has not started gives way to it), and none behind it starts first.
@@ -137,8 +137,9 @@ enum class Beside : std::uint8_t {
 
 // Whether a job gives way to the jobs that do not. For the parts of a long piece of work nobody watches,
 // a master's: an author who edits meanwhile sees a picture without waiting for the master. A patient job
-// starts when no other waits in its lane and no client is in the middle of an edit, or when it has waited
-// for 10 s (Turns, job_queue.h). BesidePictures: the same, but where pictures go beside it (Beside) no edit holds it up.
+// starts when no other waits in its lane and no client is in the middle of an edit; once the masters have been
+// held up for 10 s they have a turn as long, in which only a job for their lane goes first (Turns, job_queue.h).
+// BesidePictures: the same, but where pictures go beside it (Beside) no edit holds it up.
 enum class Patient : std::uint8_t { No, Yes, BesidePictures };
 
 // One read query of a call: its index within the call and what it reads, (read, state):
