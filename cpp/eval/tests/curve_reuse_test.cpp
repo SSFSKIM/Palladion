@@ -1,6 +1,6 @@
-// A ParametricCurve that varies only by what it reads keeps its latest sampling with
-// the values it was sampled from (scene_impl.h NodePrep::LastSampling): an instant
-// whose read values and tolerance exponent are the same bits reuses
+// A ParametricCurve that varies keeps its latest sampling with the values it was
+// sampled from (scene_impl.h SourcePrep::LastSampling): an instant that gives what the
+// curve takes of it, and the tolerance exponent, the same bits reuses
 // it, any other samples again. Reuse is observed as the same EvaluatedPath; every
 // sampling, reused or not, is checked against a fresh evaluator's, which has no slot
 // history, so frames stay a pure function of the package and the instant.
@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "../src/scene_impl.h"
+#include "palladion/eval/resources.h"
 #include "palladion/ir/self_check.h"
 #include "scene_build.h"
 
@@ -197,6 +198,71 @@ TEST(CurveReuse, AReadThatTurnsFromPlusToMinusZeroResamples) {
   expect_reuse(reused, 1, 10, true, "+0.0");
   expect_reuse(reused, 10, 11, false, "-0.0, == to +0.0");
   expect_reuse(reused, 11, 20, true, "-0.0 held");
+}
+
+/// A table over the time added to the package as a resource, read at x.
+E table(Package& s, double lo, double hi, const std::vector<double>& v, E x) {
+  std::vector<std::uint8_t> bytes = sampled_function(lo, hi, 1, v);
+  const auto t = sampled_table(bytes);
+  const std::uint32_t r = s.resource(std::move(bytes));
+  return s.b.sampled(std::make_shared<const SampledTable>(*t), r, x);
+}
+
+TEST(CurveReuse, ACurvePlayedFromATableResamplesWhereItsSamplesMove) {
+  // An end of a line that a table plays, still over frames [0, 10], moving to 20, and
+  // still again, under a parent that moves all the time: the curve is its last
+  // sampling wherever the table repeats a sample, whatever the time.
+  Package s;
+  Spans span{s, {}};
+  const auto parent = s.group();
+  s.tween(parent, P::Translation, span(0, 30), constant({0, 0, 0}), constant({3, 1, 0}));
+  span.finish(30);
+  std::vector<double> x;
+  for (int k = 0; k <= 60; ++k) x.push_back(0.5 + std::clamp(k / 2.0 - 10, 0.0, 10.0) / 7);
+  const E t = s.b.param(0);
+  const E end = table(s, 0, 0.5, x, s.b.time());
+  const auto plot = s.curve(parent, t * end, sin(t * 5.0) * end, 0, 1);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto reused = reuse_by_frame(*built, plot, 30);
+  expect_reuse(reused, 1, 10, true, "before it moves");
+  expect_reuse(reused, 12, 20, false, "on its way");
+  expect_reuse(reused, 22, 30, true, "there");
+}
+
+TEST(CurveReuse, WhatReachesTheCurveAsTheSameNumberIsReused) {
+  // Curves that appear in turn as a counter runs on, each a ramp of it: past its end a
+  // curve's ramp is 1 while the counter still moves.
+  Package s;
+  Spans span{s, {}};
+  const auto r = tracker(s);
+  s.base(r, P::Value, constant({0, 0}));
+  s.tween(r, P::Value, span(0, 30), from_current(), constant({3, 0}));
+  span.finish(30);
+  const E t = s.b.param(0), n = read(s, r, C::Property, 0, P::Value);
+  const auto ramp = [&](double k) {
+    return s.b.op(ExprOp::Min, s.b.op(ExprOp::Max, n - k, s.b.constant(0)), s.b.constant(1));
+  };
+  const auto first = s.curve(0, t, sin(t * 6.0) * ramp(0), 0, 1), last = s.curve(0, t, sin(t * 9.0) * ramp(2), 0, 1);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto a = reuse_by_frame(*built, first, 30), b = reuse_by_frame(*built, last, 30);
+  expect_reuse(a, 1, 10, false, "the first's ramp");
+  expect_reuse(a, 12, 30, true, "past it");
+  expect_reuse(b, 1, 20, true, "before the last's ramp");
+  expect_reuse(b, 22, 30, false, "in it");
+}
+
+TEST(CurveReuse, ACurveWhoseParameterMeetsTheTimeIsSampledAtEveryInstant) {
+  // A wave that travels: another curve at every instant.
+  Package s;
+  Spans span{s, {}};
+  span.finish(10);
+  const E t = s.b.param(0);
+  const auto wave = s.curve(0, t, sin(t * 6.0 - s.b.time()), 0, 1);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_reuse(reuse_by_frame(*built, wave, 10), 1, 10, false, "travels");
 }
 
 TEST(CurveReuse, ACurveWithATimeLeafIsReusedWhileWhatItMakesOfTheTimeHolds) {
