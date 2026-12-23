@@ -132,6 +132,33 @@ TEST(Layers, WhatNoLayerHoldsIsDrawnAsItIs) {
   }
 }
 
+// Those that lie under or over all else are laid about it: what comes out is what one draw after another leaves, but for
+// the rounding to halves between, whether draws lie on them, add light, or multiply what is below.
+TEST(Layers, OnesUnderAndOverAllElseShowAsInTheirPlaces) {
+  size_t under = 0, over = 0, about = 0;
+  for (const auto& scene : KeptScenes::all()) {
+    const auto cells = std::make_shared<LayerCells>();
+    SoftStore soft;
+    const auto layers = frame_layers(*scene.frame, scene.width, scene.height, testing::scene_images, cells);
+    ASSERT_TRUE(layers) << scene.name;
+    auto apart_ = std::make_shared<std::vector<StepLayers>>(*layers);
+    if (const auto& s = apart_->at(0).stack) under += s->under, over += s->paints.size() - s->under, about += s->drawn;
+    apart_->at(0).stack = nullptr;
+    CpuExecutor by;
+    const auto drawn = [&](const std::shared_ptr<const std::vector<StepLayers>>& as) {
+      return CpuFrame(scene.frame, scene.width, scene.height, testing::scene_images, .05f, Keys::Write, nullptr, nullptr, &soft, as).sizes(0, by).finish();
+    };
+    const Overlay a = drawn(layers), b = drawn(apart_);
+    EXPECT_LT(apart(a, b).most, .2) << scene.name;
+    size_t ids = 0;
+    for (size_t i = 0; i < a.entity.size(); ++i) ids += a.entity[i] != b.entity[i];
+    EXPECT_EQ(ids, 0u) << scene.name;
+  }
+  EXPECT_GT(under, 50u);
+  EXPECT_GT(over, 5u);
+  EXPECT_GT(about, 5u);
+}
+
 TEST(Layers, OnlyWhatTheFrameSeesIsNamed) {
   KeptScenes make(9);
   const auto c = make.content(60, 3, true, false);
