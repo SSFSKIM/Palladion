@@ -197,7 +197,7 @@ struct Scene {
   float camera = 0;  // where the camera is on its way
   U steps = 1;
   float fov = .9f;
-  bool lamp_goes = false;           // the first lamp turns and brightens from step to step
+  bool lamp_goes = false;           // the first lamp turns, and it and the sky brighten from step to step
   U camera_step = 0, lamp_step = 0;  // what the first step shows
 };
 
@@ -220,9 +220,15 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
     scene::Lamp lamp;
     lamp.value = scene::Within<scene::LampValue>::of(goes);
     b.lamp(lamp);
+    std::vector<scene::SkyValue> sky;
+    for (U k = 0; k < scene.steps; ++k) {
+      const float e = .05f + .1f * float(k + scene.lamp_step);
+      sky.push_back({{e, e, e}, {e, e, e}, {e, e, e}});
+    }
+    b.sky(scene::Within<scene::SkyValue>::of(sky));
   }
   b.light({{1, .2f, -.4f}, {.3f, .5f, 1}, 40});  // far past white
-  b.environment({.05f, .06f, .08f});
+  if (!scene.lamp_goes) b.environment({.05f, .06f, .08f});
   const auto put = [&](const ir::Hash& mesh, float x, float y, float z, float size, float turn, bool lit, scene::Vec4 colour,
                        float mirror = 1, bool translucent = false) {
     scene::Draw3 d;
