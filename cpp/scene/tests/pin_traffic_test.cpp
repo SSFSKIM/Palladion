@@ -150,7 +150,7 @@ void count(const std::string& path, const std::shared_ptr<const OpenedScene>& o,
   std::shared_ptr<const FrameDescription> last;
   for (std::int64_t f = first; f < first + warm; ++f) {
     ir::Diagnostics x;
-    last = w.describe(f, steps, x);
+    last = w.describe(f, {steps}, x);
     ASSERT_TRUE(last) << path << " frame " << f;
   }
   const Blocks blocks = choose(*last);
@@ -166,7 +166,7 @@ void count(const std::string& path, const std::shared_ptr<const OpenedScene>& o,
   for (std::int64_t f = first + warm; f < first + warm + frames; ++f) {
     ir::Diagnostics x;
     for (const auto& b : watch) b->start();
-    auto desc = w.describe(f, steps, x);
+    auto desc = w.describe(f, {steps}, x);
     for (std::size_t b = 0; b < watch.size(); ++b) {
       const std::uint64_t c = watch[b]->stop();
       made[b] += c;

@@ -80,7 +80,34 @@ struct Stroke {
 };
 
 /// Paint2D's members, in the schema's order (a record's paint kind is the union tag less one).
-enum class PaintKind : std::uint8_t { Solid = 0 };
+enum class PaintKind : std::uint8_t { Solid = 0, Linear = 1, Radial = 2 };
+
+/// A gradient's colours by place, sRGB-encoded with straight alpha, places in [0, 1] and never falling; two stops at one
+/// place are a hard edge. How the colours between two stops are found is part of it. Lists are shared by hash.
+struct GradientStop {
+  float place = 0;
+  Vec4 color{};
+  bool operator==(const GradientStop&) const = default;
+};
+struct StopList {
+  std::vector<GradientStop> stops;  // one at least
+  schema::Interpolation interpolation = schema::Interpolation::Encoded;
+  bool premultiplied = false;  // interpolate premultiplied colours
+  Hash hash;
+};
+/// A StopList with its hash.
+std::shared_ptr<const StopList> make_stop_list(std::vector<GradientStop> stops, schema::Interpolation interpolation,
+                                               bool premultiplied);
+
+/// Where a gradient lies: its coordinate is 0 at `from` and 1 at `to`, whose circles have the radii of a radial one
+/// (0 for a linear). `place` takes its own coordinates to the draw's geometry, whose transform follows.
+struct Gradient {
+  std::shared_ptr<const StopList> stops;
+  schema::Spread spread = schema::Spread::Pad;
+  Affine2d place{1, 0, 0, 1, 0, 0};
+  std::array<double, 2> from{}, to{};
+  double from_radius = 0, to_radius = 0;
+};
 
 /// How a 2D draw places its points (D18), chosen by structure and never by what varies:
 /// `Direct`, its `transform` (a draw outside the view group, a card's); `InView`, its `placement`
@@ -108,8 +135,10 @@ struct Draw2 {
   std::optional<Stroke> stroke;
   double width_in_view = 0;
   PaintKind paint = PaintKind::Solid;
-  Vec4 color{};  // sRGB-encoded, straight alpha
+  Vec4 color{};  // sRGB-encoded, straight alpha; under a gradient the alpha multiplies its colours', and the rest is zero
   float opacity = 0;
+  std::shared_ptr<const Gradient> gradient;  // exactly where `paint` is one
+  schema::BlendMode blend = schema::BlendMode::Normal;
   std::uint32_t entity = 0;
 };
 
@@ -203,8 +232,12 @@ struct OverlayHeader {
 /// what its description pins (a worker's resident records): steps that differ only by the camera
 /// share one order. `list` is the draws' list hash and `hash` the
 /// step's (over the header and `list`), so steps that differ only by the camera have equal lists.
+///
+/// `base`, the sRGB-encoded background, is there exactly when the frame has no 3D draw and no card and a draw of the step
+/// blends otherwise than normally: the draws then lie on it, not on nothing, so that what blends has it below.
 struct OverlayStep {
   std::optional<OverlayHeader> header;
+  std::optional<Vec3> base;
   std::span<const Draw2* const> draws;
   std::vector<std::shared_ptr<const void>> blocks;
   Hash list;
@@ -258,7 +291,8 @@ class DescriptionBuilder {
   void card(std::vector<Mat4> plane, schema::RadiometricDomain domain, std::vector<Draw2> content,
             std::uint32_t entity = 0);
   /// The next shutter step's overlay, in resolved paint order, with its header.
-  void overlay_step(std::vector<Draw2> draws, std::optional<OverlayHeader> header = std::nullopt);
+  void overlay_step(std::vector<Draw2> draws, std::optional<OverlayHeader> header = std::nullopt,
+                    std::optional<Vec3> base = std::nullopt);
   void pin(std::shared_ptr<const void> p);
 
   /// The description; the builder is left empty.
@@ -288,6 +322,12 @@ std::shared_ptr<const OverlayStep> make_overlay_step(std::vector<const Draw2*> d
 /// list that holds still).
 std::shared_ptr<const OverlayStep> with_header(std::shared_ptr<const OverlayStep> step,
                                                std::optional<OverlayHeader> header);
+
+/// Whether the frame's steps lie on a base (OverlayStep::base).
+bool needs_base(const FrameDescription& d);
+
+/// `step` lying on `base` (OverlayStep::base), its order shared and not copied.
+std::shared_ptr<const OverlayStep> with_base(std::shared_ptr<const OverlayStep> step, const Vec3& base);
 
 /// Whether the description is in the snapshot's one encoding against the preset's
 /// `shutter_steps`, as validate_snapshot states it (its per-step vectors, required fields,

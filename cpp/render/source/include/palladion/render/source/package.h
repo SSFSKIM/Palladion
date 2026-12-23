@@ -36,17 +36,21 @@ enum class Positions { Runs, Frames };
 // the two it is follows from the description, and the hashes of one never equal the other's.
 enum class Rows { None, Hashed };
 
+// The scene's surfaces given as a formula, lowered: what a registry for its frames takes the Kernel evaluator from.
+std::shared_ptr<const exprnodes::Package> formulas_of(const std::shared_ptr<const scene::OpenedScene>& scene);
+
 // Share one of these between jobs using the same opened scene. Workers
 // are exclusive during N1 evaluation, not tied to an OS thread. At most
 // the high-water mark of concurrent evaluations survives for reuse.
 class SceneWorkers final {
  public:
-  explicit SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened);
+  // `lowered`: formulas_of() the same scene, by who has them already.
+  explicit SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened,
+                        std::shared_ptr<const exprnodes::Package> lowered = nullptr);
   const std::shared_ptr<const scene::OpenedScene> scene;
-  // The scene's surfaces given as a formula, lowered once here. A registry
-  // for the scene takes the Kernel evaluator of them from it.
+  // formulas_of(scene), once.
   const std::shared_ptr<const exprnodes::Package> formulas;
-  std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, std::uint32_t steps,
+  std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const eval::Shutter& shutter,
                                                           ir::Diagnostics& diagnostics);
 
  private:
@@ -65,8 +69,8 @@ struct OverlayStores {
 };
 
 // Supply the same frozen registry and resolved preset as the EngineJob.
-// The store must serve all mesh requests synchronously. It owns their
-// budget charges; no RangeNeed is emitted for an already resident range.
+// The store is the engine's (loop::Engine::residents), so the engine is made
+// first. Describing a frame loads nothing.
 // `keys`: one for each of `frames`, equal only where the pictures are, such as
 // the descriptions' digests. They join more than the scene can prove: one that
 // reads its clock could change at any frame. No key says which entity a pixel
@@ -79,7 +83,12 @@ class PackageSource final : public loop::JobSource {
                 std::shared_ptr<const graph::ResolvedPreset> preset, std::shared_ptr<loop::ResidentStore> store,
                 graph::TodayRoots roots = {{graph::OutputKind::Rgba8}, false, false},
                 ViewBounds bounds = ViewBounds::Whole, Positions positions = Positions::Runs,
-                std::span<const ir::Hash> keys = {}, Rows rows = Rows::None, OverlayStores kept = {});
+                std::span<const ir::Hash> keys = {}, Rows rows = Rows::None, OverlayStores kept = {},
+                std::shared_ptr<graph::PlanMemo> plans = {});
+
+  // The positions of `frames` where their keys say which are equal, with nothing opened: `duration` is the scene's.
+  static std::vector<scene::OpenedScene::Run> runs_of(std::span<const std::int64_t> frames, std::span<const ir::Hash> keys,
+                                                      std::int64_t duration);
 
   std::shared_ptr<const loop::Described> describe(std::uint32_t stream, std::uint32_t pos) override;
   std::uint32_t frames(std::uint32_t stream, std::uint32_t pos) const override;
@@ -100,7 +109,7 @@ class PackageSource final : public loop::JobSource {
   const graph::TodayRoots roots_;
   const ViewBounds bounds_;
   const Rows rows_;
-  graph::PlanMemo plans_;
+  const std::shared_ptr<graph::PlanMemo> plans_;  // the caller's for several sources, or its own
   // The caller's, or made with the source, because several workers describe at once. One reuse, since a source is one
   // stream.
   std::shared_ptr<coverage2d::OutlineStore> outlines_;

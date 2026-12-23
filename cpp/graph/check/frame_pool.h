@@ -1,7 +1,7 @@
 // graph-check's frame pool (C12 N3): every device graph-check and graph-cost open has a frame budget that does not
-// depend on the host. A device's default frame budget is half its live memory budget (VK_EXT_memory_budget on Vulkan,
-// the recommended working set on Metal), and a co-tenant growing on the same machine lowers that within a run: on the
-// mini a KosmicKrisp budget fell from 6.57 GB to 3.08 GB mid-run and two frame-pool admissions refused. A pinned pool
+// depend on the host. A device's default frame budget is half its memory (the heap's size on Vulkan, the recommended
+// working set on Metal), and its bound follows what the system leaves (VK_EXT_memory_budget), which a co-tenant growing
+// on the same machine lowers within a run: on the mini a KosmicKrisp budget fell from 6.57 GB to 3.08 GB. A pinned pool
 // makes an admission's answer the graph's, not the host's.
 //
 // The pool is kGraphCheckFramePool unless PALLADION_GRAPH_CHECK_FRAME_POOL is set: then it names the pool in bytes

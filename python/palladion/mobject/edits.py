@@ -35,6 +35,7 @@ from __future__ import annotations
 from palladion.expr import call_site
 
 from .making_order import SEQ
+from .handle import _QUIET, Mobject
 
 
 class Edit:
@@ -48,8 +49,6 @@ def _family(handles) -> list:
     """The real handles `handles` reach (`membership.reachable`), each view as its real
     handle, without resolving what is lazy: a lazy selection's members (a view resolves
     them when walked, declaring its typeset's glyphs) are not walked."""
-    from .handle import Mobject
-
     out, seen, stack = [], set(), [h for h in handles if isinstance(h, Mobject)][::-1]
     while stack:
         h = stack.pop()
@@ -100,8 +99,6 @@ def snapshot(item) -> None:
     and what it only reads, a spotlight's or a fade's `target_position`) is named, and the
     paint of their nodes kept, to tell a node write made after it (`check`). Not for an item
     the SDK makes at the hand-over."""
-    from .handle import _QUIET
-
     if _QUIET[0]:
         return
     try:

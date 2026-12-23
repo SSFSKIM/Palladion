@@ -326,7 +326,7 @@ TEST(StepTrail, WholeTrailIsDrawnByItsHashAndAPartialOneInline) {
   {  // inside: inline at every step, each the materialised range narrowed, the later ones with a head
     const auto [bytes, steps] = draws(4, 4);
     ASSERT_EQ(steps.size(), 4u);
-    const auto times = e->step_times(4, 4);
+    const auto times = e->step_times(4, {4});
     for (std::size_t k = 0; k < 4; ++k) {
       ASSERT_EQ(steps[k].size(), 1u);
       const S::InlinePath* g = steps[k][0]->geometry_as_InlinePath();
@@ -366,7 +366,7 @@ TEST(StepTrail, StaticPathRerunsTheTrailOnlyWhileAClipRuns) {
     if (impl.order[s].node == trail && impl.order[s].kind == EvalStep::Kind::Geometry) geometry_step = s;
   ASSERT_LT(geometry_step, impl.order.size());
   for (std::int64_t frame = 0; frame < 15; ++frame) {
-    const auto times = e->step_times(frame, 8);
+    const auto times = e->step_times(frame, {8});
     const auto steps = impl.varying_steps(times.front(), times.back());
     const bool varies = std::find(steps.begin(), steps.end(), geometry_step) != steps.end();
     const bool inside = (frame >= 2 && frame < 6) || (frame >= 9 && frame < 12);
@@ -1248,7 +1248,7 @@ TEST(PathOpsLift, ARevealedSampledCurveFromManyThreadsAtOnce) {
       for (std::int64_t i = 0; i < kRounds * frames; ++i) {
         const std::int64_t f = (i + k * frames / kThreads) % frames;
         ir::Diagnostics d;
-        const auto b = shared->snapshot(f, 8, d);
+        const auto b = shared->snapshot(f, {8}, d);
         ++calls[std::size_t(k)];
         if (!b || *b != want[std::size_t(f)]) wrong[std::size_t(k)].push_back(f);
       }

@@ -17,7 +17,7 @@
 
 namespace palladion::render::coverage2d {
 
-// From P's result: a tile's geometry key and its draws' colours in paint
+// From P's result: a tile's geometry key and its draws' paints in paint
 // order, or a flat tile's one value. One for each kTile rows of pixels, from the top. `rest`: words for all else
 // that a pixel of the picture depends on, the same in each row. Throws where
 // the step was drawn without keys.

@@ -82,6 +82,8 @@ std::vector<std::uint8_t> serialize_container(std::span<const std::uint8_t> ir,
 Hash package_hash(const Hash& ir_hash);
 
 std::optional<std::vector<std::uint8_t>> read_file(const std::filesystem::path& path, std::string& error);
+/// Whether the file holds exactly these bytes, by reading it. False too where it cannot be read.
+bool file_holds(const std::filesystem::path& path, std::span<const std::uint8_t> bytes);
 /// Writes beside the target and renames over it, so a reader never sees a partial file.
 bool write_file_atomic(const std::filesystem::path& path, std::span<const std::uint8_t> bytes,
                        std::string& error);

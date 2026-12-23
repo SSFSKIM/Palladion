@@ -6,86 +6,79 @@
 #include "palladion/render/coverage2d/bin_layout.h"
 #include "palladion/render/coverage2d/cpu.h"
 
+#include <array>
 #include <memory>
-#include <optional>
 #include <shared_mutex>
 #include <span>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 namespace palladion::render::coverage2d::bin {
-// What a path's words depend on: a fill's geometry, or a stroke's outline.
-struct PathKey {
-  scene::GeometryRef::Kind kind = scene::GeometryRef::Kind::Resource;
-  ir::Hash hash;
-  std::optional<OutlineKey> outline;
-  bool operator==(const PathKey&) const = default;
-};
-struct PathKeyHash {
-  size_t operator()(const PathKey& k) const;
-};
-// A path as the kernels read it, and its curves again as the host's bounds
-// take them, eight at once: each control point's coordinate in a row, the
-// last point repeated to four, and in `lines` a mask of those with two.
-// Curves past the last are all points at infinity, which no fast path takes.
-// `groups`: each eight curves in one, eight such at once: the box of their
+// A path as the kernels read it, and what the host's bounds take first of its
+// curves. `groups`: each eight curves in one, eight such at once: the box of their
 // points (middle and half its size, no smaller), the largest diagonal of one
 // curve's own, how many they are, how many of those are not lines, and over these the second difference that sets a
 // curve's chords (squared px of deviation for a map of scale 1, times 1/tol
 // under the root): its sum, its most, and the sum of its roots.
 struct PathWords {
   static constexpr size_t kLanes = 8;
+  // Eight curves: each control point's coordinate in a row, the
+  // last point repeated to four, and in `lines` a mask of those with two.
+  // Curves past the last are all points at infinity, which no fast path takes.
   struct alignas(32) Curves {
     float x[4][kLanes], y[4][kLanes];
     int32_t lines[kLanes], quads[kLanes];  // -1 or 0
   };
-  std::vector<uint32_t> words;
   struct alignas(32) Groups {
     float x[kLanes], y[kLanes], w[kLanes], h[kLanes], reach[kLanes], count[kLanes], bent[kLanes], sum[kLanes], most[kLanes], roots[kLanes];
   };
-  std::vector<Curves> curves;
-  std::vector<Groups> groups;
-  size_t bytes() const { return sizeof *this + 4*words.size() + sizeof(Curves)*curves.size() + sizeof(Groups)*groups.size(); }
+  std::span<const uint32_t> words;
+  std::span<const Groups> groups;
+  uint32_t blocks() const { return (words[0]+kLanes-1)/kLanes; }
+  bool curves(size_t block, Curves&) const;  // whether they are all lines
 };
-using PathRef = std::shared_ptr<const PathWords>;
 
 // Paths' words kept across frames, shared by every worker of a render.
 // Named by content alone, so keeping one cannot change a picture. Bounded as
 // OutlineStore is: once a table holds half of `bytes`, another starts and
-// the one before last goes; what is still found moves along.
+// the one before last goes; what is still found is copied along. A step
+// that was built holds the tables it read (Upload::held).
+struct PathName;
+struct PathEntry;
+class Chunks;
 class PathStore {
  public:
-  explicit PathStore(size_t bytes = size_t(128) << 20) : half_(bytes/2) {}
-  struct Item {
-    PathKey key;
-    PathRef words;  // null: not found, or not made yet
-  };
-  void find(std::span<Item> items);
-  void keep(std::span<const Item> made);
-  size_t bytes() const;
+  explicit PathStore(size_t bytes = size_t(128) << 20);
+  ~PathStore();
+  size_t bytes() const;  // held now by both tables
+
+  // For build (src/paths.h). What is kept under each name, or null; `older`
+  // are those that only the table before has.
+  struct Table;
+  using Held = std::array<std::shared_ptr<const Table>, 2>;
+  Held find(std::span<const PathName>, std::span<const PathEntry*> found, std::vector<uint32_t>& older) const;
+  void keep(const Chunks& made);
 
  private:
-  struct Table {
-    std::unordered_map<PathKey, PathRef, PathKeyHash> words;
-    size_t bytes = 0;
-  };
-  void insert(const Item& item);
   const size_t half_;
   mutable std::shared_mutex m_;
-  Table now_, before_;
+  std::shared_ptr<Table> now_;
+  std::shared_ptr<const Table> before_;
 };
 
 struct Path {
-  PathKey key;
-  PathRef words;
-  uint32_t offset = 0;  // its first word in the region
+  const PathWords* words;
+  uint32_t offset;  // its first word in the region
 };
 struct Draw {
   uint32_t original, path;  // its path's first word
   LastMap map;
   uint32_t flags;
-  Paint paint;
+  // A solid's colour, premultiplied; or the bits of a gradient's words.
+  struct {
+    std::array<float, 4> color;
+    uint32_t entity;
+  } paint;
 };
 static_assert(sizeof(Draw) == 4 * G2_DRAW_WORDS && offsetof(Draw, flags) == 40);
 struct Push {
@@ -107,7 +100,10 @@ struct Bounds {
 };
 struct Upload {
   std::vector<Draw> draws;
+  std::vector<uint32_t> gradients;  // the paint table after them
+  bool plain = true;                // Paints::plain
   std::vector<Path> paths;  // those a draw names, by offset
+  std::vector<std::shared_ptr<const void>> held;  // what the paths lie in
   uint32_t path_words = 0;
   Bounds bounds;
   std::array<uint32_t,C_WORDS> constants{};
@@ -115,8 +111,8 @@ struct Upload {
   explicit operator bool() const { return refusal.empty(); }
 };
 // `lanes`: off, every curve is bounded by itself, so more closely.
-Upload build(const scene::FrameDescription&, size_t step, int width, int height, OutlineStore&,
-             const CpuResources& = {}, float tolerance = .05f, PathStore* kept = nullptr, bool lanes = true);
+Upload build(const scene::FrameDescription&, size_t step, int width, int height, const CpuResources& = {},
+             float tolerance = .05f, PathStore* kept = nullptr, bool lanes = true);
 // The points of the step's drawn paths, a path once a draw: what drawing it
 // costs the CPU grows with them. Read from the description alone, so that a
 // frame gives one figure whatever was drawn before it. An unreadable path has none.

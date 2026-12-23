@@ -423,7 +423,7 @@ std::vector<Entry> corpus(PathStore& store, gpu::DeviceClass cls) {
       scene::Worker worker(scene);
       for (std::int64_t fr = 0; fr < scene->duration(); ++fr) {
         ir::Diagnostics fd;
-        auto d = worker.describe(fr, n, fd);
+        auto d = worker.describe(fr, {n}, fd);
         if (!d) ADD_FAILURE() << path << " frame " << fr << " refused by N1";
         else e.frames.push_back(std::move(d));
       }

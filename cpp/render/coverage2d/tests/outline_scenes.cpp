@@ -38,7 +38,7 @@ void measure(const std::string& file, int stride, int w, int h, int threads) {
   size_t over_one = 0;  // pixels more than one code apart
   int worst = 0, worst_frame = -1;
   for (int64_t i = 0, end = std::max<int64_t>(opened->duration(), 1); i < end; ++i) {
-    auto f = worker.describe(i, 1, diag);
+    auto f = worker.describe(i, {1}, diag);
     require(f && !diag.has_errors(), "cannot describe a frame");
     if (last && last->overlay[0]->hash == f->overlay[0]->hash) continue;
     last = f;

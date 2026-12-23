@@ -162,6 +162,7 @@ bool Flight::instantiate() {
       a.place = subject_.graph->nodes()[canonical_.graph_node[n]].place;
       a.frame = plan_->nodes[n].frame;
       a.elided = I.answers[q].elided;
+      a.hosted = I.answers[q].hosted;
     }
   }
   frames_.resize(I.units.size());
@@ -445,23 +446,29 @@ class Comparison {
     if (b_.kernels && others == reference_) return failed("the other frame has the same picture");
 
     for (const std::vector<std::uint32_t>& s : subsets()) {
-      together(s, named_, "published in this submission");
-      earlier(s, true);
-      earlier(s, false);
+      for (const bool hosted : {false, true}) {
+        together(s, named_, "published in this submission", hosted);
+        earlier(s, true, hosted);
+        earlier(s, false, hosted);
+      }
     }
     fresh();
     shared_store(others);
     for (std::uint32_t q : shared_) control(q);
     members(*form);
     char line[256];
-    std::snprintf(line, sizeof line, "%zu shared product(s) elided; served alone and together in this submission, in flight%s "
-                  "and complete; kept, fused and not; %u frame(s) so far", shared_.size(),
+    std::snprintf(line, sizeof line, "%zu shared product(s) elided; served alone and together, from units of their own and "
+                  "hosted, in this submission, in flight%s and complete; kept, fused and not; %u frame(s) so far", shared_.size(),
                   b_.submit_waits ? " (read complete: submit waits here)" : "", out_.frames);
     out_.lines.push_back(c_.form + ": " + line);
   }
 
  private:
-  LocalResolver store() const { return LocalResolver(*b_.device, b_.device->derivedBudget()); }
+  LocalResolver store(bool hosted = false) const {
+    LocalResolver s(*b_.device, b_.device->derivedBudget());
+    s.own_unit = [hosted](const ProductRequest&) { return !hosted; };
+    return s;
+  }
   std::vector<std::uint32_t> all() const { return shared_; }
   /// Each product alone, and all of them.
   std::vector<std::vector<std::uint32_t>> subsets() const {
@@ -518,8 +525,15 @@ class Comparison {
   }
   void same(const Flight& f, const std::string& where) { equal(f, where, reference_); }
 
-  /// `f` made and published every product of `served`, in units of its own, kept the form's others and read none.
-  void published(const Flight& f, const std::string& where, const std::vector<std::uint32_t>& served) {
+  /// `f` made and published every product of `served`, each in a unit of its own or, `hosted`, all in the frame's one
+  /// unit, kept the form's others and read none.
+  void published(const Flight& f, const std::string& where, const std::vector<std::uint32_t>& served, bool hosted = false) {
+    const std::vector<Unit>& units = f.instance()->units;
+    expect(f, where, units.size() == (hosted ? 1 : served.size() + 1), "has " + std::to_string(units.size()) + " units");
+    std::vector<std::uint32_t> in_plan = served;
+    std::sort(in_plan.begin(), in_plan.end());
+    expect(f, where, units.back().products == (hosted ? in_plan : std::vector<std::uint32_t>{}),
+           "does not name what its frame's unit publishes");
     expect(f, where, !f.takes(c_.form), "took the form across a product it published");
     expect(f, where, !f.count(Answer::Read), "read a product of an earlier frame");
     for (std::uint32_t q : shared_) {
@@ -529,7 +543,13 @@ class Comparison {
       expect(f, where, a->answer == (mine ? Answer::Publish : Answer::Keep), "answered " + std::string(name(a->answer)) + " for " + label(f, q));
       expect(f, where, f.makes(q), "has no work for " + label(f, q));
       if (!mine) continue;
+      expect(f, where, a->hosted == hosted, std::string(hosted ? "did not host " : "hosted ") + label(f, q));
       const auto b = std::find_if(f.reads().begin(), f.reads().end(), [&](const BoundRead& x) { return x.product == q; });
+      if (hosted) {
+        // The unit that writes it reads it, through the slot it wrote.
+        expect(f, where, b == f.reads().end(), "bound " + label(f, q) + ", which it hosts, as another's");
+        continue;
+      }
       expect(f, where, b != f.reads().end(), "bound " + label(f, q) + " to no reader");
       if (b == f.reads().end()) continue;
       expect(f, where, one(b->held, a->held), "bound another product than it published for " + label(f, q));
@@ -566,21 +586,21 @@ class Comparison {
     expect(f, where, read > 0, "read no product of the form's");
   }
 
-  void together(const std::vector<std::uint32_t>& served, const Picks& picks, const std::string& name) {
-    LocalResolver s = store();
+  void together(const std::vector<std::uint32_t>& served, const Picks& picks, const std::string& name, bool hosted = false) {
+    LocalResolver s = store(hosted);
     s.policy = serve(served);
-    const std::string where = name + of(served);
+    const std::string where = name + (hosted ? ", hosted" : "") + of(served);
     Flight f(b_, c_.frame, s, {}, picks);
     if (!go(f, where)) return;
-    published(f, where, served);
+    published(f, where, served, hosted);
     same(f, where);
   }
 
   /// The frame, which publishes, then the frame again, which reads: in flight, or complete.
-  void earlier(const std::vector<std::uint32_t>& served, bool in_flight) {
-    LocalResolver s = store();
+  void earlier(const std::vector<std::uint32_t>& served, bool in_flight, bool hosted) {
+    LocalResolver s = store(hosted);
     s.policy = serve(served);
-    const std::string where = std::string(in_flight ? "read in flight" : "read complete") + of(served);
+    const std::string where = std::string(in_flight ? "read in flight" : "read complete") + (hosted ? ", hosted" : "") + of(served);
     Gate gate;  // before the flights: what they submitted completes, through it, as they go
     Flight cold(b_, c_.frame, s, {}, named_), reader(b_, c_.frame, s, {}, named_);
     struct Open {
@@ -601,7 +621,7 @@ class Comparison {
       if (gate.expired()) return failed(where, "the gate held its submission past its bound and opened by itself");
       if (!ok) return failed(where, cold.error().empty() ? reader.error() : "the producer: " + cold.error());
     }
-    published(cold, where + ", the producer", served);
+    published(cold, where + ", the producer", served, hosted);
     same(cold, where + ", the producer");
     readFrom(reader, cold, where, served,
              in_flight && !b_.submit_waits ? gpu::ProductState::Producing : gpu::ProductState::Complete);

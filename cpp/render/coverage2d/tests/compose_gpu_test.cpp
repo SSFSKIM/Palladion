@@ -16,6 +16,7 @@
 
 #include "cpu_corpus.h"
 #include "node_fixture.h"
+#include "paint_scenes.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/shaders/pld_coverage2d_control_shaders.h"
 #include "palladion/shaders/pld_overlay2d_control_shaders.h"
@@ -79,6 +80,8 @@ std::vector<Input> made() {
     deep.push_back(star(i % 7 ? 60.f : 9.f, .01f * float(i), i % 2 ? .25f : -.4f, 0,
                         {float(i % 11) / 11, float(i % 13) / 13, float(i % 17) / 17, i % 2 ? .01f : .3f}, i + 1));
   one("deep", std::move(deep), {33, 32});
+  for (auto& s : testing::PaintScenes::all())
+    out.push_back({s.name, s.frame, 1, {uint32_t(s.width), uint32_t(s.height)}, std::cref(paths)});
   return out;
 }
 
@@ -320,6 +323,7 @@ TEST(CoverageCompose, TheKernelsLoopAsOftenAsThePassWasPriced) {
   PLD_GPU_COMPARES_KERNEL_BYTES(*d);
   Arm arm;
   arm.options.module = controls::coverage2d_compose_found();
+  arm.options.paint_module = controls::coverage2d_compose_paint_found();
   arm.options.found = true;
   Bench bench(*d, arm);
   Differences diff;
@@ -340,7 +344,7 @@ TEST(CoverageCompose, TheKernelsLoopAsOftenAsThePassWasPriced) {
       for (size_t t = 0; t < got.found[0].size() / kFoundWords; ++t, w += kFoundWords) {
         const TileWork e = edged_work(*s.drawn, t), x = complex_work(*s.drawn, t);
         const TileCounts& c = s.drawn->counts()[t];
-        const bool flat = !s.drawn->view().index[t].length || !c.edged;
+        const bool flat = one_value(*s.drawn, t);
         std::array<uint64_t, kFoundWords> want{};
         if (!flat)
           want = {e.entries, e.payload, e.pixel_payload, 0, x.batch_entries, x.payload, x.pixel_payload, x.batches};

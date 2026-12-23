@@ -4,7 +4,7 @@
 // pld_rhi_preset read-only, as the oracle; nothing under cpp/graph/src or include does.
 //
 // It also resolves every built-in preset of cpp/rhi for each backend, as the present path does, and compares its
-// preset key with the value pinned before C12 N3's schema change: the same eight values as cpp/ir/tests/keys_test.cpp
+// preset key with the value pinned at schema 39: the same eight values as cpp/ir/tests/keys_test.cpp
 // (PresetKey.BuiltinPresetKeysAreUnmovedByTablesAddedBesideResolvedPreset), duplicated here because cpp/ir's tests
 // cannot depend on cpp/graph. There the tables are written by hand; here they come from cpp/rhi's resolution, so a
 // fifth built-in, or a hand-written table that drifted from it, fails by name.
@@ -28,6 +28,7 @@ std::map<std::string, std::string> settings(const S::PresetSettingsT& s) {
       {"output_height", std::to_string(s.output_height)},
       {"samples_3d", std::to_string(s.samples_3d)},
       {"shutter_steps", std::to_string(s.shutter_steps)},
+      {"shutter_angle", std::to_string(s.shutter_angle)},
       {"view_transform", s.view_transform},
       {"output_transform", s.output_transform},
       {"expr_evaluator", S::EnumNameExprEvaluator(s.expr_evaluator)},
@@ -82,7 +83,7 @@ TEST(BuiltinPresets, NamesAndSettingsEqualThePresentRegistrys) {
     EXPECT_TRUE(rhi::builtinPreset(name, present)) << "preset '" << name << "' is built in to cpp/graph and not to cpp/rhi";
 }
 
-TEST(BuiltinPresets, ThePresentPathsPresetKeysAreThoseBeforeTheClassPresetSchema) {
+TEST(BuiltinPresets, ThePresentPathsPresetKeysAreThePinnedOnes) {
   // The production registry's lines (cpp/render/tier1's registerTier1Variants, which this directory may not link).
   rhi::VariantRegistry r;
   ASSERT_TRUE(r.add({"tier1.transparency", "abuf_px_cs", rhi::kBackendVulkan | rhi::kBackendMetal}));
@@ -91,14 +92,14 @@ TEST(BuiltinPresets, ThePresentPathsPresetKeysAreThoseBeforeTheClassPresetSchema
   ASSERT_TRUE(r.prefer("tier1.transparency", S::Backend::Metal, {"tile", "abuf_px_cs"}));
   // Duplicated from cpp/ir/tests/keys_test.cpp (see the header).
   const std::map<std::pair<std::string, rhi::Backend>, std::string> pinned = {
-      {{"preview", rhi::Backend::Vulkan}, "b79e0fc78f255820d7dcab6ff772d189b8f46ba3337922739413f82b489270f5"},
-      {{"preview", rhi::Backend::Metal}, "0024b36fe7ec8271f55d907b2788dc31a281b0f42d5453ee556694b781664c5d"},
-      {{"master-1080p", rhi::Backend::Vulkan}, "d8a1776c9b5908172b91ca544e0e72afb8c7dd419f7ad924d7714040983f74da"},
-      {{"master-1080p", rhi::Backend::Metal}, "e5466610fd0bdb806ef70f354751fd44db04577731fe2ca06d39b74e8ac79019"},
-      {{"master-4k", rhi::Backend::Vulkan}, "22d8f7e045a43d4185cc24beb63faf14d439b7bc362214c686a2a6045b3fab92"},
-      {{"master-4k", rhi::Backend::Metal}, "bf36e0bec618c7bd617f4f387a9e6153d329222ff3dc17fcc71007b8a2659b11"},
-      {{"shared", rhi::Backend::Vulkan}, "b79e0fc78f255820d7dcab6ff772d189b8f46ba3337922739413f82b489270f5"},
-      {{"shared", rhi::Backend::Metal}, "89eddc0bb5492be4a573ffc2e60ee39dd6e9fcab01072c9ea3f150cd1607e97b"},
+      {{"preview", rhi::Backend::Vulkan}, "dea2ff5af1a0fd9888e79e132f9b2fe468cd924c06c74fd129faaab204cbc2f8"},
+      {{"preview", rhi::Backend::Metal}, "979513ab107f3ff89dadc158a2456cc344e996d01bd6d5237e3ac7bba1dac09c"},
+      {{"master-1080p", rhi::Backend::Vulkan}, "75df3d3bdbee01bf7d2d74bc182f5680cdb0fa508150d88087449a9f8b4d6fb8"},
+      {{"master-1080p", rhi::Backend::Metal}, "090db75bb54761ebf1b6b12f444038c578a1dc70948ae90a0b2f6b400755c4cf"},
+      {{"master-4k", rhi::Backend::Vulkan}, "35df85359417a72f54eefa8be70d7e70bed4715a3a81492f0882d2773df57521"},
+      {{"master-4k", rhi::Backend::Metal}, "745d7ae9a2dab983dd8a5cc72f4c19e24af9aa51482526996d39c4347b70433e"},
+      {{"shared", rhi::Backend::Vulkan}, "dea2ff5af1a0fd9888e79e132f9b2fe468cd924c06c74fd129faaab204cbc2f8"},
+      {{"shared", rhi::Backend::Metal}, "7067eb224a10664ae80e39e5cdf0fa2aa9777a36f76561cef5f79757a3249817"},
   };
   for (const std::string& name : rhi::builtinPresetNames())
     for (const rhi::Backend backend : {rhi::Backend::Vulkan, rhi::Backend::Metal}) {
@@ -109,6 +110,8 @@ TEST(BuiltinPresets, ThePresentPathsPresetKeysAreThoseBeforeTheClassPresetSchema
       device.sampleCounts = 1 | 4;
       auto p = rhi::builtinPreset(name, r);
       ASSERT_TRUE(p) << name;
+      EXPECT_EQ(p->settings->view_transform, "AgX film") << name;
+      p->settings->view_transform = "AgX";  // the presets' own when the keys were pinned, and the look "soft" today
       std::string error;
       auto resolved = rhi::resolvePreset(*p, r, device, &error);
       ASSERT_TRUE(resolved) << "preset '" << name << "' on " << on << ": " << error;

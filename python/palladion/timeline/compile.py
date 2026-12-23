@@ -43,13 +43,13 @@ from functools import cached_property, cmp_to_key
 
 from palladion import expr as X
 from palladion.core import FROM_CURRENT, Node
-from palladion.core.nodes import FromCurrent, deferring
+from palladion.core.nodes import ExprPath, FromCurrent, Path, Prop, deferring
 from palladion.core import timing as T
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import ExprOp
 
 from .animation import _STAND_INS, Animation, Change, Hold, Item, Parallel, Sequential, TimePoint, Wait, played
-from .composition import AnimationGroup, Succession, _finish_of, _has_sequence, _written
+from .composition import AnimationGroup, Succession, _finish_of, _has_sequence, _reads_live, _written
 from .fixed_points import FixedPoints
 from .replacements import _ACTIVE as _REPLACEMENTS
 from .replacements import Replacements
@@ -61,6 +61,8 @@ from . import solve
 from . import trails
 from .presence import PresenceMixin, _Event, _name
 from .presence import _site as _item_site
+from palladion.expr import Expr
+from palladion.mobject.handle import read_only_by, read_only_node, refuse_read_only
 
 INT64_MAX = T.INT64_MAX
 
@@ -3845,8 +3847,6 @@ class Compiler(PresenceMixin):
         """READ_ONLY_HANDLE, at the writer's line, when `node` is a read-only handle's
         (`handle.read_only`, marked on the node however the write reaches it) and a writer
         of its clip is not that handle's owner (`_owned_by`)."""
-        from palladion.mobject.handle import read_only_by, read_only_node, refuse_read_only
-
         h = read_only_node(node)
         if h is None:
             return
@@ -3857,8 +3857,6 @@ class Compiler(PresenceMixin):
 
     def _foreign_to(self, node: Node, item: Item) -> bool:
         """Whether `node` is read-only (`handle.read_only`) and `item` does not write as its owner."""
-        from palladion.mobject.handle import read_only_by, read_only_node
-
         h = read_only_node(node)
         return h is not None and not self._owned_by(item, read_only_by(h)[0]) and not self.lens.permits(item, node)
 
@@ -4035,8 +4033,6 @@ class Compiler(PresenceMixin):
                 self._exprs(node.warp(fn, during=start, smooth_handles=smooth, site=site))
 
     def _exprs(self, clip):
-        from palladion.expr import Expr
-
         if self.only is not None:
             return clip  # read where the frame reaches it (`oneframe.py`)
         for v in (clip.start, clip.end, clip.expr, (clip.rate,)):
@@ -4347,8 +4343,6 @@ def _draws_nothing(node: Node) -> bool:
     mobject to no effect, so the compile writes nothing on it: no clip, and it is not an
     object the animation acts on (`never_on_screen`). A read of one of its properties sees
     its base (a named difference: Manim's colour of it changes, which draws nothing)."""
-    from palladion.core.nodes import ExprPath, Path
-
     if isinstance(node, trails.TraceNode):  # its line is drawn under it, at the compile
         return False
     return isinstance(node, (Path, ExprPath)) and len(node.points) == 0 and not node.children
@@ -4460,10 +4454,6 @@ def _follows(node: Node, prop: str) -> bool:
     a `live` read, the scene's time): what Manim keeps by an
     updater. A path's `geometry` follows one when its control points do (an expression
     path's points)."""
-    from palladion.expr import Expr
-
-    from .composition import _reads_live
-
     if prop == "geometry":
         v = getattr(node, "points", None)
         v = v if isinstance(v, tuple) else ()
@@ -4494,10 +4484,6 @@ def _followed(node: Node) -> list[str]:
     """The animatable properties of `node` that follow an expression, by name; a path's
     points that follow one among them, as `geometry` (an expression path's), which the
     freeze holds by an identity warp (`_held_point`), so a frozen object is held whole."""
-    from palladion.core.nodes import Prop
-
-    from .composition import _reads_live
-
     live = {k for k, es in node.authored_exprs() if _reads_live(es)}
     if isinstance(getattr(type(node), "geometry", None), Prop) and _follows(node, "geometry"):
         live.add("geometry")

@@ -78,6 +78,11 @@ enum PropertyId : ushort {
   PaintRank = 31,     // 1: 2D paint order among siblings of equal ZIndex (NaN as 0, as ZIndex reads
                       // it); ties keep node order. Base 0. Only the SDK's presence pass writes it
                       // (Manim's place in the scene list); it is not an authoring name.
+  StopOffset = 32,    // 1: a GradientStop's place from 0 to 1. Its colour is its FillColor and its alpha its own
+                      // Opacity, inherited from nothing.
+  GradientFrom = 33,  // 3: x, y and radius of a gradient's coordinate 0, in the gradient's own space: a
+                      // LinearGradient's first end (its radius is not read), a RadialGradient's focal circle
+  GradientTo = 34,    // 3: the same of coordinate 1: the second end, or the end circle
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -432,6 +437,47 @@ table Dash {
   dash_length:double = 0 (id: 4);
 }
 
+/// A colour of a gradient at a place (StopOffset, FillColor, Opacity). Its parent is a StopList.
+table GradientStop {}
+
+/// The colours of a gradient: its GradientStop children, in node order. An offset is clamped to [0, 1] and then to
+/// the one before it, as SVG has it; two at one place are a hard edge. Several gradients may use one list.
+table StopList {}
+
+/// Definitions: a StopList, its stops, a LinearGradient and a RadialGradient are nodes, so that they have a key,
+/// properties and tracks, and they paint nothing of their own. Whatever holds them, only what uses them sees them: they
+/// have no geometry, box, slot in a layout or place in the paint order, and no transform, opacity or visibility
+/// above them reaches them. `stops` is the index of a StopList, the gradient's own or another's; 0xFFFFFFFF for none.
+table LinearGradient {
+  stops:uint = 4294967295 (id: 0);
+  spread:Spread (id: 1);
+  interpolation:Interpolation (id: 2);
+  premultiplied:bool (id: 3);  // interpolate colours multiplied by their alpha
+}
+
+/// Coordinate t lies on the circle whose centre and radius are GradientFrom's and GradientTo's mixed by t; where
+/// several do, the largest t with a radius that is not negative; where none does, nothing is painted.
+table RadialGradient {
+  stops:uint = 4294967295 (id: 0);
+  spread:Spread (id: 1);
+  interpolation:Interpolation (id: 2);
+  premultiplied:bool (id: 3);
+}
+
+/// What a definition's own coordinates are to its user.
+enum PaintUnit : ubyte {
+  User = 0,  // the user's local coordinates
+  Box = 1,   // (0, 0) to (1, 1) is the user's box, from its lowest x and y: the tight box of its source's points at that
+             // instant, morphed and warped but not trimmed or dashed, without its stroke
+}
+
+/// A use of a definition: `place` takes its coordinates on, before `unit` does (absent: as they are).
+table PaintUse {
+  node:uint (id: 0);
+  place:Affine2d (id: 1);
+  unit:PaintUnit (id: 2);
+}
+
 /// A 2D path. The order on a path (C3 AD8): the source's points, then warps (Warp
 /// clips on Geometry); the dash pattern is laid along the whole path, and the trim
 /// cuts what it leaves. Absent `dash` draws the path whole.
@@ -445,6 +491,11 @@ table Path2D {
   miter_limit:double = 4.0 (id: 5);
   trim_mode:TrimMode (id: 6);
   dash:Dash (id: 7);
+  /// A gradient in place of FillColor, or of StrokeColor; FillOpacity and StrokeOpacity still apply. As SVG has it, a
+  /// gradient of one stop, one whose ends are the same point, or a radial one whose end radius is 0 paints its last
+  /// colour, and one with no stop, or in a Box without width or height, paints nothing.
+  fill_paint:PaintUse (id: 8);
+  stroke_paint:PaintUse (id: 9);
 }
 
 table TextStyle {
@@ -669,7 +720,7 @@ table AudioStemNode {}
 union NodeKind {
   Group, Path2D, Text, Equation, FlexContainer, GridContainer, Surface, Camera, Light,
   SubdivMesh, VolumeField, PointSplatCloud, ImplicitExpr, Sliced4D, SpaceDescriptor, AudioStemNode,
-  Tracker, Glyph,
+  Tracker, Glyph, GradientStop, StopList, LinearGradient, RadialGradient,
 }
 
 /// How 2D content sits in the frame. Inherit takes the parent's; a root that
@@ -700,6 +751,10 @@ table Node {
   layout_item:LayoutItem (id: 11);
   /// Where the build places the node by avoidance (C3 V8), when present.
   avoid:Avoid (id: 12);
+  /// How what the node draws meets what lies below it. Refused by name (BLEND_UNSUPPORTED) where it would need a
+  /// group's picture: on a node that draws through others, and on one that can show a fill and a stroke at once;
+  /// and any but Normal and Plus in a scene that has 3D content.
+  blend:BlendMode (id: 13);
 }
 
 /// A node placed by avoidance (C3 V8 M4, AD11): at frame 0 and at each re-choice pose

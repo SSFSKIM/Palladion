@@ -475,7 +475,7 @@ TEST(Container, AWalkReportsTheFirstFaultInItsOrder) {
 }
 
 TEST(Container, NoSchemaHasAVectorOfUnions) {
-  // first_invalid_enum_or_union (reflect.cpp) checks a vector of unions' tags as
+  // first_invalid_enum_or_union (reflect.cpp, and walk_plan.cpp) checks a vector of unions' tags as
   // enum values but does not follow its values or find a tag without one. A schema
   // diff that adds such a field extends that walk, and this test, in the same diff.
   for (const reflection::Object* o : *schema().objects())
@@ -619,6 +619,28 @@ TEST(ReadFile, GivesTheBytesOfAnyKindOfFile) {
   EXPECT_FALSE(read_file(dir, error));
   EXPECT_EQ(error, "cannot read " + dir.string());
   std::filesystem::remove_all(dir);
+}
+
+TEST(FileHolds, IsWhetherTheFileIsTheseBytes) {
+  const std::filesystem::path path = std::filesystem::temp_directory_path() / ("pld-file-holds-" + std::to_string(::getpid()));
+  std::string error;
+  for (const std::size_t size : {std::size_t(1), std::size_t(1) << 18, std::size_t(700'001)}) {  // around what it reads at once
+    std::vector<std::uint8_t> bytes(size);
+    for (std::size_t i = 0; i < size; ++i) bytes[i] = std::uint8_t(i * 31 + i / 251);
+    ASSERT_TRUE(write_file_atomic(path, bytes, error)) << error;
+    EXPECT_TRUE(file_holds(path, bytes)) << size;
+    for (const std::size_t at : {std::size_t(0), size / 2, size - 1}) {
+      std::vector<std::uint8_t> other = bytes;
+      other[at] ^= 1;
+      EXPECT_FALSE(file_holds(path, other)) << size << " at " << at;
+    }
+    EXPECT_FALSE(file_holds(path, std::span(bytes).first(size - 1)));
+    bytes.push_back(0);
+    EXPECT_FALSE(file_holds(path, bytes));
+  }
+  std::filesystem::remove(path);
+  EXPECT_FALSE(file_holds(path, {}));
+  EXPECT_FALSE(file_holds(path.parent_path(), {}));  // a directory gives no bytes, and is no empty file
 }
 
 }  // namespace

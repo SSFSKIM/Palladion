@@ -26,9 +26,10 @@ uint low(uint v) { return v & 0xffffu; }
 uint high(uint v) { return v >> 16; }
 uint2 source() { return uint2(low(g.extent), high(g.extent)); }
 uint2 even() { return (source() + 1u) & ~1u; }
-// Both chroma rows end in the 8-bit formats' zero (abi::fused_rows holds the matrix to it), which makes room for an address.
-VideoRows videoRows() {
-    const VideoRows rows = { g.yRow, float4(g.cbRow.xyz, 128.0), float4(g.cbRow.w, g.crRest, 128.0) };
+// Both chroma rows end in the format's zero, 128 for 8 bits and 512 for 10 (abi::fused_rows holds the matrix to it),
+// which makes room for an address.
+VideoRows videoRows(float zero = 128.0) {
+    const VideoRows rows = { g.yRow, float4(g.cbRow.xyz, zero), float4(g.cbRow.w, g.crRest, zero) };
     return rows;
 }
 
@@ -73,7 +74,7 @@ bool flatAt(uint2 xy, out float3 linear) {
     if ((g.flags & HAS_OVERLAY) != 0u) {
         if (g.overlayTiles == nullptr) return false;
         all = overlayTile(g.overlayTiles, min(xy, source() - 1u), low(g.extent));
-        if (all.x == OVERLAY_STORED) return false;
+        if (all.x >= OVERLAY_OPAQUE) return false;
     }
     linear = closeRun(float4(g.tables[0], g.tables[1], g.tables[2], 0), float4(0, 0, 0, 1), unpackOverlay(all));
     return true;

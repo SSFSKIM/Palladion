@@ -25,7 +25,7 @@ FrameData::~FrameData() = default;
 
 std::shared_ptr<const FrameData> FrameData::make(std::shared_ptr<const scene::FrameDescription> frame,
                                                  std::shared_ptr<OutlineStore> outlines, std::shared_ptr<CpuReuse> reuse,
-                                                 std::shared_ptr<bin::PathStore> paths) {
+                                                 std::shared_ptr<bin::PathStore> paths, LightSteps light) {
   if (!frame) throw std::invalid_argument("coverage2d: missing frame");
   std::shared_ptr<FrameData> out(new FrameData);
   for (uint32_t k = 0; k < frame->overlay.size(); ++k) {
@@ -38,6 +38,7 @@ std::shared_ptr<const FrameData> FrameData::make(std::shared_ptr<const scene::Fr
   out->frame_ = std::move(frame);
   out->outlines_ = std::move(outlines);
   out->reuse_ = std::move(reuse);
+  out->light_ = light;
   out->paths_ = std::move(paths);
   return out;
 }
@@ -93,14 +94,13 @@ const FrontData* FrameData::front(const ir::Hash& step, const regions::FrameCont
   std::call_once(s->front_once, [&] {
     auto& u = s->front.upload;
     try {
-      OutlineStore own(outlines_ ? 0 : size_t(1) << 20);
       u = bin::build(*frame_, s->front.step, int(context.settings.output_width), int(context.settings.output_height),
-                     outlines_ ? *outlines_ : own, context.resources, tier0::kFlattenTolerance, paths_.get());
+                     context.resources, tier0::kFlattenTolerance, paths_.get());
     } catch (const std::exception& e) {
       u = {};
       u.refusal = *e.what() ? e.what() : "coverage2d: a step could not be laid out";
     }
-    s->bytes += u.draws.capacity() * sizeof(bin::Draw) + u.paths.capacity() * sizeof(bin::Path);
+    s->bytes += u.draws.capacity() * sizeof(bin::Draw) + u.gradients.capacity() * 4 + u.paths.capacity() * sizeof(bin::Path);
     s->front_ready.store(true, std::memory_order_release);
   });
   return &s->front;

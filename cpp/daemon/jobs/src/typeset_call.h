@@ -22,7 +22,8 @@ using RequestName = std::function<std::string(std::size_t i)>;
 /// pld_typeset, counted. Typst has no time budget and cannot be stopped, so inside a HangReport a call
 /// that runs past its bound is reported, naming what it is setting, while it still runs; should it
 /// return after that, typeset throws, since the job has been answered for.
-/// The bound is 60 s for each 64 requests or part of them, or $PALLADION_TYPESET_LIMIT seconds a call.
+/// The bound is 60 s for each 64 requests or part of them, or $PALLADION_TYPESET_LIMIT seconds a call,
+/// from when the library first sets one of them.
 std::int32_t typeset(const PldTsRequest* requests, std::size_t count, PldTsResults** out,
                      const RequestName& name = {});
 

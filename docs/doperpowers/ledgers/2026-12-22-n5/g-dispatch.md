@@ -766,6 +766,39 @@ against `6490a2e64`) all threads together use 6.97 ms of CPU a frame, not
 (947–979). So the preparation is not what holds illustration back. What does
 is not known yet.
 
+**A film whose paths change in every picture** gains nothing from keeping
+them. `raindrop` (1,800 pictures) makes 868 new paths a picture: 556 fills and
+312 strokes, whose 3,800 centre-line points become 46,000 outline points. Most
+of the time went to allocations and copies: an outline passed through about
+ten small vectors and two conversions, a packed path was four allocations, and
+the store freed them one by one. Now the stroker writes contours as it walks a
+line, a picture's new paths are packed into a few blocks of memory, and the
+store takes and drops those blocks whole. The eight-curve form of a path is
+gathered when a bound asks for it, not kept: it was two thirds of the store.
+The words the kernels read are the same, but for the sign of a zero in a
+path's box. CPU time a changed picture, 1080p, `palladion-cpu`, 4 threads, the
+host lightly loaded:
+
+| | Before | Now |
+|---|---|---|
+| raindrop | 8.5 ms | 1.9 ms |
+| illustration | 1.09 ms | 0.53 ms |
+| linearity | 0.124 ms | 0.088 ms |
+| projectile | 0.100 ms | 0.071 ms |
+| recap | 0.144 ms | 0.095 ms |
+
+An edit's first picture in illustration, with nothing kept, takes 2.2 ms; with
+the stores of the render before it, 0.5.
+
+**Could the GPU make the outlines?** On NVIDIA it could: the stroker is
++, -, ×, ÷ and square root in doubles, which a shader matches once it corrects
+its division and root. Metal has no doubles, so there both members would need
+a stroker in floats. The host would keep the draws, the names, the store and a
+proven upper bound of each stroke's chords and tiles. What would go is the
+outlines (0.7 ms of raindrop's 1.9) and packing them (about 0.3), against
+6.6 ms a picture for evaluating the same film's scene. Not built; it is worth
+another look when evaluation costs less than about 3 ms.
+
 GPU time of the node for direction only (a shared L4, medians, µs), 1080p /
 4K. The maths frames cost the GPU more with this member and the CPU less.
 
@@ -794,7 +827,11 @@ So neither member is the faster one for every video. The front passes ask
 has that frame's coverage almost for nothing, because most tiles are kept
 from the frame before.
 
-**A step goes to the front passes from 12,000 path points on** (its drawn
+**Since 2026-12-23 the front passes draw every step, unless the frame has a 3D
+view or the job asks for the rows that changed** ([why](#every-step-on-the-gpu)).
+What follows is the rule for those two.
+
+A step goes to the front passes from 12,000 path points on (its drawn
 paths' points, a path once a draw; `CostRow::front_from`). It is read from the
 description before either member's input is made, in 1 to 70 µs. It is not a
 time, a count of cores or what a store holds, so a render repeats the choice;
@@ -839,6 +876,71 @@ changes member once, the others never. A video that did would pay the full
 price of the first CPU step after each GPU stretch, which has no tiles to
 keep. The number is for the L4's 16-core host; with fewer cores the front
 passes pay from fewer points on.
+
+### Every step on the GPU
+
+The four films above have no shot whose coverage is dear at few points. A film of
+eleven of C11's shots has four. CPU time of a changed frame at 1080p, one thread,
+in order with reuse (`pld-n5-reuse choice`, palladion-eng3):
+
+| | Points, median | Coverage by the CPU | Front passes' input |
+|---|---:|---:|---:|
+| `worked` | 3,563 | 0.35 ms | 0.10 ms |
+| `physics` | 3,774 | **6.5** | 0.18 |
+| `squeeze` | 9,885 | **5.4** | 0.57 |
+| `standing_wave` | 5,459 | **3.9** | 0.36 |
+| `area_scale` | 1,418 | **3.9** | 0.16 |
+| the other six | 2,743–8,549 | 0.37–1.0 | 0.08–0.14 |
+
+At 4K the coverage takes 1.5 to 2 times as long. So points don't tell the dear from
+the cheap. While the film was drawn, the CPU's threads were full and the GPU was 7
+to 15% busy in those shots.
+
+Seconds inside the encode job of `palladion master`, second videos of a daemon, on
+a quiet to moderately loaded L4, runs alternated:
+
+| | From 12,000 points | Every step |
+|---|---:|---:|
+| the film at 1080p, no encoder | 7.8 | 5.15 |
+| the film at 1080p | 9.39–9.59 | **8.25–8.38** |
+| the film at 4K | 17.2–18.0 | 16.6–17.2 |
+| linearity, 1080p | 0.78–0.89 | 0.79–0.81 |
+| projectile, 1080p | 1.44–1.52 | 1.41–1.48 |
+| linearity, 4K | **1.31–1.33** | 1.49–1.50 |
+| projectile, 4K | **1.68–1.71** | 1.87–1.89 |
+| `volume`, 3D under a moving overlay, 1080p | **0.64–0.78** | 0.80–1.42 |
+
+The two exceptions are its two losses:
+
+- **A 3D view.** The GPU is what such a frame waits for.
+- **The rows that changed,** which strips at 4K are chosen by. The CPU's tiles
+  name them closely; the front passes' step is judged by its draws' boxes. With
+  them linearity encoded 1,231 pictures and not 1,184, and the film made 9,405 of
+  its pictures from strips and not 10,128. Rows as close as the CPU's, from what
+  the front passes wrote, would let a 4K film have both.
+
+**The rule itself, both exceptions in it** (a loaded L4 at 7 to 14, alternated): the
+film at 1080p 8.42–8.64 s against 9.38–9.78, the same film as one long scene
+9.89–10.08 against 11.59–12.10, `volume` 0.67–0.72 against 0.68–0.80. The film at 4K
+asks for rows, so nothing changes there.
+
+**Motion blur is not an exception, though cheap shots lose by it.** Each of the eight
+shutter steps is a run of the front passes, on the one GPU. Seconds at 1080p with
+`--shutter-angle 180`:
+
+| | From 12,000 points | Every step |
+|---|---:|---:|
+| the film | 37.4–37.5 | **27.4–27.6** |
+| `physics` | 12.0 | **4.2–4.3** |
+| linearity | **1.28–1.35** | 2.27–2.32 |
+| projectile | **2.2–2.5** | 4.4–4.7 |
+
+(Without three runs on a busier host: `physics` at 20 and 24 s, projectile at 5.7,
+all from 12,000 points.) The film gains 10 s, so the GPU keeps these too. To win the cheap shots back, lay out and bin once
+what the steps share; most of a blurred frame's draws are the same in all eight.
+
+The source decides it for each frame (`LightSteps`, `frame_data.h`), from the
+frame's graph and the job, so a render still repeats the choice.
 
 ## What gets admitted
 

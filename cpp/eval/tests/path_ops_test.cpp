@@ -665,7 +665,7 @@ TEST(DashLength, ACountAboveTheLimitDrawsNoDashAndTheFrameIsDrawn) {
   EXPECT_TRUE(p.points.empty());
   EXPECT_TRUE(p.complete);
   EXPECT_EQ(dashes_of(geometry(scene, other)), 2u);
-  const auto frame = e->snapshot(0, 1, d);
+  const auto frame = e->snapshot(0, {1}, d);
   ASSERT_TRUE(frame) << messages(d);
   EXPECT_FALSE(frame->empty());
   EXPECT_TRUE(d.items().empty()) << messages(d);

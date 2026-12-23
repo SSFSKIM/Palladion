@@ -611,6 +611,19 @@ TEST(BrokenFit, AJudgementKeepsTheFirstFigureBesideItsOverflows) {
                 "a verdict is built in a noexcept hook and holds no allocation");
 }
 
+// What held is told apart from what overflowed, by capacity and at its largest, and says nothing about the fit.
+TEST(BrokenFit, AJudgementSaysWhatWasNeededOfWhatHeld) {
+  Judgement j;
+  j.needed(1, 40);
+  j.needed(1, 30);
+  j.needed(0, 0);
+  EXPECT_TRUE(j.fits());
+  ASSERT_EQ(j.needed_count, 2u);
+  EXPECT_EQ(j.needs[0].capacity, 1u);
+  EXPECT_EQ(j.needs[0].demand, 40u);
+  EXPECT_EQ(j.count, 0u);
+}
+
 // On the trace device: two judged works in two segments, the first overflowing its pool past any size, the second's
 // kernel reporting more than was promised, or the other way round. Either way the frame ends as the wrong promise's
 // Defect, by name, and the segment with it gives no demand.

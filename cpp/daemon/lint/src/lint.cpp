@@ -229,7 +229,7 @@ std::vector<Hit> contacts(const Elements& e, const eval::EvaluatedScene& s, cons
       const Box b = ink.box(s, i);
       if (b.empty()) continue;
       if (e.axes[i] >= 0 && past_edge(b) > -kMargin) running_off.insert(e.axes[i]);
-      if (!e.grid[i]) shapes.push_back({i, at, stroke >= kReadable, fill >= kOpaque, eval::stroke_width(n), b});
+      if (!e.grid[i]) shapes.push_back({i, at, stroke >= kReadable, hiding(*e.nodes[i], n) >= kOpaque, eval::stroke_width(n), b});
     }
   }
   std::erase_if(texts, [](const auto& t) { return t.second.letters.empty(); });

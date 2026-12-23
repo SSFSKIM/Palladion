@@ -401,6 +401,11 @@ TEST(OverlayPdl, Refusals) {
     EXPECT_THROW(s.pdl_bytes(), std::invalid_argument);
   }
   {
+    Snapshot s;
+    s.draw(square(), {1, 1, 1, 1}).blend = S::BlendMode::Plus;
+    EXPECT_THROW(s.pdl_bytes(), std::invalid_argument);
+  }
+  {
     Snapshot s({0.5f, 0, 0});
     EXPECT_THROW(s.pdl_bytes(), std::invalid_argument);
   }

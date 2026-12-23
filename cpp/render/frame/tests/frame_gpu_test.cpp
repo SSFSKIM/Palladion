@@ -1203,7 +1203,8 @@ TEST_P(FrameGpuTest, EachOpenColorIOViewIsWithinOneCodeOfItsCpuProcessorOnK4sPat
   const std::map<std::string, oc::View> cpu = {
       {"AgX", {PLD_FRAME_COLOUR_DIR "/agx.ocio", "Linear Rec.709 (sRGB)", "sRGB - Display", "AgX"}},
       {"ACES 2.1",
-       {"ocio://cg-config-v5.0.0_aces-v2.1_ocio-v2.6", "Linear Rec.709 (sRGB)", "sRGB - Display", "ACES 2.0 - SDR 100 nits (Rec.709)"}}};
+       {"ocio://cg-config-v5.0.0_aces-v2.1_ocio-v2.6", "Linear Rec.709 (sRGB)", "sRGB - Display", "ACES 2.0 - SDR 100 nits (Rec.709)"}},
+      {"AgX film", {PLD_FRAME_COLOUR_DIR "/agx.ocio", "Linear Rec.709 (sRGB)", "sRGB - Display", "AgX film"}}};
   const std::vector<oc::Patch> patches = oc::patches();
   const uint32_t W = oc::kPatchWidth, H = uint32_t(patches.size()) / W;
   kit::Scene s(W, H, 1);
@@ -1214,7 +1215,24 @@ TEST_P(FrameGpuTest, EachOpenColorIOViewIsWithinOneCodeOfItsCpuProcessorOnK4sPat
   }
   size_t seen = 0;
   for (const fr::ViewTransformEntry& v : fr::view_transforms()) {
-    if (v.kind != fr::ViewTransformKind::OpenColorIO) continue;
+    if (v.kind != fr::ViewTransformKind::OpenColorIO) {
+      if (v.name.starts_with("test:")) continue;  // the closed-form fixtures hold it
+      SCOPED_TRACE(std::string(v.name));
+      cf::Built b;
+      s.finish(b, std::string(v.name), 4);
+      const fr::CpuFrame f = render(*dev_, b);
+      const cf::ToneMap want = cf::tone_map(std::string(v.name), kit::Scene::unit_exposure_ev100());
+      int worst = 0;
+      size_t at = 0;
+      for (size_t i = 0; i < patches.size(); ++i) {
+        const cf::Rgb w = want({patches[i].rgb[0], patches[i].rgb[1], patches[i].rgb[2]});
+        for (size_t k = 0; k < 3; ++k)
+          if (const int d = std::abs(int(f.rgba8[i * 4 + k]) - int(std::floor(255 * cf::srgb_encode(w[k]) + 0.5))); d > worst) worst = d, at = i;
+      }
+      EXPECT_LE(worst, 1) << "worst patch " << at << " (" << patches[at].group << ")";
+      std::printf("[ view ] %s: %zu patches, largest difference %d codes\n", std::string(v.name).c_str(), patches.size(), worst);
+      continue;
+    }
     ++seen;
     const auto it = cpu.find(std::string(v.name));
     ASSERT_NE(it, cpu.end()) << v.name << " has no CPU view in this test";
