@@ -1452,7 +1452,7 @@ void register_lit(graph::Registry& r, ViewStorage storage, TileResolve tiles) {
   register_variant(r, gpu::DeviceClass::VulkanCore, storage, CountLinks::Granted, tiles, true);
 }
 
-void register_other_tail32(graph::Registry& r, CountLinks counts) {
+void register_other_tail_sort(graph::Registry& r, CountLinks counts) {
   for (auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) {
     const auto* own = r.implementation("engine.view3d", view_implementation(cls, counts));
     if (!own) throw std::logic_error("the other tail sort needs the matching view3d lists");
