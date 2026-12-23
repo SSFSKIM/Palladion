@@ -178,6 +178,29 @@ finally:
 """
 
 
+@pytest.mark.parametrize("writer", ["", "python"])
+def test_a_preloaded_process_writes_with_the_writer_asked_for(tmp_path, writer):
+    """The compiled field functions are in place before the writer is chosen; a Python one is served by them too."""
+    said = []
+    for preload in ("0\n", "import palladion.runner as R; R.preload()\n"):
+        script = tmp_path / "wire.py"
+        script.write_text("import sys\n" + preload + """import hashlib
+from palladion import *
+from palladion.ir import builder
+s = Scene(fps=10)
+a = Square()
+s.play(Create(a))
+s.play(a.animate.shift(RIGHT))
+print(hashlib.sha256(s.to_wire()).hexdigest(), builder.report()["writer"])
+""")
+        got = subprocess.run([sys.executable, script], capture_output=True, text=True,
+                             env={**os.environ, "PALLADION_WIRE_WRITER": writer})
+        assert got.returncode == 0, got.stderr
+        said.append(got.stdout.split())
+    assert said[0][1] == said[1][1] and (not writer or said[0][1] == writer) and len(said[0][0]) == len(said[1][0]) == 64
+    assert said[0][0] == said[1][0]
+
+
 def test_the_spare_has_loaded_what_a_scene_of_plays_imports(bench):
     """`EXTRAS`: a module that is missing there is read from disk in every run."""
     script = bench.script("plays", BASE + """def build():

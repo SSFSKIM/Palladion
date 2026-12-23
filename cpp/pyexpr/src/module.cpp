@@ -479,7 +479,8 @@ PyObject* py_folded(PyObject* m, PyObject* const* a, Py_ssize_t n) {
   return out ? Py_BuildValue("(NOO)", out, varies ? Py_True : Py_False, plain ? Py_True : Py_False) : nullptr;
 }
 
-/// reads_in(roots): the owners of the distinct Read leaves under them, in no order
+/// reads_in(roots): the owners of the distinct Read leaves under them, as a walk that takes the last put down first
+/// meets them (`_nodes.py`'s)
 PyObject* py_reads_in(PyObject* m, PyObject* roots) {
   State& s = state_of(m);
   if (!is_list(roots)) return nullptr;
@@ -490,7 +491,7 @@ PyObject* py_reads_in(PyObject* m, PyObject* roots) {
     const std::uint64_t walk = ++s.walks;
     const auto come = [&](PyObject* o) {
       Node* e = node(o);
-      if (e->walked != walk && e->has_time == Py_True) e->walked = walk, stack.push_back(e);
+      if (e->walked != walk && e->has_time == Py_True) stack.push_back(e);
     };
     for (Py_ssize_t i = 0; i < PyList_GET_SIZE(roots); ++i) {
       PyObject* o = PyList_GET_ITEM(roots, i);
@@ -502,8 +503,10 @@ PyObject* py_reads_in(PyObject* m, PyObject* roots) {
       come(o);
     }
     while (!stack.empty()) {
-      const Node* e = stack.back();
+      Node* e = stack.back();
       stack.pop_back();
+      if (e->walked == walk) continue;  // put down more than once
+      e->walked = walk;
       if (e->code == s.op.Read && PyList_Append(out, e->owner) < 0) {
         Py_DECREF(out);
         return nullptr;

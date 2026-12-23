@@ -907,6 +907,8 @@ def read_only_by(handle):
 
 def read_only_node(node):
     """The read-only handle whose family holds `node` (`read_only`), else None."""
+    if id(node) not in _MARKED_NODES:
+        return None
     ref = _READ_ONLY_NODES.get(node)
     h = ref() if ref is not None else None
     return h if h is not None and "_read_only" in h.__dict__ else None

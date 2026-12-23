@@ -415,3 +415,10 @@ def test_a_one_pair_morphs_drawn_handle_kept_alone_stays_read_only() -> None:
     with pytest.raises(DiagnosticError, match="READ_ONLY_HANDLE"):
         drawn.shift(RIGHT)
     assert tuple(drawn.node.translation) == before
+
+
+def test_the_owner_of_a_read_only_node_is_found_once_it_is_marked() -> None:
+    a, b = Square(), Square()
+    assert handle.read_only_node(a.node) is None
+    handle.read_only(a, owner=Wait(1), why="it is drawn")
+    assert handle.read_only_node(a.node) is a and handle.read_only_node(b.node) is None

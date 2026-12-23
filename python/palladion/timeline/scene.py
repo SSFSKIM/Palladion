@@ -791,7 +791,7 @@ class Scene:
         blob that is not honoured (C6-D7: approval and local blob)."""
         return [n.asset_id for n in self.narrations if not n.bound]
 
-    def to_wire(self, *, for_build: bool = False, at=None) -> bytes:
+    def to_wire(self, *, for_build: bool = False, at=None, last: bool = False) -> bytes:
         """The scene's wire. `for_build=True` (the runner's build): a compile whose order the
         build's solve must give and that finds no solver to answer is refused
         (`solve.NoSolverAnswered`), where a compile for a test answers from the tree.
@@ -801,11 +801,13 @@ class Scene:
         `at` (a `Fraction` of seconds) asks for the wire of the frame on screen then and
         nothing else, sooner (`timeline/oneframe.py`). What refuses or warns is left to the
         whole wire, and what the script gives once (its random draws, a take of `bake.provide`,
-        the edits it is warned of) is spent: ask in a copy of the process (`runner/first.py`)."""
+        the edits it is warned of) is spent: ask in a copy of the process (`runner/first.py`).
+        `last=True`, of such a copy: nothing asks the scene for anything after it, so it is not put
+        back as it was."""
         with scene_scope(self):
-            return self._to_wire(for_build=for_build, at=at)
+            return self._to_wire(for_build=for_build, at=at, **({"last": True} if last else {}))
 
-    def _to_wire(self, arm=None, *, for_build: bool = False, at=None) -> bytes:
+    def _to_wire(self, arm=None, *, for_build: bool = False, at=None, last: bool = False) -> bytes:
         """`to_wire`, with presence drawn by `arm` (`compile.wire`): a test's way to run both
         arms of presence over one scene (C3 AD17); `to_wire` always takes the default."""
         self._refuse_incomplete()
@@ -819,11 +821,11 @@ class Scene:
                 refuse_misfits(lambda: [*self._handles, *self._timeline_handles()])
                 if self._timeline is not None:
                     check_timeline(self)
-                return self._handed_over(arm, for_build=for_build, at=at)
+                return self._handed_over(arm, for_build=for_build, at=at, last=last)
         finally:  # the script is over: another scene's reads are its own
             self._let_script_go()
 
-    def _handed_over(self, arm, *, for_build: bool, at=None) -> bytes:
+    def _handed_over(self, arm, *, for_build: bool, at=None, last: bool = False) -> bytes:
         from palladion.narration.narration import MalformedLockEntry, UnboundSpeech
 
         malformed = [d for d in self._declared if d.malformed is not None]
@@ -852,7 +854,7 @@ class Scene:
         try:
             self._hand_over(adopted, for_build=for_build)
             with emitting():
-                out = wire(self, arm, for_build=for_build, at=at)
+                out = wire(self, arm, for_build=for_build, at=at, last=last)
         except BaseException as e:  # a failed compile changes nothing: what this hand-over adopted is let go
             for err in self._let_go(adopted):
                 e.add_note(f"and undoing an adoption after it failed raised {err!r}")
@@ -862,7 +864,8 @@ class Scene:
         for item in adopted:  # kept: an adoption's undo is for a compile that fails
             item.__dict__.pop("_layout_undo", None)
             item.__dict__.pop("_members_before", None)
-        edits.handed_over(self)
+        if not last:
+            edits.handed_over(self)
         return out
 
     # -- Manim's scene class: `construct` as the body, run at the hand-over -----------------

@@ -256,7 +256,7 @@ def folded(values: list, other) -> tuple[list, bool, bool]:
 
 
 def reads_in(roots: list) -> list:
-    """The owners of the distinct Read leaves under `roots`, in no order."""
+    """The owners of the distinct Read leaves under `roots`, as a walk that takes the last put down first meets them."""
     seen, stack, out = set(), list(roots), []
     while stack:
         e = stack.pop()

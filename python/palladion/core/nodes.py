@@ -55,6 +55,7 @@ _PROP_NAMES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 _PROPS: dict[tuple[type, str], Prop] = {}  # `Node._prop`'s answers
 _LINEAR = P.Rotation, P.Angle, P.Scale
 _NUMBERS = frozenset((float, int))
+_FLOAT = frozenset((float,))
 _PLACED = P.Translation, P.Rotation, P.Angle, P.Scale
 
 
@@ -302,13 +303,18 @@ def deferring():
         _DEFER[0] = before
 
 
+def one_frame() -> bool:
+    """Whether the compile under way is one frame's (`deferring`), which leaves what only refuses to the whole one."""
+    return _DEFER[0]
+
+
 class DeferredClip(Clip):
     """A clip whose `expr` (`rate`, for a tween) is traced at its first read. `made(first)`
     traces it, with `first` in the progress's place when given."""
 
     def __init__(self, *args, made: Callable | None = None, **kw):
         self._made, self._own = made, {}
-        super().__init__(*args, **kw)
+        super().__init__(*args, **kw)  # sets `rate` and `expr` to what is empty, which leaves `made`
 
     def _read(self, field: str, empty):
         if field not in self._own:
@@ -543,6 +549,14 @@ class Node:
         _PROPS[cls, name] = p
         return p
 
+    def _as_stored(self, p: Prop, value):
+        """`coerce(value)` for the property `p`; nearly every end of a tween is stored as it comes."""
+        if type(value) is float and p.components == 1:
+            return (value,)
+        if value is FROM_CURRENT or type(value) is tuple and len(value) == p.components and _FLOAT.issuperset(map(type, value)):
+            return value
+        return coerce(value, p.components, f"{type(self).__name__}.{p.name}")
+
     def tween(self, prop: str, *, to, during, start=None, rate: Callable | None = None,
               additive: bool = False, release: bool = False, site=None) -> Clip:
         """Tweens `prop` from `start` to `to` over the solved span of `during`. An
@@ -560,16 +574,14 @@ class Node:
         are an absolute clip with `release`: the expression resumes at its end. A
         released clip that solves to zero length is refused at build."""
         p = self._prop(prop)
-        what = f"{type(self).__name__}.{prop}"
         if start is None:
             start = p.neutral if additive else FROM_CURRENT
         elif additive and isinstance(start, FromCurrent):
-            raise ValueError(f"{what}: an additive tween starts from an offset, not FROM_CURRENT")
-        ends = coerce(start, p.components, what), coerce(to, p.components, what)
+            raise ValueError(f"{type(self).__name__}.{prop}: an additive tween starts from an offset, not FROM_CURRENT")
+        ends = self._as_stored(p, start), self._as_stored(p, to)
         kw = {"additive": additive, "release": bool(release), "site": site_of(site)}
-        if _DEFER[0]:
-            made = None if rate is None else lambda first=None: trace(rate, first=first)[0]
-            clip = DeferredClip(p, during, "tween", *ends, made=made, **kw)
+        if _DEFER[0] and rate is not None:
+            clip = DeferredClip(p, during, "tween", *ends, made=lambda first=None: trace(rate, first=first)[0], **kw)
         else:
             clip = Clip(p, during, "tween", *ends, rate=None if rate is None else trace(rate)[0], **kw)
         self._clips.append(clip)

@@ -192,7 +192,8 @@ for vs in [*([v] for v in pool), [True], [t < 1], pool, [1.0, 2.0], [1.0, t], []
     said.append([repr(out), varies, plain])
 a, b = X.read("a"), X.read("b")
 deep = X.loop(2, 0., lambda k, s: s + b * k)
-said.append([sorted(X.reads_in(r)) for r in ([], [p, X.const(1.0)], [a * a + a], [a, a + t], [deep, a, X.sin(b)], [deep])])
+said.append([X.reads_in(r) for r in ([], [p, X.const(1.0)], [a * a + a], [a, a + t], [deep, a, X.sin(b)], [deep], [a * b + a, X.sin(a)],
+                                      [(a + X.read("c")) * (b + a)])])
 def refused(f):
     try: f()
     except Exception as e: return [type(e).__name__, str(e)]
@@ -234,7 +235,7 @@ def test_whole_lists_are_what_their_pairs_are():
         got.append(json.loads(p.stdout))
         assert got[-1].pop(0) == which
     short, said, _ = got[0]
-    assert min(short) > 100 and said[-2] == [[], [], ["a"], ["a"], ["a", "b"], ["b"]]
+    assert min(short) > 100 and said[-2] == [[], [], ["a"], ["a"], ["b", "a"], ["b"], ["a", "b"], ["a", "b", "c"]]
     assert [name for name, _ in said[-1]] == ["ValueError"] * 3 + ["LookupError"] * 2 + ["TypeError"]
     assert got[0] == got[1]
 

@@ -277,7 +277,7 @@ class Scene:
         if len({id(it) for it in items}) != len(items):
             raise ValueError("an interval appears twice in one group")
         for it in items:
-            if not isinstance(it, T.Interval) or not any(it is x for x in self._intervals):
+            if not isinstance(it, T.Interval) or not any(it is x for x in reversed(self._intervals)):
                 raise ValueError("a group's children are intervals of this scene")
             if id(it) in self._grouped:
                 raise ValueError(f"interval {it.label or ''} is already in a group")
@@ -414,7 +414,7 @@ class Scene:
     _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "_compiling", "_saved", "_broken")
 
     @contextlib.contextmanager
-    def compiling(self, also=()):
+    def compiling(self, also=(), *, last: bool = False):
         """A transaction over the scene: when the block raises, the scene and every node
         in its tree are as they were before it (nodes it attached are detached again),
         and the exception propagates. `also` names nodes outside the tree the block may
@@ -425,12 +425,22 @@ class Scene:
         state (detached, its own clips and their fields); `enroll` takes in a detached tree
         the block writes on. Not re-entrant. If restoring itself fails, the scene is
         unusable: `to_wire()` raises, naming that failure. Costs nothing unless used (an
-        `add` outside it makes one check); on entry it copies each node's state once."""
+        `add` outside it makes one check); on entry it copies each node's state once.
+        `last`: the block's is the last use of the scene (a process that ends with it), so nothing is saved, and
+        nothing put back: the scene is unusable after it."""
         if self._compiling:
             raise RuntimeError("Scene.compiling() is not re-entrant")
         if self._broken:
             raise RuntimeError(f"the scene is unusable: {self._broken}")
         self._compiling = True
+        if last:
+            self._saved = ()  # `enroll` has nowhere to save to
+            try:
+                yield self
+            finally:
+                self._compiling, self._saved = False, None
+                self._broken = "its last wire was asked for (`compiling(last=True)`)"
+            return
         saved = join = None
         try:
             saved = self._save(also)
@@ -484,6 +494,8 @@ class Scene:
         if saved is None:
             raise RuntimeError("Scene.enroll() takes nodes into the transaction of compiling(), and none is in "
                                "progress")
+        if not saved:  # `compiling(last=True)`
+            return
         held = saved[4]
         late = []
         for n in nodes:
@@ -636,6 +648,14 @@ class Scene:
         skip = set(omit)
         t._constraints = [x for x in self._constraints if x not in skip]
         return t
+
+    def timing_state(self) -> tuple:
+        """All that decides a solve of `timing_wire`, to tell one state of the table from another: equal, the solves
+        are. Last the intervals and the constraints, in wire order, each with its id first."""
+        return (id(self.timeline), self.frame, [(id(c), c.time) for c in self._cues],
+                [(id(v), v.min, v.preferred, v.max, v.weight, v.group, v.node is None, [id(c) for c in v.children])
+                 for v in self._intervals],
+                [(id(c), c.lo, c.hi, c.a.kind, id(c.a.target), c.b.kind, id(c.b.target)) for c in self._constraints])
 
     def timing_wire(self) -> bytes:
         """A wire container of this scene's timing alone: its frame rate, and the timing table

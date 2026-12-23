@@ -982,7 +982,7 @@ def test_a_fade_copy_draws_below_a_source_the_foreground_holds(route, pld_ir, re
     play (frames 61-89), x0 in the foreground, the release draws the copy below x0
     (`[t1, x1, a4', x0]`), as trunk's tree does. Manim's camera draws the fade's group (source,
     copy) where its play appended it, and x0 at its last place, the foreground's
-    (`listpresence._drawn_and_copies`), so the default writer draws those frames as the tree."""
+    (`listpresence._Tops.drawn`), so the default writer draws those frames as the tree."""
     request.getfixturevalue("needs_solver" if route == "solved" else "windows_route")
     case = LD.cases()["gen0296"]
     head = _overlay_keys(pld_ir, LD.scene_of(case)._to_wire(A.MODEL), "head")
@@ -1056,7 +1056,7 @@ def test_a_fade_of_a_group_target_draws_as_the_release(name, route, pld_ir, requ
 def test_a_fade_copy_below_every_top_node_keeps_its_members_order() -> None:
     """A fade of a foreground source into a group of three: Manim's lists are
     `[Group(x0, t1'), x0]`, so the camera draws `t2', t3', t4', x0` (each object at its last
-    place): the copy below every top node (`_drawn_and_copies` gives it no node below), its
+    place): the copy below every top node (`_Tops.drawn` gives it no node below), its
     members in the target's order, the source above them."""
     from palladion.ir import schema_fb as fb
 

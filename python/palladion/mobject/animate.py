@@ -890,11 +890,16 @@ class _Views:
         """The view's attributes from the real handle's `d`, each handle in them as its
         view (named, nested and keyed members, `self.icon`, VDict's), but those unchanged
         since `made` (what the view last copied)."""
-        family = _family_ids(real)
+        family, mine = None, v.__dict__
         for k, val in d.items():
-            if k not in VIEW_BOOKKEEPING and (k not in made or made[k] is not val):
-                v.__dict__[k] = val if type(val) in _HOLDS_NOTHING else self._rebound(val, None if not k.startswith("_") else family)
-        v.__dict__["_made_from"] = dict(real.__dict__)
+            if type(val) in _HOLDS_NOTHING:
+                if mine.get(k, v) is not val and k not in VIEW_BOOKKEEPING and (k not in made or made[k] is not val):
+                    mine[k] = val
+            elif k not in VIEW_BOOKKEEPING and (k not in made or made[k] is not val):
+                if family is None and k.startswith("_"):
+                    family = _family_ids(real)
+                mine[k] = self._rebound(val, family if k.startswith("_") else None)
+        mine["_made_from"] = dict(real.__dict__)
 
     def _catch_up(self, v) -> None:
         """A view of a handle whose members are declared on demand, after the real one

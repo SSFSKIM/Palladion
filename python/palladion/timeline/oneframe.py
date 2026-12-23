@@ -17,7 +17,6 @@ from __future__ import annotations
 from palladion.core.reach import ALL, Reached, interval_frames
 from palladion.mobject.animate import RoleBox
 
-from . import solve
 from .trails import TraceNode
 
 CHECKS = ("_f1_cowrites", "_f1_counts", "_guard", "_check_stretches", "_check_tilts", "_check_clocked",
@@ -39,7 +38,7 @@ class OneFrame:
     def reads(self) -> list:
         """The read targets of what the frame reaches (`PresenceMixin.trackers`)."""
         core = self.compiler.core
-        frames, end = interval_frames(core, solve.solved_frames)
+        frames, end = interval_frames(core, self.compiler.table_frames, self.compiler.known_frames)
         at = max(min(int(self.at * core.frame_rate), end - 1), 0)  # one of no length has its first frame
         self.reached = Reached(core, frames, at, traced=(TraceNode,), drawings=self._drawings)
         self.reached.shown()

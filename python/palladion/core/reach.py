@@ -25,32 +25,61 @@ from .bounds import Bounds
 ALL = -1  # as an instant: every one of the timeline
 
 
-def interval_frames(core, solved: Callable) -> tuple[dict, int]:
-    """`id(interval) -> (start, end)` in frames, and the scene's length: the sums where every
-    length is a fixed number of frames and nothing pins one, else what `solved` (the build's
-    solve) answers for a timing wire."""
-    got, f = {}, core.frame
+def interval_frames(core, solved: Callable, known: Callable = lambda: None) -> tuple[dict, int]:
+    """`id(interval) -> (start, end)` in frames, and the scene's length, as the build's solve places them.
+    The solve is asked (`solved()`) only for what follows from nothing simpler: where every length of the
+    timeline is a fixed number of frames the sums say it, and `known()`, given, is an earlier solve as
+    `(id(interval) -> frames, the length, how many of the constraints it had)` of the same table but for what was
+    appended since. Either has to leave over intervals pinned to one of its points alone (`_pinned`)."""
+    f = core.frame
 
-    def walk(iv, start: int) -> int:
-        end = start
-        for c in iv.children:
-            end = walk(c, end) if iv.group == T.SEQUENTIAL else max(end, walk(c, start))
-        if iv.group == T.LEAF:
-            if iv.min != iv.max or iv.min % f:
-                raise ValueError
-            end = start + iv.min // f
-        got[id(iv)] = (start, end)
-        return end
+    def sums() -> tuple | None:
+        got: dict = {}
 
-    if core.timeline is not None and not core._constraints:
+        def walk(iv, start: int) -> int:
+            end = start
+            for c in iv.children:
+                end = walk(c, end) if iv.group == T.SEQUENTIAL else max(end, walk(c, start))
+            if iv.group == T.LEAF:
+                if iv.min != iv.max or iv.min % f:
+                    raise ValueError
+                end = start + iv.min // f
+            got[id(iv)] = (start, end)
+            return end
+
         try:
-            end = walk(core.timeline, 0)
-            if len(got) == len(core._intervals):
-                return got, end
+            return None if core.timeline is None else (got, walk(core.timeline, 0), 0)
         except ValueError:
-            pass
-    got = solved(core.timing_wire())
+            return None
+
+    for way in (sums, known):
+        if (found := way()) is not None and (got := _pinned(core, *found)) is not None:
+            return got, found[1]
+    got = solved()
     return {id(iv): x for iv, x in zip(core._intervals, got.intervals, strict=True)}, got.frames
+
+
+def _pinned(core, placed: dict, end: int, constraints: int) -> dict | None:
+    """`placed` with the frames of the intervals it lacks: each a leaf of a fixed number of frames, in no group, whose
+    start one constraint pins to a point of a placed interval (a step of presence at an animation's end). They follow
+    the points and move nothing. None where anything else is left over, a constraint past the first `constraints` among it."""
+    late = {id(iv): iv for iv in core._intervals if id(iv) not in placed}
+    pins: dict = {}
+    for c in core._constraints[constraints:]:
+        iv = c.b.target
+        if c.lo != 0 or c.hi != 0 or c.b.kind != 1 or c.a.kind not in (1, 2) or id(iv) not in late or id(iv) in pins:
+            return None
+        pins[id(iv)] = c.a
+    if len(pins) != len(late):
+        return None
+    got, f = dict(placed), core.frame
+    for key, iv in late.items():
+        at = placed.get(id(pins[key].target))
+        if at is None or iv.group != T.LEAF or iv.min != iv.max or iv.min % f:
+            return None
+        start = at[pins[key].kind - 1]
+        got[key] = (start, start + iv.min // f)
+    return got
 
 
 def of_frame(core, at) -> Reached | None:
@@ -59,7 +88,7 @@ def of_frame(core, at) -> Reached | None:
     then take longer than writing it."""
     from palladion.timeline.solve import solved_frames  # the build's own: only where the sums do not say
 
-    frames, end = interval_frames(core, solved_frames)
+    frames, end = interval_frames(core, lambda: solved_frames(core.timing_wire()))
     reached = Reached(core, frames, max(min(int(at * core.frame_rate), end - 1), 0))  # one of no length has its first frame
     shown, spare = reached.shown()
     if spare * 4 < shown:
