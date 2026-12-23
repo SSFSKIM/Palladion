@@ -299,8 +299,6 @@ class Placement:
 
     def _words_height(self, rise: float):
         """How high the first line of its words is in the scene, or `rise` ems above that line."""
-        if _IN_CALL and (call := CALL.get()) is not None:
-            call.refuse_line(self)
         h, y, em = self._line_words()
         return baseline.height_in_scene(h, y + rise * em)
 
