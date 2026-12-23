@@ -46,7 +46,9 @@
 // (scene.vtt for scene.mp4, scene.mkv.vtt for scene.mkv). It needs the package's narration in the blob store. --json prints
 // what it did as one JSON object; --project names the project whose cache it uses (default: the
 // package's); --package-hash refuses a file that holds another package than the caller built, and
-// --build-id a palladiond of another build.
+// --build-id a palladiond of another build. --hold makes everything and gives the files their names only at the line
+// "publish" on standard input, which stays open; at any other, or at its end before that, the run stops and an earlier
+// video stays (master.h).
 // Both take a film as well (cpp/daemon/cli/film.h), a list of packages: one video, its frames counted from the first
 // shot's first, its sound mixed once.
 // --bits: of the video's samples. 10 (HEVC Main 10) shows slow gradients without bands, on players that know it, and is
@@ -138,7 +140,7 @@ const char* kUsageText =
     "       palladion encode <package> [--preset NAME] [--size WxH] [LOOK] [BLUR] [--out FILE] [--sink hardware|readback|nv12] "
     "[--frames LIST] [--no-cache] [--cache-write]\n"
     "       palladion master <package|film> [--preset NAME] [--size WxH] [LOOK] [BLUR] [--out FILE] [--sink hardware|readback] "
-    "[--bits 8|10] [--loudness LUFS] [--no-cache] [--cache-write] [--json] [--project DIR] [--package-hash HEX] [--build-id HEX] "
+    "[--bits 8|10] [--loudness LUFS] [--no-cache] [--cache-write] [--json] [--hold] [--project DIR] [--package-hash HEX] [--build-id HEX] "
     "[--chunks DIR ...] [--accept-build HEX ...]\n"
     "       palladion chunks <package|film> --out DIR [--frame-range A:B] [--preset NAME] [--size WxH] [LOOK] [BLUR] "
     "[--sink hardware|readback] [--bits 8|10] [--no-cache] [--cache-write] [--package-hash HEX]\n"
@@ -178,6 +180,7 @@ struct Args {
   std::string expected_build;     // master
   double loudness = -14;          // master
   bool json = false;              // master
+  bool hold = false;              // master
   std::vector<fs::path> chunk_dirs;          // master
   std::vector<std::string> accepted_builds;  // master
   std::optional<std::pair<std::int64_t, std::int64_t>> range;  // chunks
@@ -217,6 +220,7 @@ Args parse(int argc, char** argv) {
     else if (s == "--package-hash") a.expected_hash = value();
     else if (s == "--build-id") a.expected_build = value();
     else if (s == "--json") a.json = true;
+    else if (s == "--hold") a.hold = true;
     else if (s == "--chunks") a.chunk_dirs.push_back(fs::absolute(value()).lexically_normal());
     else if (s == "--accept-build") a.accepted_builds.push_back(value());
     else if (s == "--frame-range") {
@@ -756,7 +760,7 @@ int main(int argc, char** argv) {
       m.preset = a.preset, m.look = a.look, m.width = a.width, m.height = a.height;
       m.shutter_angle = a.shutter_angle, m.shutter_steps = a.shutter_steps, m.bits = a.bits;
       m.sink = a.sink, m.cache = a.cache, m.cache_write = a.cache_write;
-      m.loudness = a.loudness, m.json = a.json;
+      m.loudness = a.loudness, m.json = a.json, m.hold = a.hold;
       m.chunk_dirs = a.chunk_dirs, m.accepted_builds = a.accepted_builds;
       return cli::master(c, m) ? kOk : kError;
     }
