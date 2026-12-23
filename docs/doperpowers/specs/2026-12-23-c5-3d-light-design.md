@@ -180,6 +180,7 @@ The key views' side is a value of the preset, half by default: the error grows f
 - The bounces after the first multiply the mirrored part of every lamp, the sky and the fill alike. A colour is tinted at each bounce, and a share `sqrt(W)` of what is left leaves the surface each time (`W`: what one bounce of a white metal sends back in all). Turquin's compensation, in which all of it leaves at the second bounce, makes a rough coloured metal up to 0.06 of the light too pale; this one is within 0.008 (rms) of rays that bounce until they leave (`shaders/light/check_bounces.py`).
 - three.js and other renderers for the web compensate their environment alone, not their lamps: there a rough metal under a sun is darker than ours, and than those rays.
 - A bent normal's width is `widthInPixel(width, apart, spread)`: the footprint's normals and what a normal image's smaller copy averaged share one limit of 0.18, and an author's `spread` comes on top. `towardsViewer` turns a bent normal that looks away back to where it is just seen. Lamps are skipped by the flat normal alone.
+- The lit view does not widen by the footprint (2026-12-24). At four samples a pixel the gearbox's frames 300, 308 and 316 lie nearer to the same frames drawn at 4K and averaged as they are than widened, at 97% of the pixels that differ (mean distance 0.5 against 4.1, OKLab x 100), and widening set bright specks along silhouettes. Tried on `c5/surface-light-footprint`; it wants another look with one sample a pixel or a normal image.
 
 ## Parts, and who starts on what
 
