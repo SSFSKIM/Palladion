@@ -25,8 +25,10 @@ equals for moves, scales and stretches. Differences, named:
 - Reads that need the points themselves (`get_start`, `point_from_proportion`, a
   boundary point) and a read after a turn in the same chain are refused: the engine
   reads boxes, and the box of a turned shape is not the turn of its box. So are edits
-  of control points (a warp's, AD8), `z_index`, and a change of a collection's
-  members, which is not a value of progress (`Add`, `FadeIn`, `FadeOut`).
+  of control points (a warp's, AD8), and a change of a collection's members, which is
+  not a value of progress (`Add`, `FadeIn`, `FadeOut`).
+- `set_z_index`, `set_order` and `visible` are no values of progress either: they hold
+  from the frame the chain starts in, and the rest of it takes its time.
 - `lag_ratio` starts the letters of one text one after another, and the members of a
   collection, a text among them whole, where Manim counts every letter of it (`lag.py`).
 - `put_start_and_end_on` and `Line.set_angle` read the line's two ends themselves (its
@@ -668,6 +670,13 @@ class AnimationBuilder(Animation):
 
     def _groupable(self) -> bool:
         return not self._layout_calls
+
+    def _said(self) -> list:
+        return [(what, v._real, value) for v in self._views.views.values()
+                for what, value in v.__dict__.get("_says", {}).items()]
+
+    def _writes_own_clips(self) -> bool:
+        return bool(self._said())  # what it says has a moment of its own, also in a lagged group
 
     def emit(self, compiler, interval) -> None:
         if self._layout_calls:
@@ -1753,24 +1762,34 @@ class _View:
             # its paint record. Record actual writes, including resets.
             self.__dict__.setdefault("_undrawn_paint", set()).add(name)
 
+    # What is no value of progress: it holds from the frame the chain starts in (`AnimationBuilder._said`).
+    def _say(self, what: str, value) -> None:
+        self.__dict__.setdefault("_says", {})[what] = value
+
     @property
     def z_index(self):
-        return self._real.z_index  # the handle's getter: its node's, when it has one
+        return self.__dict__.get("_says", {}).get("z_index", self._real.z_index)
 
     @z_index.setter
     def z_index(self, value) -> None:
-        raise NotImplementedError("`.animate.set_z_index(...)`: z_index is not interpolated (Manim sets it at once); "
-                                  "set it before the first animation of the object is made")
+        self.set_z_index(value)
 
     @property
     def visible(self):
-        return self._real.visible
+        return self.__dict__.get("_says", {}).get("visible", self._real.visible)
 
     @visible.setter
     def visible(self, value) -> None:
-        raise NotImplementedError(f"`.animate` sets visible on {self._real!r}: a change of presence is not a value "
-                                  "of progress; write it as an animation of presence (FadeOut / FadeIn, or a "
-                                  "Remove / Add of the object), or set visible before the timeline")
+        Mobject.visible.fset(self, value)
+
+    def _put_z_index(self, value) -> None:
+        self._say("z_index", value)
+
+    def _put_visible(self, value) -> None:
+        self._say("visible", value)
+
+    def _put_order(self, order: str) -> None:
+        self._say("order", order)
 
     # A tracker's value (tracker.py): read when the animation starts, a target recorded.
     def _get_tracked(self) -> tuple:

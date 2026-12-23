@@ -1,0 +1,331 @@
+"""What lies in front (rule 4 of the core's design page, 2026-12-23): what comes on later lies on top;
+what comes back lies under whatever lay over it when it left and is still there; what replaces something
+takes its place; and the words that move a thing, before the film or at any moment of it."""
+
+import random
+
+import pytest
+
+import palladion as P
+from palladion.three_d import ParametricSurface
+
+from .golden import Evaluated, Owned, paint_key
+
+
+def shape(key, **kw):
+    return P.Square(key=key, fill_opacity=1, **kw)
+
+
+def seen(ev, frame) -> str:
+    """The keys of what the scene shows at `frame`, from the back to the front."""
+    keys = [k for k in ev.drawn(frame) if k]
+    return " ".join(sorted(keys, key=lambda k: paint_key(ev.node(k, frame))))
+
+
+def film(pld_ir, tmp_path, scene, name="film"):
+    return Evaluated(pld_ir, scene, tmp_path, name)
+
+
+# -- what comes back ------------------------------------------------------------------------------
+def test_what_blinks_stays_under_what_lies_over_it(pld_ir, tmp_path):
+    s = P.Scene(fps=10)
+    red, blue = shape("red"), shape("blue")
+    s.add(red, blue)
+    s.play(P.FadeOut(red))
+    s.play(P.FadeIn(red))
+    s.wait(.2)
+    ev = film(pld_ir, tmp_path, s)
+    assert seen(ev, 5) == seen(ev, 15) == seen(ev, 21) == "red blue"
+
+
+def test_a_figure_who_returns_in_a_new_set_stands_before_it(pld_ir, tmp_path):
+    s = P.Scene(fps=10)
+    street, girl, room = (shape(k) for k in ("street", "girl", "room"))
+    s.add(street, girl)
+    s.play(P.FadeOut(street), P.FadeOut(girl))
+    s.play(P.FadeIn(room), P.FadeIn(girl))
+    s.wait(.2)
+    assert seen(film(pld_ir, tmp_path, s), 21) == "room girl"
+
+
+def test_what_lay_over_it_counts_when_it_has_come_back_itself(pld_ir, tmp_path):
+    s = P.Scene(fps=10)
+    a, b, c = (shape(k) for k in "abc")
+    s.add(a, b)
+    s.play(P.FadeOut(a))
+    s.play(P.FadeOut(b))
+    s.play(P.FadeIn(c))
+    s.play(P.FadeIn(b))
+    s.play(P.FadeIn(a))
+    s.wait(.2)
+    assert seen(film(pld_ir, tmp_path, s), 51) == "c a b"
+
+
+def test_what_replaced_it_counts_as_what_lay_over_it(pld_ir, tmp_path):
+    s = P.Scene(fps=10)
+    a, b, c, new = (shape(k) for k in ("a", "b", "c", "new"))
+    s.add(a, b)
+    s.play(P.FadeOut(a))
+    s.play(P.ReplacementTransform(b, new, key="morph"))
+    s.play(P.FadeIn(c))
+    s.play(P.FadeIn(a))
+    s.wait(.2)
+    ev = film(pld_ir, tmp_path, s)
+    assert seen(ev, 15) == "morph.morph" and seen(ev, 41) == "a new c"
+
+
+def test_overlapping_branches_and_a_spoken_word_are_ordered_by_their_times(pld_ir, tmp_path):
+    from palladion_materializer.blobstore import BlobStore
+
+    for i, text in enumerate(("red goes and comes back", "red goes and after a long while it comes back")):
+        s = P.Scene(fps=10)
+        s.rehearse, s.blob_store = True, BlobStore(tmp_path / f"blobs{i}")
+        voice = s.narrate("voice", text)
+        red, blue, green = (shape(k) for k in ("red", "blue", "green"))
+        s.add(red, blue)
+        back = P.FadeIn(red, run_time=.2).at(voice.cue("back"))
+        s.play(voice, back, P.FadeOut(red, run_time=.2).at(voice.cue("goes")), P.FadeIn(green, run_time=.2).at(back.start - .3))
+        s.wait(.5)
+        assert seen(film(pld_ir, tmp_path, s, f"film{i}"), -2) == "red blue green"
+
+
+def test_what_comes_on_later_in_another_branch_lies_on_top(pld_ir, tmp_path):
+    s = P.Scene(fps=10)
+    late, soon = shape("late"), shape("soon")
+    s.play(P.Sequential(P.Wait(1), P.FadeIn(late)), P.FadeIn(soon))
+    s.wait(.2)
+    assert seen(film(pld_ir, tmp_path, s), 21) == "soon late"
+
+
+# -- the words for order ------------------------------------------------------------------------------
+@pytest.mark.parametrize("say, want", [
+    (lambda s, a, b, c: a.set_order("front"), "b c a"),
+    (lambda s, a, b, c: c.set_order("back"), "c a b"),
+    (lambda s, a, b, c: P.VGroup(b, c).set_order("back"), "b c a"),
+    (lambda s, a, b, c: P.VGroup(b, a).set_order("front"), "c b a"),
+    (lambda s, a, b, c: s.bring_to_front(a), "b c a"),
+    (lambda s, a, b, c: s.bring_to_back(b, c), "b c a"),
+    (lambda s, a, b, c: (a.set_order("front"), b.set_order("front")), "c a b"),
+    (lambda s, a, b, c: (c.set_order("back"), s.add(c)), "a b c"),
+    (lambda s, a, b, c: a.set_z_index(1), "b c a"),
+    (lambda s, a, b, c: P.VGroup(a, b).set_z_index(1), "c a b"),
+], ids=["front", "back", "group back", "group front", "bring front", "bring back", "twice", "added again", "z", "group z"])
+def test_a_word_before_the_film(say, want, pld_ir, tmp_path):
+    s = P.Scene(fps=10)
+    a, b, c = (shape(k) for k in "abc")
+    s.add(a, b, c)
+    say(s, a, b, c)
+    s.wait(.2)
+    assert seen(film(pld_ir, tmp_path, s), 1) == want
+
+
+def test_what_is_said_of_a_thing_before_it_comes_on(pld_ir, tmp_path):
+    s = P.Scene(fps=10)
+    a, sky, b = shape("a"), shape("sky"), shape("b")
+    s.add(a)
+    s.wait(.5)
+    sky.set_order("back")
+    s.play(P.FadeIn(sky, run_time=.5))
+    s.play(P.FadeIn(b, run_time=.5))
+    s.play(P.FadeOut(a, sky, run_time=.5))
+    s.play(P.FadeIn(sky, a, run_time=.5))
+    s.wait(.2)
+    ev = film(pld_ir, tmp_path, s)
+    assert seen(ev, 7) == "sky a" and seen(ev, 26) == "sky a b"
+
+
+def test_a_word_at_a_moment_of_the_timeline(pld_ir, tmp_path):
+    s = P.Scene(fps=10)
+    a, b, c = (shape(k) for k in "abc")
+    s.add(a, b, c)
+    s.timeline = P.Sequential(P.Wait(1), a.animate(run_time=0).set_order("front"), P.Wait(1),
+                              P.Parallel(a.animate.set_order("back").shift(P.RIGHT), P.Wait(1)), P.Wait(.2))
+    ev = film(pld_ir, tmp_path, s)
+    assert [seen(ev, f) for f in (9, 10, 19, 20, 31)] == ["a b c", "b c a", "b c a", "a b c", "a b c"]
+
+
+def test_the_parts_of_an_object_drawn_as_one_are_ordered_among_themselves(pld_ir, tmp_path):
+    s = P.Scene(fps=10)
+    a, b, c, d = (shape(k) for k in "abcd")
+    owner = Owned(a, b, c, key="owner")
+    s.add(owner, d)
+    c.set_order("back")
+    s.timeline = P.Sequential(P.Wait(1), a.animate(run_time=0).set_order("front"), P.Wait(1),
+                              P.FadeOut(a), P.FadeIn(a), P.Wait(.2))
+    ev = film(pld_ir, tmp_path, s)
+
+    def parts(f):
+        return "".join(sorted((k for k in "abc" if ev.visible(k, f)), key=lambda k: paint_key(ev.node(k, f))))
+
+    assert [parts(f) for f in (5, 10, 41)] == ["cab", "cba", "cba"]
+    assert seen(ev, 5) == seen(ev, 41) == "owner d"
+
+
+# -- z_index ------------------------------------------------------------------------------------------
+def test_z_index_changes_in_the_frame_its_chain_starts(pld_ir, tmp_path):
+    s = P.Scene(fps=10)
+    a, b, c = (shape(k) for k in "abc")
+    s.add(a, b, c)
+    s.play(a.animate.set_z_index(2).shift(P.RIGHT))
+    s.play(P.LaggedStart(b.animate.set_z_index(3), c.animate.shift(P.UP).set_z_index(3), lag_ratio=.5))
+    s.play(P.VGroup(a, b).animate(run_time=0).set_z_index(0))
+    s.wait(.2)
+    ev = film(pld_ir, tmp_path, s)
+    assert ev.prop("a", "z_index", 0) == [2] and ev.prop("a", "translation", 0)[0] == 0
+    assert [ev.prop("b", "z_index", f)[0] for f in (9, 10)] == [0, 3]
+    assert [ev.prop("c", "z_index", f)[0] for f in (14, 15)] == [0, 3]  # where its own start is, in the group
+    assert ev.prop("a", "z_index", 26) == ev.prop("b", "z_index", 26) == [0]
+
+
+def test_a_z_index_that_follows_a_value_from_a_moment_on(pld_ir, tmp_path):
+    s = P.Scene(fps=10)
+    a, b, v = shape("a"), shape("b"), P.ValueTracker(0)
+    s.add(a, b, v)
+    s.play(a.animate(run_time=0).set_z_index(1))
+    s.wait(.5)
+    s.play(a.animate(run_time=0).set_z_index(v.value))
+    s.play(v.animate(rate_func=P.linear).set_value(-1))
+    s.wait(.2)
+    ev = film(pld_ir, tmp_path, s)
+    assert [round(ev.prop("a", "z_index", f)[0], 6) for f in (0, 4, 5, 10, 16)] == [1, 1, 0, -.5, -1]
+
+
+def test_a_thing_drawn_as_one_has_one_place_and_its_parts_keep_theirs(pld_ir, tmp_path):
+    a, b, c = (shape(k) for k in "abc")
+    a.set_z_index(1)
+    owner = Owned(a, b, key="owner")
+    s = P.Scene(fps=10)
+    s.add(owner, c)
+    owner.set_z_index(4)
+    s.wait(.2)
+    ev = film(pld_ir, tmp_path, s)
+    assert seen(ev, 0) == "c owner" and ev.prop("a", "z_index", 0) == [1] and ev.prop("b", "z_index", 0) == [0]
+
+
+def test_what_takes_a_place_has_its_z_index(pld_ir, tmp_path):
+    s = P.Scene(fps=10)
+    a, b, c, d = (shape(k) for k in "abcd")
+    d.set_z_index(-1)
+    s.add(a, c)
+    s.play(a.animate(run_time=0).set_z_index(2))
+    s.play(P.ReplacementTransform(a, b, key="m"))
+    s.play(P.ReplacementTransform(b, d, key="n"))
+    s.wait(.2)
+    ev = film(pld_ir, tmp_path, s)
+    assert [seen(ev, f) for f in (5, 12, 21)] == ["c m.morph", "c n.morph", "d c"]  # d has said its own
+
+
+def test_order_words_are_refused_on_solids():
+    ball, disc = ParametricSurface(lambda u, v: (u, v, u * v)), shape("disc")
+    s = P.Scene(fps=10)
+    s.add(ball, disc)
+    for say in (lambda: ball.set_order("front"), lambda: ball.set_z_index(1), lambda: P.Group(disc, ball).set_z_index(1),
+                lambda: s.bring_to_front(ball), lambda: s.bring_to_back(ball), lambda: s.add_foreground_mobjects(ball)):
+        with pytest.raises(NotImplementedError, match="nearer the camera"):
+            say()
+    assert disc.z_index == 0
+
+
+def test_an_order_by_a_named_object_is_refused_for_now():
+    a, b = shape("a"), shape("b")
+    for say in (lambda: a.set_order(in_front_of=b), lambda: a.set_order(behind=b)):
+        with pytest.raises(NotImplementedError, match="not built yet"):
+            say()
+    with pytest.raises(ValueError, match='takes "front" or "back"'):
+        a.set_order()
+
+
+# -- against an oracle -----------------------------------------------------------------------------------
+class Oracle:
+    """Rule 4, on lists of names: `lies` is what is there, from the back to the front."""
+
+    def __init__(self, names):
+        self.lies, self.over, self.role = list(names), {}, {}  # what lay over each when it left; what it counts as
+
+    def counts_as(self, x):
+        return self.role.get(x, {x})
+
+    def leave(self, xs):
+        """Those of `xs` that are there go at one instant, so each lay over what it lay over."""
+        for x in (xs := [x for x in xs if x in self.lies]):
+            self.over[x] = set().union(*map(self.counts_as, self.lies[self.lies.index(x) + 1:]))
+        self.lies = [x for x in self.lies if x not in xs]
+
+    def comes(self, x):
+        if x in self.lies:
+            return
+        under = [i for i, y in enumerate(self.lies) if self.counts_as(y) & self.over.get(x, set())]
+        self.lies.insert(min(under, default=len(self.lies)), x)
+
+    def replaces(self, new, old):
+        if old not in self.lies:
+            return self.comes(new)
+        self.role[new] = self.counts_as(old) | {new}
+        over = set().union(*map(self.counts_as, self.lies[self.lies.index(old) + 1:]))
+        self.lies[self.lies.index(old)] = new
+        self.over[old] = over
+
+    def moved(self, x, how):
+        if x in self.lies:
+            self.lies.remove(x)
+            self.lies.insert(len(self.lies) if how == "front" else 0, x)
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_random_films_against_the_rule(seed, pld_ir, tmp_path):
+    """Comings, goings, replacements and moves on random frames of overlapping branches."""
+    rng = random.Random(seed)
+    names = "abcdef"
+    things = {k: shape(k) for k in names}
+    first = rng.sample(names, rng.randint(1, 5))
+    s = P.Scene(fps=10)
+    s.add(*(things[k] for k in first))
+    here, done, events, items, busy = set(first), Oracle(first), [], [], {}
+    frame = 1
+    spare = iter(f"r{i}" for i in range(99))
+    for n in range(rng.randint(4, 14)):
+        frame += rng.choice((0, 0, 1, 2))
+        free = [k for k in things if busy.get(k, -1) < frame]
+        if not free:
+            continue
+        x = rng.choice(free)
+        long = rng.randint(1, 3)
+        if x not in here:
+            here.add(x)
+            instant = rng.random() < .4
+            items.append((P.Add(things[x]) if instant else P.FadeIn(things[x], run_time=long / 10)).at(frame / 10))
+            events.append((frame, 1, n, "comes", x))
+            busy[x] = frame if instant else frame + long
+            continue
+        what = rng.choice(("leaves", "leaves", "replaced", "front", "back"))
+        if what == "leaves":
+            here.discard(x)
+            items.append(P.FadeOut(things[x], run_time=long / 10).at(frame / 10))
+            events.append((frame + long, 0, n, "leaves", x))
+            busy[x] = frame + long
+        elif what == "replaced":
+            new = next(spare)
+            things[new] = shape(new)
+            here.discard(x)
+            here.add(new)
+            items.append(P.ReplacementTransform(things[x], things[new], run_time=long / 10, key=f"to {new}").at(frame / 10))
+            events.append((frame, 1, n, "replaces", new, x))
+            busy[x] = busy[new] = frame + long
+        else:
+            items.append(things[x].animate(run_time=0).set_order(what).at(frame / 10))
+            events.append((frame, 1, n, "moved", x, what))
+            busy[x] = frame
+    end = max(e[0] for e in events) + 4
+    s.timeline = P.Parallel(P.Wait(end / 10), *items)
+    ev = film(pld_ir, tmp_path, s)
+    events.sort(key=lambda e: e[:3])
+    script = list(events)
+    for f in range(end):
+        gone = [e for e in events if e[0] == f and e[3] == "leaves"]
+        done.leave([e[4] for e in gone])
+        events = [e for e in events if e not in gone]
+        while events and events[0][0] <= f:
+            _, _, _, what, *of = events.pop(0)
+            getattr(done, what)(*of)
+        got = [k.removeprefix("to ").removesuffix(".morph") for k in seen(ev, f).replace("to ", "to_").split(" ") if k]
+        assert [k.removeprefix("to_") for k in got] == done.lies, f"{f} {first} {script}"

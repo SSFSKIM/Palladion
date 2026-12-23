@@ -62,6 +62,13 @@ _IN_CALL = False  # this module's hint that a stepped bake's call is active (`st
 _stepping.register(globals())
 
 
+def shown_base(value):
+    """`Mobject.visible`'s value as the node's property has it."""
+    from palladion.expr import Expr, where
+
+    return where(value, 1., 0.) if isinstance(value, Expr) else float(value)
+
+
 class Mobject(Placement, StyleMixin):
     """A handle standing for one node; `Mobject(node)` wraps a core node.
 
@@ -128,26 +135,28 @@ class Mobject(Placement, StyleMixin):
 
     @visible.setter
     def visible(self, value) -> None:
-        """Sets the node's authored Visible base (0 hides its subtree, which keeps its
-        box); a collection sets each member's. A node is drawn where it is present and
-        its `visible` holds: combining the two is the compile's (M3's live presence)."""
-        from palladion.expr import Expr, Type, where
+        """Whether it is drawn while it is on screen (0 hides its subtree, which keeps its box): a bool, or a
+        value it follows, shown while that holds or is not 0. A collection sets each member's."""
+        from palladion.expr import Expr, Type, logical_not
 
-        if isinstance(value, Expr) and value.type == Type.Bool:
-            base = where(value, 1.0, 0.0)
+        from .style import drawn
+
+        if isinstance(value, Expr):
+            value = value if value.type == Type.Bool else logical_not(value == 0.)
         elif isinstance(value, (bool, np.bool_)):
             value = bool(value)
-            base = 1.0 if value else 0.0
         else:
-            raise TypeError(f"visible is a bool or a boolean expression, not {type(value).__name__}")
+            raise TypeError(f"visible is a bool or a value it follows, not {type(value).__name__}")
         if _IN_CALL and (call := CALL.get()) is not None:  # a change of presence is not a value a bake records
             call.refuse_edit(self, "visible")
-        guard_family(self)  # a base edit: refused once the timeline has taken the family, before it changes
-        if self.node is not None:
-            self.node.visible = base
-        for m in self._submobjects if self.node is None else ():
-            m.visible = value
-        self._visible = value
+        guard_family(self)  # before it changes any of the family
+        for m in drawn(self):
+            m._put_visible(value)
+        if self.node is None:
+            self._visible = value
+
+    def _put_visible(self, value) -> None:
+        self._visible, self.node.visible = value, shown_base(value)
 
     # -- the four primitives (Z4) ------------------------------------------------------
     def _point_groups(self, anchors: bool) -> list:

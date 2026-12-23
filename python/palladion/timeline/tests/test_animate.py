@@ -203,10 +203,9 @@ def test_animation_arguments_come_once_before_the_methods() -> None:
     (lambda sq: sq.animate.get_start(), "reads the points"),
     (lambda sq: sq.animate.apply_function(lambda p: p), "a map of the points.*ApplyPointwiseFunction"),
     (lambda sq: sq.animate.rotate(1.0, C.UP), "about an axis other than OUT"),
-    (lambda sq: sq.animate.set_z_index(2), "z_index"),
     (lambda sq: sq.animate.rotate(0.5).stretch(2, 0, about_point=C.ORIGIN), "shear"),
 ], ids=["a point read", "a function of the points", "a turn out of the plane",
-        "z_index", "a stretch after a turn"])
+        "a stretch after a turn"])
 def test_what_is_not_a_value_of_progress_is_refused_at_the_authors_line(write, match) -> None:
     sq = square()
     with pytest.raises((NotImplementedError, TypeError), match=match):
@@ -1438,12 +1437,12 @@ def test_a_read_of_a_tracker_on_another_scene_is_refused() -> None:
     assert t.node.parent is s1.root
 
 
-def test_animate_set_visible_is_refused_before_it_writes_the_node() -> None:
+def test_animate_set_visible_holds_from_the_frame_the_chain_starts_in() -> None:
     sq = square()
-    base = sq.node.visible
-    with pytest.raises(NotImplementedError, match="FadeOut"):
-        sq.animate.set(visible=False)
-    assert sq.node.visible == base and sq.visible is True
+    pl = played([sq], sq.animate.shift(C.RIGHT), sq.animate.set(visible=False).shift(C.RIGHT))
+    assert sq.visible is True  # the base is what it was
+    (hides,) = pl.model.clips(pl.index(sq), P.Visible)
+    assert hides.start == hides.end == (0.0,)
 
 
 def test_a_members_box_read_after_its_owners_move_in_the_chain_is_where_the_move_left_it() -> None:

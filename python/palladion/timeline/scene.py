@@ -33,6 +33,7 @@ from palladion.core.invocation import named, scene_scope, scene_script
 from palladion.expr import _internal, call_site
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import stepping as _stepping
+from palladion.mobject.style import drawn, refuse_solids
 from palladion.theme.colors import color
 from palladion.theme.default import current_theme
 
@@ -397,16 +398,22 @@ class Scene:
         moved = [m for m in mobjects if not any(m is f for f in self._foreground)] + list(self._foreground)
         manim = self._manim.copy()
         manim.add(*mobjects)
-        self._edit(_restructured(self._handles, _families(moved)) + moved, "Scene.add")
+        here = _families(self._handles)
+        self._edit(_restructured(self._handles, _families(moved)) + moved, "Scene.add",
+                   moved=[x for m in mobjects for x in drawn(m) if id(x) in here])
         manim.settle()
         self._manim = manim
         return self
 
     # -- layers (Manim's `Scene` methods, ported from Manim CE 0.20.1, `scene/scene.py`) ----
     def bring_to_front(self, *mobjects) -> Scene:
-        """Puts `mobjects` on top of the paint order (below the foreground mobjects), as
-        Manim's: an `add` again."""
-        return self.add(*mobjects)
+        """Puts `mobjects` in front of the scene's other objects of their `z_index` (behind the
+        foreground mobjects), as Manim's: an `add` again."""
+        for m in mobjects:
+            refuse_solids(m, "Scene.bring_to_front")
+        self.add(*mobjects)
+        _unsaid(mobjects)
+        return self
 
     def bring_to_back(self, *mobjects) -> Scene:
         """Puts `mobjects`, in their order, at the bottom of the paint order: Manim's
@@ -417,11 +424,13 @@ class Scene:
 
         self._refuse_after_play("bring_to_back", mobjects)
         family_nodes(mobjects, "Scene.bring_to_back")
+        for m in mobjects:
+            refuse_solids(m, "Scene.bring_to_back")
         gone = {id(m) for m in mobjects}  # by identity, as Manim's `remove`
         manim = self._manim.copy()
         manim.bring_to_back(*mobjects)
         self._edit(list(mobjects) + _restructured(self._handles, gone), "Scene.bring_to_back",
-                   foreground=_restructured(self._foreground, gone))
+                   foreground=_restructured(self._foreground, gone), moved=mobjects)
         manim.settle()
         self._manim = manim
         return self
@@ -430,6 +439,8 @@ class Scene:
         """Adds `mobjects` above everything of their `z_index`, staying there whatever is
         added or introduced later (Manim's foreground mobjects)."""
         self._refuse_after_play("add_foreground_mobjects", mobjects)
+        for m in mobjects:
+            refuse_solids(m, "Scene.add_foreground_mobjects")
         old, old_manim = list(self._foreground), self._manim
         self._foreground = [f for f in self._foreground if not any(f is m for m in mobjects)] + list(mobjects)
         self._manim = self._manim.copy()
@@ -610,10 +621,11 @@ class Scene:
         """Manim's `scene.foreground_mobjects` (`_ManimLists`)."""
         return list(self._manim.foreground)
 
-    def _edit(self, handles: list, what: str, members=(), *, foreground: list | None = None) -> Scene:
+    def _edit(self, handles: list, what: str, members=(), *, foreground: list | None = None, moved=()) -> Scene:
         """One edit of the scene: the handles' members (`members`, pairs of a handle and
         its new members), the scene's own handles and its foreground list (`foreground`,
-        when given), applied together or not at all."""
+        when given), applied together or not at all. What it moves in the order (`moved`)
+        is where the list has it, whatever `set_order` said before."""
         old_handles, old_foreground, done = self._handles, self._foreground, []
         try:
             for h, new in members:
@@ -629,6 +641,7 @@ class Scene:
             for h, old in reversed(done):
                 h.submobjects = old
             raise
+        _unsaid(moved)
         return self
 
     def _sync_root(self, what: str = "Scene.add") -> None:
@@ -1137,6 +1150,11 @@ def _refuse_both(first, second, *, played_first: bool) -> None:
 idioms.install(Scene, "Scene")
 
 __all__ = ["Scene"]
+
+
+def _unsaid(mobjects) -> None:
+    for x in (x for m in mobjects for x in drawn(m)):
+        x.node.__dict__.pop("_order_said", None)
 
 
 def _families(mobjects) -> set[int]:

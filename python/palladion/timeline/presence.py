@@ -30,7 +30,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from functools import cmp_to_key
 
-from palladion.core import Node
+from palladion.core import Morph, Node
 from palladion.core import timing as T
 from palladion.ir.diagnostics import DiagnosticError
 
@@ -402,7 +402,7 @@ class PresenceMixin:
         unless the arm is `listpresence.TREE_ONLY`. On the historical model's arm,
         a scene the model decides is drawn by it (`_model_presence`); a stop, and every scene
         on `listpresence.TREE`, is drawn by the tree's presence throughout."""
-        from palladion.mobject.handle import family_nodes
+        from palladion.mobject.handle import family_nodes, shown_base
 
         from . import listpresence
 
@@ -600,18 +600,34 @@ class PresenceMixin:
             return False
 
         deferred: dict[int, list] = {}  # node id -> (item, group) whose cleanup at the group's end puts it on
-        z: list = []  # `(edge, node, value)` of each change of `z_index`
-        shows: list = []  # the same of the authored `visible`
-        fronts: list = []  # `(edge, node, whether)` of each change of the foreground
-        inner: dict[int, list] = {}  # owner node id -> `(edge, node, how)` of each part moved within it
+        # What the script says at a moment, `(edge, node, value)`: a `z_index`, whether it shows, whether it
+        # is in the foreground; and the parts of an owner sent to its front or back, by the owner.
+        z: list = []
+        shows: list = []
+        fronts: list = []
+        inner: dict[int, list] = {}
 
-        def moved_in_group(h, how: str, item: Item, iv, order: int) -> None:
-            """`set_order`: each of `h`'s nodes to the front or the back of those it is drawn among."""
-            for n in self._nodes_at(item, h):
-                if n.parent is None or n.parent is self.core.root:
-                    place_again(n, how, item, iv, "start", order)
-                else:
-                    inner.setdefault(id(n.parent), []).append((_Event(0.0, iv, "start", item, order), n, how))
+        def top_of(n: Node) -> Node:
+            while n.parent is not None and n.parent is not self.core.root:
+                n = n.parent
+            return n
+
+        def say(what: str, h, value, ev: _Event) -> None:
+            if what in ("z_index", "visible"):
+                if h.node is not None:
+                    (z if what == "z_index" else shows).append(
+                        (ev, h.node, value if what == "z_index" else shown_base(value)))
+                return
+            nodes = self._nodes_at(ev.item, h)
+            if what == "foreground":
+                fronts.extend((ev, n, value) for n in dict.fromkeys(map(top_of, nodes)))
+                return
+            for n in nodes:
+                if top_of(n) is not n:
+                    inner.setdefault(id(n.parent), []).append((ev, n, value))
+                elif value != "last" or not any(p.node is n and p.edge is not None and p.edge.item is ev.item
+                                                for p in placements):  # "last": in front if it is there already
+                    place_again(n, "back" if value == "back" else "top", ev.item, ev.interval, "start", ev.order)
         for item, start_iv, end_iv, start_order, end_order in self.presence_items:
             for h, source in of(item, "replaces"):  # the source leaves as the handle takes its slot
                 # a source drawn inside an owner leaves alone; the handle takes the owner's slot
@@ -649,19 +665,9 @@ class PresenceMixin:
                 introduce(h, item, end_iv, "end", end_order, source)
             for h in of(item, "removes"):
                 remove(h, item, end_iv, end_order)
-            said = getattr(item, "during", None) or start_iv  # a group's member starts at its own time
-            for steps, into in ((getattr(item, "_z_steps", list)(), z), (getattr(item, "_shown_steps", list)(), shows)):
-                into += [(_Event(0.0, said, "start", item, start_order), n, v) for n, v in steps]
-            for h, on in getattr(item, "_fronts", ()):
-                fronts += [(_Event(0.0, start_iv, "start", item, start_order), n, on) for n in self._nodes_at(item, h)
-                           if n.parent is None or n.parent is self.core.root]
-            for h, how in getattr(item, "_orders", ()):
-                moved_in_group(h, how, item, start_iv, start_order)
-            if getattr(item, "_restacks", False):  # `scene.add` of what is there already puts it last
-                for n in self._nodes_at(item, item.mobject):
-                    if (n.parent is None or n.parent is self.core.root) and not any(
-                            p.node is n and p.edge is not None and p.edge.item is item for p in placements):
-                        place_again(n, "top", item, start_iv, "start", start_order)
+            said = _Event(0.0, getattr(item, "during", None) or start_iv, "start", item, start_order)
+            for what, h, value in item._said():  # a group's member says it at its own start
+                say(what, h, value, said)
             for h, how in of(item, "places"):
                 for n in self._nodes_at(item, h):
                     while n.parent is not None and n.parent is not self.core.root:
@@ -681,12 +687,8 @@ class PresenceMixin:
                     place_again(n, "top" if how == "front" else "back", item, end_iv, "end", end_order)
 
         self._warn_off_screen(events, of)
-        for prop, steps in (("visible", shows), ("z_index", [x for x in z if isinstance(x[2], Expr)])):
-            for n in {id(x[1]): x[1] for x in steps}.values():  # one that follows a value from some moment on
-                self._write_said(n, prop, [x for x in (z if prop == "z_index" else shows) if x[1] is n])
-        for n in {id(x[1]): x[1] for x in z if not isinstance(x[1].base("z_index"), Expr)}.values():
-            self.write_ranks(n, n.base("z_index"), [(x[0], float(x[2])) for g in self._in_time(
-                [x for x in z if x[1] is n]) for x in g], prop="z_index")
+        for n, steps in _by_node(shows):
+            self._write_said(n, "visible", steps)
         # Which nodes keep their own visibility: an introduced top node, a removed node,
         # and every member of an owner brought on as a frame only (each waits for its own
         # introduction or its owner's whole one). The rest follow their parent.
@@ -739,8 +741,7 @@ class PresenceMixin:
             for nid, seq in frames_of.items():
                 changes_of.setdefault(nid, []).extend(seq)
             self.placement_ranks(placements, changes_of, z, fronts)
-        for moves in inner.values():
-            self._ranks_within(moves)
+        self._order_parts([p.node for p in placements], inner)
         self.core.root.add(*self.presence_trackers)
 
     def _shown_with_owner(self, own: dict, nodes: dict, events: dict) -> dict[int, int]:
@@ -1339,44 +1340,48 @@ class PresenceMixin:
         (`(kind, item, edge, order)`); `z`: `(edge, node, value)` for each change of `z_index`;
         `fronts`: `(edge, node, whether)` for each change of the foreground.
 
-        What comes on lies on top. What takes another's place lies directly above it, and counts as
-        it for whatever lay under it. What comes back lies directly under the lowest of what lay over
-        it when it left and is there, and on top where none of that is. An order between two of these
-        that the tree does not prove is the solve's (`_in_time`)."""
+        What comes on lies on top. What takes another's place lies directly above it, with its `z_index`
+        if it has said none of its own, and counts as it for whatever lay under it. What comes back lies
+        directly under the lowest of what lay over it when it left and is there, and on top where none of
+        that is. An order between two of these that the tree does not prove is the solve's (`_in_time`)."""
         placements.sort(key=lambda p: p.order)
         written = list({id(p.node): None for p in placements})  # whose ranks are written, in the script's order
         fg = self.foreground()
-        stack = [p for p in placements if p.edge is None]
+        stack = self._as_said([p for p in placements if p.edge is None])
         writes: dict[int, list[_Placement]] = {}
         for p in stack:
             p.front = id(p.node) in fg
             writes[id(p.node)] = [p]
+        places: dict[int, list] = {}
+        for p in placements:
+            if (seq := places.setdefault(id(p.node), [])) == [] and p.edge is not None and p.source is None \
+                    and p.move is None and (said := _order_said(p.node)):
+                p.move = "back" if said[1] == "back" else "top"  # where it comes on the first time
+            seq.append(p)
         events = [(p.edge, p, None) for p in placements if p.edge is not None]
         events += [(e, "front", (n, on)) for e, n, on in fronts]
-        comes: dict[int, int] = {}  # node id -> how often it comes on by itself
-        for p in placements:
-            if p.source is None:
-                comes[id(p.node)] = comes.get(id(p.node), 0) + 1
-        again = {nid for nid, k in comes.items() if k > 1 and not self._manim_clock()}
-        if again or fronts or any(p.move is not None for p in placements):
+        events += [(e, "z", (n, v)) for e, n, v in z]
+        # what comes on by itself, having a place already or been told one
+        again = {nid for nid, seq in places.items() if any(p.move is not None for p in seq) or len(seq) > 1 and any(
+            p.source is None and p.edge is not None for p in seq)} if not self._manim_clock() else set()
+        if again or fronts:
             for nid, of in (changes or {}).items():
                 events += [(_Event(0.0, self.intervals[id(item)], edge, item, order), kind, nid)
                            for kind, item, edge, order in of]
-            events += [(e, "z", (n, v)) for e, n, v in z]
         here = {id(p.node) for p in stack}
         stands = {}  # node id -> the ids of what it counts as: itself, and what it took the place of
         over: dict[int, frozenset] = {}  # node id -> what lay over it when it left
-        zs = {}  # node id -> its z_index now; None where it follows a value
+        zs = {}  # node id -> its z_index now, a number or what it follows
+        z_said = {id(n) for _, n, _ in z}
+        inherited: list = []  # the changes of `z_index` that come with another's place
         last: dict[_Placement, _Placement] = {}  # a placement -> the latest that took its place
 
-        def z_of(n) -> float | None:
-            if id(n) not in zs:
-                v = n.base("z_index")
-                zs[id(n)] = None if isinstance(v, Expr) else float(v)
-            return zs[id(n)]
+        def z_of(n):
+            return zs[id(n)] if id(n) in zs else n.base("z_index")
 
         def level(p) -> tuple:
-            return z_of(p.owner or p.node), p.front
+            v = z_of(p.owner or p.node)
+            return None if isinstance(v, Expr) else float(v), p.front
 
         def above(nid: int) -> frozenset:
             """What lies over `nid`, there now."""
@@ -1416,6 +1421,18 @@ class PresenceMixin:
                 k += 1
                 put(moved, k)
 
+        def takes_z(n: Node, source: _Placement, edge: _Event) -> None:
+            """`n`, in `source`'s place, has its `z_index`, unless it has said one of its own."""
+            stand_in = isinstance(n, Morph) or n.type_name == "Morphs"  # which has its source's of before the film
+            said = getattr(n, "_z_said", False) or id(n) in z_said or isinstance(
+                n.base("z_index"), Expr) or n.base("z_index") != 0
+            if self._manim_clock() or source.owner is not None or said and not stand_in:
+                return
+            v = z_of(source.node)
+            if v is not z_of(n) and (isinstance(v, Expr) or v != z_of(n)):
+                zs[id(n)] = v
+                inherited.append((edge, n, v))
+
         batch = None  # the last move to the back: its item's others go above it
         for group in self._in_time(events):
             over.update({nid: above(nid) for nid in [x for _, kind, x in group if kind == "out"]
@@ -1426,7 +1443,7 @@ class PresenceMixin:
                 elif what == "in":
                     here.add(arg)
                 elif what == "z":
-                    zs[id(arg[0])] = None if isinstance(arg[1], Expr) else float(arg[1])
+                    zs[id(arg[0])] = arg[1]
                 elif what == "front":
                     n, on = arg
                     if id(n) in writes and writes[id(n)][-1].front != on:
@@ -1451,6 +1468,8 @@ class PresenceMixin:
                         stands[id(n)] = stands.get(id(p.source), {id(p.source)}) | {id(n)}
                         put(p, stack.index(tail(prior)) + 1)
                         last[prior] = p
+                        if not p.inner:
+                            takes_z(n, prior, edge)
                     else:
                         lay = over.get(id(n), ()) if p.move is None and id(n) in writes else ()
                         mine = level(p)
@@ -1459,7 +1478,7 @@ class PresenceMixin:
                         under = [stack.index(q) for q in under if level(q) == mine or
                                  q.front == p.front and None in (level(q)[0], mine[0])]
                         put(p, min(under, default=None))
-                    if p.move is not None and id(n) in again and id(n) not in here:  # said of one that is away
+                    if p.move is not None and id(n) not in here:  # said of one that is away
                         over[id(n)] = frozenset() if p.move == "top" else frozenset(
                             x for y in here for x in stands.get(y, {y}))
                     if len(writes[id(n)]) > 1:
@@ -1474,6 +1493,8 @@ class PresenceMixin:
         final = {nid: rank[seq[-1]] for nid, seq in writes.items()}
         root.children.sort(key=lambda n: final.get(id(n), width * (2 if id(n) in fg else 1) - 1))
         rerank = any(len(seq) > 1 for seq in writes.values()) or any(p.move == "back" for p in placements)
+        for n, steps in _by_node([*z, *inherited]):
+            self._write_said(n, "z_index", steps)
         # Save the owners' authored expressions before any borrowing is applied.
         authored = {id(p.owner): p.owner.base("z_index") for p in stack if p.owner is not None}
         for seq in (writes[nid] for nid in written):
@@ -1484,39 +1505,59 @@ class PresenceMixin:
             if any(p.owner is not None for p in seq):
                 self._owner_z(n, [(p, p.owner, rank[p]) for p in seq], authored)
 
-    def _ranks_within(self, moves: list) -> None:
-        """The order of the parts one owner draws, where some are sent to its front or its back."""
-        siblings = moves[0][1].parent.children
-        stack = [(n, None) for n in sorted(siblings, key=lambda n: n.base("paint_rank"))]
-        for group in self._in_time(moves):
-            back, order = 0, None
-            for e, n, how in group:
-                if how == "top":
-                    stack.append((n, e))
-                else:
-                    back, order = back + 1 if e.order == order else 0, e.order
-                    stack.insert(back, (n, e))
-        steps: dict[int, list] = {}
-        for k, (n, e) in enumerate(stack):
-            steps.setdefault(id(n), []).append((e, float(k)))
-        at = {id(e): k for k, e in enumerate(e for g in self._in_time(moves) for e, *_ in g)}
-        for n in siblings:
-            (first,), rest = [k for e, k in steps[id(n)] if e is None], [x for x in steps[id(n)] if x[0] is not None]
-            self.write_ranks(n, first, sorted(rest, key=lambda x: at[id(x[0])]))
+    @staticmethod
+    def _as_said(stack: list) -> list:
+        """What stands beside one another before the film, each sent to the front or the back as the
+        script said (`Mobject.set_order`), in turn. A `_Placement` or a node."""
+        said: dict = {}  # when -> [(its place among what was sent with it, "front" or "back", what)]
+        for x in stack:
+            if got := _order_said(getattr(x, "node", x)):
+                said.setdefault(got[0], []).append((got[2], got[1], x))
+        for when in sorted(said):
+            its = [x for _, _, x in sorted(said[when], key=lambda s: s[0])]
+            rest = [x for x in stack if all(x is not y for y in its)]
+            stack = its + rest if said[when][0][1] == "back" else rest + its
+        return stack
+
+    def _order_parts(self, tops: list, moves: dict) -> None:
+        """The order of the parts one owner draws, where the script sent some to its front or its back:
+        before the film (`_order_said`), or at a moment (`moves`, by the owner: `(edge, node, how)`)."""
+        said = {id(n.parent): n.parent for top in {id(n): n for n in tops}.values() for n in _subtree(top)
+                if n is not top and _order_said(n)}
+        for owner in {**said, **{k: m[0][1].parent for k, m in moves.items()}}.values():
+            timed = self._in_time(moves.get(id(owner), []))
+            base = self._as_said(sorted(owner.children, key=lambda n: n.base("paint_rank")))
+            stack, turn = [(n, None) for n in base], {}
+            for group in timed:
+                back, order = 0, None
+                for e, n, how in group:
+                    turn[id(e), id(n)] = len(turn)
+                    if how == "back":
+                        back, order = back + 1 if e.order == order else 0, e.order
+                        stack.insert(back, (n, e))
+                    else:
+                        stack.append((n, e))
+            for n in base:
+                steps = sorted(((e, float(k)) for k, (m, e) in enumerate(stack) if m is n and e is not None),
+                               key=lambda x: turn[id(x[0]), id(n)])
+                self.write_ranks(n, float(next(k for k, (m, e) in enumerate(stack) if m is n and e is None)), steps)
 
     def _write_said(self, n: Node, prop: str, steps: list) -> None:
-        """`n`'s authored `prop` as the script says it from moment to moment, some of it following a
-        value: the last said is what holds, read live. `steps`: `(edge, node, value)`."""
+        """`n`'s `prop` as the script says it from moment to moment (`steps`: `(edge, node, value)`): what was
+        said last holds, and follows what it is where it follows something."""
         from palladion import expr as X
         from palladion.core import Tracker
 
+        steps = [x for g in self._in_time(steps) for x in g]
+        if not any(isinstance(v, Expr) for v in (n.base(prop), *(v for _, _, v in steps))):
+            self.write_ranks(n, n.base(prop), [(e, float(v)) for e, _, v in steps], skip_equal=True, prop=prop)
+            return
         t = Tracker(label=f"{prop} of {_name(n)}")
         t.site = n.site
-        value, said = n.base(prop), []
-        for k, (e, _, v) in enumerate((x for g in self._in_time(steps) for x in g), 1):
-            said.append((e, float(k)))
+        value = n.base(prop)
+        for k, (_, _, v) in enumerate(steps, 1):
             value = X.where(t.read("value", 0) > k - .5, v, value)
-        self.write_ranks(t, 0.0, said, prop="value")
+        self.write_ranks(t, 0.0, [(e, float(k)) for k, (e, _, _) in enumerate(steps, 1)], prop="value")
         setattr(n, prop, value)
         self.presence_trackers.append(t)
 
@@ -2180,6 +2221,20 @@ def _own_presence(g: AnimationGroup, base=AnimationGroup) -> frozenset:
     return frozenset(k for k in ("introduces", "introduces_at_end", "removes", "replaces", "places",
                                  "places_at_end")
                      if getattr(type(g), k) is not getattr(base, k))
+
+
+def _by_node(steps: list) -> list:
+    """`(edge, node, value)` steps as `(node, its steps)`, in the order the nodes are first named."""
+    out: dict = {}
+    for x in steps:
+        out.setdefault(id(x[1]), (x[1], []))[1].append(x)
+    return list(out.values())
+
+
+def _order_said(node) -> tuple | None:
+    """What `Mobject.set_order` said of `node` before the film: `(when in the script, "front" or "back", its
+    place among what was sent there with it)`."""
+    return node.__dict__.get("_order_said")
 
 
 def _authored_visible(node: Node):
