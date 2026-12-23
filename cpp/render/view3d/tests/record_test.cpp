@@ -237,6 +237,7 @@ struct Pools {
   bool restart = false;
   U failed = UINT32_MAX, nodes = 0, edges = 0, tickets = 0;
   U carried = 3;  // the views a stored retry carries (check_replay's carried_views)
+  U chunks = 0;   // of triangle numbers, after the records where a kernel shades
 
   void inject(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Instance& instance,
               const PreparedView& view, bool replay) {
@@ -271,8 +272,8 @@ struct Pools {
               ? std::as_bytes(std::span(view.steps).subspan(k, 1))
               : std::as_bytes(std::span(view.records).subspan(std::size_t(k) * view.record_count, view.record_count));
           const auto actual = trace.bytes(rec, i);
-          ASSERT_EQ(actual.size(), expected.size());
-          EXPECT_EQ(std::memcmp(actual.data(), expected.data(), actual.size()), 0) << role << " of step " << k;
+          ASSERT_EQ(actual.size(), expected.size() + (role == "draws" ? chunks * sizeof(abi::Chunk) : 0));
+          EXPECT_EQ(std::memcmp(actual.data(), expected.data(), expected.size()), 0) << role << " of step " << k;
           ++uploads;
         }
       }
@@ -1550,6 +1551,7 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
     carried_views = std::min(failed_step, before_pick);
     Pools pools{fault, failed_step, restart};
     pools.carried = carried_views;
+    if (cls == gpu::DeviceClass::VulkanCore) pools.chunks = frame->producers.view->triangle_ids().chunks;
     for (bool replay : {false, true}) {
       SCOPED_TRACE(replay ? "replay" : "original");
       const auto& instance = *inst.instance;
@@ -1571,7 +1573,8 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       // but carry view 0's opening IDs if their segment succeeded.
       const auto each = sizeof(StepUniforms) + sizeof(DrawRecord) * view.record_count +
                         sizeof(CardGlyph) * view.glyphs.size() + sizeof(float) * view.curves.size() +
-                        sizeof(U) * view.words.size() + 30 * sizeof(U);  // seven guarded counters and diagnostics
+                        sizeof(U) * view.words.size() + 30 * sizeof(U) +  // seven guarded counters and diagnostics
+                        pools.chunks * sizeof(abi::Chunk);
       EXPECT_EQ(attempt.view_stream_bytes, each * (8 - prefix) +
                 (edges_only || (replay && failed_step > 0 && before_pick > 0) ? 0 : sizeof(U) * view.entities.size()));
       EXPECT_EQ(attempt.view_prepares, 0u);

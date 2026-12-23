@@ -435,6 +435,10 @@ Bytes numbered_records(const FrameData& f) { return f.view3d.record_count * size
 Bytes address_bytes(const FrameData& f) {
   return sizeof(abi::Shaded) + ((f.residents() ? f.residents()->size() : 0) + f.view3d.surfaces.size()) * sizeof(Bytes);
 }
+constexpr U kMostDispatches = 4096;  // of the pass that writes the addresses
+std::string too_many_addresses(const FrameData& f) {
+  return address_bytes(f) <= Bytes(kMostDispatches) * abi::kAddresses * sizeof(Bytes) ? "" : "view reads more meshes than one pass writes the addresses of";
+}
 // The chunks of a step's opaque triangles.
 void put_chunks(const FrameData& f, U step, std::byte* to) {
   const auto& ids = f.triangle_ids();
@@ -490,7 +494,10 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, TileResolve choice) {
   s.slots = {sizeof(StepUniforms) + listed_bytes(listed_tiles(c.frame, choice).size()), v.record_count * sizeof(DrawRecord), v.glyphs.size() * sizeof(CardGlyph),
              v.curves.size() * sizeof(float), v.words.size() * sizeof(U), v.entities.size() * sizeof(U),
              report, report, report, 0, 0, 0};
-  if (!apple) s.slots[Draws] = numbered_records(f), s.slots[Shaded] = address_bytes(f);
+  if (!apple) {
+    s.slots[Draws] = numbered_records(f), s.slots[Shaded] = address_bytes(f);
+    if (s.error = too_many_addresses(f); !s.error.empty()) return s;
+  }
   auto finish = [&](U limit) {
     s.counts.insert(s.counts.end(), {{"rows", c.height, 1}, {"pixels", pixels, c.width},
         {"opaque", triangles(f, v.opaque), std::nullopt}, {"group limit", limit, std::nullopt}});
@@ -935,6 +942,9 @@ PassTemplate addresses_pass(const NodeShape& view, const Own& own) {
   PassTemplate p{"addresses", Compute, 0, Axis::None,
                  {{SlotRef::own(own.addresses), Write, cs}, {SlotRef::own(own.step), Read, cs}, {SlotRef::own(own.records), Read, cs}}, {}, {}};
   use_surfaces(p, view, cs);
+  // Provisional: the whole pass took 10 us on an L4. How many dispatches it makes follows from the frame's meshes, so it
+  // declares the most, and `sizes` refuses more.
+  p.cost = Cost{Cost::Fs::fs(5'000'000), {}, {}, kMostDispatches};
   return p;
 }
 
@@ -962,6 +972,7 @@ Sizes sizes(const SizeContext& c) {
   const auto& f = frame(c.frame);
   s.slots[1] = numbered_records(f);
   s.slots.push_back(address_bytes(f));
+  s.error = too_many_addresses(f);
   return s;
 }
 
