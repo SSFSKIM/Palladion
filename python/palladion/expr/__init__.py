@@ -550,8 +550,9 @@ def sampled(table: SampledTable, x, component: int = 0) -> Expr:
     own argument the rounded position may fall just below it, giving the left segment
     at a fraction just under 1, so a caller that needs the sample itself reads the
     table, not this. Its binding
-    time is `x`'s. A parametric surface reads it at one place for the whole surface (`x` has
-    neither `u` nor `v`: a moment, a tracker's value), not along `u` or `v`."""
+    time is `x`'s. A parametric surface may read it anywhere: at one place for the whole
+    surface (a moment, a tracker's value) or along `u` and `v`, where the surface is lit as
+    smooth over the samples, not as flat between each two."""
     if not isinstance(table, SampledTable):
         raise TypeError(f"sampled() reads a SampledTable, not {type(table).__name__}")
     try:

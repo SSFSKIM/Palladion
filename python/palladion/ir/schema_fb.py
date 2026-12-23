@@ -1238,14 +1238,45 @@ class ExprGraph(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
         return o == 0
 
+    # A kernel resource's only: the SampledFunction resources that its Sampled nodes read, by hash, so that the kernel's
+    # own hash says what they hold.
+    # ExprGraph
+    def Tables(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 32
+            obj = Hash256()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # ExprGraph
+    def TablesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # ExprGraph
+    def TablesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        return o == 0
+
 def ExprGraphStart(builder):
-    builder.StartObject(1)
+    builder.StartObject(2)
 
 def ExprGraphAddNodes(builder, nodes):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(nodes), 0)
 
 def ExprGraphStartNodesVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
+
+def ExprGraphAddTables(builder, tables):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(tables), 0)
+
+def ExprGraphStartTablesVector(builder, numElems):
+    return builder.StartVector(32, numElems, 1)
 
 def ExprGraphEnd(builder):
     return builder.EndObject()

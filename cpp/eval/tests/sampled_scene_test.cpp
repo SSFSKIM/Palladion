@@ -2,8 +2,8 @@
 // SampledFunction resource that the build sorts and hashes like any other, the
 // scene evaluator binds it from the package alone, the package hash and frame keys
 // follow its samples, and the build refuses a table, component or resource it
-// cannot evaluate, and a parametric surface (a GPU kernel) that reads one along itself;
-// what a surface reads at one place of a table is an input of its kernel.
+// cannot evaluate. What a parametric surface (a GPU kernel) reads at one place of a table is
+// an input of its kernel; a table that it reads along itself is the kernel's own.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -145,29 +145,54 @@ TEST(SampledInPackages, TheBuildRefusesATableItCannotEvaluate) {
   EXPECT_NE(kind.find("(Sampled)"), std::string::npos) << kind;
 }
 
-TEST(SampledInPackages, ATableReadAlongASurfaceIsRefused) {
-  std::uint32_t surface = 0, at = 0;
-  const std::string m = refusal([&](Package& s) {
+/// A surface whose z reads a table along v, `last` its last sample; `others`: how many other resources the package has.
+struct Along {
+  Package s;
+  std::uint32_t surface = 0;
+  explicit Along(double last, int others = 0) {
+    s.camera();
+    for (int k = 0; k < others; ++k) sampled(s, 0, 1, 1, {double(k), 2}, s.b.time());
     const E u = s.b.param(0), v = s.b.param(1);
-    const E table = sampled(s, 0, 1, 1, {0, 1, 0}, u);
-    at = table.id;
-    surface = s.surface(0, u, v, table * 0.5);
-  });
-  EXPECT_NE(m.find("EXPR_SAMPLED_IN_KERNEL"), std::string::npos) << m;
-  EXPECT_NE(m.find("(node " + std::to_string(surface) + ")"), std::string::npos) << m;
-  EXPECT_NE(m.find("expression node " + std::to_string(at)), std::string::npos) << m;
-
-  // Its place comes from v by way of a loop, or is the turn of a loop that has the surface's point in it.
-  for (const bool turn : {false, true}) {
-    const std::string l = refusal([&](Package& s) {
-      const E u = s.b.param(0), v = s.b.param(1);
-      const auto sum = s.b.loop(3, {turn ? u : v}, [&](E k, std::span<const E> x) {
-        return std::vector<E>{x[0] + (turn ? sampled(s, 0, 2, 1, {0, 1, 0}, k) : k)};
-      });
-      s.surface(0, u, v, turn ? sum[0] : sampled(s, 0, 1, 1, {0, 1, 0}, sum[0]));
+    const E wave = sampled(s, -1, 1, 2, {5, 0, 5, 1, 5, last}, v * 2.0 - 1.0, 1);
+    const auto sum = s.b.loop(3, {u}, [&](E k, std::span<const E> x) {
+      return std::vector<E>{x[0] + sampled(s, 0, 2, 1, {0, 1, 0}, k)};
     });
-    EXPECT_NE(l.find("EXPR_SAMPLED_IN_KERNEL"), std::string::npos) << turn << l;
+    surface = s.surface(0, u, sum[0], wave);
   }
+};
+
+/// The kernel names a table by what it holds, so that a frame's key has it and no number of the package's.
+TEST(SampledInPackages, ATableReadAlongASurfaceIsItsKernels) {
+  Along a(0), b(-1), c(0, 3);
+  std::vector<ir::Hash> kernels;
+  for (Along* one : {&a, &b, &c}) {
+    const auto built = build(one->s);
+    ASSERT_TRUE(built);
+    const auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    const EvaluatedScene scene = e->evaluate(0);
+    kernels.push_back(scene.nodes[one->surface].geometry.resource);
+    EXPECT_TRUE(e->surface_inputs(one->surface, scene).empty());
+    TablesByContent tables;
+    const auto resource = [&](const ir::Hash& h) { return e->resource(h).value_or(std::span<const std::uint8_t>()); };
+    const auto g = kernel_graph(resource(kernels.back()), resource, tables);
+    ASSERT_TRUE(g);
+    EXPECT_EQ(g->contents.size(), 2u);
+    EXPECT_EQ(tables.size(), 2u);
+    const auto snapshot = snapshot_of(*e, 0);
+    const auto* k = root(snapshot).tier1()->draws()->Get(0)->geometry_as_KernelGeometry();
+    const std::vector<std::uint32_t> outputs(k->outputs()->begin(), k->outputs()->end());
+    std::string error;
+    const auto program = Program::compile(*g, outputs, 2, error);
+    ASSERT_TRUE(program) << error;
+    const double uv[] = {0.25, 0.75};
+    double xyz[3];
+    program->evaluate(Point{0, uv, {}}, std::span<double>(xyz));
+    EXPECT_EQ(xyz[1], 1.25);
+    EXPECT_EQ(xyz[2], one == &b ? 0 : 0.5);
+  }
+  EXPECT_NE(kernels[0], kernels[1]);
+  EXPECT_EQ(kernels[0], kernels[2]);
 }
 
 /// A surface whose z is made of tables read at the time and at a tracker's value, alone, in products, in a condition and in

@@ -114,10 +114,6 @@ std::string image_data_problem(std::span<const std::uint8_t> bytes) {
   return {};
 }
 
-namespace {
-constexpr char kPerPoint = 1, kPerTurn = 2;
-}
-
 bool check_sampled_expressions(const S::ScenePackage& package, std::uint32_t count,
                                const std::function<std::span<const std::uint8_t>(std::uint32_t)>& resource,
                                ir::Diagnostics& diagnostics) {
@@ -126,12 +122,10 @@ bool check_sampled_expressions(const S::ScenePackage& package, std::uint32_t cou
   if (expr == nullptr || expr->nodes() == nullptr) return true;
   const auto& nodes = *expr->nodes();
   bool ok = true;
-  bool any = false;
   std::map<std::uint32_t, std::string> problems;  // by resource: a table read by many nodes is checked once
   for (std::uint32_t i = 0; i < nodes.size(); ++i) {
     const S::ExprNode& e = *nodes.Get(i);
     if (e.op() != S::ExprOp::Sampled) continue;
-    any = true;
     const S::ResourceRef* ref = e.resource();
     std::string p;
     if (ref == nullptr || ref->index() >= count) {
@@ -148,58 +142,6 @@ bool check_sampled_expressions(const S::ScenePackage& package, std::uint32_t cou
     }
     if (p.empty()) continue;
     diagnostics.add(ir::code("PACKAGE_INVALID"), "expression node " + std::to_string(i) + " (Sampled) " + p);
-    ok = false;
-  }
-  if (!any) return ok;
-  const auto* pnodes = comp->nodes();
-  if (pnodes == nullptr) return ok;
-  // Which nodes have a value of their own at each point of a surface, or in each turn of a loop: the rest are one number a
-  // step, which a surface's kernel is given (scene.cpp extract). By validate's rules, on a graph that may not be valid.
-  std::vector<char> own(nodes.size(), 0);
-  for (std::uint32_t i = 0; i < nodes.size(); ++i) {
-    const S::ExprNode& e = *nodes.Get(i);
-    char v = e.op() == S::ExprOp::Param ? kPerPoint : e.op() == S::ExprOp::LoopIndex || e.op() == S::ExprOp::LoopState ? kPerTurn : 0;
-    for (std::uint32_t o : {e.a(), e.b(), e.c()})
-      if (o < i) v |= own[o];
-    if (e.args())  // a loop's initial values, and its updates, whose turns are its own
-      for (std::uint32_t j = 0; j < e.args()->size(); ++j)
-        if (const std::uint32_t o = e.args()->Get(j); o < i) v |= j < e.args()->size() / 2 ? own[o] : own[o] & kPerPoint;
-    own[i] = v;
-  }
-  for (std::uint32_t k = 0; k < pnodes->size(); ++k) {
-    const S::Node& n = *pnodes->Get(k);
-    const S::Surface* s = n.kind_as_Surface();
-    const S::ParametricSurface* ps = s ? s->source_as_ParametricSurface() : nullptr;
-    if (ps == nullptr) continue;
-    // The first Sampled node the surface's outputs reach outside a value that its kernel is given, depth first.
-    std::vector<std::uint32_t> stack{ps->x(), ps->y(), ps->z()};
-    std::vector<char> seen(nodes.size(), 0);
-    std::uint32_t found = kNone;
-    while (!stack.empty() && found == kNone) {
-      const std::uint32_t x = stack.back();
-      stack.pop_back();
-      if (x >= nodes.size() || seen[x]) continue;
-      seen[x] = 1;
-      const S::ExprNode& e = *nodes.Get(x);
-      if (!own[x] && e.type() == S::ExprType::F64) continue;
-      if (e.op() == S::ExprOp::Sampled) found = x;
-      for (std::uint32_t o : {e.a(), e.b(), e.c()})
-        if (o != kNone) stack.push_back(o);
-      if (e.args())
-        for (std::uint32_t o : *e.args()) stack.push_back(o);
-    }
-    if (found == kNone) continue;
-    ir::Diagnostic& d = diagnostics.add(
-        ir::code("EXPR_SAMPLED_IN_KERNEL"),
-        (n.type_name() ? n.type_name()->str() : "node") + " (node " + std::to_string(k) +
-            "): its parametric surface reaches expression node " + std::to_string(found) +
-            ", a table read at a place that differs over the surface (its argument depends on u or v, or on a loop's turn); "
-            "the surface's position is evaluated on the GPU, which has no tables");
-    d.node_id = n.id();
-    if (const auto* pv = n.provenance()) {
-      if (pv->file()) d.file = pv->file()->str();
-      d.line = pv->line();
-    }
     ok = false;
   }
   return ok;

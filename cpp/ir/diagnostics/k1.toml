@@ -59,11 +59,6 @@ severity = "error"
 summary = "A plotted curve was not resolved within the evaluator's sampling limits: more discontinuities than the break search's budget, or a stretch whose chords no bound certifies within the frame's tolerance before the bisections stop at their budget of segment visits, at their depth, or with no parameter value left to split (an oscillation finer than the budget reaches, or a function the interval evaluator encloses too loosely)."
 fix = "Narrow the curve's parameter range, or plot a smoother function (an oscillation's envelope, a staircase as a few explicit pieces)."
 
-[EXPR_SAMPLED_IN_KERNEL]
-severity = "error"
-summary = "A parametric surface's position reads a table at a place that differs over the surface, while it is evaluated on the GPU, which has no tables."
-fix = "A table read at one place for the whole surface (its argument has neither u nor v) can be used. For one along u or v, write the function itself, or sample the surface into a mesh at build."
-
 [BUILD_INTERNAL]
 severity = "error"
 summary = "A build stage caught a defect of the engine; the scene is not at fault. The message names the stage and what it caught (for the step bake, the clip and the frame)."

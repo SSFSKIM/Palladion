@@ -10,6 +10,7 @@
 
 #include "check.h"
 #include "palladion/eval/testing/reference_exprs.h"
+#include "palladion/render/expr/columns.h"
 #include "palladion/render/expr/tape.h"
 
 namespace pe = palladion::eval;
@@ -50,6 +51,7 @@ TapeRun run(const pe::testing::ReferenceExpr& e, const std::vector<std::array<do
   EXPECT_TRUE(l) << e.id << ": " << err;
   auto t = compile_tape(*l, err);
   EXPECT_TRUE(t) << e.id << ": " << err;
+  put_samples(t->words, t->headers(), *l);
   TapeRun r{*t, {}};
   const std::vector<float> leaves(l->leaf_count, static_cast<float>(e.time));  // Time is the only leaf here
   for (const auto& p : pts) {
@@ -117,6 +119,80 @@ TEST(Tape, ModWithinS5Tolerance) {
     EXPECT_TRUE(c.ok()) << what << ": " << c.json();
     EXPECT_GT(c.pos_checked, 0) << what;
   }
+}
+
+/// A plot of `f` of the parameter over [u0, u1].
+pe::testing::ReferenceExpr plot(const char* id, double u0, double u1, const std::function<pe::E(pe::Builder&, pe::E)>& f) {
+  pe::testing::ReferenceExpr e;
+  e.id = e.name = id;
+  e.kind = pe::testing::Kind::Plot;
+  e.u0 = u0, e.u1 = u1;
+  pe::Builder b;
+  const auto x = b.param(0);
+  e.outputs = {x.id, f(b, x).id, b.constant(0).id};
+  e.graph = std::move(b.graph);
+  e.lo = {u0, -1.5, -1};
+  e.hi = {u1, 1.5, 1};
+  return e;
+}
+std::shared_ptr<const pe::SampledTable> samples(std::uint32_t count, double lo, double hi, const std::function<double(double)>& f) {
+  auto t = std::make_shared<pe::SampledTable>();
+  t->domain_min = lo, t->domain_max = hi;
+  for (std::uint32_t k = 0; k < count; ++k) t->values.push_back(f(lo + (hi - lo) * k / (count - 1)));
+  return t;
+}
+
+/// A table read along the parameter: within it, past both of its ends, far from zero, through another expression, and of
+/// so few samples that its segments are seen.
+TEST(Tape, TablesWithinS5Tolerance) {
+  const auto wave = [](double x) { return std::sin(x); };
+  const auto fine = samples(4001, -2, 2, wave), narrow = samples(1501, -1, 0.5, wave), far = samples(2001, 1000, 1002, wave);
+  const auto coarse = samples(7, -2, 2, wave);
+  const pe::testing::ReferenceExpr cases[] = {
+      plot("fine", -2, 2, [&](pe::Builder& b, pe::E x) { return b.sampled(fine, 0, x); }),
+      plot("past its ends", -2, 2, [&](pe::Builder& b, pe::E x) { return b.sampled(narrow, 0, x); }),
+      plot("far from zero", 1000, 1002, [&](pe::Builder& b, pe::E x) { return b.sampled(far, 0, x); }),
+      plot("of a sine", -2, 2, [&](pe::Builder& b, pe::E x) { return b.sampled(fine, 0, pe::sin(2.0 * x)) * x; }),
+      plot("coarse", -2, 2, [&](pe::Builder& b, pe::E x) { return b.sampled(coarse, 0, x); }),
+  };
+  for (const auto& e : cases) {
+    const auto pts = pe::testing::grid_points(e);
+    const TapeRun r = run(e, pts);
+    const auto c = palladion::render::expr::testing::check(e, pts, r.out);
+    EXPECT_TRUE(c.ok()) << e.id << ": " << c.json();
+    EXPECT_GT(c.pos_checked, 0) << e.id;
+    EXPECT_EQ(c.unbounded, 0) << e.id;
+    EXPECT_EQ(c.widened_pos, 0) << e.id << ": " << c.json();
+    std::printf("%s %s\n", e.id.c_str(), c.json().c_str());
+  }
+}
+
+/// What a table's column gives in f32: the samples themselves at the ends and past them, nothing where the argument is no
+/// number, and a slope that goes from segment to segment without a step, the end's own at both ends and none past them.
+TEST(Tape, ATablesColumn) {
+  const auto t = samples(5, 0, 4, [](double x) { return x * x; });  // 0 1 4 9 16
+  const auto at = [&](double u) {
+    pe::Builder b;
+    const auto y = b.sampled(t, 0, b.param(0));
+    std::string err;
+    const auto l = lower(b.graph, std::vector<std::uint32_t>{y.id, y.id, y.id}, 1, err);
+    auto tape = compile_tape(*l, err);
+    EXPECT_TRUE(tape) << err;
+    put_samples(tape->words, tape->headers(), *l);
+    const TapeResult r = run_tape(tape->words, float(u), 0, {});
+    return std::pair(r.p[0], r.du[0]);
+  };
+  using R = std::pair<float, float>;
+  EXPECT_EQ(at(0), R(0, 1));
+  EXPECT_EQ(at(0.5), R(0.5f, 1.5f));  // between its segment's own slope, 1, and the 2 at the next sample
+  EXPECT_EQ(at(1), R(1, 2));
+  EXPECT_EQ(at(2.5), R(6.5f, 5));
+  EXPECT_EQ(at(4), R(16, 7));
+  EXPECT_EQ(at(std::nextafter(4.0f, 5.0f)), R(16, 7));
+  EXPECT_EQ(at(4.5), R(16, 0));
+  EXPECT_EQ(at(-1), R(0, 0));
+  EXPECT_EQ(at(1e30), R(16, 0));
+  for (double u : {double(NAN), double(INFINITY), -double(INFINITY)}) EXPECT_TRUE(std::isnan(at(u).first)) << u;
 }
 
 TEST(Tape, LoopsAreInstructionsNotUnrolled) {

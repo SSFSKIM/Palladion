@@ -39,6 +39,21 @@ float mod_value(float a, float b, float& k) {
   return r == 0.0f ? (std::signbit(b) ? -0.0f : 0.0f) : r;
 }
 
+// A column of a table at A (codegen.cpp's sampled is the same): `h` its header, `t` the words that it counts in.
+R sampled(std::span<const std::uint32_t> t, const std::uint32_t* h, const R& A) {
+  const auto at = [&](std::uint32_t k) { return std::bit_cast<float>(t[h[0] + k]); };
+  const float scale = std::bit_cast<float>(h[3]), last = float(h[1] - 1u);
+  const float free = (A.v - std::bit_cast<float>(h[2])) * scale;
+  const float s = 0.0f < free ? (free < last ? free : last) : 0.0f;
+  const float whole = std::floor(s), low = whole < last ? whole : last - 1.0f, f = s - low;
+  const std::uint32_t i = std::uint32_t(low);
+  const float a = at(i), b = at(i + 1), rise = b - a;
+  const float v = std::isfinite(A.v) ? (f < 1.0f ? a + f * rise : b) : std::nanf("");
+  const float before = i == 0 ? rise : 0.5f * (b - at(i - 1)), after = i + 2 < h[1] ? 0.5f * (at(i + 2) - a) : rise;
+  const bool inside = std::fabs(free - s) <= 0x1p-20f * (last + std::fabs(A.v) * scale);
+  return chain(A, v, inside ? (before + f * (after - before)) * scale : 0.0f);
+}
+
 }  // namespace
 
 TapeResult run_tape(std::span<const std::uint32_t> t, float u, float v, std::span<const float> leaves) {
@@ -146,6 +161,7 @@ TapeResult run_tape(std::span<const std::uint32_t> t, float u, float v, std::spa
             o = first ? A : B;
             o.v = std::isnan(A.v) ? A.v : std::isnan(B.v) ? B.v : o.v;
           } break;
+          case ExprOp::Sampled: o = sampled(t, &t[w[2]], A); break;
           case ExprOp::Lt: o.v = A.v < B.v ? 1.0f : 0.0f; break;
           case ExprOp::Le: o.v = A.v <= B.v ? 1.0f : 0.0f; break;
           case ExprOp::Eq: o.v = A.v == B.v ? 1.0f : 0.0f; break;

@@ -32,11 +32,7 @@ std::optional<SampledTable> sampled_table(std::span<const std::uint8_t> bytes);
 
 /// Every Sampled expression node of `package`: its resource by
 /// sampled_expression_problem (each resource checked once) and its component below
-/// the table's dims (PACKAGE_INVALID naming the expression node), and none that a
-/// ParametricSurface's x, y or z, which the GPU evaluates, reads at a place that differs
-/// from point to point of the surface or from turn to turn of a loop
-/// (EXPR_SAMPLED_IN_KERNEL naming the surface and the expression node): a table read at one
-/// place for the whole surface is a number of the step, which the surface is given. The build runs
+/// the table's dims (PACKAGE_INVALID naming the expression node). The build runs
 /// it (check_geometry_resources) and so does loading a built package. `resource(i)` is
 /// resource i's bytes, for i below `count`.
 bool check_sampled_expressions(const schema::ScenePackage& package, std::uint32_t count,
