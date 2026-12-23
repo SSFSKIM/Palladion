@@ -498,7 +498,7 @@ def main() -> int:
                     small_loop = of_depth({**unset, "PALLADION_RUNTIME_DIR": its["PALLADION_RUNTIME_DIR"], "PALLADION_LOOP_FRAMES_MB": "8"})
                     hold(small_loop[:3] == (10, "present", None) and "budget" in small_loop[3],
                          "a scene that the loop refuses is the present renderer's, in a stream of 10 bits")
-                    for mb in (2, 4, 8, 16, 32, 64, 128, 256, 512):  # one of them has room for the rings of 8 bits and not of 10
+                    for mb in (4, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512):  # 8 bits take half of what 10 do
                         own = {**unset, "PALLADION_RUNTIME_DIR": str(runtime / f"rings-{mb}"), "PALLADION_LOOP_RINGS_MB": str(mb)}
                         its_own.append(own)
                         seen[mb] = of_depth(own)
