@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -371,6 +372,7 @@ void put_frame(const CpuContext& c, const Quality& quality) {
   f.rays = quality.shared, f.own = quality.own;
   f.room = form == Form::Key ? U((c.sizes.output_bytes[0][KeyRest] / 4 - (A(view.width) * view.height + 3) / 4 * 4) / 4) : U(c.sizes.output_bytes[0][view3d::AroundRest] / 8);
   f.list = U((c.sizes.slots[U(Of::Own)] - kOwnHead) / 8);
+  if (const char* t = std::getenv("PLD_SKY_TRY")) f.flags |= U(std::atoi(t)) << 8;
   put_points(f);
   std::byte* to = c.stream[0].data();
   std::vector<U> after;

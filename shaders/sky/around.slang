@@ -448,6 +448,8 @@ float3x3 framed(float3 n) {
 }
 float3 bands(float up) { return up < 0.0 ? float3(0, 0, 1) : float3(up, 1.0 - up, 0); }
 float freeTo(Met m, float reach) { return m.through * (m.far < reach ? .5 * m.far / reach : 1.0); }
+bool tried(uint k) { return (g.frame->flags >> (8u + k) & 1u) != 0u; }
+float farOf(float d) { return tried(0) ? 1.0 / max(d, 1e-4) : tried(1) ? rsqrt(max(d, 1e-4)) : d; }
 void ask(Ask whose, bool moving, Spot s, float3x3 axes, SkyPoint a, inout Rays o) {
     const float3 way = mul(a.way, axes);
     // Under the triangle's own plane there is only the surface itself. Where a smooth normal leans out, that is no shade.
@@ -466,14 +468,14 @@ void ask(Ask whose, bool moving, Spot s, float3x3 axes, SkyPoint a, inout Rays o
         const float open = still.blocked ? 0.0 : still.through, free = freeTo(still, reach);
         o.sum.out += band * (m.blocked ? open : open * (1.0 - m.through));
         o.sum.free += max(m.blocked ? free - m.through * still.through * (m.far < reach ? .5 * m.far / reach : 1.0) : free * (1.0 - m.through), 0.0);
-        o.wide += float2(m.near, min(m.near, reach)), o.met += 1.0;
+        o.wide += float2(farOf(m.near), farOf(min(m.near, reach))), o.met += 1.0;
         return;
     }
     const Met m = meet(g.scene, from, way);
     if (!m.blocked) o.sum.out += band * m.through;
     o.sum.free += freeTo(m, reach);
     if (m.near < 1e9) {
-        o.wide += float2(m.near, m.near < reach ? m.near : 0.0);
+        o.wide += float2(farOf(m.near), m.near < reach ? farOf(m.near) : 0.0);
         o.met += float2(1.0, m.near < reach ? 1.0 : 0.0);
     }
 }
@@ -522,7 +524,8 @@ void askTile<let W : Ask>(uint2 tile, uint2 lane, uint at) {
             if (!s.lit) continue;
             const float2 v = openness(r.sum);
             low = min(low, v), high = max(high, v);
-            wide += r.wide / max(r.met, 1.0), met += select(r.met > 0.0, float2(1.0), float2(0.0));
+            if (tried(0) || tried(1)) wide += r.wide, met += r.met;
+            else wide += r.wide / max(r.met, 1.0), met += select(r.met > 0.0, float2(1.0), float2(0.0));
         }
     }
     groupLow[at] = low, groupHigh[at] = high, groupWide[at] = wide, groupMet[at] = met;
@@ -538,6 +541,8 @@ void askTile<let W : Ask>(uint2 tile, uint2 lane, uint at) {
             wide += groupWide[q], met += groupMet[q];
         }
     const uint2 b = tile * 2u + quarter;
+    if (tried(0)) wide = met * met / max(wide, 1e-6);
+    if (tried(1)) wide = met * met * met / max(wide * wide, 1e-6);
     if (all(b < blocks())) setEdge(b, select(high - low > 2e-3, max(wide / max(met, 1.0), 1e-4), float2(0.0)));
 }
 [shader("compute")]
@@ -788,10 +793,12 @@ void csDown(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) { gather(fa
 
 // What an open surface gets of each light, by the part of the rays towards it that got out: exact in the open and where all
 // is dark, whatever few directions were asked. A light that few or no rays went to follows the others.
+bool tried3() { return (g.frame->flags >> 10 & 1u) != 0u; }
 float4 settled(Found v, float up) {
     const float all = v.asked.x + v.asked.y + v.asked.z, out = v.out.x + v.out.y + v.out.z;
     if (all <= 0.0) return 0.0;
     const float k = 1.0 / 64.0;
+    if (tried3()) return float4(out >= .9999 * all ? openSky(up) : min(v.out, openSky(up)), saturate(v.free / max(v.whole, 1e-3)));
     return float4(openSky(up) * saturate((v.out + k * out) / (v.asked + k * all)), saturate(v.free / max(v.whole, 1e-3)));
 }
 void settle(bool all, uint2 id) {
