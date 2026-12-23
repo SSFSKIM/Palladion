@@ -217,6 +217,35 @@ def on_the_axis(width: float, height: float, distance: float) -> float:
     return 2 * (a / p * math.atan(b / p) + b / q * math.atan(a / q))
 
 
+class AimedPower(tuple):
+    """The power that `aim` found, stored where any is, so that the next write replaces it: for groups that do not
+    stretch the lamp. `power_under` has it for those that hold the lamp when the wire is written."""
+
+
+def power_under(lamp: N.Light, power: AimedPower) -> tuple:
+    """`power` where the groups over `lamp` stretch it and its distance alike by s: the lux at the point is that of a
+    panel s times as large, s times as far, which takes s * s times the lumens."""
+    from palladion.ir.diagnostics import DiagnosticError
+
+    def refuse(what: str):
+        raise DiagnosticError("LIGHT_INVALID", f"Light.aim(illuminance=...): a group that holds the lamp {what}, so no "
+                              "one power gives the lux asked for. Set the lamp's power, or scale what is in the group "
+                              "and not the group", *lamp.site)
+
+    size, start, n = 1.0, _Start(), lamp.parent
+    while n is not None:
+        if any(c.prop is N.Node.scale for c in n._clips) or any(isinstance(v, Expr) and v.has_time for v in n.base("scale")):
+            refuse("changes its scale")
+        try:
+            x, y, z = (abs(float(start.component(n, N.P.Scale, k))) for k in range(3))
+        except _Unknown:
+            refuse("has a scale that other values decide")
+        if not (x == y == z and 0 < x < math.inf):
+            refuse(f"has the scale {(x, y, z)}, which is not the same along every axis")
+        size, n = size * x, n.parent
+    return tuple(v * size * size for v in power)
+
+
 def aim(lamp: N.Light, point, illuminance: float | None) -> None:
     """`Light.aim`."""
     if lamp.light_kind not in (fb.LightKind.Directional, fb.LightKind.Rectangle):
@@ -228,28 +257,37 @@ def aim(lamp: N.Light, point, illuminance: float | None) -> None:
             raise TypeError(f"Light.aim: {what} follows a value, and aim turns a lamp once, for where things stand now. "
                             "Give the numbers it has at one time; to keep a lamp on a thing that moves, add the lamp to "
                             "that thing's own node, and aim it there")
+        if not all(math.isfinite(v) for v in value):
+            raise ValueError(f"Light.aim: {what} is {value}, and a place is three finite numbers")
         return np.array(value)
 
-    for prop in (N.Node.translation, N.Node.scale):
+    strength = N.Light.illuminance if lamp.light_kind == fb.LightKind.Directional else N.Light.power
+    writes = (N.Node.rotation, N.Node.angle) + ((strength,) if illuminance is not None else ())
+    for prop in (N.Node.translation, N.Node.scale, *writes):
         if any(c.prop is prop for c in lamp._clips):
-            raise TypeError(f"Light.aim: the lamp's {prop.name} is animated; aim it before, or turn it by its rotation")
+            raise TypeError(f"Light.aim: the lamp's {prop.name} is animated already, and aim sets it once" if prop in writes
+                            else f"Light.aim: the lamp's {prop.name} is animated; aim it before, or turn it by its rotation")
     away = fixed(tuple(lamp.translation), 3, "the lamp's translation") - fixed(point, 3, "the point")
-    distance = float(np.sqrt(away @ away))
+    scale = fixed(tuple(lamp.scale), 3, "the lamp's scale")
+    if not scale.all():
+        raise ValueError(f"Light.aim: the lamp's scale is {tuple(scale)}, and one pressed flat has no side to shine from")
+    distance = math.hypot(*away)
+    if not math.isfinite(distance):
+        raise ValueError("Light.aim: the point is further from the lamp than numbers reach")
     if not distance > 0:
         raise ValueError("Light.aim: the lamp stands at the point it is to shine at; place it first")
     if illuminance is not None and not (math.isfinite(illuminance) and illuminance >= 0):
         raise ValueError(f"Light.aim(illuminance={illuminance!r}): a finite number of lux, from 0")
-    lamp.rotation = _facing(away / distance)
+    lamp.rotation = _facing(away / distance * math.copysign(1.0, scale[2]))  # a mirrored lamp shines the other way
     lamp.angle = 0.0
     if illuminance is None:
         return
     if lamp.light_kind == fb.LightKind.Directional:
         lamp.illuminance = float(illuminance)
         return
-    scale = np.abs(fixed(tuple(lamp.scale), 3, "the lamp's scale"))
-    width, height = lamp.size[0] * scale[0], lamp.size[1] * scale[1]
+    width, height = lamp.size[0] * abs(scale[0]), lamp.size[1] * abs(scale[1])
     luminance = illuminance / on_the_axis(width, height, distance)
-    lamp.power = float(luminance * math.pi * width * height * (2 if lamp.two_sided else 1))
+    lamp._props[strength.pid] = AimedPower((float(luminance * math.pi * width * height * (2 if lamp.two_sided else 1)),))
 
 
 def surfaces(order: list[tuple[N.Node, int]]) -> tuple[tuple[float, float, float], float]:
@@ -286,10 +324,14 @@ def surfaces(order: list[tuple[N.Node, int]]) -> tuple[tuple[float, float, float
 
 
 def _mean_color(start: _Start, n: N.Surface) -> np.ndarray:
-    if n.color_by is None:
-        return np.array([float(start.component(n, N.P.BaseColor, k)) for k in range(3)])
-    stops = np.array([c for c, _ in n.color_by.stops])
-    return np.where(stops <= 0.04045, stops / 12.92, ((stops + 0.055) / 1.055) ** 2.4).mean(axis=0)
+    share = 0.0 if n.color_by is None else min(max(float(start.component(n, N.P.ColorByShare, 0)), 0.0), 1.0)
+    mean = np.zeros(3)
+    if share < 1:
+        mean = mean + (1 - share) * np.array([float(start.component(n, N.P.BaseColor, k)) for k in range(3)])
+    if share > 0:
+        stops = np.array([c for c, _ in n.color_by.stops])
+        mean = mean + share * np.where(stops <= 0.04045, stops / 12.92, ((stops + 0.055) / 1.055) ** 2.4).mean(axis=0)
+    return mean
 
 
 class _AtPoint(_Start):

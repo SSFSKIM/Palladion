@@ -321,11 +321,16 @@ class Reader {
       fail(path + ".values: none; what gives no light is not in the frame");
     else if (std::any_of(r.steps.begin(), r.steps.end(), [&](std::uint16_t s) { return s >= r.values.size(); }))
       fail(path + ".steps: a place past the values");
+    else if (!r.steps.empty() && light_steps_ && light_steps_ != r.steps.size())
+      fail(path + ".steps: " + std::to_string(r.steps.size()) + " entries, and another light has " + std::to_string(light_steps_));
+    else if (!r.steps.empty())
+      light_steps_ = r.steps.size();
     return !failed_;
   }
 
   ir::Diagnostics& diagnostics_;
   bool failed_ = false;
+  std::size_t light_steps_ = 0;  // of the lights before, 0 where each holds still
 };
 
 // ---- to_snapshot ------------------------------------------------------------------------------

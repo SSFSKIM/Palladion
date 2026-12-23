@@ -9,7 +9,7 @@ class RasterOutputs : public ::testing::TestWithParam<gpu::DeviceClass> {
   RasterOutputs() : trace(gpu::trace::TraceDevice::create(GetParam())), store(trace->device()) {}
   /// The implementations that ran for a frame, each once a work.
   std::multiset<std::string> ran(const Scene& scene, const Ask& ask, bool raster = true, regions::ProducerCounts* counts = nullptr) {
-    const auto reg = registry(ask.form == FusedOutput::Linear, raster);
+    const auto reg = registry(linear(ask.form), raster);
     std::string why;
     const auto pl = Pipelines::warm(*reg, trace->device(), nullptr, &why);
     EXPECT_TRUE(pl) << why;
@@ -25,7 +25,7 @@ class RasterOutputs : public ::testing::TestWithParam<gpu::DeviceClass> {
   }
   std::string view() const { return view_implementation(GetParam(), CountLinks::Granted); }
   std::string raster(FusedOutput o) const { return raster_output_id(o, GetParam()); }
-  bool runs(FusedOutput o) const { return o != FusedOutput::Linear || GetParam() == gpu::DeviceClass::VulkanCore; }
+  bool runs(FusedOutput o) const { return !linear(o) || GetParam() == gpu::DeviceClass::VulkanCore; }
 
   std::unique_ptr<gpu::trace::TraceDevice> trace;
   Meshes meshes;
@@ -135,7 +135,7 @@ TEST(RasterOutputsRegistry, EachFormStandsForTheOpaqueMemberOfItsPolicy) {
         EXPECT_EQ(f->chain[0].member, std::string(view_implementation(f->classes.at(0), counts)) + ".opaque");
         EXPECT_EQ(check_declared_costs(*snapshot, f->classes[0]), std::vector<std::string>{});
       }
-    EXPECT_EQ(found, 7u);  // the linear plane is Vulkan's alone
+    EXPECT_EQ(found, 10u);  // the linear planes are Vulkan's alone
   }
 }
 

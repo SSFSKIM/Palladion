@@ -51,7 +51,8 @@ struct DirectRef {
   bool last_optional;  // a 2D curve's z, a linear tween's rate: `none` when absent
 };
 const std::vector<DirectRef>& direct_refs() {
-  static const std::vector<DirectRef> refs = {
+  // Never destroyed, as the set below: a daemon may be opening a package on a thread at its process's end.
+  static const auto& refs = *new std::vector<DirectRef>{
       {"ParametricCurve", {"x", "y", "z"}, 1, true},
       {"ParametricSurface", {"x", "y", "z"}, 2, false},
       {"ColorBy", {"formula"}, 2, true},
@@ -1763,7 +1764,7 @@ std::optional<PathPointsMemo> hashed_points_memo(const ir::Container& container)
     std::mutex mutex;
     std::set<ir::Hash> finite;
   };
-  static Set set;
+  static Set& set = *new Set;
   const ir::Container* c = &container;
   return PathPointsMemo{
       [c](std::uint32_t r) {

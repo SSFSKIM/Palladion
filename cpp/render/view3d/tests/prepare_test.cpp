@@ -4,6 +4,7 @@
 #include <array>
 #include <bit>
 #include <cstdint>
+#include <cstring>
 #include <set>
 #include <span>
 #include <stdexcept>
@@ -199,6 +200,61 @@ double row(const float* q, int dx, int dy) {
   double v = double(q[8]) + q[9];
   for (int i = 0; i < 4; ++i) v += double(q[i]) * dx + double(q[4 + i]) * dy;
   return v;
+}
+
+// A lamp that is lit at the ends of the shutter and dim, or out, between them.
+TEST(View3dPrepare, ALampsStepsAreItsOwnAndTheirMeanFollowsWhereItOnlyDims) {
+  const scene::LampValue on{{0, 0, 2}, {}, {1, 0.5f, 0}, 12}, dim{{0, 0, 2}, {}, {0, 1, 0}, 6}, turned{{0, 3, 4}, {}, {1, 1, 1}, 12};
+  auto settings = preset();
+  settings.shutter_steps = 4;
+  const auto prepared = [&](const scene::LampValue& between, bool moves) {
+    scene::DescriptionBuilder b;
+    auto view = ortho();
+    view.exposure_ev100 = 1;
+    b.view(view);
+    b.lamp({.value = {{on, between}, {0, 1, 1, 0}}});
+    b.sky({{{{6, 6, 6}, {6, 6, 6}, {6, 6, 6}}, {}}, {0, 0, 0, 1}});
+    auto aside = identity;
+    aside[12] = 1;
+    scene::Draw3 d;
+    d.domain = RadiometricDomain::SceneReferred;
+    d.model = moves ? std::vector{identity, aside, identity, aside} : std::vector{identity};
+    b.draw3(d);
+    b.overlay_step({});
+    const auto desc = b.finish();
+    EXPECT_FALSE(scene::validate_description(*desc, 4).has_errors());
+    return prepare_view(*desc, settings, {});
+  };
+  constexpr double kExposure = 1 / 2.4;
+  for (const auto& between : {dim, scene::LampValue{}, turned}) {
+    const bool lit = between.strength != 0, turns = between.direction[1] != 0;
+    const auto p = prepared(between, false);
+    ASSERT_EQ(p.steps3d, 4u);
+    for (uint32_t k = 0; k < 4; ++k) {
+      const bool inner = k == 1 || k == 2;
+      const auto& u = p.steps[k];
+      const auto& v = inner ? between : on;
+      for (int c = 0; c < 3; ++c) {
+        EXPECT_FLOAT_EQ(u.lightE[0][c], float(double(v.color[c]) * v.strength * kExposure)) << k;
+        EXPECT_FLOAT_EQ(u.env[c], float(k < 3 ? 6 * kExposure : 0)) << k;
+      }
+      EXPECT_FLOAT_EQ(u.lightDir[0][1], inner && turns ? 0.6f : 0) << k;
+      EXPECT_FLOAT_EQ(u.lightDir[0][2], !inner ? 1 : turns ? 0.8f : lit ? 1 : 0) << k;
+    }
+    ASSERT_EQ(p.steps.size(), turns ? 4u : 5u);
+    ASSERT_EQ(p.records.size(), p.steps.size() * p.record_count);
+    if (turns) continue;
+    const auto& mean = p.steps[4];
+    for (int c = 0; c < 3; ++c) {
+      EXPECT_FLOAT_EQ(mean.lightE[0][c], (p.steps[0].lightE[0][c] + p.steps[1].lightE[0][c]) / 2);
+      EXPECT_FLOAT_EQ(mean.env[c], float(4.5 * kExposure));
+    }
+    EXPECT_EQ(mean.lightDir[0][2], 1);
+    EXPECT_EQ(mean.camPos[2], p.steps[0].camPos[2]);
+    EXPECT_EQ(mean.band[1], 1u);
+    EXPECT_EQ(std::memcmp(p.records.data() + 4 * p.record_count, p.records.data(), p.record_count * sizeof(DrawRecord)), 0);
+  }
+  EXPECT_EQ(prepared(dim, true).steps.size(), 4u);
 }
 
 TEST(View3dPrepare, EmptyOutlinesKeepTheirSlotsAndMapsRetainSubpixelPrecision) {

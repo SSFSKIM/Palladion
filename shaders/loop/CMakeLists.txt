@@ -1,6 +1,6 @@
 # shaders/loop/ — owner N4's frame loop (C12; the plan docs/doperpowers/plans/2026-12-14-p1-c12-n4-frame-loop.md, S16,
 # R10): the output kinds' kernels (outputs.slang, over output_codes.slang, their one arithmetic, with
-# srgb_thresholds.slang, which srgb_thresholds.py writes). Every
+# srgb_thresholds.slang and srgb_segments.slang, which the scripts beside them write). Every
 # kernel with contraction pinned off: the kinds' bytes equal the CPU reference's exactly on every device, so no product
 # or sum may be fused (cpp/render/loop/tests/output_test.cpp asserts the module's noContract mark). forms.slang's
 # rounding functions are imported from shaders/graph.

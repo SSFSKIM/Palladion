@@ -15,6 +15,7 @@
 #include "palladion/media/loop_sinks.h"
 #include "palladion/media/sink.h"
 #include "palladion/render/frame/view_transform.h"
+#include "palladion/render/loop/outputs.h"
 #include "palladion/render/source/film.h"
 
 namespace palladion::daemon::jobs::detail {
@@ -100,8 +101,9 @@ class LastScene {
 
 class LoopChunks final : public ChunkPath {
  public:
-  explicit LoopChunks(const ChunkAsk& a) : a_(a), by_(a.q, a.job, a.settings), g_(by_.g) {
+  explicit LoopChunks(const ChunkAsk& a) : a_(a), by_(a.q, a.job, a.settings, LoopRequest::For::Video), g_(by_.g) {
     m_.format = video_format(a.packages[0].facts.rate, *by_.preset->table.settings, a.job);
+    m_.format.bits = a.bits;
     m_.stream = a.sink == "hardware" ? hardware_stream() : readback_stream();
     m_.render_epoch = by_.render_epoch;
     m_.preset_key = by_.preset->key;
@@ -128,6 +130,7 @@ class LoopChunks final : public ChunkPath {
     ChunkCounts out;
     for (bool again = false;; again = true) try {
         drawn(order, out);
+        g_.last_video = std::chrono::steady_clock::now().time_since_epoch();
         return out;
       } catch (const LoopRefusal& e) {
         ended();
@@ -135,9 +138,12 @@ class LoopChunks final : public ChunkPath {
         // It may be the daemon's own that holds the memory: its other renderer, or what earlier requests left in the engine.
         bool freed = false;
         if (!again) freed = drop_present_renderers(), freed |= by_.let_go();
-        if (!freed) throw LoopRefusal(by_.in_job(e), e.package);
+        if (!freed) throw LoopRefusal(by_.in_job(e), e.package, e.of_bits);
         std::fprintf(stderr, "palladiond: the frame loop tries again without what earlier jobs left: %s\n", e.what());
-        if (out.frames) return out;  // as if it made room: the next request asks for the rest
+        if (out.frames) {  // as if it made room: the next request asks for the rest
+          g_.last_video = std::chrono::steady_clock::now().time_since_epoch();
+          return out;
+        }
         for (ChunkFile& f : order.files) f.sources.clear();
       } catch (const std::runtime_error& e) {
         ended();
@@ -184,7 +190,7 @@ class LoopChunks final : public ChunkPath {
     const auto same = [&](const media::LoopEncoder& e, const media::LoopEncoderOptions& o) {
       const media::VideoFormat& f = e.format();
       return f.width == o.format.width && f.height == o.format.height && f.rate.num == o.format.rate.num &&
-             f.rate.den == o.format.rate.den && e.ring() == o.ring;
+             f.rate.den == o.format.rate.den && f.bits == o.format.bits && e.ring() == o.ring;
     };
     bool refused = false;
     for (auto& e : g_.encoders)
@@ -193,6 +199,12 @@ class LoopChunks final : public ChunkPath {
     if (!g_.host) g_.host = media::createLoopEncoderHost(*g_.device, why);  // or a draw that failed left none
     if (!g_.host) return false;
     const media::LoopEncoderOptions o = session();
+    // Room for two rings by name, for two encoders or for one that takes another's place: the default is a share of the
+    // device's memory, which a small device's would not fit.
+    const std::uint64_t surface = loop::linear_surface_bytes(o.format.width, o.format.height, o.format.bits) + (1u << 20);
+    gpu::Budget& surfaces = g_.device->surfaceBudget();
+    const std::uint64_t most = std::strtoull(setting("PALLADION_LOOP_RINGS_MB").c_str(), nullptr, 10) << 20;
+    surfaces.setLimit(most ? most : std::max(surfaces.limit(), 2 * o.ring * surface));
     for (auto& e : g_.encoders)
       if (e && !same(*e, o)) e.reset();
     if (!g_.encoders[0]) g_.encoders[0] = media::createLoopEncoder(*g_.device, o, why);
@@ -229,7 +241,7 @@ class LoopChunks final : public ChunkPath {
         run.refuse_failure(id);
       } catch (const LoopRefusal& e) {
         const std::optional<std::uint32_t> at = run.engine.failedAt(id);
-        throw LoopRefusal(e.what(), packages[at ? source->shot_at(*at) : 0]);
+        throw LoopRefusal(e.what(), packages[at ? source->shot_at(*at) : 0], e.of_bits);
       }
     }
   };
@@ -349,7 +361,7 @@ class LoopChunks final : public ChunkPath {
     by_.engine();
     if (!open_encoder(&why)) {  // where the engine's idle memory has the room it needs
       by_.let_go();
-      if (!open_encoder(&why)) throw LoopRefusal("no hardware sink on this device: " + why);
+      if (!open_encoder(&why)) throw LoopRefusal("no hardware sink on this device: " + why, 0, a_.bits == 10);
     }
     std::deque<Share> shares;  // at one place, for the sinks' callbacks
     const std::size_t cut = two(order.files) ? middle(order.files) : order.files.size();
@@ -377,9 +389,10 @@ class LoopChunks final : public ChunkPath {
         if (const std::string failure = s.parts.failure(); !failure.empty()) throw JobError(failure);
       }
     };
+    const auto surface = m_.format.bits == 10 ? graph::OutputKind::Surface10 : graph::OutputKind::Surface;
     for (Share& s : shares) {
       const source::Rows rows = s.encoder.takesRows() ? source::Rows::Hashed : source::Rows::None;
-      s.film = film_of(order, by, run.engine, s.files, graph::OutputKind::Surface, rows);
+      s.film = film_of(order, by, run.engine, s.files, surface, rows);
       s.id = run.add(by_.job_of(by, s.film.source, s.film.source->positions(), s.sink));
     }
     bool stopped = false;
@@ -407,7 +420,8 @@ class LoopChunks final : public ChunkPath {
     take();                                          // collected from here on
     for (const Share& s : shares) {
       const loop::Failure failure = run.engine.failure(s.id);
-      if (failure == loop::Failure::Sink && !s.encoder.opened().empty()) throw LoopRefusal(run.engine.failureText(s.id), s.film.packages[0]);
+      if (failure == loop::Failure::Sink && !s.encoder.opened().empty())
+        throw LoopRefusal(run.engine.failureText(s.id), s.film.packages[0], a_.bits == 10);
       if (!stopped || failure != loop::Failure::Cancelled) s.film.refuse_failure(run, s.id);
     }
     for (const Share& s : shares) {

@@ -33,6 +33,7 @@ target_link_libraries(pld-measure PRIVATE pld_daemon_core pld_typeset)
 set_target_properties(pld-measure PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
 pld_test(pld_daemon_core_test SOURCES tests/core_test.cpp DEPS pld_daemon_core pld_daemon_item_outline pld_typeset BLAKE3::blake3)
+pld_test(pld_daemon_job_queue_test SOURCES tests/job_queue_test.cpp DEPS pld_daemon_core)
 
 # A typeset item's outline as resource bytes (item_outline.h): written by K9's typeset stage,
 # hashed by the measure job (C3 AD9). Its own library, so the build stage links it without

@@ -1938,6 +1938,50 @@ TEST(SceneCorpus, RefusedFrames) {
   EXPECT_GT(results[0].refused_both, 0u);
 }
 
+TEST(SceneCorpus, LightThatIsNotFiniteIsRefusedWithOneMessage) {
+  // At one instant (1/time, at the first frame), past what a float holds, and in the colours of a sky and a fill.
+  const auto refused = [](const char* name, bool every, const std::function<void(Package&)>& light, std::int64_t frames = 6) {
+    Package s;
+    Spans span{s, {}};
+    s.camera();
+    s.mesh(0);
+    light(s);
+    span.finish(frames);
+    auto built = build(s, {}, true);
+    ASSERT_TRUE(built) << name;
+    const auto results = expect_same(name, *built);
+    ASSERT_FALSE(results.empty()) << name;
+    EXPECT_GT(results[0].refused_both, 0u) << name;
+    EXPECT_EQ(results[0].refused_both == results[0].frames, every) << name;
+  };
+  refused("sun-at-no-time", false, [](Package& s) {
+    s.base(s.light(), P::Illuminance, expr({(s.b.constant(1) / s.b.time()).id}));
+  });
+  refused("sun-past-floats", true, [](Package& s) { s.base(s.light(), P::Illuminance, constant({1e39})); });
+  // A panel sheared in frame 1 alone, which is not one of the 61 frames at which the build looks.
+  refused("panel-sheared-for-a-moment", false, [](Package& s) {
+    const auto group = s.group();
+    const E t = s.b.time(), one = s.b.constant(1);
+    const double frame = double(s.frame) / double(eval::kFlicksPerSecond);
+    const E in = select(lt(t, s.b.constant(1.9 * frame)), s.b.constant(2), one);
+    const E here = select(lt(t, s.b.constant(0.9 * frame)), one, in);
+    s.base(group, P::Scale, expr({here.id, one.id, one.id}));
+    const auto panel = s.light(group, S::LightKind::Rectangle);
+    auto& l = *s.pkg->composition->nodes[panel]->kind.AsLight();
+    l.width = 2, l.height = 1;
+    s.base(panel, P::Power, constant({900}));
+    s.base(panel, P::Rotation, constant({0, 0, 0.38268343236508977, 0.9238795325112867}));
+  }, 183);
+  refused("sky-past-floats", true, [](Package& s) {
+    const auto sky = s.light(0, S::LightKind::Sky);
+    s.base(sky, P::LightColor, constant({0.1, 0.2, 0.6}));
+    s.base(sky, P::GroundColor, constant({0, 1e39, 0}));
+  });
+  refused("fill-past-floats", true, [](Package& s) {
+    s.base(s.light(0, S::LightKind::Fill), P::LightColor, constant({1e39, 0, 0}));
+  });
+}
+
 TEST(SceneCorpus, AStrokeOnlyUnresolvedPlotInViewIsRefusedWhereProductionDrawsIt) {
   // A stroke-only plot no sampling resolves, under a view group whose StrokeScale tweens to 0 and
   // back: production draws it, and refuses the frame, only where its stroke shows at the width the

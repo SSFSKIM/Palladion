@@ -1,5 +1,6 @@
 #include "palladion/render/source/package.h"
 
+#include <algorithm>
 #include <bit>
 #include <optional>
 #include <stdexcept>
@@ -190,13 +191,17 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
 
   regions::ResourceFn resources = resources_of(workers_->scene);
   regions::Producers data;
+  const auto& nodes = built.graph->nodes();
+  const bool in_3d = std::ranges::any_of(
+      nodes, [](const auto& n) { return n.kind->id == "engine.view3d" || n.kind->id == view3d::kShutter; });
+  const auto light = in_3d || rows_ != Rows::None ? coverage2d::LightSteps::Cpu : coverage2d::LightSteps::Gpu;
   try {
-    for (const auto& node : built.graph->nodes()) {
+    for (const auto& node : nodes) {
       // Empty until the node's own preparation: a section already published is never built
       // (N5's may still have the input of its front passes laid out, which says which member would draw it).
       if (node.kind->id == "engine.overlay2d" && !data.overlay && !data.coverage) {
         if (outlines_)
-          data.coverage = coverage2d::FrameData::make(description, outlines_, reuse_, paths_);
+          data.coverage = coverage2d::FrameData::make(description, outlines_, reuse_, paths_, light);
         else
           data.overlay = overlay2d::FrameData::make(*description);
       }

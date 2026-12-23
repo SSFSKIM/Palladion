@@ -350,13 +350,22 @@ std::uint32_t read_components(S::ReadChannel channel, S::PropertyId property) {
   }
 }
 
-std::vector<std::uint32_t> reads_of(const Graph& graph, std::span<const std::uint32_t> roots) {
+std::vector<char> reading_nodes(const Graph& graph) {
+  std::vector<char> out(graph.nodes.size(), 0);
+  for (std::size_t i = 0; i < out.size(); ++i) {
+    out[i] = graph.nodes[i].op == ExprOp::Read;
+    for (std::uint32_t o : graph.nodes[i].operands()) out[i] |= o < i ? out[o] : char(1);  // not in order: walked
+  }
+  return out;
+}
+
+std::vector<std::uint32_t> reads_of(const Graph& graph, std::span<const std::uint32_t> roots, std::span<const char> reading) {
   std::vector<std::uint32_t> out, stack(roots.begin(), roots.end());
   NodeMarks seen(graph.nodes.size());
   while (!stack.empty()) {
     const std::uint32_t x = stack.back();
     stack.pop_back();
-    if (x >= graph.nodes.size() || !seen.mark(x)) continue;
+    if (x >= graph.nodes.size() || (!reading.empty() && !reading[x]) || !seen.mark(x)) continue;
     const ExprNode& n = graph.nodes[x];
     if (n.op == ExprOp::Read) out.push_back(n.index);
     for (std::uint32_t o : n.operands()) stack.push_back(o);
@@ -372,12 +381,11 @@ bool progress_clip_varies(const S::ScenePackage& package, const Graph& graph, st
   // taint), not by the transitive facts, which a captured read taints too.
   const auto* reads = package.composition() ? package.composition()->reads() : nullptr;
   std::vector<std::uint32_t> stack(outputs.begin(), outputs.end());
-  std::vector<char> seen(graph.nodes.size(), 0);
+  NodeMarks seen(graph.nodes.size());
   while (!stack.empty()) {
     const std::uint32_t x = stack.back();
     stack.pop_back();
-    if (x >= graph.nodes.size() || seen[x]) continue;
-    seen[x] = 1;
+    if (x >= graph.nodes.size() || !seen.mark(x)) continue;
     const ExprNode& n = graph.nodes[x];
     if (n.op == ExprOp::Time) return true;
     if (n.op == ExprOp::Read) {  // a capture is fixed over the clip; a live read as what it reads
@@ -560,6 +568,18 @@ std::optional<std::vector<NodeFacts>> facts_through_reads(const S::ScenePackage&
   return facts;
 }
 
+/// Of `pairs`, for each step the other's of those it is the first of (or, by the second, the first's), in their order.
+static StepLists lists_of(std::size_t steps, std::span<const std::pair<std::uint32_t, std::uint32_t>> pairs, bool by_second) {
+  StepLists out;
+  out.starts.assign(steps + 1, 0);
+  for (const auto& [a, b] : pairs) ++out.starts[(by_second ? b : a) + 1];
+  for (std::size_t s = 0; s < steps; ++s) out.starts[s + 1] += out.starts[s];
+  std::vector<std::uint32_t> at(out.starts.begin(), out.starts.end() - 1);
+  out.steps.resize(pairs.size());
+  for (const auto& [a, b] : pairs) out.steps[at[by_second ? b : a]++] = by_second ? a : b;
+  return out;
+}
+
 std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostics& d) {
   ReadGraph out;
   const S::Composition* comp = pkg.composition();
@@ -602,6 +622,7 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
 
   // The live reads of each step's expressions.
   const Roots roots(*comp);
+  const std::vector<char> reading = reading_nodes(graph);
   auto live = [&](std::vector<std::uint32_t> rs) {
     rs.erase(std::remove_if(rs.begin(), rs.end(), [&](std::uint32_t r) { return reads->Get(r)->captured(); }),
              rs.end());
@@ -609,12 +630,15 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
   };
   for (const auto& [key, rs] : roots.property) {
     const std::uint32_t node = std::uint32_t(key / kProps), k = std::uint32_t(key % kProps);
-    natural[std::size_t(node) * kStepsPerNode + k].reads = live(reads_of(graph, rs));
+    natural[std::size_t(node) * kStepsPerNode + k].reads = live(reads_of(graph, rs, reading));
   }
   for (const auto& [node, rs] : roots.geometry)
-    natural[std::size_t(node) * kStepsPerNode + kProps + 2].reads = live(reads_of(graph, rs));
+    natural[std::size_t(node) * kStepsPerNode + kProps + 2].reads = live(reads_of(graph, rs, reading));
 
-  // Dependencies: the step indices each waits for.
+  // Dependencies: the step indices each waits for, first as (the step, one it waits for).
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> found;
+  found.reserve(steps);
+  const auto waits_for = [&](std::size_t step, std::size_t dep) { found.emplace_back(std::uint32_t(step), std::uint32_t(dep)); };
   const auto children = content_of(*comp);
   std::vector<std::vector<std::uint32_t>> all_children(gradients ? count : 0);
   for (std::uint32_t i = 0; i < all_children.size(); ++i)
@@ -625,14 +649,13 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
   auto geometry = [](std::uint32_t node) { return std::size_t(node) * kStepsPerNode + kProps + 2; };
   auto gradient = [](std::uint32_t node) { return std::size_t(node) * kStepsPerNode + kProps + 3; };
   auto shown = [](std::uint32_t node) { return std::size_t(node) * kStepsPerNode + kProps + 4; };
-  std::vector<std::vector<std::uint32_t>> deps(steps);
   const auto wait = [&](std::size_t s, std::uint32_t node, std::span<const S::PropertyId> ids) {
-    for (S::PropertyId p : ids) deps[s].push_back(std::uint32_t(prop(node, p)));
+    for (S::PropertyId p : ids) waits_for(s, prop(node, p));
   };
   // What a node's local transform is made of, but the layout, which no step holds.
   const auto wait_place = [&](std::size_t s, std::uint32_t node) {
     wait(s, node, kTransformProps);
-    if (is_glyph(*comp->nodes()->Get(node))) deps[s].push_back(std::uint32_t(prop(node, S::PropertyId::Choice)));
+    if (is_glyph(*comp->nodes()->Get(node))) waits_for(s, prop(node, S::PropertyId::Choice));
   };
   // A SoftPicture's source: what it and its subtree draw in its own space (package.fbs SoftPicture). A clip or a mask
   // counts here, and a Source below it does not: it is painted there no more than anywhere.
@@ -650,8 +673,8 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
       const std::uint32_t m = stack.back();
       stack.pop_back();
       wait(s, m, drawn);
-      deps[s].push_back(std::uint32_t(geometry(m)));
-      if (uses_paint(*comp->nodes()->Get(m))) deps[s].push_back(std::uint32_t(gradient(m)));
+      waits_for(s, geometry(m));
+      if (uses_paint(*comp->nodes()->Get(m))) waits_for(s, gradient(m));
       if (m != source) wait(s, m, below), wait_place(s, m);
       for (std::uint32_t c : all_children[m])
         if (comp->nodes()->Get(c)->part() != S::Part::Source) stack.push_back(c);
@@ -675,31 +698,31 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     read_deps[r] = read_dependencies(*comp, e.node(), e.channel(), e.property(), e.frame(), children, out.unplaced);
   }
   for (std::uint32_t i = 0; i < count; ++i) {
-    for (S::PropertyId p : kTransformProps) deps[transform(i)].push_back(std::uint32_t(prop(i, p)));
-    if (is_glyph(*comp->nodes()->Get(i))) deps[transform(i)].push_back(std::uint32_t(prop(i, S::PropertyId::Choice)));
+    for (S::PropertyId p : kTransformProps) waits_for(transform(i), prop(i, p));
+    if (is_glyph(*comp->nodes()->Get(i))) waits_for(transform(i), prop(i, S::PropertyId::Choice));
     const std::int32_t parent = comp->nodes()->Get(i)->parent();
-    for (S::PropertyId p : kPaintProps) deps[paint(i)].push_back(std::uint32_t(prop(i, p)));
+    for (S::PropertyId p : kPaintProps) waits_for(paint(i), prop(i, p));
     if (parent >= 0) {
-      deps[transform(i)].push_back(std::uint32_t(transform(std::uint32_t(parent))));
-      deps[paint(i)].push_back(std::uint32_t(paint(std::uint32_t(parent))));
+      waits_for(transform(i), transform(std::uint32_t(parent)));
+      waits_for(paint(i), paint(std::uint32_t(parent)));
     }
-    if (!unplaced(i)) deps[geometry(i)].push_back(std::uint32_t(transform(i)));
-    for (S::PropertyId p : kGeometryProps) deps[geometry(i)].push_back(std::uint32_t(prop(i, p)));
+    if (!unplaced(i)) waits_for(geometry(i), transform(i));
+    for (S::PropertyId p : kGeometryProps) waits_for(geometry(i), prop(i, p));
     // A Glyph's outline is its chosen item's: an unplaced one's waits for its Choice itself.
     // So is a redraw slot's: its Choice selects the alternate drawn.
     if (is_glyph(*comp->nodes()->Get(i)) || is_slot(*comp->nodes()->Get(i)))
-      deps[geometry(i)].push_back(std::uint32_t(prop(i, S::PropertyId::Choice)));
+      waits_for(geometry(i), prop(i, S::PropertyId::Choice));
     if (uses_paint(*comp->nodes()->Get(i))) {
-      deps[gradient(i)].push_back(std::uint32_t(geometry(i)));
+      waits_for(gradient(i), geometry(i));
       const S::Path2D& path = *comp->nodes()->Get(i)->kind_as_Path2D();
       for (const S::PaintUse* use : {path.fill_paint(), path.stroke_paint()}) {
         if (!use || use->node() >= count) continue;  // validation refuses it
-        for (S::PropertyId p : kGradientProps) deps[gradient(i)].push_back(std::uint32_t(prop(use->node(), p)));
+        for (S::PropertyId p : kGradientProps) waits_for(gradient(i), prop(use->node(), p));
         if (const S::SoftPicture* soft = comp->nodes()->Get(use->node())->kind_as_SoftPicture(); soft && soft->source() < count) {
           const std::size_t s = gradient(i);
           const std::uint32_t source = soft->source();
-          deps[s].push_back(std::uint32_t(prop(use->node(), S::PropertyId::BlurSigma)));
-          deps[s].push_back(std::uint32_t(shown(source)));
+          waits_for(s, prop(use->node(), S::PropertyId::BlurSigma));
+          waits_for(s, shown(source));
           picture(source);
           const auto up = [&](std::uint32_t m) { return comp->nodes()->Get(m)->parent(); };
           const std::int32_t common = common_above(i, source, up);
@@ -711,16 +734,16 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
         const std::uint32_t list = stops_of(*comp->nodes()->Get(use->node()));
         if (list >= count) continue;
         for (std::uint32_t c : children[list])
-          for (S::PropertyId p : kStopProps) deps[gradient(i)].push_back(std::uint32_t(prop(c, p)));
+          for (S::PropertyId p : kStopProps) waits_for(gradient(i), prop(c, p));
       }
     }
     if (is_morph(*comp->nodes()->Get(i)))
       for (S::PropertyId p : kMorphStyleProps)
-        deps[prop(i, p)].push_back(std::uint32_t(prop(i, S::PropertyId::MorphProgress)));
+        waits_for(prop(i, p), prop(i, S::PropertyId::MorphProgress));
   }
   for (std::size_t s = 0; s < steps; ++s)
     for (std::uint32_t r : natural[s].reads) {
-      for (std::size_t dep : read_deps[r]) deps[s].push_back(std::uint32_t(dep));
+      for (std::size_t dep : read_deps[r]) waits_for(s, dep);
       out.reads_nodes[natural[s].node].push_back(reads->Get(r)->node());
     }
   for (auto& v : out.reads_nodes) {
@@ -729,13 +752,9 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
   }
 
   // Kahn's order, the earliest natural step first among those ready.
+  const StepLists deps = lists_of(steps, found, false), users = lists_of(steps, found, true);
   std::vector<std::uint32_t> pending(steps, 0);
-  std::vector<std::vector<std::uint32_t>> users(steps);
-  for (std::size_t s = 0; s < steps; ++s)
-    for (std::uint32_t dep : deps[s]) {
-      ++pending[s];
-      users[dep].push_back(std::uint32_t(s));
-    }
+  for (std::size_t s = 0; s < steps; ++s) pending[s] = std::uint32_t(deps[s].size());
   std::priority_queue<std::uint32_t, std::vector<std::uint32_t>, std::greater<>> ready;
   for (std::size_t s = 0; s < steps; ++s)
     if (pending[s] == 0) ready.push(std::uint32_t(s));
@@ -747,14 +766,19 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     ready.pop();
     done[s] = 1;
     out.position[s] = std::uint32_t(out.order.size());
-    out.order.push_back(natural[s]);
+    out.order.push_back(std::move(natural[s]));
     for (std::uint32_t u : users[s])
       if (--pending[u] == 0) ready.push(u);
   }
   if (out.order.size() == steps) {
-    out.waits.resize(steps);
-    for (std::size_t s = 0; s < steps; ++s)
-      for (std::uint32_t dep : deps[s]) out.waits[out.position[s]].push_back(out.position[dep]);
+    out.waits.starts.reserve(steps + 1);
+    out.waits.steps.reserve(found.size());
+    out.waits.starts.push_back(0);
+    for (const EvalStep& step : out.order) {
+      for (std::uint32_t dep : deps[step_index(step.node, step.kind, step.property)])
+        out.waits.steps.push_back(out.position[dep]);
+      out.waits.starts.push_back(std::uint32_t(out.waits.steps.size()));
+    }
     out.read_steps.resize(read_count);
     for (std::uint32_t r = 0; r < read_count; ++r)
       for (std::size_t dep : read_deps[r]) out.read_steps[r].push_back(out.position[dep]);
