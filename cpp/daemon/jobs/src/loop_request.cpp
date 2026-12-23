@@ -171,6 +171,7 @@ Drawing& drawing_of(LoopGpu& g, const std::string& overlay, bool two_views) {
     d.two_views = true;
     d.registry = source::add_two_views(*steps->registry);
     d.plain = source::add_two_views(*steps->plain);
+    d.mixing = source::add_two_views(*steps->mixing);
     return g.drawings.emplace(std::pair(overlay, true), std::move(d)).first->second;
   }
   // Not one of N5's members either: the epoch does not tell them apart.
@@ -183,6 +184,7 @@ Drawing& drawing_of(LoopGpu& g, const std::string& overlay, bool two_views) {
   Drawing d;
   d.registry = source::make_registry(g.device->deviceClass(), parts);
   d.plain = source::add_kernels(*d.registry, std::make_shared<const render::exprnodes::Package>());
+  d.mixing = source::add_mix(*d.plain);
   return g.drawings.emplace(std::pair(overlay, false), std::move(d)).first->second;
 }
 
@@ -436,7 +438,7 @@ void open_ahead(const std::filesystem::path& cache_root, std::string_view build_
 
 void LoopRequest::warm() { pipelines(); }
 
-LoopRequest::Making LoopRequest::make(std::shared_ptr<const render::exprnodes::Package> formulas) {
+LoopRequest::Making LoopRequest::make(std::shared_ptr<const render::exprnodes::Package> formulas, bool mixing) {
   Making out;
   out.pipelines = pipelines().get();  // throws what the compile threw
   lap("pipelines");
@@ -449,6 +451,14 @@ LoopRequest::Making LoopRequest::make(std::shared_ptr<const render::exprnodes::P
     std::fprintf(stderr, "palladiond: the formulas' %zu pipelines were ready in %.3f s\n", out.pipelines->created(),
                  seconds_since(start));
     lap("formulas");
+  }
+  if (mixing) {
+    out.registry = out.registry == drawing.plain ? drawing.mixing : source::add_mix(*out.registry);
+    out.preset = preset_on(*out.registry);
+    // As in pipelines(): for frames that are all flat, not the two views' too.
+    const graph::RegistrySnapshot& drawn = how.only_3d && !draws_3d_ ? *drawing_of(g, overlay_of(settings), false).mixing : *out.registry;
+    out.pipelines = source::warm_pipelines(drawn, *preset_on(drawn, !draws_3d_), *g.device, out.pipelines.get());
+    lap("mix");
   }
   if (how.only_3d) out.flat = preset_on(*out.registry, true);
   return out;

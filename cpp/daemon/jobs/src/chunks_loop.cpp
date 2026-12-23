@@ -12,6 +12,7 @@
 
 #include "chunk_path.h"
 #include "loop_request.h"
+#include "mixed.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/media/sink.h"
 #include "palladion/render/frame/view_transform.h"
@@ -243,7 +244,8 @@ class LoopChunks final : public ChunkPath {
         run.refuse_failure(id);
       } catch (const LoopRefusal& e) {
         const std::optional<std::uint32_t> at = run.engine.failedAt(id);
-        throw LoopRefusal(e.what(), packages[at ? source->shot_at(*at) : 0], e.of_bits);
+        const std::size_t shot = at ? source->shot_at(*at) : 0;
+        throw LoopRefusal(e.what(), shot < packages.size() ? packages[shot] : 0, e.of_bits);  // a colour alone is of none
       }
     }
   };
@@ -252,27 +254,42 @@ class LoopChunks final : public ChunkPath {
                graph::OutputKind kind) {
     Film out;
     std::vector<source::Shot> shots;
+    std::vector<source::Passage> passages;
+    // The shot at `from` or after it that is of the package, or one more: a passage takes its pictures from the shots it
+    // stands between.
+    const auto shot = [&](std::uint32_t package, std::size_t from) {
+      for (std::size_t i = from; i < shots.size(); ++i)
+        if (out.packages[i] == package) return std::uint32_t(i);
+      const ChunkPackage& of = a_.packages[package];
+      source::Shot& s = shots.emplace_back();
+      if (a_.packages.size() > 1) s.name = of.file.path.string();
+      s.duration = of.facts.frames;
+      s.open = [scenes = scenes_, package, of, formulas = order.plans[package]->formulas] {
+        return scenes->get(package, of, formulas);
+      };
+      out.packages.push_back(package);
+      return std::uint32_t(shots.size() - 1);
+    };
+    std::size_t end = 0;    // of the shots, those that have frames so far
+    bool passage = false;   // the last file is one's
     for (const ChunkFile& f : files) {
-      const ChunkPackage& of = a_.packages[f.package];
-      if (shots.empty() || out.packages.back() != f.package) {
-        source::Shot s;
-        if (a_.packages.size() > 1) s.name = of.file.path.string();
-        s.duration = of.facts.frames;
-        s.open = [scenes = scenes_, package = f.package, of, formulas = order.plans[f.package]->formulas] {
-          return scenes->get(package, of, formulas);
-        };
-        shots.push_back(std::move(s));
-        out.packages.push_back(f.package);
+      const std::size_t last = end ? end - 1 : 0;
+      if (!f.mixed.empty()) {
+        source::Passage& p = passages.emplace_back(std::uint32_t(end));
+        for (const W::MixedFrame& m : f.mixed) p.frames.push_back(mix_of(m, [&](std::uint32_t package) { return shot(package, last); }));
+        passage = true;
+        continue;
       }
-      source::Shot& s = shots.back();
-      for (std::int64_t k = 0; k < f.count; ++k) s.frames.push_back(f.first + k);
-      s.keys.insert(s.keys.end(), f.keys.begin(), f.keys.end());
+      const std::uint32_t i = shot(f.package, passage ? end : last);
+      for (std::int64_t k = 0; k < f.count; ++k) shots[i].frames.push_back(f.first + k);
+      shots[i].keys.insert(shots[i].keys.end(), f.keys.begin(), f.keys.end());
+      end = i + 1, passage = false;
     }
     source::FilmSource::With with;
     with.registry = by.registry, with.preset = by.preset, with.flat = by.flat, with.store = engine.residents();
     with.roots = {{kind}, false, false, by_.drawing.two_views};
     with.kept = g_.overlay;
-    out.source = std::make_shared<source::FilmSource>(std::move(shots), std::move(with));
+    out.source = std::make_shared<source::FilmSource>(std::move(shots), std::move(with), std::move(passages));
     // Where each file's frames came from: a run of equal frames is drawn at its first.
     std::size_t file = 0;
     for (std::uint32_t pos = 0; pos < out.source->positions(); ++pos)
@@ -292,7 +309,7 @@ class LoopChunks final : public ChunkPath {
   }
 
   void drawn(const ChunkOrder& order, ChunkCounts& out) {
-    const LoopRequest::Making by = by_.make(formulas_of(order));
+    const LoopRequest::Making by = by_.make(formulas_of(order), std::ranges::any_of(order.files, [](const ChunkFile& f) { return !f.mixed.empty(); }));
     if (a_.sink == "hardware") hardware(order, by, out);
     else readback(order, by, out);
   }
@@ -422,7 +439,7 @@ class LoopChunks final : public ChunkPath {
     for (const Share& s : shares) {
       const loop::Failure failure = run.engine.failure(s.id);
       if (failure == loop::Failure::Sink && !s.encoder.opened().empty())
-        throw LoopRefusal(run.engine.failureText(s.id), s.film.packages[0], a_.bits == 10);
+        throw LoopRefusal(run.engine.failureText(s.id), s.film.packages.empty() ? 0 : s.film.packages[0], a_.bits == 10);
       if (!stopped || failure != loop::Failure::Cancelled) s.film.refuse_failure(run, s.id);
     }
     for (const Share& s : shares) {

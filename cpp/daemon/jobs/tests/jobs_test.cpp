@@ -11,7 +11,9 @@
 #include <functional>
 #include <iterator>
 #include <map>
+#include <set>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <flatbuffers/flatbuffers.h>
@@ -19,6 +21,7 @@
 #include "frame_files.h"
 #include "frame_keys.h"
 #include "jobs_fixture.h"
+#include "mixed.h"
 #include "palladion/graph/key.h"
 #include "palladion/ir/keys.h"
 
@@ -30,6 +33,7 @@ using palladion::daemon::JobRegistry;
 using palladion::daemon::Lane;
 using palladion::daemon::Patient;
 using palladion::daemon::jobs::register_jobs;
+using palladion::daemon::jobs::detail::mixed_key;
 
 TEST(Jobs, AChangedPackageIsRefusedAndNothingIsWritten) {
   Daemon daemon;
@@ -408,6 +412,80 @@ TEST(Jobs, ASheetOfPartsThatCannotBeShownIsRefusedByName) {
   std::ifstream old(out);
   EXPECT_EQ(std::string(std::istreambuf_iterator<char>(old), {}), "the old sheet");
   EXPECT_FALSE(fs::exists(daemon.dir / "sheet.png.json"));
+}
+
+// A film's passage, by the jobs that show one: what is wrong with the request is said before a device is opened. Film-check
+// has them drawn.
+TEST(Jobs, AFrameMadeOfTwoPicturesIsRefusedByWhatIsWrongWithIt) {
+  Daemon daemon;
+  const fs::path one = daemon.dir / "one.pldn", two = daemon.dir / "two.pldn", out = daemon.dir / "out.png";
+  const std::string first = write_package(one, sliding_square(20)), second = write_package(two, sliding_square(9));
+  const std::string no_hash(64, '0');
+  using M = W::MixedFrame;
+  const auto P = W::Over::Picture, C = W::Over::Color;
+  const auto refs = [&](flatbuffers::FlatBufferBuilder& b, const std::string& its = {}) {
+    return std::vector{W::CreatePackageRefDirect(b, one.c_str(), first.c_str()),
+                       W::CreatePackageRefDirect(b, two.c_str(), its.empty() ? second.c_str() : its.c_str())};
+  };
+  const auto plan = [&](const std::vector<M>& mixed, const char* renderer = "", const char* package = nullptr, const std::string& its = {}) {
+    flatbuffers::FlatBufferBuilder b;
+    const auto packages = refs(b, its);
+    b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), package, nullptr, 0, "readback", renderer, false, 0, 0, 0, &packages, &mixed));
+    return daemon.call<W::ChunkPlanReply>("chunk_plan", b);
+  };
+  const M good(19, 8, 1, 3, 0, 1, 0, P);
+  expect_refused([&] { plan({good}, "present"); }, "only the frame loop");
+  expect_refused([&] { plan({good}, "", one.c_str()); }, "it names one package");
+  expect_refused([&] { plan({good, M(20, 0, 1, 1, 0, 0, 0, C)}); }, "frame 1 of the mixed ones: its package has no frame 20");
+  expect_refused([&] { plan({M(0, 9, 1, 2, 0, 1, 0, P)}); }, "no frame 9");
+  expect_refused([&] { plan({M(0, 0, 1, 2, 0, 2, 0, P)}); }, "names 2 packages, and it is of number 2");
+  for (const auto& [num, den] : {std::pair(0, 3), {4, 3}, {1, 0}, {-1, -3}})
+    expect_refused([&] { plan({M(0, 0, num, den, 0, 1, 0, P)}); }, "is not above 0 and at most 1");
+  expect_refused([&] { plan({M(0, 0, 1, 1, 0, 0, 0x1000000, C)}); }, "0xRRGGBB");
+  const auto* changed = plan({good}, "", nullptr, no_hash);
+  EXPECT_TRUE(!changed->outcome()->ok() && has_code(changed->outcome(), "PACKAGE_CHANGED"));
+
+  const auto frame = [&](const M& m, const char* renderer = "") {
+    flatbuffers::FlatBufferBuilder b;
+    const auto packages = refs(b);
+    b.Finish(W::CreateFrameRequestDirect(b, schema_id(), nullptr, nullptr, 0, 0, out.c_str(), false, renderer, &packages, &m));
+    daemon.call<W::FrameReply>("frame", b);
+  };
+  expect_refused([&] { frame(M(0, 9, 1, 2, 0, 1, 0, P)); }, "no frame 9");
+  expect_refused([&] { frame(good, "present"); }, "only the frame loop");
+  expect_refused([&] { frame(M(0, 0, 1, 2, 5, 0, 0, C)); }, "of number 5");
+  const auto sheet = [&](const std::vector<M>& mixed, const std::vector<std::string>& labels, bool frames = false) {
+    flatbuffers::FlatBufferBuilder b;
+    const std::vector<std::int64_t> own = {3};
+    std::vector<flatbuffers::Offset<flatbuffers::String>> says;
+    for (const std::string& l : labels) says.push_back(b.CreateString(l));
+    const auto packages = refs(b);
+    const std::vector parts{W::CreateSheetPartDirect(b, one.c_str(), first.c_str(), &own),
+                            W::CreateSheetPartDirect(b, nullptr, nullptr, frames ? &own : nullptr, &says, &packages, &mixed)};
+    b.Finish(W::CreateSheetRequestDirect(b, schema_id(), nullptr, 0, out.c_str(), 12, 4, 160, nullptr, false, nullptr, true, 1, 0, -1, &parts));
+    daemon.call<W::SheetReply>("sheet", b);
+  };
+  expect_refused([&] { sheet({good}, {"a", "b"}); }, "part 2 of the sheet has 2 labels for 1 frames");
+  expect_refused([&] { sheet({good}, {"a"}, true); }, "and frames of one package");
+  EXPECT_FALSE(fs::exists(out));
+}
+
+// A mix is named by its formula, its pictures' digests or the colour, and its weight as a fraction.
+TEST(Jobs, AMixIsNamedByItsPicturesAndItsWeight) {
+  using M = W::MixedFrame;
+  const auto P = W::Over::Picture, C = W::Over::Color;
+  const auto digest = [](std::uint8_t v) { return ir::blake3(std::span(&v, 1)); };
+  const ir::Hash a = digest(1), b = digest(2), none;
+  const ir::Hash key = mixed_key(M(3, 4, 1, 2, 0, 1, 0, P), a, b);
+  EXPECT_EQ(key, mixed_key(M(7, 9, 8, 16, 5, 2, 0, P), a, b)) << "wherever they stand";
+  const std::vector<ir::Hash> all = {key,
+                                     mixed_key(M(3, 4, 1, 3, 0, 1, 0, P), a, b),
+                                     mixed_key(M(3, 4, 1, 2, 0, 1, 0, P), b, a),
+                                     mixed_key(M(3, 0, 1, 2, 0, 0, 0, C), a, none),
+                                     mixed_key(M(3, 0, 1, 2, 0, 0, 1, C), a, none),
+                                     mixed_key(M(3, 0, 1, 2, 0, 0, 0, C), b, none),
+                                     a, b};
+  EXPECT_EQ(std::set<ir::Hash>(all.begin(), all.end()).size(), all.size());
 }
 
 TEST(Jobs, TheStoryboardNamesTheFramesItsSheetsShow) {
