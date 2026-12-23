@@ -57,11 +57,11 @@ def serves(process, root):
         return False
 
 
-def measure(directory, rounds, edits):
+def measure(directory, rounds, edits, made):
     directory.mkdir()
-    for name in {*PROBES, *MADE}:
+    for name in {*PROBES, *made}:
         renderer_quality.package(name, directory)
-    record = dict(film.host(), probes=PROBES, edited=EDITED, made=MADE, complete=False, rows=[])
+    record = dict(film.host(), probes=PROBES, edited=EDITED, made=made, complete=False, rows=[])
     with tempfile.TemporaryDirectory(prefix="c11-used-", dir="/tmp") as root:
         env = dict(os.environ, PALLADION_RUNTIME_DIR=root, PALLADION_CACHE_DIR=f"{root}/cache", PALLADION_FRAME_PATH="", PALLADION_DAEMON_IDLE_EXIT="600",
                    PALLADION_DAEMON=str(suite.BIN/"palladiond"))
@@ -78,10 +78,10 @@ def measure(directory, rounds, edits):
                 if n:
                     for k in range(edits):
                         scenes[EDITED[k % len(EDITED)]].edit()
-                    for name in MADE:
+                    for name in made:
                         video(name)
                 before = time.monotonic(), *unseen.ticks()
-                row = dict(edits=n*edits, videos=n*len(MADE), **{p: [video(p) for _ in range(4)][1:] for p in PROBES})  # the first opens its scene anew
+                row = dict(edits=n*edits, videos=n*len(made), **{p: [video(p) for _ in range(4)][1:] for p in PROBES})  # the first opens its scene anew
                 row["picture"] = [round(scenes["vertex_form"].edit("--no-sheet"), 3) for _ in range(5)]
                 after = time.monotonic(), *unseen.ticks()
                 busy = os.cpu_count() - (after[1]-before[1])/(after[0]-before[0])
@@ -113,10 +113,11 @@ def main():
     parser.add_argument("directory", type=Path, nargs="?", help="where the measurement goes; without it, the table from the record")
     parser.add_argument("--rounds", type=int, default=4)
     parser.add_argument("--edits", type=int, default=25, help="in each round")
+    parser.add_argument("--only", choices=("edits", "videos"), help="which of the two makes it grow")
     parser.add_argument("--pack", type=Path, metavar="DIRECTORY", help="this measurement becomes the record")
     options = parser.parse_args()
     if options.directory:
-        return measure(options.directory.resolve(), options.rounds, options.edits)
+        return measure(options.directory.resolve(), options.rounds, 0 if options.only == "videos" else options.edits, () if options.only == "edits" else MADE)
     if options.pack:
         record = json.loads((options.pack/"record.json").read_text())
         require(record["complete"], "a measurement that ended early")
