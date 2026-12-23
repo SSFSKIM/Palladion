@@ -399,7 +399,11 @@ void LineProgram::jets(std::span<const double> lo, std::span<const double> hi, J
     std::copy_n(lo.data() + from, n, t.lo);
     std::copy_n(hi.data() + from, n, t.hi);
     double step[kLanes];  // powers of two, so that the first coefficients over them are enclose's derivatives
-    for (std::size_t i = 0; i < n; ++i) step[i] = std::ldexp(1.0, std::ilogb(t.hi[i] - t.lo[i]) + 1);
+    for (std::size_t i = 0; i < n; ++i) {
+      int exponent = 0;
+      std::frexp(t.hi[i] - t.lo[i], &exponent);
+      step[i] = std::ldexp(1.0, exponent);
+    }
     std::copy_n(step, n, t.dlo);
     std::copy_n(step, n, t.dhi);
     std::fill_n(t.mark, n, std::uint8_t(0));
