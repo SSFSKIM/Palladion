@@ -505,6 +505,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
   - **M2 — Three videos:** the `A1` videos exist as scripts in the repository with their lockfiles, masters and captions, each authored by agents; the owner has reviewed each, and every engine defect they named is fixed.
   - **M2b — The video that decides:** at least one more, on a topic chosen only after the three are done and the engine and the SDK are frozen for it, held to the same checks and reviewed by the owner (`A1`, "What counts as evidence"). Its brief is written by a session that did not build the parts it uses. If it forces a change of the engine or the SDK, it joins the regression videos and another topic follows.
   - **M3 — Records:** the scheduling and speech-sync checks of `A1`; wall-clock, attempts and provider cost per finished minute.
+  - **First drafts are kept:** each film's author saves the first complete draft before first running lint, `--strict` or `--storyboard`, with the commit it was built at, and works as usual after that. The finished film cannot show what lint missed; `C8` is judged on these drafts (its plan, "Judged on new films").
   - Every defect found is fixed on trunk through the child that owns the code, or logged with the owner's agreement to ship with it.
 - **Edges:** `blocked-by: C1`; closes after `C2`–`C9` and `C12`; `blocks: —`.
 - **Contracts:** exercises `X1`–`X6` before their first version is published; the masters of `M2` are rendered on `C12`'s path, since the first version of `X4`–`X6` records its forms.
