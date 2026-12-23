@@ -4,6 +4,7 @@ whatever way it is written, and whatever came before it. What it hides, it shows
 from __future__ import annotations
 
 import re
+import warnings
 from collections import Counter
 
 import numpy as np
@@ -344,6 +345,63 @@ def test_an_animation_that_shows_by_opacity_after_an_updater_gave_a_fill(tmp_pat
 def test_a_play_under_an_updater_that_fills_all_through_it(tmp_path, pld_ir):  # noqa: F811
     f = Followed(on("fills"), to("w", .6), lambda f: f.r.animate.set_opacity(.3), to("w", .9))
     assert f.last(tmp_path, pld_ir) == (.9, .3)
+
+
+# -- a paint that follows a value ---------------------------------------------------------------------
+LIVE = {"opacity": (lambda v: P.Dot().set_opacity(v.value), lambda m: m.animate.set_opacity(.2), "the fill opacity and the stroke opacity"),
+        "always": (lambda v: (d := P.Dot(), d.always.set_opacity(v.value))[0], lambda m: m.animate.set_opacity(.2),
+                   "the fill opacity and the stroke opacity"),
+        "fill": (lambda v: P.Square(fill_opacity=v.value), lambda m: m.animate.set_opacity(.2), "the fill opacity"),
+        "colour": (lambda v: P.Dot(color=P.interpolate_color(P.RED, P.BLUE, v.value)), lambda m: P.FadeToColor(m, P.GREEN),
+                   "the fill color"),
+        "width": (lambda v: P.Square().set_stroke(width=5 * v.value), lambda m: m.animate.set_stroke(width=1), "the stroke width")}
+
+
+def live(make, *plays):
+    s, v = P.Scene(fps=10), P.ValueTracker(.8)
+    m = make(v)
+    s.add(v, P.VGroup(m, disc()))
+    for play in plays:
+        s.play(play(m))
+    s.wait(.2)
+    return s
+
+
+@pytest.mark.parametrize("kind", LIVE)
+def test_a_play_of_a_paint_that_follows_a_value_says_it_goes_back(kind):
+    from palladion.timeline.compile import PaintComesBackWarning
+
+    make, play, what = LIVE[kind]
+    with pytest.warns(PaintComesBackWarning, match=f"{what}.* a value, and .* holds only while it plays.*set_value") as got:
+        live(make, play).to_wire()
+    line = play.__code__.co_firstlineno
+    assert [(w.filename, line <= w.lineno <= line + 1) for w in got if w.category is PaintComesBackWarning] == [(__file__, True)]
+
+
+def test_a_change_of_no_time_to_a_paint_that_follows_a_value_says_it_never_shows():
+    from palladion.timeline.compile import PaintComesBackWarning
+
+    with pytest.warns(PaintComesBackWarning, match="takes no time, so what it sets never shows"):
+        live(LIVE["opacity"][0], lambda m: m.animate(run_time=0).set_opacity(.2)).to_wire()
+
+
+@pytest.mark.parametrize("play", [lambda m: m.animate(rate_func=P.there_and_back).set_opacity(.2), P.Indicate, P.FadeOut,
+                                  lambda m: m.animate.shift(P.UP), lambda m: m.animate(suspend_mobject_updating=False).set_opacity(.2)],
+                         ids=["there and back", "Indicate", "FadeOut", "a move", "the value wins"])
+def test_a_play_that_ends_where_a_value_has_it_says_nothing(play):
+    from palladion.timeline.compile import PaintComesBackWarning
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", PaintComesBackWarning)
+        live(LIVE["opacity"][0], play).to_wire()
+
+
+def test_the_value_animated_in_place_of_the_paint_stays(tmp_path, pld_ir):  # noqa: F811
+    s, v = P.Scene(fps=10), P.ValueTracker(.8)
+    s.add(v, ring().set_stroke(opacity=v.value))
+    s.play(v.animate.set_value(.2))
+    s.wait(.2)
+    assert frames(s, tmp_path, pld_ir)[-1] == Counter({(0, .2): 1})
 
 
 def test_the_opacity_of_a_group_is_that_of_what_it_draws():

@@ -754,6 +754,7 @@ class Compiler(PresenceMixin):
         if self.traces():
             trails.emit(self)  # after presence, which says when a trail starts, and every clip its point reads
         self.never_on_screen()
+        self._say_what_comes_back()
         self._hooks("_check_placed")  # on the tree the wire writes (a morph's end another scene holds)
         self.trackers()
         if "lens" in self.__dict__ or self.owners:
@@ -3217,6 +3218,9 @@ class Compiler(PresenceMixin):
         mode = self._write_mode(node, c.prop, interval, by=c.by)
         if c.prop == "translation" and not self._manim_clock():
             mode = self._pivot_mode(c, interval, mode)
+        if c.prop in _PAINT and not self._manim_clock() and (
+                mode is _Write.OVERRIDE or mode is _Write.SKIP and id(interval) in self.brief):
+            self._comes_back(c)
         if mode is _Write.SKIP:
             return
         relative = mode is _Write.OFFSET
@@ -3265,6 +3269,32 @@ class Compiler(PresenceMixin):
             if relative:
                 self.maps.offsets.append((node, clip, delta))
         self._clip_written(node, c.prop, c.by, None if release else (lambda cur: fn(1.0, *cur)))
+
+    def _comes_back(self, c: Change) -> None:
+        """Notes that a paint which follows a value shows it again when `c` ends (`_say_what_comes_back`), where
+        `c` does not end as it started, or never shows, where `c` takes no time."""
+        n = getattr(type(c.node), c.prop).components
+        try:
+            if all(_numbers(c.value(1.0, cur), n) == cur for cur in ((.25,) * n, (.75,) * n)):
+                return
+        except (TypeError, ValueError, AttributeError, ArithmeticError):
+            pass  # an end that reads more than where it started
+        for item in c.by or (self.current,):
+            if getattr(item, "suspend_mobject_updating", True):  # else it says that the value wins
+                self.__dict__.setdefault("_back", {}).setdefault((id(item), id(c.node)), (item, c.node, []))[2].append(c.prop)
+
+    def _say_what_comes_back(self) -> None:
+        import warnings
+
+        for item, node, props in self.__dict__.get("_back", {}).values():
+            what = " and the ".join(p.replace("_", " ") for p in props)
+            lasts = "takes no time, so what it sets never shows" if id(self.intervals.get(id(item))) in self.brief else \
+                "holds only while it plays: at its end the drawing goes back, at once, to what the value then gives"
+            warnings.warn_explicit(PaintComesBackWarning(
+                f"{_name(node)}: the {what} {'follows' if len(props) == 1 else 'follow'} a value, and {_written(item)} at "
+                f"{_line(item)} {lasts}. To change the drawing for good, animate the value: "
+                "`scene.play(tracker.animate.set_value(...))`"),
+                PaintComesBackWarning, *_item_site(item))
 
     def _moves_during(self, node: Node, item: Item, *, span=None) -> bool:
         """Whether what `node`'s following points (a curve's components) read may change while
@@ -4573,6 +4603,10 @@ def _function_reads(node: Node) -> list[str]:
     return out or ["what it reads"]
 
 
+class PaintComesBackWarning(UserWarning):
+    """An animation sets a paint that follows a value, which shows again when the animation ends."""
+
+
 class PointsNotHeldWarning(UserWarning):
     """A path whose points follow an expression, left following under a play that animates
     it, where Manim keeps it frozen (`Compiler._frame_unproved` names why)."""
@@ -4612,6 +4646,7 @@ def _invertible_xy(m) -> bool:
 # (`_moves_during`), and a morph's style its progress.
 _TRANSFORM_PROPS = ("translation", "rotation", "angle", "scale")
 _LINEAR_PROPS = ("rotation", "angle", "scale")
+_PAINT = ("fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width")
 _GEOMETRY_PROPS = ("trim_start", "trim_end", "dash_offset", "morph_progress", "geometry")
 _MORPH_STYLE_PROPS = ("fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width")
 
