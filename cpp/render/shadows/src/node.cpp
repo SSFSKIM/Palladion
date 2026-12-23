@@ -163,6 +163,7 @@ void upload(const CpuContext& c, const Rays& rays) {
   const auto& rays_of = regions::FrameContext::from(c.frame).producers.rays;
   const regions::Box glass = rays_of ? rays_of->translucent_box() : regions::Box{};
   std::ranges::copy(glass.lo, f.glass_lo), std::ranges::copy(glass.hi, f.glass_hi);
+  if (getenv("PBOX")) fprintf(stderr, "box %g %g %g  %g %g %g\n", glass.lo[0], glass.lo[1], glass.lo[2], glass.hi[0], glass.hi[1], glass.hi[2]);
   f.room = U(c.sizes.output_bytes[0][kRest] / 4);
   f.list = U((c.sizes.slots[U(Of::Own)] - kOwnHead) / 8);
   std::memcpy(c.stream[0].data(), &f, sizeof f);
