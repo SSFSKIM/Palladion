@@ -43,6 +43,8 @@ std::shared_ptr<LoopFile> LoopFile::create(const std::string& ffmpeg, const Vide
                                            uint32_t segments, std::string* error) {
     std::string why = validate(format);
     if (why.empty() && !segments) why = "a file has at least one segment";
+    // ffmpeg copies a stream without the boxes that name a PQ video's display (mp4.h writes them).
+    if (why.empty() && format.output == ir::OutputTransform::Pq) why = "a file in PQ is made of its chunks (assembly.h)";
     auto i = std::make_unique<Impl>();
     if (why.empty()) i->mux = startMp4Muxer(ffmpeg, format, output, &why);
     if (!i->mux) {

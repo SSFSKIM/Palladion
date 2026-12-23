@@ -1067,6 +1067,25 @@ TEST_F(Encode, TheLoopsSinkEncodesStripsAndRepeatsInTenBits) {
     EXPECT_EQ(file->claim(0, eight.format), "");
 }
 
+// No chunk of one output is taken for another's, and no file holds two.
+TEST_F(Encode, AnOutputsStreamsAreItsOwn) {
+    LoopEncoderOptions o = StripsVideo::options(true, 10);
+    const std::string srgb = streamSettings(o);
+    std::string why;
+    const auto file = LoopFile::create(pinnedTool("ffmpeg"), o.format, g.out + "/loop-outputs.mp4", 1, &why);
+    ASSERT_NE(file, nullptr) << why;
+    std::set<std::string> all{srgb};
+    for (const auto t : {ir::OutputTransform::Rec709, ir::OutputTransform::DisplayP3, ir::OutputTransform::Pq}) {
+        o.format.output = t;
+        EXPECT_NE(streamSettings(o).find(ir::name(t)), std::string::npos);
+        all.insert(streamSettings(o));
+        EXPECT_NE(file->claim(0, o.format).find("another output"), std::string::npos);
+    }
+    EXPECT_EQ(all.size(), 4u);
+    EXPECT_EQ(LoopFile::create(pinnedTool("ffmpeg"), o.format, g.out + "/loop-pq.mp4", 1, &why), nullptr);
+    EXPECT_NE(why.find("PQ"), std::string::npos) << why;
+}
+
 TEST_F(Encode, TheLoopsSinkWritesTheSameWholePicturesBesideStrips) {
     if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
     StripsVideo pan;

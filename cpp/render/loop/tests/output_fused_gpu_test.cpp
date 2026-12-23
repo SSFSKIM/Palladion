@@ -127,6 +127,7 @@ struct Inputs {
   bool view, overlay;
   const char* transform;
   const char* output = "sRGB";
+  float background = 0;  // grey, sRGB-encoded
 };
 
 std::shared_ptr<const scene::FrameDescription> describe(const Inputs& in, U width, U height) {
@@ -141,6 +142,12 @@ std::shared_ptr<const scene::FrameDescription> describe(const Inputs& in, U widt
     m.domain = schema::RadiometricDomain::SceneReferred;
     m.model.push_back(identity);
     b.draw3(m);
+  }
+  if (in.background > 0) {
+    scene::View v;
+    v.background = {in.background, in.background, in.background};
+    v.frame_size = {float(width), float(height)};
+    b.view(v);
   }
   if (in.overlay) b.overlay_step({scene::Draw2{}});
   return b.finish();
@@ -281,6 +288,54 @@ TEST(FusedOutputsGpu, EveryFormWritesTheChainsBytes) {
             EXPECT_GT(std::set<std::uint8_t>(chain.begin(), chain.end()).size(), 16u);
           }
         }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A drawing that adds light over what is brighter than white leaves it as bright, where an output shows more than white.
+TEST(FusedOutputsGpu, AddedLightStopsAtTheBrighterOfWhiteAndWhatIsUnderIt) {
+  PLD_GPU_OPEN(dev, tk::options());
+  // Whether the fixture's overlay adds light to a pixel and covers none of it (shaders/loop/check.slang, inkAt).
+  const auto only_light = [](U x, U y, U width) {
+    const auto pcg = [](U v) {
+      const U state = v * 747796405u + 2891336453u, word = ((state >> ((state >> 28) + 4)) ^ state) * 277803737u;
+      return (word >> 22) ^ word;
+    };
+    const U tile = pcg(y / 16 * 977 + x / 16), i = tile % 4 == 2 ? tile : y * width + x;
+    return tile % 4 != 1 && pcg(i ^ 0x9e3779b9u) % 3 == 0 && pcg(i ^ 0x2545f491u) % 4 == 0;
+  };
+  constexpr U kWidth = 128, kHeight = 72;
+  for (const auto& [form, output, white] : {std::tuple{FusedOutput::LinearWide, "PQ", 573u}, {FusedOutput::Linear10, "sRGB", 940u}}) {
+    SCOPED_TRACE(output);
+    const auto reg = registry(form, false);
+    std::string why;
+    const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
+    ASSERT_TRUE(pl) << why;
+    for (const bool fused : {false, true}) {
+      const auto luma = [&, form = form, output = output](bool overlay, std::vector<std::uint16_t>& codes) {
+        std::vector<std::uint8_t> bytes;
+        U chunks = 0;
+        frame(*dev, reg, pl, form, {false, overlay, "AgX", output, 1.4f}, kWidth, kHeight, 0, fused, bytes, chunks);
+        bytes = tight(bytes, form, kWidth, kHeight);
+        codes.resize(kWidth * kHeight);
+        ASSERT_GE(bytes.size(), codes.size() * 2);
+        std::memcpy(codes.data(), bytes.data(), codes.size() * 2);
+        for (std::uint16_t& c : codes) c >>= 6;
+      };
+      std::vector<std::uint16_t> under, over;
+      ASSERT_NO_FATAL_FAILURE(luma(false, under));
+      ASSERT_NO_FATAL_FAILURE(luma(true, over));
+      EXPECT_EQ(std::set<std::uint16_t>(under.begin(), under.end()).size(), 1u);
+      if (output == std::string("PQ")) EXPECT_GT(under[0], white + 50);
+      else EXPECT_EQ(under[0], white);
+      U lit = 0, wrong = 0;
+      for (U i = 0; i < over.size(); ++i) {
+        ASSERT_LE(over[i], under[i]) << i;
+        if (only_light(i % kWidth, i / kWidth, kWidth)) ++lit, wrong += over[i] != under[i];
+      }
+      EXPECT_GT(lit, 300u);
+      EXPECT_EQ(wrong, 0u) << "of " << lit;
+    }
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

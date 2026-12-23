@@ -144,7 +144,7 @@ public:
 // writes and ends it here.
 class LoopFile {
 public:
-    // Null, with the reason in *error, when ffmpeg (the pinned binary, run as the muxer) cannot be started.
+    // Null, with the reason in *error, when ffmpeg (the pinned binary, run as the muxer) cannot be started, or for PQ.
     static std::shared_ptr<LoopFile> create(const std::string& ffmpeg, const VideoFormat&, const std::string& output,
                                             uint32_t segments, std::string* error = nullptr);
     ~LoopFile();
