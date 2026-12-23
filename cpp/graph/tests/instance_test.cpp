@@ -3805,6 +3805,7 @@ TEST(Beside, TheUsualOnesAreAllBegunAtOnceAndTheRestByFew) {
   // Two implementations of three pipelines, of which the last two are usual, the third before the second.
   register_test_forms(r);
   register_test_kinds(r);
+  register_exec_kinds(r);
   for (const char* name : {"a", "b"}) {
     Implementation i = *w.snapshot()->implementation("t.tint", "t.tint");
     i.id = i.group = std::string("t.tint.") + name;
