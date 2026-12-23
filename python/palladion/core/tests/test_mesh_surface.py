@@ -99,3 +99,24 @@ def test_folds_and_faces_shared_by_more_than_two_stay_sharp_and_have_a_normal():
     assert np.allclose((n * n).sum(1), 1)
     _, _, n, _ = smoothed(fin, np.array([(0, 1, 2), (2, 1, 0)]), math.pi)  # both sides of one triangle
     assert np.allclose((n * n).sum(1), 1)
+
+
+def test_a_ball_given_with_both_its_sides_is_round_on_each():
+    v, f = ball()
+    n = len(v)
+    either = np.r_[np.full(len(f), 1.0), np.full(len(f), -1.0)]
+    for positions, faces in ((v, np.r_[f, f[:, ::-1]]), (np.r_[v, v], np.r_[f, f[:, ::-1] + n])):
+        p, t, normals, _ = smoothed(positions, faces, math.radians(30))
+        assert len(p) == 2 * n
+        assert (np.einsum("ijk,ijk->ij", normals[t], p[t]) * either[:, None]).min() > math.cos(math.radians(1.5))
+    Surface(positions=np.r_[v, v], indices=np.r_[f, f[:, ::-1] + n], normals=np.r_[v, v])  # neither side is most
+
+
+def test_a_triangle_that_shows_nothing_neither_refuses_nor_bends_the_mesh():
+    # a line of vertices along one edge of a square, whose fourth is off it by what 32 bits round
+    v = np.array([(0, 0, 100), (1, 0, 100), (1, 1, 100), (0, 1, 100), (0.5, 1e-9, 100 + 1e-6)])
+    f = np.array([(0, 4, 1), (0, 1, 2), (0, 2, 3), (2, 2, 3)])
+    p, t, n, _ = smoothed(v, f, math.radians(30))
+    assert len(t) == 3 and np.allclose(n, (0, 0, 1), atol=1e-12) and len(p) == 5
+    normals = [(0, 0, 1)] * 4 + [(0, 0, 0)]
+    Surface(positions=np.where(v == 100, 0, v), indices=[(0, 1, 2), (0, 2, 3), (4, 4, 0)], normals=normals)

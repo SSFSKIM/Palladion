@@ -4,23 +4,25 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
+
 from palladion.core import nodes as N
-from palladion.expr import Expr
+from palladion.expr import Expr, Op, _Eval
 from palladion.ir import schema_fb as fb
 
 # Each lamp by where it stands as the camera first sees the scene: degrees round the vertical from the camera (to its
 # right), degrees above the ground; its colour, in linear light, and its illuminance in lux.
-LAMPS = (("key", 215.0, 58.0, (1.0, 0.94, 0.86), 4.4),
-         ("rim", 106.0, 24.0, (0.50, 0.70, 1.0), 1.5),
-         ("fill", -26.0, 38.0, (0.70, 0.78, 1.0), 1.2))
-AMBIENT = (0.55, 0.68, 1.0), 0.16
+LAMPS = (("key", -80.0, 42.0, (1.0, 0.94, 0.86), 3.9),
+         ("rim", 135.0, 28.0, (0.50, 0.70, 1.0), 1.9),
+         ("fill", 35.0, 25.0, (0.70, 0.78, 1.0), 0.4))
+AMBIENT = (0.55, 0.68, 1.0), 0.10
 KEY = "palladion.default_light."
 
 
 def default_lamps(order: list[tuple[N.Node, int]]) -> list[N.Node]:
     """The lamps to write after the nodes of `order` (each with its parent's place in it), under the scene's root:
     none where the scene states a lamp of any kind, shown or not, or holds no surface that light falls on. They stand
-    still in the world, placed by the first camera as it stands before anything moves, so that a camera that goes
+    still in the world, placed by the first camera as the scene writes it, at time 0 and before any clip, so that a camera that goes
     round a thing sees its lit and its shaded side."""
     lit, domains = None, []
     for n, parent in order:
@@ -32,7 +34,7 @@ def default_lamps(order: list[tuple[N.Node, int]]) -> list[N.Node]:
             lit = n
     if lit is None:
         return []
-    turn = _camera_azimuth(next((n for n, _ in order if isinstance(n, N.Camera)), None))
+    turn = _camera_azimuth(order)
     out = []
     for name, azimuth, elevation, color, lux in LAMPS:
         lamp = N.Light(kind="directional", key=KEY + name)
@@ -47,20 +49,68 @@ def default_lamps(order: list[tuple[N.Node, int]]) -> list[N.Node]:
     return out
 
 
-def _camera_azimuth(camera) -> float:
-    """Where the camera stands round the vertical, from +X towards +Y. A camera that looks straight down, as one with
-    no rotation does, stands where the bottom of its picture is."""
-    q = camera._props.get(N.P.Rotation) if camera is not None else None
-    if not isinstance(q, tuple) or any(isinstance(c, Expr) for c in q):
-        return -math.pi / 2
-    x, y, z, w = q
-    norm = x * x + y * y + z * z + w * w
-    if not norm > 0:
-        return -math.pi / 2
-    back = 2 * (x * z + w * y) / norm, 2 * (y * z - w * x) / norm  # the turned +Z, on the ground
+def _camera_azimuth(order: list[tuple[N.Node, int]]) -> float:
+    """Where the first camera stands round the vertical, from +X towards +Y, its groups' turns included. A camera that
+    looks straight down, as one with no rotation does, stands where the bottom of its picture is; so does, for want of
+    better, one whose rotation the authored values do not give (it reads another node's place in the world)."""
+    at = next((i for i, (n, _) in enumerate(order) if isinstance(n, N.Camera)), -1)
+    start, turn = _Start(), np.eye(3)
+    try:
+        while at >= 0:
+            node, at = order[at]
+            turn = start.turn(node) @ turn
+    except _Unknown:
+        turn = np.eye(3)
+    back = turn[:2, 2]  # the turned +Z, on the ground
     if math.hypot(*back) < 0.2:
-        back = -2 * (x * y - w * z) / norm, -(w * w - x * x + y * y - z * z) / norm  # the turned -Y
+        back = -turn[:2, 1]
     return math.atan2(back[1], back[0])
+
+
+class _Unknown(Exception):
+    """A value that the properties as authored do not give."""
+
+
+class _Start(_Eval):
+    """The value of an expression at time 0, a property that it reads being as it was authored."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.reading: set = set()
+
+    def value(self, e: Expr, frame) -> np.float64:
+        if e.op == Op.Time:
+            return np.float64(0.0)
+        if e.op == Op.Param:
+            raise _Unknown
+        if e.op != Op.Read:
+            return super().value(e, frame)
+        r = e.owner
+        if r.channel != "property" or r in self.reading:
+            raise _Unknown
+        self.reading.add(r)
+        try:
+            return self.component(r.node._props.get(r.property, N.UNSET[r.property]), r.component)
+        finally:
+            self.reading.discard(r)
+
+    def component(self, values, k: int) -> np.float64:
+        if not isinstance(values, tuple):
+            raise _Unknown
+        return self.value(values[k], None) if isinstance(values[k], Expr) else np.float64(values[k])
+
+    def turn(self, node: N.Node) -> np.ndarray:
+        """The rotation of `node` within its parent, as a matrix."""
+        q = node._props.get(N.P.Rotation, N.UNSET[N.P.Rotation])
+        with np.errstate(all="ignore"):
+            q = np.array([self.component(q, k) for k in range(4)])
+            norm = np.sqrt(q @ q)
+        if not (norm > 0 and np.isfinite(norm)):
+            return np.eye(3)
+        x, y, z, w = q / norm
+        return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                         [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                         [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
 
 
 def _shining_from(azimuth: float, elevation: float) -> tuple[float, float, float, float]:
