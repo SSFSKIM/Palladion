@@ -85,19 +85,16 @@ std::array<double, 6> rebased(std::array<double, 6> m, std::array<double, 2> q0)
   return m;
 }
 
-/// An InlinePath, narrowed, as a generated Path32: in `block` where one is given, else on the heap.
-std::optional<GeometryRef> generated(const S::InlinePathT& g, FrameBlock* block = nullptr) {
+/// An InlinePath, narrowed, as a generated Path32 on the heap.
+std::optional<GeometryRef> generated(const S::InlinePathT& g) {
   if (g.verbs.empty()) return std::nullopt;
-  if (block) return GeometryRef::generated(make_path32(*block, g));
   std::vector<Vec2> points;
   points.reserve(g.points.size());
   for (const S::Vec2f& p : g.points) points.push_back({p.x(), p.y()});
   return GeometryRef::generated(make_path32(g.verbs, points));
 }
 /// A narrowed InlinePath (frame_snapshot.cpp narrowed_path) as a generated Path32.
-std::optional<GeometryRef> generated(const eval::EvaluatedPath& path, FrameBlock* block = nullptr) {
-  return generated(eval::narrowed_path(path), block);
-}
+std::optional<GeometryRef> generated(const eval::EvaluatedPath& path) { return generated(eval::narrowed_path(path)); }
 
 /// Stroke's miter limit as the writer writes it: read only by a Miter join, its default otherwise.
 float miter_of(const eval::NodePrep& p) {
@@ -167,7 +164,9 @@ bool finite_draws(std::span<const Draw2> draws) {
 
 Writer::Writer(const OpenedScene::Impl& o, std::size_t steps, Stepper step, std::span<const std::int64_t> times,
                FrameContext& ctx)
-    : o_(o), e_(*o.e), step_(std::move(step)), scenes_(steps, nullptr), times_(times), ctx_(ctx) {}
+    : o_(o), e_(*o.e), step_(std::move(step)), scenes_(steps, nullptr), times_(times), ctx_(ctx) {
+  if (ctx_.paths) ctx_.paths->drop();  // of a frame that threw in the middle of a step
+}
 
 std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
   // The frame's shutter steps in order, each step's scene read only while it is the frame's (the
@@ -425,7 +424,7 @@ std::optional<GeometryRef> Writer::geometry(const R& r, std::size_t k, const cur
     const std::optional<eval::TrailRange> range = eval::held_range(*prep(i).trail, n.geometry);
     if (!range) return std::nullopt;
     if (range->whole()) return GeometryRef::resource(range->resource);
-    return generated(*eval::materialise_trail(*range), block_at(k));
+    return generated_at(k, *eval::materialise_trail(*range));
   }
   if (n.geometry.kind != NodeGeometry::Kind::Path || !n.geometry.path) return std::nullopt;
   const bool clipped = prep(i).clipped_curve;  // a plot cut to the view
@@ -439,7 +438,7 @@ std::optional<GeometryRef> Writer::geometry(const R& r, std::size_t k, const cur
   }
   const std::shared_ptr<const eval::EvaluatedPath> drawn = drawn_once(r, map, nullptr, source_identity(i, k));
   if (!drawn) return std::nullopt;
-  return generated(*drawn, block_at(k));
+  return generated_at(k, *drawn);
 }
 
 template <class R>
@@ -1147,7 +1146,7 @@ bool Writer::rebased_draws(const R& rn, const eval::Mat4& transform, std::vector
   if (d.fill.part != Part::Written && d.stroke.part != Part::Written) return true;
   const std::array<double, 6>& to_scene = in.to_scene;
   auto write = [&](eval::RebaseDecision::Draw& draw, P color, float alpha, bool is_fill) {
-    const std::optional<GeometryRef> geom = generated(draw.points, block_at(k));
+    const std::optional<GeometryRef> geom = generated_at(k, draw.points);
     if (!geom) return;  // a Written part is never empty (decide_rebase)
     Draw2 r;
     if (!painted(r, n, i, color, alpha, &draw.q0)) return;
@@ -1290,7 +1289,25 @@ std::span<const Draw2* const> Writer::order_in_block(const std::vector<const Dra
   return {at, list.size()};
 }
 
-FrameBlock* Writer::block_at(std::size_t k) { return k < scenes_.size() && ctx_.blocks ? &block() : nullptr; }
+std::optional<GeometryRef> Writer::generated_at(std::size_t k, const S::InlinePathT& path) {
+  if (k >= scenes_.size() || !ctx_.blocks) return generated(path);
+  if (path.verbs.empty()) return std::nullopt;
+  Path32* p = place_path32(block(), path);
+  ctx_.paths->add(p->verbs, p->points, &p->hash);
+  return GeometryRef::generated({std::shared_ptr<const Path32>(), p});  // holds nothing: it is the block's
+}
+
+std::optional<GeometryRef> Writer::generated_at(std::size_t k, const eval::EvaluatedPath& path) {
+  eval::narrowed_path(path, narrow_);
+  return generated_at(k, narrow_);
+}
+
+void Writer::hash_paths() {
+  if (unhashed_.empty()) return;
+  ctx_.paths->finish();
+  for (Draw2* d : unhashed_) d->geometry.hash = d->geometry.path->hash;
+  unhashed_.clear();
+}
 
 std::span<const Draw2> Writer::into_block() {
   if (made_.empty()) return {};
@@ -1299,7 +1316,9 @@ std::span<const Draw2> Writer::into_block() {
   for (std::size_t x = 0; x < made_.size(); ++x) {
     Draw2* d = new (at + x) Draw2(std::move(made_[x]));
     // What it shares from outside the block (a memo's path, a constant path's, a gradient) is let go with the block.
-    if ((d->geometry.path && !holds_nothing(d->geometry.path)) || d->gradient) b.owns(d);
+    const bool in_block = holds_nothing(d->geometry.path);
+    if ((d->geometry.path && !in_block) || d->gradient) b.owns(d);
+    if (in_block) unhashed_.push_back(d);
   }
   return {at, made_.size()};
 }
@@ -1865,6 +1884,7 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
   // A resident record the list points into lives in the frame's generation, which the description's
   // one pin holds (detail::ResidentHold): the step takes no reference of its own to it.
   const auto t1 = std::chrono::steady_clock::now();
+  hash_paths();
   // L2 over the list's leaves of four (form A, D18). Hashed again: the groups over the stretch
   // between the common prefix and suffix of this list's pieces and the previous instant's (or from
   // the prefix on, when the length changed), whole; and the groups holding a record written again,
@@ -2206,6 +2226,7 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step_exact(std::size_t k) {
   // A resident record the list points into lives in the frame's generation, which the description's
   // one pin holds (detail::ResidentHold): the step takes no reference of its own to it.
   const auto t1 = std::chrono::steady_clock::now();
+  hash_paths();
   // L2 over the list's leaves of four (form A, D18). Hashed again: the groups over the stretch
   // between the common prefix and suffix of this list's pieces and the previous instant's (or from
   // the prefix on, when the length changed), whole; and the groups holding a record written again,

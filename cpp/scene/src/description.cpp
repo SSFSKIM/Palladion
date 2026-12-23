@@ -20,15 +20,14 @@ std::shared_ptr<const Path32> make_path32(const std::vector<std::uint8_t>& verbs
   return p;
 }
 
-std::shared_ptr<const Path32> make_path32(FrameBlock& block, const schema::InlinePathT& path) {
+Path32* place_path32(FrameBlock& block, const schema::InlinePathT& path) {
   static_assert(sizeof(schema::Vec2f) == sizeof(Vec2));
   // Never destroyed: its arrays are the block's, and it owns nothing else.
   Path32* p = new (block.array<Path32>(1))
       Path32{PathArray<std::uint8_t>(path.verbs.begin(), path.verbs.end(), PathAllocator<std::uint8_t>(&block)),
              PathArray<Vec2>(path.points.size(), PathAllocator<Vec2>(&block)), {}};
   if (!path.points.empty()) std::memcpy(p->points.data(), path.points.data(), path.points.size() * sizeof(Vec2));
-  p->hash = path32_hash(p->verbs, p->points);
-  return {std::shared_ptr<const Path32>(), p};
+  return p;
 }
 
 std::shared_ptr<const StopList> make_stop_list(std::vector<GradientStop> stops, schema::Interpolation interpolation,

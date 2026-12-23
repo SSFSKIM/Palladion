@@ -23,6 +23,10 @@ class PathHasher {
   void add(std::span<const std::uint8_t> verbs, std::span<const Vec2> points, Hash* out);
   /// Makes the hashes of the paths still staged. Nothing is kept of them.
   void finish();
+  /// Forgets the paths still staged, whose owner is gone (a frame that threw before its finish()).
+  void drop() {
+    for (Staged& s : staged_) s.count = 0;
+  }
   /// The bytes it holds (a worker's accounting: the hasher is kept across frames).
   std::size_t bytes() const;
 

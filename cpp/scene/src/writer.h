@@ -25,6 +25,7 @@
 #include "compare.h"
 #include "memo.h"
 #include "palladion/scene/leaf4.h"
+#include "path_hasher.h"
 #include "program.h"
 #include "readers.h"
 
@@ -201,8 +202,10 @@ struct FrameContext {
   WorkerCounts* counts = nullptr;
   Leaf4Hasher* leaves = nullptr;   // the worker's; null: the writer makes one per step
   /// D20: the worker's blocks (null: every record on the heap, as the oracle's), this frame's, taken when the first
-  /// thing is written into it, and its serial. The worker holds the block of the serial before.
+  /// thing is written into it, and its serial. The worker holds the block of the serial before. With them, the
+  /// worker's hasher of the paths written into it.
   FrameBlocks* blocks = nullptr;
+  PathHasher* paths = nullptr;
   std::shared_ptr<FrameBlock> block;
   std::uint64_t block_serial = 0;
   bool check = false;              // the self-check: a memo hit is made again and compared
@@ -344,12 +347,16 @@ class Writer {
   /// own factors below the group, unchanged since it was made) the draw reads rather than make again.
   std::span<const Draw2> exact_draws(std::uint32_t i, std::size_t k, const PlainForm& pf,
                                      std::optional<ExactValues>* made = nullptr);
-  /// D20: the frame's block, taken at first need; where the geometry of a draw of scene k goes (null: the heap, for a
-  /// record that is no frame's); made_, moved into the block; and an overlay step's order, copied there.
+  /// D20: the frame's block, taken at first need; the geometry of a draw of scene k, in it (on the heap for a record
+  /// that is no frame's); made_, moved into it; and an overlay step's order, copied there.
   FrameBlock& block();
-  FrameBlock* block_at(std::size_t k);
+  std::optional<GeometryRef> generated_at(std::size_t k, const S::InlinePathT& path);
+  std::optional<GeometryRef> generated_at(std::size_t k, const eval::EvaluatedPath& path);
   std::span<const Draw2> into_block();
   std::span<const Draw2* const> order_in_block(const std::vector<const Draw2*>& list);
+  /// Makes the hashes of the paths this step wrote into the block, all at once (path_hasher.h), and gives them to its
+  /// draws. Until the walk's end neither has one, and nothing reads it: a kept record is an earlier step's.
+  void hash_paths();
   /// Whether a kept record's memory is still there: its own, or in this frame's block or the last's.
   bool there(const Kept::Node& kn) const { return !kn.block || kn.block + 1 >= ctx_.block_serial; }
   /// made_ as `kn`'s record, in the frame's block.
@@ -509,6 +516,8 @@ class Writer {
   std::unordered_map<std::uint32_t, Cut> cuts_;
   std::vector<std::pair<const Scene*, detail::HeaderRange>> header_range_;  // header_in_range's answers, by scene, this step
   std::vector<Draw2> made_;      // the draws of the node being written, before they go into the block
+  std::vector<Draw2*> unhashed_;  // the step's draws in the block whose path is the block's (hash_paths)
+  S::InlinePathT narrow_;        // generated_at's scratch
   bool form_only_ = false;       // draws() stops at the plain form (make_form)
   bool drew_by_range_ = false;   // the last draws() wrote a draw in view own at exceptional values
   bool step_header_ok_ = true;   // the step overlay_step writes: its header within its budget

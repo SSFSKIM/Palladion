@@ -1125,6 +1125,12 @@ Realized realize(const SceneEvaluator::Impl& e, std::span<const std::int64_t> ti
 /// A path's points narrowed to float32 for the snapshot's InlinePath (declared in
 /// scene_impl.h): Realizer::geometry's narrowing, a free function so a test can drive it.
 S::InlinePathT narrowed_path(const EvaluatedPath& p) {
+  S::InlinePathT g;
+  narrowed_path(p, g);
+  return g;
+}
+
+void narrowed_path(const EvaluatedPath& p, S::InlinePathT& g) {
   // Verbs kept (a curve stays a curve). Narrowed: a segment with a point float32
   // cannot hold, as with a non-finite one, is left out and ends the run; the next
   // segment starts a new one where the pen is: at the left-out segment's end when
@@ -1138,7 +1144,8 @@ S::InlinePathT narrowed_path(const EvaluatedPath& p) {
   // first run (from `sub` to the first left-out segment) then follows that line, so
   // the closed subpath stays one run with its one break where the segment was: a fill
   // closes each run, and two would fill a region the path does not bound.
-  S::InlinePathT g;
+  g.verbs.clear();
+  g.points.clear();
   // At most a verb and its points more than the source holds for each break it makes; as many as it holds
   // is what nearly every path writes, so the vectors are made once.
   g.verbs.reserve(p.verbs.size());
@@ -1245,7 +1252,6 @@ S::InlinePathT narrowed_path(const EvaluatedPath& p) {
     open = true;
     resume.reset();
   }
-  return g;
 }
 
 curve::Affine draw_scene_map(const Mat4& transform, const Mat4* relative) {

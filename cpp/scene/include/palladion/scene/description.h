@@ -60,8 +60,8 @@ struct Path32 {
 
 /// A Path32 with its hash.
 std::shared_ptr<const Path32> make_path32(const std::vector<std::uint8_t>& verbs, const std::vector<Vec2>& points);
-/// An inline path's in `block`: the pointer holds nothing, and what it names is the block's.
-std::shared_ptr<const Path32> make_path32(FrameBlock& block, const schema::InlinePathT& path);
+/// An inline path's in `block`, which holds all of it. Its hash is still to be made: the writer makes a step's together.
+Path32* place_path32(FrameBlock& block, const schema::InlinePathT& path);
 /// Whether `p` names something and holds nothing: what it names lives in a frame's block.
 template <class T>
 bool holds_nothing(const std::shared_ptr<T>& p) {
