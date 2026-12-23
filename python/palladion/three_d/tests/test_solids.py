@@ -15,7 +15,7 @@ class _At(X._Eval):
 
     def value(self, e, frame):
         if e.op == Op.Read:
-            v = e.owner.node._props[e.owner.property]
+            v = e.owner.node.base("value")  # a tracker
             v = v[e.owner.component] if isinstance(v, tuple) else v
             return self.value(v, frame) if isinstance(v, X.Expr) else np.float64(v)
         return super().value(e, frame)
