@@ -115,6 +115,7 @@ from palladion.mobject.owner import LayoutOwner, Owner
 from palladion.mobject.handle import settling
 from palladion.mobject.placement import OWN_READS_LIVE
 from palladion.mobject.plain_reads import Off
+from palladion.mobject.stepping import CALL
 from palladion.mobject.slots import from_slot, note_shift, shifted, to_slot
 from palladion.mobject.values import fold, is_expr
 from palladion.rate import linear
@@ -310,9 +311,9 @@ class _ItemRoom(_ItemGroup):
 
     def _placed_members(self) -> list:
         now = _rooms.numbers(self._submobjects[0]) if self._submobjects else []
-        if len(now) != len(self.rooms) or any(r.number is not n for r, n in zip(self.rooms, now)):
+        if len(now) != len(self.rooms) or any(r.number is not n for r, n in zip(self.rooms, now, strict=True)):
             kept = {id(r.number): r for r in self.rooms}
-            self.rooms = [kept.get(id(n)) or _rooms.NumberRoom(n, self) for n in now]
+            self.rooms, self._seen = [kept.get(id(n)) or _rooms.NumberRoom(n, self) for n in now], None
             for r in self.rooms:
                 r._parents[id(self)] = weakref.ref(self)
         return [*self._submobjects, *self.extras()]
@@ -428,7 +429,8 @@ class _Container(LayoutOwner):
         leaves has its group released (V3's second rule: emptied, so the object's nodes are
         free) before the settlement, which then detaches the group's node. A refused change
         leaves the members, the groups and every link as they were."""
-        _guard_edit(self, membership=True)
+        if CALL.get() is None:  # in a baked call, `Mobject._set_members` says what cannot change there
+            _guard_edit(self, membership=True)
         before = list(self.__dict__.get("_item_groups", ()))
         held_now = self._submobjects
         keep: list = []

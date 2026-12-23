@@ -233,6 +233,41 @@ def test_reading_every_item_costs_about_as_much_as_there_are() -> None:
     assert many < 8 * few + .5, (few, many)
 
 
+EDITS = {
+    "the value": lambda m, n, v: v.set_value(20000.),
+    "what the value reads": lambda m, n, v: v.rate.set_value(500.),
+    "the range": lambda m, n, v: setattr(n, "value_range", (0, 1e5)),
+    "the size": lambda m, n, v: n.scale(2),
+    "a part moved": lambda m, n, v: m[0].shift(P.LEFT),
+    "a part painted and moved in a group": lambda m, n, v: m[1][0].set_color(P.RED).shift(P.UP),
+    "a shape stretched": lambda m, n, v: m[1][0].stretch(4, 0),
+    "a letter": lambda m, n, v: m[0][0].shift(2 * P.LEFT),
+    "a part more": lambda m, n, v: m.add(P.Square(.4).next_to(m, P.UP)),
+    "a part less": lambda m, n, v: m.remove(m[0]),
+    "a number more": lambda m, n, v: m[1].add(number(v).next_to(m, P.DOWN)),
+    "a constant number that begins to change": lambda m, n, v: m[2].set_value(v.value),
+    "the edge it keeps": lambda m, n, v: setattr(n, "edge_to_fix", P.RIGHT),
+}
+
+
+@pytest.mark.parametrize("edit", EDITS.values(), ids=list(EDITS))
+def test_an_edit_after_a_read_changes_the_room_as_if_nothing_had_been_read(edit) -> None:
+    """A room is worked out again where, and only where, something it rests on was edited."""
+    def box(first):
+        v = P.ValueTracker(5.)
+        v.rate = P.ValueTracker(1.)
+        n = P.DecimalNumber(v.value * v.rate.value, value_range=(0, TOP), num_decimal_places=0, font_size=36)
+        m = P.VGroup(P.Text("Speed"), P.VGroup(P.Square(.3), n).arrange(P.RIGHT), P.DecimalNumber(3., value_range=(0, TOP))).arrange(P.RIGHT)
+        row = P.Flex(P.Square(1.), P.Flex(m, P.Text("next")), direction="column")
+        if first:
+            read(row), read(m), read(n)
+        edit(m, n, v)
+        parts = [x for x in m.get_family() if isinstance(x, (P.Text, P.Square, P.DecimalNumber))]
+        return [read(row), *map(read, parts), *(s[:4] for _, s in row[1].base_slots())]
+
+    np.testing.assert_allclose(box(True), box(False), atol=1e-6)
+
+
 def test_a_base_edit_after_a_play_is_refused_by_name() -> None:
     v = P.ValueTracker(5.)
     n = number(v)
