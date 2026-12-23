@@ -46,7 +46,8 @@ struct FrameData final {
   const TriangleIds& triangle_ids() const { return ids_; }
   // The draws whose triangles have numbers, in the numbers' order: the opaque ones, then those whose nearest surfaces are
   // engine.surfaces.front's, which are transparent, visible and lit: first those that fade, then those of glass
-  // (scene::Draw3::glass).
+  // (scene::Draw3::glass). They are numbered whether or not the frame's graph has such a node, so a view with any of them
+  // uploads a chunk or more for each; a graph that has the node later finds the numbers as they are.
   std::span<const std::uint32_t> numbered() const { return numbered_; }
   std::span<const std::uint32_t> front(bool glass) const { return glass ? numbered().subspan(glass_) : numbered().subspan(view3d.opaque.size(), glass_ - view3d.opaque.size()); }
 
