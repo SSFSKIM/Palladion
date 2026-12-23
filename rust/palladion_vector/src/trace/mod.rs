@@ -57,8 +57,8 @@ impl Default for Options<'_> {
     }
 }
 
-/// Pictures of up to 64 million pixels.
-const MOST: u64 = 1 << 26;
+/// Pictures of up to 32 million pixels: each takes some seventy bytes while it is worked on.
+const MOST: u64 = 32_000_000;
 
 fn read(file: &[u8]) -> Result<Decoded, String> {
     let kind = match file {
@@ -68,7 +68,7 @@ fn read(file: &[u8]) -> Result<Decoded, String> {
         [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "image/webp",
         _ => return Err("the picture is no PNG, JPEG, WebP or GIF file".into()),
     };
-    decode(kind, file, MOST).ok_or_else(|| "the picture can't be read, or has more than 64 million pixels".into())
+    decode(kind, file, MOST).ok_or_else(|| "the picture can't be read, or has more than 32 million pixels".into())
 }
 
 /// A rectangle of a picture.

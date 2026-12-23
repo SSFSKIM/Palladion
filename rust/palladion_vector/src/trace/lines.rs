@@ -204,9 +204,17 @@ fn joined(lines: Vec<Line>) -> Vec<Line> {
             (i, e, p, d)
         })
         .collect();
+    // By squares as wide as a gap may be: what is farther than the next square need not be looked at.
+    let square = 5.0 * lines.iter().map(|l| l.width).fold(0.0, f64::max) + 4.0;
+    let cell = |p: Point| ((p.x / square).floor() as i32, (p.y / square).floor() as i32);
+    let mut near: std::collections::HashMap<(i32, i32), Vec<usize>> = std::collections::HashMap::new();
     let mut found = Vec::new();
     for (k, a) in ends.iter().enumerate() {
-        for b in &ends[..k] {
+        let (x, y) = cell(a.2);
+        let around = (-1..=1).flat_map(|j| (-1..=1).map(move |i| (x + i, y + j)));
+        let others: Vec<usize> = around.filter_map(|c| near.get(&c)).flatten().copied().collect();
+        near.entry((x, y)).or_default().push(k);
+        for b in others.iter().map(|&b| &ends[b]) {
             let (la, lb) = (&lines[a.0], &lines[b.0]);
             let gap = b.2 - a.2;
             let far = gap.hypot();
