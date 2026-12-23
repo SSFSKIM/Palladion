@@ -104,6 +104,15 @@ std::string mesh_data_problem(std::span<const std::uint8_t> bytes) {
   return ok ? std::string() : "is malformed (counts, or an index past its vertices)";
 }
 
+std::string image_data_problem(std::span<const std::uint8_t> bytes) {
+  const auto* image = verified<S::ImageData>(bytes);
+  if (!image) return "is not an ImageData buffer";
+  const std::uint64_t w = image->width(), h = image->height(), pixels = image->pixels() ? image->pixels()->size() : 0;
+  if (w == 0 || h == 0 || pixels == 0 || pixels / 4 / w != h || pixels != w * h * 4)
+    return "holds " + std::to_string(pixels) + " bytes for " + std::to_string(w) + " x " + std::to_string(h) + " pixels of four";
+  return {};
+}
+
 bool check_sampled_expressions(const S::ScenePackage& package, std::uint32_t count,
                                const std::function<std::span<const std::uint8_t>(std::uint32_t)>& resource,
                                ir::Diagnostics& diagnostics) {
@@ -222,6 +231,8 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
       }
     } else if (const S::Surface* s = n.kind_as_Surface()) {
       if (const auto* m = s->source_as_MeshResource()) check(m->data(), "mesh", mesh_data_problem);
+    } else if (const S::ImagePaint* image = n.kind_as_ImagePaint()) {
+      check(image->data(), "image", image_data_problem);
     }
   }
   return ok;

@@ -268,11 +268,11 @@ bool painted(S::Draw2DT& d, const EvaluatedNode& n, const NodePrep& p, S::Proper
     return true;
   };
   if (p.part == S::Part::Clip) return solid({}, 1);  // its paint shows nowhere, so it is always the same one
-  const std::optional<EvaluatedGradient>* use =
+  const std::optional<EvaluatedPaint>* use =
       n.paints ? (color == S::PropertyId::FillColor ? &n.paints->fill : &n.paints->stroke) : nullptr;
   if (!use || !*use) return solid(n[color], alpha);
-  using K = EvaluatedGradient::Kind;
-  const EvaluatedGradient& g = **use;
+  using K = EvaluatedPaint::Kind;
+  const EvaluatedPaint& g = **use;
   if (g.kind == K::None) return false;
   if (g.kind == K::Solid) return solid(g.color, f32(g.color[3] * alpha));
   auto out = std::make_unique<S::GradientPaintT>();
@@ -474,7 +474,7 @@ class Realizer {
     };
     std::stable_sort(order.begin(), order.end(), [&](std::uint32_t a, std::uint32_t b) { return key(a) < key(b); });
     for (std::uint32_t i : order) {
-      if (!steps_.node(k, i).visible) continue;
+      if (prep(i).part == S::Part::Source || !steps_.node(k, i).visible) continue;
       emit(i);
       paint(k, prep(i).children, emit);
     }
@@ -1496,6 +1496,11 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
   if (!impl_->grid.frame_in_range(frame)) {
     diagnostics.add(ir::code("SNAPSHOT_INVALID"),
                     "frame " + std::to_string(frame) + " is outside the Flicks range: its span does not fit in int64");
+    return std::nullopt;
+  }
+  if (impl_->pictures) {
+    diagnostics.add(ir::code("PAINT_UNSUPPORTED"),
+                    "a FrameSnapshot holds no SoftPicture and no ImagePaint; the frame program (cpp/scene) describes this package's frames");
     return std::nullopt;
   }
   // A spring or morph without its bake that the frame reaches (EvaluatorOptions::defer_missing_bakes).

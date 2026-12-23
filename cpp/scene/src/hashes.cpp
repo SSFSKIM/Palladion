@@ -48,6 +48,16 @@ void draw2_parts(Encoder& e, const Draw2& d) {
     e.raw(g.place.data(), sizeof g.place).raw(g.from.data(), sizeof g.from).raw(g.to.data(), sizeof g.to);
     e.raw(&g.from_radius, sizeof g.from_radius).raw(&g.to_radius, sizeof g.to_radius);
   }
+  if (d.picture) {
+    const PictureUse& u = *d.picture;
+    e.hash(u.soft ? u.soft->hash : u.image).u8(picture_byte(u)).raw(u.place.data(), sizeof u.place);
+  }
+}
+
+void groups_parts(Encoder& e, std::span<const DrawGroup> groups) {
+  e.count(groups);
+  for (const auto& [first, last, mask_first, mask, clipped, isolate, blend, opacity] : groups)  // each field by name
+    e.u32(first).u32(last).u32(mask_first).u8(std::uint8_t(mask)).present(clipped).present(isolate).u8(std::uint8_t(blend)).f32(opacity);
 }
 
 }  // namespace
@@ -64,6 +74,20 @@ Bytes draw2_encoding(const Draw2& d) {
 Hash draw2_hash(const Draw2& d, Bytes* preimage) {
   Encoder e(kDraw2Domain, preimage);
   draw2_parts(e, d);
+  return e.done();
+}
+
+Hash picture_content_hash(const PictureContent& c, Bytes* preimage) {
+  Encoder e(kPictureContentDomain, preimage);
+  groups_parts(e, c.groups);
+  e.hash(draw2_list_hash(kDraw2ListDomain, c.draws.size(),
+                         [&](std::size_t r, std::uint8_t* out) { return encode_draw2(c.draws[r], out); }));
+  return e.done();
+}
+
+Hash soft_picture_hash(const SoftPicture& p, Bytes* preimage) {
+  Encoder e(kSoftPictureDomain, preimage);
+  e.hash(p.content ? p.content->hash : Hash{}).raw(p.sigma.data(), sizeof p.sigma).u8(std::uint8_t(p.light)).present(p.alpha);
   return e.done();
 }
 
@@ -175,9 +199,7 @@ Hash overlay_step_hash(const std::optional<OverlayHeader>& header, const Hash& l
   e.u8(std::uint8_t((header ? 1 : 0) | (base ? 2 : 0) | (groups.empty() ? 0 : 4)));
   if (header) e.raw(header->transform.data(), sizeof header->transform).raw(&header->stroke_scale, sizeof(double));
   if (base) e.f32s(*base);
-  if (!groups.empty()) e.count(groups);
-  for (const auto& [first, last, mask_first, mask, clipped, isolate, blend, opacity] : groups)  // each field by name
-    e.u32(first).u32(last).u32(mask_first).u8(std::uint8_t(mask)).present(clipped).present(isolate).u8(std::uint8_t(blend)).f32(opacity);
+  if (!groups.empty()) groups_parts(e, groups);
   e.hash(list);
   return e.done();
 }

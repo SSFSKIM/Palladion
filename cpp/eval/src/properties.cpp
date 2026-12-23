@@ -58,6 +58,7 @@ constexpr PropertyInfo kRows[] = {
     {P::HorizonColor, "horizon_color", 3, {1, 1, 1}},
     {P::GroundColor, "ground_color", 3, {1, 1, 1}},
     {P::LayerOpacity, "layer_opacity", 1, {1}},
+    {P::BlurSigma, "blur_sigma", 2, {0, 0}},
 };
 
 constexpr bool in_order() {

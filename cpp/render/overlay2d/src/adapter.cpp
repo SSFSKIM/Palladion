@@ -119,6 +119,7 @@ void display_list(const scene::OverlayStep& step, std::uint32_t index, const sce
     }
     const scene::Draw2& d = composed ? *composed : *record;
     const std::string at = step_at + ".draws[" + std::to_string(di++) + "]";
+    if (d.picture) fail(at, "is painted by a picture; Tier 0 draws solid paints only");
     if (d.gradient) fail(at, "is painted by a gradient; Tier 0 draws solid paints only");
     if (d.blend != schema::BlendMode::Normal)
       fail(at, std::string("blends by ") + schema::EnumNameBlendMode(d.blend) + "; Tier 0 draws Normal alone");

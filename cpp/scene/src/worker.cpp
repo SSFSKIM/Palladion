@@ -194,21 +194,24 @@ Stale stale_at(const OpenedScene::Impl& o, std::int64_t frame) {
       case eval::EvalStep::Kind::Paint: st.paint[step.node] = 1; break;
       case eval::EvalStep::Kind::Geometry: st.geometry[step.node] = 1; break;
       case eval::EvalStep::Kind::Gradient: st.gradient[step.node] = 1; break;
+      case eval::EvalStep::Kind::Content: break;  // it computes nothing
     }
   }
   for (std::size_t r = 0; r < reads; ++r) st.read[r] = st.read[r] && !taken[r];
   return st;
 }
 
-bool same_paint(const std::optional<eval::EvaluatedGradient>& a, const std::optional<eval::EvaluatedGradient>& b) {
+bool same_paint(const std::optional<eval::EvaluatedPaint>& a, const std::optional<eval::EvaluatedPaint>& b) {
   if (!a || !b) return !a && !b;
   const auto bits = [](const auto& x, const auto& y) {
     return x.size() == y.size() && std::memcmp(x.data(), y.data(), sizeof(x[0]) * x.size()) == 0;
   };
-  static_assert(sizeof(eval::EvaluatedGradient::Stop) == 5 * sizeof(double));
+  static_assert(sizeof(eval::EvaluatedPaint::Stop) == 5 * sizeof(double));
   return a->kind == b->kind && bits(a->color, b->color) && bits(a->stops, b->stops) && a->spread == b->spread &&
          a->interpolation == b->interpolation && a->premultiplied == b->premultiplied && bits(a->place, b->place) &&
-         bits(a->from, b->from) && bits(a->to, b->to);
+         bits(a->from, b->from) && bits(a->to, b->to) && a->source == b->source && bits(a->sigma, b->sigma) &&
+         std::bit_cast<std::uint64_t>(a->alpha) == std::bit_cast<std::uint64_t>(b->alpha) && a->tinted == b->tinted &&
+         a->inverse == b->inverse && a->pixelated == b->pixelated && a->image == b->image && a->size == b->size;
 }
 
 /// The first difference between a scene a worker ran steps in (`a`) and the scene evaluated in
@@ -296,6 +299,7 @@ struct Worker::State {
   detail::Clock clock;
   std::vector<detail::Kept> kept;
   detail::Kept none;  // a package in which nothing varies: no node to keep
+  std::vector<detail::KeptPicture> pictures;  // by OpenedScene::Impl::picture_slot
   std::vector<std::uint32_t> inline_guess;  // the resources under path operations the last frame drew inline
   std::vector<std::uint32_t> rerun;
   std::vector<std::uint32_t> fresh;  // the steps a scene copied from the resident scene runs
@@ -405,6 +409,10 @@ struct Worker::State {
     // every description holds this to the oracle (AFrameWhereOnlyARankMovesKeepsItsRecords).
     if (step.kind == eval::EvalStep::Kind::Property && (step.property == P::ZIndex || step.property == P::PaintRank)) {
       if (const std::int32_t m = o.mover_at[i]; m >= 0) clock.movers[std::size_t(m)].dirty = true;
+      return;
+    }
+    if (step.kind == eval::EvalStep::Kind::Content) {  // the picture of the node shows something else now
+      clock.content_at[std::size_t(o.picture_slot[i])] = clock.advance;
       return;
     }
     // Nor does a fade of what a node draws as one: the step's groups hold it, made again at every walk.
@@ -547,6 +555,7 @@ struct Worker::State {
       clock.unkeyed_step.assign(o.geometry_slots, 0);
       clock.unkeyed_at.assign(o.geometry_slots, 0);
       clock.local_at.assign(o.owned.size(), 0);
+      clock.content_at.assign(o.picture_slots, 0);
       clock.movers.assign(o.movers.size(), {});
       ++counts.scene_copies;
       o.varies->needed(t, fresh);  // every step something present at t needs
@@ -798,6 +807,8 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
     ctx.stretch_bound = s.stretch_bound;
     ctx.full = full;
     ctx.clock = &s.clock;
+    if (s.pictures.size() < o.picture_slots) s.pictures.resize(o.picture_slots);
+    ctx.pictures = s.pictures;
     ctx.inline_guess = &s.inline_guess;
     detail::Writer w(o, m, step, times, ctx);
     auto d = w.run(std::move(hold));
@@ -823,7 +834,9 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
       for (const SkyValue& v : d->scene3->sky.values) ok = ok && ir::finite_light(v);
       for (const Vec3& v : d->scene3->fill.values) ok = ok && ir::finite_light(v);
       ok = ok && w.overlay_finite();  // every overlay record's, checked where it was written
-      if (!ok) {
+      if (!ok && o.e->pictures) {  // no snapshot holds them, to name the field
+        own.add(ir::code("SNAPSHOT_INVALID"), "frame " + std::to_string(frame) + ": a transform, a gradient or a picture as paint (its place, its blur or what it shows) is not finite");
+      } else if (!ok) {
         const std::vector<std::uint8_t> bytes = to_snapshot(*d);
         const ir::Diagnostics invalid = ir::validate_snapshot(bytes, shutter.steps, ir::producer_snapshot_checks());
         for (const ir::Diagnostic& x : invalid.items())
@@ -834,18 +847,22 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
   }
   if (ir::self_check()) {
     // The oracle (D4): the opened scene's own evaluator, its bytes and its refusal.
+    // A package with pictures has no snapshots: the description's oracle alone.
+    const bool pictures = o.e->pictures;
     ir::Diagnostics want_d;
-    const auto want = ev.snapshot(frame, shutter, want_d);
-    if (!want != !out || messages(want_d) != messages(own))
+    const auto want = pictures ? std::nullopt : ev.snapshot(frame, shutter, want_d);
+    if (!pictures && (!want != !out || messages(want_d) != messages(own)))
       defect(frame, shutter.steps,
              std::string("refused ") + (out ? "by the snapshot only" : (want ? "by N1 only" : "by both, differently")) +
                  "\nN1:\n" + messages(own) + "snapshot:\n" + messages(want_d));
-    if (out && want) {
-      // Against production: byte for byte, or after composing where a draw is in view (D18).
-      const detail::Comparison c = detail::compare_with_production(*out, *want, shutter.steps, o.view_depth);
-      if (!c.difference.empty()) defect(frame, shutter.steps, c.difference);
-      s_->counts.composed_values += c.composed;
-      s_->counts.largest_composed_ratio = std::max(s_->counts.largest_composed_ratio, c.largest_ratio);
+    if (out && (want || pictures)) {
+      if (want) {
+        // Against production: byte for byte, or after composing where a draw is in view (D18).
+        const detail::Comparison c = detail::compare_with_production(*out, *want, shutter.steps, o.view_depth);
+        if (!c.difference.empty()) defect(frame, shutter.steps, c.difference);
+        s_->counts.composed_values += c.composed;
+        s_->counts.largest_composed_ratio = std::max(s_->counts.largest_composed_ratio, c.largest_ratio);
+      }
       // Against the description's oracle (D4, D18): the same writer over the full evaluations with
       // nothing kept, equal byte for byte (its digest) and entity for entity.
       const auto oracle = describe_oracle(frame, shutter);

@@ -60,9 +60,11 @@ struct Path32 {
 std::shared_ptr<const Path32> make_path32(std::vector<std::uint8_t> verbs, std::vector<Vec2> points);
 
 /// A 2D draw's geometry: a PathData resource of the package by its package hash, or a
-/// generated Path32 by its hash (`path` then holds it; a resource holds no path).
+/// generated Path32 by its hash (`path` then holds it; a resource holds no path). Or the whole of the
+/// blurred picture that paints the draw, as far as it reaches: a fill with no edge of its own, which only the
+/// renderer can bound, since how far a blur narrower than a pixel reaches is the frame's (its hash is zero).
 struct GeometryRef {
-  enum class Kind : std::uint8_t { Resource = 0, Generated = 1 };
+  enum class Kind : std::uint8_t { Resource = 0, Generated = 1, Whole = 2 };
   Kind kind = Kind::Resource;
   Hash hash;
   std::shared_ptr<const Path32> path;
@@ -72,6 +74,7 @@ struct GeometryRef {
     const Hash h = p->hash;
     return {Kind::Generated, h, std::move(p)};
   }
+  static GeometryRef whole() { return {Kind::Whole, Hash{}, nullptr}; }
 };
 
 struct Stroke {
@@ -82,7 +85,7 @@ struct Stroke {
 };
 
 /// Paint2D's members, in the schema's order (a record's paint kind is the union tag less one).
-enum class PaintKind : std::uint8_t { Solid = 0, Linear = 1, Radial = 2 };
+enum class PaintKind : std::uint8_t { Solid = 0, Linear = 1, Radial = 2, Picture = 3 };
 
 /// A gradient's colours by place, sRGB-encoded with straight alpha, places in [0, 1] and never falling; two stops at one
 /// place are a hard edge. How the colours between two stops are found is part of it. Lists are shared by hash.
@@ -111,6 +114,34 @@ struct Gradient {
   double from_radius = 0, to_radius = 0;
 };
 
+struct PictureContent;
+
+/// A content blurred by a Gaussian (pictures.h makes one). Its name holds no camera and no placement, so a push, a turn
+/// or a move of what it paints is the same picture. `sigma`: the Gaussian's widths along the axes of the content's
+/// space, 0 for none. `light`: the values whose mean a blur takes, Encoded or Linear. `alpha`: it is wanted for its
+/// alpha alone; the colours that cannot be seen in it are then black and the light Encoded, so that contents that
+/// differ in colour share one picture.
+struct SoftPicture {
+  std::shared_ptr<const PictureContent> content;
+  std::array<double, 2> sigma{};
+  schema::Interpolation light = schema::Interpolation::Encoded;
+  bool alpha = false;
+  Hash hash;
+};
+
+/// A picture as a draw is painted with it: a blurred one, or an image of the package by its resource's hash, whose space
+/// is its pixels, x to the right and y down from its first corner. `place` takes the picture's space to the draw's
+/// geometry, whose transform follows. A blurred picture is clear past its reach; an image goes on as its outermost
+/// pixels.
+struct PictureUse {
+  std::shared_ptr<const SoftPicture> soft;  // null: an image
+  Hash image;                               // zero for a blurred one
+  Affine2d place{1, 0, 0, 1, 0, 0};
+  bool tinted = false;     // the draw's colour, times the picture's alpha; else the picture's own colours
+  bool inverse = false;    // of a tinted one: one less the alpha
+  bool pixelated = false;  // of an image: its pixels are squares, not smoothed
+};
+
 /// How a 2D draw places its points (D18), chosen by structure and never by what varies:
 /// `Direct`, its `transform` (a draw outside the view group, a card's); `InView`, its `placement`
 /// in the view group's coordinates in binary64 (the affine of Impl::relative to the group), the
@@ -137,9 +168,11 @@ struct Draw2 {
   std::optional<Stroke> stroke;
   double width_in_view = 0;
   PaintKind paint = PaintKind::Solid;
-  Vec4 color{};  // sRGB-encoded, straight alpha; under a gradient the alpha multiplies its colours', and the rest is zero
+  Vec4 color{};  // sRGB-encoded, straight alpha; under a gradient or a picture that is not tinted the alpha multiplies
+                 // its colours', and the rest is zero
   float opacity = 0;
-  std::shared_ptr<const Gradient> gradient;  // exactly where `paint` is one
+  std::shared_ptr<const Gradient> gradient;   // exactly where `paint` is one
+  std::shared_ptr<const PictureUse> picture;  // the same
   schema::BlendMode blend = schema::BlendMode::Normal;
   std::uint32_t entity = 0;
 };
@@ -274,6 +307,15 @@ struct DrawGroup {
     return ir::isolates(isolate, opacity, blend, mask);
   }
   bool operator==(const DrawGroup&) const = default;
+};
+
+/// Draws that show as one picture, in a space of their own (y up) that no camera enters: each is Direct, its transform
+/// taking its geometry there, and they lie on nothing. Their entities count for nothing. A draw may be painted by
+/// another picture. `hash` is over the draws and the groups.
+struct PictureContent {
+  std::vector<Draw2> draws;
+  std::vector<DrawGroup> groups;
+  Hash hash;
 };
 
 /// One shutter step's overlay section: its header, present exactly when the composition has a

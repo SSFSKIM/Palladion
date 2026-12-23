@@ -139,5 +139,29 @@ TEST(PackageGroups, AMaskMovesAndAFadeEnds) {
   }
 }
 
+// The shadow of a square moves with it, tinted and faded by half; a blur in place is its source, blurred.
+TEST(PackagePictures, AShadowFollowsItsSourceAndABlurInPlaceShowsItAlone) {
+  Art s;
+  const auto stage = s.group();
+  const auto shadow = s.whole_picture(stage, 0, 0.5);
+  const auto walker = s.group_at(stage, -4);
+  s.square(walker, {1, 0, 0});
+  s.paint_with(shadow, true, s.soft_picture(walker, {0.2, 0.2}, true), S::PaintUnit::User, std::array<double, 6>{1, 0, 0, 1, 3, 0});
+  s.base(shadow, P::FillColor, constant({0, 0, 1}));
+  s.t().root = s.frames(2);
+  s.tween(walker, P::Translation, s.t().root, constant({-4, 0, 0}), constant({-3, 0, 0}));
+  const auto badge = s.group_at(stage, 5);
+  const auto ink = s.part(s.square(badge, {0, 1, 0}), S::Part::Source);
+  s.whole_picture(badge, s.soft_picture(ink, {0.2, 0.2}));
+  const auto frames = drawn(s, 2);
+  ASSERT_EQ(frames.size(), 2u);
+  expect(frames[0], -4, {1, 0, 0, 1}, "the walker");
+  expect(frames[0], -1, {0, 0, 0.5, 0.5}, "its shadow, three to the right");
+  EXPECT_NEAR(frames[0].at(-2 + 1.0 / 45)[3], 0.25, 0.03) << "the shadow's edge";
+  expect(frames[1], -0.5, {0, 0, 0.5, 0.5}, "its shadow a frame on");
+  expect(frames[0], 5, {0, 1, 0, 1}, "the badge");
+  EXPECT_NEAR(frames[0].at(4 + 1.0 / 45)[1], 0.5, 0.06) << "the badge's edge";
+}
+
 }  // namespace
 }  // namespace palladion::render::coverage2d

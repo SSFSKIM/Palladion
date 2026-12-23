@@ -80,12 +80,17 @@ std::string text_and_paint(const flatbuffers::Vector<flatbuffers::Offset<S::Node
   const double width = eval::stroke_width(e);
   // Its own colour, or what the gradient it uses comes to.
   const auto paint = [&](S::PropertyId color, double opacity) -> std::string {
-    using K = eval::EvaluatedGradient::Kind;
+    using K = eval::EvaluatedPaint::Kind;
     const auto* use = !e.paints ? nullptr : color == S::PropertyId::FillColor ? &e.paints->fill : &e.paints->stroke;
     if (!use || !*use) return rgba(e[color], opacity);
-    const eval::EvaluatedGradient& g = **use;
+    const eval::EvaluatedPaint& g = **use;
     if (g.kind == K::None) return "null";
     if (g.kind == K::Solid) return rgba(g.color, g.color[3] * opacity);
+    if (g.kind == K::Soft)
+      return "{\"picture_of\": " + std::to_string(g.source) + ", \"blur\": [" + num(g.sigma[0]) + ", " + num(g.sigma[1]) +
+             "], " + (g.tinted ? "\"tint\": " + rgba(e[color], opacity * g.alpha) : "\"opacity\": " + num(opacity * g.alpha)) +
+             (g.inverse ? ", \"inverse\": true}" : "}");
+    if (g.kind == K::Image) return "{\"image\": \"" + g.image.hex() + "\", \"opacity\": " + num(opacity) + "}";
     return std::string("{\"gradient\": \"") + (g.kind == K::Radial ? "radial" : "linear") + "\", \"opacity\": " + num(opacity) + "}";
   };
   o += ", \"fill\": " + (eval::fill_shows(e[S::PropertyId::FillOpacity][0])

@@ -15,12 +15,19 @@ namespace palladion::eval {
 class GroupRuns {
  public:
   explicit GroupRuns(const SceneEvaluator::Impl& e) : e_(e), runs_(e.grouped.size()) {}
+  /// The groups of the picture of node `source` alone (package.fbs SoftPicture): those from the source down, itself
+  /// without its fade and its blend mode, which are no part of its picture.
+  GroupRuns(const SceneEvaluator::Impl& e, std::uint32_t source) : GroupRuns(e) {
+    source_ = source;
+    const std::int32_t up = e.nodes[source].parent;
+    if (!e.group_of.empty()) stop_ = up < 0 ? -1 : e.group_of[std::size_t(up)];
+  }
 
   /// The next `count` draws of the list are of nodes whose innermost group is `group` (Impl::group_of).
   void add(std::int32_t group, std::uint32_t count) {
     if (count == 0) return;
     const std::uint32_t last = at_ + count;
-    for (std::int32_t g = group; g >= 0; g = e_.group_up[std::size_t(g)]) {
+    for (std::int32_t g = group; g >= 0 && g != stop_; g = e_.group_up[std::size_t(g)]) {
       Run& r = runs_[std::size_t(g)];
       if (r.last == 0) r.first = at_;
       r.last = last;
@@ -52,11 +59,13 @@ class GroupRuns {
         mask_first = m.last ? m.first : r.last;  // one that draws nothing hides the group
       }
       const double v = node(e_.grouped[g])[schema::PropertyId::LayerOpacity][0];
-      const float opacity = float(v > 0 ? (v < 1 ? v : 1) : 0);
+      const bool source = e_.grouped[g] == source_;
+      const float opacity = source ? 1.0f : float(v > 0 ? (v < 1 ? v : 1) : 0);
+      const schema::BlendMode blend = source ? schema::BlendMode::Normal : p.blend;
       const schema::MaskKind mask = masked ? p.mask_kind : schema::MaskKind::None;
       const bool clipped = clip && clip->last != 0;
-      if (!clipped && !ir::isolates(p.isolate, opacity, p.blend, mask)) continue;
-      out.emplace_back(r.first, r.last, mask_first, mask, clipped, p.isolate, p.blend, opacity);
+      if (!clipped && !ir::isolates(p.isolate, opacity, blend, mask)) continue;
+      out.emplace_back(r.first, r.last, mask_first, mask, clipped, p.isolate, blend, opacity);
     }
     return out;
   }
@@ -68,6 +77,8 @@ class GroupRuns {
   const SceneEvaluator::Impl& e_;
   std::vector<Run> runs_;
   std::uint32_t at_ = 0;
+  std::uint32_t source_ = 0xFFFFFFFFu;
+  std::int32_t stop_ = -1;
 };
 
 }  // namespace palladion::eval
