@@ -42,7 +42,7 @@
 #include "palladion/graph/exec.h"
 #include "palladion/graph/registry.h"
 #include "palladion/graph/today.h"
-#include "palladion/render/loop/sink.h"
+#include "palladion/render/loop/row_hashes.h"
 
 namespace palladion::render::loop {
 
@@ -95,7 +95,7 @@ std::uint64_t row_cells_bytes(std::uint32_t width, std::uint32_t height);
 graph::SlotTemplate row_cells_slot();
 graph::Judgement judge_row_cells(std::uint32_t point, std::span<const std::span<const std::byte>> words);
 inline constexpr std::uint32_t kRowCellPairs = kRowCell[1] / 2;
-/// The hash of each band of kRowBand rows (sink.h), from the cells' words. Cheap enough for a completion's hook: a sum.
+/// The hash of each band of kRowBand rows (row_hashes.h), from the cells' words. Cheap enough for a completion's hook: a sum.
 RowHashes fold_row_cells(std::span<const std::byte> cells, std::uint32_t width, std::uint32_t height);
 
 /// The matrix's rows in codes, as the present Converter's rows() makes them from kVideoTags (BT.709, limited range):
