@@ -44,7 +44,7 @@ uint rgba8Word<P : IPicture>(P picture, uint2 xy) {
 
 // ---- The conversion (shaders/media/convert.slang's codes) -----------------------------------------------------------
 
-// The matrix's rows in codes, as Converter's rows() makes them (kVideoTags: BT.709, limited range): a code is the row
+// The matrix's rows in codes, as Converter's rows() makes them (videoTags: BT.709, limited range): a code is the row
 // applied to R'G'B' (rowOf), rounded and clamped to 0..255.
 struct VideoRows {
     float4 yRow;
