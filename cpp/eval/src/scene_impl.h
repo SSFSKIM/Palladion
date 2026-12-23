@@ -339,9 +339,15 @@ struct NodePrep {
   /// of the polyline at each instant (run_geometry), its local bounds the whole polyline's.
   std::shared_ptr<const TrailPrep> trail;
 
-  /// The gradients its fill and stroke use (package.fbs PaintUse), and whether one lies in the node's box.
+  /// The definitions its fill and stroke use (package.fbs PaintUse), and whether one lies in the node's box.
   struct PaintPrep {
-    std::uint32_t node = 0;            // the gradient
+    std::uint32_t node = 0;            // the definition
+    bool soft = false, image = false;  // a SoftPicture, an ImagePaint; else a gradient
+    std::uint32_t source = 0;          // a SoftPicture's
+    std::int32_t common = -1;          // the nearest node above both, or the user where it holds the source; -1 for none
+    bool tinted = false, inverse = false, pixelated = false;
+    ir::Hash data;                     // an ImagePaint's
+    std::array<std::uint32_t, 2> size{};
     std::vector<std::uint32_t> stops;  // its GradientStop nodes
     bool radial = false, box = false, premultiplied = false;
     S::Spread spread = S::Spread::Pad;
@@ -350,6 +356,9 @@ struct NodePrep {
   };
   std::shared_ptr<const PaintPrep> fill_paint, stroke_paint;
   bool uses_paint() const { return fill_paint || stroke_paint; }
+  /// A SoftPicture names it; it is a Source or lies under one, so no frame paints it; it is a path without a source,
+  /// filled with a whole SoftPicture.
+  bool pictured = false, sourced = false, whole = false;
   bool in_paint_box() const { return (fill_paint && fill_paint->box) || (stroke_paint && stroke_paint->box); }
   S::BlendMode blend = S::BlendMode::Normal;
   /// The groups (package.fbs Node.part, isolate, blend, mask_kind; groups.h). `picture`: what the node and its subtree
@@ -398,6 +407,12 @@ bool gradient_follows(const NodePrep& p, bool geometry, Any&& any) {
   }
   return false;
 }
+
+/// What a Content step, or a Gradient step whose node paints with a SoftPicture, waits for: the steps (places in
+/// Impl::order), and the nodes whose place a layout pose or a travel may move, which no step holds.
+struct PictureWaits {
+  std::vector<std::uint32_t> steps, placed;
+};
 
 /// The scene the step functions run in (run_step, run_geometry, both take_reads, relative,
 /// base_value, subtree_box, and track_value, take_in_force and warp_at, which pass it on): a
@@ -687,6 +702,14 @@ struct SceneEvaluator::Impl {
   // the package has reads or a Geometry track.
   std::optional<ClipGraph> clip_graph;
   std::vector<std::int32_t> order_of;
+  /// Per step of `order`, its place in `picture_waits`, or -1; empty in a package without a SoftPicture in use.
+  std::vector<std::int32_t> picture_waits_at;
+  std::vector<PictureWaits> picture_waits;
+  const PictureWaits* waits_for_picture(std::size_t s) const {
+    return picture_waits_at.empty() || picture_waits_at[s] < 0 ? nullptr : &picture_waits[std::size_t(picture_waits_at[s])];
+  }
+  /// A node paints with a SoftPicture or an ImagePaint, which no FrameSnapshot holds.
+  bool pictures = false;
   // Scenes the computations of captures.h run their steps in, reused: a free one
   // has every node blank and no read taken.
   struct Scratch {

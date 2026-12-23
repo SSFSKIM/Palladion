@@ -215,7 +215,7 @@ Ink::Ink(const eval::SceneEvaluator& evaluator, const S::Composition& c)
     if (const auto* props = nodes_[i]->properties())
       for (const S::Property* p : *props)
         if (layer(p->id())) thinned_[i] = 1;
-    if (nodes_[i]->part() != S::Part::Content && nodes_[i]->parent() >= 0) thinned_[std::size_t(nodes_[i]->parent())] = 1;
+    if (!eval::takes_room(nodes_[i]->part()) && nodes_[i]->parent() >= 0) thinned_[std::size_t(nodes_[i]->parent())] = 1;
   }
   for (std::uint32_t i = 0; i < thinned_.size(); ++i)  // parents precede children
     if (nodes_[i]->parent() >= 0 && thinned_[std::size_t(nodes_[i]->parent())]) thinned_[i] = 1;
@@ -226,9 +226,10 @@ double Ink::hiding(const eval::EvaluatedScene& s, std::uint32_t i) const {
   if (thinned_[i]) return 0;
   double thinnest = 1;
   if (n.paints && n.paints->fill) {
-    const eval::EvaluatedGradient& g = *n.paints->fill;
-    if (g.kind == eval::EvaluatedGradient::Kind::None) return 0;
-    if (g.kind == eval::EvaluatedGradient::Kind::Solid) thinnest = g.color[3];
+    const eval::EvaluatedPaint& g = *n.paints->fill;
+    if (g.kind == eval::EvaluatedPaint::Kind::None) return 0;
+    if (g.kind == eval::EvaluatedPaint::Kind::Soft || g.kind == eval::EvaluatedPaint::Kind::Image) return 0;  // it may be clear anywhere
+    if (g.kind == eval::EvaluatedPaint::Kind::Solid) thinnest = g.color[3];
     for (const auto& stop : g.stops) thinnest = std::min(thinnest, stop.color[3]);
   }
   return n.opacity * n[S::PropertyId::FillOpacity][0] * thinnest;

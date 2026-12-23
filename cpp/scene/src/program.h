@@ -237,6 +237,17 @@ class Varies {
   std::vector<std::int32_t> node_slot_;  // per node: its place among the nodes with a step of ever_, or -1
   std::uint32_t node_slots_ = 0;
   void index_nodes();
+  /// What a Content step or a Gradient step that paints with a SoftPicture follows (eval PictureWaits): the slots of
+  /// ever() before it, and the nodes a layout pose or a travel may move. Per slot its place in `follows_`, or -1; empty
+  /// without one.
+  struct Follows {
+    std::vector<std::uint32_t> slots, placed;
+  };
+  std::vector<Follows> follows_;
+  std::vector<std::int32_t> follows_at_;
+  const Follows* follows(std::uint32_t slot) const {
+    return follows_at_.empty() || follows_at_[slot] < 0 ? nullptr : &follows_[std::size_t(follows_at_[slot])];
+  }
   std::vector<Change> changes_;
   bool always_ = false;
   void join_changes();
@@ -575,6 +586,10 @@ struct OpenedScene::Impl {
   /// to its node), which the comparison with production's world scales its bound by (compare.h);
   /// 0 for an entity not in view.
   std::vector<std::uint32_t> view_depth;
+  /// Per node a SoftPicture names: its place among them, by which a worker keeps its picture's content; else -1. Empty in
+  /// a package without one.
+  std::vector<std::int32_t> picture_slot;
+  std::uint32_t picture_slots = 0;
   /// Per node: its place among the nodes whose geometry step goes through the worker's memo (a
   /// source whose input list N1 states: D7), or -1.
   std::vector<std::int32_t> geometry_slot;
