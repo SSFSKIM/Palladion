@@ -116,7 +116,7 @@ A worker's state and work follow the nodes that can vary in what a draw writes o
 - **The geometry memo** holds a step's whole effect on the scene but the world bounds, keyed by everything `run_geometry` reads. For a curve the key holds the sampling tolerance's exponent and not the world, so `curve_exponent` stays bit-identical to `run_geometry`'s computation: the same operations in the same order, under the build's `-ffp-contract=off`. It admits a curve not under a box read in a frame (there `run_geometry` can take the stretch from the locals, which the key does not mirror), a per-instant `ExprPath`, a morph, a trim or dash, none warped (`open.cpp` has the whole condition); any other source runs as it is. Each listed input has a fixture in which only it changes. The memo is asked before the step runs, because the evaluator's own last sampling sits behind a mutex that workers at different instants would contend for.
 - **A redraw slot (a `PathChoice` node) is not admitted.** Whoever admits it lands the admission together with the stepped class and change list of the redraw carry (Outcomes), with a fixture whose only change between two instants is the slot's `Choice`.
 - **Resident slots** (records, constant geometry, runs of records) are made at first use by whichever worker gets there first, published by compare-and-swap, immutable while held, read without a lock, and emptied by a control that replaces their generation.
-- **The pin (`NX1`).** A description holds shared ownership of the opened scene, of the generation it was made from and of every block and generated output it references. Holding the description is the pin; eviction drops only the cache's own reference.
+- **The pin (`NX1`).** A description holds shared ownership of the opened scene, of the generation it was made from, of its frame's block (`D20`) and of every kept record and memo's output it references. Holding the description is the pin; eviction drops only the cache's own reference.
 - **A later-frame describe performs no atomic read-modify-write on a line shared between workers and copies no `shared_ptr` per shutter step.** Each worker makes its own hold on a generation, and the description's one pin is a reference to it. The shared count cost 2.6 times a frame per lane at 16 threads and 5.2 at 64. A generation is not kept alive by workers that are not describing.
 
 ### D8: opening
@@ -165,6 +165,8 @@ A record is written again only when a step it reads ran in an advance since it w
 - for a lattice and an own draw, `G`'s transform;
 - `K5.d`'s predicate, and a clipped curve's cut inputs;
 - whether the frame draws a resource under path operations by its hash, which holds only when every shutter step draws it so. The writer guesses that set, and writes the frame again when it finds another: the guess decides only the work.
+
+A record in a frame's block is kept only from that frame's successor in the worker, which moves it out (`D20`).
 
 A rank's step writes no record. A step may take the record of the step before it (adoption) when that record passes the same test at this step. Its plain form comes with it, and like a rewrite this invalidates its stretch's maximum (`D19`).
 
@@ -228,6 +230,17 @@ The table covers `cpp/eval` and `cpp/scene`, the only code that can reach a work
 - **A node's plain piece and its exact piece have different identities** in the kept list. With one identity, a node that goes from exact to plain at equal size would reuse a stale group hash.
 - **The walk for a scene with no inexact node is written apart** (`overlay_step_exact`), so such a scene pays nothing for this decision. One templated walk moved the inlined body out of line and gave the gain back. `Kept::Node`'s size is held by a `static_assert`, since every walk strides it.
 
+### D20: a frame's records live in one block
+
+What a frame writes for each shape (its changed records, their generated paths, the gradient or picture that paints each, the overlay steps' orders) goes into one block, bumped from front to back, which the description pins and which goes back whole to the worker that made it when the last holder lets go (`frame_block.h`). Why: a frame of 950 changing shapes made about 10 small allocations a shape on one thread and freed them on another. On `raindrop` that was 40% of a described frame's CPU time, most of it the cold memory each piece came back as and not the allocator's own work.
+
+- **Nothing kept holds a frame's block.** The first later frame that keeps a record moves it, with its generated path, to memory of its own, where it stays for as long as it is kept. The worker holds its last frame's block until its next frame is written, since the move reads it. A record says whose memory it is in by that frame's serial, and one in an older block (its node was hidden since) counts as not written. A memo's outputs, the generation's, a stop list and a blurred picture are never in a block: what shares one holds it, and is destroyed when the block is let go.
+- **A pointer into a block holds nothing** (`holds_nothing`, `description.h`). So a consumer that wants a record's path or paint past its description copies what it points at (`Path32`, whose copy owns its arrays, `Gradient`, `PictureUse`): a copy of the `Draw2` alone is not enough.
+- **What a frame makes once, or once a step, stays on the heap:** its view, its 3D section with the light, a step's groups. Those are a few allocations whatever the frame shows. The 3D draws each hold vectors of their own and would gain as the 2D records did; no film we have shows enough of them.
+- **The bound.** Blocks held by frames and blocks kept for reuse are counted apart (`WorkerCounts::blocks`). A worker keeps 8 spare blocks and 64 MB at most, the last let go first, and a block four times too large for its last two frames is made again smaller. Blocks belong to the worker and not to the scene, so taking one writes no line another worker writes (`D7`).
+- **The address sanitizer** sees what no frame has taken as out of bounds, so the corpus under `unit-sanitize` finds a read past a frame's life.
+- **Refused:** a pool of records, each reused with its arrays (it keeps a count and a visit per record when a frame is let go, and scatters a frame's records over memory); a block that kept records pin (one record that holds still would hold every other record of its frame).
+
 ## Contracts (`NX1`, `NX2`, `NX9`)
 
 Read by `N3`, `N4`, `N5`, `C2`, `C4` and `C5`. A change to one is an epoch change and goes through the composite's writer.
@@ -236,7 +249,7 @@ Read by `N3`, `N4`, `N5`, `C2`, `C4` and `C5`. A change to one is an epoch chang
 
 **Sections.** The view; the 3D scene; one content section per in-world card; one overlay section per shutter step. A boundary is semantic, never a grouping the engine chose. Overlay steps collapse to one exactly when their hashes are all equal. A `C2` isolated group enters as a leaf of its own kind in the list that holds it, under a new domain string, and a later record kind the same way.
 
-**An overlay step's order is not its own.** `OverlayStep::draws` is a span over an order the step's blocks hold; steps that differ only by the camera share one, and a resident overlay's is shared with every frame. Hold the `FrameDescription` until its frame completes, and read sections, spans and draw pointers only while it is held: the resident records a step points into are pinned by the description alone, so keeping a step, even by `shared_ptr`, does not keep them alive. A step copied out of a description owns nothing, and a cache over steps is keyed by hash value and never by address.
+**An overlay step's order is not its own.** `OverlayStep::draws` is a span over an order that the step's blocks or the frame's block hold; steps that differ only by the camera share one, and a resident overlay's is shared with every frame. Hold the `FrameDescription` until its frame completes, and read sections, spans and draw pointers only while it is held: the resident records a step points into, and those written for the frame, are pinned by the description alone (its generation, its block: `D20`), so keeping a step, a record or a path, even by `shared_ptr`, does not keep them alive. A step copied out of a description owns nothing, and a cache over steps is keyed by hash value and never by address.
 
 **Hashes (`NX2`).** BLAKE3-256. `H(domain, parts…)` hashes the domain string behind its length as 8 little-endian bytes, then the parts in order: `u8`; `u32` and `u64` little-endian; `f32` and `f64` by their bytes, nothing normalised; an enum or a bool as `u8`; a hash as its 32 bytes; `opt(x)` a presence byte and then `x`; `vec(x)` a `u64` count and then the elements. The encoder is public (`encoder.h`), so nobody writes a second one. **A domain string never changes meaning: a hash whose form changes takes a new string.** Goldens fix each one.
 

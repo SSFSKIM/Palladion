@@ -85,16 +85,19 @@ std::array<double, 6> rebased(std::array<double, 6> m, std::array<double, 2> q0)
   return m;
 }
 
-/// An InlinePath, narrowed, as a generated Path32.
-std::optional<GeometryRef> generated(S::InlinePathT g) {
+/// An InlinePath, narrowed, as a generated Path32: in `block` where one is given, else on the heap.
+std::optional<GeometryRef> generated(const S::InlinePathT& g, FrameBlock* block = nullptr) {
   if (g.verbs.empty()) return std::nullopt;
+  if (block) return GeometryRef::generated(make_path32(*block, g));
   std::vector<Vec2> points;
   points.reserve(g.points.size());
   for (const S::Vec2f& p : g.points) points.push_back({p.x(), p.y()});
-  return GeometryRef::generated(make_path32(std::move(g.verbs), std::move(points)));
+  return GeometryRef::generated(make_path32(g.verbs, points));
 }
 /// A narrowed InlinePath (frame_snapshot.cpp narrowed_path) as a generated Path32.
-std::optional<GeometryRef> generated(const eval::EvaluatedPath& path) { return generated(eval::narrowed_path(path)); }
+std::optional<GeometryRef> generated(const eval::EvaluatedPath& path, FrameBlock* block = nullptr) {
+  return generated(eval::narrowed_path(path), block);
+}
 
 /// Stroke's miter limit as the writer writes it: read only by a Miter join, its default otherwise.
 float miter_of(const eval::NodePrep& p) {
@@ -137,6 +140,7 @@ ir::Hash resource_identity(const ir::Hash& resource) {
 
 std::vector<DrawGroup> listed(const std::vector<S::DrawGroup>& groups) {
   std::vector<DrawGroup> out;
+  out.reserve(groups.size());
   for (const S::DrawGroup& g : groups)
     out.push_back({g.first(), g.last(), g.mask_first(), g.mask(), g.clipped(), g.isolate(), g.blend(), g.opacity()});
   return out;
@@ -258,6 +262,7 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
   for (const auto& s : d->overlay) steps.push_back(s->hash);
   d->digest = sections_digest(d->view->hash, d->scene3->hash, steps, nullptr, d->view->look);
   if (pin) d->pins.push_back(std::move(pin));
+  if (ctx_.block) d->pins.push_back(ctx_.block);
   return d;
 }
 
@@ -435,7 +440,7 @@ std::optional<GeometryRef> Writer::geometry(const R& r, std::size_t k, const cur
     const std::optional<eval::TrailRange> range = eval::held_range(*prep(i).trail, n.geometry);
     if (!range) return std::nullopt;
     if (range->whole()) return GeometryRef::resource(range->resource);
-    return generated(*eval::materialise_trail(*range));
+    return generated(*eval::materialise_trail(*range), block_at(k));
   }
   if (n.geometry.kind != NodeGeometry::Kind::Path || !n.geometry.path) return std::nullopt;
   const bool clipped = prep(i).clipped_curve;  // a plot cut to the view
@@ -449,7 +454,7 @@ std::optional<GeometryRef> Writer::geometry(const R& r, std::size_t k, const cur
   }
   const std::shared_ptr<const eval::EvaluatedPath> drawn = drawn_once(r, map, nullptr, source_identity(i, k));
   if (!drawn) return std::nullopt;
-  return generated(*drawn);
+  return generated(*drawn, block_at(k));
 }
 
 template <class R>
@@ -1347,7 +1352,7 @@ bool Writer::rebased_draws(const R& rn, const eval::Mat4& transform, std::vector
   if (d.fill.part != Part::Written && d.stroke.part != Part::Written) return true;
   const std::array<double, 6>& to_scene = in.to_scene;
   auto write = [&](eval::RebaseDecision::Draw& draw, P color, float alpha, bool is_fill) {
-    const std::optional<GeometryRef> geom = generated(std::move(draw.points));
+    const std::optional<GeometryRef> geom = generated(draw.points, block_at(k));
     if (!geom) return;  // a Written part is never empty (decide_rebase)
     Draw2 r;
     if (!painted(r, n, i, color, alpha, &draw.q0)) return;
@@ -1459,8 +1464,8 @@ bool Writer::exceptional(std::uint32_t i, std::size_t k, const PlainForm& pf, bo
   return exception;
 }
 
-std::shared_ptr<std::vector<Draw2>> Writer::exact_draws(std::uint32_t i, std::size_t k, const PlainForm& pf,
-                                                        std::optional<ExactValues>* made) {
+std::span<const Draw2> Writer::exact_draws(std::uint32_t i, std::size_t k, const PlainForm& pf,
+                                           std::optional<ExactValues>* made) {
   ExactValues x;
   if (made && *made) {
     x = std::move(**made);
@@ -1470,12 +1475,81 @@ std::shared_ptr<std::vector<Draw2>> Writer::exact_draws(std::uint32_t i, std::si
   } else {
     x = exact_values(i, k, true);
   }
-  auto block = std::make_shared<std::vector<Draw2>>();
-  draws(NodeRef{node(*scenes_[k], i), i, true, &x}, times_[k], *block, scenes_[k], k, nullptr, nullptr,
+  made_.clear();
+  draws(NodeRef{node(*scenes_[k], i), i, true, &x}, times_[k], made_, scenes_[k], k, nullptr, nullptr,
         pf.per_step ? nullptr : &pf);
   ++ctx_.counts->exact_written;
-  ctx_.counts->records_made += block->size();
-  return block;
+  ctx_.counts->records_made += made_.size();
+  return into_block();
+}
+
+FrameBlock& Writer::block() {
+  if (!ctx_.block) ctx_.block = ctx_.blocks->take();
+  return *ctx_.block;
+}
+
+std::span<const Draw2* const> Writer::order_in_block(const std::vector<const Draw2*>& list) {
+  if (list.empty()) return {};
+  const Draw2** at = block().array<const Draw2*>(list.size());
+  std::copy(list.begin(), list.end(), at);
+  return {at, list.size()};
+}
+
+FrameBlock* Writer::block_at(std::size_t k) { return k < scenes_.size() && ctx_.blocks ? &block() : nullptr; }
+
+std::span<const Draw2> Writer::into_block() {
+  if (made_.empty()) return {};
+  FrameBlock& b = block();
+  Draw2* at = b.array<Draw2>(made_.size());
+  for (std::size_t x = 0; x < made_.size(); ++x) {
+    Draw2* d = new (at + x) Draw2(std::move(made_[x]));
+    // What it shares from outside the block is let go with the block: a path (a memo's, a constant one's), and by its
+    // paint, which is its own and goes in the block too, a list of stops or a blurred picture.
+    if (d->geometry.path && !holds_nothing(d->geometry.path)) b.owns(d);
+    if (d->gradient) d->gradient = b.make(Gradient(*d->gradient));
+    if (d->picture) d->picture = b.make(PictureUse(*d->picture));
+  }
+  return {at, made_.size()};
+}
+
+void Writer::written(Kept::Node& kn, bool cut) {
+  const std::span<const Draw2> r = into_block();
+  kn.finite = finite_draws(r);
+  kn.in_view = std::any_of(r.begin(), r.end(), [](const Draw2& d) { return d.place == Place::InView; });
+  kn.inline_ = cut;
+  kn.written = true;
+  kn.made_at = ctx_.clock->advance;
+  kn.draws = {std::shared_ptr<const Draw2>(), r.data()};
+  kn.count = std::uint32_t(r.size());
+  kn.block = r.empty() ? 0 : ctx_.block_serial;
+  ctx_.counts->records_made += r.size();
+}
+
+void Writer::keep(Kept::Node& kn, const Kept::Node* before) {
+  if (!kn.block || kn.block == ctx_.block_serial) return;
+  kn.block = 0;
+  if (before && before->written && !before->block && before->made_at == kn.made_at && before->inline_ == kn.inline_ &&
+      before->plain == kn.plain) {
+    kn.draws = before->draws;  // the step before kept the same record
+    return;
+  }
+  const std::span<const Draw2> r = kn.records();
+  auto own = std::make_shared<std::vector<Draw2>>(r.begin(), r.end());
+  const Path32* last = nullptr;
+  std::shared_ptr<const Path32> path;  // a node's fill and stroke name one path
+  for (Draw2& d : *own) {
+    if (d.gradient) d.gradient = std::make_shared<const Gradient>(*d.gradient);
+    if (d.picture) d.picture = std::make_shared<const PictureUse>(*d.picture);
+    if (!holds_nothing(d.geometry.path)) continue;
+    if (d.geometry.path.get() != last) {
+      last = d.geometry.path.get();
+      path = std::make_shared<const Path32>(*last);
+    }
+    d.geometry.path = path;
+  }
+  ctx_.counts->records_moved += own->size();
+  const Draw2* at = own->data();
+  kn.draws = {std::move(own), at};
 }
 
 eval::Mat4 Writer::to_view_group(const Scene& sc, std::uint32_t i) {
@@ -1567,13 +1641,13 @@ bool Writer::adopt(std::uint32_t i, std::size_t slot, std::size_t k, bool cut, K
   const Kept& from = *ctx_.kept[k - 1];
   const Kept::Node& p = from.nodes[slot];
   const Clock& clock = *ctx_.clock;
-  if (!p.written || clock.changed_at[slot] > p.made_at || p.inline_ != cut) return false;
+  if (!p.written || !there(p) || clock.changed_at[slot] > p.made_at || p.inline_ != cut) return false;
   if (clock.moves && clock.moved_at[slot] > from.walked_at) {
     ++ctx_.counts->still_holds_calls;
     if (!(carry_ ? still_holds(i, clock, p, sc) : still_holds_exact(i, clock, p, sc))) return false;
   }
   kn = p;
-  ctx_.counts->records_adopted += p.block ? p.block->size() : 0;
+  ctx_.counts->records_adopted += p.count;
   if (p.plain) {  // D19: its plain form with it; its stretch's maximum is made again with this q
     if (kept.plains.empty()) kept.plains.resize(kept.nodes.size());
     kept.plains[slot] = from.plains[slot];
@@ -1596,11 +1670,13 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
     step_header_ok_ = h.transform && h.scale;
   }
   std::vector<const Draw2*> list;
-  std::vector<std::shared_ptr<const void>> blocks;
+  list.reserve(kept.length);
+  std::vector<std::shared_ptr<const void>> blocks;  // the records kept from earlier frames, each its own
   bool in_view = false;  // a draw of the list is in view: the step carries a header (header_of)
   // The list's pieces in order (Kept::pieces), and where records were written again.
   std::vector<Piece> pieces;
-  std::vector<std::pair<std::size_t, std::size_t>> written;  // (first position, count)
+  pieces.reserve(kept.pieces.size());
+  std::vector<std::pair<std::size_t, std::size_t>> fresh_at;  // (first position, count)
   std::vector<std::uint32_t> walked;  // under the self-check: the nodes drawn, in order
   auto piece = [&](std::uint64_t id, std::uint32_t start, std::size_t size) {
     if (size) pieces.push_back({id, start, std::uint32_t(size)});
@@ -1652,15 +1728,14 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
   // records' place (written). Its piece is its exact draws' own, so a list that held them at the
   // previous instant never shares a group with the plain draws in their place (common()).
   auto emit_exact = [&](std::uint32_t i, const PlainForm& pf, std::optional<ExactValues>* made) {
-    const std::shared_ptr<std::vector<Draw2>> x = exact_draws(i, k, pf, made);
-    finite_ = finite_ && finite_draws(*x);
+    const std::span<const Draw2> x = exact_draws(i, k, pf, made);
+    finite_ = finite_ && finite_draws(x);
     ++counts.presence_reads;
-    in_view = in_view || std::any_of(x->begin(), x->end(), [](const Draw2& d) { return d.place == Place::InView; });
-    piece(Kept::kExactPiece | i, 0, x->size());
-    if (x->empty()) return;
-    written.emplace_back(list.size(), x->size());
-    for (const Draw2& d : *x) list.push_back(&d);
-    blocks.push_back(x);
+    in_view = in_view || std::any_of(x.begin(), x.end(), [](const Draw2& d) { return d.place == Place::InView; });
+    piece(Kept::kExactPiece | i, 0, x.size());
+    if (x.empty()) return;
+    fresh_at.emplace_back(list.size(), x.size());
+    for (const Draw2& d : x) list.push_back(&d);
   };
   auto emit = [&](std::uint32_t i) {
     const eval::NodePrep& p = prep(i);
@@ -1688,34 +1763,30 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
     };
     const bool inexact = !o_.inexact.empty() && o_.inexact[i];
     bool fresh = false;  // its block written again at this step
-    if (kn.written && clock.changed_at[slot] <= kn.made_at && kn.inline_ == cut &&
+    if (kn.written && there(kn) && clock.changed_at[slot] <= kn.made_at && kn.inline_ == cut &&
         (!clock.moves || clock.moved_at[slot] <= kept.walked_at || holds())) {
-      counts.records_kept += kn.block ? kn.block->size() : 0;
+      counts.records_kept += kn.count;
+      keep(kn, k ? &ctx_.kept[k - 1]->nodes[slot] : nullptr);
     } else if (k > 0 && adopt(i, slot, k, cut, kept, kn, sc)) {
-      fresh = true;  // a block of the step before: its leaves are made again here
+      fresh = true;  // a record of the step before: its leaves are made again here
+      keep(kn, nullptr);
     } else if (inexact) {
       // D19: the plain form, which reads no world; each step decides whether it is drawn so.
-      auto block = std::make_shared<std::vector<Draw2>>();
+      made_.clear();
       PlainForm pf;
-      draws(at(sc, i), times_[k], *block, &sc, k, nullptr, &pf);
+      draws(at(sc, i), times_[k], made_, &sc, k, nullptr, &pf);
       if (kept.plains.empty()) kept.plains.resize(kept.nodes.size());
       kept.plains[slot] = pf;
       kn.plain = true;
       if (const std::uint32_t g = o_.node_stretch[i]; g != OpenedScene::Impl::kNoStretch)
         node_stretches()[g].valid = false;  // stale: its maximum is made again with this q
       kn.unresolved = kn.rebased = kn.by_width = kn.by_range = false;
-      kn.finite = finite_draws(*block);
-      kn.in_view = std::any_of(block->begin(), block->end(), [](const Draw2& d) { return d.place == Place::InView; });
-      kn.inline_ = cut;
-      kn.written = true;
-      kn.made_at = clock.advance;
-      counts.records_made += block->size();
+      written(kn, cut);
       fresh = true;
-      kn.block = block->empty() ? nullptr : std::move(block);
     } else {
-      auto block = std::make_shared<std::vector<Draw2>>();
+      made_.clear();
       const std::size_t u = unresolved_.size();
-      draws(at(sc, i), times_[k], *block, &sc, k);
+      draws(at(sc, i), times_[k], made_, &sc, k);
       kn.plain = false;
       kn.unresolved = unresolved_.size() > u;
       unresolved_.resize(u);
@@ -1724,14 +1795,8 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
       kn.rebased = !keeps_plain(at(sc, i), world(at(sc, i), Reader::W1));
       kn.by_width = prep(i).in_view && node(sc, i).geometry.path && !node(sc, i).geometry.path->complete;
       kn.by_range = drew_by_range_;
-      kn.finite = finite_draws(*block);
-      kn.in_view = std::any_of(block->begin(), block->end(), [](const Draw2& d) { return d.place == Place::InView; });
-      kn.inline_ = cut;
-      kn.written = true;
-      kn.made_at = clock.advance;
-      counts.records_made += block->size();
+      written(kn, cut);
       fresh = true;
-      kn.block = block->empty() ? nullptr : std::move(block);
     }
     if (std::optional<ExactValues> made;
         kn.plain && exceptional(i, k, kept.plains[slot], stretch_certifies(i, kept.plains[slot], fresh), &made)) {
@@ -1740,17 +1805,15 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
     }
     // Its leaves are made again where its block was written, or where the step before drew its
     // exact draws in its place.
-    if ((fresh || kn.exact_shown) && kn.block) written.emplace_back(list.size(), kn.block->size());
+    if ((fresh || kn.exact_shown) && kn.count) fresh_at.emplace_back(list.size(), kn.count);
     kn.exact_shown = false;
     if (kn.unresolved) unresolved_.emplace_back(i, times_[k]);
     finite_ = finite_ && kn.finite;
     ++counts.presence_reads;
-    in_view = in_view || (kn.block && kn.in_view);
-    piece(i, 0, kn.block ? kn.block->size() : 0);
-    if (kn.block) {
-      for (const Draw2& d : *kn.block) list.push_back(&d);
-      blocks.push_back(kn.block);
-    }
+    in_view = in_view || (kn.count && kn.in_view);
+    piece(i, 0, kn.count);
+    for (const Draw2& d : kn.records()) list.push_back(&d);
+    if (kn.count && !kn.block) blocks.push_back(kn.draws);  // kept: its own memory
   };
   // D19: which of a run's kept stretches this step does not certify by their bound, each tested once
   // per run item (the walk goes into a mover's segment in the middle of a run, and that segment's
@@ -2036,17 +2099,17 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
   kept.leaves.resize(groups);
   std::vector<char> holds(groups, 0);  // by group: holds a record written again
   std::vector<char> stale(groups, 0);
-  for (const auto& [at, count] : written)
+  for (const auto& [at, count] : fresh_at)
     for (std::size_t g = at / kGroupRecords; g <= (at + count - 1) / kGroupRecords; ++g) holds[g] = 1;
   for (std::size_t g = 0; g < groups; ++g) {
     if (holds[g] && kept.leaves[g].empty()) whole[g] = 1;
     stale[g] = whole[g] || holds[g];
   }
   // The leaves to make, ascending, at once (the many-input routine's batches span groups): a whole
-  // group's every leaf, and in another group the leaves of its records written again (`written`
+  // group's every leaf, and in another group the leaves of its records written again (`fresh_at`
   // is in list order).
   std::vector<std::size_t> part;
-  for (const auto& [r, count] : written)
+  for (const auto& [r, count] : fresh_at)
     for (std::size_t l = r / kLeafRecords; l <= (r + count - 1) / kLeafRecords; ++l)
       if (!whole[l / kLeafGroup] && (part.empty() || part.back() != l)) part.push_back(l);
   std::vector<std::size_t> at;
@@ -2108,7 +2171,7 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
     std::abort();
   }
   std::optional<OverlayHeader> h = header_of(k, in_view);
-  auto out = make_overlay_step(std::move(list), std::move(blocks), h, hash);
+  auto out = make_overlay_step(order_in_block(list), std::move(blocks), h, hash);
   if (!e_.grouped.empty())
     if (auto groups = groups_of(kept.pieces, sc); !groups.empty()) out = with_groups(std::move(out), std::move(groups));
   const auto t2 = std::chrono::steady_clock::now();
@@ -2134,11 +2197,13 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step_exact(std::size_t k) {
     step_header_ok_ = h.transform && h.scale;
   }
   std::vector<const Draw2*> list;
-  std::vector<std::shared_ptr<const void>> blocks;
+  list.reserve(kept.length);
+  std::vector<std::shared_ptr<const void>> blocks;  // the records kept from earlier frames, each its own
   bool in_view = false;  // a draw of the list is in view: the step carries a header (header_of)
   // The list's pieces in order (Kept::pieces), and where records were written again.
   std::vector<Piece> pieces;
-  std::vector<std::pair<std::size_t, std::size_t>> written;  // (first position, count)
+  pieces.reserve(kept.pieces.size());
+  std::vector<std::pair<std::size_t, std::size_t>> fresh_at;  // (first position, count)
   std::vector<std::uint32_t> walked;  // under the self-check: the nodes drawn, in order
   auto piece = [&](std::uint64_t id, std::uint32_t start, std::size_t size) {
     if (size) pieces.push_back({id, start, std::uint32_t(size)});
@@ -2167,17 +2232,20 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step_exact(std::size_t k) {
           std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - a).count());
       return held;
     };
-    if (kn.written && clock.changed_at[slot] <= kn.made_at && kn.inline_ == cut &&
+    if (kn.written && there(kn) && clock.changed_at[slot] <= kn.made_at && kn.inline_ == cut &&
         (!clock.moves || clock.moved_at[slot] <= kept.walked_at || holds())) {
-      counts.records_kept += kn.block ? kn.block->size() : 0;
+      counts.records_kept += kn.count;
+      keep(kn, k ? &ctx_.kept[k - 1]->nodes[slot] : nullptr);
     } else {
       // The step before's record where it holds here (adopt), else written again; either way its
       // leaves are made again (one site for both, so the walk's body grows by the call alone).
-      if (k == 0 || !adopt(i, slot, k, cut, kept, kn, sc)) {
-        auto block = std::make_shared<std::vector<Draw2>>();
+      if (k > 0 && adopt(i, slot, k, cut, kept, kn, sc)) {
+        keep(kn, nullptr);
+      } else {
+        made_.clear();
         const std::size_t u = unresolved_.size();
         const ExactRef r{node(sc, i), i};
-        draws(r, times_[k], *block, &sc, k);
+        draws(r, times_[k], made_, &sc, k);
         kn.unresolved = unresolved_.size() > u;
         unresolved_.resize(u);
         // Written past the plain test (re-based, culled or empty, or plain by decide_rebase): the
@@ -2185,25 +2253,17 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step_exact(std::size_t k) {
         kn.rebased = !keeps_plain(r, world(r, Reader::W1));
         kn.by_width = prep(i).in_view && node(sc, i).geometry.path && !node(sc, i).geometry.path->complete;
         kn.by_range = drew_by_range_;
-        kn.finite = finite_draws(*block);
-        kn.in_view = std::any_of(block->begin(), block->end(), [](const Draw2& d) { return d.place == Place::InView; });
-        kn.inline_ = cut;
-        kn.written = true;
-        kn.made_at = clock.advance;
-        counts.records_made += block->size();
-        kn.block = block->empty() ? nullptr : std::move(block);
+        written(kn, cut);
       }
-      if (kn.block) written.emplace_back(list.size(), kn.block->size());
+      if (kn.count) fresh_at.emplace_back(list.size(), kn.count);
     }
     if (kn.unresolved) unresolved_.emplace_back(i, times_[k]);
     finite_ = finite_ && kn.finite;
     ++counts.presence_reads;
-    in_view = in_view || (kn.block && kn.in_view);
-    piece(i, 0, kn.block ? kn.block->size() : 0);
-    if (kn.block) {
-      for (const Draw2& d : *kn.block) list.push_back(&d);
-      blocks.push_back(kn.block);
-    }
+    in_view = in_view || (kn.count && kn.in_view);
+    piece(i, 0, kn.count);
+    for (const Draw2& d : kn.records()) list.push_back(&d);
+    if (kn.count && !kn.block) blocks.push_back(kn.draws);  // kept: its own memory
   };
   // Nodes [from, to) of run `run` (by their place in it), appended as one stretch.
   auto run_part = [&](std::uint32_t run, const RunRecords& r, std::uint32_t from, std::uint32_t to) {
@@ -2382,17 +2442,17 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step_exact(std::size_t k) {
   kept.leaves.resize(groups);
   std::vector<char> holds(groups, 0);  // by group: holds a record written again
   std::vector<char> stale(groups, 0);
-  for (const auto& [at, count] : written)
+  for (const auto& [at, count] : fresh_at)
     for (std::size_t g = at / kGroupRecords; g <= (at + count - 1) / kGroupRecords; ++g) holds[g] = 1;
   for (std::size_t g = 0; g < groups; ++g) {
     if (holds[g] && kept.leaves[g].empty()) whole[g] = 1;
     stale[g] = whole[g] || holds[g];
   }
   // The leaves to make, ascending, at once (the many-input routine's batches span groups): a whole
-  // group's every leaf, and in another group the leaves of its records written again (`written`
+  // group's every leaf, and in another group the leaves of its records written again (`fresh_at`
   // is in list order).
   std::vector<std::size_t> part;
-  for (const auto& [r, count] : written)
+  for (const auto& [r, count] : fresh_at)
     for (std::size_t l = r / kLeafRecords; l <= (r + count - 1) / kLeafRecords; ++l)
       if (!whole[l / kLeafGroup] && (part.empty() || part.back() != l)) part.push_back(l);
   std::vector<std::size_t> at;
@@ -2454,7 +2514,7 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step_exact(std::size_t k) {
     std::abort();
   }
   std::optional<OverlayHeader> h = header_of(k, in_view);
-  auto out = make_overlay_step(std::move(list), std::move(blocks), h, hash);
+  auto out = make_overlay_step(order_in_block(list), std::move(blocks), h, hash);
   if (!e_.grouped.empty())
     if (auto groups = groups_of(kept.pieces, sc); !groups.empty()) out = with_groups(std::move(out), std::move(groups));
   const auto t2 = std::chrono::steady_clock::now();
