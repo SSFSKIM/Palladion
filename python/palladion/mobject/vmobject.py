@@ -133,6 +133,30 @@ def _interleave(anchors1, handles1, handles2, anchors2) -> np.ndarray:
     return points
 
 
+def _straight(starts, ends, dtype=float) -> np.ndarray:
+    """The curves that run straight from each of `starts` to its one of `ends`: four points each."""
+    points = np.empty((4 * len(starts), 3), dtype=dtype)
+    for i, t in enumerate(_THIRDS):
+        points[i::4] = mm.interpolate(starts, ends, t)
+    return points
+
+
+def closed_corners(groups) -> np.ndarray | None:
+    """The points of straight subpaths, each through a group's corners and back to its first, as `start_new_path` and
+    `add_points_as_corners` make them one by one; None unless every corner is three numbers."""
+    try:
+        arrays = [np.asarray(g) for g in groups]
+    except ValueError:  # rows of unequal lengths
+        return None
+    if not arrays or any(a.ndim != 2 or a.shape[0] == 0 or a.shape[1] != 3 or a.dtype.kind not in "iuf" for a in arrays):
+        return None
+    starts = np.concatenate([a.astype(float) for a in arrays])
+    first = np.cumsum([0] + [len(a) for a in arrays])
+    after = np.arange(1, len(starts) + 1)
+    after[first[1:] - 1] = first[:-1]
+    return _straight(starts, starts[after])
+
+
 def _mixes_z(L) -> bool:
     """Whether a linear map's x or y takes anything from z."""
     return any(isinstance(fold(L[i, 2]), Expr) or fold(L[i, 2]) != 0 for i in (0, 1))
@@ -896,11 +920,7 @@ class VMobject(VectorFamily, Mobject):
         end_corners = points
         if objects:  # Manim's interpolation, keeping the corners' expression objects
             start_corners, end_corners = start_corners.view(Vector), np.asarray(end_corners).view(Vector)
-        new_points = np.empty((4 * start_corners.shape[0], 3), dtype=object if objects else float)
-        new_points[::4] = start_corners
-        new_points[3::4] = end_corners
-        for i, t in enumerate(_THIRDS):
-            new_points[i::4] = mm.interpolate(start_corners, end_corners, t)
+        new_points = _straight(start_corners, end_corners, object if objects else float)
         # Manim drops a new path's lone start first; here the whole result is admitted at
         # once, so a refused corner leaves the path as it was.
         return self._set_points(np.concatenate([np.asarray(self._started()), np.asarray(new_points)]), keep=True)

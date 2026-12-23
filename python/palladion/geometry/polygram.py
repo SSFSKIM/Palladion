@@ -25,6 +25,7 @@ import numpy as np
 from palladion.core.nodes import FILL_RULES
 from palladion.mobject import VGroup, VMobject
 from palladion.mobject.values import pack, static
+from palladion.mobject.vmobject import closed_corners
 from palladion.theme.colors import BLUE, WHITE
 from palladion.theme.constants import DL, DOWN, DR, RIGHT, TAU, UL, UR
 
@@ -39,6 +40,13 @@ class Polygram(VMobject):
     @classified(expression=("vertex_groups",), inert=("color",))
     def __init__(self, *vertex_groups, color=BLUE, **kwargs):
         super().__init__(color=color, **kwargs)
+        vertex_groups = [list(vertices) for vertices in vertex_groups]
+        # At once: a path that grows a subpath at a time is written to its node anew for each.
+        steps = "start_new_path", "add_points_as_corners"
+        if (self._takes_points() and all(getattr(type(self), n) is getattr(VMobject, n) for n in steps)
+                and (points := closed_corners(vertex_groups)) is not None):
+            self._set_points(points)
+            return
         for vertices in vertex_groups:
             first_vertex, *vertices = vertices
             first_vertex = np.array(first_vertex)
