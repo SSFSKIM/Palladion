@@ -116,7 +116,7 @@ class Reached:
                 self.need(n, self.at)
                 break
             stack.extend(n.children[::-1])
-        stack, left, shown, spare = [self.core.root], [], 0, 0
+        stack, left, off, shown, spare = [self.core.root], [], set(), 0, 0
         visible, opacity = N.Node.visible.pid, N.Node.opacity.pid
         while stack:
             n = stack.pop()
@@ -130,11 +130,14 @@ class Reached:
             stack.extend(n.children)
         while left:
             n = left.pop()
-            if isinstance(n, N.Light):  # opacity dims none, and one that is off is still stated (`default_lamps`)
+            lit = id(n) not in off and not self._bounds.zero(n, N.Node.visible)  # opacity dims no light
+            if lit and isinstance(n, N.Light):
                 shown += 1
                 self._todo.append((n, self.at, False))
             else:
                 spare += 1 + len(n._clips)
+            if not lit:
+                off.update(map(id, n.children))
             left.extend(n.children)
         return shown, spare
 
@@ -160,6 +163,7 @@ class Reached:
 
     def leave_the_rest(self, *roots) -> None:
         """Takes out of the trees of `roots` what is not needed; `Scene.compiling` puts it back."""
+        self.core.settle_default_lamps()  # by the whole scene, so that the frame is lit as the film is
         stack = list(roots)
         while stack:
             n = stack.pop()

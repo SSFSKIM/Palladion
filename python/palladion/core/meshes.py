@@ -98,52 +98,94 @@ def crease_angle(smooth) -> float | None:
     return angle
 
 
-def _partners(start, end, sheet, points: int) -> np.ndarray:
-    """For each directed edge the one other that runs back along it on the same sheet, or -1: none, or more than one."""
+def _partners(start, end, triangle, face, points: int) -> np.ndarray:
+    """For each directed edge the one that runs back along it, or -1. An edge that two triangles share pairs them; one
+    of four, two each way, as where a shell is drawn from both its sides, pairs those whose normals agree best. Any
+    other has no pair: one side of it is open, or a triangle is turned over, or more sheets than one meet there."""
     count = len(start)
     lo, hi = np.minimum(start, end).astype(np.int64), np.maximum(start, end).astype(np.int64)
-    order = np.lexsort((sheet, hi, lo))
-    edge, on = lo[order] * (points + 1) + hi[order], sheet[order]
-    first = np.flatnonzero(np.r_[True, (edge[1:] != edge[:-1]) | (on[1:] != on[:-1])])
-    pair = first[np.diff(np.r_[first, count]) == 2]
-    e, f = order[pair], order[pair + 1]
-    back = start[e] == end[f]  # else the two run the same way: one of the triangles is turned over
+    order = np.lexsort((start > end, hi, lo))
+    edge = lo[order] * (points + 1) + hi[order]
+    first = np.flatnonzero(np.r_[True, edge[1:] != edge[:-1]])
+    size = np.diff(np.r_[first, count])
+    back = np.add.reduceat((start > end)[order].astype(np.int64), first)
     out = np.full(count, -1, np.int64)
-    out[e[back]], out[f[back]] = f[back], e[back]
+
+    def join(e, f) -> None:
+        out[e], out[f] = f, e
+
+    two = first[(size == 2) & (back == 1)]
+    join(order[two], order[two + 1])
+    four = first[(size == 4) & (back == 2)]
+    a, b, c, d = (order[four + k] for k in range(4))
+    agree = lambda e, f: np.einsum("ij,ij->i", face[triangle[e]], face[triangle[f]])
+    crossed = agree(a, d) + agree(b, c) > agree(a, c) + agree(b, d)
+    c, d = np.where(crossed, d, c), np.where(crossed, c, d)
+    join(a, c)
+    join(b, d)
     return out
 
 
-def _sheets(tri: np.ndarray) -> np.ndarray:
-    """0 for each triangle, 1 for the second one with its three corners, and so on: a shell drawn from both sides by a
-    second triangle for each lies on two sheets."""
-    key = np.sort(tri, 1)
-    order = np.lexsort((np.arange(len(tri)), key[:, 2], key[:, 1], key[:, 0]))
-    k = key[order]
-    first = np.r_[True, (k[1:] != k[:-1]).any(1)]
-    at = np.arange(len(tri))
-    out = np.empty(len(tri), np.int64)
-    out[order] = at - np.maximum.accumulate(np.where(first, at, 0))
-    return out
+def _joined(one: np.ndarray, other: np.ndarray, count: int) -> np.ndarray:
+    """The least member of the group of each of `count` things, `one[k]` and `other[k]` being in one group."""
+    group = np.arange(count)
+    while True:
+        low = np.minimum(group[one], group[other])
+        new = group.copy()
+        np.minimum.at(new, group[one], low)
+        np.minimum.at(new, group[other], low)
+        while not np.array_equal(new, new[new]):
+            new = new[new]
+        if np.array_equal(new, group):
+            return group
+        group = new
+
+
+def _near(positions: np.ndarray) -> float:
+    """How far apart two of these are at one place all the same: about what a coordinate of 32 bits tells apart."""
+    return 2.0**-22 * float(max(np.ptp(positions, 0).max(), np.abs(positions).max()))
+
+
+def _places(points: np.ndarray, near: float) -> np.ndarray:
+    """A number for the place of each point, one for those no further than `near` apart on every axis. They are looked
+    for in cells four times as wide, on eight grids each moved half a cell on some axes: wherever two such points lie,
+    on one of the grids no border runs between them."""
+    points, given = np.unique(points + 0.0, axis=0, return_inverse=True)  # + 0.0: -0 and 0 are one place
+    given = given.reshape(-1)
+    if not near > 0 or len(points) < 2:
+        return given
+    at = (points - points.min(0)) / (4 * near)
+    one, other = [], []
+    for move in np.ndindex(2, 2, 2):
+        x, y, z = np.floor(at + np.array(move) / 2).astype(np.int64).T
+        cell = (x << 42) | (y << 21) | z  # each below 2^21, as `near` has it
+        order = np.argsort(cell, kind="stable")
+        same = np.flatnonzero(cell[order[1:]] == cell[order[:-1]])
+        one.append(order[same])
+        other.append(order[same + 1])
+    return _joined(np.concatenate(one), np.concatenate(other), len(points))[given]
 
 
 def smoothed(positions: np.ndarray, tri: np.ndarray, angle: float) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Normals across every edge whose two triangles turn by at most `angle`: (positions, triangles, normals, source),
     `source` the given vertex each new one came from. Corners that smooth edges join share a normal, the
     mean of their faces' weighted by the corner's angle, which does not depend on how a flat face was cut; a sharper
-    edge, an open one, and one that more than two triangles of a sheet share split it. An edge joins two triangles that
-    name the same vertices, or else, where a seam gives vertices twice, that lie at the same places."""
-    _, place = np.unique(positions + 0.0, axis=0, return_inverse=True)  # + 0.0: -0 and 0 are one place
-    place = place.reshape(-1)
-    tri = tri[(place[tri] != np.roll(place[tri], -1, 1)).all(1)]  # one with two corners in one place is an edge
+    edge splits it, and one that has no pair (`_partners`). An edge joins two triangles that name the same vertices, or
+    else, where a seam gives vertices twice, that lie at the same places as nearly as 32 bits say."""
+    near = _near(positions)
+    side = positions[np.roll(tri, -1, 1)] - positions[tri]
+    tri = tri[(np.abs(side).max(2) > near).all(1)]  # one with two corners in one place is an edge
     face = _faces(positions, tri)
     if not face.any():
         refuse("Surface(smooth=...): no triangle of the mesh has an area, so none has a normal")
     count = 3 * len(tri)
     start, end = tri.reshape(-1), np.roll(tri, -1, 1).reshape(-1)
-    partner = _partners(start, end, np.repeat(_sheets(tri), 3), len(positions))
+    of, flat = np.repeat(np.arange(len(tri)), 3), _unit(face)
+    partner = _partners(start, end, of, flat, len(positions))
     left = np.flatnonzero(partner < 0)
     if left.size:
-        seam = _partners(place[start[left]], place[end[left]], np.repeat(_sheets(np.sort(place[tri], 1)), 3)[left], len(positions))
+        ends = _places(positions[np.r_[start[left], end[left]]], near)
+        seam = _partners(*np.split(ends, 2), of[left], flat, len(ends))
         partner[left] = np.where(seam >= 0, left[seam], -1)
 
     # A sliver, three corners on a line as far as its numbers say, has a normal made of rounding. It lies in its longest
@@ -152,9 +194,8 @@ def smoothed(positions: np.ndarray, tri: np.ndarray, angle: float) -> tuple[np.n
     long = np.sqrt((side * side).sum(2))
     longest = long.argmax(1)
     height = np.sqrt((face * face).sum(1)) / long.max(1)
-    sliver = height <= np.maximum(1e-6 * long.max(1), 2.0**-22 * np.abs(positions[tri]).max((1, 2)))
-    face = _unit(face)
-    face[sliver] = 0
+    sliver = height <= np.maximum(1e-6 * long.max(1), near)
+    face = np.where(sliver[:, None], 0.0, flat)
     across = partner[3 * np.arange(len(tri)) + longest]
     todo = np.flatnonzero(sliver & (across >= 0))
     while todo.size:  # one of a run of them in its turn
@@ -173,17 +214,7 @@ def smoothed(positions: np.ndarray, tri: np.ndarray, angle: float) -> tuple[np.n
 
     # The corners joined over those edges, each group named by its lowest corner.
     one, other = np.r_[e, last[e]], np.r_[last[f], f]
-    group = np.arange(count)
-    while True:
-        low = np.minimum(group[one], group[other])
-        new = group.copy()
-        np.minimum.at(new, group[one], low)
-        np.minimum.at(new, group[other], low)
-        while not np.array_equal(new, new[new]):
-            new = new[new]
-        if np.array_equal(new, group):
-            break
-        group = new
+    group = _joined(one, other, count)
 
     p = positions[tri]
     into, out = np.roll(p, 1, 1) - p, np.roll(p, -1, 1) - p

@@ -120,3 +120,34 @@ def test_a_triangle_that_shows_nothing_neither_refuses_nor_bends_the_mesh():
     assert len(t) == 3 and np.allclose(n, (0, 0, 1), atol=1e-12) and len(p) == 5
     normals = [(0, 0, 1)] * 4 + [(0, 0, 0)]
     Surface(positions=np.where(v == 100, 0, v), indices=[(0, 1, 2), (0, 2, 3), (4, 4, 0)], normals=normals)
+
+
+def test_a_seam_of_nearly_equal_places_stays_smooth():
+    # np.linspace with its end: the last column is the first, but for the rounding of sin(2 pi)
+    n, m = 48, 25
+    a, h = np.meshgrid(np.linspace(0, 2 * np.pi, n), np.linspace(0, np.pi, m))
+    at = np.arange(n * m).reshape(m, n)
+    a0, b0, c0, d0 = at[:-1, :-1].ravel(), at[1:, :-1].ravel(), at[1:, 1:].ravel(), at[:-1, 1:].ravel()
+    faces = np.r_[np.c_[a0, b0, c0], np.c_[a0, c0, d0]]
+    for move in (0.0, 1000.0):  # and far from the origin, where less is told apart
+        cylinder = np.stack([np.cos(a), np.sin(a), -h], -1).reshape(-1, 3) + move
+        p, _, normal, _ = smoothed(cylinder.astype(np.float32) if move else cylinder, faces, math.radians(30))
+        out = p - move
+        out[:, 2] = 0
+        assert (normal * out).sum(1).min() > math.cos(math.radians(0.5 if not move else 1.5))
+    ball = np.stack([np.sin(h) * np.cos(a), np.sin(h) * np.sin(a), np.cos(h)], -1).reshape(-1, 3)
+    p, t, normal, _ = smoothed(ball, faces, math.radians(30))
+    assert (normal * p).sum(1).min() > math.cos(math.radians(0.5))
+    assert len(t) == len(faces) - 2 * (n - 1)  # the triangles that the poles leave without a side
+
+
+def test_the_back_of_a_shell_may_be_cut_the_other_way():
+    x, y = np.meshgrid(np.linspace(-1, 1, 13), np.linspace(-1, 1, 13))
+    v = np.stack([x, y, 0.3 * (x * x + y * y)], -1).reshape(-1, 3)
+    at = np.arange(169).reshape(13, 13)
+    a, b, c, d = at[:-1, :-1].ravel(), at[:-1, 1:].ravel(), at[1:, 1:].ravel(), at[1:, :-1].ravel()
+    front, back = np.r_[np.c_[a, b, c], np.c_[a, c, d]], np.r_[np.c_[b, a, d], np.c_[b, d, c]]
+    p, t, n, _ = smoothed(v, np.r_[front, back], math.radians(40))
+    assert len(p) == 2 * len(v)  # each side whole
+    up = n[t][:, :, 2]
+    assert up[: len(front)].min() > 0.5 and up[len(front) :].max() < -0.5
