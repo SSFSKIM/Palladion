@@ -143,10 +143,25 @@ PackagePlan plan_of(const ir::Hash& package, const std::function<std::shared_ptr
   return kept.front().plan;
 }
 
+// The solved edges of the intervals that hold no others.
+std::vector<std::int64_t> beats_of(const schema::ScenePackage& p) {
+  std::vector<std::int64_t> out;
+  const auto* timing = p.composition() ? p.composition()->timing() : nullptr;
+  const auto* solved = p.baked() ? p.baked()->solved() : nullptr;
+  if (!timing || !timing->intervals() || !solved) return out;
+  for (std::uint32_t i = 0; i < std::min(timing->intervals()->size(), solved->size()); ++i) {
+    const auto* children = timing->intervals()->Get(i)->children();
+    if (children && children->size()) continue;
+    out.push_back(solved->Get(i)->start());
+    out.push_back(solved->Get(i)->end());
+  }
+  return out;
+}
+
 }  // namespace
 
 PackageFacts facts_of(const dl::PackageFrames& package) {
-  const PackageFacts out{package.frame_count(), package.frame_size(), rate_of(package)};
+  const PackageFacts out{package.frame_count(), package.frame_size(), rate_of(package), beats_of(*package.container().package())};
   const ir::Hash hash = package.container().package_hash;
   Facts& f = facts();
   std::lock_guard lock(f.m);

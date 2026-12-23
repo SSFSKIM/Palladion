@@ -42,12 +42,13 @@ Shown shown_by(const scene::FrameDescription&);
 std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const scene::OpenedScene>&,
                                                   std::span<const std::int64_t> frames, const eval::Shutter&, ir::Diagnostics&);
 
-// What a video asks of its packages before one of their frames is drawn. A plan leaves it here, so the chunks that follow
-// it, a film's of many packages, open no package but to draw it.
+// What a video asks of its packages before one of their frames is drawn. A plan leaves it here, so neither the chunks that
+// follow it nor the next plan opens a package but to describe or draw it.
 struct PackageFacts {
   std::int64_t frames = 0;
   std::array<double, 2> frame_size = {};
   std::array<std::int64_t, 2> rate = {};  // as the package has it (rate_of)
+  std::vector<std::int64_t> beats = {};   // the frames where one starts or ends
 };
 PackageFacts facts_of(const dl::PackageFrames&);
 std::optional<PackageFacts> facts_of(const ir::Hash& package);  // one of the last few thousand

@@ -108,18 +108,18 @@ Drawn path_of(const ChunkAsk& a, const flatbuffers::String* asked, bool cache_wr
   return out;
 }
 
-// The frames where a beat starts or ends: the solved edges of the intervals that hold no others.
-std::vector<std::int64_t> beats_of(const S::ScenePackage& p) {
-  std::vector<std::int64_t> out;
-  const auto* timing = p.composition() ? p.composition()->timing() : nullptr;
-  const auto* solved = p.baked() ? p.baked()->solved() : nullptr;
-  if (!timing || !timing->intervals() || !solved) return out;
-  for (std::uint32_t i = 0; i < std::min(timing->intervals()->size(), solved->size()); ++i) {
-    const auto* children = timing->intervals()->Get(i)->children();
-    if (children && children->size()) continue;
-    out.push_back(solved->Get(i)->start());
-    out.push_back(solved->Get(i)->end());
-  }
+// One of a request's packages, which is not opened where its plan was made here: whoever draws it opens the file, and
+// says so where that is another package's by then. `opened`: it, where it was. Nothing, with the reason, where the file is
+// not what the request says.
+std::optional<ChunkPackage> package_of(const JobRequest& q, const flatbuffers::String* path, const flatbuffers::String* hash,
+                                       ir::Diagnostics& d, std::unique_ptr<dl::PackageFrames>* opened = nullptr) {
+  const fs::path file = resolve(q, path, "package");
+  if (const std::optional<ir::Hash> h = hash ? ir::Hash::from_hex(hash->str()) : std::nullopt)
+    if (const std::optional<PackageFacts> known = facts_of(*h)) return ChunkPackage{{file, *h}, *known};
+  std::unique_ptr<dl::PackageFrames> pkg = dl::PackageFrames::open(file, d);
+  if (!pkg || !same_package(hash, pkg->container().package_hash, d)) return std::nullopt;
+  ChunkPackage out{{file, pkg->container().package_hash}, facts_of(*pkg)};
+  if (opened) *opened = std::move(pkg);
   return out;
 }
 
@@ -134,24 +134,25 @@ JobReply chunk_plan_job(const JobRequest& q) {
     b.add_outcome(oc);
     return reply_of(fbb, b.Finish());
   };
-  const std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r, d);
-  if (!pkg) return refused();
-  require_frames(*pkg, "chunk_plan");
+  std::unique_ptr<dl::PackageFrames> pkg;
+  std::optional<ChunkPackage> package = package_of(q, r.package(), r.package_hash(), d, &pkg);
+  if (!package) return refused();
+  const PackageFacts facts = package->facts;
+  if (facts.frames <= 0) throw JobError("chunk_plan: the package has no frames (its scene lasts 0 frames)");
   const std::string sink = sink_of(r.sink(), "chunk_plan");
-  const std::int64_t first = r.first(), end = r.end() ? r.end() : pkg->frame_count();
-  if (first < 0 || first >= end || end > pkg->frame_count())
+  const std::int64_t first = r.first(), end = r.end() ? r.end() : facts.frames;
+  if (first < 0 || first >= end || end > facts.frames)
     throw JobError("chunk_plan: the frames from " + std::to_string(first) + " to " + std::to_string(end) +
-                   " are not all of this package, which has " + std::to_string(pkg->frame_count()));
-  const std::vector<ChunkPackage> packages{
-      {{resolve(q, r.package(), "package"), pkg->container().package_hash}, facts_of(*pkg)}};
+                   " are not all of this package, which has " + std::to_string(facts.frames));
+  const std::vector<ChunkPackage> packages{*std::move(package)};
   const Drawn drawn = path_of({q, "chunk_plan", packages, r.settings(), sink}, r.renderer(), r.cache_write(), true);
   if (!drawn.refused.empty()) d.add(ir::code("FRAME_LOOP_REFUSED"), drawn.refused);
   const ChunkMaker& maker = drawn.path->maker();
   const media::VideoFormat& format = maker.format;
-  const PackagePlan all = plan_of(*pkg, maker.shutter, d);
+  const PackagePlan all = pkg ? plan_of(*pkg, maker.shutter, d) : plan_of(packages[0].file, maker.shutter, d);
   if (!all) return refused();
   const std::span<const ir::Hash> keys = std::span(all->keys).subspan(std::size_t(first), std::size_t(end - first));
-  std::vector<std::int64_t> beats = beats_of(*pkg->container().package());
+  std::vector<std::int64_t> beats = facts.beats;
   for (std::int64_t& b : beats) b -= first;
   std::vector<flatbuffers::Offset<W::ChunkSpec>> specs;
   for (const media::ChunkRange& c : media::chunkRanges(keys, beats, media::CutRule::at(format.rate)))
@@ -191,21 +192,13 @@ JobReply chunk_plan_job(const JobRequest& q) {
   return reply_of(fbb, b.Finish());
 }
 
-// A request's packages, none of them opened where its plan was made here. Nothing, with the reason, for one that is not
-// what the request says.
+// A request's packages. Nothing, with the reason, for one that is not what the request says.
 std::optional<std::vector<ChunkPackage>> packages_of(const JobRequest& q, const W::ChunkEncodeRequest& r, ir::Diagnostics& d) {
   std::vector<ChunkPackage> out;
   const auto add = [&](const flatbuffers::String* path, const flatbuffers::String* hash) {
-    const fs::path file = resolve(q, path, "package");
-    if (const std::optional<ir::Hash> h = hash ? ir::Hash::from_hex(hash->str()) : std::nullopt)
-      if (const std::optional<PackageFacts> known = facts_of(*h)) {
-        out.push_back({{file, *h}, *known});
-        return true;
-      }
-    const std::unique_ptr<dl::PackageFrames> pkg = dl::PackageFrames::open(file, d);
-    if (!pkg || !same_package(hash, pkg->container().package_hash, d)) return false;
-    out.push_back({{file, pkg->container().package_hash}, facts_of(*pkg)});
-    return true;
+    std::optional<ChunkPackage> p = package_of(q, path, hash, d);
+    if (p) out.push_back(*std::move(p));
+    return p.has_value();
   };
   if (!r.packages() || r.packages()->empty()) return add(r.package(), r.package_hash()) ? std::optional(std::move(out)) : std::nullopt;
   for (const W::PackageRef* p : *r.packages())
