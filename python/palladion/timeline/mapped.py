@@ -30,7 +30,7 @@ from palladion.core import nodes as N
 from palladion.core.nodes import Node, Tracker
 from palladion.ir.diagnostics import DiagnosticError
 
-from .composition import _reads_live
+from .composition import _called, _reads_live
 from .presence import _read_targets, _subtree
 from .view import carry_marks
 
@@ -272,7 +272,7 @@ class Move:
         name = _name(c.node)
         raise MoveRefused(
             "MANIM_FORM_UNSUPPORTED",
-            f"{type(self.writer).__name__} turns {name} in one group with an object it follows: its {held} follows "
+            f"{_called(self.writer)} turns {name} in one group with an object it follows: its {held} follows "
             f"that object, which the turn moves already, and its {free} does not, so the turn cannot be made of the two. "
             f"Turn the group without {name}, or let {name} follow in every direction "
             "(`label.always.next_to(dot)`, `P.Dot(dot.live.get_center())`)", *self.writer.site[:2])
@@ -889,7 +889,7 @@ class Bindings:
             else:
                 raise DiagnosticError(
                     "PROPERTY_CONFLICT", f"{_named(node)}'s {prop} is given another value to go by while "
-                    f"{type(item).__name__} changes it, and nothing says which of the two is first. "
+                    f"{_called(item)} changes it, and nothing says which of the two is first. "
                     f"{c.put_in_order(item, x)}", *item.site[:2])
         live = self._made_live(node, prop) if found is None else found
         return _Said(live and prop != "value", later, False)  # a tracker's own assignments take over from its driver
@@ -925,7 +925,7 @@ def _named(node) -> str:
 
 
 def _by(item) -> str:
-    return "an updater" if item is None else f"{type(item).__name__} at {item.site[0].rsplit('/', 1)[-1]}:{item.site[1]}"
+    return "an updater" if item is None else f"{_called(item)} at {item.site[0].rsplit('/', 1)[-1]}:{item.site[1]}"
 
 
 class Maps:
@@ -1042,10 +1042,10 @@ class Maps:
             for clip in _held_clips(c.node):
                 earlier = compiler.item_of.get(id(clip.interval))
                 if earlier is None or not compiler.before(item, earlier):
-                    who, name = type(earlier).__name__ if earlier else "an earlier clip", _name(c.node)
+                    who, name = _called(earlier) if earlier else "an earlier clip", _name(c.node)
                     raise MoveRefused(
                         "MANIM_FORM_UNSUPPORTED",
-                        f"{type(item).__name__} moves {name} by its middle, which swings as a value turns or sizes it, and "
+                        f"{_called(item)} moves {name} by its middle, which swings as a value turns or sizes it, and "
                         f"{who} left {name} at a place that follows nothing. Write the earlier move with `.animate` "
                         "(`x.animate.shift(...)`), alone at its time, which keeps what the value does", *item.site[:2])
 

@@ -123,8 +123,7 @@ def _made_at_line(fn, name: str, *, setter: bool = False):
         if isinstance(made, Regrouped):
             made.play(state._scene())
         elif made is not None:
-            made.__dict__["_written_as"] = f"{name}(...)"
-            state._scene()._at_line(made)
+            state._scene()._at_line(made, name)
         return None if setter or name in _NOTHING else self
 
     edit.__code__ = edit.__code__.replace(  # read as the author's method

@@ -1128,6 +1128,7 @@ def test_a_scene_add_in_a_do_happens_there(pld_ir, tmp_path):
     s = Scene(fps=FPS)
     s.add(d)
     s.timeline = Sequential(Wait(0.2), Do(s.add, extra), Wait(0.2))
+    baked(s)
     ev = golden.Evaluated(pld_ir, s, tmp_path)
     at = round(.2 * FPS)
     assert [ev.drawn(f) for f in (at - 1, at)] == [["d"], ["d", "extra"]]

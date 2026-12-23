@@ -348,9 +348,11 @@ class Scene:
                 "or after another scene took over its reads. Its played poses are no longer available.",
                 *call_site())
 
-    def _at_line(self, item) -> None:
-        """Plays `item`, what a line after a play does (`mobject.at_line`)."""
+    def _at_line(self, item, call: str = "") -> None:
+        """Plays `item`, what a line after a play does (`mobject.at_line`): the author's `call(...)`."""
         item.__dict__["_line"] = True
+        if call:
+            item.__dict__["_written_as"] = f"{call}(...)"
         self._append(item, call_site())
 
     def _append(self, item, site) -> None:
@@ -602,7 +604,7 @@ class Scene:
             return False
         self._require_active_script(method)
         if (item := self._list_item(method, mobjects)) is not None:
-            self._at_line(item)
+            self._at_line(item, f"scene.{method}")
         return True
 
     _LISTS = frozenset(("add", "remove", "replace", "clear", "bring_to_front", "bring_to_back", "add_foreground_mobjects",

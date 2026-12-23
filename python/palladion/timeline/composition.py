@@ -35,9 +35,16 @@ class LiveMemberRefused(DiagnosticError, NotImplementedError):
 
 def _written(a) -> str:
     """How a refusal spells an animation as the author wrote it: `mob.animate...` for an
-    `.animate` chain, else its class with its arguments elided."""
+    `.animate` chain, the call for a line after a play, else its class with its arguments elided."""
+    if (line := vars(a).get("_written_as")) is not None:
+        return line
     name = type(a).__name__
     return "mob.animate..." if name == "AnimationBuilder" else f"{name}(...)"
+
+
+def _called(a) -> str:
+    """The name of the animation's class, or the call for a line after a play."""
+    return vars(a).get("_written_as") or type(a).__name__
 
 
 DEFAULT_LAGGED_START_LAG_RATIO = 0.05

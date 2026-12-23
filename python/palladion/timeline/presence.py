@@ -32,7 +32,7 @@ from palladion.core import timing as T
 from palladion.ir.diagnostics import DiagnosticError
 
 from .animation import Animation, Item, Parallel, Sequential, played
-from .composition import AnimationGroup, Succession, _written
+from .composition import AnimationGroup, Succession, _called, _written
 from palladion.expr import Expr
 
 
@@ -99,7 +99,7 @@ def _warn_off(item, h, rewrite=None, here=None) -> None:
             then = chain if type(item) is type(rewrite) else ""
         else:
             how, then = f"put its second argument, {_spoken(here)}, in the place of the first", ""
-        said = (f"{what} acts on {_spoken(h)}, which is not on screen: the {name} at line {rewrite.site[1]} {how}. "
+        said = (f"{what} acts on {_spoken(h)}, which is not on screen: the {_called(rewrite)} at line {rewrite.site[1]} {how}. "
                 f"Give this animation the {'first' if here is rewrite.mobject else 'second'}, which else stays "
                 f"there{then}")
     warnings.warn_explicit(OffScreenWarning(said), OffScreenWarning, *_site(item))
@@ -125,11 +125,11 @@ def _warn_unseen(item, h, gone=None, comes=None) -> None:
 
     what, name = _chain(item)
     if gone is not None:
-        why = f"which is not on screen then: the {type(gone).__name__} at line {gone.site[1]} took it off"
+        why = f"which is not on screen then: the {_called(gone)} at line {gone.site[1]} took it off"
     else:
         why = "which nothing has shown yet"
         if comes is not None:
-            why += f": it first comes on at the {type(comes).__name__} at line {comes.site[1]}"
+            why += f": it first comes on at the {_called(comes)} at line {comes.site[1]}"
     said = (f"{what} changes {_spoken(h)}, {why}. The change plays unseen: an animation does not put its object on "
             f"screen by itself. Put it on screen in the same play, `scene.play(Add({name}), {what})`, or show it "
             "before with a FadeIn")
