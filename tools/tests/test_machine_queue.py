@@ -97,7 +97,7 @@ def test_short_jobs_take_the_next_gap_until_they_have_used_it_up(tmp_path, clock
         for used in range(0, mq.SHORT_RUN_S, 100):
             assert q.goes_first(short("next")) and q.short_used() == used
             s = q.take(short("one"), quiet)
-            clock.sleep(30)  # it waits for a CI job: not its own time
+            clock.sleep(mq.SHORT_GAP_S + 30)  # it waits for the other CI: not its own time, and the same gap
             s.begin()
             clock.sleep(100)
             s.close()
@@ -277,6 +277,22 @@ def test_a_landing_waits_for_no_turn_and_ends_one(tmp_path, clock):
     q.take(who(clock), quiet).close()
     assert ran and ran[0] < 115  # the slot was free for it within a poll or two of its arrival
     assert clock.now() - t >= 110 + 300 + 20 * 60  # and the CI's whole turn came after
+
+
+def test_short_jobs_that_overlap_on_two_slots_use_the_gap_up_together(tmp_path, clock):
+    q, first = queue(tmp_path, clock, slots=2), []
+    short = lambda: mq.Who("s", "j", mq.SHORT_MIN, arrived=clock.now())  # noqa: E731
+    held = [q.try_slot(short())]
+    held[0].begin()
+    for _ in range(20):
+        clock.sleep(50)
+        first.append(q.goes_first(short()))
+        held.append(q.try_slot(short()))
+        held[-1].begin()
+        clock.sleep(50)
+        held.pop(0).close()
+    # the first runs for 100 s and each later one for 150: 0, 100, 250, 400, 550, then 700 s used
+    assert first == [True] * 5 + [False] * 15, first
 
 
 def test_short_jobs_stand_in_order_of_arrival(tmp_path, clock):

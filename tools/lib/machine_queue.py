@@ -236,10 +236,17 @@ class Queue:
         return who.short and self.short_used() < SHORT_RUN_S
 
     def short_used(self) -> float:
-        """How long short jobs have run in this gap, in seconds: 0 once none has ended for SHORT_GAP_S.
-        An older checkout's says no `used` and counts as the whole gap, as it takes it to be."""
+        """How long short jobs have run in this gap, in seconds."""
+        return self.used_by(self.now())
+
+    def used_by(self, t: float) -> float:
+        """The same for a job that took its slot at `t`: 0 when none had ended for SHORT_GAP_S by then.
+        On several slots another may have ended since, and theirs add up. An older checkout's entry
+        says no `used` and counts as the whole gap, as it takes it to be. A landing's job of over
+        SHORT_GAP_S gives them a new gap too; landings are too rare for that to hold a long job up."""
         st = read_json(self.q / "short")
-        return float(st.get("used", SHORT_RUN_S)) if 0 <= self.now() - float(st.get("end", 0)) < SHORT_GAP_S else 0
+        end = float(st.get("end", 0))
+        return float(st.get("used", SHORT_RUN_S)) if end <= self.now() and t - end < SHORT_GAP_S else 0
 
     def kept(self) -> str:
         """The landing the machine is kept for just now, between two of its jobs, or ""."""
@@ -263,13 +270,13 @@ class Queue:
         return None
 
     def left(self, s: Slot) -> None:
-        began = float(read_json(self.q / f"running-{s.i}").get("began", self.now()))
+        ran = read_json(self.q / f"running-{s.i}")
         with contextlib.suppress(FileNotFoundError):
             (self.q / f"running-{s.i}").unlink()
         if s.who.short:
-            st = read_json(self.q / "short")  # measured from when it began: the gap may have been over by its end
-            used = float(st.get("used", SHORT_RUN_S)) if 0 <= began - float(st.get("end", 0)) < SHORT_GAP_S else 0
-            write_json(self.q / "short", {"end": self.now(), "used": used + self.now() - began})
+            now = self.now()  # what it waited in its slot for the other CI is no time of its own
+            write_json(self.q / "short", {"end": now, "used": self.used_by(float(ran.get("since", now)))
+                                          + now - float(ran.get("began", now))})
         if s.who.landing and self.slots == 1 and self.announce_file and not s.run_over:
             write_json(self.q / "landing", {"run": s.who.run, "until": self.now() + KEEP_S})
         if self.turn:
