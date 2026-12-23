@@ -82,14 +82,21 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
       meshes_[i] = {packed_mesh(residents_->layout(place)), place};
     }
   }
+  numbered_ = view3d.opaque;
+  for (const std::uint32_t draw : view3d.translucent) {
+    bool seen = false;
+    for (std::size_t k = 0; k < view3d.steps3d && !seen; ++k) seen = view3d.records[k * view3d.record_count + draw].base[3] > 0;
+    if (seen && draws[draw].domain == schema::RadiometricDomain::SceneReferred) numbered_.push_back(draw);
+  }
   std::vector<std::pair<std::uint32_t, std::uint32_t>> triangles;
-  triangles.reserve(view3d.opaque.size());
-  for (const std::uint32_t draw : view3d.opaque) triangles.emplace_back(draw, index_count(draw) / 3);
+  triangles.reserve(numbered_.size());
+  for (const std::uint32_t draw : numbered_) triangles.emplace_back(draw, index_count(draw) / 3);
   ids_ = number_triangles(triangles, draws.size());
 }
 
 bool reads_view(std::string_view kind) {
   return kind == "engine.view3d" || kind == kShutter || kind == kSurfaces || kind == kLit || kind == kWideSurfaces || kind == kWideLit ||
+         kind == kFrontSurfaces || kind == kWideFrontSurfaces ||
          kind.starts_with(kKeySurfaces);
 }
 
@@ -111,7 +118,7 @@ TriangleIds number_triangles(std::span<const std::pair<std::uint32_t, std::uint3
     }
     return ids;
   }
-  throw std::invalid_argument("view3d: more opaque triangles than 32 bits number");
+  throw std::invalid_argument("view3d: more triangles than 32 bits number");
 }
 
 regions::Footprint footprint(std::shared_ptr<const FrameData> data) {
@@ -478,7 +485,7 @@ std::string too_many_addresses(const FrameData& f) {
 void put_chunks(const FrameData& f, U step, std::byte* to) {
   const auto& ids = f.triangle_ids();
   const U meshes = f.residents() ? U(f.residents()->size()) : 0;
-  for (const U draw : f.view3d.opaque) {
+  for (const U draw : f.numbered()) {
     const U triangles = f.index_count(draw) / 3;
     abi::Chunk chunk{draw, 0, 0, 0};
     if (const auto* s = f.view3d.surface(draw)) {
@@ -1135,7 +1142,7 @@ void record_addresses(RecordContext& c, gpu::Pipeline* pipeline, bool lit) {
   e->end();
 }
 
-void record(RecordContext& c, gpu::Pipeline* pipeline) {
+void record(RecordContext& c, gpu::Pipeline* pipeline, bool front) {
   const auto& f = frame(c.frame);
   const gpu::Attachment targets[] = {{.use = 2}, {.use = 3, .store = false}};
   auto* e = c.list.render(c.pass, targets, {});
@@ -1144,7 +1151,7 @@ void record(RecordContext& c, gpu::Pipeline* pipeline) {
   abi::Raster push{};
   push.step = e->address(c.uses[0][0]);
   push.draws = e->address(c.uses[1][0]);
-  if (draw_meshes(c, *e, pipeline, push, f, f.view3d.opaque, kStepUses, c.nodes.front()->params[2].u)) e->end();
+  if (draw_meshes(c, *e, pipeline, push, f, front ? f.numbered() : f.view3d.opaque, kStepUses, c.nodes.front()->params[2].u)) e->end();
 }
 
 }  // namespace id_step

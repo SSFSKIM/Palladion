@@ -34,7 +34,7 @@ struct Surfaces {
 static_assert(sizeof(Surfaces) == 32);
 // Its SurfaceCamera is prepare.h's, and surface_camera fills it.
 
-/// Whose draw a triangle of a surface is, for a reader that needs it (surfaceDraw's words, which it uploads): the same in
+/// Whose draw a triangle of a surface is, a front one's too, for a reader that needs it (surfaceDraw's words, which it uploads): the same in
 /// every frame that has the product's key.
 std::vector<std::uint32_t> chunk_draws(const FrameData&);
 
@@ -44,6 +44,13 @@ std::vector<std::uint32_t> chunk_draws(const FrameData&);
 /// y + margin), seen along the same line, and the camera that its readers upload is surface_camera's with that margin.
 /// Never kept for another frame: only one that moves asks.
 inline constexpr char kWideSurfaces[] = "engine.surfaces.wide";
+
+/// The same of the nearest transparent surface that a sample sees, where nothing opaque is before it: what light arrives at
+/// a pane, or at a thing that fades in, is asked for as at anything else. Only of what is lit and not wholly clear. What
+/// lies behind a sample's nearest is in no list. A frame asks for it only where it draws such a surface
+/// (FrameData::front). The shading of a transparent fragment finds its surface by frontSurface (surfaces.slang).
+inline constexpr char kFrontSurfaces[] = "engine.surfaces.front";
+inline constexpr char kWideFrontSurfaces[] = "engine.surfaces.front.wide";  // as engine.surfaces.wide
 
 /// The kinds and their form; after register_today_kinds.
 void register_surfaces_kind(graph::Registry&);

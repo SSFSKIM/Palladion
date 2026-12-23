@@ -24,13 +24,13 @@ constexpr double kPlaces[4][2] = {{.375, .125}, {.875, .375}, {.125, .625}, {.62
 
 struct Got {
   float at[3], flat[3], normal[3], place[2], depth;
-  U samples, lit, triangle, index, draw;
+  U samples, lit, triangle, index, draw, found;
 };
 struct Pixel {
   U count;
   Got surfaces[4];
 };
-static_assert(sizeof(Got) == 17 * 4 && sizeof(Pixel) == 69 * 4);
+static_assert(sizeof(Got) == 18 * 4 && sizeof(Pixel) == 73 * 4);
 struct Push {
   A camera, chunks, words;
   U size[2];
@@ -128,7 +128,7 @@ struct Reader {
     EXPECT_TRUE(pl) << why;
   }
   void operator()(const std::shared_ptr<const scene::FrameDescription>& desc, const Meshes& meshes, U width, U height, std::vector<Pixel>& out,
-                  A dispatch_ns = 0, U margin = 0) {
+                  A dispatch_ns = 0, U margin = 0, bool front = false) {
     Frame f;
     std::shared_ptr<const schema::PresetSettingsT> settings;
     ASSERT_NO_FATAL_FAILURE(preset_of(d, *reg, {.width = width, .height = height, .dispatch_ns = dispatch_ns}, {}, f.preset, &settings));
@@ -139,7 +139,8 @@ struct Reader {
     Params view{Value::of(desc->view->hash), Value::of(desc->scene3->hash), Value::u32(0)};
     const U across = width + 2 * margin, down = height + 2 * margin;
     if (margin) view.push_back(Value::u32(across)), view.push_back(Value::u32(down));
-    const auto found = b.add(margin ? kWideSurfaces : kSurfaces, view, {formulas});
+    const std::string kind = front ? margin ? kWideFrontSurfaces : kFrontSurfaces : margin ? kWideSurfaces : kSurfaces;
+    const auto found = b.add(kind, view, {formulas});
     b.picture(b.add(kRead, {}, {{Input::of(found)}}));
     f.built = b.build();
     ASSERT_TRUE(f.built.graph) << f.built.errors.at(0).message;
@@ -165,7 +166,7 @@ struct Reader {
       std::vector<std::pair<std::string, A>> demands;
       ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, bytes, nullptr, &demands));
       if (!demands.empty()) {
-        for (const auto& [role, demand] : demands) f.capacities.learn({margin ? kWideSurfaces : kSurfaces, "surfaces.ids", role, f.preset->key}, demand);
+        for (const auto& [role, demand] : demands) f.capacities.learn({kind, "surfaces.ids", role, f.preset->key}, demand);
         continue;
       }
       ASSERT_EQ(bytes.size(), std::size_t(across) * down * sizeof(Pixel));
@@ -192,12 +193,12 @@ struct Oracle {
   std::vector<std::array<Hit, 4>> pixels;
   V eye;
 
-  // Of a frame of `frame_w` by `frame_h`, with `margin` more on each side.
-  Oracle(const FrameData& f, const Meshes& meshes, U frame_w, U frame_h, U margin)
+  // Of a frame of `frame_w` by `frame_h`, with `margin` more on each side. `front`: what engine.surfaces.front shows.
+  Oracle(const FrameData& f, const Meshes& meshes, U frame_w, U frame_h, U margin, bool front_only)
       : width(frame_w + 2 * margin), height(frame_h + 2 * margin), pixels(std::size_t(width) * height) {
     const U w = width, h = height;
     for (int a = 0; a < 3; ++a) eye[a] = f.view3d.steps[0].camPos[a];
-    for (const U draw : f.view3d.opaque) {
+    for (const U draw : front_only ? f.numbered() : f.view3d.opaque) {
       const DrawRecord& r = f.view3d.records[draw];
       const auto* mesh = flatbuffers::GetRoot<schema::MeshData>(meshes(f.source->scene3->draws[draw].mesh).data());
       const auto& p = *mesh->positions();
@@ -260,10 +261,14 @@ struct Oracle {
             }
       }
     }
+    if (front_only)
+      for (auto& pixel : pixels)
+        for (Hit& hit : pixel)
+          if (std::ranges::find(f.view3d.opaque, U(hit.draw)) != f.view3d.opaque.end()) hit.draw = -1;
   }
   // Whether the raster may see something else at a sample than this did: an edge or another surface is that near.
   static bool close(const Hit& h) {
-    if (h.draw < 0) return false;
+    if (h.w > 1e299) return false;
     return h.inside < .02 || h.second - h.w < 1e-4 * h.w;
   }
 };
@@ -273,13 +278,14 @@ TEST(SurfacesGpu, APixelHasTheSurfacesThatItsSamplesSee) {
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   const Meshes meshes;
   Reader read(*dev);
-  for (const auto& [scene, frame_width, frame_height, ns, margin] :
-       {std::tuple{Scene{.back = true}, 128u, 72u, A(0), 0u}, {Scene{.hills = true}, 250u, 141u, A(0), 0u}, {Scene{.hills = true, .camera = .3f}, 128u, 72u, A(300'000), 0u},
-        {Scene{.back = true, .fov = .5f}, 128u, 72u, A(0), 48u}, {Scene{.hills = true, .camera = .3f}, 131u, 61u, A(300'000), 21u}}) {
-    SCOPED_TRACE(::testing::Message() << frame_width << "x" << frame_height << " hills " << scene.hills << " margin " << margin);
+  for (const auto& [scene, frame_width, frame_height, ns, margin, front] :
+       {std::tuple{Scene{.back = true}, 128u, 72u, A(0), 0u, false}, {Scene{.hills = true}, 250u, 141u, A(0), 0u, false}, {Scene{.hills = true, .camera = .3f}, 128u, 72u, A(300'000), 0u, false},
+        {Scene{.back = true, .fov = .5f}, 128u, 72u, A(0), 48u, false}, {Scene{.hills = true, .camera = .3f}, 131u, 61u, A(300'000), 21u, false},
+        {Scene{.back = true, .glass = true}, 250u, 141u, A(0), 0u, true}, {Scene{.glass = true, .camera = .3f}, 128u, 72u, A(300'000), 21u, true}, {Scene{.glass = true}, 128u, 72u, A(0), 0u, false}}) {
+    SCOPED_TRACE(::testing::Message() << frame_width << "x" << frame_height << " hills " << scene.hills << " margin " << margin << " front " << front);
     std::vector<Pixel> got;
-    ASSERT_NO_FATAL_FAILURE(read(describe(meshes, scene, frame_width, frame_height), meshes, frame_width, frame_height, got, ns, margin));
-    const Oracle oracle(*read.data, meshes, frame_width, frame_height, margin);
+    ASSERT_NO_FATAL_FAILURE(read(describe(meshes, scene, frame_width, frame_height), meshes, frame_width, frame_height, got, ns, margin, front));
+    const Oracle oracle(*read.data, meshes, frame_width, frame_height, margin, front);
     const U width = oracle.width, height = oracle.height;
     const double pixel = surface_camera(read.data->source->view->steps[0], frame_width, frame_height, margin).pixel;
     std::array<U, 5> counts{};
@@ -350,6 +356,7 @@ TEST(SurfacesGpu, APixelHasTheSurfacesThatItsSamplesSee) {
           if (dot(flat, oracle.eye - at) < 0) fail(px, py, "its flat normal looks away");
           const bool lit = read.data->source->scene3->draws[g.draw].domain == schema::RadiometricDomain::SceneReferred;
           if (bool(g.lit) != lit) fail(px, py, "whether it is lit");
+          if (!g.found) fail(px, py, "its own fragment does not find it, or another's does");
           unlit += !lit;
           double middle[2]{};
           for (U s = 0; s < 4; ++s)
@@ -370,9 +377,10 @@ TEST(SurfacesGpu, APixelHasTheSurfacesThatItsSamplesSee) {
     EXPECT_GT(checked, width * height / 2);
     EXPECT_GT(counts[1], 100u);
     EXPECT_GT(counts[2], 100u);
-    EXPECT_GT(unlit, 100u);
-    EXPECT_GT(exact, 500u);
-    if (scene.back) EXPECT_GT(behind, 100u);
+    if (front) EXPECT_EQ(unlit, 0u);
+    else EXPECT_GT(unlit, 100u);
+    EXPECT_GT(exact, front ? 200u : 500u);
+    if (scene.back && !front) EXPECT_GT(behind, 100u);
     if (scene.hills) EXPECT_GT(joined, 100u);
     if (!indices.empty()) EXPECT_EQ(*indices.rbegin() + 1, indices.size()) << "the list has holes";
   }

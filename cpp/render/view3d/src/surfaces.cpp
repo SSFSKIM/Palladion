@@ -23,6 +23,7 @@ using enum gpu::Access;
 struct Find {
   Bytes shaded, pool, rest;
   U origin[2], end[2];
+  U from, pad;
   Bytes ids, k, s, more;
 };
 static_assert(sizeof(Find) == shaders::push::find_surfaces::g::size && sizeof(Find) <= gpu::kPushBytes);
@@ -54,18 +55,22 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   return f;
 }
 
+const FrameData& data_of(const void* frame) { return *regions::FrameContext::from(frame).producers.view; }
+
 // The records of the pixels' other surfaces: three a pixel at most.
 Bytes rest_records(const SizeContext& c) {
   const Bytes pixels = Bytes(c.width) * c.height;
   return std::min(3 * pixels, c.learned[0].value_or(std::max<Bytes>(1, pixels / 8)));
 }
 
-Sizes sizes(const SizeContext& c) {
+Sizes sizes(const SizeContext& c, bool front) {
   Sizes s = id_step::sizes(c);
   if (!s.error.empty()) return s;
   s.slots[0] += sizeof(SurfaceCamera);
   for (int k = 0; k < 3; ++k) s.slots.push_back(sizeof(gpu::BumpCounterWords));
   s.counts = raster_step::counts(c.frame, c.width, c.height);
+  if (front)
+    for (const U draw : data_of(c.frame).front()) std::ranges::find(s.counts, "opaque", &Count::name)->extent += data_of(c.frame).index_count(draw) / 3;
   s.counts.push_back({"rows", c.height, 1});
   if (rest_records(c) > (UINT32_MAX - Bytes(gpu::kBumpInFlight) * 3 * kRecordWords) / kRecordWords)
     s.error = "a view's surfaces exceed guarded pool addressing";
@@ -76,7 +81,7 @@ Sizes sizes(const SizeContext& c) {
 
 void upload(const CpuContext& c) {
   id_step::upload(c);
-  const auto& f = *regions::FrameContext::from(c.frame).producers.view;
+  const auto& f = data_of(c.frame);
   const auto& steps = f.source->view->steps;
   const U k = c.nodes.front()->params[2].u;
   const SurfaceCamera camera = surface_camera(steps[std::min<std::size_t>(k, steps.size() - 1)], f.width, f.height, raster_step::target_of(f, c.width, c.height).margin);
@@ -86,10 +91,10 @@ void upload(const CpuContext& c) {
   if (auto* counts = regions::CounterScope::current()) counts->view_stream_bytes += sizeof camera + sizeof pool;
 }
 
-void record(RecordContext& c) {
+void record(RecordContext& c, bool front) {
   switch (c.template_index) {
     case Addresses: return id_step::record_addresses(c, c.pipelines[0]);
-    case Numbers: return id_step::record(c, c.pipelines[1]);
+    case Numbers: return id_step::record(c, c.pipelines[1], front);
     case Initialize:
     case Keep: c.list.copy(c.pass, 0, 0, sizeof(gpu::BumpCounterWords)); return;
     default: break;
@@ -99,7 +104,14 @@ void record(RecordContext& c) {
   const auto& out = c.uses[2];
   const U begin = U(c.chunk.begin), end = U(c.chunk.end);
   e->bump({1, 0, U(c.sizes.output_bytes[0][SurfacesRest] / 4), 3 * kRecordWords, 0, gpu::BumpForm::Guarded});
-  const Find push{e->address(c.uses[3][0]), e->address(c.uses[1][0]), e->address(out[SurfacesRest]), {0, begin}, {c.width, end},
+  U from = 1;  // the first number that it looks for
+  if (front) {
+    const auto& f = data_of(c.frame);
+    from = UINT32_MAX;
+    for (const U draw : f.front())
+      if (const U first = f.triangle_ids().first[draw]) from = std::min(from, first);
+  }
+  const Find push{e->address(c.uses[3][0]), e->address(c.uses[1][0]), e->address(out[SurfacesRest]), {0, begin}, {c.width, end}, from, 0,
                   e->handle(c.uses[0][0]), e->handle(out[SurfacesK]), e->handle(out[SurfacesS]), e->handle(out[SurfacesMore])};
   e->dispatch(c.pipelines[2], &push, sizeof push, (c.width + 7) / 8, (end - begin + 7) / 8);
   e->end();
@@ -122,7 +134,7 @@ std::vector<std::uint32_t> chunk_draws(const FrameData& f) {
   const auto& ids = f.triangle_ids();
   std::vector<U> out{ids.bits};
   out.reserve(1 + ids.chunks);
-  for (const U draw : f.view3d.opaque) out.insert(out.end(), (Bytes(f.index_count(draw) / 3) + (1u << ids.bits) - 1) >> ids.bits, draw);
+  for (const U draw : f.numbered()) out.insert(out.end(), (Bytes(f.index_count(draw) / 3) + (1u << ids.bits) - 1) >> ids.bits, draw);
   return out;
 }
 
@@ -168,10 +180,12 @@ void register_surfaces_kind(Registry& r) {
                       "", false}, &error));
   add_kind(r, kSurfaces, Grid::frame(), Reuse::Shared);
   add_kind(r, kWideSurfaces, Grid::frame(), Reuse::Frame, true);
+  add_kind(r, kFrontSurfaces, Grid::frame(), Reuse::Shared);
+  add_kind(r, kWideFrontSurfaces, Grid::frame(), Reuse::Frame, true);
 }
 
 namespace {
-void implement(Registry& r, std::string kind) {
+void implement(Registry& r, std::string kind, bool front = false) {
   exprnodes::ensure_streams_form(r);
   Implementation i;
   i.kind = kind;
@@ -187,9 +201,9 @@ void implement(Registry& r, std::string kind) {
                  gpu::ComputePipelineDesc{x.modules[2], "csFindSurfaces", "surfaces.find"}};
   x.plan = plan;
   x.outputs = [](const SizeContext& c) { return std::vector<std::vector<Bytes>>{{0, 0, 0, rest_records(c) * 16}}; };
-  x.sizes = sizes;
+  x.sizes = [front](const SizeContext& c) { return sizes(c, front); };
   x.cpu = upload;
-  x.record = record;
+  x.record = [front](RecordContext& c) { record(c, front); };
   x.judge = judge;
   std::string error;
   if (!r.add_implementation(std::move(i), &error) || !r.prefer(kind, gpu::DeviceClass::VulkanCore, {"surfaces.ids"}, &error))
@@ -197,7 +211,10 @@ void implement(Registry& r, std::string kind) {
 }
 }  // namespace
 
-void register_surfaces(Registry& r) { implement(r, kSurfaces), implement(r, kWideSurfaces); }
+void register_surfaces(Registry& r) { 
+  implement(r, kSurfaces), implement(r, kWideSurfaces);
+  implement(r, kFrontSurfaces, true), implement(r, kWideFrontSurfaces, true);
+}
 
 std::string key_surfaces(U divide) { return kKeySurfaces + std::to_string(divide); }
 void register_key_surfaces(Registry& r) {

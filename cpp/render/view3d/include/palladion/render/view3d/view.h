@@ -9,14 +9,14 @@
 
 namespace palladion::render::view3d {
 
-// The numbers of a frame's opaque triangles, for the devices whose raster holds them and whose kernels shade from them
-// (shaders/view3d/shade.slang). They are counted in chunks of 1 << bits, each draw beginning one, so that a number leads
+// The numbers of a frame's triangles, for the devices whose raster holds them and whose kernels shade from them
+// (shaders/view3d/shade.slang): of its opaque ones, and after them of those that engine.surfaces.front finds. They are counted in chunks of 1 << bits, each draw beginning one, so that a number leads
 // to its draw with one read; as few chunks as 32 bits allow.
 struct TriangleIds {
   std::uint32_t bits = 0, chunks = 0;
-  std::vector<std::uint32_t> first;  // per draw: the number of its first triangle, 0 where it is not opaque or empty
+  std::vector<std::uint32_t> first;  // per draw: the number of its first triangle, 0 where it has no numbers
 };
-// `triangles`: how many each opaque draw has, in the order of the frame's, with its number among all draws. Throws where
+// `triangles`: how many each numbered draw has, in their order, with its number among all draws. Throws where
 // they are more than 32 bits can tell apart.
 TriangleIds number_triangles(std::span<const std::pair<std::uint32_t, std::uint32_t>> triangles, std::size_t draws);
 
@@ -44,11 +44,16 @@ struct FrameData final {
     return s ? s->indices() : mesh(draw).index_count;
   }
   const TriangleIds& triangle_ids() const { return ids_; }
+  // The draws whose triangles have numbers, in the numbers' order: the opaque ones, then those whose nearest surfaces are
+  // engine.surfaces.front's, which are transparent, visible and lit.
+  std::span<const std::uint32_t> numbered() const { return numbered_; }
+  std::span<const std::uint32_t> front() const { return numbered().subspan(view3d.opaque.size()); }
 
  private:
   FrameData(std::shared_ptr<const scene::FrameDescription>, const schema::PresetSettingsT&, const ResourceFn&, loop::ResidentStore*, const FrameData*);
   std::shared_ptr<const loop::ResidentSet> residents_;
   std::vector<Mesh> meshes_;
+  std::vector<std::uint32_t> numbered_;
   TriangleIds ids_;
 };
 

@@ -89,17 +89,26 @@ struct SurfacesArgs {
 void csSurfaces(uint3 t : SV_DispatchThreadID) {
     if (any(t.xy >= gSurfaces.size)) return;
     const int2 p = int2(t.xy);
-    uint* to = gSurfaces.words + 69u * (t.y * gSurfaces.size.x + t.x);
+    uint* to = gSurfaces.words + 73u * (t.y * gSurfaces.size.x + t.x);
     const Surfaces surfaces = { gSurfaces.rest, gSurfaces.k, gSurfaces.s, gSurfaces.more };
     const uint n = surfaceCount(surfaces, p);
     to[0] = n;
     for (uint k = 0; k < min(n, 4u); ++k) {
         const Surface s = surfaceAt(surfaces, p, k);
         const float3 at = surfacePoint(gSurfaces.camera, p, s);
-        const uint w[17] = { asuint(at.x), asuint(at.y), asuint(at.z), asuint(s.flat.x), asuint(s.flat.y), asuint(s.flat.z),
+        // Its own fragment finds it; one far behind it, of another draw or at other samples does not.
+        const ChunkDraws draws = { gSurfaces.chunks };
+        const uint draw = draws.draw(s.triangle);
+        const float3 past = at - s.flat * (9.0 * surfacePixel(gSurfaces.camera, s));
+        Surface own, none;
+        const bool found = frontSurface(surfaces, gSurfaces.camera, draws, p, draw, s.samples, at, own) && own.index == s.index &&
+                           !frontSurface(surfaces, gSurfaces.camera, draws, p, draw, s.samples, past, none) &&
+                           !frontSurface(surfaces, gSurfaces.camera, draws, p, draw + 1u, s.samples, at, none) &&
+                           !frontSurface(surfaces, gSurfaces.camera, draws, p, draw, 0u, at, none);
+        const uint w[18] = { asuint(at.x), asuint(at.y), asuint(at.z), asuint(s.flat.x), asuint(s.flat.y), asuint(s.flat.z),
                              asuint(s.normal.x), asuint(s.normal.y), asuint(s.normal.z), asuint(s.place.x), asuint(s.place.y),
-                             asuint(s.depth), s.samples, s.lit ? 1u : 0u, s.triangle, s.index, surfaceDraw(gSurfaces.chunks, s) };
-        [ForceUnroll] for (uint i = 0; i < 17; ++i) to[1u + 17u * k + i] = w[i];
+                             asuint(s.depth), s.samples, s.lit ? 1u : 0u, s.triangle, s.index, surfaceDraw(gSurfaces.chunks, s), found ? 1u : 0u };
+        [ForceUnroll] for (uint i = 0; i < 18; ++i) to[1u + 18u * k + i] = w[i];
     }
 }
 
