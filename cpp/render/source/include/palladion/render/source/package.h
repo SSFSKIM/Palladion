@@ -21,6 +21,7 @@ namespace bin { class PathStore; }
 }  // namespace palladion::render::coverage2d
 namespace palladion::render::exprnodes { class Package; }
 namespace palladion::render::sky { struct KeptViews; }
+namespace palladion::render::view3d { class DrawSets; }
 
 namespace palladion::render::source {
 
@@ -132,7 +133,7 @@ class PackageSource final : public loop::JobSource {
   std::shared_ptr<coverage2d::CpuReuse> reuse_;
   std::shared_ptr<coverage2d::bin::PathStore> paths_;
   const std::shared_ptr<sky::KeptViews> key_views_;  // the last ones' data
-  view3d::DrawSets draw_sets_;
+  const std::shared_ptr<view3d::DrawSets> draw_sets_;
 };
 
 }  // namespace palladion::render::source
