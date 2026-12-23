@@ -74,7 +74,6 @@ class _Named:
     """A part of a model: found by its name, and those it holds by theirs."""
 
     _name: str | None = None
-    _number: int | None = None  # among the file's nodes
 
     @property
     def name(self) -> str | None:
@@ -171,7 +170,7 @@ def _keys(names) -> list:
     return out
 
 
-def _made(part: gltf.Part, key: str, hidden: bool = False):
+def _made(part: gltf.Part, key: str, found: dict, hidden: bool = False):
     hidden = hidden or not part.shown
     name = part.name or f"node {part.number}"
     if len(part.pieces) == 1 and not part.children:
@@ -181,10 +180,11 @@ def _made(part: gltf.Part, key: str, hidden: bool = False):
         called += [p.name or f"node {p.number}" for p in part.children]
         keys = _keys(called)
         held = [_surface(p, n, k, hidden) for p, n, k in zip(part.pieces, called, keys)]
-        held += [_made(p, k, hidden) for p, k in zip(part.children, keys[len(held):])]
+        held += [_made(p, k, found, hidden) for p, k in zip(part.children, keys[len(held):])]
         made = ModelPart(Group(key=key, type_name="ModelPart"), *held)
         made._name = name
-    made._number = part.number
+    # Whoever plays the file's animations finds the part and its place in the file by its number there.
+    found[part.number] = made, {"translation": part.translation, "rotation": part.rotation, "scale": part.scale}
     node = made.node
     node.translation, node.rotation, node.scale = part.translation, part.rotation, part.scale
     return made
@@ -220,7 +220,9 @@ class Model(ModelPart):
                     f"Write without={words!r} for the model without {'them' if len(words) > 1 else 'it'}, or save the file "
                     "without.")
         kept = _keys(p.name or f"node {p.number}" for p in found.parts)
-        super().__init__(Group(key=key, type_name="Model"), *(_made(p, k) for p, k in zip(found.parts, kept)))
+        numbered: dict = {}
+        super().__init__(Group(key=key, type_name="Model"), *(_made(p, k, numbered) for p, k in zip(found.parts, kept)))
+        self._parts_moved = numbered
         if not any(isinstance(m, ModelSurface) for m in self.get_family()):
             _refuse("MODEL_INVALID", f"Model({name!r}): it holds nothing that is drawn.")
         self._name, self._motions = Path(name).stem, _Motions(found.motions, found.motion)
@@ -235,7 +237,8 @@ class Model(ModelPart):
         said = []
         for i, n in enumerate(_keys(self._motions.names)):
             m = self._read_motion(i, n, _HELD_STILL)
-            said.append(f"{n} ({m.seconds:.4g} s)" + (
+            late = f", from {m.start:.4g} s on in the file" if m.start > 0.05 else ""
+            said.append(f"{n} ({m.seconds:.4g} s{late})" + (
                 f": moves {_listed(m.lacks, held=False)}, not drawn moving yet" if m.lacks else ""))
         return "\n".join(said)
 
@@ -243,8 +246,9 @@ class Model(ModelPart):
         """The file's animation of that name (which may go unsaid where there is one), to play:
         `scene.play(robot.motion("walk", times=3), robot.animate.shift(4*P.RIGHT))`.
 
-        It takes as long as in the file; `run_time=` says otherwise, and `times=` plays it that often in that time.
-        It places the parts as the file does, whatever moved them before, and they stay as it leaves them.
+        It takes as long as in the file, from its first key to its last; `run_time=` says otherwise, and `times=` plays it
+        that often in that time. It places each part it moves as the file does, whatever moved, turned or scaled that part
+        before, and they stay as it leaves them.
 
         One that bends a mesh on a skeleton, or from shape to shape, stops the build, since that is not drawn yet;
         `without=("skeletons",)` plays the rest of it."""

@@ -86,7 +86,8 @@ class Curve(NamedTuple):
 
 
 class Motion(NamedTuple):
-    seconds: float
+    start: float  # of its first key, on the file's clock
+    seconds: float  # to its last
     curves: tuple
     lacks: dict  # what it moves that is not drawn moving yet: what -> where
 
@@ -338,14 +339,19 @@ class _File:
 
     # -- its animations ---------------------------------------------------------------------------------------------------
     def motion(self, i: int, without=()) -> Motion:
-        """One of the file's animations, from its first key to its last."""
+        """One of the file's animations, from its first key to its last, those of what is left out among them."""
         a, at = self._entry("animations", i, "animations"), f"animations[{i}]"
         samplers = self._list(a, "samplers", f"{at}.")
-        read, moves, lacks = {}, {}, {}
+        read, moves, lacks, clock = {}, {}, {}, []
         for k, c in enumerate(self._list(a, "channels", f"{at}.")):
             here = f"{at}.channels[{k}]"
             if not isinstance(c, dict):
                 raise GltfError(f"{here} is not an object")
+            s = c.get("sampler")
+            if isinstance(s, bool) or not isinstance(s, int) or not 0 <= s < len(samplers) or not isinstance(samplers[s], dict):
+                raise GltfError(f"{here}.sampler is not one of the {len(samplers)} there")
+            times = self._times(samplers[s], f"{at}.samplers[{s}]")
+            clock += [times[0], times[-1]]
             target = self._dict(c, "target", here)
             node, path = target.get("node"), target.get("path")
             if path == "pointer":
@@ -371,22 +377,17 @@ class _File:
                 raise GltfError(f"{at} moves the {path} of nodes[{node}] twice")
             if "matrix" in n:
                 raise GltfError(f"{here} moves nodes[{node}], which is placed by a matrix")
-            s = c.get("sampler")
-            if isinstance(s, bool) or not isinstance(s, int) or not 0 <= s < len(samplers) or not isinstance(samplers[s], dict):
-                raise GltfError(f"{here}.sampler is not one of the {len(samplers)} there")
             if (s, path) not in read:
-                read[s, path] = self._keys(samplers[s], path, f"{at}.samplers[{s}]")
+                read[s, path] = self._keys(samplers[s], times, path, f"{at}.samplers[{s}]")
             moves[node, path] = read[s, path]
-        if not moves:
-            return Motion(0.0, (), lacks)
-        start, end = min(k[0][0] for k in moves.values()), max(k[0][-1] for k in moves.values())
+        start, end = (float(min(clock)), float(max(clock))) if clock else (0.0, 0.0)
         made: dict = {}
         curves = []
         for (node, path), keys in moves.items():
             if id(keys) not in made:
                 made[id(keys)] = _even(*keys, path, start, end)
             curves.append(Curve(node, path, *made[id(keys)]))
-        return Motion(float(end - start), tuple(curves), lacks)
+        return Motion(start, end - start, tuple(curves), lacks)
 
     def _holds_a_shape(self, node: int) -> bool:
         """Whether moving that part bends a mesh on a skeleton: some of the joints go with it and not the mesh, or not all."""
@@ -397,18 +398,23 @@ class _File:
 
         return any(len({below(i), *map(below, joints)}) > 1 for i, joints in self.skinned)
 
-    def _keys(self, s: dict, path: str, at: str) -> tuple:
-        """Its keys' times, rising, its values in the scene's axes (with the slopes in and out of each), and its kind."""
+    def _times(self, s: dict, at: str) -> np.ndarray:
         times = self.accessor(s.get("input"), "SCALAR", f"{at}.input")[:, 0]
+        if not len(times):
+            raise GltfError(f"{at} has no keys")
+        if (np.diff(times) <= 0).any():
+            raise GltfError(f"{at}.input: its times do not rise")
+        return times
+
+    def _keys(self, s: dict, times: np.ndarray, path: str, at: str) -> tuple:
+        """Its keys' times, its values in the scene's axes (with the slopes in and out of each), and its kind."""
         kind = s.get("interpolation", "LINEAR")
         if kind not in ("LINEAR", "STEP", "CUBICSPLINE"):
             raise GltfError(f"{at}.interpolation is {str(kind)[:20]!r}")
         values = self.accessor(s.get("output"), "VEC4" if path == "rotation" else "VEC3", f"{at}.output")
         each = 3 if kind == "CUBICSPLINE" else 1
-        if not len(times) or len(values) != each * len(times):
+        if len(values) != each * len(times):
             raise GltfError(f"{at} has {len(times)} times and {len(values)} values")
-        if (np.diff(times) <= 0).any():
-            raise GltfError(f"{at}.input: its times do not rise")
         order, signs = _PATHS[path]
         values = values[:, order] * signs
         if path == "rotation":

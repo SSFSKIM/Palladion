@@ -1,8 +1,8 @@
 """`robot.motion("walk")`: an animation a model's file brings, played on the timeline (C5).
 
 Each part the file moves gets a clip on its own place, turn and size, relative to what it hangs from, as the file has them.
-So the model itself stays the author's to move at the same time, and a part takes the file's place whatever moved it
-before. The file's curves are read from even samples (`gltf._even`): the clip is an expression of the progress alone, so
+So the model itself stays the author's to move at the same time. A part it moves in any way takes the file's place, turn
+and size, all three, whatever moved it before: a turn about its middle, say, had moved it too. The file's curves are read from even samples (`gltf._even`): the clip is an expression of the progress alone, so
 any frame of it is drawn without those before."""
 
 from __future__ import annotations
@@ -51,19 +51,19 @@ class ModelMotion(ManimAnimation):
         return value
 
     def changes(self) -> list[Change]:
-        parts: dict = {}
-        for m in self.mobjects[0].get_family():
-            number = getattr(m, "_number", None)
-            if number is not None:
-                parts.setdefault(number, m.node)
-        out = []
+        model = self.mobjects[0]
+        held = {id(m) for m in model.get_family()}
+        moves: dict = {}
         for curve, table in self._curves:
-            node, prop = parts.get(curve.number), curve.prop
-            if node is None:  # taken out of the model
+            moves.setdefault(curve.number, {})[curve.prop] = self._value(curve, table)
+        out = []
+        for number, given in moves.items():
+            part, rest = model._parts_moved[number]
+            if id(part) not in held:  # taken out of the model
                 continue
-            out.append(Change(node, prop, self._value(curve, table)))
-            if prop == "rotation":  # the whole turn: what `rotate` in the picture's plane added goes with it
-                out.append(Change(node, "angle", lambda p, _: (0.0,)))
+            for prop in ("translation", "rotation", "scale"):
+                out.append(Change(part.node, prop, given.get(prop) or (lambda p, _, v=rest[prop]: v)))
+            out.append(Change(part.node, "angle", lambda p, _: (0.0,)))  # what a turn in the picture's plane added
         self._moved = moved(out)
         return out
 

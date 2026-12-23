@@ -131,6 +131,44 @@ def test_a_copy_plays_it_with_its_own_parts(robot):  # noqa: F811
     assert np.allclose(r["head"].get_center(), before) and np.allclose(other["head"].get_center(), before + (0, 0, 2))
 
 
+def test_a_part_turned_before_takes_the_files_place(robot):  # noqa: F811
+    r = robot(wave)
+    plain = robot()
+    r["left arm"].rotate(1.0)
+    scene = P.Scene()
+    scene.add(r)
+    scene.play(P.Rotate(r["left arm"], P.PI / 2, axis=P.RIGHT))
+    scene.play(r.motion("wave"))
+    assert np.allclose(r["left arm/hand"].get_center(), plain["left arm/hand"].get_center(), atol=1e-6)
+
+
+def test_a_model_hung_on_another_keeps_its_own(robot):  # noqa: F811
+    r = robot(wave)
+    sword = r.copy()
+    r["left arm"].add(sword)
+    mine, its = np.array(r["body/head"].get_center()), np.array(sword["head"].get_center())
+    scene = P.Scene()
+    scene.add(r)
+    scene.play(r.motion("wave"))
+    assert np.allclose(r["body/head"].get_center(), mine + (0, 0, 2)) and np.allclose(sword["head"].get_center(), its, atol=1e-6)
+    scene.play(sword.motion("wave"))
+    assert np.allclose(sword["head"].get_center(), its + (0, 0, 4), atol=1e-6)  # below a part twice as large
+
+
+def test_what_is_left_out_keeps_its_time(robot):  # noqa: F811
+    def late(m):
+        moving(m, 1, "translation", [1, 1.5], [(0, 0, 0), (0, 4, 0)], name="blink")
+        times = m.rows([.5, 4.5])
+        a = m.doc["animations"][-1]
+        a["samplers"].append({"input": times, "output": m.rows([0, 1])})
+        a["channels"].append({"sampler": 1, "target": {"node": 0, "path": "weights"}})
+    r = robot(late)
+    assert r.motions() == "blink (4 s, from 0.5 s on in the file): moves morph targets (body), not drawn moving yet"
+    blink = r.motion(without="morph targets")
+    got = r._motions.read(0, ()).curves[0]
+    assert blink.run_time == 4 and np.allclose(value(got, .25), (0, 0, 4)) and np.allclose(value(got, .125), 0)
+
+
 def test_what_cannot_be_played_is_said(robot):  # noqa: F811
     with pytest.raises(DiagnosticError, match="has no animations"):
         robot().motion("wave")
