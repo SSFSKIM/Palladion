@@ -4,6 +4,9 @@
 #include <flatbuffers/flatbuffers.h>
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <thread>
+
 namespace palladion::render::coverage2d::bin {
 namespace {
 using namespace scene;
@@ -106,6 +109,43 @@ TEST(Bin, KeptPathsGiveTheSameUploadAndAreSharedAcrossFrames) {
   EXPECT_GT(small.bytes(), 0u);
 }
 
+TEST(Bin, ManyWorkersOnePathStore) {
+  // Frames that share most of their paths, some of one frame only, from tables that keep giving way.
+  std::vector<std::shared_ptr<const FrameDescription>> frames;
+  std::vector<std::vector<uint32_t>> fresh;
+  const auto words = [](const Upload& u) {
+    std::vector<uint32_t> w(u.path_words);
+    write_paths(u, std::as_writable_bytes(std::span(w)));
+    return w;
+  };
+  for (int i = 0; i < 40; ++i) {
+    std::vector<Draw2> draws;
+    for (int k = 0; k < 60; ++k) {
+      draws.push_back(box());
+      const float at = float(k % 6 ? k+i/8 : 1000+60*i+k);
+      draws.back().geometry = GeometryRef::generated(make_path32({0,2,1,4}, {{-9,at/64},{9,-9},{0,14},{at/128,3}}));
+      if (k % 3 == 0) draws.back().stroke = Stroke{1};
+    }
+    frames.push_back(frame(draws));
+    fresh.push_back(words(build(*frames.back(), 0, 64, 64)));
+  }
+  for (const size_t bytes : {size_t(1) << 26, size_t(60) << 10}) {
+    PathStore store(bytes);
+    std::vector<std::thread> team;
+    std::atomic<int> wrong{0};
+    for (int id = 0; id < 8; ++id)
+      team.emplace_back([&, id] {
+        for (int round = 0; round < 6; ++round)
+          for (size_t i = size_t(id) % 5; i < frames.size(); ++i)
+            wrong += words(build(*frames[i], 0, 64, 64, {}, .05f, &store)) != fresh[i];
+      });
+    for (auto& t : team) t.join();
+    EXPECT_EQ(wrong, 0);
+    EXPECT_GT(store.bytes(), 0u);
+    EXPECT_LE(store.bytes(), bytes);
+  }
+}
+
 TEST(Bin, AStrokeIsPackedAsItsOutlineIs) {
   // Two contours a ring, a ring that closes by its ends alone, one that stays open, and points a
   // Metal device would read as zero.
@@ -130,7 +170,10 @@ TEST(Bin, AStrokeIsPackedAsItsOutlineIs) {
   curve::Contours same;
   for (size_t i = 0, at = 0; i < outline.verbs.size(); ++i) {
     if (outline.verbs[i] == 4) same.ends.push_back(uint32_t(at));
-    else same.points.push_back({outline.points[at][0], outline.points[at][1]}), ++at;
+    else for (uint8_t left = std::max<uint8_t>(outline.verbs[i], 1); left; --left, ++at) {
+      same.points.push_back({outline.points[at][0], outline.points[at][1]});
+      same.controls.push_back(left > 1);
+    }
   }
   ASSERT_EQ(same.ends.size(), 5u);
   Chunks chunks;
@@ -197,6 +240,33 @@ TEST(Bin, APathInUseStaysWhileOthersComeAndGo) {
   EXPECT_EQ(read, 1);
 }
 
+TEST(Bin, ACurveOutOfViewIsOneChordInLanesToo) {
+  // Beside the view the kernel takes a curve in one chord, which meets every row it passes. The rest of the shape is
+  // short lines, so that nothing else does.
+  for (const float side : {-1.f, 1.f}) for (const float bend : {5.f, 10.f}) {
+    auto d = box();
+    std::vector<uint8_t> verbs{0};
+    std::vector<Vec2> points{{side*345, -225}};
+    for (int k = 0; k < 3; ++k) {
+      verbs.push_back(2);
+      points.push_back({side*(345+bend), -150.f+150*k});
+      points.push_back({side*345, -75.f+150*k});
+    }
+    const auto line = [&](float x, float y) { verbs.push_back(1), points.push_back({side*x, y}); };
+    for (int k = 1; k < 5; ++k) line(345.f-10*k, 225);
+    for (int k = 0; k < 90; ++k) line(305, 225.f-5*k);
+    for (int k = 4; k >= 0; --k) line(345.f-10*k, -225);
+    d.geometry = GeometryRef::generated(make_path32(std::move(verbs), std::move(points)));
+    d.transform = {64/650., 0, 0, 64/650., 0, 0};  // the frame is 64 across
+    const auto f = frame({d});
+    const auto lanes = build(*f, 0, 650, 650), each = build(*f, 0, 650, 650, {}, .05f, nullptr, false);
+    ASSERT_TRUE(lanes && each);
+    if (side < 0) EXPECT_GE(each.bounds.max_row_visits, 10u);  // right of the view no row is walked
+    EXPECT_GE(lanes.bounds.max_row_visits, each.bounds.max_row_visits);
+    EXPECT_GE(lanes.bounds.row_visits, each.bounds.row_visits);
+  }
+}
+
 // Whether the kernels stay within them is bin_gpu_test.cpp's to say.
 TEST(Bin, EightCurvesAtOnceAreBoundedNoCloserThanEachByItself) {
   // Curves of each degree at every scale: inside a tile, across several,
@@ -235,6 +305,8 @@ TEST(Bin, EightCurvesAtOnceAreBoundedNoCloserThanEachByItself) {
       EXPECT_GE(x.*of, y.*of) << size;
       EXPECT_LE(x.*of, 4*uint64_t(y.*of)) << size;
     }
+    EXPECT_GE(x.max_row_visits, y.max_row_visits) << size;
+    EXPECT_GE(x.max_incidences, y.max_incidences) << size;
     if (size < 1000) EXPECT_TRUE(each) << each.refusal;
   }
 }
