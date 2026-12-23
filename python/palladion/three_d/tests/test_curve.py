@@ -65,8 +65,10 @@ def test_the_smooth_curve_through_points():
 
 def test_stretches_make_the_same_tube():
     line, _ = tubes.bent(helix(np.linspace(0, 6, 40)) * (1, 1, 2), False, 1e-4)
-    start, pieces = tubes.stretches(line, 0.05, 24)
+    start, rest, pieces = tubes.stretches(line, 0.05, 24)
     skin(*start, open_=True)
+    skin(*rest, open_=True)
+    assert len(rest[0]) + len(start[0]) == len(tubes.tube(line, 0.05, 24)[0]) + 25
     whole = tubes.tube(line, 0.05, 24)[0]
     points = np.vstack([start[0], *(s.shape[0] @ s.turn.T + s.place for s in pieces)])
     for q in whole[::53]:

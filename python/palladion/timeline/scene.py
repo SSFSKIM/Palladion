@@ -1016,10 +1016,9 @@ class Scene:
             handles = _emitted(list(self._handles) + self._timeline_handles())
             for m in handles:
                 m._hand_over()
-            if camera is not None and camera._posed:
-                for m in handles:
-                    if (seen := getattr(m, "_seen_by", None)) is not None:  # words that face the camera
-                        seen(camera)
+            for m in handles:
+                if (seen := getattr(m, "_seen_by", None)) is not None:  # words that face the camera
+                    seen(camera if camera is not None and camera._posed else None)
             from .lens import prepare_items
 
             prepare_items(self._timeline_items())

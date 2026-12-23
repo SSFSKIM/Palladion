@@ -131,6 +131,31 @@ def test_the_numbers_side():
     assert side(0)[0][0] < 0 and side(0)[1] < 0  # an axis that points at the camera: at its left
 
 
+def test_a_camera_that_looks_at_a_thing_and_one_that_is_not_stated():
+    ax, ball = P.ThreeDAxes(numbers=(True, False, False)), P.Sphere()
+    scene = P.Scene()
+    scene.add(ax, ball)
+    scene.camera.look_at = ball
+    scene.camera.azimuth = math.pi / 2
+    assert scene.to_wire() and now([ax._sides[0].node.value[0]])[0] == -1
+    other, plain = ax.copy(), P.Scene()  # another scene, seen as one that states no camera
+    other.rotate(P.PI, axis=P.OUT)
+    plain.add(other)
+    plain.to_wire()
+    a, b = (now(P.Camera().project(p))[:2] for p in (other.x_axis.n2p(-4), other.x_axis.n2p(4)))
+    for at, words in ((a, other.x_axis.numbers[2]), (b, other.x_axis.numbers[9])):
+        assert (where(words) - at)[1] < 0 and np.linalg.norm(where(words) - at) < 0.6
+
+
+def test_plots_over_a_logarithmic_axis():
+    from palladion.plot.scale import LogBase
+
+    ax = P.ThreeDAxes(x_range=(1, 3), y_range=(0, 2), z_range=(0, 1), x_axis_config={"scaling": LogBase()})
+    for made in (ax.plot(lambda x: x / 500), ax.plot_surface(lambda x, y: x / 1000)):
+        assert np.allclose([made.get_left()[0], made.get_right()[0]], [ax.c2p(10, 0, 0)[0], ax.c2p(1000, 0, 0)[0]], atol=0.03)
+    assert np.allclose(ax.plot(lambda x: 1, x_range=(100, 1000)).get_left()[0], ax.c2p(100, 0, 0)[0], atol=0.03)
+
+
 def test_a_turn_moves_the_lines_and_the_words_stay_upright_beside_them(film):  # noqa: F811
     ax = P.ThreeDAxes(names=(P.Square(0.4, key="name"), None, None), key="ax")
     f = film(ax)(P.Rotate(ax, 1, axis=(1, 1, 0)), ax.animate.scale(0.5).shift(P.UP))

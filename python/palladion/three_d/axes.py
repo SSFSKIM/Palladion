@@ -21,7 +21,8 @@ from palladion.theme.colors import WHITE
 
 from . import shapes
 from .curve import Curve3D
-from .facing import Eye, Facing, beside, seen_way, turned_side
+from .camera import Camera
+from .facing import Eye, Facing, beside, seen_way, starts, turned_side
 from .placing import Hull, add, mul
 from .solids import Solids, _Rod, _Tip
 from .surface import ParametricSurface
@@ -273,21 +274,20 @@ class ThreeDAxes(Owner):
             self.add(axis.numbers)
 
     def _choose_sides(self, camera) -> None:
-        """The side of each axis its numbers stand on, by how it is seen as the scene starts."""
-        from .facing import start
-
-        held = {name: start(t.base) for name, t in camera._values.items()}
-        target = [start(t.base) for t in camera._target]
+        """The side of each axis its numbers stand on, by how it is seen as the scene starts: from the camera's angles
+        alone where it looks at a thing that Python cannot place."""
+        angles = starts(camera._values[n].base for n in ("azimuth", "elevation"))
+        stands = starts([camera._values["distance"].base, *(t.base for t in camera._target)])
         for axis, side, toward in zip(self.axes, self._sides, self._toward):
-            seen = [_project(axis._on(z), target, held) for z in (0.0, axis._reach)]
+            ends = starts([c for z in (0.0, axis._reach) for c in axis._on(z)])
+            if angles is None or ends is None:
+                continue  # as they were made
+            seen = [_project(p, angles, stands) for p in (ends[:3], ends[3:])]
             side.node.value = turned_side(np.subtract(seen[1], seen[0]), toward), 0.0
 
     def _seen_by(self, camera) -> None:
         self._eye.takes(camera)
-        try:
-            self._choose_sides(camera)
-        except (TypeError, ValueError):  # axes that follow a value: as they were made
-            pass
+        self._choose_sides(camera or Camera())
 
     def _geometry_children(self) -> list:
         """The axes alone: its words are placed by the camera, and take no edit and no room."""
@@ -391,7 +391,13 @@ class ThreeDAxes(Owner):
     # -- what is drawn over them ----------------------------------------------------------------
     def plot(self, fn, x_range=None, **kwargs) -> Curve3D:
         """The graph of y = fn(x) in the plane of x and y. A curve anywhere is `plot_parametric_curve`."""
-        return self.plot_parametric_curve(lambda t: (t, fn(t), 0), self.x_range[:2] if x_range is None else x_range, **kwargs)
+        x, span = self.x_axis.scaling, self._span(self.x_axis, x_range)
+        return self.plot_parametric_curve(lambda t: (x.function(t), fn(x.function(t)), 0), span, **kwargs)
+
+    @staticmethod
+    def _span(axis, given) -> tuple:
+        """What is drawn of an axis, in the even steps of its line: on a logarithmic one the powers."""
+        return tuple(axis.x_range[:2]) if given is None else tuple(axis.scaling.inverse_function(v) for v in tuple(given)[:2])
 
     def plot_parametric_curve(self, fn, t_range=(0, 1), **kwargs) -> Curve3D:
         """The curve `fn(t) -> (x, y, z)` in the axes' coordinates, a `Curve3D` with its keywords."""
@@ -407,15 +413,21 @@ class ThreeDAxes(Owner):
         """The surface of heights z = fn(x, y) over the x and y ranges, or those given, a `ParametricSurface` with its
         keywords."""
         at = self._map()
-        u_range, v_range = (tuple(own[:2] if given is None else given)[:2]
-                            for given, own in ((u_range, self.x_range), (v_range, self.y_range)))
-        return ParametricSurface(lambda u, v: tuple(at(u, v, fn(u, v))), u_range=u_range, v_range=v_range, **kwargs)
+        x, y = self.x_axis.scaling, self.y_axis.scaling
+
+        def surface(u, v):
+            u, v = x.function(u), y.function(v)
+            return tuple(at(u, v, fn(u, v)))
+
+        return ParametricSurface(surface, u_range=self._span(self.x_axis, u_range), v_range=self._span(self.y_axis, v_range),
+                                 **kwargs)
 
 
-def _project(p, target, held) -> tuple:
-    ca, sa, ce, se = math.cos(held["azimuth"]), math.sin(held["azimuth"]), math.cos(held["elevation"]), math.sin(held["elevation"])
-    v = np.asarray(p, float) - target
-    deep = max(held["distance"] - v @ (ce * ca, ce * sa, se), 1e-3)
+def _project(p, angles, stands) -> tuple:
+    """Where a point is seen, up to a size; from far away where the camera's place is not known."""
+    ca, sa, ce, se = math.cos(angles[0]), math.sin(angles[0]), math.cos(angles[1]), math.sin(angles[1])
+    v = np.asarray(p, float) - (0.0 if stands is None else stands[1:])
+    deep = 1.0 if stands is None else max(stands[0] - v @ (ce * ca, ce * sa, se), 1e-3)
     return v @ (-sa, ca, 0.0) / deep, v @ (-se * ca, -se * sa, ce) / deep
 
 

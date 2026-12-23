@@ -102,8 +102,8 @@ def idiom(receiver: str, name: str) -> None:
     raise_idiom(row(receiver, name))
 
 
-def _converted(r: Row, *args, **kwargs) -> None:
-    form = camera.form(r.name, args, kwargs)
+def _converted(scene, r: Row, *args, **kwargs) -> None:
+    form = camera.form(scene, r.name, args, kwargs)
     raise_idiom(r if form is None else r._replace(form=form), IdiomError)
 
 
@@ -118,7 +118,7 @@ def install(cls: type, receiver: str) -> None:
     def __getattr__(self, name: str):
         r = rows.get(name)
         if r is not None and receiver == "Scene" and name in camera.CONVERTED:
-            return functools.partial(_converted, r)
+            return functools.partial(_converted, self, r)
         if r is not None:
             raise_idiom(scene_row(self, r) if receiver == "Scene" else r, IdiomError)
         if inherited is not None:

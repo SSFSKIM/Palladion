@@ -58,7 +58,8 @@ _SCENE = {
     "set_camera_orientation": _MOVED,
     "move_camera": _MOVED,
     **dict.fromkeys(("begin_ambient_camera_rotation", "stop_ambient_camera_rotation", "begin_3dillusion_camera_rotation"),
-                    _VIEW + "An azimuth that follows the time goes slowly round: `scene.camera.azimuth = theta + rate * time()`"),
+                    _VIEW + "An azimuth that follows the time goes slowly round: with `from palladion import expr`, "
+                    "`scene.camera.azimuth = theta + rate * expr.time()`"),
     "add_fixed_in_frame_mobjects": _HELD,
     "add_fixed_orientation_mobjects": "`scene.camera.label(words, at=point, side=UP)` keeps words upright beside a point or an "
                                       "object of the 3D scene",

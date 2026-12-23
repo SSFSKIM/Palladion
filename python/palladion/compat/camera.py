@@ -28,19 +28,25 @@ def _view(phi=None, theta=None, gamma=None, zoom=None, focal_distance=None, fram
                             "its perspective is)" if left else "")
 
 
-def set_camera_orientation(*args, **kwargs) -> str:
-    view, left = _view(**dict(zip(_KEPT, args)), **kwargs)
+def set_camera_orientation(scene, *args, **kwargs) -> str:
+    given = {**dict(zip(_KEPT, args)), **kwargs}
+    held = scene.__dict__.get("_camera_handle")
+    if held is None or not held._posed:  # Manim's camera looks straight down until it is told
+        given = {"phi": 0.0, "theta": -math.pi / 2, **{k: v for k, v in given.items() if v is not None}}
+    view, left = _view(**given)
     return f"write `scene.camera.set({view})`{left}"
 
 
-def move_camera(*args, added_anims=(), run_time=None, rate_func=None, **kwargs) -> str:
-    timing = "" if run_time is None else f"(run_time={float(run_time):g})"
+def move_camera(scene, *args, added_anims=(), run_time=None, rate_func=None, **kwargs) -> str:
+    said = ([] if run_time is None else [f"run_time={float(run_time):g}"]) + (
+        [] if rate_func is None else [f"rate_func={rate_func.__name__}"])
+    timing = f"({', '.join(said)})" if said else ""
     view, left = _view(**dict(zip(_KEPT, args)), **kwargs)
     more = ", and the added animations beside it in the same play" if added_anims else ""
     return f"write `scene.play(scene.camera.animate{timing}.set({view}))`{more}{left}"
 
 
-def begin_ambient_camera_rotation(rate=0.02, about="theta") -> str:
+def begin_ambient_camera_rotation(scene, rate=0.02, about="theta") -> str:
     if about not in ("theta", "phi"):
         raise ValueError
     turn = "orbit({})" if about == "theta" else "orbit(elevation={})"
@@ -52,10 +58,10 @@ def begin_ambient_camera_rotation(rate=0.02, about="theta") -> str:
 CONVERTED = {f.__name__: f for f in (set_camera_orientation, move_camera, begin_ambient_camera_rotation)}
 
 
-def form(name: str, args: tuple, kwargs: dict) -> str | None:
+def form(scene, name: str, args: tuple, kwargs: dict) -> str | None:
     """What to write instead of `scene.<name>(*args, **kwargs)`, or None where the call cannot be converted."""
     try:
-        return CONVERTED[name](*args, **kwargs)
+        return CONVERTED[name](scene, *args, **kwargs)
     except Exception:  # noqa: BLE001 -- a value that changes, or a call Manim would refuse too: the plain words serve
         return None
 

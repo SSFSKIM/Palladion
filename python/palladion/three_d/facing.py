@@ -26,10 +26,11 @@ class Eye:
     def __init__(self):
         self.camera = Camera()
 
-    def takes(self, camera: Camera) -> None:
-        mine = self.camera
+    def takes(self, camera: Camera | None) -> None:
+        """`camera`, or without one the view of a scene that states none."""
+        mine, new, camera = self.camera, camera is None, camera or Camera()
         for own, its in zip((*mine._target, *mine._values.values()), (*camera._target, *camera._values.values()), strict=True):
-            own.node.value = its.value, 0.0
+            own.node.value = (its.base if new else its.value), 0.0
 
     def sees(self, p) -> tuple:
         """Where a point of the scene is in the frame, and how large a unit is there."""
@@ -64,8 +65,14 @@ class Facing(VGroup):
         self._eye.takes(camera)
 
 
-def start(value) -> float:
-    return _at_start(value) if is_expr(fold(value)) else float(fold(value))
+def starts(values) -> list[float] | None:
+    """The values as numbers as the scene starts, or None where one is known only as it plays (where an object is)."""
+    from palladion.core.lighting import _Unknown
+
+    try:
+        return [_at_start(v) if is_expr(fold(v)) else float(fold(v)) for v in values]
+    except (_Unknown, TypeError, ValueError):
+        return None
 
 
 def turned_side(way, toward) -> float:
@@ -76,4 +83,4 @@ def turned_side(way, toward) -> float:
     return 1.0 if side >= 0 else -1.0
 
 
-__all__ = ["Eye", "Facing", "beside", "seen_way", "start", "turned_side"]
+__all__ = ["Eye", "Facing", "beside", "seen_way", "starts", "turned_side"]

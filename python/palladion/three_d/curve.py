@@ -160,29 +160,39 @@ class Curve3D(SurfaceHandle):
         if "_stretches" not in self.__dict__:
             self._in_stretches()
 
+        whole = lambda p: X.where(end(p) >= 1 - 1e-6, 1.0, 0.0)  # noqa: E731
+
         def until(first, last):
             def size(p, cur):
                 part = X.minimum(X.maximum((end(p) - first) / (last - first), 0.0), 1.0)
-                there = X.where(part > 0, 1.0, 0.0)  # none of it before the curve comes to it
-                return there, there, part
+                there = X.where(part > 0, 1.0, 0.0) * (1.0 - whole(p))  # none of it before the curve comes to it
+                return there, there, part * (1.0 - whole(p))
             return size
 
-        return [Change(node, "scale", until(a, b)) for a, b, node in self._stretches]
+        return [Change(self._rest, "scale", lambda p, cur: (whole(p),) * 3),
+                *(Change(node, "scale", until(a, b)) for a, b, node in self._stretches)]
 
     def _in_stretches(self) -> None:
-        """Draws the tube in nearly straight pieces from here on, each a node below its own, so that it can be drawn on."""
+        """Makes the tube of its round start and, as nodes below it, the rest of it, shown when all of it is drawn, and the
+        nearly straight pieces that are shown until then: they end in one another, which shows where they are seen through."""
         *line, shares = self._line
         node = self.node
         self._all_points = self._points()
-        start, pieces = tubes.stretches(*line)
+        start, rest, pieces = tubes.stretches(*line)
         whole = {name: tuple(node.read(name, i) for i in range(n)) for name, n in
                  (("base_color", 3), ("metalness", 1), ("roughness", 1))}
-        self._stretches = []
-        for i, piece in enumerate(pieces):
-            part = Surface(mesh=piece.shape.mesh, casts_shadows=node.casts_shadows, key=f"stretch{i}", type_name="Stretch")
-            part.translation, part.rotation = tuple(piece.place), placing.matrix_quaternion(piece.turn)
+
+        def below(shape, key):
+            part = Surface(mesh=shape.mesh, casts_shadows=node.casts_shadows, key=key, type_name="Stretch")
             part.base_color, part.metalness, part.roughness = whole["base_color"], whole["metalness"][0], whole["roughness"][0]
             node.add(part)
+            return part
+
+        self._rest, self._stretches = below(rest, "rest"), []
+        for i, piece in enumerate(pieces):
+            part = below(piece.shape, f"stretch{i}")
+            part.translation, part.rotation = tuple(piece.place), placing.matrix_quaternion(piece.turn)
+            part.scale = (0.0, 0.0, 0.0)
             self._stretches.append((shares[int(piece.first)], shares[int(piece.last)], part))
         node.mesh = start.mesh
 

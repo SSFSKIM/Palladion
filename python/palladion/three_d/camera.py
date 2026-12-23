@@ -47,7 +47,7 @@ class Camera(FrameCamera, Mobject):
     (`distance=10, fov=45*P.DEGREES`) makes near things larger beside far ones.
 
     `look_at`, `distance`, `azimuth`, `elevation` and `fov` are read and set, and may follow a value:
-    `scene.camera.azimuth = P.time() * 0.1` goes slowly round. `scene.camera.animate.orbit(60*P.DEGREES)` and
+    `scene.camera.azimuth = P.expr.time() * 0.1` goes slowly round. `scene.camera.animate.orbit(60*P.DEGREES)` and
     `scene.camera.animate.set(distance=12, look_at=ball)` move it. `scene.camera.project(point_or_object)` is where a
     thing of the scene is in the frame, for 2D words and arrows; `scene.camera.label(words, at=ball)` keeps words
     beside it."""

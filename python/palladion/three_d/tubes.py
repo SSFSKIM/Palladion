@@ -174,11 +174,14 @@ class Stretch(NamedTuple):
     shape: shapes.Shape
 
 
-def stretches(points: np.ndarray, radius: float, sides: int, closed: bool = False) -> tuple[shapes.Shape, list[Stretch]]:
-    """`tube` in pieces that turn by at most `_BEND` each, every one with a round end, and the round start before them."""
+def stretches(points: np.ndarray, radius: float, sides: int, closed: bool = False) -> tuple:
+    """`tube` in pieces that turn by at most `_BEND` each, every one with a round end; the round start before them; and the
+    rest of the tube after that start, as one."""
     at, middles, directions, out = _rings(points, sides, closed)
     lid = _lid(out[0], directions[0], -1.0)[::-1]
     start = shapes.Shape(*_skin(np.repeat(middles[:1], len(lid) + 1, 0), np.concatenate([lid, out[:1]]), radius))
+    lid = _lid(out[-1], directions[-1], 1.0)
+    rest = shapes.Shape(*_skin(np.concatenate([middles, np.repeat(middles[-1:], len(lid), 0)]), np.concatenate([out, lid]), radius))
     found, a = [], 0
     while at[a] < at[-1]:
         b = a + 1
@@ -194,4 +197,4 @@ def stretches(points: np.ndarray, radius: float, sides: int, closed: bool = Fals
                         np.concatenate([out[a:b + 1], lid]), radius)
         found.append(Stretch(float(at[a]), float(at[b]), middles[a], q, shapes.Shape(p @ q, t, n @ q)))
         a = b
-    return start, found
+    return start, rest, found
