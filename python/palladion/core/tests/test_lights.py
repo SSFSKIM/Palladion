@@ -64,9 +64,10 @@ def test_each_kind_is_written_with_what_it_states():
     assert not d.Automatic()
 
 
-def test_what_is_not_stated_is_the_schemas_own():
+def test_what_is_not_stated_is_not_in_the_wire_and_reads_as_the_schemas_own():
     for kind in ("directional", "environment"):
         (t, _), = written(surface(), Light(kind=kind))
+        assert not any(t._tab.Offset(at) for at in range(6, 22, 2))  # no field after the kind
         assert (t.AngularSize(), t.Width(), t.Height(), t.TwoSided(), t.CastsShadows(), t.Automatic(), t.Area()) == (
             0.0093, 0, 0, False, True, False, 0)
     (t, _), = written(surface(), kind=fb.NodeKind.Surface, default_lights=False)
