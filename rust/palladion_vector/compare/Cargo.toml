@@ -17,5 +17,6 @@ path = "src/pictures.rs"
 
 [dependencies]
 resvg = "=0.51.0"
+skrifa = "0.50"
 
 [workspace]

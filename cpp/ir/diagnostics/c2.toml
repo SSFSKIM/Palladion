@@ -71,7 +71,7 @@ fix = "Correct it in the file if it should be seen."
 
 [SVG_FONT_SUBSTITUTED]
 severity = "warning"
-summary = "A text's fonts are not among those given; it is set in the default font, so its width differs."
+summary = "A text's fonts are not among those given; it is set in Noto Serif, Noto Sans or Noto Sans Mono, whichever its own is nearest to, so its width differs."
 fix = "Add the font, or convert the text to outlines before exporting."
 
 [SVG_CHARACTER_MISSING]

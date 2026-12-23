@@ -3,11 +3,15 @@ use std::path::{Path, PathBuf};
 
 use resvg::{tiny_skia, usvg};
 
+#[path = "../../src/svg/fonts.rs"]
+mod fonts;
+pub use fonts::Faces;
+
 const CODES: u8 = 2;
 const LOWERED_CODES: i32 = 8;
 
 /// A file that reads no other.
-pub fn read(data: &[u8], fonts: &usvg::FontdbResolver) -> Result<usvg::Tree, String> {
+pub fn read(data: &[u8], fonts: &Faces) -> Result<usvg::Tree, String> {
     let resolvers = usvg::Resolvers {
         image_href: usvg::ImageHrefResolver {
             resolve_data: usvg::ImageHrefResolver::default_data_resolver(),
@@ -61,15 +65,7 @@ pub fn files(dir: &Path, ends: &[&str]) -> Vec<PathBuf> {
     found
 }
 
-/// The import's rule for text in a family that isn't there: the first face's.
-pub fn fonts(dir: &Path) -> usvg::fontdb::Database {
-    let mut db = usvg::fontdb::Database::new();
-    files(dir, &["ttf", "otf"]).iter().for_each(|f| db.load_font_data(std::fs::read(dir.join(f)).unwrap()));
-    let first = db.faces().next().expect("a font").families[0].0.clone();
-    db.set_serif_family(&first);
-    db.set_sans_serif_family(&first);
-    db.set_monospace_family(&first);
-    db.set_cursive_family(&first);
-    db.set_fantasy_family(&first);
-    db
+/// The fonts of a directory, by the import's own rules, which are not what is compared.
+pub fn fonts(dir: &Path) -> Faces {
+    Faces::new(files(dir, &["ttf", "otf"]).iter().map(|f| std::fs::read(dir.join(f)).unwrap()))
 }

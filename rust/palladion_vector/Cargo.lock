@@ -312,6 +312,7 @@ dependencies = [
  "linesweeper",
  "png",
  "simplecss",
+ "skrifa",
  "smallvec",
  "svgtypes",
  "usvg",

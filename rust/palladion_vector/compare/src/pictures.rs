@@ -9,10 +9,10 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
-use pld_svg_compare::{differs, files, fonts, read};
-use resvg::{tiny_skia, usvg};
+use pld_svg_compare::{Faces, differs, files, fonts, read};
+use resvg::tiny_skia;
 
 const PIXELS: usize = 50;
 
@@ -27,7 +27,7 @@ fn pam(path: &Path) -> Result<tiny_skia::Pixmap, String> {
 }
 
 /// The file as its package shows it: centred, as high as the frame.
-fn draw(data: &[u8], like: &tiny_skia::Pixmap, fonts: &usvg::FontdbResolver) -> Result<tiny_skia::Pixmap, String> {
+fn draw(data: &[u8], like: &tiny_skia::Pixmap, fonts: &Faces) -> Result<tiny_skia::Pixmap, String> {
     let tree = read(data, fonts)?;
     let (w, h) = (tree.size().width(), tree.size().height());
     let mut picture = tiny_skia::Pixmap::new(like.width(), like.height()).ok_or("no size")?;
@@ -42,10 +42,8 @@ fn draw(data: &[u8], like: &tiny_skia::Pixmap, fonts: &usvg::FontdbResolver) -> 
 }
 
 /// No picture is owed for a file that resvg can't read either.
-fn unreadable(file: &Path, db: &Arc<usvg::fontdb::Database>) -> bool {
-    let db = Arc::clone(db);
-    let fonts = usvg::FontdbResolver::new(move || db);
-    std::fs::read(file).map_err(|e| e.to_string()).and_then(|d| read(&d, &fonts)).is_err()
+fn unreadable(file: &Path, fonts: &Faces) -> bool {
+    std::fs::read(file).map_err(|e| e.to_string()).and_then(|d| read(&d, fonts)).is_err()
 }
 
 fn main() -> ExitCode {
@@ -54,17 +52,17 @@ fn main() -> ExitCode {
         panic!("usage: pld-svg-pictures FONTS KNOWN REFUSED PICTURES ORIGINAL [OUT]");
     };
     out.iter().for_each(|out| std::fs::create_dir_all(out).unwrap());
-    let db = Arc::new(fonts(font_dir));
+    let fonts = fonts(font_dir);
     let listed = |list: &Path| -> Vec<PathBuf> {
         let text = std::fs::read_to_string(list).unwrap();
         text.lines().filter(|l| !l.starts_with('#')).filter_map(|l| l.split('\t').next()).map(PathBuf::from).collect()
     };
     let (known, refused) = (listed(known), listed(refused));
     let mut all = files(original, &["svg"]);
-    all.retain(|f| !refused.contains(f) && !unreadable(&original.join(f), &db));
+    all.retain(|f| !refused.contains(f) && !unreadable(&original.join(f), &fonts));
     let next = AtomicUsize::new(0);
     let found: Mutex<Vec<(usize, &Path, String)>> = Mutex::new(Vec::new());
-    let one = |file: &Path, fonts: &usvg::FontdbResolver| -> Result<usize, String> {
+    let one = |file: &Path, fonts: &Faces| -> Result<usize, String> {
         let made = pam(&pictures.join(file).with_extension("pam"))?;
         let wanted = draw(&std::fs::read(original.join(file)).map_err(|e| e.to_string())?, &made, fonts)?;
         let off = differs(&wanted, &made, true);
@@ -82,8 +80,6 @@ fn main() -> ExitCode {
     std::thread::scope(|scope| {
         for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get().min(12)) {
             scope.spawn(|| {
-                let db = Arc::clone(&db);
-                let fonts = usvg::FontdbResolver::new(move || db);
                 while let Some(file) = all.get(next.fetch_add(1, Ordering::Relaxed)) {
                     let (off, said) = match one(file, &fonts) {
                         Ok(off) => (off, format!("{off} pixels")),

@@ -2,6 +2,7 @@
 //! each glyph's byte range in the request's text.
 use kurbo::Affine;
 use typst::layout::{Frame, FrameItem, Point};
+use unicode_normalization::char::decompose_canonical;
 
 use crate::frame::{self, Output};
 use crate::math::{MAX_SOURCE_BYTES, compile, page_setup};
@@ -26,10 +27,10 @@ pub(crate) fn script_char(c: char) -> Option<(Script, &'static str)> {
 /// (for a fraction, numerator, U+2044 and denominator). The vulgar fractions ¼ ½ ¾ keep
 /// the face's own glyphs, and so does a letter or symbol in its own right (category Lo or
 /// So: ª º ™ ℠) that a face the family draws from covers (`world::covered`). Decomposing
-/// is the LaTeX faces' rule: a family of Pango's text (Noto Serif) draws every character
-/// its own face has, as Pango does, and decomposes only what it lacks.
+/// is the LaTeX faces' rule: another family draws every character it or a face it falls back
+/// to has, as Pango does, and decomposes only what none has.
 pub(crate) fn script_char_in(c: char, family: &str) -> Option<(Script, &'static str)> {
-    if matches!(c, '¼' | '½' | '¾') || (!world::is_latex_family(family) && world::own_glyph(c, family)) {
+    if matches!(c, '¼' | '½' | '¾') || (!world::is_latex_family(family) && world::covered(c, family)) {
         return None;
     }
     let t = crate::script_chars_table::SCRIPT_CHARS;
@@ -133,6 +134,60 @@ fn body(text: &str, family: &str) -> (String, Option<Vec<Piece>>) {
     (out, Some(pieces))
 }
 
+/// The linked family a request is set in.
+fn family(t: &TextRequest) -> Result<&'static str, TsError> {
+    let Some(name) = t.family.filter(|f| !f.is_empty()) else { return Ok(TEXT_FAMILY) };
+    world::resolve(name).ok_or_else(|| {
+        let linked: Vec<&str> = world::families().collect();
+        TsError::new(ErrorKind::Invalid, format!("no bundled font family {name:?}; there are {}", linked.join(", ")))
+    })
+}
+
+/// Typst's `font` argument for `text` in `family`: a LaTeX family by its name (Typst's own
+/// fallback, among its world's two faces), another as the list of families it takes its
+/// characters from, and nothing past them.
+///
+/// Bold text takes operators and relations from Noto Sans Mono's bold before the maths face,
+/// which has one weight; its arrows it does not, since they are small to fit a cell.
+fn fonts(family: &str, weight: u16, text: &str) -> String {
+    if world::is_latex_family(family) {
+        return format!("\"{family}\"");
+    }
+    let mut list = entry(family, text);
+    for next in world::FALLBACK.into_iter().filter(|f| *f != family) {
+        if next == "Noto Sans Symbols 2" && weight > 550 && text.contains(OPERATORS) {
+            list += &format!(", (name: \"{}\", covers: regex(\"[\\u{{2200}}-\\u{{22ff}}]\"))", world::MONO_FAMILY);
+        }
+        list += ", ";
+        list += &entry(next, text);
+    }
+    format!("({list}), fallback: false")
+}
+
+/// Unicode's block of mathematical operators.
+const OPERATORS: fn(char) -> bool = |c| ('\u{2200}'..='\u{22ff}').contains(&c);
+
+/// A family in a font list. Shaping draws a character the family lacks from the characters
+/// it decomposes to where the family has those: ≠ as an equals sign with a loose stroke over
+/// it. Where another family of the list has the character whole, it is left to that one. Only
+/// characters `text` has are named, since Typst compiles the pattern with each document
+/// (about 0.2 ms).
+fn entry(family: &str, text: &str) -> String {
+    let composed = |c: char| {
+        let mut whole = true;
+        decompose_canonical(c, |d| whole &= d == c);
+        !whole && !world::own_glyph(c, family) && world::covered(c, family)
+    };
+    let mut left: Vec<char> = text.chars().filter(|&c| !c.is_ascii() && composed(c)).collect();
+    left.sort_unstable();
+    left.dedup();
+    if left.is_empty() {
+        return format!("\"{family}\"");
+    }
+    let left: String = left.iter().map(|c| format!("\\u{{{:x}}}", u32::from(*c))).collect();
+    format!("(name: \"{family}\", covers: regex(\"[^{left}]\"))")
+}
+
 fn document(t: &TextRequest, wrap: Option<f64>) -> Result<(String, Option<Vec<Piece>>), TsError> {
     if t.text.len() > MAX_SOURCE_BYTES {
         return Err(TsError::new(
@@ -140,10 +195,7 @@ fn document(t: &TextRequest, wrap: Option<f64>) -> Result<(String, Option<Vec<Pi
             format!("text is {} bytes; the limit is {MAX_SOURCE_BYTES}", t.text.len()),
         ));
     }
-    let family = t.family.filter(|f| !f.is_empty()).unwrap_or(TEXT_FAMILY);
-    if !world::shared().has_family(family) || family.contains(['"', '\\']) {
-        return Err(TsError::new(ErrorKind::Invalid, format!("no bundled font family {family:?}")));
-    }
+    let family = family(t)?;
     let weight = if t.weight == 0 { 400 } else { t.weight };
     if !(100..=900).contains(&weight) {
         return Err(TsError::new(ErrorKind::Invalid, format!("weight {weight} is outside 100-900")));
@@ -178,8 +230,9 @@ fn document(t: &TextRequest, wrap: Option<f64>) -> Result<(String, Option<Vec<Pi
         _ => String::new(),
     };
     let head = format!(
-        "{}#set smartquote(enabled: false)\n#set text(font: \"{family}\", weight: {weight}, style: \"{style}\")\n{lines}",
-        page_setup()
+        "{}#set smartquote(enabled: false)\n#set text(font: {}, weight: {weight}, style: \"{style}\")\n{lines}",
+        page_setup(),
+        fonts(family, weight, t.text)
     );
     let at = head.len() + placed.find(&body).expect("the body is placed");
     for p in pieces.iter_mut().flatten() {
@@ -224,8 +277,7 @@ pub(crate) fn typeset(t: &TextRequest) -> Result<Typeset, TsError> {
 /// Typeset text at a wrap width in em (`None`: unwrapped).
 pub(crate) fn typeset_at(t: &TextRequest, wrap: Option<f64>) -> Result<Typeset, TsError> {
     let (doc, pieces) = document(t, wrap)?;
-    let family = t.family.filter(|f| !f.is_empty()).unwrap_or(TEXT_FAMILY);
-    let w = world::shared().text_world(family, doc);
+    let w = world::shared().text_world(family(t)?, doc);
     let doc = compile(&w)?;
     let page = &doc.pages()[0].frame;
     let mut first = None;

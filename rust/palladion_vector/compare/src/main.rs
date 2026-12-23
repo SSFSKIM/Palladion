@@ -11,10 +11,10 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
-use pld_svg_compare::{differs, files, fonts, read};
-use resvg::{tiny_skia, usvg};
+use pld_svg_compare::{Faces, differs, files, fonts, read};
+use resvg::tiny_skia;
 
 const PIXELS: usize = 20;
 const LOWERED_PIXELS: usize = 50;
@@ -29,7 +29,7 @@ enum Verdict {
 }
 
 /// The picture, drawn `SIDE` long, and the size the file gives it.
-fn draw(data: &[u8], fonts: &usvg::FontdbResolver) -> Result<(tiny_skia::Pixmap, [f32; 2]), String> {
+fn draw(data: &[u8], fonts: &Faces) -> Result<(tiny_skia::Pixmap, [f32; 2]), String> {
     let tree = read(data, fonts)?;
     let (w, h) = (tree.size().width(), tree.size().height());
     let scale = SIDE / w.max(h);
@@ -39,7 +39,7 @@ fn draw(data: &[u8], fonts: &usvg::FontdbResolver) -> Result<(tiny_skia::Pixmap,
     Ok((picture, [w, h]))
 }
 
-fn compare(original: &Path, written: &Path, lowered: bool, fonts: &usvg::FontdbResolver) -> Verdict {
+fn compare(original: &Path, written: &Path, lowered: bool, fonts: &Faces) -> Verdict {
     let read = |p: &Path| std::fs::read(p).map_err(|e| e.to_string()).and_then(|d| draw(&d, fonts));
     match (read(original), read(written)) {
         (Ok((a, m)), Ok((b, n))) if a.data().len() == b.data().len() && (0..2).all(|i| (m[i] - n[i]).abs() <= 1e-4 * m[i]) => {
@@ -61,7 +61,7 @@ fn main() -> ExitCode {
         eprintln!("usage: pld-svg-compare FONTS KNOWN WRITTEN ORIGINAL [REFUSED]");
         return ExitCode::FAILURE;
     };
-    let db = Arc::new(fonts(font_dir));
+    let fonts = fonts(font_dir);
     let known = std::fs::read_to_string(known).unwrap();
     let known: Vec<&str> = known.lines().filter_map(|l| l.split('\t').next()).filter(|l| !l.starts_with('#')).collect();
     let refused = refused.map(|r| std::fs::read_to_string(r).unwrap());
@@ -77,8 +77,6 @@ fn main() -> ExitCode {
     std::thread::scope(|scope| {
         for _ in 0..threads {
             scope.spawn(|| {
-                let db = Arc::clone(&db);
-                let fonts = usvg::FontdbResolver::new(move || db);
                 while let Some(file) = all.get(next.fetch_add(1, Ordering::Relaxed)) {
                     let v = compare(&original.join(file), &written.join(file), lowered, &fonts);
                     verdicts.lock().unwrap().insert(file.to_string_lossy().into_owned(), v);

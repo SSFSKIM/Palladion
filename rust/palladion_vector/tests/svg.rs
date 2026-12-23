@@ -269,6 +269,61 @@ fn text_is_its_outlines_and_says_what_its_font_lacks() {
     assert_eq!((u.unit, u.frame), (Unit::Box, Some(text.bounds)));
 }
 
+/// A text set in the face it should have has the outlines of one that names that face.
+#[test]
+fn a_family_that_is_not_here_gives_way_to_its_own_kind() {
+    const FILES: [&str; 11] = [
+        "NotoSans-Bold.ttf", "NotoSans-BoldItalic.ttf", "NotoSans-Italic.ttf", "NotoSans-Regular.ttf",
+        "NotoSansMath-Regular.ttf", "NotoSansMono-Bold.ttf", "NotoSansMono-Regular.ttf",
+        "NotoSansSymbols2-Regular.ttf", "NotoSerif-Bold.ttf", "NotoSerif-Regular.ttf", "PalladionMath-Regular.otf",
+    ];
+    let fonts = Fonts::new(FILES.map(|f| std::fs::read(format!("../palladion_typeset/fonts/{f}")).unwrap()));
+    let set = |family: &str, more: &str, text: &str| {
+        let style = format!(r#"x="10" y="50" font-size="20" font-family="{family}" {more}"#);
+        let i = import(format!("{HEAD}<text id=\"t\" {style}>{text}</text></svg>").as_bytes(), &fonts).unwrap();
+        let node = &i.document.nodes[node(&i.document, "t")];
+        let outlines: Vec<String> = node.children.iter().map(|c| {
+            let Kind::Path(p) = &i.document.nodes[*c].kind else { panic!() };
+            p.outline.to_svg()
+        }).collect();
+        (outlines, reports(&i))
+    };
+    for (asked, more, here, plain) in [
+        ("Arial", "", "Noto Sans", ""),
+        ("'Frutiger Neue 65'", "", "Noto Sans", ""),
+        ("Times New Roman", "", "Noto Serif", ""),
+        ("Liberation Serif", r#"font-weight="bold""#, "Noto Serif", r#"font-weight="bold""#),
+        ("Microsoft Sans Serif", "", "Noto Sans", ""),
+        ("Courier New", "", "Noto Sans Mono", ""),
+        ("DejaVuSans-Bold", "", "Noto Sans", r#"font-weight="bold""#),
+        ("DejaVuSans-Oblique", "", "Noto Sans", r#"font-style="italic""#),
+        ("Arial, serif", "", "Noto Serif", ""),
+    ] {
+        let (got, said) = set(asked, more, "Rag 1");
+        assert_eq!(got, set(here, plain, "Rag 1").0, "{asked}");
+        let first = asked.split(',').next().unwrap().trim_matches('\'');
+        assert_eq!(said, [format!("SVG_FONT_SUBSTITUTED {first}:  [2]")]);
+    }
+    // What is asked for and here, by any case, and a generic family, are no substitution.
+    for (asked, here) in [("sans-serif", "Noto Sans"), ("serif", "Noto Serif"), ("monospace", "Noto Sans Mono"), ("NotoSans", "Noto Sans"), ("Arial, noto serif", "Noto Serif")] {
+        let (got, said) = set(asked, "", "Rag 1");
+        assert_eq!((got, said), (set(here, "", "Rag 1").0, vec![]), "{asked}");
+    }
+    // A character its face lacks comes from the same faces as in text of a scene's own.
+    let bold = r#"font-weight="bold""#;
+    for (family, more, c, from, theirs) in [
+        ("serif", "", "\u{2212}", "Noto Sans", ""),
+        ("serif", bold, "\u{2212}", "Noto Sans", bold),
+        ("Arial", "", "\u{2264}", "Noto Sans Math", ""),
+        ("Arial", bold, "\u{2264}", "Noto Sans Mono", bold),
+        ("Arial", bold, "\u{2192}", "Noto Sans Math", ""),
+        ("Arial", "", "\u{2713}", "Noto Sans Symbols 2", ""),
+        ("Arial", "", "\u{2460}", "Palladion Math", ""),
+    ] {
+        assert_eq!(set(family, more, c).0, set(from, theirs, c).0, "{family} {more} {c}");
+    }
+}
+
 /// A branch another program was to draw, content for another language, and an unknown feature.
 #[test]
 fn conditions_decide_what_is_drawn_and_say_so() {
