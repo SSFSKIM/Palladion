@@ -245,6 +245,29 @@ std::vector<std::uint8_t> blended_snapshot() {
   return packed(s);
 }
 
+std::vector<std::uint8_t> world_snapshot() {
+  std::unique_ptr<S::FrameSnapshotT> s(flatbuffers::GetRoot<S::FrameSnapshot>(blended_snapshot().data())->UnPack());
+  s->overlay->steps[0]->base.reset();
+  s->overlay->steps[0]->draws[0]->brightness = 0.375f;
+  s->world = std::make_unique<S::WorldSectionT>();
+  for (const std::uint32_t k : {0u, 1u}) {
+    auto l = std::make_unique<S::SeenLayerT>();
+    l->entity = 40 + k;
+    l->draws.push_back(fill(102 + 2 * k, 0, false, 41 + 2 * k));
+    l->draws.push_back(fill(103 + 2 * k, 1, false, 42 + 2 * k));
+    l->draws[1]->brightness = 3.0f;
+    l->groups.emplace_back(0, 2, 0, S::MaskKind::None, true, false, S::BlendMode::Normal, 0.5f);
+    for (std::uint32_t m = 0; m < (k ? 3 : 1); ++m) {
+      const double map[6] = {1.25, 0.1, -0.1, 1.25, 0.3 * m, -0.2};
+      l->seen.emplace_back(S::Affine2d(flatbuffers::span<const double, 6>(map)), 1.25);
+    }
+    l->z = 12.5f - 6 * k, l->blur = 0.125f * (1 + k), l->opacity = 0.75f, l->brightness = 2.5f;
+    l->blend = k ? S::BlendMode::Multiply : S::BlendMode::Normal;
+    s->world->layers.push_back(std::move(l));
+  }
+  return packed(*s);
+}
+
 void stored_bytes(const reflection::Object& o, const flatbuffers::Table& t, const std::uint8_t* base,
                   const std::string& path, std::vector<StoredByte>& out, std::set<std::string>& fields) {
   const reflection::Schema& schema = ir::schema();
@@ -398,18 +421,21 @@ void every_semantic_field_changes_the_key(const KeyFn& key) {
   each_byte(rich_snapshot(), 2, "snapshot");
   each_byte(rich_snapshot(true), 2, "snapshot.tier1");  // light as it was before the lamps' kinds, which has bytes of its own
   each_byte(blended_snapshot(), 1, "snapshot.overlay");  // without 3D no camera is seen, and a key may leave it out
-  // The two hold every field the schema reaches, so each was changed above: a field added
+  each_byte(world_snapshot(), 1, "snapshot.world");
+  each_byte(world_snapshot(), 1, "snapshot.overlay");
+  // These hold every field the schema reaches, so each was changed above: a field added
   // to snapshot.fbs fails here until one of them, and so the description, holds it.
   std::set<std::string> ids;
   for (const std::string& f : reachable_fields()) {
-    EXPECT_TRUE(fields.count(f)) << f << " is held by neither snapshot";
+    EXPECT_TRUE(fields.count(f)) << f << " is held by no snapshot";
     if (non_semantic(f)) ids.insert(f);
   }
   EXPECT_EQ(ids, (std::set<std::string>{"palladion.schema.Draw2D.entity", "palladion.schema.InWorldCard.entity",
-                                        "palladion.schema.Tier1Draw.entity"}));
+                                        "palladion.schema.SeenLayer.entity", "palladion.schema.Tier1Draw.entity"}));
 
   EXPECT_GT(semantic, 1000u);
-  EXPECT_EQ(entity, 4u * (16u + 5u));  // entity ids of four bytes: sixteen, and the 3D section's again
+  // Entity ids of four bytes: sixteen, the 3D section's again, two layers' with their four draws', and five over them.
+  EXPECT_EQ(entity, 4u * (16u + 5u + 6u + 5u));
 }
 
 Draw2 solid(std::uint8_t path, float tx, std::uint32_t entity = 0) {

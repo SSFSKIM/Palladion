@@ -51,6 +51,7 @@ inline constexpr std::string_view kDraw3ListDomain = "palladion.scene.draw3-list
 inline constexpr std::string_view kCardListDomain = "palladion.scene.card-list.v1";
 inline constexpr std::string_view kOverlayStepDomain = "palladion.scene.overlay-step.v3";
 inline constexpr std::string_view kDraw2ListDomain = "palladion.scene.draw2-list.v1";
+inline constexpr std::string_view kSeenLayerDomain = "palladion.scene.seen-layer.v1";
 inline constexpr std::string_view kSectionsDomain = "palladion.scene.sections.v1";
 inline constexpr std::string_view kLeafGroupDomain = "palladion.scene.leaf-group.v1";
 inline constexpr std::string_view kLeafPieceDomain = "palladion.scene.leaf-piece.v1";
@@ -124,7 +125,7 @@ Hash path32_hash(std::span<const std::uint8_t> verbs, std::span<const Vec2> poin
 /// (direct) f32x6 transform, for 1 (in view) f64x6 placement, for 2 (own) f32x6 transform and
 /// f32x6 scene_map; then u8 fill_rule, opt(width, u8 join, u8 cap, f32 miter_limit), the width an
 /// f32 for places 0 and 2 and for place 1 the width in view as an f64; u8 paint kind, f32x4
-/// color, f32 opacity; under a picture then its hash, u8 picture_byte (leaf4.h), f64x6 place and, of a kept one, f32 kept. Written part by part by the Encoder: the definition the direct-store
+/// color, f32 opacity and, where the paint kind's byte says so, f32 brightness; under a picture then its hash, u8 picture_byte (leaf4.h), f64x6 place and, of a kept one, f32 kept. Written part by part by the Encoder: the definition the direct-store
 /// encoder (leaf4.h encode_draw2) is held to.
 Bytes draw2_encoding(const Draw2& d);
 /// A list of stops: its interpolation, whether premultiplied, and each stop's place and colour.
@@ -187,8 +188,14 @@ Hash overlay_list_hash(std::span<const Draw2* const> draws, Bytes* preimage = nu
 Hash overlay_step_hash(const std::optional<OverlayHeader>& header, const Hash& list, Bytes* preimage = nullptr,
                        const std::optional<Vec3>& base = std::nullopt, std::span<const DrawGroup> groups = {}, bool over_scene = false);
 
-/// H("palladion.scene.sections.v1", view, 3D, vec(overlay step)), and u8 look where it is not Film.
+/// H("palladion.scene.seen-layer.v1", the content's hash as stored, vec(f64x6 transform, f64 stroke scale), f32 z,
+///   f32 blur, f32 opacity, f32 brightness, u8 blend).
+Hash seen_layer_hash(const SeenLayer& l, Bytes* preimage = nullptr);
+
+/// H("palladion.scene.sections.v1", view, 3D, vec(overlay step)), and u8 look where it is not Film or there are layers in
+/// the world, whose vec(hash) then follows.
 Hash sections_digest(const Hash& view, const Hash& scene3, std::span<const Hash> overlay_steps,
-                     Bytes* preimage = nullptr, schema::Look look = schema::Look::Film);
+                     Bytes* preimage = nullptr, schema::Look look = schema::Look::Film,
+                     std::span<const SeenLayer> world = {});
 
 }  // namespace palladion::scene

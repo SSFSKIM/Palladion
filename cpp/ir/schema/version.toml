@@ -22,5 +22,7 @@
 # 43: pictures as paint: SoftPicture (the blurred picture of a node, by BlurSigma), ImagePaint with its ImageData, a node
 #     that only pictures show (Part.Source), and a Path2D without a source.
 # 44: Composition.sounds (SoundClip): sound effects placed at events of the timeline.
-version = 44
-fingerprint = "ee53a7d8dc68374bd8f2f8b5afc183249cece3136e6cbfdfc713c7ff96f7a3a9"
+# 45: layers in the world (WorldLayer, Stands, LayerShutter, Node.world, Camera.frame_distance; WorldChoice, Distance,
+#     Brightness, FocusDistance, Aperture, LensShift; ReadChannel.Seen), and a snapshot's world and Draw2D.brightness.
+version = 45
+fingerprint = "9ea8588501e14ea1382d6d63cab5b03cabb06312e876b61c12160e366163c74a"

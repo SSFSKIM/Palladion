@@ -262,7 +262,7 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
   std::vector<Hash> steps;
   steps.reserve(d->overlay.size());
   for (const auto& s : d->overlay) steps.push_back(s->hash);
-  d->digest = sections_digest(d->view->hash, d->scene3->hash, steps, nullptr, d->view->look);
+  d->digest = sections_digest(d->view->hash, d->scene3->hash, steps, nullptr, d->view->look, d->world);
   if (pin) d->pins.push_back(std::move(pin));
   if (ctx_.block) d->pins.push_back(ctx_.block);
   return d;
@@ -2680,7 +2680,7 @@ std::shared_ptr<const FrameDescription> Writer::layered(const std::shared_ptr<co
   if (std::ranges::all_of(out->overlay, [&](const auto& s) { return s->hash == out->overlay[0]->hash; })) out->overlay.resize(1);
   std::vector<Hash> steps;
   for (const auto& s : out->overlay) steps.push_back(s->hash);
-  out->digest = sections_digest(out->view->hash, out->scene3->hash, steps, nullptr, out->view->look);
+  out->digest = sections_digest(out->view->hash, out->scene3->hash, steps, nullptr, out->view->look, out->world);
   return out;
 }
 

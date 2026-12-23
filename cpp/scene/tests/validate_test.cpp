@@ -351,6 +351,71 @@ TEST(SceneValidate, GroupsNestAndLieOnTheirOwnBase) {
                     "overlay.steps[0].base: present"));
 }
 
+TEST(SceneValidate, ALayerInTheWorldIsAWholePictureUnderOneOrThreeMaps) {
+  const auto of = [&](auto&& edit, std::vector<Draw2> content = {square(0), square(1)}, std::size_t steps = 1) {
+    DescriptionBuilder b;
+    b.view(sentinel_view());
+    SeenLayer l;
+    for (const double x : {0.0, 0.5, 1.0}) l.seen.push_back({{1, 0, 0, 1, x, 0}, 1});
+    l.z = 20;
+    edit(l);
+    b.world_layer(std::move(l), std::move(content));
+    for (std::size_t k = 0; k < steps; ++k) b.overlay_step({square(float(k))});
+    const auto d = b.finish();
+    EXPECT_EQ(sections(*d).size(), 3 + steps);
+    return validate_description(*d, 2);
+  };
+  const auto as_it_is = [](SeenLayer&) {};
+  EXPECT_EQ(messages(of(as_it_is)), "");
+  EXPECT_EQ(messages(of([](SeenLayer& l) { l.seen.resize(1), l.blur = 2, l.brightness = 70, l.opacity = 0.5f, l.blend = S::BlendMode::Multiply; })), "");
+  EXPECT_TRUE(names(of([](SeenLayer& l) { l.seen.resize(2); }), "world[0].seen: 2 maps"));
+  EXPECT_TRUE(names(of([](SeenLayer& l) { l.seen[2] = l.seen[1] = l.seen[0]; }), "world[0].seen: three equal"));
+  EXPECT_TRUE(names(of([](SeenLayer& l) { l.seen[1].transform[4] = NAN; }), "world[0].seen: holds a number"));
+  EXPECT_TRUE(names(of([](SeenLayer& l) { l.z = 0.25f; }), "world[0].z"));
+  EXPECT_TRUE(names(of([](SeenLayer& l) { l.blur = -1; }), "world[0].blur"));
+  EXPECT_TRUE(names(of([](SeenLayer& l) { l.opacity = 0; }), "world[0].opacity"));
+  EXPECT_TRUE(names(of([](SeenLayer& l) { l.brightness = NAN; }), "world[0].brightness"));
+  EXPECT_TRUE(names(of([](SeenLayer& l) { l.blend = S::BlendMode::Screen; }), "world[0].blend"));
+  EXPECT_TRUE(names(of(as_it_is, {}), "world[0].draws: none"));
+  EXPECT_TRUE(names(of(as_it_is, {square(0)}, 2), "overlay.steps: 2 entries in a frame with a layer"));
+  Draw2 own = square(0);
+  own.place = Place::Own;
+  own.scene_map = own.transform;
+  EXPECT_TRUE(names(of(as_it_is, {own}), "world[0].draws[0].place"));
+
+  // Brighter than drawn: in the world alone. Dimmer: anywhere.
+  Draw2 bright = square(0), dim = square(0);
+  bright.brightness = 2, dim.brightness = 0.5f;
+  EXPECT_EQ(messages(of(as_it_is, {bright, dim})), "");
+  const auto flat = [&](const Draw2& d) {
+    DescriptionBuilder b;
+    b.view(sentinel_view());
+    b.overlay_step({d});
+    return validate_description(*b.finish(), 1);
+  };
+  EXPECT_EQ(messages(flat(dim)), "");
+  EXPECT_TRUE(names(flat(bright), "overlay.steps[0].draws[0].brightness"));
+}
+
+/// What blends over the world lies on it, as over 3D: there is no base below it.
+TEST(SceneValidate, AFrameWithALayerInTheWorldHasNoBase) {
+  Draw2 plus = square(1);
+  plus.blend = S::BlendMode::Plus;
+  const auto of = [&](std::optional<Vec3> base) {
+    DescriptionBuilder b;
+    b.view(sentinel_view());
+    SeenLayer l;
+    l.seen.resize(1);
+    l.seen[0].transform = {1, 0, 0, 1, 0, 0};
+    l.z = 20;
+    b.world_layer(std::move(l), {square(0)});
+    b.overlay_step({plus}, std::nullopt, base);
+    return validate_description(*b.finish(), 1);
+  };
+  EXPECT_EQ(messages(of(std::nullopt)), "");
+  EXPECT_TRUE(names(of(Vec3{}), "overlay.steps[0].base: present"));
+}
+
 // A card's draws are placed by the card's plane: direct, and no other place (D18).
 TEST(SceneValidate, ACardsDrawsAreDirect) {
   const Mat4 identity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};

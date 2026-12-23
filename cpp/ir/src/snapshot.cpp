@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstring>
 #include <initializer_list>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -214,7 +215,8 @@ struct Checker {
   }
 
   /// The groups of a step's draws: runs that nest, each with an effect, and no border of a mask crossed.
-  void groups(const At& path, const S::OverlayStep& s) {
+  template <class Step>  // an overlay's, or a layer in the world
+  void groups(const At& path, const Step& s) {
     const auto* v = s.groups();
     if (!v) return;
     const std::uint32_t draws = s.draws() ? s.draws()->size() : 0;
@@ -251,7 +253,8 @@ struct Checker {
     }
   }
 
-  void draw2d(const At& path, const S::Draw2D& d) {
+  /// `most`: the brightness it may have.
+  void draw2d(const At& path, const S::Draw2D& d, float most = 1) {
     if (member(path(".geometry"), d.geometry_type(), d.geometry(),
                {S::Geometry2D::PathGeometry, S::Geometry2D::InlinePath}))
       if (const S::PathGeometry* g = d.geometry_as_PathGeometry()) present(path(".geometry")(".path"), g->path());
@@ -268,6 +271,8 @@ struct Checker {
       one_of(path(".blend"), *d.blend(),
              {S::BlendMode::Plus, S::BlendMode::Screen, S::BlendMode::Multiply, S::BlendMode::Darken,
               S::BlendMode::Lighten, S::BlendMode::Overlay, S::BlendMode::SoftLight});
+    if (d.brightness() && !(*d.brightness() >= 0 && *d.brightness() <= most && *d.brightness() != 1))
+      fail(path(".brightness"), "below 0, above what its place allows, or 1, which is absent");
     if (const S::Stroke* st = d.stroke()) {
       const At stroke = path(".stroke");
       one_of(stroke(".join"), st->join(), {S::LineJoin::Miter, S::LineJoin::Round, S::LineJoin::Bevel});
@@ -282,6 +287,41 @@ struct Checker {
   void draws2d(const At& path, const flatbuffers::Vector<flatbuffers::Offset<S::Draw2D>>* v) {
     if (v == nullptr) return;
     for (flatbuffers::uoffset_t i = 0; i < v->size(); ++i) draw2d(path[i], *v->Get(i));
+  }
+
+  /// The layers in the world (snapshot.fbs SeenLayer).
+  void world(const At& at, const S::WorldSection& w) {
+    const At layers = at(".layers");
+    if (!w.layers() || w.layers()->size() == 0) return fail(layers, "none; the section is then absent");
+    for (flatbuffers::uoffset_t k = 0; k < w.layers()->size(); ++k) {
+      const S::SeenLayer& l = *w.layers()->Get(k);
+      const At path = layers[k], draws = path(".draws");
+      if (!l.draws() || l.draws()->size() == 0) fail(draws, "none; a layer that shows nothing is absent");
+      for (flatbuffers::uoffset_t i = 0; l.draws() && i < l.draws()->size(); ++i) {
+        draw2d(draws[i], *l.draws()->Get(i), std::numeric_limits<float>::max());
+        if (l.draws()->Get(i)->scene_map()) fail(draws[i](".scene_map"), "in a layer's picture, whose draws have none");
+      }
+      groups(path(".groups"), l);
+      const std::size_t n = l.seen() ? l.seen()->size() : 0;
+      if (n != 1 && n != 3) {
+        fail(path(".seen"), std::to_string(n) + " maps; one, or three over the shutter");
+      } else {
+        const std::size_t size = sizeof(S::LayerMap);
+        const auto* data = l.seen()->Data();
+        if (n == 3 && std::memcmp(data, data + size, size) == 0 && std::memcmp(data, data + 2 * size, size) == 0)
+          fail(path(".seen"), "three equal maps; store one");
+        for (const S::LayerMap* m : *l.seen()) {
+          bool ok = std::isfinite(m->stroke_scale());
+          for (const double v : *m->transform().m()) ok = ok && std::isfinite(v);
+          if (!ok) fail(path(".seen"), "holds a non-finite entry; a transform is finite");
+        }
+      }
+      if (!(l.z() >= 0.5f && std::isfinite(l.z()))) fail(path(".z"), "nearer than half a unit, or not a number");
+      if (!(l.blur() >= 0 && std::isfinite(l.blur()))) fail(path(".blur"), "below 0, or not a number");
+      if (!(l.opacity() > 0 && l.opacity() <= 1)) fail(path(".opacity"), "not over 0 and at most 1");
+      if (!(l.brightness() >= 0 && std::isfinite(l.brightness()))) fail(path(".brightness"), "below 0, or not a number");
+      one_of(path(".blend"), l.blend(), {S::BlendMode::Normal, S::BlendMode::Plus, S::BlendMode::Multiply});
+    }
   }
 
   /// The camera of a frame with an empty Tier-1 section, which nothing observes:
@@ -539,10 +579,13 @@ Diagnostics validate_snapshot(const S::FrameSnapshot& snapshot, std::uint32_t sh
   const bool lit = t != nullptr && (scene_referred(t->draws()) || scene_referred(t->cards()));
   if (c.present(view, snapshot.view())) c.view(view, *snapshot.view(), tier1_empty, lit);
   if (c.present(tier1, t)) c.tier1(tier1, *t, lit);
+  if (snapshot.world()) c.world(At{nullptr, "world"}, *snapshot.world());
   if (c.present(overlay, snapshot.overlay())) {
     c.overlay(overlay, *snapshot.overlay());
+    if (snapshot.world() && snapshot.overlay()->steps() && snapshot.overlay()->steps()->size() != 1)
+      c.fail(overlay(".steps"), "more than one in a frame with a layer in the world, which has one instant");
     if (const auto* steps = snapshot.overlay()->steps()) {
-      const bool based = tier1_empty && std::any_of(steps->begin(), steps->end(), [](const S::OverlayStep* s) {
+      const bool based = tier1_empty && !snapshot.world() && std::any_of(steps->begin(), steps->end(), [](const S::OverlayStep* s) {
         return blends_with_ground(
             s->draws() ? s->draws()->size() : 0,
             [&](std::size_t k) { return s->draws()->Get(unsigned(k))->blend().value_or(S::BlendMode::Normal); },

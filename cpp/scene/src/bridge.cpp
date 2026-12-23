@@ -143,6 +143,7 @@ class Reader {
     }
     r.blend = d.blend().value_or(S::BlendMode::Normal);
     r.opacity = d.opacity();
+    r.brightness = d.brightness().value_or(1.0f);
     r.entity = d.entity();
     return r;
   }
@@ -191,6 +192,28 @@ class Reader {
       out.push_back(std::move(*d));
     }
     return out;
+  }
+
+  std::vector<DrawGroup> groups(const flatbuffers::Vector<const S::DrawGroup*>* v) {
+    std::vector<DrawGroup> out;
+    if (v)
+      for (const S::DrawGroup* g : *v)
+        out.push_back({g->first(), g->last(), g->mask_first(), g->mask(), g->clipped(), g->isolate(), g->blend(), g->opacity()});
+    return out;
+  }
+
+  /// A layer in the world, all but its content.
+  SeenLayer layer(const S::SeenLayer& l) {
+    SeenLayer r;
+    if (l.seen())
+      for (const S::LayerMap* m : *l.seen()) {
+        OverlayHeader& h = r.seen.emplace_back();
+        std::copy_n(m->transform().m()->data(), 6, h.transform.begin());
+        h.stroke_scale = m->stroke_scale();
+      }
+    r.z = l.z(), r.blur = l.blur(), r.opacity = l.opacity(), r.brightness = l.brightness(), r.blend = l.blend();
+    r.entity = l.entity();
+    return r;
   }
 
   std::optional<View> view(const S::ViewSection& v) {
@@ -409,6 +432,7 @@ std::unique_ptr<S::Draw2DT> draw2d(const Draw2& r) {
     d->paint.Set(std::move(paint));
   }
   if (r.blend != S::BlendMode::Normal) d->blend = r.blend;
+  if (r.brightness != 1) d->brightness = r.brightness;
   d->opacity = r.opacity;
   if (r.scene_map) d->scene_map = affine2f(*r.scene_map);
   return d;
@@ -460,18 +484,21 @@ std::shared_ptr<const FrameDescription> describe_snapshot(const S::FrameSnapshot
       out.card(in.mats(c.plane()), c.domain(), std::move(*content), c.entity());
     }
 
+  if (const auto* layers = snapshot.world() ? snapshot.world()->layers() : nullptr)
+    for (flatbuffers::uoffset_t k = 0; k < layers->size(); ++k) {
+      const S::SeenLayer& l = *layers->Get(k);
+      auto draws = in.draws2(l.draws(), "world.layers[" + std::to_string(k) + "].draws");
+      if (!draws) return nullptr;
+      out.world_layer(in.layer(l), std::move(*draws), in.groups(l.groups()));
+    }
+
   if (const auto* steps = overlay->steps())
     for (flatbuffers::uoffset_t k = 0; k < steps->size(); ++k) {
       auto draws = in.draws2(steps->Get(k)->draws(), "overlay.steps[" + std::to_string(k) + "].draws");
       if (!draws) return nullptr;
       const S::Vec3f* base = steps->Get(k)->base();
-      std::vector<DrawGroup> groups;
-      if (const auto* v = steps->Get(k)->groups())
-        for (const S::DrawGroup* g : *v)
-          groups.push_back({g->first(), g->last(), g->mask_first(), g->mask(), g->clipped(), g->isolate(), g->blend(),
-                            g->opacity()});
       out.overlay_step(std::move(*draws), std::nullopt, base ? std::optional(vec(*base)) : std::nullopt,
-                       std::move(groups));
+                       in.groups(steps->Get(k)->groups()));
     }
   return out.finish();
 }
@@ -584,6 +611,20 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
         for (const Draw2& r : c.content->draws) card->draws.push_back(draw2d(r));
       s.tier1->cards.push_back(std::move(card));
     }
+  }
+  if (!d.world.empty()) s.world = std::make_unique<S::WorldSectionT>();
+  for (const SeenLayer& l : d.world) {
+    auto layer = std::make_unique<S::SeenLayerT>();
+    layer->entity = l.entity;
+    if (l.content) {
+      for (const Draw2* r : l.content->draws) layer->draws.push_back(draw2d(*r));
+      for (const DrawGroup& g : l.content->groups)
+        layer->groups.emplace_back(g.first, g.last, g.mask_first, g.mask, g.clipped, g.isolate, g.blend, g.opacity);
+    }
+    for (const OverlayHeader& m : l.seen)
+      layer->seen.emplace_back(S::Affine2d(flatbuffers::span<const double, 6>(m.transform)), m.stroke_scale);
+    layer->z = l.z, layer->blur = l.blur, layer->opacity = l.opacity, layer->brightness = l.brightness, layer->blend = l.blend;
+    s.world->layers.push_back(std::move(layer));
   }
   s.overlay = std::make_unique<S::OverlaySectionT>();
   bool dropped = false;  // a draw, by composing

@@ -95,6 +95,7 @@ std::size_t encode_draw2(const Draw2& d, std::uint8_t* out) {
   *q++ = paint_byte(d);
   put(d.color.data(), 16);
   put(&d.opacity, 4);
+  if (d.brightness != 1) put(&d.brightness, 4);
   if (d.gradient) {
     const Gradient& g = *d.gradient;
     const Hash stops = g.stops ? g.stops->hash : Hash{};

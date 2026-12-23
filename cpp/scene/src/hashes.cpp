@@ -42,6 +42,7 @@ void draw2_parts(Encoder& e, const Draw2& d) {
     e.u8(std::uint8_t(d.stroke->join)).u8(std::uint8_t(d.stroke->cap)).f32(d.stroke->miter_limit);
   }
   e.u8(paint_byte(d)).f32s(d.color).f32(d.opacity);
+  if (d.brightness != 1) e.f32(d.brightness);
   if (d.gradient) {
     const Gradient& g = *d.gradient;
     e.hash(g.stops ? g.stops->hash : Hash{}).u8(std::uint8_t(g.spread));
@@ -284,11 +285,23 @@ Hash list_root(std::string_view domain, std::uint64_t leaves, std::span<const Ha
   return e.done();
 }
 
+Hash seen_layer_hash(const SeenLayer& l, Bytes* preimage) {
+  Encoder e(kSeenLayerDomain, preimage);
+  e.hash(l.content ? l.content->hash : Hash{}).count(l.seen);
+  for (const OverlayHeader& m : l.seen) e.raw(m.transform.data(), sizeof m.transform).raw(&m.stroke_scale, sizeof(double));
+  e.f32(l.z).f32(l.blur).f32(l.opacity).f32(l.brightness).u8(std::uint8_t(l.blend));
+  return e.done();
+}
+
 Hash sections_digest(const Hash& view, const Hash& scene3, std::span<const Hash> overlay_steps, Bytes* preimage,
-                     schema::Look look) {
+                     schema::Look look, std::span<const SeenLayer> world) {
   Encoder e(kSectionsDomain, preimage);
   e.hash(view).hash(scene3).count(overlay_steps).hashes(overlay_steps);
-  if (look != schema::Look::Film) e.u8(std::uint8_t(look));
+  if (look != schema::Look::Film || !world.empty()) e.u8(std::uint8_t(look));
+  if (!world.empty()) {
+    e.count(world);
+    for (const SeenLayer& l : world) e.hash(l.hash);
+  }
   return e.done();
 }
 
