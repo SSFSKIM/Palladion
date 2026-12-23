@@ -1,0 +1,468 @@
+"""`@P.cached`: what counts is whether the marked function is entered, by Python's own word (`sys.setprofile`)."""
+
+from __future__ import annotations
+
+import collections
+import os
+import subprocess
+import sys
+import types
+import warnings
+
+import numpy as np
+import pytest
+
+from palladion import results
+from palladion.results import contents
+from palladion.results.store import Packed, Store
+
+SHARED = """\
+GAIN = 2.0
+SPARE = 5
+def light_at(x):
+    return x * fall(x)
+def fall(x):
+    return x + 1
+"""
+SCENE = """\
+import functools, math
+import numpy as np
+import palladion as P
+import shared
+from shared import light_at
+
+LEVEL = 3
+UNUSED = 1
+TAGS = {"one", "two", "three"}
+
+class Box:
+    half = 2.0
+    def __init__(self, w):
+        self.w = w
+    def area(self):
+        return self.w * self.half
+
+def helper(x):
+    '''Words.'''
+    return x * LEVEL          # a remark
+
+@functools.cache
+def far(x):
+    return x - 7
+
+@P.cached
+def heavy(n, box=Box(2)):
+    a = np.arange(n, dtype=float)
+    seen = [helper(a) + light_at(a) + shared.GAIN, math.tau * box.area(), far(2), sorted(TAGS), Box(5)]
+    return seen, P.interpolate_color(P.BLUE, P.RED, .5)
+
+out = heavy(4)
+"""
+
+
+class Bench:
+    """Runs a script as a process of its own would: its module, its helpers and what this module remembers are new."""
+
+    def __init__(self, home, monkeypatch):
+        self.home, self.patch, self.store = home, monkeypatch, home / "cache" / "results"
+        monkeypatch.setenv("PALLADION_CACHE_DIR", str(home / "cache"))
+        monkeypatch.syspath_prepend(str(home))
+        monkeypatch.setattr(sys, "argv", [str(home / "scene.py")])
+        monkeypatch.setattr(sys, "dont_write_bytecode", True)
+
+    def run(self, scene: str, shared: str = SHARED) -> types.ModuleType:
+        """The module, with `entered`: how often each function of the scripts was."""
+        (self.home / "scene.py").write_text(scene)
+        (self.home / "shared.py").write_text(shared)
+        sys.modules.pop("shared", None)
+        main = types.ModuleType("__main__")
+        main.__file__ = str(self.home / "scene.py")
+        self.patch.setitem(sys.modules, "__main__", main)
+        contents._given.clear()
+        results.begin()
+        np.random.seed()
+        entered = collections.Counter()
+
+        def watch(frame, event, _):
+            if event == "call" and frame.f_code.co_filename.startswith(str(self.home)):
+                entered[frame.f_code.co_name] += 1
+
+        sys.setprofile(watch)
+        try:
+            exec(compile(scene, main.__file__, "exec"), main.__dict__)
+        finally:
+            sys.setprofile(None)
+            main.entered = entered
+        return main
+
+    def why(self) -> list[str]:
+        """What `run` says and the reasons in its report."""
+        return [r for row in results.end().get("cached", ()) for r in row["refused"]]
+
+
+@pytest.fixture
+def bench(tmp_path, monkeypatch):
+    return Bench(tmp_path, monkeypatch)
+
+
+def test_a_function_is_entered_once_and_gives_the_same_again(bench):
+    first, second = bench.run(SCENE), bench.run(SCENE)
+    assert (first.entered["heavy"], second.entered["heavy"], second.entered["fall"]) == (1, 0, 0)
+    (a, *rest, box), colour = first.out
+    (b, *again, other), same = second.out
+    assert a.tobytes() == b.tobytes() and rest == again and colour == same and type(colour) is type(same)
+    assert type(other) is second.Box and other.w == box.w == 5
+    plain = bench.run(SCENE.replace("@P.cached\n", "")).out
+    assert plain[0][0].tobytes() == a.tobytes() and plain[0][1:4] == rest and plain[1] == colour
+
+
+@pytest.mark.parametrize("old, new, changed", [
+    ("LEVEL = 3", "LEVEL = 4", "LEVEL"), ("x * LEVEL", "x + LEVEL", "helper"), ("half = 2.0", "half = 3.0", "the class Box"),
+    ("self.w * self.half", "self.w + self.half", "the class Box"), ("heavy(4)", "heavy(5)", "the argument n"),
+    ("box=Box(2)", "box=Box(3)", "its code"), ('"three"', '"four"', "TAGS"), ("P.BLUE", "P.GREEN", "its code"),
+    ("x - 7", "x - 8", "far"), ("math.tau", "math.pi", "its code"), ("GAIN = 2.0", "GAIN = 2.5", "shared.GAIN"),
+    ("x + 1", "x + 2", "shared.fall"), ("x * fall(x)", "x - fall(x)", "light_at"),
+    ("LEVEL = 3", "LEVEL = 3\nnp.seterr(over='raise')", "NumPy's error settings"),
+    ("LEVEL = 3", "LEVEL = 3\nimport dataclasses\nP.set_theme(dataclasses.replace(P.current_theme(), frame_height=9.))",
+     "the theme"),
+])
+def test_an_edit_in_what_it_reaches_computes_it_again(bench, old, new, changed):
+    from palladion.theme import current_theme, set_theme
+
+    assert (old in SCENE) != (old in SHARED)
+    theme = current_theme()
+    with np.errstate():
+        bench.run(SCENE)
+        try:
+            again = bench.run(SCENE.replace(old, new), SHARED.replace(old, new))
+        finally:
+            set_theme(theme)
+    assert again.entered["heavy"] == 1
+    assert changed in results.end()["cached"][0]["changed"]
+
+
+@pytest.mark.parametrize("old, new", [
+    ("UNUSED = 1", "UNUSED = 2"), ("import functools", "\n\nimport functools"), ("# a remark", "# another"),
+    ("'''Words.'''", "'''More words.'''"), ("SPARE = 5", "SPARE = 6"), ("out =", "def later():\n    return 1\nout ="),
+    ("a = np.arange(n, dtype=float)\n    seen = [helper(a) + light_at(a)",
+     "b = np.arange(n, dtype=float)\n    seen = [helper(b) + light_at(b)"),
+    ("LEVEL = 3\nUNUSED = 1\n", "UNUSED = 1\nLEVEL = 3\n"),
+])
+def test_an_edit_elsewhere_does_not(bench, old, new):
+    assert (old in SCENE) != (old in SHARED)
+    bench.run(SCENE)
+    assert bench.run(SCENE.replace(old, new), SHARED.replace(old, new)).entered["heavy"] == 0
+
+
+HEAD = """\
+import datetime, os, random, threading, time
+import numpy as np
+import palladion as P
+from palladion import expr as X
+SEEN, RNG, LOCK, COUNT = [], np.random.default_rng(3), threading.Lock(), 0
+SCENE, DOT, DATA = P.Scene(fps=30), P.Dot(), np.zeros(3)
+def heavy(x=1):
+    y = np.ones(3)
+"""
+
+
+@pytest.mark.parametrize("body, call, why", [
+    ("time.perf_counter()", "heavy()", "the clock (time.perf_counter)"),
+    ("datetime.datetime.now()", "heavy()", "the clock (datetime.datetime.now)"),
+    ("os.environ.get('HOME')", "heavy()", "the system (os.environ)"),
+    ("hash('a')", "heavy()", "hash()"), ("globals()", "heavy()", "globals()"),
+    ("open('data.txt').read()", "heavy()", "it reads data.txt"), ("np.load('data.npy')", "heavy()", "it reads data.npy"),
+    ("os.path.join('a', 'b'); np.savetxt('other.txt', y)", "heavy()", "it reads other.txt"),
+    ("np.random.rand(3)", "heavy()", "NumPy's shared generator"), ("np.random.seed(4)", "heavy()", "NumPy's shared generator"),
+    ("random.random()", "heavy()", "random's shared generator"), ("RNG.random(3)", "heavy()", "it draws from RNG"),
+    ("np.random.default_rng().random()", "heavy()", "a new seed at every run: give default_rng a number"),
+    ("SEEN.append(1)", "heavy()", "it changes SEEN"), ("DATA[0] += 1", "heavy()", "it changes DATA"),
+    ("x[0] = 1", "heavy(np.zeros(3))", "it changes the argument x"),
+    ("global COUNT; COUNT = 1", "heavy()", "it sets the global COUNT"),
+    ("np.seterr(over='raise')", "heavy()", "it changes NumPy's error settings"),
+    ("LOCK.locked()", "heavy()", "LOCK is a lock, whose content can't be read"),
+    ("SCENE", "heavy()", "SCENE is a P.Scene"), ("DOT.get_center()", "heavy()", "DOT is a P.Dot"),
+    ("P.Dot()", "heavy()", "it uses P.Dot, which is of scenes"), ("X.sin(1.)", "heavy()", "it uses P.expr.sin, which is of scenes"),
+    ("1", "heavy(X.time())", "the argument x is an expression"),
+    ("return (i for i in range(3))", "heavy()", "what it gives can't be written down"),
+    ("return x", "heavy([P.Dot])", "it uses P.Dot"),
+])
+def test_what_cannot_be_kept_runs_as_if_unmarked_and_is_named(bench, capfd, body, call, why):
+    (bench.home / "data.txt").write_text("1")
+    np.save(bench.home / "data.npy", np.ones(2))
+    text = f"{HEAD}    {body}\n    return y\n".replace("def heavy", "@P.cached\ndef heavy") + f"out = {call}\n"
+    bench.patch.chdir(bench.home)
+    for _ in range(2):  # neither run keeps anything
+        with np.errstate():
+            main = bench.run(text)
+        assert main.entered["heavy"] == 1
+        reasons = bench.why()
+        assert len(reasons) == 1 and why in reasons[0], reasons
+        said = capfd.readouterr().err
+        assert "P.cached can't keep heavy (scene.py:7): " in said and why in said
+        if type(main.out) is np.ndarray:
+            main.out[0] = 5  # its own array, not a kept one
+
+
+@pytest.mark.parametrize("body", [
+    "np.random.default_rng(3).random(3)", "random.Random(3).random()", "os.path.join('a', 'b')",
+    "from scipy import ndimage; ndimage.gaussian_filter(np.eye(4), 1.)", "P.smooth(.5)", "P.config.frame_width",
+    "import math; math.sin(1.)", "np.linalg.svd(np.eye(3))", "float('nan')", "threading.get_ident",
+])
+def test_what_only_computes_is_kept(bench, body):
+    text = f"{HEAD}    {body}\n    return y\n".replace("def heavy", "@P.cached\ndef heavy") + "out = heavy()\n"
+    bench.run(text)
+    assert bench.why() == []
+    assert bench.run(text).entered["heavy"] == 0
+
+
+def test_a_name_that_is_not_there_is_met_when_the_function_runs(bench):
+    text = HEAD.replace("def heavy", "@P.cached\ndef heavy") + "    return P.config.quality if x else y\n"
+    assert bench.run(text + "out = heavy(0)\n").out.tolist() == [1, 1, 1]
+    assert bench.why() == ["it reads P.config.quality, which is not there"]
+    with pytest.raises(Exception, match="quality"):
+        bench.run(text + "out = heavy(1)\n")
+
+
+def test_modules_of_every_kind_count_by_the_values_read_of_them(bench):
+    """One in a directory without an `__init__`, one the script makes, and a setting of a package's."""
+    (bench.home / "parts").mkdir()
+    (bench.home / "parts" / "common.py").write_text("import shared\nWIDTH = shared.GAIN * 2\n")
+    text = ("import types, warnings\nimport numpy as np\nimport palladion as P\nimport parts.common\nMADE = types.ModuleType('made')\n"
+            "MADE.depth = 1\nwarnings.level = 1\n@P.cached\ndef heavy():\n    return parts.common.WIDTH + MADE.depth + warnings.level\n"
+            "out = heavy()\n")
+
+    def run(text, shared=SHARED):
+        sys.modules.pop("parts.common", None)
+        main = bench.run(text, shared)
+        assert bench.why() == []
+        return main.entered["heavy"], main.out
+
+    try:
+        assert [run(text), run(text)] == [(1, 6.0), (0, 6.0)]
+        assert run(text, SHARED.replace("GAIN = 2.0", "GAIN = 3.0")) == (1, 8.0)
+        assert run(text.replace("depth = 1", "depth = 2")) == (1, 7.0)
+        assert run(text.replace("level = 1", "level = 5")) == (1, 10.0)
+    finally:
+        del warnings.level
+
+
+VALUES = """\
+import collections, dataclasses, enum, fractions, functools, operator, pathlib, re
+import numpy as np
+import palladion as P
+from scipy.special import erf
+
+@dataclasses.dataclass(frozen=True)
+class Plan:
+    size: float
+    rows: list = dataclasses.field(default_factory=list)
+class Kind(enum.Enum):
+    A = 1
+    B = 2
+class Slots:
+    __slots__ = ("x",)
+    def __init__(self, x):
+        self.x = x
+class Lazy:
+    @functools.cached_property
+    def whole(self):
+        return 3
+    @staticmethod
+    def one():
+        return 1
+Point = collections.namedtuple("Point", "x y")
+def curve(x, k=2):
+    return x * k
+curve.table = [1, 2]
+def outer(k):
+    return lambda x: x * k
+@P.cached
+def heavy(v):
+    return v if not callable(v) else 1
+VALUE = {}
+out = heavy(VALUE)
+"""
+
+
+@pytest.mark.parametrize("one, other", [
+    ("Plan(1., [1])", "Plan(1., [2])"), ("Plan", "Kind"), ("Kind.A", "Kind.B"), ("Slots(1)", "Slots(2)"), ("Point(1, 2)", "Point(1, 3)"),
+    ("collections.deque([1, 2], 5)", "collections.deque([1, 2], 6)"), ("collections.Counter('aab')", "collections.Counter('abb')"),
+    ("collections.defaultdict(list, a=[1])", "collections.defaultdict(set, a=[1])"), ("{'a': 1, 'b': 2}", "{'b': 2, 'a': 1}"),
+    ("fractions.Fraction(1, 3)", "fractions.Fraction(2, 3)"), ("range(3)", "range(4)"), ("slice(1, 2)", "slice(1, 3)"),
+    ("re.compile('a')", "re.compile('a', re.I)"), ("pathlib.Path('a')", "pathlib.Path('b')"), ("1", "1.0"), ("0.0", "-0.0"),
+    ("True", "1"), ("np.float32(1)", "np.float64(1)"), ("(1, 2)", "[1, 2]"), ("'a'", "b'a'"), ("1 + 2j", "1 + 3j"),
+    ("[0] * 40", "[0.] * 40"), ("[0.] * 40", "[-0.] * 40"), ("[2**70] * 40", "[2**71] * 40"), ("{1, (2, 'a')}", "{1, (2, 'b')}"),
+    ("np.zeros(3)", "np.zeros(3, np.float32)"), ("np.zeros((2, 3))", "np.zeros((3, 2))"),
+    ("np.eye(3)", "np.asfortranarray(np.eye(3))"), ("np.array([1, 'a'], object)", "np.array([1, 'b'], object)"),
+    ("np.ma.array([1, 2], mask=[0, 1])", "np.ma.array([1, 2], mask=[1, 0])"), ("np.float32", "np.float64"), ("np.sin", "np.cos"),
+    ("erf", "np.sin"), ("operator.add", "operator.sub"), ("np.vectorize(curve)", "np.vectorize(outer(2))"),
+    ("functools.partial(curve, k=2)", "functools.partial(curve, k=3)"), ("outer(1)", "outer(2)"), ("Lazy().one", "Slots(3).__init__"),
+    ("np.poly1d([1, 2])", "np.poly1d([1, 3])"), ("P.BLUE", "P.RED"), ("P.smooth", "P.linear"), ("curve", "outer"),
+    ("[curve, setattr(curve, 'table', 1)]", "[curve, None]"), ("np.random.PCG64(3)", "np.random.PCG64(4)"),
+])
+def test_values_count_by_their_whole_content(bench, one, other):
+    def run(value):
+        main = bench.run(VALUES.replace("VALUE = {}", f"VALUE = {value}"))
+        assert bench.why() == [], value
+        return main.entered["heavy"]
+
+    assert [run(one), run(other), run(one), run(other)] == [1, 1, 0, 0]
+
+
+def test_what_it_gives_cannot_be_written_to_on_any_run(bench):
+    text = ("import numpy as np\nimport palladion as P\nBASE = np.arange(6.)\n@P.cached\ndef heavy(a):\n"
+            "    return {'same': a, 'view': BASE[2:], 'list': [1, 2]}\nARG = np.ones(3)\nout = heavy(ARG)\n")
+    for entered in (1, 0, 0):
+        main = bench.run(text)
+        assert main.entered["heavy"] == entered
+        for name in ("same", "view"):
+            with pytest.raises(ValueError, match="read-only"):
+                main.out[name][0] = 7
+            with pytest.raises(ValueError):
+                main.out[name].flags.writeable = True
+        assert main.out["list"] == [1, 2]
+        main.out["list"].append(3)  # the script's own; the kept one stays
+        main.ARG[0], main.BASE[2] = 9, 9  # nor is it what the function was given
+        assert main.out["same"].tolist() == [1, 1, 1] and main.out["view"].tolist() == [2, 3, 4, 5]
+
+
+def test_what_it_prints_and_warns_of_is_said_again(bench, capfd):
+    text = ("import sys\nimport warnings\nimport numpy as np\nimport palladion as P\n@P.cached\ndef heavy():\n"
+            "    print('energy', 3)\n    print('late', file=sys.stderr)\n    warnings.warn('coarse')\n    print('end')\n"
+            "    return np.log(np.zeros(2))\nout = heavy()\n")
+    said = []
+    for entered in (1, 0):
+        with warnings.catch_warnings(record=True) as warned:
+            warnings.simplefilter("always")
+            assert bench.run(text).entered["heavy"] == entered
+        said.append((capfd.readouterr(), [(str(w.message), w.category, os.path.basename(w.filename), w.lineno) for w in warned]))
+    assert said[0] == said[1]
+    assert said[0] == (("energy 3\nend\n", "late\n"), [("coarse", UserWarning, "scene.py", 9), (
+        "divide by zero encountered in log", RuntimeWarning, "scene.py", 11)])
+    assert sys.stdout.__class__.__name__ != "_Heard"
+
+
+def test_kept_functions_that_use_each_other(bench):
+    text = ("import numpy as np\nimport palladion as P\nGAIN = 2\n@P.cached\ndef maps(n):\n    print(n)\n    return [np.full(9000, i) for i in range(n)]\n"
+            "class Sky:\n    def __init__(self, k):\n        self.k = k\n    @P.cached\n    def shade(self, m):\n        return m * self.k\n"
+            "@P.cached\ndef heavy(ms):\n    return sum(Sky(GAIN).shade(m).sum() for m in ms) + len(maps(2))\nout = heavy(maps(3))\n")
+    assert bench.run(text).entered["shade"] == 3
+    read, was = [], contents.as_it_lies
+    bench.patch.setattr(contents, "as_it_lies", lambda a: read.append(a.nbytes) or was(a))
+    again = bench.run(text)
+    assert not again.entered["heavy"] + again.entered["maps"] + again.entered["shade"]
+    assert [n for n in read if n > 4096] == []  # what a kept function gave is known without reading it
+    other = bench.run(text.replace("GAIN = 2", "GAIN = 3"))
+    assert (other.entered["heavy"], other.entered["shade"], other.entered["maps"]) == (1, 3, 0)
+
+
+@pytest.mark.parametrize("a", [
+    np.arange(24.).reshape(2, 3, 4), np.asfortranarray(np.arange(6.).reshape(2, 3)), np.arange(24).reshape(2, 3, 4).transpose(1, 0, 2),
+    np.arange(24.)[::3], np.arange(24.).reshape(4, 6)[::-1, ::2], np.array(3.5), np.zeros((0, 3), np.float32), np.arange(3, dtype=">i4"),
+    np.array([(1, 2.)], [("i", int), ("x", float)]), np.array(["a", "bcd"]), np.array([1, None, "x"], object), np.ones((1, 1)),
+    np.ones(5000, bool), np.broadcast_to(np.arange(3.), (4, 3)),
+])
+def test_an_array_comes_back_with_its_type_shape_and_order_in_memory(a):
+    b, same = Packed.of([a, a]).result()
+    assert b is same or a.dtype == object
+    assert (b.dtype, b.shape) == (a.dtype, a.shape) and np.array_equal(a, b)
+    assert b.strides == contents.packed(a).strides and (a.dtype == object or not b.flags.writeable)
+    if a.dtype == object:
+        return
+    assert contents.of_array(b) == contents.of_array(b.copy(order="K")) != contents.of_array(np.r_[b.reshape(-1), b.reshape(-1)])
+
+
+def test_a_script_that_writes_into_a_result_is_told_what_made_it_read_only(tmp_path):
+    (tmp_path / "scene.py").write_text("import numpy as np\nimport palladion as P\n@P.cached\ndef f():\n    return np.zeros(3)\n"
+                                       "f()[0] = 1\n")
+    p = subprocess.run([sys.executable, "scene.py"], cwd=tmp_path, capture_output=True, text=True,
+                       env={**os.environ, "PALLADION_CACHE_DIR": str(tmp_path / "cache")})
+    assert p.returncode == 1 and p.stderr.endswith("read-only\nWhat a function marked @P.cached gives can't be written to: "
+                                                   ".copy() it first.\n")
+
+
+def test_two_processes_with_other_hashes_of_text_find_each_others_results(tmp_path):
+    """Two at once, then one: a set's order and `hash` differ from process to process."""
+    (tmp_path / "shared.py").write_text(SHARED)
+    (tmp_path / "scene.py").write_text(SCENE + "from palladion import results\nprint(results.end()['cached'][0]['computed'])\n")
+
+    def start(seed):
+        return subprocess.Popen([sys.executable, "scene.py"], cwd=tmp_path, stdout=subprocess.PIPE, text=True,
+                                env={**os.environ, "PYTHONHASHSEED": str(seed), "PALLADION_CACHE_DIR": str(tmp_path / "cache")})
+
+    together = [start(1), start(2)]
+    assert [p.communicate()[0].strip() in "01" and p.returncode for p in together] == [0, 0]
+    assert start(3).communicate()[0].strip() == "0"
+    assert len(list((tmp_path / "cache" / "results").iterdir())) == 1
+
+
+def test_the_store_holds_so_much_and_drops_what_was_used_longest_ago(tmp_path, monkeypatch):
+    monkeypatch.setenv("PALLADION_RESULTS_GB", "0.0001")  # 100 kB
+    store = Store(tmp_path / "results")
+    big = Packed.of(np.zeros(4000))  # 32 kB
+    for i, name in enumerate("abc"):
+        store.save(store.path(name, "k"), big, {}, 1., [])
+        os.utime(store.path(name, "k"), (i, i))
+    assert store.load(store.path("a", "k"))  # used now
+    store.save(store.path("d", "k"), big, {}, 1., [])
+    assert sorted(p.name for p in store.root.iterdir()) == ["a-k", "c-k", "d-k"]
+    with pytest.raises(contents.Refused, match="the store holds 0.0001"):
+        store.save(store.path("e", "k"), Packed.of(np.zeros(20000)), {}, 1., [])
+
+
+def test_a_file_cut_short_is_computed_again(bench):
+    bench.run(SCENE)
+    file, = bench.store.iterdir()
+    for size in (0, 10, 200, file.stat().st_size - 1):
+        os.truncate(file, size)
+        assert bench.run(SCENE).entered["heavy"] == 1
+        assert bench.run(SCENE).entered["heavy"] == 0
+
+
+def test_no_cache_neither_reads_nor_writes(bench):
+    bench.patch.setattr(sys, "argv", ["scene.py", "--no-cache"])
+    assert [bench.run(SCENE).entered["heavy"] for _ in range(2)] == [1, 1] and not bench.store.exists()
+    with pytest.raises(ValueError, match="read-only"):  # and the script meets the same arrays
+        bench.run(SCENE).out[0][0][0] = 1
+
+
+def test_check_computes_every_kept_result_again_and_compares_the_bytes(bench):
+    now = SCENE.replace("LEVEL = 3", "LEVEL = 3\nimport logging").replace("far(2)", "logging.makeLogRecord({}).created")  # what no digest sees
+    bench.run(SCENE), bench.run(now)
+    bench.patch.setenv("PALLADION_CACHED", "check")
+    assert bench.run(SCENE).entered["heavy"] == 1
+    with pytest.raises(results.ResultDiffers, match=r"heavy \(scene.py:\d+\) computed again from the same inputs gives another"):
+        bench.run(now)
+
+
+def test_what_the_run_says(bench, capfd):
+    bench.run(SCENE)
+    told, = results._told.values()
+    for how, line in [
+            ({"saved": 28.2, "found": 1, "computing": 0.}, "palladion: cached: heavy 28.2 s saved\n"),
+            ({"computing": 3.7, "changed": ["LEVEL", "a", "b", "c"]},
+             "palladion: cached: heavy 3.7 s computed because LEVEL, a, b and 1 more changed\n"),
+            ({"computing": 0.01}, ""),
+            ({"looking": 30., "found": 20000, "computed": 0, "saved": 2., "computing": 0.},
+             "palladion: P.cached costs heavy (scene.py:26) more than it saves: its first 20000 calls take 2.0 s to "
+             "compute and took 30.0 s to look up, so the others were just made. Mark what calls it instead\n")]:
+        results._told["f"] = results._Told(**{**vars(told), **how})
+        results._told.pop(next(iter(results._told))) if len(results._told) > 1 else None
+        capfd.readouterr()
+        row, = results.end()["cached"]
+        assert capfd.readouterr().err == line and row["at"] == "scene.py:26"
+    assert results.end() == {}
+
+
+def test_a_function_that_costs_more_to_look_up_is_just_called(bench):
+    main = bench.run(SCENE)
+    told, = results._told.values()
+    told.looking = 9.
+    assert main.heavy(4)[0][0].flags.writeable and (told.found, told.computed) == (0, 1)
+
+
+@pytest.mark.parametrize("wrong", [3, np.sin, types.SimpleNamespace])
+def test_the_mark_is_for_functions(wrong):
+    with pytest.raises(TypeError, match="right above its def"):
+        results.cached(wrong)

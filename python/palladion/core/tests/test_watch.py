@@ -103,4 +103,4 @@ def test_a_script_is_looked_at_from_its_import_to_its_run(tmp_path):
                       "def wait_here():\n    time.sleep(1.6)\nwait_here()\nprint(threading.active_count())\nP.run(P.Scene(fps=30))\n")
     p = subprocess.run([sys.executable, str(script), "--out", str(tmp_path / "out")], capture_output=True, text=True, timeout=60,
                        env={**os.environ, "PALLADION_DAEMON": str(tmp_path / "none"), "PALLADION_RUNTIME_DIR": str(tmp_path / "rt")})
-    assert p.stdout == "1\n" and p.stderr.count("wait_here (scene.py:5)") == 1, p.stderr
+    assert p.stdout == "1\n" and p.stderr.count("wait_here (scene.py:5)") == 1 and "@P.cached" in p.stderr, p.stderr

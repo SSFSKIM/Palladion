@@ -51,7 +51,11 @@ __all__ = [*_vocabulary_all, "run"]  # `import *` gives the vocabulary and the r
 
 
 def run(scene, argv=None, **kw):
-    """Builds and renders `scene` from a script's command line (palladion.runner.run)."""
+    """Builds and renders `scene` from a script's command line (palladion.runner.run).
+
+    A run whose script took more than 5 s before the build says which of its functions the time went to. One
+    that only computes numbers, a simulation or the light of a mesh, is computed once if it is marked
+    `@P.cached`: later runs read what it gave, until something it computes from changes."""
     from palladion.runner import run as _run
 
     return _run(scene, argv, **kw)
@@ -101,6 +105,10 @@ def _install_exit_hook() -> None:
                 from palladion.runner import exit_on_diagnostic
 
                 exit_on_diagnostic(error, scenes)  # does not return
+        if isinstance(error, ValueError) and "read-only" in str(error):
+            from palladion.results import explain
+
+            explain(error)
         previous(kind, error, tb)
 
     _sys.excepthook = excepthook
