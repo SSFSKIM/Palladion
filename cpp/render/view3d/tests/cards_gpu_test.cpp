@@ -112,7 +112,7 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
   };
   for (U k = 0; k < s.cards; ++k) {
     const float a = 2.4f * float(k), r = 4.6f * std::sqrt((float(k) + .3f) / float(s.cards));  // some past the frame's edge
-    card(k, 1.5f * r * std::cos(a), .8f * r * std::sin(a), -3 + 5.5f * float(k * 7 % 16) / 16, .55f + .35f * float(k % 3), s.turned ? .4f * float(k) : 0);
+    card(k, 1.5f * r * std::cos(a), .8f * r * std::sin(a), -3 + 5.5f * float(k * 7 % 16) / 16, .55f + .35f * float(k % 3), s.turned ? .3f + .4f * float(k) : 0);
   }
   for (U k = 0; k < s.pile; ++k) card(4 + 5 * k, .06f * float(k), -.04f * float(k), .1f * float(k * 5 % 11), .8f, 0);
   return b.finish();
