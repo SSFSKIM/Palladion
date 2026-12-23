@@ -237,7 +237,12 @@ struct World {
     ASSERT_TRUE(lowered.plan) << lowered.error;
 
     regions::Producers producers;
-    const auto view = std::make_shared<const view3d::FrameData>(desc, *settings, resources, store);
+    // Of the view only its surfaces are drawn, so none of its lamps has to be one that the renderer draws.
+    auto unlit = std::make_shared<scene::FrameDescription>(*desc);
+    auto scene3 = std::make_shared<scene::Scene3>(*desc->scene3);
+    scene3->lamps.clear();
+    unlit->scene3 = scene3;
+    const auto view = std::make_shared<const view3d::FrameData>(unlit, *settings, resources, store);
     producers.view = view;
     producers.expressions = exprnodes::FrameData::make(*desc, std::move(formulas));
     producers.rays = std::make_shared<const rays::FrameData>(casters, view->residents(), [&](U draw) {

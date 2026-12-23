@@ -20,6 +20,7 @@
 // Rules, each of which cost a day in the study. A neighbour belongs by its plane and normal, never by depth. An edge's width
 // is learned by 4 x 4 and not by pixel: one whose own rays all pass knows no width and would stay a bright dot. The first
 // of a pixel's points turns from pixel to pixel, since those in a row visit the lamp's quarters in turn.
+#include "../tier1/half16.slang"
 #include "trace.slang"
 
 struct Push {
@@ -67,11 +68,11 @@ uint packLight(float3 v, uint along = 0u) {
 float3 lightOf(uint w) { return float3(w & 1023u, w >> 10 & 1023u, w >> 20 & 1023u) * (1.0 / 1023.0); }
 // Three widths as the upper bits of halves, 11, 11 and 10; more than none stays so.
 uint packWidth(float3 w) {
-    const uint3 h = uint3(f32tof16(w.x), f32tof16(w.y), f32tof16(w.z)) >> uint3(4u, 4u, 5u);
+    const uint3 h = uint3(f2h(w.x), f2h(w.y), f2h(w.z)) >> uint3(4u, 4u, 5u);
     const uint3 u = select(w > 0.0, max(h, uint3(1u)), uint3(0u));
     return u.x | u.y << 11 | u.z << 22;
 }
-float3 widthOf(uint w) { return float3(f16tof32((w & 2047u) << 4), f16tof32((w >> 11 & 2047u) << 4), f16tof32((w >> 22) << 5)); }
+float3 widthOf(uint w) { return float3(h2f((w & 2047u) << 4), h2f((w >> 11 & 2047u) << 4), h2f((w >> 22) << 5)); }
 
 // A pixel's surfaces: the first by one load, the others only where there are more.
 struct Pixel {
