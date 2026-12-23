@@ -389,6 +389,7 @@ void register_output_forms(Registry& r) {
   require(r.add_form({kLinearSurfaceForm, {linear}, "", true}, &error));
   linear.name = "p010";
   require(r.add_form({kLinearSurface10Form, {linear}, "", true}, &error));
+  regions::add_package_picture(r);
 }
 
 namespace {
