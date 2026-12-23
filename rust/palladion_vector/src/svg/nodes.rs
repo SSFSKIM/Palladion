@@ -183,7 +183,8 @@ impl<'a> Out<'a> {
     fn up(&self, m: Affine) -> Affine {
         let k = self.unit;
         let [a, b, c, d, e, f] = m.as_coeffs();
-        Affine::new([a, -b, -c, d, k * e, -k * f])
+        // Without a zero below zero.
+        Affine::new([a, -b, -c, d, k * e, -k * f].map(|v| v + 0.0))
     }
 
     /// Puts a node where a map of the scene's space says, and gives what is left of the map to its content.
