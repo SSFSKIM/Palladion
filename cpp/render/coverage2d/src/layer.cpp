@@ -143,7 +143,7 @@ void register_layer2d(graph::Registry& r, const Options& options) {
   k.id = kLayerKind;
   k.stage = Stage::Data;
   k.params = {param("content", ParamType::Hash), param("cells", ParamType::F32), param("part_x", ParamType::I32), param("part_y", ParamType::I32)};
-  k.output = fixed(ProductType{Domain::Data, Structure::Records, Coverage::None, {}});
+  k.output = fixed(ProductType{Domain::Data, Structure::Records, graph::Coverage::None, {}});
   k.reuse = Reuse::Shared;
   require(r.add_kind(std::move(k), &error));
   Component words;

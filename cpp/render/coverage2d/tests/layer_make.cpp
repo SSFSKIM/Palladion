@@ -32,7 +32,7 @@ void register_check(graph::Registry& r) {
   const auto require = [&](bool ok) {
     if (!ok) throw std::logic_error(error);
   };
-  const ProductType table{Domain::Data, Structure::Records, Coverage::None, {}};
+  const ProductType table{Domain::Data, Structure::Records, graph::Coverage::None, {}};
   PortDecl in;
   in.name = "layer", in.domain = Domain::Data, in.structure = Structure::Records;
   ParamDecl bytes;
@@ -43,7 +43,7 @@ void register_check(graph::Registry& r) {
   NodeKind picture;
   in.name = "captures", in.list = true;
   picture.id = kPicture, picture.stage = Stage::Frame, picture.inputs = {in};
-  picture.output = fixed(ProductType{Domain::DisplayLinear, Structure::PerPixel, Coverage::None, {}});
+  picture.output = fixed(ProductType{Domain::DisplayLinear, Structure::PerPixel, graph::Coverage::None, {}});
   require(r.add_kind(std::move(picture), &error));
   Component words;
   words.name = "words", words.kind = gpu::SlotKind::Bytes, words.record_bytes = 4, words.memory = gpu::Memory::Readback;
@@ -252,8 +252,8 @@ int main(int argc, char** argv) try {
   const auto device = gpu::testkit::open(gpu::testkit::options(), &why);
   if (!device) throw std::runtime_error("no device: " + why);
   World world(*device);
-  std::vector<testing::Layer> layers;
-  for (int a = 3; a < argc; ++a) layers.push_back(testing::read_layer(argv[a]));
+  std::vector<render::coverage2d::testing::Layer> layers;
+  for (int a = 3; a < argc; ++a) layers.push_back(render::coverage2d::testing::read_layer(argv[a]));
   std::map<std::string, double> passes;
   double sum = 0, bytes = 0, room = 0;
   std::printf("%-14s parts   tiles  empty    one  eighth   full opaque   MB  room  | off by, of 255: mean most | ms, host ms\n", "");
