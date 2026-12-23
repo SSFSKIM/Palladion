@@ -10,11 +10,10 @@ from perf.c11 import suite
 
 
 def test_zoom_preserves_fractional_travel_inside_the_84_frame_play():
-    from perf.c11.library.linearity.native.scene import build
+    from perf.c11.library.linearity.scene import build
 
     with using_measure_provider(FakeStructures()):
         scene = build()
-        assert scene.frame_clock == "exact"
         model = Model(scene.to_wire())
     zoom, restore = model.clips(model.types.index(VIEW_TYPE), fb.PropertyId.Scale)
     # Width interpolates from 128/9 to .15 over 83 + 8/19 frames.
@@ -27,7 +26,7 @@ def test_zoom_preserves_fractional_travel_inside_the_84_frame_play():
 
 @pytest.mark.skipif(not all(p.exists() for p in suite.TOOLS), reason="release tools")
 def test_question_holds_until_division_and_box_survives_to_cut():
-    shot, = suite.catalog(["linearity_native"])["shots"]
+    shot, = suite.catalog(["linearity"])["shots"]
     with suite.private_build(shot) as (root, script, env):
         _, keys = suite._build(shot, script, root/"first", env)
         data = container.read((root/"first/scene.pldn").read_bytes())

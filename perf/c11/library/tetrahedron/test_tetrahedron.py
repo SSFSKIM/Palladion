@@ -12,7 +12,7 @@ from perf.c11 import suite
 def test_release_number_and_orientation_share_the_movie_boundaries():
     from palladion.ir import container, schema_fb as fb
 
-    shot, = suite.catalog(["tetrahedron_native"])["shots"]
+    shot, = suite.catalog(["tetrahedron"])["shots"]
     with suite.private_build(shot) as (root, script, env):
         _, keys = suite._build(shot, script, root/"first", env)
         package = root/"first/scene.pldn"
@@ -34,7 +34,7 @@ def test_release_number_and_orientation_share_the_movie_boundaries():
 
 
 def test_smallest_angle_through_both_relaxations():
-    from perf.c11.library.tetrahedron.native import scene
+    from perf.c11.library.tetrahedron import scene
 
     flat, free = scene.trajectories()
     # The square holds until the cut at 322. The two opposite pairs then
@@ -55,7 +55,7 @@ def test_smallest_angle_through_both_relaxations():
 
 
 def test_held_square_has_four_meeting_arcs_over_lobes_behind_the_centre():
-    from perf.c11.library.tetrahedron.native import scene
+    from perf.c11.library.tetrahedron import scene
 
     flat, _ = scene.trajectories()
     view = scene.camera(flat[-1], 0., np.pi/2)
@@ -83,7 +83,7 @@ def test_held_square_has_four_meeting_arcs_over_lobes_behind_the_centre():
     (490, [(831, 506), (602, 720), (743, 403), (964, 691)]),  # 840
 ])
 def test_turn_and_braking_keep_perspective_and_depth_order(tick, centres):
-    from perf.c11.library.tetrahedron.native import scene
+    from perf.c11.library.tetrahedron import scene
 
     _, free = scene.trajectories()
     directions = scene.camera(free[-1], float(scene.yaw(tick)), .32)

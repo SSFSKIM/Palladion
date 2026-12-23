@@ -10,7 +10,7 @@ from perf.c11 import suite
 
 
 def test_tangent_stays_centered_on_the_trip_and_parallel_at_both_contacts():
-    from perf.c11.library.mvt.native import scene
+    from perf.c11.library.mvt import scene
 
     with using_measure_provider(RecordedBoxes(default=(-.3, -.35, .3, .35))):
         axes = scene.trip_axes()
@@ -30,7 +30,7 @@ def test_tangent_stays_centered_on_the_trip_and_parallel_at_both_contacts():
 def test_movie_plays_speedometer_and_holds():
     from palladion.ir import container, schema_fb as fb
 
-    shot, = suite.catalog(["mvt_native"])["shots"]
+    shot, = suite.catalog(["mvt"])["shots"]
     with suite.private_build(shot) as (root, script, env):
         _, keys = suite._build(shot, script, root/"first", env)
         package = root/"first/scene.pldn"

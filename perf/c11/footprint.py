@@ -35,8 +35,8 @@ def reduce(before, after, rows):
 def _pair(shot, zoom, root, script, env):
     _, a = suite._build(shot, script, root/"first", env)
     if zoom:
-        old = "frame.animate(run_time=r).set(width=0.15)"
-        new = old.replace("0.15", "0.1501")
+        old = "frame.animate.set(width=.15)"
+        new = old.replace(".15", ".1501")
         source = script.read_text()
         evidence.require(shot["name"] == "linearity" and source.count(old) == 1, "stale zoom edit")
         script.write_text(source.replace(old, new))

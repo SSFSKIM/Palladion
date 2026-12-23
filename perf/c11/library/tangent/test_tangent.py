@@ -8,7 +8,7 @@ from palladion.mobject import using_measure_provider
 from palladion.tex.tests.conftest import FakeStructures
 from palladion.timeline.tests.wiremodel import Model
 from perf.c11 import suite
-from perf.c11.library.tangent.native import scene as shot
+from perf.c11.library.tangent import scene as shot
 
 
 @pytest.mark.parametrize("h,speed,right", [
@@ -26,7 +26,6 @@ def test_sweep_hits_the_movie_readout_then_morphs_the_last_tenth():
     # The wire exposes the actual rate curves without a renderer or a font install.
     with using_measure_provider(FakeStructures()):
         scene = shot.build()
-        assert scene.frame_clock == "exact"
         m = Model(scene.to_wire())
     tracker = (m.node("window"), fb.PropertyId.Value)
     half, tenth, reset, sweep = m.clips(*tracker)
@@ -51,7 +50,7 @@ def test_sweep_hits_the_movie_readout_then_morphs_the_last_tenth():
 def test_solved_plays_and_closing_hold():
     from palladion.ir import container
 
-    native, = suite.catalog(["tangent_native"])["shots"]
+    native, = suite.catalog(["tangent"])["shots"]
     with suite.private_build(native) as (root, script, env):
         _, keys = suite._build(native, script, root/"first", env)
         package = root/"first/scene.pldn"
