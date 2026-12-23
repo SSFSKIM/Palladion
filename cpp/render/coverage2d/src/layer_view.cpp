@@ -208,14 +208,18 @@ std::shared_ptr<const LayerView> StepLayers::of(const scene::Draw2& d) const {
   return nullptr;
 }
 
-StepLayers step_layers(const scene::FrameDescription& frame, size_t step, int width, int height, const CpuResources& resources,
-                       const std::shared_ptr<LayerCells>& cells) {
+namespace {
+// Of a step's draws those that are read, by draw. Which part of a node's layers each part is (Part::product) is not set.
+std::vector<Seen> seen_layers(const scene::FrameDescription& frame, size_t step, int width, int height, const CpuResources& resources,
+                              const std::shared_ptr<LayerCells>& cells) {
   using namespace maps;
-  StepLayers out;
+  std::vector<Seen> out;
   const scene::OverlayStep& s = *frame.overlay.at(step);
   if (s.over_scene) return out;
+  out.resize(s.draws.size());
   const float unit = float(width) / frame.view->frame_size[0];
-  for (const scene::Draw2* d : s.draws) {
+  for (size_t i = 0; i < s.draws.size(); ++i) {
+    const scene::Draw2* d = s.draws[i];
     if (!d->picture || !d->picture->soft || !(d->picture->kept > 0) || !(d->color[3] * d->opacity > 0) || !scene::composed_shows(*d, s.header)) continue;
     const scene::PictureUse& use = *d->picture;
     const auto& content = use.soft->content;
@@ -254,11 +258,9 @@ StepLayers step_layers(const scene::FrameDescription& frame, size_t step, int wi
     auto view = std::make_shared<LayerView>(size_t(across) * down);
     if (!shown.empty()) {
       for (const auto& [x, y] : shown) {
-        const LayerName name{content->hash, k, x, y};
-        const auto at = std::ranges::find(out.names, name);
-        LayerView::Part& part = view->parts[size_t(y - range[1]) * across + size_t(x - range[0])];
-        part.product = uint32_t(at - out.names.begin());
-        if (at == out.names.end()) out.names.push_back(name);
+        const size_t which = size_t(y - range[1]) * across + size_t(x - range[0]);
+        out[i].names.push_back({uint32_t(which), {content->hash, k, x, y}});
+        LayerView::Part& part = view->parts[which];
         part.at = *layer_place(*box, k, x, y);
         part.x = int32_t(part.at.x - range[0] * LAYER_PART), part.y = int32_t(part.at.y - range[1] * LAYER_PART);
       }
@@ -278,28 +280,54 @@ StepLayers step_layers(const scene::FrameDescription& frame, size_t step, int wi
       view->words = [cells, content, k, resources, across, x0 = int32_t(range[0]), y0 = int32_t(range[1])](uint32_t part) {
         return cells->words({content->hash, k, x0 + int32_t(part % across), y0 + int32_t(part / across)}, content, resources);
       };
-      if (std::ranges::none_of(out.contents, [&](const auto& have) { return have->hash == content->hash; })) out.contents.push_back(content);
     }
-    out.views.push_back({d, std::move(view)});
+    out[i].view = std::move(view);
   }
-  out.stack = layer_stack(frame.overlay[step], out);
+  return out;
+}
+}  // namespace
+
+void read_by(StepLayers& node, const scene::Draw2& d, Seen& seen) {
+  for (const auto& [part, name] : seen.names) {
+    const auto at = std::ranges::find(node.names, name);
+    seen.view->parts[part].product = uint32_t(at - node.names.begin());
+    if (at == node.names.end()) node.names.push_back(name);
+  }
+  node.views.push_back({&d, seen.view});
+}
+
+std::shared_ptr<const FrameLayers> frame_layers(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources,
+                                                const std::shared_ptr<LayerCells>& cells, bool cut) {
+  auto out = std::make_shared<FrameLayers>();
+  auto drawn = std::make_shared<scene::FrameDescription>(frame);
+  drawn->overlay.clear();
+  bool any = false;
+  for (size_t k = 0; k < frame.overlay.size(); ++k) {
+    const auto& step = frame.overlay[k];
+    FrameLayers::Step& of = out->steps.emplace_back();
+    of.first = uint32_t(drawn->overlay.size());
+    auto seen = step ? seen_layers(frame, k, width, height, resources, cells) : std::vector<Seen>{};
+    if (std::ranges::any_of(seen, [](const Seen& s) { return s.view != nullptr; })) {
+      any = true;
+      for (size_t i = 0; i < seen.size(); ++i)
+        if (const scene::Draw2& d = *step->draws[i]; !seen[i].names.empty())
+          if (std::ranges::none_of(out->contents, [&](const auto& have) { return have->hash == d.picture->soft->content->hash; })) out->contents.push_back(d.picture->soft->content);
+      cut_step(step, seen, cut, of, *drawn, out->read);
+    } else {
+      drawn->overlay.push_back(step), out->read.emplace_back();
+    }
+    of.runs = uint32_t(drawn->overlay.size()) - of.first;
+  }
+  if (!any) return nullptr;
+  out->drawn = std::move(drawn);
   return out;
 }
 
-std::shared_ptr<const std::vector<StepLayers>> frame_layers(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources,
-                                                            const std::shared_ptr<LayerCells>& cells) {
-  std::vector<StepLayers> out;
-  for (size_t k = 0; k < frame.overlay.size(); ++k) out.push_back(step_layers(frame, k, width, height, resources, cells));
-  if (std::ranges::all_of(out, [](const auto& s) { return s.views.empty(); })) return nullptr;
-  return std::make_shared<const std::vector<StepLayers>>(std::move(out));
-}
-
-std::vector<std::shared_ptr<const scene::PictureContent>> contents_of(std::span<const StepLayers> steps) {
-  std::vector<std::shared_ptr<const scene::PictureContent>> out;
-  for (const auto& s : steps)
-    for (const auto& c : s.contents)
-      if (std::ranges::none_of(out, [&](const auto& have) { return have->hash == c->hash; })) out.push_back(c);
-  return out;
+size_t FrameLayers::parts() const {
+  size_t n = 0;
+  for (const StepLayers& s : read) n += s.names.size();
+  for (const Step& s : steps) n += s.laid.names.size();
+  return n;
 }
 
 }  // namespace palladion::render::coverage2d

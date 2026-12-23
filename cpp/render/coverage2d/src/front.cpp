@@ -212,7 +212,7 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Op
                                            : SlotRef::output(Port::Ids),
                         x.access, x.stages});
     }
-    if (s.kernel == Edged && layers) read_layers(f, p, layers);
+    if (s.kernel == Edged && layers) read_products(f, p, 0, layers);
     f.passes.push_back(std::move(p));
   }
   PassTemplate p;
@@ -222,7 +222,6 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Op
   f.passes.push_back(std::move(p));
   f.judged = {{"front passes", {Found}}};
   if (layer) plan_pack(f, pc, folds);
-  else add_stack(f, shapes.front());
   return f;
 }
 
@@ -237,13 +236,10 @@ std::vector<Count> counts(const Upload& u) {
           {kFrontTiles, uint64_t(u.constants[C_TX]) * u.constants[C_TY], std::nullopt}};
 }
 
-// `stack`: a member for steps of kept layers alone is there too, which takes them; every member is asked.
-bool fits(const FitContext& c, uint64_t from, bool folds, bool stack) {
+bool fits(const FitContext& c, uint64_t from, bool folds) {
   try {
     const regions::FrameContext& ctx = regions::FrameContext::from(c.frame);
     const ir::Hash step = step_of(c.nodes);
-    if (stack)
-      if (const LayerStack* layers = frame_data(ctx).stack(step); layers && !layers->drawn) return c.within("a step of kept layers alone", 1, 0);
     if (from && frame_data(ctx).light_steps() == LightSteps::Gpu) from = 1;
     // Before the input is laid out, which a step left to the CPU does without.
     if (const uint64_t points = from ? frame_data(ctx).points(step, ctx) : 0; points < from)
@@ -254,10 +250,7 @@ bool fits(const FitContext& c, uint64_t from, bool folds, bool stack) {
     if (!u) return c.within(u.refusal, 1, 0);
     if (u.paints.places.size() > kMostPlaces) return c.within("pictures", u.paints.places.size(), kMostPlaces);
     if (u.folds != folds) return c.within(folds ? "a step of solid draws without groups" : "a step with groups or paints", 1, 0);
-    auto all = counts(u);
-    if (!c.nodes.front()->inputs.at(0).empty())
-      for (Count& n : stack_counts(frame_data(ctx).stack(step), ctx.settings.output_width, ctx.settings.output_height)) all.push_back(std::move(n));
-    return c.within(all);
+    return c.within(counts(u));
   } catch (const std::exception&) {
     return c.within("invalid frame data", 1, 0);  // the other member says of what kind
   }
@@ -355,8 +348,7 @@ Sizes sizes(const SizeContext& c) {
       s.error = "coverage2d: the step was not laid out at the node's size";
     if (!s.error.empty()) return s;
     front_sizes(front->upload, s);
-    if (const size_t layers = c.nodes.front()->inputs.at(0).size(); layers && front->upload.folds) s.slots.push_back(layer_table_bytes(layers));
-    stack_sizes(c, s);
+    if (const size_t layers = c.nodes.front()->inputs.at(0).size(); layers && front->upload.folds) s.slots.push_back(product_table_bytes(0, layers));
     const uint64_t limit = c.slot_bytes_limit ? c.slot_bytes_limit : UINT64_MAX;
     const uint64_t largest = std::max(std::ranges::max(s.slots), regions::overlay_pixel_bytes(c.width, c.height));
     if (largest > limit)
@@ -384,7 +376,6 @@ void cpu(const CpuContext& c) {
     std::memcpy(c.stream[Draws].data() + u.draws.size() * sizeof(bin::Draw), u.tables.data(), 4 * u.tables.size());
   if (u.folds) u.paints.put_pictures(c.stream[Draws].data() + u.places_at());
   bin::write_paths(u, c.stream[Paths]);
-  if (!d.layer && !c.nodes.front()->inputs.at(0).empty()) write_stack(c);
   count_stream(4 * kConstantWords + u.draws.size() * sizeof(bin::Draw) + 4 * u.table_words() + 4ull * u.path_words);
 }
 
@@ -397,7 +388,7 @@ void composite(gpu::PassEncoder& e, const RecordContext& c, const Drawing& d, co
   p.places = e.address(use[Places]);
   const bool ids = c.tmpl.uses.size() > 5 && c.tmpl.uses[5].slot == SlotRef::output(Port::Ids);
   if (ids) p.ids = e.handle(use[Ids]);
-  p.products = write_layer_table(c, e);
+  p.products = write_products(c, e, 0);
   p.width = d.width, p.height = d.height;
   p.count = UINT32_MAX, p.columns = 1;
   p.points = point_samples();
@@ -431,7 +422,6 @@ void record(RecordContext& c, const Options& o) {
     c.list.copy(c.pass, 0, 0, 4 * K_WORDS);
     return;
   }
-  if (c.tmpl.name == kStackPass) return record_stack(c);
   if (c.tmpl.name == kPackStart || c.tmpl.name == kPackReport) {
     c.list.copy(c.pass, 0, 0, 4 * LAYER_REPORT_WORDS);
     return;
@@ -573,10 +563,9 @@ Implementation front(Implementation i, const Options& o, bool folds, bool layer)
     i.exec.modules.push_back(bin::shaders::coverage2d_pack());
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{bin::shaders::coverage2d_pack(), "packLayer", "coverage2d.packLayer"});
   }
-  if (!layer) stack_kernels(i);
   i.exec.plan = [o, folds, layer](auto shapes, const PlanContext& pc) { return plan(shapes, pc, o, folds, layer); };
   if (layer) i.exec.fits = [folds](const FitContext& c) { return fits_layer(c, folds); }, i.exec.sizes = layer_sizes, i.exec.outputs = layer_outputs;
-  else i.exec.fits = [from = front_from(o), folds, stack = o.members == Options::Members::Both](const FitContext& c) { return fits(c, from, folds, stack); }, i.exec.sizes = sizes;
+  else i.exec.fits = [from = front_from(o), folds](const FitContext& c) { return fits(c, from, folds); }, i.exec.sizes = sizes;
   i.exec.cpu = cpu;
   i.exec.record = [o](RecordContext& c) { record(c, o); };
   i.exec.judge = layer ? judge_layer : judge;

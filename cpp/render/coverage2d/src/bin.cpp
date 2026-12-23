@@ -944,7 +944,7 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
   const int tiles = ((width+15)/16)*((height+15)/16);
   if (tiles > G2_BLOCK*G2_MAX_BLOCKS) throw Refused{"P4 scan"};
   if (tiles > 65535) throw Refused{"P6 groups"};  // indirect, one group per nonempty tile
-  const auto& s = layers && layers->stack ? *layers->stack->rest : *frame.overlay.at(step);
+  const auto& s = *frame.overlay.at(step);
   if (s.draws.size() > size_t(kIndexMask)+1) throw Refused{"P0 draw index"};
   Upload u;
   const float px = float(width)/frame.view->frame_size[0];

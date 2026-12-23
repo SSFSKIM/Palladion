@@ -21,14 +21,23 @@ struct Drawn {
   Overlay overlay;
   size_t parts = 0, views = 0;
 };
-Drawn draw(const Frame& f, int W, int H, std::shared_ptr<LayerCells> cells = {}, bool as_layers = true) {
+// `cut`: into runs, about which its layers are laid; else each layer is a draw among the others.
+Drawn draw(const Frame& f, int W, int H, std::shared_ptr<LayerCells> cells = {}, bool cut = true) {
   if (!cells) cells = std::make_shared<LayerCells>();
   SoftStore soft;
-  const auto layers = as_layers ? frame_layers(*f, W, H, testing::scene_images, cells) : nullptr;
-  const CpuFrame frame(f, W, H, testing::scene_images, .05f, Keys::Write, nullptr, nullptr, &soft, layers);
+  const auto layers = frame_layers(*f, W, H, testing::scene_images, cells, cut);
+  const CpuFrame frame(layers ? layers->drawn : f, W, H, testing::scene_images, .05f, Keys::Write, nullptr, nullptr, &soft,
+                       layers ? std::shared_ptr<const std::vector<StepLayers>>(layers, &layers->read) : nullptr);
   CpuExecutor by;
-  Drawn out{frame.sizes(0, by).finish(), 0, 0};
-  if (layers) out.parts = layers->at(0).names.size(), out.views = layers->at(0).views.size();
+  if (!layers) return {frame.sizes(0, by).finish(), 0, 0};
+  Drawn out{{}, layers->parts(), 0};
+  std::vector<Overlay> runs;
+  std::vector<const Overlay*> at;
+  runs.reserve(layers->read.size());
+  for (size_t k = 0; k < layers->read.size(); ++k) at.push_back(&runs.emplace_back(frame.sizes(k, by).finish())), out.views += layers->read[k].views.size();
+  const FrameLayers::Step& s = layers->steps.at(0);
+  out.views += s.laid.views.size();
+  out.overlay = s.stack ? lay(*s.stack, at, W, H) : std::move(runs.at(0));
   return out;
 }
 float half(uint32_t h) {
@@ -114,7 +123,7 @@ TEST(Layers, APixelIsAnEntitysOnlyWhereItsLayerShows) {
   disc.geometry = scene::GeometryRef::generated(scene::make_path32(std::move(v), std::move(p)));
   disc.transform = {1, 0, 0, 1, 0, 0}, disc.color = {1, 0, 0, 1}, disc.opacity = 1;
   const auto c = scene::make_picture_content({disc});
-  const Overlay o = draw(KeptScenes::frame({KeptScenes::layer(c, {1, 0, 0, 1, 0, 0}, 1, 7)}, 96, 96), 96, 96).overlay;
+  const Overlay o = draw(KeptScenes::frame({KeptScenes::layer(c, {1, 0, 0, 1, 0, 0}, 1, 7)}, 96, 96), 96, 96, {}, false).overlay;
   for (int y = 0; y < 96; ++y)
     for (int x = 0; x < 96; ++x) {
       const double r = std::hypot(x + .5 - 48, y + .5 - 48);
@@ -132,36 +141,53 @@ TEST(Layers, WhatNoLayerHoldsIsDrawnAsItIs) {
   }
 }
 
-// Those that lie under or over all else are laid about it: what comes out is what one draw after another leaves, but for
-// the rounding to halves between, whether draws lie on them, add light, or multiply what is below.
-TEST(Layers, OnesUnderAndOverAllElseShowAsInTheirPlaces) {
-  size_t under = 0, over = 0, about = 0;
+// Laid about the runs of the other draws they show as one draw after another does, but for the rounding to halves between,
+// whether draws lie on them, add light, or multiply what is below.
+TEST(Layers, OnesAboutTheRunsOfOtherDrawsShowAsInTheirPlaces) {
+  size_t laid = 0, between = 0, about = 0;
   for (const auto& scene : KeptScenes::all()) {
     const auto cells = std::make_shared<LayerCells>();
-    SoftStore soft;
     const auto layers = frame_layers(*scene.frame, scene.width, scene.height, testing::scene_images, cells);
     ASSERT_TRUE(layers) << scene.name;
-    auto apart_ = std::make_shared<std::vector<StepLayers>>(*layers);
-    if (const auto& s = apart_->at(0).stack) under += s->under, over += s->paints.size() - s->under, about += s->drawn;
-    apart_->at(0).stack = nullptr;
-    CpuExecutor by;
-    const auto drawn = [&](const std::shared_ptr<const std::vector<StepLayers>>& as) {
-      const CpuFrame frame(scene.frame, scene.width, scene.height, testing::scene_images, .05f, Keys::Write, nullptr, nullptr, &soft, as);
-      return frame.sizes(0, by).finish();
-    };
-    const Overlay a = drawn(layers), b = drawn(apart_);
+    if (const auto& s = layers->steps.at(0).stack) laid += s->paints.size(), about += !s->under.empty(), between += s->under.size() > 1;
+    const Overlay a = draw(scene.frame, scene.width, scene.height, cells).overlay, b = draw(scene.frame, scene.width, scene.height, cells, false).overlay;
     // Where more than six fragments meet in a pixel some are taken together, by their colours, which differ here.
     const Off off = apart(a, b);
     if (scene.name == "kept, about others 4") continue;  // light past white, which is cut off later here
     EXPECT_LT(off.rms, .1) << scene.name;
-    EXPECT_LT(off.most, scene.name.find("others") == std::string::npos ? .2 : 6) << scene.name;
-    size_t ids = 0;
-    for (size_t i = 0; i < a.entity.size(); ++i) ids += a.entity[i] != b.entity[i];
-    EXPECT_LT(ids, 10u) << scene.name;  // of an alpha that is nothing in 2^-24
+    EXPECT_LT(off.most, layers->steps[0].runs ? 6 : .2) << scene.name;
   }
-  EXPECT_GT(under, 50u);
-  EXPECT_GT(over, 5u);
+  EXPECT_GT(laid, 60u);
   EXPECT_GT(about, 5u);
+  EXPECT_GT(between, 5u);
+}
+
+// A run's name is of its own draws: not of the layers about it, nor, where none of its draws is in the camera's view, of
+// the camera.
+TEST(Layers, ARunThatStaysHasItsName) {
+  KeptScenes make(12);
+  const auto ground = make.content(200, 2, true, false);
+  scene::Draw2 seen, caption;
+  caption.geometry = seen.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 4}, {{-9, -9}, {9, -9}, {0, 9}}));
+  caption.color = seen.color = {1, 1, 1, 1}, caption.opacity = seen.opacity = 1;
+  caption.transform = {1, 0, 0, 1, 5, 5};
+  seen.place = scene::Place::InView, seen.placement = {1, 0, 0, 1, 0, 0};
+  const auto runs = [&](double x) {
+    const auto layer = [&](double at, uint32_t entity) { return KeptScenes::layer(ground, KeptScenes::even(1, 0, false, at, 0), 1, entity, .5f); };
+    scene::DescriptionBuilder db;
+    scene::View view;
+    view.frame_size = {160, 96};
+    db.view(view);
+    db.overlay_step({layer(x, 1), seen, layer(-x, 2), caption}, scene::OverlayHeader{{1, 0, 0, 1, x, 0}, 1});
+    const auto layers = frame_layers(*db.finish(), 160, 96, testing::scene_images, std::make_shared<LayerCells>());
+    std::vector<ir::Hash> out;
+    for (const auto& s : layers->drawn->overlay) out.push_back(s->hash);
+    return out;
+  };
+  const auto a = runs(3), b = runs(4.5);
+  ASSERT_EQ(a.size(), 2u);
+  EXPECT_NE(a[0], b.at(0));
+  EXPECT_EQ(a[1], b.at(1));
 }
 
 TEST(Layers, OnlyWhatTheFrameSeesIsNamed) {

@@ -3,8 +3,9 @@
 // keys and nothing else.
 //
 //   engine.overlay2d  per distinct overlay step with draws: the step's section hash; the view's frame_size by value, so
-//                     that an overlay under a moving 3D camera keeps its hash. Its one input is a list of the parts of
-//                     kept layers that the step reads (engine.layer2d, cpp/render/coverage2d's kind), empty for most.
+//                     that an overlay under a moving 3D camera keeps its hash. Its inputs are two lists, empty for most: the
+//                     parts of kept layers that the step reads (engine.layer2d, cpp/render/coverage2d's kind); and, of a step
+//                     that is laid of layers and of runs of its other draws, those runs' own engine.overlay2d nodes.
 //   engine.view3d     when the 3D section is not empty: the view section's hash, the 3D section's hash, and a step
 //                     selector (0 when scene3_steps is 1, else the step's index; under two_views also scene3_steps
 //                     itself, the mean of the steps' light). Its one input is a list of the surfaces given as a
@@ -68,9 +69,19 @@ struct TodayRoots {
 /// The parameters of a surface's engine.expr_surface node, in the order cpp/render/exprnodes' kind.h declares.
 Params expr_surface_params(const scene::Kernel& k);
 
-/// Today's graph of a description, with the roots asked for. `layers`: by overlay step, the engine.layer2d nodes that it
-/// reads, in the order that its paints name them (coverage2d::step_layers gives both); none: no kept layer is read.
+/// What an overlay step reads: its engine.layer2d nodes, in the order that its paints name them, and the runs that it is cut
+/// into, each a step of draws with layers of its own (coverage2d::layered_steps).
+struct LayeredStep {
+  std::vector<Params> layers;
+  struct Run {
+    ir::Hash step;
+    std::vector<Params> layers;
+  };
+  std::vector<Run> runs;
+};
+
+/// Today's graph of a description, with the roots asked for. `layered`: by overlay step; none: no kept layer is read.
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots = {},
-                        std::span<const std::vector<Params>> layers = {});
+                        std::span<const LayeredStep> layered = {});
 
 }  // namespace palladion::graph
