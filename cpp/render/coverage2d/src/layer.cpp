@@ -23,6 +23,24 @@ LayerName layer_name(std::span<const graph::Value> p) {
   if (p.size() != 4) throw std::invalid_argument("coverage2d: a layer's node has four parameters");
   return {p[0].hash, {p[1].f[0], p[1].f[1]}, p[2].i, p[3].i};
 }
+std::vector<graph::LayeredStep> layered_steps(const FrameLayers& all) {
+  const auto params = [](const StepLayers& s) {
+    std::vector<graph::Params> out;
+    for (const LayerName& n : s.names) out.push_back(layer_params(n));
+    return out;
+  };
+  std::vector<graph::LayeredStep> out;
+  for (const FrameLayers::Step& s : all.steps) {
+    graph::LayeredStep& to = out.emplace_back();
+    if (!s.stack) {
+      to.layers = params(all.read[s.first]);
+      continue;
+    }
+    to.layers = params(s.laid);
+    for (uint32_t r = s.first; r < s.first + s.runs; ++r) to.runs.push_back({all.drawn->overlay[r]->hash, params(all.read[r])});
+  }
+  return out;
+}
 
 struct LayerStore::Impl {
   using Name = std::array<uint32_t, 12>;

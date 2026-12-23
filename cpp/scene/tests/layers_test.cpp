@@ -133,10 +133,10 @@ std::vector<std::vector<std::size_t>> frames_of(const Told& t, const std::string
 using Sizes = std::vector<std::size_t>;
 
 /// A square that covers the frame.
-std::uint32_t sheet(Package& s, std::uint32_t parent, double width = 0) {
+std::uint32_t sheet(Package& s, std::uint32_t parent, double width = 0, double size = 1) {
   const auto n = s.path(parent, unit_square());
   styled(s, n, width);
-  s.base(n, P::Scale, constant({9, 5, 1}));
+  s.base(n, P::Scale, constant({9 * size, 5 * size, 1}));
   return n;
 }
 
@@ -236,7 +236,7 @@ TEST(SceneLayers, OneThatLiesTooDeepSomewhereIsSeveral) {
   Spans span{s, {}};
   const auto world = s.group();
   s.tween(world, P::Translation, span(0, 40), constant({0, 0, 0}), constant({3, 1, 0}));
-  s.base(sheet(s, world), P::Scale, constant({90, 50, 1}));  // a wide ground, and what lies deep at one place of it
+  sheet(s, world, 0, 10);  // a wide ground, and what lies deep at one place of it
   for (int k = 0; k < 100; ++k) sheet(s, world);
   const auto got = frames_of(told(s, span, 40), "deep");
   ASSERT_EQ(got.size(), 40u);

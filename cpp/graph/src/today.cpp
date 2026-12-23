@@ -56,7 +56,7 @@ void register_today_kinds(Registry& r) {
   NodeKind overlay2d;
   overlay2d.id = "engine.overlay2d";
   overlay2d.stage = Stage::Layer;
-  overlay2d.inputs = {port_of("layers", table(), true, true)};
+  overlay2d.inputs = {port_of("layers", table(), true, true), port_of("runs", overlay(), true, true)};
   overlay2d.params = {param("step", ParamType::Hash), param("frame_size", ParamType::F32, 2)};
   overlay2d.output = fixed(overlay());
   overlay2d.ids = true;
@@ -132,7 +132,7 @@ Params package_params(const scene::ShaderCall& c) {
 }
 
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots,
-                        std::span<const std::vector<Params>> layers) {
+                        std::span<const LayeredStep> layered) {
   GraphBuilder b(registry);
   const scene::View& view = *d.view;
   const scene::Scene3& s3 = *d.scene3;
@@ -161,10 +161,15 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   std::vector<std::optional<NodeRef>> ov(d.overlay.size());
   for (std::size_t k = 0; k < d.overlay.size(); ++k) {
     if (d.overlay[k]->draws.empty()) continue;
-    std::vector<Input> read;
-    if (k < layers.size())
-      for (const Params& p : layers[k]) read.push_back(Input::of(b.add("engine.layer2d", p)));
-    ov[k] = b.add("engine.overlay2d", {Value::of(d.overlay[k]->hash), Value::f32s(view.frame_size)}, {std::move(read)});
+    const auto node = [&](const ir::Hash& step, std::span<const Params> layers, std::vector<Input> runs) {
+      std::vector<Input> read;
+      for (const Params& p : layers) read.push_back(Input::of(b.add("engine.layer2d", p)));
+      return b.add("engine.overlay2d", {Value::of(step), Value::f32s(view.frame_size)}, {std::move(read), std::move(runs)});
+    };
+    std::vector<Input> runs;
+    if (k < layered.size())
+      for (const auto& run : layered[k].runs) runs.push_back(Input::of(node(run.step, run.layers, {})));
+    ov[k] = node(d.overlay[k]->hash, k < layered.size() ? layered[k].layers : std::vector<Params>{}, std::move(runs));
   }
 
   // The composite, per shutter step; a list of one holds for every step.

@@ -682,7 +682,7 @@ std::vector<SlotRef> nothing(std::span<const NodeShape>) { return {}; }
 
 /// The whole flat frame, overlay to output, with the ports its composite needs absent.
 std::vector<ChainLink> flat_chain(std::vector<std::uint32_t> absent) {
-  return {{"engine.overlay2d", "standin.tier0", 0, 0, {0}},
+  return {{"engine.overlay2d", "standin.tier0", 0, 0, {0, 1}},
           {"engine.composite", "standin.composite", 1, 1, std::move(absent)},
           {"engine.out.rgba8", "standin.encode", 0}};
 }
@@ -1298,8 +1298,8 @@ TEST(IdsRead, EveryGraphWhoseKindsReadEveryElementPlansAsBefore) {
                      "shared chain b4f12bb5d40e48c7 5312d87bf6c7aa74",
                      "three segments 68709ffa32e753d0 44fecbb00034b26e",
                      "ids chain 3efcb2e2dcb0784a be5a17a46cbd6c4f",
-                     "today 2d with ids ea1145603c5517af 6b9ea586edf847f0",
-                     "today 3d at one step with ids 911ce228878e65cb 60f00913ef031c09",
+                     "today 2d with ids b18ab66502a9223e 1dbf6f12ac831073",
+                     "today 3d at one step with ids 38fbbd75bd041db1 9ffed711249d794e",
                  }));
   // At eight steps with no ids asked for, the plan is as before too. Every value here is main's own, printed by the
   // same graphs at main without this change (3885a2a97): the plan print's tuning line carries main's stream_steps. Re-pinned
@@ -1307,7 +1307,7 @@ TEST(IdsRead, EveryGraphWhoseKindsReadEveryElementPlansAsBefore) {
 // plan print changed, and the shape hashes of graphs holding that node with them.
   const Planned eight = plan_of(built(today_3d(*s.snapshot(), 8)), s.preset({}, 8), s.r);
   ASSERT_TRUE(eight.plan) << eight.error;
-  EXPECT_EQ(hash_before_band_bytes(*eight.plan), "bb63161642ed5973");
+  EXPECT_EQ(hash_before_band_bytes(*eight.plan), "e3e87375fb8a9d15");
 }
 
 // A slot declared lifetime-local (SlotTemplate::lifetime_local) is marked in the plan's print, so the plan's hash
@@ -1593,7 +1593,7 @@ TEST(FirstSame, TheShapeHashMemoKeyAndPlanHashAreAsBefore) {
   // the plan hash is taken without it and without the passes' estimates, and holds, as do the shape and preset parts.
   EXPECT_EQ(got, (std::vector<std::string>{
                      "moving overlay, one view d16864337ed1c931 key d1686433ab33b9b77aa385d3ec76342a d03414fefbc940b9",
-                     "today 3d at eight steps d81a73a193e5e8b2 key d81a73a1ab33b9b77aa385d3ec76342a bb63161642ed5973",
+                     "today 3d at eight steps d81a73a193e5e8b2 key d81a73a1ab33b9b77aa385d3ec76342a e3e87375fb8a9d15",
                      "partial repeat 07cd47e7d98a3985 key 07cd47e7ab33b9b77aa385d3ec76342a 024af1a0438a05c6",
                      "other frames, still 373907566b37022b key 373907563f4f26fd7aa385d35691c4dc 839c7032862f8dd7",
                  }));

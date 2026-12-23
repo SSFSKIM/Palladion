@@ -1,8 +1,7 @@
-// The kept layers that lie under all else of a step and those over all of it (layer_view.h's LayerStack, whose `lay` this
-// repeats), a tile a group, about the overlay that the step's other draws left in place, or about none. The group first
-// looks at which cells' tiles each layer has under this one, sixteen layers at a time from the front: one with nothing
-// there is left out, and nothing is looked at behind one that is opaque all over. Then its lanes lay what is left, a pixel
-// each. A tile where no layer shows stays as it was.
+// Lays the overlay of a step that is cut (layer_view.h's LayerStack, whose `lay` this repeats): its kept layers, and
+// between them what each of its runs shows, a tile a group, from the front. The group first looks at which cells' tiles
+// each layer has under this one, sixteen layers at a time: one with nothing there is left out, and nothing is looked at
+// behind one that is opaque all over, or a run that is. Then its lanes lay what is left, a pixel each.
 #define PAINTS 1
 #include "coverage2d_paint.slang"
 #include "overlay_record.slang"
@@ -10,7 +9,7 @@
 
 struct Stack {
     uint* paints;        // the layers' rows, the front one last, then the base's, then their places
-    uint64_t* products;  // where each of the step's layers is
+    uint64_t* products;  // where they are: of each run, the lowest first, its overlay's pixels and tiles; then each layer
     uint4* pixels;       // the overlay's: a stored tile's 256 places are together (an opaque one's, by halves)
     uint4* records;      // the overlay's: one a tile
     uint width;
@@ -19,15 +18,12 @@ struct Stack {
     uint count;          // and how many
     uint columns;        // groups in a row of the dispatch
     uint layers;
-    uint under;          // of them the first, under the other draws
+    uint runs;
     uint base;           // 1 + the row that the first of them lies on; 0: on nothing
-    uint with_ids;
-    uint pad;
-    DescriptorHandle<RWTexture2D<uint>> ids;
+    uint4 under;         // by run, how many of the layers lie under it
 };
 [[vk::push_constant]] ConstantBuffer<Stack> g;
 
-static const uint kNobody = 0xFFFFFFFFu;
 static const uint kLanes = 256u;
 
 // By layer of this round, SIDE x SIDE of its tiles from sFrom on: where what the tile's word names is, whose low four
@@ -51,7 +47,7 @@ uint2 look(uint4* place, int2 at) {
     const uint4 where = part[0];
     const uint2 own = tile - where.xy;
     if (any(own >= where.zw)) return uint2(0u);
-    uint* words = (uint*)g.products[part[1].x];
+    uint* words = (uint*)g.products[2u * g.runs + part[1].x];
     const uint word = words[own.y * where.z + own.x];
     if ((word & 7u) == LAYER_EMPTY) return uint2(0u);
     const uint64_t to = uint64_t(words + (word >> 4));
@@ -60,45 +56,45 @@ uint2 look(uint4* place, int2 at) {
 float4 halves(uint2 v) { return float4(unpackHalf2(v.x), unpackHalf2(v.y)); }
 
 // SIDE: how many of a layer's tiles lie under one of the frame along an axis at most: a pixel is up to 2.83 cells, the
-// sixteen's middles 43 apart, and 60 along an axis that lies askew. DRAWN: the step has other draws.
-void stackTile<let SIDE : uint, let TURNS : bool, let DRAWN : bool>(uint3 group, uint lane) {
+// sixteen's middles 43 apart, and 60 along an axis that lies askew. RUNS: the step has any.
+void stackTile<let SIDE : uint, let TURNS : bool, let RUNS : bool>(uint3 group, uint lane) {
     static const uint each = SIDE * SIDE, most = min(kLanes / each, 16u);
     const uint slot = group.y * g.columns + group.x;
     if (slot >= g.count) return;
     const uint tile = g.begin + slot, across = (g.width + 15u) / 16u, first = 256u * tile;
     const uint2 corner = 16u * uint2(tile % across, tile / across), last = min(corner + 15u, uint2(g.width, g.height) - 1u);
     const uint2 own_ = corner + uint2(lane & 15u, lane >> 4), pixel = min(own_, last);  // past the frame's edge the last
-    // What the other draws left: a value of all the tile, or where its pixels are.
-    const uint4 was = DRAWN ? g.records[tile] : uint4(0u);
-    const bool pixels = DRAWN && was.x >= OVERLAY_OPAQUE, whole = DRAWN && (pixels ? was.x == OVERLAY_OPAQUE : (was.y >> 16) == 0x3C00u && all(was.zw == OVERLAY_WHOLE));
 
     float3 color = float3(0.0f);
     float left = 1.0f, open = 1.0f;  // of what is below all so far; of the layers alone
-    float4 points = float4(1.0f);    // what the other draws let through there
-    uint entity = kNobody;
-    bool shows = false, opaque = false, below = !DRAWN;  // `below`: under the other draws already
+    float4 points = float4(1.0f);    // what the runs let through there
+    bool stored = false, opaque = false;  // of the tile: its pixels may differ; nothing below shows
+    uint run = RUNS ? g.runs : 0u;
     for (uint end = g.layers;;) {
-        if (DRAWN && !below && end == g.under) {
+        if (RUNS && run != 0u && end == g.under[run - 1u]) {
+            --run;
+            uint4* drawn = (uint4*)g.products[2u * run];
+            const uint4 was = ((uint4*)g.products[2u * run + 1u])[tile];
+            // A value of all the tile, or where its pixels are.
+            const bool pixels = was.x >= OVERLAY_OPAQUE, whole = pixels ? was.x == OVERLAY_OPAQUE : (was.y >> 16) == 0x3C00u && all(was.zw == OVERLAY_WHOLE);
+            stored = stored || pixels;
             if (open > 0.0f) {
-                const uint4 y5 = !pixels ? was : whole ? uint4(((uint2*)(g.pixels + first))[lane], OVERLAY_WHOLE, OVERLAY_WHOLE) : g.pixels[first + lane];
+                const uint4 y5 = !pixels ? was : whole ? uint4(((uint2*)(drawn + was.y))[lane], OVERLAY_WHOLE, OVERLAY_WHOLE) : drawn[was.y + lane];
                 const float4 c = halves(y5.xy);
                 color += left * c.xyz;
                 left *= 1.0f - c.w;
-                points = 1.0f - halves(y5.zw);
-                if (g.with_ids != 0u && entity == kNobody) {
-                    const uint id = g.ids.Load(pixel);
-                    if (id != 0u) entity = id;
-                }
+                points *= 1.0f - halves(y5.zw);
                 if (left == 0.0f && all(points == 0.0f)) open = 0.0f;
             }
-            opaque = whole;
-            if (whole) break;
-            below = true;
+            if (whole) {
+                opaque = true;
+                break;
+            }
         }
         if (end == 0u) break;
         if (lane == 0u) sLive = 0u, sOpen = 0u;
         GroupMemoryBarrierWithGroupSync();
-        const uint k = lane / each, here = min(DRAWN && !below ? end - g.under : end, most);
+        const uint k = lane / each, here = min(RUNS && run != 0u ? end - g.under[run - 1u] : end, most);
         if (k < here) {
             const Row row = rowOf(end - 1u - k);
             uint4* place = placeOf(row);
@@ -120,7 +116,7 @@ void stackTile<let SIDE : uint, let TURNS : bool, let DRAWN : bool>(uint3 group,
         const uint closed = ~sOpen & ((1u << here) - 1u);
         uint live = sLive;
         if (closed != 0u) live &= (2u << firstbitlow(closed)) - 1u;
-        shows = shows || live != 0u;
+        stored = stored || live != 0u;
         for (; live != 0u && open > 0.0f; live &= live - 1u) {
             const uint of = firstbitlow(live);
             const Row row = rowOf(end - 1u - of);
@@ -132,7 +128,6 @@ void stackTile<let SIDE : uint, let TURNS : bool, let DRAWN : bool>(uint3 group,
             uint* w = (uint*)(uint64_t(found.x & ~15u) | (uint64_t(found.y) << 32));
             const float4 v = layerPainted(row, layerIn<TURNS>(place, found.x & 15u, w, p - float2(LAYER_TILE * at)));
             if (v.w == 0.0f) continue;
-            if (entity == kNobody) entity = row.entity();
             color += left * v.xyz;
             left *= 1.0f - v.w;
             open *= 1.0f - v.w;
@@ -147,26 +142,19 @@ void stackTile<let SIDE : uint, let TURNS : bool, let DRAWN : bool>(uint3 group,
     if (!opaque && g.base != 0u) {
         if (open > 0.0f) color += left * (float3(rowOf(g.base - 1u).color.xyz) * asfloat(0x33800000u)), left = open = 0.0f;
         opaque = true;
-    } else if (DRAWN && !shows) {
-        return;
     }
     const uint4 y5 = packUnits(float4(clamp(color, float3(0.0f), float3(1.0f)), 1.0f - left), points * open);
-    const bool stored = shows || pixels;
-    if (DRAWN) AllMemoryBarrierWithGroupSync();  // every lane has read its pixel, whose place another's may be now
     if (lane == 0u) g.records[tile] = stored ? uint4(opaque ? OVERLAY_OPAQUE : OVERLAY_STORED, first, 0u, 0u) : y5;
-    if (any(own_ != pixel)) return;
-    if (stored) {
-        if (opaque) ((uint2*)(g.pixels + first))[lane] = y5.xy;
-        else g.pixels[first + lane] = y5;
-    }
-    if (g.with_ids != 0u) g.ids[pixel] = entity == kNobody ? 0u : entity;
+    if (!stored || any(own_ != pixel)) return;
+    if (opaque) ((uint2*)(g.pixels + first))[lane] = y5.xy;
+    else g.pixels[first + lane] = y5;
 }
 
-#define STACK(NAME, SIDE, TURNS, DRAWN)              \
+#define STACK(NAME, SIDE, TURNS, RUNS)              \
     [shader("compute")] [numthreads(256, 1, 1)] \
-    void NAME(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) { stackTile<SIDE, TURNS, DRAWN>(group, lane); }
+    void NAME(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) { stackTile<SIDE, TURNS, RUNS>(group, lane); }
 
 STACK(stack, 4u, false, false)
 STACK(stackTurned, 5u, true, false)
-STACK(stackDrawn, 4u, false, true)
-STACK(stackDrawnTurned, 5u, true, true)
+STACK(stackRuns, 4u, false, true)
+STACK(stackRunsTurned, 5u, true, true)
