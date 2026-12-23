@@ -469,6 +469,8 @@ class DecimalNumber(SingleStringMathTex):
         keeps (`edge_to_fix`) and the foot of its digits, whichever digits show now; or their left end is
         at `anchor`. It keeps Manim's spacing where a change would leave something behind: its box at each
         instant was read, or it is the timeline's. Returns what undoes it, None where nothing changed."""
+        from palladion.plot.regions import at_base
+
         follow = self.__dict__.get("_follow")
         if follow is None or self.__dict__.get("_shadow") or (follow.even and anchor is None):
             return None
@@ -478,8 +480,9 @@ class DecimalNumber(SingleStringMathTex):
         if anchor is None:
             if follow.anchor is None or self._start_value(self.get_value()) is None:
                 return None
-            side, foot = follow.edge[0], digit_cell(self._even_cells(follow)[0]).bottom
-            anchor = follow.anchor[0], self._line_base() - foot
+            # Its digits stand where they did at the value it was made at, which no play changes.
+            side, foot = follow.edge[0], next(p.y for p in follow.layout.placed if p.role == "digit")
+            anchor = follow.anchor[0], float(at_base(foot, "DecimalNumber")) - digit_cell(self._even_cells(follow)[0]).bottom
         fresh = _Follow(follow.fmt, follow.value, anchor, (side, None, 0.0), even=True)
         saved = follow, self._arranged, [(g.node, g.node.stated_properties()) for g in self._glyphs]
         with settling():
