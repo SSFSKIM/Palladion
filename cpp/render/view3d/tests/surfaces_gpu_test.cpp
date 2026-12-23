@@ -135,10 +135,7 @@ struct Reader {
     std::shared_ptr<const schema::PresetSettingsT> settings;
     ASSERT_NO_FATAL_FAILURE(preset_of(d, *reg, {.width = width, .height = height, .dispatch_ns = dispatch_ns}, {}, f.preset, &settings));
     GraphBuilder b(*reg);
-    std::vector<Input> formulas;
-    for (const auto& draw : desc->scene3->draws)
-      if (draw.kind == scene::Draw3::Kind::Kernel) formulas.push_back(Input::of(b.add(kExprSurface, expr_surface_params(draw.kernel))));
-    const auto found = b.add(kSurfaces, {Value::of(desc->view->hash), Value::of(desc->scene3->hash), Value::u32(0)}, {formulas});
+    const auto found = b.add(kSurfaces, {Value::of(desc->view->hash), Value::of(desc->scene3->hash), Value::u32(0)}, {formula_surfaces(b, *desc->scene3)});
     b.picture(b.add(kRead, {}, {{Input::of(found)}}));
     f.built = b.build();
     ASSERT_TRUE(f.built.graph) << f.built.errors.at(0).message;
