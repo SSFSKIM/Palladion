@@ -61,7 +61,6 @@
 #include <thread>
 #include <type_traits>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -535,7 +534,15 @@ public:
     std::vector<std::pair<uint32_t, uint32_t>> timestamps;  // (pass, query)
     uint32_t queries = 0;
     uint32_t sizesAsked = 0;                            // of set.sizes
-    std::unordered_set<std::shared_ptr<VkStructure>> structures;  // the objects its commands name
+    // The objects its commands name, by where they are: a scene names the same few thousands of times.
+    struct Range {
+        uint64_t buffer, offset, bytes;
+        bool operator==(const Range&) const = default;
+        struct Hash {
+            size_t operator()(const Range& r) const { return size_t((r.buffer ^ r.offset * 31) * 0x9E3779B97F4A7C15ull >> 16); }
+        };
+    };
+    std::unordered_map<Range, std::shared_ptr<VkStructure>, Range::Hash> structures, topStructures;
 };
 
 class VkBackend final : public BackendImpl {
@@ -2222,7 +2229,7 @@ VkList::~VkList() {
 void VkList::giveBack() {
     if (!ended) return;
     b.giveSet(std::exchange(set, CmdSet{}));
-    structures.clear();
+    structures.clear(), topStructures.clear();
 }
 
 void VkList::barriers(std::span<const Command> cmds) {
@@ -2511,9 +2518,12 @@ std::shared_ptr<VkStructure> VkBackend::structureOver(const StructureView& v) {
 }
 
 VkStructure* VkList::structure(const StructureView& v) {
+    auto& named = v.top ? topStructures : structures;
+    const Range at{v.slot.buffer, v.slot.offset + v.offset, v.bytes};
+    if (auto it = named.find(at); it != named.end()) return it->second.get();
     auto s = b.structureOver(v);
     if (!s) return nullptr;
-    return structures.insert(std::move(s)).first->get();
+    return named.emplace(at, std::move(s)).first->second.get();
 }
 
 uint64_t VkList::structureHandle(const StructureView& v) {

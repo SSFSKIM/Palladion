@@ -5539,15 +5539,22 @@ void PassImpl::buildTop(const TopBuild& b) {
     const bool product = why.empty() && g.slots[slotOf(b.into)].own == Ownership::SharedDerived;
     std::vector<StructureView> structures(b.instances.size());
     std::set<uint32_t> slotsNamed;
-    std::vector<bool> usesNamed(pd.useCount);
+    std::vector<const SlotDecl*> usesNamed(pd.useCount);  // each checked whole where first named, then by its place alone
+    std::vector<SlotView> views(pd.useCount);
     for (size_t i = 0; i < b.instances.size() && why.empty(); ++i) {
         const Instance& in = b.instances[i];
         if (in.index >> 24) {
             why = "instance " + std::to_string(i) + "'s index is " + std::to_string(in.index) + ", past 24 bits";
             break;
         }
-        why = structureAt(in.structure, false, "instance #'s structure", structures[i], int64_t(i));
-        if (why.empty()) usesNamed[in.structure.use] = true;
+        const StructurePlace& at = in.structure;
+        if (const SlotDecl* sd = at.use < pd.useCount ? usesNamed[at.use] : nullptr;
+            sd && at.offset % rays.structureAlign == 0 && at.bytes && at.offset <= sd->bytes && at.bytes <= sd->bytes - at.offset) {
+            structures[i] = {views[at.use], at.offset, at.bytes, false};
+            continue;
+        }
+        why = structureAt(at, false, "instance #'s structure", structures[i], int64_t(i));
+        if (why.empty()) usesNamed[at.use] = &g.slots[slotOf(at.use)], views[at.use] = structures[i].slot;
     }
     for (uint32_t u = 0; u < pd.useCount && why.empty(); ++u)
         if (usesNamed[u]) slotsNamed.insert(slotOf(u));
