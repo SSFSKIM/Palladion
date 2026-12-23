@@ -99,14 +99,12 @@ Built partial_coverage() {
   return b;
 }
 
-// The shading model of tier1.h for a dielectric lit head-on (n = l = v): F = f0 = 0.04, D = 1 / (pi a^2),
-// V = 0.5 / (nl sqrt(nv^2 (1 - a^2) + a^2) + nv sqrt(nl^2 (1 - a^2) + a^2)) with nl = nv = 1.
-double head_on_radiance(double albedo, double roughness, double illuminance) {
-  const double pi = 3.14159265358979323846;
-  const double a = std::max(roughness * roughness, 0.002), f0 = 0.04;
-  const double d = 1.0 / (pi * a * a);
-  const double v = 0.5 / (std::sqrt(1.0 - a * a + a * a) + std::sqrt(1.0 - a * a + a * a));
-  return ((1.0 - f0) * albedo / pi + f0 * d * v) * illuminance;
+// The shading model of tier1.h for a dielectric of roughness 1 lit head-on (n = l = v): F = f0 = 0.04, D = 1 / pi,
+// V = 1 / 4, and what bounces more than once multiplies that by 1 + f0 (1 / W - 1), where W = 1 - ln 2.
+double head_on_radiance(double albedo, double illuminance) {
+  const double pi = 3.14159265358979323846, f0 = 0.04;
+  const double bounces = 1.0 + f0 * (1.0 / (1.0 - std::log(2.0)) - 1.0);
+  return ((1.0 - f0) * albedo / pi + f0 / pi * 0.25 * bounces) * illuminance;
 }
 
 Built grey_card() {
@@ -120,7 +118,7 @@ Built grey_card() {
   Built b;
   s.finish(b, kView, kSamples);
   const ToneMap tm = tm_of(s);
-  const double L = head_on_radiance(albedo, 1.0, lux);  // the kit's draws have roughness 1, metalness 0
+  const double L = head_on_radiance(albedo, lux);  // the kit's draws have roughness 1, metalness 0
   const Rgb lit = pixel(kit::composite({{false, {L, L, L}, 1}}, kBlack), Overlay{}, tm);
   const Rgb bare = pixel(kit::composite({}, kBlack), Overlay{}, tm);
   b.expect = blank();

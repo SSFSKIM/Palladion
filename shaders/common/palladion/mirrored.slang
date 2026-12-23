@@ -1,0 +1,46 @@
+// How much of a light that is equal on all sides a surface mirrors, and what the bounces after the first add: for every
+// path that shades one (tier1_geometry.slang, light/lamps.slang), so that they give the same bits. No texture, no binding.
+//
+// Include as "palladion/mirrored.slang". A guard and not #pragma once: view3d's kernels meet it under two paths.
+#ifndef PALLADION_MIRRORED
+#define PALLADION_MIRRORED
+
+// Of GGX with height-correlated Smith visibility, summed over all directions the light comes from.
+struct MirrorShares {
+    float whole;  // what one bounce mirrors of it in all, for f0 = 1: as little as 0.31 of a rough surface seen straight on
+    float edge;   // the same by Schlick's weight (1 - v.h)^5
+};
+
+// shaders/light/fit_shares.py's fit: `whole` within 0.5% of itself, `edge` within 0.004 where nv is over 0.002 and
+// within 0.013 nearer to the edge. A polished surface has 1 and (1 - nv)^5. `width` is GGX's alpha, over 0.
+[ForceInline]
+MirrorShares mirrorShares(float nv, float width) {
+    static const float4 P[5] = {
+        float4(0.9367723, -1.259711, -3.156413, 11.20348),    float4(-4.567853, 7.5641, 75.82396, -114.7387),
+        float4(8.505906, -13.4718, -262.7654, 366.0501),      float4(-2.470804, 5.52505, 356.3264, -487.5255),
+        float4(-2.562377, 1.634667, -161.4613, 228.7836) };
+    static const float4 Q[4] = {
+        float4(-0.1918888, 0.08707099, 28.45853, -130.5663),  float4(3.170665, -5.965793, 21.36423, 367.1284),
+        float4(-6.348626, 23.62482, -144.5402, -245.0585),    float4(3.361904, -16.37827, 101.8299, 22.0932) };
+    const float u = width / (width + nv), z = sqrt(1.0 - u), r = sqrt(width);
+    const float4 byWidth = float4(1.0, width, width * width, width * width * width), byRoughness = float4(1.0, r, width, width * r);
+    const float p = dot(P[0], byWidth) + z * (dot(P[1], byWidth) + z * (dot(P[2], byWidth) + z * (dot(P[3], byWidth) + z * dot(P[4], byWidth))));
+    const float q = dot(Q[0], byRoughness) + u * (dot(Q[1], byRoughness) + u * (dot(Q[2], byRoughness) + u * dot(Q[3], byRoughness)));
+    const float g = 1.0 - nv, g2 = g * g;
+    MirrorShares o;
+    o.whole = 1.0 - u * (1.0 - u) * p;
+    o.edge = g2 * g2 * g / (1.0 + u * q);
+    return o;
+}
+
+// What one bounce mirrors of a light of one from all sides: the albedo of the lobe.
+[ForceInline]
+float3 mirroredOnce(MirrorShares m, float3 f0) { return f0 * (m.whole - m.edge) + m.edge; }
+
+// What to multiply the mirrored part of any light by for what bounces more than once between the slopes of a rough surface
+// (Turquin, "Practical multiple scattering compensation for microfacet models", 2019): a metal then sends back what it
+// gets, tinted at every bounce. One for a polished surface.
+[ForceInline]
+float3 manyBounces(MirrorShares m, float3 f0) { return 1.0 + f0 * (1.0 / m.whole - 1.0); }
+
+#endif
