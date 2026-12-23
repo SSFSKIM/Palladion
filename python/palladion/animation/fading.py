@@ -25,6 +25,7 @@ from palladion.timeline.animation import Change, _handles_only
 
 from ._base import ScoreValue
 from .recorded import Recorded
+from palladion.mobject.handle import Mobject
 
 
 def _as_it_was(cur):
@@ -73,8 +74,6 @@ class _Fade(Recorded):
             target.scale(self.scale_factor)
 
     def _read_handles(self) -> list:
-        from palladion.mobject.handle import Mobject
-
         return [self.target_position] if self.point_target and isinstance(self.target_position, Mobject) else []
 
     def _set_up(self) -> list[tuple]:

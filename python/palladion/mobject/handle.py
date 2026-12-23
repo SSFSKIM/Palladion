@@ -43,6 +43,7 @@ import contextlib
 import random
 import sys
 import weakref
+from types import MappingProxyType
 
 import numpy as np
 
@@ -73,6 +74,13 @@ class Mobject(Placement, StyleMixin):
     # The attributes a read of its place may settle on it (a typeset's centring and ink),
     # which an undone edit that read elsewhere in its layout puts back (`membership._Undo`).
     _READ_SETTLED: tuple[str, ...] = ()
+    # What few handles have, asked of every one: its absence is an answer here, since a name no class has goes
+    # through `__getattr__` (`compat.idioms`) and an exception to be told so.
+    _equation = None
+    _settle_form = None
+    _base_warp_scene = None
+    _layout_method = None
+    _held_handles = MappingProxyType({})
 
     def __init__(self, node: Node | None = None, **manim_kwargs):
         """`Mobject(node)` wraps a core node. Manim's bare `Mobject()`, a container, is
@@ -820,9 +828,7 @@ def is_view(handle) -> bool:
     `at_start(mob)`. A method that reads differently through a view than on the real
     handle (a view's reads are expressions of the engine's state, the real one's are its
     base) asks this; the real handle is the view's `_real`."""
-    from .animate import _View
-
-    return isinstance(handle, _View)
+    return getattr(type(handle), "_IS_VIEW", False)
 
 
 def take_with(owner, *handles) -> None:

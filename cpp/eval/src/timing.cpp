@@ -304,7 +304,6 @@ void Solver::build() {
     add(at, 0, -Int128(f) * q_, -f, Why::CueAt, j);
   }
 
-  canonical_order();
   problem_.variables = variables_;
   problem_.scale = q_;
   for (const Arc& arc : arcs_) problem_.bounds.push_back({arc.a, arc.b, arc.frames});
@@ -606,19 +605,21 @@ std::optional<SolvedTiming> Solver::run() {
   build();
   if (d_.items().size() != before) return std::nullopt;
 
-  std::vector<std::uint32_t> cycle;
-  if (!paths(false, cycle)) {
-    report(cycle, false);
+  // A placement on the grid is one in continuous time too, since every bound rounds inward. Only
+  // where there is none are the requirements put in order and a cycle of them looked for.
+  std::optional<std::vector<std::int64_t>> earliest = timing::earliest(problem_);
+  if (!earliest) {
+    canonical_order();
+    std::vector<std::uint32_t> cycle;
+    const bool on_grid = paths(false, cycle).has_value();
+    if (on_grid && paths(true, cycle)) {
+      invalid("internal: no placement was found, and no requirements that contradict each other");
+      return std::nullopt;
+    }
+    report(cycle, on_grid);
     return std::nullopt;
   }
-  std::optional<std::vector<Int128>> y = paths(true, cycle);
-  if (!y) {
-    report(cycle, true);
-    return std::nullopt;
-  }
-  std::vector<std::int64_t> x(variables_);
-  for (std::uint32_t v = 0; v < variables_; ++v) x[v] = -std::int64_t((*y)[v]);  // every variable is reached
-  x = timing::optimize(problem_, std::move(x));
+  const std::vector<std::int64_t> x = timing::optimize(problem_, std::move(*earliest));
   const std::int64_t last = grid_.frames_floor(kLimit);
   for (std::int64_t v : x)
     if (v > last) {

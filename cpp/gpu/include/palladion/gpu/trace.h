@@ -50,7 +50,9 @@ public:
     ~TraceDevice();
     // A device of `cls`, reporting `facts` (factsFor(cls) when not given), under `options` (its budgets included).
     static std::unique_ptr<TraceDevice> create(DeviceClass cls, const DeviceOptions& options = {});
-    static std::unique_ptr<TraceDevice> create(DeviceClass cls, const DeviceFacts& facts, const DeviceOptions& options);
+    // `systemBudget`: what the system lets the process hold as the device opens (memoryBudget below; none: not told).
+    static std::unique_ptr<TraceDevice> create(DeviceClass cls, const DeviceFacts& facts, const DeviceOptions& options,
+                                               std::optional<uint64_t> systemBudget = {});
 
     // A device of `cls` whose submissions complete on their own, cleanly and in order, on a thread of the device's,
     // each at the earliest `latencyUs` after it was made (so that a submission made soon after another finds it in
@@ -99,6 +101,12 @@ public:
     // A surface of these planes, or why it was refused (a Wait's ticket is what to pass to the surface budget's
     // whenRoom; a plane DeviceFacts::msaa does not state is a Never, named in `what`).
     detail::SurfaceAnswer surface(std::vector<PlaneDesc> planes, std::string label, Lineage retryOf = {});
+    // A surface over memory another API owns (Core::importSurface), of identity `key` and `bytes`: this device makes
+    // nothing for it. The planes over such memory now alive, retired ones included until the reclaim step frees them;
+    // and whether the device takes any (true: the default).
+    detail::SurfaceAnswer importSurface(uint64_t key, uint64_t bytes, std::vector<PlaneDesc> planes, std::string label);
+    uint64_t importedPlanes() const;
+    void takeImports(bool);
 
     // Every submission made, in the order made (marks are none: they reach no backend).
     std::vector<Serial> submitted() const;
@@ -158,9 +166,12 @@ public:
     void refusePassOpensAfter(uint64_t count);
     // Testing: every free and unplacing answers `until` (does nothing) while submission `until` has not completed, as
     // a backend whose own queued work still names what it was asked to free answers (BackendImpl::free); 0 ends it.
+    // `until` is a submission's serial: with a mark's, which completes nothing here, reclaim() asks again for ever.
     // And how many it answered so.
     void holdFrees(Serial until);
     uint64_t heldFrees() const;
+    // Testing: every free of memory takes this long on the thread that makes it, as a driver's does (0: none, the default).
+    void slowFrees(std::chrono::microseconds each);
     // Testing, as Metal parks a removal (device_mtl.mm, releaseParked): like holdFrees, but the device itself releases
     // each memory it answered held when submission `until` completes, on the completing thread, and a free asked again
     // after that only acknowledges the release (answers 0, releasing nothing). A parked free keeps its allocation's
@@ -179,6 +190,14 @@ public:
     void capMemory(uint64_t bytes);
     // Testing: the system says it is this short of memory, as Metal's backend hears it (Core::systemMemory).
     void systemMemory(detail::SystemMemory);
+    // Testing: the system lets this process hold `bytes` of device memory (none: it does not say, the default), as
+    // Vulkan's backend reads it (BackendImpl::memoryBudget). What the process holds of it is budgetedBytes(): of the
+    // live allocations all but the staging, stream and readback memory, which is the host's as on a discrete GPU. `then`
+    // runs once, on the thread of the next reading, between the reading and its use. `heap` is the size of the heap, a
+    // part of which unused counts as little left (DeviceOptions::lowHeadroomBytes).
+    void memoryBudget(std::optional<uint64_t> bytes, uint64_t heap = 0);
+    uint64_t budgetedBytes() const;
+    void onMemoryBudgetRead(std::function<void()> then);
     uint64_t liveBytes() const;
     // Testing a caller's exceptional exit: the device's allocation after `allocations` more succeed throws
     // std::bad_alloc instead of answering (~0: never; the default), once.
@@ -187,6 +206,7 @@ public:
     // chunks it asked the device for and gave back.
     struct FramePool {
         uint64_t chunks = 0, bytes = 0, idleChunks = 0, idleBytes = 0, made = 0, freed = 0, reused = 0, limit = 0;
+        uint64_t bound = 0;  // what new frames are held to (detail::FramePoolStats)
     };
     FramePool framePool() const;
     // Texture objects of frame slots: alive now, made since the device opened, and kept ones bound again (each told

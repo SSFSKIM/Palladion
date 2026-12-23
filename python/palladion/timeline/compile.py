@@ -35,6 +35,7 @@ even a pin to the child's own start.
 
 from __future__ import annotations
 
+import contextlib
 from dataclasses import dataclass
 from enum import Enum, auto
 from fractions import Fraction
@@ -42,13 +43,13 @@ from functools import cached_property, cmp_to_key
 
 from palladion import expr as X
 from palladion.core import FROM_CURRENT, Node
-from palladion.core.nodes import FromCurrent
+from palladion.core.nodes import ExprPath, FromCurrent, Path, Prop, deferring
 from palladion.core import timing as T
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import ExprOp
 
 from .animation import _STAND_INS, Animation, Change, Hold, Item, Parallel, Sequential, TimePoint, Wait, played
-from .composition import AnimationGroup, Succession, _finish_of, _has_sequence, _written
+from .composition import AnimationGroup, Succession, _finish_of, _has_sequence, _reads_live, _written
 from .fixed_points import FixedPoints
 from .replacements import _ACTIVE as _REPLACEMENTS
 from .replacements import Replacements
@@ -60,6 +61,8 @@ from . import solve
 from . import moments, trails
 from .presence import PresenceMixin, _Event, _name
 from .presence import _site as _item_site
+from palladion.expr import Expr
+from palladion.mobject.handle import read_only_by, read_only_node, refuse_read_only
 
 INT64_MAX = T.INT64_MAX
 
@@ -158,22 +161,29 @@ class _Place:
     index: int
 
 
-def wire(scene, arm=None, *, for_build: bool = False) -> bytes:
+def wire(scene, arm=None, *, for_build: bool = False, at=None) -> bytes:
     """The scene's wire: the timeline compiled into its core scene, emitted, and rolled back.
     `arm`: which presence draws the scene (`presence.PresenceMixin.presence`); None, the
     default, uses the declared introductions, removals and placements. Only the explicit
     historical clock retains the scene-list replay.
     `for_build`: the compile refuses where its order needs a solver and none answers
-    (`Compiler.order_route` would be "windows")."""
+    (`Compiler.order_route` would be "windows").
+    `at`: seconds (a `Fraction`), for the wire of the frame on screen then and no other
+    (`oneframe.py`)."""
     token = _STAND_INS.set({})  # one stand-in per wrapper for the whole compile (`played`)
     view = scene.__dict__.get("_view")  # the camera's view group, before any hook may make it (`view.py`)
     replaced = None
     try:
         compiler = Compiler(scene, arm, for_build=for_build)
+        if at is not None:
+            from .oneframe import OneFrame
+
+            compiler.only = OneFrame(compiler, at)
         replaced = _REPLACEMENTS.set(compiler.replacements)  # presence's one answer per item (`replacements`)
         core = scene.core
         made = scene.__dict__.get("_view")  # as the indexing left it: a hook may have made or set it
-        with core.compiling(also=compiler.outside() + ([made] if made is not None else [])):
+        with core.compiling(also=compiler.outside() + ([made] if made is not None else [])), \
+                contextlib.nullcontext() if at is None else deferring():
             compiler.compile()
             from .view import emit
 
@@ -260,6 +270,7 @@ class Compiler(PresenceMixin):
         self.authors: dict[tuple, list] = {}  # (node id, property) -> the animations that write it (`writers`)
         self._group_conflict = None
         self.maps = mapped.Maps()
+        self.only = None  # the one frame this compile writes (`oneframe.OneFrame`); None: the scene
         self._linear_changes: dict[tuple, set] = {}  # (writer id, node id) -> channels sharing a pivot
         self.written: dict[tuple, list] = {}  # (node id, property) -> (leaf, authors, end, begin) per clip
         self.freezes: list = []  # (item, node, property, interval): a followed property its animation holds
@@ -657,6 +668,8 @@ class Compiler(PresenceMixin):
             self._settle_forms()
             self._check_conditioning()
             self.trackers()
+            if self.only is not None:
+                self.only.leave_the_rest()
             return
         # The solve page's B1: where the solve is read, the owners' table (the model's first
         # order question) and its refusal come after it (below); where none is read (nothing
@@ -735,11 +748,12 @@ class Compiler(PresenceMixin):
             for item, _ in self.suspending:
                 self._expression_holds(item)
             self.lens.restore_operands()
-        plain_reads.check(self)  # every clip written: the plain reads an animation made before them moves
-        self._check_following()
+        if self.only is None:
+            plain_reads.check(self)  # every clip written: the plain reads an animation made before them moves
+            self._check_following()
         from palladion.mobject import constant_points
 
-        constant_points.check(self)  # the live reads of points served as constant geometry (V3)
+        constant_points.check(self)  # the live reads of points served as constant geometry (V3); the wire asks for it
         self._settle_forms()
         self.maps.apply(self)  # after inspecting authored poses, before presence and trails
         self._check_conditioning()
@@ -756,7 +770,9 @@ class Compiler(PresenceMixin):
         self.never_on_screen()
         self._hooks("_check_placed")  # on the tree the wire writes (a morph's end another scene holds)
         self.trackers()
-        if "lens" in self.__dict__ or self.owners:
+        if self.only is not None:
+            self.only.leave_the_rest()
+        elif "lens" in self.__dict__ or self.owners:
             self.lens.check_live()
         if self._group_conflict is not None:
             raise self._group_conflict
@@ -3263,7 +3279,7 @@ class Compiler(PresenceMixin):
         else:
             clip = self._exprs(node.progress(c.prop, fn, during=interval, release=release, site=site))
             if relative:
-                self.maps.offsets.append((node, clip, delta))
+                self.maps.offsets.append((node, clip, clip.expr and delta))  # `fn` leaves delta where it is traced
         self._clip_written(node, c.prop, c.by, None if release else (lambda cur: fn(1.0, *cur)))
 
     def _moves_during(self, node: Node, item: Item, *, span=None) -> bool:
@@ -3474,8 +3490,9 @@ class Compiler(PresenceMixin):
         from .composition import _reads_live
 
         item = self.current
-        exprs = [x for v in (clip.start, clip.end, clip.rate, *clip.expr) for x in _values(v)]
-        if (clock.start, clock.end) != (0, 1) and _reads_live(exprs):
+        exprs = [x for v in (clip.start, clip.end, clip.rate, *clip.expr) for x in _values(v)] \
+            if self.only is None and (clock.start, clock.end) != (0, 1) else []
+        if _reads_live(exprs):
             capture = ("read the value captured (`node.read(prop, component, captured=True)`, its value at the "
                        "group's start), or " if clip.kind == "warp" else "")
             raise NotImplementedError(
@@ -3831,8 +3848,6 @@ class Compiler(PresenceMixin):
         """READ_ONLY_HANDLE, at the writer's line, when `node` is a read-only handle's
         (`handle.read_only`, marked on the node however the write reaches it) and a writer
         of its clip is not that handle's owner (`_owned_by`)."""
-        from palladion.mobject.handle import read_only_by, read_only_node, refuse_read_only
-
         h = read_only_node(node)
         if h is None:
             return
@@ -3843,8 +3858,6 @@ class Compiler(PresenceMixin):
 
     def _foreign_to(self, node: Node, item: Item) -> bool:
         """Whether `node` is read-only (`handle.read_only`) and `item` does not write as its owner."""
-        from palladion.mobject.handle import read_only_by, read_only_node
-
         h = read_only_node(node)
         return h is not None and not self._owned_by(item, read_only_by(h)[0]) and not self.lens.permits(item, node)
 
@@ -4021,8 +4034,8 @@ class Compiler(PresenceMixin):
                 self._exprs(node.warp(fn, during=start, smooth_handles=smooth, site=site))
 
     def _exprs(self, clip):
-        from palladion.expr import Expr
-
+        if self.only is not None:
+            return clip  # read where the frame reaches it (`oneframe.py`)
         for v in (clip.start, clip.end, clip.expr, (clip.rate,)):
             if isinstance(v, tuple):
                 self.extra_exprs.extend(x for x in v if isinstance(x, Expr))
@@ -4331,8 +4344,6 @@ def _draws_nothing(node: Node) -> bool:
     mobject to no effect, so the compile writes nothing on it: no clip, and it is not an
     object the animation acts on (`never_on_screen`). A read of one of its properties sees
     its base (a named difference: Manim's colour of it changes, which draws nothing)."""
-    from palladion.core.nodes import ExprPath, Path
-
     if isinstance(node, trails.TraceNode):  # its line is drawn under it, at the compile
         return False
     return isinstance(node, (Path, ExprPath)) and len(node.points) == 0 and not node.children
@@ -4444,10 +4455,6 @@ def _follows(node: Node, prop: str) -> bool:
     a `live` read, the scene's time): what Manim keeps by an
     updater. A path's `geometry` follows one when its control points do (an expression
     path's points)."""
-    from palladion.expr import Expr
-
-    from .composition import _reads_live
-
     if prop == "geometry":
         v = getattr(node, "points", None)
         v = v if isinstance(v, tuple) else ()
@@ -4478,10 +4485,6 @@ def _followed(node: Node) -> list[str]:
     """The animatable properties of `node` that follow an expression, by name; a path's
     points that follow one among them, as `geometry` (an expression path's), which the
     freeze holds by an identity warp (`_held_point`), so a frozen object is held whole."""
-    from palladion.core.nodes import Prop
-
-    from .composition import _reads_live
-
     live = {k for k, es in node.authored_exprs() if _reads_live(es)}
     if isinstance(getattr(type(node), "geometry", None), Prop) and _follows(node, "geometry"):
         live.add("geometry")

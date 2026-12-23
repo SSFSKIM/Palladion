@@ -164,7 +164,7 @@ std::vector<Hit> contacts(const Elements& e, const eval::EvaluatedScene& s, cons
       const Box b = ink.box(s, i);
       if (b.empty()) continue;
       if (e.axes[i] >= 0 && past_edge(b) > -kMargin) running_off.insert(e.axes[i]);
-      if (!e.grid[i]) shapes.push_back({i, at, stroke >= kReadable, fill >= kOpaque, eval::stroke_width(n), b});
+      if (!e.grid[i]) shapes.push_back({i, at, stroke >= kReadable, hiding(*e.nodes[i], n) >= kOpaque, eval::stroke_width(n), b});
     }
   }
   std::erase_if(texts, [](const auto& t) { return t.second.letters.empty(); });
@@ -419,7 +419,7 @@ void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, i
                                    (a.frames.size() > 1 ? "; so at " + std::to_string(a.frames.size()) + " frames, " + std::to_string(first - 1) +
                                                               " to " + std::to_string(last - 1) : ""),
                                first - 1, last);
-    d.measured = a.far, d.threshold = kJump;
+    d.measured = a.far, d.threshold = least_jump(frame);
   }
 
   dead_air(package, evaluator, diagnostics);

@@ -10,8 +10,8 @@
 
 namespace palladion::daemon::lint {
 
-/// Of the scene's units: a fortieth of the frame's height.
-inline constexpr double kJump = 0.2;
+/// The least step that is one, in the scene's units: a fortieth of the frame's height.
+inline double least_jump(const Box& frame) { return frame.height() / 40; }
 
 /// What moved as one, from frame `at` - 1 to `at`.
 struct Jump {

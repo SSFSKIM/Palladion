@@ -7,12 +7,14 @@ struct CompositePush {
     uint* tiles;
     uint4* samples;
     uint4* overlay;
+    uint4* overlayTiles;  // overlay_record.slang
     uint* ids;
-    uint2 extent;
+    uint extent;   // this, lo and hi: x in the low half, y in the high one
     uint records;  // in every view's store: a larger edge names none
     uint flags;    // eight bits of flags, eight of view transform, sixteen of shutter steps
-    uint2 lo;
-    uint2 hi;
+    uint lo;
+    uint hi;
+    uint pad;
     DescriptorHandle<Texture2D<float4>> ow;
     DescriptorHandle<Texture2D<float4>> s;
     DescriptorHandle<Texture2D<uint>> edge;
@@ -22,12 +24,15 @@ struct CompositePush {
 };
 [[vk::push_constant]] ConstantBuffer<CompositePush> g;
 
+uint2 halvesOf(uint v) { return uint2(v & 0xffffu, v >> 16); }
+
 void compose<let single : bool>(uint3 tid, uint3 gid) {
     bool first = (g.flags & FIRST) != 0u, last = (g.flags & LAST) != 0u;
     bool sparse = (g.flags & LOCAL) != 0u;
     bool compact = (g.flags & COMPACT) != 0u;
-    uint2 xy = (g.lo / 8u) * 8u + tid.xy;
-    uint cols = (g.extent.x + 7u) / 8u;
+    const uint2 extent = halvesOf(g.extent), lo = halvesOf(g.lo), hi = halvesOf(g.hi);
+    uint2 xy = (lo / 8u) * 8u + tid.xy;
+    uint cols = (extent.x + 7u) / 8u;
     if (compact) {
         // Both pointers are advanced to the first group of this batch.
         uint index = g.tiles[gid.x];
@@ -35,9 +40,9 @@ void compose<let single : bool>(uint3 tid, uint3 gid) {
     }
     // Assign padding to the rectangle of the nearest in-frame pixel. Even a
     // one-row band initializes exactly its share of a ragged run tile.
-    uint2 owner = min(xy, g.extent - 1u);
-    if (any(owner < g.lo) || any(owner >= g.hi)) return;
-    uint i = xy.y * g.extent.x + xy.x;
+    uint2 owner = min(xy, extent - 1u);
+    if (any(owner < lo) || any(owner >= hi)) return;
+    uint i = xy.y * extent.x + xy.x;
     uint slot = i;
     bool held = false;
     if (sparse) {
@@ -45,10 +50,10 @@ void compose<let single : bool>(uint3 tid, uint3 gid) {
         if (!compact) block = g.tiles[(xy.y / 8u) * cols + xy.x / 8u];
         held = block == 0u;
         slot = held ? 0u : (block - 1u) * 64u + (xy.y % 8u) * 8u + xy.x % 8u;
-        if (first && ((!held && any(xy >= g.extent)) || ((g.flags & EMPTY) != 0u && all(xy == 0u))))
+        if (first && ((!held && any(xy >= extent)) || ((g.flags & EMPTY) != 0u && all(xy == 0u))))
             storeRun<single>(slot, (Run)0);
     }
-    if (any(xy >= g.extent)) return;
+    if (any(xy >= extent)) return;
     if (first && (g.flags & IDS) != 0u) {
         uint id = 0u;
         if ((g.flags & HAS_OVERLAY) != 0u) id = g.overlayIds.Load(int3(xy, 0));
@@ -57,7 +62,7 @@ void compose<let single : bool>(uint3 tid, uint3 gid) {
     }
     if (held && !last) return;
     uint4 raw = uint4(0u);
-    if ((g.flags & HAS_OVERLAY) != 0u) raw = g.overlay[i];
+    if ((g.flags & HAS_OVERLAY) != 0u) raw = overlayRecord(g.overlay, g.overlayTiles, xy, extent.x);
     OverlayRec ov = unpackOverlay(raw);
     float4 ow;
     float3 s;

@@ -6,6 +6,8 @@
 struct StepRef {
     uint4* samples;
     uint4* overlay;
+    uint4* overlayTiles;  // overlay_record.slang
+    uint2 pad;
     uint records;
     uint present;
     DescriptorHandle<Texture2D<float4>> ow;
@@ -31,7 +33,7 @@ struct ViewsPush {
 [[vk::push_constant]] ConstantBuffer<ViewsPush> g;
 
 // A push cannot hold the addresses of eight views, and only a pass knows them: one thread stores each step's.
-struct StepPush { uint4* to; uint2 pad; uint4 a; uint4 b; uint4 c; };
+struct StepPush { uint4* to; uint2 pad; uint4 a; uint4 b; uint4 c; uint4 d; };
 [[vk::push_constant]] ConstantBuffer<StepPush> ref;
 [shader("compute")]
 [numthreads(1, 1, 1)]
@@ -39,11 +41,12 @@ void csViews() {
     ref.to[0] = ref.a;
     ref.to[1] = ref.b;
     ref.to[2] = ref.c;
+    ref.to[3] = ref.d;
 }
 
-void add(uint2 xy, uint i, StepRef ref, out float4 ow, out float4 s, out uint4 raw) {
+void add(uint2 xy, StepRef ref, out float4 ow, out float4 s, out uint4 raw) {
     raw = uint4(0u);
-    if (ref.overlay != nullptr) raw = ref.overlay[i];
+    if (ref.overlay != nullptr) raw = overlayRecord(ref.overlay, ref.overlayTiles, xy, g.extent.x);
     View view = {ref.samples, ref.records, ref.present, ref.ow, ref.s, ref.edge};
     float3 radiance;
     contribution(view, xy, unpackOverlay(raw), ow, radiance);
@@ -77,7 +80,7 @@ void compose<let single : bool>(uint3 tid) {
 
     float4 ow, s;
     uint4 raw;
-    add(xy, i, g.steps[0], ow, s, raw);
+    add(xy, g.steps[0], ow, s, raw);
     Run run;
     run.ow = ow;
     run.s = s;
@@ -105,7 +108,7 @@ void compose<let single : bool>(uint3 tid) {
             }
         }
         for (uint j = 1u; j < g.count; ++j) {
-            add(xy, i, g.steps[j], ow, s, raw);
+            add(xy, g.steps[j], ow, s, raw);
             if (!single && any(run.overlay != raw)) {
                 run.closed.xyz += (run.s.w / float(steps())) * closeRun(run.ow, run.s, unpackOverlay(run.overlay));
                 run.ow = ow;

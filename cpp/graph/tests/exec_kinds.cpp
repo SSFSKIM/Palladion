@@ -614,9 +614,10 @@ void register_standins(Registry& r, bool with_tuning, const std::function<void(c
         demand += w.demand(gpu::BumpForm::Unguarded);
         over |= w.overflowed(gpu::BumpForm::Unguarded);
       }
-      if (over) j.overflowed(0, demand);
-      if (const gpu::BumpCounterWords w = counter_at(words[1]); w.overflowed(gpu::BumpForm::Unguarded))
-        j.overflowed(1, w.demand(gpu::BumpForm::Unguarded));
+      over ? j.overflowed(0, demand) : j.needed(0, demand);
+      const gpu::BumpCounterWords w = counter_at(words[1]);
+      const std::uint64_t store = w.demand(gpu::BumpForm::Unguarded);
+      w.overflowed(gpu::BumpForm::Unguarded) ? j.overflowed(1, store) : j.needed(1, store);
       return j;
     };
     runs(i.exec, m);
@@ -747,7 +748,7 @@ BuildResult today_3d(const RegistrySnapshot& r, std::uint32_t steps, bool ids, b
   const NodeRef ov = b.add("engine.overlay2d", {Value::of(made_up("overlay step")), Value::f32s(size)});
   for (std::uint32_t k = 0; k < steps; ++k) {
     views.push_back(Input::of(b.add("engine.view3d", {Value::of(made_up("view")), Value::of(made_up("scene3")),
-                                                      Value::u32(steps == 1 ? 0 : k)})));
+                                                      Value::u32(steps == 1 ? 0 : k)}, {{}})));
     overlays.push_back(Input::of(ov));
   }
   const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)},
@@ -793,7 +794,7 @@ BuildResult today_3d_window(const RegistrySnapshot& r, std::uint32_t steps, std:
     const std::function<NodeRef(std::int64_t)> view = [&](std::int64_t g) {
       const std::string at = still ? "" : " " + std::to_string(g);
       return b.add("engine.view3d", {Value::of(made_up("view" + at)), Value::of(made_up("scene3" + at)), Value::u32(steps == 1 ? 0 : s)},
-                   {}, place, std::int32_t(g - f));
+                   {{}}, place, std::int32_t(g - f));
     };
     const NodeRef host = view(f);
     std::vector<Input> frames;
@@ -908,7 +909,7 @@ Resolution FixedResolver::resolve(const ProductRequest& r) {
   }
   if (it == store_.end())
     it = store_.emplace(r.key, Held{device_->product(device_->derivedBudget(), r.components, r.label), r.split}).first;
-  return {a, it->second.product, a == Answer::Read ? it->second.split : std::vector<std::uint32_t>{}};
+  return {a, it->second.product, a == Answer::Read ? it->second.split : std::vector<std::uint32_t>{}, !own_unit || own_unit(r)};
 }
 
 std::shared_ptr<gpu::Product> FixedResolver::find(const ir::Hash& key) const {

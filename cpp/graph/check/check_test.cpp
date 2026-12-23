@@ -21,6 +21,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#include "frame_admit.h"
 #include "arms.h"
 #include "../../gpu/src/core.h"
 #include "palladion/graph/check/keep_awake.h"
@@ -438,10 +439,44 @@ TEST_P(Trace, TheTimestampArmSaysWhenItDidNotJudge) {
   EXPECT_NE(vacuous.find("vacuous: the device reports no timestamps"), std::string::npos) << vacuous;
   x.reset();
 }
+// Frames that waited for room fail a timed execution by name where the device runs without validation, and fail nothing
+// where it validates, since no time is judged there (harness.h, timed_waits): the oracle and a chain's executions, each
+// first run against a frame pool full of idle chunks of another kind.
+TEST_P(Trace, AWaitForRoomFailsATimedExecutionOnlyWithoutValidation) {
+  constexpr std::uint64_t kPool = 32 * 1024 * 1024;
+  const RunChain& ch = run_chains()[0];
+  for (const bool validates : {false, true})
+    for (const bool oracle : {false, true}) {
+      SCOPED_TRACE(std::string(oracle ? "the oracle" : "a chain") + (validates ? ", validated" : ", unvalidated"));
+      gpu::DeviceOptions o;
+      o.budgets.frame = kPool;
+      o.reclaimIdleMs = 600'000;
+      auto td = gpu::trace::TraceDevice::create(GetParam(), o);
+      if (validates) td->setValidationState({true, true, "the trace device, told so"});
+      gpu::Device& d = td->device();
+      std::string e;
+      const auto x = make_exec(d, false, [t = td.get()] { t->completeAll(); }, &e);
+      ASSERT_TRUE(x) << e;
+      const Exec ex = oracle ? runs_exec(*x, &e, 500, RunCosts::Reference) : runs_exec(*x, &e);
+      ASSERT_TRUE(ex.pipelines) << e;
+      gpu::Reservation full;
+      full.readback = kPool;
+      Admitted first = admitWaiting(d, d.frameBudget(), full, "the frame before");
+      ASSERT_TRUE(first.frame) << first.error;
+      first.frame->release();
+      first.frame.reset();
+      (void)takeRoomWaits(d);
+      const std::string error = oracle ? reference_run(ex, ch, 200, 150, "waited").error
+                                       : judge_chain(ex, ch, "waited", 200, 150, {}).error;
+      EXPECT_GE(takeRoomWaits(d).waits, 1u) << "nothing waited, so this tests nothing";
+      if (validates) EXPECT_EQ(error, "");
+      else EXPECT_NE(error.find(" for room, and a sample that waited is no measurement"), std::string::npos) << error;
+    }
+}
 // Case (f) never compares the first dispatches alone: brackets the device leaves unanswered (Vulkan answers 64 stamps
 // a list) fail the arm; here the trace device refuses every stamp. Each chain's (b) take fails inside itself by the
-// count rule, naming its run and how many (so no wait could void it into a clean retake); each chain's (a) runs fail by
-// the shared validator's name (run_times, take.h); nothing else fails.
+// count rule, naming its run and how many; each chain's (a) runs fail by the shared validator's name (run_times,
+// take.h); nothing else fails.
 TEST_P(Trace, UnansweredBracketsFailTheTimestampArm) {
   td_->timestampChecks(false, true);
   ::testing::TestPartResultArray failures;
@@ -584,8 +619,9 @@ TEST_P(Trace, CalibrateFilterQueuesBothBeforeWaitingAndReportsPreflight) {
 }
 
 // A device that completes every submission cleanly but answers no timestamp: the preflight probe's first sample has a
-// hand-over bracket the shared validator refuses (take.h), so the probe fails once, by that name; no sample line holds
-// an "na" standing for it, nothing is fitted, and no submission pair runs to report an unanswered sum.
+// hand-over bracket the shared validator refuses (take.h), so the probe fails once, by that name, after the warm-up
+// before it has failed by its own; no sample line holds an "na" standing for it, nothing is fitted, and no submission
+// pair runs to report an unanswered sum.
 TEST_P(Trace, PreflightProbeFailsByNameOnUnreadStamps) {
   if (GetParam() != gpu::DeviceClass::AppleTile) GTEST_SKIP();
   CalibrateFilterConfig cfg;
@@ -605,8 +641,8 @@ TEST_P(Trace, PreflightProbeFailsByNameOnUnreadStamps) {
     return out;
   }();
   td_->timestampChecks(false, false);
-  ASSERT_EQ(failures.size(), 1) << log;
-  const std::string failure = failures.GetTestPartResult(0).message();
+  ASSERT_EQ(failures.size(), 2) << log;
+  const std::string failure = failures.GetTestPartResult(1).message();
   EXPECT_NE(failure.find("preflight: calibrate-filter.preflight: the bracket of passes 0 to 1 (the hand-over): a "
                          "timestamp was not answered"),
             std::string::npos)
@@ -616,6 +652,31 @@ TEST_P(Trace, PreflightProbeFailsByNameOnUnreadStamps) {
   EXPECT_NE(log.find("preflight verdict=sample-count"), std::string::npos);
   EXPECT_EQ(log.find("preflight sample=0 "), std::string::npos) << "a sample line from an invalid bracket";
   EXPECT_EQ(log.find("submission-pair segments=2"), std::string::npos) << "a submission pair ran after the failure";
+}
+
+// A warm-up execution that is no measurement (here its stamps are not answered; one whose frames waited for room is the
+// same to it) fails the arm by name, and no point is measured on a device that was not warmed. On apple_tile the
+// preflight, which runs after it, fails on the same stamps.
+TEST_P(Trace, AFailedWarmupFailsTheCalibrationByName) {
+  CalibrateFilterConfig cfg;
+  cfg.growing = {{64, 2}};
+  cfg.growing_k = {1};
+  cfg.split.clear();
+  td_->timestampChecks(false, true);
+  ::testing::TestPartResultArray failures;
+  CalibrateFilterResult r;
+  {
+    ::testing::ScopedFakeTestPartResultReporter reporter(
+        ::testing::ScopedFakeTestPartResultReporter::INTERCEPT_ONLY_CURRENT_THREAD, &failures);
+    r = calibrate_filter_arm(ex_, cfg);
+  }
+  td_->timestampChecks(false, false);
+  ASSERT_GE(failures.size(), 1);
+  if (GetParam() != gpu::DeviceClass::AppleTile) EXPECT_EQ(failures.size(), 1);
+  const std::string failure = failures.GetTestPartResult(0).message();
+  EXPECT_NE(failure.find("calibrate-filter: the warm-up failed: "), std::string::npos) << failure;
+  EXPECT_NE(failure.find("a timestamp was not answered"), std::string::npos) << failure;
+  EXPECT_TRUE(r.points.empty());
 }
 
 TEST_P(Trace, CalibrateFilterSweepsEveryPointAndFitsNothingFromTraceTimings) {
@@ -648,7 +709,7 @@ TEST_P(Trace, CalibrateFilterSweepsEveryPointAndFitsNothingFromTraceTimings) {
   EXPECT_NE(bounded.find("calibrate-filter warmup not settled (the round ended with "), std::string::npos) << bounded.substr(0, 2000);
   EXPECT_NE(bounded.find(" ms of the budget used, past the 0 ms bound) after 1 rounds, budget used "), std::string::npos)
       << bounded.substr(0, 2000);
-  EXPECT_NE(bounded.find("including waits and retakes (not a timing;"), std::string::npos) << bounded.substr(0, 2000);
+  EXPECT_NE(bounded.find("including waits for room (not a timing;"), std::string::npos) << bounded.substr(0, 2000);
   ASSERT_EQ(r.points.size(), 2u * 2u * (2u + 2u));
   for (const SweepPoint& p : r.points) {
     EXPECT_EQ(p.refusal, "") << p.shape;
@@ -1348,7 +1409,7 @@ TEST_P(Trace, TheLifetimeRunsRunUnderEveryFill) {
       // Reuse puts both nodes' staging in one slot, whose two lifetimes each begin with a fill under a fill.
       if (!reuse) separate = o.own_byte_slots;
       EXPECT_EQ(o.own_byte_slots + (reuse ? 1 : 0), separate) << r.name << " reuse " << reuse;
-      EXPECT_EQ(o.count("lifetime-fill"), fill ? 2u : 0u) << r.name << " fill " << fill;
+      EXPECT_EQ(o.fills(".staging"), fill ? 2u : 0u) << r.name << " fill " << fill;
     }
   }
 }
@@ -1356,6 +1417,9 @@ TEST_P(Trace, TheLifetimeRunsRunUnderEveryFill) {
 // GraphCheck.Runs' cut-Write arm on the trace device: its structure (each g.cutstage's stage cut into chunks, the two
 // staging slots shared under reuse, a fill per lifetime) and its runs complete; its bytes are a GPU's.
 TEST_P(Trace, TheCutWriteArmRuns) { cut_write_arm(ex_); }
+
+// GraphCheck.DefinedByAnother's arm on the trace device: its runs complete, and a fill goes before each ink's pixels.
+TEST_P(Trace, TheDefinedArmRuns) { defined_arm(ex_); }
 
 // GraphCheck.Recycle's arm on the trace device: every gpu_subset() cell of the class plans, instantiates, records and
 // completes recycled and staged, recycling every view of the recycled run in one group in each attempt, and an
@@ -1504,6 +1568,8 @@ TEST_P(Trace, JudgedCarryDiagnostic) {
 }
 
 TEST_P(Trace, TheRecycleArmRuns) { recycle_arm(ex_, recycle_hook(*td_)); }
+
+TEST_P(Trace, TheHostedArmRuns) { hosted_arm(ex_, recycle_hook(*td_)); }
 
 // GraphCheck.NeededAndALyingReader's arm on the trace device: the grants of every attempt and the fills; its bytes are a
 // GPU's.
@@ -1762,8 +1828,8 @@ TEST(Forms, Unorm8ValueWithoutTheDivisionGivesTheSameBits) {
   }
 }
 
-// graph-cost's 4K encode: 3840 x 2160 records on 64 threads a group is 129,600 groups, past Vulkan's guaranteed 65,535
-// in x. The ranges cover every record once, in order, each within the limit and filling its groups but the last.
+// 3840 x 2160 records on 64 threads a group (graph-cost's encodes take 128) are 129,600 groups, past Vulkan's guaranteed
+// 65,535 in x. The ranges cover every record once, in order, each within the limit and filling its groups but the last.
 TEST(CostDispatch, RecordRangesStayWithinTheGroupLimit) {
   const std::uint32_t n = 3840u * 2160u;
   const std::vector<RecordRange> r = record_ranges(n, 64, 65535);
@@ -2302,12 +2368,12 @@ TEST(Salt, AppleCacheFilesOpenAreClassifiedByEntry) {
   EXPECT_EQ(b.first_outside, "<cache dir>/com.apple.gpuarchiver/g/PersistentState");
 }
 
-// The shipped modules' text hash (salt.h's kShippedTextAtCf709b7d1), per class: the warm set is the same twelve modules
+// The shipped modules' text hash (salt.h's kShippedText), per class: the warm set is the same twelve modules
 // on both.
 TEST_P(Trace, TheShippedTextHash) {
   const std::uint64_t h = text_hash(warm_declarations(*world(), td_->device()));
   std::printf("shipped text hash %016llx\n", (unsigned long long)h);
-  EXPECT_EQ(h, kShippedTextAtCf709b7d1);
+  EXPECT_EQ(h, kShippedText);
 }
 
 // The salted world declares what the world declares, pipeline for pipeline, each from the salted copy of its module;

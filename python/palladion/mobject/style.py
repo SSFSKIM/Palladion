@@ -44,6 +44,8 @@ from . import plain_reads
 from . import stepping as _stepping
 from .stepping import CALL
 from .values import fold, is_expr, pack
+from palladion.theme.default import current_theme
+from . import handle as _handle
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
@@ -120,8 +122,6 @@ def undrawn_field(handle, prop):
 
 class StyleMixin:
     def _style_init(self) -> None:
-        from palladion.theme.default import current_theme
-
         t = current_theme()
         self._style = {"fill_color": t.color, "fill_opacity": t.fill_opacity, "stroke_color": t.color,
                        "stroke_width": 0.0 if self._material() else t.stroke_width,
@@ -169,11 +169,9 @@ class StyleMixin:
         return v
 
     def _set_paint(self, name: str, value) -> None:
-        from .handle import _guard_edit
-
         call = CALL.get() if _IN_CALL else None
         if call is None:
-            _guard_edit(self)
+            _handle._guard_edit(self)
         if name.endswith("color"):
             value = _paint_color(value)
         else:
@@ -605,9 +603,7 @@ def _guard_family(handle, family: bool = True) -> None:
     call the primitive the edit reaches decides (`stepping.CALL`): it journals or refuses."""
     if _IN_CALL and CALL.get() is not None:
         return
-    from .handle import _guard_edit, guard_family
-
     if family:
-        guard_family(handle)
+        _handle.guard_family(handle)
     else:
-        _guard_edit(handle)
+        _handle._guard_edit(handle)

@@ -174,18 +174,12 @@ Measured<double> time_graph_once(gpu::Device& d, const gpu::PassGraph& g, const 
   return M::ok(double(*t.value) / kReps);
 }
 
-/// One timed sample of the graph (take.h): accepted, or failed by name; a sample that waited for room is void and
-/// re-taken, and the voided count is printed beside the case's timing.
+/// One timed sample of the graph (take.h).
 Taken<double> time_graph(gpu::Device& d, const gpu::PassGraph& g, const Recorder& rec,
                          const std::function<void(gpu::Frame&)>& stream = {}) {
-  Taken<double> t = take<double>("graph-cost timed sample", [&](std::uint64_t& waits) {
+  return take<double>("graph-cost timed sample", [&](std::uint64_t& waits) {
     return time_graph_once(d, g, rec, stream, waits);
   });
-  if (t.voided) {
-    std::printf("graph-cost timed sample: %u voided (its admission or placement waited for room), re-taken\n", t.voided);
-    std::fflush(stdout);
-  }
-  return t;
 }
 
 std::uint32_t groups(std::uint32_t n, std::uint32_t s) { return s ? (n + s - 1) / s : 0; }
@@ -459,7 +453,7 @@ TEST_P(GraphCost, SeparatePackageKernelOrSpecialised) {
           PackagePush<TintParams> q{{0, 0}, {w, h}, {w, h}, 0, 0, tp, e->handle(1), e->handle(0)};
           e->dispatch(effect, &q, sizeof q, pp.gx(effect, w), pp.gy(effect, h));
         } else {
-          // n records in ranges the device takes (its maxDispatch in x; 4K at 64 a group is 129,600 groups, past
+          // n records in ranges the device takes (its maxDispatch in x; at 64 a group 4K would be 129,600 groups, past
           // Vulkan's guaranteed 65,535), each from its first record with its output advanced to it. The ranges are
           // cut for the smaller of the two entries' groups, so both sides do the same ranges, the same work.
           for (const RecordRange& r : ranges) {
@@ -633,14 +627,14 @@ ArmWorld arm_world() {
   return a;
 }
 
-/// For an unsalted arm: whether its kernel text is the text cf709b7d1's run warmed (salt.h), so a first unsalted line
-/// on a rebuilt binary says whether Apple's cache answers text it has seen from another binary.
+/// For an unsalted arm: whether its kernel text is the pinned one (salt.h), so two runs' unsalted lines say whether they
+/// warmed the same text.
 std::string text_note(const std::vector<PipelineDecl>& decls, const ArmWorld& w) {
   if (w.registry != world()) return "";
   const std::uint64_t h = text_hash(decls);
   char line[200];
-  std::snprintf(line, sizeof line, "; the shipped modules' text hash %016llx, %s cf709b7d1's build's", (unsigned long long)h,
-                h == kShippedTextAtCf709b7d1 ? "the same as" : "NOT");
+  std::snprintf(line, sizeof line, "; the shipped modules' text hash %016llx, %s the pinned text's", (unsigned long long)h,
+                h == kShippedText ? "the same as" : "NOT");
   return line;
 }
 
@@ -693,15 +687,11 @@ double ms_since(std::chrono::steady_clock::time_point t0) {
 }
 
 /// A wall time of work that admits no frame (pipeline or library creation), as one take (take.h), so that every printed
-/// figure is a take's: it asks for no room, so its waits are 0 and nothing voids it, and it is never re-taken (bound 0:
-/// a second creation would be warm). `fn` does the work and answers its wall time, or its failure by name, every check
-/// made inside it.
+/// figure is a take's: it asks for no room, so it waits for none. `fn` does the work and answers its wall time, or its
+/// failure by name, every check made inside it.
 template <class M>
 Taken<M> take_creation(const std::string& what, const std::function<Measured<M>()>& fn) {
-  return take<M>(what, [&](std::uint64_t& waits) {
-    waits = 0;  // no frame is admitted or recorded: there is no room to wait for
-    return fn();
-  }, 0);
+  return take<M>(what, [&](std::uint64_t&) { return fn(); });
 }
 
 /// Pipelines::warm of `w`'s registry on `d`, timed as a creation take.

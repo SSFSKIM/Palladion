@@ -14,6 +14,8 @@
 
 #include "frame_files.h"
 #include "jobs_fixture.h"
+#include "palladion/graph/key.h"
+#include "palladion/ir/keys.h"
 
 namespace {
 
@@ -48,6 +50,49 @@ TEST(Jobs, AChangedPackageIsRefusedAndNothingIsWritten) {
   flatbuffers::FlatBufferBuilder ok;
   ok.Finish(W::CreateLintRequestDirect(ok, schema_id(), pkg.c_str(), new_hash.c_str()));
   EXPECT_TRUE(daemon.call<W::LintReply>("lint", ok)->outcome()->ok());
+}
+
+// The loop's own daemon has one device: what only the present renderer does is refused there before any is opened.
+TEST(Jobs, TheFrameLoopsDaemonRefusesWhatOnlyThePresentRendererDoes) {
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "scene.pldn";
+  const std::string hash = write_package(pkg, sliding_square(6));
+  const std::vector<std::uint32_t> at = {1, 1};
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(W::CreatePickRequestDirect(b, schema_id(), pkg.c_str(), 0, 0, &at, hash.c_str()));
+  ::setenv("PALLADION_FRAME_PATH", "loop", 1);
+  expect_refused([&] { daemon.call<W::PickReply>("pick", b); }, "PALLADION_FRAME_PATH=loop");
+  ::unsetenv("PALLADION_FRAME_PATH");
+}
+
+// Nor does the present renderer draw with a 2D function that only the loop has.
+TEST(Jobs, ThePresentRendererRefusesAnother2DFunction) {
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "scene.pldn", out = daemon.dir / "render";
+  const std::string hash = write_package(pkg, sliding_square(6));
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(W::CreateRenderRequestDirect(b, schema_id(), pkg.c_str(), W::CreateRenderSettingsDirect(b, "preview", 0, 0, "coverage2d"),
+                                        out.c_str(), nullptr, true, false, hash.c_str()));
+  expect_refused([&] { daemon.call<W::RenderReply>("render", b); }, "PALLADION_2D=coverage2d");
+  EXPECT_FALSE(fs::exists(out / "frames.json"));
+}
+
+TEST(Jobs, AVideosRendererIsOneOfTheTwo) {
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "scene.pldn";
+  const std::string hash = write_package(pkg, sliding_square(6));
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(),
+                                           W::CreateRenderSettingsDirect(b, "preview"), "readback", "fast"));
+  expect_refused([&] { daemon.call<W::ChunkPlanReply>("chunk_plan", b); }, "renderer fast is not");
+}
+
+// One build holds both renderers, and the epoch is the chunk store's directory: equal inputs still give two.
+TEST(Jobs, TheTwoRenderersEpochsAreNeverEqual) {
+  const ir::Hash one = ir::blake3(std::span<const std::uint8_t>());
+  const ir::DeviceFingerprint device{S::Backend::Vulkan, "adapter", "driver"};
+  EXPECT_NE(ir::render_epoch({one, one, one, device}),
+            palladion::graph::render_epoch({one, one, one, ir::device_fingerprint_hash(device), one}));
 }
 
 TEST(Jobs, AFramelessPackageIsRefusedByEveryFrameJob) {
@@ -274,6 +319,70 @@ TEST(Jobs, ASheetOfARunTakesOnlyOneOfTheScene) {
     expect_refused([&] { daemon.call<W::SheetReply>("sheet", b); }, "are not a run of the scene's 20 frames");
   }
   EXPECT_FALSE(fs::exists(daemon.dir / "sheet.png"));
+}
+
+// What a sheet of parts is refused for before it draws: nothing here has a device.
+TEST(Jobs, ASheetOfPartsThatCannotBeShownIsRefusedByName) {
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "scene.pldn", tall = daemon.dir / "tall.pldn", out = daemon.dir / "sheet.png";
+  const std::string hash = write_package(pkg, sliding_square(20)), no_hash(64, '0');
+  const std::string tall_hash = write_package(tall, sliding_square(20, std::array<double, 2>{4.5, 8}));
+  { std::ofstream(out) << "the old sheet"; }
+  using Frames = std::vector<std::int64_t>;
+  struct Asked {
+    std::string package = "scene.pldn", hash;
+    Frames frames = {3};
+    std::vector<std::string> labels = {};
+  };
+  struct Else {
+    const char *package = nullptr, *hash = nullptr;
+    std::uint32_t cells = 12;
+    Frames frames = {};
+    std::int64_t first = 0, last = -1;
+  };
+  auto sheet = [&](const std::vector<Asked>& asked, const Else& e = {}) {
+    flatbuffers::FlatBufferBuilder b;
+    std::vector<flatbuffers::Offset<W::SheetPart>> parts;
+    for (const Asked& a : asked) {
+      const auto labels = a.labels.empty() ? 0 : b.CreateVectorOfStrings(a.labels);
+      const auto package = b.CreateString(a.package), its_hash = b.CreateString(a.hash);
+      const auto frames = b.CreateVector(a.frames);
+      parts.push_back(W::CreateSheetPart(b, package, its_hash, frames, labels));
+    }
+    b.Finish(W::CreateSheetRequestDirect(b, schema_id(), e.package, W::CreateRenderSettingsDirect(b, "preview", 160, 90),
+                                         out.c_str(), e.cells, 4, 160, e.hash, true, e.frames.empty() ? nullptr : &e.frames,
+                                         true, 1, e.first, e.last, &parts));
+    return daemon.call<W::SheetReply>("sheet", b);
+  };
+  const Asked good{.hash = hash};
+  // A field of a one-package request.
+  expect_refused([&] { sheet({good}, {.package = "scene.pldn"}); }, "sets package too");
+  expect_refused([&] { sheet({good}, {.hash = hash.c_str()}); }, "sets package_hash too");
+  expect_refused([&] { sheet({good}, {.cells = 3}); }, "sets cells too");
+  expect_refused([&] { sheet({good}, {.frames = {1}}); }, "sets frames too");
+  expect_refused([&] { sheet({good}, {.first = 2}); }, "sets first_frame too");
+  expect_refused([&] { sheet({good}, {.last = 5}); }, "sets last_frame too");
+  // A part that is not whole, whichever it is: no package is opened for it.
+  expect_refused([&] { sheet({good, {.package = "", .hash = hash}}); }, "part 2 of the sheet names no package");
+  expect_refused([&] { sheet({good, {.hash = hash, .frames = {}}}); }, "part 2 of the sheet (scene.pldn) names no frames");
+  expect_refused([&] { sheet({good, {.hash = hash, .frames = {1, 2}, .labels = {"one"}}}); }, "has 1 labels for 2 frames");
+  // As many cells as a sheet takes, over all the parts.
+  const Asked many{.hash = hash, .frames = Frames(600, 0)};
+  expect_refused([&] { sheet({many, many}); }, "the request asks for 1200 of 160");
+  // The first package.
+  expect_refused([&] { sheet({{.hash = hash, .frames = {3, 20}}}); }, "scene.pldn: frame 20 is outside the scene's 20 frames");
+  expect_refused([&] { sheet({{.package = "tall.pldn", .hash = tall_hash}}); }, "tall.pldn: preset preview: ");
+  const auto* changed = sheet({{.hash = no_hash}});
+  EXPECT_FALSE(changed->outcome()->ok());
+  EXPECT_TRUE(has_code(changed->outcome(), "PACKAGE_CHANGED"));
+  EXPECT_NE(diagnostics(changed->outcome()).find("scene.pldn: "), std::string::npos) << diagnostics(changed->outcome());
+  const auto* absent = sheet({{.package = "absent.pldn", .hash = hash}});
+  EXPECT_FALSE(absent->outcome()->ok());
+  EXPECT_NE(diagnostics(absent->outcome()).find("absent.pldn"), std::string::npos);
+
+  std::ifstream old(out);
+  EXPECT_EQ(std::string(std::istreambuf_iterator<char>(old), {}), "the old sheet");
+  EXPECT_FALSE(fs::exists(daemon.dir / "sheet.png.json"));
 }
 
 TEST(Jobs, TheStoryboardNamesTheFramesItsSheetsShow) {

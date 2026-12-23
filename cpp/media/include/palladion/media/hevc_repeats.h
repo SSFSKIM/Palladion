@@ -53,7 +53,8 @@ enum class HevcRefusal : uint8_t {
     OrderBits,            // the picture order field is too narrow
     OrderFollowsTime,     // `longestRun` in a stream that declares its picture order proportional to time
     PictureBuffer,        // a repeat would need a picture more than the stream's decoded picture buffer
-    Region,               // a skip slice asked for part of a picture
+    Region,               // a skip slice over something else than whole rows of blocks
+    Strips,               // strips that do not make one picture (hevc_strips.h)
     Output,               // the callback refused an access unit
     CallOrder,            // a call outside a part
 };
@@ -106,6 +107,8 @@ public:
     // encoder's next one refers to. A run with the oldest picture kept across it spans at most 2^15 pictures (nine
     // minutes at 60 a second): a longer hold needs a key frame inside it.
     bool frame(std::span<const uint8_t> annexB, uint32_t repeats);
+    // So many more repeats of the last frame, for a caller that hears of them later.
+    bool more(uint32_t repeats);
     bool endPart();
 
     HevcRefusal refusal() const;

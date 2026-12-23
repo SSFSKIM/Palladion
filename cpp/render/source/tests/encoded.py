@@ -58,13 +58,15 @@ def likeness(ours, theirs, log):
 def metrics(row):
     n = row["count"]
     whole = row["open_ns"] + row["elapsed_ns"] + row["close_ns"]
-    result = dict(fps=1e9 * n / row["elapsed_ns"], fps_with_session=1e9 * n / whole, open_ms=row["open_ns"] / 1e6,
+    result = dict(fps=1e9 * n / row["elapsed_ns"], fps_to_file=1e9 * n / (row["open_ns"] + row["elapsed_ns"]),
+                  fps_with_session=1e9 * n / whole, open_ms=row["open_ns"] / 1e6,
                   close_ms=row["close_ns"] / 1e6, cpu_ms_per_frame=row["cpu_ns"] / n / 1e6)
     listed = [(t["name"], t["ran_ns"]) for t in row["threads"]]
-    if encoder := row.get("encoder"):  # its two threads end with the file, before the threads are listed
+    if encoder := row.get("encoder"):  # its threads end with the file, before the threads are listed
         result.update({k.replace("_ns", "_ms_per_frame"): v / n / 1e6 for k, v in encoder.items() if k.endswith("_ns")})
-        listed.append(("collector", encoder["collect_cpu_ns"]))
+        listed.append(("collector", encoder["collector_cpu_ns"]))
         result["most_queued"] = encoder["most_queued"]
+        result.update({f"opening_{k[:-3]}_ms": v / 1e6 for k, v in row["opening"].items()})
     if listed:
         name, ran = max(listed, key=lambda t: t[1])
         result.update(busiest=name, busiest_ms_per_frame=ran / n / 1e6)
@@ -89,16 +91,32 @@ def main():
     parser.add_argument("--blocks", type=int, default=6, help="at least this many, rounded up to balance the rows")
     parser.add_argument("--verify-only", action="store_true", help="validated files and their comparison, no timing")
     parser.add_argument("--draw", action="store_true", help="also today's renderer drawing every frame")
-    parser.add_argument("--settings", type=rate.setting, nargs="+", metavar="POOLxWINDOW[xQUEUE_MS]",
-                        default=[(os.cpu_count() or 4, 2 * max(2, (os.cpu_count() or 4) - 3), rate.QUEUE_MS)])
+    parser.add_argument("--settings", type=rate.setting, nargs="+", metavar="POOLxWINDOW[xQUEUE_MS[xAHEAD]]",
+                        default=[(os.cpu_count() or 4, 2 * max(2, (os.cpu_count() or 4) - 3), rate.QUEUE_MS, rate.AHEAD)])
+    parser.add_argument("--functions", nargs="+", choices=["tier0", "coverage2d", "coverage2d.front", "coverage2d.records"], default=["tier0"],
+                        help="the new core's rows by 2D function: today's, N5's (rows named coverage-...) or both")
     parser.add_argument("--frames-too", action="store_true",
                         help="also the new core with every frame a position of its own, held ones drawn and encoded again")
+    parser.add_argument("--cold", action="store_true",
+                        help="also the new core with the video's own encoder, opened inside the clock beside its first frames")
+    parser.add_argument("--two", action="store_true",
+                        help="also the new core with two encoder sessions, on one half of the video's pictures each")
+    parser.add_argument("--cold-two", action="store_true", help="also --cold with two sessions")
+    parser.add_argument("--strips", action="store_true",
+                        help="also the new core encoding only the strips of a 4K picture whose rows changed (below 2,112 lines: "
+                             "whole pictures, those whose rows are all equal repeated)")
+    parser.add_argument("--cold-strips", action="store_true", help="also --cold with --strips")
     args = parser.parse_args()
     if args.frames is not None and args.frames < 60:
         parser.error("need at least 60 frames")
-    core = rate.loop_arms("core", args.settings)
-    if args.frames_too:
-        core.update({f"{row}-each": (*setting, "frames") for row, setting in list(core.items())})
+    core = {}  # a row's name: its settings, its 2D function, and how its frames and encoder sessions are taken
+    for family, function in (("core", "tier0"), ("coverage", "coverage2d"), ("front", "coverage2d.front"), ("records", "coverage2d.records")):
+        if function in args.functions:
+            for row, arm in rate.loop_arms(family, args.settings).items():
+                core.update({f"{row}{name}": (*arm[1:], function, how) for name, how, asked in (
+                    ("", "runs", True), ("-each", "frames", args.frames_too), ("-cold", "cold", args.cold),
+                    ("-two", "two", args.two), ("-cold-two", "cold-two", args.cold_two),
+                    ("-strips", "strips", args.strips), ("-cold-strips", "cold-strips", args.cold_strips)) if asked})
     rows = ["reuse", *(["draw"] if args.draw else []), *core]
     sizes = [tuple(map(int, s.split("x"))) for s in args.size] if args.size else video.SIZES
     out = args.output.resolve()
@@ -112,7 +130,7 @@ def main():
         path = out / f"{height}-{shot}-{row}-{mode}-{index}.json"
         if row in core:
             cmd = [BUILD / "bin/pld-source-2d", package["path"], path, *map(str, (count, width, height)), mode, "hardware",
-                   *map(str, core[row][1:])]
+                   *map(str, core[row])]
         else:
             cmd = [BUILD / "bin/pld-source-legacy", package["path"], path, *map(str, (0, count, width, height, 1)), mode, row]
         with path.with_suffix(".log").open("x") as log:
@@ -120,14 +138,16 @@ def main():
                               timeout=1800).returncode:
                 raise RuntimeError(f"{path.stem} failed: {path.with_suffix('.log').read_text()[-2000:]}")
         got = json.loads(path.read_text())
-        # Equal keys side by side are the fewest that can be drawn. The new core joins only the frames the scene proves
-        # equal, which can be fewer.
-        least = video.runs(package["keys"])
-        wants = (least,) if row == "reuse" else range(least, count + 1) if row in core and row[-5:] != "-each" else (count,)
-        if got["package"] != package["hash"] or got["count"] != count or got["drawn"] not in wants:
-            raise ValueError(f"{path.name}: wrong video, or {got['drawn']} frames drawn and not {wants}")
+        # Neighbours with equal keys are drawn once, by today's `reuse` and by the new core.
+        want = video.runs(package["keys"]) if row == "reuse" or (row in core and row[-5:] != "-each") else count
+        if got["package"] != package["hash"] or got["count"] != count or got["drawn"] != want:
+            raise ValueError(f"{path.name}: wrong video, or {got['drawn']} frames drawn and not {want}")
+        if row in core and got["overlay"] != core[row][-2]:
+            raise ValueError(f"{path.name}: drawn by {got['overlay']}")
         if got.get("encoder", {}).get("repeats_refused"):
             raise ValueError(f"{path.name}: the writer refused this encoder's stream")
+        if got.get("encoder", {}).get("strips_refused"):
+            raise ValueError(f"{path.name}: the strips' sessions were refused")
         return got, path.with_suffix(".mp4")
 
     report = dict(whole=args.frames is None, cpus=os.cpu_count(), sizes={},
@@ -148,7 +168,7 @@ def main():
                     raise ValueError(f"{path.name}: {file}")
                 if any(got[k] != first[k] for k in SAME) or (row != "reuse" and file != data["files"][shot]["reuse"]["stream"]):
                     raise ValueError(f"{path.name}: another device, video or stream than today's")
-                data["files"][shot][row] = checked = dict(stream=file, bytes=got["file_bytes"], drawn=got["drawn"], sha256=refs[shot][row][2])
+                data["files"][shot][row] = checked = dict(stream=file, bytes=got["file_bytes"], drawn=got["drawn"], **{k: got["encoder"][k] for k in ("coded", "equal", "in_strips", "strips") if row in core}, sha256=refs[shot][row][2])
                 if row != "reuse":
                     checked["psnr"] = db = likeness(path, today, path.with_suffix(".psnr"))
                     if db["pictures"] != file["nb_read_packets"] or db["least"] < LEAST_DB:

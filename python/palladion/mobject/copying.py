@@ -19,6 +19,7 @@ from palladion.core import Node
 
 from . import stepping as _stepping
 from .stepping import CALL
+from .handle import Mobject
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
@@ -49,8 +50,6 @@ def copy_node(node: Node, memo: dict) -> Node:
 
 
 def _copy_value(v, memo: dict):
-    from .handle import Mobject
-
     if isinstance(v, Mobject):
         return _copy_handle(v, memo)
     if isinstance(v, Node):

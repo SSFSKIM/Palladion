@@ -73,7 +73,8 @@ def test_frozen_frames_are_at_the_final_size_and_a_draft_sends_scaled_copies(wor
     for p in entry["conditioning"]:
         assert png_size(m.store.get(p["blob"]).read_bytes()) == (1280, 720)
     # A draft of the same request: frozen at the final size, sent at 854x480.
-    lock2 = tmp_path / "draft.lock"
+    lock2 = tmp_path / "draft" / "riemann.lock"
+    lock2.parent.mkdir()
     draft = manifest(_clip(tier="draft"))
     with Materializer(home=tmp_path / "home2", store=m.store, remote=m.remote, adapters=[MockAdapter(m.store, tmp_path / "m2")], frame_source=fs) as m2:
         assert m2.materialize(draft, lock2).outcomes[0].outcome == "candidate"

@@ -130,7 +130,9 @@ enum class Mutation : uint8_t {
 const char* mutationName(Mutation);
 
 struct BudgetLimits {
-    // Zero: a fraction of what the device reports (DeviceLimits::memoryBudget); a machine may cap it in machine.env.
+    // Zero: a fraction of the device's memory (DeviceLimits::memoryBudget), the same whatever else holds it as the device
+    // opens; a machine may cap it in machine.env. The frame budget's default is met by as much of what the system leaves
+    // this process, reading by reading (Room, "The system's budget"); a limit an owner sets is not.
     // The fractions are tuning, N4's to set for production.
     uint64_t resident = 0, derived = 0, frame = 0, surface = 0;
 };
@@ -143,17 +145,24 @@ constexpr uint32_t defaultReclaimIdleMs(DeviceClass) { return 600'000; }
 struct DeviceOptions {
     SyncMode sync = SyncMode::Derived;
     Mutation mutation = Mutation::None;
-    // Poison: every slot that is neither carried nor Stream, and every surface plane, is filled with `poisonPattern` at
-    // binding, and on every class a target Write that discards clears to the pattern instead. A test that runs twice
-    // with two patterns and gets the same bytes has shown that nothing read what it did not write (rule 3's claim), and
-    // that no pass leaned on a discarded target keeping its contents.
+    // Poison: every frame-local slot that is neither carried nor Stream, and every surface plane, is filled with
+    // `poisonPattern` at binding, a product's component as a producer first binds its memory, and on every class a
+    // target Write that discards clears to the pattern instead. A test that runs twice with two patterns and gets the
+    // same bytes has shown that nothing read what it did not write (rule 3's claim), and that no pass leaned on a
+    // discarded target keeping its contents. Not covered:
+    //  - a producer after a failed one on the same memory. It is given no fill, since what an earlier segment settled
+    //    stays, so what the failed one wrote can hide what it leaves out.
+    //  - a texture, frame-local or a product's component. It has no CPU view, so no fill reaches it, only the clear of a
+    //    discarding target Write: a compute pass that writes part of a storage texture is not caught.
     bool poison = false;
     uint32_t poisonPattern = 0xDEADBEEFu;
     // Guard: on a CPU Vulkan driver every slot and range is host memory with an unreadable page on each side (M4).
     bool guard = false;
     bool transferQueue = false;  // staged copies above the route's threshold go to the transfer queue, where one exists
     BudgetLimits budgets;
-    std::string pipelineCache;  // a directory for the pipeline cache by content hash; empty: none
+    // A directory, which is there, for the pipeline cache by content hash; empty: none. A file cut short, damaged or
+    // another driver's costs what no file costs.
+    std::string pipelineCache;
     std::string adapter;        // pick a device by name (the CPU driver is asked for by name, never fallen to)
     // Which API: none given, Metal on macOS and Vulkan elsewhere (Vulkan on macOS is the KosmicKrisp pre-flight).
     std::optional<Backend> backend;
@@ -172,6 +181,9 @@ struct DeviceOptions {
     bool reclaimThread = true;
     std::optional<uint32_t> reclaimIdleMs;  // none given: defaultReclaimIdleMs of the device's class, as options() says
     uint32_t reclaimWarnedIdleMs = 60'000;  // at most this while the system warns that its memory is short (Release)
+    // Where the driver tells a budget: the system warns while the budget leaves this process less than this beyond what
+    // it holds (Room, "The system's budget"). None given: 1/16 of the heap, provisional: nothing has measured it.
+    std::optional<uint64_t> lowHeadroomBytes;
     // Submission timing: each Completed submission's GPU interval (Completion::gpuStartNs, gpuEndNs). Off, the interval
     // is zero and costs nothing: on Vulkan a submission then carries no timestamp write, query or command buffer of its
     // own (timing it orders its queue), and Metal reads no interval. Tests and tools that read the interval turn it on;
@@ -829,8 +841,9 @@ struct SurfaceAnswer {
 //    Each pool is trimmed to a floor of 16 MiB, its most recently used chunks staying, and the staging and kept ranges
 //    together to another.
 //  - the system short of memory, other programs' use included, where the backend hears it (Metal: the system's memory
-//    pressure, read as the device opens and followed from then; Vulkan: not heard). At its warning level the time above
-//    is at most DeviceOptions::reclaimWarnedIdleMs. At its critical level all idle memory is freed as for a device
+//    pressure, read as the device opens and followed from then; Vulkan: a budget that leaves little room is the warning
+//    level, Room, "The system's budget"); the more severe where both speak. At its warning level the time above is at
+//    most DeviceOptions::reclaimWarnedIdleMs. At its critical level all idle memory is freed as for a device
 //    refusal, by the first reclaim step after the level arrives (none, if the level has gone by then), and while it
 //    lasts the time is at most 250 ms and no floor is kept.
 // Until one of them comes, an idle device keeps all of it, each pool within its root's limit. A device with no reclaim
@@ -865,15 +878,38 @@ struct SurfaceAnswer {
 // found it, which may have come back since, so its retry decides against the new limit. Nothing is protected, assigned
 // or earmarked, and no waiter holds or frees anything. Chunks go to their free for four reasons only: a batch's
 // shortfall; a lowered limit's excess (Budget::setLimit); the device's refusals (pressure on every pool, spent by the
-// next step, which frees every pool's idle chunks and the idle staging and kept ranges); and the trim past the floor
-// once the device has been idle for its time.
+// next step, which frees every pool's idle chunks and the idle staging and kept ranges), or the system's budget passed
+// (below); and the trim past the floor once the device has been idle for its time.
+// The system's budget, where the driver tells one (VK_EXT_memory_budget: what the process may hold now of the heap the
+// GPU's own memory comes from): it is read as the device opens and by each reclaim step, never between steps. It is met
+// in three ways:
+//  - A share of it: where no owner set the frame budget's limit, new frames are held to the fraction of the reading that
+//    the limit is of the device's memory (a half), so that on a device others fill, frames leave the rest of what is
+//    there to the other budgets. It follows each reading, down and up, and the limit holds again once the reading is
+//    close to the heap's size. The other budgets have no such bound: the device's refusal is theirs.
+//  - Little left: the budget is less than DeviceOptions::lowHeadroomBytes above what the process holds. That is the
+//    system's warning level (Release), so an idle device's memory goes after the shorter time and a running loop's
+//    stays. The reclaim thread takes a step to read it when that shorter time has passed with idle memory a trim would
+//    take, and again each time it passes until the idle time itself; a device at work takes none for it.
+//  - Passed: the process holds more than the budget (below).
+// A driver whose budget is what is free and what the process holds together (NVIDIA's on Linux, read on 615.71) never
+// tells a process that it is over it: there the last way never acts. It is for a driver that asks for memory back, or
+// keeps a part of the heap out of its budget.
+// Passed, a step frees everything idle of that heap, and from then new frames are held to what is left of it beside the
+// other frames', until the frame budget's limit fits again.
+// The bound, a share's or what is left, counts that heap's memory alone, on a discrete GPU neither staging nor readback
+// memory. While it is lowered the device's reclaim thread reads the budget once a second; on a device
+// without one, each Device::reclaim its owner calls does. The bound is an
+// estimate's, so it refuses nothing for good: a frame larger than it waits until no other frame has memory of that
+// heap, and an admitted frame's growth goes by the limit. The budget's rise is a marked change (below).
 // Refusals (the fourth form; Refusal, RoomTicket). Every refusing entry answers with a Refusal, returned with the
 // refusal: None, Wait with a ticket, OwnEvent naming the caller's own event, or Never. An attempt meets its obstacles
 // in its entry's order and the first one met names its ticket, which is called by that obstacle's events alone:
 //  - its root's room (Bound: the frame pool's bound; Budget: its chain's credit; Surface: a busy surface; Growth: a
 //    waiting growth on its chain): on a marked change under its root since the refusal (a credit; a reservation
 //    released without a commit; a chunk lent, taken or being made going idle or back; device memory released and
-//    acknowledged, a refused call's own included; the limit changed; a surface freed; a growth that stops waiting), or
+//    acknowledged, a refused call's own included; the limit changed; the system's budget read higher, while new frames
+//    are held to it; a surface freed; a growth that stops waiting), or
 //    a lowered limit that makes its request impossible (its retry then answers never). What takes room is not marked
 //    (a commit, a placement's reservation, a growth granted, a free started): it returns none.
 //  - the device (Device: the device refused a make after the call's reservation): on a non-speculative return (memory
@@ -1087,8 +1123,10 @@ public:
     // Waiting or Refused, the circle rule included, exactly as grow(kWholeFrame, bytes). A wait is served at the figure
     // its dry run gives under the serving hold, which may differ from the one it began with (the frame's own placements
     // may have moved: a recording done returns its slots to the frame), and Granted with nothing charged if that is 0.
-    // Releasing the frame refuses it at once, while its recordings are still live too. What a grant guarantees is under
-    // Device::frameCharge.
+    // Releasing the frame refuses it at once, while its recordings are still live too. A graph with a frame-local
+    // texture the device's facts deny (msaaRefusal) is Refused at once like any other, whatever its shortfall, nothing
+    // charged and `done` not called; record, which refuses the same graph, names the slot and the fact. What a grant
+    // guarantees is under Device::frameCharge.
     virtual Grow grow(const PassGraph& graph, std::function<void(bool granted, const std::string& why)> done) = 0;
     // The frame's owner is done with it: its memory returns when its last recording is done.
     virtual void release() = 0;
@@ -1113,8 +1151,8 @@ uint64_t textureBytes(const TextureDesc&);
 //  - Depth32Float, kTexDepthTarget | kTexSampled: msaa.sampledTargetDepth32Float.
 // Any other multisampled texture reads "no fact states it", and one of a stated use with more than one level or layer
 // names the fact, which states one of each. Standard sample locations are no part of it (MsaaFacts).
-// The device refuses with it wherever a texture is made: a recording's frame-local texture slots, a resident texture, a
-// product's component, a surface's plane (a slot bound to a component or plane is not checked again: a slot may bind a
+// The device refuses with it wherever a texture is made: a recording's frame-local texture slots (and a growth for its
+// graph, Frame::grow), a resident texture, a product's component, a surface's plane (a slot bound to a component or plane is not checked again: a slot may bind a
 // plane for part of its usage). A pass states its need with it, or with the masks, when its preset is resolved.
 std::string msaaRefusal(const DeviceFacts&, const TextureDesc&);
 
@@ -1803,8 +1841,10 @@ public:
     // at the close, by name, in every build; a call still in flight on another thread is the caller's error, which no
     // check sees. Every other object the device made (frames and the answers that hold them, ranges, products, staged
     // copies, surfaces and budgets) is let go before the device too: one that outlives it is the caller's error, which
-    // no check sees, and a held room answer (an Admission's frame) is the usual way one does. The close calls no room
-    // waiter and runs nothing deferred.
+    // no check sees, and a held room answer (an Admission's frame) is the usual way one does. The close waits for the
+    // delivering thread to end what it still does after wait's return (onComplete callbacks, the submission's own
+    // handles), as joining that thread does: do not close a device while holding a lock that its callbacks take. It
+    // calls no room waiter and runs nothing deferred.
     virtual ~Device() = default;
     // Opens a device of a class (Metal or Vulkan; M2). Null, with `error`, when none meets a class.
     static std::unique_ptr<Device> create(const DeviceOptions&, std::string* error = nullptr);
@@ -1942,6 +1982,11 @@ public:
     // device on an Apple GPU is given a module without the mutation-safe mark.
     virtual std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&) = 0;
     virtual std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&) = 0;
+    // Writes the pipeline cache's file now, for an owner that never closes its device: a close writes it by itself. From
+    // any thread, beside creations and frames. Writes nothing where every pipeline made since the last time was found in
+    // the cache. False where there is no such file: none asked for, a write that failed, and on Metal, whose archive is
+    // written only at the close.
+    virtual bool savePipelines() { return false; }
 
     // The reclaim step, on the calling thread (Budget, "Release"): what is retired is freed, what a batch or a lowered
     // limit sent to its free (Release, "Room") among it; on a device's refusal, and while a wait on the device stands,
@@ -1953,7 +1998,9 @@ public:
     // let memory go while a room ticket is out or it wants the memory returned to the device (nothing else frees it
     // before the device closes, and a wait on the device is served by the free, not by the drop). Called on a thread
     // that is recording, committing, submitting or delivering (inside a hook), it is refused: not allowed, nothing
-    // done, and an error counted. What it answers is Reclaimed.
+    // done, and an error counted. It returns once no free is in progress on another thread either (the reclaim thread's),
+    // but from a room ticket's call inside a step: what outstanding() then counts as a pending free waits for a submission
+    // not yet delivered, or began since. What it answers is Reclaimed, which counts this call's own releases alone.
     virtual Reclaimed reclaim() = 0;
     // What may still come back, or is still being made (Outstanding), from any thread: a snapshot under one hold of the
     // device's lock, which changes nothing.

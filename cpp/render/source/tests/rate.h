@@ -94,6 +94,12 @@ class Capture {
     ++next_;
     return true;
   }
+  // A frame that stays on the device.
+  void tick(std::uint64_t pos) noexcept {
+    if (pos != next_ || pos >= times_.size()) return;
+    if (measure_) times_[pos] = elapsed();
+    ++next_;
+  }
   std::uint64_t copy_cpu() const noexcept { return copy_; }  // so far; on the delivering thread
   // Clocks only. noexcept: the loop calls this before its engine has settled, when unwinding would be unsafe.
   void stop() noexcept {
@@ -128,6 +134,12 @@ class Capture {
     for (std::size_t i = 0; i < next_; ++i) f << (i ? "," : "") << times_[i];
     f << "]}\n";
     f.close();
+    // PLD_PICTURES: the frames too, RGBA one after another, beside the result. Only of a job short enough to be kept whole.
+    if (std::getenv("PLD_PICTURES") && !ring_) {
+      f.open(path.string() + ".rgba", std::ios::binary);
+      f.write(reinterpret_cast<const char*>(bytes_.data()), std::streamsize(stride_ * next_));
+      f.close();
+    }
   }
 
  private:

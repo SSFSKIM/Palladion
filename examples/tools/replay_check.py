@@ -75,6 +75,16 @@ ROOT = Path(__file__).resolve().parents[2]
 BIN = ROOT / "build" / "release" / "bin"
 
 
+def settings_of(report: dict) -> list[str]:
+    """The options that ask a `palladion` command for the pictures of the run `report` tells of."""
+    size = report.get("size") or [0, 0]
+    out = ["--preset", report["preset"]] + (["--size", f"{size[0]}x{size[1]}"] if size[0] else [])
+    for name in ("look", "shutter_angle", "shutter_steps"):
+        if report.get(name):
+            out += [f"--{name.replace('_', '-')}", str(report[name])]
+    return out
+
+
 def validation_env() -> dict[str, str]:
     env = dict(os.environ)
     if sys.platform == "darwin":
@@ -303,8 +313,7 @@ def carry(run: Path, dest: Path, env: dict[str, str], scratch: Path, result: dic
         result["failures"].append(f"xbackend frames: the kept render ran on {kept.get('device')!r}; the reference is "
                                   "Metal's")
         return
-    size = report.get("size") or [0, 0]
-    sized = ["--preset", report["preset"]] + (["--size", f"{size[0]}x{size[1]}"] if size[0] else [])
+    sized = settings_of(report)
     xbackend_frames(run / "scene.pldn", len(kept.get("frames", [])), sized, env, scratch, dest, result)
 
 
@@ -348,8 +357,7 @@ def check(scene: str, flags: list[str], scratch: Path, runtime: Path, no_python:
     if stop.returncode != 0 or pid(bare) is not None:
         fail(f"the first run's daemon did not stop: {stop.stderr.strip()[-2000:]}")
         return
-    size = report.get("size") or [0, 0]
-    sized = ["--preset", report["preset"]] + (["--size", f"{size[0]}x{size[1]}"] if size[0] else [])
+    sized = settings_of(report)
     q = subprocess.run([str(BIN / "palladion"), "render", str(first / "scene.pldn"), "--out", str(replay),
                         "--no-reuse", "--no-cache", *sized], cwd="/", env=bare, capture_output=True, text=True)
     result["replay_status"] = q.returncode

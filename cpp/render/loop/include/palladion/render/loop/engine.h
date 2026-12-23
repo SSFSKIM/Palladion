@@ -83,6 +83,7 @@
 #include "palladion/graph/registry.h"
 #include "palladion/render/loop/core.h"
 #include "palladion/render/loop/estimates.h"
+#include "palladion/render/loop/residency.h"
 #include "palladion/render/loop/sink.h"
 #include "palladion/render/regions/context.h"
 
@@ -94,12 +95,18 @@ struct Described {
   std::shared_ptr<const graph::Graph> graph;
   std::shared_ptr<const graph::Canonical> canonical;
   std::shared_ptr<const graph::Plan> plan;
-  std::vector<RangeNeed> ranges;  // resident ranges the position needs (NX9)
+  // What the position reads from resident memory: one set, of this engine's store (Engine::residents()); null: nothing.
+  std::shared_ptr<const ResidentSet> residents;
   std::uint64_t frameKey = 0;     // the record's join key beside the position
+  std::string name;               // the position to a person, where a refusal of its resident set says it: "scene frame 42"
+  // For the sink, with the position's commit (Output::rows): only from a source that knows everything its rows' pixels
+  // depend on. Null, for a sink to take the whole picture as changed, is always right.
+  std::shared_ptr<const RowHashes> rows;
   // Not empty: the source could not describe the position, for this reason, and nothing else here is read. The job ends
   // at once as Failure::Instantiation, "position N: <reason>", with no retry; earlier positions not yet committed are
   // dropped with it.
   std::string refusal;
+  bool fault = false;  // the refusal is an error in the source, and not something the position asks for (Engine::faults)
 };
 
 // A job's positions, described on a pool thread (the demand pass).
@@ -109,8 +116,9 @@ class JobSource {
   // An exception it throws, or a null return, is a refusal of the position (Described::refusal).
   virtual std::shared_ptr<const Described> describe(std::uint32_t stream, std::uint32_t pos) = 0;
   // How many equal frames in a row the position stands for: it is described and drawn once, and put out that many times.
-  // The same answer for the whole job, from any thread. Only a proof that nothing drawn changes over the whole of them
-  // makes a run (scene::OpenedScene::runs), never equal keys at its ends.
+  // The same answer for the whole job, from any thread, and it throws nothing. Only a proof that nothing drawn changes
+  // over the whole of them (scene::OpenedScene::runs), or an equal key at every one of them, makes a run, never equal
+  // keys at its ends alone.
   virtual std::uint32_t frames(std::uint32_t stream, std::uint32_t pos) const {
     (void)stream, (void)pos;
     return 1;
@@ -167,8 +175,16 @@ struct EngineOptions {
   // process's environment (which only tools/env gives the daemon); while one is set, the load is sampled this often on
   // a thread of the engine's (0: never; a test injects samples with sampleLoad).
   std::uint32_t loadSampleMs = 1000;
+  // Told when the guard begins to hold the master jobs back, and when it lets them go on, with the load that decided it: on
+  // the scheduler's thread, so it returns at once.
+  std::function<void(bool held, double load)> onLoadGuard;
   // Every product is published, whatever else wants it.
   bool publishAll = false;
+  // Tests only: resident ranges are written through staging copies, as where the device maps no resident memory.
+  bool stageResident = false;
+  // The percent more than an earlier frame needed that a later one asks for (0: none), so that one which needs a little
+  // more is not drawn twice. A frame that its room to spare would keep from being made is made without it.
+  std::uint32_t capacityMargin = 12;
   // Called on the submitting thread after each submission is made (tests only).
   std::function<void(gpu::Serial, const std::vector<SubmittedSegment>&)> onSubmitted;
   // Tests only: the slots of a unit of an attempt's round that hold its output (whose readback holds the hook takes),
@@ -189,6 +205,8 @@ struct EngineOptions {
   std::function<void(JobId, std::uint32_t pos, bool retry, const graph::Instance&)> onInstance;
 };
 
+class Residents;
+
 class Engine {
  public:
   Engine(gpu::Device& device, EngineOptions options);
@@ -197,6 +215,19 @@ class Engine {
   ~Engine();
   Engine(const Engine&) = delete;
   Engine& operator=(const Engine&) = delete;
+
+  // The device's resident store, which lives as long as the engine (a source may keep it longer, and ask no more of it).
+  std::shared_ptr<ResidentStore> residents() const;
+  // Lets go of every resident range that no position in line names and no attempt holds: for memory something outside the
+  // loop needs, or an engine with nothing to do. The memory is back at the device once settle() returns true. What a
+  // later frame needs of it is loaded again.
+  void letGoResidents();
+  // The same for all that the engine keeps between jobs: the products nobody reads too. No job may be running.
+  void letGoIdle();
+  // The jobs added since the last call were one request of the caller's. A later one starts from the buffer sizes that its
+  // frames and those of the two requests before it needed; not from one's that asked for more than the device could hold
+  // (`keep` false). An engine nobody tells keeps the largest it ever learned.
+  void requestEnded(bool keep);
 
   void add(EngineJob job);
   void cancel(JobId job);
@@ -212,6 +243,12 @@ class Engine {
   // Failure::Instantiation, by name).
   Failure failure(JobId job);
   std::string failureText(JobId job);
+  // The position of its first stream that ended the job, where one did: what a source over several scenes tells them by.
+  std::optional<std::uint32_t> failedAt(JobId job);
+  // The errors so far of the kind that can end a job as Impossible or Instantiation: an answer the layer's contract rules
+  // out, state the engine should have had, or a source or a loader that threw. Where none came since a job was added, what
+  // it asked for is what ended it, and another renderer may well draw it.
+  std::uint64_t faults() const { return faults_.load(); }
   // Reads the core under its lock.
   void read(const std::function<void(const Core&)>& f) const;
   // What the engine holds now (a test's check that it lets go of what nothing needs).
@@ -243,12 +280,7 @@ class Engine {
 
  private:
   friend struct EngineTestPeer;  // the trace tests' seam (tests/trace_test.cpp), outside the production interface
-  // The refusal text of the last staged copy the layer answered Wait (a test's check of what a retry presented: a
-  // stage's standing Wait names its last attempt only when the retry carries its lineage).
-  std::string lastStageRefusal() const;
-  // Calls that staged copy's room waiter as the layer may spuriously (a test's way to make a retry while no mark the
-  // layer reads has moved: the one retry whose answer the lineage changes).
-  void callLastStageWaiter();
+  std::atomic<std::uint64_t> faults_{0};
   // Product subscriptions still waiting for a callback or detachment.
   std::uint64_t productTicketsOutstanding() const { return productTickets_->registered - productTickets_->called - productTickets_->detached; }
   // Called on the stream thread after a commit's check and before its answer is posted, with the position, the attempt
@@ -259,6 +291,7 @@ class Engine {
   // the layer's figure then, before the core hears of any of them. Set before the first job is added.
   std::function<void(AttemptId, std::size_t)> onHoldDropped_;
   class Resolver;
+  class ViewsChooser;
   class Capacities;
   class FixedCapacities;
   struct UnitTrack;
@@ -279,13 +312,17 @@ class Engine {
   struct AttRt;
   struct JobRt;
   struct StreamRt;
-  struct RangeRt;
 
   struct Inbox;
+  class LettingGo;
   void post(Event e);
+  // Testing: a thread is held up for `post` after each event it posts, and a recording's for `letGo` before it lets go.
+  void slowThreads(std::chrono::microseconds post, std::chrono::microseconds letGo);
   std::uint64_t now() const;
   void learnCapacity(const graph::CapacityId& id, std::uint64_t demand);  // later instantiations read it
-  void reclaim();  // on the scheduler thread: drops what gone attempts, passed generations and committed positions held
+  // On the scheduler thread: what gone attempts, passed generations and committed positions held goes to the pool, which
+  // destroys it: that costs what the scene does, and the scheduler has every frame to serve.
+  void reclaim();
   void reapLoop();
   void reapDue();           // something an ended job may have waited for is gone: the reaper looks again
   void reapJob(JobId job);  // on the reaper's thread: lets go of an ended job, unless something of it is left
@@ -295,6 +332,7 @@ class Engine {
   void learnTiming(const Event& e);
   Estimates::Key estimateKey(const std::shared_ptr<const graph::Plan>& plan, const graph::Instance& inst,
                              std::uint32_t unit);
+  std::uint64_t planHash(const std::shared_ptr<const graph::Plan>& plan);  // under estM_
   std::uint64_t estimateOf(const Estimates::Key& k);
   void poolLoop();
   void streamLoop(StreamRt* s);
@@ -303,24 +341,49 @@ class Engine {
   void execPool(const Effect& e);
   void execStream(StreamRt& s, const Effect& e);
 
+  void doLoad(const Effect& e);
   void doInstantiate(const Effect& e, bool retry);
   gpu::RoomTicket buildInstance(const Effect& e, bool retry, Event& answer);
   void doRecord(const Effect& e);
   bool remakeForRecord(const Effect&, Event&);
   std::uint64_t growthFor(const graph::Unit& unit, gpu::Frame& frame);
+  // Makes a fresh attempt's instance with the most views a pass that fit the job's memory, or with one view where a
+  // refusal ends the job (the plan, "The composite's views per pass").
+  struct Chosen {
+    std::function<void()> undo;  // under eM_: set where memory cost it views, which its shape then keeps
+  };
+  graph::Instantiated makeWithViews(const Effect& e, const graph::InstanceContext& ctx, const Described& desc,
+                                    std::uint64_t estimate, Chosen& chosen);
   // Whether the frame budget can give one frame of the job this much, once edits are gone, and the device each of the
   // chunks it is made of.
   bool fitsAFrame(const graph::Instance& frame, JobId job) const;
+  // Whether as many such frames as the job needs at once fit the room its class can always count on. `gpuNs` is the time
+  // of one, 0 while nothing has measured it.
+  bool fitsItsFrames(std::uint64_t need, std::uint64_t gpuNs, JobId job) const;
   void registerPlacement(Req req, gpu::RoomTicket ticket = {}, bool product = false);  // empty to recheck
   static bool reclaimFreed(const gpu::Reclaimed&);  // whether this step returned non-speculative memory
-  // Under coreM_ and eM_: takes out the attempts whose instances the core is done with; the caller destroys them outside
-  // both locks, counted in dropping_ meanwhile.
-  std::vector<std::unique_ptr<AttRt>> takeGone();
+  // What is over and waits to be destroyed, outside every lock. Its memory is on its way back, so whoever finds no room
+  // takes it from the queue and destroys it (takeOver), and no wait is judged past it (settleOver). It is counted from
+  // the take to its end, by job too: a job is let go of after everything its attempts held.
+  struct Over {
+    std::vector<std::unique_ptr<AttRt>> attempts;
+    std::vector<std::shared_ptr<gpu::Product>> products;  // out of the store
+    std::vector<std::pair<JobId, std::shared_ptr<const Described>>> described;
+    std::size_t size() const { return attempts.size() + products.size() + described.size(); }
+    Over();  // these where AttRt is whole
+    ~Over();
+    Over(Over&&) noexcept;
+    Over& operator=(Over&&) noexcept;
+  };
+  Over takeGone();  // under coreM_ and eM_: the attempts whose instances the core is done with
+  Over takeOver();  // ... and everything queued. The caller destroys either
+  void destroy(Over o);
+  void settleOver();  // the scheduler: returns once nothing taken out is left to destroy
   // Under coreM_ and eM_: what the store can give up for `bytes` more of a frame of position `at`. The products it may
   // take out now, taken out if they are enough (the caller destroys them outside both locks); and whether it could be
   // enough once other frames let go of theirs.
   struct Room {
-    std::vector<std::shared_ptr<gpu::Product>> out;
+    Over out;
     bool later = false;
   };
   Room makeRoom(std::uint64_t bytes, const Where& at);
@@ -363,7 +426,13 @@ class Engine {
   void dropHolds(AttemptId att, KeptSet kept);
   // A job's failure by name from outside the core (a sink's failed I/O, a refused description): no later commit check of
   // it passes.
-  void failJob(JobId job, Failure f, const std::string& text);
+  void failJob(JobId job, Failure f, const std::string& text) { failJob(job, f, text, nullptr); }
+  void failJob(JobId job, Failure f, const std::string& text, const Effect* at);  // `at`: of the position it is about
+  // ... because a node's own code threw in this attempt, which is a fault (faults). Of an attempt already dead it is
+  // neither: the attempt's answer is dropped, and the job goes on with what replaced it.
+  void failThrown(AttemptId att, const std::string& text);
+  // A position to a person, by its description's name where it has one: "position 40 (b.pldscene, scene frame 3)".
+  std::string placeOf(JobId job, std::uint32_t stream, std::uint32_t pos) const;
   bool dead(AttemptId att) const;
   bool stopped(JobId job);  // its commits are refused from now on
   Key keyOf(const ir::Hash& h);
@@ -391,10 +460,21 @@ class Engine {
   // The pool's tasks: an edit's and every submit, which go first, then a master's, each in order of arrival. A submit is
   // short, its order was settled before it was queued, and an edit can be waiting for a master's.
   std::deque<Effect> pq_[2];
-  bool poolEmpty() const { return pq_[0].empty() && pq_[1].empty(); }  // under pM_
+  bool poolEmpty() const { return pq_[0].empty() && pq_[1].empty() && over_.empty(); }  // under pM_
   std::uint64_t rng_ = 0;
   bool poolStop_ = false;
+  std::uint32_t poolSize_ = 0;  // set before the threads start
   std::uint32_t poolBusy_ = 0;  // under pM_
+  // One thread kept for the edits (under pM_): while an edit job is live, and for the edit reserve's linger after the
+  // last one, one of them takes no master's task but a submit. A pool of one keeps none back.
+  std::uint32_t masters_ = 0;   // threads inside a master's task, a submit not counted
+  std::uint32_t edits_ = 0;     // live edit jobs
+  std::chrono::steady_clock::time_point keptUntil_{};
+  bool masterMayRun() const;
+  void editEnded();
+  // Under pM_: after the edits' tasks and before the masters'. A backlog of more batches than threads goes first, so an
+  // edit that keeps every thread busy holds what a window needs and not what the whole job has drawn.
+  std::deque<Over> over_;
   std::atomic<std::uint32_t> streamBusy_{0};
   std::uint64_t steps_ = 0;     // the scheduler's, for its reclaim
 
@@ -420,21 +500,21 @@ class Engine {
   // shot: a second render of it would then publish every view.
   static constexpr std::size_t kKeptBefore = 64;
   std::deque<std::pair<Key, Where>> keptBefore_;
-  std::map<RangeId, std::unique_ptr<RangeRt>> ranges_;
+  std::shared_ptr<Residents> residents_;
   // Lineages (gpu.h, Lineage): what a refused admission or creation handed back, presented by its retry so that the
   // layer tells a retry from an arrival (only a retry carrying its lineage can be answered Never). Kept from a Wait to
-  // the retry's grant or Never. An admission's by its unit (attempt, round, unit), dropped with its attempt; a resident
-  // range's allocation and staging by the loop's range id (each retry makes a new range object), dropped when the range
-  // retires; a derived product's by its key (each retry makes a new product).
+  // the retry's grant or Never. An admission's by its unit (attempt, round, unit), dropped with its attempt; a
+  // resident range's and its staging's by the store, with the content; a derived product's by its key (each retry makes
+  // a new product).
   std::map<std::tuple<AttemptId, std::uint32_t, std::uint32_t>, gpu::Lineage> admitLineage_;
-  std::map<RangeId, gpu::Lineage> allocLineage_, stageLineage_;
   std::map<Key, gpu::Lineage> productLineage_;
   std::vector<JobId> accepted_;  // the jobs add() took and the reaper has not yet let go of
-  std::uint32_t dropping_ = 0;   // threads destroying what they took out: attempts of a job may be among it
+  std::size_t dropping_ = 0;     // under eM_: what was taken out (Over) and is not destroyed yet
+  std::uint64_t destroyed_ = 0;  // under eM_: batches of it destroyed
+  std::condition_variable dropped_;  // on eM_: one more is
   std::map<JobId, std::string> refused_;  // jobs add() refused, by name
 
-  std::unique_ptr<Capacities> capacities_;
-  graph::FirstChooser chooser_;
+  std::shared_ptr<Capacities> capacities_;
   std::atomic<std::uint64_t> attributed_{0};
 
   std::thread scheduler_;
@@ -456,8 +536,6 @@ class Engine {
   std::set<const gpu::Frame*> placing_;  // under placeM_: frames inside their placement call
   std::uint64_t placeContended_ = 0;
   RecordTimes recordTimes_;
-  std::string lastStageRefusal_;  // under eM_
-  Req lastStageWait_;             // under eM_
   // Only an actual callback counts as called. An obsolete subscription can also detach.
   struct TicketCounts {
     std::atomic<std::uint64_t> registered{0}, called{0}, detached{0};

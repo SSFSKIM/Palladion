@@ -91,7 +91,7 @@ rhi::ResolvedPreset preview(const rhi::Caps& caps, std::uint32_t width, std::uin
   auto preset = rhi::builtinPreset("preview", dl::registry());
   if (!preset || !preset->settings) throw std::runtime_error("no built-in preview preset");
   auto& settings = *preset->settings;
-  if (settings.samples_3d != 4 || settings.view_transform != "AgX" || settings.output_transform != "sRGB")
+  if (settings.samples_3d != 4 || settings.view_transform != "AgX film" || settings.output_transform != "sRGB")
     throw std::runtime_error("preview no longer uses 4x AgX to sRGB");
   settings.output_width = width;
   settings.output_height = height;
@@ -287,7 +287,7 @@ File encode(dl::RenderDelegate& delegate, const dl::PackageFrames& package, std:
   file.clock.start();
   file.frames = dl::render_frames(delegate, package, frames, deliver, /*entity=*/false, held == Held::Reused);
   if (!sink->finish()) throw std::runtime_error(sink->error());
-  file.clock.stop();
+  file.clock.stop(sink->stats().afterFileNs);
   file.threads = rate::threads_json(threads, rate::threads());
   file.sink = sink->stats();
   rate::Encoded::span(file.clock.close, [&] { sink.reset(); });

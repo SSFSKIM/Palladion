@@ -519,6 +519,24 @@ def test_two_clients_with_different_roots_share_one_daemon_and_neither_kills_the
     assert len(typeset_entries(b_roots)) == 3
 
 
+def test_a_reply_does_not_wait_for_what_its_job_does_after_it_and_the_next_job_does(rt):
+    a, b = rt.client(), rt.client()
+    release = rt.dir / "release"
+    a.call("test.hold_after", str(release).encode(), deadline=WAIT)  # returns while the worker is held
+    wait_for(lambda: (rt.dir / "release.started").exists(), "what the job left for later to start")
+    queued, started = [], []
+    b.progress = lambda what, ahead: (queued if what == "queued" else started).append(ahead)
+    t, out = in_thread(b.call, "test.echo", b"next", deadline=WAIT)
+    wait_for(lambda: queued, "the next job to be queued")
+    time.sleep(0.2)
+    assert queued == [1] and not started and not out
+    release.touch()
+    t.join(WAIT)
+    assert out[0].payload == b"next"
+    # What it throws is only the log's.
+    assert "job test.hold_after, after its reply: test.hold_after was released" in rt.log.read_text()
+
+
 def test_a_hanging_job_ends_with_the_daemon_restarted_and_the_next_job_served(rt):
     holder, a, b = rt.client(rt.roots("h")), rt.client(rt.roots("a")), rt.client(rt.roots("b"))
     b_roots = b.roots
@@ -2100,6 +2118,29 @@ def test_the_start_line_names_the_limit_in_force_and_its_source(rt, monkeypatch,
     c, line = started_by_client(rt, monkeypatch, value, *args)
     assert line.endswith(want), line
     c.stop()
+
+
+def test_the_frame_loop_alone_has_a_daemon_of_its_own(rt, monkeypatch):
+    """One build and one runtime directory: $PALLADION_FRAME_PATH=loop has a daemon of its own, every other value shares
+    one, and each says in its log which it is."""
+    monkeypatch.setenv("PALLADION_RUNTIME_DIR", str(rt.dir))
+    clients = {}
+    for path in ("", "present", "loop"):
+        monkeypatch.setenv("PALLADION_FRAME_PATH", path)
+        c = clients[path] = Client(roots=rt.roots(path or "unset"), daemon=DAEMON, daemon_args=("--test-jobs",), report=lambda _: None)
+        c.connect()
+        assert c.socket.name == f"palladiond-{'loop-' if path == 'loop' else ''}{c.build_id[:32]}.sock"
+        log = c.socket.with_name(c.socket.name + ".log").read_text(errors="replace")
+        [line] = [x for x in log.splitlines() if f"palladiond[{c.pid}]: serving build {c.build_id} at {c.socket}, " in x]
+        assert line.endswith(f", frame path {path if path == 'loop' else 'each request\'s'}"), line
+    assert clients["present"].pid == clients[""].pid != clients["loop"].pid
+    monkeypatch.setenv("PALLADION_FRAME_PATH", "fast")
+    with pytest.raises(DaemonError, match="PALLADION_FRAME_PATH=fast names no renderer"):
+        Client(roots=rt.roots("other"), daemon=DAEMON)
+    with pytest.raises(DaemonError, match="PALLADION_FRAME_PATH=fast names no renderer.*the daemon was not started"):
+        Client(roots=rt.roots("other"), daemon=DAEMON, socket=rt.dir / "other.sock", report=lambda _: None).connect()
+    for c in clients.values():
+        c.stop()
 
 
 @pytest.mark.parametrize("value", ["5m", "-1", " 300", "1e3", "9999999999", "7" * 5000])

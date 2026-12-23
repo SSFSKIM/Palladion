@@ -71,7 +71,7 @@ from palladion.theme.default import current_theme
 from . import guards
 from . import manim_math as mm
 from .frame import add, add_column, affine_vector, linear_of, map_rows
-from .handle import Mobject
+from .handle import Mobject, _guard_edit
 from .membership import is_item_group, member_read, owner_of, scene_affine, to_scene
 from .placement import _EXPRESSION_PATH, _stack
 from . import stepping as _stepping
@@ -89,9 +89,7 @@ _NONE3 = (None, None, None)
 
 def _identity(node) -> bool:
     """Whether the node's linear part is the identity: its base, the frame's in a baked call."""
-    return all(not is_expr(a) and a == b
-               for a, b in zip((*node.current("rotation"), node.current("angle"), *node.current("scale")),
-                               (0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0), strict=True))
+    return node.is_unturned()
 
 
 def _equal_2d(p0: np.ndarray, p1: np.ndarray, atol: float) -> np.ndarray:
@@ -278,16 +276,13 @@ class VMobject(VectorFamily, Mobject):
                    node.stored("rotation"), node.stored("scale"))
             if held is not None and all(x is y for x, y in zip(held[0], key)):
                 return held[1]
-        T, c = [], np.zeros(3)
-        for i, v in enumerate(node.base("translation")):
-            e, c[i] = split_constant(v)
-            T.append(e)
+        T, c = zip(*map(split_constant, node.base("translation")))
         A = self._pts
         if not _identity(node):
             A = map_rows(A, linear_of(node))
-        if c.any():
+        if any(c):
             A = map_rows(A, None, c)
-        result = A, tuple(T)
+        result = A, T
         if "_cut_view" in self.__dict__:
             self._cut_view = key, result
         return result
@@ -334,8 +329,6 @@ class VMobject(VectorFamily, Mobject):
         """Points as they read (the node's constant transform applied) become the path's
         own. A layout container's item keeps its node's transform (its offset from the
         slot): the points are written back through it."""
-        from .handle import _guard_edit
-
         _guard_edit(self)
         value = self._admit(value)
         if self._in_layout():
@@ -377,18 +370,18 @@ class VMobject(VectorFamily, Mobject):
                         f"(`{name}(..., expression_points=True)`)")
 
     def _refuse_captured(self, exprs) -> None:
-        seen: set[int] = set()
-        for e in exprs:
-            if id(e) in seen:
-                continue
-            seen.add(id(e))
-            for leaf in X.leaves(e):
-                if leaf.op == fb.ExprOp.Read and getattr(leaf.owner, "captured", False):
-                    raise TypeError(f"{type(self).__name__}: the path's base state (a control point, or its "
-                                    f"translation) would read {leaf.owner!r}, a captured read "
-                                    "(the state at a clip's start). A captured read belongs to a clip's expression "
-                                    "(`.animate`, a progress clip); a path's points are base values and take live "
-                                    "reads: read the other object through `mob.live`, or without captured=True")
+        def captured(e) -> bool:
+            return e.op == fb.ExprOp.Read and getattr(e.owner, "captured", False)
+
+        if not any(map(captured, X.nodes(exprs))):
+            return
+        for leaf in X.leaves(*exprs):
+            if leaf.op == fb.ExprOp.Read and getattr(leaf.owner, "captured", False):
+                raise TypeError(f"{type(self).__name__}: the path's base state (a control point, or its "
+                                f"translation) would read {leaf.owner!r}, a captured read "
+                                "(the state at a clip's start). A captured read belongs to a clip's expression "
+                                "(`.animate`, a progress clip); a path's points are base values and take live "
+                                "reads: read the other object through `mob.live`, or without captured=True")
 
     @property
     def _T(self) -> tuple:
@@ -490,8 +483,6 @@ class VMobject(VectorFamily, Mobject):
         return out.view(Vector)
 
     def _lower_to_node(self) -> None:
-        from .handle import _guard_edit
-
         _guard_edit(self)
         node = self.node
         verbs, points = self._lower()
@@ -1062,6 +1053,9 @@ class VMobject(VectorFamily, Mobject):
                    np.sum(self._length_pieces(curves[0][4 * n:4 * (n + 1)], sample_points)))
 
     def _curve_lengths(self, a: np.ndarray, sample_points: int | None = None) -> list:
+        if type(self)._length_pieces is VMobject._length_pieces and a.dtype == np.float64:
+            pieces = mm.length_pieces(a[:len(a) // 4 * 4].reshape(-1, 4, 3), 10 if sample_points is None else sample_points)
+            return [np.sum(p) for p in pieces]
         return [np.sum(self._length_pieces(a[4 * n:4 * (n + 1)], sample_points)) for n in range(len(a) // 4)]
 
     def point_from_proportion(self, alpha: float):

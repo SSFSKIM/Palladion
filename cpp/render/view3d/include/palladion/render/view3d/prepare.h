@@ -3,8 +3,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <vector>
 
+#include "palladion/render/exprnodes/layout.h"
 #include "palladion/render/view3d/resources.h"
 #include "palladion/scene/description.h"
 
@@ -56,9 +58,18 @@ struct PreparedView {
   std::vector<DrawRecord> records;
 
   // Geometry and entity indices never depend on sorting, batching or skipping empty outlines.
-  std::vector<ir::Hash> meshes;                // one per mesh draw, including repeated hashes
-  std::vector<std::uint32_t> opaque, translucent;  // original mesh draw indices
-  std::vector<std::uint32_t> entities;         // mesh draws, then one slot per card Draw2
+  std::vector<ir::Hash> meshes;                // one per 3D draw, including repeated hashes; none (zero) for a surface
+  std::vector<std::uint32_t> opaque, translucent;  // original 3D draw indices, those with triangles
+  // The draws of surfaces given as a formula, but not those with an empty grid: element i of the view's list of
+  // engine.expr_surface products is surfaces[i]'s, in the form this layout describes. Ascending by draw.
+  struct Surface {
+    std::uint32_t draw;
+    exprnodes::StreamsLayout layout;
+    std::uint32_t indices() const { return layout.cells * expr::abi::kCellIndices; }  // of one step
+  };
+  std::vector<Surface> surfaces;
+  const Surface* surface(std::uint32_t draw) const;  // null for a mesh or an empty grid
+  std::vector<std::uint32_t> entities;         // 3D draws, then one slot per card Draw2
   std::vector<std::uint8_t> double_sided;      // per draw, always true for cards
   bool mirrored(std::uint32_t step, std::uint32_t draw) const {
     return records[std::size_t(step) * record_count + draw].meta[1] != 0;
@@ -73,8 +84,27 @@ struct PreparedView {
   std::vector<std::uint32_t> words;
 };
 
+// Where a mesh draw's surface is at the two ends of a part of the shutter, from where step `at` shows it:
+// motion.slang's DrawMotion. Rows of what is added to x, y and 1 (its End); all zero for one that stands still.
+struct DrawMotion {
+  float end[2][3][4]{};
+};
+static_assert(sizeof(DrawMotion) == 96);
+// One for each of the scene's draws and then of its cards, in px of the frame. `from` and `to` are steps.
+std::vector<DrawMotion> prepare_motion(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height,
+                                       std::uint32_t at, std::uint32_t from, std::uint32_t to);
+
+// Where the points of a draw are at the two ends, for one whose points themselves change: shape.slang's Ends, rows of
+// (x px, y px, 1) times w.
+struct DrawEnds {
+  float end[2][3][4]{};
+};
+static_assert(sizeof(DrawEnds) == 96);
+std::vector<DrawEnds> prepare_ends(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, std::span<const std::uint32_t> draws,
+                                   std::uint32_t from, std::uint32_t to);
+
 // A validated N1 description and its preset. Resources are read only for card paths.
-// Throws std::invalid_argument on unsupported geometry (including kernels), a bad path,
+// Throws std::invalid_argument on a surface whose leaves disagree with the shutter, a bad path,
 // or a view exceeding the shader's limits.
 PreparedView prepare_view(const scene::FrameDescription&, const schema::PresetSettingsT&, const ResourceFn&);
 

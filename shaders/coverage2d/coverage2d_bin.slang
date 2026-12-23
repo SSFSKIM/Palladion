@@ -1,0 +1,664 @@
+// N5 G.2 front passes. Port of G2's integer grid; see bin_layout.h
+// for the hand-off to P6 and bin.cpp for the admission proof.
+#include "coverage2d_bin_float.slang"
+#include "../../cpp/render/coverage2d/include/palladion/render/coverage2d/bin_layout.h"
+struct BinPush {
+  uint* constants;
+  uint* draws;
+  uint* paths;  // a draw names its own by its first word
+  uint* work;
+  uint* report;
+  uint first;
+  uint count;
+};
+[[vk::push_constant]] ConstantBuffer<BinPush> pc;
+
+#define gWork pc.work
+#define gDraws pc.draws
+#define gCtr pc.report
+
+#include "coverage2d_grid.slang"
+uint cU(uint i) { return pc.constants[i]; }
+int cI(uint i) { return int(cU(i)); }
+float cF(uint i) { return asfloat(cU(i)); }
+uint regOff(uint r) { return cU(C_REG+2u*r); }
+uint regCap(uint r) { return cU(C_REG+2u*r+1u); }
+uint at(uint r,uint stride,uint k,uint word) { return regOff(r)+k*stride+word; }
+uint found(uint index) { return K_PAIRS+2u*index+1u; }
+uint actual(uint index) { return gCtr[found(index)]; }
+uint promise(uint index) { return cU(C_PROMISE+index); }
+void fail(uint stage) { InterlockedOr(gCtr[K_ERROR+stage],1u); }
+bool stopped(uint stage) {
+  for (uint i=0; i<stage; ++i) if (gCtr[K_ERROR+i] != 0u) return true;
+  return false;
+}
+void put(uint stage,uint index,uint n) {
+  gCtr[found(index)] = n;
+  if (n > promise(index)) fail(stage);
+}
+void largest(uint stage,uint index,uint n) {
+  InterlockedMax(gCtr[found(index)],n);
+  if (n > promise(index)) fail(stage);
+}
+uint increase(uint stage,uint index,uint n) {
+  uint base;
+  InterlockedAdd(gCtr[found(index)],n,base);
+  if (base+n > promise(index)) fail(stage);
+  return base;
+}
+float2 apply(uint db, float2 p) {
+  float x = p.x-asfloat(gDraws[db+6]), y = p.y-asfloat(gDraws[db+7]);
+  return float2(asfloat(gDraws[db+2])*x + asfloat(gDraws[db+4])*y + asfloat(gDraws[db+8]),
+                asfloat(gDraws[db+3])*x + asfloat(gDraws[db+5])*y + asfloat(gDraws[db+9]));
+}
+uint* path_of(uint db) { return pc.paths + gDraws[db+1]; }
+
+float fminp(float a, float b) { return (b < a) ? b : a; }  // std::min(a, b)
+float fmaxp(float a, float b) { return (a < b) ? b : a; }  // std::max(a, b)
+int tile_of(float v, int n) {  // floor(v / 16), clamped to [-1, n]
+  float t = floor(v * 0.0625f);
+  if (!(t >= 0.0f)) return -1;
+  if (t >= float(n)) return n;
+  return int(t);
+}
+
+// P0 (a thread per draw): its tiles (the path's local bounds through the transform, grown by the margin); its
+// verbs, path tiles and tile rows (DRAWX words 4-6, P1 turns them into bases)
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void binDraws(uint3 tid : SV_DispatchThreadID) {
+  if (tid.x >= pc.count) return;
+  const uint d = pc.first+tid.x;
+  if (d == 0u) {
+    for (uint i=0; i<K_PAIRS; ++i) gCtr[i] = 0u;
+    for (uint j=0; j<B_COUNT; ++j) {
+      gCtr[found(j)-1u] = promise(j);
+      if (j > B_CLEARED) gCtr[found(j)] = 0u;
+    }
+    if (cU(C_ND) == 0u) gCtr[found(B_POINTS)] = 0u;
+    gWork[regOff(R_DENSE)] = gCtr[K_HARD] = 0u;
+    gWork[regOff(R_DENSE)+1u] = gWork[regOff(R_DENSE)+2u] = 1u;
+    gCtr[K_HARD+1u] = gCtr[K_HARD+2u] = 1u;
+  }
+  if (d < regCap(R_PT)) {
+    gWork[at(R_PT,G2_PT_WORDS,d,0u)] = 0u;
+    gWork[at(R_PT,G2_PT_WORDS,d,1u)] = 0u;
+  }
+  if (d < regCap(R_TCNT)) gWork[regOff(R_TCNT)+d] = 0u;
+  // Each high water mark has one writer, the lane completing that
+  // range. P1 checks them after the pass boundary, not a subgroup race.
+  if (d+1u == max(regCap(R_PT),regCap(R_TCNT)))
+    gCtr[found(B_CLEARED)] = 2u*min(d+1u,regCap(R_PT))+min(d+1u,regCap(R_TCNT));
+  if (d >= cU(C_ND)) return;
+  const int TX = cI(C_TX), TY = cI(C_TY);
+  uint db = d * G2_DRAW_WORDS;
+  uint* path = path_of(db);
+  float lx0 = asfloat(path[2]), ly0 = asfloat(path[3]);
+  float lx1 = asfloat(path[4]), ly1 = asfloat(path[5]);
+  float2 c0 = apply(db, float2(lx0, ly0)), c1 = apply(db, float2(lx1, ly0));
+  float2 c2 = apply(db, float2(lx0, ly1)), c3 = apply(db, float2(lx1, ly1));
+  float x0 = fminp(fminp(c0.x, c1.x), fminp(c2.x, c3.x)), x1 = fmaxp(fmaxp(c0.x, c1.x), fmaxp(c2.x, c3.x));
+  float y0 = fminp(fminp(c0.y, c1.y), fminp(c2.y, c3.y)), y1 = fmaxp(fmaxp(c0.y, c1.y), fmaxp(c2.y, c3.y));
+  float mag = fmaxp(fmaxp(fmaxp(abs(x0), abs(x1)), fmaxp(abs(y0), abs(y1))), fmaxp(abs(asfloat(gDraws[db+8])), abs(asfloat(gDraws[db+9]))));
+  float margin = 1.0f + mag * 1.52587890625e-05f;  // 2^-16
+  int ta = tile_of(x0 - margin, TX), tb = tile_of(x1 + margin, TX);
+  int tc = tile_of(y0 - margin, TY), te = tile_of(y1 + margin, TY);
+  int tx0 = max(ta, 0), tx1 = min(tb, TX - 1), ty0 = max(tc, 0), ty1 = min(te, TY - 1);
+  uint bw = 0u, bh = 0u, nv = 0u;
+  if (tx0 <= tx1 && ty0 <= ty1) {
+    bw = uint(tx1 - tx0 + 1);
+    bh = uint(ty1 - ty0 + 1);
+    nv = path[0];
+  } else {
+    tx0 = 0;
+    ty0 = 0;
+  }
+  uint xb = at(R_DRAWX, G2_DX_WORDS, d, 0u);
+  gWork[xb] = uint(tx0);
+  gWork[xb + 1u] = uint(ty0);
+  gWork[xb + 2u] = bw;
+  gWork[xb + 3u] = bh;
+  gWork[xb + 4u] = nv;
+  gWork[xb + 5u] = bw * bh;
+  gWork[xb + 6u] = bh;
+  gWork[xb + 7u] = 0u;
+  if (d+1u == cU(C_ND)) gCtr[found(B_POINTS)] = 4u*(d+1u);
+}
+
+// P1/P4: G2_SCAN_LOADS items per lane, one group per scan. No assumption about
+// subgroup width or the mapping between lanes and subgroup invocations: each
+// lane adds up the lanes before it in its sixteen, then the sixteens before.
+// (A doubling scan takes eight rounds of two barriers for the same.)
+groupshared uint3 sums[G2_SCAN], sixteens[16];
+uint3 group_exclusive3(uint3 v, uint lid, out uint3 total) {
+  sums[lid] = v;
+  GroupMemoryBarrierWithGroupSync();
+  const uint row = lid>>4, col = lid&15u;
+  uint3 before = uint3(0u);
+  [ForceUnroll] for (uint c=0u; c<15u; ++c) {
+    const uint3 w = sums[16u*row+c];
+    if (c < col) before += w;
+  }
+  if (col == 15u) sixteens[row] = before+v;
+  GroupMemoryBarrierWithGroupSync();
+  total = uint3(0u);
+  [ForceUnroll] for (uint r=0u; r<16u; ++r) {
+    const uint3 w = sixteens[r];
+    if (r < row) before += w;
+    total += w;
+  }
+  return before;
+}
+
+[shader("compute")]
+[numthreads(G2_SCAN, 1, 1)]
+void binPrep(uint lid : SV_GroupIndex) {
+  if (actual(B_POINTS) > promise(B_POINTS) || actual(B_CLEARED) > promise(B_CLEARED)) {
+    if (lid == 0u) fail(0);
+    return;
+  }
+  uint blocks = 0u;
+  const uint nd = cU(C_ND);
+  uint3 carry = uint3(0u, 0u, 0u);
+  for (uint c0 = 0u; c0 < nd; c0 += G2_BLOCK) {  // the bound is a constant: every thread runs every step
+    ++blocks;
+    const uint d0 = c0 + G2_SCAN_LOADS * lid;
+    uint3 v[G2_SCAN_LOADS];
+    uint3 sum = uint3(0u, 0u, 0u);
+    [ForceUnroll] for (uint k = 0u; k < G2_SCAN_LOADS; ++k) {
+      v[k] = uint3(0u, 0u, 0u);
+      if (d0 + k < nd) {
+        uint xb = at(R_DRAWX, G2_DX_WORDS, d0 + k, 4u);
+        v[k] = uint3(gWork[xb], gWork[xb + 1u], gWork[xb + 2u]);
+      }
+      sum += v[k];
+    }
+    uint3 total;
+    uint3 base = carry + group_exclusive3(sum, lid, total);
+    [ForceUnroll] for (uint k = 0u; k < G2_SCAN_LOADS; ++k) {
+      if (d0 + k < nd) {
+        uint xb = at(R_DRAWX, G2_DX_WORDS, d0 + k, 4u);
+        gWork[xb] = base.x;
+        gWork[xb + 1u] = base.y;
+        gWork[xb + 2u] = base.z;
+      }
+      base += v[k];
+    }
+    carry += total;
+    GroupMemoryBarrierWithGroupSync();  // the next step's scan rewrites the shared words this one read
+  }
+  if (lid == 0u) {
+    put(1,B_VERBS,carry.x);
+    put(1,B_TILES,carry.y);
+    put(1,B_ROWS,carry.z);
+    put(1,B_PREP_DEPTH,blocks);
+    if (carry.y > regCap(R_PT)) fail(1);
+  }
+}
+
+// the draw whose records (base word `word` of DRAWX, ascending) hold record g: the last base <= g
+uint draw_of(uint g, uint word) {
+  uint lo = 0u, hi = cU(C_ND) - 1u;
+  [MaxIters(32)] for (uint it = 0u; it < 32u && lo < hi; ++it) {
+    uint mid = (lo + hi + 1u) >> 1;
+    if (gWork[at(R_DRAWX, G2_DX_WORDS, mid, word)] <= g) lo = mid;
+    else hi = mid - 1u;
+  }
+  return lo;
+}
+
+// ---------------------------------------------------------------- FXP's grid (g1_fxp.slang, strips_fxp.cpp)
+// nearbyint (ties to even, the sign of zero kept) of v
+float rne(float v) {
+  float f = floor(v), d = v - f;
+  float r = d > 0.5f ? f + 1.0f : (d < 0.5f ? f : ((f - 2.0f * floor(0.5f * f)) == 0.0f ? f : f + 1.0f));
+  if (r == 0.0f) r = asfloat(asuint(v) & 0x80000000u);
+  return r;
+}
+float4 bandO() { return float4(cF(C_BANDO), cF(C_BANDO + 1u), cF(C_BANDO + 2u), cF(C_BANDO + 3u)); }
+float4 bandI() { return float4(cF(C_BANDI), cF(C_BANDI + 1u), cF(C_BANDI + 2u), cF(C_BANDI + 3u)); }
+bool in_o(float4 o, float x, float y) { return x >= o.x && x <= o.z && y >= o.y && y <= o.w; }
+
+static const uint kClipOut = 0u, kClipDrop = 1u, kClipSplit = 2u;
+
+uint clip_node(float4 g, out float4 out_seg) {
+  float4 o = bandO(), v = bandI();
+  out_seg = g;
+  if (in_o(o, g.x, g.y) && in_o(o, g.z, g.w)) return kClipOut;
+  float ymn = fminp(g.y, g.w), ymx = fmaxp(g.y, g.w), xmn = fminp(g.x, g.z), xmx = fmaxp(g.x, g.z);
+  if (!(ymx >= v.y) || !(ymn <= v.w)) return kClipDrop;
+  if (!(xmn <= v.z)) return kClipDrop;
+  if (!(xmx >= v.x)) {
+    out_seg = float4(-2.0f, fminp(fmaxp(g.y, o.y), o.w), -2.0f, fminp(fmaxp(g.w, o.y), o.w));
+    return kClipOut;
+  }
+  return kClipSplit;
+}
+
+// ---------------------------------------------------------------- binning one snapped segment
+static const uint kModeCount = 0u, kModePlace = 1u;
+static const gc kTG = gc(G2_TILE_GRID);  // grid units a tile
+
+struct Bin {
+  uint mode;
+  int tx0, ty0, bw, bh;
+  uint ptb;
+  uint steps, rows, incidences, cursor;
+  // The layout, read once: after a store the compiler would read it again.
+  uint segs, cap;
+  int TX, TY;
+  uint stage() { return mode == kModeCount ? 2u : 5u; }
+
+  uint pt_word(int r, int c, uint w) { return ptb + G2_PT_WORDS*uint((r - ty0) * bw + (c - tx0)) + w; }
+
+  [mutating] void grid_segment(int4 s) {
+    Edge e = edge_of(s);
+    const gc ymin = e.yt, ymax = e.yt + e.dy;
+    const int rlast = ty0 + bh - 1, clast = tx0 + bw - 1;
+    int r0 = int(max(gtile(ymin-1), gc(ty0)));  // first_closed_tile
+    int r1 = int(min(gtile(ymax), gc(rlast)));
+    for (int r = r0; r <= r1 && r < TY; ++r) {
+      rows++;
+      gc lo, hi, den;
+      if (!x_in_band(e, gc(r) * kTG, gc(r + 1) * kTG, lo, hi, den)) continue;
+
+      int c0 = int(max(floor_tiles(lo-1, den), gc(tx0)));
+      int c1 = int(min(floor_tiles(hi, den), gc(clast)));
+      for (int c = c0; c <= c1 && c < TX; ++c) {
+        incidences++;
+        if (mode == kModeCount) {
+          InterlockedAdd(gWork[pt_word(r, c, 0u)], 1u);
+        } else {
+          uint slot;
+          InterlockedAdd(gWork[pt_word(r, c, 1u)], 1u, slot);
+          if (slot >= gWork[pt_word(r,c,0u)]) {
+            fail(5);
+            continue;
+          }
+          slot += gWork[pt_word(r, c, 3u)];
+          cursor = max(cursor,slot+1u);
+          if (slot < cap) {
+            uint sb = segs + G2_SEG_WORDS*slot;
+            gWork[sb] = uint(s.x);
+            gWork[sb + 1u] = uint(s.y);
+            gWork[sb + 2u] = uint(s.z);
+            gWork[sb + 3u] = uint(s.w);
+          } else {
+            fail(5);
+          }
+        }
+      }
+    }
+    if (mode != kModeCount || e.dy <= gc(0)) return;
+    int q0 = int(max(gtile(ymin + kTG - gc(1)), gc(ty0)));
+    int q1 = int(min(gtile(ymax - gc(1)), gc(rlast)));
+    for (int r = q0; r <= q1 && r < TY; ++r) {
+      rows++;
+      gc top = gc(r) * kTG;
+
+      int64_t Q = mul32(e.xt, e.dy) + mul32(top - e.yt, e.dx);
+      int64_t t = floor_tiles(Q, e.dy) + 1;
+
+      if (t < gc(tx0)) t = gc(tx0);
+      if (t > gc(clast)) continue;
+      InterlockedAdd(gWork[pt_word(r, int(t), 1u)], uint(e.dir));
+    }
+  }
+
+  [mutating] void out_part(float4 g) {
+    const float S = float(G2_GRID);
+    float X0 = rne(g.x * S), Y0 = rne(g.y * S), X1 = rne(g.z * S), Y1 = rne(g.w * S);
+    if (X0 == X1 && Y0 == Y1) return;
+    grid_segment(int4(int(X0), int(Y0), int(X1), int(Y1)));
+  }
+
+  // Depth-first midpoint traversal. As in admission at most four
+  // straddling intervals split at a level. One bit per ancestor.
+  [mutating] void float_segment(float4 g) {
+    uint bits = 0u, depth = 0u;
+    for (uint guard=0; guard<1u+8u*G2_CLIP_DEPTH; ++guard) {
+      float4 s = g;
+      steps += 1u+depth;
+      for (uint i=0; i<depth; ++i) {
+        float2 mid = .5f*s.xy + .5f*s.zw;
+        s = ((bits >> i)&1u)==0u ? float4(s.xy,mid) : float4(mid,s.zw);
+      }
+      float4 os;
+      uint action = clip_node(s,os);
+      if (action == kClipSplit) {
+        if (depth == G2_CLIP_DEPTH) break;
+        bits &= ~(1u << depth);
+        ++depth;
+        continue;
+      }
+      if (action == kClipOut) out_part(os);
+      while (depth > 0u) {
+        if ((bits & (1u<<(depth-1u))) == 0u) break;
+        --depth;
+        ++steps;
+      }
+      if (depth == 0u) return;
+      bits |= 1u << (depth-1u);
+    }
+    fail(stage());
+  }
+};
+
+struct Curve {
+  float2 q[4];
+};
+
+bool finite2(float2 p) { return !(isnan(p.x) || isinf(p.x) || isnan(p.y) || isinf(p.y)); }
+
+float curve_steps(Curve c, uint npts, float tol) {
+  for (uint i = 0u; i < npts; ++i)
+    if (!finite2(c.q[i])) return asfloat(0x7fc00000u);
+  float v;
+  if (npts == 3u) {
+    float dx = (c.q[0].x - 2.0f * c.q[1].x) + c.q[2].x, dy = (c.q[0].y - 2.0f * c.q[1].y) + c.q[2].y;
+    v = sqrt_rn(divide(sqrt_rn(dx * dx + dy * dy) * 0.25f, tol));
+  } else {
+    float ax = (c.q[0].x - 2.0f * c.q[1].x) + c.q[2].x, ay = (c.q[0].y - 2.0f * c.q[1].y) + c.q[2].y;
+    float bx = (c.q[1].x - 2.0f * c.q[2].x) + c.q[3].x, by = (c.q[1].y - 2.0f * c.q[2].y) + c.q[3].y;
+    float m = sqrt_rn(fmaxp(ax * ax + ay * ay, bx * bx + by * by));
+    v = sqrt_rn(divide(m * 0.75f, tol));
+  }
+  return max(1.0f, ceil(v));
+}
+
+float2 eval_curve(Curve c, uint npts, float t) {
+  float mt = 1.0f - t;
+  if (npts == 3u) {
+    float a = mt * mt, b = (2.0f * mt) * t, cc = t * t;
+    return float2((a * c.q[0].x + b * c.q[1].x) + cc * c.q[2].x, (a * c.q[0].y + b * c.q[1].y) + cc * c.q[2].y);
+  }
+  float a = (mt * mt) * mt, b = ((3.0f * mt) * mt) * t, cc = ((3.0f * mt) * t) * t, d = (t * t) * t;
+  return float2(((a * c.q[0].x + b * c.q[1].x) + cc * c.q[2].x) + d * c.q[3].x,
+                ((a * c.q[0].y + b * c.q[1].y) + cc * c.q[2].y) + d * c.q[3].y);
+}
+
+bool outside_view(Curve q, uint npts) {
+  float vx0 = -1.0, vy0 = -1.0, vx1 = float(cU(C_WA) + 1u), vy1 = float(cU(C_HA) + 1u);
+  bool l = true, r = true, t = true, b = true;
+  for (uint i = 0u; i < npts; ++i) {
+    l = l && q.q[i].x < vx0;
+    r = r && q.q[i].x > vx1;
+    t = t && q.q[i].y < vy0;
+    b = b && q.q[i].y > vy1;
+  }
+  return l || r || t || b;
+}
+
+bool lessp(float2 a, float2 b) { return a.x < b.x || (a.x == b.x && a.y < b.y); }
+// the denormal rule 2 (src/denorm.h): a coordinate below 2^-100 px in magnitude compares as 0
+float2 tiny_to_zero(float2 v) {
+  const float t = asfloat(0x0D800000u);  // 2^-100
+  return float2(abs(v.x) < t ? 0.0f : v.x, abs(v.y) < t ? 0.0f : v.y);
+}
+
+Curve points_of(uint db, uint* path, uint vb, uint np) {
+  Curve c;
+  c.q[2] = c.q[3] = float2(0,0);
+  for (uint i=0; i<np; ++i) {
+    uint p = path[1]+2u*(i==0u ? path[vb+1] : path[vb+2]+i-1u);
+    c.q[i] = apply(db,float2(asfloat(path[p]),asfloat(path[p+1])));
+  }
+  return c;
+}
+Curve reversed(Curve c, uint np) {
+  Curve r = c;
+  for (uint j=0; j<np; ++j) r.q[j] = c.q[np-1u-j];
+  return r;
+}
+
+// P2, first half (a thread per verb): how many chords it takes, and a record
+// for each. A lane a chord then does the walk, here and in P5: with a lane a
+// verb both passes took as long as the frame's longest curve. The host
+// certifies that every admitted curve fits a single leaf (at most 4096
+// chords).
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void binCurves(uint3 tid : SV_DispatchThreadID) {
+  if (tid.x >= pc.count || stopped(2)) return;
+  const uint g = pc.first+tid.x;
+  if (g >= actual(B_VERBS)) return;
+  const uint d = draw_of(g,4u), db = d*G2_DRAW_WORDS;
+  uint* path = path_of(db);
+  const uint vb = G2_HEADER + G2_VERB_WORDS*(g-gWork[at(R_DRAWX,G2_DX_WORDS,d,4u)]), np = path[vb];
+  uint chords = 1u, rev = 0u;
+  if (np > 2u) {
+    const Curve cp = points_of(db,path,vb,np);
+    if (!outside_view(cp,np)) {
+      for (uint i=0; i<np; ++i) {
+        float2 f = tiny_to_zero(cp.q[i]), r = tiny_to_zero(cp.q[np-1u-i]);
+        if (lessp(r,f)) { rev = 1u; break; }
+        if (lessp(f,r)) break;
+      }
+      Curve q = cp;
+      if (rev != 0u) q = reversed(cp,np);
+      const float k = curve_steps(q,np,cF(C_TOL));
+      if (!(k <= 4096.0f)) {
+        largest(2,B_CHORDS+1,0xffffffffu);
+        return;
+      }
+      chords = uint(k);
+    }
+  }
+  largest(2,B_CHORDS+1,chords);
+  const uint base = increase(2,B_CHORDS,chords);
+  if (base+chords > regCap(R_CHORD)) {
+    fail(2);
+    return;
+  }
+  for (uint j=0; j<chords; ++j) {
+    const uint c = at(R_CHORD,G2_CHORD_WORDS,base+j,0u);
+    gWork[c] = vb;
+    gWork[c+1u] = d;
+    gWork[c+2u] = j|(chords<<13)|(rev<<26);
+  }
+}
+
+float2 end_of(Curve cp, Curve q, uint np, uint j, uint chords, bool rev) {
+  if (j == 0u) return cp.q[0];
+  if (j == chords) return cp.q[np-1];
+  return eval_curve(q,np,divide(float(rev ? chords-j : j),float(chords)));
+}
+void run_chord(uint i, uint mode) {
+  const uint c = at(R_CHORD,G2_CHORD_WORDS,i,0u);
+  const uint vb = gWork[c], d = gWork[c+1u], w = gWork[c+2u];
+  const uint j = w&8191u, chords = (w>>13)&8191u;
+  const bool rev = (w>>26) != 0u;
+  const uint xb = at(R_DRAWX,G2_DX_WORDS,d,0u), db = d*G2_DRAW_WORDS;
+  uint* path = path_of(db);
+  const uint np = path[vb];
+  const Curve cp = points_of(db,path,vb,np);
+  Curve q = cp;
+  if (rev) q = reversed(cp,np);
+  Bin bin;
+  bin.mode = mode;
+  bin.tx0 = int(gWork[xb]);
+  bin.ty0 = int(gWork[xb+1]);
+  bin.bw = int(gWork[xb+2]);
+  bin.bh = int(gWork[xb+3]);
+  bin.ptb = regOff(R_PT)+G2_PT_WORDS*gWork[xb+5];
+  bin.segs = regOff(R_SEGT);
+  bin.cap = regCap(R_SEGT);
+  bin.TX = cI(C_TX);
+  bin.TY = cI(C_TY);
+  bin.rows = bin.incidences = bin.cursor = 0u;
+  bin.steps = 1u;
+  const float2 a = end_of(cp,q,np,j,chords,rev), b = end_of(cp,q,np,j+1u,chords,rev);
+  if (any(a != b)) bin.float_segment(float4(a,b));
+  const uint n = mode == kModeCount ? B_COUNT_STEPS : B_PLACE_STEPS;
+  const uint stage = bin.stage();
+  increase(stage,n,bin.steps); largest(stage,n+1,bin.steps);
+  increase(stage,n+2,bin.rows); largest(stage,n+3,bin.rows);
+  increase(stage,n+4,bin.incidences); largest(stage,n+5,bin.incidences);
+  if (mode == kModePlace) largest(stage,B_SEG_CURSOR,bin.cursor);
+}
+
+// P2, second half (a thread per chord). Its lanes also see their own pass's
+// error word: then the frame is refused, whichever of them stop.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void binCount(uint3 tid : SV_DispatchThreadID) {
+  if (tid.x >= pc.count || stopped(3)) return;
+  uint g = pc.first+tid.x;
+  if (g < actual(B_CHORDS)) run_chord(g,kModeCount);
+}
+
+// ---------------------------------------------------------------- P3
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void binRows(uint3 tid : SV_DispatchThreadID) {
+  if (tid.x >= pc.count || stopped(3)) return;
+  const uint g = tid.x+pc.first;
+  const bool live = g < actual(B_ROWS);
+  const int TX = cI(C_TX);
+  uint d = 0u, xb = 0u, ptb = 0u, rule = 0u, solid = 1u;
+  int tx0 = 0, ty0 = 0, bw = 0, r = 0;
+  if (live) {
+    d = draw_of(g, 6u);
+    xb = at(R_DRAWX, G2_DX_WORDS, d, 0u);
+    tx0 = int(gWork[xb]);
+    ty0 = int(gWork[xb + 1u]);
+    bw = int(gWork[xb + 2u]);
+    r = int(g - gWork[xb + 6u]);
+    ptb = gWork[xb + 5u] + uint(r * bw);
+    const uint flags = gDraws[d * G2_DRAW_WORDS + 10u];
+    rule = flags & 1u;
+    if ((flags & G2_GRADIENT) != 0u) solid = 0x10001u;  // no tile of it has one value
+  }
+  if (!live) return;
+  largest(3,B_WIDTH,uint(bw));
+  uint peak = 0u;
+  uint segs = 0u;
+  int acc = 0;
+  // The row's length is this pass's time, so its loads go several at once,
+  // none behind a branch.
+  const int width = min(bw,TX);
+  const uint pts = regOff(R_PT)+G2_PT_WORDS*ptb, tiles = regOff(R_TCNT)+uint(ty0+r)*uint(TX)+uint(tx0);
+  for (int c0 = 0; c0 < width; c0 += G2_ROW_LOADS) {
+    uint counts[G2_ROW_LOADS];
+    int steps[G2_ROW_LOADS];
+    [ForceUnroll] for (int k = 0; k < G2_ROW_LOADS; ++k) {
+      const uint pw = pts+G2_PT_WORDS*uint(min(c0+k,width-1));
+      counts[k] = gWork[pw];
+      steps[k] = int(gWork[pw + 1u]);
+    }
+    [ForceUnroll] for (int k = 0; k < G2_ROW_LOADS; ++k) {
+      if (c0 + k >= width) continue;
+      const uint pw = pts+G2_PT_WORDS*uint(c0+k);
+      acc += steps[k];
+      gWork[pw + 1u] = 0u;
+      gWork[pw + 2u] = uint(acc);
+      if (counts[k] > 0u || cover(int64_t(acc), rule)) {
+        InterlockedAdd(gWork[tiles+uint(c0+k)], counts[k] > 0u ? 0x10001u : solid);  // of them edged, or a gradient: the high half
+      }
+      peak = max(peak,counts[k]);
+      segs += counts[k];
+    }
+  }
+  largest(3,B_MAX_SEG,peak);
+  uint base = increase(3,B_SLOTS,segs);
+  if (base+segs > regCap(R_SEGT)) { fail(3); return; }
+  for (int c0 = 0; c0 < width; c0 += G2_ROW_LOADS) {
+    uint counts[G2_ROW_LOADS];
+    [ForceUnroll] for (int k = 0; k < G2_ROW_LOADS; ++k)
+      counts[k] = gWork[pts+G2_PT_WORDS*uint(min(c0+k,width-1))];
+    [ForceUnroll] for (int k = 0; k < G2_ROW_LOADS; ++k) {
+      if (c0 + k < width) gWork[pts+G2_PT_WORDS*uint(c0+k)+3u] = base;
+      base += counts[k];
+    }
+  }
+}
+
+// ---------------------------------------------------------------- P4
+[shader("compute")]
+[numthreads(G2_SCAN, 1, 1)]
+void binScan(uint lid : SV_GroupIndex) {
+  if (stopped(4)) return;  // uniform: nothing in this pass writes the flag before its barriers
+  const uint n = cU(C_TX) * cU(C_TY);
+  uint peak = 0u, pairs = 0u, blocks = 0u;
+  uint carry = 0u, carry2 = 0u;
+  const uint counts = regOff(R_TCNT), offs = regOff(R_TOFF), list = regOff(R_TLIST);
+  for (uint c0 = 0u; c0 < n; c0 += G2_BLOCK) {  // G2_BLOCK tiles a step, each thread G2_SCAN_LOADS in a row
+    ++blocks;
+    const uint i0 = c0 + G2_SCAN_LOADS * lid;
+    uint v[G2_SCAN_LOADS];
+    // Loaded without a branch each, so that they are in flight together.
+    [ForceUnroll] for (uint k = 0u; k < G2_SCAN_LOADS; ++k) v[k] = gWork[counts+min(i0+k,n-1u)];
+    bool flat[G2_SCAN_LOADS];
+    [ForceUnroll] for (uint k = 0u; k < G2_SCAN_LOADS; ++k) {
+      if (i0 + k >= n) v[k] = 0u;
+      flat[k] = v[k] <= G2_MAX_FLAT;
+      v[k] &= 0xffffu;
+    }
+    uint s = 0u, s2 = 0u;
+    [ForceUnroll] for (uint k = 0u; k < G2_SCAN_LOADS; ++k) {
+      s += v[k];
+      peak = max(peak,v[k]);
+      pairs += v[k]*v[k];
+      s2 += flat[k] ? 0u : 1u;
+    }
+    uint3 total;
+    const uint3 ex = group_exclusive3(uint3(s, s2, 0u), lid, total);
+    uint o = carry + ex.x, o2 = list + carry2 + ex.y;
+    [ForceUnroll] for (uint k = 0u; k < G2_SCAN_LOADS; ++k) {
+      if (i0 + k < n) {
+        gWork[offs+i0+k] = o;
+        gWork[counts+i0+k] = flat[k] ? G2_FLAT : 0u;
+        if (!flat[k]) gWork[o2++] = i0 + k;
+      }
+      o += v[k];
+    }
+    carry += total.x;
+    carry2 += total.y;
+    GroupMemoryBarrierWithGroupSync();
+  }
+  largest(4,B_MAX_ENT,peak);
+  increase(4,B_PAIRS,pairs);
+  if (lid == 0u) {
+    gWork[at(R_TOFF,1u,n,0u)] = carry;
+    put(4,B_ENTRIES,carry);
+    put(4,B_LIVE,carry2);
+    put(4,B_SCAN_DEPTH,blocks);
+    if (carry > regCap(R_ENT)) fail(4);
+    gCtr[K_ARGS] = carry2;
+    gCtr[K_ARGS+1] = gCtr[K_ARGS+2] = 1u;
+  }
+}
+
+// ---------------------------------------------------------------- P5
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void binPlace(uint3 tid : SV_DispatchThreadID) {
+  if (tid.x >= pc.count || stopped(5)) return;
+  const uint g = tid.x+pc.first, nrows = actual(B_ROWS);
+  if (g >= nrows) {
+    if (g - nrows < actual(B_CHORDS)) run_chord(g - nrows, kModePlace);
+    return;
+  }
+  const int TX = cI(C_TX);
+  uint d = draw_of(g, 6u);
+  uint xb = at(R_DRAWX, G2_DX_WORDS, d, 0u);
+  int tx0 = int(gWork[xb]), ty0 = int(gWork[xb + 1u]), bw = int(gWork[xb + 2u]);
+  int r = int(g - gWork[xb + 6u]);
+  uint ptb = gWork[xb + 5u] + uint(r * bw);
+  uint rule = gDraws[d * G2_DRAW_WORDS + 10u] & 1u;
+  uint cursor = 0u;
+  const uint pts = regOff(R_PT)+G2_PT_WORDS*ptb, taken = regOff(R_TCNT), offs = regOff(R_TOFF);
+  const uint ents = regOff(R_ENT), cap = regCap(R_ENT), row = uint(ty0+r)*uint(TX)+uint(tx0);
+  for (uint c = 0u; c < uint(min(bw,TX)); ++c) {
+    const uint pw = pts+G2_PT_WORDS*c;
+    if (gWork[pw] == 0u && !cover(int64_t(int(gWork[pw+2u])),rule)) continue;
+    uint slot;
+    InterlockedAdd(gWork[taken+row+c],1u,slot);
+    slot = (slot&0xffffu)+gWork[offs+row+c];
+    cursor = max(cursor,slot+1u);
+    if (slot >= gWork[offs+row+c+1u] || slot >= cap) { fail(5); continue; }
+    gWork[ents+G2_ENT_WORDS*slot] = d;
+    gWork[ents+G2_ENT_WORDS*slot+1u] = ptb+c;
+  }
+  largest(5,B_ENTRY_CURSOR,cursor);
+}

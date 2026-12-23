@@ -54,8 +54,11 @@ void register_key_contract(std::string_view suite, KeyFn key);
 /// A serialized FrameSnapshot of 2 shutter steps, valid (validate_snapshot), that holds every
 /// field the binary schema reaches from FrameSnapshot and every member of every union, each
 /// per-step vector at two entries that differ in more than one bit, built by hand with no
-/// package and no evaluator.
+/// package and no evaluator. Without the two fields of a frame that blends, which has no 3D:
+/// those are the next one's.
 std::vector<std::uint8_t> rich_snapshot();
+/// A valid snapshot of one step without 3D: two draws, the second blending, over the step's base.
+std::vector<std::uint8_t> blended_snapshot();
 
 /// One stored byte of a buffer: where it is, its path ("snapshot.tier1.draws[0].model[byte 3]")
 /// and the field that holds it ("palladion.schema.Tier1Draw.model").

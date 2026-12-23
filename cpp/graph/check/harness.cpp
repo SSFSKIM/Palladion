@@ -126,6 +126,12 @@ std::size_t Outcome::count(const std::string& part) const {
   return std::size_t(std::count_if(passes.begin(), passes.end(), [&](const std::string& p) { return p.find(part) != std::string::npos; }));
 }
 
+std::size_t Outcome::fills(const std::string& part) const {
+  return std::size_t(std::count_if(passes.begin(), passes.end(), [&](const std::string& p) {
+    return p.starts_with("lifetime-fill ") && p.find(part) != std::string::npos;
+  }));
+}
+
 bool Outcome::uses(const std::string& implementation) const {
   return std::find(implementations.begin(), implementations.end(), implementation) != implementations.end();
 }
@@ -232,6 +238,7 @@ Outcome execute(const Exec& ex, const Run& run) {
   const Plan& plan = *lowered.plan;
 
   LocalResolver resolver(dev, dev.derivedBudget());
+  resolver.policy = ex.policy, resolver.own_unit = ex.own_unit;
   Pick chooser(run.pick);
   CheckFrame frame_data{run.width, run.height};
   InstanceContext ctx;
@@ -380,7 +387,7 @@ Outcome execute(const Exec& ex, const Run& run) {
     }
 
     // The instance's reservation: Device::need of its graph (InstanceContext::device).
-    // A Wait waits for room and retries (frame_admit.h); a timed reading that spans the wait is the caller's to void.
+    // A Wait waits for room and retries (frame_admit.h); a timed reading that spans the wait is the caller's to refuse (take.h).
     Admitted adm = admitWaiting(dev, dev.frameBudget(), u.reservation, "unit " + std::to_string(ui));
     out.room_waits += adm.waits;
     if (!adm.frame) return fail(adm.error);

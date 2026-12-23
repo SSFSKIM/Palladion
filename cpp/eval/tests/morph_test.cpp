@@ -2575,7 +2575,7 @@ TEST(Morph, UnderDeferredBakesAMorphNotBakedYetIsNaNAndRefusedNamingIt) {
   }
   // A frame that draws it is refused, and evaluate_in reports it on its own node.
   ir::Diagnostics shot;
-  EXPECT_FALSE(e->snapshot(15, 1, shot));
+  EXPECT_FALSE(e->snapshot(15, {1}, shot));
   EXPECT_NE(messages(shot).find(morph_msg), std::string::npos) << messages(shot);
   ir::Diagnostics in;
   (void)e->evaluate_in(15 * f.s.frame, InstantState::StepsApplied, in);
@@ -2722,9 +2722,9 @@ void expect_near(const std::vector<double>& got, const std::vector<double>& want
 
 // A morph with no paint track of its own draws as before schema version 21: the snapshots of a
 // morph and of a chain, at one and at eight shutter steps, are those the engine gave at the
-// endpoint head (ed4f484f), pinned here. Their frame keys are this branch's (C3 V1's view group,
-// whose Draw2D.scene_map member moves the key of every frame with a Draw2D): ed4f484f's keys no
-// longer reproduce.
+// endpoint head (ed4f484f), pinned here. Their frame keys are schema 40's: a member
+// added to Draw2D moves the key of every frame with one (C3 V1's scene_map, C2's blend), so ed4f484f's
+// keys no longer reproduce.
 TEST(MorphPaint, AMorphWithNoPaintTrackDrawsAsBefore) {
   struct Pin {
     const char* what;
@@ -2734,26 +2734,26 @@ TEST(MorphPaint, AMorphWithNoPaintTrackDrawsAsBefore) {
     const char* key;
   };
   const Pin pins[] = {
-      {"ring", 0, 1, "0568f20c94fd86a230f5c8114ff5fa45b87375c18ac6c1b99d30028e035d37b9", "fc748f2c66ca61047ac5506e26ec80aa48652c298f45170a167de737c0579fff"},
-      {"ring", 0, 8, "0568f20c94fd86a230f5c8114ff5fa45b87375c18ac6c1b99d30028e035d37b9", "fc748f2c66ca61047ac5506e26ec80aa48652c298f45170a167de737c0579fff"},
-      {"ring", 5, 1, "0568f20c94fd86a230f5c8114ff5fa45b87375c18ac6c1b99d30028e035d37b9", "fc748f2c66ca61047ac5506e26ec80aa48652c298f45170a167de737c0579fff"},
-      {"ring", 5, 8, "f66eef669d4894103501e28a458f268738648236e8ff802e6dfeeae92842cc72", "df900b2de03a1358f4ffd8f57630b4fe2107cfb2590a3f22a4acc2b75ae74301"},
-      {"ring", 15, 1, "cbfca46adfa2e6a90ca07f5b1ae2e9ff468d515e262f54c62b9c1d9b7a784dfa", "bbf6844178b0ee0ccc2b37a06daf432136af1dc0b83f32050426cb0a50793e41"},
-      {"ring", 15, 8, "d98ab98b2d952ca4b7cc8772fe9761e26b350eff6d9c3ffda6c7effabd45c5ea", "d81ec44e061b2d72ed13827f8d068f9cf4b8f195f401d0f44aa9b2ca0f67f7da"},
-      {"ring", 25, 1, "e134ed97d58c7e1c8538ac15c16231ec046adec3dcc4f9250b21984b6dca1bb2", "99438c23efd11ecc92e04c4632090e6d8355d9b6683714db16dc0ac69ba046ac"},
-      {"ring", 25, 8, "e134ed97d58c7e1c8538ac15c16231ec046adec3dcc4f9250b21984b6dca1bb2", "99438c23efd11ecc92e04c4632090e6d8355d9b6683714db16dc0ac69ba046ac"},
-      {"ring", 28, 1, "e134ed97d58c7e1c8538ac15c16231ec046adec3dcc4f9250b21984b6dca1bb2", "99438c23efd11ecc92e04c4632090e6d8355d9b6683714db16dc0ac69ba046ac"},
-      {"ring", 28, 8, "e134ed97d58c7e1c8538ac15c16231ec046adec3dcc4f9250b21984b6dca1bb2", "99438c23efd11ecc92e04c4632090e6d8355d9b6683714db16dc0ac69ba046ac"},
-      {"chain", 0, 1, "c06b2b420d22b7ddf49af2ba7186d79c51c2c2769214de1ddd96cf541f597abe", "621e3d1ff0572fcab386acf24ac2f726b5bf23545288b4c10b37c46c93305e33"},
-      {"chain", 0, 8, "c06b2b420d22b7ddf49af2ba7186d79c51c2c2769214de1ddd96cf541f597abe", "621e3d1ff0572fcab386acf24ac2f726b5bf23545288b4c10b37c46c93305e33"},
-      {"chain", 5, 1, "faf71ee9e57e9201b938cdcdc30eacc5c08335dc089e470486c8453da60af530", "a922c8040e486c15005b7ecef79e453a4bf1cb6fc65ee694d45047828efe9261"},
-      {"chain", 5, 8, "cdc7c0ee1ca5cc053476071911e5288182723caba85ff5cf2ff9c028788745bc", "bd623e51aaaff26468922997b885785d74eb8a6fba322932d31e69a9f8db91d5"},
-      {"chain", 15, 1, "1f7d40d399d134002192290a1e9bc52f1d9bd23518bfab960efa7276a1be572e", "997e0daa9dd842352a5758ffc2a90b39b50dfc37ff3916a11e6031dbf815407d"},
-      {"chain", 15, 8, "8bcb6d9da1cb15b23fab511e2e8f62424db57bdf97b81ac64bb440dff6aea8d6", "7fb66931806d62be23dafbecbcec85a46a306e693dfd725dc4b92f247c05788a"},
-      {"chain", 25, 1, "0761f5e562a77e3eafda98b74eb9594e50d300367a76e02ffb5ab8a32f62c625", "dbae82ece4db109a22236534a90a0c6e350862be2d7043fc8a08b72ef6a5b31b"},
-      {"chain", 25, 8, "0761f5e562a77e3eafda98b74eb9594e50d300367a76e02ffb5ab8a32f62c625", "dbae82ece4db109a22236534a90a0c6e350862be2d7043fc8a08b72ef6a5b31b"},
-      {"chain", 28, 1, "0761f5e562a77e3eafda98b74eb9594e50d300367a76e02ffb5ab8a32f62c625", "dbae82ece4db109a22236534a90a0c6e350862be2d7043fc8a08b72ef6a5b31b"},
-      {"chain", 28, 8, "0761f5e562a77e3eafda98b74eb9594e50d300367a76e02ffb5ab8a32f62c625", "dbae82ece4db109a22236534a90a0c6e350862be2d7043fc8a08b72ef6a5b31b"},
+      {"ring", 0, 1, "0568f20c94fd86a230f5c8114ff5fa45b87375c18ac6c1b99d30028e035d37b9", "bc0b01b2e61cd5da9889ad1bec0f4badd07124e505632ece8daf091a86df08fd"},
+      {"ring", 0, 8, "0568f20c94fd86a230f5c8114ff5fa45b87375c18ac6c1b99d30028e035d37b9", "bc0b01b2e61cd5da9889ad1bec0f4badd07124e505632ece8daf091a86df08fd"},
+      {"ring", 5, 1, "0568f20c94fd86a230f5c8114ff5fa45b87375c18ac6c1b99d30028e035d37b9", "bc0b01b2e61cd5da9889ad1bec0f4badd07124e505632ece8daf091a86df08fd"},
+      {"ring", 5, 8, "f66eef669d4894103501e28a458f268738648236e8ff802e6dfeeae92842cc72", "88b9e73dfb2d102f1f7551278d417c3c7d32778e3ca44f35550419dc0fa1008f"},
+      {"ring", 15, 1, "cbfca46adfa2e6a90ca07f5b1ae2e9ff468d515e262f54c62b9c1d9b7a784dfa", "3072519dc3482bbd650d5dda04a93d83ac140dc284c30980a5a0dded0c5b9fb4"},
+      {"ring", 15, 8, "d98ab98b2d952ca4b7cc8772fe9761e26b350eff6d9c3ffda6c7effabd45c5ea", "eef9a89ebbb8d034a6ce48a91f0b413973eb1fce6211dbdce2c60748b280313c"},
+      {"ring", 25, 1, "e134ed97d58c7e1c8538ac15c16231ec046adec3dcc4f9250b21984b6dca1bb2", "d179939d06abe033b4fce1db4d83ebee92ea976a4b2a4998a666c7d31365d7de"},
+      {"ring", 25, 8, "e134ed97d58c7e1c8538ac15c16231ec046adec3dcc4f9250b21984b6dca1bb2", "d179939d06abe033b4fce1db4d83ebee92ea976a4b2a4998a666c7d31365d7de"},
+      {"ring", 28, 1, "e134ed97d58c7e1c8538ac15c16231ec046adec3dcc4f9250b21984b6dca1bb2", "d179939d06abe033b4fce1db4d83ebee92ea976a4b2a4998a666c7d31365d7de"},
+      {"ring", 28, 8, "e134ed97d58c7e1c8538ac15c16231ec046adec3dcc4f9250b21984b6dca1bb2", "d179939d06abe033b4fce1db4d83ebee92ea976a4b2a4998a666c7d31365d7de"},
+      {"chain", 0, 1, "c06b2b420d22b7ddf49af2ba7186d79c51c2c2769214de1ddd96cf541f597abe", "f8f323e212519835fe579c4750647c9e175b7c547293f631f6e32fd049f3ea85"},
+      {"chain", 0, 8, "c06b2b420d22b7ddf49af2ba7186d79c51c2c2769214de1ddd96cf541f597abe", "f8f323e212519835fe579c4750647c9e175b7c547293f631f6e32fd049f3ea85"},
+      {"chain", 5, 1, "faf71ee9e57e9201b938cdcdc30eacc5c08335dc089e470486c8453da60af530", "eaf46840b50c734ae5a91a8a2a225a22335a57da9a7cec0e880e58a5324366bb"},
+      {"chain", 5, 8, "cdc7c0ee1ca5cc053476071911e5288182723caba85ff5cf2ff9c028788745bc", "16e1ff4bcdc88548e53eebfa53d5a23769e4518ffb7e30f22b614819771d8591"},
+      {"chain", 15, 1, "1f7d40d399d134002192290a1e9bc52f1d9bd23518bfab960efa7276a1be572e", "fb65d898d07db519e9666557be9c24507ed23682fbe7cbd3a4742a1c951294d3"},
+      {"chain", 15, 8, "8bcb6d9da1cb15b23fab511e2e8f62424db57bdf97b81ac64bb440dff6aea8d6", "7e7b55267735a984832850cb3bb460d15b9557245b23310611084cec0842b537"},
+      {"chain", 25, 1, "0761f5e562a77e3eafda98b74eb9594e50d300367a76e02ffb5ab8a32f62c625", "1807036351f7850e4b35a81c863f068769ae675e1cb8683a174ccf1d750626d1"},
+      {"chain", 25, 8, "0761f5e562a77e3eafda98b74eb9594e50d300367a76e02ffb5ab8a32f62c625", "1807036351f7850e4b35a81c863f068769ae675e1cb8683a174ccf1d750626d1"},
+      {"chain", 28, 1, "0761f5e562a77e3eafda98b74eb9594e50d300367a76e02ffb5ab8a32f62c625", "1807036351f7850e4b35a81c863f068769ae675e1cb8683a174ccf1d750626d1"},
+      {"chain", 28, 8, "0761f5e562a77e3eafda98b74eb9594e50d300367a76e02ffb5ab8a32f62c625", "1807036351f7850e4b35a81c863f068769ae675e1cb8683a174ccf1d750626d1"},
   };
   each_self_check([&] {
     SquareToRing ring;
@@ -2897,7 +2897,7 @@ TEST(MorphPaint, ShutterStepsAroundThePaintsStartDrawEachStepsValue) {
     for (const std::int64_t frame : {f.paint_start - 1, f.paint_start, f.paint_start + 1}) {
       SCOPED_TRACE(frame);
       const auto bytes = snapshot_of(*e, frame, 8);
-      const std::vector<std::int64_t> times = e->step_times(frame, 8);
+      const std::vector<std::int64_t> times = e->step_times(frame, {8});
       const std::uint32_t n = root(bytes).overlay()->steps()->size();  // 1 where every step is the first
       ASSERT_TRUE(n == 1 || n == 8) << n;
       for (std::uint32_t k = 0; k < 8; ++k) {

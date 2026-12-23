@@ -6,25 +6,24 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <future>
 #include <iostream>
 #include <numeric>
 #include <stdexcept>
 #include <string_view>
 
-#include "fixed_store.h"
 #include "loop_rate.h"
 #include "palladion/eval/scene.h"
 #include "palladion/gpu/trace.h"
-#include "palladion/graph/forms.h"
 #include "palladion/graph/key.h"
 #include "palladion/ir/container.h"
 #include "palladion/media/loop_sinks.h"
+#include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/regions/reference.h"
 #include "palladion/render/source/package.h"
-#include "palladion/render/view3d/view.h"
-#include "palladion/scene/math_identity.h"
+#include "palladion/render/source/setup.h"
 #include "palladion/shaders/pld_loop_present_shaders.h"
 
 namespace {
@@ -98,15 +97,14 @@ class Capture final : public loop::Sink {
   std::shared_ptr<loop::Sink> raw_, movie_;
 };
 
-void run(gpu::Device& d, loop::EngineJob job, std::uint64_t room, const media::VideoFormat& format,
+using MakeSource = std::function<std::shared_ptr<source::PackageSource>(const loop::Engine&)>;
+void run(gpu::Device& d, loop::EngineJob job, const MakeSource& make_source, const media::VideoFormat& format,
          const fs::path& out, U window) {
   const U count = job.spec.streams.at(0).positions;
   job.spec.window = window;
   auto sink = std::make_shared<Capture>(format, out / ("window-" + std::to_string(window)));
   job.sinks.push_back(sink);
   loop::EngineOptions options;
-  require(room != 0, "zero residual budget would restore the entire device limit");
-  options.core.residentLimit = room;
   loop::Engine* driver = nullptr;
   std::atomic<U> peak{0};
   options.onSubmitted = [&](gpu::Serial, const auto&) {
@@ -114,6 +112,7 @@ void run(gpu::Device& d, loop::EngineJob job, std::uint64_t room, const media::V
   };
   loop::Engine engine(d, options);
   driver = &engine;
+  job.source = make_source(engine);
   const auto id = job.spec.id;
   engine.add(std::move(job));
   if (!engine.settle(120s)) {
@@ -125,6 +124,7 @@ void run(gpu::Device& d, loop::EngineJob job, std::uint64_t room, const media::V
   sink->check(count);
   std::cerr << "window=" << window << " peak live attempts at submission=" << peak << " delivered=" << count << '\n';
   require(window == 1 ? peak == 1 : peak > 1, "did not exercise the requested overlap");
+  require(d.residentBudget().used() > 0, "its meshes stay for another job");
   require(engine.holding().holds == 0 && engine.holding().described == 0, "leaked holds or descriptions");
 }
 
@@ -152,95 +152,76 @@ void register_old_encode(graph::Registry& registry) {
 
 void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& scene,
               const fs::path& out, U first, U count, const media::VideoFormat& format, U steps,
-              std::string_view mode, const ir::Hash& build, std::string_view arm, U pool, U window, U queueMs) {
-  loop::EngineJob job;
-  graph::Registry registry;
-  graph::register_today_kinds(registry);
-  graph::register_engine_forms(registry);
-  graph::register_graph_tuning(registry);
-  const bool restricted = arm == "regions";
-  view3d::register_view3d(registry, restricted ? view3d::ViewStorage::Recyclable : view3d::ViewStorage::Stored);
-  if (restricted)
-    source::rate::active_tiles(registry, regions::register_composite);
-  else if (mode == "default-contraction" || mode == "both")
-    regions::testing::default_contraction(registry);
-  else
-    regions::register_composite(registry);
-  if (mode == "old-encode" || mode == "both")
-    register_old_encode(registry);
-  else
-    loop::register_output_kinds(registry);
-  job.registry = registry.freeze();
-  auto preset = graph::builtin_preset("preview", *job.registry).value();
-  auto& settings = *preset.settings;
-  settings.output_width = format.width;
-  settings.output_height = format.height;
-  settings.shutter_steps = steps;
-  require(settings.samples_3d == 4 && settings.view_transform == "AgX" && settings.output_transform == "sRGB",
-          "expected 4x AgX to sRGB");
-  if (mode == "passes") source::rate::time_nodes(preset);
-  std::string why;
-  auto resolved = graph::resolve_preset(preset, *job.registry, d.deviceClass(), d.facts(), &why);
-  require(resolved.has_value(), why);
-  job.preset = std::make_shared<const graph::ResolvedPreset>(std::move(*resolved));
-  job.pipelines = graph::Pipelines::warm(*job.registry, d, nullptr, &why);
-  require(job.pipelines != nullptr, why);
+              std::string_view mode, const ir::Hash& build, std::string_view arm, U pool, U window, U queueMs, U ahead) {
+  source::Parts parts;
+  parts.under = !arm.ends_with("views2-");
+  parts.two_views = !parts.under || arm.ends_with("views2");
+  if (arm == "regions") parts.reads = regions::ViewReads::ActiveTiles;
+  // The controls restore the arithmetic of the composite or the output, which a form holds in one kernel of its own.
+  if (mode == "default-contraction" || mode == "both") {
+    parts.folds = [](graph::Registry& r) { regions::testing::default_contraction(r); };
+    parts.outputs = [](graph::Registry& r) { loop::register_output_kinds(r); };
+  }
+  if (mode == "old-encode" || mode == "both") parts.outputs = register_old_encode;
+  // Every view stored and read back, whatever a frame of one step could do without it.
+  if (arm.ends_with("stored"))
+    parts.outputs = [](graph::Registry& r) { loop::register_output_kinds(r), loop::register_fused_outputs(r); };
+  if (const char* overlay = std::getenv("PLD_OVERLAY")) parts.overlay = overlay;  // as in tests/warm.cpp
   // No persistent cache. The witness binary embeds its shader pack and colour code.
-  job.renderEpoch = graph::render_epoch({build, job.registry->content_hash(), build,
-                                       graph::device_fingerprint_hash(d.facts()), scene::math_library_identity()});
+  loop::EngineJob job = source::make_job(d, build, "preview", [&](schema::PresetT& preset) {
+    auto& settings = *preset.settings;
+    settings.output_width = format.width;
+    settings.output_height = format.height;
+    settings.shutter_steps = steps;
+    require(settings.samples_3d == 4 && settings.view_transform == "AgX film" && settings.output_transform == "sRGB",
+            "expected 4x AgX to sRGB");
+    if (mode == "passes") source::rate::time_nodes(preset);
+  }, parts);
+  std::string why;
   job.spec.id = 1;
   job.spec.streams.push_back({count, 0});
   if (!arm.empty())
-    return source::rate::run(d, job, scene, first, format, out, mode == "lavapipe" ? "verify" : mode, arm, pool, window, queueMs);
+    return source::rate::run(d, job, scene, first, format, out, mode == "lavapipe" ? "verify" : mode, arm, pool, window, queueMs,
+                             ahead);
   std::vector<std::int64_t> frames(count);
   std::iota(frames.begin(), frames.end(), std::int64_t(first));
   auto workers = std::make_shared<source::SceneWorkers>(scene);
-  auto make_source = [&](const std::shared_ptr<source::test::FixedStore>& store) {
-    return std::make_shared<source::PackageSource>(workers, frames, job.registry, job.preset, store,
+  const MakeSource make_source = [&](const loop::Engine& engine) {
+    return std::make_shared<source::PackageSource>(workers, frames, job.registry, job.preset, engine.residents(),
                                                    graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false},
                                                    source::ViewBounds::Whole, source::Positions::Frames);
   };
-
-  // A cold miss must name the mesh, not upload on demand or omit the object.
-  auto empty = std::make_shared<source::test::FixedStore>(d);
-  empty->seal();
-  auto refused = make_source(empty)->describe(0, 0);
-  require(refused && refused->refusal.contains("not preloaded") && refused->refusal.contains("view3d.mesh"),
-          "missing mesh was not refused by name");
-  auto store = std::make_shared<source::test::FixedStore>(d);
-  job.source = make_source(store);
+  std::optional<loop::Engine> describing(std::in_place, d, loop::EngineOptions{});  // it has no job, and loads nothing
+  auto source = make_source(*describing);
   std::vector<ir::Hash> expected;
   scene::Worker oracle(scene);
   for (U pos = 0; pos < count; ++pos) {
-    auto value = oracle.describe_oracle(frames[pos], steps);
+    auto value = oracle.describe_oracle(frames[pos], {steps});
     require(value && !value->scene3->draws.empty(), "expected a Classroom view");
     expected.push_back(value->digest);
-    // Demand every position once before sealing. Discard the descriptions:
-    // only immutable meshes may survive into the actual runs.
-    auto desc = job.source->describe(0, pos);
+    auto desc = source->describe(0, pos);
     require(desc->refusal.empty(), desc->refusal);
-    require(desc->ranges.empty() && desc->context->producers.view &&
+    require(desc->residents && desc->residents->size() && desc->context->producers.view &&
             desc->context->description->digest == expected.back(), "preflight differs from N1");
   }
-  const auto room = store->seal();
-  const auto held = d.residentBudget().used();
-  require(held > 0 && room == d.residentBudget().limit() - held, "resident charge mismatch");
   std::cerr << "package=" << scene->package_hash().hex() << " preset=" << job.preset->key.hex()
             << " preview 4x AgX sRGB " << format.width << 'x' << format.height << " shutter_steps=" << steps
-            << " first=" << first << " count=" << count << " resident=" << held << '\n';
+            << " first=" << first << " count=" << count << '\n';
   // Two independent calls in reverse order while previous frames are still pinned.
-  auto last = std::async(std::launch::async, [&] { return job.source->describe(0, count - 1); });
-  auto head = job.source->describe(0, 0);
+  auto last = std::async(std::launch::async, [&] { return source->describe(0, count - 1); });
+  auto head = source->describe(0, 0);
   auto tail = last.get();
   require(head->refusal.empty() && tail->refusal.empty() &&
           head->context->description->digest == expected.front() && tail->context->description->digest == expected.back()
           && head->frameKey != tail->frameKey, "position order changed a frame or its key");
   head.reset();
   tail.reset();
+  source.reset();
+  require(!d.residentBudget().used(), "a description loaded something");
+  describing.reset();
   if (mode == "trace") {
     // Trace executes no shaders and cannot produce the view's pool
-    // report. Exercise a real source refusal, never invent GPU counters.
-    job.source = make_source(empty);
+    // report. Exercise a real refusal, never invent GPU counters.
     job.spec.window = 1;
     media::LoopRawSinkOptions raw;
     raw.format = format;
@@ -249,35 +230,43 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
     require(sink != nullptr, why);
     job.sinks.push_back(sink);
     loop::EngineOptions options;
-    options.core.residentLimit = room;
+    options.core.residentLimit = 1;
     loop::Engine engine(d, options);
+    job.source = make_source(engine);
     const auto id = job.spec.id;
     engine.add(std::move(job));
     if (!engine.settle(30s)) std::_Exit(2);
-    require(engine.failure(id) == loop::Failure::Instantiation && engine.failureText(id).contains(refused->refusal)
-            && sink->finish() == 0, "expected named refusal without delivery: " + engine.failureText(id));
+    const std::string text = engine.failureText(id);
+    require(engine.failure(id) == loop::Failure::Impossible && text.contains("over the resident limit") &&
+            text.contains("view3d.mesh") && sink->finish() == 0, "expected a refusal by name without delivery: " + text);
     return;
   }
   for (U window : {1u, 3u}) {
-    run(d, job, room, format, out, window);
+    run(d, job, make_source, format, out, window);
     d.wait(d.mark());
-    require(!d.errorCount() && d.residentBudget().used() == held, "device errors or resident usage changed");
+    d.reclaim();
+    require(!d.errorCount() && !d.residentBudget().used(), "device errors, or an engine that is gone left its meshes");
   }
 }
 }  // namespace
 
 int main(int argc, char** argv) try {
-  require((argc >= 9 && argc <= 10) || argc == 13, "usage: pld-first-3d PACKAGE OUTPUT FIRST COUNT WIDTH HEIGHT STEPS "
+  require((argc >= 9 && argc <= 10) || argc == 14, "usage: pld-first-3d PACKAGE OUTPUT FIRST COUNT WIDTH HEIGHT STEPS "
                                   "trace|lavapipe|hardware|default-contraction|old-encode|both or "
-                                  "verify|lavapipe|rate|profile|passes plain|regions [POOL_THREADS WINDOW QUEUE_MS] or long plain|kept");
+                                  "verify|lavapipe|rate|profile|passes plain|regions [POOL_THREADS WINDOW QUEUE_MS AHEAD] or long plain|kept");
   const U first = number(argv[3]), count = number(argv[4]), steps = number(argv[7]);
   const media::VideoFormat format{number(argv[5]), number(argv[6]), {30, 1}};
   const std::string_view mode(argv[8]);
   const bool trace = mode == "trace";
   const bool control = mode == "default-contraction" || mode == "old-encode" || mode == "both";
+  // stored: each view is stored, whatever a frame of one step could do without it. surface, surface-stored: the frames
+  // stay on the device, as an encoder there takes them, with no encoder running.
+  // views2, surface-views2: a moving shutter from two views and a lookup in place of one view for every step. With a -:
+  // what both views hide is not looked for.
   const std::string_view arm = argc >= 10 ? argv[9] : "";
-  const U pool = argc == 13 ? number(argv[10]) : 3, window = argc == 13 ? number(argv[11]) : 3,
-          queueMs = argc == 13 ? number(argv[12]) : 4;
+  const bool set = argc == 14;
+  const U pool = set ? number(argv[10]) : 3, window = set ? number(argv[11]) : 3, queueMs = set ? number(argv[12]) : 4,
+          ahead = set ? number(argv[13]) : loop::EngineOptions{}.mastersAhead;
   require(pool && window && queueMs, "the loop needs a pool thread, a frame in flight and room on the queue");
   const bool timed = mode == "rate" || mode == "profile" || mode == "passes";
   // The long job runs on the CPU executor: its question is the loop's own cost as a job grows. Its arms differ in the
@@ -285,7 +274,8 @@ int main(int argc, char** argv) try {
   const bool lengthy = mode == "long";
   require(argc == 9 ? trace || mode == "lavapipe" || mode == "hardware" || control
             : lengthy ? (arm == "plain" || arm == "kept") && count >= 4 * source::rate::kLongEnds
-                      : (timed || mode == "verify" || mode == "lavapipe") && (arm == "plain" || arm == "regions"),
+                      : (timed || mode == "verify" || mode == "lavapipe") && (arm == "plain" || arm == "regions" || arm == "stored" || arm == "views2" || arm == "views2-" ||
+                                                                                          (timed && arm.starts_with("surface"))),
           "unknown executor or rate arm");
   require(media::validate(format).empty() && count >= 3 && steps, "invalid movie settings");
   ir::Diagnostics diag;
@@ -321,7 +311,7 @@ int main(int argc, char** argv) try {
             "unexpected executor");
   }
   try {
-    exercise(*d, scene, argv[2], first, count, format, steps, mode, build, arm, pool, window, queueMs);
+    exercise(*d, scene, argv[2], first, count, format, steps, mode, build, arm, pool, window, queueMs, ahead);
     d->wait(d->mark());
     require(!d->errorCount(), "GPU errors after teardown");
   } catch (...) {

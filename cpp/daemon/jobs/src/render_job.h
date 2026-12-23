@@ -1,6 +1,7 @@
 // What the jobs that make frames share (jobs.cpp, chunks.cpp): the daemon's device and renderers, a request read and
 // refused, the replies' common parts, and the hand-over of delivered frames to a video sink. Private to this library.
 #pragma once
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -44,8 +45,21 @@ struct Gpu {
   std::vector<std::pair<std::string, std::unique_ptr<dl::RenderDelegate>>> delegates;
 };
 
-/// The daemon's one device, created by the first job that needs it.
+// What the frame loop does not draw, by its device, the preset, the sink or the scene: nothing failed, and the present
+// renderer may draw it. Anything else that a loop's job throws is a failure, which no other renderer covers up.
+struct LoopRefusal : JobError {
+  explicit LoopRefusal(const std::string& why, std::uint32_t of = 0) : JobError(why), package(of) {}
+  std::uint32_t package;  // of the request's packages, the one whose frames it is about; the first where it is about none
+};
+
+/// The present renderer's device, created by the first job that needs it. JobError in a daemon of the frame loop alone,
+/// whose device is loop_request.cpp's.
 Gpu& gpu();
+/// Lets go of the memory the present renderer keeps between jobs, for the frame loop's device beside it. False where it
+/// keeps none.
+bool drop_present_renderers();
+/// The other way round (loop_request.cpp): before the present renderer draws.
+void drop_loop_memory();
 std::uint32_t backend_errors(Gpu& g);
 /// Whether the backend reported an error since `before`; then every renderer is dropped (jobs.cpp says why).
 bool drop_renderers_on_backend_errors(Gpu& g, std::uint32_t before);
@@ -53,7 +67,13 @@ bool drop_renderers_on_backend_errors(Gpu& g, std::uint32_t before);
 void refuse_on_backend_errors(Gpu& g, std::uint32_t before, const char* job);
 
 std::string preset_name(const W::RenderSettings* s);
-void require_output_aspect(const W::RenderSettings* s, const dl::PackageFrames& pkg);
+std::string overlay_name(const W::RenderSettings* s);  // as asked for: empty where it was not
+void require_drawable(const W::RenderSettings* s, const std::array<double, 2>& frame_size, bool by_loop = false);
+inline void require_drawable(const W::RenderSettings* s, const dl::PackageFrames& pkg) { require_drawable(s, pkg.frame_size()); }
+/// The request's shutter written into a preset's settings (eval::choose_shutter), for the resolvers of both renderers.
+void set_shutter(schema::PresetSettingsT& settings, const W::RenderSettings* s);
+/// The same of the look, where the request names one.
+void set_look(schema::PresetSettingsT& settings, const W::RenderSettings* s);
 rhi::ResolvedPreset resolve_preset(Gpu& g, const W::RenderSettings* s);
 dl::RenderDelegate& delegate_for(Gpu& g, rhi::ResolvedPreset preset, ir::Diagnostics& d);
 std::string device_name(const rhi::Device& dev);
@@ -83,6 +103,17 @@ JobReply reply_of(flatbuffers::FlatBufferBuilder& fbb, flatbuffers::Offset<T> ro
 }
 
 double seconds_since(std::chrono::steady_clock::time_point t0);
+/// Where a job's time went, part after part, for the daemon's log.
+class Laps {
+ public:
+  /// Ends a part: what passed since the one before it, or since this was made.
+  void operator()(const char* part);
+  const std::string& text() const { return text_; }  // "package 1.2, picture 3.4"; in ms
+
+ private:
+  std::chrono::steady_clock::time_point last_ = std::chrono::steady_clock::now();
+  std::string text_;
+};
 ir::Hash build_id(const JobRequest& q);
 
 bool same_package(const flatbuffers::String* want, const ir::Hash& have, ir::Diagnostics& d);
@@ -102,8 +133,11 @@ void require_frames(const dl::PackageFrames& pkg, const char* job);
 
 // ------------------------------------------------------------------ frames into a sink
 
-/// The format of the video a package makes at `preset`'s output size. JobError when no stream can carry it.
-media::VideoFormat video_format(const dl::PackageFrames& pkg, const rhi::ResolvedPreset& preset, const char* job);
+/// The format of the video a package makes at the settings' output size. JobError when no stream can carry it.
+media::VideoFormat video_format(const dl::PackageFrames& pkg, const schema::PresetSettingsT& preset, const char* job);
+media::VideoFormat video_format(std::array<std::int64_t, 2> rate, const schema::PresetSettingsT& preset, const char* job);
+/// Frames a second as the package has it, {num, den}, whatever it is; 0 and 0 where it has none.
+std::array<std::int64_t, 2> rate_of(const dl::PackageFrames& pkg);
 
 /// Hands the frames dl::render_frames delivers to a video sink, one submission each; a frame served from the cache is
 /// uploaded first.

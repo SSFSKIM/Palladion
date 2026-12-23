@@ -182,6 +182,47 @@ TEST(CacheJobsGpu, TheFrameJobReportsTheRequestsRenderKeyOnAHitAndAMiss) {
   EXPECT_FALSE(fs::exists(s.daemon.dir / "d.png"));
 }
 
+// An author waits for the picture and not for the cache's entry: the job answers with the picture written, and leaves the
+// entry for after its reply.
+TEST(CacheJobsGpu, TheFrameJobAnswersBeforeItStoresTheCachesEntry) {
+  if (!have_device()) GTEST_SKIP();
+  Scene s;
+  s.daemon.hold_after = true;
+  const fs::path first = s.daemon.dir / "0.png";
+  const auto* f = s.frame(0, first);
+  ASSERT_TRUE(f->outcome()->ok()) << diagnostics(f->outcome());
+  EXPECT_EQ(f->source()->str(), "rendered");
+  EXPECT_TRUE(fs::exists(first));
+  EXPECT_EQ(s.entries(), 0u);
+  ASSERT_TRUE(s.daemon.replies.back().after);
+  s.daemon.replies.back().after();
+  EXPECT_EQ(s.entries(), 1u);
+  const auto* again = s.frame(0, s.daemon.dir / "again.png");
+  ASSERT_TRUE(again->outcome()->ok()) << diagnostics(again->outcome());
+  EXPECT_EQ(again->source()->str(), "cached");
+  EXPECT_FALSE(s.daemon.replies.back().after) << "a frame from the cache is stored again";
+  EXPECT_EQ(bytes_of(s.daemon.dir / "again.png"), bytes_of(first));
+  ASSERT_TRUE(s.frame(1, s.daemon.dir / "none.png", false)->outcome()->ok());
+  EXPECT_FALSE(s.daemon.replies.back().after) << "--no-cache stores an entry";
+}
+
+// Shown with a file where the entry's directory goes.
+TEST(CacheJobsGpu, AnEntryTheFrameJobCannotStoreIsSaidInTheLogByItsKey) {
+  if (!have_device()) GTEST_SKIP();
+  Scene s;
+  s.daemon.hold_after = true;
+  const auto* f = s.frame(2, s.daemon.dir / "2.png");
+  ASSERT_TRUE(f->outcome()->ok()) << diagnostics(f->outcome());
+  const std::string key = f->render_key()->str(), epoch = f->render_epoch()->str();
+  const fs::path dir = s.daemon.roots.cache / "frames" / epoch.substr(0, 16);
+  fs::create_directories(dir);
+  std::ofstream(dir / key.substr(0, 2)) << "in the way";
+  ::testing::internal::CaptureStderr();
+  s.daemon.replies.back().after();
+  const std::string log = ::testing::internal::GetCapturedStderr();
+  EXPECT_NE(log.find("frame 2's cache entry " + key + " could not be written"), std::string::npos) << log;
+}
+
 // Each keys row carries the index its descriptor resolved to and the generated clips whose solved
 // span holds it, for a frame before, at each edge of, inside and after the clip [10, 20); an
 // anchor and the index it reaches have one render key, which the frame job reports too.
@@ -387,16 +428,46 @@ std::vector<std::uint8_t> two_beats() {
   return std::move(built->file);
 }
 
+// A request's look reaches the preset of either renderer, and with it every key: film is the presets' own, the others
+// differ, and a name that is none is refused.
+TEST(CacheJobsGpu, TheLookAskedForIsInThePresetKey) {
+  if (!have_device()) GTEST_SKIP();
+  Scene s;
+  const auto plan = [&](const char* renderer, const char* look) {
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), s.pkg.c_str(), s.hash.c_str(),
+                                             W::CreateRenderSettingsDirect(b, "preview", kW, kH, nullptr, 0, 0, look),
+                                             "readback", renderer));
+    return s.daemon.call<W::ChunkPlanReply>("chunk_plan", b);
+  };
+  for (const char* renderer : {"present", "loop"}) {
+    SCOPED_TRACE(renderer);
+    std::map<std::string, std::string> keys;
+    for (const char* look : {"", "film", "vivid", "soft"}) {
+      const auto* r = plan(renderer, look);
+      ASSERT_TRUE(r->outcome()->ok()) << look << ": " << diagnostics(r->outcome());
+      keys[look] = r->preset_key()->str();
+    }
+    EXPECT_EQ(keys[""], keys["film"]);
+    EXPECT_NE(keys["film"], keys["vivid"]);
+    EXPECT_NE(keys["film"], keys["soft"]);
+    EXPECT_NE(keys["vivid"], keys["soft"]);
+    expect_refused([&] { plan(renderer, "nope"); }, "no look \"nope\"");
+  }
+}
+
 // The chunk jobs (C7): a chunk made before the sink failed is kept, here and in the store, and the next request makes
-// only the rest; a request that is not of this daemon's plan is refused and publishes nothing.
+// only the rest; a request that is not of this daemon's plan is refused and publishes nothing. By the present renderer,
+// whose sink the seam wraps.
 TEST(CacheJobsGpu, AFailedChunkLeavesTheOnesBeforeIt) {
   if (!have_device()) GTEST_SKIP();
   Scene s(two_beats());
   flatbuffers::FlatBufferBuilder pb;
   pb.Finish(W::CreateChunkPlanRequestDirect(pb, schema_id(), s.pkg.c_str(), s.hash.c_str(),
-                                            W::CreateRenderSettingsDirect(pb, "preview", kW, kH), "readback"));
+                                            W::CreateRenderSettingsDirect(pb, "preview", kW, kH), "readback", "present"));
   const auto* plan = s.daemon.call<W::ChunkPlanReply>("chunk_plan", pb);
   ASSERT_TRUE(plan->outcome()->ok()) << diagnostics(plan->outcome());
+  EXPECT_EQ(plan->renderer()->str(), "present");
   ASSERT_EQ(plan->frame_keys()->size(), 110u * 32);
   ASSERT_EQ(plan->chunks()->size(), 2u);
   struct Spec {
@@ -414,7 +485,7 @@ TEST(CacheJobsGpu, AFailedChunkLeavesTheOnesBeforeIt) {
         W::CreateChunkSpecDirect(b, specs[0].first, specs[0].count, specs[0].key.c_str())};
     b.Finish(W::CreateChunkEncodeRequestDirect(b, schema_id(), s.pkg.c_str(), s.hash.c_str(),
                                                W::CreateRenderSettingsDirect(b, "preview", kW, kH), "readback",
-                                               epoch.c_str(), &v, out.c_str(), nullptr, false));
+                                               epoch.c_str(), &v, out.c_str(), nullptr, false, false, "present"));
     s.daemon.call<W::ChunkEncodeReply>("chunk_encode", b);
   }, "cannot create");  // a directory that is gone is not made again
   fs::create_directories(out);
@@ -424,7 +495,7 @@ TEST(CacheJobsGpu, AFailedChunkLeavesTheOnesBeforeIt) {
     for (const Spec& c : chunks) v.push_back(W::CreateChunkSpecDirect(b, c.first, c.count, c.key.c_str()));
     b.Finish(W::CreateChunkEncodeRequestDirect(b, schema_id(), s.pkg.c_str(), s.hash.c_str(),
                                                W::CreateRenderSettingsDirect(b, "preview", kW, kH), "readback",
-                                               under.c_str(), &v, out.c_str(), store.c_str(), false));
+                                               under.c_str(), &v, out.c_str(), store.c_str(), false, false, "present"));
     return s.daemon.call<W::ChunkEncodeReply>("chunk_encode", b);
   };
   const auto count = [](const fs::path& dir) {
@@ -434,7 +505,7 @@ TEST(CacheJobsGpu, AFailedChunkLeavesTheOnesBeforeIt) {
     return n;
   };
   expect_refused([&] { encode(specs, std::string(64, '0')); }, "render epoch");
-  expect_refused([&] { encode({{0, 111, specs[0].key}}, epoch); }, "not of this package's plan");
+  expect_refused([&] { encode({{0, 111, specs[0].key}}, epoch); }, "not of its package's plan");
   expect_refused([&] { encode({{0, 50, specs[1].key}}, epoch); }, "are not those of chunk");
   EXPECT_EQ(count(out), 0u);
   EXPECT_FALSE(fs::exists(store));

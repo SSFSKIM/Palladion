@@ -39,6 +39,7 @@ from .slots import note_edit, note_shift
 from .stepping import CALL
 from .values import (Lin, Vector, as_point, constant, fold, is_expr, lin_mid, lin_reduce, lin_sub, pack, point,
                      split_constant, static)
+from . import handle as _handle
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
@@ -244,19 +245,17 @@ class Placement:
         reads combine the members' boxes as Manim's group does and as `VGroup(a,
         b).live` reads them; with the carriers walked (None for a view). The boxes are
         None where no member is a view (the points are read)."""
-        from .handle import is_view
-
         if _IN_CALL and (call := CALL.get()) is not None:  # a baked call: each carrier's box as the call has it
             return call.boxes(self, "anchor" if self._BOUNDARY_ANCHORS else "points"), None
-        if is_view(self):
+        if _handle.is_view(self):
             return None, None
         anchors = bool(self._BOUNDARY_ANCHORS)
         carriers = self._carriers(reads=True, anchors=anchors)
-        if not any(is_view(m) for m in carriers):
+        if not any(_handle.is_view(m) for m in carriers):
             return None, carriers
         out = []
         for m in carriers:
-            if is_view(m):
+            if _handle.is_view(m):
                 out.append(m._box("anchor" if anchors else "points"))
                 continue
             groups = [g for g in m._placed_groups(anchors) if len(g[0])]
@@ -1278,7 +1277,8 @@ def _linear_factor(handle, v, what: str):
 def _end(a: np.ndarray, off, dim: int, take_min: bool) -> Lin:
     col = a[:, dim]
     if col.dtype != object:
-        return Lin(np.min(col) if take_min else np.max(col), off[dim])
+        col = np.asarray(col)
+        return Lin(col.min() if take_min else col.max(), off[dim])
     # An expression path's points: exact among values that share an expression, by
     # expression min/max across the rest; the translation added to each.
     o = off[dim]
@@ -1351,6 +1351,4 @@ def _row(groups, index: int):
 
 
 def _guard_family(handle) -> None:
-    from .handle import guard_family
-
-    guard_family(handle)
+    _handle.guard_family(handle)

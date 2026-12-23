@@ -11,8 +11,9 @@
 //      return is its I/O done (the position is delivered).
 //      On a surface sink the position's surface is the consumer's by then: its frame completed, the loop judged it and
 //      gave it (gpu.h, Surface::give). A surface given and never committed comes back by the loop's released().
-//   3. It proves a consumer's release before reporting it (the wake): on VideoToolbox, the session's pool handing that
-//      IOSurface out again; on NVENC, the encoder having returned that frame's bitstream and unmapped its input (N2-3:
+//   3. It proves a consumer's release before reporting it (the wake): on VideoToolbox, the picture's output and then the
+//      IOSurface in nobody's use (IOSurfaceIsInUse; the ring's IOSurfaces are the sink's own, so no pool recycles them);
+//      on NVENC, the encoder having returned that frame's bitstream and unmapped its input (N2-3:
 //      the layer never calls Surface::released(); the sink does, on the consumer's evidence).
 //   4. It answers drain(): it forces the consumer to release what it can (VTCompressionSessionCompleteFrames; NVENC's
 //      flush), and answers false when nothing is released within its bound (the stream then fails by name).
@@ -26,7 +27,9 @@
 //   6. It never sees a frame after its job's stop: the loop's commit check refuses a position, and the loop reads the
 //      stop again before each later frame of a run. A run given with its count is one commit, whole.
 //   7. A failed I/O fails the stream by name: failure() says why from then (empty while it holds), and the loop stops
-//      the job with that text (Failure::Sink). The position whose I/O failed is committed and never delivered.
+//      the job with that text (Failure::Sink). The position whose I/O failed is committed and never delivered. What
+//      commit, drain or finish throws ends the job the same way. The other calls and the destructor throw nothing: they
+//      run on the loop's own threads, the destructor also after a finish that threw.
 //
 // A bytes sink receives the readback hold (Recording::holdReadback, R1) the loop took in the hook of the segment holding
 // the output root's last write (S2), as `Output::bytes`; the hold is dropped once commit returns (or, for a position
@@ -40,6 +43,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <vector>
 
 #include "palladion/render/loop/core.h"
 
@@ -60,6 +64,12 @@ class OutputHold {
 // The layouts of an output in bytes: engine.out.rgba8's and engine.out.nv12's (outputs.h).
 enum class BytesLayout : std::uint8_t { Rgba8, Nv12 };
 
+// What a picture's rows show: one hash for each band of kRowBand rows, from the top, of everything its pixels depend on
+// (the shutter's steps and the output's conversion included). Two pictures of one stream with the same hash in a band
+// have the same pixels there; two hashes may differ over equal pixels.
+constexpr std::uint32_t kRowBand = 16;
+using RowHashes = std::vector<std::array<std::uint64_t, 2>>;
+
 // What the loop hands a sink for one committed position.
 struct Output {
   std::uint32_t position = 0;  // the frame's place in what the stream puts out, from 0; the first one's for a count
@@ -68,6 +78,7 @@ struct Output {
   std::int32_t surface = -1;          // the ring's surface given to the consumer (-1: bytes)
   std::shared_ptr<OutputHold> bytes;  // a bytes sink's output (null on a surface sink)
   std::uint64_t frameKey = 0;         // the record's join key beside the position (never the render key alone)
+  std::shared_ptr<const RowHashes> rows;  // null: not known, so nothing is said about which rows changed
 };
 
 class Sink {

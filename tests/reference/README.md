@@ -21,8 +21,9 @@ definition. Commands build into `build/<preset>/bin/`; the library is `pld_refer
 cusps, huge and tiny shapes, degenerate and repeated contours, strokes at every cap and join, shapes
 that share edges or overlap) and judges each against `pld-exact` by the tolerances `C9` registered; a
 failure is reduced and written with a picture. `--renderer mirror`, the default, needs no GPU:
-`pld-overlay-pdl` then `pld-tier0`. `--renderer gpu` goes through `palladion render`. `fixed` draws the
-list in `fixed.txt` (job `c9-geometry`). The families `stroke` and `curve-stroke` take their reference
+`pld-overlay-pdl` then `pld-tier0`. `--renderer gpu` goes through `palladion render`, and `--renderer loop`
+through the frame loop, which Mesa's CPU driver can run too. `fixed` draws the list in `fixed.txt` (jobs
+`c9-geometry` and `c9-geometry-loop`). The families `stroke` and `curve-stroke` take their reference
 outline from its definition, not from the engine's stroker, which the exporter shares.
 
 Three limits are wider than the registered rows, for errors that are no defect: the RMS of `cusp`, `huge`

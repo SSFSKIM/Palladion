@@ -72,6 +72,10 @@ Start with a `ValueTracker` even where `Rotating` or `MoveAlongPath` would do. T
 
 **Run it.** From a checkout with the release tools built, `tools/env python3 scene.py --encode --lint --out preview` writes `preview/scene.mp4`, and with a narration its captions, `scene.vtt`. While you are changing a scene, `tools/env build/release/bin/palladion preview scene.py --at 1.5` writes the full-size frame at 1.5 s, `scene.out/scene.frame.png`, before it builds the rest of the scene, then a contact sheet (`--no-sheet` leaves it out). An error elsewhere in the scene comes after the picture. `--shutter-angle 180` gives any of these commands motion blur, as long as a film camera's shutter; without it there is none.
 
+`--shutter-angle 180` gives any of these commands motion blur of that shutter length, in degrees: 180 is a film camera's, 360 the whole frame. Without it there is none. `--shutter-steps N` is for a certain number of plain steps instead.
+
+`--look` chooses how the light on 3D surfaces becomes colour, for any of these commands: `film`, the default, has contrast; `vivid` keeps a surface close to the colour you gave it; `soft` is low in contrast, as 3D was drawn before there were looks. Flat 2D colours are the same in all three.
+
 ## Small scenes too
 
 Ten lines of shapes gain as much. The rows of this page are its cases, and what moves is drawn between the ends of something that was placed:

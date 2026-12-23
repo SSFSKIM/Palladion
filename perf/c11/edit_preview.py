@@ -8,12 +8,14 @@ turns. The clock starts before the write. "picture" is when the command says the
 written, "whole" when it exits, contact sheet included. The daemon and the spare builder are this
 script's own, warm, with an empty frame cache.
 
-DIR/rows.jsonl has a row a run, with the parts report.json gives; the table is medians in ms.
+DIR/rows.jsonl has a row a run, with the parts report.json gives; the table is medians in ms, its
+last column the runs whose first picture was not the frame's own (`first_same`) and why.
 """
 import argparse
 import json
 import os
 import shutil
+import signal
 import statistics
 import subprocess
 import sys
@@ -32,6 +34,7 @@ SCENES = {
     "illustration": ("perf/c11/library/illustration", 3, '"204775"', '"20{:02x}75"'),
     "formula": ("perf/c11/library/formula", 20, "DISC_C = TEAL ", 'DISC_C = "#5c{:02x}ad" '),
     "recap": ("perf/c11/library/recap", 15, '"#7BE495"', '"#7B{:02x}95"'),
+    "classroom": ("perf/c11/library/classroom", 9, "(1., .065, .025) if revised", "(1., .{:03d}, .025) if True"),  # 3D
     "shapes_10k": (None, 0, "#336699", "#33{:02x}99"),
 }
 SHAPES = '''import palladion
@@ -92,9 +95,12 @@ def run(command: list, script: Path, text: str, env: dict) -> dict:
     if code or picture is None:
         sys.exit(f"{' '.join(map(str, command))}: exit {code}\n{''.join(said)}")
     report = json.loads((script.parent / "o/report.json").read_text())
+    first = report.get("first_frame", {})  # the parts are the picture's: the frame's own, or the whole scene's
+    same = first.get("same")
     return {"picture": picture, "whole": whole, "process": report["builder"]["process"],
-            "script": report["builder"]["script_seconds"], "compile": report["builder_seconds"],
-            **{j["job"]: j["seconds"] for j in report["jobs"]}}
+            "script": report["builder"]["script_seconds"], "first_same": same, "first_none": first.get("none"),
+            "compile": first["builder_seconds"] if same else report["builder_seconds"],
+            **{j["job"]: j["seconds"] for j in report["jobs"] + (first["jobs"] if same else [])}}
 
 
 def main() -> None:
@@ -109,6 +115,7 @@ def main() -> None:
     env = {**os.environ, "PALLADION_RUNTIME_DIR": str(runtime), "PALLADION_CACHE_DIR": str(tmp / "cache")}
     parts = ["picture", "whole", "script", "compile", "build", "frame", *([] if o.no_sheet else ["sheet"])]
     print(f"{'scene':14s}{'process':9s}" + "".join(f"{p:>9s}" for p in parts))
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))  # its daemon goes with it however it ends
     try:
         with (o.out / "rows.jsonl").open("a") as rows:
             for name in o.scenes.split(","):
@@ -130,7 +137,8 @@ def main() -> None:
                             assert row["process"] == arm, row
                             got[arm].append(row)
                 for arm, runs in got.items():
-                    print(f"{name:14s}{arm:9s}" + "".join(f"{statistics.median(r[p] for r in runs)*1e3:9.0f}" for p in parts), flush=True)
+                    print(f"{name:14s}{arm:9s}" + "".join(f"{statistics.median(r[p] for r in runs)*1e3:9.0f}" for p in parts),
+                          *{str(r["first_none"] or "replaced") for r in runs if r["first_none"] or r["first_same"] is False}, flush=True)
     finally:
         subprocess.run([PALLADION, "daemon", "stop"], env=env, capture_output=True)
         for _ in range(100):  # the keeper sees its daemon go, and goes

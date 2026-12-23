@@ -16,6 +16,7 @@
 #include <stdexcept>
 
 #include "cpu_flat.h"
+#include "path_input.h"
 #include "cpu_lanes.h"
 #include "palladion/render/coverage2d/grid.h"
 #include "palladion/render/coverage2d/key.h"
@@ -143,54 +144,6 @@ inline uint32_t cov_of(int64_t a, int rule) {
   return uint32_t(std::min<int64_t>(a, 65536));
 }
 
-void check_verbs(const scene::Path32& path) {
-  static constexpr uint8_t points[] = {1, 1, 2, 3, 0};  // curve::verb_points, inline
-  size_t count = 0;
-  uint32_t unknown = 0;
-  for (uint32_t v : path.verbs) {
-    unknown |= uint32_t(v > 4);
-    count += points[v > 4 ? 4 : v];
-  }
-  if (unknown || count != path.points.size() || (!path.verbs.empty() && path.verbs.front() != uint8_t(curve::Verb::Move)))
-    throw std::invalid_argument("coverage2d: invalid path");
-}
-
-// The rules of curve::Path::from, on the borrowed arrays.
-void check_path(const scene::Path32& path) {
-  check_verbs(path);
-  constexpr uint32_t kExponent = 0x7f800000;
-  uint32_t bad = 0;  // no early exit, so the loop vectorizes
-  for (const auto& p : path.points)
-    bad |= uint32_t((std::bit_cast<uint32_t>(p[0]) & kExponent) == kExponent) |
-           uint32_t((std::bit_cast<uint32_t>(p[1]) & kExponent) == kExponent);
-  if (bad) throw std::invalid_argument("coverage2d: invalid point");
-}
-
-// Generated Path32 fills are borrowed, not decoded per draw, and checked by
-// the worker that builds them. PathData resources are decoded and checked
-// once per distinct hash, before parallel work. A clear draw's path is never
-// read: most of an animated scene can be objects not yet shown.
-scene::Path32 resource_path(const CpuResources& resources, const ir::Hash& hash) {
-  const auto bytes = resources ? resources(hash) : std::span<const uint8_t>{};
-  flatbuffers::Verifier verifier(bytes.data(), bytes.size());
-  if (bytes.empty() || !verifier.VerifyBuffer<schema::PathData>(nullptr))
-    throw std::invalid_argument("coverage2d: missing or invalid PathData " + hash.hex());
-  const auto* p = flatbuffers::GetRoot<schema::PathData>(bytes.data());
-  scene::Path32 result;
-  if (auto* verbs = p->verbs()) result.verbs.assign(verbs->begin(), verbs->end());
-  if (auto* points = p->points()) {
-    if (points->size() % 2) throw std::invalid_argument("coverage2d: odd coordinate count");
-    result.points.reserve(points->size()/2);
-    for (uint32_t i = 0; i < points->size(); i += 2) {
-      float x = float(points->Get(i)), y = float(points->Get(i+1));
-      if (!std::isfinite(x) || !std::isfinite(y)) throw std::invalid_argument("coverage2d: invalid point");
-      result.points.push_back({x, y});
-    }
-  }
-  check_verbs(result);
-  return result;
-}
-
 
 // How many of the masks added have each bit, counted for all of them at
 // once: one word a binary digit, low first.
@@ -229,7 +182,7 @@ struct DrawName {
     // Every field by name: one added to either struct stops the build here
     // until it is in the name or known not to matter.
     [[maybe_unused]] const auto& [geometry, place, transform, scene_map, placement, fill_rule, stroke, width_in_view,
-                                  paint, color, opacity, entity] = d;
+                                  paint, color, opacity, gradient, blend, entity] = d;
     std::byte* at = reinterpret_cast<std::byte*>(words.data());
     auto put = [&](const auto& v) { std::memcpy(at, &v, sizeof v), at += sizeof v; };
     put(geometry.hash.bytes);
@@ -1188,6 +1141,9 @@ struct CpuExecutor::Impl {
     if (draws.size() < ND) draws.resize(ND);
     if (heads.size() < ND) heads.resize(ND);
     out.paints_.resize(ND);
+    out.base_ = step.base ? std::optional(base_colour(*step.base)) : std::nullopt;
+    for (size_t i = 0; i < ND; ++i)  // few, and they grow a list
+      if (const auto& d = *inputs[i].draw; d.gradient) out.paints_[i] = paint_of(d, to_pixels(d, step.header, scale, W, H), W, H, out.gradients_);
     const int grain = ND >= size_t(pool.size()) * 64 ? 8 : 1;
     for (auto& s : scratch) s.entries = s.strokes = s.built = s.held = 0;
     pool.parallel_for(int((ND + grain - 1) / grain), [&](int ch, int tid) {
@@ -1196,13 +1152,9 @@ struct CpuExecutor::Impl {
         auto& w = draws[i];
         const auto& d = *inputs[i].draw;
         const auto* p = inputs[i].path;
-        const auto& c = d.color;
-        for (float v : {c[0], c[1], c[2], c[3], d.opacity})  // false for NaN; replay's to_fixed needs the range
-          if (!(v >= 0 && v <= 1)) throw std::invalid_argument("coverage2d: color or opacity outside [0, 1]");
-        const float a = c[3] * d.opacity;
-        out.paints_[i] = {{c[0]*a, c[1]*a, c[2]*a, a}, d.entity};
+        if (!d.gradient) out.paints_[i] = paint_of(d, {}, W, H, out.gradients_);
         w.visible = false;
-        w.opaque = a == 1;
+        w.opaque = out.paints_[i].opaque();
         auto& s = scratch[tid];
         auto* const mine = keep ? &keep->draws[i] : nullptr;
         const auto take = [&] {
@@ -1564,7 +1516,7 @@ size_t CpuFrame::retained_bytes() const {
 }
 
 CpuBytes CpuStep::bytes() const {
-  return {view().index.size_bytes(), view().words.size_bytes(), paints().size_bytes()};
+  return {view().index.size_bytes(), view().words.size_bytes(), paints_.size() * sizeof(Paint)};
 }
 
 void CpuStep::copy_to(std::span<std::byte> index, std::span<std::byte> words, std::span<std::byte> paint) const {

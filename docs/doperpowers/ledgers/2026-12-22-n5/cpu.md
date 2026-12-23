@@ -417,3 +417,66 @@ callers at once. Four deliberate faults each fail a test.
 builder and shape cache. Its scratch after three frames of `illustration` is 6.4 MB at 1080p and
 11.5 MB at 4K, and 0.5 and 1.6 MB for `recap`; 2 KB before the first. Thirteen threads would hold
 150 MB after 4K illustration, and none of it is per frame in flight.
+
+## Whole videos through the loop
+
+`PackageSource` prepares N5's frames when the preset names its group, and `video.py --functions tier0
+coverage2d` runs the four videos with both nodes in one run
+([video.md](../../../../cpp/render/source/tests/video.md)). All frames of all videos; 1080p
+and 4K on an NVIDIA L4, validated.
+
+**Largest difference from today's node**, in 8-bit codes over 7,218 frames a size:
+
+| Video | 960×540, software Vulkan | 1080p | 4K | 4K: pixels by 5 or more, of all |
+|---|---|---|---|---|
+| `linearity` | 12 | 12 | **22** | 311,792 of 19.9 G |
+| `recap` | 14 | 12 | **15** | 279,090 of 11.9 G |
+| `projectile` | 13 | 14 | 13 | 575,204 of 25.1 G |
+| `illustration` | 12 | 13 | 12 | 204,759 of 3.0 G |
+
+**N5 is the nearer one at every pixel over the registered 14 codes.** There are four, one of them
+the same place in two frames. The finely sampled picture is N5's reference executor at four times the size:
+
+| Video, frame | Pixel at 4K | Finely sampled | N5 is off by | Today's node by |
+|---|---|---|---|---|
+| `linearity` 619 | 2321, 788 | 255, 213.9, 117.4 | 1.4 | 23.4 |
+| `linearity` 619 | 2328, 798 | 86.5, 83.5, 76.3 | 5.5 | 22.8 |
+| `recap` 995 and 1035 | 3282, 1312 | 77.1, 142.9, 93.4 | 0.9 | 14.9 |
+
+* **`linearity`:** a dashed line is being drawn, and the frame catches its last dash 0.25 px long and
+  13.5 px wide. Its direction comes from points 0.08 px apart. Today's renderer rounds them to binary32
+  in device pixels first, so the rectangle becomes a wedge, 0.38 px wide at one end and 0.12 at the
+  other. N5 strokes below the camera and gets 0.28 and 0.22. Taking the direction from the other
+  dashes instead, the first pixel is 122 in blue: N5 draws 116, today's node 94. The rest of N5's
+  error is the path's own binary32 points.
+* **`recap`:** both have the same outline of a glyph, to 0.0002 px. Today's node samples its coverage.
+
+So a pixel over 14 codes no longer fails `video.py` by itself. It is drawn finely, and N5 must be
+within 14 codes of that.
+
+**Speed at 1080p into CPU memory** (the advisor's run at `a1a70a5a3`, `palladion-l4`, natural clocks,
+six blocks, medians, equal frames joined; frames a second):
+
+| Video | Today's renderer | Loop, today's node | Loop, N5 | pool CPU a frame, every frame drawn |
+|---|---|---|---|---|
+| `linearity` | 820 | 1,778 | 1,850 | 2.81 → 0.94 ms |
+| `recap` | 454 | 1,277 | 1,922 | 9.83 → 1.97 |
+| `projectile` | 424 | 1,131 | 1,611 | 11.0 → 1.19 |
+| `illustration` | 44.6 | 131 | 232 | 112 → 62.5 |
+
+* The GPU limits the maths videos now, and three quarters of its time is the copy to RGBA8 (0.63 ms a
+  frame). N5's node takes 0.083 to 0.139 ms a new frame, today's 0.135 to 0.273.
+* `illustration` stays limited by P: 78 ms of thread time a changed frame here, against 35 on
+  `palladion-eng1`, whose processor is much newer.
+
+**To a closed file** (the advisor's runs at `79aba68e0`: N5 with the tiled overlay `motion.overlay.v2`
+and the encoder's one-pass output, neither of them this branch's), frames a second:
+
+| Video | 1080p: today's renderer | loop, today's node | loop, N5 | 4K: today's renderer | loop, today's node | loop, N5 |
+|---|---|---|---|---|---|---|
+| `linearity` | 726 | 1,611 | 1,635 | 404 | 659 | 820 |
+| `recap` | 433 | 1,323 | 1,751 | 297 | 661 | 892 |
+| `projectile` | 404 | 1,157 | 1,385 | 278 | 542 | 695 |
+| `illustration` | 44.1 | 133 | 233 | 31.7 | 76 | 142 |
+
+One encoder session limits N5's maths videos at both sizes, P `illustration`.

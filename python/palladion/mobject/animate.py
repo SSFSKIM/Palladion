@@ -48,9 +48,10 @@ edits refused) and `a.always.next_to(b, UP)`, which is `a.next_to(b.live, UP)`.
 from __future__ import annotations
 
 import copy
+import functools
 import itertools
 import numbers
-from collections.abc import Sequence
+from collections.abc import Mapping, MutableMapping, MutableSequence, Sequence, Set
 from contextvars import ContextVar
 from dataclasses import dataclass
 
@@ -76,6 +77,8 @@ from .lowering import _check_move, _composed, _from_current, _placement_changes,
 from .placement import OWN_READS_LIVE
 from .style import STROKE_WIDTH_UNIT, _one_value, _paint_color, undrawn_field
 from .values import Lin, as_point, fold, is_expr, lin_mid, lin_reduce, point, split_constant
+from .membership import members_now
+from .handle import Mobject
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
@@ -100,6 +103,8 @@ VIEW_BOOKKEEPING = frozenset(("_submobjects", "_parents", "_taken_by", "_read_on
                               "_points", "_z_index", "_visible", "node", "_vs", "_real", "_ops", "_paint", "_values",
                               "_turned", "_members_seen", "_made_from", "_on_demand", "_drawn_whole",
                               "_members_view", "_own_paint"))
+# The commonest types of a handle's attributes, none of which holds a handle (`_Views._rebound`).
+_HOLDS_NOTHING = frozenset((type(None), bool, int, float, str, bytes, np.ndarray))
 # Manim's methods that place or transform the handle as a whole: on a container, its own node,
 # which carries its members (every other call of a chain is taken to edit the family).
 NODE_ONLY = frozenset((
@@ -737,8 +742,6 @@ def _recorded(x):
     copied (the author may change them later, as Manim's own methods copy what they are
     given), a handle and an expression kept as themselves (a replay finds a handle by
     identity, and an expression is the value it traces)."""
-    from .handle import Mobject
-
     if isinstance(x, (Mobject, X.Expr, Lin)):
         return x
     if isinstance(x, np.ndarray):
@@ -758,8 +761,6 @@ def _members_as_they_stand(h) -> list:
     """`h`'s members as its target copy holds them now (`membership.members_now`): an
     equation's glyphs are not declared, nor a selection resolved, for a chain on it (that
     would ask a provider at the author's line)."""
-    from .membership import members_now
-
     return members_now(h)
 
 
@@ -777,8 +778,6 @@ def _family_ids(real) -> set:
 
 
 def _declares_on_demand(real) -> bool:
-    from .handle import Mobject
-
     return type(real)._resolve_for_view is not Mobject._resolve_for_view
 
 
@@ -898,7 +897,7 @@ class _Views:
         family = _family_ids(real)
         for k, val in d.items():
             if k not in VIEW_BOOKKEEPING and (k not in made or made[k] is not val):
-                v.__dict__[k] = self._rebound(val, None if not k.startswith("_") else family)
+                v.__dict__[k] = val if type(val) in _HOLDS_NOTHING else self._rebound(val, None if not k.startswith("_") else family)
         v.__dict__["_made_from"] = dict(real.__dict__)
 
     def _catch_up(self, v) -> None:
@@ -934,10 +933,9 @@ class _Views:
         of the view never reaches a real member: every handle in a public attribute, a
         family member's (`only`, ids) in a private one. A container that holds such a
         handle and cannot be rebuilt is refused before the method runs."""
-        from collections.abc import Mapping, MutableMapping, MutableSequence, Sequence, Set
-
-        from .handle import Mobject
-
+        if type(val) in _HOLDS_NOTHING:
+            return val
+        Mobject = _mobject()
         if isinstance(val, Mobject):
             return val if isinstance(val, _View) or (only is not None and id(val) not in only) else self.view(val)
         if isinstance(val, (str, bytes, bytearray)) or not isinstance(val, (Mapping, Sequence, Set)):
@@ -976,8 +974,17 @@ class _Views:
                                       "keep the members in a list, tuple or dict (or a subclass the chain can "
                                       "copy)") from e
 
+@functools.cache
+def _mobject() -> type:
+    from .handle import Mobject  # which imports this module
+
+    return Mobject
+
+
 class _View:
     """A handle as it is when the animation starts, whose edits are recorded."""
+
+    _IS_VIEW = True  # `handle.is_view`
 
     # -- members -------------------------------------------------------------------------------
     @property

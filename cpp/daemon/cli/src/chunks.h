@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "palladion/daemon/cli/client.h"
+#include "palladion/daemon/cli/film.h"
 #include "palladion/media/video.h"
 
 namespace palladion::daemon::cli {
@@ -17,11 +18,17 @@ namespace palladion::daemon::cli {
 struct PictureOptions {
   std::filesystem::path package;
   std::string package_hash;
+  std::int64_t first = 0, end = 0;  // the package's frames that are the video, [first, end); 0 and 0: all
   std::string preset, sink;  // the sink "hardware" or "readback"
   std::uint32_t width = 0, height = 0;
-  bool cache = true, cache_write = false;  // the frame cache
+  std::string look;  // --look; empty: the preset's own
+  std::uint32_t shutter_angle = 0, shutter_steps = 0;  // as given; 0: not
+  bool cache = true, cache_write = false;  // the frame cache, which is the present renderer's
   std::filesystem::path store;  // <cache root>/chunks; empty: neither looked in nor written
   std::filesystem::path out;    // where the chunks go, as entries (media/store.h): a directory that is there
+  // Each render epoch's chunks go into a directory of its own beneath `out`: a film's shots may be drawn by two
+  // renderers, and a key is one entry to a directory.
+  bool by_epoch = false;
   // The chunks that start in frames [first, end): ranges that meet cover each chunk once, wherever they are cut.
   std::optional<std::pair<std::int64_t, std::int64_t>> range;
   // Directories of chunks other machines made (`palladion chunks`), looked in first. One made on another backend, with
@@ -34,7 +41,7 @@ struct PictureOptions {
 
 struct Picture {
   struct Chunk {
-    std::int64_t first = 0, count = 0;
+    std::int64_t first = 0, count = 0;  // the video's frames
     std::string key;
     std::string file;
     std::string render_epoch;           // its maker's: this daemon's unless taken from `from`
@@ -43,6 +50,8 @@ struct Picture {
   };
   std::vector<Chunk> chunks;  // in order, covering every frame once (or those of the range)
   std::string render_epoch, preset_key, device;
+  std::string renderer;      // who drew it: "loop" or "present" (ipc/frame_path.h)
+  std::string loop_refused;  // why the frame loop did not, where it was asked first
   std::uint32_t width = 0, height = 0;
   media::Rate rate;
   std::vector<std::uint8_t> frame_keys;  // 32 bytes each
@@ -59,8 +68,17 @@ struct Picture {
   int jobs = 0;  // chunk_encode jobs
 };
 
-/// Nothing, the reason printed on standard error, when the package is refused. DaemonError as Client::call throws it; the
-/// chunks made until then stay in the store.
-std::optional<Picture> make_picture(Client& client, const PictureOptions& options);
+/// The pictures of a film's shots, in order, with `options` but for the package and its frames. `options.range` is the
+/// film's: a shot outside it has a picture of no chunks. A package that is the whole video may be a shot from 0 to 0.
+/// All shots are planned first, and what is missing of those that the frame loop draws is one job; the present renderer
+/// has one for each of its shots. Nothing, the reason printed on standard error, when a package is refused, or two
+/// shots' pictures are not of one size and rate. DaemonError as Client::call throws it; the chunks made until then stay
+/// in the store.
+std::optional<std::vector<Picture>> make_pictures(Client& client, const PictureOptions& options,
+                                                  const std::vector<Film::Shot>& shots);
+
+/// What the run did over all shots: the sums, every chunk (counted from its own shot's first frame), and what the shots
+/// share. Its keys and epoch are empty, since each shot has its own; `renderer` is "both" where the shots' differ.
+Picture together(const std::vector<Picture>& pictures);
 
 }  // namespace palladion::daemon::cli

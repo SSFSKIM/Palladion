@@ -40,6 +40,7 @@ const char* name(HevcRefusal r) {
         case HevcRefusal::OrderFollowsTime: return "order follows time";
         case HevcRefusal::PictureBuffer: return "picture buffer";
         case HevcRefusal::Region: return "region";
+        case HevcRefusal::Strips: return "strips";
         case HevcRefusal::Output: return "output";
         case HevcRefusal::CallOrder: return "call order";
     }
@@ -58,17 +59,6 @@ constexpr uint8_t kStartCode[] = {0, 0, 0, 1};
 constexpr int64_t kMaxOrderDistance = 1 << 15;  // a reference picture set's
 constexpr uint32_t kSpacedOrderBits = 16;
 constexpr size_t kMaxConfigurations = 4;
-
-// The first NAL unit behind a start code at or after `from`; npos without one.
-size_t nextUnit(Bytes b, size_t from) {
-    for (size_t at = from + 2; at < b.size(); ++at) {
-        const void* one = std::memchr(b.data() + at, 1, b.size() - at);
-        if (!one) break;
-        at = size_t(static_cast<const uint8_t*>(one) - b.data());
-        if (!b[at - 1] && !b[at - 2]) return at + 1;
-    }
-    return std::string::npos;
-}
 
 // Picture order counts as a decoder derives them from the low bits a slice carries (8.3.1).
 struct OrderCounter {
@@ -144,7 +134,9 @@ struct HevcRepeats::Impl {
 
     // The last encoded picture, whose repeats wait for the next one.
     struct Held {
-        std::shared_ptr<const Configuration> configuration;
+        std::shared_ptr<const Configuration> configuration;  // null while nothing repeats it
+        uint32_t pps = 0;
+        bool reference = false;  // later pictures can refer to it
         uint32_t repeats = 0;
         Order order;
         uint8_t temporalId = 0;
@@ -531,9 +523,22 @@ struct HevcRepeats::Impl {
             if (!isSubLayerNonReference(h.type)) encoderCounter.anchor = order.encoder;
             if (!isSubLayerNonReference(h.type) || reference) ourCounter.anchor = order.ours;
         }
-        held = {std::move(configuration), repeats, order, h.temporalId, delimiter, s.pictureBuffer};
+        held = {std::move(configuration), h.ppsId, reference || !isSubLayerNonReference(h.type), repeats, order, h.temporalId, delimiter, s.pictureBuffer};
         opened = true;
         return emit(false);
+    }
+
+    bool more(uint32_t repeats) {
+        if (!open || !opened) return fail(HevcRefusal::CallOrder, "repeats of no picture");
+        if (!repeats) return true;
+        const uint64_t all = uint64_t(held.repeats) + repeats;
+        if (const uint64_t most = part.longestRun ? *part.longestRun : uint64_t(kMaxOrderDistance); all > most)
+            return fail(HevcRefusal::RunTooLong, "a run of " + std::to_string(all) + " repeats, where " + std::to_string(most) + " is the most");
+        // Its header went out as one that nothing refers to.
+        if (!held.reference) return fail(HevcRefusal::MissingReference, "repeats of a picture that was written as no reference");
+        if (!held.configuration && !(held.configuration = configurationOf(*pps[held.pps]))) return false;
+        held.repeats = uint32_t(all);
+        return true;
     }
 
     bool beginPart(const HevcRepeatPart& p) {
@@ -604,6 +609,9 @@ bool HevcRepeats::beginPart(const HevcRepeatPart& p) {
 }
 bool HevcRepeats::frame(std::span<const uint8_t> annexB, uint32_t repeats) {
     return impl_->guarded([&] { return impl_->frame(annexB, repeats); });
+}
+bool HevcRepeats::more(uint32_t repeats) {
+    return impl_->guarded([&] { return impl_->more(repeats); });
 }
 bool HevcRepeats::endPart() {
     return impl_->guarded([&] { return impl_->endPart(); });

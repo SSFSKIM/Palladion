@@ -89,6 +89,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import numpy as np
+from .animation import Parallel, Sequential, manim_flags, played
 
 __all__ = [
     "Made", "SceneList", "Write", "ManimRaises", "Unmodelled", "OrderRefused",
@@ -157,13 +158,7 @@ def list_update(l1, l2) -> list:
 
 def _remove_list_redundancies(items) -> list:
     """Manim's `remove_list_redundancies`: each object once, at its last place (identity)."""
-    seen, out = set(), []
-    for x in reversed(list(items)):
-        if id(x) not in seen:
-            seen.add(id(x))
-            out.append(x)
-    out.reverse()
-    return out
+    return [*{id(x): x for x in reversed(list(items))}.values()][::-1]
 
 
 def _authored(h) -> tuple:
@@ -2514,8 +2509,6 @@ def animation_of(item, label=None, classify=None):
     differ from the base's, else Manim's base `Animation` with the item's `introducer` and
     `remover` as `classify` gives them (`animation.manim_flags` unless given, `own_flags`
     for the owners' table)."""
-    from .animation import played
-
     raw = item
     item = played(item)
     out = _animation_of(item, _names(item), label, classify)
@@ -2558,8 +2551,6 @@ def _sdk_matching_keys(item):
 
 
 def _animation_of(item, names, label, classify=None):
-    from .animation import manim_flags
-
     introducer, remover = (classify or manim_flags)(item)  # the one classification presence reads too
     flags = {"introducer": introducer, "remover": remover}
     run_time = float(getattr(item, "run_time", 1.0) or 0.0)
@@ -2641,8 +2632,6 @@ _WINDOW_GROUPS = {"AnimationGroup": 0, "LaggedStart": 0.05, "Succession": 1}
 
 def _plain(item) -> bool:
     """A plain `Sequential` or `Parallel` with no anchor of its own."""
-    from .animation import Parallel, Sequential
-
     return type(item) in (Sequential, Parallel) and item._at is None and item._until is None
 
 
@@ -2676,7 +2665,7 @@ def _allowed(item) -> bool:
 
 def _anchor_targets(root) -> set:
     """The ids of the items any anchor in the tree under `root` points at."""
-    from palladion.timeline.animation import TimePoint, played
+    from palladion.timeline.animation import TimePoint, held, played
 
     out, stack = set(), [root]
     while stack:
@@ -2686,8 +2675,7 @@ def _anchor_targets(root) -> set:
             if isinstance(p, TimePoint):
                 out.add(id(played(p.item)))
                 out.add(id(p.item))
-        stack.extend(getattr(it, "items", ()))
-        stack.extend(getattr(it, "animations", ()))
+        stack.extend(held(it))
     return out
 
 
@@ -2713,14 +2701,14 @@ def _pinned(item) -> bool:
 
 
 def _subtree(item) -> list:
-    from .animation import played
+    from .animation import held, played
 
     out, stack = [], [item]
     while stack:
         it = stack.pop()
-        out += [it, played(it)]
-        stack.extend(getattr(played(it), "items", ()))
-        stack.extend(getattr(played(it), "animations", ()))
+        own = played(it)
+        out += [it, own]
+        stack.extend(held(own))
     return out
 
 
@@ -2747,8 +2735,6 @@ def _between(item) -> bool:
 def _is_remove(item) -> bool:
     """Whether the SDK's `item` is V5's `Remove` itself (`palladion.animation.remove`,
     absent before it lands), with no stand-in."""
-    from .animation import played
-
     if type(item).__name__ != "Remove":
         return False
     try:

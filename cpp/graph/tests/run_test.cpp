@@ -1062,6 +1062,33 @@ TEST(Runs, AProductPublishedInMidRunIsWrittenByRowsInItsProducersUnitAndReadWhol
     run.release();
   }
   {
+    // Hosted, the same two runs in one unit: neither goes through the product, whose reader still reads it whole.
+    const auto m = make(w, g(), {}, Answer::Publish);
+    ASSERT_TRUE(m->in.instance);
+    m->res->own_unit = [](const ProductRequest&) { return false; };
+    m->in = instantiate(m->ctx);
+    ASSERT_TRUE(m->in.instance) << m->in.error;
+    ASSERT_EQ(m->instance().units.size(), 1u);
+    const Unit& u = frame_unit(*m);
+    ASSERT_EQ(u.runs.size(), 2u) << m->instance().print();
+    for (const RunSite& x : u.runs) {
+      EXPECT_EQ(x.works.size(), 2u);
+      EXPECT_EQ(x.order.size(), 1u);
+    }
+    const std::int64_t s = slot_of(u, "t.tint_shared#");
+    ASSERT_GE(s, 0);
+    EXPECT_TRUE(u.graph.slots[std::size_t(s)].produced);
+    for (std::uint32_t ui = 0; ui < u.graph.uses.size(); ++ui)
+      if (u.graph.uses[ui].slot == std::uint32_t(s) && u.graph.uses[ui].access == gpu::Access::Read) EXPECT_EQ(u.parts[ui].rows, 0u);
+    EXPECT_EQ(rows_hold(u), "");
+    Runner run(*w.td);
+    std::string e;
+    const std::vector<UnitOutcome> out = run.run(m->instance(), m->ctx, &e);
+    ASSERT_FALSE(out.empty()) << e;
+    EXPECT_EQ(all_completed(out), "");
+    run.release();
+  }
+  {
     const auto m = make(w, g(), {}, Answer::Keep);
     ASSERT_TRUE(m->in.instance);
     ASSERT_EQ(m->instance().units.size(), 1u);
@@ -1667,12 +1694,15 @@ TEST(CutWrite, ABumpOnASharedCutWriteSlotIsRefusedAndEachLifetimeIsFilled) {
     std::vector<std::uint32_t> filled;
     for (std::uint32_t q = 0; q < v.passes.size(); ++q)
       if (v.passes[q].kind == PassSite::Kind::LifetimeFill) {
+        // The textures, which the fill reaches whatever their lifetimes, are filled beside it.
+        if (v.graph.slots[v.graph.uses[v.graph.passes[q].firstUse].slot].kind == gpu::SlotKind::Texture) continue;
         filled.push_back(q);
         ASSERT_LT(q + 1, v.passes.size());
         EXPECT_NE(v.labels.passes[q + 1].find(".items<0>"), std::string::npos) << v.labels.passes[q + 1];
         EXPECT_NE(v.labels.passes[q].find(".partials"), std::string::npos) << v.labels.passes[q];
       }
     EXPECT_EQ(filled.size(), reuse ? 2u : 0u) << "reuse " << reuse;
+    for (const std::uint32_t s : textures_to_fill(v)) EXPECT_TRUE(lifetime_fills(v).contains(s)) << v.labels.slots[s];
     EXPECT_EQ(check_unit(v, w.cls), "");
     Runner run(*w.td);
     const std::vector<UnitOutcome> out = run.run(f->instance(), f->ctx, &e);
@@ -1750,13 +1780,28 @@ TEST(CutWrite, UnderTimeEachDispatchALifetimesFillGoesBeforeItsDispatchsOpeningS
       }
       EXPECT_EQ(stamps_per_list(u), without) << "a stamp changed lists";
       const auto stamp = [&](std::size_t q) { return q < u.passes.size() && u.passes[q].kind == PassSite::Kind::Timestamp; };
-      std::size_t fills = 0, dispatches = 0;
+      std::size_t fills = 0, textures = 0, dispatches = 0;
+      bool open = false;  // inside a pair
       for (std::size_t q = 0; q < u.passes.size(); ++q) {
+        open ^= stamp(q);
         if (u.passes[q].kind == PassSite::Kind::LifetimeFill) {
-          ++fills;
-          EXPECT_FALSE(q > 0 && stamp(q - 1) && !stamp(q + 1)) << u.labels.passes[q] << " inside a pair";
-          ASSERT_TRUE(stamp(q + 1)) << u.labels.passes[q] << " is followed by " << u.labels.passes[q + 1];
-          EXPECT_NE(u.labels.passes[q + 2].find(".items<0>"), std::string::npos) << u.labels.passes[q + 2];
+          EXPECT_FALSE(open) << u.labels.passes[q] << " inside a pair";
+          std::size_t n = q + 1;
+          while (n < u.passes.size() && u.passes[n].kind == PassSite::Kind::LifetimeFill) ++n;
+          ASSERT_LT(n + 1, u.passes.size());
+          ASSERT_TRUE(stamp(n)) << u.labels.passes[q] << " is followed by " << u.labels.passes[n];
+          const std::uint32_t s = u.graph.uses[u.graph.passes[q].firstUse].slot;
+          const gpu::PassDecl& d = u.graph.passes[n + 1];
+          EXPECT_TRUE(std::any_of(u.graph.uses.begin() + d.firstUse, u.graph.uses.begin() + d.firstUse + d.useCount,
+                                  [s](const gpu::UseDecl& x) { return x.slot == s && x.access == gpu::Access::Write; }))
+              << u.labels.passes[q] << " is not before the slot's write, but before " << u.labels.passes[n + 1];
+          // The partial counts, whose slot reuse shares; and every texture, whatever its lifetimes.
+          if (u.graph.slots[s].kind == gpu::SlotKind::Texture) {
+            ++textures;
+          } else {
+            ++fills;
+            EXPECT_NE(u.labels.passes[n + 1].find(".items<0>"), std::string::npos) << u.labels.passes[n + 1];
+          }
         }
         if (u.passes[q].kind == PassSite::Kind::Work && u.graph.passes[q].kind != gpu::PassKind::Copy &&
             u.graph.passes[q].kind != gpu::PassKind::Fill) {
@@ -1765,6 +1810,7 @@ TEST(CutWrite, UnderTimeEachDispatchALifetimesFillGoesBeforeItsDispatchsOpeningS
         }
       }
       EXPECT_GE(fills, 2u);
+      EXPECT_GE(textures, textures_to_fill(u).size());
       EXPECT_GT(dispatches, 8u);
       if (c.starts) {
         // The fill before the dispatch the second list starts at sits at the end of the first list, before its stamp.

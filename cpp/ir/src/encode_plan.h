@@ -1,6 +1,6 @@
 // The canonical encoding by plan (hash.h): the same bytes as the reflective encoder,
 // from a plan compiled once from the binary schema for every table reachable from a
-// FrameSnapshot. Private to cpp/ir; hash.cpp routes canonical_encoding and
+// FrameSnapshot or a ScenePackage. Private to cpp/ir; hash.cpp routes canonical_encoding and
 // canonical_hash through it for the tables it covers.
 #pragma once
 #include <cstdint>
@@ -14,7 +14,7 @@ namespace palladion::ir::detail {
 
 struct TablePlan;
 
-/// The plan of a table the plan covers (reachable from FrameSnapshot), or null.
+/// The plan of a table the plan covers (reachable from FrameSnapshot or ScenePackage), or null.
 const TablePlan* table_plan(const reflection::Object& type);
 
 void plan_encode(const TablePlan& plan, const flatbuffers::Table& table, std::vector<std::uint8_t>& out);

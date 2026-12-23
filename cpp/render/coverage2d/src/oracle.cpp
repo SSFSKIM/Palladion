@@ -270,12 +270,6 @@ uint32_t cov_of(int64_t a, int rule) {
 }
 
 // ------------------------------------------------------------------ fixed-point compositing (production's fixed.h)
-using C4 = std::array<uint32_t, 4>;
-C4 over(const C4& dst, const C4& c) {
-  C4 r;
-  t0::blend_fixed(r.data(), dst.data(), c.data());
-  return r;
-}
 C4 scale(const C4& c, uint32_t cov16) {  // c * cov, cov in 2^-16
   if (cov16 >= 65536) return c;
   C4 r;
@@ -287,13 +281,14 @@ C4 scale(const C4& c, uint32_t cov16) {  // c * cov, cov in 2^-16
 struct Frags {
   uint64_t fm[kFragments];
   C4 fc[kFragments];
-  void reset() {
+  void reset(const C4& base) {
     for (int f = 0; f < kFragments; ++f) fm[f] = 0, fc[f] = {0, 0, 0, 0};
     fm[0] = ~0ull;
+    fc[0] = base;
   }
-  void apply_mask(uint64_t M, const C4& c, bool opaque) {
+  void apply_mask(uint64_t M, const C4& c, uint32_t mode) {
     if (!M) return;
-    if (opaque) {
+    if (replaces(mode, c)) {
       int same = -1, free_slot = -1;
       for (int f = 0; f < kFragments; ++f) {
         fm[f] &= ~M;
@@ -324,7 +319,7 @@ struct Frags {
       if (!((occupied >> f) & 1)) continue;
       uint64_t in = fm[f] & M, out = fm[f] & ~M;
       if (!in) continue;
-      C4 nc = over(fc[f], c);
+      C4 nc = blend(mode, fc[f], c);
       if (!out) {
         fc[f] = nc;
         continue;
@@ -343,14 +338,14 @@ struct Frags {
       }
     }
   }
-  void apply_all(const C4& c, bool opaque) {
-    if (opaque) {
+  void apply_all(const C4& c, uint32_t mode) {
+    if (replaces(mode, c)) {
       for (int f = 0; f < kFragments; ++f) fm[f] = 0;
       fm[0] = ~0ull;
       fc[0] = c;
       return;
     }
-    for (int f = 0; f < kFragments; ++f) fc[f] = over(fc[f], c);
+    for (int f = 0; f < kFragments; ++f) fc[f] = blend(mode, fc[f], c);
   }
   C4 mean() const {
     uint64_t acc[4] = {0, 0, 0, 0};
@@ -364,8 +359,7 @@ struct Frags {
 
 // ------------------------------------------------------------------ per frame
 struct PreparedPaint {
-  std::array<float, 4> color;
-  C4 fixed;
+  Paint paint;
   bool opaque;
   int rule;
 };
@@ -397,11 +391,26 @@ Y5 pack(const C4& c, const float (&t)[4]) {
 }  // namespace
 
 void Model::render(const t0::DisplayList& dl, Output& out, std::span<const uint8_t> demand, float tolerance,
-                   std::span<const LastMap> maps) {
+                   std::span<const LastMap> maps, const Paints* paints) {
+  run(dl, out, demand, tolerance, maps, paints, nullptr);
+}
+
+OracleBins Model::bins(const t0::DisplayList& dl, std::span<const LastMap> maps, float tolerance) {
+  OracleBins bins;
+  Output unused;
+  run(dl, unused, {}, tolerance, maps, nullptr, &bins);
+  return bins;
+}
+
+void Model::run(const t0::DisplayList& dl, Output& out, std::span<const uint8_t> demand, float tolerance,
+                std::span<const LastMap> maps, const Paints* paints, OracleBins* bins) {
   if (dl.width > kGridLimit || dl.height > kGridLimit || dl.draws.size() > size_t(kIndexMask) + 1 ||
       !(tolerance > 0 && tolerance <= curve::kMaxDeviceTolerance))
     throw std::invalid_argument("coverage2d: invalid dimensions, draw index or tolerance");
   if (!maps.empty() && maps.size() != dl.draws.size()) throw std::invalid_argument("coverage2d: a map per draw");
+  if (paints && paints->draws.size() != dl.draws.size()) throw std::invalid_argument("coverage2d: a paint per draw");
+  const std::span<const PlacedGradient> gradients = paints ? paints->gradients : std::span<const PlacedGradient>{};
+  const std::optional<C4> based = paints ? paints->base : std::nullopt;
   const int W = dl.width, H = dl.height;
   if (W <= 0 || H <= 0) throw std::invalid_argument("g2: empty frame");
   const int TX = (W + kTile - 1) / kTile, TY = (H + kTile - 1) / kTile;
@@ -437,11 +446,12 @@ void Model::render(const t0::DisplayList& dl, Output& out, std::span<const uint8
     if (!d.path) throw std::invalid_argument("coverage2d: missing path");
     if (d.path->empty()) return;
     w.visible = true;
-    for (int k = 0; k < 4; ++k) {  // one zero (production's prepare)
-      w.paint.color[size_t(k)] = d.color[size_t(k)] == 0.f ? 0.f : d.color[size_t(k)];
-      w.paint.fixed[size_t(k)] = t0::to_fixed(w.paint.color[size_t(k)]);
+    if (paints) w.paint.paint = paints->draws[size_t(di)];
+    else {
+      w.paint.paint.entity = d.entity;
+      for (size_t k = 0; k < 4; ++k) w.paint.paint.color[k] = d.color[k] == 0.f ? 0.f : d.color[k];  // one zero (production's prepare)
     }
-    w.paint.opaque = d.color[3] == 1.f;
+    w.paint.opaque = w.paint.paint.opaque();
     w.paint.rule = d.rule == t0::FillRule::EvenOdd ? 1 : 0;
     const LastMap map = maps.empty() ? plain_map(d.transform) : maps[size_t(di)];
     // tiles: the path's local bounds through the draw's transform, grown by a margin covering the rounding of the
@@ -548,6 +558,23 @@ void Model::render(const t0::DisplayList& dl, Output& out, std::span<const uint8
     }
   }
 
+  if (bins) {
+    bins->resize(tiles.size());
+    for (size_t i = 0; i < tiles.size(); ++i) {
+      for (const auto& e : tiles[i]) {
+        const auto& w = work[e.draw];
+        OracleEntry entry{e.draw, w.backdrop[e.pt], bool(w.paint.rule), w.paint.opaque, {}};
+        for (uint32_t k = w.first[e.pt]; k < w.first[e.pt + 1]; ++k) {
+          const auto& s = w.segs[w.inc[k].second];
+          entry.segments.push_back({s.x0, s.y0, s.x1, s.y1});
+        }
+        std::sort(entry.segments.begin(), entry.segments.end());
+        bins->at(i).push_back(std::move(entry));
+      }
+    }
+    return;
+  }
+
   // ---- 4: per tile, per pixel
   out.width = W, out.height = H;
   if (!demand.empty() && demand.size() != tiles.size())
@@ -651,10 +678,11 @@ void Model::render(const t0::DisplayList& dl, Output& out, std::span<const uint8
         }
         const bool complex = touching >= 2;
         if (complex) kcx[(ly * 16 + lx) >> 6] |= 1ull << ((ly * 16 + lx) & 63);
-        C4 sc{0, 0, 0, 0};
+        C4 sc = based.value_or(kClear);
         Frags fr;
-        if (complex) fr.reset();
-        float t[4] = {1, 1, 1, 1};
+        if (complex) fr.reset(sc);
+        float t[4];
+        std::ranges::fill(t, based ? 0.f : 1.f);
         uint32_t entity = 0;
         for (size_t i = cut; i < all.size(); ++i) {
           const Entry& en = all[i];
@@ -795,17 +823,19 @@ void Model::render(const t0::DisplayList& dl, Output& out, std::span<const uint8
             else kst[q] = 2, kval[q] = uint64_t(cov) | (uint64_t(bits) << 17);
           }
           // composite in paint order
+          const uint32_t mode = p.paint.blend();
+          const C4 color = cov || bits ? colour_at(p.paint, gradients, px, py) : kClear;
           if (complex) {
-            if (mask) fr.apply_mask(M, p.fixed, p.opaque);
-            else if (cov) fr.apply_all(p.fixed, p.opaque);
+            if (mask) fr.apply_mask(M, color, mode);
+            else if (cov) fr.apply_all(color, mode);
           } else if (cov) {
-            C4 cc = scale(p.fixed, cov);
-            sc = (p.opaque && cov >= 65536) ? cc : over(sc, cc);
+            C4 cc = scale(color, cov);
+            sc = replaces(mode, color) && cov >= 65536 ? cc : blend(mode, sc, cc);
           }
-          if (bits & 1) entity = dl.draws[en.draw].entity;
-          const float a = p.color[3];
+          if (bits & 1) entity = p.paint.entity;
+          const float keep = keep_of(p.paint, color);
           for (int j = 0; j < 4; ++j)
-            if ((bits >> j) & 1) t[j] = t[j] * (1.f - a);
+            if ((bits >> j) & 1) t[j] = t[j] * keep;
         }
         C4 c = complex ? fr.mean() : sc;
         const size_t pixel = size_t(py) * W + px;
@@ -862,16 +892,18 @@ void Model::render(const t0::DisplayList& dl, Output& out, std::span<const uint8
   }
 }
 
-FlatValue composite_solids(Record entries, std::span<const Paint> paints) {
-  C4 c{}, fixed;
-  float t[4] = {1, 1, 1, 1};
+FlatValue composite_solids(Record entries, const Paints& paints) {
+  C4 c = paints.base.value_or(kClear);
+  float t[4];
+  std::ranges::fill(t, paints.base ? 0.f : 1.f);
   uint32_t entity = 0;
   for (const uint32_t e : entries) {
-    if (e & kEdged || (e & kIndexMask) >= paints.size()) throw std::invalid_argument("coverage2d: not a solid");
-    const auto& paint = paints[e & kIndexMask];
-    for (int k = 0; k < 4; ++k) fixed[k] = t0::to_fixed(paint.color[k]);
-    c = over(c, fixed);
-    for (float& a : t) a *= 1.f - paint.color[3];
+    if (e & kEdged || (e & kIndexMask) >= paints.draws.size() || paints.draws[e & kIndexMask].kind() != PAINT_SOLID)
+      throw std::invalid_argument("coverage2d: not a solid");
+    const auto& paint = paints.draws[e & kIndexMask];
+    const C4 color = colour_at(paint, {}, 0, 0);
+    c = blend(paint.blend(), c, color);
+    for (float& a : t) a *= keep_of(paint, color);
     entity = paint.entity;
   }
   return {pack(c, t), entity};
@@ -879,7 +911,7 @@ FlatValue composite_solids(Record entries, std::span<const Paint> paints) {
 
 // Walk expanded rows, not geometry. This also checks that a stored
 // record is sufficient: no flatten, winding, cut or classification here.
-Overlay replay(Coverage coverage, std::span<const Paint> paints) {
+Overlay replay(Coverage coverage, const Paints& paints) {
   const int w = coverage.width, h = coverage.height;
   if (w <= 0 || h <= 0 || w > kGridLimit || h > kGridLimit)
     throw std::invalid_argument("coverage2d: invalid replay size");
@@ -893,26 +925,28 @@ Overlay replay(Coverage coverage, std::span<const Paint> paints) {
   struct Cursor {
     const uint32_t* rows = nullptr;
     const uint32_t* data = nullptr;
-    C4 fixed{};
-    float alpha;
-    uint32_t entity;
+    const Paint* paint = nullptr;
   };
+  const FlatValue nothing = composite_solids({}, paints);
   for (size_t tile = 0; tile < coverage.index.size(); ++tile) {
     auto words = canonical(coverage.tile(tile));
-    if (words.empty()) continue;
+    if (words.empty()) {
+      if (paints.base)
+        for (int y = int(tile / cols) * 16; y < std::min(int(tile / cols) * 16 + 16, h); ++y)
+          for (int x = int(tile % cols) * 16; x < std::min(int(tile % cols) * 16 + 16, w); ++x) out.pixels[size_t(y) * w + x] = nothing.y5;
+      continue;
+    }
     const auto* cx = words[1] ? words.data() + 2 : nullptr;
     const auto* entry = words.data() + (cx ? 10 : 2);
     const auto* read = entry + words[0];
     std::vector<Cursor> list(words[0]);
     for (auto& cmd : list) {
       const uint32_t e = *entry++, index = e & kIndexMask;
-      if (index >= paints.size()) throw std::invalid_argument("coverage2d: draw index");
-      const auto& paint = paints[index];
-      cmd.entity = paint.entity;
-      cmd.alpha = paint.color[3];
-      if (cmd.alpha == 0 || (!(e & kEdged) && bool(e & kOpaqueSolid) != (cmd.alpha == 1)))
+      if (index >= paints.draws.size()) throw std::invalid_argument("coverage2d: draw index");
+      const auto& paint = paints.draws[index];
+      cmd.paint = &paint;
+      if ((paint.plain() && paint.color[3] == 0) || (!(e & kEdged) && bool(e & kOpaqueSolid) != paint.opaque()))
         throw std::invalid_argument("coverage2d: stale visibility or opaque cut");
-      for (int k = 0; k < 4; ++k) cmd.fixed[k] = t0::to_fixed(paint.color[k]);
       if (e & kEdged) {
         cmd.rows = read;
         cmd.data = read += 16;
@@ -926,32 +960,34 @@ Overlay replay(Coverage coverage, std::span<const Paint> paints) {
     for (int q = 0; q < 256; ++q) {
       const int x = int(tile % cols) * 16 + q%16, y = int(tile / cols) * 16 + q/16;
       const bool complex = cx && ((cx[q/32] >> (q%32)) & 1);
-      C4 simple{};
+      C4 simple = paints.base.value_or(kClear);
       Frags fr;
-      if (complex) fr.reset();
-      float t[4] = {1,1,1,1};
+      if (complex) fr.reset(simple);
+      float t[4];
+      std::ranges::fill(t, paints.base ? 0.f : 1.f);
       uint32_t entity = 0;
       for (auto& cmd : list) {
         const uint32_t row = cmd.rows ? cmd.rows[q/16] : 0xffff;
         const bool touched = row & (1u << (16 + q%16));
-        const bool opaque = cmd.alpha == 1;
+        if (!touched && !(row & (1u << (q%16)))) continue;
+        const uint32_t mode = cmd.paint->blend();
+        const C4 color = colour_at(*cmd.paint, paints.gradients, x, y);
         unsigned bits = 15;
         if (touched && complex) {
           uint64_t mask = cmd.data[0] | (uint64_t(cmd.data[1]) << 32);
           cmd.data += 2;
-          fr.apply_mask(mask, cmd.fixed, opaque);
+          fr.apply_mask(mask, color, mode);
           bits = 0;
           for (int k = 0; k < 4; ++k) bits |= unsigned((mask >> pos[k]) & 1) << k;
         } else if (touched) {
           const uint32_t v = *cmd.data++;
-          simple = over(simple, scale(cmd.fixed, v & 0x1ffff));
+          simple = blend(mode, simple, scale(color, v & 0x1ffff));
           bits = v >> 17;
-        } else if (row & (1u << (q%16))) {
-          if (complex) fr.apply_all(cmd.fixed, opaque);
-          else simple = over(simple, cmd.fixed);
-        } else continue;
-        if (bits & 1) entity = cmd.entity;
-        for (int k = 0; k < 4; ++k) if ((bits >> k) & 1) t[k] *= 1.f - cmd.alpha;
+        } else if (complex) fr.apply_all(color, mode);
+        else simple = blend(mode, simple, color);
+        if (bits & 1) entity = cmd.paint->entity;
+        const float keep = keep_of(*cmd.paint, color);
+        for (int k = 0; k < 4; ++k) if ((bits >> k) & 1) t[k] *= keep;
       }
       if (x >= w || y >= h) continue;
       const size_t pixel = size_t(y) * w + x;

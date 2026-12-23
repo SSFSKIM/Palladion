@@ -54,7 +54,9 @@ def to_flicks(t) -> int:
         return int(t)
     if isinstance(t, bool) or not isinstance(t, (int, float, Fraction)):
         raise TypeError(f"a time is seconds or Flicks, not {type(t).__name__}")
-    return round(Fraction(t) * FLICKS_PER_SECOND)
+    n, d = t.as_integer_ratio()  # round(Fraction(t) * FLICKS_PER_SECOND), whose arithmetic is slower
+    whole, rest = divmod(n * FLICKS_PER_SECOND, d)
+    return whole + (2 * rest > d or 2 * rest == d and whole % 2)
 
 
 LEAF, SEQUENTIAL, PARALLEL = 0, 1, 2
@@ -123,6 +125,8 @@ WEIGHT_MIN, WEIGHT_MAX = Fraction(1, 256), 256
 
 def to_weight(w) -> float:
     """An authored weight as the wire stores it, or ValueError at the author's line."""
+    if type(w) is float and w == 1.0:  # nearly every interval's
+        return 1.0
     if isinstance(w, bool) or not isinstance(w, (int, float, Fraction)):
         raise TypeError(f"a weight is a number, not {type(w).__name__}")
     if not math.isfinite(w) or not (w == 0 or WEIGHT_MIN <= w <= WEIGHT_MAX):

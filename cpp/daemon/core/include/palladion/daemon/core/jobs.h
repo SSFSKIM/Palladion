@@ -76,6 +76,10 @@ struct JobReply {
   Bytes payload;
   std::vector<Bytes> resources;  // sent as resource frames after the Result
   bool shutdown = false;         // the daemon exits once this reply is sent
+  // Work of the job's that its client need not wait for: run by the worker with the reply on its way, and over before
+  // the next job starts. It says itself, in the log, what fails. A stopping daemon gives it a moment and then ends.
+  // Of a Calls::Yes job: run before the reply.
+  std::function<void()> after;
 };
 
 // What a job throws to fail: the client gets status Failed with this message. Any
@@ -186,6 +190,11 @@ bool any_payload(std::span<const std::uint8_t> payload) noexcept;
 // the test-only jobs `test.echo`, `test.hold`, `test.hold_once`, `test.hang`,
 // `test.pause_store` and `test.throwing_verifier` (palladiond --test-jobs).
 void register_builtin_jobs(JobRegistry& registry, bool test_jobs);
+
+// Called by a job that leaves behind what no static destructor or library's own exit may meet: the daemon then ends by
+// _Exit, waiting for nobody. From any thread.
+void end_at_once() noexcept;
+bool ends_at_once() noexcept;
 
 // Self-registration of linked job libraries (PALLADION_DAEMON_JOBS).
 using JobRegistrar = void (*)(JobRegistry&);

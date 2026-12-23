@@ -9,6 +9,7 @@
 #include <ffnvcodec/dynlink_loader.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 
 #include <unistd.h>
@@ -104,6 +105,7 @@ public:
             pop();
         }
         if (out_ && !out_->close()) fail(out_->diagnostics());
+        const auto closed = std::chrono::steady_clock::now();
         if (ok() && stats_.frames != next_)
             fail("the encoder returned " + std::to_string(stats_.frames) + " of " + std::to_string(next_) + " frames");
         // NVENC and CUDA let go of every buffer (whatever is still queued after a failure completes or is abandoned
@@ -118,6 +120,7 @@ public:
                 s.handedOff = 0;
             }
         if (enc) dev_.settle(dev_.submit(enc));
+        stats_.afterFileNs = uint64_t(std::chrono::nanoseconds(std::chrono::steady_clock::now() - closed).count());
         return ok();
     }
 

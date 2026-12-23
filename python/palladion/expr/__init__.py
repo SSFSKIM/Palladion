@@ -80,7 +80,7 @@ _PKG = str(Path(__file__).resolve().parents[1])
 
 @functools.cache
 def _internal(file: str) -> bool:
-    return file.startswith(_PKG) and "tests" not in Path(file).parts[len(Path(_PKG).parts):]
+    return file.startswith(_PKG) and "tests" not in file[len(_PKG):].split("/")
 
 
 def call_site() -> tuple[str, int]:
@@ -333,12 +333,21 @@ def add_escape_case(code: str, applies: Callable[[Expr], bool], reads: str, reac
     _ESCAPES[code] = (applies, str(reads), str(reactive))
 
 
-def leaves(e: Expr):
-    """The leaves `e` reads (nodes without arguments: time, params, reads,
+def nodes(roots) -> list[Expr]:
+    """Every distinct node the expressions `roots` are made of, in no order: the quick walk."""
+    seen, layer = {}, {id(e): e for e in roots}
+    while layer:
+        seen.update(layer)
+        layer = {id(a): a for e in layer.values() for a in e.args if id(a) not in seen}
+    return list(seen.values())
+
+
+def leaves(*roots: Expr):
+    """The leaves `roots` read (nodes without arguments: time, params, reads,
     loop variables, constants), each distinct leaf once, in order of first
     appearance. An expression is a shared graph: walking it as a tree is exponential
     on repeated subexpressions."""
-    seen, stack = set(), [lift(e)]
+    seen, stack = set(), [lift(e) for e in reversed(roots)]
     while stack:
         x = stack.pop()
         if id(x) in seen:
@@ -899,11 +908,12 @@ def substitute(roots, params) -> tuple[Expr, ...]:
     return replace_leaves(roots, lambda e: by_index.get(e.index) if e.op == Op.Param else None)
 
 
-def trace(fn: Callable, arity: int = 1) -> tuple[Expr, ...]:
+def trace(fn: Callable, arity: int = 1, *, first=None) -> tuple[Expr, ...]:
     """Calls `fn(param(0), ..., param(arity - 1))` and returns its outputs as Exprs
-    (one per component; a number becomes a constant). A function that cannot be
-    traced raises here; sample it at build time instead."""
-    out = fn(*(param(i) for i in range(arity)))
+    (one per component; a number becomes a constant); `first`, when given, is passed
+    in param(0)'s place. A function that cannot be traced raises here; sample it at
+    build time instead."""
+    out = fn(*(param(i) if i or first is None else first for i in range(arity)))
     if isinstance(out, (tuple, list, np.ndarray)):
         return tuple(lift(o) for o in out)
     return (lift(out),)
@@ -1072,11 +1082,27 @@ class _Eval:
         return states
 
 
-class Graph:
+class Graph(_NODES.Graph):
     """A scene's ExprGraph under construction: `index(e)` gives `e`'s node index,
     adding `e` and its operands in topological order the first time."""
 
     NONE = 0xFFFFFFFF
+
+    def _meets(self, b) -> bool:
+        """Whether `b` is the compiled writer and these are the compiled nodes, both built for one layout of
+        what the one hands the other (cpp/pywire/include/palladion/pywire/expr_record.h)."""
+        return getattr(self, "expr_records", None) == getattr(b, "expr_records", 0)
+
+    def write_ref(self, b, exprs) -> int:
+        """Writes the ExprRef of `exprs`, whose nodes it adds."""
+        from palladion.ir import schema_fb as fb
+
+        if self._meets(b):
+            return b.ExprRef(self.indices(exprs))
+        vec = b.CreateNumpyVector(np.asarray([self.index(e) for e in exprs], dtype=np.uint32))
+        fb.ExprRefStart(b)
+        fb.ExprRefAddOutputs(b, vec)
+        return fb.ExprRefEnd(b)
 
     def write(self, b, tables=None) -> int:
         """Writes the nodes as an ExprGraph table into the FlatBuffers builder `b`.
@@ -1087,14 +1113,17 @@ class Graph:
         if self.tables and tables is None:
             raise ValueError("a graph that reads a sampled function needs each table's resource index "
                              "(Graph.write(b, tables)); a bare graph has no resources")
-        index = self._index
+        if self.unbound is not None:
+            raise ValueError("a loop variable is used outside its loop")
+        if moments_made and (e := next((e for e in self.nodes if e.op in (AT, SINCE)), None)) is not None:
+            raise NotImplementedError(f"{'ago(...)' if e.op == AT else 'time(since=...)'} in a value the timeline "
+                                      "does not write out: give it to a ValueTracker, and read the tracker there")
+        if self._meets(b):
+            return b.ExprGraph(*self.records(tables))
+        index = {id(e): i for i, e in enumerate(self.nodes)}
+        read_index = {r: i for i, r in enumerate(self.reads)}
         offs = []
         for e in self.nodes:
-            if e.op in (Op.LoopIndex, Op.LoopState) and e.owner is not None:
-                raise ValueError("a loop variable is used outside its loop")
-            if e.op in (AT, SINCE):
-                raise NotImplementedError(f"{'ago(...)' if e.op == AT else 'time(since=...)'} in a value the timeline "
-                                          "does not write out: give it to a ValueTracker, and read the tracker there")
             ops = [index[id(x)] for x in e.args]
             variadic = e.op == Op.Loop
             args = b.CreateNumpyVector(np.asarray(ops, dtype=np.uint32)) if variadic else None
@@ -1106,7 +1135,7 @@ class Graph:
             fb.ExprNodeAddB(b, slots[1])
             fb.ExprNodeAddC(b, slots[2])
             fb.ExprNodeAddValue(b, e.value)
-            fb.ExprNodeAddIndex(b, self._read_index[e.owner] if e.op == Op.Read else e.index)
+            fb.ExprNodeAddIndex(b, read_index[e.owner] if e.op == Op.Read else e.index)
             if args is not None:
                 fb.ExprNodeAddArgs(b, args)
             if e.op == Op.Sampled:
@@ -1129,34 +1158,3 @@ class Graph:
         b.ForceDefaults(True)
         b.Finish(self.write(b, tables))
         return bytes(b.Output())
-
-    def __init__(self) -> None:
-        self.nodes: list[Expr] = []
-        self._index: dict[int, int] = {}
-        self.reads: list = []  # the targets of Read leaves, in order of first use
-        self._read_index: dict = {}
-        self.tables: list[SampledTable] = []  # the tables of Sampled nodes, in order of first use
-        self._table_set: set = set()
-
-    def index(self, e: Expr) -> int:
-        i = self._index.get(id(e))
-        if i is not None:
-            return i
-        stack = [(e, False)]
-        while stack:
-            x, ready = stack.pop()
-            if id(x) in self._index:
-                continue
-            if ready:
-                self._index[id(x)] = len(self.nodes)
-                self.nodes.append(x)
-                if x.op == Op.Read and x.owner not in self._read_index:
-                    self._read_index[x.owner] = len(self.reads)
-                    self.reads.append(x.owner)
-                if x.op == Op.Sampled and x.owner not in self._table_set:
-                    self._table_set.add(x.owner)
-                    self.tables.append(x.owner)
-            else:
-                stack.append((x, True))
-                stack.extend((a, False) for a in reversed(x.args) if id(a) not in self._index)
-        return self._index[id(e)]

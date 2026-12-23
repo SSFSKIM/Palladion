@@ -178,8 +178,10 @@ struct RecordsPush {
 uint2 recordTexel(uint r) { return uint2(r % gRecords.width, r / gRecords.width); }
 
 // g.encode (into Readback memory) and g.tobytes: a picture's records into bytes.
+// 128 a group, the most Vulkan guarantees, here and in the encodes: a 4K picture is then 64,800 groups, inside the
+// 65,535 it guarantees a dispatch.
 [shader("compute")]
-[numthreads(64, 1, 1)]
+[numthreads(128, 1, 1)]
 void csToBytes(uint3 t : SV_DispatchThreadID) {
     if (t.x >= gRecords.count) return;
     const uint4 v = asuint(gRecords.input.Load(int3(int2(recordTexel(gRecords.first + t.x)), 0)));
@@ -192,7 +194,7 @@ void csToBytes(uint3 t : SV_DispatchThreadID) {
 
 // g.frombytes: records back into a picture.
 [shader("compute")]
-[numthreads(64, 1, 1)]
+[numthreads(128, 1, 1)]
 void csFromBytes(uint3 t : SV_DispatchThreadID) {
     if (t.x >= gRecords.count) return;
     const uint o = t.x * 4u;

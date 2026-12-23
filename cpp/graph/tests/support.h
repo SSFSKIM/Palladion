@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <map>
 #include <memory>
 #include <set>
 #include <string>
@@ -146,7 +147,7 @@ inline Graph views(const RegistrySnapshot& r, std::uint32_t steps, std::vector<b
   std::vector<Input> vs, os;
   std::vector<NodeRef> view;
   for (std::uint32_t k = 0; k < steps; ++k) {
-    view.push_back(b.add("engine.view3d", {Value::of(section("view")), Value::of(section("scene3")), Value::u32(k)}));
+    view.push_back(b.add("engine.view3d", {Value::of(section("view")), Value::of(section("scene3")), Value::u32(k)}, {{}}));
     vs.push_back(Input::of(view.back()));
     os.push_back(overlay_on.empty() || overlay_on[k] ? Input::of(ov) : Input::absent());
   }
@@ -190,6 +191,27 @@ inline std::int64_t slot_of(const Unit& u, const std::string& part) {
 
 /// The labels of a unit's passes, in order.
 inline std::vector<std::string> pass_labels(const Unit& u) { return u.labels.passes; }
+
+/// The fills of a unit (InstanceContext::lifetime_fill), per slot.
+inline std::map<std::uint32_t, std::uint32_t> lifetime_fills(const Unit& u) {
+  std::map<std::uint32_t, std::uint32_t> out;
+  for (std::size_t p = 0; p < u.passes.size(); ++p)
+    if (u.passes[p].kind == PassSite::Kind::LifetimeFill) ++out[u.graph.uses[u.graph.passes[p].firstUse].slot];
+  return out;
+}
+
+/// The texture slots a fill has to reach however many lifetimes they hold: the frame-local ones, but those carried in
+/// and the transient ones.
+inline std::set<std::uint32_t> textures_to_fill(const Unit& u) {
+  std::set<std::uint32_t> out;
+  for (std::uint32_t s = 0; s < u.graph.slots.size(); ++s) {
+    const gpu::SlotDecl& d = u.graph.slots[s];
+    if (d.kind == gpu::SlotKind::Texture && d.own == gpu::Ownership::FrameLocal && !d.carried &&
+        !(d.texture.usage & gpu::kTexTransient))
+      out.insert(s);
+  }
+  return out;
+}
 
 /// The labels of a unit's carried slots.
 inline std::set<std::string> carried(const Unit& u) {

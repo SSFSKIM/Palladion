@@ -119,7 +119,7 @@ set_tests_properties(pld_loop_model_shards_cover PROPERTIES TIMEOUT 120)
 
 # The production driver (engine.h): the core on threads against the layer and N3's instances.
 find_package(Threads REQUIRED)
-pld_library(pld_loop_engine SOURCES src/engine.cpp src/estimates.cpp PUBLIC_DEPS pld_loop pld_graph pld_gpu pld_render_context
+pld_library(pld_loop_engine SOURCES src/engine.cpp src/residents.cpp src/estimates.cpp PUBLIC_DEPS pld_loop pld_graph pld_gpu pld_render_context
   Threads::Threads DEPS pld_loop_outputs pld_render_tier0 pld_view3d_prepare pld_coverage2d_cpu)
 target_compile_options(pld_loop_engine PRIVATE ${_pld_loop_prefix_map})
 
@@ -128,7 +128,7 @@ target_compile_options(pld_loop_engine PRIVATE ${_pld_loop_prefix_map})
 pld_test(pld_loop_trace_test SOURCES tests/trace_test.cpp
   DEPS pld_loop_engine pld_motion_composite pld_render_tier0 pld_view3d_prepare pld_graph_exec_kinds pld_graph_test_kinds
        pld_gpu_trace)
-target_include_directories(pld_loop_trace_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/graph/tests")
+target_include_directories(pld_loop_trace_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/graph/tests" src)
 target_compile_options(pld_loop_trace_test PRIVATE ${_pld_loop_prefix_map})
 set_tests_properties(pld_loop_trace_test PROPERTIES TIMEOUT 300)
 
@@ -143,7 +143,7 @@ pld_test(pld_loop_residency_test SOURCES tests/residency_test.cpp DEPS pld_loop_
 add_executable(pld_loop_product_test tests/product_test.cpp)
 target_link_libraries(pld_loop_product_test PRIVATE
   pld_loop_engine pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace GTest::gtest_main)
-target_include_directories(pld_loop_product_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/graph/tests")
+target_include_directories(pld_loop_product_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/graph/tests" src)
 target_compile_options(pld_loop_product_test PRIVATE -Wall -Wextra ${_pld_loop_prefix_map})
 add_test(NAME pld_loop_product_test COMMAND pld_loop_product_test --gtest_filter=ProductWalk.Divergences:ProductWalk.DeviceCreation)
 if(PALLADION_SANITIZE OR PALLADION_THREAD_SANITIZE)
@@ -177,6 +177,11 @@ set_tests_properties(pld_loop_sinks_test PROPERTIES TIMEOUT 300)
 pld_library(pld_loop_outputs SOURCES src/outputs.cpp PUBLIC_DEPS pld_graph pld_gpu DEPS pld_loop_shaders pld_render_context)
 target_compile_options(pld_loop_outputs PRIVATE ${_pld_loop_prefix_map})
 
+# The composite and an output kind in one pass (fused_outputs.h): fused forms over the kinds above and the composite.
+pld_library(pld_loop_fused_outputs SOURCES src/fused_outputs.cpp PUBLIC_DEPS pld_loop_outputs
+  DEPS pld_loop_fused_shaders pld_motion_composite)
+target_compile_options(pld_loop_fused_outputs PRIVATE ${_pld_loop_prefix_map})
+
 # The kinds' independent CPU reference (tests/output_reference.h), in no production library.
 add_library(pld_loop_output_reference STATIC tests/output_reference.cpp)
 target_compile_options(pld_loop_output_reference PRIVATE -Wall -Wextra ${_pld_loop_prefix_map})
@@ -186,7 +191,7 @@ target_compile_options(pld_loop_output_reference PRIVATE -Wall -Wextra ${_pld_lo
 # table against the reference over every binary32 in [0, 1] (in release; a stride and every threshold's neighbours under
 # the sanitizers).
 pld_test(pld_loop_output_test SOURCES tests/output_test.cpp
-  DEPS pld_loop_outputs pld_loop_output_reference pld_loop_shaders pld_loop_engine pld_motion_composite pld_render_context
+  DEPS pld_loop_outputs pld_loop_fused_outputs pld_loop_output_reference pld_loop_shaders pld_loop_fused_shaders pld_loop_engine pld_motion_composite pld_render_context
        pld_gpu_trace pld_graph_exec_kinds pld_graph_test_kinds Threads::Threads)
 target_include_directories(pld_loop_output_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/graph/tests")
 target_compile_options(pld_loop_output_test PRIVATE ${_pld_loop_prefix_map})
@@ -198,9 +203,10 @@ endif()
 set_tests_properties(pld_loop_output_test PROPERTIES TIMEOUT 300)
 
 # On a GPU (lavapipe, the mini, the L4): each kind's bytes equal the reference's exactly, at the fixture extents (1366
-# wide, odd widths and heights, the last chunk's guard), whole and cut into chunks.
-pld_test(pld_loop_output_gpu_test SOURCES tests/output_gpu_test.cpp
-  DEPS pld_loop_outputs pld_loop_output_reference pld_loop_check_shaders pld_loop_present_shaders pld_render_context
+# wide, odd widths and heights, the last chunk's guard), whole and cut into chunks; and each fused form's equal the
+# bytes of the chain it replaces.
+pld_test(pld_loop_output_gpu_test SOURCES tests/output_gpu_test.cpp tests/output_fused_gpu_test.cpp
+  DEPS pld_loop_outputs pld_loop_fused_outputs pld_motion_composite pld_loop_output_reference pld_loop_check_shaders pld_loop_present_shaders pld_render_context
        pld_gpu_testkit LABELS gpu)
 target_compile_options(pld_loop_output_gpu_test PRIVATE ${_pld_loop_prefix_map})
 set_tests_properties(pld_loop_output_gpu_test PROPERTIES TIMEOUT 600)

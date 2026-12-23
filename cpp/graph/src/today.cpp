@@ -1,6 +1,10 @@
 #include "palladion/graph/today.h"
 
 #include <algorithm>
+#include <bit>
+#include <span>
+
+#include "palladion/graph/preset.h"
 
 namespace palladion::graph {
 
@@ -20,6 +24,7 @@ Raster frame_raster(bool samples) {
 
 ProductType triple() { return {Domain::BackdropTriple, Structure::PerSample, Coverage::TripleW, frame_raster(true)}; }
 ProductType overlay() { return {Domain::SrgbEncoded, Structure::PerPixel, Coverage::Overlay, frame_raster(true)}; }
+ProductType table() { return {Domain::Data, Structure::Records, Coverage::None, {}}; }
 ProductType picture() { return {Domain::DisplayLinear, Structure::PerPixel, Coverage::None, frame_raster(false)}; }
 ProductType encoded() { return {Domain::SrgbEncoded, Structure::PerPixel, Coverage::None, frame_raster(false)}; }
 
@@ -59,6 +64,7 @@ void register_today_kinds(Registry& r) {
   view3d.id = "engine.view3d";
   view3d.stage = Stage::Scene;
   view3d.conversion = Conversion::View3d;
+  view3d.inputs = {port_of("surfaces", table(), true, false)};
   view3d.params = {param("view", ParamType::Hash), param("scene3", ParamType::Hash), param("step", ParamType::U32)};
   view3d.output = fixed(triple());
   view3d.ids = true;
@@ -98,6 +104,17 @@ const char* output_kind_id(OutputKind k) {
   return "?";
 }
 
+Params expr_surface_params(const scene::Kernel& k) {
+  static_assert(std::endian::native == std::endian::little);
+  const auto hash = [](const auto& words) {
+    const auto bytes = std::as_bytes(std::span(words));
+    return ir::blake3({reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()});
+  };
+  const std::uint32_t steps = k.leaf_count ? std::uint32_t(k.params.size() / k.leaf_count) : 1;
+  return {Value::of(k.kernel),       Value::of(hash(k.outputs)), Value::u32(k.u_samples), Value::u32(k.v_samples),
+          Value::f32s(k.domain),     Value::u32(k.leaf_count),   Value::u32(steps),       Value::of(hash(k.params))};
+}
+
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots) {
   GraphBuilder b(registry);
   const scene::View& view = *d.view;
@@ -108,10 +125,16 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
                      s3.environment != scene::Vec3{0, 0, 0};
   const std::size_t steps3 = has3d ? scene::scene3_steps(d) : 1;
   std::vector<std::optional<NodeRef>> v3(steps3);
-  if (has3d)
+  std::vector<Input> surfaces;
+  for (const scene::Draw3& draw : s3.draws)
+    if (draw.kind == scene::Draw3::Kind::Kernel && draw.kernel.u_samples && draw.kernel.v_samples)
+      surfaces.push_back(Input::of(b.add(kExprSurface, expr_surface_params(draw.kernel))));
+  const bool pair = roots.two_views && !roots.ids && steps3 >= 4 && steps3 % 4 == 0 && d.overlay.size() <= 1;
+  if (has3d && !pair)
     for (std::size_t k = 0; k < steps3; ++k)
       v3[k] = b.add("engine.view3d",
-                    {Value::of(view.hash), Value::of(s3.hash), Value::u32(std::uint32_t(steps3 == 1 ? 0 : k))});
+                    {Value::of(view.hash), Value::of(s3.hash), Value::u32(std::uint32_t(steps3 == 1 ? 0 : k))},
+                    {surfaces});
 
   // The overlay: one node per step with draws (equal hashes become one node).
   std::vector<std::optional<NodeRef>> ov(d.overlay.size());
@@ -138,8 +161,15 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     view_in.push_back(at(v3, k));
     overlay_in.push_back(d.overlay.empty() ? Input::absent() : at(ov, k));
   }
-  const NodeRef comp = b.add("engine.composite", {Value::f32s(view.background), Value::f32s(view.frame_size)},
-                             {std::move(view_in), std::move(overlay_in)});
+  NodeRef comp;
+  if (pair) {
+    comp = b.add("engine.shutter", {Value::f32s(view.background), Value::f32s(view.frame_size), Value::of(view.hash),
+                                    Value::of(s3.hash), Value::u32(std::uint32_t(steps3))},
+                 {surfaces, {ov.empty() ? Input::absent() : at(ov, 0)}});
+  } else {
+    comp = b.add("engine.composite", {Value::f32s(view.background), Value::f32s(view.frame_size)},
+                 {std::move(view_in), std::move(overlay_in)});
+  }
   b.picture(comp);
   // One node per output asked for, each reading the picture; the cache write roots the rgba8 node, the frames output's
   // when both are asked (one node: equal hashes merge).

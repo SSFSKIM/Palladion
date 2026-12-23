@@ -1,0 +1,643 @@
+// N1's presence row (program.h, Varies' presence): at open, per frame, the steps of ever() that something present at
+// the frame needs. In order:
+//
+// 1. When each node's own Visible can be nonzero, in Flicks. A Visible step that cannot vary keeps the resident value. One
+//    that is a function of time alone (no read, no time of its own in its base) holds its value between two of its track's
+//    clip bounds wherever no clip runs that can change it (varies.cpp's classes, and a Tween between two equal constants,
+//    whose value is its `from`: properties.cpp tween_value), so it is evaluated once per such piece, through the
+//    evaluator's own step; a piece some other clip runs over shows. One that reads is enclosed piece by piece over
+//    intervals. Any other Visible step shows at every instant.
+// 2. Present: the node's own Visible and every ancestor's can be nonzero. That is the evaluator's inherited visibility
+//    (scene.cpp's paint step), so where a node is not present it is hidden, at every instant of every frame not present.
+// 3. What a frame reads directly: every step of a node that is not a Screen 2D node outside cards (3D, lights, cards, the
+//    camera, the view group and its ancestors), at every frame; of a Screen 2D node, what the paint walk reads where it
+//    is present (its Visible, its paint step's visibility, its ZIndex and PaintRank), and, for one that draws, every step
+//    where it is present. Where a node is not present the walk takes it as hidden without reading its visibility (the
+//    walk's epochs skip an outermost one, and a nested one is asked of present()), and places no mover that is not.
+// 4. Closed under what a step reads (its live reads, the read graph's waits, and what varies.cpp's step_varies follows:
+//    a node's own properties, its parent's transform or paint, its own transform for its geometry), so a step needed at a
+//    frame finds everything it reads up to date there.
+// 5. Epochs: maximal runs of frames needing the same steps, consecutive epochs never equal.
+//
+// Where a step's reads cannot be followed (a read N1 has no rule for, one of a step not yet reached), presence is off:
+// every step is needed at every frame, as before it.
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <limits>
+#include <queue>
+#include <string>
+
+#include "palladion/eval/expr_program.h"
+#include "program.h"
+
+namespace palladion::scene::detail {
+
+namespace {
+
+using Kind = EvalStep::Kind;
+using P = S::PropertyId;
+constexpr std::int64_t kMin = std::numeric_limits<std::int64_t>::min();
+constexpr std::int64_t kMax = std::numeric_limits<std::int64_t>::max();
+/// Half-open spans [a, b), ascending, disjoint and apart (two that touch are one); kMin and kMax unbounded.
+using Spans = Varies::Frames;
+
+/// Appends [a, b) to spans ending no later than it starts.
+void push(Spans& s, std::int64_t a, std::int64_t b) {
+  if (a >= b) return;
+  if (!s.empty() && a <= s.back().second) {
+    s.back().second = std::max(s.back().second, b);
+    return;
+  }
+  s.emplace_back(a, b);
+}
+
+Spans meet(const Spans& x, const Spans& y) {
+  Spans out;
+  for (std::size_t i = 0, j = 0; i < x.size() && j < y.size();) {
+    push(out, std::max(x[i].first, y[j].first), std::min(x[i].second, y[j].second));
+    if (x[i].second < y[j].second)
+      ++i;
+    else
+      ++j;
+  }
+  return out;
+}
+
+bool covers(const Spans& big, const Spans& small) {
+  std::size_t i = 0;
+  for (const auto& [a, b] : small) {
+    while (i < big.size() && big[i].second <= a) ++i;
+    if (i == big.size() || big[i].first > a || big[i].second < b) return false;
+  }
+  return true;
+}
+
+/// into = into joined with add; whether it grew.
+bool join(Spans& into, const Spans& add) {
+  if (add.empty() || covers(into, add)) return false;
+  Spans out;
+  out.reserve(into.size() + add.size());
+  std::size_t i = 0, j = 0;
+  while (i < into.size() || j < add.size()) {
+    const bool left = j == add.size() || (i < into.size() && into[i].first <= add[j].first);
+    const auto& s = left ? into[i++] : add[j++];
+    push(out, s.first, s.second);
+  }
+  into = std::move(out);
+  return true;
+}
+
+/// The frames at some instant of which a span of `t` (Flicks) lies: frame f's instants are
+/// [frame_start(f), frame_start(f + 1)), and every shutter step's instant is one of them.
+Spans frames_of(const Spans& t, const eval::FrameGrid& grid) {
+  Spans out;
+  for (const auto& [a, b] : t) push(out, a == kMin ? kMin : grid.frame_at(a), b == kMax ? kMax : grid.frame_at(b - 1) + 1);
+  return out;
+}
+
+/// A Tween between two equal constants: from + (to - from) * r is `from` at every instant of its run (r is its linear
+/// progress there, finite; properties.cpp tween_value, any property but Rotation, which it blends and normalizes).
+bool constant_tween(const eval::ClipEval& c, const eval::TrackEval& tr) {
+  if (tr.property == P::Rotation || c.kind != S::ClipContent::Tween || c.from_current || c.reads || c.rate ||
+      c.from.program || c.to.program)
+    return false;
+  const std::uint32_t dims = tr.components;
+  for (std::uint32_t j = 0; j < dims && j < c.from.values.size(); ++j)
+    if (std::bit_cast<std::uint64_t>(c.from.values[j]) != std::bit_cast<std::uint64_t>(c.to.values[j])) return false;
+  return true;
+}
+
+}  // namespace
+
+void Varies::index_presence(const EvaluatedScene& resident) {
+  one_epoch();
+  auto off = [&](std::string why) { presence_off_ = std::move(why); };
+  if (every_step_) return off("every step varies (OpenOptions::every_step_varies)");
+  if (ever_.empty()) return off("nothing varies");
+  for (std::uint32_t s : ever_)
+    for (std::uint32_t r : e_.order[s].reads) {
+      if (r >= reads_.size() || reads_[r].always) return off("read " + std::to_string(r) + " has no rule in N1 (D3)");
+      for (std::uint32_t d : reads_[r].steps)
+        if (d >= s) return off("read " + std::to_string(r) + " is of a step not yet reached");
+    }
+  const std::size_t count = e_.nodes.size(), K = eval::kPropertyCount;
+  const Spans all{{kMin, kMax}};
+
+  // The steps of each node, and each step's slot in ever_.
+  std::vector<std::int32_t> prop_step(count * K, -1), transform_step(count, -1), paint_step(count, -1),
+      geometry_step(count, -1);
+  for (std::uint32_t s = 0; s < e_.order.size(); ++s) {
+    const EvalStep& step = e_.order[s];
+    switch (step.kind) {
+      case Kind::Property: prop_step[std::size_t(step.node) * K + std::size_t(step.property)] = std::int32_t(s); break;
+      case Kind::Transform: transform_step[step.node] = std::int32_t(s); break;
+      case Kind::Paint: paint_step[step.node] = std::int32_t(s); break;
+      case Kind::Geometry: geometry_step[step.node] = std::int32_t(s); break;
+      case Kind::Gradient: break;  // nothing reads it but its node's draws
+    }
+  }
+  std::vector<std::int32_t> slot_of(e_.order.size(), -1);
+  for (std::uint32_t j = 0; j < ever_.size(); ++j) slot_of[ever_[j]] = std::int32_t(j);
+
+  // 1. Each node's own Visible, in Flicks.
+  std::vector<Spans> vis(count);
+  std::vector<std::uint32_t> pieces;  // the nodes evaluated piece by piece
+  std::vector<Spans> unsure(count);
+  std::vector<std::uint32_t> reading;  // the nodes whose Visible step reads: enclosed piece by piece
+  for (std::uint32_t n = 0; n < count; ++n) {
+    const std::size_t v = std::size_t(n) * K + std::size_t(P::Visible);
+    const std::int32_t vs = prop_step[v];
+    if (vs < 0 || !ever_flag_[std::size_t(vs)]) {
+      if (resident.nodes[n][P::Visible][0] != 0) vis[n] = all;
+      continue;
+    }
+    const eval::NodePrep& p = e_.nodes[n];
+    const std::int32_t t = p.track[std::size_t(P::Visible)];
+    if (!e_.order[std::size_t(vs)].reads.empty() && !base_time_[v]) {
+      reading.push_back(n);
+      continue;
+    }
+    if (t < 0 || base_time_[v] || p.base[std::size_t(P::Visible)].time || p.base[std::size_t(P::Visible)].reads) {
+      vis[n] = all;  // not a function of time alone that N1 reads here: shown
+      continue;
+    }
+    const eval::TrackEval& tr = e_.tracks[std::size_t(t)];
+    const Track& own = tracks_[std::size_t(t)];
+    std::vector<std::pair<std::int64_t, std::int64_t>> runs;
+    for (std::size_t c = 0; c < tr.clips.size(); ++c) {
+      const eval::ClipEval& ce = tr.clips[c];
+      if (ce.start < ce.end && !(c < own.constant.size() && own.constant[c]) && !constant_tween(ce, tr))
+        runs.emplace_back(ce.start, ce.end);
+    }
+    std::sort(runs.begin(), runs.end());
+    for (const auto& [a, b] : runs) push(unsure[n], a, b);
+    pieces.push_back(n);
+  }
+  if (!pieces.empty()) {
+    // A scene owning those nodes over the resident scene, in which their Visible steps run alone.
+    std::vector<std::int32_t> place(count, -1);
+    EvaluatedScene own;
+    own.time = resident.time;
+    own.reads = resident.reads;
+    own.has_read = resident.has_read;
+    for (std::uint32_t n : pieces) {
+      place[n] = std::int32_t(own.nodes.size());
+      own.nodes.push_back(resident.nodes[n]);
+    }
+    const Scene view(own, std::span<const eval::EvaluatedNode>(resident.nodes), std::span<const std::int32_t>(place));
+    for (std::uint32_t n : pieces) {
+      const std::size_t vs = std::size_t(prop_step[std::size_t(n) * K + std::size_t(P::Visible)]);
+      // The track's clip bounds (Track's first member: unpacked, as varies.cpp's own_changes does).
+      const auto& [bounds, moving, stepped, constant] = tracks_[std::size_t(e_.nodes[n].track[std::size_t(P::Visible)])];
+      const Spans& u = unsure[n];
+      std::size_t k = 0;
+      for (std::size_t i = 0; i <= bounds.size(); ++i) {
+        // Piece i: [bounds[i - 1], bounds[i]), unbounded at either end; a clip's span is half-open, a clip that ended
+        // holds its end value, so the value at the piece's first instant is its value throughout.
+        const std::int64_t lo = i == 0 ? kMin : bounds[i - 1], hi = i == bounds.size() ? kMax : bounds[i];
+        while (k < u.size() && u[k].second <= lo) ++k;
+        bool shows = k < u.size() && u[k].first <= lo;  // a clip that can change it runs over the piece
+        if (!shows) {
+          const std::int64_t at = i > 0 ? lo : bounds.empty() ? resident.time : bounds[0] - 1;
+          e_.run_step(view, vs, at, {});
+          shows = view.node(n)[P::Visible][0] != 0;
+        }
+        if (shows) push(vis[n], lo, hi);
+      }
+    }
+  }
+
+  // A Visible step that reads (the SDK's presence tracker and predicate, python/palladion/timeline/presence.py
+  // presence_target) is enclosed piece by piece: its base value's program (it has no track of its own) over intervals
+  // (expr_program.h's Box: an enclosure of every value an instant in it takes), each read it takes enclosed in turn. A
+  // property whose step cannot vary reads its resident value; one that is a function of time alone, its value on the
+  // piece (the pieces are cut at the clip bounds of every such property reached, and one that a clip which can change
+  // it runs over is not known); one with no track whose base value reads or reads time, its program over the piece
+  // likewise; anything else (another channel, a tracked property that reads, a rotation, a morph's style), every value
+  // and NaN. Hidden over a piece where 0 is all its Visible can be.
+  if (!reading.empty()) {
+    constexpr double kInf = std::numeric_limits<double>::infinity();
+    const eval::Interval anything{-kInf, kInf, true, true};
+    const std::size_t reads_count = e_.read_entries.size();
+    enum class Source : char { Unknown, Constant, Pieces, Program };
+    std::vector<Source> source(reads_count, Source::Unknown);
+    for (std::uint32_t r = 0; r < reads_count; ++r) {
+      const EvalImpl::ReadEntry& re = e_.read_entries[r];
+      if (re.channel != S::ReadChannel::Property || re.captured || re.node >= count) continue;
+      const std::size_t k = std::size_t(re.node) * K + std::size_t(re.property);
+      const std::int32_t st = prop_step[k];
+      const eval::NodePrep& q = e_.nodes[re.node];
+      const eval::ValueSource& base = q.base[std::size_t(re.property)];
+      const std::int32_t t = q.track[std::size_t(re.property)];
+      // What the step makes of its source besides: a rotation normalized (scene.cpp run_step), a morph's style its
+      // bake's at its progress (base_value_of): neither is enclosed here.
+      const bool made = re.property == P::Rotation || (q.morph && eval::is_morph_style(re.property));
+      if (st < 0 || !ever_flag_[std::size_t(st)])
+        source[r] = Source::Constant;
+      else if (made)
+        continue;
+      else if (e_.order[std::size_t(st)].reads.empty() && !base_time_[k] && !base.time && !base.reads && t >= 0)
+        source[r] = Source::Pieces;
+      else if (t < 0 && base.program)
+        source[r] = Source::Program;
+    }
+    auto step_reads = [&](std::uint32_t r) -> const std::vector<std::uint32_t>& {
+      const EvalImpl::ReadEntry& re = e_.read_entries[r];
+      return e_.order[std::size_t(prop_step[std::size_t(re.node) * K + std::size_t(re.property)])].reads;
+    };
+    // The clips of a tracked source that can change it, per track.
+    std::vector<std::int8_t> unsure_made(e_.tracks.size(), 0);
+    std::vector<Spans> track_unsure(e_.tracks.size());
+    auto unsure_of = [&](std::int32_t t) -> const Spans& {
+      if (!unsure_made[std::size_t(t)]) {
+        unsure_made[std::size_t(t)] = 1;
+        const eval::TrackEval& tr = e_.tracks[std::size_t(t)];
+        const Track& own = tracks_[std::size_t(t)];
+        std::vector<std::pair<std::int64_t, std::int64_t>> runs;
+        for (std::size_t c = 0; c < tr.clips.size(); ++c) {
+          const eval::ClipEval& ce = tr.clips[c];
+          if (ce.start < ce.end && !(c < own.constant.size() && own.constant[c]) && !constant_tween(ce, tr))
+            runs.emplace_back(ce.start, ce.end);
+        }
+        std::sort(runs.begin(), runs.end());
+        for (const auto& [a, b] : runs) push(track_unsure[std::size_t(t)], a, b);
+      }
+      return track_unsure[std::size_t(t)];
+    };
+    // A scene owning every tracked source's node, in which their steps run alone.
+    std::vector<std::int32_t> place(count, -1);
+    EvaluatedScene own;
+    own.time = resident.time;
+    own.reads = resident.reads;
+    own.has_read = resident.has_read;
+    std::vector<char> seen(reads_count, 0);
+    std::vector<std::uint32_t> todo;
+    for (std::uint32_t n : reading)
+      for (std::uint32_t r : e_.order[std::size_t(prop_step[std::size_t(n) * K + std::size_t(P::Visible)])].reads)
+        if (r < reads_count && !seen[r]) seen[r] = 1, todo.push_back(r);
+    for (std::size_t k = 0; k < todo.size(); ++k) {
+      const std::uint32_t r = todo[k], m = e_.read_entries[r].node;
+      if (source[r] == Source::Pieces && place[m] < 0) {
+        place[m] = std::int32_t(own.nodes.size());
+        own.nodes.push_back(resident.nodes[m]);
+      }
+      if (source[r] == Source::Program)
+        for (std::uint32_t r2 : step_reads(r))
+          if (r2 < reads_count && !seen[r2]) seen[r2] = 1, todo.push_back(r2);
+    }
+    const Scene view(own, std::span<const eval::EvaluatedNode>(resident.nodes), std::span<const std::int32_t>(place));
+    std::vector<eval::Interval> value(reads_count, anything);
+    std::vector<char> known(reads_count, 0);
+    std::vector<std::uint32_t> touched;
+    std::vector<std::int64_t> cuts;
+    // The cuts a read's enclosure needs: every tracked source's clip bounds it reaches.
+    std::vector<char> cut_seen(reads_count, 0);
+    std::vector<std::uint32_t> cut_touched;
+    auto add_cuts = [&](auto&& self, std::uint32_t r) -> void {
+      if (r >= reads_count || cut_seen[r]) return;
+      cut_seen[r] = 1;
+      cut_touched.push_back(r);
+      const EvalImpl::ReadEntry& re = e_.read_entries[r];
+      if (source[r] == Source::Pieces) {
+        const auto& [b, moving, stepped, constant] = tracks_[std::size_t(e_.nodes[re.node].track[std::size_t(re.property)])];
+        cuts.insert(cuts.end(), b.begin(), b.end());
+      } else if (source[r] == Source::Program) {
+        for (std::uint32_t r2 : step_reads(r)) self(self, r2);
+      }
+    };
+    auto enclose = [&](auto&& self, std::uint32_t r, std::int64_t a, std::int64_t b) -> void {
+      if (r >= reads_count || known[r]) return;
+      known[r] = 1;
+      touched.push_back(r);
+      const EvalImpl::ReadEntry& re = e_.read_entries[r];
+      const std::size_t k = std::size_t(re.node) * K + std::size_t(re.property);
+      switch (source[r]) {
+        case Source::Constant: value[r] = eval::Interval::point(resident.nodes[re.node][re.property][re.component]); break;
+        case Source::Pieces: {
+          const std::int32_t t = e_.nodes[re.node].track[std::size_t(re.property)];
+          const Spans& u = unsure_of(t);
+          const auto x = std::upper_bound(u.begin(), u.end(), a, [](std::int64_t v, const auto& g) { return v < g.second; });
+          if (x != u.end() && x->first < b) {
+            value[r] = anything;  // a clip that can change it runs over the piece
+            break;
+          }
+          const std::int64_t at = a != kMin ? a : b != kMax ? b - 1 : resident.time;
+          e_.run_step(view, std::size_t(prop_step[k]), at, {});
+          value[r] = eval::Interval::point(view.node(re.node)[re.property][re.component]);
+          break;
+        }
+        case Source::Program: {
+          for (std::uint32_t r2 : step_reads(r)) self(self, r2, a, b);
+          const eval::Box box{eval::Interval::of(eval::FrameGrid::seconds(a), eval::FrameGrid::seconds(b)), {}, value};
+          std::array<eval::Interval, 4> out{};
+          const auto& program = *e_.nodes[re.node].base[std::size_t(re.property)].program;
+          if (program.output_count() > out.size() || re.component >= program.output_count()) {
+            value[r] = anything;
+            break;
+          }
+          program.evaluate(box, std::span<eval::Interval>(out.data(), program.output_count()));
+          value[r] = out[re.component];
+          break;
+        }
+        case Source::Unknown: value[r] = anything; break;
+      }
+    };
+    for (std::uint32_t n : reading) {
+      const eval::NodePrep& p = e_.nodes[n];
+      const eval::ValueSource& base = p.base[std::size_t(P::Visible)];
+      if (p.track[std::size_t(P::Visible)] >= 0 || !base.program || base.program->output_count() != 1) {
+        vis[n] = all;  // a track of its own over a value that reads: not enclosed here
+        continue;
+      }
+      const std::vector<std::uint32_t>& own_reads =
+          e_.order[std::size_t(prop_step[std::size_t(n) * K + std::size_t(P::Visible)])].reads;
+      cuts.clear();
+      for (std::uint32_t r : own_reads) add_cuts(add_cuts, r);
+      for (std::uint32_t r : cut_touched) cut_seen[r] = 0;
+      cut_touched.clear();
+      std::sort(cuts.begin(), cuts.end());
+      cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
+      if (cuts.empty() || cuts.front() != kMin) cuts.insert(cuts.begin(), kMin);
+      if (cuts.back() != kMax) cuts.push_back(kMax);
+      for (std::size_t i = 0; i + 1 < cuts.size(); ++i) {
+        for (std::uint32_t r : touched) known[r] = 0, value[r] = anything;
+        touched.clear();
+        for (std::uint32_t r : own_reads) enclose(enclose, r, cuts[i], cuts[i + 1]);
+        const eval::Box box{eval::Interval::of(eval::FrameGrid::seconds(cuts[i]), eval::FrameGrid::seconds(cuts[i + 1])),
+                            {}, value};
+        eval::Interval x;
+        base.program->evaluate(box, std::span<eval::Interval>(&x, 1));
+        if (x.may_be_nan || (!x.empty() && !(x.lo == 0 && x.hi == 0))) push(vis[n], cuts[i], cuts[i + 1]);
+      }
+      for (std::uint32_t r : touched) known[r] = 0, value[r] = anything;
+      touched.clear();
+    }
+  }
+
+  // 2. Present, top down, and in frames.
+  present_.assign(count, {});
+  std::vector<Spans> pres(count);
+  std::vector<std::uint32_t> todo(e_.roots.begin(), e_.roots.end());
+  for (std::uint32_t r : todo) pres[r] = vis[r];
+  for (std::size_t k = 0; k < todo.size(); ++k) {
+    const std::uint32_t n = todo[k];
+    present_[n] = frames_of(pres[n], e_.grid);
+    for (std::uint32_t c : e_.nodes[n].children) {
+      pres[c] = meet(vis[c], pres[n]);
+      todo.push_back(c);
+    }
+  }
+
+  // 3. What a frame reads directly. A paint step writes its node's visibility, which the walk and a child's paint step
+  // read, and its opacity and stroke scale, which only what the node draws reads (its own draws and, inherited, its
+  // subtree's): its need is two items, the visibility's (the slot's own) and the opacity's (`opacity_of`), so a group
+  // whose children are hidden under it runs its paint step for its visibility alone, not the Opacity or StrokeScale
+  // steps it would read for the rest. The step runs where either is needed.
+  std::vector<char> above(count, 0);
+  if (e_.view_group != eval::kWorldFrame)
+    for (std::int32_t m = std::int32_t(e_.view_group); m >= 0; m = e_.nodes[std::size_t(m)].parent) above[std::size_t(m)] = 1;
+  const std::uint32_t slots = std::uint32_t(ever_.size());
+  std::vector<std::int32_t> opacity_of(slots, -1);
+  std::uint32_t items = slots;
+  for (std::uint32_t j = 0; j < slots; ++j)
+    if (e_.order[ever_[j]].kind == Kind::Paint) opacity_of[j] = std::int32_t(items++);
+  std::vector<std::uint32_t> slot_at(items);  // an item's slot
+  for (std::uint32_t j = 0; j < slots; ++j) {
+    slot_at[j] = j;
+    if (opacity_of[j] >= 0) slot_at[std::size_t(opacity_of[j])] = j;
+  }
+  std::vector<Spans> need(items);
+  for (std::uint32_t j = 0; j < slots; ++j) {
+    const EvalStep& step = e_.order[ever_[j]];
+    const std::uint32_t n = step.node;
+    const eval::NodePrep& p = e_.nodes[n];
+    const bool screen = p.embedding == S::Embedding::Screen && p.card < 0 && p.kind != S::NodeKind::Surface &&
+                        p.kind != S::NodeKind::Light && p.kind != S::NodeKind::Camera && !above[n] &&
+                        std::int32_t(n) != e_.camera;
+    if (!screen) {
+      need[j] = all;
+      if (opacity_of[j] >= 0) need[std::size_t(opacity_of[j])] = all;
+      continue;
+    }
+    const bool walked = step.kind == Kind::Paint || (step.kind == Kind::Property && (step.property == P::Visible ||
+                                                                                     step.property == P::ZIndex ||
+                                                                                     step.property == P::PaintRank));
+    if (walked) need[j] = present_[n];
+    if (p.draws_2d()) need[opacity_of[j] >= 0 ? std::size_t(opacity_of[j]) : j] = present_[n];
+  }
+
+  // 4. Closed under what a step reads: an item's need joined into each item it reads, until nothing grows (latest
+  // first, as a step reads earlier ones). What reads a paint step other than its children's paint steps reads all of
+  // it (its opacity item, which reads its visibility item).
+  const eval::ReadGraph* graph = e_.clip_graph ? &e_.clip_graph->steps() : nullptr;
+  if (graph && graph->waits.empty()) graph = nullptr;
+  std::vector<std::int32_t> graph_at;  // per step of Impl::order, its place in the read graph's order
+  if (graph) {
+    graph_at.assign(e_.order.size(), -1);
+    for (std::size_t q = 0; q < e_.order_of.size(); ++q)
+      if (const std::int32_t s = e_.order_of[q]; s >= 0) graph_at[std::size_t(s)] = std::int32_t(q);
+  }
+  auto reads = [&](std::uint32_t item, auto&& take) {
+    const std::uint32_t j = slot_at[item];
+    const std::uint32_t s = ever_[j];
+    const EvalStep& step = e_.order[s];
+    const std::uint32_t n = step.node;
+    const eval::NodePrep& p = e_.nodes[n];
+    auto at = [&](std::int32_t x) {  // all of step x
+      if (x < 0 || slot_of[std::size_t(x)] < 0) return;
+      const std::uint32_t k = std::uint32_t(slot_of[std::size_t(x)]);
+      take(opacity_of[k] >= 0 ? std::uint32_t(opacity_of[k]) : k);
+    };
+    auto prop = [&](P q) { at(prop_step[std::size_t(n) * K + std::size_t(q)]); };
+    auto parent_paint = [&](bool opacity) {  // the parent's paint step's item of the same part
+      if (p.parent < 0) return;
+      const std::int32_t x = paint_step[std::size_t(p.parent)];
+      if (x < 0 || slot_of[std::size_t(x)] < 0) return;
+      const std::uint32_t k = std::uint32_t(slot_of[std::size_t(x)]);
+      take(opacity ? std::uint32_t(opacity_of[k]) : k);
+    };
+    for (std::uint32_t r : step.reads)
+      for (std::uint32_t d : reads_[r].steps) at(std::int32_t(d));
+    if (step.kind == Kind::Paint && item == j) {  // the visibility: its own Visible and its parent's visibility
+      prop(P::Visible);
+      parent_paint(false);
+      return;
+    }
+    if (graph && graph_at[s] >= 0 && std::size_t(graph_at[s]) < graph->waits.size())
+      for (std::uint32_t q : graph->waits[std::size_t(graph_at[s])])
+        if (q < e_.order_of.size()) at(e_.order_of[q]);
+    switch (step.kind) {
+      case Kind::Property:
+        if (p.morph && eval::is_morph_style(step.property)) prop(P::MorphProgress);
+        break;
+      case Kind::Transform:
+        for (P q : kTransformProps) prop(q);
+        if (p.parent >= 0) at(transform_step[std::size_t(p.parent)]);
+        if (p.unplaced) at(geometry_step[n]);  // it places the geometry's bounds too
+        break;
+      case Kind::Paint:  // the opacity: all its paint properties, its parent's opacity, its own visibility
+        for (P q : kPaintProps) prop(q);
+        parent_paint(true);
+        take(j);
+        break;
+      case Kind::Geometry:
+        at(transform_step[n]);
+        for (P q : kGeometryProps) prop(q);
+        break;
+      case Kind::Gradient:
+        if (p.in_paint_box()) at(geometry_step[n]);
+        for (const auto& use : {p.fill_paint, p.stroke_paint}) {
+          if (!use) continue;
+          const auto of = [&](std::uint32_t node, P q) { at(prop_step[std::size_t(node) * K + std::size_t(q)]); };
+          for (P q : eval::kGradientProps) of(use->node, q);
+          for (std::uint32_t stop : use->stops)
+            for (P q : eval::kStopProps) of(stop, q);
+        }
+        break;
+    }
+  };
+  {
+    // By slot, latest first; a paint step's opacity item just after (above) its visibility item.
+    std::priority_queue<std::pair<std::uint64_t, std::uint32_t>> work;
+    auto key = [&](std::uint32_t item) { return 2 * std::uint64_t(slot_at[item]) + (item >= slots ? 1 : 0); };
+    std::vector<char> queued(items, 0);
+    for (std::uint32_t i = 0; i < items; ++i)
+      if (!need[i].empty()) {
+        work.push({key(i), i});
+        queued[i] = 1;
+      }
+    while (!work.empty()) {
+      const std::uint32_t i = work.top().second;
+      work.pop();
+      queued[i] = 0;
+      reads(i, [&](std::uint32_t k) {
+        if (k != i && join(need[k], need[i]) && !queued[k]) {
+          queued[k] = 1;
+          work.push({key(k), k});
+        }
+      });
+    }
+    // A paint step runs where either item is needed; what its opacity item needs is kept for the self-check.
+    opacity_.assign(count, {});
+    for (std::uint32_t j = 0; j < slots; ++j)
+      if (opacity_of[j] >= 0) {
+        opacity_[e_.order[ever_[j]].node] = need[std::size_t(opacity_of[j])];
+        join(need[j], need[std::size_t(opacity_of[j])]);
+      }
+    need.resize(slots);
+  }
+
+  // Each step's own changes (runs), and whether it varies at every instant by itself.
+  std::vector<char> always(ever_.size(), 0);
+  {
+    std::vector<Change> buf;
+    std::vector<std::uint32_t> seen;
+    for (std::uint32_t j = 0; j < ever_.size(); ++j) {
+      buf.clear();
+      always[j] = own_changes(j, buf, seen);
+      if (!always[j])
+        for (const Change& c : buf) tagged_.push_back({c.first, c.last, j});
+    }
+    std::sort(tagged_.begin(), tagged_.end(), [](const Tagged& a, const Tagged& b) { return a.first < b.first; });
+  }
+
+  // 5. Epochs, by a sweep over the frames where a step's need begins or ends.
+  struct Event {
+    std::int64_t frame;
+    std::uint32_t slot;
+    bool on;
+  };
+  std::vector<Event> events;
+  std::vector<std::uint64_t> on((ever_.size() + 63) / 64, 0);
+  std::uint32_t always_on = 0;  // needed steps that vary at every instant
+  for (std::uint32_t j = 0; j < ever_.size(); ++j)
+    for (const auto& [a, b] : need[j]) {
+      if (a == kMin) {
+        on[j / 64] |= std::uint64_t(1) << (j % 64);
+        always_on += always[j];
+      } else {
+        events.push_back({a, j, true});
+      }
+      if (b != kMax) events.push_back({b, j, false});
+    }
+  std::sort(events.begin(), events.end(), [](const Event& a, const Event& b) { return a.frame < b.frame; });
+  constexpr std::size_t kMostRanges = std::size_t(1) << 24;  // 128 MiB of stretches: presence off beyond it
+  std::vector<std::int64_t> first;
+  std::vector<std::uint32_t> at;
+  std::vector<Range> ranges;
+  std::vector<char> epoch_always;
+  // Epoch k is ranges[at[k], at[k + 1]); a set equal to the epoch before's makes no new epoch.
+  auto emit = [&](std::int64_t frame) {
+    const std::size_t begin = ranges.size();
+    for (std::size_t w = 0; w < on.size(); ++w)
+      for (std::uint64_t bits = on[w]; bits;) {
+        const unsigned b = unsigned(std::countr_zero(bits));
+        const unsigned len = unsigned(std::countr_one(bits >> b));
+        const std::uint32_t lo = std::uint32_t(w * 64 + b);
+        if (ranges.size() > begin && ranges.back().end == lo)
+          ranges.back().end = lo + len;
+        else
+          ranges.push_back({lo, lo + len});
+        bits = b + len >= 64 ? 0 : bits & (~std::uint64_t(0) << (b + len));
+      }
+    if (!at.empty()) {
+      const std::size_t previous = at.back();
+      if (ranges.size() - begin == begin - previous &&
+          std::equal(ranges.begin() + std::ptrdiff_t(begin), ranges.end(), ranges.begin() + std::ptrdiff_t(previous),
+                     [](const Range& x, const Range& y) { return x.begin == y.begin && x.end == y.end; })) {
+        ranges.resize(begin);
+        return;
+      }
+    }
+    first.push_back(frame);
+    epoch_always.push_back(always_on > 0);
+    at.push_back(std::uint32_t(begin));
+  };
+  emit(kMin);
+  for (std::size_t k = 0; k < events.size();) {
+    const std::int64_t frame = events[k].frame;
+    for (; k < events.size() && events[k].frame == frame; ++k) {
+      const Event& x = events[k];
+      std::uint64_t& word = on[x.slot / 64];
+      const std::uint64_t bit = std::uint64_t(1) << (x.slot % 64);
+      if (x.on && !(word & bit)) {
+        word |= bit;
+        always_on += always[x.slot];
+      } else if (!x.on && (word & bit)) {
+        word &= ~bit;
+        always_on -= always[x.slot];
+      }
+    }
+    emit(frame);
+    if (ranges.size() > kMostRanges) {
+      tagged_.clear();
+      present_.clear();
+      opacity_.clear();
+      return off("more than " + std::to_string(kMostRanges) + " stretches of steps over the epochs");
+    }
+  }
+  at.push_back(std::uint32_t(ranges.size()));
+  epoch_first_ = std::move(first);
+  epoch_at_ = std::move(at);
+  ranges_ = std::move(ranges);
+  epoch_always_ = std::move(epoch_always);
+  presence_ = true;
+  presence_off_.clear();
+}
+
+std::vector<std::uint64_t> Varies::labels() const {
+  std::vector<std::uint64_t> out(e_.order.size(), 0);
+  for (std::uint32_t s : ever_) out[s] = 1;
+  for (std::uint32_t epoch = 0; epoch < epochs(); ++epoch)
+    for (const Range* r = ranges_begin(epoch); r != ranges_end(epoch); ++r)
+      for (std::uint32_t slot = r->begin; slot < r->end; ++slot) {
+        std::uint64_t& x = out[ever_[slot]];
+        x = (x ^ (epoch + 2)) * 0x9e3779b97f4a7c15ull;
+        x ^= x >> 29;
+        x |= 1;
+      }
+  return out;
+}
+
+}  // namespace palladion::scene::detail

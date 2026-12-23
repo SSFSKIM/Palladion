@@ -379,7 +379,7 @@ Graph frame(const RegistrySnapshot& r, const Shape& sh) {
   std::vector<Input> views, overlays;
   for (std::uint32_t k = 0; k < sh.steps; ++k) {
     views.push_back(Input::of(int(k) == sh.mute ? b.add("rv.mute", {Value::u32(k)})
-                                                : b.add("engine.view3d", {Value::of(section("view")), Value::of(section("scene3")), Value::u32(k)})));
+                                                : b.add("engine.view3d", {Value::of(section("view")), Value::of(section("scene3")), Value::u32(k)}, {{}})));
     overlays.push_back(Input::absent());
   }
   const NodeRef fold = b.add("engine.composite", fold_params, {views, overlays});
@@ -404,7 +404,7 @@ Graph frame2(const RegistrySnapshot& r, bool one = false) {
   };
   GraphBuilder b(r);
   const auto view = [&](const std::string& scene, std::uint32_t k) {
-    return Input::of(b.add("engine.view3d", {Value::of(section("view")), Value::of(section(scene)), Value::u32(k)}));
+    return Input::of(b.add("engine.view3d", {Value::of(section("view")), Value::of(section(scene)), Value::u32(k)}, {{}}));
   };
   const std::array<float, 2> size{64, 64};
   const Input a0 = view("scene3", 0), a1 = view("scene3", 1), b0 = view("scene3b", 0);
@@ -508,6 +508,8 @@ std::uint32_t mixw(std::uint32_t h, std::uint32_t v) {
 struct Model {
   std::map<std::uint32_t, Words> frame;  // by slot key: what the frame holds after the last run (a retry's carry)
   std::map<std::uint32_t, Words> held;   // by slot key: every slot's words after the last run (to inspect)
+  /// By product and component: what the units run so far wrote into the store, which every later one reads there.
+  std::map<std::pair<const gpu::Product*, std::uint32_t>, Words> store;
   /// A negative control's seam: the template uses (of a work, by template and use) whose writes are lost, as though the
   /// use had lost its binding while the pass kept the rest.
   std::function<bool(const Work&, std::uint32_t tmpl, std::uint32_t use)> lose;
@@ -529,8 +531,14 @@ struct Model {
     const gpu::PassGraph& g = u.graph;
     ++runs;
     std::vector<Words> mem(g.slots.size());
+    const auto stored = [&](std::uint32_t s) { return std::pair{u.bindings.slots[s].product.get(), u.bindings.slots[s].component}; };
     for (std::uint32_t s = 0; s < g.slots.size(); ++s) {
       const gpu::SlotDecl& d = g.slots[s];
+      if (d.own == gpu::Ownership::SharedDerived && !d.produced) {
+        EXPECT_TRUE(store.count(stored(s))) << u.labels.slots[s] << " is read and nothing wrote it";
+        mem[s] = store[stored(s)];
+        continue;
+      }
       const std::uint64_t words = d.kind == gpu::SlotKind::Texture ? gpu::textureBytes(d.texture) / 4 : (d.bytes + 3) / 4;
       if (d.carried) {
         auto it = frame.find(d.key);
@@ -618,6 +626,8 @@ struct Model {
         }
       }
     }
+    for (std::uint32_t s = 0; s < g.slots.size(); ++s)
+      if (g.slots[s].own == gpu::Ownership::SharedDerived && g.slots[s].produced) store[stored(s)] = mem[s];
     frame.clear();
     held.clear();
     for (std::uint32_t s = 0; s < g.slots.size(); ++s) held[g.slots[s].key] = mem[s];
@@ -2101,10 +2111,12 @@ TEST(RecycleNeeded, AViewWhoseIdsAreDemandedIsNeededWhole) {
 
 // A view the resolver has published or read is stored for others, whatever this reader needs of it: no work of the
 // fold's unit produces it, its own unit's record sees the whole, and the instance says how it is stored. The views it
-// keeps beside it are a group of their own, recycled and granted.
+// keeps beside it are a group of their own, recycled and granted. One the fold's unit hosts is stored like any other,
+// though a work of that unit does produce it.
 TEST(RecycleNeeded, AViewTheStoreHoldsIsNeededWhole) {
-  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
-    SCOPED_TRACE(gpu::className(cls));
+  for (const auto& [cls, own] : {std::pair{DeviceClass::VulkanCore, true}, std::pair{DeviceClass::VulkanCore, false},
+                                 std::pair{DeviceClass::AppleTile, true}, std::pair{DeviceClass::AppleTile, false}}) {
+    SCOPED_TRACE(std::string(gpu::className(cls)) + (own ? "" : ", hosted"));
     Options o;
     o.reads = [](const SizeContext&, std::uint32_t, std::uint32_t e) { return Region{e, 0, 8, 8}; };
     o.seen = std::make_shared<std::vector<Seen>>();
@@ -2117,15 +2129,17 @@ TEST(RecycleNeeded, AViewTheStoreHoldsIsNeededWhole) {
     const ir::Hash stored = m->in.instance->answers[*p.nodes[view3].main].key;
     Answer answer = Answer::Publish;
     m->resolver->by = [&](const ProductRequest& r) { return r.key == stored ? answer : Answer::Keep; };
+    m->resolver->own_unit = [own = own](const ProductRequest&) { return own; };
     for (const Answer a : {Answer::Publish, Answer::Read}) {
       SCOPED_TRACE(name(a));
       answer = a;
       o.seen->clear();
       const Instantiated in = instantiate(m->ctx);
       ASSERT_TRUE(in.instance) << in.error;
-      ASSERT_EQ(in.instance->units.size(), a == Answer::Publish ? 2u : 1u);
+      ASSERT_EQ(in.instance->units.size(), a == Answer::Publish && own ? 2u : 1u);
       const Unit& u = frame_unit(*in.instance);
       EXPECT_EQ(u.recycling.views, 7u) << u.recycling.declined;
+      EXPECT_EQ(u.recycling.declined.empty(), own || a == Answer::Read) << u.recycling.declined;
       ASSERT_EQ(u.needed.size(), 8u);
       for (const NeededInput& x : u.needed) {
         EXPECT_EQ(x.verdict, x.element == 3 ? Verdict::ProducedElsewhere : Verdict::Granted) << x.element;
@@ -2345,7 +2359,8 @@ TEST(RecycleNeeded, TheFillReachesEveryLifetimeOfEverySlotOfAView) {
 }
 
 // A granted view alone in its slots (one step: no lifetime before it, none after) is filled all the same, since what it
-// leaves unwritten is whatever the memory held; a view needed whole, alone in its slots, is not.
+// leaves unwritten is whatever the memory held; of a view needed whole, alone in its slots, only the textures (every
+// frame-local texture is: nothing else fills one), and not its byte component, which the layer's poison reaches.
 TEST(RecycleNeeded, TheFillReachesAGrantedViewWithOneLifetime) {
   for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile})
     for (const bool part : {false, true}) {
@@ -2364,10 +2379,10 @@ TEST(RecycleNeeded, TheFillReachesAGrantedViewWithOneLifetime) {
       for (std::uint32_t i = 0; i < u.passes.size(); ++i)
         if (u.passes[i].kind == PassSite::Kind::LifetimeFill) {
           const std::uint32_t s = u.graph.uses[u.graph.passes[i].firstUse].slot;
-          EXPECT_TRUE(is_view_product(u, *m->planned.plan, s)) << u.labels.slots[s];
-          EXPECT_TRUE(filled.insert(u.slots[s].component).second);
+          if (is_view_product(u, *m->planned.plan, s)) EXPECT_TRUE(filled.insert(u.slots[s].component).second);
+          else EXPECT_TRUE(textures_to_fill(u).contains(s)) << u.labels.slots[s];
         }
-      EXPECT_EQ(filled, part ? (std::set<std::uint32_t>{0, 1, 2, 3, 4}) : std::set<std::uint32_t>{});
+      EXPECT_EQ(filled, part ? (std::set<std::uint32_t>{0, 1, 2, 3, 4}) : (std::set<std::uint32_t>{0, 1, 2, 3}));
       Runner run(*w.td);
       std::string e;
       ASSERT_FALSE(run.run(*m->in.instance, m->ctx, &e).empty()) << e;
@@ -2429,6 +2444,7 @@ std::string recorded(const Unit& u) {
 /// 25e7b850f, before the fill reached a texture or a granted view. The instance of "reverse" was pinned again when a
 /// group that is one batch came to be recycled for a grant (Recycling): its print says so and what is granted, and the
 /// granted views' passes are handed their rectangles; its order, slots and reservation did not move.
+// Re-pinned when engine.view3d gained its list of surfaces: the plans' hashes, not the instances', moved.
 TEST(RecycleNeeded, WithTheFillOffInstancesWithAGrantArePinned) {
   struct Case {
     std::string name;
@@ -2459,22 +2475,22 @@ TEST(RecycleNeeded, WithTheFillOffInstancesWithAGrantArePinned) {
                     short_hash(m->in.instance->print()) + " " + short_hash(recorded(frame_unit(*m->in.instance))));
     }
   const std::vector<std::string> pinned{
-      "granted vulkan_core 813cb0270f873953 1979e3e30f91f704 064a35210ffced36",
-      "granted apple_tile 40c859bb8be1bdec 1979e3e30f91f704 064a35210ffced36",
-      "granted lists vulkan_core 12f2fa5c3e24e5ce d1550f35a1dd8972 4c7d81cbd3b3185a",
-      "granted lists apple_tile 96201c4f97735e45 d1550f35a1dd8972 4c7d81cbd3b3185a",
-      "acc ids vulkan_core 8a0648a9526b56d3 5dc0ff21d3d5861d 3a7e1597bf1d01b7",
-      "acc ids apple_tile 7bea95c2b00bfe09 5dc0ff21d3d5861d 3a7e1597bf1d01b7",
-      "judged ids vulkan_core 863f1b1c459f7de3 b713594fe74548bf 4558f9d0c308e1da",
-      "judged ids apple_tile a857c101a067c705 b713594fe74548bf 4558f9d0c308e1da",
-      "cut vulkan_core 7697ce928f3d1bfd 908fa813fdda4246 c4b57063eed7e9d7",
-      "cut apple_tile 4d409af036feef07 908fa813fdda4246 c4b57063eed7e9d7",
-      "undeclared vulkan_core 1c704c6fc5aa0683 335fd0e8d8291fc5 653e1a160d35f1e3",
-      "undeclared apple_tile 4227b5f50eee3404 335fd0e8d8291fc5 653e1a160d35f1e3",
-      "reverse vulkan_core f3f83d2bbb291d2a 479402091606bdbf ddb871a9f916d164",
-      "reverse apple_tile 4f3ebb5fa39635bd 479402091606bdbf ddb871a9f916d164",
-      "nothing stated vulkan_core 813cb0270f873953 0b02309d4b04e59e 45df77e15194594f",
-      "nothing stated apple_tile 40c859bb8be1bdec 0b02309d4b04e59e 45df77e15194594f",
+      "granted vulkan_core ad7ceddc2663c366 1979e3e30f91f704 064a35210ffced36",
+      "granted apple_tile f091013229f7d479 1979e3e30f91f704 064a35210ffced36",
+      "granted lists vulkan_core 1892dbd84fa4e12f d1550f35a1dd8972 4c7d81cbd3b3185a",
+      "granted lists apple_tile 833022d5fa9d9582 d1550f35a1dd8972 4c7d81cbd3b3185a",
+      "acc ids vulkan_core 0c26c1260e8119f6 5dc0ff21d3d5861d 3a7e1597bf1d01b7",
+      "acc ids apple_tile e53bbdc98e99978d 5dc0ff21d3d5861d 3a7e1597bf1d01b7",
+      "judged ids vulkan_core f1f6a338b182471a b713594fe74548bf 4558f9d0c308e1da",
+      "judged ids apple_tile d13c674a4507e4ca b713594fe74548bf 4558f9d0c308e1da",
+      "cut vulkan_core a740bef42083fb18 908fa813fdda4246 c4b57063eed7e9d7",
+      "cut apple_tile f7672d5033342469 908fa813fdda4246 c4b57063eed7e9d7",
+      "undeclared vulkan_core 57d5b59d2208cade 335fd0e8d8291fc5 653e1a160d35f1e3",
+      "undeclared apple_tile 9e58c6bc9a0fec4b 335fd0e8d8291fc5 653e1a160d35f1e3",
+      "reverse vulkan_core 225ce388a916dac5 479402091606bdbf ddb871a9f916d164",
+      "reverse apple_tile 5785752642760028 479402091606bdbf ddb871a9f916d164",
+      "nothing stated vulkan_core ad7ceddc2663c366 0b02309d4b04e59e 45df77e15194594f",
+      "nothing stated apple_tile f091013229f7d479 0b02309d4b04e59e 45df77e15194594f",
   };
   EXPECT_EQ(got, pinned);
 }
@@ -2771,7 +2787,7 @@ Graph frame_cross(const RegistrySnapshot& r, const std::array<std::uint32_t, 3>&
   std::vector<std::vector<Input>> in(3);
   for (std::uint32_t p = 0; p < 3; ++p)
     for (std::uint32_t k = 0; k < n[p]; ++k)
-      in[p].push_back(Input::of(b.add("engine.view3d", {Value::of(section("view")), Value::of(section("scene" + std::to_string(p))), Value::u32(k)})));
+      in[p].push_back(Input::of(b.add("engine.view3d", {Value::of(section("view")), Value::of(section("scene" + std::to_string(p))), Value::u32(k)}, {{}})));
   const NodeRef fold = b.add("rv.fold2", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(std::array<float, 2>{64, 64})}, in);
   b.picture(fold);
   b.root(RootKind::Output, b.add("engine.out.rgba8", {}, {{Input::of(fold)}}));
@@ -2840,7 +2856,7 @@ TEST(RecycleBatches, GroupsThatWaitOnEachOtherGiveWayByName) {
 
 // The per-lifetime fill inside a batch: every slot of every view that shares its storage or is granted less than the whole
 // is filled just before its view's first Write, once. Batches of 4 put two views in a slot, so all are; of 8, one, so
-// only the granted are.
+// only the granted are, and of the others the four textures.
 TEST(RecycleBatches, TheFillReachesEveryLifetimeInsideABatch) {
   for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile})
     for (std::uint32_t batch : {4u, 8u}) {
@@ -2880,7 +2896,7 @@ TEST(RecycleBatches, TheFillReachesEveryLifetimeInsideABatch) {
         }
       }
       EXPECT_TRUE(pending.empty());
-      for (std::uint32_t e = 0; e < 8; ++e) EXPECT_EQ(filled[e], batch == 8 && e < 2 ? 0u : 5u) << "view " << e;
+      for (std::uint32_t e = 0; e < 8; ++e) EXPECT_EQ(filled[e], batch == 8 && e < 2 ? 4u : 5u) << "view " << e;
       EXPECT_EQ(gpu::validate(u.graph, u.labels), "");
       Runner run(*w.td);
       std::string e;
@@ -2978,6 +2994,7 @@ TEST(RecycleFused, AFormIsNotAskedForALaterLinksInputs) {
 /// The plan's and the instance print's hashes of graphs whose views are declared recyclable (or not) and whose reader
 /// states nothing of what it reads (Executable::input_region): recycled, declined, with ids, judged, cut and read from two
 /// ports, on both classes. Pinned at 679c4a19c, before a reader could state it.
+// Re-pinned when engine.view3d gained its list of surfaces: the plans' hashes, not the instances', moved.
 TEST(RecycleUndeclared, PlansAndInstancesWithNoStatedReadsArePinned) {
   struct Case {
     std::string name;
@@ -3010,28 +3027,28 @@ TEST(RecycleUndeclared, PlansAndInstancesWithNoStatedReadsArePinned) {
                     short_hash(m->in.instance->print()));
     }
   const std::vector<std::string> pinned{
-    "recycled vulkan_core 813cb0270f873953 0b02309d4b04e59e",
-    "recycled apple_tile 40c859bb8be1bdec 0b02309d4b04e59e",
-    "recycled lists vulkan_core 12f2fa5c3e24e5ce a61e6cbb5a5d7b17",
-    "recycled lists apple_tile 96201c4f97735e45 a61e6cbb5a5d7b17",
-    "undeclared vulkan_core 1c704c6fc5aa0683 cc121efd78c3d9b3",
-    "undeclared apple_tile 4227b5f50eee3404 cc121efd78c3d9b3",
-    "acc ids vulkan_core 8a0648a9526b56d3 bb297a2f27264158",
-    "acc ids apple_tile 7bea95c2b00bfe09 bb297a2f27264158",
-    "judged ids vulkan_core 863f1b1c459f7de3 880ea2c50e58064b",
-    "judged ids apple_tile a857c101a067c705 880ea2c50e58064b",
-    "cut vulkan_core 7697ce928f3d1bfd af6f586a9e718735",
-    "cut apple_tile 4d409af036feef07 af6f586a9e718735",
-    "run vulkan_core 3946391cc46d85ba 3b5fa579728680b4",
-    "run apple_tile 6d39edd7a3f8894e 3b5fa579728680b4",
-    "extra reader vulkan_core 67af98a9fdcb9ac2 d0d05711aaeee0cc",
-    "extra reader apple_tile cbc0c71f82e307cc d0d05711aaeee0cc",
-    "reverse vulkan_core f3f83d2bbb291d2a 7db93f7a4af92c76",
-    "reverse apple_tile 4f3ebb5fa39635bd 7db93f7a4af92c76",
-    "unlike vulkan_core 813cb0270f873953 f40cb6444d990779",
-    "unlike apple_tile 40c859bb8be1bdec f40cb6444d990779",
-    "copy vulkan_core 83b62c53b2adfdec 41b62d379f8c7e7b",
-    "copy apple_tile 6f3ea1df77c6a74b 3da944668157c631",
+    "recycled vulkan_core ad7ceddc2663c366 0b02309d4b04e59e",
+    "recycled apple_tile f091013229f7d479 0b02309d4b04e59e",
+    "recycled lists vulkan_core 1892dbd84fa4e12f a61e6cbb5a5d7b17",
+    "recycled lists apple_tile 833022d5fa9d9582 a61e6cbb5a5d7b17",
+    "undeclared vulkan_core 57d5b59d2208cade cc121efd78c3d9b3",
+    "undeclared apple_tile 9e58c6bc9a0fec4b cc121efd78c3d9b3",
+    "acc ids vulkan_core 0c26c1260e8119f6 bb297a2f27264158",
+    "acc ids apple_tile e53bbdc98e99978d bb297a2f27264158",
+    "judged ids vulkan_core f1f6a338b182471a 880ea2c50e58064b",
+    "judged ids apple_tile d13c674a4507e4ca 880ea2c50e58064b",
+    "cut vulkan_core a740bef42083fb18 af6f586a9e718735",
+    "cut apple_tile f7672d5033342469 af6f586a9e718735",
+    "run vulkan_core 249d0bcea2f72a24 3b5fa579728680b4",
+    "run apple_tile 132a1a98a6f48389 3b5fa579728680b4",
+    "extra reader vulkan_core b358793fe70d2ac5 d0d05711aaeee0cc",
+    "extra reader apple_tile 4a3b84e2385d8c3b d0d05711aaeee0cc",
+    "reverse vulkan_core 225ce388a916dac5 7db93f7a4af92c76",
+    "reverse apple_tile 5785752642760028 7db93f7a4af92c76",
+    "unlike vulkan_core ad7ceddc2663c366 f40cb6444d990779",
+    "unlike apple_tile f091013229f7d479 f40cb6444d990779",
+    "copy vulkan_core a2d22392df3560a9 41b62d379f8c7e7b",
+    "copy apple_tile 4694db9e4fdc7df8 3da944668157c631",
   };
   EXPECT_EQ(got, pinned);
 }
@@ -3112,6 +3129,463 @@ TEST(RecycleUndeclared, InstancePrintsArePinned) {
     "three apple_tile 3 3182d3a100099a4f",
   };
   EXPECT_EQ(got, pinned);
+}
+
+// ---- Products the frame's unit hosts (Resolution::own_unit) ---------------------------------------------------------
+
+enum class How : std::uint8_t { Kept, Separate, Hosted };
+
+/// The frame `sh` of `w`, the views at `elements` of its fold kept, published each from a unit of its own, or hosted.
+std::unique_ptr<Made> make_how(const RWorld& w, const Shape& sh, How how, const std::set<std::uint32_t>& elements,
+                               const std::vector<std::pair<std::string, std::uint64_t>>& tuning = {},
+                               const std::function<void(InstanceContext&)>& adjust = {}) {
+  auto m = make(w, sh, tuning, adjust);
+  if (!m->in.instance || how == How::Kept) return m;
+  std::set<ir::Hash> keys;
+  const Plan& p = *m->planned.plan;
+  for (const std::uint32_t e : elements) keys.insert(m->in.instance->answers[*p.nodes[p.nodes[fold_node(p, sh.steps)].wiring[0][e].node].main].key);
+  m->resolver->by = [keys](const ProductRequest& r) { return keys.count(r.key) ? Answer::Publish : Answer::Keep; };
+  m->resolver->own_unit = [how](const ProductRequest&) { return how == How::Separate; };
+  m->in = instantiate(m->ctx);
+  return m;
+}
+
+/// The plan's products of the views at `elements`, ascending: what a unit that hosts them lists.
+std::vector<std::uint32_t> products_of(const Plan& p, std::uint32_t steps, const std::set<std::uint32_t>& elements) {
+  std::vector<std::uint32_t> out;
+  for (const std::uint32_t e : elements) out.push_back(*p.nodes[p.nodes[fold_node(p, steps)].wiring[0][e].node].main);
+  std::ranges::sort(out);
+  return out;
+}
+
+const std::set<std::uint32_t> kEveryView{0, 1, 2, 3, 4, 5, 6, 7};
+
+/// The products unit `u` writes into the store, by its slots.
+std::set<std::uint32_t> written_products(const Unit& u) {
+  std::set<std::uint32_t> out;
+  for (std::uint32_t s = 0; s < u.slots.size(); ++s)
+    if (u.graph.slots[s].own == gpu::Ownership::SharedDerived && u.graph.slots[s].produced) out.insert(u.slots[s].index);
+  return out;
+}
+
+// What a unit publishes it names, and only that: a producer its one product, which is what it is made for; the frame's
+// unit those it hosts, whose slots it writes, and each answer the unit that writes it. Unless the resolver says
+// otherwise a published product has a unit of its own, and no print of such an instance names a host.
+TEST(Hosted, EveryUnitNamesTheProductsItWrites) {
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+    SCOPED_TRACE(gpu::className(cls));
+    EXPECT_TRUE(Resolution{}.own_unit);
+    RWorld w(cls, Options{});
+    const std::set<std::uint32_t> some{1, 4};
+    const auto separate = make_how(w, Shape{}, How::Separate, some), hosted = make_how(w, Shape{}, How::Hosted, some);
+    ASSERT_TRUE(separate->in.instance) << separate->in.error;
+    ASSERT_TRUE(hosted->in.instance) << hosted->in.error;
+    const Instance &a = *separate->in.instance, &b = *hosted->in.instance;
+    const std::vector<std::uint32_t> products = products_of(*separate->planned.plan, 8, some);
+    ASSERT_EQ(a.units.size(), 3u);
+    for (std::uint32_t ui = 0; ui < a.units.size(); ++ui) {
+      const Unit& u = a.units[ui];
+      if (u.kind == Unit::Kind::Frame) {
+        EXPECT_FALSE(u.product);
+        EXPECT_TRUE(u.products.empty());
+        EXPECT_EQ(u.after, (std::vector<std::uint32_t>{0, 1}));
+        continue;
+      }
+      ASSERT_TRUE(u.product);
+      EXPECT_EQ(u.products, std::vector<std::uint32_t>{*u.product});
+      EXPECT_EQ(written_products(u), std::set<std::uint32_t>{*u.product});
+      EXPECT_EQ(a.answers[*u.product].unit, std::optional<std::uint32_t>(ui));
+      EXPECT_FALSE(a.answers[*u.product].hosted);
+    }
+    EXPECT_EQ(a.print().find("hosts"), std::string::npos);
+    ASSERT_EQ(b.units.size(), 1u);
+    const Unit& u = b.units[0];
+    EXPECT_FALSE(u.product);
+    EXPECT_EQ(u.products, products);
+    EXPECT_EQ(written_products(u), (std::set<std::uint32_t>(products.begin(), products.end())));
+    EXPECT_TRUE(u.after.empty());
+    for (const std::uint32_t q : products) {
+      EXPECT_EQ(b.answers[q].unit, std::optional<std::uint32_t>(0));
+      EXPECT_TRUE(b.answers[q].hosted);
+      EXPECT_EQ(b.answers[q].key, a.answers[q].key);
+    }
+    EXPECT_NE(b.print().find("unit 0 frame hosts products " + std::to_string(products[0]) + " " + std::to_string(products[1])),
+              std::string::npos)
+        << b.print();
+  }
+}
+
+// A frame gives the same picture and the same ids, and its published views the same words, whether it keeps them,
+// publishes each from a unit of its own or hosts them: every view or some, folded one or four at a time or accumulated,
+// cut, banded, judged, with a reader that states what it reads, with every lifetime filled; and a later frame that reads
+// them gives that picture too. With the ids demanded a hosted view is drawn once, where one published from its own unit
+// is drawn again here for its ids.
+TEST(Hosted, EqualsTheSeparateAndTheKept) {
+  struct Case {
+    const char* name;
+    Options o;
+    std::vector<std::pair<std::string, std::uint64_t>> tuning;
+  };
+  std::vector<Case> cases{{"plain", {}, {}}};
+  cases.push_back({"accumulated", {}, {{"stream_steps", 1}}});
+  cases.back().o.accumulate = true;
+  cases.push_back({"four a pass", {}, {{"lists_per_frame", 4}}});
+  cases.back().o.batch = 4;
+  cases.push_back({"judged", {}, {{"lists_per_frame", 2}}});
+  cases.back().o.judged = true;
+  cases.push_back({"cut and banded", {}, {{"band_bytes", recycle::band_bytes(true)}, {"dispatch_ns", 100'000}}});
+  cases.back().o.cut = true, cases.back().o.view_ps = 50'000;
+  cases.push_back({"stated reads", {}, {}});
+  cases.back().o.reads = [](const SizeContext&, std::uint32_t, std::uint32_t e) { return Region{e, 0, 8, 8}; };
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile})
+    for (const Case& c : cases)
+      for (const bool ids : {false, true})
+        for (const std::set<std::uint32_t>& elements : {kEveryView, std::set<std::uint32_t>{0}, std::set<std::uint32_t>{2, 5, 6}})
+          for (const std::uint32_t fill : {0u, 1u}) {
+            SCOPED_TRACE(std::string(gpu::className(cls)) + ", " + c.name + (ids ? ", ids" : "") + ", " +
+                         std::to_string(elements.size()) + " views, fill " + std::to_string(fill));
+            RWorld w(cls, c.o);
+            Shape sh;
+            sh.ids = ids, sh.sep = true, sh.posts = 2;
+            const auto ids_words = [&](const Made& m, const Model& model) -> Words {
+              const Unit& u = frame_unit(*m.in.instance);
+              const std::optional<std::uint32_t> q = m.planned.plan->nodes[fold_node(*m.planned.plan, 8)].ids;
+              for (std::uint32_t s = 0; q && s < u.slots.size(); ++s)
+                if (u.slots[s].role == SlotSite::Role::Product && !u.slots[s].shadow && u.slots[s].index == *q)
+                  return model.held.at(u.graph.slots[s].key);
+              return {};
+            };
+            const auto views_drawn = [&](const Made& m) {
+              std::size_t n = 0;
+              for (const Unit& u : m.in.instance->units)
+                for (const std::uint32_t x : u.works) n += m.in.instance->works[x].implementation == "rv.view";
+              return n;
+            };
+            Words picture, pick;
+            std::map<std::pair<ir::Hash, std::uint32_t>, Words> stored;  // by product key and component, the separate frame's
+            for (const How how : {How::Kept, How::Separate, How::Hosted}) {
+              SCOPED_TRACE(how == How::Kept ? "kept" : how == How::Separate ? "separate" : "hosted");
+              const auto m = make_how(w, sh, how, elements, c.tuning, [&](InstanceContext& x) { x.lifetime_fill = fill; });
+              ASSERT_TRUE(m->in.instance) << m->in.error;
+              const Instance& I = *m->in.instance;
+              ASSERT_EQ(I.units.size(), how == How::Separate ? 1 + elements.size() : 1u);
+              const Unit& u = frame_unit(I);
+              EXPECT_EQ(gpu::validate(u.graph, u.labels), "");
+              EXPECT_EQ(check_unit(u, cls), "");
+              EXPECT_EQ(u.products, how == How::Hosted ? products_of(*m->planned.plan, 8, elements) : std::vector<std::uint32_t>{});
+              if (how == How::Hosted) EXPECT_EQ(u.graph.segments.size(), 1u);
+              EXPECT_EQ(views_drawn(*m), 8u + (how == How::Separate && ids && elements.count(0)));
+              Model model;
+              for (std::uint32_t ui = 0; ui < I.units.size(); ++ui) model.execute(I, ui);
+              ASSERT_FALSE(model.result.empty());
+              if (how == How::Kept) picture = model.result, pick = ids_words(*m, model);
+              EXPECT_EQ(model.result, picture);
+              EXPECT_EQ(ids_words(*m, model), pick);
+              EXPECT_EQ(pick.empty(), !ids);
+              if (how != How::Kept) {
+                std::size_t compared = 0;
+                for (const ProductAnswer& a : I.answers) {
+                  if (!a.asked || a.answer != Answer::Publish) continue;
+                  for (std::uint32_t k = 0; k < a.product->components(); ++k) {
+                    const Words& words = model.store.at({a.product.get(), k});
+                    if (how == How::Separate) stored[{a.key, k}] = words;
+                    EXPECT_EQ(words, stored.at({a.key, k})) << "component " << k;
+                    ++compared;
+                  }
+                }
+                EXPECT_EQ(compared, 5 * elements.size());
+              }
+              Runner run(*w.td);
+              std::string e;
+              const std::vector<UnitOutcome> out = run.run(I, m->ctx, &e);
+              ASSERT_FALSE(out.empty()) << e;
+              for (const UnitOutcome& o : out) EXPECT_FALSE(cutoff(o));
+              run.release();
+              if (how != How::Hosted) continue;
+              // The next frame reads what this one hosted.
+              for (const std::uint32_t q : u.products) EXPECT_EQ(I.answers[q].product->state(), gpu::ProductState::Complete);
+              m->resolver->by = [inner = m->resolver->by](const ProductRequest& r) {
+                return inner(r) == Answer::Publish ? Answer::Read : Answer::Keep;
+              };
+              const Instantiated later = instantiate(m->ctx);
+              ASSERT_TRUE(later.instance) << later.error;
+              ASSERT_EQ(later.instance->units.size(), 1u);
+              EXPECT_TRUE(later.instance->units[0].products.empty());
+              EXPECT_EQ(check_reads(*later.instance, 0), "");
+              for (const std::uint32_t q : u.products) EXPECT_EQ(later.instance->answers[q].product, I.answers[q].product);
+              model.execute(*later.instance, 0);
+              EXPECT_EQ(model.result, picture);
+              ASSERT_FALSE(run.run(*later.instance, m->ctx, &e).empty()) << e;
+              run.release();
+            }
+          }
+}
+
+// A product the frame's unit hosts is memory of the store's: no slot of the frame shares it, whatever its lifetime, and
+// the frame is charged none of it. A unit that hosts eight views is charged what one that recycles them is, less the one
+// view that one holds.
+TEST(Hosted, EightViewsAreChargedTheRecycledUnitsBytesLessOneView) {
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile})
+    for (const bool judged : {false, true}) {
+      SCOPED_TRACE(std::string(gpu::className(cls)) + (judged ? ", judged" : ""));
+      Options o;
+      o.judged = judged;
+      RWorld w(cls, o);
+      const auto recycled = make_how(w, Shape{}, How::Kept, {}), hosted = make_how(w, Shape{}, How::Hosted, kEveryView);
+      ASSERT_TRUE(recycled->in.instance) << recycled->in.error;
+      ASSERT_TRUE(hosted->in.instance) << hosted->in.error;
+      const Plan& p = *hosted->planned.plan;
+      const Unit &r = frame_unit(*recycled->in.instance), &u = frame_unit(*hosted->in.instance);
+      ASSERT_EQ(r.recycling.views, 8u) << r.recycling.declined;
+      EXPECT_EQ(u.recycling.views, 0u);
+      gpu::PassGraph view;  // the one view the recycled unit holds
+      for (const auto& [s, n] : view_slots(r, p)) view.slots.push_back(r.graph.slots[s]);
+      ASSERT_EQ(view.slots.size(), 5u);
+      const gpu::Reservation one = w.td->device().need(view);
+      EXPECT_GT(one.textures, 0u);
+      EXPECT_EQ(u.reservation.textures, r.reservation.textures - one.textures);
+      EXPECT_EQ(u.reservation.scratch, r.reservation.scratch - one.scratch);
+      EXPECT_EQ(u.reservation.total(), r.reservation.total() - one.total());
+      // Forty slots of the store, each its own product's component; and the views' scratch is one slot.
+      std::set<std::pair<const gpu::Product*, std::uint32_t>> bound;
+      std::uint32_t scratch = 0;
+      for (std::uint32_t s = 0; s < u.slots.size(); ++s) {
+        const gpu::SlotDecl& d = u.graph.slots[s];
+        if (is_view_product(u, p, s)) {
+          EXPECT_EQ(d.own, gpu::Ownership::SharedDerived);
+          EXPECT_EQ(u.labels.slots[s].find(" | "), std::string::npos) << u.labels.slots[s];
+          EXPECT_TRUE(bound.insert({u.bindings.slots[s].product.get(), u.bindings.slots[s].component}).second);
+        } else {
+          EXPECT_EQ(u.bindings.slots[s].product, nullptr) << u.labels.slots[s];
+        }
+        scratch += d.own == gpu::Ownership::FrameLocal && u.labels.slots[s].find(".scratch") != std::string::npos;
+      }
+      EXPECT_EQ(bound.size(), 40u);
+      EXPECT_EQ(scratch, 1u);
+    }
+}
+
+/// Runs `m`'s instance on the trace device and retries it until every unit fits, the judge of the view at element k
+/// reporting `demand[k]` records while its store holds fewer. How many retries it took (none past eight).
+struct Attempts {
+  std::uint32_t retries = 0;
+  std::vector<Instantiated> made;  // each retry's
+  std::vector<std::vector<UnitOutcome>> outcomes;
+  bool fits = false;
+};
+Attempts until_it_fits(const RWorld& w, Made& m, const std::array<std::uint32_t, 8>& demand, Model* model = nullptr) {
+  Attempts out;
+  out.made.reserve(9);
+  const Plan& p = *m.planned.plan;
+  std::map<std::uint32_t, std::uint32_t> element;
+  for (std::uint32_t e = 0; e < 8; ++e) element[p.nodes[fold_node(p, 8)].wiring[0][e].node] = e;
+  Runner run(*w.td);
+  const Instance* cur = &*m.in.instance;
+  for (;;) {
+    run.pipelined = cur->units.size() > 1;  // a reader is in flight when its producer is judged
+    run.before = [&](std::uint32_t ui, std::uint32_t seg, gpu::Recording& rec) {
+      for (const JudgedSegment& j : cur->units[ui].judged) {
+        if (j.segment != seg) continue;
+        const Work& x = cur->works[j.work];
+        const auto it = cur->demands.find(cur->capacities[x.capacities[0]]);
+        const std::uint64_t holds = it == cur->demands.end() ? w.width * w.height / 16 : it->second;
+        const std::uint32_t want = demand[element.at(x.node)];
+        run.words(rec, j.readbacks[0], gpu::BumpCounterWords{want > holds ? want : 0, 0, 0, 0});
+      }
+    };
+    std::string e;
+    out.outcomes.push_back(run.run(*cur, m.ctx, &e));
+    EXPECT_FALSE(out.outcomes.back().empty()) << e;
+    if (out.outcomes.back().empty()) return out;
+    out.fits = std::ranges::none_of(out.outcomes.back(), [](const UnitOutcome& o) { return bool(cutoff(o)); });
+    if (model)
+      for (std::uint32_t ui = 0; ui < cur->units.size(); ++ui) {
+        const auto cut = cutoff(out.outcomes.back()[ui]);
+        model->execute(*cur, ui, cut ? *cut + 1 : ~0u);
+      }
+    if (out.fits || out.retries == 8) break;
+    out.made.push_back(retry(*cur, out.outcomes.back(), m.ctx));
+    EXPECT_TRUE(out.made.back().instance) << out.made.back().error;
+    if (!out.made.back().instance) return out;
+    ++out.retries;
+    cur = &*out.made.back().instance;
+  }
+  run.release();
+  return out;
+}
+
+// Eight hosted views whose demands rise one after the other need one retry: the unit is one segment, so its one verdict
+// carries the most any of them asked for. It rejects all eight, which fail; the retry makes them again in the same
+// unit, on the same frame, in products made anew, and carries nothing. Its picture is that of a frame that fitted at
+// once.
+TEST(Hosted, EightViewsWithRisingDemandsNeedOneRetry) {
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile})
+    for (const bool ids : {false, true}) {
+      SCOPED_TRACE(std::string(gpu::className(cls)) + (ids ? ", ids" : ""));
+      Options o;
+      o.judged = true;
+      RWorld w(cls, o);
+      Shape sh;
+      sh.ids = ids;
+      const std::array<std::uint32_t, 8> demand{300, 400, 500, 600, 700, 800, 900, 1000};
+      const auto m = make_how(w, sh, How::Hosted, kEveryView);
+      ASSERT_TRUE(m->in.instance) << m->in.error;
+      const Instance& first = *m->in.instance;
+      EXPECT_EQ(first.units[0].graph.segments.size(), 1u);
+      EXPECT_EQ(first.units[0].judged.size(), 8u);
+      // As the store does: a view an attempt completed is read, not made again.
+      m->resolver->by = [&, inner = m->resolver->by](const ProductRequest& r) {
+        const std::shared_ptr<gpu::Product> held = m->resolver->find(r.key);
+        return inner(r) == Answer::Publish && held && held->state() == gpu::ProductState::Complete ? Answer::Read : inner(r);
+      };
+      Model model;
+      const Attempts a = until_it_fits(w, *m, demand, &model);
+      EXPECT_TRUE(a.fits);
+      ASSERT_EQ(a.retries, 1u);
+      const graph::Verdict& v = a.outcomes[0][0][0].verdict;
+      EXPECT_TRUE(v.retry && v.reject);
+      const Instance& second = *a.made[0].instance;
+      ASSERT_EQ(second.units.size(), 1u);
+      const Unit& u = second.units[0];
+      EXPECT_EQ(u.continues, std::optional<std::uint32_t>(0));
+      EXPECT_EQ(u.products, first.units[0].products);
+      EXPECT_EQ(second.demands.begin()->second, 1000u);
+      for (const gpu::SlotDecl& d : u.graph.slots) EXPECT_FALSE(d.carried);
+      for (const std::uint32_t q : u.products) {
+        EXPECT_NE(second.answers[q].product, first.answers[q].product);
+        EXPECT_EQ(first.answers[q].product->state(), gpu::ProductState::Failed);
+        EXPECT_EQ(second.answers[q].product->state(), gpu::ProductState::Complete);
+      }
+      const auto kept = make_how(w, sh, How::Kept, {});
+      ASSERT_TRUE(kept->in.instance) << kept->in.error;
+      Model once;
+      once.execute(*kept->in.instance, 0);
+      EXPECT_EQ(model.result, once.result);
+    }
+}
+
+// A retry may host what an earlier attempt did not. After an attempt that kept its views in segments of their own and was
+// cut off at the fourth's, the frame's unit carries what the attempt left, hosts the views it makes again, and passes the
+// carry on through a second overflow, which rejects those views alone. After one that published each view from its own
+// unit, it hosts the one that failed and reads the rest. Either way the picture is that of a frame that fitted at once.
+TEST(Hosted, ARetryMayHostWhatTheAttemptBeforeDidNot) {
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile})
+    for (const bool ids : {false, true})
+      for (const How before : {How::Kept, How::Separate}) {
+        SCOPED_TRACE(std::string(gpu::className(cls)) + (ids ? ", ids" : "") + (before == How::Kept ? ", kept" : ", separate") + " before");
+        Options o;
+        o.judged = true, o.declare = false;  // a kept view is carried, not made again as a recycled one is
+        RWorld w(cls, o);
+        Shape sh;
+        sh.ids = ids;
+        const auto fit = make_how(w, sh, How::Kept, {});
+        ASSERT_TRUE(fit->in.instance) << fit->in.error;
+        Model once;
+        once.execute(*fit->in.instance, 0);
+        const auto m = make_how(w, sh, before, kEveryView);
+        ASSERT_TRUE(m->in.instance) << m->in.error;
+        const Instance& first = *m->in.instance;
+        std::set<ir::Hash> keys;
+        for (const std::uint32_t q : products_of(*m->planned.plan, 8, kEveryView)) keys.insert(first.answers[q].key);
+        m->resolver->by = [&](const ProductRequest& r) {
+          if (!keys.count(r.key)) return Answer::Keep;
+          const std::shared_ptr<gpu::Product> p = m->resolver->find(r.key);
+          return p && p->state() == gpu::ProductState::Complete ? Answer::Read : Answer::Publish;
+        };
+        m->resolver->own_unit = [](const ProductRequest&) { return false; };
+        std::array<std::uint32_t, 8> demand{};
+        demand[3] = 500;
+        if (before == How::Kept) demand[6] = 700;  // seen only once the retry comes to it
+        Model model;
+        const Attempts a = until_it_fits(w, *m, demand, &model);
+        EXPECT_TRUE(a.fits);
+        ASSERT_EQ(a.retries, before == How::Kept ? 2u : 1u);
+        for (const Instantiated& x : a.made) {
+          const Instance& I = *x.instance;
+          ASSERT_EQ(I.units.size(), 1u);
+          const Unit& u = I.units[0];
+          EXPECT_EQ(check_unit(u, cls), "");
+          EXPECT_EQ(u.graph.segments.size(), 1u);
+          if (before == How::Separate) {
+            EXPECT_EQ(u.products, products_of(*m->planned.plan, 8, {3}));
+            continue;
+          }
+          EXPECT_EQ(u.products, a.made[0].instance->units[0].products);
+          EXPECT_FALSE(u.products.empty());
+          EXPECT_LT(u.products.size(), 8u) << "a view carried is hosted";
+          std::set<std::uint32_t> carry[2];
+          const Unit& v = a.made[0].instance->units[0];
+          for (const Unit* y : {&v, &u})
+            for (const gpu::SlotDecl& d : y->graph.slots)
+              if (d.carried) carry[y == &u].insert(d.key);
+          EXPECT_FALSE(carry[1].empty());
+          if (&u != &v) EXPECT_EQ(carry[0], carry[1]) << "what the first retry carried the second carries";
+        }
+        EXPECT_EQ(model.result, once.result);
+      }
+}
+
+// A product a rejected frame hosted is read by no other frame. One described while it is being produced is told to read
+// it, and is refused when it would be recorded; described again, it is told to make the product itself, or, once the
+// first frame's retry has made it, to read that one.
+TEST(Hosted, ARejectedFramesProductsAreNeverRead) {
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+    SCOPED_TRACE(gpu::className(cls));
+    Options o;
+    o.judged = true;
+    RWorld w(cls, o);
+    LocalResolver store(w.td->device(), w.td->device().derivedBudget());
+    store.own_unit = [](const ProductRequest&) { return false; };
+    const auto m = make(w, Shape{}, {}, [&](InstanceContext& x) { x.resolver = &store; });
+    ASSERT_TRUE(m->in.instance) << m->in.error;
+    const Instance& first = *m->in.instance;
+    ASSERT_EQ(first.units.size(), 1u);
+    const std::vector<std::uint32_t> views = products_of(*m->planned.plan, 8, kEveryView);
+    ASSERT_TRUE(std::ranges::includes(first.units[0].products, views));
+    // Described again before it is recorded, the frame publishes into the same products, hosted as before.
+    const Instantiated twice = instantiate(m->ctx);
+    ASSERT_TRUE(twice.instance) << twice.error;
+    ASSERT_EQ(twice.instance->units.size(), 1u);
+    EXPECT_EQ(twice.instance->units[0].products, first.units[0].products);
+    for (const std::uint32_t q : views) EXPECT_EQ(twice.instance->answers[q].product, first.answers[q].product);
+    Instantiated during;
+    Runner run(*w.td);
+    run.before = [&](std::uint32_t, std::uint32_t, gpu::Recording& rec) {
+      during = instantiate(m->ctx);
+      run.words(rec, first.units[0].judged[3].readbacks[0], gpu::BumpCounterWords{500, 0, 0, 0});
+    };
+    std::string e;
+    const std::vector<UnitOutcome> out = run.run(first, m->ctx, &e);
+    ASSERT_FALSE(out.empty()) << e;
+    ASSERT_TRUE(out[0][0].verdict.reject);
+    ASSERT_TRUE(during.instance) << during.error;
+    const std::uint32_t root = *m->planned.plan->nodes[m->planned.plan->picture].main;
+    std::uint32_t read = 0;
+    for (const std::uint32_t q : first.units[0].products) {
+      const ProductAnswer& a = during.instance->answers[q];
+      EXPECT_EQ(first.answers[q].product->state(), gpu::ProductState::Failed);
+      if (!a.asked) continue;  // under one it reads
+      EXPECT_EQ(a.answer, Answer::Read) << (q == root ? "the picture" : "a view");
+      EXPECT_EQ(a.product, first.answers[q].product);
+      ++read;
+    }
+    EXPECT_GT(read, 0u);
+    EXPECT_NE(check_reads(*during.instance, 0).find("which is failed"), std::string::npos) << check_reads(*during.instance, 0);
+    const Instantiated again = retry(first, out, m->ctx);
+    ASSERT_TRUE(again.instance) << again.error;
+    EXPECT_EQ(again.instance->units[0].products, first.units[0].products);
+    for (const std::uint32_t q : first.units[0].products) {
+      EXPECT_EQ(again.instance->answers[q].answer, Answer::Publish);
+      EXPECT_NE(again.instance->answers[q].product, first.answers[q].product);
+    }
+    run.before = nullptr;
+    ASSERT_FALSE(run.run(*again.instance, m->ctx, &e).empty()) << e;
+    const Instantiated later = instantiate(m->ctx);
+    ASSERT_TRUE(later.instance) << later.error;
+    EXPECT_EQ(check_reads(*later.instance, 0), "");
+    EXPECT_TRUE(later.instance->units[0].products.empty());
+    run.release();
+  }
 }
 
 }  // namespace

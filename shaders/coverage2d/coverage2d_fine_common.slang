@@ -1,0 +1,72 @@
+// What P6's kernels share: the pushed block, the bins' accessors, the output.
+#pragma once
+#include "coverage2d_paint.slang"
+#include "coverage2d_bin_float.slang"
+#include "overlay_record.slang"
+#include "../../cpp/render/coverage2d/include/palladion/render/coverage2d/bin_layout.h"
+
+struct FinePush {
+  uint* constants;
+  uint* draws;
+  uint* work;
+  uint* report;
+  uint4* pixels;  // motion.overlay.v2: 256 a tile, those of the tiles drawn here
+  uint4* tiles;   // and a record a tile
+  uint* pattern;
+  uint width, height, hard, fault, writeIds, zero;
+  DescriptorHandle<WTexture2D<uint>> ids;
+};
+[[vk::push_constant]] ConstantBuffer<FinePush> g;
+
+#include "coverage2d_grid.slang"
+#define G2_AREA_UNIT (65536 / G2_GRID)
+#define FINE_ENT G2_MAX_ENT
+#define gWork g.work
+#define gDraws g.draws
+uint cU(uint i) { return g.constants[i]; }
+uint at(uint region, uint stride, uint i, uint j) { return cU(C_REG+2u*region)+i*stride+j; }
+bool failed() {
+  uint e = 0u;
+  [ForceUnroll] for (uint i=0u; i<6u; ++i) e |= g.report[K_ERROR+i];
+  return e != 0u;
+}
+uint positionBit(uint j) { return (g.pattern[64] >> (8u*j)) & 255u; }
+float gf(gc v) { return float(int(v)); }
+int64_t gi(gc v) { return v; }
+gc gpx(gc v) { return v >> G2_GRID_BITS; }
+
+uint2 pixelOf(uint tile, uint lid) {
+  uint tx = cU(C_TX);
+  return 16u*uint2(tile%tx,tile/tx) + uint2(lid&15u,lid>>4);
+}
+uint placeOf(uint tile) { return 256u*tile; }
+void writeId(uint2 p, uint entity) {
+  if (g.writeIds != 0u && p.x < g.width && p.y < g.height) g.ids.Store(p,entity);
+}
+void writePixel(uint tile, uint lid, uint2 p, uint4 y5, uint entity, bool opaque) {
+  if (opaque) ((uint2*)(g.pixels+placeOf(tile)))[lid] = y5.xy;
+  else g.pixels[placeOf(tile)+lid] = y5;
+  writeId(p,entity);
+}
+// The colour that the draws lie on; its alpha is none where they lie on nothing.
+uint4 baseColor() { return PAINTS != 0 ? uint4(cU(C_BASE),cU(C_BASE+1),cU(C_BASE+2),cU(C_BASE+3)) : uint4(0u); }
+float baseKeep() { return PAINTS != 0 && cU(C_BASE+3) != 0u ? 0.0f : 1.0f; }
+// Whether all of a tile is opaque, whose shown entries begin with `solid`: a draw that covers it, or none.
+bool opaqueTile(uint draw, bool solid) {
+  return PAINTS != 0 && (cU(C_BASE+3) != 0u || (solid && (gDraws[draw*G2_DRAW_WORDS+10u]&2u) != 0u));
+}
+// The paint table's word of a draw, and whether it is a gradient.
+uint whatOf(uint db) { return PAINTS != 0 ? gDraws[db+10u]>>8 : 0u; }
+bool graded(uint db) { return PAINTS != 0 && (whatOf(db)&15u) != PAINT_SOLID; }
+// Four raw premultiplied channels. Add the rounding bit only after
+// conversion: adding .5 to a float above 2^23 can change an exact integer.
+uint4 fixedColor(uint db) {
+  float4 f = asfloat(uint4(gDraws[db+11],gDraws[db+12],gDraws[db+13],gDraws[db+14])) * 16777216.0f;
+  uint4 q = uint4(f);
+  return q + uint4(f-float4(q)>=.5f);
+}
+// The words of its row that `drawn` takes: a gradient's as they are.
+uint4 paintWords(uint db) {
+  if (graded(db)) return uint4(gDraws[db+11],gDraws[db+12],gDraws[db+13],gDraws[db+14]);
+  return fixedColor(db);
+}

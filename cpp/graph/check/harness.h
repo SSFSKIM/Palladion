@@ -47,6 +47,10 @@ struct Exec {
   std::shared_ptr<const RegistrySnapshot> registry;
   /// InstanceContext::lifetime_fill for every run (0: none): graph-check's per-lifetime fill.
   std::uint32_t lifetime_fill = 0;
+  /// LocalResolver's, for every run: what it answers for a shared product the store does not hold (empty: publish), and
+  /// whether one it publishes has a unit of its own (empty: it has).
+  std::function<Answer(const ProductRequest&)> policy;
+  std::function<bool(const ProductRequest&)> own_unit;
 };
 /// Warms the world's pipelines on `device` (null, with `error`, when one cannot be made).
 std::optional<Exec> make_exec(gpu::Device& device, bool kernels, std::function<void()> settle, std::string* error);
@@ -165,7 +169,7 @@ struct Outcome {
   std::uint32_t own_textures = 0;  // physical frame-unit texture slots private to implementations
   std::uint64_t errors = 0;       // backend errors counted on the device during the run
   /// The rounds its admissions and placements waited for room, LoansEnd redos included (frame_admit.h): a timed figure
-  /// that spans one (gpu_span_ns) is void when this is nonzero.
+  /// that spans one (gpu_span_ns) is no measurement when this is nonzero (take.h).
   std::uint64_t room_waits = 0;
   std::vector<RunFigure> runs;    // every unit's runs, in unit order
   std::uint32_t time_cuts = 0;    // every unit's passes the time rule cuts (a PassCut whose most is below its extent)
@@ -185,8 +189,16 @@ struct Outcome {
   /// The bytes of the first root of `kind` on a node of kind `node` (any node when empty), or null.
   const std::vector<std::uint8_t>* find(RootKind kind, const std::string& node = {}) const;
   std::size_t count(const std::string& pass_part) const;  // frame-unit passes whose label contains it
+  /// Of those, the fills (InstanceContext::lifetime_fill) whose slot's label contains `slot_part`.
+  std::size_t fills(const std::string& slot_part) const;
   bool uses(const std::string& implementation) const;
 };
+/// The rounds of `waits` that a take counts against its sample on `d` (take.h): all of them where the device runs without
+/// validation. Where it validates, no time is judged and a wait changes no result, so a wait fails nothing; the
+/// room-waits line still tells of it (graph_open.h).
+inline std::uint64_t timed_waits(const gpu::Device& d, std::uint64_t waits) {
+  return d.validationState().on() ? 0 : waits;
+}
 
 Outcome execute(const Exec& exec, const Run& run);
 

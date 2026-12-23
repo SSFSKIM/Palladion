@@ -51,6 +51,11 @@ def test_metal_diagnostic_cannot_hide_a_lost_step_or_change_a_digit():
     msg = "[gpu][metal] delivery: 5 delivered in the last 60.1 s, through serial 5; 1 outstanding\n"
     frames = {7: {(0, 0): {"pools": (32, 1, 4, 0, 0, 0)}}}
     assert accepted(log.replace("32", "3" + msg + "2", 1), frames)[7][0][0] == 32
+    # Since the short lists have a queue of their own a row has a seventh number; no step may lack it then.
+    seven, wide = log.replace("0,;", "0,9,;"), {7: {(0, 0): {"pools": (32, 1, 4, 0, 0, 0, 9)}}}
+    assert accepted(seven, wide)[7][0][6] == 9
+    with pytest.raises(ValueError):
+        accepted(seven.replace("0,9,;", "0,;", 1), wide)
     for bad in (log[:-len(view)], log.replace("32", "42", 1), log+"\n"+log, ""):
         with pytest.raises(ValueError):
             accepted(bad, frames)
@@ -126,6 +131,10 @@ def test_summary_only_forecast_still_supports_burst_analysis(tmp_path):
     log = folder / "log.txt"
     log.write_text("\n".join(lines))
     assert pressure(tmp_path, "mac")["phases"][0]["pools"]["nodes"]["active"] == 100
+    six = log.read_text()
+    log.write_text(six.replace("demand=8,1,0,0,0,0,", "demand=8,1,0,0,0,0,5,"))
+    assert pressure(tmp_path, "mac")["phases"][0]["pools"]["lists"]["peak"] == 5
+    log.write_text(six)
     with pytest.raises(ValueError, match="missing accepted"):
         transfer(tmp_path, tmp_path)
     log.write_text(log.read_text() + "\naccepted frame=217 steps=" + "8,1,0,0,0,0,;" * 8)

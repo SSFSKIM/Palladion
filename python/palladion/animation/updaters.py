@@ -369,6 +369,7 @@ from ._base import ManimAnimation
 from .schedule import (_PLANS, Schedule, Span, _Clock, _edge_text, _Lists, _Piece, _Planned, _Pt, _gaps, _meets,
                        _runs, _segments, _span, _suspension_reads, _unproved, check_writers, classify, suspended,
                        suspenders, suspension_spans)
+from palladion.timeline.animation import played
 
 # -- what V3 has not built: one seam each ------------------------------------------------
 
@@ -2610,8 +2611,6 @@ def _declare_steps(h, compiler) -> None:
     at = {id(k): i for i, k in enumerate(kids)}
 
     def index(edge) -> int:
-        from palladion.timeline.animation import played
-
         return at[id(played(edge.child))]
 
     spans = []
@@ -2878,7 +2877,9 @@ class _Value:
             return "g", v.dtype.str, v.tobytes()
         if isinstance(v, weakref.ref):
             got = v()
-            return "w", None if got is None else self._v(got, f"{where}()")
+            if got is None or isinstance(got, (Node, Mobject)):  # by the link's identity: a handle keeps such links to
+                return "w", id(v)  # groups it was in, and one dies whenever Python next collects its garbage
+            return "w", id(v), self._v(got, f"{where}()")
         if isinstance(v, (tuple, list)) and type(v) in (tuple, list):
             return type(v).__name__, tuple(self._v(x, f"{where}[{i}]") for i, x in enumerate(v))
         if type(v) is dict:

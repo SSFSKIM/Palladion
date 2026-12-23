@@ -3,13 +3,39 @@
 #pragma once
 #include "palladion/render/regions/regions.h"
 
-namespace palladion::graph { class Registry; }
+namespace palladion::graph { struct Form; class Registry; }
 
 namespace palladion::render::regions {
 
+// engine.composite, its other members and the one-pass outputs read the overlay in either of two forms.
 // The overlay's four packed half pairs: premultiplied sRGB RG, BA, sample alphas 01 and 23.
 // Backdrop is graph::kY10. Both input ID planes use graph::kIds.
 inline constexpr char kOverlay[] = "motion.overlay.v1";
+// The same values with the empty and the flat tiles named, so that neither is written or read pixel by pixel. Two
+// components of 16-byte records:
+//   pixels  v1's records, of the stored tiles alone;
+//   tiles   one record for each kOverlayTile-square tile, row after row, ceil(width / kOverlayTile) a row, all of them
+//           written. Either v1's record of every pixel of the tile (zeros: nothing drawn), or a stored tile's
+//           {kOverlayStored, first, 0, 0}: its pixel (x, y) is pixels[first + kOverlayTile * y + x], x and y counted from
+//           its corner. Or, where every pixel of the tile is opaque, {kOverlayOpaque, first, 0, 0}: then only RG and BA
+//           are held, two pixels in a record, that pixel's from byte 16 first + 8 (kOverlayTile y + x) on. No finite
+//           record begins with either word.
+// Every other place of `pixels` is undefined (those of a stored tile past the picture's edge too), and the producer may
+// put stored tiles in any order at any places: a reader takes no address from anything but the tile's record, and names
+// both components. shaders/regions/overlay_record.slang is that read.
+inline constexpr char kOverlayTiled[] = "motion.overlay.v2";
+inline constexpr U kOverlayTile = 16, kOverlayStored = ~0u, kOverlayOpaque = ~1u;
+enum OverlayComponent : U { OverlayPixels, OverlayTiles };
+constexpr std::uint64_t overlay_tiles(U width, U height) {
+  return (std::uint64_t(width) + kOverlayTile - 1) / kOverlayTile * ((std::uint64_t(height) + kOverlayTile - 1) / kOverlayTile);
+}
+constexpr std::uint64_t overlay_tile_bytes(U width, U height) { return overlay_tiles(width, height) * 16; }
+/// Room for every tile stored.
+constexpr std::uint64_t overlay_pixel_bytes(U width, U height) {
+  return overlay_tiles(width, height) * kOverlayTile * kOverlayTile * 16;
+}
+/// The form as register_composite adds it, for a producer that is registered without the composite.
+graph::Form overlay_tiled_form();
 inline constexpr char kPicture[] = "motion.display-linear.v1";  // RGBA32Float
 inline constexpr char kPicking[] = "motion.picking.v1";         // uint32 Readback
 
@@ -38,6 +64,8 @@ class CompositeFrame {
   std::span<const U> tiles() const { return tiles_; }
   // Whole for a dense fold, otherwise the clipped enclosure of exactly
   // the tiles visited by intermediate passes, including overlay changes.
+  // Whoever states this box as what it reads of a view (graph::Executable::input_region) promises to read only the
+  // active tiles in it, since the view may leave the others unwritten.
   Rect middle_bounds() const { return local() ? middle_ : Rect{0, 0, width_, height_}; }
 
  private:
@@ -53,11 +81,12 @@ class CompositeFrame {
 // only to private recyclable producers with this fold as sole reader.
 enum class ViewReads { Whole, ActiveTiles };
 void register_composite(graph::Registry&, ViewReads = ViewReads::Whole);
-// After register_composite: a second member of its identity group, motion.composite.views8, which adds up to eight
-// steps in each pass. Each pass holds its steps' views at once, where the first member reads one after another and so
-// lets them share storage. It writes no running sums where the shutter has at most eight steps, and that is most of
-// the first member's time. The first member stays the group's default; a graph::Chooser picks this one.
-inline constexpr U kViewsPerPass = 8;
+// After register_composite: more members of its identity group, motion.composite.views8 and motion.composite.views4,
+// which add up to that many steps in each pass. Each pass holds its steps' views at once, where the first member reads
+// one after another and so lets them share storage. A shutter of more steps writes the running sums once between two
+// passes, and one of no more steps never; writing them after every step is most of the first member's time. The first
+// member stays the group's default; a graph::Chooser picks another.
+inline constexpr U kViewsPerPass[] = {8, 4};
 void register_composite_views(graph::Registry&, ViewReads = ViewReads::Whole);
 
 }  // namespace palladion::render::regions

@@ -72,6 +72,7 @@ Resolution LocalResolver::resolve(const ProductRequest& r) {
     return a == Answer::Read ? Answer::Publish : a;
   };
   if (r.fresh) return {Answer::Keep, nullptr, {}};
+  const bool own = !own_unit || own_unit(r);
   bool again = false;  // held and to be produced again: published whatever the policy
   if (auto it = store_.find(r.key); it != store_.end()) {
     Held& h = it->second;
@@ -81,7 +82,7 @@ Resolution LocalResolver::resolve(const ProductRequest& r) {
       case gpu::ProductState::Empty:
         if (same_components(*h.product, r.components)) {
           h.split = r.split;
-          return {Answer::Publish, h.product, {}};
+          return {Answer::Publish, h.product, {}, own};
         }
         again = true;
         break;
@@ -94,7 +95,7 @@ Resolution LocalResolver::resolve(const ProductRequest& r) {
   auto p = device_->product(*budget_, r.components, r.label);
   if (p->state() == gpu::ProductState::Refused) return {Answer::Keep, nullptr, {}};
   store_[r.key] = {p, r.split};
-  return {Answer::Publish, p, {}};
+  return {Answer::Publish, p, {}, own};
 }
 
 ir::Hash stored_layout(const std::string& form, std::uint64_t slot_bytes_limit) {
@@ -376,13 +377,13 @@ std::uint32_t pattern_mix(std::uint32_t a, std::uint32_t b) {
 }
 
 /// InstanceContext::lifetime_fill: a pass before the first use of each lifetime of each Scratch slot reuse made hold
-/// several, or that `granted` marks (physical slots). `slot_of`: each slot as it was, the physical slot it became;
-/// `first_use`: each one's first use, by the uses' order, which reuse keeps. The lists keep their passes and gain the
-/// fills before them. A texture is cleared by a Render pass rather than copied into: a staging slot would be read by a
-/// copy and filled again, the write after a copy read that #343 keeps off vulkan_core. The lowering makes no texture of
-/// several levels or layers, so one clear is the whole slot.
+/// several, or that `always` marks (physical slots, which the fill covers however few they hold). `slot_of`: each slot as
+/// it was, the physical slot it became; `first_use`: each one's first use, by the uses' order, which reuse keeps. The
+/// lists keep their passes and gain the fills before them. A texture is cleared by a Render pass rather than copied into:
+/// a staging slot would be read by a copy and filled again, the write after a copy read that #343 keeps off vulkan_core.
+/// The lowering makes no texture of several levels or layers, so one clear is the whole slot.
 void fill_lifetimes(Unit& u, const std::vector<std::uint32_t>& slot_of, const std::vector<std::uint32_t>& first_use,
-                    const std::vector<std::uint8_t>& granted, std::uint32_t fill) {
+                    const std::vector<std::uint8_t>& always, std::uint32_t fill) {
   gpu::PassGraph& g = u.graph;
   std::vector<std::vector<std::uint32_t>> lifetimes(g.slots.size());  // per physical slot: its slots' first uses
   for (std::uint32_t s = 0; s < slot_of.size(); ++s)
@@ -406,7 +407,7 @@ void fill_lifetimes(Unit& u, const std::vector<std::uint32_t>& slot_of, const st
   bool any = false;
   for (std::uint32_t s = 0; s < g.slots.size(); ++s) {
     gpu::SlotDecl& d = g.slots[s];
-    if (lifetimes[s].size() < (granted[s] ? 1u : 2u) || d.memory != gpu::Memory::Scratch) continue;
+    if (lifetimes[s].size() < (always[s] ? 1u : 2u) || d.memory != gpu::Memory::Scratch) continue;
     if (d.kind == gpu::SlotKind::Bytes && d.bytes < 4) continue;
     if (d.kind == gpu::SlotKind::Texture)
       d.texture.usage |= d.texture.format == gpu::Format::Depth32Float ? gpu::kTexDepthTarget : gpu::kTexColorTarget;
@@ -1313,6 +1314,12 @@ class Build {
                           std::to_string(comp.record_bytes) + "-byte records");
       bytes = std::max<std::uint64_t>(bytes, comp.record_bytes);
       const std::uint32_t parts = parts_of(bytes, comp.record_bytes, limit_);
+      // A surface's plane is bound whole (slot_product): every part would be given the same plane, from its start.
+      if (form->surface && parts > 1)
+        return refuse(Refusal::Kind::Defect, pp.node,
+                      who(pp.node) + ": component '" + comp.name + "' of its surface form '" + pp.form + "' is " +
+                          std::to_string(bytes) + " bytes, which slot_bytes_limit (" + std::to_string(limit_) +
+                          ") would cut into " + std::to_string(parts) + " parts, and a surface's plane is bound whole");
       const std::uint64_t per = parts > 1 ? std::max<std::uint64_t>(limit_ / comp.record_bytes, 1) * comp.record_bytes : bytes;
       for (std::uint32_t k = 0; k < parts; ++k) {
         Piece pc;
@@ -1389,7 +1396,8 @@ class Build {
         if (std::string e = ensure(v); !e.empty()) return e;
         if (std::string e = ask(q); !e.empty()) return e;
         const ProductAnswer& a = I_.answers[q];
-        if (a.asked && a.answer == Answer::Publish && queued.insert(q).second) todo.push_back({q, {q}});
+        if (a.hosted && unit != kFrameUnit) return cannot_host(q, unit);
+        if (a.asked && a.answer == Answer::Publish && !a.hosted && queued.insert(q).second) todo.push_back({q, {q}});
         if (read_here(q, unit) || carried_in(unit, q) || seen[v]) continue;
         seen[v] = 1;
         reached_[v] = 1;
@@ -1401,6 +1409,18 @@ class Build {
       }
     }
     return {};
+  }
+
+  /// Why the frame's unit cannot write the product `q` the resolver gave no unit of its own (Resolution::own_unit), which
+  /// the walk came to in unit `unit`: the resolver's answer out of contract, so untyped.
+  std::string cannot_host(std::uint32_t q, std::uint32_t unit) const {
+    const auto product = [&](std::uint32_t p) {
+      return "product " + std::to_string(p) + " of " + who(ctx_.plan->products[p].node);
+    };
+    const std::string head = product(q) + ": the resolver published it with no unit of its own, and ";
+    if (carry_ && carry_->frame_done)
+      return head + "the frame's unit, which would write it, completed in an earlier attempt";
+    return head + "the unit of " + product(unit) + " reads it, which comes before the frame's unit that would write it";
   }
 
   /// The picture's product as a start of the frame's unit. Not in a retry where a match an earlier attempt took elides
@@ -1447,6 +1467,7 @@ class Build {
     a.asked = true;
     a.answer = r.answer;
     a.product = r.product;
+    a.hosted = r.answer == Answer::Publish && !r.own_unit;
     // adopt types a stored form that differs from this frame's (a Defect); a reply out of the resolver's contract (a
     // split that does not describe its product, a product to publish into other than the request's) is untyped.
     if (r.answer == Answer::Read) return adopt(q, r.split.empty() ? req.split : r.split);
@@ -1595,7 +1616,7 @@ class Build {
   bool read_here(std::uint32_t q, std::uint32_t unit_id) const {
     const ProductAnswer& a = I_.answers[q];
     if (!a.asked) return false;
-    return a.answer == Answer::Read || (a.answer == Answer::Publish && unit_id != q);
+    return a.answer == Answer::Read || (a.answer == Answer::Publish && unit_id != (a.hosted ? kFrameUnit : q));
   }
 
   /// The main works a unit holds: from its starts, every producer whose product is neither read here, published by
@@ -1741,7 +1762,8 @@ class Build {
     };
     std::vector<Want> wants;
     for (std::uint32_t q = 0; q < P.products.size(); ++q)
-      if (I_.answers[q].asked && I_.answers[q].answer == Answer::Publish) wants.push_back({q, {P.products[q].node}});
+      if (I_.answers[q].asked && I_.answers[q].answer == Answer::Publish && !I_.answers[q].hosted)
+        wants.push_back({q, {P.products[q].node}});
     if (!carry_ || !carry_->frame_done) {
       Want f{kFrameUnit, {}};
       const auto root = [&](std::optional<std::uint32_t> q) {
@@ -1757,7 +1779,13 @@ class Build {
     for (const Want& want : wants) {
       Unit u;
       u.kind = want.id == kFrameUnit ? Unit::Kind::Frame : Unit::Kind::Producer;
-      if (want.id != kFrameUnit) u.product = want.id;
+      if (want.id != kFrameUnit) {
+        u.product = want.id;
+        u.products = {want.id};
+      } else {
+        for (std::uint32_t q = 0; q < I_.answers.size(); ++q)
+          if (I_.answers[q].hosted) u.products.push_back(q);
+      }
       if (carry_)
         if (auto it = carry_->continues.find(want.id); it != carry_->continues.end()) {
           u.continues = it->second;
@@ -1776,6 +1804,7 @@ class Build {
       });
       u.runs = take_runs(u, want.id);
       if (std::string e = assemble(u, want.id); !e.empty()) return where + e;
+      if (std::string e = hosted_unwritten(u); !e.empty()) return where + e;
       if (u.graph.passes.empty() && u.graph.slots.empty()) continue;
       std::uint32_t read_at = kNone;
       if (std::string e = check_unit_at(u, cls_, &read_at); !e.empty()) {
@@ -1785,8 +1814,33 @@ class Build {
           refusal_ = Refusal{Refusal::Kind::Defect, I_.works[u.passes[read_at].work].node, u.passes[read_at].tmpl};
         return refuse(Refusal::Kind::Defect, Refusal::kUnknown, where + e);
       }
-      if (u.product) I_.answers[*u.product].unit = std::uint32_t(I_.units.size());
+      for (std::uint32_t q : u.products) I_.answers[q].unit = std::uint32_t(I_.units.size());
       I_.units.push_back(std::move(u));
+    }
+    return {};
+  }
+
+  /// A product the frame's unit hosts is written by its own node's work alone. A reader may update an input it is handed
+  /// in place where that is the frame's (a kept product); one published it would change under its key for every frame
+  /// that reads it. In another unit than the producer's the pass graph's own rule refuses that reader (a product read
+  /// has no writing use); here its producer's writes are in the same graph, so this does.
+  std::string hosted_unwritten(const Unit& u) {
+    const Plan& P = *ctx_.plan;
+    if (u.kind != Unit::Kind::Frame || u.products.empty()) return {};
+    for (std::size_t p = 0; p < u.passes.size(); ++p) {
+      if (u.passes[p].kind != PassSite::Kind::Work) continue;
+      const Work& w = I_.works[u.passes[p].work];
+      const gpu::PassDecl& d = u.graph.passes[p];
+      for (std::uint32_t i = d.firstUse; i < d.firstUse + d.useCount; ++i) {
+        const gpu::UseDecl& x = u.graph.uses[i];
+        if (x.access == gpu::Access::Read || !u.graph.slots[x.slot].produced) continue;
+        const std::uint32_t q = u.slots[x.slot].index, node = P.products[q].node;
+        if (std::find(w.links.begin(), w.links.end(), node) != w.links.end()) continue;
+        return refuse(Refusal::Kind::Defect, w.node,
+                      who(w.node) + ", implementation '" + w.implementation + "', writes its input, product " +
+                          std::to_string(q) + " of " + who(node) + ", which this unit publishes (Resolution::own_unit): " +
+                          "every frame that reads it would read what this one left");
+      }
     }
     return {};
   }
@@ -1854,11 +1908,12 @@ class Build {
           k += std::max<std::size_t>(1, W.links.front() == v ? W.links.size() : 1);
           continue;
         }
-        // It continues the stage before it when it reads that stage's main product from this unit's own slot.
+        // It continues the stage before it when it reads that stage's main product from this unit's own slot: not a
+        // published one's, hosted here or not.
         if (!stages.empty()) {
           const std::uint32_t q = *P.nodes[run.nodes[k - 1]].main;
           const bool joined = I_.works[stages.back()].node == run.nodes[k - 1] && !read_here(q, unit_id) &&
-                              !carried_in(unit_id, q) && !elided_[q];
+                              !carried_in(unit_id, q) && !elided_[q] && !I_.answers[q].hosted;
           if (!joined) flush();
         }
         stages.push_back(w);
@@ -2041,7 +2096,7 @@ class Build {
       }
     } else if (ans.asked && ans.answer != Answer::Keep) {
       d.own = gpu::Ownership::SharedDerived;
-      d.produced = ans.answer == Answer::Publish && a.id == q;
+      d.produced = ans.answer == Answer::Publish && !read_here(q, a.id);
       b.product = ans.product;
       b.component = k;
     } else if (form->surface) {
@@ -2274,7 +2329,8 @@ class Build {
       std::vector<std::tuple<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>, std::uint32_t, std::uint32_t>> keys;  // key, port, element
       for (const auto& [r, p, e] : readers)
         if (const std::uint32_t x = holder(r); x != kNone) keys.push_back({{x, r, p}, p, e});
-      if (keys.empty()) keys.push_back({{kNone, kNone, q}, 0, 0});
+      // A hosted one is declined alone, as in a unit of its own: its reader's group holds the products kept here.
+      if (keys.empty() || ans.hosted) keys = {{{kNone, kNone, q}, 0, 0}};
       for (const auto& [key, port, element] : keys) {
         auto it = at.find(key);
         if (it == at.end()) {
@@ -3156,7 +3212,7 @@ class Build {
     }
 
     // Segments: after the last write of each judged point's readbacks; in a Producer unit, none after its product's
-    // last write; in any unit, none after a Readback root's last write.
+    // last write; in any unit, none after a Readback root's last write; and in a unit that hosts products, one alone.
     const std::size_t m = seq.size();
     std::vector<std::int64_t> last_write(a.slots.size(), -1);
     for (std::size_t k = 0; k < m; ++k)
@@ -3223,13 +3279,17 @@ class Build {
       for (std::size_t i = b; i < run_end[start]; ++i) out += (out.empty() ? "" : ", ") + seq[i].label;
       return out;
     };
+    // The frame's unit that hosts products is one segment, so one verdict carries every demand of its works. With one per
+    // judged point, the first overflow would be rejected with everything after it, whose judges' demands no one then
+    // reads: hosted views whose demands rise would take a retry each, and the loop allows few.
+    const bool hosts = u.kind == Unit::Kind::Frame && !u.products.empty();
     for (std::uint32_t w : u.works) {
       const Work& work = I_.works[w];
       const Fragment& f = *work.fragment;
       for (const JudgedPoint& j : f.judged) {
         std::int64_t at = -1;
         for (std::uint32_t r : j.readbacks) at = std::max(at, last_write[a.own.at({w, r})]);
-        if (seg_bound && at >= *seg_bound) continue;
+        if (hosts || (seg_bound && at >= *seg_bound)) continue;
         std::size_t start = std::size_t(at + 1);
         // Keep a closing stamp with its writer, never take the next opening stamp. A node bracket
         // can end on a report copy, whereas dispatch and pass brackets never cover a copy or fill.
@@ -3352,12 +3412,17 @@ class Build {
       std::set<std::uint32_t> caps;
       for (const JudgedSegment& k : u.judged)
         if (k.segment == j.segment) caps.insert(I_.works[k.work].capacities.begin(), I_.works[k.work].capacities.end());
-      if (caps.size() > kMaxCapacitiesPerSegment)
-        return refuse(Refusal::Kind::Defect, Refusal::kUnknown,
-                      "L5.readback: judged segment " + std::to_string(j.segment) + " can report " +
-                          std::to_string(caps.size()) + " capacities, past the " +
-                          std::to_string(kMaxCapacitiesPerSegment) +
-                          " a verdict holds without allocating (kMaxCapacitiesPerSegment)");
+      if (caps.size() > kMaxCapacitiesPerSegment) {
+        const std::string e = "L5.readback: judged segment " + std::to_string(j.segment) + " can report " +
+                              std::to_string(caps.size()) + " capacities, past the " +
+                              std::to_string(kMaxCapacitiesPerSegment) +
+                              " a verdict holds without allocating (kMaxCapacitiesPerSegment)";
+        // Hosting made it one segment: the resolver's answer, and no work's defect, so untyped as cannot_host is.
+        if (hosts)
+          return e + "; the unit hosts products, so it is one segment (Resolution::own_unit), where units of their own "
+                     "would each have a verdict";
+        return refuse(Refusal::Kind::Defect, Refusal::kUnknown, e);
+      }
     }
     // Lifetime-local slots (SlotTemplate::lifetime_local): each lifetime begins with a whole Write, checked here on the
     // unit's own slots before reuse merges any, since after it an earlier lifetime's Write would stand for a later
@@ -3485,13 +3550,37 @@ class Build {
       }
     }
     if (std::string e = grant_needed(u, unit_id, rc, member, slot_of); !e.empty()) return e;
-    if (ctx_.lifetime_fill && !slot_of.empty()) {
-      std::vector<std::uint8_t> granted(g.slots.size());
+    if (ctx_.lifetime_fill) {
+      if (slot_of.empty()) {  // no reuse: each slot is its own
+        slot_of.resize(g.slots.size());
+        std::iota(slot_of.begin(), slot_of.end(), 0u);
+      }
+      std::vector<std::uint8_t> always(g.slots.size());
+      // A frame-local texture, which nothing else fills (the layer's poison reaches no texture): but one carried in,
+      // which holds an earlier unit's texels, and a transient one, which only one pass may use (pass_graph.h, rule 10).
+      for (std::uint32_t s = 0; s < g.slots.size(); ++s) {
+        const gpu::SlotDecl& d = g.slots[s];
+        if (d.kind == gpu::SlotKind::Texture && d.own == gpu::Ownership::FrameLocal && !d.carried &&
+            !(d.texture.usage & gpu::kTexTransient))
+          always[s] = 1;
+      }
       for (const auto& [slot, at] : member)
         for (const NeededInput& in : u.needed)
           if (in.verdict == NeededInput::Verdict::Granted && in.product == rc.groups[at.first].products[at.second])
-            granted[slot_of[slot]] = 1;
-      fill_lifetimes(u, slot_of, first_use, granted, ctx_.lifetime_fill);
+            always[slot_of[slot]] = 1;
+      // A component another defines (Component::defined_by), where this unit writes it: a frame-local product's (carried
+      // in, it holds an earlier unit's bytes), and a published one's in bytes or in a texture a pass may clear (another's
+      // product was not made with that usage).
+      for (std::uint32_t s = 0; s < slot_of.size(); ++s) {
+        const SlotSite& site = a.sites[s];
+        const gpu::SlotDecl& d = g.slots[slot_of[s]];
+        if (site.role != SlotSite::Role::Product || d.carried) continue;
+        const bool clears = d.kind == gpu::SlotKind::Bytes || (d.texture.usage & gpu::kTexColorTarget);
+        if (d.own != gpu::Ownership::FrameLocal && !(d.produced && clears)) continue;
+        const Form* form = ctx_.registry->form(ctx_.plan->products[site.index].form);
+        if (!form->components[site.component].defined_by.empty()) always[slot_of[s]] = 1;
+      }
+      fill_lifetimes(u, slot_of, first_use, always, ctx_.lifetime_fill);
     }
     // The slots that hold no header: a declared one; and a cut whole Write's that reuse shares with another lifetime,
     // whose later chunks' ReadWrite uses would otherwise let a callback bump what the uncut Write never could.
@@ -3520,7 +3609,8 @@ class Build {
         u.reservation.surfaces.push_back(u.bindings.slots[s].surface);
       if (d.own == gpu::Ownership::SharedDerived && !d.produced)
         for (std::uint32_t v = 0; v < I_.units.size(); ++v)
-          if (I_.units[v].product && I_.answers[*I_.units[v].product].product == u.bindings.slots[s].product &&
+          if (std::any_of(I_.units[v].products.begin(), I_.units[v].products.end(),
+                          [&](std::uint32_t q) { return I_.answers[q].product == u.bindings.slots[s].product; }) &&
               std::find(u.after.begin(), u.after.end(), v) == u.after.end())
             u.after.push_back(v);
     }
@@ -3622,8 +3712,8 @@ class Build {
       const std::vector<std::uint32_t>& links = I_.works[x].links;
       if (!I_.works[x].shadow && std::find(links.begin(), links.end(), pp.node) != links.end()) from = x;
     }
-    if (from == kNone) {
-      const ProductAnswer& ans = I_.answers[in.product];
+    const ProductAnswer& ans = I_.answers[in.product];
+    if (from == kNone || ans.hosted) {
       return decline(Verdict::ProducedElsewhere,
                      carried_in(unit_id, in.product) ? std::string("a retry carries it")
                      : ans.asked && ans.answer != Answer::Keep
@@ -3921,6 +4011,10 @@ std::string check_unit_at(const Unit& u, gpu::DeviceClass cls, std::uint32_t* re
   }
   for (std::uint32_t s = 0; s < g.slots.size(); ++s)
     if (g.slots[s].memory == gpu::Memory::Stream) e.u32(s).u32(g.slots[s].key).u32(u.slots[s].node).u32(u.slots[s].component);
+  // A fill (InstanceContext::lifetime_fill) writes nothing a pass may count on: the unit is checked as it is without.
+  const auto fill = [&u](std::uint32_t p) { return p < u.passes.size() && u.passes[p].kind == PassSite::Kind::LifetimeFill; };
+  for (std::uint32_t p = 0; p < g.passes.size(); ++p)
+    if (fill(p)) e.u32(p);
   const ir::Hash key = e.done();
   bool known;
   {
@@ -3967,6 +4061,7 @@ std::string check_unit_at(const Unit& u, gpu::DeviceClass cls, std::uint32_t* re
       st[s].complete = d.carried || stream_slot(d) || (d.own == gpu::Ownership::SharedDerived && !d.produced);
     }
     for (std::uint32_t p = 0; p < g.passes.size(); ++p) {
+      if (fill(p)) continue;
       const gpu::PassDecl& pd = g.passes[p];
       for (std::uint32_t k = 0; k < pd.useCount; ++k) {
         const std::uint32_t ui = pd.firstUse + k;
@@ -4035,6 +4130,7 @@ std::string check_unit_at(const Unit& u, gpu::DeviceClass cls, std::uint32_t* re
     std::vector<std::uint8_t> written(g.slots.size(), 0);
     for (std::uint32_t s = 0; s < g.slots.size(); ++s) written[s] = g.slots[s].carried;
     for (std::uint32_t p = 0; p < g.passes.size(); ++p) {
+      if (fill(p)) continue;
       const gpu::PassDecl& pd = g.passes[p];
       for (std::uint32_t k = 0; k < pd.useCount; ++k) {
         const std::uint32_t ui = pd.firstUse + k;
@@ -4540,6 +4636,14 @@ Verdict judge(const Instance& inst, std::uint32_t ui, std::uint32_t segment, con
       if (at < v.count) v.demands[at].second = std::max(v.demands[at].second, r.overflows[k].demand);
       else if (v.count < Verdict::kMax) v.demands[v.count++] = {cap, r.overflows[k].demand};  // room: checked at lowering
     }
+    for (std::size_t k = 0; k < r.needed_count; ++k) {
+      if (r.needs[k].capacity >= w.capacities.size()) continue;
+      const std::uint32_t cap = w.capacities[r.needs[k].capacity];
+      std::size_t at = 0;
+      while (at < v.needed && v.needs[at].first != cap) ++at;
+      if (at < v.needed) v.needs[at].second = std::max(v.needs[at].second, r.needs[k].demand);
+      else if (v.needed < Verdict::kMax) v.needs[v.needed++] = {cap, r.needs[k].demand};
+    }
     // An index the judge's fixed storage could not hold (Judgement::dropped): outside the capacities too, terminal.
     if (r.dropped) {
       v.retry = true;
@@ -4551,14 +4655,8 @@ Verdict judge(const Instance& inst, std::uint32_t ui, std::uint32_t segment, con
     }
   }
   if (v.broken_fit) v.count = 0;  // what a frame with a wrong promise demanded is not learned
-  if (v.retry)
-    for (std::uint32_t s = 0; s < u.graph.slots.size(); ++s) {
-      const gpu::SlotDecl& d = u.graph.slots[s];
-      if (d.own == gpu::Ownership::SharedDerived && d.produced && u.slots[s].last_segment >= std::int32_t(segment)) {
-        v.reject = true;
-        break;
-      }
-    }
+  if (v.retry) v.needed = 0;
+  v.reject = v.retry && !u.products.empty();  // their last writes lie in the unit's last segment, this one or a later
   return v;
 }
 
@@ -4796,6 +4894,10 @@ std::string Instance::print() const {
     const Unit& u = units[ui];
     const gpu::PassGraph& g = u.graph;
     o += "unit " + std::to_string(ui) + (u.kind == Unit::Kind::Frame ? " frame" : " producer of product " + std::to_string(*u.product));
+    if (u.kind == Unit::Kind::Frame && !u.products.empty()) {
+      o += " hosts products";
+      for (std::uint32_t q : u.products) o += " " + std::to_string(q);
+    }
     if (u.continues) o += " continues " + std::to_string(*u.continues);
     if (!u.after.empty()) {
       o += " after";

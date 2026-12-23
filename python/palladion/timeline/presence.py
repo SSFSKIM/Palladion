@@ -35,6 +35,7 @@ from palladion.ir.diagnostics import DiagnosticError
 
 from .animation import Animation, Item, Parallel, Sequential, played
 from .composition import AnimationGroup, Succession, _written
+from palladion.expr import Expr
 
 
 def _anchored(x: Node, src: Node, after: dict) -> bool:
@@ -1803,8 +1804,11 @@ class PresenceMixin:
         view = self.s.__dict__.get("_view")  # the camera's group, put in only at the end (`view.py`)
         # its values (a followed centre); its clips are the camera's changes, already among extra_exprs
         mine = [] if view is None else _stated_exprs(view)
-        reads = _reads_in_scene(self.core.root, self.extra_exprs + mine)
-        stack = [r.node for r in reads] + [n for n, _ in self.touched.values()]
+        if self.only is not None:  # those of what the frame reaches (`oneframe.py`)
+            stack = [r.node for r in self.only.reads()]
+        else:
+            reads = _reads_in_scene(self.core.root, self.extra_exprs + mine)
+            stack = [r.node for r in reads] + [n for n, _ in self.touched.values()]
         seen, others, trackers = set(), [], []
         while stack:
             n = stack.pop()
@@ -2205,8 +2209,6 @@ def _reads_in_scene(root: Node, extra) -> list:
 def _stated_exprs(n: Node) -> list:
     """The expressions `n` holds as authored values: its properties' bases, and its
     geometry's (an expression path's points, a vector's components)."""
-    from palladion.expr import Expr
-
     exprs = [x for _, es in n.authored_exprs() for x in es]
     for attr in ("points", "components"):
         v = getattr(n, attr, None)

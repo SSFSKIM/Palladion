@@ -29,7 +29,9 @@ C++ code holding a built package opens it once and asks any worker thread for an
 - [x] The `Encoder` never allocates: #564; a warp that starts on a near-singular frame comes back bounded: #581; both thirty-seventh landing (`347e50be3`).
 - [x] (2026-12-21) `M4`'s rows on the `mini`, in the report's `M4` section.
 - [x] (2026-12-22) Closed by `C12`'s writer.
-- [ ] `orderfile.sh check` on the `mini`, once #631 is on `main` (`C12`'s writer).
+- [x] A frame describes only what is present at it: #745, forty-fifth landing (`d0a75893a`).
+- [x] (2026-12-22) `orderfile.sh check` passed on the `mini` (hold `20261222-154826-hold-c12-n1-presence-71682`): `links 6 layouts 6 warnings 6 keys same rc 0`. Six seeds put the hot functions at six layouts, none of them the release link's, and every link gives the release link's keys. `mini_links` stays `release` until a timed row on the `mini` wants the spread.
+- [ ] `pld-scene verify` prints a split with its count and does not fail on it: #751, for the forty-sixth.
 
 ## Decisions
 
@@ -298,7 +300,7 @@ The report's "Residue" has what the comparison and the test corpus leave.
 
 ## Outcomes & Retrospective
 
-**Closed 2026-12-22** (`C12`'s writer). Every item of `N1`'s acceptance in the below-package design (section 14) is checked below, with its evidence or a named gap and its home. One check remains with `C12`'s writer: `orderfile.sh check` on the `mini`.
+**Closed 2026-12-22, its last row in the forty-fifth** (`C12`'s writer). Every item of `N1`'s acceptance in the below-package design (section 14) is checked below, with its evidence or a named gap and its home. Nothing remains open.
 
 ### Acceptance, as checked
 
@@ -311,10 +313,11 @@ The report's "Residue" has what the comparison and the test corpus leave.
 | Generators | `M3` (#334): the threaded and capped runs, the one-input fixtures | met |
 | Reads | the cases of `c3/v1-read-varies` ported (`M2`); no copy of the scene per step, `M3d` (#462, `446633fed`) | met |
 | Worker state follows what can vary | `M3`'s sparse-fixture figures, accepted by the design's writer; one scene across shutter steps, `M3d` (#462) | met |
+| A described frame costs what the frame shows | #745, forty-fifth landing. On the C11 film of eleven shots (20,271 frames), one thread on `palladion-eng1`, the middle 200 frames of each shot: 0.127 ms a frame in the film against 1.102 before, and 0.080 for the same shots alone. After a worker's first frame the film costs what its shots cost. That first frame copies the scene's owned nodes, 7.4 ms in the film against 0.7 alone; `C12`'s writer accepted it. Random access over the film: 2.25 to 0.134 ms. `verify` clean in order, at random, at 8 threads and in self-check slices across the shot cuts | met |
 | Reference fixtures | the bridge's round trip over both fixture libraries, `M1` (#288) | met |
 | Carried from trunk | `K5.d`'s float64 inline form, `M3b` (#350); the step clip's sample read (D11), `M3` | met |
 | Timed on `palladion-cpu` | `M4` (#523): slices A and B on 12 shuffled links (2026-12-16), the threads block in laps, the resident pin's curve (#524); the report's `M4` sections | met |
-| Timed on the `mini` | `M4`'s `scene-values-timed` batch, gate run `20261221-213120-e4-n1-timed-3cea7ff-83795` (Progress, 2026-12-21); `M3b`'s and `M3c`'s lines before it | met, except `orderfile.sh check`: it is rerun once #631 is on `main`, so the three seeds of that run are run noise, not layouts |
+| Timed on the `mini` | `M4`'s `scene-values-timed` batch, gate run `20261221-213120-e4-n1-timed-3cea7ff-83795` (Progress, 2026-12-21); `M3b`'s and `M3c`'s lines before it | met. The three seeds of that run are run noise, not layouts; `orderfile.sh check` has since passed (Progress, 2026-12-22), so a later row there can take seeded links |
 | Ranged geometry (4.4, `D11`) | measured instead (below): partial trims cost under 5% of describe on every package | **not built**, by `C12`'s writer's ruling |
 | Redrawn geometry arrives as pool entries | correctness on today's path: `SceneRedrawSlot.AnAnimatedChoiceEqualsProductionWithTheMemosOnAndOff` (cpp/scene/tests, with `C3`'s #543), a slot through A, B, A, none, C, C, A, B and held, at 1 and 8 steps, memos on and off, every `--all-modes` mode, every frame equal to production | **deferred, gated on an emitter** (below) |
 
@@ -346,10 +349,26 @@ Ruled by `C12`'s writer, 2026-12-20, on `N1`'s finding. No emitter writes the ca
 ### Deferred, with an owner
 
 - **The carry**, above (`C12`).
-- **The `mini`'s order-file check**, rerun once #631 is on `main` (`C12`'s writer).
 - **The ranged geometry**, not built, with its one way back (above).
+- **The empty-stroke drop** (4.4's "still to add"): one predicate in `cpp/eval` that production and `N1`'s writer take in one landing, because the self-check compares their bytes. Trigger: the next change to the evaluator's draw list, after `C3`'s half. Home: `C3` with `C12`.
+- **A cold contact sheet** is slower than production's on 18 of 24 packages (the report's "Opening and a cold twelve-frame sheet"). A finding with no row. Trigger: an edit loop whose first sheet waits on `N1`'s opening. Home: `C12`.
+- **A worker's first frame** copies every owned node of the scene. Accepted (above). Trigger: a trace where a frame someone waits for waits on a worker's first describe. Home: `C12`.
+- **Describing scenes whose groups move**, a candidate (below).
 - **The `kSanitized` line** (`c12/n1-tsan-sanitized`, kept on `origin`): the scene tests' sanitizer constant. It is held by `C12`'s writer. The TSan false positives it met, from the uninstrumented typeset pool, went to the Phase 1 writer's sequential-typeset row (#547, in the thirty-sixth).
 - Entry 16 of "For the composite's writer" (`cpp/ir`'s verifier) was fixed in `cpp/ir` (`kVerifierMaxTables`, the report's `M4` section). The known shortfalls above stand as logged.
+
+### Candidate: describing scenes whose groups move
+
+On illustration every draw is a still shape under one of 14 moving groups (parallax planes, a butterfly, petals). A record holds its world position, so a changed frame reruns about 1,890 steps and rewrites about 1,490 of 2,217 records: 0.5 ms warm on `palladion-eng1`, 4.35 on a loaded L4 host. The count costs, not the state's size (the art replicated, every plane moving, `palladion-eng1`):
+
+| State a worker | 1.8 MB | 5.4 MB | 22 MB | 87 MB |
+|---|---|---|---|---|
+| ns a draw | 147 | 171 | 235 | 290–370 |
+
+- **Option 1, first:** carry a moving group's transform as `D19` carries the camera's, keeping the records under it: 5 to 10 times faster on illustration. It changes the description's contract, every 2D frame key and `N5`'s front.
+- **Option 2:** re-base a record whose ancestors alone moved, in `cpp/scene`, hashes unchanged: about 1.5 to 2 times.
+
+**Trigger:** a film whose rate follows its CPU time. None does today: on `palladion-l4`, illustration at 1080p runs at 962 fps on 9.4 ms of CPU a frame, and cutting `N5`'s part to 7.0 ms gave 974.
 
 ### Retrospective
 
