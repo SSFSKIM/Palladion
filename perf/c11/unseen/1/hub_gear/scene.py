@@ -297,7 +297,7 @@ made = {}
 def solid(shape, colour, key, *, crease=32, metalness=0.0, roughness=0.5, opacity=None, visible=None, ink=False):
     """The surface of a shape in one colour. `ink`: a flat colour, not lit."""
     if id(shape) not in made or made[id(shape)][0] is not shape:
-        s = Surface(positions=shape[0], indices=shape[1], smooth=math.radians(crease), key="made")
+        s = Surface(positions=shape[0], indices=shape[1], normals="smooth", crease=math.radians(crease), key="made")
         made[id(shape)] = shape, [np.array(q) for q in s.mesh]
     p, t, n = made[id(shape)][1]
     s = Surface(positions=p.reshape(-1, 3), indices=t.reshape(-1, 3), normals=n.reshape(-1, 3), double_sided=True, key=key,

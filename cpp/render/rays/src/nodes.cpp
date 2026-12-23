@@ -254,9 +254,10 @@ namespace surface {
 struct Shape {
   std::uint32_t u, v, leaf_steps, moments;
   bool opaque;
+  std::uint32_t offset;  // the bytes before its streams in the product, which other surfaces share
 };
 Shape shape_of(const Node& n) {
-  return {n.params[0].u, n.params[1].u, n.params[2].u, n.params[3].u, n.params[4].u != 0};
+  return {n.params[0].u, n.params[1].u, n.params[2].u, n.params[3].u, n.params[4].u != 0, n.params[5].u};
 }
 
 // What the structures are built from. By its indices where each is built for itself. Refitted, by its corners: a refit
@@ -335,7 +336,7 @@ void record(RecordContext& c, bool refitted) {
   if (!e) return;
   const auto at = [&](std::uint32_t t) { return c.uses[t].at(0); };
   if (c.tmpl.kind == gpu::PassKind::Compute) {
-    const std::uint64_t streams = e->address(at(0)), corners = e->address(at(1));
+    const std::uint64_t streams = e->address(at(0)) + w.s.offset, corners = e->address(at(1));
     for (std::size_t k = 0; k < w.steps.size(); ++k) {
       CornersPush p;
       p.points = streams + w.streams.draw_offset(w.steps[k]);
@@ -358,8 +359,8 @@ void record(RecordContext& c, bool refitted) {
     if (w.corners) {
       t.vertices = gpu::BuildSource::slot(at(1), k * w.corners);
     } else {
-      t.vertices = gpu::BuildSource::slot(at(1), w.streams.draw_offset(w.steps[k]));
-      t.indices = gpu::BuildSource::slot(at(1), w.streams.index_offset(w.steps[k]));
+      t.vertices = gpu::BuildSource::slot(at(1), w.s.offset + w.streams.draw_offset(w.steps[k]));
+      t.indices = gpu::BuildSource::slot(at(1), w.s.offset + w.streams.index_offset(w.steps[k]));
     }
     gpu::BottomBuild b;
     b.desc = &w.desc;

@@ -7,9 +7,9 @@ set(_sources "")
 foreach(name opaque build card_build build_metal card_build_metal resolve
              count_build count_card_build count_build_metal count_card_build_metal shallow
              requested_build requested_card_build requested_build_metal requested_card_build_metal
-             tail_32 tail_128 tail_512 tail_4096 tail_parallel32 coded motion under open shape
+             tail_32 tail_128 tail_512 tail_4096 tail_parallel32 tail_parallel128 coded motion under open shape
              glass_build glass_card_build glass_lists glass_tail_32 glass_tail_128 glass_tail_512 glass_tail_4096
-             ids ids_under shaded_lists shaded_tail_32 shaded_tail_128 shaded_tail_512 shaded_tail_4096 shaded_tail_parallel32
+             ids ids_under shaded_lists shaded_tail_32 shaded_tail_128 shaded_tail_512 shaded_tail_4096 shaded_tail_parallel32 shaded_tail_parallel128
              lit opaque_lit lit_around opaque_lit_around lit_build lit_card_build)
   list(APPEND _modules "${_gen}/view_${name}.slang")
 endforeach()

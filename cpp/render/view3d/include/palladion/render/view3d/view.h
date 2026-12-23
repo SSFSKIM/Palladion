@@ -25,7 +25,7 @@ TriangleIds number_triangles(std::span<const std::pair<std::uint32_t, std::uint3
 // The recording borrows no worker scratch or device address.
 struct FrameData final {
   FrameData(std::shared_ptr<const scene::FrameDescription>, const schema::PresetSettingsT&,
-            const ResourceFn&, loop::ResidentStore&);
+            const ResourceFn&, loop::ResidentStore&, std::vector<loop::ResidentRequest> also = {});
   /// Of another view that reads no mesh `of` does not read, from the set that `of` has, so that a frame which draws both
   /// reads one. Throws std::invalid_argument, by the mesh's name, for one that is not in it.
   FrameData(std::shared_ptr<const scene::FrameDescription>, const schema::PresetSettingsT&, const ResourceFn&, const FrameData& of);
@@ -52,7 +52,8 @@ struct FrameData final {
   std::span<const std::uint32_t> front(bool glass) const { return glass ? numbered().subspan(glass_) : numbered().subspan(view3d.opaque.size(), glass_ - view3d.opaque.size()); }
 
  private:
-  FrameData(std::shared_ptr<const scene::FrameDescription>, const schema::PresetSettingsT&, const ResourceFn&, loop::ResidentStore*, const FrameData*);
+  FrameData(std::shared_ptr<const scene::FrameDescription>, const schema::PresetSettingsT&, const ResourceFn&, loop::ResidentStore*, const FrameData*,
+            std::vector<loop::ResidentRequest> also);
   std::shared_ptr<const loop::ResidentSet> residents_;
   std::vector<Mesh> meshes_;
   std::vector<std::uint32_t> numbered_;
@@ -78,16 +79,17 @@ inline const char* view_implementation(gpu::DeviceClass cls, CountLinks counts) 
   if (counts == CountLinks::Requested) return metal ? "abuf_requested.metal" : "abuf_requested";
   return metal ? "abuf_px_cs.metal" : "abuf_px_cs";
 }
-// How lists of 9 to 32 links are ordered: a list to a group and its four samples one after another (tail.slang), or four
-// lists to a group, each sorted once for the samples that see one order (tail_fours.slang). The bytes are the same. The
-// list member that carries the group's own name uses the device's sort. The second is not yet timed on Apple.
+// How lists of 9 to 128 links are ordered: a list to a group and its four samples one after another (tail.slang), or
+// each sorted once for the samples that see one order, four of the short ones to a group (tail_fours.slang). The bytes
+// are the same. The list member that carries the group's own name uses the device's sort. The second is not yet timed
+// on Apple.
 enum class TailSort { Serial, Parallel };
 inline TailSort device_tail_sort(gpu::DeviceClass cls) {
   return cls == gpu::DeviceClass::VulkanCore ? TailSort::Parallel : TailSort::Serial;
 }
 inline std::string tail_implementation(gpu::DeviceClass cls, CountLinks counts, TailSort sort) {
   std::string id = view_implementation(cls, counts);
-  if (sort != device_tail_sort(cls)) id += sort == TailSort::Parallel ? ".parallel32" : ".serial32";
+  if (sort != device_tail_sort(cls)) id += sort == TailSort::Parallel ? ".parallel" : ".serial";
   return id;
 }
 /// Whether a node of this kind needs the frame's FrameData (regions::Producers::view).
@@ -105,6 +107,6 @@ void register_view3d(graph::Registry&, ViewStorage storage = ViewStorage::Stored
 // the device's own as a second list member of each identity group, for a
 // graph::Chooser to select by its tail_implementation name. Without this call
 // its pipelines are not warmed.
-void register_other_tail32(graph::Registry&, CountLinks counts = CountLinks::Granted);
+void register_other_tail_sort(graph::Registry&, CountLinks counts = CountLinks::Granted);
 
 }  // namespace palladion::render::view3d

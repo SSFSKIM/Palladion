@@ -31,7 +31,8 @@
 //   kMeshRays     a mesh's structure, by the mesh's hash: compacted where it is published and large enough to be worth
 //                 the frame's one retry that this costs the first time. Or that of several, by all of theirs: as built,
 //                 since which meshes stand together can change as things come and go.
-//   kSurfaceRays  a formula surface's structures, one for each step that a moment shows, by its kernel's node.
+//   kSurfaceRays  a formula surface's structures, one for each step that a moment shows, from its place in the product
+//                 of the node that evaluates it (exprnodes/groups.h).
 //   kSceneRays    the structure over both, by where each caster is, so a camera, a lamp or a colour builds nothing.
 // Every implementation needs the device's rays (gpu::RayFacts): a preset without them is refused by that name.
 #pragma once

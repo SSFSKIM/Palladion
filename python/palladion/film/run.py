@@ -452,6 +452,7 @@ def run_film(film: Film, argv: list[str] | None, script) -> int:
     runner = Runner(out=out, stem=stem, project=R._project_root(script_path.parent),
                     shutter=(flags.shutter_angle, flags.shutter_steps), look=flags.look or "")
     runner.report.update({"script": script_path.name, "preset": flags.preset, "size": list(size), "look": runner.look,
+                          "film_look": film.look or "",
                           "shots": []})
     ahead = None
     try:

@@ -152,13 +152,14 @@ PackedMesh packed_mesh(const loop::ResidentLayout& layout) {
 }
 
 std::shared_ptr<const loop::ResidentSet> resident_meshes(loop::ResidentStore& store, std::vector<ir::Hash> meshes,
-                                                         const ResourceFn& resources) {
+                                                         const ResourceFn& resources, std::vector<loop::ResidentRequest> also) {
   loop::ResidentRequest req;
   req.layout = kLayout;
   req.version = kVersion;
   req.contents = std::move(meshes);
   req.loader = std::make_shared<Loader>(resources);
-  return store.request(req);
+  also.insert(also.begin(), std::move(req));
+  return store.request(also);
 }
 
 }  // namespace palladion::render::view3d

@@ -9,6 +9,8 @@
 //    [Range(low, high)] says what a number may be: the scene's values are held to it, and the shader is tried over it.
 //  - A function returns the same for the same arguments. It has no pointer, no global and no binding, and no derivative
 //    either (ddx, Sample): what a pixel covers is passed in.
+//  - A loop counts to a limit with a greatest value, or the shader is refused: a pixel that never ends stops the GPU for all
+//    programs. for (int i = 0; i < 200 && more; ++i), with clamp(p.count, 0, 64) or a [Range] on the field where it is given.
 //  - `seed` is a random number's only source. One shader has one seed, in every frame and at every size, whatever its values
 //    are: so a pattern made from it holds still while a colour fades. What should flicker takes a value that moves, and two
 //    uses that should differ take a number each from the scene: see random().
@@ -45,6 +47,17 @@ public float random(uint seed, uint number, int3 cell) {
     return float(v.x >> 8) * 0x1p-24;
 }
 
+// sRGB's curve and its inverse, for each part of a colour: carried on above 1, and below 0 the same curve turned over. What
+// should look like ink or paper on a picture multiplies the encoded colour: linear(encoded(colour) * paper).
+public float3 encoded(float3 linear) {
+    const float3 v = abs(linear);
+    return sign(linear) * select(v <= 0.0031308, 12.92 * v, 1.055 * pow(max(v, 0.0031308), 1.0 / 2.4) - 0.055);
+}
+public float3 linear(float3 encoded) {
+    const float3 v = abs(encoded);
+    return sign(encoded) * select(v <= 0.04045, v / 12.92, pow((max(v, 0.04045) + 0.055) / 1.055, 2.4));
+}
+
 // ---- Data: one texel of a field, a generated texture, or a table of instances --------------------------------------
 
 // `Texel` is float, float2, float4, uint, uint2 or uint4; the engine rounds it to the texture it is stored in. A table of instances is `count` records of `k` texels each.
@@ -56,8 +69,9 @@ public interface IDataTexel {
 
 // ---- The whole frame ------------------------------------------------------------------------------------------------
 
-// The frame's colours are linear light with white at 1. They can be brighter, and a colour outside sRGB has a negative
-// part, so an effect keeps what it does not mean to change.
+// The frame's colours are linear light with white at 1. A lamp or a glint is some tens of times brighter, and a colour
+// outside sRGB has a part a little below 0: an effect keeps what it does not mean to change, and guards a power or a root
+// of its own. The camera's bloom and grade come before an author's effects, and the grain after them.
 
 // A pixel of the frame. The same film is drawn at many sizes, a preview's and a master's: what should look the same in
 // all of them is measured in the frame's units, as everything in the scene is, and not in pixels.

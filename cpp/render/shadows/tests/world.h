@@ -232,9 +232,7 @@ struct World {
     const auto casters = rays::Scenes::of(desc, settings->shutter_steps, choice).all();
     ASSERT_FALSE(casters.empty());
     GraphBuilder b(*registry);
-    std::vector<Input> products;
-    for (const auto& draw : desc->scene3->draws)
-      if (draw.kind == scene::Draw3::Kind::Kernel) products.push_back(Input::of(b.add(kExprSurface, expr_surface_params(draw.kernel))));
+    const std::vector<Input> products = formula_surfaces(b, *desc->scene3);
     const auto seen_at = [&](U step) {
       return b.add(view3d::kSurfaces, {Value::of(desc->view->hash), Value::of(desc->scene3->hash), Value::u32(step)}, {products});
     };

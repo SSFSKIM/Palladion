@@ -72,7 +72,7 @@ TEST(Limiter, HoldsTheTruePeakAndMovesNothing) {
     std::vector<float> s = bursts(5, 2);
     const std::vector<float> dry = s;
     const double ceiling = std::pow(10, -1 / 20.0), gain = 8;
-    const double lowest = limit(s, 2, gain, ceiling, peaks(s, 2));
+    const double lowest = scale(s, 2, gain, limit(peaks(s, 2), gain, ceiling));
     EXPECT_LT(lowest, 0.9);
     EXPECT_LE(measure(s, 2).truePeak, ceiling * 1.012) << "within 0.1 dB";
     double most = 0;
@@ -88,7 +88,8 @@ TEST(Limiter, HoldsTheTruePeakAndMovesNothing) {
 TEST(Limiter, LeavesAMixUnderTheCeilingAlone) {
     std::vector<float> s = bursts(2, 1);
     const std::vector<float> dry = s;
-    EXPECT_EQ(limit(s, 1, 1, 10, peaks(s, 1)), 1);
+    EXPECT_TRUE(limit(peaks(s, 1), 1, 10).empty());
+    EXPECT_EQ(scale(s, 1, 1, {}), 1);
     EXPECT_EQ(s, dry);
 }
 
@@ -97,11 +98,35 @@ TEST(Limiter, LeavesAMixUnderTheCeilingAlone) {
 TEST(Limiter, StretchesLeaveNoTrace) {
     std::vector<float> whole = bursts(25, 2);
     std::vector<float> later(whole.begin() + long(6 * kMixRate * 2), whole.end());
-    limit(whole, 2, 8, 0.89, peaks(whole, 2));
-    limit(later, 2, 8, 0.89, peaks(later, 2));
+    scale(whole, 2, 8, limit(peaks(whole, 2), 8, 0.89));
+    scale(later, 2, 8, limit(peaks(later, 2), 8, 0.89));
     float most = 0;
     for (size_t i = kMixRate * 2; i < later.size(); ++i) most = std::max(most, std::fabs(later[i] - whole[i + 6 * kMixRate * 2]));
     EXPECT_LT(most, 1e-6f);
+}
+
+// What the mix leaves out changes nothing of what comes out: peaks that cannot matter, and energies no cut touches.
+TEST(Limiter, WorksOutOnlyWhatItsCutsTouch) {
+    for (const uint32_t channels : {1u, 2u}) {
+        std::vector<float> s = bursts(25, channels);
+        for (size_t i = 0; i < s.size(); ++i)
+            if ((i / channels / kMixRate) % 7 > 2) s[i] *= 0.2f;  // long stretches that take no cut
+        const double gain = 4, ceiling = 0.89;
+        const std::vector<Cut> cuts = limit(peaks(s, channels), gain, ceiling);
+        const std::vector<Cut> quick = limit(peaks(s, channels, ceiling / gain), gain, ceiling);
+        ASSERT_GT(cuts.size(), 3u);
+        ASSERT_EQ(cuts.size(), quick.size());
+        for (size_t i = 0; i < cuts.size(); ++i) EXPECT_TRUE(cuts[i].first == quick[i].first && cuts[i].gain == quick[i].gain) << i;
+        std::vector<double> e = energies(s, channels);
+        const std::vector<double> dry = e;
+        cut(e, s, channels, cuts);
+        size_t same = 0;
+        for (size_t i = 0; i < e.size(); ++i) same += e[i] == dry[i];
+        EXPECT_GT(same, e.size() / 4);
+        const double lowest = scale(s, channels, gain, cuts);
+        EXPECT_LT(lowest, 0.9);
+        EXPECT_NEAR(integrated(e, gain), measure(s, channels).integrated, 1e-4);
+    }
 }
 
 // Eight pieces with two at work at most; then the first of eight lets the others in while it is itself under way.
