@@ -346,7 +346,11 @@ TEST(Soft, AGroupThatLetsNothingThroughMakesNoPictures) {
     g.first = 0, g.last = 1, g.opacity = opacity;
     b.overlay_step({one, one}, std::nullopt, std::nullopt, {g});
     SoftStore store;
-    EXPECT_EQ(pictures_of(*b.finish(), 0, 128, 96, {}, store).size(), opacity ? 2u : 1u);
+    const auto frame = b.finish();
+    EXPECT_EQ(pictures_of(*frame, 0, 128, 96, {}, store).size(), opacity ? 2u : 1u);
+    const CpuFrame records(frame, 128, 96, {}, .05f, Keys::Skip, nullptr, nullptr, &store);
+    CpuExecutor by;
+    EXPECT_EQ(records.sizes(0, by).paints().pictures.size(), opacity ? 2u : 1u);
   }
 }
 

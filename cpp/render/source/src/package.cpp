@@ -68,9 +68,10 @@ std::size_t OverlayStores::bytes() const { return outlines->bytes() + paths->byt
 // The resident bytes that the pictures of a frame may take beside its 3D: half of what that leaves, so that there is room
 // for the staging of a copy, and beside one shot's for the next's. Without room they go with the frame.
 static std::uint64_t room_beside(const loop::ResidentSet* view, std::uint64_t limit) {
-  std::uint64_t taken = 0;
-  for (std::uint32_t i = 0; view && i < view->size(); ++i) taken += view->layout(i).bytes;
-  return std::min(limit > taken ? (limit - taken) / 2 : 0, std::uint64_t{1} << 30);
+  std::uint64_t taken = 0, largest = 0;
+  for (std::uint32_t i = 0; view && i < view->size(); ++i) taken += view->layout(i).bytes, largest = std::max(largest, view->layout(i).bytes);
+  const std::uint64_t left = limit > taken ? limit - taken : 0;
+  return std::min({left / 2, left > largest ? left - largest : 0, std::uint64_t{1} << 30});
 }
 
 // A frame before the scene or past its end is refused by name when it is described, so it joins no other.
