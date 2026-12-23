@@ -26,6 +26,16 @@ std::uint64_t mix(std::uint64_t h, double v) {
   return mix(h, std::uint64_t(std::isnan(v) ? 1 : std::llround(std::clamp(v, -1e9, 1e9) * 1e4)));
 }
 
+std::uint64_t mix(std::uint64_t h, const eval::EvaluatedGradient& g) {
+  h = mix(h, std::uint64_t(g.kind) | std::uint64_t(g.spread) << 8 | std::uint64_t(g.interpolation) << 16 | std::uint64_t(g.premultiplied) << 24);
+  const auto all = [&](const auto& values) {
+    for (double v : values) h = mix(h, v);
+  };
+  all(g.color), all(g.place), all(g.from), all(g.to);
+  for (const auto& stop : g.stops) h = mix(h, stop.place), all(stop.color);
+  return h;
+}
+
 // What a node looks like at an instant, 0 when it is not drawn: equal values are one picture of it.
 std::uint64_t look(const eval::EvaluatedNode& n) {
   if (n.geometry.kind == K::None || !n.visible || !eval::opacity_shows(n.opacity)) return 0;
@@ -38,6 +48,8 @@ std::uint64_t look(const eval::EvaluatedNode& n) {
   for (P p : solid ? std::initializer_list<P>{P::BaseColor, P::ColorByShare, P::Emission, P::Metalness, P::Roughness}
                    : std::initializer_list<P>{P::FillColor, P::FillOpacity, P::StrokeColor, P::StrokeOpacity})
     for (double v : n[p]) h = mix(h, v);
+  if (n.paints)
+    for (const auto* g : {&n.paints->fill, &n.paints->stroke}) h = *g ? mix(h, **g) : mix(h, std::uint64_t(0));
   if (n.geometry.path) {
     for (double v : n.geometry.path->points) h = mix(h, v);
   } else {

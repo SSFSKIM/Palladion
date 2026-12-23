@@ -1980,7 +1980,7 @@ template <class Verbs, class Points>
 std::array<double, 4> tight_box(const Verbs& verbs, std::size_t count, const Points& xy, std::size_t values) {
   constexpr double inf = std::numeric_limits<double>::infinity();
   std::array<double, 4> box{inf, inf, -inf, -inf};
-  std::array<double, 2> at{};
+  std::array<double, 2> at{}, start{};
   std::size_t next = 0;
   for (std::size_t v = 0; v < count; ++v) {
     std::size_t take = 0;
@@ -1991,12 +1991,16 @@ std::array<double, 4> tight_box(const Verbs& verbs, std::size_t count, const Poi
       case S::PathVerb::CubicTo: take = 3; break;
       case S::PathVerb::Close: break;
     }
-    if (take == 0) continue;
+    if (take == 0) {
+      at = start;  // what follows a Close goes on from its subpath's first point
+      continue;
+    }
     if (next + 2 * take > values) break;
     std::array<std::array<double, 2>, 4> p{at};
     for (std::size_t k = 0; k < take; ++k) p[k + 1] = {double(xy[next + 2 * k]), double(xy[next + 2 * k + 1])};
     next += 2 * take;
     at = p[take];
+    if (S::PathVerb(verbs[v]) == S::PathVerb::MoveTo) start = at;
     extend(box, at[0], at[1]);
     if (take == 1) continue;
     for (int k = 0; k < 2; ++k) {  // where the curve turns back along an axis
@@ -2057,8 +2061,9 @@ EvaluatedGradient gradient_of(const NodePrep::PaintPrep& use, const EvaluatedNod
   for (std::uint32_t s : use.stops) {
     const EvaluatedNode& stop = scene.node(s);
     const auto& c = stop[S::PropertyId::FillColor];
-    last = std::max(last, unit_value(stop[S::PropertyId::StopOffset][0]));
-    g.stops.push_back({last, {c[0], c[1], c[2], unit_value(stop[S::PropertyId::Opacity][0])}});
+    const double at = unit_value(stop[S::PropertyId::StopOffset][0]);
+    if (!std::isnan(at)) last = std::max(last, at);
+    g.stops.push_back({std::isnan(at) ? at : last, {c[0], c[1], c[2], unit_value(stop[S::PropertyId::Opacity][0])}});
   }
   const EvaluatedNode& def = scene.node(use.node);
   const auto &from = def[S::PropertyId::GradientFrom], &to = def[S::PropertyId::GradientTo];
