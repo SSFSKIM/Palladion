@@ -51,7 +51,7 @@ Not measured: what drawing him costs a GPU.
 
 **M2. Face and hands.** Brows, lids, eyes that look, mouths and hands as parts of a pose; a blink that hides a change of drawing; expressions mixed from others. Accepted when one head carries eight expressions an onlooker names without being told, and goes between any two of them without a fold.
 
-**M3. Themes.** Scripts 5 and 6's tokens: colour, line, corner, type. *Begins* with M1, and needs `C2-shapes-svg`'s gradients for tuples of colours. Accepted when one scene is drawn in three themes with no line of it changed, a dusk falls over it as an animation, and a constant theme costs a frame nothing.
+**M3. Themes.** Scripts 5 and 6's tokens: colour, line, corner, type; and a film's own shadow and glow (strength, softness, direction, colour), so that `shadow=True` and `glow=True` give the film's and an object may still set its own (the names agreed with `C2-shapes-svg`). *Begins* with M1, and needs `C2-shapes-svg`'s gradients for tuples of colours. Accepted when one scene is drawn in three themes with no line of it changed, a dusk falls over it as an animation, and a constant theme costs a frame nothing.
 
 **M4. Painted layers on the same rig.** An image that bends, by the weights of D2. *Begins* when `light-transport`'s paint through a mesh is there (need 5 of the ledger).
 
@@ -81,4 +81,4 @@ It is also the 2D animation row of the spec's set of works not seen before. The 
 
 ## Open
 
-- How far the usual walk is exaggerated is the owner's taste, asked with the six ways side by side.
+- Nothing. How far the usual walk is exaggerated is decided (the owner, 2026-12-24): "Between (Recommended)", natural pushed to about 1.3 times, and "Also let the scene author be able to choose. We'll need broad ranges of expresions". So `USUAL` is the default, every manner can be pushed or mixed, and there are fourteen manners of walking and twenty-five expressions of a face to begin from.

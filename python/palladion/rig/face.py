@@ -83,16 +83,16 @@ MOUTHS: dict[str, dict] = {
                   teeth=[(-1.30, -.44), (-1.02, -.48), (-.54, -.40), (.02, -.32), (.62, -.24), (1.16, -.14), (1.44, .10)],
                   bite=[(-1.05, -.26), (-.52, -.08), (.04, .04), (.62, .18), (1.20, .20)]),
     "press": dict(upper=[(-1.05, -.02), (-.72, .0), (-.38, .02), (0, .03), (.38, .02), (.72, .0), (1.05, -.02)], chin=.6),
-    "snarl": dict(upper=[(-1.62, -.40), (-1.42, .20), (-.70, .56), (0, .42), (.70, .56), (1.42, .20), (1.62, -.40)],
-                  lower=[(-1.62, -.40), (-1.50, -.84), (-.74, -.62), (0, -.54), (.74, -.62), (1.50, -.84), (1.62, -.40)],
-                  teeth=[(-1.62, -.40), (-1.50, -.84), (-.74, -.62), (0, -.54), (.74, -.62), (1.50, -.84), (1.62, -.40)],
-                  bite=[(-1.40, -.32), (-.70, -.06), (0, -.10), (.70, -.06), (1.40, -.32)]),
+    "snarl": dict(upper=[(-1.66, -.46), (-1.36, .16), (-.70, .50), (0, .36), (.70, .50), (1.36, .16), (1.66, -.46)],
+                  lower=[(-1.66, -.46), (-1.44, -.86), (-.74, -.70), (0, -.62), (.74, -.70), (1.44, -.86), (1.66, -.46)],
+                  teeth=[(-1.34, -.42), (-1.22, -.68), (-.70, -.56), (0, -.49), (.70, -.56), (1.22, -.68), (1.34, -.42)],
+                  bite=[(-1.30, -.30), (-.70, -.06), (0, -.10), (.70, -.06), (1.30, -.30)], chin=.8),
     "oh": dict(upper=[(-.52, -.10), (-.44, .36), (-.25, .62), (0, .70), (.25, .62), (.44, .36), (.52, -.10)],
                lower=[(-.52, -.10), (-.44, -.58), (-.25, -.86), (0, -.95), (.25, -.86), (.44, -.58), (.52, -.10)],
                tongue=[(-.50, -.30), (-.34, -.18), (-.16, -.18), (0, -.24), (.14, -.40), (.24, -.66), (.26, -.84)]),
     "wail": dict(upper=[(-1.95, -.90), (-1.62, .16), (-.90, .74), (0, .52), (.90, .74), (1.62, .16), (1.95, -.90)],
                  lower=[(-1.95, -.90), (-1.76, -1.46), (-.92, -1.20), (0, -1.02), (.92, -1.20), (1.76, -1.46), (1.95, -.90)],
-                 teeth=[(-1.74, -.20), (-1.38, -.12), (-.72, .10), (0, -.02), (.72, .10), (1.38, -.12), (1.74, -.20)],
+                 teeth=[(-1.60, -.12), (-1.24, -.10), (-.66, .16), (0, .10), (.66, .16), (1.24, -.10), (1.60, -.12)],
                  tongue=[(-1.84, -1.00), (-1.30, -.62), (-.66, -.44), (0, -.42), (.66, -.52), (1.26, -.86), (1.56, -1.24)], chin=1.2),
     "yawn": dict(upper=[(-.92, -.40), (-.82, .46), (-.48, .94), (0, 1.08), (.48, .94), (.82, .46), (.92, -.40)],
                  lower=[(-.92, -.40), (-.84, -1.30), (-.50, -1.84), (0, -2.02), (.50, -1.84), (.84, -1.30), (.92, -.40)],
@@ -115,14 +115,14 @@ EXPRESSIONS: dict[str, dict] = {
     "excited": {"brows": "up", "eyes": {"wide": .8}, "mouth": {"laugh": .85}},
     "tender": {"brows": {"sad": .45}, "eyes": {"smile": .6, "low": .2}, "mouth": {"smile": .8}},
     "proud": {"brows": {"lazy": .7}, "eyes": {"low": .55}, "mouth": "smile"},
-    "mischievous": {"brows": {"angry": .55}, "eyes": {"smile": .8}, "mouth": "sly"},
+    "mischievous": {"right brow": {"angry": .7}, "left brow": {"up": .5}, "eyes": {"smile": .7, "narrow": .35}, "mouth": "sly"},
     "winking": {"right brow": {"up": .5}, "left brow": {"low": .4}, "right eye": {"smile": .4}, "left eye": "glad", "mouth": {"grin": .75}},
     "shy": {"brows": {"sad": .6}, "eyes": {"low": .45}, "mouth": {"smile": .5}},
     "bored": {"brows": {"low": .25}, "eyes": {"low": .85}, "mouth": {"press": .5, "frown": .3}},
     "confused": {"right brow": {"sad": .7}, "left brow": {"up": .7}, "eyes": {"wide": .15}, "mouth": {"smirk": .7}},
     "worried": {"brows": {"afraid": .75}, "eyes": {"wide": .3}, "mouth": {"frown": .6}},
     "sulking": {"brows": {"angry": .6}, "eyes": {"narrow": .5}, "mouth": "pout"},
-    "disgusted": {"brows": {"angry": .5, "low": .3}, "eyes": {"narrow": .9}, "mouth": "sneer"},
+    "disgusted": {"brows": {"angry": .6, "low": .3}, "right eye": {"narrow": .9}, "left eye": {"narrow": .55, "smile": .8}, "mouth": "sneer"},
     "in pain": {"brows": {"angry": .45, "sad": .45}, "eyes": "shut", "mouth": "snarl"},
     "crying": {"brows": {"sad": 1.1}, "eyes": "shut", "mouth": {"wail": .85}},
     "amazed": {"brows": {"up": .9}, "eyes": {"wide": .7}, "mouth": {"oh": .5, "grin": .35}},
@@ -290,7 +290,7 @@ class Face:
         self._add(f"{part} shade", part, lambda s: between(s[0], s[0] + .09 * (s[1] - s[0])), lids, ink.shade, f"{part} white")
         self._add(f"{part} under", part, lambda s: line(along(curve(s[1]), 2)[0][3:7], np.array([.0, .3, .3, .0]) * thick), lids, ink.line)
         self._add(f"{part} crease", part, lambda s: line(on(np.array([(-1.0, .55), (-.62, 1.02), (0, 1.22), (.62, 1.05), (.98, .62)])),
-                                                        np.array([.0, .35, .4, .35, .0]) * thick * s[2].get("crease", 0.0)), lids, ink.line)
+                                                        np.array([.0, .22, .28, .20, .0]) * thick * s[2].get("crease", 0.0)), lids, ink.line)
         self._add(f"{part} lashes", part, lambda s: line(s[0], np.array([.12, .72, 1.0, .85, .12]) * thick * s[2].get("lash", 1.0), side=out), lids, ink.line)
         self._shrink[part] = {n: s.get("iris", 1.0) for n, s in shapes.items()}
         self._closed = {n for n, s in shapes.items() if [*s["upper"][1:4]] == [*s["lower"]]}
@@ -310,12 +310,12 @@ class Face:
         on = lambda p: at + np.asarray(p, float) * (out * size, size)  # noqa: E731
         off, ink = own - on(rest), self.ink
         self._add(part, part, lambda s: line(on(s["line"]) + off, np.array(s["thick"]) * size), shapes, ink.line)
-        for k, (x, y, long) in enumerate(((.30, .28, .42), (.50, .20, .30))):
+        for k, (x, y, long) in enumerate(((.20, .10, .40), (.36, .22, .26))):
 
             def furrow(s, x=x, y=y, long=long):
                 end = on(s["line"])[-1] + off[-1]
-                p = [(x, y - long), (x + .08, y), (x + .02, y + long)]
-                return line(end + np.array(p) * (out * size, size), np.array([.0, .03, .0]) * size * s.get("furrow", 0.0))
+                p = [(x - .10, y - long), (x + .07, y - .1 * long), (x + .05, y + long)]  # it bends about the brow's end
+                return line(end + np.array(p) * (out * size, size), np.array([.0, .045, .0]) * size * s.get("furrow", 0.0))
 
             self._add(f"{part} furrow {k}", part, furrow, shapes, ink.fold)
 
@@ -341,7 +341,7 @@ class Face:
             low = lower[3]
             return {"upper": upper, "lower": lower, "teeth": on(s["teeth"]) if "teeth" in s else upper, "tongue": on(s["tongue"]) if "tongue" in s else lower,
                     "bite": on(s["bite"], off[[0, 2, 3, 4, 6]]) if "bite" in s else ((upper + lower) / 2)[[1, 2, 3, 4, 5]],
-                    "chin": low + np.array([(-.26, -.62), (.02, -.46), (.30, -.60)]) * size, "s": s}
+                    "chin": low + np.array([(-.40, -.52), (0, -.36), (.40, -.52)]) * size, "s": s}
 
         made = {n: lips(s) for n, s in shapes.items()}
         self._jaw = {n: float(max(0.0, -.55 - np.array(s["lower"])[:, 1].min()) * .36 * size) for n, s in shapes.items() if "lower" in s}

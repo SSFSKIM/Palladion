@@ -1,5 +1,5 @@
-"""The boy's face, close: he looks, sees something, and goes through eight expressions. A development scene for `rig.face` and
-`rig.form`. His head without hair and features and his hair are two pictures of an image model that lie exactly over each other,
+"""The boy's face, close: he looks, sees something, and goes through nine expressions, one hand saying the same. A development scene
+for `rig.face`, `rig.form` and hands as drawings (`rig.drawings`). His head without hair and features and his hair are two pictures of an image model that lie exactly over each other,
 traced into shapes (`P.trace`'s SVG); the features are drawn here, from places read off a third picture of him.
 
     python3 perf/tools/rigs/portrait.py -o portrait.wire            # the scene
@@ -15,10 +15,11 @@ from boy import shapes  # the shapes of a traced SVG
 from palladion import expr as X
 from palladion.core import Group, Path as Outline, Scene, Tracker
 from palladion.rig.bend import bendable, once
+from palladion.rig.drawings import DrawnKeys
 from palladion.rig.face import EXPRESSIONS, Face
 from palladion.rig.form import Form, Turn
 from palladion.rig.pose import Controls, Pose, Way, _slopes, act, mix
-from palladion.rig.skeleton import Placed
+from palladion.rig.skeleton import Moves, Placed, Reach, Skeleton
 from palladion.rig.skin import Added, Between, Later, OnJoint, Pull
 from palladion.rig.spring import following
 
@@ -42,8 +43,37 @@ HAIR = [((760, -180), 0), ((620, -330), 0), ((1010, -280), .2), ((520, -470), .2
         ((560, -75), 1), ((900, -30), 1), ((1110, -100), 1), ((1130, -320), .9), ((345, -240), 1), ((350, -440), 1), ((590, -640), .8), ((870, -350), .5), ((680, -520), .6)]
 
 
+#: His right hand in eight drawings, by the places they have in common, in cells of 400 x 485: the arm's end and the wrist, left and
+#: right, the palm's sides, the crotch of the thumb, and the tips from the little finger to the thumb (of a curled one its bend).
+SPOTS = ("arm l", "arm r", "wrist l", "wrist r", "side l", "side r", "crotch", "little", "ring", "middle", "index", "thumb")
+HANDS = {"loose": [(143, 480), (254, 480), (147, 372), (252, 372), (110, 260), (262, 235), (277, 272), (150, 198), (195, 148), (245, 118), (290, 172), (345, 228)],
+         "spread": [(145, 480), (255, 480), (148, 372), (256, 370), (112, 255), (270, 205), (285, 255), (40, 180), (95, 95), (188, 50), (285, 80), (375, 228)],
+         "flat": [(143, 480), (253, 480), (145, 370), (255, 370), (110, 250), (280, 195), (272, 282), (130, 115), (170, 68), (212, 45), (255, 75), (325, 200)],
+         "fist": [(142, 480), (258, 480), (145, 372), (257, 372), (97, 270), (297, 215), None, (120, 208), (150, 180), (212, 160), (270, 157), (212, 238)],
+         "point": [(145, 480), (256, 480), (148, 370), (257, 370), (102, 280), (262, 215), None, (125, 235), (148, 203), (195, 170), (218, 50), (210, 243)],
+         "two": [(145, 480), (255, 480), (148, 370), (256, 370), (110, 280), (264, 215), None, (135, 235), (172, 195), (158, 63), (275, 65), (200, 255)],
+         "thumb": [(144, 480), (250, 480), (148, 370), (250, 370), (117, 285), (292, 260), None, None, None, None, None, (250, 90)],
+         "pinch": [(143, 480), (257, 480), (145, 370), (255, 370), (100, 260), (235, 215), (255, 255), (40, 185), (90, 95), (180, 55), (295, 175), (305, 195)]}
+HAND = .72  # pixels of the picture a cell's unit is
+#: The arm that carries it: the elbow is below the picture.
+ARM = Skeleton({"shoulder": (420, -1010), "elbow": (420, -1130), "hand": (420, -1560)}, {"arm": "shoulder elbow hand"})
+
+
+def in_hand(x, y):
+    """A place of a cell, about the wrist."""
+    return ((x - 200) * HAND, (466 - y) * HAND)
+
+
 class Portrait:
     def __init__(self):
+        self.hands = DrawnKeys({n: {s: in_hand(*p) for s, p in zip(SPOTS, ps) if p} for n, ps in HANDS.items()})
+        self.hand_art = {}
+        for n in HANDS:
+            traced = [(fill, verbs, np.stack(in_hand(*(points / 3).T), axis=1)) for fill, _, _, verbs, points in shapes((ART / f"hand-{n}.svg").read_text())]
+            self.hand_art[n] = [(f, v, p) for f, v, p in traced if np.prod(np.ptp(p, axis=0)) > 25]
+        ink, skin, shade, light = (.227, .102, .031), (.910, .565, .310), (.659, .353, .173), (.988, .784, .565)
+        strip = lambda a, b, c, d, colour: (colour, [0, 1, 1, 1, 4], np.array([in_hand(a, 452), in_hand(b, 452), in_hand(d, 1000), in_hand(c, 1000)]))  # noqa: E731
+        self.forearm = [strip(141, 258, 118, 290, ink), strip(147, 252, 124, 284, skin), strip(147, 166, 124, 156, shade), strip(243, 252, 272, 284, light)]
         self.face = Face(FORM, **FACE)
         over = FORM.larger(1.32)
         neck = Between(FORM, OnJoint(COLLAR), (790, -655), (770, -745))
@@ -68,7 +98,13 @@ class Portrait:
         """The pose of each layer's way of bending; `late`: the head's turn as the tips of the hair have it."""
         return {"back": (turn,), "head": ((turn, body), (0.0, -1.0 * jaw)), "hair": (turn, late or turn)}
 
-    def drawn(self, pose, look=(0.0, 0.0), blink=0.0, turn=Turn(), body=Placed(*COLLAR, 0.0)):
+    @staticmethod
+    def arm(at, turn, m=X) -> tuple:
+        """The forearm's turn and the wrist's place, the hand at a point."""
+        p = ARM.placed(Moves(reaches=(Reach("hand", at, bend=1.0, soft=.02),)), m)
+        return p["elbow"].turn + np.pi, p["hand"], p["elbow"].turn + np.pi + turn
+
+    def drawn(self, pose, look=(0.0, 0.0), blink=0.0, turn=Turn(), body=Placed(*COLLAR, 0.0), hand=None, wrist=0.0):
         """(verbs, points, colour, name, inside) back to front, in numbers."""
         poses = self.poses(turn, self.face.jaw(pose), body)
         for layer in ("back", "head", "face", "hair"):
@@ -80,10 +116,20 @@ class Portrait:
             for fill, verbs, points in self.art[layer]:
                 o = bendable(verbs, points, self.ways[layer], moves=[moved], tolerance=.3)
                 yield o.verbs, o.bent(moved), fill, "", None
+        if hand is None:
+            return
+        lower, at, upper = self.arm(hand, wrist, np)
+        weights = {n: pose.get(("hand", ("drawing", n)), 0.0) for n in HANDS}
+        shown = max(weights, key=weights.get)
+        outlines = [(self.hands.outline(shown, v, p, tolerance=.3), f) for f, v, p in self.hand_art[shown]]
+        for a, art in ((lower, [(v, p, f) for f, v, p in self.forearm]), (upper, [(o.shape.verbs, o.points(weights), f) for o, f in outlines])):
+            c, s = np.cos(a), np.sin(a)
+            for verbs, p, fill in art:
+                yield verbs, p @ np.array([[c, s], [-s, c]]) + (at.x, at.y), fill, "", None
 
 
 def controls(face: Face) -> Controls:
-    return Controls(None, face.drawings, pairs=face.pairs, whole={"face": EXPRESSIONS})
+    return Controls(None, face.drawings | {"hand": tuple(HANDS)}, pairs=face.pairs, whole={"face": EXPRESSIONS})
 
 
 class Acting:
@@ -95,6 +141,13 @@ class Acting:
     #: Where he looks: when, to positive x and up.
     LOOKS = [(1.10, .90, .05), (2.35, .60, .0), (2.60, .95, .1), (4.30, .75, .05), (7.70, .25, -.55), (9.00, .05, -.60), (9.72, .85, .0), (11.36, 1.0, .12), (13.2, .3, -.15),
              (15.02, -.75, .02)]
+    #: What his hand shows, and where it is (from the picture's left upper corner, y up) and how far it bends at the wrist.
+    SIGNS = [(0, "loose"), (3.30, "point"), (4.40, "spread"), (6.3, "loose"), (9.72, "fist"), (11.44, "flat"), (15.0, "loose"), (15.55, "thumb")]
+    HAND = [(0, 300, -1250, 0), (3.02, 300, -1250, 0), (3.34, 262, -590, -.22), (3.5, 258, -622, -.12), (4.1, 258, -632, -.14), (4.42, 250, -600, .16), (4.62, 200, -606, -.24),
+            (4.82, 262, -596, .14), (5.02, 205, -606, -.24), (5.22, 260, -600, .13), (5.42, 212, -616, -.20), (5.65, 250, -640, .0), (6.3, 290, -1250, 0), (9.60, 290, -1250, .1),
+            (9.86, 240, -640, -.20), (10.02, 246, -672, -.10), (10.5, 246, -672, -.10), (10.62, 243, -636, -.16), (10.72, 247, -682, -.06), (11.2, 246, -672, -.10),
+            (11.52, 268, -560, -.02), (11.75, 262, -582, -.08), (12.9, 260, -600, -.08), (13.6, 290, -1250, .0), (15.1, 290, -1250, .1), (15.58, 262, -612, -.30),
+            (15.76, 258, -644, -.20), (17, 258, -646, -.21)]
     BLINKS = (.70, 3.02, 4.26, 6.98, 8.72, 9.70, 12.95, 15.05, 16.3)
     #: The head: when, yaw, pitch, roll, and how far up.
     HEAD = [(0, 0, 0, 0, 0), (1.14, 0, 0, 0, 0), (1.55, .16, -.02, -.02, -4), (2.9, .19, -.05, -.05, -8), (3.02, .20, -.07, -.05, -12), (3.20, .04, .09, .02, 14), (3.45, .06, .06, .01, 9),
@@ -112,6 +165,13 @@ class Acting:
             keys[t - quick], keys[t], keys[t + .20] = now, mix(now, to, 1.10), to
             now = to
         rest = of.pose({"face": "calm"})
+        sign = of.pose({"hand": "loose"})
+        for t, name in self.SIGNS[1:]:
+            keys[t - .17], sign = keys.get(t - .17, of.pose()) | sign, of.pose({"hand": name})
+            keys[t] = keys.get(t, of.pose()) | sign
+        rest = rest | {"hand": "loose"}
+        t = np.array([h[0] for h in self.HAND], float)
+        self.hand = [Way(t, y, _slopes(t, y)) for y in np.array([h[1:] for h in self.HAND], float).T]
         self.ways = act(keys, rest, overlap={"mouth": .05, "right brow": -.03, "left brow": -.03})
         t = np.array([h[0] for h in self.HEAD], float)
         self.head = [Way(t, y, _slopes(t, y)) for y in np.array([h[1:] for h in self.HEAD], float).T]
@@ -145,7 +205,8 @@ class Acting:
         yaw, pitch, roll, up = (w(t) for w in self.head)
         body = -2.0 * breath * 0 + 3.0 * breath + 5.0 * laugh
         out = {"yaw": yaw + .008 * np.sin(1.7 * t), "pitch": pitch + .022 * laugh, "roll": roll + .008 * fear + .006 * np.sin(1.1 * t + 1), "x": 2.0 * fear, "y": up + 1.3 * body, "body": body,
-               "look x": self.look[0](t), "look y": self.look[1](t), "blink": self.blink(t)}
+               "look x": self.look[0](t), "look y": self.look[1](t), "blink": self.blink(t),
+               "hand x": self.hand[0](t) + 7 * fear, "hand y": self.hand[1](t) + body, "wrist": self.hand[2](t) + .03 * fear}
         for (part, (_, name)), way in self.ways.items():
             v = way(t)
             if np.any(way.values != 0):
@@ -156,7 +217,8 @@ class Acting:
 def told(row) -> dict:
     """What `Face.values` and `Portrait.poses` take, from a row's values."""
     return dict(pose={(k[0], ("drawing", k[1])): v for k, v in row.items() if isinstance(k, tuple)}, look=(row["look x"], row["look y"]), blink=row["blink"],
-                turn=Turn(row["yaw"], row["pitch"], row["roll"], row["x"], row["y"]), body=Placed(COLLAR[0], COLLAR[1] + row["body"], 0.0))
+                turn=Turn(row["yaw"], row["pitch"], row["roll"], row["x"], row["y"]), body=Placed(COLLAR[0], COLLAR[1] + row["body"], 0.0),
+                hand=(row["hand x"], row["hand y"]), wrist=row["wrist"])
 
 
 def scene() -> Scene:
@@ -196,6 +258,16 @@ def scene() -> Scene:
             into.add(n)
             count = [count[0] + 1, count[1] + int(o.pieces.sum())]
         figure.add(into)
+    lower, at, upper = boy.arm(say["hand"], say["wrist"])
+    forearm = Group(key="forearm")
+    for i, (fill, verbs, points) in enumerate(boy.forearm):
+        n = Outline(verbs, points, key=f"forearm {i}")
+        n.fill_color, n.fill_opacity, n.stroke_opacity = fill, 1, 0
+        forearm.add(n)
+    hand = boy.hands.nodes(boy.hand_art, {n: pose.get(("hand", ("drawing", n)), 0.0) for n in HANDS}, keep=s.add, during=s.timeline, key="hand", tolerance=.06)
+    for g, a in ((forearm, lower), (hand, upper)):
+        g.translation, g.rotation = (at.x, at.y, 0), (0, 0, X.sin(a / 2), X.cos(a / 2))
+        figure.add(g)
     size = 8 / 864
     figure.scale, figure.translation = (size, size, 1), (-760 * size, 440 * size, 0)
     sky = Outline([0, 1, 1, 1, 4], [(-8, -5), (8, -5), (8, 5), (-8, 5)], key="sky")
@@ -205,7 +277,7 @@ def scene() -> Scene:
     return s
 
 
-def svg(cells, out: Path, cols=4, box=(300, -20, 880, 884), width=1600) -> None:
+def svg(cells, out: Path, cols=4, box=(-8, 0, 1190, 864), width=1600) -> None:
     """Pictures side by side: `cells` (name, what `Portrait.drawn` gives)."""
     x0, y0, w, h = box
     rows, defs, body = -(-len(cells) // cols), [], []
