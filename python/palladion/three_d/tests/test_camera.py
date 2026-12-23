@@ -61,3 +61,34 @@ def test_what_it_cannot_be_is_named(stated, says):
         P.Camera(**stated)
     with pytest.raises(TypeError, match="look_at"):
         P.Camera().set(zoom=2)
+
+
+def manim_sees(phi, theta) -> np.ndarray:
+    """Where Manim's camera stands from the origin, its angles from the pole and round from x."""
+    return np.array([math.sin(phi) * math.cos(theta), math.sin(phi) * math.sin(theta), math.cos(phi)])
+
+
+def said(call) -> str:
+    with pytest.raises(DiagnosticError, match="MANIM_IDIOM") as e:
+        call()
+    return str(e.value)
+
+
+def test_manim_s_camera_calls_are_told_in_their_own_numbers():
+    from palladion.compat.tests.remedy import remedy
+
+    scene = P.Scene()
+    text = said(lambda: scene.set_camera_orientation(phi=75 * P.DEGREES, theta=-45 * P.DEGREES, zoom=0.8, frame_center=(1, 0, 2)))
+    remedy(text, "scene.camera.set", scene=scene)
+    back = now(scene.camera.node.translation) - (1, 0, 2)
+    assert np.allclose(back, 25 * manim_sees(math.radians(75), math.radians(-45)))
+    text = said(lambda: scene.move_camera(phi=0.5, theta=1, run_time=3))
+    remedy(text, "scene.play", scene=scene)
+
+    assert "run_time=3" in text and "azimuth=57.2958*DEGREES" in text
+    text = said(lambda: scene.begin_ambient_camera_rotation(rate=0.2))
+    remedy(text, "scene.play", scene=scene)
+    assert "orbit(1)" in text and len(scene.to_wire())
+    assert "gamma has no counterpart" in said(lambda: scene.set_camera_orientation(phi=0, gamma=1))
+    turned = P.ValueTracker(0)
+    assert "azimuth=theta" in said(lambda: scene.set_camera_orientation(theta=turned.get_value()))
