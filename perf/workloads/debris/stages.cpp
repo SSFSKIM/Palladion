@@ -12,9 +12,6 @@
 //       `passes`: the GPU time of each pass, with a pair of timestamps round every one, in program order.
 //
 // STEPS is the shutter's: 1, 8, or 8v for eight steps from two views (view3d/shutter.h). One JSON object on standard output.
-#include <malloc.h>
-#include <sys/resource.h>
-
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -34,6 +31,7 @@
 #include "palladion/gpu/trace.h"
 #include "palladion/graph/key.h"
 #include "palladion/ir/container.h"
+#include "palladion/media/loop_sinks.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
 #include "palladion/render/view3d/shutter.h"
@@ -211,6 +209,7 @@ void drawn(const Given& g, const std::shared_ptr<const scene::OpenedScene>& scen
   loop::Engine engine(*device, options);
   threads.engine_made(engine.poolThreads());
   const media::VideoFormat format{g.width, g.height, {30, 1}};
+  const bool stays = device->facts().backend != gpu::Backend::Metal;  // DeviceSink's surfaces are Vulkan's: elsewhere the host reads them
   const U window = g.window ? g.window : loop::defaultWindow(engine.poolThreads(), 1);
   source::rate::Used used;
   const auto run = [&](U id, U n, bool measured) {
@@ -222,11 +221,19 @@ void drawn(const Given& g, const std::shared_ptr<const scene::OpenedScene>& scen
     job.spec.streams.push_back({n, 0});
     std::shared_ptr<loop::JobSource> from = std::make_shared<source::PackageSource>(
         workers, std::move(frames), base.registry, base.preset, engine.residents(),
-        graph::TodayRoots{{graph::OutputKind::Surface}, false, false, g.two_views}, source::ViewBounds::Whole, source::Positions::Frames);
+        graph::TodayRoots{{stays ? graph::OutputKind::Surface : graph::OutputKind::Rgba8}, false, false, g.two_views}, source::ViewBounds::Whole,
+        source::Positions::Frames);
     if (g.mode == "held") from = std::make_shared<Held>(from, n);
     job.source = from;
     auto capture = std::make_unique<source::rate::Capture>(n, 16, 16, false);
-    job.sinks.push_back(std::make_shared<source::rate::DeviceSink>(*device, format, window + 4, *capture));
+    if (stays) {
+      job.sinks.push_back(std::make_shared<source::rate::DeviceSink>(*device, format, window + 4, *capture));
+    } else {
+      media::LoopRawSinkOptions raw;
+      raw.format = format, raw.deliver = [](U, std::span<const std::uint8_t>) { return true; };
+      job.sinks.push_back(media::createLoopRawSink(raw, &why));
+      require(job.sinks.back() != nullptr, why);
+    }
     from.reset();
     const auto records = engine.recordTimes();
     if (measured) used.start(), times.clear();

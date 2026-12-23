@@ -92,8 +92,13 @@ def label(key) -> str:
 
 # ---- one row, under the lock ------------------------------------------------------------------------------------------
 
+LINUX = sys.platform == "linux"  # elsewhere the machine's queue keeps others off, and a row says the load average alone
+
+
 def busy() -> float:
     """Seconds of processor time that this machine has spent since it started."""
+    if not LINUX:
+        return 0.
     with open("/proc/stat") as f:
         t = [int(x) for x in f.readline().split()[1:9]]
     return (sum(t) - t[3] - t[4]) / os.sysconf("SC_CLK_TCK")
@@ -101,6 +106,8 @@ def busy() -> float:
 
 def ours() -> float:
     """What this program, its children and every live program of this checkout have spent."""
+    if not LINUX:
+        return 0.
     tick, total = os.sysconf("SC_CLK_TCK"), 0.
     r = resource.getrusage(resource.RUSAGE_SELF)
     c = resource.getrusage(resource.RUSAGE_CHILDREN)
@@ -156,7 +163,7 @@ class Daemon:
         self.watch = threading.Thread(target=self._watch, daemon=True)
 
     def _watch(self):
-        while not self.done.wait(.25):
+        while LINUX and not self.done.wait(.25):
             got = subprocess.run(["nvidia-smi", "--query-compute-apps=used_memory", "--format=csv,noheader,nounits"], capture_output=True, text=True)
             self.gpu_mb = max([self.gpu_mb, *(int(x) for x in got.stdout.split() if x.isdigit())])
 
@@ -166,7 +173,7 @@ class Daemon:
 
     def held(self) -> dict:
         most = 0
-        for p in Path("/proc").iterdir():
+        for p in Path("/proc").iterdir() if LINUX else ():
             try:
                 if p.name.isdigit() and str(self.runtime).encode() in (p / "environ").read_bytes() and (p / "comm").read_text().startswith("palladiond"):
                     most = max(most, int(re.search(r"VmHWM:\s+(\d+)", (p / "status").read_text())[1]) / 1e3)
@@ -200,14 +207,13 @@ def one(row: str, spec: str, options: dict, out: Path) -> dict:
                 t = time.perf_counter()
                 run([PLD_IR, "build", wire, "-o", made])
                 took.append(time.perf_counter() - t)
-            most = int(re.search(r"Maximum resident set size \(kbytes\): (\d+)",
-                                 subprocess.run(["/usr/bin/time", "-v", PLD_IR, "build", wire, "-o", made], capture_output=True, text=True).stderr)[1])
-            return {"seconds": statistics.median(took), "bytes": made.stat().st_size, "mb": most / 1e3}
+            most = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / (1e3 if LINUX else 1e6)  # the script's, where that is more
+            return {"seconds": statistics.median(took), "bytes": made.stat().st_size, "mb": most}
     at = package(out, spec)
     count = int(spec.split(":")[1].split(",")[0])
     if row in ("cpu", "rate", "held", "passes"):
         many = 12 if row == "cpu" else 24 if row == "passes" else 32 if row == "held" else 96
-        clocks = [ROOT / "perf/tools/hold_clocks.sh"] if row == "passes" else []
+        clocks = [ROOT / "perf/tools/hold_clocks.sh"] if row == "passes" and LINUX else []
         got = json.loads(run([*clocks, BIN / "pld-frame-stages", row, at, 10, many, width, height, steps]))
         for name in ("node_ns", "node_estimate_ns"):
             if name in got:
@@ -285,8 +291,8 @@ def inner(key: str, out: Path) -> int:
     if beside > OTHERS:
         print(f"debris: other programs used {beside:.1f} processors beside the row", file=sys.stderr)
         return 75
-    print("ROW " + json.dumps({"row": row, "spec": spec, **dict(options), "others": round(beside, 2), "at": time.strftime("%FT%TZ", time.gmtime()),
-                               "boot": Path("/proc/sys/kernel/random/boot_id").read_text()[:8], **got}))
+    print("ROW " + json.dumps({"row": row, "spec": spec, **dict(options), "others": round(beside, 2), "load": os.getloadavg()[0], "at": time.strftime("%FT%TZ", time.gmtime()),
+                               "boot": Path("/proc/sys/kernel/random/boot_id").read_text()[:8] if LINUX else "", **got}))
     return 0
 
 
