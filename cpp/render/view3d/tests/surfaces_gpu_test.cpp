@@ -275,7 +275,7 @@ TEST(SurfacesGpu, APixelHasTheSurfacesThatItsSamplesSee) {
   Reader read(*dev);
   for (const auto& [scene, frame_width, frame_height, ns, margin] :
        {std::tuple{Scene{.back = true}, 128u, 72u, A(0), 0u}, {Scene{.hills = true}, 250u, 141u, A(0), 0u}, {Scene{.hills = true, .camera = .3f}, 128u, 72u, A(300'000), 0u},
-        {Scene{.back = true}, 128u, 72u, A(0), 48u}, {Scene{.hills = true, .camera = .3f}, 131u, 61u, A(300'000), 21u}}) {
+        {Scene{.back = true, .fov = .5f}, 128u, 72u, A(0), 48u}, {Scene{.hills = true, .camera = .3f}, 131u, 61u, A(300'000), 21u}}) {
     SCOPED_TRACE(::testing::Message() << frame_width << "x" << frame_height << " hills " << scene.hills << " margin " << margin);
     std::vector<Pixel> got;
     ASSERT_NO_FATAL_FAILURE(read(describe(meshes, scene, frame_width, frame_height), meshes, frame_width, frame_height, got, ns, margin));

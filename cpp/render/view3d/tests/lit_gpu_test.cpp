@@ -237,7 +237,7 @@ const std::array<std::tuple<const char*, Scene, Case>, 9> kCases{{{"opaque", {.b
                                                                   {"cut", {.hills = true, .camera = .3f}, {.dispatch_ns = 300'000}},
                                                                   {"formula", {.formula = true}, {}},
                                                                   {"glass", {.translucent = true, .hills = true}, {.width = 200, .height = 112}},
-                                                                  {"margin", {.back = true}, {.margin = 48}},
+                                                                  {"margin", {.back = true, .fov = .5f}, {.margin = 48}},
                                                                   {"margin, hills, cut", {.hills = true, .camera = .3f}, {.width = 131, .height = 61, .dispatch_ns = 300'000, .margin = 21}},
                                                                   {"margin, formula", {.formula = true}, {.margin = 16}},
                                                                   {"margin, glass left out, another step's light",
