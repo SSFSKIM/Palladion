@@ -41,6 +41,13 @@ def net(n, per, seed=0):
     return best[1]
 
 
+def nested(n, per):
+    """Four runs of n points each; the k-th of every run lies in the same small cell of the lamp. So one of each k is even whichever runs they come from, and all four are finer."""
+    X = net(4 * n, per); b = int(math.log2(n)); cx, cy = 1 << (b + 1) // 2, 1 << b // 2; cell = lambda Y: np.floor(Y[:, 0] * cx).astype(int) * cy + np.floor(Y[:, 1] * cy).astype(int); first = cell(X[:n]); out = [X[:n]]; assert len(set(first)) == n
+    for r in range(1, 4): Y = X[r * n:(r + 1) * n]; at = {int(c): i for i, c in enumerate(cell(Y))}; out.append(Y[[at[int(c)] for c in first]])
+    return np.concatenate(out)
+
+
 def disc(u):
     o = u * 2 - 1; x, y = o[:, 0], o[:, 1]; a = np.abs(x) > np.abs(y); r = np.where(a, x, y); f = np.where(a, math.pi / 4 * y / np.where(x == 0, 1, x), math.pi / 2 - math.pi / 4 * x / np.where(y == 0, 1, y)); return np.stack([r * np.cos(f), r * np.sin(f)], 1)
 
@@ -75,7 +82,7 @@ class Way:
 
 
 class Study:
-    def __init__(s, scene, w=1920, h=1080, mapsize=2048, mapfmt='d16_unorm', glass=0., lamps=None):
+    def __init__(s, scene, w=1920, h=1080, mapsize=2048, mapfmt='d16_unorm', glass=float(os.environ.get('GLASSA', 0)), lamps=None):
         s.d = spy.Device(type=spy.DeviceType.vulkan, enable_debug_layers=bool(os.environ.get('DBG')), compiler_options={'include_paths': [HERE], 'disable_warnings': ['30081', '41016']})
         s.S = S = Scene(scene); s.w, s.h, s.mapsize, s.mapfmt = w, h, mapsize, getattr(FM, mapfmt); d = s.d; sr = U.shader_resource; s.glassA = glass
         if lamps is not None: S.L = [S.L[i] for i in lamps]; S.lamps = lambda t: S.L
@@ -124,7 +131,7 @@ class Study:
         return s.k[key]
     def go(s, e, pipe, size, P={}, **v):
         with e.begin_compute_pass() as c:
-            r = spy.ShaderCursor(c.bind_pipeline(pipe)); s.bind(r, P, v); c.dispatch([*size, *([1] * (3 - len(size)))])
+            r = spy.ShaderCursor(c.bind_pipeline(pipe)); s.bind(r, P, v); c.dispatch_compute_indirect(spy.BufferOffsetPair(size[0], size[1])) if isinstance(size[0], spy.Buffer) else c.dispatch([*size, *([1] * (3 - len(size)))])
     def bind(s, r, P, v):
         for k, x in {**s.P, **P}.items(): r.P[k] = x
         for k, x in {**s.g, **s.fr, **v}.items():
@@ -170,9 +177,9 @@ class Study:
     def raypat(s, n):  # in the unit square: moved by the noise of the pixel, then put on the lamp
         if ('r', n) not in s.pats: X = pattern(n); a = np.zeros((n, 8), np.float32); a[:, :2] = X[:, :2] * 2 - 1; a[:, 2:4] = X[:, 2:4] - .5; a[:, 4] = X[:, 4]; s.pats['r', n] = (s.d.create_buffer(usage=U.shader_resource, struct_size=32, data=a), a)
         return s.pats['r', n]
-    def sharepat(s, n, per, sun):
-        k = ('s', n, per, sun)
-        if k not in s.pats: X = net(n, per); a = np.zeros((n, 8), np.float32); a[:, :2] = disc(X[:, :2]) if sun else X[:, :2] * 2 - 1; a[:, 2:4] = X[:, 2:4] - .5; a[:, 4] = X[:, 4]; s.pats[k] = (s.d.create_buffer(usage=U.shader_resource, struct_size=32, data=a), a)
+    def sharepat(s, n, per, sun, wide=False):
+        k = ('s', n, per, sun, wide)
+        if k not in s.pats: X = nested(n, per) if wide else net(n, per); n = len(X); a = np.zeros((n, 8), np.float32); a[:, :2] = disc(X[:, :2]) if sun else X[:, :2] * 2 - 1; a[:, 2:4] = X[:, 2:4] - .5; a[:, 4] = X[:, 4]; s.pats[k] = (s.d.create_buffer(usage=U.shader_resource, struct_size=32, data=a), a)
         return s.pats[k]
     def filterpat(s, search, taps):
         k = ('f', search, taps)
@@ -186,7 +193,7 @@ class Study:
         return s.maps[key]
     def draw_map(s, e, tex, n, which, centre, pat, mips=5, layers=None):
         """which: 'still' (what casts and stands still) or 'moving'. Every level is drawn, none is filtered from another."""
-        a, b, c = s.S.n; first, cnt = (a, b) if which == 'still' else (a + b, c); size = tex.width; layers = layers or n * s.nl
+        a, b, c = s.S.n; first, cnt = (a, b) if which == 'still' else (0, a + b) if which == 'all' else (a + b, c); size = tex.width; layers = layers or n * s.nl
         k = ('none', size, mips)  # slang-rhi takes the number of layers from a colour target alone: one that is never written
         if k not in s.maps or s.maps[k].array_length < layers: s.maps.pop(k, None); s.maps[k] = s.d.create_texture(type=spy.TextureType.texture_2d_array, format=FM.r8_unorm, width=size, height=size, array_length=max(layers, tex.array_length), mip_count=mips, usage=TU.render_target)
         p = s.pipe('vsMap', 'fsMap', 'maps', targets=[dict(format=FM.r8_unorm, write_mask=spy.RenderTargetWriteMask.none)], depth_stencil=dict(format=s.mapfmt, depth_test_enable=True, depth_write_enable=True, depth_func=spy.ComparisonFunc.less), raster=dict(depth_clip_enable=False))
@@ -198,33 +205,73 @@ class Study:
     # ---- rays
     def _as(s, e, desc, kind, keep):
         z = s.d.get_acceleration_structure_sizes(desc); scratch = s.d.create_buffer(size=z.scratch_size, usage=U.unordered_access); a = s.d.create_acceleration_structure(kind=kind, size=z.acceleration_structure_size); e.build_acceleration_structure(desc=desc, dst=a, src=None, scratch_buffer=scratch); keep += [scratch, a]; s.assize = z.acceleration_structure_size; return a
-    def _tri(s, vb, nv, ib, ni, fast=True, off=0): return spy.AccelerationStructureBuildDesc({'inputs': [spy.AccelerationStructureBuildInputTriangles({'vertex_buffers': [spy.BufferOffsetPair(vb, off)], 'vertex_format': FM.rgb32_float, 'vertex_count': nv, 'vertex_stride': 12, 'index_buffer': ib, 'index_format': spy.IndexFormat.uint32, 'index_count': ni, 'flags': spy.AccelerationStructureGeometryFlags.opaque})], 'flags': spy.AccelerationStructureBuildFlags.prefer_fast_trace if fast else spy.AccelerationStructureBuildFlags.prefer_fast_build})
+    def _tri(s, vb, nv, ib, ni, fast=True, off=0, geom=spy.AccelerationStructureGeometryFlags.opaque): return spy.AccelerationStructureBuildDesc({'inputs': [spy.AccelerationStructureBuildInputTriangles({'vertex_buffers': [spy.BufferOffsetPair(vb, off)], 'vertex_format': FM.rgb32_float, 'vertex_count': nv, 'vertex_stride': 12, 'index_buffer': ib, 'index_format': spy.IndexFormat.uint32, 'index_count': ni, 'flags': geom})], 'flags': spy.AccelerationStructureBuildFlags.prefer_fast_trace if fast else spy.AccelerationStructureBuildFlags.prefer_fast_build})
     def ray_static(s):
         bi = U.shader_resource | U.acceleration_structure_build_input; a, b, c = s.S.n; f = s.S.F; s.keep = []; s.blasF = s.blasS = None
-        def blas(f):  # with its own vertices alone: a few triangles over a large vertex buffer lose the device here
-            u, inv = np.unique(f, return_inverse=True); vb = s.d.create_buffer(usage=bi, data=np.ascontiguousarray(s.S.V[u]).ravel()); ib = s.d.create_buffer(usage=bi, data=inv.astype(np.uint32).ravel()); e = s.d.create_command_encoder(); r = s._as(e, s._tri(vb, len(u), ib, len(f) * 3), spy.AccelerationStructureKind.bottom_level, s.keep); s.submit(e); s.d.wait_for_idle(); s.keep += [vb, ib]; return r
+        def blas(f, V=None, flags=spy.AccelerationStructureGeometryFlags.opaque):  # with its own vertices alone: a few triangles over a large vertex buffer lose the device here
+            u, inv = np.unique(f, return_inverse=True); vb = s.d.create_buffer(usage=bi, data=np.ascontiguousarray((s.S.V if V is None else V)[u]).ravel()); ib = s.d.create_buffer(usage=bi, data=inv.astype(np.uint32).ravel()); e = s.d.create_command_encoder(); r = s._as(e, s._tri(vb, len(u), ib, len(f) * 3, geom=flags), spy.AccelerationStructureKind.bottom_level, s.keep); s.submit(e); s.d.wait_for_idle(); s.keep += [vb, ib]; return r
         if a: s.blasF = blas(f[:a])
         s.assize = 0
         if b: s.blasS = blas(f[a:a + b])
         s.stillAS = s.assize
-        if c: u, inv = np.unique(f[a + b:], return_inverse=True); s.moveV = s.d.create_buffer(usage=U.shader_resource, struct_size=4, data=u.astype(np.uint32)); s.nmove = len(u); s.moveIB = s.d.create_buffer(usage=bi, data=inv.astype(np.uint32).ravel()); s.movePos = s.d.create_buffer(usage=bi | U.unordered_access, size=12 * len(u) * REF, struct_size=12)
-    def rays(s, e, fast=True, moments=REF):
-        """The structure of a frame: still things once, moving ones at each moment, told apart by the mask."""
-        keep = []; c = s.S.n[2]; inst = lambda b, m: {'transform': spy.float3x4(np.eye(3, 4, dtype=np.float32)), 'instance_id': 0, 'instance_mask': m, 'instance_contribution_to_hit_group_index': 0, 'flags': spy.AccelerationStructureInstanceFlags.triangle_facing_cull_disable, 'acceleration_structure': b.handle}; I = [inst(s.blasS, 255)] if s.blasS else []
-        if c:
-            for m in range(moments): s.go(e, s.kernel('maps', 'csPlace'), (s.nmove,), dict(n=s.nmove, moment=m, **{'pass': m * s.nmove}), outPos=s.movePos, moveV=s.moveV)
-            for m in range(moments): I.append(inst(s._as(e, s._tri(s.movePos, s.nmove, s.moveIB, c * 3, fast, off=12 * s.nmove * m), spy.AccelerationStructureKind.bottom_level, keep), (1 << m) if moments == REF else 255))
-        out = []
-        for J in (I, I + ([inst(s.blasF, 255)] if s.blasF else [])):
+        if s.S.glass is not None and s.glassA > 0: o = s.S.glass; s.blasGlass = blas(np.asarray(o[2]), np.asarray(o[1], np.float32), spy.AccelerationStructureGeometryFlags.none)
+        mt = f[a + b:]; mg = s.S.G[mt[:, 0]] if c else np.zeros(0, int); bends = (mg == 1) & (s.S.kind == 2)
+        s.blasG = {int(g): blas(mt[(mg == g) & ~bends]) for g in np.unique(mg[~bends])}  # what moves as a whole: built once, placed each frame
+        s.ndeform = int(bends.sum())
+        if s.ndeform:
+            u, inv = np.unique(mt[bends], return_inverse=True); s.moveV = s.d.create_buffer(usage=U.shader_resource, struct_size=4, data=u.astype(np.uint32)); s.nmove = len(u); s.moveIB = s.d.create_buffer(usage=bi, data=inv.astype(np.uint32).ravel()); s.movePos = s.d.create_buffer(usage=bi | U.unordered_access, size=12 * len(u) * REF, struct_size=12); s.refits = {}
+    def rays(s, e, fast=True, moments=REF, bend=None, refit=False):
+        """The structure of a frame: still things and the shapes of rigid ones once, placed at each moment; what bends is built at `bend` moments. The mask tells moments apart."""
+        keep = []; eye = np.eye(3, 4, dtype=np.float32); inst = lambda b, m, x=eye: {'transform': spy.float3x4(np.asarray(x, np.float32)), 'instance_id': 0, 'instance_mask': m, 'instance_contribution_to_hit_group_index': 0, 'flags': spy.AccelerationStructureInstanceFlags.triangle_facing_cull_disable, 'acceleration_structure': b.handle}; I = [inst(s.blasS, 255)] if s.blasS else []; every = lambda m, n: sum(1 << q for q in range(REF) if q * n // REF == m)
+        for g, b in s.blasG.items():
+            for m in range(moments): I.append(inst(b, every(m, moments), s.S.groups[g](s.t + s.shutter * (m * REF // moments + .5) / REF)))
+        if s.ndeform:
+            nb = bend or moments; kind = spy.AccelerationStructureKind.bottom_level
+            for m in range(nb): s.go(e, s.kernel('maps', 'csPlace'), (s.nmove,), dict(n=s.nmove, moment=m * REF // nb, **{'pass': m * s.nmove}), outPos=s.movePos, moveV=s.moveV)
+            for m in range(nb):
+                d = s._tri(s.movePos, s.nmove, s.moveIB, s.ndeform * 3, fast, off=12 * s.nmove * m)
+                if not refit: b = s._as(e, d, kind, keep)
+                elif m not in s.refits: d.flags = d.flags | spy.AccelerationStructureBuildFlags.allow_update; b = s._as(e, d, kind, s.keep); s.refits[m] = (b, s.d.create_buffer(size=s.d.get_acceleration_structure_sizes(d).scratch_size, usage=U.unordered_access))
+                else: b, scratch = s.refits[m]; d.flags = d.flags | spy.AccelerationStructureBuildFlags.allow_update; d.mode = spy.AccelerationStructureBuildMode.update; e.build_acceleration_structure(desc=d, dst=b, src=b, scratch_buffer=scratch)
+                I.append(inst(b, every(m, nb)))
+        out = []; F = [inst(s.blasF, 255)] if s.blasF else []
+        if s.S.glass is not None and s.glassA > 0: I.append(inst(s.blasGlass, 255))
+        for J in (I, [x for x in I if not (s.glassA > 0 and x is I[-1])] + F)[:1 if refit or bend or moments != REF else 2]:
             il = s.d.create_acceleration_structure_instance_list(len(J)); [il.write(k, x) for k, x in enumerate(J)]; out.append(s._as(e, spy.AccelerationStructureBuildDesc({'inputs': [il.build_input_instances()]}), spy.AccelerationStructureKind.top_level, keep)); keep.append(il)
-        s.framekeep = keep; s.tlas, s.tlasA = out
+        s.framekeep = keep; s.tlas, s.tlasA = out[0], out[-1]
 
     # ---- the answers
     def exact(s, spp=1024, per=32, out=None, first=0):
-        s.clear(s.acc); k = s.kernel('shadow', 'csExact', MAPSIZE=s.mapsize, METHOD=9)
+        s.clear(s.acc); k = s.kernel('shadow', 'csExact', MAPSIZE=s.mapsize, METHOD=9, GLASS=int(s.glassA > 0), GLASSALPHA=s.glassA)
         for i in range(spp // per): e = s.d.create_command_encoder(); s.go(e, k, (s.w, s.h), dict(spp=per, moment=s.vm, **{'pass': i + first}), acc=s.acc, tlas=s.tlas, **s.surf); s.submit(e)
         s.mean(out)
     def mean(s, out): e = s.d.create_command_encoder(); s.go(e, s.kernel('shadow', 'csMean', MAPSIZE=s.mapsize, METHOD=9), (s.w, s.h, 4), tAcc=s.acc, outV=out); s.submit(e); s.d.wait()
+    def skydirs(s, n):
+        """n directions over the whole sky, evenly, as suns of no size, each with a map of its own over all that casts."""
+        i = np.arange(n) + .5; z = i / n; f = i * 2.399963; r = np.sqrt(1 - z * z); o = []; P = s.S.castP; ctr = (P.min(0) + P.max(0)) / 2; from scenes import Sun
+        for d in np.stack([r * np.cos(f), r * np.sin(f), z], 1): L = Sun(d, 1e-4, 0, (0, 0, 0)); L.half = np.zeros(2); q = (P - L.at) @ np.stack([L.u, L.v, L.w], 1); a, b = q.min(0), q.max(0); h = float((b - a)[:2].max() / 2 * 1.02); m = .02 * (b - a)[2]; o.append([0, 0, 0, 1, *L.u, 0, *L.v, 0, *L.w, float((ctr) @ L.w), *((a + b) / 2)[:2], h, h, 0, 0, 0, a[2] - m, b[2] + m, a[2], b[2], 0])
+        return s.d.create_buffer(usage=U.shader_resource, struct_size=112, data=np.array(o, np.float32))
+    def sky(s, W):
+        """The parts of a way to the sky's light: what is made once or per frame, and the pixels, which leave their answer in v[1] or v[0]."""
+        k = W.k; mo = dict(moment=s.vm); z = (s.w, s.h); parts = {}
+        if W.kind == 'skyrays':
+            pat, _ = s.sharepat(k['n'] * 16, k['n'], False, True); K = dict(METHOD=9, SHARE=4, WIDE=1, SAMPLES=k['n'], SKYWIDE=k.get('w', 1.)); out = s.v[1]
+            def f(e): s.go(e, s.kernel('shadow', 'csSkyRays', **K), z, mo, tlas=s.tlasA, pat=pat, outV=s.v[1], outD=s.D[0], **s.surf); s.shares(e, s.v[1], mo, .5, pat, k.get('own', 32), 1, k.get('keen', 1.), k.get('keen', 1.), sky=1)
+        elif W.kind == 'skymaps':
+            n, size = k['n'], k['size']; dirs = s.skydirs(n); tex = s.map('sky', n, size, 5); lam = dict(s.fr); out = s.v[0]; pat = s.d.create_buffer(usage=U.shader_resource, struct_size=32, data=np.zeros((1, 8), np.float32))
+            def make(e): old = s.fr; s.fr = {**old, 'lamps': dirs}; s.draw_map(e, tex, 1, 'all', False, pat, 5, n); s.fr = old
+            parts['still maps'] = make
+            if s.S.n[2]: tm = s.map('skym', n, size, 5); 
+            def moving(e): old = s.fr; s.fr = {**old, 'lamps': dirs}; s.draw_map(e, tm, 1, 'moving', False, pat, 5, n); s.fr = old
+            if s.S.n[2]: parts['moving maps'] = moving
+            def f(e):
+                v = dict(stillM=[tex.create_view(mip=m, mip_count=1) for m in range(5)]);
+                if s.S.n[2]: v['moversM'] = [tm.create_view(mip=m, mip_count=1) for m in range(5)]
+                s.go(e, s.kernel('shadow', 'csSkyMaps', METHOD=9, PLANE=1, MAPSIZE=size, MOVERS=int(s.S.n[2] > 0), SKYLIFT=k.get('lift', .3)), z, {**mo, 'n': n}, dirs=dirs, outV=s.v[0], pointS=s.pt, linS=s.lin, **v, **s.surf)
+        else:
+            out = s.v[0]
+            def f(e): s.go(e, s.kernel('shadow', 'csSkyScreen', METHOD=9, SLICES=k['slices'], STEPS=k['steps']), z, mo, blue=s.blue, outV=s.v[0], **s.surf)
+        parts['pixels'] = f; return parts, out
     def ambient(s, spp=256):
         s.clear(s.acc); k = s.kernel('shadow', 'csAmbient', MAPSIZE=s.mapsize, METHOD=9)
         for i in range(spp // 32): e = s.d.create_command_encoder(); s.go(e, k, (s.w, s.h), dict(spp=32, moment=s.vm, **{'pass': i}), acc=s.acc, tlas=s.tlasA, **s.surf); s.submit(e)
@@ -252,7 +299,7 @@ class Study:
                     return o
                 W.stillA = room('Da'); f = W.parts['still maps']; W.parts['still maps'] = lambda e, f=f: (f(e), cut(e, W.still, W.stillA))
                 if mv: W.moversA = room('Dma'); g = W.parts['moving maps']; W.parts['moving maps'] = lambda e, g=g: (g(e), cut(e, W.movers, W.moversA))
-        if W.kind == 'rays': W.pat, a = s.sharepat(n * k['share']**2, n, False) if k.get('share') else s.raypat(n)
+        if W.kind == 'rays': W.pat, a = s.sharepat(n * k['share']**2, n, False, bool(k.get('wide'))) if k.get('share') else s.raypat(n)
     def ask(s, e, W, out, moment=0):
         """The pixels' part of a way, into out."""
         k = W.k
@@ -276,20 +323,26 @@ class Study:
             s.go(e, s.kernel('shadow', 'csMaps', **D), size, mo, **v)
             if k.get('share'): s.shares(e, out, mo)
         else:
-            f = k.get('radius', 0); D.update(METHOD=9, SAMPLES=k['n'], SHARE=k.get('share', 0)); first = s.v[1] if f or k.get('share') else out
+            f = k.get('radius', 0); D.update(METHOD=9, SAMPLES=k['n'], SHARE=k.get('share', 0), WIDE=k.get('wide', 0), FIRST=k.get('first', 0)); first = s.v[1] if f or k.get('share') else out
             s.go(e, s.kernel('shadow', 'csRays', **D), size, mo, tlas=s.tlas, pat=W.pat, blue=s.blue, outV=first, outD=s.D[0], **s.surf)
-            if k.get('share'): s.shares(e, out, mo, k.get('more', 0.), W.pat, k.get('own', 16))
+            if k.get('share'): s.shares(e, out, mo, k.get('more', 0.), W.pat, k.get('own', 16), wide=k.get('wide', 0), keen=k.get('keen', 1.), keenw=k.get('keenw', k.get('keen', 1.)))
             if f:
                 F = dict(MAPSIZE=1, METHOD=9, RADIUS=f, MAXR=float(k.get('maxr', 32)), WIDTHSTEP=k.get('widthstep', 3)); s.go(e, s.kernel('shadow', 'csWidth', **F), size, mo, inD=s.D[0], outD=s.D[1], **s.surf)
                 ps = k.get('passes', 1); t = [s.v[1], s.v[2]]
                 for i in range(2 * ps): s.go(e, s.kernel('shadow', 'csFilter', **F), size, {**mo, 'pass': i % 2}, inV=t[i % 2], inD=s.D[1], outV=out if i == 2 * ps - 1 else t[1 - i % 2], **s.surf)
 
-    def shares(s, e, out, mo, more=0., pat=None, own=16):
-        F = dict(MAPSIZE=1, METHOD=9, SHARE=4); k = s.kernel('shadow', 'csGatherShares', **F); z = (s.w, s.h)
-        if not hasattr(s, 'tw'): s.tw = s.tex(FM.rgba16_float, w=(s.w + 3) // 4, h=(s.h + 3) // 4)
-        s.go(e, s.kernel('shadow', 'csBlockWidth', **F), (s.tw.width, s.tw.height), mo, inV=s.v[1], inD=s.D[0], outW=s.tw, tK=s.tK)
-        if more: s.go(e, s.kernel('shadow', 'csMore', LEAST=more, OWN=own, **F), z, mo, inW=s.tw, addV=s.v[1], tK=s.tK, tlas=s.tlas, pat=pat, **s.surf)
-        s.go(e, k, z, {**mo, 'pass': 0}, inV=s.v[1], inW=s.tw, outV=s.v[2], tK=s.tK, **s.surf); s.go(e, k, z, {**mo, 'pass': 1}, inV=s.v[2], inW=s.tw, outV=out, tK=s.tK, **s.surf)
+    def shares(s, e, out, mo, more=0., pat=None, own=16, wide=0, keen=1., keenw=1., sky=0):
+        """Evens out the shares of the lamp's points, in place in v[1], on the tiles that hold an edge; then `out` gets a copy unless it is v[1] itself."""
+        F = dict(MAPSIZE=1, METHOD=9, SHARE=4); z = (s.w, s.h); tn = ((s.w + 7) // 8, (s.h + 7) // 8); cap = tn[0] * tn[1]
+        if not hasattr(s, 'tw'):
+            s.tw = s.tex(FM.rgba16_float, w=(s.w + 3) // 4, h=(s.h + 3) // 4); s.targs = s.d.create_buffer(size=32, struct_size=4, usage=U.unordered_access | U.shader_resource | U.indirect_argument | U.copy_source); s.tlist = s.d.create_buffer(size=8 * cap, struct_size=4, usage=U.unordered_access | U.shader_resource)
+        s.go(e, s.kernel('shadow', 'csBlockWidth', **F), (s.tw.width, s.tw.height), mo, inV=s.v[1], inD=s.D[0], outW=s.tw, tC=s.tC)
+        s.go(e, s.kernel('shadow', 'csTilesZero', **F), (1,), mo, tileArgs=s.targs); s.go(e, s.kernel('shadow', 'csTiles', **F), tn, mo, inW=s.tw, tileArgs=s.targs, tileOut=s.tlist); F.update(TILED=1, WIDE=wide, KEEN=keen, KEENW=keenw)
+        if os.environ.get('TELL'): F['TELL'] = 1
+        k = s.kernel('shadow', 'csGatherShares', **F)
+        if more: s.go(e, s.kernel('shadow', 'csMore', LEAST=more, OWN=own, SKY=sky, GLASS=int(s.glassA > 0), GLASSALPHA=s.glassA, **F), (s.targs, 0), {**mo, 'n': 0}, inW=s.tw, addV=s.v[1], tK=s.tK, tlas=s.tlasA if sky else s.tlas, pat=pat, tileIn=s.tlist, **s.surf)
+        s.go(e, k, (s.targs, 16), {**mo, 'pass': 0, 'n': cap}, inV=s.v[1], inW=s.tw, outV=s.v[2], tK=s.tK, tileIn=s.tlist, **s.surf); s.go(e, k, (s.targs, 0), {**mo, 'pass': 1, 'n': 0}, inV=s.v[2], inW=s.tw, outV=s.v[1], tK=s.tK, tileIn=s.tlist, **s.surf)
+        if out is not s.v[1]: [e.copy_texture(out, q, 0, [0, 0, 0], s.v[1], q, 0, [0, 0, 0]) for q in range(4)]
     def shade(s, e, vis, out, flags=0): s.go(e, s.kernel('picture', 'csShade'), (s.w, s.h), dict(flags=flags, moment=s.vm), tVis=vis, tAmb=s.amb, outA=out, tP=s.tP, tG=s.tG, tN=s.tN, tC=s.tC)
 
     def picture(s, t, ways, shutter=0., spp=1024, views=None, flags=0, amb=256, raw=False):
@@ -323,10 +376,11 @@ def save(p, a):
 
 
 WAYS = {
+    'sky4h': Way('sky4h', 'skyrays', n=4, w=.5), 'sky4w': Way('sky4w', 'skyrays', n=4, w=2.), **{f'sky{n}': Way(f'sky{n}', 'skyrays', n=n) for n in (1, 2, 4)}, **{f'skym{n}': Way(f'skym{n}', 'skymaps', n=n, size=1024) for n in (32, 64, 128)}, 'skym64h': Way('skym64h', 'skymaps', n=64, size=2048), 'gtao': Way('gtao', 'screen', slices=32, steps=32), 'gtao2': Way('gtao2', 'screen', slices=2, steps=8),
     'again': Way('again', 'exact', spp=1024),
     'A': Way('A', 'filter', search=16, taps=32), 'Ap': Way('Ap', 'filter', search=16, taps=32, plane=1, BIAS=.3), 'Ah': Way('Ah', 'filter', search=32, taps=64, plane=1, BIAS=.3, map=4096), 'At': Way('At', 'filter', search=16, taps=32, turn=1),
     'B': Way('B', 'rays', n=1, radius=8, maxr=32, passes=1), 'C': Way('C', 'rays', n=4, radius=3, maxr=12), 'B0': Way('B0', 'rays', n=1), 'C0': Way('C0', 'rays', n=4),
-    **{f'D{n}': Way(f'D{n}', 'points', n=n) for n in (4, 8, 16, 32, 64)}, **{f'P{n}': Way(f'P{n}', 'points', n=n, plane=1, BIAS=.3) for n in (8, 16, 32, 64)}, **{f'E{n}': Way(f'E{n}', 'points', n=n, plane=1, BIAS=.3, early=8) for n in (16, 32, 64)}, **{f'W{n}{x}': Way(f'W{n}{x}', 'points', n=n, plane=1, BIAS=.3, early=8, WIDEN=c / n**.5) for n in (16, 32, 64) for x, c in (('a', .5), ('b', 1.), ('c', 2.))}, **{f'X{n}': Way(f'X{n}', 'points', n=n, plane=1, BIAS=.3, early=8, WIDEN=1 / n**.5, atlas=1) for n in (16, 64)}, **{f'Y{n}': Way(f'Y{n}', 'points', n=n, plane=1, BIAS=.3, atlas=1) for n in (16, 64)}, **{f'I{n}': Way(f'I{n}', 'rays', n=n, share=4) for n in (1, 2, 4)}, 'M4': Way('M4', 'rays', n=4, share=4, more=.5), 'M4h': Way('M4h', 'rays', n=4, share=4, more=.8), 'M4b': Way('M4b', 'rays', n=4, share=4, more=.5, own=32), 'M2': Way('M2', 'rays', n=2, share=4, more=.5), 'M8': Way('M8', 'rays', n=4, share=4, more=.5, own=8), 'I8': Way('I8', 'rays', n=8, share=2), **{f'J{t}': Way(f'J{t}', 'points', n=16 * t, taps=t, share=4, plane=1, BIAS=.3) for t in (1, 2, 4)}, 'K1': Way('K1', 'points', n=16, taps=1, share=4, plane=1, BIAS=.3, atlas=1), 'K4': Way('K4', 'points', n=64, taps=4, share=4, plane=1, BIAS=.3, atlas=1), 'K44': Way('K44', 'points', n=16, taps=4, share=2, plane=1, BIAS=.3, atlas=1), **{f'F{n}': Way(f'F{n}', 'points', n=n, map=8192, mips=5) for n in (8, 16)}, **{f'S{n}': Way(f'S{n}', 'points', n=n, search=8) for n in (8, 16, 32, 64)},
+    **{f'D{n}': Way(f'D{n}', 'points', n=n) for n in (4, 8, 16, 32, 64)}, **{f'P{n}': Way(f'P{n}', 'points', n=n, plane=1, BIAS=.3) for n in (8, 16, 32, 64)}, **{f'E{n}': Way(f'E{n}', 'points', n=n, plane=1, BIAS=.3, early=8) for n in (16, 32, 64)}, **{f'W{n}{x}': Way(f'W{n}{x}', 'points', n=n, plane=1, BIAS=.3, early=8, WIDEN=c / n**.5) for n in (16, 32, 64) for x, c in (('a', .5), ('b', 1.), ('c', 2.))}, **{f'X{n}': Way(f'X{n}', 'points', n=n, plane=1, BIAS=.3, early=8, WIDEN=1 / n**.5, atlas=1) for n in (16, 64)}, **{f'Y{n}': Way(f'Y{n}', 'points', n=n, plane=1, BIAS=.3, atlas=1) for n in (16, 64)}, **{f'I{n}': Way(f'I{n}', 'rays', n=n, share=4) for n in (1, 2, 4)}, 'M4': Way('M4', 'rays', n=4, share=4, more=.5), 'M4h': Way('M4h', 'rays', n=4, share=4, more=.8), 'M4b': Way('M4b', 'rays', n=4, share=4, more=.5, own=32), 'N4': Way('N4', 'rays', n=4, share=4, more=.5, wide=1), 'N2': Way('N2', 'rays', n=2, share=4, more=.5, wide=1), 'N4h': Way('N4h', 'rays', n=4, share=4, more=.8, wide=1), 'N1': Way('N1', 'rays', n=1, share=4, more=.5, wide=1), 'Q4f': Way('Q4f', 'rays', n=4, share=4, more=.5, wide=1, keen=.5, first=1), 'Q4x': Way('Q4x', 'rays', n=4, share=4, more=.5, wide=1, keen=.5, own=32), **{f'{x}{n}': Way(f'{x}{n}', 'rays', n=n, share=4, more=.5, wide=1, keen=q, keenw=r) for n in (1, 2, 4) for x, q, r in (('O', .7, .7), ('Q', .5, .5), ('R', .5, 1.), ('T', .35, .7))}, 'M2': Way('M2', 'rays', n=2, share=4, more=.5), 'M8': Way('M8', 'rays', n=4, share=4, more=.5, own=8), 'I8': Way('I8', 'rays', n=8, share=2), **{f'J{t}': Way(f'J{t}', 'points', n=16 * t, taps=t, share=4, plane=1, BIAS=.3) for t in (1, 2, 4)}, 'K1': Way('K1', 'points', n=16, taps=1, share=4, plane=1, BIAS=.3, atlas=1), 'K4': Way('K4', 'points', n=64, taps=4, share=4, plane=1, BIAS=.3, atlas=1), 'K44': Way('K44', 'points', n=16, taps=4, share=2, plane=1, BIAS=.3, atlas=1), **{f'F{n}': Way(f'F{n}', 'points', n=n, map=8192, mips=5) for n in (8, 16)}, **{f'S{n}': Way(f'S{n}', 'points', n=n, search=8) for n in (8, 16, 32, 64)},
 }
 if __name__ == '__main__':
     import time

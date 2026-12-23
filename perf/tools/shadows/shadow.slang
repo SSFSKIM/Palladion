@@ -76,10 +76,20 @@ StructuredBuffer<Pat> pat;
 #ifndef SHARE
 #define SHARE 0
 #endif
+#ifndef WIDE
+#define WIDE 0
+#endif
+#ifndef KEEN  // how large a part of an edge the filter may reach over
+#define KEEN 1.0
+#endif
+#ifndef KEENW
+#define KEENW KEEN
+#endif
 // A pixel's share of the lamp's points: neighbours hold the others, so that any window of SHARE by SHARE pixels holds every point once.
 uint share(uint2 p) {
 #if SHARE == 4
-    return ((p.x & 1) | (p.y & 1) << 1) | ((p.x >> 1 & 1) | (p.y >> 1 & 1) << 1) << 2;
+    uint k = ((p.x & 1) | (p.y & 1) << 1) | ((p.x >> 1 & 1) | (p.y >> 1 & 1) << 1) << 2;
+    return WIDE ? k + 16 * ((p.x >> 2 & 1) | (p.y >> 2 & 1) << 1) : k;  // the runs of 16 shares hold points of the same cells of the lamp
 #elif SHARE == 2
     return (p.x & 1) | (p.y & 1) << 1;
 #else
@@ -253,6 +263,25 @@ void csMaps(uint3 i : SV_DispatchThreadID) {
 void csNothing(uint3 i : SV_DispatchThreadID) { uint n = tC[i.xy]; for (uint k = 0; k < n; ++k) { Surf s = surf(i.xy, k); outV[uint3(i.xy, k)] = float4(s.p + s.g + s.n + s.dx + s.dy, 1); } }
 
 // ---- rays
+#ifndef FIRST
+#define FIRST 0
+#endif
+#ifndef SKY
+#define SKY 0
+#endif
+#ifndef SKYWIDE
+#define SKYWIDE 1.0
+#endif
+#ifndef SKYLIFT
+#define SKYLIFT 0.3
+#endif
+#ifndef SLICES
+#define SLICES 2
+#define STEPS 8
+#endif
+#ifndef PATS
+#define PATS 0
+#endif
 Texture2DArray<float4> inV, inD;
 RaytracingAccelerationStructure tlas;
 StructuredBuffer<float> triAlpha;
@@ -260,14 +289,58 @@ float ray(float3 o, float3 d, float far, uint mask, out float hit) {
     RayDesc r; r.Origin = o; r.Direction = d; r.TMin = 0; r.TMax = far; hit = 0;
 #if GLASS
     RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q; q.TraceRayInline(tlas, RAY_FLAG_NONE, mask, r); float v = 1;
-    while (q.Proceed()) { if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) v *= 1 - GLASSALPHA; }
+    while (q.Proceed()) { if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) { v *= 1 - GLASSALPHA; hit = max(hit, q.CandidateTriangleRayT()); } }  // the light left is the product over the layers, in any order
     if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) { hit = q.CommittedRayT(); return 0; } return v;
 #else
-    RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES | RAY_FLAG_FORCE_OPAQUE> q; q.TraceRayInline(tlas, RAY_FLAG_NONE, mask, r); q.Proceed();
+    RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES | RAY_FLAG_FORCE_OPAQUE> q; q.TraceRayInline(tlas, FIRST ? RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH : RAY_FLAG_NONE, mask, r); q.Proceed();
     if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) { hit = q.CommittedRayT(); return 0; } return 1;
 #endif
 }
 float lift(Surf s) { return 5e-4 + s.z * 1e-4; }
+// The sky and the fill from one ray of the half sphere over a surface, by the cosine: x: the sky is seen; y: how far the way is free, up to the reach. hit: 0 where nothing is met.
+float2 skyRay(Surf s, float3 p, float3 t, float3 b, float2 u, uint mask, out float hit) {
+    float r = sqrt(u.x), f = 2 * kPi * u.y; float3 d = normalize(t * (r * cos(f)) + b * (r * sin(f)) + s.n * sqrt(1 - u.x)); float v = ray(p + s.g * lift(s), d, 1e4, mask, hit);
+    return float2(v, v > 0 || hit > P.fill.w ? 1 : hit / P.fill.w * .5);
+}
+[shader("compute")][numthreads(8, 8, 1)]
+void csSkyRays(uint3 i : SV_DispatchThreadID) {
+    uint n = tC[i.xy];
+    for (uint k = 0; k < n; ++k) {
+        Surf s = surf(i.xy, k); float3 t, b; basis(s.n, t, b); float2 o = 0, wide = 0, nb = 0;
+        for (uint q = 0; q < SAMPLES; ++q) { Pat a = pat[share(i.xy) * SAMPLES + q]; float hit; o += skyRay(s, s.p + s.dx * a.px.x + s.dy * a.px.y, t, b, a.lamp * .5 + .5, 1u << P.moment, hit); if (hit > 0) { wide += float2(1, hit < P.fill.w ? 1 : 0) * hit; nb += float2(1, hit < P.fill.w ? 1 : 0); } }
+        outV[uint3(i.xy, k)] = float4(o / SAMPLES, 1, 0); outD[uint3(i.xy, k)] = float4(wide / max(nb, 1) * SKYWIDE, 0, 0);
+    }
+}
+// The sky from maps of many directions, one a layer: each a sun of its own.
+StructuredBuffer<Lamp> dirs;
+[shader("compute")][numthreads(8, 8, 1)]
+void csSkyMaps(uint3 i : SV_DispatchThreadID) {
+    uint n = tC[i.xy];
+    for (uint k = 0; k < n; ++k) {
+        Surf s = surf(i.xy, k); float num = 0, den = 0;
+        for (uint j = 0; j < P.n; ++j) {
+            Lamp L = dirs[j]; float c = -dot(s.n, L.w.xyz); if (c <= 0) continue; den += c; float3 gl = float3(dot(s.g, L.u.xyz), dot(s.g, L.v.xyz), dot(s.g, L.w.xyz)); if (gl.z >= 0) continue;
+            float3 q = toLamp(L, s.p + s.g * (lift(s) + L.fit.z * 2 / kMap * SKYLIFT)); float texel = 2 * L.fit.z / kMap; float lod = log2(max(max(length(s.dx), length(s.dy)) / texel, 1)); float near = 0; num += c * arrivesPlane(L, mapXY(L, q, 0), q.z, 0, gl, j, j, lod, near);
+        }
+        outV[uint3(i.xy, k)] = float4(den > 0 ? num / den * (1 + s.n.z) * .5 : 0, 1, 1, 0);  // under the horizon there is ground
+    }
+}
+// What the picture's own depth can tell, for comparing: horizons in SLICES directions, STEPS places to each side, up to the reach.
+[shader("compute")][numthreads(8, 8, 1)]
+void csSkyScreen(uint3 i : SV_DispatchThreadID) {
+    uint n = tC[i.xy]; float turn = blue[i.xy & 63].x, off = blue[i.xy & 63].y;
+    for (uint k = 0; k < n; ++k) {
+        Surf s = surf(i.xy, k); float3 v = normalize(P.eye.xyz - s.p); float o = 0; float R = P.fill.w; float rpx = min(R / (2 * P.ry.w / P.size.y * s.z), P.size.y * .5);
+        for (uint a = 0; a < SLICES; ++a) {
+            float f = (a + turn) / SLICES * kPi; float2 dir = float2(cos(f), sin(f)); float3 dw = P.rx.xyz * dir.x - P.ry.xyz * dir.y; float3 ax = normalize(cross(dw, v)), pd = normalize(dw - v * dot(dw, v)); float3 pn = s.n - ax * dot(s.n, ax); float pl = max(length(pn), 1e-5); float g = sign(dot(pd, pn)) * acos(clamp(dot(pn, v) / pl, -1, 1)); float2 h;
+            for (int sd = 0; sd < 2; ++sd) { float sg = sd == 0 ? -1 : 1; float best = -1; for (uint t = 0; t < STEPS; ++t) { float x = (t + off) / STEPS; int2 q = int2(float2(i.xy) + .5 + dir * sg * (1 + x * x * rpx)); if (any(q < 0) || any(q >= int2(P.size)) || tC[q] == 0) continue; float3 e = tP[uint3(q, 0)].xyz - s.p; float l = length(e); if (l < 1e-5) continue; float fall = saturate(2 - 2 * l / R); best = max(best, lerp(-1, dot(e, v) / l, fall)); }
+                h[sd] = sg * acos(clamp(best, -1, 1)); }
+            h.x = g + max(h.x - g, -kPi / 2); h.y = g + min(h.y - g, kPi / 2);
+            o += pl * .25 * ((-cos(2 * h.x - g) + cos(g) + 2 * h.x * sin(g)) + (-cos(2 * h.y - g) + cos(g) + 2 * h.y * sin(g)));
+        }
+        o = saturate(o / SLICES); outV[uint3(i.xy, k)] = float4(o, o, 1, 0);
+    }
+}
 // SAMPLES rays a pixel, a surface and a lamp. outV: what arrives; outD: how wide the edge is at the receiver, in metres, by the blockers met.
 [shader("compute")][numthreads(8, 8, 1)]
 void csRays(uint3 i : SV_DispatchThreadID) {
@@ -279,13 +352,13 @@ void csRays(uint3 i : SV_DispatchThreadID) {
             for (uint t = 0; t < SAMPLES; ++t) {
                 
 #if SHARE
-                Pat a = pat[share(i.xy) * SAMPLES + t]; float2 u = a.lamp * .5 + .5, f = a.px; uint m = uint(a.more.x * 8);
+                Pat a = pat[share(i.xy) * SAMPLES + t + P.flags * PATS]; float2 u = a.lamp * .5 + .5, f = a.px; uint m = uint(a.more.x * 8);
 #else
                 float2 u = frac(pat[t].lamp * .5 + .5 + b.xy + j * float2(.754878, .569840)); float2 f = frac(pat[t].px + .5 + b.zw + j * float2(.819173, .671044)) - .5; uint m = uint(frac(pat[t].more.x + b2.x + j * .618034) * 8);
 #endif
                 float3 p = s.p + s.dx * f.x + s.dy * f.y; if (g != 0) p = carry(p, g, P.moment, m);
                 float dist, w; float3 d = towards(L, p, lampPoint(L, u), s.n, dist, w); if (w <= 0) continue; float hit; float v = ray(p + s.g * lift(s), d, dist - .001, 1u << m, hit); num += w * v; den += w;
-                if (v == 0) { wide += L.at.w > 0 ? hit * L.u.w * 2 : max(L.u.w, L.v.w) * 2 * hit / max(dist - hit, .05); nb++; }
+                if (hit > 0) { wide += L.at.w > 0 ? hit * L.u.w * 2 : max(L.u.w, L.v.w) * 2 * hit / max(dist - hit, .05); nb++; }
             }
             o[j] = den > 0 ? num / den : 1; e[j] = nb > 0 ? wide / nb : 0;
         }
@@ -340,8 +413,29 @@ RWTexture2D<float4> outW;
 Texture2D<float4> inW;
 [shader("compute")][numthreads(8, 8, 1)]
 void csBlockWidth(uint3 i : SV_DispatchThreadID) {
-    float4 a = 0, c = 0, most = 0; for (uint y = 0; y < 4; ++y) for (uint x = 0; x < 4; ++x) { uint2 q = i.xy * 4 + uint2(x, y); uint n = any(q >= P.size) ? 0 : tK[uint3(q, 0)].y >> 28; for (uint k = 0; k < n; ++k) { float4 d = inD[uint3(q, k)]; most = max(most, inV[uint3(q, k)]); float4 h = select(d > 0, 1, 0); a += d * h; c += h; } }
-    outW[i.xy] = select(most > 0, a / max(c, 1), 0);  // nothing to even out where all is lit, or all dark
+    float4 a = 0, c = 0, most = 0, least = 1; for (uint y = 0; y < 4; ++y) for (uint x = 0; x < 4; ++x) { uint2 q = i.xy * 4 + uint2(x, y); uint n = any(q >= P.size) ? 0 : tC[q]; for (uint k = 0; k < n; ++k) { float4 d = inD[uint3(q, k)]; float4 v = inV[uint3(q, k)]; most = max(most, v); least = min(least, v); float4 h = select(d > 0, 1, 0); a += d * h; c += h; } }
+    outW[i.xy] = select(most - least > 2e-3, a / max(c, 1), 0);  // nothing to even out where all rays agree
+}
+// The tiles of 8 x 8 pixels that hold an edge, and those the pass across must also do for the pass down: everything else keeps what its own rays said.
+RWStructuredBuffer<uint> tileArgs, tileOut;
+StructuredBuffer<uint> tileIn;
+[shader("compute")][numthreads(1, 1, 1)]
+void csTilesZero(uint3 i : SV_DispatchThreadID) { for (uint k = 0; k < 8; ++k) tileArgs[k] = (k & 3) == 0 ? 0 : 1; }
+[shader("compute")][numthreads(8, 8, 1)]
+void csTiles(uint3 i : SV_DispatchThreadID) {
+    uint2 tn = (P.size + 7) / 8; if (any(i.xy >= tn)) return; int2 b = int2(i.xy) * 2, lim = int2((P.size + 3) / 4) - 1; bool here = false, near = false;
+    for (int y = -3; y <= 4; ++y) for (int x = -1; x <= 2; ++x) if (any(inW[clamp(b + int2(x, y), 0, lim)] > 0)) { near = true; if (y >= -1 && y <= 2) here = true; }
+    uint o; uint id = i.x | i.y << 16, cap = tn.x * tn.y; if (here) { InterlockedAdd(tileArgs[0], 1, o); tileOut[o] = id; } if (near) { InterlockedAdd(tileArgs[4], 1, o); tileOut[cap + o] = id; }
+}
+#ifndef TILED
+#define TILED 0
+#endif
+uint2 pixelOf(uint3 i, uint3 g, uint3 l) {
+#if TILED
+    uint t = tileIn[g.x + P.n]; return uint2(t & 0xffff, t >> 16) * 8 + l.xy;
+#else
+    return i.xy;
+#endif
 }
 float4 widthAt(int2 p) {
     float4 wd = 0, wc = 0; int2 t = (p - 2) >> 2; for (int y = 0; y < 2; ++y) for (int x = 0; x < 2; ++x) { int2 q = clamp(t + int2(x, y), 0, (int2(P.size) + 3) / 4 - 1); float2 d = 1 - abs((float2(p) + .5) / 4 - (float2(q) + .5)); float4 v = inW[q], g = max(d.x * d.y, 1e-3) * select(v > 0, 1, 0); wd += v * g; wc += g; } return wd / max(wc, 1e-6);
@@ -349,32 +443,46 @@ float4 widthAt(int2 p) {
 // Where too few neighbours lie on a surface to complete the lamp's points, or the edge is too narrow to share them, the pixel asks more itself.
 RWTexture2DArray<float4> addV;
 [shader("compute")][numthreads(8, 8, 1)]
-void csMore(uint3 i : SV_DispatchThreadID) {
-    float4 wd = widthAt(i.xy); if (!any(wd > 0)) return; uint n = tK[uint3(i.xy, 0)].y >> 28;
+void csMore(uint3 id : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
+    uint2 i = pixelOf(id, gid, lid); if (any(i >= P.size)) return;
+    float4 wd = widthAt(i); if (!any(wd > 0)) return; uint n = tK[uint3(i, 0)].y >> 28;
     for (uint k = 0; k < n; ++k) {
-        Surf s = surf(i.xy, k); Near m = near(s); float4 cover = 1;
-        for (uint ax = 0; ax < 2; ++ax) { int2 dir = ax == 0 ? int2(1, 0) : int2(0, 1); float px = length(ax == 0 ? s.dx : s.dy); float4 five = saturate(wd / px * .5 - 1), three = saturate(wd / px - .5), W = 2;
-            for (int x = -2; x <= 2; ++x) { if (x == 0) continue; int2 q = int2(i.xy) + dir * x; if (any(q < 0) || any(q >= int2(P.size))) continue; float w; if (match(m, q, w) < 4) W += w * (abs(x) == 1 ? three * (1 + five) : five); } cover *= W / 8; }
-        float4 v = addV[uint3(i.xy, k)]; uint g = G[F[s.tri * 3]]; bool did = false;
+        Surf s = surf(i, k); Near m = near(s); float4 cover = 1;
+        for (uint ax = 0; ax < 2; ++ax) { int2 dir = ax == 0 ? int2(1, 0) : int2(0, 1); float px = length(ax == 0 ? s.dx : s.dy); float4 five = saturate(wd / px * (.5 * KEEN) - 1), three = saturate(wd / px * KEEN - .5), W = 2;
+            for (int x = -2; x <= 2; ++x) { if (x == 0) continue; int2 q = int2(i) + dir * x; if (any(q < 0) || any(q >= int2(P.size))) continue; float w; if (match(m, q, w) < 4) W += w * (abs(x) == 1 ? three * (1 + five) : five); } cover *= W / 8; }
+        float4 v = addV[uint3(i, k)]; uint g = G[F[s.tri * 3]]; bool did = false;
+#if SKY
+        if (any(wd.xy > 0 && cover.xy < LEAST)) { did = true; float3 t, b; basis(s.n, t, b); float2 o = 0; for (uint q = 0; q < OWN; ++q) { Pat a = pat[q]; float hit; o += skyRay(s, s.p + s.dx * a.px.x + s.dy * a.px.y, t, b, a.lamp * .5 + .5, 1u << P.moment, hit); } v.xy = o / OWN; }
+#else
         for (uint j = 0; j < P.lamps; ++j) { Lamp L = lamps[j]; if (wd[j] <= 0 || cover[j] >= LEAST || !faces(L, s)) continue; did = true;
             float num = 0, den = 0;
             for (uint t = 0; t < OWN; ++t) { Pat a = pat[t];  // the same points for every such pixel: neighbours with other points would leave a pattern of dots
                 float3 p = s.p + s.dx * a.px.x + s.dy * a.px.y; uint mo = uint(a.more.x * 8); if (g != 0) p = carry(p, g, P.moment, mo); float dist, w; float3 d = towards(L, p, lampPoint(L, a.lamp * .5 + .5), s.n, dist, w); if (w <= 0) continue; float hit; num += w * ray(p + s.g * lift(s), d, dist - .001, 1u << mo, hit); den += w; }
             v[j] = den > 0 ? num / den : 1; }
-        if (did) { v.w = 2; addV[uint3(i.xy, k)] = v; }
+#endif
+        if (did) { v.w = 2; addV[uint3(i, k)] = v; }
+#ifdef TELL
+        else { float lo = 1; for (uint j = 0; j < P.lamps; ++j) if (wd[j] > 0) lo = min(lo, cover[j]); v.w = .9 * lo; addV[uint3(i, k)] = v; }
+#endif
     }
 }
 // 1 2 2 2 1 across and down for shares of 4 x 4, 1 2 1 where the edge is narrow: every share weighs the same, so an even light leaves no pattern.
 [shader("compute")][numthreads(8, 8, 1)]
-void csGatherShares(uint3 i : SV_DispatchThreadID) {
-    uint n = tK[uint3(i.xy, 0)].y >> 28; int2 dir = P.pass == 0 ? int2(1, 0) : int2(0, 1); float4 wd = widthAt(i.xy);
-    if (!any(wd > 0)) { for (uint k = 0; k < n; ++k) outV[uint3(i.xy, k)] = inV[uint3(i.xy, k)]; return; }
+void csGatherShares(uint3 id : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
+    uint2 i = pixelOf(id, gid, lid); if (any(i >= P.size)) return;
+    uint n = tK[uint3(i, 0)].y >> 28; int2 dir = P.pass == 0 ? int2(1, 0) : int2(0, 1); float4 wd = widthAt(i);
+    if (!any(wd > 0)) { for (uint k = 0; k < n; ++k) outV[uint3(i, k)] = inV[uint3(i, k)]; return; }
     for (uint k = 0; k < n; ++k) {
-        float4 v0 = inV[uint3(i.xy, k)]; if (v0.w > 1.5) { outV[uint3(i.xy, k)] = v0; continue; }  // it has asked for itself
-        Surf s = surf(i.xy, k); Near m = near(s); float px = length(P.pass == 0 ? s.dx : s.dy); float4 five = saturate(wd / px * .5 - 1), three = saturate(wd / px - .5);
+        float4 v0 = inV[uint3(i, k)]; if (v0.w > 1.5) { outV[uint3(i, k)] = v0; continue; }  // it has asked for itself
+        Surf s = surf(i, k); Near m = near(s); float px = length(P.pass == 0 ? s.dx : s.dy); float4 five = saturate(wd / px * (.5 * KEEN) - 1), three = saturate(wd / px * KEEN - .5);
+        float4 nine = WIDE ? saturate(wd / px * (.125 * KEENW) - 1) : 0; int reach = any(nine > 0) ? 4 : 2;  // wide edges: 1 2 2 2 2 2 2 2 1, every one of 8 x 8 shares the same
         float4 sum = v0 * 2, W = 2;
-        for (int x = -2; x <= 2; ++x) { if (x == 0) continue; int2 q = int2(i.xy) + dir * x; if (any(q < 0) || any(q >= int2(P.size))) continue; float w; uint j = match(m, q, w); if (j == 4) continue; float4 g = w * (abs(x) == 1 ? three * (1 + five) : five); sum += inV[uint3(q, j)] * g; W += g; }
-        sum /= W; sum.w = 1; outV[uint3(i.xy, k)] = sum;
+        for (int x = -reach; x <= reach; ++x) { if (x == 0) continue; int2 q = int2(i) + dir * x; if (any(q < 0) || any(q >= int2(P.size))) continue; float w; uint j = match(m, q, w); if (j == 4) continue; int a = abs(x); float4 g = w * (a == 1 ? three * (1 + five) : a == 2 ? five * (1 + nine) : a == 3 ? 2 * nine : nine); sum += inV[uint3(q, j)] * g; W += g; }
+        sum /= W; sum.w = 1;
+#ifdef TELL
+        sum.w = v0.w;
+#endif
+        outV[uint3(i, k)] = sum;
     }
 }
 
