@@ -63,6 +63,7 @@ class BaseValues {
   /// not outlive this, unless room was reserved.
   ValueSource& set(std::size_t property);
   void reserve(std::size_t n) { set_.reserve(n); }
+  std::size_t bytes() const { return set_.capacity() * sizeof(ValueSource); }  // of heap
 
  private:
   using Unset = std::array<ValueSource, kPropertyCount>;
