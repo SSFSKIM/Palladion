@@ -661,9 +661,11 @@ std::unique_ptr<TraceDevice> TraceDevice::create(DeviceClass cls, const DeviceOp
     return create(cls, factsFor(cls), options);
 }
 
-std::unique_ptr<TraceDevice> TraceDevice::create(DeviceClass cls, const DeviceFacts& facts, const DeviceOptions& options) {
+std::unique_ptr<TraceDevice> TraceDevice::create(DeviceClass cls, const DeviceFacts& facts, const DeviceOptions& options,
+                                                 std::optional<uint64_t> systemBudget) {
     auto b = std::make_unique<Backend>();
     b->facts_ = facts;
+    b->systemBudget = systemBudget, b->tellsBudget = systemBudget.has_value();
     std::unique_ptr<TraceDevice> t(new TraceDevice);
     t->backend_ = b.get();
     std::string error;
