@@ -485,6 +485,8 @@ TEST(Turns, AMasterThatAllowsPicturesWaitsForNoEdit) {
   q.ask(kMaster, "chunk", "a4");
   std::this_thread::sleep_for(50ms);
   EXPECT_FALSE(q.started("a4"));
+  q.do_at_once(6, "film", "a6");  // which does not hold up the one behind it
+  EXPECT_FALSE(q.started("a4"));
   q.beside = pd::Beside::No;
   q.ask(5, "film", "a5");
   std::this_thread::sleep_for(50ms);

@@ -305,7 +305,7 @@ SteadyClock::time_point JobQueue::edits_until_locked() const {
 std::deque<QueuedJob>::iterator JobQueue::next_locked(const Worker& worker, SteadyClock::time_point now,
                                                       std::optional<SteadyClock::time_point>& again) {
   if (std::ranges::any_of(workers_, [](const Worker& w) { return !w.free() && w.alone; })) return queue_.end();
-  auto patient = queue_.end(), other = queue_.end();  // the first of each in this lane
+  auto patient = queue_.end(), beside = queue_.end(), other = queue_.end();  // the first of each in this lane
   for (auto it = queue_.begin(); it != queue_.end(); ++it) {
     const Lane lane = lane_locked(*it);
     if (lane == Lane::Alone) {
@@ -314,7 +314,9 @@ std::deque<QueuedJob>::iterator JobQueue::next_locked(const Worker& worker, Stea
       return first && std::ranges::all_of(workers_, &Worker::free) ? it : queue_.end();
     }
     auto& of = is_patient(*it) ? patient : other;
-    if (lane == worker.lane && of == queue_.end()) of = it;
+    if (lane != worker.lane) continue;
+    if (of == queue_.end()) of = it;
+    if (it->job->patient == Patient::BesidePictures && beside == queue_.end()) beside = it;
   }
   // Nobody tells the queue when pictures begin to go beside the device's job: the pictures' worker looks while one waits.
   if (worker.lane == Lane::Picture && other == queue_.end() &&
@@ -324,9 +326,9 @@ std::deque<QueuedJob>::iterator JobQueue::next_locked(const Worker& worker, Stea
   const auto due = patient->since + turns_.bound;
   if (now >= due) return patient;
   if (other != queue_.end()) return other;
-  if (patient->job->patient == Patient::BesidePictures && pictures_beside() != Beside::No) return patient;
   const auto held = edits_until_locked();
   if (now >= held) return patient;
+  if (beside != queue_.end() && pictures_beside() != Beside::No) return beside;
   again = std::min(held, due);
   return queue_.end();
 }
