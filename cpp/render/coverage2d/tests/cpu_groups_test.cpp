@@ -94,7 +94,7 @@ TEST(CoverageCpuGroups, ALongRowUnderAClipKeepsItsEdges) {
     const auto f = [&](float a, float b) { return std::uniform_real_distribution<float>(a, b)(rng); };
     const auto comb = [&] {
       std::vector<curve::Point> p;
-      for (int k = 0; k < 60; ++k) p.push_back({f(-4, 44), 4 + .5f * float(k) + f(-1, 1)});
+      for (int k = 0; k < 60; ++k) p.push_back({f(-4, 44), 4 + .15f * float(k) + f(-1, 1)});
       return testing::poly(p);
     };
     const auto wedge = [&] { return testing::poly({{f(4, 30), f(-8, 4)}, {f(40, 60), f(-8, 50)}, {f(4, 30), f(36, 50)}}); };
