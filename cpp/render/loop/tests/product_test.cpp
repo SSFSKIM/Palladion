@@ -574,7 +574,8 @@ struct EngineTestPeer {
       Event answer;
       if (!e.takePosted(answer) || answer.kind != Event::Kind::Instantiated) throw std::runtime_error("no answer");
       if (!answer.text.empty() || answer.answer != Answer::Granted) throw std::runtime_error("refused: " + answer.text);
-      if (!i && (asked != n || read != (held ? n : 0))) throw std::runtime_error("not the answers this row is of");
+      // A layer that is kept never reaches the store's ask.
+      if (!i && (asked != (held ? n : 0) || read != asked)) throw std::runtime_error("not the answers this row is of");
       if (!i) hooks.after = [](auto&&...) {};
       if (i) us.push_back(std::chrono::duration<double, std::micro>(t1 - t0).count());
     }
