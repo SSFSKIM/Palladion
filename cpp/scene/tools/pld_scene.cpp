@@ -68,6 +68,9 @@
 //   pld-scene runs <package> [--steps n] [--frames a:b]
 //       The runs of frames the opened scene proves equal (OpenedScene::runs) and what listing them costs, beside a
 //       proof per pair of neighbours (holds_between); exits 1 where the two differ. Untimed figures.
+//   pld-scene layers <package> [--steps n] [--frames a:b]
+//       What the frames keep as pictures while it moves (Worker::describe's `layers`): a line for each stretch of
+//       frames that keep the same, with the draws each picture stands for; and what the choice costs. Untimed figures.
 // Every --steps takes a --shutter-angle beside it: the degrees of the frame the steps cover, 360 (all of it) without.
 #include <algorithm>
 #include <atomic>
@@ -2258,9 +2261,54 @@ int describe_cmd(const Args& a) {
   return 0;
 }
 
+int layers_cmd(const Args& a) {
+  using Clock = std::chrono::steady_clock;
+  const auto ms = [](Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); };
+  if (a.pos.empty()) return 2;
+  ir::Diagnostics d;
+  const auto opened = scene::OpenedScene::open_file(a.pos[0], d);
+  if (!opened) return 1;
+  const auto [first, last0] = frames_of(a);
+  const std::int64_t last = last0 < 0 ? opened->duration() : last0;
+  const eval::Shutter shutter = shutter_of(a);
+  scene::Worker with(opened), without(opened);
+  double cost[2] = {}, once[2] = {}, most = 0;
+  std::string held;
+  std::int64_t from = first;
+  const auto told = [&](std::int64_t to) {
+    if (to > from) std::printf("%6lld-%-6lld %s\n", static_cast<long long>(from), static_cast<long long>(to - 1), held.c_str());
+  };
+  for (std::int64_t f = first; f < last; ++f) {
+    ir::Diagnostics x;
+    const auto t0 = Clock::now();
+    const auto plain = without.describe(f, shutter, x);
+    const double t_plain = ms(t0);
+    const auto t1 = Clock::now();
+    const auto got = with.describe(f, shutter, x, true);
+    const double t_got = ms(t1);
+    if (!plain || !got) return 1;
+    if (f == first) once[0] = t_plain, once[1] = t_got;
+    else cost[0] += t_plain, cost[1] += t_got, most = std::max(most, t_got);
+    std::string now;
+    std::size_t kept = 0, drawn = 0;
+    for (const scene::Draw2* q : got->overlay[0]->draws)
+      if (q->picture && q->picture->soft && q->picture->kept > 0)
+        now += " " + q->picture->soft->hash.hex().substr(0, 8) + ":" + std::to_string(q->picture->soft->content->draws.size()), ++kept;
+      else
+        ++drawn;
+    now = std::to_string(kept) + " kept, " + std::to_string(drawn) + " drawn of " + std::to_string(plain->overlay[0]->draws.size()) + now;
+    if (f > first && now != held) told(f), from = f;
+    held = now;
+  }
+  told(last);
+  const double n = std::max<double>(1, double(last - first - 1));
+  std::printf("ms a frame: %.4f without, %.4f with (the most %.3f); the first frame %.3f and %.3f\n", cost[0] / n, cost[1] / n, most, once[0], once[1]);
+  return 0;
+}
+
 int main(int argc, char** argv) {
   if (argc < 2) {
-    std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open|sheet|cost|threads|describe|reruns|runs|record-form|leaf-table|view-forms ...\n");
+    std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open|sheet|cost|threads|describe|reruns|runs|layers|record-form|leaf-table|view-forms ...\n");
     return 2;
   }
   const std::string cmd = argv[1];
@@ -2281,9 +2329,10 @@ int main(int argc, char** argv) {
   else if (cmd == "describe") rc = describe_cmd(a);
   else if (cmd == "reruns") rc = reruns_cmd(a);
   else if (cmd == "runs") rc = runs_cmd(a);
+  else if (cmd == "layers") rc = layers_cmd(a);
   else if (cmd == "record-form") rc = record_form(a);
   else if (cmd == "leaf-table") rc = leaf_table_cmd(a);
   else if (cmd == "view-forms") rc = view_forms(a);
-  if (rc == 2) std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open|sheet|cost|threads|describe|reruns|runs|record-form|leaf-table|view-forms <package> ...\n");
+  if (rc == 2) std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open|sheet|cost|threads|describe|reruns|runs|layers|record-form|leaf-table|view-forms <package> ...\n");
   return rc;
 }
