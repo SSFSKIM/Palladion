@@ -6,15 +6,15 @@
 Every row is one measurement of one field. The machine's lock is held (`tools/measure --quiet-gpu`) for some rows at a
 time, so that other sessions' runs come between them. A row that met another program's work on
 the CPU (over half a processor), or on the GPU, is taken again and never recorded. DIR/rows.jsonl keeps the rows; a
-second start goes on where the first ended. --table prints what is there as Markdown. Needs the release build of
+second start goes on where the first ended, and a file DIR/stop ends the first after its row. --table prints what is there as Markdown. Needs the release build of
 palladion, palladiond, pld-ir, pld-frame-stages and the SDK's compiled parts.
 
     python     the script: its nodes and its wire (scene.py --wire), its memory
     build      pld-ir build: the package from the wire, its bytes and the build's memory
     cpu        pld-frame-stages cpu: opening, describing, hashing, preparing, on one thread
     rate       the frame loop with no encoder, every picture drawn; its threads, its GPU
-    held       the same with every frame described and prepared before the clock starts
-    passes     the GPU time of each pass, the clocks held at their most
+    held       the same with every frame described and prepared before the clock starts, the GPU's clocks held at their most
+    passes     the GPU time of each pass, the clocks held too
     master     `palladion master` as a user runs it, by a daemon that is up: the first time it sees the package, and again
     preview    `palladion preview` by a daemon that is up: the scene's first picture, and after an edit to one rock
 """
@@ -242,7 +242,7 @@ def one(row: str, spec: str, options: dict, out: Path) -> dict:
     count = int(spec.split(":")[1].split(",")[0])
     if row in ("cpu", "rate", "held", "passes"):
         many = 12 if row == "cpu" else 24 if row == "passes" else 48 if row == "held" else 200
-        clocks = [ROOT / "perf/tools/hold_clocks.sh"] if row == "passes" and LINUX else []
+        clocks = [ROOT / "perf/tools/hold_clocks.sh"] if row in ("held", "passes") and LINUX else []
         with Clocks(row != "cpu") as clock:
             got = json.loads(run([*clocks, BIN / "pld-frame-stages", row, at, 10, many, width, height, steps]))
         got["gpu_mhz"] = clock.middle()
@@ -323,7 +323,7 @@ def inner(keys: list, out: Path, minutes: float) -> int:
     Daemon.__exit__ = last
     begun = time.monotonic()
     for row, spec, options in keys:
-        if time.monotonic() - begun > 60 * minutes:
+        if time.monotonic() - begun > 60 * minutes or (out / "stop").exists():
             break
         if quiet() is None:
             print("debris: other programs use the processors", file=sys.stderr)
@@ -383,7 +383,7 @@ def main() -> int:
         return 0
     keyed = lambda r: (r["row"], r["spec"], tuple(sorted((k, r[k]) for k in ("size", "steps") if k in r and (k == "size" or r["row"] != "build"))))  # noqa: E731
     without = 0  # holds that gave nothing
-    while without < 200:
+    while without < 200 and not (o.out / "stop").exists():
         left = [k for turn in range(o.takes) for k in rows if sum(keyed(r) == k for r in had) <= turn]
         if not left:
             break
