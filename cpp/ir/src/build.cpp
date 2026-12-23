@@ -13,6 +13,7 @@
 #include "palladion/eval/morph_bake.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/resources.h"
+#include "palladion/eval/shaders.h"
 #include "palladion/eval/step_bake.h"
 #include "palladion/eval/time.h"
 #include "palladion/eval/timing.h"
@@ -132,7 +133,8 @@ std::optional<PackageBuild> PackageBuild::from_wire(std::span<const std::uint8_t
     if (count(pkg.entities()) ||
         (baked && (count(baked->solved()) || count(baked->resolved_from()) || count(baked->tracks()) ||
                    count(baked->typeset()) || count(baked->layout()) || count(baked->layout_travel()) ||
-                   count(baked->morphs()) || count(baked->trails()) || count(baked->color_ranges())))) {
+                   count(baked->morphs()) || count(baked->trails()) || count(baked->color_ranges()) ||
+                   count(baked->shaders()) || baked->shader_build()))) {
       invalid(diagnostics, "the wire carries baked results or an entity table, which only the build writes (FD4)");
       return std::nullopt;
     }
@@ -267,6 +269,13 @@ std::optional<BuiltPackage> PackageBuild::finish(Diagnostics& diagnostics) {
                                                  "(ir::bake_stage) finds every one");
     return std::nullopt;
   }
+  // What a shader's source declares is known once it is compiled; the scene is held to it then.
+  for (std::uint32_t i = 0; i < package_->composition->nodes.size(); ++i)
+    if (package_->composition->nodes[i]->kind.AsShader() && eval::baked_shader(view(), i) < 0) {
+      diagnostics.add(code("PACKAGE_INVALID"), "node " + std::to_string(i) + " is a shader that no stage of this build compiled");
+      return std::nullopt;
+    }
+  if (!eval::check_shaders(view(), diagnostics)) return std::nullopt;
   // A Morph draws its bake and nothing else (C3 AD8), and an evaluator takes one without a
   // bake as not baked yet (the bake stage's own packages hold such), so a package closed
   // without one would draw nothing and say nothing.

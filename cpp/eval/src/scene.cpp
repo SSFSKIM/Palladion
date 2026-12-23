@@ -485,6 +485,7 @@ bool Preparer::run() {
 
   if (const S::Vec3* bg = comp_->background()) e_.background = {bg->x(), bg->y(), bg->z()};
   e_.look = comp_->look();
+  e_.effects = comp_->effects() && comp_->effects()->size() > 0;
   if (const S::Vec2* fs = comp_->frame_size()) e_.frame_size = {fs->x(), fs->y()};
   e_.view_group = comp_->view_group();  // a node, or none (validate_expressions' check_view_group)
   // Curves are flattened to 2^-16 of the frame's height, in frame units (0.033 px at
@@ -789,6 +790,8 @@ bool Preparer::node(std::uint32_t i) {
     case S::NodeKind::RadialGradient:
     case S::NodeKind::SoftPicture:
     case S::NodeKind::ImagePaint:
+    case S::NodeKind::Shader:
+    case S::NodeKind::ShaderValue:
       return true;
     case S::NodeKind::Camera:
       p.projection = n.kind_as_Camera()->projection();

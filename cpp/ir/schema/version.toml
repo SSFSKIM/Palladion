@@ -22,6 +22,8 @@
 # 43: pictures as paint: SoftPicture (the blurred picture of a node, by BlurSigma), ImagePaint with its ImageData, a node
 #     that only pictures show (Part.Source), and a Path2D without a source.
 # 44: Composition.sounds (SoundClip): sound effects placed at events of the timeline.
+# 45: shaders the package brings with it: Shader and ShaderValue with ShaderElement and ShaderReach, their source and code
+#     as resources, Composition.effects, Baked.shaders and Baked.shader_build.
 # 47: images on surfaces: Surface.maps (SurfaceMap, SurfaceMapKind) and cut, a mesh's second u, v and its tangents, what
 #     lies past an ImagePaint's edges, and an ImagePaint's own Translation, Angle and Scale.
 version = 47

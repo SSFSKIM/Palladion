@@ -136,6 +136,7 @@ uint64_t textureBytes(const TextureDesc& t) {
         case Format::RGBA16Float:
         case Format::RG32Uint:
         case Format::RG32Float: texel = 8; break;
+        case Format::RGBA32Uint:
         case Format::RGBA32Float: texel = 16; break;
     }
     uint64_t bytes = 0, w = t.width, h = t.height;
@@ -162,6 +163,7 @@ const char* formatName(Format f) {
         case Format::RGBA16Float: return "RGBA16Float";
         case Format::R32Uint: return "R32Uint";
         case Format::RG32Uint: return "RG32Uint";
+        case Format::RGBA32Uint: return "RGBA32Uint";
         case Format::R32Float: return "R32Float";
         case Format::RG32Float: return "RG32Float";
         case Format::RGBA32Float: return "RGBA32Float";

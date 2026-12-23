@@ -46,6 +46,7 @@ enum class Format : uint32_t {
     R32Uint, R32Float, RG32Float, RGBA32Float,
     Depth32Float,
     RG32Uint,
+    RGBA32Uint,
     RGBA8UnormSrgb,  // read as linear light, each texel decoded before it is filtered
 };
 

@@ -750,6 +750,9 @@ struct SceneEvaluator::Impl {
   }
   /// A node paints with a SoftPicture or an ImagePaint, which no FrameSnapshot holds.
   bool pictures = false;
+  /// The scene has effects (Composition.effects), which none holds either.
+  bool effects = false;
+  bool has_snapshots() const { return !pictures && !effects; }
   // Scenes the computations of captures.h run their steps in, reused: a free one
   // has every node blank and no read taken.
   struct Scratch {

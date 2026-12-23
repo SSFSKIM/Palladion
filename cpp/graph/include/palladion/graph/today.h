@@ -64,7 +64,18 @@ struct TodayRoots {
 /// The parameters of a surface's engine.expr_surface node, in the order cpp/render/exprnodes' kind.h declares.
 Params expr_surface_params(const scene::Kernel& k);
 
-/// Today's graph of a description, with the roots asked for.
+/// The kinds of a package's shaders (cpp/render/package registers and runs them): what one does to the whole picture from
+/// each pixel alone and from those round it, and the texture one makes, a kind for each form it may be stored in.
+inline constexpr char kPackageEffect[] = "package.effect", kPackageFilter[] = "package.filter";
+const char* package_texel_kind(schema::TexelFormat f);
+/// Whether a call's values are read from memory, as they and its handles are more than a pushed block has room for
+/// (cpp/shaderc/src/wrapper.h block_of).
+bool package_values_in_memory(const scene::ShaderCall& call);
+/// A call's parameters, in its kind's order: its hash, whether its values are in memory, and a texture's extent.
+Params package_params(const scene::ShaderCall& call);
+
+/// Today's graph of a description, with the roots asked for. What the package's shaders do to the frame comes after the
+/// composite, in the description's order, and the picture is the last one's.
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots = {});
 
 }  // namespace palladion::graph
