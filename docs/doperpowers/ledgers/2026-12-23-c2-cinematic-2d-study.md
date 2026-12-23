@@ -2,7 +2,7 @@
 
 A study for `C2` in `docs/doperpowers/specs/2026-12-05-phase1-studio-visual-core.md`, made on 2026-12-23 after the owner raised the bar from "Kurzgesagt-class" to "how cinematic 2D animations would need". The owner had just named four kinds of film to hold it up beside: lit and painterly (Klaus), living hand-drawn line (Wolfwalkers, Ghibli), bold graphic action (Spider-Verse, Arcane's 2D effects), refined design in motion.
 
-**Status:** the clips go to the owner; their answers are added at the end.
+**Status:** the owner judged the clips on 2026-12-24: three of the four shots reach the bar, the painterly one does not (last section). It is being made again.
 
 ## In short
 
@@ -138,4 +138,17 @@ Names are proposals; `C3` settles them.
 
 ## The owner's answers
 
-To come.
+On 2026-12-24, by choosing among options. The options' wording is the study's; the owner added no words.
+
+| Asked | Chosen |
+|---|---|
+| Which shots reach the bar | "Storm at the lighthouse", "Noon in Syene", "Shadow to diagram". **Not** "Scholar by lamplight" |
+| Which look is finished first; all four will be built | "Painterly light" |
+| The style of Phase 1's illustrated video, planned as "Kurzgesagt-like" | "Painterly + design": scenes lit and painted, explanations like the diagram shot |
+| Whether the engine gets the camera and finish shown on shots 2 and 3, at about 5 ms a frame at 1080p and 20 ms at 4K on an L4 where a shot uses it | "All four": camera and lens first, then motion blur, then light above white and the finish. Drawn figures stay sharp while scenery blurs, a default the owner did not object to |
+
+**What follows:**
+
+- Shots 1, 3 and 4 are targets. They are development scenes too, so whatever is tuned on them is judged on others.
+- **The look that comes first has no target yet.** Nothing should be tuned to match shot 2. The needs it named (painted pictures as layers, light shapes on a part, bent drawings) stand until a better shot changes them.
+- The likely fault, by this study's own finding: the scholar's light is computed from a rough form of him and roughened with brush marks, which is the way Klaus's makers tried and dropped. Beside a painted room he reads as a cut-out with texture on it. The owner has been asked what they saw.
