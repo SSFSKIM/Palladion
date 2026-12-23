@@ -1,0 +1,191 @@
+"""Moves of one object that overlap in time (`timeline/moves.py`).
+
+Each figure is a tree of triangles moved by random animations that overlap: shifts, sizes, turns, moves to a place and
+beside one. Where every corner is at every frame is worked out apart from the SDK, with matrices: the moves in the order
+they start (a part's before that of what holds it), each a map of the pose that those before it give at that frame."""
+
+from __future__ import annotations
+
+import random
+
+import numpy as np
+import pytest
+
+import palladion as P
+from palladion.animation.tests.golden import Evaluated
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject import plain_reads
+from palladion.mobject.owner import Owner
+from palladion.core.nodes import Group as CoreGroup
+
+FPS = 10
+CORNERS = np.array([[0, 0], [2, 0], [.5, 1.2]])
+
+
+class Figure(Owner):
+    """Objects that one transform carries, as one figure."""
+
+    def __init__(self, *members):
+        super().__init__(CoreGroup(), *members)
+
+
+@pytest.fixture(autouse=True)
+def _reads_let_go():
+    yield
+    plain_reads.HOOK[0] = None
+
+
+def _part(key, at=(0, 0)):
+    return P.Polygon(*[[*c, 0] for c in CORNERS], key=key, color=P.RED, fill_opacity=1).shift([*at, 0])
+
+
+def _drawn(pld_ir, s, tmp_path):
+    ev = Evaluated(pld_ir, s, tmp_path)
+
+    def corners(key, frame):
+        points = ev.points(key, frame)
+        return points[::4][:, :2]  # Manim's layout: four points a curve, from corner to corner
+
+    return corners
+
+
+# -- the oracle --------------------------------------------------------------------------------------------------
+def _smooth(p):
+    s = 1 / (1 + np.exp(5.))
+    return min(max((1 / (1 + np.exp(-10 * (min(max(p, 0.), 1.) - .5))) - s) / (1 - 2 * s), 0), 1)
+
+
+def _map(linear=np.eye(2), place=(0, 0)):
+    out = np.eye(3)
+    out[:2, :2], out[:2, 2] = linear, place
+    return out
+
+
+def _turn(a):
+    return np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
+
+
+def _box(points):
+    return points.min(0), points.max(0)
+
+
+class Oracle:
+    """`moves`: dicts of `parts`, `start` (when it finds its object), `begin`, `end`, `kind`, `value`, `about`."""
+
+    def __init__(self, points):
+        self.points, self.moves, self.base = points, [], {k: np.eye(3) for k in points}
+
+    def order(self):
+        left, out = sorted(self.moves, key=lambda m: m["begin"]), []
+        while left:
+            tied = [m for m in left if m["begin"] == left[0]["begin"]]
+            out.append(next(m for m in tied if not any(set(x["parts"]) < set(m["parts"]) for x in tied)))
+            left.remove(out[-1])
+        return out
+
+    def corners(self, part, frame):
+        pose = self.pose(part, self.order(), frame)
+        return self.points[part] @ pose[:2, :2].T + pose[:2, 2]
+
+    def pose(self, part, moves, frame, before=np.inf):
+        out = self.base[part]
+        for i, m in enumerate(moves):
+            if part in m["parts"] and frame >= m["start"] and m["start"] < before:
+                out = self.after(part, m, [j for j in moves[:i] if part in j["parts"]], out, frame, before)
+        return out
+
+    def after(self, part, m, earlier, pose, frame, before):
+        start, share = m["start"], _smooth((frame - m["begin"]) / (m["end"] - m["begin"]))
+        found = np.concatenate([self.points[k] @ w[:2, :2].T + w[:2, 2] for k in m["parts"]
+                                for w in [self.pose(k, self.order(), start, start)]])
+        middle = [*np.mean(_box(found), 0), 1]
+        whole = [j for j in earlier if set(m["parts"]) <= set(j["parts"])]
+        was = np.linalg.inv(self.pose(part, whole, start, start))
+
+        def carried(at):
+            return self.pose(part, whole, at, before) @ was
+
+        kind, value = m["kind"], m["value"]
+        if kind == "shift":
+            return _map(place=np.array(value) * share) @ pose
+        if kind in ("scale", "turn"):
+            linear = np.eye(2) * (1 + share * (value - 1)) if kind == "scale" else _turn(value * share)
+            about = (carried(frame) @ middle)[:2] if m["about"] is None else np.array(m["about"])
+            return _map(linear, about - linear @ about) @ pose
+        ends = carried(m["end"])  # its box is the one it has where it gets there
+        low, high = _box(found @ ends[:2, :2].T + ends[:2, 2])
+        towards = np.array(m["value"]) + (0 if kind == "to" else (high - low) / 2 * [1, 0] + [.25, 0]) - (
+            (low + high) / 2 - (ends @ middle)[:2])
+        if frame <= m["end"] or all(j["end"] <= m["end"] for j in earlier):
+            return _map(place=share * (towards - (carried(frame) @ middle)[:2])) @ pose
+        out, then = pose.copy(), self.pose(part, earlier, m["end"], before)
+        out[:2, 2] += towards - (ends @ middle)[:2]  # what an earlier one has left, on top of where this one ended
+        assert np.allclose(then[:2, :2] - then[:2, :2], 0)
+        return out
+
+
+def _figure(rng, scene):
+    objects, points = {}, {}
+    for k in "abc":
+        at = np.array([rng.uniform(-3, 3), rng.uniform(-2, 2)])
+        objects[k], points[k] = _part(k, at), CORNERS + at
+    pair = P.VGroup(objects["a"], objects["b"])
+    whole = P.VGroup(pair, objects["c"])
+    scene.add(whole)
+    return Oracle(points), [(objects["a"], "a"), (objects["b"], "b"), (pair, "ab"), (whole, "abc")]
+
+
+def _move(rng, oracle, targets, first, length, kinds, **when):
+    h, parts = rng.choice(targets)
+    kind = rng.choice(kinds)
+    value = {"scale": rng.choice([.5, 1.5, 2.]), "turn": rng.choice([np.pi / 2, 1., -2.])}.get(
+        kind, (rng.uniform(-3, 3), rng.uniform(-2, 2)))
+    about = rng.choice([None, (1., .5)]) if kind in ("scale", "turn") else None
+    oracle.moves.append({"parts": parts, "kind": kind, "value": value, "about": about, **{
+        "start": first, "begin": first, "end": first + length, **when}})
+    point = {} if about is None else {"about_point": np.array([*about, 0.])}
+    if kind == "turn":
+        return P.Rotate(h, value, run_time=length / FPS, **point)
+    chain = h.animate(run_time=length / FPS)
+    return {"shift": lambda: chain.shift([*value, 0]), "scale": lambda: chain.scale(value, **point),
+            "to": lambda: chain.move_to([*value, 0]), "beside": lambda: chain.next_to([*value, 0], P.RIGHT)}[kind]()
+
+
+KINDS = ["shift", "scale", "turn", "to", "beside"]
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_moves_that_overlap_are_taken_one_on_another(pld_ir, tmp_path, seed):
+    rng, s = random.Random(seed), P.Scene(fps=FPS)
+    oracle, targets = _figure(rng, s)
+    plays, first = [], 0
+    for _ in range(2):  # the second from where the first left it
+        now = Oracle(oracle.points)
+        now.base = {k: oracle.pose(k, oracle.order(), np.inf) for k in "abc"} if plays else now.base
+        items = []
+        for _ in range(4):
+            late = rng.choice([0, 3, 5])
+            item = _move(rng, now, targets, first + late, rng.choice([5, 10]), KINDS)
+            items.append(P.Sequential(P.Wait(late / FPS), item) if late else item)
+        s.play(P.Parallel(*items))
+        plays.append((now, first, first := max(m["end"] for m in now.moves)))
+        oracle = now
+    corners = _drawn(pld_ir.exe, s, tmp_path)
+    for now, start, end in plays:
+        for frame in range(start, end, 2):
+            for k in "abc":
+                np.testing.assert_allclose(corners(k, frame), now.corners(k, frame), atol=1e-6, err_msg=f"{k} {frame}")
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_members_of_one_group_that_overlap_are_taken_so_too(pld_ir, tmp_path, seed):
+    rng, s = random.Random(seed), P.Scene(fps=FPS)
+    oracle, targets = _figure(rng, s)
+    lag, items = [0, .3, .6, .5][seed], []
+    for i in range(3):
+        items.append(_move(rng, oracle, targets, 0, 10, KINDS, begin=i * lag * 10, end=i * lag * 10 + 10))
+    s.play(P.LaggedStart(*items, lag_ratio=lag))
+    corners = _drawn(pld_ir.exe, s, tmp_path)
+    for frame in range(0, round(20 * lag + 10), 2):
+        for k in "abc":
+            np.testing.assert_allclose(corners(k, frame), oracle.corners(k, frame), atol=1e-6, err_msg=f"{k} {frame}")

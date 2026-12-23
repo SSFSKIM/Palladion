@@ -23,18 +23,20 @@ from __future__ import annotations
 import math
 from collections import namedtuple
 from dataclasses import replace
+from types import SimpleNamespace
 
 import numpy as np
 
 from palladion import expr as X
-from palladion.core.nodes import Group, Node, Tracker
+from palladion.core.nodes import Glyph, Group, Node, Tracker, _Container
 from palladion.ir.diagnostics import DiagnosticError
-from palladion.mobject.frame import _alike, _decompose, _is, add, affine_vector, inverse, less, matmul3, matrix, mul
+from palladion.mobject.frame import _alike, _is, add, affine_vector, edit_live, inverse, less, matmul3, matrix, mul
 from palladion.mobject.values import fold
 
 from .mapped import _CLOCK, _PLACE, _apart, _components, _is_place, _numbers, _Some, _travels
 from .presence import _read_targets, _subtree
 
+_LINEAR = _PLACE[1:]
 _NEAR = 1e-12  # of a move's length: a clock made of another's ends no later than its own would
 _ORIGIN = (0., 0., 0.)
 
@@ -158,15 +160,16 @@ def in_order(edits) -> list:
 
 
 class Together:
-    """What the edits of one node make of it. `start(property)` is what it is as the first starts, `capture(edit, leaf)`
-    what a leaf of an edit's template is where that edit plays, `box(edit, read, linear)` the box that a read tells of,
-    mapped, and `clock` the frames over which progress (parameter 0) runs, or None where only an instant is asked for.
-    Everything is a number where these are."""
+    """What the edits of one node make of it. `clock` is the frames over which progress (parameter 0) runs, or None where
+    only an instant is asked for. `found` says what is found: `start(node, property)` as the first of them starts, and
+    as an edit does `capture(edit, leaf)`, what a leaf of its template is there, `place(edit, node)`, where the node is
+    in what holds it, and `box(edit, read, linear)`, the box a read tells of with `linear` made on its node, about where
+    the node is. Everything is a number where these are."""
 
-    def __init__(self, node, edits, start, capture, box, clock=None):
-        self.node, self.edits = node, tuple(in_order(edits))
-        self.capture, self.box, self.clock = capture, box, clock
-        self.found = {p: tuple(start(p)) for p in _PLACE}
+    def __init__(self, node, edits, found, clock=None):
+        self.node, self.edits, self.clock = node, tuple(in_order(edits)), clock
+        self.capture, self.box, self.place = found.capture, found.box, found.place
+        self.found = {p: tuple(found.start(node, p)) for p in _PLACE}
         self.known = {}
         self.stops = {}  # id(edit) -> the frame from which it stands still here
 
@@ -252,13 +255,21 @@ class Together:
             return None
         found = self.pose(tuple(j for j in whole if j.first < e.first), When(True, e.first))
         now = self.pose(whole, when)
-        linear = _since(found, now)
+        linear = _since(self.found, found, now)
         at, was = now["translation"], found["translation"]
         if linear is None:
-            return _Carried(None, [_more(a, b) for a, b in zip(at, was, strict=True)])
-        middle = self._middle(e)
-        arm = affine_vector(linear, [less(a, b) for a, b in zip(middle, was, strict=True)], _ORIGIN)
-        return _Carried(linear, [less(add(a, b), c) for a, b, c in zip(at, arm, middle, strict=True)])
+            return _Carried(None, [less(a, b) for a, b in zip(at, was, strict=True)])
+        middle, origin = self._middle(e), self._origin(e, self.node)
+        arm = affine_vector(linear, [less(c, add(b, o)) for c, b, o in zip(middle, was, origin, strict=True)], _ORIGIN)
+        return _Carried(linear, [less(add(add(a, o), b), c) for a, o, b, c in zip(at, origin, arm, middle, strict=True)])
+
+    def _origin(self, e, node) -> list:
+        """Where the coordinates that `node`'s translation is in have their origin, among those of what holds it: a letter
+        stands where its text puts it, and an item of a row where the row does."""
+        if not isinstance(node, Glyph) and not isinstance(node.parent, _Container):
+            return [0.] * 3
+        return [less(a, self.capture(e, node.read("translation", i, captured=True))) for i, a in enumerate(
+            self.place(e, node))]
 
     def _middle(self, e, frame=False) -> list:
         """The middle of the box of what `e` read of its own, as it found it, in `frame`, or in the coordinates the node
@@ -318,27 +329,32 @@ class Together:
         if world or r.channel == "property":
             if axis == 3:
                 return found
-            middle = self._middle(e, frame)
-            arm = [less(self._read(e, r, first + i), c) for i, c in enumerate(middle)]
-            return add(add(middle[axis], away[axis]), affine_vector(_seen(carried.linear, Q), arm, _ORIGIN)[axis])
+            middle, origin = self._middle(e, frame), [0.] * 3 if world else self._origin(e, r.node)
+            arm = [less(add(self._read(e, r, first + i), o), c) for i, (c, o) in enumerate(zip(middle, origin, strict=True))]
+            return less(add(add(middle[axis], away[axis]), affine_vector(_seen(carried.linear, Q), arm, _ORIGIN)[axis]),
+                        origin[axis])
         if not e.by_its_box(self.node):
             return add(found, away[axis])  # only its middle counts
         middle = self._middle(e, frame)
-        then = self._carried(e, before, When(True, e.ends))
-        linear = np.identity(3) if then.linear is None else _seen(then.linear, Q)
-        return add(add(middle[axis], away[axis]), self._reach(e, r, linear, middle))
+        then = self._carried(e, before, When(True, e.ends)).linear
+        return add(add(middle[axis], away[axis]), self._reach(e, r, np.identity(3) if then is None else then, Q, middle))
 
-    def _reach(self, e, r, linear, middle):
-        """How far from `middle` the side of the box that `r` tells of is, with what it is the box of mapped by `linear`."""
-        axis, upper = r.component % 3, r.component > 2
-        row = [(j, fold(linear[axis, j])) for j in range(3) if not _is(linear[axis, j], 0.)]
+    def _reach(self, e, r, linear, Q, middle):
+        """How far from `middle` the side of the box that `r` tells of is, with what it is the box of mapped by `linear`,
+        a map of the coordinates that `Q` takes to the box's."""
+        axis, upper, there = r.component % 3, r.component > 2, _seen(linear, Q)
+        row = [(j, fold(there[axis, j])) for j in range(3) if not _is(there[axis, j], 0.)]
         if len(row) == 1:
             (j, k), = row
             if not isinstance(k, X.Expr):
                 return mul(k, less(self._read(e, r, j + (3 if upper == (k > 0) else 0)), middle[j]))
             lo, hi = (less(self._read(e, r, j + side), middle[j]) for side in (0, 3))
             return add(mul(k, mul(.5, add(lo, hi))), mul(.5 if upper else -.5, mul(abs(k), less(hi, lo))))
-        return less(self.box(e, r, linear), affine_vector(linear, middle, _ORIGIN)[axis])
+        at = affine_vector(linear, self._middle(e), self.place(e, r.node))
+        if Q is not None:
+            Q, place = self._above(e, r.frame)
+            at = [add(a, b) for a, b in zip(affine_vector(Q, at, _ORIGIN), place, strict=True)]
+        return less(self.box(e, r, linear), at[axis])
 
 
 def _property(r) -> str | None:
@@ -353,50 +369,43 @@ def _seen(linear, Q):
     return matmul3(matmul3(Q, linear), inverse(Q))
 
 
-def _since(found, now) -> np.ndarray | None:
-    """The linear map from one pose of a node to another; None where neither its turn nor its size changed."""
+def _since(start, found, now) -> np.ndarray | None:
+    """The linear map from one pose of a node to another, both made of `start`; None where neither its turn nor its size
+    changed."""
     same = {p: all(a is b or not isinstance(a, X.Expr) and not isinstance(b, X.Expr) and a == b
-                   for a, b in zip(found[p], now[p], strict=True)) for p in _PLACE}
-    if same["rotation"] and same["angle"] and same["scale"]:
+                   for a, b in zip(found[p], now[p], strict=True)) for p in _LINEAR}
+    if all(same.values()):
         return None
-    size = np.diag(np.array([1. if same["scale"] else _ratio(a, b) for a, b in zip(now["scale"], found["scale"], strict=True)],
-                            dtype=object))
+    size = np.diag(np.array([1.] * 3 if same["scale"] else _apart_from("scale", start, found, now), dtype=object))
     even = _alike(size[0, 0], size[1, 1])
     if same["rotation"] and same["angle"] and (even and _alike(size[0, 0], size[2, 2]) or _upright(found)):
         return size
     if same["rotation"] and _upright(found, angle=False) and even:
-        return matmul3(_about_out(_more(now["angle"][0], found["angle"][0])), size)
-    turn = matmul3(_turn(now), size)
-    return matmul3(turn, _turn(found).T)
+        return matmul3(_about_out(*_apart_from("angle", start, found, now)), size)
+    return matmul3(matmul3(_turn(now), size), _turn(found).T)
 
 
-def _ratio(a, b):
-    """`a / b`, without `b` where it is a factor of `a`."""
-    rest = _without(a, b, X.Op.Mul, mul)
-    return fold(a / b) if rest is None else rest
+def _apart_from(prop, start, found, now) -> list:
+    """By how much a node is larger (`scale`) or turned further (`angle`) in one pose than in another. Where what it was
+    at the start says nothing of that, it isn't in the answer."""
+    where = {id(e): i for i, e in enumerate(start[prop]) if isinstance(e, X.Expr)}
+    grows = prop == "scale"
+    by = (lambda a, b: mul(a, 1. / b) if not isinstance(b, X.Expr) else fold(a / b)) if grows else less
+    if where:
+        plain = [[fold(v) for v in X.replace_leaves(pose[prop], lambda e: float(grows) if id(e) in where else None)]
+                 for pose in (found, now)]
 
+        def at(some, exprs):
+            return _numbers(exprs, some.leaf)
 
-def _more(a, b):
-    """`a - b`, without `b` where it is a term of `a`."""
-    rest = _without(a, b, X.Op.Add, add)
-    return less(a, b) if rest is None else rest
+        def alone(some) -> bool:
+            first = [some.leaf(e) if isinstance(e, X.Expr) else e for e in start[prop]]
+            return not any(_apart(at(some, pose[prop]), [a * b if grows else a + b for a, b in zip(
+                at(some, rest), first, strict=True)]).any() for pose, rest in zip((found, now), plain, strict=True))
 
-
-def _without(a, b, op, join):
-    """What `join` makes `a` of beside `b`; None where `b` isn't in it by itself."""
-    rest = None
-    while a is not b:
-        if not isinstance(a, X.Expr) or a.op != op:
-            return None
-        x, y = a.args
-        if not _within(x, b, op):
-            x, y = y, x
-        rest, a = y if rest is None else join(rest, y), x
-    return rest if rest is not None else 1. if op == X.Op.Mul else 0.
-
-
-def _within(a, b, op) -> bool:
-    return a is b or a.op == op and any(_within(x, b, op) for x in a.args)
+        if all(alone(_Some(seed)) for seed in (1, 2)):
+            return [by(b, a) for a, b in zip(*plain, strict=True)]
+    return [by(b, a) for a, b in zip(found[prop], now[prop], strict=True)]
 
 
 def _upright(pose, angle=True) -> bool:
@@ -482,15 +491,20 @@ class Moves:
                 held[id(e.interval)] = _Held(compiler, e.interval, e.item.site)
             return held[id(e.interval)].read(x)
 
-        def start(prop):
+        def start(node, prop):
             mine = {id(w[3]) for w in self.written.get((id(node), prop), ()) if any(w[2] is e.interval for e in run)}
             base = _components(node.base(prop))
             if not any(isinstance(v, X.Expr) for v in base) and all(id(c) in mine for c in node.clips(prop)):
                 return tuple(map(float, base))  # nothing else moves it
             return tuple(node.read(prop, i, captured=True) for i in range(len(base)))
 
-        made = Together(node, run, start, capture, lambda e, r, linear: capture(e, posed.box(e, r, linear)),
-                        (first, last))
+        def place(e, n):
+            if isinstance(n, Glyph) or isinstance(n.parent, _Container):
+                return [capture(e, n.read_world(12 + i, captured=True, frame=n.parent)) for i in range(3)]
+            return [capture(e, n.read("translation", i, captured=True)) for i in range(3)]
+
+        made = Together(node, run, SimpleNamespace(start=start, capture=capture, place=place, box=lambda e, r, linear:
+                                                   capture(e, posed.box(e, r, linear))), (first, last))
         for e in run:
             if (still := e.stops.get(id(node))) is not None:
                 made.stops.update({id(x): e.begins for x in run if x.item is still or any(w is still for w in x.by)})
@@ -584,40 +598,49 @@ class _Held:
 
 class _Posed:
     """What nodes are when they are turned as they will be: hidden copies of what they draw, each as its node is at any
-    moment and all of it mapped once more, for a move to a place to know the box its object will have there."""
+    moment but mapped once more, for a move to a place to know the box its object will have there."""
 
     def __init__(self, compiler):
         self.compiler, self.made = compiler, {}
 
     def box(self, e, r, linear):
-        """The read `r` of a box, of its node mapped by `linear`."""
+        """The read `r` of a box, with its node mapped by `linear`, a map of the coordinates that node is placed in."""
         if r.frame is not None or any(isinstance(fold(v), X.Expr) for v in linear.reshape(-1)):
             raise OverlapRefused(
                 "MANIM_FORM_UNSUPPORTED", f"{type(e.item).__name__} puts an object at a place by its box while another "
-                "animation turns it by a value: how large it will be there is not known. Play the two in a Sequential",
+                "animation turns it: how large it will be there is known only as the film plays. Play the two in a Sequential",
                 *(e.item.site or (None, None))[:2])
-        turn = tuple(round(float(v), 12) for v in linear.reshape(-1))
-        if (id(r.node), turn) not in self.made:
-            self.made[id(r.node), turn] = self._copy(r.node, _decompose(linear.astype(float), r.node.type_name))
-        return X.read(replace(r, node=self.made[id(r.node), turn]))
+        node, turn = r.node, tuple(round(float(v), 12) for v in linear.reshape(-1))
+        if (id(node), turn) not in self.made:
+            letter = isinstance(node, Glyph)  # which has its place only in its text, beside every other letter of it
+            top = node.parent if letter else node
+            whole = letter and self.made.get((id(top), turn, "letters")) or self._copy(top)
+            if letter:
+                self.made[id(top), turn, "letters"] = whole
+            copy = whole.children[next(i for i, n in enumerate(top.children) if n is node)] if letter else whole
+            edit_live(copy, linear, _components(copy.base("translation")))
+            self.made[id(node), turn] = copy
+        return X.read(replace(r, node=self.made[id(node), turn]))
 
-    def _copy(self, node, pose):
-        copy = node.copy(keep_clip=lambda c: c.prop is not Node.visible and c.prop.name not in _PLACE)
+    def _copy(self, node):
+        """A copy of `node`, in groups that stand as what holds it does."""
+        root = self.compiler.core.root
+        copy = out = node.copy(keep_clip=lambda c: c.prop is not Node.visible and c.prop.name not in _PLACE)
         for old, new in zip(_subtree(node), _subtree(copy), strict=True):
             self._pose_as(new, old)
         above = node.parent
-        while above is not None and above is not self.compiler.core.root:
+        while above is not None and above is not root:
             held = Group()
             self._pose_as(held, above)
-            copy, above = held.add(copy), above.parent
-        out = Group()
-        out.rotation, out.angle, out.scale = pose
+            out, above = held.add(out), above.parent
         out.visible = False
-        self.compiler.core.root.add(out.add(copy))
-        return out
+        root.add(out)
+        return copy
 
     @staticmethod
     def _pose_as(new, old) -> None:
         for prop in _PLACE:
-            value = tuple(old.read(prop, i) for i in range(getattr(type(old), prop).components))
+            value = _components(old.base(prop))
+            if old.clips(prop) or any(isinstance(v, X.Expr) for v in value):
+                value = tuple(old.read(prop, i) for i in range(len(value)))
             setattr(new, prop, value if len(value) > 1 else value[0])
