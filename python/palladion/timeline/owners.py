@@ -302,9 +302,9 @@ class Owners:
 def write_slot(slots, entries, source, target, animation):
     """Structural edits are independent of visibility and transient selections."""
     for h in entries:
-        if id(h) not in slots.get_mobject_family_members():
+        if not slots.holds(h):
             slots.add(h)
-    if id(source) not in slots.get_mobject_family_members():
+    if not slots.holds(source):
         slots.mobjects.append(source)
     slots.replace(source, target, animation)
 
@@ -454,7 +454,8 @@ def table(compiler) -> Owners:
     marks: dict = {}
     stopped = None
     try:
-        SL.run(sl, plays, fps=float(scene.frame_rate), marks=marks, name=_desc, guard=True, solved=solved)
+        SL.run(sl, plays, fps=float(scene.frame_rate), marks=marks, name=_desc, guard=True, solved=solved,
+               check_order=compiler.only is None)  # it only refuses: for one frame, the whole compile's
     except (SL.ManimRaises, SL.Unmodelled) as e:
         stopped = e
     if not sl.writes or isinstance(stopped, SL.Unmodelled):

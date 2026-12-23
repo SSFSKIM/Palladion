@@ -31,7 +31,7 @@ from palladion.ir.diagnostics import DiagnosticError
 
 from .animation import Animation, Item, Parallel, Sequential, played
 from .composition import AnimationGroup, Succession, _written
-from palladion.expr import Expr
+from palladion.expr import Expr, reads_in
 
 
 class PresenceRefused(DiagnosticError, NotImplementedError):
@@ -366,7 +366,8 @@ class PresenceMixin:
         """AD5's presence and paint slots (see the module's docstring)."""
         from palladion.mobject.handle import family_nodes
 
-        if self.__dict__.get("_on_lists_asked"):
+        self._canonicals: dict = {}  # `canonical`'s answers from here on
+        if self.__dict__.get("_on_lists_asked") and self.only is None:  # of one frame, the whole compile's to check
             from . import listpresence
 
             self._check_on_lists(listpresence.entries(self))
@@ -1114,9 +1115,7 @@ class PresenceMixin:
         for ev, v in collapsed.values():
             item = ev.item
             self.current = item
-            point = ev.interval.start if ev.which == "start" else ev.interval.end
-            step = self.core.beat(0, label="placement", site=item.site)
-            self.core.constrain(point, step.start, lo=0, hi=0, label="placement", site=item.site)
+            step = self._step_at(ev, 0, "placement")
             n.tween("paint_rank", start=v, to=v, during=step, site=item.site)
         self.current = None
 
@@ -1240,19 +1239,31 @@ class PresenceMixin:
         kept = []
         for key, ev in merged.items():
             self.current = ev.item
-            point = ev.interval.start if ev.which == "start" else ev.interval.end
             # an introduction where the node is also removed holds its own frame: a removal
             # at that instant (a step) comes before it, one at the next frame after it, and
             # two introductions at different frames never share one
             length = T.Flicks(f) if ev.span and removed and ev.value == 1.0 else 0
-            step = self.core.beat(length, label="presence", site=ev.item.site)
-            self.core.constrain(point, step.start, lo=0, hi=0, label="presence", site=ev.item.site)
+            step = self._step_at(ev, length, "presence")
             node.tween(prop, start=v(ev.value), to=v(ev.value), during=step, site=ev.item.site)
             # the item each step is at, which the freeze's motion check orders (`_moves_during`)
             self.__dict__.setdefault("_presence_writers", {}).setdefault((id(node), prop), []).append(ev.item)
             kept.append((ev, step))
         self.current = None
         return kept
+
+    def _step_at(self, ev: _Event, length, label: str) -> T.Interval:
+        """An interval of `length` from the edge `ev` is at, for a clip of presence or paint order: one for each
+        clip, or for the frame alone (`oneframe.py`) one for all that begin there."""
+        site, steps = ev.item.site, None if self.only is None else self.__dict__.setdefault("_steps", {})
+        key = id(ev.interval), ev.which, int(length)
+        if steps is not None and key in steps:
+            return steps[key]
+        step = self.core.beat(length, label=label, site=site)
+        point = ev.interval.start if ev.which == "start" else ev.interval.end
+        self.core.constrain(point, step.start, lo=0, hi=0, label=label, site=site)
+        if steps is not None:
+            steps[key] = step
+        return step
 
     def _presence_rank(self, ev: _Event, at: list) -> tuple:
         """Where `ev` comes among the writes `at` that one instant merges (the last one
@@ -1288,9 +1299,15 @@ class PresenceMixin:
                 b = find(self._canonical(_Event(1.0, iv, "end", item, 0)))
                 if a != b:
                     alias[b] = a
+        named = self.__dict__.get("_canonicals")  # presence's own, once every interval is made: nodes share edges
+        key = id(ev.interval), ev.which
+        if named is not None and key in named:
+            return named[key]
         k = self._canonical(ev)
         while k in alias:
             k = alias[k]
+        if named is not None:
+            named[key] = k
         return k
 
     def _canonical(self, ev: _Event) -> tuple:
@@ -1835,19 +1852,6 @@ def _stated_exprs(n: Node) -> list:
     return exprs
 
 
-def _read_targets(exprs, seen: set | None = None) -> list:
-    """The read targets (`ReadTarget`) of `exprs`, each expression walked once; `seen`, the
-    ids of expressions already walked, is shared by a caller walking several sets."""
-    from palladion.ir.schema_fb import ExprOp
-
-    out, stack = [], list(exprs)
-    seen = set() if seen is None else seen
-    while stack:
-        e = stack.pop()
-        if id(e) in seen:
-            continue
-        seen.add(id(e))
-        if e.op == ExprOp.Read:
-            out.append(e.owner)
-        stack.extend(e.args)
-    return out
+def _read_targets(exprs) -> list:
+    """The read targets (`ReadTarget`) of `exprs`, each expression walked once."""
+    return reads_in(list(exprs))

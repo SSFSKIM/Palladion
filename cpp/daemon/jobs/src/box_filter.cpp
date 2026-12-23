@@ -49,9 +49,9 @@ void cell_row(const std::uint8_t* src, std::size_t stride, std::uint32_t rows, c
 
 void box_filter(std::span<const std::uint8_t> rgba, std::uint32_t width, std::uint32_t height, std::uint32_t cw,
                 std::uint32_t ch, std::span<std::uint8_t> sheet, std::uint32_t sheet_w, std::uint32_t x0,
-                std::uint32_t y0) {
-  const auto edge = [](std::uint32_t i, std::uint32_t from, std::uint32_t to) {
-    return std::uint32_t(std::uint64_t(i) * from / to);
+                std::uint32_t y0, std::uint32_t from, std::uint32_t to) {
+  const auto edge = [](std::uint32_t i, std::uint32_t source, std::uint32_t cell) {
+    return std::uint32_t(std::uint64_t(i) * source / cell);
   };
   std::vector<Column> columns(cw);
   for (std::uint32_t x = 0; x < cw; ++x) {
@@ -61,7 +61,7 @@ void box_filter(std::span<const std::uint8_t> rgba, std::uint32_t width, std::ui
   const std::size_t stride = std::size_t(width) * 4;
   std::vector<std::uint16_t> narrow(stride);
   std::vector<std::uint32_t> wide;
-  for (std::uint32_t y = 0; y < ch; ++y) {
+  for (std::uint32_t y = from; y < std::min(ch, to); ++y) {
     const std::uint32_t first = edge(y, height, ch);
     const std::uint32_t rows = std::max(first + 1, edge(y + 1, height, ch)) - first;
     const std::uint8_t* const src = rgba.data() + first * stride;

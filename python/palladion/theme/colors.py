@@ -98,10 +98,13 @@ class LiveColor(tuple):
 
 def _live(value) -> bool:
     """Whether `value` is three components of which one is an expression."""
+    if isinstance(value, LiveColor):
+        return True
+    if isinstance(value, (ManimColor, str)) or not isinstance(value, (tuple, list, np.ndarray)) or len(value) != 3:
+        return False
     from palladion.expr import Expr
 
-    return isinstance(value, LiveColor) or (isinstance(value, (tuple, list, np.ndarray)) and len(value) == 3
-                                            and any(isinstance(c, Expr) for c in value))
+    return any(isinstance(c, Expr) for c in value)
 
 
 def color(value) -> ManimColor:
@@ -110,6 +113,8 @@ def color(value) -> ManimColor:
     which one is an expression are a `LiveColor`."""
     if isinstance(value, ManimColor):
         return value
+    if getattr(value, "stops", None) is not None:
+        _refuse_gradient(value)
     if _live(value):
         return LiveColor(value)
     if isinstance(value, Color):
@@ -117,6 +122,11 @@ def color(value) -> ManimColor:
     if isinstance(value, str):
         return ManimColor._of(Color(value), 1.0) if _HEX.match(value) else ManimColor(value)
     return ManimColor._of(Color(value), 1.0)
+
+
+def _refuse_gradient(value):
+    raise TypeError(f"one colour is needed here, and {value!r} is a gradient: give one of its colours, "
+                    "`gradient.stops[0].color`, or write the gradient you want with other colours")
 
 
 def _computed(values) -> ManimColor:
@@ -186,6 +196,8 @@ class ManimColor(Color):
                 raise ValueError(f"Failed to parse a color from {value}")
             rgba = _from_hex(m.group(), alpha)
         else:
+            if getattr(value, "stops", None) is not None:
+                _refuse_gradient(value)
             raise TypeError("ManimColor only accepts int, str, list[int, int, int], list[int, int, int, int], "
                             f"list[float, float, float], list[float, float, float, float], not {type(value)}")
         return cls._of(rgba[:3], rgba[3])

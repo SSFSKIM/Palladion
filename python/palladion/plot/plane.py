@@ -453,6 +453,9 @@ class NumberPlane(Axes):
         super()._hand_over()
         for lat in (self.__dict__.get("_lattices") or {}).values():
             src = lat._twins[0].node
+            if src.stroke_paint is not None:
+                raise NotImplementedError(f"{self!r}: a gradient on the lines of a plane, which are drawn as one lattice of "
+                                          'one colour: make it `P.NumberPlane(lines="manim")`, whose lines each take one')
             for name in _COPIED:
                 v = src.stored(name)
                 if v is not None:

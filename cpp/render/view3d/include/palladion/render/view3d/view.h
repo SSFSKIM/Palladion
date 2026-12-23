@@ -1,10 +1,24 @@
 #pragma once
+#include <span>
 #include <string>
+#include <utility>
+#include <vector>
 #include "palladion/render/regions/context.h"
 #include "palladion/render/view3d/mesh.h"
 #include "palladion/render/view3d/prepare.h"
 
 namespace palladion::render::view3d {
+
+// The numbers of a frame's opaque triangles, for the devices whose raster holds them and whose kernels shade from them
+// (shaders/view3d/shade.slang). They are counted in chunks of 1 << bits, each draw beginning one, so that a number leads
+// to its draw with one read; as few chunks as 32 bits allow.
+struct TriangleIds {
+  std::uint32_t bits = 0, chunks = 0;
+  std::vector<std::uint32_t> first;  // per draw: the number of its first triangle, 0 where it is not opaque or empty
+};
+// `triangles`: how many each opaque draw has, in the order of the frame's, with its number among all draws. Throws where
+// they are more than 32 bits can tell apart.
+TriangleIds number_triangles(std::span<const std::pair<std::uint32_t, std::uint32_t>> triangles, std::size_t draws);
 
 // Prepared by the owner only for candidates that need a view. The caller
 // supplies the same description and settings to the shared FrameContext.
@@ -26,10 +40,12 @@ struct FrameData final {
     const auto* s = view3d.surface(draw);
     return s ? s->indices() : mesh(draw).index_count;
   }
+  const TriangleIds& triangle_ids() const { return ids_; }
 
  private:
   std::shared_ptr<const loop::ResidentSet> residents_;
   std::vector<Mesh> meshes_;
+  TriangleIds ids_;
 };
 
 // Optional bounds for restricted composition. Same draws, every shutter step.
@@ -50,18 +66,22 @@ inline const char* view_implementation(gpu::DeviceClass cls, CountLinks counts) 
   if (counts == CountLinks::Requested) return metal ? "abuf_requested.metal" : "abuf_requested";
   return metal ? "abuf_px_cs.metal" : "abuf_px_cs";
 }
-// How lists of 9 to 32 links are ordered: a list to a group and its four samples one after another (tail.slang), or four
-// lists to a group, each sorted once for the samples that see one order (tail_fours.slang). The bytes are the same. The
-// list member that carries the group's own name uses the device's sort. The second is not yet timed on Apple.
+// How lists of 9 to 128 links are ordered: a list to a group and its four samples one after another (tail.slang), or
+// each sorted once for the samples that see one order, four of the short ones to a group (tail_fours.slang). The bytes
+// are the same. The list member that carries the group's own name uses the device's sort. The second is not yet timed
+// on Apple.
 enum class TailSort { Serial, Parallel };
 inline TailSort device_tail_sort(gpu::DeviceClass cls) {
   return cls == gpu::DeviceClass::VulkanCore ? TailSort::Parallel : TailSort::Serial;
 }
 inline std::string tail_implementation(gpu::DeviceClass cls, CountLinks counts, TailSort sort) {
   std::string id = view_implementation(cls, counts);
-  if (sort != device_tail_sort(cls)) id += sort == TailSort::Parallel ? ".parallel32" : ".serial32";
+  if (sort != device_tail_sort(cls)) id += sort == TailSort::Parallel ? ".parallel" : ".serial";
   return id;
 }
+/// Whether a node of this kind needs the frame's FrameData (regions::Producers::view).
+bool reads_view(std::string_view kind);
+
 // Full-extent producer: cuts within the resolve bound dispatch work,
 // not pool storage. Oversized bindings require the separate band chain
 // across view and composite; this implementation refuses them by name.
@@ -74,6 +94,6 @@ void register_view3d(graph::Registry&, ViewStorage storage = ViewStorage::Stored
 // the device's own as a second list member of each identity group, for a
 // graph::Chooser to select by its tail_implementation name. Without this call
 // its pipelines are not warmed.
-void register_other_tail32(graph::Registry&, CountLinks counts = CountLinks::Granted);
+void register_other_tail_sort(graph::Registry&, CountLinks counts = CountLinks::Granted);
 
 }  // namespace palladion::render::view3d

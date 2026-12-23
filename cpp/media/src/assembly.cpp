@@ -204,13 +204,7 @@ bool mix(const std::vector<Stem>& stems, int64_t length, const MixOptions& o, Mi
     *out = {};
     std::vector<Pcm> pcm(stems.size());
     std::vector<std::string> errors(stems.size());
-    std::atomic<size_t> next{0};
-    std::vector<std::thread> threads;
-    for (size_t t = std::min<size_t>({8, stems.size(), std::max(1u, std::thread::hardware_concurrency())}); t-- > 0;)
-        threads.emplace_back([&] {
-            for (size_t i; (i = next++) < stems.size();) decode(ffmpeg, stems[i], &pcm[i], &errors[i]);
-        });
-    for (std::thread& t : threads) t.join();
+    soundWork(stems.size(), 8, [&](size_t i) { decode(ffmpeg, stems[i], &pcm[i], &errors[i]); });
     for (const std::string& e : errors)
         if (!e.empty()) return fail(error, e);
     for (const Pcm& p : pcm) out->channels = std::max(out->channels, p.channels);
@@ -232,45 +226,67 @@ bool mix(const std::vector<Stem>& stems, int64_t length, const MixOptions& o, Mi
         parts.push_back(p);
     }
     out->samples.resize(size_t(total) * channels);
-    stretches(size_t(total), [&](size_t first, size_t end) {
-        for (size_t i = 0; i < parts.size(); ++i) {
-            const Part& p = parts[i];
-            for (int64_t k = std::max<int64_t>(0, int64_t(first) - p.start); k < std::min(p.count, int64_t(end) - p.start); ++k) {
-                double g = p.gain;
-                if (k < p.in) g *= (double(k) + 0.5) / double(p.in);
-                if (p.count - k <= p.out) g *= (double(p.count - k) - 0.5) / double(p.out);
-                for (uint32_t c = 0; c < channels; ++c)
-                    out->samples[size_t(p.start + k) * channels + c] +=
-                        float(pcm[i](size_t(p.from + k), pcm[i].channels == 1 ? 0 : c) * g);
+    const auto add = [&](bool effects) {
+        stretches(size_t(total), [&](size_t first, size_t end) {
+            for (size_t i = 0; i < parts.size(); ++i) {
+                if (stems[i].effect != effects) continue;
+                const Part& p = parts[i];
+                for (int64_t k = std::max<int64_t>(0, int64_t(first) - p.start); k < std::min(p.count, int64_t(end) - p.start); ++k) {
+                    double g = p.gain;
+                    if (k < p.in) g *= (double(k) + 0.5) / double(p.in);
+                    if (p.count - k <= p.out) g *= (double(p.count - k) - 0.5) / double(p.out);
+                    for (uint32_t c = 0; c < channels; ++c)
+                        out->samples[size_t(p.start + k) * channels + c] +=
+                            float(pcm[i](size_t(p.from + k), pcm[i].channels == 1 ? 0 : c) * g);
+                }
+            }
+        });
+    };
+    const double ceiling = std::pow(10, o.truePeakDb / 20);
+    // Scales the samples by `gainDb` and holds their peaks under the ceiling.
+    const auto finish = [&](double gainDb, std::span<const float> peak) {
+        out->limitedDb = 20 * std::log10(limit(out->samples, channels, std::pow(10, gainDb / 20), ceiling, peak));
+    };
+    const auto under = [&](double gainDb, std::span<const float> peak) {
+        return peak.empty() || *std::ranges::max_element(peak) * std::pow(10, gainDb / 20) <= ceiling;
+    };
+    const bool effects = std::ranges::any_of(stems, &Stem::effect);
+    add(false);
+    std::vector<float> dry;
+    if (effects) dry = out->samples;
+    std::vector<float> peak = peaks(out->samples, channels);
+    const double loudness = out->loudnessIn = out->loudness = integrated(out->samples, channels);
+    if (loudness > -1e8) {
+        double gainDb = std::min(o.loudness - loudness, o.mostGainDb);
+        if (under(gainDb, peak)) {
+            if (!effects) finish(gainDb, peak);
+            out->limitedDb = 0;
+            out->loudness = loudness + gainDb;
+        } else {
+            // The limiter takes some of the loudness with the peaks: the gain is raised by what it took, twice at most.
+            if (!effects) dry = out->samples;
+            for (int round = 0;; ++round) {
+                finish(gainDb, peak);
+                out->loudness = integrated(out->samples, channels);
+                const double short_by = o.loudness - out->loudness;
+                if (round == 2 || short_by < 0.1 || gainDb >= o.mostGainDb) break;
+                gainDb = std::min(gainDb + short_by, o.mostGainDb);
+                out->samples = dry;
             }
         }
-    });
-    const std::vector<float> peak = peaks(out->samples, channels);
-    const double truePeak = peak.empty() ? 0 : *std::ranges::max_element(peak), loudness = integrated(out->samples, channels);
-    out->loudnessIn = out->loudness = loudness;
-    const double ceiling = std::pow(10, o.truePeakDb / 20);
-    if (loudness < -1e8) {
-        // Silence, or too short or too faint to have a loudness: no gain, and still no peak over the ceiling.
-        if (truePeak > ceiling) out->limitedDb = 20 * std::log10(limit(out->samples, channels, 1, ceiling, peak));
-        return true;
+        out->gainDb = gainDb;
     }
-    double gainDb = std::min(o.loudness - loudness, o.mostGainDb);
-    if (truePeak * std::pow(10, gainDb / 20) <= ceiling) {
-        limit(out->samples, channels, std::pow(10, gainDb / 20), ceiling, peak);
-        out->loudness = loudness + gainDb;
-    } else {
-        // The limiter takes some of the loudness with the peaks: the gain is raised by what it took, twice at most.
-        const std::vector<float> dry = out->samples;
-        for (int round = 0;; ++round) {
-            out->limitedDb = 20 * std::log10(limit(out->samples, channels, std::pow(10, gainDb / 20), ceiling, peak));
-            out->loudness = integrated(out->samples, channels);
-            const double short_by = o.loudness - out->loudness;
-            if (round == 2 || short_by < 0.1 || gainDb >= o.mostGainDb) break;
-            gainDb = std::min(gainDb + short_by, o.mostGainDb);
-            out->samples = dry;
-        }
+    if (effects) {
+        out->samples = std::move(dry);
+        add(true);
+        peak = peaks(out->samples, channels);
     }
-    out->gainDb = gainDb;
+    if (effects || (loudness < -1e8 && !under(0, peak))) {
+        // The effects at the gain of the rest, or what is too short or too faint to have a loudness at none: still no peak
+        // over the ceiling.
+        finish(out->gainDb, peak);
+        out->loudness = integrated(out->samples, channels);
+    }
     return true;
 }
 
@@ -327,27 +343,19 @@ bool encodeMissing(const Mix& m, std::vector<Piece>& pieces, const std::string& 
     // The longest first.
     std::ranges::stable_sort(todo, std::greater{}, [&](size_t i) { return end(i) - pieces[i].from() * kPacket; });
     std::vector<std::string> errors(todo.size());
-    std::atomic<size_t> next{0};
-    const auto work = [&] {
-        for (size_t k; (k = next++) < todo.size();) {
-            Piece& p = pieces[todo[k]];
-            const int64_t a = p.from() * kPacket, b = end(todo[k]);
-            const Temporary file(output, ".aac");
-            if (!encodeSamples(std::span(m.samples).subspan(size_t(a) * m.channels, size_t(b - a) * m.channels), m.channels,
-                               kAac, file.path.string(), &errors[k], ffmpeg))
-                continue;
-            // Every packet: the joins count on where each one stands, and only the last piece's end is seen again.
-            const int64_t packets = (b - a + kPacket - 1) / kPacket + 1;
-            if (!p.aac.read(file.path.string()) || int64_t(p.aac.frames()) != packets)
-                errors[k] = "ffmpeg wrote " + std::to_string(p.aac.at.empty() ? 0 : p.aac.frames()) +
-                            " packets of a piece of the sound in place of " + std::to_string(packets);
-        }
-    };
-    std::vector<std::thread> threads;
-    for (size_t t = std::min<size_t>({16, todo.size(), std::max(1u, std::thread::hardware_concurrency())}); t-- > 1;)
-        threads.emplace_back(work);
-    work();
-    for (std::thread& t : threads) t.join();
+    soundWork(todo.size(), 16, [&](size_t k) {
+        Piece& p = pieces[todo[k]];
+        const int64_t a = p.from() * kPacket, b = end(todo[k]);
+        const Temporary file(output, ".aac");
+        if (!encodeSamples(std::span(m.samples).subspan(size_t(a) * m.channels, size_t(b - a) * m.channels), m.channels,
+                           kAac, file.path.string(), &errors[k], ffmpeg))
+            return;
+        // Every packet: the joins count on where each one stands, and only the last piece's end is seen again.
+        const int64_t packets = (b - a + kPacket - 1) / kPacket + 1;
+        if (!p.aac.read(file.path.string()) || int64_t(p.aac.frames()) != packets)
+            errors[k] = "ffmpeg wrote " + std::to_string(p.aac.at.empty() ? 0 : p.aac.frames()) +
+                        " packets of a piece of the sound in place of " + std::to_string(packets);
+    });
     for (const std::string& e : errors)
         if (!e.empty()) return fail(error, e);
     return true;

@@ -63,12 +63,15 @@
 // captures. They are computed to a fixpoint over the graph.
 #pragma once
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "palladion/eval/expr_graph.h"
@@ -183,8 +186,11 @@ bool progress_clip_varies(const schema::ScenePackage& package, const Graph& grap
 /// A step of evaluation at an instant (the header).
 struct EvalStep {
   /// Gradient: the gradients a node's fill and stroke use (scene.h NodePaints), which follow their definitions'
-  /// properties and the node's geometry; nothing waits for it. Evaluation drops it on a node that uses none.
-  enum class Kind : std::uint8_t { Property, Transform, Paint, Geometry, Gradient };
+  /// properties and the node's geometry; nothing but a Content step waits for it. Evaluation drops it on a node that uses
+  /// none. One that uses a SoftPicture follows the Content step of its source too, and what places the source to it.
+  /// Content: what the picture of a node and its subtree shows, in the node's own space. It computes nothing: it varies
+  /// where that does. Evaluation drops it on a node no SoftPicture names.
+  enum class Kind : std::uint8_t { Property, Transform, Paint, Geometry, Gradient, Content };
   Kind kind = Kind::Property;
   std::uint32_t node = 0;
   schema::PropertyId property = schema::PropertyId::Translation;  // Kind::Property only
@@ -203,6 +209,11 @@ struct StepLists {
   }
   bool operator==(const StepLists&) const = default;
 };
+
+/// Kahn's order of the steps `deps` lists (with `users`, its transpose): among the steps ready, the earliest first, as a
+/// heap of them gives it, in about linear time where nearly every step becomes ready in its natural place. Fewer than
+/// every step where the lists hold a cycle.
+std::vector<std::uint32_t> earliest_ready_order(const StepLists& deps, const StepLists& users);
 
 struct ReadGraph {
   /// Every step, dependencies first.
@@ -281,7 +292,24 @@ inline constexpr schema::PropertyId kStopProps[] = {schema::PropertyId::StopOffs
 /// A node that only what uses it sees (package.fbs LinearGradient).
 inline bool is_definition(schema::NodeKind k) {
   return k == schema::NodeKind::GradientStop || k == schema::NodeKind::StopList || k == schema::NodeKind::LinearGradient ||
-         k == schema::NodeKind::RadialGradient;
+         k == schema::NodeKind::RadialGradient || k == schema::NodeKind::SoftPicture || k == schema::NodeKind::ImagePaint;
+}
+/// Whether a node counts in its parent's box and layout (package.fbs Part).
+inline bool takes_room(schema::Part part) { return part == schema::Part::Content || part == schema::Part::Source; }
+/// The nearest node that is `user` or above it and also `source` or above it (each parent before its children), or -1.
+template <class Parent>
+std::int32_t common_above(std::uint32_t user, std::uint32_t source, Parent&& parent) {
+  std::int32_t a = std::int32_t(user), b = std::int32_t(source);
+  while (a != b) (a > b ? a : b) = parent(std::uint32_t(a > b ? a : b));
+  return a;
+}
+/// A sibling's key in the 2D paint order (its ZIndex, then its PaintRank, a NaN as 0; ties by node order): a clip below
+/// its siblings and a mask above them, whatever they hold (package.fbs Part).
+inline std::pair<double, double> paint_key(schema::Part part, double z, double rank) {
+  constexpr double inf = std::numeric_limits<double>::infinity();
+  if (part == schema::Part::Clip) return {-inf, -inf};
+  if (part == schema::Part::Mask) return {inf, inf};
+  return {std::isnan(z) ? 0.0 : z, std::isnan(rank) ? 0.0 : rank};
 }
 /// Whether a node paints with a definition (package.fbs PaintUse).
 inline bool uses_paint(const schema::Node& n) {
@@ -370,6 +398,7 @@ class NodeReach {
 struct LocalPath {
   std::span<const std::uint8_t> verbs;
   std::span<const double> points;
+  std::span<const double> solid = {};  // a surface's points instead: x, y and z of each
 };
 
 /// The box of node `node`'s subtree in `scene` (the header): over every control
@@ -377,8 +406,11 @@ struct LocalPath {
 /// world transform, or through `in_frame(m)` when it is given (R(m) of a read in a
 /// frame); min x, y, z then max x, y, z, and zeros when the subtree has no point.
 /// `children` lists each node's children; `path(i)` gives node i's path, or nothing
-/// for a node without one, whose bounds' corners stand in (a surface): its world
-/// bounds, or its local bounds through `in_frame(m)`. For a StepTrail (trail.h) it gives
+/// for a node without one, whose bounds' corners stand in: its world
+/// bounds, or its local bounds through `in_frame(m)`. For a surface it gives the points it
+/// is drawn by (`solid`: a mesh's, asked for only under a transform that turns it, or a
+/// formula's over its grid), since the box of a turned box is larger than the turned solid's;
+/// with none given, its local bounds stand in. For a StepTrail (trail.h) it gives
 /// the whole polyline's points (no verbs), which the box indexes by segment: the drawn
 /// window's box carried through serves where each output coordinate takes one input
 /// coordinate, and those points, the window's and the head, under any other transform.

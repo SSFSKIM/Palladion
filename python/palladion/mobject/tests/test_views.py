@@ -111,3 +111,20 @@ def test_always_gives_back_the_object_where_it_is_made() -> None:
     s.add(ball)
     s.play(P.FadeIn(P.Square(.4).always.next_to(ball, P.UP)), k.animate.set_value(2))
     s.to_wire()
+
+
+def test_a_views_private_attributes_hold_views_of_its_family_alone() -> None:
+    """What a view copies of its handle: a handle anywhere but in a private attribute as its view, there only one of the
+    family (a private attribute may keep another's handle); a later value again, one unchanged not."""
+    part, other, icon = square(), square(), square()
+    whole = M.VGroup(part)
+    whole.name, whole.icon, whole._first, whole._other, whole._pair = "w", icon, part, other, [part, other]
+    views = whole.animate._views
+    v = views.view(whole)
+    assert v.name == "w" and v.icon is views.view(icon) and v._first is views.view(part) and v._other is other
+    assert v._pair == [views.view(part), other] and v._made_from["_pair"] is whole._pair
+    made = v._made_from
+    v.__dict__.update(name="own", icon=None)
+    whole._other, whole.size, whole.late = part, 3, icon
+    views._bind(v, whole, dict(whole.__dict__), made)
+    assert (v.name, v.icon) == ("own", None) and v._other is views.view(part) and v.size == 3 and v.late is views.view(icon)

@@ -439,6 +439,7 @@ class _FadedCopy:
 
 def _faded_node(handle, owner):
     from palladion.core import ExprPath, Path
+    from palladion.paint.node import carry
 
     n = handle.node
     what = f"{type(owner).__name__} at {owner.site[0]}:{owner.site[1]}"
@@ -456,6 +457,7 @@ def _faded_node(handle, owner):
     copy = ExprPath(n.verbs, points, type_name="MorphFaded")
     for prop in ("fill_color", "stroke_color"):
         setattr(copy, prop, tuple(n.read(prop, c) for c in range(3)))
+    carry(n, copy)
     copy.stroke_width = n.read("stroke_width")
     copy.fill_opacity, copy.stroke_opacity = 0.0, 0.0
     for attr in ("fill_rule", "join", "cap", "miter_limit"):

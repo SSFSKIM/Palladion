@@ -438,9 +438,15 @@ def socket_path(build_id: str, directory: Path | None = None) -> Path:
 def _frame_path() -> str:
     """The part of a daemon's socket name for what it draws with, by $PALLADION_FRAME_PATH: "loop-" for the frame loop
     alone, and "" for the daemon of everything else (cpp/daemon/ipc's frame_path.h, the same rule)."""
+    return "loop-" if renderer_asked() == "loop" else ""
+
+
+def renderer_asked() -> str:
+    """$PALLADION_FRAME_PATH, which a request that draws carries as its `renderer`: "loop", "present", or "" for the
+    daemon's choice."""
     path = os.environ.get("PALLADION_FRAME_PATH", "")
     if path in ("", "present", "loop"):
-        return "loop-" if path == "loop" else ""
+        return path
     raise DaemonError(f"PALLADION_FRAME_PATH={path[:40]}{'...' if len(path) > 40 else ''} names no renderer: \"loop\" is "
                       "the frame loop, \"present\" the present renderer, and unset leaves it to the command")
 
@@ -803,6 +809,7 @@ class Client:
     stall_timeout  seconds an answer that has begun may pause before AnswerStalled
     replay       run a replayable job again, once, when its daemon dies running it (call)
     progress     receives ("queued", jobs ahead) and ("started", 0) for each job
+    no_edit      nobody waits for a picture of what this client asks for: no master gives way to it
     """
 
     roots: Roots = field(default_factory=Roots)
@@ -815,6 +822,7 @@ class Client:
     stall_timeout: float = 30.0
     replay: bool = True
     progress: Callable[[str, int], None] | None = None
+    no_edit: bool = False
 
     def __post_init__(self) -> None:
         self.daemon = Path(self.daemon).resolve()
@@ -986,7 +994,7 @@ class Client:
         self._sock = sock
         try:
             peer_pid, _uid = _peer(sock)
-            self._send(protocol.hello(self.build_id, f"python pid {os.getpid()}"))
+            self._send(protocol.hello(self.build_id, f"python pid {os.getpid()}", self.no_edit))
             answer = self._recv_message(time.monotonic() + self.hello_timeout)
         except ProtocolError:
             self.close()

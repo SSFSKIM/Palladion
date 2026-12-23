@@ -48,7 +48,7 @@ def test_the_look_asked_for_is_in_the_request():
 
 def test_the_looks_are_the_engines():
     header = (Path(__file__).parents[4] / "cpp/ir/include/palladion/ir/look.h").read_text()
-    assert tuple(re.findall(r'Look\{"(\w+)"', header)) == runner.LOOKS
+    assert tuple(re.findall(r'Look\{schema::Look::\w+, "(\w+)"', header)) == runner.LOOKS
 
 
 def test_flags():
