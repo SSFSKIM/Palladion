@@ -672,8 +672,9 @@ struct CpuExecutor::Impl {
     return key;
   }
 
+  // The steps of a tile's coverage are inlined where tiles without groups are drawn: as calls they cost it 5%.
   // One entry's edges in the tile, its K, corr vertices, row edges and touch bitmaps, behind the others'.
-  void gather(const Entry& entry, int64_t L, int64_t top, int hrows, uint16_t colmask, Scratch& s) const {
+  [[gnu::always_inline]] void gather(const Entry& entry, int64_t L, int64_t top, int hrows, uint16_t colmask, Scratch& s) const {
     EE ee{};
     ee.rule = entry.rule;
     ee.e0 = uint32_t(s.edges.size());
@@ -746,7 +747,7 @@ struct CpuExecutor::Impl {
   }
 
   // The winding at each row's centre line left of the tile: K and the corr vertices at or above it, by prefix.
-  static std::array<int64_t, 16> centre_lines(const EE& ee, int64_t top, const Scratch& s) {
+  [[gnu::always_inline]] static std::array<int64_t, 16> centre_lines(const EE& ee, int64_t top, const Scratch& s) {
     std::array<int64_t, 16> out;
     int32_t dk[17] = {};
     for (uint32_t v = ee.v0; v < ee.v1; ++v)
@@ -756,7 +757,7 @@ struct CpuExecutor::Impl {
     return out;
   }
   // The pixels of a row whose centres are covered: constant between the columns where an edge crosses the centre line.
-  static uint32_t covered(const EE& ee, int r, int64_t wv, const Scratch& s) {
+  [[gnu::always_inline]] static uint32_t covered(const EE& ee, int r, int64_t wv, const Scratch& s) {
     int32_t delta[18];
     uint32_t dm = 0;
     for (const RE *p = s.re.data() + ee.rowoff[r], *end = s.re.data() + ee.rowend[r]; p < end; ++p)
@@ -778,7 +779,7 @@ struct CpuExecutor::Impl {
   }
 
   // A tile's pixels by how many of its layers touch each. `touch`: a layer's rows.
-  static void count(size_t layers, auto&& touch, const uint16_t* cx, TileCounts& counts) {
+  [[gnu::always_inline]] static void count(size_t layers, auto&& touch, const uint16_t* cx, TileCounts& counts) {
     uint32_t simple = 0, complex = 0;
     for (int r = 0; r < 16; r += 2) {
       const auto two = [&](const uint16_t* rows) { return uint32_t(rows[r]) | uint32_t(rows[r + 1]) << 16; };
@@ -871,7 +872,7 @@ struct CpuExecutor::Impl {
 
   // The same for a tile where groups are left. A draw touches a pixel where its own edge or one of its clips' does, and
   // neither it nor a clip is uniformly absent there.
-  void grouped_coverage(const Listed& list, int64_t L, int64_t top, int hrows, uint16_t colmask, Scratch& s, Index& index,
+  [[gnu::noinline]] void grouped_coverage(const Listed& list, int64_t L, int64_t top, int hrows, uint16_t colmask, Scratch& s, Index& index,
                         TileCounts& counts) const {
     const Fold& fold = *list.fold;
     s.layers.clear();
@@ -1057,7 +1058,7 @@ struct CpuExecutor::Impl {
   // sx_k dy - sy_k dx, |G_k| < 2^31 when |dx|, |dy| < 2^20), so a sample's test is an int32 comparison unless |F|
   // decides it alone.
   // `T`: the pixels wanted; `cxrow`: those of them wanted as samples.
-  void row_records(const EE& ee, uint16_t T, int64_t L, int64_t Yp0, int64_t Yp1, const RE* rb,
+  [[gnu::always_inline]] void row_records(const EE& ee, uint16_t T, int64_t L, int64_t Yp0, int64_t Yp1, const RE* rb,
                    const RE* rend, uint16_t cxrow, Scratch& s, std::vector<uint32_t>& rec) const {
     const int lastc = 31 - std::countl_zero(uint32_t(T));
     // per row: the four 3D lanes' bases and the area base (K and the corr vertices)
@@ -1196,7 +1197,7 @@ struct CpuExecutor::Impl {
 
   // A short row: per pixel, every edge of the row once (wholly left: its integer area and its lanes; meeting the
   // pixel: tested; right of it: nothing).
-  void row_direct(const EE& ee, uint16_t T, uint16_t cxrow, int64_t L, int64_t Yp0, int64_t Yp1,
+  [[gnu::always_inline]] void row_direct(const EE& ee, uint16_t T, uint16_t cxrow, int64_t L, int64_t Yp0, int64_t Yp1,
                   const RE* rb, const RE* rend, Scratch& s, std::vector<uint32_t>& rec, const int32_t* w4,
                   int64_t Abase) const {
     alignas(64) int32_t acc[64];
