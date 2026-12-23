@@ -32,9 +32,13 @@ def tube(P, r, n=10):
     for p, w, k in zip(P, d, r): w = nrm(w); u = nrm(u - w * (u @ w)); v = np.cross(w, u); V.append(p + (np.cos(q)[:, None] * u + np.sin(q)[:, None] * v) * k)
     m = len(P); F = [t for i in range(m - 1) for k in range(n) for t in ((i * n + k, i * n + (k + 1) % n, (i + 1) * n + k), (i * n + (k + 1) % n, (i + 1) * n + (k + 1) % n, (i + 1) * n + k))]; V = np.concatenate([*V, [P[0], P[-1]]]); F += [t for k in range(n) for t in ((m * n, (k + 1) % n, k), (m * n + 1, (m - 1) * n + k, (m - 1) * n + (k + 1) % n))]; return V, np.array(F)
 def ball(c, r, n=12): a = np.linspace(-.999, .999, n); z = np.sin(a * math.pi / 2); return tube([np.asarray(c, float) + (0, 0, r_ * z_) for r_, z_ in ((np.atleast_1d(r)[-1], q) for q in z)], np.atleast_1d(r)[0] * np.sqrt(np.maximum(1 - z * z, 1e-6)), 2 * n)
-def join(L): n = np.cumsum([0] + [len(v) for v, _ in L]); return np.concatenate([v for v, _ in L]), np.concatenate([f + k for (_, f), k in zip(L, n)])
+def join(L):
+    if not L: return np.zeros((0, 3)), np.zeros((0, 3), np.int64)
+    n = np.cumsum([0] + [len(v) for v, _ in L]); return np.concatenate([v for v, _ in L]), np.concatenate([f + k for (_, f), k in zip(L, n)])
 def put(s, name, shapes, color, g=0, cast=True, metal=0., rough=.7, glow=(0, 0, 0)):
-    V, F = join(shapes) if isinstance(shapes, list) else shapes; s.objs.append(((name, np.asarray(V, float), np.asarray(F, np.int64), hexlin(color) if isinstance(color, str) else tuple(color), metal, rough, 1, tuple(glow), False), g, cast))
+    V, F = join(shapes) if isinstance(shapes, list) else shapes
+    if not len(F): return
+    s.objs.append(((name, np.asarray(V, float), np.asarray(F, np.int64), hexlin(color) if isinstance(color, str) else tuple(color), metal, rough, 1, tuple(glow), False), g, cast))
 def turned(shape, a, at=(0, 0, 0)): c, d = math.cos(a), math.sin(a); return shape[0] @ np.array([[c, d, 0], [-d, c, 0], [0, 0, 1]]) + at, shape[1]
 def seated(rng):
     """A reader who sits at the origin and faces +x, over a book half a metre before: clothes, skin, hair."""

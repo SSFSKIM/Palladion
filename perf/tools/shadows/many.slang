@@ -119,6 +119,9 @@ float flat_(float w) { return FLAT == .5 ? sqrt(w) : pow(w, FLAT); }
 Pat dealt(Lamp L, Surf s, uint sh, uint r, uint c) { return point(L, s, c <= 1 ? sh : c == 2 ? 64 + sh * 2 + r : 192 + sh * 4 + (r & 3)); }
 // A lamp that few pixels ask is asked by the same places of every 8 x 8, so these would always send to the same few points of it: tiles take turns, four by four.
 uint turnTile(uint2 t) { return (t.x & 1) | (t.y & 1) << 1 | (t.x >> 1 & 1) << 2 | (t.y >> 1 & 1) << 3; }
+#ifndef HALF   // 1: first rays from every other pixel, as on a chessboard
+#define HALF 0
+#endif
 #ifndef TURN1
 #define TURN1 1
 #endif
@@ -143,7 +146,7 @@ void csMFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 la
         uint g = g0; Surf s = s0; if (k > 0) s = surf(i, k, tK[uint3(i, k)], g); Skin sk = skinOf(tS[uint3(i, k)].y, s.p, s.n); float cd = dot(sk.cd, kLum), f0 = dot(sk.f0, kLum);
         float W = 0, many = 0; float2 ref = 0; uint2 mine = 0; Bits b = bits(all_); while (b.any_()) { uint j = b.next(); float2 r = roughly(lamps[j], s.p, sk); float w = weigh(r, cd, f0); if (w <= 0) continue; ref += r; W += flat_(w); many++; mine |= bit(j); } outRef[uint3(i, k)] = ref; some_ |= mine;
 #if !ALLC
-        if (W <= 0) continue; float to = frac(u + k * .618) * W, plus = MIXED * W / many, run = 0; uint pick = 0; b = bits(mine); while (b.any_()) { pick = b.next(); run += flat_(weigh(roughly(lamps[pick], s.p, sk), cd, f0)) * (1 - MIXED) + plus; if (run >= to) break; }
+        if (W <= 0 || (HALF != 0 && ((i.x ^ i.y) & 1) != 0)) continue; float to = frac(u * (1 + HALF) + k * .618) * W, plus = MIXED * W / many, run = 0; uint pick = 0; b = bits(mine); while (b.any_()) { pick = b.next(); run += flat_(weigh(roughly(lamps[pick], s.p, sk), cd, f0)) * (1 - MIXED) + plus; if (run >= to) break; }
         float width, w; bool v = open(lamps[pick], s, g, point(lamps[pick], s, sh ^ (TURN1 ? turnTile(group.xy) : 0)), 1, width, w); if (w <= 0) continue; uint h = pick >> 5, o = 1u << (pick & 31); if (v) InterlockedOr(gHit[q][h], o); else InterlockedOr(gMiss[q][h], o);
 #endif
     }

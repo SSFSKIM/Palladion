@@ -134,7 +134,7 @@ float3 carry(float3 p, uint g, uint a, uint b) {
     float4 q = float4(r, 1); return float3(dot(xf[j], q), dot(xf[j + 1], q), dot(xf[j + 2], q));
 }
 bool faces(Lamp L, Surf s) {
-    float3 n = s.n; if (L.at.w > 1.5) { float3 c = L.at.xyz - s.p; return dot(c, n) > -L.u.w; } if (L.at.w > 0) return dot(-L.w.xyz, n) > -max(L.u.w, L.v.w);
+    float3 n = s.n; if (L.at.w > 1.5) { float3 c = L.at.xyz - s.p; float r2 = dot(c, c); return dot(c, n) > -L.u.w && (L.fit.z <= 0 || r2 < L.fit.z * L.fit.z) && rimOf(L, -dot(L.w.xyz, c) * rsqrt(r2)) > 0; } if (L.at.w > 0) return dot(-L.w.xyz, n) > -max(L.u.w, L.v.w);
     float3 d = L.at.xyz - s.p; return dot(d, n) + abs(dot(L.u.xyz, n)) * L.u.w + abs(dot(L.v.xyz, n)) * L.v.w > 0 && dot(d, L.w.xyz) < 0;
 }
 float ray(float3 o, float3 d, float far, uint mask, out float hit) {

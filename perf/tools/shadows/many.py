@@ -29,7 +29,10 @@ def points(seed=0):
 class Many(Study):
     def __init__(s, scene, w=1920, h=1080, eps=float(os.environ.get('EPS', 5e-4)), **k): s.eps = eps; super().__init__(scene, w, h, **k)
     def fit(s): s.nl = len(s.S.L); s.sunmoves = False
-    def lampdata(s, t): return np.array([night.record(L, t, 2**s.S.ev, s.eps) for L in s.S.lamps(t)], np.float32)
+    def lampdata(s, t):
+        D = np.array([night.record(L, t, 2**s.S.ev, s.eps) for L in s.S.lamps(t)], np.float32); n = int(os.environ.get('ONLY', 0))
+        if n: c = s.S.cam(t); D[np.argsort(np.linalg.norm(D[:, :3] - (c[0] - 4 * c[3]), axis=1) + 1e3 * (D[:, 3] == 1))[n:], 20:] = 0  # the lamps nearest to what the camera sees
+        return D
     def room(s):
         r = s.fastroom(); tn = ((s.w + 7) // 8, (s.h + 7) // 8); us = U.unordered_access | U.shader_resource; r.update(active=s.d.create_buffer(size=8 * tn[0] * tn[1], struct_size=8, usage=us), seen=s.tex(FM.rgba32_uint, w=(s.w + 3) // 4, h=(s.h + 3) // 4), tile=s.tex(FM.rgba32_uint, w=tn[0], h=tn[1]), ref=s.tex(FM.rg16_float, 4), Sh=[s.tex(FM.rgba16_float, 4), s.tex(FM.rgba16_float, 4)], V=s.tex(FM.rgba16_float, 4), V2=s.tex(FM.rgba16_float, 4), V3=s.tex(FM.rgb10a2_unorm, 4), count=s.d.create_buffer(size=128, struct_size=4, usage=us)); return r
     def open(s, t, shutter=0., moment=0):
@@ -62,12 +65,13 @@ class Many(Study):
         s.go(e, K('csMAlone', TILEDM=1), T(0), rest, inV=f['V'], inW=f['W'], tiles=f['list'], args=f['args'], own=f['own'], **keys, **tl); s.go(e, K('csOwnArgs'), (1,), args=f['args']); s.go(e, K('csMOwn'), T(48), mo, tlas=s.tlas, pat=pat, args=f['args'], owns=f['own'], outV=f['V'], outS2=f['Sh'][0], **keys, **tl)
         for p in (0, 1): s.go(e, K('csMGather', TILEDM=1), T(16 - 16 * p), {**mo, 'pass': p, 'n': cap * (1 - p)}, inV=f['V' if p == 0 else 'V2'], inS=f['Sh'][p], inW=f['W'], outV=f['V2' if p == 0 else 'V'], outS2=f['Sh'][1 - p], tiles=f['list'], **keys)
     def old(s, e, k, add=True):
-        """Today's way: every lamp asked at every pixel, three at a time."""
-        W = Way('Z', 'rays', share=4, wide=1, fast=1, n=k['old']); s.prepare(W); s.deal(W, k) if k.get('deal') else None; all_ = s.fr['lamps']; nl = s.nl; s.nl = 3; f = s.f; data = s.lampdata(s.t)
+        """Today's way: every lamp that is on asked at every pixel it reaches, three at a time."""
+        W = Way('Z', 'rays', share=4, wide=1, fast=1, n=k['old']); s.prepare(W); s.deal(W, k) if k.get('deal') else None; all_ = s.fr['lamps']; s.nl, nl = 3, s.nl; f = s.f; data = s.lampdata(s.t); data = data[data[:, 27] > 0]
         if add: e.clear_texture_float(s.acc, clear_value=spy.float4(0))
-        for j in range(0, nl, 3):
-            q = np.concatenate([data[j:j + 3], np.zeros((3, 28), np.float32)])[:3]; q[len(data[j:j + 3]):, 3] = 1; q[len(data[j:j + 3]):, 10] = 0; s.fr['lamps'] = s.d.create_buffer(usage=U.shader_resource, struct_size=112, data=q.copy()); s.fast(e, W); s.fr['lamps'] = all_
-            if add: s.go(e, s.kernel('many', 'csMAdd'), (s.w, s.h), dict(moment=s.vm, n=j), inV=f['V'], acc=s.acc, tK=f['K'], tS=f['S'])
+        for j in range(0, len(data), 3):
+            q = np.concatenate([data[j:j + 3], np.zeros((3, 28), np.float32)])[:3]; q[len(data[j:j + 3]):, 3] = 1; q[len(data[j:j + 3]):, 10] = 0; s.fr['lamps'] = s.d.create_buffer(usage=U.shader_resource, struct_size=112, data=q.copy()); s.fast(e, W)
+            if add: s.go(e, s.kernel('many', 'csMAdd'), (s.w, s.h), dict(moment=s.vm, n=0), inV=f['V'], acc=s.acc, tK=f['K'], tS=f['S'])
+            s.fr['lamps'] = all_
         s.nl = nl
         if add: s.mmean(e)
     def mmean(s, e): s.go(e, s.kernel('many', 'csMMean'), (s.w, s.h), tAcc=s.acc, outV=s.f['X'], outS2=s.f['Sh'][0], tK=s.f['K'])
