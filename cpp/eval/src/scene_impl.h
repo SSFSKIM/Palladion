@@ -950,7 +950,9 @@ void read(const ValueSource& v, std::int64_t t, std::span<const double> reads, s
 void set_static_path(bool on);
 
 /// A path's points narrowed to float32 as the snapshot writes an InlinePath
-/// (frame_snapshot.cpp): a segment with a point float32 does not hold is left out.
+/// (frame_snapshot.cpp): a segment with a point float32 does not hold is left out. Into `g`, whose
+/// vectors keep the room they have, or by value.
+void narrowed_path(const EvaluatedPath& p, S::InlinePathT& g);
 S::InlinePathT narrowed_path(const EvaluatedPath& p);
 /// One point as narrowed_path narrows each: each coordinate cast to float32. A writer that
 /// stores a trail's head point by itself (N1) narrows it so, and equals the narrowed path there.

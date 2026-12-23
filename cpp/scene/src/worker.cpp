@@ -331,6 +331,7 @@ struct Worker::State {
   static constexpr std::uint8_t kLevels = 6;
   std::vector<Gate> gates;
   Leaf4Hasher leaves;  // the Draw2 lists' leaves of four (D18), its accumulators kept across frames
+  detail::PathHasher paths;  // the hashes of the paths written into a block (D20), its accumulators likewise
   detail::ResidentView resident_view;  // the resident scene, read through a view (D6)
   // This worker's hold on the generation of the resident slots it last read (detail::ResidentHold),
   // and that generation's epoch: weak, so emptied slots are freed once no frame or description pins
@@ -671,7 +672,7 @@ Worker::StateParts Worker::state_parts() const {
   auto once = [&](const void* p) { return p && counted.insert(p).second; };
   // The state itself, its scenes' slots, and the resident view's own tables (its time, reads and
   // framed products, which the view keeps apart from the published scene).
-  out.fixed = sizeof(State) - sizeof(Leaf4Hasher) + s_->leaves.bytes() + s_->kept.capacity() * sizeof(detail::Kept) +
+  out.fixed = sizeof(State) - sizeof(Leaf4Hasher) + s_->leaves.bytes() - sizeof(detail::PathHasher) + s_->paths.bytes() + s_->kept.capacity() * sizeof(detail::Kept) +
               s_->inline_guess.capacity() * sizeof(std::uint32_t) + s_->table.bytes() +
               s_->expected.capacity() * sizeof(std::int64_t);
   const EvaluatedScene& shell = s_->resident_view.shell;
@@ -814,6 +815,7 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
     ctx.counts = &s.counts;
     ctx.leaves = &s.leaves;
     ctx.blocks = s.blocks.get();
+    ctx.paths = &s.paths;
     ctx.block_serial = ++s.block_serial;
     ctx.check = ir::self_check();
     ctx.time = s.time_steps;

@@ -172,7 +172,10 @@ TEST(SceneFrameBlock, APathCopiedOutOfABlockIsItsOwn) {
   schema::InlinePathT inline_path;
   inline_path.verbs = {0, 1, 1};
   inline_path.points = {{0, 0}, {1, 0}, {1, 1}};
-  const std::shared_ptr<const Path32> in = make_path32(*b, inline_path);
+  Path32* made = place_path32(*b, inline_path);
+  EXPECT_TRUE(made->hash.is_zero()) << "the writer makes a step's hashes together";
+  made->hash = path32_hash(made->verbs, made->points);
+  const std::shared_ptr<const Path32> in(std::shared_ptr<const Path32>(), made);
   EXPECT_TRUE(holds_nothing(in));
   const Path32 out = *in;
   const auto heap = make_path32({0, 1, 1}, {{0, 0}, {1, 0}, {1, 1}});
