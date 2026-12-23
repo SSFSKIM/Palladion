@@ -59,15 +59,14 @@ std::optional<Sheet> sheet_of(std::span<const std::uint8_t> bytes) {
   s.across = scaled(first, size / std::sqrt(dot(first, first)));
   s.up = cross(n, s.across);
   for (U i : index)
-    if (std::fabs(dot(sub(at(i), s.from), n)) > 1e-6 * size) return ++refused["mesh " + std::to_string(int(std::floor(std::log10(std::fabs(dot(sub(at(i), s.from), n)) / size))))], std::nullopt;
+    if (std::fabs(dot(sub(at(i), s.from), n)) > 1e-5 * size) return ++refused["mesh " + std::to_string(int(std::floor(std::log10(std::fabs(dot(sub(at(i), s.from), n)) / size))))], std::nullopt;
   s.normal = n;
   if (const auto* q = mesh.normals(); q && q->size()) {
     const auto normal = [&](U i) { return Vec3{(*q)[3 * i], (*q)[3 * i + 1], (*q)[3 * i + 2]}; };
     s.normal = normal(index[0]);
     for (U i : index) {
       const Vec3 d = sub(normal(i), s.normal);
-      if (dot(d, d) > 1e-12 * dot(s.normal, s.normal)) {
-        std::fprintf(stderr, "normals: %u triangles, %u vertices, %d places, size %.4g, first %.4f %.4f %.4f, other %.6f %.6f %.6f, face %.4f %.4f %.4f\n", triangles, p.size() / 3, 0, size, s.normal[0], s.normal[1], s.normal[2], normal(i)[0], normal(i)[1], normal(i)[2], n[0], n[1], n[2]);
+      if (dot(d, d) > 2.5e-7 * dot(s.normal, s.normal)) {
         return ++refused["mesh normals"], std::nullopt;
       }
     }
@@ -192,6 +191,7 @@ std::shared_ptr<const Films> find_films(const PreparedView& v, U step, const sce
       }
       t.clear();
     }
+    if (std::getenv("FILMS_SAY")) std::fprintf(stderr, "draw %u edges %zu covered %.4f %s\n", draw, s->edges.size(), covered * 64. / (double(width) * height), covered < kLeast ? "small" : "");
     if (covered < kLeast) {
       out->spans.resize(had);
       ++refused["small"];

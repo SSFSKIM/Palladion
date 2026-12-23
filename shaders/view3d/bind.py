@@ -95,11 +95,11 @@ import palladion.gpu.bump;
     # VulkanCore does not enable it. Keep the gated entries in Metal-only modules.
     build = replace(read("build"), "    int2 p =", "    if (culled(i.draw, front)) return;\n    int2 p =")
     build = replace(build, "    uint m = buildMask(", """#ifdef VIEW_FILMS
-    const uint film = gScene.draws[i.draw].meta.x >> kFilmBits;  // one more than its record: the resolve has it where it covers 8 x 8 pixels
+    const uint film = asuint(gScene.draws[i.draw].params.w);  // one more than its record: the resolve has it where it covers 8 x 8 pixels
     if (film != 0u && flatHas(flatDraws(gScene.shaded), gScene.step.size.x, uint2(p), film - 1u)) return;
 #endif
     uint m = buildMask(""")
-    build = build.replace('#include "tier1_abuf.slang"', '#include "tier1_abuf.slang"\n#ifdef VIEW_FILMS\n#include "flat_bins.slang"\nstatic const uint kFilmBits = 8u;\n#endif')
+    build = build.replace('#include "tier1_abuf.slang"', '#include "tier1_abuf.slang"\n#ifdef VIEW_FILMS\n#include "flat_bins.slang"\n#endif')
     cards = read("card_build")
     def variants(name, text, ids=""):
         emit(f"view_{name}", text)

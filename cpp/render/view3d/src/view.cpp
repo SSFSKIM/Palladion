@@ -737,8 +737,8 @@ void prepare_step(const CpuContext& c, bool apple, bool lists, bool lit, bool fi
     const auto to = c.stream[Draws];
     const auto& all = f.films()->films;
     for (std::size_t i = 0; i < all.size(); ++i) {  // its draw's record says which it is
-      const U flags = v.records[std::size_t(k) * v.record_count + all[i].draw].meta[0] | U(card_records(f) + i + 1) << abi::kFilmBits;
-      std::memcpy(to.data() + all[i].draw * sizeof(DrawRecord) + offsetof(DrawRecord, meta), &flags, sizeof flags);
+      const U number = U(card_records(f) + i + 1);
+      std::memcpy(to.data() + all[i].draw * sizeof(DrawRecord) + offsetof(DrawRecord, params) + 3 * sizeof(float), &number, sizeof number);
     }
     std::memcpy(to.data() + films_offset(f), &f.films()->sight, sizeof(abi::FilmSight));
     std::memcpy(to.data() + films_offset(f) + sizeof(abi::FilmSight), all.data(), all.size() * sizeof(abi::Film));

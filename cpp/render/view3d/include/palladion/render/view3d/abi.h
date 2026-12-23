@@ -61,7 +61,6 @@ struct FilmSpan {
   std::uint32_t film;  // its record in the high half, then the bins less one
 };
 inline constexpr std::uint32_t kSpanBins = 32;
-inline constexpr std::uint32_t kFilmBits = 8;  // of a draw's flags, below one more than its film's record
 struct FilmBins {
   std::uint64_t flats, bins, spans;
   std::uint32_t wide, count, first, pad;  // first: of the films' records among all
