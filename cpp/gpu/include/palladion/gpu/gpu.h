@@ -133,7 +133,11 @@ struct BudgetLimits {
     // Zero: a fraction of the device's memory (DeviceLimits::memoryBudget), the same whatever else holds it as the device
     // opens; a machine may cap it in machine.env. The frame budget's default is met by as much of what the system leaves
     // this process, reading by reading (Room, "The system's budget"); a limit an owner sets is not.
-    // The fractions are tuning, N4's to set for production.
+    // The fractions are tuning, N4's to set for production: frames a half, the other three an eighth each. They leave room
+    // for what a budget does not count: size classes and kept memory hold at most 9/8 of a limit (Budget), so with the
+    // defaults the device holds at most about 0.92 of its memory. On Vulkan the memory the CPU maps on the device, of
+    // which there can be much less (10.5 GB of an L4's 24), takes streams and at most 9/8 of the resident limit. New
+    // fractions keep both.
     uint64_t resident = 0, derived = 0, frame = 0, surface = 0;
 };
 
@@ -185,6 +189,11 @@ struct DeviceOptions {
     bool reclaimThread = true;
     std::optional<uint32_t> reclaimIdleMs;  // none given: defaultReclaimIdleMs of the device's class, as options() says
     uint32_t reclaimWarnedIdleMs = 60'000;  // at most this while the system warns that its memory is short (Release)
+    // How long a range's or a product's memory or idle staging is kept for reuse without being reused, of the time the
+    // device has work (Release). Long, because the budget bounds what is kept, and a loop that comes back to its most
+    // uploads at once after this time pays a make on a frame's path and a free beside its submits (seen on an L4 at
+    // 1 s).
+    uint32_t reclaimKeptMs = 10'000;
     // Where the driver tells a budget: the system warns while the budget leaves this process less than this beyond what
     // it holds (Room, "The system's budget"). None given: 1/16 of the heap, provisional: nothing has measured it.
     std::optional<uint64_t> lowHeadroomBytes;
@@ -584,6 +593,9 @@ private:
 // A budget for one class of memory. A device has one per class (resident, derived, frame, surface); a budget may be
 // divided into child budgets, which is how N4 gives a job or a priority class its share (NX7). Staging memory counts
 // against the resident budget until its copy has completed.
+// A budget counts the bytes its owners asked for, 256-byte aligned, so what an owner adds up is what used() says and
+// what the limit is compared with. The device can hold more: byte ranges and products' components but textures take size
+// classes (Device::allocate), so what they and their kept memory (Release) hold is at most an eighth over the limit.
 class Budget {
 public:
     virtual ~Budget() = default;
@@ -821,22 +833,24 @@ struct SurfaceAnswer {
 // used() before a frame and after its finish are equal.
 //
 // A steady frame frees nothing and creates nothing: no thread that records, commits, submits or delivers frees device
-// memory or destroys a driver object, and a frame of a shape and sizes the device has served makes none. Nor does a
+// memory or destroys a driver object, and a frame of a shape and sizes the device has served lately makes none (one
+// that uploads makes again what more frames at once used longer ago than DeviceOptions::reclaimKeptMs). Nor does a
 // thread that lets go of what it owns (a range, a texture, a product, a surface, a frame), whether a frame is in flight
-// or not: everything let go goes to a retire list, and the letting-go thread pays for no driver call. A plain resident
-// range is the exception to the list, not to the rule, unless a wait on the device stands or an owner's thread lets it
-// go at an idle point (a thread that is not admitting, recording, committing, submitting or delivering, with no frame
-// in flight): then it is retired like the rest and its memory returns to the device. Otherwise, let go with a frame in
-// flight, or on one of those threads whether a frame is in flight or not (a completion callback's drop, say), it is
-// kept for the next allocation of its size and kind (reused, never freed on the thread either), and counts among the
-// kept ranges the trim below reaches; a device's refusal gives them all up at the next step (Room: a kept range is
-// memory that can come back). Only the reclaim step frees, and what it frees depends on what it is. What is retired is
-// asked of the backend at the reclaim thread's next step, with frames in flight or not (nothing reuses it, so waiting
-// gains nothing). The backend frees it then unless a submission still uses it; then it answers with that submission's
-// serial, the entry is asked again once that serial is delivered, and the backend may answer with a later serial still:
-// a delivery makes an entry due to be asked, it does not promise the release. Idle memory (every pool's idle chunks,
-// the idle staging and the kept ranges) is another matter: work that pauses and resumes finds it again, so a step frees
-// it for these reasons only, whether the reclaim thread runs the step or an owner's Device::reclaim does:
+// or not: everything let go goes to a retire list, and the letting-go thread pays for no driver call. The memory of a
+// plain resident range, or of a product's component of bytes or structures, is the exception to the list, not to the rule, unless a wait
+// on the device stands: then it is retired like the rest and its memory returns to the device. Otherwise it is kept for
+// the next allocation of its size class and kind (Device::allocate, Device::product, Product::resize; reused, never
+// freed on the thread either), a range's for a range and a component's for a component, and counts among the kept
+// ranges the reasons below reach; a device's refusal gives them all up at the next step (Room: a kept range is memory
+// that can come back). Only the reclaim step frees, and what it frees depends on what it is. A texture component's
+// memory is retired, not kept: its image is made with it. What is retired is asked of the backend at the reclaim
+// thread's next step, with frames in flight or not (nothing reuses it, so waiting gains nothing). The backend frees it
+// then unless a submission still uses it; then it answers with that submission's serial, the entry is asked again once
+// that serial is delivered, and the backend may answer with a later serial still: a delivery makes an entry due to be
+// asked, it does not promise the release.
+// Idle memory (every pool's idle chunks, the idle staging and the kept ranges) is another matter: work that pauses
+// and resumes finds it again, so a step frees it for these reasons only, whether the reclaim thread runs the step or
+// an owner's Device::reclaim does:
 //  - a need under its own root: the chunks a refused request's batch, or a lowered limit, sent to their free (Room),
 //    exactly those. A wait that idle memory cannot serve (a budget's credit, another root's bound) frees none.
 //  - the device: the next step after it refuses memory, and every step while a wait on the device stands, frees every
@@ -845,13 +859,30 @@ struct SurfaceAnswer {
 //  - time: nothing in flight (no frame, no submission) for DeviceOptions::reclaimIdleMs, never a count of submissions.
 //    Each pool is trimmed to a floor of 16 MiB, its most recently used chunks staying, and the staging and kept ranges
 //    together to another.
+//  - the kept memory's own bound and age, with frames in flight or not. The kept ranges are held beside what the
+//    budgets are charged, so a root's, each counted as it was last charged, never exceed what its limit leaves of it: a
+//    charge, a credit or a lowered limit that puts them past it sends the longest kept to their free at once, on no
+//    thread but the reclaim step's, and no request is refused or waits for it (the device holds more than the limit
+//    until that step, by what was sent). Idle staging is no budget's: with what copies hold it stays within the most
+//    they held at once lately, or within 16 MiB, so that a loop's uploads find theirs again however full the resident
+//    budget is. And what was kept for DeviceOptions::reclaimKeptMs without being reused goes at the next step; an idle
+//    device's time does not count, so a pause ages nothing. A root with no limit is bounded by the age alone.
+//  - an owner done with it: what was let go with no frame in flight, on a thread that is not admitting, recording,
+//    committing, submitting or delivering, is a loop's between two frames or an owner's last use, and a pause tells
+//    which. It goes once nothing has been in flight for DeviceOptions::reclaimKeptMs, or as soon as the owner itself
+//    calls Device::reclaim with nothing in flight, with no floor.
 //  - the system short of memory, other programs' use included, where the backend hears it (Metal: the system's memory
 //    pressure, read as the device opens and followed from then; Vulkan: a budget that leaves little room is the warning
 //    level, Room, "The system's budget"); the more severe where both speak. At its warning level the time above is at
 //    most DeviceOptions::reclaimWarnedIdleMs. At its critical level all idle memory is freed as for a device
 //    refusal, by the first reclaim step after the level arrives (none, if the level has gone by then), and while it
 //    lasts the time is at most 250 ms and no floor is kept.
-// Until one of them comes, an idle device keeps all of it, each pool within its root's limit. A device with no reclaim
+// The driver takes one free or submit at a time, so the frees are made one by one, and a submit that is waiting or under
+// way goes before the next: it waits behind one of them at most, unless more than a 64th of the device's memory is
+// waiting to be freed. Then the frees wait for no submit, so that they keep up with a loop that makes as much as it lets
+// go: nothing else bounds what waits for its free. What goes for its age alone also waits for a moment with no submit, a
+// few times.
+// Until one of them comes, a device keeps all of it, each pool within its root's limit. A device with no reclaim
 // thread is trimmed for time only by a call its owner makes after the time has passed.
 // A refusal frees nothing on the refused thread, but for the batch it schedules (Room): the reclaim step frees, each
 // free counted, and the room it makes wakes the waiters. A device with no reclaim thread makes progress by
@@ -1968,7 +1999,7 @@ struct Reclaimed {
     uint64_t frameChunks = 0;                  // how many (speculative ones among them)
     uint64_t deferredBytes[kFrameKinds] = {};  // frame-pool chunks whose release waits for a serial, by FrameKind
     uint64_t stagingBytes = 0;              // idle staging memory released
-    uint64_t keptBytes = 0;     // resident ranges kept for reuse, released (a kept image owns no memory: it counts none)
+    uint64_t keptBytes = 0;     // ranges' and products' memory kept for reuse, released (a kept image owns none)
     uint64_t retiredBytes = 0;  // memory on the retire list (let go on a frame's path or held by the backend) released
     uint64_t speculativeBytes = 0;  // released: memory a refused or undone call made and never published
     // `freed()`: the non-speculative bytes of device memory whose release this reclaim step completed on the calling
@@ -2003,7 +2034,7 @@ struct Outstanding {
     uint64_t makersInFlight = 0;  // fresh-making calls between their reservation and their exit
     uint64_t idleBytes = 0;       // every root's frame-pool chunks held by no frame
     uint64_t stagingBytes = 0;    // staging memory held, by copies in flight and idle
-    uint64_t spareRanges = 0;     // kept resident ranges and idle staging buffers, which a pressure step frees
+    uint64_t spareRanges = 0;     // memories kept for the next range or product, idle staging: a pressure step frees them
     uint64_t spareBytes = 0;      // their bytes
 };
 
@@ -2132,6 +2163,10 @@ public:
     // the budget or the device refused it, or it has no bytes (a texture of no texels among them).
     // `retryOf`, on every creation: a retry presents its refusal's lineage (Refusal::lineage); empty, an arrival.
     // `usage` Index: a range an indexed draw may read its indices from (ResidentUsage); Bytes otherwise.
+    // A byte range takes the size class of its bytes of the device, at most an eighth more, so that sizes which differ a
+    // little find each other's kept memory (Release), and never more than the device's largest allocation
+    // (DeviceLimits::maxSlotBytes) for a request within it. It is charged its aligned bytes: no request is refused or
+    // waits for the rounding (Budget).
     std::shared_ptr<ResidentRange> allocate(Budget& budget, uint64_t bytes, std::string label, Lineage retryOf = {}) {
         return allocate(budget, bytes, std::move(label), retryOf, ResidentUsage::Bytes);
     }
@@ -2148,7 +2183,12 @@ public:
     // What a structure of `desc` takes (Rays), from the driver: from any thread, under no lock, the same answer each time.
     virtual StructureSizes structureSizes(const StructureDesc& desc) const = 0;
 
-    // A product of these components under `budget` (normally the derived budget or a child of it).
+    // A product of these components under `budget` (normally the derived budget or a child of it). Its components
+    // of bytes and of structures take their size classes and are charged their aligned bytes, as a byte range is (allocate). It takes the memory a
+    // dropped product left (Release) for all of its components or for none; one with a texture component is always made,
+    // since an image is made with its memory. A new product's memory holds what was there before, an earlier product's
+    // bytes among them: a producer writes all that a reader reads, and the poison mode shows one that does not
+    // (DeviceOptions::poison).
     virtual std::shared_ptr<Product> product(Budget&, std::vector<ComponentDesc>, std::string label,
                                              Lineage retryOf = {}) = 0;
     // Encoder surfaces are made by the encoder's session (Metal: imported from its pool; Vulkan: an exportable
@@ -2167,10 +2207,13 @@ public:
 
     // The reclaim step, on the calling thread (Budget, "Release"): what is retired is freed, what a batch or a lowered
     // limit sent to its free (Release, "Room") among it; on a device's refusal, and while a wait on the device stands,
-    // everything idle too (every pool's chunks, the staging memory, the kept ranges). Otherwise it leaves idle memory
-    // where it is, though nothing is in flight: the call is no reason of its own to trim, and idle memory beyond the
-    // floors goes only if DeviceOptions::reclaimIdleMs has passed with nothing in flight, or the shorter time a system
-    // short of memory sets (Release). For an owner whose device has no reclaim thread (DeviceOptions::reclaimThread
+    // everything idle too (every pool's chunks, the staging memory, the kept ranges). With nothing in flight it frees the
+    // kept memory that was let go with no frame in flight too, so an owner that drops what it is done with and calls
+    // this has the memory back at the device. Otherwise it leaves idle memory where it is, though nothing is in flight:
+    // the call is no reason of its own to trim, what was let go beside a frame in flight stays kept until its bound or
+    // its age (DeviceOptions::reclaimKeptMs), and idle memory beyond the floors goes only if DeviceOptions::reclaimIdleMs
+    // has passed with nothing in flight, or the shorter time a system short of memory sets (Release). To have all kept
+    // memory of a budget back at once, lower its limit and raise it again (Budget::setLimit), then call this. For an owner whose device has no reclaim thread (DeviceOptions::reclaimThread
     // false): it must call this, when an admission says "wait" and none of its frames is in flight, and after it has
     // let memory go while a room ticket is out or it wants the memory returned to the device (nothing else frees it
     // before the device closes, and a wait on the device is served by the free, not by the drop). Called on a thread

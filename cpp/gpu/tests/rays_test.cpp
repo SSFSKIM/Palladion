@@ -311,12 +311,11 @@ TEST(Rays, AStructureWhoseMemoryAnotherTookIsNotTheOneNamed) {
         first.reset();
         f.d().reclaim();
         auto second = f.structureProduct("second", w.b.structure);
-        for (int i = 0; i < 8 && second->location(0).buffer != memory; ++i) second = f.structureProduct("second", w.b.structure);
+        ASSERT_EQ(second->location(0).buffer, memory);
         produce(f, second);
         const std::string why = asking(f, top, second, w.t.structure, w.b.structure);
         EXPECT_NE(why.find("product 'first'"), std::string::npos) << why;
         EXPECT_NE(why.find("no slot that still holds them"), std::string::npos) << why;
-        RecordProperty("same-memory", second->location(0).buffer == memory);
     }
 }
 
