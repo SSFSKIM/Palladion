@@ -294,9 +294,14 @@ class Placement:
             return np.zeros(3)
         return point([_extremum(groups, d, direction[d]).value() for d in range(3)])
 
+    def _line_words(self) -> tuple | None:
+        return baseline.words_of(self)
+
     def _words_height(self, rise: float):
         """How high the first line of its words is in the scene, or `rise` ems above that line."""
-        h, y, em = baseline.words_of(self)
+        if _IN_CALL and (call := CALL.get()) is not None:
+            call.refuse_line(self)
+        h, y, em = self._line_words()
         return baseline.height_in_scene(h, y + rise * em)
 
     def get_edge_center(self, direction):

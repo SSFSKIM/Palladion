@@ -85,3 +85,23 @@ def test_it_is_said_what_has_no_line():
                        (lambda: P.Dot().next_to(P.Dot(), P.RIGHT, **ON_LINE), "holds words that stand on a line")):
         with pytest.raises(ValueError, match=said):
             call()
+
+
+def test_an_updater_keeps_the_line(tmp_path, pld_ir):  # noqa: F811
+    s, gap, n = P.Scene(fps=10), P.Text("gap", key="gap"), P.Text("n", key="n")
+    n.add_updater(lambda m: m.next_to(gap, P.RIGHT, align="baseline"))
+    s.add(gap, n)
+    s.play(gap.animate.shift(P.UP).scale(2))
+    s.wait(.1)
+    ev = _run(s, tmp_path, pld_ir)
+    for f in (1, 4, 10):  # an updater first runs in the first play
+        assert np.isclose(*(float.fromhex(ev.node(k, f)["world"][13]) for k in ("n", "gap")), atol=1e-6)
+
+
+def test_a_step_is_told_to_write_it_once():
+    from palladion.animation.updaters import UpdaterRefused
+    from palladion.animation.tests.test_bake_callform import step
+
+    gap, n = P.Text("gap"), P.Text("n")
+    with pytest.raises(UpdaterRefused, match=r"`label.always.next_to\(other, P.RIGHT, align=\"baseline\"\)`"):
+        step(n, lambda m: m.next_to(gap, P.RIGHT, align="baseline"))

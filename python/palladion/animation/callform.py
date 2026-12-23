@@ -56,6 +56,7 @@ class _Record:
     from palladion.mobject.animate import _View as _V
 
     _box = _V._box
+    _edits_so_far = _V._edits_so_far
     _turned_box = _V._turned_box
     _owner_views = _V._owner_views
     _shift_own = _V._shift_own
@@ -146,6 +147,14 @@ class Call:
         site = bake._author_site()
         self.refuse(UpdaterRefused(f"{self._at(site)} reads {h!r}.live while it steps; in a step the object itself "
                                    f"reads the frame's value, its edits in the step included. Read {h!r} itself."))
+
+    def refuse_line(self, h) -> None:
+        """`next_to(..., align="baseline")` in the call, which reads where the words of `h` stand and not a box."""
+        from . import bake
+
+        self.refuse(UpdaterRefused(f"{self._at(bake._author_site())} puts words on a line with {h!r} by "
+                                   "align=\"baseline\" while it steps. Written once it holds at every instant: "
+                                   "`label.always.next_to(other, P.RIGHT, align=\"baseline\")`."))
 
     def refuse_captured(self, node) -> None:
         """A read of `node` as it stood when an animation started (`at_start`), in the call: a step

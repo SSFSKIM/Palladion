@@ -21,7 +21,7 @@ def words_of(handle) -> tuple | None:
 
     from .typeset import Typeset
 
-    stack = [handle.__dict__.get("_real", handle)]
+    stack = [handle]
     while stack:
         h = stack.pop()
         if isinstance(of := getattr(h, "_equation", None), Typeset):
@@ -44,7 +44,7 @@ def height_in_scene(handle, y: float):
 def level(aligner, target) -> tuple:
     """The heights of `aligner` and of `target` that are to be one: of words their first baseline, of a
     drawing beside words its middle, which then is where the small letters have theirs."""
-    both = [words_of(h) is not None for h in (aligner, target)]
+    both = [h._line_words() is not None for h in (aligner, target)]
     if not any(both):
         raise ValueError(f"next_to(align=\"baseline\"): neither {aligner!r} nor {target!r} holds words that stand on a line: "
                          "leave `align` out, which puts their middles level, or say an edge, `aligned_edge=P.DOWN`")

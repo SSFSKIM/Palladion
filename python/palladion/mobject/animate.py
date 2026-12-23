@@ -1144,9 +1144,12 @@ class _View:
         ops.sort(key=lambda op: op[-1])
         return ops
 
+    def _line_words(self) -> tuple | None:
+        return baseline.words_of(self._real)
+
     def _words_height(self, rise: float):
         """`Placement._words_height` as the chain has it so far: where the engine has the node, then the edits."""
-        real, y, em = baseline.words_of(self._real)
+        real, y, em = self._line_words()
         words = self._vs.view(real)
         ops, node, c = words._edits_so_far(), real.node, self._vs.captured
         if words._turned:
