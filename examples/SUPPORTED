@@ -22,3 +22,4 @@ midpoint --size 640x360  # C3 V7: a half-turn proves the midpoint rule for a lin
 odd_sum --size 640x360  # C3 V6: odd square layers under a locked and measured external TeX identity
 routes --size 640x360  # C3 N-data: two routed shortcuts and the count of paths through both stages
 disc_method --size 640x360  # C5 M1, M2: solids, axes, a curve in space and the camera, as the guide has them
+print --size 640x360  # C12 N6: a landscape printed in two inks by shaders of the scene's own
