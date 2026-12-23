@@ -29,6 +29,7 @@
 //
 // The arithmetic and the cut are output_codes.slang's, which a kernel that computes its picture itself includes too.
 #include "output_codes.slang"
+#include "row_cells.slang"
 
 // A picture an earlier pass stored.
 struct Stored : IPicture {
@@ -78,6 +79,7 @@ struct Nv12Push {
     uint pitch;      // csPack32: the bytes from one row to the next, a multiple of 4 (csNv12's rows are `width` apart)
     uint pad1;
     DescriptorHandle<Texture2D<float4>> picture;
+    uint2* cells;    // csPack32, csPack10: a linear plane's cells (row_cells.slang), or null
 };
 [[vk::push_constant]] ConstantBuffer<Nv12Push> gNv12;
 
@@ -92,25 +94,39 @@ void csNv12(uint3 t : SV_DispatchThreadID) {
 }
 
 // One thread per 4x2 block, where rows are word-aligned. For widths of 2 mod 4, csNv12 owns the straddling words.
+// A linear plane's chunks start at an even pair (its cut's finest chunk), so a group writes one cell whole.
+bool blockInside(uint2 t, uint align) {
+    return (gNv12.pitch & align) == 0u && t.y < gNv12.pairs && t.x < (gNv12.width + 3u) / 4u;
+}
+uint cellOf(uint2 group) { return (gNv12.pair0 / 2u + group.y) * ((gNv12.width + 127u) / 128u) + group.x; }
+
 [shader("compute")]
 [numthreads(32, 2, 1)]
-void csPack32(uint3 t : SV_DispatchThreadID) {
-    if ((gNv12.pitch & 3u) != 0u || t.y >= gNv12.pairs || t.x >= (gNv12.width + 3u) / 4u) return;
-    const uint stride = gNv12.pitch / 4u;
-    const Stored picture = { gNv12.picture };
-    nv12Block(picture, uint2(gNv12.srcWidth, gNv12.srcHeight), gNv12.rows, gNv12.bytes, stride,
-              gNv12.height * stride, gNv12.pair0 + t.y, t.x);
+void csPack32(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, uint thread : SV_GroupIndex) {
+    uint2 part = uint2(0u);
+    if (blockInside(t.xy, 3u)) {
+        const uint stride = gNv12.pitch / 4u, pair = gNv12.pair0 + t.y;
+        const Stored picture = { gNv12.picture };
+        part = cellPart(uint2(t.x, pair), nv12Block(picture, uint2(gNv12.srcWidth, gNv12.srcHeight), gNv12.rows,
+                                                    gNv12.bytes, stride, gNv12.height * stride, pair, t.x));
+    }
+    closeCell(gNv12.cells, part, thread, cellOf(group.xy));
 }
 
 // csPack32 for 10-bit samples.
 [shader("compute")]
 [numthreads(32, 2, 1)]
-void csPack10(uint3 t : SV_DispatchThreadID) {
-    if ((gNv12.pitch & 7u) != 0u || t.y >= gNv12.pairs || t.x >= (gNv12.width + 3u) / 4u) return;
-    const uint stride = gNv12.pitch / 4u;
-    const Stored picture = { gNv12.picture };
-    p010Block(picture, uint2(gNv12.srcWidth, gNv12.srcHeight), gNv12.rows, gNv12.bytes, stride,
-              gNv12.height * stride, gNv12.pair0 + t.y, t.x);
+void csPack10(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, uint thread : SV_GroupIndex) {
+    uint2 part = uint2(0u);
+    if (blockInside(t.xy, 7u)) {
+        const uint stride = gNv12.pitch / 4u, pair = gNv12.pair0 + t.y;
+        const Stored picture = { gNv12.picture };
+        uint2 words[3];
+        p010Block(picture, uint2(gNv12.srcWidth, gNv12.srcHeight), gNv12.rows, gNv12.bytes, stride,
+                  gNv12.height * stride, pair, t.x, words);
+        part = cellPart10(uint2(t.x, pair), words);
+    }
+    closeCell(gNv12.cells, part, thread, cellOf(group.xy));
 }
 
 // ---- NV12 into an encoder surface's planes ------------------------------------------------------------------------

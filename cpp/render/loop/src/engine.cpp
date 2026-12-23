@@ -379,6 +379,7 @@ struct Engine::UnitTrack {
   // the engine (kept_), or the commit or DiscardHold takes them.
   std::vector<OutputSlot> outputs;
   std::vector<Held> holds;
+  std::shared_ptr<const RowHashes> rows;  // of the surface it wrote, where its pass said them (outputs.h, kRowCellsPoint)
   FrameId frame = 0;
   bool noLoan = false;               // its frame was admitted without a loan
   bool frameReleased = false;        // no hook takes a hold from then: nothing would account it
@@ -386,6 +387,17 @@ struct Engine::UnitTrack {
 };
 
 namespace {
+// The hashes of a surface's rows, which the pass that wrote it left in this segment: a sum over two words for each cell.
+std::shared_ptr<const RowHashes> rowsOf(const graph::Instance& inst, std::uint32_t unit, std::uint32_t segment,
+                                        const gpu::Recording& rec) {
+  for (const graph::JudgedSegment& j : inst.units[unit].judged) {
+    const graph::Work& w = inst.works[j.work];
+    if (j.segment == segment && w.fragment->judged[j.point].name == kRowCellsPoint)
+      return std::make_shared<const RowHashes>(fold_row_cells(rec.readback(j.readbacks.at(0)), w.width, w.height));
+  }
+  return nullptr;
+}
+
 // A recording's event: held until its Recorded is posted, then posted (with a serial, once that submission is heard
 // of). Decided and posted under the track's lock, which the Recorded's handoff holds too, so no event of a submission
 // can overtake it.
@@ -2959,6 +2971,10 @@ void Engine::doRecord(const Effect& e) {
       so.verdict = graph::judge(*tr->inst, tr->unit, ev.segment(), *raw);
       for (std::size_t k = 0; k < so.verdict.needed; ++k)
         sizes->needed(tr->inst->capacities[so.verdict.needs[k].first], so.verdict.needs[k].second);
+      if (auto rows = rowsOf(*tr->inst, tr->unit, ev.segment(), *raw)) {
+        std::lock_guard l(tr->m);
+        tr->rows = std::move(rows);
+      }
       if (so.verdict.reject) {
         ev.reject("overflowed");
       } else {
@@ -3358,6 +3374,12 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
   std::optional<std::string> notGiven;  // the surface is not the consumer's, and why
   if (c.commit == CommitResult::Done) {
     kept = takeHolds(e.att);
+    if (!rows) {
+      std::lock_guard l(eM_);
+      if (const auto a = atts_.find(e.att); a != atts_.end())
+        for (const auto& [ru, t] : a->second->tracks)  // the latest round's
+          if (std::lock_guard tl(t->m); t->rows) rows = t->rows;
+    }
     if (e.value != kNoSurface && s.sink && s.sink->surface(std::uint32_t(e.value))) {
       // The consumer's now. Before the sink's commit, after which the surface may be back and given by another attempt.
       std::lock_guard l(eM_);

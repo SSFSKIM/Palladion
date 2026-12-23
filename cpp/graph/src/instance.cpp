@@ -3298,6 +3298,8 @@ class Build {
           const auto kind = seq[std::size_t(at)].decl.kind;
           if ((!each && !per_pass) || (kind != gpu::PassKind::Copy && kind != gpu::PassKind::Fill)) ++start;
         }
+        // A surface goes to its encoder with what wrote it: a hand-off is no work, and alone it would be a submission more.
+        if (start < m && seq[start].site.kind == PassSite::Kind::HandOff) ++start;
         const std::size_t end = run_end[start];
         // Moved to the run's end when the segment rules permit: no segment after the bound (a producer's product's
         // last write, a Readback root's).

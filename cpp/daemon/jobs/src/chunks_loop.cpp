@@ -3,6 +3,7 @@
 #include <cerrno>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <future>
@@ -387,7 +388,7 @@ class LoopChunks final : public ChunkPath {
     };
     const auto surface = m_.format.bits == 10 ? graph::OutputKind::Surface10 : graph::OutputKind::Surface;
     for (Share& s : shares) {
-      const source::Rows rows = s.encoder.takesRows() ? source::Rows::Hashed : source::Rows::None;
+      const source::Rows rows = s.encoder.takesRows() && std::getenv("PLD_ROW_LISTS") ? source::Rows::Hashed : source::Rows::None;
       s.film = film_of(order, by, run.engine, s.files, surface, rows);
       s.id = run.add(by_.job_of(by, s.film.source, s.film.source->positions(), s.sink));
     }

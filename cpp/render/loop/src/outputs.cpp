@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstring>
 #include <stdexcept>
 #include <string>
 
@@ -30,6 +31,7 @@ static_assert(offsetof(abi::Nv12, rows) == push::gNv12::offset::rows);
 static_assert(offsetof(abi::Nv12, pair0) == push::gNv12::offset::pair0);
 static_assert(offsetof(abi::Nv12, pairs) == push::gNv12::offset::pairs);
 static_assert(offsetof(abi::Nv12, picture) == push::gNv12::offset::picture);
+static_assert(offsetof(abi::Nv12, cells) == push::gNv12::offset::cells);
 static_assert(sizeof(abi::Planes) == push::gPlanes::size && sizeof(abi::Planes) <= gpu::kPushBytes);
 static_assert(offsetof(abi::Planes, rows) == push::gPlanes::offset::rows);
 static_assert(offsetof(abi::Planes, width) == push::gPlanes::offset::width);
@@ -73,8 +75,13 @@ Fragment plan(Out k, const PlanContext& pc) {
     p.uses.push_back({SlotRef::output(), Write, gpu::kStageCompute});
   }
   p.cost = cost_of(k, pc.device_class);
-  p.cut = CutAxis{output_axis(kind_of(k)), 1, std::nullopt};
+  p.cut = CutAxis{output_axis(kind_of(k)), linear(k) ? kRowCellPairs : 1, std::nullopt};
   Fragment f;
+  if (linear(k)) {
+    p.uses.push_back({SlotRef::own(0), Write, gpu::kStageCompute});
+    f.slots = {row_cells_slot()};
+    f.judged = {{kRowCellsPoint, {0}}};
+  }
   f.passes.push_back(std::move(p));
   return f;
 }
@@ -100,6 +107,7 @@ Sizes sizes(Out k, const SizeContext& c) {
   if (linear(k)) {
     const std::uint64_t codes_per_pair = 2ull * ((e.width + 3) / 4 * 4);
     s.counts.push_back({kVulkanCodes, codes_per_pair * (e.height / 2), codes_per_pair});
+    s.slots = {row_cells_bytes(c.width, c.height)};
     const std::uint64_t bytes = linear_surface_bytes(c.width, c.height, bits_of(k));
     if (c.slot_bytes_limit && bytes > c.slot_bytes_limit)
       s.error = std::string(output_kind_id(kind_of(k))) + " needs one contiguous plane of " + std::to_string(bytes) +
@@ -155,6 +163,7 @@ void record(Out k, RecordContext& c) {
       p.pair0 = U(begin);
       p.pairs = units;
       p.picture = e->handle(c.uses[0][0]);
+      if (linear(k)) p.cells = e->address(c.uses[2][0]);
       p.pitch = linear(k) ? surface_pitch(c.width, bits_of(k)) : x.width;
       const bool packed = linear(k) || (vk && packable(x.width));
       const auto& group = packed ? abi::kWideGroup : abi::kNv12Group;
@@ -238,6 +247,38 @@ std::uint32_t surface_pitch(std::uint32_t width, std::uint32_t bits) {
 
 std::uint64_t linear_surface_bytes(std::uint32_t width, std::uint32_t height, std::uint32_t bits) {
   return std::uint64_t(surface_pitch(width, bits)) * even_extent(width, height).height * 3 / 2;
+}
+
+std::uint64_t row_cells_bytes(std::uint32_t width, std::uint32_t height) {
+  const Extent e = even_extent(width, height);
+  return 8ull * groups(e.width, kRowCell[0]) * groups(e.height, kRowCell[1]);
+}
+
+SlotTemplate row_cells_slot() {
+  SlotTemplate s;
+  s.role = kRowCellsPoint;
+  s.memory = gpu::Memory::Readback;
+  return s;
+}
+
+Judgement judge_row_cells(std::uint32_t, std::span<const std::span<const std::byte>>) { return {}; }
+
+RowHashes fold_row_cells(std::span<const std::byte> cells, std::uint32_t width, std::uint32_t height) {
+  static_assert(kRowBand % kRowCell[1] == 0);
+  if (cells.size() < row_cells_bytes(width, height)) throw std::invalid_argument("fewer cells than the picture's");
+  const Extent e = even_extent(width, height);
+  const std::size_t across = groups(e.width, kRowCell[0]), down = groups(e.height, kRowCell[1]);
+  RowHashes out(groups(e.height, kRowBand));
+  for (std::size_t y = 0; y < down; ++y) {
+    std::uint64_t sum = 0;
+    for (std::size_t x = 0; x < across; ++x) {
+      std::uint64_t cell;
+      std::memcpy(&cell, cells.data() + 8 * (y * across + x), 8);
+      sum += cell;
+    }
+    out[y / (kRowBand / kRowCell[1])][0] += sum;
+  }
+  return out;
 }
 
 VideoRows video_rows(std::uint32_t bits) {
@@ -368,6 +409,7 @@ Implementation make_implementation(Out k) {
   i.exec.sizes = [k](const SizeContext& c) { return sizes(k, c); };
   i.exec.outputs = [k](const SizeContext& c) { return outputs(k, c); };
   i.exec.record = [k](RecordContext& c) { record(k, c); };
+  if (linear(k)) i.exec.judge = judge_row_cells;
   return i;
 }
 }  // namespace

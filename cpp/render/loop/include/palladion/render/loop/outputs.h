@@ -32,7 +32,9 @@
 // chunk of the NV12 kinds is always whole row pairs. One dispatch a chunk. Each Cost is Provisional, per class, with its
 // source beside it in outputs.cpp.
 #pragma once
+#include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string>
 
 #include "palladion/gpu/device_class.h"
@@ -40,6 +42,7 @@
 #include "palladion/graph/exec.h"
 #include "palladion/graph/registry.h"
 #include "palladion/graph/today.h"
+#include "palladion/render/loop/sink.h"
 
 namespace palladion::render::loop {
 
@@ -82,6 +85,19 @@ constexpr std::uint64_t nv12_threads(std::uint32_t width) { return width / 2 + (
 std::uint32_t surface_pitch(std::uint32_t width, std::uint32_t bits = 8);
 std::uint64_t linear_surface_bytes(std::uint32_t width, std::uint32_t height, std::uint32_t bits = 8);
 
+/// What the pass that writes a linear plane says of it (shaders/loop/row_cells.slang): one 64-bit hash for each cell of
+/// 128x4 pixels of the even extent, row-major, in an own Readback slot that its judged point `kRowCellsPoint` names. Two
+/// pictures of one extent with the same hash in a cell have the same samples there, whichever pass wrote them.
+inline constexpr char kRowCellsPoint[] = "row cells";
+inline constexpr std::uint32_t kRowCell[2] = {128, 4};
+std::uint64_t row_cells_bytes(std::uint32_t width, std::uint32_t height);
+/// The slot, the judged point over it (which asks for nothing), and the finest chunk of a pass that writes it.
+graph::SlotTemplate row_cells_slot();
+graph::Judgement judge_row_cells(std::uint32_t point, std::span<const std::span<const std::byte>> words);
+inline constexpr std::uint32_t kRowCellPairs = kRowCell[1] / 2;
+/// The hash of each band of kRowBand rows (sink.h), from the cells' words. Cheap enough for a completion's hook: a sum.
+RowHashes fold_row_cells(std::span<const std::byte> cells, std::uint32_t width, std::uint32_t height);
+
 /// The matrix's rows in codes, as the present Converter's rows() makes them from kVideoTags (BT.709, limited range):
 /// code = ((r * row[0] + g * row[1]) + b * row[2]) + row[3], rounded and clamped to 0..255, or to 0..1023 for `bits` of 10. The loop cannot include
 /// media's header until R7's split lands; a baseline test holds these equal to kVideoTags' derivation.
@@ -110,7 +126,7 @@ struct alignas(16) Nv12 {
   std::uint32_t width, height, src_width, src_height;
   Rows rows;
   std::uint32_t pair0, pairs, pitch, pad1;
-  std::uint64_t picture;
+  std::uint64_t picture, cells;
 };
 struct alignas(16) Planes {
   Rows rows;
