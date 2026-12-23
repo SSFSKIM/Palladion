@@ -203,10 +203,23 @@ std::shared_ptr<const ColourList> make_list(const scene::StopList& stops, schema
   out->fine = float(std::min(1., 4 / (255 * std::max(bend, 1e-9))));
   out->hard = !hard.empty();
   out->plain = others == 0;
-  const size_t cells = size_t(1) << bits, words = LIST_HEADER + 4 * cells + n * ENTRY_WORDS + cells;
+  const size_t cells = size_t(1) << bits, bends = LIST_HEADER + 4 * cells + n * ENTRY_WORDS + cells, words = bends + cells + 2;
   out->words.assign((words + 3) / 4 * 4, 0);
   uint32_t* w = out->words.data();
-  w[LIST_ENTRIES] = uint32_t(n);
+  w[LIST_ENTRIES] = uint32_t(n), w[LIST_BENDS] = uint32_t(bends);
+  {
+    D4 before{};
+    double bent = 0;
+    for (size_t i = 0; i <= cells; ++i) {
+      double most = 0;
+      for (size_t k = 0; k < 4; ++k) {
+        const double s = i < cells ? (colour((i + 1) * (kSteps / cells))[k] - colour(i * (kSteps / cells))[k]) * double(cells) : 0;
+        most = std::max(most, std::fabs(s - before[k])), before[k] = s;
+      }
+      if (spread != schema::Spread::Pad && (i == 0 || i == cells)) most = 0;  // its ends lie between two periods
+      w[bends + 1 + i] = std::bit_cast<uint32_t>(float(bent += most));
+    }
+  }
   for (size_t i = 0; i < cells; ++i) {
     uint32_t* c = w + LIST_HEADER + 4 * i;
     if (!plain[i]) {

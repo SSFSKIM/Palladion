@@ -11,6 +11,45 @@
 #define PAINTS 0
 #endif
 
+// What `p` holds, for lanes that nearly always ask for the same place: one of them reads it for all.
+#ifndef TRY_WAVE
+#define TRY_WAVE 0
+#endif
+uint4 shared4(uint4* p) {
+#if TRY_WAVE
+    uint4 v = uint4(0u);
+    const uint2 at = uint2(uint(uint64_t(p)), uint(uint64_t(p) >> 32));
+    [loop] for (;;) {
+        const uint2 one = WaveReadLaneFirst(at);
+        if (all(one == at)) {
+            if (WaveIsFirstLane()) v = *p;
+            v = WaveReadLaneFirst(v);
+            break;
+        }
+    }
+    return v;
+#else
+    return *p;
+#endif
+}
+uint shared1(uint* p) {
+#if TRY_WAVE
+    uint v = 0u;
+    const uint2 at = uint2(uint(uint64_t(p)), uint(uint64_t(p) >> 32));
+    [loop] for (;;) {
+        const uint2 one = WaveReadLaneFirst(at);
+        if (all(one == at)) {
+            if (WaveIsFirstLane()) v = *p;
+            v = WaveReadLaneFirst(v);
+            break;
+        }
+    }
+    return v;
+#else
+    return *p;
+#endif
+}
+
 // A draw at a pixel.
 struct Drawn {
     uint4 color;
@@ -184,8 +223,8 @@ struct Place {
         u = v = float4(0.0f, 0.0f, 0.0f, asfloat(row.more()));
         if (radial) {
             uint4* w = (uint4*)(table + row.more());
-            u = asfloat(w[PLACE_U / 4]);
-            v = asfloat(w[PLACE_V / 4]);
+            u = asfloat(shared4(w + PLACE_U / 4));
+            v = asfloat(shared4(w + PLACE_V / 4));
         }
     }
     static float form(float4 f, float2 p) { return (f.x * p.x + f.y * p.y) + f.z; }
@@ -221,24 +260,29 @@ struct Place {
         return max(min(rootOf(slope), 2.0f * u.w), asfloat(0x35800000u));
     }
 };
+float4 shownF(float4 c, uint what, float opacity) {
+    const float alpha = (what & PAINT_OPAQUE) != 0u ? 1.0f : clamp(c.w * kWhole, 0.0f, 1.0f);
+    return float4(clamp(c.xyz * kWhole, float3(0.0f), float3(alpha)), alpha) * opacity;
+}
 uint4 shown(float4 c, uint what, float opacity) {
     const float alpha = (what & PAINT_OPAQUE) != 0u ? 1.0f : clamp(c.w * kWhole, 0.0f, 1.0f);
     return fixed4Of(float4(clamp(c.xyz * kWhole, float3(0.0f), float3(alpha)), alpha) * opacity);
 }
 
 // Without RARE of one that is not PAINT_RARE.
-uint4 gradientAt<let RARE : bool>(uint* table, Row row, uint2 pixel) {
+float4 gradientF<let RARE : bool>(uint* table, Row row, uint2 pixel) {
     const Place place = Place(table, row);
     const List list = List(table, row, RARE);
     float t;
     float3 at;
     const bool shows = place.coordinate(pixel, t, at);
-    if (RARE && !shows) return uint4(0u);
+    if (RARE && !shows) return float4(0.0f);
     float4 c = float4(0.0f);
     const bool plain = (!RARE || (place.what & PLACE_PLAIN) != 0u) && list.plain(t, c);
     if (RARE && !plain) c = list.mean(t, place.extent(at));
-    return shown(c, place.what, asfloat(row.color.w));
+    return shownF(c, place.what, asfloat(row.color.w));
 }
+uint4 gradientAt<let RARE : bool>(uint* table, Row row, uint2 pixel) { return fixed4Of(gradientF<RARE>(table, row, pixel)); }
 
 // The weights of three by three cells and of their slopes.
 struct Weights {
@@ -304,15 +348,15 @@ struct Cells {
 };
 
 // A blurred picture as the draw's paint. Without RARE (PAINT_RARE) one of one read.
-uint4 pictureAt<let RARE : bool>(uint4* places, Row row, uint2 pixel) {
+float4 pictureF<let RARE : bool>(uint4* places, Row row, uint2 pixel) {
     uint4* place = places + row.at();
     const uint what = row.what();
     const bool colour = (what & PICTURE_COLOUR) != 0u;
     float4 c = float4(0.0f);
     if ((what & PICTURE_KEPT) != 0u) {
-        const uint4 head = place[0], spread = place[PICTURE_SPREAD / 4];
+        const uint4 head = shared4(place), spread = shared4(place + PICTURE_SPREAD / 4);
         const uint size = spread[PICTURE_SIZE % 4];
-        const float4 turn = asfloat(place[PICTURE_TURN / 4]);
+        const float4 turn = asfloat(shared4(place + PICTURE_TURN / 4));
         const float2 first = (turn.xy * float(pixel.x) + turn.zw * float(pixel.y)) + asfloat(head.zw);
         const float2 last = float2(float((size & 0xFFFFu) - 3u), float((size >> 16) - 3u));
         const Cells cells = Cells(head.xy, size & 0xFFFFu, colour);
@@ -339,7 +383,7 @@ uint4 pictureAt<let RARE : bool>(uint4* places, Row row, uint2 pixel) {
         if (RARE && reads != 1u) c *= asfloat(steps.w);
     }
     if ((what & PICTURE_OWN) != 0u) {
-        const uint4 first = place[PICTURE_CORNER / 4], rest = place[PICTURE_EXTENT / 4];
+        const uint4 first = shared4(place + PICTURE_CORNER / 4), rest = shared4(place + PICTURE_EXTENT / 4);
         const uint2 at = pixel - first.zw, size = uint2(rest.x & 0xFFFFu, rest.x >> 16);
         const float share = asfloat(rest[PICTURE_SHARE % 4]);
         const Cells cells = Cells(first.xy, size.x, colour);
@@ -357,8 +401,9 @@ uint4 pictureAt<let RARE : bool>(uint4* places, Row row, uint2 pixel) {
     } else {
         c = clamp(c * kWhole, float4(0.0f), float4(1.0f));
     }
-    return fixed4Of(c * tint);
+    return c * tint;
 }
+uint4 pictureAt<let RARE : bool>(uint4* places, Row row, uint2 pixel) { return fixed4Of(pictureF<RARE>(places, row, pixel)); }
 
 // What it paints with at the four positions of a pixel's 3D samples, with the draw's opacity.
 uint4 alphasAt(uint4* places, Row row, uint2 pixel) {
@@ -438,6 +483,45 @@ uint4 blend(uint mode, uint4 d, uint4 s) {
     }
     r.w = as_ + mulFixed(kOne - as_, ab);
     return r;
+}
+
+// The same in binary32 all through.
+struct DrawnF {
+    float4 color;
+    float4 keep;
+    uint mode;
+};
+static const float kUnit = asfloat(0x33800000u);
+DrawnF drawnF(uint* table, uint4* places, Row row, uint2 pixel) {
+    DrawnF r;
+    const uint what = row.what(), kind = what & 15u;
+    if (kind == PAINT_PICTURE) r.color = pictureF<false>(places, row, pixel);
+    else if (kind != PAINT_SOLID) r.color = gradientF<false>(table, row, pixel);
+    else r.color = float4(row.color) * kUnit;
+    r.mode = PAINT_BLEND(what);
+    r.keep = float4(r.mode == BLEND_PLUS ? 1.0f : 1.0f - r.color.w);
+    return r;
+}
+float4 blendF(uint mode, float4 d, float4 s) {
+    if (mode == BLEND_NORMAL) return min(s + d * (1.0f - s.w), float4(1.0f));
+    if (mode == BLEND_SCREEN) return s + d * (1.0f - s);
+    if (mode == BLEND_PLUS) return float4(min(d.xyz + s.xyz, float3(1.0f)), d.w);
+    const float as_ = s.w, ab = d.w;
+    float3 t;
+    if (mode == BLEND_MULTIPLY) t = s.xyz * d.xyz;
+    else if (mode == BLEND_DARKEN) t = min(s.xyz * ab, d.xyz * as_);
+    else if (mode == BLEND_LIGHTEN) t = max(s.xyz * ab, d.xyz * as_);
+    else if (mode == BLEND_OVERLAY) {
+        const float3 low = 2.0f * (s.xyz * d.xyz), high = as_ * ab - 2.0f * ((as_ - s.xyz) * (ab - d.xyz));
+        t = select(2.0f * d.xyz <= ab, low, high);
+    } else {
+        const float3 x = ab == 1.0f ? d.xyz : d.xyz * inverse(max(ab, 1e-7f));
+        const float3 low = as_ * x - (as_ - 2.0f * s.xyz) * (x * (1.0f - x));
+        const float3 root = float3(rootOf(x.x + 1e-12f), rootOf(x.y + 1e-12f), rootOf(x.z + 1e-12f));
+        const float3 up = select(x <= 0.25f, ((16.0f * x - 12.0f) * x + 4.0f) * x, root);
+        t = ab * select(2.0f * s.xyz <= as_, low, as_ * x + (2.0f * s.xyz - as_) * (up - x));
+    }
+    return float4(min((t + s.xyz * (1.0f - ab)) + d.xyz * (1.0f - as_), float3(1.0f)), as_ + (1.0f - as_) * ab);
 }
 
 // Without RARE for draws that are not PAINT_RARE.

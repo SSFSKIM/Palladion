@@ -90,7 +90,11 @@ void store<let IDS : bool>(uint tile, uint q, uint2 p, uint4 y5, uint entity, bo
 
 Row rowOf(uint entry) {
     uint4* at = (uint4*)g.paints + PAINT_WORDS / 4 * (entry & 0x3FFFFFFFu);
+#if PAINTS
+    return Row(shared4(at), shared4(at + 1));
+#else
     return Row(at[0], at[1]);
+#endif
 }
 Drawn drawnAt<let RARE : bool>(Row row, uint2 pixel) { return drawnBy<RARE>(g.paints, g.places, row, pixel); }
 bool based() { return PAINTS != 0 && (g.base & 0x7FFFFFFFu) != 0u; }
@@ -143,7 +147,7 @@ struct Walk {
     // 0: not covered. 1: wholly. Else the payload's word in the record.
     [mutating] uint next(uint entry) {
         if ((entry >> 31) == 0u) return 1u;
-        const uint chunk = record[chunks + 8u * edged + pair];
+        const uint chunk = PAINTS != 0 ? shared1(record + chunks + 8u * edged + pair) : record[chunks + 8u * edged + pair];
         ++edged;
         if (chunk == 0u) return 0u;
         const uint r0 = record[chunk], r1 = record[chunk + 1u];
@@ -153,6 +157,10 @@ struct Walk {
         return chunk + 2u + countbits(before) + countbits(before & complex);
     }
 };
+
+#if PAINTS
+#include "coverage2d_runs.slang"
+#endif
 
 uint slotOf(uint3 group) { return group.y * g.columns + group.x; }
 
@@ -209,6 +217,65 @@ void coverage_flat_ids(uint3 group : SV_GroupID, uint q : SV_GroupIndex) {
     if (inside(p)) storeId(p, f.entity);
 }
 
+#if PAINTS
+#ifndef TRY_RUNS
+#define TRY_RUNS 1
+#endif
+void edgedTile<let IDS : bool>(uint3 group, uint q) {
+    const uint slot = slotOf(group);
+    if (slot >= g.count) return;
+    let pair = g.tiles + g.list + 2u * (g.begin + slot);
+    const uint tile = pair[0];
+    const uint2 p = pixelOf(tile, q);
+    Walk w = Walk(pair[1], q);
+#if TRY_RUNS
+    drawRuns(tile, w.record, q, opaqueTile(w.record));
+    const float4 weights = cubicAt(q >> 4);
+#endif
+    if (w.isComplex() || !inside(p)) return;
+#if TRY_FLOAT
+    float4 c = float4(baseColor()) * kUnit;
+#else
+    uint4 c = baseColor();
+#endif
+    Points at;
+    at.reset();
+    for (uint j = 0u; j < w.entries; ++j) {
+#if TRY_RUNS
+        if (j < 256u && sSmooth[j] != 0u) {
+            float keep;
+#if TRY_FLOAT
+            j = runAt(sSmooth[j] - 1u, q, weights, c, keep) - 1u;
+#else
+            float4 f = float4(c) * kUnit;
+            j = runAt(sSmooth[j] - 1u, q, weights, f, keep) - 1u;
+            c = uint4(f * 16777216.0f);
+#endif
+            at.cover(15u, float4(keep), rowOf(w.record[w.first + j]));
+            continue;
+        }
+#endif
+        const uint entry = shared1(w.record + w.first + j);
+        const uint hit = w.next(entry);
+        if (hit == 0u) continue;
+        let row = rowOf(entry);
+        const uint v = hit == 1u ? 65536u | (15u << 17) : w.record[hit];
+#if TRY_FLOAT
+        const DrawnF d = drawnF(g.paints, g.places, row, p);
+        c = blendF(d.mode, c, d.color * (float(v & 0x1FFFFu) * (1.0f / 65536.0f)));
+#else
+        const Drawn d = drawnAt<false>(row, p);
+        c = blend(d.mode, c, scaled(d.color, v & 0x1FFFFu));
+#endif
+        at.cover(v >> 17, d.keep, row);
+    }
+#if TRY_FLOAT
+    store<IDS>(tile, q, p, packY5(uint4(c * 16777216.0f), at.keep), at.entity, opaqueTile(w.record));
+#else
+    store<IDS>(tile, q, p, packY5(c, at.keep), at.entity, opaqueTile(w.record));
+#endif
+}
+#else
 void edgedTile<let IDS : bool>(uint3 group, uint q) {
     const uint slot = slotOf(group);
     if (slot >= g.count) return;
@@ -263,6 +330,7 @@ void edgedTile<let IDS : bool>(uint3 group, uint q) {
     if (any == 0u && q < 4u) g.found[8u * tile + 4u + q] = 0u;
 #endif
 }
+#endif
 
 uint nthSetBit(uint w, uint k) {
     uint at = 0u;

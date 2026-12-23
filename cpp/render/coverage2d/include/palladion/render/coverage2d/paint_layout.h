@@ -60,10 +60,12 @@
 #define PLACE_LIMIT 7
 
 // A list: the header; 1 << PAINT_BITS cells over [0, 1], four words each: the colours at a cell's ends, between which it
-// is straight; its entries; and for each cell the last entry at or before its start. Colours are as pictures' are,
+// is straight; its entries; for each cell the last entry at or before its start; and how much the slope changes, summed
+// from before the list (0) to before each cell, and past the last. Colours are as pictures' are,
 // premultiplied and encoded.
 #define LIST_HEADER 8
 #define LIST_ENTRIES 0
+#define LIST_BENDS 1        // the first word of those sums, from the list's
 #define LIST_MEAN 4          // f32: the colour over the whole period
 #define CELL_NOT_PLAIN 0xffffu  // a cell of no single straight piece: red with no alpha, as no colour is
 #define ENTRY_WORDS 8
