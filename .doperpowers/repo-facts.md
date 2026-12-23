@@ -71,7 +71,10 @@ requirements and never relaxes a plan.
     a script's own frame and sheets). Unset: on Linux the frame loop (C12), and the present
     renderer for what the loop refuses, which a line with `FRAME_LOOP_REFUSED` in the daemon's
     log says, and of a video standard error and `--json`'s `loop_refused` too; on a Mac the
-    present renderer, but for a picture asked for while the loop makes a video. `present`: the
+    present renderer, but for a picture asked for while the loop makes a video, and for a
+    package that only the loop can draw (a gradient, a group that shows as one, a blend mode;
+    of a film, those shots, and its sheet whole), whose `render` and `keys` are the loop's on
+    Linux too. `present`: the
     present renderer. `loop`: the loop alone, whose refusal is an error, and `render` and `keys`
     are the loop's too, while `pick`, `encode` and `render --entity` are refused there so far:
     these five are the present renderer's where the variable isn't `loop`. So on Linux the
