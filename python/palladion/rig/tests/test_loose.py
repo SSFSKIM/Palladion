@@ -33,7 +33,7 @@ def test_it_hangs_streams_swings_on_and_comes_to_rest(pld_ir, tmp_path) -> None:
     off = p - p[:, :1]
     assert np.allclose(off[:25], rest, atol=1e-12)  # nothing drops into place, nothing moves before it is moved
     assert np.allclose(np.linalg.norm(np.diff(p, axis=1), axis=2), [math.hypot(*b) for b in BONES], atol=1e-9)
-    assert np.all(off[36:70, 3, 0] < -.1) and off[72:90, 3, 0].max() > .05  # behind, then past
+    assert np.all(off[30:72, 3, 0] < -.02) and off[30:72, 3, 0].mean() < -.15 and off[72:90, 3, 0].max() > .05  # behind, then past
     assert off[27, 1, 0] < off[27, 3, 0] - off[27, 2, 0] < 0  # the root's bone goes first
     assert np.array_equal(p[-1], p[-2]) and np.allclose(off[-1], rest, atol=1e-6)
 
