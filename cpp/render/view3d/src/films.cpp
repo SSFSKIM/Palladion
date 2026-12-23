@@ -65,12 +65,15 @@ std::optional<Sheet> sheet_of(std::span<const std::uint8_t> bytes) {
   if (const auto* q = mesh.normals(); q && q->size()) {
     const auto normal = [&](U i) { return Vec3{(*q)[3 * i], (*q)[3 * i + 1], (*q)[3 * i + 2]}; };
     s.normal = normal(index[0]);
+    double spread = 0;
     for (U i : index) {
       const Vec3 d = sub(normal(i), s.normal);
-      if (dot(d, d) > 2.5e-7 * dot(s.normal, s.normal)) {
+      spread = std::max(spread, dot(d, d));
+      if (dot(d, d) > 2.5e-7 * dot(s.normal, s.normal) && !std::getenv("FILMS_ANY")) {
         return ++refused["mesh normals"], std::nullopt;
       }
     }
+    std::fprintf(stderr, "spread %.2g of %u triangles, normal %.3f %.3f %.3f, face %.3f %.3f %.3f\n", std::sqrt(spread), triangles, s.normal[0], s.normal[1], s.normal[2], n[0], n[1], n[2]);
   }
   std::map<Vec3, U> places;
   std::unordered_map<std::uint64_t, int> open;
