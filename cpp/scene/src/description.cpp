@@ -220,6 +220,41 @@ class Integrity {
     check(path + ".gradient.stops", g.stops->hash, stop_list_hash(*g.stops), "hash");
   }
 
+  void picture(const std::string& path, const Draw2& d) {
+    const PictureUse& u = *d.picture;
+    const std::string at = path + ".picture";
+    if (!u.tinted && (d.color[0] != 0 || d.color[1] != 0 || d.color[2] != 0))
+      fail(path + ".color", "a colour under a picture that is not tinted");
+    if (u.inverse && !u.tinted) fail(at + ".inverse", "of a picture that is not tinted");
+    if (!std::all_of(u.place.begin(), u.place.end(), [](double x) { return std::isfinite(x); }))
+      fail(at + ".place", "holds a number that is not finite");
+    if (!u.soft) {
+      if (u.image.is_zero()) fail(at, "neither a blurred picture nor an image");
+      return;
+    }
+    if (!u.image.is_zero() || u.pixelated) fail(at, "a blurred picture with what an image alone has");
+    const SoftPicture& p = *u.soft;
+    if (p.alpha != u.tinted) fail(at + ".tinted", "is not what the blurred picture was made for");
+    for (const double s : p.sigma)
+      if (!(s >= 0) || !std::isfinite(s)) fail(at + ".sigma", "negative or not finite");
+    if (p.light != schema::Interpolation::Encoded && p.light != schema::Interpolation::Linear)
+      fail(at + ".light", "neither encoded nor linear");
+    if (!p.content) return fail(at + ".content", "absent");
+    check(at, p.hash, soft_picture_hash(p), "hash");
+    check(at + ".content", p.content->hash, picture_content_hash(*p.content), "hash");
+    OverlayStep inside;
+    std::vector<const Draw2*> order;
+    for (const Draw2& c : p.content->draws) order.push_back(&c);
+    inside.draws = order;
+    inside.groups = p.content->groups;
+    for (std::size_t i = 0; i < order.size(); ++i) {
+      const std::string in = at + ".content.draws[" + std::to_string(i) + "]";
+      if (order[i]->place != Place::Direct) fail(in + ".place", "is not direct");
+      draw2(in, *order[i]);
+    }
+    groups(at + ".content", inside);
+  }
+
   void groups(const std::string& path, const OverlayStep& s) {
     std::vector<std::size_t> open;
     std::uint32_t from = 0;
@@ -257,14 +292,23 @@ class Integrity {
       }
     } else if (g.kind == GeometryRef::Kind::Resource) {
       if (g.path) fail(path + ".geometry", "a resource reference that holds a Path32");
+    } else if (g.kind == GeometryRef::Kind::Whole) {
+      if (g.path || !g.hash.is_zero()) fail(path + ".geometry", "the whole of a picture that names a path");
+      if (!d.picture || !d.picture->soft || d.picture->inverse || d.stroke)
+        fail(path + ".geometry", "the whole of what is not a fill with a blurred picture");
     } else {
       fail(path + ".geometry", "kind " + std::to_string(unsigned(g.kind)) + " is not a GeometryRef kind");
     }
-    if (d.paint > PaintKind::Radial) fail(path + ".paint", "kind " + std::to_string(unsigned(d.paint)) + " is not a paint kind");
-    if ((d.paint != PaintKind::Solid) != bool(d.gradient))
-      fail(path + ".gradient", d.gradient ? "present on a solid paint" : "absent on a gradient's");
+    if (d.paint > PaintKind::Picture) fail(path + ".paint", "kind " + std::to_string(unsigned(d.paint)) + " is not a paint kind");
+    const bool graded = d.paint == PaintKind::Linear || d.paint == PaintKind::Radial;
+    if (graded != bool(d.gradient))
+      fail(path + ".gradient", d.gradient ? "present on a paint that is none" : "absent on a gradient's");
     else if (d.gradient)
       gradient(path, d);
+    if ((d.paint == PaintKind::Picture) != bool(d.picture))
+      fail(path + ".picture", d.picture ? "present on a paint that is none" : "absent on a picture's");
+    else if (d.picture)
+      picture(path, d);
     if (d.blend > schema::BlendMode::MAX) fail(path + ".blend", "value " + std::to_string(unsigned(d.blend)) + " is not a blend mode");
     // The fields of its place and no other (description.h Draw2): what a place does not use holds
     // its default, so no two records that hash differently describe the same draw.
@@ -381,7 +425,27 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
   if (d.view && d.scene3 && steps_whole)
     in.check("digest", d.digest, sections_digest(d.view->hash, d.scene3->hash, steps), "sections digest");
   if (out.items().empty()) {  // else the snapshot would read what is absent or misnamed
-    ir::Diagnostics snap = ir::validate_snapshot(to_snapshot(d), shutter_steps, ir::SnapshotChecks::Full);
+    FrameDescription bare = d;  // a snapshot has no pictures yet: a colour of each one's own stands for it
+    for (auto& step : bare.overlay) {
+      if (std::none_of(step->draws.begin(), step->draws.end(), [](const Draw2* x) { return bool(x->picture); })) continue;
+      auto block = std::make_shared<std::vector<Draw2>>();
+      std::vector<const Draw2*> order;
+      block->reserve(step->draws.size());
+      for (const Draw2* x : step->draws) {
+        Draw2& s = block->emplace_back(*x);
+        order.push_back(&s);
+        if (!x->picture) continue;
+        const Hash own = draw2_hash(*x);
+        s.paint = PaintKind::Solid;
+        s.color = {float(own.bytes[0]) / 255, float(own.bytes[1]) / 255, float(own.bytes[2]) / 255, x->color[3]};
+        s.picture = nullptr;
+        if (x->geometry.kind == GeometryRef::Kind::Whole) s.geometry = GeometryRef::generated(make_path32({}, {}));
+      }
+      auto stand = make_overlay_step(std::move(order), {std::shared_ptr<const void>(std::move(block))}, step->header);
+      if (step->base) stand = with_base(std::move(stand), *step->base);
+      step = with_groups(std::move(stand), step->groups);
+    }
+    ir::Diagnostics snap = ir::validate_snapshot(to_snapshot(bare), shutter_steps, ir::SnapshotChecks::Full);
     std::swap(out, snap);
   }
   for (const ir::Diagnostic& c : counted.items())  // once, when the snapshot said it too

@@ -547,6 +547,7 @@ Paint paint_of(const scene::Draw2& d, const scene::Affine2d& px, int width, int 
   if (d.blend > schema::BlendMode::MAX) throw std::invalid_argument("coverage2d: an unknown blend mode");
   const float a = c[3] * d.opacity;
   Paint p{{c[0] * a, c[1] * a, c[2] * a, a}, d.entity, uint32_t(d.blend) << 4};
+  if (d.picture || d.paint == scene::PaintKind::Picture) throw std::invalid_argument("coverage2d: a picture as paint is not drawn yet");
   if ((d.paint == scene::PaintKind::Solid) != !d.gradient) throw std::invalid_argument("coverage2d: a gradient's draw without one");
   if (!d.gradient || a == 0) return p;
   const auto& g = *d.gradient;
