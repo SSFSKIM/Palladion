@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <functional>
 #include <future>
 #include <map>
 #include <mutex>
@@ -116,10 +117,9 @@ class FilmTest : public ::testing::Test {
                                            ViewBounds::Whole, Positions::Runs, s.keys);
   }
 
-  // What a film with passages is drawn with, small.
+  // The same, small.
   FilmSource::With mixing() const {
     FilmSource::With w = with;
-    w.registry = add_mix(*with.registry);
     schema::PresetT p = graph::builtin_preset("preview", *w.registry).value();
     p.settings->output_width = 64, p.settings->output_height = 36;
     w.preset = std::make_shared<const graph::ResolvedPreset>(
@@ -127,8 +127,9 @@ class FilmTest : public ::testing::Test {
     return w;
   }
 
-  // The works drawn of a film that is one passage over `shots`, all of whose frames come out.
-  std::map<std::string, std::uint32_t> run(const std::vector<Shot>& shots, const Passage& p) const {
+  // The works drawn of films in turn by one engine: `drawn` has them after each. All their frames come out.
+  void draw(const std::vector<std::pair<std::vector<Shot>, std::vector<Passage>>>& films, loop::Class of,
+            const std::function<void(const Works&)>& drawn) const {
     Works works;
     loop::EngineOptions options;
     works.hook(options);
@@ -136,25 +137,33 @@ class FilmTest : public ::testing::Test {
     loop::Engine drawing(*gpu, options);
     FilmSource::With w = mixing();
     w.store = drawing.residents();
-    const auto film = std::make_shared<FilmSource>(shots, w, std::vector{p});
-    loop::EngineJob job;
-    job.registry = w.registry, job.preset = w.preset, job.source = film;
     std::string why;
-    job.pipelines = graph::Pipelines::warm(*w.registry, *gpu, nullptr, &why);
-    EXPECT_TRUE(job.pipelines) << why;
-    std::uint32_t frames = 0;
-    media::LoopRawSinkOptions raw;
-    raw.format.width = 64, raw.format.height = 36;
-    raw.deliver = [&](std::uint32_t, auto) { return ++frames, true; };
-    job.sinks.push_back(media::createLoopRawSink(raw, &why));
-    EXPECT_TRUE(job.sinks.front()) << why;
-    job.spec.id = 1;
-    job.spec.streams.push_back({film->positions(), 0});
-    drawing.add(std::move(job));
-    EXPECT_TRUE(drawing.settle(std::chrono::seconds(60)));
-    EXPECT_EQ(drawing.failure(1), loop::Failure::None) << drawing.failureText(1);
-    EXPECT_EQ(frames, p.frames.size());
-    return works.drawn();
+    const std::shared_ptr<const graph::Pipelines> pipelines = graph::Pipelines::warm(*w.registry, *gpu, nullptr, &why);
+    ASSERT_TRUE(pipelines) << why;
+    loop::JobId id = 0;
+    for (const auto& [shots, passages] : films) {
+      const auto film = std::make_shared<FilmSource>(shots, w, passages);
+      loop::EngineJob job;
+      job.registry = w.registry, job.preset = w.preset, job.source = film, job.pipelines = pipelines;
+      std::uint32_t frames = 0;
+      media::LoopRawSinkOptions raw;
+      raw.format.width = 64, raw.format.height = 36;
+      raw.deliver = [&](std::uint32_t, auto) { return ++frames, true; };
+      job.sinks.push_back(media::createLoopRawSink(raw, &why));
+      ASSERT_TRUE(job.sinks.front()) << why;
+      job.spec.id = ++id, job.spec.cls = of;
+      job.spec.streams.push_back({film->positions(), 0});
+      drawing.add(std::move(job));
+      ASSERT_TRUE(drawing.settle(std::chrono::seconds(60)));
+      EXPECT_EQ(drawing.failure(id), loop::Failure::None) << drawing.failureText(id);
+      EXPECT_EQ(frames, film->positions());
+      drawn(works);
+    }
+  }
+  std::map<std::string, std::uint32_t> run(const std::vector<Shot>& shots, const Passage& p) const {
+    std::map<std::string, std::uint32_t> out;
+    draw({{shots, {p}}}, loop::Class::Master, [&](const Works& w) { out = w.drawn(); });
+    return out;
   }
 
   static constexpr auto cls = gpu::DeviceClass::VulkanCore;
@@ -449,7 +458,6 @@ TEST_F(FilmTest, RefusesAPassageItCannotShow) {
   const Mix fade{last, std::nullopt, {}, 1, 2};
   const FilmSource::With w = mixing();
   EXPECT_EQ(refused(w, {{1, {fade}}}), "not refused");
-  EXPECT_TRUE(refused(with, {{1, {fade}}}).contains("add_mix"));
   EXPECT_EQ(refused(w, {{1, {{last, Mix::Frame{1, 0}, {}, 1, 2}}}}), "not refused");
   EXPECT_TRUE(refused(w, {{1, {{last, Mix::Frame{2, 0}, {}, 1, 2}}}}).contains("shot 2"));
   EXPECT_TRUE(refused(w, {{1, {{Mix::Frame{2, 9}, std::nullopt, {}, 1, 2}}}}).contains("shot 2"));
@@ -496,7 +504,26 @@ TEST_F(FilmTest, ADissolveDrawsAStillShotOnce) {
   EXPECT_LE(drawn["motion.composite"], kFrames + 2);
 }
 
-// So it is with the shaders that shots bring: each picture under a mix is drawn by its own package's, or by none, and the
+// An edit's pictures: what a shot's own frame left in the store is what a passage over the same frame reads, and the other
+// way round, since both are drawn with one registry under one preset.
+TEST_F(FilmTest, APassageReadsWhatItsShotsPictureStored) {
+  ::unsetenv("PALLADION_LOAD_CEILING");
+  const Scene scene = flat_shot(13, 14);
+  ASSERT_TRUE(scene);
+  const std::vector<Shot> own{shot("a", scene, 5, 6)}, mixed{shot("a", scene, 0, 0)};
+  const std::vector<Passage> passage{{0, {{Mix::Frame{0, 5}, std::nullopt, {}, 1, 3}}}};
+  for (const bool first : {true, false}) {
+    const std::pair a{own, std::vector<Passage>{}}, b{mixed, passage};
+    std::vector<std::map<std::string, std::uint32_t>> drawn;
+    draw(first ? std::vector{a, b} : std::vector{b, a}, loop::Class::Edit, [&](const Works& w) { drawn.push_back(w.drawn()); });
+    ASSERT_EQ(drawn.size(), 2u);
+    EXPECT_GT(drawn[0]["overlay2d.tier0"], 0u);
+    EXPECT_EQ(drawn[1]["overlay2d.tier0"], drawn[0]["overlay2d.tier0"]) << (first ? "the passage" : "the shot") << " drew it again";
+    EXPECT_EQ(drawn[1][loop::kMixImplementation], 1u);
+  }
+}
+
+// The shaders that shots bring: each picture under a mix is drawn by its own package's, or by none, and the
 // one preset of the frame has them all.
 TEST_F(FilmTest, APassageShowsShotsWithShadersOfTheirOwn) {
   ::unsetenv("PALLADION_LOAD_CEILING");
@@ -530,7 +557,8 @@ TEST_F(FilmTest, APassageShowsShotsWithShadersOfTheirOwn) {
   }
   auto drawn = run(shots, p);
   EXPECT_EQ(drawn[loop::kMixImplementation], p.frames.size());
-  EXPECT_EQ(drawn["package.effect"], 5u) << "one for each picture with a shader";
+  EXPECT_GE(drawn["package.effect"], 4u) << "one for each picture with a shader";
+  EXPECT_LE(drawn["package.effect"], 5u) << "and the one that two frames show may be found";
 }
 
 // One job has one registry, so it takes the kernels of all its shots' surfaces, each once.

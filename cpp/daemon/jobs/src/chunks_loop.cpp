@@ -318,7 +318,7 @@ class LoopChunks final : public ChunkPath {
   }
 
   void drawn(const ChunkOrder& order, ChunkCounts& out) {
-    const LoopRequest::Making by = by_.make(brought_by(order), std::ranges::any_of(order.files, [](const ChunkFile& f) { return !f.mixed.empty(); }));
+    const LoopRequest::Making by = by_.make(brought_by(order));
     if (a_.sink == "hardware") hardware(order, by, out);
     else readback(order, by, out);
   }

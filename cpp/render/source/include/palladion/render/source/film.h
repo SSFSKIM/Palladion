@@ -67,8 +67,7 @@ class FilmSource final : public loop::JobSource {
     std::uint32_t ahead = 64;
     std::uint32_t shots = 4;  // and no more than so many of them ahead: a still one is a single position
   };
-  // With passages, `with`'s registry has the mixing node (add_mix). Throws std::invalid_argument for a passage that is
-  // none, as for a shot that is no shot.
+  // Throws std::invalid_argument for a passage that is none, as for a shot that is no shot.
   FilmSource(std::vector<Shot> shots, With with, std::vector<Passage> passages = {});
   ~FilmSource() override;  // waits for a shot that is being opened
 

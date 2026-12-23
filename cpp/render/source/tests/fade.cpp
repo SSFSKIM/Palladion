@@ -89,11 +89,7 @@ class Program {
     };
     source::Parts parts;
     if (tiles) parts.reads = regions::ViewReads::ActiveTiles;
-    plain_ = source::make_job(device, build, "preview", change, parts);
-    mixing_ = plain_;  // the epoch too: its shots' own frames are the plain ones
-    mixing_.registry = source::add_mix(*plain_.registry);
-    mixing_.preset = source::make_preset("preview", *mixing_.registry, device, change);
-    mixing_.pipelines = source::warm_pipelines(*mixing_.registry, *mixing_.preset, device, plain_.pipelines.get());
+    job_ = source::make_job(device, build, "preview", change, parts);
   }
 
   Drawn draw(const Film& f, bool keep = false, bool timed = false, bool publishAll = false) {
@@ -105,7 +101,7 @@ class Program {
     std::optional<source::rate::GpuTimes> times;
     if (timed) times.emplace(device_), times->hook(options);
     loop::Engine engine(device_, options);
-    loop::EngineJob job = f.passages.empty() ? plain_ : mixing_;
+    loop::EngineJob job = job_;
     const auto film = std::make_shared<source::FilmSource>(
         f.shots, source::FilmSource::With{.registry = job.registry, .preset = job.preset, .store = engine.residents()}, f.passages);
     media::LoopRawSinkOptions raw;
@@ -142,7 +138,7 @@ class Program {
  private:
   gpu::Device& device_;
   const media::VideoFormat format_;
-  loop::EngineJob plain_, mixing_;
+  loop::EngineJob job_;
 };
 
 // `count` frames from the first package's frame `a` and the second's `b`: weights rising from the one to the other, or one

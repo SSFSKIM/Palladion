@@ -13,8 +13,6 @@ namespace palladion::render::source {
 FilmSource::FilmSource(std::vector<Shot> shots, With with, std::vector<Passage> passages)
     : shots_(std::move(shots)), with_(std::move(with)), passages_(std::move(passages)) {
   if (with_.roots.ids) throw std::invalid_argument("a film's source gives no entity ids");
-  if (!passages_.empty() && !with_.registry->kind(loop::kMix))
-    throw std::invalid_argument("a film with passages is drawn with a registry that mixes pictures (add_mix)");
   asked_.resize(shots_.size());
   left_.resize(shots_.size());
   open_.resize(shots_.size());

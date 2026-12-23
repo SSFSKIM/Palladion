@@ -86,7 +86,7 @@ class LoopPictures final : public PicturePath {
         std::vector<source::Brought> brought;
         for (std::uint32_t i = 0; i < packages_.size(); ++i) brought.push_back(scene(i)->brought);
         by_.lap("scene");
-        making_ = by_.make(source::join(brought), !mixed_.empty());
+        making_ = by_.make(source::join(brought));
       } catch (const LoopRefusal& e) {
         if (!errors()) refuse_elsewhere(by_.in_job(e));
         by_.refuse(e);
