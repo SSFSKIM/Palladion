@@ -254,7 +254,7 @@ float3 manyBounces(Scattering s, Lobe lobe) { return 1.0 + s.f0 * (1.0 / lobe.wh
 
 // ---- the rectangle -------------------------------------------------------------------------------------------------
 
-// The angle between two vectors, from the lengths of their cross and dot products: 0 to pi. Within 5e-6 of it.
+// The angle between two vectors, 0 to pi, from the length of their cross product and their dot product: to 5e-6 of itself.
 [ForceInline]
 float4 angleOf(float4 crossed, float4 dotted) {
     float4 c = abs(dotted);
@@ -288,7 +288,7 @@ float3 parallelogramFlux(float3 c, float3 x, float3 y) {
 float3 parallelogramFluxCut(float3 c, float3 x, float3 y, float3 h, float3 n) {
     float3 xy = cross(x, y), cx = cross(c, x), cy = cross(c, y);
     const float3 e[4] = { xy + cx, xy + cy, xy - cx, xy - cy };
-    const float3 step[4] = { 2.0 * x, 2.0 * y, -2.0 * x, -2.0 * y };
+    const float3 edge[4] = { 2.0 * x, 2.0 * y, -2.0 * x, -2.0 * y };
     const float rise[4] = { 2.0 * h.y, 2.0 * h.z, -2.0 * h.y, -2.0 * h.z };
     float3 from = c - x - y;
     float low = h.x - h.y - h.z;
@@ -298,13 +298,13 @@ float3 parallelogramFluxCut(float3 c, float3 x, float3 y, float3 h, float3 n) {
         float t0 = low < 0.0 ? saturate(low / (low - high)) : 0.0;
         float t1 = high < 0.0 ? saturate(low / (low - high)) : 1.0;
         if (low >= 0.0 || high >= 0.0) {
-            float3 a = from + step[i] * t0, b = from + step[i] * t1;
+            float3 a = from + edge[i] * t0, b = from + edge[i] * t1;
             if (low < 0.0) up = a;
             if (high < 0.0) down = b;
             float square = max(dot(e[i], e[i]), 1e-30), one = rsqrt(square);
             sum += e[i] * (angleOf(float4(2.0 * (t1 - t0) * square * one), float4(dot(a, b))).x * one);
         }
-        from += step[i];
+        from += edge[i];
         low = high;
     }
     float turn = dot(n, cross(down, up));
@@ -328,7 +328,8 @@ LampLight rectangleLight(Scattering s, Lobe lobe, float3 middle, float3 x, float
     float3 c = middle - s.position;
     float side = dot(c, cross(x, y));
     float3 h = float3(dot(s.normal, c), dot(s.normal, x), dot(s.normal, y));
-    if ((side <= 0.0 && !twoSided) || h.x + abs(h.y) + abs(h.z) <= 0.0) return noLight();
+    float reach = abs(h.y) + abs(h.z), top = h.x + reach;
+    if ((side <= 0.0 && !twoSided) || top <= 0.0) return noLight();
     if (side < 0.0) { x = -x; h.y = -h.y; }
     LampLight o;
     o.light = luminance;
@@ -344,7 +345,9 @@ LampLight rectangleLight(Scattering s, Lobe lobe, float3 middle, float3 x, float
     float3 lx = float3(dot(lobe.row0, x), dot(lobe.row1, x), dot(lobe.row2, x));
     float3 ly = float3(dot(lobe.row0, y), dot(lobe.row1, y), dot(lobe.row2, y));
     float3 flux = fluxAbove(lc, lx, ly, float3(lc.z, lx.z, ly.z), float3(0.0, 0.0, 1.0));
-    o.mirrored = lobe.reflected * saturate(flux.z);
+    // The fitted lobe holds up to a hundredth of its light below the surface. So that this does not end in a line where
+    // the lamp sets, it fades with the last eighth of the lamp.
+    o.mirrored = lobe.reflected * (saturate(flux.z) * saturate(4.0 * top / max(reach, 1e-30)));
     return o;
 }
 
