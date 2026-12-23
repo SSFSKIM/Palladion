@@ -112,11 +112,20 @@ So that the CPU and a GPU pass can fill the same words (agreed with `render-rese
 ## What it asks of others
 
 - **The shape of the record in the package:** numbers on `PathData`'s points (and on what makes paths: a morph's two sides, the drawings bent by marks), an edge paint as a node, and a picture's `along`. The schema's number is given at the merge.
-- `C3`: trim, dash, warp and morph in `cpp/curve` are shared with it. For paths without the two numbers nothing changes.
+- `C3` (agreed, 2026-12-24): in `cpp/curve`, `path`, `trim`, `dash`, `warp`, `stroke` and `flatten` carry the two numbers; a path without them keeps today's bits. `morph.{h,cpp}` stays as it is, since a change of shape becomes a `LinearPath`, whose sum gets the two as columns. One function splits a curve with its numbers, for trim and for C3's pairing alike. The distance along of a trimmed path is that of the whole path, so a brush does not crawl while a line is drawn on. The evaluator's side starts when `c3/core` is in.
 - `C2-rigs`: the matrix of a bent drawing also makes the widths, or keeps them.
 - `render-research`: agrees the record above; makes the lists on the GPU when lines that change in every frame need it.
 - `light-transport`: a draw's place at rest, which the grain reads so that paper does not slide on a bending arm. Until it is there the grain follows the draw's own space.
 - `C5-3d-light`, `C2-rigs`: `man.light(lamp)` lays such shapes; this gives them the brush.
+
+## Built in the same kernels: brighter than white
+
+`C4`'s layers with a distance hold light above white (`docs/doperpowers/specs/2026-12-24-c4-world-layers-engine-design.md`). The same lines of the paint kernels take it, so this work does (agreed with `C4-frame-output`, 2026-12-24):
+
+- a draw has a `brightness` b, 1 by default and then absent from its hash: a factor `encode(b)` on its encoded premultiplied colour, its alpha untouched. That is the definition;
+- the blends above white follow the camera page (`2026-12-23-c4-one-camera-design.md`, "Blend modes above white"); a flat drawing keeps today's cut and today's bits;
+- a blurred picture's cells hold shares of the brightest part, and the draw carries the factor; a shadow takes none;
+- the author writes `brightness=3` or `.set_brightness(3)`. The property, its inheritance (a product down the tree) and the refusal outside a layer with a distance are `C4`'s.
 
 ## Order
 
