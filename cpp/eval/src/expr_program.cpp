@@ -10,8 +10,10 @@
 namespace palladion::eval {
 
 std::optional<Program> Program::compile(const Graph& graph, std::span<const std::uint32_t> outputs,
-                                        std::uint32_t param_count, std::string& error) {
+                                        std::uint32_t param_count, std::string& error,
+                                        std::span<const NodeFacts> facts) {
   const auto& src = graph.nodes;
+  const bool checked = !facts.empty();
   // The live subgraph: what the outputs reach, in source order. Its cost is its own size, not the
   // graph's: creating an evaluator compiles every expression of the package from the one graph.
   NodeMarks live(src.size());
@@ -30,49 +32,55 @@ std::optional<Program> Program::compile(const Graph& graph, std::span<const std:
     from_live.push_back(x);
     // The shape first: what the remapping below follows must be in range and the
     // op's own (a malformed node may carry both a, b, c and args).
-    if (std::string e = shape_error(src[x], x); !e.empty()) {
-      error = e;
-      return std::nullopt;
-    }
+    if (!checked)
+      if (std::string e = shape_error(src[x], x); !e.empty()) {
+        error = e;
+        return std::nullopt;
+      }
     for (std::uint32_t o : src[x].operands()) stack.push_back(o);
   }
   std::sort(from_live.begin(), from_live.end());
-  Graph sub;
-  sub.nodes.reserve(from_live.size());
-  for (std::uint32_t k = 0; k < from_live.size(); ++k) {
-    live.value(from_live[k]) = k;
-    ExprNode n = src[from_live[k]];
-    for (std::uint32_t* o : {&n.a, &n.b, &n.c})
-      if (*o != kNone) *o = live.value(*o);
-    for (std::uint32_t& o : n.args) o = live.value(o);
-    if (n.op == ExprOp::Sampled)
-      if (const auto t = graph.tables.find(n.resource); t != graph.tables.end()) sub.tables.insert(*t);
-    sub.nodes.push_back(std::move(n));
-  }
-  std::vector<NodeFacts> facts = validate(sub, error);
-  if (facts.empty() && !sub.nodes.empty()) {
-    // Name the node by its index in the caller's graph.
-    for (std::size_t i = 0; i < from_live.size(); ++i) {
-      const std::string local = "expression node " + std::to_string(i) + " ";
-      if (error.starts_with(local)) {
-        error = "expression node " + std::to_string(from_live[i]) + error.substr(local.size() - 1);
-        break;
-      }
+  for (std::uint32_t k = 0; k < from_live.size(); ++k) live.value(from_live[k]) = k;
+  std::vector<NodeFacts> own;  // of the live nodes, where the caller has none of the graph's
+  if (!checked && !from_live.empty()) {
+    Graph sub;
+    sub.nodes.reserve(from_live.size());
+    for (const std::uint32_t at : from_live) {
+      ExprNode n = src[at];
+      for (std::uint32_t* o : {&n.a, &n.b, &n.c})
+        if (*o != kNone) *o = live.value(*o);
+      for (std::uint32_t& o : n.args) o = live.value(o);
+      if (n.op == ExprOp::Sampled)
+        if (const auto t = graph.tables.find(n.resource); t != graph.tables.end()) sub.tables.insert(*t);
+      sub.nodes.push_back(std::move(n));
     }
-    return std::nullopt;
+    own = validate(sub, error);
+    if (own.empty()) {
+      // Name the node by its index in the caller's graph.
+      for (std::size_t i = 0; i < from_live.size(); ++i) {
+        const std::string local = "expression node " + std::to_string(i) + " ";
+        if (error.starts_with(local)) {
+          error = "expression node " + std::to_string(from_live[i]) + error.substr(local.size() - 1);
+          break;
+        }
+      }
+      return std::nullopt;
+    }
   }
 
   Program p;
   p.param_count_ = param_count;
-  for (std::uint32_t i = 0; i < sub.nodes.size(); ++i) {
-    const ExprNode& n = sub.nodes[i];
+  p.nodes_.reserve(from_live.size());
+  for (std::uint32_t i = 0; i < from_live.size(); ++i) {
+    const ExprNode& n = src[from_live[i]];
+    const NodeFacts& fact = checked ? facts[from_live[i]] : own[i];
     if (n.op == ExprOp::Param && n.index >= param_count) {
       error = "expression node " + std::to_string(from_live[i]) + " reads Param " + std::to_string(n.index) +
               ", but its consumer has " + std::to_string(param_count) + " parameter(s)";
       return std::nullopt;
     }
-    Node c{n.op, n.type, facts[i].free, from_live[i], static_cast<std::uint32_t>(p.operands_.size()), 0,
-           n.value, n.index, facts[i].states, kNone, nullptr};
+    Node c{n.op, n.type, fact.free, from_live[i], static_cast<std::uint32_t>(p.operands_.size()), 0,
+           n.value, n.index, fact.states, kNone, nullptr};
     if (n.op == ExprOp::Sampled) {
       const auto t = graph.tables.find(n.resource);
       if (t == graph.tables.end() || !t->second || t->second->count() < 2) {
@@ -84,7 +92,7 @@ std::optional<Program> Program::compile(const Graph& graph, std::span<const std:
       p.tables_.push_back(t->second);
       c.table = t->second.get();
     }
-    for (std::uint32_t o : n.operands()) p.operands_.push_back(o);
+    for (std::uint32_t o : n.operands()) p.operands_.push_back(live.value(o));
     c.count = static_cast<std::uint32_t>(p.operands_.size()) - c.first;
     if (n.op == ExprOp::Loop) c.body = p.loops_++;
     p.nodes_.push_back(c);
@@ -103,6 +111,7 @@ std::optional<Program> Program::compile(const Graph& graph, std::span<const std:
     p.outputs_.push_back(l);
   }
   // Each loop's body: the free nodes its updates reach, its nested loops' updates excluded.
+  if (p.loops_ == 0) return p;
   p.bodies_.resize(p.loops_);
   std::vector<std::uint32_t> mark(p.nodes_.size(), kNone);
   for (std::uint32_t l = 0; l < p.nodes_.size(); ++l) {

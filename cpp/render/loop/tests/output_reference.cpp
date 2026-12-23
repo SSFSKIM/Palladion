@@ -1,6 +1,7 @@
 #include "output_reference.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace palladion::render::loop::reference {
@@ -25,9 +26,14 @@ Row cr_row() {
 }
 
 // In binary32, in the pinned order; floor(v + 0.5) clamped.
+float rounded(const Row& m, float r, float g, float b) { return std::floor((((r * m.r + g * m.g) + b * m.b) + m.offset) + 0.5f); }
 std::uint8_t code_of(const Row& m, float r, float g, float b) {
-  const float v = ((r * m.r + g * m.g) + b * m.b) + m.offset;
-  return std::uint8_t(std::clamp(std::floor(v + 0.5f), 0.0f, 255.0f));
+  return std::uint8_t(std::clamp(rounded(m, r, g, b), 0.0f, 255.0f));
+}
+// The 10-bit code, in the high bits. Its rows are the 8-bit ones' times 4, which is exact.
+std::uint16_t sample_of(Row m, float r, float g, float b) {
+  for (float* v : {&m.r, &m.g, &m.b, &m.offset}) *v *= 4.0f;
+  return std::uint16_t(std::uint16_t(std::clamp(rounded(m, r, g, b), 0.0f, 1023.0f)) << 6);
 }
 
 struct Rgb {
@@ -54,12 +60,43 @@ std::uint8_t luma(const Picture& p, std::uint32_t x, std::uint32_t y) {
   return code_of(luma_row(), v.r, v.g, v.b);
 }
 
+double encoded(double x) { return x <= 0.0031308 ? 12.92 * x : 1.055 * std::pow(x, 1.0 / 2.4) - 0.055; }
+
+struct Chord {
+  float slope, at0;
+};
+constexpr int kOctaves = 9, kChords = 32;  // from 2^-9 to 1, and in each octave
+std::array<Chord, kOctaves * kChords> make_chords() {
+  std::array<Chord, kOctaves * kChords> out{};
+  for (int i = 0; i < kOctaves * kChords; ++i) {
+    const double octave = std::ldexp(1.0, i / kChords - kOctaves);
+    const double a = octave * (1.0 + double(i % kChords) / kChords), b = octave * (1.0 + double(i % kChords + 1) / kChords);
+    const double slope = (encoded(b) - encoded(a)) / (b - a);
+    out[std::size_t(i)] = {float(slope), b <= 0.0031308 ? 0.0f : float(encoded(a) - slope * a)};
+  }
+  return out;
+}
+
+Rgb value10(const Picture& p, std::uint32_t x, std::uint32_t y) {
+  const float* c = p.at(std::min(x, p.width - 1), std::min(y, p.height - 1));
+  return {srgb_value(c[0]), srgb_value(c[1]), srgb_value(c[2])};
+}
+
 }  // namespace
+
+float srgb_value(float linear) {
+  static const auto chords = make_chords();
+  const float x = linear > 0.0f ? std::min(linear, 1.0f) : 0.0f;
+  int exponent = 0;
+  const double mantissa = 2.0 * std::frexp(double(x), &exponent);  // x = mantissa * 2^(exponent - 1), in [1, 2)
+  const int i = x > 0.0f ? (exponent - 1 + kOctaves) * kChords + int((mantissa - 1.0) * kChords) : 0;
+  const Chord& c = chords[std::size_t(std::clamp(i, 0, kOctaves * kChords - 1))];
+  return x * c.slope + c.at0;
+}
 
 std::uint8_t srgb_code(float linear) {
   if (std::isnan(linear)) return 0;
-  const double x = std::clamp(double(linear), 0.0, 1.0);
-  const double e = x <= 0.0031308 ? 12.92 * x : 1.055 * std::pow(x, 1.0 / 2.4) - 0.055;
+  const double e = encoded(std::clamp(double(linear), 0.0, 1.0));
   return std::uint8_t(std::clamp(std::floor(e * 255.0 + 0.5), 0.0, 255.0));
 }
 
@@ -88,6 +125,25 @@ std::vector<std::uint8_t> nv12(const Picture& p) {
       const auto [cb, cr] = chroma(p, x, y, SumOrder::Columns);
       out[plane + std::size_t(y / 2) * w + x] = cb;
       out[plane + std::size_t(y / 2) * w + x + 1] = cr;
+    }
+  return out;
+}
+
+std::vector<std::uint16_t> p010(const Picture& p, SumOrder order) {
+  const std::uint32_t w = p.width + (p.width & 1), h = p.height + (p.height & 1);
+  std::vector<std::uint16_t> out(std::size_t(w) * h * 3 / 2);
+  for (std::uint32_t y = 0; y < h; ++y)
+    for (std::uint32_t x = 0; x < w; ++x) {
+      const Rgb v = value10(p, x, y);
+      out[std::size_t(y) * w + x] = sample_of(luma_row(), v.r, v.g, v.b);
+    }
+  for (std::uint32_t y = 0; y < h; y += 2)
+    for (std::uint32_t x = 0; x < w; x += 2) {
+      const Rgb a0 = value10(p, x, y), a1 = value10(p, x + 1, y), b0 = value10(p, x, y + 1), b1 = value10(p, x + 1, y + 1);
+      const Rgb s = order == SumOrder::Columns ? add(add(a0, b0), add(a1, b1)) : add(add(add(a0, a1), b0), b1);
+      const std::size_t at = std::size_t(h + y / 2) * w + x;
+      out[at] = sample_of(cb_row(), s.r * 0.25f, s.g * 0.25f, s.b * 0.25f);
+      out[at + 1] = sample_of(cr_row(), s.r * 0.25f, s.g * 0.25f, s.b * 0.25f);
     }
   return out;
 }

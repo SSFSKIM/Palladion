@@ -206,6 +206,9 @@ int main(int argc, char** argv) {
       detach = true;
     } else if (a == "--test-jobs") {
       test_jobs = true;
+    } else if (a == "--test-processors" && has_value && parse_int(argv[i + 1], n) && n > 0) {
+      options.processors = static_cast<std::size_t>(n);
+      ++i;
     } else if (a == "--test-delay-listen" && has_value && parse_int(argv[i + 1], n)) {
       delay_listen = n;
       ++i;
