@@ -28,8 +28,9 @@ value at every frame by an updater (`add_updater(lambda m: m.set_value(f()))`): 
 made at that value and keeps the critical point of `edge_to_fix` where it was made, as
 Manim's `set_value` does and as `set_value(expr)` on a constant does. Its members are its
 slots, in reading order (not Manim's characters of the current string). A plain read of its
-box answers the value as it stands now, as a placement Manim makes when the scene is written
-reads the number it made (`VGroup(label, number).move_to(p)` does not follow the value); its
+box answers the value as it stands now (after a play, the one the plays left), as a placement
+Manim makes when the scene is written reads the number it made (`VGroup(label,
+number).move_to(p)` does not follow the value); its
 `.live` box, and its own box in a placement that follows something (under `always`, or
 against a `.live` view or a point that varies), follow the value. Where Python cannot evaluate
 the start (another node's geometry), the value is laid out about the
@@ -86,6 +87,7 @@ import numpy as np
 from palladion.core import Glyph
 from palladion.expr import Expr, Type, call_site
 from palladion.glyphs.typeset import _restore, _snapshot
+from palladion.mobject import plain_reads
 from palladion.mobject.placement import OWN_READS_LIVE
 from palladion.mobject.collection import VGroup
 from palladion.mobject.frame import frame_of
@@ -533,9 +535,9 @@ class DecimalNumber(SingleStringMathTex):
                 raise self._unplaceable(label(container))
 
     def _point_groups(self, anchors: bool) -> list:
-        """A following number's extent: its box at its value as it stands now (every read at
-        its base value), as a placement made when the scene is written reads Manim's number
-        (`VGroup(label, number).move_to(p)` places by the box of the value it was made at).
+        """A following number's extent: its box at its value as it stands now (`_stands_at`), as a
+        placement made when the scene is written reads Manim's number (`VGroup(label,
+        number).move_to(p)` places by the box of the value it was made at).
         Read at each instant (the registers') where its own reads are live, in a placement
         that follows something (`OWN_READS_LIVE`: under `always`, or against a `.live` view or
         a point that varies), as Manim's updater re-reads it each frame, and where Python
@@ -551,7 +553,7 @@ class DecimalNumber(SingleStringMathTex):
 
             try:
                 now = tuple(float(c) for c in at_base((l, r, b, t), f"{type(self).__name__} following "
-                                                                    f"{self._describe()}"))
+                                                                    f"{self._describe()}", self._stands_at()))
             except (NotImplementedError, ValueError, TypeError, ArithmeticError, RecursionError):
                 now = None  # a value Python cannot evaluate at its start (or too deep for it): the box at each instant
         if now is None:
@@ -684,13 +686,30 @@ class DecimalNumber(SingleStringMathTex):
         first = next(i for i, (role, _) in enumerate(self._shown(float(self.number))) if role == "digit")
         return min(float(a[:, 1].min()) for a, _ in self._glyphs[first]._local_groups())
 
+    def _stands_at(self):
+        """`held` of `at_base` for a read of its box: its value as the plays so far left it
+        (`ScriptState.shown`), after a play. None before: every read at its base value."""
+        line = plain_reads.line()
+        value = None if line is None else line.shown(self)
+        if value is None:
+            return None
+        own = self._follow.value.node
+        return lambda node, prop: (value, 0.0) if node is own else node.current(prop)
+
+    def _value_now(self) -> float:
+        """The value by which a plain read takes its box."""
+        from palladion.plot.regions import at_base
+
+        return float(at_base(self._follow.value.node.read("value"), type(self).__name__, self._stands_at()))
+
     def _line_base(self) -> float:
         """The height the digits of a following number stand on at its value as it stands now, in its
         own coordinates."""
         from palladion.plot.regions import at_base
 
         self._declare()
-        return float(at_base(next(p.y for p in self._follow.layout.placed if p.role == "digit"), "DecimalNumber"))
+        return float(at_base(next(p.y for p in self._follow.layout.placed if p.role == "digit"), "DecimalNumber",
+                             self._stands_at()))
 
     def _keep_room(self) -> tuple:
         """Sets a following number so that at every value its left edge is at x = 0 and its digits

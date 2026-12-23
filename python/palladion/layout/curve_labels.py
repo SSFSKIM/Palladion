@@ -24,6 +24,7 @@ from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import plain_reads
 from palladion.mobject.frame import authored
 from palladion.mobject.handle import Mobject, family_nodes, is_view
+from palladion.mobject.in_frame import goes_with
 from palladion.mobject.typeset import Typeset
 from palladion.mobject.values import as_point, fold, is_expr, split_constant
 from palladion.tex.matrix import KeyedGroup
@@ -102,6 +103,7 @@ class CurveLabels(KeyedGroup):
         super().__init__(key=key)
         self._plan = _Plan(_pairs(labels), within, at, side, clear_of, buff)
         self.add(*self._plan.labels)
+        goes_with(self, *(m for m in (within, *self._plan.curves) if isinstance(m, Mobject)))
         for label in self._plan.labels:
             label._curve_plan = self._plan
             for m in label.get_family():  # it may be shown without the others, and in parts

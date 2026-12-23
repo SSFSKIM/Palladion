@@ -54,6 +54,7 @@ from palladion.geometry.arc import TipableVMobject
 from palladion.geometry.line import Line
 from palladion.mobject import Mobject, Typeset, VGroup, as_point
 from palladion.mobject.handle import MEMBERSHIP, is_view
+from palladion.mobject.in_frame import keeps_with_it
 from palladion.mobject.membership import owner_of
 from palladion.mobject import stepping as _stepping
 from palladion.mobject.stepping import CALL
@@ -198,6 +199,7 @@ def _same_state(a: list, b: list) -> bool:
     return True
 
 
+@keeps_with_it
 class NumberLine(Line):
     """A number line with ticks, an optional tip and numbers (Manim's `NumberLine`).
 

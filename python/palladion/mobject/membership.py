@@ -481,8 +481,7 @@ def link(parent, old: list, new: list) -> None:
             m._parents.pop(id(parent), None)
     for m in new:
         m._parents[id(parent)] = weakref.ref(parent)
-    if in_frame.held_group(parent):
-        in_frame.joined(new)
+    in_frame.joined(parent, new)
 
 
 def follow(handle) -> None:

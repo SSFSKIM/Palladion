@@ -33,7 +33,9 @@ from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import VGroup
 from palladion.mobject.frame import frame_of
 from palladion.mobject.handle import Mobject, family_nodes, is_view
+from palladion.mobject.in_frame import goes_with
 from palladion.mobject.membership import owner_of, scene_linear
+from palladion.mobject.plain_reads import placing
 from palladion.mobject.values import as_point, fold, is_expr
 from palladion.tex.matrix import KeyedGroup
 from palladion.tex.numbers import DecimalNumber
@@ -139,6 +141,7 @@ class LabelColumn(KeyedGroup):
         super().__init__(key=key)
         self._plan = _Plan(_pairs(labels), side, within, gap, buff, leaders)
         self.add(*self._plan.build(dict(leader_style or {}), self.child_key))
+        goes_with(self, *(m.mark for m in self._plan.marks if isinstance(m.mark, Mobject)))
 
     def __getitem__(self, which):
         if isinstance(which, (int, np.integer, slice)):
@@ -642,7 +645,8 @@ def _extent(label, dim: int) -> float:
     from palladion.plot.regions import at_base
 
     try:
-        size = float(at_base(label.length_over_dim(dim), "LabelColumn"))
+        with placing(label):
+            size = float(at_base(label.length_over_dim(dim), "LabelColumn"))
     except (NotImplementedError, TypeError, ValueError):
         size = 0.
     if not math.isfinite(size) or size <= 0:
@@ -676,6 +680,8 @@ def _growth(number, dim: int) -> float:
     from palladion.tex.following import CHOICE
 
     number._declare()
+    with placing(number):
+        at, wide = number._value_now(), float(at_base(number.length_over_dim(dim), "LabelColumn"))
     follow, own = number._follow, _reading(number, dim)[0]
     typeset = follow.fmt, follow.composition, number._structure
     boxes, fmt = CHOICE.boxes(*typeset, number.node.style.font_size), CHOICE.layout_format(*typeset)
@@ -687,11 +693,10 @@ def _growth(number, dim: int) -> float:
 
     widths, heights = zip(*(boxes[str(d)] for d in range(10)))
     largest = {**boxes, **dict.fromkeys(map(str, range(10)), (max(widths), max(heights)))}
-    start = float(at_base(number.get_value(), "LabelColumn"))
-    now, most = size(start, boxes), max(size(v, largest) for v in (start, *number.value_range))
-    if own and min(start, *number.value_range) < 0:  # a minus hangs lower after a short digit
+    now, most = size(at, boxes), max(size(v, largest) for v in (at, *number.value_range))
+    if own and min(at, *number.value_range) < 0:  # a minus hangs lower after a short digit
         most += (max(heights) - min(heights)) / 2
-    return (most / now - 1.) * float(at_base(number.length_over_dim(dim), "LabelColumn"))
+    return (most / now - 1.) * wide
 
 
 def _where(area) -> str:
