@@ -407,13 +407,14 @@ std::optional<std::vector<Picture>> pictures_of(Client& client, const PictureOpt
     return true;
   };
   // The shots first: what refuses a shot is the reason to give, before what refuses the passage beside it.
+  const Shoot* before = nullptr;  // the first one planned
   for (const bool passages : {false, true})
     for (std::size_t i = 0; i < parts.size(); ++i) {
       if (parts[i].passage != passages) continue;
       if ((passages && !stands(i)) || !of_part(i, [&] { return plan(i, renderer); })) return std::nullopt;
       if (!shoots[i]) continue;
       const Picture& p = shoots[i]->p;
-      const Picture& first = (*std::ranges::find_if(shoots, [](const auto& s) { return s != nullptr; }))->p;
+      const Picture& first = (before = before ? before : shoots[i].get())->p;
       if (p.bits != first.bits) return too_few(called(i) + " and those before it do not get the same bits");
       if (p.width == first.width && p.height == first.height && p.rate.str() == first.rate.str()) continue;
       std::fprintf(stderr, "palladion: %s is %ux%u at %s, and the shots before it are %ux%u at %s\n", called(i).c_str(),
