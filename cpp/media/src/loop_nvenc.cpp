@@ -230,7 +230,7 @@ struct StripCut {
     uint32_t count, under;
 };
 constexpr StripCut stripCut(uint32_t height) {
-    return height >= kSplitFrom ? StripCut{8, 7} : height >= 1080 ? StripCut{6, 9} : StripCut{0, 0};
+    return height >= kSplitFrom ? StripCut{8, 7} : height >= 1080 ? StripCut{8, 9} : StripCut{0, 0};
 }
 
 // Their heights from the top down: whole rows of 32, the taller ones first and the last one to the picture's end.
@@ -551,6 +551,11 @@ private:
         if (leaving_) return;
         const auto t = Clock::now();
         std::string why = openFailure_.empty() ? openStripSessions() : openFailure_;
+        if (!why.empty()) {  // none is of use without the others, and a driver that limits them has room for another encoder's
+            Current c(cuda_);
+            for (size_t i = 1; i < sessions_.size(); ++i)
+                if (void* enc = std::exchange(sessions_[i].enc, nullptr)) fl_.nvEncDestroyEncoder(enc);
+        }
         std::lock_guard l(openM_);
         stripsFailure_ = std::move(why);
         stripsOpen_ = true;
