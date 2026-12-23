@@ -5765,6 +5765,8 @@ void PassImpl::buildTop(const TopBuild& b) {
         const SlotBind& sb = r.slots[slotOf(b.records)];
         if (sd.own != Ownership::FrameLocal || sd.memory != Memory::Stream || !sb.cpu)
             why = "its instances' records are not in a Stream slot";
+        else if (!sd.recorded)
+            why = "its instances' records are written as it is recorded, into a slot that is not (SlotDecl::recorded)";
         else v.recordsCpu = sb.cpu + b.recordsOffset;
     }
     const bool product = why.empty() && g.slots[slotOf(b.into)].own == Ownership::SharedDerived;
@@ -5828,6 +5830,8 @@ void PassImpl::references(std::span<const StructurePlace> from, uint32_t use, ui
     if (why.empty()) {
         const uint32_t slot = r.graph->uses[pd.firstUse + use].slot;
         if (r.graph->slots[slot].memory != Memory::Stream || !r.slots[slot].cpu) why = "their references are not in a Stream slot";
+        else if (!r.graph->slots[slot].recorded)
+            why = "their references are written as it is recorded, into a slot that is not (SlotDecl::recorded)";
         else cpu = r.slots[slot].cpu + offset;
     }
     if (!why.empty()) return refuseBuild("references", why);

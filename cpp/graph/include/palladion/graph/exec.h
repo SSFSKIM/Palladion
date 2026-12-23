@@ -225,6 +225,10 @@ struct SlotTemplate {
   /// Only graph-check's per-lifetime fill (InstanceContext::lifetime_fill) checks it, on a GPU; the plan does not. A
   /// declared slot is marked "lifetime-local" in the plan's print, so the flag moves the hash of the plans that use it.
   bool lifetime_local = false;
+  /// A Stream slot that the layer writes for a Build pass while that is recorded (PassEncoder::references, or buildTop
+  /// given instances), and passes read: memory of each recording's own (gpu::SlotDecl::recorded), which CPU work never
+  /// sees. What a record callback itself writes for a kernel is a pass's table instead (PassTemplate::table).
+  bool recorded = false;
   bool operator==(const SlotTemplate&) const = default;
 };
 

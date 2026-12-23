@@ -142,7 +142,7 @@ void print_fragment(std::string& o, const Fragment& f, const std::string& indent
                                                   std::to_string(t.usage) + " samples " + std::to_string(t.samples)
           : t.kind == gpu::SlotKind::Structure ? std::string("structures")
                                                : std::string("bytes mem ") + std::to_string(std::uint32_t(t.memory))) +
-         (t.lifetime_local ? " lifetime-local" : "") + "\n";
+         (t.lifetime_local ? " lifetime-local" : "") + (t.recorded ? " recorded" : "") + "\n";
   }
   for (std::size_t i = 0; i < f.passes.size(); ++i) {
     const PassTemplate& p = f.passes[i];
@@ -330,6 +330,8 @@ std::string check_fragment(const Fragment& f, std::span<const NodeShape> shapes,
     const SlotTemplate& t = f.slots[s];
     if (t.kind == gpu::SlotKind::Texture && t.format == gpu::Format::Undefined)
       return "own slot " + std::to_string(s) + " '" + t.role + "' is a texture with no format";
+    if (t.recorded && (t.kind != gpu::SlotKind::Bytes || t.memory != gpu::Memory::Stream))
+      return "own slot " + std::to_string(s) + " '" + t.role + "' is written as it is recorded, which only a Stream slot is";
     if (t.kind == gpu::SlotKind::Structure && t.memory != gpu::Memory::Scratch)
       return "own slot " + std::to_string(s) + " '" + t.role + "' holds structures in other memory than Scratch";
   }

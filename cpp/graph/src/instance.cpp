@@ -2379,7 +2379,7 @@ class Build {
     if (st.kind == gpu::SlotKind::Bytes && st.memory == gpu::Memory::Stream) {
       s.reserve = work.sizes.reserve[t] ? work.sizes.reserve[t] : d.bytes;
       // A table: one row so far; lay_tables gives it its rows, once every pass is emitted.
-      d.recorded = std::ranges::any_of(work.fragment->passes, [&](const PassTemplate& p) { return p.table == t; });
+      d.recorded = st.recorded || std::ranges::any_of(work.fragment->passes, [&](const PassTemplate& p) { return p.table == t; });
     }
     const std::uint32_t slot = add_slot(a, d, s, {}, ctx_.plan->nodes[work.node].shape.kind + "#" +
                                                          std::to_string(work.node) + (work.shadow ? ".shadow." : ".") + st.role);

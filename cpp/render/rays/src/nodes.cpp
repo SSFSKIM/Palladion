@@ -384,6 +384,7 @@ Fragment plan(const NodeShape& n) {
   Fragment f;
   f.cpu = true;
   f.slots = {{"placed", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"named", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"records"}, scratch()};
+  f.slots[Named].recorded = true;  // PassEncoder::references writes it
   constexpr std::uint32_t kernel = gpu::kStageCompute;
   std::vector<UseTemplate> name{use(SlotRef::own(Named), Read)};
   std::vector<UseTemplate> build{use(SlotRef::own(Records), Read), use(SlotRef::own(Scratch), Write), use(SlotRef::output(), Write)};

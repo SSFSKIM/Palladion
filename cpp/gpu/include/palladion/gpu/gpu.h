@@ -1535,7 +1535,8 @@ public:
     virtual void buildBottom(std::span<const BottomBuild>) = 0;
     virtual void buildTop(const TopBuild&) = 0;
     // What an InstanceRecord names each of `from` by, bottom-level structures the pass Reads: 8 bytes each, in order,
-    // from `offset` (a multiple of 8) of `use`, a Read of a Stream slot, written before this call returns.
+    // from `offset` (a multiple of 8) of `use`, a Read of a Stream slot written as it is recorded (SlotDecl::recorded),
+    // before this call returns.
     virtual void references(std::span<const StructurePlace> from, uint32_t use, uint64_t offset) = 0;
     // The bytes each of `from`, built with StructureDesc::compact, takes once compacted: a uint64 each, in order, from
     // `offset` (a multiple of 8) of `use`, a Write of a byte slot at kStageCopy (a Readback slot, normally). At most
@@ -1666,8 +1667,8 @@ struct IndexSource {
 //    or named by an instance; a ReadWrite where they are refitted in place;
 //  - a build's scratch: a Write of a frame-local Scratch slot;
 //  - vertices, indices and transforms: a Read of a byte slot (none in Readback memory or an encoder's surface), or the pass is flagged kPassBuildPinned and names pins;
-//  - instance records: a Read of a Stream slot, which buildTop fills, or of any that passes of the graph filled
-//    (InstanceRecord);
+//  - instance records: a Read of a Stream slot written as it is recorded (SlotDecl::recorded), which buildTop fills, or
+//    of any slot that passes of the graph filled (InstanceRecord);
 //  - compacted sizes: a Write of a byte slot at kStageCopy; every other use is at kStageStructure.
 // A Compute pass that asks rays Reads the top-level structure's slot at kStageCompute and, beside it, every slot that
 // holds a bottom-level structure the top-level one names: the query reads those too, and nothing but the declaration
@@ -1795,7 +1796,8 @@ struct TopBuild {
     uint32_t into = 0;  // a use: the whole slot is its own
     uint32_t scratch = 0;
     uint64_t scratchOffset = 0;
-    // Where the layer writes the instances' records, before this call returns: a Stream slot, DeviceFacts::rays
+    // Where the layer writes the instances' records, before this call returns: a Stream slot written as it is recorded
+    // (SlotDecl::recorded; any other is the frame's, which another recording's passes may be reading), DeviceFacts::rays
     // .instanceBytes each from an offset that is a multiple of 16.
     uint32_t records = 0;
     uint64_t recordsOffset = 0;
