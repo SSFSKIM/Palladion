@@ -87,8 +87,8 @@ struct Subject {
   const Graph* graph = nullptr;
   const void* data = nullptr;                                // InstanceContext::frame
   std::function<const void*(std::int32_t offset)> data_at;  // InstanceContext::frame_at
-  std::vector<InstanceContext::Context> contexts;            // InstanceContext's
   CapacityTable* capacities = nullptr;                       // InstanceContext::capacities
+  std::vector<InstanceContext::Context> contexts = {};       // InstanceContext's
 };
 
 /// Holds the delivery of what is submitted with it: every segment's hook waits while it is closed, and the layer settles

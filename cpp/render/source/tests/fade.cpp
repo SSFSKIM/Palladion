@@ -7,7 +7,7 @@
 // rate: the frames as they are and the passage in turn, five times, each in an engine of its own: frames a second, and the
 //   GPU's time a frame with one in flight.
 // film: COUNT frames of the one, COUNT of the passage and COUNT of the other (of a fade: of the one again), as one job;
-//   which positions were drawn more than once.
+//   which positions were drawn more than once, there and where a cut stands in the passage's place.
 // tiles: the composite that reads a view's active tiles alone (setup.h, Parts::reads).
 // On Mesa's CPU driver, or the device that $PALLADION_GPU_ADAPTER names.
 #include <algorithm>
@@ -235,12 +235,15 @@ void film(Program& program, const std::vector<Package>& packages, std::int64_t f
   Film f;
   f.shots = {packages.front().shot(first, count, program.shutter), packages.back().shot(first + count, count, program.shutter)};
   f.passages.push_back({1, mixes(first + count, packages.size() > 1 ? std::optional(first) : std::nullopt, count)});
-  for (int turn = 0; turn < 3; ++turn) {
-    const Drawn d = program.draw(f);
-    std::printf("%u frames, the passage's from %u to %u: %.1f frames/s; %zu positions drawn again:", d.frames, count, 2 * count - 1, d.frames / d.seconds, d.again.size());
+  Film cut;
+  cut.shots = f.shots;
+  for (int turn = 0; turn < 6; ++turn) {
+    const bool passage = turn % 2;
+    const Drawn d = program.draw(passage ? f : cut);
+    std::printf("%u frames, %s from %u: %.1f frames/s; %zu positions drawn again:", d.frames, passage ? "the passage's" : "the other's", count, d.frames / d.seconds, d.again.size());
     for (const U p : d.again) std::printf(" %u", p);
     std::printf("\n");
-    if (!turn) print(d);
+    if (turn < 2) print(d);
   }
 }
 }  // namespace
