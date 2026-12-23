@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <functional>
 #include <set>
 
@@ -939,6 +940,32 @@ TEST(Moments, ASurfaceMovesWithWhatItsPointsAreComputedFrom) {
     p.tween(tracker, P::Value, go, constant({0, 0}), constant({5, 0}));
     EXPECT_EQ(settled(p).size(), 3u) << timed;
   }
+}
+
+TEST(Moments, SurfacesOfOneFunctionMoveEachWithItsOwnReads) {
+  for (const int moving : {0, 1})
+    for (const int hidden : {-1, 0, 1}) {
+      et::Package p;
+      p.camera();
+      std::array<std::uint32_t, 2> trackers;
+      std::array<palladion::eval::E, 2> values;
+      for (std::size_t k : {0, 1}) {
+        S::NodeKindUnion tracker;
+        tracker.Set(S::TrackerT{});
+        trackers[k] = p.add(std::move(tracker), 0, "Tracker");
+        p.base(trackers[k], P::Value, constant({0, 0}));
+        values[k] = p.b.read(read(p, trackers[k], S::ReadChannel::Property));
+        p.pkg->composition->reads.back()->property = P::Value;
+      }
+      for (int k : {0, 1}) {
+        const std::uint32_t n = p.surface(0, p.b.param(0), p.b.param(1), values[std::size_t(k)]);
+        if (k == hidden) p.base(n, P::Visible, constant({0}));
+      }
+      const std::uint32_t go = p.frames(10 * kSecond);
+      p.t().root = p.seq({go});
+      p.tween(trackers[std::size_t(moving)], P::Value, go, constant({0, 0}), constant({5, 0}));
+      EXPECT_EQ(settled(p).size(), hidden == moving ? 1u : 3u) << "tracker " << moving << " moves, hidden: " << hidden;
+    }
 }
 
 TEST(Moments, ALampThatGoesOutChangesWhatItLights) {
