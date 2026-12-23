@@ -6,6 +6,7 @@
 #define PAINTS 1
 #include "coverage2d_paint.slang"
 #include "overlay_record.slang"
+#include "../tier1/half16.slang"
 
 struct Stack {
     uint* paints;        // the layers' rows, the front one last, then the base's, then their places
@@ -56,7 +57,7 @@ uint2 look(uint4* place, int2 at) {
     const uint64_t to = uint64_t(words + (word >> 4));
     return uint2(uint(to) | (word & 15u), uint(to >> 32));
 }
-float4 halves(uint2 v) { return float4(f16tof32(v.x & 0xFFFFu), f16tof32(v.x >> 16), f16tof32(v.y & 0xFFFFu), f16tof32(v.y >> 16)); }
+float4 halves(uint2 v) { return float4(unpackHalf2(v.x), unpackHalf2(v.y)); }
 
 // SIDE: how many of a layer's tiles lie under one of the frame along an axis at most: a pixel is up to 2.83 cells, the
 // sixteen's middles 43 apart, and 60 along an axis that lies askew. DRAWN: the step has other draws.
