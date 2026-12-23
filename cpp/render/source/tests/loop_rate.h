@@ -114,7 +114,13 @@ class GpuTimes {
     for (; waiting_.size() > keep; waiting_.pop_front()) {
       const auto [serial, pos] = waiting_.front();
       // Missing (including expired) brackets invalidate a profile rather than counting as zero.
-      const auto c = device_.wait(serial);
+      gpu::Completion c;
+      try {
+        c = device_.wait(serial);
+      } catch (const gpu::SubmissionFailed&) {  // a segment that its own judge refused: it is drawn again
+        ++refused_;
+        continue;
+      }
       if (c.outcome != gpu::Outcome::Completed || !c.gpuStartNs || c.gpuEndNs <= c.gpuStartNs)
         throw std::runtime_error("missing submission GPU interval");
       spans_.emplace_back(c.gpuStartNs, c.gpuEndNs);
@@ -123,6 +129,7 @@ class GpuTimes {
       if (!made) frame->second = {std::min(frame->second.first, c.gpuStartNs), std::max(frame->second.second, c.gpuEndNs)};
     }
   }
+  std::uint32_t refused_ = 0;
   gpu::Device& device_;
   std::mutex m_;
   std::deque<std::pair<gpu::Serial, std::uint32_t>> waiting_;
@@ -239,7 +246,12 @@ class PassTimes {
   void read(std::size_t keep) {
     for (; waiting_.size() > keep; waiting_.pop_front()) {
       auto& w = waiting_.front();
-      device_.wait(w.serial);
+      try {
+        device_.wait(w.serial);
+      } catch (const gpu::SubmissionFailed&) {
+        spent_["(refused)"][w.pos].ns += 1;
+        continue;
+      }
       for (const auto& b : w.brackets) {
         const auto from = w.recording->timestamp(b.open), to = w.recording->timestamp(b.close);
         if (!from || !to || *from == gpu::kTimestampNotYet || *to == gpu::kTimestampNotYet || *to < *from) {
