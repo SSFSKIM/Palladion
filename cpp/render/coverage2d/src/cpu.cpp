@@ -1399,7 +1399,10 @@ struct CpuExecutor::Impl {
     out.base_ = step.base ? std::optional(base_colour(*step.base)) : std::nullopt;
     std::deque<scene::Path32> wholes;
     std::unique_ptr<SoftStore> own;
+    size_t outer = 0, hidden = 0;  // draws before `hidden` lie in a group that lets nothing through
     for (size_t i = 0; i < ND; ++i) {  // few, and they grow a list
+      for (; outer < groups.size() && groups[outer].first <= i; ++outer)
+        if (groups[outer].opacity == 0) hidden = std::max<size_t>(hidden, groups[outer].last);
       const auto& d = *inputs[i].draw;
       if (!d.gradient && !d.picture) continue;
       const auto px = to_pixels(d, step.header, scale, W, H);
@@ -1408,7 +1411,8 @@ struct CpuExecutor::Impl {
         continue;
       }
       if (!soft && !own) own = std::make_unique<SoftStore>();
-      out.paints_[i] = paint_picture(d, px, W, H, resources, soft ? *soft : *own, out.pictures_);
+      if (i < hidden) out.paints_[i] = {{}, d.entity, BLEND_PLUS << 4};  // it paints nothing, and no picture is made for it
+      else out.paints_[i] = paint_picture(d, px, W, H, resources, soft ? *soft : *own, out.pictures_, step.over_scene);
       if (d.geometry.kind != scene::GeometryRef::Kind::Whole) continue;
       auto& path = wholes.emplace_back();  // whole pixels, so it has no edge that shows
       if (out.paints_[i].kind() == PAINT_PICTURE) path = whole_path(out.pictures_[out.paints_[i].gradient]);
