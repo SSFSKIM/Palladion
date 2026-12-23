@@ -584,7 +584,16 @@ def main() -> int:
         its, p3, log = daemon("barely")
         run("lint", packages["both"], env=its)
         run("daemon", "stop", env=its)
-        daemons, without = [p, p2, p3, p5], "not asked"
+        # A daemon that ends before a set is made leaves what its requests used.
+        its, p6, log = daemon("early", PALLADION_CACHE_DIR=str(scratch / "early"))
+        meanwhile &= first_picture("early", its).returncode == 0
+        for _ in range(500):
+            if sys.platform == "darwin" or any((scratch / "early/pipelines").glob("*.bin")):
+                break
+            time.sleep(0.02)
+        meanwhile &= sys.platform == "darwin" or any((scratch / "early/pipelines").glob("*.bin"))
+        run("daemon", "stop", env=its)
+        daemons, without = [p, p2, p3, p5, p6], "not asked"
         if sys.platform != "darwin":  # where the system names the device, and no variable can take it away
             its, p4, log = daemon("none", PALLADION_GPU_ADAPTER="no such device")
             without = run("lint", packages["both"], env=its).returncode == 0

@@ -880,10 +880,6 @@ struct Executable {
   /// them made for a device, before its frames or beside them (Pipelines::warm, begin), and they are handed to `record`
   /// in this order (RecordContext::pipelines).
   std::vector<std::variant<gpu::ComputePipelineDesc, gpu::RenderPipelineDesc>> pipelines;
-  /// Those of `pipelines`, by index, that nearly every frame drawn by it uses, the longest to make first. It decides
-  /// nothing but an order: a set that is made beside its frames (Pipelines::begin) has them all under way before the
-  /// first frame can ask. None said: none is.
-  std::vector<std::uint32_t> usual;
 };
 
 /// The forms an implementation writes and reads. The members of one identity group declare equal forms.
@@ -976,9 +972,10 @@ class Pipelines {
                                                const Pipelines* base = nullptr, std::string* error = nullptr,
                                                std::uint32_t threads = 1, const ResolvedPreset* preset = nullptr);
   /// The same set, given at once and made beside its frames. A frame waits for the pipelines it uses and for no other
-  /// (first; unmade in instance.h), and is never drawn with another in their place. First come the usual ones
-  /// (Executable::usual), on as many threads as the host has processors, then what is left, on `threads` of them at the
-  /// most, which the running frames lose; none of either is begun while a frame waits for one. What `base` has begun is
+  /// (first; unmade in instance.h), and is never drawn with another in their place. The rest are made by up to `threads`
+  /// threads, which the running frames lose, and none of them is started while a frame waits for one. (Starting with
+  /// those that most frames use, on every processor, before a frame asks was tried on 2026-12-23 and made the first
+  /// picture 0.15 to 0.5 s later: the compiles that it did not need held up those that it did.) What `base` has begun is
   /// shared as what it has made is, and so is what any set has that was begun from `base`, or that `base` was begun from:
   /// whichever of them makes a pipeline, it is made once. One that the device refuses, or whose creation throws, is told
   /// to who asks for it (first), and stops no other; a further set tries it again. Null only as `warm` is for a wrong

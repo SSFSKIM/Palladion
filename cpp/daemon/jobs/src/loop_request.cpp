@@ -27,7 +27,8 @@ constexpr auto kSettles = 60s;
 
 // The folder under the first request's cache root for the pipelines of the daemons to come, made here. Every build's are in
 // it, since most of one build's are the last one's too; past the bound all go, and the next daemon compiles once more.
-// They are saved with a preset's, once a daemon as a rule: a file rewritten for each formula edited is worth less.
+// They are saved with a preset's, once a daemon as a rule: a file rewritten for each formula edited is worth less. Until a
+// preset's are all made, each request that ends saves what there is (~LoopRequest), for a daemon may end any time.
 std::string pipelines_folder([[maybe_unused]] const std::filesystem::path& cache_root) {
 #ifndef __APPLE__  // whose system keeps a program's by itself, and whose layer would save them only at a close
   constexpr std::uintmax_t kBound = 32u << 20;  // a preset's are 5 MB, and the driver reads all at a daemon's start
@@ -206,6 +207,11 @@ void when_made(const LoopGpu& g, const graph::Pipelines& set, std::uint64_t befo
   });
 }
 
+void keep(const LoopGpu& g) {
+  if (!g.kept_in.empty() && !g.device->savePipelines())
+    std::fprintf(stderr, "palladiond: the pipelines could not be kept in %s\n", g.kept_in.c_str());
+}
+
 // A preset's pipelines, on their way since the first request for them, and begun again where one of them failed.
 std::shared_ptr<const graph::Pipelines> pipelines_for(LoopGpu& g, Drawing& by, const graph::ResolvedPreset& preset) {
   const std::lock_guard l(g.m);
@@ -226,8 +232,7 @@ std::shared_ptr<const graph::Pipelines> pipelines_for(LoopGpu& g, Drawing& by, c
        formulas = schema::EnumNameExprEvaluator(preset.table.settings->expr_evaluator)](double seconds) {
         std::fprintf(stderr, "palladiond: the frame loop's %zu pipelines were ready in %.2f s, %zu of them made: %s, formulas by %s\n",
                      size, seconds, made, overlay.c_str(), formulas);
-        if (!g.kept_in.empty() && !g.device->savePipelines())
-          std::fprintf(stderr, "palladiond: the pipelines could not be kept in %s\n", g.kept_in.c_str());
+        keep(g);
       },
       [bad] { *bad = true; });
   by.pipelines[groups] = {set, bad};
@@ -490,6 +495,12 @@ LoopRequest::~LoopRequest() {
   keeps |= in.video && g.encoders[0] != nullptr;  // which a video's request alone may touch
 #endif
   if (keeps) g.last_request = std::chrono::steady_clock::now();
+  // On a thread that neither the answer nor the process's end waits for.
+  const auto unfinished = [](const auto& d) { return std::ranges::any_of(d.second.pipelines, [](const auto& p) { return !p.second.set->complete(); }); };
+  if (!g.kept_in.empty() && std::ranges::any_of(g.drawings, unfinished)) try {
+      std::thread([&g = g] { keep(g); }).detach();
+    } catch (const std::system_error&) {  // the set's end saves them
+    }
 }
 
 std::uint32_t LoopRequest::window() { return loop::defaultWindow(loop::defaultPoolThreads(loop::usableCpus()), 1); }
