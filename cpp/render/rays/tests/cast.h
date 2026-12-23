@@ -98,7 +98,7 @@ inline void register_cast(Registry& r, std::shared_ptr<Ask> ask) {
   ASSERT_TRUE(r.add_form({"check.hits", {c}, ""}, &why)) << why;
   Implementation i;
   i.kind = kCast, i.id = "cast";
-  i.classes = {gpu::DeviceClass::VulkanCore};
+  i.classes = {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile};
   i.forms = {"check.hits", "", {{kSceneForm}, {exprnodes::kForm}}};
   const auto m = check::check();
   i.exec.modules = {m};
@@ -166,7 +166,8 @@ inline void register_cast(Registry& r, std::shared_ptr<Ask> ask) {
     e->end();
   };
   ASSERT_TRUE(r.add_implementation(std::move(i), &why)) << why;
-  ASSERT_TRUE(r.prefer(kCast, gpu::DeviceClass::VulkanCore, {"cast"}, &why)) << why;
+  for (const auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile})
+    ASSERT_TRUE(r.prefer(kCast, cls, {"cast"}, &why)) << why;
 
   NodeKind out;  // the hits as a frame's output, for the frame loop
   out.id = kHits, out.stage = Stage::Output, out.conversion = Conversion::OutputEncode;
@@ -179,7 +180,7 @@ inline void register_cast(Registry& r, std::shared_ptr<Ask> ask) {
   ASSERT_TRUE(r.add_form({"check.back", {c}, ""}, &why)) << why;
   Implementation b;
   b.kind = kHits, b.id = "hits";
-  b.classes = {gpu::DeviceClass::VulkanCore};
+  b.classes = {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile};
   b.forms = {"check.back", "", {{"check.hits"}}};
   b.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
     Fragment f;
@@ -192,7 +193,8 @@ inline void register_cast(Registry& r, std::shared_ptr<Ask> ask) {
   b.exec.outputs = [ask](const SizeContext&) { return std::vector<std::vector<A>>{{ask->rays.size() * sizeof(Hit)}}; };
   b.exec.record = [ask](RecordContext& c) { c.list.copy(c.pass, 0, 0, ask->rays.size() * sizeof(Hit)); };
   ASSERT_TRUE(r.add_implementation(std::move(b), &why)) << why;
-  ASSERT_TRUE(r.prefer(kHits, gpu::DeviceClass::VulkanCore, {"hits"}, &why)) << why;
+  for (const auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile})
+    ASSERT_TRUE(r.prefer(kHits, cls, {"hits"}, &why)) << why;
 }
 
 /// Picks a member of a group by its name, else the first.

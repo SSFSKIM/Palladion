@@ -405,7 +405,7 @@ Sizes sizes(const SizeContext& c) {
       throw std::invalid_argument("rays: the frame's casters are not the node's");
     if (c.dispatch_limit && (k.placed.size() + kGroup - 1) / kGroup > c.dispatch_limit)
       throw std::invalid_argument("rays: " + std::to_string(k.placed.size()) + " instances, past what one dispatch places");
-    s.slots = {k.placed.size() * sizeof(Placed), k.structures.size() * 8, k.placed.size() * sizeof(gpu::InstanceRecord), z.build};
+    s.slots = {k.placed.size() * sizeof(Placed), k.structures.size() * 8, k.placed.size() * c.device->facts().rays.instanceBytes, z.build};
   });
 }
 

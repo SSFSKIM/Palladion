@@ -4,10 +4,12 @@
 //   csCorners  a formula surface's triangles at one step as their corners alone, so that a structure is refitted from
 //              step to step: a refit may move corners and change nothing else, and the surface's own indices
 //              (expr.streams.v1) change where a point of it comes to be or ceases to.
+import palladion.gpu.rays;
+
 struct PlacePush {
     uint* placed;          // 14 words each: rows of the transform; index and mask; structure and flags
     uint64_t* structures;
-    uint* records;         // 16 words each
+    uint* records;         // the device's instance records (palladion.gpu.rays)
     uint count;
     uint pad;
 };
@@ -18,13 +20,10 @@ struct PlacePush {
 void csPlace(uint3 id: SV_DispatchThreadID) {
     if (id.x >= gPlace.count) return;
     uint* from = gPlace.placed + 14 * id.x;
-    uint* to = gPlace.records + 16 * id.x;
-    for (uint k = 0; k < 13; ++k) to[k] = from[k];
+    uint* to = instanceRecord(gPlace.records, id.x);
+    for (uint k = 0; k < 12; ++k) to[k] = from[k];
     const uint what = from[13];
-    to[13] = what & 0xFF000000u;
-    const uint64_t structure = gPlace.structures[what & 0xFFFFFFu];
-    to[14] = uint(structure);
-    to[15] = uint(structure >> 32);
+    finishInstance(to, from[12], what, gPlace.structures[what & 0xFFFFFFu]);
 }
 
 struct CornersPush {

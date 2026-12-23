@@ -14,6 +14,12 @@
 //    (import.h), whose memory is not the device's. Its removals and their commit happen only in the core's reclaim
 //    step (free, then reclaim), never on a frame's path; each commit is timed (residencyStats). The backend keeps
 //    nothing back: the core's pools recycle memory.
+//  * Rays (gpu.h, "Rays"). On a device opened for them an allocation of a kind that may hold structures (rayMemory) is a
+//    placement heap with one buffer over the whole of it, in the same shared storage, so that the slots, pools and
+//    products of plain bytes stay as they are; a structure is an MTLAccelerationStructure placed in that heap at its
+//    slot's bytes, a handle with no memory of its own (src/structures.h). The heap alone joins the residency set, and
+//    with it whatever is placed there. A structure's reference in an instance record and in a pushed block is its
+//    gpuResourceID.
 //  * Binding. A pushed block is copied into shared memory the list holds and its address set in the list's
 //    MTL4ArgumentTable at every buffer index its entry point takes (ShaderEntry::pushMask: Slang gives an entry every
 //    pushed block of its module). Metal snapshots the table at each dispatch and draw (MTL4ArgumentTable.h), so one
@@ -52,6 +58,7 @@
 #include "../src/backends.h"
 #include "../src/brackets.h"
 #include "../src/pools.h"
+#include "../src/structures.h"
 #include "../src/watchdog.h"
 #include "palladion/gpu/import.h"
 
@@ -192,12 +199,21 @@ constexpr uint64_t kPushChunk = 64u << 10;
 constexpr uint32_t kTableSlots = 31;     // the argument table's buffer indices
 constexpr uint32_t kResourceTable = 1u << 16;  // entries of the table of resource ids
 
-constexpr MTLStages kWriterStages = MTLStageVertex | MTLStageFragment | MTLStageTile | MTLStageDispatch | MTLStageBlit;
-constexpr MTLStages kComputeStages = MTLStageDispatch | MTLStageBlit;
+// Of a device that is not opened for rays, and of one that is.
+constexpr MTLStages writerStages(bool rays) {
+    return MTLStageVertex | MTLStageFragment | MTLStageTile | MTLStageDispatch | MTLStageBlit |
+           (rays ? MTLStages(MTLStageAccelerationStructure) : MTLStages(0));
+}
+constexpr MTLStages computeStages(bool rays) {
+    return MTLStageDispatch | MTLStageBlit | (rays ? MTLStages(MTLStageAccelerationStructure) : MTLStages(0));
+}
 constexpr MTLStages kRenderStages = MTLStageVertex | MTLStageFragment | MTLStageTile;
 
-MTLStages mtlStages(uint32_t s) {
+// `rays`: of a device opened for them, whose command that writes compacted sizes is an acceleration structure's, while a
+// graph says kStageCopy of it as of Vulkan's.
+MTLStages mtlStages(uint32_t s, bool rays) {
     MTLStages m = 0;
+    if (s & kStageStructure || (rays && s & kStageCopy)) m |= MTLStageAccelerationStructure;
     if (s & kStageCompute) m |= MTLStageDispatch;
     if (s & kStageVertex) m |= MTLStageVertex;
     if (s & (kStageFragment | kStageColorTarget | kStageDepthTarget)) m |= MTLStageFragment;
@@ -290,9 +306,18 @@ struct PldFill { device uint* dst; uint count; uint value; };
 
 class MtlBackend;
 
+// The memory that may hold a structure, on a device opened for rays (as Vulkan's rayUsage).
+bool rayMemory(MemKind k) { return k == MemKind::Scratch || k == MemKind::Product; }
+
+struct MtlStructure {  // src/structures.h
+    ~MtlStructure() { countDriver(DriverOp::Released, DriverClass::Structure); }
+    id<MTLAccelerationStructure> object;
+    uint64_t id = 0;  // its gpuResourceID
+};
+
 struct MtlMem {
     id<MTLBuffer> buffer;  // or
-    id<MTLHeap> heap;      // an arena of MemKind::Textures
+    id<MTLHeap> heap;      // an arena of MemKind::Textures; or both, the buffer over the whole heap (rayMemory)
     MemKind kind = MemKind::Scratch;
     uint64_t size = 0;
 };
@@ -343,6 +368,14 @@ public:
     void* native() override { return nativeOpen ? (__bridge void*)encoder : nullptr; }
     void close() override { nativeOpen = false; }
     void end() override;
+    void buildBottom(std::span<const BottomView>) override;
+    void buildTop(const TopView&) override;
+    void references(std::span<const StructureView>, std::byte* to) override;
+    void compactedSizes(std::span<const StructureView>, const BuildBytes& to) override;
+    void compact(const StructureView& from, const StructureView& into) override;
+    uint64_t structureHandle(const StructureView&) override;
+    // The object over a structure's range, held by the list; null (noted) when the device makes none.
+    MtlStructure* structure(const StructureView&);
 
     void beginEncoder(Encoder kind, const PassOpen&);
     void endEncoder();
@@ -364,6 +397,7 @@ public:
     bool nativeOpen = false, ended = false;
     bool encoded = false;    // an encoder was opened in `cmd`
     std::vector<std::pair<uint32_t, uint32_t>> timestamps;  // (pass, entry)
+    ListStructures<MtlStructure> structures;                // the objects its commands name
 };
 
 class MtlBackend final : public BackendImpl {
@@ -400,6 +434,9 @@ public:
     TableIndex tableEntry(const Allocation&) override;
     void releaseTableEntry(TableIndex) override;
     std::unique_ptr<NativeList> list(const ListContext&) override { return std::make_unique<MtlList>(*this); }
+    StructureSizes structureSizes(const StructureDesc&) const override;
+    std::shared_ptr<MtlStructure> structureOver(const StructureView&);
+    bool rays() const { return facts_.rays.enabled; }
     bool suspendsRenderPasses() const override { return true; }  // MTL4RenderEncoderOptionSuspending, ...Resuming
     void submit(const std::shared_ptr<const SubmissionRec>&) override;
     void drain(Serial) override;
@@ -423,8 +460,10 @@ public:
             case Hook::RefuseSubmission:
             case Hook::LoseObservedEnd:
             case Hook::LoseCounterRead:
-            case Hook::FailTextureView:
-            case Hook::FailStructure: return false;  // Vulkan's
+            case Hook::FailTextureView: return false;  // Vulkan's
+            case Hook::FailStructure:
+                armStructureFail = facts_.rays.enabled;
+                return armStructureFail;
         }
         return false;
     }
@@ -704,6 +743,15 @@ private:
     std::map<std::string, std::shared_ptr<LibraryCompile>> libraries;
     std::atomic<uint64_t> nextId{0};
     std::unordered_map<uint64_t, MtlMem> mems;
+    // The structures' objects, by the buffer over their heap; a leaf lock.
+    struct HeapStructures {
+        id<MTLHeap> heap;
+        BufferStructures<MtlStructure> made;
+    };
+    std::mutex structuresM;
+    std::unordered_map<uint64_t, HeapStructures> structures;  // under structuresM
+    uint64_t structureUses = 0;                               // under structuresM: BufferStructures::Entry::used
+    std::atomic<bool> armStructureFail{false};  // testing (Hook::FailStructure): the next structure's object
     std::unordered_map<uint64_t, std::unique_ptr<MtlTex>> textures;  // by texture id (its address)
     id<MTLBuffer> resourceTable;  // the table of resource ids (TableIndex)
     // The free lists (src/pools.h: a second give is a named fatal), all under m.
@@ -935,6 +983,17 @@ bool MtlBackend::init(const DeviceOptions& opt, std::string* error) {
         for (int i = 0; i < 4; ++i) standard = standard && pos[i].x == kStd[i][0] && pos[i].y == kStd[i][1];
         F.msaa.standardSampleLocations = standard;
     }
+    F.rays.supported = device.supportsRaytracing;
+    if (F.rays.supported && opt.rays) {
+        F.rays.enabled = true;
+        F.rays.structureAlign = uint32_t(std::max<NSUInteger>(256, [device heapAccelerationStructureSizeAndAlignWithSize:1].align));
+        F.rays.scratchAlign = 256;  // Metal states none
+        F.rays.instanceBytes = sizeof(MTLIndirectAccelerationStructureInstanceDescriptor);
+        // A build's limits without MTLAccelerationStructureUsageExtendedLimits, which Metal has no query for.
+        F.rays.maxGeometries = 1u << 24;
+        F.rays.maxTriangles = 1ull << 28;
+        F.rays.maxInstances = 1ull << 24;
+    }
     F.encoderInterop = kInteropVideoToolbox;
     F.timestamps = freq != 0;
     F.limits.maxSlotBytes = device.maxBufferLength;
@@ -963,6 +1022,8 @@ bool MtlBackend::init(const DeviceOptions& opt, std::string* error) {
           << ",\"sampledTargetR32Uint\":" << F.msaa.sampledTargetR32Uint
           << ",\"sampledTargetDepth32Float\":" << F.msaa.sampledTargetDepth32Float
           << ",\"standardSampleLocations\":" << (F.msaa.standardSampleLocations ? "true" : "false") << "}"
+          << ",\"rays\":{\"supported\":" << (F.rays.supported ? "true" : "false") << ",\"enabled\":"
+          << (F.rays.enabled ? "true" : "false") << ",\"structureAlign\":" << F.rays.structureAlign << "}"
           << ",\"apiValidation\":" << (apiValidation ? "true" : "false")
           << ",\"validation\":{\"api\":" << (validationRead.api ? "true" : "false")
           << ",\"shader\":" << (validationRead.shader ? "true" : "false") << ",\"detail\":\""
@@ -999,6 +1060,7 @@ MtlBackend::~MtlBackend() {
         // submission is left to complete, and the set goes below.
         removing.clear(), removingHeld.clear(), removingBytes = 0, removingSpeculative = 0;
         parked.clear(), heldFrees.clear();
+        structures.clear();
         mems.clear();
         textures.clear();
         libraries.clear();
@@ -1123,6 +1185,26 @@ bool MtlBackend::allocate(MemKind kind, uint64_t bytes, Allocation& out) {
         if (!mem.heap) return false;
         std::lock_guard<std::mutex> rl(resM);
         addResident(mem.heap);
+    } else if (rays() && rayMemory(kind)) {
+        const MTLResourceOptions options = MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked;
+        MTLHeapDescriptor* hd = [MTLHeapDescriptor new];
+        hd.type = MTLHeapTypePlacement;
+        hd.resourceOptions = options;
+        hd.size = [device heapBufferSizeAndAlignWithLength:size options:options].size;
+        mem.heap = [device newHeapWithDescriptor:hd];
+        mem.buffer = [mem.heap newBufferWithLength:size options:options offset:0];
+        if (!mem.buffer) return false;
+        if (mem.buffer.gpuAddress % facts_.rays.structureAlign) {
+            std::fprintf(stderr, "palladion gpu: a buffer for acceleration structures starts at 0x%llx, no multiple of %u\n",
+                         (unsigned long long)mem.buffer.gpuAddress, facts_.rays.structureAlign);
+            std::abort();
+        }
+        {
+            std::lock_guard<std::mutex> sl(structuresM);
+            structures[toId(mem.buffer)].heap = mem.heap;
+        }
+        std::lock_guard<std::mutex> rl(resM);
+        addResident(mem.heap);
     } else {
         mem.buffer = [device newBufferWithLength:size
                                          options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked];
@@ -1233,10 +1315,16 @@ Serial MtlBackend::free(const Allocation& a) {
         mem = it->second;
         mems.erase(it);
     }
+    if (mem.buffer && mem.heap) {  // its structures' objects first: nothing in flight names them any more
+        HeapStructures gone;
+        std::lock_guard<std::mutex> sl(structuresM);
+        if (auto it = structures.find(toId(mem.buffer)); it != structures.end()) gone = std::move(it->second), structures.erase(it);
+    }
     // It leaves the residency set at the reclaim step's commit (reclaim), and its memory then.
     countDriver(DriverOp::Released, DriverClass::Memory);
     std::lock_guard<std::mutex> rl(resM);
-    if (mem.buffer) [residency removeAllocation:mem.buffer], removing.push_back(mem.buffer);
+    if (mem.buffer) removing.push_back(mem.buffer);
+    if (mem.buffer && !mem.heap) [residency removeAllocation:mem.buffer];
     if (mem.heap) [residency removeAllocation:mem.heap], removing.push_back(mem.heap);
     removingBytes += a.bytes;
     if (a.speculative) removingSpeculative += a.bytes;
@@ -1707,6 +1795,7 @@ MtlList::~MtlList() {
 void MtlList::giveBack(bool allocatorFirst) {
     if (!ended) return;
     Pool pool;
+    structures.clear();
     cmd = nil;  // as ~MtlList
     std::erase_if(pieces, [](const Piece& p) { return !p.committed; });  // released, not reused (as ~MtlList)
     b.giveBack(allocator, pieces, b.apiValidation ? nil : table, chunks, allocatorFirst);
@@ -1794,16 +1883,16 @@ void MtlList::beginEncoder(Encoder k, const PassOpen& po) {
 
 void MtlList::barrier(const Barrier& br) {
     if (!encoder) return;
-    const MTLStages own = kind == Encoder::Render ? kRenderStages : kComputeStages;
+    const MTLStages own = kind == Encoder::Render ? kRenderStages : computeStages(b.rays());
     const MTL4VisibilityOptions vis = (br.dep.srcAccess & kAccWrites) ? MTL4VisibilityOptionDevice : MTL4VisibilityOptionNone;
-    MTLStages before = mtlStages(br.dep.dstStages) & own;
+    MTLStages before = mtlStages(br.dep.dstStages, b.rays()) & own;
     if (!before) before = own;
     b.countBarrier(br);
     if (br.kind == Barrier::Consumer) {
-        const MTLStages after = br.dep == kFullDep ? kWriterStages : mtlStages(br.dep.srcStages);
+        const MTLStages after = br.dep == kFullDep ? writerStages(b.rays()) : mtlStages(br.dep.srcStages, b.rays());
         if (after) [encoder barrierAfterQueueStages:after beforeStages:before visibilityOptions:vis];
     } else if (br.kind == Barrier::Encoder) {
-        MTLStages after = mtlStages(br.dep.srcStages) & own;
+        MTLStages after = mtlStages(br.dep.srcStages, b.rays()) & own;
         if (!after) after = own;
         [encoder barrierAfterEncoderStages:after beforeEncoderStages:before visibilityOptions:vis];
     }
@@ -1863,7 +1952,7 @@ void MtlList::writeTimestamp(uint32_t pass) {
         return;
     }
     id<MTL4ComputeCommandEncoder> ce = [cmd computeCommandEncoder];
-    [ce barrierAfterQueueStages:kWriterStages beforeStages:MTLStageDispatch visibilityOptions:MTL4VisibilityOptionNone];
+    [ce barrierAfterQueueStages:writerStages(b.rays()) beforeStages:MTLStageDispatch visibilityOptions:MTL4VisibilityOptionNone];
     [ce setComputePipelineState:b.tsWait];
     [ce dispatchThreads:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];
     [ce writeTimestampWithGranularity:MTL4TimestampGranularityPrecise
@@ -1886,7 +1975,7 @@ void MtlList::open(const PassOpen& po) {
     switch (po.kind) {
         case PassKind::Compute:
         case PassKind::Render:
-        case PassKind::BuildStructures: break;  // a Build pass is refused by name: no facts().rays here
+        case PassKind::BuildStructures: break;
         case PassKind::Native: nativeOpen = encoder != nil; break;
         case PassKind::Copy: {
             id<MTL4ComputeCommandEncoder> ce = computeEncoder();
@@ -1989,6 +2078,186 @@ void MtlList::drawIndexed(Pipeline& p, const void* push, uint32_t bytes, const S
                 instanceCount:instances];
 }
 
+// ---- Rays (gpu.h, "Rays") -------------------------------------------------------------------------------------------
+
+namespace {
+using MtlInstance = MTLIndirectAccelerationStructureInstanceDescriptor;
+// A kernel writes the same words (shaders/gpu/palladion/gpu/rays.slang).
+static_assert(sizeof(MtlInstance) == 72 && offsetof(MtlInstance, transformationMatrix) == 0 &&
+              offsetof(MtlInstance, options) == 48 && offsetof(MtlInstance, mask) == 52 &&
+              offsetof(MtlInstance, intersectionFunctionTableOffset) == 56 && offsetof(MtlInstance, userID) == 60 &&
+              offsetof(MtlInstance, accelerationStructureID) == 64 && sizeof(MTLResourceID) == 8);
+static_assert(MTLAccelerationStructureInstanceOptionDisableTriangleCulling == 1 &&
+              MTLAccelerationStructureInstanceOptionOpaque == 4 && MTLAccelerationStructureInstanceOptionNonOpaque == 8,
+              "gpu.h's instanceFlags");
+
+MTL4BufferRange rangeOf(const BuildBytes& x, uint64_t bytes) { return MTL4BufferRangeMake(x.address(), bytes); }
+
+MTLAccelerationStructureUsage usageOf(const StructureDesc& d) {
+    return (d.refit ? MTLAccelerationStructureUsageRefit : MTLAccelerationStructureUsageNone) |
+           (d.fastBuild ? MTLAccelerationStructureUsagePreferFastBuild : MTLAccelerationStructureUsagePreferFastIntersection);
+}
+// What a description says, with the data a build reads (`data`) or none, for its sizes.
+MTL4PrimitiveAccelerationStructureDescriptor* bottomDescriptor(const StructureDesc& d, const std::vector<TriangleView>* data) {
+    NSMutableArray* sets = [NSMutableArray arrayWithCapacity:d.triangles.size()];
+    for (size_t i = 0; i < d.triangles.size(); ++i) {
+        const TriangleDesc& t = d.triangles[i];
+        MTL4AccelerationStructureTriangleGeometryDescriptor* g = [MTL4AccelerationStructureTriangleGeometryDescriptor new];
+        g.vertexFormat = MTLAttributeFormatFloat3;
+        g.vertexStride = t.stride;
+        g.indexType = MTLIndexTypeUInt32;
+        g.triangleCount = t.triangles;
+        g.opaque = t.opaque;
+        // A query is offered a triangle that is not opaque once a ray at most (as Vulkan's NO_DUPLICATE_ANY_HIT).
+        g.allowDuplicateIntersectionFunctionInvocation = NO;
+        g.transformationMatrixLayout = MTLMatrixLayoutRowMajor;
+        if (data) {
+            const TriangleView& v = (*data)[i];
+            g.vertexBuffer = rangeOf(v.vertices, uint64_t(t.vertices - 1) * t.stride + 12);
+            if (t.indexed) g.indexBuffer = rangeOf(v.indices, uint64_t(t.triangles) * 12);
+            if (t.transformed) g.transformationMatrixBuffer = rangeOf(v.transform, 48);
+        }
+        [sets addObject:g];
+    }
+    MTL4PrimitiveAccelerationStructureDescriptor* p = [MTL4PrimitiveAccelerationStructureDescriptor new];
+    p.geometryDescriptors = sets;
+    p.usage = usageOf(d);
+    return p;
+}
+MTL4InstanceAccelerationStructureDescriptor* topDescriptor(const StructureDesc& d, uint32_t count) {
+    MTL4InstanceAccelerationStructureDescriptor* p = [MTL4InstanceAccelerationStructureDescriptor new];
+    p.instanceDescriptorType = MTLAccelerationStructureInstanceDescriptorTypeIndirect;
+    p.instanceDescriptorStride = sizeof(MtlInstance);
+    p.instanceTransformationMatrixLayout = MTLMatrixLayoutRowMajor;
+    p.instanceCount = count;
+    p.usage = usageOf(d);
+    return p;
+}
+}  // namespace
+
+StructureSizes MtlBackend::structureSizes(const StructureDesc& d) const {
+    Pool pool;
+    const MTLAccelerationStructureSizes z = [device
+        accelerationStructureSizesWithDescriptor:d.top ? (MTL4AccelerationStructureDescriptor*)topDescriptor(d, d.instances)
+                                                       : bottomDescriptor(d, nullptr)];
+    // What it takes of its heap.
+    const uint64_t placed = [device heapAccelerationStructureSizeAndAlignWithSize:z.accelerationStructureSize].size;
+    return {placed, z.buildScratchBufferSize, d.refit ? z.refitScratchBufferSize : 0, {}};
+}
+
+// Made with no lock held, then published; a thread that lost the race lets its own go.
+std::shared_ptr<MtlStructure> MtlBackend::structureOver(const StructureView& v) {
+    const StructureKey key{v.slot.offset + v.offset, v.bytes, v.top};
+    id<MTLHeap> heap;
+    {
+        std::lock_guard<std::mutex> l(structuresM);
+        HeapStructures& h = structures[v.slot.buffer];
+        if (auto it = h.made.of.find(key); it != h.made.of.end()) {
+            it->second.used = ++structureUses;
+            return it->second.s;
+        }
+        heap = h.heap;
+    }
+    // testing (FailStructure): refused as a device out of memory would be; Metal is not called.
+    id<MTLAccelerationStructure> object =
+        armStructureFail.exchange(false) ? nil : [heap newAccelerationStructureWithSize:key.bytes offset:key.offset];
+    if (!object) {
+        noteRefusal("an acceleration structure (Metal made none in its heap)", true);
+        return nullptr;
+    }
+    countDriver(DriverOp::Made, DriverClass::Structure);
+    auto made = std::make_shared<MtlStructure>();
+    made->object = object, made->id = object.gpuResourceID._impl;
+    std::vector<std::shared_ptr<MtlStructure>> gone;  // let go of after the lock
+    std::lock_guard<std::mutex> l(structuresM);
+    BufferStructures<MtlStructure>& bs = structures[v.slot.buffer].made;
+    auto& e = bs.of.emplace(key, BufferStructures<MtlStructure>::Entry{made, 0}).first->second;
+    e.used = ++structureUses;
+    const std::shared_ptr<MtlStructure> s = e.s;
+    if (bs.of.size() >= bs.sweepAt) bs.sweep(gone);
+    return s;
+}
+
+MtlStructure* MtlList::structure(const StructureView& v) {
+    return structures.find(v, [&] { return b.structureOver(v); });
+}
+
+uint64_t MtlList::structureHandle(const StructureView& v) {
+    // Slang 2026.23.1's DescriptorHandle<RaytracingAccelerationStructure> is, in Metal, the structure's resource id.
+    Pool pool;
+    const MtlStructure* s = structure(v);
+    return s ? s->id : 0;
+}
+
+void MtlList::buildBottom(std::span<const BottomView> builds) {
+    Pool pool;
+    id<MTL4ComputeCommandEncoder> ce = computeEncoder();
+    for (const BottomView& v : builds) {
+        const MtlStructure *into = structure(v.into), *from = v.from ? structure(*v.from) : nullptr;
+        if (!into || (v.from && !from)) return;  // noted: the core refuses the recording
+        MTL4AccelerationStructureDescriptor* d = bottomDescriptor(*v.desc, &v.triangles);
+        const MTL4BufferRange scratch = rangeOf(v.scratch, v.scratch.slot.bytes - v.scratch.offset);
+        if (from) [ce refitAccelerationStructure:from->object descriptor:d destination:into->object scratchBuffer:scratch];
+        else [ce buildAccelerationStructure:into->object descriptor:d scratchBuffer:scratch];
+    }
+}
+
+void MtlList::buildTop(const TopView& v) {
+    Pool pool;
+    const MtlStructure* s = nullptr;
+    for (size_t i = 0; i < v.instances.size(); ++i) {
+        const Instance& in = v.instances[i];
+        // Instances of one mesh mostly follow one another.
+        if (!s || !samePlace(v.structures[i], v.structures[i - 1])) s = structure(v.structures[i]);
+        if (!s) return;  // noted
+        MtlInstance r{};
+        std::memcpy(&r.transformationMatrix, in.transform, sizeof in.transform);
+        r.options = MTLAccelerationStructureInstanceOptions(instanceFlags(in.opacity));
+        r.mask = in.mask;
+        r.userID = in.index;
+        std::memcpy(&r.accelerationStructureID, &s->id, 8);
+        std::memcpy(v.recordsCpu + i * sizeof r, &r, sizeof r);
+    }
+    if (!v.recordsCpu)
+        for (const StructureView& x : v.structures)
+            if (!structure(x)) return;  // noted; the list keeps each until its submission has ended
+    const MtlStructure* into = structure(v.into);
+    if (!into) return;
+    MTL4InstanceAccelerationStructureDescriptor* d = topDescriptor(*v.desc, v.count);
+    d.instanceDescriptorBuffer = rangeOf(v.records, v.count * sizeof(MtlInstance));
+    [computeEncoder() buildAccelerationStructure:into->object
+                                      descriptor:d
+                                   scratchBuffer:rangeOf(v.scratch, v.scratch.slot.bytes - v.scratch.offset)];
+}
+
+void MtlList::references(std::span<const StructureView> from, std::byte* to) {
+    Pool pool;
+    for (const StructureView& v : from) {
+        const MtlStructure* s = structure(v);
+        if (!s) return;
+        std::memcpy(to, &s->id, 8), to += 8;
+    }
+}
+
+void MtlList::compactedSizes(std::span<const StructureView> from, const BuildBytes& to) {
+    Pool pool;
+    id<MTL4ComputeCommandEncoder> ce = computeEncoder();
+    uint64_t at = to.address();
+    for (const StructureView& v : from) {
+        const MtlStructure* s = structure(v);
+        if (!s) return;
+        [ce writeCompactedAccelerationStructureSize:s->object toBuffer:MTL4BufferRangeMake(at, 8)];
+        at += 8;
+    }
+}
+
+void MtlList::compact(const StructureView& from, const StructureView& into) {
+    Pool pool;
+    const MtlStructure *s = structure(from), *d = structure(into);
+    if (!s || !d) return;
+    [computeEncoder() copyAndCompactAccelerationStructure:s->object toAccelerationStructure:d->object];
+}
+
 void MtlList::end() {
     Pool pool;
     endEncoder();
@@ -2052,13 +2321,13 @@ void MtlBackend::recordCopies(id<MTL4ComputeCommandEncoder> ce, std::span<const 
     for (const Command& c : cmds) {
         if (c.kind == Command::Barrier) {
             countBarrier(c.barrier);
-            const MTLStages after = c.barrier.dep == kFullDep ? kWriterStages : mtlStages(c.barrier.dep.srcStages);
-            const MTLStages before = mtlStages(c.barrier.dep.dstStages);
+            const MTLStages after = c.barrier.dep == kFullDep ? writerStages(rays()) : mtlStages(c.barrier.dep.srcStages, rays());
+            const MTLStages before = mtlStages(c.barrier.dep.dstStages, rays());
             if (c.barrier.kind == Barrier::Producer)
                 [ce barrierAfterStages:after beforeQueueStages:before visibilityOptions:MTL4VisibilityOptionDevice];
             else if (c.barrier.kind == Barrier::Consumer)
                 [ce barrierAfterQueueStages:after
-                               beforeStages:before & kComputeStages
+                               beforeStages:before & computeStages(rays())
                           visibilityOptions:MTL4VisibilityOptionDevice];
         } else if (c.kind == Command::Upload) {
             const UploadRec& u = ups[c.pass];
