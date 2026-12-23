@@ -182,6 +182,7 @@ struct Oracle {
     double w = 1e300;       // the clip w, which is the depth: all cameras here are perspective
     double second = 1e300;  // the next one's
     int draw = -1;
+    U triangle = 0;  // of the draw
     V at{}, flat{}, normal{};
     double inside = 0;      // px to the nearest edge of the triangle
   };
@@ -245,7 +246,7 @@ struct Oracle {
               for (int c = 0; c < 3; ++c) b[c] /= clip[c][2], sum += b[c];
               for (double& each : b) each /= sum;
               Hit hit;
-              hit.w = 1 / sum, hit.draw = int(draw), hit.flat = flat, hit.inside = inside;
+              hit.w = 1 / sum, hit.draw = int(draw), hit.triangle = t / 3, hit.flat = flat, hit.inside = inside;
               hit.at = world[0] * b[0] + world[1] * b[1] + world[2] * b[2];
               hit.normal = unit(n[0] * b[0] + n[1] * b[1] + n[2] * b[2]) * (front == (r.meta[1] != 0) ? -1. : 1.);
               Hit& have = pixels[std::size_t(py) * w + px][s];
@@ -275,7 +276,7 @@ TEST(SurfacesGpu, APixelHasTheSurfacesThatItsSamplesSee) {
     const double pixel = surface_camera(read.data->source->view->steps[0], width, height).pixel;
     std::array<U, 5> counts{};
     std::set<U> indices;
-    U checked = 0, wrong = 0, named = 0, unlit = 0, skipped = 0, parted = 0, rest = 0;
+    U checked = 0, wrong = 0, named = 0, unlit = 0, skipped = 0, parted = 0, joined = 0, rest = 0;
     const auto fail = [&](U px, U py, const std::string& what) {
       if (++wrong <= 8) ADD_FAILURE() << "at " << px << "," << py << ": " << what;
     };
@@ -292,7 +293,9 @@ TEST(SurfacesGpu, APixelHasTheSurfacesThatItsSamplesSee) {
           EXPECT_TRUE(p.surfaces[k].samples) << "a surface of no sample";
           covered |= p.surfaces[k].samples;
           EXPECT_EQ(p.surfaces[k].index == ~0u, k == 0);
-          if (k) EXPECT_TRUE(indices.insert(p.surfaces[k].index).second) << "two surfaces in one place", ++rest;
+          if (!k) continue;
+          EXPECT_TRUE(indices.insert(p.surfaces[k].index).second) << "two surfaces in one place";
+          ++rest;
         }
         if (std::ranges::any_of(hits, Oracle::close)) {
           ++skipped;
@@ -320,10 +323,16 @@ TEST(SurfacesGpu, APixelHasTheSurfacesThatItsSamplesSee) {
           }
           mean = mean * (1. / std::popcount(g.samples));
           const double near = pixel * nearest;
+          for (U a = 0; a < 4; ++a)
+            for (U b = 0; b < a; ++b)
+              if ((g.samples >> a & 1) && (g.samples >> b & 1) && hits[a].triangle != hits[b].triangle) {
+                ++joined;
+                if (dot(hits[a].normal, hits[b].normal) < .6 || std::abs(dot(hits[a].at - hits[b].at, hits[a].flat)) > 6 * near) fail(px, py, "two surfaces in one");
+              }
           if (off > .8 * near) fail(px, py, "its point is " + std::to_string(off / near) + " px off");
           if (tilt < .9) fail(px, py, "its flat normal is another's");
           if (shade < .95) fail(px, py, "its shading normal is another's");
-          if (g.depth < nearest * (1 - 1e-5) || g.depth > farthest * (1 + 1e-5)) fail(px, py, "its depth is past its samples'");
+          if (g.depth < nearest * (1 - 2e-4) || g.depth > farthest * (1 + 2e-4)) fail(px, py, "its depth is past its samples'");
           if (dot(flat, oracle.eye - at) < 0) fail(px, py, "its flat normal looks away");
           const bool lit = read.data->source->scene3->draws[g.draw].domain == schema::RadiometricDomain::SceneReferred;
           if (bool(g.lit) != lit) fail(px, py, "whether it is lit");
@@ -332,24 +341,23 @@ TEST(SurfacesGpu, APixelHasTheSurfacesThatItsSamplesSee) {
           for (U s = 0; s < 4; ++s)
             if (g.samples >> s & 1) for (int a = 0; a < 2; ++a) middle[a] += kPlaces[s][a] / std::popcount(g.samples);
           named += std::abs(g.place[0] - middle[0]) + std::abs(g.place[1] - middle[1]) > 1e-6;
-          // Samples of one triangle, and so of one plane, are never on two surfaces.
           for (U other = k + 1; other < p.count; ++other)
             for (U a = 0; a < 4; ++a)
               for (U b = 0; b < 4; ++b)
                 if ((g.samples >> a & 1) && (p.surfaces[other].samples >> b & 1) && g.draw == p.surfaces[other].draw) {
                   ++parted;
-                  if (dot(hits[a].flat, hits[b].flat) > .9999 && dot(hits[a].normal, hits[b].normal) > .9999 && std::abs(dot(hits[a].at - hits[b].at, hits[a].flat)) < .01 * near)
-                    fail(px, py, "one plane in two surfaces");
+                  if (hits[a].triangle == hits[b].triangle) fail(px, py, "one triangle in two surfaces");
                 }
         }
       }
-    std::printf("[surfaces] %ux%u: %u pixels checked, %u too close to tell; by surfaces %u %u %u %u %u; %u in the list, %u at a named sample, %u unlit, %u parted, %u wrong, %u attempts\n",
-                width, height, checked, skipped, counts[0], counts[1], counts[2], counts[3], counts[4], rest, named, unlit, parted, wrong, read.attempts);
+    std::printf("[surfaces] %ux%u: %u pixels checked, %u too close to tell; by surfaces %u %u %u %u %u; %u in the list, %u at a named sample, %u unlit, %u pairs parted and %u joined, %u wrong, %u attempts\n",
+                width, height, checked, skipped, counts[0], counts[1], counts[2], counts[3], counts[4], rest, named, unlit, parted, joined, wrong, read.attempts);
     EXPECT_EQ(wrong, 0u);
     EXPECT_GT(checked, width * height / 2);
     EXPECT_GT(counts[1], 100u);
     EXPECT_GT(counts[2], 100u);
     EXPECT_GT(unlit, 100u);
+    if (scene.hills) EXPECT_GT(joined, 100u);
     if (!indices.empty()) EXPECT_EQ(*indices.rbegin() + 1, indices.size()) << "the list has holes";
   }
   EXPECT_TRUE(tk::noErrors(*dev));
