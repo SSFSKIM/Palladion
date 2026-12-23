@@ -174,14 +174,16 @@ def main() -> int:
         measured.update(finished=first["encode"], moved=moved["encode"], cut=cut["encode"], edit=edit["encode"])
 
         # Held: the files have their names at the word alone, and a refusal leaves nothing of the run.
-        def held(word: bytes | None, wait_for: str | None, *more: str) -> tuple[int, list, float, bytes]:
+        def held(word: bytes | None, wait_for: str | float, *more: str) -> tuple[int, list, float, bytes]:
             out = scratch / "held"
             shutil.rmtree(out, ignore_errors=True)
             out.mkdir()
             p = subprocess.Popen([*map(str, b.command(whole, out / "held.mp4")), "--hold", *more], env=env, stdin=subprocess.PIPE,
                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             end = time.monotonic() + 120
-            while wait_for and not list(out.glob(wait_for)) and p.poll() is None and time.monotonic() < end:
+            if isinstance(wait_for, float):
+                time.sleep(wait_for)
+            while isinstance(wait_for, str) and not list(out.glob(wait_for)) and p.poll() is None and time.monotonic() < end:
                 time.sleep(.01)
             named, t0 = (out / "held.mp4").exists(), time.monotonic()
             said, _ = p.communicate(word)
@@ -190,10 +192,11 @@ def main() -> int:
         code, left, _, said = held(b"publish\n", ".held.*.vtt")
         hold(code == 0 and left == [False, "held.mp4", "held.mp4.json", "held.vtt"] and "held_seconds" in json.loads(said)["master"]
              and frame_md5(scratch / "held/held.mp4") == frame_md5(scratch / "whole.mp4"), f"a held video gets its names at the word: {left}")
-        early = [held(None, wait, "--no-cache") for wait in (*[None] * 5, ".palladion-work/*/lock")]
+        early = [held(None, wait, "--no-cache") for wait in (*(i / 100 for i in range(40)), *[".palladion-work/*/lock"] * 10)]
         late = held(b"no\n", ".held.*.vtt")
         hold(all(code and left == [False] and took < 5 for code, left, took, _ in [*early, late]),
-             f"without the word nothing is left, at once or with all made: {[e[:3] for e in [*early, late]]}")
+             f"without the word nothing is left, at {len(early)} moments before the end and with all made: "
+             f"{[e[:3] for e in [*early, late] if len(e[1]) > 1 or e[2] >= 5]}")
 
         # Workers over the film's frames.
         dirs, ranges, told = [], [(0, starts[1] + 100), (starts[1] + 100, total)], []

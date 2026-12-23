@@ -308,9 +308,15 @@ class Word {
       std::lock_guard lock(m_);
       said_ = line == "publish";
       if (!*said_ && !writing_) {
-        std::error_code e;
-        if (!mine_.empty()) fs::remove_all(mine_, e);
-        if (!in_.empty()) fs::remove(in_, e);
+        if (!mine_.empty()) {
+          // Under another name first: the sound's thread and the daemon's job go on, and would put new files in it
+          // while it is emptied. Neither makes the directory itself.
+          std::error_code e;
+          const fs::path going = mine_.parent_path() / ("." + mine_.filename().string() + ".tmp");
+          fs::rename(mine_, going, e);
+          fs::remove_all(e ? mine_ : going, e);
+          if (!in_.empty()) fs::remove(in_, e);
+        }
         ::raise(SIGTERM);
       }
       cv_.notify_all();
@@ -335,6 +341,8 @@ class Word {
     waited = seconds_since(t0);
     return *said_;
   }
+  // This run ends by itself: not before a refusal in hand has taken everything away, and ended it.
+  void over() { std::lock_guard lock(m_); }
   double waited = 0;  // seconds, for the word, with everything made
 
  private:
@@ -523,6 +531,10 @@ bool master(Client& client, const MasterOptions& o) {
                       o.build_id + ": the binary was replaced meanwhile, so run again");
   const bool sound = !plan->stems.empty();
   Word& word = *new Word(o.hold);  // its thread may outlive all that this process does
+  struct Over {  // whatever way this function ends
+    Word& word;
+    ~Over() { word.over(); }
+  } const over{word};
   std::error_code ec;
   fs::create_directories(o.out.parent_path(), ec);
 
