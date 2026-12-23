@@ -88,7 +88,7 @@ FrameDescription.world: vector<SeenLayer>    // back to front; hashed; empty for
 ## The graph
 
 ```
-engine.layer2d    (content, cells, part, form)             kept: C12's
+engine.layer2d    (content, cells, part)                   kept: C12's, unchanged
 engine.layers2d   (this frame's changing layers)           ← the kept parts they hold; one picture each, at the frame's pixels
 engine.lens2d     (content, cells, part, width)            ← a picture's parts; light, premultiplied
 engine.world2d    (maps, widths, opacities, blends, …)     ← all of them, as lists; the picture in light, opaque
@@ -97,7 +97,7 @@ engine.composite                                           ← world2d on a port
 
 **Every layer reaches the lens and `world2d` as one picture.** A content that holds still for longer than the kept layers' reach is one kept picture; for a layer in the world it is kept whenever it is blurred, smeared or worth two covers. Else the frame draws it: what of it holds still is read from kept parts, the rest is drawn afresh, and they are joined in encoded values, as inside any overlay.
 
-**`engine.layers2d`** draws all changing layers of a frame in one run of the front passes, since a run for each costs about half a millisecond on an L4. Their cells are the frame's pixels, held as half floats, reaching past the frame's edge as far as blur and shutter need. So a scene at rest shows each layer exactly as drawn. Its product belongs to the frame and never enters the shared store. `render-research` builds it, the exact form first, after kept layers have landed.
+**`engine.layers2d`** draws all changing layers of a frame in one run of the front passes, since a run for each costs about half a millisecond on an L4. Their cells are the frame's pixels, held as half floats, reaching past the frame's edge as far as blur and shutter need. So a scene at rest shows each layer exactly as drawn. It is the function of `engine.overlay2d` over each layer's step, on a picture with an origin and a size of its own, and gives the same words (`motion.overlay.v2`), not cut at white. Its product belongs to the frame and never enters the shared store. `render-research` builds it after kept layers have landed. `lens2d` and `world2d` read a kept picture by `layerIn` and a frame's own by `overlayRecord`.
 
 **`engine.lens2d`** turns a picture's cells into light, averages them down, and gathers over a disc whose edge counts by how much of a cell it covers. Averaged as encoded values, fine dark and bright detail would come out too dark, so the averaging starts from cells near the picture's own.
 - *Widths* go in steps of `2^(1/4)` in the layer's own units, and `world2d` mixes the two around the wanted one. A move or a focus pull so makes a new copy only every few frames.
