@@ -310,7 +310,7 @@ impl<'a> Out<'a> {
         let node = self.add(Some(under.node), Is::Group, "Group");
         self.name(node, g.node, under.of);
         let rest = self.place(node, m);
-        self.fade(node, g.opacity, !matches!(g.items[..], [Item::Draw(_)]));
+        self.fade(node, g.opacity, !matches!(g.items[..], [Item::Draw(Draw { blend: Blend::Normal, .. })]));
         (self.nodes[node].blend, self.nodes[node].isolate) = (g.blend, g.isolate);
         if let Some(region) = &g.clip {
             self.clip(node, "Clip", region, rest);
@@ -321,9 +321,6 @@ impl<'a> Out<'a> {
             let at = self.add(Some(node), Is::Group, "Mask");
             self.nodes[at].part = "Mask";
             self.nodes[node].alpha = mask.alpha;
-            if mask.linear_light && !mask.alpha {
-                self.refused.push(Remark { what: "a mask's luminance in linear light".into(), node: g.node });
-            }
             self.items(&mask.items, Under { node: at, ..inside });
         }
     }

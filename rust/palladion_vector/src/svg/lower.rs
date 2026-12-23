@@ -240,6 +240,9 @@ impl Lower<'_> {
             let mask = Some(self.cover(user, rest, to)?);
             items = vec![Item::Group(Group { mask, ..group(user, items) })];
         }
+        if m.linear_light && !m.alpha {
+            self.altered.push(Remark { what: "a mask's luminance in linear light, taken in encoded values".into(), node: user });
+        }
         // A mask that lacks something would show or hide the wrong part.
         (!items.is_empty() && self.refused.len() == before)
             .then_some(Cover { items, alpha: m.alpha, linear_light: m.linear_light })
@@ -827,6 +830,9 @@ fn blurred(node: NodeId, items: Vec<Item>, sigma: [f32; 2], linear_light: bool) 
         [Item::Draw(Draw { opacity, .. }) | Item::Group(Group { opacity, .. })] => std::mem::replace(opacity, 1.0),
         _ => 1.0,
     };
+    if let Some((Affine::IDENTITY, inner)) = unplaced(&content) {
+        content = inner.to_vec();
+    }
     Ok(faded(node, shown(node, place, all, Soft { content, sigma, linear_light, tint, inverse: false }), opacity))
 }
 

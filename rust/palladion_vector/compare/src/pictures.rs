@@ -28,11 +28,14 @@ fn draw(data: &[u8], like: &tiny_skia::Pixmap, fonts: &usvg::FontdbResolver) -> 
     let tree = read(data, fonts)?;
     let (w, h) = (tree.size().width(), tree.size().height());
     let mut picture = tiny_skia::Pixmap::new(like.width(), like.height()).ok_or("no size")?;
-    picture.fill(tiny_skia::Color::WHITE);
     let scale = like.height() as f32 / h;
     let left = (like.width() as f32 - w * scale) / 2.0;
     resvg::render(&tree, tiny_skia::Transform::from_row(scale, 0.0, 0.0, scale, left, 0.0), &mut picture.as_mut());
-    Ok(picture)
+    // Afterwards: nothing in a file blends with what it lies on.
+    let mut ground = tiny_skia::Pixmap::new(like.width(), like.height()).ok_or("no size")?;
+    ground.fill(tiny_skia::Color::WHITE);
+    ground.draw_pixmap(0, 0, picture.as_ref(), &Default::default(), Default::default(), None);
+    Ok(ground)
 }
 
 fn main() {
