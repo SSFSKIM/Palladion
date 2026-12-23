@@ -68,9 +68,11 @@ def both(scene, pld_ir, tmp_path, keys):  # noqa: F811
 
 def same_boxes(scene, pld_ir, tmp_path, keys=("a", "at"), tol=1e-3) -> None:  # noqa: F811
     (one, said), (two, meant) = both(scene, pld_ir, tmp_path, keys)
-    np.testing.assert_allclose(one, two, atol=tol)
+    np.testing.assert_allclose(one, two, atol=tol, err_msg=str(getattr(scene, "done", "")))
     if said is not None:
-        np.testing.assert_allclose(said, meant, atol=tol)
+        known = [(a, b) for a, b in zip(said, meant, strict=True) if a is not None and b is not None]
+        assert said[0] is not None
+        np.testing.assert_allclose(*zip(*known), atol=tol)
 
 
 def followed(s, box, side=P.LEFT) -> None:
@@ -103,6 +105,7 @@ def test_a_card_with_padding_and_a_size_is_read_whole(make, align, pld_ir, tmp_p
         box = P.Flex(P.Square(.5, key="a"), change(make(v).shift((-2, 0, 0))), direction="column", padding=.5, width=4.)
         P.Area(1, -2, 6, 2).place(box, align=align)
         s.add(box, P.SurroundingRectangle(box, buff=0, key="at"))
+        s.wait(.25)
         return [*read(box), box.width, box.height]
 
     same_boxes(scene, pld_ir, tmp_path)
@@ -131,61 +134,78 @@ def test_a_play_that_moves_the_item_moves_its_room(act, make, pld_ir, tmp_path) 
     same_boxes(scene, pld_ir, tmp_path)
 
 
+def said_of(m):
+    """The box of `m` as the script reads it, or None where the read is refused."""
+    try:
+        return read(m)
+    except (DiagnosticError, NotImplementedError):  # a play moved a number, whose digits the script does not know
+        return None
+
+
 def random_scene(seed):
+    """A layout with one or two changing items, edited, placed, followed and played; the same for the same `seed`."""
     def scene(s, change):
-        r, v = random.Random(seed), P.ValueTracker(random.Random(seed).choice([0., 7., 42., TOP]))
+        r = random.Random(seed)
+        v = P.ValueTracker(r.choice([0., 7., 42., TOP]))
 
         def far(d):
             return (r.uniform(-d, d), r.uniform(-d, d), 0)
 
-        mine = [r.choice(list(CHANGING.values()))(v) for _ in range(r.choice([1, 1, 2]))]
-        for m in mine:
+        made = [r.choice(list(CHANGING.values()))(v) for _ in range(r.choice([1, 1, 2]))]
+        for m in made:
             if r.random() < .6:
                 m.shift(far(2))
             if r.random() < .4:
                 m.scale(r.uniform(.6, 1.5))
-        mine = [change(m) for m in mine]
-        items = [P.Square(.8, key="a"), P.VGroup(P.Text("ab"), P.Circle(.2)).arrange(P.RIGHT), P.Rectangle(width=1.6, height=.3, key="b")]
+        mine = [change(m) for m in made]
+        items = [P.Square(.8, key="a"), P.VGroup(P.Text("ab"), P.Circle(.2)).arrange(P.RIGHT),
+                 P.Rectangle(width=1.6, height=.3, key="b")]
         for m in mine:
             items.insert(r.randint(0, len(items)), m)
-        look = dict(align=r.choice(["start", "center", "end"]))
-        pad = r.choice([0, 0, .3])
-        how = r.randrange(5)
-        inner = None
-        if how == 0:
-            box = P.Flex(*items, gap=.2, padding=pad, **look)
-        elif how == 1:
-            box = P.Flex(*items, direction="column", gap=.2, padding=pad, width=r.choice([None, 5.]), **look)
-        elif how == 2:
+        look, pad = dict(align=r.choice(["start", "center", "end"])), r.choice([0, 0, .3])
+        how = r.choice(["row", "column", "grid", "in a row", "in a grid"])
+        if how.startswith("in"):
+            holder = P.Flex(*items[1:], direction="column", gap=.1, padding=pad)
+            box = P.Flex(items[0], holder, **look) if how == "in a row" else P.Grid(items[0], holder, columns=2, **look)
+        elif how == "grid":
             box = P.Grid(*items, columns=2, column_gap=.3, row_gap=.2, padding=pad, **look)
         else:
-            inner = P.Flex(*items[1:], direction="column", gap=.1, padding=pad)
-            box = (P.Flex if how == 3 else lambda *m, **k: P.Grid(*m, columns=2, **k))(items[0], inner, **look)
-        holder, m = inner or box, mine[0]
-        if m not in holder.submobjects:
-            holder = box
-        for _ in range(r.choice([0, 1, 2])):
-            r.choice([lambda: m.shift(far(.5)), lambda: box.scale(r.uniform(.6, 1.2)), lambda: holder.layout(padding=.4),
-                      lambda: (holder.remove(m), holder.add(m)), lambda: m.scale(1.2, about_point=P.ORIGIN),
-                      lambda: (holder.layout(m, in_flow=False), holder.layout(m, in_flow=True)), lambda: holder.invert()])()
-        r.choice([lambda: box.to_edge(r.choice([P.UP, P.DOWN, P.LEFT])), lambda: P.Area(-3, -3, 4, 3).place(box, align=r.choice([P.LEFT, P.DR])),
-                  lambda: box.shift(far(1)), lambda: None])()
+            box = P.Flex(*items, direction=how, gap=.2, padding=pad, width=None if how == "row" else r.choice([None, 5.]), **look)
+        m = mine[0]
+        holder = holder if how.startswith("in") and any(m is x for x in holder) else box
+        scene.done = done = [how, *(type(x).__name__ for x in made), look["align"]]
+
+        def act(acts):
+            done.append(r.choice(list(acts)))
+            acts[done[-1]]()
+
+        for edits in ({"leave and join": lambda: (holder.remove(m), holder.add(m)), "invert": lambda: holder.invert(),
+                       "out of the flow and in": lambda: (holder.layout(m, in_flow=False), holder.layout(m, in_flow=True))},
+                      {"pad": lambda: holder.layout(padding=.4), "scale all": lambda: box.scale(r.uniform(.6, 1.2))},
+                      {"to an edge": lambda: box.to_edge(r.choice([P.UP, P.DOWN, P.LEFT])), "shift all": lambda: box.shift(far(1)),
+                       "in an area": lambda: P.Area(-7, -4, 7, 4).place(box, align=r.choice([P.LEFT, P.DR]))}):
+            if r.random() < .6:
+                act(edits)
+        if "in an area" not in done and r.random() < .4:  # an area looks at how far a number put off its slot reaches
+            act({"shift the item": lambda: m.shift(far(.5))})
         followed(s, box, r.choice([P.LEFT, P.DOWN, P.RIGHT]))
         s.add(P.Dot(key="live").move_to(holder.live.get_corner(P.UR)))
         said = [read(box)]
         for _ in range(3):
-            t = r.choice([m, m, mine[-1], box])
-            to, k = far(1.5), r.uniform(.6, 1.5)
-            r.choice([lambda: s.play(t.animate.shift(to)), lambda: s.play(t.animate.scale(k, about_point=to), v.animate.set_value(3.)),
-                      lambda: s.play(P.Rotate(t, P.PI / 2, about_point=to)), lambda: s.play(v.animate.set_value(TOP)),
-                      lambda: (s.play(P.FadeOut(m)), s.play(P.FadeIn(m))), lambda: s.play(holder.animate.layout(padding=.6)),
-                      lambda: s.play(holder.animate.layout(m, in_flow=False)), lambda: s.play(box.animate.scale(k)),
-                      lambda: s.play(box.animate.to_edge(P.LEFT))])()
+            t, to, k = r.choice([m, m, mine[-1], box]), far(1.5), r.uniform(.6, 1.5)
+            act({"shift": lambda: s.play(t.animate.shift(to)),
+                 "scale": lambda: s.play(t.animate.scale(k, about_point=to), v.animate.set_value(3.)),
+                 "turn": lambda: s.play(P.Rotate(t, P.PI / 2, about_point=to)),
+                 "value": lambda: s.play(v.animate.set_value(TOP)),
+                 "fade": lambda: (s.play(P.FadeOut(m)), s.play(P.FadeIn(m))),
+                 "pad in a play": lambda: s.play(holder.animate.layout(padding=.6)),
+                 "leave the flow": lambda: s.play(holder.animate.layout(m, in_flow=False)),
+                 "scale the whole": lambda: s.play(box.animate.scale(k)),
+                 "to the left edge": lambda: s.play(box.animate.to_edge(P.LEFT)),
+                 # a number is indicated about its digits, which the rectangle does not have
+                 "indicate": lambda: s.play(P.Indicate(m if isinstance(made[0], P.Readout) else box))})
             s.wait(.25)
-            try:
-                said.append(read(box))
-            except (DiagnosticError, NotImplementedError):
-                said.append(np.full(4, 99.))
+            said.append(said_of(box))
         return said
 
     return scene

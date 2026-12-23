@@ -157,6 +157,11 @@ def numbers(item) -> list:
     return [h for h in changing(item) if not getattr(h, "KEEPS_ROOM", False)]
 
 
+def _beside(owner) -> set:
+    """The nodes beside the item in the node of `owner` (ids), now and as the tree last held them."""
+    return {id(h.node) for h in (*owner.extras(), *last_held(owner)) if isinstance(h, (Line, NumberRoom))}
+
+
 def room_of(owner, container) -> tuple[tuple, float | None]:
     """The box (left, bottom, right, top) of all that the item of `owner` can draw, in the
     coordinates of `owner`, which stands on its own for the while, and the height of its baseline
@@ -166,7 +171,7 @@ def room_of(owner, container) -> tuple[tuple, float | None]:
     from .fitting import _box, _grown, check_start
 
     (item,) = owner._submobjects
-    boxes, skip = [], {id(h.node) for h in owner.extras()}
+    boxes, skip = [], _beside(owner)
     rooms = {id(r.number): r for r in owner.rooms}
     for h in _changing(last_held(owner), last_held):
         if getattr(h, "KEEPS_ROOM", False):
@@ -223,7 +228,7 @@ def state_of(owner, outside: list) -> list:
     of `outside`, the nodes that expressions in it read; its numbers' handles; and what measures type. Every
     edit puts another object in the place of one, so a list that is the same objects says the same room."""
     out: list = [current_measure_provider(), *owner._submobjects]
-    extras = {id(h.node) for h in owner.extras()}
+    extras = _beside(owner)
     stack = [owner.node]
     while stack:
         n = stack.pop()
@@ -249,7 +254,7 @@ def outside_of(owner) -> list | None:
     where or how large it is drawn, which more than its own node says."""
     from palladion.timeline.presence import _read_targets, _stated_exprs
 
-    extras = {id(h.node) for h in owner.extras()}
+    extras = _beside(owner)
     exprs, stack, seen, walked, out = [], [owner.node], set(), set(), []
     while stack:
         n = stack.pop()

@@ -113,6 +113,7 @@ from palladion.mobject.handle import Mobject, _guard_edit, is_view
 from palladion.mobject.membership import follow, held, last_held, members_now, owner_of, register_owner
 from palladion.mobject.owner import LayoutOwner, Owner
 from palladion.mobject.handle import settling
+from palladion.mobject.placement import OWN_READS_LIVE
 from palladion.mobject.plain_reads import Off
 from palladion.mobject.slots import from_slot, note_shift, shifted, to_slot
 from palladion.mobject.values import fold, is_expr
@@ -286,6 +287,7 @@ class _ItemRoom(_ItemGroup):
         if self._seen is not None and _rooms.same(_rooms.state_of(self, self._seen[0]), self._seen[1]):
             return  # nothing it is worked out from was edited since
         self._keeping, self._seen = True, None
+        reads = OWN_READS_LIVE.set(False)  # the room stands still, whatever the placement that asks follows
         try:
             with settling(), Off():
                 _item_checks.refuse_unmeasured(box, self._submobjects[0])
@@ -303,6 +305,7 @@ class _ItemRoom(_ItemGroup):
             if (outside := _rooms.outside_of(self)) is not None:
                 self._seen = outside, _rooms.state_of(self, outside)
         finally:
+            OWN_READS_LIVE.reset(reads)
             del self._keeping
 
     def _placed_members(self) -> list:
