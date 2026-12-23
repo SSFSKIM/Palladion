@@ -482,10 +482,11 @@ def linked(parent, members: list) -> bool:
 def link(parent, old: list, new: list) -> None:
     """Records `parent` among the parents of its new members and drops it from the
     members it no longer has."""
-    if new[:len(old)] == old and linked(parent, old) and not in_frame.held_group(parent):  # what joins comes last
+    if new[:len(old)] == old and linked(parent, old):  # what joins comes last
         ref = weakref.ref(parent)
         for m in new[len(old):]:
             m._parents[id(parent)] = ref
+        in_frame.joined(parent, new)
         return
     keep = {id(m) for m in new}
     for m in old:
