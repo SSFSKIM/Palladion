@@ -115,6 +115,10 @@ class PhaseFlow(ManimAnimation):
     Euler step per frame as Manim takes them. Each frame costs in proportion to the run's
     length in frames."""
 
+    _NO_LAG = ("the flow takes one step a frame for the whole subject, as Manim's does, so a lag starts nothing "
+               "later; flow the members one after another as `LaggedStart(*(PhaseFlow(function, m) for m in group), "
+               "lag_ratio=...)`")
+
     def __init__(self, function, mobject, virtual_time: float = 1, suspend_mobject_updating: bool = False,
                  rate_func=linear, *, run_time=1.0, lag_ratio: float = 0.0, reverse_rate_function: bool = False,
                  name: str | None = None, remover: bool = False, introducer: bool = False, key: str | None = None):

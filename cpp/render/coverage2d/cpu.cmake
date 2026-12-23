@@ -1,10 +1,10 @@
 # The strokes' outlines, for both executors and the checks.
 pld_library(pld_coverage2d_outline SOURCES src/outline.cpp PUBLIC_DEPS pld_curve pld_scene)
-pld_library(pld_coverage2d_cpu SOURCES src/cpu.cpp src/fold.cpp src/cpu_flat.cpp src/cpu_lanes.cpp src/streams.cpp src/rows.cpp src/soft.cpp
+pld_library(pld_coverage2d_cpu SOURCES src/cpu.cpp src/fold.cpp src/cpu_flat.cpp src/cpu_lanes.cpp src/streams.cpp src/soft.cpp
   PUBLIC_DEPS pld_coverage2d pld_coverage2d_outline pld_scene)
 # The overlay node's CPU half: a frame's steps, drawn once each, as streams.
 pld_library(pld_coverage2d_frame SOURCES src/frame_data.cpp PUBLIC_DEPS pld_coverage2d_cpu pld_coverage2d_bin pld_render_context)
-pld_test(pld_coverage2d_cpu_test SOURCES tests/cpu_test.cpp tests/cpu_groups_test.cpp tests/soft_test.cpp tests/image_test.cpp tests/outline_test.cpp tests/streams_test.cpp tests/frame_data_test.cpp tests/rows_test.cpp
+pld_test(pld_coverage2d_cpu_test SOURCES tests/cpu_test.cpp tests/cpu_groups_test.cpp tests/soft_test.cpp tests/image_test.cpp tests/outline_test.cpp tests/streams_test.cpp tests/frame_data_test.cpp
   DEPS pld_coverage2d_frame pld_render_tier0_overlay pld_motion_composite)
 # Groups from a package's nodes to pixels, with the evaluator tests' kit.
 pld_test(pld_coverage2d_package_test SOURCES tests/package_groups_test.cpp DEPS pld_coverage2d_cpu pld_scene pld_ir_build)
@@ -60,3 +60,7 @@ set_target_properties(pld-n5-illustrations PROPERTIES RUNTIME_OUTPUT_DIRECTORY "
 add_executable(pld-n5-svg tests/svg/svg.cpp)
 target_link_libraries(pld-n5-svg PRIVATE pld_coverage2d_cpu)
 set_target_properties(pld-n5-svg PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+# A package's first frame on the CPU: what the SVG import writes against a browser's picture.
+add_executable(pld-n5-package tests/svg/package.cpp)
+target_link_libraries(pld-n5-package PRIVATE pld_coverage2d_cpu pld_scene pld_ir_build)
+set_target_properties(pld-n5-package PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

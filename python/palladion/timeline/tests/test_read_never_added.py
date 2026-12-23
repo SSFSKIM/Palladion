@@ -13,6 +13,7 @@ import pytest
 
 from palladion import (DOWN, RED, RIGHT, UP, AnimationGroup, Circle, ComplexValueTracker, Dot,  # noqa: F401
                        LaggedStart, Square, TransformFromCopy, ValueTracker, VGroup, Wait)
+from palladion.animation.updaters import UpdaterRefused
 from palladion.core.tests.layout_stage import assert_built
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.timeline import Scene, Sequential
@@ -79,11 +80,11 @@ def test_the_package_equals_the_hand_written_one_where_presence_writes_nothing_m
     assert still(False).to_wire() == still(True).to_wire()
 
 
-def test_an_updater_of_the_object_never_added_does_not_run(pld_ir) -> None:
+def test_an_updater_of_the_object_never_added_does_not_run_under_manims_clock(pld_ir) -> None:
     """Manim runs no updater of an object it never added: the scene reaches no handle of it,
     so its updater writes no clip, and the node kept stands where it was made."""
     def case(updated: bool):
-        s = Scene(fps=30)
+        s = Scene(fps=30, frame_clock="manim")
         d1 = Dot(key="d1").shift(RIGHT * 2)
         if updated:
             d1.add_updater(lambda m, dt: m.shift(UP * dt))
@@ -94,6 +95,69 @@ def test_an_updater_of_the_object_never_added_does_not_run(pld_ir) -> None:
         return s
 
     assert _frames(pld_ir, case(True), "updated") == _frames(pld_ir, case(False), "still")
+
+
+def _dot(add):
+    d1 = Dot(key="d1")
+    d1.add_updater(lambda m, dt: m.shift(UP * dt))
+    d2 = Dot(key="d2")
+    d2.always.next_to(d1, UP)
+    return [d2, *([d1.set_opacity(0)] if add else [])]
+
+
+def _tracker(add):
+    gone = ValueTracker(0)
+    gone.add_updater(lambda m, dt: m.increment_value(2 * dt))
+    return [Dot((gone.value, 0, 0)), *([gone] if add else [])]
+
+
+def _through_another(add):
+    gone, twice = ValueTracker(0), ValueTracker(0)
+    gone.add_updater(lambda m: m.set_value(1))
+    twice.set_value(2 * gone.value)
+    return [Dot((twice.value, 0, 0)), *([gone] if add else [])]
+
+
+def _copied(add):
+    made = ValueTracker(3)
+    made.add_updater(lambda m, dt: m.increment_value(dt))
+    gone = made.copy()
+    return [Dot((gone.value, 0, 0)), *([gone] if add else [])]
+
+
+def _group(add):
+    pair = VGroup(Dot(key="a"), Dot(key="b").shift(RIGHT))
+    pair.add_updater(lambda m, dt: m.shift(UP * dt))
+    return [Dot(key="c").move_to(pair[1].live.get_center()), *([pair.set_opacity(0)] if add else [])]
+
+
+@pytest.mark.parametrize("form, says", [
+    (_dot, r"d1 never runs.*reads d1 .*it stands still.*`scene\.add\(d1\)`.*set_opacity\(0\)"),
+    (_tracker, r"gone never runs.*its value stays 0 for the whole film.*`scene\.add\(gone\)` before the first play$"),
+    (_through_another, r"`scene\.add\(gone\)`"), (_copied, r"the copy of made never runs.*stays 3"), (_group, r"`scene\.add\(pair\)`")])
+def test_an_updater_read_that_never_runs_is_refused_with_its_line_and_the_line_to_write(form, says) -> None:
+    """The scene puts a tracker it reads on itself, so nothing else would say that this one,
+    which its updater should move, is still for the whole film."""
+    def scene(add: bool):
+        s = Scene(fps=30)
+        s.add(*form(add))
+        s.timeline = Sequential(Wait(1))
+        return s
+
+    with pytest.raises(UpdaterRefused, match=r"test_read_never_added\.py:\d+: this updater of .*" + says):
+        scene(False).to_wire()
+    if form is not _group:  # (a group's updater asks the runner for two builds)
+        scene(True).to_wire()
+
+
+def test_an_updater_taken_off_or_read_by_nothing_is_not_refused() -> None:
+    s, off, unread = Scene(fps=30), ValueTracker(0), ValueTracker(0)
+    for t in (off, unread):
+        t.add_updater(lambda m, dt: m.increment_value(dt))
+    off.clear_updaters()
+    s.add(Dot((off.value, 0, 0)))
+    s.timeline = Sequential(Wait(1))
+    s.to_wire()
 
 
 def _refused(build, match: str, site) -> str:

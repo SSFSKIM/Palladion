@@ -143,6 +143,7 @@ std::shared_ptr<const scene::FrameDescription> describe(const Inputs& in, U widt
 // The bytes of one frame's output, by the form or by the chain it replaces.
 void frame(gpu::Device& dev, const std::shared_ptr<const RegistrySnapshot>& reg, const std::shared_ptr<const Pipelines>& pl,
            FusedOutput form, const Inputs& in, U width, U height, A dispatch_ns, bool fused, std::vector<std::uint8_t>& out, U& chunks) {
+  std::vector<std::uint8_t> cells;
   auto p = builtin_preset("preview", *reg);
   ASSERT_TRUE(p);
   p->settings->output_width = width;
@@ -207,8 +208,9 @@ void frame(gpu::Device& dev, const std::shared_ptr<const RegistrySnapshot>& reg,
       if (unit.graph.slots[i].memory != gpu::Memory::Readback) continue;
       const auto bytes = raw->readback(i);
       if (bytes.empty()) continue;
-      out.resize(bytes.size());
-      std::memcpy(out.data(), bytes.data(), bytes.size());
+      auto& to = unit.slots[i].role == SlotSite::Role::Product ? out : cells;
+      to.resize(bytes.size());
+      std::memcpy(to.data(), bytes.data(), bytes.size());
     }
   });
   std::vector<gpu::SegmentRef> segs;
@@ -217,6 +219,7 @@ void frame(gpu::Device& dev, const std::shared_ptr<const RegistrySnapshot>& reg,
   ASSERT_NE(serial, 0u) << rec->refusal();
   dev.wait(serial);
   a.frame->release();
+  if (linear(form)) EXPECT_TRUE(cells == cells_of(out, width, height, bits_of(form)));
 }
 
 // A linear plane without what its rows hold past the even width, which is unspecified.

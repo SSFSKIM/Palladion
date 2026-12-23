@@ -1,6 +1,7 @@
 #include "palladion/eval/reads.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <functional>
 #include <limits>
@@ -91,8 +92,9 @@ struct Roots {
     for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
       const S::Node& n = *nodes->Get(i);
       if (const auto* props = n.properties())
-        for (const S::Property* p : *props)
-          if (std::uint32_t(p->id()) < kProps) append(property[key(i, p->id())], p->value_type(), p->value());
+        for (const S::Property* p : *props)  // a constant value has no expression: no entry, as none would hold
+          if (std::uint32_t(p->id()) < kProps && p->value_type() == S::Value::ExprRef)
+            append(property[key(i, p->id())], p->value_type(), p->value());
       std::vector<std::uint32_t> g;
       if (const S::Path2D* path = n.kind_as_Path2D()) {
         if (const S::ParametricCurve* c = path->source_as_ParametricCurve()) {
@@ -580,6 +582,49 @@ static StepLists lists_of(std::size_t steps, std::span<const std::pair<std::uint
   return out;
 }
 
+std::vector<std::uint32_t> earliest_ready_order(const StepLists& deps, const StepLists& users) {
+  // Nearly every step becomes ready in its natural place: one ready at or past a cursor is marked on a bitset the
+  // cursor sweeps once, and only one made ready behind the cursor waits in a heap. Each choice is the least of both.
+  const std::size_t steps = deps.size();
+  std::vector<std::uint32_t> pending(steps), order;
+  order.reserve(steps);
+  std::vector<std::uint64_t> ahead((steps + 63) / 64, 0);
+  std::priority_queue<std::uint32_t, std::vector<std::uint32_t>, std::greater<>> behind;
+  const auto mark = [&](std::size_t s) { ahead[s >> 6] |= std::uint64_t(1) << (s & 63); };
+  for (std::size_t s = 0; s < steps; ++s)
+    if ((pending[s] = std::uint32_t(deps[s].size())) == 0) mark(s);
+  std::size_t cursor = 0;  // nothing below it is marked
+  for (;;) {
+    std::size_t a = steps;  // the least marked, which the cursor moves up to
+    for (std::size_t w = cursor >> 6; w < ahead.size(); ++w)
+      if (const std::uint64_t bits = w == cursor >> 6 ? ahead[w] & (~std::uint64_t(0) << (cursor & 63)) : ahead[w]) {
+        a = (w << 6) + std::size_t(std::countr_zero(bits));
+        break;
+      }
+    cursor = std::min(a, steps);
+    std::size_t s;
+    if (!behind.empty() && behind.top() < a) {
+      s = behind.top();
+      behind.pop();
+    } else if (a < steps) {
+      s = a;
+      ahead[s >> 6] &= ~(std::uint64_t(1) << (s & 63));
+      cursor = s + 1;
+    } else {
+      break;
+    }
+    order.push_back(std::uint32_t(s));
+    for (const std::uint32_t u : users[s])
+      if (--pending[u] == 0) {
+        if (u >= cursor)
+          mark(u);
+        else
+          behind.push(u);
+      }
+  }
+  return order;
+}
+
 std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostics& d) {
   ReadGraph out;
   const S::Composition* comp = pkg.composition();
@@ -628,12 +673,17 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
              rs.end());
     return rs;
   };
+  // Nearly every expression reads no node's state: those make no walk (reads_of would find nothing).
+  const auto reads_in = [&](std::span<const std::uint32_t> rs) {
+    if (std::none_of(rs.begin(), rs.end(), [&](std::uint32_t r) { return r < reading.size() && reading[r]; }))
+      return std::vector<std::uint32_t>{};
+    return live(reads_of(graph, rs, reading));
+  };
   for (const auto& [key, rs] : roots.property) {
     const std::uint32_t node = std::uint32_t(key / kProps), k = std::uint32_t(key % kProps);
-    natural[std::size_t(node) * kStepsPerNode + k].reads = live(reads_of(graph, rs, reading));
+    natural[std::size_t(node) * kStepsPerNode + k].reads = reads_in(rs);
   }
-  for (const auto& [node, rs] : roots.geometry)
-    natural[std::size_t(node) * kStepsPerNode + kProps + 2].reads = live(reads_of(graph, rs, reading));
+  for (const auto& [node, rs] : roots.geometry) natural[std::size_t(node) * kStepsPerNode + kProps + 2].reads = reads_in(rs);
 
   // Dependencies: the step indices each waits for, first as (the step, one it waits for).
   std::vector<std::pair<std::uint32_t, std::uint32_t>> found;
@@ -753,22 +803,13 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
 
   // Kahn's order, the earliest natural step first among those ready.
   const StepLists deps = lists_of(steps, found, false), users = lists_of(steps, found, true);
-  std::vector<std::uint32_t> pending(steps, 0);
-  for (std::size_t s = 0; s < steps; ++s) pending[s] = std::uint32_t(deps[s].size());
-  std::priority_queue<std::uint32_t, std::vector<std::uint32_t>, std::greater<>> ready;
-  for (std::size_t s = 0; s < steps; ++s)
-    if (pending[s] == 0) ready.push(std::uint32_t(s));
   std::vector<char> done(steps, 0);
   out.order.reserve(steps);
   out.position.assign(steps, 0);
-  while (!ready.empty()) {
-    const std::uint32_t s = ready.top();
-    ready.pop();
+  for (const std::uint32_t s : earliest_ready_order(deps, users)) {
     done[s] = 1;
     out.position[s] = std::uint32_t(out.order.size());
     out.order.push_back(std::move(natural[s]));
-    for (std::uint32_t u : users[s])
-      if (--pending[u] == 0) ready.push(u);
   }
   if (out.order.size() == steps) {
     out.waits.starts.reserve(steps + 1);

@@ -158,6 +158,10 @@ def test_built_card_matches_the_movies_layout_colours_and_hold(script):
     # way from the role colour to INK, interpolated in sRGB code values.
     y_glyph = pulse["mini0"][0][2]
     assert y_glyph[:3] == pytest.approx((164.7, 218.5, 244.8), abs=0.5)
-    # set_opacity(0.45) fills the hollow rings as Manim's does: DIM_C at 0.45 behind the numeral.
-    fill, = [paint for _, stroke, paint in last["ring0"] if not stroke]
-    assert fill == pytest.approx((138, 148, 160, 0.45 * 255), abs=0.5)
+    # Manim's set_opacity(0.45) fills the hollow rings, DIM_C at 0.45 behind the numeral. Palladion's leaves
+    # them hollow: the native cut asks for the fill; scene.py, whose source the recorded runs name, does not.
+    fills = [paint for _, stroke, paint in last["ring0"] if not stroke]
+    want = [(138, 148, 160, 0.45 * 255)] if script == "native/scene.py" else []
+    assert len(fills) == len(want)
+    for got, colour in zip(fills, want):
+        assert got == pytest.approx(colour, abs=0.5)
