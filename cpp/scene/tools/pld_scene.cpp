@@ -2289,14 +2289,19 @@ int layers_cmd(const Args& a) {
     if (!plain || !got) return 1;
     if (f == first) once[0] = t_plain, once[1] = t_got;
     else cost[0] += t_plain, cost[1] += t_got, most = std::max(most, t_got);
-    std::string now;
-    std::size_t kept = 0, drawn = 0;
+    std::string now;  // from the back: the draws between pictures counted, and the pictures by name
+    std::size_t kept = 0, drawn = 0, between = 0;
+    const auto listed = [&] {
+      if (between) now += " " + std::to_string(between);
+      between = 0;
+    };
     for (const scene::Draw2* q : got->overlay[0]->draws)
       if (q->picture && q->picture->soft && q->picture->kept > 0)
-        now += " " + q->picture->soft->hash.hex().substr(0, 8) + ":" + std::to_string(q->picture->soft->content->draws.size()), ++kept;
+        listed(), now += " [" + q->picture->soft->hash.hex().substr(0, 6) + " " + std::to_string(q->picture->soft->content->draws.size()) + "]", ++kept;
       else
-        ++drawn;
-    now = std::to_string(kept) + " kept, " + std::to_string(drawn) + " drawn of " + std::to_string(plain->overlay[0]->draws.size()) + now;
+        ++drawn, ++between;
+    listed();
+    now = std::to_string(kept) + " kept, " + std::to_string(drawn) + " drawn of " + std::to_string(plain->overlay[0]->draws.size()) + ":" + now;
     if (f > first && now != held) told(f), from = f;
     held = now;
   }

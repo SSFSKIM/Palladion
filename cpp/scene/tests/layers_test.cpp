@@ -231,6 +231,18 @@ TEST(SceneLayers, WholeGroupsGoAndWhatBlendsWithTheGroundStays) {
   EXPECT_EQ(got[32], (Sizes{5, 2})) << "the person whose arm fades is drawn, all of it";
 }
 
+TEST(SceneLayers, OneThatLiesTooDeepSomewhereIsSeveral) {
+  Package s;
+  Spans span{s, {}};
+  const auto world = s.group();
+  s.tween(world, P::Translation, span(0, 40), constant({0, 0, 0}), constant({3, 1, 0}));
+  s.base(sheet(s, world), P::Scale, constant({90, 50, 1}));  // a wide ground, and what lies deep at one place of it
+  for (int k = 0; k < 100; ++k) sheet(s, world);
+  const auto got = frames_of(told(s, span, 40), "deep");
+  ASSERT_EQ(got.size(), 40u);
+  EXPECT_EQ(got[5], (Sizes{48, 48, 5}));
+}
+
 TEST(SceneLayers, AChangeFartherOffThanTheReachChangesNoFrame) {
   const auto film = [](bool longer) {
     Package s;

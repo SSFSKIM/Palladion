@@ -70,7 +70,7 @@ class LayerRule {
  public:
   static constexpr std::int64_t kReach = 12;     // frames that pay for the making
   static constexpr double kLeast = 2;            // of LayerPictures::Draw's work, that pays for a read
-  static constexpr double kDeepest = 48;         // draws over one another in one picture
+  static constexpr double kDeepest = 48;         // draws over one another in one picture, at the deepest place of it
 
   explicit LayerRule(const OpenedScene::Impl& o);
 

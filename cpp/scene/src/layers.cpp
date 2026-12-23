@@ -184,7 +184,6 @@ std::shared_ptr<const LayerPictures> LayerRule::pictures(std::span<const Listed>
     size *= even_size(own_place(sc, a)).value_or(1);  // of an uneven one no stroke is taken
   std::vector<Draw2> draws;
   std::array<double, 4> all{INFINITY, INFINITY, -INFINITY, -INFINITY};
-  double depth = 0;
   std::size_t from = 0;  // the picture's first node
   const auto close = [&](std::size_t to) {
     std::vector<DrawGroup> groups;
@@ -200,12 +199,13 @@ std::shared_ptr<const LayerPictures> LayerRule::pictures(std::span<const Listed>
   };
   std::vector<Affine2d> places;
   // How much of the layer each draw covers, so that no picture lies deeper than whoever draws it takes.
+  std::vector<std::array<double, 4>> boxes;
   for (const Listed& l : nodes) {
     places.push_back(space == e_.view_group ? step.draws[l.first]->placement : eval::affine2(relative(sc, l.node, space)));
     const Affine2d& m = places.back();
     for (const Draw2* d : step.draws.subspan(l.first, l.count)) {
       const double width = d->stroke ? (in_view ? d->width_in_view : double(d->stroke->width)) / size : 0;
-      const auto box = box_of(sc.node(l.node).local_bounds, m, width / 2);
+      const auto box = boxes.emplace_back(box_of(sc.node(l.node).local_bounds, m, width / 2));
       const double area = std::max(0., box[2] - box[0]) * std::max(0., box[3] - box[1]);
       all = {std::min(all[0], box[0]), std::min(all[1], box[1]), std::max(all[2], box[2]), std::max(all[3], box[3])};
       const auto& path = d->geometry.path;
@@ -214,19 +214,37 @@ std::shared_ptr<const LayerPictures> LayerRule::pictures(std::span<const Listed>
       made->draws.push_back({std::isfinite(area) ? float(area) : 0, float(verbs) / 1000 * (d->stroke ? 2 : 1)});
     }
   }
-  const double whole = std::max(1e-300, (all[2] - all[0]) * (all[3] - all[1]));
+  // By cells of the layer, how many draws of the picture lie over each.
+  constexpr std::size_t kCells = 32;
+  std::array<double, kCells * kCells> lie{}, with{};
+  const auto lay = [&](const std::array<double, 4>& box) {
+    std::array<std::array<double, kCells>, 2> over{};
+    for (std::size_t axis = 0; axis < 2; ++axis) {
+      const double size = (all[axis + 2] - all[axis]) / double(kCells);
+      for (std::size_t c = 0; c < kCells; ++c) {
+        const double at = all[axis] + double(c) * size;
+        over[axis][c] = std::isfinite(size) && size > 0 ? std::clamp((std::min(box[axis + 2], at + size) - std::max(box[axis], at)) / size, 0., 1.) : 1;
+      }
+    }
+    for (std::size_t y = 0; y < kCells; ++y)
+      for (std::size_t x = 0; x < kCells; ++x) with[y * kCells + x] += over[0][x] * over[1][y];
+  };
   std::size_t at = 0;
   for (std::size_t n = 0; n < nodes.size();) {
     // A group stays whole.
     std::size_t end = n + 1;
     if (const std::int32_t g = outermost(nodes[n].node); g >= 0)
       while (end < nodes.size() && outermost(nodes[end].node) == g) ++end;
-    double more = 0;
     std::size_t count = 0;
     for (std::size_t x = n; x < end; ++x) count += nodes[x].count;
-    for (std::size_t x = 0; x < count; ++x) more += made->draws[at + x].area / whole;
-    if (depth + more > kDeepest && n > from) close(n), depth = 0;
-    depth += more;
+    with = lie;
+    for (std::size_t x = 0; x < count; ++x) lay(boxes[at + x]);
+    if (n > from && *std::ranges::max_element(with) > kDeepest) {
+      close(n);
+      with = {};
+      for (std::size_t x = 0; x < count; ++x) lay(boxes[at + x]);
+    }
+    lie = with;
     at += count;
     for (; n < end; ++n) {
       const Listed& l = nodes[n];
