@@ -499,7 +499,8 @@ PathD with_distances(PathD path) {
   std::size_t i = 0, k = 0;
   double at = 0;
   auto put = [&](double along) {
-    numbers.insert(numbers.end(), path.numbers.begin() + std::ptrdiff_t(k * had), path.numbers.begin() + std::ptrdiff_t(++k * had));
+    const auto own = path.numbers.begin() + std::ptrdiff_t(k++ * had);
+    numbers.insert(numbers.end(), own, own + std::ptrdiff_t(had));
     numbers.push_back(along);
   };
   for (std::uint8_t v : path.verbs) {

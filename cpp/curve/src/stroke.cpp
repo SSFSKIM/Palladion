@@ -47,16 +47,18 @@ struct Vertex {
 // distance, arriving and leaving.
 struct WideVertex : Vertex {
   double r = 0, k_in = 0, k_out = 0;
+  V2 way_in, way_out;  // its tangents, where `in` and `out` are its sides' directions (Outline)
 };
 template <class X>
 struct PolyOf {
   std::vector<X> v;
   bool closed = false;
   bool drawn = false;  // a verb other than a move occurred (a lone move draws nothing)
+  void add(const Vertex& of) { static_cast<Vertex&>(v.emplace_back()) = of; }
   void begin(V2 at) {
     v.clear();
     closed = drawn = false;
-    v.push_back(X{{at, {}, {}, false, false}});
+    add({at, {}, {}, false, false});
   }
   // A repeated point merges into the previous vertex: it keeps that vertex's arriving tangent
   // and takes the new one's leaving tangent.
@@ -68,13 +70,13 @@ struct PolyOf {
       last.out = tout;
       return;
     }
-    v.push_back(X{{q, tin, tout, s, c}});
+    add({q, tin, tout, s, c});
   }
 };
 using Poly = PolyOf<Vertex>;
 using WidePoly = PolyOf<WideVertex>;
 // A side that leans more than this is as good as gone: the circle at one end has the others in it.
-constexpr double kMostLean = 0.98;
+constexpr double kMostLean = 0.998;
 
 V2 unit(V2 a) { return a * (1.0 / std::sqrt(dot(a, a))); }
 
@@ -782,7 +784,7 @@ class Outline {
     }
     if (v.size() == 1) {
       if (poly.closed && cap_ != Cap::Round) return;  // Cairo: a closed point is a dot or nothing
-      return dot_(v[0].p);
+      return dot_(v[0].p, cap_);
     }
     if (!kWide && poly.closed && v.size() == 2 && !v[0].bent && !v[1].bent && turns_back(v[0].in, v[0].out) && turns_back(v[1].in, v[1].out))
       return there_and_back(poly);
@@ -790,6 +792,7 @@ class Outline {
     if (poly.closed) flush();
     side(Walk<true>(poly));
     flush();
+    if constexpr (kWide) engulfing(poly);
   }
 
  private:
@@ -805,6 +808,7 @@ class Outline {
           std::swap(a.in, a.out), std::swap(a.k_in, a.k_out);
           a.in = a.in * -1.0, a.out = a.out * -1.0, a.k_in = -a.k_in, a.k_out = -a.k_out;
         }
+        a.way_in = a.in, a.way_out = a.out;
         a.in = leaning(a.in, a.k_in), a.out = leaning(a.out, a.k_out);
         return a;
       } else {
@@ -822,6 +826,24 @@ class Outline {
 
   // The direction of the left side of a line along t whose half width grows by k with the distance.
   static V2 leaning(V2 t, double k) { return k == 0 ? t : t * std::sqrt(1 - k * k) + rot_ccw(t) * k; }
+
+  // Where a line widens faster than it goes on, one circle holds all before it and has no side to
+  // lean on: the largest of such a stretch, at its end, is drawn whole. So where it narrows as fast.
+  void engulfing(const PolyOf<X>& line) {
+    const std::vector<X>& v = line.v;
+    const auto held = [&](size_t i) {  // 1, -1: its circle holds those before it, after it
+      const X& a = v[i];
+      return a.k_in >= kMostLean || a.k_out >= kMostLean ? 1 : a.k_in <= -kMostLean || a.k_out <= -kMostLean ? -1 : 0;
+    };
+    const size_t n = v.size(), ends = line.closed || cap_ == Cap::Round ? 0 : 1;
+    for (size_t i = ends; i + ends < n; ++i) {
+      const int h = held(i);
+      const int before = i || line.closed ? held(i ? i - 1 : n - 1) : 0, after = i + 1 < n || line.closed ? held(i + 1 < n ? i + 1 : 0) : 0;
+      if (!((h > 0 && after <= 0) || (h <= 0 && before > 0) || (h < 0 && before >= 0) || (h >= 0 && after < 0))) continue;
+      r_ = v[i].r;
+      dot_(v[i].p, Cap::Round);
+    }
+  }
 
   // Whether the turn from tangent u to v at a vertex is a half turn whose join is a flat end within
   // the tolerance: reversing, tilted from exact reversal by at most what moves the end's offset
@@ -974,10 +996,31 @@ class Outline {
       return same_dir(s.out, d) && same_dir(e.in, d);
     };
     const auto length = [](V2 d) { return std::sqrt(dot(d, d)); };
+    if constexpr (kWide) {
+      // The side turns by the line's own turn and by how much more it leans, together up to a whole
+      // turn, of which their directions alone leave open which way it was.
+      const double turn = cross(b.way_in, b.way_out), more = b.k_out * std::sqrt(1 - b.k_in * b.k_in) - b.k_in * std::sqrt(1 - b.k_out * b.k_out);
+      const bool outer = turn < 0 || (turn == 0 && more < 0);
+      if (outer && more < 0 && cross(u, v) > 0 && !flip) return past_half(b.p, rot_ccw(u), rot_ccw(v), b.smooth || join_ == Join::Round);
+      if (turn > 0 && more > 0 && cross(u, v) < 0) {
+        emit(b.p);
+        return emit(b.p + rot_ccw(v) * r_);
+      }
+    }
     if (!b.smooth && straight(a, b) && straight(b, c))
       join(b.p, u, length(b.p - a.p), v, length(c.p - b.p), join_);
     else
       transition(b.p, u, v, flip ? Join::Bevel : b.smooth ? Join::Round : join_);
+  }
+
+  // The outer side of a join that turns by more than half a turn, from normal nu to nv.
+  void past_half(V2 p, V2 nu, V2 nv, bool round) {
+    if (round) {
+      arc(p, nu, nu * -1.0);
+      emit(p - nu * r_);
+      arc(p, nu * -1.0, nv);
+    }
+    emit(p + nv * r_);
   }
 
   // The join at p from direction d0 to d1 between two segments of the given lengths, after the
@@ -1025,10 +1068,10 @@ class Outline {
 
   // A dot winds as every other contour of the outline (clockwise with y up, as a segment's
   // left offset forward and right offset back does), so it never cancels an overlapping stroke.
-  void dot_(V2 p) {
-    if (cap_ == Cap::Square) {
+  void dot_(V2 p, Cap cap) {
+    if (cap == Cap::Square) {
       for (V2 q : {V2{-1, -1}, V2{-1, 1}, V2{1, 1}, V2{1, -1}}) emit(p + q * r_);
-    } else if (cap_ == Cap::Round) {
+    } else if (cap == Cap::Round) {
       V2 u[4] = {{1, 0}, {0, -1}, {-1, 0}, {0, 1}};
       for (int i = 0; i < 4; ++i) {
         emit(p + u[i] * r_);
