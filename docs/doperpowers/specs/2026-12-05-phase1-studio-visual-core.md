@@ -16,16 +16,21 @@ All five hold on the Apple M1 Max (Metal 4) and on the Linux reference machine (
 
 **What counts as evidence (binding; the owner, 2026-12-23).** An acceptance scene is a sample of the work and never its target. A scene, video or file that was looked at, tuned on or fixed for while the work was built is a regression test and closes nothing. Whether a part is done is judged on new ones, first used once the part is built and frozen. If a new one makes the engine or the SDK change, it becomes a regression test too, and another new one takes its place. How many a part needs, and who writes them, its own plan says before the part is frozen; whoever builds the part does not see them earlier. This holds for every child here. `C3`'s twelve unseen lessons and `C11`'s split already work so. It governs samples of open-ended work (videos, looks, speed), not properties checked over a whole input space or against a formula (`A3`'s fixtures, random cases, a public suite).
 
-**New is not enough: the samples together stand for the goal (binding; the owner, 2026-12-23).** Phase 1's goal is that agents author and revise narrated videos mixing mathematics, 2D illustration, 3D and generated cuts. This table names the new sample that stands for each part. An empty cell means the part is unproven, and Phase 1's closing report says so. A kind of video that is not listed is unchecked, not covered. The rows are a first draft: the children fill them in, and Phase 1's steward keeps them.
+**New is not enough: the samples together stand for the goal (binding; the owner, 2026-12-23).** Phase 1's goal is that agents author and revise narrated videos mixing mathematics, 2D illustration, 3D and generated cuts. This table names the new sample that stands for each part. An empty cell means the part is unproven, and Phase 1's closing report says so. A kind of video that is not listed is unchecked, not covered. The children fill the rows in, and Phase 1's steward keeps them.
 
-| Part of the goal | New sample | Still empty |
-|---|---|---|
-| Mathematics | `C3`'s twelve unseen lessons, across eight areas | – |
-| 2D illustration | – | a film in another style than `raindrop`, with gradients and soft effects |
-| 3D | the 3D light design's item 10, for light | imported models; many objects |
-| Generated cuts in a mixed video | – | one beyond `A1` (c) |
-| Revising a finished video | the revisions of `C3`'s lessons | a large revision of an illustrated or mixed film |
-| Subjects and styles beyond the owner's lessons | – | `A1`'s added video |
+| Part of the goal | New sample named | Still empty | Who brings it |
+|---|---|---|---|
+| Mathematics | `C3`'s twelve unseen lessons, across eight areas | – | `C3` |
+| 2D illustration | 30 illustrations from sources not used before, for import alone (`C2`'s plan); a short silent film on a drawn topic (`C11`'s unseen set) | a narrated film in another style than `raindrop`, with gradients and soft effects | `C10`'s `M2b` |
+| 3D | the 3D light design's item 10; four 3D shots of `C11`'s unseen set | a scene of imported models; a scene of thousands of objects | `C5`, in its plan for the rest of its work |
+| Generated cuts in a mixed video | – | one beyond `A1` (c) | `C10`'s `M2b` |
+| Narration, sound and captions | `C3`'s lessons, for narration | a film with music and effects, heard as well as measured | `C7` with `C10`'s `M2b` |
+| Films of eight minutes and more | – | one that is not a remake: `A1` (a)'s chapter and `C11`'s eleven-minute film were both worked on | `C10` |
+| Revising a finished video | the revisions of `C3`'s lessons | a large revision of an illustrated or mixed film | `C10`'s `M2b` |
+| Subjects and styles beyond the owner's lessons | – | `A1`'s added video | `C10`'s `M2b` |
+| Speed of a finished file, by subject | `C11`'s unseen set, drawn again each time an aim is said to be met (`perf/c11/unseen.md`, with the forty-seventh landing) | – | `C11` |
+
+A sample in the second column is named, not passed. Scenes made to measure or build something, such as those for thousands of objects in 3D (2026-12-23), are development scenes and fill no cell.
 
 `A1`'s added video is chosen to fill the most empty cells: for example a subject outside the owner's lessons that mixes illustration, 3D and a generated cut, and is then revised once in earnest.
 
@@ -437,6 +442,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
   - **Materials** (binding by the owner's ruling of 2026-12-11, `C12`'s `B14`): a material is a function of a surface-point record with an explicit footprint (position, normal, texture coordinates and their derivatives passed in); the same package material compiles into Tier 1's fragment stage and into a compute kernel. It binds a material only, not 2D coverage or anti-aliasing. What a material returns is not yet fixed, and it is settled in this child's stage-2 signature (`C12` 4.12) before any package material ships: a path tracer evaluates, samples and weighs scattering itself, so "Phase 1 packages path-trace unchanged" holds only if a material returns a description of scattering that the engine evaluates (and that Tier 1 lights by the same evaluation), not final radiance (advisory direction from `C12` 4.13, 2026-12-13; a stylised look and non-surface primitives need an answer in the same signature).
   - **Assets:** glTF import with axis conversion, its files read from the blob store by hash; the Khronos sample subset within the registered tolerance; the importer fuzzed.
   - **Diagnostics:** an entity-id buffer on every Tier-1 pipeline.
+  - **New samples** (Parent-Level Acceptance, the table): before the part they judge is frozen, this child's plan names a scene of imported models and a scene of thousands of objects, each made by someone who built neither.
   - **Shared 3D vocabulary:** integrate 3D shapes, point clouds, cameras, overlays, axes and parametric surfaces with the native authoring surface. `C3` supplies the mathematical coordinates and traced functions; `C5` draws them through Tier 1.
   - Throughput on `W-3d` is reported at each milestone, per transparency implementation where a backend has more than one.
 - **Edges:** `blocked-by: C1, C12` (`N2`'s interface fixed, for its design; `N4`'s 3D port on trunk, to build; `N6` for the material extension point); closes after `C4`'s resolve milestone; `blocks: C10`.
@@ -517,7 +523,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
 - **Acceptance:**
   - **M1 — First full-length video:** as soon as `C3`'s mathematics, `C6`'s speech, `C7`'s encode and assembly and `C8`'s basic lint have merged, a narrated mathematics video of at least 8 minutes with real speech builds and renders on trunk and stays in CI. The owner looks at it.
   - **M2 — Three videos:** the `A1` videos exist as scripts in the repository with their lockfiles, masters and captions, each authored by agents; the owner has reviewed each, and every engine defect they named is fixed.
-  - **M2b — The video that decides:** at least one more, on a topic chosen only after the three are done and the engine and the SDK are frozen for it, held to the same checks and reviewed by the owner (`A1`, "What counts as evidence"). Its brief is written by a session that did not build the parts it uses. If it forces a change of the engine or the SDK, it joins the regression videos and another topic follows.
+  - **M2b — The video that decides:** at least one more, on a topic chosen only after the three are done and the engine and the SDK are frozen for it, held to the same checks and reviewed by the owner (`A1`, "What counts as evidence"). The topic is chosen to fill the most empty cells of the table there, and the finished film is then revised once in earnest. Its brief is written by a session that did not build the parts it uses. If it forces a change of the engine or the SDK, it joins the regression videos and another topic follows.
   - **M3 — Records:** the scheduling and speech-sync checks of `A1`; wall-clock, attempts and provider cost per finished minute.
   - **First drafts are kept:** each film's author saves the first complete draft before first running lint, `--strict` or `--storyboard`, with the commit it was built at, and works as usual after that. The finished film cannot show what lint missed; `C8` is judged on these drafts (its plan, "Judged on new films").
   - Every defect found is fixed on trunk through the child that owns the code, or logged with the owner's agreement to ship with it.
