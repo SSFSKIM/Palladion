@@ -9,6 +9,7 @@ the CPU (over half a processor), or on the GPU, is taken again and never recorde
 second start goes on where the first ended, and a file DIR/stop ends the first after its row. --table prints what is there as Markdown. Needs the release build of
 palladion, palladiond, pld-ir, pld-scene, pld-frame-stages and the SDK's compiled parts.
 
+    seen       of a field that is all round the camera: how many rocks are outside the picture, hidden and seen
     python     the script: its nodes and its wire (scene.py --wire), its memory
     build      pld-ir build: the package from the wire, its bytes and the build's memory
     describe   pld-scene describe over the whole shot, as the plan of a video does it, on 1, 2 and all threads
@@ -71,6 +72,12 @@ def plan(fields: list[str] = [], sizes: tuple = ("1080p",)) -> list[tuple]:
         whole(f"distinct:{count},moving=1", sizes=("1080p",))
     for moving in ("moving=0,camera=moves", "moving=one", "moving=0.1", "moving=1,camera=moves"):
         whole(f"copies:16000,{moving}", sizes=("1080p",))
+    # Most of the field unseen: whole, without what is outside the picture, and without what is hidden too; and none of it seen.
+    for count in (16000, 64000):
+        rows.append(("seen", f"copies:{count},moving=1,view=inside", {}))
+        for drop in ("", ",drop=outside", ",drop=unseen"):
+            whole(f"copies:{count},moving=1,view=inside{drop}", sizes=("1080p",))
+    whole("copies:16000,moving=1,camera=away", sizes=("1080p",), user=False)
     whole("copies:64000,moving=1")
     whole("copies:10,moving=1")
     whole("distinct:64000,moving=1", sizes=("1080p",))
@@ -149,10 +156,15 @@ def run(command, env=None, **kw) -> str:
     return p.stdout
 
 
+def file_name(spec: str) -> str:
+    return re.sub(r"[^a-z0-9.]+", "-", spec)
+
+
 def package(out: Path, spec: str) -> Path:
-    at = out / "packages" / (re.sub(r"[^a-z0-9.]+", "-", spec) + ".pldn")
+    at = out / "packages" / (file_name(spec) + ".pldn")
     if not at.exists():
         at.parent.mkdir(exist_ok=True)
+        hidden(out, spec)
         wire = at.with_suffix(".wire")
         run([sys.executable, HERE / "scene.py", spec, "--wire", wire])
         run([PLD_IR, "build", wire, "-o", at])
@@ -223,10 +235,71 @@ class Clocks:
         return int(statistics.median(seen)) if seen else 0
 
 
+SEEN_AT = range(10, 211, 10)  # the frames that say which rocks are seen
+
+
+def hidden(out: Path, spec: str) -> dict:
+    """Which rocks of a field that is whole no picture shows, by the entity ids of its pictures at twice the size, which
+    scene.py's drop=unseen reads from $DEBRIS_SEEN. For any other field nothing."""
+    if "drop=unseen" not in spec:
+        return {}
+    whole = spec.replace(",drop=unseen", "")
+    file = out / "seen" / (file_name(whole) + ".json")
+    os.environ["DEBRIS_SEEN"] = str(file)
+    if file.exists():
+        return json.loads(file.read_text())
+    import numpy as np
+
+    count = int(spec.split(":")[1].split(",")[0])
+    at = package(out, whole)
+    with Daemon(out) as d, tempfile.TemporaryDirectory(dir=out) as tmp:
+        run([BIN / "palladion", "render", at, "--entity", "--no-cache", "--frames", ",".join(map(str, SEEN_AT)), "--size", "3840x2160", "--out", tmp], env=d.env)
+        shown: set[int] = set()
+        pixels = []
+        for f in sorted((Path(tmp) / "frames").glob("*.entity")):
+            ids = np.fromfile(f, np.uint32)
+            shown |= set(np.unique(ids).tolist())
+            pixels.append(ids)
+        shown.discard(0)
+        some = [int(np.flatnonzero(pixels[0] == e)[0]) for e in np.unique(pixels[0])[1:][::97]]
+        said = json.loads(run([BIN / "palladion", "pick", at, "--frame", SEEN_AT[0], "--size", "3840x2160",
+                               *(x for i in some for x in ("--at", f"{i % 3840},{i // 3840}"))], env=d.env))
+        first = {p["entity"] - int(p["key"].split("-")[1]) for p in said["picked"]}
+        if len(first) != 1:
+            raise SystemExit("debris: the rocks' entity ids are not in their order")
+    seen = {e - first.copy().pop() for e in shown}
+    file.parent.mkdir(exist_ok=True)
+    file.write_text(json.dumps({"unseen": [i for i in range(count) if i not in seen], "covered": float(np.mean([np.mean(p != 0) for p in pixels]))}))
+    return json.loads(file.read_text())
+
+
+def seen(out: Path, spec: str) -> dict:
+    """How many rocks are outside, hidden and seen, and how far the pictures without the first two are from the whole ones."""
+    import numpy as np
+
+    got = hidden(out, spec + ",drop=unseen")
+    count = int(spec.split(":")[1].split(",")[0])
+    kept = {}
+    with Daemon(out) as d, tempfile.TemporaryDirectory(dir=out) as tmp:
+        for drop in ("", ",drop=outside", ",drop=unseen"):
+            at = Path(tmp) / f"{drop[6:]}-"
+            run([BIN / "palladion", "render", package(out, spec + drop), "--no-cache", "--frames", "35,105,185", "--size", "1920x1080", "--out", at], env=d.env)
+            frames = [np.fromfile(f, np.uint8).reshape(-1, 4) for f in sorted((at / "frames").glob("*.rgba8")) or sorted((at / "frames").iterdir())]
+            with tempfile.TemporaryDirectory(dir=out) as wire:
+                kept[drop] = (frames, json.loads(run([sys.executable, HERE / "scene.py", spec + drop, "--wire", Path(wire) / "x"]))["objects"])
+    differ = lambda drop: float(np.mean([np.mean((a != b).any(1)) for a, b in zip(kept[""][0], kept[drop][0], strict=True)]))  # noqa: E731
+    inside, shown = kept[",drop=outside"][1], kept[",drop=unseen"][1]
+    return {"outside": count - inside, "hidden": inside - shown, "seen": shown, "covered": got["covered"],
+            "pixels_other_without_outside": differ(",drop=outside"), "pixels_other_without_unseen": differ(",drop=unseen")}
+
+
 def one(row: str, spec: str, options: dict, out: Path) -> dict:
     steps = options.get("steps", SHARP)
     width, height = SIZES[options.get("size", "1080p")]
     preset = "master-" + options.get("size", "1080p")
+    if row == "seen":
+        return seen(out, spec)
+    hidden(out, spec)
     if row == "python":
         with tempfile.TemporaryDirectory(dir=out) as tmp:
             got = [json.loads(run([sys.executable, HERE / "scene.py", spec, "--wire", Path(tmp) / "x.wire"])) for _ in range(3)]

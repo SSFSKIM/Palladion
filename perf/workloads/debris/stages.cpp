@@ -119,7 +119,7 @@ void cpu(const Given& g, const std::shared_ptr<const scene::OpenedScene>& scene,
   graph::PlanMemo plans;
   view3d::ShapeCache shapes;
   std::map<std::string, std::vector<double>> took;
-  double description_mb = 0, records_mb = 0;
+  double description_mb = 0, records_mb = 0, described = 0, recorded = 0;
   const double before = held_mb();
   double worker_mb = 0;
   scene::Worker worker(scene);
@@ -137,7 +137,7 @@ void cpu(const Given& g, const std::shared_ptr<const scene::OpenedScene>& scene,
     require(bool(shaped.plan), shaped.error);
     require(!graph::frame_key(*built.graph).is_zero(), "no key");
     const auto t2 = Clock::now();
-    { const auto p = view3d::prepare_view(*d, settings, resources, shapes); records_mb = double(p.records.size() * sizeof(p.records[0])) / 1e6; }
+    { const auto p = view3d::prepare_view(*d, settings, resources, shapes); records_mb = double(p.records.size() * sizeof(p.records[0])) / 1e6, recorded = double(p.opaque.size() + p.translucent.size()); }
     const auto t3 = Clock::now();
     const auto data = std::make_shared<const view3d::FrameData>(d, settings, resources, *engine.residents());
     const auto t4 = Clock::now();
@@ -149,6 +149,7 @@ void cpu(const Given& g, const std::shared_ptr<const scene::OpenedScene>& scene,
     const auto t7 = Clock::now();
     require(scene::scene3_hash(again) == d->scene3->hash, "the section's hash differs");
     const auto t8 = Clock::now();
+    described = double(d->scene3->draws.size());
     description_mb = double(d->scene3->draws.size() * sizeof(scene::Draw3)) / 1e6;
     for (const auto& x : d->scene3->draws) description_mb += double(x.model.capacity() * sizeof(scene::Mat4)) / 1e6;
     if (!i) {  // the first frame moves everything, and is no later one's cost
@@ -160,6 +161,7 @@ void cpu(const Given& g, const std::shared_ptr<const scene::OpenedScene>& scene,
     took["motions_ms"].push_back(ms(t5 - t4)), took["seal_ms"].push_back(ms(t7 - t6)), took["section_hash_ms"].push_back(ms(t8 - t7));
   }
   for (const auto& [name, v] : took) row.add(name, median(v));
+  row.add("objects_described", described), row.add("objects_recorded", recorded);
   row.add("open_ms", open_ms), row.add("description_mb", description_mb), row.add("records_mb", records_mb);
   row.add("worker_mb", worker_mb), row.add("opened_mb", before);
   require(engine.settle(std::chrono::seconds(30)), "the engine did not settle");
