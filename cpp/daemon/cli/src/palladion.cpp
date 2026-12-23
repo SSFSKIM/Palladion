@@ -61,8 +61,8 @@
 // (ipc/frame_path.h). --cache-write asks for the present one, whose frame cache it fills.
 // frame, sheet and storyboard go by that rule too, and leave the present renderer's keys and cache to render and keys: on
 // Linux the render_key that frame prints is the loop's, and keys gives the same with PALLADION_FRAME_PATH=loop alone.
-// A package with something that only the loop draws (a gradient, a group that shows as one, ...) is the loop's in every one
-// of these, on a Mac too.
+// A package with something that only the loop draws (a gradient, a group that shows as one, ...) is the loop's in all of
+// these with the variable unset, on a Mac too.
 // chunks is a worker's half of master: it encodes into DIR the chunks of the video that start in
 // frames A to B - 1 (default: all), so ranges that meet cover every chunk once wherever they are
 // cut, and prints {"chunks", "made", "frames", "drawn", "seconds", "package_hash", "renderer", "bits"}. It keeps no
@@ -400,7 +400,8 @@ int render(cli::Client& c, const Args& a) {
   const std::vector<std::int64_t> frames = a.frames.empty() ? std::vector<std::int64_t>{} : frame_list(a.frames);
   flatbuffers::FlatBufferBuilder b;
   b.Finish(W::CreateRenderRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(), settings(b, a),
-                                        out.c_str(), &frames, a.reuse, a.entity, package_hash(a).c_str(), a.cache));
+                                        out.c_str(), &frames, a.reuse, a.entity, package_hash(a).c_str(), a.cache,
+                                        palladion::daemon::ipc::renderer_from_env().c_str()));
   const cli::Reply reply = c.call("render", bytes(b));
   const auto* r = reply_as<W::RenderReply>(reply);
   const bool ok = print_outcome(r->outcome());
@@ -447,7 +448,7 @@ int keys(cli::Client& c, const Args& a) {
                              : W::CreateFrameDescriptor(b, 0, b.CreateString(d.anchor),  // its length: a NUL is kept
                                                         d.end ? W::FrameEdge::End : W::FrameEdge::Start, d.offset));
   b.Finish(W::CreateKeysRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(), settings(b, a),
-                                      &frames, package_hash(a).c_str()));
+                                      &frames, package_hash(a).c_str(), palladion::daemon::ipc::renderer_from_env().c_str()));
   const cli::Reply reply = c.call("keys", bytes(b));
   const auto* r = reply_as<W::KeysReply>(reply);
   if (!print_outcome(r->outcome())) return kError;

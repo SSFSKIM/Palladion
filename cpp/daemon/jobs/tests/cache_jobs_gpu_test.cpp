@@ -8,7 +8,6 @@
 #include <atomic>
 #include <cstdlib>
 #include <fstream>
-#include <functional>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -616,7 +615,8 @@ TEST(CacheJobsGpu, APicturesRendererIsTheOneItNamesOrTheDefaults) {
 }
 
 // What only the loop draws goes to it wherever nobody names a renderer, on a Mac too: pictures, a video, and `render` with
-// `keys`, which have to agree. The present renderer, asked for by name, says so before it draws.
+// `keys`, which have to agree. The present renderer, asked for by name, still says what its frames' keys are (an author's
+// first picture, drawn without the gradient, is compared by them) and refuses the frame that shows the gradient.
 TEST(CacheJobsGpu, APackageThatOnlyTheLoopDrawsIsTheLoops) {
   if (!have_device()) GTEST_SKIP();
   Scene s(sliding_square(8, {}, true));
@@ -638,14 +638,15 @@ TEST(CacheJobsGpu, APackageThatOnlyTheLoopDrawsIsTheLoops) {
   const auto* made = s.chunk_encode(*plan, s.daemon.dir / "chunks", "");
   ASSERT_TRUE(made->outcome()->ok()) << diagnostics(made->outcome());
   EXPECT_EQ(made->rendered(), 8u);
-  for (const auto& ask : std::initializer_list<std::function<void()>>{[&] { s.frame(3, out); }, [&] { s.chunk_plan("present"); }}) {
-    try {
-      ask();
-      ADD_FAILURE() << "drawn";
-    } catch (const std::exception& e) {
-      EXPECT_NE(std::string(e.what()).find("is painted by a gradient or a picture, which only the frame loop draws"),
-                std::string::npos) << e.what();
-    }
+  const auto* named = s.keys({3}, "present");
+  ASSERT_TRUE(named->outcome()->ok()) << diagnostics(named->outcome());
+  EXPECT_NE(named->render_keys()->Get(0)->str(), key);
+  try {
+    const auto* drawn = s.frame(3, out);
+    EXPECT_FALSE(drawn->outcome()->ok());
+    EXPECT_NE(diagnostics(drawn->outcome()).find("painted by a gradient"), std::string::npos) << diagnostics(drawn->outcome());
+  } catch (const std::exception& e) {
+    EXPECT_NE(std::string(e.what()).find("painted by a gradient"), std::string::npos) << e.what();
   }
 }
 

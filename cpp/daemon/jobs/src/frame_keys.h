@@ -54,10 +54,11 @@ struct PackageFacts {
 };
 PackageFacts facts_of(const dl::PackageFrames&);
 std::optional<PackageFacts> facts_of(const ir::Hash& package);  // one of the last few thousand
-// The first thing in a package that the present renderer refuses to draw and the frame loop draws, as "node 3 ('sky') is
-// painted by a gradient"; "" where there is none. It asks the package and no frame, so one such node anywhere is enough.
-// What the frame loop alone learns to draw is added here, and so is what the present renderer would leave out without a word
-// (a shadow, once the loop draws them: Tier 1 never reads who casts one).
+// The first thing in a package that the frame loop draws and the present renderer refuses, as "node 3 ('sky') is painted by a
+// gradient or a picture, which only the frame loop draws"; "" where there is none. It chooses the renderer where nobody named
+// one and refuses nothing: it asks no frame, and the present renderer still draws the frames that show no such thing. What the
+// loop alone learns to draw (a lamp) is added here, and so is what the present renderer would leave out without a word (a
+// shadow, once the loop draws them: Tier 1 never reads who casts one).
 std::string loop_only(const schema::ScenePackage&);
 
 struct PlannedFrames {

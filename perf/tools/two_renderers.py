@@ -63,9 +63,8 @@ def frame(built, preset, i, png, renderer, env):
 
 def length(built, out, env):
     """A frame past the end is refused with the package's length."""
-    past = 99999999
-    said = frame(built, "preview", past, out/"past.png", "present", env).stderr
-    return max((int(x) for x in re.findall(r"\d+", said) if int(x) < 10**6), default=60)
+    said = frame(built, "preview", 99999999, out/"past.png", "present", env).stderr
+    return int(re.search(r"outside the scene's (\d+) frames", said)[1])
 
 
 def pixels(png):
@@ -123,11 +122,11 @@ def main():
                                 for png in pngs:
                                     png.unlink()
         finally:
-            subprocess.run([CLI, "daemon", "stop"], env=env, capture_output=True)
+            for renderer in ("present", "loop"):  # a daemon each
+                subprocess.run([CLI, "daemon", "stop"], env=dict(env, PALLADION_FRAME_PATH=renderer), capture_output=True)
     (out/"rows.json").write_text(json.dumps(rows))
-    worst = dict(max=max, over8=max, psnr=min, tile=min)
     print(f"{len(rows)} pairs, {refused} refused, {time.monotonic()-began:.0f} s; tiles under 40 dB in {sum(r['tile'] < 40 for r in rows)} of them")
-    for key, pick in worst.items():
+    for key, pick in dict(max=max, over8=max, psnr=min, tile=min).items() if rows else ():
         r = pick(rows, key=lambda r: r[key])
         print(f"worst {key:6} {r[key]:8.2f}  {r['scene']} {r['preset']} frame {r['frame']}")
 

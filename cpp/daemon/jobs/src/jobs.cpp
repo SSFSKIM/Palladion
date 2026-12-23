@@ -188,12 +188,6 @@ std::string loop_only_in(const dl::PackageFrames& pkg) {
   return known ? known->loop_only : facts_of(pkg).loop_only;
 }
 
-void require_drawable(const W::RenderSettings* s, const dl::PackageFrames& pkg, bool by_loop) {
-  if (!by_loop)
-    if (const std::string what = loop_only_in(pkg); !what.empty()) throw LoopOnly(what);
-  require_drawable(s, pkg.frame_size(), by_loop);
-}
-
 void set_shutter(schema::PresetSettingsT& settings, const W::RenderSettings* s) {
   const std::uint32_t steps = s ? s->shutter_steps() : 0, angle = s ? s->shutter_angle() : 0;
   if (steps > 8) throw JobError("shutter steps: from 1 to 8, not " + std::to_string(steps));
@@ -567,6 +561,22 @@ JobReply beside_the_video(const JobRequest& q, JobReply (*job)(const JobRequest&
   }
 }
 
+// Before a picture of a package that the present renderer is to draw because nobody named another.
+void leave_to_the_loop(Painter by, const flatbuffers::String* asked, const dl::PackageFrames& pkg) {
+  if (by != Painter::Present || (asked && asked->size())) return;
+  if (const std::string what = loop_only_in(pkg); !what.empty()) throw LoopOnly(what);
+}
+
+// Whose frames `render` writes and `keys` names, so that the two agree: whom the request names, else the loop where it alone
+// can draw the package, else the daemon's own.
+Painter frames_painter(const char* job, const flatbuffers::String* asked, const dl::PackageFrames& pkg) {
+  const std::string by = asked ? asked->str() : "";
+  if (!by.empty() && by != name(Painter::Loop) && by != name(Painter::Present))
+    throw JobError(std::string(job) + ": renderer " + by.substr(0, 40) + " is not \"loop\" or \"present\"");
+  if (by == name(Painter::Loop) || (by.empty() && !loop_only_in(pkg).empty())) return Painter::Loop;
+  return daemons_own();
+}
+
 // A picture that somebody waits for, with who draws it (ipc/frame_path.h): whom the request names, and else the loop, but on
 // a Mac only while it makes a video (loop_draws_pictures) or for a package that it alone can draw (LoopOnly). What the loop
 // refuses by default the present renderer draws: the job begins again, and writes over what it had written.
@@ -589,8 +599,7 @@ JobReply painted(const JobRequest& q) {
   try {
     return beside_the_video(q, [](const JobRequest& r) { return Job(r, Painter::Present); });
   } catch (const LoopOnly& e) {
-    if (!by.empty()) throw;
-    if (!refused.empty()) throw JobError(std::string(e.what()) + "; and it: " + refused);
+    if (!refused.empty()) throw JobError(std::string(e.what()) + ", and it: " + refused);
     std::fprintf(stderr, "palladiond: the frame loop draws this picture: %s\n", e.what());
   } catch (const JobError& e) {
     if (refused.empty()) throw;
@@ -700,8 +709,7 @@ JobReply render_job(const JobRequest& q) {
     return reply_of(fbb, b.Finish());
   }
   require_frames(*pkg, "render");
-  // As keys, so that the two agree.
-  const Painter by = !r.entity() && !loop_only_in(*pkg).empty() ? Painter::Loop : daemons_own();
+  const Painter by = r.entity() ? daemons_own() : frames_painter("render", r.renderer(), *pkg);
   const fs::path out = resolve(q, r.out(), "output directory");
   require_drawable(r.settings(), *pkg, by == Painter::Loop);
   const std::unique_ptr<PicturePath> path = pictures(by, {q, "render", *pkg, r.settings(), r.entity()});
@@ -808,6 +816,8 @@ auto naming(const W::SheetPart* part, F&& f) {
     return f();
   } catch (const LoopRefusal& e) {
     throw LoopRefusal(part->package()->str() + ": " + e.what());
+  } catch (const LoopOnly& e) {
+    throw LoopOnly(part->package()->str() + ": " + e.what());
   } catch (const JobError& e) {
     throw JobError(part->package()->str() + ": " + e.what());
   }
@@ -937,6 +947,7 @@ JobReply sheet_job(const JobRequest& q, Painter by) {
       std::vector<std::int64_t> f = part    ? frames_of(part->frames(), *pkg)
                                     : named ? frames_of(r.frames(), *pkg)
                                             : spread(last - first + 1, cells, first);
+      leave_to_the_loop(by, r.renderer(), *pkg);
       require_drawable(r.settings(), *pkg, by == Painter::Loop);
       return f;
     });
@@ -1213,6 +1224,7 @@ JobReply frame_job(const JobRequest& q, Painter by) {
     return reply_of(fbb, b.Finish());
   }
   const fs::path out = resolve(q, r.out(), "PNG");
+  leave_to_the_loop(by, r.renderer(), *pkg);
   require_drawable(r.settings(), *pkg, by == Painter::Loop);
   laps("package");
   const std::unique_ptr<PicturePath> path =
@@ -1289,10 +1301,7 @@ JobReply keys_job(const JobRequest& q) {
     return reply_of(fbb, b.Finish());
   }
   const std::vector<std::int64_t>& frames = *resolved;
-  const std::string asked = r.renderer() ? r.renderer()->str() : "";
-  if (!asked.empty() && asked != name(Painter::Loop) && asked != name(Painter::Present))
-    throw JobError("keys: renderer " + asked.substr(0, 40) + " is not \"loop\" or \"present\"");
-  const Painter by = asked == name(Painter::Loop) || (asked.empty() && !loop_only_in(*pkg).empty()) ? Painter::Loop : daemons_own();
+  const Painter by = frames_painter("keys", r.renderer(), *pkg);
   require_drawable(r.settings(), *pkg, by == Painter::Loop);
   // Keys draw nothing, so path->ready() is not asked.
   const std::unique_ptr<PicturePath> path = pictures(by, {q, "keys", *pkg, r.settings()});
