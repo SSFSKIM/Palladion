@@ -241,21 +241,27 @@ TEST(Bin, APathInUseStaysWhileOthersComeAndGo) {
 }
 
 TEST(Bin, ACurveOutOfViewIsOneChordInLanesToo) {
-  // Beside the view the kernel takes a curve in one chord, which meets every row it passes; here nothing else does.
-  for (const float x : {-20.f, 676.f}) for (const float bend : {5.f, 10.f}) {
+  // Beside the view the kernel takes a curve in one chord, which meets every row it passes. The rest of the shape is
+  // short lines, so that nothing else does.
+  for (const float side : {-1.f, 1.f}) for (const float bend : {5.f, 10.f}) {
     auto d = box();
     std::vector<uint8_t> verbs{0};
-    std::vector<Vec2> points{{x-325, -315}};
-    for (int k = 1; k < 4; ++k) {
+    std::vector<Vec2> points{{side*345, -225}};
+    for (int k = 0; k < 3; ++k) {
       verbs.push_back(2);
-      points.push_back({x-325+(x < 0 ? -bend : bend), -315.f+150*k-75});
-      points.push_back({x-325, -315.f+150*k});
+      points.push_back({side*(345+bend), -150.f+150*k});
+      points.push_back({side*345, -75.f+150*k});
     }
+    const auto line = [&](float x, float y) { verbs.push_back(1), points.push_back({side*x, y}); };
+    for (int k = 1; k < 5; ++k) line(345.f-10*k, 225);
+    for (int k = 0; k < 90; ++k) line(305, 225.f-5*k);
+    for (int k = 4; k >= 0; --k) line(345.f-10*k, -225);
     d.geometry = GeometryRef::generated(make_path32(std::move(verbs), std::move(points)));
     d.transform = {64/650., 0, 0, 64/650., 0, 0};  // the frame is 64 across
     const auto f = frame({d});
     const auto lanes = build(*f, 0, 650, 650), each = build(*f, 0, 650, 650, {}, .05f, nullptr, false);
     ASSERT_TRUE(lanes && each);
+    EXPECT_GT(each.bounds.max_row_visits, 10u);
     EXPECT_GE(lanes.bounds.max_row_visits, each.bounds.max_row_visits);
     EXPECT_GE(lanes.bounds.row_visits, each.bounds.row_visits);
   }

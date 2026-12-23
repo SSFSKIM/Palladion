@@ -410,12 +410,15 @@ TEST(Front, Fixtures) {
   auto zoom = draw(testing::polygon({{1000,1000},{1000.01f,1000},{1000,1000.02f}}));
   zoom.transform = {1234.56f,0,0,-1234.56f,-1234560,1234560};
   check(48,48,{zoom});
-  // Long curves beside each side of the view, and across it: each alone, so that no other verb's
-  // bounds hide its own.
-  for (const float turn : {0.f, 1.f, 2.f, 3.f}) for (const float out : {180.f, 90.f}) for (const float bend : {10.f, 60.f}) {
+  // Long curves beside each side of the view, and across it, in a shape of short lines else: each
+  // alone, so that no other verb's bounds hide its own.
+  for (const int turn : {0, 1, 2, 3}) for (const float out : {180.f, 150.f}) for (const float bend : {10.f, 60.f}) {
     curve::Path beside;
     beside.move_to({-out,-150});
     for (int k = 0; k < 3; ++k) beside.quad_to({-out-bend,-100.f+100*k},{-out,-50.f+100*k});
+    for (int k = 1; k < 7; ++k) beside.line_to({-out+10*k,150});
+    for (int k = 0; k < 60; ++k) beside.line_to({-out+60,150.f-5*k});
+    for (int k = 6; k >= 0; --k) beside.line_to({-out+10*k,-150});
     auto a = draw(beside), b = a;
     const float c = turn == 0 ? 1.f : turn == 2 ? -1.f : 0.f, s = turn == 1 ? 1.f : turn == 3 ? -1.f : 0.f;
     a.transform = b.transform = {c,s,-s,c,0,0};
