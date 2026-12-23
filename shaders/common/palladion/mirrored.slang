@@ -48,4 +48,12 @@ float3 manyBounces(MirrorShares m, float3 f0) {
     return 1.0 + f0 * (1.0 / m.whole - 1.0) * leaves / (1.0 - f0 * (1.0 - leaves));
 }
 
+// The first bounce's light with that of the others. Never fused with a sum it goes into: what the matte part adds there is a
+// product too, and a compiler that may fuse one of the two takes another in another kernel.
+[ForceInline]
+float3 withBounces(float3 once, float3 bounces) {
+    precise float3 all = once * bounces;
+    return all;
+}
+
 #endif
