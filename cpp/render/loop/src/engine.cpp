@@ -2520,7 +2520,7 @@ const graph::Form* surfaceRoot(const Described& d, const graph::RegistrySnapshot
   }
   if (n == 1) return found;
   *why = "the sink takes a surface of its ring for each frame, and the plan has " + (n ? std::to_string(n) : "no") +
-         " engine.out.surface root" + (n ? "s" : "") + " to write one";
+         " engine.out.surface or engine.out.surface10 root" + (n ? "s" : "") + " to write one";
   return nullptr;
 }
 }  // namespace

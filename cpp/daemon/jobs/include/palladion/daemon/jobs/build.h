@@ -29,6 +29,9 @@ namespace palladion::daemon::jobs {
 /// stages. Rendering and replay make none (FD3's closure): a closed package carries its
 /// glyph outlines, so a render that moved this counter would have broken the closure.
 std::uint64_t typeset_calls();
+/// Those the calling thread made. A job makes each of its own from the thread it runs on, and
+/// others run beside it, so a job reports the difference of this count.
+std::uint64_t typeset_calls_on_this_thread();
 
 /// Typesets every Text and Equation node in one batch and writes `baked.typeset`: per node
 /// its outlines as one PathData resource in frame units (the library's em times the style's
