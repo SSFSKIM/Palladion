@@ -324,9 +324,9 @@ def test_the_video_is_the_masters(bench, master, monkeypatch, capsys):
     status, err = said("--encode", "--no-cache")
     assert status == 1 and "palladion: both.mp4 is an earlier run's" in err and (out / "both.film.json").exists()
     assert json.loads((out / "report.json").read_text())["status"] == 1
-    status, err = said("--encode", "--sink", "readback")
+    status, err = said("--encode", "--sink", "readback", "--bits", "8")
     a = json.loads(calls.read_text())
-    assert status == 0 and a[a.index("--sink") + 1] == "readback" and a[4] == str(out / "both.mkv") and "earlier" not in err
+    assert status == 0 and a[a.index("--sink") + 1] == "readback" and a[a.index("--bits") + 1] == "8" and a[4] == str(out / "both.mkv") and "earlier" not in err
     monkeypatch.setattr(runner.Runner, "sheet_of_parts", lambda *a, **kw: False)
     status, err = said("--encode", "--sheet")
     assert status == 1 and "earlier" not in err  # the sheet failed, and the video is this run's
@@ -351,11 +351,11 @@ def test_the_video_is_begun_before_the_scenes_that_did_not_change_have_run(bench
     film = P.Film(*(P.Shot(str(root / f"{n}.py")) for n in "abc"))
     calls.unlink(missing_ok=True)
 
-    def run(of=film):
+    def run(of=film, flags=()):
         """`(status, what the masters did, the report's `ahead`, what was said, the shots' hashes)`"""
         before = calls.read_text().splitlines() if calls.exists() else []
         time.sleep(.1)  # `note` takes the moment before a run for the run's
-        status = P.run(of, ["--encode", "--out", str(out)], script=root / "film.py")
+        status = P.run(of, ["--encode", "--out", str(out), *flags], script=root / "film.py")
         after = calls.read_text().splitlines() if calls.exists() else []
         report, file = json.loads((out / "report.json").read_text()), out / "film.film.json"
         assert not [f.name for f in out.iterdir() if f.name.startswith(".film.") and f.name != ".film.last.py"]
@@ -391,6 +391,16 @@ def test_the_video_is_begun_before_the_scenes_that_did_not_change_have_run(bench
     bench.write("ahead/a.py", one.format(1))
     cut = P.Film(P.Shot(str(root / "a.py"), until=.5), *film.shots[1:])
     assert run(cut)[:3] == (0, [f"held {h3}"], {"first": ["a"], "used": True})
+    # What is begun is what would be asked for later.
+    flags = ["--size", "640x360", "--look", "soft", "--shutter-angle", "180", "--bits", "10", "--cache-write", "--blob-root", str(root / "b")]
+    asked = []
+    for left in (True, False):
+        for note in out.glob("*/.loaded.json") if left else ():
+            note.unlink()
+        assert run(cut, flags)[0] == 0
+        asked.append(json.loads(master.read_text()))
+    plain, held = asked
+    assert held.pop() == "--hold" and held.pop(1) != plain.pop(1) == str(out / "film.film.json") and held == plain and "10" in plain
     # A refusal of the film's own is said once, after the scenes.
     status, ran, ahead, err, h = run(P.Film(P.Shot(str(root / "a.py"), until=5), *film.shots[1:]))
     assert (status, ran, ahead, h) == (1, [], None, None) and err.count("the scene ends at 1 s") == 1

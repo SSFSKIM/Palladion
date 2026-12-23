@@ -121,7 +121,8 @@ class Server {
  public:
   explicit Server(const ServerOptions& o)
       : o_(o),
-        jobs_(o.build_id, [this] { wake(); }, o.processors ? o.processors : JobQueue::processors_here()),
+        jobs_(o.build_id, [this] { wake(); }, o.processors ? o.processors : JobQueue::processors_here(), {},
+              [&registry = *o.jobs] { return registry.pictures_beside(); }),
         gates_(jobs_.workers()) {}
   int run();
 

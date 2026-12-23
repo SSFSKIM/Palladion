@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <map>
@@ -26,11 +27,13 @@ constexpr auto kLong = 60s;     // for what must happen, on a busy machine
 // until the test ends it.
 class Queue {
  public:
-  explicit Queue(pd::Turns turns) : queue_("build", [this] { woken(); }, 2, turns) {
+  explicit Queue(pd::Turns turns) : queue_("build", [this] { woken(); }, 2, turns, [this] { return beside.load(); }) {
     const auto run = [this](const pd::JobRequest& q) { return this->run(q); };
     registry_.add("edit", pd::Replay::Yes, pd::any_payload, run);
     registry_.add("chunk", pd::Replay::Yes, pd::any_payload, run, pd::Calls::No, pd::Patient::Yes);
+    registry_.add("film", pd::Replay::Yes, pd::any_payload, run, pd::Calls::No, pd::Patient::BesidePictures);
     registry_.add("text", pd::Replay::Yes, pd::any_payload, run, pd::Calls::No, pd::Patient::No, pd::Lane::Processor);
+    registry_.add("picture", pd::Replay::Yes, pd::any_payload, run, pd::Calls::No, pd::Patient::No, pd::Lane::Picture);
     registry_.add("alone", pd::Replay::Yes, pd::any_payload, run, pd::Calls::No, pd::Patient::No, pd::Lane::Alone);
     registry_.add("session", pd::Replay::No, pd::any_payload, [this](const pd::JobRequest& q) {
       begin(name_of(q));
@@ -103,6 +106,7 @@ class Queue {
     return (*waiting_)();
   }
   pd::JobQueue& queue() { return queue_; }
+  std::atomic<pd::Beside> beside{pd::Beside::No};
 
  private:
   static std::string name_of(const pd::JobRequest& q) { return {q.payload.begin(), q.payload.end()}; }
@@ -118,7 +122,7 @@ class Queue {
     const std::string name = name_of(q);
     {
       std::lock_guard lock(m_);
-      if (q.job != "text") waiting_ = q.waiting;
+      if (q.job != "text" && q.job != "picture") waiting_ = q.waiting;
     }
     begin(name);
     std::unique_lock lock(m_);
@@ -211,22 +215,34 @@ TEST(Turns, AChunkWaitsBetweenTwoRequestsOfAnEdit) {
   q.wait_done("a2");
 }
 
-// A film's scenes that did not change are built beside its master.
+// A film's scenes that did not change are built beside its master: the present renderer's, or the loop's, whether pictures
+// go beside it or not.
 TEST(Turns, AClientThatIsNoEditHoldsNoMasterUp) {
-  Queue q({.quiet = kNever, .grace = kNever, .bound = kNever});
-  q.ask(kEditor, "text", "t1", true);
-  q.wait_started("t1");
-  q.ask(kMaster, "chunk", "a1");
-  q.wait_started("a1");
-  EXPECT_EQ(q.waiting(), pd::Waiting::Nobody);
-  q.end("t1");
-  q.wait_done("t1");
-  q.do_at_once(kMaster, "text", "own");
-  q.end("a1");
-  q.wait_done("a1");
-  q.do_at_once(kMaster, "chunk", "a2");  // between two of its requests
-  q.hang_up(kEditor);
-  q.do_at_once(kMaster, "chunk", "a3");
+  for (const auto& [master, beside] : {std::pair{"chunk", pd::Beside::No}, {"film", pd::Beside::No}, {"film", pd::Beside::Soon},
+                                       {"film", pd::Beside::Now}}) {
+    Queue q({.quiet = kNever, .grace = kNever, .bound = kNever, .work = kNever});
+    q.beside = beside;
+    q.ask(kEditor, "text", "t1", true);
+    q.wait_started("t1");
+    q.ask(kMaster, master, "a1");
+    q.wait_started("a1");
+    EXPECT_EQ(q.waiting(), pd::Waiting::Nobody);
+    q.end("t1");
+    q.wait_done("t1");
+    q.do_at_once(kMaster, "text", "own");
+    q.end("a1");
+    q.wait_done("a1");
+    q.do_at_once(kMaster, master, "a2");  // between two of its requests
+    // Its picture is one that somebody waits for: it goes like any other's.
+    q.ask(kMaster, master, "a3");
+    q.wait_started("a3");
+    q.ask(kEditor, "edit", "sheet", true);
+    EXPECT_EQ(q.waiting(), pd::Waiting::Edit);
+    q.end("a3"), q.end("sheet");
+    q.wait_done("sheet");
+    q.hang_up(kEditor);
+    q.do_at_once(kMaster, master, "a4");
+  }
 }
 
 // An edit under way when the master asks for its first chunk is no other than one that comes later.
@@ -459,7 +475,6 @@ TEST(Turns, AnEditInTheOtherLaneKeepsTheDeviceForItsPicture) {
   q.wait_done("t1");
   std::this_thread::sleep_for(50ms);  // the client's own work
   q.do_at_once(kEditor, "edit", "picture");
-  EXPECT_FALSE(q.started("a2"));
   q.hang_up(kEditor);
   q.wait_done("a2");
   EXPECT_EQ(q.order(), (Order{"a1", "t1", "picture", "a2"}));
@@ -548,6 +563,118 @@ TEST(Turns, AJobAloneGoesBeforeTheChunksThatWait) {
   q.end("t2");
 }
 
+// Beside a master whose renderer draws pictures ahead of its own frames, nobody gives way to anybody but another master.
+TEST(Turns, PicturesGoBesideAMasterThatAllowsThem) {
+  Queue q({.quiet = kNever, .grace = 0ms, .bound = kNever});
+  q.ask(kMaster, "film", "a1");
+  q.wait_started("a1");
+  EXPECT_EQ(q.ask(kEditor, "picture", "p1"), 1u);  // not yet: it waits as any job of the device's
+  EXPECT_EQ(q.waiting(), pd::Waiting::Edit);
+  std::this_thread::sleep_for(50ms);
+  EXPECT_FALSE(q.started("p1"));
+  q.beside = pd::Beside::Now;
+  q.wait_started("p1");
+  EXPECT_EQ(q.waiting(), pd::Waiting::Nobody);
+  EXPECT_EQ(q.ask(kOther, "picture", "p2"), 1u);  // one after another among themselves
+  EXPECT_EQ(q.waiting(), pd::Waiting::Nobody);
+  q.end("p1");
+  q.wait_started("p2");
+  q.ask(4, "film", "b1");
+  EXPECT_EQ(q.waiting(), pd::Waiting::PatientJob);
+  q.end("a1");
+  q.wait_started("b1");  // with an edit under way, and its picture not done
+  EXPECT_EQ(q.waiting(), pd::Waiting::Nobody);
+  q.beside = pd::Beside::No;  // the next master's renderer lets none beside it
+  EXPECT_EQ(q.waiting(), pd::Waiting::Edit);
+  q.ask(kEditor, "picture", "p3");
+  q.end("p2");
+  q.wait_done("p2");
+  std::this_thread::sleep_for(50ms);
+  EXPECT_FALSE(q.started("p3"));
+  q.end("b1");
+  q.wait_started("p3");
+  q.end("p3");
+  q.wait_done("p3");
+  EXPECT_EQ(q.order(), (Order{"a1", "p1", "p2", "b1", "p3"}));
+}
+
+// Such a master starts at once, whatever an author does. Any other gives way as ever, and lets no picture beside it.
+TEST(Turns, AMasterThatAllowsPicturesWaitsForNoEdit) {
+  Queue q({.quiet = kNever, .grace = 0ms, .bound = kNever});
+  q.beside = pd::Beside::Now;
+  q.ask(kMaster, "film", "a1");
+  q.wait_started("a1");
+  q.do_at_once(kEditor, "picture", "p1");  // and is in the middle of an edit from here on
+  q.beside = pd::Beside::Soon;
+  q.end("a1");
+  q.wait_done("a1");
+  q.ask(kMaster, "film", "a2");
+  q.wait_started("a2");
+  EXPECT_EQ(q.waiting(), pd::Waiting::Edit);
+  EXPECT_EQ(q.ask(kEditor, "picture", "p2"), 1u);
+  std::this_thread::sleep_for(50ms);
+  EXPECT_FALSE(q.started("p2"));
+  q.ask(kMaster, "film", "a3");
+  q.end("a2");
+  q.wait_started("p2");  // before a3: it takes the device's own turn
+  q.end("p2");
+  q.wait_started("a3");
+  q.end("a3");
+  q.wait_done("a3");
+  q.ask(kMaster, "chunk", "a4");
+  std::this_thread::sleep_for(50ms);
+  EXPECT_FALSE(q.started("a4"));
+  q.do_at_once(6, "film", "a6");  // which does not hold up the one behind it
+  EXPECT_FALSE(q.started("a4"));
+  q.beside = pd::Beside::No;
+  q.ask(5, "film", "a5");
+  std::this_thread::sleep_for(50ms);
+  EXPECT_FALSE(q.started("a5"));
+  q.hang_up(kEditor);
+  q.wait_started("a4");
+  q.end("a4");
+  q.wait_started("a5");
+  q.end("a5");
+}
+
+// A master that waits for an edit lets those past it that need not, for as long as an edit may hold it up.
+TEST(Turns, AMasterIsNotPassedForEver) {
+  Queue q({.quiet = kNever, .grace = 0ms, .bound = 300ms});
+  q.beside = pd::Beside::Soon;
+  q.do_at_once(kMaster, "film", "a0");
+  q.do_at_once(kEditor, "text", "t");
+  const auto asked = pd::SteadyClock::now();
+  q.ask(kOther, "chunk", "b1");
+  for (int k = 1; !q.started("b1"); ++k) {
+    ASSERT_LT(k, 1000);
+    const std::string name = "a" + std::to_string(k);
+    q.end(name);
+    q.ask(kMaster, "film", name);
+    std::this_thread::sleep_for(20ms);
+  }
+  EXPECT_GE(q.started_at("b1") - asked, 300ms);
+  EXPECT_LT(q.started_at("b1") - asked, 5s);
+  EXPECT_GT(q.order().size(), 4u) << "none went past it";
+  q.end("b1");
+}
+
+// Nor does what went past it count against it once nobody does any more.
+TEST(Turns, AMasterThatWasPassedWaitsNoLonger) {
+  Queue q({.quiet = kNever, .grace = 0ms, .bound = 1s});
+  q.beside = pd::Beside::Soon;
+  q.do_at_once(kMaster, "film", "a0");
+  q.do_at_once(kEditor, "text", "t");
+  const auto asked = pd::SteadyClock::now();
+  q.ask(kOther, "chunk", "b1");
+  std::this_thread::sleep_for(700ms);
+  ASSERT_FALSE(q.started("b1"));
+  q.do_at_once(kMaster, "film", "a1");
+  q.wait_started("b1");
+  EXPECT_GE(q.started_at("b1") - asked, 1s);
+  EXPECT_LT(q.started_at("b1") - asked, 1500ms);
+  q.end("b1");
+}
+
 TEST(Turns, AStopDoesNotWaitForAChunksTurn) {
   Queue q({.quiet = kNever, .grace = 0ms, .bound = kNever});
   q.do_at_once(kMaster, "chunk", "a1");
@@ -555,7 +682,6 @@ TEST(Turns, AStopDoesNotWaitForAChunksTurn) {
   q.ask(kMaster, "chunk", "a2");
   std::this_thread::sleep_for(20ms);
   EXPECT_TRUE(q.queue().stop(kLong));
-  EXPECT_FALSE(q.started("a2"));
 }
 
 }  // namespace

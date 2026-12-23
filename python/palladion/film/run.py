@@ -396,7 +396,7 @@ class _Ahead:
             self.runner.blob_root = Path(self.plan.blobs) if self.plan.blobs else None
             self.runner.needs_blobs = bool(self.film.music)
             self.held = self.runner.encode_ahead(self.file, _video(self.flags, self.out, self.runner.stem, bool(self.plan.rehearsed)),
-                                                 self.flags.preset, R._size(self.flags.size), sink=self.flags.sink,
+                                                 self.flags.preset, R._size(self.flags.size), sink=self.flags.sink, bits=self.flags.bits,
                                                  cache=not self.flags.no_cache,
                                                  cache_write=self.flags.cache_write and not self.flags.no_cache)
         except (DaemonError, OSError):  # met again where the video is made
@@ -557,7 +557,7 @@ def _pictures(film: Film, flags: argparse.Namespace, runner: Runner, built: list
                 runner.report["rehearsal"] = plan.rehearsed
             cache = not flags.no_cache
             ok = runner.encode(file, _video(flags, runner.out, runner.stem, bool(plan.rehearsed)), flags.preset, size,
-                               sink=flags.sink, cache=cache, cache_write=cache and flags.cache_write,
+                               sink=flags.sink, bits=flags.bits, cache=cache, cache_write=cache and flags.cache_write,
                                narrated=True, held=held) and ok  # `master` in the report is the join of a silent film too
     except (DaemonError, VerifyError) as e:
         _say(str(e))

@@ -26,6 +26,7 @@ using namespace palladion::daemon::jobs::test;
 using palladion::daemon::Bytes;
 using palladion::daemon::JobRegistry;
 using palladion::daemon::Lane;
+using palladion::daemon::Patient;
 using palladion::daemon::jobs::register_jobs;
 
 TEST(Jobs, AChangedPackageIsRefusedAndNothingIsWritten) {
@@ -70,6 +71,21 @@ TEST(Jobs, TheFrameLoopsDaemonRefusesWhatOnlyThePresentRendererDoes) {
   ::setenv("PALLADION_FRAME_PATH", "loop", 1);
   expect_refused([&] { daemon.call<W::PickReply>("pick", b); }, "PALLADION_FRAME_PATH=loop");
   ::unsetenv("PALLADION_FRAME_PATH");
+}
+
+// Samples of 10 bits are the loop's hardware sink's alone: asked of another by name, refused before a device is opened.
+TEST(Jobs, TenBitVideoIsRefusedWhereNothingWritesIt) {
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "scene.pldn";
+  const std::string hash = write_package(pkg, sliding_square(6));
+  const auto plan = [&](const char* sink, std::uint8_t bits, const char* renderer) {
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(), 0, sink, renderer, false, 0, 0, bits));
+    daemon.call<W::ChunkPlanReply>("chunk_plan", b);
+  };
+  expect_refused([&] { plan("hardware", 10, "present"); }, "the present renderer draws samples of 8 bits");
+  expect_refused([&] { plan("readback", 10, "loop"); }, "only the hardware sink");
+  expect_refused([&] { plan("hardware", 12, ""); }, "8 or 10 bits, not 12");
 }
 
 // Nor does the present renderer draw with a 2D function that only the loop has.
@@ -421,15 +437,20 @@ std::string contents(const fs::path& path) {
   return {std::istreambuf_iterator<char>(f), {}};
 }
 
-// What opens no device runs beside what does, and nothing that opens one is said not to.
+// What opens no device runs beside what does, and nothing that opens one is said not to. What an author waits to see goes
+// beside a video of the loop's; what may be a video itself takes turns with it.
 TEST(Jobs, TheLaneOfEachJob) {
   JobRegistry registry;
   register_jobs(registry);
-  std::vector<std::string> beside;
-  for (const std::string& name : registry.names())
-    if (registry.find(name)->lane == Lane::Processor) beside.push_back(name);
-    else EXPECT_EQ(registry.find(name)->lane, Lane::Device) << name;
-  EXPECT_EQ(beside, (std::vector<std::string>{"blobs", "build", "dump", "lint", "storyboard"}));
+  using Names = std::vector<std::string>;
+  std::map<Lane, Names> of;
+  for (const std::string& name : registry.names()) {
+    of[registry.find(name)->lane].push_back(name);
+    EXPECT_EQ(registry.find(name)->patient != Patient::No, registry.find(name)->lane == Lane::Device) << name;
+  }
+  EXPECT_EQ(of[Lane::Processor], (Names{"blobs", "build", "dump", "lint", "storyboard"}));
+  EXPECT_EQ(of[Lane::Picture], (Names{"frame", "keys", "pick", "sheet"}));
+  EXPECT_EQ(of[Lane::Device], (Names{"chunk_encode", "chunk_plan", "encode", "render"}));
 }
 
 /// A slide with an equation and a label over it, as the builder sends it.
