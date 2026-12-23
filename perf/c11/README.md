@@ -420,6 +420,8 @@ frame costs once its shot stands inside eleven minutes of others.
 at 1080p and 4K: whether its lead holds on shots nobody tuned it on.
 [Its pictures against the exact area](renderer-quality.md), before and
 after encoding.
+[Shots nobody here has seen](unseen.md): how the ones that decide the speed
+aims are drawn, written and read.
 
 ## Edits during a master
 
