@@ -1,0 +1,99 @@
+# Characters that move: five scripts
+
+What an author writes, agreed before it is built. Child of `C2`'s Rigs and Themes in `2026-12-05-phase1-studio-visual-core.md`; names with `C3-Manim-Advisor`.
+
+## 1. A girl drawn in code waves
+
+```python
+import palladion as P
+
+COAT, SKIN, NAVY, HAIR = "#d8573c", "#f2c3a0", "#27304f", "#3a2030"
+
+girl = P.Rig(
+    joints={"hips": (0, 1.9), "chest": (0, 2.8), "neck": (0, 3.25), "head": (0, 3.8),
+            "shoulder": (.4, 3.0), "elbow": (.8, 2.4), "hand": (.95, 1.7),
+            "hip": (.2, 1.8), "knee": (.24, 1.0), "foot": (.22, .12)},
+    chains={"body": "hips chest neck head", "arm": "chest shoulder elbow hand", "leg": "hips hip knee foot"},
+    sides=("arm", "leg"))                                   # "left arm" and "right arm", "left hand" and "right hand"
+
+for side in ("left", "right"):
+    girl.add(P.Limb(width=(.34, .27, .2), color=NAVY), on=f"{side} leg")
+    girl.add(P.Limb(width=(.28, .23, .17), color=COAT), P.Circle(.13, color=SKIN).move_to(girl[f"{side} hand"]),
+             on=f"{side} arm")
+girl.add(P.Limb(width=(.85, .75, .3), color=COAT), on="body")
+girl.add(P.Circle(.5, color=SKIN).move_to((0, 3.9, 0)), hair, on="head")
+
+UP = girl.pose({"right shoulder": 115*P.DEGREES, "right elbow": 50*P.DEGREES, "body": -5*P.DEGREES})
+OUT = UP | {"right elbow": 15*P.DEGREES, "head": 6*P.DEGREES}
+
+scene = P.Scene(fps=30)
+scene.add(girl)
+scene.play(P.Act(girl, {.5: UP, .8: OUT, 1.1: UP, 1.4: OUT, 2.1: girl.rest}))
+```
+
+- `on=` a joint, and the part turns with it. `on=` a chain, and it bends along it: a sleeve with its folds as well as a plain limb.
+- `P.Act` goes through its poses at those seconds without stopping at each. The hand comes a little after the elbow, and the elbow after the shoulder: `overlap=.06`, or `0`.
+- A pose names only what it moves, so another play can move the other arm. `P.mix(UP, OUT, .3)`, `UP.mirrored()`, `UP.only("right arm")`, `girl.get_pose()` are poses too.
+- One joint: `girl["right elbow"].animate.rotate(40*P.DEGREES)`. `girl.animate.set_pose(UP)` is the plain move to one pose.
+
+## 2. She walks to the door and takes the handle
+
+```python
+walk = P.Walk(girl, to=door.get_left() + .7*P.LEFT)
+scene.play(walk)
+scene.play(girl["right hand"].animate.reach(handle.live.get_center()))
+scene.play(P.Rotate(door, -70*P.DEGREES, about_point=hinge))          # the hand stays on the handle
+scene.play(girl["right hand"].animate.release(), P.Walk(girl, to=9*P.RIGHT, mood="tired"))
+```
+
+- A foot on the ground does not slide, whatever the distance, the time or the ease. `stride=`, `bounce=`, `lean=`, `swing=`; `mood="tired"`, `"proud"`, `"sneaky"` are sets of them, which an author can write too. `ground=hill` walks over a curve.
+- `reach` bends the elbow by itself. The other way: `girl["right elbow"].bend = -1`. Out of reach, the arm goes nearly straight, without a snap, and the body leans if `lean=` allows it.
+- `girl["left foot"].always.reach(step)` holds from the start.
+
+## 3. An imported fox, whose tail follows
+
+```python
+art = P.SVGMobject("art/fox.svg", height=3)
+fox = P.Rig(art, joints=art["joints"],                       # a layer of dots, named in the drawing
+            chains={"back": "hips chest head", "tail": "hips t1 t2 t3 t4", "ear": "head ear1 ear2"},
+            parts={"back": ["body", "chest-fur"], "tail": "tail", "ear": "ear", "head": "head"},
+            loose={"tail": P.Spring(frequency=1.6, damping=.25), "ear": P.Spring(frequency=5, damping=.4)})
+
+scene.play(P.Act(fox, {.3: CROUCH, .55: LEAP, 1.0: LAND, 1.2: SQUASH, 1.6: fox.rest}),
+           fox.animate(run_time=.7, path_arc=-P.PI/2).shift(4*P.RIGHT).at(.3))
+scene.wait(1)                                                 # the tail goes on swinging, and settles
+fox.set(frames_held=2)                                        # drawn on twos
+flag = P.Dot(P.Spring(frequency=2, damping=.3).follow(x.value))   # the same spring, for anything
+```
+
+- The parts stay where they are in the file's tree. `parts=` may be left out where parts and chains have one name.
+- `SQUASH = fox.pose({"back": P.Stretch(.7)})` makes the back shorter and as much wider.
+
+## 4. A face, a hand and a head that turns
+
+```python
+head = P.Drawings({"front": front, "three-quarter": quarter, "side": side}, along="turn")   # three drawings of one head
+mouth = P.Drawings({"smile": smile, "oh": oh, "sad": sad})
+hand = P.Drawings({"open": open_hand, "point": pointing, "fist": fist})
+
+scene.play(head.animate.set(turn=.8), mouth.animate.set(oh=.6))      # between the drawings
+scene.play(P.Swap(hand, "fist").at(.4))                              # another drawing, from one frame to the next
+girl["right elbow"].correct({110*P.DEGREES: sharp_elbow})            # her own drawing of the bent elbow
+```
+
+- Drawings of one part that pair up blend, as many as are wanted at once; others only swap, and `set` says which paths did not pair.
+- On a rig, `turn`, `oh` and `hand="fist"` are in a pose like an angle: `girl.pose({"mouth": {"oh": .6}, "right hand": "fist"})`.
+
+## 5. The same scene at night
+
+```python
+DAY = P.Theme(ink="#2b1d2f", skin="#f2c3a0", coat="#d8573c", sky=("#8fd0ee", "#fdf3da"), line=3, corner=.12, font="Fraunces")
+NIGHT = DAY.but(skin="#7f7fb0", coat="#6a3357", sky=("#0b1030", "#3b2a5e"))
+
+scene = P.Scene(theme=DAY)
+coat = P.Limb(width=(.85, .75, .3), color="coat", stroke_color="ink", stroke_width="line")
+card = P.RoundedRectangle(corner_radius="corner", fill_color=P.LinearGradient("sky"))
+scene.play(scene.animate.set_theme(NIGHT), run_time=4)               # dusk falls over everything that names a token
+```
+
+`palladion preview scene.py --theme NIGHT` draws the whole scene in the other.
