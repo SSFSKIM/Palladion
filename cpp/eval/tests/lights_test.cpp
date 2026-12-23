@@ -203,6 +203,7 @@ TEST(Lights, ALookIsInTheFrameWhereLightIsAndNowhereElse) {
     flat.path(0, path_data({S::PathVerb::MoveTo, S::PathVerb::LineTo}, {0, 0, 1, 1}));
     flat.t().root = flat.frames(1);
     stage(ink);
+    ink.light();
     ink.pkg->composition->nodes[2]->domain = S::RadiometricDomain::DisplayReferred;
     for (Package* p : {&s, &flat, &ink}) p->pkg->composition->look = look;
     const auto a = build(s), b = build(flat), c = build(ink);
@@ -210,6 +211,7 @@ TEST(Lights, ALookIsInTheFrameWhereLightIsAndNowhereElse) {
     EXPECT_EQ(root(frame(*a)).view()->look(), look);
     EXPECT_EQ(root(frame(*b)).view()->look(), S::Look::Film);
     EXPECT_EQ(root(frame(*c)).view()->look(), S::Look::Film);
+    EXPECT_FALSE(root(frame(*c)).tier1()->lamps() && root(frame(*c)).tier1()->lamps()->size());  // nor its lamp
   }
 }
 

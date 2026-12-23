@@ -2455,6 +2455,16 @@ void Writer::tier1_first() {
   }
 }
 
+namespace {
+
+/// Ink is drawn unlit: what light there is, and its look, shows on scene-referred draws and cards alone.
+bool shows_light(const Scene3& s) {
+  const auto lit = [](const auto& x) { return x.domain == S::RadiometricDomain::SceneReferred; };
+  return std::any_of(s.draws.begin(), s.draws.end(), lit) || std::any_of(s.cards.begin(), s.cards.end(), lit);
+}
+
+}  // namespace
+
 std::shared_ptr<const Scene3> Writer::tier1() {
   Scene3& t = *scene3_;
   for (Kernel3& kd : kernels3_) {
@@ -2477,7 +2487,7 @@ std::shared_ptr<const Scene3> Writer::tier1() {
       seal(d);
     }
   }
-  if (!t.draws.empty() || !t.cards.empty()) {
+  if (shows_light(t)) {
     eval::FrameLight light = light_->done();
     for (eval::FrameLight::Lamp& l : light.lamps) {
       const eval::NodePrep& p = prep(l.node);
@@ -2569,9 +2579,7 @@ std::optional<Card> Writer::card(std::uint32_t root) {
 std::shared_ptr<const View> Writer::view(const Scene3& scene3) const {
   const bool tier1_empty = scene3.draws.empty() && scene3.cards.empty();
   auto v = std::make_shared<View>();
-  const auto lit = [](const auto& x) { return x.domain == S::RadiometricDomain::SceneReferred; };
-  if (std::any_of(scene3.draws.begin(), scene3.draws.end(), lit) || std::any_of(scene3.cards.begin(), scene3.cards.end(), lit))
-    v->look = e_.look;  // nothing else shows it
+  if (shows_light(scene3)) v->look = e_.look;
   v->background = {f32(e_.background[0]), f32(e_.background[1]), f32(e_.background[2])};
   v->frame_size = {f32(e_.frame_size[0]), f32(e_.frame_size[1])};
   if (tier1_empty) {
