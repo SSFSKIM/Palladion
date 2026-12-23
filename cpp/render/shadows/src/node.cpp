@@ -18,8 +18,8 @@ using U = std::uint32_t;
 using A = std::uint64_t;
 using enum gpu::Access;
 
-enum : U { kLamps, kThrough, kFirst, kStep, kWhole, kKept, kOpacity, kFrom };  // parameters
-constexpr U kLight = view3d::LampSharesLight, kRest = view3d::LampSharesRest, kAsked = view3d::LampSharesAsked;
+enum : U { kLamps, kThrough, kFirst, kStep, kWhole, kOpacity, kFrom };  // parameters
+constexpr U kLight = view3d::LampSharesLight, kRest = view3d::LampSharesRest;
 
 // shared_rays.slang's.
 struct Push {
@@ -108,7 +108,6 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
     pass(s.name, gpu::PassKind::Compute, std::move(uses));
   }
   pass("report", gpu::PassKind::Copy, {{slot(Of::Own), Read, copy}, {slot(Of::Report), Write, copy}});
-  if (nodes[0].param("kept")->u) pass("keep", gpu::PassKind::Copy, {{slot(Of::Values), Read, copy}, {SlotRef::output(Port::Main, kAsked), Write, copy}});
   f.judged = {{"shadows", {U(Of::Report)}}};
   f.capacities = {"own", "rest"};
   return f;
@@ -193,10 +192,6 @@ void record(RecordContext& c) {
   const U k = c.template_index - kBefore;
   if (k == steps().size()) {
     c.list.copy(c.pass, 0, 0, kOwnHead);
-    return;
-  }
-  if (k > steps().size()) {
-    c.list.copy(c.pass, 0, 0, values_room(*c.nodes[0], *regions::FrameContext::from(c.frame).description->scene3));
     return;
   }
   gpu::PassEncoder* e = c.open();
@@ -354,7 +349,7 @@ struct Taken {
   U step;
 };
 std::vector<NodeRef> add(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, std::span<const NodeRef> scenes, U step, bool whole,
-                         bool kept, float opacity, const Taken* taken) {
+                         float opacity, const Taken* taken) {
   const std::vector<U> lamps = casting_lamps(*d.scene3);
   if (lamps.size() > kMostNodes * kNodeLamps) throw std::invalid_argument("shadows: more than " + std::to_string(kMostNodes * kNodeLamps) + " lamps that cast");
   if (scene::scene3_steps(d) > kMoments)
@@ -375,7 +370,7 @@ std::vector<NodeRef> add(GraphBuilder& b, const scene::FrameDescription& d, Node
     std::memcpy(values.data() + sizeof f.lamp, &f.mask, 4);
     std::memcpy(values.data() + sizeof f.lamp + 4, &f.lamps, 4);
     std::vector<Value> params{Value::of(hash_of(values.data(), values.size())), Value::of(through.empty() ? ir::Hash{} : hash_of(through.data(), through.size() * 4)),
-                              Value::u32(first), Value::u32(step), Value::boolean(whole), Value::boolean(kept), Value::f32(opacity)};
+                              Value::u32(first), Value::u32(step), Value::boolean(whole), Value::f32(opacity)};
     if (!taken) {
       out.push_back(b.add(kLampSharesKind, std::move(params), {{Input::of(surfaces)}, asked}));
       continue;
@@ -395,13 +390,13 @@ std::vector<NodeRef> add(GraphBuilder& b, const scene::FrameDescription& d, Node
 }
 }  // namespace
 
-std::vector<NodeRef> add_shares(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, std::span<const NodeRef> scenes, U step, bool whole, bool kept, float opacity) {
-  return add(b, d, surfaces, scenes, step, whole, kept, opacity, nullptr);
+std::vector<NodeRef> add_shares(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, std::span<const NodeRef> scenes, U step, bool whole, float opacity) {
+  return add(b, d, surfaces, scenes, step, whole, opacity, nullptr);
 }
 std::vector<NodeRef> add_shares_from_first(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, U step, NodeRef first,
                                            std::span<const NodeRef> shares, U from, std::span<const NodeRef> scenes) {
   const Taken taken{first, shares, from};
-  return add(b, d, surfaces, scenes, step, true, false, 1, &taken);
+  return add(b, d, surfaces, scenes, step, true, 1, &taken);
 }
 
 void register_shadows(Registry& r) {
@@ -422,9 +417,7 @@ void register_shadows(Registry& r) {
   };
   const auto param = [&](const char* name, ParamType type) { param_of(k, name, type); };
   param("lamps", ParamType::Hash), param("through", ParamType::Hash), param("first", ParamType::U32), param("step", ParamType::U32);
-  param("whole", ParamType::Bool), param("kept", ParamType::Bool);
-  k.params.back().shape = true;
-  param("opacity", ParamType::F32);
+  param("whole", ParamType::Bool), param("opacity", ParamType::F32);
   k.output = as_port(0);  // as large as the surfaces
   // Its records lie where the surfaces' product has its own, which another making of the same surfaces may order in
   // another way: the two are read together, so this one is not kept for a frame that would make the surfaces again.
@@ -450,7 +443,7 @@ void register_shadows(Registry& r) {
     for (const auto& module : x.modules)
       for (const Step& s : steps()) x.pipelines.push_back(gpu::ComputePipelineDesc{module, s.entry, std::string("shadows.") + s.name});
     x.plan = plan;
-    x.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, rest_room(c) * 4, c.nodes[0]->params[kKept].u ? values_room(*c.nodes[0], *regions::FrameContext::from(c.frame).description->scene3) : 4}}; };
+    x.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, rest_room(c) * 4}}; };
     x.cpu = [asked](const CpuContext& c) { upload(c, asked, c.nodes[0]->inputs.at(1).size(), U(Of::Own)); };
     x.sizes = sizes, x.record = record, x.judge = judge;
     require(r.add_implementation(std::move(i), &error));
@@ -466,7 +459,7 @@ void register_shadows(Registry& r) {
     y.pipelines = {gpu::ComputePipelineDesc{y.modules[0], "csFromFirst", "shadows.from_first"},
                    gpu::ComputePipelineDesc{y.modules[1], "csOwn", "shadows.own"}, gpu::ComputePipelineDesc{y.modules[2], "csOwn", "shadows.own"}};
     y.plan = second::plan;
-    y.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, rest_room(c) * 4, 4}}; };
+    y.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, rest_room(c) * 4}}; };
     y.cpu = [asked](const CpuContext& c) {
       const Node& n = *c.nodes[0];
       const A after = upload(c, asked, n.inputs.at(second::Scenes).size(), second::Own);
