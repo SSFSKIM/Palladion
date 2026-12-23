@@ -361,7 +361,7 @@ class _File:
             if path == "weights":
                 self._note(lacks, "morph targets", called)
                 continue
-            if path not in _PATHS:
+            if not isinstance(path, str) or path not in _PATHS:
                 raise GltfError(f"{here}.target.path is {str(path)[:20]!r}")
             if self._holds_a_shape(node):
                 self._note(lacks, "skeletons", called)

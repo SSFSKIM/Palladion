@@ -82,6 +82,7 @@ def test_many_keys_of_no_grid_stay_within_bounds():
     ("interpolation is 'x'", lambda a: a["samplers"][0].update(interpolation="x")),
     ("is not one of the 2", lambda a: a["channels"][0].update(sampler=9)),
     ("path is 'colour'", lambda a: a["channels"][0]["target"].update(path="colour")),
+    (r"path is \"\['scale'\]\"", lambda a: a["channels"][0]["target"].update(path=["scale"])),
     ("twice", lambda a: a["channels"].append(a["channels"][0])),
 ])
 def test_a_broken_animation_is_named(says, change):
