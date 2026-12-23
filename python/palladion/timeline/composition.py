@@ -341,7 +341,7 @@ class AnimationGroup(Animation):
             by = tuple(dict.fromkeys(m for k, c in ws for m in (c.by or (members[k],))))
             out.append(Change(node, prop, self._composed(ws), finish=_finish_of(ws[-1][1]),
                               stretches=any(c.stretches for _, c in ws), from_scene=any(c.from_scene for _, c in ws),
-                              deepens=any(c.deepens for _, c in ws),
+                              deepens=any(c.deepens for _, c in ws), rigid=any(c.rigid for _, c in ws),
                               chain=_one_chain_of(ws), by=by, conflict=conflict))
         return out
 
