@@ -1,0 +1,339 @@
+// A frame's soft shadows through the graph, drawn by nothing yet: the view's surfaces, the scene for rays, how much of each
+// lamp arrives, and shaders/shadows/check.slang, which gives both that and the same asked with many rays. For the tests
+// and measurements of shadows.h, on the trace device or a GPU.
+#pragma once
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <cstring>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "../src/frame.h"
+#include "palladion/gpu/testkit.h"
+#include "palladion/gpu/trace.h"
+#include "palladion/graph/forms.h"
+#include "palladion/graph/instance.h"
+#include "palladion/graph/plan.h"
+#include "palladion/graph/preset.h"
+#include "palladion/graph/today.h"
+#include "palladion/render/exprnodes/frame_data.h"
+#include "palladion/render/exprnodes/node.h"
+#include "palladion/render/rays/rays.h"
+#include "palladion/render/regions/context.h"
+#include "palladion/render/view3d/surfaces.h"
+#include "palladion/shaders/pld_shadows_check_shaders.h"
+#include "scratch.h"
+#include "store.h"
+
+namespace palladion::render::shadows::test {
+
+using namespace graph;
+using U = std::uint32_t;
+using A = std::uint64_t;
+
+struct Seen {
+  float picture[4], exact[4], arrives[4], arrived[4];
+};
+struct Looks {
+  float fill[3];
+  U exact;
+  float behind[3];
+  U draws;
+  float light[8][4];
+};
+struct CheckPush {
+  view3d::Surfaces surfaces;
+  LampShares shares;
+  A frame, looks, seen, scene;
+  U row, pad;
+};
+static_assert(sizeof(CheckPush) == 128 && sizeof(CheckPush) == check::push::check::gCheck::size);
+inline constexpr char kCheck[] = "check.lamp_shares";
+inline constexpr U kBand = 16;  // rows to a dispatch of many rays
+
+/// What a frame is asked for beside its shares.
+struct Ask {
+  U width = 1920, height = 1080;
+  U exact = 0;       // rays a surface to compare with; 0: none
+  bool read = true;  // whether anything is computed and read back beside the shares
+  U step = 0;
+  bool whole = false;
+  Rays rays;
+};
+
+inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
+  NodeKind k;
+  k.id = kCheck;
+  k.stage = Stage::Frame;
+  k.conversion = Conversion::Ingest;
+  PortDecl surfaces, scene, shares;
+  surfaces.name = "surfaces", scene.name = "scene", scene.structure = Structure::Records;
+  shares.name = "shares", shares.list = true;
+  k.inputs = {surfaces, scene, shares};
+  ParamDecl nonce;
+  nonce.name = "nonce";
+  nonce.type = ParamType::U32;
+  k.params = {nonce};
+  Raster raster;
+  raster.grid = Grid::frame();
+  k.output = fixed({Domain::DisplayLinear, Structure::PerPixel, Coverage::None, raster});
+  std::string why;
+  ASSERT_TRUE(r.add_kind(std::move(k), &why)) << why;
+  Component c;
+  c.name = "seen", c.kind = gpu::SlotKind::Bytes, c.record_bytes = 4, c.memory = gpu::Memory::Readback;
+  ASSERT_TRUE(r.add_form({"check.seen", {c}, ""}, &why)) << why;
+  Implementation i;
+  i.kind = kCheck, i.id = "check";
+  i.classes = {gpu::DeviceClass::VulkanCore};
+  i.forms = {"check.seen", "", {{view3d::kSurfacesForm}, {rays::kSceneForm}, {kLampSharesForm}}};
+  i.exec.modules = {check::check(), check::check_glass()};
+  i.exec.pipelines = {gpu::ComputePipelineDesc{i.exec.modules[0], "csCheck", "check"}, gpu::ComputePipelineDesc{i.exec.modules[1], "csCheck", "check.glass"}};
+  i.exec.plan = [](std::span<const NodeShape> n, const PlanContext&) {
+    using enum gpu::Access;
+    constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy;
+    Fragment f;
+    f.cpu = true;
+    f.slots = {{"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"looks", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"seen"}};
+    PassTemplate p, q;
+    p.name = "check";
+    p.uses = {{SlotRef::own(0), Read, cs}, {SlotRef::own(1), Read, cs}, {SlotRef::own(2), Write, cs}, {SlotRef::input(0), Read, cs}, {SlotRef::input(1), Read, cs}};
+    for (U e = 0; e < n[0].inputs[2].size(); ++e) p.uses.push_back({SlotRef::input(2, std::int32_t(e)), Read, cs});
+    q.name = "back", q.kind = gpu::PassKind::Copy;
+    q.uses = {{SlotRef::own(2), Read, copy}, {SlotRef::output(), Write, copy}};
+    f.passes = {p, q};
+    return f;
+  };
+  const auto bytes = [ask](U width, U height) { return ask->read ? A(width) * height * sizeof(Seen) : A(64); };
+  i.exec.outputs = [bytes](const SizeContext& c) { return std::vector<std::vector<A>>{{bytes(c.width, c.height)}}; };
+  i.exec.sizes = [bytes](const SizeContext& c) {
+    const auto& f = regions::FrameContext::from(c.frame);
+    const A draws = f.description->scene3->draws.size();
+    Sizes s;
+    s.slots = {sizeof(Frame) + 4 * draws, sizeof(Looks) + 16 * draws + 4 * view3d::chunk_draws(*f.producers.view).size(), bytes(c.width, c.height)};
+    return s;
+  };
+  i.exec.cpu = [ask](const CpuContext& c) {
+    const auto& frame = regions::FrameContext::from(c.frame);
+    const auto& d = *frame.description;
+    const auto lamps = casting_lamps(*d.scene3);
+    Frame f{};
+    f.camera = view3d::surface_camera(d.view->steps[std::min<std::size_t>(ask->step, d.view->steps.size() - 1)], ask->width, ask->height);
+    put_lamps(d, {{lamps.begin(), lamps.begin() + std::min<std::size_t>(lamps.size(), kNodeLamps)}, ask->step, ask->whole, ask->rays}, f);
+    std::memcpy(c.stream[0].data(), &f, sizeof f);
+    if (const auto through = lets_through(*d.scene3); !through.empty()) std::memcpy(c.stream[0].data() + sizeof f, through.data(), through.size() * 4);
+    Looks l{};
+    const double exposure = 1 / (1.2 * std::exp2(double(d.view->exposure_ev100)));
+    const auto& fill = d.scene3->fill.at(ask->step);
+    const auto& sky = d.scene3->sky.at(ask->step).overhead;
+    for (int k = 0; k < 3; ++k) l.fill[k] = float((fill[k] + sky[k]) * exposure), l.behind[k] = d.view->background[k];
+    l.exact = ask->exact, l.draws = U(d.scene3->draws.size());
+    for (std::size_t j = 0; j < lamps.size() && j < 8; ++j) {
+      const auto& lamp = d.scene3->lamps[lamps[j]];
+      const auto& v = lamp.value.at(ask->step);
+      const double area = lamp.kind == schema::LightKind::Rectangle ? double(lamp.width) * lamp.height * M_PI * (lamp.two_sided ? 2 : 1) : 1;
+      for (int k = 0; k < 3; ++k) l.light[j][k] = float(v.color[k] * v.strength * exposure / area);
+    }
+    std::byte* to = c.stream[1].data();
+    std::memcpy(to, &l, sizeof l), to += sizeof l;
+    for (const auto& w : d.scene3->draws) std::memcpy(to, w.material.base_color.data(), 16), to += 16;
+    const auto chunks = view3d::chunk_draws(*frame.producers.view);
+    std::memcpy(to, chunks.data(), chunks.size() * 4);
+  };
+  i.exec.record = [ask](RecordContext& c) {
+    if (c.template_index) return void(c.list.copy(c.pass, 0, 0, c.sizes.slots[2]));
+    auto* e = c.open();
+    if (!e) return;
+    const auto& d = *regions::FrameContext::from(c.frame).description;
+    const auto& in = c.uses[3];
+    CheckPush p{};
+    p.surfaces = {e->handle(in[view3d::SurfacesK]), e->handle(in[view3d::SurfacesS]), e->handle(in[view3d::SurfacesMore]), e->address(in[view3d::SurfacesRest])};
+    for (std::size_t j = 5; j < c.uses.size(); ++j) p.shares.part[j - 5] = {e->handle(c.uses[j][0]), e->address(c.uses[j][1])};
+    // By the place among those that cast, which the kernel counts by.
+    for (U j = 0; j < casting_lamps(*d.scene3).size(); ++j) p.shares.where |= (j + 1) << 4 * j;
+    p.shares.room = ~0u;
+    p.frame = e->address(c.uses[0][0]), p.looks = e->address(c.uses[1][0]), p.seen = e->address(c.uses[2][0]), p.scene = e->handle(c.uses[4][0]);
+    if (ask->read)
+      for (; p.row < c.height; p.row += ask->exact ? kBand : c.height)
+        e->dispatch(c.pipelines[lets_through(*d.scene3).empty() ? 0 : 1], &p, sizeof p, (c.width + 7) / 8, ((ask->exact ? kBand : c.height) + 7) / 8);
+    e->end();
+  };
+  ASSERT_TRUE(r.add_implementation(std::move(i), &why)) << why;
+}
+
+/// A device with what stays on it from frame to frame: the pipelines, the meshes and what is learned.
+struct World {
+  gpu::Device& d;
+  std::shared_ptr<Ask> ask = std::make_shared<Ask>();
+  std::shared_ptr<const RegistrySnapshot> registry;
+  std::shared_ptr<const Pipelines> pipelines;
+  view3d::TestStore store;
+  LocalResolver resolver;
+  LocalCapacityTable capacities;
+  std::optional<ResolvedPreset> preset;
+  std::shared_ptr<const schema::PresetSettingsT> settings;
+  std::function<void(InstanceContext&)> change;  // of a frame's context
+  /// Of the last frame.
+  std::vector<Seen> seen;
+  U attempts = 0;
+  std::vector<std::pair<std::string, A>> times;     // each pass's name and nanoseconds, where they were timed
+  std::map<std::string, std::vector<U>> reports;    // the head of each node's list of those that ask for themselves
+
+  explicit World(gpu::Device& device) : d(device), store(device), resolver(device, device.derivedBudget()) {}
+  void open(U steps = 1) {
+    Registry r;
+    register_today_kinds(r);
+    exprnodes::register_kind(r);
+    exprnodes::register_tape(r);
+    register_engine_forms(r);
+    register_graph_tuning(r);
+    view3d::register_surfaces_kind(r);
+    view3d::register_surfaces(r);
+    rays::register_rays(r);
+    register_shadows(r);
+    ASSERT_NO_FATAL_FAILURE(register_check(r, ask));
+    std::string why;
+    registry = r.freeze(&why);
+    ASSERT_TRUE(registry) << why;
+    auto p = builtin_preset("preview", *registry);
+    ASSERT_TRUE(p);
+    p->settings->shutter_steps = steps;
+    p->settings->shutter_angle = steps > 1 ? 180 : p->settings->shutter_angle;
+    p->settings->output_width = ask->width, p->settings->output_height = ask->height;
+    p->settings->samples_3d = 4;
+    settings = std::make_shared<const schema::PresetSettingsT>(*p->settings);
+    preset = resolve_preset(*p, *registry, d.deviceClass(), d.facts(), &why);
+    ASSERT_TRUE(preset) << why;
+    pipelines = Pipelines::warm(*registry, d, nullptr, &why);
+    ASSERT_TRUE(pipelines) << why;
+  }
+
+  void frame(const std::shared_ptr<const scene::FrameDescription>& desc, const regions::ResourceFn& resources,
+             std::shared_ptr<const exprnodes::Package> formulas) {
+    times.clear(), reports.clear(), seen.clear();
+    ASSERT_TRUE(casts(*desc));
+    const auto casters = rays::Casters::of(desc, settings->shutter_steps);
+    ASSERT_TRUE(casters);
+    GraphBuilder b(*registry);
+    std::vector<Input> products;
+    for (const auto& draw : desc->scene3->draws)
+      if (draw.kind == scene::Draw3::Kind::Kernel) products.push_back(Input::of(b.add(kExprSurface, expr_surface_params(draw.kernel))));
+    const auto surfaces = b.add(view3d::kSurfaces, {Value::of(desc->view->hash), Value::of(desc->scene3->hash), Value::u32(ask->step)}, {products});
+    const auto scene = rays::add_scene(b, *casters);
+    std::vector<Input> shares;
+    for (const NodeRef n : add_shares(b, *desc, surfaces, scene, ask->step, ask->whole, ask->rays)) shares.push_back(Input::of(n));
+    b.picture(b.add(kCheck, {Value::u32(0)}, {{Input::of(surfaces)}, {Input::of(scene)}, shares}));
+    auto built = b.build();
+    ASSERT_TRUE(built.graph) << built.errors.at(0).to_string();
+    const Canonical canon = canonical(*built.graph);
+    const Lowered lowered = lower(canon.shape, *preset, *registry);
+    ASSERT_TRUE(lowered.plan) << lowered.error;
+
+    regions::Producers producers;
+    const auto view = std::make_shared<const view3d::FrameData>(desc, *settings, resources, store);
+    producers.view = view;
+    producers.expressions = exprnodes::FrameData::make(*desc, std::move(formulas));
+    producers.rays = std::make_shared<const rays::FrameData>(casters, view->residents(), [&](U draw) {
+      const auto& m = view->mesh(draw);
+      return rays::FrameData::Mesh{m, m.place};
+    });
+    const regions::FrameContext data(desc, *settings, resources, producers);
+    InstanceContext ctx;
+    ctx.graph = &*built.graph, ctx.canonical = &canon, ctx.plan = lowered.plan.get();
+    ctx.registry = registry, ctx.preset = &*preset, ctx.resolver = &resolver, ctx.capacities = &capacities;
+    ctx.pipelines = pipelines, ctx.device = &d, ctx.frame = data.context();
+    if (change) change(ctx);
+    Instantiated inst = instantiate(ctx);
+    for (attempts = 1;; ++attempts) {
+      ASSERT_TRUE(inst.instance) << inst.error;
+      ASSERT_LT(attempts, 6u);
+      Instance made = std::move(*inst.instance);
+      std::vector<UnitOutcome> outcomes;
+      ASSERT_NO_FATAL_FAILURE(run(made, ctx, outcomes));
+      bool again = false;
+      for (const UnitOutcome& u : outcomes) again |= cutoff(u).has_value();
+      if (!again) break;
+      for (const UnitOutcome& u : outcomes)
+        for (const SegmentOutcome& s : u)
+          for (U k = 0; k < s.verdict.count; ++k) capacities.learn(made.capacities[s.verdict.demands[k].first], s.verdict.demands[k].second);
+      times.clear();
+      inst = retry(made, outcomes, ctx);
+    }
+  }
+
+ private:
+  void run(const Instance& inst, InstanceContext& ctx, std::vector<UnitOutcome>& outcomes) {
+    std::string why;
+    std::vector<std::uint8_t> bad(inst.units.size());
+    for (U n = 0; n < inst.units.size(); ++n) {
+      const Unit& unit = inst.units[n];
+      outcomes.emplace_back(unit.graph.segments.size());
+      if (std::ranges::any_of(unit.after, [&](U v) { return bad[v] != 0; })) {  // what it reads was not made
+        for (SegmentOutcome& s : outcomes.back()) s.submitted = false;
+        bad[n] = 1;
+        continue;
+      }
+      auto a = view3d::testing::serial_admit(d, unit.reservation);
+      ASSERT_TRUE(a.frame) << a.what;
+      ASSERT_TRUE(prepare(inst, n, *a.frame, ctx, &why)) << why;
+      auto rec = d.record(a.frame, unit.graph, unit.bindings, unit.labels);
+      ASSERT_EQ(rec->state(), gpu::RecordingState::Recording) << rec->refusal();
+      ASSERT_TRUE(record(inst, n, *rec, d, ctx, &why)) << why;
+      rec->onSegment([&, raw = rec.get()](gpu::SegmentEvent& event) {
+        SegmentOutcome& o = outcomes[n][event.segment()];
+        if (!unit.judged.empty()) o.verdict = judge(inst, n, event.segment(), *raw);
+        if (o.verdict.reject) event.reject("to be made again");
+        for (U s = 0; s < unit.slots.size(); ++s) {
+          const SlotSite& site = unit.slots[s];
+          if (unit.graph.slots[s].memory != gpu::Memory::Readback || unit.graph.slots[s].kind != gpu::SlotKind::Bytes) continue;
+          const auto bytes = raw->readback(s);
+          if (bytes.empty()) continue;
+          if (site.role == SlotSite::Role::Product) {
+            if (!ask->read) continue;
+            seen.resize(bytes.size() / sizeof(Seen));
+            std::memcpy(seen.data(), bytes.data(), seen.size() * sizeof(Seen));
+          } else if (site.role == SlotSite::Role::Own) {
+            auto& to = reports[inst.works[site.index].implementation + "." + std::to_string(site.index)];
+            to.resize(bytes.size() / 4);
+            std::memcpy(to.data(), bytes.data(), to.size() * 4);
+          }
+        }
+      });
+      std::vector<gpu::SegmentRef> segs;
+      for (U s = 0; s < unit.graph.segments.size(); ++s) segs.push_back({rec, s});
+      const auto serial = d.submit(segs);
+      ASSERT_NE(serial, 0u) << rec->refusal();
+      const auto done = d.wait(serial);
+      for (SegmentOutcome& s : outcomes.back()) {
+        s.outcome = done.outcome;
+        if (s.verdict.retry) bad[n] = 1;
+      }
+      if (!bad[n]) ASSERT_EQ(done.outcome, gpu::Outcome::Completed) << done.what;
+      if (ctx.time_each_dispatch || ctx.time_each_pass) read_times(unit, *rec);
+      a.frame->release();
+      d.reclaim();
+    }
+  }
+  void read_times(const Unit& unit, gpu::Recording& rec) {
+    std::optional<U> open;
+    std::string name;
+    for (U p = 0; p < unit.passes.size(); ++p) {
+      if (unit.passes[p].kind != PassSite::Kind::Timestamp) {
+        if (open && unit.passes[p].kind == PassSite::Kind::Work) name = unit.labels.passes.at(p);
+      } else if (!open) {
+        open = p;
+      } else {
+        const auto from = rec.timestamp(*open), to = rec.timestamp(p);
+        ASSERT_TRUE(from && to && *from != gpu::kTimestampNotYet && *to != gpu::kTimestampNotYet && *from <= *to);
+        times.push_back({name, *to - *from});
+        open.reset();
+      }
+    }
+  }
+};
+
+}  // namespace palladion::render::shadows::test

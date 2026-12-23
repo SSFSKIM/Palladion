@@ -1,0 +1,47 @@
+// What a node's kernels read of the frame: trace.slang's records.
+#pragma once
+#include <cstdint>
+#include <cstddef>
+#include <vector>
+
+#include "palladion/render/shadows/shadows.h"
+#include "palladion/render/view3d/prepare.h"
+
+namespace palladion::render::shadows {
+
+inline constexpr std::uint32_t kPoints = 256, kMoments = 8;
+
+struct CastLamp {
+  float at[3];
+  std::uint32_t kind;  // 0 a sun, 1 a rectangle, 2 one that shines both ways
+  float u[3], half_u, v[3], half_v, away[3], pad;
+};
+static_assert(sizeof(CastLamp) == 64);
+struct CastPoint {
+  float lamp[2], pixel[2], moment, pad[3];
+};
+static_assert(sizeof(CastPoint) == 32);
+struct Frame {
+  view3d::SurfaceCamera camera;
+  std::uint32_t lamps, rays, own, mask, room, list, turning, pad;
+  CastLamp lamp[kMoments][kNodeLamps];
+  CastPoint point[2][kPoints];
+};
+static_assert(sizeof(Frame) == 64 + 32 + 64 * 24 + 32 * 512);
+
+/// A lamp as it stands at a shutter step.
+CastLamp cast_lamp(const scene::Lamp&, std::size_t step);
+
+/// What a node of `lamps` (places in the frame's list) reads but for its rooms; and what the lamps' part of its key covers.
+struct Asked {
+  std::vector<std::uint32_t> lamps;
+  std::uint32_t step = 0;
+  bool whole = false;
+  Rays rays;
+};
+void put_lamps(const scene::FrameDescription&, const Asked&, Frame&);
+void put_points(std::uint32_t shared, Frame&);
+/// By draw, what a translucent caster lets through; empty where none is.
+std::vector<float> lets_through(const scene::Scene3&);
+
+}  // namespace palladion::render::shadows

@@ -1,3 +1,4 @@
+//! targets spirv
 // How much of up to three lamps arrives at each surface of each pixel, by rays that neighbours share (shadows.h says what
 // goes in and comes out; perf/tools/shadows has the study, its numbers and what was tried and left out).
 //
@@ -14,7 +15,7 @@
 //   csAlone   the surfaces that too few neighbours lie on, or whose edge is too narrow to share. It only lists: writing
 //             here would make the answer hang on which thread came first
 //   csOwn     their own rays
-//   csGather  the filter, across and then down
+//   csAcross, csDown   the filter
 //
 // Rules, each of which cost a day in the study. A neighbour belongs by its plane and normal, never by depth. An edge's width
 // is learned by 4 x 4 and not by pixel: one whose own rays all pass knows no width and would stay a bright dot. The first
@@ -25,24 +26,29 @@ struct Push {
     Surfaces surfaces;
     ShadowFrame* frame;
     uint* tiles;   // three lists of tiles: their dispatches' arguments, in 16 words, and then the lists one after another
-    uint* own;     // the surfaces that ask for themselves: arguments, count and the most of `rest` any pixel names, in 8 words;
-                   // then two words each
+    uint* own;     // the surfaces that ask for themselves. 8 words first: arguments, count, the most of `rest` that any pixel
+                   // names, and from kOwnGiven the room for each of these two; then two words a surface
     uint* rest;    // of a pixel's other surfaces, by Surface::index: the light
     uint* spare;   // of the same: the light between the two passes of the filter, and the first ray's width; two words each
     CastScene scene;
-    DescriptorHandle<RWTexture2D<uint>> light;
-    DescriptorHandle<RWTexture2D<uint>> between;
-    DescriptorHandle<RWTexture2D<uint>> width;    // of the edge that the first ray met, by lamp
-    DescriptorHandle<RWTexture2D<uint>> seen;     // by 4 x 4
-    DescriptorHandle<RWTexture2D<float4>> edge;   // by 4 x 4: the edges' mean width, metres on the receiver
-    uint which;    // csGather's: 0 across, 1 down
-    uint pad;
+    // Handles of textures, as a pass has them: to read alone, or to write.
+    uint2 light;    // the lamps' shares
+    uint2 between;  // the same between the filter's two passes
+    uint2 width;    // of the edge that the first ray met, by lamp
+    uint2 seen;     // by 4 x 4: which lamps some first ray reached, and missed
+    uint2 edge;     // by 4 x 4: the edges' mean width, metres on the receiver, by lamp
+    uint2 pad;
 };
 [[vk::push_constant]] ConstantBuffer<Push> g;
+uint read(uint2 handle, int2 p) { return DescriptorHandle<Texture2D<uint>>(handle).Load(int3(p, 0)); }
+uint readBack(uint2 handle, int2 p) { return DescriptorHandle<RWTexture2D<uint>>(handle).Load(p); }  // where the pass writes it too
+void write(uint2 handle, int2 p, uint v) { DescriptorHandle<RWTexture2D<uint>>(handle).Store(p, v); }
+float3 edgeAt(int2 b) { return DescriptorHandle<Texture2D<float4>>(g.edge).Load(int3(b, 0)).xyz; }
+void setEdge(int2 b, float3 v) { DescriptorHandle<RWTexture2D<float4>>(g.edge).Store(b, float4(v, 0.0)); }
 
 static const uint kTileHead = 16u, kOwnHead = 8u;
 static const uint kNeed = 0u, kEdge = 1u, kNear = 2u;  // the lists of tiles, their arguments 4 words each
-static const uint kOwnCount = 3u, kOwnRest = 4u;
+static const uint kOwnCount = 3u, kOwnRest = 4u, kOwnGiven = 6u;
 
 uint2 size() { return uint2(g.frame->camera.width, g.frame->camera.height); }
 uint2 blocks() { return (size() + 3u) / 4u; }
@@ -85,14 +91,16 @@ Surface surfaceIn(Pixel x, int2 p, uint k) {
 }
 // What is kept for a surface: a texel of its pixel's first, a record of another's; past the room, nothing.
 bool roomFor(uint index) { return index < g.frame->room; }
-uint keptLight(int2 p, uint index) { return index == kFirstSurface ? g.light.Load(p) : roomFor(index) ? g.rest[index] : ~0u; }
+uint otherLight(uint index) { return roomFor(index) ? g.rest[index] : ~0u; }
+uint keptLight(int2 p, uint index) { return index == kFirstSurface ? read(g.light, p) : otherLight(index); }
+uint ownLight(int2 p, uint index) { return index == kFirstSurface ? readBack(g.light, p) : otherLight(index); }
 void keepLight(int2 p, uint index, uint v) {
-    if (index == kFirstSurface) g.light.Store(p, v);
+    if (index == kFirstSurface) write(g.light, p, v);
     else if (roomFor(index)) g.rest[index] = v;
 }
-uint keptBetween(int2 p, uint index) { return index == kFirstSurface ? g.between.Load(p) : roomFor(index) ? g.spare[2u * index] : ~0u; }
+uint keptBetween(int2 p, uint index) { return index == kFirstSurface ? read(g.between, p) : roomFor(index) ? g.spare[2u * index] : ~0u; }
 void keepBetween(int2 p, uint index, uint v) {
-    if (index == kFirstSurface) g.between.Store(p, v);
+    if (index == kFirstSurface) write(g.between, p, v);
     else if (roomFor(index)) g.spare[2u * index] = v;
 }
 
@@ -116,6 +124,7 @@ void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lan
     if (all(id.xy == 0u)) {
         [ForceUnroll] for (uint k = 0; k < 3; ++k) g.tiles[4u * k + 1u] = g.tiles[4u * k + 2u] = 1u;
         g.own[1] = g.own[2] = 1u;
+        g.own[kOwnGiven] = g.frame->list, g.own[kOwnGiven + 1u] = g.frame->room;
     }
     uint bits = 0u;
     ShadowFrame* f = g.frame;
@@ -124,7 +133,7 @@ void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lan
         const Pixel x = pixelAt(p);
         if (x.count > 1u) InterlockedMax(groupRest, x.more + x.count - 1u);
         const uint share = shareOf(id.xy), k0 = share * f->rays + firstOf(share, f->rays);
-        if (x.count == 0u) g.light.Store(p, packLight(1.0)), g.width.Store(p, 0u);
+        if (x.count == 0u) write(g.light, p, packLight(1.0)), write(g.width, p, 0u);
         for (uint k = 0; k < x.count; ++k) {
             const Surface s = surfaceIn(x, p, k);
             float3 light = 1.0, width = 0.0;
@@ -141,7 +150,7 @@ void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lan
                 }
             }
             keepLight(p, s.index, packLight(light));
-            if (k == 0u) g.width.Store(p, packWidth(width));
+            if (k == 0u) write(g.width, p, packWidth(width));
             else if (roomFor(s.index)) g.spare[2u * s.index + 1u] = packWidth(width);
         }
     }
@@ -150,7 +159,7 @@ void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lan
     if (at == 0u && groupRest != 0u) InterlockedMax(g.own[kOwnRest], groupRest);
     if (at < 4u) {
         const uint2 b = group.xy * 2u + uint2(at & 1u, at >> 1);
-        if (all(b < blocks())) g.seen.Store(int2(b), groupSeen[at]), g.edge.Store(int2(b), 0.0);
+        if (all(b < blocks())) write(g.seen, int2(b), groupSeen[at]), setEdge(int2(b), 0.0);
     }
 }
 
@@ -172,7 +181,7 @@ void csNeed(uint3 id : SV_DispatchThreadID) {
     const int2 b = int2(id.xy) * 2, last = int2(blocks()) - 1;
     uint m = 0u;
     for (int y = -1; y <= 2; ++y)
-        for (int x = -1; x <= 2; ++x) m |= g.seen.Load(clamp(b + int2(x, y), 0, last));
+        for (int x = -1; x <= 2; ++x) m |= read(g.seen, clamp(b + int2(x, y), 0, last));
     if ((m & m >> 4 & 15u) != 0u) list(kNeed, id.xy);
 }
 
@@ -190,8 +199,8 @@ void csRest(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : S
             const Surface s = surfaceIn(x, p, k);
             if (!s.lit) continue;
             const Spot spot = spotOf(f, id, s);
-            const float3 light0 = lightOf(keptLight(p, s.index));
-            const float3 width0 = widthOf(k == 0u ? g.width.Load(p) : roomFor(s.index) ? g.spare[2u * s.index + 1u] : 0u);
+            const float3 light0 = lightOf(ownLight(p, s.index));
+            const float3 width0 = widthOf(k == 0u ? read(g.width, p) : roomFor(s.index) ? g.spare[2u * s.index + 1u] : 0u);
             float3 light = 1.0, width = 0.0;
             for (uint j = 0; j < f->lamps; ++j) {
                 if (!faces(f->lamp[j], spot)) continue;
@@ -223,7 +232,7 @@ void csRest(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : S
             widths += groupWidth[q], met += groupMet[q];
         }
     const uint2 b = tile * 2u + quarter;
-    if (all(b < blocks())) g.edge.Store(int2(b), float4(select(high - low > 2e-3, max(widths / max(met, 1.0), 1e-6), float3(0.0)), 0.0));
+    if (all(b < blocks())) setEdge(int2(b), select(high - low > 2e-3, max(widths / max(met, 1.0), 1e-6), float3(0.0)));
 }
 
 [shader("compute")]
@@ -234,7 +243,7 @@ void csEdges(uint3 id : SV_DispatchThreadID) {
     bool here = false, near = false;
     for (int y = -3; y <= 4; ++y)
         for (int x = -1; x <= 2; ++x)
-            if (any(g.edge.Load(clamp(b + int2(x, y), 0, last)).xyz > 0.0)) {
+            if (any(edgeAt(clamp(b + int2(x, y), 0, last)) > 0.0)) {
                 near = true;
                 if (y >= -1 && y <= 2) here = true;
             }
@@ -250,7 +259,7 @@ float3 widthNear(int2 p) {
         for (int x = 0; x < 2; ++x) {
             const int2 q = clamp(t + int2(x, y), 0, last);
             const float2 d = 1.0 - abs((float2(p) + .5) / 4.0 - (float2(q) + .5));
-            const float3 v = g.edge.Load(q).xyz, w = max(d.x * d.y, 1e-3) * select(v > 0.0, float3(1.0), float3(0.0));
+            const float3 v = edgeAt(q), w = max(d.x * d.y, 1e-3) * select(v > 0.0, float3(1.0), float3(0.0));
             sum += v * w, all += w;
         }
     return sum / max(all, 1e-6);
@@ -375,7 +384,7 @@ void csOwn(uint3 id : SV_DispatchThreadID) {
     const Surface s = surfaceIn(pixelAt(p), p, what & 3u);
     if (!s.lit) return;
     const Spot spot = spotOf(f, px, s);
-    float3 light = lightOf(keptLight(p, s.index));
+    float3 light = lightOf(ownLight(p, s.index));
     for (uint j = 0; j < f->lamps; ++j) {
         if ((what >> (2u + j) & 1u) == 0u || !faces(f->lamp[j], spot)) continue;
         Asked o = {};
@@ -386,11 +395,8 @@ void csOwn(uint3 id : SV_DispatchThreadID) {
     keepLight(p, s.index, packLight(light, goes));
 }
 
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void csGather(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
-    const bool down = g.which != 0u;
-    const uint2 id = tileAt(down ? kEdge : kNear, group.x) * 8u + lane.xy;
+void gather<let down : bool>(uint group, uint2 lane) {
+    const uint2 id = tileAt(down ? kEdge : kNear, group) * 8u + lane;
     if (any(id >= size())) return;
     const int2 p = int2(id), way = down ? int2(0, 1) : int2(1, 0);
     const float3 width = widthNear(p);
@@ -422,3 +428,9 @@ void csGather(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
         else keepBetween(p, index, result);
     }
 }
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csAcross(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) { gather<false>(group.x, lane.xy); }
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csDown(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) { gather<true>(group.x, lane.xy); }
