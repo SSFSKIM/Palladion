@@ -19,9 +19,12 @@ from palladion.expr import maximum, minimum, sin, time, where
 ROOT = Path(__file__).resolve().parents[4]
 PLD_IR = Path(os.environ.get("PALLADION_PLD_IR") or ROOT / "build/release/cpp/ir/pld-ir")
 SIZES = {"translation": 3, "scale": 3, "opacity": 1, "fill_color": 3, "stroke_width": 1, "trim_end": 1, "visible": 1}
+PAINTS = {N.GradientStop: ("offset", "fill_color", "opacity"), N.LinearGradient: ("start", "end"),
+          N.RadialGradient: ("start", "end")}
+SIZES_OF_PAINT = {"offset": 1, "start": 3, "end": 3, "layer_opacity": 1}
 
 
-def scene(seed: int) -> Scene:
+def scene(seed: int, painted: bool = False) -> Scene:
     r = random.Random(seed)
     s = Scene(fps=10)
     beats = [s.beat(r.randrange(1, 9) / 10) for _ in range(r.randrange(2, 7))]
@@ -69,12 +72,15 @@ def scene(seed: int) -> Scene:
         if prop == "opacity" and reads == "now" and r.random() < .5:
             at = r.randrange(0, 40) / 13  # most of them inside a frame
             return (r.choice([where(on(), 0, number()), maximum(0, 1 - abs(time() - at) * 9), .5 * maximum(0, minimum(1, 3 * (time() - at)))]),)
-        return tuple(number(reads) for _ in range(SIZES[prop]))
+        return tuple(number(reads) for _ in range(SIZES.get(prop) or SIZES_OF_PAINT[prop]))
 
     def animate(n: N.Node) -> None:
         shape = isinstance(n, N._Path2D)
-        for prop in r.sample([p for p in SIZES if shape or p in ("translation", "scale", "opacity", "visible")], r.randrange(4)):
-            of = r.choice(["mixed", "mixed", "mixed", "step", "spring"])
+        takes = PAINTS.get(type(n)) or [p for p in SIZES if shape or p in ("translation", "scale", "opacity", "visible")]
+        if painted and isinstance(n, N.Group):
+            takes.append("layer_opacity")
+        for prop in r.sample(takes, r.randrange(min(4, len(takes) + 1))):
+            of = "mixed" if painted else r.choice(["mixed", "mixed", "mixed", "step", "spring"])
             for beat in sorted(r.sample(range(len(beats)), r.randrange(1, len(beats)))):
                 during, release = beats[beat], r.random() < .2
                 if prop == "visible" or of == "mixed":
@@ -96,6 +102,18 @@ def scene(seed: int) -> Scene:
                     n.spring(prop, target=values(prop, "none"), during=during, stiffness=40., damping=6., release=release)
         if isinstance(n, N.Path) and r.random() < .3:
             n.warp(lambda p, x, y: (x * (1 + p), y + p * x), during=r.choice(beats))
+
+    def paint(n: N.Node) -> N.PaintUse:
+        """A gradient of its own. No picture of another node: `pld-ir keys` describes none."""
+        stops = [N.GradientStop() for _ in range(r.randrange(1, 4))]
+        for stop in stops:
+            stop.offset, stop.fill_color, stop.opacity = values("offset"), values("fill_color"), values("opacity")
+        p = r.choice([N.LinearGradient, N.RadialGradient])(N.StopList(*stops))
+        p.start, p.end = values("start"), values("end")
+        n.add(p)
+        for m in (*stops, p):
+            animate(m)
+        return N.PaintUse(p, unit=r.choice(["user", "box"]))
 
     for i in range(r.randrange(2, 9)):
         parent = r.choice([None, None, *(n for n in nodes if isinstance(n, N.Group) and n not in boxed)])
@@ -126,6 +144,19 @@ def scene(seed: int) -> Scene:
         (s if parent is None else parent).add(n)
         if kind != "trail":
             animate(n)
+        if painted and kind in ("path", "drawn", "curve"):
+            if r.random() < .6:
+                n.fill_paint = paint(n)
+            if r.random() < .2:
+                n.stroke_paint = paint(n)
+            n.blend = r.choice([0, 0, 1, 2])
+        # Under one that has faded away a clip is still described, though nothing shows by it.
+        if painted and kind == "group" and not any("opacity" in m.stated_properties() or m.clips("opacity") for m in (n, *above) if m):
+            for part in (1, 2):
+                if r.random() < .3:
+                    n.add(cut := N.Path(square, [(r.random() - .5, r.random() - .5) for _ in range(3)]))
+                    cut.part, cut.fill_opacity = part, 1.
+                    animate(cut)
         nodes.append(n)
     view = next((n for n in nodes if isinstance(n, N.Group) and n.parent is s.root), None)
     if view is not None and not world[0]:
@@ -174,6 +205,14 @@ pytestmark = pytest.mark.skipif(not PLD_IR.exists(), reason="no pld-ir built")
 def test_a_frame_by_itself_is_the_whole_scenes(seed, tmp_path) -> None:
     got = wrong(scene(seed), tmp_path, seed)
     assert isinstance(got, str) or got == []
+
+
+@pytest.mark.parametrize("seed", range(60))
+def test_a_frame_of_paints_and_groups_by_itself_is_the_whole_scenes(seed, tmp_path) -> None:
+    got = wrong(scene(seed, painted=True), tmp_path, seed)
+    if isinstance(got, str):
+        pytest.skip(got[:200])
+    assert got == []
 
 
 def _captured(s, first, second, third, a, b) -> None:

@@ -2242,7 +2242,9 @@ EvaluatedPaint gradient_of(const NodePrep::PaintPrep& use, const EvaluatedNode& 
     const auto& c = stop[S::PropertyId::FillColor];
     const double at = unit_value(stop[S::PropertyId::StopOffset][0]);
     if (!std::isnan(at)) last = std::max(last, at);
-    g.stops.push_back({std::isnan(at) ? at : last, {c[0], c[1], c[2], unit_value(stop[S::PropertyId::Opacity][0])}});
+    // Into range, as an alpha is: a clip whose rate overshoots, or a mix of two colours in OkLab, leaves it.
+    g.stops.push_back({std::isnan(at) ? at : last,
+                       {unit_value(c[0]), unit_value(c[1]), unit_value(c[2]), unit_value(stop[S::PropertyId::Opacity][0])}});
   }
   const EvaluatedNode& def = scene.node(use.node);
   const auto &from = def[S::PropertyId::GradientFrom], &to = def[S::PropertyId::GradientTo];
