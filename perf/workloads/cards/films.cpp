@@ -17,7 +17,7 @@
 #include "palladion/eval/scene.h"
 #include "palladion/render/view3d/prepare.h"
 #include "palladion/scene/frame_program.h"
-#include "palladion/schema/resources_generated.h"
+#include "palladion/ir/schema.h"
 
 using namespace palladion;
 using namespace palladion::render;
