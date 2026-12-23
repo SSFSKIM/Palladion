@@ -78,6 +78,9 @@ inline std::string tail_implementation(gpu::DeviceClass cls, CountLinks counts, 
   if (sort != device_tail_sort(cls)) id += sort == TailSort::Parallel ? ".parallel32" : ".serial32";
   return id;
 }
+/// Whether a node of this kind needs the frame's FrameData (regions::Producers::view).
+bool reads_view(std::string_view kind);
+
 // Full-extent producer: cuts within the resolve bound dispatch work,
 // not pool storage. Oversized bindings require the separate band chain
 // across view and composite; this implementation refuses them by name.

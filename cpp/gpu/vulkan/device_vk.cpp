@@ -209,6 +209,7 @@ VkFormat toVk(Format f) {
         case Format::RG16Float: return VK_FORMAT_R16G16_SFLOAT;
         case Format::RGBA16Float: return VK_FORMAT_R16G16B16A16_SFLOAT;
         case Format::R32Uint: return VK_FORMAT_R32_UINT;
+        case Format::RG32Uint: return VK_FORMAT_R32G32_UINT;
         case Format::R32Float: return VK_FORMAT_R32_SFLOAT;
         case Format::RG32Float: return VK_FORMAT_R32G32_SFLOAT;
         case Format::RGBA32Float: return VK_FORMAT_R32G32B32A32_SFLOAT;
@@ -218,7 +219,7 @@ VkFormat toVk(Format f) {
     return VK_FORMAT_UNDEFINED;
 }
 bool isDepth(Format f) { return f == Format::Depth32Float; }
-bool isUint(Format f) { return f == Format::R32Uint; }
+bool isUint(Format f) { return f == Format::R32Uint || f == Format::RG32Uint; }
 
 VkImageUsageFlags imageUsage(const TextureDesc& d) {
     VkImageUsageFlags u = 0;
