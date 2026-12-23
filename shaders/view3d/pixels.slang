@@ -5,16 +5,6 @@
 #include "resolve_pixel.slang"
 
 static const uint kTilesPerRow = 64u;  // abi.h's
-// The side in pixels of a group over a whole picture, abi.h's pixels_side. An L4 takes about 3 ns to start a group,
-// whatever it does: 0.37 ms for a picture of 4K in groups of 8x8.
-#ifdef VIEW_IDS
-static const uint kSide = 16u;
-#include "square.slang"
-uint2 inGroup(uint lane) { return inSquare(lane); }
-#else
-static const uint kSide = 8u;
-uint2 inGroup(uint lane) { return uint2(lane % 8u, lane / 8u); }
-#endif
 
 void resolvePixel(int2 p) {
     uint4 words[4];
@@ -32,22 +22,22 @@ void resolvePixel(int2 p) {
 }
 
 #ifdef VIEW_OPAQUE_ONLY
-void visit<let SIDE : uint>(int2 p, bool ours, uint lane) {
+void visit(int2 p, bool ours, uint lane) {
     if (ours) resolvePixel(p);
 }
 #else
 #include "tail_route.slang"
 #include "tail_enqueue.slang"
 static const uint kNoTicket = 0xFFFFFFFFu;  // bumpRefused's
-groupshared bool groupListed[kSide * kSide];
-groupshared uint groupRows[kSide];  // the same, a row to a word
+groupshared bool groupListed[64];
+groupshared uint groupRows[8];  // the same, a row to a word
 groupshared uint groupBase;
 
 // After the heads: granted or requested counts, identical on a fit. On a node miss the requested variant classifies all
 // raw requests, those of a pixel that was granted none too; indirect argument generation then suppresses all sorts. The tickets follow, and the five queues' headers
 // follow samples, layers, truncated. A group asks for the tickets of its short lists at once: where they are refused the
-// queue has a hole, whose tickets are the zeros it was cleared to. SIDE is the group's.
-void visit<let SIDE : uint>(int2 p, bool ours, uint lane) {
+// queue has a hole, whose tickets are the zeros it was cleared to.
+void visit(int2 p, bool ours, uint lane) {
 #ifdef VIEW_POISON_EXTERIOR
     // Test-only half-open bounds (tests/poison.h). Exclude the pixel
     // before any list or MSAA read; no ticket can undo this write.
@@ -75,16 +65,16 @@ void visit<let SIDE : uint>(int2 p, bool ours, uint lane) {
 #endif
     groupListed[lane] = listed;
     GroupMemoryBarrierWithGroupSync();
-    if (lane < SIDE) {
+    if (lane < 8u) {
         uint row = 0;
-        [ForceUnroll] for (uint k = 0; k < SIDE; ++k) row |= (groupListed[SIDE * lane + k] ? 1u : 0u) << k;
+        [ForceUnroll] for (uint k = 0; k < 8; ++k) row |= (groupListed[8u * lane + k] ? 1u : 0u) << k;
         groupRows[lane] = row;
     }
     GroupMemoryBarrierWithGroupSync();
     uint before = 0, all = 0;
-    [ForceUnroll] for (uint r = 0; r < SIDE; ++r) {
+    [ForceUnroll] for (uint r = 0; r < 8; ++r) {
         const uint row = groupRows[r];
-        before += countbits(r < lane / SIDE ? row : r == lane / SIDE ? row & ((1u << (lane % SIDE)) - 1u) : 0u);
+        before += countbits(r < lane / 8u ? row : r == lane / 8u ? row & ((1u << (lane % 8u)) - 1u) : 0u);
         all += countbits(row);
     }
     BumpCounter* queues = (BumpCounter*)((uint*)gRes.report + 6);
@@ -115,10 +105,10 @@ void visit<let SIDE : uint>(int2 p, bool ours, uint lane) {
 
 // From firstRow's origin, its columns in eights, to width's end, its rows in the high half.
 [shader("compute")]
-[numthreads(kSide, kSide, 1)]
-void csPixels(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
-    const uint2 p = kSide * gid.xy + inGroup(lane) + uint2(8u * (gRes.firstRow >> 16), gRes.firstRow & 0xffffu);
-    visit<kSide>(int2(p), p.x < (gRes.width & 0xffffu) && p.y < gRes.width >> 16, lane);
+[numthreads(8, 8, 1)]
+void csPixels(uint3 t : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
+    const uint2 p = t.xy + uint2(8u * (gRes.firstRow >> 16), gRes.firstRow & 0xffffu);
+    visit(int2(p), p.x < (gRes.width & 0xffffu) && p.y < gRes.width >> 16, lane);
 }
 
 // Only the tiles listed after the step's record (view.cpp's listed_tiles), kTilesPerRow to a row of groups. firstRow is
@@ -129,19 +119,19 @@ void csTilePixels(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint lane
     const uint width = gScene.step[0].size.x, across = (width + 7) / 8;
     const uint tile = ((uint*)(gRes.step + 1))[gRes.firstRow + kTilesPerRow * gid.y + gid.x];
     const uint2 p = uint2(tile % across, tile / across) * 8 + at.xy;
-    visit<8u>(int2(p), p.x < width && p.y >= (gRes.width & 0xffffu) && p.y < gRes.width >> 16, lane);
+    visit(int2(p), p.x < width && p.y >= (gRes.width & 0xffffu) && p.y < gRes.width >> 16, lane);
 }
 
 // Same chunk and cost, one dispatch, of whole rows from firstRow to width. Only small group limits need another
 // iteration.
 [shader("compute")]
-[numthreads(kSide, kSide, 1)]
-void csPixelsLimited(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
-    const uint width = gScene.step[0].size.x, stride = kSide * gScene.step[0].size.z;
-    for (uint y = kSide * gid.y + gRes.firstRow; y < gRes.width; y += stride)
-        for (uint x = kSide * gid.x; x < width; x += stride) {
-            const uint2 p = uint2(x, y) + inGroup(lane);
-            visit<kSide>(int2(p), p.x < width && p.y < gRes.width, lane);
+[numthreads(8, 8, 1)]
+void csPixelsLimited(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint lane : SV_GroupIndex) {
+    const uint width = gScene.step[0].size.x, stride = 8u * gScene.step[0].size.z;
+    for (uint y = 8u * gid.y + gRes.firstRow; y < gRes.width; y += stride)
+        for (uint x = 8u * gid.x; x < width; x += stride) {
+            const uint2 p = uint2(x, y) + at.xy;
+            visit(int2(p), p.x < width && p.y < gRes.width, lane);
             GroupMemoryBarrierWithGroupSync();
         }
 }

@@ -15,7 +15,7 @@ endforeach()
 foreach(name opaque build card_build resolve card card_map depth list scene geometry abuf)
   list(APPEND _sources "${_old}/tier1_${name}.slang")
 endforeach()
-list(APPEND _sources "${_old}/half16.slang" "${_old}/../common/palladion/msaa.slang" "${_old}/../common/palladion/square.slang")
+list(APPEND _sources "${_old}/half16.slang" "${_old}/../common/palladion/msaa.slang")
 # Contraction off: a form that reads the raster in this module's place (view3d/raster_outputs.h) gives the same bits.
 set(_exact "${_gen}/view_opaque_resolve.slang" "${_gen}/view_opaque_shade.slang" "${_gen}/view_shade.slang")
 set(_poison "${_gen}/view_poison.slang")

@@ -24,7 +24,6 @@
 #include "scene_types.slang"
 #define SHADED ((Shaded*)g.samples)
 #include "shade.slang"
-#include "../common/palladion/square.slang"
 typedef Texture2DMS<uint> Backdrop;
 #else
 typedef Texture2DMS<float4> Backdrop;
@@ -87,7 +86,9 @@ struct Composed : IPicture {
 // does it, where a thread for each block of the output would shade the block's texels one after another. The group keeps
 // the picture's codes, all that an output reads of it, with the luma's above them, and then codes the blocks. Few threads
 // do that while the others wait, so it is left as little as can be.
-static const uint SQUARE = 16u;  // px; fused_outputs.h's kShadedSquare
+// px; fused_outputs.h's kShadedSquare. In squares of 8, which are four times as many groups with memory to share and a
+// barrier, a kernel that shades nothing took 1.03 ms of an L4 for a 4K picture, and so 0.67.
+static const uint SQUARE = 16u;
 groupshared uint groupCodes[SQUARE * SQUARE];
 struct Coded : IPicture {
     uint2 origin;
@@ -101,7 +102,7 @@ struct Coded : IPicture {
         return groupCodes[SQUARE * at.y + at.x] >> 24;
     }
 };
-// The square of a group, counted from the chunk's first row; `at` is the thread's place in it (inSquare), and `luma` the code of its
+// The square of a group, counted from the chunk's first row; `at` is the thread's place in it, and `luma` the code of its
 // own texel, which past an odd edge is the edge's again.
 Coded codeSquare(uint2 group, uint2 at, VideoRows m, out uint luma) {
     const uint2 origin = uint2(SQUARE * group.x, 2u * low(g.chunk) + SQUARE * group.y);

@@ -1,7 +1,6 @@
 // Adds several shutter steps in each pass, so that the open run stays in registers between them instead of going out to
 // memory and back after every step. The additions, their order and the run boundaries are compose.slang's.
 #include "compose_common.slang"
-#include "../common/palladion/square.slang"
 
 // One step's inputs, as csViews stores them. `overlay` is null where the frame has none.
 struct StepRef {
@@ -138,8 +137,10 @@ void csCompositeViews(uint3 tid : SV_DispatchThreadID) { compose<false>(tid); }
 [numthreads(8, 8, 1)]
 void csSingleRunViews(uint3 tid : SV_DispatchThreadID) { compose<true>(tid); }
 
-// For Vulkan (composite.cpp's kWideGroup): an L4 takes about 3 ns to start a group, whatever it does, so a kernel over a
-// whole picture starts a quarter as many.
+// For Vulkan (composite.cpp's kWideGroup): on an L4 eight views of Classroom at 4K take 2.85 ms so and 3.11 in groups of
+// 8x8. The threads go 8x8 after 8x8, so that the 32 that run together have 8x4 pixels: with 16x2 a mostly empty picture
+// took a tenth longer than with small groups.
+uint2 inSquare(uint lane) { return uint2(lane & 7u, lane >> 3 & 7u) + 8u * uint2(lane >> 6 & 1u, lane >> 7); }
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void csCompositeViews16(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) { compose<false>(uint3(16u * gid.xy + inSquare(lane), 0u)); }

@@ -775,7 +775,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, TileResol
       const bool none = !need.width || y0 >= y1;
       if (none) x0 = 0, x1 = 1, y0 = U(c.chunk.begin), y1 = y0 + 1;
       const U limit = group_limit(c.sizes);
-      const U side = threads == Threads::Pixels ? abi::pixels_side(shaded) : 8, high = threads == Threads::Pixels ? side : 1;  // a group's columns and rows
+      const U high = threads == Threads::Pixels ? abi::kPixelsSide : 1;  // a group's rows
       const bool limited = (c.width + 7) / 8 > limit || (c.chunk.end - c.chunk.begin + high - 1) / high > limit;
       if (limited) {  // whole rows; the entry reads width from the step
         push.first_row = y0;
@@ -807,7 +807,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, TileResol
       if (threads == Threads::Pixels && !limited) push.width = std::min(8 * x1, c.width) | y1 << 16;
       const U pipeline = lists ? U(limited ? LimitedResolve : ResolveLists) : (limited ? 2u : 1u);
       e->dispatch(c.pipelines[pipeline], &push, sizeof push,
-                  std::min((8 * (x1 - x0) + side - 1) / side, limit), std::min((y1 - y0 + high - 1) / high, limit));
+                  std::min(x1 - x0, limit), std::min((y1 - y0 + high - 1) / high, limit));
     }
     e->end();
     return;
