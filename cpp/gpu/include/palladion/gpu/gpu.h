@@ -1986,8 +1986,9 @@ public:
     // `retryOf`, on every creation: a retry presents its refusal's lineage (Refusal::lineage); empty, an arrival.
     // `usage` Index: a range an indexed draw may read its indices from (ResidentUsage); Bytes otherwise.
     // A byte range takes the size class of its bytes of the device, at most an eighth more, so that sizes which differ a
-    // little find each other's kept memory (Release). It is charged its aligned bytes: no request is refused or waits
-    // for the rounding (Budget).
+    // little find each other's kept memory (Release), and never more than the device's largest allocation
+    // (DeviceLimits::maxSlotBytes) for a request within it. It is charged its aligned bytes: no request is refused or
+    // waits for the rounding (Budget).
     std::shared_ptr<ResidentRange> allocate(Budget& budget, uint64_t bytes, std::string label, Lineage retryOf = {}) {
         return allocate(budget, bytes, std::move(label), retryOf, ResidentUsage::Bytes);
     }

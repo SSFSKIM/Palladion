@@ -13138,6 +13138,49 @@ TEST(Device, ProductsDroppedByTheirBytesLeaveRoomForAsMany) {
     frame->release();
 }
 
+// A device's largest allocation need not be a size class, nor aligned. A request within it is never rounded past it, so
+// what the device can hold is served: at the limit and just under it, and each finds the memory the other left.
+TEST(Device, ARequestWithinTheLargestAllocationIsNotRoundedPastIt) {
+    for (const uint64_t most : {3 * MiB + 100 * KiB, 3 * MiB + 100 * KiB + 17}) {
+        SCOPED_TRACE(most);
+        ASSERT_GT(detail::kept::sizeClass(most), most);
+        DeviceFacts facts = trace::factsFor(DeviceClass::VulkanCore);
+        facts.limits.maxSlotBytes = most;
+        DeviceOptions o;
+        o.budgets.resident = o.budgets.derived = 16 * MiB, o.budgets.frame = 64 * KiB;
+        o.reclaimKeptMs = 600'000, o.reclaimThread = false;
+        auto t = TraceDevice::create(DeviceClass::VulkanCore, facts, o);
+        Device& d = t->device();
+        Budget& b = d.residentBudget();
+        auto frame = d.admit(d.frameBudget(), {256, 0, 0, 0, {}}).frame;  // in flight, so that what is let go is kept
+        ASSERT_TRUE(frame);
+        detail::resetInstruments();
+        for (const uint64_t bytes : {most, most - 1, most - 50 * KiB, most}) {
+            auto r = d.allocate(b, bytes, "range");
+            ASSERT_EQ(r->state(), RangeState::Allocated) << bytes << ": " << r->refusal();
+            EXPECT_EQ(b.used(), detail::alignUp(bytes));
+        }
+        EXPECT_EQ(detail::instruments().backendAllocs[size_t(detail::MemKind::Resident)], 1u);
+        // A product's components the same, made, found again and resized.
+        const auto part = [](uint64_t n) { return ComponentDesc{SlotKind::Bytes, n, {}, "part"}; };
+        for (const uint64_t bytes : {most, most - 50 * KiB}) {
+            auto p = d.product(d.derivedBudget(), {part(most), part(bytes)}, "in parts");
+            ASSERT_EQ(p->state(), ProductState::Empty) << bytes << ": " << p->refusal();
+        }
+        EXPECT_EQ(detail::instruments().backendAllocs[size_t(detail::MemKind::Product)], 2u);
+        auto grown = d.product(d.derivedBudget(), {part(4 * KiB)}, "grown");
+        ASSERT_TRUE(resized(grown->resize(0, most - 1)));  // into what the parts left
+        EXPECT_EQ(detail::instruments().backendAllocs[size_t(detail::MemKind::Product)], 3u);
+        auto other = d.product(d.derivedBudget(), {part(most)}, "the other part");
+        auto made = d.product(d.derivedBudget(), {part(4 * KiB)}, "made");
+        ASSERT_TRUE(resized(made->resize(0, most)));  // none is left: the device makes it
+        EXPECT_EQ(detail::instruments().backendAllocs[size_t(detail::MemKind::Product)], 5u);
+        // Past it, the device is asked and refuses.
+        EXPECT_EQ(d.allocate(b, most + 256, "too large")->state(), RangeState::Refused);
+        frame->release();
+    }
+}
+
 // The size a resident byte range or a product's component takes: aligned, at most an eighth more than asked, few sizes
 // a doubling.
 TEST(Device, AResidentRangesSizeClassIsAtMostAnEighthMore) {

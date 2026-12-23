@@ -2380,6 +2380,13 @@ public:
         dueHeld_ = true;
         reclaimCv_.notify_all();
     }
+    // The memory a request of `bytes` takes, by which kept memory is found too: its size class (kept::sizeClass), or the
+    // device's largest allocation where the class is past that and the request is not. One size serves all at the top,
+    // whether or not the limit is a class's or aligned.
+    uint64_t memoryFor(uint64_t bytes) const {
+        const uint64_t c = kept::sizeClass(bytes), most = facts_.limits.maxSlotBytes;
+        return most && bytes <= most ? std::min(c, most) : c;
+    }
     void retireKept(const Allocation& a, bool pressed, std::vector<Retired>& to) {
         Retired x{a};
         x.pressed = pressed, x.kept = a.kind != MemKind::Staging;
@@ -4629,9 +4636,9 @@ Refusal ProductImpl::resize(size_t i, uint64_t bytes, Lineage retryOf) {
             if (wasHeld && budget_->fits(diff)) return TA::ownEvent(Refusal::Action::LastUnbind);
             return dev_->roomWait(needplan::Obstacle::Budget, budget_, now);
         }
-        if (dev_->kept_.count(MemKind::Product, kept::sizeClass(now))) {  // no driver call, no maker
+        if (dev_->kept_.count(MemKind::Product, dev_->memoryFor(bytes))) {  // no driver call, no maker
             auto fresh = std::make_shared<OwnedAlloc>(dev_, Allocation{});
-            (void)dev_->kept_.take(MemKind::Product, kept::sizeClass(now), fresh->a);
+            (void)dev_->kept_.take(MemKind::Product, dev_->memoryFor(bytes), fresh->a);
             renew(i, bytes, std::move(fresh), now);
             budget_->charge(now);  // after the old memory's credit, so that the bound never sees both
             return {};
@@ -4667,7 +4674,7 @@ Refusal ProductImpl::resize(size_t i, uint64_t bytes, Lineage retryOf) {
             p->dev_->m_.settle(d);
         }
     } guard{this, now, entry, a};
-    const bool ok = dev_->create(MemKind::Product, SlotKind::Bytes, kept::sizeClass(now), {}, a);
+    const bool ok = dev_->create(MemKind::Product, SlotKind::Bytes, dev_->memoryFor(bytes), {}, a);
     DeviceLock l(dev_->m_);
     resizing_ = false;
     const bool held = mem[i].use_count() > 1;
@@ -8142,7 +8149,7 @@ struct DeviceImpl::CreationGuard {
 // is returned. A kept range of its size class (the steady loop's) is taken under the lock, with no driver call.
 std::shared_ptr<ResidentRange> DeviceImpl::allocate(Budget& budget, uint64_t bytes, std::string label,
                                                     Lineage retryOf, ResidentUsage usage) {
-    const uint64_t size = alignUp(bytes), memory = kept::sizeClass(size);  // its charge, and what the device gives it
+    const uint64_t size = alignUp(bytes), memory = memoryFor(bytes);  // its charge, and what the device gives it
     const bool index = usage == ResidentUsage::Index;
     const MemKind kind = index ? MemKind::ResidentIndex : MemKind::Resident;
     LineageScope lineage(retryOf, fixedShape(index ? LineageOp::AllocateIndex : LineageOp::Allocate, std::array{bytes}));
@@ -8444,7 +8451,7 @@ std::shared_ptr<Product> DeviceImpl::product(Budget& budget, std::vector<Compone
     for (size_t i = 0; i < p->comps_.size(); ++i) p->mem.push_back(std::make_shared<OwnedAlloc>(this, Allocation{}));
     for (const ComponentDesc& c : p->comps_) {
         Allocation a;
-        if (!create(MemKind::Product, c.kind, kept::sizeClass(c.bytes), c.texture, a)) break;
+        if (!create(MemKind::Product, c.kind, memoryFor(c.bytes), c.texture, a)) break;
         made.push_back(a);
     }
     DeviceLock l(m_);
@@ -8503,16 +8510,16 @@ bool DeviceImpl::reserveProduct(ProductImpl& pr, BudgetImpl* b, Budget& budget, 
         return refuse("refused by budget '" + b->name() + "'", roomWait(needplan::Obstacle::Budget, b, total));
     // Each component's memory is kept: as many of its size class as the product has components of that class.
     const auto served = [&](const ComponentDesc& c) {
-        const uint64_t n = kept::sizeClass(c.bytes);
+        const uint64_t n = memoryFor(c.bytes);
         return c.kind == SlotKind::Bytes &&
                kept_.count(MemKind::Product, n) >= size_t(std::ranges::count_if(p->comps_, [&](const ComponentDesc& o) {
-                   return o.kind == SlotKind::Bytes && kept::sizeClass(o.bytes) == n;
+                   return o.kind == SlotKind::Bytes && memoryFor(o.bytes) == n;
                }));
     };
     if (std::ranges::all_of(p->comps_, served)) {
         while (p->mem.size() < p->comps_.size()) p->mem.push_back(std::make_shared<OwnedAlloc>(this, Allocation{}));
         for (size_t i = 0; i < p->comps_.size(); ++i) {  // nothing here throws: each has its owner as it is taken
-            (void)kept_.take(MemKind::Product, kept::sizeClass(p->comps_[i].bytes), p->mem[i]->a);
+            (void)kept_.take(MemKind::Product, memoryFor(p->comps_[i].bytes), p->mem[i]->a);
             p->mem[i]->budget = b, p->mem[i]->charged = charged(p->comps_[i]);
             p->memIds[i] = nextMemId();
         }
