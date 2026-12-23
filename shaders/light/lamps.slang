@@ -121,11 +121,14 @@ float ggxVisible(float nv, float nl, float a) {
     return 0.5 / max(gv + gl, 1e-7);
 }
 
-// Light from one direction. The operations and their order are addLight's (tier1_geometry.slang).
+// Light from one direction. The operations and their order are addLight's (tier1_geometry.slang). Without a branch: a
+// compiler that may contract joins a product and the sum it goes into only where no branch lies between them, and
+// addLight's sum has none.
 [ForceInline]
 LampLight directionLight(Scattering s, float3 l, float3 illuminance) {
     float nl = dot(s.normal, l);
-    if (nl <= 0.0) return noLight();
+    bool behind = nl <= 0.0;
+    l = select(behind, s.normal, l);  // any direction in front: finite, times a cosine of zero
     float3 h = normalize(s.toEye + l);
     float nh = saturate(dot(s.normal, h));
     float vh = saturate(dot(s.toEye, h));
@@ -134,7 +137,7 @@ LampLight directionLight(Scattering s, float3 l, float3 illuminance) {
     o.diffuse = (1.0 - F) * s.diffuse / kLampPi;
     o.mirrored = F * (ggxHeight(nh, s.width) * ggxVisible(s.nv, nl, s.width));
     o.light = illuminance;
-    o.cosine = nl;
+    o.cosine = behind ? 0.0 : nl;
     return o;
 }
 
