@@ -10,6 +10,7 @@ the corresponding copies.
 
 from __future__ import annotations
 
+import contextlib
 import weakref
 
 import numpy as np
@@ -72,6 +73,18 @@ def _copy_value(v, memo: dict):
     return v
 
 
+SHADOW = [0]  # > 0 while the script's state copies a handle to read it at a line: a copy no author has
+
+
+@contextlib.contextmanager
+def shadowing():
+    SHADOW[0] += 1
+    try:
+        yield
+    finally:
+        SHADOW[0] -= 1
+
+
 def copy_handle(handle, memo: dict):
     _prepare(handle, memo)
     return _copy_handle(handle, memo)
@@ -83,6 +96,9 @@ def _prepare(handle, memo: dict, family=None):
         call.refuse_copy(handle)
     if family is None:
         family = _handles(handle)
+    for h in family:
+        if (keep := getattr(h, "keep_room", None)) is not None:
+            keep()  # the room of an item that changes, as its copy is laid out in it
     if memo:
         _share_declarations(family, memo)
     _copy_top_nodes(family, memo)

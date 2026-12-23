@@ -16,6 +16,7 @@ from palladion.mobject.typeset import Typeset
 from palladion.mobject.values import fold, is_expr
 
 from . import measure, members
+from .rooms import changing
 
 _PLACE = ("translation", "rotation", "angle", "scale")
 
@@ -27,7 +28,8 @@ class GroupItemWarning(UserWarning):
 def check(container) -> None:
     for item, node in container._held_items():
         if measure.flowing(node):
-            _refuse_unmeasured(container, item)
+            refuse_unmeasured(container, item)
+            _refuse_growth(container, item)
     _warn_of_groups(container)
 
 
@@ -42,11 +44,11 @@ def _pieces(item):
             stack += members_now(h)[::-1]
 
 
-def _refuse_unmeasured(container, item) -> None:
+def refuse_unmeasured(container, item) -> None:
     group = container._group_of(item)
     for h in _pieces(item) if group is not None else [item]:
         n = h.node
-        if n is None or getattr(h, "KEEPS_ROOM", False):
+        if n is None:
             continue
         curve = isinstance(n, _Path2D) and not isinstance(n, (Path, ExprPath))
         live = isinstance(n, ExprPath) or (group is not None and any(
@@ -63,6 +65,18 @@ def _refuse_unmeasured(container, item) -> None:
             f"{where} follows a value, and a layout is solved once, so it cannot know the room it needs. Leave it out of "
             "the layout and place it by what the layout has placed, once that is finished: "
             "`P.Dot(line.get_start() + x.value * P.RIGHT)`, `label.always.next_to(dot)`"), *n.site)
+
+
+def _refuse_growth(container, item) -> None:
+    """Of an item that changes with a value: a number in it that grows over what stands beside it there."""
+    if not getattr(group := container._group_of(item), "KEEPS_ROOM", False):
+        return
+    from .fitting import _check_numbers, label
+
+    numbers = {id(h) for h in changing(item) if isinstance(h, Typeset)}
+    with group.apart():
+        _check_numbers(item, container.node.site, f"{label(item)}, an item of {measure.label(container.node)}",
+                       lambda h: id(h) in numbers)
 
 
 def _warn_of_groups(container) -> None:

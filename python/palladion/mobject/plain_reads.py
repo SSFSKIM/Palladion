@@ -420,11 +420,11 @@ def _drawing(h) -> list:
     items draw, where a plain read of it (`get_center`) answers the room it was laid out in."""
     from palladion.layout.measure import flowing
 
-    from .membership import held
+    from .membership import held, is_item_group
 
     if not getattr(h, "LAYS_OUT", False):
         return [h]
-    return [x for m in held(h) if flowing(m.node) for x in _drawing(m)]
+    return [x for m in held(h) if flowing(m.node) or is_item_group(h) for x in _drawing(m)]
 
 
 def _box_component(h, channel: str, component: int):

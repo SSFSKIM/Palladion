@@ -195,12 +195,6 @@ def test_a_live_number_added_to_a_line_that_is_made_is_named():
         line.get_left()
 
 
-def test_a_flex_names_the_readout_it_cannot_lay_out():
-    line = P.Readout("a ", number(P.ValueTracker(3.).value, 0, 100))
-    with pytest.raises((ValueError, NotImplementedError), match="Readout"):
-        P.Flex(line, P.Text("x"), direction="column").base_slots()
-
-
 def test_a_line_with_no_live_number_is_copied_with_its_room():
     line = P.Readout("a ", P.Integer(3), " m")
     twin = line.copy().shift(P.UP)

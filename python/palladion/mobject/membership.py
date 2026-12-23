@@ -168,6 +168,13 @@ def _targets(h) -> list:
     return [h]
 
 
+def is_item_group(owner) -> bool:
+    """Whether `owner` is the group a layout container made over an item of it (`Owner.LAYS_OUT`)."""
+    from .owner import LayoutOwner
+
+    return getattr(owner, "LAYS_OUT", False) and not isinstance(owner, LayoutOwner)
+
+
 def item_group(handle):
     """The group a layout container made over `handle`, an item of it drawn with several nodes
     (`Owner.LAYS_OUT`), whose place in the layout is the item's; None for anything else."""
@@ -175,7 +182,7 @@ def item_group(handle):
 
     for ref in list(handle._parents.values()):
         o = ref()
-        if getattr(o, "LAYS_OUT", False) and not isinstance(o, LayoutOwner) and any(m is handle for m in o._submobjects):
+        if is_item_group(o) and any(m is handle for m in o._submobjects):
             return o
     return None
 
@@ -500,10 +507,7 @@ def _label(n: Node) -> str:
 def _holder(n: Node, p: Node) -> tuple[str, Node]:
     """What holds `n`, a child of `p`, in words, and the node to name for it: the layout, where `p` is
     the group a layout made over one of its items."""
-    from .owner import LayoutOwner
-
-    o = getattr(p, _OWNER, None)
-    if getattr(o, "LAYS_OUT", False) and not isinstance(o, LayoutOwner) and p.parent is not None:
+    if is_item_group(getattr(p, _OWNER, None)) and p.parent is not None:
         return f"{_label(n)} is in {_label(p)}, an item of {_label(p.parent)}", p.parent
     return f"{_label(n)} is a member of {_label(p)}", p
 

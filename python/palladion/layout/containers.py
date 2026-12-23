@@ -103,11 +103,14 @@ from palladion.core import Grid as _CoreGrid
 from palladion.core import Group as _CoreGroup
 from palladion.mobject import guards
 from palladion.mobject import manim_math as mm
+from palladion.mobject.copying import SHADOW
 from palladion.mobject.frame import add, authored, frame_of
 from palladion.mobject.handle import Mobject, _guard_edit, is_view
 from palladion.mobject.membership import held, last_held, members_now, owner_of, register_owner
 from palladion.mobject.owner import LayoutOwner, Owner
-from palladion.mobject.slots import from_slot, note_shift, to_slot
+from palladion.mobject.handle import settling
+from palladion.mobject.plain_reads import Off
+from palladion.mobject.slots import from_slot, note_shift, shifted, to_slot
 from palladion.mobject.values import fold, is_expr
 from palladion.rate import linear
 
@@ -117,6 +120,7 @@ from .areas import Area, page_area
 from . import members as _members
 from . import reach as _reach
 from . import relayout as _relayout
+from . import rooms as _rooms
 
 _CASE = guards.register(guards.Case(
     "UNFINISHED_LAYOUT_READ", lambda component: False,  # held by the SDK: the container raises it itself
@@ -144,17 +148,29 @@ class _ItemGroup(Owner):
         # No settlement here: the container's, which reaches this through `_placed_members`,
         # places the object's pieces under it with everything else, or refuses before any
         # link changes.
-        Mobject.__init__(self, _CoreGroup(type_name=type(obj).__name__, key=getattr(obj, "key", None)))
+        Mobject.__init__(self, self._made(obj))
         register_owner(self)
         self._submobjects = [obj]
         obj._parents[id(self)] = weakref.ref(self)
         self._parents[id(container)] = weakref.ref(container)
+
+    @staticmethod
+    def _made(obj):
+        return _CoreGroup(type_name=type(obj).__name__, key=getattr(obj, "key", None))
+
+    def off_slot(self) -> tuple:
+        """What `offset` has moved it by."""
+        return authored(self.node, "translation")
 
     def offset(self, v) -> None:
         """The object moved whole, by `v` in the scene: its offset from the slot, which its
         pieces' own places are not (the slot boxes them wherever they are)."""
         v = self._shift_in(v)
         self.node.translation = tuple(add(t, v[i]) for i, t in enumerate(authored(self.node, "translation")))
+
+    def _member_read(self, member: Mobject) -> None:
+        if isinstance(box := owner_of(self), _Container):
+            box._refit()
 
     @contextlib.contextmanager
     def apart(self):
@@ -208,6 +224,110 @@ class _ItemGroup(Owner):
 
     def __repr__(self) -> str:
         return f"<item group of {self._submobjects[0]!r}>" if self._submobjects else "<item group>"
+
+
+class _ItemRoom(_ItemGroup):
+    """The group over an item that changes with a value and keeps a room that no value changes
+    (`rooms.py`). Its node is a small container as large as the room: two undrawn boxes, one on the
+    other, are in its flow, which meet at the item's baseline (the first baseline of a column is the
+    bottom of what is first in it), and the item's nodes are out of its flow, so the build measures the
+    room and draws the item over it. The build centres a container on its own origin, so the node is
+    moved by the middle of the room, which the item's nodes need not be about."""
+
+    KEEPS_ROOM = True
+
+    def __init__(self, obj: Mobject, container: _Container):
+        self.struts = [_rooms.Room(), _rooms.Room()]
+        self._room = self._middle = None
+        self._in_slot = True
+        super().__init__(obj, container)
+        for s in self.struts:
+            s._parents[id(self)] = weakref.ref(self)
+
+    @staticmethod
+    def _made(obj):
+        # An object with a node of its own keeps its key: this one is between it and the layout.
+        return _CoreFlex(direction="column", type_name=type(obj).__name__,
+                         key=getattr(obj, "key", None) if obj.node is None else None)
+
+    def off_slot(self) -> tuple:
+        x, y = self._middle if self._in_slot and self._middle is not None else (0., 0.)
+        t = authored(self.node, "translation")
+        return (add(t[0], x), add(t[1], y), t[2])
+
+    def in_slot(self, there: bool) -> bool:
+        """Whether its container says where it stands. Out of the flow, the item is drawn where its own
+        nodes are. Returns what held before."""
+        was = self._in_slot
+        if there is not was:
+            t = self.off_slot()
+            self._in_slot = there
+            self._stand(t)
+        return was
+
+    def _stand(self, off) -> None:
+        x, y = self._middle if self._in_slot and self._middle is not None else (0., 0.)
+        self.node.translation = add(off[0], -x), add(off[1], -y), off[2]
+
+    def keep_room(self) -> None:
+        """Writes the room the item needs now. The copy that stands for it after a play keeps the one it was
+        laid out in, whatever the plays moved in it."""
+        box = owner_of(self)
+        if self.__dict__.get("_keeping") or self.__dict__.get("_played") or not self._submobjects or box is None:
+            return
+        self._keeping = True
+        try:
+            with settling(), Off():
+                _item_checks.refuse_unmeasured(box, self._submobjects[0])
+                with self.apart():
+                    self.node.translation = (0., 0., 0.)
+                    (x0, y0, x1, y1), base = _rooms.room_of(self, box.node)
+                y0 = y0 if base is None else min(y0, base)
+                room = x0, y0, x1, y1, y0 if base is None else min(base, y1)
+                if room == self._room:
+                    return
+                off, w, h = self.off_slot(), x1 - x0, y1 - y0
+                self._room, self._middle = room, ((x0 + x1) / 2, (y0 + y1) / 2)
+                line = room[4] - self._middle[1]
+                self.struts[0].hold((-w / 2, line, w / 2, h / 2))
+                self.struts[1].hold((-w / 2, -h / 2, w / 2, line))
+                self.node.set_layout(width=w, height=h)
+                self._stand(off)
+        finally:
+            del self._keeping
+
+    def _placed_members(self) -> list:
+        return [*self._submobjects, *self.struts]
+
+    def _members_moving(self, entering: list, leaving: list):
+        undos = [super()._members_moving(entering, leaving)]
+        for h, there in [*((h, False) for h, _ in entering), *((h, None) for h, _ in leaving)]:
+            if any(h is s for s in self.struts):
+                continue
+            node, was = h.node, h.node.layout_item
+            undos.append(lambda node=node, was=was: setattr(node, "layout_item", was))
+            node.layout_item = None if there is None else {"in_flow": there}
+
+        def undo() -> None:
+            for one in reversed(undos):
+                if one is not None:
+                    one()
+
+        return undo
+
+    def _member_groups(self, member: Mobject, groups: list) -> list:
+        self.keep_room()
+        return super()._member_groups(member, groups)
+
+    def _hand_over(self) -> None:
+        super()._hand_over()
+        self.keep_room()
+
+    def _copied(self) -> None:
+        super()._copied()
+        for s in self.struts:
+            s._parents[id(self)] = weakref.ref(self)
+        self._played = SHADOW[0] > 0
 
 
 class _Container(LayoutOwner):
@@ -290,15 +410,16 @@ class _Container(LayoutOwner):
         free) before the settlement, which then detaches the group's node. A refused change
         leaves the members, the groups and every link as they were."""
         before = list(self.__dict__.get("_item_groups", ()))
+        held_now = self._submobjects
         keep: list = []
         joining: list = []
         for m in members:
             if any(m is o for o, _ in keep) or any(m is o for o in joining):
                 continue
-            g = next((g for o, g in before if o is m), None)
-            if g is not None:  # a member that stays keeps its group, even with one piece left of it
+            g, room = next((g for o, g in before if o is m), None), _rooms.needs_room(m)
+            if g is not None and isinstance(g, _ItemRoom) is room:  # one that stays keeps its group, even with one piece left
                 keep.append((m, g))
-            elif _relayout.is_one_object(m):
+            elif g is not None or room or _relayout.is_one_object(m):
                 joining.append(m)
         for m in joining:  # the whole batch, before anything is made
             self._check_one_owner(m)
@@ -307,8 +428,13 @@ class _Container(LayoutOwner):
         released: list = []
         try:
             for m in joining:
-                g = _ItemGroup(m, self)
+                g = (_ItemRoom if _rooms.needs_room(m) else _ItemGroup)(m, self)
                 g.node.parent = self.node  # born under this container; the settlement adds the child link
+                if any(m is h for h in held_now):  # an item already, which now changes with a value or no longer does
+                    old = next((g for o, g in before if o is m), None)
+                    g.node.layout_item = (m if old is None else old).node.layout_item
+                    offset = shifted(m) if old is None else old.off_slot()
+                    g.node.translation = tuple(offset)
                 made.append((m, g))
             by_obj = {id(o): g for o, g in [*keep, *made]}
             self._item_groups = list({id(m): (m, by_obj[id(m)]) for m in members if id(m) in by_obj}.values())
@@ -318,7 +444,7 @@ class _Container(LayoutOwner):
                 g.remove(o)  # settles the group alone: the object's pieces are detached
             super()._set_members(members)
             for o, g in released:  # the group's offset from its slot stays with the object, as a path's does
-                if (offset := authored(g.node, "translation")) != (0.0, 0.0, 0.0):
+                if not any(o is m for m in members) and (offset := g.off_slot()) != (0.0, 0.0, 0.0):
                     o._put(offset)
         except BaseException:
             self._item_groups = before
@@ -394,8 +520,33 @@ class _Container(LayoutOwner):
         for `reach.width_reaches` (this build's compile declares its own), and what no layout
         can measure is refused."""
         super()._hand_over()
+        self._refit()
+        self._keep_rooms()
         _reach.begin_build(self)
         _item_checks.check(self)
+
+    def _refit(self) -> bool:
+        """Before a read of the tree this is in begins, and as it is handed over: an item that began to
+        change with a value since it joined (a number animated, a part added to a group) gets the group
+        that keeps its room, and one that no longer does gives it up. Whether any did."""
+        changed, stack = False, [measure.chain(self)[-1]]
+        while stack:
+            c = stack.pop()
+            if any(_rooms.needs_room(m) is not isinstance(c._group_of(m), _ItemRoom) for m in c._submobjects):
+                changed = True
+                with settling():
+                    c._set_members(list(c._submobjects))
+            stack += [m for m in c._submobjects if isinstance(m, _Container)]
+        return changed
+
+    def _keep_rooms(self) -> None:
+        """Before its layout is asked for: each item that changes with a value has the room it needs now."""
+        for _, g in self.__dict__.get("_item_groups", ()):
+            if isinstance(g, _ItemRoom):
+                g.keep_room()
+        for m in self._submobjects:
+            if isinstance(m, _Container):
+                m._keep_rooms()
 
     def _opened(self) -> list:
         """The containers of this one's layout tree that are still open."""
@@ -437,6 +588,7 @@ class _Container(LayoutOwner):
         if is_view(self):
             raise TypeError("a live or captured view has no static slots: use the original container's "
                             "base_slots() for its initial layout")
+        self._refit()
         subject = f"the base slots of {measure.label(self.node)}"
         self._guard(subject)
         measure.check_flow(self.node, subject)
@@ -454,6 +606,8 @@ class _Container(LayoutOwner):
         the guard, so a typeset item in an open container raises it before asking for its ink;
         then the member's slot, refused when it or a container it is inside is out of the
         flow, before its ink or the layout is asked for."""
+        if self._refit():
+            member = next((g for o, g in self._item_groups if o is member), member)
         subject = f"where {member!r} is"
         self._guard(subject)
         measure.check_flow(member.node, subject)
@@ -470,6 +624,7 @@ class _Container(LayoutOwner):
     def _point_groups(self, anchors: bool) -> list:
         """The corners of the solved box, in this container's own coordinates (the box
         less its origin, and for a nested one its measured scale), through its transform."""
+        self._refit()
         subject = f"the extent of {measure.label(self.node)}"
         self._guard(subject)
         measure.check_flow(self.node, subject)
@@ -513,7 +668,7 @@ class _Container(LayoutOwner):
             _guard_edit(item)  # its own node is written: a handle the timeline has taken is not edited
             node = self._item_node(item)
             node.set_layout_item(**_members.item_members(self, item, members, call))
-            (to_slot if measure.flowing(node) else from_slot)(item)
+            self._slotted(item, measure.flowing(node))
         return self
 
     def _item(self, item, call: str) -> None:
@@ -528,6 +683,14 @@ class _Container(LayoutOwner):
                              f"(`{_members.var(self)}.add(item)`), or call `layout` on the container it is an item of")
 
     # -- the flow: the family methods edit it (M2; `relayout.Flow`, the model a pose uses too) ----
+    def _slotted(self, item, there: bool):
+        """`item` has a slot from now on, or has none. Returns the undo, or None."""
+        group = self._group_of(item)
+        if isinstance(group, _ItemRoom):
+            was = group.in_slot(there)
+            return None if was is there else lambda: group.in_slot(was)
+        return (to_slot if there else from_slot)(item)
+
     def _set_flow(self, flow: _relayout.Flow) -> None:
         """The members as `flow` orders them; an item it puts back in the flow states so."""
         joining = [m for m in flow.seq if (n := self._item_node(m)) is not None and flow.on[id(m)]
@@ -535,7 +698,7 @@ class _Container(LayoutOwner):
         self.submobjects = flow.seq
         for m in joining:
             self._item_node(m).set_layout_item(in_flow=True)
-            to_slot(m)
+            self._slotted(m, True)
 
     def add(self, *mobjects) -> _Container:
         """Manim's `add`: the items go to the end, in the flow."""

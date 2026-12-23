@@ -430,9 +430,10 @@ def _affine(node: Node) -> tuple:
     return tuple((*m[i], t[i]) for i in range(3))
 
 
-def _group_extent(n: Node, item_of: Node, typeset_handles) -> GroupExtent:
+def _group_extent(n: Node, item_of: Node, typeset_handles, skip=frozenset()) -> GroupExtent:
     """The stage's measure of Group item `n` (`Items::measure` for a Group, and
-    `Items::contribute` beneath it), refusing what the stage refuses beneath a group."""
+    `Items::contribute` beneath it), refusing what the stage refuses beneath a group; the nodes
+    `skip` (ids) and what is beneath them left out."""
     m = tuple((*row, 0.0) for row in measured_linear(n, refuse=True))  # the measured linear part, no translation
     xs: list[float] = []
     ys: list[float] = []
@@ -440,6 +441,8 @@ def _group_extent(n: Node, item_of: Node, typeset_handles) -> GroupExtent:
     stack = [(c, m) for c in reversed(n.children)]  # each node with its parent's affine into the frame
     while stack:
         c, above = stack.pop()
+        if id(c) in skip:
+            continue
         if isinstance(c, (Equation, Text)):
             h = typeset_handles().get(id(c))
             if h is not None:
@@ -477,6 +480,8 @@ def _describe(root) -> tuple[LayoutRequest, list[Node]]:
     """The request for the tree whose root container is the handle `root`, with each request
     node's core node. A typeset leaf's request is its handle's own (`Typeset._request`), the
     one its ink box is asked with, or its node's where no typeset handle stands for it."""
+    if (keep := getattr(root, "_keep_rooms", None)) is not None:
+        keep()
     out: list[LayoutNode] = []
     nodes: list[Node] = []
     found: dict | None = None

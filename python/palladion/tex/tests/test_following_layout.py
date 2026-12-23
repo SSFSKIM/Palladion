@@ -1,8 +1,9 @@
-"""A number that follows a value is no layout item: its ink changes with the value, and the
-build's layout stage would measure it as one box over every character it can show. A
-static read of its layout tree and the hand-over refuse it, directly or inside a group
-item, naming the remedy; a following number outside a layout, out of the flow, or a
-number of one value in the flow is not refused."""
+"""A number that follows a value and does not say how far it goes (`value_range`) is no layout item:
+its ink changes with the value, and the build's layout stage would measure it as one box over every
+character it can show. A static read of its layout tree and the hand-over refuse it, directly or
+inside a group item, naming the remedy; a following number outside a layout, out of the flow, or a
+number of one value in the flow is not refused. One that says its range has a room
+(`layout/tests/test_changing_items.py`)."""
 
 from __future__ import annotations
 
@@ -17,7 +18,7 @@ from palladion.table import MobjectTable
 from palladion.tex import DecimalNumber
 from palladion.theme import RIGHT
 
-REFUSED = r"follows a value.*Flex '\w+'.*next_to.*in_flow=False"
+REFUSED = r"follows a value.*Flex '\w+'.*value_range=.*next_to.*in_flow=False"
 
 
 class Answering:

@@ -72,7 +72,7 @@ from . import guards
 from . import manim_math as mm
 from .frame import add, add_column, affine_vector, linear_of, map_rows
 from .handle import Mobject
-from .membership import member_read, owner_of, scene_affine, to_scene
+from .membership import is_item_group, member_read, owner_of, scene_affine, to_scene
 from .placement import _EXPRESSION_PATH, _stack
 from . import stepping as _stepping
 from .stepping import CALL
@@ -618,7 +618,8 @@ class VMobject(VectorFamily, Mobject):
     # shape, and the layout absorbs it.
     def _in_layout(self) -> bool:
         p = self.node.parent
-        return p is not None and p.KIND in (fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer)
+        return p is not None and p.KIND in (fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer) and \
+            not is_item_group(owner_of(self))
 
     def _fold_linear(self) -> None:
         """The node's constant linear part goes into the points; its translation stays."""

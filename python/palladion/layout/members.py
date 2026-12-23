@@ -131,6 +131,10 @@ def item_members(container, item, members: dict, call: str) -> dict:
         if name in ("width", "height") and is_container(item):
             raise ValueError(f"{call}: {label(item)} is itself a container, whose own {name} is its member: write "
                              f"`{var(item)}.layout({name}=...)`")
+        if name in ("grow", "shrink", "basis", "width", "height") and not (v is None or isinstance(v, Real) and v == 0) \
+                and getattr(container._group_of(item), "KEEPS_ROOM", False):
+            raise ValueError(f"{call}: {label(item)} changes with a value, and its room is that of its widest value: it "
+                             f"takes no {name}. Give the rest of the room to another item, to the tracks or to the gap")
         if name == "in_flow":
             _flag(v, f"{call}: in_flow of {label(item)}")
         if name == "area" and v == "":
