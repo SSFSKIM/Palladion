@@ -717,6 +717,8 @@ struct TableRow {
 };
 /// Every row starts at a multiple of this, which any block a shader reads by address may start at.
 inline constexpr std::uint64_t kTableAlign = 256;
+/// The distance between two rows of a table of `bytes` a row.
+constexpr std::uint64_t table_stride(std::uint64_t bytes) { return (bytes + kTableAlign - 1) / kTableAlign * kTableAlign; }
 
 /// A range of a pass's own cut axis (CutAxis; RecordContext::chunk).
 struct Chunk {
@@ -786,6 +788,7 @@ struct RecordContext {
   /// It speaks of the main product only (never granted where the work writes ids), and only here: sizes, output layout,
   /// CPU work, estimates and cuts are those of the whole raster.
   Region needed{};
+  std::uint32_t row = 0;  // the pass's row of its table (table())
   /// Opens the pass as declared: a Compute or Native pass; a Render pass with an attachment per target use, a Write
   /// clearing and a ReadWrite or Read loading. Copy, Fill: none (call list.copy / list.fill with `pass`).
   gpu::PassEncoder* open() const;

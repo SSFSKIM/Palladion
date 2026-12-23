@@ -145,11 +145,11 @@ constexpr uint32_t defaultReclaimIdleMs(DeviceClass) { return 600'000; }
 struct DeviceOptions {
     SyncMode sync = SyncMode::Derived;
     Mutation mutation = Mutation::None;
-    // Poison: every frame-local slot that is neither carried nor Stream, and every surface plane, is filled with
-    // `poisonPattern` at binding, a product's component as a producer first binds its memory, and on every class a
-    // target Write that discards clears to the pattern instead. A test that runs twice with two patterns and gets the
-    // same bytes has shown that nothing read what it did not write (rule 3's claim), and that no pass leaned on a
-    // discarded target keeping its contents. Not covered:
+    // Poison: every frame-local slot that is neither carried nor one of the frame's stream regions, and every surface
+    // plane, is filled with `poisonPattern` at binding, a product's component as a producer first binds its memory, and
+    // on every class a target Write that discards clears to the pattern instead. A test that runs twice with two
+    // patterns and gets the same bytes has shown that nothing read what it did not write (rule 3's claim), and that no
+    // pass leaned on a discarded target keeping its contents. Not covered:
     //  - a producer after a failed one on the same memory. It is given no fill, since what an earlier segment settled
     //    stays, so what the failed one wrote can hide what it leaves out.
     //  - a texture, frame-local or a product's component. It has no CPU view, so no fill reaches it, only the clear of a
@@ -272,6 +272,7 @@ enum class LayerRule : int64_t {
     FeedbackLate = 9,            // Metal: a submission's commit feedback did not arrive within its bound
     TimestampsUnwritten = 10,    // a submission's timestamps were not all written
     Injected = 11,               // a test's injection with no native code
+    Stream = 12,       // trace device: Frame::stream gave out a region that a submitted, unfinished segment reads
 };
 const char* incidentScopeName(IncidentScope);
 const char* incidentSourceName(IncidentSource);
@@ -1089,9 +1090,11 @@ public:
     // A Stream slot binds to the region of its key in every graph of the frame, with no kept and no carried, and a
     // recording that names it holds it until its last submitted segment completes. A region no recording holds may move
     // when it grows; one a recording holds stays where it is for that recording, and a larger request gives a new
-    // region. Refused (empty bytes): Wait, its ticket the obstacle met (Frame when the frame's reservation cannot hold
-    // it: grow first; Budget or Growth for a new chunk's extra credit; Bound, Gate or Device for its memory), or Never
-    // (the frame released, or memory the device can never give).
+    // region. The caller writes it only while no submitted segment that reads it is unfinished: the layer makes no call
+    // wait, and what such a segment then reads is undefined (the trace device counts an error). Refused (empty bytes):
+    // Wait, its ticket the obstacle met (Frame when the frame's reservation cannot hold it: grow first; Budget or
+    // Growth for a new chunk's extra credit; Bound, Gate or Device for its memory), or Never (the frame released, or
+    // memory the device can never give).
     struct StreamAnswer {
         std::span<std::byte> bytes;  // empty exactly when refused
         Refusal refused;

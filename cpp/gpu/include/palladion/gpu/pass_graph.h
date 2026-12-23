@@ -130,7 +130,8 @@ struct SlotDecl {
     // FrameLocal Stream: the CPU writes it while the passes that read it are recorded (gpu.h, PassEncoder::stream), and
     // not before. Its memory is then the recording's own, placed when it is recorded and back in the frame when its
     // last submitted segment completes, and never the frame's region of its key: a frame may have several recordings
-    // live, and what one of them reads another must not write. Frame::stream does not serve it. Not in the shape.
+    // live, and what one of them reads another must not write. Frame::stream does not serve it. It changes no
+    // synchronisation, and is in the shape because the rules on it are (validate's answer is remembered by shape).
     bool recorded = false;
     // SharedDerived: this graph's passes write the product (it is its one producer). Otherwise read-only here.
     bool produced = false;
