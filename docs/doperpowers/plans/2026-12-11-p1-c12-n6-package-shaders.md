@@ -200,6 +200,19 @@ The number and the form are agreed with palladion-architecture-design, whose the
 - **The kernel's resource names its tables by hash** (`ExprGraph.tables`, schema 46). A frame's key has the kernel's hash and so what the tables hold, and no number that counts within one package.
 - **A table is data, as a constant is.** What it holds, how long it is, its domain and the component read are words of the auxiliary block, so surfaces that differ only in these share one compiled kernel. The samples of a node's tables lie once in its stream, behind the tapes or constants, whoever reads them.
 - **The place is the operation table's rule in f32, the lighting is not.** That rule's derivative has a step at every sample, and a vase turned from 14 samples would be lit as 14 bands. The GPU's tangent mixes the slopes at the two samples, each the mean of the segments beside it. A table that means its corners says so (`SampledTable(..., corners=True)`), and each segment then has its own slope. At a table's two ends the slope is the end segment's from inside, so a surface that ends with its table is lit there as beside it.
+- **The f32 bound of the operation table now covers it**, so S5's comparison judges a table as it does every other operation.
+
+What it costs, as GPU time of the evaluate pass for 2^20 points, one step (`pld-expr-bench --only table`; the L4 is palladion-l4-spot2, quiet, its clocks asked for but not held; the M2 Pro is the mini, load 7):
+
+| The sheet's height | L4, compiled / interpreted | M2 Pro, compiled / interpreted |
+|---|---|---|
+| A sine | 0.073 / 0.147 ms | 0.17 / 1.17 ms |
+| The sine from a table of 400 samples | 0.072 / 0.130 ms | 0.18 / 0.93 ms |
+| From one of 100,000 | 0.088 / 0.152 ms | 0.19 / 0.95 ms |
+| Three sines | 0.072 / 0.300 ms | 0.19 / 2.09 ms |
+| Three reads of the 400 / of the 100,000, compiled | 0.071 / 0.122 ms | 0.23 / 0.70 ms |
+
+Beside that the samples are copied into the frame's stream whenever the node is worked out again: 4 bytes a sample.
 
 Each milestone is a landing. `C2`, `C4` and `C5` add their points from M1 on; what they need drawn waits for M3.
 
