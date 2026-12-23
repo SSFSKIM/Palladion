@@ -43,7 +43,11 @@ float3 toLamp(Lamp L, float3 p) { float3 q = p - L.at.xyz; return float3(dot(q, 
 float2 mapXY(Lamp L, float3 q, float2 s) { float2 a = s * float2(L.u.w, L.v.w); float D = L.w.w; return L.at.w > 0 ? q.xy + a * (q.z - D) : q.xy * (D / q.z) + a * (1 - D / q.z); }
 float mapZ(Lamp L, float z) { float n = L.E.w, f = L.z.x; return L.at.w > 0 ? (z - n) / (f - n) : f * (z - n) / (z * (f - n)); }
 float mapZinv(Lamp L, float d) { float n = L.E.w, f = L.z.x; return L.at.w > 0 ? n + d * (f - n) : f * n / (f - d * (f - n)); }
-float2 mapUV(Lamp L, float2 x) { return float2(.5, -.5) * (x - L.fit.xy) / L.fit.zw + .5; }
+#ifndef SHX
+#define SHX 0
+#define SHY 0
+#endif
+float2 mapUV(Lamp L, float2 x) { return float2(SHX, SHY) / 4096. + float2(.5, -.5) * (x - L.fit.xy) / L.fit.zw + .5; }
 // How far the edge of a blocker at depth zb spreads on the reference plane for a receiver at z, per half size of the lamp.
 float spread(Lamp L, float z, float zb) { return L.at.w > 0 ? max(z - zb, 0) : max(z - zb, 0) * L.w.w / (z * zb); }
 

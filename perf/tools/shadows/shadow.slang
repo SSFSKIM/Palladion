@@ -21,6 +21,12 @@
 #ifndef METHOD
 #define METHOD 9
 #endif
+#ifndef LAMPSN
+#define LAMPSN 1
+#endif
+#ifndef POINTS
+#define POINTS TAPS
+#endif
 #ifndef PLANE
 #define PLANE 0
 #endif
@@ -61,6 +67,19 @@ RWTexture2DArray<float4> outV, outD;
 struct Pat { float2 lamp, px; float4 more; };  // a lamp point in half sizes, a place in the pixel (-.5 to .5), a moment of the shutter
 StructuredBuffer<Pat> pat;
 
+#ifndef SHARE
+#define SHARE 0
+#endif
+// A pixel's share of the lamp's points: neighbours hold the others, so that any window of SHARE by SHARE pixels holds every point once.
+uint share(uint2 p) {
+#if SHARE == 4
+    return ((p.x & 1) | (p.y & 1) << 1) | ((p.x >> 1 & 1) | (p.y >> 1 & 1) << 1) << 2;
+#elif SHARE == 2
+    return (p.x & 1) | (p.y & 1) << 1;
+#else
+    return 0;
+#endif
+}
 Surf surf(uint2 px, uint k) { Surf s; float4 a = tP[uint3(px, k)], b = tG[uint3(px, k)]; s.p = a.xyz; s.tri = asuint(a.w) - 1; s.g = b.xyz; s.cov = b.w; s.n = tN[uint3(px, k)].xyz; footprint(s); return s; }
 bool moving(uint tri) { return G[F[tri * 3]] != 0; }
 float3 carry(float3 p, uint g, uint a, uint b) {  // a surface point at moment a, where it is at moment b
@@ -75,11 +94,22 @@ bool faces(Lamp L, Surf s) {
 }
 
 // ---- maps
-Texture2DArray<float> still, movers;
-Texture2DArray<float> stillM[5], moversM[5];  // the levels one by one: a gather reads the first level of what it is given
-Texture2DArray<float2> glassMap;  // what a whole line of glass lets through, and the nearest glass
 SamplerComparisonState cmp;
 SamplerState pointS, linS;
+Texture2DArray<float> still, movers;
+Texture2D<float> stillA[5], moversA[5];  // the same maps cut into tiles of 126 texels with a border, all points of a place side by side: one page of memory serves a place
+#ifndef ATLAS
+#define ATLAS 0
+#endif
+#if ATLAS
+static const uint kSide = ATLAS;  // points a side of a place's block
+float4 tap(Texture2D<float> a, float2 b, uint layer, float size) {  // b: the lower corner texel of the four
+    float2 t = floor((b + .5) / 126); float2 q = b - t * 126 + 2; uint l = layer % (kSide * kSide), lamp = layer / (kSide * kSide); uint2 o = uint2(t) * (kSide * 128) + uint2(l % kSide, l / kSide) * 128; float2 dim; a.GetDimensions(dim.x, dim.y);
+    return a.Gather(pointS, (float2(o) + q + float2(0, lamp * dim.y / LAMPSN)) / dim);
+}
+#endif
+Texture2DArray<float> stillM[5], moversM[5];  // the levels one by one: a gather reads the first level of what it is given
+Texture2DArray<float2> glassMap;  // what a whole line of glass lets through, and the nearest glass
 static const float kMap = MAPSIZE;
 float arrives(Lamp L, float2 x, float z, uint layer, uint mlayer, float lod) {
     float2 uv = mapUV(L, x); if (any(uv <= 0) || any(uv >= 1)) return 1; float d = mapZ(L, z);
@@ -92,15 +122,35 @@ float arrives(Lamp L, float2 x, float z, uint layer, uint mlayer, float lod) {
 #endif
     return v;
 }
-// The same, each of the four texels against the receiver's plane where that texel is: no offset is needed on flat things.
-float arrivesPlane(Lamp L, float2 x, float z, float2 a, float3 gl, uint layer, uint mlayer, float lod) {
-    float2 uv = mapUV(L, x); if (any(uv <= 0) || any(uv >= 1)) return 1; float d = mapZ(L, z), D = L.w.w, n = L.E.w, f = L.z.x; lod = clamp(round(lod), 0, 4); float size = kMap * exp2(-lod); float2 slope;  // of the stored depth over the reference plane
-    if (L.at.w > 0) { float k = gl.z - dot(gl.xy, a); slope = -gl.xy / (abs(k) < .02 ? (k < 0 ? -.02 : .02) : k) / (f - n); }
-    else { float2 xz = a + (x - a) * z / D; float k = dot(gl, float3(xz, z)) - dot(gl.xy, a); slope = -gl.xy / (D * (abs(k) < .02 * z ? (k < 0 ? -.02 : .02) * z : k)) * f * n / (f - n); }
-    float2 q = uv * size - .5, b = floor(q), w = q - b; float2 t = float2(2, -2) * L.fit.zw / size; float d00 = d - dot(slope, w * t); float2 st = slope * t; float4 r = d00 + float4(st.y, st.x + st.y, st.x, 0); r = min(r, 1) - 2e-5;
-    float3 c = float3((b + 1) / size, layer); float4 v = select(stillM[NonUniformResourceIndex(uint(lod))].Gather(pointS, c) < r, 0, 1);
+// The receiver's plane as depth over the reference plane, seen from the lamp's point a.
+float2 planeSlope(Lamp L, float2 x, float z, float2 a, float3 gl) {
+    float D = L.w.w, n = L.E.w, f = L.z.x;
+    if (L.at.w > 0) { float k = gl.z - dot(gl.xy, a); return -gl.xy / (abs(k) < .02 ? (k < 0 ? -.02 : .02) : k) / (f - n); }
+    float2 xz = a + (x - a) * z / D; float k = dot(gl, float3(xz, z)) - dot(gl.xy, a); return -gl.xy / (D * (abs(k) < .02 * z ? (k < 0 ? -.02 : .02) * z : k)) * f * n / (f - n);
+}
+// One tap: each of the four texels against the receiver's plane where that texel is, so flat things need no offset. x: bottom left, y: bottom right, z: top right, w: top left; 1 where light passes.
+float4 four(Lamp L, float2 x, float z, float2 a, float3 gl, uint layer, uint mlayer, float lod, out float2 w, inout float near) {
+    w = 0; float2 uv = mapUV(L, x); if (any(uv <= 0) || any(uv >= 1)) return 1; float d = mapZ(L, z); float size = kMap * exp2(-lod); float2 slope = planeSlope(L, x, z, a, gl);
+    float2 q = uv * size - .5, b = floor(q); w = q - b; float2 st = slope * float2(2, -2) * L.fit.zw / size; float d00 = d - dot(slope, w * float2(2, -2) * L.fit.zw / size); float4 r = min(d00 + float4(st.y, st.x + st.y, st.x, 0), 1) - 2e-5;
+    float3 c = float3((b + 1) / size, layer); 
+#if ATLAS
+    if (any(b < 0) || any(b >= size - 1)) return 1; float4 h = tap(stillA[NonUniformResourceIndex(uint(lod))], b, layer, size);
+#else
+    float4 h = stillM[NonUniformResourceIndex(uint(lod))].Gather(pointS, c);
+#endif
 #if MOVERS
-    c.z = mlayer; v *= select(moversM[NonUniformResourceIndex(uint(lod))].Gather(pointS, c) < r, 0, 1);
+#if ATLAS
+    h = min(h, tap(moversA[NonUniformResourceIndex(uint(lod))], b, mlayer, size));
+#else
+    c.z = mlayer; h = min(h, moversM[NonUniformResourceIndex(uint(lod))].Gather(pointS, c));
+#endif  // joined before the compare, so a thing may change from one map to the other
+#endif
+    float4 bl = select(h < r, h, 0); near = max(near, max(max(bl.x, bl.y), max(bl.z, bl.w))); return select(h < r, 0, 1);
+}
+float arrivesPlane(Lamp L, float2 x, float z, float2 a, float3 gl, uint layer, uint mlayer, float lod, inout float near) {
+    float2 w; float4 v = four(L, x, z, a, gl, layer, mlayer, clamp(round(lod), 0, 4), w, near);
+#if GLASS
+    { float2 uv = mapUV(L, x); if (all(uv > 0) && all(uv < 1)) { float2 g = glassMap.SampleLevel(linS, float3(uv, layer), 0); v *= mapZ(L, z) > g.y ? g.x : 1; } }
 #endif
     return lerp(lerp(v.w, v.z, w.x), lerp(v.x, v.y, w.x), w.y);
 }
@@ -116,7 +166,7 @@ float nearestAt(Lamp L, float2 x, uint layer, uint mlayer, float lod) {
 void csMaps(uint3 i : SV_DispatchThreadID) {
     uint n = tC[i.xy];
     for (uint k = 0; k < n; ++k) {
-        Surf s = surf(i.xy, k); float4 o = 1; uint g = G[F[s.tri * 3]];
+        Surf s = surf(i.xy, k); float4 o = 1, ew = 0; uint g = G[F[s.tri * 3]];
         for (uint j = 0; j < P.lamps; ++j) {
             Lamp L = lamps[j]; if (!faces(L, s)) { o[j] = 1; continue; }
             float3 c = toLamp(L, s.p); float D = L.w.w, texel = 2 * L.fit.z / kMap; float k1 = L.at.w > 0 ? 1 : c.z / D;  // a map's texel at the receiver
@@ -145,29 +195,41 @@ void csMaps(uint3 i : SV_DispatchThreadID) {
             }
             o[j] = v / TAPS;
 #else            // a map from each of the lamp's points, one tap each; the points share the pixel's area and the shutter between them
-            float3 q0 = c + off; float2 half_ = float2(L.u.w, L.v.w); float lod = lod0; float num = 0, den = 0;
+            float3 q0 = c + off; float2 half_ = float2(L.u.w, L.v.w); float lod = lod0; float num = 0, den = 0, nr = 0;
 #if SEARCH
             { float zb = 0, nb = 0; for (uint t = 0; t < SEARCH; ++t) { uint u = t * TAPS / SEARCH; float d = nearestAt(L, mapXY(L, q0, pat[u].lamp), j * TAPS + u, j * TAPS + u, lod0); if (d < mapZ(L, q0.z)) { zb += mapZinv(L, d); nb++; } }
               if (nb > 0) lod = max(lod, log2(spread(L, c.z, zb / nb) * max(half_.x, half_.y) * 2 * STEP / texel)); }
 #endif
+#if EARLY
+            { float le = clamp(ceil(max(log2(spread(L, c.z, max(L.z.y, L.E.w)) * max(half_.x, half_.y) * 2 / sqrt(float(EARLY)) / texel), lod)), 0, 4); float sum = 0, near = 0; float3 m0 = g == 0 ? 0 : s.p;
+              for (uint t = 0; t < EARLY; ++t) { float3 q = q0; if (g != 0) q = toLamp(L, carry(m0, g, P.moment, 8 + t)) + off; float2 w, e = pat[t].lamp * half_; sum += dot(four(L, mapXY(L, q, pat[t].lamp), q.z, e, gl, j * TAPS + t, j * TAPS + t, le, w, near), 1); }
+              if (sum == 0) { o[j] = 0; continue; } if (sum == 4 * EARLY) { o[j] = 1; continue; }
+#ifdef WIDEN
+              lod = max(lod, log2(spread(L, c.z, mapZinv(L, near)) * max(half_.x, half_.y) * WIDEN / texel));  // as coarse as the gap between the lamp's points, seen through the nearest blocker
+#endif
+            }
+#endif
             for (uint t = 0; t < TAPS; ++t) {
-                Pat a = pat[t]; float3 q;
-                if (g == 0) q = q0 + dx * a.px.x + dy * a.px.y; else { float3 m = carry(s.p + s.dx * a.px.x + s.dy * a.px.y, g, P.moment, 8 + t); q = toLamp(L, m) + off; }
+                uint l = SHARE > 0 ? share(i.xy) * TAPS + t : t; Pat a = pat[l]; float3 q;
+                if (g == 0) q = q0 + dx * a.px.x + dy * a.px.y; else { float3 m = carry(s.p + s.dx * a.px.x + s.dy * a.px.y, g, P.moment, 8 + l); q = toLamp(L, m) + off; }
                 float2 e = a.lamp * half_; float w; if (L.at.w > 0) w = max(dot(nl, float3(e, -1)), 0); else { float3 d = float3(e, 0) - c; float r2 = dot(d, d); w = max(dot(nl, d), 0) * -d.z / (r2 * r2); }
                 if (w > 0) { 
 #if PLANE
-                    num += w * arrivesPlane(L, mapXY(L, q, a.lamp), q.z, e, gl, j * TAPS + t, j * TAPS + t, lod);
+                    num += w * arrivesPlane(L, mapXY(L, q, a.lamp), q.z, e, gl, j * POINTS + l, j * POINTS + l, lod, nr);
 #else
-                    num += w * arrives(L, mapXY(L, q, a.lamp), q.z, j * TAPS + t, j * TAPS + t, lod);
+                    num += w * arrives(L, mapXY(L, q, a.lamp), q.z, j * POINTS + l, j * POINTS + l, lod);
 #endif
                     den += w; }
-#if EARLY
-                if (t == EARLY - 1 && (num <= 0 || num >= den * .9999)) break;
+#ifdef TAPSHOW
+                if (t == TAPSHOW) { o = float4(mapUV(L, mapXY(L, q, a.lamp)), mapZ(L, q.z), arrives(L, mapXY(L, q, a.lamp), q.z, t, t, 0)); num = o.x; den = 1; outV[uint3(i.xy, k)] = o; return; }
 #endif
             }
-            o[j] = den > 0 ? num / den : 1;
+            o[j] = den > 0 ? num / den : 1; if (nr > 0) ew[j] = spread(L, c.z, mapZinv(L, nr)) * k1 * (half_.x + half_.y);
 #endif
         }
+#if SHARE
+        outD[uint3(i.xy, k)] = ew;
+#endif
         outV[uint3(i.xy, k)] = o;
     }
 }
@@ -177,6 +239,7 @@ void csMaps(uint3 i : SV_DispatchThreadID) {
 void csNothing(uint3 i : SV_DispatchThreadID) { uint n = tC[i.xy]; for (uint k = 0; k < n; ++k) { Surf s = surf(i.xy, k); outV[uint3(i.xy, k)] = float4(s.p + s.g + s.n + s.dx + s.dy, 1); } }
 
 // ---- rays
+Texture2DArray<float4> inV, inD;
 RaytracingAccelerationStructure tlas;
 StructuredBuffer<float> triAlpha;
 float ray(float3 o, float3 d, float far, uint mask, out float hit) {
@@ -209,7 +272,6 @@ void csRays(uint3 i : SV_DispatchThreadID) {
         outV[uint3(i.xy, k)] = o; outD[uint3(i.xy, k)] = e;
     }
 }
-Texture2DArray<float4> inV, inD;
 bool same(Surf s, uint2 q, uint j, out float w) { float3 r = tP[uint3(q, j)].xyz; w = saturate(1 - abs(dot(r - s.p, s.g)) / (length(s.dx) * 1.5 + 1e-4)) * (dot(tG[uint3(q, j)].xyz, s.g) > .9 ? 1 : 0); return w > 0; }
 // The width of the edge near a pixel: the widest nearby would leak into sharp ones, the mean keeps contacts sharp.
 [shader("compute")][numthreads(8, 8, 1)]
@@ -232,6 +294,28 @@ void csFilter(uint3 i : SV_DispatchThreadID) {
             float x = t * st; if (x > rm + .5) break; int2 q = int2(i.xy) + dir * int(round(x)) * sg; if (any(q < 0) || any(q >= int2(P.size))) continue; uint c = tC[q];
             for (uint j = 0; j < c; ++j) { float w; if (!same(s, q, j, w)) continue; float4 g = w * exp(-1.5 * x * x / max(r * r, 1e-3)); sum += inV[uint3(q, j)] * g; W += g; break; }
         }
+        outV[uint3(i.xy, k)] = sum / W;
+    }
+}
+
+// How wide the edges are, by blocks of 4 x 4 pixels: a pixel whose own rays all passed learns it from its neighbours.
+RWTexture2D<float4> outW;
+Texture2D<float4> inW;
+[shader("compute")][numthreads(8, 8, 1)]
+void csBlockWidth(uint3 i : SV_DispatchThreadID) {
+    float4 a = 0, c = 0; for (uint y = 0; y < 4; ++y) for (uint x = 0; x < 4; ++x) { uint2 q = i.xy * 4 + uint2(x, y); uint n = any(q >= P.size) ? 0 : tC[q]; for (uint k = 0; k < n; ++k) { float4 d = inD[uint3(q, k)]; float4 h = select(d > 0, 1, 0); a += d * h; c += h; } }
+    outW[i.xy] = float4(a / max(c, 1));
+}
+// 1 2 2 2 1 across and down for shares of 4 x 4, 1 2 1 where the edge is narrow: every share weighs the same, so an even light leaves no pattern.
+[shader("compute")][numthreads(8, 8, 1)]
+void csGatherShares(uint3 i : SV_DispatchThreadID) {
+    uint n = tC[i.xy]; int2 dir = P.pass == 0 ? int2(1, 0) : int2(0, 1); 
+    float4 wd = 0, wc = 0; { int2 t = (int2(i.xy) - 2) >> 2; for (int y = 0; y < 2; ++y) for (int x = 0; x < 2; ++x) { int2 q = clamp(t + int2(x, y), 0, (int2(P.size) + 3) / 4 - 1); float2 d = 1 - abs((float2(i.xy) + .5) / 4 - (float2(q) + .5)); float4 v = inW[q], g = max(d.x * d.y, 1e-3) * select(v > 0, 1, 0); wd += v * g; wc += g; } wd /= max(wc, 1e-6); }
+    for (uint k = 0; k < n; ++k) {
+        Surf s = surf(i.xy, k); float4 v0 = inV[uint3(i.xy, k)]; float px = length(P.pass == 0 ? s.dx : s.dy); float4 five = saturate(wd / px * .5 - 1), three = saturate(wd / px - .5); if (!any(three > 0)) { outV[uint3(i.xy, k)] = v0; continue; }
+        float4 sum = v0 * 2, W = 2;
+        for (int x = -2; x <= 2; ++x) { if (x == 0) continue; int2 q = int2(i.xy) + dir * x; if (any(q < 0) || any(q >= int2(P.size))) continue; uint c = tC[q];
+            for (uint j = 0; j < c; ++j) { float w; if (!same(s, q, j, w)) continue; float4 g = abs(x) == 1 ? three * (1 + five) : five; sum += inV[uint3(q, j)] * g; W += g; break; } }
         outV[uint3(i.xy, k)] = sum / W;
     }
 }
@@ -262,3 +346,12 @@ void csAmbient(uint3 i : SV_DispatchThreadID) {
 Texture2DArray<float4> tAcc;
 [shader("compute")][numthreads(8, 8, 1)]
 void csMean(uint3 i : SV_DispatchThreadID) { float4 a = tAcc[i], w = tAcc[uint3(i.xy, i.z + 4)]; outV[i] = select(w > 0, a / max(w, 1e-30), 1); }
+
+RWTexture2D<float> outAtlas;
+#if ATLAS
+[shader("compute")][numthreads(8, 8, 1)]
+void csAtlas(uint3 i : SV_DispatchThreadID) {  // P.n: the level; P.a.x: its texels a side
+    uint2 dim; outAtlas.GetDimensions(dim.x, dim.y); uint h = dim.y / LAMPSN; uint lamp = i.y / h; uint2 p = uint2(i.x, i.y % h); uint2 t = p / (kSide * 128), r = p % (kSide * 128), l = r / 128; int2 q = int2(t * 126 + r % 128) - 1; int s = int(P.a.x); q = clamp(q, 0, s - 1);
+    outAtlas[i.xy] = stillM[P.n].Load(int4(q, int(lamp * kSide * kSide + l.y * kSide + l.x), 0));
+}
+#endif
