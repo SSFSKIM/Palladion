@@ -238,10 +238,13 @@ std::vector<Count> counts(const Upload& u) {
           {kPictures, u.paints.places.size(), std::nullopt}};
 }
 
-bool fits(const FitContext& c, uint64_t from, bool folds) {
+// `stack`: a member for steps of kept layers alone is there too, which takes them; every member is asked.
+bool fits(const FitContext& c, uint64_t from, bool folds, bool stack) {
   try {
     const regions::FrameContext& ctx = regions::FrameContext::from(c.frame);
     const ir::Hash step = step_of(c.nodes);
+    if (stack)
+      if (const LayerStack* layers = frame_data(ctx).stack(step); layers && !layers->drawn) return c.within("a step of kept layers alone", 1, 0);
     if (from && frame_data(ctx).light_steps() == LightSteps::Gpu) from = 1;
     // Before the input is laid out, which a step left to the CPU does without.
     if (const uint64_t points = from ? frame_data(ctx).points(step, ctx) : 0; points < from)
@@ -574,7 +577,7 @@ Implementation front(Implementation i, const Options& o, bool folds, bool layer)
   if (!layer) stack_kernels(i);
   i.exec.plan = [o, folds, layer](auto shapes, const PlanContext& pc) { return plan(shapes, pc, o, folds, layer); };
   if (layer) i.exec.fits = [folds](const FitContext& c) { return fits_layer(c, folds); }, i.exec.sizes = layer_sizes, i.exec.outputs = layer_outputs;
-  else i.exec.fits = [from = front_from(o), folds](const FitContext& c) { return fits(c, from, folds); }, i.exec.sizes = sizes;
+  else i.exec.fits = [from = front_from(o), folds, stack = o.members == Options::Members::Both](const FitContext& c) { return fits(c, from, folds, stack); }, i.exec.sizes = sizes;
   i.exec.cpu = cpu;
   i.exec.record = [o](RecordContext& c) { record(c, o); };
   i.exec.judge = layer ? judge_layer : judge;
