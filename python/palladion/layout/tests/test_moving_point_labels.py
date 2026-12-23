@@ -235,6 +235,27 @@ def test_a_label_that_never_shows_asks_for_no_room():
         film(True).to_wire()
 
 
+@pytest.mark.parametrize("how", ["with the zoom", "after it", "added"])
+def test_a_label_fades_in_and_out_as_its_dot_leaves(how, tmp_path, pld_ir):  # noqa: F811
+    """The plot fades it as it fades its dot, whatever fades of its own are played before and after."""
+    view = P.LiveRange((-3, 3), (.5, 1.5))
+    ax = P.Axes(x_range=view, y_range=(-4, 4), within=P.Area(-6., -3.4, 6., 3.4), numbers=True)
+    curve = ax.plot(CURVES["cubic"])
+    dot = P.Dot(ax.i2gp(-1, curve), key="dot")
+    names = P.CurveLabels({dot: word("max")}, within=ax)
+    s = scene_of(ax, curve, dot)
+    s.play(P.Add(names) if how == "added" else P.FadeIn(names))
+    if how == "with the zoom":
+        s.play(view.to(1), P.FadeOut(names, dot))  # (a fade played meanwhile takes the place of the plot's)
+    else:
+        s.play(view.to(1))
+        s.play(view.to(0), *([P.FadeOut(names)] if how == "after it" else []))
+    ev = _run(s, tmp_path, pld_ir)
+    much = [[float.fromhex(ev.node(k, f)["opacity"]) * ev.visible(k, f) for k in ("max", "dot")] for f in range(len(ev.frames))]
+    assert all(name <= point + 1e-9 for name, point in much) and max(name for name, _ in much) > .9
+    assert how == "after it" or all(abs(name - point) < 1e-9 for name, point in much[30 if how == "with the zoom" else 0:])
+
+
 HOW = {"in one play": lambda a, b: [a, b], "in a group": lambda a, b: [P.AnimationGroup(a, b)],
        "one after another": lambda a, b: [P.LaggedStart(a, b, lag_ratio=.4)]}
 

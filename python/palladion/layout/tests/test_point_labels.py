@@ -159,6 +159,9 @@ FILMS = {
     "succession": lambda s, a, b: [s.play(P.Succession(P.FadeIn(a), P.FadeOut(a), P.FadeIn(b), P.FadeIn(a))), s.play(P.FadeOut(a, b))],
     "group": lambda s, a, b: [s.play(P.Create(P.VGroup(a, b))), s.play(P.Uncreate(b)), s.play(P.Indicate(a)), s.play(P.FadeOut(a))],
     "letters": lambda s, a, b: [s.play(P.FadeIn(a)), s.play(P.FadeOut(a)), s.wait(.2), s.play(P.FadeIn(a[0])), s.play(P.FadeOut(a[0]))],
+    "at once": lambda s, a, b: [s.wait(.2), s.play(P.Add(a)), s.wait(.3), s.play(P.FadeOut(a, run_time=0)), s.play(P.FadeIn(b)),
+                                s.play(P.Add(a)), s.wait(.2)],
+    "nested": lambda s, a, b: [s.play(P.AnimationGroup(P.Succession(P.FadeIn(a), P.FadeOut(a)), P.FadeIn(b, run_time=3))), s.wait(.2)],
     "never off": lambda s, a, b: [s.play(P.FadeIn(a)), s.play(a.animate.set_opacity(.5)), s.play(P.FadeIn(b))],
 }
 
