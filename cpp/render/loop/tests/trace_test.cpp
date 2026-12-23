@@ -2380,6 +2380,7 @@ struct Held {
   std::mutex m;
   std::map<JobId, std::set<std::string>> needs;  // the labels a job's frames had to wait for
   std::shared_ptr<const graph::Pipelines> warmed;
+  std::vector<std::shared_ptr<const graph::Pipelines>> begun;  // the last of them to go waits for the creations it holds
   Held() {
     r.engine.reset();
     EngineOptions o;
@@ -2407,6 +2408,7 @@ struct Held {
     std::string e;
     auto set = graph::Pipelines::begin(*r.w.snapshot(), device, base, &e, 2);
     EXPECT_TRUE(set) << e;
+    begun.push_back(set);
     return set;
   }
   std::shared_ptr<TestSink> add(JobId id, std::shared_ptr<const graph::Pipelines> pipelines) {

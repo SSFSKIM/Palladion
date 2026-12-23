@@ -876,9 +876,9 @@ struct Executable {
   /// names, or any of the group), must carry the layer's noContract mark (fusion's fourth condition, checked when the
   /// form is registered), but for one that both run: see FusedForm.
   std::vector<std::shared_ptr<const gpu::ShaderModule>> modules;
-  /// Every pipeline its record callbacks use, each from one of `modules` (checked when it is registered). They are made
-  /// by an Owner when the implementation is warmed on a device (Pipelines::warm), never on the frame's path, and handed
-  /// to `record` in this order (RecordContext::pipelines).
+  /// Every pipeline its record callbacks use, each from one of `modules` (checked when it is registered). An Owner has
+  /// them made for a device, before its frames or beside them (Pipelines::warm, begin), and they are handed to `record`
+  /// in this order (RecordContext::pipelines).
   std::vector<std::variant<gpu::ComputePipelineDesc, gpu::RenderPipelineDesc>> pipelines;
   /// Those of `pipelines`, by index, that nearly every frame of its sort uses. Only an order: a set that is made beside its
   /// frames (Pipelines::begin) starts with them, before any frame has asked for one. None said: none of them is.
