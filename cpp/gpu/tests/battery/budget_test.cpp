@@ -319,6 +319,13 @@ TEST(Budget, TwoFramesThatFillABudgetAndBothGrowTheYoungerIsRefusedAndTheElderGr
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
+// A product's bytes let go beside work in flight are kept for the next product, not freed: a lowered limit sends them to
+// their free, which these cases are about.
+void giveBackKept(Budget& b) {
+    const uint64_t limit = b.limit();
+    b.setLimit(1), b.setLimit(limit);
+}
+
 // Memory an owner drops is released by the reclaim step that frees it, not held for a submission that may never come
 // (Metal: what leaves the residency set, item G). With nothing in flight, the step that commits the removal releases
 // it; with a submission in flight, that submission's completion does. No later submission is made in either.
@@ -337,6 +344,7 @@ TEST(Budget, MemoryDroppedIsReleasedWithoutALaterSubmission) {
     ASSERT_EQ(p->state(), ProductState::Empty) << p->refusal();
     p.reset();
     ASSERT_TRUE(d->reclaim());
+    EXPECT_EQ(d->outstanding().spareRanges, 0u) << "kept: the case says nothing of its release";
     EXPECT_EQ(testkit::removalsHeld(*d), 0u) << "dropped with nothing in flight, and held after the reclaim step";
     auto again = d->product(d->derivedBudget(), {bytes}, "again");
     EXPECT_EQ(again->state(), ProductState::Empty) << again->refusal();
@@ -347,7 +355,9 @@ TEST(Budget, MemoryDroppedIsReleasedWithoutALaterSubmission) {
     const Busy busy = submitBusy(*d, *write, 1u << 16, 2000);
     ASSERT_NE(busy.serial, 0u);
     q.reset();
+    giveBackKept(d->derivedBudget());
     ASSERT_TRUE(d->reclaim());
+    EXPECT_EQ(d->outstanding().spareRanges, 0u) << "kept: the case says nothing of its release";
     d->wait(busy.serial);
     const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
     while (testkit::removalsHeld(*d) && std::chrono::steady_clock::now() < until)
@@ -405,6 +415,7 @@ TEST(Budget, MemoryDroppedUnderWorkInFlightIsHeldUntilItEndsThenAWaiterIsCalled)
     ASSERT_NE(second.serial, 0u);
     const uint64_t retired0 = testkit::reclaim(*d).retired;
     p.reset();
+    giveBackKept(d->derivedBudget());
     ASSERT_TRUE(d->reclaim());
     EXPECT_GT(testkit::reclaim(*d).retired, retired0) << "dropped under work in flight, and counted freed at once";
     EXPECT_GT(testkit::removalsHeld(*d), 0u);

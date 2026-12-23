@@ -29,3 +29,8 @@ fix = "Leave it out. Directional and environment lights are drawn, and surfaces 
 severity = "warning"
 summary = "The scene's lamps cast shadows, and the renderer that made this picture draws none: only the frame loop does, on a GPU that traces rays. A film of the scene made there shows the shadows that are missing here."
 fix = "Judge the light on a picture from the Linux render host. A scene that is to look the same everywhere states casts_shadows=False on its lamps."
+
+[SOLID_INVALID]
+severity = "error"
+summary = "A ready-made solid, or the 3D camera, was given a size, a direction or a value it cannot have: a length of 0 or less, a direction without a length, a line whose ends are one point, or a value that changes where only a number can stand. The message names it as it was written."
+fix = "Give the length, direction or number the message asks for; to change a size that has to be a number, animate the scale of the whole object."
