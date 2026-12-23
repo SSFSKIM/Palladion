@@ -255,13 +255,13 @@ def outside_of(owner) -> list | None:
     from palladion.timeline.presence import _read_targets, _stated_exprs
 
     extras = _beside(owner)
-    exprs, stack, seen, walked, out = [], [owner.node], set(), set(), []
+    exprs, stack, seen, out = [], [owner.node], set(), []
     while stack:
         n = stack.pop()
         exprs += _stated_exprs(n)
         stack += [c for c in n.children if id(c) not in extras]
     while exprs:
-        found, exprs = _read_targets(exprs, walked), []
+        found, exprs = _read_targets(exprs), []
         for t in found:
             if t.channel != "property":
                 return None
