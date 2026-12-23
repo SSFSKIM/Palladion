@@ -331,7 +331,7 @@ void cost<let KINDS : uint, let LOBE : bool>(uint2 pixel) {
     }
     float3 sum = 0.0;
     for (uint j = 0; j < gCost.lampCount; ++j) sum += lampLight<KINDS>(s, lobe, gCost.lamps[j]).total();
-    gCost.pixels[pixel.y * gCost.extent.x + pixel.x] = uint2(f32tof16(sum.x) | f32tof16(sum.y) << 16, f32tof16(sum.z) | 0x3C000000u);
+    gCost.pixels[pixel.y * gCost.extent.x + pixel.x] = uint2(f2h(sum.x) | f2h(sum.y) << 16, f2h(sum.z) | 0x3C000000u);
 }
 [shader("compute")] [numthreads(8, 8, 1)]
 void csCostDirectional(uint3 id : SV_DispatchThreadID) { cost<1u << kLampDirectional, false>(id.xy); }
