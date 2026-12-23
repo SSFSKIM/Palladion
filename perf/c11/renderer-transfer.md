@@ -53,9 +53,10 @@ each group:
   `cube_shell`, 216 glass cubes: 1.6× and 1.09×. Other solids and glass
   (`classroom`, `volume`, `expr_surface`, `tetrahedron`) gain 1.8 to 2.1× at
   1080p and 1.4 to 2.0× at 4K.
-- In frames a second of the whole command the slowest at 1080p are
-  `tangent_zoom` (502), `cube_shell` (526) and `physics` (575); at 4K
-  `cube_shell` (149), `tangent_zoom` (297) and `physics` (304).
+- In frames a second of the whole command the slowest by far is `raindrop`: 112
+  at 1080p and 103 at 4K. Next come `tangent_zoom` (502), `cube_shell` (526)
+  and `physics` (575) at 1080p, and `cube_shell` (149), `tangent_zoom` (297)
+  and `physics` (304) at 4K.
 - **Illustration gains most.** `illustration` is 15 and 13 times as fast,
   but that is six seconds with a fifth held and no path reshaped. One raindrop
   has 1,700 paths in view, two in five of them reshaped from frame to frame,
@@ -73,9 +74,8 @@ each group:
 | One raindrop | 1 | 121.6 | 21.0 | 5.8× | 5.8× | 150.7 | 22.5 | 6.7× | 6.7× |
 
 A daemon's first video costs both renderers about half a second more than a
-later one, so short videos gain less. In no shot is the new renderer slower in both blocks. The
-nearest to it is `cube_shell`, 2% slower at 1080p and 7% at 4K on average,
-with blocks further apart than that. This takes the pipelines a daemon
+later one, so short videos gain less. **One shot's first video is slower with the
+new renderer:** `cube_shell`, by 2% at 1080p and 7% at 4K, in both blocks. This takes the pipelines a daemon
 keeps on disk: compiling all of them, once for a machine and a build, adds
 up to 0.6 s more.
 

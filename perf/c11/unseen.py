@@ -26,7 +26,7 @@ def draw(tree, used=()):
     """The topics for a frozen tree: ordered by a hash of its commit, so that nobody knows or chooses them before it is frozen.
     `used` names those of earlier sets."""
     require(re.fullmatch("[0-9a-f]{40}", tree), "a whole commit")
-    taken = {s[1][0] for s in suite.SHOTS.values()} | set(used)
+    taken = {s[1] for s in suite.SHOTS.values()} | set(used)
 
     def order(names):
         return [n for n in sorted(names, key=lambda n: sha256(f"c11-unseen-v1/{tree}/{n}".encode()).digest()) if n not in taken]

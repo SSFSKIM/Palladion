@@ -56,11 +56,11 @@ made afterwards, among the untouched.
 
 ## With 3D in them
 
-**The 3D in the new renderer is the old one's, to one code of 255. Where a
-shot has flat text or plots over it, the two differ by up to 16 codes in a
-pixel, as their 2D passes do.** 3D has no exact picture here, so this compares
-the two with each other: every frame of the library's five such shots, not
-held out, from lossless files.
+**The two shots that are all 3D are the same from both renderers, to one code of
+255. The three that also have flat text or plots differ by up to 16 codes in a
+pixel.** 3D has no exact picture here, so this compares the two with each
+other: every frame of the library's five such shots, not held out, from
+lossless files.
 
 | Least PSNR of a frame, worst pixel | Frames | 1080p | 4K |
 |---|---:|---:|---:|
@@ -70,8 +70,9 @@ held out, from lossless files.
 | `foundation_seams`, a formula on a card in the scene | 1,696 | 69.5 dB, 12 codes | 74.4 dB, 9 codes |
 | `volume`, a see-through solid and equations | 1,103 | 68.5 dB, 11 codes | 75.1 dB, 16 codes |
 
-So nothing was lost by changing renderers. Whether the 3D itself is right, or
-good to look at, this can't say. [Record](renderer-solids.json): a tree of the
+The 2D passes differ by as much on flat shots, so the text is the likely cause in
+the three, but where the pixels lie wasn't recorded. Whether the 3D itself is
+right, or good to look at, this can't say. [Record](renderer-solids.json): a tree of the
 forty-seventh landing (`e836f9172`), 2026-12-23, NVIDIA L4, 8 bits, one shutter
 step.
 

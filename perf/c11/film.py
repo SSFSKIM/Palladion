@@ -345,19 +345,16 @@ COLUMNS = {"old renderer, one scene": ("old", "film"), "46th landing": ("46th", 
 def seconds(rows, *names):
     """What an edit of each kind took, in the page's order."""
     edits = [rows[f"edit-{s}"]["wall_s"] for s in SHOTS]
-    found = dict(first=rows["first"]["wall_s"], median=median(edits), quickest=min(edits), slowest=max(edits),
+    found = dict(first=rows["first"]["wall_s"], whole=rows["whole"]["wall_s"], median=median(edits), quickest=min(edits), slowest=max(edits),
                  **{k: rows[k]["wall_s"] for k in ("longer", "words", "again") if k in rows})
     return [found.get(n) for n in names]
 
 
-def parts(rows, name=None):
-    """Where a command's seconds went, by the reports of its jobs: one row's, or the median over the eleven edits, each part
-    for itself. Shots that are built side by side count as the longest of them."""
-    of = [rows[name]] if name else [rows[f"edit-{s}"] for s in SHOTS]
-    split = [dict(script=r["built_s"] if r.get("built_s") else r["script_s"] + r["build_s"], plan=r["plan_s"], draw=r["draw_s"],
-                  sound=r["sound_s"], join=r["join_s"]) for r in of]
-    for r, s in zip(of, split):
-        s["rest"] = r["wall_s"] - sum(s.values())
+def parts(rows):
+    """Where an edit's seconds went, by the reports of its jobs: medians over the eleven, each part for itself."""
+    split = [dict(plan=r["plan_s"], draw=r["draw_s"], join=r["join_s"]) for r in (rows[f"edit-{s}"] for s in SHOTS)]
+    for s, shot in zip(split, SHOTS):  # nothing reports how long an author's script runs; no other job is in an edit of a picture
+        s["python"] = rows[f"edit-{shot}"]["wall_s"] - sum(s.values())
     return {k: median(s[k] for s in split) for k in split[0]}
 
 
@@ -370,14 +367,13 @@ def tables(record):
     for size, title in zip(PRESETS, ("1080p", "4K"), strict=True):
         at = {c: record[landing][kind][size]["rows"] for c, (landing, kind) in COLUMNS.items()}
         out += ["", f"| Seconds, {title} | " + " | ".join(COLUMNS) + " |", "|---"+"|---:"*len(COLUMNS)+"|"]
-        for name, label in dict(first="from nothing", median="one shot's picture edited, median of the eleven", quickest="the quickest of them",
+        for name, label in dict(first="from nothing", whole="again from nothing, one shot edited (`--no-cache`)", median="one shot's picture edited, median of the eleven", quickest="the quickest of them",
                                 slowest="the slowest", longer="one shot a second longer", words="one line spoken in other words",
                                 again="nothing changed").items():
             out.append(line(label, [seconds(rows, name)[0] for rows in at.values()]))
     at = {c: parts(record[landing][kind]["1920x1080"]["rows"]) for c, (landing, kind) in COLUMNS.items()}
     out += ["", "| Seconds of an edit, 1080p | " + " | ".join(COLUMNS) + " |", "|---"+"|---:"*len(COLUMNS)+"|"]
-    for name, label in dict(script="the scripts, compiled and built", plan="chunk plan", draw="draw and encode", join="join",
-                            rest="Python's start and exit, and what no job reports").items():
+    for name, label in dict(python="the scripts: Python, the shots, their packages", plan="chunk plan", draw="draw and encode", join="join").items():
         out.append(line(label, [p[name] for p in at.values()]))
     return out[1:]
 

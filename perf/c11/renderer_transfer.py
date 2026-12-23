@@ -19,6 +19,7 @@ GROUPS = ("tuned", "untouched", "3D and mixed", "examples", "held out")
 # Untouched too, but made afterwards to test what `illustration` showed, and longer than the other fourteen together: a row of its own.
 RAINDROP = "one raindrop"
 RENDERERS = dict(today="the renderer before", default="the new one")
+DREW = dict(today="present", default="loop")  # what each row's own report must say
 TURNS = ("again", "first")  # a video from a daemon that has made one, and its first
 
 
@@ -36,6 +37,7 @@ def pack(reports):
     cpp/media/tests/loop_time.py's rows."""
     out = defaultdict(dict)
     for r in (r for report in reports for r in report["rows"]):
+        evidence.require(r["refused"] == 0 and r["renderer"] == DREW[r["path"]], f"{r['package']}: {r['path']} was drawn by {r['renderer']}")
         shot = out[r["preset"]].setdefault(r["package"], dict(frames=r["frames"], drawn=r["drawn"], seconds={}))
         shot["seconds"].setdefault(r["path"], {}).setdefault(r["turn"], []).append(round(r["wall"], 3))
     for shots in out.values():
@@ -54,8 +56,8 @@ def score(shots, turn):
             total = {p: sum(mean(s[p][turn]) for s in mine.values()) for p in RENDERERS}
             out[g] = dict(shots=len(mine), seconds=total, lead={p: total["today"]/total[p] for p in RENDERERS},
                           median={p: median(mean(s["today"][turn])/mean(s[p][turn]) for s in mine.values()) for p in RENDERERS},
-                          # by every pair of blocks, or it is undecided
-                          slower={p: sorted(n for n, s in mine.items() if min(s[p][turn]) > max(s["today"][turn])) for p in RENDERERS})
+                          # in every block, whose two were timed one after the other; or it is undecided
+                          slower={p: sorted(n for n, s in mine.items() if all(b > a for a, b in zip(s["today"][turn], s[p][turn]))) for p in RENDERERS})
     return out
 
 

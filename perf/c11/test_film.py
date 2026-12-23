@@ -60,9 +60,14 @@ def test_the_recorded_files_are_the_pages():
     said = " ".join(page.replace("*", "").split())
     def whole(landing, kind, *names):
         return [round(x, 1 if x < 9.5 else None) for x in film.seconds(record[landing][kind]["1920x1080"]["rows"], *names)]
-    assert "takes {} s from its scripts to a finished 1080p file, and {} s after an edit".format(*whole("47th", "list", "first", "median")) in said
+    assert "takes {} to {} s from its scripts to a finished 1080p file, and {} s after an edit".format(*whole("47th", "list", "first", "whole", "median")) in said
     assert "it took {} s and {} s. So".format(*whole("old", "film", "first", "median")) in said
-    assert "one long scene it takes {} s, and {} after an edit".format(*whole("47th", "film", "first", "median")) in said
+    assert "one long scene it takes {} to {} s, and {} after an edit".format(*whole("47th", "film", "whole", "first", "median")) in said
+    takes = record["47th"]["list"]["3840x2160"]["takes"]
+    edits = [median(takes[f"edit-{s}"][i] for s in film.SHOTS) for i in range(3)]
+    assert "{:.1f} to {:.1f} s from nothing, {:.1f} to {:.1f} for the median edit".format(min(takes["first"]), max(takes["first"]), min(edits), max(edits)) in said
+    shares = {size: [r["draw_s"]/r["wall_s"] for r in (record["47th"]["list"][size]["rows"][f"edit-{s}"] for s in film.SHOTS) if r["rendered"] > 1000] for size in film.PRESETS}
+    assert len(shares["1920x1080"]) == 4 and .22 < min(shares["1920x1080"]) and max(shares["1920x1080"]) < .31 and round(max(shares["3840x2160"]), 1) == .4
     def alone(landing):
         rows = record[landing]["alone"]["1920x1080"]["rows"]
         return round(sum(rows[f"first-{s}"]["wall_s"] for s in film.SHOTS)), round(median(rows[f"edit-{s}"]["wall_s"] for s in film.SHOTS), 1)

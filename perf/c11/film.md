@@ -1,10 +1,10 @@
 # One long video of real shots
 
-**An eleven-minute video takes 16 s from its scripts to a finished 1080p
+**An eleven-minute video takes 16 to 18 s from its scripts to a finished 1080p
 file, and 4.7 s after an edit to one of its eleven shots. Before the
 [forty-sixth landing](#on-the-new-renderer) it took 229 s and 49 s.** So it is
 when the film is written as a list of shots, each a scene of its own. As one
-long scene it takes 21 s, and 10 after an edit.
+long scene it takes 20 to 21 s, and 10 after an edit.
 
 [`film.py`](film.py) puts eleven of the library's 2D shots into one
 narrated scene, one after another: 20,271 frames at 30 fps, 11.3
@@ -27,6 +27,7 @@ of Python to its exit, with the video, its sound and its captions in place.
 | Seconds, 1080p | old renderer, one scene | 46th landing | 47th | 47th, a list of shots |
 |---|---:|---:|---:|---:|
 | from nothing | 229.1 | 29.9 | 21.0 | 16.1 |
+| again from nothing, one shot edited (`--no-cache`) | 231.9 | 28.7 | 20.1 | 17.9 |
 | one shot's picture edited, median of the eleven | 48.9 | 13.3 | 9.8 | 4.7 |
 | the quickest of them | 43.6 | 12.8 | 9.3 | 4.2 |
 | the slowest | 68.2 | 14.9 | 11.2 | 6.4 |
@@ -37,6 +38,7 @@ of Python to its exit, with the video, its sound and its captions in place.
 | Seconds, 4K | old renderer, one scene | 46th landing | 47th | 47th, a list of shots |
 |---|---:|---:|---:|---:|
 | from nothing | 266.4 | 42.8 | 29.8 | 24.4 |
+| again from nothing, one shot edited (`--no-cache`) | 260.9 | 42.3 | 28.4 | 25.0 |
 | one shot's picture edited, median of the eleven | 50.0 | 14.2 | 10.6 | 6.0 |
 | the quickest of them | 43.7 | 13.3 | 10.1 | 5.1 |
 | the slowest | 71.6 | 17.5 | 13.1 | 9.3 |
@@ -46,28 +48,36 @@ of Python to its exit, with the video, its sound and its captions in place.
 
 [Record](film-files.json), and the commit of each sitting in it: an NVIDIA L4
 host with 16 CPUs, hardware HEVC, a warm daemon, 2026-12-22 and 23. One take of
-each row; the list's at 4K, taken while others built programs on the host, are the
-quickest of three. The old renderer's are from before the forty-sixth landing. The
+each row. The list's at 4K, taken while others built programs on the host, are the
+quickest of three (all in the record: 24.4 to 27.9 s from nothing, 6.0 to 7.0 for the
+median edit). The old renderer's are from before the forty-sixth landing. The
 47th's are from its branch, not from the landing itself.
 
-- **The list saves 5 s,** at every edit and from nothing. 3.8 of them are time that no
-  job of the one long scene reports.
+- **The list saves 5 s at every edit** and 2 to 5 s from nothing: it runs the shots'
+  scripts side by side, and the one scene runs them one after another.
 - **An edit that touches the sound costs 3 s more:** the film's loudness is measured
   over the whole of it, so all of its sound is mixed and encoded again.
-- **4K costs little more after an edit** and half as much again from nothing.
-- **The renderer is no longer what an author waits for.** After the median edit it
-  draws and encodes for 0.3 s of 4.7:
+- **4K adds 1.3 s to the list's median edit,** 3 to the slowest, and half as much
+  again from nothing.
+- **After most edits the renderer isn't what an author waits for.** At the median it
+  draws and encodes for 0.3 s of 4.7. For the four shots whose edit changes a
+  thousand pictures or more it is about a quarter of the wait, and at 4K up to two fifths:
 
 | Seconds of an edit, 1080p | old renderer, one scene | 46th landing | 47th | 47th, a list of shots |
 |---|---:|---:|---:|---:|
-| the scripts, compiled and built | 10.4 | 3.9 | 2.4 | 1.7 |
+| the scripts: Python, the shots, their packages | 16.9 | 8.6 | 7.4 | 2.8 |
 | chunk plan | 21.5 | 1.7 | 0.8 | 0.2 |
 | draw and encode | 9.4 | 1.8 | 0.4 | 0.3 |
 | join | 1.2 | 1.1 | 1.1 | 1.2 |
-| Python's start and exit, and what no job reports | 6.5 | 4.7 | 4.9 | 1.1 |
 
 A row is a median of its own over the eleven edits, so they don't add up
-exactly. Shots built side by side count as the longest of them.
+exactly.
+
+**The rest is Python.** A profile of the unchanged film (`py-spy`, the same host
+and build): the one scene spends 3.9 s running the shots' scripts, 2.0 compiling what
+they made, 0.7 in the build job, 0.3 importing the SDK. The list imports it in 0.6 s
+and then waits 2.1 for its shots, of which the longest decides: `squeeze`, whatever
+was edited, whose script alone runs for 1.3 s.
 
 **One by one, the shots took 82 s from nothing and 4.5 s after an edit on the
 old renderer, and 30 s and 1.8 s at the forty-sixth landing** (medians, 1080p,
@@ -178,7 +188,7 @@ half a frame earlier.
 - C7 tunes its chunk plan on this film (from 2026-12-22), C12 its
   description of a frame, and the SDK its compile. So by [Phase 1's
   rule](unseen.md) it shows what changed and closes nothing.
-- One take of each file on one shared-use host, booked for the run.
+- One shared-use host, with the GPU booked for the run and not the processors.
 
 ## Replay
 
