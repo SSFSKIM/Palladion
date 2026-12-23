@@ -16,7 +16,7 @@ Version 2.1.5, unmodified:
 
 Why these. Every letter of theirs is as wide as Arial's and Times New Roman's,
 the two families most files name, so a label drawn beside its line or into its
-box stays there (Noto Sans is about 6% wider than Arial). Files made on Linux
+box stays there (Noto Sans is 6 to 8% wider than Arial). Files made on Linux
 name them themselves. Only the SVG import uses them (src/svg/fonts.rs); the
 typesetting library's faces are in rust/palladion_typeset/fonts.
 
