@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <exception>
 #include <functional>
 #include <list>
@@ -24,7 +25,9 @@ namespace palladion::daemon::jobs::detail {
 namespace {
 
 // Its bound is a thirty-second of the host's memory, from half a gigabyte to four: a film's shots beside a few authors'
-// scenes. A heavy flat scene of 15,000 nodes holds some 230 MB, a lesson's shot some 10.
+// scenes. A heavy flat scene of 15,000 nodes holds some 230 MB, a lesson's shot some 10. Once nobody has asked for one in
+// ten minutes, it keeps 256 MB of them.
+std::atomic<std::chrono::steady_clock::duration> scenes_asked{};  // when one was last
 scene::SceneCache& scenes() {
   static scene::SceneCache& cache = []() -> scene::SceneCache& {
     const std::size_t memory = std::size_t(sysconf(_SC_PHYS_PAGES)) * std::size_t(sysconf(_SC_PAGESIZE));
@@ -36,12 +39,18 @@ scene::SceneCache& scenes() {
         ir::Diagnostics said;
         made.open(next, said);
       });
+    // The process's end does not wait for it, and destroys nothing it reads.
+    std::thread([&made] {
+      constexpr auto kIdle = std::chrono::minutes(10);
+      for (;;) {
+        std::this_thread::sleep_for(kIdle);
+        if (std::chrono::steady_clock::now().time_since_epoch() - scenes_asked.load() >= kIdle) made.trim(std::size_t(256) << 20);
+      }
+    }).detach();
     return made;
   }();
   return cache;
 }
-
-std::atomic<std::chrono::steady_clock::duration> scenes_asked{};  // when one was last
 
 std::shared_ptr<const scene::OpenedScene> opened(const std::shared_ptr<const eval::OpenedPackage>& package, ir::Diagnostics& d) {
   scenes_asked = std::chrono::steady_clock::now().time_since_epoch();
@@ -70,11 +79,6 @@ std::shared_ptr<const scene::OpenedScene> opened_scene(const PackageFile& file) 
   if (package && package->container().package_hash != file.hash)
     throw JobError("the package at " + file.path.string() + " is another one than its video was planned from");
   return opened(package, d);
-}
-
-void rest_scenes(std::chrono::steady_clock::duration idle) {
-  constexpr std::size_t kIdleBytes = std::size_t(256) << 20;  // the last scene, unless it is a very large one, or a short film's
-  if (std::chrono::steady_clock::now().time_since_epoch() - scenes_asked.load() >= idle) scenes().trim(kIdleBytes);
 }
 
 Shown shown_by(const scene::FrameDescription& d) {

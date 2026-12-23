@@ -2,7 +2,6 @@
 // it has planned. For chunks.cpp on both paths, and for pictures_loop.cpp.
 #pragma once
 #include <array>
-#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -31,8 +30,6 @@ struct PackageFile {
 };
 // The same from there. JobError too where it is not open and the file is another package's by now.
 std::shared_ptr<const scene::OpenedScene> opened_scene(const PackageFile&);
-// Where nobody has asked for a scene for so long, keeps a small part of them (loop_request.cpp, rest).
-void rest_scenes(std::chrono::steady_clock::duration idle);
 
 struct Shown {
   // The description's digest. Frames share one when their pictures are the same; their snapshots then differ at most in

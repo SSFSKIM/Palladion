@@ -10,7 +10,6 @@
 #include <thread>
 #include <utility>
 
-#include "frame_keys.h"
 #include "loop_seam.h"
 #include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/render/coverage2d/frame_data.h"
@@ -86,7 +85,6 @@ void rest(LoopGpu& g) {
   for (auto next = kIdle;;) {
     std::this_thread::sleep_for(next);
     next = kIdle;
-    rest_scenes(kIdle);
     if (!g.presence.try_alone(false)) continue;
     const std::shared_ptr<void> over(nullptr, [&](void*) { g.presence.over(); });
     if (g.last_request == std::chrono::steady_clock::time_point{}) continue;

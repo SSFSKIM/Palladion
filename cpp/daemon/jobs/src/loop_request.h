@@ -6,7 +6,8 @@
 // and so do the pipelines, the strokes' outlines, the encoders' host and the last video's encoders. While a job runs,
 // nothing but the engine allocates on the device: what a sink needs is made before its job is added, and where the device
 // has no room for that, the engine lets go of all that nobody reads (LoopRequest::let_go). It does the same after a while
-// in which nobody asked, and then the encoders go too, and the opened scenes down to 256 MB (loop_request.cpp, rest).
+// in which nobody asked, and then the encoders go too (loop_request.cpp, rest). The opened scenes are kept beside it
+// (frame_keys.cpp, scenes).
 #pragma once
 #include <array>
 #include <atomic>
