@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstring>
 #include <ctime>
@@ -360,6 +361,8 @@ struct Decision {
   std::string what;
   bool overflow = false;  // its judged readbacks report a pool that overflowed
   std::uint32_t scale = 1;  // an overflow's words scaled by this (a later retry that needs more again)
+  // Or what its pools were found to use, and what they held: a clean frame says what it needed, too.
+  std::uint32_t used = 0, held = 0;
 };
 
 class Gpu {
@@ -408,6 +411,9 @@ class Gpu {
           std::memset(b.data(), 0, b.size());
           if (d.overflow && b.size() >= sizeof(gpu::BumpCounterWords)) {
             const gpu::BumpCounterWords w{1024 * d.scale, 256, 64 * d.scale, 0};  // used past its capacity, more refused
+            std::memcpy(b.data(), &w, sizeof w);
+          } else if (d.used && b.size() >= sizeof(gpu::BumpCounterWords)) {
+            const gpu::BumpCounterWords w{d.used, d.held, 0, 0};
             std::memcpy(b.data(), &w, sizeof w);
           }
         }
@@ -2654,6 +2660,7 @@ struct ShotRig {
   struct Asked {  // the capacities of a view as it was sized
     std::optional<std::uint64_t> nodes, store;
     bool demanded = false;  // by its own frame, not learned from another
+    std::uint32_t pos = 0;
   };
   std::mutex m;
   std::vector<Made> made;
@@ -2686,7 +2693,7 @@ struct ShotRig {
             w.onWalk(test::position_of(regions::FrameContext::from(c.frame)));
           {
             std::lock_guard l(w.m);
-            w.asked.push_back({c.learned[0], c.learned[1], c.demanded(0)});
+            w.asked.push_back({c.learned[0], c.learned[1], c.demanded(0), test::position_of(regions::FrameContext::from(c.frame))});
           }
           if (c.learned[0].value_or(0) <= w.mostNodes) return inner(c);
           graph::Sizes s;
@@ -3170,6 +3177,55 @@ TEST(TraceLoop, ALearnedSizeIsAskedForWithRoomToSpare) {
   }
   EXPECT_FALSE(keys[0].empty());
   EXPECT_EQ(keys[0], keys[1]);
+}
+
+// A shot whose frames need more and more, with a window far wider than its memory: a frame is sized long before it gets
+// memory, when far less was known. In its turn it is made again at what frames have needed since, so none is drawn twice
+// but the first, which had only a guess. Where nothing more was needed, no instance is made again.
+TEST(TraceLoop, AFrameIsSizedWhenItsTurnForMemoryComes) {
+  constexpr std::uint32_t kPositions = 30;
+  const auto run = [&](double rise, std::uint64_t memory, std::uint32_t window = 12) {
+    gpu::DeviceOptions device;
+    device.budgets.frame = memory;
+    auto w = std::make_unique<ShotRig>(false, device);
+    w->r.gpu->decide = [&w = *w, rise](const std::vector<SubmittedSegment>& segs) {
+      const std::uint32_t pos = segs.front().pos;
+      Decision d;
+      d.used = std::uint32_t(100'000 * std::pow(rise, pos));
+      std::lock_guard l(w.m);
+      for (const ShotRig::Asked& a : w.asked)
+        if (a.pos == pos) d.held = std::uint32_t(std::min(a.nodes.value_or(1024), a.store.value_or(1024)));
+      return d;
+    };
+    const auto sink = w->add(1, Class::Master, 4, kPositions, window, kMoving, kMoving);
+    w->delivered(1, *sink, kPositions);
+    return w;
+  };
+  const auto redrawn = [](ShotRig& w) {
+    std::vector<std::uint32_t> at;
+    for (const ShotRig::Made& x : w.of(1))
+      if (x.retry) at.push_back(x.pos);
+    return at;
+  };
+  const auto resizes = [](ShotRig& w) {
+    std::uint64_t n = 0;
+    w.r.engine->read([&](const Core& c) { n = counters(c).resizes; });
+    return n;
+  };
+  const std::vector<std::uint32_t> first{0};
+  const auto still = run(1, 0);
+  EXPECT_EQ(redrawn(*still), first);
+  EXPECT_EQ(resizes(*still), 0u);
+  EXPECT_EQ(still->of(1).size(), kPositions + 1);
+  const std::uint64_t charge = still->of(1).back().charge;
+  for (const auto& [rise, window] : {std::pair{1.06, 3u}, {1.012, 12u}}) {
+    std::string at;
+    for (const std::uint32_t p : redrawn(*run(rise, 0, window))) at += " " + std::to_string(p);
+    std::printf("[trace] a need that climbs by %.1f%% a frame, window %u, room for all: drawn twice%s\n", 100 * (rise - 1), window, at.c_str());
+  }
+  const auto rising = run(1.012, 3 * charge);  // two of them, since the last needs 1.4 times the first's
+  EXPECT_EQ(redrawn(*rising), first);
+  EXPECT_GT(resizes(*rising), 0u);
 }
 
 // A frame that fits its limit without room to spare, and not with it, is made without: in the same attempt, still with
@@ -4990,7 +5046,9 @@ struct Reading {
       EXPECT_EQ(range->usage(), set->key(p).usage);
       const Made made = madeOf(set->key(p).content);
       EXPECT_EQ(range->bytes(), made.bytes);
-      if (staged) continue;  // the trace device makes no copy
+      const bool texture = set->layout(p).texture.format != gpu::Format::Undefined;
+      EXPECT_EQ(set->handle(p) != 0, texture);
+      if (staged || texture) continue;  // the trace device makes no copy
       for (std::uint64_t i = 0; i < made.bytes; ++i)
         if (range->cpu()[i] != madeByte(made, i)) {
           ADD_FAILURE() << "content " << made.id << " differs at " << i;
@@ -5281,6 +5339,27 @@ TEST(ResidentStore, TwoClientsInOneFrame) {
   EXPECT_THROW(other.engine->residents()->join(Parts{a, b}), std::invalid_argument);
 }
 
+// One client's contents are textures and the other's plain ranges, on a device that maps its resident memory: the textures
+// alone are staged, and each client reads its own handles from its own set (Reading::check).
+TEST(ResidentStore, TexturesBesidePlainRanges) {
+  Reading reading;
+  reading.second->texture = {gpu::Format::RGBA8Unorm, 16, 16, 1, 1, 1, gpu::kTexSampled};
+  const std::uint64_t bytes = gpu::textureBytes(reading.second->texture);
+  reading.besides = [&](std::uint32_t pos) { return std::vector<Made>{{4 + pos % 2, bytes}, {6, bytes}}; };
+  Rig r(0, 0, 3, 0, {}, false, {}, reading.options());
+  const auto sink = reading.add(r, 1, Class::Master, 8, 4, [](std::uint32_t) { return std::vector<Made>{{1, 1000}, {2, 256}}; });
+  ASSERT_TRUE(r.engine->wait(1, 30s));
+  ASSERT_EQ(r.engine->failure(1), Failure::None) << r.engine->failureText(1);
+  EXPECT_EQ(sink->committed().size(), 8u);
+  EXPECT_GE(reading.checked, 8u);
+  EXPECT_EQ(countersOf(r).rangeLoads, 5u);
+  ASSERT_TRUE(r.engine->settle(10s));
+  const ResidentSet& all = *reading.joined.at(0);
+  ASSERT_EQ(all.size(), 4u);
+  for (std::uint32_t p = 0; p < 4; ++p)  // a submission carried the staged ones
+    EXPECT_EQ(EngineTestPeer::resident(*r.engine, all, p)->uploadSerial() != 0, p >= 2) << "place " << p;
+}
+
 // What ends a job names the client's own content, whichever of the two it is: a loader that throws, and a set that the
 // budget never holds.
 TEST(ResidentStore, AJoinedSetNamesTheClientsContent) {
@@ -5329,6 +5408,51 @@ TEST(ResidentStore, SlowWritesShareTheThreads) {
   EXPECT_EQ(r.engine->failure(1), Failure::None) << r.engine->failureText(1);
   EXPECT_TRUE(together) << threads.size() << " threads wrote";
   EXPECT_EQ(countersOf(r).loadTasks, 4u);
+}
+
+// Frame 0's contents are known only when frame 1's are being written already: they go before what is left of frame 1's.
+TEST(ResidentStore, TheNearestFrameIsLoadedFirst) {
+  Reading reading;
+  reading.loader->writeNs = 2'000'000;  // a task each
+  std::mutex m;
+  std::condition_variable cv;
+  std::vector<std::uint64_t> writes;
+  bool open = false;
+  reading.loader->onWrite = [&](Made made) {
+    std::unique_lock l(m);
+    writes.push_back(made.id);
+    cv.notify_all();
+    // The first write keeps its thread to the end, so that one thread takes all the others, in the pool's order.
+    EXPECT_TRUE(cv.wait_for(l, 20s, [&] { return made.id == 11 ? writes.size() == 6 : open; }));
+  };
+  Rig r(0, 0, 0, 0, {}, false, {}, reading.options());
+  r.reopen([](EngineOptions& o) { o.poolThreads = 2, o.narrowStart = false; });
+  reading.add(r, 1, Class::Master, 2, 2, [&](std::uint32_t pos) {
+    if (pos) return contentsFrom(11, 4);
+    std::unique_lock l(m);
+    EXPECT_TRUE(cv.wait_for(l, 20s, [&] { return !writes.empty(); }));
+    return contentsFrom(1, 2);
+  });
+  // Asked for, and then queued: a step's tasks are queued before the next step.
+  EXPECT_TRUE(within(20s, [&] { return countersOf(r).loadTasks == 6; }));
+  const auto steps = [&] {
+    std::uint64_t n = 0;
+    r.engine->read([&](const Core& c) { n = c.processed(); });
+    return n;
+  };
+  const std::uint64_t asked = steps();
+  r.engine->sampleLoad(0);
+  EXPECT_TRUE(within(20s, [&] { return steps() > asked; }));
+  {
+    std::lock_guard l(m);
+    open = true;
+  }
+  cv.notify_all();
+  ASSERT_TRUE(r.engine->wait(1, 60s));
+  EXPECT_EQ(r.engine->failure(1), Failure::None) << r.engine->failureText(1);
+  ASSERT_EQ(writes.size(), 6u);
+  // It may take one more of frame 1's before frame 0's are queued.
+  EXPECT_EQ((std::set(writes.begin(), writes.begin() + 4)), (std::set<std::uint64_t>{11, 12, 1, 2}));
 }
 
 // What a frame costs, whatever its scene holds: a set that is there is one count to the core, and one lookup to the
