@@ -812,8 +812,11 @@ class VMobject(VectorFamily, Mobject):
         for i, c in enumerate(about):
             if not is_expr(c) and abs(c - middle[i]) <= 1e-12 * max(1.0, abs(middle[i])):
                 middle[i] = c  # the same place, but for rounding
+        middle[np.abs(middle) <= 1e-12 * max(1.0, float(np.abs(box).max()))] = 0.0
         if not tilts(L):
             middle[2] = 0.0  # a depth no turn in the picture's plane moves stays the points'
+            if not np.any(middle) and not np.any(P[:, 2]):  # there already
+                return
         P = P - middle
         P[np.abs(P[:, 2]) <= 1e-12, 2] = 0.0
         if tilts(L) and np.any(P[:, 2] != 0):  # turned in space by numbers before
@@ -939,7 +942,13 @@ class VMobject(VectorFamily, Mobject):
         last_h2, last_a2 = self._outline[-2:]
         last_tangent = last_a2 - last_h2
         handle1 = last_a2 + last_tangent
-        if handle2 is None:
+        if handle2 is None and (self._live or _objects(self._outline) or _objects(new_anchor)):
+            # the tangent turned half round about the way to the anchor, as the scene shows both
+            end, before = self._world_point(last_a2), self._world_point(last_h2)
+            way, tangent = as_point(points[0], "add_smooth_curve_to") - end, end - before
+            along = 2.0 * sum(a * b for a, b in zip(tangent, way)) / sum(a * a for a in way)
+            handle2 = self._local(point([p - (along * a - t) for p, a, t in zip(end + way, way, tangent)]))
+        elif handle2 is None:
             to_anchor_vect = new_anchor - last_a2
             new_tangent = mm.rotate_vector(last_tangent, C.PI, axis=to_anchor_vect)
             handle2 = new_anchor - new_tangent

@@ -80,7 +80,7 @@ def test_points_read_on_a_path_and_raise_when_assigned():
     sq = VMobject().set_points_as_corners([(0, 0, 0), (1, 0, 0)])
     assert np.array_equal(sq.points[0], (0, 0, 0))
     _raises(lambda: setattr(sq, "points", np.zeros((4, 3))), "path methods")
-    _raises(lambda: sq.set_points(np.zeros((4, 3))), "path methods")
+    assert not np.any(sq.set_points(np.zeros((4, 3))).points)
     _raises(lambda: setattr(VGroup(sq), "points", np.zeros((4, 3))), "path methods")
     _raises(lambda: VGroup(sq).points, "path methods")  # a collection has no path of its own
 

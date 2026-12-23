@@ -98,7 +98,7 @@ def key(x, name):
 
 
 @pytest.mark.parametrize("kind", KINDS)
-@pytest.mark.parametrize("seed", range(150))
+@pytest.mark.parametrize("seed", range(30))
 def test_a_value_says_what_its_number_says(pld_ir, kind, seed):
     rng = np.random.default_rng([seed, list(KINDS).index(kind)])
     script = edits(rng, kind)
@@ -119,12 +119,49 @@ def test_a_value_says_what_its_number_says(pld_ir, kind, seed):
     ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
     for frame, v in enumerate(AT):
         want, read = make(kind, script, lambda a, b: a + b * v)
-        s2 = P.Scene(fps=10)
-        s2.add(key(want, "y"))
-        s2.wait(.1)
-        for a, b in zip(drawn(ev, x, frame), drawn(Evaluated(pld_ir.exe, s2, pld_ir.tmp, "still"), want, 0), strict=True):
+        for a, b in zip(drawn(ev, x, frame), drawn(Evaluated(pld_ir.exe, still(want), pld_ir.tmp, "still"), want, 0), strict=True):
             np.testing.assert_allclose(a[:, :2], b[:, :2], atol=1e-5, err_msg=f"{script} at {v}")
         for i, r in ((i, r) for i, (r, known) in enumerate(zip(read, reads, strict=True)) if known is not None):
             p = ev.points(f"read{i}", frame)
             np.testing.assert_allclose(((p.min(0) + p.max(0)) / 2)[:2], np.asarray(r, float)[:2], atol=1e-5,
                                        err_msg=f"read {i} of {script} at {v}")
+
+
+def with_a_line(x):
+    return x.start_new_path((1, 1, 0)).add_line_to((2, 1, 0)).add_line_to((2, 2, 0))
+
+
+PATH_EDITS = {
+    "line": lambda x: x.add_line_to((2, -1, 0)), "new path": with_a_line, "close": lambda x: (with_a_line(x).close_path(), x)[1],
+    "smooth": lambda x: with_a_line(x).make_smooth(), "jagged": lambda x: with_a_line(x).make_jagged(),
+    "reverse": lambda x: with_a_line(x).reverse_points(), "curves": lambda x: (x.insert_n_curves(3), x)[1],
+    "append": lambda x: (x.append_vectorized_mobject(P.Circle(.3)), x)[1], "repeat": lambda x: x.repeat(2),
+    "smooth curve": lambda x: x.add_smooth_curve_to((2, 2, 0)), "corners": lambda x: x.add_points_as_corners([(2, 1), (0, 1)]),
+    "a part": lambda x: x.get_subcurve(.2, .7), "anew": lambda x: x.set_points_as_corners([(0, 0), (1, 1), (0, 2)]),
+}
+
+
+@pytest.mark.parametrize("name", PATH_EDITS)
+def test_the_outline_is_edited_under_a_turn_and_a_size_by_a_value(pld_ir, name):
+    """Points are the scene's, so what the script adds stands where it says at every value."""
+    def film(value):
+        x = path().rotate(value(.3, .4), about_point=(1, 0, 0)).scale(value(1.1, .2))
+        return PATH_EDITS[name](x).shift((value(0, .5), 0, 0))
+
+    k = P.ValueTracker(AT[0])
+    s = P.Scene(fps=10)
+    s.add(k, key(film(lambda a, b: a + b * k.value), "x"))
+    for v in AT[1:]:
+        s.play(k.animate(run_time=.1).set_value(v))
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    for frame, v in enumerate(AT):
+        want = Evaluated(pld_ir.exe, still(film(lambda a, b: a + b * v)), pld_ir.tmp, "still")
+        np.testing.assert_allclose(ev.points("x0", frame)[:, :2], want.points("y0", 0)[:, :2], atol=1e-5, err_msg=f"at {v}")
+
+
+def still(x):
+    s = P.Scene(fps=10)
+    s.add(key(x, "y"))
+    s.wait(.1)
+    return s

@@ -506,6 +506,7 @@ class Animation(Item):
     _translation_offset = False
     # A native edit holds its map on these channels, not their values.
     _mapped_props = ()
+    _takes_over = False  # it moves what follows a value too, though it suspends no updater
 
     def _local_translation(self, node) -> bool:
         """Whether this writer supplies a displacement from the subject's own pose."""

@@ -53,11 +53,11 @@ runs.
 - A path animated after the follower in one `AnimationGroup` is read at the frame;
   Manim, which interpolates a group's members in order, reads it one frame late.
 
-**What the subject follows.** Like Manim's class (`suspend_mobject_updating=False`) it
-suspends nothing. Manim runs an updater after the frame's interpolation, so a subject's
-position that follows something (an updater setting it outright) stays with what it
-follows, during the move and after it: the compile writes no clip of a move that
-suspends nothing on such a property (V3's rule).
+**What the subject follows.** Where a value says where the subject is, the move takes it off
+that value, as `move_to` does, and leaves it at the path's end. An updater (`add_updater`)
+goes on running, as under Manim's class, and has the last word on what it sets. With
+`suspend_mobject_updating=False` given, Manim's rule holds for a value too: what it places
+stays with it, and the move shows nothing.
 
 **A follower drawn inside an owner** moves through the owner's coordinates as they stand
 when the move starts (`_direct.Frame`). Where the owner (or one above it) moves during
@@ -74,7 +74,7 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.theme import constants as C
-from palladion.timeline.animation import Animation, Change, _handles_only
+from palladion.timeline.animation import Animation, Change, _handles_only, moved
 
 from palladion.mobject.frame import Placed
 from palladion.mobject.proportion import curve_lengths, point_at, sample_curve
@@ -105,11 +105,13 @@ class MoveAlongPath(ManimAnimation):
     _NO_LAG = ("the subject travels as one, its centre on the path, so a lag starts nothing later; send its members "
                "along the path one after another as `LaggedStart(*(MoveAlongPath(m, path) for m in group), "
                "lag_ratio=...)`")
+    _mapped_props = ("translation",)
 
-    def __init__(self, mobject, path, suspend_mobject_updating: bool = False, **kwargs):
+    def __init__(self, mobject, path, suspend_mobject_updating: bool | None = None, **kwargs):
         _handles_only((path,), type(self).__name__)
         self.path = path
-        super().__init__(mobject, suspend_mobject_updating=suspend_mobject_updating, **kwargs)
+        self._takes_over = suspend_mobject_updating is None
+        super().__init__(mobject, suspend_mobject_updating=bool(suspend_mobject_updating), **kwargs)
 
     def _handles(self) -> list:
         return [*self.mobjects, self.path]
@@ -194,6 +196,7 @@ class MoveAlongPath(ManimAnimation):
                 return tuple(_add(cur[d], step[d]) for d in range(3))
 
             out.append(Change(node, "translation", value))
+        self._moved = moved(out)
         return out
 
 

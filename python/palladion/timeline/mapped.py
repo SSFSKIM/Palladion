@@ -41,7 +41,7 @@ class MoveRefused(DiagnosticError, NotImplementedError):
 
 
 def maps(writer, prop):
-    return prop in writer._mapped_props and writer.suspend_mobject_updating
+    return prop in writer._mapped_props and (writer.suspend_mobject_updating or writer._takes_over)
 
 
 def _components(value) -> tuple:

@@ -456,8 +456,14 @@ class Frame:
 
     def __init__(self, node):
         self.node = node
-        self.M = linear_of(node)
+        self._M = None
         self.t = [fold(c) for c in node.current("translation")]  # the frame's, in a baked call
+
+    @property
+    def M(self) -> np.ndarray:
+        if self._M is None:
+            self._M = linear_of(self.node)
+        return self._M
 
     def map_groups(self, groups):
         """Point groups in the node's coordinates, mapped to its parent's. Numbers under a turn or a size that
@@ -497,14 +503,14 @@ class Frame:
             self.t = [add(self.t[i], v[i]) for i in range(3)]
             node.translation = tuple(self.t)
             return
-        if self.M.dtype == object or np.asarray(L).dtype == object:
+        if np.asarray(L).dtype == object or not numbers(node):
             edit_live(node, L, about)
             self.__init__(node)
             return
         M = L @ self.M
         linear = _decompose(M, node.type_name)  # refuses before anything changes
         self.t = moved_place(L, self.t, about) if is_live(*self.t, *about) else affine_vector(L, self.t, about)
-        self.M = M
+        self._M = M
         node.translation = tuple(self.t)
         node.rotation, node.angle, node.scale = linear
 
