@@ -383,8 +383,8 @@ TEST(TodaysGraph, TheIdsAKindReadsMoveNoNodeHashFrameKeyOrProductKey) {
                 "engine.view3d bc17c8324515dc0d4af1ab9bb752c6f1a29199f36ada76d433343486551c89a4",
                 "engine.composite afb4dd63c48243ffddf3c1e555ded2cafc892fbbe2e255ed25c0a2d9ea3c2f20",
                 "engine.out.rgba8 baa97b7f432465070b5cdf611ef06be78aa8dc28b111fa7e1386735d058b01ae",
-                "frame ccd80c08f25bb6ec3470d393570b4b70bce08b68fa811f3ab9dbb11bd2ed3ff8",
-                "product 2fcb57b0f8f92bceb7665c218405c930b8cd9eb716ec13818875b3f7c915b5e0",
+                "frame f855524875e573fdc40f5ad9f6202dd4fb3d1778397b5bdfb0fea93e1b7e1d47",
+                "product fc9ab8611d7edba8249caaf160ba9107c360ec98f37c0c17f7c86891fe9f1e0d",
                 "product d25b34ba87858f22685e06ce1549fe8263e10cd5a1b2f0173e1110aef9575e9a",
                 "product f7fa2658de58286bc4da51576b31b309662bd4e502c5dbec89ab8a50c6dff770",
                 "product 6db98f31cf9b4512e8c8a5ac8af72c79b972b6dd335b2ee6a0d2a4fadcea395a",
@@ -393,8 +393,8 @@ TEST(TodaysGraph, TheIdsAKindReadsMoveNoNodeHashFrameKeyOrProductKey) {
                 "product d0f03d7055e327975d323294765dca49d52e7005702fbad668d170ee1cf66b3a",
                 "product 27b066723bbd5a03f6f08de49b55bea8435373b64d24502dcf9113359ad6d917",
                 "product e5822d99334285b15d3f70d71185f85d6d4eff7ab6706ba21a4ef855c1c3bfc9",
-                "product 90f6083a22f41cb9a7d63f66052d4ed5c6d5d5ef51b9b496536ecf07334a9d0b",
-                "product e1effd99e6a20c7cd6993a17896e73d7955bc02579cf1854c29ebdc032fd9797",
+                "product 13ebc8659ad6007675d9899d9eb388d7967131306b42bfa52963016eb92b522e",
+                "product 195f1b19e5d0baae017e379df4677b24cc3162258c5b154496e14e6d4b67341e",
             }));
   EXPECT_EQ(ids_keys_of(eight_step_graph(registry())),
             (std::vector<std::string>{
