@@ -771,7 +771,7 @@ TEST_F(Encode, TheLoopsSinkEncodesEqualCommitsOnce) {
     for (const auto& [picture, n] : commits) {
         frames.insert(frames.end(), nv12.begin() + long(picture * size), nv12.begin() + long((picture + 1) * size));
         counts.push_back(n);
-        rows.push_back(std::make_shared<const render::loop::RowHashes>((kH + 15) / 16, std::array<uint64_t, 2>{picture, 1}));
+        rows.push_back(std::make_shared<const render::loop::RowHashes>((kH + 15) / 16, picture));
         const bool newKey = !at || at - key >= interval || at == cut, over = at < cut && at + n > cut;
         if (newKey) key = at;
         coded += picture != before || newKey, coded += over;
@@ -900,7 +900,7 @@ struct StripsVideo {
                 }
             };
             mix(top, bottom), mix(kHeight + top / 2, kHeight + bottom / 2);
-            hashes->push_back({h[0], h[1]});
+            hashes->push_back(h[0] + h[1]);
         }
         rows.push_back(std::move(hashes));
     }

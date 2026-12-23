@@ -16,7 +16,7 @@ std::span<const CostRow> cost_rows() {
     Cost c;  // in picoseconds
     c.fixed = Cost::Fs::fs(fixed * 1'000);
     c.unit = Cost::Fs::fs(tile * 1'000);
-    c.dispatches = 4;
+    c.dispatches = 8;
     for (const auto& [name, ps] : counts) c.counts.push_back({name, Cost::Fs::fs(ps * 1'000)});
     return c;
   };
@@ -24,12 +24,14 @@ std::span<const CostRow> cost_rows() {
       {gpu::DeviceClass::AppleTile,
        cost(100'000'000, 20'000,
             {{kEdgedTiles, 2'000'000}, {kEdgedEntries, 500'000}, {kEdgedPayload, 8'000}, {kEdgedDepth, 4'000'000},
-             {kComplexTiles, 1'000'000}, {kComplexEntries, 500'000}, {kComplexMasks, 8'000}, {kComplexDepth, 4'000'000}}),
+             {kComplexTiles, 1'000'000}, {kComplexEntries, 500'000}, {kComplexMasks, 8'000}, {kComplexDepth, 4'000'000},
+             {kLevelEntries, 1'000'000}}),
        Cost::Fs::fs(1'000'000'000)},
       {gpu::DeviceClass::VulkanCore,
        cost(8'000'000, 1'000,
             {{kEdgedTiles, 56'000}, {kEdgedEntries, 2'000}, {kEdgedPayload, 100}, {kEdgedDepth, 500'000},
-             {kComplexTiles, 16'000}, {kComplexEntries, 5'000}, {kComplexMasks, 100}, {kComplexDepth, 500'000}}),
+             {kComplexTiles, 16'000}, {kComplexEntries, 5'000}, {kComplexMasks, 100}, {kComplexDepth, 500'000},
+             {kLevelEntries, 8'000}}),
        Cost::Fs::fs(28'000'000),
        // Between the four films' steps (2026-12-22, ledger g-dispatch.md):
        // with up to 11,300 points the CPU member spends 0.2 to 0.6 ms on a

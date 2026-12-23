@@ -60,7 +60,7 @@ void put_points(const P* from, size_t count, U* to, U* box) {
 // Eight curves in one, as lane `j` of `to`; `all` of them are there.
 typedef float F8 __attribute__((vector_size(32)));
 typedef int32_t I8 __attribute__((vector_size(32)));
-void group(const PathWords::Curves& c, size_t all, bool lines, PathWords::Groups& to, size_t j) {
+void group(const PathWords::Curves& c, size_t all, bool lines, PathWords::Groups& to, size_t j, PathWords& path) {
   F8 x[4], y[4];
   std::memcpy(x,c.x,sizeof x);
   std::memcpy(y,c.y,sizeof y);
@@ -73,12 +73,21 @@ void group(const PathWords::Curves& c, size_t all, bool lines, PathWords::Groups
     y0 = least(y0,least(y[2],y[3])); y1 = most(y1,most(y[2],y[3]));
   }
   const F8 across = (x1-x0)*(x1-x0)+(y1-y0)*(y1-y0);
+  const auto way = [](F8 a, F8 b) { return a < b ? b-a : a-b; };
+  F8 dx = way(x[0],x[1]), dy = way(y[0],y[1]);
+  if (!lines) {
+    dx += way(x[1],x[2])+way(x[2],x[3]);
+    dy += way(y[1],y[2])+way(y[2],y[3]);
+  }
+  float gone_x = 0, gone_y = 0;
   float bx0=1e30f, by0=1e30f, bx1=-1e30f, by1=-1e30f, reach=0, bent=0, sum=0, largest=0, roots=0;
   for (size_t i=0; i<all; ++i) {
     bx0 = std::min(bx0,x0[i]); bx1 = std::max(bx1,x1[i]);
     by0 = std::min(by0,y0[i]); by1 = std::max(by1,y1[i]);
     reach = std::max(reach,across[i]);
+    gone_x += dx[i]; gone_y += dy[i];
   }
+  path.across += gone_x; path.down += gone_y;
   if (!lines) {
     const F8 ax = x[0]-2*x[1]+x[2], ay = y[0]-2*y[1]+y[2], bx = x[1]-2*x[2]+x[3], by = y[1]-2*y[2]+y[3];
     const F8 first = ax*ax+ay*ay, second = bx*bx+by*by;
@@ -198,11 +207,16 @@ const PathEntry* Chunks::finish(Layout& l, size_t verbs) {
   PathWords& p = l.entry->path;
   p.words = {l.words,l.points};
   p.groups = {over,groups};
+  U end = UINT32_MAX;  // the last verb's
+  for (const U* v = l.words+G2_HEADER; v != l.words+G2_HEADER+G2_VERB_WORDS*verbs; v+=G2_VERB_WORDS) {
+    p.lines += v[1] != end;
+    end = v[2]+v[0]-2;
+  }
   for (size_t g=0; g<blocks; ++g) {
     if (g%N == 0) new (over+g/N) PathWords::Groups;
     PathWords::Curves c;
     const bool lines = p.curves(g,c);
-    group(c,std::min(N,verbs-N*g),lines,over[g/N],g%N);
+    group(c,std::min(N,verbs-N*g),lines,over[g/N],g%N,p);
   }
   if (groups) {
     PathWords::Groups& last = over[groups-1];

@@ -518,17 +518,16 @@ TEST_F(PackageTest, TheOverlayIsTodaysUnlessN5sIsAskedForByName) {
   }
 }
 
-// Which rows a picture shows what in, for a sink that leaves out those that did not change.
-struct RowsAsked {
+// Frames of a scene as its source describes them.
+struct Asked {
   gpu::DeviceClass cls = gpu::DeviceClass::VulkanCore;
   std::string overlay = coverage2d::kGroup;
   std::uint32_t steps = 1;
   bool ids = false;
-  Rows rows = Rows::Hashed;
   OverlayStores kept = {};
 };
-std::vector<std::shared_ptr<const loop::Described>> with_rows(std::shared_ptr<const scene::OpenedScene> scene,
-                                                              std::vector<std::int64_t> frames, const RowsAsked& o = {}) {
+std::vector<std::shared_ptr<const loop::Described>> described(std::shared_ptr<const scene::OpenedScene> scene,
+                                                              std::vector<std::int64_t> frames, const Asked& o = {}) {
   Parts parts;
   parts.overlay = o.overlay;
   const auto registry = make_registry(o.cls, parts);
@@ -543,7 +542,7 @@ std::vector<std::shared_ptr<const loop::Described>> with_rows(std::shared_ptr<co
   const auto count = std::uint32_t(frames.size());
   PackageSource source(std::make_shared<SceneWorkers>(scene), std::move(frames), registry,
                        std::make_shared<const graph::ResolvedPreset>(std::move(*preset)), store,
-                       {{graph::OutputKind::Rgba8}, false, o.ids}, ViewBounds::Whole, Positions::Frames, {}, o.rows, o.kept);
+                       {{graph::OutputKind::Rgba8}, false, o.ids}, ViewBounds::Whole, Positions::Frames, {}, o.kept);
   std::vector<std::shared_ptr<const loop::Described>> out;
   for (std::uint32_t pos = 0; pos < count; ++pos) {
     // A frame that holds a mesh needs the engine and the device to let go of it: each keeps them for as long.
@@ -555,114 +554,17 @@ std::vector<std::shared_ptr<const loop::Described>> with_rows(std::shared_ptr<co
   return out;
 }
 
-TEST_F(PackageTest, RowsThatShowTheSameHaveEqualHashes) {
-  const auto flat = flat_scene();
-  ASSERT_TRUE(flat);
-  const auto frames = with_rows(flat, {1, 2, 7, 8});
-  const std::size_t bands = (preset->table.settings->output_height + 15) / 16;
-  for (const auto& f : frames) {
-    ASSERT_TRUE(f->rows);
-    EXPECT_EQ(f->rows->size(), bands);
-    // Whole when describe returns, and drawn once: the node finds it.
-    EXPECT_TRUE(f->context->producers.coverage->find(f->context->description->overlay[0]->hash));
-  }
-  EXPECT_EQ(*frames[2]->rows, *frames[3]->rows);
-  EXPECT_NE(*frames[0]->rows, *frames[1]->rows);
-  // The squares move sideways: above and below them nothing changes.
-  EXPECT_EQ(frames[0]->rows->front(), frames[1]->rows->front());
-  EXPECT_EQ(frames[0]->rows->back(), frames[1]->rows->back());
-  for (const auto& f : with_rows(flat, {1, 7}, {.rows = Rows::None})) {
-    EXPECT_FALSE(f->rows);
-    EXPECT_FALSE(f->context->producers.coverage->find(f->context->description->overlay[0]->hash));
-  }
-}
-
-TEST_F(PackageTest, RowsAreGivenOnlyWhereTheOverlayIsAllThatShows) {
-  const auto flat = flat_scene();
-  ASSERT_TRUE(flat);
-  EXPECT_FALSE(with_rows(flat, {1}, {.overlay = "tier0"})[0]->rows);
-  EXPECT_FALSE(with_rows(flat, {1}, {.ids = true})[0]->rows);
-  const auto blurred = with_rows(flat, {1, 7}, {.steps = 4});
-  ASSERT_GT(blurred[0]->context->description->overlay.size(), 1u);
-  EXPECT_FALSE(blurred[0]->rows);
-  EXPECT_TRUE(blurred[1]->rows);  // nothing moves in it: one step
-  EXPECT_FALSE(with_rows(opened, {1})[0]->rows);  // a mesh in view
-}
-
-// A disc of so many points, or nothing, over a plain background.
-std::shared_ptr<const scene::OpenedScene> disc_scene(std::size_t points, double background) {
-  eval::test::Package p;
-  p.t().root = p.frames(6);
-  p.pkg->composition->background = std::make_unique<schema::Vec3>(background, background, background);
-  if (points) {
-    std::vector<schema::PathVerb> verbs(points, schema::PathVerb::LineTo);
-    verbs[0] = schema::PathVerb::MoveTo;
-    verbs.push_back(schema::PathVerb::Close);
-    std::vector<double> at;
-    for (std::size_t i = 0; i < points; ++i) {
-      const double a = 6.283185307 * double(i) / double(points);
-      at.push_back(std::cos(a)), at.push_back(std::sin(a));
-    }
-    p.path(0, eval::test::path_data(verbs, at));
-  }
-  auto package = eval::test::build(p);
-  if (!package) return nullptr;
-  ir::Diagnostics diag;
-  auto opened = scene::OpenedScene::open(std::move(package->file), diag);
-  EXPECT_TRUE(opened) << eval::test::messages(diag);
-  return opened;
-}
-
-// Where the GPU has a 3D view to draw, or the rows that changed are asked for, the CPU keeps the light steps.
-TEST_F(PackageTest, TheGpuDrawsLightStepsWhereNothingElseKeepsItAndNoRowsAreAsked) {
-  const auto flat = flat_scene(), over_a_mesh = flat_scene(true);
-  ASSERT_TRUE(flat && over_a_mesh);
-  const auto light = [&](const std::shared_ptr<const scene::OpenedScene>& scene, Rows rows) {
-    const auto f = with_rows(scene, {1}, {.rows = rows})[0];
-    EXPECT_TRUE(f->context && f->context->producers.coverage) << f->refusal;
-    return f->context && f->context->producers.coverage ? f->context->producers.coverage->light_steps() : coverage2d::LightSteps::Cpu;
+// Where the GPU has a 3D view to draw, the CPU keeps the light steps.
+TEST_F(PackageTest, TheGpuDrawsLightStepsUnlessItHasAViewToDraw) {
+  const auto light = [&](bool over_a_mesh) {
+    const auto scene = flat_scene(over_a_mesh);
+    const auto f = scene ? described(scene, {1})[0] : nullptr;
+    const auto* drawn = f && f->context ? f->context->producers.coverage.get() : nullptr;
+    EXPECT_TRUE(drawn);
+    return drawn ? std::optional(drawn->light_steps()) : std::nullopt;
   };
-  EXPECT_EQ(light(flat, Rows::None), coverage2d::LightSteps::Gpu);
-  EXPECT_EQ(light(flat, Rows::Hashed), coverage2d::LightSteps::Cpu);
-  EXPECT_EQ(light(over_a_mesh, Rows::None), coverage2d::LightSteps::Cpu);
-}
-
-TEST_F(PackageTest, RowsHoldTheBackground) {
-  const auto rows = [&](std::size_t points, double background) {
-    const auto scene = disc_scene(points, background);
-    const auto got = scene ? with_rows(scene, {0})[0]->rows : nullptr;
-    EXPECT_TRUE(got);
-    return got ? *got : loop::RowHashes{};
-  };
-  const auto disc = rows(100, .1), other = rows(100, .2), none = rows(0, .1);
-  ASSERT_TRUE(disc.size() && disc.size() == other.size() && disc.size() == none.size());
-  EXPECT_EQ(none, rows(0, .1));
-  for (std::size_t r = 0; r < disc.size(); ++r) {
-    EXPECT_NE(disc[r], other[r]) << r;
-    EXPECT_NE(disc[r], none[r]) << r;  // a picture without an overlay is no drawn one's equal
-  }
-}
-
-// Such a step is the front passes' to draw, for the coverage would cost the CPU more: its draws say what the rows show.
-// A Mac has no front passes.
-TEST_F(PackageTest, RowsOfAStepForTheFrontPassesComeOfItsDraws) {
-  const auto few = disc_scene(11'000, .1), many = disc_scene(12'500, .1), other = disc_scene(12'500, .2);
-  ASSERT_TRUE(few && many && other);
-  const auto drawn = [](const loop::Described& f) {
-    return f.context->producers.coverage->find(f.context->description->overlay[0]->hash) != nullptr;
-  };
-  EXPECT_TRUE(drawn(*with_rows(few, {0})[0]));
-  const auto front = with_rows(many, {0, 1});
-  EXPECT_FALSE(drawn(*front[0]));
-  ASSERT_TRUE(front[0]->rows && front[1]->rows);
-  EXPECT_EQ(*front[0]->rows, *front[1]->rows);
-  const auto mac = with_rows(many, {0}, {.cls = gpu::DeviceClass::AppleTile})[0], light = with_rows(other, {0})[0];
-  EXPECT_TRUE(drawn(*mac));
-  ASSERT_TRUE(mac->rows && light->rows && mac->rows->size() == front[0]->rows->size());
-  for (std::size_t r = 0; r < mac->rows->size(); ++r) {
-    EXPECT_NE((*mac->rows)[r], (*front[0]->rows)[r]) << r;
-    EXPECT_NE((*light->rows)[r], (*front[0]->rows)[r]) << r;  // another background
-  }
+  EXPECT_EQ(light(false), coverage2d::LightSteps::Gpu);
+  EXPECT_EQ(light(true), coverage2d::LightSteps::Cpu);
 }
 
 // What an edit's first picture finds of the render before it: another package's, whose content is the same but for an
@@ -673,14 +575,15 @@ TEST_F(PackageTest, SourcesOfSeveralPackagesShareWhatTheCallerKeeps) {
   const auto kept = OverlayStores::make();
   const auto laid_out = [&](const loop::Described& f) {
     const auto& step = f.context->description->overlay[0]->hash;
+    EXPECT_TRUE(f.context->producers.coverage->build(step, *f.context));  // the CPU's member too, whose outlines are kept
     const auto* front = f.context->producers.coverage->front(step, *f.context);
     EXPECT_TRUE(front && front->upload.refusal.empty());
     std::vector<std::byte> bytes(front ? 4 * std::size_t(front->upload.path_words) : 0);
     if (front) coverage2d::bin::write_paths(front->upload, bytes);
     return bytes;
   };
-  const RowsAsked with{.kept = kept};
-  const auto first = laid_out(*with_rows(before, {1}, with)[0]);
+  const Asked with{.kept = kept};
+  const auto first = laid_out(*described(before, {1}, with)[0]);
   EXPECT_FALSE(first.empty());
   const auto outlines = kept.outlines->built();
   const auto bytes = kept.paths->bytes();
@@ -688,11 +591,11 @@ TEST_F(PackageTest, SourcesOfSeveralPackagesShareWhatTheCallerKeeps) {
   EXPECT_GT(bytes, 0u);
   std::vector<std::future<std::vector<std::byte>>> jobs;
   for (int i = 0; i < 4; ++i)
-    jobs.push_back(std::async(std::launch::async, [&, i] { return laid_out(*with_rows(i % 2 ? before : after, {2 + i}, with)[0]); }));
+    jobs.push_back(std::async(std::launch::async, [&, i] { return laid_out(*described(i % 2 ? before : after, {2 + i}, with)[0]); }));
   for (auto& j : jobs) EXPECT_EQ(j.get(), first);  // the same paths, elsewhere
   EXPECT_EQ(kept.outlines->built(), outlines);
   EXPECT_EQ(kept.paths->bytes(), bytes);
-  EXPECT_EQ(laid_out(*with_rows(after, {3})[0]), first);  // and what a source of its own makes
+  EXPECT_EQ(laid_out(*described(after, {3})[0]), first);  // and what a source of its own makes
 }
 
 // N5's group of the same kind: the source makes that group's data in place of today's, and its frames share the

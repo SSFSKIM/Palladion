@@ -99,9 +99,6 @@ struct Described {
   std::shared_ptr<const ResidentSet> residents;
   std::uint64_t frameKey = 0;     // the record's join key beside the position
   std::string name;               // the position to a person, where a refusal of its resident set says it: "scene frame 42"
-  // For the sink, with the position's commit (Output::rows): only from a source that knows everything its rows' pixels
-  // depend on. Null, for a sink to take the whole picture as changed, is always right.
-  std::shared_ptr<const RowHashes> rows;
   // Not empty: the source could not describe the position, for this reason, and nothing else here is read. The job ends
   // at once as Failure::Instantiation, "position N: <reason>", with no retry; earlier positions not yet committed are
   // dropped with it.
@@ -203,6 +200,8 @@ struct EngineOptions {
   // layer (which refuses so only over a lent chunk larger than its charge, in a budget without room for the rest);
   // `noLoan`: its frame was admitted without a loan.
   std::function<bool(std::uint32_t pos, std::uint32_t round, bool noLoan)> refuseHold;
+  // Tests only: true refuses that unit's preparation before it asks its frame for anything.
+  std::function<bool(JobId, AttemptId, const graph::Unit&)> refusePrepare;
   // Tests only: told of each instance made, on the thread that made it, before the core hears of it.
   std::function<void(JobId, std::uint32_t pos, bool retry, const graph::Instance&)> onInstance;
 };

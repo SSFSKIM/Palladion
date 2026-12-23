@@ -244,6 +244,7 @@ std::vector<uint32_t> pack_cards(PreparedView& p, const scene::Scene3& s, const 
       p.entities.push_back(d.entity ? d.entity : card.entity);
       std::shared_ptr<const SlugShape> shape;
       try {
+        if (d.picture) throw std::invalid_argument("a picture as paint on a card is not drawn yet");
         if (d.gradient) throw std::invalid_argument("a gradient on a card is not drawn yet");
         if (d.blend != schema::BlendMode::Normal) throw std::invalid_argument("a blend mode on a card is not drawn yet");
         if (d.stroke || d.paint != scene::PaintKind::Solid) throw std::invalid_argument("cards require solid fills");
@@ -597,6 +598,26 @@ PreparedView prepare_view(const scene::FrameDescription& desc, const schema::Pre
   shapes.evict();
   shapes.next_frame();
   return prepare(desc, settings, resources, shapes);
+}
+
+// Depth is the camera's own: along its axis, of its units where the view scales.
+SurfaceCamera surface_camera(const scene::CameraStep& c, uint32_t width, uint32_t height) {
+  const M4 inv = inverse(of(c.view_from_world));
+  const double aspect = double(width) / height;
+  const bool perspective = c.projection == schema::Projection::Perspective;
+  const double half = perspective ? std::tan(double(c.vertical_fov) / 2.0) : double(c.ortho_height) / 2.0;  // of the picture's height
+  SurfaceCamera out{};
+  out.perspective = perspective ? 1.f : 0.f;
+  out.width = width, out.height = height;
+  out.pixel = float(2 * half / height);
+  for (int a = 0; a < 3; ++a) {
+    const double corner = half * (inv.at(a, 1) - aspect * inv.at(a, 0));
+    out.origin[a] = float(inv.at(a, 3) + (perspective ? 0 : corner));
+    out.ahead[a] = float((perspective ? corner : 0) - inv.at(a, 2));
+    out.across[a] = float(2 * half * aspect / width * inv.at(a, 0));
+    out.down[a] = float(-2 * half / height * inv.at(a, 1));
+  }
+  return out;
 }
 
 }  // namespace palladion::render::view3d

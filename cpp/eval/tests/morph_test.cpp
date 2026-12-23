@@ -2722,10 +2722,11 @@ void expect_near(const std::vector<double>& got, const std::vector<double>& want
 
 // A morph with no paint track of its own draws as before schema version 21: the snapshots of a
 // morph and of a chain, at one and at eight shutter steps, are those the engine gave at the
-// endpoint head (ed4f484f), pinned here. Their frame keys are schema 40's: a member
-// added to Draw2D moves the key of every frame with one (C3 V1's scene_map, C2's blend), so ed4f484f's
-// keys no longer reproduce. Schema 41 moved the snapshots and the keys once: a frame without light
-// holds no environment, and the view holds its look.
+// endpoint head (ed4f484f), pinned here. Their frame keys are schema 42's: a member
+// added to Draw2D or OverlayStep moves the key of every frame with one (C3 V1's scene_map, C2's blend and groups),
+// so ed4f484f's keys no longer reproduce.
+// Schema 41 moved the snapshots and the keys once: a frame without light holds no environment, and the view
+// holds its look.
 TEST(MorphPaint, AMorphWithNoPaintTrackDrawsAsBefore) {
   struct Pin {
     const char* what;
@@ -2735,26 +2736,26 @@ TEST(MorphPaint, AMorphWithNoPaintTrackDrawsAsBefore) {
     const char* key;
   };
   const Pin pins[] = {
-      {"ring", 0, 1, "03fa4d0ab5d9bd97b61b3783ec95ce4dbfa8fda4ffd524657e5384e109a34ea8", "04c4ad4ad9dd6aec4a4d491f1596a420d3222f14705d472a12b005830fae7098"},
-      {"ring", 0, 8, "03fa4d0ab5d9bd97b61b3783ec95ce4dbfa8fda4ffd524657e5384e109a34ea8", "04c4ad4ad9dd6aec4a4d491f1596a420d3222f14705d472a12b005830fae7098"},
-      {"ring", 5, 1, "03fa4d0ab5d9bd97b61b3783ec95ce4dbfa8fda4ffd524657e5384e109a34ea8", "04c4ad4ad9dd6aec4a4d491f1596a420d3222f14705d472a12b005830fae7098"},
-      {"ring", 5, 8, "b874a906805b43e0c5a967ba271c317c7b7028a4b4a05288ead3ce06a4d7b21e", "e2dafd426e7232cc235ea4de6112823ada3dac489795685c8c3708da490da5ce"},
-      {"ring", 15, 1, "56a23b87050a33938a3902edaeb0046945875b154ee1ea7e1d0a4b05f59420b8", "faf3ce7c876c899c2e79d40dfaf5704110e3567678d9536a67e29dd2010bf5b1"},
-      {"ring", 15, 8, "2f8d647ce1f1844de8522fa95523577b40a42434155f83d571d3630ea43b11ea", "b1286638a111d56bca49bace0662b9452537e185ab5399f02a633a5211803fb3"},
-      {"ring", 25, 1, "a2acc4ab65dc2f0b953ba2cb2e3d2dbb839eb8c51fac3497b4e82eb26eaf0a59", "7eeb67ddb90de424d5e3c3fcfcabbdd429cbcbfaeb5a292f0c213d5a70efe66a"},
-      {"ring", 25, 8, "a2acc4ab65dc2f0b953ba2cb2e3d2dbb839eb8c51fac3497b4e82eb26eaf0a59", "7eeb67ddb90de424d5e3c3fcfcabbdd429cbcbfaeb5a292f0c213d5a70efe66a"},
-      {"ring", 28, 1, "a2acc4ab65dc2f0b953ba2cb2e3d2dbb839eb8c51fac3497b4e82eb26eaf0a59", "7eeb67ddb90de424d5e3c3fcfcabbdd429cbcbfaeb5a292f0c213d5a70efe66a"},
-      {"ring", 28, 8, "a2acc4ab65dc2f0b953ba2cb2e3d2dbb839eb8c51fac3497b4e82eb26eaf0a59", "7eeb67ddb90de424d5e3c3fcfcabbdd429cbcbfaeb5a292f0c213d5a70efe66a"},
-      {"chain", 0, 1, "c121787168bc0097453b1e0903ad2ee718dfe65c795f7d3d1e6c6628509172ff", "455d262715bffa4aac9be2215a1b3c28c3d8c4638c6b99c9772e5197753e3ae9"},
-      {"chain", 0, 8, "c121787168bc0097453b1e0903ad2ee718dfe65c795f7d3d1e6c6628509172ff", "455d262715bffa4aac9be2215a1b3c28c3d8c4638c6b99c9772e5197753e3ae9"},
-      {"chain", 5, 1, "f9929be39d856240ddf61ebcf26cef972e33c66873b81a64aa9e698c66777a85", "327153fe611b2826ed9746abd9ff652bdd7145cf9419f3f5fdf2dae0f79cdeba"},
-      {"chain", 5, 8, "c5144aee0544601044e29971b50e38b2b9d5ee6709f9a42b49ecc8e0d8132df1", "0dd010944eb6bc3581b5d6c76ad6422866d46a4d73d2f01f79242986054f922a"},
-      {"chain", 15, 1, "ff2a63e6abb7cba2e8927416826c33f89538e7183db868fbaf2def6b37b2d66c", "bb53d31dcae04f8f6c96405ef986bcb261aa43f34254792d484a8723b747dd07"},
-      {"chain", 15, 8, "a76fe92188bd737a0102186b126c468ae13396750a6fd02000b207ecd69bea96", "9c298ce3304a2b1059e86d7113691ccc2b3bb7ab6ae52752c101375733e01372"},
-      {"chain", 25, 1, "5c86b1f4b968f2ff7ffce6b2b515346aede434abc14c5452d10b07ed19a9f2f1", "8e6c503b1c0842502796cdd177397cae0c90007f6f48c2a94815532e6de8e1d9"},
-      {"chain", 25, 8, "5c86b1f4b968f2ff7ffce6b2b515346aede434abc14c5452d10b07ed19a9f2f1", "8e6c503b1c0842502796cdd177397cae0c90007f6f48c2a94815532e6de8e1d9"},
-      {"chain", 28, 1, "5c86b1f4b968f2ff7ffce6b2b515346aede434abc14c5452d10b07ed19a9f2f1", "8e6c503b1c0842502796cdd177397cae0c90007f6f48c2a94815532e6de8e1d9"},
-      {"chain", 28, 8, "5c86b1f4b968f2ff7ffce6b2b515346aede434abc14c5452d10b07ed19a9f2f1", "8e6c503b1c0842502796cdd177397cae0c90007f6f48c2a94815532e6de8e1d9"},
+      {"ring", 0, 1, "03fa4d0ab5d9bd97b61b3783ec95ce4dbfa8fda4ffd524657e5384e109a34ea8", "d466882985f47c0635a3e6a497d830e581ae5ffcdab214ecbb89dba1566aac6b"},
+      {"ring", 0, 8, "03fa4d0ab5d9bd97b61b3783ec95ce4dbfa8fda4ffd524657e5384e109a34ea8", "d466882985f47c0635a3e6a497d830e581ae5ffcdab214ecbb89dba1566aac6b"},
+      {"ring", 5, 1, "03fa4d0ab5d9bd97b61b3783ec95ce4dbfa8fda4ffd524657e5384e109a34ea8", "d466882985f47c0635a3e6a497d830e581ae5ffcdab214ecbb89dba1566aac6b"},
+      {"ring", 5, 8, "b874a906805b43e0c5a967ba271c317c7b7028a4b4a05288ead3ce06a4d7b21e", "44a55775db56481a8d68b12f150361439f7f204ce5e43861d36132222ba7d32a"},
+      {"ring", 15, 1, "56a23b87050a33938a3902edaeb0046945875b154ee1ea7e1d0a4b05f59420b8", "2d0372f97bccac70985cc61bb0a3d8ac16bf79294191181d67ab296024ec8cd1"},
+      {"ring", 15, 8, "2f8d647ce1f1844de8522fa95523577b40a42434155f83d571d3630ea43b11ea", "f255b1db0dc32dc07fe09493c407050ca098859c0d10ffc75fcab127d1eb62f6"},
+      {"ring", 25, 1, "a2acc4ab65dc2f0b953ba2cb2e3d2dbb839eb8c51fac3497b4e82eb26eaf0a59", "3f1e75a7f6957528a5339e5d76c4cc8ed77c8bcb8dbaf878c74fce5334f3e6ef"},
+      {"ring", 25, 8, "a2acc4ab65dc2f0b953ba2cb2e3d2dbb839eb8c51fac3497b4e82eb26eaf0a59", "3f1e75a7f6957528a5339e5d76c4cc8ed77c8bcb8dbaf878c74fce5334f3e6ef"},
+      {"ring", 28, 1, "a2acc4ab65dc2f0b953ba2cb2e3d2dbb839eb8c51fac3497b4e82eb26eaf0a59", "3f1e75a7f6957528a5339e5d76c4cc8ed77c8bcb8dbaf878c74fce5334f3e6ef"},
+      {"ring", 28, 8, "a2acc4ab65dc2f0b953ba2cb2e3d2dbb839eb8c51fac3497b4e82eb26eaf0a59", "3f1e75a7f6957528a5339e5d76c4cc8ed77c8bcb8dbaf878c74fce5334f3e6ef"},
+      {"chain", 0, 1, "c121787168bc0097453b1e0903ad2ee718dfe65c795f7d3d1e6c6628509172ff", "0d576b345f635d8e5be55f275676427f54f31a8e08212d4c7cb6f9b6713d678c"},
+      {"chain", 0, 8, "c121787168bc0097453b1e0903ad2ee718dfe65c795f7d3d1e6c6628509172ff", "0d576b345f635d8e5be55f275676427f54f31a8e08212d4c7cb6f9b6713d678c"},
+      {"chain", 5, 1, "f9929be39d856240ddf61ebcf26cef972e33c66873b81a64aa9e698c66777a85", "cec80dfb3f4a120cc00543b89aeeb82728df83eb5d4ec72520aebac1a22709f8"},
+      {"chain", 5, 8, "c5144aee0544601044e29971b50e38b2b9d5ee6709f9a42b49ecc8e0d8132df1", "f4e781fc0b9e7fe74cd9aafa2fca76d909ce7dad416ebf087e3e081bb0ddd9fa"},
+      {"chain", 15, 1, "ff2a63e6abb7cba2e8927416826c33f89538e7183db868fbaf2def6b37b2d66c", "2d25e2c178d90b390449c7c7299623d5055ebf39515239898bdec96622b2b06f"},
+      {"chain", 15, 8, "a76fe92188bd737a0102186b126c468ae13396750a6fd02000b207ecd69bea96", "ab3bb31b9ca42e760a4ab2e56b8046a1675026b1432df13c31c57596f92984d4"},
+      {"chain", 25, 1, "5c86b1f4b968f2ff7ffce6b2b515346aede434abc14c5452d10b07ed19a9f2f1", "d833b72146442207404cd1928a9a03547f82c5b329a01d60df41f3367429a149"},
+      {"chain", 25, 8, "5c86b1f4b968f2ff7ffce6b2b515346aede434abc14c5452d10b07ed19a9f2f1", "d833b72146442207404cd1928a9a03547f82c5b329a01d60df41f3367429a149"},
+      {"chain", 28, 1, "5c86b1f4b968f2ff7ffce6b2b515346aede434abc14c5452d10b07ed19a9f2f1", "d833b72146442207404cd1928a9a03547f82c5b329a01d60df41f3367429a149"},
+      {"chain", 28, 8, "5c86b1f4b968f2ff7ffce6b2b515346aede434abc14c5452d10b07ed19a9f2f1", "d833b72146442207404cd1928a9a03547f82c5b329a01d60df41f3367429a149"},
   };
   each_self_check([&] {
     SquareToRing ring;

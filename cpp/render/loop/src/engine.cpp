@@ -395,6 +395,7 @@ struct Engine::UnitTrack {
   // the engine (kept_), or the commit or DiscardHold takes them.
   std::vector<OutputSlot> outputs;
   std::vector<Held> holds;
+  std::shared_ptr<const RowHashes> rows;  // of the surface it wrote, where its pass said them (outputs.h, kRowCellsPoint)
   FrameId frame = 0;
   bool noLoan = false;               // its frame was admitted without a loan
   bool frameReleased = false;        // no hook takes a hold from then: nothing would account it
@@ -402,6 +403,20 @@ struct Engine::UnitTrack {
 };
 
 namespace {
+// The hashes of a surface's rows, which the pass that wrote it left in this segment: a sum over two words for each cell.
+// Null: not known, so its picture is taken as changed everywhere.
+std::shared_ptr<const RowHashes> rowsOf(const graph::Instance& inst, std::uint32_t unit, std::uint32_t segment,
+                                        const gpu::Recording& rec) {
+  for (const graph::JudgedSegment& j : inst.units[unit].judged) {
+    const graph::Work& w = inst.works[j.work];
+    if (j.segment != segment || w.fragment->judged[j.point].name != kRowCellsPoint) continue;
+    const auto cells = rec.readback(j.readbacks.at(0));  // none where the layer has a reason; a hook may not throw
+    if (cells.size() < row_cells_bytes(w.width, w.height)) return nullptr;
+    return std::make_shared<const RowHashes>(fold_row_cells(cells, w.width, w.height));
+  }
+  return nullptr;
+}
+
 // A recording's event: held until its Recorded is posted, then posted (with a serial, once that submission is heard
 // of). Decided and posted under the track's lock, which the Recorded's handoff holds too, so no event of a submission
 // can overtake it.
@@ -532,7 +547,7 @@ struct Engine::StreamRt {
   std::uint32_t given = 0;  // its thread's own: the frames the sink was given
   // Under eM_: the ring's surfaces that attempts of this stream gave to the consumer and that are not committed yet. What
   // comes back unused is released only if it is here: the ring may outlive the job and serve another by then.
-  std::set<std::uint32_t> gave;
+  std::map<std::uint32_t, std::shared_ptr<const RowHashes>> gave;  // ... and what its writer said of its rows: the attempt can go first
   // Under eM_: why a surface's frame was released without giving it. Its commit is refused with it.
   std::map<std::uint32_t, std::string> ungiven;
   std::mutex m;
@@ -1333,7 +1348,7 @@ void Engine::giveSurfaces(AttRt& a, FrameId frame) {
   const std::uint32_t index = std::uint32_t(a.surface);
   if (st.gave.contains(index)) return;
   for (const auto& s : a.ctx.surfaces) {
-    const UnitTrack* writer = nullptr;
+    UnitTrack* writer = nullptr;
     std::string why;
     for (std::uint32_t r = std::uint32_t(a.rounds.size()); r-- > 0 && !writer && why.empty();)
       for (std::uint32_t u = 0; u < a.rounds[r]->units.size() && !writer && why.empty(); ++u) {
@@ -1353,8 +1368,13 @@ void Engine::giveSurfaces(AttRt& a, FrameId frame) {
     if (!writer && why.empty()) why = "no unit of its attempt writes it";
     // Refused by the layer unless this frame finished it and completed.
     if (writer && !s->give()) why = std::string("the layer refused to give it, ") + stateName(s->state());
-    if (why.empty()) st.gave.insert(index), st.ungiven.erase(index);
-    else st.ungiven[index] = std::move(why);
+    if (!why.empty()) {
+      st.ungiven[index] = std::move(why);
+      continue;
+    }
+    std::lock_guard l(writer->m);
+    st.gave.emplace(index, writer->rows);
+    st.ungiven.erase(index);
   }
 }
 
@@ -2446,10 +2466,12 @@ void Engine::execPool(const Effect& e) {
       std::shared_ptr<gpu::Frame> frame;
       graph::InstanceContext ctx;
       std::shared_ptr<const Described> keep;  // the context ctx points into
+      JobId job = 0;
       {
         std::lock_guard l(eM_);
         auto it = atts_.find(e.att);
         if (it != atts_.end() && e.round < it->second->rounds.size()) {
+          job = it->second->job;
           inst = it->second->rounds[e.round];
           ctx = it->second->ctx;
           keep = it->second->described;
@@ -2458,7 +2480,15 @@ void Engine::execPool(const Effect& e) {
       }
       std::string err;
       bool ok = inst && frame;
-      if (ok) {
+      if (ok && options_.refusePrepare && options_.refusePrepare(job, e.att, inst->units[e.unit])) {
+        ok = false;
+        err = "refused by the test";
+      } else if (ok) {
+        // A stream region can be refused for room here, but only to the kept frame of a retry. A fresh frame was admitted
+        // with one chunk for all its unit's regions, and nothing else is in it. A retry that must draw what another unit
+        // made before (that product was rejected, and the store has no room for a new one) needs regions its kept frame
+        // never had, and grow charges the budget for them without making the memory. The attempt then starts again cold,
+        // and its fresh frame waits at admission until it has them all. So this costs a position one of its retries.
         Builders& own = builders();
         const regions::WorkerScope scope(&own.strips, &own.shapes, &own.coverage);  // S12: around prepare, which runs the unit's CPU work
         try {
@@ -3011,6 +3041,10 @@ void Engine::doRecord(const Effect& e) {
       so.verdict = graph::judge(*tr->inst, tr->unit, ev.segment(), *raw);
       for (std::size_t k = 0; k < so.verdict.needed; ++k)
         sizes->needed(tr->inst->capacities[so.verdict.needs[k].first], so.verdict.needs[k].second);
+      if (auto rows = rowsOf(*tr->inst, tr->unit, ev.segment(), *raw)) {
+        std::lock_guard l(tr->m);
+        tr->rows = std::move(rows);
+      }
       if (so.verdict.reject) {
         ev.reject("overflowed");
       } else {
@@ -3370,7 +3404,7 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
       j = it->second.get();
       source = j->job.source;
       if (auto d = j->described.find({s.index, e.pos}); d != j->described.end() && d->second)
-        frameKey = d->second->frameKey, rows = d->second->rows;
+        frameKey = d->second->frameKey;
     }
   }
   Event c;
@@ -3414,7 +3448,9 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
     if (e.value != kNoSurface && s.sink && s.sink->surface(std::uint32_t(e.value))) {
       // The consumer's now. Before the sink's commit, after which the surface may be back and given by another attempt.
       std::lock_guard l(eM_);
-      if (!s.gave.erase(std::uint32_t(e.value))) {
+      if (auto given = s.gave.extract(std::uint32_t(e.value))) {
+        rows = std::move(given.mapped());
+      } else {
         const auto why = s.ungiven.find(std::uint32_t(e.value));
         notGiven = why == s.ungiven.end() ? "no frame of its attempt was released with it" : why->second;
       }

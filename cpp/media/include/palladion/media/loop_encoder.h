@@ -101,8 +101,6 @@ public:
     virtual LoopEncoderOpening opening() const = 0;
     virtual const VideoFormat& format() const = 0;
     virtual uint32_t ring() const = 0;
-    // Whether it encodes strips: only then is what is in a picture's rows (Output::rows) worth a source's time.
-    virtual bool takesRows() const = 0;
 };
 // Null, with the reason in *error, where the device hands no surface to an encoder or the ring's do not fit. What the
 // host's encoder refuses is known only at opened(): ask there before choosing between this and another sink. (VideoToolbox

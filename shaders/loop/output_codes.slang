@@ -115,7 +115,8 @@ void nv12Word<P : IPicture>(P picture, uint2 source, VideoRows m, uint* bytes, u
 // Rows of whole words, `stride` words apart, the CbCr rows from word `chroma`: block t of row pair p, 4x2 texels, owns
 // exactly two luma words and one CbCr word. Codes each texel once, keeping nv12Chroma's column-first sum.
 // Where rows are padded, a width of 2 mod 4 has a last block too, whose last two columns repeat the edge's.
-void nv12Block<P : IPicture>(P picture, uint2 source, VideoRows m, uint* bytes, uint stride, uint chroma, uint p, uint t) {
+// Returns the three words.
+uint3 nv12Block<P : IPicture>(P picture, uint2 source, VideoRows m, uint* bytes, uint stride, uint chroma, uint p, uint t) {
     uint top = 0, bottom = 0, uv = 0;
     for (uint i = 0; i < 4; i += 2) {
         const uint x = t * 4u + i, y = p * 2u;
@@ -129,16 +130,19 @@ void nv12Block<P : IPicture>(P picture, uint2 source, VideoRows m, uint* bytes, 
     bytes[2u * p * stride + t] = top;
     bytes[(2u * p + 1u) * stride + t] = bottom;
     bytes[chroma + p * stride + t] = uv;
+    return uint3(top, bottom, uv);
 }
 
 // nv12Block where its eight texels have the one display-linear value.
-void nv12Flat(float3 linear, VideoRows m, uint* bytes, uint stride, uint chroma, uint p, uint t) {
+uint3 nv12Flat(float3 linear, VideoRows m, uint* bytes, uint stride, uint chroma, uint p, uint t) {
     const float3 v = finalValue(linear);
     const uint2 cc = chromaCode(m, (v + v) + (v + v));
     const uint y = lumaCode(m, v) * 0x01010101u;
     bytes[2u * p * stride + t] = y;
     bytes[(2u * p + 1u) * stride + t] = y;
-    bytes[chroma + p * stride + t] = (cc.x | (cc.y << 8)) * 0x00010001u;
+    const uint uv = (cc.x | (cc.y << 8)) * 0x00010001u;
+    bytes[chroma + p * stride + t] = uv;
+    return uint3(y, y, uv);
 }
 
 // ---- 10-bit samples in words ----------------------------------------------------------------------------------------
@@ -167,22 +171,28 @@ uint chroma10(VideoRows m, float3 sum4) {
     return sample10(rowOf(m4, m.cbRow)) | (sample10(rowOf(m4, m.crRow)) << 16);
 }
 
-// nv12Block for them: block t owns four luma words and two CbCr words.
-void p010Block<P : IPicture>(P picture, uint2 source, VideoRows m, uint* bytes, uint stride, uint chroma, uint p, uint t) {
+// nv12Block for them: block t owns four luma words and two CbCr words. `words`: its top, bottom and CbCr ones.
+void p010Block<P : IPicture>(P picture, uint2 source, VideoRows m, uint* bytes, uint stride, uint chroma, uint p, uint t,
+                             out uint2 words[3]) {
     for (uint i = 0; i < 2; ++i) {
         const uint x = t * 4u + i * 2u, y = p * 2u, at = t * 2u + i;
         const float3 a = paddedEncoded(picture, source, x, y), b = paddedEncoded(picture, source, x, y + 1u);
         const float3 c = paddedEncoded(picture, source, x + 1u, y), d = paddedEncoded(picture, source, x + 1u, y + 1u);
-        bytes[y * stride + at] = luma10(m, a) | (luma10(m, c) << 16);
-        bytes[(y + 1u) * stride + at] = luma10(m, b) | (luma10(m, d) << 16);
-        bytes[chroma + p * stride + at] = chroma10(m, (a + b) + (c + d));
+        words[0][i] = luma10(m, a) | (luma10(m, c) << 16);
+        words[1][i] = luma10(m, b) | (luma10(m, d) << 16);
+        words[2][i] = chroma10(m, (a + b) + (c + d));
+        bytes[y * stride + at] = words[0][i];
+        bytes[(y + 1u) * stride + at] = words[1][i];
+        bytes[chroma + p * stride + at] = words[2][i];
     }
 }
 
 // p010Block where its eight texels have the one display-linear value.
-void p010Flat(float3 linear, VideoRows m, uint* bytes, uint stride, uint chroma, uint p, uint t) {
+void p010Flat(float3 linear, VideoRows m, uint* bytes, uint stride, uint chroma, uint p, uint t, out uint2 words[3]) {
     const float3 v = float3(srgbValue(linear.x), srgbValue(linear.y), srgbValue(linear.z));
     const uint y = luma10(m, v) * 0x00010001u, cc = chroma10(m, (v + v) + (v + v));
+    words[0] = words[1] = uint2(y);
+    words[2] = uint2(cc);
     for (uint i = 0; i < 2; ++i) {
         const uint at = t * 2u + i;
         bytes[2u * p * stride + at] = y;

@@ -81,13 +81,14 @@ def _message(builder: flatbuffers.Builder, body_type: int, body: int) -> bytes:
     return frame(MESSAGE, bytes(builder.Output()))
 
 
-def hello(build_id: str, client: str) -> bytes:
+def hello(build_id: str, client: str, no_edit: bool = False) -> bytes:
     b = flatbuffers.Builder(256)
     build, proto, who = b.CreateString(build_id), b.CreateString(protocol_id()), b.CreateString(client)
     w.HelloStart(b)
     w.HelloAddBuildId(b, build)
     w.HelloAddProtocol(b, proto)
     w.HelloAddClient(b, who)
+    w.HelloAddNoEdit(b, no_edit)
     return _message(b, w.Body.Hello, w.HelloEnd(b))
 
 
