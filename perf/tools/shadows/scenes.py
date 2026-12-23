@@ -81,6 +81,16 @@ class Scene:
                     else: k.at = k.at + k.u * .12 * (t - 2.5)
                     return [k, *L[1:]]
                 s.lamps = drift
+        if 'still' in how:  # everything where it is at 1.5 s, and nothing moves
+            new = []
+            for o, g, cast in s.objs:
+                v = np.array(o[1], float); gs = np.unique(g); fg = np.broadcast_to(g, len(o[2]))
+                for k in gs[gs > 0]: i = np.unique(o[2][fg == k]); m = s.groups[k](1.5); v[i] = v[i] @ m[:, :3].T + m[:, 3]
+                new.append(((o[0], v, *o[2:]), 0, cast))
+            s.objs = new
+        if 'glass' in how:  # the diorama's water lets light by, as glass: drawn, and cast by a structure of its own
+            wet = [o for o, g, c in s.objs if o[6] < 1]; at = np.cumsum([0] + [len(o[1]) for o in wet]); s.glass = ('water', np.concatenate([o[1] for o in wet]), np.concatenate([o[2] + k for o, k in zip(wet, at)]))
+            s.objs = [(o, g, c and not o[6] < 1) for o, g, c in s.objs]
         V, F, N, G, M, C, mats = [], [], [], [], [], [], []; n = 0
         for (nm, v, f, col, metal, rough, al, em, disp), g, cast in s.objs:
             if nm.startswith('ripple') and int(os.environ.get('FINE', 1)) > 1:  # each triangle cut in FINE x FINE: what bends, finer

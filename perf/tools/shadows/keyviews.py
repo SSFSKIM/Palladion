@@ -27,6 +27,7 @@ class KeySky:
             if len(v): lo, hi = v.min(0), v.max(0); B[g, :3] = (lo + hi) / 2; B[g, 4:7] = (hi - lo) / 2
             if S.S.kind == 2 and g == 1: B[g, 2], B[g, 6] = 0, .8
         s.boxes = S.d.create_buffer(usage=U.shader_resource, struct_size=32, data=B)
+    def more(s, e, room, r, k): pass
     def light(s, e, room):
         """A key view's light: the still scene's alone."""
         S = s.S; old = S.f, S.tlasA; S.f, S.tlasA = room, S.tlasS; S.fast(e, s.key_, sky=True); S.f, S.tlasA = old
@@ -46,7 +47,7 @@ class KeySky:
         for k in [k for k in s.kept if k not in s.pair]: s.free.append(s.kept.pop(k))
         for k in s.pair:
             if k in s.kept: continue
-            s.small(True); r = s.free.pop() if s.free else dict(K=S.tex(FM.rg32_uint, 4), A=S.tex(getattr(FM, os.environ.get('KEYFMT', 'rgb10a2_unorm')), 4)); S.frame(k / 60); S.vm = 0; S.f = room = {**s.work, 'K': r['K'], 'V': r['A']}; e = S.d.create_command_encoder(); S.view(e, 0, True); S.pack(e); S.rays(e, parted=True); S.submit(e); e = S.d.create_command_encoder(); s.light(e, room)
+            s.small(True); r = s.free.pop() if s.free else dict(K=S.tex(FM.rg32_uint, 4), A=S.tex(getattr(FM, os.environ.get('KEYFMT', 'rgb10a2_unorm')), 4)); S.frame(k / 60); S.vm = 0; S.f = room = {**s.work, 'K': r['K'], 'V': r['A']}; e = S.d.create_command_encoder(); S.view(e, 0, True); S.pack(e); S.rays(e, parted=True); S.submit(e); e = S.d.create_command_encoder(); s.light(e, room); s.more(e, room, r, k)
             S.submit(e); S.d.wait_for_idle(); c = S.camnow; ty = math.tan(c[4] / 2); v4 = lambda v, q=0.: [*map(float, v), float(q)]; r['cam'] = v4(c[0]) + v4(c[1], ty * S.w / S.h) + v4(c[2], ty) + v4(c[3]); s.kept[k] = r; s.made += 1; s.small(False)
         s.keys = S.d.create_buffer(usage=U.shader_resource, struct_size=64, data=np.array(s.kept[s.pair[0]]['cam'] + s.kept[s.pair[1]]['cam'], np.float32))
     def rest(s, e, room, D, tl):
@@ -59,9 +60,10 @@ class KeySky:
     def movers(s, e):
         S = s.S; m = s.mov; D = {**s.D, 'MOVE': 1}; S.go(e, S.kernel('fast', 'csZero'), (1,), args=m['args']); S.go(e, S.kernel('fast', 'csNear', **D), (S.w, S.h), dict(moment=S.vm), tK=m['K'], tS=m['S'], boxes=s.boxes, outV=m['V'], outW=m['W'], args=m['args'], list=m['list']); s.count(e, 'moving', m); s.rest(e, m, D, dict(tlas=S.tlasM, tlasB=S.tlasA, tlasC=S.tlasS))
     def take(s, e):
-        S = s.S; f = s.live; a, b = (s.kept[k] for k in s.pair); x = dict(moved=s.mov['V']) if s.mov else {}; S.go(e, S.kernel('fast', 'csZero'), (1,), args=f['args']); S.go(e, S.kernel('fast', 'csFromKeys', MOVED=int(bool(s.mov)), **s.D), (S.w, S.h), dict(moment=S.vm, a=[s.w, 0., 0., 0.], b=[*map(float, s.size), 0., 0.]), tK=f['K'], tS=f['S'], pointS=S.pt, linS=S.lin, keyK=[a['K'], b['K']], keyA=[a['A'], b['A']], keys=s.keys, outV=f['V'], outW=f['W'], args=f['args'], list=f['list'], **x); s.count(e, 'fresh', f)
+        S = s.S; f = s.live; a, b = (s.kept[k] for k in s.pair); x = dict(moved=s.mov['V']) if s.mov else {}; S.go(e, S.kernel('fast', 'csZero'), (1,), args=f['args']); S.go(e, S.kernel('fast', 'csFromKeys', MOVED=int(bool(s.mov)), **{**s.D, **s.E}), (S.w, S.h), dict(moment=S.vm, a=[s.w, 0., 0., 0.], b=[*map(float, s.size), 0., 0.]), tK=f['K'], tS=f['S'], pointS=S.pt, linS=S.lin, keyK=[a['K'], b['K']], keyA=[a['A'], b['A']], keys=s.keys, outV=f['V'], outW=f['W'], args=f['args'], list=f['list'], **x, **s.also(a, b)); s.count(e, 'fresh', f)
     def fresh(s, e): s.rest(e, s.live, s.D, dict(tlas=s.S.tlasA))
-    tiles = None
+    tiles = None; E = {}
+    def also(s, a, b): return {}
     def count(s, e, name, room):
         if s.tiles is not None: e.copy_buffer(s.tiles[name], 0, room['args'], 0, 16)
     def parts(s): return {**({'what moves': s.movers} if s.mov else {}), 'from the key views': s.take, 'what they do not show': s.fresh}

@@ -136,7 +136,7 @@ class Study:
         for k, x in {**s.P, **P}.items(): r.P[k] = x
         for k, x in {**s.g, **s.fr, **v}.items():
             if r.has_field(k):
-                if isinstance(x, list) and (k in ('stillM', 'moversM', 'keyK', 'keyA', 'tlasE') or k[-1] in 'MA' and k != 'keys'):
+                if isinstance(x, list) and (k in ('stillM', 'moversM', 'keyK', 'keyA', 'keyQ', 'tlasE') or k[-1] in 'MA' and k != 'keys'):
                     for i, y in enumerate(x): r[k][i] = y
                 else: r[k] = x
     def submit(s, e): s.d.submit_command_buffer(e.finish())
@@ -239,7 +239,7 @@ class Study:
         for J in (I, [x for x in I if not (s.glassA > 0 and x is I[-1])] + F)[:1 if refit or bend or moments != REF else 2]:
             il = s.d.create_acceleration_structure_instance_list(len(J)); [il.write(k, x) for k, x in enumerate(J)]; out.append(s._as(e, spy.AccelerationStructureBuildDesc({'inputs': [il.build_input_instances()]}), spy.AccelerationStructureKind.top_level, keep)); keep.append(il)
         def top(J): il = s.d.create_acceleration_structure_instance_list(len(J)); [il.write(k, x) for k, x in enumerate(J)]; a = s._as(e, spy.AccelerationStructureBuildDesc({'inputs': [il.build_input_instances()]}), spy.AccelerationStructureKind.top_level, keep); keep.append(il); return a
-        if parted: s.tlasM = top(movers) if movers else None; s.tlasS = top(I[:still] + F)
+        if parted: s.tlasM = top(movers) if movers else None; s.tlasS = top(I[:still] + F); s.tlasC = top(I[:still]) if still else None
         s.framekeep = keep; s.tlas, s.tlasA = out[0], out[-1]
 
     # ---- the answers
@@ -351,25 +351,26 @@ class Study:
     def edges(s):
         if hasattr(s, 'tw'): return
         cap = ((s.w + 7) // 8) * ((s.h + 7) // 8); s.tw = s.tex(FM.rgba16_float, w=(s.w + 3) // 4, h=(s.h + 3) // 4); s.tb = s.tex(FM.r32_uint, w=(s.w + 3) // 4, h=(s.h + 3) // 4); s.targs = s.d.create_buffer(size=32, struct_size=4, usage=U.unordered_access | U.shader_resource | U.indirect_argument | U.copy_source); s.tlist = s.d.create_buffer(size=8 * cap, struct_size=4, usage=U.unordered_access | U.shader_resource)
-    def fast(s, e, W, old=None, sky=False, skypat=None):
+    def fast(s, e, W, old=None, sky=False, skypat=None, known=None):
         """The chosen way (fast.slang), its light in s.f['V']. old: another view's, whose light this one takes where it finds its surfaces there."""
         k = W.k; z = (s.w, s.h); tn = ((s.w + 7) // 8, (s.h + 7) // 8); cap = tn[0] * tn[1]; mo = dict(moment=s.vm); tlas = s.tlasA if sky else s.tlas; s.g.update(getattr(s, 'each', {}))
         if not hasattr(s, 'f'): s.f = s.fastroom()
         f = s.f; D = dict(FG=FG, **getattr(s, 'extra', {}), SAMPLES=k['n'], HORIZON=k.get('horizon', 1), ALL=k.get('all', 0), ALONG=k.get('along', 1), LEAST=k.get('least', .8), CALM=k.get('calm', 16), SHORT=k.get('short', 0), PART=k.get('part', 0), NEAREST=k.get('nearest', 1), SKY=int(sky), KEEN=k.get('keen', .5), LAMPS=2 if sky else s.nl, OWN=k.get('own', 16), GLASS=int(s.glassA > 0), GLASSALPHA=s.glassA); K = lambda n, **x: s.kernel('fast', n, **D, **x); T = lambda o: (f['args'], o); keys = dict(tK=f['K'], tS=f['S'])
-        s.go(e, K('csZero'), (1,), args=f['args'])
+        if known: D.update(KNOWN=1); keys.update(known)
+        else: s.go(e, K('csZero'), (1,), args=f['args'])
         if old:
             c, m = old['cam'], old['moment']; ty = math.tan(c[4] / 2); v4 = lambda v, q=0.: [*map(float, v), float(q)]
             both = 'A' in old; x = dict(oldA=old['A'], outA=old['outA']) if both else {}
-            s.go(e, K('csAgain', BOTH=int(both)), z, mo, oldK=old['K'], oldV=old['V'], was=v4(c[0]), wrx=v4(c[1], ty * s.w / s.h), wry=v4(c[2], ty), wrz=v4(c[3]), wasMoment=m, outV=f['V'], args=f['args'], own=f['own'], **x, **keys); s.go(e, K('csOwnArgs'), (1,), args=f['args']); s.go(e, K('csOwn'), T(48), mo, tlas=tlas, pat=W.pat, args=f['args'], owns=f['own'], outV=f['V'], **keys)
-            if both: D['SKY'] = 1; s.go(e, K('csOwn'), T(48), mo, tlas=s.tlasA, pat=skypat, args=f['args'], owns=f['own'], outV=old['outA'], **keys)
+            s.go(e, K('csAgain', BOTH=int(both)), z, mo, oldK=old['K'], oldV=old['V'], was=v4(c[0]), wrx=v4(c[1], ty * s.w / s.h), wry=v4(c[2], ty), wrz=v4(c[3]), wasMoment=m, outV=f['V'], args=f['args'], own=f['own'], **x, **keys); s.go(e, K('csOwnArgs'), (1,), args=f['args']); s.go(e, K('csOwn'), T(48), mo, tlas=tlas, pat=W.pat, args=f['args'], owns=f['own'], outV=f['V'], outD=f['D'], **keys)
+            if both: D['SKY'] = 1; s.go(e, K('csOwn'), T(48), mo, tlas=s.tlasA, pat=skypat, args=f['args'], owns=f['own'], outV=old['outA'], outD=f['D'], **keys)
             return
         if sky: s.go(e, K('csSkyAll'), z, mo, tlas=tlas, pat=W.pat, outV=f['V'], outW=f['W'], **keys)
         else:
-            s.go(e, K('csFirst'), z, mo, tlas=tlas, pat=W.pat, outV=f['V'], outD=f['D'], outB=f['B'], outW=f['W'], **keys); s.go(e, K('csNeed'), tn, mo, inB=f['B'], args=f['args'], list=f['list'])
+            s.go(e, K('csFirst', **({'TILED': 1} if known else {})), T(0) if known else z, {**mo, 'n': 0}, tlas=tlas, pat=W.pat, outV=f['V'], outD=f['D'], outB=f['B'], outW=f['W'], **({'tiles': f['list']} if known else {}), **keys); s.go(e, K('csZero'), (1,), args=f['args']) if known else None; s.go(e, K('csNeed'), tn, mo, inB=f['B'], args=f['args'], list=f['list'])
             s.go(e, K('csRest', TILED=1), T(0), {**mo, 'n': 0}, tlas=tlas, pat=W.pat, outV=f['V'], outD=f['D'], outW=f['W'], tiles=f['list'], **keys)
         s.go(e, K('csZero'), (1,), args=f['args']); s.go(e, K('csEdges'), tn, mo, inW=f['W'], args=f['args'], list=f['list'])
-        s.go(e, K('csAlone', TILED=1), T(0), {**mo, 'n': 0}, inV=f['V'], inW=f['W'], tiles=f['list'], args=f['args'], own=f['own'], **keys); s.go(e, K('csOwnArgs'), (1,), args=f['args']); s.go(e, K('csOwn'), T(48), mo, tlas=tlas, pat=W.pat, args=f['args'], owns=f['own'], outV=f['V'], **keys)
-        s.go(e, K('csGather', TILED=1), T(16), {**mo, 'pass': 0, 'n': cap}, inV=f['V'], inW=f['W'], outV=f['V2'], tiles=f['list'], **keys); s.go(e, K('csGather', TILED=1), T(0), {**mo, 'pass': 1, 'n': 0}, inV=f['V2'], inW=f['W'], outV=f['V'], tiles=f['list'], **keys)
+        s.go(e, K('csAlone', TILED=1), T(0), {**mo, 'n': 0}, inV=f['V'], inW=f['W'], tiles=f['list'], args=f['args'], own=f['own'], **keys); s.go(e, K('csOwnArgs'), (1,), args=f['args']); s.go(e, K('csOwn'), T(48), mo, tlas=tlas, pat=W.pat, args=f['args'], owns=f['own'], outV=f['V'], outD=f['D'], **keys)
+        s.go(e, K('csGather', TILED=1), T(16), {**mo, 'pass': 0, 'n': cap}, inV=f['V'], inW=f['W'], inD=f['D'], outV=f['V2'], tiles=f['list'], **keys); s.go(e, K('csGather', TILED=1), T(0), {**mo, 'pass': 1, 'n': 0}, inV=f['V2'], inW=f['W'], inD=f['D'], outV=f['V'], tiles=f['list'], **keys)
     def skycoarse(s, e, W, low, full):
         """The sky and the fill asked at one pixel in B x B (room `low`), brought to every pixel of room `full`, whose K and S are there; the light in full['V']."""
         k = W.k; B = k['coarse']; w, h = s.w // B, s.h // B; tn = ((w + 7) // 8, (h + 7) // 8); cap = tn[0] * tn[1]; mo = dict(moment=s.vm); lo = {**mo, 'size': [w, h]}

@@ -105,7 +105,24 @@ Times on the L4, for the number of reads only (the filter is the older, slower o
 | gearbox, 3 lamps of 16 maps | 3.8, 26.5 | 6.0 | 8.2 |
 | gearbox, 3 lamps of 64 maps | 36, 100 | 9.9 | 13.8 |
 
-The last two rows are the L4 running out of cache, and the reason it should use rays. Nothing has been timed on a Mac. Its reads a pixel are 4 gathers a lamp, twice that where something moves, and 8 to 16 neighbours for the filter.
+The last two rows are the L4 running out of cache, and the reason it should use rays. 
+
+### On a Mac
+
+An M2 Pro at 1080p, ms, both ways run by the same code through Metal, Metal's own ray queries included. By the wall clock: a command buffer with the pass in it many times, less a shorter one. On an L4 this agrees with its time stamps to 0.3 ms.
+
+| | classroom, one sun | gearbox, three large lamps |
+|---|---|---|
+| maps: reading and the older filter | 3.5 | 6.1 |
+| maps: what moves, drawn each frame | none | 36.8 |
+| kept maps, once | 10.7 | 45.5 |
+| rays: 2 a pixel, 4 a pixel | 7.1, 7.0 | 26.6, 28.9 |
+| second view from the first | 1.2 | 1.0 |
+
+- **Reading 64 maps a lamp is cheap there**: 6.1 ms where the L4 needs 36 to 40. Maps are half the price of rays for a sun and less than a quarter for three lamps, as long as nothing moves.
+- **What moves is the maps' price**: 192 layers of five levels in the gearbox, 37 ms, more than the rays cost. Fewer points for the movers' own maps, or rays for them alone, is what the Mac's form still needs. Neither was tried.
+- The sky's light of a key view (4 rays, every pixel) is 68 ms, taking a frame's share from two of them 1.4, what they do not show 0.1.
+- One run each, on the machine as it was, the gearbox's with other work on the processor (load 19).
 
 ## The sky: from key views
 
