@@ -797,7 +797,7 @@ std::shared_ptr<const Around> Worker::State::around_of(const FrameDescription& d
   out->reach = float(times.reach());
   for (std::size_t i = 0; i < out->still.size(); ++i) {
     if (out->still[i] || d.scene3->draws[i].domain != schema::RadiometricDomain::SceneReferred || held[i].empty()) continue;
-    Around::Box b{std::uint32_t(i), {}, {}};
+    Around::Box b{std::uint32_t(i), {}, {}, times.loose(which, f, nodes[i])};
     for (int k = 0; k < 3; ++k) {
       // Never smaller than it is.
       b.lo[k] = std::nextafter(float(held[i].min[k]), -INFINITY), b.hi[k] = std::nextafter(float(held[i].max[k]), INFINITY);

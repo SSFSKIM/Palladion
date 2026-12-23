@@ -122,22 +122,25 @@ struct World {
     producers.view = view;
     const regions::FrameContext data(desc, *settings, resources, producers);
     const auto others = lit.contexts(*built.graph, view, resources, kept);
-    LocalResolver resolver(d, d.derivedBudget());
     InstanceContext ctx;
     ctx.graph = &*built.graph, ctx.canonical = &canon, ctx.plan = lowered.plan.get();
-    ctx.registry = registry, ctx.preset = &*preset, ctx.resolver = &resolver, ctx.capacities = &capacities;
+    ctx.registry = registry, ctx.preset = &*preset, ctx.capacities = &capacities;
     ctx.pipelines = pipelines, ctx.device = &d, ctx.frame = data.context();
     ctx.node_frame = [&](const ir::Hash& node) -> const void* {
       const auto it = others.find(node);
       return it == others.end() ? nullptr : it->second->context();
     };
     if (room) {
+      LocalResolver resolver(d, d.derivedBudget());
+      ctx.resolver = &resolver;
       const Instantiated first = instantiate(ctx);
       ASSERT_TRUE(first.instance) << first.error;
       for (const auto& c : first.instance->capacities) capacities.learn(c, room);
     }
     for (attempts = 1;; ++attempts) {
       ASSERT_LT(attempts, 9u);
+      LocalResolver resolver(d, d.derivedBudget());  // what an attempt that fell short made is not kept
+      ctx.resolver = &resolver;
       Instantiated made = instantiate(ctx);
       ASSERT_TRUE(made.instance) << made.error;
       std::vector<std::uint8_t> bytes;

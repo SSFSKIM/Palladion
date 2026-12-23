@@ -119,6 +119,9 @@ TEST(SceneAround, AThingIsStillWhileItRests) {
   EXPECT_TRUE(d[0]->around->moving.empty());
   ASSERT_EQ(d[90]->around->moving.size(), 1u);
   EXPECT_EQ(d[90]->around->still, (std::vector<std::uint8_t>{1, 0}));
+  EXPECT_LT(d[60]->around->moving[0].loose, .05) << "it was still a frame ago";
+  EXPECT_LT(d[119]->around->moving[0].loose, .05) << "and is in a frame";
+  EXPECT_EQ(d[90]->around->moving[0].loose, 1);
   EXPECT_NE(d[0]->around->keys[0].seen->digest, d[179]->around->keys[0].seen->digest) << "it stands elsewhere";
 }
 

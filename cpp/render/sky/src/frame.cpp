@@ -23,13 +23,14 @@ struct Box {
     for (int k = 0; k < 3; ++k) lo[k] = std::min(lo[k], p[k]), hi[k] = std::max(hi[k], p[k]);
   }
 };
-MoverBox upright(const Box& b) {
+MoverBox upright(const Box& b, float felt) {
   MoverBox out{};
   for (int k = 0; k < 3; ++k) {
     out.row[k][k] = 1;
     out.row[k][3] = float(-(b.lo[k] + b.hi[k]) / 2);
     out.half[k] = float((b.hi[k] - b.lo[k]) / 2);
   }
+  out.felt = felt;
   return out;
 }
 
@@ -53,11 +54,15 @@ std::uint32_t moments_of(std::uint32_t step, std::uint32_t steps, bool whole) {
   return mask;
 }
 
+// So many times over at most: a surface is then asked about what covers a thousandth of its half sphere (around.slang, kFelt).
+constexpr float kMostFelt = 100;
+
 std::vector<MoverBox> boxes_at(const scene::FrameDescription& d, std::uint32_t step) {
   struct Thing {
     D3 middle;
     std::array<D3, 3> half;  // its box's half axes
     Box world;
+    float felt;
   };
   std::vector<Thing> things;
   Box all;
@@ -65,7 +70,7 @@ std::vector<MoverBox> boxes_at(const scene::FrameDescription& d, std::uint32_t s
     const scene::Draw3& w = d.scene3->draws.at(b.draw);
     if (!rays::Casters::blocks(w, true)) continue;
     const auto& m = w.model.at(w.model.size() == 1 ? 0 : step);
-    Thing t{{m[12], m[13], m[14]}, {}, {}};
+    Thing t{{m[12], m[13], m[14]}, {}, {}, 1 / std::max(b.loose, 1 / kMostFelt)};
     for (int a = 0; a < 3; ++a) {
       const double middle = (double(b.lo[a]) + b.hi[a]) / 2, half = (double(b.hi[a]) - b.lo[a]) / 2;
       for (int k = 0; k < 3; ++k) t.middle[k] += m[4 * a + k] * middle, t.half[a][k] = m[4 * a + k] * half;
@@ -86,9 +91,10 @@ std::vector<MoverBox> boxes_at(const scene::FrameDescription& d, std::uint32_t s
     std::ranges::sort(order);
     for (std::size_t k = 0; k < kBoxes; ++k) {
       Box some;
+      float felt = 1;
       for (std::size_t i = k * order.size() / kBoxes; i < (k + 1) * order.size() / kBoxes; ++i)
-        some.take(things[order[i].second].world.lo), some.take(things[order[i].second].world.hi);
-      out.push_back(upright(some));
+        some.take(things[order[i].second].world.lo), some.take(things[order[i].second].world.hi), felt = std::max(felt, things[order[i].second].felt);
+      out.push_back(upright(some, felt));
     }
     return out;
   }
@@ -104,12 +110,12 @@ std::vector<MoverBox> boxes_at(const scene::FrameDescription& d, std::uint32_t s
       else flat = a, ++thin;
     }
     if (!(most > 0) || thin > 1) {
-      out.push_back(upright(t.world));
+      out.push_back(upright(t.world, t.felt));
       continue;
     }
     if (thin == 1) axis[flat] = cross(axis[(flat + 1) % 3], axis[(flat + 2) % 3]);
     if (std::max({std::abs(dot(axis[0], axis[1])), std::abs(dot(axis[1], axis[2])), std::abs(dot(axis[2], axis[0]))}) > 1e-3) {
-      out.push_back(upright(t.world));
+      out.push_back(upright(t.world, t.felt));
       continue;
     }
     MoverBox b{};
@@ -118,6 +124,7 @@ std::vector<MoverBox> boxes_at(const scene::FrameDescription& d, std::uint32_t s
       b.row[a][3] = float(-dot(axis[a], t.middle));
       b.half[a] = float(size[a]);
     }
+    b.felt = t.felt;
     out.push_back(b);
   }
   return out;

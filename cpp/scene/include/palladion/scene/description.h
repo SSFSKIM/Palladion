@@ -377,6 +377,8 @@ struct Around {
   struct Box {
     std::uint32_t draw = 0;
     Vec3 lo{}, hi{};  // in the draw's own space, over the whole shutter
+    float loose = 1;  // towards 0 as the frame nears the one at which it comes to rest or left it: it is in the key views
+                      // on the other side, so what little it takes from things has to be all there on this one
     bool operator==(const Box&) const = default;
   };
   std::vector<Box> moving;  // the scene-referred draws that are not still and have triangles, ascending

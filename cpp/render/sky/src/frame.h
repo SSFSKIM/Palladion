@@ -24,7 +24,7 @@ struct KeyPlace {
 };
 static_assert(sizeof(KeyPlace) == 128);
 struct MoverBox {
-  float row[3][4], half[3], pad;
+  float row[3][4], half[3], felt;
 };
 static_assert(sizeof(MoverBox) == 64);
 struct Frame {

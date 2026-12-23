@@ -47,7 +47,8 @@ scene::View from(float high, float tall, float x = 0) {
   return v;
 }
 /// `keys`: where from the key views see it.
-std::shared_ptr<const scene::FrameDescription> frame(const std::vector<Box>& boxes, const scene::View& view, const std::vector<scene::View>& keys, float weight = 0) {
+std::shared_ptr<const scene::FrameDescription> frame(const std::vector<Box>& boxes, const scene::View& view, const std::vector<scene::View>& keys, float weight = 0,
+                                                     float loose = 1) {
   const auto seen = [&](const scene::View& v, bool all) {
     scene::DescriptionBuilder b;
     b.view(v);
@@ -60,7 +61,7 @@ std::shared_ptr<const scene::FrameDescription> frame(const std::vector<Box>& box
   a->reach = 1.2f, a->weight = weight;
   for (std::uint32_t i = 0; i < boxes.size(); ++i) {
     a->still.push_back(!boxes[i].moves);
-    if (boxes[i].moves) a->moving.push_back({i, {-1, -1, -1}, {1, 1, 1}});
+    if (boxes[i].moves) a->moving.push_back({i, {-1, -1, -1}, {1, 1, 1}, loose});
   }
   if (std::ranges::any_of(a->still, [](auto s) { return s != 0; }))
     for (const scene::View& v : keys) a->keys.push_back({seen(v, false), {}});
@@ -166,21 +167,24 @@ TEST(SkyGpu, WhatStandsInTheWayDarkensAsMuchAsItCovers) {
       std::vector<scene::View> keys;
       float weight;
       int moves;  // 0 nothing, 1 the things and not the floor, 2 all
+      float loose = 1;
     };
     for (const How& h : {How{"one key view", {eye}, 0, 0}, How{"two from elsewhere", {from(c.high, c.tall, -.1f * aside), from(c.high, c.tall, .15f * aside)}, .3f, 0},
-                         How{"half unseen", {from(c.high, c.tall, 3 * aside)}, 0, 0}, How{"moving", {eye}, 0, 1}, How{"all moving", {}, 0, 2}}) {
+                         How{"half unseen", {from(c.high, c.tall, 3 * aside)}, 0, 0}, How{"moving", {eye}, 0, 1}, How{"about to rest", {eye}, 0, 1, 1 / 30.f},
+                         How{"all moving", {}, 0, 2}}) {
       std::vector<Box> boxes{kFloor};
       boxes[0].moves = h.moves == 2;
       for (Box b : c.things) b.moves = h.moves > 0, boxes.push_back(b);
       std::vector<Arrives> got;
-      ASSERT_NO_FATAL_FAILURE(w(frame(boxes, eye, h.keys, h.weight), resources(), got));
+      ASSERT_NO_FATAL_FAILURE(w(frame(boxes, eye, h.keys, h.weight, h.loose), resources(), got));
       const Off o = off(w, got, c.things, c.tall, c.high);
       std::printf("[sky] %-16s %-18s overhead %.4f (%+.4f) horizon %.4f (%+.4f) fill %.4f (%+.4f), at most %.3f %.3f %.3f, of %u, %u dimmed\n", c.name, h.name, o.mean[0],
                   o.bias[0], o.mean[1], o.bias[1], o.mean[3], o.bias[3], o.worst[0], o.worst[1], o.worst[3], o.pixels, o.dimmed);
       EXPECT_GT(o.pixels, 300u);
       for (const int k : {0, 1, 3}) {
         EXPECT_LT(o.mean[k], .01) << c.name << ", " << h.name << ", part " << k;
-        EXPECT_LT(std::abs(o.bias[k]), .005) << c.name << ", " << h.name << ", part " << k;
+        // A still surface asks nothing about a moving thing that covers little of its half sphere.
+        EXPECT_LT(std::abs(o.bias[k]), h.moves == 1 && h.loose == 1 ? .01 : .005) << c.name << ", " << h.name << ", part " << k;
         EXPECT_LT(o.worst[k], .1) << c.name << ", " << h.name << ", part " << k;
       }
       EXPECT_LT(o.worst[2], 1e-6) << "the ground's light comes from below";
@@ -216,7 +220,13 @@ TEST(SkyGpu, TheSameBytesWhateverCameBefore) {
   for (const U k : {3, 1, 0, 2, 2, 0, 3, 1}) {
     std::vector<Arrives> got;
     ASSERT_NO_FATAL_FAILURE(w(heap(k), resources(), got));
-    EXPECT_TRUE(got == alone[k]) << "frame " << k;
+    U other = 0;
+    float most = 0;
+    for (std::size_t i = 0; i < got.size(); ++i) {
+      other += got[i] != alone[k][i];
+      for (int c = 0; c < 4; ++c) most = std::max(most, std::abs(got[i][c] - alone[k][i][c]));
+    }
+    EXPECT_EQ(other, 0u) << "pixels of frame " << k << ", by " << most << " at most";
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

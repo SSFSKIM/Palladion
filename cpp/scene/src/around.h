@@ -33,6 +33,7 @@ struct AroundRules {
   double jump = .25;   // distances from one frame to the next that are a cut; or half of `turn`
   double rest = 12;    // the frames of one changing thing that a cut in time is worth
   double reach = 1.2;  // Around::reach, metres
+  double loose = 30;   // the frames in which what moves passes from one manner of taking light to the other (Around::Box)
 };
 
 class AroundTimes {
@@ -54,6 +55,8 @@ class AroundTimes {
   };
   Between between(const Stretch&, std::int64_t frame) const;
   bool still(const Stretch& s, std::uint32_t node) const { return place_[node] >= 0 && s.still[std::size_t(place_[node])]; }
+  /// Around::Box::loose of a surface that is not still in a stretch.
+  float loose(std::size_t stretch, std::int64_t frame, std::uint32_t node) const;
   double reach() const { return rules_.reach; }
   std::size_t camera_steps() const { return camera_steps_; }  // run again at each frame to find where the camera is
 

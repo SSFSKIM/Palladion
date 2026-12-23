@@ -37,7 +37,7 @@ struct KeyPlace {
 struct MoverBox {
     float4 row[3];    // the frame's space to the thing's own, its box's middle at 0
     float3 half;
-    float pad;
+    float felt;       // how many times over what it can cover counts: more, as it nears the frame from which it is still
 };
 static const uint kPoints = 256u, kBoxes = 64u;
 static const uint kMoved = 1u;  // csNear and what follows it have run
@@ -214,7 +214,7 @@ Spot spotOf(uint2 p, Surface s) {
 // ---- what is taken by what moves -----------------------------------------------------------------------------------
 
 // How much of a surface's half sphere the moving things can cover at most: each one's box as it is seen from there, and no
-// more than its height above the surface's own horizon lets it.
+// more than its height above the surface's own horizon lets it; by how much it is to be felt.
 float coveredBy(Spot s) {
     float sum = 0.0;
     for (uint k = 0; k < g.frame->boxes; ++k) {
@@ -225,7 +225,7 @@ float coveredBy(Spot s) {
         if (up <= 0.0) continue;
         const float3 outside = max(abs(q) - b.half, 0.0), e = abs(q) / max(length(q), 1e-6);
         const float d2 = dot(outside, outside), area = 4.0 * (b.half.y * b.half.z * e.x + b.half.x * b.half.z * e.y + b.half.x * b.half.y * e.z);
-        sum += area / (area + 3.14159265 * d2) * saturate(up / sqrt(max(d2, 1e-8)));
+        sum += b.felt * area / (area + 3.14159265 * d2) * saturate(up / sqrt(max(d2, 1e-8)));
     }
     return sum;
 }

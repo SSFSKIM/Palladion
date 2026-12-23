@@ -208,6 +208,14 @@ AroundTimes::Between AroundTimes::between(const Stretch& s, std::int64_t frame) 
   return {a, *after, float(double(frame - a) / double(*after - a))};
 }
 
+float AroundTimes::loose(std::size_t stretch, std::int64_t frame, std::uint32_t node) const {
+  const Stretch& s = stretches_[stretch];
+  std::int64_t near = std::numeric_limits<std::int64_t>::max();
+  if (stretch > 0 && still(stretches_[stretch - 1], node)) near = frame - s.first + 1;
+  if (stretch + 1 < stretches_.size() && still(stretches_[stretch + 1], node)) near = std::min(near, s.end - frame);
+  return float(std::clamp(double(near) * per_frame_ / rules_.loose, 0.0, 1.0));
+}
+
 std::shared_ptr<const FrameDescription> only_still(const FrameDescription& d, std::span<const std::uint8_t> still) {
   DescriptionBuilder b;
   View v;

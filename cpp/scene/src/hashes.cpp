@@ -223,7 +223,7 @@ Hash around_hash(const Around& a, Bytes* preimage) {
   e.count(a.keys);
   for (const KeyView& k : a.keys) e.hash(k.seen->digest).f32s(k.origin);
   e.f32(a.weight).count(a.still).raw(a.still.data(), a.still.size()).f32(a.reach).count(a.moving);
-  for (const Around::Box& b : a.moving) e.u32(b.draw).f32s(b.lo).f32s(b.hi);
+  for (const Around::Box& b : a.moving) e.u32(b.draw).f32s(b.lo).f32s(b.hi).f32(b.loose);
   return e.done();
 }
 
