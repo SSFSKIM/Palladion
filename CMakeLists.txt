@@ -20,6 +20,7 @@ set(PALLADION_DIRECTORIES
   cpp/rhi                                           # K2
   cpp/gpu                                           # N2
   cpp/graph                                         # N3 (C12)
+  cpp/shaderc                                       # N6 (C12)
   cpp/render/regions                                # N4 motion (C12)
   cpp/curve cpp/render/tier0                        # K5
   cpp/render/tier1 cpp/render/frame                 # K6

@@ -1,0 +1,74 @@
+// What the engine and its shader compiler say to each other (cpp/shaderc). Both are of one build, so nothing here is kept
+// or versioned: the first message names the build. The enums' values are those of the IR's (cpp/ir/schema/package.fbs).
+namespace palladion.shaderc.wire;
+
+table File { path:string; text:string; }
+
+table Compile {
+  files:[File];        // first the one that holds the type
+  type_name:string;
+  /// A DataTexel's use, else that of a FrameEffect or a FrameFilter, whichever the type is.
+  texel:bool;
+  full:bool;           // a DataTexel's texture has 32 bits to a number, and not 16
+  frame_height:double; // in the frame's units
+  metal:bool;          // beside the SPIR-V
+}
+
+table Field {
+  name:string;
+  type:ubyte;       // ShaderFieldType
+  size:ubyte = 1;
+  elements:uint = 1;
+  color:bool;
+  ranged:bool;
+  low:double;
+  high:double;
+}
+
+table Message { error:bool; file:string; line:uint; text:string; }
+
+table Code { metal:bool; entry:string; code:[ubyte]; }
+
+table Compiled {
+  messages:[Message];
+  point:ubyte;      // ShaderPoint
+  format:ubyte;     // TexelFormat
+  fields:[Field];
+  kernel:string;
+  codes:[Code];     // none where a message is an error
+  examined:[ubyte]; // the SPIR-V that was read, with its lines, for Check: its values are pushed, whatever `codes` do
+}
+
+/// What a shader is tried on.
+table CheckValues {
+  words:[uint];     // every number of Params, in the order of its fields
+  reach:uint;       // in pixels of the check's extent
+}
+table CheckTexture {
+  /// The shader that makes it, or none for an image.
+  maker:Check;
+  smooth:bool = true;
+}
+table CheckSampler { smooth:bool = true; wrap_u:ubyte; wrap_v:ubyte; }
+table Check {
+  examined:[ubyte];
+  point:ubyte;
+  type_name:string;
+  type_file:string;
+  type_line:uint;
+  fields:[Field];
+  width:uint;       // a DataTexel's texture, or the frame
+  height:uint;
+  seed:uint;
+  scene:[CheckValues];      // what the scene gives, at moments of it: one at least
+  textures:[CheckTexture];  // by the order of the fields that are textures
+  samplers:[CheckSampler];  // likewise
+}
+table Checked { messages:[Message]; steps:ulong; runs:uint; }
+
+table Request { compile:Compile; check:Check; }
+
+enum Ended : ubyte { Well = 0, Crashed = 1, OutOfTime = 2 }
+table Reply { ended:Ended; compiled:Compiled; checked:Checked; }
+
+root_type Request;
