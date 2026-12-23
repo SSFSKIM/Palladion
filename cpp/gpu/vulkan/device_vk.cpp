@@ -534,6 +534,7 @@ public:
     bool rendering = false, nativeOpen = false, ended = false;
     bool tableBound[2] = {false, false};
     VkPipeline bound = VK_NULL_HANDLE;
+    uint32_t culls = 0;  // trial: which faces the raster leaves out
     std::vector<std::pair<uint32_t, uint32_t>> timestamps;  // (pass, query)
     uint32_t queries = 0;
     uint32_t sizesAsked = 0;                            // of set.sizes
@@ -2177,9 +2178,9 @@ std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d,
     VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
     cb.attachmentCount = uint32_t(blends.size());
     cb.pAttachments = blends.data();
-    const VkDynamicState dyn[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    const VkDynamicState dyn[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_CULL_MODE};  // trial
     VkPipelineDynamicStateCreateInfo dy{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
-    dy.dynamicStateCount = 2;
+    dy.dynamicStateCount = 3;
     dy.pDynamicStates = dyn;
     VkPipelineRenderingCreateInfo ri{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
     ri.colorAttachmentCount = uint32_t(formats.size());
@@ -2362,6 +2363,7 @@ void VkList::open(const PassOpen& po) {
             VkRect2D sc{{0, 0}, {w, h}};
             if (po.area.width) sc = {{int32_t(po.area.x), int32_t(po.area.y)}, {po.area.width, po.area.height}};
             vkCmdSetScissor(cb, 0, 1, &sc);
+            vkCmdSetCullMode(cb, VK_CULL_MODE_NONE), culls = 0;  // trial
             bound = VK_NULL_HANDLE;
             break;
         }
@@ -2459,7 +2461,9 @@ void VkList::dispatchIndirect(Pipeline& p, const void* push, uint32_t bytes, con
 }
 void VkList::draw(Pipeline& p, const void* push, uint32_t bytes, uint32_t vertices, uint32_t instances) {
     bind(static_cast<VkPipe&>(p), push, bytes);
-    vkCmdDraw(set.cb, vertices, instances, 0, 0);
+    // Trial (scratch/old-bytes): the two highest bits of the count say which faces the raster leaves out.
+    if (const uint32_t cull = instances >> 30; cull != culls) vkCmdSetCullMode(set.cb, VkCullModeFlags(culls = cull));
+    vkCmdDraw(set.cb, vertices, instances & 0x3fffffffu, 0, 0);
 }
 void VkList::drawIndirect(Pipeline& p, const void* push, uint32_t bytes, const SlotView& a, uint64_t offset) {
     bind(static_cast<VkPipe&>(p), push, bytes);

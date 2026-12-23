@@ -154,6 +154,9 @@ void cpu(const Given& g, const std::shared_ptr<const scene::OpenedScene>& scene,
       const auto& p = data->view3d;
       double tris[2] = {}, kernels = 0, still = 0;
       std::set<ir::Hash> meshes;
+      double one_sided = 0;
+      for (const auto x : p.opaque) one_sided += p.double_sided[x] ? 0 : data->index_count(x) / 3;
+      row.add("tri_opaque_one_sided", one_sided);
       for (int k = 0; k < 2; ++k) for (const auto x : k ? p.translucent : p.opaque) tris[k] += data->index_count(x) / 3;
       for (const auto& x : d->scene3->draws) { if (x.kind != scene::Draw3::Kind::Mesh) ++kernels; }
       double glyph_curves = double(p.curves.size()) / 8;
