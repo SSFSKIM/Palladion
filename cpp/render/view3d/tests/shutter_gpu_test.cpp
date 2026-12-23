@@ -110,6 +110,40 @@ TEST(ShutterGpu, WhatMovesIsNearerALongExposureThanEightSteps) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// Each step's overlay lies over that step's own part of the light: where nothing else moves the picture is that of eight
+// plain steps, samples and all, and where something does it is nearer a long exposure under the same eight overlays.
+TEST(ShutterGpu, AnOverlayThatChangesLiesOverItsOwnPartOfTheShutter) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer plain(*dev, meshes), tiled(*dev, meshes, 64, true);
+  for (Shutter s : {Shutter{}, {.display = true}, {.glass = true}, {.display = true, .glass = true}, {.glass = true, .display_glass = true}, {.cards = true}, {.way = 2, .shapes = true},
+                    {.way = 2, .covered = true}, {.way = 2, .pan = true}, {.steps = 4}}) {
+    SCOPED_TRACE(::testing::Message() << "steps " << s.steps << " way " << s.way << " display " << s.display << " glass " << s.glass << s.display_glass << " cards " << s.cards
+                                      << " shapes " << s.shapes << " pan " << s.pan);
+    s.moving_overlay = true;
+    Drawer& draw = s.display ? tiled : plain;
+    const auto two = draw(s, true), eight = draw(s);
+    Shutter many = s;
+    many.steps = 64;
+    const auto exposure = draw(many);
+    std::size_t differ = 0;
+    int most = 0;
+    for (U y = 0; y < kHeight && !s.pan; ++y)
+      for (U x = 0; x < kWidth / 3 * 4; ++x) {
+        const std::size_t i = (std::size_t(y) * kWidth) * 4 + x;
+        const int by = std::abs(int(two[i]) - eight[i]);
+        differ += by > 1, most = std::max(most, by);
+      }
+    const double ours = rms(two, exposure), steps = rms(eight, exposure);
+    std::printf("[shutter] under changing overlays: %zu still values differ by more than one code, at most by %d; rms from 64 steps: two views %.3f, %u steps %.3f\n",
+                differ, most, ours, s.steps, steps);
+    EXPECT_LE(differ, 2 * 3u);
+    if (s.steps == 8) EXPECT_LT(ours, steps);  // the exposure has eight overlays
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 TEST(ShutterGpu, WhatBothViewsHideIsFoundUnderWhatHidesIt) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";

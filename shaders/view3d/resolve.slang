@@ -15,7 +15,7 @@ struct Resolve {
     ResolveReport* report;
     uint firstRow;
     uint width;
-    uint4* overlay;       // the shutter's one overlay, or null
+    uint4* overlay;       // the shutter's one overlay, or null where it has none or several
     uint4* overlayTiles;  // (../regions/overlay_record.slang)
     uint extent;          // px of the frame, its height in the high half; it begins `margin` px in
     uint flags;           // the margin in the low half, then GLASS_*

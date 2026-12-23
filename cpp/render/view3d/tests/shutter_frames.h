@@ -11,7 +11,7 @@ struct Shutter {
   float way = 1;          // of the motion below
   bool display = false;   // one still draw is display-referred
   bool pan = false;       // the camera turns, and everything moves
-  bool overlay = false, moving_overlay = false;
+  bool overlay = false, moving_overlay = false;  // the latter another one in each eighth of the shutter, however many steps
   bool glass = false;     // a transparent cube that stands still over the still draws, and one that crosses, turning
   bool display_glass = false;  // they are display-referred
   bool cards = false;     // a card of two shapes that stands still, and one that crosses
@@ -123,7 +123,7 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
   if (s.overlay || s.moving_overlay)
     for (std::size_t k = 0; k < (s.moving_overlay ? times.size() : 1); ++k) {
       scene::Draw2 d;
-      d.opacity = 1 - .01f * float(k);
+      d.opacity = 1 - .01f * float(s.moving_overlay ? 8 * k / times.size() : 0);
       b.overlay_step({d});
     }
   return b.finish();
