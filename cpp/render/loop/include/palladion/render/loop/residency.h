@@ -113,6 +113,9 @@ class ResidentStore {
     (void)parts;
     throw std::logic_error("this resident store joins no sets");
   }
+  // The most that one frame's sets may come to, with the staging of one range beside them. More ends the job, so a client
+  // that can also do without asks for less.
+  virtual std::uint64_t limit() const { return ~std::uint64_t{0}; }
 };
 
 }  // namespace palladion::render::loop

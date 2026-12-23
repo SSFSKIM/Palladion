@@ -21,6 +21,7 @@
 namespace palladion::render::coverage2d {
 
 struct ImageCopy {
+  static constexpr uint32_t kNanos = 1;  // PictureWords::nanos
   uint32_t width = 0, height = 0;
   std::vector<uint32_t> words;  // paint_layout.h
   ir::Hash name;                // the image's

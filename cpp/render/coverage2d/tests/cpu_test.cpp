@@ -126,7 +126,7 @@ TEST(CoverageCpu, GradientsAndBlendsAreTheModels) {
         scene::Path32 path;
         if (draws.back().kind() == PAINT_PICTURE) path = whole_path(seen[draws.back().gradient]);
         for (auto& p : path.points) p = {p[0] - .5f * float(scene.width), .5f * float(scene.height) - p[1]};
-        b.geometry = GeometryRef::generated(make_path32(std::move(path.verbs), std::move(path.points))), b.transform = {1, 0, 0, 1, 0, 0};
+        b.geometry = GeometryRef::generated(make_path32({path.verbs.begin(), path.verbs.end()}, {path.points.begin(), path.points.end()})), b.transform = {1, 0, 0, 1, 0, 0};
       }
       b.picture = nullptr, b.gradient = nullptr, b.paint = PaintKind::Solid, b.blend = schema::BlendMode::Normal, b.color = {0, 0, 0, d->color[3]};
     }

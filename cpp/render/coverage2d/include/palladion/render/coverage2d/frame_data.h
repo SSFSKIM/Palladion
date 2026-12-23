@@ -72,6 +72,7 @@ struct KeepPictures {
   PictureHistory& history;
   int width, height;
   CpuResources resources;
+  uint64_t room = uint64_t(1) << 30;  // bytes of that memory they may take; the others go with the frame too
 };
 
 class FrameData {
