@@ -450,5 +450,32 @@ TEST_P(SceneTimeChangesShot, IsProductionsInEveryMode) {
   expect_same(GetParam() ? "a shot played from tables" : "a shot of ramps and comparisons", *y.built);
 }
 
+/// A formula's surface is drawn from its leaves, the time one of them, by the GPU in binary32: a frame's record names the
+/// frame's own time, where the formula's value stands too.
+TEST(SceneTimeChanges, ASurfaceThatReadsTheTimeIsEachFramesOwn) {
+  Package s;
+  Spans span{s, {}};
+  const auto camera = s.camera();
+  s.tween(camera, P::Translation, span(0, 16), constant({0.1, -0.2, 9}), constant({1.3, 0.7, 7.9}));
+  s.light();
+  const E u = s.b.param(0), v = s.b.param(1), t = s.b.time(), zero = s.b.constant(0), one = s.b.constant(1);
+  for (int k = 0; k < 4; ++k) {
+    s.surface(0, u + 2.0 * k, v, u * v * ramp(t, (3 + k) / 60.0, 2 / 60.0));
+    s.surface(0, u + 2.0 * k, v + 2.0, u * select(lt(t, s.b.constant((3 + k) / 60.0)), zero, one));
+  }
+  span.finish(16);
+  const auto built = build(s, {}, true);
+  ASSERT_TRUE(built);
+  expect_same("surfaces that read the time", *built);
+  ir::Diagnostics d;
+  const auto scene = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(scene) << messages(d);
+  Worker forth(scene), back(scene);
+  std::set<ir::Hash> digests;
+  for (std::int64_t f = 0; f < 16; ++f) digests.insert(forth.describe(f, {1}, d)->digest);
+  EXPECT_EQ(digests.size(), 16u);
+  for (std::int64_t f = 16; f-- > 0;) EXPECT_TRUE(digests.contains(back.describe(f, {1}, d)->digest)) << "frame " << f;
+}
+
 }  // namespace
 }  // namespace palladion::scene::test
