@@ -15,7 +15,6 @@ the render key, a hash of the values drawn, with the whole scene's."""
 from __future__ import annotations
 
 from palladion.core.reach import ALL, Reached, interval_frames
-from palladion.mobject.animate import RoleBox
 
 from . import solve
 from .trails import TraceNode
@@ -41,21 +40,13 @@ class OneFrame:
         core = self.compiler.core
         frames, end = interval_frames(core, solve.solved_frames)
         at = max(min(int(self.at * core.frame_rate), end - 1), 0)  # one of no length has its first frame
-        self.reached = Reached(core, frames, at, traced=(TraceNode,), drawings=self._drawings)
+        self.reached = Reached(core, frames, at, traced=(TraceNode,))
         self.reached.shown()
         view = self.compiler.s.__dict__.get("_view")  # the camera's group: whether it moves is read from its clips
         if view is not None:
             self.reached.need(view, ALL)
         self.reached.run()
         return self.reached.targets
-
-    def _drawings(self, read) -> list:
-        """Where a live box follows a Transform's result, the lens chooses the drawing after this."""
-        lens = self.compiler.__dict__.get("lens")
-        if lens is None or not isinstance(read, RoleBox):
-            return []
-        return [n for v in lens.versions() for n in (*(d.node for d in v.drawings), *(h.node for h in v.displayed))
-                if n is not None]
 
     def leave_the_rest(self) -> None:
         """Takes out of the scene's tree what the frame does not reach."""

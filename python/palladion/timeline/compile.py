@@ -36,6 +36,7 @@ even a pin to the child's own start.
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 from dataclasses import dataclass
 from enum import Enum, auto
 from fractions import Fraction
@@ -99,8 +100,7 @@ class Clock:
     fixed and whole frames. A lagged group's member runs on
     the group's clock, as `AnimationGroup.begin` begins every member at the group's start:
     what it captures is captured there, and its progress is Manim's member alpha.
-    `Compiler.warp` and `Compiler.tween` take one as `during` (a morph's progress clip is
-    a tween of `morph_progress`; its `Morph` node is made `during=clock.interval`)."""
+    `Compiler.warp` and `Compiler.tween` take one as `during`."""
 
     interval: T.Interval
     start: Fraction = Fraction(0)
@@ -158,9 +158,9 @@ def wire(scene, *, for_build: bool = False, at=None) -> bytes:
             from .view import emit
 
             emit(scene, compiler)
-            if "lens" in compiler.__dict__:
-                compiler.lens.bind_live_boxes()
-            if compiler.traces():  # after the camera and the lens have settled every read's node and frame
+            if "shapes" in compiler.__dict__:
+                compiler.shapes.bind_live_boxes()
+            if compiler.traces():  # after the camera and the shapes have settled every read's node and frame
                 trails.bind_boxes(core.root)
             moments.settle(compiler)  # last: every clip, and the frames each plays over
             out = core.to_wire()
@@ -246,6 +246,13 @@ class Compiler(PresenceMixin):
         from .lens import Lens
 
         return Lens(self)
+
+    @cached_property
+    def shapes(self):
+        """The changes of shape on the timeline (`shapes.py`)."""
+        from .shapes import Shapes
+
+        return Shapes(self)
 
     @property
     def owners(self) -> owners.Owners:
@@ -674,6 +681,8 @@ class Compiler(PresenceMixin):
         self._write_generated()
         self._updaters("_plan_updaters")
         self.emit_leaves()
+        if "shapes" in self.__dict__:
+            self.shapes.write()
         self._updaters("_emit_updaters")
         self._check_clocked()
         self._check_stretches()
@@ -1907,6 +1916,7 @@ class Compiler(PresenceMixin):
         node = c.node
         if _draws_nothing(node):
             return
+        self._note(node, c.prop, lambda n: self.change(dataclasses.replace(c, node=n), interval))
         self._touch(node)
         # A scale about a captured centre can write translation even for an
         # accent that never asked to move the object. Apply only the displacement
@@ -1968,6 +1978,11 @@ class Compiler(PresenceMixin):
             if relative:
                 self.maps.offsets.append((node, clip, clip.expr and delta))  # `fn` leaves delta where it is traced
         self._clip_written(node, c.prop, c.by, None if release and mode is not _Write.KEEP else (lambda cur: fn(1.0, *cur)))
+
+    def _note(self, node: Node, prop: str, again) -> None:
+        """What is written on a leaf a `Transform` gave a part with no partner is written on that too (`shapes.py`)."""
+        if "shapes" in self.__dict__:
+            self.shapes.note(node, prop, again)
 
     def _comes_back(self, c: Change) -> None:
         """Notes that a paint which follows a value shows it again when `c` ends (`_say_what_comes_back`), where
@@ -2084,10 +2099,6 @@ class Compiler(PresenceMixin):
             return False
 
         def box(t) -> bool:
-            # A prebound role can move while its original node stands still.
-            # Include the published drawings before deciding to omit a hold.
-            if "lens" in self.__dict__:
-                return any(drawing(n, t.frame) for n in self.lens.box_drawings(t))
             return drawing(t.node, t.frame)
 
         def drawing(node, frame) -> bool:
@@ -2138,6 +2149,7 @@ class Compiler(PresenceMixin):
             kw["during"], kw["rate"] = clock.interval, _rate_on(clock, kw.get("rate"))
         if _draws_nothing(node):
             return None
+        self._note(node, prop, lambda n: self.tween(n, prop, **kw))
         self._touch(node)
         additive = bool(kw.get("additive"))
         release = self.released(node, prop, kw["during"], additive=additive)
@@ -2156,6 +2168,7 @@ class Compiler(PresenceMixin):
     def spring(self, node: Node, prop: str, **kw):
         if _draws_nothing(node):
             return None
+        self._note(node, prop, lambda n: self.spring(n, prop, **kw))
         self._touch(node)
         release = self.released(node, prop, kw["during"])
         if release is None:
@@ -2173,13 +2186,14 @@ class Compiler(PresenceMixin):
         the animation. `during` is an interval or a `Clock`: on a clock, the warp is
         written over its interval (the points captured at its start) and `fn` is given
         the animation's progress there (`Clock.progress`)."""
-        clock = during if isinstance(during, Clock) else None
+        clock, again = during if isinstance(during, Clock) else None, (fn, during)
         if clock is not None:
             during, fn = clock.interval, _on(clock, fn)
         if not hasattr(node, "warp"):
             raise TypeError(f"{type(self.current).__name__}: a {node.type_name} node has no geometry to warp")
         if _draws_nothing(node):
             return None
+        self._note(node, "geometry", lambda n: self.warp(n, again[0], during=again[1], **kw))
         self._touch(node)
         release = self.released(node, "geometry", during)
         if release is None:
@@ -2273,7 +2287,7 @@ class Compiler(PresenceMixin):
         if planned is None or id(item) in planned:
             return
         planned.add(id(item))
-        if item.__dict__.get("_deferred") or getattr(item, "_result_source", None) is not None:
+        if item.__dict__.get("_deferred"):
             self.lens.prepare(item)
         item._plan(self)
 
@@ -2377,8 +2391,8 @@ class Compiler(PresenceMixin):
         """The clock `item`'s own clips run on (`Clock`): for a member of a lagged group
         that writes clips of its own (its `_write_clips` is handed its own interval), the
         outermost group's, with the member's exact window on it; else `item`'s own
-        interval, with the window (0, 1). Pass it as `during` to `warp` and `tween`, and
-        make a node that captures at its start (a `Morph`) `during=clock.interval`."""
+        interval, with the window (0, 1). Pass it as `during` to `warp` and `tween`; what is
+        captured at its start is captured at `clock.interval`'s."""
         got = self.member_clock.get(id(item))
         if got is not None:
             return got
@@ -2621,13 +2635,13 @@ class Compiler(PresenceMixin):
             return
         owner = read_only_by(h)[0]
         for w in writers:
-            if w is not None and not self._owned_by(w, owner) and not self.lens.permits(w, node):
+            if w is not None and not self._owned_by(w, owner):
                 refuse_read_only(h, f"{type(w).__name__}'s clip on {prop}", site=w.site)
 
     def _foreign_to(self, node: Node, item: Item) -> bool:
         """Whether `node` is read-only (`handle.read_only`) and `item` does not write as its owner."""
         h = read_only_node(node)
-        return h is not None and not self._owned_by(item, read_only_by(h)[0]) and not self.lens.permits(item, node)
+        return h is not None and not self._owned_by(item, read_only_by(h)[0])
 
     def _owned_by(self, w: Item, owner) -> bool:
         """Whether `w` writes as `owner`: it is the owner, a copy of it (`Item.copy`, the
@@ -3117,7 +3131,7 @@ def _draws_nothing(node: Node) -> bool:
     its base (a named difference: Manim's colour of it changes, which draws nothing)."""
     if isinstance(node, trails.TraceNode):  # its line is drawn under it, at the compile
         return False
-    return isinstance(node, (Path, ExprPath)) and len(node.points) == 0 and not node.children
+    return isinstance(node, (Path, ExprPath)) and len(node.points) == 0 and not node.children and not node.drawings
 
 
 def _about_out(q) -> bool:

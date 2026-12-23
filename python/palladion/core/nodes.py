@@ -1112,10 +1112,13 @@ def _as_path(glyph: Glyph) -> bool:
     return "_tex_page" in vars(glyph.parent or glyph)
 
 
+DRAWS: tuple = ()  # the kinds of node that draw captured outlines beside their own (`draw`)
+
+
 def draw(node: Node, captured: Captured) -> int:
     """Gives `node` one more drawing, and the value of its `choice` that shows it. A node of one drawing shows that by
     `own_drawing` from then on."""
-    if not isinstance(node, (Path, ExprPath, LinearPath, PathSwitch, ParametricCurve, SampledCurve, Glyph)):
+    if not isinstance(node, DRAWS):
         raise TypeError(f"a {type(node).__name__} draws no other outline than its own")
     if own_drawing(node) == 1 and not node.drawings and node.stored("choice") is None:
         node.choice = 1.0
@@ -1361,6 +1364,9 @@ class Glyph(_Shape):
         if prop == "choice":
             raise ValueError(self._STEPPED.format("spring"))
         return super().spring(prop, **kw)
+
+
+DRAWS = (Path, ExprPath, LinearPath, PathSwitch, ParametricCurve, SampledCurve, Glyph)
 
 
 class Tracker(Node):
@@ -1830,7 +1836,7 @@ def _markers(markers) -> tuple[int, ...]:
     return out
 
 
-__all__ = ["Updater", "Node", "Group", "Path", "ExprPath", "LinearPath", "PathSwitch", "OutlineEnd", "Captured", "draw", "outline_exprs", "replace_outline_exprs", "Dash", "ParametricCurve", "SampledCurve", "Text",
+__all__ = ["Updater", "Node", "Group", "Path", "ExprPath", "LinearPath", "PathSwitch", "OutlineEnd", "Captured", "DRAWS", "draw", "outline_exprs", "replace_outline_exprs", "Dash", "ParametricCurve", "SampledCurve", "Text",
            "Equation", "TextStyle", "Glyph", "Tracker", "Flex", "Grid", "GridTrack", "LayoutPose", "Surface",
            "SurfaceKeywordWarning", "Camera",
            "Light", "FROM_CURRENT", "Clip", "Prop", "ReadTarget"]

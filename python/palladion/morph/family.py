@@ -74,33 +74,45 @@ class DuplicateMember(DiagnosticError, ValueError):
     animation's line; a ValueError too, as Manim's zip of the families raises one."""
 
 
-def tree(handle, what: str | None = None, site=None) -> _Mob:
-    """The family of `handle` as Manim holds it: each member's own points and members.
+def duplicate(handle, h, first: str, again: str, what: str | None, site=None) -> DuplicateMember:
+    """The refusal of `h`, in the family of `handle` as its member `first` and as `again`: Manim's family counts it
+    once, so its aligned families do not zip (the pinned release raises `ValueError: zip() argument ... is longer`),
+    and expanded twice it would be drawn twice. A group given one member twice holds it once, as Manim's `add` does."""
+    from palladion.expr import call_site
 
-    A drawable reached twice (`VGroup(x, VGroup(x, c))`) is refused, naming `what`: Manim's
-    family counts it once, so its aligned families do not zip (the pinned release raises
-    `ValueError: zip() argument ... is longer`), and expanded twice here it would morph
-    twice, drawn by two pairs. A group given one member twice holds it once, as Manim's
-    `add` does, so it never reaches this."""
+    file, line = site[:2] if site is not None and site[1] > 0 else call_site()
+    return DuplicateMember(
+        "MORPH_DUPLICATE_MEMBER",
+        f"{what or 'a morph'}: {h!r} is in the family of {handle!r} twice (as its member {first} "
+        f"and as {again}), which Manim's family counts once, so the aligned families do not pair (Manim's "
+        "zip of them raises): put a copy of it in the second place (`.copy()`), building the group with "
+        f"`x.copy()` where it holds x as {again} (x being {h!r}), or hold it once", file, line)
+
+
+def tree(handle, what: str | None = None, site=None) -> _Mob:
+    """The family of `handle` as Manim holds it: each member's own points and members (one reached twice is refused)."""
     seen: dict[int, object] = {}
 
     def walk(h, path: str) -> _Mob:
         points = bool(h._has_own_points())
         if points:
             if id(h) in seen:
-                from palladion.expr import call_site
-
-                file, line = site if site is not None and site[1] > 0 else call_site()
-                raise DuplicateMember(
-                    "MORPH_DUPLICATE_MEMBER",
-                    f"{what or 'a morph'}: {h!r} is in the family of {handle!r} twice (as its member {seen[id(h)]} "
-                    f"and as {path}), which Manim's family counts once, so the aligned families do not pair (Manim's "
-                    "zip of them raises): put a copy of it in the second place (`.copy()`), building the group with "
-                    f"`x.copy()` where it holds x as {path} (x being {h!r}), or hold it once", file, line)
+                raise duplicate(handle, h, seen[id(h)], path, what, site)
             seen[id(h)] = path
         return _Mob(h, points, [walk(k, f"{path}[{i}]") for i, k in enumerate(h.submobjects)])
 
     return walk(handle, "")
+
+
+def style_of(handle) -> dict:
+    """The paint of a point of a collection that draws nothing (Manim's `match_style` of a group: its own style; of one an
+    animation makes, `VGroup()`'s)."""
+    from palladion.mobject import VGroup, VMobject
+
+    scratch = VMobject()
+    scratch.match_style(VGroup() if handle is None else handle)
+    return {prop: scratch.node.base(prop) for prop in ("fill_color", "fill_opacity", "stroke_color", "stroke_opacity",
+                                                       "stroke_width")}
 
 
 def group(*kids: _Mob) -> _Mob:
@@ -211,4 +223,4 @@ def align(mobject: _Mob, target: _Mob, what: str) -> list[tuple[End, End]]:
     return list(zip(a, b, strict=True))
 
 
-__all__ = ["DuplicateMember", "End", "align", "group", "tree"]
+__all__ = ["DuplicateMember", "End", "align", "duplicate", "group", "style_of", "tree"]

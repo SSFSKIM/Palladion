@@ -246,7 +246,7 @@ class Item:
 
     # What few items have, asked of every one: answered here, not by an exception (`Mobject._equation`).
     _native_beat = False
-    _result_source = None
+    _reshapes = None  # the object whose family it leaves drawn otherwise (a `Transform`'s source)
     _layout_calls = None
 
     def _guard_recording(self, name: str) -> None:

@@ -85,11 +85,10 @@ def _exprs(*values) -> list:
 
 class Reached:
     """What frame `at` of `core`'s scene needs: `nodes`, and `clips`, each whole or as its end.
-    `traced`: the node types drawn from every frame before (a trail). `drawings`: of a read of a
-    box, the nodes whose boxes may be read for it instead."""
+    `traced`: the node types drawn from every frame before (a trail)."""
 
-    def __init__(self, core, frames: dict, at: int, *, traced: tuple = (), drawings: Callable = lambda read: ()):
-        self.core, self.frames, self.at, self.traced, self.drawings = core, frames, at, traced, drawings
+    def __init__(self, core, frames: dict, at: int, *, traced: tuple = ()):
+        self.core, self.frames, self.at, self.traced = core, frames, at, traced
         self.nodes: dict[int, N.Node] = {}
         self.clips: dict[int, list] = {}  # id(clip) -> [the clip, whether it is needed whole]
         self.targets: list = []  # the reads met
@@ -264,13 +263,9 @@ class Reached:
         for r in walked.reads[met:]:
             at = captured if r.captured else t
             self.targets.append(r)
-            box = r.channel.endswith("_box")
-            self.need(r.node, at, inside=box)
+            self.need(r.node, at, inside=r.channel.endswith("_box"))
             if r.frame is not None:
                 self.need(r.frame, at)
-            if box:
-                for n in self.drawings(r):
-                    self.need(n, at, inside=True)
 
     # -- a property's clips ----------------------------------------------------------------
     def _track(self, n: N.Node) -> dict:
