@@ -445,10 +445,11 @@ void step(PixelWalk& walk, uint32_t border, const GroupTable& groups) {
 }  // namespace
 
 Y5 pack(const C4& c, const std::array<float, 4>& t) {
+  return pack_units({float(c[0])*0x1p-24f, float(c[1])*0x1p-24f, float(c[2])*0x1p-24f, float(c[3])*0x1p-24f}, t);
+}
+Y5 pack_units(const std::array<float, 4>& c, const std::array<float, 4>& t) {
   auto pair = [](float a, float b) { return uint32_t(half_bits(a)) | (uint32_t(half_bits(b)) << 16); };
-  return {pair(float(c[0])*0x1p-24f, float(c[1])*0x1p-24f),
-          pair(float(c[2])*0x1p-24f, float(c[3])*0x1p-24f),
-          pair(1.f - t[0], 1.f - t[1]), pair(1.f - t[2], 1.f - t[3])};
+  return {pair(c[0], c[1]), pair(c[2], c[3]), pair(1.f - t[0], 1.f - t[1]), pair(1.f - t[2], 1.f - t[3])};
 }
 
 void Model::render(const t0::DisplayList& dl, Output& out, std::span<const uint8_t> demand, float tolerance,

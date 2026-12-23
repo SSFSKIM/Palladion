@@ -150,7 +150,7 @@ void stackTile<let SIDE : uint, let TURNS : bool, let DRAWN : bool>(uint3 group,
     } else if (DRAWN && !shows) {
         return;
     }
-    const uint4 y5 = packY5(fixed4Of(float4(clamp(color, float3(0.0f), float3(1.0f)), 1.0f - left)), points * open);
+    const uint4 y5 = packUnits(float4(clamp(color, float3(0.0f), float3(1.0f)), 1.0f - left), points * open);
     const bool stored = shows || pixels;
     if (DRAWN) AllMemoryBarrierWithGroupSync();  // every lane has read its pixel, whose place another's may be now
     if (lane == 0u) g.records[tile] = stored ? uint4(opaque ? OVERLAY_OPAQUE : OVERLAY_STORED, first, 0u, 0u) : y5;
