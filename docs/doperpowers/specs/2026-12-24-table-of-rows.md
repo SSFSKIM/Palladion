@@ -36,6 +36,8 @@ table Column {
   source:ColumnSource (id: 3);
   data:ResourceRef (id: 4);      // Constant: a ColumnData of rows * width values
   formula:ExprRef (id: 5);       // Formula: `width` outputs
+  rate:uint = 4294967295 (id: 6); // of a Sampled Number, Place or Turn: the Sampled Number column of this table that holds its
+                                 // change per second along the samples; as wide as it is, a Turn's 3 wide, the angular velocity
 }
 
 /// Samples of the sampled columns that follow one another and have the same rows. One, where the rows change at each step;
@@ -85,7 +87,7 @@ In `expr.fbs`: `ExprOp.Column = 41`: `index` names the ColumnRead. Without `a` i
 
 **`sample_time` (new)** plays a simulation slower, backwards, or holds it, without touching its bytes. A simulation at 24 a second in a film of 60 needs only its `sample_step`.
 
-**Expected later:** a sampled column with its rates beside the values, for a cubic mix as a baked spring has: mixed linearly, a ball simulated at 24 a second goes in straight pieces in a film of 60. The key by k and k + 1 already allows it.
+**With a `rate`** the mix is the cubic Hermite through x and y with the slopes x' h and y' h, h the seconds from one sample to the next, as a baked spring has it: mixed linearly, a ball simulated at 24 a second goes in straight pieces in a film of 60, and slow motion shows every corner. A Turn's slope is (w, 0) q / 2 with w about the axes that the turn is given in; y and its slope take the sign that the linear mix would give them, and the result is divided by its length. A row that is not in k + 1 keeps its value. A rate is a column like any other, so a formula can read it: colour by speed.
 
 **Formulas** take `Param` 0 the row and 1 the author's number, both exact in 32 bits (how many rows there are never changes, so a writer puts it in as a constant); time; reads, not captured; and the table's other columns or another table's. They are worked out at each moment of the shutter by itself. A crowd that goes from one arrangement to another is `a + (b - a) * tracker`, and needs no clip on a table. Columns that go round in a circle are refused, through nodes too: a formula may read a node's property and that node the table, so columns stand in the read graph beside the nodes. This also rules out a sum that runs along the rows: such a column is worked out in the script, as constants or samples. Charts will want a column made from all the rows of another, a running sum, a total, a rank; it is expected as a fourth ColumnSource, so nobody should build it beside the table.
 
@@ -119,13 +121,13 @@ Advisory.
 - **A row keeps its place.** The rows that are not there are not left out by closing the ranks: a copy's triangles are numbered by its row, so that a triangle has one number at a shutter's opening, middle and closing, in motion, in a pick and at a ray's hit. In the ray structure it keeps its slot and is masked out moment by moment. One function of row and moment gives a row's values and whether it is there, for raster, rays and motion alike; what leaves rows out comes after it. "There" is a bit of its own and no NaN, which neither backend's compiler promises to keep, and "not finite" is asked of the bits.
 - **From a row to its values in a sample** that names its rows: a bit for each row and a count every 32 rows, made as the resource is loaded. One read, no search.
 - **Layout:** a column is `width` words of 32 bits a row, with an offset, a stride and a stride from step to step; constants lie once and samples stream by the frame. Places are kept from one origin a table, the middle of its bound rounded to 64 m, fixed as it is loaded: one that followed the camera would write every place again each frame. The ray structure's own origin is the camera's place rounded to 64 m, so what lies between the two is exact in 32 bits, and raster and rays make the same one addition. A table too large for that is cut into parts with an origin each.
-- **A hash for each column** of its values in the frame. The user says which columns are shape (place, turn, size, shown, which child) and which are look, so that a tint that changes makes no shadow and no structure again. And of the shape columns, asked ahead without working out a row, the times at which they change: constants never, samples where two differ, a formula where what it reads changes. One answer for the whole table is enough at first.
+- **A hash for each column** of its values in the frame. The user says which columns are shape (place, turn, size, shown, which child) and which are look, so that a tint that changes makes no shadow and no structure again. And of the shape columns, asked ahead without working out a row, the times at which they change: constants never, samples where two differ or a rate is not zero, a formula where what it reads changes. One answer for the whole table is enough at first.
 - **A bound** over all rows and the mean colour by area are needed on the processor before a frame is recorded; for constants and samples the build can work them out, and a formula's colour is taken over all rows at the scene's start.
 - **Another row of a formula column** is that column's formula, written in at row `a`, in the same pass.
 - **The leaf in a copied surface's formula** makes the shape one of each copy's own: 1,000 copies are 1,000 evaluations. What differs only in place, turn, size or colour says so there.
 - **Limits of today, refused by name:** 2^22 values a step for a stored result; rows times triangles below 2^32 for solid things and 2^28 for see-through ones.
 
-First on the processor: constants and samples, 0.8 ms for 64,000 copies on one thread. Then formulas on the GPU, by the kernels that work out formula surfaces, with inputs from a buffer.
+**On the GPU from the first version on**, constants and samples as well as formulas. On the processor 64,000 rows are 0.8 ms a moment, so three moments or more a frame with blur, and 9 MB to write: a cost that follows the count, which this is here to remove. The mix is a small kernel over two samples and a share, one function in Slang for raster, rays and motion. The processor's version is the tests' oracle, and answers for one row, a label or a camera that follows it.
 
 ## What a script says
 
@@ -141,4 +143,4 @@ scene.add(view.label("the oldest", at=field[17]))
 
 ## Refusals
 
-`TABLE_INVALID`, with the table's and the column's name: no rows or over 2^24; a name that is empty or used twice; a width that the kind does not have; a source without its data, or with another's; data of another length than its rows times its width; numbers that are not unique; a sample's rows that are not ascending or not among the table's; values that are not finite; formulas in a circle; a leaf without a row where there is no copy; a ColumnRead of no table, column or component. `NOT_DRAWN_YET`: a user or a use of the leaf that the engine does not have yet.
+`TABLE_INVALID`, with the table's and the column's name: no rows or over 2^24; a name that is empty or used twice; a width that the kind does not have; a source without its data, or with another's; data of another length than its samples times its rows times its width; a rate that is no Sampled Number column, or of another width than it needs; numbers that are not unique; a sample's rows that are not ascending or not among the table's; values that are not finite; formulas in a circle; a leaf without a row where there is no copy; a ColumnRead of no table, column or component. `NOT_DRAWN_YET`: a user or a use of the leaf that the engine does not have yet.
