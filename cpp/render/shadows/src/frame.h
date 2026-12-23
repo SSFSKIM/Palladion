@@ -23,7 +23,7 @@ struct CastPoint {
 static_assert(sizeof(CastPoint) == 32);
 struct Frame {
   view3d::SurfaceCamera camera;
-  std::uint32_t lamps, rays, own, mask, room, list, turning, pad;
+  std::uint32_t lamps, rays, own, mask, room, list, turning, solid;
   CastLamp lamp[kMoments][kNodeLamps];
   CastPoint point[2][kPoints];
 };

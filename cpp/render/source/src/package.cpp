@@ -144,8 +144,8 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
   }
   auto roots = roots_;
   roots.two_views = roots.two_views && view3d::shutter_draws(*description, settings.output_width, settings.output_height);
-  std::shared_ptr<const rays::Casters> casters;
-  std::optional<graph::NodeRef> scene;
+  std::vector<std::shared_ptr<const rays::Casters>> casters;
+  std::vector<graph::NodeRef> scenes;
   if ((kShadows || registry_->kind(view3d::kLit)) && description->scene3 && (shadows::shadowed(*description) || view3d::has_panel(*description->scene3))) {
     roots.lit = true;
     if (shadows::casts(*description)) {
@@ -154,12 +154,13 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
                       "the lamp's casts_shadows=False leaves them out");
       rays::Casters::Choice choice;
       choice.bytes = [resources = resources_of(workers_->scene)](const ir::Hash& mesh) { return resources(mesh).size(); };
-      casters = rays::Casters::of(description, settings.shutter_steps, rays::kMoments, choice);
+      casters = rays::Scenes::of(description, settings.shutter_steps, choice).all();
     }
-    if (casters)
+    if (!casters.empty())
       roots.shares = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole) {
-        if (!scene) scene = rays::add_scene(b, *casters);
-        return shadows::add_shares(b, *description, surfaces, *scene, step, whole);
+        if (scenes.empty())
+          for (const auto& c : casters) scenes.push_back(rays::add_scene(b, *c));
+        return shadows::add_shares(b, *description, surfaces, scenes, step, whole);
       };
   }
   graph::BuildResult built;
@@ -199,7 +200,7 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
         data.view = std::make_shared<const view3d::FrameData>(description, settings, resources, *store_);
       if (node.kind->id == view3d::kShutter) data.shutter = std::make_shared<const view3d::ShutterData>(data.view);
     }
-    if (casters)
+    if (!casters.empty())
       data.rays = std::make_shared<const rays::FrameData>(casters, data.view->residents(), [&](std::uint32_t draw) {
         const auto& m = data.view->mesh(draw);
         return rays::FrameData::Mesh{m, m.place};

@@ -37,8 +37,8 @@ struct Push {
     uint2 width;    // of the edge that the first ray met, by lamp; from csOwn on, of one that asked, the lamps it asked
     uint2 seen;     // by 4 x 4: which lamps some first ray reached, and missed
     uint2 edge;     // by 4 x 4: the edges' mean width, metres on the receiver, by lamp
-    uint2 pad;
-    CastScene scene;
+    CastScene glass;  // what casts and is translucent, apart, where anything is
+    CastScene scene;  // what is opaque
     DescriptorHandle<Texture2D<uint2>> k;  // and these three with `others`, the view's Surfaces
     DescriptorHandle<Texture2D<uint2>> s;
     DescriptorHandle<Texture2D<uint>> more;
@@ -146,7 +146,7 @@ void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lan
                 for (uint j = 0; j < f->lamps; ++j) {
                     if (!faces(f->lamp[j], spot)) continue;
                     Asked o = {};
-                    ask(g.scene, f, j, spot, pointFor(f, j, spot, k0), o);
+                    ask(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, k0), o);
                     if (o.sent <= 0.0) continue;
                     light[j] = o.arrived / o.sent;
                     width[j] = o.width;
@@ -215,7 +215,7 @@ void csRest(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : S
                     towards(lampAt(f, j, a), spot.at + spot.across * a.pixel.x + spot.down * a.pixel.y, a.lamp, spot.normal, far, weight);
                     if (weight > 0.0) o.arrived = weight * light0[j], o.sent = weight, o.width = width0[j], o.met = width0[j] > 0.0 ? 1.0 : 0.0;
                 }
-                for (uint t = 1; t < f->rays; ++t) ask(g.scene, f, j, spot, pointFor(f, j, spot, share * f->rays + (t ^ first)), o);
+                for (uint t = 1; t < f->rays; ++t) ask(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, share * f->rays + (t ^ first)), o);
                 if (o.sent > 0.0) light[j] = o.arrived / o.sent;
                 if (o.met > 0.0) width[j] = o.width / o.met;
             }
@@ -393,7 +393,7 @@ void csOwn(uint3 id : SV_DispatchThreadID) {
         if ((what >> (2u + j) & 1u) == 0u || !faces(f->lamp[j], spot)) continue;
         Asked o = {};
         const uint table = f->lamp[j].kind == kCastSun ? 0u : 1u;
-        for (uint t = 0; t < f->own; ++t) ask(g.scene, f, j, spot, f->point[table][(16u * set + t) & (64u * f->rays - 1u)], o);
+        for (uint t = 0; t < f->own; ++t) ask(g.scene, g.glass, f, j, spot, f->point[table][(16u * set + t) & (64u * f->rays - 1u)], o);
         light[j] = o.sent > 0.0 ? o.arrived / o.sent : 1.0;
     }
     keepLight(p, s.index, packLight(light, goes));

@@ -294,7 +294,7 @@ struct World {
     if (!named.empty()) m.residents = view3d::resident_meshes(meshes, named, resources);
     regions::Producers producers;
     producers.expressions = exprnodes::FrameData::make(*desc, std::move(formulas));
-    producers.rays = std::make_shared<const FrameData>(casters, m.residents, [&](U draw) {
+    producers.rays = std::make_shared<const FrameData>(std::vector{casters}, m.residents, [&](U draw) {
       const U place = m.residents->place(place_of.at(draw));
       return FrameData::Mesh{view3d::packed_mesh(m.residents->layout(place)), place};
     });

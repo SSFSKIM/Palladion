@@ -36,7 +36,7 @@ struct ShadowFrame {
     uint room;     // records of the pixels' other surfaces
     uint list;     // surfaces that may ask for themselves
     uint turning;  // whether the lamps differ from moment to moment
-    uint pad;
+    uint solid;    // whether anything opaque casts, where something translucent does
     CastLamp lamp[kNodeLamps * kMoments];
     CastPoint point[2][kPoints];  // for a sun, over a disc; for a rectangle
 };
@@ -102,8 +102,9 @@ float3 towards(CastLamp l, float3 from, float2 on, float3 normal, out float far,
 typedef DescriptorHandle<RaytracingAccelerationStructure> CastScene;
 // How much of the light on a way arrives, and how far off the nearest thing stands that takes some: the nearest and not
 // any, so that an edge's width does not hang on how the structure is laid out. A thing that is not opaque lets its share
-// through, whatever the order, and counts by the farthest.
-float arriving(CastScene scene, ShadowFrame* f, float3 from, float3 way, float far, uint mask, out float hit) {
+// through, whatever the order, and counts by the farthest; those lie in a scene of their own (rays::Scenes), which only a
+// ray that nothing opaque ends is asked of.
+float arriving(CastScene scene, CastScene glass, ShadowFrame* f, float3 from, float3 way, float far, uint mask, out float hit) {
     RayDesc r;
     r.Origin = from;
     r.Direction = way;
@@ -111,23 +112,28 @@ float arriving(CastScene scene, ShadowFrame* f, float3 from, float3 way, float f
     r.TMax = far;
     hit = 0.0;
 #ifdef GLASS
+    if (f->solid != 0u)
+#endif
+    {
+        RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
+        q.TraceRayInline(scene, RAY_FLAG_NONE, mask, r);
+        q.Proceed();
+        if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
+            hit = q.CommittedRayT();
+            return 0.0;
+        }
+    }
     float through = 1.0;
+#ifdef GLASS
     RayQuery<RAY_FLAG_NONE> q;
-    q.TraceRayInline(scene, RAY_FLAG_NONE, mask, r);
+    q.TraceRayInline(glass, RAY_FLAG_NONE, mask, r);
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
             through *= ((float*)(f + 1))[q.CandidateInstanceID()];
             hit = max(hit, q.CandidateTriangleRayT());
         }
-#else
-    const float through = 1.0;
-    RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
-    q.TraceRayInline(scene, RAY_FLAG_NONE, mask, r);
-    q.Proceed();
 #endif
-    if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return through;
-    hit = q.CommittedRayT();
-    return 0.0;
+    return through;
 }
 
 // What a surface's rays to a lamp have found.
@@ -137,7 +143,7 @@ struct Asked {
 };
 uint momentOf(CastPoint a) { return min(uint(a.moment * float(kMoments)), kMoments - 1u); }
 CastLamp lampAt(ShadowFrame* f, uint lamp, CastPoint a) { return f->lamp[f->turning != 0u ? kNodeLamps * momentOf(a) + lamp : lamp]; }
-void ask(CastScene scene, ShadowFrame* f, uint lamp, Spot s, CastPoint a, inout Asked o) {
+void ask(CastScene scene, CastScene glass, ShadowFrame* f, uint lamp, Spot s, CastPoint a, inout Asked o) {
     const CastLamp l = lampAt(f, lamp, a);
     const float3 from = s.at + s.across * a.pixel.x + s.down * a.pixel.y;
     float far, weight;
@@ -145,7 +151,7 @@ void ask(CastScene scene, ShadowFrame* f, uint lamp, Spot s, CastPoint a, inout 
     if (weight <= 0.0) return;
     float hit;
     // Off the surface along the triangle's own normal, by 0.5 mm and what a depth's last bits are worth.
-    const float v = arriving(scene, f, from + s.flat * (5e-4 + s.depth * 1e-4), way, far - .001, f->mask, hit);
+    const float v = arriving(scene, glass, f, from + s.flat * (5e-4 + s.depth * 1e-4), way, far - .001, f->mask, hit);
     o.arrived += weight * v;
     o.sent += weight;
     if (hit > 0.0) {

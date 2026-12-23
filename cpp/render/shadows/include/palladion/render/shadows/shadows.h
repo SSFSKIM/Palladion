@@ -1,7 +1,7 @@
 // How much of each lamp arrives at what a view shows: soft shadows, as products of the frame's graph that the shading
 // multiplies each lamp by (shaders/shadows/arrives.slang).
 //
-//   engine.lamp_shares   reads the view's surfaces (engine.surfaces) and the scene for rays (engine.scene_rays). Of up to
+//   engine.lamp_shares   reads the view's surfaces (engine.surfaces) and the scenes for rays (engine.scene_rays). Of up to
 //                        three lamps that cast, in ten bits each, the share of their light that reaches each surface of
 //                        each pixel, averaged over the pixel and over the moments the view shows. A frame with more has more
 //                        of these nodes. Lamps' colours and amounts are not in it: one that dims asks nothing again.
@@ -18,6 +18,7 @@
 // the order of threads. The records of `rest` lie where the surfaces' own do, which is any order; read them by the index.
 #pragma once
 #include <cstdint>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -49,9 +50,10 @@ std::string group_of(const Rays&);  // "shared_rays.4.16"
 
 /// Adds the nodes of a frame that casts(), for the view at 3D step `step`; or, where nothing but lamps changes in the
 /// shutter and one view shows all of it, with `whole`: each lamp then casts from where it is at each moment. In order,
-/// kNodeLamps casting lamps each: engine.lit3d's list. Throws std::invalid_argument where that cannot be drawn.
+/// kNodeLamps casting lamps each: engine.lit3d's list. `scenes`: rays::Scenes' nodes, of those there are and in that order.
+/// Throws std::invalid_argument where that cannot be drawn.
 std::vector<graph::NodeRef> add_shares(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef surfaces,
-                                       graph::NodeRef scene, std::uint32_t step, bool whole);
+                                       std::span<const graph::NodeRef> scenes, std::uint32_t step, bool whole);
 
 /// The kind and its implementations. After view3d::register_lit_kind and rays::register_rays.
 void register_shadows(graph::Registry&);

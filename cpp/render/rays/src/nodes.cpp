@@ -408,7 +408,7 @@ Fragment plan(const NodeShape& n) {
 
 Sizes sizes(const SizeContext& c) {
   return sized([&](Sizes& s) {
-    const Casters& k = *data_of(c.frame).casters;
+    const Casters& k = data_of(c.frame).casters(c.nodes[0]->params[0].hash);
     const gpu::StructureSizes z = measured(c.device, description(*c.nodes[0]));
     if (k.placed.size() != c.nodes[0]->params[1].u || k.parts.size() != c.nodes[0]->inputs[0].size())
       throw std::invalid_argument("rays: the frame's casters are not the node's");
@@ -423,12 +423,12 @@ std::vector<std::vector<std::uint64_t>> outputs(const SizeContext& c) {
 }
 
 void cpu(const CpuContext& c) {
-  const Casters& k = *data_of(c.frame).casters;
+  const Casters& k = data_of(c.frame).casters(c.nodes[0]->params[0].hash);
   std::memcpy(c.stream[PlacedAt].data(), k.placed.data(), k.placed.size() * sizeof(Placed));
 }
 
 void record(RecordContext& c) {
-  const Casters& k = *data_of(c.frame).casters;
+  const Casters& k = data_of(c.frame).casters(c.nodes[0]->params[0].hash);
   gpu::PassEncoder* e = c.open();
   if (!e) return;
   const auto at = [&](std::uint32_t t) { return c.uses[t].at(0); };
