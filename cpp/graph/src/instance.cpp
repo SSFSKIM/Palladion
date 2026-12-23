@@ -77,7 +77,7 @@ Resolution LocalResolver::resolve(const ProductRequest& r) {
   if (auto it = store_.find(r.key); it != store_.end()) {
     Held& h = it->second;
     switch (h.product->state()) {
-      case gpu::ProductState::Complete:
+      case gpu::ProductState::Complete: return {Answer::Read, h.product, h.split, true, !trusted || trusted(r)};
       case gpu::ProductState::Producing: return {Answer::Read, h.product, h.split};
       case gpu::ProductState::Empty:
         if (same_components(*h.product, r.components)) {
@@ -679,9 +679,9 @@ class Build {
     layout_.resize(Q);
     own_layout_.resize(Q);
     for (const auto& [k, ids] : ctx_.preset->runnable) runnable_.emplace(k, &ids);
-    if (std::string e = walk(); !e.empty()) return fail(e);
-    take_chains();
-    if (std::string e = works(); !e.empty()) return fail(e);
+    permitted_.assign(Q, 0);
+    hosted_.assign(Q, 0);
+    if (std::string e = choose_hosts(); !e.empty()) return fail(e);
     if (std::string e = units(); !e.empty()) return fail(e);
     // Each chunk emitted, per repetition, of a pass over the bound at its finest chunk (PassCut::over) whose own single
     // dispatch is over the bound (a remainder chunk within it is not one).
@@ -1382,9 +1382,21 @@ class Build {
     }
     std::set<std::uint32_t> queued;
     for (const auto& t : todo) queued.insert(t.first);
+    std::vector<std::uint8_t> made(P.products.size(), 0);  // per product: the walk went below it in the unit that writes it
     std::vector<std::uint8_t> seen;
     std::vector<std::uint32_t> stack, next;
-    while (!todo.empty()) {
+    // A product answered publish that no unit came to: asked for by an earlier walk of this instance (choose_hosts), and
+    // since then under one another unit reads or carries. It was promised to the store, so it is made.
+    const auto left = [&] {
+      for (std::uint32_t q = 0; q < P.products.size(); ++q) {
+        if (!I_.answers[q].asked || I_.answers[q].answer != Answer::Publish || made[q] || !queued.insert(q).second) continue;
+        if (hosted_[q]) apart(q, "the frame's unit does not come to it");
+        todo.push_back({q, {q}});
+        return true;
+      }
+      return false;
+    };
+    while (!todo.empty() || left()) {
       const std::uint32_t unit = todo.front().first;
       stack.assign(todo.front().second.rbegin(), todo.front().second.rend());
       todo.pop_front();
@@ -1396,11 +1408,13 @@ class Build {
         if (std::string e = ensure(v); !e.empty()) return e;
         if (std::string e = ask(q); !e.empty()) return e;
         const ProductAnswer& a = I_.answers[q];
-        if (a.hosted && unit != kFrameUnit) return cannot_host(q, unit);
-        if (a.asked && a.answer == Answer::Publish && !a.hosted && queued.insert(q).second) todo.push_back({q, {q}});
+        // It comes before the frame's unit, so what it reads cannot be made there; and what that reads in turn.
+        if (hosted_[q] && unit != kFrameUnit) apart(q, "the unit of " + product_text(unit) + " reads it");
+        if (a.asked && a.answer == Answer::Publish && !hosted_[q] && queued.insert(q).second) todo.push_back({q, {q}});
         if (read_here(q, unit) || carried_in(unit, q) || seen[v]) continue;
         seen[v] = 1;
         reached_[v] = 1;
+        made[q] = 1;
         next.clear();
         for (const auto& port : P.nodes[v].wiring)
           for (const ShapeInput& in : port)
@@ -1411,16 +1425,62 @@ class Build {
     return {};
   }
 
-  /// Why the frame's unit cannot write the product `q` the resolver gave no unit of its own (Resolution::own_unit), which
-  /// the walk came to in unit `unit`: the resolver's answer out of contract, so untyped.
-  std::string cannot_host(std::uint32_t q, std::uint32_t unit) const {
-    const auto product = [&](std::uint32_t p) {
-      return "product " + std::to_string(p) + " of " + who(ctx_.plan->products[p].node);
-    };
-    const std::string head = product(q) + ": the resolver published it with no unit of its own, and ";
-    if (carry_ && carry_->frame_done)
-      return head + "the frame's unit, which would write it, completed in an earlier attempt";
-    return head + "the unit of " + product(unit) + " reads it, which comes before the frame's unit that would write it";
+  std::string product_text(std::uint32_t q) const { return "product " + std::to_string(q) + " of " + who(ctx_.plan->products[q].node); }
+
+  /// Gives product `q`, which the resolver permits the frame's unit to write, a unit of its own for the reason `why`.
+  void apart(std::uint32_t q, std::string why) {
+    hosted_[q] = 0;
+    apart_[q] = std::move(why);
+    unsettled_ = true;
+  }
+  void none_hosted(const std::string& why) {
+    for (std::uint32_t q = 0; q < hosted_.size(); ++q)
+      if (hosted_[q]) apart(q, why);
+  }
+
+  // ---- What the frame's unit hosts (L4), of what the resolver permits it (Resolution::own_unit): the walk, the matches
+  // and the works, made once and for all. The first walk takes every permitted product for hosted. A rule that gives one
+  // a unit of its own changes which nodes a unit comes to (a retry's units carry each their own, so a new unit may even
+  // ask for more), so the walk is made again, over the answers given, until no rule finds anything. Each time fewer are
+  // hosted, so that ends; with nothing permitted there is one walk. Nothing is sized before it is settled.
+  std::string choose_hosts() {
+    const auto any = [&] { return std::ranges::find(hosted_, 1) != hosted_.end(); };
+    for (;;) {
+      unsettled_ = false;
+      std::ranges::fill(reached_, 0);
+      if (std::string e = walk(); !e.empty()) return e;
+      if (untrusted_ && any())  // so that a frame which hosts waits for no other's product, and no circle of waits closes
+        none_hosted("the instance reads " + product_text(*untrusted_) + ", which is not trusted yet (Resolution::trusted)");
+      if (unsettled_) continue;
+      take_chains();
+      if (std::string e = works(); !e.empty()) return e;
+      if (!any()) break;
+      // The unit's works, its ids' and shadow productions' included, are those units() then records.
+      std::vector<std::uint32_t> frame = needed(kFrameUnit, frame_starts());
+      if (std::string e = ids_side(frame); !e.empty()) return "the frame's unit: " + e;
+      std::set<std::uint32_t> caps;
+      for (std::uint32_t w : frame)
+        if (const Work& W = I_.works[w]; !W.fragment->judged.empty()) caps.insert(W.capacities.begin(), W.capacities.end());
+      if (caps.size() <= kMaxCapacitiesPerSegment) {
+        frame_works_ = std::move(frame);
+        break;
+      }
+      none_hosted("the frame's unit, one segment where it hosts, could report " + std::to_string(caps.size()) +
+                  " capacities, past the " + std::to_string(kMaxCapacitiesPerSegment) +
+                  " a verdict holds (kMaxCapacitiesPerSegment)");
+      // Its works are drafted anew: none was sized.
+      I_.works.clear();
+      I_.capacities.clear();
+    }
+    for (std::size_t v = 0; v < work_of_.size(); ++v)
+      if (work_of_[v] != kNone) {
+        I_.settled[v].ran = true;
+        I_.settled[v].chain = covered_[v];
+      }
+    for (std::uint32_t q = 0; q < permitted_.size(); ++q)
+      if (permitted_[q] && !hosted_[q])
+        I_.reports.push_back("hosting: " + product_text(q) + ", permitted in the frame's unit, has a unit of its own: " + apart_[q]);
+    return {};
   }
 
   /// The picture's product as a start of the frame's unit. Not in a retry where a match an earlier attempt took elides
@@ -1467,7 +1527,12 @@ class Build {
     a.asked = true;
     a.answer = r.answer;
     a.product = r.product;
-    a.hosted = r.answer == Answer::Publish && !r.own_unit;
+    if (r.answer == Answer::Read && !r.trusted && !untrusted_) untrusted_ = q;
+    if (r.answer == Answer::Publish && !r.own_unit) {
+      permitted_[q] = 1;
+      if (carry_ && carry_->frame_done) apart_[q] = "the frame's unit completed in an earlier attempt";
+      else hosted_[q] = 1;
+    }
     // adopt types a stored form that differs from this frame's (a Defect); a reply out of the resolver's contract (a
     // split that does not describe its product, a product to publish into other than the request's) is untyped.
     if (r.answer == Answer::Read) return adopt(q, r.split.empty() ? req.split : r.split);
@@ -1569,6 +1634,8 @@ class Build {
     const Plan& P = *ctx_.plan;
     covered_.assign(P.nodes.size(), -1);
     elided_.assign(P.products.size(), 0);
+    I_.chains.clear();
+    for (ProductAnswer& a : I_.answers) a.elided = false;
     for (std::uint32_t c = 0; c < P.chains.size(); ++c) {
       const PlanChain& ch = P.chains[c];
       bool ok = reached_[ch.nodes.back()] != 0 && open(c);
@@ -1597,16 +1664,10 @@ class Build {
         Draft d;
         if (std::string e = draft_chain(std::uint32_t(covered_[i]), false, d); !e.empty()) return e;
         const std::uint32_t w = commit(d);
-        for (std::uint32_t v : ch.nodes) {
-          work_of_[v] = w;
-          I_.settled[v].ran = true;
-          I_.settled[v].chain = covered_[i];
-        }
+        for (std::uint32_t v : ch.nodes) work_of_[v] = w;
       } else {
         if (const auto it = unfit_.find(i); it != unfit_.end()) return refuse_unfit(i, it->second);
         work_of_[i] = commit(draft_[i]);
-        I_.settled[i].ran = true;
-        I_.settled[i].chain = -1;
       }
     }
     return {};
@@ -1616,7 +1677,7 @@ class Build {
   bool read_here(std::uint32_t q, std::uint32_t unit_id) const {
     const ProductAnswer& a = I_.answers[q];
     if (!a.asked) return false;
-    return a.answer == Answer::Read || (a.answer == Answer::Publish && unit_id != (a.hosted ? kFrameUnit : q));
+    return a.answer == Answer::Read || (a.answer == Answer::Publish && unit_id != (hosted_[q] ? kFrameUnit : q));
   }
 
   /// The main works a unit holds: from its starts, every producer whose product is neither read here, published by
@@ -1754,6 +1815,21 @@ class Build {
     return {};
   }
 
+  /// What the frame's unit is made for: the picture and every root but an ids root, where it neither reads nor carries it.
+  std::vector<std::uint32_t> frame_starts() const {
+    const Plan& P = *ctx_.plan;
+    std::vector<std::uint32_t> out;
+    const auto root = [&](std::optional<std::uint32_t> q) {
+      if (!q) return;
+      if (read_here(*q, kFrameUnit) || carried_in(kFrameUnit, *q)) return;
+      out.push_back(P.products[*q].node);
+    };
+    root(picture_start());
+    for (const Root& r : P.roots)
+      if (r.kind != RootKind::Ids) root(P.nodes[r.node].main);
+    return out;
+  }
+
   std::string units() {
     const Plan& P = *ctx_.plan;
     struct Want {
@@ -1762,20 +1838,9 @@ class Build {
     };
     std::vector<Want> wants;
     for (std::uint32_t q = 0; q < P.products.size(); ++q)
-      if (I_.answers[q].asked && I_.answers[q].answer == Answer::Publish && !I_.answers[q].hosted)
+      if (I_.answers[q].asked && I_.answers[q].answer == Answer::Publish && !hosted_[q])
         wants.push_back({q, {P.products[q].node}});
-    if (!carry_ || !carry_->frame_done) {
-      Want f{kFrameUnit, {}};
-      const auto root = [&](std::optional<std::uint32_t> q) {
-        if (!q) return;
-        if (read_here(*q, kFrameUnit) || carried_in(kFrameUnit, *q)) return;
-        f.starts.push_back(P.products[*q].node);
-      };
-      root(picture_start());
-      for (const Root& r : P.roots)
-        if (r.kind != RootKind::Ids) root(P.nodes[r.node].main);
-      wants.push_back(std::move(f));
-    }
+    if (!carry_ || !carry_->frame_done) wants.push_back({kFrameUnit, frame_starts()});
     for (const Want& want : wants) {
       Unit u;
       u.kind = want.id == kFrameUnit ? Unit::Kind::Frame : Unit::Kind::Producer;
@@ -1784,17 +1849,18 @@ class Build {
         u.products = {want.id};
       } else {
         for (std::uint32_t q = 0; q < I_.answers.size(); ++q)
-          if (I_.answers[q].hosted) u.products.push_back(q);
+          if (hosted_[q]) u.products.push_back(q);
       }
       if (carry_)
         if (auto it = carry_->continues.find(want.id); it != carry_->continues.end()) {
           u.continues = it->second;
           if (auto w = carry_->written.find(want.id); w != carry_->written.end()) u.written = w->second;
         }
-      u.works = needed(want.id, want.starts);
+      const bool chosen = u.kind == Unit::Kind::Frame && frame_works_;  // where it hosts: choose_hosts
+      u.works = chosen ? std::move(*frame_works_) : needed(want.id, want.starts);
       const std::string where = u.kind == Unit::Kind::Frame ? std::string("the frame's unit: ")
                                                             : "the unit of product " + std::to_string(want.id) + ": ";
-      if (u.kind == Unit::Kind::Frame)
+      if (u.kind == Unit::Kind::Frame && !chosen)
         if (std::string e = ids_side(u.works); !e.empty()) return where + e;
       for (std::uint32_t w : u.works)
         if (std::string e = sized(w); !e.empty()) return where + e;
@@ -1817,6 +1883,30 @@ class Build {
       for (std::uint32_t q : u.products) I_.answers[q].unit = std::uint32_t(I_.units.size());
       I_.units.push_back(std::move(u));
     }
+    return hosts_hold();
+  }
+
+  /// An internal check of choose_hosts: every hosted product is written by the frame's unit, and no unit before it reads
+  /// one.
+  std::string hosts_hold() {
+    const auto wrong = [&](std::uint32_t q, const std::string& what) {
+      return refuse(Refusal::Kind::Defect, ctx_.plan->products[q].node,
+                    "internal: " + product_text(q) + " was chosen to be written by the frame's unit, and " + what);
+    };
+    const auto written = [&](std::uint32_t q) {
+      if (!I_.hosts(q)) return false;
+      const Unit& u = I_.units[*I_.answers[q].unit];
+      for (std::uint32_t s = 0; s < u.slots.size(); ++s)
+        if (u.slots[s].index == q && u.graph.slots[s].produced && u.slots[s].last_segment >= 0) return true;
+      return false;
+    };
+    for (std::uint32_t q = 0; q < hosted_.size(); ++q)
+      if (hosted_[q] && !written(q)) return wrong(q, "that unit does not write it");
+    for (const Unit& u : I_.units)
+      if (u.kind == Unit::Kind::Producer)
+        for (std::uint32_t s = 0; s < u.slots.size(); ++s)
+          if (const std::uint32_t q = u.slots[s].index; u.graph.slots[s].own == gpu::Ownership::SharedDerived && hosted_[q])
+            return wrong(q, "the unit of " + product_text(*u.product) + ", which comes before it, reads it");
     return {};
   }
 
@@ -1913,7 +2003,7 @@ class Build {
         if (!stages.empty()) {
           const std::uint32_t q = *P.nodes[run.nodes[k - 1]].main;
           const bool joined = I_.works[stages.back()].node == run.nodes[k - 1] && !read_here(q, unit_id) &&
-                              !carried_in(unit_id, q) && !elided_[q] && !I_.answers[q].hosted;
+                              !carried_in(unit_id, q) && !elided_[q] && !hosted_[q];
           if (!joined) flush();
         }
         stages.push_back(w);
@@ -2330,7 +2420,7 @@ class Build {
       for (const auto& [r, p, e] : readers)
         if (const std::uint32_t x = holder(r); x != kNone) keys.push_back({{x, r, p}, p, e});
       // A hosted one is declined alone, as in a unit of its own: its reader's group holds the products kept here.
-      if (keys.empty() || ans.hosted) keys = {{{kNone, kNone, q}, 0, 0}};
+      if (keys.empty() || hosted_[q]) keys = {{{kNone, kNone, q}, 0, 0}};
       for (const auto& [key, port, element] : keys) {
         auto it = at.find(key);
         if (it == at.end()) {
@@ -3417,10 +3507,6 @@ class Build {
                               std::to_string(caps.size()) + " capacities, past the " +
                               std::to_string(kMaxCapacitiesPerSegment) +
                               " a verdict holds without allocating (kMaxCapacitiesPerSegment)";
-        // Hosting made it one segment: the resolver's answer, and no work's defect, so untyped as cannot_host is.
-        if (hosts)
-          return e + "; the unit hosts products, so it is one segment (Resolution::own_unit), where units of their own "
-                     "would each have a verdict";
         return refuse(Refusal::Kind::Defect, Refusal::kUnknown, e);
       }
     }
@@ -3713,7 +3799,7 @@ class Build {
       if (!I_.works[x].shadow && std::find(links.begin(), links.end(), pp.node) != links.end()) from = x;
     }
     const ProductAnswer& ans = I_.answers[in.product];
-    if (from == kNone || ans.hosted) {
+    if (from == kNone || hosted_[in.product]) {
       return decline(Verdict::ProducedElsewhere,
                      carried_in(unit_id, in.product) ? std::string("a retry carries it")
                      : ans.asked && ans.answer != Answer::Keep
@@ -3801,6 +3887,13 @@ class Build {
   std::vector<std::uint8_t> elidable_;     // per product: elidable_products
   std::vector<std::uint8_t> main_side_;    // per node: the main walk can come to it (comes_to); made on first use
   std::vector<std::uint8_t> unfit_match_;  // per match of the plan: its form's check said it does not fit
+  // What the frame's unit hosts (choose_hosts), per product. Outside it: Unit::products alone.
+  std::vector<std::uint8_t> permitted_;           // answered publish, with no unit of its own asked for
+  std::vector<std::uint8_t> hosted_;              // of those, still hosted
+  std::map<std::uint32_t, std::string> apart_;    // of those, why it has a unit of its own
+  std::optional<std::uint32_t> untrusted_;        // the first product read that is not trusted
+  bool unsettled_ = false;                        // a rule changed `hosted_` since the walk began
+  std::optional<std::vector<std::uint32_t>> frame_works_;  // where anything is hosted: the frame unit's works
   std::vector<std::uint8_t> reached_;    // per node: a unit holds it (its main product is produced by a unit)
   std::vector<std::int32_t> covered_;    // per node: the match taken over it, or -1
   std::vector<std::uint8_t> elided_;     // per product: a match taken elides it
@@ -4880,6 +4973,10 @@ Instantiated retry(const Instance& prev, std::span<const UnitOutcome> outcomes, 
 }
 
 // ---- Printing -------------------------------------------------------------------------------------------------
+
+bool Instance::hosts(std::uint32_t q) const {
+  return q < answers.size() && answers[q].unit && units[*answers[q].unit].kind == Unit::Kind::Frame;
+}
 
 std::string Instance::print() const {
   std::string o;
