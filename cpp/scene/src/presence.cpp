@@ -12,12 +12,14 @@
 //    (scene.cpp's paint step), so where a node is not present it is hidden, at every instant of every frame not present.
 // 3. What a frame reads directly: every step of a node that is not a Screen 2D node outside cards (3D, lights, cards, the
 //    camera, the view group and its ancestors), at every frame; of a Screen 2D node, what the paint walk reads where it
-//    is present (its Visible, its paint step's visibility, its ZIndex and PaintRank), and, for one that draws, every step
-//    where it is present. Where a node is not present the walk takes it as hidden without reading its visibility (the
-//    walk's epochs skip an outermost one, and a nested one is asked of present()), and places no mover that is not.
+//    is present (its Visible, its paint step's visibility, its ZIndex, PaintRank and Order, these three where a node
+//    that may be ordered by it is too), and, for one that draws, every step where it is present. Where a node is not
+//    present the walk takes it as hidden without reading its visibility (the walk's epochs skip an outermost one, and a
+//    nested one is asked of present()), and places no mover that is not.
 // 4. Closed under what a step reads (its live reads, the read graph's waits, and what varies.cpp's step_varies follows:
-//    a node's own properties, its parent's transform or paint, its own transform for its geometry), so a step needed at a
-//    frame finds everything it reads up to date there.
+//    a node's own properties, its parent's transform or paint, the visibility of the parents of the nodes it may be
+//    ordered by, its own transform for its geometry), so a step needed at a frame finds everything it reads up to date
+//    there.
 // 5. Epochs: maximal runs of frames needing the same steps, consecutive epochs never equal.
 //
 // Where a step's reads cannot be followed (a read N1 has no rule for, one of a step not yet reached), presence is off:
@@ -414,6 +416,13 @@ void Varies::index_presence(const EvaluatedScene& resident) {
     }
   }
 
+  placed_.clear();
+  if (!e_.ordered.empty()) {
+    placed_ = present_;
+    for (const eval::Ordered& o : e_.ordered)
+      for (std::uint32_t by : o.reach) join(placed_[by], present_[o.node]);
+  }
+
   // 3. What a frame reads directly. A paint step writes its node's visibility, which the walk and a child's paint step
   // read, and its opacity and stroke scale, which only what the node draws reads (its own draws and, inherited, its
   // subtree's): its need is two items, the visibility's (the slot's own) and the opacity's (`opacity_of`), so a group
@@ -445,11 +454,11 @@ void Varies::index_presence(const EvaluatedScene& resident) {
       if (opacity_of[j] >= 0) need[std::size_t(opacity_of[j])] = all;
       continue;
     }
-    const bool walked = step.kind == Kind::Paint || (step.kind == Kind::Property && (step.property == P::Visible ||
-                                                                                     step.property == P::ZIndex ||
-                                                                                     step.property == P::PaintRank));
-    if (walked) need[j] = present_[n];
-    if (p.draws_2d()) need[opacity_of[j] >= 0 ? std::size_t(opacity_of[j]) : j] = present_[n];
+    if (step.kind == Kind::Paint || (step.kind == Kind::Property && step.property == P::Visible)) need[j] = present_[n];
+    if (step.kind == Kind::Property &&
+        (step.property == P::ZIndex || step.property == P::PaintRank || step.property == P::Order))
+      need[j] = placed(n);
+    if (p.draws_2d()) join(need[opacity_of[j] >= 0 ? std::size_t(opacity_of[j]) : j], present_[n]);
   }
 
   // 4. Closed under what a step reads: an item's need joined into each item it reads, until nothing grows (latest
@@ -475,18 +484,26 @@ void Varies::index_presence(const EvaluatedScene& resident) {
       take(opacity_of[k] >= 0 ? std::uint32_t(opacity_of[k]) : k);
     };
     auto prop = [&](P q) { at(prop_step[std::size_t(n) * K + std::size_t(q)]); };
-    auto parent_paint = [&](bool opacity) {  // the parent's paint step's item of the same part
-      if (p.parent < 0) return;
-      const std::int32_t x = paint_step[std::size_t(p.parent)];
+    auto paint_of = [&](std::int32_t node, bool opacity) {  // that part of the paint step of it, if there is one
+      if (node < 0) return;
+      const std::int32_t x = paint_step[std::size_t(node)];
       if (x < 0 || slot_of[std::size_t(x)] < 0) return;
       const std::uint32_t k = std::uint32_t(slot_of[std::size_t(x)]);
       take(opacity ? std::uint32_t(opacity_of[k]) : k);
     };
     for (std::uint32_t r : step.reads)
       for (std::uint32_t d : reads_[r].steps) at(std::int32_t(d));
-    if (step.kind == Kind::Paint && item == j) {  // the visibility: its own Visible and its parent's visibility
+    // The visibility: its own Visible, its parent's visibility, and its place's (scene_impl.h place_shows).
+    if (step.kind == Kind::Paint && item == j) {
       prop(P::Visible);
-      parent_paint(false);
+      paint_of(p.parent, false);
+      if (p.ordered) {
+        prop(P::Order);
+        for (std::uint32_t by : p.ordered->reach) {
+          at(prop_step[std::size_t(by) * K + std::size_t(P::Order)]);
+          paint_of(e_.nodes[by].parent, false);
+        }
+      }
       return;
     }
     if (graph && graph_at[s] >= 0 && std::size_t(graph_at[s]) < graph->waits.size())
@@ -498,12 +515,13 @@ void Varies::index_presence(const EvaluatedScene& resident) {
         break;
       case Kind::Transform:
         for (P q : kTransformProps) prop(q);
+        prop(P::Choice);
         if (p.parent >= 0) at(transform_step[std::size_t(p.parent)]);
         if (p.unplaced) at(geometry_step[n]);  // it places the geometry's bounds too
         break;
       case Kind::Paint:  // the opacity: all its paint properties, its parent's opacity, its own visibility
         for (P q : kPaintProps) prop(q);
-        parent_paint(true);
+        paint_of(p.parent, true);
         take(j);
         break;
       case Kind::Geometry:
@@ -638,6 +656,7 @@ void Varies::index_presence(const EvaluatedScene& resident) {
     if (ranges.size() > kMostRanges) {
       tagged_.clear();
       present_.clear();
+      placed_.clear();
       opacity_.clear();
       return off("more than " + std::to_string(kMostRanges) + " stretches of steps over the epochs");
     }

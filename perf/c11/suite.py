@@ -92,7 +92,7 @@ SHOTS = {
                  "plane matrix morph arcs live-readouts", "parallelogram",
                  "PARA_OPACITY = 0.35", "PARA_OPACITY = 0.5"),
     "projectile": ("illustration", "ap1-u1c03-frames-projectiles", "science-diagrams", 3025, 30,
-                   "sampled-tables trail vectors replay", "ball", "C_SUBJECT = YELLOW", "C_SUBJECT = ORANGE"),
+                   "expression-paths trail vectors replay", "ball", "C_SUBJECT = YELLOW", "C_SUBJECT = ORANGE"),
     "impulse": ("illustration", "ap1-u4c01-momentum-impulse", "science-diagrams", 2722, 30,
                 "cart-motion equations morph live-readouts bars flashes holds",
                 "push-force", "PUSH_F = 6.0", "PUSH_F = 5.0"),
@@ -103,7 +103,7 @@ SHOTS = {
                   "waves expression-paths refraction morph equations holds",
                   "inverted-stroke", "FLIP_WIDTH = 7", "FLIP_WIDTH = 10"),
     "standing_wave": ("illustration", "ap2-u14c03-superposition-standing-waves", "science-diagrams", 1518, 30,
-                      "sampled-tables expression-paths interference", "sum-width", "SUM_W = 6", "SUM_W = 8"),
+                      "phase-tracker expression-paths interference", "sum-width", "SUM_W = 6", "SUM_W = 8"),
     "classroom": ("3d", "japanese-classroom", "novazeeke-classroom", 300, 30,
                   "opaque indexed-mesh dolly occlusion holds", "material",
                   "classroom(revised=False)", "classroom(revised=True)"),
@@ -125,8 +125,8 @@ def _inputs(path):
     yield from sorted(f for f in (path.parent/"scene.lock").rglob("*") if f.is_file())
 
 
-# Same source movie, frame count and revision, independent staged bytes.
-# Never change the input digest of a historical study when adding a cut.
+# A second name for nine shots, which committed records and pages use: each was the native cut of
+# a shot timed by Manim's frame clock, before it took that shot's place (library/native-cuts.md).
 NATIVE_CUTS = {name + "_native": name for name in (
     "recap", "area_scale", "row_swap", "standing_wave", "mvt", "tangent", "linearity",
     "tetrahedron", "projectile",
@@ -140,13 +140,8 @@ def catalog(names):
     shots, gaps = [], {}
     for name, timeline in zip(names, timelines, strict=True):
         family, project, asset, frames, fps, features, edit_name, old, new = SHOTS[timeline]
-        if name == "standing_wave_native":
-            features = "phase-tracker expression-paths interference"
-        elif name == "projectile_native":
-            features = "expression-paths trail vectors replay"
         source = "examples" if project == "examples" else "perf/c11/library"
-        folder = ROOT/source/timeline
-        script = (folder/"native" if name in NATIVE_CUTS else folder)/"scene.py"
+        script = ROOT/source/timeline/"scene.py"
         try:
             evidence.require(script.read_text().count(old) == 1, f"stale edit: {name}")
             hashes = {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in _inputs(script)}

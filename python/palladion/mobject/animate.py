@@ -100,7 +100,7 @@ POINTWISE_FORMS = {"apply_function": "ApplyPointwiseFunction", "apply_complex_fu
 # has its handles rebound to the chain's views, `_Views._make`). A typeset's own paint (`_own_paint`)
 # is copied once: the chain's own record, whose later edits the real one's does not follow.
 VIEW_BOOKKEEPING = frozenset(("_submobjects", "_parents", "_taken_by", "_read_only", "_style", "_background", "_pts",
-                              "_unfilled", "_fill_said",
+                              "_unfilled", "_fill_said", "_stroke_forms",
                               "_points", "_z_index", "_visible", "node", "_vs", "_real", "_ops", "_paint", "_values",
                               "_turned", "_members_seen", "_made_from", "_on_demand", "_drawn_whole",
                               "_members_view", "_own_paint"))
@@ -1758,6 +1758,11 @@ class _View:
             # its paint record. Record actual writes, including resets.
             self.__dict__.setdefault("_undrawn_paint", set()).add(name)
 
+    def _set_stroke_form(self, name: str, value, family: bool = True, member: bool = False):
+        raise NotImplementedError(f"`.animate.set_{name}(...)`: how a stroke is drawn at its ends and corners holds for "
+                                  f"the whole film. Give {name}= where the object is made, or morph it into one drawn "
+                                  "the other way")
+
     @property
     def z_index(self):
         return self._real.z_index  # the handle's getter: its node's, when it has one
@@ -1810,7 +1815,7 @@ class _View:
             if material:
                 name = MATERIAL_PAINT[name]
                 if name == "base_color":
-                    if self.node.color_by is not None:  # its colours give way to the one
+                    if getattr(self.node, "color_by", None) is not None:  # its colours give way to the one
                         out.append(("color_by_share", (0.0,)))
                     target = tuple(srgb_to_linear(target))
             out.append((name, target))
@@ -2032,6 +2037,7 @@ class _LiveView(_View):
 
     _shift_own = _affine_own = _frame_edit = _set_members = _lower_to_node = _set_tracked = _refuse_points = _refuse
     put_start_and_end_on = place_in = set_angle = _kernel_put_start_and_end_on = _kernel_set_angle = _refuse
+    _set_stroke_form = _refuse
 
     # `.live`'s reads of the engine, refused in a stepped bake's call when they run: a view made
     # before the call (a saved `m.live.get_center`) reads the source alone, around the call's edits
@@ -2262,7 +2268,11 @@ class Always:
     (`b.live`), so `a` follows `b` at every instant. `a`'s own reads are its base: it
     keeps the offset from `b` that the method gives its base shape (Manim's updater
     re-reads `a` each frame, which differs only if something else also changes `a`),
-    except a box that follows a value, which is read at each instant (`OWN_READS_LIVE`)."""
+    except a box that follows a value, which is read at each instant (`OWN_READS_LIVE`).
+
+    It returns `a`, so it can stand where `a` is made: `label = Text("mass").always.next_to(ball)`.
+    What follows in the chain is an edit like any other (`.shift(UP)` puts `a` that far from its
+    place beside `b`); for a second thing to follow, write `.always` again."""
 
     def __init__(self, handle):
         self._handle = handle
@@ -2279,7 +2289,7 @@ class Always:
                 method(*[views.viewed(a) for a in args], **{k: views.viewed(v) for k, v in kwargs.items()})
             finally:
                 OWN_READS_LIVE.reset(token)
-            return self
+            return self._handle
 
         update.__code__ = update.__code__.replace(co_name=name)  # read as the author's method (`_caller_name`)
         return update

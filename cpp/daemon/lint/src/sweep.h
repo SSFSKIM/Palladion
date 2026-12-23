@@ -7,10 +7,12 @@
 #include <cstdint>
 #include <exception>
 #include <mutex>
+#include <span>
 #include <thread>
 #include <utility>
 #include <vector>
 
+#include "palladion/eval/paint_order.h"
 #include "palladion/eval/scene.h"
 
 namespace palladion::daemon::lint {
@@ -62,26 +64,16 @@ void in_parallel(std::size_t count, const Make& make, const Work& work) {
   if (failed) std::rethrow_exception(failed);
 }
 
-/// The visible nodes in paint order, the snapshot's: siblings by ZIndex, PaintRank, then node
-/// order, a parent before its children.
+/// The visible nodes in paint order, the snapshot's (eval::paint_in_order).
 inline std::vector<std::uint32_t> paint_order(const std::vector<std::vector<std::uint32_t>>& children,
-                                              const std::vector<std::uint32_t>& roots, const eval::EvaluatedScene& s) {
-  using P = schema::PropertyId;
+                                              const std::vector<std::uint32_t>& roots,
+                                              std::span<const eval::Ordered> ordered, const eval::EvaluatedScene& s) {
   std::vector<std::uint32_t> order;
   order.reserve(s.nodes.size());
-  auto z = [](double v) { return std::isnan(v) ? 0.0 : v; };
-  auto key = [&](std::uint32_t i) {
-    return std::pair{z(s.nodes[i][P::ZIndex][0]), z(s.nodes[i][P::PaintRank][0])};
-  };
-  auto paint = [&](auto&& self, std::vector<std::uint32_t> siblings) -> void {
-    std::stable_sort(siblings.begin(), siblings.end(), [&](std::uint32_t a, std::uint32_t b) { return key(a) < key(b); });
-    for (std::uint32_t i : siblings) {
-      if (!s.nodes[i].visible) continue;
-      order.push_back(i);
-      if (!children[i].empty()) self(self, children[i]);
-    }
-  };
-  paint(paint, roots);
+  const auto at = [&](std::uint32_t i) -> const eval::EvaluatedNode& { return s.nodes[i]; };
+  eval::paint_in_order(roots, eval::Beside(ordered, at), at,
+                       [&](std::uint32_t i) { return std::span<const std::uint32_t>(children[i]); },
+                       [&](std::uint32_t i) { order.push_back(i); });
   return order;
 }
 

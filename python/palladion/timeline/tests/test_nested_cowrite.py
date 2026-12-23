@@ -1,8 +1,8 @@
 """Two writers of one object at once in one play, at least one of them nested in a group or a
 branch of the play (C3 V3; the native contract's joins and relationships,
-docs/doperpowers/plans/2026-12-05-p1-c3-authoring-math-charts.md): on the default clock each
+docs/doperpowers/plans/2026-12-05-p1-c3-authoring-math-charts.md): each
 writer keeps its own channel, whichever is listed first, and the scene builds without a
-warning; Manim's frame clock refuses the play. Expected frames are each writer's own motion,
+warning. Expected frames are each writer's own motion,
 evaluated in the package at 30 fps."""
 
 from __future__ import annotations
@@ -58,18 +58,17 @@ def _fill(g):
     return P.LaggedStart(*[c.animate.set_fill(opacity=0.35) for c in g], lag_ratio=0.15, run_time=1.3)
 
 
-def _scene(timeline, *added, clock="exact"):
-    s = TL.Scene(fps=30, frame_clock=clock)
+def _scene(timeline, *added):
+    s = TL.Scene(fps=30)
     s.add(*added)
     s.timeline = timeline
     return s
 
 
-def _triples(reverse, clock="exact"):
+def _triples(reverse):
     g = _cells()
     lag, fade = _fill(g), P.FadeIn(g, run_time=1.3)
-    return _scene(TL.Sequential(TL.Parallel(fade, lag) if reverse else TL.Parallel(lag, fade), TL.Wait(0.5)), g,
-                  clock=clock)
+    return _scene(TL.Sequential(TL.Parallel(fade, lag) if reverse else TL.Parallel(lag, fade), TL.Wait(0.5)), g)
 
 
 def test_s03_triples_shape_fills_each_cell_under_the_fade_in_either_order(pld_ir, tmp_path) -> None:
@@ -88,12 +87,6 @@ def test_s03_triples_shape_fills_each_cell_under_the_fade_in_either_order(pld_ir
             assert ev.visible(f"c{m}", f)
             np.testing.assert_allclose(ev.style(f"c{m}", f)[[3, 7]], [0.35 * own * fade, fade], atol=1e-9,
                                        err_msg=f"cell {m}, frame {f}")
-
-
-@pytest.mark.parametrize("reverse", [False, True], ids=["cw_triples", "cw_triples_rev"])
-def test_s03_triples_shape_is_still_refused_on_manims_clock(reverse) -> None:
-    with pytest.raises(NotImplementedError):
-        _triples(reverse, clock="manim").to_wire()
 
 
 def _indicate(t):
@@ -129,10 +122,9 @@ def test_a_fade_out_in_a_succession_beside_a_longer_indication_composes_while_it
 
 
 def test_a_faded_out_object_stays_off_while_another_writer_runs_on(pld_ir, tmp_path) -> None:
-    """On the default clock a nested member's end edge is its own end: the FadeOut's circle is
+    """A nested member's end edge is its own end: the FadeOut's circle is
     off from 1 s while the Indicate runs on to 2 s, as the same two drawn as branches of a
-    Parallel (Manim's frame clock defers the removal to the group's cleanup, where the circle,
-    its fade released, would be drawn whole for the second between)."""
+    Parallel."""
     ev = _both_orders(pld_ir, tmp_path, _remover)
     assert [f for f in range(30, 61) if ev.visible("b", f)] == []
     a, b = P.Square(key="a"), P.Circle(key="b")
@@ -159,12 +151,12 @@ def test_a_return_after_a_nested_removal_is_not_undone_at_the_groups_end(pld_ir,
         assert ev.style("b", f)[7] == pytest.approx(alpha, abs=1e-9), f
 
 
-def _handoff(morph, nested, clock="exact"):
+def _handoff(morph, nested):
     a, t = P.Square(key="a"), P.Circle(key="t").shift(P.RIGHT * 2)
     c = P.Triangle(key="c").shift(P.LEFT * 3)
     m = morph(a, t)
     group = P.AnimationGroup(P.Succession(m, TL.Wait(1)) if nested else m, P.Indicate(c, run_time=2))
-    return _scene(TL.Sequential(group, TL.Wait(0.5)), a, c, clock=clock)
+    return _scene(TL.Sequential(group, TL.Wait(0.5)), a, c)
 
 
 @pytest.mark.parametrize("morph", [P.ReplacementTransform, P.FadeTransform, P.TransformMatchingShapes],
@@ -181,11 +173,10 @@ def test_a_morph_in_a_succession_hands_over_at_its_own_end(pld_ir, tmp_path, mor
         assert ("t" in drawn) != bool({"a", None} & set(drawn)), (f, drawn)
 
 
-@pytest.mark.parametrize("clock", ["exact", "manim"])
-def test_a_morph_directly_in_a_group_hands_over_at_the_groups_end(pld_ir, tmp_path, clock) -> None:
+def test_a_morph_directly_in_a_group_hands_over_at_the_groups_end(pld_ir, tmp_path) -> None:
     """The same morph as a member of the group itself, which holds its end state to the group's
-    end on either clock: the stand-in stays until the cleanup at 2 s, as Manim's play draws it."""
-    ev = Evaluated(pld_ir.exe, _handoff(P.ReplacementTransform, nested=False, clock=clock), tmp_path)
+    end: the stand-in stays until the cleanup at 2 s, as Manim's play draws it."""
+    ev = Evaluated(pld_ir.exe, _handoff(P.ReplacementTransform, nested=False), tmp_path)
     for f in range(len(ev.frames)):
         drawn = ev.drawn(f)
         assert "c" in drawn and ("t" in drawn) == (f >= 60) and ("t" in drawn) != (None in drawn), (f, drawn)

@@ -32,7 +32,7 @@ from palladion.expr import Expr, call_site
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import Mobject, VMobject
 from palladion.mobject.in_frame import goes_with
-from palladion.mobject.style import STYLE_KEYWORDS
+from palladion.mobject.style import STROKE_FORMS, STYLE_KEYWORDS
 from palladion.mobject.values import fold
 
 
@@ -192,7 +192,7 @@ def classified(*, expression=(), structural: dict[str, str] | None = None, targe
 
 
 # What a piece's configuration holds that paints it and does not move a point.
-_PAINT = frozenset((*STYLE_KEYWORDS, "background_stroke_color", "background_stroke_width", "background_stroke_opacity",
+_PAINT = frozenset((*STYLE_KEYWORDS, *STROKE_FORMS, "background_stroke_color", "background_stroke_width", "background_stroke_opacity",
                     "sheen_factor", "sheen_direction", "z_index", "key"))
 
 

@@ -157,29 +157,14 @@ namespace {
 
 constexpr Mat4 kIdentity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 
-/// T * R * Rz(angle) * S from the node's evaluated properties (package.fbs).
+/// T * R * Rz(angle) * K * S from the node's evaluated properties (package.fbs), its rotation at unit length (evaluate).
 Mat4 local_transform(const EvaluatedNode& n) {
   const Vec4& t = n[S::PropertyId::Translation];
-  const Vec4& q = n[S::PropertyId::Rotation];  // unit length (evaluate)
-  const double angle = n[S::PropertyId::Angle][0];
-  const Vec4& s = n[S::PropertyId::Scale];
-  const double x = q[0], y = q[1], z = q[2], w = q[3];
-  // R, row-major.
-  const double r[3][3] = {
-      {1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)},
-      {2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)},
-      {2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)},
-  };
-  const Turn turn = turn_of(angle);  // one compiled function with the range evaluator (properties.h)
-  const double c = turn.cos, sn = turn.sin;
-  const double rz[3][3] = {{c, -sn, 0}, {sn, c, 0}, {0, 0, 1}};
+  const Linear linear = linear_part(n[S::PropertyId::Rotation], n[S::PropertyId::Angle][0], n[S::PropertyId::Skew],
+                                    n[S::PropertyId::Scale]);
   Mat4 m = kIdentity;
   for (int row = 0; row < 3; ++row)
-    for (int col = 0; col < 3; ++col) {
-      double v = 0;
-      for (int k = 0; k < 3; ++k) v = v + (r[row][k] * rz[k][col]);
-      m[col * 4 + row] = v * s[col];
-    }
+    for (int col = 0; col < 3; ++col) m[col * 4 + row] = linear[row][col];
   m[12] = t[0];
   m[13] = t[1];
   m[14] = t[2];
@@ -319,6 +304,12 @@ class Preparer {
       if (o < through_->size() && (*through_)[o].has_time) return true;
     return false;
   }
+  /// Whether the value has a Time leaf of its own (time through a read is the read's value).
+  bool own_time(std::span<const std::uint32_t> outputs) const {
+    for (std::uint32_t o : outputs)
+      if (o < facts_.size() && facts_[o].has_time) return true;
+    return false;
+  }
   bool reads(std::span<const std::uint32_t> outputs) const {
     for (std::uint32_t o : outputs)
       if (o < facts_.size() && facts_[o].has_read) return true;
@@ -389,6 +380,8 @@ class Preparer {
   bool geometry(std::uint32_t i);
   void paints(std::uint32_t i);
   bool source(std::uint32_t i, const S::Path2D& path);
+  template <class P>
+  bool own_points(std::uint32_t i, const std::string& name, const P& path, SourcePrep& p);
   bool surface(std::uint32_t i, const S::ParametricSurface& s);
   /// Node i's path resource as the source of its path operations (NodePrep::ops_source); a
   /// candidate for the frame's choice of route when it can switch between the resource and its
@@ -398,6 +391,10 @@ class Preparer {
     NodePrep& p = e_.nodes[i];
     p.ops_source = std::make_shared<EvaluatedPath>(evaluated_path(*p.path_data));
     prepare_ops_source(p.ops, p.ops_source);  // its spline, made here and not per frame (C3 V7's lift 1)
+    note_ops_on_resource(i);
+  }
+  void note_ops_on_resource(std::uint32_t i) {
+    const NodePrep& p = e_.nodes[i];
     const bool varies = path_ops_tracked_.count(i) || p.base[std::size_t(S::PropertyId::TrimStart)].program ||
                         p.base[std::size_t(S::PropertyId::TrimEnd)].program;
     if (!p.ops.dash && varies) e_.ops_on_resources.push_back(i);  // nodes are prepared in order
@@ -548,6 +545,8 @@ bool Preparer::run() {
   for (std::uint32_t i = 0; i < count; ++i) ok = node(i) && ok;
   if (!ok) return false;
   for (std::uint32_t i = 0; i < count; ++i) paints(i);
+  e_.ordered = ordered_nodes(*comp_);
+  for (const Ordered& o : e_.ordered) e_.nodes[o.node].ordered = &o;
   if (baked && baked->layout()) {
     for (const S::LayoutBox* box : *baked->layout()) {
       if (box->node() >= count) return invalid("a layout box names a node out of range");
@@ -681,6 +680,8 @@ bool Preparer::run() {
           e_.snapshot_nodes.insert(e_.snapshot_nodes.end(), use->stops.begin(), use->stops.end());
         }
     }
+    for (const Ordered& o : e_.ordered)  // where it is painted, and whether what holds that place shows
+      e_.snapshot_nodes.insert(e_.snapshot_nodes.end(), o.reach.begin(), o.reach.end());
     if (three_d) {
       e_.snapshot_nodes.push_back(std::uint32_t(e_.camera));
       for (std::uint32_t i = 0; i < count; ++i)
@@ -849,6 +850,13 @@ bool Preparer::geometry(std::uint32_t i) {
       // instant starts from (run_geometry), so its spline is made here too (C3 V7's lift 1).
       if (p.ops.any && p.geometry.kind == NodeGeometry::Kind::Path && p.geometry.path)
         prepare_ops_source(p.ops, p.geometry.path);
+      if (p.ops.any)
+        for (SourcePrep& x : p.alternates) {
+          if (x.path_data) x.ops_source = std::make_shared<EvaluatedPath>(evaluated_path(*x.path_data));
+          if (const auto& fixed = x.path_data ? x.ops_source : x.geometry.path) prepare_ops_source(p.ops, fixed);
+        }
+      if (p.ops.any && p.any_source([](const SourcePrep& x) { return bool(x.path_data); }) && p.switches)
+        note_ops_on_resource(i);
       return true;
     }
     case S::NodeKind::Glyph: {
@@ -936,11 +944,10 @@ bool Preparer::geometry(std::uint32_t i) {
   }
 }
 
-/// A Path2D's source: its geometry fixed for the evaluator, or what evaluation
-/// realizes per instant.
-bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
-  NodePrep& p = e_.nodes[i];
-  const std::string name = node_name(i);
+/// A source whose points are its own, a Path2D's (`path`) or a PathSwitch's alternate's: its geometry fixed for the
+/// evaluator, or what evaluation realizes per instant.
+template <class P>
+bool Preparer::own_points(std::uint32_t i, const std::string& name, const P& path, SourcePrep& p) {
   switch (path.source_type()) {
     case S::PathSource::PathResource: {
       ir::Hash hash;
@@ -967,13 +974,12 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
       p.curve_varies = varies(outputs);
       p.curve_time = timed(outputs);
       if (!p.curve_varies) {
-        p.samplings = std::make_shared<NodePrep::Samplings>();
+        p.samplings = std::make_shared<SourcePrep::Samplings>();
       } else {
         p.curve_split = std::make_shared<const Program::Split>(p.curve->split());
-        p.last = std::make_shared<NodePrep::LastSampling>();
+        p.last = std::make_shared<SourcePrep::LastSampling>();
       }
       p.geometry.kind = NodeGeometry::Kind::Path;
-      p.clipped_curve = true;  // narrowed once the tracks are known (clips_curve)
       return true;
     }
     case S::PathSource::SampledCurve: {
@@ -996,13 +1002,8 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
       }
       p.local_bounds = path_bounds(*out);
       p.geometry = {NodeGeometry::Kind::Path, {}, std::move(out)};
-      p.clipped_curve = true;  // narrowed once the tracks are known (clips_curve)
       return true;
     }
-    case S::PathSource::Morph:
-      p.morph = true;
-      p.geometry.kind = NodeGeometry::Kind::Path;
-      return prepare_morph(*e_.container, i, *path.source_as_Morph(), p.morph_prep, name, d_);
     case S::PathSource::ExprPath: {  // C3 AD6 (expr_path.h)
       const S::ExprPath& src = *path.source_as_ExprPath();
       if (auto why = expr_path_refusal(src, std::uint32_t(e_.container->resources.size()),
@@ -1012,8 +1013,8 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
       ExprPathPrep& x = p.expr_path;
       if (const auto* o = src.points() ? src.points()->outputs() : nullptr) x.points.assign(o->begin(), o->end());
       const auto bytes = e_.container->resource(src.verbs()->index());
-      const auto* verbs = flatbuffers::GetRoot<S::PathVerbs>(bytes.data())->verbs();
-      if (verbs) x.verbs.assign(verbs->begin(), verbs->end());
+      x.verbs = path_verbs(bytes);
+      x.pieces = path_pieces(bytes);
       x.program = compile(x.points, 0, [&] { return name + "'s points"; }, std::int32_t(i));
       if (!x.program) return false;
       // A read's value only an instant gives, and time: realized per instant;
@@ -1027,6 +1028,64 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
       }
       return true;
     }
+    case S::PathSource::LinearPath: {  // linear_path.h
+      const S::LinearPath& src = *path.source_as_LinearPath();
+      const auto resource = [&](std::uint32_t r) { return e_.container->resource(r); };
+      if (auto why = linear_path_refusal(src, std::uint32_t(e_.container->resources.size()), resource); !why.empty())
+        return invalid(name + ": " + why, std::int32_t(i));
+      LinearPathPrep& x = p.linear;
+      x = prepare_linear_path(src, resource);
+      x.program = compile(x.values, 0, [&] { return name + "'s values"; }, std::int32_t(i));
+      if (!x.program) return false;
+      x.per_instant = expr_path_varies(facts_, x.values) || reads(x.values);
+      p.linear_time = x.per_instant && timed(x.values);
+      p.geometry.kind = NodeGeometry::Kind::Path;
+      if (!x.per_instant) {
+        p.geometry.path = realize_linear_path(x, 0.0, {});
+        p.local_bounds = path_bounds(*p.geometry.path);
+      }
+      return true;
+    }
+    default:
+      return invalid(name + ": a path source that has no points of its own", std::int32_t(i));
+  }
+}
+
+/// A Path2D's source.
+bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
+  NodePrep& p = e_.nodes[i];
+  const std::string name = node_name(i);
+  switch (path.source_type()) {
+    case S::PathSource::PathResource:
+    case S::PathSource::ExprPath:
+    case S::PathSource::LinearPath: return own_points(i, name, path, p);
+    case S::PathSource::ParametricCurve:
+    case S::PathSource::SampledCurve:
+      p.clipped_curve = true;  // narrowed once the tracks are known (clips_curve)
+      return own_points(i, name, path, p);
+    case S::PathSource::PathSwitch: {
+      // Which sources may stand here, validation said (check_switches). None is cut to the view (clipped_curve): the
+      // node's drawing is another one at another instant.
+      const auto* alts = path.source_as_PathSwitch()->alternates();
+      const std::uint32_t n = alts ? alts->size() : 0;
+      p.alternates.resize(n);
+      for (std::uint32_t k = 0; k < n; ++k) {
+        SourcePrep& x = p.alternates[k];
+        const S::PathAlternate& alt = *alts->Get(k);
+        if (!own_points(i, name + "'s alternate " + std::to_string(k + 1), alt, x)) return false;
+        std::vector<std::uint32_t> roots = x.linear.values;
+        roots.insert(roots.end(), x.expr_path.points.begin(), x.expr_path.points.end());
+        if (const auto* c = alt.source_as_ParametricCurve()) roots.insert(roots.end(), {c->x(), c->y()});
+        x.reads = reads_of(e_.graph, roots);
+        x.own_time = own_time(roots);
+      }
+      p.switches = p.chooses = true;
+      return true;
+    }
+    case S::PathSource::Morph:
+      p.morph = true;
+      p.geometry.kind = NodeGeometry::Kind::Path;
+      return prepare_morph(*e_.container, i, *path.source_as_Morph(), p.morph_prep, name, d_);
     case S::PathSource::LatticeLines: {  // C3 V7 (lattice_lines.h; package.fbs LatticeLines)
       if (p.embedding != S::Embedding::Screen || p.card >= 0)
         return invalid(name + ": a LatticeLines path is screen content, not on an in-world card", std::int32_t(i));
@@ -1093,7 +1152,7 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
       return true;
     }
     default:
-      static_assert(S::PathSource::MAX == S::PathSource::PathChoice, "Preparer::source: a new PathSource member");
+      static_assert(S::PathSource::MAX == S::PathSource::PathSwitch, "Preparer::source: a new PathSource member");
       return invalid(name + ": a Path2D with no source", std::int32_t(i));
   }
 }
@@ -1726,7 +1785,7 @@ void SceneEvaluator::Impl::step_value(const TrackEval& tr, const ClipEval& c, st
 }
 
 void SceneEvaluator::Impl::take_reads(const EvalStep& step, const StepScene& scene, const Activation& activation) const {
-  take_reads(step.reads, scene, activation);
+  take_reads(reads_taken(step, scene), scene, activation);
 }
 
 Mat4 SceneEvaluator::Impl::local_of(const EvaluatedNode& n, std::uint32_t i, std::int64_t t,
@@ -1845,7 +1904,8 @@ std::array<double, 6> SceneEvaluator::Impl::read_box(const ReadEntry& e, const S
       [&](std::uint32_t m) -> std::optional<LocalPath> {
         const NodeGeometry& g = scene.node(m).geometry;
         if (g.kind == NodeGeometry::Kind::Path && g.path)
-          return LocalPath{g.path->verbs, g.path->points, nodes[m].curve && curve_form(*this, nodes[m]) == CurveForm::Cubics};
+          return LocalPath{g.path->verbs, g.path->points,
+                           nodes[m].drawn(scene.node(m)).curve && curve_form(*this, nodes[m]) == CurveForm::Cubics};
         if (g.kind == NodeGeometry::Kind::Trail && nodes[m].trail && nodes[m].trail->baked)
           return LocalPath{{}, nodes[m].trail->points};  // its whole polyline; the box takes the range's
 
@@ -1857,8 +1917,8 @@ std::array<double, 6> SceneEvaluator::Impl::read_box(const ReadEntry& e, const S
                            d.points() ? std::span<const double>(d.points()->data(), d.points()->size())
                                       : std::span<const double>{}};
         }
-        // A redraw slot at the empty choice: no point, and never the bounds that stand in for one.
-        if (nodes[m].slot) return LocalPath{};
+        // A redraw slot or a switch at the empty choice: no point, and never the bounds that stand in for one.
+        if (nodes[m].slot || nodes[m].switches) return LocalPath{};
         return std::nullopt;
       },
       e.frame == kWorldFrame
@@ -2150,6 +2210,8 @@ void SceneEvaluator::Impl::run_step(const StepScene& scene, std::size_t s, std::
     case EvalStep::Kind::Paint: {
       const EvaluatedNode* parent = p.parent >= 0 ? &scene.node(std::uint32_t(p.parent)) : nullptr;
       n.visible = (!parent || parent->visible) && n[S::PropertyId::Visible][0] != 0.0;
+      if (p.ordered && n.visible)
+        n.visible = place_shows(nodes, *p.ordered, [&](std::uint32_t k) -> const EvaluatedNode& { return scene.node(k); });
       n.opacity = parent ? parent->opacity * n[S::PropertyId::Opacity][0] : n[S::PropertyId::Opacity][0];
       n.stroke_scale =
           parent ? parent->stroke_scale * n[S::PropertyId::StrokeScale][0] : n[S::PropertyId::StrokeScale][0];
@@ -2185,6 +2247,7 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
                                         const Activation& activation, bool ops,
                                         const std::shared_ptr<EvaluatedPath>* points, const Bounds* box) const {
   const NodePrep& p = nodes[i];
+  const SourcePrep* source = &p;
   EvaluatedNode& n = scene.write(i);
   const double seconds = FrameGrid::seconds(t);
   n.embedding = p.embedding;
@@ -2200,8 +2263,11 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
       if (p.in_paint_box()) n.paint_box = tight_box(p, n);
       return;
     }
-    const NodePrep::ChoiceItem& item = p.choice_items[*k];
-    if (p.slot) {  // C3's redraw floor: the alternate placed, or at the identity its resource itself
+    if (p.switches) {  // its alternate, as if it were the node's own source
+      source = &p.alternates[*k];
+      n.geometry = source->geometry;
+      local_bounds = source->local_bounds;
+    } else if (const NodePrep::ChoiceItem& item = p.choice_items[*k]; p.slot) {  // C3's redraw floor: the alternate placed, or at the identity its resource itself
       if (item.identity) n.geometry.resource = item.hash;
       else n.geometry = {NodeGeometry::Kind::Path, {}, placed_path_of(i, *k)};
       local_bounds = p.entry(*k, n.geometry.path.get()).local_bounds;
@@ -2210,14 +2276,15 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
       local_bounds = item.local_bounds;
     }
   }
+  const SourcePrep& from = *source;
   // A curve's own sampling, with its parameters where its trim cuts by them, and what it was
   // sampled under (apply_curve_ops); no path once a warp replaces it.
   CurveSampling cut_from;
   bool warped = false;  // a warp clip, active or held, holds its geometry
   double curve_tolerance_used = 0;
-  const Program* curve = nullptr;    // the curve at `curve_values`, what it reads of this instant
+  const Program* line = nullptr;     // the curve at `curve_values`, what it reads of this instant
   std::vector<double> curve_values;
-  if (p.curve) {
+  if (from.curve) {
     // The frame tolerance in local units, through the largest stretch (singular
     // value) of the map the content is drawn through, rounded down to a power of
     // two (never coarser; a few samplings per curve however the scale moves). A
@@ -2255,68 +2322,74 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
     const double tolerance = std::ldexp(1.0, exponent - 1);
     // A trim measured on the curve's parameter cuts the sampling, which then keeps each
     // vertex's parameter (path_ops.h apply_curve_ops).
-    const auto& source = *p.curve_source;
-    const auto cuts = curve_cuts(source);
+    const auto& curve = *from.curve_source;
+    const auto cuts = curve_cuts(curve);
     const bool by_param = p.ops.any && p.ops.mode == curve::TrimMode::Proportion;
-    curve = p.curve_split ? &p.curve_split->line : p.curve.get();
-    if (p.curve_split) {
-      curve_values.resize(p.curve_split->instant.output_count());
-      p.curve_split->instant.evaluate(Point{seconds, {}, scene.reads}, std::span<double>(curve_values));
+    line = from.curve_split ? &from.curve_split->line : from.curve.get();
+    if (from.curve_split) {
+      curve_values.resize(from.curve_split->instant.output_count());
+      from.curve_split->instant.evaluate(Point{seconds, {}, scene.reads}, std::span<double>(curve_values));
     }
-    auto sample = [&](NodePrep::Sampling& out) {
+    auto sample = [&](SourcePrep::Sampling& out) {
       std::vector<double> params;
-      auto path = std::make_shared<EvaluatedPath>(counted_sample(*curve, source.t_min(), source.t_max(), curve_values, tolerance,
+      auto path = std::make_shared<EvaluatedPath>(counted_sample(*line, curve.t_min(), curve.t_max(), curve_values, tolerance,
                                                                  cuts, curve_form(*this, p), by_param ? &params : nullptr));
       in_frames(*path, tolerance);
       out.path = std::move(path);
       if (by_param) out.params = std::make_shared<const std::vector<double>>(std::move(params));
       out.bounds = curve_bounds(*out.path);
     };
-    if (p.last) {
+    if (from.last) {
       // Reused when what it read and the exponent are the same bits as the slot's; else
       // sampled outside the lock and put in the slot.
-      auto same = [&](const NodePrep::LastSampling& last) {
+      auto same = [&](const SourcePrep::LastSampling& last) {
         return last.sampling.path && last.exponent == exponent &&
                std::memcmp(last.values.data(), curve_values.data(), curve_values.size() * sizeof(double)) == 0;
       };
-      NodePrep::Sampling sampling;
+      SourcePrep::Sampling sampling;
       if (g_curve_reuse.load(std::memory_order_relaxed)) {
-        std::lock_guard lock(p.last->mutex);
-        if (same(*p.last)) sampling = p.last->sampling;
+        std::lock_guard lock(from.last->mutex);
+        if (same(*from.last)) sampling = from.last->sampling;
       }
       if (!sampling.path) {
         sample(sampling);
-        std::lock_guard lock(p.last->mutex);
-        p.last->exponent = exponent;
-        p.last->values = curve_values;
-        p.last->sampling = sampling;
+        std::lock_guard lock(from.last->mutex);
+        from.last->exponent = exponent;
+        from.last->values = curve_values;
+        from.last->sampling = sampling;
       }
       local_bounds = sampling.bounds;
-      cut_from = {sampling.path, sampling.params, source.t_min(), source.t_max(), cuts};
+      cut_from = {sampling.path, sampling.params, curve.t_min(), curve.t_max(), cuts};
       n.geometry.path = std::move(sampling.path);
     } else {
-      std::lock_guard lock(p.samplings->mutex);
-      auto& slot = p.samplings->by_exponent[exponent];
+      std::lock_guard lock(from.samplings->mutex);
+      auto& slot = from.samplings->by_exponent[exponent];
       if (!slot.path) sample(slot);  // a constant curve reads nothing
       local_bounds = slot.bounds;
-      cut_from = {slot.path, slot.params, source.t_min(), source.t_max(), cuts};
+      cut_from = {slot.path, slot.params, curve.t_min(), curve.t_max(), cuts};
       n.geometry.path = slot.path;
     }
     curve_tolerance_used = tolerance;
   } else if (p.surface_varies) {
     local_bounds = surface_bounds(*p.surface, p.kernel, seconds, scene.reads);
-  } else if (p.expr_path.per_instant) {  // C3 AD6: its points now, its live reads taken (run_step)
-    n.geometry.path = points ? *points : realize_expr_path(p.expr_path, seconds, scene.reads);
+  } else if (from.expr_path.per_instant) {  // C3 AD6: its points now, its live reads taken (run_step)
+    n.geometry.path = points ? *points : realize_expr_path(from.expr_path, seconds, scene.reads);
     local_bounds = points ? *box : path_bounds(*n.geometry.path);
+  } else if (from.linear.per_instant) {  // linear_path.h, its live reads taken (run_step)
+    n.geometry.path = realize_linear_path(from.linear, seconds, scene.reads);
+    local_bounds = path_bounds(*n.geometry.path);
   } else if (p.trail) {  // C3 V7: its range at t, O(log clips); its bounds the whole polyline's (trail.h)
     set_trail_geometry(*p.trail, trail_range(*p.trail, t), n.geometry);
   }
   if (p.morph && !p.morph_prep.data && defer_missing_bakes) {
     // Not baked yet (EvaluatorOptions::defer_missing_bakes): nothing stands in for it, not
     // the empty path. Its points and bounds are NaN, and no warp or trim is taken of them.
-    static const auto unbaked = std::make_shared<const EvaluatedPath>(
-        EvaluatedPath{{std::uint8_t(S::PathVerb::MoveTo)}, {std::numeric_limits<double>::quiet_NaN(),
-                                                            std::numeric_limits<double>::quiet_NaN()}});
+    static const auto unbaked = [] {
+      EvaluatedPath p;
+      p.verbs = {std::uint8_t(S::PathVerb::MoveTo)};
+      p.points.assign(2, std::numeric_limits<double>::quiet_NaN());
+      return std::make_shared<const EvaluatedPath>(std::move(p));
+    }();
     n.geometry.path = unbaked;
     n.bounds.min.fill(std::numeric_limits<double>::quiet_NaN());
     n.bounds.max.fill(std::numeric_limits<double>::quiet_NaN());
@@ -2359,11 +2432,11 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
           [&](double u) {
             std::array<double, 2> xy{};
             const double param[1] = {u};
-            curve->evaluate(Point{0, param, curve_values}, std::span<double>(xy.data(), 2));
+            line->evaluate(Point{0, param, curve_values}, std::span<double>(xy.data(), 2));
             return xy;
           },
           [&](double t0, double t1) {
-            EvaluatedPath part = counted_sample(*curve, t0, t1, curve_values, curve_tolerance_used, cut_from.cuts, curve_form(*this, p));
+            EvaluatedPath part = counted_sample(*line, t0, t1, curve_values, curve_tolerance_used, cut_from.cuts, curve_form(*this, p));
             in_frames(part, curve_tolerance_used);
             return part;
           }};
@@ -2375,14 +2448,14 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
       // where it draws (PLOT_TRIM_UNDER_WARP), never measured on the warp's segments. A trim that
       // draws nothing in any measure (a NaN end) is not.
       const double a = n[S::PropertyId::TrimStart][0], b = n[S::PropertyId::TrimEnd][0];
-      if (warped && p.curve && p.ops.mode == curve::TrimMode::Proportion && n.geometry.path && !std::isnan(a) &&
+      if (warped && from.curve && p.ops.mode == curve::TrimMode::Proportion && n.geometry.path && !std::isnan(a) &&
           !std::isnan(b) && !(a <= 0 && b >= 1)) {
         auto refused = std::make_shared<EvaluatedPath>(*n.geometry.path);
         refused->complete = false;
         refused->refusal = EvaluatedPath::Refusal::TrimUnderWarp;
         n.geometry.path = std::move(refused);
       }
-      local_bounds = !n.geometry.path ? Bounds{} : p.curve ? curve_bounds(*n.geometry.path) : path_bounds(*n.geometry.path);
+      local_bounds = !n.geometry.path ? Bounds{} : from.curve ? curve_bounds(*n.geometry.path) : path_bounds(*n.geometry.path);
     }
   }
   n.local_bounds = local_bounds;  // the clip's fast return reads them (drawn_path)

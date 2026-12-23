@@ -125,7 +125,7 @@ bool struck_out(double width, bool filled, const Box& box, const Outline& shape,
 
 // The contacts at one instant.
 std::vector<Hit> contacts(const Elements& e, const eval::EvaluatedScene& s, const Box& frame, Ink& ink) {
-  const std::vector<std::uint32_t> order = paint_order(e.children, e.roots, s);
+  const std::vector<std::uint32_t> order = paint_order(e.children, e.roots, e.ordered, s);
 
   struct Text {
     Outline letters;

@@ -68,7 +68,7 @@ bool shown(const eval::EvaluatedNode& n) {
 std::vector<char> letters_seen(const Elements& e, const eval::EvaluatedScene& s, Ink& ink) {
   std::vector<char> seen(e.nodes.size());
   std::vector<std::pair<std::uint32_t, Box>> under;
-  for (std::uint32_t i : paint_order(e.children, e.roots, s)) {
+  for (std::uint32_t i : paint_order(e.children, e.roots, e.ordered, s)) {
     if (!shown(s.nodes[i])) continue;
     const S::NodeKind kind = e.nodes[i]->kind_type();
     if (e.into_text[i] || kind == S::NodeKind::Glyph || kind == S::NodeKind::Text || kind == S::NodeKind::Equation) {

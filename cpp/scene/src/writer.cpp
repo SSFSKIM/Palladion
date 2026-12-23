@@ -37,7 +37,6 @@ using eval::NodeGeometry;
 
 float f32(double v) { return static_cast<float>(v); }
 double clamp01(double v) { return v > 0 ? (v < 1 ? v : 1) : 0; }
-double z_order(double z) { return std::isnan(z) ? 0.0 : z; }
 
 constexpr eval::Mat4 kIdentity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 
@@ -291,17 +290,59 @@ void Writer::sections_at(const Scene& sc) {
 
 template <class Emit>
 void Writer::paint(const Scene& sc, std::span<const std::uint32_t> siblings, Emit&& emit) const {
-  std::vector<std::uint32_t> order(siblings.begin(), siblings.end());
-  const auto key = [&](std::uint32_t i) {
-    const EvaluatedNode& n = node(sc, i);
-    return std::pair{z_order(n[P::ZIndex][0]), z_order(n[P::PaintRank][0])};
-  };
-  std::stable_sort(order.begin(), order.end(), [&](std::uint32_t a, std::uint32_t b) { return key(a) < key(b); });
-  for (std::uint32_t i : order) {
-    if (!node(sc, i).visible) continue;
-    emit(i);
-    paint(sc, prep(i).children, emit);
-  }
+  const auto at = [&](std::uint32_t i) -> const EvaluatedNode& { return node(sc, i); };
+  eval::paint_in_order(siblings, eval::Beside(e_.ordered, at), at,
+                       [&](std::uint32_t i) { return std::span<const std::uint32_t>(prep(i).children); }, emit);
+}
+
+std::vector<Writer::Insert> Writer::place_movers(const Scene& sc, std::size_t walk_epoch) const {
+  using Impl = OpenedScene::Impl;
+  Clock& clock = *ctx_.clock;
+  WorkerCounts& counts = *ctx_.counts;
+  std::vector<Insert> out;
+  const std::uint64_t placed = counts.movers_placed;
+  // Only the movers placed at this frame (Impl::walk_movers): any other is hidden at its every instant, it or an
+  // ancestor, and so is all that could stand beside it, so nothing of its segment draws; its rank's and its order's
+  // steps have not run since (nothing present reads them), and run the frame something present needs them again,
+  // which places it then.
+  for (const Impl::WalkRange& there : o_.movers_at(walk_epoch))
+    for (std::uint32_t m = there.begin; m < there.end; ++m) {
+      const Impl::Mover& mv = o_.movers[m];
+      if (!o_.varies->placed_at(mv.node, ctx_.frame)) continue;  // what the epochs leave in (their cap)
+      // Placed when its rank's or its order's step ran (D6's settled steps).
+      Clock::Placed& pl = clock.movers[m];
+      if (pl.dirty) {
+        const EvaluatedNode& n = node(sc, mv.node);
+        std::tie(pl.z, pl.rank) = eval::Beside::key(n);
+        const eval::Ordered* by = prep(mv.node).ordered;
+        pl.table = o_.mover_tables[mv.places + (by ? by->pick(n[P::Order][0]) : 0)];
+        const Impl::Table& table = o_.tables[pl.table];
+        const auto first = o_.siblings.begin() + table.begin, last = o_.siblings.begin() + table.end;
+        const auto below = std::partition_point(first, last, [&](const Impl::Sibling& c) {
+          ++counts.mover_comparisons;
+          return std::tie(c.z, c.rank, c.node) < std::tie(pl.z, pl.rank, mv.node);
+        });
+        pl.gap = below == first ? table.first : std::prev(below)->after;
+        pl.dirty = false;
+        ++counts.movers_placed;
+      }
+      // Visibility through its ancestors, and through those of the list it stands in, is read again at every step: a
+      // hidden one drops the mover whatever its place, and its kept place stands for when it shows again.
+      const Impl::Table& table = o_.tables[pl.table];
+      bool shown = table.under < 0 || node(sc, std::uint32_t(table.under)).visible;
+      for (std::int32_t a = prep(mv.node).parent; shown && a >= 0; a = prep(std::uint32_t(a)).parent)
+        shown = node(sc, std::uint32_t(a)).visible;
+      if (!shown) continue;
+      // Else the place kept from the scene's previous instant holds (D6's fast path with the settled rank): neither
+      // step ran, so its values are those placed by, and the lists it was placed among are fixed at open.
+      out.push_back({table.segment, pl.gap, pl.z, pl.rank, mv.node, m});
+    }
+  std::sort(out.begin(), out.end(), [&](const Insert& a, const Insert& b) {
+    ++counts.mover_comparisons;
+    return std::tie(a.segment, a.gap.order, a.z, a.rank, a.node) < std::tie(b.segment, b.gap.order, b.z, b.rank, b.node);
+  });
+  if (counts.movers_placed == placed) ++counts.overlay_steps_settled;
+  return out;
 }
 
 template <class R>
@@ -1672,60 +1713,8 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
     plain_part(run, f, cur, to);
   };
 
-  // Where each mover goes (D6), in order: by segment, skeleton position, deeper parent first, then
-  // key and place among its siblings (stable_sort's order in paint()).
-  struct Insert {
-    std::uint32_t segment, at, depth;
-    double z, rank;
-    std::uint32_t pos, mover;
-  };
-  std::vector<Insert> inserts;
-  const std::uint64_t placed = counts.movers_placed;
-  // Only the movers present at this frame (Impl::walk_movers): any other is hidden at its every instant, it or an
-  // ancestor, so nothing of its segment draws; its rank's step has not run since (nothing present reads it), and runs
-  // the frame something present needs it again, which places it then.
   const std::size_t walk_epoch = o_.walk_epoch(ctx_.frame);
-  for (const OpenedScene::Impl::WalkRange& present : o_.movers_at(walk_epoch))
-    for (std::uint32_t m = present.begin; m < present.end; ++m) {
-      const OpenedScene::Impl::Mover& mv = o_.movers[m];
-      if (!o_.varies->present_at(mv.node, ctx_.frame)) continue;  // what the epochs leave in (their cap)
-      // Placed when its rank's step ran (D6's settled steps): where the mover is present.
-      Clock::Placed& pl = clock.movers[m];
-      if (pl.dirty) {
-        const EvaluatedNode& n = node(sc, mv.node);
-        pl.z = z_order(n[P::ZIndex][0]);
-        pl.rank = z_order(n[P::PaintRank][0]);
-        const auto* first = o_.siblings.data() + o_.sibling_starts[mv.table];
-        const auto* last = o_.siblings.data() + o_.sibling_starts[mv.table + 1];
-        const auto below = std::partition_point(first, last, [&](const OpenedScene::Impl::Sibling& c) {
-          ++counts.mover_comparisons;
-          return std::tie(c.z, c.rank, c.pos) < std::tie(pl.z, pl.rank, mv.pos);
-        });
-        pl.c = std::uint32_t(below - first);
-        pl.dirty = false;
-        ++counts.movers_placed;
-      }
-      // Visibility through its ancestors is read again at every step: a hidden ancestor drops the
-      // mover whatever its place, and its kept place stands for when the ancestor shows again.
-      bool shown = true;
-      for (std::int32_t a = mv.parent; shown && a >= 0; a = prep(std::uint32_t(a)).parent)
-        shown = node(sc, std::uint32_t(a)).visible;
-      if (!shown) continue;
-      // Else the place kept from the scene's previous instant holds (D6's fast path with the settled
-      // rank): the rank's step did not run, so its value is the one placed, and the constant
-      // siblings' keys and subtree ends it was placed among are fixed at open.
-      const std::uint32_t at =
-          pl.c == 0 ? mv.gap0 : o_.siblings[o_.sibling_starts[mv.table] + pl.c - 1].end;
-      inserts.push_back({mv.owner_segment, at, mv.depth, pl.z, pl.rank, mv.pos, m});
-    }
-  std::sort(inserts.begin(), inserts.end(), [&](const Insert& a, const Insert& b) {
-    ++counts.mover_comparisons;
-    if (a.segment != b.segment) return a.segment < b.segment;
-    if (a.at != b.at) return a.at < b.at;
-    if (a.depth != b.depth) return a.depth > b.depth;
-    return std::tie(a.z, a.rank, a.pos) < std::tie(b.z, b.rank, b.pos);
-  });
-  if (counts.movers_placed == placed) ++counts.overlay_steps_settled;
+  const std::vector<Insert> inserts = place_movers(sc, walk_epoch);
 
   // The walk: a segment's items in order, each mover's segment where it was placed. A run of
   // resident nodes is appended whole, or split where a mover goes inside it; the scene is read
@@ -1737,7 +1726,7 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
     auto c = std::lower_bound(inserts.begin(), inserts.end(), seg,
                               [](const Insert& x, std::uint32_t s) { return x.segment < s; });
     auto place = [&](std::uint32_t upto) {
-      while (c != inserts.end() && c->segment == seg && c->at <= upto) {
+      while (c != inserts.end() && c->segment == seg && c->gap.at <= upto) {
         ++counts.paint_visits;
         const std::uint32_t mover = (c++)->mover;
         self(self, o_.movers[mover].segment);
@@ -1762,11 +1751,11 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
         const std::uint32_t base = o_.run_starts[item.index], n = o_.run_starts[item.index + 1] - base;
         const std::uint32_t* pos = o_.run_pos.data() + base;
         std::uint32_t from = 0;
-        while (c != inserts.end() && c->segment == seg && c->at <= pos[n - 1]) {
-          const std::uint32_t to = std::uint32_t(std::lower_bound(pos + from, pos + n, c->at) - pos);
+        while (c != inserts.end() && c->segment == seg && c->gap.at <= pos[n - 1]) {
+          const std::uint32_t to = std::uint32_t(std::lower_bound(pos + from, pos + n, c->gap.at) - pos);
           run_span(item.index, r, plan, from, to);
           from = to;
-          place(c->at);
+          place(c->gap.at);
         }
         run_span(item.index, r, plan, from, n);
       } else if (item.kind == W::Check &&
@@ -1774,7 +1763,7 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
         // Hidden: its subtree is skipped, and the movers placed inside it (each dropped already by
         // its hidden ancestor) with it.
         const std::uint32_t end = o_.paint_list[item.at].end;
-        while (c != inserts.end() && c->segment == seg && c->at < end) ++c;
+        while (c != inserts.end() && c->segment == seg && c->gap.at < end) ++c;
         w = item.end;
         continue;
       } else {
@@ -2018,60 +2007,8 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step_exact(std::size_t k) {
                     o_.run_nodes.begin() + o_.run_starts[run] + to);
   };
 
-  // Where each mover goes (D6), in order: by segment, skeleton position, deeper parent first, then
-  // key and place among its siblings (stable_sort's order in paint()).
-  struct Insert {
-    std::uint32_t segment, at, depth;
-    double z, rank;
-    std::uint32_t pos, mover;
-  };
-  std::vector<Insert> inserts;
-  const std::uint64_t placed = counts.movers_placed;
-  // Only the movers present at this frame (Impl::walk_movers): any other is hidden at its every instant, it or an
-  // ancestor, so nothing of its segment draws; its rank's step has not run since (nothing present reads it), and runs
-  // the frame something present needs it again, which places it then.
   const std::size_t walk_epoch = o_.walk_epoch(ctx_.frame);
-  for (const OpenedScene::Impl::WalkRange& present : o_.movers_at(walk_epoch))
-    for (std::uint32_t m = present.begin; m < present.end; ++m) {
-      const OpenedScene::Impl::Mover& mv = o_.movers[m];
-      if (!o_.varies->present_at(mv.node, ctx_.frame)) continue;  // what the epochs leave in (their cap)
-      // Placed when its rank's step ran (D6's settled steps): where the mover is present.
-      Clock::Placed& pl = clock.movers[m];
-      if (pl.dirty) {
-        const EvaluatedNode& n = node(sc, mv.node);
-        pl.z = z_order(n[P::ZIndex][0]);
-        pl.rank = z_order(n[P::PaintRank][0]);
-        const auto* first = o_.siblings.data() + o_.sibling_starts[mv.table];
-        const auto* last = o_.siblings.data() + o_.sibling_starts[mv.table + 1];
-        const auto below = std::partition_point(first, last, [&](const OpenedScene::Impl::Sibling& c) {
-          ++counts.mover_comparisons;
-          return std::tie(c.z, c.rank, c.pos) < std::tie(pl.z, pl.rank, mv.pos);
-        });
-        pl.c = std::uint32_t(below - first);
-        pl.dirty = false;
-        ++counts.movers_placed;
-      }
-      // Visibility through its ancestors is read again at every step: a hidden ancestor drops the
-      // mover whatever its place, and its kept place stands for when the ancestor shows again.
-      bool shown = true;
-      for (std::int32_t a = mv.parent; shown && a >= 0; a = prep(std::uint32_t(a)).parent)
-        shown = node(sc, std::uint32_t(a)).visible;
-      if (!shown) continue;
-      // Else the place kept from the scene's previous instant holds (D6's fast path with the settled
-      // rank): the rank's step did not run, so its value is the one placed, and the constant
-      // siblings' keys and subtree ends it was placed among are fixed at open.
-      const std::uint32_t at =
-          pl.c == 0 ? mv.gap0 : o_.siblings[o_.sibling_starts[mv.table] + pl.c - 1].end;
-      inserts.push_back({mv.owner_segment, at, mv.depth, pl.z, pl.rank, mv.pos, m});
-    }
-  std::sort(inserts.begin(), inserts.end(), [&](const Insert& a, const Insert& b) {
-    ++counts.mover_comparisons;
-    if (a.segment != b.segment) return a.segment < b.segment;
-    if (a.at != b.at) return a.at < b.at;
-    if (a.depth != b.depth) return a.depth > b.depth;
-    return std::tie(a.z, a.rank, a.pos) < std::tie(b.z, b.rank, b.pos);
-  });
-  if (counts.movers_placed == placed) ++counts.overlay_steps_settled;
+  const std::vector<Insert> inserts = place_movers(sc, walk_epoch);
 
   // The walk: a segment's items in order, each mover's segment where it was placed. A run of
   // resident nodes is appended whole, or split where a mover goes inside it; the scene is read
@@ -2083,7 +2020,7 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step_exact(std::size_t k) {
     auto c = std::lower_bound(inserts.begin(), inserts.end(), seg,
                               [](const Insert& x, std::uint32_t s) { return x.segment < s; });
     auto place = [&](std::uint32_t upto) {
-      while (c != inserts.end() && c->segment == seg && c->at <= upto) {
+      while (c != inserts.end() && c->segment == seg && c->gap.at <= upto) {
         ++counts.paint_visits;
         const std::uint32_t mover = (c++)->mover;
         self(self, o_.movers[mover].segment);
@@ -2106,11 +2043,11 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step_exact(std::size_t k) {
         const std::uint32_t base = o_.run_starts[item.index], n = o_.run_starts[item.index + 1] - base;
         const std::uint32_t* pos = o_.run_pos.data() + base;
         std::uint32_t from = 0;
-        while (c != inserts.end() && c->segment == seg && c->at <= pos[n - 1]) {
-          const std::uint32_t to = std::uint32_t(std::lower_bound(pos + from, pos + n, c->at) - pos);
+        while (c != inserts.end() && c->segment == seg && c->gap.at <= pos[n - 1]) {
+          const std::uint32_t to = std::uint32_t(std::lower_bound(pos + from, pos + n, c->gap.at) - pos);
           run_part(item.index, r, from, to);
           from = to;
-          place(c->at);
+          place(c->gap.at);
         }
         run_part(item.index, r, from, n);
       } else if (item.kind == W::Check &&
@@ -2118,7 +2055,7 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step_exact(std::size_t k) {
         // Hidden: its subtree is skipped, and the movers placed inside it (each dropped already by
         // its hidden ancestor) with it.
         const std::uint32_t end = o_.paint_list[item.at].end;
-        while (c != inserts.end() && c->segment == seg && c->at < end) ++c;
+        while (c != inserts.end() && c->segment == seg && c->gap.at < end) ++c;
         w = item.end;
         continue;
       } else {

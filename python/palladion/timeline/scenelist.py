@@ -228,7 +228,7 @@ class SceneList:
         self.write_events: list[int] = []  # per write of the order applied, the index of its event
         self.applied: _Order | None = None  # the events of the last `run` that marked, and the tree's order of them
 
-    # -- the public seam (V5's call producer drives the lists event by event) ------------
+    # -- event by event --------------------------------------------------------------------
     def start_run(self, timeline, *, guard: bool = False, marks: dict | None = None) -> None:
         """Set the state a run of `timeline` keeps on these lists before its first event, as
         `run` sets it (`run` calls this): `guard` (a play the model does not port raises
@@ -249,8 +249,8 @@ class SceneList:
         self._fg_start = [(f, self.family(f)) for f in self.foreground_mobjects]
         self._marks = marks
 
-    def apply_event(self, event: "Event", fps: float) -> None:
-        """Apply one event of a play (`Event`: its begin, a frame's activations, or its
+    def apply_event(self, event: "_Event", fps: float) -> None:
+        """Apply one event of a play (`_Event`: its begin, a frame's activations, or its
         finish) to these lists after `start_run`, as `run` does in order (`run` calls this).
         `event.index` is the event's position in the run (`run`'s order), which a
         replacement's marks and `write_events` record; the plans are the run's own."""
@@ -880,7 +880,7 @@ class Succession(AnimationGroup):
     """Manim's `Succession`: member 0 is set up as it begins, member k on the frame
     member k - 1 ends (`update_active_animation`), the rest at its finish; under
     `introducer` its set-up adds its non-introducing members' mobjects. `handed`
-    (`hand_over`, the default clock's owners' table): each member is cleaned up at its own
+    (`hand_over`, the owners' table's): each member is cleaned up at its own
     end, before the next is set up, as the same members in a `Sequential`; Manim's own
     defers every member's clean-up to the group's."""
 
@@ -929,7 +929,7 @@ def _handed_off(succession: Succession, k: int, scene) -> None:
 
 def hand_over(node) -> None:
     """Mark every `Succession` in the plays of `node` (a `Play`, `Seq` or `Par`) that is not
-    itself a remover as `handed`: the default clock's hand-offs, where presence ends each
+    itself a remover as `handed`: the SDK's hand-offs, where presence ends each
     member at its own end (`presence.PresenceMixin._walk_presence`). A remover Succession
     keeps Manim's clean-up at the group's end, as presence does. Every play is marked
     `handed` too: on one solved frame, what ends there is released in every branch before
@@ -1096,7 +1096,7 @@ class _CoBegin:
 
 class Play:
     """One `Scene.play` of `animations`; `item` is what it stands for, for messages.
-    `handed` (`hand_over`, the default clock): its clean-ups and a handed Succession's
+    `handed` (`hand_over`): its clean-ups and a handed Succession's
     member releases on a frame are applied before any start on that frame (`_Order`)."""
 
     handed = False
@@ -2498,8 +2498,7 @@ def _names(obj) -> list[str]:
 
 def own_flags(item) -> tuple[bool, bool]:
     """An item's own `introducer` and `remover` attributes, False where it has none: the
-    classification the owners' table reads on the default path in AD17's stage A (the one
-    classification, `animation.manim_flags`, reaches it at stage C)."""
+    classification the owners' table reads (the model's verdicts read `animation.manim_flags`)."""
     return bool(getattr(item, "introducer", False)), bool(getattr(item, "remover", False))
 
 
@@ -2764,8 +2763,8 @@ def from_timeline(root, frame: int | None = None, _path: bool = True, _targets: 
     (`SceneAdd`, a play of its own); an `Add` with a run time, or beside other animations
     in a play, is Manim's `Add` animation (`Add`) either way; V5's `Remove` as a child of
     the root `Sequential`, with no anchor, is Manim's `Scene.remove` between plays
-    (`SceneRemove`); anywhere else the verdicts stop at it (`listpresence._verdicts`). Off (the owners' table on the default
-    path, as the base had it), every `Add` is Manim's `Add`, and a `Remove` is played as
+    (`SceneRemove`); anywhere else the verdicts stop at it (`listpresence._verdicts`). Off (the
+    owners' table), every `Add` is Manim's `Add`, and a `Remove` is played as
     `animation_of` gives it. `solved`, given (the build's solved frames by SDK item,
     `_Order`'s), merges a `Parallel`'s leaves into one play only where their solved
     frames coincide too (the solve page's B6): leaves with unequal solved ends are plays
@@ -2827,21 +2826,3 @@ def from_timeline(root, frame: int | None = None, _path: bool = True, _targets: 
     if isinstance(item, SdkAnimation):
         return Play(animation_of(item, classify=classify), item=item)
     return None  # a narration plays nothing on the scene's lists
-
-
-# -- the public seam: names a consumer outside this module may hold ----------------------
-Event = _Event  # one event of a play, as `apply_event` takes it
-
-
-def is_scene_add(item) -> bool:
-    """Whether the SDK's `item`, a child of a `Sequential`, is `Scene.add` between plays."""
-    return _between(item)
-
-
-def is_scene_remove(item, root: bool) -> bool:
-    """Whether the SDK's `item`, a child of a `Sequential` (the scene's root one when
-    `root`), is `Scene.remove` between plays."""
-    return _scene_remove(item, root)
-
-
-__all__ += ["Event", "is_scene_add", "is_scene_remove"]  # the public seam

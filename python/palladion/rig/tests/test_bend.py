@@ -1,0 +1,109 @@
+"""Drawings bent by marks: the curve that is drawn against the map applied to the curve itself."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from palladion.core import Scene, Tracker
+from palladion.ir import schema_fb as fb
+from palladion.rig.bend import TOLERANCE, Marks, bendable, cubics
+
+V = fb.PathVerb
+
+
+def on(c: np.ndarray, t: np.ndarray) -> np.ndarray:
+    """Cubics (n x 4 x 2) at the parameters `t`: n x t x 2."""
+    b = np.stack([(1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t ** 2 * (1 - t), t ** 3], axis=1)
+    return np.einsum("tk,nkd->ntd", b, c)
+
+
+def smooth_loop(rng, n: int, size: float) -> tuple[list[int], np.ndarray]:
+    """A closed curve of n cubics, smooth at every joint."""
+    turn = np.sort(rng.uniform(0, 2 * np.pi, n))
+    p = np.c_[np.cos(turn), np.sin(turn)] * rng.uniform(.5, 1, (n, 1)) * size
+    d = (np.roll(p, -1, 0) - np.roll(p, 1, 0)) / 6
+    points = [p[0]]
+    for i in range(n):
+        j = (i + 1) % n
+        points += [p[i] + d[i], p[j] - d[j], p[j]]
+    return [V.MoveTo] + [V.CubicTo] * n + [V.Close], np.array(points)
+
+
+def test_a_bent_curve_is_the_curves_bend_within_a_tenth_of_a_pixel() -> None:
+    rng = np.random.default_rng(11)
+    t = np.linspace(0, 1, 41)
+    worst, count = 0.0, []
+    for _ in range(12):
+        size = rng.uniform(.5, 4)
+        k = rng.integers(3, 14)
+        marks = Marks({f"m{i}": p for i, p in enumerate(rng.uniform(-size, size, (k, 2)))})
+        verbs, points = smooth_loop(rng, int(rng.integers(4, 30)), size)
+        b = bendable(verbs, points, marks)
+        count.append(b.pieces.mean())
+        turn = rng.uniform(0, 2 * np.pi, k)
+        moves = np.c_[np.cos(turn), np.sin(turn)] * marks.spread / 4
+        [(rest, _)], [(drawn, _)] = cubics(b.verbs, b.points), cubics(b.verbs, b.bent(moves))
+        true = marks.bent(on(rest, t), moves).reshape(-1, len(t), 2)
+        worst = max(worst, np.linalg.norm(on(drawn, t) - true, axis=-1).max())
+        # Smooth joints stay smooth: the drawing turns there by no more than rounding (the ends share the map's slope).
+        a, z = drawn[:, 1] - drawn[:, 0], drawn[:, 3] - drawn[:, 2]
+        into, out = z, np.roll(a, -1, 0)
+        cross, dot = into[:, 0] * out[:, 1] - into[:, 1] * out[:, 0], (into * out).sum(1)
+        assert np.abs(np.arctan2(cross, dot)).max() < 1e-6
+    assert worst < TOLERANCE
+    assert np.mean(count) < 12
+
+
+def test_what_the_marks_do_to_a_drawing() -> None:
+    rng = np.random.default_rng(2)
+    p = rng.uniform(-3, 3, (50, 2))
+    three = Marks({"a": (0, 0), "b": (2, 0), "c": (0, 1)})
+    assert np.allclose(three.weights(three.rest), np.eye(3), atol=1e-12)
+    assert np.allclose(three.weights(p).sum(1), 1)
+    m = np.array([[1.2, .3], [-.4, .9]])
+    assert np.allclose(three.bent(p, three.rest @ m + [1, 2] - three.rest), p @ m + [1, 2])  # any map of the plane
+    assert np.allclose(Marks({"a": (4, 5)}).bent(p, [(1, 2)]), p + [1, 2])
+    line = Marks({"a": (0, 0), "b": (1, 1), "c": (3, 3)})
+    assert np.allclose(line.bent(line.rest, [(0, 1), (2, 0), (0, 0)]), line.rest + [(0, 1), (2, 0), (0, 0)])
+    for marks in (three, line, Marks({f"m{i}": q for i, q in enumerate(rng.uniform(-2, 2, (9, 2)))})):
+        h = 1e-5
+        for axis, step in enumerate(np.eye(2) * h):
+            slope = (marks.weights(p + step) - marks.weights(p - step)) / (2 * h)
+            assert np.allclose(marks.slopes(p)[:, axis], slope, atol=1e-6)
+    square = np.array([(0, 0), (1, 0), (1, 1), (0, 1.2)])
+    here, there = (Marks(dict(zip("abcd", square + at)), loose=.1) for at in ((0, 0), (100, 3)))
+    assert np.allclose(here.weights(p), there.weights(p + (100, 3)), atol=1e-9)  # wherever the drawing stands
+    with pytest.raises(ValueError, match="'a' and 'b' stand on one place"):
+        Marks({"a": (1, 1), "b": (1, 1)})
+
+
+def test_an_outline_keeps_its_shape_and_its_count_of_curves() -> None:
+    """A line, a quadratic, a cubic and the line of a close, then an open part: each a curve cut into its pieces."""
+    verbs = [V.MoveTo, V.LineTo, V.QuadTo, V.CubicTo, V.Close, V.MoveTo, V.LineTo]
+    points = np.array([(0, 0), (4, 0), (5, 1), (4, 3), (3, 4), (1, 4), (0, 3), (6, 6), (7, 7)], dtype=float)
+    b = bendable(verbs, points, Marks({"a": (0, 0), "b": (4, 2), "c": (2, 5), "d": (1, 1)}))
+    assert len(b.pieces) == 5 and b.pieces.sum() == (b.verbs == V.CubicTo).sum() and b.pieces.max() > 1
+    assert (b.verbs == V.Close).sum() == 1 and (b.verbs == V.MoveTo).sum() == 2
+    parts = cubics(b.verbs, b.points)
+    whole = np.concatenate([c for c, _ in cubics(verbs, points)])
+    pieces = np.concatenate([c for c, _ in parts])
+    at = 0
+    for c, n in zip(whole, b.pieces):
+        for j in range(n):
+            t = np.linspace(j / n, (j + 1) / n, 9)
+            assert np.allclose(on(pieces[at][None], np.linspace(0, 1, 9)), on(c[None], t), atol=1e-12)
+            at += 1
+    assert np.array_equal(b.points[0], b.points[3 * int(b.pieces[:4].sum())])  # the closed part ends on its start
+
+
+def test_the_core_draws_it() -> None:
+    marks = Marks({"a": (0, 0), "b": (1, 0), "c": (0, 1)})
+    b = bendable([V.MoveTo, V.LineTo, V.LineTo, V.LineTo, V.Close], [(0, 0), (1, 0), (1, 1), (0, 1)], marks)
+    s = Scene(fps=10)
+    s.timeline = s.beat(1)
+    t = Tracker(key="t")
+    n = b.path([(0, 0), (t.read("value", 0), t.read("value", 1)), (0, 0)], key="drawing")
+    s.add(t, n)
+    assert len(s.to_wire()) > 0
+    assert n.terms[1][0].dtype == np.float32 and n.terms[0][0].dtype == np.float64

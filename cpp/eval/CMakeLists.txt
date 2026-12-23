@@ -8,7 +8,7 @@ pld_library(pld_eval
           src/time.cpp src/timing.cpp src/timing_optimize.cpp src/properties.cpp src/tracks.cpp src/bake.cpp
           src/scene.cpp src/opened_package.cpp src/frame_snapshot.cpp src/resources.cpp src/range.cpp
           src/loose_curves.cpp src/path_ops.cpp src/morph_bake.cpp src/glyph_nodes.cpp src/reads.cpp src/captures.cpp src/equal_steps.cpp
-          src/expr_path.cpp
+          src/expr_path.cpp src/linear_path.cpp
           src/static_path.cpp
           src/curve_clip.cpp
           src/frame_of.cpp
@@ -17,6 +17,7 @@ pld_library(pld_eval
           src/external_step.cpp
           src/trail.cpp
           src/path_place.cpp
+          src/paint_order.cpp
   PUBLIC_DEPS pld_ir pld_curve)
 
 # S5's 20 reference expressions and sample points, for K1's tests and K8's CPU-match test.
@@ -33,14 +34,14 @@ pld_test(pld_eval_test
 # built through K1's stages.
 pld_test(pld_eval_scene_test SOURCES tests/scene_test.cpp tests/opened_package_test.cpp tests/reads_test.cpp tests/captures_test.cpp
   tests/sampled_scene_test.cpp tests/static_path_test.cpp tests/equal_steps_test.cpp tests/curve_reuse_test.cpp
-  tests/curve_trim_test.cpp tests/loose_curves_test.cpp tests/paint_test.cpp
+  tests/curve_trim_test.cpp tests/loose_curves_test.cpp tests/paint_test.cpp tests/paint_order_test.cpp
   tests/curve_clip_test.cpp tests/frame_of_test.cpp tests/step_bake_test.cpp tests/external_step_test.cpp tests/subset_scene_test.cpp DEPS pld_ir_build)
 
 # C3 V2's path operations, glyph nodes and morphs on built packages; V1's glyph trim and choice.
 pld_test(pld_eval_paths_test SOURCES tests/path_ops_test.cpp tests/glyph_nodes_test.cpp tests/glyph_tiling.cpp
           tests/warp_test.cpp tests/morph_test.cpp tests/glyph_trim_test.cpp tests/glyph_choice_test.cpp
           tests/glyph_choice_eval_test.cpp tests/view_group_digest_test.cpp tests/view_group_test.cpp
-          tests/scene_map_test.cpp tests/redraw_slot_test.cpp
+          tests/scene_map_test.cpp tests/redraw_slot_test.cpp tests/linear_path_test.cpp
   DEPS pld_ir_build pld_typeset pld_render_tier0_overlay)
 # C3 V2's goldens of the pinned Manim (tests/parity/goldens), read by warp_test.cpp; morph_test.cpp holds its own.
 target_compile_definitions(pld_eval_paths_test PRIVATE

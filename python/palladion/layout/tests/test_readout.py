@@ -238,3 +238,35 @@ def test_the_room_draws_nothing_and_holds_up_no_animation(enter, change, pld_ir,
     ev = _run(s, tmp_path, pld_ir)
     shown = [ev.node("room", f)["visible"] for f in range(len(ev.frames))]
     assert not any(float.fromhex(v) if isinstance(v, str) else v for v in shown)
+
+
+def test_its_colour_is_that_of_the_numbers_and_equations_that_are_given_none():
+    v = P.ValueTracker(3.)
+    own, part = number(v.value, 0, 9, color=P.YELLOW), P.MathTex("x", "=", "y")
+    part[0].set_color(P.GREEN)
+    dot = P.Dot()
+    line = P.Readout("a ", number(v.value, 0, 9), P.MathTex("y^2"), P.Integer(3), own, part, dot, color=P.RED)
+    assert [m.get_color() for m in line[:4]] == [P.RED] * 4
+    assert all(g.get_color() == P.RED for g in line[1].declare_glyphs())
+    assert own.get_color() == P.YELLOW and dot.get_color() == P.WHITE
+    assert [part[i].get_color() for i in range(3)] == [P.GREEN, P.RED, P.RED]
+    assert P.Readout("a ", number(v.value, 0, 9))[1].get_color() == P.WHITE
+
+
+def test_a_signed_number_leaves_no_gap_before_it_while_it_is_positive():
+    """The room of the sign is at the line's end."""
+    v = P.ValueTracker(.9)
+    signed, plain = (P.Readout("sin t = ", number(v.value, low, 1)) for low in (-1, 0))
+    gap = [read(line[1])[0] - read(line[0])[2] for line in (signed, plain)]
+    assert gap[0] == pytest.approx(gap[1]) and read(signed)[2] > read(signed[1])[2] + .1
+
+
+@pytest.mark.parametrize("unit, ems", [(" m", 1 / 3), (r"\,m", 1 / 6), (r"\text{ m}", 1 / 3), (r"\,\text{ m}", .5),
+                                       (r"\mathrm{\;m}", 5 / 18), (r"\quad m", 1.), (r"\hspace{.4em}m", .4), ("m", 0.)])
+def test_a_unit_keeps_the_space_it_begins_with(unit, ems):
+    """In every form of a number: Manim's, which places ink, loses it."""
+    v = P.ValueTracker(3.)
+    bare = r"\text{m}" if "text" in unit else r"\mathrm{m}" if "mathrm" in unit else "m"
+    for make in (lambda u: P.DecimalNumber(3., unit=u, font_size=36), lambda u: P.DecimalNumber(v.value, unit=u, font_size=36),
+                 lambda u: P.Readout(number(v.value, 0, 9, unit=u))):
+        assert make(unit).width - make(bare).width == pytest.approx(ems * 36 / 96, abs=2e-3)

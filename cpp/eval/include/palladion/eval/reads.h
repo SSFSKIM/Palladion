@@ -78,6 +78,29 @@
 
 namespace palladion::eval {
 
+/// Calls `visit(expression)` for every ExprGraph node that the points of a path are computed from: a Path2D's source,
+/// each of a PathSwitch's alternates (`path` then a PathAlternate). kNone where a ParametricCurve has no z.
+template <class Path, class F>
+void each_point_root(const Path& path, F&& visit) {
+  const auto ref = [&](const schema::ExprRef* r) {
+    if (r && r->outputs())
+      for (std::uint32_t o : *r->outputs()) visit(o);
+  };
+  if (const auto* c = path.source_as_ParametricCurve()) {
+    visit(c->x());
+    visit(c->y());
+    visit(c->z());
+  } else if (const auto* e = path.source_as_ExprPath()) {
+    ref(e->points());
+  } else if (const auto* l = path.source_as_LinearPath()) {
+    if (l->terms())
+      for (const auto* t : *l->terms()) ref(t->values());
+  } else if (const auto* s = path.source_as_PathSwitch()) {
+    if (s->alternates())
+      for (const auto* a : *s->alternates()) each_point_root(*a, visit);
+  }
+}
+
 /// Read.frame's default: the world (no frame).
 inline constexpr std::uint32_t kWorldFrame = 0xFFFFFFFFu;
 

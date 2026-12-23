@@ -18,7 +18,7 @@ import functools
 import numpy as np
 
 from palladion.mobject import Group, Mobject, VGroup
-from palladion.mobject.style import STYLE_KEYWORDS
+from palladion.mobject.style import STROKE_FORMS, STYLE_KEYWORDS
 from palladion.mobject.values import point
 from palladion.theme.colors import BLACK, PURE_YELLOW, RED
 from palladion.theme.constants import DOWN, LEFT, RIGHT, SMALL_BUFF, UP
@@ -104,7 +104,7 @@ class Cross(VGroup):
         follows = {"expression_points": True} if _follows(mobject) or _follows(scale_factor) else {}
         super().__init__(Line(UP + LEFT, DOWN + RIGHT, key=self.child_key("line1"), **follows),
                          Line(UP + RIGHT, DOWN + LEFT, key=self.child_key("line2"), **follows))
-        unknown = set(kwargs) - set(STYLE_KEYWORDS) - {"z_index"}
+        unknown = set(kwargs) - {*STYLE_KEYWORDS, *STROKE_FORMS, "z_index"}
         if unknown:
             raise TypeError(f"Cross got unexpected keyword arguments {sorted(unknown)}")
         # As Manim's VGroup takes them: the group's own style, which its lines do not take.
@@ -119,6 +119,7 @@ class Cross(VGroup):
             self.replace(mobject, stretch=True)
         self.scale(scale_factor)
         self.set_stroke(color=stroke_color, width=stroke_width)
+        self._init_stroke_form(*map(kwargs.get, STROKE_FORMS))  # of its lines
 
     @property
     def key(self) -> str | None:

@@ -15,8 +15,8 @@ using P = schema::PropertyId;
 // (Manim's frame), clip planes at 0.1 and 1000 m, exposure 0 EV; a tracker at 0, no
 // stroke scaling, a path's whole visible range, no dash offset, a morph at its
 // source. Geometry has no components: only a warp clip writes it (C3 AD8). A glyph
-// draws its own item, choice 0 (C3 AD9). A paint rank of 0: node order decides. Visible and
-// Choice are discrete (C3 AD13).
+// draws its own item, choice 0 (C3 AD9). A paint rank of 0: node order decides. No skew, and the node's own
+// place in the paint order. Visible, Choice and Order are discrete (C3 AD13).
 constexpr PropertyInfo kRows[] = {
     {P::Translation, "translation", 3, {0, 0, 0, 0}},
     {P::Rotation, "rotation", 4, {0, 0, 0, 1}},
@@ -53,6 +53,8 @@ constexpr PropertyInfo kRows[] = {
     {P::StopOffset, "stop_offset", 1, {0}},
     {P::GradientFrom, "gradient_from", 3, {0, 0, 0}},
     {P::GradientTo, "gradient_to", 3, {1, 0, 0}},
+    {P::Skew, "skew", 3, {0, 0, 0}},
+    {P::Order, "order", 1, {0}, true},
 };
 
 constexpr bool in_order() {
@@ -79,6 +81,34 @@ namespace {
 }  // namespace
 
 Turn turn_of(double angle) { return {turn_cos(angle), turn_sin(angle)}; }
+
+Linear linear_part(const std::array<double, 4>& rotation, double angle, const std::array<double, 4>& skew,
+                   const std::array<double, 4>& scale) {
+  const double x = rotation[0], y = rotation[1], z = rotation[2], w = rotation[3];
+  const double r[3][3] = {
+      {1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)},
+      {2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)},
+      {2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)},
+  };
+  const Turn turn = turn_of(angle);
+  const double c = turn.cos, sn = turn.sin;
+  const double rz[3][3] = {{c, -sn, 0}, {sn, c, 0}, {0, 0, 1}};
+  const bool skewed = skew[0] != 0 || skew[1] != 0 || skew[2] != 0;
+  Linear out;
+  for (int row = 0; row < 3; ++row) {
+    double v[3];
+    for (int col = 0; col < 3; ++col) {
+      v[col] = 0;
+      for (int k = 0; k < 3; ++k) v[col] = v[col] + (r[row][k] * rz[k][col]);
+    }
+    if (skewed) {  // its columns under K, the last first: each takes those before it as they were
+      v[2] = ((v[0] * skew[1]) + (v[1] * skew[2])) + v[2];
+      v[1] = (v[0] * skew[0]) + v[1];
+    }
+    for (int col = 0; col < 3; ++col) out[row][col] = v[col] * scale[col];
+  }
+  return out;
+}
 
 std::array<double, 4> unit_quaternion(std::array<double, 4> q) {
   const double length = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);

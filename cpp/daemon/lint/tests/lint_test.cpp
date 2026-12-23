@@ -378,6 +378,17 @@ TEST(Lint, AShapePaintedOverSomeLetters) {
   EXPECT_EQ(codes(held(under)), "");
 }
 
+TEST(Lint, AShapeDrawnBesideAnotherCoversWhatItIsDrawnOver) {
+  for (const bool behind : {false, true}) {
+    et::Package p;
+    const std::uint32_t over = shape(p, 1.75, 0, 2.6, 1);  // before the text, so under it, but for its order
+    const std::uint32_t words = text(p, 0, 0);
+    p.pkg->composition->nodes[over]->order_by.emplace_back(words, behind ? S::OrderSide::Behind : S::OrderSide::InFront);
+    p.base(over, P::Order, constant({1}));
+    EXPECT_EQ(codes(held(p)), behind ? "" : "TEXT_STRUCK");
+  }
+}
+
 TEST(Lint, AShapePaintedOverPartOfOneLetter) {
   for (const auto& [x, says] : {std::pair{0.55, "TEXT_STRUCK"}, std::pair{0.45, "TEXT_STRUCK"}, std::pair{0.0, ""}, std::pair{0.63, ""}}) {
     et::Package p;  // the letter is 0.3 wide, the shape 1: over less than half of it, more, all, a graze
@@ -977,6 +988,31 @@ TEST(Lint, LayoutDumpNamesEachNodesZIndexAndPaintRank) {
   const std::string dump = lint::layout_dump(*built->container, *e, frames);
   EXPECT_NE(dump.find("\"z_index\": 1.5, \"paint_rank\": 7, \"opacity\""), std::string::npos) << dump;
   EXPECT_NE(dump.find("\"z_index\": 0, \"paint_rank\": -2.25, \"opacity\""), std::string::npos) << dump;
+}
+
+TEST(Lint, LayoutDumpNamesTheNodeOneIsDrawnBesideWhileItIs) {
+  et::Package p;
+  const std::uint32_t a = p.path(0, et::unit_square()), b = p.path(0, et::unit_square());
+  auto& by = p.pkg->composition->nodes[a]->order_by;
+  by.emplace_back(b, S::OrderSide::InFront);
+  by.emplace_back(b, S::OrderSide::Behind);
+  const std::uint32_t front = p.fixed(0), behind = p.fixed(0);
+  p.t().root = p.seq({p.frames(2), front, p.frames(2), behind, p.frames(2)});
+  p.tween(a, P::Order, front, constant({1}), constant({1}));
+  p.tween(a, P::Order, behind, constant({2}), constant({2}));
+  auto built = et::build(p);
+  ASSERT_TRUE(built);
+  auto e = et::evaluator(*built);
+  ASSERT_TRUE(e);
+  const char* says[] = {"\"paint_rank\": 0, \"opacity\"", "\"paint_rank\": 0, \"in_front_of\": 2, \"opacity\"",
+                        "\"paint_rank\": 0, \"behind\": 2, \"opacity\""};
+  for (std::int64_t k = 0; k < 3; ++k) {
+    const std::int64_t frames[] = {2 * k};
+    const std::string dump = lint::layout_dump(*built->container, *e, frames);
+    EXPECT_NE(dump.find(says[k]), std::string::npos) << dump;
+    EXPECT_EQ(dump.find("in_front_of") != std::string::npos, k == 1) << dump;
+    EXPECT_EQ(dump.find("behind") != std::string::npos, k == 2) << dump;
+  }
 }
 
 }  // namespace

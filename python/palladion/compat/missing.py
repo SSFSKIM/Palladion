@@ -40,7 +40,7 @@ _TOP = {
     "Graph": "it is not in `from palladion import *`: write `from palladion.chart import Graph`",
     "DiGraph": "it is not in `from palladion import *`: write `from palladion.chart import DiGraph`",
     "SampleSpace": "draw its parts as `Rectangle`s, or use `BarChart`",
-    "Code": "use `Text(source, font=...)` with a monospaced family, and colour its letters through `text.chars`",
+    "Code": "use a `Tex(r\"\\texttt{...}\")` for each line, and colour its letters through `line[0][i:j]`",
     "Paragraph": "use one `Text` with its line breaks (`\\n`), or a `VGroup` of `Text`s and `.arrange(DOWN)`",
     "MarkupText": "use `Text`, and colour its letters through `text.chars`",
     "AddTextLetterByLetter": _TYPING, "AddTextWordByWord": _TYPING, "TypeWithCursor": _TYPING,

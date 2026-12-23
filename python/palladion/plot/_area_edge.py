@@ -449,13 +449,10 @@ def _length(compiler) -> float:
     """The scene's, in seconds; 0 where it has no timeline, or no engine is there to say (some tests)."""
     if compiler.root_item is None:
         return 0.
-    if compiler.frame_clock == "manim":
-        frames = sum(compiler.frames(c) for c in compiler._root_children()[0] if compiler._positive(c))
-    else:
-        try:
-            frames = _frames(compiler)._solve().frames
-        except Unread:
-            return 0.
+    try:
+        frames = _frames(compiler)._solve().frames
+    except Unread:
+        return 0.
     return frames * compiler.core.frame / FLICKS_PER_SECOND
 
 
@@ -508,7 +505,7 @@ class _Frames(_Moments):
     def _solve(self):
         c = self.compiler
         if self.solved is None:
-            if c.root_item is None or c.frame_clock == "manim":
+            if c.root_item is None:
                 self._refuse("the solver does not place what plays")
             self.solved = c._ask_solver(c.core.timing_wire)
             if self.solved is None:

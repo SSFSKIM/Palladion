@@ -235,6 +235,8 @@ class Reached:
             self._read(_exprs(*(getattr(n, m) for m in N.LAYOUT_TABLES[n.TABLE])), ALL, ALL)
         if n.layout_item:
             self._read(_exprs(n.layout_item), ALL, ALL)
+        for o, _ in n.order_by:  # its place, and whether what holds it shows
+            self.need(o, self.at)
         if n.avoid is not None:
             self.need(n, ALL)
             for o in n.avoid.obstacles:

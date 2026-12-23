@@ -39,8 +39,8 @@ def test_a_compile_diagnostic_reaches_the_runner_once_with_its_notes(tmp_path, r
     attempts = []
 
     def refusing(self, *args, **kwargs):
-        attempts.append(self.s.frame_clock)
-        e = DiagnosticError("PLAY_COWRITE", "conflicting writes", "<scene>", 1)
+        attempts.append(self)
+        e = DiagnosticError("PROPERTY_CONFLICT", "conflicting writes", "<scene>", 1)
         e.add_note("both clips start here")
         raise e
 
@@ -51,7 +51,7 @@ def test_a_compile_diagnostic_reaches_the_runner_once_with_its_notes(tmp_path, r
     out = tmp_path / "out"
     assert runner.run(s, ["--out", str(out)], script=tmp_path / "scene.py") == runner.EXIT_ERROR
     said = report(out)["diagnostic"]["message"]
-    assert attempts == ["exact"]
+    assert len(attempts) == 1
     assert "conflicting writes" in said and said.count("both clips start here") == 1, said
     assert said.count(" Fix: ") == 1, said
     assert plain_reads.HOOK[0] is None and not recorder

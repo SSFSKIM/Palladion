@@ -1,27 +1,14 @@
 #include "palladion/eval/expr_path.h"
 
+#include "palladion/eval/linear_path.h"
+
 namespace palladion::eval {
 
 namespace S = palladion::schema;
 
 std::string expr_path_problem(std::span<const std::uint8_t> bytes, std::size_t outputs) {
-  flatbuffers::Verifier verifier(bytes.data(), bytes.size());
-  if (!verifier.VerifyBuffer<S::PathVerbs>(nullptr)) return "is not a PathVerbs buffer";
-  const S::PathVerbs& v = *flatbuffers::GetRoot<S::PathVerbs>(bytes.data());
-  if (v.verbs() && v.verbs()->size() && S::PathVerb(v.verbs()->Get(0)) != S::PathVerb::MoveTo)
-    return "does not start with MoveTo";  // a segment has no point to start from (cpp/curve's paths)
   std::size_t used = 0;
-  if (v.verbs())
-    for (std::uint8_t verb : *v.verbs()) {
-      switch (S::PathVerb(verb)) {
-        case S::PathVerb::MoveTo:
-        case S::PathVerb::LineTo: used += 1; break;
-        case S::PathVerb::QuadTo: used += 2; break;
-        case S::PathVerb::CubicTo: used += 3; break;
-        case S::PathVerb::Close: break;
-        default: return "holds a verb no path has";
-      }
-    }
+  if (auto why = path_verbs_problem(bytes, used); !why.empty()) return why;
   if (used * 2 != outputs)
     return "has verbs that consume " + std::to_string(used) + " points, and the path's points hold " +
            std::to_string(outputs) + " outputs, not " + std::to_string(used * 2) + " (x and y per point)";
@@ -48,6 +35,7 @@ std::shared_ptr<const EvaluatedPath> realize_expr_path(const ExprPathPrep& prep,
                                                        std::span<const double> reads) {
   auto out = std::make_shared<EvaluatedPath>();
   out->verbs = prep.verbs;
+  out->pieces = prep.pieces;
   out->points.resize(prep.points.size());
   prep.program->evaluate(Point{seconds, {}, reads}, std::span<double>(out->points));
   return out;
