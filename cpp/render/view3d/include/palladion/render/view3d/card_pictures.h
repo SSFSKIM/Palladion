@@ -23,14 +23,16 @@ struct CardPictures {
     std::uint32_t card = 0;                 // in the scene
     std::shared_ptr<const coverage2d::LayerView> view;
     std::array<float, 4> plane{};           // a place in cells, from the first part's corner, on the plane: times the first two, plus the others
+    std::array<double, 6> pixels{};         // the same place to the frame's pixels
     std::uint32_t table = 0;                // the first word of its place (LayerView::table) in `words`
     std::vector<Shown> shown;
   };
-  std::vector<Card> cards;                  // ascending
+  std::vector<Card> cards;                  // from the nearest, of equal ones the later
   std::vector<std::uint32_t> words;         // the places, one after another
   coverage2d::StepLayers layers;            // the names, in the order of the view's list of pictures, and the contents
   std::uint64_t tiles = 0;                  // of all that is shown
-  bool has(std::uint32_t card) const;
+  std::vector<bool> pictured;               // by the scene's cards
+  bool has(std::uint32_t card) const { return pictured.at(card); }
 };
 
 // Those of the frame's cards that lie parallel to the picture and are of display-referred light, for a view of one step.

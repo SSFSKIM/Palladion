@@ -6,11 +6,14 @@
 
 static const uint kTilesPerRow = 64u;  // abi.h's
 
-void resolvePixel(int2 p) {
+void resolvePixel(int2 p, bool alone = false) {
     uint4 words[4];
     uint front = kNoDraw;
 #ifdef VIEW_IDS
     opaqueSamples(p, words, front);
+#ifdef VIEW_CARDS
+    if (alone) cardsOver(p, words);
+#endif
 #else
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
         Acc acc = emptyAcc();
@@ -54,12 +57,15 @@ void visit(int2 p, bool ours, uint lane) {
 #endif
     const uint width = gScene.step[0].size.x, pixels = width * gScene.step[0].size.y;
     const uint pixel = uint(p.y) * width + uint(p.x);
-    const uint links = ours ? gRes.heads[pixels + pixel] : 0u;
+    uint links = ours ? gRes.heads[pixels + pixel] : 0u;
+#ifdef VIEW_CARDS
+    if (links != 0u) links += cardsJoin(p, pixel);
+#endif
     const uint work = tailClass(links);
     const bool listed = links != 0u && work == 0u;
 #ifdef VIEW_IDS
     // Every pixel keeps its opaque samples; its list's own group reads them back and puts the list over them.
-    if (ours) resolvePixel(p);
+    if (ours) resolvePixel(p, links == 0u);
 #else
     if (ours && links == 0u) resolvePixel(p);
 #endif

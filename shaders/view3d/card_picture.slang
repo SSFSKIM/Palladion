@@ -11,17 +11,32 @@ struct CardPicture {
     uint id;        // that its opaque tiles are drawn with
     uint place;     // words from the first record
     uint products;  // of the addresses after Shaded, the first picture's
+    float4 across;  // a cell along x, then along y, in pixels
+    float2 from;    // the pixel of the first part's corner
+    uint rest;      // of the addresses after Shaded, CardDraws
+    uint pad;
 };
+// What sort_cards.slang writes beside the runs.
+struct CardDraws {
+    uint draw[4];   // the indirect draw of the opaque runs
+    uint* bins;     // a bit for each card in the order of its record, `words` for each 8 x 8 pixels: whether a tile there is partly covered
+    uint words;
+    uint pad;
+};
+CardDraws* cardDraws(Shaded* v, CardPicture first) { return (CardDraws*)((uint64_t*)(v + 1) + first.rest); }
 CardPicture* cardPictures(Shaded* v) { return (CardPicture*)(v->chunks + v->count); }
 uint64_t* cardProducts(Shaded* v, CardPicture c) { return (uint64_t*)(v + 1) + c.products; }
 
 float cardDecode1(float x) { return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4); }
+LayerSpot cardSpot(Shaded* v, CardPicture* all, CardPicture c, uint2 p) { return layerSpot((uint*)all, cardProducts(v, c), c.place, p); }
 // What the card shows at a pixel: display-linear light times alpha.
-float4 cardPicture(Shaded* v, uint card, uint2 p) {
-    CardPicture* all = cardPictures(v);
-    const CardPicture c = all[card];
-    const float4 e = layerAt((uint*)all, cardProducts(v, c), c.place, p);
+float4 cardLight(LayerSpot spot) {
+    const float4 e = layerOf(spot);
     if (e.a <= 0.0) return float4(0);
     const float3 s = e.rgb / e.a;
     return float4(float3(cardDecode1(s.r), cardDecode1(s.g), cardDecode1(s.b)) * e.a, e.a);
+}
+float4 cardPicture(Shaded* v, uint card, uint2 p) {
+    CardPicture* all = cardPictures(v);
+    return cardLight(cardSpot(v, all, all[card], p));
 }

@@ -8,13 +8,19 @@
 
 namespace palladion::render::view3d {
 
-bool CardPictures::has(std::uint32_t card) const { return std::ranges::binary_search(cards, card, {}, &Card::card); }
-
 std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription& d, std::uint32_t width, std::uint32_t height,
                                                   const coverage2d::CpuResources& resources, const std::shared_ptr<coverage2d::LayerCells>& cells) {
   if (!d.scene3 || d.scene3->cards.empty() || scene::scene3_steps(d) != 1) return nullptr;
   auto out = std::make_shared<CardPictures>();
+  out->pictured.resize(d.scene3->cards.size());
+  std::vector<std::pair<double, std::uint32_t>> order;
   for (std::uint32_t c = 0; c < d.scene3->cards.size(); ++c) {
+    const auto m = card_clip(d, c, width, height);
+    order.push_back({-m[14] / m[15], ~c});
+  }
+  std::ranges::sort(order);  // depth is greatest near by
+  for (const auto& [depth, not_card] : order) {
+    const std::uint32_t c = ~not_card;
     const auto& card = d.scene3->cards[c];
     if (card.domain != schema::RadiometricDomain::DisplayReferred || card.content->draws.empty()) continue;
     const auto m = card_clip(d, c, width, height);
@@ -32,6 +38,8 @@ std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&
       const double kx = view->cells[0], ky = view->cells[1];
       constexpr double kPart = LAYER_TILE * LAYER_PART;
       o.plane = {float(1 / kx), float(-1 / ky), float(view->first[0] * kPart / kx), float(-view->first[1] * kPart / ky)};
+      const double x0 = view->first[0] * kPart / kx, y0 = -view->first[1] * kPart / ky;
+      o.pixels = {to[0] / kx, to[1] / kx, -to[2] / ky, -to[3] / ky, to[0] * x0 + to[2] * y0 + to[4], to[1] * x0 + to[3] * y0 + to[5]};
       // The cells that the frame shows, from the corners' pixels.
       const auto real = [&](std::size_t k) { return double(std::bit_cast<float>(view->place[k])); };
       double lo[2] = {INFINITY, INFINITY}, hi[2] = {-INFINITY, -INFINITY};
@@ -56,6 +64,7 @@ std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&
     o.table = std::uint32_t(out->words.size());
     const auto table = view->table();
     out->words.insert(out->words.end(), table.begin(), table.end());
+    out->pictured[c] = true;
     out->cards.push_back(std::move(o));
   }
   return out->cards.empty() ? nullptr : out;

@@ -33,18 +33,21 @@ struct CardPicture {
   std::uint32_t draw, id;  // its chunk's first number
   std::uint32_t place;     // words from the first CardPicture
   std::uint32_t products;  // of the addresses after Shaded, the first picture's
+  float across[4], from[2];  // cells to pixels
+  std::uint32_t rest, pad;  // of the addresses after Shaded, those that follow the pictures': an indirect draw's four words, the bins, their words
 };
-static_assert(sizeof(CardPicture) == 32);
+static_assert(sizeof(CardPicture) == 64);
 // sort_cards.slang: some tiles of one part of one card's picture.
 struct SortCards {
-  std::uint64_t shaded, runs, args;
+  std::uint64_t shaded, bins, runs;
   std::uint32_t card, product;
   std::uint32_t x0, y0, x1, y1;
-  std::uint32_t x, y, across, capacity;
+  std::uint32_t x, y, across, pad;
 };
 static_assert(sizeof(SortCards) == 64);
 inline constexpr std::uint32_t kRunTiles = 16;  // the most tiles of one run
-inline constexpr std::uint32_t kRunBytes = 8, kDrawArgs = 16;  // of a run, and of an indirect draw
+inline constexpr std::uint32_t kRunBytes = 8, kCardDraws = 32;  // of a run, and of what follows the pictures' addresses
+inline constexpr std::uint32_t kBin = 8;  // px
 inline constexpr std::uint32_t kAddresses = 14;  // addresses.slang's, a dispatch
 struct Addresses {
   std::uint64_t to;
