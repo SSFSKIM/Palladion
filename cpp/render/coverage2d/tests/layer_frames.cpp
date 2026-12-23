@@ -1,7 +1,7 @@
 // Whole frames of a picture cut into layers that are kept (engine.layer2d) and read (engine.overlay2d), as a render has
 // them: each layer slides at its own rate, or all are zoomed into or turn. For every frame shown: the words that differ
-// from the CPU's, and from the same frame drawn alone with nothing kept; the parts it reads and had to make; the GPU's time for making and
-// for reading; and what the host does before anything is recorded.
+// from the CPU's, and from the same frame drawn alone with nothing kept; the parts it reads and had to make; the GPU's time for reading
+// (pld-n5-layer-make has that of making); and what the host does before anything is recorded.
 //
 //   pld-n5-layer-frames LAPS HEIGHT pan|zoom|turn FRAME,... LAYER.wire...
 //
@@ -84,20 +84,21 @@ int main(int argc, char** argv) try {
   const auto pipelines = graph::Pipelines::warm(*reg, *device, nullptr, &why);
   if (!pipelines) throw std::runtime_error(why);
 
-  const test::Tuning tuning = laps ? test::Tuning{{"timed", 1}} : test::Tuning{};
   // What a render keeps from frame to frame: the products, the layers' facts, and what is learned of their room.
   graph::LocalResolver products(*device, device->derivedBudget());
   products.policy = [](const graph::ProductRequest& r) { return r.label.find("layer2d") != std::string::npos ? graph::Answer::Publish : graph::Answer::Keep; };
   products.own_unit = [](const graph::ProductRequest&) { return false; };
   const auto store = std::make_shared<LayerStore>();
   std::map<graph::CapacityId, uint64_t> demands;
-  const auto frame_of = [&](int f, const std::shared_ptr<LayerStore>& kept) {
-    auto out = std::make_unique<test::NodeFrame>(*device, reg, describe(f), resources, test::Size{uint32_t(W), uint32_t(H)}, 1, tuning, nullptr, pipelines,
+  // `timed`: a node at a time, of which a recording can hold the times of 32, so not where the parts are made.
+  const auto frame_of = [&](int f, const std::shared_ptr<LayerStore>& kept, bool timed = false) {
+    auto out = std::make_unique<test::NodeFrame>(*device, reg, describe(f), resources, test::Size{uint32_t(W), uint32_t(H)}, 1,
+                                                 timed ? test::Tuning{{"timed", 1}} : test::Tuning{}, nullptr, pipelines,
                                                  false, LightSteps::Cpu, nullptr, kept);
     if (!out->error.empty()) throw std::runtime_error(out->error);
     return out;
   };
-  const auto draw = [&](test::NodeFrame& f, size_t& made, double* times) {
+  const auto draw = [&](test::NodeFrame& f, size_t& made, double* time) {
     std::string error;
     const auto in = graph::instantiate(f.ic);
     if (!in.instance) throw std::runtime_error(in.error);
@@ -111,9 +112,9 @@ int main(int argc, char** argv) try {
       demands = f.ic.demands;
     }
     if (!error.empty()) throw std::runtime_error(error);
-    if (times)
+    if (time)
       for (const auto& [label, ns] : p.times)
-        if (label.find("capture") == std::string::npos) times[label.starts_with(kLayerKind) ? 0 : 1] += double(ns) / 1000;
+        if (label.find("capture") == std::string::npos) *time += double(ns) / 1000;
     return p;
   };
   for (const int f : frames) {
@@ -123,25 +124,25 @@ int main(int argc, char** argv) try {
     const double host_first = now_us() - start;
     at->ic.resolver = &products, at->ic.demands = demands;
     size_t made = 0, again = 0, alone_made = 0;
-    double first[2]{}, times[2]{1e30, 1e30};
-    const auto pixels = draw(*at, made, first);
+    double read = 1e30;
+    const auto pixels = draw(*at, made, nullptr);
     const uint64_t laid_here = store->laid_out() - laid;
     double host = 1e30;
     for (int lap = 0; lap < std::max(laps, 1); ++lap) {
       start = now_us();
-      auto next = frame_of(f, store);
+      auto next = frame_of(f, store, laps != 0);
       next->ic.resolver = &products, next->ic.demands = demands;
       const auto in = graph::instantiate(next->ic);
       host = std::min(host, now_us() - start);
-      double t[2]{};
-      const auto p = draw(*next, again, t);
+      double t = 0;
+      const auto p = draw(*next, again, &t);
       if (const auto n = differ(p, pixels)) std::printf("{\"frame\": %d, \"lap\": %d, \"differs_from_first\": %llu}\n", f, lap, (unsigned long long)n);
-      for (int k = 0; k < 2; ++k) times[k] = std::min(times[k], t[k]);
+      read = std::min(read, t);
     }
     std::printf("{\"way\": \"%s\", \"height\": %d, \"frame\": %d, \"parts\": %zu, \"made\": %zu, \"laid_out\": %llu, \"made_again\": %zu", way.c_str(), H, f,
                 at->parts, made, (unsigned long long)laid_here, again);
     if (laps)
-      std::printf(", \"make_us\": %.0f, \"read_us\": %.0f, \"host_first_us\": %.0f, \"host_us\": %.0f", first[0], times[1], host_first, host);
+      std::printf(", \"read_us\": %.0f, \"host_first_us\": %.0f, \"host_us\": %.0f", read, host_first, host);
     else {
       const auto lone = frame_of(f, std::make_shared<LayerStore>());
       const auto by_itself = draw(*lone, alone_made, nullptr);
