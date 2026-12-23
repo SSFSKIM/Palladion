@@ -104,8 +104,8 @@ scene::View ortho() {
 
 // A point that a kernel finds from a pixel and a depth (surfaces.slang) is one that the raster draws at that pixel.
 TEST(View3dPrepare, APixelsLineOfSightRunsThroughWhatIsDrawnThere) {
-  for (const auto& [perspective, scale] : {std::pair{false, 1.f}, {true, 1.f}, {false, 2.5f}, {true, 2.5f}}) {
-    SCOPED_TRACE(::testing::Message() << (perspective ? "perspective" : "orthographic") << ", the camera's scale " << scale);
+  for (const auto& [perspective, scale, margin] : {std::tuple{false, 1.f, 0u}, {true, 1.f, 0u}, {false, 2.5f, 16u}, {true, 2.5f, 48u}}) {
+    SCOPED_TRACE(::testing::Message() << (perspective ? "perspective" : "orthographic") << ", the camera's scale " << scale << ", margin " << margin);
     auto view = ortho();
     auto& c = view.steps[0];
     // Turned by 30 degrees about its axis and 40 about its own x, and away from the origin.
@@ -119,14 +119,16 @@ TEST(View3dPrepare, APixelsLineOfSightRunsThroughWhatIsDrawnThere) {
     b.overlay_step({});
     const auto p = prepare_view(*b.finish(), preset(), {});
     const auto range = raster_depth(view.steps[0]);
-    const SurfaceCamera s = surface_camera(view.steps[0], 200, 100);
+    const SurfaceCamera s = surface_camera(view.steps[0], 200, 100, margin);
+    EXPECT_EQ(s.width, 200 + 2 * margin);
+    EXPECT_EQ(s.height, 100 + 2 * margin);
     for (const auto& [x, y, depth] : {std::array{0.f, 0.f, 2.f}, {200.f, 100.f, 7.f}, {31.5f, 77.25f, 3.f}}) {
       std::array<float, 4> at{0, 0, 0, 1}, clip{};
       for (int a = 0; a < 3; ++a) at[a] = s.origin[a] + s.ahead[a] * depth + (s.across[a] * x + s.down[a] * y) * (perspective ? depth : 1);
       for (int r = 0; r < 4; ++r)
         for (int k = 0; k < 4; ++k) clip[r] += p.records[0].mvp[4 * k + r] * at[k];
-      EXPECT_NEAR((clip[0] / clip[3] + 1) * 100, x, 1e-3);
-      EXPECT_NEAR((1 - clip[1] / clip[3]) * 50, y, 1e-3);
+      EXPECT_NEAR((clip[0] / clip[3] + 1) * 100, x - margin, 1e-3);
+      EXPECT_NEAR((1 - clip[1] / clip[3]) * 50, y - margin, 1e-3);
       // `depth` is in the scene's units, whatever the camera's own are.
       EXPECT_NEAR(clip[3], perspective ? depth / scale : 1, 1e-5);
       EXPECT_NEAR(clip[2] / clip[3], perspective ? (9 / (depth / scale) - 1) / 8 : (9 - depth / scale) / 8, 1e-5);

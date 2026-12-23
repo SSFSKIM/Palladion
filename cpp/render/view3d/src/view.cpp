@@ -73,7 +73,7 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
 }
 
 bool reads_view(std::string_view kind) {
-  return kind == "engine.view3d" || kind == kShutter || kind == kSurfaces || kind == kLit;
+  return kind == "engine.view3d" || kind == kShutter || kind == kSurfaces || kind == kLit || kind == kWideSurfaces || kind == kWideLit;
 }
 
 TriangleIds number_triangles(std::span<const std::pair<std::uint32_t, std::uint32_t>> triangles, std::size_t draws) {
@@ -434,11 +434,15 @@ bool opaque_fits(const FitContext& c) {
   return c.within(counts);
 }
 
+// The step that lights a view: its own, but for lit.h's kWideLit, which says.
+U light_of(const Node& view) { return view.params[view.kind && view.kind->id == kWideLit ? 3 : 2].u; }
+
 // Why the view's node is not the one that this frame's data was prepared for, or "".
 std::string mismatch(const SizeContext& c, const FrameData& f) {
   const auto& p = c.nodes.front()->params;
+  const U margin = raster_step::target_of(f, c.width, c.height).margin;
   if (p[0].hash == f.source->view->hash && p[1].hash == f.source->scene3->hash && p[2].u < f.view3d.steps.size() &&
-      f.width == c.width && f.height == c.height)
+      light_of(*c.nodes.front()) < f.view3d.steps.size() && c.width >= f.width && c.width == f.width + 2 * margin && c.height == f.height + 2 * margin)
     return c.nodes.front()->inputs.at(kSurfacePort).size() == f.view3d.surface_groups
                ? "" : "the view's list of surfaces does not match the prepared description";
   return "view does not match the prepared description, step or preset";
@@ -600,25 +604,19 @@ void prepare_step(const CpuContext& c, bool apple, bool lists, bool lit, TileRes
   }
   // N2 keeps both capacities in bump headers, freeing size.z. Only
   // the strided entry reads it; ordinary step records stay byte-identical.
-  const auto& step = v.steps[k];
+  raster_step::upload(c.frame, k, raster_step::target_of(f, c.width, c.height), c.stream[Step], c.stream[Draws]);
   const U limit = group_limit(c.sizes);
-  if (limit < (step.size[0] + 7) / 8 || limit < step.size[1]) {
-    auto limited = step;
-    limited.size[2] = limit;
-    put(Step, std::span(&limited, 1));
-  } else {
-    put(Step, std::span(&step, 1));
-  }
+  if (limit < (c.width + 7) / 8 || limit < c.height) std::memcpy(c.stream[Step].data() + offsetof(StepUniforms, size) + 2 * sizeof(U), &limit, sizeof limit);
+  const U light = light_of(*c.nodes.front());
+  if (light != k) raster_step::light_at(c.frame, light, c.stream[Step]);
   if (const auto tiles = listed_tiles(c.frame, choice); !tiles.empty()) {
     const auto to = c.stream[Step].subspan(sizeof(StepUniforms), listed_bytes(tiles.size()));
     std::memcpy(to.data(), tiles.data(), tiles.size_bytes());
     std::memset(to.data() + tiles.size_bytes(), 0xff, to.size() - tiles.size_bytes());
     written += to.size();
   }
-  const auto records = std::as_bytes(std::span(v.records).subspan(std::size_t(k) * v.record_count, v.record_count));
-  put(Draws, records);
-  if (!apple) put_chunks(f, k, c.stream[Draws].data() + records.size()), written += f.triangle_ids().chunks * sizeof(abi::Chunk);
-  if (lit) lit_step::put(f, k, c.stream[Draws].data() + numbered_records(f)), written += lit_step::bytes(f);
+  if (!apple) put_chunks(f, k, c.stream[Draws].data() + v.record_count * sizeof(DrawRecord)), written += f.triangle_ids().chunks * sizeof(abi::Chunk);
+  if (lit) lit_step::put(f, k, light, c.width, c.stream[Draws].data() + numbered_records(f)), written += lit_step::bytes(f);
   put(Glyphs, std::span(v.glyphs));
   put(Curves, std::span(v.curves));
   put(Words, std::span(v.words));
@@ -935,8 +933,10 @@ Sizes sizes(const SizeContext& c) {
 
 void upload(const CpuContext& c) {
   const auto& f = frame(c.frame);
-  upload(c.frame, c.nodes.front()->params[2].u, {f.width, f.height, 0}, c.stream[0], c.stream[1]);
+  upload(c.frame, c.nodes.front()->params[2].u, target_of(f, c.width, c.height), c.stream[0], c.stream[1]);
 }
+
+Target target_of(const FrameData& f, U width, U height) { return {width, height, (width - f.width) / 2}; }
 
 void light_at(const void* context, U light, std::span<std::byte> uniforms) {
   const StepUniforms& from = frame(context).view3d.steps[light];
@@ -1444,6 +1444,14 @@ void register_view3d(graph::Registry& r, ViewStorage storage, CountLinks counts,
 
 void register_lit(graph::Registry& r, ViewStorage storage, TileResolve tiles) {
   register_variant(r, gpu::DeviceClass::VulkanCore, storage, CountLinks::Granted, tiles, true);
+  // What draws a picture without transparent things draws the opaque part of any.
+  auto wide = *r.implementation(kLit, "lit.surfaces.opaque");
+  wide.kind = kWideLit, wide.id = "lit.surfaces.wide", wide.group.clear();
+  wide.forms.ids.clear();
+  wide.exec.fits = nullptr;
+  std::string error;
+  if (!r.add_implementation(std::move(wide), &error) || !r.prefer(kWideLit, gpu::DeviceClass::VulkanCore, {"lit.surfaces.wide"}, &error))
+    throw std::logic_error("register_lit: " + error);
 }
 
 void register_other_tail32(graph::Registry& r, CountLinks counts) {

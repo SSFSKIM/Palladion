@@ -40,7 +40,9 @@ struct SurfaceCamera {
   float down[3], pixel;
 };
 static_assert(sizeof(SurfaceCamera) == 64);
-SurfaceCamera surface_camera(const scene::CameraStep&, std::uint32_t width, std::uint32_t height);
+// `width`, `height`: the frame's; with `margin` px more on each side, from whose corner pixels then count (surfaces.h's
+// kWideSurfaces).
+SurfaceCamera surface_camera(const scene::CameraStep&, std::uint32_t width, std::uint32_t height, std::uint32_t margin = 0);
 // The raster's depth at such a depth d: x + y / d in perspective, x + y * d else.
 std::array<float, 2> raster_depth(const scene::CameraStep&);
 

@@ -79,7 +79,7 @@ void upload(const CpuContext& c) {
   const auto& f = *regions::FrameContext::from(c.frame).producers.view;
   const auto& steps = f.source->view->steps;
   const U k = c.nodes.front()->params[2].u;
-  const SurfaceCamera camera = surface_camera(steps[std::min<std::size_t>(k, steps.size() - 1)], f.width, f.height);
+  const SurfaceCamera camera = surface_camera(steps[std::min<std::size_t>(k, steps.size() - 1)], f.width, f.height, raster_step::target_of(f, c.width, c.height).margin);
   std::memcpy(c.stream[0].data() + sizeof(StepUniforms), &camera, sizeof camera);
   const gpu::BumpCounterWords pool{0, U(c.sizes.output_bytes[0][SurfacesRest] / 4), 0, 0};
   std::memcpy(c.stream[Initial].data(), &pool, sizeof pool);
@@ -147,13 +147,26 @@ void register_surfaces_kind(Registry& r) {
   raster.grid = Grid::frame();
   k.output = fixed({Domain::Data, Structure::PerPixel, Coverage::None, raster});
   k.reuse = Reuse::Shared;
+  NodeKind wide = k;
   require(r.add_kind(std::move(k), &error));
+  wide.id = kWideSurfaces;
+  for (const char* side : {"width", "height"}) {
+    ParamDecl p;
+    p.name = side, p.type = ParamType::U32, p.shape = true;
+    wide.params.push_back(p);
+  }
+  wide.output = [raster](const TypeArgs& a) {
+    ProductType t{Domain::Data, Structure::PerPixel, Coverage::None, raster};
+    t.raster.grid = Grid::extent(a.params[3].u, a.params[4].u);
+    return t;
+  };
+  wide.reuse = Reuse::Frame;
+  require(r.add_kind(std::move(wide), &error));
 }
 
 void register_surfaces(Registry& r) {
   exprnodes::ensure_streams_form(r);
   Implementation i;
-  i.kind = kSurfaces;
   i.id = "surfaces.ids";
   i.classes = {gpu::DeviceClass::VulkanCore};
   i.needs = {{"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }},
@@ -170,9 +183,12 @@ void register_surfaces(Registry& r) {
   x.cpu = upload;
   x.record = record;
   x.judge = judge;
-  std::string error;
-  if (!r.add_implementation(std::move(i), &error) || !r.prefer(kSurfaces, gpu::DeviceClass::VulkanCore, {"surfaces.ids"}, &error))
-    throw std::logic_error("register_surfaces: " + error);
+  for (const char* kind : {kSurfaces, kWideSurfaces}) {
+    i.kind = kind;
+    std::string error;
+    if (!r.add_implementation(i, &error) || !r.prefer(kind, gpu::DeviceClass::VulkanCore, {"surfaces.ids"}, &error))
+      throw std::logic_error("register_surfaces: " + error);
+  }
 }
 
 }  // namespace palladion::render::view3d

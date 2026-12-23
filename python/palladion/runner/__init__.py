@@ -635,7 +635,7 @@ class Runner:
                entity: bool = False, cache: bool = True) -> bool:
         b = flatbuffers.Builder(256)
         sid, pkg, o = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(str(out))
-        ph = b.CreateString(self.package_hash)
+        ph, by = b.CreateString(self.package_hash), b.CreateString(renderer_asked())
         st = self._settings(b, preset, size)
         J.RenderRequestStart(b)
         J.RenderRequestAddJobsSchema(b, sid)
@@ -646,6 +646,7 @@ class Runner:
         J.RenderRequestAddReuse(b, reuse)
         J.RenderRequestAddEntity(b, entity)
         J.RenderRequestAddCache(b, cache)
+        J.RenderRequestAddRenderer(b, by)
         b.Finish(J.RenderRequestEnd(b))
         payload, dt = self._job("render", bytes(b.Output()), (), "RenderReply")
         r = J.RenderReply.GetRootAs(payload, 0)

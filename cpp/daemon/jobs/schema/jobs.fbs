@@ -90,6 +90,8 @@ table RenderRequest {
   package_hash: string;
   cache: bool = true;  // the frame cache (above); with `reuse`, a frame key seen earlier in the
                        // request is rendered once and its later frames are links to that file
+  // Whose frames: "loop", "present", or empty: the loop's where it alone can draw the package, else the daemon's own renderer's.
+  renderer: string;
 }
 table RenderReply {
   outcome: Outcome;
