@@ -324,7 +324,7 @@ void record(RecordContext& c, const Options& o) {
       case FineAny: e->dispatchIndirect(pipeline, &p, sizeof p, use[Report], 4 * K_HARD); break;
       case FoldTiles:
       case FlatIds: e->dispatch(pipeline, &p, sizeof p, tiles); break;
-      case FoldDeep: e->dispatch(pipeline, &p, sizeof p, (tiles + 31) / 32); break;
+      case FoldDeep: e->dispatch(pipeline, &p, sizeof p, (tiles + 7) / 8); break;
       case CoverDraws: e->dispatchIndirect(pipeline, &p, sizeof p, use[Work], 4ull * u.constants[C_REG + 2 * R_ARGS]); break;
       case CoverDeep: e->dispatchIndirect(pipeline, &p, sizeof p, use[Work], 4ull * u.constants[C_REG + 2 * R_ARGS] + 24); break;
       case LayTiles: e->dispatchIndirect(pipeline, &p, sizeof p, use[Work], 4ull * u.constants[C_REG + 2 * R_ARGS] + 12); break;

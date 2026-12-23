@@ -24,7 +24,7 @@ groupshared uint sFull[16];   // and those of a clip along pixel borders that ar
 groupshared uint sPixel[64];  // the touched ones, in order, a byte each
 #if DEEP
 groupshared uint sMet[256];   // per pixel: the segments that meet it
-groupshared uint sWhich[256*LISTED];
+groupshared uint sWhich[128*LISTED];  // which ones, two in a word: a tile has at most 2^15
 #else
 groupshared int4 sSegment[KEPT];
 groupshared uint sSpan[16*KEPT];  // per row and segment: the first pixel it meets there | how many << 8
@@ -133,7 +133,8 @@ Sampled sample(uint pp, uint base, uint count, int w, uint rule, int2 origin) {
   [ForceUnroll] for (uint i=0u; i<LISTED; ++i) s[i] = int4(0);
   [loop] for (uint i=0u; i<n; ++i) {
 #if DEEP
-    const int4 p = segment(base,sWhich[LISTED*pp+i],origin);
+    const uint listed = LISTED*pp+i;
+    const int4 p = segment(base,(sWhich[listed>>1]>>(16u*(listed&1u)))&0xffffu,origin);
 #else
     const int4 p = sSegment[firstbitlow(met)];
     met &= met-1u;
@@ -171,6 +172,7 @@ void cover_draw(uint slot, uint lid) {
     sWind[i] = 0;
 #if DEEP
     sMet[i] = 0u;
+    [ForceUnroll] for (uint k=0u; k<LISTED/2u; ++k) sWhich[LISTED/2u*i+k] = 0u;
 #endif
   }
   for (uint i=lid; i<64u; i+=LANES) sPixel[i] = 0u;
@@ -222,7 +224,7 @@ void cover_draw(uint slot, uint lid) {
     for (int c=c0; c<=c1; ++c) {
       uint k;
       InterlockedAdd(sMet[16*r+c],1u,k);
-      if (k < LISTED) sWhich[LISTED*uint(16*r+c)+k] = j;
+      if (k < LISTED) InterlockedOr(sWhich[(LISTED*uint(16*r+c)+k)>>1],j<<(16u*(k&1u)));
     }
 #else
     sSpan[KEPT*uint(r)+j] = uint(c0)|uint(c1-c0+1)<<8;
@@ -277,7 +279,7 @@ void cover_draw(uint slot, uint lid) {
 
 #if DEEP
 groupshared uint sDeep;
-#define LOOKED 32u
+#define LOOKED 8u
 #endif
 [shader("compute")]
 [numthreads(LANES,1,1)]
@@ -285,8 +287,8 @@ void coverDraws(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
   if (refused(lid)) return;
   const uint covers = gCtr[found(B_COVERS)];
 #if DEEP
-  // The draws that the others left. They are few: a group looks through many for them.
-  const uint first = LOOKED*(2u*group.y+group.x);
+  // The draws that the others left. They are few: a group looks through some for them.
+  const uint first = LOOKED*(8u*group.y+group.x);
   if (lid == 0u) sDeep = 0u;
   GroupMemoryBarrierWithGroupSync();
   if (lid < LOOKED && first+lid < covers) {

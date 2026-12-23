@@ -349,8 +349,8 @@ void fold_tile(uint tile, uint lid) {
 
 #if DEEP
 groupshared uint sDeep;
-// The tiles that the others left. They are few: a group looks through many for them.
-#define LOOKED 32u
+// The tiles that the others left. They are few: a group looks through some for them.
+#define LOOKED 8u
 [shader("compute")]
 [numthreads(LANES,1,1)]
 void foldDeep(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
