@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <map>
+#include <set>
 #include <stdexcept>
 #include <thread>
 
@@ -447,8 +448,8 @@ std::vector<std::uint8_t> two_beats() {
   return std::move(built->file);
 }
 
-// A request's look reaches the preset of either renderer, and with it every key: film is the presets' own, the others
-// differ, and a name that is none is refused.
+// A request's look reaches the preset of either renderer, and with it every key: one asked for goes over the package's, so
+// none asked for is a key of its own, and a name that is none is refused.
 TEST(CacheJobsGpu, TheLookAskedForIsInThePresetKey) {
   if (!have_device()) GTEST_SKIP();
   Scene s;
@@ -467,12 +468,36 @@ TEST(CacheJobsGpu, TheLookAskedForIsInThePresetKey) {
       ASSERT_TRUE(r->outcome()->ok()) << look << ": " << diagnostics(r->outcome());
       keys[look] = r->preset_key()->str();
     }
-    EXPECT_EQ(keys[""], keys["film"]);
-    EXPECT_NE(keys["film"], keys["vivid"]);
-    EXPECT_NE(keys["film"], keys["soft"]);
-    EXPECT_NE(keys["vivid"], keys["soft"]);
+    std::set<std::string> apart;
+    for (const auto& [look, key] : keys) apart.insert(key);
+    EXPECT_EQ(apart.size(), 4u);
     expect_refused([&] { plan(renderer, "nope"); }, "no look \"nope\"");
   }
+}
+
+// A package's second plan is the first's, and reads no file: an unchanged shot costs a film nothing.
+TEST(CacheJobsGpu, APlanMadeBeforeOpensNoPackage) {
+  if (!have_device()) GTEST_SKIP();
+  Scene s(two_beats());
+  const auto plan = [&](const std::string& hash, std::uint32_t shutter_angle = 0) {
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), s.pkg.c_str(), hash.c_str(),
+                                             W::CreateRenderSettingsDirect(b, "preview", kW, kH, nullptr, shutter_angle),
+                                             "readback", "loop"));
+    const auto* r = s.daemon.call<W::ChunkPlanReply>("chunk_plan", b);
+    std::vector<std::string> chunks;
+    if (r->outcome()->ok())
+      for (const auto* c : *r->chunks()) chunks.push_back(std::to_string(c->first()) + " " + c->key()->str());
+    else
+      EXPECT_TRUE(has_code(r->outcome(), "PACKAGE_INVALID")) << diagnostics(r->outcome());
+    return chunks;
+  };
+  const auto first = plan(s.hash);
+  EXPECT_EQ(first.size(), 2u);  // cut at the beat
+  fs::remove(s.pkg);
+  EXPECT_EQ(plan(s.hash), first);
+  EXPECT_TRUE(plan("").empty());           // without the hash the file has to say what it is
+  EXPECT_TRUE(plan(s.hash, 180).empty());  // and another shutter's frames are described from it
 }
 
 // The chunk jobs (C7): a chunk made before the sink failed is kept, here and in the store, and the next request makes

@@ -337,6 +337,7 @@ bool Items::contribute(std::uint32_t item, std::uint32_t node, const Affine& to_
       }
       break;
     case S::NodeKind::Path2D:
+      if (n.kind_as_Path2D()->source_type() == S::PathSource::NONE) break;  // a whole SoftPicture: no box
       if (const S::PathData* data = path_data(n)) {
         if (data->points())
           for (std::uint32_t k = 0; k + 1 < data->points()->size(); k += 2)
@@ -352,6 +353,8 @@ bool Items::contribute(std::uint32_t item, std::uint32_t node, const Affine& to_
     case S::NodeKind::StopList:
     case S::NodeKind::LinearGradient:
     case S::NodeKind::RadialGradient:
+    case S::NodeKind::SoftPicture:
+    case S::NodeKind::ImagePaint:
     case S::NodeKind::AudioStemNode: break;  // nothing drawn of its own
     default: ok = false;
   }
@@ -365,6 +368,7 @@ bool Items::contribute(std::uint32_t item, std::uint32_t node, const Affine& to_
                 ": make that node an item of its own, or place the group by its transform outside the container");
   }
   for (const std::uint32_t k : children_[node]) {
+    if (!eval::takes_room(pkg_.composition()->nodes()->Get(k)->part())) continue;  // a clip or a mask takes no room
     const bool glyph = pkg_.composition()->nodes()->Get(k)->kind_as_Glyph() != nullptr;
     if (glyph && children_[k].empty()) continue;
     const S::TypesetResult* t = glyph ? typeset_[node] : nullptr;

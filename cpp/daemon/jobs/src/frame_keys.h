@@ -17,8 +17,9 @@
 
 namespace palladion::daemon::jobs::detail {
 
-// The package's scene. On the frame loop's path the last two stay open, each with its package's bytes: a video's plan and
-// its chunks, and the pictures of one package, open it once. The present renderer has no other use for it.
+// The package's scene. On the frame loop's path the last ones stay open, each with its package, within a share of the
+// host's memory (frame_keys.cpp, scenes): a video's plan and its chunks, a film's of many shots too, open each once,
+// whatever an author builds and draws meanwhile. The present renderer has no other use for it.
 // Throws JobError for one that cannot be opened.
 std::shared_ptr<const scene::OpenedScene> opened_scene(const dl::PackageFrames&);
 
@@ -27,7 +28,7 @@ struct PackageFile {
   std::filesystem::path path;
   ir::Hash hash;
 };
-// The same from there. JobError too where the file is another package's by now.
+// The same from there. JobError too where it is not open and the file is another package's by now.
 std::shared_ptr<const scene::OpenedScene> opened_scene(const PackageFile&);
 
 struct Shown {
@@ -42,12 +43,13 @@ Shown shown_by(const scene::FrameDescription&);
 std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const scene::OpenedScene>&,
                                                   std::span<const std::int64_t> frames, const eval::Shutter&, ir::Diagnostics&);
 
-// What a video asks of its packages before one of their frames is drawn. A plan leaves it here, so the chunks that follow
-// it, a film's of many packages, open no package but to draw it.
+// What a video asks of its packages before one of their frames is drawn. A plan leaves it here for the chunks that follow
+// it and for the next plan.
 struct PackageFacts {
   std::int64_t frames = 0;
   std::array<double, 2> frame_size = {};
   std::array<std::int64_t, 2> rate = {};  // as the package has it (rate_of)
+  std::vector<std::int64_t> beats = {};   // the frames where one starts or ends
 };
 PackageFacts facts_of(const dl::PackageFrames&);
 std::optional<PackageFacts> facts_of(const ir::Hash& package);  // one of the last few thousand
@@ -61,5 +63,6 @@ using PackagePlan = std::shared_ptr<const PlannedFrames>;
 // again, resumed, or made at another size does not describe a long video twice. Nothing where a frame has no description.
 PackagePlan plan_of(const dl::PackageFrames&, const eval::Shutter&, ir::Diagnostics&);
 PackagePlan plan_of(const PackageFile&, const eval::Shutter&, ir::Diagnostics&);
+PackagePlan planned(const ir::Hash& package, const eval::Shutter&);  // where it is remembered; else nothing
 
 }  // namespace palladion::daemon::jobs::detail

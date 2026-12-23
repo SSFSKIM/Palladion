@@ -1,8 +1,11 @@
 #include "palladion/render/coverage2d/streams.h"
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cstring>
 #include <stdexcept>
+#include <string>
 
 #include "palladion/render/tier0/fixed.h"
 
@@ -44,8 +47,8 @@ bool one_value(const CpuStep& step, size_t tile) {
   if (!v.index[tile].length) return true;
   const TileCounts& c = step.counts()[tile];
   const Paints paints = step.paints();
-  return !c.edged && (paints.gradients.empty() || std::ranges::none_of(v.tile(tile).subspan(2, c.entries), [&](uint32_t e) {
-    return paints[e & kIndexMask].kind() != PAINT_SOLID;
+  return !c.edged && ((paints.gradients.empty() && paints.pictures.empty()) || std::ranges::none_of(v.tile(tile).subspan(2, c.entries), [&](uint32_t e) {
+    return e < kBorder && paints[e & kIndexMask].kind() != PAINT_SOLID;
   }));
 }
 
@@ -60,9 +63,13 @@ TileLists tile_lists(const CpuStep& step) {
   out.plain = paints.plain();
   out.base = paints.base ? uint32_t(paints.size()) + 1 : 0;
   out.nothing = composite_solids({}, paints);
-  out.paints = paint_table(paints.gradients, (paints.size() + (paints.base ? 1 : 0)) * PAINT_WORDS);
+  out.paints = paint_table(paints, (paints.size() + (paints.base ? 1 : 0)) * PAINT_WORDS);
 
-  std::vector<uint32_t> flat, with_edges, with_complex;
+  out.ends = uint32_t((paints.size() + (paints.base ? 1 : 0)) * PAINT_WORDS + out.paints.words.size());
+
+  require(out.ends % kEndWords == 0, "coverage2d: the ends lie across the table's words");
+  std::vector<uint32_t> flat;
+  std::array<std::vector<uint32_t>, 3> with_edges, with_complex;  // without levels, a few, many
   std::vector<FlatValue> values;
   Record last;  // the entries behind the last value
   out.tiles.reserve(v.index.size() + 64);
@@ -82,11 +89,19 @@ TileLists tile_lists(const CpuStep& step) {
       flat.insert(flat.end(), {uint32_t(t), uint32_t(values.size() - 1)});
       continue;
     }
-    with_edges.insert(with_edges.end(), {uint32_t(t), ix.offset});
+    if (c.levels > kMostLevels)
+      throw std::invalid_argument("coverage2d: " + std::to_string(c.levels) + " levels of groups at one place; at most " +
+                                  std::to_string(kMostLevels) + " can be drawn");
+    const size_t kind = c.levels == 1 ? 0 : c.levels <= kFewLevels ? 1 : 2;
+    with_edges[kind].insert(with_edges[kind].end(), {uint32_t(t), ix.offset});
     add(out.edged_work, edged(c));
     if (c.complex) {
-      with_complex.insert(with_complex.end(), {uint32_t(t), ix.offset});
+      with_complex[kind].insert(with_complex[kind].end(), {uint32_t(t), ix.offset});
       add(out.complex_work, complex(c));
+    }
+    if (kind) {
+      const uint64_t n = c.levels * (c.entries + (c.complex ? complex(c).batch_entries : 0));
+      out.level_entries += n, out.most_level_entries = std::max(out.most_level_entries, n);
     }
   }
   out.empty = {0, uint32_t(out.tiles.size())};
@@ -99,13 +114,16 @@ TileLists tile_lists(const CpuStep& step) {
   std::vector<uint32_t> value_words(values.size() * 5);
   if (!values.empty()) std::memcpy(value_words.data(), values.data(), values.size() * sizeof(FlatValue));
   out.values = append(value_words, 5);
-  out.edged = append(with_edges, 2);
-  out.complex = append(with_complex, 2);
+  out.edged = append(with_edges[0], 2), out.few = append(with_edges[1], 2), out.many = append(with_edges[2], 2);
+  out.complex = append(with_complex[0], 2), out.few_complex = append(with_complex[1], 2), out.many_complex = append(with_complex[2], 2);
+  // Levels are drawn by the paints' kernels, which pack an opaque tile as only the paints' records say.
+  out.plain = out.plain && !out.few.count && !out.many.count;
   return out;
 }
 
 StreamBytes stream_bytes(const TileLists& lists, const CpuStep& step) {
-  return {lists.tiles.size() * 4, step.view().words.size_bytes(), lists.paints.words.size() * 4 + (step.paints().size() + (lists.base ? 1 : 0)) * PAINT_WORDS * 4};
+  const GroupTable* groups = step.paints().groups;
+  return {lists.tiles.size() * 4, step.view().words.size_bytes(), (size_t(lists.ends) + (groups ? groups->ends.size() * kEndWords : 0)) * 4};
 }
 
 void write_streams(const TileLists& lists, const CpuStep& step, std::span<std::byte> tiles, std::span<std::byte> words,
@@ -122,7 +140,7 @@ void write_streams(const TileLists& lists, const CpuStep& step, std::span<std::b
     at += bytes;
   };
   for (const Paint& p : from.draws) {
-    const auto row = paint_row(p, from.gradients, lists.paints);
+    const auto row = paint_row(p, from, lists.paints);
     put(row.data(), sizeof row);
   }
   if (from.base) {
@@ -131,6 +149,11 @@ void write_streams(const TileLists& lists, const CpuStep& step, std::span<std::b
     put(row.data(), sizeof row);
   }
   put(lists.paints.words.data(), lists.paints.words.size() * 4);
+  if (!from.groups) return;
+  for (const LevelEnd& e : from.groups->ends) {
+    const std::array<uint32_t, kEndWords> row{e.fixed, std::bit_cast<uint32_t>(e.opacity), e.blend | uint32_t(e.mask) << 4, 0};
+    put(row.data(), sizeof row);
+  }
 }
 
 }  // namespace palladion::render::coverage2d

@@ -232,45 +232,67 @@ bool mix(const std::vector<Stem>& stems, int64_t length, const MixOptions& o, Mi
         parts.push_back(p);
     }
     out->samples.resize(size_t(total) * channels);
-    stretches(size_t(total), [&](size_t first, size_t end) {
-        for (size_t i = 0; i < parts.size(); ++i) {
-            const Part& p = parts[i];
-            for (int64_t k = std::max<int64_t>(0, int64_t(first) - p.start); k < std::min(p.count, int64_t(end) - p.start); ++k) {
-                double g = p.gain;
-                if (k < p.in) g *= (double(k) + 0.5) / double(p.in);
-                if (p.count - k <= p.out) g *= (double(p.count - k) - 0.5) / double(p.out);
-                for (uint32_t c = 0; c < channels; ++c)
-                    out->samples[size_t(p.start + k) * channels + c] +=
-                        float(pcm[i](size_t(p.from + k), pcm[i].channels == 1 ? 0 : c) * g);
+    const auto add = [&](bool effects) {
+        stretches(size_t(total), [&](size_t first, size_t end) {
+            for (size_t i = 0; i < parts.size(); ++i) {
+                if (stems[i].effect != effects) continue;
+                const Part& p = parts[i];
+                for (int64_t k = std::max<int64_t>(0, int64_t(first) - p.start); k < std::min(p.count, int64_t(end) - p.start); ++k) {
+                    double g = p.gain;
+                    if (k < p.in) g *= (double(k) + 0.5) / double(p.in);
+                    if (p.count - k <= p.out) g *= (double(p.count - k) - 0.5) / double(p.out);
+                    for (uint32_t c = 0; c < channels; ++c)
+                        out->samples[size_t(p.start + k) * channels + c] +=
+                            float(pcm[i](size_t(p.from + k), pcm[i].channels == 1 ? 0 : c) * g);
+                }
+            }
+        });
+    };
+    const double ceiling = std::pow(10, o.truePeakDb / 20);
+    // Scales the samples by `gainDb` and holds their peaks under the ceiling.
+    const auto finish = [&](double gainDb, std::span<const float> peak) {
+        out->limitedDb = 20 * std::log10(limit(out->samples, channels, std::pow(10, gainDb / 20), ceiling, peak));
+    };
+    const auto under = [&](double gainDb, std::span<const float> peak) {
+        return peak.empty() || *std::ranges::max_element(peak) * std::pow(10, gainDb / 20) <= ceiling;
+    };
+    const bool effects = std::ranges::any_of(stems, &Stem::effect);
+    add(false);
+    std::vector<float> dry;
+    if (effects) dry = out->samples;
+    std::vector<float> peak = peaks(out->samples, channels);
+    const double loudness = out->loudnessIn = out->loudness = integrated(out->samples, channels);
+    if (loudness > -1e8) {
+        double gainDb = std::min(o.loudness - loudness, o.mostGainDb);
+        if (under(gainDb, peak)) {
+            if (!effects) finish(gainDb, peak);
+            out->limitedDb = 0;
+            out->loudness = loudness + gainDb;
+        } else {
+            // The limiter takes some of the loudness with the peaks: the gain is raised by what it took, twice at most.
+            if (!effects) dry = out->samples;
+            for (int round = 0;; ++round) {
+                finish(gainDb, peak);
+                out->loudness = integrated(out->samples, channels);
+                const double short_by = o.loudness - out->loudness;
+                if (round == 2 || short_by < 0.1 || gainDb >= o.mostGainDb) break;
+                gainDb = std::min(gainDb + short_by, o.mostGainDb);
+                out->samples = dry;
             }
         }
-    });
-    const std::vector<float> peak = peaks(out->samples, channels);
-    const double truePeak = peak.empty() ? 0 : *std::ranges::max_element(peak), loudness = integrated(out->samples, channels);
-    out->loudnessIn = out->loudness = loudness;
-    const double ceiling = std::pow(10, o.truePeakDb / 20);
-    if (loudness < -1e8) {
-        // Silence, or too short or too faint to have a loudness: no gain, and still no peak over the ceiling.
-        if (truePeak > ceiling) out->limitedDb = 20 * std::log10(limit(out->samples, channels, 1, ceiling, peak));
-        return true;
+        out->gainDb = gainDb;
     }
-    double gainDb = std::min(o.loudness - loudness, o.mostGainDb);
-    if (truePeak * std::pow(10, gainDb / 20) <= ceiling) {
-        limit(out->samples, channels, std::pow(10, gainDb / 20), ceiling, peak);
-        out->loudness = loudness + gainDb;
-    } else {
-        // The limiter takes some of the loudness with the peaks: the gain is raised by what it took, twice at most.
-        const std::vector<float> dry = out->samples;
-        for (int round = 0;; ++round) {
-            out->limitedDb = 20 * std::log10(limit(out->samples, channels, std::pow(10, gainDb / 20), ceiling, peak));
-            out->loudness = integrated(out->samples, channels);
-            const double short_by = o.loudness - out->loudness;
-            if (round == 2 || short_by < 0.1 || gainDb >= o.mostGainDb) break;
-            gainDb = std::min(gainDb + short_by, o.mostGainDb);
-            out->samples = dry;
-        }
+    if (effects) {
+        out->samples = std::move(dry);
+        add(true);
+        peak = peaks(out->samples, channels);
     }
-    out->gainDb = gainDb;
+    if (effects || (loudness < -1e8 && !under(0, peak))) {
+        // The effects at the gain of the rest, or what is too short or too faint to have a loudness at none: still no peak
+        // over the ceiling.
+        finish(out->gainDb, peak);
+        out->loudness = integrated(out->samples, channels);
+    }
     return true;
 }
 

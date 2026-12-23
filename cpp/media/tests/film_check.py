@@ -9,6 +9,8 @@
 - two workers' chunks join to the same video;
 - one shot that the frame loop refuses goes to the present renderer alone, and the video still joins (where the loop is
   the default);
+- a scene's sound effects are on their samples: one begun before the cut to the picture it belongs to, and one that rings on
+  over the next shot; one whose event is cut away, or lies after the scene's end, is not heard;
 - what a film cannot be is refused by the shot's name, and no file is left.
 
     python3 cpp/media/tests/film_check.py --out DIR [--preset preview] [--size 320x180]
@@ -34,6 +36,19 @@ from chunk_check import Bench, frame_md5, made
 from master_check import BIN, FLICKS, RATE, ROOT, clips, lag, out_of, pcm, tool, write_scene
 
 FRAME = FLICKS // 60
+
+STRUCK = """import palladion as P
+scene = P.Scene(fps=60)
+grow = P.Create(P.Circle())
+scene.wait(1)
+scene.add_sound("hit.wav", at=.2)
+scene.add_sound("hit.wav", -.25, at=grow)
+scene.play(grow)
+scene.add_sound("hit.wav", .4, gain=-6)
+scene.wait(.6)
+scene.add_sound("hit.wav", .01)
+P.run(scene)
+"""  # 156 frames; heard from 0.2 s, 0.75, 2.4, and one after the end
 
 
 def package_hash(package: Path) -> str:
@@ -214,6 +229,38 @@ def main() -> int:
                      told["encode"]["bits"] == bits and told["encode"]["jobs"] <= 4 and has == {8: "yuv420p", 10: "yuv420p10le"}[bits],
                      f"in {mb} MB the loop refuses the shot between two others: drawn by {drawn} in {told['encode']['jobs']} jobs, in {bits} bits, and the video "
                      "is its chunks" + ("" if drawn[1] != drawn[0] else f" {tried}"))
+
+        # Sound effects, each a second of noise of its own, over shots that are silent.
+        (scratch / "struck").mkdir()
+        (scratch / "struck/scene.py").write_text(STRUCK)
+        (scratch / "struck/palladion.json").write_text('{"format": "palladion.project/1", "project": "palladion-master-check"}\n')
+        out_of([tool("ffmpeg"), "-v", "error", "-f", "lavfi", "-i", "anoisesrc=d=0.5:a=0.2:seed=3:r=48000", "-c:a", "pcm_s16le",
+                scratch / "struck/hit.wav"])
+        hit = pcm(scratch / "struck/hit.wav")
+        struck = b.build(scratch / "struck")
+
+        def heard(video: Path, at: list[tuple[int, float]]) -> float:
+            """The largest difference from nothing but `hit` at those samples, at those gains."""
+            sound = pcm(video)
+            want = np.zeros(len(sound) + len(hit), np.float32)
+            for start, gain in at:
+                want[start:start + len(hit)] += hit * gain
+            return float(np.abs(sound - want[:len(sound)]).max())
+
+        told, _, warned = b.master(struck, scratch / "struck.mkv", "--sink", "readback")
+        half = 10 ** (-6 / 20)
+        off = heard(scratch / "struck.mkv", [(9600, 1), (36000, 1), (115200, half)])
+        hold(off < 1e-4 and told["master"]["sounds"] == 3 and told["encode"]["frames"] == 156 and "it is not heard" in warned,
+             f"a scene's sound effects, on their samples (off by {off:.1e}); one after its end is named, and adds no frame")
+        path = film("struck", [quiet, shot("struck", struck, 60, 150), quiet | {"name": "quiet-2"}])
+        b.master(path, scratch / "struck-film.mkv", "--sink", "readback")
+        cut = 390 * RATE // 60
+        off = heard(scratch / "struck-film.mkv", [(cut - RATE // 4, 1), (cut + 84 * RATE // 60, half)])
+        hold(off < 1e-4, f"one is heard before the cut to its picture, one rings on after it, and one is cut away (off by {off:.1e})")
+        path = film("before", [shot("struck", struck, 0, 59), quiet])
+        b.master(path, scratch / "before.mkv", "--sink", "readback")
+        off = heard(scratch / "before.mkv", [(9600, 1)])
+        hold(off < 1e-4, f"one that would begin before the cut goes with its event, which is after it (off by {off:.1e})")
 
         # What a film cannot be.
         def refused(name: str, says: list[str], shots: list[dict], music: list[dict] = (), **more) -> None:

@@ -63,8 +63,8 @@ Reads `C7`'s record of spoken words on `NarrationClip` (text, word offsets and t
 
 ## Milestones
 
-- **M1, built** (#662 and #674, in the forty-third landing): the lint, acceptance comments, `--strict`, the settled frames, the storyboard, `DEAD_AIR`.
-- **M2, built** (`c8/timeline`, offered for the forty-fourth): the strip, the dump's version 1 and its schema, what each action follows, `JUMPS`.
+- **M1, landed** (#662 and #674, in the forty-third landing): the lint, acceptance comments, `--strict`, the settled frames, the storyboard, `DEAD_AIR`.
+- **M2, landed** (#685, in the forty-fourth, d4e7dee67): the strip, the dump's version 1 and its schema, what each action follows, `JUMPS`.
 - **M3, measured:** three prototypes over the 44 finished scenes and five trial films (2026-12-22).
   - *Jumps:* kept. Five scenes, each a real jump, and no false alarm. `flask` (twelve particles elsewhere for one frame) and `impulse` reproduce the owner's published films, so the defect has shipped.
   - *A label left behind by the shape it stood at:* dropped. 18 reports in 8 films, none of them a defect as far as names and positions show (no picture was looked at): a dot slides along a scale whose values stay, a gear turns under its ratio.
@@ -78,6 +78,15 @@ Reads `C7`'s record of spoken words on `NarrationClip` (text, word offsets and t
 - **False alarms:** `lint-corpus` (`ci/jobs.d/c8.toml`) runs lint over the 44 scenes and holds it to a list, both ways. Only a true finding may be listed: a seeded one, or a contact a viewer sees. First run: 4 findings where there were 1,391, one of them seeded, in 2.4 s of lint for 1,494 s of film.
 - **Real defects:** the trial's three drafts and two finished films, outside the repository. First run: the overprinted labels, "2 years" off the frame and the equation in the plot are found in the first two drafts, and a remaining overlap in the third, which its author had already looked over once; nothing on the two finished films. The settled frames number 29 to 42 for films of 110 to 190 s, so about 110 cells, nine pages, for 8 minutes.
 - **Cost:** lint, sheet and edit-loop time over `examples/` at each milestone, and lint on an 8-minute scene at 60 fps. The default edit loop must not get slower.
+
+The four above are regression evidence: the checks were tuned on those scenes and drafts, so their figures close nothing.
+
+**Judged on new films** (the owner's rule of 2026-12-23, [What counts as evidence](../specs/2026-12-05-phase1-studio-visual-core.md)). The checks are frozen as of d4e7dee67. `C8` is judged on eight narrated films authored after that: `C10`'s blackbody film and its film on a new topic, and six of `C3`'s unseen lessons. `C10`'s other two do not count, since the 44 scenes hold the unit circle and the discs. C8-lint-review opens none of them before they are judged.
+
+- *What is judged:* each film's first complete draft, as it was before its author ran lint, and the finished film. A finished film alone cannot show a missed fault that lint had its author fix.
+- *Who judges:* a session that built neither lint nor the film. It watches the render and lists the faults of the classes above before it reads lint's findings or the storyboard.
+- *What is counted:* false alarms (findings that name nothing a viewer would call a fault), missed faults, and faults the storyboard does not show, each beside the number of true findings.
+- A film that makes a check or the storyboard change becomes a regression test, and another replaces it. Listing `C3`'s marks when they land does not reopen the freeze, since it alters none of the checks.
 
 Not a pass criterion: agreement of the geometric checks with rendered pixels. They are a prompt to look, and a box a hair too large costs a look.
 

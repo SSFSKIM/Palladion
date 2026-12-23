@@ -1,4 +1,6 @@
 // engine.shutter's pictures on a GPU.
+#include <array>
+
 #include "palladion/gpu/testkit.h"
 #include "shutter_frames.h"
 
@@ -27,7 +29,7 @@ struct Drawer {
       ask.pools = {{"nodes", A(kWidth) * kHeight * 16}, {"tail32", 60'000}, {"tail128", 60'000}, {"tail512", 20'000}, {"lists", A(kWidth) * kHeight}};
     [&] {
       ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, shutter_frame(meshes, s, kWidth, kHeight), meshes, store, ask, f));
-      ASSERT_EQ(f.ran().contains(s.glass || s.cards || s.shapes || s.covered_shape || s.deep ? "shutter.lookup" : "shutter.lookup.opaque"), two_views);
+      ASSERT_EQ(f.ran().contains(s.glass || s.cards || s.shapes || s.covered_shape || s.deep ? "shutter.lookup" : "shutter.lookup.opaque"), two_views && !s.dims);
       ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, out));
     }();
     EXPECT_EQ(out.size(), std::size_t(kWidth) * kHeight * 4);
@@ -46,26 +48,27 @@ TEST(ShutterGpu, WhatStandsStillIsAsInAFrameOfOneStep) {
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   const Meshes meshes;
   Drawer plain(*dev, meshes), tiled(*dev, meshes, 64, true);
-  for (bool overlay : {false, true})
-    for (bool display : {false, true}) {
-      SCOPED_TRACE(::testing::Message() << "overlay " << overlay << " display " << display);
-      Drawer& draw = display ? tiled : plain;
-      const auto two = draw({.display = display, .overlay = overlay}, true);
-      const auto held = draw({.only = 2, .display = display, .overlay = overlay});
-      // Left of the crossing cube and its reach: a third of the frame.
-      std::size_t differ = 0;
-      std::set<std::uint8_t> values;
-      for (U y = 0; y < kHeight; ++y)
-        for (U x = 0; x < kWidth / 3 * 4; ++x) {
-          const std::size_t i = (std::size_t(y) * kWidth) * 4 + x;
-          differ += two[i] != held[i];
-          values.insert(two[i]);
-        }
-      // The views' textures are larger than the frame, and there a corner may be put a rounding of its place away: a pixel
-      // or two may have a sample more or less of a surface.
-      EXPECT_LE(differ, 2 * 3u);
-      EXPECT_GT(values.size(), 16u);
-    }
+  for (const auto& [overlay, display, valued] : {std::array{false, false, false}, {false, true, false}, {true, false, false}, {true, true, false},
+                                                 {false, false, true}, {false, true, true}, {true, false, true}, {true, true, true}}) {
+    SCOPED_TRACE(::testing::Message() << "overlay " << overlay << " display " << display << " valued " << valued);
+    Drawer& draw = display ? tiled : plain;
+    const auto two = draw({.display = display, .overlay = overlay, .valued = valued}, true);
+    const auto held = draw({.only = 2, .display = display, .overlay = overlay, .valued = valued});
+    // Left of the crossing cube and its reach: a third of the frame. The same values, but for a colour by value: its place
+    // among the colours is interpolated in a larger target than the frame, which rounds it a code away here or there.
+    std::size_t differ = 0;
+    std::set<std::uint8_t> values;
+    for (U y = 0; y < kHeight; ++y)
+      for (U x = 0; x < kWidth / 3 * 4; ++x) {
+        const std::size_t i = (std::size_t(y) * kWidth) * 4 + x;
+        differ += std::abs(int(two[i]) - held[i]) > int(valued);
+        values.insert(two[i]);
+      }
+    // The views' textures are larger than the frame, and there a corner may be put a rounding of its place away: a pixel
+    // or two may have a sample more or less of a surface.
+    EXPECT_LE(differ, 2 * 3u);
+    EXPECT_GT(values.size(), 16u);
+  }
   // Transparent surfaces and cards over them, whose light is rounded once less: a code here or there.
   for (bool overlay : {false, true})
     for (const Shutter& s : {Shutter{.glass = true}, {.display = true, .glass = true}, {.glass = true, .display_glass = true}, {.cards = true}, {.glass = true, .cards = true}, {.shapes = true}}) {
@@ -85,6 +88,29 @@ TEST(ShutterGpu, WhatStandsStillIsAsInAFrameOfOneStep) {
       std::printf("[shutter] still glass: %zu values differ by more than one code, at most by %d\n", differ, most);
       EXPECT_LE(differ, 2 * 3u);
     }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+TEST(ShutterGpu, AStillSceneUnderALightThatDimsIsOneViewUnderItsMean) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  for (const Shutter& s : {Shutter{.way = 0, .dims = true}, {.way = 0, .display = true, .overlay = true, .dims = true}, {.way = 0, .glass = true, .dims = true}}) {
+    SCOPED_TRACE(::testing::Message() << "display " << s.display << " glass " << s.glass);
+    const auto one = draw(s, true), eight = draw(s);
+    Shutter held = s;
+    held.dims = false;
+    std::size_t differ = 0;
+    int most = 0;
+    for (std::size_t i = 0; i < one.size(); ++i) {
+      const int by = std::abs(int(one[i]) - eight[i]);
+      differ += by > 0, most = std::max(most, by);
+    }
+    std::printf("[shutter] dimming light: %zu of %zu values differ, at most by %d\n", differ, one.size(), most);
+    EXPECT_LE(most, 1);  // the steps' radiances are each rounded once
+    EXPECT_GT(rms(one, draw(held)), 5.);  // the light shows
+  }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

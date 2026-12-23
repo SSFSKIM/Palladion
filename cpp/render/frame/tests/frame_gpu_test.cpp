@@ -37,6 +37,7 @@
 #include <vector>
 
 #include "closedform_render.h"
+#include <palladion/ir/snapshot.h>
 #include "palladion/reference/closedform.h"
 #include "palladion/reference/closedform_kit.h"
 #include "palladion/reference/exact.h"
@@ -681,11 +682,7 @@ cf::Built square_card(uint32_t W, uint32_t H, const std::vector<std::array<doubl
   }
   sc.snapshot().tier1->cards.push_back(std::move(card));
   if (lux > 0) {
-    auto light = std::make_unique<S::DirectionalLightT>();
-    light->direction = std::make_unique<S::Vec3f>(0.0f, 0.0f, 1.0f);
-    light->color = std::make_unique<S::Vec3f>(1.0f, 1.0f, 1.0f);
-    light->illuminance = lux;
-    sc.snapshot().tier1->lights.push_back(std::move(light));
+    sc.snapshot().tier1->lamps.push_back(palladion::ir::still_sun({0.0f, 0.0f, 1.0f}, {1.0f, 1.0f, 1.0f}, lux));
   }
   if (edit) edit(sc);
   cf::Built b;
@@ -1432,11 +1429,7 @@ TEST_P(FrameGpuTest, DeepTransparencyPreservesOrderAndDuplicateKeys) {
 TEST_P(FrameGpuTest, DeepTransparencyKeepsTheLargestCoincidentColourOnce) {
   auto triangle = [&](unsigned copies, unsigned first_bright, unsigned bright_count) {
     kit::Scene s(32, 32, 1);
-    auto light = std::make_unique<S::DirectionalLightT>();
-    light->direction = std::make_unique<S::Vec3f>(0, 0, 1);
-    light->color = std::make_unique<S::Vec3f>(1, 1, 1);
-    light->illuminance = 2.0f;
-    s.snapshot().tier1->lights.push_back(std::move(light));
+    s.snapshot().tier1->lamps.push_back(palladion::ir::still_sun({0, 0, 1}, {1, 1, 1}, 2.0f));
     S::MeshDataT m;
     for (uint32_t i = 0; i < copies; ++i) {
       m.positions.insert(m.positions.end(), {0, 0, -5, 2, 0, -5, 0, 2, -5});
@@ -1981,12 +1974,8 @@ TEST_P(FrameGpuTest, AKernelGeometryDrawMatchesTheCpuSurfaceAsAMeshUnderBothEval
     kit::Scene sc(W, H, 1);
     const Hash dummy = sc.quad_mesh({0, 0, 1, 1}, 5.0);
     sc.draw(dummy, 3, S::RadiometricDomain::SceneReferred, false, {0.6, 0.5, 0.4}, 1, {0, 0, 0});
-    auto light = std::make_unique<S::DirectionalLightT>();
-    light->direction = std::make_unique<S::Vec3f>(0.48f, 0.36f, 0.8f);
-    light->color = std::make_unique<S::Vec3f>(1.0f, 1.0f, 1.0f);
-    light->illuminance = 3.0f;
-    sc.snapshot().tier1->lights.push_back(std::move(light));
-    sc.snapshot().tier1->environment = std::make_unique<S::Vec3f>(0.05f, 0.05f, 0.05f);
+    sc.snapshot().tier1->lamps.push_back(palladion::ir::still_sun({0.48f, 0.36f, 0.8f}, {1.0f, 1.0f, 1.0f}, 3.0f));
+    sc.snapshot().tier1->sky = palladion::ir::even_sky({0.05f, 0.05f, 0.05f});
     cf::Built b;
     sc.finish(b, "test:reinhard-w4", 4);
     S::FrameSnapshotT t = unpack_snapshot(b.snapshot);
@@ -2374,7 +2363,7 @@ TEST_P(FrameGpuTest, ACardLayerWhoseStoredAlphaIsZeroKeepsItsRadiance) {
   const uint32_t N = 32;
   const auto black_surface = [&](kit::Scene& sc) {
     const float e = float(std::ldexp(1.0, 26));  // the environment: lit paper's radiance, exposure 1 (kit)
-    sc.snapshot().tier1->environment = std::make_unique<S::Vec3f>(e, e, e);
+    sc.snapshot().tier1->sky = palladion::ir::even_sky({e, e, e});
     sc.draw(sc.quad_mesh({0, 0, double(N), double(N)}, 20.0), 1, S::RadiometricDomain::SceneReferred, false, {0, 0, 0}, 1, {0, 0, 0});
     sc.snapshot().tier1->draws.back()->material->metalness = 1;  // f0 = its base, black: it reflects nothing
   };
@@ -3168,13 +3157,9 @@ TEST_P(FrameGpuTest, LightFormsAreBitIdentical) {
     }
     const float dirs[3][3] = {{0.48f, 0.36f, 0.8f}, {-0.8f, 0.6f, 0.0f}, {0.0f, -0.6f, -0.8f}};
     for (uint32_t l = 0; l < lights; ++l) {
-      auto light = std::make_unique<S::DirectionalLightT>();
-      light->direction = std::make_unique<S::Vec3f>(dirs[l][0], dirs[l][1], dirs[l][2]);
-      light->color = std::make_unique<S::Vec3f>(1.0f, 0.9f - 0.2f * l, 0.8f);
-      light->illuminance = 2.0f + l;
-      t.tier1->lights.push_back(std::move(light));
+      t.tier1->lamps.push_back(palladion::ir::still_sun({dirs[l][0], dirs[l][1], dirs[l][2]}, {1.0f, 0.9f - 0.2f * l, 0.8f}, 2.0f + l));
     }
-    t.tier1->environment = std::make_unique<S::Vec3f>(0.05f, 0.04f, 0.06f);
+    t.tier1->sky = palladion::ir::even_sky({0.05f, 0.04f, 0.06f});
     cf::Built k;
     s.finish(k, "test:reinhard-w4", 4);
     for (auto& [h, v] : b.resources) k.resources.emplace(h, std::move(v));
