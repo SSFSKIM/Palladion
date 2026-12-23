@@ -41,7 +41,7 @@ void shade(FusedForm& f, FusedOutput o) {
   const auto kernel = o == FusedOutput::Planes ? shaders::shaded_planes() : shaders::shaded_bytes();
   f.exec.modules = {shaders::addresses(), shaders::view_ids(), kernel};
   f.exec.pipelines = {id_step::addresses_pipeline(), id_step::pipeline(f.id + ".view")};
-  for (auto& p : fused::pipelines(o, kernel, f.id, fused::Backdrop::Shaded)) f.exec.pipelines.push_back(std::move(p));
+  for (auto& p : fused::pipelines(o, kernel, f.id, (std::getenv("PQ_WIDE") ? fused::Backdrop::Read : fused::Backdrop::Shaded))) f.exec.pipelines.push_back(std::move(p));
   f.exec.plan = [o, id = f.id](std::span<const NodeShape> nodes, const PlanContext& pc) {
     Fragment g;
     g.cpu = true;
@@ -62,7 +62,7 @@ void shade(FusedForm& f, FusedOutput o) {
       const auto it = std::ranges::find(r.tmpl.uses, SlotRef::own(id_step::kAddresses), &UseTemplate::slot);
       in.samples = e.address(r.uses[std::size_t(it - r.tmpl.uses.begin())][0]);
       return in;
-    }, fused::Backdrop::Shaded);
+    }, (std::getenv("PQ_WIDE") ? fused::Backdrop::Read : fused::Backdrop::Shaded));
   };
 }
 
