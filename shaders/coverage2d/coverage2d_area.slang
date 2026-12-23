@@ -12,7 +12,7 @@ float area_right(float xa, float xb, float j) {
   }
   float F1 = u1 <= 0.0f ? 0.0f : (u1 >= 1.0f ? u1-0.5f : (0.5f*u1)*u1);
   float F0 = u0 <= 0.0f ? 0.0f : (u0 >= 1.0f ? u0-0.5f : (0.5f*u0)*u0);
-  return divide(F1-F0,du);
+  return divideNormal(F1-F0,du);  // of multiples of 2^-49, and du >= 1e-6
 }
 uint cov_of(int a, uint rule) {
   a = abs(a);
@@ -40,7 +40,7 @@ int area(Line l, int2 corner) {
   const int64_t na = x+int64_t(ya-l.yt)*int64_t(l.dx), nb = x+int64_t(yb-l.yt)*int64_t(l.dx);
   if (max(na,nb) <= 0) return a+l.dir*(yb-ya)*G2_AREA_UNIT;
   if (min(na,nb) >= int64_t(kG)*int64_t(l.dy)) return a;
-  const float slope = divide(float(l.dx),float(l.dy));
+  const float slope = divideNormal(float(l.dx),float(l.dy));  // of whole numbers below 2^25
   float xa, xb;
   if (ya-l.yt <= l.yt+l.dy-yb) {
     const float x0 = float(l.xt-corner.x);
