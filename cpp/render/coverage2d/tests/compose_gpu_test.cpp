@@ -154,13 +154,15 @@ std::vector<Input> made() {
     s.close();
     out.push_back({"groups, clips", testing::frame_of(s), 1, {60, 50}, std::cref(paths)});
   }
-  for (const bool grouped : {false, true}) {  // edges longer than a mask's 32 bits take, from past the frame's corners
-    testing::Scene s(3840, 2160);
-    if (grouped) s.open({.clipped = true, .opacity = .5f}, testing::poly({{-990, -900}, {4800, 3100}, {4790, 3150}, {-1000, -700}}));
-    for (int k = 0; k < 4; ++k)
-      s.draw(testing::poly({{-1010.f + 7 * k, -1000}, {4810, 3100.f + 5 * k}, {4800, -1000.f + 300 * k}}), {.2f * k, .9f, .3f, k ? .5f : 1});
+  for (const bool grouped : {false, true}) {  // edges of 12,000 px both ways, longer than a mask's 32 bits take
+    testing::Scene s(4080, 4096);
+    if (grouped) s.open({.clipped = true, .opacity = .5f}, testing::poly({{4900, -800}, {-800, 4920}, {-1000, 4900}, {4700, -1010}}));
+    for (int k = 0; k < 3; ++k) {
+      const float x = 4700.f + 100.3f * float(k);
+      s.draw(testing::poly({{x, -1000}, {x - 5700, 4710}, {x - 5660, 4730}}), {.2f * k, .9f, .3f, k ? .5f : 1});
+    }
     if (grouped) s.close();
-    out.push_back({grouped ? "groups, long edges" : "long edges", testing::frame_of(s), 1, {3840, 2160}, std::cref(paths)});
+    out.push_back({grouped ? "groups, long edges" : "long edges", testing::frame_of(s), 1, {4080, 4096}, std::cref(paths)});
   }
   if (const char* only = std::getenv("PLD_N5_ONLY"))
     std::erase_if(out, [&](const Input& in) {
