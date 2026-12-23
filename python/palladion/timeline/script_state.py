@@ -448,7 +448,7 @@ class ScriptState:
         self._sources = {}  # nodes taken by the scene or a play, not by a selection read
         self._updater_seen = False
         self.reading = False
-        self._include(scene._handles)
+        self._include(scene._handles + scene._effect_handles())
         self._scene = weakref.ref(scene)
         self.memo: dict = {}  # copy_placed's memo: id(real handle or node) -> its shadow
         self.pinned: list = []  # every real a shadow or a mark names, alive as long as the state

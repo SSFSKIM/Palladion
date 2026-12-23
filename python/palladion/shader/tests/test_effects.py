@@ -110,6 +110,30 @@ def test_an_effect_follows_a_value():
     assert [w.nodes[n].KindType() for n, _ in w.tracks] == [fb.NodeKind.Tracker]
 
 
+def test_updaters_move_the_fields_of_effects_and_of_their_textures():
+    s, x = pl.Scene(fps=10), pl.ValueTracker(0)
+    paper = pl.ShaderTexture(LOOK, "Paper", size=(8, 8), cell=2)
+    g, b = grade(paper=paper), smear()
+    s.camera.add_effects(g, b)
+    b.add_updater(lambda m: m.set(radius=x.value))
+    paper.add_updater(lambda m, dt: m.set(cell=m.cell + dt))
+    s.play(x.animate.set_value(1))
+    w = Wire(s)
+    assert {w.table(n, fb.ShaderValue).Field() for n, p in w.tracks if p == NUMBERS} == {b"radius", b"cell"}
+
+
+def test_a_textures_field_is_the_timelines_once_a_play_shows_it():
+    s, paper = pl.Scene(), pl.ShaderTexture(LOOK, "Paper", size=(8, 8), cell=2)
+    s.camera.add_effects(grade(paper=paper))
+    s.wait(1)
+    with pytest.raises(DiagnosticError, match="field 'cell' of Paper"):
+        paper.cell = 8
+    s.play(paper.animate.set(cell=8))
+    s.to_wire()
+    with pytest.raises(ValueError, match="make the texture again"):
+        pl.Scene().camera.add_effects(grade(paper=paper).copy())
+
+
 def test_effects_come_and_go_at_the_lines_that_say_so():
     s, a, b = pl.Scene(fps=10), grade(), smear()
     s.camera.add_effects(b, a)
@@ -170,7 +194,11 @@ def test_a_field_named_as_something_an_object_has_goes_through_values():
     (lambda s, e: s.camera.remove_effects(smear()), ValueError, "not on this scene's camera"),
     (lambda s, e: pl.Scene().camera.add_effects(e), ValueError, "belongs to another scene"),
     (lambda s, e: s.remove(e), TypeError, "camera.remove_effects"),
-    (lambda s, e: s.add(smear()), DiagnosticError, "camera.add_effects"),
+    (lambda s, e: s.add(smear()), TypeError, "camera.add_effects"),
+    (lambda s, e: s.add(pl.ShaderTexture(LOOK, "Paper", size=(4, 4))), TypeError, "a texture draws nothing"),
+    (lambda s, e: s.play(pl.Add(smear())), DiagnosticError, "camera.add_effects"),
+    (lambda s, e: setattr(e, "radios", 1), AttributeError, "no field 'radios'"),
+    (lambda s, e: setattr(grade(), "photo", WALL), ValueError, "hold for the whole film"),
     (lambda s, e: s.play(pl.FadeIn(e)), DiagnosticError, "has no opacity"),
     (lambda s, e: e.shift(pl.UP), DiagnosticError, "has no translation"),
     (lambda s, e: (s.wait(1), setattr(e, "radius", .2)), DiagnosticError, r"field 'radius' of Smear .*animate\(run_time=0\)"),

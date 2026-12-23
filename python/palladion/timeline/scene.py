@@ -372,7 +372,7 @@ class Scene:
             stack.extend(getattr(it, "items", ()))
             stack.extend(getattr(it, "animations", ()))
         _take_tree(item)
-        take([*self._handles, *(e.effect for e in self.__dict__.get("_effects", {}).values())], item)  # what is on screen plays too: an edit after this is the timeline's
+        take([*self._handles, *self._effect_handles()], item)  # what is on screen plays too: an edit after this is the timeline's
         if self._script is None:
             self._script = ScriptState(self)
         if plain_reads.HOOK[0] is not self._script:  # this scene's script takes over: another's is dropped, named
@@ -481,8 +481,6 @@ class Scene:
         from palladion.plot.camera import CameraFrame
 
         mobjects = tuple(m for m in mobjects if not isinstance(m, CameraFrame))  # Manim's frame draws nothing (V7)
-        if any(id(m) in self.__dict__.get("_effects", ()) for m in mobjects):
-            raise TypeError("scene.remove(effect): an effect is the camera's: `scene.camera.remove_effects(effect)`")
         self._refuse_after_play("remove", mobjects)
         gone = {id(m) for m in mobjects}  # the lists: by identity, as Manim's
         fam = _families(mobjects)  # an owner's tree: what is removed, with its family
@@ -583,6 +581,9 @@ class Scene:
         if _IN_CALL and (call := _stepping.CALL.get()) is not None:
             call.refuse_scene_edit(method, mobjects)
         _guard_score(f"Scene.{method}")
+        from palladion.shader.effects import refuse_as_object
+
+        refuse_as_object(f"scene.{method}", mobjects)
         if not self._plays or plain_reads._OFF:
             return
         first = self._plays[0]._play_site
@@ -642,6 +643,10 @@ class Scene:
 
         self._placed = settle(self._handles, root=self.core.root, placed=self._placed, also=self._timeline_handles(),
                               what=what)
+
+    def _effect_handles(self) -> list:
+        """The effects of the camera, on or not at the script's line, and the textures they read."""
+        return [h for at in self.__dict__.get("_effects", {}).values() for h in at.effect._with_textures()]
 
     def _timeline_handles(self) -> list:
         """What the timeline's items animate, and the groups given to animation groups

@@ -92,11 +92,11 @@ class _Shader(Mobject):
         site = call_site()[0]
         directory = Path(site).absolute().parent if os.path.exists(site) else Path.cwd()
         made = source.closure(source.found(file, f"{cls}'s first argument", directory))
-        kinds, rows, textures, samplers = {}, {}, {}, {}
+        kinds, rows, reads, textures, samplers = {}, {}, {}, {}, {}
         for name, value in fields.items():
             what = f"{cls}({name}=...)"
             if isinstance(value, ShaderTexture):
-                textures[name] = value.node
+                reads[name], textures[name] = value, value.node
             elif isinstance(value, os.PathLike) or isinstance(value, str) and Path(value).suffix.lower() in source.PICTURES:
                 textures[name] = source.pixels(source.found(value, what, directory), what)
             elif isinstance(value, np.ndarray) and value.ndim == 3:
@@ -110,7 +110,7 @@ class _Shader(Mobject):
                 rows[name] = tuple(_Row(name, k, r) for k, r in enumerate(given))
         super().__init__(Shader(made, type_name, *(r.node for of in rows.values() for r in of), textures=textures,
                                 samplers=samplers, key=key, type_name=cls, label=type_name, **core))
-        self.__dict__.update(_kinds=kinds, fields=rows)
+        self.__dict__.update(_kinds=kinds, _reads=reads, fields=rows)
 
     # The reach of an effect: the node's own value (`tracker.py`).
     _get_tracked, _set_tracked = ValueTracker._get_tracked, ValueTracker._set_tracked
@@ -119,7 +119,10 @@ class _Shader(Mobject):
         return f"{type(self).__name__}({self.node.source[0][0]!r}, {self.node.type_of!r})"
 
     def _taken_with(self) -> list:
-        return [r for of in self.fields.values() for r in of]
+        return [*(r for of in self.fields.values() for r in of), *self._reads.values()]
+
+    def _with_textures(self) -> list:
+        return [self, *(h for t in self._reads.values() for h in t._with_textures())]
 
     def value(self, name: str):
         """The field `name` as it is at each instant, an expression: a number, a colour, a vector's tuple, or a list of
@@ -139,10 +142,16 @@ class _Shader(Mobject):
         return super().__getattr__(name)
 
     def __setattr__(self, name: str, value) -> None:
-        if name in self.__dict__.get("fields", ()):
-            self.set(**{name: value})
-        else:
+        if "fields" not in self.__dict__ or name.startswith("_") or name in self.__dict__ or hasattr(type(self), name):
             super().__setattr__(name, value)
+        else:  # a field, or a name `set` refuses
+            self.set(**{name: value})
+
+    def copy(self):
+        """One with fields of its own; the textures it reads are the same ones."""
+        new = super().copy()
+        new.__dict__["_reads"] = self._reads
+        return new
 
     def set(self, values=None, **fields):
         """Gives fields other values: `grade.set(amount=.5)`, or over a time `grade.animate.set(amount=.5)`."""
@@ -241,7 +250,8 @@ class ShaderEffect(_Shader):
     def reach(self, value) -> None:
         self.set(reach=value)
 
-    def copy(self) -> ShaderEffect:
+    def copy(self):
+        """An effect with fields of its own, on no camera; the textures it reads are the same ones."""
         new = super().copy()
         new.visible = self.visible  # its own, without this one's comings and goings
         return new
@@ -268,8 +278,9 @@ def turn(scene, effects, on: bool) -> None:
             raise ValueError(f"{what}: {e!r} is not on this scene's camera here")
         for n in _makers(e.node):
             if n.parent not in (None, root):
-                raise ValueError(f"{what}: {n.type_of!r} belongs to another scene: give this one a copy of its own, "
-                                 "`effect.copy()`")
+                raise ValueError(f"{what}: {n.type_of!r} belongs to another scene: " + (
+                    "give this one a copy of its own, `effect.copy()`" if n is e.node else
+                    "make the texture again for this one, and the effect that reads it"))
     if len({id(e) for e in effects}) != len(effects):
         raise ValueError(f"{what}: an effect is given twice; to do it twice to the picture, add a copy (`effect.copy()`)")
     later, items = bool(scene._plays), []
@@ -296,6 +307,16 @@ def turn(scene, effects, on: bool) -> None:
         items.append(at.switch.animate(run_time=0).set_value(1.0 if on else 0.0))
     if items:
         scene.play(*items)
+
+
+def refuse_as_object(what: str, mobjects) -> None:
+    """Refuses a shader where a scene takes what it draws."""
+    for m in mobjects:
+        if isinstance(m, ShaderEffect):
+            raise TypeError(f"{what}({m!r}): an effect is done to the picture: `scene.camera.add_effects(effect)`, "
+                            "`scene.camera.remove_effects(effect)`")
+        if isinstance(m, ShaderTexture):
+            raise TypeError(f"{what}({m!r}): a texture draws nothing: give it to the ShaderEffect that reads it")
 
 
 def _makers(node) -> list:
