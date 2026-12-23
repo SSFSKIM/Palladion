@@ -5,6 +5,7 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <optional>
@@ -948,6 +949,8 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
     push.vertices = addr(runs);
     push.glyphs = addr(1) + numbered_records(f) - picture_bytes(f);
     push.draw = build ? U(f.pictures->tiles) : 0;
+    static const U trial = std::getenv("CARD_TRIAL") ? U(std::atoi(std::getenv("CARD_TRIAL"))) : 0;
+    push.double_sided = trial;
     e->drawIndirect(c.pipelines[build ? CardEntries : CardSurfaces], &push, sizeof push, shaded_use, args_offset(f) + build * abi::kDrawArgs);
   }
   e->end();

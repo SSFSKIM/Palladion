@@ -34,6 +34,8 @@ uint fsTileId(TileOut i) : SV_Target0 { return i.id; }
 #include "tier1_abuf.slang"
 [shader("fragment")]
 void fsTileEntry(TileOut i, uint coverage : SV_Coverage) {
+    const uint trial = gScene.doubleSided;
+    if (trial == 1u) return;
     const int2 p = int2(i.pos.xy);
     const uint draw = ((CardPicture*)gScene.glyphs)[i.card].draw;
     const DrawRec q = gScene.draws[gScene.draws[draw].meta.w];  // the card's depth plane
@@ -42,9 +44,11 @@ void fsTileEntry(TileOut i, uint coverage : SV_Coverage) {
     dp.at = float3(float2(p) + 0.5, z.x);
     dp.slope = z.yz;
     const uint m = buildMask(p, draw, coverage, dp);
-    if (m == 0u) return;
+    if (m == 0u || trial == 2u) return;
     const float4 c = cardPicture(gScene.shaded, i.card, uint2(p));
     if (((f2h(c.r) | f2h(c.g) | f2h(c.b) | f2h(c.a)) & 0x7fffu) == 0u) return;
+    if (trial == 3u && c.a > 2.0) return;
+    if (trial == 3u && c.a > -1.0) return;
     buildWrite(p, draw << 16, c, dp, m);
 }
 #endif
