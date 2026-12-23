@@ -5,7 +5,7 @@ pld_test(pld_render_rays_test SOURCES tests/casters_test.cpp tests/nodes_test.cp
   DEPS pld_render_rays pld_rays_check_shaders pld_exprnodes pld_motion_composite pld_gpu_trace)
 target_include_directories(pld_render_rays_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/view3d/tests")
 pld_test(pld_render_rays_gpu_test SOURCES tests/rays_gpu_test.cpp
-  DEPS pld_render_rays pld_rays_check_shaders pld_exprnodes pld_motion_composite pld_gpu_trace pld_gpu_testkit LABELS gpu)
+  DEPS pld_render_rays pld_rays_check_shaders pld_exprnodes pld_motion_composite pld_loop_engine pld_gpu_trace pld_gpu_testkit LABELS gpu)
 target_include_directories(pld_render_rays_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/view3d/tests")
 set_tests_properties(pld_render_rays_gpu_test PROPERTIES TIMEOUT 600)
 # A package's own frames: rays against the CPU's answer, and what each part costs. Run by hand (tests/scene_main.cpp).

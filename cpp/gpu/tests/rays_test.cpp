@@ -175,6 +175,7 @@ TEST(Rays, AMisuseIsRefusedByName) {
     using U = TopBuild;
     using I = Instance;
     static const StructureDesc plain{.triangles = kBottom.triangles}, big{.triangles = {{.vertices = 400, .triangles = 10, .stride = 24}}};
+    static const StructurePlace above1[1] = {{1, 0, 256}}, itself[1] = {{0, 0, 256}};
     const Case cases[] = {
         say("no description of a bottom-level structure", [](B& b, T&) { b.desc = &kTop; }),
         say("0 sets of triangles where its description has 1", [](B& b, T&) { b.triangles = {}; }),
@@ -216,6 +217,24 @@ TEST(Rays, AMisuseIsRefusedByName) {
         sayTop("instance 0's structure is in slot", [](U&, I& i) { i.structure.use = 0; }),
         sayTop("are not in a Stream slot", [](U& b, I&) { b.records = 4; }),
         sayTop("not a multiple of 16", [](U& b, I&) { b.recordsOffset = 8; }),
+        // Records that the graph's passes wrote.
+        sayTop("both instances and a count", [](U& b, I&) { b.count = 1, b.named = above1; }),
+        sayTop("no structure they name", [](U& b, I&) { b.instances = {}, b.count = 1; }),
+        sayTop("instances where its description allows", [](U& b, I&) { b.instances = {}, b.count = kTop.instances + 1, b.named = above1; }),
+        sayTop("named structure 0 is in slot", [](U& b, I&) { b.instances = {}, b.count = 1, b.named = itself; }),
+        sayTop("records: 64 bytes at 256 run past slot", [](U& b, I&) { b.instances = {}, b.count = 1, b.named = above1, b.recordsOffset = 4 * 64; }),
+        {"structure 0 names no use", {}, [](PassEncoder* e, Work& w) {
+             const StructurePlace of[1] = {{9, 0, w.b.structure}};
+             e->references(of, 3, 0);
+         }},
+        {"their references are not in a Stream slot", {}, [](PassEncoder* e, Work& w) {
+             const StructurePlace of[1] = {{1, 0, w.b.structure}};
+             e->references(of, 4, 0);
+         }},
+        {"is not a multiple of 8", {}, [](PassEncoder* e, Work& w) {
+             const StructurePlace of[1] = {{1, 0, w.b.structure}};
+             e->references(of, 3, 4);
+         }},
     };
     for (const Case& c : cases) {
         Fixture f;
