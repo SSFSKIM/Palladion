@@ -137,6 +137,32 @@ int main(int argc, char** argv) try {
                 (unsigned long long)l.edged_work.entries, l.edged_work.worst.entries, (unsigned long long)l.edged_work.payload,
                 (unsigned long long)l.complex_work.batches, (unsigned long long)l.complex_work.batch_entries,
                 (unsigned long long)l.complex_work.payload, n.tiles + n.words + n.paints);
+    {
+      // How deep the tiles that are drawn lie, by what their entries are painted with: wholly covered tiles, then edged.
+      const auto view = s->drawn->view();
+      const auto draws = s->drawn->paints();
+      std::array<double, 8> deep{};
+      double tiles = 0, ends = 0;
+      const std::vector<uint32_t> list = [&] {
+        std::vector<uint32_t> t(n.tiles / 4), w(n.words / 4), p(n.paints / 4);
+        write_streams(l, *s->drawn, std::as_writable_bytes(std::span(t)), std::as_writable_bytes(std::span(w)), std::as_writable_bytes(std::span(p)));
+        return t;
+      }();
+      for (const TileList* of : {&l.edged, &l.few, &l.many})
+        for (uint32_t i = 0; i < of->count; ++i) {
+          const uint32_t* r = view.words.data() + list[of->first + 2 * i + 1];
+          const uint32_t* e = r + (r[1] & 1 ? 10 : 2);
+          ++tiles;
+          for (uint32_t j = 0; j < r[0]; ++j) {
+            if (e[j] >> 30 == 3) ++ends;
+            else ++deep[draws[e[j] & 0x3fffffffu].kind() + (e[j] >> 31 ? 4 : 0)];
+          }
+        }
+      std::printf("{\"file\": \"%s\", \"height\": %u, \"drawn_tiles\": %.0f, \"level_marks\": %.2f, \"whole\": {\"solid\": %.2f, \"linear\": %.2f, \"radial\": %.2f, "
+                  "\"picture\": %.2f}, \"edged\": {\"solid\": %.2f, \"linear\": %.2f, \"radial\": %.2f, \"picture\": %.2f}}\n",
+                  name.c_str(), size.height, tiles, ends / tiles, deep[0] / tiles, deep[1] / tiles, deep[2] / tiles, deep[3] / tiles, deep[4] / tiles,
+                  deep[5] / tiles, deep[6] / tiles, deep[7] / tiles);
+    }
     for (size_t i = 0; i < arms.size(); ++i) {
       std::printf("{\"file\": \"%s\", \"height\": %u, \"arm\": \"%s\"", name.c_str(), size.height, arms[i].name);
       for (const auto& [label, v] : times[i])
