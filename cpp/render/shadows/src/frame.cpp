@@ -52,7 +52,7 @@ bool casts(const scene::FrameDescription& d) {
   });
 }
 
-std::string group_of(const Rays& r) { return "shared_rays." + std::to_string(r.shared) + "." + std::to_string(r.own); }
+std::string group_of(const Rays& r) { return "shared_rays." + std::to_string(r.shared) + "." + std::to_string(r.own) + (r.board ? ".board" : ""); }
 
 CastLamp cast_lamp(const scene::Lamp& l, std::size_t step) {
   // One that is out at a step is nowhere then: where it is at the first that it shines at.
