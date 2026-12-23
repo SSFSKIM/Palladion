@@ -319,6 +319,16 @@ void drawn(const Given& g, const std::shared_ptr<const scene::OpenedScene>& scen
     times.finish();
     row.add("frames", n), row.add("pool", engine.poolThreads()), row.add("window", window);
     require(delivered.at.size() == n, "a frame is missing");
+    {
+      std::string tenths;
+      const std::size_t part = std::max<std::size_t>(1, n / 12);
+      for (std::size_t a = 0; a + part < delivered.at.size(); a += part) {
+        char t[32];
+        std::snprintf(t, sizeof t, "%s%.1f", tenths.empty() ? "" : " ", (delivered.at[a + part] - delivered.at[a]) / double(part));
+        tenths += t;
+      }
+      row.add("twelfths_ms", tenths);
+    }
     row.add("frame_ms", delivered.steady()), row.add("first_ms", delivered.at.front()), row.add("whole_ms", wall / n);
     row.add("gpu_busy", double(times.busy()) / 1e6 / wall), row.add("gpu_ms", double(times.busy()) / 1e6 / n);
     row.add("write_ms", double(now.writeNs - records.writeNs) / 1e6 / n), row.add("place_ms", double(now.placeNs - records.placeNs) / 1e6 / n);
