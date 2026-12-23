@@ -169,15 +169,15 @@ void csMNeed(uint3 i : SV_DispatchThreadID) {
 [shader("compute")][numthreads(8, 8, 1)]
 void csMNear(uint3 i : SV_DispatchThreadID) {
     int2 tn = int2((P.size + 7) / 8); if (any(int2(i.xy) >= tn)) return; bool on = false; for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) on |= any(inTile[clamp(int2(i.xy) + int2(x, y), 0, tn - 1)].zw != 0);
-    if (on) { uint o; InterlockedAdd(args[0], 1, o); list[o] = i.x | i.y << 14; }
+    uint o; if (on) { InterlockedAdd(args[0], 1, o); list[o] = i.x | i.y << 14; } else { InterlockedAdd(args[4], 1, o); list[tn.x * tn.y + o] = i.x | i.y << 14; }
 }
 
 // The light of a surface by the lamps' sets, and rays to the contested ones, at most N of them, by what each gives. Lamps known to be dark are not even worked out.
 // matte, shine: what arrives, in multiples of the rough sums of all lamps (inRef), which is the same measure for neighbours whose tiles know other sets.
 static const float kLeast = 1e-6;
 struct Share { float3 matte, shine; float weight, width; uint4 seen; };
-Share shareBy(uint2 i, uint k, uint2 key, uint N, bool own_, uint base, uint turn, float off, uint4 T) {
-    uint g; Surf s = surf(i, k, key, g); Skin sk = skinOf(tS[uint3(i, k)].y, s.p, s.n); float cd = dot(sk.cd, kLum), f0 = dot(sk.f0, kLum); uint2 on = tileActive[i.x / 8 + i.y / 8 * tilesX()]; Share o; o.width = 0; o.seen = 0; float2 ref = inRef[uint3(i, k)] + kLeast;
+Share shareOf(uint2 i, uint k, uint2 key, uint N, bool own_, uint base, uint turn, float off, uint2 on, uint4 T, float2 ref) {
+    uint g; Surf s = surf(i, k, key, g); Skin sk = skinOf(tS[uint3(i, k)].y, s.p, s.n); float cd = dot(sk.cd, kLum), f0 = dot(sk.f0, kLum); Share o; o.width = 0; o.seen = 0;
     float3 lit = 0, con = 0, litS = 0, conS = 0; float C = 0, K = 0; Bits b = bits(on & T.xy);
     while (b.any_()) { Gives e = gives(lamps[b.next()], s.p, sk, cd); lit += e.matte; litS += e.shine; }
     b = bits(on & T.zw); while (b.any_()) { uint j = b.next(); float w = weigh(roughly(lamps[j], s.p, sk), cd, f0); if (w <= 0) continue; Gives e = gives(lamps[j], s.p, sk, cd); con += e.matte; conS += e.shine; C += w; K++; }
@@ -193,6 +193,36 @@ Share shareBy(uint2 i, uint k, uint2 key, uint N, bool own_, uint base, uint tur
         }
     }
     float3 r = select(den > 0, num / max(den, 1e-20), 1); float3 rS = select(denS > 0, numS / max(denS, 1e-20), r); o.matte = (lit + con * r) / ref.x; o.weight = ref.y; o.shine = (litS + conS * rS) / (ref.y * sk.f0); o.width = met > 0 ? wide / met : 0; return o;
+}
+Share shareBy(uint2 i, uint k, uint2 key, uint N, bool own_, uint base, uint turn, float off, uint4 T) { return shareOf(i, k, key, N, own_, base, turn, off, tileActive[i.x / 8 + i.y / 8 * tilesX()], T, inRef[uint3(i, k)] + kLeast); }
+// Tiles where nothing is asked: the lamps that all rays reached.
+[shader("compute")][numthreads(8, 8, 1)]
+void csMPlain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
+    uint2 i = tileAt(id, group, lane); if (any(i >= P.size)) return; uint2 a = tK[uint3(i, 0)]; uint n = a.y >> 28; uint2 on = tileActive[i.x / 8 + i.y / 8 * tilesX()] & inTile[i / 8].xy;
+    for (uint k = 0; k < n; ++k) {
+        if (k > 0) a = tK[uint3(i, k)]; float3 matte = 0, shine = 0; float2 ref = 1;
+        if (any(on != 0)) { uint g; Surf s = surf(i, k, a, g); Skin sk = skinOf(tS[uint3(i, k)].y, s.p, s.n); Bits b = bits(on); while (b.any_()) { Gives e = gives(lamps[b.next()], s.p, sk, 1); matte += e.matte; shine += e.shine; } ref = inRef[uint3(i, k)] + kLeast; matte /= ref.x; shine /= ref.y * sk.f0; }
+        outV[uint3(i, k)] = float4(matte, 0); outS2[uint3(i, k)] = float4(shine, ref.y);
+    }
+}
+// The second view of a blurred frame: the light of the first one's surfaces where they are seen again. What finds none asks for itself.
+Texture2DArray<float4> oldS; Texture2DArray<float2> oldRef;
+[shader("compute")][numthreads(8, 8, 1)]
+void csMAgain(uint3 i : SV_DispatchThreadID) {
+    if (any(i.xy >= P.size)) return; uint2 a = tK[uint3(i.xy, 0)]; uint n = a.y >> 28;
+    for (uint k = 0; k < n; ++k) {
+        if (k > 0) a = tK[uint3(i.xy, k)]; uint g; Surf s = surf(i.xy, k, a, g); float3 p = s.p; if (g != 0) p = carry(p, g, P.moment, wasMoment); Skin sk = skinOf(tS[uint3(i.xy, k)].y, s.p, s.n);
+        float3 d = p - was.xyz; float z = -dot(d, wrz.xyz); float2 u = (float2(dot(d, wrx.xyz) / (z * wrx.w), -dot(d, wry.xyz) / (z * wry.w)) * .5 + .5) * float2(P.size) - .5; int2 b = int2(floor(u)); float2 f = u - b; float4 sum = 0; float3 sumS = 0; float2 sumR = 0; float tol = 1 / (length(s.dx) * 1.5 + 1e-4);
+        for (int c = 0; c < 4; ++c) { int2 q = b + int2(c & 1, c >> 1); if (any(q < 0) || any(q >= int2(P.size))) continue; float wb = ((c & 1) != 0 ? f.x : 1 - f.x) * ((c >> 1) != 0 ? f.y : 1 - f.y); if (wb < .02) continue; uint2 o = oldK[uint3(q, 0)]; uint on = o.y >> 28; float2 ru = (float2(q) + .5) / float2(P.size) * 2 - 1; float3 r = wrx.xyz * ru.x * wrx.w - wry.xyz * ru.y * wry.w - wrz.xyz;
+            for (uint j = 0; j < on; ++j) { if (j > 0) o = oldK[uint3(q, j)]; float w = saturate(1 - abs(dot(r * asfloat(o.x) - d, s.g)) * tol); if (w > 0 && dot(unoct(o.y & 0xfffffff, 14), s.g) > .9) { w *= wb; float2 e = oldRef[uint3(q, j)] + kLeast; sum += float4(oldV[uint3(q, j)].xyz * e.x, 1) * w; sumS += oldS[uint3(q, j)].xyz * e.y * w; sumR += e * w; break; } } }
+        bool ok = sum.w > .2; outRef[uint3(i.xy, k)] = ok ? sumR / sum.w : 1; outV[uint3(i.xy, k)] = float4(ok ? sum.xyz / sumR.x : 0, 0); outS2[uint3(i.xy, k)] = float4(ok ? sumS / sumR.y : 0, 1); if (!ok) listOwn(i.xy, k, 1, 3);
+    }
+}
+// Its own surfaces: every lamp that reaches them is contested.
+[shader("compute")][numthreads(64, 1, 1)]
+void csMOwnAll(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= args[8]) return; uint2 e = owns[id.x]; uint2 i = uint2(e.x & 0xffff, e.x >> 16); uint k = e.y & 3; uint3 q = uint3(i, k); uint2 a = tK[q]; uint g; Surf s = surf(i, k, a, g); Skin sk = skinOf(tS[q].y, s.p, s.n); float2 ref = 0; uint2 on = 0; for (uint j = 0; j < P.lamps; ++j) { float2 r = roughly(lamps[j], s.p, sk); if (r.x + r.y > 0) on |= bit(j); ref += r; }
+    outRef[q] = ref; Share o = shareOf(i, k, a, OWN, true, 0, 0, .5, on, uint4(0, 0, on), ref + kLeast); outV[q] = float4(o.matte, 0); outS2[q] = float4(o.shine, o.weight);
 }
 groupshared uint4 gSeen[64]; groupshared float2 gW[64];
 [shader("compute")][numthreads(8, 8, 1)]
@@ -236,7 +266,7 @@ RWTexture2D<float4> outPic; Texture2DArray<float4> tAmb;
 [shader("compute")][numthreads(8, 8, 1)]
 void csMShade(uint3 i : SV_DispatchThreadID) {
     if (any(i.xy >= P.size)) return; float3 sum = 0, bg = backdrop(float2(i.xy) + .5); float left = 1; uint n = tK[uint3(i.xy, 0)].y >> 28; bool plain = (P.flags & 2) != 0; uint2 on = plain ? uint2(P.lamps >= 32 ? ~0u : (1u << P.lamps) - 1, P.lamps > 32 ? (P.lamps >= 64 ? ~0u : (1u << (P.lamps - 32)) - 1) : 0) : tileActive[i.x / 8 + i.y / 8 * tilesX()]; uint4 T = 0; bool shares = true;
-    if (!plain) { T = inTile[i.xy / 8]; shares = false; int2 lim = int2((P.size + 7) / 8) - 1; for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) shares |= any(inTile[clamp(int2(i.xy / 8) + int2(x, y), 0, lim)].zw != 0); if (!shares) on &= T.xy; }
+    if (!plain) T = inTile[i.xy / 8];
     if ((P.flags & 4) != 0) shares = false;
     for (uint k = 0; k < n; ++k) {
         uint g; Surf s = surf(i.xy, k, tK[uint3(i.xy, k)], g); uint2 st = tS[uint3(i.xy, k)]; Skin sk = skinOf(st.y, s.p, s.n); Mat m = mats[M[st.y]]; float3 matte = 0, shine = 0; Bits b = bits(shares && !plain ? uint2(0) : on); while (b.any_()) { Lamp L = lamps[b.next()]; matte += L.E.rgb * gets(L, s.p, sk.n); shine += L.E.rgb * mirrors(L, s.p, sk); }

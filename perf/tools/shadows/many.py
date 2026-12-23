@@ -47,12 +47,17 @@ class Many(Study):
         for q in range(64): b, p = q >> 4, q & 15; f = (q ^ q >> 2) & (n - 1); o[q * n:q * n + n] = [X[q * 4 + ((((t - f) % n) + b) & 3)] for t in range(n)]
         def buf(X): a = np.zeros((len(X), 8), np.float32); a[:, :2] = X[:, :2] * 2 - 1; a[:, 2:4] = X[:, 2:4] - .5; a[:, 4] = X[:, 4]; return s.d.create_buffer(usage=U.shader_resource, struct_size=32, data=a)
         W.pat = buf(o); W.ownpat = buf(X)
-    def many(s, e, k):
+    def many(s, e, k, first=None):
+        """A view's light by all its lamps, in s.f. first: another view's room, camera and moment, whose light this one takes where it finds its surfaces there."""
         f = s.f; z = (s.w, s.h); tn = ((s.w + 7) // 8, (s.h + 7) // 8); cap = tn[0] * tn[1]; mo = dict(moment=s.vm); n = k['n']; pat = s.lamppat()
         D = dict(SAMPLES=n, OWN=k['own'], KEEN=k['keen'], LEAST=k['least'], CALM=k['calm'], NEAREST=1, GLASS=int(s.glassA > 0), GLASSALPHA=s.glassA, **{q: v for q, v in k.items() if q.isupper()}); K = lambda name, **x: s.kernel('many', name, **D, **x); T = lambda o: (f['args'], o); keys = dict(tK=f['K'], tS=f['S']); tl = dict(tileActive=f['active'], inTile=f['tile'], inRef=f['ref']); rest = {**mo, 'n': 0}
         s.go(e, K('csZero'), (1,), args=f['args'])
+        if first:
+            r, c, m = first; ty = math.tan(c[4] / 2); v4 = lambda v, q=0.: [*map(float, v), float(q)]; s.go(e, K('csMAgain'), z, mo, oldK=r['K'], oldV=r['V'], oldS=r['Sh'][0], oldRef=r['ref'], was=v4(c[0]), wrx=v4(c[1], ty * s.w / s.h), wry=v4(c[2], ty), wrz=v4(c[3]), wasMoment=m, outV=f['V'], outS2=f['Sh'][0], outRef=f['ref'], args=f['args'], own=f['own'], **keys)
+            s.go(e, K('csOwnArgs'), (1,), args=f['args']); s.go(e, K('csMOwnAll'), T(48), mo, tlas=s.tlas, pat=pat, args=f['args'], owns=f['own'], outV=f['V'], outS2=f['Sh'][0], outRef=f['ref'], **keys); return
         s.go(e, K('csMFirst'), z, mo, tlas=s.tlas, pat=pat, outActive=f['active'], outSeen=f['seen'], outW=f['W'], outRef=f['ref'], **keys); s.go(e, K('csMNeed'), tn, mo, inSeen=f['seen'], tileActive=f['active'], outTile=f['tile']); s.go(e, K('csMNear'), tn, mo, inTile=f['tile'], args=f['args'], list=f['list'])
         s.go(e, K('csMRest', TILEDM=1), T(0), rest, tlas=s.tlas, pat=pat, outV=f['V'], outS2=f['Sh'][0], outW=f['W'], tiles=f['list'], **keys, **tl)
+        s.go(e, K('csMPlain', TILEDM=1), T(16), {**mo, 'n': cap}, outV=f['V'], outS2=f['Sh'][0], tiles=f['list'], **keys, **tl)
         s.go(e, K('csZero'), (1,), args=f['args']); s.go(e, K('csEdges'), tn, mo, inW=f['W'], args=f['args'], list=f['list'])
         s.go(e, K('csMAlone', TILEDM=1), T(0), rest, inV=f['V'], inW=f['W'], tiles=f['list'], args=f['args'], own=f['own'], **keys, **tl); s.go(e, K('csOwnArgs'), (1,), args=f['args']); s.go(e, K('csMOwn'), T(48), mo, tlas=s.tlas, pat=pat, args=f['args'], owns=f['own'], outV=f['V'], outS2=f['Sh'][0], **keys, **tl)
         for p in (0, 1): s.go(e, K('csMGather', TILEDM=1), T(16 - 16 * p), {**mo, 'pass': p, 'n': cap * (1 - p)}, inV=f['V' if p == 0 else 'V2'], inS=f['Sh'][p], inW=f['W'], outV=f['V2' if p == 0 else 'V'], outS2=f['Sh'][1 - p], tiles=f['list'], **keys)
