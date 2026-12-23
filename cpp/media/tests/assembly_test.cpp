@@ -124,9 +124,11 @@ TEST_F(Assembly, AStemPlaysFromInsideItsFile) {
     std::string error;
     ASSERT_TRUE(mix({s}, 3 * kS, {}, &m, &error)) << error;
     EXPECT_EQ(loudest(m.samples, 0, 144000), 48000u + 14400 - 12000);
+    EXPECT_NEAR(m.played.at(0), 0.15, 1e-4) << "what the file had left";
     s.from = 100 * kS;
     ASSERT_TRUE(mix({s}, 3 * kS, {}, &m, &error)) << error;
     EXPECT_EQ(m.loudness, -1e9) << "nothing is left to play";
+    EXPECT_EQ(m.played.at(0), 0);
 }
 
 TEST_F(Assembly, SoundSitsOnItsSampleInBothContainers) {
@@ -252,6 +254,25 @@ TEST_F(Assembly, RefusalsNameTheirCauseAndLeaveTheOldFile) {
     EXPECT_FALSE(mix({{.file = at("gone.wav"), .name = "narration \"intro\""}}, kS, {}, &m, &error));
     EXPECT_NE(error.find("narration \"intro\""), std::string::npos) << error;
     EXPECT_FALSE(mix({stem(a, 0)}, kS, {}, &m, &error)) << "a file with no sound";
+}
+
+// Matroska rounds a packet's time and its length to a millisecond each, so the end of a sound may read a whole one off.
+TEST_F(Assembly, ALosslessVideoOfAnyLengthHasItsSound) {
+    const std::string take = click("take.wav", 48000, 8);
+    for (const int frames : {30, 60, 90, 120, 150, 151, 157, 211, 240}) {
+        Mix m;
+        std::string error;
+        ASSERT_TRUE(mix({stem(take, 0)}, frames * kS / 30, {}, &m, &error)) << error;
+        AssemblyRequest q;
+        q.chunks = {chunk("a.mkv", 0, frames, "30", kFfv1)};
+        q.frames = uint64_t(frames);
+        q.rate = {30, 1};
+        q.sound = at("s.mka");
+        q.soundSamples = m.frames();
+        ASSERT_TRUE(encodeSound(m, q.sound, &error)) << error;
+        q.output = at("out.mkv");
+        EXPECT_TRUE(assemble(q, &error)) << frames << " frames: " << error;
+    }
 }
 
 // 29.97 fps: a frame is 1601.6 samples, so neither a start nor the end falls on one.

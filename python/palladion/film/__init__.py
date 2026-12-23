@@ -103,9 +103,9 @@ class Music:
 
     `file` is its path, from the film's own directory. It plays from `start` to `end`: seconds of the
     film, or a place of a shot in it (`formula.start`, `formula.end - 1`); the whole film when neither
-    is given. One that is shorter than that is over earlier. `offset` is where in the file it begins,
-    in seconds. `gain_db` is its level beside the speech; the film's loudness is set after it, over
-    everything. `fade_in` and `fade_out` are seconds."""
+    is given. A file that is shorter than that is over earlier, with a warning at `--encode`. `offset`
+    is where in the file it begins, in seconds. `gain_db` is its level beside the speech; the film's
+    loudness is set after it, over everything. `fade_in` and `fade_out` are seconds."""
 
     def __init__(self, file, /, *, start=None, end=None, offset=0, gain_db=0., fade_in=0, fade_out=0):
         self.site = call_site()
