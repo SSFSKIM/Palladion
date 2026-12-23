@@ -109,7 +109,6 @@ class Films {
       ASSERT_NO_FATAL_FAILURE(run(dev_, nullptr, f, out));
     }();
     EXPECT_EQ(out.size(), kWidth * kHeight * 4u);
-    if (const char* at = std::getenv("C5DUMP")) { static int n = 0; if (FILE* o = std::fopen((std::string(at) + std::to_string(n++) + ".rgba").c_str(), "wb")) std::fwrite(out.data(), 1, out.size(), o), std::fclose(o); }  // DEBUG
     return out;
   }
 

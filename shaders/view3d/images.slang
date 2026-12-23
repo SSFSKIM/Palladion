@@ -99,7 +99,7 @@ bool wearImages(inout DrawRec d, DrawRec* draws, Corners t, float2 place, float2
                 const float2 texels = float2((m.bits >> 2 & 16383u) + 1u, (m.bits >> 16 & 16383u) + 1u);
                 const float covers = max(length(dx * texels), length(dy * texels));
                 const float r = clamp(length(lean) + 0.01, 0.1, 1.0), rough = d.emission.w * d.emission.w;
-                const float wider = 2.0 * (1.0 - r) / r * m.strength * m.strength * saturate(covers - 1.0);
+                const float wider = min(2.0 * (1.0 - r) / r * m.strength * m.strength * saturate(covers - 1.0), 0.18);  // as widthInPixel's
                 if (wider > 0.0) d.emission.w = sqrt(sqrt(min(rough * rough + wider, 1.0)));
                 leans = true;
                 break;
