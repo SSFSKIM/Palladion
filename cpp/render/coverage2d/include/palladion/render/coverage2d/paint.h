@@ -56,9 +56,11 @@ struct Cells {
     return (colour ? channel : x) & 1 ? w >> 16 : w & 0xffffu;
   }
 };
+struct ImageCopy;  // image.h
 struct PlacedPicture {
   std::array<uint32_t, PICTURE_WORDS> place{};  // the words of the table in it are the table's to fill
   std::shared_ptr<const Cells> kept, narrow;    // either may be missing
+  std::array<std::shared_ptr<const ImageCopy>, 2> copies;  // of an image, whose place it then is
   std::array<int, 4> reach{};                   // the pixels it can show in: from, up to
 };
 
@@ -66,7 +68,7 @@ struct Paint {
   std::array<float, 4> color{};  // solid: premultiplied, encoded. A gradient: its opacity in [3]
   uint32_t entity = 0;
   uint32_t what = PAINT_SOLID;   // PAINT_WHAT's word
-  uint32_t gradient = 0;         // of Paints::gradients, or of its pictures
+  uint32_t gradient = 0;         // of Paints::gradients, or of its pictures, images among them
 
   uint32_t kind() const { return what & 15u; }
   uint32_t blend() const { return PAINT_BLEND(what); }

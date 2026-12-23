@@ -12,6 +12,7 @@
 #define PAINT_LINEAR 1u
 #define PAINT_RADIAL 2u
 #define PAINT_PICTURE 3u  // its row is the word of its picture's place, then zeros
+#define PAINT_IMAGE 4u    // and an image's the same
 #define PAINT_BLEND(what) (((what) >> 4) & 15u)
 #define PAINT_SPREAD(what) (((what) >> 8) & 3u)
 #define PAINT_OPAQUE 1024u
@@ -83,3 +84,27 @@
 // From linear light, 2^-16, to sRGB-encoded, 2^-24: every fourth value below ENCODE_FINE, then every 64th.
 #define ENCODE_FINE 4096u
 #define ENCODE_WORDS 1988
+
+// An image's place, as long as a picture's. Its copies follow in the table, each half as wide and high as the one before
+// it, rounded up: a pixel a word, premultiplied, encoded, eight bits a channel from red up, with IMAGE_BEFORE pixels of
+// its edge repeated before it and IMAGE_AFTER past it along both axes. It is read from two copies that follow each
+// other, the finer and the coarser. f32: a binary32.
+#define IMAGE_BEFORE 2
+#define IMAGE_AFTER 3
+#define IMAGE_FLAGS 0
+#define IMAGE_TINTED 1u    // only its alpha counts
+#define IMAGE_INVERSE 2u   // one less that
+#define IMAGE_SQUARE 4u    // its pixels keep their edges
+#define IMAGE_OPAQUE 8u    // it has no alpha below one
+#define IMAGE_BITS(flags) ((flags) >> 8)  // below a pixel of the finer copy in its coordinates, 16 to 30
+#define IMAGE_READS 1      // along the pixel's longer side, an odd number
+#define IMAGE_SHARE 2      // f32: of the coarser copy; 0: it is not there
+#define IMAGE_PER 3        // f32: what the reads' sum counts
+#define IMAGE_COPIES 4     // the finer copy's first word, words a row, and the coarser one's
+#define IMAGE_TURN 8       // int: what u, then v, gain by a pixel along x, then along y
+#define IMAGE_FROM 12      // int64: u and v at pixel 0's first read
+#define IMAGE_END 16       // int64: the image's width and height
+#define IMAGE_TINT 20      // f32: the draw's colour premultiplied; where it is not tinted, its opacity in all four
+#define IMAGE_STEP 24      // int, along u and v: from one read to the next
+#define IMAGE_LAST 26      // f32: what the first and the last read count beside the others
+#define IMAGE_SHARP 28     // f32, with IMAGE_SQUARE: what a pixel of the finer, then of the coarser copy measures in the frame's along u, v, 1 or more

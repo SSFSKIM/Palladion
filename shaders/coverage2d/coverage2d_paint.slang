@@ -358,6 +358,8 @@ uint4 pictureAt(uint* table, uint first, uint2 pixel) {
     return uint4(fixedOf(c.x), fixedOf(c.y), fixedOf(c.z), fixedOf(c.w));
 }
 
+#include "coverage2d_image.slang"
+
 uint4 blend(uint mode, uint4 d, uint4 s) {
     if (mode == BLEND_NORMAL) {
         if (s.w == kOne) return s;
@@ -408,6 +410,7 @@ Drawn drawn(uint* table, uint4 v, float keep, uint what, uint2 pixel) {
     r.mode = PAINT_BLEND(what);
     if ((what & 15u) != PAINT_SOLID) {
         if ((what & 15u) == PAINT_PICTURE) r.color = pictureAt(table, v.x, pixel);
+        else if ((what & 15u) == PAINT_IMAGE) r.color = imageAt(table, v.x, pixel);
         else r.color = gradientAt(table, v, what, pixel);
         if (v.w != kOne) r.color = mulFixed4(r.color, v.w);
     }
