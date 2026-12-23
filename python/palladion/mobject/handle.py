@@ -326,8 +326,10 @@ class Mobject(Placement, StyleMixin):
     def fix_in_frame(self) -> Mobject:
         """Holds the object where it stands on screen while the 2D camera moves and zooms (a title, a
         counter in a corner), over the picture and for the whole scene: `title.to_corner(UL).fix_in_frame()`.
-        A group holds its members, those it takes later included. What is made about it (`Underline`,
-        `SurroundingRectangle`, `Brace`, `Flash`, `Circumscribe`) is held with it."""
+        A group holds its members, those it takes later included. What is made of it or about it (`Brace`,
+        `SurroundingRectangle`, `DashedVMobject`, `Cutout`, `Flash`) is held with it, and so is what held axes
+        draw and label (`ax.plot(f)`, `ax.get_area(...)`). What is made of a point, `P.Dot(ax.c2p(1, 2))`, is
+        not: call it there too."""
         in_frame.fix(self)
         return self
 
