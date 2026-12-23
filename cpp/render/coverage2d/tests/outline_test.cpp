@@ -244,7 +244,7 @@ TEST(DrawnEdges, AStrokesLieWhereItsPathSaysThem) {
   const std::array<std::array<double, 2>, 4> c{{{0, 0}, {70, -90}, {110, 90}, {200, 10}}};
   for (double size : {.5, 2., 8.})
     for (double width : {2., 6., 14.}) {
-      SCOPED_TRACE(testing::Message() << size << " " << width);
+      SCOPED_TRACE(::testing::Message() << size << " " << width);
       curve::Path path;
       const auto at = [&](int k) { return curve::Point{float(size * c[size_t(k)][0]), float(size * c[size_t(k)][1])}; };
       path.move_to(at(0));
