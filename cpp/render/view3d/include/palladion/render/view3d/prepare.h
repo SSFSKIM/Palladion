@@ -24,8 +24,9 @@ struct StepUniforms {
   float background[4];
   std::uint32_t size[4];
   std::uint32_t band[4];
+  std::uint16_t lobe[8192];
 };
-static_assert(sizeof(StepUniforms) == 352);
+static_assert(sizeof(StepUniforms) == 352 + 16384);
 
 struct DrawRecord {
   float mvp[16];

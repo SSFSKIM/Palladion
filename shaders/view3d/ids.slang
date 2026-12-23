@@ -17,7 +17,17 @@ IdOut vsId(uint vid : SV_VertexID) {
     return o;
 }
 [shader("fragment")]
+#if PQ_IDF == 0
 uint fsId(IdOut i, bool front : SV_IsFrontFace) : SV_Target0 {
     if (culled(gScene.draw, front)) discard;
     return i.id;
+#else
+float4 fsId(IdOut i, bool front : SV_IsFrontFace) : SV_Target0 {
+    if (culled(gScene.draw, front)) discard;
+#if PQ_IDF == 1
+    return float4(float(i.id), 0, 0, 0);
+#else
+    return float4(float(i.id & 2047u), float(i.id >> 11), 0, 0);
+#endif
+#endif
 }

@@ -24,7 +24,17 @@
 #include "scene_types.slang"
 #define SHADED ((Shaded*)g.samples)
 #include "shade.slang"
+#if PQ_IDF == 0
 typedef Texture2DMS<uint> Backdrop;
+uint idIn(uint v) { return v; }
+#else
+typedef Texture2DMS<float4> Backdrop;
+#if PQ_IDF == 1
+uint idIn(float4 v) { return uint(v.x); }
+#else
+uint idIn(float4 v) { return uint(v.x) | uint(v.y) << 11; }
+#endif
+#endif
 #else
 typedef Texture2DMS<float4> Backdrop;
 #endif
@@ -49,7 +59,7 @@ float3 rasterStep(uint2 xy, uint4 overlay) {
     float4 c[4];
 #ifdef FUSED_SHADED
     uint id[4];
-    [ForceUnroll] for (uint j = 0; j < 4; ++j) id[j] = loadMS(g.ow, int2(xy), PQ_LOAD_ONE ? 0 : int(j));
+    [ForceUnroll] for (uint j = 0; j < 4; ++j) id[j] = idIn(loadMS(g.ow, int2(xy), PQ_LOAD_ONE ? 0 : int(j)));
     sampleColours(id, int2(xy), SHADED->step[0].background.rgb, c);
 #else
     [ForceUnroll] for (uint j = 0; j < 4; ++j) c[j] = loadMS(g.ow, int2(xy), int(j));

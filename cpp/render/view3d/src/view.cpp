@@ -5,6 +5,7 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <optional>
@@ -929,10 +930,19 @@ void record(RecordContext& c, gpu::Pipeline* pipeline) {
 }  // namespace raster_step
 
 namespace id_step {
+static gpu::Format pq_format() {
+  const char* e = std::getenv("PQ_IDFMT");
+  switch (e ? *e : '0') {
+    case '1': return gpu::Format::R32Float;
+    case '2': return gpu::Format::RG16Float;
+    case '3': return gpu::Format::RGBA16Float;
+    default: return gpu::Format::R32Uint;
+  }
+}
 
 std::vector<SlotTemplate> slots() {
   auto out = raster_step::slots();
-  out[kIds] = {"ids", gpu::SlotKind::Texture, gpu::Memory::Scratch, gpu::Format::R32Uint, gpu::kTexColorTarget | gpu::kTexSampled, 4};
+  out[kIds] = {"ids", gpu::SlotKind::Texture, gpu::Memory::Scratch, pq_format(), gpu::kTexColorTarget | gpu::kTexSampled, 4};
   out.push_back({"addresses"});
   return out;
 }
@@ -961,7 +971,7 @@ std::vector<UseTemplate> uses(const NodeShape& view) {
 gpu::RenderPipelineDesc pipeline(std::string label) {
   auto p = raster_step::pipeline(std::move(label));
   p.module = shaders::view_ids(), p.vertex = "vsId", p.fragment = "fsId";
-  p.colors = {{gpu::Format::R32Uint}};
+  p.colors = {{pq_format()}};
   return p;
 }
 gpu::ComputePipelineDesc addresses_pipeline() { return {shaders::addresses(), "csAddresses", "view3d.addresses"}; }

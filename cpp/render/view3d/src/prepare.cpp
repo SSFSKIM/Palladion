@@ -319,6 +319,10 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
     const M4 v = of(cam.view_from_world);
     const M4 inv = inverse(v);
     auto& u = p.steps[k];
+    static const std::uint16_t lobes[] = {
+#include "lobe_table.inc"
+    };
+    std::memcpy(u.lobe, lobes, sizeof u.lobe);
     for (int a = 0; a < 3; ++a) u.camPos[a] = float(inv.at(a, 3));
     u.camPos[3] = cam.projection == schema::Projection::Perspective ? 1.0f : 0.0f;
     normalized(u.camBack, inv.at(0, 2), inv.at(1, 2), inv.at(2, 2));

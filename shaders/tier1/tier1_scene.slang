@@ -24,6 +24,7 @@ struct StepUniforms {
     float4 background;           // rgb: the background, display-linear, half-representable
     uint4 size;                  // x width, y height, z node capacity, w unresolved-store capacity (pixels)
     uint4 band;                  // x: first row of the band; y: lights
+    uint4 lobe[1024];
 };
 
 // One draw at one step; 240 bytes (tier1.cpp's DrawRecord). Matrices as columns: M v = sum c_i v_i.

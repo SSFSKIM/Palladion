@@ -32,7 +32,14 @@ OpaqueOut opaque<let NL : int>(VSOut i, bool front) {
     DrawRec d = gScene.draws[i.draw];
     OpaqueOut o;
     if ((d.meta.x & kFlagDisplay) != 0) o.color = float4(roundHalf3(d.base.rgb), 0.0);
+#if PQ_LIGHT
+    else {
+        const Footprint f = { ddx(i.world), ddy(i.world), ddx(normalize(i.nrm)), ddy(normalize(i.nrm)) };
+        o.color = float4(roundHalf3(litRadiance(d, i.world, i.nrm, front, f)), 1.0);
+    }
+#else
     else o.color = float4(roundHalf3(sceneRadiance<NL>(d, i.world, i.nrm, front)), 1.0);
+#endif
     o.draw = i.draw + 1u;
     return o;
 }

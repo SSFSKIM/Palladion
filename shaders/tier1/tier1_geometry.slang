@@ -33,7 +33,6 @@ VSOut vsMesh(VSIn i, uint draw : SV_VulkanInstanceID) {
 
 #if PQ_LIGHT
 #include "lamps.slang"
-#include "lobe_cells.slang"
 #endif
 // ---- shading (palladion/render/tier1/tier1.h states the model) ---------------------------------
 
@@ -79,7 +78,7 @@ void addLight(inout float3 L, uint k, float3 n, float3 v, float nv, float a, flo
 }
 
 #if PQ_LIGHT
-struct LobeHere : ILobeTable { uint4 cell(uint i) { return kLobeCellsHere[i]; } };
+struct LobeHere : ILobeTable { uint4 cell(uint i) { return gScene.step.lobe[i]; } };
 [ForceInline]
 float3 litRadiance(DrawRec d, float3 world, float3 nIn, bool front, Footprint f) {
     float3 n = normalize(nIn);

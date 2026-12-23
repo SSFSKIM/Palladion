@@ -8,6 +8,7 @@
 #pragma once
 #define PQ_PROBE 0
 #define PQ_LIGHT 0
+#define PQ_IDF 0
 #define PQ_LOAD_ONE false
 #define PQ_BLOCKS 0
 struct Chunk {
@@ -33,7 +34,6 @@ uint drawOf(Shaded* v, uint id) { return v->chunks[(id - 1u) >> v->bits].draw; }
 #ifdef SHADED
 #if PQ_LIGHT
 #include "lamps.slang"
-#include "lobe_cells.slang"
 #endif
 #include "shading.slang"
 float3 words3(uint* from) { return float3(asfloat(from[0]), asfloat(from[1]), asfloat(from[2])); }
