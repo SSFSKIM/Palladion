@@ -289,6 +289,20 @@ def _ranged(s, first, second, third, a, b) -> None:
         other.visible = False
 
 
+def _shared(s, first, second, third, a, b) -> None:
+    """A surface's function is one function, though one that is off, written before it, shares a part of it and reads
+    what it does not."""
+    s.add(camera := N.Camera(), low := N.Tracker(), high := N.Tracker())
+    camera.translation = (.5, .5, 5.)
+    for x, during in ((low, second), (high, first)):
+        x.tween("value", start=(0., 0.), to=(1., 0.), during=during)
+    lean, rise = low.read("value", 0), high.read("value", 0)
+    shared = 2 * rise
+    s.add(other := N.Surface(lambda u, v: (u * shared, v * lean, 0.), samples=(3, 3)))
+    other.visible = False
+    s.add(N.Surface(lambda u, v: (u + 1, v * rise, u * v * shared), samples=(3, 3)))
+
+
 def _at_its_end(s, first, second, third, a, b) -> None:
     """A tween to .3 holds .30000000000000004 where it came from 1."""
     s.add(clock := N.Tracker())
@@ -307,7 +321,7 @@ def _in_a_row(s, first, second, third, a, b) -> None:
     b.opacity = before.read("opacity")
 
 
-@pytest.mark.parametrize("made", [_captured, _hidden, _off, _morphed, _lit, _ranged, _at_its_end, _in_a_row])
+@pytest.mark.parametrize("made", [_captured, _hidden, _off, _morphed, _lit, _ranged, _shared, _at_its_end, _in_a_row])
 def test_what_a_frame_takes_from_elsewhere(made, tmp_path) -> None:
     s = Scene(fps=10)
     beats = [s.beat(.4) for _ in range(3)]

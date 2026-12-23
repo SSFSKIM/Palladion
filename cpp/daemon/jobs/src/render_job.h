@@ -57,6 +57,12 @@ struct LoopRefusal : JobError {
   bool of_bits;           // no encoder for a stream of 10 bits, by either renderer: one of 8 may do
 };
 
+/// The other way round, where nobody named a renderer: the package is the loop's (frame_keys.h's loop_only). Thrown before
+/// the present renderer draws a frame of it.
+struct LoopOnly : JobError {
+  using JobError::JobError;
+};
+
 /// The present renderer's device, created by the first job that needs it. JobError in a daemon of the frame loop alone,
 /// whose device is loop_request.cpp's.
 Gpu& gpu();

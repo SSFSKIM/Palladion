@@ -192,17 +192,12 @@ def test_an_item_turns_over_about_an_axis_in_the_plane(small, pld_ir, tmp_path) 
         np.testing.assert_allclose(ev.points("it", 2 + k), want, atol=1e-6)
 
 
-@pytest.mark.parametrize("before", [True, False])
-def test_an_item_turned_over_in_a_container_that_turns_is_refused(before) -> None:
+def test_an_item_turned_over_in_a_container_that_has_turned_turns_in_the_scenes_directions(pld_ir, tmp_path) -> None:  # noqa: F811
     it = shape()
     box = row(it)
-    s = P.Scene(fps=8)
-    s.add(box)
-    turn, over = box.animate.rotate(1.), P.Rotate(it, 1., axis=P.UP)
-    s.timeline = P.Sequential(turn, over) if before else P.Parallel(over, turn)
-    said = "Rotate.* turns .* out of the plane inside Flex.*Turn the item first"
-    with pytest.raises(NotImplementedError, match=said):
-        s.to_wire()
+    ev = play(box, P.Sequential(box.animate.rotate(1.), P.Rotate(it, P.PI, axis=P.UP)), pld_ir, tmp_path)
+    start, end = ev.points("it", 2 + LAST), ev.points("it", 2 + 2 * LAST)
+    np.testing.assert_allclose(end, middle(start) + (start - middle(start)) * (-1, 1, -1), atol=1e-6)
 
 
 def test_an_item_moves_along_an_arc(pld_ir, tmp_path) -> None:  # noqa: F811

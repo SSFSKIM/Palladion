@@ -1256,6 +1256,7 @@ TEST(TraceLoop, ProductNeverEndsThoughSiblingWaits) {
   {
     Rig r;
     r.reopen([](EngineOptions& o) { o.core.mutation = Mutation::ProductNeverIgnored; });
+    r.w.td->device().reclaim();  // what the engine's opening let go: its return, amid the trade, can end it
     r.w.td->refuseAllocationsAfter(0);
     r.start(1, 1);
     EXPECT_FALSE(r.engine->wait(kJob, 3s)) << "the red arm ended: " << r.failureText();

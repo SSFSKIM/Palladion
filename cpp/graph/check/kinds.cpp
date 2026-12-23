@@ -652,12 +652,8 @@ void register_check(Registry& r, const ModuleOf& module_of) {
       if (c.stream.empty() || c.stream[0].empty()) return;
       const std::uint32_t seed = c.nodes[0]->params[0].u;
       const std::uint64_t n = c.sizes.slots[0] / 4;
-      // CpuContext carries no raster: the node's is the frame's grid, whose extent the frame data gives.
-      const CheckFrame* f = static_cast<const CheckFrame*>(c.frame);
-      if (!f || !f->width) return;  // the harness always gives one
       std::uint32_t* out = reinterpret_cast<std::uint32_t*>(c.stream[0].data());
-      const std::uint32_t width = f->width;
-      for (std::uint64_t i = 0; i < n; ++i) out[i] = field_value(std::uint32_t(i % width), std::uint32_t(i / width), seed);
+      for (std::uint64_t i = 0; i < n; ++i) out[i] = field_value(std::uint32_t(i % c.width), std::uint32_t(i / c.width), seed);
     };
     cpu_member.exec.record = [](RecordContext& c) {
       c.list.copy(c.pass, 0, 0, std::uint64_t(c.width) * c.height * 4, 0, c.width * 4);
