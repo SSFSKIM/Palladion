@@ -129,6 +129,21 @@ class Varies {
   bool any(std::int64_t frame, Span span, Scratch& scratch) const;
   /// Whether frames a and b need the same steps and none of them can vary over `span`.
   bool holds(std::int64_t a, std::int64_t b, Span span, Scratch& scratch) const;
+  /// When something changes: from `first` until `last`.
+  struct Change {
+    std::int64_t first, last;
+  };
+  /// What makes nodes change in place, shape, opacity or in being shown, each by itself: the changes of their transform,
+  /// paint and geometry steps and of all that those wait for. `always`: at every instant.
+  struct Changes {
+    bool always = false;
+    std::vector<Change> at;  // in no order
+  };
+  std::vector<Changes> changes_of(std::span<const std::uint32_t> nodes) const;
+  /// The steps that can vary and that a node's transform and its own properties wait for, theirs among them, ascending:
+  /// run again at an instant in any scene, they place the node there.
+  std::vector<std::uint32_t> placing(std::uint32_t node) const;
+
   /// Whether step s of Impl::order is needed at `frame` (one of ever() that is; the self-check's
   /// exemptions).
   bool needed_at(std::uint32_t s, std::int64_t frame) const;
@@ -150,9 +165,6 @@ class Varies {
   /// [t0, t1] at least a frame long varies (any) exactly when some change has first <= t1 and t0 < last. (A step
   /// clip's value changes every frame of its run, so a span a frame long inside the run always holds a change; a
   /// shorter one may not.) Empty with `always()` set: every span varies.
-  struct Change {
-    std::int64_t first, last;
-  };
   const std::vector<Change>& changes() const { return changes_; }
   bool always() const { return always_; }
 
@@ -220,6 +232,9 @@ class Varies {
   void clear_in(const Range* begin, const Range* end, Scratch& scratch) const;
   /// One epoch needing every step of ever(): presence off.
   void one_epoch();
+
+  /// Of each step of Impl::order, those of ever_ that it waits for directly.
+  std::vector<std::vector<std::uint32_t>> waits() const;
 
   const EvalImpl& e_;
   std::int64_t frame_period_ = 0;  // F: the evaluator's sample period for a step clip (frame_start(1))
@@ -427,6 +442,10 @@ void check_place(std::span<const std::int32_t> place, std::size_t owned);
 
 namespace palladion::scene {
 
+namespace detail {
+class AroundCache;
+}
+
 struct OpenedScene::Impl {
   std::shared_ptr<const eval::OpenedPackage> package;
   const eval::SceneEvaluator* evaluator = nullptr;  // the package's
@@ -586,6 +605,8 @@ struct OpenedScene::Impl {
   /// to its node), which the comparison with production's world scales its bound by (compare.h);
   /// 0 for an entity not in view.
   std::vector<std::uint32_t> view_depth;
+  /// The key views of the light from all round (around.h), found when a frame first needs them.
+  std::shared_ptr<const detail::AroundCache> around;
   /// Per node a SoftPicture names: its place among them, by which a worker keeps its picture's content; else -1. Empty in
   /// a package without one.
   std::vector<std::int32_t> picture_slot;

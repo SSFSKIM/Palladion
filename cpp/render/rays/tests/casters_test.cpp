@@ -51,7 +51,9 @@ TEST(Casters, AreTheLitDrawsThatCastByTheirIndex) {
   ink.domain = schema::RadiometricDomain::DisplayReferred, ink.casts_shadows = false;
   none.casts_shadows = false;
   glass.translucent = true, glass.material.base_color[3] = .3f;
-  const auto c = Casters::of(frame({ink, none, glass, solid, solid}), 1);
+  auto other = solid;
+  other.model = {at(1)};
+  const auto c = Casters::of(frame({ink, none, glass, solid, other}), 1);
   ASSERT_TRUE(c);
   ASSERT_EQ(c->placed.size(), 3u);
   for (U k = 0; k < 3; ++k) {
@@ -79,6 +81,53 @@ TEST(Casters, WhatMovesIsThereOncePerPlaceItTakes) {
   EXPECT_EQ(mask(c->placed[8]), 0x1Fu);
   EXPECT_EQ(mask(c->placed[9]), 0xE0u);
   EXPECT_EQ(mask(c->placed[10]), 0xFFu);
+}
+
+// Opaque meshes under one transform are one structure, which moves as they do and knows which of them is which.
+TEST(Casters, WhatLiesAlikeIsOneStructure) {
+  std::vector<scene::Mat4> moving;
+  for (U s = 0; s < 8; ++s) moving.push_back(at(float(s)));
+  auto glass = draw(3, {at(0)});
+  glass.translucent = true;
+  const auto c = Casters::of(frame({draw(1, {at(0)}), draw(1, moving), glass, draw(2, {at(0)}), draw(2, moving), draw(3, {at(5)}), draw(1, {at(0)})}), 8);
+  ASSERT_EQ(c->parts.size(), 4u);
+  EXPECT_EQ(c->parts[0].more, (std::vector<U>{3, 6}));
+  EXPECT_EQ(c->parts[0].draw_of(2), 6u);
+  EXPECT_EQ(c->parts[1].more, std::vector<U>{4});
+  EXPECT_TRUE(c->parts[2].more.empty() && c->parts[3].more.empty());
+  EXPECT_EQ(c->parts[3].meshes, named(3));
+  ASSERT_EQ(c->placed.size(), 1u + 8u + 1u + 1u);
+  // The same things elsewhere, or beside others, are the same structure; in another order they are not.
+  const auto there = Casters::of(frame({draw(9, {at(1)}), draw(1, {at(7)}), draw(2, {at(7)}), draw(1, {at(7)})}), 1);
+  EXPECT_EQ(there->parts[1].meshes, c->parts[0].meshes);
+  const auto turned = Casters::of(frame({draw(2, {at(7)}), draw(1, {at(7)}), draw(1, {at(7)})}), 1);
+  EXPECT_NE(turned->parts[0].meshes, c->parts[0].meshes);
+}
+
+// A group is about as large as it should be, a large mesh is none's, and what comes or goes changes its own group alone.
+TEST(Casters, GroupsAreCutWhereTheirMeshesSay) {
+  std::vector<scene::Draw3> draws;
+  for (U k = 0; k < 400; ++k) {
+    draws.push_back(draw(1, {at(0)}));
+    draws.back().mesh = ir::blake3({reinterpret_cast<const std::uint8_t*>(&k), 4});
+  }
+  draws[7].mesh = named(77);
+  Casters::Choice choice;
+  choice.bytes = [](const ir::Hash& h) { return h == named(77) ? kTogether / 3 : kTogether / 50; };
+  const auto groups = [&](const std::vector<scene::Draw3>& d) {
+    std::set<ir::Hash> out;
+    for (const auto& p : Casters::of(frame(d), 1, kMoments, choice)->parts) out.insert(p.meshes);
+    return out;
+  };
+  const auto all = groups(draws);
+  EXPECT_GE(all.size(), 5u);
+  EXPECT_LE(all.size(), 16u);
+  EXPECT_TRUE(all.contains(named(77)));
+  draws.erase(draws.begin() + 200);
+  const auto less = groups(draws);
+  std::size_t kept = 0;
+  for (const auto& h : less) kept += all.contains(h);
+  EXPECT_GE(kept + 2, all.size());
 }
 
 TEST(Casters, MomentsShowTheStepTheirMiddleFallsIn) {

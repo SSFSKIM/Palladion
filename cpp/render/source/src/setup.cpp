@@ -16,6 +16,9 @@
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/node.h"
+#include "palladion/render/rays/rays.h"
+#include "palladion/render/shadows/shadows.h"
+#include "palladion/render/sky/sky.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/raster_outputs.h"
 #include "palladion/render/view3d/shutter.h"
@@ -52,9 +55,10 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
   graph::register_graph_tuning(r);
   view3d::register_view3d(r, parts.reads == regions::ViewReads::ActiveTiles ? view3d::ViewStorage::Recyclable
                                                                             : view3d::ViewStorage::Stored);
-  if (parts.lit) {
+  if (parts.lit && cls == gpu::DeviceClass::VulkanCore) {
     view3d::register_surfaces_kind(r), view3d::register_surfaces(r);
     view3d::register_lit_kind(r), view3d::register_lit(r);
+    if (parts.rays) rays::register_rays(r), shadows::register_shadows(r), view3d::register_key_surfaces(r), sky::register_sky(r);
   }
   if (parts.folds) {
     parts.folds(r);
@@ -118,7 +122,9 @@ ir::Hash render_epoch(const ir::Hash& build, const graph::RegistrySnapshot& regi
 loop::EngineJob make_job(gpu::Device& device, const ir::Hash& build, std::string_view preset,
                          const std::function<void(schema::PresetT&)>& change, const Parts& parts) {
   loop::EngineJob job;
-  job.registry = make_registry(device.deviceClass(), parts);
+  Parts with = parts;
+  with.rays = device.facts().rays.enabled;
+  job.registry = make_registry(device.deviceClass(), with);
   job.preset = make_preset(preset, *job.registry, device, change);
   job.pipelines = warm_pipelines(*job.registry, *job.preset, device);
   job.renderEpoch = render_epoch(build, *job.registry, device);

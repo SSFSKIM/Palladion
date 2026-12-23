@@ -52,6 +52,12 @@ float smithV(float nv, float nl, float a) {
     return 0.5 / max(gv + gl, 1e-7);
 }
 
+// The light from all round at a surface whose normal's z is `up`, with nothing in its way.
+[ForceInline]
+float3 openLight(float up) {
+    return gScene.step.env.rgb + up * float3(gScene.step.lightDir[0].w, gScene.step.lightDir[1].w, gScene.step.lightDir[2].w);
+}
+
 // The light count a shading entry point is compiled for: NL lights straight-line, or kLightsDynamic
 // for the loop over the step's count (band.y). Tier1Pass picks the entry point of the snapshot's
 // count, 0 to kLightsSpecialised, and the dynamic one above that (K6.f: the loop cost the build about
@@ -88,7 +94,7 @@ float3 sceneRadiance<let NL : int>(DrawRec d, float3 world, float3 nIn, bool fro
     float3 cDiff = d.base.rgb * (1.0 - metal);
     float3 f0 = lerp(float3(0.04), d.base.rgb, metal);
     float nv = max(dot(n, v), 1e-4);
-    float3 L = d.emission.rgb + gScene.step.env.rgb * (cDiff * (1.0 - f0) + f0);
+    float3 L = d.emission.rgb + openLight(n.z) * (cDiff * (1.0 - f0) + f0);
     if (NL == kLightsDynamic) {
         for (uint k = 0; k < gScene.step.band.y; ++k) addLight(L, k, n, v, nv, a, f0, cDiff);
     } else {

@@ -15,6 +15,7 @@
 #include <utility>
 
 #include "opened_packages.h"
+#include "palladion/ir/light.h"
 #include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/ir/container.h"
 #include "palladion/render/source/package.h"
@@ -202,8 +203,61 @@ std::vector<std::int64_t> beats_of(const schema::ScenePackage& p) {
 
 }  // namespace
 
+std::string loop_only(const schema::ScenePackage& package) {
+  const auto* nodes = package.composition() ? package.composition()->nodes() : nullptr;
+  const auto it = [&](std::uint32_t i, const std::string& does) {
+    const schema::Node& n = *nodes->Get(i);
+    return "node " + std::to_string(i) + (n.key() ? " ('" + n.key()->str().substr(0, 60) + "')" : "") + does +
+           ", which only the frame loop draws";
+  };
+  const std::string fades = " fades what it holds as one picture";
+  const auto is_one = [](const schema::Property& p) {  // and makes no group (ir::isolates)
+    const auto* c = p.value_as_Constant();
+    return c && c->values() && c->values()->size() == 1 && c->values()->Get(0) == 1;
+  };
+  for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
+    const schema::Node& n = *nodes->Get(i);
+    if (n.blend() != schema::BlendMode::Normal) return it(i, std::string(" blends by ") + schema::EnumNameBlendMode(n.blend()));
+    if (n.part() != schema::Part::Content || n.isolate()) return it(i, " is of a group that shows as one picture");
+    if (const auto* p = n.kind_as_Path2D(); p && (p->fill_paint() || p->stroke_paint()))
+      return it(i, " is painted by a gradient or a picture");
+    if (n.properties())
+      for (const schema::Property* p : *n.properties())
+        if (p->id() == schema::PropertyId::LayerOpacity && !is_one(*p)) return it(i, fades);
+  }
+  if (const auto* tracks = nodes ? package.composition()->tracks() : nullptr)
+    for (const schema::Track* t : *tracks)
+      if (t->property() == schema::PropertyId::LayerOpacity && t->node() < nodes->size()) return it(t->node(), fades);
+  return {};
+}
+
+std::string lamp_that_casts(const schema::ScenePackage& package) {
+  const auto* nodes = package.composition() ? package.composition()->nodes() : nullptr;
+  std::string lamp;
+  bool surface = false;
+  for (std::uint32_t i = 0; nodes && i < nodes->size() && (lamp.empty() || !surface); ++i) {
+    const schema::Node& n = *nodes->Get(i);
+    surface |= n.kind_as_Surface() != nullptr;
+    const schema::Light* l = n.kind_as_Light();
+    if (!l || !lamp.empty()) continue;
+    const bool sun = l->kind() == schema::LightKind::Directional, lamps = sun || l->kind() == schema::LightKind::Rectangle;
+    const char* what = !lamps                ? " is light from all round, darker where things stand in its way"
+                       : l->casts_shadows() ? " is a lamp that casts shadows"
+                       : sun && l->angular_size() != 0 && l->angular_size() != ir::kSunAngularSize ? " is a sun of a stated width" : nullptr;
+    if (what) lamp = "node " + std::to_string(i) + (n.key() ? " ('" + n.key()->str().substr(0, 60) + "')" : "") + what;
+  }
+  return surface ? lamp : "";
+}
+
+std::string the_loops_alone(const PackageFacts& f, const std::function<bool()>& traces_rays) {
+  if (!f.loop_only.empty() || f.casts.empty() || !traces_rays()) return f.loop_only;
+  return f.casts + ", which only the frame loop draws";
+}
+
 PackageFacts facts_of(const dl::PackageFrames& package) {
-  const PackageFacts out{package.frame_count(), package.frame_size(), rate_of(package), beats_of(*package.container().package())};
+  const schema::ScenePackage& scene = *package.container().package();
+  const PackageFacts out{package.frame_count(), package.frame_size(), rate_of(package), beats_of(scene), loop_only(scene),
+                         lamp_that_casts(scene)};
   const ir::Hash hash = package.container().package_hash;
   Facts& f = facts();
   std::lock_guard lock(f.m);

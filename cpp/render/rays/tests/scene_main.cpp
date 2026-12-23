@@ -6,6 +6,8 @@
 //       Consecutive frames from the middle: what each pass of the scene's nodes takes, meshes read and all else built for
 //       every frame, and the CPU's part: which draws cast and where, their key, and the stream's bytes. A picture of a ray to
 //       the scene and one on to a light follows each, timed too.
+//   pld-scene-rays fresh PACKAGE STEPS FRAMES ...
+//       As `time`, with every structure built in every frame, as in one where what stands together changes.
 //
 // STEPS is the shutter's. One JSON object on standard output, times in milliseconds (medians).
 #include <chrono>
@@ -110,7 +112,7 @@ void time(World& w, const Opened& o) {
   const std::int64_t duration = o.workers->scene->duration(), from = duration / 2;
   w.change = [](InstanceContext& c) { c.time_each_dispatch = true; };
   // Meshes stay from frame to frame. What a frame moves is another in every one, which nobody would keep.
-  w.resolver.policy = [](const ProductRequest& r) { return r.label.starts_with(kPartForm) ? Answer::Publish : Answer::Keep; };
+  w.resolver.policy = [](const ProductRequest& r) { return r.label.starts_with(kPartForm) && asked.mode != "fresh" ? Answer::Publish : Answer::Keep; };
   w.ask->width = asked.width, w.ask->height = asked.height;
   std::map<std::string, std::vector<double>> took;
   std::vector<double> cast, key, prepared, recorded;

@@ -20,6 +20,24 @@ inline bool square_sides(const Mat4& m) {
   return along * along <= 1e-12 * x * y;
 }
 
+/// An automatic fill's colour is chosen, not only found. Its amount is what surfaces of the scene's mean colour send on, but
+/// of at least this luminance: among dark things what no lamp reaches would be black.
+inline constexpr double kFillLeast = .35;
+/// And of the hue which that light has, only so much: the rest is white, which reads as a cool shade under a warm sun, where
+/// the lamps' and the surfaces' own hue twice over would take every shade's colour away.
+inline constexpr double kFillHue = .25;
+
+/// What surfaces of a mean colour send on of the light that falls on them, as an automatic fill has it.
+inline std::array<double, 3> sent_on(std::array<double, 3> color, const std::array<double, 3>& falls) {
+  const auto luminance = [](const std::array<double, 3>& v) { return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]; };
+  const double bright = luminance(color);
+  std::array<double, 3> sent{};
+  for (std::size_t k = 0; k < 3; ++k) sent[k] = (bright <= 0 ? kFillLeast : bright < kFillLeast ? color[k] * (kFillLeast / bright) : color[k]) * falls[k];
+  const double all = luminance(sent);
+  for (double& v : sent) v = all + (v - all) * kFillHue;
+  return sent;
+}
+
 struct FrameLight {
   struct Lamp {
     std::uint32_t node = 0;
@@ -80,10 +98,10 @@ class LightSteps {
       if (p.light == Kind::Fill && p.surfaces.automatic) {
         // What the surfaces send on: a sun gives its lux to what faces it and a quarter of it to all sides evenly, a
         // panel's lumens land on the surfaces' whole area.
-        for (std::size_t k = 0; k < 3; ++k) {
-          const double falls = suns[k] / 4 + (p.surfaces.area > 0 ? panels[k] / p.surfaces.area : 0);
-          fill[k] = fill[k] + p.surfaces.color[k] * falls * scale / std::numbers::pi;
-        }
+        std::array<double, 3> falls{};
+        for (std::size_t k = 0; k < 3; ++k) falls[k] = suns[k] / 4 + (p.surfaces.area > 0 ? panels[k] / p.surfaces.area : 0);
+        const auto sent = sent_on(p.surfaces.color, falls);
+        for (std::size_t k = 0; k < 3; ++k) fill[k] = fill[k] + sent[k] * scale / std::numbers::pi;
       } else if (p.light == Kind::Fill) {
         add(fill, P::LightColor);
       } else {

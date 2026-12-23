@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "palladion/render/exprnodes/layout.h"
@@ -14,14 +15,14 @@
 namespace palladion::render::view3d {
 
 inline constexpr std::uint32_t kMaxLights = 8;
-inline constexpr std::uint32_t kFlagTranslucent = 1, kFlagDisplay = 2;
+inline constexpr std::uint32_t kFlagTranslucent = 1, kFlagDisplay = 2, kFlagGlass = 4;
 
 // Shader records. The band and pool fields not known until recording are zero.
 struct StepUniforms {
   float camPos[4];
   float camBack[4];
-  float env[4];
-  float lightDir[kMaxLights][4];
+  float env[4];                   // the light from all round with nothing in its way (ir::OpenLight): its level
+  float lightDir[kMaxLights][4];  // and, in the first three's fourth numbers, its slope
   float lightE[kMaxLights][4];
   float background[4];
   std::uint32_t size[4];
@@ -40,9 +41,17 @@ struct SurfaceCamera {
   float down[3], pixel;
 };
 static_assert(sizeof(SurfaceCamera) == 64);
-SurfaceCamera surface_camera(const scene::CameraStep&, std::uint32_t width, std::uint32_t height);
+// `width`, `height`: the frame's; with `margin` px more on each side, from whose corner pixels then count (surfaces.h's
+// kWideSurfaces).
+SurfaceCamera surface_camera(const scene::CameraStep&, std::uint32_t width, std::uint32_t height, std::uint32_t margin = 0);
 // The raster's depth at such a depth d: x + y / d in perspective, x + y * d else.
 std::array<float, 2> raster_depth(const scene::CameraStep&);
+
+// The light from all round at a step, pre-exposed: lit.slang's. The fourth of each is 0.
+struct AroundLight {
+  float overhead[4], horizon[4], ground[4], fill[4];
+};
+static_assert(sizeof(AroundLight) == 64);
 
 struct DrawRecord {
   float mvp[16];
@@ -71,6 +80,8 @@ struct PreparedView {
   // One a step; and one more, with the mean of the steps' light, where nothing but light changes and it only dims
   // (scene::only_dims): engine.view3d's step selector then takes steps3d as well.
   std::vector<StepUniforms> steps;
+  // As many where the frame says how much light arrives from all round (scene::Around), else none.
+  std::vector<AroundLight> around;
   // Per entry of `steps`: every mesh and card draw, every card's depth plane, each visible glyph's map, then the colours of the
   // surfaces coloured by value, each list once.
   std::uint32_t record_count = 0;

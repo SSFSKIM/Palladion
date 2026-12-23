@@ -20,6 +20,7 @@ class OutlineStore;
 namespace bin { class PathStore; }
 }  // namespace palladion::render::coverage2d
 namespace palladion::render::exprnodes { class Package; }
+namespace palladion::render::sky { struct KeptViews; }
 
 namespace palladion::render::source {
 
@@ -59,6 +60,10 @@ struct OverlayStores {
   std::shared_ptr<coverage2d::bin::PathStore> paths;
   static OverlayStores make();
 };
+
+// Opens the refusal of a frame whose lamps cast shadows, by a source that cannot draw them. Whoever draws it another way
+// says so with the picture.
+inline constexpr char kNoShadows[] = "SHADOWS_NEED_RAYS";
 
 // Supply the same frozen registry and resolved preset as the EngineJob.
 // The store is the engine's (loop::Engine::residents), so the engine is made
@@ -104,6 +109,7 @@ class PackageSource final : public loop::JobSource {
   std::shared_ptr<coverage2d::OutlineStore> outlines_;
   std::shared_ptr<coverage2d::CpuReuse> reuse_;
   std::shared_ptr<coverage2d::bin::PathStore> paths_;
+  const std::shared_ptr<sky::KeptViews> key_views_;  // the last ones' data
 };
 
 }  // namespace palladion::render::source

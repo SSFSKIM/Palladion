@@ -4,11 +4,16 @@
 // sun with its width; so even with no shadow its pictures are not engine.view3d's to the bit, and it is a kind of its own.
 //
 //   inputs   the scene's surfaces given as a formula, as engine.view3d has them; engine.surfaces' product for the same view
-//            and step; the products that hold lamps' shares, in order, or none
+//            and step; the products that hold lamps' shares, in order, or none; and how much of the light from all round
+//            arrives (cpp/render/sky), or nothing, where nothing is in its way. Then the same of the nearest transparent
+//            surfaces, or nothing: engine.surfaces.front's products, those that fade before those of glass, where the frame
+//            has them (FrameData::front); the products of lamps' shares made from the first, then from the second; and of
+//            the light from all round, one each
 //   params   engine.view3d's
 //   product  engine.view3d's, in the same forms, so whatever reads a stored view reads this one
 //
-// Transparent surfaces and cards lie over it as over engine.view3d's view, and are lit without shadow.
+// Transparent surfaces and cards lie over it as over engine.view3d's view, lit by the same functions. All the light arrives
+// at a card, and at a transparent surface that the last three ports say nothing of: one behind another of its class.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -27,6 +32,12 @@ inline constexpr char kLit[] = "engine.lit3d";
 ///   rest   words    the other surfaces', by Surface::index
 inline constexpr char kLampSharesForm[] = "lamp_shares.v1";
 enum LampSharesComponent : std::uint32_t { LampSharesLight, LampSharesRest };
+/// How much of the light from all round arrives (cpp/render/sky; shaders/sky/parts.slang): four halves a surface, of the
+/// light from overhead, from the horizon and from the ground, and of a fill's.
+///   light  RGBA16Float  a pixel's first surface; where it shows nothing, nothing
+///   rest   8 bytes      the other surfaces', by Surface::index
+inline constexpr char kAroundForm[] = "around.v1";
+enum AroundComponent : std::uint32_t { AroundLightPart, AroundRest };
 inline constexpr std::uint32_t kNodeLamps = 3, kMostNodes = 3;  // lamps a node, nodes a frame
 /// arrives.slang's.
 struct LampShares {
@@ -41,12 +52,21 @@ static_assert(sizeof(LampShares) == 56);
 
 /// The lamps of a frame that cast and give light, by their places in Scene3::lamps, ascending.
 std::vector<std::uint32_t> casting_lamps(const scene::Scene3&);
+/// Whether a frame has a rectangle; and whether it has any lamp that engine.lit3d alone draws, shadows aside: one, or a sun
+/// of a stated width, whose highlight is as wide.
+bool has_panel(const scene::Scene3&);
+bool needs_lit(const scene::Scene3&);
 /// LampShares::where, for products that hold casting_lamps in order, kNodeLamps each.
 std::uint32_t shares_where(const scene::Scene3&);
 
-/// The kind; after register_surfaces_kind.
+/// engine.lit3d's opaque part alone, of kWideSurfaces and of shares made from it, in the same form and on the
+/// surfaces' raster, as data that a reader looks up where it likes. Transparent surfaces and cards are not in it. It has
+/// one more parameter, last: the step whose lamps and sky light it, which may be another than the camera's.
+inline constexpr char kWideLit[] = "engine.lit3d.wide";
+
+/// The kinds; after register_surfaces_kind.
 void register_lit_kind(graph::Registry&);
-/// Its implementations, for Vulkan alone, as register_view3d's.
+/// Their implementations, for Vulkan alone, as register_view3d's.
 void register_lit(graph::Registry&, ViewStorage storage = ViewStorage::Stored, TileResolve tiles = TileResolve::PerFrame);
 
 }  // namespace palladion::render::view3d

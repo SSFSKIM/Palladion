@@ -131,8 +131,12 @@ struct Scene {
   bool overlay = false, translucent = false, empty = false, hills = false;
   bool back = false;     // a lit surface with two sides, seen from behind
   bool formula = false;  // three rings, two of them the same surface in two places
+  bool glass = false;    // lit transparent things through the opaque ones, and before them two that no light is asked for
   float camera = 0;  // where the camera is on its way
   U steps = 1;
+  float fov = .9f;
+  bool lamp_goes = false;           // the first lamp turns, and it and the sky brighten from step to step
+  U camera_step = 0, lamp_step = 0;  // what the first step shows
 };
 
 /// Lit and display-referred draws over one another, some mirrored, behind and past the frame's edge, over a background
@@ -144,13 +148,27 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
   v.frame_size = {8.f * float(width) / float(height), 8.f};
   for (U k = 0; k < scene.steps; ++k)
     v.steps.push_back({{std::cos(scene.camera), 0, std::sin(scene.camera), 0, 0, 1, 0, 0, -std::sin(scene.camera), 0,
-                        std::cos(scene.camera), 0, .01f * float(k) + 3.7f * scene.camera, scene.camera, -9, 1}, schema::Projection::Perspective, .9f, 0, .1f, 100.f});
+                        std::cos(scene.camera), 0, .01f * float(k + scene.camera_step) + 3.7f * scene.camera, scene.camera, -9, 1}, schema::Projection::Perspective, scene.fov, 0, .1f, 100.f});
   b.view(v);
-  b.light({{-.3f, -.5f, -1}, {1, .9f, .8f}, 3});
+  if (!scene.lamp_goes) {
+    b.light({{-.3f, -.5f, -1}, {1, .9f, .8f}, 3});
+  } else {
+    std::vector<scene::LampValue> goes;
+    for (U k = 0; k < scene.steps; ++k) goes.push_back({{-.3f + .3f * float(k + scene.lamp_step), -.5f, -1}, {}, {1, .9f, .8f}, 3 + float(k + scene.lamp_step)});
+    scene::Lamp lamp;
+    lamp.value = scene::Within<scene::LampValue>::of(goes);
+    b.lamp(lamp);
+    std::vector<scene::SkyValue> sky;
+    for (U k = 0; k < scene.steps; ++k) {
+      const float e = .05f + .1f * float(k + scene.lamp_step);
+      sky.push_back({{e, e, e}, {e, e, e}, {e, e, e}});
+    }
+    b.sky(scene::Within<scene::SkyValue>::of(sky));
+  }
   b.light({{1, .2f, -.4f}, {.3f, .5f, 1}, 40});  // far past white
-  b.environment({.05f, .06f, .08f});
+  if (!scene.lamp_goes) b.environment({.05f, .06f, .08f});
   const auto put = [&](const ir::Hash& mesh, float x, float y, float z, float size, float turn, bool lit, scene::Vec4 colour,
-                       float mirror = 1, bool translucent = false) {
+                       float mirror = 1, bool translucent = false, bool glass = false) {
     scene::Draw3 d;
     const float c = std::cos(turn) * size, s = std::sin(turn) * size;
     d.mesh = mesh;
@@ -158,7 +176,7 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
     d.domain = lit ? schema::RadiometricDomain::SceneReferred : schema::RadiometricDomain::DisplayReferred;
     d.material = {colour, lit ? .3f : 0.f, .45f, {}};
     d.double_sided = mesh == meshes.fan;
-    d.translucent = translucent;
+    d.translucent = translucent, d.glass = glass;
     d.entity = U(1 + x * 7 + 50);
     b.draw3(d);
   };
@@ -194,6 +212,14 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
       b.draw3(d);
     }
   if (scene.translucent) put(meshes.cube, 0, 0, 2.f, .8f, .3f, true, {.5f, .5f, .5f, .4f}, 1, true);
+  if (scene.glass) {
+    put(meshes.hills, -.1f, .2f, .3f, 3.6f, .9f, true, {.3f, .6f, .8f, .35f}, 1, true);
+    put(meshes.cube, .4f, .5f, 1.1f, 1.3f, .7f, true, {.7f, .4f, .3f, .5f}, -1, true, true);
+    put(meshes.fan, -.6f, -.3f, 1.9f, 2.2f, .4f, true, {.5f, .6f, .3f, 1}, 1, true);
+    put(meshes.cube, -1.4f, -.7f, 1.6f, 1.5f, 1.2f, true, {.3f, .5f, .6f, .2f}, 1, true, true);
+    put(meshes.cube, 0, 0, 3.f, 1.6f, .3f, false, {.5f, .5f, .5f, .4f}, 1, true);  // has its light
+    put(meshes.cube, 0, 0, 3.5f, 1.4f, .3f, true, {.5f, .5f, .5f, 0}, 1, true);    // not to be seen
+  }
   if (scene.overlay)
     for (U k = 0; k < scene.steps; ++k) b.overlay_step({scene::Draw2{}});
   return b.finish();

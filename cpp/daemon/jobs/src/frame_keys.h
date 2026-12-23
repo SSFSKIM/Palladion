@@ -1,6 +1,7 @@
 // What the frames of a scene show, by its descriptions (scene/description.h), and what the daemon remembers of a package
 // it has planned. For chunks.cpp on both paths, and for pictures_loop.cpp.
 #pragma once
+#include <functional>
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -50,9 +51,25 @@ struct PackageFacts {
   std::array<double, 2> frame_size = {};
   std::array<std::int64_t, 2> rate = {};  // as the package has it (rate_of)
   std::vector<std::int64_t> beats = {};   // the frames where one starts or ends
+  std::string loop_only = {};             // what it holds that only the frame loop draws (loop_only below); "": nothing
+  std::string casts = {};                 // the first lamp that shows less without shadows (lamp_that_casts below); "": none
 };
 PackageFacts facts_of(const dl::PackageFrames&);
 std::optional<PackageFacts> facts_of(const ir::Hash& package);  // one of the last few thousand
+// The first thing in a package that the frame loop draws and the present renderer refuses, as "node 3 ('sky') is painted by a
+// gradient or a picture, which only the frame loop draws"; "" where there is none. It chooses the renderer where nobody named
+// one and refuses nothing: it asks no frame, and the present renderer still draws the frames that show no such thing. What the
+// loop refuses of such a package is handed on to the present renderer.
+std::string loop_only(const schema::ScenePackage&);
+// The first light of a package with a surface to light that shows less without rays: a lamp that casts, as "node 3 ('sun') is
+// a lamp that casts shadows", or a sun of a stated width, whose highlight is as wide where shadows are drawn, and a point's
+// elsewhere; or a sky, an environment or a fill, which arrives whole everywhere where nothing can be asked what it blocks.
+std::string lamp_that_casts(const schema::ScenePackage&);
+// Of what a package is the loop's alone here, "" where it is not. The one place that decides it for shadows, which the loop
+// draws only on a device that traces rays, and `traces_rays` is asked only of a package that has some. There the loop draws
+// it by default on every platform, and what it refuses of it stops: the present renderer would leave the shadows out. Any
+// other device draws the package without its shadows, whoever draws it, and the job says so (tell_shadows).
+std::string the_loops_alone(const PackageFacts&, const std::function<bool()>& traces_rays);
 
 struct PlannedFrames {
   std::vector<ir::Hash> keys;  // of every frame (Shown::key)

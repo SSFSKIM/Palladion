@@ -124,6 +124,7 @@ LoopGpu& loop_gpu(const std::filesystem::path& cache_root) {
   if (const std::string mb = setting("PALLADION_LOOP_FRAMES_MB"); !mb.empty())
     o.budgets.frame = std::max<std::uint64_t>(1, std::strtoull(mb.c_str(), nullptr, 10)) << 20;
   o.pipelineCache = pipelines_folder(cache_root);
+  o.rays = true;  // where it has them
   // In bytes; also for the checks (cpp/media/tests/loop_check.py): a package whose meshes do not fit.
   o.budgets.resident = std::strtoull(setting("PALLADION_RESIDENT_LIMIT").c_str(), nullptr, 10);
   std::string why;
@@ -142,6 +143,22 @@ LoopGpu& loop_gpu(const std::filesystem::path& cache_root) {
   return g;
 }
 
+}  // namespace
+
+bool loop_traces_rays([[maybe_unused]] const std::filesystem::path& cache_root) {
+#ifdef __APPLE__
+  return false;
+#else
+  try {
+    return loop_gpu(cache_root).device->facts().rays.enabled;
+  } catch (const JobError&) {  // no device: the present renderer draws, or says why not
+    return false;
+  }
+#endif
+}
+
+namespace {
+
 // The request's 2D function, by its name in make_registry's Parts.
 std::string overlay_of(const W::RenderSettings* s) {
   const std::string asked = overlay_name(s);
@@ -158,6 +175,7 @@ Drawing& drawing_of(LoopGpu& g, const std::string& overlay) {
                    render::coverage2d::kGroup + "\" is N5's, which unset is too, and \"" + ipc::kTodaysOverlay + "\" today's");
   source::Parts parts;
   parts.overlay = overlay;
+  parts.rays = g.device->facts().rays.enabled;
   if (loop_parts_edit()) loop_parts_edit()(parts);
   Drawing d;
   d.registry = source::make_registry(g.device->deviceClass(), parts);
@@ -189,16 +207,26 @@ Drawing::Pipelines pipelines_for(LoopGpu& g, Drawing& by, const std::shared_ptr<
   if (const auto it = by.pipelines.find(groups);
       it != by.pipelines.end() && (it->second.wait_for(0s) != std::future_status::ready || made_by(it->second)))
     return it->second;
-  std::shared_ptr<const graph::Pipelines> base;  // another preset's, for what both use
-  for (const auto& [_, other] : by.pipelines)
-    if (!base) base = made_by(other);
-  return by.pipelines[groups] = std::async(std::launch::async, [&g, plain = by.plain, preset, base] {
+  // Another preset's, for what both use. One that is under way is waited for: most of a preset's pipelines are the others' too.
+  std::shared_ptr<const graph::Pipelines> base;
+  Drawing::Pipelines under_way;
+  for (const auto& [_, other] : by.pipelines) {
+    if (other.wait_for(0s) != std::future_status::ready) under_way = other;
+    else if (!base) base = made_by(other);
+  }
+  if (base) under_way = {};
+  return by.pipelines[groups] = std::async(std::launch::async, [&g, plain = by.plain, preset, base, under_way]() mutable {
     const auto start = std::chrono::steady_clock::now();
+    if (under_way.valid()) try {
+        base = under_way.get();
+      } catch (const std::exception&) {  // which is its own request's to meet
+      }
     const std::uint64_t before = g.device->errorCount();
     try {
       auto made = source::warm_pipelines(*plain, *preset, *g.device, base.get());
-      std::fprintf(stderr, "palladiond: the frame loop's %zu pipelines were ready in %.2f s, %zu of them made\n", made->size(),
-                   seconds_since(start), made->created());
+      std::fprintf(stderr, "palladiond: the frame loop's %zu pipelines were ready in %.2f s, %zu of them made: %s, formulas by %s\n",
+                   made->size(), seconds_since(start), made->created(), std::string(preset->group("engine.overlay2d")).c_str(),
+                   schema::EnumNameExprEvaluator(preset->table.settings->expr_evaluator));
       tell_errors(*g.device, before);
       if (!g.kept_in.empty() && !g.device->savePipelines())
         std::fprintf(stderr, "palladiond: the pipelines could not be kept in %s\n", g.kept_in.c_str());
@@ -340,9 +368,18 @@ void Running::refuse_failure(loop::JobId id) const {
   throw JobError(engine.failureText(id));
 }
 
+namespace {
+template <class T>
+T& timed(Laps* laps, const char* part, T& made) {
+  if (laps) (*laps)(part);
+  return made;
+}
+}  // namespace
+
 LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::RenderSettings* settings, For what, Laps* laps)
-    : q(request), job(name), g(loop_gpu(q.roots.cache)), in(g.presence, what), drawing(drawing_of(g, overlay_of(settings))),
-      settings_(settings), laps_(laps), errors_(g.device->errorCount()) {
+    : q(request), job(name), g(timed(laps, "device", loop_gpu(q.roots.cache))), in(g.presence, what),
+      drawing(timed(laps, "registry", drawing_of(g, overlay_of(settings)))), settings_(settings), laps_(laps),
+      errors_(g.device->errorCount()) {
   preset = preset_on(*drawing.plain);
   if (const std::string overlay = overlay_of(settings); preset->group("engine.overlay2d") != overlay)
     throw LoopRefusal("preset " + preset_name(settings) + " does not draw with the 2D function " + overlay);
@@ -368,6 +405,19 @@ std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph:
   } catch (const std::runtime_error& e) {
     throw LoopRefusal("preset " + named + ": " + e.what());
   }
+}
+
+void open_ahead(const std::filesystem::path& cache_root, std::string_view build_id) {
+  if (ipc::frame_path_from_env() != ipc::FramePath::Loop && (!ipc::kLoopByDefault || ipc::renderer_from_env() == "present")) return;
+  end_at_once();  // the daemon may end while a driver's library is still being opened
+  std::thread([roots = Roots{.cache = cache_root}, id = std::string(build_id)] {
+    try {
+      const JobRequest q{"the first job", roots, {}, {}, id};
+      LoopRequest(q, "the first job", nullptr, LoopRequest::For::Pictures).warm();
+    } catch (const std::exception&) {
+    }
+    end_at_once(false);  // a device that is open has said so for itself
+  }).detach();
 }
 
 void LoopRequest::warm() { pipelines_for(g, drawing, preset); }

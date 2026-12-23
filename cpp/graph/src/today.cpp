@@ -135,12 +135,36 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   for (const scene::Draw3& draw : s3.draws)
     if (draw.kind == scene::Draw3::Kind::Kernel && draw.kernel.u_samples && draw.kernel.v_samples)
       surfaces.push_back(Input::of(b.add(kExprSurface, expr_surface_params(draw.kernel))));
-  const bool pair = roots.two_views && !roots.ids && steps3 >= 4 && steps3 % 4 == 0 && d.overlay.size() <= 1;
+  const bool pair = roots.two_views && !roots.ids && steps3 >= 4 && steps3 % 4 == 0 && d.overlay.size() <= 1 && !roots.lit;
   if (has3d && !pair)
     for (std::size_t k = 0; k < steps3; ++k) {
       const Params what{Value::of(view.hash), Value::of(s3.hash), Value::u32(std::uint32_t(lamps_alone ? light : steps3 == 1 ? 0 : k))};
-      if (!roots.lit) v3[k] = b.add("engine.view3d", what, {surfaces});
-      else v3[k] = b.add("engine.lit3d", what, {surfaces, {Input::of(b.add("engine.surfaces", what, {surfaces}))}, {}});
+      if (!roots.lit) {
+        v3[k] = b.add("engine.view3d", what, {surfaces});
+        continue;
+      }
+      // How much of each light arrives at the surfaces of a product.
+      const auto arrives = [&](NodeRef seen, float opacity, std::vector<Input>& shares, std::vector<Input>& around) {
+        const std::uint32_t step = steps3 == 1 ? 0 : std::uint32_t(k);
+        if (roots.shares)
+          for (const NodeRef n : roots.shares(b, seen, step, lamps_alone, opacity)) shares.push_back(Input::of(n));
+        if (roots.around)
+          if (const auto n = roots.around(b, seen, step, lamps_alone, opacity)) around.push_back(Input::of(*n));
+      };
+      const NodeRef seen = b.add("engine.surfaces", what, {surfaces});
+      std::vector<Input> shares, around, front, front_shares, front_around;
+      arrives(seen, 1, shares, around);
+      for (const bool glass : {false, true}) {
+        float opacity = 0;
+        for (const scene::Draw3& d : s3.draws)
+          if (d.translucent && d.glass == glass && d.domain == schema::RadiometricDomain::SceneReferred) opacity = std::max(opacity, d.material.base_color[3]);
+        if ((shares.empty() && around.empty()) || !(opacity > 0)) continue;
+        Params of = what;
+        of.push_back(Value::u32(glass));
+        front.push_back(Input::of(b.add("engine.surfaces.front", std::move(of), {surfaces})));
+        arrives(front.back().node, opacity, front_shares, front_around);
+      }
+      v3[k] = b.add("engine.lit3d", what, {surfaces, {Input::of(seen)}, std::move(shares), std::move(around), std::move(front), std::move(front_shares), std::move(front_around)});
     }
 
   // The overlay: one node per step with draws (equal hashes become one node).

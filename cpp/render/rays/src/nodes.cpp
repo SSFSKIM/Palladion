@@ -108,18 +108,22 @@ namespace mesh {
 enum Pass : std::uint32_t { Build, Compact, Measure, Room };
 enum Slot : std::uint32_t { Scratch, Whole, Size, Said };
 
-gpu::StructureDesc description(const FrameData::Mesh& m, const Node& n, bool published) {
+gpu::StructureDesc description(std::span<const FrameData::Mesh> meshes, const Node& n, bool compact) {
   gpu::StructureDesc d;
-  gpu::TriangleDesc t;
-  t.vertices = std::uint32_t(m.index_offset / 24);
-  t.triangles = m.index_count / 3;
-  t.stride = 24;
-  t.opaque = n.params[1].u != 0;
-  d.triangles = {t};
-  d.compact = published;
+  d.triangles.reserve(meshes.size());
+  for (const FrameData::Mesh& m : meshes) {
+    gpu::TriangleDesc t;
+    t.vertices = std::uint32_t(m.index_offset / 24);
+    t.triangles = m.index_count / 3;
+    t.stride = 24;
+    t.opaque = n.params[1].u != 0;
+    d.triangles.push_back(t);
+  }
+  d.compact = compact;
   return d;
 }
 
+// `published`: and of one mesh, whose structure is found compact. Several are as built.
 Fragment plan(bool published) {
   Fragment f;
   f.slots = {scratch()};
@@ -158,7 +162,7 @@ Way way(const gpu::Device* device, const FrameData& data, const Node& node, cons
         std::span<const std::optional<std::uint64_t>> learned, std::uint64_t laid = 0) {
   const bool published = !f.capacities.empty();
   Way w;
-  w.desc = description(data.mesh(node.params[0].hash), node, published);
+  w.desc = description(data.meshes(node.params[0].hash), node, published);
   w.z = measured(device, w.desc);
   const std::uint64_t whole = up(w.z.structure, 256);
   w.bytes = whole, w.room = kSettled;
@@ -191,8 +195,8 @@ void record(RecordContext& c) {
   const Node& node = *c.nodes[0];
   const bool published = c.sizes.slots.size() > 1;
   const std::uint64_t laid = c.sizes.output_bytes[0][0];
-  const FrameData::Mesh& m = data.mesh(node.params[0].hash);
-  const gpu::StructureDesc desc = description(m, node, published);
+  const std::span<const FrameData::Mesh> meshes = data.meshes(node.params[0].hash);
+  const gpu::StructureDesc desc = description(meshes, node, published);
   const std::uint64_t whole = up(c.device.structureSizes(desc).structure, 256);
   const bool compact = published && c.sizes.slots[Whole] >= whole;
   if (c.template_index == Room) {
@@ -205,15 +209,21 @@ void record(RecordContext& c) {
   switch (c.template_index) {
     case Build: {
       gpu::BottomBuild b;
-      gpu::TriangleData t;
-      const gpu::Pin pin = data.residents->pin(c, m.place);
-      t.vertices = gpu::BuildSource::pinned(pin);
-      t.indices = gpu::BuildSource::pinned(pin, m.index_offset);
+      std::vector<gpu::TriangleData> triangles;
+      triangles.reserve(meshes.size());
+      bool ok = true;
+      for (const FrameData::Mesh& m : meshes) {
+        const gpu::Pin pin = data.residents->pin(c, m.place);
+        gpu::TriangleData& t = triangles.emplace_back();
+        t.vertices = gpu::BuildSource::pinned(pin);
+        t.indices = gpu::BuildSource::pinned(pin, m.index_offset);
+        ok = ok && pin.ok();
+      }
       b.desc = &desc;
-      b.triangles = {&t, 1};
+      b.triangles = triangles;
       b.into = {compact ? at(2) : at(1), 0, compact ? whole : laid};
       b.scratch = at(0);
-      if (pin.ok()) e->buildBottom({&b, 1});
+      if (ok) e->buildBottom({&b, 1});
       break;
     }
     case Compact:
@@ -409,7 +419,7 @@ Fragment plan(const NodeShape& n, const PlanContext& pc) {
 
 Sizes sizes(const SizeContext& c) {
   return sized([&](Sizes& s) {
-    const Casters& k = *data_of(c.frame).casters;
+    const Casters& k = data_of(c.frame).casters(c.nodes[0]->params[0].hash);
     const gpu::StructureSizes z = measured(c.device, description(*c.nodes[0]));
     if (k.placed.size() != c.nodes[0]->params[1].u || k.parts.size() != c.nodes[0]->inputs[0].size())
       throw std::invalid_argument("rays: the frame's casters are not the node's");
@@ -425,12 +435,12 @@ std::vector<std::vector<std::uint64_t>> outputs(const SizeContext& c) {
 }
 
 void cpu(const CpuContext& c) {
-  const Casters& k = *data_of(c.frame).casters;
+  const Casters& k = data_of(c.frame).casters(c.nodes[0]->params[0].hash);
   std::memcpy(c.stream[PlacedAt].data(), k.placed.data(), k.placed.size() * sizeof(Placed));
 }
 
 void record(RecordContext& c) {
-  const Casters& k = *data_of(c.frame).casters;
+  const Casters& k = data_of(c.frame).casters(c.nodes[0]->params[0].hash);
   gpu::PassEncoder* e = c.open();
   if (!e) return;
   const auto at = [&](std::uint32_t t) { return c.uses[t].at(0); };
@@ -507,7 +517,7 @@ void register_rays(Registry& r) {
     i.kind = kMeshRays, i.id = "mesh_rays";
     i.forms = {kPartForm, "", {}};
     i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) { return mesh::plan(false); };
-    i.exec.plan_published = [](std::span<const NodeShape>, const PlanContext&) { return mesh::plan(true); };
+    i.exec.plan_published = [](std::span<const NodeShape> s, const PlanContext&) { return mesh::plan(s[0].param("count")->u == 1); };
     i.exec.sizes = mesh::sizes, i.exec.outputs = mesh::outputs, i.exec.record = mesh::record, i.exec.judge = mesh::judge;
     add(r, std::move(i));
   }

@@ -1718,10 +1718,10 @@ bool Engine::keeps(const AttRt& a, Key key, const graph::ProductRequest& r, bool
   JobRt& j = *jobs_.at(a.job);
   JobRt::Picks& picks = j.picks[{a.stream, a.pos}];
   const auto pick = picks.keep.find(key);
-  const auto before = std::ranges::find(keptBefore_, key, &std::pair<Key, Where>::first);
-  const bool again = before != keptBefore_.end() && before->second != at;
+  const auto before = keptAt_.find(key);
+  const bool again = before != keptAt_.end() && before->second->second != at;
   if (again && pick == picks.keep.end()) {
-    const auto& [job, stream, pos] = before->second;
+    const auto& [job, stream, pos] = before->second->second;
     ++(jobs_.at(job)->described.contains({stream, pos}) ? j.keptAsks.live : j.keptAsks.gone);
   }
   bool keep = false;
@@ -1737,15 +1737,18 @@ bool Engine::keeps(const AttRt& a, Key key, const graph::ProductRequest& r, bool
   }
   picks.keep[key] = keep;
   if (keep) {
-    if (before != keptBefore_.end()) keptBefore_.erase(before);
-    keptBefore_.emplace_back(key, at);
+    if (before != keptAt_.end()) keptBefore_.erase(before->second);
+    keptAt_[key] = keptBefore_.emplace(keptBefore_.end(), key, at);
     trimKept();
   }
   return keep;
 }
 
 void Engine::trimKept() {
-  while (keptBefore_.size() > std::max(kKeptBefore, 2 * wants_.size())) keptBefore_.pop_front();
+  while (keptBefore_.size() > std::max(kKeptBefore, 2 * wants_.size())) {
+    keptAt_.erase(keptBefore_.front().first);
+    keptBefore_.pop_front();
+  }
 }
 
 void Engine::dropWants(JobRt& j, const Where& at) {
@@ -2691,6 +2694,11 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
         c.capacities = capacities_.get();
         c.render_epoch = j.job.renderEpoch;
         c.frame = ds.context ? ds.context->context() : nullptr;
+        if (!ds.others.empty())
+          c.node_frame = [&others = ds.others](const ir::Hash& node) -> const void* {
+            const auto it = others.find(node);
+            return it == others.end() ? nullptr : it->second->context();
+          };
         // frame_at stays unset: no neighbour context is built yet (S11), and a plan that needs one is refused below.
         c.pipelines = j.job.pipelines;
         c.device = &dev_;

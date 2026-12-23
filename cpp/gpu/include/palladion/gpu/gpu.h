@@ -1237,8 +1237,8 @@ struct ShaderEntry {
 struct ShaderModule {
     std::string id;  // the builder's name for it (a test names a module with no code by its own id)
     std::vector<uint8_t> spirv;  // Vulkan
-    // Metal: Metal Shading Language. The Metal backend compiles every module's text with math mode safe and
-    // invariance preserved, whatever noContract says. That Apple's offline compiler, given the same options, produces
+    // Metal: Metal Shading Language. The Metal backend compiles every module's text as Metal 3.0, with math mode safe
+    // and invariance preserved, whatever noContract says. That Apple's offline compiler, given the same options, produces
     // what the device's compiler does is not promised.
     std::string msl;
     std::vector<ShaderEntry> entries;

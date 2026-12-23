@@ -27,6 +27,23 @@ struct SkyValue {
   std::array<float, 3> overhead{}, horizon{}, ground{};
 };
 
+/// What all the light from all round is at a surface where nothing stands in its way, for the renderers that darken nothing:
+/// `level + up * slope`, with the surface's normal's z. The sky's part is what a surface that faces straight up or straight
+/// down gets, and a straight line between; a sky that is the same on all sides, and a fill, are the same for every surface.
+struct OpenLight {
+  std::array<double, 3> level{}, slope{};
+  static OpenLight of(const SkyValue& sky, const std::array<float, 3>& fill) {
+    OpenLight out;
+    for (std::size_t c = 0; c < 3; ++c) {
+      const double above = 2 / 3. * sky.overhead[c] + 1 / 3. * sky.horizon[c], below = sky.ground[c];
+      const bool even = sky.overhead[c] == sky.ground[c] && sky.horizon[c] == sky.ground[c];
+      out.level[c] = (even ? below : (above + below) / 2) + fill[c];
+      out.slope[c] = even ? 0 : (above - below) / 2;
+    }
+    return out;
+  }
+};
+
 template <class V>
 bool same_light(const V& a, const V& b) {
   static_assert(sizeof(V) % sizeof(float) == 0 && alignof(V) == alignof(float), "floats alone: no padding");

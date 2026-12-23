@@ -274,7 +274,12 @@ eval::Mat4 Writer::relative(const eval::Mat4& m) const {
 }
 
 void Writer::sections_at(const Scene& sc) {
-  for (Placed3& p : placed3_) p.per_step.push_back(mat4f(relative(world(at(sc, p.node), Reader::W9))));
+  for (Placed3& p : placed3_) {
+    const auto n = at(sc, p.node);
+    p.per_step.push_back(mat4f(relative(world(n, Reader::W9))));
+    for (int k = 0; k < 3; ++k)
+      p.box.min[k] = std::min(p.box.min[k], n.n.local_bounds.min[k]), p.box.max[k] = std::max(p.box.max[k], n.n.local_bounds.max[k]);
+  }
   for (Kernel3& kd : kernels3_) {
     const eval::KernelInfo& kn = prep(kd.node).kernel;
     std::vector<float> slice;
@@ -2781,6 +2786,7 @@ std::optional<Draw3> Writer::draw3d(std::uint32_t i) {
   }
   d.double_sided = p.double_sided;
   d.casts_shadows = p.casts_shadows && d.domain == S::RadiometricDomain::SceneReferred;
+  d.glass = d.translucent && d.domain == S::RadiometricDomain::SceneReferred && e_.never_opaque(i);
   return d;
 }
 

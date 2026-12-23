@@ -88,6 +88,10 @@ void tell_refusal(const std::string& why) {
   std::fprintf(stderr, "palladiond: FRAME_LOOP_REFUSED: the present renderer draws this video: %s\n", why.c_str());
 }
 
+// Whether a package's pictures by the present renderer would leave out shadows that the loop draws here. Then what the loop
+// refuses of it stops.
+bool stops(const ChunkAsk& a, const ChunkPackage& p) { return !p.facts.casts.empty() && loop_traces_rays(a.q.roots.cache); }
+
 // `stand_in`: whether the present renderer is asked where the loop refuses; else there is no path then.
 Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write, bool stand_in) {
   const std::string by = asked ? asked->str() : "";
@@ -102,8 +106,15 @@ Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write, bo
   Drawn out;
   const bool loop_alone = ipc::frame_path_from_env() == ipc::FramePath::Loop;
   const std::string overlay = overlay_name(a.settings);
-  // The frame cache is the present renderer's.
-  const bool by_loop = by == kLoop || loop_alone || (by.empty() && (deep || (ipc::kLoopByDefault && !cache_write)));
+  // The frame cache is the present renderer's. What only the loop draws goes to it on a Mac too, and of a film's shots those
+  // that hold it.
+  std::string only;
+  for (const ChunkPackage& p : a.packages)
+    if (by.empty() && only.empty()) only = the_loops_alone(p.facts, [&] { return loop_traces_rays(a.q.roots.cache); });
+  const bool needed = !only.empty();
+  const bool by_loop = by == kLoop || loop_alone || (by.empty() && (deep || needed || (ipc::kLoopByDefault && !cache_write)));
+  if (needed && by.empty() && !ipc::kLoopByDefault)
+    std::fprintf(stderr, "palladiond: the frame loop draws this video: %s\n", only.c_str());
   if (chosen_here) a.bits = a.sink == "hardware" && finished(a.settings) && (by_loop || kPresentStreamsTen) ? 10 : 8;
   out.may_shorten = chosen_here && a.bits == 10;
   if (by_loop) {
@@ -116,7 +127,7 @@ Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write, bo
       loop_makes_videos(true);
       return out;
     } catch (const LoopRefusal& e) {
-      if (!out.may_refuse) throw;
+      if (!out.may_refuse || std::ranges::any_of(a.packages, [&](const ChunkPackage& p) { return stops(a, p); })) throw;
       tell_refusal(out.refused = e.what());
       if (!stand_in) return out;
     }
@@ -173,6 +184,7 @@ JobReply chunk_plan_job(const JobRequest& q) {
   const std::vector<ChunkPackage> packages{*std::move(package)};
   const Drawn drawn = path_of({q, "chunk_plan", packages, r.settings(), sink, r.bits()}, r.renderer(), r.cache_write(), true);
   if (!drawn.refused.empty()) d.add(ir::code("FRAME_LOOP_REFUSED"), drawn.refused);
+  tell_shadows(q, facts, drawn.by == kLoop, d);
   const ChunkMaker& maker = drawn.path->maker();
   const media::VideoFormat& format = maker.format;
   PackagePlan all = planned(packages[0].file.hash, maker.shutter);
@@ -377,7 +389,7 @@ JobReply chunk_encode_job(const JobRequest& q) {
         std::fprintf(stderr, "palladiond: TEN_BITS_REFUSED: this video's samples have 8 bits: %s\n", e.what());
         return refused(e.what(), e.package, true);
       }
-      if (!drawn.may_refuse) throw;
+      if (!drawn.may_refuse || stops(asked, (*packages)[e.package])) throw;
       tell_refusal(e.what());
       keep_sources();
       return refused(e.what(), e.package);

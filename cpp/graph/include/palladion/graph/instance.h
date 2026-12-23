@@ -332,6 +332,9 @@ struct InstanceContext {
   /// extent is the preset's, as this frame's is). N4 supplies it (its worker describes the frames of its window; N1's
   /// description is random-access). Null: this frame's data for every node.
   std::function<const void*(std::int32_t offset)> frame_at;
+  /// The data of one node of this frame that is made from other data than the frame's own, by its hash (a key view, whose
+  /// camera is another; its own `sizes` must check it as the frame's is checked). Null, or null for a node: the frame's.
+  std::function<const void*(const ir::Hash& node)> node_frame;
   std::vector<std::shared_ptr<gpu::Surface>> surfaces;  // per output root into a surface form, in the plan's root order
   /// The warmed pipelines the instance is recorded with, which it holds (Pipelines: whoever holds the instance keeps it
   /// until every recording made from it is done, an Owner's `wait` on its last serial returned or its onDone run). A
