@@ -81,10 +81,20 @@ struct Casters {
   std::vector<Structure> structures;
   std::vector<Placed> placed;
   std::shared_ptr<const scene::FrameDescription> description;
-  /// Null where nothing casts. `steps`: the preset's shutter steps. `only`: a byte for each draw, 0 for one to leave out;
-  /// empty: none is.
+  /// Which draws. Without `blockers`, those that cast a shadow; with them, for light from all round, every one that is
+  /// opaque too, whatever it says of a lamp's shadow: a wall that casts none still keeps the sky out. And of these, where
+  /// `only` is not empty, those with a byte that is not 0 there. The structures of single meshes are the same nodes for all.
+  struct Choice {
+    bool blockers = false;
+    std::span<const std::uint8_t> only{};
+  };
+  static bool blocks(const scene::Draw3&, bool blockers);
+  /// Null where there are none. `steps`: the preset's shutter steps.
   static std::shared_ptr<const Casters> of(std::shared_ptr<const scene::FrameDescription>, std::uint32_t steps,
-                                           std::uint32_t moments = kMoments, std::span<const std::uint8_t> only = {});
+                                           std::uint32_t moments, const Choice&);
+  static std::shared_ptr<const Casters> of(std::shared_ptr<const scene::FrameDescription> d, std::uint32_t steps, std::uint32_t moments = kMoments) {
+    return of(std::move(d), steps, moments, Choice{});
+  }
 };
 
 /// Adds the scene's node, and those it reads, to a graph over `casters`' frame.

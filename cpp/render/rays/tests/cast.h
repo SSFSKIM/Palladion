@@ -220,6 +220,9 @@ struct World {
   std::optional<ResolvedPreset> preset;
   std::shared_ptr<const schema::PresetSettingsT> settings;
   std::function<void(InstanceContext&)> change;  // of a frame's context
+  std::function<void(Registry&)> also;           // registers more, before open
+  std::string asker = kCast;                     // the kind that asks the scene
+  bool ids = false;                              // with an ids root on it
   /// Of the last frame: its instances, first attempt first, and each pass's name and nanoseconds where it was timed.
   std::vector<Instance> attempts;
   std::vector<std::pair<std::string, A>> times;
@@ -235,6 +238,7 @@ struct World {
     exprnodes::register_tape(r);
     register_rays(r);
     ASSERT_NO_FATAL_FAILURE(register_cast(r, ask));
+    if (also) also(r);
     std::string why;
     registry = r.freeze(&why);
     ASSERT_TRUE(registry) << why;
@@ -269,8 +273,9 @@ struct World {
       for (U k = 0; k < desc->scene3->draws.size(); ++k)
         if (const auto& draw = desc->scene3->draws[k]; draw.kind == scene::Draw3::Kind::Kernel)
           products.push_back(Input::of(b.add(kExprSurface, expr_surface_params(draw.kernel)))), m.streamed.push_back(k);
-    const NodeRef cast = b.add(kCast, {Value::u32(camera)}, {{Input::of(scene)}, products});
+    const NodeRef cast = b.add(asker, {Value::u32(camera)}, {{Input::of(scene)}, products});
     b.picture(cast);
+    if (ids) b.root(RootKind::Ids, cast);
     if (output) b.root(RootKind::Output, b.add(kHits, {}, {{Input::of(cast)}}));
     auto built = b.build();
     ASSERT_TRUE(built.graph) << built.errors.at(0).to_string();

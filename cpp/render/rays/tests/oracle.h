@@ -32,6 +32,7 @@ struct Shape {
 struct Answer3 {
   U draw = 0;  // and one
   double at = 0;
+  double facing = 1;  // the cosine between the ray and the normal of what it met: along a surface, rounding moves `at` further
   U layers = 0;
   double through = 1;
   bool near_edge = false;  // the ray passes some triangle's edge by less than rounding can tell, or two at one distance
@@ -99,7 +100,11 @@ class Oracle {
         if (std::abs(edge) < 1e-4 || std::abs(at - r.least) < 1e-4 || std::abs(at - most) <= 1e-4 * std::max(1., most)) out.near_edge = true;
         if (edge < 0 || at < r.least || at > most) continue;
         if (p.glass) glass.push_back({at, p.draw, p.alpha});
-        else if (at < most) most = at, out.draw = p.draw + 1, out.at = at;
+        else if (at < most) {
+          const D3 normal = crossed(e1, e2);
+          most = at, out.draw = p.draw + 1, out.at = at;
+          out.facing = std::abs(det) / std::sqrt(dotted(to, to) * dotted(normal, normal));
+        }
       }
     }
     for (const Layer& l : glass) {
@@ -201,7 +206,9 @@ inline Compared compare(const std::vector<Ray>& rays, const std::vector<Hit>& hi
     const Hit& h = hits[i];
     const Answer3& a = answers[i];
     ++c.rays, c.met += a.draw != 0, c.glass += a.layers != 0;
-    const bool same = h.draw == a.draw && std::abs(h.at - a.at) <= 2e-4 * std::max(1., a.at) && h.layers == a.layers &&
+    const float* o = rays[i].from;
+    const double apart = 2e-4 * std::max(1., a.at) + 2e-6 * (std::abs(o[0]) + std::abs(o[1]) + std::abs(o[2])) / std::max(a.facing, 1e-3);
+    const bool same = h.draw == a.draw && std::abs(h.at - a.at) <= apart && h.layers == a.layers &&
                       std::abs(h.through - a.through) < 1e-4;
     if (same) continue;
     if (a.near_edge) {

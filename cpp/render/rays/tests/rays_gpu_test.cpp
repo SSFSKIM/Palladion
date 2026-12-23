@@ -2,6 +2,7 @@
 // frame's description.
 #include <atomic>
 #include <mutex>
+#include <set>
 
 #include "oracle.h"
 #include "palladion/render/loop/engine.h"
@@ -113,7 +114,8 @@ TEST(SceneRaysGpu, AMeshIsCompactedToTheSameSizeEveryTime) {
     EXPECT_EQ(stored(), compact);
     w.resolver.forget();
   }
-  EXPECT_LT(compact, whole * 6 / 10);
+  EXPECT_LE(compact, whole);
+  if (dev->facts().executor == gpu::Executor::Hardware) EXPECT_LT(compact, whole * 6 / 10);  // lavapipe's leave no room
   std::printf("[rays] 28,800 triangles: %.2f MiB as built, %.2f MiB kept\n", double(whole) / 1048576, double(compact) / 1048576);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
@@ -154,6 +156,8 @@ struct Sink final : loop::Sink {
 struct Loop {
   World& w;
   std::atomic<U> retries{0}, builds{0};  // frames made again; productions of a mesh's structure
+  std::mutex m;
+  std::set<std::uint64_t> sizes;  // of the meshes' structures in the store
   std::unique_ptr<loop::Engine> engine;
   loop::JobId jobs = 0;
 
@@ -168,6 +172,11 @@ struct Loop {
     };
     o.onInstance = [this](loop::JobId, std::uint32_t, bool retry, const Instance& inst) {
       retries += retry;
+      {
+        std::lock_guard l(m);
+        for (const ProductAnswer& a : inst.answers)
+          if (a.product && a.product->label().starts_with(kPartForm)) sizes.insert(a.product->component(0).bytes);
+      }
       for (const Unit& u : inst.units)
         for (const auto k : u.works) builds += inst.works[k].implementation == "mesh_rays";
     };
@@ -253,6 +262,7 @@ TEST(SceneRaysGpu, AKeptSceneWhoseMeshIsGoneIsMadeAgain) {
     expect_same(l.run(second, loop::Class::Edit), two);
     EXPECT_EQ(l.engine->holding().products, 4u);  // of each the mesh's and its own
     const std::uint64_t used = budget.used();
+    const auto sizes = l.sizes;  // as built, and as compacted
     l.engine->letGoIdle();
     EXPECT_TRUE(l.engine->settle(std::chrono::seconds(60)));
     budget.setLimit(budget.used() + (used - budget.used()) * 7 / 10);  // room for one mesh's, now that their sizes are known
@@ -265,6 +275,7 @@ TEST(SceneRaysGpu, AKeptSceneWhoseMeshIsGoneIsMadeAgain) {
     EXPECT_EQ(l.builds, builds + 1);
     expect_same(l.run(first, loop::Class::Edit), one);
     EXPECT_EQ(l.builds, builds + 1) << "and is there for the next";
+    EXPECT_EQ(l.sizes, sizes) << "a size once found is neither lost nor given room to spare";
   }
   budget.setLimit(limit);
   EXPECT_TRUE(tk::noErrors(*dev));
