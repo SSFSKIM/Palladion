@@ -280,7 +280,7 @@ class StyleMixin:
         stroke_opacity)` of a shape in the making: alone, on a node nobody has seen, so that nothing is to be
         refused or told. Where its class sets its paint its own way, or the handle was made before and an item has
         it since (`m.__init__(...)` a second time), those three."""
-        if (_IN_CALL or _SHOWING or fill_opacity is None or stroke_width is None or stroke_opacity is None
+        if (_IN_CALL or _SHOWING or _FADING or fill_opacity is None or stroke_width is None or stroke_opacity is None
                 or _own_setters(type(self)) or not _MARKS.isdisjoint(self.__dict__)):
             self.set_color(color, family=False)
             self.set_fill(fill_color, fill_opacity, family=False)

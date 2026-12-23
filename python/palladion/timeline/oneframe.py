@@ -20,7 +20,8 @@ from palladion.mobject.animate import RoleBox
 from .trails import TraceNode
 
 CHECKS = ("_f1_cowrites", "_f1_counts", "_guard", "_check_stretches", "_check_tilts", "_check_clocked",
-          "_check_member_turns", "_check_conditioning", "_refuse_following_functions", "never_on_screen", "check_solve")
+          "_check_member_turns", "_check_conditioning", "_refuse_following_functions", "never_on_screen", "check_solve",
+          "_comes_back", "_say_what_comes_back")
 
 
 def _left(*_args) -> None:
