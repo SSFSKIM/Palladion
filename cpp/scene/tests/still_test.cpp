@@ -123,7 +123,7 @@ TEST(SceneStill, AFrameSaysWhichOfItsCardsStandStill) {
   Card c;
   c.s.tween(c.above, P::Translation, c.span(0, kFrames), constant({0, 0, 0}), constant({4, 0, 1}));
   const auto a = c.square(c.root);
-  c.s.tween(a, P::FillColor, c.span(20, 22), constant({0, 0, 0}), constant({1, 0, 0}));
+  c.s.tween(a, P::FillColor, c.span(20, 2), constant({0, 0, 0}), constant({1, 0, 0}));
   const Opened o = opened(c.s, c.span);
   ASSERT_TRUE(o.scene);
   const auto stretches = test::stretches(o.find({a}, c.root));
@@ -136,8 +136,8 @@ TEST(SceneStill, AFrameSaysWhichOfItsCardsStandStill) {
     ASSERT_EQ(got->scene3->cards.size(), 1u);
     // The first and the last frame's stretch go on past the video.
     const auto in = std::ranges::find_if(stretches, [&](const Stretch& s) { return s.first <= f && f < s.end; });
-    const bool long_enough = in != stretches.end() && (in->first == 0 || in->end == kFrames || in->length() > detail::LayerRule::kReach);
-    EXPECT_EQ(got->scene3->cards[0].still, long_enough) << f << " of " << in->first << " to " << in->end;
+    const bool long_enough = in->first == 0 || in->end == kFrames || in->length() > detail::LayerRule::kReach;
+    EXPECT_EQ(got->scene3->cards[0].still, long_enough) << f;
     EXPECT_FALSE(without->scene3->cards[0].still);
     EXPECT_EQ(got->scene3->hash == without->scene3->hash, !long_enough);
     EXPECT_EQ(got->digest == without->digest, !long_enough);

@@ -211,7 +211,7 @@ std::shared_ptr<const LayerView> StepLayers::of(const scene::Draw2& d) const {
 namespace {
 // What the frame shows of a content that `m` takes to pixels. No view: `m` is none that a layer is read through. Which part
 // of a node's layers each part is (Part::product) is not set.
-Seen seen_content(const std::shared_ptr<const scene::PictureContent>& content, const Affine2d& m, double rest, int width, int height,
+Seen seen_content(const std::shared_ptr<const scene::PictureContent>& content, const std::array<double, 6>& m, double rest, int width, int height,
                   const CpuResources& resources, const std::shared_ptr<LayerCells>& cells) {
   using namespace maps;
   const auto box = cells->box(*content, resources);
