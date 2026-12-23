@@ -421,7 +421,7 @@ class Node:
     # How that picture meets what lies below it, what the node is to its parent, whether what it draws blends
     # among itself alone, and what of its mask counts (package.fbs Node). A node that states none writes none.
     blend = fb.BlendMode.Normal
-    part = fb.Part.Content
+    group_part = fb.Part.Content
     isolate = False
     mask_kind = fb.MaskKind.Alpha
     # The attributes that name other nodes by a PaintUse or by themselves; a copy names the copies of those it copied.

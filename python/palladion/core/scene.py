@@ -1380,8 +1380,8 @@ class _Emitter:
         # Each only where it is stated: the builder stores defaults.
         if n.blend != fb.BlendMode.Normal:
             fb.NodeAddBlend(b, n.blend)
-        if n.part != fb.Part.Content:
-            fb.NodeAddPart(b, n.part)
+        if n.group_part != fb.Part.Content:
+            fb.NodeAddPart(b, n.group_part)
         if n.isolate if self.only is None else self.only.isolated(n):
             fb.NodeAddIsolate(b, True)
         if n.mask_kind != fb.MaskKind.Alpha:

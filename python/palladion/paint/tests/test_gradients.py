@@ -183,3 +183,20 @@ def test_what_takes_one_colour_says_so() -> None:
                   lambda: P.Square(fill_color=g).animate.fade_to(P.RED, .5)):
         with pytest.raises((TypeError, NotImplementedError), match="[Gg]radient"):
             wrong()
+
+
+def test_a_blend_mode() -> None:
+    from palladion.ir import schema_fb as fb
+
+    a = P.Circle(blend="screen")
+    assert a.node.blend == a.copy().node.blend == fb.BlendMode.Screen
+    assert [m.node.blend for m in P.VGroup(P.Square(), P.Circle()).set_blend("multiply")] == [fb.BlendMode.Multiply] * 2
+    with pytest.raises(ValueError, match='"soft-light"|soft-light'):
+        a.set_blend("burn")
+    with pytest.raises(NotImplementedError, match="does not change during the scene"):
+        a.animate.set_blend("plus")
+    scene = P.Scene()
+    scene.add(a)
+    with pytest.raises(NotImplementedError, match="different blend modes"):
+        scene.play(P.Transform(a, P.Square()))
+        scene.to_wire()
