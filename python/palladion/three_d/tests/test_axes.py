@@ -1,6 +1,7 @@
 """Axes in space: the map between their numbers and the scene, and words that stay beside them whoever looks."""
 
 import math
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -188,3 +189,9 @@ def test_plots_are_where_the_map_says():
 def test_what_they_cannot_be_is_named(make, says):
     with pytest.raises((DiagnosticError, ValueError), match=says):
         make()
+
+
+def test_the_guides_scene_is_the_example_the_gate_draws():
+    root = Path(__file__).resolve().parents[4]
+    guide = (root / "docs/authoring.md").read_text().split("## A scene in 3D")[1].split("```python\n")[1].split("```")[0]
+    assert (root / "examples/disc_method/scene.py").read_text().replace("  # noqa: E402", "").endswith(guide)

@@ -1,5 +1,12 @@
-import palladion as P
-from palladion import expr as X
+"""The solid under sqrt(x) turned about its axis, filled with discs: the 3D scene of docs/authoring.md, word for word."""
+
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
+
+import palladion as P  # noqa: E402
+from palladion import expr as X  # noqa: E402
 
 REACH, COUNT = 4, 16
 
