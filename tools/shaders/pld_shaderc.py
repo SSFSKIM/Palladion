@@ -68,6 +68,7 @@ class ShaderError(Exception):
 
 OP_NAME, OP_EXTENSION, OP_MEMORY_MODEL, OP_ENTRY_POINT, OP_EXECUTION_MODE, OP_CAPABILITY = 5, 10, 14, 15, 16, 17
 OP_DECORATE = 71
+OP_TYPE_INT, OP_CONSTANT, OP_FUNCTION, OP_PTR_ACCESS_CHAIN, OP_IN_BOUNDS_PTR_ACCESS_CHAIN = 21, 43, 54, 67, 70
 DEC_COHERENT, DEC_BINDING, DEC_DESCRIPTOR_SET = 23, 33, 34
 EXEC_MODEL_STAGE = {0: "vertex", 4: "fragment", 5: "compute"}
 CAP_SAMPLE_MASK_POST_DEPTH_COVERAGE = 4447
@@ -117,6 +118,30 @@ def spirv_interface(words: list[int]) -> dict[str, dict]:
     for e in entries.values():
         e["bindings"] = {(sets[v], bindings[v]) for v in e["interface"] if v in sets and v in bindings}
     return entries
+
+
+def check_pointer_steps(module: str, words: list[int]) -> None:
+    """Refuses a constant negative step from a pointer (`p - 4`), which Slang writes as an access chain with a negative
+    Element: valid SPIR-V, for which NVIDIA's driver reaches other memory (a kernel then hung an L4)."""
+    names = spirv_names(words)
+    widths, negative, function = {}, {}, None
+    for _, op, ops in spirv_instructions(words):
+        if op == OP_ENTRY_POINT:
+            names[ops[1]] = spirv_string(ops[2:])[0]
+        elif op == OP_TYPE_INT:
+            widths[ops[0]] = ops[1]
+        elif op == OP_CONSTANT and ops[0] in widths:
+            # Element is read as signed whatever its type's signedness; a narrow literal is in the low bits.
+            bits = widths[ops[0]]
+            value = sum(w << (32 * i) for i, w in enumerate(ops[2:])) & ((1 << bits) - 1)
+            if value >> (bits - 1):
+                negative[ops[1]] = value - (1 << bits)
+        elif op == OP_FUNCTION:
+            function = names.get(ops[1], f"%{ops[1]}")
+        elif op in (OP_PTR_ACCESS_CHAIN, OP_IN_BOUNDS_PTR_ACCESS_CHAIN) and ops[3] in negative:
+            raise ShaderError(f"{module}: {function} steps a pointer by {negative[ops[3]]} elements: NVIDIA's driver "
+                              f"reaches other memory for a negative constant step (p - n, p[-n]); work the address out "
+                              f"as a number, in bytes: (T*)(uint64_t(p) - 16ull)")
 
 
 def instruction(op: int, operands: list[int]) -> list[int]:
@@ -732,6 +757,7 @@ def compile_module(src: Path, out_dir: Path, namespace: str, includes: list[str]
     spv_refl = json.loads(refl.read_text())
     msl_refl = json.loads(mrefl.read_text()) if "metal" in targets else None
     words = spirv_words(spv.read_bytes())
+    check_pointer_steps(name, words)
     groups, entries = build_layout(name, spv_refl, msl_refl, spirv_interface(words))
     if "metal" in targets:
         check_target_uses(name, entries, {e["name"]: metal_entry_groups(common, base, out_dir, e) for e in entries})
@@ -1208,6 +1234,7 @@ def compile_gpu_module(src: Path, out_dir: Path, namespace: str, includes: list[
     spv_refl = json.loads(refl.read_text())
     msl_refl = json.loads(mrefl.read_text()) if "metal" in targets else None
     words = spirv_words(spv.read_bytes())
+    check_pointer_steps(name, words)
     gpu_check_descriptors(name, words)
     gpu_check_layouts(name, spv_refl, msl_refl)
     gpu_check_handle_sizes(name, spv_refl, msl_refl)

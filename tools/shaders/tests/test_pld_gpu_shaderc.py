@@ -350,3 +350,34 @@ def test_the_default_mode_is_byte_for_byte_what_it_was(tmp_path):
             shaderc.compile_module(src, d / "out", "golden::ns", [], SLANGC, SPIRV_VAL, None, SPIRV_CROSS)
             got = hashlib.sha256((d / "out" / f"{name.lower()}.gen.cpp").read_bytes()).hexdigest()
         assert got == digest, name
+
+
+@pytest.mark.parametrize("target, by", [("*(p - 4)", 4), ("p[-4]", 4), ("*(p + g.n - 8)", 8)])
+def test_a_constant_negative_step_from_a_pointer_is_refused(tmp_path, target, by):
+    kernel = """
+struct Push { uint* p; uint n; };
+[[vk::push_constant]] ConstantBuffer<Push> g;
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void csBack() { uint* p = g.p; %s = g.n; }
+"""
+    message = rf"mod: csBack steps a pointer by -{by} elements.*uint64_t\(p\) - 16ull"
+    with pytest.raises(shaderc.ShaderError, match=message):
+        gpu_compile(tmp_path, kernel % target)
+    with pytest.raises(shaderc.ShaderError, match=message):  # the default mode
+        shaderc.compile_module(tmp_path / "mod.slang", tmp_path / "out", "test", [], SLANGC, SPIRV_VAL, None, SPIRV_CROSS)
+
+
+def test_steps_forward_and_by_a_64_bit_address_are_kept(tmp_path):
+    gpu_compile(tmp_path, """
+struct Push { uint* p; uint n; };
+[[vk::push_constant]] ConstantBuffer<Push> g;
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void csFine() {
+    uint* p = g.p;
+    p[4] = g.n;
+    p[g.n] = g.n;
+    *(uint*)(uint64_t(p) - 16ull) = g.n;
+}
+""")
