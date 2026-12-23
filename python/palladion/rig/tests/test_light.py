@@ -32,17 +32,18 @@ BOX = (0, 0, W / 100, H / 100)
 
 
 def test_the_step_is_a_blurred_edge():
-    v = np.linspace(-.5, .5, 41)
-    assert step(-1) == 1 and step(1) == 0 and step(0) == .5
+    v = np.linspace(-1, 1, 41)
+    assert step(-1.5) > 1 - 1e-6 and step(1.5) < 1e-6 and step(0) == .5
     assert np.all(np.diff(step(v)) < 0) and np.allclose(step(v) + step(-v), 1)
+    assert abs((step(-.01) - step(.01)) / .02 - 1.5) < .03  # a smooth step's own slope
 
 
 def test_a_straight_border_keeps_its_distance_near_and_far():
     share, d = wedge()
     got = distances(share)
     inner = (slice(60, 140), slice(60, 240))
-    for within, off in ((6, .06), (25, .2), (60, 2)):  # the farther, the more the picture's own end counts
-        assert np.abs(got - d)[inner][np.abs(d[inner]) < within].max() < off
+    off = [np.abs(got - d)[inner][np.abs(d[inner]) < within].max() for within in (6, 25, 60)]
+    assert off[0] < .06 and off[1] < .2 and off[2] < 2, off  # the farther, the more the picture's own end counts
 
 
 @pytest.mark.parametrize("soft", [8, 40, 90])
@@ -52,7 +53,7 @@ def test_one_place_shows_the_drawn_light_blurred_by_its_softness_without_a_ridge
     thin = np.clip(5.5 - np.abs(Y - 100 - .1 * (X - 150)), 0, 1) * (np.abs(X - 150) < 90)
     share = np.maximum(thin, disc(60, 60, 30))
     got = step(distances(share, None, soft) / soft)
-    assert np.abs(got - ndimage.gaussian_filter(share, .2236 * soft, mode="nearest")).max() < .02
+    assert np.abs(got - ndimage.gaussian_filter(share, .27 * soft, mode="nearest")).max() < .02
 
 
 def test_between_two_places_one_border_travels_and_stays_as_wide():
@@ -87,7 +88,8 @@ def test_what_is_read_changes_as_its_slope_says():
     d, gx, gy, s = l.read(x, y)
     assert np.allclose((l.read(x + e, y)[0] - l.read(x - e, y)[0]) / (2 * e), gx, atol=1e-6)
     assert np.allclose((l.read(x, y + e)[0] - l.read(x, y - e)[0]) / (2 * e), gy, atol=1e-6)
-    assert np.allclose(s, .1) and np.allclose(l.read([-5, 0], [1, 1])[0], l.read([0, 0], [1, 1])[0])
+    left = l.box[0]
+    assert np.allclose(s, .1) and np.allclose(l.read([-5, left], [1, 1])[0][0, 0], l.read([-5, left], [1, 1])[0][0, 1])
 
 
 def test_an_offset_lets_the_light_swell():

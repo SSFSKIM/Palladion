@@ -26,12 +26,13 @@ import numpy as np
 from palladion.ir import schema_fb as fb
 
 _V = fb.PathVerb
-#: A border of width 1 is a hard edge blurred by a Gaussian of this deviation: 1.3 in 100 of it are left at either end.
-SPREAD = .2236
+#: A border of width 1 is a hard edge blurred by a Gaussian of this deviation, as steep in its middle as a smooth step of
+#: width 1. The edge paint has the same.
+SPREAD = .27
 #: No window is narrower than this many pixels: it takes the stairs out of a border.
 LEAST = 4.0
-#: The window's growth with the distance beyond half the softness. Above 2, or a border would leave its own window.
-GROWTH = 2.5
+#: The window's growth with the distance, from `REACH` softnesses on: below it a border shows all of its blur.
+GROWTH, REACH = 2.0, .8
 #: What a pixel that isn't the part's own counts for beside one that is.
 OTHERS = 1e-3
 #: The least a mix keeps of its parts' slopes for the border's width: an edge that comes to rest between two lights.
@@ -39,18 +40,10 @@ KEPT = 1 / 8
 
 
 def step(t):
-    """How much light there is at t, from 1 at -1/2 to 0 at 1/2: a hard edge blurred by a Gaussian, its tails cut off."""
+    """How much light there is at t: a hard edge blurred by a Gaussian. 97 in 100 at t = -1/2, half at 0, 3 in 100 at 1/2."""
     from scipy.special import ndtr
 
-    tail = ndtr(-.5 / SPREAD)
-    return np.clip((ndtr(-np.asarray(t, float) / SPREAD) - tail) / (1 - 2 * tail), 0, 1)
-
-
-def _unblurred(share, sigma):
-    """How far from a straight border a point lies that shows this much light, the border blurred by `sigma`; below 0 in the light."""
-    from scipy.special import ndtri
-
-    return -sigma * ndtri(np.clip(share, 1e-6, 1 - 1e-6))
+    return ndtr(-np.asarray(t, float) / SPREAD)
 
 
 def lit(picture, light, shade, *, loose: float = .15):
@@ -125,29 +118,33 @@ def widths(places: Mapping[tuple[float, float], float], box: Sequence[float], si
     return np.exp(np.tensordot(logs, near, 1) / near.sum(0))
 
 
-def _blurred(f: np.ndarray, sigma: np.ndarray) -> np.ndarray:
-    """A Gaussian of another deviation at every pixel: between whole blurs, by the square of the deviation."""
+def _blur(f: np.ndarray, sigma: float) -> np.ndarray:
     from scipy import ndimage
 
-    top = float(sigma.max())
-    marks = [0.0]
+    q = max(1, int(sigma / 5))  # a wide blur is the same on fewer pixels
+    if q == 1:
+        return ndimage.gaussian_filter(f, sigma, mode="nearest", truncate=4) if sigma else f
+    h, w = f.shape
+    few = np.pad(f, ((0, -h % q), (0, -w % q)), mode="edge").reshape(-(-h // q), q, -(-w // q), q).mean((1, 3))
+    few = ndimage.gaussian_filter(few, (sigma ** 2 / q ** 2 - 1 / 12) ** .5, mode="nearest", truncate=4)
+    return ndimage.zoom(few, q, order=3, mode="nearest", grid_mode=True)[:h, :w]
+
+
+def _by_window(sigma: np.ndarray, seen) -> np.ndarray:
+    """At every pixel what `seen` gives for a window of its own deviation: between a few windows, by the deviation's square."""
+    low, top = float(sigma.min()), float(sigma.max())
+    marks = [low]
     while marks[-1] < top:
-        marks.append(max(.5, marks[-1] * 1.4))
-    out, low = f.copy(), f
-    where = np.searchsorted(marks, sigma, side="left") - 1
-    for i in range(len(marks) - 1):
-        q = max(1, int(marks[i + 1] / 5))  # a wide blur is the same on fewer pixels
-        if q == 1:
-            high = ndimage.gaussian_filter(f, marks[i + 1], mode="nearest", truncate=3.5)
-        else:
-            h, w = f.shape
-            few = np.pad(f, ((0, -h % q), (0, -w % q)), mode="edge").reshape(-(-h // q), q, -(-w // q), q).mean((1, 3))
-            few = ndimage.gaussian_filter(few, (marks[i + 1] ** 2 / q ** 2 - 1 / 12) ** .5, mode="nearest", truncate=3.5)
-            high = ndimage.zoom(few, q, order=3, mode="nearest", grid_mode=True)[:h, :w]
-        m = where == i
-        u = (sigma[m] ** 2 - marks[i] ** 2) / (marks[i + 1] ** 2 - marks[i] ** 2)
-        out[m] = (1 - u) * low[m] + u * high[m]
-        low = high
+        marks.append(min(max(marks[-1] * 1.35, .5), top) if marks[-1] * 1.35 ** 1.5 < top else top)
+    out = under = seen(marks[0])
+    if len(marks) > 1:
+        out = out.copy()
+        where = np.clip(np.searchsorted(marks, sigma, side="left") - 1, 0, len(marks) - 2)
+        for i, (a, b) in enumerate(zip(marks, marks[1:])):
+            over, m = seen(b), where == i
+            u = (sigma[m] ** 2 - a * a) / (b * b - a * a)
+            out[m] = (1 - u) * under[m] + u * over[m]
+            under = over
     return out
 
 
@@ -169,6 +166,7 @@ def distances(share: np.ndarray, own: np.ndarray | None = None, softness=1.0, bl
     """In pixels: how far from the light's border each pixel lies, below 0 in the light. `share` is how much of a pixel is
     lit, `own` where that is known, `softness` how wide the border is to be and `blurred_by` how wide it already is."""
     from scipy import ndimage
+    from scipy.special import ndtri
 
     c = np.asarray(share, float)
     own = np.ones(c.shape, bool) if own is None else np.asarray(own, bool)
@@ -184,15 +182,16 @@ def distances(share: np.ndarray, own: np.ndarray | None = None, softness=1.0, bl
         return np.full(c.shape, -far if inside.all() else far)
     d = np.where(inside, ndimage.distance_transform_edt(inside), ndimage.distance_transform_edt(~inside)) - .5
     for _ in range(2):
-        d = _blurred(d, np.maximum(d, 3) / 3)
-    window = s + GROWTH * np.maximum(d - s / 2, 0)
-    sigma = SPREAD * np.sqrt(np.maximum(window ** 2 - drawn ** 2, 0))
-    if own.all():
-        seen = _blurred(c, sigma)
-    else:
-        w = np.where(own, 1.0, OTHERS)
-        seen = _blurred(c * w, sigma) / _blurred(w, sigma)
-    return _unblurred(seen, SPREAD * window)
+        d = _by_window(np.maximum(d, 3) / 3, lambda g, d=d: _blur(d, g))
+    window, already = SPREAD * (s + GROWTH * np.maximum(d - REACH * s, 0)), SPREAD * drawn
+    w = np.where(own, 1.0, OTHERS)
+
+    def seen(g):
+        """How far a straight border would lie from each pixel for as much light as a window of this deviation shows."""
+        light = _blur(c * w, g) / _blur(w, g) if not own.all() else _blur(c, g)
+        return -np.hypot(g, already) * ndtri(np.clip(light, 1e-6, 1 - 1e-6))
+
+    return _by_window(np.sqrt(np.maximum(window ** 2 - already ** 2, 0)), seen)
 
 
 def _nine(n: int, x: np.ndarray):
