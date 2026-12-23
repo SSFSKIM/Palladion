@@ -16,6 +16,8 @@ functions, it is one whose own text is as it was, and that of the functions it n
 from __future__ import annotations
 
 import ast
+import contextlib
+import glob
 import json
 import os
 import re
@@ -114,6 +116,14 @@ def touched(film: Film, script: Path, out: Path, daemon: Path) -> set[str]:
             return found | moved
         found |= {n for n, call in calls.items() if call in here}
     return found
+
+
+def sweep(out: Path, stem: str) -> None:
+    """Removes the hidden film files of runs that were killed a day ago or longer."""
+    for f in out.glob(f".{glob.escape(stem)}.*.film.json"):
+        with contextlib.suppress(OSError):
+            if f.name[len(stem) + 2:-len(".film.json")].isdecimal() and f.stat().st_mtime < time.time() - 86_400:
+                f.unlink()
 
 
 def text_of(script: Path) -> str:

@@ -323,6 +323,14 @@ def test_a_films_scenes_are_run_by_a_copy_of_the_spare_as_by_a_process_of_the_fi
     assert fresh[3] == dict.fromkeys(names, 0) | {"bad_tex": 1, "diagnostic": 1, "own_hook": 1, "exit_3": 3, "killed": -9}
 
 
+def test_a_film_and_its_scenes_have_the_callers_temporary_directory(bench, tmp_path):
+    said = "import tempfile\nprint('files in', tempfile.gettempdir())\n"
+    bench.script("tmp_a", said)
+    script = bench.script("film", f"import palladion as P\n{HOW}{said}P.run(P.Film(P.Shot('../tmp_a/scene.py', name='a')))\n")
+    _, out, _ = bench.in_spare(lambda: bench.preview(script, env={**bench.env, "TMPDIR": str(tmp_path)}))
+    assert "_Forked" in out and [line for line in out.splitlines() if "files in" in line] == [f"files in {tmp_path}", f"a: files in {tmp_path}"]
+
+
 def test_a_films_scenes_draw_different_numbers(bench):
     for n in "xy":
         bench.script(f"draws_{n}", "import random, numpy as np\nprint(random.random(), np.random.rand())\n")

@@ -880,10 +880,13 @@ class Runner:
         no Python and does the whole of it (the picture in chunks, the sound, the captions). The report has
         its picture as `encode` and, for a narrated scene, the sound and the join as `master`.
         `package` may be a film's file, whose shots' packages it names itself: then there is no hash to
-        give, and `package_hash` is empty. `held` is this same call's, begun before (`encode_ahead`)."""
+        give, and `package_hash` is empty. `held` is this same call's, begun before (`encode_ahead`):
+        one that failed may have done so only for that, so it says nothing and the video is made now."""
         t0 = time.perf_counter()
         done = held.publish(package) if held is not None else None
-        if done is None:
+        if done is not None:
+            t0 = held.began
+        else:
             cmd, env = self._master(package, out, preset, size, sink=sink, bits=bits, cache=cache, cache_write=cache_write)
             t0 = time.perf_counter()
             try:
@@ -892,7 +895,7 @@ class Runner:
             except FileNotFoundError as e:
                 raise DaemonError(f"no {cmd[0]} to finish the video with: build it (cmake --build --preset release "
                                   "--target palladion)") from e
-        seconds = time.perf_counter() - (held.began if held is not None else t0)
+        seconds = time.perf_counter() - t0
         if done.returncode == EXIT_DAEMON:
             raise DaemonError("palladion master could not reach the daemon or lost its job (its message is above)")
         try:
@@ -1001,35 +1004,41 @@ class Runner:
 
 class Held:
     """A `palladion master --hold`: it makes everything, and waits for the word that lets its files have
-    their names. Without that word it leaves nothing, and it goes when this process does."""
+    their names. Without that word it leaves nothing, and it goes when this process does: by the end of its
+    standard input, which lets it take away what it has written. So it is in a process group of its own, which
+    no Ctrl-C and no signal to this one's reaches."""
+
+    failed = False
 
     def __init__(self, command: list[str], environment: dict[str, str], package: Path):
         self.began, self.package = time.perf_counter(), package
         self._said = tempfile.TemporaryFile("w+")  # shown only if it is the run's
         try:
             self._process = subprocess.Popen(command, env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                             stderr=self._said, text=True)
+                                             stderr=self._said, text=True, process_group=0)
         except BaseException:
             self._said.close()
             raise
 
-    def publish(self, package: Path) -> subprocess.CompletedProcess:
-        """Gives the word, and waits for its end; `package` is the name its messages should have for its own."""
+    def publish(self, package: Path) -> subprocess.CompletedProcess | None:
+        """Gives the word, and waits for its end; `package` is the name its messages should have for its own.
+        None when it failed."""
         p = self._process
         text, _ = p.communicate("publish\n")
-        self._said.seek(0)
-        sys.stderr.write(self._said.read().replace(str(self.package), str(package)))
-        sys.stderr.flush()
+        self.failed = p.returncode != EXIT_OK
+        if not self.failed:
+            self._said.seek(0)
+            sys.stderr.write(self._said.read().replace(str(self.package), str(package)))
+            sys.stderr.flush()
         self._said.close()
+        if self.failed:
+            return None
         return subprocess.CompletedProcess(p.args, p.returncode, text)
 
     def refuse(self) -> None:
         if self._process.poll() is None:
-            try:
+            with contextlib.suppress(subprocess.TimeoutExpired):  # it goes by itself then: killed, it would leave its files
                 self._process.communicate(timeout=20)  # the end of its standard input
-            except subprocess.TimeoutExpired:
-                self._process.kill()
-                self._process.wait()
         self._said.close()
 
 

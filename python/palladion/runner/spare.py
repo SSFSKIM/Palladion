@@ -367,6 +367,7 @@ def _for_its_scenes(run, channel):
         return None
     mine, its = socket.socketpair()
     printed = tempfile.TemporaryFile()
+    tempfile.tempdir = None  # that was by the keeper's environment; the run finds its own by the caller's
     above = max(run.numbers) + 1  # as in `take`, out of whose way they are
     kept = [fcntl.fcntl(f.fileno(), fcntl.F_DUPFD_CLOEXEC, above) for f in (mine, printed)]
     pid = os.fork()

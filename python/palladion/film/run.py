@@ -364,13 +364,20 @@ class _Ahead:
         self.file = out / f".{runner.stem}.{os.getpid()}.film.json"
         self.held: R.Held | None = None
         self.plan: _Plan | None = None
+        guess.sweep(out, runner.stem)
         touched = guess.touched(film, script, out, default_daemon())
         # The packages of the scenes that are to run last, as their last runs left them.
-        self.last = {n: b for n in film.scenes if n not in touched and (b := _built(out / n)) is not None}
+        self.last = {n: b for n in film.scenes if n not in touched and (b := self._last(n)) is not None}
         self.awaited = {n for n in film.scenes if n not in self.last}
         self.order = [*(n for n in film.scenes if n in self.awaited), *self.last]
         self.first = sorted(self.awaited)
         self.built = dict(self.last)
+
+    def _last(self, name: str) -> Built | None:
+        try:
+            return _built(self.out / name)
+        except Exception:  # noqa: BLE001 - it is gone, or no whole package any more: whatever reading that raises
+            return None
 
     def begin(self) -> None:
         if self.last and not self.awaited:
@@ -559,6 +566,8 @@ def _pictures(film: Film, flags: argparse.Namespace, runner: Runner, built: list
             ok = runner.encode(file, _video(flags, runner.out, runner.stem, bool(plan.rehearsed)), flags.preset, size,
                                sink=flags.sink, bits=flags.bits, cache=cache, cache_write=cache and flags.cache_write,
                                narrated=True, held=held) and ok  # `master` in the report is the join of a silent film too
+            if held is not None and held.failed:
+                runner.report["ahead"].update(used=False, why="it failed")
     except (DaemonError, VerifyError) as e:
         _say(str(e))
         failed = isinstance(e, JobFailed)  # the daemon answered: the job's error
