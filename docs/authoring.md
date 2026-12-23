@@ -367,6 +367,51 @@ P.run(scene)
 - A linear gradient does not turn into a radial one: lay a second shape over the first and fade it in. Letters take one colour each: `text.set_color_by_gradient(a, b)`.
 - **`blend=`**, or `.set_blend(...)`, says how a thing meets what lies below: `"plus"` and `"screen"` add light, `"multiply"` darkens as a shadow does, `"overlay"` and `"soft-light"` tint. It holds for the whole scene.
 
+## Build a picture from layers
+
+A `P.Layer` is a group drawn as one picture. It has a place, a turn, a size and an opacity of its own, and what moves it carries its parts:
+
+```python
+import palladion as P
+
+scene = P.Scene()
+sky = P.Rectangle(width=6, height=4, fill_color=P.LinearGradient("#3d8bd4", "#ffb45e"), fill_opacity=1, stroke_width=0)
+hill = P.Ellipse(7, 3, fill_color="#205040", fill_opacity=1, stroke_width=0).shift(2*P.DOWN)
+window = P.Layer(sky, hill, clip=P.RoundedRectangle(corner_radius=.4, width=4, height=3))
+
+scene.play(P.FadeIn(window))
+scene.play(hill.animate.shift(.6*P.UP), window.clip.animate.scale(1.3))
+scene.play(window.animate.set_opacity(.4).rotate(10*P.DEGREES))
+P.run(scene)
+```
+
+- **It fades whole.** `layer.set_opacity(.4)` and `P.FadeIn(layer)` fade the picture, and what lies behind a part in it does not show through. A `P.VGroup` fades each member by itself, and the lower ones show.
+- **`clip=shape`** shows it inside a shape only, and **`mask=anything`** as far as the mask covers (`mask_by="luminance"`: as far as it is light). A gradient seen through letters is `P.Layer(panel, mask=words)`. `layer.clip` and `layer.mask` are those objects, to animate like any other; both move with the layer and count in no width.
+- **Layers in layers** are how a figure is built: a hand in an arm in a body. Turn the arm about its shoulder while the body walks. What you say of a part is in the scene's coordinates, whatever layer holds it; what joins or leaves a layer stays where it was drawn.
+- An object is in one layer. Use a `P.VGroup` for a handful of things to change together.
+
+### Artwork from an SVG file
+
+```python
+import palladion as P
+
+scene = P.Scene()
+fox = P.SVGMobject("art/fox.svg", height=5)
+print(fox.parts())  # its tree: each part's tag, id, classes and name, and where it is
+
+arm, shoulder = fox["arm"], fox["shoulder"].get_center()
+scene.play(P.FadeIn(fox))
+scene.play(P.Rotate(arm, 40*P.DEGREES, about_point=shoulder), fox.animate.shift(2*P.RIGHT))
+scene.play(fox.select(".fur").animate.set_fill("#7a8ba8"), P.FadeOut(fox["mouth"]), P.FadeIn(fox["smile"]))
+P.run(scene)
+```
+
+- **Every part is an object.** `fox["arm"]` is the element with that id, else the layer or group with that name in the drawing program. `fox.select(".fur")`, `"#arm path"` and `"g.leg > circle"` give a group of all that fit. `fox[0]` is its first shape, as in Manim. A `<g>` is a `P.Layer`, a shape a path: move, turn, recolour, fade, copy them.
+- **What the file hides is there and not shown**, so other mouths and hands can wait in it: fade one out and another in.
+- Its middle is at the origin. `height=` or `width=` sizes it. `fill_color=` and the other colours paint the whole file.
+- Gradients, clips, masks, shadows, blurs and images are the file's. What could not be carried is said once, by element and line; `strict=True` stops there.
+- `P.Transform` of one part into another is not there yet. Fade between two parts.
+
 ## What there is
 
 | To | Write |

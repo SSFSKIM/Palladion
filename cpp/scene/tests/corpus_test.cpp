@@ -270,7 +270,7 @@ TEST(SceneCorpus, PicturesOfNodes) {
     s.tween(walker, P::Translation, span(1, 7), constant({0, 0, 0}), constant({4, 1, 0}));
     s.tween(arm, P::Angle, span(8, 3), constant({0}), constant({1}));
     s.tween(walker, P::Opacity, span(12, 2), constant({1}), constant({0.5}));
-    s.tween(inner, P::Opacity, span(6, 3), constant({1}), constant({0.25}));  // whole, in the frame and in the pictures
+    s.tween(inner, P::Opacity, span(8, 3), constant({1}), constant({0.25}));  // whole, in the frame and in the pictures
     const E there = select(lt(s.b.time(), s.b.constant(16.0 / 60)), s.b.constant(1.0), s.b.constant(0.0));
     s.base(walker, P::Visible, expr({there.id}));
     // The badge: its ink is a source, and what is painted is its blur, which holds a picture of its own.

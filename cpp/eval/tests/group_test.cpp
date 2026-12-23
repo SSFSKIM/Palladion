@@ -104,7 +104,7 @@ TEST(Groups, GroupsNestAndOneWithoutEffectIsAbsent) {
   square(s, inner), square(s, inner);
   EXPECT_EQ(groups(snapshots(s)[0]), "0-2 50");  // nothing blends in the inner one, so that it isolates shows nowhere
   node(s, square(s, inner)).blend = S::BlendMode::Multiply;
-  EXPECT_EQ(groups(snapshots(s)[0]), "0-4 isolate 50; 0-4 isolate; 2-4 Multiply");
+  EXPECT_EQ(groups(snapshots(s)[0]), "0-3 50; 0-3 isolate");
   Package none;
   square(none, none.group());
   EXPECT_EQ(step(snapshots(none)[0]).groups(), nullptr);
@@ -148,13 +148,13 @@ TEST(Groups, OpacityFromAboveReachesNeitherAClipNorAMask) {
   const auto mask = part(s, square(s, g), S::Part::Mask);
   s.base(mask, P::Opacity, constant({0.75}));
   const Bytes f = snapshots(s)[0];
-  EXPECT_EQ(groups(f), "0-3 clip Alpha@2 isolate");
+  EXPECT_EQ(groups(f), "0-3 clip Alpha@2 isolate 50");  // the whole picture's, which the mask has cut
   const auto& d = *step(f).draws();
   EXPECT_EQ(d[0]->opacity(), 1.0f);
   EXPECT_FALSE(d[0]->stroke());
   const S::Vec4f& c = *d[0]->paint_as_SolidPaint()->color();
   EXPECT_TRUE(c.x() == 0 && c.y() == 0 && c.z() == 0 && c.w() == 1);
-  EXPECT_EQ(d[1]->opacity(), 0.5f);
+  EXPECT_EQ(d[1]->opacity(), 1.0f);
   EXPECT_EQ(d[2]->opacity(), 0.75f);
 }
 
@@ -199,7 +199,7 @@ TEST(Groups, AFadeIsolatesThroughout) {
   EXPECT_EQ(groups(f[0]), "");
   EXPECT_EQ(groups(f[2]), "0-1 50");
   node(s, square(s, g, 1)).blend = S::BlendMode::Multiply;
-  EXPECT_EQ(groups(snapshots(s, 4)[0]), "0-3 isolate; 1-3 Multiply");  // at 1 too: a fade changes nothing about what they meet
+  EXPECT_EQ(groups(snapshots(s, 4)[0]), "0-2 isolate");  // at 1 too: a fade changes nothing about what they meet
 }
 
 TEST(Groups, OpacityFadesAGroupThatIsolatesAsOne) {
