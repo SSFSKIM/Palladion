@@ -212,13 +212,15 @@ TEST(SceneCorpus, GroupsThatShowAsOne) {
       return desc ? desc->overlay[0]->groups : std::vector<DrawGroup>{};
     };
     const auto first = of(0), later = of(19);
-    ASSERT_EQ(first.size(), 3u);
+    ASSERT_EQ(first.size(), 4u);
     EXPECT_EQ(first[0].opacity, 1.0f);
     EXPECT_TRUE(first[0].isolate);
     EXPECT_TRUE(first[1].clipped);
     EXPECT_EQ(first[1].mask, MaskKind::Luminance);
     EXPECT_EQ(first[1].blend, S::BlendMode::Multiply);
-    ASSERT_EQ(later.size(), 3u);
+    EXPECT_TRUE(first[2].isolate);
+    EXPECT_EQ(first[3].blend, S::BlendMode::Screen);  // of a fill and a stroke together
+    ASSERT_EQ(later.size(), 4u);
     EXPECT_EQ(later[0].opacity, 0.25f);
     EXPECT_EQ(later[1].clipped, !moving);
     EXPECT_EQ(later[1].mask, moving ? MaskKind::None : MaskKind::Luminance);

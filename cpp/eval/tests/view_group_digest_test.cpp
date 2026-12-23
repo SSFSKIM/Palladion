@@ -17,7 +17,7 @@ TEST(ViewGroup, WithoutAViewGroupTheSnapshotsAreUnchanged) {
   // snapshot's canonical encoding, which holds a presence byte for every member of a Draw2D, the
   // absent scene map's included (ir/hash.h), so every key moves once with the member, as with any
   // member added to the snapshot (trunk's: 0ac0798c5c43f1ea1454bb8a9e2794b38f50e30e134033f6068a531653c8373f);
-  // pinned as of the last member added, blend (schema 40). The package's bytes hold the schema version, which moves at the
+  // pinned as of the last member added, a step's groups (schema 42). The package's bytes hold the schema version, which moves at the
   // slot: printed, compared by hand.
   Package s;
   const std::uint32_t group = s.group();
@@ -32,7 +32,7 @@ TEST(ViewGroup, WithoutAViewGroupTheSnapshotsAreUnchanged) {
   std::printf("view-group-less digests: snapshots %s, keys %s (package %s, schema version %u)\n", snapshots.c_str(),
               keys.c_str(), ir::blake3(b->file).hex().c_str(), b->container->package()->schema_version());
   EXPECT_EQ(snapshots, "30b3e9be58ecfea69b83359af5d96b3066ad693870da4799d5fb1d2036816e5e");
-  EXPECT_EQ(keys, "1242bedf9b552aa8e63b0f9327eb33bac71f054f1d83b61557da5727c13e0444");
+  EXPECT_EQ(keys, "13e1d459407c6ff515968a74467beaf2e975602c66733ee4819a000642a34d75");
 }
 
 }  // namespace

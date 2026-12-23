@@ -493,10 +493,11 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
           dropped = true;
       }
       at.push_back(std::uint32_t(o->draws.size()));
+      const auto left = [&](std::uint32_t i) { return i < at.size() ? at[i] : i; };  // past its end: as it stands
       for (const DrawGroup& g : step->groups)  // as production writes them: none without a draw, or without an effect
-        if (at[g.first] < at[g.last] && (g.clipped || g.isolated()))
-          o->groups.emplace_back(at[g.first], at[g.last], g.mask == MaskKind::None ? 0 : at[g.mask_first], g.mask,
-                                 g.clipped, g.isolate, g.blend, g.opacity);
+        if (left(g.first) != left(g.last) && (g.clipped || g.isolated()))
+          o->groups.emplace_back(left(g.first), left(g.last), g.mask == MaskKind::None ? g.mask_first : left(g.mask_first),
+                                 g.mask, g.clipped, g.isolate, g.blend, g.opacity);
       if (step->base) o->base = vec3f(*step->base);
     }
     s.overlay->steps.push_back(std::move(o));

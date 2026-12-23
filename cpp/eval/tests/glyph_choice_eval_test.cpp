@@ -589,7 +589,7 @@ TEST(GlyphChoiceEval, WithoutAlternatesOrAChoiceTheSnapshotsAndKeysAreUnchanged)
   std::printf("no-alternates digests: snapshots %s, keys %s (package %s, schema version %u)\n", digest.c_str(),
               key_digest.c_str(), ir::blake3(b->file).hex().c_str(), b->container->package()->schema_version());
   EXPECT_EQ(digest, "5dd0f4f4d85a6cfc88fa51dbadb3d53979d61c8ddd9289416e41560810aa34cf");
-  EXPECT_EQ(key_digest, "860f1170e0be42763b7f0d634e4e5c7d87c2f14c11ed264fdd67af73165f87fb");
+  EXPECT_EQ(key_digest, "27b02f69ced974196b39beb78065658d45f01062d5f9934e6f08d9d44bd55895");
 }
 
 }  // namespace
