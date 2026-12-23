@@ -1,3 +1,3 @@
-// For a step with a gradient or a blend (coverage2d_paint.slang).
-#define PAINTS 1
+// For a step whose tiles were folded (coverage2d_fine_common.slang).
+#define FOLDS 1
 #include "coverage2d_tile.slang"

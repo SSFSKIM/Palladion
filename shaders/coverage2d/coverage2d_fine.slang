@@ -28,7 +28,6 @@ groupshared uint sFirst[256];              // per pixel: the first edged entry m
 groupshared uint sCx[256];                 // per pixel: complex (two edged entries meet it)
 groupshared uint sQN;
 groupshared uint sEdged;  // edged entries from the cut
-groupshared uint sSampled;  // one past the last entry whose blend is not linear
 groupshared int sSX[64], sSY[64];  // the pattern on the grid
 
 // ---------------------------------------------------------------- coverage helpers (oracle.cpp)
@@ -252,7 +251,7 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
     sSX[lid] = int(xy&65535u);
     sSY[lid] = int(xy>>16);
   }
-  if (lid==0u) sCut=sSampled=0u;
+  if (lid==0u) sCut=0u;
   sFirst[lid] = 0xffffffffu;
   if (lid == 0u) sQN = 0u;
   sCx[lid] = 0u;
@@ -285,7 +284,6 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
     sK[s] = int(gWork[pw + 2u]);
     sBase[s] = sb;
     if (cnt==0u && (gDraws[d*G2_DRAW_WORDS+10u]&2u)!=0u) InterlockedMax(sCut,s);
-    if (!linearBlend(PAINT_BLEND(whatOf(d*G2_DRAW_WORDS)))) InterlockedMax(sSampled,s+1u);
   }
   GroupMemoryBarrierWithGroupSync();
   if (lid == 0u) {  // the segments of the entries from the cut, prefix-summed for the complexity pass
@@ -303,9 +301,8 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
   GroupMemoryBarrierWithGroupSync();
   const uint cut = sCut;
   const bool allOpaque = opaqueTile(sDraw[cut],sCnt[cut] == 0u);
-  // complexity: two different edged entries meeting a pixel make it complex, or one where a blend is not linear
-  const bool sampled = sSampled > cut;
-  if (sEdged >= (sampled ? 1u : 2u)) {
+  // complexity: two different edged entries meeting a pixel make it complex
+  if (sEdged >= 2u) {
     const uint total = sSegPre[n];
     for (uint i = lid; i < total; i += 256u) {
       uint lo = cut, hi = n - 1u;  // the last s with sSegPre[s] <= i
@@ -318,10 +315,6 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
       visit(seg_at(sBase[s] + (i - sSegPre[s])), L, top, 0u, s, 0u);
     }
     GroupMemoryBarrierWithGroupSync();
-    if (sampled) {
-      if (sFirst[lid] != 0xffffffffu) sCx[lid] = 1u;
-      GroupMemoryBarrierWithGroupSync();
-    }
   }
 
   const bool complex = sCx[lid]!=0u;
@@ -418,12 +411,8 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
       buf ^= 1u;
     }
     if (complex) {
-#if PAINTS
-      if (mask || cov!=0u) fr.apply(mask ? M : uint2(0xffffffffu,0xffffffffu),one);
-#else
       if (mask) fr.apply(M,one);
       else if (cov!=0u) fr.applyAll(one);
-#endif
     } else if (cov!=0u) sc=blend(one.mode,sc,scaled(one.color,cov));
     if ((bits&1u)!=0u) {
       entity=gDraws[db+15u];
