@@ -33,6 +33,8 @@ ir::OutputTransform output_of(FusedOutput o, const void* frame);
 /// beside sRGB: its bytes, 0 for any other form, and the CPU work of the slot, in the place of composite_step::upload.
 std::uint64_t block_bytes(FusedOutput o, const void* frame);
 void upload(FusedOutput o, const graph::CpuContext& c, std::uint32_t slot);
+/// Whether it is the quicker way to this frame's output (graph::Executable::fits).
+bool fits(FusedOutput o, const graph::FitContext& c);
 /// The counts its cost and its cut name.
 std::vector<graph::Count> counts(FusedOutput o, const void* frame, std::uint32_t width, std::uint32_t height);
 /// Why it cannot write a picture of this extent, or "".

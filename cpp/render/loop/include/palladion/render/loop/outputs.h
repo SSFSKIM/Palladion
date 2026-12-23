@@ -137,6 +137,8 @@ void choose_output(schema::PresetT& preset);
 /// Each kind's pass's declared Cost on a class (what its fragment declares).
 graph::Cost output_cost(graph::OutputKind k, gpu::DeviceClass c);
 graph::Cost linear_surface_cost();  // of either depth, on vulkan_core, their one class; for sRGB
+/// engine.out.surface10's for the outputs beside sRGB, its one linear plane or its two.
+graph::Cost wide_surface_cost(bool one_plane, gpu::DeviceClass c);
 
 /// The pushed blocks of the kinds' kernels (shaders/loop/outputs.slang), as record writes them; outputs.cpp asserts their
 /// layout against the shader tool's.

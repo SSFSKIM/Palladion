@@ -260,7 +260,8 @@ TEST(FusedOutputsGpu, EveryFormWritesTheChainsBytes) {
     const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why), tiled_pl = Pipelines::warm(*tiled, *dev, nullptr, &why);
     ASSERT_TRUE(pl && tiled_pl) << why;
     std::vector<const char*> outputs{"sRGB"};
-    if (wide(form)) outputs = {"Rec.709", "Display P3", "PQ"};
+    if (wide(form)) outputs = {"Rec.709", "Display P3"};
+    if (form == FusedOutput::LinearWide) outputs.push_back("PQ");  // the chain's in two planes
     for (const char* output : outputs) for (Inputs in : inputs)
       for (const auto& [width, height] : extents)
         for (A ns : {0, 20'000}) {

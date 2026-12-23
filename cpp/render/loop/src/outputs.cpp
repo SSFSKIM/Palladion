@@ -363,10 +363,14 @@ abi::Rows abi::video_rows_block(std::uint32_t bits, ir::OutputTransform output) 
 //     fallback codes each texel twice). These are provisional active-clock estimates, not idle wake-up bounds.
 // One dispatch a chunk (Cost::dispatches 1): record makes exactly one.
 //       linear   pack32's work into device memory instead of Readback: charged as pack32.
-// The 10-bit samples of either surface form are charged as its 8-bit ones, and those of an output beside sRGB, each texel of
-// which takes a matrix and a table from memory, twice that until they are timed.
+// The 10-bit samples of either surface form are charged as its 8-bit ones: on an L4 they took 84 ps a texel at most.
+//       wide     an output beside sRGB, each texel of which takes a matrix and a table from memory. vulkan_core: nine rounds on
+//                an L4 with its clocks asked for at 2040/6251 MHz, the worst round's median 0.153 / 0.651 ms, so 78 ps
+//                a texel; PQ, whose texels are counted as often as they are coded, 41 ps. apple_tile: 164 ps at most on
+//                the mini beside other work, doubled as the others are.
 Cost output_cost(OutputKind k, gpu::DeviceClass c) { return cost_of(out_of(k), c); }
 Cost linear_surface_cost() { return cost_of(Out::Linear, gpu::DeviceClass::VulkanCore); }
+Cost wide_surface_cost(bool one_plane, gpu::DeviceClass c) { return cost_of(one_plane ? Out::LinearWide : Out::PlanesWide, c); }
 
 namespace {
 Cost cost_of(Out k, gpu::DeviceClass c) {
@@ -377,10 +381,10 @@ Cost cost_of(Out k, gpu::DeviceClass c) {
     case Out::Nv12:
     case Out::Linear:
     case Out::Linear10: pixel_fs = apple ? 500'000 : 140'000; break;
-    case Out::LinearWide: pixel_fs = 280'000; break;
+    case Out::LinearWide: pixel_fs = 80'000; break;
     case Out::Planes:
     case Out::Planes10: pixel_fs = apple ? 300'000 : 140'000; break;
-    case Out::PlanesWide: pixel_fs = apple ? 600'000 : 280'000; break;
+    case Out::PlanesWide: pixel_fs = apple ? 330'000 : 80'000; break;
   }
   Cost cost;
   cost.fixed = fs(apple ? 6'500 * kNs : 8'000 * kNs);

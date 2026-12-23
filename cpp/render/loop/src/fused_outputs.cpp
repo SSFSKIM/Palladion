@@ -181,6 +181,13 @@ void tell_rows(FusedOutput o, Fragment& f, Backdrop backdrop) {
   f.judged.push_back({cells(backdrop).point, {slot}});
 }
 
+// Chroma at the top left takes nine texels for each two by two. Composing them all took the mini 15.9 ms for a 4K picture
+// where the chain took 8.5. (An L4 took 2.3 against 2.9, but its encoder takes the linear plane, whose wider blocks take
+// 15 texels for eight.)
+bool fits(FusedOutput o, const FitContext& c) {
+  return !planar(o) || !chroma_top_left(output_of(o, c.frame)) || c.within("texels composed for a chroma sample at the top left", 9, 4);
+}
+
 std::vector<Count> counts(FusedOutput o, const void* frame, U width, U height) {
   if (o == FusedOutput::Rgba8) return {{kRowsAxis, height, 1}, {kComposedCount, std::uint64_t(width) * height, width}};
   const Extent e = even_extent(width, height);
@@ -190,7 +197,7 @@ std::vector<Count> counts(FusedOutput o, const void* frame, U width, U height) {
   const bool twice = o == FusedOutput::Nv12 && !whole_words(e.width);
   // Chroma at the top left composes the column and the row before a block too.
   if (chroma_top_left(output_of(o, frame))) {
-    const std::uint64_t pair = planar(o) ? 9ull * (e.width / 2) : 15ull * groups(e.width, 4);
+    const std::uint64_t pair = 15ull * groups(e.width, 4);
     return {{kPairsAxis, e.height / 2, 1}, {kComposedCount, pair * (e.height / 2), pair}};
   }
   const std::uint64_t pair = twice ? 4ull * e.width : 2ull * (linear(o) ? groups(e.width, 4) * 4 : e.width);
@@ -287,10 +294,8 @@ OutputKind kind_of(FusedOutput o) {
 // Provisional: the sum of the two passes it replaces, each a texel, so it is never below what either would be charged.
 Cost fused_output_cost(FusedOutput o, gpu::DeviceClass c) {
   // The linear plane is charged as engine.out.nv12, whose words it writes.
-  Cost cost = output_cost(linear(o) ? OutputKind::Nv12 : kind_of(o), c);
-  // An output beside sRGB codes a texel at twice sRGB's price (outputs.cpp).
-  const std::uint64_t code = cost.counts.front().price.value() * (wide(o) ? 2 : 1);
-  cost.counts = {{kComposedCount, Cost::Fs::fs(code + step::price(c).value())}};
+  Cost cost = wide(o) ? wide_surface_cost(linear(o), c) : output_cost(linear(o) ? OutputKind::Nv12 : kind_of(o), c);
+  cost.counts = {{kComposedCount, Cost::Fs::fs(cost.counts.front().price.value() + step::price(c).value())}};
   return cost;
 }
 
@@ -315,6 +320,7 @@ FusedForm fused_output(FusedOutput o) {
   f.exec.sizes = [o](const SizeContext& c) { return sizes(o, c); };
   f.exec.cpu = [o](const CpuContext& c) { fused_pass::upload(o, c, 0); };
   f.exec.record = [o](RecordContext& c) { fused_pass::record(o, c, 0, step::inputs); };
+  if (o == FusedOutput::PlanesWide) f.exec.fits = [o](const FitContext& c) { return fused_pass::fits(o, c); };
   if (linear(o)) f.exec.judge = judge_row_cells;
   return f;
 }

@@ -109,10 +109,11 @@ FusedForm raster_output(FusedOutput o, gpu::DeviceClass cls, CountLinks links) {
   const bool shaded = id_step::shades(cls);
   if (shaded) shade(f, o);
   else take_colours(f, o);
-  f.exec.fits = [o, shaded](const FitContext& c) {
+  f.exec.fits = [o](const FitContext& c) {
     // A group that shades its square has no pixel before it, which chroma at the top left reads: the chain draws those.
-    if (shaded && linear(o) && loop::chroma_top_left(fused::output_of(o, c.frame)))
+    if (linear(o) && loop::chroma_top_left(fused::output_of(o, c.frame)))
       return c.within("chroma at the top left of a view shaded in squares", 1, 0);
+    if (!fused::fits(o, c)) return false;
     return raster_step::fits(c) && (!c.hard_ceiling_ps || c.within(counts(o, c.frame, c.width, c.height)));
   };
   f.exec.sizes = [o, shaded](const SizeContext& c) {

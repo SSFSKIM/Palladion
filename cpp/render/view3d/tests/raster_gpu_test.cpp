@@ -33,8 +33,7 @@ void draw(gpu::Device& d, const std::shared_ptr<const RegistrySnapshot>& reg, co
     ask.fused = on;
     Frame f;
     ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, desc, meshes, store, ask, f));
-    // (raster_test.cpp, PqsLinearPlaneOfAShadedViewIsTheChains)
-    const bool whole = !(ask.form == FusedOutput::LinearWide && ask.output == std::string("PQ"));
+    const bool whole = ask.output != std::string("PQ");  // (raster_test.cpp, PqIsNotComposedWithItsView)
     ASSERT_EQ(f.ran().contains(raster_output_id(ask.form, d.deviceClass())), on && whole);
     loop::RowHashes rows;
     auto& bytes = on ? out.fused : out.chain;
@@ -113,7 +112,7 @@ TEST(RasterOutputsGpu, AFrameHasOnePictureWhereverItsViewCameFrom) {
   namespace reuse = graph::check::reuse;
   const Meshes meshes;
   TestStore store(*dev);
-  for (const auto& [one_plane, output] : {std::pair{false, "sRGB"}, {true, "sRGB"}, {false, "PQ"}, {true, "Display P3"}}) {
+  for (const auto& [one_plane, output] : {std::pair{false, "sRGB"}, {true, "sRGB"}, {false, "Rec.709"}, {true, "Display P3"}}) {
     if (one_plane && dev->deviceClass() != gpu::DeviceClass::VulkanCore) continue;
     const auto reg = registry(one_plane, true, false, 64, true, output != std::string("sRGB"));
     std::string why;

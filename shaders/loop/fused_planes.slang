@@ -1,5 +1,6 @@
 // engine.composite at one step and a surface kind's two planes, in one pass (fused_picture.slang): csFusedPlanes for
-// engine.out.surface, csFusedPlanes10 for engine.out.surface10, csFusedPlanesWide for the latter's outputs beside sRGB.
+// engine.out.surface, csFusedPlanes10 for engine.out.surface10, csFusedPlanesWide for the latter's outputs beside sRGB
+// whose chroma sits at the centre (fused_outputs.cpp, fused_pass::fits).
 struct FusedPlanesPush {
     float* tables;
     uint4* samples;
@@ -57,13 +58,11 @@ void csFusedPlanesWide(uint3 t : SV_DispatchThreadID) {
     const uint2 block = uint2(t.x, low(g.chunk) + t.y);
     const VideoRows rows = videoRows(512.0);
     const OutputBlock output = outputBlock();
-    const bool sited = sitedTopLeft(output);
     float3 linear;
-    if (flatAbout(block * 2u, sited, linear)) {
+    if (flatAt(block * 2u, linear)) {
         planes10Flat(outputValue(output, linear), rows, g.luma, g.chroma, block);
         return;
     }
     const ComposedWide picture = { output };
-    if (sited) planes10Sited(picture, source(), rows, g.luma, g.chroma, block);
-    else planes10Block(picture, source(), rows, g.luma, g.chroma, block);
+    planes10Block(picture, source(), rows, g.luma, g.chroma, block);
 }

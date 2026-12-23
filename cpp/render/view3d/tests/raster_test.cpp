@@ -48,9 +48,11 @@ TEST_P(RasterOutputs, AnOpaqueFrameOfOneStepIsOneWork) {
   }
 }
 
-// A group that shades its own square has no pixel before it, and PQ's chroma reads one.
-TEST_P(RasterOutputs, PqsLinearPlaneOfAShadedViewIsTheChains) {
-  EXPECT_EQ(ran({}, {.form = FusedOutput::PlanesWide, .output = "PQ"}), (Ran{raster(FusedOutput::PlanesWide)}));
+// PQ's chroma reads the pixels before a block: a group that shades its own square has none, and two planes would compose
+// nine texels for each four.
+TEST_P(RasterOutputs, PqIsNotComposedWithItsView) {
+  EXPECT_EQ(ran({}, {.form = FusedOutput::PlanesWide, .output = "Rec.709"}), (Ran{raster(FusedOutput::PlanesWide)}));
+  EXPECT_EQ(ran({}, {.form = FusedOutput::PlanesWide, .output = "PQ"}), ran({}, {.form = FusedOutput::PlanesWide, .output = "PQ"}, false));
   if (runs(FusedOutput::LinearWide))
     EXPECT_EQ(ran({}, {.form = FusedOutput::LinearWide, .output = "PQ"}), (Ran{view() + ".opaque", loop::name(FusedOutput::LinearWide)}));
 }
