@@ -818,7 +818,7 @@ TEST(Moments, SurfacesOfOneFunctionMoveEachWithItsOwnReads) {
       et::Package p;
       p.camera();
       std::array<std::uint32_t, 2> trackers;
-      std::array<eval::E, 2> values;
+      std::array<palladion::eval::E, 2> values;
       for (std::size_t k : {0, 1}) {
         S::NodeKindUnion tracker;
         tracker.Set(S::TrackerT{});

@@ -620,7 +620,7 @@ TEST(CacheJobsGpu, TwoSurfacesOfOneFunctionAreEachWhatItReads) {
   if (!have_device()) GTEST_SKIP();
   using P = S::PropertyId;
   // The left half's surface by the first tracker, which grows, and the right half's by the second, which stands.
-  const auto package = [](bool left, bool right) {
+  const auto package = [](bool left, bool right, double stands = 1) {
     et::Package p;
     p.base(p.camera(), P::Translation, et::constant({0, 0, 6}));
     p.base(p.light(), P::Illuminance, et::constant({5}));
@@ -635,7 +635,7 @@ TEST(CacheJobsGpu, TwoSurfacesOfOneFunctionAreEachWhatItReads) {
       r->node = p.add(std::move(tracker), 0, "Tracker");
       r->channel = S::ReadChannel::Property;
       r->property = P::Value;
-      p.base(r->node, P::Value, et::constant({second ? 1.0 : 0.2, 0}));
+      p.base(r->node, P::Value, et::constant({second ? stands : 0.2, 0}));
       if (!second) p.tween(r->node, P::Value, all, et::constant({0.2, 0}), et::constant({0.6, 0}));
       p.pkg->composition->reads.push_back(std::move(r));
       const auto size = p.b.read(std::uint32_t(p.pkg->composition->reads.size()) - 1);
@@ -677,7 +677,8 @@ TEST(CacheJobsGpu, TwoSurfacesOfOneFunctionAreEachWhatItReads) {
       }
       EXPECT_EQ(wrong, 0u);
       EXPECT_GT(seen[0], 200u);
-      EXPECT_GT(seen[1], 2 * seen[0]) << "the second is the taller";
+      EXPECT_GT(seen[1], 200u);
+      EXPECT_NE(pixels(package(false, true, 0.2), renderer, preset), right) << "what it reads doesn't show";
     }
 }
 
