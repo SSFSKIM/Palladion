@@ -56,7 +56,7 @@ constexpr std::size_t kMostDescriptors = 64;
 // without importing it.
 constexpr const char* kBoot =
     "import sys; FRESH = set(sys.modules); import importlib.util as u; p = u.find_spec('palladion').submodule_search_locations[0] + '/runner/spare.py'; "
-    "exec(compile(open(p, 'rb').read(), p, 'exec'))";
+    "f = open(p, 'rb'); text = f.read(); f.close(); exec(compile(text, p, 'exec'))";
 
 struct Fd {
   int fd = -1;

@@ -1,6 +1,7 @@
 // What the jobs that make frames share (jobs.cpp, chunks.cpp): the daemon's device and renderers, a request read and
 // refused, the replies' common parts, and the hand-over of delivered frames to a video sink. Private to this library.
 #pragma once
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -47,7 +48,8 @@ struct Gpu {
 // What the frame loop does not draw, by its device, the preset, the sink or the scene: nothing failed, and the present
 // renderer may draw it. Anything else that a loop's job throws is a failure, which no other renderer covers up.
 struct LoopRefusal : JobError {
-  using JobError::JobError;
+  explicit LoopRefusal(const std::string& why, std::uint32_t of = 0) : JobError(why), package(of) {}
+  std::uint32_t package;  // of the request's packages, the one whose frames it is about; the first where it is about none
 };
 
 /// The present renderer's device, created by the first job that needs it. JobError in a daemon of the frame loop alone,
@@ -66,9 +68,12 @@ void refuse_on_backend_errors(Gpu& g, std::uint32_t before, const char* job);
 
 std::string preset_name(const W::RenderSettings* s);
 std::string overlay_name(const W::RenderSettings* s);  // as asked for: empty where it was not
-void require_drawable(const W::RenderSettings* s, const dl::PackageFrames& pkg, bool by_loop = false);
+void require_drawable(const W::RenderSettings* s, const std::array<double, 2>& frame_size, bool by_loop = false);
+inline void require_drawable(const W::RenderSettings* s, const dl::PackageFrames& pkg) { require_drawable(s, pkg.frame_size()); }
 /// The request's shutter written into a preset's settings (eval::choose_shutter), for the resolvers of both renderers.
 void set_shutter(schema::PresetSettingsT& settings, const W::RenderSettings* s);
+/// The same of the look, where the request names one.
+void set_look(schema::PresetSettingsT& settings, const W::RenderSettings* s);
 rhi::ResolvedPreset resolve_preset(Gpu& g, const W::RenderSettings* s);
 dl::RenderDelegate& delegate_for(Gpu& g, rhi::ResolvedPreset preset, ir::Diagnostics& d);
 std::string device_name(const rhi::Device& dev);
@@ -130,6 +135,9 @@ void require_frames(const dl::PackageFrames& pkg, const char* job);
 
 /// The format of the video a package makes at the settings' output size. JobError when no stream can carry it.
 media::VideoFormat video_format(const dl::PackageFrames& pkg, const schema::PresetSettingsT& preset, const char* job);
+media::VideoFormat video_format(std::array<std::int64_t, 2> rate, const schema::PresetSettingsT& preset, const char* job);
+/// Frames a second as the package has it, {num, den}, whatever it is; 0 and 0 where it has none.
+std::array<std::int64_t, 2> rate_of(const dl::PackageFrames& pkg);
 
 /// Hands the frames dl::render_frames delivers to a video sink, one submission each; a frame served from the cache is
 /// uploaded first.

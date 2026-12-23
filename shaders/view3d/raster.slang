@@ -17,8 +17,16 @@ struct Raster {
     Shaded* shaded;  // the build's, under VIEW_IDS
     uint firstId;    // ids.slang's: of the draw's first triangle
     uint pad;
+#ifdef VIEW_UNDER
+    DescriptorHandle<Texture2D<float2>> nearest;  // in y, the code of each pixel's nearest draw (draw_code.slang), which is left out
+#else
     DescriptorHandle<Texture2DMS<float>> opaqueDepth;
+#endif
+#ifdef VIEW_GLASS
+    DescriptorHandle<Texture2DMS<float4>> opaqueDraw;  // the coded colour (draw_code.slang)
+#else
     DescriptorHandle<Texture2DMS<uint>> opaqueDraw;  // VIEW_IDS: the triangles' numbers
+#endif
 };
 [[vk::push_constant]] ConstantBuffer<Raster> gScene;
 #define gBuild gScene

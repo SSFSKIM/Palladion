@@ -3,6 +3,7 @@
 - the lossless film's frames are those of its shots' own videos, cut where the film cuts them, byte for byte;
 - a line runs on under the next shot, one starts under the shot before its picture, and music plays from inside its file:
   each on its sample; the captions say every word once, at its time in the film; the whole film is at one loudness;
+- all its shots are one job of the frame loop: neither it nor its encoder stops at a cut;
 - a shot that stands twice is drawn once; shots in another order, and one that is cut elsewhere, encode nothing that the
   store has; an edited shot leaves the others alone;
 - two workers' chunks join to the same video;
@@ -116,6 +117,8 @@ def main() -> int:
         want = [h for s in shots for h in own[named.get(s["name"], s["name"])][s["first"]:s["end"]]]
         hold(len(want) == total and frame_md5(video) == want and [f["frame"] for f in listing["frames"]] == list(range(total)),
              f"{len(shots)} shots, {total} frames: each its own video's, byte for byte ({result['encode']['renderer']})")
+        if whole_by == "loop":
+            hold(result["encode"]["jobs"] == 1, f"the frame loop draws all its shots in {result['encode']['jobs']} job")
         hold([(s["name"], s["at"], s["first"], s["end"]) for s in listing["shots"]] ==
              [(s["name"], x, s["first"], s["end"]) for s, x in zip(shots, starts, strict=False)] and
              all(any(c["first"] == x for c in listing["chunks"]) for x in starts[:-1]),
@@ -193,7 +196,7 @@ def main() -> int:
                 shutil.rmtree(scratch / "tight", ignore_errors=True)
                 tight["PALLADION_LOOP_FRAMES_MB"] = str(mb)
                 try:
-                    _, theirs, _ = b.master(path, mixed, size="1280x720", env=tight)
+                    in_part, theirs, _ = b.master(path, mixed, size="1280x720", env=tight)
                 finally:
                     subprocess.run([str(BIN / "palladion"), "daemon", "stop"], env=tight, capture_output=True)
                 drawn = [s["renderer"] for s in theirs["shots"]]
@@ -203,8 +206,8 @@ def main() -> int:
             parts = [next((scratch / "tight/chunks" / c["render_epoch"][:16] / c["key"]).glob("stream.*")) for c in theirs["chunks"]]
             hold(drawn == ["loop", "present", "loop"] and theirs["shots"][1]["loop_refused"] and
                  len({c["render_epoch"] for c in theirs["chunks"]}) == 2 and
-                 frame_md5(mixed) == [h for f in parts for h in frame_md5(f)],
-                 f"in {mb} MB the loop refuses the shot between two others: drawn by {drawn}, and the video is its chunks"
+                 in_part["encode"]["jobs"] <= 4 and frame_md5(mixed) == [h for f in parts for h in frame_md5(f)],
+                 f"in {mb} MB the loop refuses the shot between two others: drawn by {drawn} in {in_part['encode']['jobs']} jobs, and the video is its chunks"
                  + ("" if drawn[1] != drawn[0] else f" {tried}"))
 
         # What a film cannot be.
@@ -224,6 +227,12 @@ def main() -> int:
         refused("a field of a later engine", ['"wipe"'], [quiet | {"wipe": 3}])
         refused("a later format", ["palladion.film/2"], [quiet], format="palladion.film/2")
         refused("music that is not there", ['music "theme"', "blob store"], [quiet], [tune | {"start": 0, "end": 100, "blob": "ab" * 32}])
+        refused("music from after its file's end", ['music "theme"', "20 s", "past the end"], [quiet],
+                [tune | {"start": 0, "end": 100, "offset": [20, 1]}])
+        over = film("over", [quiet], [tune | {"start": 60, "end": 390, "offset": [18, 1]}])
+        says = [(result["master"]["sound_kept"], 'music "theme" is over at 3 s of the film, and its place in it ends at 6.5 s' in warned)
+                for result, _, warned in (b.master(over, scratch / "over.mp4") for _ in range(2))]
+        hold(says == [(False, True), (True, True)], "music that is over before its place is: said each time, by a sound that was kept too")
         (a.out / "film-check.json").write_text(json.dumps({**measured, "failed": failed}, indent=2) + "\n")
     finally:
         subprocess.run([str(BIN / "palladion"), "daemon", "stop"], env=env, capture_output=True)

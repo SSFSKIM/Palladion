@@ -92,9 +92,20 @@ std::size_t encode_draw2(const Draw2& d, std::uint8_t* out) {
     *q++ = std::uint8_t(d.stroke->cap);
     put(&d.stroke->miter_limit, 4);
   }
-  *q++ = std::uint8_t(d.paint);
+  *q++ = paint_byte(d);
   put(d.color.data(), 16);
   put(&d.opacity, 4);
+  if (d.gradient) {
+    const Gradient& g = *d.gradient;
+    const Hash stops = g.stops ? g.stops->hash : Hash{};
+    put(stops.bytes.data(), 32);
+    *q++ = std::uint8_t(g.spread);
+    put(g.place.data(), 48);
+    put(g.from.data(), 16);
+    put(g.to.data(), 16);
+    put(&g.from_radius, 8);
+    put(&g.to_radius, 8);
+  }
   return std::size_t(q - out);
 }
 
