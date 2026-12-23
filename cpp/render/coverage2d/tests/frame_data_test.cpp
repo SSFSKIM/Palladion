@@ -142,7 +142,8 @@ struct HostStore final : loop::ResidentStore {
     const loop::ResidentLayout& layout(uint32_t p) const override { return layouts.at(p); }
     std::vector<gpu::Pin> pin(const graph::RecordContext&) const override { return {}; }
   };
-  std::shared_ptr<const loop::ResidentSet> request(const loop::ResidentRequest& r) override {
+  std::shared_ptr<const loop::ResidentSet> request(std::span<const loop::ResidentRequest> all) override {
+    const loop::ResidentRequest& r = all[0];
     auto set = std::make_shared<Set>();
     for (const ir::Hash& name : r.contents) {
       set->keys.push_back({name, r.layout, r.version, r.usage});
@@ -152,6 +153,7 @@ struct HostStore final : loop::ResidentStore {
     }
     return set;
   }
+  uint64_t sampler(const gpu::SamplerDesc&) const override { return 0; }
 };
 
 TEST(CoverageFrameData, KeepsThePicturesThatStand) {
