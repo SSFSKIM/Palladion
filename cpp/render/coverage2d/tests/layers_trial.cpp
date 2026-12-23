@@ -4,6 +4,7 @@
 // its own space, and are only read. Says how far the two are apart, and writes frames to look at.
 //
 //   pld-n5-layers OUT HEIGHT FRAMES pan|zoom LAYER.wire...
+//   pld-n5-layers count HEIGHT FRAMES pan|zoom LAYER.wire...    what the pictures at 2 cells a pixel hold, and a frame reads
 //
 // A picture's grid has `f` cells a pixel (at its coarsest use, in a zoom), and a pixel takes the mean over itself of what
 // the cells are read as: flat; straight between their middles (`tent`); or a slope or a parabola in each that keeps its
@@ -260,6 +261,90 @@ int main(int argc, char** argv) try {
   });
   for (const auto& [key, k] : kept) std::printf("%-14s %.3f cells a pixel: %u x %u\n", layers[key.first].name.c_str(), double(key.second) / 1000, k.cells.width, k.cells.height);
 
+  if (out == "count") {
+    // Tiles of 16 x 16 cells. Each is of one value, or straight between every eighth, fourth or second cell to a quarter
+    // of a 10-bit step, or none of that.
+    enum Kind { Empty, One, Eighth, Fourth, Second, Full, kKinds };
+    static constexpr const char* names[] = {"empty", "one value", "an 8th", "a 4th", "a half", "full"};
+    static constexpr double held[] = {0, 8, 9 * 8, 25 * 8, 81 * 8, 256 * 8};  // bytes, borders shared by none
+    constexpr uint32_t T = 16;
+    struct Tiles {
+      uint32_t across = 0, down = 0;
+      std::vector<uint8_t> kind, opaque;
+    };
+    std::vector<Tiles> all(layers.size());
+    const auto of = [&](size_t k) -> const Kept& { return kept.at({k, std::lround(1000 * density(2, view(k, 0).scale / unit))}); };
+    parallel(layers.size(), [&](size_t k) {
+      const Cells& c = of(k).cells;
+      Tiles& t = all[k];
+      t.across = (c.width + T - 1) / T, t.down = (c.height + T - 1) / T;
+      const auto at = [&](uint32_t x, uint32_t y, uint32_t i) { return x < c.width && y < c.height ? float(c.at(x, y, i)) : 0.f; };
+      for (uint32_t ty = 0; ty < t.down; ++ty)
+        for (uint32_t tx = 0; tx < t.across; ++tx) {
+          float lo[4] = {1e9f, 1e9f, 1e9f, 1e9f}, hi[4] = {};
+          for (uint32_t y = 0; y < T; ++y)
+            for (uint32_t x = 0; x < T; ++x)
+              for (uint32_t i = 0; i < 4; ++i) lo[i] = std::min(lo[i], at(tx * T + x, ty * T + y, i)), hi[i] = std::max(hi[i], at(tx * T + x, ty * T + y, i));
+          const float near = 65535.f / 4092;
+          int kind = Full;
+          const auto apart = [&](uint32_t h) {
+            float most = 0;
+            for (uint32_t i = 0; i < 4; ++i)
+              for (uint32_t y = 0; y < T; ++y)
+                for (uint32_t x = 0; x < T; ++x) {
+                  const uint32_t xa = x / h * h, ya = y / h * h;
+                  const float u = float(x - xa) / float(h), v = float(y - ya) / float(h);
+                  const auto p = [&](uint32_t a, uint32_t b) { return at(tx * T + a, ty * T + b, i); };
+                  most = std::max(most, std::fabs((1 - v) * ((1 - u) * p(xa, ya) + u * p(xa + h, ya)) + v * ((1 - u) * p(xa, ya + h) + u * p(xa + h, ya + h)) - p(x, y)));
+                }
+            return most;
+          };
+          if (hi[3] == 0 && hi[0] == 0 && hi[1] == 0 && hi[2] == 0) kind = Empty;
+          else if (hi[0] - lo[0] <= near && hi[1] - lo[1] <= near && hi[2] - lo[2] <= near && hi[3] - lo[3] <= near) kind = One;
+          else if (apart(8) <= near) kind = Eighth;
+          else if (apart(4) <= near) kind = Fourth;
+          else if (apart(2) <= near) kind = Second;
+          t.kind.push_back(uint8_t(kind)), t.opaque.push_back(lo[3] == 65535.f);
+        }
+    });
+    std::printf("\ntiles of 16 x 16 cells at 2 cells a pixel, over all that %d frames see; MB whole and by kind; and in frame 0 the pixels that read each kind, of all\n%-14s", frames, "");
+    for (const char* n : names) std::printf(" %9s", n);
+    std::printf("    opaque     whole   by kind\n");
+    // What a pixel reads, down to the first tile that is opaque.
+    std::vector<std::array<uint64_t, kKinds>> reads(layers.size());
+    uint64_t looked = 0;
+    for (int y = 0; y < H; ++y)
+      for (int x = 0; x < W; ++x)
+        for (size_t k = layers.size(); k-- > 0;) {
+          const Kept& from = of(k);
+          const View v = view(k, 0);
+          const double r = from.scale / v.scale, cx = (x + .5 - v.x) * r - from.x0, cy = (y + .5 - v.y) * r - from.y0;
+          if (cx < 0 || cy < 0 || cx >= from.cells.width || cy >= from.cells.height) continue;
+          ++looked;
+          const size_t t = size_t(uint32_t(cy) / T) * all[k].across + uint32_t(cx) / T;
+          ++reads[k][all[k].kind[t]];
+          if (all[k].opaque[t]) break;
+        }
+    double whole = 0, sparse = 0;
+    std::array<uint64_t, kKinds> sum{};
+    for (size_t k = 0; k < layers.size(); ++k) {
+      std::array<uint64_t, kKinds> n{};
+      uint64_t opaque = 0;
+      for (size_t t = 0; t < all[k].kind.size(); ++t) ++n[all[k].kind[t]], opaque += all[k].opaque[t];
+      const Cells& c = of(k).cells;
+      double mine = 0;
+      for (size_t i = 0; i < kKinds; ++i) mine += double(n[i]) * held[i], sum[i] += reads[k][i];
+      std::printf("%-14s", layers[k].name.c_str());
+      for (const uint64_t v : n) std::printf(" %9llu", (unsigned long long)v);
+      std::printf(" %9llu %9.1f %9.1f\n%-14s", (unsigned long long)opaque, double(c.width) * c.height * 8e-6, mine * 1e-6, "");
+      for (const uint64_t v : reads[k]) std::printf("  %7.4f", double(v) / (double(W) * H)), std::printf(" ");
+      std::printf("\n");
+      whole += double(c.width) * c.height * 8e-6, sparse += mine * 1e-6;
+    }
+    std::printf("all: %.1f MB whole, %.1f by kind; a pixel looks at %.2f layers and reads", whole, sparse, double(looked) / (double(W) * H));
+    for (size_t i = 1; i < kKinds; ++i) std::printf(" %.3f of %s%s", double(sum[i]) / (double(W) * H), names[i], i + 1 < kKinds ? "," : "\n");
+    return 0;
+  }
   // By frame: the exact one, the layers exact and laid over one another, and the variants.
   const size_t cases = variants.size() + 1;
   constexpr int kBlock = 8;  // frames a worker takes at once, and one more before them
