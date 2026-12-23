@@ -67,7 +67,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
     switch (which) {
       case Addresses: {
         auto p = id_step::addresses_pass(nodes.front());
-        lit_step::uses(p, nodes.front());
+        lit_step::front_uses(p, nodes.front(), cs);
         return p;
       }
       case Solid: return id_step::pass(pc.device_class, nodes.front());
@@ -80,7 +80,11 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
         p.cost = Cost{fixed, {}, {}};
         return p;
       }
-      case Build: return glass_step::build(pc.device_class, nodes.front(), kOwn);
+      case Build: {
+        auto p = glass_step::build(pc.device_class, nodes.front(), kOwn);
+        lit_step::front_uses(p, nodes.front(), gpu::kStageFragment);
+        return p;
+      }
       case Route: {
         PassTemplate p{"", gpu::PassKind::Compute, 0, Axis::None,
                        {own(kOwn(glass_step::Heads), ReadWrite, cs), own(kOwn(glass_step::Pools), ReadWrite, cs), {out(GlassTiles), ReadWrite, cs}}, {}, {}};
