@@ -181,7 +181,21 @@ Each part lands on its own. The first two touch none of the others' files.
 | `L6` The four scenes | written for the SDK from the study's sources; they follow the parts as they land and are the pictures every part is judged by | `3d-light` | — |
 | `L7` Blur with shadows | how much arrives asked at several moments, the wider meaning of "still", light shared between the two views | incremental-animation | lands with or before `L4`; until then a frame with a shadow and motion takes plain steps |
 
-After this step, in the study's order: reflections by ray, water and glass, light kept for a room; then textures, depth of field, haze and shafts when a scene asks for them. Each gets a design of its own; none is promised here.
+After this step the order follows what authors reach for, not the study's order. Thirteen new authors wrote a shot each with the guide alone (`perf/c11/unseen/1` on `c11/unseen-1`, 2026-12-23). What they missed most was shadows and local lamps. One lit a reading room at night by 27 desk lamps that go on and off, by baking each lamp's light into the normals of see-through films; two more baked shadow and occlusion into normals or into some 3,000 meshes of one colour each; such packages have 90 to 220 MB, and theirs are the slowest films of the set. So:
+
+1. **Local lamps, and many of them** (below).
+2. **Reflections by ray**: one mirrored its scene under the road by hand, another its ceiling in a polished floor.
+3. **Water and glass; light kept for a room.** The reading room's author also baked what the tables throw back.
+
+Textures and depth of field are C5-3d-content's. Haze and shafts wait for a scene that asks.
+
+### Local lamps: what is wanted, and what is open
+
+- **Kinds.** A lamp in a place, with a radius and a power in lumens (`lamps.slang` has its function already, as `kLampSphere`), and the same held to a cone with a soft rim, which is also what a glTF file's point and spot lamps become. A radius gives soft shadows by the same shared rays; radius 0 is a sharp one.
+- **The limit of eight goes.** A room, a street or a port has tens of lamps, each with a level of its own over time. The aim is 64 at the price of a few.
+- **The cost to beat.** A shadow ray for each lamp at each pixel is about 0.3 to 0.5 ms a lamp at 1080p, so 27 lamps would take about 10 ms. Most of them are weak at most pixels.
+- **The first idea to try: weak lamps from key views.** How much of a still lamp arrives at a still surface doesn't change with the camera, as with the sky, and it is one 8-bit number a lamp, which leaves a lamp's level and colour free to change for nothing. Near and strong lamps get rays in the frame, where their shadow edges are sharp; the others are read from the key views, which are half the side. A list for each tile says which is which, by how much a lamp gives there against all the light there, faded over so that nothing steps. Picking a few lamps by chance in each pixel is the other candidate; without earlier frames to lean on it would crawl.
+- **It needs a change of the schema**: the two kinds, a cone, a radius, and the bound on their number.
 
 ## Contracts this touches
 
@@ -252,6 +266,7 @@ Proposed by `3d-light`, 2026-12-23; read by palladion-e4, incremental-animation 
 - (2026-12-23, `3d-light`) The sky from key views of the still scene. Asking at fewer pixels each frame left streaks on flat walls and cost more; a grid in the world, the other candidate, was not needed.
 - (2026-12-23, `3d-light`, C12-package-shaders, gpu-driven-rendering and C5-3d-content) A package's material returns less than `Scattering`: an opaque `Material`, from which the engine makes the `Scattering`. Its signature is in `N6`'s plan. It runs as a kernel of its own that writes one small record a surface, between the pass that finds the surfaces and the lighting, and only surfaces with such a material pay. Where the triangle's plane does not decide it, light and shadow may not rely on the engine's shading normal for them, since a package may bend it later.
 - (2026-12-23, the same) A surface that cuts holes does it by a texture over its (u, v) and a threshold, which the engine samples: a shadow ray and the drawing of triangle numbers must know the hole inside their own kernels, where no package can be asked. Occlusion that an imported file brings darkens sky and fill alone, by the darker of it and the engine's own; to be looked at in pictures.
+- (2026-12-23, `3d-light`) After this step local lamps come before reflections, water and kept light, because five of the seven new authors who used 3D missed shadows or lamps, and one more drew flat for want of them.
 - (2026-12-23, `3d-light` and Palladion-advisor) The review's ten changes, each as the sections above now read.
 
 ## Outcomes & Retrospective
