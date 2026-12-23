@@ -50,6 +50,7 @@ from .values import fold, is_expr, pack
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
 _SHOWING = False  # inside `set_opacity`: the fill's opacity is for what has a fill
+_FADING = False  # inside `fade`: it says nothing of its fill, which it may take to 0
 
 
 STROKE_WIDTH_UNIT = 0.01
@@ -234,14 +235,13 @@ class StyleMixin:
     # The mark of a plain shape or curve that was made without a fill (`Mobject.__init__`) or whose fill
     # `set_fill(opacity=0)` took, which `set_opacity` leaves without one. It is known, never inferred:
     # what nothing says it of has a fill. What the timeline's statements say of it is apart, each at its
-    # line (`_fill_said`, read by `animate.fills`).
+    # line (`_fill_said`, read by `animate.fills`; for an updater, which runs over a span of the film, by
+    # `animation.fill_spans`).
     _unfilled = False
 
     def _fills(self) -> bool:
         """Whether `set_opacity` writes its fill too."""
-        if _stepping_now():
-            return "fill_opacity" in CALL.get().view(self)._paint or CALL.get().fills(self)
-        return self._made_filled()
+        return CALL.get().fills(self) if _stepping_now() else self._made_filled()
 
     def _made_filled(self) -> bool:
         """Whether it has a fill before the timeline. A marked shape has one where its node was given one, and
@@ -249,7 +249,11 @@ class StyleMixin:
         return not self._unfilled or not self._stroked() or not _is_zero(authored(self.node, "fill_opacity")[0])
 
     def _say_fill(self, filled: bool) -> None:
-        if self._unfilled == filled and not _stepping_now():
+        """A statement gives it a fill or takes it; `set_opacity` (`_SHOWING`) writes the one it has."""
+        if _stepping_now():
+            if not _SHOWING:
+                CALL.get().says_fill(self, filled)
+        elif self._unfilled == filled:
             self._unfilled = not filled
 
     def _stroked(self) -> bool:
@@ -268,7 +272,7 @@ class StyleMixin:
         if opacity is not None and (not _SHOWING or self._fills()):
             self._set_paint("fill_opacity", opacity)
             filled = _SHOWING or not _is_zero(_one_value(opacity, "fill_opacity"))
-            if filled or isinstance(self.node, _Path2D):
+            if not _FADING and (filled or isinstance(self.node, _Path2D)):
                 self._say_fill(filled)
         return self
 
@@ -378,11 +382,17 @@ class StyleMixin:
         return self
 
     def fade(self, darkness: float = 0.5, family: bool = True):
+        global _FADING
+
         _guard_family(self, family)
         factor = 1.0 - darkness
-        filled = self._fills()  # a fade says nothing of its fill, which it may take to 0
-        self.set_fill(opacity=factor * self.get_fill_opacity(), family=False)
-        self._say_fill(filled)
+        if self._unfilled and self._fills() and not _stepping_now():
+            self._unfilled = False  # known by its opacity, which this may take to 0
+        outer, _FADING = _FADING, True
+        try:
+            self.set_fill(opacity=factor * self.get_fill_opacity(), family=False)
+        finally:
+            _FADING = outer
         self.set_stroke(opacity=factor * self.get_stroke_opacity(), family=False)
         self.set_background_stroke(opacity=factor * self.get_stroke_opacity(background=True), family=False)
         if family:

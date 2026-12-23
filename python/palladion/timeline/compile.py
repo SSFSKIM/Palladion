@@ -3711,14 +3711,65 @@ class Compiler(PresenceMixin):
         including clips written inside a group but not a raw core tween."""
         return len(node.clips(prop)) == len(self.written.get((id(node), prop), ()))
 
+    def stepped_over(self, clip, clock, start, end, site) -> None:
+        """An updater's clip runs from `start` to `end`, points of its schedule (`clock`)."""
+        self.__dict__.setdefault("_stepped_over", {})[id(clip)] = clock, start, end, site
+
+    def steps_about(self, node: Node, prop: str, at: Item) -> tuple[list, list] | None:
+        """The updaters' clips on `node.prop` as `at` meets them (in `Animation._check`), `(clip, clock, end,
+        site)` each: those that may run before it ends, and those that start after it. None where one runs all
+        through it, so that the property is that updater's before, during and after."""
+        from palladion.animation.schedule import _Pt
+
+        met, after = [], []
+        start, end = _Pt(at, "start"), _Pt(at, "end")
+        for c in node.clips(prop):
+            if (got := self.__dict__.get("_stepped_over", {}).get(id(c))) is None:
+                continue
+            clock, a, b, site = got
+            if clock.le(end, a):
+                after.append((c, clock, b, site))
+            elif c.kind == "step" and clock.le(a, start) and clock.le(end, b):
+                return None
+            else:
+                met.append((c, clock, b, site))
+        return met, after
+
+    def held_since(self, node: Node, prop: str, steps: list, *, at: Item) -> tuple[float, ...] | None:
+        """`held`, where updaters' clips (`steps`, `steps_about`'s) come first: the number the clips after them
+        leave whatever the updaters left; None where they do not say one."""
+        from palladion.animation.schedule import _Pt
+
+        recs = [(leaf, end) for leaf, by, end, _ in self.written.get((id(node), prop), ())
+                if leaf is not at and by != (at,) and not self.before(at, leaf)]
+        since = [r for r in recs if all(clock.le(b, _Pt(r[0], "start")) for _, clock, b, _ in steps)]
+        since.sort(key=lambda r: sum(1 for o in since if o is not r and self.before(o[0], r[0])))
+        chain = [*(r for r in recs if r not in since), *since, (at, None)]
+        if not since or not all(self.before(r[0], since[0][0]) for r in chain[:-len(since) - 1]) or not all(
+                a[0] is b[0] or self.before(a[0], b[0]) for a, b in zip(since, chain[-len(since):])):
+            return None
+        ends = []
+        for value in (0.,), (1.,):  # whatever stood before
+            value *= getattr(type(node), prop).components
+            for _, end in since:
+                try:
+                    value = None if end is None else _numbers(end(value), len(value))
+                except (TypeError, ValueError, AttributeError, ArithmeticError):
+                    return None
+                if value is None:
+                    return None
+            ends.append(value)
+        return ends[0] if ends[0] == ends[1] else None
+
     def held(self, node: Node, prop: str, *, at: Item, base=_current,
-             alongside: tuple = ()) -> tuple[float, ...] | None:
+             alongside: tuple = (), beyond: int = 0) -> tuple[float, ...] | None:
         """The components `node.prop` holds when `at` starts, read from the clips written
         (in `Animation._check`): the base, then the end of each clip that ends
         before `at` starts (`before`), in that order. None when that is not a number known at compile:
         an expression, a clip in no order against `at` or against another one
         before it, a clip whose end is not a number (a spring, an additive tween, a value
         reading the engine's state), or a clip on the property this compile did not write.
+        `beyond` such clips are known to come after `at`.
         `at`'s own clips (and a group's clip `at` alone writes) are not before it, nor are
         those of the leaves `alongside`, which the tree proves start with `at`, when they
         last (a warp's capture leaves those out; one of no length it takes).
@@ -3727,7 +3778,7 @@ class Compiler(PresenceMixin):
         recs = self.written.get((id(node), prop), [])
         p = getattr(type(node), prop)
         clips = node.clips(prop)
-        if not self.recorded(node, prop):  # a clip this compile did not write
+        if len(clips) != len(recs) + beyond:  # a clip this compile did not write
             return None
         value = _numbers(node.base(prop) if base is _current else base, p.components)
         if value is None:
