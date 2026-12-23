@@ -5,6 +5,7 @@
 #include <atomic>
 #include <bit>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <stdexcept>
@@ -119,7 +120,8 @@ const LayerInput* LayerData::build(const LayerName& name, const CpuResources& re
       facts->place = *place, facts->folds = upload.folds, facts->counts = parts::front_counts(upload);
       const auto& b = upload.bounds;
       const uint64_t tiles = place->tiles(), edges = std::min<uint64_t>(tiles, b.edge_tiles + b.edge_tiles / 4 + 16);
-      facts->words = uint32_t(edges * LAYER_FULL_WORDS + (tiles - edges) * LAYER_EIGHTH_WORDS);
+      static const double scale = std::getenv("LAYER_ROOM") ? std::atof(std::getenv("LAYER_ROOM")) : 1;  // trial
+      facts->words = uint32_t(scale * double(edges * LAYER_FULL_WORDS + (tiles - edges) * LAYER_EIGHTH_WORDS));
     } catch (const std::exception& e) {
       upload = {};
       *facts = {};
