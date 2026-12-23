@@ -9,8 +9,8 @@
 // the size of, if the frame leaves its light steps to the GPU (LightSteps,
 // frame_data.h) or the step has CostRow::front_from path points. kRecords
 // (G.1), which takes every step, is described here. As the bytes are the same,
-// the choice is in no key; it reads the frame's description and what the job
-// asks for, so a render repeats it.
+// the choice is in no key; it reads the frame's description alone, so a render
+// repeats it.
 //
 // P draws the coverage on the CPU, and one pass composites its records on
 // the GPU: a dispatch for the tiles' records and one for each

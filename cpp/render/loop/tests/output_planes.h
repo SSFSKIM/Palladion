@@ -122,6 +122,39 @@ inline graph::Implementation linear_check(graph::OutputKind k = graph::OutputKin
   return i;
 }
 
+/// The cells of a linear plane (outputs.h, kRowCellsPoint) by the rule of shaders/loop/row_cells.slang, from its bytes.
+inline std::vector<std::uint8_t> cells_of(const std::vector<std::uint8_t>& plane, std::uint32_t width, std::uint32_t height,
+                                          std::uint32_t bits) {
+  using U = std::uint32_t;
+  const Extent e = even_extent(width, height);
+  const U stride = surface_pitch(width, bits) / 4, across = (e.width + 127) / 128, wide = bits > 8 ? 2 : 1;
+  std::vector<U> words(plane.size() / 4), out(row_cells_bytes(width, height) / 4);
+  std::memcpy(words.data(), plane.data(), plane.size());
+  for (U pair = 0; pair < e.height / 2; ++pair)
+    for (U block = 0; block < (e.width + 3) / 4; ++block) {
+      U x = block, y = pair;
+      const auto mix = [&](U a, U b) {
+        x ^= a, y ^= b;
+        x = x * 1664525u + 1013904223u, y = y * 1664525u + 1013904223u;
+        x += y * 1664525u, y += x * 1664525u;
+        x ^= x >> 16, y ^= y >> 16;
+        x += y * 1664525u, y += x * 1664525u;
+        x ^= x >> 16, y ^= y >> 16;
+      };
+      mix(0, 0);
+      const U at = block * wide;
+      const std::size_t top = 2 * pair * stride + at, bottom = top + stride, chroma = (e.height + pair) * stride + at;
+      if (wide == 1) mix(words[top], words[bottom]), mix(words[chroma], 0);
+      else for (const std::size_t w : {top, bottom, chroma}) mix(words[w], words[w + 1]);
+      mix(0, 0);
+      const std::size_t cell = 2 * (pair / 2 * across + block / 32);
+      out[cell] += x, out[cell + 1] += y;
+    }
+  std::vector<std::uint8_t> bytes(out.size() * 4);
+  std::memcpy(bytes.data(), out.data(), bytes.size());
+  return bytes;
+}
+
 /// The capture's words of 16-bit planes: every luma sample, then every Cb and Cr.
 inline std::vector<std::uint16_t> samples_of(const std::vector<std::uint8_t>& words) {
   std::vector<std::uint32_t> w(words.size() / 4);

@@ -2306,6 +2306,79 @@ TEST(Stage7, UnderTimeEachDispatchTheHandOffFollowsTheLastWritersBracket) {
   EXPECT_EQ(check_unit(u, w.cls), "");
 }
 
+/// t.encode_surface judged on words it writes beside the surface, with a pass after it: one compute pass, or a run of three
+/// render passes on one target, whose first writes the words and whose last the surface.
+Implementation judged_surface(bool run) {
+  Implementation i = impl("t.encode_surface", "t.encode_surface", "", {"t.surface8", "", {}}, [run](std::span<const NodeShape>, const PlanContext&) {
+    using gpu::Access;
+    enum Slot : std::uint32_t { Words, Mid, Tail, Target };
+    const std::uint32_t ct = gpu::kStageColorTarget, fr = gpu::kStageFragment, at = run ? fr : kC;
+    Fragment f;
+    f.slots = {bytes("words", gpu::Memory::Readback), bytes("mid"), bytes("tail"), texture("target", gpu::Format::RGBA8Unorm, gpu::kTexColorTarget)};
+    const UseTemplate input = use(SlotRef::input(0), Access::Read, at), words = use(SlotRef::own(Words), Access::Write, at),
+                      surface = use(SlotRef::output(), Access::Write, at), mid = use(SlotRef::own(Mid), Access::Write, at);
+    if (run)
+      f.passes = {pass("draw_a", gpu::PassKind::Render, {input, words, use(SlotRef::own(Target), Access::Write, ct)}),
+                  pass("draw_b", gpu::PassKind::Render, {use(SlotRef::own(Target), Access::ReadWrite, ct)}),
+                  pass("draw_c", gpu::PassKind::Render, {surface, mid, use(SlotRef::own(Target), Access::ReadWrite, ct)})};
+    else
+      f.passes = {pass("write", gpu::PassKind::Compute, {input, words, surface, mid})}, f.slots.pop_back();
+    f.passes.push_back(pass("tail", gpu::PassKind::Compute, {use(SlotRef::own(Mid), Access::Read, kC), use(SlotRef::own(Tail), Access::Write, kC)}));
+    f.judged = {{"words", {Words}}};
+    return f;
+  });
+  i.exec.sizes = [run](const SizeContext&) {
+    Sizes s;
+    s.slots = {16, 16, 16};
+    if (run) s.slots.push_back(0);
+    return s;
+  };
+  i.exec.judge = [](std::uint32_t, std::span<const std::span<const std::byte>>) { return Judgement{}; };
+  return i;
+}
+
+// A judged writer's segment takes its surface's hand-off along, so the hand-off is no submission of its own and doesn't
+// wait for the next; also where a tile GPU moves the segment's end to the end of a run whose last pass is the writer.
+TEST(Stage7, AJudgedWritersHandOffIsInItsSegment) {
+  for (const DeviceClass cls : {DeviceClass::AppleTile, DeviceClass::VulkanCore})
+    for (const bool run : {false, true})
+      for (const std::uint64_t timed : {0, 1}) {
+        SCOPED_TRACE(std::string(gpu::className(cls)) + (run ? " a run" : " one pass") + (timed ? " timed" : ""));
+        ExecOptions o;
+        o.replace = [run](const std::string& k) { return k == "t.encode_surface" ? std::optional(judged_surface(run)) : std::nullopt; };
+        World w(false, cls, o);
+        const ResolvedPreset pr = w.preset({{"timed", timed}});
+        GraphBuilder b(*w.snapshot());
+        const NodeRef f = b.add("t.fill", den1());
+        b.picture(f);
+        b.root(RootKind::Output, b.add("t.encode_surface", {}, {{Input::of(f)}}));
+        const Graph g = built(b.build());
+        const Planned p = plan_of(g, pr, w.r);
+        ASSERT_TRUE(p.plan) << p.error;
+        FixedResolver res(w.td->device(), Answer::Keep);
+        InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+        ctx.surfaces = w.td->surfaces(gpu::Format::RGBA8Unorm, w.width, w.height, 1);
+        const Instantiated in = instantiate(ctx);
+        ASSERT_TRUE(in.instance) << in.error;
+        const Unit& u = in.instance->units.back();
+        const auto segment_of = [&](std::int64_t pass) {
+          std::int64_t s = -1;
+          for (const auto& seg : u.graph.segments) s += u.graph.lists[seg.firstList].firstPass <= pass;
+          return s;
+        };
+        const std::int64_t writer = pass_at(u, run ? "draw_c" : "write"), tail = pass_at(u, "tail"), hand = pass_at(u, "handoff");
+        ASSERT_TRUE(writer >= 0 && tail > writer && hand == writer + 1) << in.instance->print();
+        EXPECT_EQ(u.graph.segments.size(), 2u) << in.instance->print();
+        EXPECT_EQ(segment_of(hand), segment_of(writer)) << in.instance->print();
+        // Elsewhere than on a tile GPU the segment ends inside the run, before the surface's writer.
+        const bool inside = run && cls == DeviceClass::VulkanCore;
+        EXPECT_EQ(segment_of(writer), inside ? 1 : 0) << in.instance->print();
+        EXPECT_EQ(segment_of(tail), 1) << in.instance->print();
+        EXPECT_EQ(u.moved_judged, run && !inside ? 1u : 0u);
+        EXPECT_EQ(check_unit(u, cls), "");
+      }
+}
+
 // A surface's plane is bound whole, so a byte component slot_bytes_limit would cut into parts is refused by name: every
 // part would be given the same plane from its start. At the limit exactly it is one part, and is bound.
 TEST(Stage7, ASurfaceFormsByteComponentThatWouldBeCutIntoPartsIsRefusedByName) {
