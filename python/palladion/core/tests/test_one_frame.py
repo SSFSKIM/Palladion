@@ -36,6 +36,7 @@ def scene(seed: int) -> Scene:
         clocks.append(n := N.Tracker())
         s.add(n)
         n.follow("value", lambda t: (t, 1), during=r.choice(beats), release=r.random() < .7)
+    slant = random.Random(1000 + seed)  # skews and drawing orders, apart: each scene is otherwise what it was
     world = [False]  # whether one reads world coordinates, which a view group would change
 
     def number(reads: str = "now"):  # or "captured" too, or "none"
@@ -126,6 +127,16 @@ def scene(seed: int) -> Scene:
         (s if parent is None else parent).add(n)
         if kind != "trail":
             animate(n)
+        if (parent is not None or not isinstance(n, N.Group)) and slant.random() < .3:  # not the view group, which keeps one size
+            n.skew = (slant.uniform(-1, 1), 0., 0.)
+            if slant.random() < .5:
+                n.tween("skew", to=(slant.uniform(-1, 1), 0., 0.), during=slant.choice(beats))
+        if (others := [o for o in nodes if o not in above]) and slant.random() < .4:  # drawn beside some that came before
+            places = [0, *(n.beside(o, behind=slant.random() < .5) for o in slant.sample(others, min(2, len(others))))]
+            n.order = slant.choice(places)
+            if slant.random() < .5:
+                turn = slant.uniform(0, .5), slant.choice(places), slant.choice(places)
+                n.follow("order", lambda t: where(t < turn[0], *turn[1:]), during=slant.choice(beats))
         nodes.append(n)
     view = next((n for n in nodes if isinstance(n, N.Group) and n.parent is s.root), None)
     if view is not None and not world[0]:

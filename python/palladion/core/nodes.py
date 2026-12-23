@@ -53,7 +53,7 @@ hint only, so an access in a thread outside the call still takes the full `_STEP
 # Each node class's animatable properties by id. Properties are written in the class body, so a class's are fixed.
 _PROP_NAMES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 _PROPS: dict[tuple[type, str], Prop] = {}  # `Node._prop`'s answers
-_LINEAR = P.Rotation, P.Angle, P.Scale
+_LINEAR = P.Rotation, P.Angle, P.Skew, P.Scale
 
 
 class FromCurrent:
@@ -359,6 +359,9 @@ class Node:
     translation = Prop(P.Translation, 3)
     rotation = Prop(P.Rotation, 4, (0.0, 0.0, 0.0, 1.0))
     angle = Prop(P.Angle, 1)
+    # xy, xz, yz of the upper triangular map between the size and the turn (package.fbs Skew): the transform is
+    # T * R * Rz(angle) * K * S, and with the six numbers of size and skew, every map that flattens nothing.
+    skew = Prop(P.Skew, 3)
     scale = Prop(P.Scale, 3)
     opacity = Prop(P.Opacity, 1)
     visible = Prop(P.Visible, 1)
@@ -366,6 +369,7 @@ class Node:
     # Paint order among siblings of equal z_index, ties in node order: written by the timeline's
     # presence pass (Manim's place in the scene list), not an authoring name.
     paint_rank = Prop(P.PaintRank, 1)
+    order = Prop(P.Order, 1)  # where it stands in the paint order: beside a node (`beside`), or 0, its own place
     stroke_scale = Prop(P.StrokeScale, 1)
 
     def __init__(self, *children: Node, key: str | None = None, type_name: str | None = None,
@@ -405,7 +409,8 @@ class Node:
         For a capture in the same scene, `keep_clip` selects clips to copy throughout
         the subtree. They keep their intervals and reads but have new clip records.
         Nodes it only names (a Morph's source and target) are shared, not copied, and a
-        base that reads another node still reads that node.
+        base that reads another node still reads that node; but a node drawn beside one that
+        is copied with it (`beside`) is drawn beside that copy.
 
         Identity (FD5): with no key, each node of the copy takes its `NodeId` where it is
         attached, from its parent's id, its `type_name` (kept from the original) and its
@@ -416,6 +421,7 @@ class Node:
         and a scene that copies nothing emits what it did before."""
         site = call_site()
         stack, out = [(self, None)], None
+        copies, ordered = {}, []
         while stack:  # iterative: a deep tree copies without a frame per level
             n, parent = stack.pop()
             c = object.__new__(type(n))
@@ -430,6 +436,11 @@ class Node:
             else:
                 parent.children.append(c)
             stack.extend((ch, c) for ch in reversed(n.children))
+            if n.order_by:
+                ordered.append(c)
+            copies[id(n)] = c
+        for c in ordered:  # beside the copy of a node copied with it
+            c.order_by = tuple((copies.get(id(o), o), behind) for o, behind in c.order_by)
         return out
 
     def add(self, *children: Node) -> Node:
@@ -452,6 +463,33 @@ class Node:
             c.parent = self
             self.children.append(c)
         return self
+
+    # -- in the paint order beside another node (package.fbs Node.order_by) ------------
+    # The nodes this one can be drawn beside, each with whether behind it: entry k - 1 is what a
+    # value k of `order` picks. Empty (the class's) for one that has only its own place.
+    order_by: tuple[tuple[Node, bool], ...] = ()
+
+    def beside(self, node: Node, *, behind: bool = False) -> int:
+        """The value of `order` that places the node beside `node`: drawn, with all it holds,
+        directly after the whole of `node`, or with `behind` directly before it, wherever that is
+        drawn then and whatever either's `z_index`. It keeps its own parents' transform and
+        opacity, and is hidden where a parent of `node` is; several beside one node on one side
+        are drawn by their own `z_index`. As the base value it holds from the first frame; an
+        instant tween changes it at a time, and to 0 puts it back in its own place::
+
+            sword.order = sword.beside(hand)
+            sword.tween("order", to=sword.beside(hand, behind=True), during=instant)
+
+        What it may not stand beside (itself, a node it holds or that holds it, one that is
+        ordered by it in turn, 3D content) the build refuses by name (`ORDER_INVALID`)."""
+        if not isinstance(node, Node):
+            raise TypeError(f"a node is drawn beside a Node, not {type(node).__name__}")
+        entry = node, bool(behind)
+        for k, (o, side) in enumerate(self.order_by, 1):
+            if o is node and side is entry[1]:
+                return k
+        self.order_by = (*self.order_by, entry)
+        return len(self.order_by)
 
     # -- as an item of a layout container (C3 V8) ------------------------------------
     # What the node states as an item of its parent flex or grid container (package.fbs
@@ -601,11 +639,12 @@ class Node:
         return call.current(self, prop)
 
     def is_unturned(self) -> bool:
-        """Whether `current` gives the identity for the rotation, the angle and the scale."""
+        """Whether `current` gives the identity for the rotation, the angle, the skew and the scale."""
         if _ANY and _STEPPING.get() is not None:
             return all(not isinstance(a, Expr) and a == b
-                       for a, b in zip((*self.current("rotation"), self.current("angle"), *self.current("scale")),
-                                       (*UNSET[P.Rotation], *UNSET[P.Angle], *UNSET[P.Scale]), strict=True))
+                       for a, b in zip((*self.current("rotation"), self.current("angle"), *self.current("skew"),
+                                        *self.current("scale")),
+                                       itertools.chain(*(UNSET[pid] for pid in _LINEAR)), strict=True))
         held = self._props
         for pid in _LINEAR:
             v = held.get(pid)
