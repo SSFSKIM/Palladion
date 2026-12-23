@@ -79,11 +79,13 @@ float3 composedAt(uint2 xy) {
 }
 struct Composed : IPicture {
     uint3 codeAt(uint2 xy) { return finalCode(composedAt(xy)); }
+    uint lumaAt(VideoRows m, uint2 xy, float3 value) { return lumaCode(m, value); }
 };
 #ifdef FUSED_SHADED
 // Shading waits for memory again and again, and its cost differs from pixel to pixel: a thread for each pixel of a square
 // does it, where a thread for each block of the output would shade the block's texels one after another. The group keeps
-// the picture's codes, all that an output reads of it, and then codes the blocks.
+// the picture's codes, all that an output reads of it, with the luma's above them, and then codes the blocks. Few threads
+// do that while the others wait, so it is left as little as can be.
 groupshared uint groupCodes[64];
 struct Coded : IPicture {
     uint2 origin;
@@ -92,13 +94,20 @@ struct Coded : IPicture {
         const uint c = groupCodes[8u * at.y + at.x];
         return uint3(c, c >> 8, c >> 16) & 0xffu;
     }
+    uint lumaAt(VideoRows m, uint2 xy, float3 value) {
+        const uint2 at = xy - origin;
+        return groupCodes[8u * at.y + at.x] >> 24;
+    }
 };
-// The square of a group that writes four row pairs of the chunk; `at` is the thread's place in it.
-Coded codeSquare(uint2 group, uint2 at) {
+// The square of a group that writes four row pairs of the chunk; `at` is the thread's place in it, and `luma` the code of
+// its own texel, which past an odd edge is the edge's again.
+Coded codeSquare(uint2 group, uint2 at, VideoRows m, out uint luma) {
     const uint2 origin = uint2(8u * group.x, 2u * low(g.chunk) + 8u * group.y);
-    if (4u * group.y + at.y / 2u < high(g.chunk)) {
+    luma = 0u;
+    if (4u * group.y + at.y / 2u < high(g.chunk) && origin.x + at.x < even().x) {
         const uint3 c = finalCode(composedAt(min(origin + at, source() - 1u)));
-        groupCodes[8u * at.y + at.x] = c.x | c.y << 8 | c.z << 16;
+        luma = lumaCode(m, codeValue(c));
+        groupCodes[8u * at.y + at.x] = c.x | c.y << 8 | c.z << 16 | luma << 24;
     }
     GroupMemoryBarrierWithGroupSync();
     const Coded picture = { origin };

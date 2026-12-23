@@ -32,6 +32,7 @@
 struct Stored : IPicture {
     DescriptorHandle<Texture2D<float4>> picture;
     uint3 codeAt(uint2 xy) { return finalCode(picture.Load(int3(int2(xy), 0)).rgb); }
+    uint lumaAt(VideoRows m, uint2 xy, float3 value) { return lumaCode(m, value); }
 };
 
 // ---- RGBA8 into Readback memory -----------------------------------------------------------------------------------
