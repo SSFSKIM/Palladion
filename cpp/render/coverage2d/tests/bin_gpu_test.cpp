@@ -176,7 +176,7 @@ struct Runner {
       if (!e) throw std::runtime_error("fine refused");
       const bool store = i && i < 4;
       FinePush push{e->address(0),e->address(1),e->address(2),e->address(3),
-                    store ? e->address(5) : 0,store ? 0 : e->address(5),e->address(4),
+                    store ? e->address(5) : 0,store ? 0 : e->address(5),e->address(4),0,
                     width,height,U(i == 3),fault,U(ids),0,ids && i ? e->handle(6) : 0};
       if (store) e->dispatchIndirect(fine[which][i-1].get(),&push,sizeof(push),i == 2 ? 2 : 3,
                                      4*(i == 1 ? K_ARGS : i == 2 ? u.constants[C_REG+2*R_DENSE] : K_HARD));

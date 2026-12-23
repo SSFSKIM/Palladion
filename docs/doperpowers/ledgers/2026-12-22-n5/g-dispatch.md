@@ -944,9 +944,8 @@ frame's graph and the job, so a render still repeats the choice.
 
 ## Groups, clips and masks
 
-C2's child G. The rules every executor follows are in `groups.h`; the
-records member draws them, and a step with groups that would go to the front
-passes is drawn from the CPU's records instead.
+C2's child G. The rules every executor follows are in `groups.h`. Both
+members draw them.
 
 - **Most groups cost nothing on the GPU.** The CPU folds a tile's groups
   first (`fold.cpp`): a clip that covers the tile, a mask that is one solid
@@ -990,6 +989,74 @@ plain one. A level over nearly the whole frame costs 1.7 times the same shapes
 without it. `glows` was 403 and 1,360 before a pixel under added light became
 complex from one draw on. The four kernels add 5.3 s to the 37 s that the
 frame loop's other 73 pipelines take there from cold on one thread.
+
+### Groups in the front passes
+
+A step whose groups clip or set draws apart has a member of its own,
+`coverage2d.front.groups`: the front passes with four more. Other steps don't
+run them, and pay nothing.
+
+- **`foldTiles` folds a tile's groups on the GPU,** by the CPU's rules
+  (`fold.cpp`), one lane a tile. A tile left with neither a level nor a clip's
+  edge goes on to the kernels it always had, with its entries cut and in
+  paint order.
+- **`coverDraws` takes the coverage of one path in one tile by itself.** So
+  no number of draws, clips or segments in a tile is a limit there, and a
+  clip's coverage is taken once for all that lies under it.
+- **`layTiles` lays the clips over it and writes the tile's record** in the
+  records member's own form, and that member's kernels composite it. There is
+  one definition of what a level does, not two.
+- **What it needs is proven beforehand,** as for the other passes. A path
+  that goes `s` pixels without a break, both axes together, meets at most
+  4 (s + 1) pixels, so its length bounds its edges' pixels. A bound by its
+  segments was 1.5 to 2.5 times looser.
+- **A step is the CPU's** where groups lie more than 16 levels or 32 groups
+  deep, where a tile can have more than 1,024 entries and borders, or where
+  the slot would pass 256 MB.
+- **NVIDIA's compiler (615.71) gives up on `coverDraws`** ("NVVM compilation
+  failed: 3") with the general correctly rounded division in it. The kernel
+  uses the form without denormals, which its operands never are.
+
+**Of 880 illustrations** (50 from Wikimedia Commons, 830 emoji, as
+`pld-n5-illustrations` reads them at 1080p), 191 hold a group that clips or
+sets draws apart, and 33 have 12,000 points or more. Of those 33, 19 hold such
+a group, so all 19 went to the CPU's records. Now every one of the 880 is the
+front passes' but two, for their number of draws or segments in one tile, and
+in none does laying out the input cost the CPU more than the coverage did. At
+4K one is refused, for its draws in a tile.
+
+The dearest with groups, at 1080p. CPU: one thread's milliseconds for a picture
+with nothing kept, on `palladion-cpu`. GPU: least of 11 on a third L4 host,
+shared and with free clocks, milliseconds.
+
+| | CPU, records | CPU, front | GPU, records | GPU, front | of that the four passes |
+|---|---|---|---|---|---|
+| Human tooth | 56.5 | 8.1 | 0.37 | 2.32 | 1.48 |
+| Reverse genetics | 52.8 | 4.1 | 0.20 | 1.46 | 0.30 |
+| Mercury | 50.1 | 2.8 | 0.39 | 1.40 | 0.69 |
+| Subduction | 48.6 | 2.7 | 0.36 | 3.60 | 0.84 |
+| College of Arms | 43.1 | 2.3 | 0.18 | 1.42 | 0.17 |
+| Culex, life cycle | 40.0 | 5.0 | 0.59 | 1.97 | 0.37 |
+
+Where few large shapes fill the frame (`paint:groups` above: 41 draws) the
+CPU's coverage is cheap and the front passes ask the GPU for 1.03 ms at 1080p
+where the records member asks for 0.52.
+
+The three new kernels add 1.2 s to a cold compile of 38 s on one thread; the
+levels' kernels are the records member's and are compiled once.
+
+**A moving film of them.** Six of the illustrations with groups, drifting over each
+other at their own sizes: 300 pictures, all different (its tool needs #816), drawn
+without an encoder by 14 workers on the third L4 host. Least of six runs at 1080p and of
+five at 4K, in seconds; the host was shared, so read them for their order:
+
+| | 1080p | 4K |
+|---|---|---|
+| CPU's records: the film, and its CPU time | 10.2, 133 | 16.8, 215 |
+| front passes: the film, and its CPU time | 3.1, 10.4 | 4.5, 14.5 |
+
+With validation both give the same bytes at both sizes. At 4K the front passes take
+2.7 GB of GPU memory for the 26 pictures on their way.
 
 ## What gets admitted
 

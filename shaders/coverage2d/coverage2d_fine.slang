@@ -190,27 +190,6 @@ bool simpleArc(uint pp,uint base,uint n,gc x,gc y) {
   }
   return k==15u;
 }
-// 64 counts below 2^32, bit by bit.
-struct Counter {
-  uint2 bits[32];
-  uint used;
-  [mutating] void reset() {
-    for (uint b=0u; b<32u; ++b) bits[b]=uint2(0u);
-    used=0u;
-  }
-  // 2^b more where `where` is set
-  [mutating] void add(uint b, uint2 where) {
-    for (; b<32u && any(where!=uint2(0u)); ++b) {
-      const uint2 carry = bits[b]&where;
-      bits[b] ^= where;
-      where = carry;
-      used = max(used,b+1u);
-    }
-  }
-  [mutating] void addAll(uint v) {
-    for (uint b=0u; b<32u && (v>>b)!=0u; ++b) if (((v>>b)&1u)!=0u) add(b,uint2(~0u));
-  }
-};
 void solvePixel(uint s,uint pp,uint ntq,int64_t Kq,gc x,gc y,uint rule) {
   uint base = sBase[s];
   bool listed = ntq<=8u;
@@ -247,7 +226,7 @@ void solvePixel(uint s,uint pp,uint ntq,int64_t Kq,gc x,gc y,uint rule) {
     const uint slot = base+(listed ? sTL[pp*8u+i] : i);
     const int4 points = raw_at(slot);
     if (!listed && !meets(edge_of(points),x,x+G2_GRID,y,y+G2_GRID)) continue;
-    const Pair r = pair(line_of(points-origin.xyxy),int2(0));
+    const Pair r = pairAny(line_of(points-origin.xyxy),int2(0));
     if (r.negative) down.add(0u,r.mask);
     else up.add(0u,r.mask);
   }
@@ -263,7 +242,9 @@ void solvePixel(uint s,uint pp,uint ntq,int64_t Kq,gc x,gc y,uint rule) {
 void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
   if (failed()) return;
   const uint t = g.hard != 0u ? g.report[K_HARD+3u+group.x]&0xffffffu : gWork[at(R_TLIST,1u,group.x,0u)];
-  const uint base = gWork[at(R_TOFF,1u,t,0u)], n = gWork[at(R_TOFF,1u,t+1u,0u)] - base;
+  if (g.hard == 0u && folded(t)) return;
+  const Entries of = entriesOf(t);
+  const uint base = of.first, n = of.n;
   const uint2 p = pixelOf(t,lid);
   const gc L = gc(p.x & ~15u)*G2_GRID, top = gc(p.y & ~15u)*G2_GRID;
   if (lid < 64u) {
@@ -288,8 +269,11 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
   }
   GroupMemoryBarrierWithGroupSync();
   for (uint i = lid; i < n; i += 256u) {  // rank sort: draws are distinct within a tile
-    uint k = sKey[i], rank = 0u;
-    for (uint j = 0u; j < n; ++j) rank += sKey[j] < k ? 1u : 0u;
+    uint k = sKey[i], rank = i;
+    if (!of.ordered) {
+      rank = 0u;
+      for (uint j = 0u; j < n; ++j) rank += sKey[j] < k ? 1u : 0u;
+    }
     sOrd[rank] = i;
   }
   GroupMemoryBarrierWithGroupSync();
