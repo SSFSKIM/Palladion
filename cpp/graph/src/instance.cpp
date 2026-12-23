@@ -1893,8 +1893,15 @@ class Build {
       return refuse(Refusal::Kind::Defect, ctx_.plan->products[q].node,
                     "internal: " + product_text(q) + " was chosen to be written by the frame's unit, and " + what);
     };
+    const auto written = [&](std::uint32_t q) {
+      if (!I_.hosts(q)) return false;
+      const Unit& u = I_.units[*I_.answers[q].unit];
+      for (std::uint32_t s = 0; s < u.slots.size(); ++s)
+        if (u.slots[s].index == q && u.graph.slots[s].produced && u.slots[s].last_segment >= 0) return true;
+      return false;
+    };
     for (std::uint32_t q = 0; q < hosted_.size(); ++q)
-      if (hosted_[q] && !I_.hosts(q)) return wrong(q, "that unit does not write it");
+      if (hosted_[q] && !written(q)) return wrong(q, "that unit does not write it");
     for (const Unit& u : I_.units)
       if (u.kind == Unit::Kind::Producer)
         for (std::uint32_t s = 0; s < u.slots.size(); ++s)
