@@ -123,6 +123,15 @@ def test_a_polygram_with_a_corner_that_moves_takes_the_longer_way() -> None:
         assert (type(a.value), str(a.value).replace("Grown", "Polygram")) == (type(b.value), str(b.value).replace("Grown", "Polygram"))
 
 
+def test_a_polygram_keeps_what_its_class_drew_before_its_groups() -> None:
+    class Ruled(P.Polygram):
+        def generate_points(self):
+            self.start_new_path((-1, 0, 0)).add_points_as_corners([(-2, 0, 0)])
+
+    line, square = Ruled(), P.Polygram(SQUARE)
+    assert len(line._pts) == 4 and np.array_equal(Ruled(SQUARE)._pts, np.vstack([line._pts, square._pts]))
+
+
 def test_a_polygram_is_written_to_its_node_once_for_all_its_groups(monkeypatch) -> None:
     lower, written = VMobject._lower, []
     monkeypatch.setattr(VMobject, "_lower", lambda self: written.append(len(self._pts)) or lower(self))
