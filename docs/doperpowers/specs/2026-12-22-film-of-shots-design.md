@@ -125,14 +125,14 @@ film = P.Film(
     question,
     P.Dissolve(.5),                    # half a second of both pictures
     growth,
-    P.FadeThrough("#000", 1),          # half a second down, half a second up
+    P.FadeThrough("#000", 1),          # half a second down to black, half a second up
     ending,
     P.FadeThrough("#000", 1),          # last: down to black
 )
 ```
 
-- **A dissolve overlaps its two shots,** as in an editing program. The second starts while the first still has `.5` s to go, both keep moving, and the film is shorter by its length. The first shot's weight falls from 1 to 0 in equal steps, `n` frames of it being mixed `k/(n+1)`, so none of them is one shot alone.
-- **A fade through a colour doesn't overlap,** and the film's length stays. Its first half lies over the end of the one shot and its second over the start of the other, whatever moves or is said there. At the film's start or end it is one half, `1` s being the length written for both.
+- **A dissolve overlaps its two shots,** as in an editing program. The second starts while the first still has `.5` s to go, both keep moving, and the film is shorter by its length. The second shot's weight in the `k`th of its `n` frames is `k/(n+1)`, so none of them is one shot alone.
+- **A fade through a colour doesn't overlap,** and the film's length stays. Its first half lies over the end of the one shot and its second over the start of the other, whatever moves or is said there. At the film's start or end all of it lies over the one shot there. Its weights go in equal steps too, and at the middle one frame is the colour alone.
 - **The sound isn't faded by either.** A shot's speech is placed from the shot's own start, as at a cut, and plays at its full level under a passage; music goes on. Under a dissolve the speech of two shots may come to lie at one time: that is refused as at a cut, naming the two lines and what moves them (`until=`, `picture_from=`, a shorter dissolve).
 - **Where a shot is cut** (`until=`, `picture_from=`) is where its picture ends or starts, its part of the passage included.
 - `shot.start` and `shot.end`, where a `Music` may be placed, are where the shot's picture first and last shows. So two shots' overlap under a dissolve.
