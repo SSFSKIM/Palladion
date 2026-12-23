@@ -80,6 +80,8 @@ void register_check(graph::Registry& r) {
   p.exec.outputs = {};
   p.exec.record = [](RecordContext& rc) { rc.list.fill(rc.pass, 0, uint64_t(rc.width) * rc.height * 4, 0); };
   require(r.add_implementation(p, &error));
+  for (const auto cls : c.classes) require(r.prefer(kCapture, cls, {kCapture}, &error)), require(r.prefer(kPicture, cls, {kPicture}, &error));
+  require(r.prefer(kLayerKind, gpu::DeviceClass::VulkanCore, {kGroup}, &error));
 }
 
 struct Run {
