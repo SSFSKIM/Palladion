@@ -284,7 +284,7 @@ def seen(out: Path, spec: str) -> dict:
         for drop in ("", ",drop=outside", ",drop=unseen"):
             at = Path(tmp) / f"{drop[6:]}-"
             run([BIN / "palladion", "render", package(out, spec + drop), "--no-cache", "--frames", "35,105,185", "--size", "1920x1080", "--out", at], env=d.env)
-            frames = [np.fromfile(f, np.uint8).reshape(-1, 4) for f in sorted((at / "frames").glob("*.rgba8")) or sorted((at / "frames").iterdir())]
+            frames = [np.fromfile(f, np.uint8).reshape(-1, 4) for f in sorted((at / "frames").glob("*.rgba"))]
             with tempfile.TemporaryDirectory(dir=out) as wire:
                 kept[drop] = (frames, json.loads(run([sys.executable, HERE / "scene.py", spec + drop, "--wire", Path(wire) / "x"]))["objects"])
     differ = lambda drop: float(np.mean([np.mean((a != b).any(1)) for a, b in zip(kept[""][0], kept[drop][0], strict=True)]))  # noqa: E731
