@@ -136,7 +136,7 @@ TEST(SceneStill, AFrameSaysWhichOfItsCardsStandStill) {
     ASSERT_EQ(got->scene3->cards.size(), 1u);
     // The first and the last frame's stretch go on past the video.
     const auto in = std::ranges::find_if(stretches, [&](const Stretch& s) { return s.first <= f && f < s.end; });
-    const bool long_enough = in->first == 0 || in->end == kFrames || in->length() > LayerRule::kReach;
+    const bool long_enough = in->first == 0 || in->end == kFrames || in->length() > detail::LayerRule::kReach;
     EXPECT_EQ(got->scene3->cards[0].still, long_enough) << f;
     EXPECT_FALSE(without->scene3->cards[0].still);
     EXPECT_EQ(got->scene3->hash == without->scene3->hash, !long_enough);
