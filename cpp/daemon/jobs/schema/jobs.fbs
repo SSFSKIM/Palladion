@@ -112,6 +112,18 @@ table RenderReply {
 // sheet: a contact sheet of `cells` frames spread evenly from the first to the last, in a grid
 // of `columns`, each cell `cell_width` wide, or over `first_frame` to `last_frame`, or of the frames `frames` names, as a PNG at `out` (and `out` + ".json" naming each
 // cell's frame), by atomic rename. Replay::Yes.
+//
+// With `parts` the cells are frames of several packages: the parts' frames, in order, part after part. `package`,
+// `package_hash`, `cells`, `frames`, `first_frame` and `last_frame` are then left out; a request that sets one is
+// refused. The packages are opened one at a time and drawn at one output size, which must have the shape of every one's
+// frame. A part that cannot be shown refuses the whole sheet. The .json names each cell's package too, as asked for,
+// and its label.
+table SheetPart {
+  package: string;      // one package may be in several parts
+  package_hash: string;
+  frames: [long];       // at least one, on the package's own frame grid
+  labels: [string];     // one a frame, or absent: what the cell's caption says in place of its number, frame and time
+}
 table SheetRequest {
   jobs_schema: string;
   package: string;
@@ -127,6 +139,7 @@ table SheetRequest {
   first_cell: uint = 1;    // the number of the first cell in a caption (a later page's go on)
   first_frame: long = 0;   // with last_frame: the even cells run over these frames, both shown, and
   last_frame: long = -1;   // are no more than there are frames; -1: the scene's last. Read when `frames` is absent
+  parts: [SheetPart];
 }
 table SheetReply {
   outcome: Outcome;
