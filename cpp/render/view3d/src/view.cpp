@@ -434,14 +434,15 @@ bool opaque_fits(const FitContext& c) {
   return c.within(counts);
 }
 
-constexpr std::size_t kLightParam = 3;  // lit.h's kWideLit alone has it: the step that lights the view
+// The step that lights a view: its own, but for lit.h's kWideLit, which says.
+U light_of(const Node& view) { return view.params[view.kind && view.kind->id == kWideLit ? 3 : 2].u; }
 
 // Why the view's node is not the one that this frame's data was prepared for, or "".
 std::string mismatch(const SizeContext& c, const FrameData& f) {
   const auto& p = c.nodes.front()->params;
   const U margin = raster_step::target_of(f, c.width, c.height).margin;
   if (p[0].hash == f.source->view->hash && p[1].hash == f.source->scene3->hash && p[2].u < f.view3d.steps.size() &&
-      (p.size() <= kLightParam || p[kLightParam].u < f.view3d.steps.size()) && c.width >= f.width && c.width == f.width + 2 * margin && c.height == f.height + 2 * margin)
+      light_of(*c.nodes.front()) < f.view3d.steps.size() && c.width >= f.width && c.width == f.width + 2 * margin && c.height == f.height + 2 * margin)
     return c.nodes.front()->inputs.at(kSurfacePort).size() == f.view3d.surfaces.size()
                ? "" : "the view's list of surfaces does not match the prepared description";
   return "view does not match the prepared description, step or preset";
@@ -606,8 +607,7 @@ void prepare_step(const CpuContext& c, bool apple, bool lists, bool lit, TileRes
   raster_step::upload(c.frame, k, raster_step::target_of(f, c.width, c.height), c.stream[Step], c.stream[Draws]);
   const U limit = group_limit(c.sizes);
   if (limit < (c.width + 7) / 8 || limit < c.height) std::memcpy(c.stream[Step].data() + offsetof(StepUniforms, size) + 2 * sizeof(U), &limit, sizeof limit);
-  const auto& params = c.nodes.front()->params;
-  const U light = params.size() > kLightParam ? params[kLightParam].u : k;
+  const U light = light_of(*c.nodes.front());
   if (light != k) raster_step::light_at(c.frame, light, c.stream[Step]);
   if (const auto tiles = listed_tiles(c.frame, choice); !tiles.empty()) {
     const auto to = c.stream[Step].subspan(sizeof(StepUniforms), listed_bytes(tiles.size()));
