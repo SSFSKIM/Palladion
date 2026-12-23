@@ -69,3 +69,32 @@ void csGlass(uint3 t : SV_DispatchThreadID) {
     to[8] = near.x;
     to[9] = near.y;
 }
+
+// What the readers of a view's surfaces (surfaces.slang) get, kSurfaceWords a surface after a pixel's count.
+#include "surfaces.slang"
+struct SurfacesArgs {
+    Surfaces surfaces;
+    SurfaceCamera* camera;
+    uint* chunks;
+    uint* words;
+    uint2 size;
+};
+[[vk::push_constant]] ConstantBuffer<SurfacesArgs> gSurfaces;
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csSurfaces(uint3 t : SV_DispatchThreadID) {
+    if (any(t.xy >= gSurfaces.size)) return;
+    const int2 p = int2(t.xy);
+    uint* to = gSurfaces.words + 69u * (t.y * gSurfaces.size.x + t.x);
+    const uint n = surfaceCount(gSurfaces.surfaces, p);
+    to[0] = n;
+    for (uint k = 0; k < min(n, 4u); ++k) {
+        const Surface s = surfaceAt(gSurfaces.surfaces, p, k);
+        const float3 at = surfacePoint(gSurfaces.camera, p, s);
+        const uint w[17] = { asuint(at.x), asuint(at.y), asuint(at.z), asuint(s.flat.x), asuint(s.flat.y), asuint(s.flat.z),
+                             asuint(s.normal.x), asuint(s.normal.y), asuint(s.normal.z), asuint(s.place.x), asuint(s.place.y),
+                             asuint(s.depth), s.samples, s.lit ? 1u : 0u, s.triangle, s.index, surfaceDraw(gSurfaces.chunks, s) };
+        [ForceUnroll] for (uint i = 0; i < 17; ++i) to[1u + 17u * k + i] = w[i];
+    }
+}

@@ -9,6 +9,7 @@
 // uploads itself. A frame that needs more of `rest` than it was given is drawn again.
 #pragma once
 #include <cstdint>
+#include <vector>
 
 #include "palladion/graph/registry.h"
 #include "palladion/render/view3d/view.h"
@@ -31,7 +32,13 @@ struct Surfaces {
 static_assert(sizeof(Surfaces) == 32);
 // Its SurfaceCamera is prepare.h's, and surface_camera fills it.
 
-/// The kind and its form; after register_today_kinds. Its implementations are added apart.
+/// Whose draw a triangle of a surface is, for a reader that needs it (surfaceDraw's words, which it uploads): the same in
+/// every frame that has the product's key.
+std::vector<std::uint32_t> chunk_draws(const FrameData&);
+
+/// The kind and its form; after register_today_kinds.
 void register_surfaces_kind(graph::Registry&);
+/// Its implementation, for Vulkan alone.
+void register_surfaces(graph::Registry&);
 
 }  // namespace palladion::render::view3d

@@ -72,6 +72,8 @@ import palladion.gpu.bump;
     model = geom[geom.index("[ForceInline]\nfloat ggxD"):geom.index("// A fragment's premultiplied colour:")]
     emit("shading", "#pragma once\n" + model.replace("gScene.step.", "SHADED->step[0].").replace("gScene.draws[", "SHADED->draws["))
     emit("view_ids", (here / "ids.slang").read_text())
+    for name in ("surfaces", "find_surfaces"):
+        emit(name, (here / f"{name}.slang").read_text())
     emit("view_opaque", replace(read("opaque"), "    OpaqueOut o;", "    if (culled(i.draw, front)) discard;\n    OpaqueOut o;"))
     # The views of engine.shutter: one target, the draw's number in its alpha.
     coded = replace(read("opaque"), "    OpaqueOut o;", "    if (culled(i.draw, front)) discard;\n    OpaqueOut o;")

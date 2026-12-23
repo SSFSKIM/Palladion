@@ -12,6 +12,7 @@ foreach(name opaque build card_build build_metal card_build_metal resolve
              ids shaded_lists shaded_tail_32 shaded_tail_128 shaded_tail_512 shaded_tail_4096 shaded_tail_parallel32)
   list(APPEND _modules "${_gen}/view_${name}.slang")
 endforeach()
+list(APPEND _modules "${_gen}/find_surfaces.slang")
 foreach(name opaque build card_build resolve card card_map depth list scene geometry abuf)
   list(APPEND _sources "${_old}/tier1_${name}.slang")
 endforeach()
@@ -22,14 +23,14 @@ set(_poison "${_gen}/view_poison.slang")
 set(_poison_shade "${_gen}/view_poison_shade.slang")
 # What the kernels of pld_view3d_fused_shaders include: named, or a build that changes it compiles them only the next time.
 set(_shared "")
-foreach(name scene_types shade shading half16)
+foreach(name scene_types shade shading half16 surfaces)
   list(APPEND _shared "${_gen}/${name}.slang")
 endforeach()
 add_custom_command(OUTPUT ${_modules} ${_exact} "${_poison}" "${_poison_shade}"
   BYPRODUCTS ${_shared}
   COMMAND "${PLD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/bind.py" "${_old}" "${_gen}"
   DEPENDS ${_sources} bind.py raster.slang resolve.slang tail.slang tail_order.slang tail_fours.slang fours_order.slang pixels.slang lists.slang samples.slang resolve_pixel.slang
-          tail_route.slang request_count.slang tail_enqueue.slang resolve_store.slang ids.slang shade.slang motion.slang draw_code.slang
+          tail_route.slang request_count.slang tail_enqueue.slang resolve_store.slang ids.slang shade.slang surfaces.slang find_surfaces.slang motion.slang draw_code.slang
           open.slang glass_pixel.slang shape.slang ../regions/distinct.slang ../regions/overlay_record.slang VERBATIM)
 # Match the production compiler's contraction policy; no graph fusion of these modules but the opaque raster, which a
 # form may run as it is (graph::FusedForm).

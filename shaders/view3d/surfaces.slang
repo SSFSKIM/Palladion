@@ -20,6 +20,7 @@ struct Surface {
     float3 normal;  // the shading normal, both towards the camera, of unit length
     float2 place;   // of the point, in the pixel
     uint samples;   // which of the four are on it
+    bool lit;       // not one that has its light already (display-referred), which asks for none
     uint triangle;  // its number (shade.slang), at the point or at the first sample: with that, the draw
     uint index;     // in `rest`; kFirstSurface for a pixel's first
 };
@@ -55,15 +56,18 @@ float3 fromOctahedral(uint p, uint bits) {
 
 // x of k: the depth; y: the flat normal in 28 bits, and the pixel's number of surfaces, 0 to 4, in the upper 4.
 // x of s: the shading normal in 22 bits, the samples in 4, and in 3 whose place the point is: 0 the mean of the samples',
-// else 1 + a sample's. y: the triangle.
+// else 1 + a sample's; and in the next whether it is lit. y: the triangle.
 uint2 packK(float depth, float3 flat, uint count) { return uint2(asuint(depth), octahedral(flat, 14) | count << 28); }
-uint2 packS(float3 normal, uint samples, uint at, uint triangle) { return uint2(octahedral(normal, 11) | samples << 22 | at << 26, triangle); }
+uint2 packS(float3 normal, uint samples, uint at, bool lit, uint triangle) {
+    return uint2(octahedral(normal, 11) | samples << 22 | at << 26 | (lit ? 1u << 29 : 0u), triangle);
+}
 Surface unpackSurface(uint2 k, uint2 s, uint index) {
     Surface o;
     o.depth = asfloat(k.x);
     o.flat = fromOctahedral(k.y, 14);
     o.normal = fromOctahedral(s.x, 11);
     o.samples = s.x >> 22 & 15u;
+    o.lit = (s.x >> 29 & 1u) != 0u;
     const uint at = s.x >> 26 & 7u;
     float2 sum = 0.0;
     [ForceUnroll] for (uint i = 0; i < 4; ++i)
@@ -82,6 +86,8 @@ Surface surfaceAt(Surfaces v, int2 p, uint k) {
     const uint4 r = v.rest[index];
     return unpackSurface(r.xy, r.zw, index);
 }
+// Whose draw a surface is, from what view3d::chunk_draws gives of the frame.
+uint surfaceDraw(uint* chunks, Surface s) { return chunks[1u + ((s.triangle - 1u) >> chunks[0])]; }
 // The surface's point, in the scene's space; and any other point of its plane, for a line of sight a little aside.
 float3 surfacePoint(SurfaceCamera* c, int2 p, Surface s) {
     const float2 at = float2(p) + s.place;
