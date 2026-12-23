@@ -16,7 +16,7 @@ from palladion.layout.rooms import changing, set_evenly
 from palladion.layout.tests.test_group_items import centre, handed
 from palladion.layout.tests.test_item_animations import drawn, films, same_picture  # noqa: F401
 from palladion.layout.tests.test_number_items import measured, read  # noqa: F401
-from palladion.mobject.membership import item_group
+from palladion.mobject.membership import held, item_group
 from palladion.runner.tests.test_runner import needs_daemon, runtime  # noqa: F401
 
 pytestmark = [needs_daemon, pytest.mark.usefixtures("measured")]
@@ -91,8 +91,9 @@ def rooms(items) -> np.ndarray:
     """Where each item may draw: the room of one that changes, and what is read of any other."""
     def room(m):
         g = item_group(m)
-        a = np.array([read(s) for s in g.struts])  # each about the middle of the room
-        return np.concatenate([a[:, :2].min(axis=0), a[:, 2:].max(axis=0)]) + [*g._middle, *g._middle]
+        read(m)  # its room is kept as it is read
+        a = np.array([read(h) for h in held(g) if h is not g.line and not (isinstance(h, P.DecimalNumber) and changing(h))])
+        return np.concatenate([a[:, :2].min(axis=0), a[:, 2:].max(axis=0)])
 
     return np.array([room(m) if changing(m) else read(m) for m in items])
 
