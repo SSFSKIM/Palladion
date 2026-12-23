@@ -98,7 +98,7 @@ struct Many : IFrameEffect {
     struct Params { float4 weight[6]; Tex2D paper; Sampler smp; };
     static float4 eval(Params p, FramePoint at, float4 c, uint seed) {
         const float2 q = (float2(at.pixel & int2(15, 7)) + 0.5) / float2(16.0, 8.0);
-        return c * p.weight[uint(at.pixel.x) % 6u] + p.paper.SampleLevel(p.smp, q, 0.0).xyxy;
+        return float4(c.rgb * p.weight[uint(at.pixel.x) % 6u].wzy + p.paper.SampleLevel(p.smp, q, 0.0).xyx, c.a);
     }
 };
 )";
@@ -477,8 +477,8 @@ TEST(PackageGpu, EachPictureIsWhatTheCheckerReadsInTheCode) {
   Picture want = before.picture;
   for (U y = 0; y < kHigh; ++y)
     for (U x = 0; x < kWide; ++x) {
-      const float w[4] = {float(0.1 * (x % 6)), 0.5f, float(1.0 - 0.1 * (x % 6)), 1.0f};
-      for (std::size_t p = 0; p < 4; ++p) {
+      const float w[3] = {1.0f, float(1.0 - 0.1 * (x % 6)), 0.5f};
+      for (std::size_t p = 0; p < 3; ++p) {
         float& v = want[y * kWide + x][p];
         v = v * w[p] + std::bit_cast<float>(paper[(y & 7) * 16 + (x & 15)][p & 1]);
       }

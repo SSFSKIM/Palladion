@@ -184,15 +184,12 @@ void record(RecordContext& c, const Impl& im) {
 
 void register_kinds(Registry& r) {
   std::string error;
-  Component picture;
-  picture.name = "colour";
-  picture.format = gpu::Format::RGBA16Float;
-  picture.usage = gpu::kTexStorage | gpu::kTexSampled | gpu::kTexCopySrc;
-  require(r.add_form({regions::kPackagePicture, {picture}, "roundHalf"}, &error), error);
+  regions::add_package_picture(r);
   for (std::size_t f = 0; f < kTexels; ++f) {
-    Component c = picture;
+    Component c;
     c.name = "texels";
     c.format = kFormats[f];
+    c.usage = gpu::kTexStorage | gpu::kTexSampled | gpu::kTexCopySrc;
     require(r.add_form({texel_form(f), {c}, f < 3 ? "roundHalf" : "exact"}, &error), error);
   }
   for (const char* id : {kPackageEffect, kPackageFilter}) {
