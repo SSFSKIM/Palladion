@@ -24,7 +24,8 @@ It is also where the engine's shading gets the form that later steps need: refle
 - [x] (2026-12-23) `L1`'s first half: the three looks through the preset and `--look`, film by default (#806, frozen at 004ed50f6, in the 47th landing's tree). Every look is within one 8-bit code of its reference on the L4; Metal is run with the landing's tree.
 - [x] (2026-12-23) `L5`'s functions, before their use: `shaders/light/lamps.slang` on `c5/lamps` holds the scattering, a sun with a width and rectangle lamps, with today's lamps to the same bits. Beside a brute-force picture the rectangles cannot be told apart by eye. Three rectangles cost about 0.25 ms at 1080p on an L4 that others were using, to be timed again on a quiet one. A review then found faults (a rectangle with an edge in the surface's plane went black at some points; a sun with a width was wrong at low views), all fixed at 4d97cca70 (#813, for the 48th). On an M2 Pro three rectangles cost 2.3 ms at 1080p, where the study had assumed 0.9; the reason is not known yet.
 - [ ] `L2`: a mesh's own or smooth normals and the stand-in lamps (#803); colour by value, with height as a formula surface's default (#810, on schema 40's branch). Both reviewed once and fixed; #803 is in the 47th's tree, #810 is the base of schema 41. Not begun: the thin lines, a formula as the value, values and colours for each vertex.
-- [x] (2026-12-23) The shadow comparison: shared rays on the L4, kept maps on the Mac (below). The sky's price is open.
+- [x] (2026-12-23) The shadow comparison: shared rays on the L4, kept maps on the Mac (below).
+- [x] (2026-12-23) The sky and the fill from key views (below).
 
 ## Acceptance
 
@@ -137,7 +138,20 @@ The keys (0.45 and 1.74 a view) come on top unless they are one pass with `L3`'s
 
 *Why not one way for both.* Maps on the L4 run out of cache: three lamps with their moving things take ten times what rays take. One map with a searched blocker had the wrong shape wherever two edges meet, and rays without sharing left a grain that moves with the camera. So `cpp/gpu/` gains acceleration structures and ray queries in compute on Vulkan now, as a device capability that Phase 2 takes over.
 
-*Open: the sky.* From shared rays it is within 1 % of exact, windows included, where the depth picture is wrong by 60 to 80 %. But it costs 3.4 ms at 1080p and 12.7 at 4K, which alone breaks acceptance 5. Cheaper forms are being tried: asked at fewer pixels, joined with the lamps' filter, or kept maps of directions for the sky with short rays for the fill.
+*The sky and the fill: from key views* (decided 2026-12-23). How much sky a still surface sees doesn't change while the camera moves. So the still scene is lit fully, 4 rays at every pixel, at a few times fixed by the scene: where the camera starts, where it stops, and between them by how far it has gone (12 to 42 frames apart in the four scenes). A frame reads the key view before and the one after, by plane and normal, and blends them by time. What neither shows asks for itself (5 % of the picture in the classroom's dolly, 17 % in the worst frame of a fast sideways move). A moving thing's own surfaces ask for themselves each frame, and what it takes from the still ones near it is traced and subtracted. This is nearer to the exact picture than 4 rays at every pixel in every frame, and crawls a third as much. A key view depends on the scene and its own time alone, so a frame has the same bytes whoever draws it and in any order, and all frames of a hold are equal.
+
+| The sky in a blurred frame, quiet L4, ms | 1080p | 4K |
+|---|---|---|
+| classroom, key views of half the side | 0.6 to 0.85 | 2.1 to 2.7 |
+| diorama | 0.95 (full side) | 2.6 (half) |
+| gearbox | 1.6 (full side) | 6.4 (full side) |
+| everything moves: rays at every pixel | 3.4 | 12.7 |
+
+The key views' side is a value of the preset, half by default: the error grows from 0.28 to 0.36 (OKLab times 100, 2 being just visible) and the crawl stays. What is stored is one number each for the three sky colours and the fill, as 16-bit floats, so that the colours can change for nothing. On a machine without rays the key views are lit from kept maps of directions, and the fill from the depth picture.
+
+*What the classroom under one sun and a sky should then reach*, blurred, as a sum of parts timed apart and not a measured file: 260 to 290 frames a second at 1080p and 76 to 79 at 4K, against the aims of 300 and 75. It counts on `L3`'s pass writing the keys.
+
+*With thousands of moving things* (`perf/workloads/debris`, 1.28 million triangles, 1080p, one view): the structure over 16,000 moving rocks at 8 moments builds in 0.7 ms, and it is the tracing that costs, 5 ms for a sun and 15 for three large lamps, because nearly every tile holds an edge. Maps draw every moving triangle again: 10 ms for a sun with all moving, 2 with a tenth, and 100 for three lamps, on the L4. So the Mac's form is for few moving triangles.
 
 **Large lamps** by linearly transformed cosines, unshadowed and exact, times a shadow ratio found separately, so that noise enters only where a shadow edge is.
 
@@ -231,6 +245,7 @@ Proposed by `3d-light`, 2026-12-23; read by palladion-e4, incremental-animation 
 - (2026-12-22, `C5`'s dispatcher) Hardware ray query may come forward from Phase 2 for shadows on Vulkan, only if it beats a shadow map in the comparison.
 - (2026-12-23, `3d-light`) Many kept maps join the shadow comparison; how much light arrives is averaged over the pixel; one film pair (1.2, 1.18) turned about middle grey; vivid stays at exposure 0.
 - (2026-12-23, `3d-light`) Shadows by shared rays on the L4 and by kept maps on the Mac, against my own preference for one way on both: on the L4 maps cost up to ten times the rays, and the two pictures look the same at normal size.
+- (2026-12-23, `3d-light`) The sky from key views of the still scene. Asking at fewer pixels each frame left streaks on flat walls and cost more; a grid in the world, the other candidate, was not needed.
 - (2026-12-23, `3d-light` and Palladion-advisor) The review's ten changes, each as the sections above now read.
 
 ## Outcomes & Retrospective
