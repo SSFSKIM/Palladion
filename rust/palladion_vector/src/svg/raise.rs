@@ -34,7 +34,7 @@ impl Raise {
     }
 
     fn items(&mut self, items: &[Item]) -> Vec<NodeId> {
-        items.iter().map(|i| self.item(i)).collect()
+        shows(items).map(|i| self.item(i)).collect()
     }
 
     fn item(&mut self, item: &Item) -> NodeId {

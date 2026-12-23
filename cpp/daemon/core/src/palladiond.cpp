@@ -3,6 +3,7 @@
 //   palladiond --socket PATH [--detach] [--ready-fd N] [--lock-fd N] [--idle-exit SECONDS]
 //              [--test-jobs]
 //   palladiond --print-build-id
+//   palladiond --job-alone NAME
 //
 // Clients start it (python/palladion/client/); see contract Y8 for the socket path rule
 // and the protocol. --detach starts the daemon as a new process of this image, in a new
@@ -18,13 +19,12 @@
 // --test-jobs adds the test-only jobs, and --test-delay-listen waits that many seconds
 // before binding (a slow start, for the start lock's tests), saying so on stderr with its
 // pid first. --print-build-id prints the
-// engine build id (build_id.h).
+// engine build id (build_id.h). --job-alone is how the daemon starts itself for one job (alone.h).
 #include <fcntl.h>
 #include <spawn.h>
 #include <unistd.h>
 
 #include <cerrno>
-#include <climits>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -37,14 +37,12 @@
 #include <thread>
 #include <vector>
 
-#if defined(__APPLE__)
-#include <mach-o/dyld.h>
-#endif
-
+#include "palladion/daemon/core/alone.h"
 #include "palladion/daemon/core/build_id.h"
 #include "palladion/daemon/core/jobs.h"
 #include "palladion/daemon/core/measure.h"
 #include "palladion/daemon/core/server.h"
+#include "palladion/daemon/core/vector.h"
 #include "palladion/daemon/ipc/frame_path.h"
 
 namespace {
@@ -57,25 +55,6 @@ int usage(const char* why) {
   return 2;
 }
 
-// The file of the image this process runs, to start again. On Linux /proc/self/exe is
-// that image even if its path has since been replaced; on macOS the path is resolved
-// once, and a file replaced in between gives the new process another build id, which
-// the client's handshake refuses.
-std::string own_image() {
-#if defined(__linux__)
-  return "/proc/self/exe";
-#elif defined(__APPLE__)
-  std::uint32_t size = 0;
-  _NSGetExecutablePath(nullptr, &size);
-  std::string path(size, '\0');
-  if (_NSGetExecutablePath(path.data(), &size) != 0) return {};
-  char real[PATH_MAX];
-  return ::realpath(path.c_str(), real) ? std::string(real) : std::string();
-#else
-#error "palladiond builds on Linux and macOS only (root I6)"
-#endif
-}
-
 extern "C" char** environ;
 
 // --detach: run this image again with the same arguments, less --detach, in a new
@@ -86,7 +65,7 @@ extern "C" char** environ;
 // descriptor shares the starter's lock, so the lock is held throughout. Returns the
 // exit status for this process: 0 once the new process is running its image.
 int start_detached(int argc, char** argv, int ready_fd, int lock_fd) {
-  const std::string image = own_image();
+  const std::string image = palladion::daemon::own_image();
   if (image.empty()) {
     std::fprintf(stderr, "palladiond: cannot name its own executable to start it\n");
     return 1;
@@ -191,6 +170,7 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "palladiond: %s\n", why.c_str());
     return 1;
   }
+  if (argc == 3 && std::strcmp(argv[1], kAloneOption) == 0) return run_vector_job_alone(argv[2]);
   ServerOptions options;
   bool detach = false;
   bool test_jobs = false;

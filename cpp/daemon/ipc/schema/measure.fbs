@@ -218,4 +218,45 @@ table LayoutReply {
   text_ink: [LayoutInk];
 }
 
+// The read-only import_svg job. Resource 0 is an SVG file's bytes. The reply has no payload; its
+// resources are the picture as JSON, the verbs of all its outlines, their points (little-endian
+// doubles, x and y in turn), then the pixels of each of its images
+// (python/palladion/client/vector.py says what each part means).
+table SvgRequest {
+  // How large what the file draws is to be, in scene units: one of the two, or neither (both 0) for
+  // a height of 2.
+  width: double;
+  height: double;
+}
+
+enum ShapeOp : ubyte {
+  Union = 1,
+  Intersection = 2,
+  Difference = 3,  // the first path without the others
+  Exclusion = 4,   // what an odd number of the paths hold
+  Outset = 5,      // of one path
+  Round = 6,       // of one path
+}
+
+enum ShapeJoin : ubyte { Round = 0, Bevel = 1, Miter = 2 }
+
+// A filled path, as PathData has it (cpp/ir/schema/resources.fbs).
+table ShapePath {
+  verbs: [ubyte];
+  points: [double];  // x and y in turn
+  even_odd: bool;    // else filled by the non-zero rule
+}
+
+// The read-only shape job. The reply has no payload; its resources are the resulting path's verbs and
+// points, and for Round the radius that each corner got and where each corner was, all but the
+// verbs as little-endian doubles.
+table ShapeRequest {
+  op: ShapeOp = Union;
+  paths: [ShapePath];
+  distance: double;         // Outset: negative is inward
+  join: ShapeJoin = Round;  // Outset
+  miter_limit: double = 4;  // Outset with Miter
+  radii: [double];          // Round: one for all corners, or one for each
+}
+
 root_type MeasureRequest;

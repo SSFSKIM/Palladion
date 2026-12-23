@@ -62,6 +62,13 @@ Spans of a text in different fonts are put together by the same pieces (`overwri
 letter in bytes where it needed its number of glyphs, which lost the letters after "ị" typed as "i" and a mark, or
 stopped the program. A text is shaped once for all spans that differ in paint alone.
 
+## 8. What the file hides, when asked (`Options::keep_hidden`)
+
+An element with `display: none` was dropped. With the option it is converted as any other and stands in a group that says
+so (`Group::is_hidden`), which no bounding box around it counts. `Tree::concealed` names the elements that set
+`visibility` to hide themselves; what inherits it was marked already. The option is off by default, for embedded pictures always, and the tree is
+then as before.
+
 ## Checked
 
 resvg's own suite, drawn from the patched tree on palladion-cpu, 2026-12-23: 1,819 of 1,829 tests pass. Of the other
