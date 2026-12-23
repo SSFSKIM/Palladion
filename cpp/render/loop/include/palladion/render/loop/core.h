@@ -552,7 +552,7 @@ struct Event {
     Submitted,       // req; serial (0: refused, or skipped when every attempt was dead); value = count before;
                      // copies = the queued copies it carried
     SegmentDone,     // att, unit (round in seg's high half), serial; outcome; errors; retry, reject, demand
-    RecordingDone,   // att, unit, round; outcome; errors
+    RecordingDone,   // att, unit, round; outcome; errors; retry: a segment of it asked for one (the engine's, not read here)
     SerialFinal,     // serial; outcome; errors
     CountRead,       // value = the device's error count; tag = the core's processed-event count when read
     TrustCount,      // req; value = count after the producer's final completion

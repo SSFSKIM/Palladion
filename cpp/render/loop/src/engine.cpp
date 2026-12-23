@@ -517,6 +517,8 @@ struct Engine::JobRt {
     Sized sized;
     std::uint32_t views = 0;  // of its last instance (Views::views)
     std::vector<Key> wants;
+    std::map<Key, std::string> forms;  // where its frames may host products: the form of each
+    bool apart = false;                // a unit for each product: its frame does not fit with them in it
   };
   std::map<std::pair<std::uint32_t, std::uint32_t>, Picks> picks;
   bool ownSizes = false;  // under eM_: an earlier request's sizes kept a frame of it from being made, or from its views
@@ -704,9 +706,10 @@ class Engine::Resolver final : public graph::Resolver {
     e_.core_.productAccepted(walk, k, s, bytes);
     if (s.answer == Resolved::Publish) {
       made.insert(k);
-      return reply({graph::Answer::Publish, p, {}});
+      return reply({graph::Answer::Publish, p, {}, !e_.mayHost(*e_.atts_.at(att_), k)});
     }
-    return reply({graph::Answer::Read, p, split});
+    const Claim& c = claims.at(k);
+    return reply({graph::Answer::Read, p, split, true, c.gen == s.gen && c.state == ClaimState::Trusted});
   }
 
   Engine& e_;
@@ -1508,6 +1511,50 @@ void Engine::learnTiming(const Event& e) {
   timing_.erase(it);
 }
 
+void Engine::learnFits(const Event& e) {
+  const bool overflowed = e.kind == Event::Kind::SegmentDone && e.retry;
+  if (!options_.hostProducts ||
+      !(overflowed || (e.kind == Event::Kind::RecordingDone && e.outcome == Outcome::Completed && !e.retry)))
+    return;
+  std::lock_guard l(eM_);
+  const auto at = atts_.find(e.att);
+  if (at == atts_.end() || e.round >= at->second->rounds.size()) return;
+  const AttRt& a = *at->second;
+  const graph::Instance& inst = *a.rounds[e.round];
+  const graph::Unit& u = inst.units.at(e.unit);
+  const auto learn = [&](std::uint32_t q) {
+    Fits& f = fits_[a.described->plan->products[q].form];
+    if (overflowed) f = {.inARow = 0, .overflowed = true};
+    else ++f.inARow;
+  };
+  std::ranges::for_each(u.products, learn);
+  // What a frame keeps is made in the same unit at the same guess: a master that stores nothing teaches it to an edit. Not
+  // by its overflows. They come with every new size of a moving shot, and what comes next is made at that size.
+  if (overflowed || u.kind != graph::Unit::Kind::Frame) return;
+  for (std::uint32_t q = 0; q < inst.answers.size(); ++q)
+    if (const graph::ProductAnswer& p = inst.answers[q]; p.asked && p.answer == graph::Answer::Keep && !p.elided) learn(q);
+}
+
+bool Engine::mayHost(const AttRt& a, Key key) const {
+  if (!options_.hostProducts) return false;
+  // A retry keeps what its unit hosted: it is all to be made again, the sizes are known now, and units of their own would
+  // take room beside the frame it holds.
+  if (!a.rounds.empty()) {
+    const graph::Instance& before = *a.rounds.back();
+    for (const graph::Unit& u : before.units)
+      if (u.kind == graph::Unit::Kind::Frame &&
+          std::ranges::any_of(u.products, [&](std::uint32_t q) { return keys_.at(before.answers[q].key) == key; }))
+        return true;
+  }
+  const JobRt& j = *jobs_.at(a.job);
+  const auto picks = j.picks.find({a.stream, a.pos});
+  if (j.job.spec.cls != Class::Edit || picks == j.picks.end() || picks->second.apart) return false;
+  const auto form = picks->second.forms.find(key);
+  if (form == picks->second.forms.end()) return false;
+  const auto f = fits_.find(form->second);
+  return f != fits_.end() && f->second.inARow >= (f->second.overflowed ? kFitsAfterOverflow : 1);
+}
+
 void Engine::readCharge(Event& e) {
   switch (e.kind) {
     case Event::Kind::Recorded:
@@ -1549,6 +1596,7 @@ void Engine::schedulerLoop() {
     }
     readCharge(e);
     learnTiming(e);
+    learnFits(e);
     std::vector<Effect> out;
     bool editDone = false, guard = false, held = false;
     {
@@ -1762,15 +1810,17 @@ Engine::KeptAsks Engine::keptAsks(JobId job) const {
 }
 
 namespace {
-// The keys a position's instance can ask the store for: its plan's shared products.
-std::vector<ir::Hash> sharedKeys(const Described& d, const graph::ResolvedPreset* preset, const ir::Hash& epoch) {
-  std::vector<ir::Hash> out;
+// The keys a position's instance can ask the store for, its plan's shared products, and the form of each.
+std::vector<std::pair<ir::Hash, std::string>> sharedKeys(const Described& d, const graph::ResolvedPreset* preset,
+                                                         const ir::Hash& epoch) {
+  std::vector<std::pair<ir::Hash, std::string>> out;
   if (!d.graph || !d.canonical || !d.plan || !preset) return out;
   const std::uint64_t limit = preset->tuning("slot_bytes_limit").value_or(0);
   for (const graph::PlanProduct& p : d.plan->products)
     if (p.storage == graph::Storage::Shared && p.node < d.canonical->graph_node.size())
-      out.push_back(graph::product_key(d.graph->nodes()[d.canonical->graph_node[p.node]].hash, p.port, preset->key, epoch,
-                                       graph::stored_layout(p.form, limit)));
+      out.emplace_back(graph::product_key(d.graph->nodes()[d.canonical->graph_node[p.node]].hash, p.port, preset->key,
+                                          epoch, graph::stored_layout(p.form, limit)),
+                       p.form);
   return out;
 }
 }  // namespace
@@ -2469,13 +2519,18 @@ void Engine::execPool(const Effect& e) {
           fault = true, refusal = "its resident set is not of this engine's store";
         d.text = desc->name;
         std::vector<Key> wants;
+        std::map<Key, std::string> forms;
         if (refusal.empty())
-          for (const ir::Hash& key : sharedKeys(*desc, preset.get(), epoch)) wants.push_back(keyOf(key));
+          for (auto& [hash, form] : sharedKeys(*desc, preset.get(), epoch)) {
+            wants.push_back(keyOf(hash));
+            if (options_.hostProducts) forms.emplace(wants.back(), std::move(form));
+          }
         {
           std::lock_guard l(eM_);
           if (!in.job->ended) {
             for (const Key k : wants) wants_.emplace(k, Where{e.job, e.stream, e.pos});
-            in.job->picks[{e.stream, e.pos}].wants = std::move(wants);
+            JobRt::Picks& picks = in.job->picks[{e.stream, e.pos}];
+            picks.wants = std::move(wants), picks.forms = std::move(forms);
           }
           in.job->described[{e.stream, e.pos}] = std::move(desc);  // one that comes after the job ended is the reaper's
         }
@@ -2838,6 +2893,16 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
         resolver->restart(e.req);
         made = graph::instantiate(ctx);
       }
+      if (made.instance && !resolver->walk.error && !made.instance->units.back().products.empty() &&
+          made.instance->units.back().kind == graph::Unit::Kind::Frame && !fitsAFrame(*made.instance, e.job)) {
+        made = {};
+        {
+          std::lock_guard l(eM_);
+          jobs_.at(e.job)->picks[{e.stream, e.pos}].apart = true;
+        }
+        resolver->restart(e.req);
+        made = graph::instantiate(ctx);
+      }
     }
   }
   const auto result = core_.productResult(resolver->walk, dev_.derivedBudget().limit(), d);
@@ -3162,6 +3227,10 @@ void Engine::doRecord(const Effect& e) {
     d.round = tr->round;
     d.outcome = outcomeOf(c.outcome);
     d.errors = c.incidents.size();
+    {
+      std::lock_guard l(tr->m);
+      d.retry = tr->again;
+    }
     postAfterRecorded(*tr, *in, c.serial, d);
   });
   std::string err;
