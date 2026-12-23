@@ -1621,8 +1621,11 @@ class PresenceMixin:
         final = {nid: rank[seq[-1]] for nid, seq in writes.items()}
         root.children.sort(key=lambda n: final.get(id(n), width * (2 if id(n) in fg else 1) - 1))
         rerank = any(len(seq) > 1 for seq in writes.values()) or any(p.move == "back" for p in placements)
-        for n, steps in _by_node([*z, *inherited]):
-            self._write_said(n, "z_index", steps)
+        said = {id(n): (n, steps) for n, steps in _by_node([*z, *inherited])}
+        lent = {id(p.node) for p in stack if p.owner is not None and p.owner is not p.node}
+        for nid, (n, steps) in said.items():
+            if nid not in lent:
+                self._write_said(n, "z_index", steps)
         # Save the owners' authored expressions before any borrowing is applied.
         authored = {id(p.owner): p.owner.base("z_index") for p in stack if p.owner is not None}
         for seq in (writes[nid] for nid in written):
@@ -1630,8 +1633,8 @@ class PresenceMixin:
             if rerank:
                 steps = [(p.edge, float(rank[p])) for p in seq if p.edge is not None]
                 self.write_ranks(n, float(rank[seq[0]]), steps)
-            if any(p.owner is not None for p in seq):
-                self._owner_z(n, [(p, p.owner, rank[p]) for p in seq], authored)
+            if id(n) in lent:
+                self._owner_z(n, [(p, p.owner, rank[p]) for p in seq], authored, said.get(id(n), (n, []))[1])
 
     def _warn_parts(self, z: list, stack: list) -> None:
         """Says where a part's `z_index` would pass an object outside the one it is drawn with, among whose parts
@@ -1769,28 +1772,27 @@ class PresenceMixin:
         frames = self._rank_frames([a, b])
         return frames.get(instants[0]) is not None and frames.get(instants[0]) == frames.get(instants[1])
 
-    def _owner_z(self, n: Node, places: list, authored: dict) -> None:
+    def _owner_z(self, n: Node, places: list, authored: dict, said: list) -> None:
         """An inner replacement borrows its outer owner's z only for that
-        placement. The rank already selects the cut; use it to switch between
-        live expressions rather than capturing a number at the hand-off."""
+        placement, or until something is `said` of its own. The rank already selects the cut; use it to
+        switch between live expressions rather than capturing a number at the hand-off."""
         from palladion import expr as X
 
-        z = n.base("z_index")
+        z, steps = n.base("z_index"), []
         for p, owner, rank in places:
             if owner is None or owner is n:
+                steps.append((p.edge, n, n.base("z_index")))
                 continue
-            if n.clips("z_index"):
-                raise PresenceRefused(
-                    "MANIM_FORM_UNSUPPORTED",
-                    f"{_name(n)} borrows the paint band of {_name(owner)} but also animates z_index. "
-                    "Drive z_index with a live value instead of a clip on the replacement.",
-                    *_site(p.edge.item))
             band = owner.read("z_index") if owner.clips("z_index") else authored[id(owner)]
+            steps.append((p.edge, n, band))
             if len(places) == 1:
                 z = band
             else:
                 z = X.where(X.eq(n.read("paint_rank"), float(rank)), band, z)
-        n.z_index = z
+        if said:
+            self._write_said(n, "z_index", [x for x in steps if x[0] is not None] + said)
+        else:
+            n.z_index = z
 
     def write_ranks(self, n: Node, base: float, steps: list, skip_equal: bool = False, prop: str = "paint_rank") -> None:
         """Write `n`'s `paint_rank` (or `prop`): `base` before the timeline, then each (event,

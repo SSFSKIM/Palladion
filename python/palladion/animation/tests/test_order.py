@@ -230,6 +230,21 @@ def test_what_takes_a_place_has_its_z_index(pld_ir, tmp_path):
     assert [seen(ev, f) for f in (5, 12, 21)] == ["c m.morph", "c n.morph", "d c"]  # d has said its own
 
 
+def test_a_z_index_of_what_replaced_a_part(pld_ir, tmp_path):
+    s = P.Scene(fps=10)
+    ax, big, c = P.Axes(x_range=(-2, 2), y_range=(-1, 1), x_length=4, y_length=2), P.Square(6), P.Circle(1.5)
+    s.add(ax, big)
+    s.play(P.ReplacementTransform(ax.x_axis, c, run_time=.2))
+    s.wait(.1)
+    c.set_z_index(3)
+    s.wait(.1)
+    c.set_z_index(-1)
+    s.wait(.1)
+    ev = film(pld_ir, tmp_path, s)
+    wide = [[round(float(box[2] - box[0]), 1) for box, _ in look(ev, f)] for f in (2, 3, 4)]
+    assert [w.index(3.) > w.index(6.) for w in wide] == [False, True, False]
+
+
 def test_a_z_index_after_a_transform_that_drew_several_parts_together(pld_ir, tmp_path):
     def scene(say):
         s = P.Scene(fps=10)
