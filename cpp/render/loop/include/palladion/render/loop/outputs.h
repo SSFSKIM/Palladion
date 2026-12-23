@@ -126,7 +126,7 @@ struct alignas(16) Nv12 {
   std::uint32_t width, height, src_width, src_height;
   Rows rows;
   std::uint32_t pair0, pairs, pitch, pad1;
-  std::uint64_t picture, cells;
+  std::uint64_t cells, picture;
 };
 struct alignas(16) Planes {
   Rows rows;

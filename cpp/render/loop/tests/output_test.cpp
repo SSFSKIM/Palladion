@@ -182,6 +182,24 @@ TEST(OutputKinds, ModuleIsPinned) {
   }
 }
 
+// A band's hash is the sum of its cells': a cell that changes changes its band's and no other, and the last band is short.
+TEST(OutputKinds, BandsAreTheSumsOfTheirCells) {
+  constexpr U width = 1366, height = 41;  // 11 cells across, 42 even rows: 11 down in bands of 4, 4 and 3
+  ASSERT_EQ(row_cells_bytes(width, height), 8u * 11 * 11);
+  std::vector<std::uint64_t> cells(121);
+  for (std::size_t i = 0; i < cells.size(); ++i) cells[i] = 0x9E3779B97F4A7C15ull * (i + 1);
+  const auto fold = [&] { return fold_row_cells(std::as_bytes(std::span(cells)), width, height); };
+  const RowHashes before = fold();
+  ASSERT_EQ(before.size(), 3u);
+  for (const std::size_t cell : {0u, 43u, 44u, 87u, 88u, 120u}) {
+    cells[cell] += 1ull << 40;
+    const RowHashes after = fold();
+    for (std::size_t b = 0; b < 3; ++b) EXPECT_EQ(after[b] != before[b], b == cell / 44) << cell << " band " << b;
+    cells[cell] -= 1ull << 40;
+  }
+  EXPECT_THROW(fold_row_cells(std::as_bytes(std::span(cells).first(120)), width, height), std::invalid_argument);
+}
+
 // The record callbacks size their groups from abi's constants: each kernel's own (the module's reflection) must be them,
 // or a kernel of another group size would launch other lanes than the drift test counts.
 TEST(OutputKinds, GroupSizesAreTheKernels) {

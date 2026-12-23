@@ -78,8 +78,8 @@ struct Nv12Push {
     uint pairs;
     uint pitch;      // csPack32: the bytes from one row to the next, a multiple of 4 (csNv12's rows are `width` apart)
     uint pad1;
-    DescriptorHandle<Texture2D<float4>> picture;
     uint2* cells;    // csPack32, csPack10: a linear plane's cells (row_cells.slang), or null
+    DescriptorHandle<Texture2D<float4>> picture;
 };
 [[vk::push_constant]] ConstantBuffer<Nv12Push> gNv12;
 
