@@ -805,7 +805,7 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
       own.add(why.code, "frame " + std::to_string(frame) + ", node " + std::to_string(node) + ": " + why.text);
     }
     if (d) {
-      // Every transform finite (validate_snapshot's rule); where one is not, the snapshot's own
+      // Every transform and every light finite, every panel's sides at right angles (validate_snapshot's rules); where one is not, the snapshot's own
       // check names it, with its message.
       bool ok = true;
       for (const CameraStep& c : d->view->steps) ok = ok && finite(c.view_from_world);
@@ -815,6 +815,11 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
         for (const Mat4& m4 : c.plane) ok = ok && finite(m4);
         for (const Draw2& x : c.content->draws) ok = ok && finite(x.transform);
       }
+      for (const Lamp& l : d->scene3->lamps)
+        for (const LampValue& v : l.value.values)
+          ok = ok && ir::finite_light(v) && (l.kind != schema::LightKind::Rectangle || ir::square_panel(v.place));
+      for (const SkyValue& v : d->scene3->sky.values) ok = ok && ir::finite_light(v);
+      for (const Vec3& v : d->scene3->fill.values) ok = ok && ir::finite_light(v);
       ok = ok && w.overlay_finite();  // every overlay record's, checked where it was written
       if (!ok) {
         const std::vector<std::uint8_t> bytes = to_snapshot(*d);

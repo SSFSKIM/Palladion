@@ -6,7 +6,9 @@
 # D2 read (#783, schema 39): the shutter's angle and steps choose the instants; what an instant writes is the same.
 # C2 read (schema 40): what a draw is painted by and how it blends (writer.cpp painted, varies, presence), a
 # gradient's step in the read graph, and the paint box a geometry step leaves (the memo's GeometryEffect).
-frame_snapshot.cpp	9dd336e3a73fa25431c6834cefbe882c
+# C5 read (schema 41): a material's colour by value (writer.cpp kept_list, the description's ValueColor).
+# C5 read (schema 41): the frame's light, made for both writers by cpp/eval/src/frame_light.h; a draw's shadow; the look.
+frame_snapshot.cpp	455f8529239267b981306b14d56c71e4
 static_path.cpp	42a6ccc89bc1304e8cc1370d8419e1dd
 read_dependencies	88555a6e1f2b6186be1a965f3ca0149b
 # This branch: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits

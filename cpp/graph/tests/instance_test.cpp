@@ -268,7 +268,7 @@ Graph overlay_per_step(const RegistrySnapshot& r, std::uint32_t steps) {
     overlays.push_back(Input::of(
         b.add("engine.overlay2d", {Value::of(hashed("overlay step " + std::to_string(k))), Value::f32s(size)})));
   }
-  const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)},
+  const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size), Value::u32(0)},
                              {std::move(views), std::move(overlays)});
   b.picture(comp);
   b.root(RootKind::Output, b.add("engine.out.rgba8", {}, {{Input::of(comp)}}));
@@ -3089,7 +3089,7 @@ TEST(OutputKinds, NoOutputStillProducesThePicture) {
     GraphBuilder b(*s.snapshot());
     const std::array<float, 2> size{64, 64};
     const NodeRef ov = b.add("engine.overlay2d", {Value::of(ir::blake3({})), Value::f32s(size)});
-    const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)},
+    const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size), Value::u32(0)},
                                {{Input::absent()}, {Input::of(ov)}});
     b.picture(comp);
     if (ids) b.root(RootKind::Ids, comp);

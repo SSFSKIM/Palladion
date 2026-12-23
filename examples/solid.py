@@ -28,7 +28,7 @@ def solid(shape, colour, key: str, *, crease=30, metalness=0.0, roughness=0.6, o
     over edges of up to `crease` degrees and sharp over the others: more than the step between two
     sides of its roundest part, less than its bluntest edge. `ink`: an unlit colour, as 2D content has."""
     points, triangles, *normals = shape
-    shading = dict(normals=normals[0]) if normals else dict() if ink else dict(smooth=math.radians(crease))
+    shading = dict(normals=normals[0]) if normals else dict() if ink else dict(normals="smooth", crease=math.radians(crease))
     s = Surface(positions=points, indices=triangles, **shading, double_sided=True, key=key, domain="display" if ink else "inherit")
     s.base_color = linear(colour) if isinstance(colour, str) else colour
     if opacity is not None:

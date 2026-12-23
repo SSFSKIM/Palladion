@@ -1,6 +1,5 @@
 #include "palladion/graph/preset.h"
 
-#include "palladion/ir/look.h"
 #include "palladion/ir/reflect.h"
 #include "palladion/ir/verifier.h"
 
@@ -70,7 +69,6 @@ std::optional<schema::PresetT> builtin_preset(std::string_view name, const Regis
     p.settings->output_height = b.height;
     p.settings->samples_3d = 4;
     p.settings->shutter_steps = 1;
-    p.settings->view_transform = ir::look_view_transform(ir::kDefaultLook);
     p.settings->output_transform = "sRGB";
     p.settings->expr_evaluator = b.evaluator;
     p.settings->tier0_mode = schema::Tier0Mode::Hybrid64;

@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "palladion/ir/look.h"
 #include "palladion/ir/snapshot.h"
 #include "palladion/render/frame/view_transform.h"
 #include "ocio_views.h"
@@ -670,14 +671,15 @@ Ticket FrameRenderer::submit(const FrameInput& in) {
   stats.steps = I.steps;
   stats.tier1 = tier1::Tier1Pass::has_content(snap);
   uint32_t view_id = 0;
-  if (const ViewTransformEntry* v = find_view_transform(I.settings.view_transform)) view_id = v->shader_id;
+  const std::string_view shown = ir::shown_by(I.settings.view_transform, snap.view()->look());
+  if (const ViewTransformEntry* v = find_view_transform(shown)) view_id = v->shader_id;
   tier1::PreparedPtr prepared;
   if (stats.tier1) {
     if (I.variant != tier1::kAbufPxCs && I.variant != tier1::kTile)
       refuse(ir::code("FRAME_VARIANT_UNAVAILABLE"), "tier1.transparency resolved to '" + I.variant + "'; this build implements abuf_px_cs and tile");
     if (tier1::Tier1Pass::reads_view_transform(snap) && view_id == 0)
       refuse(ir::code("FRAME_VIEW_TRANSFORM_UNAVAILABLE"),
-             "view transform '" + I.settings.view_transform + "' is not in the frame pipeline's table, and the frame has scene-referred content");
+             "view transform '" + std::string(shown) + "' is not in the frame pipeline's table, and the frame has scene-referred content");
     if (!I.tier1) {
       tier1::Limits lim = I.opt.limits;
       const expr::Evaluator ev = I.settings.expr_evaluator == S::ExprEvaluator::Kernel ? expr::Evaluator::Kernel : expr::Evaluator::Tape;

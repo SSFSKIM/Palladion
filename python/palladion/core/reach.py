@@ -163,7 +163,7 @@ class Reached:
 
     def leave_the_rest(self, *roots) -> None:
         """Takes out of the trees of `roots` what is not needed; `Scene.compiling` puts it back."""
-        self.core.settle_default_lamps()  # by the whole scene, so that the frame is lit as the film is
+        self.core.settle_light()  # by the whole scene, so that the frame is lit as the film is
         stack = list(roots)
         while stack:
             n = stack.pop()
@@ -227,6 +227,8 @@ class Reached:
                 self.need(n.parent, end)
         if isinstance(n, N.StepTrail):
             self.need(n.holder, ALL)
+        if isinstance(n, N.Surface) and n.color_by is not None and n.color_by.range is None:
+            self.need(n, ALL)  # the build finds the range over every frame that shows it
         if isinstance(n, (N._Container, *self.traced)):
             for c in n.children:
                 self.need(c, ALL, inside=True)

@@ -270,6 +270,42 @@ TEST(SceneValidate, EveryHashIsItsRecords) {
   EXPECT_TRUE(names(y, "digest: its stored sections digest")) << messages(y);
 }
 
+TEST(SceneValidate, LightsOfTwoShuttersAreRefusedBeforeTheirHash) {
+  DescriptionBuilder b;
+  b.view(sentinel_view());
+  const auto given = b.finish();
+  const LampValue on{{0, 0, 1}, {}, {1, 1, 1}, 5};
+  for (const auto& [lamp, sky, fill] :
+       {std::tuple<std::vector<std::uint16_t>, std::vector<std::uint16_t>, std::vector<std::uint16_t>>{{0, 1, 1}, {0, 1}, {}},
+        {{0, 1}, {}, {0, 1, 0}}, {{0}, {0, 1}, {}}, {{0, 2}, {}, {}}}) {
+    auto d = std::make_shared<FrameDescription>(*given);
+    auto s = std::make_shared<Scene3>(*given->scene3);
+    s->lamps = {{.value = {{on, {}}, lamp}}};
+    if (!sky.empty()) s->sky = {{{{1, 1, 1}, {1, 1, 1}, {1, 1, 1}}, {}}, sky};
+    if (!fill.empty()) s->fill = {{{1, 1, 1}, {}}, fill};
+    d->scene3 = s;
+    EXPECT_EQ(light_steps(*s), std::nullopt);
+    const ir::Diagnostics v = validate_description(*d, 2);
+    EXPECT_TRUE(names(v, "tier1: its lights do not name their values at the same shutter steps")) << messages(v);
+  }
+}
+
+TEST(SceneSteps, LightOnlyDimsWhereEveryLampKeepsItsDirectionAndPlace) {
+  const LampValue on{{0, 0, 1}, {}, {1, 1, 1}, 5}, dim{{0, 0, 1}, {}, {1, 0, 0}, 2}, turned{{0, 1, 0}, {}, {1, 1, 1}, 5};
+  LampValue panel{{}, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}, {1, 1, 1}, 5}, moved = panel;
+  moved.place[12] = 1;
+  const auto dims = [](std::vector<LampValue> values) {
+    Scene3 s;
+    s.lamps = {{.value = {std::move(values), {}}}};
+    return only_dims(s);
+  };
+  EXPECT_TRUE(only_dims({}));
+  EXPECT_TRUE(dims({on, {}, dim}));
+  EXPECT_TRUE(dims({{}, on}));
+  EXPECT_FALSE(dims({on, {}, turned}));
+  EXPECT_FALSE(dims({panel, moved}));
+}
+
 TEST(SceneSteps, TheDistinct3DStepsAreOneUnlessAPerStepVectorHoldsMore) {
   const Mat4 identity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
   Mat4 moved = identity;
@@ -322,6 +358,15 @@ TEST(SceneSteps, TheDistinct3DStepsAreOneUnlessAPerStepVectorHoldsMore) {
     b.view(sentinel_view());
     b.card({identity, moved, identity}, S::RadiometricDomain::DisplayReferred, {});
     EXPECT_EQ(scene3_steps(*b.finish()), 3u);
+  }
+  {  // a lamp that dims, beside a sky that holds
+    DescriptionBuilder b;
+    b.view(sentinel_view());
+    b.environment({1, 1, 1});
+    b.lamp({.value = {{{{0, 0, 1}, {}, {1, 1, 1}, 5}, {}}, {0, 1, 1}}});
+    const auto d = b.finish();
+    EXPECT_EQ(scene3_steps(*d), 3u);
+    EXPECT_EQ(moving_steps(*d), 1u);
   }
   // The rich snapshot holds two steps everywhere.
   EXPECT_EQ(scene3_steps(*rich()), 2u);

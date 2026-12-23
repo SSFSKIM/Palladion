@@ -427,7 +427,7 @@ Graph frame(const RegistrySnapshot& r, const Shape& sh) {
   };
   GraphBuilder b(r);
   const std::array<float, 2> size{64, 64};
-  const Params fold_params{Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)};
+  const Params fold_params{Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size), Value::u32(0)};
   std::vector<Input> views, overlays;
   for (std::uint32_t k = 0; k < sh.steps; ++k) {
     views.push_back(Input::of(int(k) == sh.mute ? b.add("rv.mute", {Value::u32(k)})
@@ -460,7 +460,7 @@ Graph frame2(const RegistrySnapshot& r, bool one = false) {
   };
   const std::array<float, 2> size{64, 64};
   const Input a0 = view("scene3", 0), a1 = view("scene3", 1), b0 = view("scene3b", 0);
-  const NodeRef fold = b.add("rv.fold2", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)},
+  const NodeRef fold = b.add("rv.fold2", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size), Value::u32(0)},
                             {one ? std::vector<Input>{a0} : std::vector<Input>{a0, a1}, {b0}});
   b.picture(fold);
   b.root(RootKind::Output, b.add("engine.out.rgba8", {}, {{Input::of(fold)}}));
@@ -2840,7 +2840,7 @@ Graph frame_cross(const RegistrySnapshot& r, const std::array<std::uint32_t, 3>&
   for (std::uint32_t p = 0; p < 3; ++p)
     for (std::uint32_t k = 0; k < n[p]; ++k)
       in[p].push_back(Input::of(b.add("engine.view3d", {Value::of(section("view")), Value::of(section("scene" + std::to_string(p))), Value::u32(k)}, {{}})));
-  const NodeRef fold = b.add("rv.fold2", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(std::array<float, 2>{64, 64})}, in);
+  const NodeRef fold = b.add("rv.fold2", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(std::array<float, 2>{64, 64}), Value::u32(0)}, in);
   b.picture(fold);
   b.root(RootKind::Output, b.add("engine.out.rgba8", {}, {{Input::of(fold)}}));
   return built(b.build());
