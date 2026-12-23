@@ -208,7 +208,7 @@ void csNeed(uint3 id : SV_DispatchThreadID) {
         }
     // Two shares a thousandth apart are one that was rounded two ways.
     const bool3 needs = low != kNone && (high == kDiffer || high > low + 2u);
-    if (any(needs)) list(kNeed, id.xy, dot(uint3(needs), uint3(1u, 2u, 4u)));
+    if (any(needs)) list(kNeed, id.xy, (needs.x ? 1u : 0u) | (needs.y ? 2u : 0u) | (needs.z ? 4u : 0u));
 }
 
 [shader("compute")]

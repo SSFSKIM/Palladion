@@ -146,7 +146,9 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
   roots.two_views = roots.two_views && view3d::shutter_draws(*description, settings.output_width, settings.output_height);
   std::vector<std::shared_ptr<const rays::Casters>> casters;
   std::vector<graph::NodeRef> scenes;
-  if ((kShadows || registry_->kind(view3d::kLit)) && description->scene3 && (shadows::shadowed(*description) || view3d::has_panel(*description->scene3))) {
+  // A registry without the kind is a Mac's: it draws the lamps without their shadows, and the job says so (the daemon's
+  // tell_shadows).
+  if (registry_->kind(view3d::kLit) && description->scene3 && (shadows::shadowed(*description) || view3d::needs_lit(*description->scene3))) {
     roots.lit = true;
     if (shadows::casts(*description)) {
       if (!registry_->kind(shadows::kLampSharesKind))

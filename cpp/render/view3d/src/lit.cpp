@@ -1,3 +1,4 @@
+#include "palladion/ir/light.h"
 #include "palladion/render/view3d/lit.h"
 
 #include <algorithm>
@@ -28,6 +29,11 @@ std::vector<U> casting_lamps(const scene::Scene3& s) {
 
 bool has_panel(const scene::Scene3& s) {
   return std::ranges::any_of(s.lamps, [](const scene::Lamp& l) { return l.kind == schema::LightKind::Rectangle; });
+}
+bool needs_lit(const scene::Scene3& s) {
+  return has_panel(s) || std::ranges::any_of(s.lamps, [](const scene::Lamp& l) {
+           return l.kind == schema::LightKind::Directional && l.angular_size != 0 && l.angular_size != float(ir::kSunAngularSize);
+         });
 }
 
 U shares_where(const scene::Scene3& s) {

@@ -15,6 +15,7 @@
 #include <utility>
 
 #include "opened_packages.h"
+#include "palladion/ir/light.h"
 #include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/ir/container.h"
 #include "palladion/render/source/package.h"
@@ -230,9 +231,32 @@ std::string loop_only(const schema::ScenePackage& package) {
   return {};
 }
 
+std::string lamp_that_casts(const schema::ScenePackage& package) {
+  const auto* nodes = package.composition() ? package.composition()->nodes() : nullptr;
+  std::string lamp;
+  bool surface = false;
+  for (std::uint32_t i = 0; nodes && i < nodes->size() && (lamp.empty() || !surface); ++i) {
+    const schema::Node& n = *nodes->Get(i);
+    surface |= n.kind_as_Surface() != nullptr;
+    const schema::Light* l = n.kind_as_Light();
+    const bool sun = l && l->kind() == schema::LightKind::Directional;
+    if (!l || !lamp.empty() || (!sun && l->kind() != schema::LightKind::Rectangle)) continue;
+    const char* what = l->casts_shadows() ? " is a lamp that casts shadows"
+                       : sun && l->angular_size() != 0 && l->angular_size() != ir::kSunAngularSize ? " is a sun of a stated width" : nullptr;
+    if (what) lamp = "node " + std::to_string(i) + (n.key() ? " ('" + n.key()->str().substr(0, 60) + "')" : "") + what;
+  }
+  return surface ? lamp : "";
+}
+
+std::string the_loops_alone(const PackageFacts& f, const std::function<bool()>& traces_rays) {
+  if (!f.loop_only.empty() || f.casts.empty() || !traces_rays()) return f.loop_only;
+  return f.casts + ", which only the frame loop draws";
+}
+
 PackageFacts facts_of(const dl::PackageFrames& package) {
   const schema::ScenePackage& scene = *package.container().package();
-  const PackageFacts out{package.frame_count(), package.frame_size(), rate_of(package), beats_of(scene), loop_only(scene)};
+  const PackageFacts out{package.frame_count(), package.frame_size(), rate_of(package), beats_of(scene), loop_only(scene),
+                         lamp_that_casts(scene)};
   const ir::Hash hash = package.container().package_hash;
   Facts& f = facts();
   std::lock_guard lock(f.m);

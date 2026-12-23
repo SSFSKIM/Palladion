@@ -316,12 +316,12 @@ TEST(Lights, WhatNoRendererDrawsYetIsRefusedUntilItDoes) {
     EXPECT_NE(said.find("NOT_DRAWN_YET"), std::string::npos) << said;
     EXPECT_NE(said.find(S::EnumNameLightKind(kind)), std::string::npos) << said;
   }
-  for (const auto& [angle, drawn] : {std::pair{0.0, true}, std::pair{ir::kSunAngularSize, true}, std::pair{0.3, false}}) {
+  for (const double angle : {0., ir::kSunAngularSize, .3}) {
     Package s;
     stage(s);
     light_of(s, s.light()).angular_size = angle;
     ir::Diagnostics d;
-    EXPECT_EQ(bool(ir::build_package(s.wire(), d)), drawn) << angle << ": " << messages(d);
+    EXPECT_TRUE(ir::build_package(s.wire(), d)) << angle << ": " << messages(d);
   }
 }
 

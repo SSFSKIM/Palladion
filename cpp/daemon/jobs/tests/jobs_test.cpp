@@ -613,5 +613,38 @@ TEST(LoopOnly, NamesWhatThePresentRendererDoesNotDraw) {
   EXPECT_NE(what([](et::Package& p, std::uint32_t i) { p.paint_with(i, false, 0); }).find("is painted by"), std::string::npos);
 }
 
+// Shadows are the loop's where its device traces rays, and nobody's elsewhere: a Mac draws the scene as it did.
+TEST(LoopOnly, ALampThatCastsIsTheLoopsWhereItsDeviceTracesRays) {
+  using namespace palladion::daemon::jobs::detail;
+  const auto facts = [](const std::function<void(et::Package&, S::LightT&)>& change, bool surface = true) {
+    et::Package p;
+    const std::uint32_t sun = p.light(0, S::LightKind::Directional);
+    p.pkg->composition->nodes[sun]->key = "sun";
+    if (surface) p.mesh(0);
+    change(p, *p.pkg->composition->nodes[sun]->kind.AsLight());
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(S::ScenePackage::Pack(b, p.pkg.get()));
+    const auto& scene = *flatbuffers::GetRoot<S::ScenePackage>(b.GetBufferPointer());
+    PackageFacts f;
+    f.loop_only = loop_only(scene), f.casts = lamp_that_casts(scene);
+    return f;
+  };
+  const auto as_it_is = [](et::Package&, S::LightT&) {};
+  int asked = 0;
+  const auto device = [&](bool rays) { return [&asked, rays] { return ++asked, rays; }; };
+  EXPECT_NE(the_loops_alone(facts(as_it_is), device(true)).find("('sun') is a lamp that casts shadows, which only the frame loop draws"), std::string::npos);
+  EXPECT_EQ(the_loops_alone(facts(as_it_is), device(false)), "");
+  EXPECT_EQ(asked, 2);
+  // No device is opened for a package that has none.
+  EXPECT_EQ(the_loops_alone(facts([](et::Package&, S::LightT& l) { l.casts_shadows = false; }), device(true)), "");
+  EXPECT_EQ(the_loops_alone(facts(as_it_is, false), device(true)), "");
+  EXPECT_EQ(asked, 2);
+  const auto wide = [](et::Package&, S::LightT& l) { l.casts_shadows = false, l.angular_size = .1; };
+  EXPECT_NE(the_loops_alone(facts(wide), device(true)).find("a sun of a stated width"), std::string::npos);
+  // What the loop alone draws anywhere stays its.
+  const auto blends = [](et::Package& p, S::LightT&) { p.pkg->composition->nodes.back()->blend = S::BlendMode::Multiply; };
+  EXPECT_NE(the_loops_alone(facts(blends), device(false)), "");
+}
+
 }  // namespace
 

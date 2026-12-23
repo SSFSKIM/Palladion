@@ -69,13 +69,6 @@ const rhi::VariantRegistry& registry() {
 
 namespace {
 
-// Whether the frame states a shadow: a lamp that casts, and a lit draw that does.
-bool states_shadows(std::span<const std::uint8_t> snapshot) {
-  const schema::Tier1Section* t = flatbuffers::GetRoot<schema::FrameSnapshot>(snapshot.data())->tier1();
-  return t && t->lamps() && t->draws() && std::ranges::any_of(*t->lamps(), [](const auto* l) { return l->casts_shadows(); }) &&
-         std::ranges::any_of(*t->draws(), [](const auto* w) { return w->casts_shadows(); });
-}
-
 // The request's size replaces the preset's only when both sides are given.
 void replace_size(schema::PresetT& p, std::uint32_t width, std::uint32_t height) {
   if (width != 0 && height != 0 && p.settings) {
@@ -476,7 +469,6 @@ RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package
       const std::optional<ir::Hash> key = ir::frame_key(*snap);
       if (!key) throw std::runtime_error("frame " + std::to_string(f) + ": the snapshot does not verify");
       const ir::Hash rkey = ir::render_key(*key, delegate.preset().key, o.epoch);
-      if (states_shadows(*snap)) ++stats.without_shadows;
       bool repeat = false;
       if (o.reuse && have_previous && *key == previous && !previous_repeat &&
           (!o.entity || *snap == previous_snapshot)) {

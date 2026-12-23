@@ -18,9 +18,6 @@
 
 namespace palladion::render::source {
 
-// Whether what ships draws the shadows of lamps.
-inline constexpr bool kShadows = false;
-
 // A program's controls. Everything that ships takes them as they are.
 struct Parts {
   // ActiveTiles: the view's storage goes back tile by tile, and the folds read only what is there.
@@ -30,7 +27,7 @@ struct Parts {
   bool under = true;  // register_shutter's
   // And those that one with TodayRoots::lit asks for (Vulkan alone). A source of a registry that has them draws a frame
   // with a lamp that casts through them by itself (PackageSource).
-  bool lit = kShadows;
+  bool lit = true;
   // Whether the device has rays (gpu::RayFacts::enabled), for the nodes of the lamps' shadows. Without, such a source
   // refuses a frame with one, by name.
   bool rays = false;

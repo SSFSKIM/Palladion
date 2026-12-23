@@ -160,7 +160,12 @@ std::unique_ptr<dl::PackageFrames> open_package(const JobRequest& q, const R& r,
 std::optional<dl::FrameCache> cache_of(const JobRequest& q, bool wanted, const ir::Hash& epoch);
 dl::RenderOptions render_options(Gpu& g, std::uint32_t errors, const ir::Hash& epoch,
                                  const std::optional<dl::FrameCache>& cache);
-void report_render(const dl::RenderStats& s, ir::Diagnostics& d);
+void report_store_errors(const dl::RenderStats& s, ir::Diagnostics& d);
+/// Whether the frame loop's device traces rays, which is what it draws lamps' shadows with. Opens the device, but for a
+/// Mac's, which has none for this yet.
+bool loop_traces_rays(const std::filesystem::path& cache_root);
+/// A warning where a package's lamps cast shadows and its pictures show none.
+void tell_shadows(const JobRequest&, const PackageFacts&, bool by_the_loop, ir::Diagnostics&);
 void require_frames(const dl::PackageFrames& pkg, const char* job);
 
 // ------------------------------------------------------------------ frames into a sink

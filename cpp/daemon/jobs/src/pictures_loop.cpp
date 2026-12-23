@@ -62,8 +62,10 @@ class LoopPictures final : public PicturePath {
 
  private:
   // The daemon of the loop alone has no other renderer: it says who has.
-  [[noreturn]] static void refuse_elsewhere(const std::string& why) {
+  [[noreturn]] void refuse_elsewhere(const std::string& why) const {
     const bool alone = ipc::frame_path_from_env() == ipc::FramePath::Loop;
+    if (!alone && by_.g.device->facts().rays.enabled && !lamp_that_casts(*package_.container().package()).empty())
+      throw JobError(why + "; the present renderer would leave out the shadows of its lamps, so it draws it only by name");
     throw LoopRefusal(why + (alone ? "; without PALLADION_FRAME_PATH=loop the present renderer draws it" : ""));
   }
 
