@@ -425,6 +425,8 @@ after encoding.
 [Thirteen shots by new authors](unseen-1.md): what the aims by subject come to on
 scenes that nobody here had seen, and what each author waits for.
 [How they are drawn, written and read](unseen.md).
+[Where a scene script's seconds go](script_time.py) before anything is drawn;
+[the first reading](../../docs/doperpowers/ledgers/2026-12-23-script-and-build-time.md).
 
 ## Edits during a master
 
