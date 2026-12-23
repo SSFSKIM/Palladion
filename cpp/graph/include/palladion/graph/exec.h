@@ -956,8 +956,8 @@ class Pipelines {
   /// pipeline (Executable::pipelines) of each implementation registered for the device's class whose needs hold on it,
   /// and of each fused form that runs on the class. What `base` made for the same registered item (the Implementation
   /// or FusedForm object, which a snapshot made from another shares by pointer) is shared; only the rest is created, and
-  /// of a set's items that declare the same pipeline (one module and entry, one render state) once for all of them. The
-  /// set holds the items it was warmed from. It takes no lock of N3's (the layer's computePipeline and
+  /// what several of the items to create declare alike (one module, entry, state and label) once for all of them. The set
+  /// holds the items it was warmed from. It takes no lock of N3's (the layer's computePipeline and
   /// renderPipeline take the device's lock only to raise a refusal). Null, with `error` naming the implementation and
   /// its pipeline, when the device refuses one, or when `base` was warmed on another device.
   /// `threads`, the caller's among them, create the pipelines side by side: a driver that has none of them cached can
@@ -972,9 +972,10 @@ class Pipelines {
                                                const Pipelines* base = nullptr, std::string* error = nullptr,
                                                std::uint32_t threads = 1, const ResolvedPreset* preset = nullptr);
   /// The same set, given at once and made beside its frames, by up to `threads` threads of lower priority: a frame waits
-  /// for the pipelines it uses and for no other (first, missing in instance.h), and is never drawn with another in their
-  /// place. A pipeline that `base` has begun and not made is shared too, and made once. A later set's come before what is
-  /// left of an earlier one's. One that the device refuses, or whose creation throws, is reported when it is asked for
+  /// for the pipelines it uses and for no other (first; unmade in instance.h), and is never drawn with another in their
+  /// place. What `base` has begun is shared as what it has made is, and so is what any set has that was begun from
+  /// `base`, or that `base` was begun from: whichever of them makes a pipeline, it is made once. A later set's come before
+  /// what is left of an earlier one's. One that the device refuses, or whose creation throws, is told to who asks for it
   /// (first), and stops no other; a further set tries it again. Null only as `warm` is for a wrong base or preset. The
   /// last set of those that share a base waits, as it goes, for the creations under way and drops the rest.
   static std::shared_ptr<const Pipelines> begin(const RegistrySnapshot& registry, gpu::Device& device,

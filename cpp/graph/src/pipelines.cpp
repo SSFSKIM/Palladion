@@ -7,6 +7,7 @@
 #include <exception>
 #include <functional>
 #include <future>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <system_error>
@@ -36,21 +37,6 @@ std::shared_ptr<gpu::Pipeline> create(gpu::Device& device, const Desc& desc) {
         else return device.renderPipeline(d);
       },
       desc);
-}
-
-// Whether both make the same pipeline, whatever they call it: members of one group are often made of the same kernels.
-bool same(const Desc& a, const Desc& b) {
-  if (a.index() != b.index()) return false;
-  if (const auto* x = std::get_if<gpu::ComputePipelineDesc>(&a)) {
-    const auto& y = std::get<gpu::ComputePipelineDesc>(b);
-    return x->module == y.module && x->entry == y.entry;
-  }
-  const auto &x = std::get<gpu::RenderPipelineDesc>(a), &y = std::get<gpu::RenderPipelineDesc>(b);
-  const auto target = [](const gpu::ColorTargetDesc& s, const gpu::ColorTargetDesc& t) {
-    return s.format == t.format && s.blend == t.blend && s.src == t.src && s.dst == t.dst && s.writeMask == t.writeMask;
-  };
-  return x.module == y.module && x.vertex == y.vertex && x.fragment == y.fragment && std::ranges::equal(x.colors, y.colors, target) &&
-         x.depth == y.depth && x.depthCompare == y.depthCompare && x.depthWrite == y.depthWrite && x.samples == y.samples;
 }
 
 // A thread that makes what no frame waits for gives way to every other of the process, and of the machine.
@@ -105,6 +91,12 @@ struct Pipelines::Maker {
     std::condition_variable cv;
     std::deque<std::shared_ptr<Slot>> hurried, rest;
     std::uint32_t hurrying = 0, resting = 0;  // threads on either
+    // What the sets have begun, by the registered item: the newest set's that has it. For as long as somebody holds either.
+    struct Begun {
+      std::weak_ptr<const void> item;
+      std::vector<std::weak_ptr<Slot>> slots;
+    };
+    std::map<const void*, Begun> begun;
     bool stop = false;
   };
   const std::shared_ptr<State> s;
@@ -182,12 +174,20 @@ struct Pipelines::Maker {
     }
   }
 
-  void begin(std::vector<std::shared_ptr<Slot>> slots, std::uint32_t threads) {
+  std::shared_ptr<Slot> begun(const std::shared_ptr<const void>& item, std::size_t k) {
+    const std::lock_guard l(s->m);
+    const auto it = s->begun.find(item.get());
+    return it == s->begun.end() || it->second.item.lock() != item ? nullptr : it->second.slots[k].lock();
+  }
+
+  void begin(const Body& set, std::vector<std::shared_ptr<Slot>> slots, std::uint32_t threads) {
     {
       const std::lock_guard l(s->m);
+      std::erase_if(s->begun, [](const auto& x) { return x.second.item.expired(); });
+      for (const auto& [_, e] : set.entries) s->begun[e.item.get()] = {e.item, {e.slots.begin(), e.slots.end()}};
       s->rest.insert(s->rest.begin(), slots.begin(), slots.end());
       while (s->resting < std::min<std::size_t>(std::max(threads, 1u), s->rest.size()) && start(false)) {}
-      if (s->resting) return;
+      if (s->resting || slots.empty()) return;
     }
     run(*s, false);
   }
@@ -260,10 +260,11 @@ std::shared_ptr<Pipelines> Pipelines::collect(const RegistrySnapshot& registry, 
     Entry entry;
     const std::string owner = kind.empty() ? "fused form '" + id + "'" : "implementation '" + id + "' of kind '" + kind + "'";
     for (std::size_t k = 0; k < e.pipelines.size(); ++k) {
-      std::shared_ptr<Slot> slot = before ? before->slots[k] : nullptr;
+      std::shared_ptr<Slot> slot = begun && base && base->maker_ ? base->maker_->begun(item, k) : nullptr;
+      if (!slot && before) slot = before->slots[k];
       const Slot::State state = slot ? slot->state.load() : Slot::State::Refused;
       if (state == Slot::State::Refused || (state != Slot::State::Made && !begun)) {
-        const auto it = std::ranges::find_if(all, [&](const auto& x) { return same(x->desc, e.pipelines[k]); });
+        const auto it = std::ranges::find_if(all, [&](const auto& x) { return x->desc == e.pipelines[k]; });
         if (it != all.end()) {
           slot = *it;
         } else {
@@ -346,7 +347,7 @@ std::shared_ptr<const Pipelines> Pipelines::begin(const RegistrySnapshot& regist
   out->settled([body = std::weak_ptr(out->body_)](const std::string& refused) {
     if (const auto b = body.lock(); b && refused.empty()) b->finish();
   });
-  if (!todo.empty()) out->maker_->begin(std::move(todo), threads);
+  out->maker_->begin(*out->body_, std::move(todo), threads);
   return out;
 }
 

@@ -120,7 +120,7 @@ TEST(RasterOutputsRegistry, EachFormStandsForTheOpaqueMemberOfItsPolicy) {
     register_engine_forms(r);
     register_graph_tuning(r);
     register_view3d(r, ViewStorage::Stored, counts);
-    register_other_tail32(r, counts);
+    register_other_tail_sort(r, counts);
     regions::register_composite(r);
     loop::register_output_kinds(r);
     loop::register_fused_outputs(r);

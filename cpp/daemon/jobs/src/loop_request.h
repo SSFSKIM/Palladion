@@ -33,8 +33,10 @@
 
 namespace palladion::daemon::jobs::detail {
 
-// What the frames of one 2D function are drawn with.
+// What the frames of one 2D function are drawn with, and of one form of motion blur: plain steps, or two views of what
+// moves in 3D with a lookup (render/view3d/shutter.h). Each has an epoch of its own, so their frames never share a key.
 struct Drawing {
+  bool two_views = false;
   std::shared_ptr<const graph::RegistrySnapshot> registry;  // every scene's part, which names the frames' epoch
   std::shared_ptr<const graph::RegistrySnapshot> plain;     // with no formula's kernels: a scene's that has none
   // The plain one's by the groups a preset chose, being made since the first request for one that will draw, beside the
@@ -85,7 +87,7 @@ struct LoopGpu {
   std::atomic<const char*> held{nullptr};  // the job that the load guard may hold back, which the log then names
 
   std::mutex m;  // what is below: each of it is stable once made, but for a thread that is alone
-  std::map<std::string, Drawing> drawings;  // by the function's name, each made when first asked for
+  std::map<std::pair<std::string, bool>, Drawing> drawings;  // by the function's name and two_views, each made when first asked for
   std::mutex threads_use;
   std::unique_ptr<render::tier0::ThreadPool> threads;  // for a job's own work on a picture (picture_path.h), under the one above
   std::unique_ptr<render::loop::Engine> engine;
@@ -104,8 +106,9 @@ struct LoopGpu {
 class LoopRequest {
  public:
   enum class For : bool { Pictures, Video };
-  // `job` opens the messages. What is given outlives the request.
-  LoopRequest(const JobRequest&, const char* job, const W::RenderSettings*, For, Laps* = nullptr);
+  // `job` opens the messages. What is given outlives the request. `draws_3d`: whether a package of it does
+  // (PackageFacts), which decides only what it waits for.
+  LoopRequest(const JobRequest&, const char* job, const W::RenderSettings*, For, Laps* = nullptr, bool draws_3d = true);
 
   const JobRequest& q;
   const char* const job;
@@ -116,11 +119,14 @@ class LoopRequest {
     Presence& of;
     const bool video;
   } const in;
+  const W::RenderSettings* const settings;
+  // How motion blur is drawn, and of what (loop_request.cpp, blur_of); the shutter itself is in `blur`.
+  struct How { bool two_views = false, only_3d = false; } const how;
   Drawing& drawing;  // of the 2D function asked for
   std::shared_ptr<const graph::ResolvedPreset> preset;
   ir::Hash render_epoch;
   std::string device;  // the backend and the adapter
-  eval::Shutter shutter;  // as it is drawn
+  render::source::Blur blur;  // as it is drawn
 
   void lap(const char* part) const {
     if (laps_) (*laps_)(part);
@@ -131,7 +137,7 @@ class LoopRequest {
   // What a request's jobs are made with.
   struct Making {
     std::shared_ptr<const graph::RegistrySnapshot> registry;
-    std::shared_ptr<const graph::ResolvedPreset> preset;
+    std::shared_ptr<const graph::ResolvedPreset> preset, flat;  // the latter as PackageSource has it
     std::shared_ptr<const graph::Pipelines> pipelines;
   };
   // `formulas`: those of every scene it draws (render/source's formulas_of; exprnodes::Package::join).
@@ -157,9 +163,10 @@ class LoopRequest {
   ~LoopRequest();
 
  private:
-  std::shared_ptr<const graph::ResolvedPreset> preset_on(const graph::RegistrySnapshot&) const;
-  const W::RenderSettings* const settings_;
+  std::shared_ptr<const graph::ResolvedPreset> preset_on(const graph::RegistrySnapshot&, bool flat = false) const;
+  std::shared_ptr<const graph::Pipelines> pipelines() const;
   Laps* const laps_;
+  const bool draws_3d_;
   const std::uint64_t errors_;
 };
 
