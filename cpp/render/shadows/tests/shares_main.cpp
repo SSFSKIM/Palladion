@@ -115,11 +115,11 @@ TEST(Package, LampShares) {
         std::printf("{\"frame\":%s,\"casts\":false}\n", f.c_str());
         continue;
       }
-      ASSERT_NO_FATAL_FAILURE(w.frame(d, o.resources, o.workers->formulas));
+      ASSERT_NO_FATAL_FAILURE(w.frame(d, o.resources, o.workers->brought.formulas));
       if (fine) {
         std::vector<Seen> sum(w.seen.size());
         for (U j = 0; j < fine; ++j) {
-          ASSERT_NO_FATAL_FAILURE(many->frame(thinned(*d, fine, j, w.ask->step), o.resources, o.workers->formulas));
+          ASSERT_NO_FATAL_FAILURE(many->frame(thinned(*d, fine, j, w.ask->step), o.resources, o.workers->brought.formulas));
           for (std::size_t k = 0; k < sum.size(); ++k)
             for (int c = 0; c < 4; ++c) sum[k].exact[c] += many->seen[k].exact[c] / float(fine), sum[k].arrived[c] += many->seen[k].arrived[c] / float(fine);
         }
@@ -142,7 +142,7 @@ TEST(Package, LampShares) {
     for (U k = 0; k < frames + 2; ++k) {
       const auto d = o.describe(from + k);
       ASSERT_TRUE(d && casts(*d)) << from + k;
-      ASSERT_NO_FATAL_FAILURE(w.frame(d, o.resources, o.workers->formulas));
+      ASSERT_NO_FATAL_FAILURE(w.frame(d, o.resources, o.workers->brought.formulas));
       if (k < 2) continue;  // meshes and capacities
       std::map<std::string, double> of;
       double all = 0;
