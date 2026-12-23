@@ -436,7 +436,7 @@ Bytes numbered_records(const FrameData& f) { return f.view3d.record_count * size
 Bytes address_bytes(const FrameData& f) {
   return sizeof(abi::Shaded) + ((f.residents() ? f.residents()->size() : 0) + f.view3d.surfaces.size()) * sizeof(Bytes);
 }
-constexpr U kMostDispatches = 4096;  // of the pass that writes the addresses
+constexpr U kMostDispatches = 4700;  // of the pass that writes the addresses: enough for a mesh to each of the most draws
 std::string too_many_addresses(const FrameData& f) {
   return address_bytes(f) <= Bytes(kMostDispatches) * abi::kAddresses * sizeof(Bytes) ? "" : "view reads more meshes than one pass writes the addresses of";
 }
