@@ -486,6 +486,7 @@ scene.play(look.animate.set(amount=.8))
 | number an axis in π, in degrees, in percent or in a unit | `numbers=(P.multiples_of(P.PI, r"\pi"), True)`, `P.multiples_of(P.DEGREES, "°")`, `P.multiples_of(.01, "%")`, `P.multiples_of(1, "cm")`; on a `LiveRange` too |
 | colour by a value | `P.interpolate_color(a, b, x.value)`, `X.where(x.value > 1, a, b)` |
 | read a list at a moving index | `X.sampled(X.SampledTable(0, len(ys) - 1, ys), i.value)`, straight between entries |
+| a surface over measured data | the same table read along `u` or `v` in the surface's function; it is lit as smooth, or as folded at each entry with `SampledTable(..., corners=True)` |
 | add up a changing speed | `gone.add_updater(lambda m, dt: m.increment_value(speed.value*dt))` on a tracker, and `scene.add(gone)`, which starts it |
 | tell the time | `X.time()`, seconds from the scene's start; `X.maximum(X.time(since=go), 0)`, from the start of the action `go` |
 | let an effect arrive later the farther it goes | `X.ago(x.value, distance / speed)`: what `x` was that long ago |
