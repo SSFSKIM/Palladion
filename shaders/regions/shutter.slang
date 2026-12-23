@@ -885,7 +885,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
     } else if (g.overlay != nullptr) raw = overlayRecord(g.overlay, (uint4*)g.over, out, extent.x);
     const OverlayRec ov = unpackOverlay(raw);
     if (ov.a == 1.0) {  // nothing of the views is seen
-        g.picture[out] = float4(srgbDecode(ov.o), 1);
+        g.picture[out] = roundHalf4(float4(srgbDecode(ov.o), 1));
         return;
     }
     const float2 at = float2(xy) + 0.5;
@@ -919,7 +919,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
     // Over the shutter's mean, which has no samples: at an overlay's edge they are kept apart only where nothing moved.
     if (!moved) sharp<kind == GLASS>(xy, ov, ow, s);
     else if (kind != GLASS) apart(ow, s);
-    g.picture[out] = float4(closeRun(ow, float4(s, 1), ov), 1);
+    g.picture[out] = roundHalf4(float4(closeRun(ow, float4(s, 1), ov), 1));
 }
 // The same where the overlay is another one at another step: the light of a step's part of the shutter under that step's
 // own, and steps in a row that have the same one as one run, as a frame of plain steps has them (compose_common.slang).
@@ -973,7 +973,7 @@ void shadeOver<let kind : uint, let again : bool>(uint tile, uint2 xy) {
         run = 0u;
         raw = next;
     }
-    g.picture[out] = float4(sum / float(steps), 1);
+    g.picture[out] = roundHalf4(float4(sum / float(steps), 1));
 }
 #ifdef GIVEN
 static const bool kAgain = true;  // the layer under the nearest surfaces is there already

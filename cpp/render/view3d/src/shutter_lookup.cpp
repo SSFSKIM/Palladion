@@ -410,7 +410,7 @@ void register_shutter_lookup(Registry& r, U fits) {
     if (shapes) i.needs = {{"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }},
                            {"4x sampled RGBA16Float", [](const auto& f) { return (f.msaa.sampledTargetRGBA16Float & 4) != 0; }},
                            {"4x depth-only Depth32Float", [](const auto& f) { return (f.msaa.targetDepth32Float & 4) != 0; }}};
-    i.forms = {regions::kPicture, "", {std::vector<std::string>{exprnodes::kForm}, {kOpenForm}, {kY10}, {kSurfacesForm}, {regions::kOverlay, regions::kOverlayTiled}, {kGlassForm}}};
+    i.forms = {regions::kPackagePicture, "", {std::vector<std::string>{exprnodes::kForm}, {kOpenForm}, {kY10}, {kSurfacesForm}, {regions::kOverlay, regions::kOverlayTiled}, {kGlassForm}}};
     const auto moves = shaders::view_moved(), glasses = shaders::view_motion(), lookup = regions::shaders::shutter_given(), lookup_one = regions::shaders::shutter_given_one();
     auto& x = i.exec;
     x.modules = {moves, glasses, lookup, lookup_one};
