@@ -5,6 +5,8 @@
 //! The tree stays: a group keeps its place, and every item names the node it was made from. A filter is
 //! evaluated by what its primitives mean, so programs that write the same shadow differently get the same
 //! items. What the terms can't say is refused by name, and its node is not drawn.
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use kurbo::{Affine, BezPath, ParamCurve as _, ParamCurveArclen as _, PathEl, PathSeg, Rect, Shape as _, Vec2};
@@ -116,6 +118,8 @@ pub struct Group {
     pub opacity: f64,
     pub blend: Blend,
     pub isolate: bool,
+    /// Not shown ([`Node::hidden`]): the picture around it is made as if it weren't there.
+    pub hidden: bool,
     pub items: Vec<Item>,
 }
 
@@ -135,14 +139,18 @@ const DEEPEST: usize = 2;
 /// Points and items that the filters of a document may make: a result that is read twice is there twice, so a few
 /// lines of a file can ask for any number. The illustrations' most is 31,000.
 const MOST: usize = 2_000_000;
+/// Pixels of a document's noises, which take a second for ten million.
+const GRAINS: u64 = 1 << 27;
 /// Dashes of one stroke.
 const DASHES: f64 = 200_000.0;
 
 impl Document {
     pub fn lower(&self) -> Lowered {
         super::deep(|| {
-            let mut l = Lower { doc: self, refused: Vec::new(), altered: Vec::new(), made: 0 };
-            let items = l.node(self.root, Affine::IDENTITY);
+            let (refused, altered) = (Vec::new(), Vec::new());
+            let mut l = Lower { doc: self, refused, altered, made: 0, noises: HashMap::new(), noise: 0 };
+            let mut items = l.node(self.root, Affine::IDENTITY);
+            l.draw_noises(&mut items);
             Lowered { size: self.size, items, refused: l.refused, altered: l.altered }
         })
     }
@@ -154,6 +162,10 @@ struct Lower<'a> {
     altered: Vec<Remark>,
     /// Counted against [`MOST`].
     made: usize,
+    /// By the names their pictures have so far.
+    noises: HashMap<Vec<u8>, noise::Plan>,
+    /// Counted against [`GRAINS`].
+    noise: u64,
 }
 
 /// What of a primitive's result the later ones read.
@@ -167,7 +179,49 @@ enum Read {
 /// What a filter can't be lowered for.
 type Refused = String;
 
+/// Calls `f` with every picture of a file in the items.
+fn each_pixels(items: &mut [Item], f: &mut impl FnMut(&mut Pixels)) {
+    for item in items {
+        match item {
+            Item::Draw(d) => match &mut d.paint {
+                Ground::Pixels(p) => f(p),
+                Ground::Soft(s) => each_pixels(&mut s.content, f),
+                Ground::Color(_) | Ground::Gradient(_) => {}
+            },
+            Item::Group(g) => {
+                each_pixels(&mut g.items, f);
+                g.mask.iter_mut().for_each(|m| each_pixels(&mut m.items, f));
+            }
+        }
+    }
+}
+
 impl Lower<'_> {
+    /// Draws those that are still in the items.
+    fn draw_noises(&self, items: &mut [Item]) {
+        if self.noises.is_empty() {
+            return;
+        }
+        let mut asked = BTreeMap::new();
+        each_pixels(items, &mut |p| {
+            if let Some((name, plan)) = self.noises.get_key_value(&*p.data) {
+                asked.insert(name, plan);
+            }
+        });
+        let asked: Vec<(&Vec<u8>, &noise::Plan)> = asked.into_iter().collect();
+        let draw = |some: &[(_, &noise::Plan)]| some.iter().map(|(_, plan)| Arc::new(plan.draw())).collect::<Vec<_>>();
+        let made: Vec<Arc<Vec<u8>>> = std::thread::scope(|scope| {
+            let each: Vec<_> = asked.chunks(asked.len().div_ceil(8).max(1)).map(|c| scope.spawn(|| draw(c))).collect();
+            each.into_iter().flat_map(|t| t.join().unwrap_or_else(|fault| std::panic::resume_unwind(fault))).collect()
+        });
+        let drawn: HashMap<&Vec<u8>, Arc<Vec<u8>>> = asked.iter().map(|a| a.0).zip(made).collect();
+        each_pixels(items, &mut |p| {
+            if let Some(data) = drawn.get(&*p.data) {
+                p.data = Arc::clone(data);
+            }
+        });
+    }
+
     fn refuse(&mut self, what: impl Into<String>, node: NodeId) -> Vec<Item> {
         self.refused.push(Remark { what: what.into(), node });
         Vec::new()
@@ -189,7 +243,7 @@ impl Lower<'_> {
             _ => node.children.iter().flat_map(|&c| self.node(c, to)).collect(),
         };
         for f in node.filters.iter().filter_map(|u| doc.filter_in(u, id)) {
-            items = match self.filter(id, items, &f, to) {
+            items = match self.filtered(id, items, &f, to) {
                 Ok(items) => items,
                 Err(what) => return self.refuse(what, id),
             };
@@ -219,15 +273,16 @@ impl Lower<'_> {
                 _ => return Vec::new(),
             },
         };
-        if let ([Item::Draw(d)], None, None, true) = (&mut items[..], &clip, &mask, node.filters.is_empty()) {
-            if d.node == id {
+        let (hidden, bare) = (node.hidden.is_some(), node.filters.is_empty());
+        if let ([Item::Draw(d)], None, None, true) = (&mut items[..], &clip, &mask, bare) {
+            if d.node == id && !hidden {
                 (d.place, d.blend) = (node.place, node.blend);
                 d.opacity *= node.opacity;
                 return items;
             }
         }
         let (place, opacity, blend, isolate) = (node.place, node.opacity, node.blend, node.isolate);
-        vec![Item::Group(Group { node: id, place, clip, mask, opacity, blend, isolate, items })]
+        vec![Item::Group(Group { node: id, place, clip, mask, opacity, blend, isolate, hidden, items })]
     }
 
     /// The first of `chain`, and in its picture what the others keep of it. `None` where nothing passes.
@@ -297,6 +352,25 @@ impl Lower<'_> {
         let (ends, spread, linear_light) = (g.ends, g.spread, g.linear_light);
         let (place, stops) = (self.doc.gradient_map(u, user)?, self.doc.ramp(u.node));
         (!stops.is_empty()).then_some((Ground::Gradient(Ramped { node: u.node, ends, place, spread, linear_light, stops }), opacity))
+    }
+
+    /// [`Lower::filter`] of a graphic with hidden parts. Where they would change what is seen, they are left out.
+    fn filtered(&mut self, id: NodeId, graphic: Vec<Item>, f: &Filter, to: Affine) -> Result<Vec<Item>, Refused> {
+        if !hides(&graphic) {
+            return self.filter(id, graphic, f, to);
+        }
+        let alone = self.filter(id, seen(&graphic), f, to)?;
+        let said = (self.refused.len(), self.altered.len());
+        let whole = self.filter(id, graphic, f, to);
+        self.refused.truncate(said.0);
+        self.altered.truncate(said.1);
+        match whole {
+            Ok(whole) if hides(&whole) && seen(&whole) == alone => Ok(whole),
+            _ => {
+                self.altered.push(Remark { what: "hidden parts under this filter, left out".into(), node: id });
+                Ok(alone)
+            }
+        }
     }
 
     /// What a filter makes of its graphic. Both in the space of the filtered node, which `to` maps to the
@@ -452,7 +526,14 @@ impl Lower<'_> {
                 P::Turbulence(v) => {
                     let [a, b, c, d, ..] = to.as_coeffs();
                     let (scale, side) = ([a.hypot(b), c.hypot(d)], self.doc.size[0].max(self.doc.size[1]));
-                    let (noise, soft) = noise::picture(v, linear, region, scale, side, read[i] == Read::Alpha);
+                    let (noise, plan, soft) = noise::picture(v, linear, region, scale, side, read[i] == Read::Alpha);
+                    if let Entry::Vacant(new) = self.noises.entry(noise.data.to_vec()) {
+                        self.noise += u64::from(plan.width) * u64::from(plan.height);
+                        if self.noise > GRAINS {
+                            return Err("noise of too many pixels".into());
+                        }
+                        new.insert(plan);
+                    }
                     if let Some(by) = soft {
                         let what = format!("noise made for the file at {by:.1} times its size, and soft when drawn larger");
                         self.altered.push(Remark { what, node: id });
@@ -482,6 +563,37 @@ fn constant(m: &[f32; 20]) -> bool {
     (0..3).all(|row| m[5 * row..5 * row + 4] == [0.0; 4])
 }
 
+/// The items without what is hidden, and without groups that hold nothing else.
+pub fn seen(items: &[Item]) -> Vec<Item> {
+    let one = |item: &Item| match item {
+        Item::Draw(d) => {
+            let mut d = d.clone();
+            if let Ground::Soft(s) = &mut d.paint {
+                s.content = seen(&s.content);
+            }
+            Some(Item::Draw(d))
+        }
+        Item::Group(g) => {
+            let items = if g.hidden { Vec::new() } else { seen(&g.items) };
+            let mask = g.mask.as_ref().map(|m| Cover { items: seen(&m.items), ..m.clone() });
+            (!items.is_empty()).then(|| Item::Group(Group { items, mask, ..g.clone() }))
+        }
+    };
+    items.iter().filter_map(one).collect()
+}
+
+fn hides(items: &[Item]) -> bool {
+    items.iter().any(|item| match item {
+        Item::Draw(d) => matches!(&d.paint, Ground::Soft(s) if hides(&s.content)),
+        Item::Group(g) => g.hidden || hides(&g.items),
+    })
+}
+
+/// The items that aren't hidden themselves.
+pub(super) fn shows(items: &[Item]) -> impl Iterator<Item = &Item> {
+    items.iter().filter(|i| !matches!(i, Item::Group(g) if g.hidden))
+}
+
 /// Items and points of their outlines.
 fn weight(items: &[Item]) -> usize {
     let one = |item: &Item| match item {
@@ -499,7 +611,7 @@ fn weight(items: &[Item]) -> usize {
 
 /// Whether something in them blends with what lies below them.
 pub(super) fn blends(items: &[Item]) -> bool {
-    items.iter().any(|item| match item {
+    shows(items).any(|item| match item {
         Item::Draw(d) => d.blend != Blend::Normal,
         Item::Group(g) => {
             let own = g.isolate || g.mask.is_some() || g.opacity < 1.0;
@@ -538,7 +650,7 @@ impl Pixels {
 /// A group that does nothing to its items.
 fn group(node: NodeId, items: Vec<Item>) -> Group {
     let (place, blend) = (Affine::IDENTITY, Blend::Normal);
-    Group { node, place, clip: None, mask: None, opacity: 1.0, blend, isolate: false, items }
+    Group { node, place, clip: None, mask: None, opacity: 1.0, blend, isolate: false, hidden: false, items }
 }
 
 /// The modes the 2D function has.
@@ -651,7 +763,7 @@ fn placed(node: NodeId, map: Affine, items: Vec<Item>) -> Vec<Item> {
 /// The map and the items of a group that only maps.
 pub(super) fn unplaced(items: &[Item]) -> Option<(Affine, &[Item])> {
     let [Item::Group(g)] = items else { return None };
-    let plain = g.clip.is_none() && g.mask.is_none() && g.opacity == 1.0 && g.blend == Blend::Normal && !g.isolate;
+    let plain = g.clip.is_none() && g.mask.is_none() && g.opacity == 1.0 && g.blend == Blend::Normal && !g.isolate && !g.hidden;
     plain.then_some((g.place, &g.items))
 }
 
@@ -738,7 +850,7 @@ impl Ramped {
 
 /// The colour all of the items have.
 fn one_color(items: &[Item]) -> Option<Color> {
-    let mut colors = items.iter().map(|item| match item {
+    let mut colors = shows(items).map(|item| match item {
         Item::Draw(d) if d.blend == Blend::Normal => match &d.paint {
             Ground::Color(c) => Some(*c),
             Ground::Gradient(g) => {
@@ -757,7 +869,7 @@ fn one_color(items: &[Item]) -> Option<Color> {
 
 /// Whether a gradient of several colours is in them.
 fn ramps(items: &[Item]) -> bool {
-    items.iter().any(|item| match item {
+    shows(items).any(|item| match item {
         Item::Draw(d) => match &d.paint {
             Ground::Gradient(g) => g.stops.iter().any(|s| s.color != g.stops[0].color),
             Ground::Soft(s) => s.tint.is_none() && ramps(&s.content),
@@ -769,7 +881,7 @@ fn ramps(items: &[Item]) -> bool {
 
 /// Opaque or clear at every point.
 fn hard(items: &[Item]) -> bool {
-    items.iter().all(|item| match item {
+    shows(items).all(|item| match item {
         Item::Draw(d) => {
             let paint = match &d.paint {
                 Ground::Color(_) => true,
@@ -788,7 +900,7 @@ fn hard(items: &[Item]) -> bool {
 
 /// Opaque wherever they are.
 fn solid(items: &[Item]) -> bool {
-    items.iter().all(|item| match item {
+    shows(items).all(|item| match item {
         Item::Draw(d) => {
             let covers = match &d.paint {
                 Ground::Color(_) => true,
@@ -810,12 +922,12 @@ fn depth(items: &[Item]) -> usize {
         },
         Item::Group(g) => depth(&g.items).max(g.mask.as_ref().map_or(0, |m| depth(&m.items))),
     };
-    items.iter().map(one).max().unwrap_or(0)
+    shows(items).map(one).max().unwrap_or(0)
 }
 
 /// Whether something in them has an alpha that only its pixels know.
 fn graded(items: &[Item]) -> bool {
-    items.iter().any(|item| match item {
+    shows(items).any(|item| match item {
         Item::Draw(d) => match &d.paint {
             Ground::Pixels(p) => !p.opaque(),
             p => matches!(p, Ground::Soft(_)),
@@ -848,7 +960,7 @@ pub(super) fn extent(items: &[Item]) -> Option<Rect> {
             Some(g.place.transform_rect_bbox(all))
         }
     };
-    items.iter().filter_map(one).reduce(|a, b| a.union(b))
+    shows(items).filter_map(one).reduce(|a, b| a.union(b))
 }
 
 fn common(a: Rect, b: Rect) -> Option<Rect> {
@@ -1056,7 +1168,7 @@ fn mixes(items: &[Item], wrong: &impl Fn(bool) -> bool) -> bool {
         },
         Item::Group(g) => mixes(&g.items, wrong),
     };
-    (items.len() > 1 && wrong(false)) || items.iter().any(soft)
+    (shows(items).nth(1).is_some() && wrong(false)) || shows(items).any(soft)
 }
 
 /// The number of an sRGB code, or that of its light.
@@ -1183,7 +1295,7 @@ fn silhouette(items: &[Item]) -> Option<Region> {
             Some(Region::new(g.place * region.path, region.rule))
         }
     };
-    let mut all = items.iter().map(one).collect::<Option<Vec<_>>>()?;
+    let mut all = shows(items).map(one).collect::<Option<Vec<_>>>()?;
     match all.len() {
         1 => all.pop(),
         _ => Some(combine(Op::Union, &all).ok()?.region()),

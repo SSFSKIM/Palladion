@@ -11,6 +11,7 @@ mod import;
 pub mod lower;
 pub mod nodes;
 mod noise;
+pub mod parts;
 mod pixels;
 mod print;
 mod raise;
@@ -18,6 +19,8 @@ mod source;
 mod sweep;
 mod wire;
 mod write;
+
+use std::sync::Arc;
 
 pub use clip::{ClipPart, Clips};
 pub use document::*;
@@ -57,9 +60,26 @@ pub struct Import {
 #[derive(Debug)]
 pub struct Fonts(fonts::Faces);
 
+/// `fonts/`, each file by its name.
+pub const LIBERATION: [(&str, &[u8]); 8] = [
+    ("LiberationSans-Bold.ttf", include_bytes!("../../fonts/LiberationSans-Bold.ttf")),
+    ("LiberationSans-BoldItalic.ttf", include_bytes!("../../fonts/LiberationSans-BoldItalic.ttf")),
+    ("LiberationSans-Italic.ttf", include_bytes!("../../fonts/LiberationSans-Italic.ttf")),
+    ("LiberationSans-Regular.ttf", include_bytes!("../../fonts/LiberationSans-Regular.ttf")),
+    ("LiberationSerif-Bold.ttf", include_bytes!("../../fonts/LiberationSerif-Bold.ttf")),
+    ("LiberationSerif-BoldItalic.ttf", include_bytes!("../../fonts/LiberationSerif-BoldItalic.ttf")),
+    ("LiberationSerif-Italic.ttf", include_bytes!("../../fonts/LiberationSerif-Italic.ttf")),
+    ("LiberationSerif-Regular.ttf", include_bytes!("../../fonts/LiberationSerif-Regular.ttf")),
+];
+
 impl Fonts {
     pub fn new(files: impl IntoIterator<Item = Vec<u8>>) -> Self {
         Fonts(fonts::Faces::new(files))
+    }
+
+    /// Of files that are a part of the program.
+    pub fn built_in(files: impl IntoIterator<Item = &'static [u8]>) -> Self {
+        Fonts(fonts::Faces::of(files.into_iter().map(|f| Arc::new(f) as fonts::File)))
     }
 }
 
@@ -76,10 +96,20 @@ fn deep<T: Send>(f: impl FnOnce() -> T + Send) -> T {
 
 /// Reads an SVG file, compressed or not.
 pub fn import(data: &[u8], fonts: &Fonts) -> Result<Import, Unreadable> {
+    reads(data, fonts, false)
+}
+
+/// [`import`], with what the file hides (`display: none`, `visibility: hidden`, an opacity of 0) as nodes that say so
+/// ([`Node::hidden`]). A file that is unreadable for what it hides comes without that.
+pub fn import_parts(data: &[u8], fonts: &Fonts) -> Result<Import, Unreadable> {
+    reads(data, fonts, true).or_else(|_| import(data, fonts))
+}
+
+fn reads(data: &[u8], fonts: &Fonts, parts: bool) -> Result<Import, Unreadable> {
     std::thread::scope(|scope| {
         let worker = std::thread::Builder::new()
             .stack_size(STACK)
-            .spawn_scoped(scope, || read(data, fonts))
+            .spawn_scoped(scope, || read(data, fonts, parts))
             .map_err(|e| Unreadable(format!("no thread to read it on: {e}")))?;
         worker.join().unwrap_or_else(|_| Err(Unreadable("the reader stopped on a fault of its own".into())))
     })
@@ -91,7 +121,7 @@ fn parse(text: &str) -> Result<usvg::roxmltree::Document<'_>, usvg::roxmltree::E
     usvg::roxmltree::Document::parse_with_options(text, options)
 }
 
-fn read(data: &[u8], fonts: &Fonts) -> Result<Import, Unreadable> {
+fn read(data: &[u8], fonts: &Fonts, parts: bool) -> Result<Import, Unreadable> {
     let unreadable = |e: &dyn std::fmt::Display| Unreadable(e.to_string());
     let unpacked;
     let data = if data.starts_with(&[0x1f, 0x8b]) {
@@ -110,15 +140,16 @@ fn read(data: &[u8], fonts: &Fonts) -> Result<Import, Unreadable> {
         },
         font: &fonts.0,
     };
-    let tree = usvg::Tree::from_xmltree(&xml, &usvg::Options::default(), &resolvers).map_err(|e| unreadable(&e))?;
+    let options = usvg::Options { keep_hidden: parts, ..Default::default() };
+    let tree = usvg::Tree::from_xmltree(&xml, &options, &resolvers).map_err(|e| unreadable(&e))?;
 
     let names = source::names(&xml);
-    let document = sweep::sweep(import::document(&tree, &names));
+    let document = sweep::sweep(import::document(&tree, &names, parts));
     if !document.is_finite() {
         return Err(Unreadable("a number in it is too large".into()));
     }
     let mut reports = source::Reports::default();
-    fonts.gather(&xml, &tree, None, &mut reports);
+    fonts.gather(&xml, &tree, None, options, &mut reports);
     Ok(Import { document, reports: reports.finish() })
 }
 
@@ -173,6 +204,7 @@ impl Fonts {
         xml: &usvg::roxmltree::Document,
         tree: &usvg::Tree,
         inside: Option<u32>,
+        options: usvg::Options,
         out: &mut source::Reports,
     ) {
         let names = source::names(xml);
@@ -196,13 +228,13 @@ impl Fonts {
                 Part::Picture(tree, element) => {
                     let text = tree.source().unwrap_or("");
                     if let Ok(xml) = parse(text) {
-                        self.gather(&xml, tree, Some(line_of(element)), &mut reports);
+                        self.gather(&xml, tree, Some(line_of(element)), usvg::Options::default(), &mut reports);
                     }
                 }
             }
         }
         let styles = source::style_texts(xml);
-        source::account(xml, &styles, &mut reports);
+        source::account(xml, &styles, options, &mut reports);
         out.take(reports, inside);
     }
 

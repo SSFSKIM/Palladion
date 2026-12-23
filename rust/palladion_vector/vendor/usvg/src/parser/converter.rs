@@ -279,9 +279,11 @@ impl<'a, 'input: 'a> SvgNode<'a, 'input> {
     }
 
     pub fn is_visible_element(&self, opt: &crate::Options) -> bool {
-        self.attribute(AId::Display) != Some("none")
-            && self.has_valid_transform(AId::Transform)
-            && super::switch::is_condition_passed(*self, opt)
+        self.attribute(AId::Display) != Some("none") && self.can_be_visible(opt)
+    }
+
+    fn can_be_visible(&self, opt: &crate::Options) -> bool {
+        self.has_valid_transform(AId::Transform) && super::switch::is_condition_passed(*self, opt)
     }
 }
 
@@ -340,6 +342,7 @@ pub(crate) fn convert_doc(
         fonts: Default::default(),
         definitions: Vec::new(),
         notes: Vec::new(),
+        concealed: Vec::new(),
         source: None,
         size_is_guessed: false,
     };
@@ -420,6 +423,13 @@ pub(crate) fn convert_doc(
     }
     tree.definitions = cache.definitions.list;
     tree.notes = svg_doc.notes.take();
+    if opt.keep_hidden {
+        let concealed = |n: &SvgNode| {
+            matches!(n.attribute(AId::Visibility), Some(Visibility::Hidden | Visibility::Collapse))
+        };
+        tree.concealed = svg_doc.descendants().filter(concealed).map(|n| n.element()).collect();
+        tree.concealed.sort_unstable();
+    }
 
     Ok(tree)
 }
@@ -565,9 +575,32 @@ fn convert_element_inner(node: SvgNode, state: &State, cache: &mut Cache, parent
     }
 
     if !node.is_visible_element(state.opt) {
+        if state.opt.keep_hidden && node.can_be_visible(state.opt) {
+            let mut g = Group {
+                element: Some(node.element()),
+                abs_transform: parent.abs_transform,
+                hidden: true,
+                ..Group::empty()
+            };
+            convert_visible_element(tag_name, node, state, cache, &mut g);
+            if g.has_children() {
+                parent.children.push(Node::Group(Box::new(g)));
+            }
+        }
         return;
     }
 
+    convert_visible_element(tag_name, node, state, cache, parent);
+}
+
+#[inline(never)]
+fn convert_visible_element(
+    tag_name: EId,
+    node: SvgNode,
+    state: &State,
+    cache: &mut Cache,
+    parent: &mut Group,
+) {
     if tag_name == EId::Use {
         super::use_node::convert(node, state, cache, parent);
         return;
