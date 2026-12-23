@@ -945,6 +945,8 @@ class Core {
   bool loadPaused() const { return loadPaused_; }  // the load guard holds the master jobs back
   Failure failure(JobId) const;
   std::string failureText(JobId) const;
+  // The position that ended the job, where one did: (stream of the job, position).
+  std::optional<std::pair<std::uint32_t, std::uint32_t>> failedAt(JobId) const;
   std::uint32_t committed(JobId, std::uint32_t stream) const;
   const Counted<std::map<Key, Claim>>& claims() const { return claims_; }
   const Ledger& ledger() const { return ledger_; }
@@ -1184,6 +1186,7 @@ class Core {
     bool stopped = false, finished = false;
     Failure failure = Failure::None;
     std::string text;
+    std::optional<std::pair<std::uint32_t, std::uint32_t>> failedAt;  // (stream, position)
     std::vector<std::uint32_t> streams;  // indices into streams_
     std::uint32_t live = 0;        // recordings live and submissions outstanding now
     LiveMark lastLive;             // the processed count when it was last live
@@ -1454,6 +1457,11 @@ class Core {
   void stopEnds(const Job& j, Attempt& a);                               // a stop's end of an attempt of its job
   void stopEnds(const Job& j, std::uint32_t stream, std::uint32_t pos);  // ... and of a position not committed
   void failJob(Job& j, Failure f, const std::string& text) { stopJob(j, f, text); }
+  void failJob(const Attempt& a, Failure f, const std::string& text) { failAt(jobs_.at(a.job), streams_[a.stream].index, a.pos, f, text); }
+  void failAt(Job& j, std::uint32_t stream, std::uint32_t pos, Failure f, const std::string& text) {
+    if (!j.stopped) j.failedAt.emplace(stream, pos);
+    stopJob(j, f, text);
+  }
   void readCount();
   void liveUp(JobId);
   void liveDown(JobId);

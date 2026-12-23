@@ -914,6 +914,40 @@ TEST(TraceLoop, RefusedProductFailsByName) {
   EXPECT_TRUE(r.sink->committed().empty());
 }
 
+// The position that ended a job is told apart from those beside it, in an engine that had other jobs before; a job that
+// ended well has none.
+TEST(TraceLoop, AFailedJobNamesItsPosition) {
+  struct Refusing final : JobSource {
+    explicit Refusing(std::shared_ptr<JobSource> s) : inner(std::move(s)) {}
+    std::shared_ptr<const Described> describe(std::uint32_t stream, std::uint32_t pos) override {
+      auto d = inner->describe(stream, pos);
+      if (pos != 3) return d;
+      auto no = std::make_shared<Described>(*d);
+      no->refusal = "no such picture";
+      return no;
+    }
+    std::shared_ptr<JobSource> inner;
+  };
+  Rig r(0, 0, 3, 0);
+  r.source = std::make_shared<TodaySource>(r.g, r.canonical, r.plan);
+  r.start(6, 4);
+  ASSERT_EQ(r.end(), Failure::None) << r.failureText();
+  EXPECT_EQ(r.engine->failedAt(kJob), std::nullopt);
+  EngineJob j;
+  j.spec.id = kJob + 1;
+  j.spec.window = 4;
+  j.spec.streams.push_back(StreamSpec{6, 0});
+  j.source = std::make_shared<Refusing>(r.source);
+  j.registry = r.w.snapshot();
+  j.preset = r.preset;
+  j.pipelines = r.w.pipelines();
+  j.sinks.push_back(std::make_shared<TestSink>(0, Consumer::Eager));
+  r.engine->add(std::move(j));
+  ASSERT_TRUE(r.engine->wait(kJob + 1, 30s));
+  EXPECT_EQ(r.engine->failure(kJob + 1), Failure::Instantiation);
+  EXPECT_EQ(r.engine->failedAt(kJob + 1), 3u);
+}
+
 // An admission and a resident range's allocation larger than the device's budget can ever hold, with the core's own
 // limit configured above the device's: each ends its job by name (the frame limit clamped to the device's, the core's
 // size check; the allocation, which no core check guards, the layer's size Never, which needs no lineage).
@@ -929,6 +963,7 @@ TEST(TraceLoop, TooLargeAdmissionEndsByName) {
   r.start(2, 1);
   EXPECT_EQ(r.end(), Failure::Impossible);
   EXPECT_NE(r.failureText().find("ever hold"), std::string::npos) << r.failureText();
+  EXPECT_EQ(r.engine->failedAt(kJob), 0u);
   EXPECT_EQ(r.engine->faults(), 0u);
   EXPECT_TRUE(r.sink->committed().empty());
 }
@@ -1460,16 +1495,22 @@ TEST(TraceLoop, EachThreadLeasesItsOwnBuilders) {
   }
 }
 
-// A node's code that throws, wherever the loop calls it on its threads, ends that job by name and as a fault. The process,
-// a job in the same call at the same time and one after it go on; of the unit that threw nothing is submitted or kept.
+// A node's code that throws, wherever the loop calls it on its threads, ends that job as a fault, with the name of
+// the position, here one of a second stream. The process, a job in the same call at the same time and one after it go on; of the unit that threw nothing is submitted or kept.
 struct ThrowingNode : ::testing::TestWithParam<LeaseLog::Call> {};
 TEST_P(ThrowingNode, EndsItsJobAlone) {
   using Call = LeaseLog::Call;
-  constexpr std::uint32_t kBad = 3, kOthers = 100;  // the other jobs' positions, as their frames' contexts number them
-  struct Later final : JobSource {
+  // As the frames' contexts number the positions: the bad job's streams from 0 and from 50, the other jobs' from 100.
+  constexpr std::uint32_t kStream = 50, kOthers = 100, kBad = kStream + 3;
+  struct Numbered final : JobSource {
     std::shared_ptr<JobSource> rest;
-    explicit Later(std::shared_ptr<JobSource> r) : rest(std::move(r)) {}
-    std::shared_ptr<const Described> describe(std::uint32_t s, std::uint32_t pos) override { return rest->describe(s, pos + kOthers); }
+    std::uint32_t from;
+    Numbered(std::shared_ptr<JobSource> r, std::uint32_t f) : rest(std::move(r)), from(f) {}
+    std::shared_ptr<const Described> describe(std::uint32_t s, std::uint32_t pos) override {
+      auto d = std::make_shared<Described>(*rest->describe(s, from + s * kStream + pos));
+      d->name = "shot " + std::to_string(s) + ", frame " + std::to_string(pos);
+      return d;
+    }
   };
   std::mutex m;
   std::condition_variable cv;
@@ -1505,21 +1546,26 @@ TEST_P(ThrowingNode, EndsItsJobAlone) {
   Rig r(0, 0, /*threads=*/4, 0, {}, false, {}, o);
   std::atomic<int> submitted{0};
   r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
-    for (const SubmittedSegment& s : segs) submitted += s.job == kJob && s.pos == kBad && !s.producer;
+    for (const SubmittedSegment& s : segs) submitted += s.job == kJob && s.pos == 3 && !s.producer;
     return Decision{};
   };
-  const auto job = [&](JobId id, const std::shared_ptr<TestSink>& sink) {
+  const auto job = [&](JobId id, const std::shared_ptr<TestSink>& sink, std::uint32_t from = kOthers) {
     EngineJob j = jobAt(r, id, Class::Master, 64, 6, 3, sink);
-    j.source = std::make_shared<Later>(j.source);
+    j.source = std::make_shared<Numbered>(j.source, from);
     return j;
   };
+  const auto one = std::make_shared<TestSink>(0, Consumer::Eager), two = std::make_shared<TestSink>(0, Consumer::Eager);
   const auto beside = std::make_shared<TestSink>(0, Consumer::Eager), after = std::make_shared<TestSink>(0, Consumer::Eager);
-  EngineJob second = job(kJob + 1, beside), third = job(kJob + 2, after);
-  r.start(6, 3);
+  EngineJob first = job(kJob, one, 0), second = job(kJob + 1, beside), third = job(kJob + 2, after);
+  first.spec.streams = {StreamSpec{3, 0}, StreamSpec{6, 0}};  // only the second has a position 3
+  first.sinks.push_back(two);
+  r.gpu->start();
+  r.engine->add(std::move(first));
   r.engine->add(std::move(second));
   EXPECT_EQ(r.end(), Failure::Instantiation);
-  EXPECT_NE(r.failureText().find("position 3: "), std::string::npos) << r.failureText();
+  EXPECT_NE(r.failureText().find("position 3 (shot 1, frame 3): "), std::string::npos) << r.failureText();
   EXPECT_NE(r.failureText().find("the node gave up"), std::string::npos) << r.failureText();
+  r.engine->read([&](const Core& c) { EXPECT_EQ(c.failedAt(kJob), std::pair(1u, 3u)); });
   EXPECT_GT(r.engine->faults(), 0u);  // so nothing else draws over it
   r.engine->add(std::move(third));
   for (const auto& [id, sink] : {std::pair{kJob + 1, beside}, std::pair{kJob + 2, after}}) {
@@ -1528,7 +1574,7 @@ TEST_P(ThrowingNode, EndsItsJobAlone) {
     EXPECT_EQ(sink->committed().size(), 6u);
   }
   EXPECT_TRUE(other);
-  EXPECT_LE(r.sink->committed().size(), kBad);
+  EXPECT_LE(two->committed().size(), 3u);
   EXPECT_EQ(submitted, 0) << "the unit that threw was submitted";
   checkLetGo(r);
   gpu::Device& d = r.w.td->device();

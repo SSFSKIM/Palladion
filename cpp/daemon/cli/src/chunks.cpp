@@ -4,8 +4,10 @@
 #include <atomic>
 #include <cstdio>
 #include <map>
+#include <memory>
 #include <set>
 #include <thread>
+#include <utility>
 
 #include "job_io.h"
 #include "palladion/daemon/ipc/frame_path.h"
@@ -55,13 +57,42 @@ std::vector<char> whole(const media::EntryDir& mine, const media::EntryDir* kept
 
 flatbuffers::Offset<W::RenderSettings> settings(flatbuffers::FlatBufferBuilder& b, const PictureOptions& o) {
   return W::CreateRenderSettingsDirect(b, o.preset.c_str(), o.width, o.height, ipc::overlay_from_env().c_str(),
-                                       o.shutter_angle, o.shutter_steps);
+                                       o.shutter_angle, o.shutter_steps, o.look.c_str());
 }
 
-// make_picture by one renderer, or by the daemon's choice for an empty `renderer`. `refused`: why the frame loop, that
-// choice, does not draw it after all; then there is no picture, and nothing is wrong.
-std::optional<Picture> picture_by(Client& client, const PictureOptions& o, std::string renderer, std::string& refused) {
+// One shot's picture on its way: its plan, and the chunks that are still to be made. It stays where it is: `wanted` has
+// places in it.
+struct Shoot {
+  PictureOptions o;
+  std::string renderer;  // asked for; empty: the daemon's choice
   Picture p;
+  fs::path out;          // its render epoch's
+  std::optional<media::EntryDir> kept;
+  // One of each key: a sequence of frames that comes twice is encoded once.
+  std::map<std::string, Picture::Chunk*> wanted;
+  // What is joined: the chunks a job of this call made, and those found whose bytes were read here. The daemon finds
+  // chunks too (another run's, or this one's before its daemon went), and does not read them.
+  std::vector<std::string> todo;
+
+  // Leaves in `todo` what is not whole in `out` by now.
+  void settle() {
+    if (todo.empty()) return;
+    const std::vector<char> ok = whole(media::EntryDir(out, false), kept ? &*kept : nullptr, p.render_epoch, todo);
+    std::vector<std::string> left;
+    for (std::size_t i = 0; i < todo.size(); ++i)
+      if (!ok[i]) left.push_back(todo[i]);
+    todo = std::move(left);
+  }
+};
+
+// The shot as one renderer draws it, or the daemon's choice for an empty `renderer`, with every chunk that is there
+// already. Nothing, the reason printed, when it is refused.
+std::unique_ptr<Shoot> planned(Client& client, const PictureOptions& options, const std::string& renderer) {
+  auto made = std::make_unique<Shoot>();
+  Shoot& shoot = *made;
+  shoot.o = options, shoot.renderer = renderer;
+  const PictureOptions& o = shoot.o;
+  Picture& p = shoot.p;
   media::Facts maker;  // what a chunk made here says of its maker, the build left out
   {
     flatbuffers::FlatBufferBuilder b;
@@ -70,11 +101,11 @@ std::optional<Picture> picture_by(Client& client, const PictureOptions& o, std::
     const Reply reply = client.call("chunk_plan", bytes(b));
     const auto* r = reply_as<W::ChunkPlanReply>(reply);
     collect(r->outcome(), p.diagnostics);
-    if (!print_outcome(r->outcome())) return std::nullopt;
+    if (!print_outcome(r->outcome())) return nullptr;
     if (!r->frame_keys() || !r->chunks()) throw DaemonError("the daemon's chunk plan is empty");
     p.render_epoch = text(r->render_epoch()), p.preset_key = text(r->preset_key()), p.device = text(r->device());
     p.renderer = text(r->renderer()), p.loop_refused = text(r->refused());
-    if (p.renderer == "present") renderer = p.renderer;
+    if (p.renderer == "present") shoot.renderer = p.renderer;
     p.width = r->width(), p.height = r->height(), p.rate = {r->rate_num(), r->rate_den()};
     p.frame_keys.assign(r->frame_keys()->begin(), r->frame_keys()->end());
     p.plan_seconds = p.job_seconds = r->job_seconds();
@@ -90,27 +121,15 @@ std::optional<Picture> picture_by(Client& client, const PictureOptions& o, std::
 
   if (o.range) std::erase_if(p.chunks, [&](const Picture::Chunk& c) { return c.first < o.range->first || c.first >= o.range->second; });
 
-  const fs::path out = o.by_epoch ? o.out / p.render_epoch.substr(0, 16) : o.out;
+  const fs::path& out = shoot.out = o.by_epoch ? o.out / p.render_epoch.substr(0, 16) : o.out;
   if (std::error_code ec; o.by_epoch && (fs::create_directory(out, ec), ec))
     throw DaemonError("cannot create " + out.string() + ": " + ec.message());
   const media::EntryDir mine(out, false);
-  std::optional<media::EntryDir> kept;
-  if (!o.store.empty()) kept = media::chunkStore(o.store, p.render_epoch);
-  // One of each key: a sequence of frames that comes twice is encoded once.
-  std::map<std::string, Picture::Chunk*> wanted;
+  if (!o.store.empty()) shoot.kept = media::chunkStore(o.store, p.render_epoch);
   std::vector<std::string> keys;
   for (Picture::Chunk& c : p.chunks)
-    if (wanted.emplace(c.key, &c).second) keys.push_back(c.key);
-  // What is joined: the chunks a job of this call made, and those found whose bytes were read here. The daemon finds
-  // chunks too (another run's, or this one's before its daemon went), and does not read them.
-  std::vector<std::string> todo = keys;
-  const auto settle = [&] {
-    const std::vector<char> ok = whole(mine, kept ? &*kept : nullptr, p.render_epoch, todo);
-    std::vector<std::string> left;
-    for (std::size_t i = 0; i < todo.size(); ++i)
-      if (!ok[i]) left.push_back(todo[i]);
-    todo = std::move(left);
-  };
+    if (shoot.wanted.emplace(c.key, &c).second) keys.push_back(c.key);
+  std::vector<std::string>& todo = shoot.todo = keys;
   for (const fs::path& dir : o.from) {
     const media::EntryDir theirs(dir, false);
     std::vector<std::string> left;
@@ -130,13 +149,13 @@ std::optional<Picture> picture_by(Client& client, const PictureOptions& o, std::
         if (e->fact(name) != value) {
           std::fprintf(stderr, "palladion: %s was made with %s %s, and this engine has %s: its frames are another renderer's (PALLADION_FRAME_PATH=loop or =present names one for `chunks` and `master` alike)\n",
                        from().c_str(), name.c_str(), e->fact(name).c_str(), value.c_str());
-          return std::nullopt;
+          return nullptr;
         }
       const std::string build = e->fact("engine_build");
       if (build != client.build_id() && std::find(o.builds.begin(), o.builds.end(), build) == o.builds.end()) {
         std::fprintf(stderr, "palladion: %s was made by engine build %s, and this one is %s; --accept-build %s joins it\n",
                      from().c_str(), build.c_str(), client.build_id().c_str(), build.c_str());
-        return std::nullopt;
+        return nullptr;
       }
       if (media::EntryDir::intact(*e)) {
         ++p.taken;
@@ -151,118 +170,217 @@ std::optional<Picture> picture_by(Client& client, const PictureOptions& o, std::
     // chunks have other keys.
     if (!any && std::ranges::none_of(keys, [&](const std::string& k) { return theirs.find(k).has_value(); }))
       std::fprintf(stderr, "palladion: %s holds none of this video's chunks: a worker needs the same package, --preset, "
-                   "--size, --shutter-angle, --shutter-steps and --sink\n", dir.c_str());
+                   "--size, --look, --shutter-angle, --shutter-steps and --sink\n", dir.c_str());
   }
-  settle();
-  bool told = false;
-  for (int idle = 0; !todo.empty();) {
-    flatbuffers::FlatBufferBuilder b;
-    std::vector<flatbuffers::Offset<W::ChunkSpec>> specs;
-    for (const std::string& k : todo)
-      specs.push_back(W::CreateChunkSpecDirect(b, o.first + wanted[k]->first, wanted[k]->count, k.c_str()));
-    b.Finish(W::CreateChunkEncodeRequestDirect(
-        b, jobs::kJobsSchemaId, o.package.c_str(), o.package_hash.c_str(),
-        settings(b, o), o.sink.c_str(), p.render_epoch.c_str(), &specs, out.c_str(), o.store.c_str(), o.cache, o.cache_write,
-        renderer.c_str()));
-    const Reply reply = client.call("chunk_encode", bytes(b));
-    const auto* r = reply_as<W::ChunkEncodeReply>(reply);
-    collect(r->outcome(), p.diagnostics);
-    refused = text(r->refused());
-    if (!print_outcome(r->outcome()) || r->backend_errors()) return std::nullopt;
-    if (!r->done() || r->done()->size() == 0) throw DaemonError("the daemon encoded none of the chunks it was asked for");
-    ++p.jobs;
-    std::set<std::string> made;
-    for (const W::ChunkDone* c : *r->done()) {
-      const std::string key = text(c->key());
-      const auto w = wanted.find(key);
-      if (w == wanted.end()) throw DaemonError("the daemon encoded a chunk it was not asked for");
-      if (c->found()) continue;
-      made.insert(key);
-      w->second->made = true;
-      w->second->sources.clear();
-      for (std::uint32_t i = 0; c->sources() && i < c->sources()->size(); ++i)
-        w->second->sources.push_back(std::uint8_t(c->sources()->Get(i)));
+  shoot.settle();
+  return made;
+}
+
+// What came of asking for chunks. A refusal is the frame loop's, where it is the daemon's choice: nothing is wrong, and
+// `who` is then the present renderer's.
+struct Asked {
+  bool ok = false;
+  std::string refused;
+  std::vector<Shoot*> who;
+};
+
+// One job over every chunk that these shots still miss, all planned by one renderer: a film's neither stops the GPU nor
+// ends a stream at a cut. It may leave some, where the daemon had to make room for another job.
+Asked encode(Client& client, const std::vector<Shoot*>& shoots) {
+  const Shoot& first = *shoots.front();
+  flatbuffers::FlatBufferBuilder b;
+  std::vector<const Shoot*> packages;  // one for each
+  std::vector<flatbuffers::Offset<W::PackageRef>> refs;
+  std::vector<flatbuffers::Offset<W::ChunkSpec>> specs;
+  std::map<std::string, Shoot*> asked;  // for each chunk: another shot that shows the same finds it afterwards
+  for (Shoot* s : shoots) {
+    const auto same = std::ranges::find(packages, s->o.package_hash, [](const Shoot* x) { return x->o.package_hash; });
+    const std::uint32_t package = std::uint32_t(same - packages.begin());
+    if (same == packages.end()) {
+      packages.push_back(s);
+      refs.push_back(W::CreatePackageRefDirect(b, s->o.package.c_str(), s->o.package_hash.c_str()));
     }
-    const std::size_t before = todo.size();
-    std::erase_if(todo, [&](const std::string& k) { return made.count(k) != 0; });
-    settle();
-    idle = todo.size() < before ? 0 : idle + 1;
-    if (idle == 3) throw DaemonError("the chunks in " + o.store.string() + " are damaged as fast as they are made");
-    p.rendered += r->rendered(), p.reused += r->reused(), p.cached += r->cached();
-    p.bitstream_bytes += r->bitstream_bytes(), p.frame_bytes_read_on_cpu += r->frame_bytes_read_on_cpu();
-    p.host_barriers += r->host_barriers(), p.readbacks += r->readbacks();
-    p.cache_readback_bytes += r->cache_readback_bytes(), p.typeset_calls += r->typeset_calls();
-    p.job_seconds += r->job_seconds();
-    if (r->store_error() && r->store_error()->size() && !told) {
-      told = true;
-      std::fprintf(stderr, "palladion: a chunk was not kept for the next run: %s\n", r->store_error()->c_str());
-    }
+    for (const std::string& k : s->todo)
+      if (asked.emplace(k, s).second)
+        specs.push_back(W::CreateChunkSpecDirect(b, s->o.first + s->wanted[k]->first, s->wanted[k]->count, k.c_str(), package));
   }
-  for (Picture::Chunk& c : p.chunks) {
+  b.Finish(W::CreateChunkEncodeRequestDirect(b, jobs::kJobsSchemaId, nullptr, nullptr, settings(b, first.o), first.o.sink.c_str(),
+                                             first.p.render_epoch.c_str(), &specs, first.out.c_str(), first.o.store.c_str(),
+                                             first.o.cache, first.o.cache_write, first.renderer.c_str(), &refs));
+  const Reply reply = client.call("chunk_encode", bytes(b));
+  const auto* r = reply_as<W::ChunkEncodeReply>(reply);
+  Asked out;
+  out.refused = text(r->refused());
+  out.ok = print_outcome(r->outcome()) && !r->backend_errors();
+  Picture& all = shoots.front()->p;  // what is the job's and no chunk's is told of the first
+  collect(r->outcome(), all.diagnostics);
+  if (!out.ok && out.refused.empty()) return out;
+  if (out.ok && (!r->done() || r->done()->size() == 0)) throw DaemonError("the daemon encoded none of the chunks it was asked for");
+  std::set<std::string> made;
+  for (std::uint32_t i = 0; r->done() && i < r->done()->size(); ++i) {
+    const W::ChunkDone* c = r->done()->Get(i);
+    const std::string key = text(c->key());
+    const auto of = asked.find(key);
+    if (of == asked.end()) throw DaemonError("the daemon encoded a chunk it was not asked for");
+    if (c->found()) continue;
+    made.insert(key);
+    Picture& p = of->second->p;
+    Picture::Chunk& chunk = *of->second->wanted[key];
+    chunk.made = true;
+    chunk.sources.clear();
+    for (std::uint32_t k = 0; c->sources() && k < c->sources()->size(); ++k) {
+      const W::ChunkFrameSource source = c->sources()->Get(k);
+      chunk.sources.push_back(std::uint8_t(source));
+      ++(source == W::ChunkFrameSource::Rendered ? p.rendered : source == W::ChunkFrameSource::Reused ? p.reused : p.cached);
+    }
+    std::erase(of->second->todo, key);
+  }
+  for (Shoot* s : shoots) s->settle();
+  ++all.jobs;
+  all.bitstream_bytes += r->bitstream_bytes(), all.frame_bytes_read_on_cpu += r->frame_bytes_read_on_cpu();
+  all.host_barriers += r->host_barriers(), all.readbacks += r->readbacks();
+  all.cache_readback_bytes += r->cache_readback_bytes(), all.typeset_calls += r->typeset_calls();
+  all.job_seconds += r->job_seconds();
+  static bool told = false;  // once a run
+  if (r->store_error() && r->store_error()->size() && !std::exchange(told, true))
+    std::fprintf(stderr, "palladion: a chunk was not kept for the next run: %s\n", r->store_error()->c_str());
+  if (out.refused.empty()) return out;
+  // Every shot of the refused package that still misses a chunk, or the first that does.
+  const std::string package = r->refused_package() < packages.size() ? packages[r->refused_package()]->o.package_hash : "";
+  for (Shoot* s : shoots)
+    if (!s->todo.empty() && s->o.package_hash == package) out.who.push_back(s);
+  for (Shoot* s : shoots)
+    if (out.who.empty() && !s->todo.empty()) out.who.push_back(s);
+  return out;
+}
+
+// Every chunk of these shots, all planned by one renderer.
+Asked encode_all(Client& client, std::vector<Shoot*> shoots) {
+  Asked out;
+  out.ok = true;
+  const auto missing = [&] {
+    std::erase_if(shoots, [](const Shoot* s) { return s->todo.empty(); });
+    std::size_t n = 0;
+    for (const Shoot* s : shoots) n += s->todo.size();
+    return n;
+  };
+  std::size_t before = missing();
+  for (int idle = 0; before;) {
+    out = encode(client, shoots);
+    if (!out.ok) return out;
+    const std::size_t left = missing();
+    idle = left < before ? 0 : idle + 1;
+    if (idle == 3) throw DaemonError("the chunks in " + shoots[0]->o.store.string() + " are damaged as fast as they are made");
+    before = left;
+  }
+  return out;
+}
+
+// What jobs cost beside the frames they drew.
+void add_costs(Picture& to, const Picture& of) {
+  to.bitstream_bytes += of.bitstream_bytes, to.frame_bytes_read_on_cpu += of.frame_bytes_read_on_cpu;
+  to.host_barriers += of.host_barriers, to.readbacks += of.readbacks, to.cache_readback_bytes += of.cache_readback_bytes;
+  to.typeset_calls += of.typeset_calls, to.backend_errors += of.backend_errors;
+  to.plan_seconds += of.plan_seconds, to.job_seconds += of.job_seconds, to.jobs += of.jobs;
+}
+
+Picture finished(Shoot& s) {
+  const media::EntryDir mine(s.out, false);
+  for (Picture::Chunk& c : s.p.chunks) {
     const std::optional<media::Entry> e = mine.find(c.key);
-    if (!e) throw DaemonError("chunk " + c.key + " went missing from " + out.string());
+    if (!e) throw DaemonError("chunk " + c.key + " went missing from " + s.out.string());
     c.file = e->file.string(), c.render_epoch = e->fact("render_epoch");
-    if (!c.made) p.kept += std::uint64_t(c.count);
+    if (!c.made) s.p.kept += std::uint64_t(c.count);
   }
-  return p;
+  return std::move(s.p);
 }
 
 }  // namespace
 
-std::optional<Picture> make_picture(Client& client, const PictureOptions& o) {
-  std::string refused;
+std::optional<std::vector<Picture>> make_pictures(Client& client, const PictureOptions& options,
+                                                  const std::vector<Film::Shot>& shots) {
   std::string renderer;
   try {
     renderer = ipc::renderer_from_env();
   } catch (const std::invalid_argument& e) {
     throw DaemonError(e.what());
   }
-  std::optional<Picture> p = picture_by(client, o, renderer, refused);
-  if (p || refused.empty()) return p;
-  // The present renderer's from the first frame to the last: the loop's chunks have another epoch, and stay in the store.
-  std::string none;
-  try {
-    p = picture_by(client, o, "present", none);
-  } catch (const DaemonError& e) {
-    throw DaemonError(e.kind, std::string(e.what()) + "; and the frame loop: " + refused);
-  }
-  if (p) p->loop_refused = refused;
-  return p;
-}
-
-std::optional<std::vector<Picture>> make_pictures(Client& client, const PictureOptions& options,
-                                                  const std::vector<Film::Shot>& shots) {
-  std::vector<Picture> out;
-  for (const Film::Shot& s : shots) {
+  std::vector<std::unique_ptr<Shoot>> shoots(shots.size());  // none for a shot outside the range
+  // What it throws is said to be this shot's, in a film.
+  const auto of_shot = [&](std::size_t i, const auto& make) {
+    try {
+      return make();
+    } catch (const DaemonError& e) {
+      if (shots[i].name.empty()) throw;
+      throw DaemonError(e.kind, "shot \"" + shots[i].name + "\": " + e.what());
+    }
+  };
+  const auto plan = [&](std::size_t i, const std::string& by) {
+    const Film::Shot& s = shots[i];
     PictureOptions o = options;
     o.package = s.package, o.package_hash = s.package_hash;
     o.first = s.first, o.end = s.end;
-    if (options.range) {
-      o.range = {options.range->first - s.at, options.range->second - s.at};
-      if (o.range->second <= 0 || (s.end && o.range->first >= s.frames())) {
-        out.emplace_back();
-        continue;
-      }
-    }
-    std::optional<Picture> p;
-    try {
-      p = make_picture(client, o);
-    } catch (const DaemonError& e) {
-      if (s.name.empty()) throw;  // a package that is the whole video
-      throw DaemonError(e.kind, "shot \"" + s.name + "\": " + e.what());
-    }
-    if (!p) {
-      if (!s.name.empty()) std::fprintf(stderr, "palladion: that was shot \"%s\"\n", s.name.c_str());
-      return std::nullopt;
-    }
-    const auto drawn = std::ranges::find_if(out, [](const Picture& x) { return x.width != 0; });
-    if (drawn != out.end() && (p->width != drawn->width || p->height != drawn->height || p->rate.str() != drawn->rate.str())) {
-      std::fprintf(stderr, "palladion: shot \"%s\" is %ux%u at %s, and the shots before it are %ux%u at %s\n", s.name.c_str(),
-                   p->width, p->height, p->rate.str().c_str(), drawn->width, drawn->height, drawn->rate.str().c_str());
-      return std::nullopt;
-    }
-    out.push_back(std::move(*p));
+    if (options.range) o.range = {options.range->first - s.at, options.range->second - s.at};
+    if (o.range && (o.range->second <= 0 || (s.end && o.range->first >= s.frames()))) return true;
+    shoots[i] = planned(client, o, by);
+    if (!shoots[i] && !s.name.empty()) std::fprintf(stderr, "palladion: that was shot \"%s\"\n", s.name.c_str());
+    return shoots[i] != nullptr;
+  };
+  for (std::size_t i = 0; i < shots.size(); ++i) {
+    if (!of_shot(i, [&] { return plan(i, renderer); })) return std::nullopt;
+    if (!shoots[i]) continue;
+    const Picture& p = shoots[i]->p;
+    const Picture& first = (*std::ranges::find_if(shoots, [](const auto& s) { return s != nullptr; }))->p;
+    if (p.width == first.width && p.height == first.height && p.rate.str() == first.rate.str()) continue;
+    std::fprintf(stderr, "palladion: shot \"%s\" is %ux%u at %s, and the shots before it are %ux%u at %s\n", shots[i].name.c_str(),
+                 p.width, p.height, p.rate.str().c_str(), first.width, first.height, first.rate.str().c_str());
+    return std::nullopt;
   }
+
+  // The frame loop's shots together, those of one render epoch at a time (a daemon that was replaced meanwhile has another).
+  // A shot that it refuses after all is the present renderer's from its first frame to its last: the loop's chunks have
+  // another epoch, and stay in the store.
+  for (;;) {
+    std::vector<Shoot*> together;
+    for (const auto& s : shoots)
+      if (s && s->p.renderer == "loop" && !s->todo.empty() &&
+          (together.empty() || s->p.render_epoch == together[0]->p.render_epoch))
+        together.push_back(s.get());
+    if (together.empty()) break;
+    const Asked asked = encode_all(client, together);
+    if (asked.ok) continue;
+    if (asked.who.empty()) return std::nullopt;
+    for (std::size_t i = 0; i < shots.size(); ++i) {
+      if (std::ranges::find(asked.who, shoots[i].get()) == asked.who.end()) continue;
+      const Picture had = std::move(shoots[i]->p);  // what the loop did for it is this run's work too
+      try {
+        if (!of_shot(i, [&] { return plan(i, "present"); })) return std::nullopt;
+      } catch (const DaemonError& e) {
+        throw DaemonError(e.kind, std::string(e.what()) + "; and the frame loop: " + asked.refused);
+      }
+      Picture& p = shoots[i]->p;
+      p.loop_refused = asked.refused;
+      add_costs(p, had);
+      p.diagnostics.insert(p.diagnostics.begin(), had.diagnostics.begin(), had.diagnostics.end());
+    }
+  }
+  // It takes one package a job.
+  for (std::size_t i = 0; i < shots.size(); ++i) {
+    if (!shoots[i]) continue;
+    shoots[i]->settle();  // another shot may have made them
+    if (shoots[i]->todo.empty()) continue;
+    try {
+      if (!of_shot(i, [&] { return encode_all(client, {shoots[i].get()}).ok; })) {
+        if (!shots[i].name.empty()) std::fprintf(stderr, "palladion: that was shot \"%s\"\n", shots[i].name.c_str());
+        return std::nullopt;
+      }
+    } catch (const DaemonError& e) {
+      if (shoots[i]->p.loop_refused.empty()) throw;
+      throw DaemonError(e.kind, std::string(e.what()) + "; and the frame loop: " + shoots[i]->p.loop_refused);
+    }
+  }
+  std::vector<Picture> out;
+  for (const auto& s : shoots) out.push_back(s ? finished(*s) : Picture{});
   return out;
 }
 
@@ -274,10 +392,7 @@ Picture together(const std::vector<Picture>& pictures) {
     if (p.renderer != t.renderer) t.renderer = "both";
     if (t.loop_refused.empty()) t.loop_refused = p.loop_refused;
     t.rendered += p.rendered, t.reused += p.reused, t.cached += p.cached, t.kept += p.kept, t.taken += p.taken;
-    t.bitstream_bytes += p.bitstream_bytes, t.frame_bytes_read_on_cpu += p.frame_bytes_read_on_cpu;
-    t.host_barriers += p.host_barriers, t.readbacks += p.readbacks, t.cache_readback_bytes += p.cache_readback_bytes;
-    t.typeset_calls += p.typeset_calls, t.backend_errors += p.backend_errors;
-    t.plan_seconds += p.plan_seconds, t.job_seconds += p.job_seconds, t.jobs += p.jobs;
+    add_costs(t, p);
     t.diagnostics.insert(t.diagnostics.end(), p.diagnostics.begin(), p.diagnostics.end());
     t.chunks.insert(t.chunks.end(), p.chunks.begin(), p.chunks.end());
   }

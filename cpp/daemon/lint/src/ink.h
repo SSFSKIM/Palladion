@@ -79,6 +79,9 @@ class Ink {
   std::map<ir::Hash, Outline> local_;
 };
 
+/// How much of what lies under it node `i`'s fill hides where it lies, from 0 to 1: nothing where it blends or a gradient
+/// paints nothing, and under a gradient what its thinnest stop hides.
+double hiding(const schema::Node& node, const eval::EvaluatedNode& n);
 /// Whether `p` lies in the shape's fill, by its fill rule.
 bool inside(const Outline& shape, const Point& p);
 /// Whether the fill of `cover` hides everything the outline `under` holds: none of it lies outside,

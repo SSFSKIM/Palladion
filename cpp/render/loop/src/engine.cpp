@@ -980,6 +980,12 @@ std::string Engine::failureText(JobId job) {
   return core_.failureText(job);
 }
 
+std::optional<std::uint32_t> Engine::failedAt(JobId job) {
+  std::lock_guard l(coreM_);
+  const auto at = core_.failedAt(job);
+  return at && at->first == 0 ? std::optional(at->second) : std::nullopt;
+}
+
 void Engine::read(const std::function<void(const Core&)>& f) const {
   std::lock_guard l(coreM_);
   f(core_);
@@ -1341,13 +1347,30 @@ void Engine::dropHolds(AttemptId att, KeptSet kept) {
   if (ended) reapDue();
 }
 
-void Engine::failThrown(AttemptId att, JobId job, std::uint32_t pos, const std::string& text) {
-  if (dead(att)) return;
-  ++faults_;
-  failJob(job, Failure::Instantiation, "position " + std::to_string(pos) + ": " + text);
+std::string Engine::placeOf(JobId job, std::uint32_t stream, std::uint32_t pos) const {
+  std::string name;
+  {
+    std::lock_guard l(eM_);
+    if (const auto j = jobs_.find(job); j != jobs_.end())
+      if (const auto d = j->second->described.find({stream, pos}); d != j->second->described.end()) name = d->second->name;
+  }
+  return "position " + std::to_string(pos) + (name.empty() ? "" : " (" + name + ")");
 }
 
-void Engine::failJob(JobId job, Failure f, const std::string& text) {
+void Engine::failThrown(AttemptId att, const std::string& text) {
+  if (dead(att)) return;
+  ++faults_;
+  Effect at;
+  {
+    std::lock_guard l(eM_);
+    const auto it = atts_.find(att);
+    if (it == atts_.end()) return;
+    at.job = it->second->job, at.stream = it->second->stream, at.pos = it->second->pos;
+  }
+  failJob(at.job, Failure::Instantiation, placeOf(at.job, at.stream, at.pos) + ": " + text, &at);
+}
+
+void Engine::failJob(JobId job, Failure f, const std::string& text, const Effect* at) {
   JobRt* j = nullptr;
   {
     std::lock_guard l(eM_);
@@ -1362,6 +1385,7 @@ void Engine::failJob(JobId job, Failure f, const std::string& text) {
   x.job = job;
   x.value = std::uint64_t(f);
   x.text = text;
+  if (at) x.flag = true, x.stream = at->stream, x.pos = at->pos;
   post(x);
 }
 
@@ -2348,7 +2372,7 @@ void Engine::execPool(const Effect& e) {
         if (!refusal.empty()) {
           if (fault) ++faults_;
           // Failed here, and never told to the core as described: an attempt at it could wait for a surface or room.
-          failJob(e.job, Failure::Instantiation, "position " + std::to_string(e.pos) + ": " + refusal);
+          failJob(e.job, Failure::Instantiation, "position " + std::to_string(e.pos) + ": " + refusal, &e);
           return;
         }
       }
@@ -2372,13 +2396,10 @@ void Engine::execPool(const Effect& e) {
       std::shared_ptr<gpu::Frame> frame;
       graph::InstanceContext ctx;
       std::shared_ptr<const Described> keep;  // the context ctx points into
-      JobId job = 0;
-      std::uint32_t pos = 0;
       {
         std::lock_guard l(eM_);
         auto it = atts_.find(e.att);
         if (it != atts_.end() && e.round < it->second->rounds.size()) {
-          job = it->second->job, pos = it->second->pos;
           inst = it->second->rounds[e.round];
           ctx = it->second->ctx;
           keep = it->second->described;
@@ -2395,7 +2416,7 @@ void Engine::execPool(const Effect& e) {
         } catch (...) {
           ok = false;
           err = thrown("a node's CPU work");
-          failThrown(e.att, job, pos, err);  // first, so that the answer below finds its attempt dead and retries nothing
+          failThrown(e.att, err);  // first, so that the answer below finds its attempt dead and retries nothing
         }
       } else {
         err = "no instance or frame";
@@ -2473,7 +2494,7 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
   } catch (...) {
     if (!dead(e.att)) ++faults_;
     d.units.clear();
-    d.text = "position " + std::to_string(e.pos) + ": " + thrown("a node");
+    d.text = placeOf(e.job, e.stream, e.pos) + ": " + thrown("a node");
   }
   if (ticket) registerPlacement(e.req, ticket, true);
   post(d);
@@ -3022,7 +3043,7 @@ void Engine::doRecord(const Effect& e) {
     } catch (...) {
       ok = false, threw = true;
       err = thrown("a node's recording");
-      failThrown(e.att, t->job, t->pos, err);  // first: its attempt is dead when Recorded comes
+      failThrown(e.att, err);  // first: its attempt is dead when Recorded comes
     }
     // Half made, and nobody else drops it: its onDone answers for it.
     if (!ok && rec->state() != gpu::RecordingState::Refused) rec->drop();
@@ -3352,7 +3373,7 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
   c.ns = now();
   // What the consumer would read is another frame's or none: the job ends by name, and the sink never hears of it.
   if (notGiven)
-    failJob(e.job, Failure::Sink, "position " + std::to_string(e.pos) + ": its surface was not given to the sink: " + *notGiven);
+    failJob(e.job, Failure::Sink, "position " + std::to_string(e.pos) + ": its surface was not given to the sink: " + *notGiven, &e);
   post(c);
   if (c.commit != CommitResult::Done) return;
   if (notGiven) {

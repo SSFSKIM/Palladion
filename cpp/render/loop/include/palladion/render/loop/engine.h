@@ -243,6 +243,8 @@ class Engine {
   // Failure::Instantiation, by name).
   Failure failure(JobId job);
   std::string failureText(JobId job);
+  // The position of its first stream that ended the job, where one did: what a source over several scenes tells them by.
+  std::optional<std::uint32_t> failedAt(JobId job);
   // The errors so far of the kind that can end a job as Impossible or Instantiation: an answer the layer's contract rules
   // out, state the engine should have had, or a source or a loader that threw. Where none came since a job was added, what
   // it asked for is what ended it, and another renderer may well draw it.
@@ -424,10 +426,13 @@ class Engine {
   void dropHolds(AttemptId att, KeptSet kept);
   // A job's failure by name from outside the core (a sink's failed I/O, a refused description): no later commit check of
   // it passes.
-  void failJob(JobId job, Failure f, const std::string& text);
-  // ... because a node's own code threw, which is a fault (faults). Of an attempt already dead it is neither: the
-  // attempt's answer is dropped, and the job goes on with what replaced it.
-  void failThrown(AttemptId att, JobId job, std::uint32_t pos, const std::string& text);
+  void failJob(JobId job, Failure f, const std::string& text) { failJob(job, f, text, nullptr); }
+  void failJob(JobId job, Failure f, const std::string& text, const Effect* at);  // `at`: of the position it is about
+  // ... because a node's own code threw in this attempt, which is a fault (faults). Of an attempt already dead it is
+  // neither: the attempt's answer is dropped, and the job goes on with what replaced it.
+  void failThrown(AttemptId att, const std::string& text);
+  // A position to a person, by its description's name where it has one: "position 40 (b.pldscene, scene frame 3)".
+  std::string placeOf(JobId job, std::uint32_t stream, std::uint32_t pos) const;
   bool dead(AttemptId att) const;
   bool stopped(JobId job);  // its commits are refused from now on
   Key keyOf(const ir::Hash& h);

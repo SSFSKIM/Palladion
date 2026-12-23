@@ -20,6 +20,26 @@ before `run` gets it at that first measurement, and a provider the script sets w
 import os as _os
 import sys as _sys
 
+
+def _runs_a_film() -> bool:
+    """Whether Python was started on a film's script, by its text, and not for one scene of it. A
+    guess: at worst a process loads the SDK for nothing, or a film's does so later."""
+    main = _sys.modules.get("__main__")
+    file = getattr(main, "__file__", None)
+    if not isinstance(file, str) or not file.endswith(".py") or getattr(main, "__spec__", None) is not None:
+        return False
+    try:
+        with open(file, "rb") as f:
+            return b"Film(" in f.read() and not any(a.startswith("--scene") for a in _sys.argv)
+    except OSError:
+        return False
+
+
+if _runs_a_film():  # before the rest of this import, which it runs beside
+    from palladion import copies as _copies
+
+    _copies.begin()
+
 from palladion.vocabulary import *  # noqa: E402,F401,F403 (C3's export list, AD1)
 from palladion.vocabulary import __all__ as _vocabulary_all  # noqa: E402
 
