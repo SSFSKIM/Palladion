@@ -56,7 +56,9 @@ What a run leaves in `--out` (default `<script stem>.out/` beside the script):
                        `palladion preview` keeps (spare.py), and the seconds it took from the SDK's
                        import, or from the spare taking it, to `palladion.run`
 
-The frame cache (FD6, FD14): every job that makes frames serves a frame whose render key has an
+The frame cache (FD6, FD14) is the present renderer's; the frame loop, which draws the frame, the sheet
+and the video on Linux ($PALLADION_FRAME_PATH, `.doperpowers/repo-facts.md`), keeps no frames. Every job of
+the present renderer that makes frames serves a frame whose render key has an
 entry under the cache root's frames/, and the sheet and render jobs write an entry for each frame
 they render, so a second run of an unchanged scene renders nothing; the encode job writes only
 with `--cache-write` (a cold write still costs too much beside an encode). `--no-cache` neither
