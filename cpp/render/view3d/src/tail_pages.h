@@ -10,7 +10,7 @@ using Counts = std::array<U, 4>;
 
 // One start per ticket queue, following two pixel planes. On a very
 // small raster allow at least one large-class group to use those words.
-inline constexpr std::uint64_t key_words = 8 * 4096;
+inline constexpr std::uint64_t key_words = 5 * 4096;
 inline std::uint64_t scratch_words(std::uint64_t pixels) { return std::max(2 * pixels, key_words); }
 
 struct Rates {

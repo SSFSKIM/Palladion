@@ -39,7 +39,6 @@ static_assert(sizeof(Addresses) == 128);
 // All row ranges of one view share that header and address the full-width image.
 // pixels.slang names the same number.
 inline constexpr std::uint32_t kTilesPerRow = 64;
-inline constexpr std::uint32_t kNear = 8, kNumberBits = 28;  // numbers.slang's
 // The side in pixels of a group of csPixels and csTilePixels.
 inline constexpr std::uint32_t kPixelsSide = 8;
 // first_row: csResolve's first row, with its first group of eight columns in the high half;

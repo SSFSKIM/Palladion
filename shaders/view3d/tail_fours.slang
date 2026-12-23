@@ -22,9 +22,6 @@ groupshared uint groupCount[kPixels];
 groupshared uint groupWrong[32];                     // a thread's samples that the order is wrong for
 #include "resolve_pixel.slang"
 #include "resolve_store.slang"
-#ifdef VIEW_NUMBERS
-#include "seen.slang"
-#endif
 #include "fours_order.slang"
 
 void sort(uint start, uint thread, uint extent, uint s, bool ours) {
@@ -47,27 +44,15 @@ void csTail(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     }
     const uint width = gScene.step[0].size.x;
     const int2 p = int2(pixel % width, pixel / width);
-#ifdef VIEW_NUMBERS
-    if (head != 0 && thread < kNear) groupNode[start + thread] = seenNear(p, thread);  // a list is longer than what the pixel has places for
-#endif
     if (thread == 0) {
         uint n = 0;
-#ifdef VIEW_NUMBERS
-        if (head != 0) n = kNear;
-        for (uint cur = head; cur != 0; cur = seenPool()[2 * (cur - 1)]) {
-#else
         for (uint cur = head; cur != 0; cur = gRes.nodes[8 * (cur - 1)]) {
-#endif
             if (n == kLinks) {  // never of a ticket's: its links were counted
                 gRes.report->truncated.max(1u);
                 n = 0;
                 break;
             }
-#ifdef VIEW_NUMBERS
-            groupNode[start + n++] = seenPool()[2 * (cur - 1) + 1];
-#else
             groupNode[start + n++] = cur;
-#endif
         }
         groupCount[local] = n;
     }
@@ -77,13 +62,7 @@ void csTail(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     [ForceUnroll] for (uint k = 0; k < kPixels; ++k) most = max(most, groupCount[k]);
     uint extent = 1;
     while (extent < most) extent *= 2;
-    for (uint i = thread; i < extent; i += kThreads) {
-#ifdef VIEW_NUMBERS
-        takeFragment(start, i, count, p);
-#else
-        takeFragment(start, i, count);
-#endif
-    }
+    for (uint i = thread; i < extent; i += kThreads) takeFragment(start, i, count);
     GroupMemoryBarrierWithGroupSync();
     sort(start, thread, extent, 0, true);
 

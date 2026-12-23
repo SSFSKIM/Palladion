@@ -1,33 +1,3 @@
-#ifdef VIEW_NUMBERS
-#include "seen.slang"
-// The places' words and then the list's, for the one permutation that the four sorts reuse.
-uint tailGather(uint head, uint limit, int2 p) {
-    if (head == 0) return 0;
-    for (uint k = 0; k < kNear; ++k) groupWords[k] = seenNear(p, k);
-    uint cur = head;
-    for (uint i = kNear; i < limit; ++i) {
-        if (cur == 0) return i;
-        groupWords[i] = seenPool()[2 * (cur - 1) + 1];
-        cur = seenPool()[2 * (cur - 1)];
-    }
-    return cur == 0 ? limit : 0;
-}
-// A fragment once: its samples, its depth at each, its id and its colour.
-void tailDepths(uint i, uint start, int2 p) {
-    const Seen f = seenAt(groupWords[i], p);
-    const uint key = start + 8 * i;
-    tailKeys[key] = f.mask;
-    for (uint s = 0; s < 4; ++s) tailKeys[key + 1 + s] = asuint(sampleDepthAt(f.z, f.slope, s));
-    tailKeys[key + 5] = f.id, tailKeys[key + 6] = f.rg, tailKeys[key + 7] = f.ba;
-    groupWords[i] = key + 1;
-}
-Frag tailFrag(uint n, uint s) {
-    Frag f;
-    f.z = asfloat(tailKeys[n + s]), f.id = tailKeys[n + 4], f.rg = tailKeys[n + 5], f.ba = tailKeys[n + 6];
-    return f;
-}
-uint tailMask(uint n) { return tailKeys[n - 1]; }
-#else
 // Gather into the one permutation that the four sorts reuse.
 uint tailGather(uint head, uint limit) {
     uint cur = head;
@@ -37,6 +7,13 @@ uint tailGather(uint head, uint limit) {
         cur = gRes.nodes[(cur - 1) * 8];
     }
     return cur == 0 ? limit : 0;
+}
+
+// A 513-link list in the 4096 class sorts 1024 entries, not 4096.
+uint tailExtent(uint n) {
+    uint width = 1;
+    for (uint i = 0; i < 12 && width < n; ++i) width *= 2;
+    return width;
 }
 
 // Keep the node pool read-only so N3 can recycle it across views.
@@ -64,15 +41,6 @@ Frag tailFrag(uint n, uint s) {
 }
 
 uint tailMask(uint n) { return gRes.nodes[(tailKeys[n - 1] - 1) * 8 + 7]; }
-
-#endif
-
-// A 513-link list in the 4096 class sorts 1024 entries, not 4096.
-uint tailExtent(uint n) {
-    uint width = 1;
-    for (uint i = 0; i < 12 && width < n; ++i) width *= 2;
-    return width;
-}
 
 // One compare-exchange in a bitonic network. Insert a zero bit at
 // 'step' in the pair number: no two lanes touch the same index.

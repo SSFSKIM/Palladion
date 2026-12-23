@@ -101,7 +101,7 @@ import palladion.gpu.bump;
         emit(f"view_requested_{name}", ids + "#define VIEW_REQUESTED_LINKS\n" + text)
 
     # VulkanCore's opaque raster holds triangle numbers (ids.slang), Metal's colours and draw numbers.
-    ids = "#define VIEW_IDS\n#define VIEW_NUMBERS\n"
+    ids = "#define VIEW_IDS\n"
     variants("build_metal", build)
     variants("card_build_metal", cards)
     mesh_gate = build.index('    [shader("fragment")] void fsBuildGated')
@@ -111,9 +111,6 @@ import palladion.gpu.bump;
         raise ValueError("sample-rate entry in a VulkanCore module")
     variants("build", build, ids)
     variants("card_build", cards, ids)
-    emit("view_see", ids + (here / "see_through.slang").read_text())
-    for name in ("numbers", "number_build", "seen"):
-        emit(name, (here / f"{name}.slang").read_text())
     emit("view_glass_build", "#define VIEW_GLASS\n#define VIEW_COUNT_LINKS\n" + build)
     emit("view_glass_card_build", "#define VIEW_GLASS\n#define VIEW_COUNT_LINKS\n" + cards)
 
@@ -146,21 +143,7 @@ import palladion.gpu.bump;
 #else
     return zs > zo || (zs == zo && draw + 1u > od);
 #endif""")
-    abuf = replace(abuf, "uint b = idx * 8;", "uint b = (idx - 1u) * 8u;")
-    # Where the fold shades, a card's fragment lies in the pool with its colour, and its place is the pixel's word.
-    at = abuf.index("// Appends the node of a fragment")
-    emit("tier1_abuf", abuf[:at] + """#ifdef VIEW_IDS
-#include "number_build.slang"
-void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
-    const uint base = bumpTakeGuarded(gScene.counter, 8u);
-    putNumber(p, bumpRefused(base) ? 0u : base / 2u);
-    if (bumpRefused(base)) return;
-    uint* w = gScene.nodes + numberWords(gScene.step.size.xy) + base;
-    w[1] = asuint(depthAt(dp, float2(p) + 0.5)), w[2] = asuint(dp.slope.x), w[3] = asuint(dp.slope.y);
-    w[4] = key, w[5] = packHalf2(c.r, c.g), w[6] = packHalf2(c.b, c.a), w[7] = m;
-}
-#else
-""" + abuf[at:] + "#endif\n")
+    emit("tier1_abuf", replace(abuf, "uint b = idx * 8;", "uint b = (idx - 1u) * 8u;"))
 
     resolve = section(read("resolve"), "struct ResolveParams {", "ParameterBlock<ResolveParams> gRes;")
     for before, after in [

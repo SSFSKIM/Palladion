@@ -1,31 +1,6 @@
 // The pixels with a list of at most eight links, from their queue: a thread a sample, eight pixels to a group. firstRow
 // is the page's tickets and width the first one's place in words, as tail.slang's.
 groupshared uint groupWords[8 * 20];
-#ifdef VIEW_NUMBERS
-#include "seen.slang"
-groupshared float seenDepth[4 * 64];
-groupshared uint seenId[64], seenRg[64], seenBa[64];  // a fragment's samples above its id's sixteen bits, in seenMask
-groupshared uint seenMask[64];
-uint foldSeen(uint start, uint count, uint s, inout Acc acc) {
-    Frag a[kReg];
-    uint n = 0u;
-    for (uint i = 0u; i < count; ++i) {
-        const uint at = start + i;
-        if ((seenMask[at] >> s & 1u) == 0u) continue;
-        Frag f;
-        f.z = seenDepth[4u * at + s], f.id = seenId[at], f.rg = seenRg[at], f.ba = seenBa[at];
-        uint pos = 0u;
-        [ForceUnroll] for (uint k = 0u; k < kReg; ++k) if (k < n && inFront(a[k], f)) ++pos;
-        [ForceUnroll] for (uint j = kReg - 1u; j > 0u; --j) if (j > pos && j <= n) a[j] = a[j - 1u];
-        [ForceUnroll] for (uint j = 0u; j < kReg; ++j) if (j == pos) a[j] = f;
-        ++n;
-    }
-    uint layers = 0u;
-    [ForceUnroll] for (uint k = 0u; k < kReg; ++k)
-        if (k < n && (k == 0u || !sameKey(a[k], a[k - 1u]))) under(acc, a[k]), ++layers;
-    return layers;
-}
-#endif
 #include "resolve_store.slang"
 
 [shader("compute")]
@@ -40,21 +15,6 @@ void csLists(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     const uint width = gScene.step[0].size.x;
     const int2 p = int2(pixel % width, pixel / width);
     uint front = kNoDraw;
-#ifdef VIEW_NUMBERS
-    // The ticket holds how many; the pixel's four threads make them, and then each orders them at its sample.
-    for (uint i = s; i < head; i += 4u) {
-        const Seen f = seenAt(seenNear(p, i), p);
-        const uint at = 8u * local + i;
-        [ForceUnroll] for (uint k = 0u; k < 4u; ++k) seenDepth[4u * at + k] = sampleDepthAt(f.z, f.slope, k);
-        seenId[at] = f.id, seenRg[at] = f.rg, seenBa[at] = f.ba, seenMask[at] = f.mask;
-    }
-    GroupMemoryBarrierWithGroupSync();
-    if (head != 0u) {
-        Acc acc = emptyAcc();
-        const uint layers = foldSeen(8u * local, head, s, acc);
-        front = finishSample(20u * local, p, s, acc, layers);
-    }
-#else
     if (head != 0u) {
         Acc acc = emptyAcc();
         bool cut;
@@ -62,7 +22,6 @@ void csLists(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         if (cut) gRes.report->truncated.max(1u);
         front = finishSample(20u * local, p, s, acc, layers);
     }
-#endif
     GroupMemoryBarrierWithGroupSync();
     if (head != 0u && s == 0u) finishPixel(20u * local, p, front);
 }
