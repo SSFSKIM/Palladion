@@ -92,9 +92,10 @@ std::vector<Fault> scan(const Module& module, const Given& given);
 /// by a step in one direction towards a limit with a greatest value, whatever the shader is given and reads: such a shader
 /// ends. Of a module that scan() found nothing in.
 struct Work {
-  /// A loop's most rounds, and one pixel's operations above which its author is advised, and above which it is refused. At
-  /// 1920 x 1080 the first is around a second a frame on an L4, the second minutes.
-  static constexpr double kMostRounds = 1 << 20, kAdvised = 2.5e6, kMost = 1e9;
+  /// A loop's most rounds, and one pixel's operations above which its author is advised, and above which it is refused.
+  /// Measured (cpp/render/package/tests/shader_cost.cpp): at 1920 x 1080 the first is a sixth of a second a frame on an L4
+  /// and a second on an M2 Pro, which draws no wider a frame than 3840 with it; the second is minutes.
+  static constexpr double kMostRounds = 1 << 20, kAdvised = 1.3e6, kMost = 1e9;
   static constexpr double kReadAsOperations = 32;
 
   std::uint64_t operations = 0;  // on one number, in additions

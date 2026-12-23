@@ -22,6 +22,7 @@ using namespace graph;
 namespace S = schema;
 
 constexpr std::size_t kTexels = 9;
+constexpr std::uint32_t kFinest = 8;  // the rows of the thinnest strip a picture is drawn in
 constexpr gpu::Format kFormats[kTexels] = {gpu::Format::R16Float,  gpu::Format::RG16Float,  gpu::Format::RGBA16Float, gpu::Format::R32Float, gpu::Format::RG32Float,
                                            gpu::Format::RGBA32Float, gpu::Format::R32Uint, gpu::Format::RG32Uint,   gpu::Format::RGBA32Uint};
 std::string texel_form(std::size_t f) { return std::string(package_texel_kind(S::TexelFormat(f))) + ".v1"; }
@@ -73,13 +74,15 @@ std::int64_t pipeline_of(const Impl& im, const Shader& shader) {
   return at < 0 ? -1 : im.pipeline[std::size_t(at)];
 }
 
-/// Provisional, from what each device can do at best and a half of it: 150 fs an operation on an L4, 600 on an M2 Pro. A
-/// reading counts as 32 (shaderc's Work). The operations are the most a pixel can take, each loop at its limit.
+/// Measured with shader-cost (../tests/shader_cost.cpp) on an L4 and an M2 Pro. An operation took 45 to 75 fs and 240 to
+/// 450; a texel read beside its neighbours 2 to 5 ps on both, one far from them 60 to 70. An Apple GPU ends a dispatch that
+/// lasts, so its prices lean to the dear side. The operations are the most a pixel can take, each loop at its limit.
 Cost cost(gpu::DeviceClass cls) {
-  const std::uint64_t op = cls == gpu::DeviceClass::AppleTile ? 600 : 150;
+  const bool apple = cls == gpu::DeviceClass::AppleTile;
+  const std::uint64_t op = apple ? 600 : 75, read = 30'000;
   Cost c;
   c.fixed = Cost::Fs::fs(5'000'000'000);
-  c.counts = {{"operations", Cost::Fs::fs(op)}, {"reads", Cost::Fs::fs(32 * op)}, {std::string(graph::kTexels), Cost::Fs::fs(32 * op)}};
+  c.counts = {{"operations", Cost::Fs::fs(op)}, {"reads", Cost::Fs::fs(read)}, {std::string(graph::kTexels), Cost::Fs::fs(32 * op)}};
   return c;
 }
 
@@ -103,7 +106,7 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Im
     p.flags = gpu::kPassNoAddress;
   }
   p.cost = cost(pc.device_class);
-  p.cut = CutAxis{"rows", 8, std::nullopt};
+  p.cut = CutAxis{"rows", kFinest, std::nullopt};
   f.passes = {std::move(p)};
   return f;
 }
@@ -121,6 +124,14 @@ Sizes sizes(const SizeContext& c, const Impl& im) {
     const std::uint64_t texels = std::uint64_t(c.width) * c.height;
     const auto times = [&](std::uint64_t n) { return n > (std::uint64_t(1) << 52) / texels ? std::uint64_t(1) << 52 : n * texels; };
     s.counts = {{"rows", c.height}, {"operations", times(shader.row->operations())}, {"reads", times(shader.row->texture_reads())}};
+    if (c.dispatch_bound_ps) {  // what the refusal of a dispatch says is of no help to an author
+      const double op = double(cost(gpu::DeviceClass::AppleTile).counts[0].price.value()), read = double(cost(gpu::DeviceClass::AppleTile).counts[1].price.value());
+      const double strip = 1e-6 * kFinest * c.width * (op * double(shader.row->operations()) + read * double(shader.row->texture_reads()));
+      if (strip > double(kAppleTileHardDispatchNs))
+        s.error = "the shader \"" + shader.name + "\" may take " + std::to_string(shader.row->operations()) + " operations and " + std::to_string(shader.row->texture_reads()) +
+                  " texel reads at one pixel, more than this machine's GPU is given time for at " + std::to_string(c.width) + " x " + std::to_string(c.height) +
+                  "; lower the limits of its loops, or draw it smaller";
+    }
     if (c.nodes.front()->params[kInMemory].u) s.slots = {4 * call.words.size() + 8 * std::max<std::size_t>(call.samplers.size(), 1)};
   } catch (const std::exception& e) {
     s.error = e.what();
