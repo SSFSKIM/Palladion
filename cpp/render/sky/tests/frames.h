@@ -24,6 +24,7 @@ struct FramesAsk {
   std::uint32_t width = 1920, height = 1080, steps = 1;
   std::string group = group_of(kQualities[0]);  // for both kinds; or "exact.<rays>" (exact.h)
   std::uint32_t workers = 0, window = 0;        // 0: the engine's
+  bool film = false;  // of more steps than one: blurred as a film's frames are, from two views and over half of each
   std::function<void(std::uint32_t at, std::span<const std::uint8_t> rgba)> deliver;
 };
 struct FramesMade {
@@ -39,7 +40,7 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
   FramesMade out;
   const std::uint32_t many = ask.group.starts_with("exact.") ? std::uint32_t(std::stoul(ask.group.substr(6))) : 0;
   source::Parts parts;
-  parts.lit = true;
+  parts.lit = true, parts.two_views = ask.film;
   if (many)
     parts.outputs = [&](graph::Registry& r) {
       loop::register_output_kinds(r), loop::register_fused_outputs(r), view3d::register_raster_outputs(r);
@@ -47,7 +48,7 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
     };
   loop::EngineJob job = source::make_job(device, ir::blake3(std::span<const std::uint8_t>()), "preview", [&](schema::PresetT& preset) {
     auto& s = *preset.settings;
-    s.output_width = ask.width, s.output_height = ask.height, s.shutter_steps = ask.steps;
+    s.output_width = ask.width, s.output_height = ask.height, s.shutter_steps = ask.steps, s.shutter_angle = ask.film ? 180 : s.shutter_angle;
     for (auto& line : preset.class_preferences)
       if (line->node == kSkyLight || (!many && line->node == kKeyLight)) line->implementations = {ask.group};
   }, parts);
@@ -65,7 +66,7 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
   };
   loop::Engine engine(device, options);
   auto source = std::make_shared<source::PackageSource>(workers, frames, job.registry, job.preset, engine.residents(),
-                                                        graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false}, source::ViewBounds::Whole, source::Positions::Frames);
+                                                        graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, ask.film}, source::ViewBounds::Whole, source::Positions::Frames);
   out.bytes.resize(frames.size());
   media::LoopRawSinkOptions raw;
   raw.format = {ask.width, ask.height, {60, 1}};

@@ -5312,8 +5312,9 @@ std::span<std::byte> PassImpl::stream(uint32_t use) const {
     if (!open || !r.live() || use >= pd.useCount) return {};
     const uint32_t slot = r.graph->uses[pd.firstUse + use].slot;
     const SlotDecl& sd = r.graph->slots[slot];
-    if (!sd.recorded) return {};
-    return {r.slots[slot].cpu, sd.bytes};
+    std::byte* cpu = r.slots[slot].cpu;
+    if (!sd.recorded || !cpu) return {};
+    return {cpu, sd.bytes};
 }
 
 uint64_t PassImpl::handle(uint32_t use) const {
