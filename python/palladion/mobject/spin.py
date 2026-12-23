@@ -105,11 +105,19 @@ def on_card(node) -> bool:
 
 
 def even(node) -> bool:
-    """Whether a node's size, as authored, is one number for x, y and z."""
+    """Whether a node's size, as authored, is one number for x, y and z, mirrored or not."""
     size = [fold(c) for c in node.current("scale")]
     if any(is_expr(c) for c in size):
         return size[0] is size[1] is size[2]
+    size = [abs(c) for c in size]
     return size[0] > 0 and max(size) - min(size) <= _TOL * max(size)
+
+
+def _hand(W):
+    """-1 where the owners mirror what they draw, else 1: seen in a mirror a turn runs the other way."""
+    det = fold(_dot(W[0], [add(mul(W[1][(i + 1) % 3], W[2][(i + 2) % 3]),
+                               mul(-1.0, mul(W[1][(i + 2) % 3], W[2][(i + 1) % 3]))) for i in range(3)]))
+    return X.where(det < 0.0, -1.0, 1.0) if is_expr(det) else -1.0 if det < 0 else 1.0
 
 
 def changes(node, read, axis, centre, phi, factor=None, slide=None, *, chain=None) -> list[Change]:
@@ -121,7 +129,8 @@ def changes(node, read, axis, centre, phi, factor=None, slide=None, *, chain=Non
         from .lowering import _solve
 
         W, frame_t = read
-        u = [_dot(W[j], [float(x) for x in axis]) for j in range(3)]  # W is a turn times a factor
+        hand = _hand(W)
+        u = [mul(hand, _dot(W[j], [float(x) for x in axis])) for j in range(3)]  # W is a turn times a factor, or mirrored
         if any(is_expr(fold(x)) for x in u):
             size = X.sqrt(add(add(mul(u[0], u[0]), mul(u[1], u[1])), mul(u[2], u[2])))
             u = [mul(x, 1.0 / X.maximum(size, 1e-30)) for x in u]
@@ -149,8 +158,11 @@ def changes(node, read, axis, centre, phi, factor=None, slide=None, *, chain=Non
         s = X.sin(half)
         return tuple(multiplied((mul(s, u[0]), mul(s, u[1]), mul(s, u[2]), X.cos(half)), cur))
 
+    from .lowering import _chain
+
+    level = abs(abs(float(axis[2])) - 1.0) < _TOL and not any(map(tilted, (node, *_chain(node))))
     out = [Change(node, "translation", translation, chain=chain),
-           Change(node, "rotation", rotation, rigid=read is not None, chain=chain)]
+           Change(node, "rotation", rotation, rigid=read is not None, level=level, chain=chain)]
     if factor is not None:
         out.append(Change(node, "scale", lambda p, cur: tuple(mul(s, factor(p)) for s in cur), chain=chain))
     return out

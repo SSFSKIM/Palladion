@@ -12,11 +12,13 @@ taken by its first number)."""
 from __future__ import annotations
 
 import math
+from typing import NamedTuple
 
 import numpy as np
 
 from palladion import expr as X
 from palladion.core import Group, Surface
+from palladion.core.nodes import FILL_RULES
 from palladion.expr import call_site
 from palladion.mobject.owner import Owner
 from palladion.mobject.values import as_point, fold, is_expr, point
@@ -74,7 +76,24 @@ def _direction(direction, what: str):
     return placing.direction_turn(d, length)
 
 
-class Solid(SurfaceHandle):
+def _see_through(node, opacity) -> None:
+    """Where a closed thing lets light through, its far side shows, so that side is drawn too."""
+    v = fold(opacity)
+    if is_expr(v) or 0 < v < 1:
+        node.double_sided = True
+
+
+class _Closed(SurfaceHandle):
+    """A closed thing, or a side of one, of which only the outside is drawn while it is opaque."""
+
+    def set_fill(self, color=None, opacity=None, family: bool = True):
+        super().set_fill(color, opacity, family)
+        if opacity is not None:
+            _see_through(self.__dict__.get("_real", self).node, opacity)
+        return self
+
+
+class Solid(_Closed):
     """A mesh drawn moved, turned and stretched: what the solids below are."""
 
     def __init__(self, shape, *, place=(0., 0., 0.), turn=(0., 0., 0., 1.), size=(1., 1., 1.), color=None, default=BLUE,
@@ -86,7 +105,7 @@ class Solid(SurfaceHandle):
         node.metalness, node.roughness = metalness, roughness
         if opacity is not None:
             node.opacity = opacity
-            node.double_sided = is_expr(fold(opacity)) or fold(opacity) < 1  # its far side shows through
+            _see_through(node, opacity)
         node.translation, node.rotation, node.scale = tuple(place), tuple(turn), tuple(size)
         super().__init__(node)
 
@@ -294,9 +313,15 @@ class Arrow3D(Solids):
         return self.get_start(), self.get_end()
 
 
+class _Run(NamedTuple):
+    points: np.ndarray  # cubics k x 4 x 2, or points n x 2
+    closed: bool
+    shape: int = 0  # which of the shapes drawn it belongs to
+    evenodd: bool = False  # how that one is filled
+
+
 def _curves(outline, what: str, name: str) -> tuple[list, float, object]:
-    """The lines of a flat shape, or of points: `[(cubics k x 4 x 2 or points n x 2, is it closed)]`, their z, and the
-    shape's colour where it is one."""
+    """The lines of a flat shape, or of points, their z, and the shape's colour where it is one."""
     from palladion.mobject.handle import Mobject
 
     if not isinstance(outline, Mobject):
@@ -308,7 +333,7 @@ def _curves(outline, what: str, name: str) -> tuple[list, float, object]:
         if p.ndim != 2 or p.shape[1] not in (2, 3) or len(p) < 2 or not np.isfinite(p).all():
             _refuse(f"{what}({name}=...): its corners as two or three numbers each, and at least two of them")
         z = p[:, 2] if p.shape[1] == 3 else np.zeros(1)
-        runs, ink = [(p[:, :2], len(p) > 2 and bool(np.linalg.norm(p[0] - p[-1]) < 1e-9))], None
+        runs, ink = [_Run(p[:, :2], len(p) > 2 and bool(np.linalg.norm(p[0] - p[-1]) < 1e-9))], None
     else:
         shapes_ = [m for m in outline.get_family() if m._has_own_points()]
         if not shapes_ or not all(hasattr(m, "get_subpaths") for m in shapes_):
@@ -316,7 +341,8 @@ def _curves(outline, what: str, name: str) -> tuple[list, float, object]:
                     "shape of an SVG file). The outlines of letters are the typesetter's: draw them as an SVG file and "
                     "read that")
         runs, z = [], []
-        for m in shapes_:
+        for k, m in enumerate(shapes_):
+            evenodd = getattr(m.node, "fill_rule", 0) == FILL_RULES["evenodd"]
             try:
                 paths = [np.asarray(path) for path in m.get_subpaths()]
             except (TypeError, NotImplementedError):  # a graph of a value has no points of its own
@@ -327,7 +353,7 @@ def _curves(outline, what: str, name: str) -> tuple[list, float, object]:
                             "made; animate its depth, its angle, its scale or its place")
                 q = path.astype(float).reshape(-1, 4, 3)
                 z.append(q[..., 2].ravel())
-                runs.append((q[..., :2], bool(np.linalg.norm(q[0, 0] - q[-1, 3]) < 1e-6)))
+                runs.append(_Run(q[..., :2], bool(np.linalg.norm(q[0, 0] - q[-1, 3]) < 1e-6), k, evenodd))
         if not runs:
             _refuse(f"{what}({name}={outline!r}) has no points")
         z = np.concatenate(z)
@@ -340,21 +366,24 @@ def _curves(outline, what: str, name: str) -> tuple[list, float, object]:
 
 
 def _lines(runs: list, closed: bool) -> list:
+    """`[(line, its run)]`"""
     from . import outlines
 
-    made = [outlines.curved(p, closed or shut) if p.ndim == 3 else outlines.straight(p, closed or shut) for p, shut in runs]
-    return [line for line in made if len(line.points) > 1]
+    made = [((outlines.curved if r.points.ndim == 3 else outlines.straight)(r.points, closed or r.closed), r) for r in runs]
+    return [(line, r) for line, r in made if len(line.points) > 1]
 
 
-def _pieces(lines: list, what: str, name: str) -> list:
+def _pieces(found: list, what: str, name: str) -> list:
     from . import outlines
 
+    lines = outlines.apart([line for line, _ in found])
+    found = [f for f in found if any(f[0] is line for line in lines)]
     if lines and outlines.crossing([line.points for line in lines]):
         _refuse(f"{what}({name}=...): its lines cross each other or themselves, so what is inside is not said: draw "
                 "round them in one line, or make a solid of each, which may stand in one another")
     if not lines or any(len(line.points) < 3 or abs(outlines.area(line.points)) < 1e-12 for line in lines):
         _refuse(f"{what}({name}=...): it encloses no area")
-    return outlines.nested(lines)
+    return outlines.nested(outlines.edges([(line, r.shape, r.evenodd) for line, r in found]))
 
 
 class Extrusion(Solid):
@@ -396,10 +425,10 @@ class _Turned(Solid):
     pass
 
 
-class _Sweep(SurfaceHandle):
+class _Sweep(_Closed):
     """The side of a solid of revolution whose angle follows a value: a stretch of the profile without corners, turned."""
 
-    def __init__(self, arc, angle, n: int, color, metalness, roughness, casts_shadows, key):
+    def __init__(self, arc, angle, n: int, color, opacity, metalness, roughness, casts_shadows, key):
         def at(powers, t):
             out = powers[-1]
             for c in powers[-2::-1]:
@@ -411,6 +440,9 @@ class _Sweep(SurfaceHandle):
                        key=key, type_name="Sweep")
         surface_color(node, "SolidOfRevolution", color=color, default=BLUE, color_by=None, palette=None, color_range=None)
         node.metalness, node.roughness = metalness, roughness
+        if opacity is not None:
+            node.opacity = opacity
+            _see_through(node, opacity)
         super().__init__(node)
 
 
@@ -421,9 +453,10 @@ class SolidOfRevolution(Solids):
     drawn, about the line through `about_point`: the area under a graph about the x axis. About `P.OUT` it stands up, its
     x the distance from the axis and its y the height, as on a lathe. A curve that is not closed is filled in to the axis;
     a closed shape beside the axis makes a ring. The angle may follow a value (`angle=turned.value`), and the solid sweeps
-    open as it grows. In the profile's colour unless `color=` says another."""
+    open as it grows; at an angle of 0 or less it is the flat profile. In the profile's colour unless `color=` says
+    another."""
 
-    def __init__(self, profile, axis=C.OUT, angle=C.TAU, *, about_point=C.ORIGIN, color=None, resolution=None,
+    def __init__(self, profile, axis=C.OUT, angle=C.TAU, *, about_point=C.ORIGIN, color=None, opacity=None, resolution=None,
                  metalness: float = 0.0, roughness: float = 0.5, casts_shadows: bool = True, key: str | None = None):
         what = type(self).__name__
         turn = fold(angle)
@@ -444,18 +477,18 @@ class SolidOfRevolution(Solids):
                 _refuse(f"{what}(about_point=...): numbers: the shape of the solid is worked out from it")
             c = middle.astype(float)
             along, across = d[:2], np.array((d[1], -d[0]))
-            sums = sum(float(((p.reshape(-1, 2) - c[:2]) @ across).sum()) for p, _ in runs)
+            sums = sum(float(((r.points.reshape(-1, 2) - c[:2]) @ across).sum()) for r in runs)
             across = across if sums >= 0 else -across
-            flipped = [(np.stack([(p - c[:2]) @ across, (p - c[:2]) @ along], -1), shut) for p, shut in runs]
+            flipped = [r._replace(points=np.stack([(r.points - c[:2]) @ across, (r.points - c[:2]) @ along], -1)) for r in runs]
             x = np.array((*across, 0.0))
             way = placing.matrix_quaternion(np.column_stack([x, np.cross(d, x), d]))
         else:
             flipped, way = runs, (0., 0., 0., 1.) if d[2] > 0 else (1., 0., 0., 0.)
-        lines = [self._closed(line, what) for line in _lines(flipped, False)]
+        lines = [(self._closed(line, what), r) for line, r in _lines(flipped, False)]
         pieces = _pieces(lines, what, "profile")
-        far = max(float(line.points[:, 0].max()) for line in lines)
+        far = max(float(line.points[:, 0].max()) for line, _ in lines)
         n = _even(_sides(resolution, far, what))
-        look = dict(color=ink if color is None else color, metalness=metalness, roughness=roughness,
+        look = dict(color=ink if color is None else color, opacity=opacity, metalness=metalness, roughness=roughness,
                     casts_shadows=casts_shadows)
         try:
             parts = self._swept(pieces, turn, n, look) if is_expr(turn) else [
@@ -493,6 +526,7 @@ class SolidOfRevolution(Solids):
     def _swept(pieces, angle, n: int, look: dict) -> list:
         from . import outlines
 
+        angle = X.maximum(angle, 0.0)  # below 0 it would be drawn inside out
         half = mul(0.5, angle)
         parts = []
         for piece in pieces:

@@ -141,6 +141,30 @@ def test_a_part_turns_in_the_scenes_directions_however_its_owner_stands(film, pl
         same(f.world("rod", start + k), rod)
 
 
+@pytest.mark.parametrize("by_clip", [False, True])
+def test_a_part_of_a_mirrored_owner_turns_the_way_it_is_told(film, by_clip) -> None:
+    arrow = P.Arrow3D((0, 0, 0), (2, 0, 0), key="arrow").rotate(.7, axis=(0, 1, 1))
+    first = [arrow.animate.scale(-1, about_point=(0, 1, 0))] if by_clip else []
+    if not by_clip:
+        arrow.stretch(-1, 0)
+    f = film(arrow)(*first, P.Rotate(arrow.tip, 1.5, axis=(1, 2, 0), about_point=(1, 1, 1), rate_func=linear))
+    start = 3 + LAST * len(first)
+    M, c = f.world("tip", start)
+    assert np.linalg.det(M) < 0
+    R = turn((1, 2, 0), 1.5)
+    same(f.world("tip", start + LAST), (R @ M, (1, 1, 1) + R @ (c - (1, 1, 1))))
+
+
+def test_a_solid_turned_about_out_may_be_drawn_out_in_depth_after_that(film) -> None:
+    box = P.Box(1, 2, 3, key="it")
+    f = film(box)(P.Rotate(box, 1.), box.animate.stretch(2., 2))
+    M, c = f.world("it", 0)
+    same(f.world("it", 3 + 2 * LAST), (np.diag((1, 1, 2)) @ turn(P.OUT, 1) @ M, c))
+    tilted = P.Box(1, 2, 3)
+    with pytest.raises(NotImplementedError, match="out of the plane"):
+        film(tilted)(P.Rotate(tilted, 1., axis=P.UP), tilted.animate.stretch(2., 2))
+
+
 def test_an_owner_and_its_part_in_one_chain(film) -> None:
     arrow = P.Arrow3D((0, 0, 0), (2, 0, 0), key="arrow")
     act = arrow.animate.rotate(1., axis=P.UP, about_point=P.ORIGIN)

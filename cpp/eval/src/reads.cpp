@@ -998,6 +998,24 @@ std::array<double, 6> box_of(std::uint32_t node, bool anchors, const NodeAt& at,
       }
       continue;
     }
+    if (n.geometry.kind == NodeGeometry::Kind::Mesh || n.geometry.kind == NodeGeometry::Kind::Kernel) {
+      const Mat4& w = in_frame ? in_frame(m) : n.world;
+      // As a trail's: a mesh's own box serves where each output coordinate takes one input coordinate,
+      // and a formula's points always do, whose own box is an enclosure and may be larger.
+      auto one = [&](int j) { return int(w[j] != 0) + int(w[4 + j] != 0) + int(w[8 + j] != 0) <= 1; };
+      const bool own = n.geometry.kind == NodeGeometry::Kind::Mesh && one(0) && one(1) && one(2);
+      if (const auto p = own ? std::nullopt : path(m); p && !p->solid.empty()) {
+        for (std::size_t k = 0; k + 2 < p->solid.size(); k += 3) {
+          const double x = p->solid[k], y = p->solid[k + 1], z = p->solid[k + 2];
+          add(w[0] * x + w[4] * y + w[8] * z + w[12], w[1] * x + w[5] * y + w[9] * z + w[13],
+              w[2] * x + w[6] * y + w[10] * z + w[14]);
+        }
+      } else if (const Bounds b = world_bounds(n.local_bounds, w); !b.empty()) {
+        add(b.min[0], b.min[1], b.min[2]);
+        add(b.max[0], b.max[1], b.max[2]);
+      }
+      continue;
+    }
     if (const auto p = path(m)) {
       const Mat4& w = in_frame ? in_frame(m) : n.world;
       auto put = [&](std::size_t k) {

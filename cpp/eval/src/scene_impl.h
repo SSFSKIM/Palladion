@@ -195,6 +195,7 @@ struct NodePrep {
   NodeGeometry geometry;
   Bounds local_bounds;
   const S::PathData* path_data = nullptr;  // a PathResource's points, for box reads
+  const S::MeshData* mesh = nullptr;       // a mesh Surface's, for box reads
   // A ParametricCurve: sampled at evaluation, at the tolerance its world transform
   // gives (scene.cpp). One that does not vary with time keeps its samplings, one
   // per tolerance, in `samplings`.

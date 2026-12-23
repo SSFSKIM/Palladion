@@ -144,6 +144,34 @@ def crossing(loops: list) -> bool:
     return False
 
 
+def apart(lines: list) -> list:
+    """The lines without those drawn twice (a filled shape and its outline)."""
+    out = []
+    for line in lines:
+        if not any(line.points.shape == o.points.shape and np.allclose(line.points, o.points, atol=1e-9) for o in out):
+            out.append(line)
+    return out
+
+
+def edges(found: list) -> list:
+    """Of the closed lines of filled shapes, `(line, its shape, whether that is filled even-odd)`, those where what is
+    filled, by any of them, ends. No two lines cross."""
+    around = [[j for j, (o, *_) in enumerate(found) if j != i and inside(line.points[0], o.points)]
+              for i, (line, *_) in enumerate(found)]
+    way = [1 if area(line.points) > 0 else -1 for line, *_ in found]
+
+    def filled(shape, lines):
+        mine = [j for j in lines if found[j][1] == shape]
+        return bool(mine) and (len(mine) % 2 == 1 if found[mine[0]][2] else sum(way[j] for j in mine) != 0)
+
+    out = []
+    for i, (line, shape, _) in enumerate(found):
+        others = {found[j][1] for j in around[i]} - {shape}
+        if filled(shape, around[i]) != filled(shape, [*around[i], i]) and not any(filled(k, around[i]) for k in others):
+            out.append(line)
+    return out
+
+
 def nested(lines: list) -> list[list[Line]]:
     """The filled pieces of closed lines: `[outside, hole, hole, ...]` each, material on the left of every line. What lies
     in a hole is a piece of its own."""

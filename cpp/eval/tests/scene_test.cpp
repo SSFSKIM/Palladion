@@ -877,6 +877,46 @@ TEST(SceneEvaluation, ABoxReadOfASubtreeHoldingANodeNotBakedYetIsNaN) {
   EXPECT_TRUE(e->bakes_available(alone, none));
 }
 
+TEST(SceneEvaluation, ABoxReadOfATurnedSurfaceIsTheBoxOfItsPoints) {
+  // A triangle (0,0,0), (1,0,0), (0,1,0) and a formula's sheet over the diagonal, each turned 45 degrees about z in a
+  // group: the box of what is drawn, not of its own box turned.
+  Package s;
+  const double h = std::sin(std::numbers::pi / 8), c = std::cos(std::numbers::pi / 8), r = std::sqrt(0.5);
+  const auto turned = [&] {
+    const auto g = s.group();
+    s.base(g, P::Rotation, constant({0, 0, h, c}));
+    return g;
+  };
+  const auto flat = turned(), formula = turned(), plain = s.group();
+  s.mesh(flat);
+  s.mesh(plain);
+  // (u, u, v): a sheet over the diagonal, which the turn lays along y.
+  s.surface(formula, s.b.param(0), s.b.param(0), s.b.param(1));
+  std::vector<std::vector<std::uint32_t>> boxes;
+  for (std::uint32_t of : {flat, formula, plain}) {
+    boxes.emplace_back();
+    for (std::uint32_t k = 0; k < 6; ++k) {
+      auto rd = std::make_unique<S::ReadT>();
+      rd->node = of;
+      rd->channel = S::ReadChannel::PointsBox;
+      rd->component = k;
+      s.pkg->composition->reads.push_back(std::move(rd));
+      boxes.back().push_back(s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1)).id);
+    }
+    const auto low = s.group(), high = s.group();
+    s.base(low, P::Translation, expr({boxes.back()[0], boxes.back()[1], boxes.back()[2]}));
+    s.base(high, P::Translation, expr({boxes.back()[3], boxes.back()[4], boxes.back()[5]}));
+  }
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const EvaluatedScene sc = e->evaluate(0);
+  const double want[3][6] = {{-r, 0, 0, r, r, 0}, {0, 0, 0, 0, 2 * r, 2}, {0, 0, 0, 1, 1, 0}};
+  for (std::size_t n = 0; n < 3; ++n)
+    for (std::size_t k = 0; k < 6; ++k) EXPECT_NEAR(sc.reads[6 * n + k], want[n][k], 1e-12) << n << " " << k;
+}
+
 TEST(SceneEvaluation, AFullyBakedPackageEvaluatesAloneAsWithoutTheDeferringOption) {
   // A turn of (0, 0, sqrt(1 - t), 1), NaN past t = 1 s, which the rotation rule makes
   // the identity, and a spring, baked: with the option, the same values and bytes.

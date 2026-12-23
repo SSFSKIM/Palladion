@@ -459,6 +459,9 @@ class Change:
     # A recorded absolute target at full eased progress. Unlike the
     # interpolant, it doesn't require a known outgoing value at the cut.
     destination: tuple | None = None
+    # A turn written on `rotation` that is about OUT, of a node that lies untilted in untilted owners: it leaves the node
+    # untilted, so what a tilt would refuse may come after it.
+    level: bool = False
 
 
 TRANSFORM = frozenset(("translation", "angle", "rotation", "scale"))

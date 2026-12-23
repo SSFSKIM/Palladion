@@ -86,6 +86,22 @@ def test_shapes_side_by_side_and_one_within_the_hole_of_another() -> None:
     assert volume(m) == pytest.approx(math.pi * 3 + math.pi / 4 + 1, rel=2e-3)
 
 
+def test_what_lies_on_a_filled_shape_makes_no_hole_in_it() -> None:
+    square, dot, eye = P.Square(4), P.Circle(1), P.Annulus(.2, .5)
+    for shown, area in ((P.Group(square, dot), 16), (P.Group(square, square.copy()), 16), (P.Group(dot, square, eye), 16),
+                        (P.Group(P.Annulus(1.5, 2), eye), math.pi * (4 - 2.25 + .25 - .04))):
+        m = P.Extrusion(shown, .5)
+        check(m)
+        assert volume(m) == pytest.approx(area * .5, rel=2e-3)
+
+
+def test_a_line_within_a_line_is_a_hole_only_where_the_shape_is_drawn_with_one() -> None:
+    def rings(*halves):
+        return P.Polygram(*([(r, r, 0), (-r, r, 0), (-r, -r, 0), (r, -r, 0)][::1 if r > 0 else -1] for r in halves))
+    for halves, area in (((2, -1), 12), ((2, 1), 16), ((2, 1, -.5), 16), ((2, -1, .5), 13), ((-2, 1, -.5), 13)):
+        assert volume(P.Extrusion(rings(*halves), 1)) == pytest.approx(area), halves
+
+
 def test_a_depth_that_follows_a_value_stretches_it_up_from_its_plane() -> None:
     t = P.ValueTracker(2)
     m = P.Extrusion(P.Square(1), t.value)

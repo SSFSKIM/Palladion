@@ -125,6 +125,23 @@ def test_like_solids_share_a_mesh():
     scene.wait(1)
 
 
+def test_what_shows_its_far_side_draws_it():
+    ball = P.Sphere()
+    assert not ball.node.double_sided and not P.Sphere(opacity=1).node.double_sided and P.Sphere(opacity=0.5).node.double_sided
+    assert not ball.set_opacity(1).node.double_sided and ball.set_opacity(0.4).node.double_sided
+    for make in (lambda: P.Sphere(), lambda: P.Arrow3D(), lambda: P.SolidOfRevolution([(1, 0), (2, 0), (1, 1), (1, 0)])):
+        faded, seen, wire = make(), make(), P.Scene()
+        wire.add(faded, seen)
+        wire.play(P.FadeOut(faded), seen.animate.set_opacity(0.5))
+        wire.to_wire()
+        assert not any(m.node.double_sided for m in faded.get_family() if hasattr(m.node, "double_sided"))
+        assert all(m.node.double_sided for m in seen.get_family() if hasattr(m.node, "double_sided"))
+    t = P.ValueTracker(1)
+    for angle in (1, t.value):
+        glass = P.SolidOfRevolution([(1, 0), (2, 0), (1, 1), (1, 0)], angle=angle, opacity=0.3)
+        assert all(m.node.opacity == 0.3 and m.node.double_sided for m in glass.submobjects)
+
+
 def test_an_unchanging_surface_answers_and_a_changing_one_says_how():
     dish = P.ParametricSurface(lambda u, v: (u, v, u * u + v * v), u_range=(-1, 1), v_range=(-1, 1)).shift((0, 0, 1))
     assert np.allclose(dish.get_center(), (0, 0, 2)) and dish.depth == pytest.approx(2)

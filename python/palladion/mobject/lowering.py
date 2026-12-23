@@ -363,8 +363,8 @@ def member_frame(node, captured: bool, what: str, subject, *, turns: bool = Fals
         for n in chain:
             if not even(n):
                 raise NotImplementedError(
-                    f"{what} turns {subject!r}, drawn inside {getattr(n, _owner_attr())!r}, which is stretched unevenly "
-                    "or mirrored: through its transform the turn is a shear, which the member's node cannot hold; "
+                    f"{what} turns {subject!r}, drawn inside {getattr(n, _owner_attr())!r}, which is stretched "
+                    "unevenly: through its transform the turn is a shear, which the member's node cannot hold; "
                     "animate the owner, or turn the member before the timeline")
     elif turns:
         for n in chain:
