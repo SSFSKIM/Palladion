@@ -81,7 +81,7 @@ TEST(StripRule, ItLeansToStripsAsSoonAsAPictureSpeaksForThem) {
     EXPECT_FALSE(few.rule.leans());
 }
 
-// Four of six strips at 1080p cost 81 to 91% of a whole picture.
+// Four of six strips of 1,080 rows cost 88% of a whole picture.
 TEST(StripRule, TheLimitIsTheCallers) {
     for (const uint32_t under : {7u, 9u}) {
         StripRule<uint32_t> rule(1920, 1080, {192, 192, 192, 192, 160, 152}, 8, under);

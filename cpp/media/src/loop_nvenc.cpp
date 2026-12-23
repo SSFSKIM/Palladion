@@ -217,7 +217,7 @@ struct StripCut {
     uint32_t count, under;
 };
 constexpr StripCut stripCut(uint32_t height) {
-    return height >= kSplitFrom ? StripCut{8, 7} : height >= 1080 ? StripCut{6, 9} : StripCut{0, 0};
+    return height >= kSplitFrom ? StripCut{8, 7} : height >= 1080 ? StripCut{8, 9} : StripCut{0, 0};
 }
 
 // Their heights from the top down: whole rows of 32, the taller ones first and the last one to the picture's end.
