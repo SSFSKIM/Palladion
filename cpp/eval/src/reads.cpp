@@ -352,6 +352,24 @@ std::uint32_t read_components(S::ReadChannel channel, S::PropertyId property) {
   }
 }
 
+std::vector<std::uint32_t> instant_inputs(const Graph& graph, std::span<const NodeFacts> facts, std::span<const std::uint32_t> roots) {
+  std::vector<std::uint32_t> out, stack(roots.begin(), roots.end());
+  NodeMarks seen(graph.nodes.size());
+  while (!stack.empty()) {
+    const std::uint32_t x = stack.back();
+    stack.pop_back();
+    if (x >= graph.nodes.size() || !seen.mark(x)) continue;
+    const NodeFacts& f = facts[x];
+    if (!f.has_time && !f.has_read) continue;
+    if (!f.free && !f.params)
+      out.push_back(x);
+    else
+      for (std::uint32_t o : graph.nodes[x].operands()) stack.push_back(o);
+  }
+  std::sort(out.begin(), out.end());
+  return out;
+}
+
 std::vector<char> reading_nodes(const Graph& graph) {
   std::vector<char> out(graph.nodes.size(), 0);
   for (std::size_t i = 0; i < out.size(); ++i) {

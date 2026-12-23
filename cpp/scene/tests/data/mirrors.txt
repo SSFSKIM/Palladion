@@ -35,6 +35,8 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # State::run), and one it does not runs as it did, so the memo's key and value stand; the narrowing keys a held path
 # by that same key once it holds (Writer::identity_of).
 # D2 read (#811, schema 40): both also give the box a gradient lies in, which the memo and the worker carry.
-run_geometry	b698ae2172d55e796616bcd3951994e6
+# N1 D2 read (c12/n1-curve-key): a curve's kept sampling is found by what its expressions make of the reads and the time,
+# and a surface's bounds take the reads it has; what the step writes is the same, from the same inputs.
+run_geometry	e40da7b50c10f0ec74fff565d458548a
 run_step's geometry case	5bc637ad3a3ace8c49d2ee3a082cc9d2
 warp	4f932bc16783ca59422dd96c69fcdee8

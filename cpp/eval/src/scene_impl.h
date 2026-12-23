@@ -239,10 +239,13 @@ struct NodePrep {
   };
   std::shared_ptr<Samplings> samplings;
   bool clipped_curve = false;  // drawn cut to the box about the view (drawn_path; scene.cpp clips_curve)
-  // One that varies by what it reads alone (no Time leaf of its own; time through a
-  // read arrives as the read's value) keeps its latest sampling with the values it
-  // was sampled from: the values of `curve_reads` (the Read leaves its expressions
-  // reach, those that make it vary) and the tolerance exponent.
+  // One that varies keeps its latest sampling with the values it was sampled from: those
+  // of `curve_inputs`, the largest parts of its expressions that an instant settles (no
+  // parameter and no loop's leaf in them: a table read at the time, a tracker's value, a
+  // ramp of either), with their enclosures, and the tolerance exponent. Everything else in
+  // the expressions is the same at every instant, and what is above those parts takes
+  // nothing of the instant but them (instant_inputs, reads.h). One whose parameter meets
+  // the time itself is another curve at every instant, and takes no slot.
   // Those are all sample_curve reads: the world transform reaches it only through
   // the tolerance exponent (anything else of the world that sampling comes to read
   // goes in the key, or the curve takes no slot). An instant whose values are the
@@ -253,12 +256,12 @@ struct NodePrep {
   // the store, never the sampling, so instants on several threads sample in parallel;
   // with different values they may replace each other's entry (time only: each gets
   // its own values' sampling).
-  // "No Time leaf" is validate's has_time over the whole expression (reads as leaves).
-  std::vector<std::uint32_t> curve_reads;
+  std::shared_ptr<const Program> curve_inputs;
+  std::vector<std::uint32_t> curve_reads;  // the Read leaves they reach
   struct LastSampling {
     std::mutex mutex;
     int exponent = 0;
-    std::vector<double> values;  // curve_reads' values
+    std::vector<double> values;  // curve_inputs' values, then their enclosures (scene.cpp input_values)
     Sampling sampling;           // no path until the first
   };
   std::shared_ptr<LastSampling> last;
@@ -268,6 +271,7 @@ struct NodePrep {
   bool expr_path_time = false;  // its points read time, themselves or through a read (K1.e)
   // A ParametricSurface: its kernel, and its points over (u, v) for its bounds.
   std::shared_ptr<const Program> surface;
+  std::vector<std::uint32_t> surface_reads;  // the Read leaves its expressions reach
   bool surface_varies = false;
   bool surface_time = false;  // it reads time, itself or through a read (K1.e)
   KernelInfo kernel;
@@ -1120,7 +1124,7 @@ RebaseDecision decide_rebase(const RebaseInput& in);
 /// `a` (affine2's order) composed with T(q0), in double.
 std::array<double, 6> rebased_affine(const std::array<double, 6>& a, const std::array<double, 2>& q0);
 
-/// Whether a ParametricCurve that varies by its reads alone takes its last sampling
+/// Whether a ParametricCurve that varies takes its last sampling
 /// again when the values it was sampled from are the same bits (NodePrep::LastSampling,
 /// on by default), or samples at every instant, as before it. The same bytes either
 /// way; for tests (curve_reuse_test.cpp's cost row), which time the two.

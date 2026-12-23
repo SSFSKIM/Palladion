@@ -148,6 +148,10 @@ std::vector<ReadSource> read_sources(const schema::Composition& composition, con
 /// the graph, only what holds one is walked: for a caller that asks of every expression of a package.
 std::vector<std::uint32_t> reads_of(const Graph& graph, std::span<const std::uint32_t> roots,
                                     std::span<const char> reading = {});
+/// The largest parts of an expression that an instant settles: each reads the time or another node, and has no parameter
+/// and no loop's leaf in it, so it is one number at an instant, and the rest of the expression takes the instant through
+/// them alone (sorted, unique). `facts`: the graph's (validate).
+std::vector<std::uint32_t> instant_inputs(const Graph& graph, std::span<const NodeFacts> facts, std::span<const std::uint32_t> roots);
 /// Per node of the graph, whether it is a Read or reaches one.
 std::vector<char> reading_nodes(const Graph& graph);
 

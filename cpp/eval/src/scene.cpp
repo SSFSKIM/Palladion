@@ -203,11 +203,36 @@ bool clips_curve(const NodePrep& p) {
 
 // ------------------------------------------------------------------ curves
 
-/// An enclosure of a parametric surface over its whole domain, by the interval evaluator.
+/// A scene's read values as a program's box takes them, those of `named` alone: a scene can have thousands, and the
+/// program reads a few. The thread's own, until it asks again.
+std::span<const Interval> read_points(std::span<const double> reads, std::span<const std::uint32_t> named) {
+  thread_local std::vector<Interval> out;
+  if (out.size() < reads.size()) out.resize(reads.size());
+  for (std::uint32_t r : named) out[r] = Interval::point(reads[r]);
+  return std::span<const Interval>(out).first(reads.size());
+}
+
+/// What a curve's sampling takes of an instant (NodePrep::curve_inputs): each input's value and its enclosure, which the
+/// sampler's certificates are made from and which can differ where the value does not.
+void input_values(const Program& inputs, double seconds, std::span<const double> reads, std::span<const std::uint32_t> named,
+                  std::vector<double>& out) {
+  const std::size_t n = inputs.output_count();
+  out.resize(6 * n);
+  inputs.evaluate(Point{seconds, {}, reads}, std::span(out).first(n));
+  thread_local std::vector<IntervalDual> boxes;
+  boxes.resize(n);
+  inputs.evaluate(Box{Interval::point(seconds), {}, read_points(reads, named)}, std::span<IntervalDual>(boxes));
+  double* to = out.data() + n;
+  for (const IntervalDual& b : boxes) {
+    *to++ = b.v.lo, *to++ = b.v.hi, *to++ = b.d.lo, *to++ = b.d.hi;
+    *to++ = double(b.v.may_jump | b.v.may_be_nan << 1 | b.d.may_jump << 2 | b.d.may_be_nan << 3);
+  }
+}
+
+/// An enclosure of a parametric surface over its whole domain, by the interval evaluator. `named`: the reads it has.
 Bounds surface_bounds(const Program& surface, const KernelInfo& k, double seconds,
-                      std::span<const double> reads = {}) {
-  std::vector<Interval> rd;
-  for (double v : reads) rd.push_back(Interval::point(v));
+                      std::span<const double> reads = {}, std::span<const std::uint32_t> named = {}) {
+  const std::span<const Interval> rd = read_points(reads, named);
   const Interval params[2] = {Interval::of(std::min(k.domain[0], k.domain[1]), std::max(k.domain[0], k.domain[1])),
                               Interval::of(std::min(k.domain[2], k.domain[3]), std::max(k.domain[2], k.domain[3]))};
   Interval xyz[3];
@@ -317,12 +342,6 @@ class Preparer {
     if (!through_) return true;
     for (std::uint32_t o : outputs)
       if (o < through_->size() && (*through_)[o].has_time) return true;
-    return false;
-  }
-  /// Whether the value has a Time leaf of its own (time through a read is the read's value).
-  bool own_time(std::span<const std::uint32_t> outputs) const {
-    for (std::uint32_t o : outputs)
-      if (o < facts_.size() && facts_[o].has_time) return true;
     return false;
   }
   bool reads(std::span<const std::uint32_t> outputs) const {
@@ -1097,10 +1116,11 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
       p.curve_time = timed(outputs);
       if (!p.curve_varies) {
         p.samplings = std::make_shared<NodePrep::Samplings>();
-      } else if (!own_time(outputs)) {
-        // It varies by its reads alone: what it reads through a read (time
-        // included) reaches its sampling as the read's value, which the slot keeps.
-        p.curve_reads = reads_of(e_.graph, outputs);
+      } else if (const auto inputs = instant_inputs(e_.graph, facts_, outputs);
+                 std::ranges::none_of(inputs, [&](std::uint32_t x) { return e_.graph.nodes[x].op == ExprOp::Time; })) {
+        p.curve_inputs = compile(inputs, 0, [&] { return name + "'s curve"; }, std::int32_t(i));
+        if (!p.curve_inputs) return false;
+        p.curve_reads = reads_of(e_.graph, inputs);
         p.last = std::make_shared<NodePrep::LastSampling>();
       }
       p.geometry.kind = NodeGeometry::Kind::Path;
@@ -1300,6 +1320,7 @@ bool Preparer::surface(std::uint32_t i, const S::ParametricSurface& s) {
   if (!p.surface) return false;
   p.surface_varies = varies(outputs);
   p.surface_time = timed(outputs);
+  p.surface_reads = reads_of(e_.graph, outputs);
 
   std::vector<std::uint32_t> renumbered;
   KernelInfo& k = p.kernel;
@@ -2513,15 +2534,13 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
     curve_seconds = seconds;
     curve_reads = scene.reads;
     if (p.last && g_curve_reuse.load(std::memory_order_relaxed)) {
-      // Reused when what it read and the exponent are the same bits as the slot's; else
-      // sampled outside the lock and put in the slot.
+      // Reused when what it takes of the instant and the exponent are the same bits as the slot's;
+      // else sampled outside the lock and put in the slot.
+      thread_local std::vector<double> values;
+      input_values(*p.curve_inputs, seconds, scene.reads, p.curve_reads, values);
       auto same = [&](const NodePrep::LastSampling& last) {
-        if (!last.sampling.path || last.exponent != exponent) return false;
-        auto bits = [](double v) { return std::bit_cast<std::uint64_t>(v); };
-        const std::size_t r = p.curve_reads.size();
-        for (std::size_t k = 0; k < r; ++k)
-          if (bits(last.values[k]) != bits(scene.reads[p.curve_reads[k]])) return false;
-        return true;
+        return last.sampling.path && last.exponent == exponent &&
+               std::memcmp(last.values.data(), values.data(), values.size() * sizeof(double)) == 0;
       };
       NodePrep::Sampling sampling;
       {
@@ -2530,12 +2549,9 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
       }
       if (!sampling.path) {
         sample(seconds, scene.reads, sampling);
-        std::vector<double> values;
-        values.reserve(p.curve_reads.size());
-        for (std::uint32_t r : p.curve_reads) values.push_back(scene.reads[r]);
         std::lock_guard lock(p.last->mutex);
         p.last->exponent = exponent;
-        p.last->values = std::move(values);
+        p.last->values = values;
         p.last->sampling = sampling;
       }
       local_bounds = sampling.bounds;
@@ -2559,7 +2575,7 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
     }
     curve_tolerance_used = tolerance;
   } else if (p.surface_varies) {
-    local_bounds = surface_bounds(*p.surface, p.kernel, seconds, scene.reads);
+    local_bounds = surface_bounds(*p.surface, p.kernel, seconds, scene.reads, p.surface_reads);
   } else if (p.expr_path.per_instant) {  // C3 AD6: its points now, its live reads taken (run_step)
     n.geometry.path = points ? *points : realize_expr_path(p.expr_path, seconds, scene.reads);
     local_bounds = points ? *box : path_bounds(*n.geometry.path);
