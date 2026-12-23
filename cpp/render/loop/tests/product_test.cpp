@@ -532,7 +532,10 @@ struct EngineTestPeer {
     auto& dev = w.td->device();
     Engine::ProductProbe hooks;
     hooks.before = [](Key) {};
-    hooks.after = [](auto&&...) {};
+    unsigned asked = 0, read = 0;  // the first instantiation's answers; the timed ones after it are not counted
+    hooks.after = [&](Key, std::uint64_t, const graph::Resolution& r, auto&&...) {
+      ++asked, read += r.answer == graph::Answer::Read;
+    };
     hooks.posted = [](const Event&) {};
     EngineOptions options;
     Engine e(dev, options, &hooks);
@@ -571,10 +574,8 @@ struct EngineTestPeer {
       Event answer;
       if (!e.takePosted(answer) || answer.kind != Event::Kind::Instantiated) throw std::runtime_error("no answer");
       if (!answer.text.empty() || answer.answer != Answer::Granted) throw std::runtime_error("refused: " + answer.text);
-      const auto& units = e.atts_.at(work.att)->rounds.back()->units;
-      std::size_t passes = 0;
-      for (const auto& u : units) passes += u.graph.passes.size();
-      if (units.size() != 1 || passes != (held ? 2 : n + 2)) throw std::runtime_error("not the answers this row is of");
+      if (!i && (asked != n || read != (held ? n : 0))) throw std::runtime_error("not the answers this row is of");
+      if (!i) hooks.after = [](auto&&...) {};
       if (i) us.push_back(std::chrono::duration<double, std::micro>(t1 - t0).count());
     }
     std::vector<Effect> tail;
