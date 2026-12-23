@@ -10,34 +10,13 @@ import pytest
 
 import palladion as P
 from palladion import DOWN, LEFT, RIGHT, UP, Do, Sequential, Wait
-from palladion.animation.tests.golden import Evaluated, _hex, paint_key
+from palladion.animation.tests.golden import Evaluated, _hex, look, paint_key
 from palladion.animation.updaters import UpdaterRefused
 from palladion.ir.diagnostics import DiagnosticError
 
 
 def film(pld_ir, tmp_path, scene, name="film"):
     return Evaluated(pld_ir.exe, scene, tmp_path, name)
-
-
-def look(ev, frame) -> list:
-    """What `frame` shows from the back to the front: each shape's box, and its paint where it has its own."""
-    at, kids, out = ev.frames[frame], {}, []
-    for k, n in enumerate(ev.nodes):
-        kids.setdefault(n["parent"], []).append((k, n))
-
-    def walk(parent):
-        shown = [(k, n, at[str(n["id"])]) for k, n in kids.get(parent, ()) if at.get(str(n["id"]), {}).get("visible")]
-        for k, n, e in sorted(shown, key=lambda x: paint_key(x[2])):
-            if e.get("geometry", {}).get("kind") in ("Path", "PathResource") and len(points := ev.points_of(e)):
-                p, alpha = {key: _hex(v) for key, v in e["properties"].items()}, float.fromhex(e["opacity"])
-                paint = () if n["type_name"] == "Morph" else (
-                    *p["fill_color"], p["fill_opacity"][0] * alpha, *p["stroke_color"], p["stroke_opacity"][0] * alpha,
-                    p["stroke_width"][0])
-                out.append(((*points[:, :2].min(0), *points[:, :2].max(0)), paint))
-            walk(k)
-
-    walk(0)
-    return out
 
 
 def same(one, other) -> None:
@@ -111,6 +90,30 @@ def test_an_edit_at_a_line_is_what_it_is_before_the_film(kind, edit, pld_ir, tmp
     same(look(film(pld_ir, tmp_path, s), 1), look(line, 1))  # nothing of it shows before the line
     if reads:
         np.testing.assert_allclose(*reads, atol=1e-6)
+
+
+def test_what_a_line_hides_stays_hidden_until_a_line_shows_it(pld_ir, tmp_path):
+    s = P.Scene(fps=10)
+    x, v = P.Square(1, fill_opacity=1), P.ValueTracker(0)
+    s.play(P.FadeIn(x, run_time=.1))
+    x.visible = False
+    s.wait(.1)
+    x.rotate(.5).stretch(2, 0)  # drawn anew
+    s.wait(.1)
+    s.play(P.Transform(x, P.Circle(fill_opacity=1), run_time=.1))
+    x.visible = True
+    s.wait(.1)
+    s.play(P.FadeOut(x, run_time=.1))
+    x.visible = False
+    x.visible = True  # it is off the stage
+    s.wait(.1)
+    s.play(P.FadeIn(x, run_time=.1))
+    x.visible = v.live.get_value() < .5
+    s.play(v.animate(run_time=.2, rate_func=P.linear).set_value(1))
+    s.wait(.1)
+    ev = film(pld_ir, tmp_path, s)
+    assert [bool(look(ev, f)) for f in range(11)] == [
+        True, False, False, False, True, True, False, True, True, False, False]
 
 
 def test_a_line_reads_what_the_film_alone_knows(pld_ir, tmp_path):
@@ -371,6 +374,21 @@ def test_what_follows_a_group_follows_the_members_it_has_then(pld_ir, tmp_path):
     s.wait()
     with pytest.raises(DiagnosticError, match=r"the shape of <SurroundingRectangle> follows its box.*visible = False"):
         g.add(P.Dot())
+
+
+def test_a_line_draws_each_member_of_a_group_anew_in_its_own_place(pld_ir, tmp_path):
+    s = P.Scene(fps=10)
+    a, b, c = P.Square(1, key="a"), P.Square(1.2, key="b"), P.Square(1.4, key="c")
+    s.add(a, b, c)
+    s.wait(.1)
+    P.VGroup(a, c).rotate(.5).stretch(2, 0)
+    s.wait(.1)
+    a.set_z_index(1)
+    s.wait(.1)
+    ev = film(pld_ir, tmp_path, s)
+    wide = [[round(float(x1 - x0), 2) for (x0, _, x1, _), _ in look(ev, f)] for f in range(3)]
+    assert wide[0] == [1., 1.2, 1.4] and wide[1][1] == 1.2 and wide[1][0] < wide[1][2]
+    assert wide[2] == [wide[1][1], wide[1][2], wide[1][0]]
 
 
 def test_the_members_of_an_object_drawn_as_one_are_refused_by_name():

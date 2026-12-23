@@ -3,13 +3,15 @@ what comes back lies under whatever lay over it when it left and is still there;
 takes its place; and the words that move a thing, before the film or at any moment of it."""
 
 import random
+import warnings
 
 import pytest
 
 import palladion as P
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.three_d import ParametricSurface
 
-from .golden import Evaluated, Owned, paint_key
+from .golden import Evaluated, Owned, look, paint_key
 
 
 def shape(key, **kw):
@@ -72,6 +74,18 @@ def test_what_replaced_it_counts_as_what_lay_over_it(pld_ir, tmp_path):
     s.wait(.2)
     ev = film(pld_ir, tmp_path, s)
     assert seen(ev, 15) == "morph.morph" and seen(ev, 41) == "a new c"
+
+
+@pytest.mark.parametrize("change", [P.FadeTransform, P.TransformMatchingShapes])
+def test_what_fades_into_anothers_place_lies_there(change, pld_ir, tmp_path):
+    s = P.Scene(fps=10)
+    a, b, new, late = (shape(k) for k in ("a", "b", "new", "late"))
+    s.add(a, b)
+    s.play(change(a, new))
+    s.play(P.FadeIn(late))
+    s.wait(.2)
+    ev = film(pld_ir, tmp_path, s)
+    assert seen(ev, 5).split()[-1] == "b" and seen(ev, 21) == "new b late"
 
 
 def test_overlapping_branches_and_a_spoken_word_are_ordered_by_their_times(pld_ir, tmp_path):
@@ -213,6 +227,59 @@ def test_what_takes_a_place_has_its_z_index(pld_ir, tmp_path):
     s.wait(.2)
     ev = film(pld_ir, tmp_path, s)
     assert [seen(ev, f) for f in (5, 12, 21)] == ["c m.morph", "c n.morph", "d c"]  # d has said its own
+
+
+def test_a_z_index_after_a_transform_that_drew_several_parts_together(pld_ir, tmp_path):
+    def scene(say):
+        s = P.Scene(fps=10)
+        g = P.VGroup(P.Square(.5).shift(P.LEFT), P.Square(.5).shift(P.RIGHT))
+        s.add(g, P.Square(4, fill_opacity=1))
+        s.play(P.Transform(g, P.VGroup(P.Circle(.2).shift(P.LEFT), P.Circle(.2).shift(P.RIGHT)), run_time=.2))
+        say(s, g)
+        s.wait(.2)
+        return s
+
+    for say in (lambda s, g: g.set_z_index(1), lambda s, g: s.bring_to_front(g)):
+        ev = film(pld_ir, tmp_path, scene(say))
+        wide = [[round(float(box[2] - box[0]), 1) for box, _ in look(ev, f)] for f in (1, 3)]
+        assert wide == [[.4, .4, 4.], [4., .4, .4]] or wide == [[.5, .5, 4.], [4., .4, .4]]
+    with pytest.raises(DiagnosticError, match="ReplacementTransform there"):
+        scene(lambda s, g: g[0].set_z_index(1)).to_wire()
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_a_z_index_of_a_part_that_would_pass_what_is_outside_is_said(late):
+    from palladion.timeline.presence import PartOrderWarning
+
+    def said(say):
+        s = P.Scene(fps=10)
+        ax = P.Axes(x_range=(-2, 2), y_range=(-1, 1), x_length=4, y_length=2)
+        s.add(ax, curve := ax.plot(lambda v: v * v / 4))
+        if late:
+            s.wait(.1)
+        say(ax, curve)
+        s.wait(.1)
+        with warnings.catch_warnings(record=True) as got:
+            warnings.simplefilter("always")
+            s.to_wire()
+        return [w for w in got if w.category is PartOrderWarning]
+
+    [w] = said(lambda ax, curve: ax.x_axis.set_z_index(5))
+    assert "`x.set_z_index(5)`, x being the Axes" in str(w.message) and w.filename == __file__
+    assert not said(lambda ax, curve: ax.set_z_index(5)) and not said(lambda ax, curve: curve.set_z_index(-1))
+
+
+def test_the_foreground_reads_as_the_line_left_it():
+    s = P.Scene()
+    a, b = P.Square(), P.Square()
+    s.add(a, b)
+    s.wait()
+    s.add_foreground_mobjects(a)
+    assert s.foreground_mobjects == [a]
+    s.play(P.Do(s.add_foreground_mobjects, b))
+    assert s.foreground_mobjects == [a, b]
+    s.remove_foreground_mobjects(a)
+    assert s.foreground_mobjects == [b]
 
 
 def test_order_words_are_refused_on_solids():

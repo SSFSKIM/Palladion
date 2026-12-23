@@ -544,3 +544,24 @@ def compare(case: dict, pld_ir: str, tmp: Path, *, tol: float = TOL, extra: dict
             if m[7] > 0:
                 np.testing.assert_allclose(g[8], m[8], rtol=0, atol=tol, err_msg=f"{at}: stroke width")
     return ev, [u.node.key for u in units]
+
+
+def look(ev, frame) -> list:
+    """What `frame` shows from the back to the front: each shape's box, and its paint where it has its own."""
+    at, kids, out = ev.frames[frame], {}, []
+    for k, n in enumerate(ev.nodes):
+        kids.setdefault(n["parent"], []).append((k, n))
+
+    def walk(parent):
+        shown = [(k, n, at[str(n["id"])]) for k, n in kids.get(parent, ()) if at.get(str(n["id"]), {}).get("visible")]
+        for k, n, e in sorted(shown, key=lambda x: paint_key(x[2])):
+            if e.get("geometry", {}).get("kind") in ("Path", "PathResource") and len(points := ev.points_of(e)):
+                p, alpha = {key: _hex(v) for key, v in e["properties"].items()}, float.fromhex(e["opacity"])
+                paint = () if n["type_name"] == "Morph" else (
+                    *p["fill_color"], p["fill_opacity"][0] * alpha, *p["stroke_color"], p["stroke_opacity"][0] * alpha,
+                    p["stroke_width"][0])
+                out.append(((*points[:, :2].min(0), *points[:, :2].max(0)), paint))
+            walk(k)
+
+    walk(0)
+    return out
