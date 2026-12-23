@@ -367,6 +367,40 @@ TEST(Turns, ALongJobInTheOtherLaneIsNoEdit) {
   q.end("lint");
 }
 
+// An edit's text that waits for the lane's workers is as much of an edit as one that has them.
+TEST(Turns, AnEditThatWaitsInTheOtherLaneIsOneToo) {
+  Queue q({.quiet = 0ms, .grace = 0ms, .bound = kNever, .work = 200ms});
+  q.do_at_once(kMaster, "chunk", "a1");
+  q.ask(kOther, "text", "lint");
+  q.ask(kOther + 1, "text", "another");
+  q.wait_started("lint");
+  q.wait_started("another");
+  std::this_thread::sleep_for(210ms);
+  const auto asked = pd::SteadyClock::now();
+  EXPECT_EQ(q.ask(kEditor, "text", "t1"), 2u);
+  q.end("a2");
+  q.ask(kMaster, "chunk", "a2");
+  q.wait_done("a2");
+  EXPECT_GE(q.started_at("a2") - asked, 200ms);
+  for (const char* n : {"lint", "another", "t1"}) q.end(n);
+}
+
+// The moment between two jobs of a lane, when no worker has work, is not the shutdown's.
+TEST(Turns, AJobAloneWaitsForWhatIsQueuedBeforeIt) {
+  for (int i = 0; i < 40; ++i) {
+    Queue q({});
+    q.ask(kEditor, "edit", "e1");
+    q.wait_started("e1");
+    q.end("e2");
+    q.ask(kOther, "edit", "e2");
+    q.end("down");
+    q.ask(4, "alone", "down");
+    q.end("e1");
+    q.wait_done("down");
+    EXPECT_EQ(q.order(), (Order{"e1", "e2", "down"}));
+  }
+}
+
 // The daemon's shutdown: after what is not patient, before what is.
 TEST(Turns, AJobAloneGoesBeforeTheChunksThatWait) {
   Queue q({.quiet = kNever, .grace = 0ms, .bound = kNever});

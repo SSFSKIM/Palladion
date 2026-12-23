@@ -43,7 +43,7 @@ void register_builtin_jobs(JobRegistry& registry, bool test_jobs) {
   register_measure_job(registry);
 
   // Stops the daemon once its reply is sent. Lane::Alone, so it runs after the jobs ahead of
-  // it in every lane; the connections of jobs queued behind it are closed, and their
+  // it in every lane, patient ones aside; the connections of the jobs still queued are closed, and their
   // clients find the daemon gone and start it again. Never replayed: a client that loses
   // the daemon while it runs has what it asked for.
   registry.add("shutdown", Replay::No, any_payload, [](const JobRequest&) {
