@@ -366,6 +366,11 @@ def laid_out_path(node: Path) -> tuple:
     return (node.verbs, node.points) if kept is None or "path" not in kept else kept["path"]
 
 
+def changed_by_plays(node: Node) -> bool:
+    """Whether, in the script's copy of `node`, a play has moved or scaled it since it was laid out."""
+    return _BEFORE_PLAYS in vars(node)
+
+
 def forget_plays(node: Node) -> None:
     """An author's copy is laid out as it stands."""
     vars(node).pop(_BEFORE_PLAYS, None)

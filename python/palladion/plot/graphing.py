@@ -77,6 +77,7 @@ from palladion.geometry.line import DashedLine
 from palladion.mobject import VGroup, VMobject
 from palladion.mobject import manim_math as mm
 from palladion.mobject.frame import add, mul
+from palladion.mobject.in_frame import keeps_with_it
 from palladion.mobject.values import fold, pack, split_constant
 from palladion.theme.colors import BLACK, BLUE, GREEN, PURE_YELLOW, WHITE, Color
 from palladion.theme.constants import DOWN, MED_SMALL_BUFF, PI, RIGHT, UP
@@ -847,6 +848,7 @@ def _partition(graph, bounded, x_range, dx, count):
     return [a, *(a + i * step for i in range(1, n)), b], True
 
 
+@keeps_with_it
 class GraphMethods:
     """`CoordinateSystem`'s graphing (Manim's), on a system with `c2p`, `p2c` and axes."""
 

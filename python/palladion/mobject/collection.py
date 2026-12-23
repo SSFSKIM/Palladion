@@ -23,6 +23,7 @@ from __future__ import annotations
 from collections.abc import Hashable, Iterable, Mapping
 
 from .handle import Mobject
+from .in_frame import goes_with
 from .vector import VectorFamily
 from .vmobject import VMobject
 
@@ -168,6 +169,7 @@ class CurvesAsSubmobjects(VGroup):
             part._set_points(tup)
             part.match_style(vmobject)
             self.add(part)
+        goes_with(self, vmobject)
 
     def point_from_proportion(self, alpha: float):
         """The point at proportion `alpha` of the parts' total arc length."""

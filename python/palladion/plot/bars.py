@@ -37,6 +37,7 @@ from palladion.geometry import Polygon
 from palladion.mobject import VGroup
 from palladion.mobject import manim_math as mm
 from palladion.mobject.handle import is_taken
+from palladion.mobject.in_frame import keeps_with_it
 from palladion.mobject.placement import OWN_READS_LIVE
 from palladion.mobject.values import fold
 from palladion.tex.matrix import KeyedGroup
@@ -217,6 +218,7 @@ def bar_range(values, at=None, *, trim: float = 0.) -> BarRange:
 
 
 # -- the bars ----------------------------------------------------------------------------
+@keeps_with_it
 class Bars(KeyedGroup):
     """Bars on axes, made by `ax.plot_bars`.
 

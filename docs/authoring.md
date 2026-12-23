@@ -186,7 +186,7 @@ P.run(scene)
 Add the rates 3 and 4, and draw the curves only to `set_value(.6)`: three names now stand past the ends of their curves, and the last, whose end is too close to its neighbour's, further back.
 
 - A label stands near the end of its curve, or at the top of one that rises and comes down. `at="start"`, `"end"`, `"crest"` or a share of the length, and `side=P.UP`, say it yourself, for all or by curve: `at={curves[5]: .3}`. `clear_of=[arrow, note]` names what else to keep off.
-- `names[curve]` is one label. Move the plot as one: `P.VGroup(ax, *curves.values(), names)`. A curve that bends under its label stops the build. Where the view changes (`LiveRange`), make the labels after the play that sets it, and fade them out before the next change.
+- `names[curve]` is one label. Move the plot as one: `P.VGroup(ax, *curves.values(), names)`. A curve that bends under its label stops the build. A dot that slides keeps its label at its side, and off everything wherever it stops; on a `LiveRange` the label leaves with it. Make such labels before the first play. The name of a curve on a `LiveRange` is made after the play that sets the view, and faded out before the next.
 - **Marks, not curves:** `P.LabelColumn({dot: label}, within=page.area("ends"))` puts labels in a column beside their marks, apart from each other, with a line back where one had to move, also while the marks move. `side=P.DOWN` names blocks from below. `labels[dot]` is one label with its line. The column keeps room for all its labels, so labels of another moment go in another column.
 
 ## Show a distribution
@@ -362,6 +362,7 @@ In `Graph`, `DiGraph` and `Flowchart` (`from palladion.chart import Flowchart`),
 | **On screen** | |
 | lay one thing over another | `z_index=1` or `.set_z_index(-1)`; else what comes on later lies on top |
 | show something at once in a play | `P.Add(mob)`; `scene.add` is for before the first play |
+| hide a thing, and show it or a part of it again | `eq.set_opacity(0)`, then `eq[0].animate.set_opacity(1)`; a shape made without a fill stays an outline, until `set_fill(opacity=1)` |
 | bring on a copy and move it | `scene.play(P.Add(c), c.animate.shift(P.UP))`: an animation does not show its object |
 | draw a whole group at once | `P.Create(group, lag_ratio=0)` |
 | write at another pace | `P.Write(eq, run_time=1)`: it takes 1 s, and 2 s from 15 letters on |
@@ -369,7 +370,7 @@ In `Graph`, `DiGraph` and `Flowchart` (`from palladion.chart import Flowchart`),
 | bring something back as it was | `saved = mob.copy()` before it changes, then `P.Transform(mob, saved)`; `scene.camera.frame` too |
 | turn, or run along a path | `P.Rotating(mob, angle, about_point=p)`; `P.MoveAlongPath(dot, ax.plot(f))` |
 | move the view | `scene.camera.frame.animate.set(width=6).move_to(dot)`; following: `frame.move_to(dot.live.get_center())` before the first play; a cut: `frame.animate(run_time=0).set(width=4)` |
-| hold a title or a counter still while the view moves | `title.to_corner(P.UL).fix_in_frame()`, where it is made |
+| hold a title or a counter still while the view moves | `title.to_corner(P.UL).fix_in_frame()`, where it is made; axes hold what they draw too |
 | know the frame | `P.config.frame_width`, `P.config.frame_height`: 14.2 by 8 |
 | **Values** | |
 | number an axis in π, in degrees, in percent or in a unit | `numbers=(P.multiples_of(P.PI, r"\pi"), True)`, `P.multiples_of(P.DEGREES, "°")`, `P.multiples_of(.01, "%")`, `P.multiples_of(1, "cm")`; on a `LiveRange` too |

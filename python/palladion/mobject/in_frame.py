@@ -9,8 +9,10 @@ the camera stands at rest: `to_corner`, `to_edge` and `move_to` place it on scre
 
 - **It holds for the whole scene.** The package's tree says which side of the camera a node is
   on, and a tree does not change with time: so it is said before the first play of the object.
-- **What goes around it goes with it** (`goes_with`): an `Underline`, a `Brace`, a
-  `SurroundingRectangle`, a `Flash` or a `Circumscribe` of a held object is held with it.
+- **What is made about it goes with it** (`goes_with`): a `Brace`, a `Cutout`, a `Flash` of a
+  held object (each shape that takes another's: `geometry._params.classified`, `targets`), what
+  held axes draw or label (`keeps_with_it`), and a line between two objects that are both held.
+  A `Dot(ax.c2p(1, 2))` is made of numbers, which say nothing of the axes: it is held by itself.
 - **One side for a morph.** What a held object turns into is held too; a target shown as an
   object of its own that is not is refused (`sides`), and so is an object of one side placed at
   every frame by where one of the other stands: the camera moves the two apart.
@@ -20,9 +22,12 @@ A value read of the picture (a counter of `dot.live.get_x()`) is the picture's, 
 
 from __future__ import annotations
 
+import functools
+import types
+
 from palladion.core import Morph, Node, Tracker
 
-_MARK, _WITH = "_in_frame", "_goes_with"
+_MARK, _WITH = "_in_frame", "_goes_with"  # `_goes_with`: what a node was made about, as `goes_with` was told
 _PLACES = ("translation", "scale", "angle", "rotation")
 _SPATIAL = ("world", "anchor_box", "points_box")
 _OWN = ("Morphs", "MorphPoints")  # a morph's own groups (`morph/morphing.py`): on the side of what they morph
@@ -44,25 +49,73 @@ def fix(handle) -> None:
         setattr(n, _MARK, True)
 
 
-def held_group(handle) -> bool:
-    return _MARK in handle.__dict__
+def joined(parent, members) -> None:
+    """`members` joined `parent`: held in the frame with it (a group's, and what a shape is given beside its
+    own node: an arrow's tip, a label on a line)."""
+    if parent.node is None:
+        if _MARK in parent.__dict__:
+            for m in members:
+                if _MARK not in (m.__dict__ if m.node is None else m.node.__dict__):
+                    fix(m)
+        return
+    d = parent.node.__dict__
+    if (_MARK in d or _WITH in d) and not parent._owns_members():
+        for m in members:
+            goes_with(m, parent)
 
 
-def joined(members) -> None:
-    """`members` joined a group that is held in the frame: held with it."""
-    for m in members:
-        if _MARK not in (m.__dict__ if m.node is None else m.node.__dict__):
-            fix(m)
+def goes_with(made, *subjects, both: bool = False) -> None:
+    """`made`, drawn about `subjects`, is held in the frame where any of them is (`both`: where each is)."""
+    about = [nodes for s in subjects if (nodes := _nodes(s))]
+    _tie(made, [tuple(about)] if both and about else [(nodes,) for nodes in about])
 
 
-def goes_with(made, *subjects) -> None:
-    """`made`, drawn about `subjects`, is held in the frame where any of them is."""
+def _nodes(handle) -> tuple:
     from .handle import family_nodes
 
-    nodes = tuple(family_nodes([getattr(s, "_real", None) or s for s in subjects], "goes_with"))
-    if nodes:
-        for n in family_nodes([made], "goes_with"):
-            setattr(n, _WITH, n.__dict__.get(_WITH, ()) + nodes)
+    h = vars(handle).get("_real", handle)
+    return (h.node,) if h.node is not None else tuple(family_nodes([h], "goes_with"))
+
+
+def _tie(made, ways: list) -> None:
+    """Notes on `made` what holds it: every one of a way's subjects, each by any of its nodes."""
+    from .handle import family_nodes
+
+    for n in family_nodes([made], "goes_with") if ways else ():
+        was = n.__dict__.get(_WITH, ())
+        setattr(n, _WITH, (*was, *(w for w in ways if w not in was)))
+
+
+_PARTS = frozenset(("get_axes", "get_axis", "get_x_axis", "get_y_axis", "get_z_axis"))  # its own, asked at every point
+
+
+def keeps_with_it(cls):
+    """Class decorator: what the public methods of `cls` that draw or label something (`plot...`, `get_...`) make
+    is held in the frame with the object they are called on."""
+    for name, fn in list(vars(cls).items()):
+        if name.startswith(("plot", "get_")) and name not in _PARTS and isinstance(fn, types.FunctionType) \
+                and not hasattr(fn, "plain_read"):
+            setattr(cls, name, _keeping(name, fn))
+    return cls
+
+
+def keeping(fn):
+    """One such method, of a name that a class's plain reads have (`get_vector`)."""
+    return _keeping(fn.__name__, fn)
+
+
+def _keeping(name: str, fn):
+    @functools.wraps(fn)
+    def make(self, *args, **kwargs):
+        from .handle import Mobject
+
+        made = fn(self, *args, **kwargs)
+        if isinstance(made, Mobject) and (nodes := _nodes(self)):
+            _tie(made, [(nodes[:1],)])  # one of its nodes says it of a group held as one
+        return made
+
+    make.__code__ = make.__code__.replace(co_name=name)  # read as the author's method (`handle._authored_method`)
+    return make
 
 
 def _held(node: Node, seen: frozenset = frozenset()) -> bool:
@@ -72,9 +125,10 @@ def _held(node: Node, seen: frozenset = frozenset()) -> bool:
         d = n.__dict__
         if _MARK in d:
             return True
-        about = d.get(_WITH)
-        if about is not None and id(n) not in seen and any(_held(x, seen | {id(n)}) for x in about):
-            return True
+        if _WITH in d and id(n) not in seen:
+            now = seen | {id(n)}
+            if any(all(any(_held(x, now) for x in nodes) for nodes in way) for way in d[_WITH]):
+                return True
         n = n.parent
     return False
 
@@ -193,4 +247,4 @@ def _line(n: Node) -> str:
     return f"{n.site[0].rsplit('/', 1)[-1]}:{n.site[1]}"
 
 
-__all__ = ["fix", "goes_with", "joined", "sides"]
+__all__ = ["fix", "goes_with", "joined", "keeping", "keeps_with_it", "sides"]

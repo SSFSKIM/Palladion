@@ -695,7 +695,7 @@ def test_play_can_animate_a_readout_without_taking_an_independent_copy(fake, cha
         move = subject.animate.set_color(BLUE) if change == "paint" else subject.animate.shift(RIGHT)
         if play:
             scene.play(move)
-            # Where it is now, at the value it starts at, as a read before the play has it.
+            # Where it is now, at the time of this line (here every digit is as wide).
             assert np.allclose(readout.get_center(), at + (RIGHT if change != "paint" else 0))
         else:
             scene.timeline = Sequential(move)
