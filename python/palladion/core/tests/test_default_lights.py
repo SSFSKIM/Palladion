@@ -6,7 +6,8 @@ import math
 
 import pytest
 
-from palladion.core import Camera, Group, Light, Scene, Surface
+import palladion.expr as E
+from palladion.core import Camera, Group, Light, Scene, Surface, Tracker
 from palladion.core.lighting import KEY
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
@@ -54,12 +55,16 @@ def toward(n) -> tuple:
     return 2 * (x * z + w * y), 2 * (y * z - w * x), w * w - x * x - y * y + z * z
 
 
+def orbit(turn, tilt=1.1) -> tuple:
+    """The rotation of a camera that stands `turn` from +X, `tilt` from the vertical, looking at the origin, +Z up."""
+    y, z = tilt / 2, (turn + math.pi / 2) / 2
+    return math.sin(y) * E.cos(z), math.sin(y) * E.sin(z), math.cos(y) * E.sin(z), math.cos(y) * E.cos(z)
+
+
 def test_the_lamps_stand_round_the_first_camera():
     def seen(turn, tilt=1.1):
-        c = Camera()  # stands `turn` from +X, `tilt` from the vertical, looking at the origin with +Z up
-        y, z = tilt / 2, (turn + math.pi / 2) / 2
-        c.rotation = (math.sin(y) * math.cos(z), math.sin(y) * math.sin(z), math.cos(y) * math.sin(z),
-                      math.cos(y) * math.cos(z))
+        c = Camera()
+        c.rotation = orbit(turn, tilt)
         s = Scene()
         s.add(surface(), c)
         return [toward(n) for n in lamps(s)[:3]]
@@ -69,5 +74,25 @@ def test_the_lamps_stand_round_the_first_camera():
         assert az == pytest.approx(bz) and az > 0  # from above
         turned = math.cos(0.7) * ax - math.sin(0.7) * ay, math.sin(0.7) * ax + math.cos(0.7) * ay
         assert turned == pytest.approx((bx, by))
-    assert b[0][0] * math.cos(0.7) + b[0][1] * math.sin(0.7) < 0  # the key from behind
+    assert b[0][0] * math.sin(0.7) - b[0][1] * math.cos(0.7) > 0.5  # the key from the camera's left
     assert seen(0.7, tilt=0.0)[0] == pytest.approx(b[0])  # straight down, with the picture's bottom at the same side
+
+
+def test_a_camera_that_moves_counts_as_it_stands_at_the_start():
+    def seen(rotation, *also, turned=0.0):
+        c, g = Camera(), Group()
+        c.rotation = rotation
+        g.rotation = (0.0, 0.0, math.sin(turned / 2), math.cos(turned / 2))
+        g.add(c)
+        s = Scene()
+        s.add(surface(), g, *also)
+        return toward(lamps(s)[0])
+
+    angle, other = Tracker(), Group()
+    angle.value = 0.7, 0.0
+    other.translation = 0.7, 0.0, 0.0
+    want = seen(orbit(0.7))
+    assert seen(orbit(0.7 + 0.3 * E.time())) == pytest.approx(want)
+    assert seen(orbit(angle.read("value")), angle) == pytest.approx(want)
+    assert seen(orbit(0.2), turned=0.5) == pytest.approx(want)  # and as the groups that hold it turn it
+    assert seen(orbit(other.read_world(12)), other) == pytest.approx(seen((0.0, 0.0, 0.0, 1.0)))  # not in what is authored

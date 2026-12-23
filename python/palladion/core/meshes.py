@@ -70,15 +70,16 @@ def author_normals(normals, positions: np.ndarray, tri: np.ndarray) -> np.ndarra
                "that needs a normal on each side of a crease is a position written twice, or give smooth= instead "
                "and have them computed")
     n = _unit(n)
-    used = np.unique(tri)
+    face = _faces(positions, tri)
+    used = np.unique(tri[face.any(1)])  # a vertex of triangles without area alone lights nothing
     zero = used[~n[used].any(1)]
     if zero.size:
         refuse(f"Surface(normals=...)[{zero[0]}] is zero, and a normal has a direction: leave normals= out, or give "
                "smooth= to have them computed")
     # A triangle's front is the side it runs counter-clockwise on, and shading turns a normal over on the back.
-    face = _faces(positions, tri)
+    # Clearly most: a shell given with both its sides has as many on either.
     agree = np.einsum("ij,ij->i", face, n[tri].sum(1))
-    if -np.minimum(agree, 0).sum() > np.maximum(agree, 0).sum():
+    if -agree.sum() > 0.01 * np.abs(agree).sum():
         refuse("Surface(normals=...) point to the back of most triangles, whose front is the side they run "
                "counter-clockwise on, so the light would fall on the wrong side: reverse each triangle "
                "(np.asarray(indices)[:, ::-1]) or turn the normals (-np.asarray(normals))")
@@ -97,33 +98,78 @@ def crease_angle(smooth) -> float | None:
     return angle
 
 
-def smoothed(positions: np.ndarray, tri: np.ndarray, angle: float) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Normals across every edge whose two triangles turn by at most `angle`: (positions, triangles, normals, source),
-    `source` the given vertex each new one came from. Corners at one place that smooth edges join share a normal, the
-    mean of their faces' weighted by the corner's angle, which does not depend on how a flat face was cut; a sharper
-    edge, an open one, and one that more than two triangles share split it. Vertices given twice at one place (a seam
-    of a texture) are one place here."""
-    _, place = np.unique(positions + 0.0, axis=0, return_inverse=True)  # + 0.0: -0 and 0 are one place
-    tri = tri[_faces(positions, tri).any(1)]  # one without area shows nothing and has no normal
-    if not len(tri):
-        refuse("Surface(smooth=...): no triangle of the mesh has an area, so none has a normal")
-    face = _unit(_faces(positions, tri))
-    at = place.reshape(-1)[tri]
-    count = 3 * len(tri)
-
-    # Every directed edge, from corner k to the next, met by the one that runs the other way.
-    corner = np.arange(count).reshape(-1, 3)
-    start, end = at.reshape(-1), np.roll(at, -1, 1).reshape(-1)
-    last = np.roll(corner, -1, 1).reshape(-1)
+def _partners(start, end, sheet, points: int) -> np.ndarray:
+    """For each directed edge the one other that runs back along it on the same sheet, or -1: none, or more than one."""
+    count = len(start)
     lo, hi = np.minimum(start, end).astype(np.int64), np.maximum(start, end).astype(np.int64)
-    order = np.lexsort((hi, lo))
-    edge = lo[order] * (len(positions) + 1) + hi[order]
-    first = np.flatnonzero(np.r_[True, edge[1:] != edge[:-1]])
+    order = np.lexsort((sheet, hi, lo))
+    edge, on = lo[order] * (points + 1) + hi[order], sheet[order]
+    first = np.flatnonzero(np.r_[True, (edge[1:] != edge[:-1]) | (on[1:] != on[:-1])])
     pair = first[np.diff(np.r_[first, count]) == 2]
     e, f = order[pair], order[pair + 1]
-    turned = start[e] == end[f]  # else the two run the same way: one of them is turned over
+    back = start[e] == end[f]  # else the two run the same way: one of the triangles is turned over
+    out = np.full(count, -1, np.int64)
+    out[e[back]], out[f[back]] = f[back], e[back]
+    return out
+
+
+def _sheets(tri: np.ndarray) -> np.ndarray:
+    """0 for each triangle, 1 for the second one with its three corners, and so on: a shell drawn from both sides by a
+    second triangle for each lies on two sheets."""
+    key = np.sort(tri, 1)
+    order = np.lexsort((np.arange(len(tri)), key[:, 2], key[:, 1], key[:, 0]))
+    k = key[order]
+    first = np.r_[True, (k[1:] != k[:-1]).any(1)]
+    at = np.arange(len(tri))
+    out = np.empty(len(tri), np.int64)
+    out[order] = at - np.maximum.accumulate(np.where(first, at, 0))
+    return out
+
+
+def smoothed(positions: np.ndarray, tri: np.ndarray, angle: float) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Normals across every edge whose two triangles turn by at most `angle`: (positions, triangles, normals, source),
+    `source` the given vertex each new one came from. Corners that smooth edges join share a normal, the
+    mean of their faces' weighted by the corner's angle, which does not depend on how a flat face was cut; a sharper
+    edge, an open one, and one that more than two triangles of a sheet share split it. An edge joins two triangles that
+    name the same vertices, or else, where a seam gives vertices twice, that lie at the same places."""
+    _, place = np.unique(positions + 0.0, axis=0, return_inverse=True)  # + 0.0: -0 and 0 are one place
+    place = place.reshape(-1)
+    tri = tri[(place[tri] != np.roll(place[tri], -1, 1)).all(1)]  # one with two corners in one place is an edge
+    face = _faces(positions, tri)
+    if not face.any():
+        refuse("Surface(smooth=...): no triangle of the mesh has an area, so none has a normal")
+    count = 3 * len(tri)
+    start, end = tri.reshape(-1), np.roll(tri, -1, 1).reshape(-1)
+    partner = _partners(start, end, np.repeat(_sheets(tri), 3), len(positions))
+    left = np.flatnonzero(partner < 0)
+    if left.size:
+        seam = _partners(place[start[left]], place[end[left]], np.repeat(_sheets(np.sort(place[tri], 1)), 3)[left], len(positions))
+        partner[left] = np.where(seam >= 0, left[seam], -1)
+
+    # A sliver, three corners on a line as far as its numbers say, has a normal made of rounding. It lies in its longest
+    # edge, so it takes the normal of the triangle across that one, and no part in any mean.
+    side = positions[np.roll(tri, -1, 1)] - positions[tri]
+    long = np.sqrt((side * side).sum(2))
+    longest = long.argmax(1)
+    height = np.sqrt((face * face).sum(1)) / long.max(1)
+    sliver = height <= np.maximum(1e-6 * long.max(1), 2.0**-22 * np.abs(positions[tri]).max((1, 2)))
+    face = _unit(face)
+    face[sliver] = 0
+    across = partner[3 * np.arange(len(tri)) + longest]
+    todo = np.flatnonzero(sliver & (across >= 0))
+    while todo.size:  # one of a run of them in its turn
+        face[todo] = face[across[todo] // 3]
+        still = ~face[todo].any(1)
+        if still.all():
+            break
+        todo = todo[still]
+
+    corner = np.arange(count).reshape(-1, 3)
+    last = np.roll(corner, -1, 1).reshape(-1)
+    e = np.flatnonzero(partner > np.arange(count))
+    f = partner[e]
     level = np.einsum("ij,ij->i", face[e // 3], face[f // 3]) >= math.cos(angle) - 1e-12
-    e, f = e[turned & level], f[turned & level]
+    e, f = e[level], f[level]
 
     # The corners joined over those edges, each group named by its lowest corner.
     one, other = np.r_[e, last[e]], np.r_[last[f], f]
@@ -143,6 +189,7 @@ def smoothed(positions: np.ndarray, tri: np.ndarray, angle: float) -> tuple[np.n
     into, out = np.roll(p, 1, 1) - p, np.roll(p, -1, 1) - p
     into, out = _unit(into.reshape(-1, 3)), _unit(out.reshape(-1, 3))
     wide = np.arctan2(np.sqrt((np.cross(out, into) ** 2).sum(1)), np.einsum("ij,ij->i", out, into))
+    wide[np.repeat(sliver, 3)] = 0
     total = np.zeros((count, 3))
     np.add.at(total, group, np.repeat(face, 3, 0) * wide[:, None])
 
@@ -154,7 +201,8 @@ def smoothed(positions: np.ndarray, tri: np.ndarray, angle: float) -> tuple[np.n
     seen = np.sort(seen)
     source = given[seen]
     normal = _unit(total)[group[seen]]
-    # Faces that fold back on each other can cancel; there the corner keeps its own face's.
+    # Faces that fold back on each other can cancel, and a sliver may stand alone; there the corner keeps its face's.
     lost = ~normal.any(1)
     normal[lost] = face[seen[lost] // 3]
+    normal[~normal.any(1)] = (0.0, 0.0, 1.0)  # of a sliver with nothing beside it, which shows nothing
     return positions[source], rank[name.reshape(-1)].astype(np.uint32).reshape(-1, 3), normal, source.astype(np.uint32)
