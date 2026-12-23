@@ -3799,6 +3799,48 @@ TEST(Beside, APassThatNobodyAskedForWaitsForItsOwnAsItRecords) {
   device.let_all();
 }
 
+TEST(Beside, TheUsualOnesAreAllBegunAtOnceAndTheRestByFew) {
+  World w;
+  Registry r;
+  // Two implementations of three pipelines, of which the last two are usual, the third before the second.
+  register_test_forms(r);
+  register_test_kinds(r);
+  for (const char* name : {"a", "b"}) {
+    Implementation i = *w.snapshot()->implementation("t.tint", "t.tint");
+    i.id = i.group = std::string("t.tint.") + name;
+    i.exec.pipelines.clear();
+    for (const char* k : {"0", "1", "2"})
+      i.exec.pipelines.push_back(gpu::ComputePipelineDesc{i.exec.modules.front(), "main", name + std::string(k)});
+    i.exec.usual = {2, 1};
+    std::string e;
+    ASSERT_TRUE(r.add_implementation(std::move(i), &e)) << e;
+  }
+  const auto registry = r.freeze();
+  HoldingDevice device(w.td->device());
+  std::string e;
+  const auto set = Pipelines::begin(*registry, device, nullptr, &e, 1);
+  ASSERT_TRUE(set) << e;
+  ASSERT_EQ(set->size(), 6u);
+  const std::multiset<std::string> usual{"a1", "a2", "b1", "b2"};
+  const std::size_t at_once = std::min<std::size_t>(usual.size(), std::max(2u, std::thread::hardware_concurrency()));
+  const auto held = device.await_held(at_once);
+  EXPECT_TRUE(at_once < usual.size() || held == usual) << "every usual one, and no other";
+  EXPECT_TRUE(held.contains("a2") && held.contains("b2")) << "the first of each before the second of either";
+  // Of the others one at a time.
+  device.let({"a1", "a2", "b1", "b2"});
+  std::vector<gpu::Pipeline*> of;
+  for (const char* id : {"t.tint.a", "t.tint.b"}) of.insert(of.end(), set->of("t.tint", id)->begin() + 1, set->of("t.tint", id)->end());
+  EXPECT_EQ(set->await(of), "");
+  device.await_held(1);
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  EXPECT_EQ(device.await_held(1), std::multiset<std::string>{"a0"});
+  device.let_all();
+  std::promise<void> over;
+  set->settled([&](const std::string&) { over.set_value(); });
+  over.get_future().get();
+  EXPECT_EQ(device.created, 6u);
+}
+
 TEST(Beside, SetsThatShareABaseMakeEachPipelineOnce) {
   World w;
   const auto A = w.snapshot();

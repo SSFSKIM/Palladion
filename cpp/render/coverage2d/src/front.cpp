@@ -386,10 +386,9 @@ Implementation front_member(const Options& o, bool grouped) {
   static_assert(std::size(kernels) == kKernels);
   constexpr const char* names[] = {"draws", "bases", "chords", "count", "rows", "offsets", "place", "records", "tiles", "batches", "any", "flat_ids"};
   static_assert(std::size(names) == kKernels);
-  for (U k = 0; k < kKernels; ++k) {
+  for (U k = 0; k < kKernels; ++k)
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{kernels[k].first, kernels[k].second, "coverage2d." + std::string(names[k])});
-    if (k != FlatIds) i.exec.usual.push_back(k);
-  }
+  i.exec.usual = {FineAny, FineBatch, FineOne, BinPlace, BinCount, BinChords, BinRows, BinDraws, BinPrep, BinScan, Records};
   // From Records on, for steps with a gradient or a blend, in the same order.
   const std::shared_ptr<const gpu::ShaderModule> paints[] = {record_paint, one_paint, batch_paint, any_paint, record_paint};
   static_assert(std::size(paints) == kKernels - Records);

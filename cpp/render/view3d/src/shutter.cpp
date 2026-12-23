@@ -999,6 +999,8 @@ void register_shutter(Registry& r, U most, bool under) {
       };
     }
     x.pipelines.push_back(gpu::ComputePipelineDesc{lookup, "csOverlays", "shutter.csOverlays"});
+    if (glass) x.usual = {CsHiddenGlass, CsOverGlass};
+    else x.usual = {CsHidden, CsOver, CsStill + 1, CsStill, CsStill + 2, DrawView, CsMotion};
     x.plan = [member](std::span<const NodeShape> nodes, const PlanContext& pc) { return plan(nodes, pc, member); };
     x.sizes = [member](const SizeContext& c) { return sizes(c, member); };
     x.cpu = [most, member](const CpuContext& c) { upload(c, most, member); };

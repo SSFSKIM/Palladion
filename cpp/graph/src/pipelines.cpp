@@ -10,16 +10,14 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <span>
+#include <string>
 #include <system_error>
 #include <thread>
 #include <type_traits>
 #include <utility>
-
-#if defined(__linux__)
-#include <sys/resource.h>
-#elif defined(__APPLE__)
-#include <pthread/qos.h>
-#endif
+#include <variant>
+#include <vector>
 
 #include "palladion/graph/exec.h"
 #include "palladion/graph/preset.h"
@@ -39,15 +37,6 @@ std::shared_ptr<gpu::Pipeline> create(gpu::Device& device, const Desc& desc) {
       desc);
 }
 
-// A thread that makes what no frame waits for gives way to every other of the process, and of the machine.
-void give_way() {
-#if defined(__linux__)
-  setpriority(PRIO_PROCESS, 0, 19);  // of the calling thread alone, on Linux
-#elif defined(__APPLE__)
-  pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
-#endif
-}
-
 // Who waits for several slots. Under the maker's lock.
 struct Asker {
   std::size_t left = 0;
@@ -64,7 +53,8 @@ struct Pipelines::Slot final : gpu::Pipeline, std::enable_shared_from_this<Slot>
   const std::shared_ptr<const void> item;  // holds `desc`
   const Desc& desc;
   const std::string owner;  // what a refusal says of it
-  bool usual = false;       // Executable::usual. Written before the slot is a maker's
+  std::size_t usual = kNotUsual;  // the place Executable::usual gives it. Written before the slot is a maker's
+  static constexpr std::size_t kNotUsual = ~std::size_t(0);
   std::atomic<State> state{State::Waiting};  // changed under the maker's lock
   std::shared_ptr<gpu::Pipeline> made;       // written before `state`
   std::string refused;                       // the same
@@ -91,8 +81,10 @@ struct Pipelines::Maker {
     gpu::Device& device;
     std::mutex m;
     std::condition_variable cv;
-    std::deque<std::shared_ptr<Slot>> hurried, rest;
-    std::uint32_t hurrying = 0, resting = 0;  // threads on either
+    // What a frame waits for; what one probably will (Executable::usual); and what is left.
+    std::deque<std::shared_ptr<Slot>> hurried, usual, rest;
+    std::uint32_t hurrying = 0, beside = 0;  // threads on the first, and on the others
+    std::uint32_t few = 1;                   // how many of `beside` go on with the last
     // What the sets have begun, by the registered item: the newest set's that has it. For as long as somebody holds either.
     struct Begun {
       std::weak_ptr<const void> item;
@@ -110,7 +102,7 @@ struct Pipelines::Maker {
     std::unique_lock l(s->m);
     s->stop = true;
     s->cv.notify_all();
-    s->cv.wait(l, [&] { return !s->hurrying && !s->resting; });
+    s->cv.wait(l, [&] { return !s->hurrying && !s->beside; });
   }
 
   static std::shared_ptr<Slot> take(std::deque<std::shared_ptr<Slot>>& from) {
@@ -122,13 +114,15 @@ struct Pipelines::Maker {
     return nullptr;
   }
 
-  // Until its queue is empty. A thread of the rest starts none while a frame waits for one.
-  static void run(State& s, bool hurried) {
-    std::unique_lock l(s.m);
+  // Until there is nothing for it to do, under the lock but while it makes one. Beside the frames none is begun while one
+  // waits. No thread has a lower priority for that: a pipeline under way may be the next that a frame waits for, and on
+  // a host with other work it was then made in 9 s instead of 1.
+  static void run(State& s, bool hurried, std::unique_lock<std::mutex>& l) {
     for (;;) {
       if (!hurried) s.cv.wait(l, [&] { return s.stop || !s.hurrying; });
       if (s.stop) return;
-      const std::shared_ptr<Slot> slot = take(hurried ? s.hurried : s.rest);
+      std::shared_ptr<Slot> slot = take(hurried ? s.hurried : s.usual);
+      if (!slot && !hurried && s.beside <= s.few) slot = take(s.rest);
       if (!slot) return;
       slot->state = Slot::State::Making;
       l.unlock();
@@ -159,14 +153,13 @@ struct Pipelines::Maker {
 
   // One more thread, under the lock. False where the host has none to give.
   bool start(bool hurried) {
-    std::uint32_t& count = hurried ? s->hurrying : s->resting;
+    std::uint32_t& count = hurried ? s->hurrying : s->beside;
     ++count;
     try {
       std::thread([s = s, hurried] {
-        if (!hurried) give_way();
-        run(*s, hurried);
-        const std::lock_guard l(s->m);
-        --(hurried ? s->hurrying : s->resting);
+        std::unique_lock l(s->m);
+        run(*s, hurried, l);
+        --(hurried ? s->hurrying : s->beside);
         s->cv.notify_all();
       }).detach();
       return true;
@@ -182,23 +175,21 @@ struct Pipelines::Maker {
     return it == s->begun.end() || it->second.item.lock() != item ? nullptr : it->second.slots[k].lock();
   }
 
-  // The most code first, which takes the longest: a frame that needs several has them when the last is there.
-  static void longest_first(std::span<std::shared_ptr<Slot>> slots) {
-    std::ranges::stable_sort(slots, std::greater{}, [](const std::shared_ptr<Slot>& x) { return x->code_size(); });
-  }
+  static std::uint32_t processors() { return std::max(2u, std::thread::hardware_concurrency()); }
 
   void begin(const Body& set, std::vector<std::shared_ptr<Slot>> slots, std::uint32_t threads) {
-    const auto others = std::ranges::stable_partition(slots, [](const std::shared_ptr<Slot>& x) { return x->usual; });
-    longest_first({slots.begin(), others.begin()});
-    {
-      const std::lock_guard l(s->m);
-      std::erase_if(s->begun, [](const auto& x) { return x.second.item.expired(); });
-      for (const auto& [_, e] : set.entries) s->begun[e.item.get()] = {e.item, {e.slots.begin(), e.slots.end()}};
-      s->rest.insert(s->rest.begin(), slots.begin(), slots.end());
-      while (s->resting < std::min<std::size_t>(std::max(threads, 1u), s->rest.size()) && start(false)) {}
-      if (s->resting || slots.empty()) return;
-    }
-    run(*s, false);
+    const auto others = std::ranges::stable_partition(slots, [](const std::shared_ptr<Slot>& x) { return x->usual != Slot::kNotUsual; });
+    std::unique_lock l(s->m);
+    std::erase_if(s->begun, [](const auto& x) { return x.second.item.expired(); });
+    for (const auto& [_, e] : set.entries) s->begun[e.item.get()] = {e.item, {e.slots.begin(), e.slots.end()}};
+    s->usual.insert(s->usual.begin(), slots.begin(), others.begin());
+    std::ranges::stable_sort(s->usual, {}, &Slot::usual);
+    s->rest.insert(s->rest.begin(), others.begin(), others.end());
+    s->few = std::max(threads, 1u);
+    const std::size_t most = std::max(std::min<std::size_t>(processors(), s->usual.size()),
+                                      std::min<std::size_t>(s->few, s->usual.size() + s->rest.size()));
+    while (s->beside < most && start(false)) {}
+    if (!s->beside) run(*s, false, l);
   }
 
   void wait(std::span<const std::shared_ptr<Slot>> slots, bool hurry, std::function<void(const std::string&)> then) {
@@ -221,15 +212,17 @@ struct Pipelines::Maker {
           case Slot::State::Making: ++w->left, slot->askers.emplace_back(w, at);
         }
       }
-      longest_first(more);
-      const std::uint32_t most = std::max(2u, std::thread::hardware_concurrency());
+      // The longest first, as far as that can be told: with more than there are processors, it should not begin last.
+      std::ranges::stable_sort(more, {}, [](const std::shared_ptr<Slot>& x) { return std::pair(x->usual, ~x->code_size()); });
+      const std::uint32_t most = processors();
       s->hurried.insert(s->hurried.end(), more.begin(), more.end());
       for (std::size_t k = 0; k < more.size() && s->hurrying < most && start(true); ++k) {}
       alone = !more.empty() && !s->hurrying;
       if (w->left && !alone) return;
     }
-    if (alone) run(*s, true);
-    else w->then(w->refused);
+    if (!alone) return w->then(w->refused);
+    std::unique_lock l(s->m);
+    run(*s, true, l);
   }
 };
 
@@ -275,7 +268,7 @@ std::shared_ptr<Pipelines> Pipelines::collect(const RegistrySnapshot& registry, 
         } else {
           slot = std::make_shared<Slot>(item, e.pipelines[k], owner + ": its pipeline " + std::to_string(k));
           todo.push_back(slot);
-          slot->usual = std::ranges::find(e.usual, k) != e.usual.end();
+          if (const auto it = std::ranges::find(e.usual, k); it != e.usual.end()) slot->usual = std::size_t(it - e.usual.begin());
         }
       }
       if (std::ranges::find(all, slot) == all.end()) all.push_back(slot);

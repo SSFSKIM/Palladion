@@ -134,9 +134,10 @@ class HoldingDevice final : public CountingDevice {
     const std::lock_guard l(m_);
     return made_;
   }
-  void await_held(std::size_t n) {
+  std::multiset<std::string> await_held(std::size_t n) {  // those held, once there are `n`
     std::unique_lock l(m_);
-    cv_.wait(l, [&] { return held_ >= n; });
+    cv_.wait(l, [&] { return held_.size() >= n; });
+    return held_;
   }
   std::shared_ptr<gpu::Pipeline> computePipeline(const gpu::ComputePipelineDesc& d) override {
     return passes(d.label) ? CountingDevice::computePipeline(d) : nullptr;
@@ -153,10 +154,10 @@ class HoldingDevice final : public CountingDevice {
   }
   bool passes(const std::string& label) {
     std::unique_lock l(m_);
-    ++held_;
+    const auto held = held_.insert(label);
     cv_.notify_all();
     cv_.wait(l, [&] { return all_ || let_.contains(label); });
-    --held_;
+    held_.erase(held);
     if (label == refused_) {
       if (throws) throw std::runtime_error("the driver gave up");
       return false;
@@ -167,8 +168,8 @@ class HoldingDevice final : public CountingDevice {
   mutable std::mutex m_;
   std::condition_variable cv_;
   std::set<std::string> let_, made_;
+  std::multiset<std::string> held_;
   std::string refused_;
-  std::size_t held_ = 0;
   bool all_ = false;
 };
 
