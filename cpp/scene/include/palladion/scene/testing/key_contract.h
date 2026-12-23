@@ -57,7 +57,8 @@ void register_key_contract(std::string_view suite, KeyFn key);
 /// package and no evaluator. Without the two fields of a frame that blends, which has no 3D:
 /// those are the next one's.
 std::vector<std::uint8_t> rich_snapshot();
-/// A valid snapshot of one step without 3D: two draws, the second blending, over the step's base.
+/// A valid snapshot of one step without 3D: two draws, the second blending, and a group with a clip and a mask, over the
+/// step's base.
 std::vector<std::uint8_t> blended_snapshot();
 
 /// One stored byte of a buffer: where it is, its path ("snapshot.tier1.draws[0].model[byte 3]")

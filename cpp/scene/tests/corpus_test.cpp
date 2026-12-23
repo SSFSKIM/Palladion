@@ -153,6 +153,78 @@ TEST(SceneCorpus, BlendModes) {
   }
 }
 
+// Groups over draws that hold and draws that move: a fade over still ones, a clip that moves, empties and hides, a mask
+// that comes and goes, a node that changes its place among its siblings (and never passes the clip or the mask), and
+// all of it under a view group that zooms past K5.d's switch, where a clip far off the view is left out of its record.
+TEST(SceneCorpus, GroupsThatShowAsOne) {
+  for (const std::string name : {"groups", "groups-moving", "groups-zoomed"}) {
+    const bool moving = name != "groups";
+    Package s;
+    Spans span{s, {}};
+    const auto view = s.group();
+    if (name == "groups-zoomed") {
+      s.pkg->composition->view_group = view;
+      s.tween(view, P::Scale, span(0, 20), constant({1, 1, 1}), constant({3000, 3000, 1}));
+    }
+    auto& nodes = s.pkg->composition->nodes;
+    const auto shape = [&](std::uint32_t parent) {
+      const auto n = s.path(parent, unit_square());
+      styled(s, n);
+      return n;
+    };
+    shape(view);
+    const auto faded = s.group(view);
+    shape(faded), shape(faded);
+    s.tween(faded, P::LayerOpacity, span(2, 6), constant({1}), constant({0.25}));
+    const auto cut = s.group(view);
+    const auto low = shape(cut), high = shape(cut);
+    s.base(high, P::ZIndex, constant({2}));
+    const auto clip = shape(cut);
+    nodes[clip]->part = S::Part::Clip;
+    const auto mask = s.group(cut);
+    nodes[mask]->part = S::Part::Mask;
+    nodes[cut]->mask_kind = S::MaskKind::Luminance;
+    shape(mask), shape(mask);
+    nodes[cut]->blend = S::BlendMode::Multiply;
+    const auto inner = s.group(cut);
+    nodes[inner]->isolate = true;
+    nodes[shape(inner)]->blend = S::BlendMode::Screen;
+    if (moving) {
+      s.tween(clip, P::Translation, span(1, 6), constant({0, 0, 0}), constant({3, 0, 0}));
+      s.tween(clip, P::TrimEnd, span(8, 3), constant({1}), constant({0}));
+      s.tween(low, P::ZIndex, span(3, 8), constant({0}), constant({5}));
+      s.tween(mask, P::Opacity, span(5, 5), constant({1}), constant({0}));
+      const E at = s.b.time(), on = s.b.constant(1.0), off = s.b.constant(0.0);
+      s.base(mask, P::Visible, expr({select(lt(at, s.b.constant(12.0 / 60)), on, off).id}));
+      s.base(clip, P::Visible, expr({select(lt(at, s.b.constant(15.0 / 60)), on, off).id}));
+    }
+    span.finish(20);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    expect_same(name, *built);
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(built->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    Worker w(o);
+    const auto of = [&](std::int64_t f) {
+      const auto desc = w.describe(f, {1}, d);
+      EXPECT_TRUE(desc) << messages(d);
+      return desc ? desc->overlay[0]->groups : std::vector<DrawGroup>{};
+    };
+    const auto first = of(0), later = of(19);
+    ASSERT_EQ(first.size(), 3u);
+    EXPECT_EQ(first[0].opacity, 1.0f);
+    EXPECT_TRUE(first[0].isolate);
+    EXPECT_TRUE(first[1].clipped);
+    EXPECT_EQ(first[1].mask, MaskKind::Luminance);
+    EXPECT_EQ(first[1].blend, S::BlendMode::Multiply);
+    ASSERT_EQ(later.size(), 3u);
+    EXPECT_EQ(later[0].opacity, 0.25f);
+    EXPECT_EQ(later[1].clipped, !moving);
+    EXPECT_EQ(later[1].mask, moving ? MaskKind::None : MaskKind::Luminance);
+  }
+}
+
 TEST(SceneCorpus, TrimAndDashIdentityAtOneShutterStepOnly) {
   // TrimEnd from 1 (the identity: the resource by its hash) to 0.5 over a span starting at frame
   // 10, so frame 10's first shutter step draws the resource and its later ones its cut: the frame

@@ -95,8 +95,19 @@ void each_look(const S::Composition& c, const eval::SceneEvaluator& evaluator, s
   const std::uint32_t n = nodes.size();
   std::vector<std::vector<std::uint32_t>> children(n);
   std::vector<std::uint32_t> roots, view;  // `view`: what every solid's picture depends on
+  std::vector<std::uint32_t> acts;          // the nodes that are, or lie in, a clip or a mask, or fade what they draw as one
+  std::vector<char> in_part(n, 0), fades(n, 0);
+  if (const auto* tracks = c.tracks())
+    for (const S::Track* t : *tracks)
+      if (t->property() == P::LayerOpacity && t->node() < n) fades[t->node()] = 1;
   for (std::uint32_t i = 0; i < n; ++i) {
-    nodes[i]->parent() < 0 ? roots.push_back(i) : children[std::size_t(nodes[i]->parent())].push_back(i);
+    const std::int32_t up = nodes[i]->parent();
+    in_part[i] = nodes[i]->part() != S::Part::Content || (up >= 0 && in_part[std::size_t(up)]);
+    if (up < 0)
+      roots.push_back(i);
+    else if (nodes[i]->part() == S::Part::Content)  // nobody sees a clip's or a mask's ink, only what it leaves
+      children[std::size_t(up)].push_back(i);
+    if (in_part[i] || fades[i]) acts.push_back(i);
     if (nodes[i]->kind_type() == S::NodeKind::Camera || nodes[i]->kind_type() == S::NodeKind::Light) view.push_back(i);
   }
 
@@ -118,11 +129,27 @@ void each_look(const S::Composition& c, const eval::SceneEvaluator& evaluator, s
       for (P p : {P::VerticalFov, P::OrthoHeight, P::ExposureEv100, P::LightColor, P::Illuminance})
         for (double v : s.nodes[i][p]) seen_from = mix(seen_from, v);
     }
+    // What a clip, a mask or a fade does to the picture of everything in its group.
+    std::vector<std::uint64_t> effect(acts.empty() ? 0 : n);
+    for (std::uint32_t i : acts) {
+      eval::EvaluatedNode x = s.nodes[i];
+      std::uint32_t at = i;  // the group it acts on
+      if (in_part[i]) {
+        if (nodes[i]->part() == S::Part::Clip) x.opacity = x.properties[std::size_t(P::FillOpacity)][0] = 1;
+        while (nodes[at]->part() == S::Part::Content) at = std::uint32_t(nodes[at]->parent());
+        at = std::uint32_t(nodes[at]->parent());
+      }
+      effect[at] = mix(mix(effect[at], in_part[i] ? look(x) : std::uint64_t(0)), x[P::LayerOpacity][0]);
+    }
+    for (std::uint32_t i = 0; i < effect.size(); ++i)  // parents precede children
+      if (nodes[i]->parent() >= 0 && effect[std::size_t(nodes[i]->parent())])
+        effect[i] = mix(effect[i], effect[std::size_t(nodes[i]->parent())]);
     std::vector<std::pair<std::uint32_t, Box>> under;  // flat nodes painted so far
     for (std::uint32_t i : paint_order(children, roots, s)) {
       const eval::EvaluatedNode& x = s.nodes[i];
       std::uint64_t h = look(x);
       if (!h) continue;
+      if (!effect.empty() && effect[i]) h = mix(h, effect[i]) | 1;
       if (!flat(x)) {
         if (x.geometry.kind == K::Kernel) h = own.inputs.mixed(h, x, s);
         out[i] = mix(h, seen_from) | 1;

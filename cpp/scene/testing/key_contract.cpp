@@ -209,6 +209,8 @@ std::vector<std::uint8_t> blended_snapshot() {
   step.draws.push_back(fill(97, 0, false, 21));
   step.draws.push_back(fill(98, 1, false, 22));
   step.draws[1]->blend = S::BlendMode::Multiply;
+  for (const std::uint32_t k : {99u, 100u, 101u}) step.draws.push_back(fill(k, 0, false, k - 76));  // a clip, content, a mask
+  step.groups.emplace_back(2, 5, 4, S::MaskKind::Luminance, true, true, S::BlendMode::Screen, 0.25f);
   step.base = std::make_unique<S::Vec3f>(0.125f, 0.25f, 0.375f);
   return packed(s);
 }
@@ -368,7 +370,7 @@ void every_semantic_field_changes_the_key(const KeyFn& key) {
                                         "palladion.schema.Tier1Draw.entity"}));
 
   EXPECT_GT(semantic, 1000u);
-  EXPECT_EQ(entity, 4u * 13u);  // thirteen entity ids of four bytes
+  EXPECT_EQ(entity, 4u * 16u);  // sixteen entity ids of four bytes
 }
 
 Draw2 solid(std::uint8_t path, float tx, std::uint32_t entity = 0) {
