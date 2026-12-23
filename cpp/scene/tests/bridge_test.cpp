@@ -205,6 +205,16 @@ TEST(SceneBridge, RefusesWhatARecordCannotHold) {
     s.tier1->sky->values.clear();
     refused(std::move(s), "tier1.sky.values: none");
   }
+  {  // two lights that are not of one shutter: no hash of their steps can be made
+    S::FrameSnapshotT s = unpacked(rich);
+    auto& fill = s.tier1->fill = std::make_unique<S::FillLightT>();
+    fill->values = {{1, 0, 0}, {0, 1, 0}};
+    fill->steps = {0, 1, 0};
+    auto& sky = *s.tier1->sky;
+    sky.values.push_back(sky.values[0]);
+    sky.steps = {0, 1};
+    refused(std::move(s), "tier1.fill.steps: 3 entries, and another light has 2");
+  }
 }
 
 // A bool's stored byte above 1 reads as true through FlatBuffers' accessor; a record holding true

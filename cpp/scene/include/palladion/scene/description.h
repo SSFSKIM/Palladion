@@ -302,11 +302,18 @@ std::vector<Section> sections(const FrameDescription& d);
 /// The number of distinct 3D shutter steps: the largest count among the per-step vectors of the
 /// view and the 3D section, which the one encoding collapses to one entry when their steps are
 /// equal: the view's camera `steps`, every Draw3's `model`, every kernel Draw3's `params` counted
-/// in slices of `leaf_count`, every Card's `plane`, and the steps of every lamp, the sky and the fill. So 1 when each holds one entry, else the
-/// preset's count. (An overlay step's count is the description's `overlay.size()`.)
+/// in slices of `leaf_count`, every Card's `plane`, and the steps of every lamp, the sky and the
+/// fill. So 1 when each holds one entry, else the preset's count. (An overlay step's count is the description's `overlay.size()`.)
 std::size_t scene3_steps(const FrameDescription& d);
 /// The same without the light: 1 where the camera, the draws and the cards all hold still.
 std::size_t moving_steps(const FrameDescription& d);
+/// And of the light alone. None where its lamps, sky and fill do not agree on the count, or a step names a value that is
+/// not there: neither a hash nor a picture can be made of it.
+std::optional<std::size_t> light_steps(const Scene3& s);
+/// Whether the light changes in amount and colour alone: each lamp keeps its direction and place wherever it gives light.
+/// What a point that holds still sends is then linear in it, so that its mean over the shutter is what the mean light
+/// makes of it.
+bool only_dims(const Scene3& s);
 
 /// The digest of the section list (NX2), as the description holds it. Injective on the list
 /// of view, 3D and overlay-step hashes (the cards' content is inside the 3D section's hash).

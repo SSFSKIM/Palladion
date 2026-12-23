@@ -5,8 +5,9 @@
 //   engine.overlay2d  per distinct overlay step with draws: the step's section hash; the view's frame_size by value, so
 //                     that an overlay under a moving 3D camera keeps its hash.
 //   engine.view3d     when the 3D section is not empty: the view section's hash, the 3D section's hash, and a step
-//                     selector (0 when scene3_steps is 1, else the step's index, or its middle: two_views). Its one input is a list of the
-//                     surfaces given as a formula, one element per such draw with a grid, in the draws' order.
+//                     selector (0 when scene3_steps is 1, else the step's index; under two_views also scene3_steps
+//                     itself, the mean of the steps' light). Its one input is a list of the surfaces given as a
+//                     formula, one element per such draw with a grid, in the draws' order.
 //   engine.expr_surface
 //                     per distinct surface: what its evaluation reads, over all shutter steps (expr_surface_params), so
 //                     every step's view reads one node, and a surface that only moves keeps its product. The kind is
@@ -51,7 +52,8 @@ struct TodayRoots {
   /// A shutter whose 3D view moves is looked up in two views of the scene (engine.shutter, cpp/render/view3d/shutter.h)
   /// instead of adding one for each step, where the description is one that takes it: four steps or a multiple of it, one
   /// overlay at most, and no ids asked for. What the node can draw beside is the caller's to ask first
-  /// (view3d::shutter_draws). Where only the light changes, one engine.view3d is enough: the shutter's middle step.
+  /// (view3d::shutter_draws). Where only the light changes, one engine.view3d is enough: under the steps' mean
+  /// light, or the middle step's where a lamp turns or moves.
   bool two_views = false;
 };
 

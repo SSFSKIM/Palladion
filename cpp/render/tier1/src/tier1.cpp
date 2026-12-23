@@ -498,6 +498,32 @@ uint64_t most_nodes(uint64_t limit, uint64_t node_bytes, bool tile) {
   return tile ? n / kTileStripes * kTileStripes : n;
 }
 
+void light_uniforms(const S::Tier1Section& t, std::uint32_t step, double exposure, StepUniforms& u) {
+  // What a light is at this step: its one value, or the one the step names.
+  const auto now = [step](const auto& light) {
+    const auto* at = light.steps();
+    return light.values()->Get(at && at->size() ? at->Get(step) : 0);
+  };
+  if (const S::SkyLight* sky = t.sky()) {
+    const S::Vec3f& e = now(*sky)->overhead();
+    u.env[0] = float(double(e.x()) * exposure);
+    u.env[1] = float(double(e.y()) * exposure);
+    u.env[2] = float(double(e.z()) * exposure);
+  }
+  const std::uint32_t lights = t.lamps() ? t.lamps()->size() : 0;
+  for (std::uint32_t l = 0; l < lights; ++l) {
+    const S::LampValue* L = now(*t.lamps()->Get(l));
+    const double dir[3] = {L->direction()->x(), L->direction()->y(), L->direction()->z()};
+    const double len = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+    const double col[3] = {L->color()->x(), L->color()->y(), L->color()->z()};
+    for (int c = 0; c < 3; ++c) {
+      u.lightDir[l][c] = float(len > 0 ? dir[c] / len : 0);
+      u.lightE[l][c] = float(col[c] * double(L->strength()) * exposure);
+    }
+  }
+  u.band[1] = lights;
+}
+
 }  // namespace detail
 
 using detail::DrawRecord;
@@ -1257,31 +1283,10 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
       const double len = std::sqrt(b[0] * b[0] + b[1] * b[1] + b[2] * b[2]);
       for (int c = 0; c < 3; ++c) u.camBack[c] = float(len > 0 ? b[c] / len : 0);
     }
-    // What a light is at this step: its one value, or the one the step names.
-    const auto now = [k](const auto& light) {
-      const auto* at = light.steps();
-      return light.values()->Get(at && at->size() ? at->Get(k) : 0);
-    };
-    if (const S::SkyLight* sky = t1.sky()) {
-      const S::Vec3f& e = now(*sky)->overhead();
-      u.env[0] = float(double(e.x()) * exposure);
-      u.env[1] = float(double(e.y()) * exposure);
-      u.env[2] = float(double(e.z()) * exposure);
-    }
-    for (uint32_t l = 0; l < nlights; ++l) {
-      const S::LampValue* L = now(*t1.lamps()->Get(l));
-      const double dir[3] = {L->direction()->x(), L->direction()->y(), L->direction()->z()};
-      const double len = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
-      const double col[3] = {L->color()->x(), L->color()->y(), L->color()->z()};
-      for (int c = 0; c < 3; ++c) {
-        u.lightDir[l][c] = float(len > 0 ? dir[c] / len : 0);
-        u.lightE[l][c] = float(col[c] * double(L->strength()) * exposure);
-      }
-    }
+    detail::light_uniforms(t1, k, exposure, u);
     for (int c = 0; c < 3; ++c) u.background[c] = bg[c];
     u.size[0] = I.width;
     u.size[1] = I.height;
-    u.band[1] = nlights;
 
     for (uint32_t i = 0; i < ndraws; ++i) {
       const S::Tier1Draw* d = t1.draws()->Get(i);

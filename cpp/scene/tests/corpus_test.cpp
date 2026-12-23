@@ -1752,6 +1752,36 @@ TEST(SceneCorpus, RefusedFrames) {
   EXPECT_GT(results[0].refused_both, 0u);
 }
 
+TEST(SceneCorpus, LightThatIsNotFiniteIsRefusedWithOneMessage) {
+  // At one instant (1/time, at the first frame), past what a float holds, and in the colours of a sky and a fill.
+  const auto refused = [](const char* name, bool every, const std::function<void(Package&)>& light) {
+    Package s;
+    Spans span{s, {}};
+    s.camera();
+    s.mesh(0);
+    light(s);
+    span.finish(6);
+    auto built = build(s, {}, true);
+    ASSERT_TRUE(built) << name;
+    const auto results = expect_same(name, *built);
+    ASSERT_FALSE(results.empty()) << name;
+    EXPECT_GT(results[0].refused_both, 0u) << name;
+    EXPECT_EQ(results[0].refused_both == results[0].frames, every) << name;
+  };
+  refused("sun-at-no-time", false, [](Package& s) {
+    s.base(s.light(), P::Illuminance, expr({(s.b.constant(1) / s.b.time()).id}));
+  });
+  refused("sun-past-floats", true, [](Package& s) { s.base(s.light(), P::Illuminance, constant({1e39})); });
+  refused("sky-past-floats", true, [](Package& s) {
+    const auto sky = s.light(0, S::LightKind::Sky);
+    s.base(sky, P::LightColor, constant({0.1, 0.2, 0.6}));
+    s.base(sky, P::GroundColor, constant({0, 1e39, 0}));
+  });
+  refused("fill-past-floats", true, [](Package& s) {
+    s.base(s.light(0, S::LightKind::Fill), P::LightColor, constant({1e39, 0, 0}));
+  });
+}
+
 TEST(SceneCorpus, AStrokeOnlyUnresolvedPlotInViewIsRefusedWhereProductionDrawsIt) {
   // A stroke-only plot no sampling resolves, under a view group whose StrokeScale tweens to 0 and
   // back: production draws it, and refuses the frame, only where its stroke shows at the width the

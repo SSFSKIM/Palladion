@@ -119,7 +119,7 @@ class Scene:
         self.fill_light = fill_light  # None: `lighting.DEFAULT_FILL`'s, where a lamp and nothing from all round is stated
         self.default_lights = bool(default_lights)  # `lighting.default_lamps` where no Light is stated
         self._default_lamps: list[N.Light] | None = None  # once settled (`settle_light`)
-        self._surfaces: tuple | None = None  # what an automatic fill reads of them, once settled
+        self._fills: dict[int, tuple] | None = None  # the automatic fills by id, each with what it reads, once settled
         self.root = N.Group(key=key, type_name="Scene")
         self.timeline: T.Interval | None = None
         self._intervals: list[T.Interval] = []
@@ -407,23 +407,27 @@ class Scene:
             return self._default_lamps or []
         return lighting.default_lamps(lighting.preorder(self.root) if order is None else order, self.fill_light)
 
-    def _surfaces_lit(self) -> tuple:
-        """What an automatic fill reads of the scene's surfaces (`lighting.surfaces`)."""
-        return self._surfaces or lighting.surfaces(lighting.preorder(self.root))
+    def _fill_reads(self, lamp: N.Light) -> tuple | None:
+        """What `lamp` reads of the scene's surfaces (`lighting.surfaces`) where it is an automatic fill: as settled."""
+        if self._fills is not None:
+            return self._fills.get(id(lamp))
+        return lighting.surfaces(lighting.preorder(self.root)) if lamp.automatic else None
 
     def settle_light(self) -> None:
-        """Decides both on the tree as it stands: called before a compile of one frame takes the rest out of it."""
-        self._default_lamps = self._lamps_to_write()
+        """Decides both on the tree as it stands: called before a compile of one frame takes the rest out of it, the
+        clip that gives a fill its colour among it."""
         order = lighting.preorder(self.root)
-        if any(isinstance(n, N.Light) and n.automatic for n in (*(n for n, _ in order), *self._default_lamps)):
-            self._surfaces = lighting.surfaces(order)
+        self._default_lamps = self._lamps_to_write(order)
+        fills = [n for n in (*(n for n, _ in order), *self._default_lamps) if isinstance(n, N.Light) and n.automatic]
+        reads = lighting.surfaces(order) if fills else None
+        self._fills = {id(n): reads for n in fills}
 
     # -- transactions ------------------------------------------------------------
     # The scene's own state a compile may change, restored by `compiling()`; the rest
     # of its attributes are fixed at construction (tests enumerate both).
     _RESTORED = ("timeline", "background", "frame_size", "_intervals", "_grouped", "_constraints", "_cues",
                  "_blobs", "_narrations", "_generated", "_layout_poses", "_view_group",
-                 "_default_lamps", "_surfaces")
+                 "_default_lamps", "_fills")
     _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "look", "fill_light", "_compiling", "_saved", "_broken")
 
     @contextlib.contextmanager
@@ -1095,7 +1099,7 @@ class _Emitter:
             fb.TrackerStart(b)
             return fb.NodeKind.Tracker, fb.TrackerEnd(b)
         if isinstance(n, N.Light):
-            surfaces = self.s._surfaces_lit() if n.automatic else None
+            surfaces = self.s._fill_reads(n)
             fb.LightStart(b)
             fb.LightAddKind(b, n.light_kind)
             # Each only where it is stated: the builder stores defaults, and a wire holds what its scene says.
@@ -1278,6 +1282,8 @@ class _Emitter:
         stated = n._props
         if isinstance(n, N.Light) and n.light_kind == fb.LightKind.Sky:
             stated = {p.pid: p.followed(n) for p in (N.Light.horizon, N.Light.ground)} | stated
+        elif isinstance(n, N.Light) and isinstance(aimed := stated.get(N.Light.power.pid), lighting.AimedPower):
+            stated = stated | {N.Light.power.pid: lighting.power_under(n, aimed)}
         props = tuple(self.property(pid, stated[pid]) for pid in sorted(stated))
         props_vec = self._shared.get(("props", props))
         if props_vec is None:

@@ -8,6 +8,7 @@ import palladion as P
 from palladion.core import Camera, Light
 from palladion.core.lighting import KEY
 from palladion.core.tests.test_default_lights import wired
+from palladion.ir import schema_fb as fb
 
 
 @pytest.mark.parametrize("late, lamps", [("a lamp", 0), ("the surface", 4)])
@@ -24,3 +25,28 @@ def test_a_script_s_first_picture_is_lit_as_its_film_is(late, lamps, needs_solve
 
     ours = [[n.Key() for n in wired(w) if n.Key().decode().startswith(KEY)] for w in (scene().to_wire(), scene().to_wire(at=0))]
     assert ours[0] == ours[1] and len(ours[0]) == lamps
+
+
+@pytest.mark.parametrize("colour_later", [False, True])
+def test_a_fill_is_automatic_in_the_first_picture_where_it_is_in_the_film(colour_later, needs_solver):
+    def scene():
+        s = P.Scene()
+        ball = P.ParametricSurface(lambda u, v: (u, v, u * v), key="ball")
+        late = [P.ParametricSurface(lambda u, v, k=k: (u, v, k), key=f"late{k}") for k in range(20)]
+        fill = Light(kind="fill", key="fill")
+        s.add(P.Mobject(Camera()), ball, P.Mobject(fill))
+        s.play(P.Wait(1))
+        s.play(*(P.Add(x) for x in late), then := P.Wait(1))
+        if colour_later:
+            fill.tween("color", to=P.RED, during=then.interval)
+        return s
+
+    def fill(wire):
+        n, = [n for n in wired(wire) if n.Key() == b"fill"]
+        t = fb.Light()
+        t.Init(n.Kind().Bytes, n.Kind().Pos)
+        return t.Automatic(), t.Area(), t.MeanColor() and t.MeanColor().X()
+
+    whole, one = scene().to_wire(), scene().to_wire(at=0)
+    assert len(one) < len(whole) and fill(one) == fill(whole)
+    assert fill(whole)[0] != colour_later
