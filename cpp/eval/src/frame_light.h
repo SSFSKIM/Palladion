@@ -32,9 +32,10 @@ inline constexpr double kFillHue = .25;
 inline std::array<double, 3> sent_on(std::array<double, 3> color, const std::array<double, 3>& falls) {
   const auto luminance = [](const std::array<double, 3>& v) { return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]; };
   static const double hue = std::getenv("PLD_FILL_HUE") ? std::atof(std::getenv("PLD_FILL_HUE")) : kFillHue;
+  static const double least = std::getenv("PLD_FILL_LEAST") ? std::atof(std::getenv("PLD_FILL_LEAST")) : kFillLeast;
   const double bright = luminance(color);
   std::array<double, 3> sent{};
-  for (std::size_t k = 0; k < 3; ++k) sent[k] = (bright <= 0 ? kFillLeast : bright < kFillLeast ? color[k] * (kFillLeast / bright) : color[k]) * falls[k];
+  for (std::size_t k = 0; k < 3; ++k) sent[k] = (bright <= 0 ? least : bright < least ? color[k] * (least / bright) : color[k]) * falls[k];
   const double all = luminance(sent);
   for (double& v : sent) v = all + (v - all) * hue;
   return sent;
