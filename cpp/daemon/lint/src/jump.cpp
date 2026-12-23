@@ -127,7 +127,7 @@ std::vector<Jump> jumps(const Elements& e, const S::Composition& c, const eval::
       look_at(at, p, a, b, q);
       p = std::move(a), a = std::move(b), b = std::move(q);
     }
-  });
+  }, 1);
   std::sort(out.begin(), out.end(), [](const Jump& a, const Jump& b) { return std::tie(a.at, a.nodes) < std::tie(b.at, b.nodes); });
   return out;
 }
