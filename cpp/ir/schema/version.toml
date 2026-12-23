@@ -11,5 +11,7 @@
 # 38: GeneratedClip.blob became `file` (ClipFile: the bound file's frames, rate, size, colour and
 #     whether it has sound), and the clip gained `interpolated`, `first` and `last`.
 # 39: PresetSettings.shutter_angle: the share of the frame its shutter steps cover, the whole when absent.
-version = 39
-fingerprint = "5401413e01d2a4595ee40683aca54c819cd64256ffa36dcb6e629697187f31d2"
+# 40: gradients as nodes (GradientStop, StopList, LinearGradient, RadialGradient and their three properties), their
+#     use as a Path2D's fill and stroke (PaintUse), and Node.blend.
+version = 40
+fingerprint = "f66e8d0af2c842c7c64a840ff985f2de4df89fc55f34421cad31593dd8fec149"

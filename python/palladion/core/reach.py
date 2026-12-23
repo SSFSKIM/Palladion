@@ -1,5 +1,6 @@
-"""What one frame of a scene needs of it: a walk over the core's nodes and clips, for a compile
-that writes no more than that (`timeline/oneframe.py`).
+"""What one frame of a scene needs of it: a walk over the core's nodes and clips, for a wire of no
+more than that: `Scene.to_wire(at=...)` of a core scene (`of_frame`), and the timeline's compile
+(`timeline/oneframe.py`).
 
 It follows the evaluator's own rule for what gives a value at an instant (`ClipIndex`,
 cpp/eval/include/palladion/eval/captures.h), backwards from what shows at the frame: of a
@@ -14,10 +15,11 @@ from __future__ import annotations
 from bisect import bisect_right
 from collections.abc import Callable
 
-from palladion.expr import Expr, Op
+from palladion.expr import Expr, Graph, Op
 
 from . import nodes as N
 from . import timing as T
+from .bounds import Bounds
 
 ALL = -1  # as an instant: every one of the timeline
 
@@ -50,8 +52,25 @@ def interval_frames(core, solved: Callable) -> tuple[dict, int]:
     return {id(iv): x for iv, x in zip(core._intervals, got.intervals, strict=True)}, got.frames
 
 
+def of_frame(core, at) -> Reached | None:
+    """What the frame on screen at `at` seconds (a `Fraction`) needs of a scene as it stands; None
+    for all of it, where nearly nothing can be left out: following what each node needs would
+    then take longer than writing it."""
+    from palladion.timeline.solve import solved_frames  # the build's own: only where the sums do not say
+
+    frames, end = interval_frames(core, solved_frames)
+    reached = Reached(core, frames, max(min(int(at * core.frame_rate), end - 1), 0))  # one of no length has its first frame
+    shown, spare = reached.shown()
+    if spare * 4 < shown:
+        return None
+    if core._view_group is not None:  # the camera's group: whether it moves is read from its clips
+        reached.need(core._view_group, ALL)
+    reached.run()
+    return reached
+
+
 def _exprs(*values) -> list:
-    out, stack = [], list(values)
+    out, stack = [], [v for v in values if type(v) is not tuple or not all([type(x) is float for x in v])]
     while stack:
         v = stack.pop()
         if isinstance(v, Expr):
@@ -77,7 +96,8 @@ class Reached:
         self._by_end: dict[int, tuple] = {}  # id(a property's clips) -> those that hold, by (end, start)
         self._tracks: dict[int, dict] = {}  # id(node) -> property id -> its clips as (start, end, clip)
         self._done: set = set()
-        self._held: list = []  # expressions asked, kept alive for their ids
+        self._bounds = Bounds(at, core.frame, self._track, self._end)
+        self._walked: dict[tuple, Graph] = {}  # (an instant, a capture's) -> the expressions followed there
         self._todo: list = []
         self._starts: list = []  # clips that start from what their property was, still to follow
         self._poses: dict[int, list] = {}
@@ -85,22 +105,41 @@ class Reached:
             for n in (p.container, *(s[0] for s in p.sets)):
                 self._poses.setdefault(id(n), []).append(p)
 
-    def shown(self) -> None:
+    def shown(self) -> tuple[int, int]:
         """Needs every node that may show at the frame, and the camera of its 3D content: the
-        first, shown or not (cpp/eval/src/scene.cpp)."""
+        first, shown or not (cpp/eval/src/scene.cpp). How many show, and how many nodes and clips
+        there are beside them, any of which may be left out."""
         stack = [self.core.root]
         while stack:
             n = stack.pop()
             if isinstance(n, N.Camera):
                 self.need(n, self.at)
                 break
-            stack.extend(reversed(n.children))
-        stack = [self.core.root]
+            stack.extend(n.children[::-1])
+        stack, left, off, shown, spare = [self.core.root], [], set(), 0, 0
+        visible, opacity = N.Node.visible.pid, N.Node.opacity.pid
         while stack:
             n = stack.pop()
-            if n is self.core.root or not self._hidden(n):
-                self.need(n, self.at)
-                stack.extend(n.children)
+            if n._clips or visible in n._props or opacity in n._props:  # else it shows, as nearly all do
+                if n is not self.core.root and self._hidden(n):
+                    left.append(n)
+                    continue
+                spare += len(n._clips)
+            shown += 1
+            self._todo.append((n, self.at, False))
+            stack.extend(n.children)
+        while left:
+            n = left.pop()
+            lit = id(n) not in off and not self._bounds.zero(n, N.Node.visible)  # opacity dims no light
+            if lit and isinstance(n, N.Light):
+                shown += 1
+                self._todo.append((n, self.at, False))
+            else:
+                spare += 1 + len(n._clips)
+            if not lit:
+                off.update(map(id, n.children))
+            left.extend(n.children)
+        return shown, spare
 
     def need(self, n: N.Node, t: int, inside: bool = False) -> None:
         """`n` at frame `t`; with `inside`, everything under it too (what a box covers)."""
@@ -127,10 +166,21 @@ class Reached:
         stack = list(roots)
         while stack:
             n = stack.pop()
-            n.children = [c for c in n.children if id(c) in self.nodes]
-            n._clips = [self._written(c) for c in n._clips if id(c) in self.clips]
+            n.children, n._clips = self.children(n), self.written(n)
             stack.extend(n.children)
-        self.core._layout_poses = [p for p in self.core._layout_poses if id(p.container) in self.nodes]
+        self.core._layout_poses = self.poses()
+
+    def children(self, n: N.Node) -> list:
+        """The children of `n` that are needed."""
+        return [c for c in n.children if id(c) in self.nodes]
+
+    def written(self, n: N.Node) -> list:
+        """The clips of `n` that are needed, as the wire writes them."""
+        return [self._written(c) for c in n._clips if id(c) in self.clips]
+
+    def poses(self) -> list:
+        """The layout poses of the containers that are needed."""
+        return [p for p in self.core._layout_poses if id(p.container) in self.nodes]
 
     def _written(self, clip: N.Clip) -> N.Clip:
         """What the wire writes of a needed clip."""
@@ -151,9 +201,11 @@ class Reached:
         tracks = self._track(n)
         if first:
             self._whole(n)
-            shows = tracks.get(N.Node.visible.pid)
-            if shows and t != self.at:  # a node read at another instant still shows, or not, at the frame
-                self._holding(n, shows, self.at)
+            if t != self.at:  # a node read at another instant still shows, or not, at the frame
+                for prop in (N.Node.visible.pid, N.Node.opacity.pid):
+                    self._read(_exprs(n._props.get(prop)), self.at, self.at)
+                    if prop in tracks:
+                        self._holding(n, tracks[prop], self.at)
         for prop, clips in tracks.items():
             if t == ALL or any(c.kind in ("step", "spring") for *_, c in clips):
                 for start, _, c in clips:
@@ -169,6 +221,9 @@ class Reached:
             start, end = self.frames[id(n.during)]
             self.need(n.source, start)
             self.need(n.target, end)
+            if n.parent is not None:  # the build takes both in its coordinates, each at its instant
+                self.need(n.parent, start)
+                self.need(n.parent, end)
         if isinstance(n, N.StepTrail):
             self.need(n.holder, ALL)
         if isinstance(n, (N._Container, *self.traced)):
@@ -188,18 +243,18 @@ class Reached:
 
     def _read(self, exprs, t: int, captured: int) -> None:
         """What `exprs` read at frame `t`, and at `captured` what they capture."""
-        self._held.extend(exprs)
-        stack = list(exprs)
-        while stack:
-            e = stack.pop()
-            key = id(e), t, captured, None
-            if key in self._done:
-                continue
-            self._done.add(key)
-            stack.extend(e.args)
-            if e.op != Op.Read:
-                continue
-            r = e.owner
+        varying = [e for e in exprs if e.has_time]  # as a read does
+        if not varying:
+            return
+        walked = self._walked.get((t, captured))
+        if walked is None:
+            walked = self._walked[t, captured] = Graph()
+        met = len(walked.reads)
+        for e in varying:
+            walked.index(e)
+        if len(walked.reads) == met:
+            return
+        for r in walked.reads[met:]:
             at = captured if r.captured else t
             self.targets.append(r)
             box = r.channel.endswith("_box")
@@ -279,23 +334,6 @@ class Reached:
         return got
 
     def _hidden(self, n: N.Node) -> bool:
-        """Whether `n` is certainly off at the frame, by a number."""
-        last = None
-        for start, end, c in self._track(n).get(N.Node.visible.pid, ()):
-            if start > self.at or (c.release and end <= self.at):
-                continue
-            if end > self.at or c.additive:
-                return False
-            if last is None or (end, start) >= last[:2]:
-                last = end, start, c
-        if last is None:
-            v = n._props.get(N.Node.visible.pid)
-        else:
-            c = self._end(last[2])
-            if c.rate is not None:
-                return False
-            v = c.end if c.kind == "tween" else c.expr
-        if v is None or isinstance(v, N.FromCurrent):
-            return False
-        x = v[0]
-        return (x.value if x.op == Op.Const else None) == 0.0 if isinstance(x, Expr) else x == 0.0
+        """Whether `n` is certainly off all through the frame, or drawn with no opacity, and all under
+        it with it (but for a light, which has none)."""
+        return self._bounds.zero(n, N.Node.visible) or self._bounds.zero(n, N.Node.opacity)

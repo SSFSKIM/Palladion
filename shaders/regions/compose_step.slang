@@ -57,13 +57,16 @@ OverlayRec unpackOverlay(uint4 words) {
 // One run's contribution before its share: B, then the encoded overlay composite with its two identities.
 // An opaque overlay returns before the backdrop is computed, and the view runs only where the run
 // has scene weight (W' > 0; elsewhere its term is 0 times the view, which is 0): the same values.
+// An overlay may add light and cover nothing (coverage2d's `plus`): alpha 0 with a colour, or more colour than alpha. The
+// sum then saturates at white. Without such light no sum is above one, so that the bound is only taken there.
 float3 closeRun(float4 ow, float4 s, OverlayRec ov) {
     if (ov.a == 1.0) return srgbDecode(ov.o);
     float m = s.w;
     float3 B = ow.xyz / m;
     if (ow.w > 0.0) B += (ow.w / m) * toneMap(s.xyz / ow.w);
-    if (ov.a == 0.0) return B;
-    return srgbDecode(ov.o + (1.0 - ov.a) * srgbEncode(B));
+    if (ov.a == 0.0 && all(ov.o == 0.0)) return B;
+    const float3 sum = ov.o + (1.0 - ov.a) * srgbEncode(B);
+    return srgbDecode(any(ov.o > ov.a) ? min(sum, 1.0) : sum);
 }
 
 // The shares of a pixel's four samples in its backdrop: what the overlay lets through at each.

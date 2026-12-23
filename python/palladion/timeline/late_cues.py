@@ -156,6 +156,27 @@ def _before(c, item, answer):
             return prev
 
 
+def _pulled_by(c, item, answer):
+    """What holds a late start from after it: the action that ends on its own word and, with no
+    `.at` and no `Hold` before it, starts as soon as `item` (or what follows it) is over, so that a
+    gap longer than it lasts is taken up here; None where there is none."""
+    indices = c._interval_indices()
+    pins = {id(p.item): p for p in c.word_pins if p.edge == "until"}
+    while True:
+        end = answer.intervals[indices[id(item)]][1]
+        place = c.places[id(item)]
+        while not (isinstance(place.parent, Sequential) and place.index + 1 < len(place.parent.items)):
+            if place.parent is None or answer.intervals[indices[id(place.parent)]][1] != end:
+                return None
+            place = c.places[id(place.parent)]
+        item = place.parent.items[place.index + 1]
+        if item._at is not None or id(item) not in indices or answer.intervals[indices[id(item)]][0] != end:
+            return None
+        pin = pins.get(id(item))
+        if pin is not None:
+            return item if pin.constraint.lo == pin.offset else None
+
+
 def _message(c, p, d, answer):
     previous = _before(c, p.item, answer)
     nth = f", {p.cue.occurrence}" if p.cue.occurrence > 1 else ""
@@ -168,7 +189,12 @@ def _message(c, p, d, answer):
         return (f"{subject} ends {amount} too early. Increase its run_time by {amount} "
                 "or add P.Hold() before it in a Sequential.")
     after = f" after {_name(previous)} (line {previous.site[1]})" if previous is not None else ""
-    if previous is p.cue.narration:
+    pulled = _pulled_by(c, p.item, answer) if p.edge == "at" and previous is None else None
+    if pulled is not None:
+        fix = (f"Put a P.Hold() before {_name(pulled)}.until(...) (line {pulled.site[1]}): it starts where this one "
+               "ends and lasts less than the time to its own word, which pulls this one later. The Hold takes up "
+               "that time instead.")
+    elif previous is p.cue.narration:
         fix = f"Play them together: scene.play(voice, {_name(p.item)}.{p.edge}(voice.{word}))."
     elif p.edge == "until":
         fix = f"Shorten this run_time by {amount} or move the cue later."

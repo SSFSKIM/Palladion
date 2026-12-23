@@ -39,7 +39,13 @@ void draw2_parts(Encoder& e, const Draw2& d) {
       e.f32(d.stroke->width);
     e.u8(std::uint8_t(d.stroke->join)).u8(std::uint8_t(d.stroke->cap)).f32(d.stroke->miter_limit);
   }
-  e.u8(std::uint8_t(d.paint)).f32s(d.color).f32(d.opacity);
+  e.u8(paint_byte(d)).f32s(d.color).f32(d.opacity);
+  if (d.gradient) {
+    const Gradient& g = *d.gradient;
+    e.hash(g.stops ? g.stops->hash : Hash{}).u8(std::uint8_t(g.spread));
+    e.raw(g.place.data(), sizeof g.place).raw(g.from.data(), sizeof g.from).raw(g.to.data(), sizeof g.to);
+    e.raw(&g.from_radius, sizeof g.from_radius).raw(&g.to_radius, sizeof g.to_radius);
+  }
 }
 
 }  // namespace
@@ -56,6 +62,13 @@ Bytes draw2_encoding(const Draw2& d) {
 Hash draw2_hash(const Draw2& d, Bytes* preimage) {
   Encoder e(kDraw2Domain, preimage);
   draw2_parts(e, d);
+  return e.done();
+}
+
+Hash stop_list_hash(const StopList& l, Bytes* preimage) {
+  Encoder e(kStopListDomain, preimage);
+  e.u8(std::uint8_t(l.interpolation)).u8(l.premultiplied ? 1 : 0).count(l.stops);
+  for (const GradientStop& s : l.stops) e.f32(s.place).f32s(s.color);
   return e.done();
 }
 
@@ -119,10 +132,12 @@ Hash overlay_list_hash(std::span<const Draw2* const> draws, Bytes* preimage) {
                          [&](std::size_t r, std::uint8_t* out) { return encode_draw2(*draws[r], out); }, preimage);
 }
 
-Hash overlay_step_hash(const std::optional<OverlayHeader>& header, const Hash& list, Bytes* preimage) {
+Hash overlay_step_hash(const std::optional<OverlayHeader>& header, const Hash& list, Bytes* preimage,
+                       const std::optional<Vec3>& base) {
   Encoder e(kOverlayStepDomain, preimage);
-  e.present(header.has_value());
+  e.u8(std::uint8_t((header ? 1 : 0) | (base ? 2 : 0)));
   if (header) e.raw(header->transform.data(), sizeof header->transform).raw(&header->stroke_scale, sizeof(double));
+  if (base) e.f32s(*base);
   e.hash(list);
   return e.done();
 }

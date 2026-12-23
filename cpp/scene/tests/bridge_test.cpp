@@ -63,24 +63,55 @@ TEST(SceneBridge, EveryClosedFormFixtureRoundTripsByteForByteAndValidates) {
 }
 
 TEST(SceneBridge, EveryStoredByteOfEveryFieldRoundTrips) {
-  const std::vector<std::uint8_t> bytes = testing::rich_snapshot();
-  ir::Diagnostics refused;
-  const auto base = describe_snapshot(bytes, refused);
-  ASSERT_TRUE(base) << messages(refused);
-  EXPECT_EQ(to_snapshot(*base), bytes);
+  std::size_t checked = 0;
+  for (const std::vector<std::uint8_t>& bytes : {testing::rich_snapshot(), testing::blended_snapshot()}) {
+    ir::Diagnostics refused;
+    const auto base = describe_snapshot(bytes, refused);
+    ASSERT_TRUE(base) << messages(refused);
+    EXPECT_EQ(to_snapshot(*base), bytes);
 
-  std::vector<testing::StoredByte> positions;
-  std::set<std::string> fields;
-  testing::stored_bytes(ir::object_of<S::FrameSnapshot>(), *flatbuffers::GetRoot<flatbuffers::Table>(bytes.data()),
-                        bytes.data(), "snapshot", positions, fields);
-  ASSERT_GT(positions.size(), 1000u);
-  for (const testing::StoredByte& at : positions) {
-    std::vector<std::uint8_t> changed = bytes;
-    changed[at.offset] ^= 0x01;
-    ir::Diagnostics r;
-    const auto d = describe_snapshot(changed, r);
-    ASSERT_TRUE(d) << at.path << ": " << messages(r);
-    EXPECT_EQ(to_snapshot(*d), changed) << at.path;
+    std::vector<testing::StoredByte> positions;
+    std::set<std::string> fields;
+    testing::stored_bytes(ir::object_of<S::FrameSnapshot>(), *flatbuffers::GetRoot<flatbuffers::Table>(bytes.data()),
+                          bytes.data(), "snapshot", positions, fields);
+    checked += positions.size();
+    for (const testing::StoredByte& at : positions) {
+      std::vector<std::uint8_t> changed = bytes;
+      changed[at.offset] ^= 0x01;
+      ir::Diagnostics r;
+      const auto d = describe_snapshot(changed, r);
+      ASSERT_TRUE(d) << at.path << ": " << messages(r);
+      EXPECT_EQ(to_snapshot(*d), changed) << at.path;
+    }
+  }
+  EXPECT_GT(checked, 1000u);
+}
+
+// A base lies under draws that blend: where the only one is a stroke whose composed width is nothing, the snapshot
+// holds neither, as production writes the frame.
+TEST(SceneBridge, ABaseGoesWithTheLastDrawThatBlends) {
+  Draw2 d;
+  d.geometry = GeometryRef::generated(make_path32({0, 1}, {{0, 0}, {1, 0}}));
+  d.place = Place::InView;
+  d.placement = {1, 0, 0, 1, 0, 0};
+  d.stroke = Stroke{0, S::LineJoin::Miter, S::LineCap::Butt, 4};
+  d.width_in_view = 1;
+  d.color = {1, 1, 1, 1};
+  d.opacity = 1;
+  d.blend = S::BlendMode::Plus;
+  for (const double scale : {1.0, 0.0}) {
+    DescriptionBuilder b;
+    View v;
+    v.frame_size = {16, 9};
+    v.background = {0.25f, 0.5f, 0.75f};
+    v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}});
+    b.view(std::move(v));
+    b.overlay_step({d}, OverlayHeader{{1, 0, 0, 1, 0, 0}, scale}, Vec3{0.25f, 0.5f, 0.75f});
+    const auto bytes = to_snapshot(*b.finish());
+    EXPECT_EQ(messages(ir::validate_snapshot(bytes, 1)), "");
+    const auto* step = flatbuffers::GetRoot<S::FrameSnapshot>(bytes.data())->overlay()->steps()->Get(0);
+    EXPECT_EQ(step->draws() ? step->draws()->size() : 0u, scale == 1 ? 1u : 0u);
+    EXPECT_EQ(step->base() != nullptr, scale == 1);
   }
 }
 

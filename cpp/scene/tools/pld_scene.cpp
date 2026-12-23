@@ -55,6 +55,11 @@
 //                     [--laps n] [--open shared|per-worker]
 //       Frames a second as threads rise, production beside N1, everything made before the clock;
 //       each worker's memo counts (threads_cmd, below).
+//   pld-scene describe <package> [--steps n] [--threads n] [--block k] [--frames a:b] [--laps n]
+//                      [--no-memo] [--no-formulas] [--no-gate] [--counts] [--digests <file>]
+//       Describing alone, for a profiler: the frames dealt to the threads in blocks of k (1) as each comes
+//       free, as the frame loop deals them; what a frame cost by part, and with --digests a line per frame,
+//       its digest and the hash of its snapshot's bytes (untimed). (describe_cmd, below)
 //   pld-scene reruns <package> [--steps n] [--frames a:b]
 //       Per frame, the generator runs N1 makes (reruns_cmd, below).
 //   pld-scene runs <package> [--steps n] [--frames a:b]
@@ -64,6 +69,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <ctime>
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -81,6 +87,7 @@
 #include "palladion/eval/scene.h"
 #include "palladion/ir/container.h"
 #include "palladion/ir/keys.h"
+#include "palladion/scene/bridge.h"
 #include "palladion/scene/encoder.h"
 #include "palladion/scene/frame_program.h"
 #include "palladion/scene/hashes.h"
@@ -108,7 +115,8 @@ Args parse(int argc, char** argv) {
     std::string s = argv[i];
     if (s.rfind("--", 0) == 0) {
       const bool flag = s == "--all-modes" || s == "--every-step" || s == "--no-shortcut" || s == "--no-memo" ||
-                        s == "--empty-memos" || s == "--no-stretch" || s == "--production-only";
+                        s == "--empty-memos" || s == "--no-stretch" || s == "--production-only" || s == "--no-formulas" || s == "--counts" ||
+                        s == "--no-gate";
       a.opt[s] = flag || i + 1 >= argc ? "" : argv[++i];
     } else {
       a.pos.push_back(s);
@@ -1236,7 +1244,7 @@ int threads_cmd(const Args& a) {
 
 /// pld-scene reruns <package> [--steps n] [--frames a:b]: per frame in order on one worker, what its
 /// generators ran (M4's row from C3: the frames a read-driven plot runs again): the geometry memo's
-/// outputs made (a generator run), hits and misses, and the evaluation steps run, for every frame
+/// outputs made and the steps its gate ran past it (each a generator run), hits and misses, and the evaluation steps run, for every frame
 /// where any is non-zero; then the frames with a generator run, as ranges. Production runs every
 /// generated node's step on every frame it evaluates the node; this counts N1's. Untimed; a refused
 /// frame is counted, and with one the run prints "complete": false and exits 1.
@@ -1264,18 +1272,20 @@ int reruns_cmd(const Args& a) {
     if (!w.describe(f, shutter, x)) ++refused;
     const scene::WorkerCounts e = w.counts();
     const std::uint64_t dm = e.geometry.made - b.geometry.made, dh = e.geometry.hits - b.geometry.hits,
-                        dx = e.geometry.misses - b.geometry.misses, ds = e.steps_run - b.steps_run;
-    made += dm, hits += dh, misses += dx;
-    if (dm) {
+                        dx = e.geometry.misses - b.geometry.misses, ds = e.steps_run - b.steps_run,
+                        dg = e.memo_gated - b.memo_gated;
+    made += dm + dg, hits += dh, misses += dx;
+    if (dm || dg) {
       ++ran_frames;
       if (!ranges.empty() && ranges.back().second == f - 1) ranges.back().second = f;
       else ranges.push_back({f, f});
     }
-    if (dm || dh || dx) {
-      std::printf("%s\n {\"frame\": %lld, \"made\": %llu, \"hits\": %llu, \"misses\": %llu, \"steps_run\": %llu}",
+    if (dm || dh || dx || dg) {
+      std::printf("%s\n {\"frame\": %lld, \"made\": %llu, \"gated\": %llu, \"hits\": %llu, \"misses\": %llu, "
+                  "\"steps_run\": %llu}",
                   comma ? "," : "", static_cast<long long>(f), static_cast<unsigned long long>(dm),
-                  static_cast<unsigned long long>(dh), static_cast<unsigned long long>(dx),
-                  static_cast<unsigned long long>(ds));
+                  static_cast<unsigned long long>(dg), static_cast<unsigned long long>(dh),
+                  static_cast<unsigned long long>(dx), static_cast<unsigned long long>(ds));
       comma = true;
     }
   }
@@ -2070,9 +2080,105 @@ int view_forms(const Args& a) {
 
 }  // namespace
 
+/// pld-scene describe: N1's describe alone, over frames claimed in blocks. Prints wall milliseconds a
+/// frame, and thread milliseconds a frame (lanes x wall / frames), with the workers' own split.
+int describe_cmd(const Args& a) {
+  if (a.pos.empty()) return 2;
+  const std::uint32_t steps = std::uint32_t(std::stoul(a.get("--steps", "1")));
+  const std::uint32_t lanes = std::uint32_t(std::stoul(a.get("--threads", "1")));
+  const std::int64_t block = std::stoll(a.get("--block", "1"));
+  const int laps = std::stoi(a.get("--laps", "1"));
+  if (!lanes || block <= 0 || laps <= 0) return 2;
+  ir::Diagnostics d;
+  const auto opened = scene::OpenedScene::open_file(a.pos[0], d);
+  if (!opened) return std::fputs(messages(d).c_str(), stderr), 1;
+  auto [first, last] = frames_of(a);
+  if (last < 0) last = opened->duration();
+  const std::int64_t n = last - first;
+  if (n <= 0) return 2;
+  const std::string digests = a.get("--digests", "");
+  if (a.has("--counts")) {
+    const auto c = opened->formula_counts();
+    std::printf("{\"programs\": %zu, \"formulas\": %zu, \"refused\": %zu, \"nodes\": %zu, \"ops\": %zu, \"runs\": %zu, "
+                "\"bytes\": %zu, \"index_ms\": %.2f, \"make_ms\": %.2f}\n",
+                c.programs, c.formulas, c.refused, c.nodes, c.ops, c.runs, c.bytes, c.index_ms, c.make_ms);
+  }
+  std::vector<std::string> lines(digests.empty() ? 0 : std::size_t(n));
+  for (int lap = 0; lap < laps; ++lap) {
+    std::vector<scene::Worker> workers;
+    scene::WorkerOptions options;
+    if (a.has("--no-memo")) options.memo_entries = 0;
+    options.formulas = !a.has("--no-formulas");
+    options.memo_gate = !a.has("--no-gate");
+    for (std::uint32_t k = 0; k < lanes; ++k) workers.emplace_back(opened, options);
+    std::atomic<std::int64_t> next{first};
+    std::atomic<std::uint64_t> refused{0};
+    std::vector<double> busy(lanes, 0), cpu(lanes, 0);
+    const auto cpu_ms = [] {
+      timespec t{};
+      clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+      return double(t.tv_sec) * 1e3 + double(t.tv_nsec) / 1e6;
+    };
+    const double wall = released_together(lanes, [&](std::uint32_t k) {
+      using Clock = std::chrono::steady_clock;
+      const auto t0 = Clock::now();
+      const double c0 = cpu_ms();
+      std::vector<std::int64_t> asked;
+      for (std::int64_t at; (at = next.fetch_add(block)) < last;) {
+        asked.clear();
+        for (std::int64_t f = at; f < std::min(at + block, last); ++f) asked.push_back(f);
+        workers[k].expect(asked, {steps});
+        for (std::int64_t f : asked) {
+          ir::Diagnostics x;
+          const auto desc = workers[k].describe(f, {steps}, x);
+          if (!desc) ++refused;
+          if (!digests.empty())
+            lines[std::size_t(f - first)] =
+                std::to_string(f) + (desc ? " " + hex(desc->digest) + " " + hex(ir::blake3(scene::to_snapshot(*desc)))
+                                          : " refused " + messages(x));
+        }
+      }
+      busy[k] = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+      cpu[k] = cpu_ms() - c0;
+    });
+    scene::WorkerCounts c;
+    for (const scene::Worker& w : workers) {
+      const scene::WorkerCounts x = w.counts();
+      c.advance_ns += x.advance_ns, c.varies_ns += x.varies_ns, c.overlay_ns += x.overlay_ns;
+      c.overlay_hash_ns += x.overlay_hash_ns, c.steps_run += x.steps_run, c.records_made += x.records_made;
+      c.records_kept += x.records_kept;
+      c.memo_gated += x.memo_gated;
+      c.geometry.hits += x.geometry.hits, c.geometry.misses += x.geometry.misses;
+      c.narrow.hits += x.narrow.hits, c.narrow.misses += x.narrow.misses;
+    }
+    const double total = std::accumulate(busy.begin(), busy.end(), 0.0);
+    const auto ms = [&](std::uint64_t ns) { return double(ns) / 1e6 / double(n); };
+    std::printf("{\"threads\": %u, \"block\": %lld, \"steps\": %u, \"frames\": %lld, \"wall_ms\": %.1f, "
+                "\"frames_per_s\": %.1f, \"thread_ms_per_frame\": %.4f, \"cpu_ms_per_frame\": %.4f, \"state_mb\": %.2f, \"advance_ms\": %.4f, \"varies_ms\": %.4f, "
+                "\"overlay_ms\": %.4f, \"overlay_hash_ms\": %.4f, \"steps_run\": %.1f, \"records_made\": %.1f, "
+                "\"records_kept\": %.1f, \"memo\": {\"geometry\": [%llu, %llu], \"gated\": %llu, \"narrow\": [%llu, %llu]}, "
+                "\"refused\": %llu}\n",
+                lanes, (long long)block, steps, (long long)n, wall, double(n) * 1e3 / wall, total / double(n),
+                std::accumulate(cpu.begin(), cpu.end(), 0.0) / double(n), double(workers[0].state_bytes()) / 1e6,
+                ms(c.advance_ns), ms(c.varies_ns), ms(c.overlay_ns), ms(c.overlay_hash_ns),
+                double(c.steps_run) / double(n), double(c.records_made) / double(n), double(c.records_kept) / double(n),
+                static_cast<unsigned long long>(c.geometry.hits), static_cast<unsigned long long>(c.geometry.misses),
+                static_cast<unsigned long long>(c.memo_gated), static_cast<unsigned long long>(c.narrow.hits),
+                static_cast<unsigned long long>(c.narrow.misses), static_cast<unsigned long long>(refused.load()));
+    std::fflush(stdout);
+  }
+  if (!digests.empty()) {
+    std::FILE* f = std::fopen(digests.c_str(), "w");
+    if (!f) return 1;
+    for (const std::string& l : lines) std::fprintf(f, "%s\n", l.c_str());
+    std::fclose(f);
+  }
+  return 0;
+}
+
 int main(int argc, char** argv) {
   if (argc < 2) {
-    std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open|sheet|cost|threads|reruns|runs|record-form|leaf-table|view-forms ...\n");
+    std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open|sheet|cost|threads|describe|reruns|runs|record-form|leaf-table|view-forms ...\n");
     return 2;
   }
   const std::string cmd = argv[1];
@@ -2090,11 +2196,12 @@ int main(int argc, char** argv) {
   else if (cmd == "sheet") rc = sheet(a);
   else if (cmd == "cost") rc = cost(a);
   else if (cmd == "threads") rc = threads_cmd(a);
+  else if (cmd == "describe") rc = describe_cmd(a);
   else if (cmd == "reruns") rc = reruns_cmd(a);
   else if (cmd == "runs") rc = runs_cmd(a);
   else if (cmd == "record-form") rc = record_form(a);
   else if (cmd == "leaf-table") rc = leaf_table_cmd(a);
   else if (cmd == "view-forms") rc = view_forms(a);
-  if (rc == 2) std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open|sheet|cost|threads|reruns|runs|record-form|leaf-table|view-forms <package> ...\n");
+  if (rc == 2) std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open|sheet|cost|threads|describe|reruns|runs|record-form|leaf-table|view-forms <package> ...\n");
   return rc;
 }

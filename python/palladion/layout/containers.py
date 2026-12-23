@@ -586,14 +586,20 @@ class _Container(LayoutOwner):
 class Flex(_Container):
     """A row or column of items, laid out at build (CSS flexbox): `direction`, `wrap`,
     `align`, `justify`, `gap`, `padding`, and its own `width` and `height` (absent: sized
-    to its items). Its flow is its family (the module's documentation): Manim's family
+    to its items). `align` is "start", "center", "end", "stretch" or "baseline"; `justify` is
+    "start", "center", "end", "space_between", "space_around" or "space_evenly". Its flow is its family (the module's documentation): Manim's family
     methods edit it, with `reorder`, and on `.animate` each is a key pose. Named
     differences from Manim: `shuffle(seed=0)` is seeded, so every build gives one order;
     `sort`'s key runs once in Python on base values; and a read is the base layout's,
     whatever poses the timeline declares (the timed place is `item.live`'s).
 
+    A `VGroup` or `Group` given to it is a list of items, laid out one by one whatever its
+    own arrangement. What is to stay together goes in a `Flex` of its own, which is one item;
+    a table, a matrix, a brace label or an arrow is one as it is. A `Flex` is held beside
+    other objects by a `Group` (a `VGroup` holds paths, text and equations only).
+
     An item is animated as any object is (`item.animate.scale(1.2)`, `Indicate(item)`), about
-    its own centre. The other items keep their slots: give the room it needs in `gap`, or in
+    its own centre, and is shown before the others by `scene.play(P.Add(item))`. The other items keep their slots: give the room it needs in `gap`, or in
     a pose played with it (`self.animate.layout(gap=...)`).
 
     A named limit, CSS's own: a text stretched (`align="stretch"`) in a wrapping column
@@ -612,20 +618,36 @@ class Flex(_Container):
         super().__init__(_CoreFlex(key=key).set_layout(**members), *children)  # refused before it owns anything
 
 
+def _named_columns(areas) -> int:
+    """How many columns the rows of `areas` name."""
+    if not isinstance(areas, (list, tuple)) or not areas or not isinstance(areas[0], str):
+        raise TypeError("Grid(...): say how many columns it has: `columns=2`, the columns themselves, "
+                        "`columns=(5, \"1fr\")`, or its areas by name, `areas=[\"math plot\"]`, one string per row")
+    counts = [len(row.split()) if isinstance(row, str) else None for row in areas]
+    if len(set(counts)) > 1:
+        raise ValueError(f"Grid(...): areas={list(areas)!r}: every row names every column, a name across several of "
+                         "them once for each and \".\" where none is, as [\"title title\", \"math plot\"]")
+    return counts[0]
+
+
 class Grid(_Container):
     """Items in cells, laid out at build (CSS grid): `columns=` and `rows=` a count or the
     tracks (`"auto"`, a length, `"1fr"`, `"min"`, `"max"`), `column_gap`, `row_gap`,
     `areas` (one string per row, CSS's grid-template-areas), `padding`, `align` and
-    `justify` (the items in their cells), and its own `width` and `height`. An item is
-    placed by `layout(item, area=...)` or by its lines (`column`, `row`, spans). Its flow
+    `justify` (the items in their cells), and its own `width` and `height`. `columns` left
+    out is as many as the rows of `areas` name. A bare count of columns or rows is of auto
+    tracks, as large as what they hold; in a page that holds nothing when an `area` of it is
+    asked for, they share its stated width or height equally. An item is placed by `layout(item, area=...)` or by its lines (`column`, `row`, spans). Its flow
     and the named differences from Manim are `Flex`'s.
 
     Stricter than before V8 for today's keywords: `columns` and `rows` are a whole number
     or the tracks as a list or tuple (`2.0` and `"2"` are refused), and a length
     (`column_gap`, `row_gap`) is one number or expression, never `FROM_CURRENT`."""
 
-    def __init__(self, *children: Mobject, columns, rows=0, column_gap=0.0, row_gap=0.0, width=None, height=None,
+    def __init__(self, *children: Mobject, columns=None, rows=0, column_gap=0.0, row_gap=0.0, width=None, height=None,
                  padding=None, areas=None, align=None, justify=None, key: str | None = None):
+        if columns is None:
+            columns = _named_columns(areas)
         given = dict(columns=columns, rows=rows, column_gap=column_gap, row_gap=row_gap, width=width, height=height,
                      padding=padding, areas=areas)
         given.update({k: v for k, v in (("align", align), ("justify", justify)) if v is not None})
@@ -635,8 +657,8 @@ class Grid(_Container):
     def area(self, name: str, *, type_scale: float | None = None) -> Area:
         """The rectangle of one of its `areas`, to place content in (`Area.place`) or to give
         axes (`within=`), before anything is in the grid or in the scene. It is where the
-        grid stands now, so move the grid first. Its columns and rows are lengths or `fr`
-        shares of a stated `width` and `height`.
+        grid stands now, so move the grid first. Its columns and rows are lengths, `fr`
+        shares of a stated `width` and `height`, or a count of equal shares.
 
         `type_scale` sets how large type is in the area, of the size its author gave it;
         left out, the first text or equation placed there settles it. Asking again for a name

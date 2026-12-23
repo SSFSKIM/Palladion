@@ -52,6 +52,7 @@ void one_input(const std::string& name, const Built& b, const char* memo) {
     for (std::uint32_t steps : {1u, 8u}) {
       VerifyMode m{name + "-cap" + std::to_string(cap), {steps}, VerifyMode::Order::InOrder};
       m.memo_cap = cap;
+      m.formulas = false;  // an ExprPath's points come from the formulas' table and ask no memo
       const auto r = verify(b.file, m, 0, o->duration(), d);
       ASSERT_TRUE(r) << messages(d);
       EXPECT_TRUE(clean(*r));
@@ -1081,6 +1082,122 @@ TEST(SceneGenerators, SlotsEmptiedWhileWorkersDescribeGiveTheSameBytesAndFreeNot
         EXPECT_EQ(to_snapshot(*desc), *want) << name << " frame " << f << " at " << steps << " steps";
       }
   }
+}
+
+
+TEST(SceneGenerators, ThePerNodeGateKeysNoPathThatNeverRepeatsAndKeepsOneThatDoes) {
+  // A curve reading time draws a new path at every frame: past its first misses the geometry memo is
+  // asked only at the gate's probes. Described back and forth between two frames, the same curve hits at
+  // every lookup after the first two, so its gate never shuts. The bytes are those of the memo always
+  // asked, and of the memo off.
+  Package s;
+  const E x = s.b.param(0);
+  styled(s, s.curve(0, x, sin(x * 3.0 + time(s) * 2.0), -2, 2), 0.03, 1);  // filled: not cut to the view
+  s.t().root = s.frames(300);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(b->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  auto worker = [&](bool gate, std::size_t entries) {
+    WorkerOptions w;
+    w.memo_gate = gate;
+    w.memo_entries = entries;
+    return Worker(o, w);
+  };
+  auto digests = [&](Worker& w, const std::vector<std::int64_t>& frames) {
+    std::vector<ir::Hash> out;
+    for (const std::int64_t f : frames) {
+      ir::Diagnostics x;
+      const auto desc = w.describe(f, {1}, x);
+      EXPECT_TRUE(desc) << messages(x);
+      out.push_back(desc ? desc->digest : ir::Hash{});
+    }
+    return out;
+  };
+  std::vector<std::int64_t> in_order(300), back_and_forth;
+  for (std::int64_t f = 0; f < 300; ++f) in_order[std::size_t(f)] = f;
+  for (int k = 0; k < 150; ++k) back_and_forth.insert(back_and_forth.end(), {5, 6});
+  for (const bool forward : {true, false}) {
+    const std::vector<std::int64_t>& frames = forward ? in_order : back_and_forth;
+    Worker gated = worker(true, std::size_t(1) << 14), asked = worker(false, std::size_t(1) << 14), off = worker(true, 0);
+    const auto want = digests(off, frames);
+    EXPECT_EQ(digests(gated, frames), want);
+    EXPECT_EQ(digests(asked, frames), want);
+    const WorkerCounts g = gated.counts(), a = asked.counts();
+    EXPECT_EQ(a.geometry.hits + a.geometry.misses, g.geometry.hits + g.geometry.misses + g.memo_gated);
+    if (forward) {
+      EXPECT_EQ(g.geometry.hits, 0u);
+      EXPECT_LT(g.geometry.misses, frames.size() / 10) << "the memo is still asked for a path that never repeats";
+      EXPECT_GT(g.memo_gated, frames.size() / 2);
+    } else {
+      EXPECT_EQ(g.memo_gated, 0u) << "a node that hits was gated";
+      EXPECT_EQ(g.geometry.misses, 2u);
+    }
+  }
+}
+
+
+TEST(SceneGenerators, APathThatStopsMovingKeepsItsNarrowingWhileItsPaintChanges) {
+  // Drawn while a tracker it reads moves over 30 frames, then held while its stroke fades over 200: a path the memo's
+  // gate ran past (a curve, filled and drawn whole or not and cut to the view) or the formula table gave (an ExprPath,
+  // which the table holds and nothing cuts) while it moved, then rewritten at every frame of the fade for its paint
+  // alone. Its held path is keyed where it is drawn, so its narrowing hits as it does with the memo always asked and
+  // no table. One scene draws one of them: a curve beside the table's path would ask the geometry memo.
+  for (const bool formulas : {false, true})
+    for (const double fill : {1.0, 0.0}) {
+      if (formulas && fill == 0.0) continue;  // an ExprPath is not cut: the same route as filled
+      Package s;
+      Spans span{s, {}};
+      const auto t = tracker(s);
+      s.base(t, P::Value, constant({1, 0}));
+      s.tween(t, P::Value, span(0, 30), from_current(), constant({2, 0}));
+      const E v = read(s, t, C::Property, 0, P::Value);
+      std::uint32_t c = 0;
+      if (formulas) {
+        const E zero = s.b.constant(0), one = s.b.constant(1);
+        c = s.expr_path(0, eval::test::path_verbs({V::MoveTo, V::LineTo, V::LineTo, V::Close}),
+                        {zero, zero, cos(v) * 2.0, zero, one, sin(v) * 1.5});
+      } else {
+        const E x = s.b.param(0);
+        c = s.curve(0, x, sin(x * 3.0) * v, -2, 2);
+      }
+      styled(s, c, 0.03, fill);
+      s.tween(c, P::StrokeOpacity, span(30, 230), constant({1}), constant({0.2}));
+      span.finish(230);
+      auto b = build(s);
+      ASSERT_TRUE(b);
+      ir::Diagnostics d;
+      const auto o = OpenedScene::open(b->file, d);
+      ASSERT_TRUE(o) << messages(d);
+      WorkerOptions off_options, gated_options, asked_options;
+      off_options.memo_entries = 0;
+      gated_options.formulas = off_options.formulas = formulas;
+      asked_options.formulas = asked_options.memo_gate = false;
+      Worker off(o, off_options), gated(o, gated_options), asked(o, asked_options);
+      std::vector<ir::Hash> want, with, always;
+      for (std::int64_t f = 0; f < o->duration(); ++f) {
+        if (f % 8 == 0) {  // the frames ahead, as a film's describe names them: the table evaluates them at once
+          std::vector<std::int64_t> ahead;
+          for (std::int64_t a = f; a < std::min<std::int64_t>(f + 8, o->duration()); ++a) ahead.push_back(a);
+          for (Worker* w : {&off, &gated, &asked}) w->expect(ahead, {1});
+        }
+        ir::Diagnostics x;
+        const auto a = off.describe(f, {1}, x), g = gated.describe(f, {1}, x), w = asked.describe(f, {1}, x);
+        ASSERT_TRUE(a && g && w) << messages(x);
+        want.push_back(a->digest), with.push_back(g->digest), always.push_back(w->digest);
+      }
+      EXPECT_EQ(with, want);
+      EXPECT_EQ(always, want);
+      const WorkerCounts g = gated.counts(), w = asked.counts();
+      if (formulas)
+        EXPECT_EQ(g.geometry.hits + g.geometry.misses, 0u) << "the table did not hold the moving path";
+      else
+        EXPECT_GT(g.memo_gated, 0u) << "the tracker never shut the gate: the case does not test the hold";
+      EXPECT_GT(w.narrow.hits, 150u);
+      EXPECT_GE(g.narrow.hits + 1, w.narrow.hits)
+          << "the held path lost its narrowing (formulas " << formulas << ", fill " << fill << ")";
+    }
 }
 
 }  // namespace

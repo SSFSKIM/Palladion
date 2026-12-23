@@ -59,6 +59,8 @@ std::vector<VerifyMode> all_modes() {
       VerifyMode m;
       m.shutter = {steps};
       m.order = order;
+      if (steps == 1) m.expect = order == O::InOrder ? 5 : order == O::Shuffled ? 9 : 0;
+      else if (order == O::Random) m.expect = 2;
       m.name = std::string(order == O::InOrder ? "in-order" : order == O::Shuffled ? "shuffled" : "random") + "-s" +
                std::to_string(steps);
       out.push_back(m);
@@ -119,6 +121,7 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
   WorkerOptions worker_options;
   if (!mode.memos) worker_options.memo_entries = 0;
   else if (mode.memo_cap) worker_options.memo_entries = mode.memo_cap;
+  worker_options.formulas = mode.formulas;
   const std::uint32_t lanes = std::max<std::uint32_t>(1, mode.threads);
   struct Lane {
     VerifyResult r;
@@ -135,8 +138,14 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
     Worker worker(opened, worker_options);
     std::shared_ptr<const FrameDescription> previous;
     std::int64_t previous_frame = -1;
+    std::uint64_t taken = 0;
     auto take = [&](std::size_t pos) {
       const std::int64_t f = frames[pos];
+      if (mode.expect && taken++ % mode.expect == 0) {  // a hint: dealt otherwise, it names frames never asked
+        std::vector<std::int64_t> ahead;
+        for (std::size_t k = pos; k < frames.size() && ahead.size() < mode.expect; k += lanes) ahead.push_back(frames[k]);
+        worker.expect(ahead, mode.shutter);
+      }
       ++r.frames;
       ir::Diagnostics got_d, want_d;
       std::shared_ptr<const FrameDescription> got;

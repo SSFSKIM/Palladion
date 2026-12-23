@@ -635,6 +635,8 @@ def _subtree(node) -> list:
 def _prove_tree(root, done) -> None:
     from palladion.core.nodes import Morph
 
+    if not _READS.keys():
+        return
     tree = _subtree(root)
     served = [(n, r) for n in tree for r in _READS.get(n, ())]
     if not served:

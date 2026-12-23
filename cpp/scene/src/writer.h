@@ -14,6 +14,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -36,6 +37,7 @@ struct GeometryEffect {
   eval::NodeGeometry geometry;
   eval::Bounds local_bounds;
   bool empty_choice = false;
+  std::array<double, 4> paint_box{};
 };
 
 /// One line of a lattice for a view: its weight and its geometry re-based about the anchor and
@@ -157,6 +159,12 @@ struct Clock {
   std::uint64_t above_at = 0;  // the advance of the last Opacity or Visible step on the view group or above
   std::vector<std::uint64_t> local_at;  // by owned place (D6): the advance in which a property step of the node last ran
   std::vector<ir::Hash> identity;  // by geometry_slot: the geometry memo's key of the scene's current path, or zero
+  /// By geometry_slot: the geometry step (its place in Impl::order, plus one) that the memo's gate last ran past, and
+  /// the advance it ran in; 0 for none. Its path has no key while that step keeps running past the memo. Once the path
+  /// holds (the step did not run in the scene's current advance) and is drawn again, the writer makes its key there
+  /// (Writer::identity_of), so a held path keeps the narrowing and cut memos it had before the gate.
+  std::vector<std::uint32_t> unkeyed_step;
+  std::vector<std::uint64_t> unkeyed_at;
   // Each mover's place among its parent's constant children (OpenedScene::Impl::movers), from
   // its rank at the scene's instant: placed again only when its rank's step ran in an advance.
   struct Placed {
@@ -166,6 +174,9 @@ struct Clock {
   };
   std::vector<Placed> movers;
 };
+
+/// The geometry memo's key of the step's path at instant t (worker.cpp), its live reads taken first by the caller.
+ir::Hash geometry_key(const OpenedScene::Impl& o, const Scene& sc, const eval::EvalStep& step, std::int64_t t);
 
 /// What the worker lends one frame's writer.
 struct FrameContext {
@@ -265,6 +276,9 @@ class Writer {
   /// The value of node i's path in scene `k` as the memos key it (a constant path's, or the geometry
   /// memo's key of the step that made it), when known.
   std::optional<ir::Hash> source_identity(std::uint32_t i, std::size_t k) const;
+  /// Geometry slot g's identity at step k (Clock::identity), made here for a path the gate left unkeyed that now holds
+  /// (Clock::unkeyed_step); zero for one that has none.
+  const ir::Hash& identity_of(std::int32_t g, std::size_t k) const;
   /// The draw's geometry: a resource by its hash, or a generated output (through the narrowing
   /// memo where the source's value is known, or the resident slot of a constant path).
   template <class R>
@@ -447,6 +461,9 @@ class Writer {
   /// them (stroke_shows on the width with the group's factor). `map`: the draw's scene map, and
   /// `relative` the view map it was narrowed from (view_map, made once by draws()), which the
   /// seams' decisions and a Written draw's scene map read.
+  bool painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, S::PropertyId color, float alpha,
+               const std::array<double, 2>* q0);
+  std::map<ir::Hash, std::weak_ptr<const StopList>> stop_lists_;  // those of the draws written
   template <class R>
   bool rebased_draws(const R& r, const eval::Mat4& transform, std::vector<Draw2>& out, std::size_t k,
                      std::optional<float> fill, std::optional<float> stroke, float width, float opacity,
@@ -472,7 +489,8 @@ class Writer {
   const eval::RebaseForm form_ = e_.rebase.form.load(std::memory_order_relaxed);
 };
 
-/// Whether every draw is certainly finite once composed (validate_snapshot's rule): a direct or
+/// Whether every draw is certainly valid once composed (validate_snapshot's rules): a gradient's numbers finite and
+/// its colours in [0, 1]; a direct or
 /// own draw's transform and scene map finite; a draw in view's placement and width below the group
 /// finite and at most 2^64 in magnitude, so that under a header within 2^60 (Writer::overlay) its
 /// composed float32 values are finite. Where not, the frame's composed bytes are validated.
