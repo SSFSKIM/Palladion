@@ -130,6 +130,38 @@ std::vector<Input> made() {
     s.close();
     out.push_back({"groups, light and a mask", testing::frame_of(s), 1, {40, 40}, std::cref(paths)});
   }
+  {  // groups that let nothing through, clips in clips, one along pixel borders, and one whose edges crowd a pixel
+    testing::Scene s(60, 50);
+    s.draw(testing::box(-9, -9, 80, 80), {.9f, .8f, .6f, 1});
+    s.open({.opacity = 0});
+    s.draw(testing::box(1, 1, 50, 40), {1, 0, 0, 1});
+    s.close();
+    s.open({.clipped = true}, {});
+    s.draw(testing::box(1, 1, 50, 40), {0, 1, 0, 1});
+    s.close();
+    s.open({.clipped = true, .opacity = .7f}, testing::poly({{3.3f, 2}, {41, 9}, {30, 44}}));
+    s.draw(testing::poly({{2, 6}, {50, 11}, {9, 40}}), {.2f, .3f, .9f, 1});
+    s.open({.clipped = true}, testing::box(8, 5, 37, 29));
+    s.draw(testing::poly({{5, 4}, {50, 18}, {12, 33}}), {.1f, .9f, .4f, .6f});
+    s.open({.clipped = true}, testing::poly({{6, 30}, {20, 3}, {34, 31}}));
+    s.draw(testing::box(-5, -5, 70, 70), {.9f, .1f, .4f, .5f});
+    s.close(), s.close(), s.close();
+    std::vector<curve::Point> comb;
+    for (int k = 0; k < 40; ++k) comb.push_back({44 + .02f * float(k), k % 2 ? 3.f : 46.f});
+    s.open({.clipped = true}, testing::poly(comb));
+    s.draw(testing::box(40, 0, 60, 50), {.1f, .1f, .1f, 1});
+    s.draw(testing::poly({{40, 9}, {60, 20}, {40, 33}}), {.8f, .1f, .1f, .5f});
+    s.close();
+    out.push_back({"groups, clips", testing::frame_of(s), 1, {60, 50}, std::cref(paths)});
+  }
+  for (const bool grouped : {false, true}) {  // edges longer than a mask's 32 bits take, from past the frame's corners
+    testing::Scene s(3840, 2160);
+    if (grouped) s.open({.clipped = true, .opacity = .5f}, testing::poly({{-990, -900}, {4800, 3100}, {4790, 3150}, {-1000, -700}}));
+    for (int k = 0; k < 4; ++k)
+      s.draw(testing::poly({{-1010.f + 7 * k, -1000}, {4810, 3100.f + 5 * k}, {4800, -1000.f + 300 * k}}), {.2f * k, .9f, .3f, k ? .5f : 1});
+    if (grouped) s.close();
+    out.push_back({grouped ? "groups, long edges" : "long edges", testing::frame_of(s), 1, {3840, 2160}, std::cref(paths)});
+  }
   if (const char* only = std::getenv("PLD_N5_ONLY"))
     std::erase_if(out, [&](const Input& in) {
       std::stringstream names(only);
