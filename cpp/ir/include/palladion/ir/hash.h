@@ -23,6 +23,8 @@ struct Hash {
 
 /// BLAKE3-256 of bytes.
 Hash blake3(std::span<const std::uint8_t> bytes);
+/// That of each of `parts`, on several threads where there is much to read.
+std::vector<Hash> blake3_each(std::span<const std::span<const std::uint8_t>> parts);
 
 /// The canonical encoding of a table, from the binary schema: tables tagged by type
 /// name and fields by id in id order, non_semantic fields skipped, scalars as their
