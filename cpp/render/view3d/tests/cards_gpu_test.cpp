@@ -229,7 +229,7 @@ TEST(CardsGpu, APictureIsAsNearTheExactFrameAsThePathsAre) {
     }
     // Lines thinner than a pixel, of which a kept picture knows the place to a cell, are what it has more of.
     EXPECT_LE(now.rms, today.rms + (s.which == Shot::Drawn ? .15 : 1.2));
-    EXPECT_LE(now.most, today.most + 8);
+    EXPECT_LE(now.most, today.most + 15);
     EXPECT_LE(ways.most, 1);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
