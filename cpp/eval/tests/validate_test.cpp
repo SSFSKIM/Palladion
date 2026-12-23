@@ -1357,21 +1357,24 @@ TEST(RedrawFloor, APlaceThatIsNotFiniteIsRefused) {
   }
 }
 
-TEST(RedrawFloor, AMorphOfASlotIsRefused) {
+TEST(RedrawFloor, AnOutlineFromOrToASlotIsRefused) {
   for (const bool target : {false, true}) {
     SlotPkg p;
-    S::MorphT m;
-    m.source = target ? 2 : 1;
-    m.target = target ? 1 : 2;
+    S::LinearPathT l;
+    l.captured = std::make_unique<S::OutlineCaptureT>();
+    l.captured->source = std::make_unique<S::OutlineEndT>(), l.captured->target = std::make_unique<S::OutlineEndT>();
+    l.captured->source->node = target ? 2 : 1, l.captured->target->node = target ? 1 : 2;
+    S::PathSwitchT x;
+    x.alternates.push_back(std::make_unique<S::PathAlternateT>());
+    x.alternates[0]->source.Set(std::move(l));
     S::Path2DT path;
-    path.source.Set(std::move(m));
+    path.source.Set(std::move(x));
     S::NodeKindUnion k;
     k.Set(std::move(path));
     p.node(std::move(k), 8);
     const ir::Diagnostics d = p.validate();
-    const std::string want = std::string("N (node 3): its morph's ") + (target ? "target" : "source") +
-                             " N (node 1) is a redraw slot, whose points are the alternate its Choice selects at each "
-                             "instant, not a shape a morph can take (C3's redraw floor)";
+    const std::string want = std::string("N (node 3): its captured outline 1's ") + (target ? "target" : "source") +
+                             " N (node 1) is a redraw slot (PathChoice), whose shape is another one at each frame";
     EXPECT_NE(all(d).find("PACKAGE_INVALID: " + want), std::string::npos) << all(d);
   }
 }

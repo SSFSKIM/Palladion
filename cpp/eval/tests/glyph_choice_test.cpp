@@ -337,26 +337,18 @@ TEST(GlyphChoice, AConstantThroughReadsOfConstantsIsCheckedAtBuild) {
   }
 }
 
-TEST(GlyphChoice, AMorphsOwnPropertiesAreConstantsAndItsStyleIsNot) {
-  // A morph's fill and stroke are computed from its progress (morph_bake.h): not resolved at
-  // validation. Its other properties are its own, read as any node's.
-  for (const auto& [property, refused] : {std::pair{P::Angle, true}, std::pair{P::FillOpacity, false}}) {
+TEST(GlyphChoice, WhatChangesItsShapeKeepsItsOwnPropertiesConstant) {
+  // A captured outline is points alone: the paint of the node that draws it is its own, read at validation as any
+  // node's.
+  for (const P property : {P::Angle, P::FillOpacity}) {
     SCOPED_TRACE(int(property));
     Choosing c;
     const auto a = c.s.path(0, unit_square()), b = c.s.path(0, unit_square());
-    S::MorphT m;
-    m.source = a;
-    m.target = b;
-    m.interval = c.iv;
-    S::Path2DT path;
-    path.source.Set(std::move(m));
-    S::NodeKindUnion k;
-    k.Set(std::move(path));
-    const auto morph = c.s.add(std::move(k), 0, "Morph");
-    c.s.base(morph, property, constant({1.5}));
-    c.s.base(c.glyph, P::Choice, expr({read(c.s, morph, C::Property, 0, property).id}));
+    const auto node = c.s.mixture(0, a, b, c.iv);
+    c.s.base(node, property, constant({1.5}));
+    c.s.base(c.glyph, P::Choice, expr({read(c.s, node, C::Property, 0, property).id}));
     const ir::Diagnostics d = validated(c.s);
-    EXPECT_EQ(has(d, kConstant), refused) << messages(d);
+    EXPECT_TRUE(has(d, kConstant)) << messages(d);
   }
 }
 

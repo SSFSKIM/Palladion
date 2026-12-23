@@ -1472,8 +1472,7 @@ TEST(CurveClip, TheSnapshotLeavesOutASegmentFloat32CannotHold) {
 TEST(CurveClip, ASampledPlotReachesTheClipWithFinitePointsOnly) {
   // What can bring a point that is not finite to the clip, by source (curve_clip.h): a
   // ParametricCurve's sampling and a SampledCurve's resource are both written through
-  // PolylineWriter (scene.cpp), which drops such a point and starts a new run; a morph is
-  // never clipped (scene.cpp clips_curve's sources). A warp can
+  // PolylineWriter (scene.cpp), which drops such a point and starts a new run. A warp can
   // (AWarpedPlotsPointThatIsNotFiniteIsLeftOutByTheSnapshot).
   Package s;
   const E t = s.b.param(0);
@@ -3651,12 +3650,11 @@ std::uint32_t tracker(Package& s) {
   return s.add(std::move(k), 0, "Tracker");
 }
 
-TEST(CurveClip, AMorphBetweenTwoFarPlotsIsBakedFromTheirWholeCurves) {
+TEST(CurveClip, AnOutlineBetweenTwoFarPlotsIsBakedFromTheirWholeCurves) {
   // Nothing that reads a clipped plot's geometry sees the cut (curve_clip.h). Two unfilled
   // stroked segments, y from -1 to 1 at x = -10000 and x = 10000, beyond the box of 2^7
-  // frames: drawn, each is cut to nothing; a morph from one to the other is baked from
-  // their whole curves (morph_bake.cpp, through evaluate_in), so halfway it draws the
-  // segment through the origin.
+  // frames: drawn, each is cut to nothing; an outline from one to the other is baked
+  // from their whole curves, so halfway it draws the segment through the origin.
   Package s;
   const auto iv = s.frames(10);
   s.t().root = s.seq({iv});
@@ -3666,25 +3664,17 @@ TEST(CurveClip, AMorphBetweenTwoFarPlotsIsBakedFromTheirWholeCurves) {
     s.base(n, P::StrokeWidth, constant({0.04}));
     s.base(n, P::StrokeOpacity, constant({1}));
   }
-  S::MorphT m;
-  m.source = from;
-  m.target = to;
-  m.interval = iv;
-  S::Path2DT path;
-  path.source.Set(std::move(m));
-  S::NodeKindUnion k;
-  k.Set(std::move(path));
-  const auto morph = s.add(std::move(k), 0, "Morph");
-  s.tween(morph, P::MorphProgress, iv, constant({0}), constant({1}));
+  const auto between = s.mixture(0, from, to, iv);
+  s.tween(between, P::Value, iv, constant({0, 0}), constant({1, 0}));
   auto b = build(s);
   ASSERT_TRUE(b);
   auto e = evaluator(*b);
   ASSERT_TRUE(e);
   const std::int64_t frame = 5;  // progress 0.5
   const EvaluatedScene sc = e->evaluate(e->grid().frame_start(frame));
-  ASSERT_EQ(sc.nodes[morph][P::MorphProgress][0], 0.5);
+  ASSERT_EQ(sc.nodes[between][P::Value][0], 0.5);
   for (std::uint32_t n : {from, to}) EXPECT_TRUE(drawn(*e, sc, n)->verbs.empty()) << n;
-  const auto held = drawn(*e, sc, morph);
+  const auto held = drawn(*e, sc, between);
   const auto& middle = *held;
   ASSERT_FALSE(middle.points.empty());
   double lo = INFINITY, hi = -INFINITY;
@@ -3696,7 +3686,7 @@ TEST(CurveClip, AMorphBetweenTwoFarPlotsIsBakedFromTheirWholeCurves) {
   EXPECT_EQ(lo, -1.0);
   EXPECT_EQ(hi, 1.0);
   const auto bytes = snapshot_of(*e, frame);
-  EXPECT_EQ(root(bytes).overlay()->steps()->Get(0)->draws()->size(), 1u);  // the morph's stroke alone
+  EXPECT_EQ(root(bytes).overlay()->steps()->Get(0)->draws()->size(), 1u);  // the outline's stroke alone
 }
 
 TEST(CurveClip, AReadOfAClippedPlotSeesTheWholeCurve) {

@@ -795,36 +795,24 @@ TEST(ExternalStep, AnExternalTrackMixesItsSamplesAsATweenAndHoldsADiscreteOne) {
   EXPECT_EQ(at(3, 3, 4, v, P::Visible), 1);
 }
 
-/// A Morph under `parent` between two unit squares at the root, its progress tweened over `iv`:
-/// its bake is made after the step stage (step_bake_test's).
-std::uint32_t morph_under(Package& s, std::uint32_t parent, std::uint32_t iv) {
-  const auto from = s.path(0, unit_square()), to = s.path(0, unit_square());
-  S::MorphT m;
-  m.source = from;
-  m.target = to;
-  m.interval = iv;
-  S::Path2DT path;
-  path.source.Set(std::move(m));
-  S::NodeKindUnion k;
-  k.Set(std::move(path));
-  const auto n = s.add(std::move(k), parent, "Morph");
-  s.tween(n, P::MorphProgress, iv, constant({0}), constant({1}));
-  return n;
-}
-
 TEST(ExternalStep, AReadOfABakeMadeAfterTheStageIsRefusedBeforeItsValue) {
-  // A declared World read of a Morph (how 0); a query of the box of a group holding one (1); a
-  // query of a StepTrail's box over X's track (2); a piece whose start reads a Morph (3); a piece
-  // on a node under a group placed by a Morph (4: its node's reach, not its start's); a piece whose
-  // start reads the StepTrail's box (5: its start's, which a node's reach leaves out).
+  // What changes its shape, its source moved by a traced step clip, so that the outline is made after this stage: a
+  // declared read of its box (how 0), and a query of the box of a group holding it (1), are refused where they take
+  // it; a World read of it is not (2). With a source nothing steps the box is there (3). A query of a StepTrail's box
+  // over X's track (4), and a piece whose start reads that (5), are refused whatever the frame.
   for (int how : {0, 1, 2, 3, 4, 5}) {
     SCOPED_TRACE(how);
     CutScene s;
     auto& p = s.f.s;
     const auto holder = p.group();
-    const auto morph = morph_under(p, holder, s.f.span(0, 11));
+    const auto from = p.path(0, unit_square()), to = p.path(0, unit_square());
+    if (how < 3)
+      p.step(from, P::Translation, s.f.span(0, 11), {(p.b.param(1) + p.b.param(5)).id, p.b.param(2).id, p.b.param(3).id});
+    const auto change = s.f.span(1, 8);
+    const auto node = p.mixture(holder, from, to, change);
+    p.tween(node, P::Value, change, constant({0, 0}), constant({1, 0}));
     std::uint32_t trail = 0;
-    if (how == 2 || how == 5) {
+    if (how >= 4) {
       S::StepTrailT st;
       st.track = s.f.track(s.x);
       S::Path2DT path;
@@ -836,36 +824,30 @@ TEST(ExternalStep, AReadOfABakeMadeAfterTheStageIsRefusedBeforeItsValue) {
       p.base(trail, P::StrokeOpacity, constant({1}));
       p.base(trail, P::StrokeWidth, constant({0.04}));
     }
-    const std::uint32_t rm = s.f.declare({morph, S::ReadChannel::World, P::Translation, 12, kWorldFrame});
+    const std::uint32_t rm = s.f.declare({node, how == 2 ? S::ReadChannel::World : S::ReadChannel::PointsBox,
+                                          P::Translation, how == 2 ? 12u : 0u, kWorldFrame});
     Marks mk(s.hb);
-    if (how == 0) mk.reads[{s.f.track(s.y), 0}] = {{rm, ReadState::Shown}};
-    if (how == 3) s.f.follow(s.y, s.f.read(rm));
-    if (how == 4) {
-      const auto placed = p.group();
-      p.base(placed, P::Translation, expr({s.f.read(rm).id, p.b.constant(0).id, p.b.constant(0).id}));
-      S::NodeKindUnion k;
-      k.Set(S::TrackerT{});
-      const auto w = p.add(std::move(k), placed, "W");
-      p.base(w, P::Value, constant({0, 0}));
-      s.f.piece(w, 1, 3);
-    }
+    if (how == 0 || how == 2 || how == 3) mk.reads[{s.f.track(s.y), 0}] = {{rm, ReadState::Shown}};
     if (how == 5)
       s.f.follow(s.y, s.f.read(s.f.declare({trail, S::ReadChannel::PointsBox, P::Translation, 0, kWorldFrame})));
     Fake fake;
     fake.answer = [&](const StepRequest& r, StepQuery& q) -> std::optional<StepReply> {
       if (r.frame != 3) return std::nullopt;
       if (how == 1) q.query({holder, S::ReadChannel::PointsBox, P::Translation, 0, kWorldFrame}, ReadState::Shown);
-      if (how == 2) q.query({trail, S::ReadChannel::PointsBox, P::Translation, 0, kWorldFrame}, ReadState::Shown);
+      if (how == 4) q.query({trail, S::ReadChannel::PointsBox, P::Translation, 0, kWorldFrame}, ReadState::Shown);
       return std::nullopt;
     };
     Stage r;
     r.go(s.f, mk, fake);
+    if (how == 2 || how == 3) {
+      EXPECT_EQ(r.o.kind, ExternalOutcome::Kind::Baked) << messages(r.d);
+      continue;
+    }
+    const std::string during = "draws while it changes its shape (its captured outline 1, frames 1 to 9)";
     const std::vector<std::vector<std::string>> facts = {
-        {"reaches a bake made after the step stage"}, {"reaches a bake made after the step stage"},
-        {"the StepTrail"}, {"Y.value"}, {"the external StepClip on W", "reaches a bake made after the step stage"},
-        {"the start of Y.value", "the StepTrail"}};
+        {"the StepClip on Y", during}, {during}, {}, {}, {"the StepTrail"}, {"the start of Y.value", "the StepTrail"}};
     EXPECT_TRUE(r.refused_with("BAKE_INPUT_UNAVAILABLE", facts[std::size_t(how)])) << messages(r.d);
-    if (how >= 3) EXPECT_TRUE(fake.requests.empty());
+    if (how == 5) EXPECT_TRUE(fake.requests.empty());
   }
 }
 

@@ -255,6 +255,21 @@ struct Package : Scene {
     u.Set(std::move(l));
     return u;
   }
+  /// A node whose one drawing is the outline between two nodes', the second as it is at the end of `interval`: at 0 of
+  /// its Value's x the first, at 1 the second.
+  std::uint32_t mixture(std::uint32_t parent, std::uint32_t from, std::uint32_t to, std::uint32_t interval) {
+    const std::uint32_t node = std::uint32_t(pkg->composition->nodes.size());
+    auto r = std::make_unique<S::ReadT>();
+    r->node = node, r->channel = S::ReadChannel::Property, r->property = S::PropertyId::Value;
+    pkg->composition->reads.push_back(std::move(r));
+    const E a = b.read(std::uint32_t(pkg->composition->reads.size() - 1)), rest = 1.0 - a, zero = b.constant(0);
+    std::vector<S::PathSourceUnion> one;
+    one.push_back(captured({from}, {.node = to, .at_end = true}, interval, {rest, zero, zero, rest, a, zero, zero, a}));
+    path_switch(parent, std::move(one));
+    pkg->composition->nodes[node]->type_name = "Mixture";
+    base(node, S::PropertyId::Choice, constant({1}));
+    return node;
+  }
   std::uint32_t path2d(std::uint32_t parent, S::PathSourceUnion source, std::string type_name) {
     S::Path2DT p;
     p.source = std::move(source);
