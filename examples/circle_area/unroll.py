@@ -83,7 +83,7 @@ def build(*, cue="Unroll", play=False):
     formula[1].set_color(GOLD)
     beats = [
         voice,
-        P.FadeIn(height, badge, label("r", .33, TOP-R/2), run_time=.35).at(voice.cue("radius")),
+        P.FadeIn(height, badge, label("r", .33, TOP-R/2), run_time=.35).at(voice.cue("radius", 1)),
         opening.at(voice.cue(cue)),
         P.FadeIn(label(r"2\pi r", 0, TOP-R-.45, GOLD), run_time=.35, key="base").at(voice.cue("base")),
         P.FadeIn(corner, run_time=.3, key="height").at(voice.cue("height")),
