@@ -270,6 +270,14 @@ An author who works a shot out frame by frame reads every value from a table at 
 - **A stretch counts from 4 frames on,** and a value keeps its 256 longest, so a table that differs in every frame costs one interval.
 - A visibility that a table plays is still taken as shown at all times where presence asks (`#745`): its objects are looked at, and their records are not made again. What presence would gain is unmeasured.
 
+### D23: when what some nodes draw stays as it is
+
+A picture of a card, or of a run of overlay draws that stand still, serves many frames if it is made once, and is a waste if it is made for one. Who chooses must know how long the content stands, for a list of nodes and the node in whose space they are drawn, and the choice must be the frame's own function.
+
+- **Followed, not compared** (`still.h`). The content's changes are those of every step its draws are computed from, found by `Varies`' rules followed downwards, once for a content. A frame's answer is then a search in a short list.
+- **The space's own place is no change,** nor is what is above it: a card that flies holds its content. What the content takes from the scene does count: a read of a place there, and a curve's scale, by which it is sampled.
+- **An answer looks a fixed number of frames to either side.** An edit farther off changes no word of a frame's key. All frames of a still stretch are told more than `reach` frames, or none is, so a choice by that length does not change within a stretch, and frames that were equal stay so.
+
 ## Contracts (`NX1`, `NX2`, `NX9`)
 
 Read by `N3`, `N4`, `N5`, `C2`, `C4` and `C5`. A change to one is an epoch change and goes through the composite's writer.

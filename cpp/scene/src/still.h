@@ -1,0 +1,79 @@
+// When what a list of nodes draws stays as it is, seen from the space of a node above them (the plan's D23). A picture of
+// it, made once, then serves every frame of such a stretch, wherever its space goes meanwhile: an in-world card's content,
+// or a run of overlay draws that stand still among others.
+#pragma once
+#include <cstdint>
+#include <span>
+#include <vector>
+
+#include "program.h"
+
+namespace palladion::scene::detail {
+
+/// Frames [first, end).
+struct Stretch {
+  std::int64_t first = 0, end = 0;
+  std::int64_t length() const { return end - first; }
+  bool operator==(const Stretch&) const = default;
+};
+
+/// When one content changes: its own times, whoever asks.
+class StillTimes {
+ public:
+  /// The frames around `frame`, itself among them, over which nothing of the content changes from the first shutter step
+  /// of the first to the last step of the last; at most `reach` frames to either side, so what the package holds farther
+  /// off has no part in the answer. Empty where the content changes between the steps of `frame` itself.
+  ///
+  /// Every frame of a still stretch is told one of `reach` + 1 frames or more, or none is: a choice made by
+  /// length() > reach is the same over the whole of it.
+  Stretch about(std::int64_t frame, const eval::Shutter& shutter, std::int64_t reach) const;
+  bool never_changes() const { return changes_.empty(); }
+  /// In order of time and disjoint (Varies::Change says what one is).
+  std::span<const TimeChange> changes() const { return changes_; }
+
+ private:
+  friend class StillFinder;
+  StillTimes(const eval::FrameGrid& grid) : grid_(grid) {}
+  eval::FrameGrid grid_;
+  std::vector<TimeChange> changes_;
+};
+
+/// Finds them, by following what each draw is computed from down to what varies by itself. One thread's; the analysis it
+/// reads is the opened scene's, after index_presence, and must outlive it.
+class StillFinder {
+ public:
+  StillFinder(const EvalImpl& e, const Varies& varies);
+
+  /// `nodes`: whose draws the content is, each its own and not its subtree's. `space`: the node the content is drawn in the
+  /// space of, above them all or one of them (eval::kWorldFrame: the scene's). Where `space` stands and what is above it
+  /// counts as no change, but where something of the content is computed from it (a read of a place in the scene, a curve
+  /// sampled by its scale there). What does count, of a node and of every one from it up to below `space`: its place, its
+  /// place in the paint order, its group's fading; of the draws, their shape, paint, width and visibility, and the
+  /// opacity, stroke scale and visibility they inherit, `space`'s and what is above it included. A node changes nothing
+  /// while it is hidden.
+  StillTimes find(std::span<const std::uint32_t> nodes, std::uint32_t space);
+
+ private:
+  // A slot of Varies::ever(), and for a Transform step whether it is asked for the place in the scene or below the space.
+  using Item = std::uint32_t;
+  void take(std::uint32_t slot, bool scene = true);
+  void take_step(std::int32_t step, bool scene = true);
+  template <class Of>
+  void take_of(std::uint32_t node, Of&& of);  // the node's steps that `of` picks
+  void take_properties(std::uint32_t node, std::span<const S::PropertyId> ids);
+  void follow(std::uint32_t slot, bool scene);
+  void changes_of(std::span<const std::uint32_t> nodes, const Varies::Frames* present);
+
+  const EvalImpl& e_;
+  const Varies& v_;
+  std::uint32_t space_ = eval::kWorldFrame;
+  std::vector<std::uint32_t> of_node_, at_node_;  // node n's slots are of_node_[at_node_[n], at_node_[n + 1])
+  std::vector<std::uint32_t> seen_;               // per item, the last search that took it
+  std::uint32_t search_ = 0;
+  std::vector<Item> stack_;
+  std::vector<TimeChange> found_, out_;
+  std::vector<std::uint32_t> placed_;
+  bool always_ = false;
+};
+
+}  // namespace palladion::scene::detail

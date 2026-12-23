@@ -209,6 +209,7 @@ class Varies {
   bool every_step() const { return every_step_; }
 
  private:
+  friend class StillFinder;  // still.h: the same analysis, followed from what is drawn
   struct Track {  // per Impl::tracks, by N1's clip classes
     std::vector<std::int64_t> bounds;                            // clip starts and ends, sorted, unique
     std::vector<std::pair<std::int64_t, std::int64_t>> moving;  // [start, end) a moving clip runs, merged
