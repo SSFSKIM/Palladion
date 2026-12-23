@@ -184,7 +184,9 @@ def read(which, directory, sizes, names=None, watched=False):
                 (directory/size/"warm").mkdir(parents=True)
                 film.finish(film.stage(directory/size/"warm", ("area_scale_native",))[0], directory/size/"warm-out", env, size, "--no-cache")
                 for name in chosen["shots"]:
-                    rows[name] = shot(SETS/which/name, directory/size/name, env, size, watched)
+                    own = Path(root)/"own"/name  # a script may keep its work in the system's temporary directory: its first run finds nothing there
+                    own.mkdir(parents=True)
+                    rows[name] = shot(SETS/which/name, directory/size/name, dict(env, TMPDIR=str(own)), size, watched)
                     (directory/"reading.json").write_text(json.dumps(record, indent=1) + "\n")
                     print(size, name, json.dumps(rows[name]), flush=True)
             finally:

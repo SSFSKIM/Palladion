@@ -95,7 +95,7 @@ def test_a_watched_video_says_what_the_machine_did(tmp_path, monkeypatch):
 def test_the_first_sets_page_says_what_its_record_holds():
     record, seen = (json.loads((unseen.SETS/"1"/f).read_text()) for f in ("reading.json", "pictures.json"))
     raw = unseen.SETS.with_name("unseen-1.md").read_text()
-    page = " ".join(raw.split())
+    page = " ".join(raw.replace("**", "").split())
     for table in (unseen.families(record), unseen.table(record), unseen.compared(record, seen)):
         assert "\n".join(table) in raw
     small, large = (unseen.score(record, s) for s in ("1920x1080", "3840x2160"))
@@ -115,7 +115,9 @@ def test_the_first_sets_page_says_what_its_record_holds():
     assert f"{port(wide)} s a video against {port(rows)}" in page
     script = lambda r: r["wall_s"] - r["plan_s"] - r["draw_s"] - r["join_s"]
     slow = {n: script(r["nothing"]) for n, r in rows.items() if "nothing" in r and script(r["nothing"]) > 5}
-    assert set(slow) == {"forces", "saddle", "reading_room", "container_port"} and f"wait {min(slow.values()):.0f} to {max(slow.values()):.0f} s" in page
+    again = [script(rows[n]["changed"]) for n in slow]
+    assert set(slow) == {"forces", "saddle", "reading_room", "container_port"}
+    assert f"wait {min(slow.values()):.0f} to {max(slow.values()):.0f} s before a picture is drawn, and {min(again):.0f} to {max(again):.0f} after a small change" in page
     changed = [r["changed"]["kept"] for r in rows.values() if "changed" in r]
     assert (len(changed), changed.count(0)) == (12, 6) and rows["cats"]["changed"]["kept"] == rows["cats"]["masters"][0]["frames"]
     assert record["passes"]["kirchhoff"] == [151.9, 152.4, 156.2, 209.9] and [round(v) for v in record["passes"]["reading_room"]] == [183, 183, 188, 255]
