@@ -1,9 +1,12 @@
 // Generic walks over a buffer by the binary schema: a dump with exact bits, and
-// the resource-reference rewrite the build applies.
+// the resource-reference rewrite the build applies. The rewrite and the check of enum
+// values follow a plan compiled from the schema (walk_plan.h); the reflective walks
+// define what it visits, and under self_check() every call compares the two.
 #pragma once
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <vector>
 
 #include "palladion/ir/schema.h"
 
@@ -20,6 +23,12 @@ std::string dump_json(const reflection::Object& type, const flatbuffers::Table& 
 void for_each_resource_ref(const reflection::Object& type, flatbuffers::Table& table,
                            const std::function<void(std::uint32_t& index)>& visit);
 
+/// The address of every ResourceRef of the table's tree in the order for_each_resource_ref
+/// reaches them, a shared one each time: by the plan, and by the walk that defines it.
+std::vector<const std::uint8_t*> resource_refs(const reflection::Object& type, const flatbuffers::Table& table);
+std::vector<const std::uint8_t*> reflective_resource_refs(const reflection::Object& type,
+                                                          const flatbuffers::Table& table);
+
 /// The first value in the table's tree that no reader can take, as its path and
 /// what is wrong ("composition.nodes[3].kind.fill_rule: 7, not a member of
 /// FillRule"), or empty when there is none: a stored enum value its enum does not
@@ -35,5 +44,7 @@ void for_each_resource_ref(const reflection::Object& type, flatbuffers::Table& t
 /// this walk (each value, and a tag without one) in the same diff
 /// (Container.NoSchemaHasAVectorOfUnions fails until it does).
 std::string first_invalid_enum_or_union(const reflection::Object& type, const flatbuffers::Table& table);
+/// The same by reflection alone: what the plan is compared with.
+std::string reflective_first_invalid_enum_or_union(const reflection::Object& type, const flatbuffers::Table& table);
 
 }  // namespace palladion::ir

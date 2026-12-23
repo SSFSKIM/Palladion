@@ -239,7 +239,7 @@ TEST(GlyphStage, ADeclaringNodeIsTypesetByItemsAndEachGlyphNamesTheItemOfItsKey)
   // glyph once, the equation itself not at all.
   auto e = palladion::eval::SceneEvaluator::create(*c, d);
   ASSERT_TRUE(e) << et::messages(d);
-  const auto snap = e->snapshot(0, 1, d);
+  const auto snap = e->snapshot(0, {1}, d);
   ASSERT_TRUE(snap) << et::messages(d);
   const auto* draws = flatbuffers::GetRoot<S::FrameSnapshot>(snap->data())->overlay()->steps()->Get(0)->draws();
   ASSERT_EQ(draws->size(), n);

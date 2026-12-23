@@ -30,7 +30,7 @@ Landed:
 
 Built, not on `main`:
 
-- [ ] In the forty-sixth landing's tree: `graph-check` on `linux`, with the software Vulkan driver patched, #765; the check-only fill over every frame-local texture, #776, which passes on the L4 and has its run on the mini to come.
+- [ ] In the forty-sixth landing's tree: `graph-check` on `linux`, with the software Vulkan driver patched, #765; the check-only fill over every frame-local texture, #776. The whole `graph-check` passes there on the L4, on Metal and on KosmicKrisp.
 
 Open, in this order:
 
@@ -514,7 +514,7 @@ Agreed with the frame loop's plan author and `C12`'s writer. The loop's half is 
 
 **Which store.** The loop's product store, not its resident store; the frame loop's plan author agrees. A page is made by a recording, charged to the derived budget, and lost for good when evicted. The resident store is built on the opposite facts: a range has a loader, so it can be loaded again at any time, a frame's whole set must be there before its instance is made, and an attempt waits for it. So there is no third store.
 
-**Claims: none in the core, and no new state in the model.** The core's claims exist because somebody waits on them. Here the maker of an entry is a field of the engine's index, under the lock `resolve` already holds, and an attempt that dies takes its unfinished entries with it. The core learns four small things: a unit that writes a page asks for its trust as a producer unit does, and only then is the page offered; an attempt holds pages; no page is made while the winner waits; the last ask uses none.
+**Claims: none in the core, and no new state in the model.** The core's claims exist because somebody waits on them. Here the maker of an entry is a field of the engine's index, under the index's own lock, and an attempt that dies takes its unfinished entries with it. The core learns four small things: a unit that writes a page asks for its trust as a producer unit does, and only then is the page offered; an attempt holds pages; no page is made while the winner waits; the last ask uses none.
 
 **Which entries are kept** changes speed only, and is the loop's rule for products taken entry by entry. A master job keeps an entry that another described position names, or that an earlier position made; an edit job keeps all. Eviction takes pages and products in one order: first what no described position wants, and among those the one unused the longest. A page goes whole, its live entries with it; nothing copies them out in the first version.
 

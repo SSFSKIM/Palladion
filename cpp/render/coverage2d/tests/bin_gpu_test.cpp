@@ -54,7 +54,6 @@ struct Runner {
   std::vector<std::array<std::shared_ptr<gpu::Pipeline>,3>> fine;
   U width = 0, height = 0;
   t0::ThreadPool pool{8};
-  OutlineStore outlines;
   uint64_t frames = 0, tiles = 0, entries = 0, segments = 0, busy = 0;
   std::map<std::string,uint64_t> left;  // tiles a kernel left, by its reason, over all arms
 
@@ -244,7 +243,7 @@ struct Runner {
   }
 
   void check(const scene::FrameDescription& desc, const t0::DisplayList& dl, std::span<const LastMap> maps, bool control=false) {
-    auto u = build(desc,0,dl.width,dl.height,outlines);
+    auto u = build(desc,0,dl.width,dl.height);
     if (!u) throw std::runtime_error(u.refusal);
     width = U(dl.width);
     height = U(dl.height);

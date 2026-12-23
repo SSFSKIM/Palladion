@@ -307,7 +307,7 @@ TEST(Warp, StartsFromTheShapeAtTheClipsStartAndFollowsTheMapsTracker) {
     // with the second tracker's value at that step, not the source as the first tracker has
     // moved it since.
     std::vector<std::vector<double>> seen;
-    for (const std::int64_t t : e->step_times(20, 4)) {
+    for (const std::int64_t t : e->step_times(20, {4})) {
       const EvaluatedScene scene = e->evaluate(t);
       const double amp = scene.nodes[f.b][P::Value][0];
       const double p = double(t - f.start) / double(f.end - f.start);
@@ -481,7 +481,7 @@ TEST(Warp, AFixedMapsFrameEqualsTheFrameRealizedAtEveryStep) {
     SCOPED_TRACE(steps);
     for (const std::int64_t frame : {2, 6, 11}) {  // the clip's first frame, one inside it, its last
       SCOPED_TRACE(frame);
-      for (const std::int64_t t : e->step_times(frame, steps)) {
+      for (const std::int64_t t : e->step_times(frame, {steps})) {
         const EvaluatedScene scene = e->evaluate(t);
         const EvaluatedPath want = apply_warp(square, scene.nodes[once.node].world, map, false);
         EXPECT_EQ(geometry(scene, once.node).verbs, want.verbs);

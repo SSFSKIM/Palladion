@@ -42,6 +42,7 @@ from palladion.mobject.values import fold
 from palladion.mobject.vector import VectorFamily
 
 from .structure import Item
+from palladion.timeline.animation import Change
 
 
 class Ref:
@@ -164,8 +165,6 @@ class TypesetGlyph(VectorFamily, Mobject):
         """A glyph shows a part of itself by its node's visible range (`Mobject._reveal`):
         the trim of its chosen outline in the declared metric. A glyph with no ink is no drawn member
         (`_has_own_points`), as Manim's has no points, so a reveal never asks it."""
-        from palladion.timeline.animation import Change
-
         ends = (("trim_start", start), ("trim_end", end))
         return [Change(self.node, prop, lambda p, cur, f=f: (f(p),)) for prop, f in ends if f is not None]
 

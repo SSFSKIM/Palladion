@@ -107,6 +107,7 @@ void register_reuse(Registry& r) {
   std::string e;
   for (const char* of : {"g.over.u8", "g.lerp.h16", "g.mad.u8"}) shared_copy(r, of, std::string(of) + ".shared");
   shared_copy(r, "g.mad.h16", "g.src.shared");
+  for (const char* of : {"g.shapes", "g.blur"}) shared_copy(r, of, std::string(of) + ".shared");
 
   // g.mad.h16.shared: two members, one dispatch or two halves; `load` is what the fused form's fit check reads.
   {

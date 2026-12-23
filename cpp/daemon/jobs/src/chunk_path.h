@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "palladion/daemon/jobs/wire/jobs_generated.h"
+#include "palladion/eval/scene.h"
 #include "palladion/ir/hash.h"
 #include "palladion/media/video.h"
 #include "render_job.h"
@@ -23,7 +24,7 @@ struct ChunkMaker {
   std::string backend, device;
   std::string stream;  // streamSettings: files of equal streams join
   media::VideoFormat format;
-  std::uint32_t shutter_steps = 1;
+  eval::Shutter shutter;  // as it is drawn
 };
 
 struct ChunkFile {
@@ -41,17 +42,12 @@ struct ChunkCounts {
 struct ChunkOrder {
   std::span<ChunkFile> files;  // at least one
   bool cache = true, cache_write = false;
-  // Called on draw()'s thread for each file, in order and once it is whole. The backend had reported no error by then.
-  // The file stays good whatever comes after it.
+  // Called on draw()'s thread for each file once it is whole, in any order, but the first before make_room is asked. The
+  // backend had reported no error by then, and the file stays good whatever comes after it.
   std::function<void(std::size_t)> whole;
-  // Asked after a whole file: whether to make room for another job, which ends the draw there.
+  // Asked after a whole file: whether to make room for another job, which ends the draw there. What is whole then may have
+  // a gap before it; the same request again finds those files, and makes the rest.
   std::function<bool()> make_room;
-};
-
-// What the frame loop does not draw, by its device, the preset, the sink or the scene: nothing failed, and the present
-// renderer may draw it. Anything else that a loop's job throws is a failure, which no other renderer covers up.
-struct LoopRefusal : JobError {
-  using JobError::JobError;
 };
 
 // One request's.
@@ -70,7 +66,6 @@ struct ChunkAsk {
   const JobRequest& q;
   const char* job;  // which opens the messages
   const dl::PackageFrames& package;
-  std::filesystem::path package_file;
   const W::RenderSettings* settings;
   std::string sink;  // "hardware" or "readback"
 };

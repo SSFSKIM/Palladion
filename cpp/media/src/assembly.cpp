@@ -246,7 +246,8 @@ bool mix(const std::vector<Stem>& stems, int64_t length, const MixOptions& o, Mi
         const Stem& s = stems[i];
         const Pcm& p = pcm[i];
         const int64_t start = sampleOf(s.start);
-        int64_t n = int64_t(p.samples.size() / p.channels);
+        const int64_t from = std::min(sampleOf(s.from), int64_t(p.samples.size() / p.channels));
+        int64_t n = int64_t(p.samples.size() / p.channels) - from;
         if (s.duration > 0) n = std::min(n, sampleOf(s.duration));
         const double gain = std::pow(10, s.gainDb / 20);
         const int64_t in = sampleOf(s.fadeIn), fadeOut = sampleOf(s.fadeOut);
@@ -256,7 +257,7 @@ bool mix(const std::vector<Stem>& stems, int64_t length, const MixOptions& o, Mi
             if (n - k <= fadeOut) g *= (double(n - k) - 0.5) / double(fadeOut);
             for (uint32_t c = 0; c < channels; ++c)
                 out->samples[size_t(start + k) * channels + c] +=
-                    float(p.samples[size_t(k) * p.channels + (p.channels == 1 ? 0 : c)] * g);
+                    float(p.samples[size_t(from + k) * p.channels + (p.channels == 1 ? 0 : c)] * g);
         }
     }
     const Loudness before = measure(out->samples, channels);

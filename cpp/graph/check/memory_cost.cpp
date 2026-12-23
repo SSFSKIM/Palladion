@@ -36,8 +36,7 @@ void time_lines(const std::string& arm) {
       for (std::uint32_t round = 0; round < memory::kRounds; ++round)
         for (std::size_t i = 0; i < l.forms.size(); ++i) {
           // One timed sample (take.h): judged inside the take (its error, its timestamps, its bytes against the first
-          // round's), so a failed one fails by name at once and enters no median; one whose frame waited for room is
-          // void and re-taken.
+          // round's, its frame's waits for room), so a failed one fails by name and enters no median.
           const std::string what = "graph-cost " + l.forms[i].arm + " " + l.forms[i].form;
           const std::optional<std::uint64_t> first = round ? std::optional<std::uint64_t>(digests[i]) : std::nullopt;
           const Taken<memory::Ran> r = take<memory::Ran>(what, [&](std::uint64_t& waits) {
@@ -45,7 +44,6 @@ void time_lines(const std::string& arm) {
             waits = x.waits;
             return memory::judged(std::move(x), what, first);
           });
-          if (r.voided) std::printf("%s: %u timed sample(s) voided (its frame waited for room), re-taken\n", what.c_str(), r.voided);
           ASSERT_TRUE(r.value) << r.error;
           t[i].push_back(r.value->ns);
           if (round == 0) digests[i] = r.value->digest;

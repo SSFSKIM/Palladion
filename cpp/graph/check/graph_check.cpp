@@ -98,6 +98,10 @@ PLD_ARM(DefinedByAnother, defined_arm)
 void recycle_cells(const Exec& ex) { recycle_arm(ex); }
 PLD_ARM(Recycle, recycle_cells)
 
+// The same cells with every view published and hosted by the frame's unit, against the views kept (hosted_arm).
+void hosted_cells(const Exec& ex) { hosted_arm(ex); }
+PLD_ARM(HostedProducts, hosted_cells)
+
 // What is needed of a view, on the same cells: a view that leaves the rest unwritten changes no byte under a fold that
 // states what it reads, and under one that states less the per-lifetime fill shows every pixel it lied about
 // (needed_arm).

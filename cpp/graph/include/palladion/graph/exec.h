@@ -51,6 +51,7 @@
 //     one whole write or a complete set of parts (instance.h, L5).
 //  6. A kernel reads what its node declared: its inputs, its parameters, resident data named by its parameters.
 #pragma once
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -624,6 +625,9 @@ struct Judgement {
   std::uint8_t count = 0;
   std::array<Overflow, kMax> overflows{};
   std::optional<std::uint32_t> dropped;  // the first capacity index past kMax distinct ones
+  /// What the frame needed of capacities that held it (Verdict::needs), each once, at its largest.
+  std::uint8_t needed_count = 0;
+  std::array<Overflow, kMax> needs{};
   /// A figure the GPU found above what the executable promised of it (Executable::fits): the first reported.
   struct Exceeded {
     FigureName what;
@@ -637,6 +641,16 @@ struct Judgement {
   /// writes the promised figure beside the one it found, which may be a lower bound (it may have stopped counting).
   void exceeded(FigureName what, std::uint64_t promised, std::uint64_t reported) {
     if (!broken) broken = Exceeded{what, promised, reported};
+  }
+  /// Reports what was needed of a capacity that held it, so that a loop which learned a larger one from another scene
+  /// may ask for less later. It changes nothing for this frame; a judge that can't tell leaves it out.
+  void needed(std::uint32_t capacity, std::uint64_t demand) {
+    for (std::uint8_t k = 0; k < needed_count; ++k)
+      if (needs[k].capacity == capacity) {
+        needs[k].demand = std::max(needs[k].demand, demand);
+        return;
+      }
+    if (needed_count < kMax) needs[needed_count++] = {capacity, demand};
   }
   void overflowed(std::uint32_t capacity, std::uint64_t demand) {
     for (std::uint8_t k = 0; k < count; ++k)

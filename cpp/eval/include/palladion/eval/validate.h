@@ -47,6 +47,8 @@ struct Field;
 
 namespace palladion::eval {
 
+struct ReadGraph;  // reads.h
+
 /// What a read may not name beyond its shape (read_entry_invalid, reads.h): the one rule for a
 /// Composition.reads entry (validate_expressions refuses it by name) and for a read the external
 /// step stage first meets in a query (step_bake.h). A read whose node is out of range is Fine
@@ -67,14 +69,18 @@ ReadRule read_rule(const schema::Composition& comp, std::uint32_t node, schema::
 bool validate_expressions(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
 /// The same with the package's resources, which bind its Sampled tables where a value is
 /// evaluated at build (a constant Choice, check_choices); with `deferred`, the glyphs whose
-/// constant Choice it could not evaluate there (check_choices), for check_deferred_choices.
+/// constant Choice it could not evaluate there (check_choices), for check_deferred_choices; and with
+/// `order`, the read graph it made, as below.
 bool validate_expressions(const schema::ScenePackage& package, ir::Diagnostics& diagnostics,
-                          const PackageResources& resources, std::vector<std::uint32_t>* deferred = nullptr);
+                          const PackageResources& resources, std::vector<std::uint32_t>* deferred = nullptr,
+                          std::optional<ReadGraph>* order = nullptr);
 /// The same, keeping in `through` the graph's facts through reads it computed
 /// (facts_through_reads; the evaluator's binding times, K1.e). Left empty when the
-/// package has no composition or fails before they are computed.
+/// package has no composition or fails before they are computed. With `order`, the read graph it
+/// made too (read_graph: a pure function of the package's composition), left empty likewise.
 bool validate_expressions(const schema::ScenePackage& package, ir::Diagnostics& diagnostics,
-                          std::vector<NodeFacts>& through, const PackageResources* resources = nullptr);
+                          std::vector<NodeFacts>& through, const PackageResources* resources = nullptr,
+                          std::optional<ReadGraph>* order = nullptr);
 
 /// The narration clips (Composition.narrations, C1 K9): each names a blob in range whose role
 /// is "narration", and a Leaf interval under Timing.root whose min, preferred and max are its
