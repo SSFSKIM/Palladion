@@ -257,7 +257,7 @@ fn text_is_its_outlines_and_says_what_its_font_lacks() {
     let i = import(format!("{HEAD}{text}</svg>").as_bytes(), &Fonts::new([font])).unwrap();
     assert_eq!(reports(&i), [
         "SVG_CHARACTER_MISSING \u{5b57}:  [2]",
-        "SVG_FONT_SUBSTITUTED Wide Sans:  [2]",
+        "SVG_FONT_SUBSTITUTED Wide Sans: set in Palladion Text [2]",
     ]);
     let doc = &i.document;
     let t = node(doc, "t");
@@ -272,13 +272,17 @@ fn text_is_its_outlines_and_says_what_its_font_lacks() {
 /// A text set in the face it should have has the outlines of one that names that face.
 #[test]
 fn a_family_that_is_not_here_gives_way_to_its_own_kind() {
-    const FILES: [&str; 12] = [
+    const FILES: [&str; 16] = [
+        "LiberationSans-Bold.ttf", "LiberationSans-Regular.ttf", "LiberationSerif-Bold.ttf", "LiberationSerif-Regular.ttf",
         "NotoSans-Bold.ttf", "NotoSans-BoldItalic.ttf", "NotoSans-Italic.ttf", "NotoSans-Regular.ttf",
         "NotoSansMath-Regular.ttf", "NotoSansMono-Bold.ttf", "NotoSansMono-Regular.ttf",
         "NotoSansSymbols2-Regular.ttf", "NotoSerif-Bold.ttf", "NotoSerif-Italic.ttf", "NotoSerif-Regular.ttf",
         "PalladionMath-Regular.otf",
     ];
-    let fonts = Fonts::new(FILES.map(|f| std::fs::read(format!("../palladion_typeset/fonts/{f}")).unwrap()));
+    let fonts = Fonts::new(FILES.map(|f| {
+        let dir = if f.starts_with("Liberation") { "fonts" } else { "../palladion_typeset/fonts" };
+        std::fs::read(format!("{dir}/{f}")).unwrap()
+    }));
     let set = |family: &str, more: &str, text: &str| {
         let style = format!(r#"x="10" y="50" font-size="20" font-family="{family}" {more}"#);
         let i = import(format!("{HEAD}<text id=\"t\" {style}>{text}</text></svg>").as_bytes(), &fonts).unwrap();
@@ -290,10 +294,13 @@ fn a_family_that_is_not_here_gives_way_to_its_own_kind() {
         (outlines, reports(&i))
     };
     for (asked, more, here, plain) in [
-        ("Arial", "", "Noto Sans", ""),
+        ("Arial", "", "Liberation Sans", ""),
+        ("Helvetica-BoldOblique", "", "Liberation Sans", r#"font-weight="bold""#),
+        ("Verdana", "", "Noto Sans", ""),
         ("'Frutiger Neue 65'", "", "Noto Sans", ""),
-        ("Times New Roman", "", "Noto Serif", ""),
-        ("Liberation Serif", r#"font-weight="bold""#, "Noto Serif", r#"font-weight="bold""#),
+        ("Times New Roman", "", "Liberation Serif", ""),
+        ("Georgia", "", "Noto Serif", ""),
+        ("Palatino Linotype", r#"font-weight="bold""#, "Noto Serif", r#"font-weight="bold""#),
         ("Microsoft Sans Serif", "", "Noto Sans", ""),
         ("Courier New", "", "Noto Sans Mono", ""),
         ("DejaVuSans-Bold", "", "Noto Sans", r#"font-weight="bold""#),
@@ -301,14 +308,14 @@ fn a_family_that_is_not_here_gives_way_to_its_own_kind() {
         ("Arial, serif", "", "Noto Serif", ""),
         ("Lucida Sans Unicode", "", "Noto Sans", ""),
         ("Monotype Corsiva", "", "Noto Sans", ""),
-        ("HelveticaNeueLTStd-Roman", "", "Noto Sans", ""),
-        ("TimesNewRomanPS-BoldMT", "", "Noto Serif", r#"font-weight="bold""#),
+        ("FrutigerLTStd-Roman", "", "Noto Sans", ""),
+        ("TimesNewRomanPS-BoldMT", "", "Liberation Serif", r#"font-weight="bold""#),
         ("DejaVuSansMono", "", "Noto Sans Mono", ""),
     ] {
         let (got, said) = set(asked, more, "Rag 1");
         assert_eq!(got, set(here, plain, "Rag 1").0, "{asked}");
         let first = asked.split(',').next().unwrap().trim_matches('\'');
-        assert_eq!(said, [format!("SVG_FONT_SUBSTITUTED {first}:  [2]")]);
+        assert_eq!(said, [format!("SVG_FONT_SUBSTITUTED {first}: set in {here} [2]")]);
     }
     // What is asked for and here, by any case, and a generic family, are no substitution.
     for (asked, here) in [("sans-serif", "Noto Sans"), ("serif", "Noto Serif"), ("monospace", "Noto Sans Mono"), ("NotoSans", "Noto Sans"), ("Arial, noto serif", "Noto Serif")] {
@@ -320,14 +327,14 @@ fn a_family_that_is_not_here_gives_way_to_its_own_kind() {
     for (family, more, c, from, theirs) in [
         ("serif", "", "\u{2212}", "Noto Sans", ""),
         ("serif", bold, "\u{2212}", "Noto Sans", bold),
-        ("Times", r#"font-style="italic""#, "\u{2212}", "Noto Sans Mono", ""),
-        ("Arial", "", "\u{2264}", "Noto Sans Math", ""),
-        ("Arial", "", "\u{2211}", "Noto Sans Math", ""),
-        ("Arial", bold, "\u{2264}", "Noto Sans Mono", bold),
-        ("Arial", bold, "\u{2192}", "Noto Sans Math", ""),
-        ("Arial", "", "\u{2260}", "Noto Sans Math", ""),
-        ("Arial", "", "\u{2713}", "Noto Sans Symbols 2", ""),
-        ("Arial", "", "\u{2460}", "Palladion Math", ""),
+        ("Georgia", r#"font-style="italic""#, "\u{2212}", "Noto Sans Mono", ""),
+        ("Verdana", "", "\u{2264}", "Noto Sans Math", ""),
+        ("Verdana", "", "\u{2211}", "Noto Sans Math", ""),
+        ("Verdana", bold, "\u{2264}", "Noto Sans Mono", bold),
+        ("Verdana", bold, "\u{2192}", "Noto Sans Math", ""),
+        ("Verdana", "", "\u{2260}", "Noto Sans Math", ""),
+        ("Verdana", "", "\u{2713}", "Noto Sans Symbols 2", ""),
+        ("Verdana", "", "\u{2460}", "Palladion Math", ""),
     ] {
         assert_eq!(set(family, more, c).0, set(from, theirs, c).0, "{family} {more} {c}");
         // And it alone: the letters around it stay in their own.

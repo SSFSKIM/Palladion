@@ -12,11 +12,12 @@ mkdir -p "$4"
 out=$(realpath "$4")
 work=$(mktemp -d "${TMPDIR:-/tmp}/pld-svg.XXXXXX")
 trap 'rm -rf "$work"' EXIT
-fonts="$here/../palladion_typeset/fonts"
+fonts=$work/fonts
 target=${CARGO_TARGET_DIR:-$here/target}
 PATH=$PATH:$HOME/.cargo/bin
 
-mkdir -p "$work/svg"
+mkdir -p "$fonts" "$work/svg"
+cp "$here"/fonts/*.ttf "$here"/../palladion_typeset/fonts/*.[ot]tf "$fonts"
 tar -xzf "$illustrations" -C "$work/svg"
 tar -xzf "$resvg" -C "$work" resvg-0.51.0/crates/resvg/tests/tests
 mv "$work/resvg-0.51.0/crates/resvg/tests/tests" "$work/svg/suite"

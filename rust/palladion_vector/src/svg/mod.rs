@@ -53,7 +53,7 @@ pub struct Import {
     pub reports: Vec<Report>,
 }
 
-/// The fonts text is set in: Noto's stand in for a family that isn't among them (`fonts::Faces`).
+/// The fonts text is set in: Liberation's and Noto's stand in for a family that isn't among them (`fonts::Faces`).
 #[derive(Debug)]
 pub struct Fonts(fonts::Faces);
 
@@ -210,8 +210,9 @@ impl Fonts {
     /// no font has.
     fn missing(&self, t: &usvg::Text, line: u32, reports: &mut source::Reports) {
         for font in t.chunks().iter().flat_map(|c| c.spans()).map(|s| s.font()) {
-            if let Some(first) = font.families().first().filter(|_| !self.0.has(font.families())) {
-                reports.add("SVG_FONT_SUBSTITUTED", first.to_string().trim_matches('"'), "", line);
+            if let (Some(first), Some(name)) = (font.families().first(), self.0.instead(font.families())) {
+                let set_in = format!("set in {name}");
+                reports.add("SVG_FONT_SUBSTITUTED", first.to_string().trim_matches('"'), &set_in, line);
             }
         }
         let glyphs = t.layouted().iter().flat_map(|s| &s.positioned_glyphs);

@@ -14,8 +14,9 @@ Operations on filled shapes whose results are curves, and SVG import, for the 2D
   mask and filter is a node too, and a `Use` says how one maps onto its user; `document.rs` states each
   rule. What a renderer asks is evaluated there: `gradient_map`, `ramp`, `pattern_in`, `clips`, `clip_region`,
   `masks`, `filter_in`. `source.rs` accounts for the file: whatever the document doesn't carry is a report (codes
-  in `cpp/ir/diagnostics/c2.toml`). Nothing outside the file is read. Text is set in the fonts given; for a family
-  that isn't among them `fonts.rs` takes Noto Serif, Noto Sans or Noto Sans Mono by its name, and says so. `Document::to_svg` writes plain SVG from
+  in `cpp/ir/diagnostics/c2.toml`). Nothing outside the file is read. Text is set in the fonts given, which
+  should be those of `fonts/` and of `rust/palladion_typeset/fonts`; for a family that isn't among them `fonts.rs`
+  takes one by its name, Liberation's for Arial and Times and Noto's for the others, and says so. `Document::to_svg` writes plain SVG from
   the document alone, which is how pictures check the import.
   `Document::lower()` puts it in the terms of the renderer's 2D function (`lower.rs`): fills and strokes in a colour, a
   gradient, a file's pixels or a blurred picture, and groups that fade, clip, mask and blend. Filters are evaluated by
