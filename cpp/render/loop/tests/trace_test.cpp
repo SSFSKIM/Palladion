@@ -3854,6 +3854,12 @@ TEST(TraceLoop, WhatWaitsToBeDestroyedMakesRoom) {
     ShotRig w(false, device, [all = all](EngineOptions& o) { o.publishAll = all; });
     const auto first = w.add(1, Class::Edit, kSteps, 1, 1, named("a"), named("a"));
     w.delivered(1, *first, 1);
+    const auto published = [&] {
+      std::size_t n = 0;
+      w.r.engine->read([&](const Core& c) { n = c.readers().size(); });
+      return n;
+    };
+    const std::size_t before = published();
     EngineTestPeer::queueOver(*w.r.engine, [&] {
       going = true;
       within(20s, [&] { return go.load(); });
@@ -3865,7 +3871,7 @@ TEST(TraceLoop, WhatWaitsToBeDestroyedMakesRoom) {
     go = true;
     w.delivered(2, *sink, 1);
     EXPECT_EQ(waits(w), 0u) << "the scheduler was asked for room";
-    EXPECT_GT(w.of(2).back().units, 1u) << "the edit published nothing";
+    EXPECT_GT(published(), before) << "the edit published nothing";
   }
   {
     // The pool's only thread waits in the ask for a destruction outside the pool, and more is queued meanwhile, which no
