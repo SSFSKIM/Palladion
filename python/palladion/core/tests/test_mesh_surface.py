@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import math
+import os
 
 import numpy as np
 import pytest
 
-from palladion.core import Camera, Scene, Surface
+from palladion.core import Camera, Scene, Surface, meshes
 from palladion.core.meshes import smoothed
-from palladion.ir import container
+from palladion.ir import builder, container
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 
@@ -81,6 +82,42 @@ def test_the_package_holds_the_normals_at_length_one_and_a_flat_mesh_holds_none(
     m = mesh_data(Surface(positions=TRIANGLE, indices=[(0, 1, 2)], normals=[(0, 0, 5), (0, 1e-200, 0), (3, 0, 4)]))
     assert m.NormalsAsNumpy().reshape(-1, 3).tolist() == [[0, 0, 1], [0, 1, 0], [0.6, 0, 0.8]]
     assert mesh_data(Surface(positions=TRIANGLE, indices=[(0, 1, 2)])).NormalsIsNone()
+
+
+def test_the_compiled_normals_are_the_sdks_own_bits():
+    """`_against` in the module the build made and in NumPy: the same normals bit for bit, the same first vertex without
+    one, and sums that decide alike."""
+    unit_normals = builder.compiled("unit_normals")
+    if unit_normals is None:
+        if os.environ.get("PALLADION_REQUIRE_PLD_IR") == "1":
+            pytest.fail(str(builder.report()))
+        pytest.skip("no compiled writer, or one built before unit_normals")
+    rng, wrong = np.random.default_rng(7), 0
+    for case in range(60):
+        n = int(rng.integers(3, 200))
+        positions = rng.normal(size=(n, 3)) * 10.0 ** rng.integers(-3, 4)
+        tri = rng.integers(0, n, (int(rng.integers(1, 300)), 3)).astype(np.uint32)
+        normals = rng.normal(size=(n, 3)) * 10.0 ** rng.integers(-320, 300, (n, 1)).astype(float)
+        if case % 2:
+            normals[rng.integers(0, n, 1 + case % 5)] = rng.choice([0.0, -0.0], 3)
+        if case % 3 == 0:  # none at a vertex of triangles without area alone
+            positions, tri = np.vstack([positions, positions[:1]]), np.vstack([tri, [(n, n, 0)]]).astype(np.uint32)
+            normals = np.vstack([normals, [(0.0, 0.0, 0.0)]])
+        given = normals.copy()
+        zero, agree, whole = unit_normals(given, positions, tri)
+        with pytest.MonkeyPatch.context() as m:
+            m.setattr(builder, "compiled", lambda name: None)
+            unit, first, its, most = meshes._against(normals.copy(), positions, tri)
+        assert given.tobytes() == unit.tobytes()
+        assert zero == first and (agree, whole) == pytest.approx((its, most), rel=1e-12, abs=1e-12 * most)
+        wrong += zero >= 0
+    assert 10 < wrong < 50
+    with np.errstate(over="ignore"):
+        short = normals.astype(np.float32)
+    for bad in ((short, positions, tri), (normals, positions, tri.astype(np.int64)), (normals[::2], positions, tri),
+                (normals, positions[1:], tri), (normals, positions, tri + np.uint32(len(positions)))):
+        with pytest.raises((TypeError, BufferError, ValueError, RuntimeError)):
+            unit_normals(*bad)
 
 
 def test_a_ball_is_round_and_a_cube_keeps_its_edges():

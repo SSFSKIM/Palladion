@@ -7,6 +7,7 @@ import math
 import numpy as np
 
 from palladion.expr import call_site, packed
+from palladion.ir import builder
 
 SMOOTH = math.radians(30)  # `normals="smooth"`: what a modeller's "shade smooth by angle" starts from
 
@@ -36,8 +37,9 @@ def numbers(values, what: str, each: int, of: str) -> np.ndarray:
     if a.size % each or (a.ndim > 1 and a.shape[-1] != each):
         refuse(f"Surface({what}=...) has the shape {a.shape}: give {of}")
     a = np.array(a, np.float64, order="C").reshape(-1, each)
-    bad = np.flatnonzero(~np.isfinite(a).all(1))
-    if bad.size:
+    finite = np.isfinite(a)
+    if not finite.all():
+        bad = np.flatnonzero(~finite.all(1))
         refuse(f"Surface({what}=...)[{bad[0]}] is {tuple(a[bad[0]].tolist())}, which is not finite")
     return a
 
@@ -52,9 +54,8 @@ def triangles(indices, vertices: int) -> np.ndarray:
     if not a.size:
         refuse("Surface(indices=...) is empty, so the mesh has no triangle to draw")
     a = a.reshape(-1, 3)
-    bad = np.argwhere((a < 0) | (a >= vertices))
-    if bad.size:
-        i, k = bad[0].tolist()
+    if a.min() < 0 or a.max() >= vertices:
+        i, k = np.argwhere((a < 0) | (a >= vertices))[0].tolist()
         refuse(f"Surface(indices=...)[{i}] names vertex {a[i, k]}, and there are {vertices} positions (0 to {vertices - 1})")
     return np.array(a, np.uint32, order="C")
 
@@ -73,23 +74,33 @@ def _faces(positions: np.ndarray, tri: np.ndarray) -> np.ndarray:
     return np.cross(b - a, c - a)
 
 
+def _against(n: np.ndarray, positions: np.ndarray, tri: np.ndarray) -> tuple[np.ndarray, int, float, float]:
+    """An author's normals `n` at length 1; the first vertex that has none and is a corner of a triangle with an area (one
+    without lights nothing), or -1; and the sum over the triangles of how far each agrees with its corners' normals, and
+    of its size. Compiled, in place and a fifteenth of the time, where the SDK's build is; else here, the same bits."""
+    if (unit_normals := builder.compiled("unit_normals")) is not None:
+        return n, *unit_normals(n, positions, tri)
+    n = _unit(n)
+    face = _faces(positions, tri)
+    used = np.unique(tri[face.any(1)])
+    zero = used[~n[used].any(1)]
+    agree = np.einsum("ij,ij->i", face, n[tri].sum(1))
+    return n, int(zero[0]) if zero.size else -1, float(agree.sum()), float(np.abs(agree).sum())
+
+
 def author_normals(normals, positions: np.ndarray, tri: np.ndarray) -> np.ndarray:
     n = numbers(normals, "normals", 3, "x, y, z for each position")
     if len(n) != len(positions):
         refuse(f"Surface(normals=...) has {len(n)} normals for {len(positions)} positions: give one for each. A corner "
                "that needs a normal on each side of a crease is a position written twice, or give "
                'normals="smooth" and have them computed')
-    n = _unit(n)
-    face = _faces(positions, tri)
-    used = np.unique(tri[face.any(1)])  # a vertex of triangles without area alone lights nothing
-    zero = used[~n[used].any(1)]
-    if zero.size:
-        refuse(f"Surface(normals=...)[{zero[0]}] is zero, and a normal has a direction: leave normals= out, or give "
+    n, zero, agree, whole = _against(n, positions, tri)
+    if zero >= 0:
+        refuse(f"Surface(normals=...)[{zero}] is zero, and a normal has a direction: leave normals= out, or give "
                'normals="smooth" to have them computed')
     # A triangle's front is the side it runs counter-clockwise on, and shading turns a normal over on the back.
     # Clearly most: a shell given with both its sides has as many on either.
-    agree = np.einsum("ij,ij->i", face, n[tri].sum(1))
-    if -agree.sum() > 0.01 * np.abs(agree).sum():
+    if -agree > 0.01 * whole:
         refuse("Surface(normals=...) point to the back of most triangles, whose front is the side they run "
                "counter-clockwise on, so the light would fall on the wrong side: reverse each triangle "
                "(np.asarray(indices)[:, ::-1]) or turn the normals (-np.asarray(normals))")
