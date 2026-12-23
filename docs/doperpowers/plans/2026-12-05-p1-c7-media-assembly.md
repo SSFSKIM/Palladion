@@ -115,6 +115,7 @@ Not built here until `N2` and `N4` are on main: encoder sessions and several at 
 - [x] (2026-12-22) On main (#741, in the 45th): the mix's loudness and limiter over threads, and `palladion master` names a generated clip whose picture it leaves out.
 - [x] (2026-12-23) On main (#761, in the 46th): shorter pieces of sound for a short track (`D14`). `master-check` holds on the L4 and the mini.
 - [ ] (2026-12-23) A film of shots (`D15`): #799, in the 47th's tree; one review, three findings, all taken. `film-check`, `chunk-check`, `master-check` and `worker-check` hold on the L4; the mini's run is in its queue. On top of it are #800 (the SDK's `P.Film`, with music) and #808 (one job over all shots). With 10-bit videos (#798), a shot that the frame loop refuses is written in 10 bits too.
+- [ ] (2026-12-23) The master's own time, on `c7/quick-master` for the 48th: the `.mp4` written by the engine, takes decoded once, the mix shared over threads. `C11`'s eleven-minute film, unchanged, is mastered again on the L4 in 0.44 s in place of 2.2 to 2.5; its sound takes 2.2 s in place of 3.5 when a line moves. One review, two findings, both taken. Not run on macOS yet.
 - [x] (2026-12-22) `M5`'s peaks on the 8.91-minute video from nothing, at the `preview` preset on the L4 (resident memory; the frame cache is not written by `--encode`):
 
   | | daemon | client | ffmpeg | GPU | disk, the video included | time |
