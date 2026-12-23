@@ -80,6 +80,7 @@ struct PositionPlan {
   std::vector<Key> reads;          // products it reads: produced in its own instance when the resolver says Publish
   std::vector<Key> beside{};       // ... of these, the ones its frame unit does not read (an ids root's product)
   std::vector<RangeNeed> ranges;   // the resident ranges it needs, its set
+  bool describedLate = false;      // its description ends at any point, not where it is asked for
   bool refuseBeforeRecordOnce = false;  // its first prepare is refused (short of its reservation)
   bool bindRefusedAfterGrowth = false;  // a growth granted in aggregate whose bind is refused (no arena of the kind)
 };
@@ -414,6 +415,7 @@ class World {
     Outcome outcome = Outcome::Completed;
     std::set<JobId> jobs;
     std::set<AttemptId> atts;
+    std::set<AttemptId> rejectedBy;  // whose units were rejected in it
     std::uint64_t estimate = 0;  // the master estimates it carries (truth for the credit check)
     bool master = false;         // it carries a master's units (a copy alone does not make it one)
   };
@@ -533,6 +535,7 @@ class World {
   std::map<Req, std::vector<Generation>> asked;  // prefix through the first refusal
   std::map<Req, std::uint64_t> refusedBytes;     // ... whose size was this
   bool learned = false;  // Action::Learn was taken
+  std::set<Core::PositionKey> untaught;  // sent cold after an overflow, with no retry made: the engine knows no size yet
   std::set<std::pair<std::uint32_t, std::uint32_t>> bare;  // stream, position: made for a last ask, with nothing to spare since
   std::set<Req> productWaiters;
   // The attempts instantiated without a word that it was their position's last ask (Effect::lastAsk). The core's digest has
@@ -661,6 +664,8 @@ class World {
   void execStream(Core& core, const Effect& e);
   void deliver(Core& core);
   void finalize(Core& core);
+  bool endedForRetry(const Sub& s, AttemptId att) const;
+  void lostCheck(const Core& core, AttemptId att);
   void finishFrame(FrameId f);
   bool holdOutputs(const Rec& r, Frame& f);  // the hook's holds; false: one was refused
   std::uint64_t announcedCharge(const OutHold& h) const;

@@ -25,7 +25,7 @@ import math
 
 from palladion.core import Tracker
 
-from .arrangement import GLYPHS, Layout, lay_out
+from .arrangement import GLYPHS, Cell, Even, Layout, lay_even, lay_out
 from .digits import ABOVE, BELOW, EXPRESSIONS, MINUS, PLUS, NumberFormat
 from .structure import Structure
 
@@ -235,25 +235,70 @@ class ChoiceEncoding:
                 continue
             if n.role in ("dots", "unit"):
                 x0, y0 = corner(found[n.role,])  # the ellipsis and the unit move as one box
-                choice = None if p.shown is True else ops.sel(p.shown, 0.0, -1.0)
-                out.append((n, choice, (ops.sub(p.x, x0), ops.sub(p.y, y0))))
+                out.append((n, self._choice(n, p), (ops.sub(p.x, x0), ops.sub(p.y, y0))))
                 continue
+            choice = self._choice(n, p)
             if len(n.items) == 1:
                 x0, y0 = corner([n.items[0][1]])
-                choice = None if p.shown is True else ops.sel(p.shown, 0.0, -1.0)
                 out.append((n, choice, (ops.sub(p.x, x0), ops.sub(p.y, y0))))
                 continue
-            states = [s for s, _ in n.items]
-            if states == [float(k) for k in range(len(states))]:
-                choice = p.state  # a digit's choice is the digit; the mark's is ABOVE (0) or BELOW (1)
-            else:  # the sign over the declared signs, in order
-                choice = -1.0
-                for k in reversed(range(len(states))):
-                    choice = ops.sel(ops.eq(p.state, states[k]), float(k), choice)
             corners = [corner([i]) for _, i in n.items]
             tx = ops.sub(p.x, ops.lookup(choice, [c[0] for c in corners]))
             ty = ops.sub(p.y, ops.lookup(choice, [c[1] for c in corners]))
             out.append((n, choice, (tx, ty)))
+        return out, layout
+
+    @staticmethod
+    def _choice(n: ChoiceNode, p):
+        """The `Choice` of a node placed as `p` (None: always its one item, the base 0)."""
+        ops = EXPRESSIONS
+        if len(n.items) == 1:
+            return None if p.shown is True else ops.sel(p.shown, 0.0, -1.0)
+        states = [s for s, _ in n.items]
+        if states == [float(k) for k in range(len(states))]:
+            return p.state  # a digit's choice is the digit; the mark's is ABOVE (0) or BELOW (1)
+        choice = -1.0  # the sign over the declared signs, in order
+        for k in reversed(range(len(states))):
+            choice = ops.sel(ops.eq(p.state, states[k]), float(k), choice)
+        return choice
+
+    # -- figures of one width (`arrangement.lay_even`) ---------------------------------------
+    def cells(self, fmt: NumberFormat, composition: Composition, structure: Structure, em: float) -> tuple[dict, dict]:
+        """`lay_even`'s `cells` and `set_at`, in units: what the font gives each glyph of the typeset
+        composition, whose glyphs stand one after another on one baseline, and where its pen was. A glyph
+        moves the pen on to where the next one's is. At the end, and before a unit that begins with a space
+        (a thin one is a sixth of an em), its ink is taken to stand in the middle of its advance."""
+        found = items_by_candidate(composition, structure)
+        items, keys, cells, set_at = structure.items, [k for k in composition.spans if found[k]], {}, {}
+        for key, after in zip(keys, [*keys[1:], None]):
+            role, last = key[0], key[-1]
+            pen = items[found[key][0]].origin[0]
+            slot = key[1] if role in ("digit", "separator") else -1
+            state = last if role in ("digit", "sign", "mark") else None
+            set_at.setdefault((role, slot), {})[state] = pen * em
+            g = str(int(last)) if role == "digit" else role if role in ("dots", "unit") else TEXT.get(key) or TEXT[role]
+            inks = [items[i].ink for i in found[key] if items[i].ink is not None]
+            if g in cells or not inks:
+                continue
+            left, right = min(b[0] for b in inks) - pen, max(b[2] for b in inks) - pen
+            wide = left + right if after is None else items[found[after][0]].origin[0] - pen
+            if after == ("unit",) and wide > left + right + 0.1:
+                wide = left + right
+            cells[g] = Cell(*(round(v, 5) * em for v in (  # a font's own numbers have three places
+                wide, left, min(b[1] for b in inks), right, max(b[3] for b in inks))))
+        return cells, set_at
+
+    def encode_even(self, fmt: NumberFormat, composition: Composition, structure: Structure, value, *, em: float,
+                    spread: float, unit_gap: float, anchor, edge: float, store) -> tuple[list, Even]:
+        """`encode` of a number whose digits have one width."""
+        cells, set_at = self.cells(fmt, composition, structure, em)
+        layout = lay_even(EXPRESSIONS, value, self.layout_format(fmt, composition, structure), cells, set_at,
+                          spread=spread, unit_gap=unit_gap, anchor=anchor, edge=edge, store=store)
+        placed = {(p.role, p.slot): p for p in layout.placed}
+        out = []
+        for n in self.nodes(fmt, composition, structure):
+            p = placed.get((n.role, n.slot))  # None: a unit with no ink
+            out.append((n, -1.0, (0.0, 0.0)) if p is None else (n, self._choice(n, p), (p.x, p.y)))
         return out, layout
 
 

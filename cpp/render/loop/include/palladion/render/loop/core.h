@@ -263,6 +263,7 @@ enum class Mutation : std::uint8_t {
   HalfSetLoaded,             // a load starts though its whole set does not fit                              -> progress
   LoadBesideRefused,         // ... or though the budget refused the winner's load, which has asked again       -> progress
   WinnerMissingUncounted,    // ... though the room it takes is what a set ahead still misses                 -> evict
+  UndescribedAheadUncounted, // ... or one a position ahead, whose set nobody knows yet, may need               -> resident
   RefusedLoaderKeeps,        // a loser whose load the device refused keeps its set pinned                   -> wait-hold (ii)
   UnpinAtDeath,              // a dead attempt's set is let go while its work is on the device                -> lease
   PinSetUntilCommit,         // ... a finished one's only at its commit                                      -> progress
@@ -293,6 +294,10 @@ enum class Mutation : std::uint8_t {
   SecondWaits,               // a second master submission waits beyond T_q                              -> credit
   WaitsBesideEdit,           // one waits beyond T_q while an edit job is live                           -> credit
   WaitsInQuiet,              // ... or before editQuietNs have passed since the last one                 -> credit
+  RetryHidesRejection,       // an overflow private to its frame passes for the rejection of its pack    -> clean
+  RetryLostToEarlierRound,   // a retry is judged by the submission its own rejection ended, too         -> lost
+  CopyLostToRejection,       // a rejection fails the copies its submission carried                      -> lost
+  PackedAgain,               // a position that lost its work to another's rejection is packed again     -> progress
 };
 const char* name(Mutation);
 // S4's hold on the device is off under the mutants of three older rules that it also backs, so that each still shows
@@ -1134,6 +1139,7 @@ class Core {
     SetId set = 0;  // the ranges its frame needs; live (sets_) until the position is committed or stopped
     std::uint64_t learned = 0;  // what its frames needed (the capacity table's entry for this position)
     std::uint32_t refusals = 0;  // attempts refused before recording (not placement refusals)
+    bool alone = false;          // it lost its work to another's rejection: never packed again
     // A refused bind's room condition: the refused attempt, while its cold successor's admission waits for memory
     // another attempt may return (0: none).
     AttemptId bindWait = 0;
@@ -1371,6 +1377,7 @@ class Core {
   std::uint64_t roomNeed(const Set& s) const;
   void roomChanged();
   std::uint64_t claimed(const Attempt& a, const Set& s) const;  // what other sets still miss and come before it
+  std::uint64_t undescribedAhead(const Attempt& a) const;       // positions of its stream before it whose sets nobody knows yet
   void askLoads(Attempt& a, const Set& s);
   void commitStaged(Attempt& a, const Set& s);
   // Ranges no pinned set holds, those of the sets needed last first, until `bytes` of them: given up. `behind`: only

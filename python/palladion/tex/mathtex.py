@@ -389,11 +389,11 @@ class SingleStringMathTex(GlyphTypeset):
             return tuple(v * self.node.style.font_size for v in page(self).structure.ink)
         return super()._ink_box()
 
-    def _member_groups(self, member, groups):
+    def _members_frame(self):
         # Declared glyphs carry their own ink. Once centered, neither they
         # nor a whole-equation width need _ink_box again.
         self._check_structure()
-        return super()._member_groups(member, groups)
+        return super()._members_frame()
 
     def _ask_structure(self):
         if self.__dict__.get("_external_tex"):
@@ -577,7 +577,7 @@ class MathTex(SingleStringMathTex):
                 # Validate before declaring: even a part held before a failed
                 # construction must not expose partially painted glyphs.
                 if color is not None and not {"fill_color", "stroke_color"}.issubset(overridden):
-                    color = _paint_color(color)
+                    color = _paint_color(color, self)
                 plan.append((TexSelection(self, _group_finder(groups), tex_string=tex, what=f"tex {tex!r}"), color))
         for sel, _ in plan:
             sel._submobjects  # every selection resolved before any is painted

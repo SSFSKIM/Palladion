@@ -118,6 +118,7 @@ bool own_varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span span) 
     }
     case Kind::Paint:
     case Kind::Gradient:
+    case Kind::Content:
       return false;
     case Kind::Geometry: {
       if ((p.curve && p.curve_time) || (p.surface && p.surface_time) || p.expr_path_time) return true;
@@ -135,11 +136,18 @@ bool own_varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span span) 
 /// Whether step `step` varies over the span: its own inputs, or a step it waits on
 /// (reads.h), whose node's flags `varies` holds from the steps before it. A read of
 /// another node is in the reading value's binding time (facts_through_reads).
-bool varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span span, std::vector<NodeVaries>& varies) {
+/// `marks`: per step of `order` found varying, where the package has a SoftPicture in use (PictureWaits).
+bool varies(const SceneEvaluator::Impl& e, std::uint32_t s, Span span, std::vector<NodeVaries>& varies, std::vector<char>& marks) {
+  const EvalStep& step = e.order[s];
   const NodePrep& p = e.nodes[step.node];
   NodeVaries& v = varies[step.node];
   const NodeVaries* parent = p.parent >= 0 ? &varies[std::size_t(p.parent)] : nullptr;
   bool out = own_varies(e, step, span);
+  if (const PictureWaits* w = e.waits_for_picture(s)) {
+    out = std::any_of(w->steps.begin(), w->steps.end(), [&](std::uint32_t x) { return marks[x] != 0; }) ||
+          std::any_of(w->placed.begin(), w->placed.end(),
+                      [&](std::uint32_t m) { return own_varies(e, {Kind::Transform, m, {}, {}}, span); });
+  }
   switch (step.kind) {
     case Kind::Property:
       // A morph's style steps also follow its progress (the header).
@@ -170,6 +178,8 @@ bool varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span span, std:
       return out || gradient_follows(p, v.geometry, [&](std::uint32_t node, std::span<const S::PropertyId> ids) {
                return varies[node].any(ids);
              });
+    case Kind::Content:
+      return out;
   }
   return true;
 }
@@ -205,8 +215,12 @@ void SceneEvaluator::Impl::plan_static_path() {
     out.moving.resize(n);
   }
   std::vector<NodeVaries> flags(nodes.size());
+  std::vector<char> marks(picture_waits_at.size(), 0);
   for (std::uint32_t s = 0; s < order.size(); ++s)
-    if (varies(*this, order[s], Span{}, flags)) static_plan.maybe.push_back(s);
+    if (varies(*this, s, Span{}, flags, marks)) {
+      static_plan.maybe.push_back(s);
+      if (!marks.empty()) marks[s] = 1;
+    }
 }
 
 std::vector<std::uint32_t> SceneEvaluator::Impl::varying_steps(std::int64_t t0, std::int64_t t1) const {
@@ -214,8 +228,12 @@ std::vector<std::uint32_t> SceneEvaluator::Impl::varying_steps(std::int64_t t0, 
   if (static_plan.maybe.empty()) return out;
   // Steps outside `maybe` hold at all times, so their flags stay clear.
   std::vector<NodeVaries> flags(nodes.size());
+  std::vector<char> marks(picture_waits_at.size(), 0);
   for (std::uint32_t s : static_plan.maybe)
-    if (varies(*this, order[s], Span{t0, t1}, flags)) out.push_back(s);
+    if (varies(*this, s, Span{t0, t1}, flags, marks)) {
+      out.push_back(s);
+      if (!marks.empty()) marks[s] = 1;
+    }
   return out;
 }
 

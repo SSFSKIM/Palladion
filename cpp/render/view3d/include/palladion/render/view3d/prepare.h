@@ -1,6 +1,7 @@
 // engine.view3d's CPU output. No recording, mesh lookup or device lifetime is involved.
 #pragma once
 #include <cstddef>
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -28,6 +29,23 @@ struct StepUniforms {
 };
 static_assert(sizeof(StepUniforms) == 352);
 
+// Where a pixel's lines of sight run in the scene's space: surfaces.slang's. Depths are distances along the view's axis in
+// the scene's units, also where the camera has a scale.
+struct SurfaceCamera {
+  float origin[3], perspective;
+  float ahead[3];
+  std::uint32_t width;
+  float across[3];
+  std::uint32_t height;
+  float down[3], pixel;
+};
+static_assert(sizeof(SurfaceCamera) == 64);
+// `width`, `height`: the frame's; with `margin` px more on each side, from whose corner pixels then count (surfaces.h's
+// kWideSurfaces).
+SurfaceCamera surface_camera(const scene::CameraStep&, std::uint32_t width, std::uint32_t height, std::uint32_t margin = 0);
+// The raster's depth at such a depth d: x + y / d in perspective, x + y * d else.
+std::array<float, 2> raster_depth(const scene::CameraStep&);
+
 struct DrawRecord {
   float mvp[16];
   float model[16];
@@ -52,9 +70,13 @@ static_assert(sizeof(CardGlyph) == 112);
 
 struct PreparedView {
   std::uint32_t draw_count = 0, steps3d = 1, lights = 0;
+  // One a step; and one more, with the mean of the steps' light, where nothing but light changes and it only dims
+  // (scene::only_dims): engine.view3d's step selector then takes steps3d as well.
   std::vector<StepUniforms> steps;
-  // Per step: every mesh and card draw, every card's depth plane, then each visible glyph's map.
+  // Per entry of `steps`: every mesh and card draw, every card's depth plane, each visible glyph's map, then the colours of the
+  // surfaces coloured by value, each list once.
   std::uint32_t record_count = 0;
+  std::vector<std::uint32_t> colours;  // per 3D draw, its list's first record, or 0
   std::vector<DrawRecord> records;
 
   // Geometry and entity indices never depend on sorting, batching or skipping empty outlines.

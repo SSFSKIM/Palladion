@@ -23,11 +23,13 @@ The diagnostic names the row's form to write, at the author's line
 
 from __future__ import annotations
 
+import functools
 import importlib
 
 from palladion.expr import call_site
 from palladion.ir.diagnostics import DiagnosticError
 
+from . import camera
 from .missing import MISSING
 from .row import Row
 from .table import ROWS
@@ -40,8 +42,13 @@ class IdiomError(DiagnosticError, AttributeError):
     probe of the name sees it absent."""
 
 
-def rows_at(receiver: str, check: str = "raise") -> dict[str, Row]:
+@functools.cache  # the table is a constant; every animation made asks it
+def _rows_at(receiver: str, check: str) -> dict[str, Row]:
     return {r.name: r for r in ROWS if r.receiver == receiver and r.check == check}
+
+
+def rows_at(receiver: str, check: str = "raise") -> dict[str, Row]:
+    return _rows_at(receiver, check).copy()
 
 
 def row(receiver: str, name: str) -> Row:
@@ -100,6 +107,11 @@ def idiom(receiver: str, name: str) -> None:
     raise_idiom(row(receiver, name))
 
 
+def _converted(scene, r: Row, *args, **kwargs) -> None:
+    form = camera.form(scene, r.name, args, kwargs)
+    raise_idiom(r if form is None else r._replace(form=form), IdiomError)
+
+
 # -- methods and attributes of a receiver ------------------------------------------------
 def install(cls: type, receiver: str) -> None:
     """Gives `cls` a `__getattr__` that diagnoses `receiver`'s rows once normal lookup has
@@ -110,6 +122,8 @@ def install(cls: type, receiver: str) -> None:
 
     def __getattr__(self, name: str):
         r = rows.get(name)
+        if r is not None and receiver == "Scene" and name in camera.CONVERTED:
+            return functools.partial(_converted, self, r)
         if r is not None:
             raise_idiom(scene_row(self, r) if receiver == "Scene" else r, IdiomError)
         if inherited is not None:
@@ -125,7 +139,7 @@ def hook_in_use(obj, receiver: str, *, unless=None) -> None:
     (an animation that writes its clips, a scene with a timeline)."""
     if unless is not None and unless(type(obj)):
         return
-    for name, r in rows_at(f"subclass:{receiver}", "hook").items():
+    for name, r in _rows_at(f"subclass:{receiver}", "hook").items():
         if hasattr(type(obj), name):
             raise_idiom(r)
 

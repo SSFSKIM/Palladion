@@ -51,6 +51,7 @@ from dataclasses import replace as _with
 from palladion.animation._base import ManimAnimation
 from palladion.animation.fading import unwrapped
 from palladion.expr import Expr
+from palladion.mobject.lag import is_typeset, lag_units
 from palladion.timeline.animation import Change, _handles_only
 
 from .morphing import child_key
@@ -110,19 +111,26 @@ class FadeTransform(ManimAnimation):
 
     def _ghosts(self) -> list[_Ghost]:
         source, copy = self.mobject, self._make_copy()
-        n = len(source.family_members_with_points())
+        n = len(self._units(source))
         return [_Ghost(source, self.target_mobject, True, index=0),
                 _Ghost(copy, source, False, index=n)]
 
+    def _members_needed(self) -> list:
+        return [m for m in (self.mobject, self.target_mobject) if is_typeset(m)] if self.lag_ratio else []
+
+    def _units(self, handle) -> list:
+        """The members of a moving handle a lag starts one after another (`mobject.lag`)."""
+        return lag_units(handle) if self.lag_ratio else handle.family_members_with_points()
+
     def _count(self, ghosts) -> int:
-        """How many members with points the group's family has (Manim's `lag_ratio` count)."""
-        return sum(len(g.handle.family_members_with_points()) for g in ghosts)
+        """How many members the lag goes over, the two sides' together, as Manim counts them."""
+        return sum(len(self._units(g.handle)) for g in ghosts)
 
     def _set_up(self):
         ghosts = self._ghosts()
         count = self._count(ghosts)
         for g in ghosts:
-            members = g.handle.family_members_with_points()
+            members = self._units(g.handle)
             if self.lag_ratio:
                 g.chain = g.handle.animate(lag_ratio=self.lag_ratio)
             else:
@@ -139,7 +147,7 @@ class FadeTransform(ManimAnimation):
                     "the view staggers its drawn parts, which differ (a node that carries its members): fade them "
                     "without a lag")
             for m in members:
-                if any(k is not m for k in m.family_members_with_points()):
+                if not is_typeset(m) and any(k is not m for k in m.family_members_with_points()):
                     raise NotImplementedError(
                         f"{type(self).__name__}: under a lag_ratio {m!r} has points of its own and members with "
                         "points, which Manim fades each at its own progress and its node's opacity would carry as "
@@ -164,6 +172,7 @@ class FadeTransform(ManimAnimation):
         from palladion.ir.diagnostics import DiagnosticError
         from palladion.layout import measure
         from palladion.mobject.handle import Mobject
+        from palladion.three_d.coloring import SurfaceHandle
 
         tb = e.__traceback__
         while tb.tb_next is not None:
@@ -173,7 +182,7 @@ class FadeTransform(ManimAnimation):
                 "AnimationGroup(FadeOut(source, shift=v), FadeIn(target, shift=v)), v the vector from the source's "
                 "place to the target's")
         failed = tb.tb_frame.f_locals  # the read that failed names what it read
-        if code is Mobject._point_groups.__code__:  # a node whose extent is the build's (a surface)
+        if code in (Mobject._point_groups.__code__, SurfaceHandle._points.__code__):  # the build's extent (a surface)
             built = failed.get("self")
             name = f"{built!r} is a {built.node.type_name} node" if built is not None else "a subject is a node"
             why = f"{name}, whose geometry and box the build makes"

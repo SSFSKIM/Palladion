@@ -24,7 +24,7 @@ void check_tree(const S::ScenePackage& pkg, std::uint32_t root) {
   const auto& c = *pkg.composition();
   const auto any = [](const auto* v) { return v && v->size(); };
   if (any(pkg.blobs()) || any(c.tracks()) || any(c.layout_poses()) ||
-      any(c.reads()) || any(c.narrations()) || any(c.generated()))
+      any(c.reads()) || any(c.narrations()) || any(c.generated()) || any(c.sounds()))
     throw JobError("layout_boxes takes a static layout tree without animation, reads or assets");
   if (c.expr() && c.expr()->nodes())
     for (const auto* e : *c.expr()->nodes())

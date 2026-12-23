@@ -64,6 +64,10 @@ void Witness::merge(const Witness& o) {
 
 namespace {
 Core::PositionKey pk(JobId j, std::uint32_t stream, std::uint32_t pos) { return Core::positionKey(j, stream, pos); }
+Core::PositionKey positionOf(const Core& core, AttemptId att) {
+  const AttemptRecord& r = core.attemptRecords().at(att);
+  return pk(r.job, r.stream, r.pos);
+}
 // A position key as one digest word (the worlds' job ids and streams are small).
 std::uint64_t hk(const Core::PositionKey& k) {
   return (std::uint64_t(std::get<0>(k)) << 40 | std::uint64_t(std::get<1>(k)) << 32 | std::get<2>(k)) ^
@@ -165,7 +169,7 @@ void World::absorb(std::vector<Effect>& out) {
           if (!fresh && it->second != mine && violation.empty())
             violation = "placement: frame " + std::to_string(e.frame) + " has two placements open at once";
         }
-        if (e.kind == Effect::Kind::Describe) {
+        if (e.kind == Effect::Kind::Describe && !positionPlan(e.job, e.pos).describedLate) {
           // The demand pass runs ahead of the window: a description is there when the core asks (a modelling choice).
           Event d;
           d.kind = Event::Kind::Described;
@@ -1661,7 +1665,7 @@ void World::execPool(Core& core, const Effect& e) {
           if (step.answer == Resolved::Publish) {
             inputs(false);
             UnitPlan up = cfg.products.at(key);
-            if (e.flag || e.value) up.overflow = false;
+            if ((e.flag || e.value) && !untaught.contains(positionOf(core, e.att))) up.overflow = false;
             inst.plans.push_back(up);
             inst.publishes.push_back(key);
             inst.continues.push_back(-1);
@@ -1678,7 +1682,7 @@ void World::execPool(Core& core, const Effect& e) {
           break;
         }
         UnitPlan fp = e.lastAsk && pp.least ? *pp.least : pp.frame;
-        if (e.flag || e.value >= fp.demand) {
+        if ((e.flag || e.value >= fp.demand) && !untaught.contains(positionOf(core, e.att))) {
           if (fp.overflow) fp.bytes = std::max(fp.bytes, fp.demand);
           fp.overflow = fp.overflow && !(e.flag || e.value >= fp.demand);
         }
@@ -1690,6 +1694,7 @@ void World::execPool(Core& core, const Effect& e) {
         // The retry: each unit with a cutoff again on its frame, sized at its demand; the rest done and gone.
         const Inst& prev = insts[e.att];
         const std::uint32_t round = roundsOf[e.att];
+        untaught.erase(positionOf(core, e.att));
         for (std::uint32_t u = 0; u < prev.plans.size(); ++u) {
           const Rec* rec = nullptr;
           for (const Rec& r : recs)
@@ -2324,6 +2329,11 @@ void World::execStream(Core& core, const Effect& e) {
                 violation = "clean: a commit from a submission that did not end clean";
             }
         }
+        // A retry rests on what its earlier rounds' submissions left on its frame.
+        for (const Sub& s : subs)
+          if (!endedForRetry(s, e.att) &&
+              std::ranges::any_of(s.segs, [&](const Seg& sg) { return recs[sg.rec].att == e.att && recs[sg.rec].round < round; }))
+            violation = "clean: a commit from a retry whose earlier round shared a submission that something else ended";
         {
           // Positive evidence of the output: the attempt's latest frame recording (whatever round made it), every
           // segment submitted, each in a submission that ended final and clean.
@@ -2508,6 +2518,7 @@ void World::deliver(Core& core) {
         if (r.publishes) {
           d.reject = true;
           s.rejected = true;
+          s.rejectedBy.insert(r.att);
           ++witness_.retries;
         }
       }
@@ -2560,6 +2571,43 @@ void World::deliver(Core& core) {
   }
 }
 
+// Clean, or ended by nothing but the attempt's own rejection, which its retry answers.
+bool World::endedForRetry(const Sub& s, AttemptId att) const {
+  return s.final && !s.errors &&
+         (s.outcome == Outcome::Completed || cfg.core.keepCleanPackSegments || s.rejectedBy == std::set<AttemptId>{att});
+}
+
+// An attempt the core has just ended as lost: red where its last round's submissions and everything it read are good.
+void World::lostCheck(const Core& core, AttemptId att) {
+  if (!insts.contains(att)) return;  // it drew nothing yet
+  const Inst& inst = insts.at(att);
+  const std::uint32_t round = roundsOf.at(att);
+  std::set<std::uint32_t> done;
+  for (const Rec& r : recs) {
+    if (r.att != att || r.round != round || r.state == Rec::State::Refused) continue;
+    if (r.state != Rec::State::Done || r.failed || r.submitted != r.segments) return;
+    for (const auto& at : r.ranges)
+      if (failedRanges.contains(at)) return;
+    done.insert(r.unit);
+  }
+  if (done.empty() || done.size() != inst.plans.size()) return;  // not all of it ran
+  for (const Sub& s : subs)
+    for (const Seg& sg : s.segs) {
+      const Rec& r = recs[sg.rec];
+      if (r.att == att && (!endedForRetry(s, att) || (r.round == round && s.outcome != Outcome::Completed))) return;
+    }
+  for (std::size_t k = 0; k < inst.reads.size(); ++k) {
+    const auto p = products.find(inst.reads[k]);
+    if (p == products.end() || p->second.state != Product::State::Complete || p->second.tainted || !p->second.by ||
+        !subs[p->second.by - 1].final)
+      return;
+    if (!inst.external[k]) continue;  // its own: its claim went with the attempt
+    const auto c = core.claims().find(inst.reads[k].first);
+    if (c == core.claims().end() || c->second.gen != inst.reads[k].second || c->second.state != ClaimState::Trusted) return;
+  }
+  violation = "lost: attempt " + std::to_string(att) + " is judged to have lost a source, and all it submitted and read is good";
+}
+
 void World::finalize(Core& core) {
   (void)core;
   for (Sub& s : subs) {
@@ -2585,7 +2633,7 @@ void World::finalize(Core& core) {
       residentUsed -= r.staging;
       r.staging = 0;
       r.staged = false;
-      if (s.outcome == Outcome::Completed && !s.errors) {
+      if (!s.errors) {  // the layer's rule: by the errors counted, never by a rejection
         r.published = true;
       } else {
         r.failed = true;
@@ -2682,6 +2730,15 @@ void World::apply(Core& core, const Action& a) {
         violation = "return: a position was revoked for memory that a free on its way back may give";
       if (e.kind == Event::Kind::Described) described.insert(core.keyOf(e.stream, e.pos));
       loadChecks(core, out);
+      if (e.kind == Event::Kind::SerialFinal && violation.empty())  // a count that moved withholds trust from good work too
+        for (const Effect& x : out) {
+          if (x.kind != Effect::Kind::Guard || !x.flag) continue;
+          const AttemptRecord& r = core.attemptRecords().at(x.att);
+          if (r.cause == Cause::LostSource) lostCheck(core, x.att);
+          if (r.cause == Cause::PackRejection &&
+              std::ranges::any_of(recs, [&](const Rec& c) { return c.att == x.att && c.overflow; }))
+            untaught.insert(positionOf(core, x.att));
+        }
       for (AttemptId att : atFinal) witness_.revokedAtFinal += core.attemptRecords().at(att).cause == Cause::Revoked;
       // The core counts a kept hold's chunks at what the layer keeps charged for them, each once, from its frame's
       // Released on (the mutant that leaves them out is caught by what it costs).
@@ -4328,13 +4385,16 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
                            std::uint64_t(r.failed) << 24 | std::uint64_t(r.doneSent) << 25,
                        r.pendingErrors, r.gen, std::uint64_t(r.surface + 1)});
   if (learned) w.push_back(0x77a0);
+  for (const auto& [job, stream, pos] : untaught) w.insert(w.end(), {0x77a4, job, std::uint64_t(stream) << 32 | pos});
   for (const auto& [stream, pos] : bare) w.push_back(0x77a1), w.push_back(std::uint64_t(stream) << 32 | pos);
   w.push_back(0x8888);
   for (const Sub& s : subs)
     w.insert(w.end(), {s.serial, s.errors, std::uint64_t(s.hooks | s.final << 1 | s.rejected << 2) | std::uint64_t(s.outcome) << 4,
                        s.copies.size()});
-  for (const Sub& s : subs)
+  for (const Sub& s : subs) {
     for (Req c : s.copies) R(c);
+    for (AttemptId att : s.rejectedBy) w.push_back(0x77a3000000000000ull ^ att);
+  }
   for (const auto& [k, p] : products) w.insert(w.end(), {k.first, k.second, std::uint64_t(p.state) | p.tainted << 4, p.by, p.bytes});
   w.push_back(0x9999);
   for (const auto& ss : surfaces)

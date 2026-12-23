@@ -225,6 +225,7 @@ MTLPixelFormat toMtl(Format f) {
         case Format::RG16Float: return MTLPixelFormatRG16Float;
         case Format::RGBA16Float: return MTLPixelFormatRGBA16Float;
         case Format::R32Uint: return MTLPixelFormatR32Uint;
+        case Format::RG32Uint: return MTLPixelFormatRG32Uint;
         case Format::R32Float: return MTLPixelFormatR32Float;
         case Format::RG32Float: return MTLPixelFormatRG32Float;
         case Format::RGBA32Float: return MTLPixelFormatRGBA32Float;
@@ -422,7 +423,8 @@ public:
             case Hook::RefuseSubmission:
             case Hook::LoseObservedEnd:
             case Hook::LoseCounterRead:
-            case Hook::FailTextureView: return false;  // Vulkan's
+            case Hook::FailTextureView:
+            case Hook::FailStructure: return false;  // Vulkan's
         }
         return false;
     }
@@ -1375,6 +1377,10 @@ id<MTLLibrary> MtlBackend::library(const ShaderModule& mod, std::string& error) 
         MTLCompileOptions* co = [MTLCompileOptions new];
         co.mathMode = MTLMathModeSafe;  // results must not depend on reassociation
         co.preserveInvariance = YES;
+        // The front end takes most of its time over the texture classes of <metal_stdlib>, and from 3.1 on they grow with
+        // each version: the engine's 175 modules took 57.6 s on an M2 Pro at the default version, and 12.5 s at this one,
+        // from which it makes the same arithmetic. A module that needs a later one would name it.
+        co.languageVersion = MTLLanguageVersion3_0;
         ld.options = co;
         ld.name = str(mod.id);
         NSError* err = nil;
@@ -1753,7 +1759,7 @@ void MtlList::beginEncoder(Encoder k, const PassOpen& po) {
                 if (a.poisonClear) {
                     // The pattern as the target's clear value (Vulkan's poisonClear, the same values).
                     const uint32_t p = a.poisonPattern;
-                    if (d.format == Format::R32Uint) {
+                    if (d.format == Format::R32Uint || d.format == Format::RG32Uint) {
                         c = MTLClearColorMake(double(p), double(p), double(p), double(p));
                     } else if (d.format == Format::R32Float || d.format == Format::RG32Float ||
                                d.format == Format::RGBA32Float) {
@@ -1883,7 +1889,8 @@ void MtlList::open(const PassOpen& po) {
     }
     switch (po.kind) {
         case PassKind::Compute:
-        case PassKind::Render: break;
+        case PassKind::Render:
+        case PassKind::BuildStructures: break;  // a Build pass is refused by name: no facts().rays here
         case PassKind::Native: nativeOpen = encoder != nil; break;
         case PassKind::Copy: {
             id<MTL4ComputeCommandEncoder> ce = computeEncoder();

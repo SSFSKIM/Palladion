@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import fields, replace
 
 from palladion import core
+from palladion.core.nodes import _Paint
 from palladion.core.scene import layout_wire
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
@@ -113,28 +114,42 @@ def _leaf(source):
     if isinstance(out, core.Text) and not any(letter_placed(c) for c in source.children if isinstance(c, core.Glyph)):
         return out  # letters that stand where the text sets them change nothing, and hold no lines of a width
     if group or isinstance(out, (core.Text, core.Equation)):
-        stack = [(source, out, page)]
-        while stack:
-            original, parent, page = stack.pop()
-            choices = []
-            for child in original.children:
-                if not group and not isinstance(child, core.Glyph):
-                    continue
-                if not child.children and child.KIND in (fb.NodeKind.Tracker, fb.NodeKind.AudioStemNode):
-                    continue
-                projected, subpage = _geometry(child, page)
-                _identify(projected, child)
-                _transform(projected, child, inside=True)
-                parent.children.append(projected)
-                if isinstance(projected, core.Glyph) and child.stored("choice") is not None:
-                    choices.append((child, projected))
-                if group and child.children:
-                    stack.append((child, projected, subpage))
-            if choices and any(letter_placed(c) for c in parent.children if isinstance(c, core.Glyph)):
-                for child, glyph in choices:
-                    if choice := _base(child, "choice", (), refuse=True):
-                        glyph.choice = choice[0]
+        _beneath(source, out, page, group)
     return out
+
+
+def still_group(source, skip):
+    """A Group of what is beneath `source`, without the nodes `skip` (ids), for the stage to measure."""
+    out = core.Group()
+    _identify(out, source)
+    _beneath(source, out, None, True, skip)
+    return out
+
+
+def _beneath(source, out, page, group, skip=frozenset()) -> None:
+    stack = [(source, out, page)]
+    while stack:
+        original, parent, page = stack.pop()
+        choices = []
+        for child in original.children:
+            if id(child) in skip or not group and not isinstance(child, core.Glyph):
+                continue
+            if isinstance(child, _Paint):  # what paints a shape has no extent
+                continue
+            if not child.children and child.KIND in (fb.NodeKind.Tracker, fb.NodeKind.AudioStemNode):
+                continue
+            projected, subpage = _geometry(child, page)
+            _identify(projected, child)
+            _transform(projected, child, inside=True)
+            parent.children.append(projected)
+            if isinstance(projected, core.Glyph) and child.stored("choice") is not None:
+                choices.append((child, projected))
+            if group and child.children:
+                stack.append((child, projected, subpage))
+        if choices and any(letter_placed(c) for c in parent.children if isinstance(c, core.Glyph)):
+            for child, glyph in choices:
+                if choice := _base(child, "choice", (), refuse=True):
+                    glyph.choice = choice[0]
 
 
 def project(request: LayoutRequest, nodes: list[core.Node]) -> tuple[bytes, tuple[int, ...]]:

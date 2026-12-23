@@ -4,9 +4,12 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <fstream>
 #include <random>
+#include <thread>
 
 #include <stdlib.h>
 #include <unistd.h>
@@ -99,4 +102,32 @@ TEST(Limiter, StretchesLeaveNoTrace) {
     float most = 0;
     for (size_t i = kMixRate * 2; i < later.size(); ++i) most = std::max(most, std::fabs(later[i] - whole[i + 6 * kMixRate * 2]));
     EXPECT_LT(most, 1e-6f);
+}
+
+// Eight pieces with two at work at most; then the first of eight lets the others in while it is itself under way.
+TEST(SoundWork, ItsThreadsAreFewerOrMoreWhileItRuns) {
+    if (std::thread::hardware_concurrency() < 3) GTEST_SKIP();
+    std::atomic<int> at{0}, most{0}, done{0};
+    const auto piece = [&](size_t) {
+        const int n = ++at;
+        for (int m = most; n > m && !most.compare_exchange_weak(m, n);) {}
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        --at, ++done;
+    };
+    soundThreads(2);
+    soundWork(8, 8, piece);
+    EXPECT_EQ(done, 8);
+    EXPECT_EQ(most, 2);
+    soundThreads(1);
+    bool met = false;
+    std::atomic<size_t> begun{0};
+    soundWork(8, 8, [&](size_t i) {
+        ++begun;
+        if (i) return;
+        soundThreads(0);
+        for (int k = 0; k < 2000 && !(met = begun > 1); ++k) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    });
+    EXPECT_TRUE(met);
+    EXPECT_EQ(begun, 8u);
+    soundThreads(0);
 }
