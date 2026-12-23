@@ -488,7 +488,12 @@ TEST(View3dRecord, FramesWhoseObjectsOnlyMoveShareTheirSet) {
   DrawSets kept;
   const auto frame = [&](const std::vector<Object>& objects) {
     scene::DescriptionBuilder b;
-    b.view({});
+    scene::View view;
+    view.frame_size = {8, 4};
+    auto& cam = view.steps.emplace_back();
+    cam.view_from_world = identity, cam.view_from_world[14] = -5;
+    cam.projection = schema::Projection::Orthographic, cam.ortho_height = 4, cam.near = 1, cam.far = 9;
+    b.view(view);
     for (U i = 0; i < objects.size(); ++i) {
       const Object& o = objects[i];
       scene::Draw3 d;
