@@ -179,11 +179,11 @@ TEST(SkyGpu, WhatStandsInTheWayDarkensAsMuchAsItCovers) {
                   o.bias[0], o.mean[1], o.bias[1], o.mean[3], o.bias[3], o.worst[0], o.worst[1], o.worst[3], o.pixels, o.dimmed);
       EXPECT_GT(o.pixels, 300u);
       for (const int k : {0, 1, 3}) {
-        EXPECT_LT(o.mean[k], .02) << c.name << ", " << h.name << ", part " << k;
-        EXPECT_LT(std::abs(o.bias[k]), .008) << c.name << ", " << h.name << ", part " << k;
-        EXPECT_LT(o.worst[k], .15) << c.name << ", " << h.name << ", part " << k;
+        EXPECT_LT(o.mean[k], .01) << c.name << ", " << h.name << ", part " << k;
+        EXPECT_LT(std::abs(o.bias[k]), .005) << c.name << ", " << h.name << ", part " << k;
+        EXPECT_LT(o.worst[k], .1) << c.name << ", " << h.name << ", part " << k;
       }
-      EXPECT_EQ(o.worst[2], 0) << "the ground's light comes from below";
+      EXPECT_LT(o.worst[2], 1e-6) << "the ground's light comes from below";
     }
   }
   EXPECT_TRUE(tk::noErrors(*dev));
