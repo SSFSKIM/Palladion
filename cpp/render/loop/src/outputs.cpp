@@ -88,12 +88,12 @@ Fragment plan(Out k, const PlanContext& pc) {
     p.uses.push_back({SlotRef::output(), Write, gpu::kStageCompute});
   }
   p.cost = cost_of(k, pc.device_class);
-  p.cut = CutAxis{output_axis(kind_of(k)), linear(k) ? kRowCellPairs : 1, std::nullopt};
+  p.cut = CutAxis{output_axis(kind_of(k)), linear(k) ? kWideCells.pairs() : 1, std::nullopt};
   Fragment f;
   if (linear(k)) {
     p.uses.push_back({SlotRef::own(0), Write, gpu::kStageCompute});
-    f.slots = {row_cells_slot()};
-    f.judged = {{kRowCellsPoint, {0}}};
+    f.slots = {row_cells_slot(kWideCells)};
+    f.judged = {{kWideCells.point, {0}}};
   }
   if (wide(k)) {
     p.uses.push_back({SlotRef::own(U(f.slots.size())), Read, gpu::kStageCompute});  // kBlockUse
@@ -130,7 +130,7 @@ Sizes sizes(Out k, const SizeContext& c) {
   if (linear(k)) {
     const std::uint64_t codes_per_pair = (sited ? 15ull : 8ull) * ((e.width + 3) / 4);
     s.counts.push_back({kVulkanCodes, codes_per_pair * (e.height / 2), codes_per_pair});
-    s.slots = {row_cells_bytes(c.width, c.height)};
+    s.slots = {row_cells_bytes(kWideCells, c.width, c.height)};
     const std::uint64_t bytes = linear_surface_bytes(c.width, c.height, bits_of(k));
     if (c.slot_bytes_limit && bytes > c.slot_bytes_limit)
       s.error = std::string(output_kind_id(kind_of(k))) + " needs one contiguous plane of " + std::to_string(bytes) +
@@ -276,34 +276,36 @@ std::uint64_t linear_surface_bytes(std::uint32_t width, std::uint32_t height, st
   return std::uint64_t(surface_pitch(width, bits)) * even_extent(width, height).height * 3 / 2;
 }
 
-std::uint64_t row_cells_bytes(std::uint32_t width, std::uint32_t height) {
+std::uint64_t row_cells_bytes(const RowCells& of, std::uint32_t width, std::uint32_t height) {
   const Extent e = even_extent(width, height);
-  return 8ull * groups(e.width, kRowCell[0]) * groups(e.height, kRowCell[1]);
+  return 8ull * groups(e.width, of.width) * groups(e.height, of.height);
 }
 
-SlotTemplate row_cells_slot() {
+SlotTemplate row_cells_slot(const RowCells& of) {
   SlotTemplate s;
-  s.role = kRowCellsPoint;
+  s.role = of.point;
   s.memory = gpu::Memory::Readback;
   return s;
 }
 
 Judgement judge_row_cells(std::uint32_t, std::span<const std::span<const std::byte>>) { return {}; }
 
-RowHashes fold_row_cells(std::span<const std::byte> cells, std::uint32_t width, std::uint32_t height) {
-  static_assert(kRowBand % kRowCell[1] == 0);
-  if (cells.size() < row_cells_bytes(width, height)) throw std::invalid_argument("fewer cells than the picture's");
+RowHashes fold_row_cells(const RowCells& of, std::span<const std::byte> cells, std::uint32_t width, std::uint32_t height) {
+  static_assert(std::ranges::all_of(kRowCells, [](const RowCells& c) { return kRowBand % c.height == 0; }));
+  if (cells.size() < row_cells_bytes(of, width, height)) throw std::invalid_argument("fewer cells than the picture's");
   const Extent e = even_extent(width, height);
-  const std::size_t across = groups(e.width, kRowCell[0]), down = groups(e.height, kRowCell[1]);
+  const std::size_t across = groups(e.width, of.width), down = groups(e.height, of.height);
   RowHashes out(groups(e.height, kRowBand));
   for (std::size_t y = 0; y < down; ++y) {
-    std::uint64_t sum = 0;
+    // The halves add up apart, as in a cell: a band's hash is then the same however its blocks are shared out to cells.
+    std::uint32_t sum[2] = {};
     for (std::size_t x = 0; x < across; ++x) {
-      std::uint64_t cell;
-      std::memcpy(&cell, cells.data() + 8 * (y * across + x), 8);
-      sum += cell;
+      std::uint32_t cell[2];
+      std::memcpy(cell, cells.data() + 8 * (y * across + x), 8);
+      sum[0] += cell[0], sum[1] += cell[1];
     }
-    out[y / (kRowBand / kRowCell[1])] += sum;
+    std::uint64_t& band = out[y / (kRowBand / of.height)];
+    band = std::uint64_t(std::uint32_t(band >> 32) + sum[1]) << 32 | std::uint32_t(std::uint32_t(band) + sum[0]);
   }
   return out;
 }

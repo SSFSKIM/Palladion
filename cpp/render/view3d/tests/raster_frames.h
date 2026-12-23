@@ -385,7 +385,8 @@ inline void instantiate_frame(gpu::Device& d, const std::shared_ptr<const Regist
 /// Records and submits every unit; `out` gets the last Readback slot that a pass of the output kind or its form wrote.
 /// The pools must hold what they are asked for, or `demands` gets those that did not, and nothing after them is run.
 inline void run(gpu::Device& d, gpu::trace::TraceDevice* trace, Frame& f, std::vector<std::uint8_t>& out,
-                regions::ProducerCounts* counts = nullptr, std::vector<std::pair<std::string, A>>* demands = nullptr) {
+                regions::ProducerCounts* counts = nullptr, std::vector<std::pair<std::string, A>>* demands = nullptr,
+                loop::RowHashes* rows = nullptr) {  // what the frame's linear plane told of its rows
   const regions::CounterScope scope(counts);
   std::string why;
   for (U n = 0; n < f.inst.instance->units.size(); ++n) {
@@ -406,6 +407,10 @@ inline void run(gpu::Device& d, gpu::trace::TraceDevice* trace, Frame& f, std::v
           EXPECT_FALSE(verdict.reject);
           for (const auto& [i, demand] : std::span(verdict.demands).first(verdict.count))
             if (demands) demands->emplace_back(f.inst.instance->capacities.at(i).role, demand);
+          const Work& w = f.inst.instance->works[j.work];
+          for (const loop::RowCells& of : loop::kRowCells)
+            if (rows && w.fragment->judged[j.point].name == of.point)
+              *rows = loop::fold_row_cells(of, raw->readback(j.readbacks.at(0)), w.width, w.height);
         }
       for (U i = 0; i < unit.slots.size(); ++i) {
         if (unit.graph.slots[i].memory != gpu::Memory::Readback || unit.slots[i].role != SlotSite::Role::Product) continue;

@@ -50,8 +50,9 @@ void shade(FusedForm& f, FusedOutput o) {
     auto inputs = step::raster_uses(kTables, SlotRef::own(id_step::kIds), nodes[kComposite], kComposite);
     std::ranges::copy(id_step::uses(nodes.front()), std::back_inserter(inputs));
     g.passes = {id_step::addresses_pass(nodes.front()), id_step::pass(pc.device_class, nodes.front()),
-                fused::pass(o, pc.device_class, std::move(inputs), kOutput)};
+                fused::pass(o, pc.device_class, std::move(inputs), kOutput, fused::Backdrop::Shaded)};
     g.passes[Compose].name = id;
+    fused::tell_rows(o, g, fused::Backdrop::Shaded);
     return g;
   };
   f.exec.record = [o](RecordContext& c) {
@@ -64,6 +65,7 @@ void shade(FusedForm& f, FusedOutput o) {
       return in;
     }, fused::Backdrop::Shaded);
   };
+  if (loop::linear(o)) f.exec.judge = loop::judge_row_cells;
 }
 
 void take_colours(FusedForm& f, FusedOutput o) {
@@ -120,6 +122,7 @@ FusedForm raster_output(FusedOutput o, gpu::DeviceClass cls, CountLinks links) {
     s.error = composite.error.empty() ? fused::refusal(o, c) : composite.error;
     if (!s.error.empty()) return s;
     s.slots.push_back(composite.slots.at(0) + fused::block_bytes(o, c.frame));
+    if (loop::linear(o)) s.slots.push_back(loop::row_cells_bytes(fused::cells(fused::Backdrop::Shaded), c.width, c.height));
     s.counts = counts(o, c.frame, c.width, c.height);
     return s;
   };

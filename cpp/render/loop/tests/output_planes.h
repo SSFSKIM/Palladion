@@ -122,13 +122,13 @@ inline graph::Implementation linear_check(graph::OutputKind k = graph::OutputKin
   return i;
 }
 
-/// The cells of a linear plane (outputs.h, kRowCellsPoint) by the rule of shaders/loop/row_cells.slang, from its bytes.
+/// The cells of a linear plane (outputs.h, RowCells) by the rule of shaders/loop/row_cells.slang, from its bytes.
 inline std::vector<std::uint8_t> cells_of(const std::vector<std::uint8_t>& plane, std::uint32_t width, std::uint32_t height,
-                                          std::uint32_t bits) {
+                                          std::uint32_t bits, const RowCells& of = kWideCells) {
   using U = std::uint32_t;
   const Extent e = even_extent(width, height);
-  const U stride = surface_pitch(width, bits) / 4, across = (e.width + 127) / 128, wide = bits > 8 ? 2 : 1;
-  std::vector<U> words(plane.size() / 4), out(row_cells_bytes(width, height) / 4);
+  const U stride = surface_pitch(width, bits) / 4, across = (e.width + of.width - 1) / of.width, wide = bits > 8 ? 2 : 1;
+  std::vector<U> words(plane.size() / 4), out(row_cells_bytes(of, width, height) / 4);
   std::memcpy(words.data(), plane.data(), plane.size());
   for (U pair = 0; pair < e.height / 2; ++pair)
     for (U block = 0; block < (e.width + 3) / 4; ++block) {
@@ -147,7 +147,7 @@ inline std::vector<std::uint8_t> cells_of(const std::vector<std::uint8_t>& plane
       if (wide == 1) mix(words[top], words[bottom]), mix(words[chroma], 0);
       else for (const std::size_t w : {top, bottom, chroma}) mix(words[w], words[w + 1]);
       mix(0, 0);
-      const std::size_t cell = 2 * (pair / 2 * across + block / 32);
+      const std::size_t cell = 2 * (pair / of.pairs() * across + block / (of.width / 4));
       out[cell] += x, out[cell + 1] += y;
     }
   std::vector<std::uint8_t> bytes(out.size() * 4);

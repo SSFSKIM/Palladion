@@ -188,37 +188,35 @@ def boxes():
     return RecordedBoxes(default=(0.0, -0.25, 2.0, 0.75))
 
 
-def test_a_typeset_item_inserted_through_a_live_collection_is_the_layouts() -> None:
+def test_a_typeset_added_to_a_group_that_is_an_item_is_the_layouts() -> None:
     from palladion.mobject import set_measure_provider
     from palladion.tex import MathTex
 
     previous = set_measure_provider(None)  # a layout item asks no provider
     try:
-        eq, inner = MathTex("a+b"), VGroup(tri("x"))
+        eq, inner = MathTex("a+b"), VGroup()
         row = Flex(inner, key="row")
         inner.add(eq)  # live: the Flex learns of it when the tree is settled
         s = Scene()
         s.add(row, eq)  # with its owner: drawn with it, not on the root
-        assert keys(s.root) == ["row"] and eq.node.parent is row.node
-        s.to_wire()
-        assert eq.node.parent is row.node and eq.node.translation == (0.0, 0.0, 0.0)
+        assert keys(s.root) == ["row"] and eq.node.parent.parent is row.node
     finally:
         set_measure_provider(previous)
 
 
 @pytest.mark.parametrize("order", ["owner first", "equation first"])
-def test_a_typeset_item_removed_through_a_live_collection_is_centred(order) -> None:
+def test_a_typeset_group_taken_out_of_a_layout_is_centred(order) -> None:
     from palladion.mobject import using_measure_provider
     from palladion.tex import MathTex
 
     with using_measure_provider(boxes()):
         eq = MathTex("a+b")
-        inner = VGroup(tri("x"), eq)
-        row = Flex(inner, key="row")
+        inner = VGroup(eq)
+        row = Flex(inner, tri("x"), key="row")
         s = Scene()
         s.add(*((row, eq) if order == "owner first" else (eq, row)))
-        assert eq.node.parent is row.node
-        inner.remove(eq)  # live: eq leaves the layout and is the scene's own
+        assert eq.node.parent.parent is row.node
+        row.remove(inner)  # live: eq leaves the layout and is the scene's own
         s.to_wire()
         em = eq.node.style.font_size
         assert eq.node.parent is s.root and np.allclose(eq.node.translation, (-1.0 * em, -0.25 * em, 0.0))

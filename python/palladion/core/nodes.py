@@ -54,6 +54,9 @@ hint only, so an access in a thread outside the call still takes the full `_STEP
 _PROP_NAMES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 _PROPS: dict[tuple[type, str], Prop] = {}  # `Node._prop`'s answers
 _LINEAR = P.Rotation, P.Angle, P.Scale
+_NUMBERS = frozenset((float, int))
+_FLOAT = frozenset((float,))
+_PLACED = P.Translation, P.Rotation, P.Angle, P.Scale
 
 
 class FromCurrent:
@@ -117,7 +120,13 @@ class Prop:
     def __set__(self, node, value):
         if _ANY and (call := _STEPPING.get()) is not None:
             call.reached(node, self.name, "writes")
-        node._props[self.pid] = self.taken(value, f"{type(node).__name__}.{self.name}")
+        kind = type(value)  # the usual ones here, as `coerce` has them
+        if kind is float and self.components == 1:
+            node._props[self.pid] = (value,)
+        elif isinstance(value, tuple) and len(value) == self.components and _NUMBERS.issuperset(map(type, value)):
+            node._props[self.pid] = tuple([float(v) for v in value])
+        else:
+            node._props[self.pid] = coerce(value, self.components, f"{type(node).__name__}.{self.name}")
 
     def taken(self, value, what: str):
         """`value`, as an author writes it, as it is stored."""
@@ -141,6 +150,9 @@ class LightColor(Prop):
             return tuple(where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4) if isinstance(c, Expr) else
                          srgb_to_linear((c,))[0] for c in value)
         return tuple(srgb_to_linear(color(value))) if isinstance(value, (str, Color)) else value
+
+    def __set__(self, node, value):
+        super().__set__(node, self._linear(value))
 
     def taken(self, value, what: str):
         return super().taken(self._linear(value), what)
@@ -343,13 +355,18 @@ def deferring():
         _DEFER[0] = before
 
 
+def one_frame() -> bool:
+    """Whether the compile under way is one frame's (`deferring`), which leaves what only refuses to the whole one."""
+    return _DEFER[0]
+
+
 class DeferredClip(Clip):
     """A clip whose `expr` (`rate`, for a tween) is traced at its first read. `made(first)`
     traces it, with `first` in the progress's place when given."""
 
     def __init__(self, *args, made: Callable | None = None, **kw):
         self._made, self._own = made, {}
-        super().__init__(*args, **kw)
+        super().__init__(*args, **kw)  # sets `rate` and `expr` to what is empty, which leaves `made`
 
     def _read(self, field: str, empty):
         if field not in self._own:
@@ -584,6 +601,14 @@ class Node:
         _PROPS[cls, name] = p
         return p
 
+    def _as_stored(self, p: Prop, value):
+        """`value` as the property `p` stores it (`Prop.taken`); nearly every end of a tween is stored as it comes."""
+        if type(value) is float and p.components == 1:
+            return (value,)
+        if value is FROM_CURRENT or type(value) is tuple and len(value) == p.components and _FLOAT.issuperset(map(type, value)):
+            return value
+        return p.taken(value, f"{type(self).__name__}.{p.name}")
+
     def tween(self, prop: str, *, to, during, start=None, rate: Callable | None = None,
               additive: bool = False, release: bool = False, site=None) -> Clip:
         """Tweens `prop` from `start` to `to` over the solved span of `during`. An
@@ -601,16 +626,14 @@ class Node:
         are an absolute clip with `release`: the expression resumes at its end. A
         released clip that solves to zero length is refused at build."""
         p = self._prop(prop)
-        what = f"{type(self).__name__}.{prop}"
         if start is None:
             start = p.neutral if additive else FROM_CURRENT
         elif additive and isinstance(start, FromCurrent):
-            raise ValueError(f"{what}: an additive tween starts from an offset, not FROM_CURRENT")
-        ends = p.taken(start, what), p.taken(to, what)
+            raise ValueError(f"{type(self).__name__}.{prop}: an additive tween starts from an offset, not FROM_CURRENT")
+        ends = self._as_stored(p, start), self._as_stored(p, to)
         kw = {"additive": additive, "release": bool(release), "site": site_of(site)}
-        if _DEFER[0]:
-            made = None if rate is None else lambda first=None: trace(rate, first=first)[0]
-            clip = DeferredClip(p, during, "tween", *ends, made=made, **kw)
+        if _DEFER[0] and rate is not None:
+            clip = DeferredClip(p, during, "tween", *ends, made=lambda first=None: trace(rate, first=first)[0], **kw)
         else:
             clip = Clip(p, during, "tween", *ends, rate=None if rate is None else trace(rate)[0], **kw)
         self._clips.append(clip)
@@ -648,6 +671,11 @@ class Node:
         if call is None:
             return self.base(prop)
         return call.current(self, prop)
+
+    def is_unplaced(self) -> bool:
+        """Whether the node states no translation, rotation, angle or scale, outside a stepped bake's call (whose
+        frame's values `current` gives): its transform is the identity."""
+        return self._props.keys().isdisjoint(_PLACED) and not (_ANY and _STEPPING.get() is not None)
 
     def is_unturned(self) -> bool:
         """Whether `current` gives the identity for the rotation, the angle and the scale."""
@@ -1752,8 +1780,8 @@ class Light(Node):
 
 
 def _array(values, dtype, what: str) -> np.ndarray:
-    a = np.asarray(values)
-    if a.dtype == object or not (np.issubdtype(a.dtype, np.number) or a.dtype == np.bool_):
+    a = meshes.as_array(values, 2)
+    if a.dtype.kind not in "iufcmb":  # numbers (of time, too) and bools
         raise TypeError(f"{what}: a numeric array (the package stores numbers, never objects)")
     return np.ascontiguousarray(a, dtype=dtype)
 
