@@ -458,7 +458,7 @@ class PresenceMixin:
                 return slot, inner
 
             whole = place(src[-1 if stays else 0] if src else None)
-            slots = getattr(item, "_slots", dict)() if which == "start" and src else {}
+            slots = getattr(item, "_out_of", dict)() if which == "start" and src else {}
             of_several = {id(top_of(n)): top_of(n) for n in src} if stays else {}
             for top in self._nodes_at(item, h):
                 # each object of a replacement's target lies where the one it comes out of lay
@@ -712,6 +712,7 @@ class PresenceMixin:
                     self.core.root.add(top)
                     top.visible = 0.0
             targets[nid] = self.presence_target(n, authored[nid], id(n) in self.present or nid in with_owner)
+        self._keep_ends()
         # Members of a frame-only owner that nothing introduces stay off.
         for oid in frame_only:
             for c in nodes[oid].children:
@@ -880,6 +881,25 @@ class PresenceMixin:
             if on:
                 return True
         return False
+
+    def _keep_ends(self) -> None:
+        """What a change of shape goes from or to (`Transform(x, b)`'s `b`) joins the scene, off, where nothing puts it
+        there: the build takes its outline as it stands when the change begins. One that an item acts on is left out,
+        so that `never_on_screen` names it."""
+        if "shapes" not in self.__dict__:
+            return
+        acted = set()
+        for n, _ in self.touched.values():
+            while n.parent is not None:
+                n = n.parent
+            acted.add(id(n))
+        for n in self.shapes.ends():
+            while n.parent is not None:
+                n = n.parent
+            if n is not self.core.root and n.type_name != "Scene" and id(n) not in acted:
+                self.core.root.add(n)
+                n.visible = 0.0
+                self.__dict__.setdefault("_kept_off", set()).add(id(n))
 
     def classify_sub_frame_plays(self) -> None:
         """Once per compile, before every `on_lists` answer: every play whose authored duration
@@ -1708,8 +1728,6 @@ class PresenceMixin:
         else:
             reads = _reads_in_scene(self.core.root, self.extra_exprs + mine)
             stack = [r.node for r in reads] + [n for n, _ in self.touched.values()]
-        if "shapes" in self.__dict__:
-            stack += self.shapes.ends()
         seen, others, trackers = set(), [], []
         while stack:
             n = stack.pop()
@@ -1742,7 +1760,7 @@ class PresenceMixin:
         self._check_following_kept()
 
     def _check_following_kept(self) -> None:
-        """Refuses each tree kept off (a morph's source, a read's node: `_following`) whose family
+        """Refuses each tree kept off for a read of it (`_following`) whose family
         follows what changes (`_refuse_following`), or whose own layout varies (`_refuse_laid_out`),
         asked once every kept tree is attached, so that what the movement model reads of the
         scene (its poses, avoids and layout lengths) is everything the build lays out, whatever
@@ -1755,26 +1773,25 @@ class PresenceMixin:
         scene = {"posed": {id(p.container) for p in poses},
                  "layout": bool(poses) or _layout_lengths_vary(attached),
                  "avoids": any(x.avoid is not None for x in attached)}
-        for n, top, role in pending:
-            self._refuse_following(n, top, role, scene)
-            self._refuse_laid_out(n, top, role, poses)
+        for n, top in pending:
+            self._refuse_following(n, top, scene)
+            self._refuse_laid_out(n, top, poses)
 
-    def _refuse_laid_out(self, n: Node, top: Node, role: str, poses) -> None:
-        """Refuses keeping `top` off (for `n`, read or a morph's source) where a layout of its
+    def _refuse_laid_out(self, n: Node, top: Node, poses) -> None:
+        """Refuses keeping `top` off (for a read of `n`) where a layout of its
         own family varies (`_own_layout`): Manim never lays out again an object it never added,
         so `n` stands where its layout put it when made, and kept here the build would move it.
-        At the reader's line (`_reader_site`; a morph's source, at its own), naming that layout
+        At the reader's line (`_reader_site`), naming that layout
         made fixed where its node is made."""
         own = _own_layout(top, poses)
         if own is None:
             return
         x, why, fix = own
-        site = n.site if role != "read" else self._reader_site(top, n)
-        verb = "reads" if role == "read" else "morphs from"
+        site = self._reader_site(top, n)
         held = "" if x is n else f", which {_name(x)} lays out"
         raise ReadRefused(
             "MANIM_FORM_UNSUPPORTED",
-            f"this scene {verb} {_name(n)}, which nothing puts on screen{held}, and the layout of {_name(x)} varies "
+            f"this scene reads {_name(n)}, which nothing puts on screen{held}, and the layout of {_name(x)} varies "
             f"({why}): Manim never lays out again an object it never added, so {_name(n)} stands where that layout "
             f"put it when made, and kept off here it would move. Fix that layout where {_name(x)} is made, at "
             f"{x.site[0]}:{x.site[1]}, which every read of it then takes: {fix}", *site[:2])
@@ -1813,8 +1830,8 @@ class PresenceMixin:
         while top.parent is not None:
             outer, top = top, top.parent
         if top is self.core.root and id(outer) in self.__dict__.get("_kept_off", ()):
-            # kept for the bake (`_keep_copied_sources`): read too
-            self.__dict__.setdefault("_following", []).append((n, outer, "read"))
+            # kept for a change of shape (`_keep_ends`): read too
+            self.__dict__.setdefault("_following", []).append((n, outer))
             return
         if top is self.core.root or top is view or id(top) in kept:
             return
@@ -1825,17 +1842,16 @@ class PresenceMixin:
                 f"this scene reads {name}, which another scene added: a node is drawn and read by the one scene "
                 "whose tree holds it. Read a copy made for this scene in its place: make `mob_copy = mob.copy()` "
                 f"before the timeline and read `mob_copy` (mob being {name})", *n.site[:2])
-        self.__dict__.setdefault("_following", []).append((n, top, "read"))
+        self.__dict__.setdefault("_following", []).append((n, top))
         kept.add(id(top))
         self.core.root.add(top)
         top.visible = 0.0
 
-    def _refuse_following(self, n: Node, top: Node, role: str, scene: dict) -> None:
-        """Refuses keeping `top` off (for `n`, read or a morph's source) where a value of its
+    def _refuse_following(self, n: Node, top: Node, scene: dict) -> None:
+        """Refuses keeping `top` off (for a read of `n`) where a value of its
         family follows something that changes (`_follows`): Manim never updates an object it
         never added, so it keeps the values its own lines gave it, and kept here it would move.
-        At `n`'s line, naming those values written as numbers, which every morph from it and
-        read of it then takes: a tracker's base where it is a number, else the number meant;
+        At `n`'s line, naming those values written as numbers, which every read of it then takes: a tracker's base where it is a number, else the number meant;
         the method without `.always` where what it reads moves by a clip or a value; the point
         meant where a layout places what it reads (Python reads no layout that varies), or
         what that reads in turn. `scene`: the facts of the scene with every kept tree attached
@@ -1874,13 +1890,12 @@ class PresenceMixin:
         else:
             what = "time"
             form = "a number in place of the expression"
-        verb = "reads" if role == "read" else "morphs from"
         raise ReadRefused(
             "MANIM_FORM_UNSUPPORTED",
-            f"this scene {verb} {_name(n)}, which nothing puts on screen, and {_name(holder)} holds a value that "
+            f"this scene reads {_name(n)}, which nothing puts on screen, and {_name(holder)} holds a value that "
             f"follows {what}: Manim never updates an object it never added, so it keeps the values its own lines "
             "gave it, and kept off here it would move. Write those values as numbers where "
-            f"{_name(holder)} is made or placed, which every morph from it and read of it then takes: {form}",
+            f"{_name(holder)} is made or placed, which every read of it then takes: {form}",
             *n.site[:2])
 
 

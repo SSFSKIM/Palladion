@@ -122,6 +122,14 @@ class Morphing(ManimAnimation):
         shape = self.__dict__.get("_shape")
         return [shape.carrier] if shape is not None and shape.carrier is not None else []
 
+    def _out_of(self) -> dict:
+        """The node each node of what replaces comes out of, by its id: it lies where that one lay."""
+        from palladion.timeline.shapes import leaf_of
+
+        shape = self.__dict__.get("_shape")
+        return {} if shape is None or shape.stays else {
+            id(p.node): leaf for p in shape.pairs if p.own and (leaf := leaf_of(p.source)) is not None}
+
     def introduces(self):
         return self._carrier()
 

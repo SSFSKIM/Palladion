@@ -145,8 +145,8 @@ def sides(root: Node) -> list[Node]:
         return []
     for c in root.children:
         inner = next((n for n in trees[id(c)] if _held(n)), None)
-        if c.type_name in _OWN:
-            held[id(c)] = True if inner is not None else None  # else as what it draws
+        if c.type_name in _OWN or _never_drawn(c):
+            held[id(c)] = True if inner is not None else None  # else as what it draws, or what draws from it
         elif isinstance(c, Tracker):
             held[id(c)] = None
         elif inner is not None and inner is not c:
@@ -160,6 +160,11 @@ def sides(root: Node) -> list[Node]:
     out = [c for c in root.children if held[id(c)]]
     _places(root, trees, top_of, held)
     return out
+
+
+def _never_drawn(n: Node) -> bool:
+    """Whether `n` is there only for the build to read (a `Transform`'s target)."""
+    return n.base("visible") == 0 and not n.clips("visible")
 
 
 def _morphs(trees: dict, top_of: dict, held: dict) -> None:

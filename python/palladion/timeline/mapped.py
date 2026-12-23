@@ -1018,7 +1018,9 @@ class Maps:
         """Refuses a move of a binding that an earlier clip covers: a clip that holds is drawn over what it says."""
         from .compile import _name
 
-        for item, c, _, _ in (e for _, edits in self.edits.values() for e in edits if e[1].prop == "translation"):
+        for item, c, _, _, mode in (e for _, edits in self.edits.values() for e in edits):
+            if c.prop != "translation" or mode != "MAP":
+                continue
             for clip in _held_clips(c.node):
                 earlier = compiler.item_of.get(id(clip.interval))
                 if earlier is None or not compiler.before(item, earlier):

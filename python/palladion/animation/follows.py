@@ -32,15 +32,15 @@ class Follows(ManimAnimation):
     _unplaced = ()  # the axes on which it goes by where it stands, which the script does not know
 
     def _plan(self, compiler):
-        self._said = []
+        self._sets_of = []
         for h, node, prop, value in self._sets:
             letters = [g.node for g in vars(h).get("_glyphs") or ()] if node is h.node and prop in _PAINT else ()
             for n in letters or (node,):
-                self._said.append((n, prop, _from(value)))
+                self._sets_of.append((n, prop, _from(value)))
                 compiler.bindings.say(self, n, prop, [v.by if isinstance(v, From) else v for v in value])
 
     def changes(self) -> list:
-        return [Change(node, prop, fn) for node, prop, fn in self._said]
+        return [Change(node, prop, fn) for node, prop, fn in self._sets_of]
 
 
 def _from(value):
