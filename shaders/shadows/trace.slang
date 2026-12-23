@@ -48,8 +48,6 @@ struct ShadowFrame {
                     // every ray that nothing opaque ends does
     float3 glassHi;
     uint moves;     // bytes from here to what moves
-    uint board;     // whether the first rays are of every other pixel alone (csFirstHalf)
-    uint pad0, pad1, pad2;
     CastLamp lamp[kNodeLamps * kMoments];
     CastPoint point[2][kPoints];  // for a sun, over a disc; for a rectangle
 };
