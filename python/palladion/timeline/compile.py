@@ -676,6 +676,7 @@ class Compiler(PresenceMixin):
         self.stretchers: dict[int, list] = {}  # node id -> (node, animation) that stretch it unevenly
         self.deepeners: dict[int, list] = {}  # node id -> (animation, chain) that scale it unevenly in depth alone
         self.scene_turners: dict[int, list] = {}  # node id -> (animation, chain) that turn it from the scene's coordinates
+        self.space_turners: dict[int, list] = {}  # and those that turn it about any axis (`Change.rigid`)
         self.frame_turners: dict[int, list] = {}  # node id -> (animation, chain) that turn it
         self.frame_stretchers: dict[int, list] = {}  # node id -> (node, animation, chain) that stretch it unevenly
         self.extra_exprs: list = []  # expressions of the clips written, for the trackers they read
@@ -3283,8 +3284,9 @@ class Compiler(PresenceMixin):
         clock = self._f1_of(interval)  # F1: over its root child, on Manim's alpha
         if clock is not None:
             interval = clock.interval
-        self._wrote(node, c.prop, c.stretches, c.from_scene, c.chain, deepens=c.deepens,
-                    planar=c.tween is not None and _about_out(c.tween[0]) and _about_out(c.tween[1]), by=c.by)
+        self._wrote(node, c.prop, c.stretches, c.from_scene, c.chain, deepens=c.deepens, rigid=c.rigid,
+                    planar=c.level or c.tween is not None and _about_out(c.tween[0]) and _about_out(c.tween[1]),
+                    by=c.by)
         site = self.current.site if self.current is not None else None
         if c.tween is not None and not relative and mode is not _Write.MAP:
             start, end, rate = c.tween
@@ -3939,7 +3941,7 @@ class Compiler(PresenceMixin):
 
     def _wrote(self, node: Node, prop: str, stretches: bool = False, from_scene: bool = False,
                chain: object = None, planar: bool = False, deepens: bool = False, by: tuple = (),
-               additive: bool = False) -> None:
+               additive: bool = False, rigid: bool = False) -> None:
         """Who writes a node's property, who turns a node and who stretches it: a stretch
         along the scene's axes of a node another animation turns is a shear, which its
         transform cannot hold. A clip on a read-only handle's node by any item but its
@@ -3961,6 +3963,8 @@ class Compiler(PresenceMixin):
             self.frame_stretchers.setdefault(id(node), []).append((node, self.current, chain))
         if from_scene:
             self.scene_turners.setdefault(id(node), []).append((self.current, chain))
+        if rigid:
+            self.space_turners.setdefault(id(node), []).append((self.current, chain))
         if deepens:
             self.deepeners.setdefault(id(node), []).append((self.current, chain))
 
@@ -4069,6 +4073,14 @@ class Compiler(PresenceMixin):
             node = self.touched[nid][0]
             for owner in _chain(node):
                 for _, s, s_chain in self.frame_stretchers.get(id(owner), ()):
+                    for t, t_chain in turns:
+                        if not self.before(t, s) and not _one_chain(t_chain, s_chain):
+                            refuse(t, node, s, owner, ("turns {}", "stretches {} unevenly"))
+        for nid, turns in self.space_turners.items():
+            node = self.touched[nid][0]
+            for owner in _chain(node):
+                stretches = [(s, c) for _, s, c in self.frame_stretchers.get(id(owner), ())]
+                for s, s_chain in stretches + self.deepeners.get(id(owner), []):
                     for t, t_chain in turns:
                         if not self.before(t, s) and not _one_chain(t_chain, s_chain):
                             refuse(t, node, s, owner, ("turns {}", "stretches {} unevenly"))
@@ -4190,7 +4202,8 @@ class Compiler(PresenceMixin):
             self.change(Change(last.node, last.prop, lambda p, cur, fn=composed: fn(cur), finish=composed,
                                stretches=any(c.stretches for *_, c in ws), from_scene=any(c.from_scene for *_, c in ws),
                                chain=last.chain if all(c.chain is last.chain for *_, c in ws) else None,
-                               deepens=any(c.deepens for *_, c in ws),
+                               deepens=any(c.deepens for *_, c in ws), rigid=any(c.rigid for *_, c in ws),
+                               level=all(c.level for *_, c in ws),
                                by=tuple(dict.fromkeys(m for _, x, _, c in ws for m in (c.by or (x,))))), iv)
         self.current = None
 
@@ -4259,7 +4272,7 @@ class Compiler(PresenceMixin):
                 # it ends on its finish, not on the last sample of the group's clock
                 self.change(Change(c.node, c.prop, g.member_value(k, span, c), finish=_finish_of(c),
                                    stretches=c.stretches, from_scene=c.from_scene, chain=c.chain,
-                                   deepens=c.deepens, by=c.by), iv)
+                                   deepens=c.deepens, rigid=c.rigid, level=c.level, by=c.by), iv)
         for group, run in runs.values():
             self._emit_folded(group, run, changes)
         for a, iv in self.member_clips:  # a lagged group's member, on its own interval

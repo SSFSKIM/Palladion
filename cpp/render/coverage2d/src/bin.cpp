@@ -314,7 +314,8 @@ struct Summary {
     float advance;
   };
   // The curve and its chords' ends stay within the control points' extent,
-  // and a derivative within degree x the control differences. So a chord
+  // and a chord is a sum of the control differences by weights that are not
+  // negative and add up to degree / chords (cpu_flat.cpp's chord_end). So it
   // spans at most `far`/least + slack, for a verb of `least` to `chords`
   // chords, and an extent h reaches at most floor(h/16) + 1 lines. Where all
   // differences have one sign the ends advance by `near`/chords less the
@@ -359,8 +360,8 @@ struct Summary {
     }
     const float mag = std::max({std::abs(x0),std::abs(y0),std::abs(x1),std::abs(y1)});
     U chords = 1, least = 1;  // the kernel takes from `least` to `chords`
-    // Uniform Bernstein evaluation has positive weights and fewer than
-    // 32 rounded operations, including the weights. 2^-16 covers their
+    // A chord's end has positive weights in the control points and fewer
+    // than 32 rounded operations, including the weights. 2^-16 covers their
     // absolute error relative to the largest control coordinate. A
     // midpoint stays in the hull. The snap moves an end by 2^-11 at most.
     float err = 0;
@@ -468,8 +469,9 @@ struct Summary {
       }
     } else if (n > 2 && !depth && chords > 8 && span.size() > 4) {
       // A long curve meets few tiles of its box too: by quarters. A chord
-      // lies within its own extent of any point of the curve it spans, so
-      // of a quarter it has a part in; that is a quarter of them and two.
+      // lies within its own extent of its ends, which are off the curve by
+      // less than the tolerance, so within both of a quarter it has a part
+      // in; that is a quarter of them and two.
       Point c[4], left[4], right[4];
       std::copy_n(q,n,c);
       const U part = std::min(here,chords/4+2);
@@ -492,7 +494,7 @@ struct Summary {
             part_of.x0 = std::min(part_of.x0,p[i].x); part_of.x1 = std::max(part_of.x1,p[i].x);
             part_of.y0 = std::min(part_of.y0,p[i].y); part_of.y1 = std::max(part_of.y1,p[i].y);
           }
-          meet(tiles(part_of,margin+reach,span),part);
+          meet(tiles(part_of,margin+reach+1.01f*tol,span),part);
         }
       }
     } else meet(span,here);

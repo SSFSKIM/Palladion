@@ -270,7 +270,8 @@ def main() -> int:
                     continue
                 time.sleep(0 if joining else 0.002)
             q.send_signal(signal.SIGKILL)
-            killed = q.wait() == -signal.SIGKILL and joining
+            # Met while it joined: its file is still under the name it is written by.
+            killed = q.wait() == -signal.SIGKILL and any(out.glob(".*.finished.*.mp4"))
             if not killed:  # it finished: what it wrote is the video the next try has to leave
                 before, words_before = video.read_bytes(), vtt.read_bytes()
         hold(killed, f"a master killed while it joins, at try {tries}")

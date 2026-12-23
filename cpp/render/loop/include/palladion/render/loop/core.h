@@ -263,6 +263,7 @@ enum class Mutation : std::uint8_t {
   HalfSetLoaded,             // a load starts though its whole set does not fit                              -> progress
   LoadBesideRefused,         // ... or though the budget refused the winner's load, which has asked again       -> progress
   WinnerMissingUncounted,    // ... though the room it takes is what a set ahead still misses                 -> evict
+  UndescribedAheadUncounted, // ... or one a position ahead, whose set nobody knows yet, may need               -> resident
   RefusedLoaderKeeps,        // a loser whose load the device refused keeps its set pinned                   -> wait-hold (ii)
   UnpinAtDeath,              // a dead attempt's set is let go while its work is on the device                -> lease
   PinSetUntilCommit,         // ... a finished one's only at its commit                                      -> progress
@@ -1381,6 +1382,7 @@ class Core {
   std::uint64_t roomNeed(const Set& s) const;
   void roomChanged();
   std::uint64_t claimed(const Attempt& a, const Set& s) const;  // what other sets still miss and come before it
+  std::uint64_t undescribedAhead(const Attempt& a) const;       // positions of its stream before it whose sets nobody knows yet
   void askLoads(Attempt& a, const Set& s);
   void commitStaged(Attempt& a, const Set& s);
   // Ranges no pinned set holds, those of the sets needed last first, until `bytes` of them: given up. `behind`: only

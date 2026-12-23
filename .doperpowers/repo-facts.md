@@ -71,7 +71,10 @@ requirements and never relaxes a plan.
     a script's own frame and sheets). Unset: on Linux the frame loop (C12), and the present
     renderer for what the loop refuses, which a line with `FRAME_LOOP_REFUSED` in the daemon's
     log says, and of a video standard error and `--json`'s `loop_refused` too; on a Mac the
-    present renderer, but for a picture asked for while the loop makes a video. `present`: the
+    present renderer, but for a picture asked for while the loop makes a video, and for a
+    package that only the loop can draw (a gradient, a group that shows as one, a blend mode;
+    of a film, those shots, and its sheet whole), whose `render` and `keys` are the loop's on
+    Linux too. `present`: the
     present renderer. `loop`: the loop alone, whose refusal is an error, and `render` and `keys`
     are the loop's too, while `pick`, `encode` and `render --entity` are refused there so far:
     these five are the present renderer's where the variable isn't `loop`. So on Linux the
@@ -261,7 +264,7 @@ requirements and never relaxes a plan.
   - Nobody reserves time on the mini (the owner's ruling of 2026-12-22): a job is started when it is
     ready and waits in the machine's queue (`tools/lib/machine_queue.py`). A landing's jobs go
     first (`premerge --post`, and `--landing` on a landing's own trial), then arrival order;
-    an untimed job with a limit of 2 minutes or less takes the next gap, one to a gap.
+    untimed jobs with a limit of 2 minutes or less take the next gap, up to 10 minutes of them.
     `tools/gate queue mac` shows what runs, what waits and how long the jobs ahead may take by
     their declared limits, so give `hold` an honest `--timeout`. A landing keeps the machine for 60 s
     between two of its jobs. Only a landing starts while another project's quiet line is in force,
