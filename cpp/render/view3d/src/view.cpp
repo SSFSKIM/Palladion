@@ -73,7 +73,7 @@ TriangleIds number_triangles(std::span<const std::pair<std::uint32_t, std::uint3
   TriangleIds ids;
   ids.first.resize(draws);
   if (!most) return ids;
-  for (std::uint32_t bits = std::bit_width(most - 1) + 1; bits--;) {
+  for (std::uint32_t bits = std::min(std::bit_width(most - 1), 31) + 1; bits--;) {
     std::uint64_t chunks = 0;
     for (const auto& [draw, n] : triangles) chunks += (std::uint64_t(n) + (1u << bits) - 1) >> bits;
     if (chunks << bits > UINT32_MAX) continue;

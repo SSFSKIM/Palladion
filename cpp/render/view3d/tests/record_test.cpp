@@ -418,6 +418,41 @@ std::string tail32_label(const RegistrySnapshot& r, const std::string& id) {
   return "no tail";
 }
 
+// Every number leads back to its draw and triangle the way shade.slang takes it, in as few chunks as 32 bits allow.
+TEST(TriangleIds, ANumberLeadsToItsDrawAndTriangle) {
+  using Draws = std::vector<std::pair<std::uint32_t, std::uint32_t>>;
+  const auto check = [](const Draws& draws, std::size_t count) {
+    const TriangleIds ids = number_triangles(draws, count);
+    std::vector<std::pair<std::uint32_t, std::uint64_t>> chunks;  // the draw, and its first triangle there
+    for (const auto& [draw, n] : draws)
+      for (std::uint64_t t = 0; t < n; t += std::uint64_t(1) << ids.bits) chunks.emplace_back(draw, t);
+    EXPECT_EQ(chunks.size(), ids.chunks);
+    for (const auto& [draw, n] : draws) {
+      if (!n) EXPECT_EQ(ids.first[draw], 0u);
+      for (const std::uint64_t t : {std::uint64_t(0), std::uint64_t(n / 2), std::uint64_t(n) - 1}) {
+        if (t >= n) continue;
+        const std::uint64_t id = ids.first[draw] + t;
+        ASSERT_GT(id, 0u);
+        ASSERT_LE(id, UINT32_MAX);
+        const auto [owner, first] = chunks.at((id - 1) >> ids.bits);
+        EXPECT_EQ(owner, draw);
+        EXPECT_EQ(first + ((id - 1) & ((1u << ids.bits) - 1)), t);
+      }
+    }
+    return ids;
+  };
+  EXPECT_EQ(check({}, 0).chunks, 0u);
+  EXPECT_EQ(check({{0, 1}}, 1).bits, 0u);
+  EXPECT_EQ(check({{2, 12}, {0, 1}, {3, 0}, {1, 4096}}, 5).chunks, 3u) << "a chunk each";
+  // One draw has so many triangles that a chunk of its size for every other one would pass 32 bits: they share it out.
+  Draws many{{0, 40'000'000}};
+  for (std::uint32_t k = 1; k < 5000; ++k) many.emplace_back(k, 2);
+  const auto ids = check(many, many.size());
+  EXPECT_LT(ids.bits, 26u);
+  EXPECT_GT(ids.chunks, 5000u);
+  EXPECT_THROW(check({{0, 3'000'000'000u}, {1, 3'000'000'000u}}, 2), std::invalid_argument);
+}
+
 TEST(View3dRecord, TailSortFollowsTheDeviceWithinTheSamePreset) {
   for (auto count : {CountLinks::Granted, CountLinks::Requested}) {
     Registry r;
