@@ -129,7 +129,7 @@ The same maps over directions of the sky could give the sky's light with its occ
 
 **Occlusion** from the depth picture (GTAO) on both machines first. Its known faults are the pop at the picture's edge (draw a margin round the picture, or fade there) and halos round thin things. Two rays against the scene have neither and cost three times as much on the L4.
 
-**The fill's colour**: what an author states; else a closed form over the lamps and the base colours, found at build, so that nobody has to guess it. The study's good result used the right average.
+**The fill's colour**: what an author states; else a closed form over the lamps and the base colours (schema 41 below says when each is read), so that nobody has to guess it. The study's good result used the right average.
 
 **Glass is shaded where its layers are folded.** A translucent fragment is shaded where it is drawn today. `cube_shell` at 4K shades some 10 million of them a frame against 8.3 million pixels, so at ten times the shading glass would cost more than everything opaque. A link that keeps the draw, the triangle and the depth instead of a colour and its slopes is 12 to 16 bytes instead of 32, and writing links is what the drawing of glass waits for (4.1 ms a frame there, 0.74 without them). The fold then shades a layer from the same function. It comes as `L3`'s second member. Until it lands, a translucent fragment shades where it is drawn, with shadowed lamps. Water and glass that reflect and tint, a later step, need this form: only the layers near the eye deserve the dear shading.
 
@@ -177,7 +177,7 @@ Proposed by `3d-light`, 2026-12-23; read by palladion-e4, incremental-animation 
 
 - `Light.casts` and `Surface.casts`: true unless stated.
 - `Composition` gains `look`, an enum (`Film` when absent).
-- An automatic fill is computed at build in closed form, from the lamps' light and the area-weighted mean of the surfaces' base colours, and written as a plain `Fill` with a mark for tools. A colour found from a picture at an instant would make every frame depend on that instant's scene, and an edit there would leave stale frames under unchanged keys. If the closed form looks wrong on the four scenes, the author's stated colour is the way out, not a picture.
+- An automatic fill has two halves. The surfaces' half is constant over the scene: the area-weighted mean of their base colours and their area, taken at build from the whole scene as it stands at its start, and stored with the `Fill`. The lamps' half is read in each frame: the evaluator multiplies the stored half by the light the lamps give at that instant, so that the fill dims with a lamp that dims and is gone when the last one is off. The frame's description holds the resulting colour as a plain `Fill`. The surfaces' half is found before a build of one frame leaves anything out, so a frame drawn alone has the film's fill. A colour found from a picture would make every frame depend on that picture's instant, and an edit there would leave stale frames under unchanged keys. If the closed form looks wrong on the four scenes, the author's stated colour is the way out, not a picture.
 - Suns and rectangles count towards the limit of eight; the sky and the fill do not. At most one sky or one environment, not both, and one fill. A picture as a sky comes with textures.
 - Bounds, refused by name: width and height finite and above 0, a sun's angle at least 0, a rectangle under a transform with shear. Its size follows its transform's scale, a parent's included.
 - A look at an output with high dynamic range is refused by name until `C4` defines it there: Khronos PBR Neutral is a curve for ordinary screens.
@@ -194,10 +194,10 @@ Proposed by `3d-light`, 2026-12-23; read by palladion-e4, incremental-animation 
 **The surfaces' half** (`L2`; built on `c5/surface-value`, #810, with a provisional number). The exact fields and rules are in that branch's plan, `docs/doperpowers/plans/2026-12-23-p1-c5-l2-colour-by-value.md`; in short:
 
 - `Surface.color_by`: which value colours the surface (its own x, y or z before its transform, later a formula or a number for each vertex), a palette of placed colours mixed in OKLab, and the range, stated or automatic. The animated property `ColorByShare` says how much of the colour comes from it, so that an animation can end on one plain colour.
-- An automatic range is one for the whole scene, found at build over the frames that show the surface, and stored in the package. A range for each frame would make the colours pump.
-- `MeshData.values` and `MeshData.colors`: a number, or a linear colour, for each vertex.
-- `Surface.lines`: thin lines of constant u and v, with their counts, colour and width in pixels, because the picture the owner chose has them. They are drawn once the shading after the drawing (`L3`) gives a pixel its (u, v).
-- What is not drawn yet (a formula as the value, values and colours for each vertex, the lines) is refused by name. Manim's checkerboard waits for the Manim-named classes.
+- An automatic range is one for the whole scene, found at build over the frames that show the surface, and stored in the package. A range for each frame would make the colours pump. A build of one frame therefore keeps the surface's whole motion, and when it and its parents are shown.
+- `MeshData.values` and `MeshData.colors`: a number, or a linear colour, for each vertex. `color_by` beside `colors` is refused. Colours for each vertex replace the base colour, and the frame then holds zero for it.
+- `Surface.lines`: thin lines of constant u and v, with their counts, colour (sRGB, straight alpha) and width in frame units, as a stroke's is, because the picture the owner chose has them. They are drawn once the shading after the drawing (`L3`) gives a pixel its (u, v). Until then the SDK writes none by default, or every plain formula surface would be refused.
+- What is not drawn yet (a formula as the value, values and colours for each vertex, the lines) is refused by name. Manim's checkerboard is not in this schema and comes with the Manim-named classes.
 
 **Which look wins.** The command's `--look`, then the shot's own, then its film's, then `film`. A film's look is written at build into each shot that states none, so a shot drawn alone looks as it does in the film. The preset's `view_transform` is then empty unless somebody asks for another, or it would beat every package.
 
