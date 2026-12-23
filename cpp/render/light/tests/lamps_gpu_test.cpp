@@ -404,8 +404,7 @@ TEST_F(LampsGpu, ASunHasItsWidth) {
       Errors e;
       for (int i = 0; i < each; ++i, ++j) e.add((got[j].mirrored[0] - want[j]) / peak[j]);
       std::printf("[lamps] a sun %.4f wide, roughness %.1f: highlight rms %.3f, most %.3f of its middle\n", angle, rough, e.rms(), e.most);
-      // A disc a tenth as wide as it is far does not have one Fresnel or one shadowing; the real sun does.
-      EXPECT_LT(e.rms(), angle < .1 ? .1 : .15);
+      EXPECT_LT(e.rms(), .07);
     }
   // Rough enough, it is the direction's highlight.
   cases.clear();
