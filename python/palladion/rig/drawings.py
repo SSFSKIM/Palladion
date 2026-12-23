@@ -96,7 +96,7 @@ class DrawnKeys:
         between two drawings nowhere. `keep` puts a tracker into the scene, `during` is all the time it is there."""
         if odd := set(art) ^ set(self.names):
             raise ValueError(f"{sorted(odd)[0]!r} is among the drawings' marks or among their shapes, and not in both")
-        now, out = {d: once([(lift(weights[d]), 0.0)], keep, f"{key} {d}")[0][0] for d in self.names}, Group(key=key)
+        now, out = {d: once([(lift(weights[d]), 0.0)], keep, f"{key} weight {d}")[0][0] for d in self.names}, Group(key=key)
         shown = Tracker(key=f"{key} shown")
         shown.step("value", lambda _: (largest([now[d] for d in self.names]), 0), during=during, hold=True)
         keep(shown)

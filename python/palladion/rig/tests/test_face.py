@@ -62,7 +62,7 @@ def test_a_feature_lies_on_the_characters_own_marks_and_the_two_sides_mirror() -
     straight = Form((0, 0), (1.0, 1.3, .85))
     f = face(straight)
     for name in EXPRESSIONS:
-        if name in ("suspicious", "winking", "confused"):
+        if {"right brow", "right eye"} & set(EXPRESSIONS[name]):  # one side of it does something else
             continue
         pieces = {p.name: q for p, q in f.drawn(f.values(controls(f).pose({"face": name}), m=np))}
         for n in ("brow", "eye white", "eye iris"):

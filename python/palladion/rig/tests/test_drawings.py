@@ -189,7 +189,7 @@ def test_one_drawing_is_shown_at_a_time_and_goes_towards_the_next(pld_ir, tmp_pa
     seen = []
     for f in evaluated(s, tmp_path, pld_ir, "0:10"):
         u, shown = number(f["close"], "value"), number(f["hand shown"], "value")
-        assert shown == (1 if u > .5 else 0) and abs(number(f["hand fist"], "value") - u) < 1e-12
+        assert shown == (1 if u > .5 else 0) and abs(number(f["hand weight fist 0"], "value") - u) < 1e-12
         seen.append(shown)
     assert seen[0] == 0 and seen[-1] == 1
     with pytest.raises(ValueError, match="'fist' is among the drawings' marks or among their shapes, and not in both"):
