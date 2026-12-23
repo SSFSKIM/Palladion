@@ -85,6 +85,6 @@ So lists would hold at most 8 entries, and at most 0.14 Mpx a frame would be dra
 
 ## How it was measured
 
-- The stage tool is `perf/workloads/debris/stages.cpp` on the branch `scratch/unseen-causes`, with the trials used here, on the 47th. The later rows ran on the 48th with #869 (850fa493e) and the same tool.
+- The stage tool is `perf/workloads/debris/stages.cpp` on the branch `scratch/unseen-causes`, with the trials used here, on the 47th. The pipeline and spare-room trials ran on the 48th with #869 (850fa493e), on `scratch/unseen-causes-48`.
 - `rate` is the loop on an encoder's surfaces without the encoder, `held` the same with every frame described beforehand, `passes` the GPU's time by pass, `cards` the counts above, `plan` describing alone.
 - All GPU rows took their turn through `tools/measure`, without `--quiet-gpu`, so the load of others' processor work varies between rows. The rows for 850fa493e at 1080p ran at a load of 1.7 to 5; `cats` with both branches began at 19 at 1080p and 6 at 4K.
