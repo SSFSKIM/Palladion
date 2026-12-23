@@ -181,7 +181,7 @@ std::vector<std::uint32_t> Ink::cover(const eval::EvaluatedScene& s, std::uint32
   std::vector<std::uint32_t> hidden;
   const eval::EvaluatedNode& n = s.nodes[i];
   const Box b = box(s, i);
-  if (!(hiding(*nodes_[i], n) >= 0.8 && b.width() > 0 && b.height() > 0)) return hidden;
+  if (!(hiding(s, i) >= 0.8 && b.width() > 0 && b.height() > 0)) return hidden;
   std::optional<Outline> shape;
   std::erase_if(under, [&](const auto& u) {
     if (!b.holds(u.second)) return false;
@@ -193,8 +193,37 @@ std::vector<std::uint32_t> Ink::cover(const eval::EvaluatedScene& s, std::uint32
   return hidden;
 }
 
-double hiding(const S::Node& node, const eval::EvaluatedNode& n) {
-  if (node.blend() != S::BlendMode::Normal) return 0;
+eval::EvaluatedScene seen_at(const eval::SceneEvaluator& evaluator, const S::Composition& c, std::int64_t flicks) {
+  eval::EvaluatedScene s = evaluator.evaluate(flicks);
+  std::vector<double> layer(s.nodes.size(), 1);
+  for (std::uint32_t i = 0; i < s.nodes.size(); ++i) {  // parents precede children
+    const std::int32_t up = c.nodes()->Get(i)->parent();
+    layer[i] = std::clamp(s.nodes[i][S::PropertyId::LayerOpacity][0], 0.0, 1.0) * (up < 0 ? 1.0 : layer[std::size_t(up)]);
+    s.nodes[i].opacity *= layer[i];
+  }
+  return s;
+}
+
+Ink::Ink(const eval::SceneEvaluator& evaluator, const S::Composition& c)
+    : thinned_(c.nodes()->size()), evaluator_(evaluator), composition_(c), nodes_(*c.nodes()) {
+  const auto layer = [](S::PropertyId id) { return id == S::PropertyId::LayerOpacity; };
+  if (const auto* tracks = c.tracks())
+    for (const S::Track* t : *tracks)
+      if (layer(t->property()) && t->node() < thinned_.size()) thinned_[t->node()] = 1;
+  for (std::uint32_t i = 0; i < thinned_.size(); ++i) {
+    if (nodes_[i]->blend() != S::BlendMode::Normal) thinned_[i] = 1;
+    if (const auto* props = nodes_[i]->properties())
+      for (const S::Property* p : *props)
+        if (layer(p->id())) thinned_[i] = 1;
+    if (nodes_[i]->part() != S::Part::Content && nodes_[i]->parent() >= 0) thinned_[std::size_t(nodes_[i]->parent())] = 1;
+  }
+  for (std::uint32_t i = 0; i < thinned_.size(); ++i)  // parents precede children
+    if (nodes_[i]->parent() >= 0 && thinned_[std::size_t(nodes_[i]->parent())]) thinned_[i] = 1;
+}
+
+double Ink::hiding(const eval::EvaluatedScene& s, std::uint32_t i) const {
+  const eval::EvaluatedNode& n = s.nodes[i];
+  if (thinned_[i]) return 0;
   double thinnest = 1;
   if (n.paints && n.paints->fill) {
     const eval::EvaluatedGradient& g = *n.paints->fill;

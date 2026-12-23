@@ -352,6 +352,15 @@ struct NodePrep {
   bool uses_paint() const { return fill_paint || stroke_paint; }
   bool in_paint_box() const { return (fill_paint && fill_paint->box) || (stroke_paint && stroke_paint->box); }
   S::BlendMode blend = S::BlendMode::Normal;
+  /// The groups (package.fbs Node.part, isolate, blend, mask_kind; groups.h). `picture`: what the node and its subtree
+  /// draw may show as one, by the node's structure and never by what varies; `isolate`: its draws then blend among
+  /// themselves alone, at every instant, so a fade that reaches 1 changes nothing about what they meet. A node whose one
+  /// draw blends, and nothing else, is no picture: its draw has the mode. `clip`, `mask`: its children of those parts.
+  S::Part part = S::Part::Content;
+  S::MaskKind mask_kind = S::MaskKind::Alpha;
+  bool picture = false, isolate = false;
+  std::int32_t clip = -1, mask = -1;
+  S::BlendMode draw_blend() const { return picture ? S::BlendMode::Normal : blend; }
 
   S::FillRule fill_rule = S::FillRule::NonZero;
   // A Path2D's stroke style (package.fbs Path2D); every other 2D draw strokes with the defaults.
@@ -580,6 +589,12 @@ struct SceneEvaluator::Impl {
   std::map<ir::Hash, std::vector<std::uint8_t>> derived;  // kernels
   std::array<bool, kPropertyCount> active{};               // properties evaluation computes (scene.cpp)
   bool blends = false;  // some node's blend is not Normal
+  /// The nodes that are a picture, a clip or a mask, ascending; per node the innermost of them at or above it, and per
+  /// one of them the next above it, as indices into `grouped`, or -1. All empty in a scene without groups.
+  std::vector<std::uint32_t> grouped;
+  std::vector<std::int32_t> group_of, group_up;
+  /// `children` without clips and masks: what a box read's subtree is.
+  std::vector<std::vector<std::uint32_t>> content;
   EvaluatedNode blank;  // every property at its unset value: the start of each evaluated node
   /// The redraw slots' placed paths (PlacedMemo), under EvaluatorOptions::placed_bytes.
   PlacedMemo placed{kPlacedBytes};

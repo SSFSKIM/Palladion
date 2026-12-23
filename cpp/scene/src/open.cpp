@@ -177,15 +177,15 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     const detail::EvalStep& step = e.order[s];
     if (step.kind == detail::EvalStep::Kind::Property &&
         (step.property == schema::PropertyId::ZIndex || step.property == schema::PropertyId::PaintRank) &&
+        e.nodes[step.node].part == schema::Part::Content &&  // a clip's place and a mask's are fixed
         o.varies->step_ever(s))
       rank_varies[step.node] = 1;
     if (step.kind == detail::EvalStep::Kind::Transform && step.node == e.view_group) view_transform = std::int32_t(s);
   }
   {
     auto key = [&](std::uint32_t i) {
-      auto z = [](double v) { return std::isnan(v) ? 0.0 : v; };
       const detail::EvaluatedNode& n = o.resident.nodes[i];
-      return std::pair{z(n[schema::PropertyId::ZIndex][0]), z(n[schema::PropertyId::PaintRank][0])};
+      return eval::paint_key(e.nodes[i].part, n[schema::PropertyId::ZIndex][0], n[schema::PropertyId::PaintRank][0]);
     };
     std::vector<std::uint32_t> skeleton(count, 0), segment_of(count, 0);
     std::uint32_t segment = 0;
@@ -312,6 +312,8 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
   // A resident node under the moving group writes the plain form in view, which K5.d's switch and the
   // header's range decide per step (Writer::exceptions): the overlay is walked, not one realization.
   if (!o.inexact.empty()) overlay_resident = false;
+  // A group whose fade, or whose clip's or mask's visibility, varies is another one per step over draws that hold.
+  for (std::uint32_t i : e.grouped) overlay_resident = overlay_resident && !o.varies->node_varies(i);
   o.overlay_resident = overlay_resident;
   // D18: what a draw in view reads of the view group is its header's, so the group's transform and
   // stroke scale, and what follows from them down the tree, rewrite none of its records.
@@ -391,6 +393,13 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
       flush(run_at);
       sg.walk_end = std::uint32_t(o.walk.size());
     }
+    for (std::size_t r = 0; !e.grouped.empty() && r + 1 < o.run_starts.size(); ++r) {
+      o.run_group_starts.push_back(std::uint32_t(o.run_groups.size()));
+      for (std::uint32_t at = o.run_starts[r]; at < o.run_starts[r + 1]; ++at)
+        if (const std::int32_t g = e.group_of[o.run_nodes[at]]; at == o.run_starts[r] || o.run_groups.back().second != g)
+          o.run_groups.emplace_back(at - o.run_starts[r], g);
+    }
+    o.run_group_starts.push_back(std::uint32_t(o.run_groups.size()));
     // D19: the walk's owned nodes that are not exact, in stretches of consecutive items, so a
     // worker decides K5.d's switch for their kept records by one bound per stretch.
     if (!o.inexact.empty()) {

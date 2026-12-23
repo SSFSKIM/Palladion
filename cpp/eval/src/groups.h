@@ -1,0 +1,73 @@
+// The groups of a frame's draws (C2; package.fbs Node.part, isolate, blend, LayerOpacity), worked out from a finished
+// list: a node's descendants lie together in the paint order, so each node that shows as one is a run of the draws.
+// frame_snapshot.cpp and C12 N1's writer both make them here.
+#pragma once
+#include <algorithm>
+#include <cstdint>
+#include <tuple>
+#include <vector>
+
+#include "palladion/ir/draw_groups.h"
+#include "scene_impl.h"
+
+namespace palladion::eval {
+
+class GroupRuns {
+ public:
+  explicit GroupRuns(const SceneEvaluator::Impl& e) : e_(e), runs_(e.grouped.size()) {}
+
+  /// The next `count` draws of the list are of nodes whose innermost group is `group` (Impl::group_of).
+  void add(std::int32_t group, std::uint32_t count) {
+    if (count == 0) return;
+    const std::uint32_t last = at_ + count;
+    for (std::int32_t g = group; g >= 0; g = e_.group_up[std::size_t(g)]) {
+      Run& r = runs_[std::size_t(g)];
+      if (r.last == 0) r.first = at_;
+      r.last = last;
+    }
+    at_ = last;
+  }
+
+  /// The groups in paint order, an outer one before those inside it. `node(i)`: node i at the step's instant;
+  /// `shown(i)`: whether it and every node above it are visible there. None that has no draw, or no effect there.
+  template <class Node, class Shown>
+  std::vector<schema::DrawGroup> made(Node&& node, Shown&& shown) const {
+    std::vector<schema::DrawGroup> out;
+    std::vector<std::uint32_t> order;
+    for (std::uint32_t g = 0; g < runs_.size(); ++g)  // a clip, or a mask that is no group itself, is none
+      if (runs_[g].last != 0 && e_.nodes[e_.grouped[g]].picture) order.push_back(g);
+    // Of two over the same draws the outer one is the earlier node.
+    std::sort(order.begin(), order.end(), [&](std::uint32_t a, std::uint32_t b) {
+      const Run &x = runs_[a], &y = runs_[b];
+      return std::tuple(x.first, ~x.last, a) < std::tuple(y.first, ~y.last, b);
+    });
+    for (std::uint32_t g : order) {
+      const NodePrep& p = e_.nodes[e_.grouped[g]];
+      const Run& r = runs_[g];
+      const Run* clip = p.clip >= 0 ? &runs_[std::size_t(e_.group_of[std::size_t(p.clip)])] : nullptr;
+      const bool masked = p.mask >= 0 && shown(std::uint32_t(p.mask));
+      std::uint32_t mask_first = 0;
+      if (masked) {
+        const Run& m = runs_[std::size_t(e_.group_of[std::size_t(p.mask)])];
+        mask_first = m.last ? m.first : r.last;  // one that draws nothing hides the group
+      }
+      const double v = node(e_.grouped[g])[schema::PropertyId::LayerOpacity][0];
+      const float opacity = float(v > 0 ? (v < 1 ? v : 1) : 0);
+      const schema::MaskKind mask = masked ? p.mask_kind : schema::MaskKind::None;
+      const bool clipped = clip && clip->last != 0;
+      if (!clipped && !ir::isolates(p.isolate, opacity, p.blend, mask)) continue;
+      out.emplace_back(r.first, r.last, mask_first, mask, clipped, p.isolate, p.blend, opacity);
+    }
+    return out;
+  }
+
+ private:
+  struct Run {
+    std::uint32_t first = 0, last = 0;  // no draw: last 0
+  };
+  const SceneEvaluator::Impl& e_;
+  std::vector<Run> runs_;
+  std::uint32_t at_ = 0;
+};
+
+}  // namespace palladion::eval

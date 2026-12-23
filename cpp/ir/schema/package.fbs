@@ -87,6 +87,8 @@ enum PropertyId : ushort {
   Power = 36,         // 1: lumens of a Rectangle light, all of it whatever its size, both sides' together if it has two
   HorizonColor = 37,  // 3: linear, a Sky's at the horizon
   GroundColor = 38,   // 3: linear, a Sky's from below it
+  LayerOpacity = 39,  // 1: fades the picture of what the node and its subtree draw, as one, where Opacity fades every
+                      // draw by itself and lets what they cover through. Inherited by nothing. Base 1, clamped to [0, 1].
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -777,6 +779,19 @@ union NodeKind {
 /// transform; Curve3D draws a path through 3D space.
 enum Embedding : ubyte { Inherit = 0, Screen = 1, PlanarInWorld = 2, Curve3D = 3 }
 
+/// What a node is to its parent (Node.part). A clip or a mask is a child of the group it acts on, a Group, a
+/// FlexContainer or a GridContainer, which has one of each at most, and it is placed in the group as any child is. It
+/// takes no room in a layout and counts in no box but its own, and its ZIndex orders nothing. Hidden, it does not act.
+enum Part : ubyte {
+  Content = 0,
+  /// The group shows only inside this Path2D: its fill region, by its fill rule, whatever its paint, opacity and stroke.
+  /// Where it has no points, nothing of the group shows.
+  Clip = 1,
+  /// The group's picture is multiplied by the picture of this node and its subtree (Node.mask_kind). No Opacity or
+  /// LayerOpacity above it reaches it.
+  Mask = 2,
+}
+
 table Node {
   /// NodeId (FD5): 64 bits of BLAKE3(parent's id, local key), computed by the
   /// build, never by Python; 0 in the wire form.
@@ -799,10 +814,16 @@ table Node {
   layout_item:LayoutItem (id: 11);
   /// Where the build places the node by avoidance (C3 V8), when present.
   avoid:Avoid (id: 12);
-  /// How what the node draws meets what lies below it. Refused by name (BLEND_UNSUPPORTED) where it would need a
-  /// group's picture: on a node that draws through others, and on one that can show a fill and a stroke at once;
-  /// and any but Normal and Plus in a scene that has 3D content.
+  /// How what the node and its subtree draw, as one picture, meets what lies below it. In a scene that has 3D content
+  /// one other than Normal and Plus is refused by name (BLEND_UNSUPPORTED) where it would meet that content: anywhere
+  /// but inside a group whose draws blend among themselves alone.
   blend:BlendMode (id: 13);
+  part:Part (id: 14);
+  /// What the node and its subtree draw blends among itself alone, not with what lies below. So it is without this where
+  /// the node has a blend mode, a LayerOpacity that is not a constant 1, or a mask.
+  isolate:bool (id: 15);
+  /// What of its Mask child counts; never None.
+  mask_kind:MaskKind = Alpha (id: 16);
 }
 
 /// A node placed by avoidance (C3 V8 M4, AD11): at frame 0 and at each re-choice pose

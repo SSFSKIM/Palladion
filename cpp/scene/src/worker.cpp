@@ -407,6 +407,8 @@ struct Worker::State {
       if (const std::int32_t m = o.mover_at[i]; m >= 0) clock.movers[std::size_t(m)].dirty = true;
       return;
     }
+    // Nor does a fade of what a node draws as one: the step's groups hold it, made again at every walk.
+    if (step.kind == eval::EvalStep::Kind::Property && step.property == P::LayerOpacity) return;
     if (const std::int32_t d = o.draw_slot[i]; d >= 0) {
       // A draw in view's own transform and paint steps follow the view group's, which its records
       // do not read (D18): moved, and kept where what they read holds (Writer::still_holds).

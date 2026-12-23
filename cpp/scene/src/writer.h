@@ -24,6 +24,7 @@
 
 #include "compare.h"
 #include "frame_light.h"
+#include "groups.h"
 #include "memo.h"
 #include "palladion/scene/leaf4.h"
 #include "program.h"
@@ -308,6 +309,10 @@ class Writer {
   template <class R>
   void draws(const R& r, std::int64_t time, std::vector<Draw2>& out, const Scene* scene, std::size_t k,
              const eval::Mat4* frame = nullptr, PlainForm* plain = nullptr, const PlainForm* known = nullptr);
+  /// draws() but for a clip of which nothing is left.
+  template <class R>
+  void drawn_by(const R& r, std::int64_t time, std::vector<Draw2>& out, const Scene* scene, std::size_t k,
+                const eval::Mat4* frame, PlainForm* plain, const PlainForm* known);
   /// D19's exact values on demand: node i's world transform and stroke scale in scene k, made by the
   /// evaluator's own fold from the view group's (below(), parent first; the stroke scale's left
   /// product), and the world bounds the transform step writes from them; each compared under the
@@ -376,6 +381,9 @@ class Writer {
   /// moving view group pays nothing of D19 per node, per run or per frame. Its description and hashes
   /// are overlay_step's on such a frame.
   std::shared_ptr<const OverlayStep> overlay_step_exact(std::size_t k);
+  /// The groups of a step's draws at scene `sc` (eval groups.h), given its draws' groups or its list's pieces.
+  std::vector<DrawGroup> groups_of(const eval::GroupRuns& runs, const Scene& sc) const;
+  std::vector<DrawGroup> groups_of(std::span<const Kept::Piece> pieces, const Scene& sc) const;
   /// The oracle's overlay of scene k (FrameContext::oracle).
   std::shared_ptr<const OverlayStep> oracle_step(std::size_t k);
   /// Overlay step k (a held resident overlay's one step at k = 0), into steps_.

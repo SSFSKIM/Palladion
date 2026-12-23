@@ -170,11 +170,14 @@ Hash overlay_list_hash(std::span<const Draw2* const> draws, Bytes* preimage) {
 }
 
 Hash overlay_step_hash(const std::optional<OverlayHeader>& header, const Hash& list, Bytes* preimage,
-                       const std::optional<Vec3>& base) {
+                       const std::optional<Vec3>& base, std::span<const DrawGroup> groups) {
   Encoder e(kOverlayStepDomain, preimage);
-  e.u8(std::uint8_t((header ? 1 : 0) | (base ? 2 : 0)));
+  e.u8(std::uint8_t((header ? 1 : 0) | (base ? 2 : 0) | (groups.empty() ? 0 : 4)));
   if (header) e.raw(header->transform.data(), sizeof header->transform).raw(&header->stroke_scale, sizeof(double));
   if (base) e.f32s(*base);
+  if (!groups.empty()) e.count(groups);
+  for (const auto& [first, last, mask_first, mask, clipped, isolate, blend, opacity] : groups)  // each field by name
+    e.u32(first).u32(last).u32(mask_first).u8(std::uint8_t(mask)).present(clipped).present(isolate).u8(std::uint8_t(blend)).f32(opacity);
   e.hash(list);
   return e.done();
 }

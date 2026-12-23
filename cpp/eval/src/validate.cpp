@@ -412,6 +412,13 @@ bool is_slot(const schema::Node& n) {
   return p && p->source_type() == schema::PathSource::PathChoice;
 }
 
+/// Whether a node of this kind draws in 2D, or holds nodes that may: what can show as one (package.fbs Node.blend).
+bool shows_in_2d(schema::NodeKind kind) {
+  using K = schema::NodeKind;
+  return kind == K::Group || kind == K::FlexContainer || kind == K::GridContainer || kind == K::Path2D ||
+         kind == K::Text || kind == K::Equation || kind == K::Glyph;
+}
+
 /// Whether property `id` is one valid on some node kinds only, and `n` is of none of them.
 bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
   const schema::NodeKind kind = n.kind_type();
@@ -440,6 +447,7 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
       const schema::Light* l = n.kind_as_Light();
       return !l || l->kind() != schema::LightKind::Sky;
     }
+    case schema::PropertyId::LayerOpacity: return !shows_in_2d(kind);
     default: return false;
   }
 }
@@ -492,6 +500,11 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
              id == P::StopOffset ? " is a GradientStop's place" : " is an end of a LinearGradient or a RadialGradient", "");
       continue;
     }
+    if (id == P::LayerOpacity) {
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): layer_opacity",
+             " fades the picture of what a node draws in 2D; this one draws nothing there", "");
+      continue;
+    }
     const bool choice = id == P::Choice;
     const std::string what = "node " + std::to_string(i) + " (" + kind_name(i) + "): " +
                              std::string(property_info(id)->name) +
@@ -515,10 +528,10 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   return ok;
 }
 
-// ------------------------------------------------------------------ gradients and blend modes (C2)
+// ------------------------------------------------------------------ gradients, blend modes, clips and masks (C2)
 
-/// What a use, a gradient and a stop may name and lie under (package.fbs), and where a gradient or a blend mode can be
-/// drawn. A cycle cannot be written: a use names a gradient, a gradient a list, and neither holds a use.
+/// What a use, a gradient and a stop may name and lie under (package.fbs), where a clip and a mask may be, and where a
+/// gradient, a blend mode or a group that shows as one can be drawn. A cycle cannot be written: a use names a gradient, a gradient a list, and neither holds a use.
 bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   using K = schema::NodeKind;
   const schema::Composition* comp = pkg.composition();
@@ -544,7 +557,7 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     const std::int32_t up = nodes->Get(i)->parent();
     return up < std::int32_t(i) ? up : -1;
   };
-  std::vector<char> card(count, 0), draws_below(count, 0);
+  std::vector<char> card(count, 0);
   std::optional<std::uint32_t> solid;  // the first node with 3D content
   const auto draws = [&](std::uint32_t i) {
     return kind(i) == K::Path2D || kind(i) == K::Text || kind(i) == K::Equation || kind(i) == K::Glyph;
@@ -555,7 +568,79 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     card[i] = n.embedding() == schema::Embedding::Inherit ? up >= 0 && card[std::size_t(up)]
                                                           : n.embedding() == schema::Embedding::PlanarInWorld;
     if (!solid && (kind(i) == K::Surface || (card[i] && draws(i)))) solid = i;
-    if (up >= 0) draws_below[std::size_t(up)] = 1;
+  }
+  // Per node: a node with 3D content at or below it, or -1; its clip and its mask; whether it shows as one with its
+  // draws blending among themselves alone, whatever blend mode it has itself, and whether it lies inside one that does.
+  std::vector<std::int64_t> solid_in(count, -1), clip(count, -1), mask(count, -1);
+  std::vector<char> alone(count, 0), inside(count, 0), layered(count, 0);
+  for (std::uint32_t i = count; i-- > 0;) {
+    const std::int32_t up = parent(i);
+    if (kind(i) == K::Surface || (card[i] && draws(i))) solid_in[i] = i;
+    if (up >= 0 && solid_in[i] >= 0) solid_in[std::size_t(up)] = solid_in[i];
+  }
+  for (std::uint32_t i = 0; i < count; ++i)
+    if (const auto* props = nodes->Get(i)->properties())
+      for (const schema::Property* p : *props)
+        if (p->id() == schema::PropertyId::LayerOpacity) {
+          const schema::Constant* c = p->value_as_Constant();
+          layered[i] = !(c && c->values() && c->values()->size() == 1 && c->values()->Get(0) == 1);
+        }
+  if (const auto* tracks = comp->tracks())
+    for (const schema::Track* tr : *tracks)
+      if (tr->property() == schema::PropertyId::LayerOpacity && tr->node() < count && tr->clips() && tr->clips()->size())
+        layered[tr->node()] = 1;
+  for (std::uint32_t i = 0; i < count; ++i) {
+    const schema::Node& n = *nodes->Get(i);
+    if (n.mask_kind() == schema::MaskKind::None)
+      refuse(ir::code("GROUP_INVALID"), i, name(i) + " has a mask_kind of None; a group without a mask has no Mask child");
+    if (n.part() == schema::Part::Content) continue;
+    const std::int32_t up = parent(i);
+    const bool clips = n.part() == schema::Part::Clip;
+    const std::string what = name(i) + (clips ? ", a clip," : ", a mask,");
+    if (up < 0 || (kind(std::uint32_t(up)) != K::Group && kind(std::uint32_t(up)) != K::FlexContainer &&
+                   kind(std::uint32_t(up)) != K::GridContainer)) {
+      refuse(ir::code("GROUP_INVALID"), i,
+             what + (up < 0 ? " has no parent" : " lies under " + name(std::uint32_t(up))) +
+                 "; it acts on the Group, FlexContainer or GridContainer it is a child of");
+      continue;
+    }
+    std::int64_t& held = (clips ? clip : mask)[std::size_t(up)];
+    if (held >= 0)
+      refuse(ir::code("GROUP_INVALID"), i, what + " is the second one of " + name(std::uint32_t(up)) + ", after " +
+                                               name(std::uint32_t(held)) + "; a group has one of each. " +
+                                               (clips ? "Put a group inside the group, or combine the two shapes"
+                                                      : "Put both under one Group and make that the mask"));
+    held = i;
+    if (!shows_in_2d(kind(i)))
+      refuse(ir::code("GROUP_INVALID"), i, what + " draws nothing in 2D");
+    else if (clips && (kind(i) != K::Path2D || n.kind_as_Path2D()->source_type() == schema::PathSource::LatticeLines))
+      refuse(ir::code("GROUP_INVALID"), i, what + " is no one path; make several shapes, or a text, the group's mask");
+    if (n.blend() != schema::BlendMode::Normal || (clips && (n.isolate() || layered[i])))
+      refuse(ir::code("GROUP_INVALID"), i,
+             what + (clips ? " has a blend mode, an isolate or a layer_opacity of its own, and shows nowhere"
+                           : " has a blend mode, and lies on nothing it could blend with"));
+  }
+  for (std::uint32_t i = 0; i < count; ++i) {
+    const schema::Node& n = *nodes->Get(i);
+    const std::int32_t up = parent(i);
+    if (up >= 0 && nodes->Get(std::uint32_t(up))->part() == schema::Part::Clip && !is_definition(kind(i)))
+      refuse(ir::code("GROUP_INVALID"), i, name(i) + " lies under a clip, which holds nothing");
+    alone[i] = n.isolate() || layered[i] || mask[i] >= 0;
+    inside[i] = up >= 0 && (alone[std::size_t(up)] || inside[std::size_t(up)] ||
+                            nodes->Get(std::uint32_t(up))->blend() != schema::BlendMode::Normal);
+    if (!alone[i] && clip[i] < 0) continue;
+    const std::string what = name(i) + " shows as one (" +
+                             (clip[i] >= 0   ? "it has a clip"
+                              : mask[i] >= 0 ? "it has a mask"
+                              : layered[i]   ? "it has a layer_opacity"
+                                             : "it is isolated") + "), ";
+    if (!shows_in_2d(kind(i)))
+      refuse(ir::code("GROUP_INVALID"), i, what + "and draws nothing in 2D");
+    else if (card[i])
+      refuse(ir::code("GROUP_UNSUPPORTED"), i, what + "which on an in-world card is not drawn yet");
+    else if (solid_in[i] >= 0)
+      refuse(ir::code("GROUP_UNSUPPORTED"), i,
+             what + "and holds 3D content, " + name(std::uint32_t(solid_in[i])) + ", which no 2D picture can hold");
   }
   for (std::uint32_t i = 0; i < count; ++i) {
     const schema::Node& n = *nodes->Get(i);
@@ -591,35 +676,17 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     }
     if (n.blend() == schema::BlendMode::Normal) continue;
     const std::string what = name(i) + " blends by " + schema::EnumNameBlendMode(n.blend()) + ", ";
-    if (!draws(i) || (kind(i) != K::Path2D && kind(i) != K::Glyph && draws_below[i])) {
+    if (!shows_in_2d(kind(i)))
+      refuse(ir::code("BLEND_UNSUPPORTED"), i, what + "and draws nothing in 2D");
+    else if (card[i])
+      refuse(ir::code("BLEND_UNSUPPORTED"), i, what + "which on an in-world card is not drawn yet");
+    else if (solid_in[i] >= 0)
       refuse(ir::code("BLEND_UNSUPPORTED"), i,
-             what + "which on a node that draws through others needs a picture of them all; that is not drawn yet. Set "
-                    "it on the nodes that draw");
-      continue;
-    }
-    if (card[i]) refuse(ir::code("BLEND_UNSUPPORTED"), i, what + "which on an in-world card is not drawn yet");
-    // Drawn one after the other, a stroke would blend with its own fill along half its width, which nobody asks for.
-    const auto may_show = [&](schema::PropertyId id) {
-      if (const auto* tracks = comp->tracks())
-        for (const schema::Track* tr : *tracks)
-          if (tr->node() == i && tr->property() == id && tr->clips() && tr->clips()->size()) return true;
-      if (const auto* props = n.properties())
-        for (const schema::Property* p : *props)
-          if (p->id() == id) {
-            const schema::Constant* c = p->value_as_Constant();
-            return !c || !c->values() || c->values()->size() == 0 || c->values()->Get(0) != 0;
-          }
-      return property_info(id)->unset[0] != 0;
-    };
-    const bool morphs = path && path->source_type() == schema::PathSource::Morph;  // its style is its ends'
-    if (morphs || (may_show(schema::PropertyId::FillOpacity) && may_show(schema::PropertyId::StrokeOpacity) &&
-                   may_show(schema::PropertyId::StrokeWidth)))
+             what + "and holds 3D content, " + name(std::uint32_t(solid_in[i])) + ", which no 2D picture can hold");
+    else if (solid && n.blend() != schema::BlendMode::Plus && !inside[i])
       refuse(ir::code("BLEND_UNSUPPORTED"), i,
-             what + "and may show both a fill and a stroke, which needs a picture of the two together; that is not "
-                    "drawn yet. Set stroke_width or fill_opacity to 0, or blend two paths");
-    if (solid && n.blend() != schema::BlendMode::Plus)
-      refuse(ir::code("BLEND_UNSUPPORTED"), i, what + "in a scene with 3D content, " + name(*solid) +
-                                         ", over which only Normal and Plus can be drawn yet");
+             what + "in a scene with 3D content, " + name(*solid) +
+                 ", over which only Normal and Plus can be drawn yet. Isolate a group around it and what it is to blend with");
   }
   return ok;
 }

@@ -65,6 +65,14 @@ class BlendMode(object):
     SoftLight = 7
 
 
+# What a group's picture is multiplied by: its mask's alpha, or its mask's luminance times its alpha, the luminance
+# taken of sRGB-encoded values. None: it has no mask.
+class MaskKind(object):
+    None_ = 0
+    Alpha = 1
+    Luminance = 2
+
+
 # The number at a point of a surface that its colour is read by: a coordinate in the surface's own space, before its
 # transform; a formula of its two parameters; or a number given at each vertex of a mesh.
 class SurfaceValue(object):
@@ -205,6 +213,7 @@ class PropertyId(object):
     Power = 36
     HorizonColor = 37
     GroundColor = 38
+    LayerOpacity = 39
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.
@@ -399,6 +408,19 @@ class Embedding(object):
     Screen = 1
     PlanarInWorld = 2
     Curve3D = 3
+
+
+# What a node is to its parent (Node.part). A clip or a mask is a child of the group it acts on, a Group, a
+# FlexContainer or a GridContainer, which has one of each at most, and it is placed in the group as any child is. It
+# takes no room in a layout and counts in no box but its own, and its ZIndex orders nothing. Hidden, it does not act.
+class Part(object):
+    Content = 0
+    # The group shows only inside this Path2D: its fill region, by its fill rule, whatever its paint, opacity and stroke.
+    # Where it has no points, nothing of the group shows.
+    Clip = 1
+    # The group's picture is multiplied by the picture of this node and its subtree (Node.mask_kind). No Opacity or
+    # LayerOpacity above it reaches it.
+    Mask = 2
 
 
 # Duration bounds are integer Flicks (1/705,600,000 s); a bound of
@@ -5101,9 +5123,9 @@ class Node(object):
             return obj
         return None
 
-    # How what the node draws meets what lies below it. Refused by name (BLEND_UNSUPPORTED) where it would need a
-    # group's picture: on a node that draws through others, and on one that can show a fill and a stroke at once;
-    # and any but Normal and Plus in a scene that has 3D content.
+    # How what the node and its subtree draw, as one picture, meets what lies below it. In a scene that has 3D content
+    # one other than Normal and Plus is refused by name (BLEND_UNSUPPORTED) where it would meet that content: anywhere
+    # but inside a group whose draws blend among themselves alone.
     # Node
     def Blend(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
@@ -5111,8 +5133,32 @@ class Node(object):
             return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
         return 0
 
+    # Node
+    def Part(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # What the node and its subtree draw blends among itself alone, not with what lies below. So it is without this where
+    # the node has a blend mode, a LayerOpacity that is not a constant 1, or a mask.
+    # Node
+    def Isolate(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(34))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # What of its Mask child counts; never None.
+    # Node
+    def MaskKind(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(36))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 1
+
 def NodeStart(builder):
-    builder.StartObject(14)
+    builder.StartObject(17)
 
 def NodeAddId(builder, id):
     builder.PrependUint64Slot(0, id, 0)
@@ -5158,6 +5204,15 @@ def NodeAddAvoid(builder, avoid):
 
 def NodeAddBlend(builder, blend):
     builder.PrependUint8Slot(13, blend, 0)
+
+def NodeAddPart(builder, part):
+    builder.PrependUint8Slot(14, part, 0)
+
+def NodeAddIsolate(builder, isolate):
+    builder.PrependBoolSlot(15, isolate, 0)
+
+def NodeAddMaskKind(builder, maskKind):
+    builder.PrependUint8Slot(16, maskKind, 1)
 
 def NodeEnd(builder):
     return builder.EndObject()
@@ -11964,8 +12019,53 @@ def Tier1SectionEnd(builder):
 
 
 
-# `base`, the sRGB-encoded background, is present exactly when the frame has no 3D draw and no card and a draw of any
-# of its steps blends otherwise than normally: the draws then lie on it.
+# A run of a step's draws, [first, last), that shows as one (scene/description.h DrawGroup): its picture is faded,
+# blended, clipped and masked whole. A clip is its first draw, a fill whose paint shows nowhere; a mask its last draws,
+# from `mask_first` on (0 without a mask).
+class DrawGroup(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def SizeOf(cls):
+        return 20
+
+    # DrawGroup
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # DrawGroup
+    def First(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(0))
+    # DrawGroup
+    def Last(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(4))
+    # DrawGroup
+    def MaskFirst(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(8))
+    # DrawGroup
+    def Mask(self): return self._tab.Get(flatbuffers.number_types.Uint8Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(12))
+    # DrawGroup
+    def Clipped(self): return self._tab.Get(flatbuffers.number_types.BoolFlags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(13))
+    # DrawGroup
+    def Isolate(self): return self._tab.Get(flatbuffers.number_types.BoolFlags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(14))
+    # DrawGroup
+    def Blend(self): return self._tab.Get(flatbuffers.number_types.Uint8Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(15))
+    # DrawGroup
+    def Opacity(self): return self._tab.Get(flatbuffers.number_types.Float32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(16))
+
+def CreateDrawGroup(builder, first, last, maskFirst, mask, clipped, isolate, blend, opacity):
+    builder.Prep(4, 20)
+    builder.PrependFloat32(opacity)
+    builder.PrependUint8(blend)
+    builder.PrependBool(isolate)
+    builder.PrependBool(clipped)
+    builder.PrependUint8(mask)
+    builder.PrependUint32(maskFirst)
+    builder.PrependUint32(last)
+    builder.PrependUint32(first)
+    return builder.Offset()
+
+
+# `base`, the sRGB-encoded background, is present exactly when the frame has no 3D draw and no card and a draw or a
+# group of any of its steps blends otherwise than normally outside every isolated group: the draws then lie on it.
+# `groups`: in paint order, an outer one before those inside it, none without a draw or without an effect.
 class OverlayStep(object):
     __slots__ = ['_tab']
 
@@ -12022,8 +12122,31 @@ class OverlayStep(object):
             return obj
         return None
 
+    # OverlayStep
+    def Groups(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 20
+            obj = DrawGroup()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # OverlayStep
+    def GroupsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # OverlayStep
+    def GroupsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        return o == 0
+
 def OverlayStepStart(builder):
-    builder.StartObject(2)
+    builder.StartObject(3)
 
 def OverlayStepAddDraws(builder, draws):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(draws), 0)
@@ -12033,6 +12156,12 @@ def OverlayStepStartDrawsVector(builder, numElems):
 
 def OverlayStepAddBase(builder, base):
     builder.PrependStructSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(base), 0)
+
+def OverlayStepAddGroups(builder, groups):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(groups), 0)
+
+def OverlayStepStartGroupsVector(builder, numElems):
+    return builder.StartVector(20, numElems, 4)
 
 def OverlayStepEnd(builder):
     return builder.EndObject()

@@ -432,6 +432,17 @@ std::map<std::string, Computed> computed(const World& w, std::map<std::string, B
     bare.u8(2).f32s(base).hash(list);
     put("overlay-step-v3-bare-base", bare, [&](Bytes* b) { return overlay_step_hash(std::nullopt, list, b, base); });
   }
+  {  // groups: bit 2 of the first byte, their count and their fields before the list
+    const std::array groups = {
+        DrawGroup{.first = 0, .last = 5, .clipped = true},
+        DrawGroup{.first = 1, .last = 4, .mask_first = 3, .mask = MaskKind::Luminance, .isolate = true, .blend = schema::BlendMode::Screen, .opacity = 0.25f}};
+    Pre p("palladion.scene.overlay-step.v3");
+    p.u8(4).u64(2);
+    p.u32(0).u32(5).u32(0).u8(0).u8(1).u8(0).u8(0).f32(1);
+    p.u32(1).u32(4).u32(3).u8(2).u8(0).u8(1).u8(std::uint8_t(schema::BlendMode::Screen)).f32(0.25f);
+    p.hash(list);
+    put("overlay-step-v3-groups", p, [&](Bytes* b) { return overlay_step_hash(std::nullopt, list, b, std::nullopt, groups); });
+  }
   // L2 at the edges of its groups: none, one leaf, one whole group, one leaf past it, two groups
   // and one leaf past them.
   for (std::size_t n : {0, 1, 512, 513, 1025}) {

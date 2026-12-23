@@ -58,7 +58,8 @@ std::shared_ptr<const OverlayStep> with_header(std::shared_ptr<const OverlayStep
   s->draws = step->draws;
   s->list = step->list;
   s->base = step->base;
-  s->hash = overlay_step_hash(s->header, s->list, nullptr, s->base);
+  s->groups = step->groups;
+  s->hash = overlay_step_hash(s->header, s->list, nullptr, s->base, s->groups);
   s->blocks.push_back(std::move(step));
   return s;
 }
@@ -67,9 +68,22 @@ std::shared_ptr<const OverlayStep> with_base(std::shared_ptr<const OverlayStep> 
   auto s = std::make_shared<OverlayStep>();
   s->header = step->header;
   s->base = base;
+  s->groups = step->groups;
   s->draws = step->draws;
   s->list = step->list;
-  s->hash = overlay_step_hash(s->header, s->list, nullptr, s->base);
+  s->hash = overlay_step_hash(s->header, s->list, nullptr, s->base, s->groups);
+  s->blocks.push_back(std::move(step));
+  return s;
+}
+
+std::shared_ptr<const OverlayStep> with_groups(std::shared_ptr<const OverlayStep> step, std::vector<DrawGroup> groups) {
+  auto s = std::make_shared<OverlayStep>();
+  s->header = step->header;
+  s->base = step->base;
+  s->groups = std::move(groups);
+  s->draws = step->draws;
+  s->list = step->list;
+  s->hash = overlay_step_hash(s->header, s->list, nullptr, s->base, s->groups);
   s->blocks.push_back(std::move(step));
   return s;
 }
@@ -172,13 +186,14 @@ void DescriptionBuilder::card(std::vector<Mat4> plane, schema::RadiometricDomain
 }
 
 void DescriptionBuilder::overlay_step(std::vector<Draw2> draws, std::optional<OverlayHeader> header,
-                                      std::optional<Vec3> base) {
+                                      std::optional<Vec3> base, std::vector<DrawGroup> groups) {
   auto block = std::make_shared<std::vector<Draw2>>(std::move(draws));
   std::vector<const Draw2*> order;
   order.reserve(block->size());
   for (const Draw2& d : *block) order.push_back(&d);
   overlay_.push_back(make_overlay_step(std::move(order), {std::shared_ptr<const void>(std::move(block))}, header));
   if (base) overlay_.back() = with_base(std::move(overlay_.back()), *base);
+  if (!groups.empty()) overlay_.back() = with_groups(std::move(overlay_.back()), std::move(groups));
 }
 
 void DescriptionBuilder::pin(std::shared_ptr<const void> p) { pins_.push_back(std::move(p)); }
@@ -202,8 +217,12 @@ std::shared_ptr<const FrameDescription> DescriptionBuilder::finish() {
 bool needs_base(const FrameDescription& d) {
   if (d.scene3 && !(d.scene3->draws.empty() && d.scene3->cards.empty())) return false;
   return std::any_of(d.overlay.begin(), d.overlay.end(), [](const auto& s) {
-    return s && std::any_of(s->draws.begin(), s->draws.end(),
-                            [](const Draw2* x) { return x && x->blend != schema::BlendMode::Normal; });
+    return s && ir::blends_with_ground(
+                    s->draws.size(),
+                    [&](std::size_t i) { return s->draws[i] ? s->draws[i]->blend : schema::BlendMode::Normal; },
+                    [&](const auto& take) {
+                      for (const DrawGroup& g : s->groups) take(g.first, g.last, g.isolated(), g.blend);
+                    });
   });
 }
 
@@ -242,6 +261,32 @@ class Integrity {
         if (!(c >= 0 && c <= 1)) fail(path + ".gradient.stops", "a colour outside [0, 1]");
     }
     check(path + ".gradient.stops", g.stops->hash, stop_list_hash(*g.stops), "hash");
+  }
+
+  void groups(const std::string& path, const OverlayStep& s) {
+    std::vector<std::size_t> open;
+    std::uint32_t from = 0;
+    for (std::size_t k = 0; k < s.groups.size(); ++k) {
+      const DrawGroup& g = s.groups[k];
+      const std::string at = path + ".groups[" + std::to_string(k) + "]";
+      if (g.first < from || g.last < g.first || g.last > s.draws.size()) return fail(at, "not a run of the draws in paint order");
+      from = g.first;
+      if (g.mask > MaskKind::Luminance) fail(at + ".mask", "not a kind of mask");
+      if (g.blend > schema::BlendMode::MAX) fail(at + ".blend", "not a blend mode");
+      if (!(g.opacity >= 0 && g.opacity <= 1)) fail(at + ".opacity", "outside [0, 1]");
+      if (g.clipped && g.first == g.last) return fail(at + ".clipped", "a clip without its draw");
+      if (g.clipped && s.draws[g.first] && s.draws[g.first]->stroke) fail(at + ".clipped", "a clip that is a stroke");
+      if (g.mask == MaskKind::None ? g.mask_first != 0 : g.mask_first < g.first + g.clipped || g.mask_first > g.last)
+        return fail(at + ".mask_first", "outside its group, or set without a mask");
+      while (!open.empty() && s.groups[open.back()].last <= g.first) open.pop_back();
+      if (!open.empty()) {
+        const DrawGroup& around = s.groups[open.back()];
+        if (g.last > around.last || g.first < around.first + around.clipped || 
+            (around.mask != MaskKind::None && g.first < around.mask_first && g.last > around.mask_first))
+          return fail(at, "crosses groups[" + std::to_string(open.back()) + "]");
+      }
+      open.push_back(k);
+    }
   }
 
   void draw2(const std::string& path, const Draw2& d) {
@@ -359,8 +404,9 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
     }
     if (whole) {
       in.check(at + ".list", s->list, overlay_list_hash(s->draws), "list hash");
-      in.check(at, s->hash, overlay_step_hash(s->header, s->list, nullptr, s->base), "hash");
+      in.check(at, s->hash, overlay_step_hash(s->header, s->list, nullptr, s->base, s->groups), "hash");
     }
+    in.groups(at, *s);
     for (std::size_t j = 0; j < s->draws.size(); ++j)
       if (s->draws[j] && s->draws[j]->place == Place::InView && !s->header)
         in.fail(at + ".draws[" + std::to_string(j) + "]", "a draw in view in a step with no header");

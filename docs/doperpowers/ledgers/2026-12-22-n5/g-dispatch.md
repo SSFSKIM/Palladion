@@ -942,6 +942,55 @@ what the steps share; most of a blurred frame's draws are the same in all eight.
 The source decides it for each frame (`LightSteps`, `frame_data.h`), from the
 frame's graph and the job, so a render still repeats the choice.
 
+## Groups, clips and masks
+
+C2's child G. The rules every executor follows are in `groups.h`; the
+records member draws them, and a step with groups that would go to the front
+passes is drawn from the CPU's records instead.
+
+- **Most groups cost nothing on the GPU.** The CPU folds a tile's groups
+  first (`fold.cpp`): a clip that covers the tile, a mask that is one solid
+  there, a group of one entry or of normal draws at opacity 1 leave a plain
+  list. A folded entry has another paint, computed ahead, so records, keys
+  and kernels know nothing of it.
+- **Clips never make a level.** They narrow the samples of the draws inside,
+  so a tile with clips alone runs the kernels it always did.
+- **What is left has four kernels of its own** (`coverage2d_levels.slang`):
+  up to two levels, which stay in registers, and up to 16, each for simple
+  and complex pixels. A tile that folds to more than 16 is refused by name.
+- **A pixel is complex from one touching draw on** where the tile holds a
+  luminance mask or a blend that isn't linear (plus, darken, lighten,
+  overlay, soft light). A mean below such a blend gives a wrong edge.
+
+**Against resvg 0.51.0** (`tests/svg/run.sh`, its own suite, each file at
+its size and at 600 pixels): masking 100 of 100, blend modes, isolation and
+opacity 22 of 22, structure 200 of 208, gradients 130 of 132; 21 files need
+what isn't drawn (images, patterns, nine blend modes, a mask in linear
+light). At most 20 pixels off by more than 2 codes away from edges, 0.1% of
+the picture off by more than 64 at them. None of the ten that fail holds a
+group. Eight are slanted edges, where resvg is up to 88 codes off the mean of
+1,024 samples over the pixel and ours at most 6; one is a repeating gradient
+whose hard stop resvg reads at the pixel's middle; the last, a radial
+gradient between two equal circles, the suite itself calls undefined.
+
+**On a third L4 host**, shared and with free clocks, so read these for their
+order (medians of 15, the records member's node, microseconds; `pld-n5-compose-times
+15 - paint:NAME`). Forty large shapes in gradients over a sky:
+
+| | 1080p | 4K |
+|---|---|---|
+| as they are (`hills`) | 353 | 1,207 |
+| in tens under a clip | 184 | 626 |
+| in tens under a luminance mask, at 0.6 | 272 | 845 |
+| in tens at opacity 0.6 | 601 | 1,938 |
+| adding light, no groups (`glows`) | 537 | 1,587 |
+
+A clip or a mask hides most of its shapes, so those rows are cheaper than the
+plain one. A level over nearly the whole frame costs 1.7 times the same shapes
+without it. `glows` was 403 and 1,360 before a pixel under added light became
+complex from one draw on. The four kernels add 5.3 s to the 37 s that the
+frame loop's other 73 pipelines take there from cold on one thread.
+
 ## What gets admitted
 
 Before the resolver, even for a hit, read a small immutable summary of the

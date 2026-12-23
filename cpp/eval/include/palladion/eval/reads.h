@@ -63,12 +63,15 @@
 // captures. They are computed to a fixpoint over the graph.
 #pragma once
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "palladion/eval/expr_graph.h"
@@ -264,6 +267,14 @@ inline constexpr schema::PropertyId kStopProps[] = {schema::PropertyId::StopOffs
 inline bool is_definition(schema::NodeKind k) {
   return k == schema::NodeKind::GradientStop || k == schema::NodeKind::StopList || k == schema::NodeKind::LinearGradient ||
          k == schema::NodeKind::RadialGradient;
+}
+/// A sibling's key in the 2D paint order (its ZIndex, then its PaintRank, a NaN as 0; ties by node order): a clip below
+/// its siblings and a mask above them, whatever they hold (package.fbs Part).
+inline std::pair<double, double> paint_key(schema::Part part, double z, double rank) {
+  constexpr double inf = std::numeric_limits<double>::infinity();
+  if (part == schema::Part::Clip) return {-inf, -inf};
+  if (part == schema::Part::Mask) return {inf, inf};
+  return {std::isnan(z) ? 0.0 : z, std::isnan(rank) ? 0.0 : rank};
 }
 /// Whether a node paints with a definition (package.fbs PaintUse).
 inline bool uses_paint(const schema::Node& n) {

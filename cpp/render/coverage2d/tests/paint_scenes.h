@@ -91,12 +91,14 @@ class PaintScenes {
   }
 
   // For timing: "sky", one linear gradient over the frame; "sun", a radial one; "oklab", one of many entries; "hills",
-  // a sky and forty large shapes in gradients; "glows", the same shapes adding light. `solid`: with one colour each.
+  // a sky and forty large shapes in gradients; "glows", the same shapes adding light; "groups", "clips" and "masks",
+  // the hills with their shapes in tens at 0.6, under a clip or a luminance mask. `solid`: with one colour each, no groups.
   std::shared_ptr<const scene::FrameDescription> timed(const std::string& name, int width, int height, bool solid) {
     const float w = .5f * float(width), h = .5f * float(height);
     std::vector<scene::Draw2> all;
     const bool sun = name == "sun", many = name == "oklab", hills = name == "hills", glows = name == "glows";
-    if (!sun && !many && !hills && !glows && name != "sky") return nullptr;
+    const bool clips = name == "clips", masks = name == "masks", groups = clips || masks || name == "groups";
+    if (!sun && !many && !hills && !glows && !groups && name != "sky") return nullptr;
     scene::Draw2 d;
     d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-w - 9, -h - 9}, {w + 9, -h - 9}, {w + 9, h + 9}, {-w - 9, h + 9}}));
     d.transform = {1, 0, 0, 1, 0, 0};
@@ -109,13 +111,19 @@ class PaintScenes {
     d.paint = sun ? scene::PaintKind::Radial : scene::PaintKind::Linear;
     d.gradient = std::make_shared<scene::Gradient>(g);
     all.push_back(d);
-    for (int i = 0; i < (hills || glows ? 40 : 0); ++i) {
+    std::vector<scene::DrawGroup> in;
+    for (int i = 0; i < (hills || glows || groups ? 40 : 0); ++i) {
       auto s = draw(h * .5f, false);
       if (!s.gradient) s.gradient = gradient(i % 2, h * .4f), s.paint = i % 2 ? scene::PaintKind::Radial : scene::PaintKind::Linear;
       s.color = {0, 0, 0, 1};
       s.transform[4] *= w / h;
       if (glows) s.blend = schema::BlendMode::Plus;
       all.push_back(s);
+      if (!groups) continue;
+      if (i % 10 == 0) in.push_back({.first = uint32_t(all.size() - 1), .clipped = clips, .opacity = .6f});
+      auto& last = in.back();
+      last.last = uint32_t(all.size());
+      if (masks && i % 10 == 9) last.mask = scene::MaskKind::Luminance, last.mask_first = last.last - 1;
     }
     if (solid)
       for (auto& s : all) s.gradient = nullptr, s.paint = scene::PaintKind::Solid, s.blend = schema::BlendMode::Normal, s.color = {.3f, .5f, .7f, s.color[3]};
@@ -123,7 +131,8 @@ class PaintScenes {
     scene::View view;
     view.frame_size = {float(width), float(height)};
     db.view(view);
-    db.overlay_step(std::move(all), std::nullopt, glows && !solid ? std::optional(view.background) : std::nullopt);
+    if (solid) in.clear();
+    db.overlay_step(std::move(all), std::nullopt, glows && !solid ? std::optional(view.background) : std::nullopt, std::move(in));
     return db.finish();
   }
 
