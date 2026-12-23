@@ -695,9 +695,9 @@ struct Ball {
 static_assert(sizeof(Ball) == 48);
 
 LampRecord facing(V at, V to, double w, double h, Vec3 colour, double lumens) {
-  const V z = ref::unit(at - to), x = ref::unit(ref::cross({0, 0, 1}, z)), y = ref::cross(z, x);
-    const Matrix m{float(x.x), float(x.y), float(x.z), 0, float(y.x), float(y.y), float(y.z), 0,
-                   float(z.x), float(z.y), float(z.z), 0, float(at.x), float(at.y), float(at.z), 1};
+const V z = ref::unit(at - to), x = ref::unit(ref::cross({0, 0, 1}, z)), y = ref::cross(z, x);
+  const Matrix m{float(x.x), float(x.y), float(x.z), 0, float(y.x), float(y.y), float(y.z), 0,
+                 float(z.x), float(z.y), float(z.z), 0, float(at.x), float(at.y), float(at.z), 1};
     return rectangle(m, w, h, false, colour, lumens, 1);
 }
 
