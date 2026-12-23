@@ -14,6 +14,7 @@ import pytest
 from palladion.geometry import Brace, Circle, Square, Vector
 from palladion.mobject import InWorld, RecordedBoxes, VGroup, VMobject, using_measure_provider
 from palladion.tex import BraceLabel, BraceText, MathTex, Matrix, MobjectMatrix, get_det_text
+from palladion.text import Text
 from palladion.theme.constants import RIGHT, UP
 from palladion.timeline import Scene
 
