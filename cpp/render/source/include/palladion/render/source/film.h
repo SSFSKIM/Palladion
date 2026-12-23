@@ -44,7 +44,7 @@ struct Mix {
   };
   std::optional<Frame> first, second;  // none: the colour
   std::array<float, 3> colour = {};    // sRGB-encoded
-  std::uint32_t weight = 1, of = 2;    // the second one's: over 0, and 1 at most
+  std::uint32_t weight = 1, of = 2;    // the second one's: over 0, and 1 at most, which shows it alone and mixes nothing
 };
 // Frames of the film between two of its shots, or before or after them all.
 struct Passage {
@@ -66,8 +66,8 @@ class FilmSource final : public loop::JobSource {
     std::uint32_t ahead = 64;
     std::uint32_t shots = 4;  // and no more than so many of them ahead: a still one is a single position
   };
-  // With passages, `with`'s registry has the mixing node (add_mix). A mix of two shots' pictures is refused: so far it is
-  // of one and a colour. Throws std::invalid_argument, as for a shot that is no shot.
+  // With passages, `with`'s registry has the mixing node (add_mix). Throws std::invalid_argument for a passage that is
+  // none, as for a shot that is no shot.
   FilmSource(std::vector<Shot> shots, With with, std::vector<Passage> passages = {});
   ~FilmSource() override;  // waits for a shot that is being opened
 
@@ -75,7 +75,7 @@ class FilmSource final : public loop::JobSource {
   std::uint32_t frames(std::uint32_t stream, std::uint32_t pos) const override;
   // Each is a run of equal frames of one shot, or one mix.
   std::uint32_t positions() const { return ends_.empty() ? 0 : ends_.back(); }
-  // The index of the shot that a position shows; of a colour alone, the one it leads to.
+  // The index of the shot that a position shows, of two the first; of a colour alone, the one it leads to.
   std::size_t shot_at(std::uint32_t pos) const;
 
  private:
@@ -108,7 +108,8 @@ class FilmSource final : public loop::JobSource {
   std::vector<std::uint32_t> ends_;     // the position after each part's last
   std::vector<std::uint32_t> lengths_;  // of each position's run
   std::vector<std::vector<std::int64_t>> asked_;  // by shot, the frames of it that passages show
-  std::vector<std::vector<std::uint32_t>> places_;  // by passage and frame, where among those its picture is
+  // By passage and frame, where among those its two pictures are.
+  std::vector<std::vector<std::array<std::uint32_t, 2>>> places_;
   std::vector<std::uint32_t> needed_;   // by shot, the first position that shows it
   std::mutex m_;
   std::vector<Opening> open_;        // by shot; none where it is not open

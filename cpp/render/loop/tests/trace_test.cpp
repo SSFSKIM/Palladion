@@ -336,7 +336,7 @@ class TodaySource final : public JobSource {
       : g_(std::move(g)), c_(std::move(c)), p_(std::move(p)), residents_(std::move(residents)) {}
   std::shared_ptr<const Described> describe(std::uint32_t, std::uint32_t pos) override {
     auto d = std::make_shared<Described>();
-    d->context = test::frame_context(pos);
+    d->contexts = {test::frame_context(pos)};
     d->graph = g_;
     d->canonical = c_;
     d->plan = p_;
@@ -1308,7 +1308,7 @@ TEST(TraceLoop, MissingPlanFailsByName) {
     std::shared_ptr<const graph::Canonical> c;
     std::shared_ptr<const Described> describe(std::uint32_t, std::uint32_t pos) override {
       auto d = std::make_shared<Described>();
-      d->context = test::frame_context(pos);
+      d->contexts = {test::frame_context(pos)};
       d->graph = g;
       d->canonical = c;
       d->frameKey = 1000 + pos;
@@ -1410,7 +1410,7 @@ struct LeasingSource final : JobSource {
   LeasingSource(LeaseLog& l, std::shared_ptr<JobSource> r, std::uint32_t b = ~0u) : log(l), rest(std::move(r)), bad(b) {}
   std::shared_ptr<const Described> describe(std::uint32_t s, std::uint32_t pos) override {
     std::shared_ptr<const Described> d = rest->describe(s, pos);
-    log.take("source", LeaseLog::Call::Describe, d->context->context());
+    log.take("source", LeaseLog::Call::Describe, d->contexts[0]->context());
     if (pos != bad) return d;
     const regions::WorkerLease lease;
     EXPECT_NE(lease.strips(), nullptr);
@@ -1893,7 +1893,7 @@ TEST(TraceLoop, EachStreamReadsItsOwnDescriptions) {
     std::shared_ptr<JobSource> rest;
     std::shared_ptr<const Described> describe(std::uint32_t s, std::uint32_t pos) override {
       auto d = std::make_shared<Described>(*rest->describe(s, pos));
-      d->context = test::frame_context(s * kOther + pos);
+      d->contexts = {test::frame_context(s * kOther + pos)};
       d->frameKey = s * kOther + pos;
       return d;
     }
@@ -4740,7 +4740,7 @@ class FramesSource final : public JobSource {
     auto g = std::make_shared<const graph::Graph>(graph::test::built(b.build()));
     graph::test::Planned p = graph::test::plan_of(*g, *preset_, r_.w.r);
     EXPECT_TRUE(p.plan) << p.error;
-    d->context = test::frame_context(pos);
+    d->contexts = {test::frame_context(pos)};
     d->graph = std::move(g);
     d->canonical = std::make_shared<const graph::Canonical>(std::move(p.canonical));
     d->plan = std::move(p.plan);

@@ -24,11 +24,14 @@ FilmSource::FilmSource(std::vector<Shot> shots, With with, std::vector<Passage> 
     for (Mix& m : p.frames) {
       if (!m.weight || m.weight > m.of) throw std::invalid_argument("a mix weighs its second picture by more than 0 and at most 1");
       if (m.weight == m.of) m.first.reset();  // nothing of it would show
-      if (m.first && m.second) throw std::invalid_argument("a mix of two shots is not drawn yet, only of a shot and a colour");
-      const std::optional<Mix::Frame>& shown = m.first ? m.first : m.second;
-      if (shown && shown->shot >= shots_.size()) throw std::invalid_argument("a mix shows shot " + std::to_string(shown->shot) + ", which the film has not");
-      places.push_back(shown ? std::uint32_t(asked_[shown->shot].size()) : 0);
-      if (shown) asked_[shown->shot].push_back(shown->frame), ++left_[shown->shot];
+      auto& at = places.emplace_back();
+      for (const int side : {0, 1}) {
+        const std::optional<Mix::Frame>& shown = side ? m.second : m.first;
+        if (!shown) continue;
+        if (shown->shot >= shots_.size()) throw std::invalid_argument("a mix shows shot " + std::to_string(shown->shot) + ", which the film has not");
+        at[side] = std::uint32_t(asked_[shown->shot].size());
+        asked_[shown->shot].push_back(shown->frame), ++left_[shown->shot];
+      }
     }
   }
   needed_.assign(shots_.size(), ~0u);
@@ -129,25 +132,37 @@ std::shared_ptr<loop::Described> FilmSource::frame_of(std::size_t shot, bool mix
 
 std::shared_ptr<loop::Described> FilmSource::mixed(const Passage& p, std::uint32_t place, std::uint32_t pos) {
   const Mix& m = p.frames[place];
-  const std::optional<Mix::Frame>& shown = m.first ? m.first : m.second;
-  std::shared_ptr<loop::Described> out;
-  if (shown) {
-    out = frame_of(shown->shot, true, places_[std::size_t(&p - passages_.data())][place], pos);
-    if (!out->refusal.empty()) return out;
-    out->name += ", mixed with a colour";
-  } else {
-    out = std::make_shared<loop::Described>();
-    out->name = "a passage's colour";
+  const auto& places = places_[std::size_t(&p - passages_.data())][place];
+  if (m.second && !m.first && m.weight == m.of) return frame_of(m.second->shot, true, places[1], pos);  // it is all that shows
+  auto out = std::make_shared<loop::Described>();
+  // The shots' own pictures, whole, each a context of its own; the mix over them, and the outputs over that.
+  graph::GraphBuilder b(*with_.registry);
+  std::array<graph::Input, 2> pictures{graph::Input::absent(), graph::Input::absent()};
+  std::vector<std::shared_ptr<const loop::ResidentSet>> residents;
+  for (const int side : {0, 1}) {
+    const std::optional<Mix::Frame>& shown = side ? m.second : m.first;
+    if (!shown) continue;
+    const auto frame = frame_of(shown->shot, true, places[side], pos);
+    out->name += (out->name.empty() ? "" : " and ") + frame->name;
+    if (!frame->refusal.empty()) {
+      if (out->refusal.empty()) out->refusal = frame->refusal, out->fault = frame->fault;
+      continue;  // the second is described all the same: its shot is let go of after its last frame
+    }
+    pictures[side] = graph::Input::of(b.graft(*frame->graph, std::uint32_t(out->contexts.size())));
+    out->contexts.push_back(frame->contexts.at(0));
+    residents.push_back(frame->residents);
+  }
+  if (!out->refusal.empty()) return out;
+  if (residents.size() > 1) out->residents = with_.store->join(residents);
+  else if (!residents.empty()) out->residents = residents[0];
+  if (!m.first || !m.second) out->name += out->name.empty() ? "a passage's colour" : ", mixed with a colour";
+  if (!m.first && !m.second) {
     std::lock_guard l(m_);
     open_ahead(pos, p.before);
   }
-  // The shot's own picture, whole, with the mix over it and the outputs over that.
-  graph::GraphBuilder b(*with_.registry);
-  graph::Input picture = graph::Input::absent();
-  if (shown) picture = graph::Input::of(b.graft(*out->graph));
-  const graph::Input none = graph::Input::absent();
-  const graph::NodeRef mix = b.add(loop::kMix, shown ? loop::mix_params(m.weight, m.of, m.colour) : loop::mix_params(1, 1, m.colour),
-                                   {{m.first ? picture : none}, {m.second ? picture : none}});
+  const std::uint32_t whole = !m.first && !m.second;  // the colour alone, whatever its weight
+  const graph::NodeRef mix = b.add(loop::kMix, loop::mix_params(whole ? 1 : m.weight, whole ? 1 : m.of, m.first && m.second ? std::array<float, 3>{} : m.colour),
+                                   {{pictures[0]}, {pictures[1]}});
   b.picture(mix);
   graph::add_roots(b, mix, with_.roots);
   out->refusal = plan_into(*out, b.build(), *plans_, *with_.preset, *with_.registry);

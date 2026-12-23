@@ -93,7 +93,8 @@ namespace palladion::render::loop {
 
 // What the demand pass makes of one position: its graph, plan and context.
 struct Described {
-  std::shared_ptr<const regions::FrameContext> context;
+  // The data of the graph's contexts (graph.h), the frame's own first, each with its own settings. None: no node reads any.
+  std::vector<std::shared_ptr<const regions::FrameContext>> contexts;
   std::shared_ptr<const graph::Graph> graph;
   std::shared_ptr<const graph::Canonical> canonical;
   std::shared_ptr<const graph::Plan> plan;

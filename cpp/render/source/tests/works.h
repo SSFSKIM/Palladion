@@ -32,9 +32,11 @@ class Works {
     options.onSubmitted = [this, before = std::move(options.onSubmitted)](gpu::Serial serial, const auto& segments) {
       if (before) before(serial, segments);
       std::lock_guard l(m_);
-      for (const auto& s : segments)
+      for (const auto& s : segments) {
+        rounds_[{s.job, s.pos}].emplace(s.att, s.round);
         if (!s.segment)
           for (const auto& name : made_.at({s.job, s.pos}).at(s.unit)) ++drawn_[name];
+      }
     };
   }
   // By implementation. Once the job has settled.
@@ -42,11 +44,20 @@ class Works {
     std::lock_guard l(m_);
     return drawn_;
   }
+  // The positions of a job that had more than one attempt or round submitted, in order.
+  std::vector<std::uint32_t> again(loop::JobId job) const {
+    std::lock_guard l(m_);
+    std::vector<std::uint32_t> out;
+    for (const auto& [at, rounds] : rounds_)
+      if (at.first == job && rounds.size() > 1) out.push_back(at.second);
+    return out;
+  }
 
  private:
   mutable std::mutex m_;
   std::map<std::pair<loop::JobId, std::uint32_t>, std::vector<std::vector<std::string>>> made_;  // by unit
   std::map<std::string, std::uint32_t> drawn_;
+  std::map<std::pair<loop::JobId, std::uint32_t>, std::set<std::pair<loop::AttemptId, std::uint32_t>>> rounds_;
 };
 
 }  // namespace palladion::render::source

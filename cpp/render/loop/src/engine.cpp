@@ -2664,8 +2664,13 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
         c.chooser = rt->chooser.get();
         c.capacities = capacities_.get();
         c.render_epoch = j.job.renderEpoch;
-        c.frame = ds.context ? ds.context->context() : nullptr;
-        // frame_at stays unset: no neighbour context is built yet (S11), and a plan that needs one is refused below.
+        for (const auto& context : ds.contexts) {
+          const void* data = context ? context->context() : nullptr;
+          if (&context == ds.contexts.data()) c.frame = data;
+          else if (context) c.contexts.push_back({data, {}, context->settings.output_width, context->settings.output_height});
+          else c.contexts.emplace_back();
+        }
+        // frame_at stays unset, in every context: no neighbour context is built yet (S11), and a plan that needs one is refused below.
         c.pipelines = j.job.pipelines;
         c.device = &dev_;
         // An output root into a surface form (engine.out.surface, S16) writes the surface of the sink's ring the attempt

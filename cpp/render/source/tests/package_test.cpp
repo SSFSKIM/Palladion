@@ -77,8 +77,8 @@ TEST_F(PackageTest, ArbitraryPositionsAndRepeatedFramesKeepTheirOwnValuesAndPins
   EXPECT_EQ(graph::frame_key(*first->graph), graph::frame_key(*again->graph));
   ASSERT_TRUE(first->residents);
   EXPECT_EQ(first->residents, other->residents) << "frames of the same meshes read one set";
-  EXPECT_EQ(other->context->description->digest, scene::Worker(opened).describe_oracle(1, {2})->digest);
-  EXPECT_EQ(first->context->description->digest, scene::Worker(opened).describe_oracle(8, {2})->digest);
+  EXPECT_EQ(other->contexts[0]->description->digest, scene::Worker(opened).describe_oracle(1, {2})->digest);
+  EXPECT_EQ(first->contexts[0]->description->digest, scene::Worker(opened).describe_oracle(8, {2})->digest);
 
   source.reset();
   workers.reset();
@@ -86,7 +86,7 @@ TEST_F(PackageTest, ArbitraryPositionsAndRepeatedFramesKeepTheirOwnValuesAndPins
   store.reset();
   first.reset();
   other.reset();
-  auto& ctx = *again->context;
+  auto& ctx = *again->contexts[0];
   const auto& mesh = ctx.producers.view->mesh(0);
   EXPECT_EQ(mesh.index_count, 3u);
   const ir::Hash content = again->residents->key(mesh.place).content;
@@ -132,7 +132,7 @@ TEST_F(PackageTest, NeighboursTheSceneProvesEqualAreOnePosition) {
     for (std::uint32_t k = 0; k < n; ++k, ++at) {
       EXPECT_EQ(frames.frames(0, at), 1u);
       EXPECT_EQ(run->frameKey, frames.describe(0, at)->frameKey) << "frame " << at;
-      EXPECT_EQ(run->context->description->digest, scene::Worker(opened).describe_oracle(at, {2})->digest) << "frame " << at;
+      EXPECT_EQ(run->contexts[0]->description->digest, scene::Worker(opened).describe_oracle(at, {2})->digest) << "frame " << at;
     }
   }
   EXPECT_EQ(at, end);
@@ -271,9 +271,9 @@ TEST_F(PackageTest, AnotherAngleIsAnotherPictureOnlyWhereSomethingMoves) {
   ASSERT_EQ(whole.positions(), 5u);
   ASSERT_EQ(quarter.positions(), 5u);
   for (std::uint32_t p = 0; p < 5; ++p) {
-    const auto digest = quarter.describe(0, p)->context->description->digest;
+    const auto digest = quarter.describe(0, p)->contexts[0]->description->digest;
     EXPECT_EQ(digest, scene::Worker(opened).describe_oracle(p, {4, 90})->digest) << p;
-    EXPECT_EQ(digest == whole.describe(0, p)->context->description->digest, p == 4) << p;
+    EXPECT_EQ(digest == whole.describe(0, p)->contexts[0]->description->digest, p == 4) << p;
   }
 }
 
@@ -294,9 +294,9 @@ TEST_F(PackageTest, SequentialHandoffBetweenThreadsAndJobsPreservesFrameValues) 
     ASSERT_TRUE(between->refusal.empty()) << between->refusal;
     ASSERT_TRUE(after->refusal.empty()) << after->refusal;
     scene::Worker oracle(opened);
-    EXPECT_EQ(before->context->description->digest, oracle.describe_oracle(7, {2})->digest);
-    EXPECT_EQ(between->context->description->digest, oracle.describe_oracle(2, {2})->digest);
-    EXPECT_EQ(after->context->description->digest, oracle.describe_oracle(9, {2})->digest);
+    EXPECT_EQ(before->contexts[0]->description->digest, oracle.describe_oracle(7, {2})->digest);
+    EXPECT_EQ(between->contexts[0]->description->digest, oracle.describe_oracle(2, {2})->digest);
+    EXPECT_EQ(after->contexts[0]->description->digest, oracle.describe_oracle(9, {2})->digest);
   }
   opened.reset();
   workers.reset();
@@ -367,9 +367,9 @@ TEST_F(PackageTest, SurfacesGivenAsAFormulaAreEvaluatedOnceAndDrawn) {
   }
   EXPECT_EQ(evaluated, 2u);
   EXPECT_EQ(views, 8u);
-  ASSERT_TRUE(frame->context->producers.expressions);
-  EXPECT_EQ(frame->context->producers.expressions->nodes().size(), 2u);
-  EXPECT_EQ(frame->context->producers.view->view3d.surfaces.size(), 3u);
+  ASSERT_TRUE(frame->contexts[0]->producers.expressions);
+  EXPECT_EQ(frame->contexts[0]->producers.expressions->nodes().size(), 2u);
+  EXPECT_EQ(frame->contexts[0]->producers.view->view3d.surfaces.size(), 3u);
 
   graph::InstanceContext ctx;
   ctx.device = device.get();
@@ -378,7 +378,7 @@ TEST_F(PackageTest, SurfacesGivenAsAFormulaAreEvaluatedOnceAndDrawn) {
   ctx.plan = frame->plan.get();
   ctx.registry = registry;
   ctx.preset = preset.get();
-  ctx.frame = frame->context->context();
+  ctx.frame = frame->contexts[0]->context();
   ctx.frame_at = [&](std::int32_t) { return ctx.frame; };
   std::string why;
   ctx.pipelines = graph::Pipelines::warm(*registry, *device, nullptr, &why);
@@ -478,16 +478,16 @@ TEST_F(PackageTest, TwoDimensionalFramesCarryTheirOverlaySections) {
   const auto moving = source.describe(0, 0), held = source.describe(0, 1), again = source.describe(0, 2);
   for (const auto& frame : {moving, held, again}) {
     ASSERT_TRUE(frame->refusal.empty()) << frame->refusal;
-    const auto& data = frame->context->producers;
+    const auto& data = frame->contexts[0]->producers;
     EXPECT_FALSE(data.view);
     EXPECT_FALSE(data.coverage);
     ASSERT_TRUE(data.overlay);
     EXPECT_GE(data.overlay->sections(), 1u);
-    for (const auto& step : frame->context->description->overlay) EXPECT_FALSE(data.overlay->find(step->hash));
+    for (const auto& step : frame->contexts[0]->description->overlay) EXPECT_FALSE(data.overlay->find(step->hash));
   }
   EXPECT_NE(moving->frameKey, held->frameKey);
   EXPECT_EQ(held->frameKey, again->frameKey);
-  EXPECT_NE(held->context->producers.overlay, again->context->producers.overlay);
+  EXPECT_NE(held->contexts[0]->producers.overlay, again->contexts[0]->producers.overlay);
 }
 
 // Today's nodes draw the overlay for every caller, and N5's only where they are asked for by name.
@@ -559,7 +559,7 @@ TEST_F(PackageTest, TheGpuDrawsLightStepsUnlessItHasAViewToDraw) {
   const auto light = [&](bool over_a_mesh) {
     const auto scene = flat_scene(over_a_mesh);
     const auto f = scene ? described(scene, {1})[0] : nullptr;
-    const auto* drawn = f && f->context ? f->context->producers.coverage.get() : nullptr;
+    const auto* drawn = f && !f->contexts.empty() ? f->contexts[0]->producers.coverage.get() : nullptr;
     EXPECT_TRUE(drawn);
     return drawn ? std::optional(drawn->light_steps()) : std::nullopt;
   };
@@ -574,9 +574,9 @@ TEST_F(PackageTest, SourcesOfSeveralPackagesShareWhatTheCallerKeeps) {
   ASSERT_TRUE(before && after && before != after);
   const auto kept = OverlayStores::make();
   const auto laid_out = [&](const loop::Described& f) {
-    const auto& step = f.context->description->overlay[0]->hash;
-    EXPECT_TRUE(f.context->producers.coverage->build(step, *f.context));  // the CPU's member too, whose outlines are kept
-    const auto* front = f.context->producers.coverage->front(step, *f.context);
+    const auto& step = f.contexts[0]->description->overlay[0]->hash;
+    EXPECT_TRUE(f.contexts[0]->producers.coverage->build(step, *f.contexts[0]));  // the CPU's member too, whose outlines are kept
+    const auto* front = f.contexts[0]->producers.coverage->front(step, *f.contexts[0]);
     EXPECT_TRUE(front && front->upload.refusal.empty());
     std::vector<std::byte> bytes(front ? 4 * std::size_t(front->upload.path_words) : 0);
     if (front) coverage2d::bin::write_paths(front->upload, bytes);
@@ -627,7 +627,7 @@ TEST_F(PackageTest, FramesOfTheCoverageGroupShareTheirSourcesStores) {
   source.reset();
   for (std::size_t i = 0; i < frames.size(); ++i) {
     ASSERT_TRUE(frames[i]->refusal.empty()) << frames[i]->refusal;
-    const auto& context = *frames[i]->context;
+    const auto& context = *frames[i]->contexts[0];
     EXPECT_FALSE(context.producers.overlay);
     ASSERT_TRUE(context.producers.coverage);
     const auto& data = *context.producers.coverage;

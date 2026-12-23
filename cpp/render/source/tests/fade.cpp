@@ -1,8 +1,14 @@
-// A package's frames through the loop, as they are and under a passage that fades them to a colour (film.h).
-//   pld-source-fade PACKAGE WIDTH HEIGHT STEPS FIRST COUNT check|rate
-// check: each frame's bytes under the fade against the mix of the frame's own bytes and the colour, within one code but
-// where the frame's light was cut at white or black. Under the API's validation. rate: both in turn, five times, each in an
-// engine of its own: frames a second, and the GPU's time a frame with one in flight.
+// A package's frames through the loop, as they are and in a passage (film.h): faded to a colour, or, with a second
+// package, dissolved into the same frames of that one.
+//   pld-source-fade PACKAGE[,OTHER] WIDTH HEIGHT STEPS FIRST COUNT check|rate|film [tiles]
+// check: each frame's bytes in the passage against the mix of the two pictures' own bytes, within one code but where the
+//   light was cut at white or black; and, of a dissolve, the bytes where one picture has all but a 2^-24th of the weight
+//   against that picture's own; and the first few, each in a job of its own. Under the API's validation.
+// rate: the frames as they are and the passage in turn, five times, each in an engine of its own: frames a second, and the
+//   GPU's time a frame with one in flight.
+// film: COUNT frames of the one, COUNT of the passage and COUNT of the other (of a fade: of the one again), as one job;
+//   which positions were drawn more than once.
+// tiles: the composite that reads a view's active tiles alone (setup.h, Parts::reads).
 // On Mesa's CPU driver, or the device that $PALLADION_GPU_ADAPTER names.
 #include <algorithm>
 #include <array>
@@ -30,6 +36,7 @@ namespace {
 using namespace palladion;
 using namespace palladion::render;
 using namespace std::chrono_literals;
+using source::Mix;
 using U = std::uint32_t;
 
 void require(bool ok, const std::string& message) {
@@ -37,21 +44,55 @@ void require(bool ok, const std::string& message) {
 }
 
 constexpr std::array<float, 3> kColour = {.1f, .6f, .9f};
+constexpr U kAll = 1u << 24;
 
+struct Package {
+  std::string name;
+  std::shared_ptr<const scene::OpenedScene> scene;
+  // Its frames from `first` on; keyed so that a still run is one position, as the daemon plans them.
+  source::Shot shot(std::int64_t first, U count, const eval::Shutter& shutter) const {
+    source::Shot s;
+    s.name = name, s.duration = scene->duration();
+    s.open = [scene = scene] { return std::make_shared<source::SceneWorkers>(scene); };
+    if (!count) return s;
+    s.frames.resize(count);
+    std::iota(s.frames.begin(), s.frames.end(), first);
+    source::SceneWorkers planning(scene);
+    s.keys = source::digests(planning, first, count, shutter);
+    return s;
+  }
+};
+
+struct Film {
+  std::vector<source::Shot> shots;
+  std::vector<source::Passage> passages;
+};
 struct Drawn {
   double seconds = 0;
-  std::uint64_t gpu_ns = 0;             // all frames', where asked for
-  std::map<std::string, U> works;       // by the implementations that ran
-  std::vector<std::vector<std::uint8_t>> frames;  // where kept
+  std::uint64_t gpu_ns = 0;        // all frames', where asked for
+  std::uint32_t frames = 0;
+  std::map<std::string, U> works;  // by the implementations that ran
+  std::vector<U> again;
+  std::vector<std::vector<std::uint8_t>> bytes;  // where kept
 };
 
 class Program {
  public:
-  Program(gpu::Device& device, const loop::EngineJob& plain, const loop::EngineJob& mixing, source::Shot shot, media::VideoFormat format)
-      : device_(device), plain_(plain), mixing_(mixing), shot_(std::move(shot)), format_(format) {}
+  Program(gpu::Device& device, const ir::Hash& build, media::VideoFormat format, U steps, bool tiles)
+      : shutter{steps}, device_(device), format_(format) {
+    const auto change = [&](schema::PresetT& p) {
+      p.settings->output_width = format.width, p.settings->output_height = format.height, p.settings->shutter_steps = steps;
+    };
+    source::Parts parts;
+    if (tiles) parts.reads = regions::ViewReads::ActiveTiles;
+    plain_ = source::make_job(device, build, "preview", change, parts);
+    mixing_ = plain_;  // the epoch too: its shots' own frames are the plain ones
+    mixing_.registry = source::add_mix(*plain_.registry);
+    mixing_.preset = source::make_preset("preview", *mixing_.registry, device, change);
+    mixing_.pipelines = source::warm_pipelines(*mixing_.registry, *mixing_.preset, device, plain_.pipelines.get());
+  }
 
-  // The shot's frames, then the same ones faded to the colour, or either alone.
-  Drawn draw(bool own, bool faded, bool keep, bool timed) {
+  Drawn draw(const Film& f, bool keep = false, bool timed = false) {
     Drawn out;
     source::Works works;
     loop::EngineOptions options;
@@ -59,27 +100,16 @@ class Program {
     std::optional<source::rate::GpuTimes> times;
     if (timed) times.emplace(device_), times->hook(options);
     loop::Engine engine(device_, options);
-    const loop::EngineJob& base = faded ? mixing_ : plain_;
-    const U count = U(shot_.frames.size());
-    source::Shot shot = shot_;
-    std::vector<source::Passage> passages;
-    if (faded) {
-      passages.push_back({1, {}});
-      for (U k = 0; k < count; ++k) passages[0].frames.push_back({source::Mix::Frame{0, shot.frames[k]}, std::nullopt, kColour, k + 1, count + 1});
-    }
-    if (!own) shot.frames.clear(), shot.keys.clear();
+    loop::EngineJob job = f.passages.empty() ? plain_ : mixing_;
     const auto film = std::make_shared<source::FilmSource>(
-        std::vector{shot}, source::FilmSource::With{base.registry, base.preset, engine.residents(), {{graph::OutputKind::Rgba8}, false, false}}, passages);
-    const U frames = (own ? count : 0) + (faded ? count : 0);
-    U delivered = 0;
+        f.shots, source::FilmSource::With{job.registry, job.preset, engine.residents(), {{graph::OutputKind::Rgba8}, false, false}}, f.passages);
     media::LoopRawSinkOptions raw;
     raw.format = format_;
     raw.deliver = [&](U, std::span<const std::uint8_t> bytes) {
-      if (keep) out.frames.emplace_back(bytes.begin(), bytes.end());
-      return ++delivered, true;
+      if (keep) out.bytes.emplace_back(bytes.begin(), bytes.end());
+      return ++out.frames, true;
     };
     std::string why;
-    loop::EngineJob job = base;
     job.sinks.push_back(media::createLoopRawSink(raw, &why));
     require(job.sinks.back() != nullptr, why);
     job.spec.id = 1;
@@ -94,74 +124,144 @@ class Program {
     }
     out.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     require(engine.failure(1) == loop::Failure::None, engine.failureText(1));
-    require(!device_.errorCount() && delivered == frames, "GPU errors, or frames missing");
-    out.works = works.drawn();
+    std::uint32_t asked = 0;
+    for (U p = 0; p < film->positions(); ++p) asked += film->frames(0, p);
+    require(!device_.errorCount() && out.frames == asked, "GPU errors, or frames missing");
+    out.works = works.drawn(), out.again = works.again(1);
     if (times) times->finish(), out.gpu_ns = times->busy();
     return out;
   }
 
+  const eval::Shutter shutter;
+
  private:
   gpu::Device& device_;
-  const loop::EngineJob &plain_, &mixing_;
-  const source::Shot shot_;
   const media::VideoFormat format_;
+  loop::EngineJob plain_, mixing_;
 };
+
+// `count` frames from the first package's frame `a` and the second's `b`: weights rising from the one to the other, or one
+// weight for all.
+std::vector<Mix> mixes(std::int64_t a, std::optional<std::int64_t> b, U count, U weight = 0) {
+  std::vector<Mix> out;
+  for (U k = 0; k < count; ++k)
+    out.push_back({Mix::Frame{0, a + k}, b ? std::optional(Mix::Frame{1, *b + k}) : std::nullopt, kColour, weight ? weight : k + 1, weight ? kAll : count + 1});
+  return out;
+}
 
 void print(const Drawn& d) {
   for (const auto& [id, n] : d.works) std::printf("  %4u %s\n", n, id.c_str());
 }
 
-int check(Program& program, U count) {
-  const Drawn both = program.draw(true, true, true, false);
-  print(both);
+int check(Program& program, const std::vector<Package>& packages, std::int64_t first, U count) {
+  Film film;
+  for (const Package& p : packages) film.shots.push_back(p.shot(first, count, program.shutter));
+  const bool two = packages.size() > 1;
+  const std::optional<std::int64_t> other = two ? std::optional(first) : std::nullopt;
+  const U last = U(packages.size());
+  film.passages.push_back({last, mixes(first, other, count)});
+  if (two) film.passages.push_back({last, mixes(first, other, count, 1)}), film.passages.push_back({last, mixes(first, other, count, kAll - 1)});
+  const Drawn d = program.draw(film, true);
+  print(d);
+  const auto& frames = d.bytes;
   int worst = 0;
   std::uint64_t off = 0, cut = 0, all = 0;
   for (U k = 0; k < count; ++k) {
-    const auto &own = both.frames[k], &got = both.frames[count + k];
+    const auto& own = frames[k];
+    const auto& got = frames[last * count + k];
     const double w = double(k + 1) / (count + 1);
     for (std::size_t i = 0; i < own.size(); ++i) {
       if (i % 4 == 3) continue;
-      const int want = int(std::lround(own[i] + (255. * kColour[i % 4] - own[i]) * w)), d = int(got[i]) - want;
+      const double b = two ? frames[count + k][i] : 255. * kColour[i % 4];
+      const int want = int(std::lround(own[i] + (b - own[i]) * w)), off_by = int(got[i]) - want;
+      const auto was_cut = [&](double v) { return (v == 255 && off_by > 0) || (v == 0 && off_by < 0); };
       ++all;
-      if ((own[i] == 255 && d > 0) || (own[i] == 0 && d < 0)) cut += std::abs(d) > 1;
-      else worst = std::max(worst, std::abs(d)), off += std::abs(d) > 1;
+      if (was_cut(own[i]) || (two && was_cut(b))) cut += std::abs(off_by) > 1;
+      else worst = std::max(worst, std::abs(off_by)), off += std::abs(off_by) > 1;
     }
   }
-  std::printf("%u frames: at most %d codes from the mix of the frame's own bytes, %llu of %llu channels by more than one; %llu of light that the frame's bytes cut\n",
+  std::printf("%u frames: at most %d codes from the mix of the pictures' own bytes, %llu of %llu channels by more than one; %llu of light that the bytes cut\n",
               count, worst, (unsigned long long)off, (unsigned long long)all, (unsigned long long)cut);
+  // Alone in its job a frame draws both pictures itself, whatever they share, and stores nothing.
+  U unlike = 0;
+  for (U k = 0; k < std::min(count, 4u); ++k) {
+    Film one;
+    for (const Package& p : packages) one.shots.push_back(p.shot(0, 0, program.shutter));
+    one.passages.push_back({0, {film.passages[0].frames[k]}});
+    const Drawn lone = program.draw(one, true);
+    if (!k) std::printf("a frame of it alone\n"), print(lone);
+    unlike += lone.bytes.at(0) != frames[last * count + k];
+  }
+  std::printf("%u of %u frames differ from themselves drawn in a job of their own\n", unlike, std::min(count, 4u));
+  off += unlike;
+  for (U side = 0; two && side < 2; ++side) {
+    std::uint64_t differ = 0;
+    int most = 0;
+    for (U k = 0; k < count; ++k)
+      for (std::size_t i = 0; i < frames[k].size(); ++i) {
+        const int by = std::abs(int(frames[side * count + k][i]) - int(frames[(3 + side) * count + k][i]));
+        differ += by != 0, most = std::max(most, by);
+      }
+    std::printf("the %s picture almost alone: %llu channels differ from its own frames', by %d codes at most\n", side ? "second" : "first",
+                (unsigned long long)differ, most);
+    off += most > 1 || differ * 100'000 > all;
+  }
   return off != 0;
 }
 
-void rate(Program& program, U count) {
+void rate(Program& program, const std::vector<Package>& packages, std::int64_t first, U count) {
+  Film plain, faded;
+  for (const Package& p : packages) plain.shots.push_back(p.shot(first, count, program.shutter)), faded.shots.push_back(p.shot(0, 0, program.shutter));
+  faded.passages.push_back({0, mixes(first, packages.size() > 1 ? std::optional(first) : std::nullopt, count)});
   std::array<std::vector<double>, 2> fps, ms;
   for (int turn = 0; turn < 6; ++turn)
-    for (const bool faded : {bool(turn % 2), !(turn % 2)}) {
-      const double s = program.draw(!faded, faded, false, false).seconds;
-      const Drawn alone = program.draw(!faded, faded, false, true);
+    for (const bool mixed : {bool(turn % 2), !(turn % 2)}) {
+      const Film& f = mixed ? faded : plain;
+      const Drawn d = program.draw(f), alone = program.draw(f, false, true);
       if (!turn) {  // the first warms, and says what ran
-        std::printf("%s\n", faded ? "faded" : "plain"), print(alone);
+        std::printf("%s, %u frames\n", mixed ? "passage" : "plain", alone.frames), print(alone);
         continue;
       }
-      fps[faded].push_back(count / s), ms[faded].push_back(double(alone.gpu_ns) / count / 1e6);
+      fps[mixed].push_back(d.frames / d.seconds), ms[mixed].push_back(double(alone.gpu_ns) / alone.frames / 1e6);
     }
-  for (const bool faded : {false, true}) {
-    std::ranges::sort(fps[faded]), std::ranges::sort(ms[faded]);
-    std::printf("%s: %.1f frames/s (%.1f to %.1f); GPU %.3f ms a frame (%.3f to %.3f)\n", faded ? "faded" : "plain", fps[faded][2], fps[faded].front(),
-                fps[faded].back(), ms[faded][2], ms[faded].front(), ms[faded].back());
+  for (const bool mixed : {false, true}) {
+    std::ranges::sort(fps[mixed]), std::ranges::sort(ms[mixed]);
+    std::printf("%s: %.1f frames/s (%.1f to %.1f); GPU %.3f ms a frame (%.3f to %.3f)\n", mixed ? "passage" : "plain", fps[mixed][2], fps[mixed].front(),
+                fps[mixed].back(), ms[mixed][2], ms[mixed].front(), ms[mixed].back());
+  }
+}
+
+void film(Program& program, const std::vector<Package>& packages, std::int64_t first, U count) {
+  Film f;
+  f.shots = {packages.front().shot(first, count, program.shutter), packages.back().shot(first + count, count, program.shutter)};
+  f.passages.push_back({1, mixes(first + count, packages.size() > 1 ? std::optional(first) : std::nullopt, count)});
+  for (int turn = 0; turn < 3; ++turn) {
+    const Drawn d = program.draw(f);
+    std::printf("%u frames, the passage's from %u to %u: %.1f frames/s; %zu positions drawn again:", d.frames, count, 2 * count - 1, d.frames / d.seconds, d.again.size());
+    for (const U p : d.again) std::printf(" %u", p);
+    std::printf("\n");
+    if (!turn) print(d);
   }
 }
 }  // namespace
 
 int main(int argc, char** argv) try {
-  const std::string mode = argc == 8 ? argv[7] : "";
-  require(mode == "check" || mode == "rate", "usage: pld-source-fade PACKAGE WIDTH HEIGHT STEPS FIRST COUNT check|rate");
+  const std::string mode = argc >= 8 ? argv[7] : "";
+  const bool tiles = argc == 9 && std::string(argv[8]) == "tiles";
+  require((mode == "check" || mode == "rate" || mode == "film") && (argc == 8 || tiles),
+          "usage: pld-source-fade PACKAGE[,OTHER] WIDTH HEIGHT STEPS FIRST COUNT check|rate|film [tiles]");
   const auto number = [&](int i) { return U(std::stoul(argv[i])); };
-  ir::Diagnostics diag;
-  auto scene = scene::OpenedScene::open_file(argv[1], diag);
-  for (const auto& item : diag.items()) std::cerr << item.to_json() << '\n';
-  require(scene != nullptr, "the package does not open");
-  const U width = number(2), height = number(3), first = number(5), count = number(6);
-  const eval::Shutter shutter{number(4)};
+  std::vector<Package> packages;
+  const std::string paths = argv[1];
+  const std::size_t comma = paths.find(',');
+  for (const std::string& path : comma == std::string::npos ? std::vector{paths} : std::vector{paths.substr(0, comma), paths.substr(comma + 1)}) {
+    ir::Diagnostics diag;
+    packages.push_back({packages.empty() ? "the first" : "the second", scene::OpenedScene::open_file(path, diag)});
+    for (const auto& item : diag.items()) std::cerr << item.to_json() << '\n';
+    require(packages.back().scene != nullptr, path + " does not open");
+  }
+  const media::VideoFormat format{number(2), number(3), {30, 1}};
+  const U first = number(5), count = number(6);
   std::string why;
   gpu::DeviceOptions options;
   options.validation = mode == "check";
@@ -171,32 +271,16 @@ int main(int argc, char** argv) try {
   auto device = gpu::Device::create(options, &why);
   require(device != nullptr, why);
   const auto state = device->validationState();
-  std::printf("%s on %s, validation: api=%d shader=%d\n", mode.c_str(), device->facts().adapter.c_str(), state.api, state.shader);
+  std::printf("%s%s of %s on %s at %ux%u, %u steps, frames %u to %u, validation: api=%d shader=%d\n", mode.c_str(), tiles ? " by active tiles" : "",
+              packages.size() > 1 ? "a dissolve" : "a fade", device->facts().adapter.c_str(), format.width, format.height, number(4), first, first + count - 1,
+              state.api, state.shader);
   require(state.api == options.validation, "a check needs validation, and a rate none");
-  const auto change = [&](schema::PresetT& p) {
-    p.settings->output_width = width, p.settings->output_height = height, p.settings->shutter_steps = shutter.steps;
-  };
-  const auto build = ir::blake3(ir::read_file(argv[0], why).value());
-  const loop::EngineJob plain = source::make_job(*device, build, "preview", change);
-  loop::EngineJob mixing = plain;  // the epoch too: its shots' own frames are the plain ones
-  mixing.registry = source::add_mix(*plain.registry);
-  mixing.preset = source::make_preset("preview", *mixing.registry, *device, change);
-  mixing.pipelines = source::warm_pipelines(*mixing.registry, *mixing.preset, *device, plain.pipelines.get());
-  source::Shot shot;
-  shot.duration = scene->duration();
-  shot.frames.resize(count);
-  std::iota(shot.frames.begin(), shot.frames.end(), std::int64_t(first));
-  source::SceneWorkers planning(scene);
-  shot.keys = source::digests(planning, first, count, shutter);
-  shot.open = [scene] { return std::make_shared<source::SceneWorkers>(scene); };
-  U different = 1;
-  for (U k = 1; k < count; ++k) different += shot.keys[k] != shot.keys[k - 1];
-  std::printf("%ux%u, %u steps, frames %u to %u, %u of them unlike the one before\n", width, height, shutter.steps, first, first + count - 1, different);
   int bad = 0;
   {
-    Program program(*device, plain, mixing, std::move(shot), {width, height, {30, 1}});
-    if (mode == "check") bad = check(program, count);
-    else rate(program, count);
+    Program program(*device, ir::blake3(ir::read_file(argv[0], why).value()), format, number(4), tiles);
+    if (mode == "check") bad = check(program, packages, first, count);
+    else if (mode == "rate") rate(program, packages, first, count);
+    else film(program, packages, first, count);
   }
   device->wait(device->mark());
   require(!device->errorCount(), "GPU errors after teardown");
