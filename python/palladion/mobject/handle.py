@@ -48,13 +48,14 @@ import numpy as np
 
 from palladion.compat import idioms
 from palladion.core import Node
+from palladion.core.nodes import Morph, _Path2D
 
 from . import in_frame
 from . import manim_math as mm
 from .placement import Placement
 from . import stepping as _stepping
 from .stepping import CALL
-from .style import StyleMixin
+from .style import StyleMixin, _is_zero
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
@@ -85,6 +86,8 @@ class Mobject(Placement, StyleMixin):
             raise TypeError(f"Mobject(node) wraps a core node and takes nothing else, not {sorted(manim_kwargs)}")
         self.node = node
         self._init_family()
+        if isinstance(node, _Path2D) and not isinstance(node, Morph) and _is_zero(node.base("fill_opacity")):
+            self._unfilled = True  # until a statement gives it a fill (`StyleMixin._unfilled`)
 
     def _init_family(self) -> None:
         self._submobjects: list[Mobject] = []

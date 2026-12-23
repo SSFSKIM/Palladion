@@ -483,8 +483,9 @@ class ScriptState:
         self.following: dict[int, _Unknown] = {}
         self.updated: dict[int, int] = {}  # id(real) -> the play an `AddUpdater` attached it at
         self.replaced: dict[int, _Unknown] = {}  # datasets invalidated by a drawing replacement
-        self.worn: dict[int, int] = {}  # id(source) whose shadow is a copy of its target -> the play that made it one
+        self.worn: set[int] = set()  # ids of the sources whose shadow is a copy of their target
         self.plays = 0  # the plays applied
+        self.line = 0  # where the last one stands in the order the script made things (`making_order`)
         self.frame = None  # the camera's frame after them, `((x, y), height)`; None: as authored
         self.frame_unknown = None  # `(the animation, why)` where that is not known
         self._answers: dict[int, tuple] = {}  # id(handle) -> (weakref, version, what a read of it answers)
@@ -717,7 +718,10 @@ class ScriptState:
     def played(self, item) -> None:
         """Take one play: each of its animations at the end it has alone, in the order the
         script puts them. Two that write one object with no order between them leave it unknown."""
+        from palladion.mobject.making_order import SEQ
+
         self.plays += 1
+        self.line = next(SEQ)
         self._play = item
         leaves: list[_Leaf] = []
         self._leaves(item, leaves, end=None)
@@ -1544,7 +1548,7 @@ class ScriptState:
         self._mark(source, _Unknown(item, f"leaves {source!r} wearing {target!r}'s points aligned to its own, which "
                                           "this build does not follow at the script's line", _POINTS))
         self.memo[id(source)] = worn
-        self.worn[id(source)] = self.plays
+        self.worn.add(id(source))
         self.pinned.append(source)
 
     # -- a read ------------------------------------------------------------------------
@@ -1723,7 +1727,7 @@ class ScriptState:
         with Off(), contextlib.nullcontext() if authored or _following(h) else shadowing():
             poses = {k: v for k, v in self.memo.items() if (k[-1] if type(k) is tuple else k) not in base} if base else \
                 self.memo
-            return copy_at_poses(h, family if authored else _shadow_family(h), poses, memo)
+            return copy_at_poses(h, family if authored else _shadow_family(h), poses, memo, self.line)
 
 
 class _Moved:

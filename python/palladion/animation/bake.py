@@ -852,7 +852,7 @@ def _context(source, who, handle, watch, carried=None, whole: bool = True, key=(
     from .updaters import _Chain
 
     _refuse_nested()
-    call = Call(_BakesOwn(source), who, _Chain(), role_change=getattr(source, "role_change", None))
+    call = Call(_BakesOwn(source), who, _Chain(), role_change=getattr(source, "role_change", None), carrier=handle)
     carried = {} if carried is None else carried
     applied = _carry_in(carried)
     watch.begin(applied)
