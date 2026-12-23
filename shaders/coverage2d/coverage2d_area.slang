@@ -12,7 +12,7 @@ float area_right(float xa, float xb, float j) {
   }
   float F1 = u1 <= 0.0f ? 0.0f : (u1 >= 1.0f ? u1-0.5f : (0.5f*u1)*u1);
   float F0 = u0 <= 0.0f ? 0.0f : (u0 >= 1.0f ? u0-0.5f : (0.5f*u0)*u0);
-  return divideNormal(F1-F0,du);  // of multiples of 2^-49, and du >= 1e-6
+  return divideNormal(F1-F0,du);  // of 0 or no less than 2^-72, and du >= 1e-6
 }
 uint cov_of(int a, uint rule) {
   a = abs(a);
