@@ -528,7 +528,7 @@ struct Engine::StreamRt {
   std::uint32_t given = 0;  // its thread's own: the frames the sink was given
   // Under eM_: the ring's surfaces that attempts of this stream gave to the consumer and that are not committed yet. What
   // comes back unused is released only if it is here: the ring may outlive the job and serve another by then.
-  std::set<std::uint32_t> gave;
+  std::map<std::uint32_t, std::shared_ptr<const RowHashes>> gave;  // ... and what its writer said of its rows: the attempt can go first
   // Under eM_: why a surface's frame was released without giving it. Its commit is refused with it.
   std::map<std::uint32_t, std::string> ungiven;
   std::mutex m;
@@ -1296,7 +1296,7 @@ void Engine::giveSurfaces(AttRt& a, FrameId frame) {
   const std::uint32_t index = std::uint32_t(a.surface);
   if (st.gave.contains(index)) return;
   for (const auto& s : a.ctx.surfaces) {
-    const UnitTrack* writer = nullptr;
+    UnitTrack* writer = nullptr;
     std::string why;
     for (std::uint32_t r = std::uint32_t(a.rounds.size()); r-- > 0 && !writer && why.empty();)
       for (std::uint32_t u = 0; u < a.rounds[r]->units.size() && !writer && why.empty(); ++u) {
@@ -1316,8 +1316,13 @@ void Engine::giveSurfaces(AttRt& a, FrameId frame) {
     if (!writer && why.empty()) why = "no unit of its attempt writes it";
     // Refused by the layer unless this frame finished it and completed.
     if (writer && !s->give()) why = std::string("the layer refused to give it, ") + stateName(s->state());
-    if (why.empty()) st.gave.insert(index), st.ungiven.erase(index);
-    else st.ungiven[index] = std::move(why);
+    if (!why.empty()) {
+      st.ungiven[index] = std::move(why);
+      continue;
+    }
+    std::lock_guard l(writer->m);
+    st.gave.emplace(index, writer->rows);
+    st.ungiven.erase(index);
   }
 }
 
@@ -3374,16 +3379,12 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
   std::optional<std::string> notGiven;  // the surface is not the consumer's, and why
   if (c.commit == CommitResult::Done) {
     kept = takeHolds(e.att);
-    if (!rows) {
-      std::lock_guard l(eM_);
-      if (const auto a = atts_.find(e.att); a != atts_.end())
-        for (const auto& [ru, t] : a->second->tracks)  // the latest round's
-          if (std::lock_guard tl(t->m); t->rows) rows = t->rows;
-    }
     if (e.value != kNoSurface && s.sink && s.sink->surface(std::uint32_t(e.value))) {
       // The consumer's now. Before the sink's commit, after which the surface may be back and given by another attempt.
       std::lock_guard l(eM_);
-      if (!s.gave.erase(std::uint32_t(e.value))) {
+      if (auto given = s.gave.extract(std::uint32_t(e.value))) {
+        if (!rows) rows = std::move(given.mapped());
+      } else {
         const auto why = s.ungiven.find(std::uint32_t(e.value));
         notGiven = why == s.ungiven.end() ? "no frame of its attempt was released with it" : why->second;
       }
