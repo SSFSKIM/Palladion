@@ -18,8 +18,8 @@ It is also where the engine's shading gets the form that later steps need: refle
 - [x] (2026-12-23) `L6`'s first form: the four scenes on the SDK, moving, with today's light (draft #805). 1080p / 4K frames a second as whole files without blur: classroom 814 / 336, ripple 886 / 391, diorama 468 / 149, gearbox 478 / 123 (the last to be taken again).
 - [x] (2026-12-23) Architectural review, once: sound, ten places of the text changed (what a kept product covers, lamps per shutter step, the blur's own part, the defaults as a table, the material as a description of scattering).
 - [x] (2026-12-23) `L1`'s first half: the three looks through the preset and `--look`, film by default (#806, frozen at 004ed50f6, in the 47th landing's tree). Every look is within one 8-bit code of its reference on the L4; Metal is run with the landing's tree.
-- [x] (2026-12-23) `L5`'s functions, before their use: `shaders/light/lamps.slang` on `c5/lamps` holds the scattering, a sun with a width and rectangle lamps, with today's lamps to the same bits. Beside a brute-force picture the rectangles cannot be told apart by eye. Three rectangles cost about 0.25 ms at 1080p on an L4 that others were using, to be timed again on a quiet one. `L3` calls them as they are.
-- [ ] `L2`: a mesh's own or smooth normals, the stand-in lamps and colour by value. On `c5/surface-colour`, in test.
+- [x] (2026-12-23) `L5`'s functions, before their use: `shaders/light/lamps.slang` on `c5/lamps` holds the scattering, a sun with a width and rectangle lamps, with today's lamps to the same bits. Beside a brute-force picture the rectangles cannot be told apart by eye. Three rectangles cost about 0.25 ms at 1080p on an L4 that others were using, to be timed again on a quiet one. A review then found faults (a rectangle with an edge in the surface's plane went black at some points; a sun with a width was wrong at low views), which are being fixed; `L3` waits for that head.
+- [ ] `L2`: a mesh's own or smooth normals and the stand-in lamps (#803); colour by value, with height as a formula surface's default (#810, on schema 40's branch). Both reviewed once; the fixes are in test. Not begun: the thin lines, a formula as the value, values and colours for each vertex.
 - [ ] The shadow comparison: drawn, being timed on the L4.
 
 ## Acceptance
@@ -163,7 +163,7 @@ After this step, in the study's order: reflections by ray, water and glass, ligh
 
 ## Schema 41: the proposed shape
 
-Proposed by `3d-light`, 2026-12-23; read by palladion-e4, incremental-animation and palladion-architecture-design, whose remarks are in it; the names wait for C3-Manim-Advisor. It follows schemas 39 (motion blur's options) and 40 (2D paints). The surfaces' half (a colour per corner, colour by value) joins from `L2`.
+Proposed by `3d-light`, 2026-12-23; read by palladion-e4, incremental-animation and palladion-architecture-design, whose remarks are in it; the names wait for C3-Manim-Advisor. It follows schemas 39 (motion blur's options) and 40 (2D paints). The surfaces' half is below, from `L2`.
 
 **In the package.** `LightKind` gains `Rectangle`, `Sky` and `Fill`.
 
@@ -190,6 +190,14 @@ Proposed by `3d-light`, 2026-12-23; read by palladion-e4, incremental-animation 
 - The look is a value of the view section that the composite alone reads. It is in the frame key and not in the 3D scene's section or the view node's hash, so another look costs one composite and draws no view again.
 - What a frame cannot show holds one value: without scene-referred 3D the look is a fixed one, and there are no lamps, no sky and no fill; ink's `casts` is fixed too. So another look keys no 2D frame again.
 - Whether a surface casts is a value of its draw. It leaves the camera view's hash once shadows are products of their own.
+
+**The surfaces' half** (`L2`; built on `c5/surface-value`, #810, with a provisional number). The exact fields and rules are in that branch's plan, `docs/doperpowers/plans/2026-12-23-p1-c5-l2-colour-by-value.md`; in short:
+
+- `Surface.color_by`: which value colours the surface (its own x, y or z before its transform, later a formula or a number for each vertex), a palette of placed colours mixed in OKLab, and the range, stated or automatic. The animated property `ColorByShare` says how much of the colour comes from it, so that an animation can end on one plain colour.
+- An automatic range is one for the whole scene, found at build over the frames that show the surface, and stored in the package. A range for each frame would make the colours pump.
+- `MeshData.values` and `MeshData.colors`: a number, or a linear colour, for each vertex.
+- `Surface.lines`: thin lines of constant u and v, with their counts, colour and width in pixels, because the picture the owner chose has them. They are drawn once the shading after the drawing (`L3`) gives a pixel its (u, v).
+- What is not drawn yet (a formula as the value, values and colours for each vertex, the lines) is refused by name. Manim's checkerboard waits for the Manim-named classes.
 
 **Which look wins.** The command's `--look`, then the shot's own, then its film's, then `film`. A film's look is written at build into each shot that states none, so a shot drawn alone looks as it does in the film. The preset's `view_transform` is then empty unless somebody asks for another, or it would beat every package.
 
