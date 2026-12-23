@@ -7,6 +7,9 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <string>
+#include <cstdio>
+#include <cstdlib>
 #include <unordered_map>
 
 #include "palladion/ir/hash.h"
@@ -29,12 +32,13 @@ struct Sheet {
   std::vector<std::array<Vec3, 2>> edges;  // of one triangle alone
 };
 
+std::map<std::string, int> refused;  // trial
 std::optional<Sheet> sheet_of(std::span<const std::uint8_t> bytes) {
   const auto& mesh = *flatbuffers::GetRoot<schema::MeshData>(bytes.data());
   const auto& p = *mesh.positions();
   const auto& index = *mesh.indices();
   const U triangles = index.size() / 3;
-  if (triangles > 20'000) return {};
+  if (triangles > 20'000) return ++refused["mesh big"], std::nullopt;
   const auto at = [&](U i) { return Vec3{double(float(p[3 * i])), double(float(p[3 * i + 1])), double(float(p[3 * i + 2]))}; };
   // The plane of the largest triangle.
   Vec3 n{}, lo = at(index[0]), hi = lo;
@@ -46,7 +50,7 @@ std::optional<Sheet> sheet_of(std::span<const std::uint8_t> bytes) {
     for (const Vec3& v : {a, b, c})
       for (std::size_t k = 0; k < 3; ++k) lo[k] = std::min(lo[k], v[k]), hi[k] = std::max(hi[k], v[k]);
   }
-  if (!(most > 0)) return {};
+  if (!(most > 0)) return ++refused["mesh empty"], std::nullopt;
   n = scaled(n, 1 / std::sqrt(most));
   Sheet s;
   s.from = at(index[3 * largest]);
@@ -55,14 +59,14 @@ std::optional<Sheet> sheet_of(std::span<const std::uint8_t> bytes) {
   s.across = scaled(first, size / std::sqrt(dot(first, first)));
   s.up = cross(n, s.across);
   for (U i : index)
-    if (std::fabs(dot(sub(at(i), s.from), n)) > 1e-6 * size) return {};
+    if (std::fabs(dot(sub(at(i), s.from), n)) > 1e-6 * size) return ++refused["mesh " + std::to_string(int(std::floor(std::log10(std::fabs(dot(sub(at(i), s.from), n)) / size))))], std::nullopt;
   s.normal = n;
   if (const auto* q = mesh.normals(); q && q->size()) {
     const auto normal = [&](U i) { return Vec3{(*q)[3 * i], (*q)[3 * i + 1], (*q)[3 * i + 2]}; };
     s.normal = normal(index[0]);
     for (U i : index) {
       const Vec3 d = sub(normal(i), s.normal);
-      if (dot(d, d) > 1e-12 * dot(s.normal, s.normal)) return {};
+      if (dot(d, d) > 1e-12 * dot(s.normal, s.normal)) return ++refused["mesh normals"], std::nullopt;
     }
   }
   std::map<Vec3, U> places;
@@ -71,7 +75,7 @@ std::optional<Sheet> sheet_of(std::span<const std::uint8_t> bytes) {
   for (U t = 0; t < triangles; ++t) {
     const Vec3 v[3] = {at(index[3 * t]), at(index[3 * t + 1]), at(index[3 * t + 2])};
     if (const double side = dot(cross(sub(v[1], v[0]), sub(v[2], v[0])), n); side <= 0) {
-      if (side < -1e-12 * size * size) return {};
+      if (side < -1e-12 * size * size) return ++refused["mesh sides"], std::nullopt;
       continue;
     }
     U id[3];
@@ -120,9 +124,9 @@ std::shared_ptr<const Films> find_films(const PreparedView& v, U step, const sce
   for (auto it = v.translucent.rbegin(); it != v.translucent.rend() && out->films.size() < Films::kMost; ++it) {
     const U draw = *it;
     const DrawRecord& r = v.records[std::size_t(step) * v.record_count + draw];
-    if (v.surface(draw) || r.meta[3]) continue;
+    if (v.surface(draw) || r.meta[3]) { ++refused["formula or value"]; continue; }
     const Sheet* s = sheet(v.meshes[draw], resources);
-    if (!s) continue;
+    if (!s) { ++refused["not flat"]; continue; }
     const auto clip = [&](const Vec3& p, double w) {
       std::array<double, 4> c;
       for (std::size_t k = 0; k < 4; ++k) c[k] = double(r.mvp[k]) * p[0] + double(r.mvp[4 + k]) * p[1] + double(r.mvp[8 + k]) * p[2] + double(r.mvp[12 + k]) * w;
@@ -133,7 +137,7 @@ std::shared_ptr<const Films> find_films(const PreparedView& v, U step, const sce
     const Vec3 A{a[0], a[1], a[3]}, B{b[0], b[1], b[3]}, C{c[0], c[1], c[3]};
     const double det = dot(A, cross(B, C));
     const bool front = det > 0;
-    if (det == 0 || (!v.double_sided[draw] && front == (r.meta[1] != 0))) continue;
+    if (det == 0 || (!v.double_sided[draw] && front == (r.meta[1] != 0))) { ++refused[det == 0 ? "edge on" : "culled"]; continue; }
     // z = a[2] i + b[2] j + c[2] k over the row of the inverse that gives (i, j, k) from (x, y, 1) w.
     const Vec3 ia = scaled(cross(B, C), 1 / det), ib = scaled(cross(C, A), 1 / det), ic = scaled(cross(A, B), 1 / det);
     Vec3 z;
@@ -148,7 +152,7 @@ std::shared_ptr<const Films> find_films(const PreparedView& v, U step, const sce
         whole = whole && q[3] > 0 && q[2] >= 0 && q[2] <= q[3];
         corner.push_back({(q[0] / q[3] * .5 + .5) * width, (.5 - q[1] / q[3] * .5) * height, 0});
       }
-    if (!whole) continue;
+    if (!whole) { ++refused["cut by near or far"]; continue; }
     for (std::size_t e = 0; e < corner.size(); e += 2) {
       const auto& p = corner[e];
       const auto& q = corner[e + 1];
@@ -187,6 +191,7 @@ std::shared_ptr<const Films> find_films(const PreparedView& v, U step, const sce
     }
     if (covered < kLeast) {
       out->spans.resize(had);
+      ++refused["small"];
       continue;
     }
     // From the picture's middle, in pixels: x = 2 px / width, y = -2 py / height.
@@ -195,6 +200,7 @@ std::shared_ptr<const Films> find_films(const PreparedView& v, U step, const sce
       f.normal[k] = float(double(r.normal[k]) * s->normal[0] + double(r.normal[4 + k]) * s->normal[1] + double(r.normal[8 + k]) * s->normal[2]);
     out->films.push_back(f);
   }
+  if (std::getenv("FILMS_SAY")) { std::string t; for (const auto& [k, n] : refused) t += k + " " + std::to_string(n) + ", "; std::fprintf(stderr, "refused: %s\n", t.c_str()); refused.clear(); }
   if (out->films.empty()) return nullptr;
   const SurfaceCamera eye = surface_camera(camera, width, height);
   for (std::size_t k = 0; k < 3; ++k) {
