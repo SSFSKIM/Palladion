@@ -104,7 +104,7 @@ std::size_t FilmSource::shot_at(std::uint32_t pos) const {
   const Passage& p = passages_[a.part.index];
   const Mix& m = p.frames[a.place];
   if (m.first || m.second) return (m.first ? m.first : m.second)->shot;
-  return std::min<std::size_t>(p.before, shots_.size() - 1);
+  return shots_.empty() ? 0 : std::min<std::size_t>(p.before, shots_.size() - 1);
 }
 
 FilmSource::Opened FilmSource::open(const Shot& s, const std::vector<std::int64_t>& asked) const {

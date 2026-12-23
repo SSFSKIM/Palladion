@@ -2,12 +2,16 @@
 // the picture jobs share of them.
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <string>
 
 #include "palladion/ir/hash.h"
 #include "render_job.h"
 
+namespace palladion::render::source {
+struct Mix;
+}
 namespace palladion::daemon::jobs::detail {
 
 // A request's list of them.
@@ -23,10 +27,8 @@ void check_mixed(const std::string& what, std::span<const W::MixedFrame>, std::u
 // one's and the colour, and the weight. `second` is not read for a colour.
 ir::Hash mixed_key(const W::MixedFrame&, const ir::Hash& first, const ir::Hash& second);
 
-// Whether the frame loop draws them: LoopRefusal, opening with `job`, where it does not. Every job asks here before it
-// draws anything. This is where their drawing goes: one MixedFrame is one position of the loop, whose graph has the mix
-// at its root and the two pictures under it (chunks_loop.cpp's film_of has ChunkFile::mixed; jobs.cpp's frame and sheet
-// have the request's own).
-void require_mixing(const std::string& job);
+// One as the loop's source has it (render/source/film.h): a position whose graph has the mix at its root and the pictures
+// under it. `shot`: of its shots, whose pictures one of the packages' are; asked for a picture that shows.
+render::source::Mix mix_of(const W::MixedFrame&, const std::function<std::uint32_t(std::uint32_t package)>& shot);
 
 }  // namespace palladion::daemon::jobs::detail

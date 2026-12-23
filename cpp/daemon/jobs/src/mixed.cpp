@@ -4,6 +4,8 @@
 #include <string_view>
 #include <vector>
 
+#include "palladion/render/source/film.h"
+
 namespace palladion::daemon::jobs::detail {
 
 void check_mixed(const std::string& what, std::span<const W::MixedFrame> given, std::uint32_t packages,
@@ -42,8 +44,17 @@ ir::Hash mixed_key(const W::MixedFrame& m, const ir::Hash& first, const ir::Hash
   return ir::blake3(b);
 }
 
-void require_mixing(const std::string& job) {
-  throw LoopRefusal(job + ": a frame made of two pictures, as a film's passage has them, is not drawn yet");
+render::source::Mix mix_of(const W::MixedFrame& m, const std::function<std::uint32_t(std::uint32_t)>& shot) {
+  const auto channel = [&](int shift) { return float(m.color() >> shift & 0xFF) / 255; };
+  const std::int64_t common = std::gcd(m.weight_num(), m.weight_den());
+  const std::int64_t of = m.weight_den() / common;
+  if (of > UINT32_MAX) throw JobError("a mixed frame's weight is out of " + std::to_string(of));
+  render::source::Mix out;
+  if (m.weight_num() < m.weight_den()) out.first = {shot(m.package()), m.frame()};  // else nothing of it shows
+  if (m.over() == W::Over::Picture) out.second = {shot(m.over_package()), m.over_frame()};
+  else out.colour = {channel(16), channel(8), channel(0)};
+  out.weight = std::uint32_t(m.weight_num() / common), out.of = std::uint32_t(of);
+  return out;
 }
 
 }  // namespace palladion::daemon::jobs::detail

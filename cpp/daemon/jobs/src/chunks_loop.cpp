@@ -12,6 +12,7 @@
 
 #include "chunk_path.h"
 #include "loop_request.h"
+#include "mixed.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/media/sink.h"
 #include "palladion/render/frame/view_transform.h"
@@ -192,7 +193,11 @@ class LoopChunks final : public ChunkPath {
         if (errors()) by_.refuse(e);  // something did fail
         bool freed = false;
         if (!again) freed = drop_present_renderers(), freed |= by_.let_go();
-        if (!freed) throw LoopRefusal(by_.in_job(e), e.package, e.of_bits);
+        if (!freed) {
+          LoopRefusal said(by_.in_job(e), e.package, e.of_bits);
+          said.of_mixed = e.of_mixed;
+          throw said;
+        }
         std::fprintf(stderr, "palladiond: the frame loop tries again without what earlier jobs left: %s\n", e.what());
         if (out.frames) {  // as if it made room: the next request asks for the rest
           g_.last_video = std::chrono::steady_clock::now().time_since_epoch();
@@ -303,7 +308,10 @@ class LoopChunks final : public ChunkPath {
         run.refuse_failure(id);
       } catch (const LoopRefusal& e) {
         const std::optional<std::uint32_t> at = run.engine.failedAt(id);
-        throw LoopRefusal(e.what(), packages[at ? source->shot_at(*at) : 0], e.of_bits);
+        const std::size_t shot = at ? source->shot_at(*at) : 0;
+        LoopRefusal said(e.what(), shot < packages.size() ? packages[shot] : 0, e.of_bits);  // a colour alone is of none
+        said.of_mixed = at && source->in_passage(*at);
+        throw said;
       }
     }
   };
@@ -315,20 +323,34 @@ class LoopChunks final : public ChunkPath {
     with.kept = g_.overlay;
     return {std::make_shared<source::FilmSource>(std::move(with)), {}};
   }
-  // One more, a shot of its own; the film's positions now.
+  // One more, a shot of its own, or a passage with the shots whose pictures it shows; the film's positions now.
   std::uint32_t append(Film& film, ChunkSupply& from, const Bring& brought, ChunkFile& f) const {
-    const ChunkPackage& of = a_.packages[f.package];
-    source::Shot s;
-    if (a_.packages.size() > 1) s.name = of.file.path.string();
-    s.duration = of.facts.frames;
-    s.open = [scenes = scenes_, package = f.package, of, brought = brought[f.package], &from] {
-      return scenes->get(package, of, brought, [&from, package](std::int64_t frame) { return from.description(package, frame); });
+    std::vector<source::Shot> shots;
+    std::vector<source::Passage> passages;
+    const std::size_t shots_before = film.packages.size();
+    const auto shot = [&](std::uint32_t package) {
+      for (std::size_t i = shots_before; i < film.packages.size(); ++i)
+        if (film.packages[i] == package) return std::uint32_t(i);
+      const ChunkPackage& of = a_.packages[package];
+      source::Shot& s = shots.emplace_back();
+      if (a_.packages.size() > 1) s.name = of.file.path.string();
+      s.duration = of.facts.frames;
+      s.open = [scenes = scenes_, package, of, brought = brought[package], &from] {
+        return scenes->get(package, of, brought, [&from, package](std::int64_t frame) { return from.description(package, frame); });
+      };
+      film.packages.push_back(package);
+      return std::uint32_t(film.packages.size() - 1);
     };
-    for (std::int64_t k = 0; k < f.count; ++k) s.frames.push_back(f.first + k);
-    s.keys.assign(f.keys.begin(), f.keys.end());
-    film.packages.push_back(f.package);
+    if (f.mixed.empty()) {
+      shot(f.package);
+      for (std::int64_t k = 0; k < f.count; ++k) shots[0].frames.push_back(f.first + k);
+      shots[0].keys.assign(f.keys.begin(), f.keys.end());
+    } else {
+      source::Passage& p = passages.emplace_back(std::uint32_t(shots_before));
+      for (const W::MixedFrame& m : f.mixed) p.frames.push_back(mix_of(m, shot));
+    }
     const std::uint32_t had = film.source->positions();
-    const std::uint32_t now = film.source->append([&] { std::vector<source::Shot> v; v.push_back(std::move(s)); return v; }());
+    const std::uint32_t now = film.source->append(std::move(shots), std::move(passages));
     // A run of equal frames is drawn at its first.
     f.sources.clear();
     for (std::uint32_t pos = had; pos < now; ++pos)
@@ -340,7 +362,7 @@ class LoopChunks final : public ChunkPath {
   // For the one registry that a job has.
   LoopRequest::Making made_with(Bring brought) {
     std::erase_if(brought, [](const source::Brought& b) { return !b.formulas; });
-    return by_.make(source::join(brought));
+    return by_.make(source::join(brought), a_.mixed);
   }
 
   static void count(const ChunkFile& f, ChunkCounts& out) {
@@ -529,7 +551,7 @@ class LoopChunks final : public ChunkPath {
       if (!s.id) continue;
       const loop::Failure failure = run.engine.failure(s.id);
       if (failure == loop::Failure::Sink && !s.encoder.opened().empty())
-        throw LoopRefusal(run.engine.failureText(s.id), s.film.packages[0], a_.bits == 10);
+        throw LoopRefusal(run.engine.failureText(s.id), s.film.packages.empty() ? 0 : s.film.packages[0], a_.bits == 10);
       if (!stopped || failure != loop::Failure::Cancelled) s.film.refuse_failure(run, s.id);
     }
     for (const Share& s : shares) {

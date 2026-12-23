@@ -414,7 +414,8 @@ TEST(Jobs, ASheetOfPartsThatCannotBeShownIsRefusedByName) {
   EXPECT_FALSE(fs::exists(daemon.dir / "sheet.png.json"));
 }
 
-// A film's passage. Nothing draws one yet, and every job says so before it opens a device.
+// A film's passage, by the jobs that show one: what is wrong with the request is said before a device is opened. Film-check
+// has them drawn.
 TEST(Jobs, AFrameMadeOfTwoPicturesIsRefusedByWhatIsWrongWithIt) {
   Daemon daemon;
   const fs::path one = daemon.dir / "one.pldn", two = daemon.dir / "two.pldn", out = daemon.dir / "out.png";
@@ -432,8 +433,7 @@ TEST(Jobs, AFrameMadeOfTwoPicturesIsRefusedByWhatIsWrongWithIt) {
     b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), package, nullptr, 0, "readback", renderer, false, 0, 0, 0, &packages, &mixed));
     return daemon.call<W::ChunkPlanReply>("chunk_plan", b);
   };
-  const M good(19, 8, 1, 3, 0, 1, 0, P), black(3, 0, 1, 1, 1, 0, 0, C);
-  expect_refused([&] { plan({good, black}); }, "not drawn yet");
+  const M good(19, 8, 1, 3, 0, 1, 0, P);
   expect_refused([&] { plan({good}, "present"); }, "only the frame loop");
   expect_refused([&] { plan({good}, "", one.c_str()); }, "it names one package");
   expect_refused([&] { plan({good, M(20, 0, 1, 1, 0, 0, 0, C)}); }, "frame 1 of the mixed ones: its package has no frame 20");
@@ -451,7 +451,7 @@ TEST(Jobs, AFrameMadeOfTwoPicturesIsRefusedByWhatIsWrongWithIt) {
     b.Finish(W::CreateFrameRequestDirect(b, schema_id(), nullptr, nullptr, 0, 0, out.c_str(), false, renderer, &packages, &m));
     daemon.call<W::FrameReply>("frame", b);
   };
-  expect_refused([&] { frame(good); }, "frame: a frame made of two pictures, as a film's passage has them, is not drawn yet");
+  expect_refused([&] { frame(M(0, 9, 1, 2, 0, 1, 0, P)); }, "no frame 9");
   expect_refused([&] { frame(good, "present"); }, "only the frame loop");
   expect_refused([&] { frame(M(0, 0, 1, 2, 5, 0, 0, C)); }, "of number 5");
   const auto sheet = [&](const std::vector<M>& mixed, const std::vector<std::string>& labels, bool frames = false) {
@@ -465,7 +465,6 @@ TEST(Jobs, AFrameMadeOfTwoPicturesIsRefusedByWhatIsWrongWithIt) {
     b.Finish(W::CreateSheetRequestDirect(b, schema_id(), nullptr, 0, out.c_str(), 12, 4, 160, nullptr, false, nullptr, true, 1, 0, -1, &parts));
     daemon.call<W::SheetReply>("sheet", b);
   };
-  expect_refused([&] { sheet({good}, {"a > b"}); }, "sheet: a frame made of two pictures");
   expect_refused([&] { sheet({good}, {"a", "b"}); }, "part 2 of the sheet has 2 labels for 1 frames");
   expect_refused([&] { sheet({good}, {"a"}, true); }, "and frames of one package");
   EXPECT_FALSE(fs::exists(out));

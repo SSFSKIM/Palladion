@@ -346,8 +346,9 @@ TEST_F(FilmTest, ADissolveIsTwoShotsPicturesUnderAMix) {
 }
 
 // Where the shutter is for frames with something in 3D alone (Blur::only_3d): a passage of flat shots is drawn as they are,
-// and a flat picture beside one in 3D is described at the frame's start still, and drawn by the one preset they share.
-TEST_F(FilmTest, AFlatPictureTakesTheShutterOfTheOneBesideIt) {
+// and a flat picture beside one in 3D stays sharp, as its neighbours outside the passage are: described at the frame's start
+// alone, though the one preset that the two share has the shutter.
+TEST_F(FilmTest, AFlatPictureStaysSharpBesideOneIn3D) {
   FilmSource::With w = mixing();
   const auto under = [&](std::uint32_t steps) {
     schema::PresetT p = graph::builtin_preset("preview", *w.registry).value();

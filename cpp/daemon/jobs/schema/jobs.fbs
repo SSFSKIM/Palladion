@@ -49,7 +49,7 @@ table PackageRef {
 
 // One frame made of two pictures, as a passage from one shot of a film to the next shows it: `weight_num / weight_den` of
 // the second over the rest of the first. Both are drawn as they are alone, and mixed as a viewer sees them, in the
-// display's encoded values (sRGB's curve) with 16 bits a channel, before any dither or rounding. The second may be a
+// display's encoded values (sRGB's curve) in floats, before any dither or rounding. The second may be a
 // plain colour. The packages are by their places in the list that stands beside the frames in a request, all at one rate
 // and of one frame shape. Only the frame loop draws these, whatever a request's `renderer` leaves open.
 enum Over : ubyte { Picture = 0, Color = 1 }
@@ -604,6 +604,8 @@ table ChunkEncodeReply {
   refused_package: uint;
   // It refuses only the 10 bits, which were the daemon's choice: the client asks for the plan of 8.
   refused_bits: bool;
+  // It refuses a frame made of two pictures, which nobody else draws, and nothing of either package's own frames.
+  refused_mixed: bool;
   // Of a request with `parts`, whose `done` has the chunks that this job made and no others:
   parts: [PlannedPart];      // as many of each one's frames and chunks as it came to
   maker: ChunkMaker;

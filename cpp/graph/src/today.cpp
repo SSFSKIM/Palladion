@@ -130,12 +130,12 @@ Params package_params(const scene::ShaderCall& c) {
   return p;
 }
 
-void add_roots(GraphBuilder& b, NodeRef picture, NodeRef ids, const TodayRoots& roots) {
+void add_roots(GraphBuilder& b, NodeRef picture, const TodayRoots& roots, std::optional<NodeRef> ids) {
   // One node per output asked for; the cache write roots the rgba8 node, the frames output's when both are asked (one
   // node: equal hashes merge).
   for (OutputKind o : roots.outputs) b.root(RootKind::Output, b.add(output_kind_id(o), {}, {{Input::of(picture)}}));
   if (roots.cache_write) b.root(RootKind::CacheWrite, b.add(output_kind_id(OutputKind::Rgba8), {}, {{Input::of(picture)}}));
-  if (roots.ids) b.root(RootKind::Ids, ids);
+  if (roots.ids) b.root(RootKind::Ids, ids.value_or(picture));
 }
 
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots) {
@@ -209,7 +209,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   for (const auto& e : d.effects)
     shown = b.add(e->point == schema::ShaderPoint::FrameFilter ? kPackageFilter : kPackageEffect, package_params(*e), {{Input::of(shown)}, made(*e)});
   b.picture(shown);
-  add_roots(b, shown, comp, roots);
+  add_roots(b, shown, roots, comp);
   return b.build();
 }
 

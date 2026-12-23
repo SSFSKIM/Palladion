@@ -40,6 +40,7 @@ struct Drawing {
   bool two_views = false;
   std::shared_ptr<const graph::RegistrySnapshot> registry;  // every scene's part, which names the frames' epoch
   std::shared_ptr<const graph::RegistrySnapshot> plain;     // with no formula's kernels: a scene's that has none
+  std::shared_ptr<const graph::RegistrySnapshot> mixing;    // that one, and the node of a film's passages (source::add_mix)
   // The plain one's by the groups a preset chose, being made since the first request for one that will draw. The process's
   // end waits for no thread of it (palladiond.cpp).
   using Pipelines = std::shared_future<std::shared_ptr<const graph::Pipelines>>;
@@ -142,7 +143,8 @@ class LoopRequest {
     ir::Hash epoch;  // the request's, or that of a package's shaders
   };
   // `brought`: by every scene it draws (render/source's brought_by and join).
-  Making make(const render::source::Brought& brought);
+  // `mixing`: some of its frames are made of two pictures. The others are what they are without.
+  Making make(const render::source::Brought& brought, bool mixing = false);
   // The daemon's engine, made at the first request that draws.
   render::loop::Engine& engine();
   // Has the engine give the device back what nobody reads, once the other requests are over. This one may have no job, and

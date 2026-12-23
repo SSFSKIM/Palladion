@@ -62,9 +62,9 @@ struct TodayRoots {
   bool lit = false;
 };
 
-/// The roots of `roots` on `picture`: one node for each output asked for, each reading it, and the ids of `ids`, the
-/// picture before any of the package's shaders.
-void add_roots(GraphBuilder& b, NodeRef picture, NodeRef ids, const TodayRoots& roots);
+/// The roots of `roots` on `picture`: one node for each output asked for, each reading it, and the ids, of `ids` where that
+/// is another: a picture that shaders of the package changed since.
+void add_roots(GraphBuilder& b, NodeRef picture, const TodayRoots& roots, std::optional<NodeRef> ids = {});
 
 /// Adds the nodes of the surfaces given as a formula: the list that every reader of them takes as its input.
 std::vector<Input> formula_surfaces(GraphBuilder& b, const scene::Scene3& s);
