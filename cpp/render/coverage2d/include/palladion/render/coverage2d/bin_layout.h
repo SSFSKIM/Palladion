@@ -32,6 +32,7 @@
 #define G2_SCAN 256
 #define G2_SCAN_LOADS 4   // records a lane takes at a step of a scan (16 took a third longer on the L4)
 #define G2_ROW_LOADS 8     // and path tiles at a step along a row
+#define G2_PLACE_TILES 8   // path tiles that a lane of P5 places
 #define G2_BLOCK (G2_SCAN_LOADS * G2_SCAN)
 #define G2_MAX_BLOCKS 64
 #define G2_CLIP_DEPTH 24

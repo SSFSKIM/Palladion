@@ -762,7 +762,7 @@ struct Summary {
       return std::max(1u,(n+63)/64);
     };
     b.groups = {groups(std::max({nd,nt,b.path_tiles}),"P0 groups"), 1, groups(b.verbs,"P2 groups"), groups(b.chords,"P2 groups"),
-                groups(b.rows,"P3 groups"), 1, groups(plus(b.chords,b.rows),"P5 groups")};
+                groups(b.rows,"P3 groups"), 1, groups(plus(b.chords,(b.path_tiles+G2_PLACE_TILES-1)/G2_PLACE_TILES),"P5 groups")};
     auto region = [&](U r,U n,U stride) {
       c[C_REG+2*r] = b.work_words;
       c[C_REG+2*r+1] = n;

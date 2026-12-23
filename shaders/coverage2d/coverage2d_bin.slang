@@ -652,35 +652,64 @@ void binScan(uint lid : SV_GroupIndex) {
 }
 
 // ---------------------------------------------------------------- P5
+// First a thread per G2_PLACE_TILES path tiles, which puts those that show something into their screen tile's entries;
+// then a thread per chord. A row of a draw as wide as the frame is one path tile after another: with a thread a row this
+// took as long as such a row does.
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void binPlace(uint3 tid : SV_DispatchThreadID) {
   if (tid.x >= pc.count || stopped(5)) return;
-  const uint g = tid.x+pc.first, nrows = actual(B_ROWS);
-  if (g >= nrows) {
-    if (g - nrows < actual(B_CHORDS)) run_chord(g - nrows, kModePlace);
+  const uint g = tid.x+pc.first, all = actual(B_TILES), runs = (all+G2_PLACE_TILES-1u)/G2_PLACE_TILES;
+  if (g >= runs) {
+    if (g - runs < actual(B_CHORDS)) run_chord(g - runs, kModePlace);
     return;
   }
-  const int TX = cI(C_TX);
-  uint d = draw_of(g, 6u);
-  uint xb = at(R_DRAWX, G2_DX_WORDS, d, 0u);
-  int tx0 = int(gWork[xb]), ty0 = int(gWork[xb + 1u]), bw = int(gWork[xb + 2u]);
-  int r = int(g - gWork[xb + 6u]);
-  uint ptb = gWork[xb + 5u] + uint(r * bw);
-  uint rule = gDraws[d * G2_DRAW_WORDS + 10u] & 1u;
-  uint cursor = 0u;
-  const uint pts = regOff(R_PT)+G2_PT_WORDS*ptb, taken = regOff(R_TCNT), offs = regOff(R_TOFF);
-  const uint ents = regOff(R_ENT), cap = regCap(R_ENT), row = uint(ty0+r)*uint(TX)+uint(tx0);
-  for (uint c = 0u; c < uint(min(bw,TX)); ++c) {
-    const uint pw = pts+G2_PT_WORDS*c;
-    if (gWork[pw] == 0u && !cover(int64_t(int(gWork[pw+2u])),rule)) continue;
-    uint slot;
-    InterlockedAdd(gWork[taken+row+c],1u,slot);
-    slot = (slot&0xffffu)+gWork[offs+row+c];
-    cursor = max(cursor,slot+1u);
-    if (slot >= gWork[offs+row+c+1u] || slot >= cap) { fail(5); continue; }
-    gWork[ents+G2_ENT_WORDS*slot] = d;
-    gWork[ents+G2_ENT_WORDS*slot+1u] = ptb+c;
+  const uint TX = cU(C_TX), first = G2_PLACE_TILES*g;
+  const uint pts = regOff(R_PT)+G2_PT_WORDS*first, taken = regOff(R_TCNT), offs = regOff(R_TOFF), ents = regOff(R_ENT), cap = regCap(R_ENT);
+  uint counts[G2_PLACE_TILES], tile[G2_PLACE_TILES], draw[G2_PLACE_TILES], slot[G2_PLACE_TILES], begin[G2_PLACE_TILES], end[G2_PLACE_TILES];
+  int winding[G2_PLACE_TILES];
+  bool shows[G2_PLACE_TILES];
+  // As in binRows, the loads of a kind go together, none behind a branch.
+  [ForceUnroll] for (uint k = 0u; k < G2_PLACE_TILES; ++k) {
+    const uint pw = pts+G2_PT_WORDS*min(k,all-1u-first);
+    counts[k] = gWork[pw];
+    winding[k] = int(gWork[pw+2u]);
   }
+  uint d = draw_of(first,5u), next = 0u, base = 0u, bw = 1u, corner = 0u, rule = 0u;
+  [ForceUnroll] for (uint k = 0u; k < G2_PLACE_TILES; ++k) {
+    const uint t = min(first+k,all-1u);
+    [loop] for (bool fresh = k == 0u; fresh || t >= next; fresh = false) {  // the draw it is of
+      if (!fresh) ++d;
+      const uint xb = at(R_DRAWX, G2_DX_WORDS, min(d,cU(C_ND)-1u), 0u);
+      bw = max(gWork[xb+2u],1u);
+      base = gWork[xb+5u];
+      next = base+gWork[xb+2u]*gWork[xb+3u];
+      corner = gWork[xb+1u]*TX+gWork[xb];
+      rule = gDraws[min(d,cU(C_ND)-1u)*G2_DRAW_WORDS+10u]&1u;
+      if (d >= cU(C_ND)) break;
+    }
+    draw[k] = d;
+    tile[k] = corner+(t-base)/bw*TX+(t-base)%bw;
+    shows[k] = first+k < all && (counts[k] != 0u || cover(int64_t(winding[k]),rule));
+  }
+  [ForceUnroll] for (uint k = 0u; k < G2_PLACE_TILES; ++k) InterlockedAdd(gWork[taken+tile[k]],shows[k] ? 1u : 0u,slot[k]);
+  [ForceUnroll] for (uint k = 0u; k < G2_PLACE_TILES; ++k) {
+    begin[k] = gWork[offs+tile[k]];
+    end[k] = gWork[offs+tile[k]+1u];
+  }
+  uint cursor = 0u;
+  bool bad = false;
+  [ForceUnroll] for (uint k = 0u; k < G2_PLACE_TILES; ++k) {
+    if (!shows[k]) continue;
+    const uint to = (slot[k]&0xffffu)+begin[k];
+    cursor = max(cursor,to+1u);
+    if (to >= end[k] || to >= cap) {
+      bad = true;
+      continue;
+    }
+    gWork[ents+G2_ENT_WORDS*to] = draw[k];
+    gWork[ents+G2_ENT_WORDS*to+1u] = first+k;
+  }
+  if (bad) fail(5);
   largest(5,B_ENTRY_CURSOR,cursor);
 }
