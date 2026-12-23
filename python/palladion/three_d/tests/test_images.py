@@ -1,0 +1,145 @@
+"""Images on surfaces: where they lie, what each names, and what is refused."""
+
+import numpy as np
+import pytest
+
+import palladion as P
+from palladion.core import meshes
+from palladion.core.lighting import mean_light
+from palladion.ir import schema_fb as fb
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.three_d import shapes
+
+from .gltf_maker import png
+
+
+def picture(w=4, h=2, a=255):
+    p = np.arange(w * h * 4).reshape(h, w, 4).astype(np.uint8)
+    p[..., 3] = a
+    return p
+
+
+def test_an_image_file_beside_the_script_is_a_solids_colour(tmp_path, monkeypatch):
+    monkeypatch.setattr("palladion.files.beside", lambda site: tmp_path / "scene.py")
+    (tmp_path / "earth.png").write_bytes(png(picture()))
+    ball = P.Sphere(color=P.ImagePaint("earth.png"))
+    (m,) = ball.node.maps
+    assert m.kind == "color" and not m.alpha and ball.node.base_color == (1, 1, 1)
+    assert (m.paint.node.pixels == picture()).all() and m.paint.node.parent is ball.node
+    assert m.paint.node.wrap == (fb.Spread.Repeat, fb.Spread.Pad)  # closed round it, and not from pole to pole
+    with pytest.raises(DiagnosticError, match="moon.png"):
+        P.ImagePaint("moon.png")
+    (tmp_path / "text.png").write_text("no picture")
+    with pytest.raises(DiagnosticError, match="not a picture"):
+        P.ImagePaint("text.png")
+
+
+def test_roughness_is_read_from_the_green_and_metalness_from_the_blue():
+    rough, metal = picture(), picture()[::-1]
+    both = P.Box(roughness=P.ImagePaint(rough), metalness=P.ImagePaint(metal)).node
+    (m,) = both.maps
+    got = m.paint.node.pixels
+    assert m.kind == "metal_rough" and (got[..., 1] == rough[..., 1]).all() and (got[..., 2] == metal[..., 2]).all()
+    assert both.roughness == 1 and both.metalness == 1
+    one = P.Box(roughness=P.ImagePaint(rough), metalness=.25).node
+    assert (one.maps[0].paint.node.pixels[..., 2] == 255).all() and one.metalness == .25
+    packed = P.ImagePaint(rough)
+    assert P.Box(roughness=packed, metalness=packed).node.maps[0].paint.node.pixels is packed.pixels
+    with pytest.raises(DiagnosticError, match="one size"):
+        P.Box(roughness=P.ImagePaint(rough), metalness=P.ImagePaint(picture(3, 3)))
+    with pytest.raises(DiagnosticError, match="one size"):
+        P.Box(roughness=P.ImagePaint(rough), metalness=P.ImagePaint(metal, repeat=2))
+
+
+def test_an_image_repeats_slides_and_turns_about_the_middle():
+    node = P.Box(color=P.ImagePaint(picture(), repeat=(4, 2), offset=(.25, 0), angle=np.pi / 2)).node.maps[0].paint.node
+    assert node.wrap == (fb.Spread.Repeat, fb.Spread.Repeat)
+    assert np.allclose(node.scale[:2], (.25, .5)) and np.isclose(node.angle, np.pi / 2)
+    c, s = 0, 1
+    middle = np.array([[c, -s], [s, c]]) @ (np.array([2, 1]) * (.25, .5)) + node.translation[:2]  # two images along, one up
+    assert np.allclose(middle, (.75, .5))
+    t = P.ValueTracker(0)
+    live = P.Box(color=P.ImagePaint(picture(), offset=(t.get_value(), 0))).node.maps[0].paint.node
+    assert live.wrap[0] == fb.Spread.Repeat and not isinstance(live.translation[0], float)
+    assert P.Box(color=P.ImagePaint(picture())).node.maps[0].paint.node.wrap == (fb.Spread.Pad, fb.Spread.Pad)
+    assert P.Box(color=P.ImagePaint(picture(), spread="reflect")).node.maps[0].paint.node.wrap == (fb.Spread.Reflect,) * 2
+
+
+def test_an_image_that_lets_light_through_and_one_colour_after_it():
+    glass = P.Sphere(color=P.ImagePaint(picture(a=90)))
+    assert glass.node.maps[0].alpha and glass.node.double_sided
+    twin = glass.copy()
+    assert twin.node.maps[0].paint.node is not glass.node.maps[0].paint.node
+    assert twin.node.maps[0].paint.node.parent is twin.node
+    glass.set_color(P.RED)
+    assert glass.node.maps == () and twin.node.maps
+
+
+def test_what_has_no_place_for_an_image_says_so():
+    for make in (lambda i: P.Box(bevel=.1, color=i), lambda i: P.Mesh([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)], color=i)):
+        with pytest.raises(DiagnosticError, match="no place"):
+            make(P.ImagePaint(picture()))
+    for wrong in ({"repeat": 0}, {"repeat": (1, 2, 3)}, {"spread": "tile"}):
+        with pytest.raises(DiagnosticError):
+            P.ImagePaint(picture(), **wrong)
+    with pytest.raises(DiagnosticError, match="strength"):
+        P.Sphere(occlusion=P.ImagePaint(picture(), strength=2))
+    with pytest.raises(DiagnosticError, match="normal"):
+        P.Sphere(normal=.5)
+
+
+def places(shape):
+    return shape[0], shape[1], shape[2], shape.uvs.reshape(-1, 2)
+
+
+@pytest.mark.parametrize("shape", [shapes.sphere(24), shapes.box(), shapes.cylinder(24), shapes.cone(24), shapes.torus(24, 12, .3)])
+def test_a_solids_image_is_upright_and_not_mirrored(shape):
+    points, triangles, normals, uv = places(shape)
+    p, q = points[triangles], uv[triangles]
+    d1, d2 = q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]
+    area = d1[:, 0] * d2[:, 1] - d1[:, 1] * d2[:, 0]
+    assert (area >= -1e-12).all() and (area > 1e-9).mean() > .9  # as seen from outside, u to the right and v upwards
+    assert uv.min() >= 0 and uv.max() <= 1
+    if shape.closes[1]:  # inside its ring a torus goes down
+        return
+    steep = np.abs(normals[triangles][:, :, 2]).max(1) < .7
+    up = (d1[:, :1] * (p[:, 2] - p[:, 0]) - d2[:, :1] * (p[:, 1] - p[:, 0]))[steep & (area > 1e-9)]
+    assert (up[:, 2] >= -1e-9).all()
+
+
+def test_tangents_follow_the_image_and_a_mirrored_half_has_its_own():
+    # Two triangles over one edge, whose image is mirrored in it.
+    points = np.array([(0, 0, 0), (0, 1, 0), (1, 0, 0), (-1, 0, 0)], float)
+    triangles = np.array([(0, 2, 1), (0, 1, 3)], np.uint32)
+    mesh = points.reshape(-1), triangles.reshape(-1), np.tile((0.0, 0, 1), 4)
+    uv = np.array([(0, 0), (0, 1), (1, 0), (1, 0)], float).reshape(-1)
+    p, corners, n, uvs, uvs2, t = meshes.with_tangents(mesh, (uv, None, None), 0)
+    assert len(p) == 6 * 3 and uvs2 is None and len(n) == len(p)  # the edge's two ends stand twice
+    p, t = p.reshape(-1, 3)[corners], t.reshape(-1, 4)[corners]
+    assert np.allclose(t[:3], (1, 0, 0, 1)) and np.allclose(t[3:], (-1, 0, 0, -1))
+    assert np.allclose(p.reshape(2, 3, 3), points[triangles])
+    # A flat mesh, and one whose image is a point.
+    p, corners, n, uvs, _, t = meshes.with_tangents((mesh[0], mesh[1], np.zeros(0)), (np.zeros(8), None, None), 0)
+    t = t.reshape(-1, 4)
+    assert not n.size and len(t) == 6 and np.allclose(np.linalg.norm(t[:, :3], axis=1), 1) and np.allclose(t[:, 2], 0)
+
+
+def test_the_mean_light_of_an_image():
+    p = np.zeros((1, 2, 4), np.uint8)
+    p[0, 0], p[0, 1] = (255, 0, 0, 255), (0, 0, 255, 51)
+    assert np.allclose(mean_light(p, False), (.5, 0, .5))
+    assert np.allclose(mean_light(p, True), (.5, 0, .1))
+
+
+def test_a_scene_with_images_builds():
+    class Shown(P.Scene):
+        def construct(self):
+            t = P.ValueTracker(0)
+            wood = P.ImagePaint(picture(), repeat=3, offset=(t.get_value(), 0))
+            self.add(P.Box(color=wood, roughness=wood, normal=P.ImagePaint(picture(), strength=.5), occlusion=wood))
+            self.add(P.ParametricSurface(lambda u, v: (u, v, u * v), color=P.ImagePaint(picture()), normal=P.ImagePaint(picture())))
+            self.add(P.Mesh([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)], uvs=[(0, 0), (1, 0), (0, 1)], color=wood))
+            self.play(t.animate.set_value(1))
+
+    wire = Shown().to_wire()
+    assert wire

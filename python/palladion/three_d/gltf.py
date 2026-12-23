@@ -38,6 +38,19 @@ class GltfError(ValueError):
     """What is wrong with the file, and where in it."""
 
 
+class Image(NamedTuple):
+    """A picture on what a material is worn by."""
+
+    kind: str  # core/nodes.py, SURFACE_MAPS
+    pixels: np.ndarray  # rows from the top, 4 bytes each
+    uv_set: int  # among `Material.uv_sets`
+    place: tuple = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)  # where its square lies in the plane of u and v, v upwards
+    wrap: tuple = ("repeat", "repeat")
+    pixelated: bool = False
+    strength: float = 1.0
+    alpha: bool = False
+
+
 class Material(NamedTuple):
     name: str | None = None
     color: tuple = (1.0, 1.0, 1.0)  # linear
@@ -46,13 +59,17 @@ class Material(NamedTuple):
     roughness: float = 1.0
     emission: tuple = (0.0, 0.0, 0.0)
     double_sided: bool = False
+    images: tuple = ()
+    uv_sets: tuple = ()  # the numbers of the coordinates they lie by
 
 
 class Piece(NamedTuple):
-    """A mesh of one material: positions, three corners a triangle, a normal a position or none, each flat."""
+    """A mesh of one material: positions, three corners a triangle, a normal a position or none, each flat; and what its
+    images lie by, `(uvs, uvs2, tangents)`, each flat or None."""
 
     mesh: tuple
     material: Material
+    skin: tuple = (None, None, None)
 
 
 class Part(NamedTuple):
@@ -108,6 +125,7 @@ class _File:
         self.binary = None
         self.doc = self._document(data)
         self._buffers: dict = {}
+        self._images: dict = {}
         self._meshes: dict = {}
         self._materials: dict = {}
         self.skinned: list = []  # (a node with a mesh on a skeleton, its joints)
@@ -208,6 +226,21 @@ class _File:
     def _finite(x) -> bool:
         return isinstance(x, (int, float)) and not isinstance(x, bool) and abs(x) < 1e30
 
+    def _named(self, uri: str, at: str) -> bytes:
+        """The bytes a uri holds, or those of the file it names."""
+        if uri[:5].lower() == "data:":
+            head, _, body = uri.partition(",")
+            if not head.endswith(";base64"):
+                raise GltfError(f"{at}.uri holds its bytes in a form other than base64")
+            try:
+                return base64.b64decode(body, validate=True)
+            except (binascii.Error, ValueError):
+                raise GltfError(f"{at}.uri is broken base64") from None
+        name = unquote(uri)
+        if ":" in name or name.startswith(("/", "\\")) or "\0" in name:
+            raise GltfError(f"{at} names {name[:80]!r}: a file beside the model is read, no address")
+        return self.fetch(name)
+
     def _buffer(self, i: int, where: str) -> bytes:
         if i in self._buffers:
             return self._buffers[i]
@@ -219,19 +252,8 @@ class _File:
             data = self.binary
         elif not isinstance(uri, str):
             raise GltfError(f"buffers[{i}].uri is not a name")
-        elif uri[:5].lower() == "data:":
-            head, _, body = uri.partition(",")
-            if not head.endswith(";base64"):
-                raise GltfError(f"buffers[{i}].uri holds its bytes in a form other than base64")
-            try:
-                data = base64.b64decode(body, validate=True)
-            except (binascii.Error, ValueError):
-                raise GltfError(f"buffers[{i}].uri is broken base64") from None
         else:
-            name = unquote(uri)
-            if ":" in name or name.startswith(("/", "\\")) or "\0" in name:
-                raise GltfError(f"buffers[{i}] names {name[:80]!r}: a file beside the model is read, no address")
-            data = self.fetch(name)
+            data = self._named(uri, f"buffers[{i}]")
         if len(data) < size:
             raise GltfError(f"buffers[{i}] has {len(data)} of its {size} bytes")
         self._buffers[i] = data = memoryview(data)[:size]
@@ -514,24 +536,34 @@ class _File:
             if any(k.startswith("COLOR_") for k in given):
                 self._lacks("vertex colors", called)
             material = self._material(p.get("material"), at)
-            key = (m, k, i if skin is not None else None, json.dumps(weights))
+            leans = any(image.kind == "normal" for image in material.images)
+            key = (m, k, i if skin is not None else None, json.dumps(weights), material.uv_sets, leans)
             if key not in self._meshes:
-                self._meshes[key] = self._mesh(p, given, mode, at, weights, skin, i, called)
+                self._meshes[key] = self._mesh(p, given, mode, at, weights, skin, i, called, material.uv_sets, leans)
             if (found := self._meshes[key]) is not None:
-                out.append(Piece(found, material))
+                out.append(Piece(found[0], material, found[1]))
         return tuple(out)
 
     def _lacks(self, what: str, where: str) -> None:
         if what not in self.without:
             self._note(self.lacks, what, where)
 
-    def _mesh(self, p: dict, given: dict, mode: int, at: str, weights, skin, i: int, called: str) -> tuple | None:
+    def _mesh(self, p: dict, given: dict, mode: int, at: str, weights, skin, i: int, called: str, uv_sets=(),
+              leans: bool = False) -> tuple | None:
+        """The mesh, and what its images lie by."""
         if "POSITION" not in given:
             return None  # glTF: such a one is not drawn
         points = self.accessor(given["POSITION"], "VEC3", f"{at}.attributes.POSITION")
         normals = self.accessor(given["NORMAL"], "VEC3", f"{at}.attributes.NORMAL") if "NORMAL" in given else None
         if normals is not None and len(normals) != len(points):
             raise GltfError(f"{at}: {len(points)} positions and {len(normals)} normals")
+        rows = [self._texcoord(given, n, len(points), at) for n in uv_sets]
+        rows += [None] * (2 - len(rows))
+        # One that changes its shape has its tangents worked out, as one without any.
+        still = not p.get("targets") and skin is None and normals is not None
+        rows.append(self.accessor(given["TANGENT"], "VEC4", f"{at}.attributes.TANGENT") if leans and still and "TANGENT" in given else None)
+        if rows[2] is not None and len(rows[2]) != len(points):
+            raise GltfError(f"{at}: {len(points)} positions and {len(rows[2])} tangents")
         if p.get("targets"):
             points, normals = self._morphed(p, points, normals, weights, at, called)
         if skin is not None:
@@ -550,12 +582,26 @@ class _File:
         if not used.all():  # one table of positions behind many meshes, each of which takes a few
             faces = (np.cumsum(used) - 1)[faces]
             points, normals = points[used], None if normals is None else normals[used]
+            rows = [None if r is None else r[used] for r in rows]
         if normals is not None:
             normals = _unit_normals(normals, points, faces)
             flat = upright(normals).reshape(-1)
         else:
             flat = np.zeros(0)  # a normal a facet, as glTF has it
-        return upright(points).reshape(-1), faces.astype(np.uint32).reshape(-1), flat
+        if (t := rows[2]) is not None:
+            length = np.linalg.norm(t[:, :3], axis=1, keepdims=True)
+            rows[2] = None if length.min() < 1e-6 else np.column_stack([upright(t[:, :3] / length), np.where(t[:, 3] < 0, -1.0, 1.0)])
+        return (upright(points).reshape(-1), faces.astype(np.uint32).reshape(-1), flat), tuple(
+            None if r is None else r.reshape(-1) for r in rows)
+
+    def _texcoord(self, given: dict, n: int, count: int, at: str) -> np.ndarray:
+        """Set `n` of a mesh's u and v, v turned upwards."""
+        if f"TEXCOORD_{n}" not in given:  # glTF lets a mesh lack what its material's images lie by; there is no place on them
+            return np.zeros((count, 2))
+        uv = self.accessor(given[f"TEXCOORD_{n}"], "VEC2", f"{at}.attributes.TEXCOORD_{n}")
+        if len(uv) != count:
+            raise GltfError(f"{at}: {count} positions and {len(uv)} texture coordinates")
+        return np.column_stack([uv[:, 0], 1 - uv[:, 1]])
 
     def _morphed(self, p, points, normals, weights, at: str, called: str) -> tuple:
         """The shape at the weights the file is saved with."""
@@ -639,9 +685,20 @@ class _File:
         called = name or f"material {i}"
         pbr = self._dict(m, "pbrMetallicRoughness", at)
         ext = self._dict(m, "extensions", at)
-        images = [k for holder in (m, pbr) for k in holder if k.endswith("Texture")]
-        if images:
-            self._lacks("textures", called)
+        mode = m.get("alphaMode", "OPAQUE")
+        if mode not in ("OPAQUE", "MASK", "BLEND"):
+            raise GltfError(f"{at}.alphaMode is {str(mode)[:20]!r}")
+        images, uv_sets = [], []
+        bare = "textures" in self.without
+        for holder, slot, kind in ((pbr, "baseColorTexture", "color"), (pbr, "metallicRoughnessTexture", "metal_rough"),
+                                   (m, "normalTexture", "normal"), (m, "occlusionTexture", "occlusion"),
+                                   (m, "emissiveTexture", "emission")):
+            if not bare and slot in holder:
+                image = self._image(self._dict(holder, slot, at), kind, f"{at}.{slot}", uv_sets, called)
+                if image is not None:
+                    images.append(image._replace(alpha=kind == "color" and mode == "BLEND"))
+        if mode == "MASK" and "baseColorTexture" in pbr and not bare:
+            self._lacks("cut-out textures", called)
         for x in ext:
             if not isinstance(ext[x], dict):
                 raise GltfError(f"{at}.extensions.{x} is not an object")
@@ -661,25 +718,81 @@ class _File:
             elif kind == "pbrSpecularGlossiness":
                 self._lacks("specular-glossiness materials", called)
         color = self._numbers(pbr, "baseColorFactor", 4, (1, 1, 1, 1), at)
-        mode = m.get("alphaMode", "OPAQUE")
-        if mode not in ("OPAQUE", "MASK", "BLEND"):
-            raise GltfError(f"{at}.alphaMode is {str(mode)[:20]!r}")
         alpha = 1.0
         if mode == "BLEND":
             alpha = color[3]
-        elif mode == "MASK" and not images:  # with an image it is the image that cuts it out
+        elif mode == "MASK" and "baseColorTexture" not in pbr:  # with an image it is the image that cuts it out
             alpha = float(color[3] >= self._number(m, "alphaCutoff", 0.5, at))
-        # A factor of 1 with an image means "as the image has it", which is mostly no metal and no light.
-        metal = 0.0 if "metallicRoughnessTexture" in pbr else self._number(pbr, "metallicFactor", 1.0, at)
-        light = (0.0, 0.0, 0.0) if "emissiveTexture" in m else self._numbers(m, "emissiveFactor", 3, (0, 0, 0), at)
+        # Without its image a factor of 1 means "as the image has it", which is mostly no metal and no light.
+        worn = {image.kind for image in images}
+        metal = 0.0 if "metallicRoughnessTexture" in pbr and "metal_rough" not in worn else self._number(pbr, "metallicFactor", 1.0, at)
+        light = (0.0, 0.0, 0.0) if "emissiveTexture" in m and "emission" not in worn else self._numbers(m, "emissiveFactor", 3, (0, 0, 0), at)
         strength = self._number(self._dict(ext, "KHR_materials_emissive_strength", at), "emissiveStrength", 1.0, at)
         held = lambda v: min(max(v, 0.0), 1.0)  # noqa: E731
         out = Material(name, tuple(map(held, color[:3])), held(alpha), held(metal),
                        held(self._number(pbr, "roughnessFactor", 1.0, at)),
                        tuple(max(0.0, c * strength) for c in light),
-                       m.get("doubleSided") is True)
+                       m.get("doubleSided") is True, tuple(images), tuple(uv_sets))
         self._materials[key] = out
         return out
+
+    def _image(self, use: dict, kind: str, at: str, uv_sets: list, called: str) -> Image | None:
+        """What a material's texture puts on it; None for one that is not read, which `lacks` then names."""
+        t = self._entry("textures", use.get("index"), at)
+        ext = self._dict(t, "extensions", at)
+        source = next((ext[x].get("source") for x in ("EXT_texture_webp", "EXT_texture_avif") if isinstance(ext.get(x), dict)),
+                      t.get("source"))
+        if source is None:
+            self._lacks("KTX2 textures", called)
+            return None
+        move = self._dict(self._dict(use, "extensions", at), "KHR_texture_transform", at)
+        number = move.get("texCoord", use.get("texCoord", 0))
+        if not isinstance(number, int) or isinstance(number, bool) or number < 0:
+            raise GltfError(f"{at}.texCoord is {str(number)[:20]!r}")
+        if number not in uv_sets:
+            if len(uv_sets) == 2:
+                self._lacks("a third set of texture coordinates", called)
+                return None
+            uv_sets.append(number)
+        # The file's place on the image, from its upper left, is offset + turned (scale (u, v)), v downwards.
+        x, y = self._numbers(move, "offset", 2, (0, 0), at)
+        a, (w, h) = self._number(move, "rotation", 0.0, at), self._numbers(move, "scale", 2, (1, 1), at)
+        c, s = math.cos(a), math.sin(a)
+        m = np.array([[c * w, -s * h, s * h + x], [s * w, c * h, 1 - c * h - y], [0, 0, 1]])
+        flat = abs(np.linalg.det(m)) < 1e-12
+        back = np.linalg.inv(m) if not flat else np.identity(3)
+        k = self._entry("samplers", t["sampler"], at) if t.get("sampler") is not None else {}
+        wraps = {10497: "repeat", 33071: "pad", 33648: "reflect"}
+        wrap = tuple(wraps.get(k.get(name, 10497)) for name in ("wrapS", "wrapT"))
+        if None in wrap:
+            raise GltfError(f"{at}: its sampler repeats in a way glTF does not have")
+        strength = self._number(use, {"normal": "scale", "occlusion": "strength"}.get(kind, "none"), 1.0, at)
+        if kind == "normal" and strength < 0 or kind == "occlusion" and not 0 <= strength <= 1:
+            raise GltfError(f"{at} has a strength of {strength:g}")
+        return Image(kind, self._pixels(source, at), uv_sets.index(number),
+                     tuple(float(v) for v in (back[0, 0], back[1, 0], back[0, 1], back[1, 1], back[0, 2], back[1, 2])),
+                     wrap, k.get("magFilter") == 9728, strength if kind in ("normal", "occlusion") else 1.0)
+
+    def _pixels(self, i, where: str) -> np.ndarray:
+        from palladion.shader.source import decoded
+
+        image = self._entry("images", i, where)
+        at = f"images[{i}]"
+        if i in self._images:
+            return self._images[i]
+        if image.get("bufferView") is not None:
+            v = self._entry("bufferViews", image["bufferView"], at)
+            size = self._whole(v, "byteLength", at)
+            data = self._table(image["bufferView"], 0, size, 1, np.uint8, at).tobytes()
+        elif isinstance(image.get("uri"), str):
+            data = self._named(image["uri"], at)
+        else:
+            raise GltfError(f"{at} has neither bytes nor a file")
+        try:
+            self._images[i] = found = decoded(bytes(data), at)
+        except ValueError as e:
+            raise GltfError(str(e)) from None
+        return found
 
 
 # In which order glTF's numbers are the scene's, and their signs.

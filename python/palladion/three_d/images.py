@@ -39,8 +39,8 @@ class ImagePaint:
     def __init__(self, image, *, repeat=1, offset=(0, 0), angle=0, spread=None, pixelated: bool = False, strength: float = 1.0):
         self.pixels = _pixels(image, call_site()[0])
         self.name = str(image) if isinstance(image, (str, os.PathLike)) else "an array"
-        self.repeat = tuple(repeat) if isinstance(repeat, (tuple, list)) else (repeat, repeat)
-        self.offset, self.angle = tuple(offset), angle
+        self.repeat = tuple(map(fold, repeat if isinstance(repeat, (tuple, list)) else (repeat, repeat)))
+        self.offset, self.angle = tuple(map(fold, offset)), fold(angle)
         if len(self.repeat) != 2 or len(self.offset) != 2:
             _refuse(f"ImagePaint(repeat={repeat!r}, offset={offset!r})", "Give one number or two, across and up.")
         for r in self.repeat:
