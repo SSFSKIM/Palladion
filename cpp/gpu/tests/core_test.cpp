@@ -3233,8 +3233,8 @@ TEST(Device, AResidentTextureWithNoTableEntryLeftIsRefusedAndGivesItsMemoryBack)
 
 // What an owner lets go of is never freed on the thread that lets it go, at an idle point or not (gpu.h, "Release"): it
 // is queued, and the reclaim step frees it with no lock of the layer's held (a freeing driver call is made outside the
-// device's lock). On a device with no reclaim thread nothing frees it but Device::reclaim: a product's memory, a
-// range's, a texture's, a surface's planes.
+// device's lock). On a device with no reclaim thread nothing frees it but Device::reclaim: a texture's
+// memory, a surface's planes, and a product's or a range's once its budget has no room for what it keeps.
 TEST(Device, AnOwnersDropAtAnIdlePointFreesNothingOnItsThread) {
     Fixture f;  // no reclaim thread
     const uint64_t before = f.t->liveAllocations();
@@ -3254,8 +3254,15 @@ TEST(Device, AnOwnersDropAtAnIdlePointFreesNothingOnItsThread) {
     uint64_t frees = 0;
     for (uint64_t v : in.backendFrees) frees += v;
     EXPECT_EQ(frees, 0u) << "an idle owner's drop made a backend free on the dropping thread";
-    EXPECT_EQ(f.d().outstanding().pendingFrees, made) << "the dropped objects are not queued for the step";
-    EXPECT_EQ(f.d().outstanding().spareRanges, 0u) << "a range let go at an idle point was kept, not returned";
+    EXPECT_EQ(f.d().outstanding().pendingFrees, made - 2) << "the dropped objects are not queued for the step";
+    EXPECT_EQ(f.d().outstanding().spareRanges, 2u) << "what a range and a product let go at an idle point was not kept";
+    ASSERT_TRUE(f.d().reclaim().allowed);
+    EXPECT_EQ(f.t->liveAllocations(), before + 2) << "what is kept went with nothing to end its keeping";
+    for (Budget* b : {&f.d().residentBudget(), &f.d().derivedBudget()}) {
+        const uint64_t limit = b->limit();
+        b->setLimit(1), b->setLimit(limit);
+    }
+    EXPECT_EQ(f.d().outstanding().spareRanges, 0u);
     // The owner's call frees them: counted by kind, and as frees made off a reclaim thread.
     ASSERT_TRUE(f.d().reclaim().allowed);
     in = detail::instruments();
@@ -3295,7 +3302,7 @@ TEST(Device, AnOwnersDropAtAnIdlePointFreesNothingOnItsThread) {
 // step (the drop takes the device's lock for its own bookkeeping and wakes the reclaim thread, nothing more).
 TEST(Device, TheReclaimThreadFreesWhatAnIdleOwnerDrops) {
     DeviceOptions o;
-    o.reclaimIdleMs = 0;
+    o.reclaimIdleMs = o.reclaimKeptMs = 0;
     Fixture f(DeviceClass::VulkanCore, o, /*reclaimThread=*/true);
     const uint64_t before = f.t->liveAllocations();
     detail::resetInstruments();
@@ -3373,18 +3380,20 @@ TEST(Device, ADropUnderADeviceWaitIsFreedAtOnceByTheReclaimThread) {
     EXPECT_EQ(retry->state(), RangeState::Allocated) << retry->refusal();
 }
 
-// A range let go under a wait on the device strands no waiter. A plain range let go with a frame in flight is kept for
-// reuse, but not while such a wait stands: it is retired, and the reclaim thread frees it at once, with the frame still
-// in flight and the idle time a minute away. The waiter is on another root, which the drop credits nothing, and asks
-// nothing meanwhile: only the free can call it, and its one retry fits.
+// A range let go under a wait on the device strands no waiter. A plain range let go is kept for reuse, but not while
+// such a wait stands: it is retired, and the reclaim thread frees it at once, with a frame still in flight, or with none
+// and the idle time and the time memory is kept minutes away. The waiter is on another root, which the drop credits
+// nothing, and asks nothing meanwhile: only the free can call it, and its one retry fits.
 TEST(Device, ARangeLetGoUnderADeviceWaitIsGivenUpAtOnce) {
+    for (const bool idle : {false, true}) {
+    SCOPED_TRACE(idle ? "no frame in flight" : "a frame in flight");
     DeviceOptions o;
     o.reclaimIdleMs = 60000;
     Fixture f(DeviceClass::VulkanCore, o, /*reclaimThread=*/true);
     Budget& waiting = f.d().derivedBudget();
     auto range = f.d().allocate(f.d().residentBudget(), 16 * KiB, "range");
     ASSERT_EQ(range->state(), RangeState::Allocated) << range->refusal();
-    auto frame = f.admit();
+    const auto frame = idle ? nullptr : f.admit();
     f.t->capMemory(f.t->liveBytes());
     auto first = f.d().allocate(waiting, 8 * KiB, "r");
     ASSERT_TRUE(first->refused().waits()) << first->refusal();
@@ -3409,7 +3418,8 @@ TEST(Device, ARangeLetGoUnderADeviceWaitIsGivenUpAtOnce) {
     auto retry = f.d().allocate(waiting, 8 * KiB, "r", gated->refused().lineage());
     EXPECT_EQ(retry->state(), RangeState::Allocated) << retry->refusal();
     EXPECT_EQ(f.t->liveAllocations(), live) << "the range gone, the retry's made";
-    frame->release();
+    if (frame) frame->release();
+    }
 }
 
 // The backend's allocations are counted by what they are for: a product's component, a resident range and a resident
@@ -6978,6 +6988,7 @@ TEST(Room, AFrameTicketThatOutlivesItsFrameIsRefusedByWhenRoom) {
 TEST(Room, EachNeverTextSaysWhyTheAnswerIsFinal) {
     DeviceOptions o;
     o.budgets.resident = 64 * KiB, o.budgets.derived = 1 * MiB;
+    o.reclaimKeptMs = 0;  // what the case lets go leaves the device at its reclaim
     Fixture f(DeviceClass::VulkanCore, o);
     Budget& rb = f.d().residentBudget();
     // Larger than a budget can ever hold.
@@ -12834,6 +12845,69 @@ TEST(Device, ALoopThatUploadsBesideAFullBudgetKeepsItsStagingBuffer) {
         ASSERT_TRUE(f.d().reclaim());
     }
     EXPECT_EQ(detail::instruments().backendAllocs[size_t(detail::MemKind::Staging)], 8u);
+    frame->release();
+}
+
+// A loop that lets its range go between two frames, with none in flight (its host was late, or it has one frame at a
+// time), finds the memory again. What an owner let go so and nobody took goes once the device has had nothing to do for
+// as long as memory is kept, under the floor of the idle trim too and long before its time.
+TEST(Device, ARangeLetGoBetweenFramesServesTheNextUntilAPauseEndsIt) {
+    const auto resident = [](const uint64_t (&by)[detail::kMemKinds]) { return by[size_t(detail::MemKind::Resident)]; };
+    {
+        Fixture f;
+        detail::resetInstruments();
+        for (int i = 0; i < 20; ++i) {
+            auto frame = f.admit(256);
+            auto range = f.d().allocate(f.d().residentBudget(), 8 * KiB, "mesh");
+            ASSERT_EQ(range->state(), RangeState::Allocated) << range->refusal();
+            frame->release(), frame.reset();
+            range.reset();
+            EXPECT_EQ(f.d().outstanding().spareRanges, 1u);
+            EXPECT_TRUE(f.d().reclaim());
+        }
+        EXPECT_EQ(resident(detail::instruments().backendAllocs), 1u);
+        EXPECT_EQ(resident(detail::instruments().backendFrees), 0u);
+    }
+    DeviceOptions o;
+    o.reclaimKeptMs = 300, o.reclaimIdleMs = 3'600'000;
+    Fixture f(DeviceClass::VulkanCore, o, /*reclaimThread=*/true);
+    const uint64_t before = f.t->liveAllocations();
+    f.d().allocate(f.d().residentBudget(), 8 * KiB, "scene").reset();
+    EXPECT_TRUE(within10s([&] { return f.t->liveAllocations() == before; })) << "kept through a pause";
+}
+
+// An upload that finds no staging idle makes one while an earlier upload's comes back. The pool then holds both, since
+// both were wanted at once, and the next time as many are wanted none is made.
+TEST(Device, StagingThatComesBackWhileAnotherIsMadeStays) {
+    using detail::Core;
+    constexpr uint64_t kEach = 4 * MiB, kFew = 5;  // past the floor of 16 MiB
+    DeviceOptions o;
+    o.budgets.resident = 256 * MiB, o.reclaimThread = false;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto& core = detail::coreOf(f.d());
+    Budget& b = f.d().residentBudget();
+    auto frame = f.admit(256);
+    std::vector<std::shared_ptr<ResidentRange>> ranges;
+    for (uint64_t i = 0; i <= kFew; ++i) ranges.push_back(f.d().allocate(b, kEach, "mesh"));
+    const auto made = [] { return detail::instruments().backendAllocs[size_t(detail::MemKind::Staging)]; };
+    detail::resetInstruments();
+    std::vector<std::unique_ptr<Staged>> staged;
+    for (uint64_t i = 0; i < kFew; ++i) staged.push_back(f.d().stage(ranges[i]));
+    ASSERT_EQ(made(), kFew);
+    core.armPark(Core::ParkPoint::Made);
+    std::unique_ptr<Staged> last;
+    std::thread upload([&] { last = f.d().stage(ranges[kFew]); });
+    const bool parked = core.waitParked(Core::ParkPoint::Made, 5000);
+    staged.front().reset();
+    core.releasePark(Core::ParkPoint::Made);
+    upload.join();
+    ASSERT_TRUE(parked);
+    ASSERT_FALSE(last->bytes().empty()) << last->refusal();
+    EXPECT_TRUE(f.d().reclaim());
+    EXPECT_EQ(detail::instruments().backendFrees[size_t(detail::MemKind::Staging)], 0u) << "made one and freed one";
+    EXPECT_EQ(core.reclaimStats().stagingIdleBytes, kEach);
+    staged.front() = f.d().stage(ranges[0]);
+    EXPECT_EQ(made(), kFew + 1) << "as many uploads as before made staging again";
     frame->release();
 }
 
