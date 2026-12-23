@@ -826,7 +826,8 @@ struct SurfaceAnswer {
 // used() before a frame and after its finish are equal.
 //
 // A steady frame frees nothing and creates nothing: no thread that records, commits, submits or delivers frees device
-// memory or destroys a driver object, and a frame of a shape and sizes the device has served makes none. Nor does a
+// memory or destroys a driver object, and a frame of a shape and sizes the device has served lately makes none (one
+// that uploads makes again what more frames at once used longer ago than DeviceOptions::reclaimKeptMs). Nor does a
 // thread that lets go of what it owns (a range, a texture, a product, a surface, a frame), whether a frame is in flight
 // or not: everything let go goes to a retire list, and the letting-go thread pays for no driver call. A plain resident
 // range is the exception to the list, not to the rule, unless a wait on the device stands or an owner's thread lets it
@@ -835,11 +836,11 @@ struct SurfaceAnswer {
 // flight, or on one of those threads whether a frame is in flight or not (a completion callback's drop, say), it is
 // kept for the next allocation of its size class and kind (Device::allocate; reused, never freed on the thread either),
 // and counts among the kept ranges the reasons below reach; a device's refusal gives them all up at the next step
-// (Room: a kept range is memory that can come back). Only the reclaim step frees, and what it frees depends on what
-// it is. What is retired is asked of the backend at the reclaim thread's next step, with frames in flight or not
-// (nothing reuses it, so waiting gains nothing). The backend frees it then unless a submission still uses it; then
-// it answers with that submission's serial, the entry is asked again once that serial is delivered, and the backend
-// may answer with a later serial still: a delivery makes an entry due to be asked, it does not promise the release.
+// (Room: a kept range is memory that can come back). Only the reclaim step frees, and what it frees depends on what it
+// is. What is retired is asked of the backend at the reclaim thread's next step, with frames in flight or not (nothing
+// reuses it, so waiting gains nothing). The backend frees it then unless a submission still uses it; then it answers
+// with that submission's serial, the entry is asked again once that serial is delivered, and the backend may answer
+// with a later serial still: a delivery makes an entry due to be asked, it does not promise the release.
 // Idle memory (every pool's idle chunks, the idle staging and the kept ranges) is another matter: work that pauses
 // and resumes finds it again, so a step frees it for these reasons only, whether the reclaim thread runs the step or
 // an owner's Device::reclaim does:
