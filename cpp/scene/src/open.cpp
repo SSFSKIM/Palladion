@@ -41,6 +41,10 @@ std::int64_t OpenedScene::duration() const { return impl_->evaluator->duration()
 const ir::Hash& OpenedScene::package_hash() const { return impl_->package->container().package_hash; }
 const OpenStages& OpenedScene::stages() const { return impl_->stages; }
 const OpenCounts& OpenedScene::counts() const { return impl_->counts; }
+// What the arrays counted here point to is about as much again.
+std::size_t OpenedScene::held_bytes() const {
+  return 2 * (impl_->package->held_bytes() + impl_->counts.resident_scene_bytes);
+}
 
 std::vector<ir::Hash> OpenedScene::meshes() const {
   std::vector<ir::Hash> out;

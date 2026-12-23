@@ -1,6 +1,8 @@
 // frame_keys.h.
 #include "frame_keys.h"
 
+#include <unistd.h>
+
 #include <algorithm>
 #include <atomic>
 #include <exception>
@@ -11,6 +13,7 @@
 #include <thread>
 #include <utility>
 
+#include "opened_packages.h"
 #include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/ir/container.h"
 #include "palladion/render/source/package.h"
@@ -20,10 +23,13 @@ namespace palladion::daemon::jobs::detail {
 
 namespace {
 
-std::shared_ptr<const scene::OpenedScene> opened(const std::function<std::shared_ptr<const scene::OpenedScene>(
-                                                     scene::SceneCache&, ir::Diagnostics&)>& open) {
+// Its bound is a thirty-second of the host's memory, from half a gigabyte to four: a film's shots beside a few authors'
+// scenes. A heavy flat scene of 15,000 nodes holds some 200 MB, a lesson's shot some 10.
+scene::SceneCache& scenes() {
   static scene::SceneCache& cache = []() -> scene::SceneCache& {
-    auto& made = *new scene::SceneCache(2);  // never destroyed: a package may be being opened at the process's end
+    const std::size_t memory = std::size_t(sysconf(_SC_PHYS_PAGES)) * std::size_t(sysconf(_SC_PAGESIZE));
+    const std::size_t bytes = std::clamp(memory / 32, std::size_t(512) << 20, std::size_t(4) << 30);
+    auto& made = *new scene::SceneCache(1024, bytes);  // never destroyed: a package may be being opened at the process's end
     // Ahead of the request only where the loop draws the pictures too: elsewhere few builds are followed by a video.
     if (ipc::frame_path_from_env() == ipc::FramePath::Loop)
       opened_packages().ahead([&made](const std::shared_ptr<const eval::OpenedPackage>& next) {
@@ -32,9 +38,12 @@ std::shared_ptr<const scene::OpenedScene> opened(const std::function<std::shared
       });
     return made;
   }();
-  ir::Diagnostics d;
-  std::shared_ptr<const scene::OpenedScene> scene = open(cache, d);
-  if (scene) return scene;
+  return cache;
+}
+
+std::shared_ptr<const scene::OpenedScene> opened(const std::shared_ptr<const eval::OpenedPackage>& package, ir::Diagnostics& d) {
+  if (package)
+    if (auto scene = scenes().open(package, d)) return scene;
   std::string why = "the package's scene cannot be opened";
   for (const ir::Diagnostic& i : d.items()) why += "\n" + i.to_json();
   throw JobError(why);
@@ -43,17 +52,18 @@ std::shared_ptr<const scene::OpenedScene> opened(const std::function<std::shared
 }  // namespace
 
 std::shared_ptr<const scene::OpenedScene> opened_scene(const dl::PackageFrames& package) {
-  return opened([&](scene::SceneCache& cache, ir::Diagnostics& d) { return cache.open(package.package(), d); });
+  ir::Diagnostics d;
+  return opened(package.package(), d);
 }
 
 std::shared_ptr<const scene::OpenedScene> opened_scene(const PackageFile& file) {
-  std::string error;
-  const std::optional<std::vector<std::uint8_t>> bytes = ir::read_file(file.path, error);
-  if (!bytes) throw JobError(file.path.string() + ": " + error);
-  auto scene = opened([&](scene::SceneCache& cache, ir::Diagnostics& d) { return cache.open(*bytes, d); });
-  if (scene->package_hash() != file.hash)
+  // By the plan's hash: no file is read, and none need be there any more.
+  if (auto open = scenes().find(file.hash)) return open;
+  ir::Diagnostics d;
+  const std::shared_ptr<const eval::OpenedPackage> package = opened_packages().open(file.path, d);
+  if (package && package->container().package_hash != file.hash)
     throw JobError("the package at " + file.path.string() + " is another one than its video was planned from");
-  return scene;
+  return opened(package, d);
 }
 
 Shown shown_by(const scene::FrameDescription& d) {

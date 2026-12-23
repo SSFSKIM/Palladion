@@ -1,5 +1,6 @@
 #include "palladion/scene/scene_cache.h"
 
+#include <algorithm>
 #include <chrono>
 #include <vector>
 
@@ -18,13 +19,15 @@ ir::Hash key_of(const ir::Hash& package, const OpenOptions& options) {
 
 }  // namespace
 
-SceneCache::SceneCache(std::size_t entries)
+SceneCache::SceneCache(std::size_t entries, std::size_t bytes)
     : SceneCache(entries, [](std::span<const std::uint8_t> bytes, ir::Diagnostics& diagnostics,
                              const OpenOptions& options) {
         auto package = eval::OpenedPackage::open(std::vector<std::uint8_t>(bytes.begin(), bytes.end()), diagnostics,
                                                  eval::OpenedPackage::Bytes::Known);
         return package ? OpenedScene::open(std::move(package), diagnostics, options) : nullptr;
-      }) {}
+      }) {
+  bytes_ = bytes;
+}
 SceneCache::SceneCache(std::size_t entries, Opener opener) : SceneCache(entries, std::move(opener), {}) {}
 SceneCache::SceneCache(std::size_t entries, Opener opener, std::function<void()> published)
     : bound_(entries), opener_(std::move(opener)), published_(std::move(published)) {}
@@ -103,6 +106,7 @@ std::shared_ptr<const OpenedScene> SceneCache::lookup_or_open(
   // section, so no clear() or eviction falls between them: a caller after a clear never joins an
   // opening whose scene the clear dropped. Whatever happens, the opening ends before this returns
   // or throws, and its waiters are woken outside the lock.
+  std::vector<std::shared_ptr<const OpenedScene>> gone;
   std::shared_ptr<const OpenedScene> made;
   ir::Diagnostics own;
   std::shared_ptr<Opening> mine;
@@ -119,11 +123,7 @@ std::shared_ptr<const OpenedScene> SceneCache::lookup_or_open(
           throw;
         }
         ++counts_.opened;
-        while (entries_.size() > bound_ && !lru_.empty()) {
-          entries_.erase(lru_.back());
-          lru_.pop_back();
-          ++counts_.evicted;
-        }
+        gone = evict();
       }
       mine = end_opening(key);
     }
@@ -141,6 +141,33 @@ std::shared_ptr<const OpenedScene> SceneCache::lookup_or_open(
   }
   wake(*mine, made, std::move(own), nullptr);
   return made;
+}
+
+std::shared_ptr<const OpenedScene> SceneCache::find(const ir::Hash& package, const OpenOptions& options) {
+  if (options.carry_off || options.unknown_read >= 0) return nullptr;
+  std::lock_guard lock(mutex_);
+  const auto it = entries_.find(key_of(package, options));
+  if (it == entries_.end()) return nullptr;
+  ++counts_.hits;
+  lru_.splice(lru_.begin(), lru_, it->second.at);
+  return it->second.scene;
+}
+
+std::vector<std::shared_ptr<const OpenedScene>> SceneCache::evict() {
+  std::vector<std::shared_ptr<const OpenedScene>> gone;
+  std::size_t bytes = 0;
+  for (const auto& [key, e] : entries_) bytes += e.scene->held_bytes();
+  for (auto at = lru_.end(); at != lru_.begin() && (entries_.size() > bound_ || bytes > bytes_);) {
+    --at;
+    const auto it = entries_.find(*at);
+    if (it->second.scene.use_count() > 1) continue;
+    bytes -= std::min(bytes, it->second.scene->held_bytes());
+    gone.push_back(std::move(it->second.scene));
+    entries_.erase(it);
+    at = lru_.erase(at);
+    ++counts_.evicted;
+  }
+  return gone;
 }
 
 std::shared_ptr<SceneCache::Opening> SceneCache::end_opening(const ir::Hash& key) {
@@ -173,6 +200,7 @@ SceneCacheCounts SceneCache::counts() const {
   std::lock_guard lock(mutex_);
   SceneCacheCounts c = counts_;
   c.entries = entries_.size();
+  for (const auto& [key, e] : entries_) c.bytes += e.scene->held_bytes();
   return c;
 }
 
