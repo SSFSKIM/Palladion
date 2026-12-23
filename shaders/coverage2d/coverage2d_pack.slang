@@ -108,9 +108,9 @@ void packLayer(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     if (sKind != LAYER_FULL) return;
     const uint4 span = most - least;
     if (lane == 0u) *(uint4*)to = uint4(narrow(least), narrow(span));
-    const float4 scale = 255.0f / float4(max(span, 1u));
+    const uint4 of = max(span, 1u);
     for (uint i = lane; i < kCells; i += kLanes) {
-        const uint4 v = uint4(float4(wide(sCells[i]) - least) * scale + 0.5f);
+        const uint4 v = ((wide(sCells[i]) - least) * 510u + of) / (2u * of);
         to[4u + i] = v.x | (v.y << 8) | (v.z << 16) | (v.w << 24);
     }
 }

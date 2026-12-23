@@ -141,7 +141,7 @@ Cost price(Kernel k, gpu::DeviceClass device_class) {
     case LayTiles: return cost(8'000, 0, {{kFrontTiles, 10'000}});
     case Edged: {
       Cost c = cost(16'000, 0, {{kFrontTiles, 60'000}});
-      c.dispatches = 2 * V_KINDS + 3;
+      c.dispatches = 2 * V_KINDS + 4;
       return c;
     }
     default: break;
