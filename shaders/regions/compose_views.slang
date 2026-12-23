@@ -56,6 +56,7 @@ void add(uint2 xy, StepRef ref, out float4 ow, out float4 s, out uint4 raw) {
 void compose<let single : bool>(uint3 tid) {
     bool first = (g.flags & FIRST) != 0u, last = (g.flags & LAST) != 0u;
     uint2 xy = (g.lo / 8u) * 8u + tid.xy;
+    if (any(xy >= (g.extent + 7u) / 8u * 8u)) return;  // of a group of 16x16, past the last tile's own padding
     // As in compose.slang, padding belongs to the rectangle of the nearest pixel inside the frame.
     uint2 owner = min(xy, g.extent - 1u);
     if (any(owner < g.lo) || any(owner >= g.hi)) return;
@@ -135,3 +136,13 @@ void csCompositeViews(uint3 tid : SV_DispatchThreadID) { compose<false>(tid); }
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csSingleRunViews(uint3 tid : SV_DispatchThreadID) { compose<true>(tid); }
+
+// For Vulkan (composite.cpp's kWideGroup): an L4 takes about 3 ns to start a group, whatever it does, so a kernel over a
+// whole picture starts a quarter as many.
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csCompositeViews16(uint3 tid : SV_DispatchThreadID) { compose<false>(tid); }
+
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csSingleRunViews16(uint3 tid : SV_DispatchThreadID) { compose<true>(tid); }

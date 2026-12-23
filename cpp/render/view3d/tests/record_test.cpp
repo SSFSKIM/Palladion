@@ -511,7 +511,7 @@ TEST(View3dRecord, TheOpaqueResolveStartsAThreadAPixelOnVulkanAlone) {
   const auto built = r.freeze();
   using Group = std::array<U, 3>;
   const std::tuple<gpu::DeviceClass, Group, Group> cases[] = {
-      {gpu::DeviceClass::VulkanCore, {abi::kPixelsSide, abi::kPixelsSide, 1}, {abi::kPixelsSide, abi::kPixelsSide, 1}},
+      {gpu::DeviceClass::VulkanCore, {abi::pixels_side(true), abi::pixels_side(true), 1}, {8, 8, 1}},
       {gpu::DeviceClass::AppleTile, {32, 1, 1}, {32, 1, 1}}};
   for (const auto& [cls, whole, tiles] : cases) {
     const std::string id = view_implementation(cls, CountLinks::Granted);
