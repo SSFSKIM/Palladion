@@ -138,7 +138,7 @@ void register_surfaces_kind(Registry& r) {
                       "", false}, &error));
   NodeKind k;
   k.id = kSurfaces;
-  k.stage = Stage::Sample;
+  k.stage = Stage::Data;
   k.inputs = view->inputs;
   k.params = view->params;
   Raster raster;
