@@ -1,6 +1,6 @@
 # Kept layers: draw a layer once, read it while it moves
 
-> **Parent:** the 2D function, `2026-12-22-c12-n5-2d-function-design.md` (`C12`, `N5`). Status: **being built** (the advisor's go, 2026-12-23; the owner gets the clips and can overrule). The reading and the making are measured on a GPU; the draw in a frame and the plan's rule are open.
+> **Parent:** the 2D function, `2026-12-22-c12-n5-2d-function-design.md` (`C12`, `N5`). Status: **being built** (the advisor's go, 2026-12-23; the owner gets the clips and can overrule). The reading and the making are measured on a GPU, the draw in a frame is built; the plan's rule is open.
 
 ## What it is for
 
@@ -89,15 +89,16 @@ A frame drawn alone, in a shard or in a preview takes the same path to the same 
 
 **9. In the scene a kept layer is a picture without a blur** (proposed). `scene::SoftPicture` already names a content in its own space, whatever its place, and a draw painted by one (`GeometryRef::Kind::Whole`) already lies in paint order with an opacity and a blend. With `sigma` 0 it is a layer; the same content with a `sigma` is that layer out of focus. So `C4`'s layers, and a camera over a still drawing, need no new kind of draw.
 
-## The draw in a frame, as it is to be built (provisional)
+## The draw in a frame, as built
 
-- **Scene.** `PictureUse` gets a word that says this picture is kept, set by whoever knows for how long the content holds, and in the step's hash. Without it a picture with `sigma` 0 is drawn on the frame's own pixels, as today: that is the exact form of the same draw.
-- **Paint.** A kind of its own, `PAINT_LAYER`, one draw a layer. Its place in the paint table: what the cell's coordinates gain by a pixel along x and along y, where pixel 0 lies, and the grid of the parts in view; for each part its first tile, its size and which product it is. The parts split the plane, so a pixel's middle lies in one of them. Only a map that slides, turns, mirrors or scales evenly is read so; any other is drawn exactly.
-- **Addresses.** The overlay's kind gets a list port of `engine.layer2d` products. A small pass before the others writes their addresses into scratch, whose own address the kernels are pushed. When N3's `PassTemplate::table` is there, that replaces the pass.
-- **Who lists them.** The products' names depend on the output's size, so the caller of `build_today` gives them by step. `coverage2d` computes them from the step by the same function that lays out the paint.
-- **Kernels.** Tiles where every entry is a layer are a list of their own, drawn by the timed kernel: from the front, and no further than the first opaque tile. A layer in any other tile is a paint among the others.
-- **The CPU** packs its own cells into the same words, so that the test's oracle reads a layer by the same rule.
-- **Checked by** the 14 layers as one step: against `pld-n5-layers`' CPU frames, a frame drawn alone against the same one in a sequence byte by byte, and the time against the trial's 0.52 ms.
+- **Scene.** `scene::PictureUse::kept`: above zero, the draw's picture is kept, and this is the size it rests at. It is in the step's hash. A picture without a blur and without it is drawn on the frame's own pixels: the exact form of the same draw, and what a renderer that keeps none does with both.
+- **Who reads what.** `step_layers` (`layer_view.h`), a function of the package, the frame and its size alone, says for each kept draw whether it can be read from its layer, at how many cells a unit, and which parts the frame sees. A draw that is sheared, turned and squashed at once, or over 3D is drawn on the frame's own pixels.
+- **Cells along x and along y are counted apart**, each by the ladder, so a layer that is squashed or stretched has 2 to 2.83 cells a pixel both ways. A turned layer has the same number along both.
+- **Nodes.** `engine.layer2d` (the content's hash, the two numbers of cells, the part) makes a part. `engine.overlay2d` has a list port `layers`, in `step_layers`' order; the caller of `build_today` fills it. The front member and the records member read them the same way.
+- **Paint.** `PAINT_LAYER`, one draw a layer. Its place lies among the paint table's words: what the cell's coordinates gain by a pixel along x and y, where pixel 0 lies, and the parts in view, each with its first tile, its size and its place in the port.
+- **Addresses.** One small pass before the others writes the products' addresses into scratch. N3's `PassTemplate::table` is to replace it.
+- **Tiles that hold layers alone** are a list of their own, whose kernel goes from the front and stops at the first opaque one. Laid that way in binary32, a pixel is not bit for bit what the other tiles' order gives, so the CPU does the same for the same tiles (`lay_front_first`), and where a group or another draw is in a tile a layer is one more paint.
+- **The CPU** packs its own cells into the same words, so frames of both are compared word for word (`layers_test.cpp`, `pld-n5-compose`). `pld-n5-layer-frames` runs whole frames with their products kept as a render keeps them.
 
 ## Open, and what settles it
 
@@ -111,6 +112,6 @@ A frame drawn alone, in a shard or in a preview takes the same path to the same 
 
 ## Order of building
 
-1. The node that makes a picture on the GPU, compared cell by cell with the CPU's.
-2. The kept layer as a draw, and the kernel for tiles that hold nothing else.
+1. The node that makes a picture on the GPU, compared cell by cell with the CPU's. (Built.)
+2. The kept layer as a draw, and the kernel for tiles that hold nothing else. (Built.)
 3. The rule in the plan, with `C4`'s layers.
