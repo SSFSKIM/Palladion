@@ -4,7 +4,8 @@
 // sun with its width; so even with no shadow its pictures are not engine.view3d's to the bit, and it is a kind of its own.
 //
 //   inputs   the scene's surfaces given as a formula, as engine.view3d has them; engine.surfaces' product for the same view
-//            and step; the products that hold lamps' shares, in order, or none
+//            and step; the products that hold lamps' shares, in order, or none; and how much of the light from all round
+//            arrives (cpp/render/sky), or nothing, where nothing is in its way
 //   params   engine.view3d's
 //   product  engine.view3d's, in the same forms, so whatever reads a stored view reads this one
 //
@@ -27,6 +28,12 @@ inline constexpr char kLit[] = "engine.lit3d";
 ///   rest   words    the other surfaces', by Surface::index
 inline constexpr char kLampSharesForm[] = "lamp_shares.v1";
 enum LampSharesComponent : std::uint32_t { LampSharesLight, LampSharesRest };
+/// How much of the light from all round arrives (cpp/render/sky; shaders/sky/parts.slang): four halves a surface, of the
+/// light from overhead, from the horizon and from the ground, and of a fill's.
+///   light  RGBA16Float  a pixel's first surface; where it shows nothing, nothing
+///   rest   8 bytes      the other surfaces', by Surface::index
+inline constexpr char kAroundForm[] = "around.v1";
+enum AroundComponent : std::uint32_t { AroundLightPart, AroundRest };
 inline constexpr std::uint32_t kNodeLamps = 3, kMostNodes = 3;  // lamps a node, nodes a frame
 /// arrives.slang's.
 struct LampShares {

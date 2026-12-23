@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "palladion/render/exprnodes/layout.h"
@@ -44,6 +45,15 @@ SurfaceCamera surface_camera(const scene::CameraStep&, std::uint32_t width, std:
 // The raster's depth at such a depth d: x + y / d in perspective, x + y * d else.
 std::array<float, 2> raster_depth(const scene::CameraStep&);
 
+// The light from all round at a step, pre-exposed: lit.slang's. The fourth of each is 0.
+struct AroundLight {
+  float overhead[4], horizon[4], ground[4], fill[4];
+};
+static_assert(sizeof(AroundLight) == 64);
+// Why engine.view3d, which gives a surface the same light from all sides whatever stands in its way, does not draw this
+// scene's, or "": a sky with a direction, or a fill, needs engine.lit3d.
+std::string directed_light(const scene::Scene3&);
+
 struct DrawRecord {
   float mvp[16];
   float model[16];
@@ -71,6 +81,8 @@ struct PreparedView {
   // One a step; and one more, with the mean of the steps' light, where nothing but light changes and it only dims
   // (scene::only_dims): engine.view3d's step selector then takes steps3d as well.
   std::vector<StepUniforms> steps;
+  // As many where the frame says how much light arrives from all round (scene::Around), else none.
+  std::vector<AroundLight> around;
   // Per entry of `steps`: every mesh and card draw, every card's depth plane, each visible glyph's map, then the colours of the
   // surfaces coloured by value, each list once.
   std::uint32_t record_count = 0;

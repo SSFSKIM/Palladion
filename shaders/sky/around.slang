@@ -24,7 +24,7 @@ typedef DescriptorHandle<RaytracingAccelerationStructure> CastScene;
 
 struct SkyPoint {
     float3 way;     // about a normal along z
-    float2 pixel;   // where in the pixel the ray leaves, from its middle
+    float x, y;     // where in the pixel the ray leaves, from its middle
     float pad0, pad1, pad2;
 };
 struct KeyPlace {
@@ -32,7 +32,7 @@ struct KeyPlace {
     float3 from;      // the camera's origin, in the frame's space
     float pad;
     float4 ahead;     // xyz: a way's depth
-    float4 x, y;      // a point's pixel: dot(way, xyz) / depth + w, or dot(way, xyz) where nothing is in perspective
+    float4 x, y;      // a point's pixel: dot(way, xyz) / depth, or dot(way, xyz) where nothing is in perspective
 };
 struct MoverBox {
     float4 row[3];    // the frame's space to the thing's own, its box's middle at 0
@@ -40,6 +40,8 @@ struct MoverBox {
     float pad;
 };
 static const uint kPoints = 256u, kBoxes = 64u;
+static const uint kMoved = 1u;  // csNear and what follows it have run
+static const uint kOpen = 2u;   // nothing that stands still is in anything's way: there are no key views, and none is needed
 
 // A node's values, in stream memory; sky.h's Frame. After it, by `draws` and `through`, two tables: view3d::chunk_draws,
 // with the upper bit of a draw that moves; and what each draw lets through, where some caster is translucent.
@@ -56,7 +58,7 @@ struct SkyFrame {
     float reach;      // metres: what stands further off takes nothing of a fill
     float weight;     // of the second key view
     uint through;     // as `draws`; 0: nothing is translucent
-    uint pad;
+    uint flags;       // kMoved, kOpen
     KeyPlace key[2];
     MoverBox box[kBoxes];
     SkyPoint point[kPoints];
@@ -86,8 +88,11 @@ Found unpackFound(uint4 w) {
 
 struct Push {
     SkyFrame* frame;
-    uint* lists;    // kHead words, three lists of tiles, and the surfaces that ask for themselves, two words each
+    uint* lists;    // kHead words, then three lists of tiles
+    uint* own;      // kOwnHead words, then the surfaces that ask for themselves, two words each
+#ifndef TAKE
     uint4* work;    // Found by pixel and then by Surface::index; and as much again between the filter's two passes
+#endif
     uint* edge;     // by 4 x 4: how far off what is in the way stands, metres, two halves: for the sky, for a fill
     uint4* others;  // Surfaces::rest
     uint2* rest;    // the product's
@@ -114,18 +119,18 @@ float4 lightAt(int2 p) { return DescriptorHandle<Texture2D<float4>>(g.light).Loa
 float4 lightBack(int2 p) { return DescriptorHandle<RWTexture2D<float4>>(g.light).Load(p); }  // where the pass writes it too
 void setLight(int2 p, float4 v) { DescriptorHandle<RWTexture2D<float4>>(g.light).Store(p, v); }
 
-static const uint kHead = 24u;                         // words
+static const uint kHead = 16u, kOwnHead = 8u;          // words
 static const uint kAsk = 0u, kEdge = 1u, kNear = 2u;   // the lists of tiles, their dispatches' arguments 4 words each
-static const uint kOwn = 12u, kOwnCount = 16u, kOwnRest = 17u, kOwnGiven = 18u;
+static const uint kOwnCount = 4u, kOwnRest = 5u, kOwnGiven = 6u;  // of `own`, after its dispatch's arguments
 
 uint2 size() { return uint2(g.frame->camera.width, g.frame->camera.height); }
 uint2 blocks() { return (size() + 3u) / 4u; }
 uint2 tilesOf() { return (size() + 7u) / 8u; }
 uint tileList(uint which) { return kHead + which * tilesOf().x * tilesOf().y; }
-uint ownList() { return tileList(3u); }
 void openLists() {
-    [ForceUnroll] for (uint k = 0; k < 4; ++k) g.lists[4u * k + 1u] = g.lists[4u * k + 2u] = 1u;
-    g.lists[kOwnGiven] = g.frame->list, g.lists[kOwnGiven + 1u] = g.frame->room;
+    [ForceUnroll] for (uint k = 0; k < 3; ++k) g.lists[4u * k + 1u] = g.lists[4u * k + 2u] = 1u;
+    g.own[1] = g.own[2] = 1u;
+    g.own[kOwnGiven] = g.frame->list, g.own[kOwnGiven + 1u] = g.frame->room;
 }
 void list(uint which, uint2 tile) {
     uint o;
@@ -164,8 +169,10 @@ Surface surfaceIn(Pixel x, int2 p, uint k) {
 }
 // Past the room for the others nothing is kept, and the frame is drawn again.
 bool roomFor(uint index) { return index == kFirstSurface || index < g.frame->room; }
+#ifndef TAKE
 uint workAt(int2 p, uint index) { return index == kFirstSurface ? uint(p.y) * size().x + uint(p.x) : size().x * size().y + index; }
 uint betweenAt(int2 p, uint index) { return size().x * size().y + g.frame->room + workAt(p, index); }
+#endif
 float4 productAt(int2 p, uint index) { return index == kFirstSurface ? lightAt(p) : roomFor(index) ? aroundOf(g.rest[index]) : 0.0; }
 void setProduct(int2 p, uint index, float4 v) {
     if (index == kFirstSurface) setLight(p, v);
@@ -273,7 +280,7 @@ FromKey fromKey(uint j, Spot s, float tolerance) {
     const bool perspective = v.camera.perspective != 0.0;
     if (perspective && depth <= 0.0) return o;
     const float2 along = float2(dot(way, v.x.xyz), dot(way, v.y.xyz));
-    const float2 px = (perspective ? along / depth : along) + float2(v.x.w, v.y.w) - .5;
+    const float2 px = (perspective ? along / depth : along) - .5;
     const int2 wide = int2(v.camera.width, v.camera.height);
     if (any(px < -.5) || any(px > float2(wide) - .5)) return o;
     const int2 b = int2(floor(px));
@@ -331,12 +338,14 @@ void csTake(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : 
                 // csNear and what followed it have left what a still surface loses, or a moving one's whole light.
                 float4 taken = 0.0;
                 bool done = false;
-                if (f->boxes != 0u) {
+                if ((f->flags & kMoved) != 0u) {
                     taken = s.index == kFirstSurface ? lightBack(p) : roomFor(s.index) ? aroundOf(g.rest[s.index]) : 0.0;
                     done = moves(s);
                 }
                 if (done) {
                     light = taken;
+                } else if ((f->flags & kOpen) != 0u) {
+                    light = max(float4(openSky(s.normal.z), 1.0) - taken, 0.0);
                 } else {
                     const Spot spot = spotOf(id.xy, s);
                     FromKey a = {}, b = {};
@@ -370,7 +379,7 @@ void csTake(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : 
     clearEdges(group.xy, at);
     if (at == 0u) {
         if (groupSome != 0u) list(kAsk, group.xy);
-        if (groupRest != 0u) InterlockedMax(g.lists[kOwnRest], groupRest);
+        if (groupRest != 0u) InterlockedMax(g.own[kOwnRest], groupRest);
     }
 }
 #else
@@ -439,14 +448,16 @@ void ask(Ask whose, bool moving, Spot s, float3x3 axes, SkyPoint a, inout Rays o
     const float3 way = mul(a.way, axes);
     // Under the triangle's own plane there is only the surface itself. Where a smooth normal leans out, that is no shade.
     if (dot(way, s.flat) <= 0.0) return;
-    const float3 from = s.at + s.across * a.pixel.x + s.down * a.pixel.y + s.flat * (5e-4 + s.depth * 1e-4);
+    const float3 from = s.at + s.across * a.x + s.down * a.y + s.flat * (5e-4 + s.depth * 1e-4);
     const float3 band = bands(way.z);
     const float reach = g.frame->reach;
     o.sum.asked += band;
     if (whose == Ask::Moved && !moving) {
         const Met m = meet(g.moving, from, way);
         if (!m.blocked && m.through >= 1.0) return;
-        const Met still = meet(g.still, from, way);
+        Met still;
+        still.through = 1.0, still.far = 1e9, still.blocked = false;
+        if ((g.frame->flags & kOpen) == 0u) still = meet(g.still, from, way);
         if (m.blocked && still.far <= m.far) return;
         const float open = still.blocked ? 0.0 : still.through, free = freeTo(still, reach);
         o.sum.out += band * (m.blocked ? open : open * (1.0 - m.through));
@@ -516,7 +527,7 @@ void askTile<let W : Ask>(uint2 tile, uint2 lane, uint at) {
     }
     groupLow[at] = low, groupHigh[at] = high, groupWide[at] = wide, groupMet[at] = met;
     GroupMemoryBarrierWithGroupSync();
-    if (W == Ask::All && at == 0u && groupRest != 0u) InterlockedMax(g.lists[kOwnRest], groupRest);
+    if (W == Ask::All && at == 0u && groupRest != 0u) InterlockedMax(g.own[kOwnRest], groupRest);
     if (at >= 4u) return;
     const uint2 quarter = uint2(at & 1u, at >> 1);
     low = 1.0, high = 0.0, wide = 0.0, met = 0.0;
@@ -686,11 +697,11 @@ void alone(bool all, uint2 id) {
         // A floor seen flat has its neighbours along its rows, a leg along its columns: it goes on sharing that way.
         const bool row = ::all(part[0] >= .9 || !asks), column = ::all(part[1] >= .9 || !asks);
         uint o;
-        InterlockedAdd(g.lists[kOwnCount], 1u, o);
+        InterlockedAdd(g.own[kOwnCount], 1u, o);
         if (o >= g.frame->list) continue;
-        if ((o & 63u) == 0u) InterlockedAdd(g.lists[kOwn], 1u);
-        g.lists[ownList() + 2u * o] = id.x | id.y << 16;
-        g.lists[ownList() + 2u * o + 1u] = k | (row ? 1u : column ? 2u : 3u) << 2;
+        if ((o & 63u) == 0u) InterlockedAdd(g.own[0], 1u);
+        g.own[kOwnHead + 2u * o] = id.x | id.y << 16;
+        g.own[kOwnHead + 2u * o + 1u] = k | (row ? 1u : column ? 2u : 3u) << 2;
     }
 }
 [shader("compute")]
@@ -702,8 +713,8 @@ void csAlone(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) { alone(fa
 
 // Those that share on hold four sets of directions between them, the others all the same one: others would leave a pattern.
 void own<let W : Ask>(uint id) {
-    if (id >= min(g.lists[kOwnCount], g.frame->list)) return;
-    const uint at = g.lists[ownList() + 2u * id], what = g.lists[ownList() + 2u * id + 1u];
+    if (id >= min(g.own[kOwnCount], g.frame->list)) return;
+    const uint at = g.own[kOwnHead + 2u * id], what = g.own[kOwnHead + 2u * id + 1u];
     const uint2 px = uint2(at & 0xffffu, at >> 16);
     const int2 p = int2(px);
     const uint goes = what >> 2, set = goes == 1u ? px.x & 3u : goes == 2u ? px.y & 3u : 0u;

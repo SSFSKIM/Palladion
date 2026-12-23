@@ -64,6 +64,9 @@ struct TodayRoots {
   /// there (cpp/render/shadows), in the order engine.lit3d reads them. The view is that of a step of the 3D section, or
   /// `whole`: of all of them at once, where only lamps change. None: everything arrives.
   std::function<std::vector<NodeRef>(GraphBuilder&, NodeRef surfaces, std::uint32_t step, bool whole)> shares{};
+  /// And where `lit`: adds the node that says how much of the light from all round arrives there (cpp/render/sky), of the
+  /// same view. None, or none added: all of it.
+  std::function<std::optional<NodeRef>(GraphBuilder&, NodeRef surfaces, std::uint32_t step, bool whole)> around{};
 };
 
 /// The parameters of a surface's engine.expr_surface node, in the order cpp/render/exprnodes' kind.h declares.

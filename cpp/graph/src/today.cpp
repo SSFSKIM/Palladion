@@ -147,7 +147,10 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       std::vector<Input> shares;
       if (roots.shares)
         for (const NodeRef n : roots.shares(b, seen, steps3 == 1 ? 0 : std::uint32_t(k), lamps_alone)) shares.push_back(Input::of(n));
-      v3[k] = b.add("engine.lit3d", what, {surfaces, {Input::of(seen)}, std::move(shares)});
+      std::vector<Input> around;
+      if (roots.around)
+        if (const auto n = roots.around(b, seen, steps3 == 1 ? 0 : std::uint32_t(k), lamps_alone)) around.push_back(Input::of(*n));
+      v3[k] = b.add("engine.lit3d", what, {surfaces, {Input::of(seen)}, std::move(shares), std::move(around)});
     }
 
   // The overlay: one node per step with draws (equal hashes become one node).

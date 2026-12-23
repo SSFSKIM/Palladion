@@ -26,6 +26,9 @@ TriangleIds number_triangles(std::span<const std::pair<std::uint32_t, std::uint3
 struct FrameData final {
   FrameData(std::shared_ptr<const scene::FrameDescription>, const schema::PresetSettingsT&,
             const ResourceFn&, loop::ResidentStore&);
+  /// Of another view that reads no mesh `of` does not read, from the set that `of` has, so that a frame which draws both
+  /// reads one. Throws std::invalid_argument, by the mesh's name, for one that is not in it.
+  FrameData(std::shared_ptr<const scene::FrameDescription>, const schema::PresetSettingsT&, const ResourceFn&, const FrameData& of);
   const std::shared_ptr<const scene::FrameDescription> source;
   const std::uint32_t width, height, steps;
   const PreparedView view3d;
@@ -43,6 +46,7 @@ struct FrameData final {
   const TriangleIds& triangle_ids() const { return ids_; }
 
  private:
+  FrameData(std::shared_ptr<const scene::FrameDescription>, const schema::PresetSettingsT&, const ResourceFn&, loop::ResidentStore*, const FrameData*);
   std::shared_ptr<const loop::ResidentSet> residents_;
   std::vector<Mesh> meshes_;
   TriangleIds ids_;

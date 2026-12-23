@@ -361,6 +361,12 @@ struct Around {
   std::vector<KeyView> keys;
   float weight = 0;  // how far the frame stands from the first to the second
   std::vector<std::uint8_t> still;  // by draw of the 3D section: it is in the key views; what moves is not
+  struct Box {
+    std::uint32_t draw = 0;
+    Vec3 lo{}, hi{};  // in the draw's own space, over the whole shutter
+    bool operator==(const Box&) const = default;
+  };
+  std::vector<Box> moving;  // the scene-referred draws that are not still and have triangles, ascending
   float reach = 0;  // metres: what stands further off takes nothing of a fill
   Hash hash;
 };

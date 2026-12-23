@@ -10,6 +10,7 @@
 // others are defined. A frame that needs more of `rest` than it was given is drawn again.
 #pragma once
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "palladion/graph/registry.h"
@@ -41,5 +42,13 @@ std::vector<std::uint32_t> chunk_draws(const FrameData&);
 void register_surfaces_kind(graph::Registry&);
 /// Its implementation, for Vulkan alone.
 void register_surfaces(graph::Registry&);
+
+/// The same nodes under another name, over a view of its own and a grid of its own: the surfaces of a key view
+/// (cpp/render/sky), whose data the frame gives beside its own (loop::Described::others), at 1 / `divide` of the frame's
+/// side. Never kept: what is made from it is.
+inline constexpr char kKeySurfaces[] = "engine.key_surfaces.";
+inline constexpr std::uint32_t kMostDivide = 3;
+std::string key_surfaces(std::uint32_t divide);  // its kind, 1 to kMostDivide
+void register_key_surfaces(graph::Registry&);
 
 }  // namespace palladion::render::view3d

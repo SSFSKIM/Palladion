@@ -78,7 +78,7 @@ std::vector<std::uint32_t> moment_steps(std::uint32_t steps, std::uint32_t momen
 }
 
 std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDescription> d, std::uint32_t steps,
-                                           std::uint32_t moments) {
+                                           std::uint32_t moments, std::span<const std::uint8_t> only) {
   if (!d || !d->scene3) throw std::invalid_argument("rays: a frame without a 3D section");
   if (!steps || (moments != 1 && moments != 2 && moments != 4 && moments != kMoments))
     throw std::invalid_argument("rays: a shutter of no steps, or moments that are not 1, 2, 4 or 8");
@@ -89,6 +89,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
   std::map<std::pair<ir::Hash, bool>, std::uint32_t> meshes;  // (mesh, opaque) -> its structure
   for (std::uint32_t i = 0; i < draws.size(); ++i) {
     const scene::Draw3& draw = draws[i];
+    if (!only.empty() && !only[i]) continue;
     if (!draw.casts_shadows || draw.domain != schema::RadiometricDomain::SceneReferred || draw.model.empty()) continue;
     const bool mesh = draw.kind == scene::Draw3::Kind::Mesh, opaque = !draw.translucent;
     if (!mesh && (draw.kernel.u_samples < 2 || draw.kernel.v_samples < 2)) continue;  // no triangle

@@ -16,6 +16,7 @@
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/shadows/shadows.h"
+#include "palladion/render/sky/sky.h"
 #include "palladion/render/source/setup.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/shutter.h"
@@ -86,7 +87,7 @@ PackageSource::PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<
                              OverlayStores kept, std::shared_ptr<graph::PlanMemo> plans)
     : workers_(std::move(workers)), registry_(std::move(registry)), preset_(std::move(preset)),
       store_(std::move(store)), roots_(std::move(roots)), bounds_(bounds),
-      plans_(plans ? std::move(plans) : std::make_shared<graph::PlanMemo>()) {
+      plans_(plans ? std::move(plans) : std::make_shared<graph::PlanMemo>()), key_views_(std::make_shared<sky::Lit::Kept>()) {
   if (!workers_ || !registry_ || !preset_ || !preset_->table.settings || !store_)
     throw std::invalid_argument("package source requires an opened scene, registry, preset settings and resident store");
   if (preset_->group("engine.overlay2d") == coverage2d::kGroup) {
@@ -145,18 +146,31 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
   auto roots = roots_;
   roots.two_views = roots.two_views && view3d::shutter_draws(*description, settings.output_width, settings.output_height);
   std::shared_ptr<const rays::Casters> casters;
+  std::optional<sky::Lit> lit;
   std::optional<graph::NodeRef> scene;
+  if (description->around && registry_->kind(sky::kSkyLight)) {
+    roots.lit = true;
+    try {
+      lit = sky::Lit::of(description, settings);
+    } catch (const std::invalid_argument& e) {
+      return refuse(e.what());
+    }
+    casters = lit->casters();
+    roots.around = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole) { return lit->add(b, surfaces, step, whole); };
+  } else if (const std::string light = view3d::directed_light(*description->scene3); !light.empty()) {
+    return refuse(std::string(kNoSky) + ": " + light + " on a device with rays");
+  }
   if ((kShadows || registry_->kind(view3d::kLit)) && shadows::shadowed(*description)) {
     roots.lit = true;
     if (shadows::casts(*description)) {
       if (!registry_->kind(shadows::kLampSharesKind))
         return refuse(std::string(kNoShadows) + ": a lamp casts shadows, which this device does not draw yet; "
                       "the lamp's casts_shadows=False leaves them out");
-      casters = rays::Casters::of(description, settings.shutter_steps);
+      if (!casters) casters = rays::Casters::of(description, settings.shutter_steps);
     }
-    if (casters)
+    if (casters && shadows::casts(*description))
       roots.shares = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole) {
-        if (!scene) scene = rays::add_scene(b, *casters);
+        if (!scene) scene = lit ? *lit->scene(b) : rays::add_scene(b, *casters);
         return shadows::add_shares(b, *description, surfaces, *scene, step, whole);
       };
   }
@@ -203,6 +217,7 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
         return rays::FrameData::Mesh{m, m.place};
       });
     if (data.view) result->residents = data.view->residents();
+    if (lit) result->others = lit->contexts(*built.graph, data.view, resources, *key_views_);
     // A held overlay folds with half the general fold's record per pixel. Without bounds a moving view folds whole.
     const auto bounds = data.view && bounds_ == ViewBounds::Swept ? view3d::footprint(data.view) : regions::Footprint{};
     result->context = std::make_shared<const regions::FrameContext>(description, settings, std::move(resources),

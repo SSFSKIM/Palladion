@@ -9,18 +9,19 @@
 
 namespace palladion::render::view3d::lit_step {
 
-enum Port : std::uint32_t { Formulas, Seen, Shares };
-/// What a pass that shades reads of the ports Seen and Shares.
+enum Port : std::uint32_t { Formulas, Seen, Shares, AllRound };
+/// What a pass that shades reads of the ports after the first.
 void uses(graph::PassTemplate&, const graph::NodeShape&);
 
 /// Why its list of shares is not the frame's, or "".
 std::string refusal(const graph::SizeContext&, const FrameData&);
 
-/// The camera and the lamps of one step, `bytes` in all, in memory that the CPU fills.
+/// The camera, the lamps and, where the frame has it, the light from all round of one step with the table that it needs,
+/// `bytes` in all, in memory that the CPU fills.
 std::uint64_t bytes(const FrameData&);
 void put(const FrameData&, std::uint32_t step, std::byte* to);
 /// lit.slang's Lit, which a pass with `uses` writes before the view's Shaded.
-inline constexpr std::uint32_t kHeadWords = 14;  // of 8 bytes
+inline constexpr std::uint32_t kHeadWords = 16;  // of 8 bytes
 std::vector<std::uint64_t> head(const graph::RecordContext&, const gpu::PassEncoder&, const FrameData&, std::uint64_t camera);
 
 }  // namespace palladion::render::view3d::lit_step

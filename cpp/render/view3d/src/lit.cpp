@@ -37,10 +37,11 @@ namespace {
 // lit.slang's.
 struct Lit {
   Bytes camera = 0;
-  U lamps = 0, pad = 0;
+  U lamps = 0, occluded = 0;
   float depth[2]{};
   Surfaces surfaces;
   LampShares shares;
+  Bytes around_rest = 0, around_first = 0;  // an address, a handle
 };
 static_assert(sizeof(Lit) == kHeadWords * sizeof(Bytes));
 }  // namespace
@@ -52,15 +53,22 @@ void uses(PassTemplate& pass, const NodeShape& node) {
   for (const U component : {SurfacesK, SurfacesS, SurfacesMore, SurfacesRest}) read(Seen, 0, component);
   for (U e = 0; e < node.inputs.at(Shares).size(); ++e)
     for (const U component : {LampSharesLight, LampSharesRest}) read(Shares, e, component);
+  if (!node.inputs.at(AllRound).empty())
+    for (const U component : {AroundLightPart, AroundRest}) read(AllRound, 0, component);
 }
 
 std::string refusal(const SizeContext& c, const FrameData& f) {
   const std::size_t have = c.nodes.front()->inputs.at(Shares).size(), want = (casting_lamps(*f.source->scene3).size() + kNodeLamps - 1) / kNodeLamps;
+  if (const std::size_t n = c.nodes.front()->inputs.at(AllRound).size(); n > (f.view3d.around.empty() ? 0u : 1u))
+    return "a lit view has " + std::to_string(n) + " products of the light from all round, which its frame does not say it has";
   if (!have || (have == want && have <= kMostNodes)) return "";
   return "a lit view has " + std::to_string(have) + " products of its lamps' shares, not " + std::to_string(want) + " of at most " + std::to_string(kMostNodes);
 }
 
-Bytes bytes(const FrameData& f) { return sizeof(SurfaceCamera) + f.view3d.lights * sizeof(light::LampRecord); }
+Bytes bytes(const FrameData& f) {
+  return sizeof(SurfaceCamera) + f.view3d.lights * sizeof(light::LampRecord) +
+         (f.view3d.around.empty() ? 0 : sizeof(AroundLight) + light::lobe_table().size_bytes());
+}
 
 void put(const FrameData& f, U k, std::byte* to) {
   const auto& cameras = f.source->view->steps;
@@ -76,6 +84,9 @@ void put(const FrameData& f, U k, std::byte* to) {
     std::memcpy(to, &lamp, sizeof lamp);
     to += sizeof lamp;
   }
+  if (f.view3d.around.empty()) return;
+  std::memcpy(to, &f.view3d.around.at(k), sizeof(AroundLight));
+  std::memcpy(to + sizeof(AroundLight), light::lobe_table().data(), light::lobe_table().size_bytes());
 }
 
 std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const FrameData& f, Bytes camera) {
@@ -99,6 +110,8 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
     lit.shares.room = U(std::min<Bytes>(lit.shares.room, slot.bytes / 4));
     lit.shares.part[k] = {e.address(rest), e.handle(use(Shares, k, LampSharesLight))};
   }
+  if (!c.nodes.front()->inputs.at(AllRound).empty())
+    lit.occluded = 1, lit.around_rest = e.address(use(AllRound, 0, AroundRest)), lit.around_first = e.handle(use(AllRound, 0, AroundLightPart));
   std::vector<Bytes> words(kHeadWords);
   std::memcpy(words.data(), &lit, sizeof lit);
   return words;
@@ -116,13 +129,19 @@ void register_lit_kind(Registry& r) {
   Component rest;
   rest.name = "rest", rest.kind = gpu::SlotKind::Bytes, rest.record_bytes = 4, rest.defined_by = "light";
   require(r.add_form({kLampSharesForm, {light, rest}, "", false}, &error));
+  Component first;
+  first.name = "light", first.format = gpu::Format::RGBA16Float, first.usage = gpu::kTexSampled | gpu::kTexStorage | gpu::kTexCopySrc;
+  Component others;
+  others.name = "rest", others.kind = gpu::SlotKind::Bytes, others.record_bytes = 8, others.defined_by = "light";
+  require(r.add_form({kAroundForm, {first, others}, "", false}, &error));
   NodeKind k;
   k.id = kLit;
   k.stage = view->stage, k.conversion = view->conversion;
-  PortDecl seen, shares;
+  PortDecl seen, shares, around;
   seen.name = "seen";
   shares.name = "shares", shares.list = true;
-  k.inputs = {view->inputs.at(0), seen, shares};
+  around.name = "around", around.list = true;
+  k.inputs = {view->inputs.at(0), seen, shares, around};
   k.params = view->params, k.output = view->output;
   k.ids = view->ids, k.reuse = view->reuse;
   require(r.add_kind(std::move(k), &error));

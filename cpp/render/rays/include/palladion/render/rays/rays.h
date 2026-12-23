@@ -81,9 +81,10 @@ struct Casters {
   std::vector<Structure> structures;
   std::vector<Placed> placed;
   std::shared_ptr<const scene::FrameDescription> description;
-  /// Null where nothing casts. `steps`: the preset's shutter steps.
+  /// Null where nothing casts. `steps`: the preset's shutter steps. `only`: a byte for each draw, 0 for one to leave out;
+  /// empty: none is.
   static std::shared_ptr<const Casters> of(std::shared_ptr<const scene::FrameDescription>, std::uint32_t steps,
-                                           std::uint32_t moments = kMoments);
+                                           std::uint32_t moments = kMoments, std::span<const std::uint8_t> only = {});
 };
 
 /// Adds the scene's node, and those it reads, to a graph over `casters`' frame.

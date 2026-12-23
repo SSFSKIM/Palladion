@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <map>
 #include <optional>
 #include <stdexcept>
 
@@ -31,6 +32,13 @@ namespace palladion::render::view3d {
 
 FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const schema::PresetSettingsT& s,
                      const ResourceFn& resources, loop::ResidentStore& store)
+    : FrameData(std::move(d), s, resources, &store, nullptr) {}
+FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const schema::PresetSettingsT& s, const ResourceFn& resources,
+                     const FrameData& of)
+    : FrameData(std::move(d), s, resources, nullptr, &of) {}
+
+FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const schema::PresetSettingsT& s,
+                     const ResourceFn& resources, loop::ResidentStore* store, const FrameData* of)
     : source(std::move(d)), width(s.output_width), height(s.output_height), steps(s.shutter_steps),
       view3d([&] {
         if (!source || !source->view || !source->scene3) throw std::invalid_argument("view3d: missing frame");
@@ -59,10 +67,18 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
   if (!named.empty()) {
     std::ranges::sort(named);
     named.erase(std::ranges::unique(named).begin(), named.end());
-    residents_ = resident_meshes(store, named, resources);
+    std::map<ir::Hash, std::uint32_t> places;  // in the other's set
+    if (of) {
+      residents_ = of->residents_;
+      for (std::uint32_t p = 0; residents_ && p < residents_->size(); ++p) places.emplace(residents_->key(p).content, p);
+    } else {
+      residents_ = resident_meshes(*store, named, resources);
+    }
     for (std::size_t i = 0; i < draws.size(); ++i) {
       if (draws[i].kind != scene::Draw3::Kind::Mesh) continue;
-      const std::uint32_t place = residents_->place(std::ranges::lower_bound(named, view3d.meshes[i]) - named.begin());
+      const auto held = places.find(view3d.meshes[i]);
+      if (of && held == places.end()) throw std::invalid_argument("view3d: mesh " + view3d.meshes[i].hex() + " is none of the frame's");
+      const std::uint32_t place = of ? held->second : residents_->place(std::ranges::lower_bound(named, view3d.meshes[i]) - named.begin());
       meshes_[i] = {packed_mesh(residents_->layout(place)), place};
     }
   }
@@ -73,7 +89,7 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
 }
 
 bool reads_view(std::string_view kind) {
-  return kind == "engine.view3d" || kind == kShutter || kind == kSurfaces || kind == kLit;
+  return kind == "engine.view3d" || kind == kShutter || kind == kSurfaces || kind == kLit || kind.starts_with(kKeySurfaces);
 }
 
 TriangleIds number_triangles(std::span<const std::pair<std::uint32_t, std::uint32_t>> triangles, std::size_t draws) {
@@ -535,7 +551,7 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool lit, TileResolve 
   const auto& f = *data;
   const auto& v = f.view3d;
   s.error = mismatch(c, f);
-  if (s.error.empty() && lit) s.error = lit_step::refusal(c, f);
+  if (s.error.empty()) s.error = lit ? lit_step::refusal(c, f) : directed_light(*f.source->scene3);
   if (!s.error.empty()) return s;
   const Bytes pixels = Bytes(c.width) * c.height;
   const Bytes edges = edge_records(c, lists);
@@ -713,6 +729,8 @@ bool draw_meshes(RecordContext& c, gpu::PassEncoder& e, gpu::Pipeline* pipeline,
 }
 
 enum Pipeline : U { OpaqueMesh, BuildMesh, BuildCards, ResolveLists, MakeArguments, FirstTail, FoldLists = FirstTail + 4, LimitedResolve, ListedResolve };
+// engine.lit3d's resolves once more, for a frame with light from all round: whole, limited, by tiles, before the last.
+constexpr U kAroundResolves = 3;
 
 // The threads of a view's resolve: four a pixel, one a sample, for Apple's opaque member alone, where the other has not
 // been timed.
@@ -757,6 +775,12 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
     return;
   }
   auto* counts = regions::CounterScope::current();
+  // Which of the resolves: whole, limited, by tiles.
+  const auto resolver = [&](U which) {
+    if (lit && !v.around.empty()) return c.pipelines[c.pipelines.size() - 1 - kAroundResolves + which];
+    constexpr U with_lists[] = {ResolveLists, LimitedResolve, ListedResolve};
+    return c.pipelines[lists ? with_lists[which] : 1 + which];
+  };
   if (pass == Resolve || pass == Tail) {
     const U counter = lists ? 4 : 2;
     const U output = counter + (lit && !lists ? 2 : 4);
@@ -815,7 +839,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
         push.first_row = U(from - tiles.begin());
         push.width = U(c.chunk.begin) | U(c.chunk.end) << 16;
         if (counts) counts->view_resolve_pixels += Bytes(to - from) * 64;
-        e->dispatch(c.pipelines[lists ? U(ListedResolve) : 3u], &push, sizeof push,
+        e->dispatch(resolver(2), &push, sizeof push,
                     (threads == Threads::Pixels ? 1 : 8) * std::min(count, abi::kTilesPerRow),
                     (count + abi::kTilesPerRow - 1) / abi::kTilesPerRow);
         e->end();
@@ -823,8 +847,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
       }
       if (counts && !none) counts->view_resolve_pixels += Bytes(x1 - x0) * 8 * (y1 - y0);
       if (threads == Threads::Pixels && !limited) push.width = std::min(8 * x1, c.width) | y1 << 16;
-      const U pipeline = lists ? U(limited ? LimitedResolve : ResolveLists) : (limited ? 2u : 1u);
-      e->dispatch(c.pipelines[pipeline], &push, sizeof push,
+      e->dispatch(resolver(limited), &push, sizeof push,
                   std::min(x1 - x0, limit), std::min((y1 - y0 + high - 1) / high, limit));
     }
     e->end();
@@ -1357,7 +1380,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   };
   exprnodes::ensure_streams_form(r);
   i.forms = {graph::kY10, graph::kIds, {std::vector<std::string>{exprnodes::kForm}}};
-  if (lit) i.forms.inputs.insert(i.forms.inputs.end(), {{kSurfacesForm}, {kLampSharesForm}});
+  if (lit) i.forms.inputs.insert(i.forms.inputs.end(), {{kSurfacesForm}, {kLampSharesForm}, {kAroundForm}});
   const auto tail32 = tail32_pipeline(device_tail_sort(cls), shaded);
   auto& x = i.exec;
   x.modules = {shaded ? shaders::view_ids() : shaders::view_opaque(), metal ? shaders::view_count_build_metal() : shaders::view_count_build(),
@@ -1393,6 +1416,11 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   x.pipelines.push_back(gpu::ComputePipelineDesc{shaded ? x.modules.back() : x.modules[3], "csLists", "view3d.lists"});
   x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[3], "csPixelsLimited", "view3d.resolve.limited"});
   x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[3], "csTilePixels", "view3d.resolve.tiles"});
+  const auto add_around = [](graph::Executable& to, const std::shared_ptr<const gpu::ShaderModule>& module, const std::string& label) {
+    to.modules.push_back(module);
+    for (const char* entry : {"csPixels", "csPixelsLimited", "csTilePixels"}) to.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, label});
+  };
+  if (lit) add_around(x, shaders::view_lit_around(), "view3d.resolve.around");
   if (shaded) {
     x.modules.push_back(shaders::addresses());
     x.pipelines.push_back(id_step::addresses_pipeline());
@@ -1428,6 +1456,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csPixels" : "csResolve", "view3d.resolve.opaque"},
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csPixelsLimited" : "csLimited", "view3d.resolve.opaque.limited"},
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csTilePixels" : "csTiles", "view3d.resolve.opaque.tiles"}};
+      if (lit) add_around(exec, shaders::view_opaque_lit_around(), "view3d.resolve.opaque.around");
       if (shaded) exec.modules.push_back(shaders::addresses()), exec.pipelines.push_back(id_step::addresses_pipeline());
     }
     if (!r.add_implementation(std::move(member), &error)) throw std::logic_error(error);

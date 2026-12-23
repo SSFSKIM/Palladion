@@ -293,6 +293,7 @@ struct Worker::State {
   std::unique_ptr<State> keys;
   bool bare = false;
   std::vector<std::uint32_t> drew;   // of the last frame described: the nodes of its 3D draws
+  std::vector<eval::Bounds> boxes;   // what holds each in its own space
   std::array<double, 3> origin{};    // and where its space's origin is in the world
   std::shared_ptr<const OpenedScene> scene;
   const OpenedScene::Impl& o;
@@ -387,7 +388,7 @@ struct Worker::State {
   /// The light from all round of a frame `d` whose 3D draws are `nodes`' and whose origin is at `at` in the world; null
   /// where a key view cannot be described.
   std::shared_ptr<const Around> around_of(const FrameDescription& d, std::span<const std::uint32_t> nodes,
-                                          const std::array<double, 3>& at, std::int64_t frame);
+                                          std::span<const eval::Bounds> boxes, const std::array<double, 3>& at, std::int64_t frame);
 
   /// Runs step s of Impl::order at t in scene ss: a geometry step N1 has the input list of
   /// through the memo, any other as it is; and marks what the step makes the kept records read.
@@ -760,7 +761,7 @@ std::shared_ptr<const FrameDescription> Worker::State::oracle(std::int64_t frame
   detail::Writer w(o, views.size(), [&](std::size_t k) -> const Scene* { return views[k].get(); }, times, ctx);
   auto d = w.run(scene);
   if (d && !bare && lit_around(*d->scene3)) {
-    d->around = around_of(*d, w.draw_nodes(), w.origin(), frame);
+    d->around = around_of(*d, w.draw_nodes(), w.draw_boxes(), w.origin(), frame);
     if (!d->around) return nullptr;
     d->digest = digest_with(d->digest, *d->around);
   }
@@ -768,6 +769,7 @@ std::shared_ptr<const FrameDescription> Worker::State::oracle(std::int64_t frame
 }
 
 std::shared_ptr<const Around> Worker::State::around_of(const FrameDescription& d, std::span<const std::uint32_t> nodes,
+                                                       std::span<const eval::Bounds> held,
                                                        const std::array<double, 3>& at, std::int64_t f) {
   const detail::AroundTimes& times = o.around->times(o);
   const std::size_t which = times.stretch_at(f);
@@ -781,6 +783,15 @@ std::shared_ptr<const Around> Worker::State::around_of(const FrameDescription& d
   auto out = std::make_shared<Around>();
   out->still = still_in(*d.scene3, nodes);
   out->reach = float(times.reach());
+  for (std::size_t i = 0; i < out->still.size(); ++i) {
+    if (out->still[i] || d.scene3->draws[i].domain != schema::RadiometricDomain::SceneReferred || held[i].empty()) continue;
+    Around::Box b{std::uint32_t(i), {}, {}};
+    for (int k = 0; k < 3; ++k) {
+      // Never smaller than it is.
+      b.lo[k] = std::nextafter(float(held[i].min[k]), -INFINITY), b.hi[k] = std::nextafter(float(held[i].max[k]), INFINITY);
+    }
+    out->moving.push_back(b);
+  }
   if (std::ranges::any_of(out->still, [](std::uint8_t x) { return x != 0; })) {
     const auto key_at = [&](std::int64_t frame) {
       auto held = o.around->find(which, frame);
@@ -927,9 +938,9 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
       }
     }
     if (d && !own.has_errors()) {
-      s.drew = w.draw_nodes(), s.origin = w.origin();
+      s.drew = w.draw_nodes(), s.boxes = w.draw_boxes(), s.origin = w.origin();
       if (!s.bare && lit_around(*d->scene3)) {
-        d->around = s.around_of(*d, s.drew, s.origin, frame);
+        d->around = s.around_of(*d, s.drew, s.boxes, s.origin, frame);
         if (!d->around) own.add(ir::code("SNAPSHOT_INVALID"), "frame " + std::to_string(frame) + ": a view of what stands still about it could not be described");
         else d->digest = digest_with(d->digest, *d->around);
       }
