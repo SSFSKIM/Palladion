@@ -111,6 +111,8 @@ std::size_t encode_draw2(const Draw2& d, std::uint8_t* out) {
     *q++ = picture_byte(*d.picture);
     put(d.picture->place.data(), 48);
   }
+  if (d.field) put(d.field->hash.bytes.data(), 32);
+  if (d.rest) put(d.rest->hash.bytes.data(), 32);
   return std::size_t(q - out);
 }
 

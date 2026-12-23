@@ -97,8 +97,8 @@ struct Stroke {
   float miter_limit = 4.0f;
 };
 
-/// Paint2D's members, in the schema's order (a record's paint kind is the union tag less one).
-enum class PaintKind : std::uint8_t { Solid = 0, Linear = 1, Radial = 2, Picture = 3 };
+/// Paint2D's members, in the schema's order (a record's paint kind is the union tag less one), and those no snapshot has.
+enum class PaintKind : std::uint8_t { Solid = 0, Linear = 1, Radial = 2, Picture = 3, Field = 4 };
 
 /// A gradient's colours by place, sRGB-encoded with straight alpha, places in [0, 1] and never falling; two stops at one
 /// place are a hard edge. How the colours between two stops are found is part of it. Lists are shared by hash.
@@ -155,6 +155,48 @@ struct PictureUse {
   bool pixelated = false;  // of an image: its pixels are squares, not smoothed
 };
 
+/// A drawing at rest, as a net of triangles: its corners' places there, and three corners for each triangle, of which a
+/// later one lies over an earlier (package.fbs RestMesh).
+struct RestNet {
+  std::vector<Vec2> places;
+  std::vector<std::uint32_t> triangles;
+  Hash hash;
+};
+/// A net with its corners' places now. `place` takes these to the draw's geometry, whose transform follows. `hash` is
+/// over all of it (rest.h makes one).
+struct Rest {
+  std::shared_ptr<const RestNet> net;
+  std::vector<Vec2> corners;
+  Affine2d place{1, 0, 0, 1, 0, 0};
+  Hash hash;
+};
+
+/// A set of a field: how far each place is from a border, and how wide the edge is there, as channels of a picture of
+/// numbers. A number's value is `low` + n (`high` - `low`), n from 0 to 1; a softness goes from 0 to `softness_high`.
+struct FieldSet {
+  static constexpr std::uint8_t kNone = 255;
+  Hash picture;
+  std::uint8_t distance = 0, softness = kNone;  // channels
+  double weight = 0;
+  double low = 0, high = 1, softness_high = 0;
+};
+/// A paint by the distance from a border that several pictures give together (package.fbs FieldPaint): the list's colour
+/// at t = (sum of weight distance + offset) / ((sum of |weight| softness + softness) r), its place 0 being t = `from` and
+/// 1 being t = `to`. The pictures fill (0, 0) to (1, 1), their first row along y = 1; `place` takes that on as a
+/// gradient's does. No set has the weight 0. `grain`: an image whose light moves the place where the list is read, by
+/// `grain_strength`, its own `grain_place` being a PictureUse's; zero for none. `hash` is over all of it (rest.h).
+struct FieldUse {
+  std::shared_ptr<const StopList> stops;
+  double from = -.5, to = .5;
+  Affine2d place{1, 0, 0, 1, 0, 0};
+  double offset = 0, softness = 0;
+  std::vector<FieldSet> sets;
+  Hash grain;
+  Affine2d grain_place{1, 0, 0, 1, 0, 0};
+  double grain_strength = 0;
+  Hash hash;
+};
+
 /// How a 2D draw places its points (D18), chosen by structure and never by what varies:
 /// `Direct`, its `transform` (a draw outside the view group, a card's); `InView`, its `placement`
 /// in the view group's coordinates in binary64 (the affine of Impl::relative to the group), the
@@ -186,6 +228,10 @@ struct Draw2 {
   float opacity = 0;
   std::shared_ptr<const Gradient> gradient;   // exactly where `paint` is one
   std::shared_ptr<const PictureUse> picture;  // the same
+  std::shared_ptr<const FieldUse> field;      // the same
+  /// Its paint lies on the drawing at rest: the paint's `place` goes there, and not to the draw's geometry. Never on a
+  /// solid one, or on one whose geometry is Whole.
+  std::shared_ptr<const Rest> rest;
   schema::BlendMode blend = schema::BlendMode::Normal;
   std::uint32_t entity = 0;
 };

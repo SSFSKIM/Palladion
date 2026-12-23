@@ -949,7 +949,7 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     if (fresh) it->second = resource_path(resources,hash);
     return &it->second;
   };
-  std::vector<PlacedGradient> gradients;
+  Placed drawn;
   std::vector<PlacedPicture> pictures;
   std::optional<SoftStore> own;
   // With groups or paints, `members`: by shown draw its place in the step, its paint, and as a clip its group's end.
@@ -983,10 +983,11 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     if (!scene::composed_shows(*d,s.header)) continue;
     U original = index++;
     const bool nothing = (d->color[3]*d->opacity == 0 && !clips) || at < hidden;
-    if (nothing && d->picture) continue;  // so that none is made for it
-    const auto to_px = d->gradient || d->picture ? to_pixels(*d,s.header,px,width,height) : scene::Affine2d{};
-    if (d->picture && !soft) soft = &own.emplace();
-    const Paint paint = d->picture ? paint_picture(*d,to_px,width,height,resources,*soft,pictures,s.over_scene) : paint_of(*d,to_px,width,height,gradients);
+    if (nothing && (d->picture || d->field)) continue;  // so that none is made for it
+    const auto to_px = d->paint != scene::PaintKind::Solid ? to_pixels(*d,s.header,px,width,height) : scene::Affine2d{};
+    if ((d->picture || d->field) && !soft) soft = &own.emplace();
+    const Paint paint = d->paint == scene::PaintKind::Solid ? paint_of(*d,to_px,width,height,drawn.gradients)
+                                                                  : paint_draw(*d,to_px,width,height,resources,soft ? *soft : own.emplace(),drawn,s.over_scene);
     if (nothing) continue;
     plain = plain && paint.plain();
     const auto& ref = d->geometry;
@@ -996,7 +997,7 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     const size_t start = bits.size();
     if (ref.kind == scene::GeometryRef::Kind::Whole) {  // whole pixels, so it has no edge that shows
       if (paint.kind() != PAINT_PICTURE) continue;
-      const auto [x0,y0,x1,y1] = pictures[paint.gradient].reach;
+      const auto [x0,y0,x1,y1] = drawn.pictures[paint.gradient].reach;
       map = {float(x1-x0),0,0,float(y1-y0),{},{float(x0),float(y0)}};
       src = &square();
       append_name(ref.kind,ref.hash,bits);
@@ -1096,8 +1097,8 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
   u.rows = u.folds ? U(paints.size()) : nd;
   const size_t rows = u.rows*size_t(G2_DRAW_WORDS)+(u.folds ? (u.rows+1)*size_t(PAINT_WORDS) : 0);
   PaintTable table;
-  const Paints placed({},gradients,{},nullptr,pictures);
-  if (!gradients.empty() || !pictures.empty()) {
+  const Paints placed({},drawn.gradients,{},nullptr,drawn.pictures,drawn.nets.placed);
+  if (!drawn.gradients.empty() || !drawn.pictures.empty()) {
     table = paint_table(placed,rows,resident);
   }
   if (u.folds) put_groups(u,groups,paints,placed,table,s.base ? std::optional(base_colour(*s.base)) : std::nullopt);

@@ -165,6 +165,15 @@ bool finite_draws(std::span<const Draw2> draws) {
       if (!std::all_of(u.place.begin(), u.place.end(), within)) return false;
       if (u.soft && (!within(u.soft->sigma[0]) || !within(u.soft->sigma[1]) || !finite_draws(u.soft->content->draws))) return false;
     }
+    if (d.field) {
+      const FieldUse& f = *d.field;
+      if (!std::all_of(f.place.begin(), f.place.end(), within) || !std::all_of(f.grain_place.begin(), f.grain_place.end(), within)) return false;
+      for (const double x : {f.offset, f.softness, f.grain_strength})
+        if (!within(x)) return false;
+      for (const FieldSet& s : f.sets)
+        if (!within(s.weight)) return false;
+    }
+    if (d.rest && !std::all_of(d.rest->place.begin(), d.rest->place.end(), within)) return false;
     if (d.place == Place::InView) {
       if (!std::all_of(d.placement.begin(), d.placement.end(), within)) return false;
       if (d.stroke && !within(d.width_in_view)) return false;
@@ -1530,6 +1539,8 @@ std::span<const Draw2> Writer::into_block() {
     else if (d->geometry.path) b.owns(d);
     if (d->gradient) d->gradient = b.make(Gradient(*d->gradient));
     if (d->picture) d->picture = b.make(PictureUse(*d->picture));
+    if (d->field) d->field = b.make(FieldUse(*d->field));
+    if (d->rest) d->rest = b.make(Rest(*d->rest));
   }
   return {at, made_.size()};
 }
@@ -1562,6 +1573,8 @@ void Writer::keep(Kept::Node& kn, const Kept::Node* before) {
   for (Draw2& d : *own) {
     if (d.gradient) d.gradient = std::make_shared<const Gradient>(*d.gradient);
     if (d.picture) d.picture = std::make_shared<const PictureUse>(*d.picture);
+    if (d.field) d.field = std::make_shared<const FieldUse>(*d.field);
+    if (d.rest) d.rest = std::make_shared<const Rest>(*d.rest);
     if (!holds_nothing(d.geometry.path)) continue;
     if (d.geometry.path.get() != last) {
       last = d.geometry.path.get();

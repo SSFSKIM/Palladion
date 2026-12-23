@@ -1,5 +1,7 @@
 #include "palladion/scene/pictures.h"
 
+#include "palladion/scene/rest.h"
+
 #include <stdexcept>
 
 #include "palladion/scene/hashes.h"
@@ -50,11 +52,20 @@ std::shared_ptr<const PictureContent> black(const std::shared_ptr<const PictureC
     Draw2& d = draws[i];
     same = same && d.color[0] == 0 && d.color[1] == 0 && d.color[2] == 0;
     d.color = {0, 0, 0, d.color[3]};
+    const auto without = [](const StopList& of) {
+      std::vector<GradientStop> stops = of.stops;
+      for (GradientStop& s : stops) s.color = {0, 0, 0, s.color[3]};
+      return make_stop_list(std::move(stops), schema::Interpolation::Encoded, false);
+    };
+    if (d.field) {
+      FieldUse f = *d.field;
+      f.stops = without(*f.stops);
+      same = same && f.stops->hash == d.field->stops->hash;
+      d.field = make_field(std::move(f));
+    }
     if (d.gradient) {
       auto g = std::make_shared<Gradient>(*d.gradient);
-      std::vector<GradientStop> stops = g->stops->stops;
-      for (GradientStop& s : stops) s.color = {0, 0, 0, s.color[3]};
-      g->stops = make_stop_list(std::move(stops), schema::Interpolation::Encoded, false);
+      g->stops = without(*g->stops);
       same = same && g->stops->hash == d.gradient->stops->hash;
       d.gradient = std::move(g);
     }
@@ -117,7 +128,7 @@ void paint_with(Draw2& d, const SoftPaint& paint, const Affine2d& place, const s
     const Vec3 c = paint.colour.value_or(Vec3{});
     d.color = {c[0], c[1], c[2], alpha};
   }
-  d.gradient = nullptr;
+  d.gradient = nullptr, d.field = nullptr, d.rest = nullptr;
   d.picture = std::move(u);
 }
 

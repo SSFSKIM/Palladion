@@ -1404,18 +1404,14 @@ struct CpuExecutor::Impl {
       for (; outer < groups.size() && groups[outer].first <= i; ++outer)
         if (groups[outer].opacity == 0) hidden = std::max<size_t>(hidden, groups[outer].last);
       const auto& d = *inputs[i].draw;
-      if (!d.gradient && !d.picture) continue;
+      if (d.paint == scene::PaintKind::Solid) continue;
       const auto px = to_pixels(d, step.header, scale, W, H);
-      if (d.gradient) {
-        out.paints_[i] = paint_of(d, px, W, H, out.gradients_);
-        continue;
-      }
       if (!soft && !own) own = std::make_unique<SoftStore>();
-      if (i < hidden) out.paints_[i] = {{}, d.entity, BLEND_PLUS << 4};  // it paints nothing, and no picture is made for it
-      else out.paints_[i] = paint_picture(d, px, W, H, resources, soft ? *soft : *own, out.pictures_, step.over_scene);
+      if (i < hidden && !d.gradient) out.paints_[i] = {{}, d.entity, BLEND_PLUS << 4};  // it paints nothing, and no picture is made for it
+      else out.paints_[i] = paint_draw(d, px, W, H, resources, soft ? *soft : *own, *out.placed_, step.over_scene);
       if (d.geometry.kind != scene::GeometryRef::Kind::Whole) continue;
       auto& path = wholes.emplace_back();  // whole pixels, so it has no edge that shows
-      if (out.paints_[i].kind() == PAINT_PICTURE) path = whole_path(out.pictures_[out.paints_[i].gradient]);
+      if (out.paints_[i].kind() == PAINT_PICTURE) path = whole_path(out.placed_->pictures[out.paints_[i].gradient]);
       inputs[i].path = &path;
     }
     const int grain = ND >= size_t(pool.size()) * 64 ? 8 : 1;
@@ -1426,7 +1422,7 @@ struct CpuExecutor::Impl {
         auto& w = draws[i];
         const auto& d = *inputs[i].draw;
         const auto* p = inputs[i].path;
-        if (!d.gradient && !d.picture) out.paints_[i] = paint_of(d, {}, W, H, out.gradients_);
+        if (d.paint == scene::PaintKind::Solid) out.paints_[i] = paint_of(d, {}, W, H, out.placed_->gradients);
         w.visible = false;
         w.opaque = out.paints_[i].opaque();
         auto& s = scratch[tid];

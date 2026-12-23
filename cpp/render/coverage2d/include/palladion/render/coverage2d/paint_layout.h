@@ -5,7 +5,8 @@
 
 // A row, by its paint. Solid: its premultiplied colour in 2^-24, and 1 - alpha as binary32. A gradient: the form T, its
 // opacity, its list's word, and in PAINT_MORE its reach if it is linear, or the word of its place. A blurred picture or an
-// image: its tint, and its place in fours of words. What is not a word or said otherwise is binary32.
+// image: its tint, and its place in fours of words. A field: its opacity, its list's word, and in PAINT_MORE its first set's
+// place in fours of words. What is not a word or said otherwise is binary32.
 #define PAINT_WORDS 8
 #define PAINT_KEEP 4    // solid
 #define PAINT_AT 4      // the others: the list, or a picture's place
@@ -17,6 +18,7 @@
 #define PAINT_RADIAL 2u
 #define PAINT_PICTURE 3u
 #define PAINT_IMAGE 4u
+#define PAINT_FIELD 5u
 #define PAINT_BLEND(what) (((what) >> 4) & 15u)
 #define PAINT_SPREAD(what) (((what) >> 8) & 3u)
 #define PAINT_OPAQUE 1024u
@@ -24,6 +26,9 @@
 // reads or four alphas, an image. A kernel that knew how would hold registers for it at every pixel and draw all others slowly, so tiles
 // with such a paint are drawn by a kernel of their own.
 #define PAINT_RARE 2048u
+// It lies on the drawing at rest: a pixel's place is found in a net (NET_*). The net's word is in PAINT_MORE of a picture
+// or an image, in a field's place, and past a gradient's, which a linear one then has too.
+#define PAINT_BENT 0x200000u
 #define PAINT_BITS(what) (((what) >> 12) & 15u)  // a gradient's list has 1 << that many cells
 // A gradient's:
 #define PLACE_PLAIN 0x10000u    // a pixel is its centre's colour, in every cell that has one; without PAINT_RARE all have
@@ -58,6 +63,24 @@
 #define PLACE_REACH 3  // half of the most that t changes over a pixel
 #define PLACE_V 4
 #define PLACE_LIMIT 7
+
+#define PLACE_NET 8  // of a bent one alone, whose place is four words longer
+
+// A net: what its pixels' places at rest are found from, in a frame at rest whose pixels are about as large as the
+// output's. The header; for each cell of NET_CELL x NET_CELL pixels where its triangles begin in the list and how many
+// they are, one at least; the list; and the triangles. Words from the net's start.
+#define NET_CELL 16
+#define NET_HEADER 8
+#define NET_CORNER 0     // int: the first cell's first pixel
+#define NET_COLUMNS 2
+#define NET_ROWS 3
+#define NET_LIST 4
+#define NET_TRIANGLES 5  // a whole four of words
+// A triangle, binary32: the shares l1 and l2 of its second and third corner as forms of a pixel's number, its first
+// corner's place at rest, and the way from there to the others'. A pixel's place is that, l1 and l2 of the ways on.
+#define TRIANGLE_WORDS 12
+#define NET_SLACK 0x1p-12f  // a share that is this far below 0 is still inside
+#define NET_FAR 0x1p20f     // places at rest end here
 
 // A list: the header; 1 << PAINT_BITS cells over [0, 1], four words each: the colours at a cell's ends, between which it
 // is straight; its entries; and for each cell the last entry at or before its start. Colours are as pictures' are,
@@ -94,6 +117,22 @@
 #define PICTURE_PER 23     // 1 / the sum of the reads' weights: of the one that lies s from the middle, clamp(HALF - |s|, 0, FLAT)
 #define PICTURE_HALF 24
 #define PICTURE_FLAT 25
+
+// A field's, one for each of its sets, that follow each other, and in the first what the whole has. A cell is a word: the
+// distance in its low half, the softness in the high one. Its first three fours are as a blurred picture's; lengths are in
+// pixels of the frame it lies in. Binary32 unless said.
+#define FIELD_DISTANCE 14  // what 65536 of a distance's number count, its weight in it
+#define FIELD_SOFT 15      // the same of a softness
+#define FIELD_PLAIN 17     // the stretch of the list from which on a pixel shows the mean over it
+#define FIELD_OFFSET 20    // of the first alone from here on
+#define FIELD_SOFTNESS 21
+#define FIELD_PER 22       // the list's place is t FIELD_PER + FIELD_START
+#define FIELD_START 23
+#define FIELD_SETS 24      // whole
+#define FIELD_NET 25       // whole
+#define FIELD_GRAIN 26     // whole: the place of the grain's image, in fours of words; 0: none
+#define FIELD_STRENGTH 27
+#define FIELD_LEAST 0.125f // what a mix keeps of its parts' slope is held at this
 
 // The four positions of a pixel's 3D samples, from its middle.
 #define POINTS_X {-0.125f, 0.375f, -0.375f, 0.125f}

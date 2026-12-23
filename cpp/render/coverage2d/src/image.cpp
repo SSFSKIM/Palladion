@@ -237,7 +237,7 @@ std::shared_ptr<const Later<ImageCopy>> ImageStore::later(const ir::Hash& image,
 }
 
 Paint paint_image(const scene::Draw2& d, const Affine2d& px, int width, int height, const CpuResources& resources,
-                  ImageStore& store, std::vector<PlacedPicture>& pictures) {
+                  ImageStore& store, std::vector<PlacedPicture>& pictures, const PlacedNet* net) {
   const scene::PictureUse& use = *d.picture;
   const float a = d.color[3] * d.opacity;
   Paint p{{0, 0, 0, a}, d.entity, uint32_t(d.blend) << 4 | PAINT_IMAGE};
@@ -245,16 +245,31 @@ Paint paint_image(const scene::Draw2& d, const Affine2d& px, int width, int heig
     p.color = {}, p.what = BLEND_PLUS << 4;
     return p;
   };
-  if (a == 0 || !seen(d, px, width, height, resources)) return nothing();
-  const auto back = inverse(after(px, use.place));  // pixels to the image's space
-  if (!back) return nothing();
-  const auto [W, H, copies, opaque] = store.extent(use.image, resources);
+  if (a == 0 || (!net && !seen(d, px, width, height, resources))) return nothing();
+  const Affine2d to_px = after(px, use.place);
+  if (!inverse(to_px)) return nothing();
+  const bool opaque = store.extent(use.image, resources).opaque;
   if (use.tinted && opaque) {
     if (use.inverse) return nothing();
     p.color = {d.color[0] * a, d.color[1] * a, d.color[2] * a, a}, p.what = uint32_t(d.blend) << 4;
     return p;
   }
 
+  PlacedPicture at = *place_image(use.image, use.pixelated, to_px, resources, store);
+  at.place[IMAGE_FLAGS] |= (use.tinted ? IMAGE_TINTED : 0) | (use.inverse ? IMAGE_INVERSE : 0);
+  for (size_t i = 0; i < 4; ++i) p.color[i] = use.tinted && i < 3 ? d.color[i] * a : a;
+  at.reach = {0, 0, width, height};
+  if (opaque && a == 1 && p.blend() == BLEND_NORMAL) p.what |= PAINT_OPAQUE;
+  p.what |= PAINT_RARE;
+  p.gradient = uint32_t(pictures.size());
+  pictures.push_back(std::move(at));
+  return p;
+}
+
+std::optional<PlacedPicture> place_image(const ir::Hash& image, bool pixelated, const Affine2d& to_px, const CpuResources& resources, ImageStore& store) {
+  const auto back = inverse(to_px);  // pixels to the image's space
+  if (!back) return std::nullopt;
+  const auto [W, H, copies, opaque] = store.extent(image, resources);
   PlacedPicture at;
   auto& w = at.place;
   const auto real = [](double v) { return std::bit_cast<uint32_t>(float(v)); };
@@ -275,8 +290,7 @@ Paint paint_image(const scene::Draw2& d, const Affine2d& px, int width, int heig
     const auto of = uint64_t(std::llround(std::ldexp(std::clamp(v * unit, -0x1p29, 0x1p29), bits)));
     w[to] = uint32_t(of), w[to + 1] = uint32_t(of >> 32);
   };
-  w[IMAGE_FLAGS] = (use.tinted ? IMAGE_TINTED : 0) | (use.inverse ? IMAGE_INVERSE : 0) | (use.pixelated ? IMAGE_SQUARE : 0) |
-                   (opaque ? IMAGE_OPAQUE : 0) | uint32_t(bits) << 8;
+  w[IMAGE_FLAGS] = (pixelated ? IMAGE_SQUARE : 0) | (opaque ? IMAGE_OPAQUE : 0) | uint32_t(bits) << 8;
   w[IMAGE_READS] = uint32_t(reads), w[IMAGE_SHARE] = real(share), w[IMAGE_PER] = real(1 / long_);
   w[IMAGE_LAST] = real((long_ + 1) / 2 - beside);
   for (size_t i = 0; i < 2; ++i) {
@@ -287,16 +301,10 @@ Paint paint_image(const scene::Draw2& d, const Affine2d& px, int width, int heig
     const double across = (std::fabs(t[i]) + std::fabs(t[i + 2])) * unit;
     w[IMAGE_SHARP + i] = real(std::max(1., 1 / across)), w[IMAGE_SHARP + 2 + i] = real(std::max(1., 2 / across));
   }
-  for (size_t i = 0; i < 4; ++i) p.color[i] = use.tinted && i < 3 ? d.color[i] * a : a;
-  at.copies[0] = store.later(use.image, k, resources);
-  if (share > 0) at.copies[1] = store.later(use.image, k + 1, resources);
+  at.copies[0] = store.later(image, k, resources);
+  if (share > 0) at.copies[1] = store.later(image, k + 1, resources);
   w[IMAGE_PITCH] = ImageCopy::pitch(at.copies[0]->width), w[IMAGE_COARSER] = share > 0 ? ImageCopy::pitch(at.copies[1]->width) : 0;
-  at.reach = {0, 0, width, height};
-  if (opaque && a == 1 && p.blend() == BLEND_NORMAL) p.what |= PAINT_OPAQUE;
-  p.what |= PAINT_RARE;
-  p.gradient = uint32_t(pictures.size());
-  pictures.push_back(std::move(at));
-  return p;
+  return at;
 }
 
 // ------------------------------------------------------------------ a pixel: coverage2d_image.slang has the same operations, in the same order
@@ -331,16 +339,17 @@ uint32_t fixed(float v) { return (std::bit_cast<uint32_t>(v + 1.f) - 0x3f800000u
 
 }  // namespace
 
-C4 image_at(const PlacedPicture& p, const std::array<float, 4>& tint, int x, int y) {
+C4 image_at(const PlacedPicture& p, const std::array<float, 4>& tint, float px, float py) {
   const auto& w = p.place;
   const auto real = [&](size_t at) { return std::bit_cast<float>(w[at]); };
   const auto wide = [&](size_t at) { return int64_t(uint64_t(w[at + 1]) << 32 | w[at]); };
-  const auto gain = [&](size_t at, int by) { return int64_t(int32_t(w[at])) * by; };
+  const auto gain = [&](size_t at, int64_t by) { return int64_t(int32_t(w[at])) * by; };
+  const int64_t x = int64_t(std::floor(px * 256.f + .5f)), y = int64_t(std::floor(py * 256.f + .5f));  // in 256ths
   const uint32_t flags = w[IMAGE_FLAGS], bits = IMAGE_BITS(flags), reads = w[IMAGE_READS];
   const bool square = flags & IMAGE_SQUARE;
   const float share = real(IMAGE_SHARE);
-  int64_t u = gain(IMAGE_TURN, x) + gain(IMAGE_TURN + 2, y) + wide(IMAGE_FROM);
-  int64_t v = gain(IMAGE_TURN + 1, x) + gain(IMAGE_TURN + 3, y) + wide(IMAGE_FROM + 2);
+  int64_t u = ((gain(IMAGE_TURN, x) + gain(IMAGE_TURN + 2, y)) >> 8) + wide(IMAGE_FROM);
+  int64_t v = ((gain(IMAGE_TURN + 1, x) + gain(IMAGE_TURN + 3, y)) >> 8) + wide(IMAGE_FROM + 2);
   const int64_t far_u = wide(IMAGE_END), far_v = wide(IMAGE_END + 2);
   F4 sum{};
   for (uint32_t k = 0; k < reads; ++k, u += int32_t(w[IMAGE_STEP]), v += int32_t(w[IMAGE_STEP + 1])) {

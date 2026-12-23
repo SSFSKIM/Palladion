@@ -96,7 +96,20 @@ std::optional<std::array<double, 4>> picture_box(const scene::Draw2& draw, const
 // A draw painted by a blurred picture or an image (paint_image), as paint_of's others. It draws no picture. `px` takes the draw's geometry to pixels, y down. Where the
 // picture shows nothing, or no part of it is in the frame, the paint is clear.
 Paint paint_picture(const scene::Draw2& draw, const scene::Affine2d& px, int width, int height, const CpuResources& resources,
-                    SoftStore& store, std::vector<PlacedPicture>& pictures, bool points = false);
+                    SoftStore& store, std::vector<PlacedPicture>& pictures, bool points = false, const PlacedNet* net = nullptr);
+// A draw painted by a field.
+Paint paint_field(const scene::Draw2& draw, const scene::Affine2d& px, const CpuResources& resources, SoftStore& store,
+                  std::vector<PlacedPicture>& pictures);
+
+// What a step's draws are painted with.
+struct Placed {
+  std::vector<PlacedGradient> gradients;
+  std::vector<PlacedPicture> pictures;
+  Nets nets;
+};
+// Any draw's paint, of whatever kind, at rest or not.
+Paint paint_draw(const scene::Draw2& draw, const scene::Affine2d& px, int width, int height, const CpuResources& resources,
+                 SoftStore& store, Placed& to, bool points = false);
 
 // The pictures that a step's draws are painted by, in their order; those of a draw that can't be drawn left out.
 struct DrawnPicture {
