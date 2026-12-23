@@ -11,7 +11,7 @@
 //    either (ddx, Sample): what a pixel covers is passed in.
 //  - `seed` is a random number's only source. One shader has one seed, in every frame and at every size, whatever its values
 //    are: so a pattern made from it holds still while a colour fades. What should flicker takes a value that moves, and two
-//    uses that should differ take a number each.
+//    uses that should differ take a number each from the scene: see random().
 //  - A pattern finer than a pixel has to fade to its mean, or it shimmers when it moves:
 //        lerp(mean, pattern, resolved(period, max(length(at.positionX), length(at.positionY))))
 //  - Colours are linear light in the sRGB primaries, but for a paint's, which are sRGB-encoded.
@@ -31,6 +31,19 @@ public typealias Sampler = DescriptorHandle<SamplerState>;
 
 // 1 where a pattern that repeats every `period` can be drawn by pixels `step` apart, 0 where it is as fine as they are.
 public float resolved(float period, float step) { return saturate(0.5 * period / max(step, 1e-30) - 1.0); }
+
+// A random number in [0, 1) for each cell of a grid, the same bits on every machine. `number` tells apart what draws from
+// one seed: let it be a value of Params, or two shapes with one paint have the same grain. A grain that looks alike at
+// every size has cells of the frame's units: int3(floor(at.position / size), 0).
+public float random(uint seed, uint number, int3 cell) {
+    uint3 v = uint3(cell) ^ uint3(seed, number * 0x9e3779b9u, seed * 0x85ebca6bu + number);
+    // PCG's three-dimensional hash (Jarzynski and Olano, "Hash Functions for GPU Rendering", 2020).
+    v = v * 1664525u + 1013904223u;
+    v += v.yzx * v.zxy;
+    v ^= v >> 16u;
+    v += v.yzx * v.zxy;
+    return float(v.x >> 8) * 0x1p-24;
+}
 
 // ---- Data: one texel of a field, a generated texture, or a table of instances --------------------------------------
 

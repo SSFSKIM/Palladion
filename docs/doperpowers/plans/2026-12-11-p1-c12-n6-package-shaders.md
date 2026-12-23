@@ -34,7 +34,7 @@ So one target takes about 0.1 s warm on that machine and both by `slangc` 0.84 s
 
 - **`Params` has no layout rule and no size limit.** Fields stand in any order: `float3`, `bool`, matrices and handles as is natural. The builder reflects the struct and writes the code that fills it from plain words and handles, so one block has one layout on both targets. Without this the obvious struct is refused: a `float3` in a pushed block takes 12 bytes in SPIR-V and 16 in Metal, and Metal's reflection misplaces what follows a handle. The test's `UNPACK` is that generated code by hand.
 - **The same film is drawn at many sizes.** The frame points say where a pixel is in the frame's units and how large it is in them (`FramePoint`), so a vignette or a blur looks alike in a preview and a 4K master. A filter's reach may be measured in either.
-- **A shader has one seed**, whatever its values are. If values moved it, a paper texture would boil while only its ink colour faded. What should flicker takes a value that moves.
+- **A shader has one seed**, whatever its values are. If values moved it, a paper texture would boil while only its ink colour faded. What should flicker takes a value that moves. Two uses of one shader would have the same grain, so the module's `random` asks for a number of the author's own.
 - **Values come from the scene** and are animated as every other property is, so a value enters the frame key. **No interface passes the time**: a key covers source, values and textures only (root `I2`), and two frames that differed in time alone would share one.
 - **Two marks on a field say what its type cannot.** `[Color]`, on a value or a texture: the author gives an sRGB-encoded colour as everywhere in the SDK, clips mix it so, and the engine converts it once to what the point works in; without the mark a material would get a washed-out colour and nobody would be told. `[Range(low, high)]`: the scene's values are held to it, and the checker's CPU run samples it; a field without one is tried at the values the scene gives it.
 - **A mistake is a message with a place**: in the Slang file for what the compiler or checker finds, in the Python script for a field that is missing, unknown or of the wrong type.
@@ -138,7 +138,7 @@ Accepted by `C12`'s writer on 2026-12-23 (palladion-e4 writes them in):
 5. Stage 2 of the table of insertion points: fixed, by `ISurfaceMaterial`.
 6. 4.11's "two compiled forms of a pointwise extension" and `N6`'s acceptance line "Specialised form": a 2D paint has its separate form alone, so the specialised one is the frame effect's (M4) and no longer `N5`'s to show.
 
-Asked after the buildability read:
+Asked after the buildability read, and accepted the same day:
 
 7. `NX6`'s table of signatures: the frame effect and the frame filter receive a `FramePoint` in place of `float2 pos`.
 8. `NX6`, property 4: identity and reach are the `Shader` node's, and the node's hash takes them there and not through the kernel's resource.

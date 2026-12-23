@@ -351,6 +351,35 @@ def test_a_normal_map_turns_the_normal_the_way_its_uv_lies(tmp_path):
         assert out[3] == 0.0  # a map's texel of length 1 stands for one normal
 
 
+RANDOM = """
+import palladion.shader;
+export __extern_cpp void draw(uint* in, float* out) {
+    for (uint i = 0u; i < 4096u; ++i) out[i] = random(in[0], in[1], int3(int(i % 64u) - 32, int(i / 64u) - 32, int(in[2])));
+}
+"""
+
+
+def test_random_numbers_differ_by_seed_number_and_cell(tmp_path):
+    call = on_the_cpu(tmp_path, RANDOM, "draw")
+
+    def field(*v: int) -> list[float]:
+        out = (ctypes.c_float * 4096)()
+        call((ctypes.c_uint32 * 3)(*v), out)
+        return list(out)
+
+    def alike(a: list[float], b: list[float]) -> float:
+        return sum((x - 0.5) * (y - 0.5) for x, y in zip(a, b)) / 4096 * 12
+
+    first = field(7, 0, 0)
+    assert first == field(7, 0, 0) and all(0 <= x < 1 for x in first)
+    fields = [first, field(8, 0, 0), field(7, 1, 0), field(7, 2, 0), field(7, 0, 1), field(0, 0, 0), field(0, 1, 0)]
+    for k, a in enumerate(fields):
+        assert abs(sum(a) / 4096 - 0.5) < 0.025 and abs(alike(a, a) - 1) < 0.08
+        assert abs(alike(a[1:] + a[:1], a)) < 0.08 and abs(alike(a[64:] + a[:64], a)) < 0.08  # neighbours
+        for b in fields[k + 1:]:
+            assert abs(alike(a, b)) < 0.08
+
+
 FRAME_POINT = """
 import palladion.shader;
 export __extern_cpp void framePoint(int* in, float* out) {
