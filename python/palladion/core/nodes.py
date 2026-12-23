@@ -1747,11 +1747,13 @@ class Surface(Node):
 
     `maps`: the images on it (SurfaceMap), in the order of SURFACE_MAPS, each on an ImagePaint that is in the scene, as a
     child of the surface is. A mesh lies them by `uvs`, two numbers for each position, v upwards, or by `uvs2`; a normal's
-    image needs `tangents`, four numbers each (resources.fbs), which are worked out from the coordinates where none come."""
+    image needs `tangents`, four numbers each (resources.fbs), which are worked out from the coordinates where none come.
+    `cut`: beside a map "cut", the alpha under which there is a hole."""
 
     KIND = fb.NodeKind.Surface
     NAMES = ("maps",)
     maps: tuple[SurfaceMap, ...] = ()
+    cut = 0.0
     uvs = uvs2 = tangents = None  # of a mesh, flat arrays
     base_color = Prop(P.BaseColor, 3)
     metalness = Prop(P.Metalness, 1)

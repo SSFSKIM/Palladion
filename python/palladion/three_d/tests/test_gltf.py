@@ -200,9 +200,16 @@ def test_a_materials_images_come_with_their_places_and_the_meshs_coordinates():
     uvs, uvs2, tangents = piece.skin
     assert np.allclose(uvs, [0, 0, 1, 0, 0, 1]) and np.allclose(uvs2, [0, 1, 1, 1, 0, .25])
     assert np.allclose(tangents.reshape(-1, 4), (0, -1, 0, -1))  # z of the file, in the scene
-    # An image that cuts holes is not drawn yet, and neither are three sets of coordinates.
+    # Three sets of coordinates are not drawn yet. An image cuts holes where its alpha times the material's is under the cutoff.
     m.doc["materials"][0] |= {"alphaMode": "MASK", "emissiveTexture": {"index": 1, "texCoord": 2}}
-    assert set(read(m).lacks) == {"cut-out textures", "a third set of texture coordinates"}
+    m.doc["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"] = [1, 1, 1, .8]
+    got = read(m)
+    assert set(got.lacks) == {"a third set of texture coordinates"}
+    (material,) = {p.material.name: p.material for p in pieces(got)}.values()
+    assert np.isclose(material.cut, .5 / .8) and material.opacity == 1 and not any(i.alpha for i in material.images)
+    m.doc["materials"][0]["alphaCutoff"] = .9  # over all that the image can have: nothing of it is left
+    (material,) = {p.material.name: p.material for p in pieces(read(m))}.values()
+    assert material.cut == 0 and material.opacity == 0
 
 
 def test_without_its_images_a_material_has_no_metal_and_no_light_they_would_say_how_much():

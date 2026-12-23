@@ -17,7 +17,7 @@ namespace palladion::render::pictures {
 enum class Kind : std::uint8_t {
   Color,    // sRGB-encoded, with straight alpha: read as linear light. A mean is of the light, each texel counted by its alpha
   Numbers,  // as stored, 0 to 1: a mean number by number
-  Cut,      // the alpha alone, in one channel, of a surface with holes where it is under a threshold: a copy says what share of its area is not
+  Cut,      // of a surface with holes where the alpha is under a threshold, two channels: the alpha, and the share of a texel's area that is no hole
   Normals,  // 2 rgb - 1 are unit vectors, which the texture's own texels are made to be; its copies are the means, as short as the vectors differ
 };
 

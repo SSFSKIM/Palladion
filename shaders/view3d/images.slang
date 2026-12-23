@@ -62,8 +62,8 @@ float2 imageBy(SurfaceImage m, float2 by) { return clamp(float2(dot(m.u.xy, by),
 float2 texelsOf(SurfaceImage m) { return float2((m.bits >> 2 & 16383u) + 1u, (m.bits >> 16 & 16383u) + 1u); }
 
 // Which of a pixel's four samples see the triangle, where an image cuts holes into its surface. Seen from near, a sample
-// sees it where the image is over the threshold; where a sample covers many texels, the copies say how much of them is (see
-// pictures.h), and so large a share of the samples does. Which ones differs from pixel to pixel in a block of four and from
+// sees it where the image's alpha is over the threshold; where a sample covers many texels, the image also says how much of
+// them is no hole (pictures.h, Kind::Cut), and so large a share of the samples sees it. Which ones differs from pixel to pixel in a block of four and from
 // triangle to triangle, so that what lies behind shows through several layers by as much as it should.
 uint cutCover(DrawRec d, DrawRec* draws, Corners t, uint2 pixel, float2 size, uint triangle) {
     static const float2 kSamples[4] = {float2(0.375, 0.125), float2(0.875, 0.375), float2(0.125, 0.625), float2(0.625, 0.875)};
@@ -83,9 +83,9 @@ uint cutCover(DrawRec d, DrawRec* draws, Corners t, uint2 pixel, float2 size, ui
     uint cover = 0u;
     for (uint s = 0u; s < 4u; ++s) {
         const float3 w = t.shares(float2(pixel) + kSamples[s], size);
-        const float over = nonuniform(m.image).SampleGrad(nonuniform(m.sampler), imageAt(m, a + b * w.y + c * w.z), dx, dy).r;
+        const float2 over = nonuniform(m.image).SampleGrad(nonuniform(m.sampler), imageAt(m, a + b * w.y + c * w.z), dx, dy).rg;
         const float some = (float((s ^ turn & 3u) * 4u + (block ^ turn >> 2)) + 0.5) / 16.0;
-        if (over >= lerp(m.strength, some, far)) cover |= 1u << s;
+        if (lerp(over.r, over.g, far) >= lerp(m.strength, some, far)) cover |= 1u << s;
     }
     return cover;
 }

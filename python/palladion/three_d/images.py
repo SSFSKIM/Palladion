@@ -38,9 +38,12 @@ class ImagePaint:
     it repeats where the surface closes and where `repeat` or a turn asks for more of it, and else pads.
     `pixelated=True`: its pixels are squares when seen from near.
 
+    Where a picture is not opaque the surface lets light through. With `cut=.5` it has holes instead, wherever the picture is
+    under half opaque, and is solid elsewhere: leaves, a fence, lace.
+
     `strength`: of a `normal=`, how far it leans the surface; of an `occlusion=`, how much of it counts, up to 1."""
 
-    def __init__(self, image, *, repeat=1, offset=(0, 0), angle=0, spread=None, pixelated: bool = False, strength: float = 1.0):
+    def __init__(self, image, *, repeat=1, offset=(0, 0), angle=0, spread=None, pixelated: bool = False, strength: float = 1.0, cut: float | None = None):
         self.pixels = _pixels(image, call_site()[0])
         self.name = str(image) if isinstance(image, (str, os.PathLike)) else "an array"
         self.repeat = tuple(map(fold, repeat if isinstance(repeat, (tuple, list)) else (repeat, repeat)))
@@ -55,6 +58,9 @@ class ImagePaint:
         if len(self.spread) != 2 or any(s is not None and s not in SPREADS for s in self.spread):
             _refuse(f"ImagePaint(spread={spread!r})", 'Give "pad", "repeat" or "reflect", or two of them, across and up.')
         self.pixelated, self.strength = bool(pixelated), float(strength)
+        self.cut = None if cut is None else float(cut)
+        if self.cut is not None and not 0 < self.cut <= 1:
+            _refuse(f"ImagePaint(cut={cut!r})", "Give the opacity under which there is a hole, over 0 and at most 1: cut=.5.")
 
     _LIES_ON_SURFACES = True  # what `set_color` knows it by
 
@@ -116,13 +122,19 @@ def lay(node, what: str, image: ImagePaint, kind: str, *, closes=(False, False),
         paint = image.node(pixels, closes)
         paint._from = image
         node.add(paint)
-    alpha = kind == "color" and bool((pixels[..., 3] != 255).any())
+    alpha = kind == "color" and image.cut is None and bool((pixels[..., 3] != 255).any())
+    if image.cut is not None and kind != "color":
+        _refuse(f"{what}({kind}={image!r}): the holes are cut by the image of its colour", "Give cut= to the image in color=.")
     strength = image.strength if kind in ("normal", "occlusion") else 1.0
     if not (0 <= strength < float("inf")) or kind == "occlusion" and strength > 1:
         _refuse(f"{what}({kind}={image!r}): a strength of {strength:g}", "A normal's is 0 or more, an occlusion's from 0 to 1.")
     node.maps = tuple(sorted([m for m in node.maps if m.kind != kind] + [SurfaceMap(kind, PaintUse(paint), uv_set, strength, alpha)],
                              key=lambda m: SURFACE_MAPS[m.kind]))
-    if alpha:
+    if kind == "color":
+        node.maps, node.cut = tuple(m for m in node.maps if m.kind != "cut"), 0.0
+        if image.cut is not None:
+            node.maps, node.cut = (*node.maps, SurfaceMap("cut", PaintUse(paint), uv_set)), image.cut
+    if alpha or image.cut is not None:
         node.double_sided = True
 
 

@@ -61,6 +61,7 @@ class Material(NamedTuple):
     double_sided: bool = False
     images: tuple = ()
     uv_sets: tuple = ()  # the numbers of the coordinates they lie by
+    cut: float = 0.0  # the alpha of the colour's image under which it has holes
 
 
 class Piece(NamedTuple):
@@ -697,8 +698,6 @@ class _File:
                 image = self._image(self._dict(holder, slot, at), kind, f"{at}.{slot}", uv_sets, called)
                 if image is not None:
                     images.append(image._replace(alpha=kind == "color" and mode == "BLEND"))
-        if mode == "MASK" and "baseColorTexture" in pbr and not bare:
-            self._lacks("cut-out textures", called)
         for x in ext:
             if not isinstance(ext[x], dict):
                 raise GltfError(f"{at}.extensions.{x} is not an object")
@@ -718,11 +717,16 @@ class _File:
             elif kind == "pbrSpecularGlossiness":
                 self._lacks("specular-glossiness materials", called)
         color = self._numbers(pbr, "baseColorFactor", 4, (1, 1, 1, 1), at)
-        alpha = 1.0
+        alpha, cut = 1.0, 0.0
         if mode == "BLEND":
             alpha = color[3]
-        elif mode == "MASK" and "baseColorTexture" not in pbr:  # with an image it is the image that cuts it out
-            alpha = float(color[3] >= self._number(m, "alphaCutoff", 0.5, at))
+        elif mode == "MASK":
+            least = self._number(m, "alphaCutoff", 0.5, at)
+            if any(image.kind == "color" for image in images):
+                cut = max(least, 0.0) / color[3] if color[3] > 0 else 2.0
+                alpha, cut = (1.0, cut) if cut <= 1 else (0.0, 0.0)
+            elif "baseColorTexture" not in pbr:  # with an image that is not read, all of it is there
+                alpha = float(color[3] >= least)
         # Without its image a factor of 1 means "as the image has it", which is mostly no metal and no light.
         worn = {image.kind for image in images}
         metal = 0.0 if "metallicRoughnessTexture" in pbr and "metal_rough" not in worn else self._number(pbr, "metallicFactor", 1.0, at)
@@ -732,7 +736,7 @@ class _File:
         out = Material(name, tuple(map(held, color[:3])), held(alpha), held(metal),
                        held(self._number(pbr, "roughnessFactor", 1.0, at)),
                        tuple(max(0.0, c * strength) for c in light),
-                       m.get("doubleSided") is True, tuple(images), tuple(uv_sets))
+                       m.get("doubleSided") is True, tuple(images), tuple(uv_sets), cut)
         self._materials[key] = out
         return out
 

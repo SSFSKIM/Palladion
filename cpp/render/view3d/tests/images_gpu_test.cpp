@@ -317,6 +317,46 @@ TEST(ImagesGpu, ANormalLeansAStretchedSurfaceAsFarAndTurnsWithItsImage) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// Holes: from near, what is left is what a mesh of that shape shows, and from far as many samples see it as its share.
+TEST(ImagesGpu, AnImageCutsHoles) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Films films(*dev);
+  Sheets s;
+  const auto image = s.image(8, 4, [](U x, U) { return std::array<U, 4>{255, 255, 255, x < 4 ? 0u : 255u}; });
+  // One texel of four, and the sheet has eight texels a pixel.
+  const auto fine = s.image(64, 64, [](U x, U y) { return std::array<U, 4>{255, 255, 255, x % 2 == 0 && y % 2 == 0 ? 255u : 0u}; });
+  const auto mesh = s.square({0, 0, 1}, true);
+  for (const Path& path : paths(*dev)) {
+    SCOPED_TRACE(path.name);
+    scene::Draw3 a = sheet(mesh);
+    a.material = {{.9f, .5f, .3f, 1}, .3f, .4f, {}};
+    a.translucent = path.lists;
+    scene::Draw3 behind = sheet(mesh);
+    behind.model[0][14] = -1, behind.material.base_color = {.1f, .6f, .2f, 1};
+    scene::Draw3 half = a;
+    half.model[0][0] = .75f, half.model[0][12] = .75f;
+    a.cut = .5f;
+    a.maps.push_back(on(Kind::Cut, image));
+    EXPECT_LE(most(films.picture(s, {a, behind}, path.how), films.picture(s, {half, behind}, path.how)), 1);
+
+    scene::Draw3 far = sheet(mesh, false);
+    far.translucent = path.lists;
+    far.cut = .5f;
+    auto m = on(Kind::Cut, fine);
+    m.to_image = {6, 0, 0, -6, 0, 0}, m.wrap_u = m.wrap_v = schema::Spread::Repeat;
+    far.maps.push_back(m);
+    scene::Draw3 black = sheet(mesh, false);
+    black.model[0][14] = -1, black.material.base_color = {0, 0, 0, 1};
+    const Bytes got = films.picture(s, {far, black}, path.how);
+    ASSERT_FALSE(got.empty());
+    double light = 0;
+    for (int y = 12; y < 52; ++y)
+      for (int x = 28; x < 68; ++x) light += linear_of(got[(std::size_t(y) * kWidth + std::size_t(x)) * 4] / 255.) / (40 * 40);
+    EXPECT_NEAR(light, .25, .02);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // A surface given as a formula has u and v from 0 to 1 over its domain: the ring's image has the colour of its place.
 TEST(ImagesGpu, AFormulasSurfaceHasItsOwnPlaces) {
   PLD_GPU_OPEN(dev, tk::options());
