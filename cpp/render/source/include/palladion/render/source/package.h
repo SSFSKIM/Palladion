@@ -34,6 +34,27 @@ enum class Positions { Runs, Frames };
 // The scene's surfaces given as a formula, lowered: what a registry for its frames takes the Kernel evaluator from.
 std::shared_ptr<const exprnodes::Package> formulas_of(const std::shared_ptr<const scene::OpenedScene>& scene);
 
+// What a frame is described under: the shutter, or, `only_3d`, the frame's start alone where nothing lies in the 3D pass
+// there. Then 2D stays sharp but for what lies over 3D that may be blurred.
+struct Blur {
+  eval::Shutter shutter;
+  bool only_3d = false;
+  bool operator==(const Blur&) const = default;
+};
+bool has_3d(const scene::FrameDescription&);
+
+// A worker that describes frames so. Which of the two a frame takes follows from the frame alone.
+class Describer {
+ public:
+  explicit Describer(std::shared_ptr<const scene::OpenedScene> scene, const scene::WorkerOptions& options = {});
+  std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const Blur&, ir::Diagnostics&);
+
+ private:
+  std::shared_ptr<const scene::OpenedScene> scene_;
+  scene::Worker worker_;
+  bool flat_ = false;  // the last frame had nothing in the 3D pass: tried first at the next
+};
+
 // Share one of these between jobs using the same opened scene. Workers
 // are exclusive during N1 evaluation, not tied to an OS thread. At most
 // the high-water mark of concurrent evaluations survives for reuse.
@@ -45,12 +66,11 @@ class SceneWorkers final {
   const std::shared_ptr<const scene::OpenedScene> scene;
   // formulas_of(scene), once.
   const std::shared_ptr<const exprnodes::Package> formulas;
-  std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const eval::Shutter& shutter,
-                                                          ir::Diagnostics& diagnostics);
+  std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics);
 
  private:
   std::mutex mutex_;
-  std::vector<scene::Worker> idle_;
+  std::vector<Describer> idle_;
 };
 
 // The strokes' outlines and the packed paths that N5's overlay has made, named by content alone: a program that lives on
@@ -68,10 +88,11 @@ struct OverlayStores {
 // closed-form fixture's (tests/closedform.cpp). Any thread.
 class FrameMaker final {
  public:
-  // The registry, the preset and the store as PackageSource takes them; the others as there too.
+  // As PackageSource takes them, `flat` too: what it draws a frame with nothing in the 3D pass by.
   FrameMaker(std::shared_ptr<const graph::RegistrySnapshot> registry, std::shared_ptr<const graph::ResolvedPreset> preset,
              std::shared_ptr<loop::ResidentStore> store, graph::TodayRoots roots, ViewBounds bounds = ViewBounds::Whole,
-             OverlayStores kept = {}, std::shared_ptr<graph::PlanMemo> plans = {});
+             OverlayStores kept = {}, std::shared_ptr<graph::PlanMemo> plans = {},
+             std::shared_ptr<const graph::ResolvedPreset> flat = {});
 
   // `name`: the frame to a person. `describe` gives its description, or null or an error in the diagnostics.
   // `resources`: the content that the description names by hash. `formulas`: its surfaces given as a formula, lowered.
@@ -80,12 +101,13 @@ class FrameMaker final {
       regions::ResourceFn resources, const std::shared_ptr<const exprnodes::Package>& formulas) const;
 
   const graph::TodayRoots& roots() const { return roots_; }
-  const schema::PresetSettingsT& settings() const { return *preset_->table.settings; }
+  // What a frame is described under.
+  Blur blur() const { return {eval::Shutter::of(*preset_->table.settings), flat_ != nullptr}; }
   const std::shared_ptr<coverage2d::OutlineStore>& outlines() const { return outlines_; }
 
  private:
   const std::shared_ptr<const graph::RegistrySnapshot> registry_;
-  const std::shared_ptr<const graph::ResolvedPreset> preset_;
+  const std::shared_ptr<const graph::ResolvedPreset> preset_, flat_;
   const std::shared_ptr<loop::ResidentStore> store_;
   const graph::TodayRoots roots_;
   const ViewBounds bounds_;
@@ -104,6 +126,8 @@ class FrameMaker final {
 // reads its clock could change at any frame. No key says which entity a pixel
 // shows, since two like objects may trade places, so with entity ids asked for
 // only the scene's proof joins.
+// `flat`: the job's preset with one shutter step. The preset's shutter is then for frames with something in the 3D pass
+// alone (Blur::only_3d), and the others are drawn by this one, as in a job of it.
 class PackageSource final : public loop::JobSource {
  public:
   PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<std::int64_t> frames,
@@ -112,7 +136,7 @@ class PackageSource final : public loop::JobSource {
                 graph::TodayRoots roots = {{graph::OutputKind::Rgba8}, false, false},
                 ViewBounds bounds = ViewBounds::Whole, Positions positions = Positions::Runs,
                 std::span<const ir::Hash> keys = {}, OverlayStores kept = {},
-                std::shared_ptr<graph::PlanMemo> plans = {});
+                std::shared_ptr<graph::PlanMemo> plans = {}, std::shared_ptr<const graph::ResolvedPreset> flat = {});
 
   // The positions of `frames` where their keys say which are equal, with nothing opened: `duration` is the scene's.
   static std::vector<scene::OpenedScene::Run> runs_of(std::span<const std::int64_t> frames, std::span<const ir::Hash> keys,

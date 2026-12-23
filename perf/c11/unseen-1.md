@@ -57,7 +57,7 @@ library takes 13 s for mathematics, 20 for science, 43 for plain 3D and 61 for t
 | *3D with light* | | | | | | | | |
 | `saddle` | 58 | 100% | 78.8 | 194.7 | 36.9 | 17.3 | 35.7 | 17.8 |
 | `hub_gear` | 54 | 100% | 68.6 | 195.3 | 17.1 | 3.7 | 16.8 | 3.9 |
-| `reading_room` | 56 | 100% | 182.7 | 595.4 | 63.8 | 17.0 | 51.9 | 21.1 |
+| `reading_room` | 56 | 100% | 182.7 | 595.4 | 128.3 | 79.9 | 81.5 | 50.4 |
 | `container_port` | 57 | 100% | 283.2 | 185.7 | 113.3 | 48.7 | 107.1 | 48.8 |
 | *illustrated film* | | | | | | | | |
 | `cats` | 73 | 100% | 457.9 | 1899.3 | 113.0 | 1.6 | 4.1 | 1.6 |
@@ -66,7 +66,7 @@ library takes 13 s for mathematics, 20 for science, 43 for plain 3D and 61 for t
 change that its writer thought viewers would ask for. *Script and package* is what
 passes before the renderer is asked for a picture. At 4K only the videos were timed.
 
-- **Four authors wait 17 to 49 s before a picture is drawn,** and as long again after a
+- **Four authors wait 17 to 80 s before a picture is drawn,** and 18 to 50 after a
   small change: `forces`, `saddle`, `reading_room` and `container_port`. The last three
   compute light and shadow into meshes in their scripts, since no lamp here casts a
   shadow yet ([their notes](unseen/1/notes.md)).
@@ -107,6 +107,9 @@ two passes, since at the end of the first another program stood on the GPU. They
 `kirchhoff` (156 and 210 s) and `reading_room` (255 and 188). Those two were read twice
 more (152 and 152, 183 and 183) and stand with the second quickest of four.
 The rest are from the second pass. What slowed the two wasn't found.
+`reading_room`'s waits are from the first pass: its script keeps the light it computed
+in `/tmp`, so only there it had to compute it. Until 2026-12-23 16Z this page gave the later
+64 and 52 s for them, not 128 and 82.
 
 ## Limits
 

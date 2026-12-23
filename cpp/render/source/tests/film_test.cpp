@@ -64,7 +64,7 @@ class FilmTest : public ::testing::Test {
     ir::Diagnostics said;
     for (std::int64_t f = first; f < end; ++f) {
       s.frames.push_back(f);
-      s.keys.push_back(scene::sections_digest(*workers.describe(f, eval::Shutter::of(*with.preset->table.settings), said)));
+      s.keys.push_back(scene::sections_digest(*workers.describe(f, {eval::Shutter::of(*with.preset->table.settings)}, said)));
     }
     s.open = [scene] { return std::make_shared<SceneWorkers>(scene); };
     return s;
