@@ -4,7 +4,8 @@
 
 An editor is `edit_preview`'s: it saves a fresh edit, runs `palladion preview scene.py --at T --no-sheet`, looks at the picture for
 a while, and edits again. First with the daemon to itself, then while masters of one film are made one after another. The
-clock of an edit starts before the file is written and ends when the command says the picture is there."""
+clock of an edit starts before the file is written and ends when the command says the picture is there. A master that the
+editors leave no room shows as one that never ends beside them: its time so far is then a lower bound."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -109,12 +110,13 @@ def measure(directory, films, renderers, preset, most):
             with tempfile.TemporaryDirectory(prefix="c11-during-", dir="/tmp") as root:
                 env.update(PALLADION_RUNTIME_DIR=root, PALLADION_CACHE_DIR=f"{root}/cache", PALLADION_FRAME_PATH="present" if renderer == "present" else "")
                 try:
-                    alone = [master(package, preset, env, directory) for _ in range(4)][1:]
+                    master(package, preset, env, directory)
                     editors = {s: Editor(s, Path(root)/"projects", env) for s in dict.fromkeys(s for g in EDITORS for s in g)}
                     for group in EDITORS:
                         who = [editors[s] for s in group]
                         with ThreadPoolExecutor(len(who)) as pool:  # the first two start the spare and its keeper
                             idle = [r for rows in pool.map(lambda e: e.work(lambda g: len(g) == 7)[2:], who) for r in rows]
+                        alone = [master(package, preset, env, directory) for _ in range(2)]  # each time: the first minutes of a daemon are slower
                         masters, during = beside(package, preset, env, directory, who, most)
                         record["cells"].append(dict(renderer=renderer, film=name, editors=group, alone=alone, idle=idle, during=during, masters=masters))
                         (directory/"record.json").write_text(json.dumps(record, indent=1) + "\n")
@@ -140,11 +142,13 @@ def pack(**records):
 
 
 def summary(cell):
-    """Seconds. `lost`: what a master took over its time alone, for each edit made in it."""
+    """Seconds. `lost`: what a master took over its time alone, for each edit made in it. `beside`: of the masters that were
+    edited beside from start to end; `starved` says that none was, and it is how long the longest had taken."""
     alone, whole = statistics.median(cell["alone"]), [m for m in cell["masters"] if m["whole"] and m["edits"]]
     beside = [m["seconds"] for m in whole]
+    edited = [m["seconds"] for m in cell["masters"] if m["edits"]]
     return dict(idle=statistics.median(cell["idle"]), during=statistics.median(cell["during"]), worst=max(cell["during"]),
-                edits=len(cell["during"]), master=alone, beside=statistics.median(beside) if whole else None,
+                edits=len(cell["during"]), master=alone, beside=statistics.median(beside) if whole else max(edited, default=None), starved=not whole and bool(edited),
                 lost=(sum(beside) - alone*len(whole))/sum(m["edits"] for m in whole) if whole else None)
 
 
@@ -159,10 +163,11 @@ def table(record):
     now = {(c["renderer"], c["film"], tuple(c["editors"])): summary(c) for c in record["now"]["cells"]}
     before = {(c["renderer"], c["film"], tuple(c["editors"])): summary(c) for c in record["before"]["cells"]}
     form = lambda v: "–" if v is None else f"{v:.0f}" if v >= 20 else f"{v:.1f}" if v >= 2 else f"{v:.2f}"
+    took = lambda s: ">"*s["starved"] + form(s["beside"])
     for key, n in now.items():
         b = before[key]
         yield (f"| {key[1]} | {' and '.join(f'`{e}`' for e in key[2])} | {form(n['idle'])} | {form(b['during'])} ({form(b['worst'])}) | "
-               f"{form(n['during'])} ({form(n['worst'])}) | {form(n['master'])} | {form(b['beside'])} | {form(n['beside'])} | {form(n['lost'])} |")
+               f"{form(n['during'])} ({form(n['worst'])}) | {form(n['master'])} | {took(b)} | {took(n)} | {form(n['lost'])} |")
 
 
 def main():

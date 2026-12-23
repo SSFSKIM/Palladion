@@ -32,10 +32,11 @@ flat one (`raindrop`) and [eleven minutes of eleven shots](film.md).
 | film | `vertex_form` | 0.19 | 15.1 (16.5) | 0.42 (1.02) | 19.8 | 79 | 39 | 1.85 |
 | film | `illustration` | 0.31 | 2.2 (3.9) | 0.61 (1.64) | 19.8 | 45 | 37 | 1.82 |
 | film | `classroom` | 0.30 | 2.4 (4.3) | 0.57 (1.86) | 19.8 | 37 | 32 | 1.42 |
-| film | `vertex_form` and `classroom` | 0.24 | 6.7 (27) | 0.66 (2.4) | 19.8 | – | – | – |
+| film | `vertex_form` and `classroom` | 0.24 | 6.7 (27) | 0.66 (2.4) | 19.8 | >124 | >99 | – |
 
 Seconds, medians, the slowest edit in brackets. The master's columns count
-only masters edited beside from start to end; a dash means that none was.
+only masters edited beside from start to end; where none ended, `>` marks
+how long it had been at work, and a dash means that no edit fell inside one.
 *Lost an edit* is what such a master took over its time alone, divided by
 the edits made in it.
 
@@ -62,6 +63,11 @@ picture drawn by the frame loop beside the master, as C12 is building, needs
 none of that. Before, a master beside an editor took about as long
 (`raindrop`) or longer (the film) and let fewer edits through: one to four
 in a `raindrop` master, where there are now six.
+
+**Two authors at once nearly stop the long film.** Its master had worked 99 s
+on 20 s of film when the editors stopped. Let in after ten seconds of waiting,
+it gave way again after one chunk. A master will get a turn as long as it was
+held up; these rows are from before that.
 
 ## Limits
 
