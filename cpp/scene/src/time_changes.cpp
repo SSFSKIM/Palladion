@@ -83,8 +83,9 @@ void TimeChanges::join(std::vector<TimeChange>& changes) {
 
 // Where the table is known to give one sample. With s the place among the samples that the evaluator works out, samples i
 // to j being equal to v give v wherever i <= s <= j: between two of them the value is v + f * 0. Of zeros of either sign
-// that is 0. Outside the domain an end's sample is given as it is, a -0 too. s never turns back as time goes on, so each
-// end of a stretch is found by one search over the instants.
+// that is 0, but for a -0 at s = j with less than 0 after it: that instant is left out. Outside the domain an end's sample
+// is given as it is, a -0 too. s never turns back as time goes on, so each end of a stretch is found by one search over
+// the instants.
 bool TimeChanges::table_changes(std::uint32_t node, std::vector<TimeChange>& out) const {
   const eval::ExprNode& n = graph_.nodes[node];
   const auto found = graph_.tables.find(n.resource);
@@ -116,7 +117,7 @@ bool TimeChanges::table_changes(std::uint32_t node, std::vector<TimeChange>& out
     std::int64_t length() const { return from == kMin || to == kMax ? kMax : to - from; }
   };
   std::vector<Hold> holds;
-  const auto apart = [&](std::uint32_t k) { return sample(k) == 0 && std::signbit(sample(k)); };  // other bits inside than outside
+  const auto apart = [&](std::uint32_t k) { return sample(k) == 0 && std::signbit(sample(k)); };  // a -0
   for (std::uint32_t i = 0, j; i < count; i = j + 1) {
     for (j = i; j + 1 < count && sample(j + 1) == sample(i);) ++j;
     const bool starts = i == 0, ends = j == count - 1;
@@ -126,7 +127,7 @@ bool TimeChanges::table_changes(std::uint32_t node, std::vector<TimeChange>& out
       holds.push_back({!starts    ? first([&](double x) { return ended(x) || (began(x) && place(x) >= double(i)); })
                        : apart(0) ? begin
                                   : kMin,
-                       !ends      ? first([&](double x) { return ended(x) || (began(x) && place(x) > double(j)); }) - 1
+                       !ends      ? first([&](double x) { return ended(x) || (began(x) && (apart(j) ? place(x) >= double(j) : place(x) > double(j))); }) - 1
                        : apart(j) ? end - 1
                                   : kMax});
     if (ends && (i == j || apart(j))) holds.push_back({end, kMax});

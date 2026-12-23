@@ -85,6 +85,23 @@ TEST(SceneTimeChanges, ATableChangesWhereItsSamplesDo) {
   EXPECT_NEAR(double(c->front().last), double(60 * kFrame), 2);
 }
 
+/// A depth times a table: -0 before it goes down. Inside the domain the value there is 0, but at the last such sample's
+/// own instant, where it is that sample's -0 and what follows is below it.
+TEST(SceneTimeChanges, AZeroOfEitherSignHoldsWhereItsBitsDo) {
+  std::mt19937_64 random(3);
+  for (const double by : {-2.0, 2.0})
+    for (const bool up : {false, true}) {
+      Shot s;
+      auto v = rise();
+      for (double& x : v) x *= by;
+      if (up) std::reverse(v.begin(), v.end());
+      const E x = s.table(s.b.time(), v);
+      const auto c = s.changes(x);
+      ASSERT_TRUE(c);
+      s.holds(x, *c, random);
+    }
+}
+
 /// Two stretches that hold different samples have one interval between them, over which the value is on its way: every
 /// instant in it is another value, and the interval counts as changing from the first to the last.
 TEST(SceneTimeChanges, TheWayFromOneSampleToAnotherIsAChange) {
