@@ -768,6 +768,16 @@ public:
             return disagree("after the wind-down, " + std::to_string(live) +
                             " allocations alive beside the frame pool's idle chunks and what is kept, " +
                             std::to_string(live0_) + " when the device opened");
+        // And the device gives that back: under a limit nothing fits, one step frees it.
+        const uint64_t limit = d.derivedBudget().limit();
+        d.derivedBudget().setLimit(1);
+        d.reclaim();
+        d.derivedBudget().setLimit(limit);
+        const uint64_t left = t.liveAllocations() - t.framePool().idleChunks;
+        if (left != live0_ || d.outstanding().spareRanges || d.outstanding().pendingFrees)
+            return disagree("after the wind-down, " + std::to_string(left) +
+                            " allocations alive beside the frame pool's idle chunks once what was kept was freed, " +
+                            std::to_string(live0_) + " when the device opened");
     }
 
 private:

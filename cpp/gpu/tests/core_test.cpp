@@ -62,6 +62,17 @@ std::string textOf(Device& d, uint64_t id) {
 // A completion's first incident's text.
 std::string firstText(Device& d, const Completion& c) { return c.incidents.empty() ? std::string() : textOf(d, c.incidents.front()); }
 
+// `b`'s kept memory to its free (gpu.h, "Release"), by a limit nothing fits under for one reclaim step: what is alive
+// after it is no longer explained by what the layer keeps for reuse.
+void giveBackKept(Device& d, Budget& b) {
+    const uint64_t limit = b.limit();
+    b.setLimit(1);
+    EXPECT_TRUE(d.reclaim());
+    b.setLimit(limit);
+    EXPECT_EQ(d.outstanding().spareRanges, 0u);
+    EXPECT_EQ(d.outstanding().pendingFrees, 0u);
+}
+
 // Product::resize answered None: resized.
 bool resized(const Refusal& r) { return !r; }
 // A room ticket on `b`'s root marks, for a case that waits for room under it: the refusal of a range as large as its
@@ -1685,6 +1696,9 @@ TEST(Record, NothingANativeListNamesIsFreedWhileItIsRecordedOrInFlight) {
         ASSERT_EQ(f.d().derivedBudget().used(), 0u);
         ASSERT_EQ(f.t->liveAllocations(), baseline + fp.chunks + f.d().outstanding().spareRanges)
             << "everything else is freed once it is over";
+        if (seed % 2 == 0 && seed + 1 < seeds) continue;  // the next seed's products take what this one's left
+        giveBackKept(f.d(), f.d().derivedBudget());
+        ASSERT_EQ(f.t->liveAllocations(), baseline + fp.chunks) << "counted as kept, and not given back";
     }
 }
 
@@ -1737,6 +1751,8 @@ TEST(Record, AResizedComponentsOldMemoryStaysChargedUntilItsLastHolderGoes) {
     // Credited at once, and with a frame in flight kept for the next of their size (gpu.h, "Release").
     f.d().reclaim();
     EXPECT_EQ(f.t->liveAllocations(), live0 + f.d().outstanding().spareRanges);
+    giveBackKept(f.d(), derived);
+    EXPECT_EQ(f.t->liveAllocations(), live0);
     held.clear();
     p.reset();
     EXPECT_EQ(derived.used(), 0u);
@@ -14847,6 +14863,8 @@ TEST(Release, NothingOutlivesTheHandlesToIt) {
     // Every allocation is gone but the frame pool's idle chunks, which no frame holds, and what is kept for reuse.
     EXPECT_EQ(f.t->framePool().chunks, f.t->framePool().idleChunks);
     EXPECT_EQ(f.t->liveAllocations(), before + f.t->framePool().idleChunks + f.d().outstanding().spareRanges);
+    giveBackKept(f.d(), f.d().derivedBudget());
+    EXPECT_EQ(f.t->liveAllocations(), before + f.t->framePool().idleChunks);
     EXPECT_EQ(f.d().frameBudget().used(), 0u);
     EXPECT_EQ(f.d().derivedBudget().used(), 0u);
 }
