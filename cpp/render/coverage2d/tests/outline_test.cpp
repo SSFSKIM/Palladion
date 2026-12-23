@@ -290,10 +290,10 @@ TEST(DrawnEdges, AStrokesLieWhereItsPathSaysThem) {
       };
       for (bool left : {false, true}) {
         const Off now = of(true, left);
-        of(false, left);
-        EXPECT_LT(now.mean(), .003);
-        EXPECT_LT(now.rms(), .016);
-        EXPECT_LT(now.worst, .05);
+        of(false, left);  // for the eye: lines alone, as finely as they stand in for curves
+        EXPECT_LT(now.mean(), .0005);  // chords between points of the curve: .02 and more
+        EXPECT_LT(now.rms(), .014);
+        EXPECT_LT(now.worst, .042);
       }
     }
 }
