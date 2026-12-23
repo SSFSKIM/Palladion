@@ -193,16 +193,16 @@ Drawing::Pipelines pipelines_for(LoopGpu& g, Drawing& by, const std::shared_ptr<
   std::shared_ptr<const graph::Pipelines> base;
   Drawing::Pipelines under_way;
   for (const auto& [_, other] : by.pipelines) {
-    if (!base) base = made_by(other);
     if (other.wait_for(0s) != std::future_status::ready) under_way = other;
+    else if (!base) base = made_by(other);
   }
   if (base) under_way = {};
   return by.pipelines[groups] = std::async(std::launch::async, [&g, plain = by.plain, preset, base, under_way]() mutable {
+    const auto start = std::chrono::steady_clock::now();
     if (under_way.valid()) try {
         base = under_way.get();
       } catch (const std::exception&) {  // which is its own request's to meet
       }
-    const auto start = std::chrono::steady_clock::now();
     const std::uint64_t before = g.device->errorCount();
     try {
       auto made = source::warm_pipelines(*plain, *preset, *g.device, base.get());
