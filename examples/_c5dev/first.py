@@ -1,7 +1,7 @@
 import palladion as P
-scene = P.Scene(fps=30)
 r = P.ValueTracker(.3)
-view = P.Camera3D(look_at=(0,0,.4), distance=16)
+view = P.Camera(look_at=(0,0,.4), distance=16)
+scene = P.Scene(fps=30, camera=view)
 floor = P.Box(9, 9, .1, color="#30343d").move_to((0,0,-.05))
 ball = P.Sphere(radius=.6, color=P.RED).move_to((-2,-1,.6))
 row = P.Group(P.Cube(1, color=P.BLUE, bevel=.12).move_to((0,-1.6,.5)), P.Cylinder(.5, 1.2, color=P.GREEN).move_to((1.6,-1,.6)),
@@ -10,7 +10,7 @@ grown = P.Sphere(radius=r.value, color=P.TEAL).move_to((-2.4,1.6,.6))
 other = P.Dot3D((-.4,2.8,1.6))
 rod = P.Line3D(ball.live.get_center(), other.live.get_center(), thickness=.04, color=P.GREY)
 arrow = P.Arrow3D((2.6,-2.6,.1),(2.6,-2.6,2.1), color=P.YELLOW)
-scene.add(view, floor, ball, row, grown, other, rod, arrow, view.label(P.MathTex("r"), at=ball), view.label(P.Text("up", font_size=30), at=arrow, side=P.RIGHT))
+scene.add(floor, ball, row, grown, other, rod, arrow, view.label(P.MathTex("r"), at=ball), view.label(P.Text("up", font_size=30), at=arrow, side=P.RIGHT))
 scene.play(ball.animate.shift((0,0,1.5)), r.animate.set_value(.7))
 scene.play(view.animate(run_time=2).orbit(50*P.DEGREES), P.Rotate(row[0], P.PI/2, axis=P.RIGHT))
 scene.wait(.5)

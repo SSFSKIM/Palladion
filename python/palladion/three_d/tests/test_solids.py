@@ -121,7 +121,7 @@ def test_like_solids_share_a_mesh():
     many = [P.Sphere(radius=0.3 + 0.001 * i) for i in range(5)] + [P.Sphere(radius=0.3).copy()]
     assert len({id(m.node.mesh[0]) for m in many}) == 1
     scene = P.Scene()
-    scene.add(P.Camera3D(), *many)
+    scene.add(*many)
     scene.wait(1)
 
 

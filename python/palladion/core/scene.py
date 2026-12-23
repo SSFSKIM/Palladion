@@ -118,7 +118,8 @@ class Scene:
                             'of your own as a Light(kind="fill", color=...)')
         self.fill_light = fill_light  # None: `lighting.DEFAULT_FILL`'s, where a lamp and nothing from all round is stated
         self.default_lights = bool(default_lights)  # `lighting.default_lamps` where no Light is stated
-        self._default_lamps: list[N.Light] | None = None  # once settled (`settle_light`)
+        self.default_camera = None  # `f(tree)`: the camera to write for a tree of 3D content without one, or None
+        self._default_lamps: list[N.Node] | None = None  # with that camera, once settled (`settle_light`)
         self._fills: dict[int, tuple] | None = None  # the automatic fills by id, each with what it reads, once settled
         self.root = N.Group(key=key, type_name="Scene")
         self.timeline: T.Interval | None = None
@@ -402,10 +403,16 @@ class Scene:
 
     # -- default lamps -----------------------------------------------------------
     def _lamps_to_write(self, order=None) -> list[N.Light]:
-        """The lamps the wire adds to those stated: as settled, else by the whole tree (`order`, where it was walked)."""
-        if self._default_lamps is not None or not self.default_lights:
-            return self._default_lamps or []
-        return lighting.default_lamps(lighting.preorder(self.root) if order is None else order, self.fill_light)
+        """The camera and the lamps the wire adds to those stated: as settled, else by the whole tree (`order`, where it was
+        walked)."""
+        if self._default_lamps is not None:
+            return self._default_lamps
+        order = lighting.preorder(self.root) if order is None else list(order)
+        camera = None if self.default_camera is None else self.default_camera(order)
+        if camera is not None:
+            order.append((camera, 0))
+        lamps = lighting.default_lamps(order, self.fill_light) if self.default_lights else []
+        return lamps if camera is None else [camera, *lamps]
 
     def _fill_reads(self, lamp: N.Light) -> tuple | None:
         """What `lamp` reads of the scene's surfaces (`lighting.surfaces`) where it is an automatic fill: as settled."""
@@ -428,7 +435,7 @@ class Scene:
     _RESTORED = ("timeline", "background", "frame_size", "_intervals", "_grouped", "_constraints", "_cues",
                  "_blobs", "_narrations", "_generated", "_layout_poses", "_view_group",
                  "_default_lamps", "_fills")
-    _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "look", "fill_light", "_compiling", "_saved", "_broken")
+    _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "look", "fill_light", "default_camera", "_compiling", "_saved", "_broken")
 
     @contextlib.contextmanager
     def compiling(self, also=()):

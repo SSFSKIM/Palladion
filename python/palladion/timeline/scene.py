@@ -86,7 +86,8 @@ class Scene:
 
     def __init__(self, fps=60, *, background=None, frame_height: float | None = None, aspect=None,
                  key: str | None = None, plane_lines: str = "lattice", frame_clock: str | None = None,
-                 default_lights: bool = True, look: str | None = None, fill_light: float | None = None):
+                 default_lights: bool = True, look: str | None = None, fill_light: float | None = None,
+                 camera=None):
         """`background`, `frame_height` and `aspect` not given are the current theme's
         (in the default theme BLACK, 8.0 and 16:9). The frame is the theme's, which
         placement reads (`to_edge`, ...): a frame given here must be the theme's, and
@@ -101,7 +102,7 @@ class Scene:
         lamp, or `default_lights=False`, leaves the light to you. `look` is how the light of its
         3D content becomes colour: "film" (contrast), "vivid" (surface colours nearly as written) or
         "soft"; not given, its film's, else "film". `fill_light=0` leaves out the even light that a scene
-        with a lamp gets (none does yet)."""
+        with a lamp gets (none does yet). `camera` is a `Camera` to see it by; without one it has its own."""
         if plane_lines not in _PLANE_LINES:
             raise ValueError(f"Scene(plane_lines={plane_lines!r}): plane_lines is one of "
                              f"{', '.join(repr(v) for v in _PLANE_LINES)}")
@@ -134,6 +135,13 @@ class Scene:
         aspect = theme_aspect
         self.core = CoreScene(fps, background=color(background), frame_height=frame_height, aspect=aspect,
                               key=key, default_lights=default_lights, look=look, fill_light=fill_light)
+        from palladion.three_d.camera import Camera, default_pose
+
+        self.core.default_camera = default_pose
+        if camera is not None:
+            if not isinstance(camera, Camera):
+                raise TypeError(f"Scene(camera={camera!r}): a Camera, as Camera(look_at=..., azimuth=...)")
+            self._camera_handle = camera._give(self)
         self._pixel_aspect = theme_aspect  # the frame's pixel aspect, reduced: a generated asset's default
         self._timeline: Item | None = None
         self.narrations: list = _ScoreList()
@@ -169,8 +177,8 @@ class Scene:
 
     @property
     def camera(self):
-        """Manim's `self.camera`: the 2D camera; its `frame` is the author's handle (V7, `plot/camera.py`)."""
-        from palladion.plot.camera import camera_of
+        """What the scene is seen by (`three_d/camera.py`): its `frame` is the 2D view, Manim's (`plot/camera.py`)."""
+        from palladion.three_d.camera import camera_of
         return camera_of(self)
 
     @property
@@ -975,6 +983,9 @@ class Scene:
         from palladion.mobject.handle import settling
         from palladion.mobject.membership import reachable
 
+        camera = self.__dict__.get("_camera_handle")
+        if camera is not None and camera._posed and not any(m is camera for m in self._handles):
+            self._handles.append(camera)  # there from the first frame, as the scene's own camera is
         with settling():
             if "palladion.tex.external" in sys.modules:
                 from palladion.tex.external import prepare

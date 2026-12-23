@@ -1,4 +1,4 @@
-"""`Camera3D`: where a 3D scene is seen from, as an author thinks of it (C5).
+"""`Camera`: where a scene is seen from, as an author thinks of it (C5): `scene.camera`.
 
 It looks at a point, from a distance, at two angles, and each of these is a value of its own that a script sets,
 animates or lets follow another. The camera's place and turn are expressions of them, so a move from one view to
@@ -11,10 +11,12 @@ import math
 import numpy as np
 
 from palladion import expr as X
-from palladion.core import Camera
+from palladion.core import Camera as CameraNode
 from palladion.mobject.handle import Mobject, is_view
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import as_point, fold, is_expr, point
+from palladion.plot.camera import Camera as FrameCamera
+from palladion.plot.camera import CameraFrame
 from palladion.theme import constants as C
 from palladion.theme.default import current_theme
 from palladion.timeline.animation import Animation, Change
@@ -32,27 +34,31 @@ def _seen_point(of):
     return as_point(of, "point")
 
 
-class Camera3D(Mobject):
-    """The view of a 3D scene. `scene.add(view)` makes the scene seen by it; a scene has one.
+class Camera(FrameCamera, Mobject):
+    """What a scene is seen by. Every scene has one, `scene.camera`; `Scene(camera=Camera(look_at=..., azimuth=...))` gives
+    it one of your own. Its `frame` is the 2D view, as in Manim. The rest is for 3D content:
 
     It looks at `look_at` (a point, an object to keep in the middle as it moves, or a point that follows a value) from
     `distance` away. `azimuth` is where it stands round the vertical: 0 on the side of +x, `90*P.DEGREES` on that of
     +y, `-90*P.DEGREES` in front, where x runs to the right and y away. `elevation` is how high: 0 level with what it
-    looks at, `90*P.DEGREES` straight above. So `Camera3D(distance=10, azimuth=-90*P.DEGREES, elevation=0)` stands at
+    looks at, `90*P.DEGREES` straight above. So `Camera(distance=10, azimuth=-90*P.DEGREES, elevation=0)` stands at
     (0, -10, 0). `fov` is the angle from the bottom of the picture to its top. Angles are in radians. As it is made, a
     thing at the point it looks at is as large as a 2D one of the same size; a smaller distance with a wider angle
     (`distance=10, fov=45*P.DEGREES`) makes near things larger beside far ones.
 
-    `view.azimuth`, `.elevation`, `.distance` and `.fov` are read and set, and may follow a value:
-    `view.azimuth = P.time() * 0.1` goes slowly round. `view.animate.orbit(60*P.DEGREES)` and
-    `view.animate.set(distance=5, look_at=ball)` move it. `view.project(point_or_object)` is where a thing of the scene
-    is in the frame, for 2D words and arrows; `view.label(words, at=ball)` keeps words beside it."""
+    `look_at`, `distance`, `azimuth`, `elevation` and `fov` are read and set, and may follow a value:
+    `scene.camera.azimuth = P.time() * 0.1` goes slowly round. `scene.camera.animate.orbit(60*P.DEGREES)` and
+    `scene.camera.animate.set(distance=12, look_at=ball)` move it. `scene.camera.project(point_or_object)` is where a
+    thing of the scene is in the frame, for 2D words and arrows; `scene.camera.label(words, at=ball)` keeps words
+    beside it."""
 
     _QUANTITIES = ("distance", "azimuth", "elevation", "fov")
 
     def __init__(self, look_at=C.ORIGIN, distance=20, azimuth=-60 * C.DEGREES, elevation=25 * C.DEGREES,
                  fov=2 * math.atan(4 / 20), *, near: float = 0.1, far: float = 1000.0, key: str | None = None):
-        super().__init__(Camera(key=key, type_name="Camera3D"))
+        Mobject.__init__(self, CameraNode(key=key, type_name="Camera"))
+        self._scene = None  # the scene it is given to
+        self._posed = False  # whether its 3D pose was used: a scene of 2D things alone holds no 3D camera
         self._target = [ValueTracker() for _ in range(3)]
         self._values = {name: ValueTracker() for name in self._QUANTITIES}
         self.set(look_at=look_at, distance=distance, azimuth=azimuth, elevation=elevation, fov=fov)
@@ -64,6 +70,15 @@ class Camera3D(Mobject):
         # From a camera that looks down its own -z with y up: tilted up from the ground, then turned round the vertical.
         tilt, turn = 0.5 * (math.pi / 2 - self.elevation), 0.5 * (self.azimuth + math.pi / 2)
         node.rotation = tuple(multiplied((0.0, 0.0, X.sin(turn), X.cos(turn)), (X.sin(tilt), 0.0, 0.0, X.cos(tilt))))
+        self._posed = True  # stated by an author who made it; `_of_scene` makes a scene's own
+
+    def _give(self, scene) -> Camera:
+        if self._scene is not None and self._scene is not scene:
+            raise ValueError("this Camera is another scene's: a scene has a camera of its own")
+        self._scene, self.frame = scene, CameraFrame(scene)
+        return self
+
+    __repr__ = Mobject.__repr__
 
     def _axes(self):
         """Towards the camera, to the right and up in its picture, as directions of the scene."""
@@ -74,45 +89,52 @@ class Camera3D(Mobject):
     @property
     def look_at(self):
         """The point it looks at."""
+        self._posed = True
         return point([t.value for t in self._target])
 
     @look_at.setter
     def look_at(self, of) -> None:
         self.set(look_at=of)
 
-    distance = property(lambda self: self._values["distance"].value, lambda self, v: self.set(distance=v))
-    azimuth = property(lambda self: self._values["azimuth"].value, lambda self, v: self.set(azimuth=v))
-    elevation = property(lambda self: self._values["elevation"].value, lambda self, v: self.set(elevation=v))
-    fov = property(lambda self: self._values["fov"].value, lambda self, v: self.set(fov=v))
+    distance = property(lambda self: self._quantity("distance"), lambda self, v: self.set(distance=v))
+    azimuth = property(lambda self: self._quantity("azimuth"), lambda self, v: self.set(azimuth=v))
+    elevation = property(lambda self: self._quantity("elevation"), lambda self, v: self.set(elevation=v))
+    fov = property(lambda self: self._quantity("fov"), lambda self, v: self.set(fov=v))
+
+    def _quantity(self, name: str):
+        self._posed = True
+        return self._values[name].value
 
     def _stated(self, values: dict) -> list[tuple[ValueTracker, object]]:
         """Each tracker and what it is given, checked."""
+        self._posed = True
         out = []
         for name, value in values.items():
             if name == "look_at":
                 out += zip(self._target, _seen_point(value), strict=True)
                 continue
             if name not in self._QUANTITIES:
-                raise TypeError(f"Camera3D has no {name!r}: look_at, {', '.join(self._QUANTITIES)}")
+                raise TypeError(f"Camera has no {name!r}: look_at, {', '.join(self._QUANTITIES)}")
             v = fold(value)
             if not is_expr(v):
                 if not isinstance(v, float) or not math.isfinite(v):
-                    _refuse(f"Camera3D({name}={value!r}): a number, or a value that changes")
+                    _refuse(f"Camera({name}={value!r}): a number, or a value that changes")
                 if name == "distance" and v <= 0:
-                    _refuse(f"Camera3D(distance={v:g}): how far it stands from what it looks at, above 0")
+                    _refuse(f"Camera(distance={v:g}): how far it stands from what it looks at, above 0")
                 if name == "fov" and not 0 < v < math.pi:
-                    _refuse(f"Camera3D(fov={v:g}): the angle from the bottom of the picture to its top, in radians, between "
+                    _refuse(f"Camera(fov={v:g}): the angle from the bottom of the picture to its top, in radians, between "
                             "0 and pi: write it as 35*P.DEGREES")
             out.append((self._values[name], v))
         return out
 
-    def set(self, **values) -> Camera3D:
+    def set(self, **values) -> Camera:
         for tracker, value in self._stated(values):
             tracker.set_value(value)
         return self
 
-    def orbit(self, azimuth=0.0, elevation=0.0) -> Camera3D:
+    def orbit(self, azimuth=0.0, elevation=0.0) -> Camera:
         """Further round what it looks at, and higher, by these angles."""
+        self._posed = True
         for name, by in (("azimuth", azimuth), ("elevation", elevation)):
             tracker = self._values[name]
             tracker.set_value(add(tracker.base, fold(by)))
@@ -120,9 +142,9 @@ class Camera3D(Mobject):
 
     @property
     def animate(self) -> CameraMove:
-        """`view.animate.orbit(azimuth, elevation)` and `view.animate.set(look_at=, distance=, azimuth=, elevation=,
+        """`scene.camera.animate.orbit(azimuth, elevation)` and `.animate.set(look_at=, distance=, azimuth=, elevation=,
         fov=)`, together or alone: each quantity goes from where it is then to what is stated, so that the camera swings
-        round. `view.animate(run_time=4)` gives the timing."""
+        round. `scene.camera.animate(run_time=4)` gives the timing."""
         return CameraMove(self)
 
     # -- the picture -------------------------------------------------------------------------
@@ -137,7 +159,7 @@ class Camera3D(Mobject):
 
     def project(self, of) -> np.ndarray:
         """The point of the frame where a point of the scene, or an object's centre, is seen at each moment. A 2D object
-        placed by it stays there: `label.always.next_to(view.project(ball), P.UP)`."""
+        placed by it stays there: `label.always.next_to(scene.camera.project(ball), P.UP)`."""
         x, y, _ = self._in_frame(_seen_point(of))
         return point([x, y, 0.0])
 
@@ -169,7 +191,7 @@ class CameraMove(Animation):
     """`view.animate`: each quantity of the camera from where it is when the animation starts to what the chain
     states."""
 
-    def __init__(self, view: Camera3D, **timing):
+    def __init__(self, view: Camera, **timing):
         super().__init__(*view._target, *view._values.values(), **timing)
         self._view, self._ends = view, {}
 
@@ -187,6 +209,7 @@ class CameraMove(Animation):
 
     def orbit(self, azimuth=0.0, elevation=0.0) -> CameraMove:
         self._guard_recording("orbit")
+        self._view._posed = True
         for name, more in (("azimuth", azimuth), ("elevation", elevation)):
             tracker, more = self._view._values[name], fold(more)
             if is_expr(more) or more:
@@ -204,4 +227,39 @@ class CameraMove(Animation):
         return [Change(t.node, "value", moved(end, by)) for t, (end, by) in self._ends.items()]
 
 
-__all__ = ["Camera3D"]
+def camera_of(scene) -> Camera:
+    """`scene.camera`: the one the scene was given, or its own, made when first asked for."""
+    held = scene.__dict__.get("_camera_handle")
+    if held is None:
+        held = scene._camera_handle = Camera()._give(scene)
+        held._posed = False
+    return held
+
+
+def default_pose(tree) -> CameraNode | None:
+    """The camera written for a scene that shows 3D content and poses none: `tree` is its nodes, each with its parent's
+    place among them."""
+    from palladion.core import Node, Surface
+
+    nodes = [n for n, _ in tree]
+    if any(isinstance(n, CameraNode) for n in nodes):
+        return None
+    of = next((n for n in nodes if isinstance(n, Surface) or n.embedding == Node.EMBEDDINGS["planar_in_world"]), None)
+    if of is None:
+        return None
+    made = Camera().node
+    camera = CameraNode(key="palladion.default_camera")
+    for name in ("translation", "rotation", "vertical_fov"):
+        setattr(camera, name, tuple(_at_start(c) for c in made.current(name)) if name != "vertical_fov" else
+                _at_start(made.current(name)))
+    camera.site = of.site  # a report on it names what it is there for
+    return camera
+
+
+def _at_start(e) -> float:
+    from palladion.core.lighting import _Start
+
+    return float(_Start().at_start(e)) if is_expr(e) else float(e)
+
+
+__all__ = ["Camera"]
