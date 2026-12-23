@@ -12,10 +12,12 @@
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/hash.h"
 #include "palladion/render/exprnodes/package.h"
-#include "palladion/render/source/package.h"
 #include "palladion/scene/frame_program.h"
 #include "render_job.h"
 
+namespace palladion::render::source {
+struct Blur;
+}
 namespace palladion::daemon::jobs::detail {
 
 // The package's scene. On the frame loop's path the last ones stay open, each with its package, within a share of the

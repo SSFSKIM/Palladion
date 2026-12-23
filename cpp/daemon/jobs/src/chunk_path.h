@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "frame_keys.h"
+#include "palladion/render/source/package.h"
 #include "palladion/daemon/jobs/wire/jobs_generated.h"
 #include "palladion/eval/scene.h"
 #include "palladion/ir/hash.h"
