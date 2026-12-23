@@ -271,7 +271,8 @@ class Morphing(ManimAnimation):
                                           "fade from one to the other")
             node.blend = blends.pop() if blends else node.blend
             for part in _gradients.PARTS:
-                _gradients.join(node, node.source, node.target, part, f"{what} at {self.site[0]}:{self.site[1]}")
+                _gradients.join(node, node.source, node.target, part, f"{what} at {self.site[0]}:{self.site[1]}",
+                                self._made_seq)
             if grouped:  # its member's band, among the pairs
                 node.z_index = _band(self._subject(s, t))
             pairs.append(_Pair(s, t, node.source, node.target, node))

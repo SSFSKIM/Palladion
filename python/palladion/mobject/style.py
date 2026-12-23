@@ -88,8 +88,9 @@ def apply_style(node, *, color=None, fill_color=None, fill_opacity=None, stroke_
     return node
 
 
-def _paint_color(c, handle=None):
-    """What an author gives for a colour of `handle`: a colour, or a gradient, which a list of colours is."""
+def _paint_color(c, handle=None, along=None):
+    """What an author gives for a colour of `handle`: a colour, or a gradient, which a list of colours is, `along` its
+    sheen's direction unless said."""
     if isinstance(c, Gradient):
         return _drawn_gradient(c, handle)
     if _live(c):
@@ -97,7 +98,9 @@ def _paint_color(c, handle=None):
     if isinstance(c, (list, tuple)) and c and not isinstance(c, Color) and not isinstance(c[0], (int, float)):
         if len(c) == 1:
             return BLACK if c[0] is None else _paint_color(c[0], handle)
-        return _drawn_gradient(from_list(c, (-1.0, 1.0) if handle is None else handle.sheen_direction), handle)
+        if along is None:
+            along = (-1.0, 1.0) if handle is None else handle.sheen_direction
+        return _drawn_gradient(from_list(c, along), handle)
     return _color(c)
 
 

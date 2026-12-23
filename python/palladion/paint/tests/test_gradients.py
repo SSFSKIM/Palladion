@@ -200,3 +200,94 @@ def test_a_blend_mode() -> None:
     with pytest.raises(NotImplementedError, match="different blend modes"):
         scene.play(P.Transform(a, P.Square()))
         scene.to_wire()
+
+
+def test_a_layout_measures_a_group_with_a_gradient() -> None:
+    from palladion.layout.measure import _group_extent
+    from palladion.layout.projection import still_group
+
+    plain, painted = (N.Group(P.Circle(fill_color=c, fill_opacity=1).node, P.Square().shift(P.RIGHT).node)
+                      for c in (P.RED, LinearGradient(P.RED, P.BLUE)))
+    assert _group_extent(painted, painted, dict) == _group_extent(plain, plain, dict)
+    assert [len(c.children) for c in still_group(painted, frozenset()).children] == [0, 0]
+
+
+def test_a_copy_lies_across_its_own_group_and_keeps_its_light() -> None:
+    hills = P.VGroup(P.Square(2).shift(3 * P.LEFT), P.Square(2).shift(3 * P.RIGHT))
+    hills.set_fill(LinearGradient(P.RED, P.BLUE, direction=P.RIGHT, across=hills), 1)
+    more = hills.copy().shift(12 * P.RIGHT)
+    assert np.allclose(more[0].node.fill_paint.placed(more[0].node), (4, 0, 0, 1, 12, 0))
+
+    class Copied(P.Scene):
+        def construct(self):
+            ball = P.Circle(fill_opacity=1, fill_color=LinearGradient(P.RED, P.BLUE, start=P.UP, end=P.DOWN))
+            self.add(ball)
+            self.play(ball.animate.shift(3 * P.RIGHT))
+            self.twin = ball.copy()
+            assert self.twin.get_fill_color() == ball.get_fill_color()
+            self.play(P.Add(self.twin))
+            self.play(self.twin.animate.set_fill(LinearGradient(P.RED, P.GREEN, P.BLUE, start=P.UP, end=P.DOWN)))
+
+    scene = Copied()
+    scene.construct()
+    twin = scene.twin.node
+    assert np.allclose(on._through(on._scene_from_local(twin), twin.fill_paint.placed(twin)), (1, 0, 0, 1, 3, 0))
+    scene.to_wire()
+
+
+def test_a_list_of_colours_turns_on_a_copy_and_in_a_play() -> None:
+    a = P.Square(color=[P.RED, P.BLUE]).copy()
+    turned = LinearGradient(P.RED, P.BLUE, direction=P.RIGHT)
+    b = P.Circle().match_style(a).set_sheen_direction(P.RIGHT)
+    assert b.get_stroke_color() == turned != a.get_stroke_color()
+
+    class Turned(P.Scene):
+        def construct(self):
+            self.add(a)
+            self.play(a.animate.set_sheen_direction(P.RIGHT))
+            self.got = a.get_stroke_color()
+
+    scene = Turned()
+    scene.construct()
+    assert scene.got == turned
+
+
+def test_a_gradient_of_a_later_animation_does_not_count_in_a_morph() -> None:
+    a, b, group = P.Square(fill_opacity=1), P.Circle(fill_opacity=1), P.VGroup(P.Square(), P.Circle().shift(P.UP))
+    scene = P.Scene()
+    scene.add(a)
+    scene.play(P.ReplacementTransform(a, b))
+    scene.play(b.animate.set_fill(LinearGradient(P.RED, P.BLUE, across=group)))
+    assert scene.to_wire()
+
+
+def test_a_gradient_that_follows_a_value_comes_back_whole() -> None:
+    class Followed(P.Scene):
+        def construct(self):
+            x = P.ValueTracker(0)
+            sun = P.Circle(fill_opacity=1, fill_color=RadialGradient(P.interpolate_color(P.RED, P.BLUE, x.value), P.WHITE))
+            self.add(sun)
+            self.play(sun.animate.set_fill(P.GREEN))
+            self.got = sun.get_fill_color()
+
+    scene = Followed()
+    scene.construct()
+    with pytest.warns(UserWarning):
+        scene.to_wire()
+    assert isinstance(scene.got, RadialGradient) and scene.got.stops[1].color == P.WHITE
+
+
+def test_what_draws_a_shape_in_its_place_has_its_gradient() -> None:
+    dot = P.Dot()
+    trail = P.TracedPath(dot.get_center, stroke_color=[P.BLUE, P.YELLOW])
+    scene = P.Scene()
+    scene.add(dot, trail)
+    scene.play(dot.animate.shift(P.RIGHT))
+    assert scene.to_wire().count(b"StrokeGradient") >= 1
+    few = P.VGroup(P.Square(fill_color=LinearGradient(P.RED, P.BLUE), fill_opacity=1))
+    many = P.VGroup(*(P.Circle(fill_color=LinearGradient(P.RED, P.GREEN), fill_opacity=1).shift(k * P.RIGHT) for k in range(3)))
+    for a, b in ((few, many), (many.copy(), few.copy())):
+        scene = P.Scene()
+        scene.add(a)
+        scene.play(P.Transform(a, b))
+        assert scene.to_wire()

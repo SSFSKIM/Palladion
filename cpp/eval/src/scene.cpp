@@ -2221,8 +2221,13 @@ EvaluatedPaint gradient_of(const NodePrep::PaintPrep& use, const EvaluatedNode& 
   if (use.stops.empty() && !use.image) return g;
   g.place = use.place;
   if (use.box) {
-    const auto& b = user.paint_box;
-    const double w = b[2] - b[0], h = b[3] - b[1];
+    auto b = user.paint_box;
+    double w = b[2] - b[0], h = b[3] - b[1];
+    // A line along an axis has a box with a side of nothing. A gradient has it as wide there as it is long, about it.
+    if (!use.image) {
+      if (w >= 0 && w < 1e-9 * h) b[0] -= (h - w) / 2, w = h;
+      if (h >= 0 && h < 1e-9 * w) b[1] -= (w - h) / 2, h = w;
+    }
     if (!(w > 0 && h > 0)) return g;
     for (std::size_t k = 0; k < 6; k += 2) g.place[k] *= w, g.place[k + 1] *= h;
     g.place[4] += b[0], g.place[5] += b[1];

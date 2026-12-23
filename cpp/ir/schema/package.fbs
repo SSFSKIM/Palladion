@@ -511,7 +511,8 @@ table ImagePaint {
 enum PaintUnit : ubyte {
   User = 0,  // the user's local coordinates
   Box = 1,   // (0, 0) to (1, 1) is the user's box, from its lowest x and y: the tight box of its source's points at that
-             // instant, morphed and warped but not trimmed or dashed, without its stroke
+             // instant, morphed and warped but not trimmed or dashed, without its stroke. For a gradient a side of
+             // nothing, a level line's, is as long as the other, about the line
 }
 
 /// A use of a definition: `place` takes its coordinates on, before `unit` does (absent: as they are).

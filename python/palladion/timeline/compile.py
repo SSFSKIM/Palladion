@@ -46,7 +46,7 @@ from palladion.core import FROM_CURRENT, Node
 from palladion.core.nodes import ExprPath, FromCurrent, Path, Prop, deferring
 from palladion.core import timing as T
 from palladion.ir.diagnostics import DiagnosticError
-from palladion.ir.schema_fb import ExprOp
+from palladion.ir.schema_fb import ExprOp, NodeKind
 
 from .animation import _STAND_INS, Animation, Change, Hold, Item, Parallel, Sequential, TimePoint, Wait, played
 from .composition import AnimationGroup, Succession, _finish_of, _has_sequence, _reads_live, _written
@@ -4520,6 +4520,9 @@ def _clusters(xs: list, linked) -> list[list]:
     return [sorted(g, key=lambda y: next(i for i, z in enumerate(xs) if z is y)) for g in groups]
 
 
+_GRADIENTS = (NodeKind.LinearGradient, NodeKind.RadialGradient, NodeKind.GradientStop)
+
+
 def resumes_binding(node: Node, prop: str, *, historical: bool) -> bool:
     """Whether this channel has a binding for the writer to respect.
 
@@ -4528,6 +4531,10 @@ def resumes_binding(node: Node, prop: str, *, historical: bool) -> bool:
     """
     if prop == "z_index" or (prop == "value" and not historical):
         return False
+    if node.KIND in _GRADIENTS:  # one paint, which follows a value where a number of it does
+        from palladion.paint.node import whole
+
+        return any(_followed(n) for n in whole(node))
     return _follows(node, prop) or (prop == "geometry" and _function_follows(node))
 
 
