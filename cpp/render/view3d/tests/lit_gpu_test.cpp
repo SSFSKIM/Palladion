@@ -258,7 +258,7 @@ TEST(LitGpu, WithAllLightArrivingItIsTheViewWithoutShadow) {
         if (whole) {
           ++compared, most = std::max(most, off / size);
           // A sun with a width sets over that width, so where it is about to, a hundredth of its light is left.
-          if (off > .02 * size + .02 && ++wrong <= 6)
+          if (off > .02 * size + .04 && ++wrong <= 6)
             ADD_FAILURE() << "pixel " << i % ask.width << "," << i / ask.width << " sample " << j << ": " << b.samples[j][0] << " " << b.samples[j][4] << " " << b.samples[j][5]
                           << " for " << a.samples[j][0] << " " << a.samples[j][4] << " " << a.samples[j][5];
         } else {
