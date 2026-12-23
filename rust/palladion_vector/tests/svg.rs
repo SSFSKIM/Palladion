@@ -305,12 +305,24 @@ fn a_family_that_is_not_here_gives_way_to_its_own_kind() {
         ("Courier New", "", "Noto Sans Mono", ""),
         ("DejaVuSans-Bold", "", "Noto Sans", r#"font-weight="bold""#),
         ("DejaVuSans-Oblique", "", "Noto Sans", r#"font-style="italic""#),
-        ("Arial, serif", "", "Noto Serif", ""),
+        ("Arial, serif", "", "Liberation Sans", ""),
+        ("Helvetica Neue, Arial, sans-serif", "", "Liberation Sans", ""),
+        ("Verdana, Arial, sans-serif", "", "Liberation Sans", ""),
+        ("Georgia, sans-serif", "", "Noto Sans", ""),
         ("Lucida Sans Unicode", "", "Noto Sans", ""),
         ("Monotype Corsiva", "", "Noto Sans", ""),
         ("FrutigerLTStd-Roman", "", "Noto Sans", ""),
         ("TimesNewRomanPS-BoldMT", "", "Liberation Serif", r#"font-weight="bold""#),
         ("DejaVuSansMono", "", "Noto Sans Mono", ""),
+        ("dejavusansmono", "", "Noto Sans Mono", ""),
+        ("lucidasansunicode", "", "Noto Sans", ""),
+        ("SFMono-Regular", "", "Noto Sans Mono", ""),
+        ("LMMono10-Regular", "", "Noto Sans Mono", ""),
+        ("PTSerif-Regular", "", "Noto Serif", ""),
+        ("AGaramondPro-Regular", "", "Noto Serif", ""),
+        ("EBGaramond", "", "Noto Serif", ""),
+        ("LMRoman10-Regular", "", "Noto Serif", ""),
+        ("CMUSansSerif", "", "Noto Sans", ""),
     ] {
         let (got, said) = set(asked, more, "Rag 1");
         assert_eq!(got, set(here, plain, "Rag 1").0, "{asked}");
@@ -318,7 +330,7 @@ fn a_family_that_is_not_here_gives_way_to_its_own_kind() {
         assert_eq!(said, [format!("SVG_FONT_SUBSTITUTED {first}: set in {here} [2]")]);
     }
     // What is asked for and here, by any case, and a generic family, are no substitution.
-    for (asked, here) in [("sans-serif", "Noto Sans"), ("serif", "Noto Serif"), ("monospace", "Noto Sans Mono"), ("NotoSans", "Noto Sans"), ("Arial, noto serif", "Noto Serif")] {
+    for (asked, here) in [("sans-serif", "Noto Sans"), ("serif", "Noto Serif"), ("monospace", "Noto Sans Mono"), ("NotoSans", "Noto Sans"), ("Verdana, noto serif", "Noto Serif")] {
         let (got, said) = set(asked, "", "Rag 1");
         assert_eq!((got, said), (set(here, "", "Rag 1").0, vec![]), "{asked}");
     }
@@ -349,6 +361,59 @@ fn a_family_that_is_not_here_gives_way_to_its_own_kind() {
         let around = format!("Rag {c} 1");
         let want = [shape(family, more, "Rag"), shape(from, theirs, c), shape(family, more, "1")].concat();
         assert_eq!(shape(family, more, &around), want, "{family} {more} {around}");
+    }
+}
+
+/// Two spans may differ in how many glyphs their fonts draw a letter and its marks with. A sign that another font
+/// lends to text from right to left turns round with it.
+#[test]
+fn a_letter_of_several_glyphs_is_whole_in_each_span() {
+    let dir = "../palladion_typeset/fonts";
+    let files = ["NotoSans-Regular.ttf", "NotoSerif-Regular.ttf", "NotoSansMath-Regular.ttf", "PalladionMath-Regular.otf"];
+    let mut files: Vec<_> = files.iter().map(|f| std::fs::read(format!("{dir}/{f}")).unwrap()).collect();
+    files.push(std::fs::read("fonts/LiberationSans-Regular.ttf").unwrap());
+    let fonts = Fonts::new(files);
+    // Each contour, moved to its own corner.
+    let set = |text: &str| -> Vec<Vec<kurbo::Vec2>> {
+        if text.is_empty() {
+            return vec![];
+        }
+        let text = format!(r#"<text id="t" x="10" y="50" font-size="20" font-family="Noto Sans">{text}</text>"#);
+        let i = import(format!("{HEAD}{text}</svg>").as_bytes(), &fonts).unwrap();
+        let node = &i.document.nodes[node(&i.document, "t")];
+        let contours = node.children.iter().flat_map(|c| {
+            let Kind::Path(p) = &i.document.nodes[*c].kind else { panic!() };
+            let svg = p.outline.to_svg();
+            let contours = svg.split_inclusive('Z').map(|c| {
+                let p = kurbo::BezPath::from_svg(c).unwrap();
+                let b = p.bounding_box();
+                let to = p.segments().map(|s| kurbo::ParamCurve::end(&s) - b.origin());
+                to.collect()
+            });
+            contours.collect::<Vec<_>>()
+        });
+        contours.collect()
+    };
+    let same = |a: Vec<Vec<kurbo::Vec2>>, b: [Vec<Vec<kurbo::Vec2>>; 3], what: String| {
+        let b = b.concat();
+        let near = |a: &Vec<kurbo::Vec2>, b: &Vec<kurbo::Vec2>| {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| (*a - *b).hypot() < 1e-3)
+        };
+        assert!(a.len() == b.len() && a.iter().zip(&b).all(|(a, b)| near(a, b)), "{what}: {} and {}", a.len(), b.len());
+    };
+    let serif = |text: &str| set(&format!(r#"<tspan font-family="Noto Serif">{text}</tspan>"#));
+    // Letters with their marks apart, and a sign one of the fonts puts together from two glyphs.
+    for inner in ["nghi\u{323}", "e\u{302}\u{323}", "\u{2270}", "a\u{2260}b", "office"] {
+        for (before, after) in [("", ""), ("abc ", ""), ("abc ", " xyz"), ("\u{2264}abc ", " xyz"), ("i\u{323} ", " i\u{323}")] {
+            let all = set(&format!(r#"{before}<tspan font-family="Noto Serif">{inner}</tspan>{after}"#));
+            same(all, [set(before), serif(inner), set(after)], format!("{before}|{inner}|{after}"));
+        }
+    }
+    let hebrew = |text: &str| set(&format!(r#"<tspan font-family="Liberation Sans">{text}</tspan>"#));
+    for (open, close) in [("\u{27e8}", "\u{27e9}"), ("\u{226a}", "\u{226b}")] {
+        assert_ne!(set(open), set(close));
+        let all = hebrew(&format!("\u{5d0}{open}\u{5d1}"));
+        same(all, [hebrew("\u{5d1}"), set(close), hebrew("\u{5d0}")], open.to_string());
     }
 }
 

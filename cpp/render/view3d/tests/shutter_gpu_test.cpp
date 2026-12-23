@@ -54,14 +54,14 @@ TEST(ShutterGpu, WhatStandsStillIsAsInAFrameOfOneStep) {
     Drawer& draw = display ? tiled : plain;
     const auto two = draw({.display = display, .overlay = overlay, .valued = valued}, true);
     const auto held = draw({.only = 2, .display = display, .overlay = overlay, .valued = valued});
-    // Left of the crossing cube and its reach: a third of the frame. The same values, but for a colour by value: its place
-    // among the colours is interpolated in a larger target than the frame, which rounds it a code away here or there.
+    // Left of the crossing cube and its reach: a third of the frame. To a code: the views' fragments shade, the held
+    // frame's kernel does (shade.slang), and a colour by value is interpolated in a larger target than the frame.
     std::size_t differ = 0;
     std::set<std::uint8_t> values;
     for (U y = 0; y < kHeight; ++y)
       for (U x = 0; x < kWidth / 3 * 4; ++x) {
         const std::size_t i = (std::size_t(y) * kWidth) * 4 + x;
-        differ += std::abs(int(two[i]) - held[i]) > int(valued);
+        differ += std::abs(int(two[i]) - held[i]) > 1;
         values.insert(two[i]);
       }
     // The views' textures are larger than the frame, and there a corner may be put a rounding of its place away: a pixel

@@ -8,6 +8,11 @@
 // what the last left in `work` and `report`, the frame's two scratch buffers.
 // The judge compares what each pass found with what it was promised, and the
 // kernels draw nothing once a promise is broken.
+//
+// A step with groups that clip or set draws apart is a second such member's,
+// whose fragment has four passes more: they fold each tile's groups, take the
+// coverage of what is left, lay the clips over it as the records member's
+// records, and composite those with its kernels (bin_layout.h, "Groups").
 #include <algorithm>
 #include <cstring>
 #include <iterator>
@@ -28,10 +33,12 @@ using U = uint32_t;
 using BinLayout = bin::shaders::push::coverage2d_bin::pc;
 static_assert(sizeof(bin::Push) == BinLayout::size && offsetof(bin::Push, count) == BinLayout::offset::count);
 using FineLayout = bin::shaders::push::coverage2d_fine::g;
-static_assert(sizeof(bin::FinePush) == FineLayout::size && offsetof(bin::FinePush, ids) == FineLayout::offset::ids);
+static_assert(sizeof(bin::FinePush) == FineLayout::size && offsetof(bin::FinePush, ids) == FineLayout::offset::ids &&
+              offsetof(bin::FinePush, cover) == FineLayout::offset::cover);
+static_assert(bin::shaders::push::coverage2d_groups::g::size == FineLayout::size);
 
-enum Role : U { Constants, Draws, Paths, Work, Report, Found, Pixels, Tiles, Ids };
-constexpr U kOwn = Found + 1;  // slots of the member's own, by role
+enum Role : U { Constants, Draws, Paths, Work, Report, Found, Cover, Pixels, Tiles, Ids };
+constexpr U kOwn = Cover + 1;  // slots of the member's own, by role
 constexpr U kPatternWords = 65, kConstantWords = C_WORDS + kPatternWords;  // P6's sample pattern behind the constants
 
 struct Operand {
@@ -39,7 +46,9 @@ struct Operand {
   gpu::Access access;
   U stages = gpu::kStageCompute;
 };
-enum Kernel : U { BinDraws, BinPrep, BinCurves, BinCount, BinRows, BinScan, BinPlace, Records, FineOne, FineBatch, FineAny, FlatIds, kKernels };
+enum Kernel : U { BinDraws, BinPrep, BinCurves, BinCount, BinRows, BinScan, BinPlace, Records, FineOne, FineBatch, FineAny, FlatIds, kKernels,
+                  // From Records on again, for steps with a gradient or a blend; then those of steps with groups.
+                  FoldGroups = 2 * kKernels - Records, CoverDraws, LayTiles, Edged, EdgedComplex, Few, FewComplex, Many, ManyComplex, kAllKernels };
 struct Stage {
   const char* name;
   Kernel kernel;
@@ -51,7 +60,8 @@ constexpr char kDrawGroups[] = "draw_groups", kVerbGroups[] = "verb_groups", kCh
                kRowGroups[] = "row_groups", kPlaceGroups[] = "place_groups";
 constexpr char kFrontDraws[] = "draws", kPathTiles[] = "path_tiles", kSegments[] = "segments", kFrontTiles[] = "frame_tiles";
 
-const std::vector<Stage>& stages() {
+constexpr bool of_groups(Kernel k) { return k >= FoldGroups; }
+const std::vector<Stage>& stages(bool grouped) {
   using enum gpu::Access;
   constexpr U both = gpu::kStageCompute | gpu::kStageIndirect;
   static const std::vector<Stage> all = {
@@ -62,15 +72,24 @@ const std::vector<Stage>& stages() {
       {"coverage2d.rows", BinRows, {{Constants, Read}, {Draws, Read}, {Work, ReadWrite}, {Report, ReadWrite}}, kRowGroups},
       {"coverage2d.offsets", BinScan, {{Constants, Read}, {Work, ReadWrite}, {Report, ReadWrite}}},
       {"coverage2d.place", BinPlace, {{Constants, Read}, {Draws, Read}, {Paths, Read}, {Work, ReadWrite}, {Report, ReadWrite}}, kPlaceGroups},
+      {"coverage2d.fold", FoldGroups, {{Constants, Read}, {Draws, Read}, {Work, ReadWrite}, {Report, ReadWrite}, {Cover, Write}}},
       {"coverage2d.records", Records, {{Constants, Read}, {Draws, Read}, {Work, Read}, {Report, Read}, {Tiles, Write}}},
       // Each of the three draws the tiles the one before left it, by a count
       // that one wrote.
       {"coverage2d.tiles", FineOne, {{Constants, Read}, {Draws, Read}, {Work, ReadWrite}, {Report, Read, both}, {Pixels, Write}, {Ids, Write}}},
       {"coverage2d.batches", FineBatch, {{Constants, Read}, {Draws, Read}, {Work, Read, both}, {Report, ReadWrite}, {Pixels, ReadWrite}, {Ids, ReadWrite}}},
       {"coverage2d.any", FineAny, {{Constants, Read}, {Draws, Read}, {Work, Read}, {Report, Read, both}, {Pixels, ReadWrite}, {Ids, ReadWrite}}},
+      {"coverage2d.cover", CoverDraws, {{Constants, Read}, {Draws, Read}, {Work, Read, both}, {Report, ReadWrite}, {Cover, ReadWrite}}},
+      {"coverage2d.lay", LayTiles, {{Constants, Read}, {Work, Read, both}, {Report, ReadWrite}, {Cover, ReadWrite}}},
+      {"coverage2d.levels", Edged, {{Draws, Read}, {Cover, Read, both}, {Pixels, ReadWrite}, {Tiles, ReadWrite}, {Ids, ReadWrite}}},
       {"coverage2d.flat_ids", FlatIds, {{Constants, Read}, {Draws, Read}, {Work, Read}, {Report, Read}, {Ids, ReadWrite}}},
   };
-  return all;
+  static const std::vector<Stage> others = [] {
+    std::vector<Stage> some = all;
+    std::erase_if(some, [](const Stage& s) { return of_groups(s.kernel); });
+    return some;
+  }();
+  return grouped ? all : others;
 }
 constexpr char kReportPass[] = "coverage2d.report";
 
@@ -99,12 +118,20 @@ Cost price(Kernel k, gpu::DeviceClass device_class) {
     case FineBatch: return cost(16'000, 0, {});
     case FineAny: return cost(16'000, 0, {});
     case FlatIds: return cost(4'000, 0, {{kFrontTiles, 28'000}});
-    case kKernels: break;
+    case FoldGroups: return cost(4'000, 0, {{kFrontTiles, 10'000}});
+    case CoverDraws: return cost(8'000, 0, {{kFrontTiles, 5'000}, {kSegments, 3'000}});
+    case LayTiles: return cost(8'000, 0, {{kFrontTiles, 10'000}});
+    case Edged: {
+      Cost c = cost(16'000, 0, {{kFrontTiles, 60'000}});
+      c.dispatches = 2 * V_KINDS + 2;
+      return c;
+    }
+    default: break;
   }
   throw std::logic_error("coverage2d: no such kernel");
 }
 
-Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Options& o) {
+Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Options& o, bool grouped) {
   using enum gpu::Memory;
   constexpr auto Bytes = gpu::SlotKind::Bytes;
   const bool ids = shapes.front().ids;
@@ -112,10 +139,12 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Op
   f.cpu = true;
   f.slots = {{"constants", Bytes, Stream}, {"draws", Bytes, Stream}, {"paths", Bytes, Stream},
              {"work"}, {"report"}, {"found", Bytes, Readback}};
+  if (grouped) f.slots.push_back({"cover"});
   // P0 clears what the passes add to, and each reads only what one before it
   // wrote. Neither slot holds a bump pool's header: their counts are proven.
   f.slots[Work].lifetime_local = f.slots[Report].lifetime_local = true;
-  for (const Stage& s : stages()) {
+  if (grouped) f.slots[Cover].lifetime_local = true;
+  for (const Stage& s : stages(grouped)) {
     if (s.kernel == FlatIds && !ids) continue;
     PassTemplate p;
     p.name = s.name;
@@ -153,7 +182,7 @@ std::vector<Count> counts(const Upload& u) {
           {kFrontTiles, uint64_t(u.constants[C_TX]) * u.constants[C_TY], std::nullopt}};
 }
 
-bool fits(const FitContext& c, uint64_t from) {
+bool fits(const FitContext& c, uint64_t from, bool grouped) {
   try {
     const regions::FrameContext& ctx = regions::FrameContext::from(c.frame);
     const ir::Hash step = step_of(c.nodes);
@@ -165,6 +194,7 @@ bool fits(const FitContext& c, uint64_t from) {
     if (!front) return c.within("a step the frame does not have", 1, 0);
     const Upload& u = front->upload;
     if (!u) return c.within(u.refusal, 1, 0);
+    if (u.grouped != grouped) return c.within(grouped ? "a step without groups" : "a step with groups", 1, 0);
     return c.within(counts(u));
   } catch (const std::exception&) {
     return c.within("invalid frame data", 1, 0);  // the other member says of what kind
@@ -188,8 +218,9 @@ Sizes sizes(const SizeContext& c) {
       s.error = "coverage2d: the step was not laid out at the node's size";
     if (!s.error.empty()) return s;
     const Upload& u = front->upload;
-    s.slots = {4 * kConstantWords, std::max<uint64_t>(u.draws.size() * sizeof(bin::Draw) + 4 * u.gradients.size(), 4), std::max<uint64_t>(4ull * u.path_words, 4),
+    s.slots = {4 * kConstantWords, std::max<uint64_t>(u.draws.size() * sizeof(bin::Draw) + 4 * u.tables.size(), 4), std::max<uint64_t>(4ull * u.path_words, 4),
                4ull * u.bounds.work_words, 4ull * u.bounds.report_words, 4 * K_WORDS};
+    if (u.grouped) s.slots.push_back(4ull * u.bounds.cover_words);
     s.counts = counts(u);
     const uint64_t limit = c.slot_bytes_limit ? c.slot_bytes_limit : UINT64_MAX;
     const uint64_t largest = std::max(std::ranges::max(s.slots), regions::overlay_pixel_bytes(c.width, c.height));
@@ -208,10 +239,34 @@ void cpu(const CpuContext& c) {
   std::memcpy(c.stream[Constants].data(), u.constants.data(), sizeof u.constants);
   std::memcpy(c.stream[Constants].data() + sizeof u.constants, pattern.data(), sizeof pattern);
   if (!u.draws.empty()) std::memcpy(c.stream[Draws].data(), u.draws.data(), u.draws.size() * sizeof(bin::Draw));
-  if (!u.gradients.empty())
-    std::memcpy(c.stream[Draws].data() + u.draws.size() * sizeof(bin::Draw), u.gradients.data(), 4 * u.gradients.size());
+  if (!u.tables.empty())
+    std::memcpy(c.stream[Draws].data() + u.draws.size() * sizeof(bin::Draw), u.tables.data(), 4 * u.tables.size());
   bin::write_paths(u, c.stream[Paths]);
-  count_stream(4 * kConstantWords + u.draws.size() * sizeof(bin::Draw) + 4 * u.gradients.size() + 4ull * u.path_words);
+  count_stream(4 * kConstantWords + u.draws.size() * sizeof(bin::Draw) + 4 * u.tables.size() + 4ull * u.path_words);
+}
+
+// The lists of layTiles, by the records member's kernels. Each writes tiles or pixels that no other does.
+void composite(gpu::PassEncoder& e, const RecordContext& c, const Upload& u, const std::array<U, Ids + 1>& use) {
+  ComposePush p;
+  p.tiles = p.words = e.address(use[Cover]);
+  p.paints = e.address(use[Draws]), p.pixels = e.address(use[Pixels]), p.records = e.address(use[Tiles]);
+  const bool ids = c.uses.size() > 4;
+  if (ids) p.ids = e.handle(use[Ids]);
+  p.width = c.width, p.height = c.height;
+  p.count = UINT32_MAX, p.columns = 1;
+  p.points = point_samples();
+  p.base = (u.constants[C_BASE + 3] ? u.constants[C_ROWS] + u.rows + 1 : 0) | U(ids) << 31;
+  p.ends = u.constants[C_ENDS];
+  const U tiles = u.constants[C_TX] * u.constants[C_TY];
+  const auto draw = [&](Kernel k, U args, U list) {
+    p.list = u.constants[C_COVER + V_LISTS] + 2 * list * tiles;
+    e.dispatchIndirect(c.pipelines[k], &p, sizeof p, use[Cover], 12ull * args);
+  };
+  constexpr Kernel kinds[2 * V_KINDS] = {Edged, Few, Many, EdgedComplex, FewComplex, ManyComplex};
+  for (U k = 0; k < 2 * V_KINDS; ++k) draw(kinds[k], k, k);
+  if (ids) draw(Many, V_VALUES + 1, V_VALUES);  // their ids; no reader takes the pixels
+  p.one = V_FIRST - 1;
+  draw(Many, V_VALUES, V_VALUES);
 }
 
 void record(RecordContext& c, const Options& o) {
@@ -219,8 +274,8 @@ void record(RecordContext& c, const Options& o) {
     c.list.copy(c.pass, 0, 0, 4 * K_WORDS);
     return;
   }
-  const Stage& s = stages()[c.template_index];
   const Upload& u = upload(c.frame, c.nodes);
+  const Stage& s = stages(u.grouped)[c.template_index];
   gpu::PassEncoder* e = c.open();
   if (!e) return;
   std::array<U, Ids + 1> use{};
@@ -230,7 +285,12 @@ void record(RecordContext& c, const Options& o) {
     use[role] = c.uses[k][0];
     at[role] = role == Ids ? e->handle(use[role]) : e->address(use[role]);
   }
-  gpu::Pipeline* pipeline = c.pipelines[s.kernel + (u.plain || s.kernel < Records ? 0 : kKernels - Records)];
+  if (s.kernel == Edged) {
+    composite(*e, c, u, use);
+    e->end();
+    return;
+  }
+  gpu::Pipeline* pipeline = c.pipelines[s.kernel + (u.plain || s.kernel < Records || s.kernel > kKernels ? 0 : kKernels - Records)];
   if (s.kernel < Records) {
     bin::Push p{at[Constants], at[Draws], at[Paths], at[Work], at[Report]};
     U groups = 1;
@@ -240,14 +300,17 @@ void record(RecordContext& c, const Options& o) {
     }
     e->dispatch(pipeline, &p, sizeof p, groups);
   } else {
-    const bin::FinePush p{at[Constants], at[Draws], at[Work], at[Report], at[Pixels], at[Tiles], at[Constants] + sizeof u.constants,
+    const bin::FinePush p{at[Constants], at[Draws], at[Work], at[Report], at[Pixels], at[Tiles], at[Constants] + sizeof u.constants, at[Cover],
                           c.width, c.height, U(s.kernel == FineAny), o.front_fault, U(at[Ids] != 0), 0, at[Ids]};
     const U tiles = u.constants[C_TX] * u.constants[C_TY];
     switch (s.kernel) {
       case FineOne: e->dispatchIndirect(pipeline, &p, sizeof p, use[Report], 4 * K_ARGS); break;
       case FineBatch: e->dispatchIndirect(pipeline, &p, sizeof p, use[Work], 4ull * u.constants[C_REG + 2 * R_DENSE]); break;
       case FineAny: e->dispatchIndirect(pipeline, &p, sizeof p, use[Report], 4 * K_HARD); break;
+      case FoldGroups:
       case FlatIds: e->dispatch(pipeline, &p, sizeof p, tiles); break;
+      case CoverDraws: e->dispatchIndirect(pipeline, &p, sizeof p, use[Work], 4ull * u.constants[C_REG + 2 * R_ARGS]); break;
+      case LayTiles: e->dispatchIndirect(pipeline, &p, sizeof p, use[Work], 4ull * u.constants[C_REG + 2 * R_ARGS] + 12); break;
       default: e->dispatch(pipeline, &p, sizeof p, (tiles + 63) / 64);
     }
   }
@@ -265,7 +328,9 @@ constexpr FigureName kFigures[B_COUNT] = {
     "coverage2d: tiles drawn", "coverage2d: steps of the placing", "coverage2d: steps of a chord's placing",
     "coverage2d: row visits of the placing", "coverage2d: row visits of a chord's placing", "coverage2d: segments placed",
     "coverage2d: segments placed of a chord", "coverage2d: the entries' end", "coverage2d: the segments' end",
-    "coverage2d: chords", "coverage2d: chords of a verb"};
+    "coverage2d: chords", "coverage2d: chords of a verb", "coverage2d: words of folded tiles", "coverage2d: tiles held for their groups",
+    "coverage2d: edge lists of such tiles", "coverage2d: their pixels", "coverage2d: words of their records",
+    "coverage2d: words of the records' chunks"};
 
 Judgement judge(U, std::span<const std::span<const std::byte>> words) {
   Judgement j;
@@ -292,8 +357,22 @@ uint64_t front_from(const Options& o) {
   return 0;
 }
 
-Implementation front_member(const Options& o) {
-  Implementation i = member(kFront);
+namespace {
+// The kernels that steps with groups have more.
+void add_groups(Implementation& i, const Options& o) {
+  const auto groups = bin::shaders::coverage2d_groups(), levels = paint_kernels(o);
+  i.exec.modules.insert(i.exec.modules.end(), {groups, levels});
+  for (const char* e : {"foldTiles", "coverDraws", "layTiles"})
+    i.exec.pipelines.push_back(gpu::ComputePipelineDesc{groups, e, "coverage2d." + std::string(e)});
+  // As the records member names them, which has them made already.
+  for (const std::string e : {"coverage_edged_ids.paint", "coverage_complex_ids.paint", "coverage_few", "coverage_few_complex", "coverage_many", "coverage_many_complex"})
+    i.exec.pipelines.push_back(gpu::ComputePipelineDesc{levels, e.substr(0, e.find('.')), "coverage2d." + e});
+  if (i.exec.pipelines.size() != kAllKernels) throw std::logic_error("coverage2d: the front member's kernels");
+}
+}  // namespace
+
+Implementation front_member(const Options& o, bool grouped) {
+  Implementation i = member(grouped ? kFrontGroups : kFront);
   // Not on apple_tile yet: P6 cannot be cut, and its time there is unknown.
   i.classes = {gpu::DeviceClass::VulkanCore};
   const auto front = bin::shaders::coverage2d_bin(), record_of = bin::shaders::coverage2d_record(), one = bin::shaders::coverage2d_tile(),
@@ -305,17 +384,18 @@ Implementation front_member(const Options& o) {
       {front, "binDraws"}, {front, "binPrep"}, {front, "binCurves"}, {front, "binCount"}, {front, "binRows"}, {front, "binScan"},
       {front, "binPlace"}, {record_of, "tileRecords"}, {one, "fineTiles"}, {batch, "fineTiles"}, {any, "fineTiles"}, {record_of, "flatIds"}};
   static_assert(std::size(kernels) == kKernels);
-  for (const auto& stage : stages()) {
-    const auto& [module, entry] = kernels[stage.kernel];
-    i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, stage.name});
-  }
+  constexpr const char* names[] = {"draws", "bases", "chords", "count", "rows", "offsets", "place", "records", "tiles", "batches", "any", "flat_ids"};
+  static_assert(std::size(names) == kKernels);
+  for (U k = 0; k < kKernels; ++k)
+    i.exec.pipelines.push_back(gpu::ComputePipelineDesc{kernels[k].first, kernels[k].second, "coverage2d." + std::string(names[k])});
   // From Records on, for steps with a gradient or a blend, in the same order.
   const std::shared_ptr<const gpu::ShaderModule> paints[] = {record_paint, one_paint, batch_paint, any_paint, record_paint};
   static_assert(std::size(paints) == kKernels - Records);
   for (U k = Records; k < kKernels; ++k)
-    i.exec.pipelines.push_back(gpu::ComputePipelineDesc{paints[k - Records], kernels[k].second, std::string(stages()[k].name) + ".paint"});
-  i.exec.plan = [o](auto shapes, const PlanContext& pc) { return plan(shapes, pc, o); };
-  i.exec.fits = [from = front_from(o)](const FitContext& c) { return fits(c, from); };
+    i.exec.pipelines.push_back(gpu::ComputePipelineDesc{paints[k - Records], kernels[k].second, "coverage2d." + std::string(names[k]) + ".paint"});
+  if (grouped) add_groups(i, o);
+  i.exec.plan = [o, grouped](auto shapes, const PlanContext& pc) { return plan(shapes, pc, o, grouped); };
+  i.exec.fits = [from = front_from(o), grouped](const FitContext& c) { return fits(c, from, grouped); };
   i.exec.sizes = sizes;
   i.exec.cpu = cpu;
   i.exec.record = [o](RecordContext& c) { record(c, o); };

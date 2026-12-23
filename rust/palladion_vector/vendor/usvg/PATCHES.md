@@ -55,7 +55,12 @@ One character a font lacks had the whole text set in the next font where that on
 "≤" came out in the monospace the sign is taken from. Now each stretch the font lacks is shaped by itself in the next
 font, as browsers do. A character that shaping puts together from parts counts as lacking where another font has it
 whole ("≠", for an equals sign with a loose stroke), and a character no font has doesn't stop the search for the
-others.
+others. The stretch keeps the direction and the neighbours it has in the whole text, so a bracket in Hebrew turns
+round and an Arabic letter joins.
+
+Spans of a text in different fonts are put together by the same pieces (`overwrite`). It went by the length of a
+letter in bytes where it needed its number of glyphs, which lost the letters after "ị" typed as "i" and a mark, or
+stopped the program. A text is shaped once for all spans that differ in paint alone.
 
 ## Checked
 
