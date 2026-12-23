@@ -1,4 +1,6 @@
 // engine.shutter's pictures on a GPU.
+#include <array>
+
 #include "palladion/gpu/testkit.h"
 #include "shutter_frames.h"
 
@@ -46,26 +48,27 @@ TEST(ShutterGpu, WhatStandsStillIsAsInAFrameOfOneStep) {
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   const Meshes meshes;
   Drawer plain(*dev, meshes), tiled(*dev, meshes, 64, true);
-  for (bool overlay : {false, true})
-    for (bool display : {false, true}) {
-      SCOPED_TRACE(::testing::Message() << "overlay " << overlay << " display " << display);
-      Drawer& draw = display ? tiled : plain;
-      const auto two = draw({.display = display, .overlay = overlay, .valued = true}, true);
-      const auto held = draw({.only = 2, .display = display, .overlay = overlay, .valued = true});
-      // Left of the crossing cube and its reach: a third of the frame.
-      std::size_t differ = 0;
-      std::set<std::uint8_t> values;
-      for (U y = 0; y < kHeight; ++y)
-        for (U x = 0; x < kWidth / 3 * 4; ++x) {
-          const std::size_t i = (std::size_t(y) * kWidth) * 4 + x;
-          differ += two[i] != held[i];
-          values.insert(two[i]);
-        }
-      // The views' textures are larger than the frame, and there a corner may be put a rounding of its place away: a pixel
-      // or two may have a sample more or less of a surface.
-      EXPECT_LE(differ, 2 * 3u);
-      EXPECT_GT(values.size(), 16u);
-    }
+  for (const auto& [overlay, display, valued] : {std::array{false, false, false}, {false, true, false}, {true, false, false}, {true, true, false},
+                                                 {false, false, true}, {false, true, true}, {true, false, true}, {true, true, true}}) {
+    SCOPED_TRACE(::testing::Message() << "overlay " << overlay << " display " << display << " valued " << valued);
+    Drawer& draw = display ? tiled : plain;
+    const auto two = draw({.display = display, .overlay = overlay, .valued = valued}, true);
+    const auto held = draw({.only = 2, .display = display, .overlay = overlay, .valued = valued});
+    // Left of the crossing cube and its reach: a third of the frame. The same values, but for a colour by value: its place
+    // among the colours is interpolated in a larger target than the frame, which rounds it a code away here or there.
+    std::size_t differ = 0;
+    std::set<std::uint8_t> values;
+    for (U y = 0; y < kHeight; ++y)
+      for (U x = 0; x < kWidth / 3 * 4; ++x) {
+        const std::size_t i = (std::size_t(y) * kWidth) * 4 + x;
+        differ += std::abs(int(two[i]) - held[i]) > int(valued);
+        values.insert(two[i]);
+      }
+    // The views' textures are larger than the frame, and there a corner may be put a rounding of its place away: a pixel
+    // or two may have a sample more or less of a surface.
+    EXPECT_LE(differ, 2 * 3u);
+    EXPECT_GT(values.size(), 16u);
+  }
   // Transparent surfaces and cards over them, whose light is rounded once less: a code here or there.
   for (bool overlay : {false, true})
     for (const Shutter& s : {Shutter{.glass = true}, {.display = true, .glass = true}, {.glass = true, .display_glass = true}, {.cards = true}, {.glass = true, .cards = true}, {.shapes = true}}) {
