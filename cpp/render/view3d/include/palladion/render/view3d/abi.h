@@ -10,9 +10,9 @@ struct Raster {
   std::uint32_t draw, double_sided;
   std::uint64_t glyphs, curves, words;
   std::uint64_t heads, counter, nodes;
+  std::uint64_t shaded;
+  std::uint32_t first_id, pad;
   std::uint64_t opaque_depth, opaque_draw;
-  std::uint64_t shaded = 0;
-  std::uint32_t first_id = 0, pad = 0;
 };
 static_assert(sizeof(Raster) == 120);
 

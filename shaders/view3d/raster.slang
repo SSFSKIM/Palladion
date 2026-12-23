@@ -14,11 +14,11 @@ struct Raster {
     Atomic<uint>* heads;
     BumpCounter* counter;
     uint* nodes;
-    DescriptorHandle<Texture2DMS<float>> opaqueDepth;
-    DescriptorHandle<Texture2DMS<uint>> opaqueDraw;  // VIEW_IDS: the triangles' numbers
     Shaded* shaded;  // the build's, under VIEW_IDS
     uint firstId;    // ids.slang's: of the draw's first triangle
     uint pad;
+    DescriptorHandle<Texture2DMS<float>> opaqueDepth;
+    DescriptorHandle<Texture2DMS<uint>> opaqueDraw;  // VIEW_IDS: the triangles' numbers
 };
 [[vk::push_constant]] ConstantBuffer<Raster> gScene;
 #define gBuild gScene

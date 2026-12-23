@@ -9,9 +9,9 @@ struct ResolveReport {
 #define SHADED gScene.shaded
 #include "shade.slang"
 // Its tail reads what the pixels' own pass has stored.
-typealias Kept<T> = RWTexture2D<T>;
+#define Kept RWTexture2D
 #else
-typealias Kept<T> = WTexture2D<T>;
+#define Kept WTexture2D
 #endif
 struct Resolve {
     StepUniforms* step;
