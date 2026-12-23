@@ -388,29 +388,31 @@ impl Lower<'_> {
                 P::ComponentTransfer(v) => {
                     let mut items = input(0);
                     let of = [&v.red, &v.green, &v.blue];
+                    let through = |c: [f32; 3]| [0, 1, 2].map(|i| transferred(of[i], c[i]));
                     if read[i] == Read::All && of.iter().any(|f| !matches!(f, filter::TransferFunction::Identity)) {
-                        let through = |c: [f32; 3]| [0, 1, 2].map(|i| transferred(of[i], c[i]));
-                        let (made, near) = repainted(items, &through, linear).ok_or("feComponentTransfer")?;
-                        if near {
-                            let what = "a colour's own function on layers that mix, applied to each";
+                        let lines = of.iter().all(|f| straight(f));
+                        let (made, near) = repainted(items, &through, linear, lines).ok_or("feComponentTransfer")?;
+                        // A ramp takes the function at 16 places between two stops.
+                        let steps = of.iter().any(|f| matches!(f, filter::TransferFunction::Discrete(t) if t.len() > 1));
+                        if near || steps && ramps(&made) {
+                            let what = "a function of each colour on layers that mix or a ramp, applied to their colours";
                             self.altered.push(Remark { what: what.into(), node: id });
                         }
                         items = made;
                     }
                     // A line's ends say all of it, and so do they of any function where nothing is half clear.
-                    let line = match &v.alpha {
-                        filter::TransferFunction::Table(v) => v.len() <= 2,
-                        f => matches!(f, filter::TransferFunction::Identity | filter::TransferFunction::Linear { .. }),
-                    };
                     let ends = [0.0, 1.0].map(|a| transferred(&v.alpha, a));
                     let within = ends.iter().all(|v| (0.0..=1.0).contains(v));
                     let ends = ends.map(|v| f64::from(v.clamp(0.0, 1.0)));
-                    // Where nothing is, the colour is black, and of a shape without half-covered parts nothing is left.
-                    let black = read[i] == Read::Alpha || hard(&items) || one_color(&items) == Some(BLACK);
+                    // Where nothing is, the colour is what the functions make of black, and of a shape without
+                    // half-covered parts nothing is left.
+                    let [r, g, b] = through([0.0; 3]);
+                    let free = rgb(filter::Color { r, g, b, a: 1.0 }, linear);
+                    let alone = read[i] == Read::Alpha || hard(&items) || one_color(&items) == Some(free);
                     match ends {
-                        _ if !(line && within || hard(&items)) => return Err("feComponentTransfer".into()),
+                        _ if !(straight(&v.alpha) && within || hard(&items)) => return Err("feComponentTransfer".into()),
                         [0.0, by] => faded(id, items, by),
-                        [by, 0.0] if black => complement(id, region, items, BLACK, by),
+                        [by, 0.0] if alone => complement(id, region, items, free, by),
                         _ => return Err("feComponentTransfer".into()),
                     }
                 }
@@ -753,6 +755,18 @@ fn one_color(items: &[Item]) -> Option<Color> {
     colors.all(|c| c == Some(first)).then_some(first)
 }
 
+/// Whether a gradient of several colours is in them.
+fn ramps(items: &[Item]) -> bool {
+    items.iter().any(|item| match item {
+        Item::Draw(d) => match &d.paint {
+            Ground::Gradient(g) => g.stops.iter().any(|s| s.color != g.stops[0].color),
+            Ground::Soft(s) => s.tint.is_none() && ramps(&s.content),
+            _ => false,
+        },
+        Item::Group(g) => ramps(&g.items),
+    })
+}
+
 /// Opaque or clear at every point.
 fn hard(items: &[Item]) -> bool {
     items.iter().all(|item| match item {
@@ -969,7 +983,7 @@ fn tinted(node: NodeId, items: Vec<Item>, matrix: &filter::ColorMatrix, linear: 
             return None;
         }
         let of = |v: [f32; 3], row: usize| (0..3).map(|i| m[5 * row + i] * v[i]).sum::<f32>() + m[5 * row + 4];
-        repainted(items, &|c| [0, 1, 2].map(|row| of(c, row)), linear)?
+        repainted(items, &|c| [0, 1, 2].map(|row| of(c, row)), linear, true)?
     };
     (m[18] <= 1.0).then(|| (faded(node, items, m[18].into()), near))
 }
@@ -982,13 +996,15 @@ fn turned(matrix: &filter::ColorMatrix, linear: bool) -> Option<(Color, f64)> {
     (round && constant(m)).then_some((color, m[19].into()))
 }
 
-/// The items with every colour put through `f`, in linear light or encoded values, and whether that is only near.
+/// The items with every colour put through `f`, in linear light or encoded values, and whether that is only near, as it
+/// is where colours mix and `f` is no line.
 fn repainted(
     mut items: Vec<Item>,
     f: &impl Fn([f32; 3]) -> [f32; 3],
     linear: bool,
+    line: bool,
 ) -> Option<(Vec<Item>, bool)> {
-    let cut_off = std::cell::Cell::new(false);
+    let cut_off = std::cell::Cell::new(!line);
     let through = |c: Color| {
         let [r, g, b] = f([c.r, c.g, c.b].map(|v| light(v, linear)));
         let over = [r, g, b].iter().any(|v| !(-0.01..=1.01).contains(v));
@@ -1001,6 +1017,16 @@ fn repainted(
     // Layers mix in encoded values, a blurred picture in its own light.
     let near = !hard(&items) && mixes(&items, &|light| cut_off.get() || light != linear);
     Some((items, near))
+}
+
+fn straight(f: &filter::TransferFunction) -> bool {
+    use filter::TransferFunction as T;
+    match f {
+        T::Table(t) => t.len() <= 2,
+        T::Discrete(t) => t.len() <= 1,
+        T::Gamma { exponent, .. } => *exponent == 1.0,
+        T::Identity | T::Linear { .. } => true,
+    }
 }
 
 /// A function of `feComponentTransfer`.

@@ -163,16 +163,30 @@ fn a_function_of_each_channel_goes_into_the_colours() {
     };
     let color = |r, g, b| Ground::Color(Color { r, g, b });
     for (f, want) in [
-        (r#"<feFuncR type="table" tableValues="1 0"/><feFuncB type="linear" intercept="0.2"/>"#, Some((color(204, 102, 51), 0.5))),
-        (r#"<feFuncG type="discrete" tableValues="0 1"/><feFuncR type="gamma" exponent="2"/>"#, Some((color(10, 0, 0), 0.5))),
-        (r#"<feFuncR type="table" tableValues="0 0 0.5 1 1 1"/>"#, Some((color(0, 102, 0), 0.5))),
-        (r#"<feFuncA type="table" tableValues="0 0.5"/>"#, Some((color(51, 102, 0), 0.25))),
+        (r#"<feFuncR type="table" tableValues="1 0"/><feFuncB type="linear" intercept="0.2"/>"#, Some((Some(color(204, 102, 51)), 0.5))),
+        (r#"<feFuncG type="discrete" tableValues="0 1"/><feFuncR type="gamma" exponent="2"/>"#, Some((Some(color(10, 0, 0)), 0.5))),
+        (r#"<feFuncR type="table" tableValues="0 0 0.5 1 1 1"/>"#, Some((Some(color(0, 102, 0)), 0.5))),
+        (r#"<feFuncA type="table" tableValues="0 0.5"/>"#, Some((Some(color(51, 102, 0)), 0.25))),
         // A curve of an alpha that isn't full, and black where nothing was beside a colour.
         (r#"<feFuncA type="gamma" exponent="2"/>"#, None),
         (r#"<feFuncA type="table" tableValues="1 0"/>"#, None),
+        // Where nothing was is what they make of black.
+        (r#"<feFuncR type="linear" slope="0" intercept="1"/><feFuncG type="linear" slope="0"/><feFuncB type="linear" slope="0"/>
+            <feFuncA type="table" tableValues="1 0"/>"#, Some((None, 1.0))),
     ] {
-        assert_eq!(of(f), want, "{f}");
+        let want = want.map(|(paint, opacity)| (paint.unwrap_or(color(255, 0, 0)), opacity));
+        let got = of(f).map(|(paint, opacity)| match paint {
+            Ground::Soft(s) => (Ground::Color(s.tint.unwrap()), opacity),
+            paint => (paint, opacity),
+        });
+        assert_eq!(got, want, "{f}");
     }
+    // Colours that mix and a function that is no line: near, and said so.
+    let (_, l) = read(
+        r##"<filter id="f" color-interpolation-filters="sRGB"><feComponentTransfer><feFuncR type="gamma" exponent="3"/></feComponentTransfer></filter>
+        <g filter="url(#f)"><rect width="9" height="9" fill="#336600"/><rect width="4" height="9" fill="#ffffff" opacity="0.5"/></g>"##,
+    );
+    assert_eq!(l.altered.len(), 1);
 }
 
 #[test]
