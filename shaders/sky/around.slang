@@ -400,6 +400,7 @@ uint shareOf(uint2 p) {
 // The nearest thing in a way, and what the translucent ones before it let through. Nothing: `far` stays.
 struct Met {
     float through, far;
+    float near;  // the first thing of either sort: how sharp an edge it can cast
     bool blocked;
 };
 Met meet(CastScene scene, float3 from, float3 way) {
@@ -409,7 +410,7 @@ Met meet(CastScene scene, float3 from, float3 way) {
     r.TMin = 0.0;
     r.TMax = 1e6;
     Met o;
-    o.through = 1.0, o.far = 1e9;
+    o.through = 1.0, o.far = 1e9, o.near = 1e9;
 #ifdef GLASS
     float* lets = (float*)(after(g.frame) + g.frame->through);
     float at[4], part[4];  // of the nearest layers, which count only before what blocks
@@ -421,6 +422,7 @@ Met meet(CastScene scene, float3 from, float3 way) {
             const float t = q.CandidateTriangleRayT(), v = lets[q.CandidateInstanceID()];
             if (layers < 4u) at[layers] = t, part[layers] = v, ++layers;
             else o.through *= v;
+            if (v < 1.0) o.near = min(o.near, t);
         }
 #else
     RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
@@ -428,7 +430,7 @@ Met meet(CastScene scene, float3 from, float3 way) {
     q.Proceed();
 #endif
     o.blocked = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
-    if (o.blocked) o.far = q.CommittedRayT();
+    if (o.blocked) o.far = q.CommittedRayT(), o.near = min(o.near, o.far);
 #ifdef GLASS
     for (uint k = 0; k < layers; ++k)
         if (at[k] < o.far) o.through *= part[k];
@@ -458,24 +460,21 @@ void ask(Ask whose, bool moving, Spot s, float3x3 axes, SkyPoint a, inout Rays o
         const Met m = meet(g.moving, from, way);
         if (!m.blocked && m.through >= 1.0) return;
         Met still;
-        still.through = 1.0, still.far = 1e9, still.blocked = false;
+        still.through = 1.0, still.far = still.near = 1e9, still.blocked = false;
         if ((g.frame->flags & kOpen) == 0u) still = meet(g.still, from, way);
         if (m.blocked && still.far <= m.far) return;
         const float open = still.blocked ? 0.0 : still.through, free = freeTo(still, reach);
         o.sum.out += band * (m.blocked ? open : open * (1.0 - m.through));
         o.sum.free += max(m.blocked ? free - m.through * still.through * (m.far < reach ? .5 * m.far / reach : 1.0) : free * (1.0 - m.through), 0.0);
-        const float far = m.blocked ? m.far : reach;
-        o.wide += float2(far, min(far, reach)), o.met += 1.0;
+        o.wide += float2(m.near, min(m.near, reach)), o.met += 1.0;
         return;
     }
     const Met m = meet(g.scene, from, way);
     if (!m.blocked) o.sum.out += band * m.through;
     o.sum.free += freeTo(m, reach);
-    if (m.blocked) {
-        o.wide += float2(m.far, m.far < reach ? m.far : 0.0);
-        o.met += float2(1.0, m.far < reach ? 1.0 : 0.0);
-    } else if (m.through < 1.0) {
-        o.wide += reach, o.met += 1.0;
+    if (m.near < 1e9) {
+        o.wide += float2(m.near, m.near < reach ? m.near : 0.0);
+        o.met += float2(1.0, m.near < reach ? 1.0 : 0.0);
     }
 }
 Rays rayed(Ask whose, bool moving, Spot s, uint first, uint count) {
