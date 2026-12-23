@@ -98,6 +98,16 @@ TEST_F(PackageTest, ArbitraryPositionsAndRepeatedFramesKeepTheirOwnValuesAndPins
   EXPECT_EQ(ctx.run_bytes(), 32u * ctx.width() * ctx.height());
 }
 
+TEST(PackageRegistry, EveryPartIsRegisteredBesideTheOthers) {
+  for (const gpu::DeviceClass c : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile})
+    for (const char* overlay : {"tier0", "coverage2d"})
+      for (const bool lit : {false, true}) {
+        Parts parts;
+        parts.overlay = overlay, parts.lit = lit, parts.two_views = c == gpu::DeviceClass::VulkanCore;
+        EXPECT_NO_THROW(EXPECT_TRUE(make_registry(c, parts))) << overlay << ", lit " << lit;
+      }
+}
+
 // What the closed-form fixtures rest on (closedform.cpp): a frame given as a snapshot, with no package, is made as the
 // package's own frame is. Its key is its own: a snapshot has its 3D draws' places from the camera, a package's frame has
 // them in the world, beside where the camera stands.

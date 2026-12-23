@@ -141,7 +141,7 @@ void register_surfaces_kind(Registry& r) {
   NodeKind k;
   k.id = kSurfaces;
   k.stage = Stage::Data;
-  k.inputs = view->inputs;
+  k.inputs = {view->inputs.at(0)};  // no pictures of cards
   k.params = view->params;
   Raster raster;
   raster.grid = Grid::frame();
