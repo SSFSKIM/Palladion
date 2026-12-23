@@ -360,6 +360,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         if (allowed == 0) return false;
         const uint64_t size = bytes ? bytes : 1;
         if (liveBytes + size > cap) return false;
+        if (facts_.limits.maxSlotBytes && size > facts_.limits.maxSlotBytes) return false;  // as a driver does
         if (allowed != ~uint64_t(0)) --allowed;
         liveBytes += size;
         Mem mem;
