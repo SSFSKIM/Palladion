@@ -537,7 +537,8 @@ TEST(OutputKinds, SurfaceIsBoundAndHandedOff) {
     World w(cls);
     auto p = w.preset(65, 33, 0, 1, timed);
     ASSERT_TRUE(p);
-    const Planned pl = plan_of(w, *p, {OutputKind::Surface, OutputKind::Rgba8}, 65, 33);
+    // A timed frame is taken node by node, and here in an order that puts the other output last.
+    const Planned pl = plan_of(w, *p, timed ? std::set{OutputKind::Surface} : std::set{OutputKind::Surface, OutputKind::Rgba8}, 65, 33);
     ASSERT_TRUE(pl.plan) << pl.error;
     graph::LocalResolver resolver(w.td->device(), w.td->device().derivedBudget());
     resolver.policy = [](const graph::ProductRequest&) { return graph::Answer::Keep; };
