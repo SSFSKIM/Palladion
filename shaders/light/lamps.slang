@@ -446,8 +446,8 @@ LampLight rectangleLight(Scattering s, Lobe lobe, float3 middle, float3 x, float
 
 // ---- light from all round ------------------------------------------------------------------------------------------
 
-// Equal from every side: today's constant environment, and a fill. A white surface in it is white: metal exactly, any
-// other within 0.002. It needs no shape of the lobe.
+// Equal from every side: today's constant environment, and a fill. A white surface in it is white: metal exactly,
+// plastic within 0.005. It needs no shape of the lobe.
 [ForceInline]
 LampLight evenLight(Scattering s, Lobe lobe, float3 radiance) {
     LampLight o;

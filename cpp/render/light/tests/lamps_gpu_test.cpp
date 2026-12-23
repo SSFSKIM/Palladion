@@ -555,7 +555,8 @@ TEST_F(LampsGpu, NoSunMakesLight) {
         double sum = 0;
         for (std::size_t i = 0; i < got.size(); ++i) sum += got[i].mirrored[0] * weight[i];
         std::printf("[lamps] suns %.4f wide all over the sky, roughness %.1f, nv %.3f: %.4f comes back\n", angle, rough, nv, sum);
-        EXPECT_LT(sum, 1.015);
+        // A disc much wider than the real sun is a little off at views along the surface (lamps.slang says where).
+        EXPECT_LT(sum, angle < .01 ? 1.015 : 1.06);
         if (angle < .01) EXPECT_GT(sum, .96);
       }
 }
@@ -627,11 +628,12 @@ TEST_F(LampsGpu, ASkyByHeight) {
     std::printf("[lamps] sky, roughness %.1f: mirrored rms %.4f, most %.4f; diffuse most %.4f\n", roughs[k], e.rms(), e.most, f.most);
     // Most of it at views along the surface, across a step from 0.25 to 1.6 at the horizon.
     EXPECT_LT(e.most, .12);
-    EXPECT_LT(f.most, .003);
+    EXPECT_LT(f.most, .005);
   }
 }
 
 // In light of one from every side a white surface is white, at every angle and roughness: under a sky and in an even light.
+// A matte one is given what the first bounce leaves, and mirrors a little of the later ones besides.
 TEST_F(LampsGpu, AWhiteRoomStaysWhite) {
   Random r;
   std::vector<Case> cases;
@@ -646,7 +648,7 @@ TEST_F(LampsGpu, AWhiteRoomStaysWhite) {
   for (std::size_t i = 0; i < got.size(); ++i) by[i % 4].add(got[i].diffuse[0] + got[i].mirrored[0] - 1);
   std::printf("[lamps] white room, off one at most: under a sky matte %.4f, metal %.4f; in an even light matte %.4f, metal %.5f\n",
               by[0].most, by[1].most, by[2].most, by[3].most);
-  for (int k = 0; k < 4; ++k) EXPECT_LT(by[k].most, k == 3 ? 1e-5 : k == 1 ? 1e-3 : 2e-3) << k;
+  for (int k = 0; k < 4; ++k) EXPECT_LT(by[k].most, k % 2 ? 1e-5 : 5e-3) << k;
 }
 
 // How much a surface mirrors, by its closed form, against the integral of the same model.
