@@ -26,8 +26,8 @@
 
 #include "palladion/render/coverage2d/soft.h"
 #include "palladion/scene/pictures.h"
+#include "layer_wires.h"
 #include "layers_file.h"
-#include "wire_file.h"
 
 namespace {
 using namespace palladion;
@@ -35,44 +35,7 @@ using namespace render::coverage2d;
 using scene::Affine2d;
 using Pixels = std::vector<std::array<float, 4>>;
 
-struct Layer {
-  std::string name;
-  testing::WireFrame wire;
-  std::vector<scene::Draw2> draws;
-  std::vector<scene::DrawGroup> groups;
-  double rate = 0;  // of the frame's width a second
-};
-
-// m after n; n takes a point first.
-Affine2d after(const Affine2d& m, const Affine2d& n) {
-  return {m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3],
-          m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]};
-}
-
-Layer read_layer(const std::string& file) {
-  Layer l;
-  l.name = file.substr(file.rfind('/') + 1);
-  l.name = l.name.substr(0, l.name.rfind('.'));
-  l.wire = testing::read_wire(file);
-  const auto& step = *l.wire.frame->overlay.at(0);
-  l.groups = step.groups;
-  size_t blends = 0;
-  for (const auto* d : step.draws) {
-    scene::Draw2 own = *d;
-    if (d->place == scene::Place::Own) throw std::runtime_error("a draw with a map of its own");
-    if (d->place == scene::Place::InView) {
-      const auto& h = *step.header;
-      const Affine2d t = after(h.transform, d->placement);
-      for (size_t k = 0; k < 6; ++k) own.transform[k] = float(t[k]);
-      if (own.stroke) own.stroke->width = float(d->width_in_view * h.stroke_scale);
-      own.place = scene::Place::Direct, own.placement = {}, own.width_in_view = 0;
-    }
-    blends += own.blend != schema::BlendMode::Normal;
-    l.draws.push_back(std::move(own));
-  }
-  std::printf("%-14s %4zu draws, %3zu groups, %zu draws blend otherwise\n", l.name.c_str(), l.draws.size(), l.groups.size(), blends);
-  return l;
-}
+using testing::Layer, testing::after, testing::read_layer;
 
 // The mean over [a, b), in cells, of cells read as `way`: their weights from cell `first` on.
 enum class Way { Flat, Tent, Slope, Parabola };

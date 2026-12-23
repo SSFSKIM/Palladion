@@ -43,5 +43,7 @@ inline graph::Implementation member(const char* id) {
 
 // `folds`: the one for steps with groups or paints, else for steps of solid draws.
 graph::Implementation front_member(const Options&, bool folds);
+// The same of engine.layer2d.
+graph::Implementation layer_member(const Options&, bool folds);
 
 }  // namespace palladion::render::coverage2d::parts

@@ -1,0 +1,113 @@
+// A layer's picture as it is kept (docs/doperpowers/specs/2026-12-23-n5-kept-layers-design.md, section 3), from the
+// overlay the front passes drew of it, a pixel a cell: a group for each tile of 16 x 16 cells.
+//
+// `out`: a word a tile, row after row: what it is (LAYER_ below), LAYER_OPAQUE if all of it is, and from bit 4 the first
+// of its words, counted from the tiles' own first. What a tile is said to be holds for the LAYER_BORDER cells around it
+// too, so that a pixel whose middle is in it reads no other.
+//   LAYER_ONE     two words: the value, 16 bits a channel
+//   LAYER_EIGHTH  nine such values, of the cells 0, 8 and 16 both ways: it is straight between them, to a quarter of a
+//                 10-bit step
+//   LAYER_FULL    the least and the span of its values, then a word a cell, borders and all: 8 bits a channel of the span
+// The tiles take their words in no fixed order; whoever reads one finds the same in it.
+import palladion.gpu.bump;
+#include "overlay_record.slang"
+#include "../../cpp/render/coverage2d/include/palladion/render/coverage2d/layer_layout.h"
+
+struct Report {  // LAYER_REPORT_WORDS
+    BumpCounter words;
+    uint kinds[4];
+};
+struct Pack {
+    uint4* pixels;  // motion.overlay.v2 of the cells drawn
+    uint4* tiles;
+    uint* out;
+    Report* report;
+    uint drawn_across, drawn_down;  // tiles
+    uint across, down;              // tiles kept
+    uint skip_x, skip_y;            // tiles drawn before the first of those
+    uint first;                     // word of the tiles' values
+    uint pad;
+};
+[[vk::push_constant]] ConstantBuffer<Pack> g;
+
+static const int kSide = LAYER_TILE + 2 * LAYER_BORDER;
+static const uint kCells = LAYER_PITCH * LAYER_PITCH, kLanes = 64u;
+groupshared uint4 sRecords[9];
+groupshared uint2 sCells[kCells];
+groupshared uint sLeast[4], sMost[4];
+groupshared uint sBent, sKind, sAt;
+
+uint4 wide(uint2 c) { return uint4(c.x & 0xFFFFu, c.x >> 16, c.y & 0xFFFFu, c.y >> 16); }
+uint2 narrow(uint4 c) { return uint2(c.x | (c.y << 16), c.z | (c.w << 16)); }
+uint2 cellOf(uint i) {  // of the kSide x kSide around the tile
+    const uint2 at = uint2(i % uint(kSide), i / uint(kSide)) + uint(LAYER_TILE - LAYER_BORDER), t = at / uint(LAYER_TILE), in = at % uint(LAYER_TILE);
+    const uint4 r = sRecords[3u * t.y + t.x];
+    if (r.x < OVERLAY_OPAQUE) return r.xy;
+    const uint q = in.y * uint(LAYER_TILE) + in.x;
+    return r.x == OVERLAY_OPAQUE ? ((uint2*)(g.pixels + r.y))[q] : g.pixels[r.y + q].xy;
+}
+uint2 inside(int2 c) { return sCells[uint((c.y + LAYER_BORDER) * kSide + c.x + LAYER_BORDER)]; }
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void packLayer(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
+    const uint2 tile = group.xy;
+    if (any(tile >= uint2(g.across, g.down))) return;
+    if (lane < 9u) {
+        const int2 t = int2(tile + uint2(g.skip_x, g.skip_y)) + int2(int(lane % 3u) - 1, int(lane / 3u) - 1);
+        const bool there = all(t >= 0) && all(t < int2(int(g.drawn_across), int(g.drawn_down)));
+        sRecords[lane] = there ? g.tiles[uint(t.y) * g.drawn_across + uint(t.x)] : uint4(0u);
+    }
+    if (lane < 4u) sLeast[lane] = 0xFFFFu, sMost[lane] = 0u;
+    if (lane == 0u) sBent = 0u;
+    GroupMemoryBarrierWithGroupSync();
+    bool same = sRecords[4].x < OVERLAY_OPAQUE;
+    for (uint k = 0u; k < 9u; ++k) same = same && all(sRecords[k].xy == sRecords[4].xy);
+    if (!same) {
+        uint4 least = uint4(0xFFFFu), most = uint4(0u);
+        for (uint i = lane; i < kCells; i += kLanes) {
+            const uint2 c = cellOf(i);
+            sCells[i] = c;
+            least = min(least, wide(c)), most = max(most, wide(c));
+        }
+        [ForceUnroll] for (uint c = 0u; c < 4u; ++c) InterlockedMin(sLeast[c], least[c]), InterlockedMax(sMost[c], most[c]);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    uint4 least, most;
+    if (same) least = most = wide(sRecords[4].xy);
+    else [ForceUnroll] for (uint c = 0u; c < 4u; ++c) least[c] = sLeast[c], most[c] = sMost[c];
+    const bool one = all(most - least <= uint(LAYER_NEAR));
+    if (!one) {
+        bool bent = false;
+        for (uint i = lane; i < kCells && !bent; i += kLanes) {
+            const int2 at = int2(int(i) % kSide, int(i) / kSide) - LAYER_BORDER, a = int2(at.x < 8 ? 0 : 8, at.y < 8 ? 0 : 8);
+            const float2 f = float2(at - a) / 8.0f;
+            const float4 v = lerp(lerp(float4(wide(inside(a))), float4(wide(inside(a + int2(8, 0)))), f.x),
+                                  lerp(float4(wide(inside(a + int2(0, 8)))), float4(wide(inside(a + int2(8, 8)))), f.x), f.y);
+            bent = any(abs(v - float4(wide(sCells[i]))) > float(LAYER_NEAR));
+        }
+        if (bent) InterlockedOr(sBent, 1u);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (lane == 0u) {
+        const uint kind = all(most == 0u) ? LAYER_EMPTY : one ? LAYER_ONE : sBent == 0u ? LAYER_EIGHTH : LAYER_FULL;
+        uint at = 0u;
+        if (kind != LAYER_EMPTY) at = bumpTake(&g.report->words, kind == LAYER_ONE ? LAYER_ONE_WORDS : kind == LAYER_EIGHTH ? LAYER_EIGHTH_WORDS : LAYER_FULL_WORDS);
+        InterlockedAdd(g.report->kinds[kind], 1u);
+        sKind = bumpRefused(at) ? LAYER_EMPTY : kind;
+        sAt = at + g.first;
+        g.out[tile.y * g.across + tile.x] = sKind == LAYER_EMPTY ? 0u : kind | (least.w == 0xFFFFu ? LAYER_OPAQUE : 0u) | (sAt << 4);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    uint* to = g.out + sAt;
+    if (sKind == LAYER_ONE && lane == 0u) *(uint2*)to = same ? sRecords[4].xy : inside(int2(8, 8));
+    if (sKind == LAYER_EIGHTH && lane < 9u) ((uint2*)to)[lane] = inside(8 * int2(int(lane % 3u), int(lane / 3u)));
+    if (sKind != LAYER_FULL) return;
+    const uint4 span = most - least;
+    if (lane == 0u) *(uint4*)to = uint4(narrow(least), narrow(span));
+    const float4 scale = 255.0f / float4(max(span, 1u));
+    for (uint i = lane; i < kCells; i += kLanes) {
+        const uint4 v = uint4(float4(wide(sCells[i]) - least) * scale + 0.5f);
+        to[4u + i] = v.x | (v.y << 8) | (v.z << 16) | (v.w << 24);
+    }
+}

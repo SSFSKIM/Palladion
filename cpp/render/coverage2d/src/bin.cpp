@@ -746,7 +746,9 @@ struct Summary {
       U n = draws.at(x,y);
       if (n > G2_MAX_ENT) throw Refused{"P6 entries"};
       b.max_entries = std::max(b.max_entries,n);
-      b.max_tile_segments = std::max(b.max_tile_segments,plus(segments.at(x,y),single[size_t(y)*frame.r+x]));
+      const U n_segments = plus(segments.at(x,y),single[size_t(y)*frame.r+x]);
+      b.max_tile_segments = std::max(b.max_tile_segments,n_segments);
+      b.edge_tiles += n_segments != 0;
       add(b.rank_pairs,times(n,n),"P4 rank pairs");
     }
     b.max_path_segments = std::min(b.max_path_segments,b.max_tile_segments);

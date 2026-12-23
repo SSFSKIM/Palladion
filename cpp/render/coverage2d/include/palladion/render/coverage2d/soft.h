@@ -65,6 +65,8 @@ struct SoftTimes {
   static std::array<double, 3> read();
 };
 
+// A content as a frame of one step whose pixels are the cells, as every maker of them draws it.
+std::shared_ptr<const scene::FrameDescription> cells_frame(const CellsJob& job, const CpuResources& resources);
 // A content's cells, unblurred, then blurred.
 Cells draw_cells(const CellsJob& job, const CpuResources& resources, SoftStore& inner);
 Cells blurred(Cells cells, std::span<const Tap> along, std::span<const Tap> across);

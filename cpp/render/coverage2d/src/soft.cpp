@@ -331,7 +331,7 @@ size_t SoftStore::bytes() const {
   return impl_->held;
 }
 
-Cells draw_cells(const CellsJob& job, const CpuResources& resources, SoftStore& inner) {
+std::shared_ptr<const scene::FrameDescription> cells_frame(const CellsJob& job, const CpuResources& resources) {
   // The content as a step in view, whose camera is the map to cells. A stroke is a fill of its outline there, which is
   // made in the content's own space, so that the map bends it with the rest of the picture.
   const double stretch = widths(job.to[0], job.to[1], job.to[2], job.to[3])[0];
@@ -377,6 +377,10 @@ Cells draw_cells(const CellsJob& job, const CpuResources& resources, SoftStore& 
   view.frame_size = {float(job.width), float(job.height)};
   b.view(std::move(view));
   b.overlay_step(std::move(draws), header, std::nullopt, job.content->groups);
+  return b.finish();
+}
+
+Cells draw_cells(const CellsJob& job, const CpuResources& resources, SoftStore& inner) {
   SoftStore::Impl& s = *inner.impl_;
   std::unique_ptr<CpuExecutor> executor;
   {
@@ -384,7 +388,7 @@ Cells draw_cells(const CellsJob& job, const CpuResources& resources, SoftStore& 
     if (!s.idle.empty()) executor = std::move(s.idle.back()), s.idle.pop_back();
   }
   if (!executor) executor = std::make_unique<CpuExecutor>();
-  const CpuFrame frame(b.finish(), int(job.width), int(job.height), resources, tier0::kFlattenTolerance, Keys::Skip, nullptr, nullptr, &inner);
+  const CpuFrame frame(cells_frame(job, resources), int(job.width), int(job.height), resources, tier0::kFlattenTolerance, Keys::Skip, nullptr, nullptr, &inner);
   const CpuStep& step = [&]() -> const CpuStep& {
     const Spend spend(0);
     return frame.sizes(0, *executor);
