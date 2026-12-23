@@ -38,6 +38,10 @@ from .results import Result, at
 from .morphing import Morphing, arc_about_out, child_key
 
 
+class FollowsRefused(DiagnosticError, NotImplementedError):
+    """A `Transform` of, or onto, something that follows (MANIM_FORM_UNSUPPORTED)."""
+
+
 class ReplacementTransform(Morphing):
     """Morphs `mobject` into `target_mobject` and leaves the target in its place.
 
@@ -224,11 +228,12 @@ class Transform(Morphing):
             props = (_followed(n) + (["points"] if _follows(n, "geometry") else [])
                      + (["its function"] if _function_follows(n) else []))
             if props:
-                raise NotImplementedError(
-                    f"{type(self).__name__}{at(self)}: {_name(n)}, of its source {self.mobject!r}, follows something "
+                raise FollowsRefused(
+                    "MANIM_FORM_UNSUPPORTED",
+                    f"{type(self).__name__}: {_name(n)}, of its source {self.mobject!r}, follows something "
                     f"({', '.join(props)}: an always placement, or a live read in its base), which Manim keeps on the "
                     "source's new shape and a result does not inherit. Write ReplacementTransform(a, b) and put the "
-                    "binding on b.")
+                    "binding on b, which takes the place of a and follows from there on.", *self.site)
 
     def _held_nodes(self, pairs) -> list:
         """The nodes that must hold still while the play runs: each drawable of the target
@@ -287,10 +292,13 @@ class Transform(Morphing):
         for n in held:
             props = _followed(n) + (["points"] if _follows(n, "geometry") else [])
             if props:
-                raise NotImplementedError(
-                    f"{what}{at(self)}: its target {self.target_mobject!r} follows something ({_name(n)}: "
+                raise FollowsRefused(
+                    "MANIM_FORM_UNSUPPORTED",
+                    f"{what}: its target {self.target_mobject!r} follows something ({_name(n)}: "
                     f"{', '.join(props)}), so it may move while the play runs, and Manim copies it when the play "
-                    "begins. Place the target once, with next_to before the timeline.")
+                    "begins. Write ReplacementTransform(a, b), after which b itself is on screen and follows on; "
+                    "or, for a target that holds still, place it once, with next_to before the timeline.",
+                    *self.site)
 
             for prop in _clipped(n):
                 if not compiler.recorded(n, prop):

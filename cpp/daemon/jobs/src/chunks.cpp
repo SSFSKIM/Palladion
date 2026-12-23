@@ -117,21 +117,27 @@ JobReply chunk_plan_job(const JobRequest& q) {
   if (!pkg) return refused();
   require_frames(*pkg, "chunk_plan");
   const std::string sink = sink_of(r.sink(), "chunk_plan");
+  const std::int64_t first = r.first(), end = r.end() ? r.end() : pkg->frame_count();
+  if (first < 0 || first >= end || end > pkg->frame_count())
+    throw JobError("chunk_plan: the frames from " + std::to_string(first) + " to " + std::to_string(end) +
+                   " are not all of this package, which has " + std::to_string(pkg->frame_count()));
   const Drawn drawn = path_of({q, "chunk_plan", *pkg, r.settings(), sink}, r.renderer(), r.cache_write());
   if (!drawn.refused.empty()) d.add(ir::code("FRAME_LOOP_REFUSED"), drawn.refused);
   const ChunkMaker& maker = drawn.path->maker();
   const media::VideoFormat& format = maker.format;
-  const FrameKeys keys = frame_keys(*pkg, maker.shutter, d);
-  if (!keys) return refused();
-  const std::vector<std::int64_t> beats = beats_of(*pkg->container().package());
+  const FrameKeys all = frame_keys(*pkg, maker.shutter, d);
+  if (!all) return refused();
+  const std::span<const ir::Hash> keys = std::span(*all).subspan(std::size_t(first), std::size_t(end - first));
+  std::vector<std::int64_t> beats = beats_of(*pkg->container().package());
+  for (std::int64_t& b : beats) b -= first;
   std::vector<flatbuffers::Offset<W::ChunkSpec>> specs;
-  for (const media::ChunkRange& c : media::chunkRanges(*keys, beats, media::CutRule::at(format.rate)))
+  for (const media::ChunkRange& c : media::chunkRanges(keys, beats, media::CutRule::at(format.rate)))
     specs.push_back(W::CreateChunkSpecDirect(
-        fbb, c.first, c.count,
-        media::chunkKey(maker.stream, maker.preset_key, std::span(*keys).subspan(std::size_t(c.first), std::size_t(c.count))).hex().c_str()));
+        fbb, first + c.first, c.count,
+        media::chunkKey(maker.stream, maker.preset_key, keys.subspan(std::size_t(c.first), std::size_t(c.count))).hex().c_str()));
   std::uint8_t* raw = nullptr;
-  const auto kv = fbb.CreateUninitializedVector(keys->size() * 32, &raw);
-  for (std::size_t i = 0; i < keys->size(); ++i) std::copy((*keys)[i].bytes.begin(), (*keys)[i].bytes.end(), raw + i * 32);
+  const auto kv = fbb.CreateUninitializedVector(keys.size() * 32, &raw);
+  for (std::size_t i = 0; i < keys.size(); ++i) std::copy(keys[i].bytes.begin(), keys[i].bytes.end(), raw + i * 32);
   const auto cv = fbb.CreateVector(specs);
   const auto oc = outcome(fbb, true, d);
   const auto ep = fbb.CreateString(maker.render_epoch.hex());

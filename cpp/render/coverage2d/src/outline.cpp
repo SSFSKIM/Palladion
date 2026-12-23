@@ -119,30 +119,30 @@ void plan_stroke(const scene::Draw2& d, const std::optional<scene::OverlayHeader
   curve::closed_subpaths(path.verbs, path.points, {u[0], u[1], u[2], u[3], u[4], u[5]}, key.closed);
 }
 
-scene::Path32 build_outline(const OutlineKey& key, const scene::Path32& path) {
+const curve::Contours& outline_contours(const OutlineKey& key, const scene::Path32& path, curve::Stroker& by) {
   const auto& s = key.shape;
-  std::vector<curve::Verb> verbs;
-  std::vector<curve::Point> points;
-  verbs.reserve(path.verbs.size());
-  points.reserve(path.points.size());
-  for (auto v : path.verbs) verbs.push_back(curve::Verb(v));
-  const auto& m = s.linear;
-  for (auto [x, y] : path.points) {
-    if (!std::isfinite(x) || !std::isfinite(y)) throw std::invalid_argument("coverage2d: invalid point");
-    points.push_back({m[0] * x + m[2] * y, m[1] * x + m[3] * y});
-  }
   curve::StrokeStyle style;
   auto& [width, cap, join, miter_limit] = style;  // all of them, from the key alone
   width = s.width;
   cap = curve::Cap(s.cap);
   join = curve::Join(s.join);
   miter_limit = s.miter_limit;
-  const auto made = curve::stroke_outline(curve::Path::from(verbs, points), key.closed, s.closing, style, s.tolerance);
+  return by.outline(path.verbs, path.points, s.linear, key.closed, s.closing, style, s.tolerance);
+}
+
+scene::Path32 build_outline(const OutlineKey& key, const scene::Path32& path) {
+  curve::Stroker stroker;
+  const auto& made = outline_contours(key, path, stroker);
   scene::Path32 out;
-  out.verbs.reserve(made.verbs().size());
-  out.points.reserve(made.points().size());
-  for (auto v : made.verbs()) out.verbs.push_back(uint8_t(v));
-  for (auto p : made.points()) out.points.push_back({p.x, p.y});
+  out.points.resize(made.points.size());
+  for (size_t i = 0; i < made.points.size(); ++i) out.points[i] = {made.points[i].x, made.points[i].y};
+  out.verbs.assign(made.points.size() + made.ends.size(), uint8_t(curve::Verb::Line));
+  size_t at = 0;
+  for (size_t i = 0; i < made.ends.size(); ++i) {  // a contour's close, and the next one's move
+    out.verbs[at] = uint8_t(curve::Verb::Move);
+    at = made.ends[i] + i;
+    out.verbs[at++] = uint8_t(curve::Verb::Close);
+  }
   return out;
 }
 

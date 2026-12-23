@@ -100,53 +100,41 @@ TEST(RoomWait, ANeverFailsAtOnce) {
       << a.error;
 }
 
-// A timed sample whose admission waited is void and re-taken (take.h): the first take meets the idle buildup and
-// waits, the retake takes the chunks it left and does not; and exhaustion is named, with no figure.
-TEST(RoomWait, ATimedSampleThatWaitedIsVoidedAndRetaken) {
+// A timed sample whose admission waited is no measurement (take.h): it fails by name with the rounds it waited, gives no
+// figure, and is not run again, though a second run would find the room and not wait.
+TEST(RoomWait, ATimedSampleThatWaitedFailsByNameAndRunsOnce) {
   auto td = device(32 * MiB);
   gpu::Device& d = td->device();
   Admitted first = admitWaiting(d, d.frameBudget(), of(16 * MiB, 0, 16 * MiB, 0), "the first frame");
   ASSERT_TRUE(first.frame) << first.error;
   first.frame->release();
   first.frame.reset();
-  std::uint32_t taken = 0;
+  std::uint32_t runs = 0;
+  std::uint64_t waited = 0;
   const Taken<double> t = take<double>("the timed frame", [&](std::uint64_t& waits) {
+    ++runs;
     Admitted a = admitWaiting(d, d.frameBudget(), of(0, 16 * MiB, 0, 16 * MiB), "the timed frame");
-    waits = a.waits;
+    waits = waited = a.waits;
     if (a.frame) a.frame->release();
-    return Measured<double>::ok(double(100 + ++taken));  // the sample's figure: which take it was
+    return Measured<double>::ok(100.0);
   });
-  EXPECT_EQ(t.voided, 1u);
-  EXPECT_EQ(taken, 2u);
-  ASSERT_TRUE(t.value) << t.error;
-  EXPECT_EQ(*t.value, 102.0) << "the waited sample was used";
-}
-
-// Every take waiting: the bound runs out by name, and no figure leaves the take.
-TEST(RoomWait, ExhaustedRetakesAreNamedAndGiveNoFigure) {
-  std::uint32_t takes = 0;
-  const Taken<double> t = take<double>("the sample", [&](std::uint64_t& waits) {
-    waits = 1, ++takes;
-    return Measured<double>::ok(7.0);
-  });
+  EXPECT_EQ(runs, 1u);
+  EXPECT_GE(waited, 1u);
   EXPECT_FALSE(t.value) << "a waited figure left the take";
-  EXPECT_EQ(takes, 1u + kRetakes);
-  EXPECT_EQ(t.voided, 1u + kRetakes);
-  EXPECT_EQ(t.error, "the sample: every one of its 4 takes waited for room (the bound of 3 retakes ran out)");
+  EXPECT_EQ(t.error, "the timed frame: its frames waited " + std::to_string(waited) +
+                         " round(s) for room, and a sample that waited is no measurement");
 }
 
-// A sample that failed after waiting is no sample to re-take: it returns at once with its own error, and nothing is
-// voided (a retake would hide the failure behind a later success).
-TEST(RoomWait, AFailedSampleThatWaitedReturnsItsOwnErrorAtOnce) {
-  std::uint32_t takes = 0;
+// A sample that failed after waiting returns its own error, not the wait's: it says more.
+TEST(RoomWait, AFailedSampleThatWaitedReturnsItsOwnError) {
+  std::uint32_t runs = 0;
   const Taken<double> t = take<double>("the sample", [&](std::uint64_t& waits) {
-    waits = 1;
-    return ++takes == 1 ? Measured<double>::failed("the first take failed") : Measured<double>::ok(5);
+    waits = 1, ++runs;
+    return Measured<double>::failed("the sample failed");
   });
   EXPECT_FALSE(t.value);
-  EXPECT_EQ(t.error, "the first take failed");
-  EXPECT_EQ(takes, 1u);
-  EXPECT_EQ(t.voided, 0u);
+  EXPECT_EQ(t.error, "the sample failed");
+  EXPECT_EQ(runs, 1u);
 }
 
 // A graph timing's timestamps are judged inside its take: missing, pending, reversed or zero-length is a named
@@ -172,47 +160,20 @@ TEST(RoomWait, AGraphTimingWithBadTimestampsFailsByNameAndEntersNoVector) {
   EXPECT_EQ(figures, std::vector<double>{5.0}) << "a failed timing entered the vector";
 }
 
-// A memory sample is judged inside its take: no timestamps, or other bytes than the first round's, fails by name at
-// once, even when the take waited, so no retake hides it.
-TEST(RoomWait, AMemoryTakeWithMissingTimestampsFailsByNameAndIsNotRetakenAway) {
-  std::uint32_t takes = 0;
-  const Taken<memory::Ran> t = take<memory::Ran>("graph-cost mad h16", [&](std::uint64_t& waits) {
-    waits = 1;
+// A memory sample is judged inside its take: no timestamps, or other bytes than the first round's, fails by name.
+TEST(RoomWait, AMemoryTakeWithMissingTimestampsFailsByName) {
+  const Taken<memory::Ran> t = take<memory::Ran>("graph-cost mad h16", [&](std::uint64_t&) {
     memory::Ran r;
-    r.ns = ++takes == 1 ? -1 : 50;  // the first take has no timestamps; a retake would have
+    r.ns = -1;
     return memory::judged(std::move(r), "graph-cost mad h16", std::nullopt);
   });
   EXPECT_FALSE(t.value);
   EXPECT_EQ(t.error, "graph-cost mad h16: no timestamps (no positive interval between them)");
-  EXPECT_EQ(takes, 1u);
   memory::Ran other;
   other.ns = 50, other.digest = 2;
   EXPECT_EQ(memory::judged(other, "m", std::uint64_t(1)).error, "m: a round wrote other bytes than the first");
   memory::Ran same = other;
   EXPECT_TRUE(memory::judged(same, "m", std::uint64_t(2)).value);
-}
-
-// An execution's side effect (its hand-over) is committed only from the accepted take: a take that waited for room
-// gives no figure to the median and commits nothing, as calibrate-filter's executions keep it.
-TEST(RoomWait, AWaitedExecutionNeverEntersAMedianAndItsHandoverIsNotCommitted) {
-  struct Execution {
-    double ns = 0;
-    std::uint64_t handover = 0;
-  };
-  std::vector<double> median;
-  std::vector<std::uint64_t> handovers;
-  std::uint32_t takes = 0;
-  const Taken<Execution> t = take<Execution>("calibrate-filter.x", [&](std::uint64_t& waits) {
-    ++takes;
-    waits = takes == 1;  // the first execution's frames waited for room
-    return Measured<Execution>::ok(Execution{takes == 1 ? 999.0 : 10.0, takes == 1 ? 77u : 3u});
-  });
-  ASSERT_TRUE(t.value) << t.error;
-  median.push_back(t.value->ns);
-  handovers.push_back(t.value->handover);
-  EXPECT_EQ(t.voided, 1u);
-  EXPECT_EQ(median, std::vector<double>{10.0}) << "the waited execution entered the median";
-  EXPECT_EQ(handovers, std::vector<std::uint64_t>{3u}) << "the waited execution's hand-over was committed";
 }
 
 // One compute pass writing a 256 KiB scratch slot, then a 256 KiB readback slot: on a frame lent a larger idle scratch
@@ -643,7 +604,7 @@ TEST(RoomWait, ALoansEndAtRecordAfterOneAtPrepareIsAContractViolation) {
 }
 
 // The keep-awake filler's admission that waited for room is counted to its timing caller (filler_wall_ns's `waits`),
-// so its wall sample is voided, never a median's.
+// so its wall sample fails its take and is never a median's.
 TEST(RoomWait, TheFillersWaitsReachItsTimingCaller) {
   gpu::DeviceOptions o;
   o.budgets.frame = 512 * 1024;

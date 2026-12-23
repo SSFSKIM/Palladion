@@ -221,6 +221,9 @@ struct WorkerOptions {
   /// For measurement only (D19's fourth property): K5.d's switch tested on each kept stretch's bound
   /// first (true), or on every node's own bound (false). The same bytes either way.
   bool stretch_bound = true;
+  /// For measurement only: the geometry memo's gate per node (worker.cpp's State::Gate). Off, every geometry step
+  /// asks the memo. The same bytes either way.
+  bool memo_gate = true;
 };
 
 /// What a worker did, counted since it was made.
@@ -237,6 +240,8 @@ struct WorkerCounts {
   /// later shutter step only, which the first writing did not know (Writer::run).
   std::uint64_t frames_written_again = 0;
   std::uint64_t scene_maps_kept = 0;  // scene maps taken from the previous instant, not made again
+  /// Geometry steps run past the memo by its gate (worker.cpp's State::Gate): their node missed it eight times running.
+  std::uint64_t memo_gated = 0;
   std::uint64_t resident_reads = 0;  // resident realizations read from their slots
   /// D19: plain forms made without their records (a resident node's whose world is not exact), and
   /// resident nodes appended one by one in a run whose records are not realized whole (a short span

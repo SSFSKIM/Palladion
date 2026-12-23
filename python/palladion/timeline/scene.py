@@ -58,6 +58,18 @@ def scenes() -> list:
 
 
 class Scene:
+    """What a script fills and `P.run(scene)` renders.
+
+        scene = P.Scene(fps=30, background="#0f1622")
+        scene.add(title)                                  # there from the first frame
+        scene.play(P.Create(curve), P.FadeIn(note))       # together
+        scene.wait(1)
+        P.run(scene)
+
+    `add` is for before the first play; after it, bring things on in a play (`P.Add(mob)` at once).
+    `scene.camera.frame` is what is in view, `P.config.frame_width` by `P.config.frame_height`
+    units at first. In place of `play` and `wait` a scene may set `scene.timeline`."""
+
     # The SDK's declarations and settings are part of the score. A scene subclass
     # can still carry its author's own Python state between callbacks.
     _SETTINGS = ("plane_lines", "frame_clock", "core", "lock_dir", "blob_store", "rehearse", "narrations", "generated")
@@ -994,11 +1006,13 @@ class Scene:
     def _timeline_items(self) -> list:
         """The timeline's items in authored order (preorder, left to right): the order the
         hand-over applies adoptions in."""
+        from .animation import held
+
         out, items = [], [self.timeline] if self.timeline is not None else []
         while items:
             it = items.pop()
             out.append(it)
-            items.extend(reversed([*getattr(it, "items", ()), *getattr(it, "animations", ())]))
+            items.extend(reversed(held(it)))
         return out
 
     def write_wire(self, path) -> None:

@@ -266,7 +266,8 @@ def test_a_signal_reaches_the_run_and_a_caller_that_dies_takes_it_along(bench):
     for kill, status in ((signal.SIGTERM, -signal.SIGTERM), (signal.SIGINT, -signal.SIGINT), (signal.SIGKILL, -signal.SIGKILL)):
         def killed():
             p = subprocess.Popen([str(PALLADION), "preview", str(script)], env=bench.env, stdout=subprocess.PIPE,
-                                 stderr=subprocess.PIPE, text=True)
+                                 stderr=subprocess.PIPE, text=True,  # a shell's background job, as this may be, ignores SIGINT
+                                 preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
             pid = int(p.stdout.readline())
             p.send_signal(kill)
             return pid != p.pid, pid, p.communicate(timeout=20)[1], p.returncode
@@ -287,7 +288,7 @@ def test_a_signal_reaches_the_run_and_a_caller_that_dies_takes_it_along(bench):
 def test_at_writes_that_frame_before_the_sheet(bench):
     script = bench.script("at", DOT)
     code, _, said = bench.run(PALLADION, "preview", script, "--at", "0.2")
-    if "no vulkan device" in said and not os.environ.get("PALLADION_REQUIRE_GPU"):
+    if ("no vulkan device" in said or "no metal device" in said) and not os.environ.get("PALLADION_REQUIRE_GPU"):
         pytest.skip("no GPU on this host")
     out = script.with_name("scene.out")
     report = json.loads((out / "report.json").read_text())

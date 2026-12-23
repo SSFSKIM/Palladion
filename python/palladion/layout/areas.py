@@ -9,8 +9,15 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from palladion.core import GridTrack
+from palladion.mobject.handle import is_view
+from palladion import expr as X
+from palladion.expr import Expr
+from palladion.expr.containers import expressions
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.membership import to_scene
 from palladion.mobject.frame import frame_of
+from palladion.mobject.values import fold
 from palladion.theme.constants import UL
 
 from . import measure
@@ -20,8 +27,11 @@ from . import measure
 class Area:
     """A rectangle in scene units: `x0 < x1` left to right, `y0 < y1` bottom to top.
 
-    A snapshot of where the space is before the timeline. It draws nothing and owns
-    nothing; what is placed in it stays an ordinary object.
+    A snapshot of where the space is at the line that makes it. It draws nothing and owns
+    nothing; what is placed in it stays an ordinary object. An edge that follows a value is
+    where it is then: `P.Area(*ax.c2p(4, 0)[:2], *ax.c2p(9, 5)[:2])` on axes with a
+    `LiveRange` is that part of the plot as the axes show it there, before the first play or
+    after the last one written, and stays in its place when they show another.
 
     `type_scale` is how large type is set in it, of the size its author gave it: None until
     the first text or equation is placed there, which settles it for every later one."""
@@ -35,7 +45,7 @@ class Area:
     _settled_by: str | None = field(default=None, init=False, repr=False)  # what settled `type_scale`; None: its author
 
     def __post_init__(self) -> None:
-        edges = (self.x0, self.y0, self.x1, self.y1)
+        self.x0, self.y0, self.x1, self.y1 = edges = [_as_it_stands(v) for v in (self.x0, self.y0, self.x1, self.y1)]
         if not (all(map(_finite, edges)) and self.x0 < self.x1 and self.y0 < self.y1):
             raise ValueError(f"P.Area({', '.join(map(str, edges))}): the left, bottom, right and top edges of a "
                              "rectangle, as numbers with left < right and bottom < top")
@@ -103,6 +113,38 @@ class Area:
         return f"P.Area({self.x0:g}, {self.y0:g}, {self.x1:g}, {self.y1:g}, type_scale={{:g}})"
 
 
+def _as_it_stands(edge):
+    """An edge that follows a value: the number it is at the script's line."""
+    from palladion.mobject import plain_reads
+    from palladion.plot.regions import at_base
+
+    if not isinstance(edge := fold(edge), Expr):
+        return edge
+    state, held = plain_reads.HOOK[0], edge
+
+    def given(node, prop):  # what the script's plays do not know is where its author put it
+        if state is not None and (state._updater_seen or id(node) in state.controls or state._reads_control(node)):
+            raise ValueError("not known here")
+        value = node.current(prop)
+        if any(x.op == X.Op.Time for e in expressions(value, []) for x in X.leaves(e)):
+            raise ValueError("it follows the time")
+        return value
+
+    try:
+        if state is not None:
+            held = fold(state.resolve_controls((edge,))[0])
+        if isinstance(held, Expr) and all(x.op != X.Op.Time for x in X.leaves(held)):
+            held = float(at_base(held, "P.Area", given))
+    except (DiagnosticError, NotImplementedError, TypeError, ValueError):
+        held = edge
+    if isinstance(held, Expr):
+        raise ValueError("P.Area(...): an edge follows a value that has no number known at this line, and an area is a "
+                         "rectangle that stays: give its left, bottom, right and top edges as numbers. For part of a "
+                         "plot, `P.Area(*ax.c2p(4, 0)[:2], *ax.c2p(9, 5)[:2])` before the play that moves it; the room "
+                         "a page gave them is `page.area(name)`, with edges x0, y0, x1 and y1")
+    return held
+
+
 def _finite(v) -> bool:
     return isinstance(v, numbers.Real) and math.isfinite(v)
 
@@ -123,6 +165,8 @@ def page_area(grid, name: str, type_scale) -> Area:
                                         "it names no areas: write them as `areas=[\"math plot\"]`, one string per row"))
     grid._guard(what)
     measure.check_flow(node, what)
+    if not grid._submobjects and not is_view(grid):
+        _share_equally(node)
     _refuse_content_sized(node, what)
     b = measure.solve_areas(grid, names)[name]
     corners = np.array([[b.x0, b.y0, 0.0], [b.x1, b.y0, 0.0], [b.x1, b.y1, 0.0], [b.x0, b.y1, 0.0]])
@@ -151,6 +195,15 @@ def page_area(grid, name: str, type_scale) -> Area:
     return area
 
 
+def _share_equally(node) -> None:
+    """Gives the columns and rows of an empty grid that are only counted equal shares of its
+    stated size: they hold nothing to be sized by, and its areas are asked for."""
+    for size, count, tracks in (("width", node.columns, "column_tracks"),
+                                ("height", node.rows or len(node.areas or ()), "row_tracks")):
+        if getattr(node, size) is not None and getattr(node, tracks) is None and count > 1:
+            setattr(node, tracks, (GridTrack("fraction", 1.0),) * count)
+
+
 def _refuse_content_sized(node, what: str) -> None:
     """Refuses an area whose edges depend on what the grid holds: nothing is in it yet."""
     for size, track_name, count, tracks in (("width", "columns", node.columns, node.column_tracks),
@@ -160,7 +213,7 @@ def _refuse_content_sized(node, what: str) -> None:
         content = [i for i, s in enumerate(sizing) if s not in ("fixed", "fraction")] if len(sizing) > 1 else []
         if content:
             raise ValueError(f"{what}: its {track_name} are sized by what they hold ({track_name[:-1]} {content[0] + 1} is "
-                             f"\"{sizing[content[0]]}\"), so the area has no size before they hold it: give "
+                             f"\"{sizing[content[0]]}\"), so the area has no size of its own: give "
                              f"`{track_name}=` as lengths or shares, as (1.2, \"1fr\")")
         if getattr(node, size) is None and any(s != "fixed" for s in sizing):
             raise ValueError(f"{what}: the grid has no `{size}`, and its {track_name} share it: give the grid "

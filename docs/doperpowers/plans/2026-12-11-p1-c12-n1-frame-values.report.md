@@ -253,7 +253,7 @@ Rehearsed on `palladion-eng1`: 27 s for one root's supported scenes and 330 s fo
 
 ## Not verified
 
-- **`orderfile.sh check` on the `mini`:** it failed because Xcode 27's `nm` refuses a flag; #631 fixes that. Until it passes, the `mini`'s rows carry no layout spread.
+- **The `mini`'s timed rows carry no layout spread.** `orderfile.sh check` passed there only afterwards (2026-12-22, after #631), so a later row can take seeded order-file links.
 - **`M4`'s rows on `palladion-cpu` were not retaken** after #506, #524, #537 and #564. Production's snapshot is faster since #506, so the ratios on large scenes read high against today's.
 - The cause of the `mini`'s higher cost a node before `M3c` (above) is an inference.
 - The private third clip of `G7` was not checked. The two committed ones, `expr_surface` and `vertex_form`, have no view group and compare byte for byte.

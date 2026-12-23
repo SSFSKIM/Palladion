@@ -436,7 +436,8 @@ class SingleStringMathTex(GlyphTypeset):
     # -- selection (AD10) ---------------------------------------------------------------------
     def select_tex(self, tex: str, occurrence: int | None = None) -> TexSelection:
         """The glyphs inside each occurrence of the TeX substring `tex` (or only its
-        `occurrence`-th, from 1), resolved when they are first needed."""
+        `occurrence`-th, from 1), resolved when they are first needed. They need not be a part:
+        `eq.select_tex("x+1")` finds the numerator of `\\frac{x+1}{x}`."""
         spans = self._source.occurrences(tex)
         if not spans:
             raise ValueError(f"{tex!r} does not occur in {type(self).__name__} {self.tex_string!r}")
@@ -465,8 +466,19 @@ class SingleStringMathTex(GlyphTypeset):
 
 
 class MathTex(SingleStringMathTex):
-    """Each string is a part. Use `glyph_trim_mode="arc_length"` for even
-    travel along each outline during Write; the default counts curves."""
+    """An equation in TeX.
+
+        eq = P.MathTex("a^2", "+", "b^2", "=", "c^2")       # each string is a part: eq[0] is a^2
+        eq = P.MathTex(r"{{a^2}} + {{b^2}} = {{c^2}}")      # the same parts, written in one string
+        eq[0].set_color(P.RED)
+        eq.select_tex("b^2").set_color(P.BLUE)              # wherever it stands, in a fraction too
+
+    A part is an object to colour, frame, indicate or copy; `eq[0][1]` is its second glyph. An
+    equation of one string has one part, `eq[0]`, and `eq[0][2]` is the third glyph. Leave a space
+    before `{{`. `tex_to_color_map={"x": P.RED}` colours every x.
+
+    Use `glyph_trim_mode="arc_length"` for even travel along each outline during Write; the
+    default counts curves."""
 
     _PARTS = True
 

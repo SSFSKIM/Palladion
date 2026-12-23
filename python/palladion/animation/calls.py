@@ -57,6 +57,7 @@ import weakref
 from dataclasses import dataclass
 
 from . import live_copies as LC
+from palladion.timeline.animation import Sequential, played
 
 
 def root_children(compiler) -> list:
@@ -70,8 +71,6 @@ def root_children(compiler) -> list:
 def _flattened(compiler) -> tuple[list, dict]:
     """`(kids, spans)`: `root_children`, and for each child of the root `Sequential` (as
     played, by id) the indices `[first, last + 1)` of the root children it flattens into."""
-    from palladion.timeline.animation import Sequential, played
-
     kept = compiler.__dict__.get("_flat")  # one tree and one stand-in per wrapper for the whole compile
     if kept is not None:
         return kept

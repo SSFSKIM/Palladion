@@ -19,7 +19,7 @@ from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import plain_reads
 from palladion.timeline import compile as C
 from palladion.timeline.order import Order
-from palladion.timeline.presence import OffScreenWarning
+from palladion.timeline.presence import NeverOnScreen, OffScreenWarning
 from palladion_materializer.blobstore.local import BlobStore
 
 TEXT = "one two three four five six seven eight nine ten"
@@ -407,6 +407,62 @@ def test_fading_an_object_nothing_showed_is_warned_of():
     assert "takes away <Square key='a'>, which nothing showed before" in said and "scene.add(x)" in said, said
 
 
+def _copy_then(*plays):
+    def play(s):
+        a = P.Square(key="a")
+        c = a.copy()
+        s.add(a)
+        for make in plays:
+            s.play(*make(a, c))
+    return play
+
+
+@pytest.mark.parametrize("play, says", [
+    (_copy_then(lambda a, c: [c.animate.shift(P.UP)], lambda a, c: [P.FadeOut(c)]), "nothing has shown yet"),
+    (_copy_then(lambda a, c: [c.animate.shift(P.UP)], lambda a, c: [P.ReplacementTransform(c, P.Circle())]),
+     "nothing has shown yet"),
+    (_copy_then(lambda a, c: [c.animate.shift(P.UP)], lambda a, c: [P.FadeIn(c)]),
+     "first comes on at the FadeIn at line .*leave out `.animate`"),
+    (_copy_then(lambda a, c: [P.FadeOut(a)], lambda a, c: [a.animate.shift(P.UP)]), "the FadeOut at line .* took it off"),
+    (_copy_then(lambda a, c: [P.FadeOut(a)], lambda a, c: [a.animate.shift(P.UP)], lambda a, c: [P.FadeIn(a)]),
+     "the FadeOut at line .* took it off"),
+    (_copy_then(lambda a, c: [P.Rotate(c, 1)], lambda a, c: [P.FadeOut(c)]), "nothing has shown yet"),
+], ids=["then faded", "then rewritten", "then faded in", "after a fade", "between fades", "a turn"])
+def test_a_change_of_an_object_that_is_off_screen_is_warned_of(play, says):
+    """An animation does not put its object on screen: one that plays unseen is said, at its line."""
+    said = [w for w in _warned(play) if "plays unseen" in w]
+    assert len(said) == 1 and re.search(says, said[0]), said
+
+
+@pytest.mark.parametrize("play", [
+    _copy_then(lambda a, c: [c.animate.shift(P.UP), P.FadeIn(c)]),
+    _copy_then(lambda a, c: [c.animate(run_time=0).shift(P.UP)], lambda a, c: [P.FadeIn(c)]),
+    _copy_then(lambda a, c: [c.animate.shift(P.UP), P.Sequential(P.Wait(.5), P.FadeIn(c, run_time=.5))]),
+    _copy_then(lambda a, c: [P.Add(c), c.animate.shift(P.UP)]),
+    _copy_then(lambda a, c: [P.TransformFromCopy(a, c)], lambda a, c: [c.animate.shift(P.UP)]),
+    _copy_then(lambda a, c: [P.Transform(c, P.Circle())]),
+    _copy_then(lambda a, c: [P.Succession(P.FadeIn(c), c.animate.shift(P.UP), P.FadeOut(c))]),
+], ids=range(7))
+def test_a_change_beside_or_after_what_shows_its_object_is_not_warned_of(play):
+    assert _warned(play) == []
+
+
+def test_a_chain_of_an_object_never_shown_names_the_authors_own_form(pld_ir):
+    s = P.Scene(fps=10)
+    a = P.Square()
+    s.add(a)
+    duplicate = a.copy()
+    s.play(duplicate.animate.shift(P.UP))
+    with pytest.raises(NeverOnScreen) as e:
+        s.to_wire()
+    assert "`scene.play(Add(duplicate), duplicate.animate...)`" in str(e.value)
+    s = P.Scene(fps=10)
+    s.add(a := P.Square())
+    duplicate = a.copy()
+    s.play(P.Add(duplicate), duplicate.animate.shift(P.UP))
+    assert pld_ir.build(s).returncode == 0 and len(pld_ir.entities(5)) == 2
+
+
 # -- a word that arrived before its animation was free ------------------------------------------
 def test_late_word_keeps_end_references_and_the_next_word(narrated, pld_ir):
     s, voice = narrated()
@@ -426,6 +482,26 @@ def test_late_word_keeps_end_references_and_the_next_word(narrated, pld_ir):
     spans = {name: (start, end) for name, start, end in pld_ir.spans()}
     assert spans["lead"] == (0, 7) and spans["show"] == (7, 9)
     assert spans["next"] == (9, 12) and spans["last"] == (12, 14)
+
+
+def test_an_until_with_no_hold_before_it_is_named_as_what_makes_the_one_before_late(narrated, pld_ir):
+    """It starts where the one before ends, so the gap to its word pulls that one off its own."""
+    def film(hold):
+        s, voice = narrated()
+        first = P.FadeIn(P.Square(), run_time=.2, key="first").at(voice.cue("two"))
+        second = P.FadeIn(P.Circle(), run_time=.2, key="second").until(voice.cue("two") + .7)
+        s.play(voice, P.Sequential(first, *([P.Hold()] if hold else []), second))
+        return s
+
+    line = inspect.currentframe().f_lineno - 4
+    with pytest.warns(UserWarning, match="late") as messages:
+        r = pld_ir.build(film(False))
+    assert r.returncode == 0, r.stderr
+    said = [str(m.message) for m in messages]
+    assert len(said) == 1 and f"Put a P.Hold() before FadeIn(...) 'second'.until(...) (line {line})" in said[0], said
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert pld_ir.build(film(True)).returncode == 0
 
 
 def test_end_can_be_late_but_the_window_still_holds(narrated, pld_ir):
