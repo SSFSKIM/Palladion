@@ -423,8 +423,9 @@ def test_another_start_up_environment_is_a_fresh_run_and_a_changed_sdk_file_is_t
         b.spare_ready()
         chart = copy / "palladion" / "chart" / "bars.py"
         for n in range(3):
+            time.sleep(2 * (n > 0))  # the first write falls into the next spare's load, the others after it
             chart.write_text(chart.read_text() + f"ADDED = {n}\n")
-            assert run()[1] == f"{n}\n"  # by a spare too, where the next one began to load only after the write
+            assert run()[1] == f"{n}\n"  # whichever process ran it
             time.sleep(.2)
             b.spare_ready()
     finally:
