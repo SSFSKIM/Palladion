@@ -1,11 +1,13 @@
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cstring>
 #include <stdexcept>
 #include <string>
 
 #include "frame.h"
 #include "palladion/graph/preset.h"
-#include "palladion/render/exprnodes/frame_data.h"
+#include "palladion/graph/today.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/surfaces.h"
@@ -179,7 +181,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
     f.passes.push_back(std::move(p));
   }
   f.judged = {{key ? "key light" : "sky light", {U(Of::Report)}}};
-  if (form == Form::Moving) f.judged[0].slots.push_back(U(Of::ReportMoved));
+  if (form == Form::Moving) f.judged[0].readbacks.push_back(U(Of::ReportMoved));
   f.capacities = {"own", "rest"};
   return f;
 }
@@ -298,8 +300,14 @@ void record(RecordContext& c) {
   const Form form = form_of(n);
   const bool key = form == Form::Key;
   const Step& s = steps(form)[c.template_index];
-  if (s.kind == gpu::PassKind::Fill) return c.list.fill(c.pass, 0, s.uses[0].what == Of::Own ? kOwnHead : kTilesHead, 0);
-  if (s.kind == gpu::PassKind::Copy) return c.list.copy(c.pass, 0, 0, kOwnHead);
+  if (s.kind == gpu::PassKind::Fill) {
+    c.list.fill(c.pass, 0, s.uses[0].what == Of::Own ? kOwnHead : kTilesHead, 0);
+    return;
+  }
+  if (s.kind == gpu::PassKind::Copy) {
+    c.list.copy(c.pass, 0, 0, kOwnHead);
+    return;
+  }
   gpu::PassEncoder* e = c.open();
   if (!e) return;
   const auto find = [&](const SlotRef& at) { return U(std::ranges::find(c.tmpl.uses, at, &UseTemplate::slot) - c.tmpl.uses.begin()); };
