@@ -27,6 +27,7 @@
 #include "palladion/ir/build.h"
 #include "palladion/ir/container.h"
 #include "palladion/ir/keys.h"
+#include "palladion/ir/look.h"
 #include "palladion/media/sink.h"
 #include "palladion/media/video.h"
 #include "palladion/render/delegate/delegate.h"
@@ -180,13 +181,21 @@ void set_shutter(schema::PresetSettingsT& settings, const W::RenderSettings* s) 
   eval::choose_shutter(settings, steps, angle);
 }
 
+void set_look(schema::PresetSettingsT& settings, const W::RenderSettings* s) {
+  const std::string look = s && s->look() ? s->look()->str() : "";
+  if (look.empty()) return;
+  const std::string_view view = ir::look_view_transform(look);
+  if (view.empty()) throw JobError("no look \"" + look.substr(0, 40) + "\": " + std::string(ir::kLookNames));
+  settings.view_transform = view;
+}
+
 // The request's preset resolved against this device, before any renderer is made for it.
 rhi::ResolvedPreset resolve_preset(Gpu& g, const W::RenderSettings* s) {
   const std::string name = preset_name(s);
   const std::uint32_t w = s ? s->width() : 0, h = s ? s->height() : 0;
   std::string error;
   std::optional<rhi::ResolvedPreset> preset = dl::resolve_builtin(
-      name, g.device->caps(), w, h, &error, [&](schema::PresetSettingsT& p) { set_shutter(p, s); });
+      name, g.device->caps(), w, h, &error, [&](schema::PresetSettingsT& p) { set_shutter(p, s), set_look(p, s); });
   if (!preset) throw JobError("preset " + name + ": " + error);
   return std::move(*preset);
 }

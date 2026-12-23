@@ -69,6 +69,8 @@ std::string overlay_name(const W::RenderSettings* s);  // as asked for: empty wh
 void require_drawable(const W::RenderSettings* s, const dl::PackageFrames& pkg, bool by_loop = false);
 /// The request's shutter written into a preset's settings (eval::choose_shutter), for the resolvers of both renderers.
 void set_shutter(schema::PresetSettingsT& settings, const W::RenderSettings* s);
+/// The same of the look, where the request names one.
+void set_look(schema::PresetSettingsT& settings, const W::RenderSettings* s);
 rhi::ResolvedPreset resolve_preset(Gpu& g, const W::RenderSettings* s);
 dl::RenderDelegate& delegate_for(Gpu& g, rhi::ResolvedPreset preset, ir::Diagnostics& d);
 std::string device_name(const rhi::Device& dev);

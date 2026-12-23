@@ -436,7 +436,7 @@ bool master(Client& client, const MasterOptions& o) {
                        [&] { return make_sound(*plan, o, mine, o.cache ? &sounds : nullptr, &track, &sound_error); });
 
   PictureOptions po;
-  po.preset = o.preset, po.sink = o.sink, po.width = o.width, po.height = o.height;
+  po.preset = o.preset, po.look = o.look, po.sink = o.sink, po.width = o.width, po.height = o.height;
   po.shutter_angle = o.shutter_angle, po.shutter_steps = o.shutter_steps;
   po.cache = o.cache, po.cache_write = o.cache_write;
   po.out = work->path(), po.by_epoch = true;
