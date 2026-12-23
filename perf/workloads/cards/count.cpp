@@ -24,7 +24,7 @@
 #include "palladion/render/coverage2d/soft.h"
 #include "palladion/render/view3d/prepare.h"
 #include "palladion/scene/compose.h"
-#include "palladion/scene/scene_cache.h"
+#include "palladion/scene/frame_program.h"
 
 namespace {
 using namespace palladion;
@@ -50,7 +50,7 @@ int run(int argc, char** argv) {
   ir::Diagnostics diagnostics;
   const auto opened = scene::OpenedScene::open_file(argv[1], diagnostics);
   if (!opened || diagnostics.has_errors()) throw std::runtime_error("no such package");
-  schema::OutputSettingsT settings;
+  schema::PresetSettingsT settings;
   settings.output_width = W, settings.output_height = H, settings.shutter_steps = 1, settings.shutter_angle = 360;
   const view3d::ResourceFn resources = [&](const ir::Hash& id) { return opened->evaluator().resource(id).value_or(std::span<const std::uint8_t>{}); };
   view3d::ShapeCache shapes;
