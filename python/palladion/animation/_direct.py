@@ -23,6 +23,7 @@ import contextlib
 import contextvars
 
 from palladion import expr as X
+from palladion.core import PLACING
 from palladion.mobject.frame import add
 from palladion.mobject.lag import is_typeset, lag_units
 
@@ -155,7 +156,7 @@ def uncollapsed(anim, compiler) -> None:
 def owner_moving(compiler, node, anim):
     """After emission, the first owner above `node` (drawn inside it) whose transform can
     change while `anim` plays, as `(owner node, what changes it)`, else None: a writer of
-    its translation, angle, scale or rotation the timeline orders neither before nor
+    its place, turn, lean or size the timeline orders neither before nor
     after `anim`, or such a property that follows an expression. A writer of its paint
     alone moves nothing (what `may_change_during`, the pre-filter, also counts)."""
     from palladion.mobject.membership import _is_root
@@ -163,7 +164,7 @@ def owner_moving(compiler, node, anim):
 
     n = node.parent
     while n is not None and not _is_root(n):
-        for prop in ("translation", "angle", "scale", "rotation"):
+        for prop in PLACING:
             for w in compiler.writers(n, prop):
                 if w is not anim and not compiler.before(w, anim) and not compiler.before(anim, w):
                     return n, type(w).__name__

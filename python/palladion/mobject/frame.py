@@ -25,7 +25,7 @@ from typing import NamedTuple
 import numpy as np
 
 from palladion import expr as X
-from palladion.core.properties import UNSET
+from palladion.core.properties import UNSET, unit_quaternion
 from palladion.ir import schema_fb as fb
 
 from .values import Lin, fold, is_expr, lin_reduce, split_constant
@@ -36,16 +36,6 @@ _NONE3 = (None, None, None)
 _FLOATS = [float] * 4
 _UNTURNED = (0.0, 0.0, 0.0, 1.0)
 _MOST = 256  # corners of an outline whose turned extent is worked out from expressions
-
-
-def unit_quaternion(q) -> tuple[float, float, float, float]:
-    """The evaluator's `unit_quaternion`: an authored rotation divided by its length, the
-    identity when that length is zero or not finite."""
-    q = [float(c) for c in q]
-    length = math.sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3])
-    if not (length > 0) or not math.isfinite(length):
-        return (0.0, 0.0, 0.0, 1.0)
-    return tuple(c / length for c in q)
 
 
 def quaternion_matrix(q) -> np.ndarray:

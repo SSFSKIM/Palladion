@@ -69,7 +69,7 @@ from pathlib import Path
 
 from palladion import expr as X
 from palladion import rate as _rate
-from palladion.core import Group, Node
+from palladion.core import UNPLACED, Group, Node
 from palladion.expr.containers import expressions as _exprs, mapped as _mapped
 from palladion.ir.schema_fb import ExprOp, PropertyId
 from palladion.mobject import in_frame as _in_frame
@@ -81,8 +81,6 @@ _stepping.register(globals())
 
 VIEW_TYPE = "View"
 
-_DEFAULTS = {"translation": (0.0, 0.0, 0.0), "rotation": (0.0, 0.0, 0.0, 1.0), "angle": (0.0,),
-             "scale": (1.0, 1.0, 1.0)}
 _SPATIAL = ("world", "anchor_box", "points_box")
 # `palladion.rate`'s functions that map [0, 1] into [0, 1] (a test samples them): the rates
 # a zoom takes, its height kept between its two ends.
@@ -270,7 +268,7 @@ def _moved(g: Node | None) -> list[str]:
         v = g.stored(name)
         if v is None:
             continue
-        if any(isinstance(x, X.Expr) for x in v) or tuple(float(x) for x in v) != _DEFAULTS[name]:
+        if any(isinstance(x, X.Expr) for x in v) or tuple(float(x) for x in v) != UNPLACED[name]:
             out.append(name)
     return out
 

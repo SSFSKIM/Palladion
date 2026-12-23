@@ -6,10 +6,11 @@ and C3's, built on these.
 from .nodes import (FROM_CURRENT, Avoid, Camera, Dash, Equation, ExprPath, Flex, Glyph, Grid, GridTrack, Group,
                     LatticeLines, LayoutPose, Light, LinearPath, Morph, Node, ParametricCurve, Path, PathSwitch, SampledCurve,
                     StepTrail, Surface, SurfaceKeywordWarning, Text, TextStyle, Tracker, Updater)
+from .properties import LINEAR, PLACING, UNPLACED
 from .scene import Blob, Scene
 from .timing import SCENE_START, Flicks, to_flicks
 
 __all__ = ["Scene", "Blob", "Node", "Group", "Path", "ParametricCurve", "SampledCurve", "Text", "Equation", "TextStyle",
            "Flex", "Grid", "Surface", "SurfaceKeywordWarning", "Camera", "Light", "FROM_CURRENT", "Flicks", "to_flicks", "SCENE_START",
            "ExprPath", "LinearPath", "PathSwitch", "LatticeLines", "Morph", "Dash", "Glyph", "Tracker", "GridTrack", "LayoutPose", "Avoid", "Updater",
-           "StepTrail"]
+           "StepTrail", "LINEAR", "PLACING", "UNPLACED"]

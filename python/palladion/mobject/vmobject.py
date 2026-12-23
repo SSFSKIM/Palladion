@@ -63,7 +63,7 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.compat import idioms
-from palladion.core import ExprPath, Path
+from palladion.core import PLACING, ExprPath, Path
 from palladion.expr import Expr, lift
 from palladion.ir import schema_fb as fb
 from palladion.theme import constants as C
@@ -1375,7 +1375,7 @@ class VMobject(VectorFamily, Mobject):
             self._T = other._T
         elif other is not self:
             _guard_edit(self)
-            for prop in ("translation", "rotation", "angle", "scale"):
+            for prop in PLACING:
                 setattr(self.node, prop, other.node.base(prop))
 
     def get_subcurve(self, a: float, b: float) -> VMobject:

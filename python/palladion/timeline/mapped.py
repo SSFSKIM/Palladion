@@ -26,6 +26,7 @@ from functools import cmp_to_key
 import numpy as np
 
 from palladion import expr as X
+from palladion.core import LINEAR, PLACING
 from palladion.core import nodes as N
 from palladion.core.nodes import Node, Tracker
 from palladion.ir.diagnostics import DiagnosticError
@@ -549,8 +550,7 @@ def _travels(node, own, since):
 
 
 # -- the edits of a timeline ---------------------------------------------------------------------
-_LINEAR = ("rotation", "angle", "scale")
-_PLACE = ("translation", *_LINEAR)
+_LINEAR, _PLACE = LINEAR, PLACING
 _SHAPE = ("geometry", "trim_start", "trim_end", "morph_progress")
 
 

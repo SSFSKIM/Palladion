@@ -44,6 +44,7 @@ from functools import cached_property, cmp_to_key
 from palladion import expr as X
 from palladion.core import FROM_CURRENT, Node
 from palladion.core.nodes import ExprPath, FromCurrent, Path, Prop, deferring
+from palladion.core.properties import LINEAR, PLACING, linear_part, unit_quaternion
 from palladion.core import timing as T
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import ExprOp
@@ -772,7 +773,7 @@ class Compiler(PresenceMixin):
         for c in changes:
             if self._group_conflict is None:
                 self._group_conflict = c.conflict
-            if c.prop in _LINEAR_PROPS:
+            if c.prop in LINEAR:
                 for writer in c.by or (x,):
                     self._linear_changes.setdefault((id(writer), id(c.node)), set()).add(c.prop)
 
@@ -1768,8 +1769,8 @@ class Compiler(PresenceMixin):
         for item in items:
             m = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
             for k in chain:  # bottom up: the frame is the top node's local times ... times node's
-                vals = [self.held(k, prop, at=item, alongside=items) for prop in _LINEAR_PROPS]
-                local = None if None in vals else _linear(*vals)
+                vals = [self.held(k, prop, at=item, alongside=items) for prop in LINEAR]
+                local = None if None in vals else linear_part(vals[0], vals[1][0], *vals[2:])
                 if local is None:
                     m = None
                     break
@@ -2065,7 +2066,7 @@ class Compiler(PresenceMixin):
 
         def world(n, frame) -> bool:
             while n is not None and n is not frame:
-                if any(value(n, k) for k in _TRANSFORM_PROPS) or (isinstance(n, N.Glyph) and value(n, "choice")):
+                if any(value(n, k) for k in PLACING) or (isinstance(n, N.Glyph) and value(n, "choice")):
                     return True
                 if placed(n):
                     return True
@@ -2091,7 +2092,7 @@ class Compiler(PresenceMixin):
                 curve = curve or any(isinstance(x, N.ParametricCurve) for x in (m, *getattr(m, "alternates", ())))
             m = frame if curve else None
             while m is not None:
-                if any(value(m, k) for k in _LINEAR_PROPS) or (isinstance(m, N.Glyph) and value(m, "choice")):
+                if any(value(m, k) for k in LINEAR) or (isinstance(m, N.Glyph) and value(m, "choice")):
                     return True
                 m = m.parent
             return False
@@ -2392,7 +2393,7 @@ class Compiler(PresenceMixin):
         while n is not None:
             chain.append(n)
             n = n.parent
-        if any(_follows(x, prop) for x in chain for prop in ("translation", "rotation", "angle", "scale")):
+        if any(_follows(x, prop) for x in chain for prop in PLACING):
             return True
         ids = {id(x) for x in chain}
         mine = set()  # item, the groups that hold it and the members it holds
@@ -3156,8 +3157,6 @@ def _turn_end(start, end) -> tuple:
     """Where the evaluator holds a turn's tween at its end: the target normalized (the
     identity for one of no length), on the shortest arc from the start (the negated
     quaternion where the two lie more than a half turn apart: the same turn)."""
-    from palladion.mobject.frame import unit_quaternion
-
     s, e = _numbers(start, 4), _numbers(end, 4)
     if s is None or e is None:
         raise TypeError("a turn between values that are not numbers at the compile")  # held: None
@@ -3299,22 +3298,6 @@ class PointsNotHeldWarning(UserWarning):
     it, where Manim keeps it frozen (`Compiler._frame_unproved` names why)."""
 
 
-def _linear(rotation, angle, scale):
-    """A node's local linear part, rows, as the engine makes it (scene.cpp `local_transform`):
-    R(rotation, at unit length; the identity where it has none) Rz(angle) diag(scale)."""
-    import math
-
-    x, y, z, w = rotation
-    n = math.sqrt(x * x + y * y + z * z + w * w)
-    x, y, z, w = (x / n, y / n, z / n, w / n) if n > 0 and math.isfinite(n) else (0.0, 0.0, 0.0, 1.0)
-    r = ((1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)),
-         (2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)),
-         (2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)))
-    c, s = math.cos(angle[0]), math.sin(angle[0])
-    rz = ((c, -s, 0.0), (s, c, 0.0), (0.0, 0.0, 1.0))
-    return tuple(tuple(sum(r[i][k] * rz[k][j] for k in range(3)) * scale[j] for j in range(3)) for i in range(3))
-
-
 def _invertible_xy(m) -> bool:
     """Whether the x-y part of the linear part `m` (rows) can carry points there and back
     (path_ops.cpp `apply_warp` refuses a determinant of zero) without losing them: its smaller
@@ -3331,8 +3314,6 @@ def _invertible_xy(m) -> bool:
 # What a read is computed from (cpp/eval/src/reads.cpp): a world transform its nodes' transform
 # properties, a curve's sampling their linear part, a box also each node's path operations
 # (`_moves_during`), and a morph's style its progress.
-_TRANSFORM_PROPS = ("translation", "rotation", "angle", "scale")
-_LINEAR_PROPS = ("rotation", "angle", "scale")
 _PAINT = ("fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width")
 _GEOMETRY_PROPS = ("trim_start", "trim_end", "dash_offset", "morph_progress", "geometry")
 _MORPH_STYLE_PROPS = ("fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width")

@@ -4,6 +4,8 @@ properties.cpp; a test compares the two through `pld-ir properties`)."""
 
 from __future__ import annotations
 
+import math
+
 from palladion.ir import schema_fb as fb
 
 P = fb.PropertyId
@@ -60,3 +62,42 @@ UNSET: dict[int, tuple[float, ...]] = {
 # The discrete properties (C3 AD13): a step clip's samples of them are held for the
 # whole frame, never interpolated.
 DISCRETE: frozenset[int] = frozenset({P.Visible, P.Choice, P.Order})
+
+
+# How a node is turned, leaned and sized, and with its place where it stands: the properties its transform is made of
+# (`T · R · Rz(angle) · K · S`), by name. What asks about a node's transform goes through these.
+LINEAR = ("rotation", "angle", "skew", "scale")
+PLACING = ("translation", *LINEAR)
+UNPLACED = dict(zip(PLACING, (UNSET[p] for p in (P.Translation, P.Rotation, P.Angle, P.Skew, P.Scale)), strict=True))
+
+
+def unit_quaternion(q) -> tuple[float, float, float, float]:
+    """The evaluator's `unit_quaternion`: `q` at unit length, the identity where it has no length or is not finite."""
+    q = [float(c) for c in q]
+    n = math.sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3])
+    if not n > 0 or not math.isfinite(n):
+        return (0.0, 0.0, 0.0, 1.0)
+    return tuple(c / n for c in q)
+
+
+def linear_part(rotation, angle: float, skew, scale) -> list[list[float]]:
+    """The rows of a node's own transform without its place, `R · Rz(angle) · K · S`, from numbers, as the evaluator's
+    `linear_part` has them, operation for operation. K is the identity with the skew's xy, xz and yz above its
+    diagonal."""
+    x, y, z, w = unit_quaternion(rotation)
+    r = ((1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)),
+         (2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)),
+         (2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)))
+    c, sn = math.cos(angle), math.sin(angle)
+    rz = ((c, -sn, 0.0), (sn, c, 0.0), (0.0, 0.0, 1.0))
+    out = []
+    for row in r:
+        v = [0.0, 0.0, 0.0]
+        for col in range(3):
+            for k in range(3):
+                v[col] = v[col] + row[k] * rz[k][col]
+        if any(skew):  # its columns under K, the last first: each takes those before it as they were
+            v[2] = v[0] * skew[1] + v[1] * skew[2] + v[2]
+            v[1] = v[0] * skew[0] + v[1]
+        out.append([c * s for c, s in zip(v, scale, strict=True)])
+    return out

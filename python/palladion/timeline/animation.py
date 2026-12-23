@@ -56,7 +56,7 @@ from palladion.mobject import stepping as _stepping
 from palladion.mobject.stepping import guard_score as _guard_score
 from palladion.rate import linear, smooth
 from palladion.mobject.handle import Mobject, family_nodes, take
-from palladion.core import Node
+from palladion.core import PLACING, Node
 from palladion.mobject import edits
 from palladion.mobject.plain_reads import SEQ
 
@@ -471,7 +471,7 @@ class Change:
     stops: object = None
 
 
-TRANSFORM = frozenset(("translation", "angle", "rotation", "scale"))
+TRANSFORM = frozenset(PLACING)
 
 
 def moved(changes) -> dict:
