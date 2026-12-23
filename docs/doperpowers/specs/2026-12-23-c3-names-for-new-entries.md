@@ -1,0 +1,61 @@
+# What an author writes: rules and names for new SDK entries
+
+For sessions that add entries to the Python SDK: C2's paints, groups, effects, SVG and shape operations, C2-rigs, C5-3d-content, C4's outputs and second camera. Kept by C3. The authors are agents who know Manim well and have only [the guide](../../authoring.md) and the docstrings.
+
+**How to settle names.** Write the scripts first: four or five real scenes as an author would want to write them, with no comment on how it works. Send C3 that page and nothing longer. Names under "By area" are advice where they aren't marked as agreed; the rules are not advice.
+
+## Rules
+
+Each has cost us wrong pictures or stuck authors when it was not kept.
+
+1. **One word in the plain case, and the picture is right.** `card.set_shadow()`, `P.Model("robot.glb")`. An option exists where a good author would want another picture, not where the engine has a parameter.
+2. **Manim's name where the thing is Manim's**, with its arguments and defaults. Where ours differs on purpose, the docstring and the [coverage table](../ledgers/p1-c3-coverage/) say how. Manim's name never stands for something else.
+3. **Every visible part is an object.** It can be named, moved, coloured, faded, morphed, copied and read like any other. Parts are reached by name with a subscript, as in charts and graphs: `people["ill"]`, `f.vertices["B"]`, `art["left arm"]`. An unknown name is an error that lists near ones.
+4. **A quantity an author would animate is one of the object's own:** the same word in the constructor, as attribute, in `.set(...)` and in `.animate`. It takes a number, or a value that changes (`x.value`, `P.time()`), without a second spelling.
+5. **What Python reads and what is drawn come from one source.** A read after a play answers for that moment or is refused by name. A second computation of the same thing "for the reads" has been wrong every time.
+6. **Never a wrong picture in silence.** What an entry can't do is refused at the author's line, by the name the author wrote, with what to write instead; that advice is run as a test. A scene that is right is never refused because something elsewhere in the film could have mattered.
+7. **It survives what every object goes through:** `copy()`, a group, `Transform` both ways, `FadeIn`/`FadeOut`, an area it is placed in, a frame built alone (`to_wire(at=)`), a script edited and built again. Random scenes against an independent calculation find what listed cases don't.
+8. **The guide teaches it in the same change,** in the place where an author looks for the task and not under its own heading for the feature. The guide's code runs as a test.
+
+## Words that are taken
+
+| Word | Means |
+|---|---|
+| `color`, `opacity`, `fill_*`, `stroke_*` | as in Manim; every colour in the SDK takes the same forms |
+| `radius`, `width`, `height`, `size`, `buff` | scene units; `font_size` alone is in points |
+| `offset` | a shift |
+| `mix="oklab" \| "srgb" \| "linear"` | the space in which colours are mixed |
+| angles | radians: `30 * P.DEGREES` |
+| `run_time`, `start`, `end`, `until`, `fade_out` | seconds; `scene.play(...)` and `.at(...)` place things in time |
+| `gain`, `gain_db` | decibels |
+| `at` | a place or a moment of the thing it belongs to |
+| `within` | the area or axes a thing belongs in |
+| `side`, `align`, `direction` | Manim's directions (`P.UP`, `P.UR`) |
+| `key` | an object's own name, which an edit keeps |
+| a capital verb (`Create`, `Rotate`) | an animation; an object is a noun |
+| `kind="..."` | one of a few variants of one class; a small class each only where they share nothing |
+| `P.clip(x, a, b)` | a number held between two others (Manim's), so no function named `clip` cuts shapes |
+| `cap_style`, `joint_type` | the ends (`"round"`, `"butt"`, `"square"`) and corners (`"miter"`, `"round"`, `"bevel"`) of a stroke |
+| `set_order(...)` | an object's place among those that lie over and under it; `z_index` is Manim's number for the same |
+| `attach_to`, `detach` | goes along with something that isn't its group |
+| `frames_held` | how many frames a drawing is held |
+| `reach` | what a limb does (rigs), and how far beyond an object an author's shader draws |
+| yes and no | what the thing does: `casts_shadows=False`, `numbers=True` |
+
+Settled for 3D light (schema 41): `Light(kind="rectangle" | "directional" | "sky" | "fill", ...)`, `angular_size`, `lamp.aim(point, illuminance=)`, `casts_shadows`, `Scene(look=, fill_light=, default_lights=)`, `Surface(normals="smooth" | "flat" | array, crease=)`. For sound: `scene.add_sound(file, at=, time_offset=, gain=)`.
+
+## By area
+
+**Paint, effects, groups, artwork, shapes from shapes** have their own page, C2's (`2026-12-23-c2-sdk-entries-design.md`, on the branch `c2/sdk` until it lands), agreed with C3 on 2026-12-23. In short: a gradient or an image is a colour and goes wherever a colour goes; a shadow, a glow, a blend mode or a blur is a property of an object, a word when it is made and a `set_...` after, and is not counted in its box; `P.Layer(...)` is a group drawn as one picture, with `clip=` and `mask=`; `fox["arm"]` is a part of an imported file; `P.Outset(shape, .15)` grows a shape, since `offset` is a shift everywhere.
+
+**Rigs.** Bones are named parts too: `fox["elbow"].animate.rotate(40*P.DEGREES)` turns what hangs from it. What pulls a limb to a place is a relation and reads like the others we have, `always` for one that holds: `fox["hand"].always.reach(door.live.get_left())`. A spring is a way to follow a value, not an animation, so it must give the same frame when that frame is drawn alone.
+
+**Drawn timing.** Holding a motion on twos or threes, as animators do, belongs to the object that is drawn so and not to the scene or the play: `fox.set(frames_held=2)`. The camera and everything else stay on ones, and what follows the fox follows where it is drawn.
+
+**3D content** (agreed with C5-3d-content on 2026-12-23). Manim's solids by Manim's names and sizes, and `P.Box(width, depth, height, bevel=)`, of which `Prism` is Manim's spelling. A solid made from a shape is a noun, since a capital verb is an animation: `P.Extrusion(outline, depth)`, `P.SolidOfRevolution(profile, axis=, angle=)`. `scene.camera.project(point_or_object)` is the live point of the frame, by which 2D words and arrows stand beside 3D things. Proposed: `P.Model("robot.glb", height=2)` with parts by name and its own motions as animations, `scene.play(robot.motion("walk", run_time=3))`; the material words are the surface's own (`roughness`, `metallic`, a `color` that takes an image).
+
+**One camera, and layers at a distance** (C4's page `2026-12-23-c4-one-camera-design.md`). `scene.camera` has `look_at`, `distance`, `azimuth`, `elevation`, `fov`, `focus`, `aperture` and `frame`; `P.Camera(...)` is another one, and `page.area("inset").place(P.View(camera))` shows the scene through it. `hills.at_distance(90)` lays a layer out and keeps its look; `figure.animate.move_to_distance(12)` moves it, and it grows. The word is `distance`, since Manim's `depth` is an extent along z. A thing on the glass is `fix_in_frame()`.
+
+**Shaders an author writes** (agreed with C12-package-shaders on 2026-12-23, for the 49th). `P.ShaderTexture(...)` is a paint and goes wherever a colour goes; `P.ShaderEffect(..., reach=, reach_unit="frame" | "pixels", values={...})` changes a picture, on an object, a layer or the camera (`scene.camera.add_effects(...)`, `remove_effects`; one put back takes its old place). `effect.value("name")` is animated like a tracker. `P.ShaderSampler(smooth=, wrap=)` says how it reads an image.
+
+**Outputs** (P3, PQ) are chosen on the command line and not in the script: the same film can be made both ways. What a script says about it is a colour outside sRGB.

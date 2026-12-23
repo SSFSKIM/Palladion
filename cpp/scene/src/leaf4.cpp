@@ -106,6 +106,11 @@ std::size_t encode_draw2(const Draw2& d, std::uint8_t* out) {
     put(&g.from_radius, 8);
     put(&g.to_radius, 8);
   }
+  if (d.picture) {
+    put((d.picture->soft ? d.picture->soft->hash : d.picture->image).bytes.data(), 32);
+    *q++ = picture_byte(*d.picture);
+    put(d.picture->place.data(), 48);
+  }
   return std::size_t(q - out);
 }
 

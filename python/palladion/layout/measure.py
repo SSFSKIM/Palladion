@@ -52,7 +52,7 @@ from dataclasses import dataclass, fields, replace
 from typing import NamedTuple
 
 from palladion.core import Equation, Flex, Grid, GridTrack, Node, Path, Text
-from palladion.core.nodes import ITEM_ALIGN
+from palladion.core.nodes import ITEM_ALIGN, _Paint
 from palladion.expr import Expr
 from palladion.ir import schema_fb as fb
 from palladion.mobject.membership import is_item_group, owner_of, reachable
@@ -452,7 +452,7 @@ def _group_extent(n: Node, item_of: Node, typeset_handles, skip=frozenset()) -> 
     stack = [(c, m) for c in reversed(n.children)]  # each node with its parent's affine into the frame
     while stack:
         c, above = stack.pop()
-        if id(c) in skip:
+        if id(c) in skip or isinstance(c, _Paint):  # what paints a shape has no extent
             continue
         if isinstance(c, (Equation, Text)):
             h = typeset_handles().get(id(c))

@@ -63,9 +63,9 @@ std::vector<PipelineDecl> warm_declarations(const RegistrySnapshot& registry, co
 /// The distinct shader modules the declarations name.
 std::size_t distinct_modules(const std::vector<PipelineDecl>& decls);
 /// A declaration that names a pipeline again: the same module, entries and layout (on compute, the device's one layout;
-/// on render, the targets and depth state too) as one earlier in warm_declarations's order. A device makes it a second
-/// time, and Vulkan's application cache finds the first, so a process whose cache directory was empty still counts a hit
-/// for each. `first` and `again` are the ids of the implementations or fused forms that declare it, in that order.
+/// on render, the targets and depth state too) as one earlier in warm_declarations's order. Pipelines::warm makes the two
+/// as one where their labels are the same too.
+/// `first` and `again` are the ids of the implementations or fused forms that declare it, in that order.
 struct RepeatedPipeline {
   std::string first, again, module, entry;
 };

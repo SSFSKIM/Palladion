@@ -1,6 +1,6 @@
 # An outline that is a sum
 
-> **Parent:** [Phase 1](2026-12-05-phase1-studio-visual-core.md), child `C2` (rigs), and step 5 of [`C3`'s core](2026-12-23-c3-core-design.md). Status: **built** 2026-12-24 on `c2/linear-outline` (schema 47), by `C2-rigs`: the package, the evaluator, the frame description and the core's nodes `LinearPath` and `PathSwitch`; marks, `Transform` and the mesh stand on it and follow. Read by `C3-Manim-Advisor` (who holds `cpp/eval`) the same day, with the changes folded in here. An independent reviewer read it too; its eight findings are folded in, and three of them changed the package's form (real matrices, terms, the count of pieces).
+> **Parent:** [Phase 1](2026-12-05-phase1-studio-visual-core.md), child `C2` (rigs), and step 5 of [`C3`'s core](2026-12-23-c3-core-design.md). Status: **built** 2026-12-24 on `c2/linear-outline` (schema 48), by `C2-rigs`: the package, the evaluator, the frame description and the core's nodes `LinearPath` and `PathSwitch`; marks, `Transform` and the mesh stand on it and follow. Read by `C3-Manim-Advisor` (who holds `cpp/eval`) the same day, with the changes folded in here. An independent reviewer read it too; its eight findings are folded in, and three of them changed the package's form (real matrices, terms, the count of pieces).
 
 ## Purpose
 

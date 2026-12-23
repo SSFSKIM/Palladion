@@ -16,7 +16,7 @@ from palladion.core.nodes import FromCurrent
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.timeline.animation import Change
 
-from .frame import add, affine_vector
+from .frame import add, affine_vector, hand
 from .values import fold, is_expr
 from palladion.core import FROM_CURRENT
 from .membership import owner_of
@@ -231,7 +231,7 @@ def _placement_changes(v, node, r_of) -> list[Change]:
 
 def _spun(v, node, r_of) -> list[Change] | None:
     """The chain's changes where its turn is written on the node's `rotation` (`spin.py`): a turn out of the plane, and
-    a turn about OUT of what is 3D or stands turned out of the plane already. None for any other."""
+    a turn about OUT of what is 3D, or stands turned out of the plane already or inside a mirror. None for any other."""
     from . import spin
 
     A, b, theta, centre, k = _composed(v)
@@ -239,7 +239,7 @@ def _spun(v, node, r_of) -> list[Change] | None:
         return None
     if not isinstance(theta, spin.Turn):
         if abs(float(A[2, 2]) - k) > _TOL * max(1.0, abs(k)) or spin.on_card(node) or not (
-                spin.solid(node) or spin.tilted(node) or any(map(spin.tilted, _chain(node)))):
+                spin.solid(node) or spin.tilted(node) or any(spin.tilted(n) or hand(n) < 0 for n in _chain(node))):
             return None
         centre, M = [*centre[:2], 0.0], np.identity(2) - A[:2, :2]
         if abs(np.linalg.det(M)) > 1e-9:  # the map's fixed point, as for what is flat beside it (`_node_changes`)
@@ -363,8 +363,8 @@ def member_frame(node, captured: bool, what: str, subject, *, turns: bool = Fals
         for n in chain:
             if not even(n):
                 raise NotImplementedError(
-                    f"{what} turns {subject!r}, drawn inside {getattr(n, _owner_attr())!r}, which is stretched unevenly "
-                    "or mirrored: through its transform the turn is a shear, which the member's node cannot hold; "
+                    f"{what} turns {subject!r}, drawn inside {getattr(n, _owner_attr())!r}, which is stretched "
+                    "unevenly: through its transform the turn is a shear, which the member's node cannot hold; "
                     "animate the owner, or turn the member before the timeline")
     elif turns:
         for n in chain:

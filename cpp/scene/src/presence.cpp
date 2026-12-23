@@ -11,10 +11,11 @@
 //    (scene.cpp's paint step), so where a node is not present it is hidden, at every instant of every frame not present.
 // 3. What a frame reads directly: every step of a node that is not a Screen 2D node outside cards (3D, lights, cards, the
 //    camera, the view group and its ancestors), at every frame; of a Screen 2D node, what the paint walk reads where it
-//    is present (its Visible, its paint step's visibility, its ZIndex, PaintRank and Order, these three where a node
-//    that may be ordered by it is too), and, for one that draws, every step where it is present. Where a node is not
-//    present the walk takes it as hidden without reading its visibility (the walk's epochs skip an outermost one, and a
-//    nested one is asked of present()), and places no mover that is not.
+//    is present (its Visible, its paint step's visibility, its LayerOpacity, and its ZIndex, PaintRank and Order, these
+//    three where a node that may be ordered by it is too), and, for one that draws, every step where it is present. Where
+//    a node is not present the walk takes it as hidden without reading its visibility (the walk's epochs skip an
+//    outermost one, and a nested one is asked of present()), and places no mover that is not. Nothing of a Source is read
+//    so: the pictures that show it lead to it.
 // 4. Closed under what a step reads (its live reads, the read graph's waits, and what varies.cpp's step_varies follows:
 //    a node's own properties, its parent's transform or paint, the visibility of the parents of the nodes it may be
 //    ordered by, its own transform for its geometry), so a step needed at a frame finds everything it reads up to date
@@ -136,7 +137,8 @@ void Varies::index_presence(const EvaluatedScene& resident) {
       case Kind::Transform: transform_step[step.node] = std::int32_t(s); break;
       case Kind::Paint: paint_step[step.node] = std::int32_t(s); break;
       case Kind::Geometry: geometry_step[step.node] = std::int32_t(s); break;
-      case Kind::Gradient: break;  // nothing reads it but its node's draws
+      case Kind::Gradient:
+      case Kind::Content: break;  // the read graph's waits alone lead to them
     }
   }
   std::vector<std::int32_t> slot_of(e_.order.size(), -1);
@@ -429,10 +431,13 @@ void Varies::index_presence(const EvaluatedScene& resident) {
       if (opacity_of[j] >= 0) need[std::size_t(opacity_of[j])] = all;
       continue;
     }
-    if (step.kind == Kind::Paint || (step.kind == Kind::Property && step.property == P::Visible)) need[j] = present_[n];
+    if (p.sourced) continue;  // no frame paints it: what the pictures that show it need alone
     if (step.kind == Kind::Property &&
         (step.property == P::ZIndex || step.property == P::PaintRank || step.property == P::Order))
       need[j] = placed(n);
+    if (step.kind == Kind::Paint ||
+        (step.kind == Kind::Property && (step.property == P::Visible || step.property == P::LayerOpacity)))
+      need[j] = present_[n];
     if (p.draws_2d()) join(need[opacity_of[j] >= 0 ? std::size_t(opacity_of[j]) : j], present_[n]);
   }
 
@@ -503,6 +508,7 @@ void Varies::index_presence(const EvaluatedScene& resident) {
         at(transform_step[n]);
         for (P q : kGeometryProps) prop(q);
         break;
+      case Kind::Content: break;  // the graph's waits, above
       case Kind::Gradient:
         if (p.in_paint_box()) at(geometry_step[n]);
         for (const auto& use : {p.fill_paint, p.stroke_paint}) {

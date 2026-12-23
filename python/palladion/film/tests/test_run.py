@@ -5,8 +5,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
+import signal
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -139,6 +142,35 @@ def test_the_film_file(bench):
     assert not (out / "lesson.film.json").exists()
 
 
+def test_a_films_look_is_that_of_the_scenes_that_state_none(bench):
+    from palladion.ir import container
+    from palladion.ir import schema_fb as fb
+
+    dot = "import palladion as P\ns = P.Scene(fps=30{})\ns.add(P.Dot(key='a'))\ns.wait(.1)\nif __name__ == '__main__':\n    P.run(s)\n"
+    bench.write("shots/plain.py", dot.format(""))
+    bench.write("shots/own.py", dot.format(", look='soft'"))
+    script = lesson(bench, "question, 'shots/plain.py', 'shots/own.py', look='vivid'")
+
+    def look(package: Path) -> int:
+        return fb.ScenePackage.GetRootAs(container.read(package.read_bytes()).ir).Composition().Look()
+
+    out = bench.root / "looks"
+    p = bench.python(script, "--out", out)
+    assert p.returncode == 0, p.stderr
+    packages = {s["name"]: out / s["package"] for s in film_of(out)["shots"]}
+    assert {n: look(at) for n, at in packages.items()} == {
+        "question": fb.Look.Vivid, "plain": fb.Look.Vivid, "own": fb.Look.Soft}
+    for name in ("question", "plain"):  # a scene by itself, through the film, and the script alone
+        p = bench.python(script, "--scene", name, "--out", out / "one")
+        assert p.returncode == 0, p.stderr
+        assert look(next((out / "one").glob("*.pldn"))) == fb.Look.Vivid
+        shutil.rmtree(out / "one")
+    assert bench.python(bench.root / "shots/plain.py", "--out", out / "one").returncode == 0
+    assert look(next((out / "one").glob("*.pldn"))) == fb.Look.Film
+    with pytest.raises(ValueError, match="'film', 'vivid', 'soft'"):
+        P.Film("shots/plain.py", look="noir")
+
+
 def test_scene_names_everything_after_itself(bench):
     script = lesson(bench, "question, struck, tall")
     p = bench.python(script, "--scene", "struck", "--strict")
@@ -263,16 +295,29 @@ def test_music_is_a_file_of_the_project_or_one_imported(bench):
     assert p.returncode == 0 and film_of(root / "out")["music"][0]["blob"] == blob.removeprefix("sha256:"), p.stderr
 
 
-def test_the_video_is_the_masters(bench, monkeypatch, capsys):
-    """What `palladion master` is called with for a film, and what the run says of its end. No picture is drawn."""
+@pytest.fixture
+def master(bench, monkeypatch):
+    """In place of `palladion master`: it writes what it was called with. No picture is drawn."""
     calls = bench.root / "master.json"
     bench.write("bin/palladion", f"""#!/usr/bin/env python3
-import json, sys
+import json, os, sys
 a = sys.argv[1:]
 if a[0] != 'master':
     sys.exit(9)
 film = json.load(open(a[1]))
 json.dump(a, open({str(calls)!r}, 'w'))
+calls = {str(bench.root)!r} + '/calls'
+hashes = [s['package_hash'][:8] for s in film['shots']]
+if '--hold' in a:
+    if os.path.exists({str(bench.root)!r} + '/held_fails'):
+        sys.exit('too early')
+    print('warning: of', a[1], file=sys.stderr)
+    if sys.stdin.readline() != 'publish\\n':
+        print('refused', *hashes, file=open(calls, 'a'))
+        sys.exit(1)
+if os.path.exists({str(bench.root)!r} + '/no_daemon'):
+    sys.exit(3)
+print('held' if '--hold' in a else 'made', *hashes, file=open(calls, 'a'))
 if '--no-cache' in a:
     print('master: no room', file=sys.stderr)
     print(json.dumps(dict(ok=False, encode=None, master={{}})))
@@ -292,6 +337,12 @@ print(json.dumps(dict(ok=True, encode=dict(ok=True, seconds=1), master=dict(shot
         return c
 
     monkeypatch.setattr(Client, "connect", beside)
+    return calls
+
+
+def test_the_video_is_the_masters(bench, master, monkeypatch, capsys):
+    """What `palladion master` is called with for a film, and what the run says of its end."""
+    calls = master
     script, out = lesson(bench, "question, tall"), bench.root / "encoded"
     film = P.Film(P.Shot(str(script), scene="question"), P.Shot(str(script), scene="tall"))
     said = lambda *flags: (P.run(film, [*flags, "--out", str(out)], script=bench.root / "both.py"), capsys.readouterr().err)  # noqa: E731
@@ -322,6 +373,190 @@ print(json.dumps(dict(ok=True, encode=dict(ok=True, seconds=1), master=dict(shot
     (out / "both.rehearsal.mp4").touch()  # whether the broken scene was rehearsed is not known
     assert P.run(broken, ["--rehearse", "--encode", "--out", str(out)], script=bench.root / "both.py") == 1
     assert "both.rehearsal.mp4 is an earlier run's" in capsys.readouterr().err
+
+
+def test_the_video_is_begun_before_the_scenes_that_did_not_change_have_run(bench, master, capsys):
+    """And is the run's only when they make what they made before."""
+    root, out, calls = bench.root / "ahead", bench.root / "ahead/out", bench.root / "calls"
+    one = "import palladion as P\ns = P.Scene(fps=30)\ns.add(P.Dot(key='a'))\ns.wait({})\nP.run(s)\n"
+    for name in "ab":
+        bench.write(f"ahead/{name}.py", one.format(1))
+    bench.write("ahead/c.py", "from pathlib import Path\n" + one.format("float(Path(__file__).with_name('c.txt').read_text())"))
+    bench.write("ahead/c.txt", "1.5")
+    film = P.Film(*(P.Shot(str(root / f"{n}.py")) for n in "abc"))
+    calls.unlink(missing_ok=True)
+
+    def run(of=film, flags=()):
+        """`(status, what the masters did, the report's `ahead`, what was said, the shots' hashes)`"""
+        before = calls.read_text().splitlines() if calls.exists() else []
+        time.sleep(.1)  # `note` takes the moment before a run for the run's
+        status = P.run(of, ["--encode", "--out", str(out), *flags], script=root / "film.py")
+        after = calls.read_text().splitlines() if calls.exists() else []
+        report, file = json.loads((out / "report.json").read_text()), out / "film.film.json"
+        assert not [f.name for f in out.iterdir() if f.name.startswith(".film.") and f.name != ".film.last.py"]
+        hashes = " ".join(s["package_hash"][:8] for s in json.loads(file.read_text())["shots"]) if file.exists() else None
+        return status, after[len(before):], report.get("ahead"), capsys.readouterr().err, hashes
+
+    status, ran, ahead, _, h = run()
+    assert (status, ran, ahead) == (0, [f"made {h}"], None)  # nothing to go by yet
+    status, ran, ahead, err, h = run()
+    assert (status, ran, ahead) == (0, [f"held {h}"], {"first": [], "used": True})
+    assert f"warning: of {out / 'film.film.json'}\n" in err
+    assert [j["job"] for j in json.loads((out / "report.json").read_text())["jobs"]] == ["encode", "master"]
+    bench.write("ahead/b.py", one.format(2))
+    status, ran, ahead, _, h2 = run()
+    assert (status, ran, ahead) == (0, [f"held {h2}"], {"first": ["b"], "used": True}) and h2 != h
+    # What the guess can't see: a file that the script reads.
+    bench.write("ahead/c.txt", "2.5")
+    status, ran, ahead, err, h3 = run()
+    assert (status, ran) == (0, [f"refused {h2}", f"made {h3}"]) and h3 != h2
+    assert ahead == {"first": [], "used": False, "why": "another package: c"} and "warning" not in err
+    # A scene thought unchanged that fails: as without any of this.
+    (root / "c.txt").unlink()
+    status, ran, ahead, err, h = run()
+    assert (status, ran, ahead["why"], h) == (1, [f"refused {h3}"], "there is no film", None)
+    assert "film.mp4 is an earlier run's" in err and "warning" not in err
+    bench.write("ahead/c.txt", "2.5")
+    status, ran, ahead, _, h = run()
+    assert (status, ran, ahead, h) == (0, [f"held {h3}"], {"first": ["c"], "used": True}, h3)  # it left no package to go by
+    # The edited one fails: nothing is begun.
+    bench.write("ahead/a.py", "raise SystemExit(5)\n")
+    status, ran, ahead, _, h = run()
+    assert (status, ran, ahead, h) == (1, [], None, None)
+    bench.write("ahead/a.py", one.format(1))
+    cut = P.Film(P.Shot(str(root / "a.py"), until=.5), *film.shots[1:])
+    assert run(cut)[:3] == (0, [f"held {h3}"], {"first": ["a"], "used": True})
+    # One that failed may have begun too early: the film's is made when every scene has run, and says what there is to say.
+    bench.write("held_fails", "")
+    status, ran, ahead, err, h = run(cut)
+    assert (status, ran, ahead) == (0, [f"made {h}"], {"first": [], "used": False, "why": "it failed"}) and "too early" not in err
+    status, ran, ahead, err, h = run(cut, ["--no-cache"])
+    assert status == 1 and ran == [f"made {h}"] and "too early" not in err and "film.mp4 is an earlier run's" in err
+    bench.write("no_daemon", "")  # nor does the second, for the daemon's sake
+    status, ran, ahead, _, h = run(cut)
+    assert (status, ran, ahead) == (runner.EXIT_DAEMON, [], {"first": [], "used": False, "why": "it failed"})
+    (bench.root / "no_daemon").unlink()
+    (bench.root / "held_fails").unlink()
+    # A last package that is gone, or no whole one, is no package to go by. (A failure to read it is not the run's.)
+    b_package = out / "b/b.pldn"
+    for spoil in (b_package.unlink, lambda: b_package.write_bytes(b_package.read_bytes()[:200]), lambda: b_package.write_bytes(b"")):
+        spoil()
+        assert run(cut)[:3] == (0, [f"held {h}"], {"first": ["b"], "used": True})
+    # What a killed run left goes, a day later.
+    old, new, other = (out / f".{name}.film.json" for name in ("film.123", "film.124", "film.x.123"))
+    for f in (old, new, other):
+        f.touch()
+    os.utime(old, (0, 0)), os.utime(other, (0, 0))
+    P.run(cut, ["--encode", "--out", str(out)], script=root / "film.py")
+    assert [f.exists() for f in (old, new, other)] == [False, True, True]
+    new.unlink(), other.unlink(), capsys.readouterr()
+    # What is begun is what would be asked for later.
+    flags = ["--size", "640x360", "--look", "soft", "--shutter-angle", "180", "--bits", "10", "--cache-write", "--blob-root", str(root / "b")]
+    asked = []
+    for left in (True, False):
+        for note in out.glob("*/.loaded.json") if left else ():
+            note.unlink()
+        assert run(cut, flags)[0] == 0
+        asked.append(json.loads(master.read_text()))
+    plain, held = asked
+    assert held.pop() == "--hold" and held.pop(1) != plain.pop(1) == str(out / "film.film.json") and held == plain and "10" in plain
+    # A refusal of the film's own is said once, after the scenes.
+    status, ran, ahead, err, h = run(P.Film(P.Shot(str(root / "a.py"), until=5), *film.shots[1:]))
+    assert (status, ran, ahead, h) == (1, [], None, None) and err.count("the scene ends at 1 s") == 1
+
+
+def test_which_scenes_a_newer_file_seems_to_touch(tmp_path):
+    """By the files that each had loaded, and in the film's own by what they are written in."""
+    from palladion.film import ahead
+
+    def write(name: str, text: str = "") -> str:
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+        return os.path.realpath(tmp_path / name)
+
+    text = "def a(): return 1\ndef b(): return 2\nfilm = Film(a, b)\n"
+    script, daemon = Path(write("film.py", text)), Path(write("daemon"))
+    c, helper = write("c.py"), write("helper.py")
+    a, b = eval("lambda: 1, lambda: 2")  # noqa: S307 - only their names count
+    a.__name__, b.__name__ = "a", "b"
+    film, out = P.Film(a, b, "c.py"), tmp_path / "out"
+    ahead_of = lambda: ahead.touched(film, script, out, daemon)  # noqa: E731
+    assert ahead_of() == {"a", "b", "c"}
+
+    def ran(**files):
+        time.sleep(.02)
+        now = time.time_ns()
+        time.sleep(.02)
+        for name, loaded in ({"a": [str(script)], "b": [str(script), helper], "c": [c]} | files).items():
+            write(f"out/{name}/{ahead.LOADED}", json.dumps({"since": max(now, ahead._newest(ahead.SDK)), "files": loaded, "look": ""}))
+        ahead.keep_text(out, script, script.read_text())
+
+    ran()
+    assert ahead_of() == set()
+    for change, touched in ((lambda: write("c.py"), {"c"}), (lambda: write("helper.py"), {"b"}), (lambda: write("daemon"), {"a", "b", "c"}),
+                            (lambda: write("film.py", text.replace("1", "3")), {"a"}), (lambda: write("film.py", "X = 1\n" + text), {"a", "b"}),
+                            (lambda: os.unlink(helper), {"b"})):
+        write("film.py", text), write("helper.py")
+        ran()
+        change()
+        assert ahead_of() == touched
+    write("film.py", text), write("helper.py")
+    ran()
+    assert ahead.touched(P.Film(a, b, "c.py", look="vivid"), script, out, daemon) == {"a", "b", "c"}
+    ran(c=[helper])  # another script had its name
+    assert "c" in ahead_of()
+
+
+def test_only_the_end_of_its_input_ends_a_held_master(tmp_path):
+    """Not a Ctrl-C, nor what else reaches its film's process group: it has files to take away."""
+    child = ("import sys, time; open('up', 'w').close(); told = sys.stdin.readline(); open('told', 'w').close() if told else 0; "
+             "sys.stdin.read(); time.sleep(.3); open('cleaned', 'w').close()")
+    text = f"""\
+import sys, time
+from pathlib import Path
+from palladion import runner
+held = runner.Held([sys.executable, '-c', {child!r}], None, Path('x'))
+while not Path('up').exists():
+    time.sleep(.01)
+print('up', flush=True)
+try:
+    if sys.argv[1]:
+        held.publish(Path('y'))
+    time.sleep(60)
+finally:
+    held.refuse()
+"""
+    for how, word in ((how, word) for how in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM, signal.SIGKILL) for word in ("", "word")):
+        p = subprocess.Popen([sys.executable, "-c", text, word], cwd=tmp_path, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, process_group=0,
+                             preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+        assert p.stdout.readline() == b"up\n"
+        while word and not (tmp_path / "told").exists():
+            time.sleep(.01)
+        time.sleep(.5 * bool(word))
+        assert p.poll() is None and not (tmp_path / "cleaned").exists(), "its input ended with the word"
+        os.killpg(p.pid, how)
+        p.wait(20)
+        end = time.monotonic() + 10
+        while not (tmp_path / "cleaned").exists() and time.monotonic() < end:
+            time.sleep(.02)
+        assert (tmp_path / "cleaned").exists(), how
+        for f in tmp_path.iterdir():
+            f.unlink()
+        p.stdout.close()
+
+
+def test_which_scenes_an_edit_seems_to_touch():
+    from palladion.film.ahead import _touched_here
+
+    text = ("import palladion as P\n\nR = 3\n\ndef label(t):\n    return t\n\n# one\ndef a():\n    s = '''\nx\n'''\n    return label(s)\n\n"
+            "@P.scene\ndef b():\n    return R\n\nclass C(P.Scene):\n    def construct(self):\n        a2()\n\ndef a2():\n    pass\n\n"
+            "film = P.Film(a, b, C)\nif __name__ == '__main__':\n    P.run(film)\n")
+    names = {"a", "b", "C"}
+    for old, new, touched in (("return t\n", "return -t\n", {"a"}), ("return R\n", "return -R\n", {"b"}), ("R = 3", "R = 4", names),
+                              ("@P.scene", "@P.other", {"b"}), ("    pass", "    return", {"C"}), ("# one\n", "# one\n# two\n", set()),
+                              ("Film(a, b", "Film(b, a", set()), ("\nx\n", "\ny\n", {"a"}), ("def b", "def b3", {"b"})):
+        assert text.count(old) == 1, old
+        assert _touched_here(text, text.replace(old, new), names) == touched, new
 
 
 def test_a_film_in_the_spare_process_is_the_same(bench):
