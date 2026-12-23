@@ -2518,6 +2518,18 @@ TEST(Reads, TheLocalResolverNeverReadsWhatNobodyProducedOrIsProducing) {
   ASSERT_TRUE(third.instance) << third.error;
   for (std::int32_t f : {0, 1}) EXPECT_EQ(tint_answer(*third.instance, *p.plan, f).answer, Answer::Read) << f;
   run.release();
+  // Complete, it is read as trusted, unless a test says it is not; the hook is asked of nothing else.
+  for (const bool says : {true, false}) {
+    res.trusted = says ? std::function<bool(const ProductRequest&)>{} : [](const ProductRequest&) { return false; };
+    for (std::int32_t f : {0, 1}) {
+      ProductRequest again;
+      again.key = tint_answer(*third.instance, *p.plan, f).key;
+      ASSERT_EQ(res.find(again.key)->state(), gpu::ProductState::Complete) << f;
+      const Resolution read = res.resolve(again);
+      EXPECT_EQ(read.answer, Answer::Read) << f;
+      EXPECT_EQ(read.trusted, says) << f;
+    }
+  }
 }
 
 TEST(Reads, AReadOfAProductNothingProducedIsRefusedByNameBeforeRecording) {

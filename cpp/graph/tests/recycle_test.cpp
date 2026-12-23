@@ -3947,6 +3947,20 @@ TEST(HostingChoice, AFrameOfMoreCapacitiesThanAVerdictHoldsHostsNothing) {
       EXPECT_EQ(in.instance->units.size(), ids ? kMost + 1 : 1u);
       EXPECT_EQ(apart_for(*in.instance, product_of(*m, link(0))), ids ? why : "");
     }
+    // One link fewer fits with the ids, and the works are those of the frame that keeps its links: each made once.
+    const auto one = [&](Wish links) {
+      const auto m = make_of(x, linked(*x.snap, kMost - 1, false, 2, true), 2, {});
+      Wishes wishes{{"engine.view3d", kReadTrusted}};
+      for (std::uint32_t k = 0; k + 1 < kMost; ++k) wishes[link(k)] = links;
+      return answered(*m, wishes);
+    };
+    const Instantiated kept = one({}), hosts = one(kPermitted);
+    ASSERT_TRUE(kept.instance) << kept.error;
+    ASSERT_TRUE(hosts.instance) << hosts.error;
+    ASSERT_EQ(hosts.instance->units.size(), 1u);
+    EXPECT_EQ(hosts.instance->units[0].products.size(), kMost - 1);
+    EXPECT_EQ(hosts.instance->works.size(), kept.instance->works.size());
+    EXPECT_EQ(hosts.instance->capacities, kept.instance->capacities);
   }
 }
 
@@ -4061,6 +4075,10 @@ TEST(HostingChoice, ARetrysUnitsComeToWhatTheirCarriesLeave) {
       std::uint32_t untouched = 0;
       for (const std::string& r : rt.instance->reports) untouched += r.find("the frame's unit does not come to it") != std::string::npos;
       EXPECT_EQ(untouched, separate ? 2u : 0u);
+      // What an earlier walk came to and the last did not (the first link, which the second's unit carries) is no work.
+      std::set<std::uint32_t> held;
+      for (const Unit& u : rt.instance->units) held.insert(u.works.begin(), u.works.end());
+      EXPECT_EQ(rt.instance->works.size(), held.size());
       for (std::uint32_t ui = 0; ui < rt.instance->units.size(); ++ui) {
         const Unit& u = rt.instance->units[ui];
         EXPECT_EQ(check_unit(u, cls), "");
