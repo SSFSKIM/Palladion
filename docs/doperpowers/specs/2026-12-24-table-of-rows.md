@@ -1,6 +1,6 @@
 # A table of rows: many of one kind under one record
 
-Format page for the ledger's row "A table of rows with columns" (settled 2026-12-24 by the schema's owner). Written by `C5-3d-content`, for reading by `C2-shapes-svg` (2D), `gpu-driven-rendering`, `3d-light`, `C12-package-shaders` and `cinematic-rendering` before it is frozen. Status: **read by all of them and `C4-frame-output` (2026-12-24), their changes in; to be frozen with the schema change that brings it.** What this page adds to the ledger's row is marked **new**.
+Format page for the ledger's row "A table of rows with columns" (settled 2026-12-24 by the schema's owner). Written by `C5-3d-content`, for reading by `C2-shapes-svg` (2D), `gpu-driven-rendering`, `3d-light`, `C12-package-shaders` and `cinematic-rendering` before it is frozen. Status: **read by all of them and `C4-frame-output` (2026-12-24), their changes in; settled for the schema's owner; frozen with the schema change that brings it, whose operation and node numbers are trunk's next.** What this page adds to the ledger's row is marked **new**.
 
 ## What it is for
 
@@ -38,10 +38,13 @@ table Column {
   formula:ExprRef (id: 5);       // Formula: `width` outputs
 }
 
-/// A moment of the sampled columns.
-table TableSample {
+/// Samples of the sampled columns that follow one another and have the same rows. One, where the rows change at each step;
+/// cut elsewhere as loading wants it, which changes no frame's key.
+table TableSamples {
   rows:ResourceRef (id: 0);      // a RowList: the rows that are there, ascending; absent: all
-  values:[ResourceRef] (id: 1);  // a ColumnData for each Sampled column in their order, a value for each row that is there
+  values:[ResourceRef] (id: 1);  // a ColumnData for each Sampled column in their order, `count` samples one after another,
+                                 // each with a value for each row that is there
+  count:uint = 1 (id: 2);
 }
 
 /// A definition, as a StopList is: it draws nothing, has no box, no place in the paint order, and no transform, opacity
@@ -50,7 +53,7 @@ table Table {
   rows:uint (id: 0);             // 1 to 2^24: all that there ever are
   numbers:ResourceRef (id: 1);   // a RowList: the author's own number of each, unique, below 2^24; absent: 0, 1, 2, ...
   columns:[Column] (id: 2);
-  samples:[TableSample] (id: 3); // with a Sampled column, one at least
+  samples:[TableSamples] (id: 3); // with a Sampled column, one at least
   sample_step:long (id: 4);      // flicks from one sample to the next, over 0
   sample_time:ExprRef (id: 5);   // seconds along the samples, the first at 0; absent: the scene's time
 }
@@ -71,7 +74,7 @@ In `expr.fbs`: `ExprOp.Column = 41`: `index` names the ColumnRead. Without `a` i
 
 **Rows and numbers (new: one list of rows for all time).** `rows` counts every row there ever is, and a sample says which of them are there. So constants of a particle that lives for a second, its colour or its size, are stated once, and a row is matched from sample to sample by itself. The author's number is what a script and a pick speak of, `field[1042]`, and what a seed is made from.
 
-**Samples.** At `s` seconds along them, k is the last sample at or before `s`; before the first it is the first, and after the last the last. The rows that are there are k's. A row that is in k + 1 too has the two values x and y mixed by the kind, w the way from k to k + 1; one that is not keeps k's until the moment of k + 1, when it is gone. So a row that appears is there whole from its first sample on, and nothing is mixed from nothing. This holds at any moment, a shutter's opening and closing included.
+**Samples.** At `s` seconds along them, k is the last sample at or before `s`; before the first it is the first, and after the last the last. The rows that are there are k's. A row that is in k + 1 too has the two values x and y mixed by the kind, w the way from k to k + 1; one that is not keeps k's until the moment of k + 1, when it is gone. So a row that appears is there whole from its first sample's moment on, which may lie inside a shutter, and nothing is mixed from nothing. This holds at any moment, a shutter's opening and closing included.
 
 | Kind | Mixed |
 |---|---|
@@ -82,7 +85,9 @@ In `expr.fbs`: `ExprOp.Column = 41`: `index` names the ColumnRead. Without `a` i
 
 **`sample_time` (new)** plays a simulation slower, backwards, or holds it, without touching its bytes. A simulation at 24 a second in a film of 60 needs only its `sample_step`.
 
-**Formulas** take `Param` 0 the row and 1 the author's number, both exact in 32 bits (how many rows there are never changes, so a writer puts it in as a constant); time; reads, not captured; and the table's other columns or another table's. They are worked out at each moment of the shutter by itself. A crowd that goes from one arrangement to another is `a + (b - a) * tracker`, and needs no clip on a table. Columns that go round in a circle are refused, which also rules out a sum that runs along the rows: such a column is worked out in the script, as constants or samples. Charts will want a column made from all the rows of another, a running sum, a total, a rank; it is expected as a fourth ColumnSource, so nobody should build it beside the table.
+**Expected later:** a sampled column with its rates beside the values, for a cubic mix as a baked spring has: mixed linearly, a ball simulated at 24 a second goes in straight pieces in a film of 60. The key by k and k + 1 already allows it.
+
+**Formulas** take `Param` 0 the row and 1 the author's number, both exact in 32 bits (how many rows there are never changes, so a writer puts it in as a constant); time; reads, not captured; and the table's other columns or another table's. They are worked out at each moment of the shutter by itself. A crowd that goes from one arrangement to another is `a + (b - a) * tracker`, and needs no clip on a table. Columns that go round in a circle are refused, through nodes too: a formula may read a node's property and that node the table, so columns stand in the read graph beside the nodes. This also rules out a sum that runs along the rows: such a column is worked out in the script, as constants or samples. Charts will want a column made from all the rows of another, a running sum, a total, a rank; it is expected as a fourth ColumnSource, so nobody should build it beside the table.
 
 **Reading another row (new).** An edge of a network reads the places of the two nodes it joins, a bar the one before it, and a label or a camera follows one copy. All are the one leaf with `a`. A script's `field[1042]` is turned into its row when the package is written.
 
@@ -90,7 +95,7 @@ In `expr.fbs`: `ExprOp.Column = 41`: `index` names the ColumnRead. Without `a` i
 
 **What is not finite** in constants and samples is refused. A copy whose place, turn or size comes out so from a formula is not drawn.
 
-**Keys.** A frame's key covers what its rows are made of: constants by their resources, samples by those of k and k + 1 and the share between them, or by the one sample where nothing is mixed, so that a simulation that is over stands still, formulas by their graph and what they read. It never covers which copies are in view. A film in which nothing of a table changes draws it as one still thing.
+**Keys.** A frame's key covers what its rows are made of: constants by their resources, samples by the values of k and k + 1 and the share between them, never by the resource that holds them, so that an edit to one sample changes the keys of its neighbours' frames alone; or by the one sample where nothing is mixed, so that a simulation that is over stands still, formulas by their graph and what they read. It never covers which copies are in view. A film in which nothing of a table changes draws it as one still thing.
 
 ## Who uses it
 
@@ -100,10 +105,10 @@ Not part of the table; here to test that it fits.
 |---|---|---|
 | `Copies`, 3D and 2D (one node) | a copy of one of its children | the columns for place, turn (a `Turn`, or in 2D one angle, a `Number` of width 1, which may go round more than once), size (one or per axis), shown, which child. In 2D also the paint order, a column of any source, sorted for each frame, ties by the row; without one it is the row's order. A copy is painted whole before the next |
 | Letters, words and lines moved one by one | a glyph, a word, a line or a named part, as the user says: a typeset item brings the numbers of all of them, and the leaf with `a` reads the row | shift, turn, size, opacity and colour as expressions with the leaf; an item whose row does not exist stays as it is |
-| Labels beside the copies | a line of one Text, which takes its place from its row; 200 names are one node | for copies in 3D the place on the screen by `scene.camera.project(...)`, which takes the row's three numbers as expressions. Icons are copies, by which child |
+| Labels beside the copies | a line of one Text, which takes its place from its row; 200 names are one node | for copies in 3D the place on the screen by `scene.camera.project(...)`, which takes the row's three numbers as expressions; in 2D through `Seen` of the node that uses the table. Icons are copies, by which child |
 | Edges of a network | an edge, in a table of its own | its two ends by the leaf with `a` over the nodes' table |
 | Point clouds, later | a point | place, width, colour |
-| A `P1` simulation or an import (USD's `PointInstancer`) | a body, a particle | one TableSample a step |
+| A `P1` simulation or an import (USD's `PointInstancer`) | a body, a particle | a sample a step |
 
 `casts_shadows`, two-sidedness and whether a thing is transparent belong to what is copied. At first `Copies` refuses, as not drawn yet, a change of shape for each copy, an opacity for each copy in 3D (size or shown takes one away), and a lamp in what is copied, which the street's lamps will want: place and shown from the table, brightness by the leaf.
 
