@@ -36,7 +36,7 @@ groupshared uint sBent, sKind, sAt;
 uint4 wide(uint2 c) { return uint4(c.x & 0xFFFFu, c.x >> 16, c.y & 0xFFFFu, c.y >> 16); }
 uint2 narrow(uint4 c) { return uint2(c.x | (c.y << 16), c.z | (c.w << 16)); }
 uint2 cellIn(uint2 halves) {  // an overlay's colours are halves
-    const float4 v = float4(f16tof32(halves.x & 0xFFFFu), f16tof32(halves.x >> 16), f16tof32(halves.y & 0xFFFFu), f16tof32(halves.y >> 16));
+    const float4 v = float4(unpackHalf2(halves.x), unpackHalf2(halves.y));
     return narrow(uint4(saturate(v) * 65535.0f + 0.5f));
 }
 uint2 cellOf(uint i) {  // of the kSide x kSide around the tile
