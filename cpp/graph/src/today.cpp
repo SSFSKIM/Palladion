@@ -65,7 +65,7 @@ void register_today_kinds(Registry& r) {
   view3d.id = "engine.view3d";
   view3d.stage = Stage::Scene;
   view3d.conversion = Conversion::View3d;
-  view3d.inputs = {port_of("surfaces", table(), true, false)};
+  view3d.inputs = {port_of("surfaces", table(), true, false), port_of("pictures", table(), true, false)};
   view3d.params = {param("view", ParamType::Hash), param("scene3", ParamType::Hash), param("step", ParamType::U32)};
   view3d.output = fixed(triple());
   view3d.ids = true;
@@ -118,7 +118,7 @@ Params expr_surface_params(const scene::Kernel& k) {
 }
 
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots,
-                        std::span<const std::vector<Params>> layers) {
+                        std::span<const std::vector<Params>> layers, std::span<const Params> pictures) {
   GraphBuilder b(registry);
   const scene::View& view = *d.view;
   const scene::Scene3& s3 = *d.scene3;
@@ -137,11 +137,13 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   for (const scene::Draw3& draw : s3.draws)
     if (draw.kind == scene::Draw3::Kind::Kernel && draw.kernel.u_samples && draw.kernel.v_samples)
       surfaces.push_back(Input::of(b.add(kExprSurface, expr_surface_params(draw.kernel))));
+  std::vector<Input> cards;
+  for (const Params& p : pictures) cards.push_back(Input::of(b.add("engine.layer2d", p)));
   const bool pair = roots.two_views && !roots.ids && steps3 >= 4 && steps3 % 4 == 0 && d.overlay.size() <= 1;
   if (has3d && !pair)
     for (std::size_t k = 0; k < steps3; ++k) {
       const Params what{Value::of(view.hash), Value::of(s3.hash), Value::u32(std::uint32_t(lamps_alone ? light : steps3 == 1 ? 0 : k))};
-      if (!roots.lit) v3[k] = b.add("engine.view3d", what, {surfaces});
+      if (!roots.lit) v3[k] = b.add("engine.view3d", what, {surfaces, cards});
       else v3[k] = b.add("engine.lit3d", what, {surfaces, {Input::of(b.add("engine.surfaces", what, {surfaces}))}, {}});
     }
 

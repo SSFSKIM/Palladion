@@ -23,9 +23,28 @@ struct Chunk {
 };
 static_assert(sizeof(Chunk) == 16);
 struct Shaded {
-  std::uint64_t step, draws, chunks, bits;  // then the meshes' addresses
+  std::uint64_t step, draws, chunks, bits;  // the chunks' count in the high half of `bits`; then the meshes' addresses
 };
 static_assert(sizeof(Shaded) == 32);
+inline constexpr std::uint32_t kCardChunk = UINT32_MAX;  // Chunk::mesh of a card's picture, whose CardPicture is `vertices`
+// card_picture.slang: after the chunks, one for each card read as a picture, and then the words of their places.
+struct CardPicture {
+  float plane[4];
+  std::uint32_t draw, id;  // its chunk's first number
+  std::uint32_t place;     // words from the first CardPicture
+  std::uint32_t products;  // of the addresses after Shaded, the first picture's
+};
+static_assert(sizeof(CardPicture) == 32);
+// sort_cards.slang: some tiles of one part of one card's picture.
+struct SortCards {
+  std::uint64_t shaded, runs, args;
+  std::uint32_t card, product;
+  std::uint32_t x0, y0, x1, y1;
+  std::uint32_t x, y, across, capacity;
+};
+static_assert(sizeof(SortCards) == 64);
+inline constexpr std::uint32_t kRunTiles = 16;  // the most tiles of one run
+inline constexpr std::uint32_t kRunBytes = 8, kDrawArgs = 16;  // of a run, and of an indirect draw
 inline constexpr std::uint32_t kAddresses = 14;  // addresses.slang's, a dispatch
 struct Addresses {
   std::uint64_t to;

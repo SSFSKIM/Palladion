@@ -1,0 +1,41 @@
+// The cards of a frame whose content the 3D view reads as pictures (docs/doperpowers/specs/2026-12-23-c12-card-pictures-design.md):
+// parts of kept layers (engine.layer2d), where each lies on the frame, and which of its tiles the frame can show.
+#pragma once
+#include <array>
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+#include "palladion/render/coverage2d/layer_view.h"
+#include "palladion/scene/description.h"
+
+namespace palladion::render::view3d {
+
+struct CardPictures {
+  // Tiles of a part that the frame can show, counted from the part's first.
+  struct Shown {
+    std::uint32_t product = 0;              // among the frame's names
+    std::uint32_t x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    std::uint32_t across = 0;               // the part's tiles
+    std::uint32_t x = 0, y = 0;             // its first tile, from the picture's first part's corner
+  };
+  struct Card {
+    std::uint32_t card = 0;                 // in the scene
+    std::shared_ptr<const coverage2d::LayerView> view;
+    std::array<float, 4> plane{};           // a place in cells, from the first part's corner, on the plane: times the first two, plus the others
+    std::uint32_t table = 0;                // the first word of its place (LayerView::table) in `words`
+    std::vector<Shown> shown;
+  };
+  std::vector<Card> cards;                  // ascending
+  std::vector<std::uint32_t> words;         // the places, one after another
+  coverage2d::StepLayers layers;            // the names, in the order of the view's list of pictures, and the contents
+  std::uint64_t tiles = 0;                  // of all that is shown
+  bool has(std::uint32_t card) const;
+};
+
+// Those of the frame's cards that lie parallel to the picture and are of display-referred light, for a view of one step.
+// Null: none.
+std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height,
+                                                  const coverage2d::CpuResources&, const std::shared_ptr<coverage2d::LayerCells>&);
+
+}  // namespace palladion::render::view3d

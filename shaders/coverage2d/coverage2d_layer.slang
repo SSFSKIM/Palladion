@@ -92,8 +92,10 @@ float4 layerAt(uint* table, uint64_t* products, uint place_, uint2 pixel) {
     const float alpha = (word & LAYER_OPAQUE) != 0u ? 1.0f : clamp(v.w, 0.0f, 1.0f);
     return float4(clamp(v.xyz, float3(0.0f), float3(alpha)), alpha);
 }
+#ifndef LAYER_READ_ALONE
 // With the draw's opacity and tint.
 float4 layerShown(uint* table, uint64_t* products, Row row, uint2 pixel) {
     const float4 v = layerAt(table, products, row.at(), pixel);
     return ((row.what() & PICTURE_COLOUR) != 0u ? v : float4(v.w)) * asfloat(row.color);
 }
+#endif
