@@ -6,7 +6,7 @@ each, at each size, in blocks that alternate which path goes first: a daemon sta
 then the same video again (`again`). No frame or chunk is kept between the two (--no-cache), and only one daemon is alive.
 
     tools/env python3 cpp/media/tests/loop_time.py --out DIR [--blocks 3] [--presets master-1080p,master-4k]
-        [--packages film,shot,titled] [--paths today,default] [--cold-driver] [--kept-pipelines DIR]
+        [--packages film,shot,titled] [--paths today,default,default-8] [--cold-driver] [--kept-pipelines DIR]
 
 A package made beforehand goes in as NAME=FILE.pldn (perf/c11/film.py's eleven minutes: long=film.pldn).
 --cold-driver gives each daemon an empty NVIDIA shader cache, so that `first` compiles every pipeline. --kept-pipelines
@@ -81,9 +81,11 @@ def main() -> int:
     ap.add_argument("--packages", default="film,shot,titled")
     ap.add_argument("--cold-driver", action="store_true")
     ap.add_argument("--kept-pipelines", type=Path, help="one cache directory for all daemons")
-    ap.add_argument("--paths", default="today,default", help=f"of {', '.join(PATHS)}")
+    ap.add_argument("--paths", default="today,default", help=f"of {', '.join(PATHS)}, each with -8 or -10 behind it for --bits")
     a = ap.parse_args()
     paths = a.paths.split(",")
+    if not all(re.fullmatch(rf"({'|'.join(PATHS)})(-8|-10)?", p) for p in paths):
+        ap.error("--paths: " + a.paths)
     a.out.mkdir(parents=True, exist_ok=True)
     scratch = Path(tempfile.mkdtemp(prefix="pld-loop-time-"))
     base = {k: v for k, v in os.environ.items() if k not in ("PALLADION_FRAME_PATH", "PALLADION_2D")}
@@ -96,7 +98,8 @@ def main() -> int:
                     for path in paths[block % len(paths):] + paths[:block % len(paths)]:
                         runtime = Path(tempfile.mkdtemp(prefix="pld-run-", dir="/tmp"))
                         env = {**base, "PALLADION_RUNTIME_DIR": str(runtime), "PALLADION_DAEMON": str(BIN / "palladiond"),
-                               "PALLADION_CACHE_DIR": str(a.kept_pipelines.resolve() if a.kept_pipelines else runtime / "cache"), **PATHS[path]}
+                               "PALLADION_CACHE_DIR": str(a.kept_pipelines.resolve() if a.kept_pipelines else runtime / "cache"),
+                               **PATHS[path.split("-")[0]]}
                         if a.cold_driver:
                             (runtime / "driver").mkdir()
                             env["__GL_SHADER_DISK_CACHE_PATH"] = str(runtime / "driver")
@@ -104,7 +107,8 @@ def main() -> int:
                             for turn in ("first", "again"):
                                 t = time.perf_counter()
                                 p = subprocess.run([str(BIN / "palladion"), "master", str(package), "--preset", preset,
-                                                    "--no-cache", "--out", str(scratch / "video.mp4"), "--json"], env=env,
+                                                    "--no-cache", "--out", str(scratch / "video.mp4"), "--json",
+                                                    *(["--bits", path.split("-")[1]] if "-" in path else [])], env=env,
                                                    check=False, capture_output=True, text=True)
                                 wall = time.perf_counter() - t
                                 if p.returncode:
@@ -114,7 +118,7 @@ def main() -> int:
                                 ready = re.search(r"(\d+) pipelines were ready in ([\d.]+) s", log)
                                 rows.append({"package": name, "preset": preset, "path": path, "block": block, "turn": turn,
                                              "wall": wall, "encode": e["seconds"], "plan": e["plan_seconds"],
-                                             "jobs": e["job_seconds"], "frames": e["frames"], "drawn": e["rendered"],
+                                             "jobs": e["job_seconds"], "frames": e["frames"], "bits": e["bits"], "drawn": e["rendered"],
                                              "reused": e["reused"], "chunks": e["chunks"], "device": e["device"],
                                              "pipelines": [int(ready[1]), float(ready[2])] if ready else None,
                                              "renderer": e.get("renderer"), "refused": log.count("FRAME_LOOP_REFUSED")})

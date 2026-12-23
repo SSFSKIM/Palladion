@@ -79,7 +79,8 @@ requirements and never relaxes a plan.
     `present`; `loop` has its own, by its socket's name, and `palladion daemon status` and
     `stop` reach it only with the variable set. `PALLADION_2D` picks the loop's 2D function:
     `coverage2d` (N5's, also when unset) or `tier0` (today's). `PALLADION_LOOP_FRAMES_MB`
-    caps the GPU memory the loop's frames may take. `PALLADION_GPU_ADAPTER` picks its device
+    caps the GPU memory the loop's frames may take, and `PALLADION_LOOP_RINGS_MB` that of its
+    encoders' surfaces. `PALLADION_GPU_ADAPTER` picks its device
     by a part of the name; Mesa's CPU driver is taken only so (`llvmpipe`, with
     `VK_DRIVER_FILES=$PALLADION_LAVAPIPE_ICD`).
 - Release `ctest` runs with `PALLADION_SELF_CHECK=1` (the test preset sets it; debug and

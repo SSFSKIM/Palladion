@@ -3902,8 +3902,15 @@ class ChunkPlanRequest(object):
             return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
         return 0
 
+    # ChunkPlanRequest
+    def Bits(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
 def ChunkPlanRequestStart(builder):
-    builder.StartObject(9)
+    builder.StartObject(10)
 
 def ChunkPlanRequestAddJobsSchema(builder, jobsSchema):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(jobsSchema), 0)
@@ -3931,6 +3938,9 @@ def ChunkPlanRequestAddFirst(builder, first):
 
 def ChunkPlanRequestAddEnd(builder, end):
     builder.PrependInt64Slot(8, end, 0)
+
+def ChunkPlanRequestAddBits(builder, bits):
+    builder.PrependUint8Slot(9, bits, 0)
 
 def ChunkPlanRequestEnd(builder):
     return builder.EndObject()
@@ -4107,8 +4117,15 @@ class ChunkPlanReply(object):
             return self._tab.String(o + self._tab.Pos)
         return None
 
+    # ChunkPlanReply
+    def Bits(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(36))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
 def ChunkPlanReplyStart(builder):
-    builder.StartObject(16)
+    builder.StartObject(17)
 
 def ChunkPlanReplyAddOutcome(builder, outcome):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(outcome), 0)
@@ -4163,6 +4180,9 @@ def ChunkPlanReplyAddRenderer(builder, renderer):
 
 def ChunkPlanReplyAddRefused(builder, refused):
     builder.PrependUOffsetTRelativeSlot(15, flatbuffers.number_types.UOffsetTFlags.py_type(refused), 0)
+
+def ChunkPlanReplyAddBits(builder, bits):
+    builder.PrependUint8Slot(16, bits, 0)
 
 def ChunkPlanReplyEnd(builder):
     return builder.EndObject()
@@ -4361,8 +4381,15 @@ class ChunkEncodeRequest(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(28))
         return o == 0
 
+    # ChunkEncodeRequest
+    def Bits(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
 def ChunkEncodeRequestStart(builder):
-    builder.StartObject(13)
+    builder.StartObject(14)
 
 def ChunkEncodeRequestAddJobsSchema(builder, jobsSchema):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(jobsSchema), 0)
@@ -4408,6 +4435,9 @@ def ChunkEncodeRequestAddPackages(builder, packages):
 
 def ChunkEncodeRequestStartPackagesVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
+
+def ChunkEncodeRequestAddBits(builder, bits):
+    builder.PrependUint8Slot(13, bits, 0)
 
 def ChunkEncodeRequestEnd(builder):
     return builder.EndObject()
@@ -4650,8 +4680,15 @@ class ChunkEncodeReply(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 0
 
+    # ChunkEncodeReply
+    def RefusedBits(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(38))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def ChunkEncodeReplyStart(builder):
-    builder.StartObject(17)
+    builder.StartObject(18)
 
 def ChunkEncodeReplyAddOutcome(builder, outcome):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(outcome), 0)
@@ -4706,6 +4743,9 @@ def ChunkEncodeReplyAddRefused(builder, refused):
 
 def ChunkEncodeReplyAddRefusedPackage(builder, refusedPackage):
     builder.PrependUint32Slot(16, refusedPackage, 0)
+
+def ChunkEncodeReplyAddRefusedBits(builder, refusedBits):
+    builder.PrependBoolSlot(17, refusedBits, 0)
 
 def ChunkEncodeReplyEnd(builder):
     return builder.EndObject()
