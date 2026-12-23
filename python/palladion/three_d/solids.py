@@ -328,7 +328,7 @@ def _curves(outline, what: str, name: str) -> tuple[list, float, object]:
         try:
             p = np.array([[float(c) for c in q] for q in outline])
         except TypeError:
-            _refuse(f"{what}({name}={outline!r}): a flat shape (P.Circle(), P.Polygon(...), a shape of an SVG file), or its "
+            _refuse(f"{what}({name}={outline!r}): a flat shape (P.Circle(), P.Polygon(...), a VMobject through points), or its "
                     "corners as points, numbers all")
         if p.ndim != 2 or p.shape[1] not in (2, 3) or len(p) < 2 or not np.isfinite(p).all():
             _refuse(f"{what}({name}=...): its corners as two or three numbers each, and at least two of them")
@@ -338,8 +338,8 @@ def _curves(outline, what: str, name: str) -> tuple[list, float, object]:
         shapes_ = [m for m in outline.get_family() if m._has_own_points()]
         if not shapes_ or not all(hasattr(m, "get_subpaths") for m in shapes_):
             _refuse(f"{what}({name}={outline!r}): a flat shape whose curves Python holds (P.Circle(), P.Polygon(...), a "
-                    "shape of an SVG file). The outlines of letters are the typesetter's: draw them as an SVG file and "
-                    "read that")
+                    "VMobject through points). The outlines of letters are the typesetter's, made after the "
+                    "script has run: they are not drawn up yet")
         runs, z = [], []
         for k, m in enumerate(shapes_):
             evenodd = getattr(m.node, "fill_rule", 0) == FILL_RULES["evenodd"]

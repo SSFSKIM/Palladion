@@ -115,7 +115,7 @@ def test_a_depth_that_follows_a_value_stretches_it_up_from_its_plane() -> None:
     (lambda: P.Extrusion([(0, 0), (1, 1), (2, 2)], 1), "no area"),
     (lambda: P.Extrusion(P.Square(), 1, bevel=.6), "half its depth"),
     (lambda: P.Extrusion(GEAR, 1, bevel=.3), "rounded by more than about 0.1"),
-    (lambda: P.Extrusion(P.Text("A"), 1), "letters"),
+    (lambda: P.Extrusion(P.Text("A"), 1), "outlines of letters"),
     (lambda: P.Extrusion(P.Square(), P.ValueTracker(1).value, bevel=.1), "stretch the rounding"),
     (lambda: P.Extrusion(P.Square().rotate(1, axis=P.UP), 1), "differ in z"),
     (lambda: P.Extrusion(P.FunctionGraph(lambda x: x * P.ValueTracker(1).value), 1), "follow a value"),
