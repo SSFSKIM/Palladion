@@ -27,7 +27,7 @@ A new path source, `LinearPath`. With points and values read as complex numbers,
 - **What it is not.** It carries no paint, no fade and no presence, and does nothing about shapes with different numbers of contours: those stay with `Transform`.
 - **A point that isn't finite, trim, dash, warp, clip, shape operations:** as for `ExprPath`, in the same order.
 
-**The resource,** `LinearData {rows, columns, form, entries}`: `form` is real or complex, in 32 or 64 bits. An outline's own points are 64-bit, since the ends must be exact. Mark weights are real and 32-bit: over a picture 16 units wide that is an error under a thousandth of a pixel at 4K, and 0.5 MB for 4,000 points on 30 marks.
+**The resource,** `LinearData {rows, columns, form, entries}`: `form` is real or complex, in 32 or 64 bits. An outline's own points are 64-bit, since the ends must be exact. Mark weights are real and 32-bit: over a picture 16 units wide that is an error under a hundredth of a pixel at 4K, and 0.5 MB for 4,000 points on 30 marks.
 
 ## Bending curves, not only points
 
