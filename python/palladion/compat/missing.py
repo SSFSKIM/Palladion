@@ -13,14 +13,11 @@ from .row import Row
 
 _IMAGE = ("no picture file can be drawn in a scene. Draw it from shapes; for an array of numbers, make a `VGroup` of "
           "small `Rectangle`s, each filled with `interpolate_color(low, high, value)`")
-_SVG = ("an SVG file cannot be read. Build the outline from its points, with `Polygon(...)`, `Polygram(...)` or a "
-        "`VMobject` and `set_points_smoothly`")
+_SVG = "a file is read whole: `art = SVGMobject(\"file.svg\")`, and `art[\"id\"]` is its part of that id"
 _THREE_D = ("of 3D, this library has `ParametricSurface(...)`; `examples/expr_surface/scene.py` shows it with a camera "
             "and lights. A flat drawing needs its corners projected by hand")
 _TYPING = "use `Write(text)`, or `LaggedStart(*(FadeIn(c) for c in text.chars), lag_ratio=1)` letter by letter"
 _DOTS = "use a `VGroup` of `Dot`s"
-_REGION = ("shapes are not combined. For a hole, use `Cutout(shape, hole)`; for the area two curves bound, "
-           "`axes.get_area(curve, bounded_graph=other)`; otherwise write the outline as a `Polygon` or a `VMobject`")
 _HELD = ("to hold an object where it stands on screen while the camera moves, write `mob.fix_in_frame()` where it is "
          "made, and add or play it as any other")
 _INSET = ("there is no second view of a scene inside its frame. Zoom the whole view with "
@@ -35,7 +32,6 @@ _TOP = {
     "ThreeDScene": _THREE_D, "SpecialThreeDScene": _THREE_D, "ThreeDAxes": _THREE_D, "Surface": _THREE_D,
     "Sphere": _THREE_D, "Cube": _THREE_D, "Prism": _THREE_D, "Cylinder": _THREE_D, "Cone": _THREE_D,
     "Torus": _THREE_D, "Line3D": _THREE_D, "Arrow3D": _THREE_D, "Dot3D": _THREE_D, "Polyhedron": _THREE_D,
-    "Union": _REGION, "Difference": _REGION, "Intersection": _REGION, "Exclusion": _REGION,
     "Graph": "it is not in `from palladion import *`: write `from palladion.chart import Graph`",
     "DiGraph": "it is not in `from palladion import *`: write `from palladion.chart import DiGraph`",
     "SampleSpace": "draw its parts as `Rectangle`s, or use `BarChart`",

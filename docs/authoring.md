@@ -412,6 +412,32 @@ P.run(scene)
 - Gradients, clips, masks, shadows, blurs and images are the file's. What could not be carried is said once, by element and line; `strict=True` stops there.
 - `P.Transform` of one part into another is not there yet. Fade between two parts.
 
+## Shadows, glows, focus
+
+```python
+import palladion as P
+
+scene = P.Scene()
+wall = P.FullScreenRectangle(fill_color=P.LinearGradient("#27304a", "#141826"), fill_opacity=1, stroke_width=0)
+card = P.RoundedRectangle(corner_radius=.2, width=5, height=3, fill_color="#f4efe4", fill_opacity=1, stroke_width=0, shadow=True)
+lamp = P.Circle(.3, fill_color="#ffc23c", fill_opacity=1, stroke_width=0, glow=True).shift(2.8*P.UP)
+words = P.Text("lifted off the page", color="#333333", font_size=32)
+note = P.Layer(card, words)
+
+scene.add(wall)
+scene.play(P.FadeIn(note), P.FadeIn(lamp))
+scene.play(note.animate.shift(.15*P.UP), card.animate.set_shadow(blur=.5, offset=(0, -.45), opacity=.5))
+scene.play(lamp.animate.set_glow(strength=2, size=.4), note.animate.set_blur(.08))
+P.run(scene)
+```
+
+- **`shadow=True`** and **`glow=True`** go with what the object draws: they move, fade, morph and come on with it, and a curve that `P.Create` draws lights up as it is drawn. They count in no width, so `next_to` and layouts go by the shape.
+- `P.Shadow(color=, opacity=, blur=, offset=)` and `P.Glow(color=, size=, strength=)` say more, in units of the scene; `glow=P.RED` is a red one. `.set_shadow(blur=.5)` and `.set_glow(strength=2)` change what they name, and take the place of the keyword on anything made without it. `False` takes one away. Any number may follow a tracker: `strength=1 + .2*X.sin(9*X.time())` flickers.
+- The offset is the scene's: a card that turns keeps its shadow on the same side.
+- **`.set_blur(.2)`** draws a thing out of focus, `.animate.set_blur(0)` pulls it into focus. `P.Layer(..., blur=.2)` takes its parts together, and a mask with a blur has a soft edge.
+- A `P.VGroup` has no picture of its own: put its members in a `P.Layer` for one shadow or one blur, or give each its own.
+- A shape painted half transparent (`fill_opacity=.5`) shows its shadow through itself. Faded, it does not.
+
 ## What there is
 
 | To | Write |
@@ -439,6 +465,8 @@ P.run(scene)
 | draw a grid | `P.NumberPlane()` |
 | bend a grid | `plane = P.NumberPlane(...).prepare_for_nonlinear_transform()`, `P.ApplyPointwiseFunction(f, plane)`; back: `P.Transform(plane, flat)` with `flat = plane.copy()` made before |
 | fill or stroke with a gradient, light a scene | `fill_color=P.LinearGradient(a, b)`, `P.RadialGradient(a, (a, 0))`, `blend="screen"`: [above](#paint-with-light) |
+| lift a thing off the page, let it glow, blur it | `shadow=True`, `glow=True`, `.set_blur(.2)`: [above](#shadows-glows-focus) |
+| bring in drawn artwork and move its parts | `fox = P.SVGMobject("fox.svg", height=3)`, `fox["arm"]`: [above](#artwork-from-an-svg-file) |
 | **On screen** | |
 | lay one thing over another | `z_index=1` or `.set_z_index(-1)`; else what comes on later lies on top |
 | show something at once in a play | `P.Add(mob)`; `scene.add` is for before the first play |

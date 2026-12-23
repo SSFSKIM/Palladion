@@ -910,6 +910,14 @@ class VMobject(VectorFamily, Mobject):
         """The points without a new path's lone start (which the next curve repeats)."""
         return self._points[:-1] if self.has_new_path_started() else self._points
 
+    def round_corners(self, radius: float = .5) -> VMobject:
+        """Rounds the corners of the shape, whatever its curves are: one too tight for `radius` takes the largest that
+        fits."""
+        from palladion.geometry.shapes import round_corners
+
+        round_corners(self, radius)
+        return self
+
     def set_points_as_corners(self, points) -> VMobject:
         points = self._local_array(points)
         return self.set_anchors_and_handles(*(mm.interpolate(points[:-1], points[1:], t) for t in _THIRDS))
