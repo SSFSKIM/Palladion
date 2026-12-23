@@ -251,6 +251,7 @@ void drawn(const Given& g, const std::shared_ptr<const scene::OpenedScene>& scen
   device_options.submissionTiming = true;
   if (const char* asked = std::getenv("PALLADION_GPU_ADAPTER")) device_options.adapter = asked;
   if (std::getenv("GUARD")) device_options.guard = true;
+  if (std::getenv("VALIDATE")) device_options.validation = true;
   if (std::getenv("POISON")) device_options.poison = true;
   std::string why;
   auto device = gpu::Device::create(device_options, &why);
@@ -278,6 +279,8 @@ void drawn(const Given& g, const std::shared_ptr<const scene::OpenedScene>& scen
   std::mutex m;
   options.onSubmitted = [&, before = std::move(options.onSubmitted)](gpu::Serial s, const auto& segments) {
     if (before) before(s, segments);
+    if (std::getenv("SEGMENTS"))
+      for (const auto& x : segments) std::fprintf(stderr, "submission %llu: job %llu frame %u unit %u round %u segment %u%s\n", (unsigned long long)s, (unsigned long long)x.job, x.pos, x.unit, x.round, x.segment, x.producer ? " product" : "");
     std::lock_guard l(m);
     frame_bytes = std::max(frame_bytes, device->frameBudget().used());
   };
