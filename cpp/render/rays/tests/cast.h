@@ -40,7 +40,7 @@ struct Ray {
   U mask, pad[3];
 };
 struct Hit {
-  U draw;  // and one; 0: no opaque triangle
+  U draw;  // and one; 0: no opaque triangle. As the kernel gives it, an instance and a geometry: World::frame says which draw
   float at;
   U layers;  // triangles that are not opaque before it
   float through;
@@ -260,12 +260,14 @@ struct World {
     std::shared_ptr<const loop::ResidentSet> residents;
     std::shared_ptr<const regions::FrameContext> context;
     std::vector<U> streamed;  // the draws whose streams are read back
+    std::shared_ptr<const Casters> casters;
   };
   void make(Made& m, loop::ResidentStore& meshes, const std::shared_ptr<const scene::FrameDescription>& desc,
             const regions::ResourceFn& resources, std::shared_ptr<const exprnodes::Package> formulas, U camera, bool streams, U moments,
             bool output = false) const {
     const auto casters = Casters::of(desc, steps, moments);
     ASSERT_TRUE(casters);
+    m.casters = casters;
     GraphBuilder b(*registry);
     const NodeRef scene = add_scene(b, *casters);
     std::vector<Input> products;
@@ -288,7 +290,7 @@ struct World {
     std::vector<ir::Hash> named;
     std::map<U, U> place_of;
     for (const Casters::Part& p : casters->parts)
-      if (p.mesh) place_of[p.draw] = U(named.size()), named.push_back(desc->scene3->draws[p.draw].mesh);
+      for (U k = 0; p.mesh && k <= p.more.size(); ++k) place_of[p.draw_of(k)] = U(named.size()), named.push_back(desc->scene3->draws[p.draw_of(k)].mesh);
     if (!named.empty()) m.residents = view3d::resident_meshes(meshes, named, resources);
     regions::Producers producers;
     producers.expressions = exprnodes::FrameData::make(*desc, std::move(formulas));
@@ -323,6 +325,10 @@ struct World {
       for (const auto& [id, demand] : demanded(outcomes, attempts.back())) capacities.learn(id, demand);
       inst = retry(attempts.back(), outcomes, ctx);
     }
+    std::map<U, const Casters::Part*> parts;  // by an instance's index
+    for (const Placed& p : m.casters->placed) parts[p.index & 0xFFFFFF] = &m.casters->parts[m.casters->structures[p.what & 0xFFFFFF].part];
+    for (Hit& h : ask->hits)
+      if (h.draw && parts.at((h.draw & 0xFFFF) - 1)->draw == (h.draw & 0xFFFF) - 1) h.draw = parts.at((h.draw & 0xFFFF) - 1)->draw_of(h.draw >> 16) + 1;
   }
 
   std::map<std::string, A> spent() const {  // nanoseconds by pass

@@ -32,10 +32,15 @@ std::shared_ptr<const scene::FrameDescription> crowd(U steps) {
                                   draw(meshes().cube, {turned(.9f, -.4f, -.3f, 3.4f, .7f)}, true),
                                   draw(meshes().hills, {turned(.15f, .2f, -.3f, -1, 4.4f)}),
                                   draw(meshes().hills, moving(.6f, -3, 1, 2, 1.1f), true), ring(steps), ring(1)};
-  draws[1].casts_shadows = false;
-  scene::seal(draws[1]);
   draws.back().model = moving(.5f, 2.5f, 1.5f, 1, .9f);
   scene::seal(draws.back());
+  // The parts of one still thing and of one moving, among them one mesh twice and one that casts nothing.
+  for (const auto& model : {std::vector{turned(.7f, 1.6f, 1.2f, .3f, 1.3f)}, moving(.4f, -1.2f, -1.4f, .6f, 1.1f)})
+    for (const auto& mesh : {meshes().fan, meshes().cube, meshes().hills, meshes().cube}) draws.push_back(draw(mesh, model));
+  draws[11].casts_shadows = false;
+  scene::seal(draws[11]);
+  draws[1].casts_shadows = false;
+  scene::seal(draws[1]);
   return frame(std::move(draws));
 }
 
@@ -102,7 +107,7 @@ TEST(SceneRaysGpu, AMeshIsCompactedToTheSameSizeEveryTime) {
       if (a.product && a.product->component(0).kind == gpu::SlotKind::Structure) bytes = std::max(bytes, a.product->component(0).bytes);
     return bytes;
   };
-  const auto d = frame({draw(meshes().hills, {at(0)}), draw(meshes().cube, {at(0)})});
+  const auto d = frame({draw(meshes().hills, {at(0)}), draw(meshes().cube, {at(1)})});
   std::uint64_t whole = 0, compact = 0;
   for (U k = 0; k < 8; ++k) {
     ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
