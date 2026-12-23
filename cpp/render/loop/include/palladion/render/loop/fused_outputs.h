@@ -3,7 +3,8 @@
 // for each output kind. Each texel is composed where the kind codes it, so the picture's 16 bytes a texel are neither
 // stored nor read back, and the composing runs while the product's bytes go out. The bytes are the unfused chain's.
 //
-// The graph takes a form where the exposure has one step and nothing else reads the picture; otherwise the chain runs.
+// The graph takes a form where the exposure has one step and nothing else reads the picture; otherwise the chain runs. So
+// does it for PQ in two planes, whose chroma sits at the top left: nine texels composed for four took longer there.
 // A form writes no ids: where a frame asks for the composite's, the composite runs beside it for them alone.
 #pragma once
 #include <cstdint>
