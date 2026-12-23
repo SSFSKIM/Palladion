@@ -11,10 +11,12 @@ from palladion.expr import Expr, Op, _Eval
 from palladion.ir import schema_fb as fb
 
 # Each lamp by where it stands as the camera first sees the scene: degrees round the vertical from the camera (to its
-# right), degrees above the ground; its colour, in linear light, and its illuminance in lux.
-LAMPS = (("key", -80.0, 42.0, (1.0, 0.94, 0.86), 3.9),
-         ("rim", 135.0, 28.0, (0.50, 0.70, 1.0), 1.9),
-         ("fill", 35.0, 25.0, (0.70, 0.78, 1.0), 0.4))
+# right), degrees above the ground, or above the camera for the fill; its colour, in linear light, and its illuminance in
+# lux. The fill shines from beside the camera, so it reaches every side the camera sees and none shows where a lamp's
+# light ends over the dark; the rim, from behind, takes the edge alone.
+LAMPS = (("key", -80.0, 42.0, (1.0, 0.94, 0.86), 3.5),
+         ("rim", 160.0, 14.0, (0.50, 0.70, 1.0), 1.9),
+         ("fill", 0.0, 12.0, (0.70, 0.78, 1.0), 0.9))
 AMBIENT = (0.55, 0.68, 1.0), 0.10
 KEY = "palladion.default_light."
 
@@ -34,11 +36,12 @@ def default_lamps(order: list[tuple[N.Node, int]]) -> list[N.Node]:
             lit = n
     if lit is None:
         return []
-    turn = _camera_azimuth(order)
+    turn, height = _camera_stands(order)
     out = []
     for name, azimuth, elevation, color, lux in LAMPS:
         lamp = N.Light(kind="directional", key=KEY + name)
-        lamp.rotation = _shining_from(math.radians(azimuth) + turn, math.radians(elevation))
+        above = math.radians(elevation) + (height if name == "fill" else 0.0)
+        lamp.rotation = _shining_from(math.radians(azimuth) + turn, min(above, math.pi / 2))
         lamp.color, lamp.illuminance = color, lux
         out.append(lamp)
     sky = N.Light(kind="environment", key=KEY + "sky")
@@ -49,8 +52,9 @@ def default_lamps(order: list[tuple[N.Node, int]]) -> list[N.Node]:
     return out
 
 
-def _camera_azimuth(order: list[tuple[N.Node, int]]) -> float:
-    """Where the first camera stands round the vertical, from +X towards +Y, its groups' turns included. A camera that
+def _camera_stands(order: list[tuple[N.Node, int]]) -> tuple[float, float]:
+    """Where the first camera stands, seen from what it looks at: the angle round the vertical, from +X towards +Y, and
+    the one above the ground, its groups' turns included. A camera that
     looks straight down, as one with no rotation does, stands where the bottom of its picture is; so does, for want of
     better, one whose rotation the authored values do not give (it reads another node's place in the world)."""
     at = next((i for i, (n, _) in enumerate(order) if isinstance(n, N.Camera)), -1)
@@ -61,10 +65,11 @@ def _camera_azimuth(order: list[tuple[N.Node, int]]) -> float:
             turn = start.turn(node) @ turn
     except _Unknown:
         turn = np.eye(3)
-    back = turn[:2, 2]  # the turned +Z, on the ground
-    if math.hypot(*back) < 0.2:
-        back = -turn[:2, 1]
-    return math.atan2(back[1], back[0])
+    x, y, z = turn[:, 2]  # the turned +Z
+    height = math.atan2(z, math.hypot(x, y))
+    if math.hypot(x, y) < 0.2:
+        x, y = -turn[:2, 1]
+    return math.atan2(y, x), height
 
 
 class _Unknown(Exception):
