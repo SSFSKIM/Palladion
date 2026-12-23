@@ -328,6 +328,7 @@ struct World {
       ASSERT_TRUE(record(inst, n, *rec, d, ctx, &why)) << why;
       rec->onSegment([&, raw = rec.get()](gpu::SegmentEvent& event) {
         SegmentOutcome& o = outcomes[n][event.segment()];
+        if (event.completion().outcome != gpu::Outcome::Completed) return;  // the wait says why
         if (!unit.judged.empty()) o.verdict = judge(inst, n, event.segment(), *raw);
         if (o.verdict.reject) event.reject("to be made again");
         for (U s = 0; s < unit.slots.size(); ++s) {

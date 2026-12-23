@@ -236,7 +236,8 @@ TEST(ShadowsGpu, TheSameBytesWhateverCameBefore) {
 TEST(ShadowsGpu, AHeapIsNearWhatManyRaysFind) {
   PLD_SHADOWS_OPEN(dev);
   World w(*dev);
-  w.ask->width = 960, w.ask->height = 540, w.ask->exact = 1024;
+  w.ask->width = 960, w.ask->height = 540;
+  w.ask->exact = dev->deviceClass() == gpu::DeviceClass::AppleTile ? 256 : 1024;  // a Mac ends a frame that takes seconds
   ASSERT_NO_FATAL_FAILURE(w.open(4));
   for (const U step : {0u, 3u}) {
     w.ask->step = step;
