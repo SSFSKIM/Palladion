@@ -133,7 +133,11 @@ struct BudgetLimits {
     // Zero: a fraction of the device's memory (DeviceLimits::memoryBudget), the same whatever else holds it as the device
     // opens; a machine may cap it in machine.env. The frame budget's default is met by as much of what the system leaves
     // this process, reading by reading (Room, "The system's budget"); a limit an owner sets is not.
-    // The fractions are tuning, N4's to set for production.
+    // The fractions are tuning, N4's to set for production: frames a half, the other three an eighth each. They leave room
+    // for what a budget does not count: size classes and kept memory hold at most 9/8 of a limit (Budget), so with the
+    // defaults the device holds at most about 0.92 of its memory. On Vulkan the memory the CPU maps on the device, of
+    // which there can be much less (10.5 GB of an L4's 24), takes streams and at most 9/8 of the resident limit. New
+    // fractions keep both.
     uint64_t resident = 0, derived = 0, frame = 0, surface = 0;
 };
 
@@ -582,6 +586,9 @@ private:
 // A budget for one class of memory. A device has one per class (resident, derived, frame, surface); a budget may be
 // divided into child budgets, which is how N4 gives a job or a priority class its share (NX7). Staging memory counts
 // against the resident budget until its copy has completed.
+// A budget counts the bytes its owners asked for, 256-byte aligned, so what an owner adds up is what used() says and
+// what the limit is compared with. The device can hold more: byte ranges take size classes (Device::allocate), so what
+// they and their kept memory (Release) hold is at most an eighth over the limit.
 class Budget {
 public:
     virtual ~Budget() = default;
@@ -845,13 +852,13 @@ struct SurfaceAnswer {
 //    Each pool is trimmed to a floor of 16 MiB, its most recently used chunks staying, and the staging and kept ranges
 //    together to another.
 //  - the kept memory's own bound and age, with frames in flight or not. The kept ranges are held beside what the
-//    budgets are charged, so a root's never exceed what its limit leaves of it: a charge, a credit or a lowered
-//    limit that puts them past it sends the longest kept to their free at once, on no thread but the reclaim step's,
-//    and no request is refused or waits for it (the device holds more than the limit until that step, by what was
-//    sent). Idle staging is no budget's: with what copies hold it stays within the most they held at once lately, or
-//    within 16 MiB, so that a loop's uploads find theirs again however full the resident budget is. And what was kept for
-//    DeviceOptions::reclaimKeptMs without being reused goes at the next step; an idle device's time does not count,
-//    so a pause ages nothing. A root with no limit is bounded by the age alone.
+//    budgets are charged, so a root's, each counted as it was last charged, never exceed what its limit leaves of it: a
+//    charge, a credit or a lowered limit that puts them past it sends the longest kept to their free at once, on no
+//    thread but the reclaim step's, and no request is refused or waits for it (the device holds more than the limit
+//    until that step, by what was sent). Idle staging is no budget's: with what copies hold it stays within the most
+//    they held at once lately, or within 16 MiB, so that a loop's uploads find theirs again however full the resident
+//    budget is. And what was kept for DeviceOptions::reclaimKeptMs without being reused goes at the next step; an idle
+//    device's time does not count, so a pause ages nothing. A root with no limit is bounded by the age alone.
 //  - the system short of memory, other programs' use included, where the backend hears it (Metal: the system's memory
 //    pressure, read as the device opens and followed from then; Vulkan: a budget that leaves little room is the warning
 //    level, Room, "The system's budget"); the more severe where both speak. At its warning level the time above is at
@@ -1974,9 +1981,9 @@ public:
     // the budget or the device refused it, or it has no bytes (a texture of no texels among them).
     // `retryOf`, on every creation: a retry presents its refusal's lineage (Refusal::lineage); empty, an arrival.
     // `usage` Index: a range an indexed draw may read its indices from (ResidentUsage); Bytes otherwise.
-    // A byte range takes, and is charged, the size class of its bytes, at most an eighth more, so that sizes which differ
-    // a little find each other's kept memory (Release); its aligned bytes alone where the budget has no room for the
-    // class, so no request is refused or waits for the rounding.
+    // A byte range takes the size class of its bytes of the device, at most an eighth more, so that sizes which differ a
+    // little find each other's kept memory (Release). It is charged its aligned bytes: no request is refused or waits
+    // for the rounding (Budget).
     std::shared_ptr<ResidentRange> allocate(Budget& budget, uint64_t bytes, std::string label, Lineage retryOf = {}) {
         return allocate(budget, bytes, std::move(label), retryOf, ResidentUsage::Bytes);
     }

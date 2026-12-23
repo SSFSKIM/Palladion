@@ -899,9 +899,10 @@ public:
     struct Entry {
         Allocation alloc;
         BudgetImpl* root = nullptr;  // the root it was charged to, whose `kept` counts it; none for idle staging
+        uint64_t charged = 0;        // what it was charged there: the bytes asked for, not its size class
         Time since;                  // by the device's active clock (DeviceImpl::activeNow)
     };
-    void push(const Allocation& a, BudgetImpl* root, Time since);
+    void push(const Allocation& a, BudgetImpl* root, uint64_t charged, Time since);
     bool take(MemKind k, uint64_t bytes, Allocation& out);
     const Entry* oldest() const { return byAge_.empty() ? nullptr : &byAge_.front(); }
     // Takes out the oldest; or the oldest of a root's (none: of the staging).
@@ -965,8 +966,9 @@ public:
         for (BudgetImpl* b = this; b; b = b->parent_) b->used_ += bytes;
         boundKept();
     }
-    // A root's: the bytes of KeptMemory that were charged to it. Never more than its limit leaves beside what is charged
-    // now: whatever a charge, a credit or a lowered limit puts past that goes to its free, the longest kept first.
+    // A root's: what was charged to it of KeptMemory. Never more than its limit leaves beside what is charged now, so
+    // that what a full budget lets go is kept for what takes its place: whatever a charge, a credit or a lowered limit
+    // puts past that goes to its free, the longest kept first.
     uint64_t kept = 0;
     bool keptWithin() const { return !kept || within(used_, kept, lim()); }
     void boundKept();
@@ -1178,23 +1180,20 @@ KeptMemory::Place KeptMemory::remove(Place it) {
     auto& places = bySize_.at({int(it->alloc.kind), it->alloc.bytes});
     if (places.back() == it) places.pop_back();
     else places.erase(std::find(places.begin(), places.end(), it));  // an old one: near the front
-    // Of an exact size, which may never come back, nothing stays behind; a class has few sizes.
-    if (places.empty() && kept::sizeClass(it->alloc.bytes) != it->alloc.bytes)
-        bySize_.erase({int(it->alloc.kind), it->alloc.bytes});
-    if (it->root) it->root->kept -= it->alloc.bytes;
+    if (it->root) it->root->kept -= it->charged;  // an emptied `places` stays: there are few sizes
     bytes_ -= it->alloc.bytes, by_[size_t(it->alloc.kind)] -= it->alloc.bytes;
     const Place next = std::next(it);
     free_.splice(free_.begin(), byAge_, it);
     return next;
 }
 
-void KeptMemory::push(const Allocation& a, BudgetImpl* root, Time since) {
+void KeptMemory::push(const Allocation& a, BudgetImpl* root, uint64_t charged, Time since) {
     auto& places = bySize_[{int(a.kind), a.bytes}];
     if (free_.empty()) free_.emplace_back();
     places.push_back(free_.begin());  // the last that can throw
-    free_.front() = {a, root, since};
+    free_.front() = {a, root, charged, since};
     byAge_.splice(byAge_.end(), free_, free_.begin());
-    if (root) root->kept += a.bytes;
+    if (root) root->kept += charged;
     bytes_ += a.bytes, by_[size_t(a.kind)] += a.bytes;
 }
 
@@ -2361,9 +2360,9 @@ public:
     }
     // To the retire list, for the reclaim step to free (never on the caller's thread).
     void retire(Retired r);
-    // A range's memory, charged under `root`: a plain one let go on a frame's path or with a frame in flight is kept
+    // A range's memory, `charged` under `root`: a plain one let go on a frame's path or with a frame in flight is kept
     // for the next allocation of its size (the steady loop that replaces a range each frame); else as retire.
-    void letGo(const Allocation& a, TableIndex entry, BudgetImpl* root);
+    void letGo(const Allocation& a, TableIndex entry, BudgetImpl* root, uint64_t charged);
     // Kept memory of `root` to its free, the longest kept first, until it is within the root's bound
     // (BudgetImpl::keptWithin). On the thread that put it past: the reclaim step frees it.
     void boundKept(BudgetImpl* root) {
@@ -4398,7 +4397,7 @@ RangeImpl::~RangeImpl() {
     Deferred d;
     {
         DeviceLock l(dev_->m_);
-        dev_->letGo(alloc, index_, budget_->root());
+        dev_->letGo(alloc, index_, budget_->root(), charged);
         budget_->credit(charged);
     }
     dev_->m_.settle(d);
@@ -6121,7 +6120,7 @@ bool DeviceImpl::takeStaging(uint64_t size, Allocation& out) {
 
 void DeviceImpl::giveStaging(const Allocation& a) {
     if (!a.id) return;
-    kept_.push(a, nullptr, activeNow());
+    kept_.push(a, nullptr, 0, activeNow());
     stagingIdle_ += a.bytes, stagingUsed_ -= a.bytes;
     boundStaging();
     if (idleLocked() || kept_.size() == 1) reclaimCv_.notify_all();  // its trim, or its age, is the thread's to wait for
@@ -6158,7 +6157,7 @@ void DeviceImpl::retire(Retired r) {
     reclaimCv_.notify_all();
 }
 
-void DeviceImpl::letGo(const Allocation& a, TableIndex entry, BudgetImpl* root) {
+void DeviceImpl::letGo(const Allocation& a, TableIndex entry, BudgetImpl* root, uint64_t charged) {
     // A speculative range (made by a refused call) goes to its free: kept, it would never come back as the return its
     // pending count waits for (needplan::Pressure::pendingSpec). So does a range an owner lets go at an idle point
     // (no frame in flight, off a frame's path), as it always did: its memory returns to the device, which a wait on
@@ -6171,7 +6170,7 @@ void DeviceImpl::letGo(const Allocation& a, TableIndex entry, BudgetImpl* root) 
         r.entry = entry;
         return retire(r);
     }
-    kept_.push(a, root, activeNow());  // its charge is the root's still: the bound is judged at the credit
+    kept_.push(a, root, charged, activeNow());  // its charge is the root's still: the bound is judged at the credit
     reclaimCv_.notify_all();
 }
 
@@ -8112,10 +8111,10 @@ struct DeviceImpl::CreationGuard {
 };
 
 // Reserved under the lock, made outside it, published under it (the threading model); nothing sees the range before it
-// is returned. A kept range of the size (the steady loop's) is taken under the lock, with no driver call.
+// is returned. A kept range of its size class (the steady loop's) is taken under the lock, with no driver call.
 std::shared_ptr<ResidentRange> DeviceImpl::allocate(Budget& budget, uint64_t bytes, std::string label,
                                                     Lineage retryOf, ResidentUsage usage) {
-    uint64_t size = alignUp(bytes);
+    const uint64_t size = alignUp(bytes), memory = kept::sizeClass(size);  // its charge, and what the device gives it
     const bool index = usage == ResidentUsage::Index;
     const MemKind kind = index ? MemKind::ResidentIndex : MemKind::Resident;
     LineageScope lineage(retryOf, fixedShape(index ? LineageOp::AllocateIndex : LineageOp::Allocate, std::array{bytes}));
@@ -8144,11 +8143,7 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocate(Budget& budget, uint64_t byt
             return refuse("refused by budget '" + b->name() + "' (" + std::to_string(b->room()) + " bytes free, " +
                               std::to_string(size) + " asked)",
                           roomWait(needplan::Obstacle::Budget, b, size));
-        // Its memory's size class, and the charge with it, where the budget has the room: never a reason to refuse or to
-        // wait, nor to leave a budget that would hold the range and its staged copy too small for them.
-        if (const uint64_t c = kept::sizeClass(size); b->fits(c) && b->everFits(satAdd(c, charges::staging(bytes)))) size = c;
-        guard.charge = size;
-        if (kept_.take(kind, size, r->alloc)) {  // no driver call, no maker
+        if (kept_.take(kind, memory, r->alloc)) {  // no driver call, no maker
             b->charge(size);
             r->charged = size;
             return r;
@@ -8167,7 +8162,7 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocate(Budget& budget, uint64_t byt
         at = atCommit(b);
     }
     Allocation a;
-    const bool ok = create(kind, SlotKind::Bytes, size, {}, a);
+    const bool ok = create(kind, SlotKind::Bytes, memory, {}, a);
     DeviceLock l(m_);
     guard.active = false;
     if (ok) {

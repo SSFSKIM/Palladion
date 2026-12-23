@@ -12736,12 +12736,12 @@ TEST(FramePool, ItsBoundFollowsWhatTheSystemLetsTheProcessHold) {
 }
 
 // A range replaced every frame, as an animated mesh is: its memory comes back to it, with no allocation and no free
-// after the first two, whether or not its budget has room for its size class (Device::allocate).
+// after the first two, in a budget with room for no more than its two memories too; and it is charged what it asked for.
 TEST(Device, ARangeReplacedEveryFrameKeepsItsTwoMemories) {
     const uint64_t bytes = 40'000, exact = detail::alignUp(bytes), rounded = detail::kept::sizeClass(exact);
     ASSERT_GT(rounded, exact);
     for (bool roomy : {true, false}) {
-        SCOPED_TRACE(roomy ? "room for the class" : "room for two of its aligned bytes alone");
+        SCOPED_TRACE(roomy ? "roomy" : "room for two and no more");
         DeviceOptions o;
         o.budgets.resident = roomy ? 1 * MiB : 2 * exact;
         Fixture f(DeviceClass::VulkanCore, o);
@@ -12752,7 +12752,8 @@ TEST(Device, ARangeReplacedEveryFrameKeepsItsTwoMemories) {
             auto next = f.d().allocate(f.d().residentBudget(), bytes, "mesh");
             ASSERT_EQ(next->state(), RangeState::Allocated) << "frame " << i << ": " << next->refusal();
             mesh = std::move(next);  // the last frame's goes
-            EXPECT_EQ(f.d().residentBudget().used(), roomy ? rounded : exact);
+            EXPECT_EQ(f.d().residentBudget().used(), exact);
+            EXPECT_EQ(f.d().outstanding().spareBytes, i ? rounded : 0u);
             EXPECT_EQ(f.d().outstanding().spareRanges, i ? 1u : 0u);
             ASSERT_TRUE(f.d().reclaim());
             frame->release();
@@ -12768,7 +12769,7 @@ TEST(Device, ARangeReplacedEveryFrameKeepsItsTwoMemories) {
 TEST(Device, ALoopThatUploadsBesideAFullBudgetKeepsItsStagingBuffer) {
     const uint64_t bytes = 100 * KiB, held = 512 * KiB;
     DeviceOptions o;
-    o.budgets.resident = held + detail::kept::sizeClass(bytes) + detail::charges::staging(bytes);
+    o.budgets.resident = held + detail::alignUp(bytes) + detail::charges::staging(bytes);
     Fixture f(DeviceClass::VulkanCore, o);
     Budget& b = f.d().residentBudget();
     const auto meshes = f.d().allocate(b, held, "meshes");
@@ -12884,8 +12885,9 @@ TEST(Device, ASubmitGoesBeforeTheNextOfManyFrees) {
 }
 
 // Ranges whose size changes every frame, with frames always in flight (graph-entries-cost's case at a 32nd of its size:
-// 32 MB in a budget of 1 GiB). What the layer keeps for reuse stays within what the live ones leave of the budget, by
-// frees that are the reclaim step's alone; nothing is refused, and most ranges find memory of their size class.
+// 32 MB in a budget of 1 GiB). What the layer keeps for reuse stays within what the live ones leave of the budget, but
+// for its size classes' eighth, by frees that are the reclaim step's alone; nothing is refused, and most ranges find
+// memory of their size class.
 TEST(Device, WhatIsKeptForReuseStaysWithinItsBudget) {
     for (bool ramp : {false, true}) {
         SCOPED_TRACE(ramp ? "every size new" : "random sizes");
@@ -12909,10 +12911,10 @@ TEST(Device, WhatIsKeptForReuseStaysWithinItsBudget) {
             live.push_back(std::move(range));
             if (live.size() > 16) live.pop_front();
             const uint64_t kept = f.d().outstanding().spareBytes;
-            ASSERT_LE(kept + b.used(), b.limit()) << "frame " << i;
+            ASSERT_LE(kept + b.used(), b.limit() / 8 * 9) << "frame " << i;
             most = std::max(most, kept);
             ASSERT_TRUE(f.d().reclaim());
-            ASSERT_LE(f.t->liveBytes(), b.limit() + 1 * MiB) << "freed by no step, frame " << i;
+            ASSERT_LE(f.t->liveBytes(), b.limit() / 8 * 9 + 1 * MiB) << "freed by no step, frame " << i;
         }
         const uint64_t made = detail::instruments().backendAllocs[size_t(detail::MemKind::Resident)];
         std::printf("[kept] %s: %.0f MiB asked for in %u ranges, %llu allocations, at most %.1f MiB kept of 32\n",
@@ -12922,9 +12924,37 @@ TEST(Device, WhatIsKeptForReuseStaysWithinItsBudget) {
         EXPECT_LT(made, frames / 3) << "sizes that differ a little did not find each other's memory";
         live.resize(4);
         b.setLimit(b.used() + 2 * MiB);
-        EXPECT_LE(f.d().outstanding().spareBytes, 2 * MiB) << "a lowered limit left kept memory past it";
+        EXPECT_LE(f.d().outstanding().spareBytes, 2 * MiB / 8 * 9) << "a lowered limit left kept memory past it";
         open->release();
     }
+}
+
+// What an owner asks for adds up to what its budget is charged: ranges of odd sizes that come to the limit exactly are all
+// served, at every retry too, with no wait for room that their own rounding took.
+TEST(Device, RangesWhoseBytesComeToTheLimitAreAllServed) {
+    const std::vector<uint64_t> sizes{1 * MiB + 256, 700'000, 2 * MiB + 100 * KiB, 300'001, 5 * MiB + 1};
+    uint64_t asked = 0, rounded = 0;
+    for (const uint64_t n : sizes) asked += detail::alignUp(n), rounded += detail::kept::sizeClass(n);
+    ASSERT_GT(rounded, asked + asked / 32);
+    DeviceOptions o;
+    o.budgets.resident = asked;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget& b = f.d().residentBudget();
+    auto frame = f.admit(256);
+    detail::resetInstruments();
+    for (int round = 0; round < 3; ++round) {
+        std::vector<std::shared_ptr<ResidentRange>> held;
+        for (const uint64_t n : sizes) {
+            held.push_back(f.d().allocate(b, n, "range"));
+            ASSERT_EQ(held.back()->state(), RangeState::Allocated) << "round " << round << ": " << held.back()->refusal();
+        }
+        EXPECT_EQ(b.used(), b.limit());
+    }
+    // Let go from a full budget, all five were kept and served the next rounds.
+    const detail::Instruments in = detail::instruments();
+    EXPECT_EQ(in.backendAllocs[size_t(detail::MemKind::Resident)], sizes.size());
+    EXPECT_EQ(in.backendFrees[size_t(detail::MemKind::Resident)], 0u);
+    frame->release();
 }
 
 // The size a resident byte range takes: aligned, at most an eighth more than asked, few sizes a doubling.

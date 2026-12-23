@@ -66,8 +66,10 @@ inline uint64_t chunkSize(uint64_t bytes) {
 
 // Memory of no owner kept for reuse (gpu.h, "Release"): resident byte ranges and idle staging.
 namespace kept {
-// The size a resident byte range takes of the device and is charged: eight a doubling, at most 12.5% over, so that sizes
-// that differ from frame to frame find what was kept. Up to 2 KiB, where the steps are the alignment, its bytes aligned.
+// The size a resident byte range takes of the device: eight a doubling, at most 12.5% over, so that sizes that differ
+// from frame to frame find what was kept. Up to 2 KiB, where the steps are the alignment, its bytes aligned. The rounding
+// is no budget's: a range is charged its aligned bytes, since an owner adds up what it asked for and compares that with
+// the budget's limit, and a wait for room that its own rounding takes would never end.
 inline uint64_t sizeClass(uint64_t bytes) {
     const uint64_t b = alignUpSat(bytes);
     const uint64_t step = std::max<uint64_t>(kAlign, std::bit_floor(b) / 8);
