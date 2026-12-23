@@ -253,6 +253,14 @@ void drawn(const Given& g, const std::shared_ptr<const scene::OpenedScene>& scen
   auto device = gpu::Device::create(device_options, &why);
   require(device != nullptr, why);
   row.add("adapter", device->facts().adapter);
+  struct Says {
+    gpu::Device& d;
+    ~Says() {
+      for (const auto& i : d.errors(0).incidents)
+        std::cerr << "incident " << i.id << ' ' << gpu::incidentScopeName(i.scope) << ' ' << gpu::incidentDomainName(i.domain) << ' ' << i.codeName << ": " << i.text << std::endl;
+    }
+  } says{*device};
+
   auto workers = std::make_shared<source::SceneWorkers>(scene);
   const loop::EngineJob base = job_of(*device, g, *workers, passes, true);
 
@@ -316,6 +324,7 @@ void drawn(const Given& g, const std::shared_ptr<const scene::OpenedScene>& scen
       std::cerr << "the job did not end and settle\n";
       std::_Exit(2);
     }
+    if (engine.failure(id) != loop::Failure::None) for (const auto& i : device->errors(0).incidents) std::cerr << i.id << ' ' << i.codeName << ' ' << i.text << std::endl;
     require(engine.failure(id) == loop::Failure::None, engine.failureText(id));
     require(!device->errorCount(), "GPU errors");
     if (!measured) return;
