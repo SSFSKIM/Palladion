@@ -630,7 +630,7 @@ def _has_type(mob) -> bool:
 def _against(area, side, mob) -> np.ndarray:
     """The shift that puts `mob` against `side` of the area."""
     with placing(mob):
-        at = mob.get_critical_point(side)
+        at = np.array(mob.get_critical_point(side), dtype=float)
     return np.array([(area.x0 + area.x1 + side[0] * area.width) / 2 - at[0],
                      (area.y0 + area.y1 + side[1] * area.height) / 2 - at[1], 0.0])
 
@@ -819,6 +819,7 @@ def place(area, mob, align, breaks):
             misfit, nudge = _fit(area, _Drawing(mob, area, undo), site)
         else:
             misfit, nudge = _fit_picture(area, mob, undo, site)
+        by = _against(area, side, mob) + nudge
     except BaseException as e:
         for put_back in reversed(undo):
             put_back()
@@ -834,7 +835,7 @@ def place(area, mob, align, breaks):
             h = stack.pop()
             h._area_whole = whole
             stack += members_now(h)
-    mob.shift(_against(area, side, mob) + nudge)
+    mob.shift(by)
     if _live_numbers(mob):  # in from the edge its widest value would pass
         box = _kept_room(mob)
         edges = np.array([area.x0, area.y0, area.x1, area.y1])

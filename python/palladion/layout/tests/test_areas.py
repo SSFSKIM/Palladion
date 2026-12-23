@@ -709,3 +709,9 @@ def test_a_misfit_is_not_looked_for_once_it_is_gone():
     assert len(asked) == 2 * before + 1
     with pytest.raises(DiagnosticError, match="does not fit"):
         scene(copied).to_wire()
+
+
+def test_a_label_that_follows_something_outside_is_told_so_when_it_is_placed_alone():
+    dot = P.Dot()
+    with pytest.raises(ValueError, match=r"place\(Text 'here'\): it follows what the Path .* draws"):
+        page().area("math").place(P.Text("here").always.next_to(dot, P.DOWN))
