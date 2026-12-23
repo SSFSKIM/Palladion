@@ -102,8 +102,9 @@ def strip_build_outputs(d):
                 and not (d.get("_type") == "ScenePackage" and k in ("baked", "entities"))
                 and not (d.get("_type") == "ResourceEntry" and k == "hash")
                 and not (d.get("_type") == "PathResource" and k == "data")
-                # The build stores every default (one encoding); the SDK writes no blend mode, and no view group
-                # where the scene names none (package.fbs Composition.view_group).
+                # The build stores every default (one encoding); the SDK writes no blend mode, no view group
+                # where the scene names none (package.fbs Composition.view_group), and no look but another than film.
+                and not (d.get("_type") == "Composition" and k == "look" and v == 0)
                 and not (d.get("_type") == "Composition" and k == "view_group" and v == 0xFFFFFFFF)
                 and not (d.get("_type") == "Node" and k == "blend" and v == 0)}  # Normal, not written either
     if isinstance(d, list):
