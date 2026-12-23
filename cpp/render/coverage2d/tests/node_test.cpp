@@ -490,7 +490,7 @@ TEST(CoverageNode, AStepOfFewPointsIsTheCpusWhereTheFrameSaysSo) {
 
 TEST(CoverageNode, ABrokenPromiseIsNamed) {
   const auto reg = registry(Options{});
-  const auto judge = reg->members(kKind, kGroup)[0]->exec.judge;
+  const auto judge = reg->members(kKind, kGroup)[1]->exec.judge;
   std::array<uint32_t, K_WORDS> report{};
   const auto say = [&] {
     const std::span<const std::byte> bytes = std::as_bytes(std::span(report));

@@ -44,13 +44,14 @@ class KeptScenes {
     const double c = scale * std::cos(turn), s = scale * std::sin(turn);
     return mirrored ? scene::Affine2d{c, s, s, -c, x, y} : scene::Affine2d{c, s, -s, c, x, y};
   }
-  static std::shared_ptr<const scene::FrameDescription> frame(std::vector<scene::Draw2> draws, int width, int height, std::vector<scene::DrawGroup> groups = {}) {
+  static std::shared_ptr<const scene::FrameDescription> frame(std::vector<scene::Draw2> draws, int width, int height, std::vector<scene::DrawGroup> groups = {},
+                                                              std::optional<scene::Vec3> base = {}) {
     scene::DescriptionBuilder db;
     scene::View view;
     view.background = {.1f, .3f, .2f};
     view.frame_size = {float(width), float(height)};
     db.view(view);
-    db.overlay_step(std::move(draws), std::nullopt, std::nullopt, std::move(groups));
+    db.overlay_step(std::move(draws), std::nullopt, base, std::move(groups));
     return db.finish();
   }
 
@@ -95,6 +96,30 @@ class KeptScenes {
     }
     out.push_back({"kept, by the CPU", frame({layer(deep.content(60, 2, true, false), even(1, 0, false, 3.4, 1), 1, 1),
                                              layer(scene::make_picture_content(std::move(heap), {}), even(1, .1, false, 5.2, -3.3), 1, 2)}, 96, 64), 96, 64});
+    // Other draws between layers, as a film's figures between its ground and what stands before them: solids alone, any paint,
+    // light, and one that multiplies, under which no layer may lie; on a colour, and in a group of their own.
+    for (uint32_t i = 0; i < 12; ++i) {
+      KeptScenes film(90 + i);
+      std::vector<scene::Draw2> all;
+      std::vector<scene::DrawGroup> groups;
+      const auto put = [&](int n, uint32_t entity) {
+        for (int k = 0; k < n; ++k) all.push_back(layer(film.content(k || i % 3 == 1 ? 45 : 120, 2, i % 3 != 1, k), even(1, i % 4 == 3 ? .2 : 0, false, film.signed_(30), film.signed_(30)), 1, entity + uint32_t(k), i % 5 ? 1 : .6f));
+      };
+      put(2, 1);
+      const uint32_t first = uint32_t(all.size());
+      for (int k = 0; k < 5; ++k) {
+        scene::Draw2 d = film.paints_.draw(40, false);
+        if (i < 6) d.paint = scene::PaintKind::Solid, d.gradient = nullptr, d.color = {.2f * float(k), .4f, .7f, k % 2 ? .5f : 1}, d.opacity = 1;
+        if (i == 7 && k == 2) put(1, 30);
+        d.entity = 20 + uint32_t(k);
+        if (i == 8 || (i == 4 && k == 2)) d.blend = schema::BlendMode::Plus;
+        if (i == 9 && k == 1) d.blend = schema::BlendMode::Multiply;
+        all.push_back(d);
+      }
+      if (i % 4 == 2) groups.push_back({.first = first, .last = uint32_t(all.size()), .opacity = .7f});
+      if (i != 5) put(2, 40);
+      out.push_back({"kept, about others " + std::to_string(i), frame(std::move(all), 150, 100, std::move(groups), i % 3 == 1 ? std::optional(scene::Vec3{.9f, .8f, .6f}) : std::nullopt), 150, 100});
+    }
     // A hundred of them on one another, half of what they show of nothing.
     KeptScenes many(78);
     std::vector<scene::Draw2> all;
