@@ -61,6 +61,7 @@ std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&
     }
     auto view = out->layers.lay(content, to, 1, int(width), int(height), resources, cells);
     if (!view) continue;
+    if (!view->parts.empty()) out->contents.push_back(content);
     o.view = view;
     if (!view->parts.empty()) {
       const double kx = view->cells[0], ky = view->cells[1];

@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <iterator>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -226,12 +225,11 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   auto roots = roots_;
   roots.two_views = roots.two_views && !preset_->group(view3d::kShutter).empty() &&
                     view3d::shutter_draws(*description, settings.output_width, settings.output_height);
-  std::shared_ptr<const std::vector<coverage2d::StepLayers>> layers;  // null: no step reads any
-  std::vector<std::vector<graph::Params>> read;
+  std::shared_ptr<const coverage2d::FrameLayers> layers;  // null: no step reads any
+  std::vector<graph::LayeredStep> read;
   try {
     if (layers_) layers = coverage2d::frame_layers(*description, int(settings.output_width), int(settings.output_height), resources, layers_->cells());
-    if (layers)
-      for (const auto& step : *layers) std::ranges::transform(step.names, std::back_inserter(read.emplace_back()), coverage2d::layer_params);
+    if (layers) read = coverage2d::layered_steps(*layers);
   } catch (const std::exception& e) {
     return refuse(std::string("frame preparation failed: ") + e.what());
   }
@@ -289,9 +287,9 @@ std::shared_ptr<loop::Described> FrameMaker::make(
         }
       }
       if (node.kind->id == coverage2d::kLayerKind && !data.layers) {
-        std::vector<coverage2d::StepLayers> all = layers ? *layers : std::vector<coverage2d::StepLayers>{};
-        if (pictures) all.push_back(pictures->layers);
-        data.layers = coverage2d::LayerData::make(coverage2d::contents_of(all), layers_, paths_, soft_);
+        auto all = layers ? layers->contents : std::vector<std::shared_ptr<const scene::PictureContent>>{};
+        if (pictures) all.insert(all.end(), pictures->contents.begin(), pictures->contents.end());
+        data.layers = coverage2d::LayerData::make(std::move(all), layers_, paths_, soft_);
       }
       if (node.kind->id == coverage2d::kCardsKind) data.drawn = pictures->drawn;
       if (node.kind->id == graph::kExprSurface && !data.expressions)

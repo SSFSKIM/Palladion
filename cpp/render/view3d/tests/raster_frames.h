@@ -391,7 +391,7 @@ inline void build_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnap
     pictures = card_pictures(*desc, ask.width, ask.height, resources, layers->cells(), {}, {}, ask.cards == Ask::Cards::Pictures);
     ASSERT_TRUE(pictures);
     for (const auto& name : pictures->layers.names) kept.push_back(coverage2d::layer_params(name));
-    producers.layers = coverage2d::LayerData::make(coverage2d::contents_of({&pictures->layers, 1}), layers);
+    producers.layers = coverage2d::LayerData::make(pictures->contents, layers);
     producers.drawn = pictures->drawn;
   }
   const auto drawn = producers.drawn ? std::optional(producers.drawn->params()) : std::nullopt;

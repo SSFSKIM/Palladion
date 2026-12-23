@@ -37,7 +37,8 @@ struct CardPictures {
   std::vector<std::uint32_t> words;         // the places, one after another
   std::shared_ptr<const coverage2d::DrawnCards> drawn;  // those drawn for this frame alone, whose products follow the kept parts'; or null
   std::size_t products() const { return layers.names.size() + (drawn ? drawn->cards().size() : 0); }
-  coverage2d::StepLayers layers;            // the names, in the order of the view's list of pictures, and the contents
+  coverage2d::StepLayers layers;            // the names, in the order of the view's list of pictures
+  std::vector<std::shared_ptr<const scene::PictureContent>> contents;  // that they are parts of
   std::uint64_t tiles = 0;                  // of all that is shown
   std::vector<bool> pictured;               // by the scene's cards
   bool has(std::uint32_t card) const { return pictured.at(card); }

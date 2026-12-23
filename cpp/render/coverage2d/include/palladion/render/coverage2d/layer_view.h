@@ -61,43 +61,55 @@ class LayerCells {
   std::unique_ptr<Impl> impl_;
 };
 
-// The kept layers of a step that lie under all of its other draws, and those over all of them: the overlay is a pixel's
-// sum of them, from the front, about the one colour that the others leave there, drawn as a step of their own (`rest`). So
-// they are in no tile's list, and where the others are opaque, or show nothing, that is known of a tile at once. A layer
-// among the others is one of them; and so are those under them where one blends by what lies below it: by any mode but
-// the normal one and plus, which take one factor of all that is below. A pixel's overlay is so rounded to halves once more.
-struct LayerStack {
-  std::vector<Paint> paints;  // the layers', the front one last
-  std::vector<PlacedPicture> pictures;
-  std::optional<C4> base;  // under them, and so not under the others
-  uint32_t under = 0;      // how many of the layers lie under the others
-  bool drawn = false;      // whether there are any others
-  bool turned = false;     // whether a layer is
-  std::shared_ptr<const scene::OverlayStep> rest;
-  std::vector<uint32_t> words;  // as the kernel reads it (coverage2d_stack.slang): the layers' rows, the base's, their places
-};
-// Lays them over and under what `rest` shows.
-void lay(const LayerStack& stack, int width, int height, Overlay& out);
-
 // The layers that a step reads: `names`, in the order of its node's inputs, are the parts that its frame can see, once
 // each. A draw without a view is drawn on the frame's own pixels.
 struct StepLayers {
   std::vector<LayerName> names;
-  std::vector<std::shared_ptr<const scene::PictureContent>> contents;  // once each
   std::vector<std::pair<const scene::Draw2*, std::shared_ptr<const LayerView>>> views;
-  std::shared_ptr<const LayerStack> stack;  // null: the step has none that lie so
   std::shared_ptr<const LayerView> of(const scene::Draw2&) const;
   // The view of a content that `m` takes to pixels, and its parts among the names; `rest`: layer_cells. Null: the map is
   // none that a layer is read through.
   std::shared_ptr<const LayerView> lay(const std::shared_ptr<const scene::PictureContent>& content, const std::array<double, 6>& m, double rest,
                                        int width, int height, const CpuResources& resources, const std::shared_ptr<LayerCells>& cells);
 };
-// A function of the package, the frame and its size alone. `cells` and what `resources` captures must outlive the views.
-StepLayers step_layers(const scene::FrameDescription& frame, size_t step, int width, int height, const CpuResources& resources,
-                       const std::shared_ptr<LayerCells>& cells);
-// Of every step; null: none reads a layer. And their contents, once each.
-std::shared_ptr<const std::vector<StepLayers>> frame_layers(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources,
-                                                            const std::shared_ptr<LayerCells>& cells);
-std::vector<std::shared_ptr<const scene::PictureContent>> contents_of(std::span<const StepLayers> steps);
+
+// A step with kept layers is cut into runs of its other draws, from the back, each a step of its own that is drawn as any
+// other is, and the layers under, between and over them. Its overlay is a pixel's sum of the layers and of what each run
+// shows there, from the front. So the layers are in no tile's list; what a tile's run shows nowhere, or everywhere, is
+// known at once; and a run that stays as it is keeps its name, however the layers move.
+// Where a draw blends by what lies below it (by any mode but the normal one and plus, which take one factor of all that is
+// below) it is one run with everything below, whose layers are among its draws. There are at most kMostRuns: past that the
+// lowest are one, as there. A pixel's overlay is rounded to halves once more for its runs.
+inline constexpr uint32_t kMostRuns = 4;
+struct LayerStack {
+  std::vector<Paint> paints;  // the layers', the front one last
+  std::vector<PlacedPicture> pictures;
+  std::optional<C4> base;       // under all, and so not under the runs; null: the lowest run has it, or there is none
+  bool turned = false;          // whether a layer is
+  std::vector<uint32_t> under;  // by run, the lowest first: how many of the layers lie under it
+  std::vector<uint32_t> words;  // as the kernel reads it (coverage2d_stack.slang): the layers' rows, the base's, their places
+};
+// What they show, from what each run does.
+Overlay lay(const LayerStack& stack, std::span<const Overlay* const> runs, int width, int height);
+
+struct FrameLayers {
+  // The frame, but that in place of a step that is cut it has its runs; and by step of it, the layers that it reads.
+  std::shared_ptr<const scene::FrameDescription> drawn;
+  std::vector<StepLayers> read;
+  // By step of the frame itself: which steps of `drawn` it is, from `first` on, and what they are laid with, whose layers
+  // are `laid`; null: it is that one step.
+  struct Step {
+    uint32_t first = 0, runs = 0;
+    std::shared_ptr<const LayerStack> stack;
+    StepLayers laid;
+  };
+  std::vector<Step> steps;
+  std::vector<std::shared_ptr<const scene::PictureContent>> contents;  // of all the layers, once each
+  size_t parts() const;                                                // that its nodes read, those of two counted twice
+};
+// A function of the package, the frame and its size alone; null: no step reads a layer. `cells` and what `resources`
+// captures must outlive the views. `cut`: off for the tests, every layer is a draw among a step's others.
+std::shared_ptr<const FrameLayers> frame_layers(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources,
+                                                const std::shared_ptr<LayerCells>& cells, bool cut = true);
 
 }  // namespace palladion::render::coverage2d

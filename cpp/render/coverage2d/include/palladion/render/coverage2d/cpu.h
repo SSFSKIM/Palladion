@@ -38,7 +38,6 @@ struct TileCounts {
 static_assert(sizeof(TileCounts) == 16);
 
 struct StepLayers;  // layer_view.h
-struct LayerStack;
 
 class CpuStep {
  public:
@@ -61,7 +60,7 @@ class CpuStep {
   // One copy in cpu, from the result retained in sizes. A zero-byte
   // stream may have a nonempty sentinel, which remains untouched.
   void copy_to(std::span<std::byte> index, std::span<std::byte> words, std::span<std::byte> paint) const;
-  Overlay finish() const;  // with the kept layers that lie over and under all that was drawn (LayerStack)
+  Overlay finish() const;
 
  private:
   friend class CpuExecutor;
@@ -78,7 +77,6 @@ class CpuStep {
   std::optional<C4> base_;
   GroupTable groups_;
   std::unique_ptr<TileCounts[]> counts_;
-  std::shared_ptr<const LayerStack> stack_;
 };
 
 // One stream's reuse, shared by its workers. Holds one finished step, the
@@ -150,7 +148,7 @@ struct CpuProfile {
 class SoftStore;    // soft.h
 
 // Workers can outlive a render, so the render's stores come with its frames. Without a store of blurred pictures a frame
-// that has them makes its own. `layers`: by step, where kept ones are read (step_layers).
+// that has them makes its own. `layers`: by step, where kept ones are read (FrameLayers::read).
 class CpuFrame {
  public:
   CpuFrame(std::shared_ptr<const scene::FrameDescription>, int width, int height, CpuResources resources = {},

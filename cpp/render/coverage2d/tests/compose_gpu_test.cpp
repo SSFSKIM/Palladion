@@ -479,7 +479,7 @@ TEST(CoverageCompose, TheKernelsLoopAsOftenAsThePassWasPriced) {
   const auto one = [&](const Input& in) {
     bench.frame(in, [&](const NodeFrame& f, const graph::Instance& instance, const Pixels& got) {
       compare(in.name, got, finished(f), diff);
-      if (in.steps != 1) return;  // which slot is which step's is not known here
+      if (in.steps != 1 || f.data->cut(in.frame->overlay[0]->hash)) return;  // which slot is which step's or run's is not known here
       ASSERT_EQ(got.found.size(), 1u) << in.name;
       const StepData& s = *f.data->find(in.frame->overlay[0]->hash);
       std::map<std::string, graph::Count> counts;

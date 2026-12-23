@@ -49,7 +49,7 @@ inline graph::Implementation member(const char* id) {
   i.kind = kKind;
   i.id = id;
   i.group = kGroup;
-  i.forms = {regions::kOverlayTiled, graph::kIds, {{kLayerForm}}};
+  i.forms = {regions::kOverlayTiled, graph::kIds, {{kLayerForm}, {regions::kOverlayTiled}}};
   i.exec.outputs = [](const graph::SizeContext& c) {
     return std::vector<std::vector<uint64_t>>{
         {regions::overlay_pixel_bytes(c.width, c.height), regions::overlay_tile_bytes(c.width, c.height)}, {}};
@@ -57,24 +57,17 @@ inline graph::Implementation member(const char* id) {
   return i;
 }
 
-// The pass that composites a step reads its kept layers, whose addresses are in the pass's table (PassTemplate::table), the
-// last slot.
+// A pass that reads its node's runs and kept layers finds their addresses in its table (PassTemplate::table), the last slot:
+// two of each run, its pixels and its tiles, then the layers'. `read_products` adds the slot and the uses.
 uint32_t layers_of(const graph::NodeShape&);
-void read_layers(graph::Fragment&, graph::PassTemplate&, uint32_t layers);
-uint64_t layer_table_bytes(size_t layers);
-uint64_t write_layer_table(const graph::RecordContext&, const gpu::PassEncoder&);  // its address; 0: the pass has none
+void read_products(graph::Fragment&, graph::PassTemplate&, uint32_t runs, uint32_t layers);
+uint64_t product_table_bytes(size_t runs, size_t layers);
+uint64_t write_products(const graph::RecordContext&, const gpu::PassEncoder&);  // its address; 0: the pass has none
 
 // `folds`: the one for steps with groups or paints, else for steps of solid draws.
 graph::Implementation front_member(const Options&, bool folds);
-// The kept layers under and over all else of a step (stack.cpp). A member of their own for a step of nothing else; for the
-// others the last pass, its kernels and two slots after all of theirs, there where the step reads any kept layer.
+// The member for a step that is cut into runs and the kept layers about them (stack.cpp).
 graph::Implementation stack_member();
-void add_stack(graph::Fragment&, const graph::NodeShape&);
-void stack_kernels(graph::Implementation&);
-void stack_sizes(const graph::SizeContext&, graph::Sizes&);
-std::vector<graph::Count> stack_counts(const LayerStack*, uint32_t width, uint32_t height);
-void write_stack(const graph::CpuContext&);
-void record_stack(graph::RecordContext&);
 // What the front passes work on.
 std::vector<graph::Count> front_counts(const bin::Upload&);
 // The same of engine.layer2d.
