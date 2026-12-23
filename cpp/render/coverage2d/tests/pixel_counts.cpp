@@ -1,11 +1,14 @@
 // What the compose kernels do for each pixel of a step, counted on its records: FILE.wire or FILE.draws, at 1080p and 4K.
+// And how many tiles without an edge are smooth enough to be painted at every second or fourth pixel, and straight between.
 // By list (edged, few, many; streams.h), and in each the simple and the complex pixels: how many pixels there are, and
 // for one of them on average
 //   walked    the entries of its tile's record
 //   drawn     the draws that reach it, which are painted, and of these those by kind of paint
 //   shown     of those, what is left after the last one at the bottom level, or at its own, that hides all before it
 //   groups    levels begun, and of these those in which nothing reaches the pixel (`idle`)
+#include <algorithm>
 #include <bit>
+#include <cmath>
 #include <cstdio>
 #include <stdexcept>
 #include <string>
@@ -32,16 +35,36 @@ void count(const std::string& name, const std::shared_ptr<const scene::FrameDesc
   const TileLists lists = tile_lists(step);
   std::vector<uint32_t> table(stream_bytes(lists, step).paints / 4), words(stream_bytes(lists, step).words / 4), tiles(stream_bytes(lists, step).tiles / 4);
   write_streams(lists, step, std::as_writable_bytes(std::span(tiles)), std::as_writable_bytes(std::span(words)), std::as_writable_bytes(std::span(table)));
+  const Cells cells = cells_of(step.view(), step.paints(), {true, false, 0});
+  const auto apart = [&](uint32_t tile, uint32_t every) {  // the most that a pixel of the tile is off, of 65535
+    const uint32_t tx = (uint32_t(w) + 15) / 16, x0 = tile % tx * 16, y0 = tile / tx * 16;
+    const uint32_t nx = std::min(16u, uint32_t(w) - x0), ny = std::min(16u, uint32_t(h) - y0);
+    float most = 0;
+    for (uint32_t c = 0; c < 3; ++c)
+      for (uint32_t y = 0; y < ny; ++y)
+        for (uint32_t x = 0; x < nx; ++x) {
+          const uint32_t xa = x / every * every, ya = y / every * every, xb = std::min(xa + every, nx - 1), yb = std::min(ya + every, ny - 1);
+          const float u = xb > xa ? float(x - xa) / float(xb - xa) : 0, v = yb > ya ? float(y - ya) / float(yb - ya) : 0;
+          const auto at = [&](uint32_t i, uint32_t j) { return float(cells.at(x0 + i, y0 + j, c)); };
+          const float mean = (1 - v) * ((1 - u) * at(xa, ya) + u * at(xb, ya)) + v * ((1 - u) * at(xa, yb) + u * at(xb, yb));
+          most = std::max(most, std::fabs(mean - at(x, y)));
+        }
+    return most;
+  };
   std::printf("%s %dx%d: empty %u, flat %u\n", name.c_str(), w, h, lists.empty.count, lists.flat.count);
   for (const auto& [label, list] : {std::pair{"edged", lists.edged}, {"few", lists.few}, {"many", lists.many}}) {
     Count of[2];
-    uint64_t covered = 0;
+    uint64_t covered = 0, smooth[2][2]{};
     for (uint32_t t = 0; t < list.count; ++t) {
       const uint32_t* r = words.data() + tiles[list.first + 2 * t + 1];
       const uint32_t n = r[0], first = r[1] & 1 ? 10 : 2;
       bool any = false, complex_tile = false;
       for (uint32_t j = 0; j < n; ++j) any |= r[first + j] >> 31 && r[first + j] >> 30 != 3;
       covered += !any;
+      for (uint32_t k : {0, 1}) {
+        const float off = any ? 1e9f : apart(tiles[list.first + 2 * t], 2 << k);
+        smooth[k][0] += off <= 65535.f / 4092, smooth[k][1] += off <= 65535.f / 1023;
+      }
       for (uint32_t q = 0; q < 256; ++q) {
         const uint32_t pair = q >> 5, bit = q & 31;
         const bool complex = r[1] & 1 && r[2 + pair] >> bit & 1;
@@ -90,6 +113,8 @@ void count(const std::string& name, const std::shared_ptr<const scene::FrameDesc
       }
       ++of[0].tiles, of[1].tiles += complex_tile;
     }
+    std::printf("  %-6s tiles %u, without an edge %llu; smooth at 2 pixels %llu, at 4 %llu; to a step of ten bits, not a quarter of one, %llu and %llu\n", label, list.count,
+                (unsigned long long)covered, (unsigned long long)smooth[0][0], (unsigned long long)smooth[1][0], (unsigned long long)smooth[0][1], (unsigned long long)smooth[1][1]);
     for (int k : {0, 1}) {
       const Count& c = of[k];
       if (!c.pixels) continue;
