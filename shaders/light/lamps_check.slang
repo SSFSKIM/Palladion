@@ -16,7 +16,7 @@ struct Case {
 struct Result {
     float4 diffuse;   // w: the share of the half-sphere round the normal that a rectangle fills
     float4 mirrored;  // w: the share of the lobe it fills
-    float4 total;     // csTotal alone: emission, a constant environment and the lamp; and csToday, the same by today's
+    float4 total;     // of csLamps: widthInPixel and the width it was given. Of csTotal: emission, a constant environment and the lamp; and csToday, the same by today's
     float4 bounces;   // manyBounces; w: Lobe.whole
 };
 struct CasePush {
@@ -56,7 +56,9 @@ void csLamps(uint3 t : SV_DispatchThreadID) {
         r.mirrored.w = fluxAbove(a, b, d, float3(a.z, b.z, d.z), float3(0.0, 0.0, 1.0)).z;
     }
 
-    r.total = float4(0.0);
+    // The lamp's two axes stand for a change of the normal here; a test of it states an even lamp.
+    const Footprint f = { float3(0.0), float3(0.0), c.lamp.x, c.lamp.y };
+    r.total = float4(widthInPixel(s.width, f), s.width, 0.0, 0.0);
     gCases.results[t.x] = r;
 }
 
@@ -133,7 +135,7 @@ struct PicturePush {
     uint ballCount;
     uint lampCount;
     uint samples;    // 0: lamps.slang. Else rays a pixel and lamp, summed by brute force
-    uint floorIsMetal;
+    uint floor;      // 0 matte, 1 metal, 2 dark and glossy
 };
 [[vk::push_constant]] ConstantBuffer<PicturePush> gPicture;
 
@@ -188,11 +190,11 @@ bool seen(float3 eye, float3 way, out Scattering s) {
         near = -eye.z / way.z;
         n = float3(0.0, 0.0, 1.0);
         const float2 p = eye.xy + way.xy * near;
-        base = gPicture.floorIsMetal != 0u ? float3(0.9) : float3(0.32);
-        metal = gPicture.floorIsMetal != 0u ? 1.0 : 0.0;
-        rough = p.x < 0.0 ? 0.12 : 0.35;
+        base = gPicture.floor == 1u ? float3(0.9) : gPicture.floor == 2u ? float3(0.05) : float3(0.32);
+        metal = gPicture.floor == 1u ? 1.0 : 0.0;
+        rough = gPicture.floor == 2u ? (p.x < 0.0 ? 0.1 : 0.2) : p.x < 0.0 ? 0.12 : 0.35;
     }
-    if (near > 40.0) return false;
+    if (near > 400.0) return false;
     s = metalRough(base, metal, rough, float3(0.0), eye + way * near, n, -way);
     return true;
 }
@@ -242,6 +244,36 @@ float3 rectangleByRays(Scattering s, Lamp lamp, inout uint state) {
     return sum / float(half) * lamp.light;
 }
 
+// A sun the same way: half of the rays to points of its disc.
+float3 sunByRays(Scattering s, Lamp lamp, inout uint state) {
+    const float chord2 = lamp.size * lamp.size, a2 = s.width * s.width;
+    const float byDisc = 1.0 / (kLampPi * chord2);  // the cap's solid angle
+    const float3 n = s.normal, l0 = lamp.at;
+    const float3 t = normalize(abs(n.x) < 0.7 ? cross(n, float3(1, 0, 0)) : cross(n, float3(0, 1, 0))), b = cross(n, t);
+    const float3 p = normalize(abs(l0.x) < 0.7 ? cross(l0, float3(1, 0, 0)) : cross(l0, float3(0, 1, 0))), q = cross(l0, p);
+    float3 sum = 0.0;
+    const uint half = gPicture.samples / 2u;
+    for (uint i = 0; i < 2u * half; ++i) {
+        const float u = draw(state), turn = 2.0 * kLampPi * draw(state);
+        float3 l;
+        if (i < half) {
+            const float down = 0.5 * chord2 * u, sine = sqrt(down * (2.0 - down));
+            l = l0 * (1.0 - down) + p * (sine * cos(turn)) + q * (sine * sin(turn));
+        } else {
+            const float t2 = a2 * u / (1.0 - u), cosine = 1.0 / sqrt(1.0 + t2), sine = sqrt(t2) * cosine;
+            const float3 h = t * (sine * cos(turn)) + b * (sine * sin(turn)) + n * cosine;
+            l = 2.0 * dot(s.toEye, h) * h - s.toEye;
+            const float3 off = l - l0;
+            if (dot(off, off) > chord2) continue;
+        }
+        if (dot(n, l) <= 0.0) continue;
+        const float3 h = normalize(s.toEye + l);
+        const float nh = saturate(dot(n, h));
+        sum += scattered(s, l) / (byDisc + ggxHeight(nh, s.width) * nh / (4.0 * max(dot(s.toEye, h), 1e-6)));
+    }
+    return sum / float(half) * byDisc * lamp.light;
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csPicture(uint3 id : SV_DispatchThreadID) {
@@ -262,7 +294,9 @@ void csPicture(uint3 id : SV_DispatchThreadID) {
         const Lobe lobe = lobeOf(s, table);
         for (uint j = 0; j < gPicture.lampCount; ++j) {
             const Lamp lamp = gPicture.lamps[j];
-            sum += gPicture.samples == 0u ? lampLight<1u << kLampRectangle>(s, lobe, lamp).total() : rectangleByRays(s, lamp, state);
+            sum += gPicture.samples == 0u ? lampLight<1u << kLampRectangle | 1u << kLampSun>(s, lobe, lamp).total()
+                   : lamp.kind == kLampSun  ? sunByRays(s, lamp, state)
+                                            : rectangleByRays(s, lamp, state);
         }
     }
     gPicture.pixels[pixel.y * gPicture.extent.x + pixel.x] = float4(sum * 0.25, 1.0);

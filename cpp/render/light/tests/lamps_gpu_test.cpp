@@ -7,8 +7,10 @@
 #include <cstring>
 #include <fstream>
 #include <functional>
+#include <limits>
 #include <random>
 #include <string>
+#include <utility>
 
 #include "palladion/gpu/testkit.h"
 #include "palladion/render/light/lamps.h"
@@ -372,40 +374,115 @@ TEST_F(LampsGpu, ARectangleInGgxAgainstBruteForce) {
   }
 }
 
+// A lamp that stands on the plane of the surface, or on a corner in it: an edge lies on the horizon but for rounding.
+TEST_F(LampsGpu, ALampThatStandsOnTheFloor) {
+  Random r;
+  std::vector<Case> cases;
+  std::vector<double> want;
+  Case known;
+  known.base = {1, 1, 1};
+  known.lamp.kind = kRectangle, known.lamp.flags = kTwoSided, known.lamp.light = {1, 1, 1};
+  known.lamp.at = {1.2048056f, .62908673f, 1.4999999f}, known.lamp.x = {-1, 0, 0}, known.lamp.y = {0, 0, 1.5f};
+  cases.push_back(known);
+  for (int i = 0; i < 12000; ++i) {
+    auto s = setup(r, .7, r.in(0, 1), 0);
+    V n = s.s.n, t = ref::unit(ref::cross(n, r.way()));
+    if (i % 3 == 0) {  // square to the world: heights that are exact, or one rounding off
+      s.c.position = {}, s.c.normal = {0, 0, 1}, s.c.eye = {.6f, 0, .8f};
+      n = {0, 0, 1}, t = {1, 0, 0};
+    }
+    const V b = ref::cross(n, t);
+    const double w = r.in(.1, 3), h = r.in(.05, 3);
+    ref::Rectangle q{t * r.in(-4, 4) + b * r.in(-4, 4) + n * h, t * w, n * h, true};
+    if (i % 3 == 1) {  // on a corner
+      const double turn = r.in(.1, 1.4), c = std::cos(turn), k = std::sin(turn);
+      q.x = (t * c + n * k) * w, q.y = (n * c - t * k) * h;
+      q.c = t * r.in(-4, 4) + b * r.in(-4, 4) + n * (w * k + h * c);
+    }
+    s.c.lamp = record(s.c, q);
+    cases.push_back(s.c);
+  }
+  for (const Case& c : cases) {
+    const auto q = rounded(c);
+    want.push_back(std::abs(ref::share(ref::unit(twice(c.normal)), q)));
+  }
+  EXPECT_NEAR(want[0], .137, .001);
+  const auto got = run(cases);
+  Errors e;
+  for (std::size_t i = 0; i < got.size(); ++i) {
+    // The share itself is signed by the lamp's side; the light is not.
+    e.add(std::abs(got[i].diffuse[3]) - want[i]);
+    EXPECT_GE(got[i].mirrored[0], 0);
+  }
+  std::printf("[lamps] %zu lamps standing on the floor: share rms %.2g, most %.2g\n", got.size(), e.rms(), e.most);
+  EXPECT_LT(e.most, 3e-5);
+}
+
+// A lamp of which a little shows above the surface's plane, seen in it.
+TEST_F(LampsGpu, ALampThatSetsKeepsItsEdge) {
+  std::vector<Case> cases;
+  std::vector<double> want;
+  const std::vector<double> roughs{0, .1, .2, .4, .8}, shows{.4, .1, .05, .02, .001};
+  for (double rough : roughs)
+    for (double show : shows) {
+      Case c;
+      c.metal = 1, c.roughness = float(rough);
+      const V to = ref::unit({4, 0, show / 2});
+      c.eye = single(V{-to.x, 0, to.z} * 3);
+      c.lamp = record(c, {{4, 0, show - 1}, {0, -1, 0}, {0, 0, 1}, true});
+      ref::Surface s{{0, 0, 1}, ref::unit(twice(c.eye)), std::max(double(c.roughness) * c.roughness, .002), 1, 0};
+      const auto q = rounded(c);
+      cases.push_back(c);
+      want.push_back(ref::mirrored(s, 1000, [&](V w) { return q.holds(w) ? 1. : 0.; }));
+    }
+  const auto got = run(cases);
+  for (std::size_t k = 0; k < cases.size(); ++k) {
+    std::printf("[lamps] %.3f m of a lamp shows, roughness %.1f: %.4f, by brute force %.4f\n", shows[k % shows.size()],
+                roughs[k / shows.size()], got[k].mirrored[0], want[k]);
+    if (roughs[k / shows.size()] == 0 && shows[k % shows.size()] >= .05) EXPECT_NEAR(got[k].mirrored[0], want[k], .03);
+    if (shows[k % shows.size()] == .001) EXPECT_LT(got[k].mirrored[0], .02);
+  }
+}
+
 TEST_F(LampsGpu, ASunHasItsWidth) {
   Random r;
   std::vector<Case> cases;
   std::vector<double> want;
   std::vector<double> peak;
   constexpr int each = 24;
-  // Summed over whichever is the wider, the highlight's slopes or the disc: the other is a point between its samples.
-  auto highlight = [](const ref::Surface& s, V l, double angle, int n) {
-    if (s.a > angle) return ref::under_disc(s, l, angle, n).mirrored;
-    const double low = std::cos(angle / 2);
-    return ref::mirrored(s, n, [&](V w) { return ref::dot(w, l) >= low ? 1 / (2 * ref::pi * (1 - low)) : 0.; });
-  };
-  const std::vector<double> angles{.0093, .05, .2}, roughs{0, .1, .2, .4, .8};
+  const std::vector<double> angles{.0093, .05, .2}, roughs{0, .1, .2, .4, .8}, views{0, .1, .05, .02};
   for (double angle : angles)
-    for (double rough : roughs)
-      for (int i = 0; i < each; ++i) {
-        auto s = setup(r, r.in(.25, 1), rough, 1);
-        const V m = s.s.n * (2 * ref::dot(s.s.n, s.s.v)) - s.s.v;
-        // In the highlight and round it.
-        const V l = ref::unit(m + r.way() * (1.5 * r.in(0, 1) * (s.s.a + angle / 2)));
-        s.c.lamp = directional(single(l), {1, 1, 1}, 1, angle, 1);
-        cases.push_back(s.c);
-        want.push_back(highlight(s.s, twice(s.c.lamp.at), angle, 300));
-        peak.push_back(highlight(s.s, m, angle, 120));
-      }
+    for (double view : views)
+      for (double rough : roughs)
+        for (int i = 0; i < each; ++i) {
+          const double nv = view > 0 ? view : r.in(.25, 1);
+          auto s = setup(r, nv, rough, 1);
+          const V m = s.s.n * (2 * ref::dot(s.s.n, s.s.v)) - s.s.v;
+          // In the highlight and round it; a third within the disc's width of the horizon.
+          V l = ref::unit(m + r.way() * (1.5 * r.in(0, 1) * (s.s.a + angle / 2)));
+          if (i % 3 == 2 && view > 0) {
+            const V away = ref::unit(m - s.s.n * ref::dot(m, s.s.n) + ref::cross(s.s.n, m) * (r.in(-1, 1) * angle));
+            const double up = r.in(-.95, 1) * angle / 2;
+            l = away * std::cos(up) + s.s.n * std::sin(up);
+          }
+          s.c.lamp = directional(single(l), {1, 1, 1}, 1, angle, 1);
+          cases.push_back(s.c);
+          want.push_back(ref::under_disc(s.s, ref::unit(twice(s.c.lamp.at)), angle, 250));
+          peak.push_back(std::max(ref::under_disc(s.s, m, angle, 100), want.back()));
+        }
   const auto got = run(cases);
   std::size_t j = 0;
   for (double angle : angles)
-    for (double rough : roughs) {
-      Errors e;
-      for (int i = 0; i < each; ++i, ++j) e.add((got[j].mirrored[0] - want[j]) / peak[j]);
-      std::printf("[lamps] a sun %.4f wide, roughness %.1f: highlight rms %.3f, most %.3f of its middle\n", angle, rough, e.rms(), e.most);
-      EXPECT_LT(e.rms(), .07);
-    }
+    for (double view : views)
+      for (double rough : roughs) {
+        Errors e;
+        for (int i = 0; i < each; ++i, ++j) e.add((got[j].mirrored[0] - want[j]) / peak[j]);
+        std::printf("[lamps] a sun %.4f wide, nv %s, roughness %.1f: highlight rms %.4f, most %.4f of its middle\n", angle,
+                    view > 0 ? std::to_string(view).substr(0, 4).c_str() : "0.25 to 1", rough, e.rms(), e.most);
+        // The real sun is right everywhere. A disc many times wider that the horizon cuts is not (lamps.slang says where).
+        const double bound = angle < .01 ? .03 : angle < .1 ? (view == .02 ? .3 : .06) : view == 0 ? .06 : view == .1 ? .25 : 1.05;
+        EXPECT_LT(e.most, bound);
+      }
   // Rough enough, it is the direction's highlight.
   cases.clear();
   for (int i = 0; i < 400; ++i) {
@@ -423,6 +500,65 @@ TEST_F(LampsGpu, ASunHasItsWidth) {
     same.add(b / a - 1);
   }
   EXPECT_LT(same.most, 2e-3);
+}
+
+// What a perfect mirror, polished or rough, sends to one eye of suns summed over the whole sky: never more than all.
+TEST_F(LampsGpu, NoSunMakesLight) {
+  constexpr int up = 90, round = 45;
+  for (double angle : {.0093, .05, .2})
+    for (double rough : {0., .1, .3})
+      for (double nv : {.5, .1, .05, .02, .005}) {
+        Case c;
+        c.metal = 1, c.roughness = float(rough);
+        c.eye = single({std::sqrt(1 - nv * nv), 0, nv});
+        const double a = std::max(rough * rough, .002);
+        // Steps that grow away from the mirror direction.
+        auto place = [](double t, double fine, double most, int n) {
+          const double k = std::asinh(most / fine);
+          return std::pair{fine * std::sinh(t * k), fine * std::cosh(t * k) * k * 2 / n};
+        };
+        std::vector<Case> cases;
+        std::vector<double> weight;
+        for (int i = 0; i < up; ++i)
+          for (int j = 0; j < round; ++j) {
+            const auto [rise, dr] = place((i + .5) / up * 2 - 1, a + angle / 2, ref::pi / 2, up);
+            const auto [turn, dt] = place((j + .5) / round, std::max(2 * a * std::max(nv, a), 1e-4) + angle / 2, ref::pi, 2 * round);
+            const double e = std::asin(nv) + rise;
+            if (e < -angle / 2 || e > ref::pi / 2) continue;
+            c.lamp = directional(single({-std::cos(e) * std::cos(turn), std::cos(e) * std::sin(turn), std::sin(e)}), {1, 1, 1}, 1, angle, 1);
+            cases.push_back(c);
+            weight.push_back(2 * dr * dt * std::cos(e));
+          }
+        const auto got = run(cases);
+        double sum = 0;
+        for (std::size_t i = 0; i < got.size(); ++i) sum += got[i].mirrored[0] * weight[i];
+        std::printf("[lamps] suns %.4f wide all over the sky, roughness %.1f, nv %.3f: %.4f comes back\n", angle, rough, nv, sum);
+        EXPECT_LT(sum, 1.015);
+        if (angle < .01) EXPECT_GT(sum, .85);
+      }
+}
+
+TEST_F(LampsGpu, AWidthTakesInTheNormalsOfItsPixel) {
+  const float nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();
+  const std::vector<std::pair<Vec3, Vec3>> bends{{{}, {}}, {{nan, 0, 0}, {}}, {{}, {0, nan, nan}}, {{.02f, .01f, 0}, {0, .03f, 0}},
+                                                 {{2, 0, 0}, {0, 2, 0}}, {{inf, 0, 0}, {}}};
+  std::vector<Case> cases;
+  for (float rough : {0.f, .1f, .37f, .9f, 1.f})
+    for (const auto& [x, y] : bends) {
+      Case c;
+      c.roughness = rough;
+      c.lamp = even({1, 1, 1}, 1);
+      c.lamp.x = x, c.lamp.y = y;
+      cases.push_back(c);
+    }
+  const auto got = run(cases);
+  for (std::size_t i = 0; i < cases.size(); ++i) {
+    const float wide = got[i].total[0], was = got[i].total[1];
+    const std::size_t k = i % bends.size();
+    if (k < 3) EXPECT_EQ(std::bit_cast<U>(wide), std::bit_cast<U>(was)) << i;  // flat, or not a number: as it was
+    const double spread = k == 3 ? (.02 * .02 + .01 * .01 + .03 * .03) / ref::pi : .18;
+    if (k >= 3) EXPECT_NEAR(wide, std::sqrt(std::min(double(was) * was + spread, 1.)), 1e-6) << i;
+  }
 }
 
 TEST_F(LampsGpu, ASkyByHeight) {
@@ -510,6 +646,19 @@ TEST_F(LampsGpu, UnitsAreTrue) {
     EXPECT_NEAR(got[i].mirrored[0] / (a.mirrored * lux * e), 1, i == 2 ? .15 : 2e-3) << i;
   }
 
+  // A ball without a radius is a point: the same light, and none, not a fault, from behind, level or on the spot.
+  cases.assign(5, c);
+  cases[0].lamp = light::sphere({0, 0, 5}, 0, white, lux * 4 * ref::pi * 25, e);
+  cases[1].lamp = light::sphere({0, 0, -5}, 0, white, lux, e);
+  cases[2].lamp = light::sphere({5, 0, 0}, 0, white, lux, e);
+  cases[3].lamp = light::sphere({0, 0, 0}, 0, white, 0, e);
+  cases[4].lamp = light::sphere({0, 0, -5}, .02, white, lux, e);
+  const auto points = run(cases);
+  EXPECT_NEAR(points[0].diffuse[0] / (a.diffuse * lux * e), 1, 2e-3);
+  EXPECT_NEAR(points[0].mirrored[0] / (a.mirrored * lux * e), 1, 2e-3);
+  for (int i : {1, 2, 4}) EXPECT_LT(points[i].diffuse[0] + points[i].mirrored[0], 1e-5) << i;
+  for (const auto& p : points) EXPECT_TRUE(std::isfinite(p.diffuse[0]) && std::isfinite(p.mirrored[0]));
+
   // Records: a place that scales makes a larger lamp of the same power, one that mirrors shines the same way, and two
   // sides share the lumens.
   Matrix twice_as_wide = place, mirrored = place;
@@ -545,19 +694,20 @@ struct Ball {
 };
 static_assert(sizeof(Ball) == 48);
 
-std::array<LampRecord, 3> softboxes() {
-  // A large one overhead behind, a tall one left, a low strip right that the floor's horizon cuts from below.
-  auto facing = [](V at, V to, double w, double h, Vec3 colour, double lumens) {
-    const V z = ref::unit(at - to), x = ref::unit(ref::cross({0, 0, 1}, z)), y = ref::cross(z, x);
+LampRecord facing(V at, V to, double w, double h, Vec3 colour, double lumens) {
+  const V z = ref::unit(at - to), x = ref::unit(ref::cross({0, 0, 1}, z)), y = ref::cross(z, x);
     const Matrix m{float(x.x), float(x.y), float(x.z), 0, float(y.x), float(y.y), float(y.z), 0,
                    float(z.x), float(z.y), float(z.z), 0, float(at.x), float(at.y), float(at.z), 1};
     return rectangle(m, w, h, false, colour, lumens, 1);
-  };
+}
+
+std::array<LampRecord, 3> softboxes() {
+  // A large one overhead behind, a tall one left, a low strip right that the floor's horizon cuts from below.
   return {facing({1, 3.5, 5}, {0, 0, .5}, 4, 1.6, {1, .97, .92}, 90), facing({-5, -1.5, 2.2}, {0, 0, .8}, 1.2, 3, {.75, .87, 1}, 60),
           facing({4.6, .5, .2}, {0, 0, .3}, 3, 1.4, {1, .8, .6}, 25)};
 }
 
-// PALLADION_LAMP_PICTURE=<directory>: lamps.rgba32f and by-rays.rgba32f (and -metal-floor), 1280 x 720 floats in display order.
+// PALLADION_LAMP_PICTURE=<directory>: lamps.rgba32f and by-rays.rgba32f (and of the other scenes), 1280 x 720 floats in display order.
 TEST(LampsPicture, BesideBruteForce) {
   const char* to = std::getenv("PALLADION_LAMP_PICTURE");
   if (!to) GTEST_SKIP() << "PALLADION_LAMP_PICTURE is not set";
@@ -575,25 +725,39 @@ TEST(LampsPicture, BesideBruteForce) {
   }
   balls.push_back({{.0f, -2.6f, .42f}, .42f, steel, .2f, 1, .12f});
   balls.push_back({{1.6f, -2.5f, .42f}, .42f, clay, .35f, 0, .12f});
-  const auto lamps = softboxes();
-  for (U metal_floor : {0u, 1u})
+  const auto boxes = softboxes();
+  struct Scene {
+    std::string name;
+    U floor;
+    std::vector<LampRecord> lamps;
+  };
+  const std::vector<Scene> scenes{
+      {"", 0, {boxes.begin(), boxes.end()}},
+      {"-metal-floor", 1, {boxes.begin(), boxes.end()}},
+      // Behind the balls, its lower edge on the floor.
+      {"-standing", 0, {facing({-.6, 3.4, 1}, {-.6, 0, 1}, 4.4, 2, {1, .95, .88}, 60)}},
+      // Nine degrees up, ahead: seen in the floor at a sine of 0.16 and less.
+      {"-low-sun", 2, {directional(single(ref::unit({0, std::cos(.16), std::sin(.16)})), {1, .85, .65}, .6, .0093, 1)}}};
+  for (const auto& [name, floor, lamps] : scenes)
     for (U samples : {0u, U(rays ? std::atoi(rays) : 512)}) {
       std::vector<Four> picture(w * h);
+      const U lamp_count = U(lamps.size()), kind = floor;
+      const std::span<const LampRecord> lit(lamps);
       for (U y = 0; y < h; y += band) {
         std::vector<Four> part(w * h);
         compute(*d,
-                {scratch(part.size() * 16), stream(std::span<const Ball>(balls)), stream(std::span<const LampRecord>(lamps)), stream(lobe_table())},
+                {scratch(part.size() * 16), stream(std::span<const Ball>(balls)), stream(lit), stream(lobe_table())},
                 part.data(), [&](gpu::PassEncoder& e) {
                   const struct {
                     std::uint64_t pixels, balls, lamps, lobes;
                     U w, h, from, to, ball_count, lamp_count, samples, floor;
-                  } push{e.address(0), e.address(1), e.address(2), e.address(3), w, h, y, y + band, U(balls.size()), 3, samples, metal_floor};
+                  } push{e.address(0), e.address(1), e.address(2), e.address(3), w, h, y, y + band, U(balls.size()), lamp_count, samples, kind};
                   e.dispatch(pipe.get(), &push, sizeof push, w / 8, band / 8);
                 });
         ASSERT_FALSE(HasFatalFailure());
         std::copy_n(part.begin() + y * w, band * w, picture.begin() + y * w);
       }
-      const auto file = std::string(to) + (samples ? "/by-rays" : "/lamps") + (metal_floor ? "-metal-floor" : "") + ".rgba32f";
+      const auto file = std::string(to) + (samples ? "/by-rays" : "/lamps") + name + ".rgba32f";
       std::ofstream(file, std::ios::binary).write(reinterpret_cast<const char*>(picture.data()), std::streamsize(picture.size() * 16));
     }
   pipe.reset();

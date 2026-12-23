@@ -123,18 +123,29 @@ inline double share(V n, const Rectangle& r) {
   return sum / (2 * pi);
 }
 
-// A disc of directions round l, `angle` wide in all, giving one lux to a surface that faces it.
-inline Answer under_disc(const Surface& s, V l, double angle, int n) {
-  const V t = across(l), b = cross(l, t);
-  const double low = std::cos(angle / 2);
-  Answer sum;
+// The mirrored part under a disc of directions round l, `angle` wide in all, giving one lux to a surface that faces it:
+// n x n directions of the disc and n x n slopes of the highlight, each weighed by both chances.
+inline double under_disc(const Surface& s, V l, double angle, int n) {
+  const V t = across(l), b = cross(l, t), p = across(s.n), q = cross(s.n, p);
+  const double low = std::cos(angle / 2), by_disc = 1 / (2 * pi * (1 - low));
+  double sum = 0;
+  auto add = [&](V w) {
+    if (dot(s.n, w) <= 0) return;
+    const V h = unit(s.v + w);
+    const double nh = dot(s.n, h);
+    sum += answer(s, w).mirrored / (by_disc + height(nh, s.a) * nh / (4 * dot(s.v, h)));
+  };
   for (int i = 0; i < n; ++i)
     for (int j = 0; j < n; ++j) {
-      const double c = 1 - (1 - low) * (i + .5) / n, r = std::sqrt(1 - c * c), p = 2 * pi * (j + .5 * (i & 1)) / n;
-      const Answer one = answer(s, l * c + t * (r * std::cos(p)) + b * (r * std::sin(p)));
-      sum.diffuse += one.diffuse, sum.mirrored += one.mirrored;
+      const double u = (i + .5) / n, turn = 2 * pi * std::fmod((j + .5) / n + .618034 * i, 1.);
+      const double c = 1 - (1 - low) * u, r = std::sqrt(1 - c * c);
+      add(l * c + t * (r * std::cos(turn)) + b * (r * std::sin(turn)));
+      const double tan2 = s.a * s.a * u / (1 - u), k = 1 / std::sqrt(1 + tan2), m = std::sqrt(tan2) * k;
+      const V h = p * (m * std::cos(turn)) + q * (m * std::sin(turn)) + s.n * k;
+      const V w = h * (2 * dot(s.v, h)) - s.v;
+      if (dot(s.v, h) > 0 && dot(w, l) >= low) add(w);
     }
-  return {sum.diffuse / n / n, sum.mirrored / n / n};
+  return sum * by_disc / n / n;
 }
 
 struct Sky {
