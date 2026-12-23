@@ -719,6 +719,7 @@ struct Tap {
     std::uint64_t address(std::uint32_t use) const override { return in->address(use); }
     std::uint64_t handle(std::uint32_t use) const override { return in->handle(use); }
     gpu::Location location(std::uint32_t use) const override { return in->location(use); }
+    std::span<std::byte> stream(std::uint32_t use) const override { return in->stream(use); }
     void dispatch(gpu::Pipeline* p, const void* push, std::uint32_t n, std::uint32_t x, std::uint32_t y, std::uint32_t z) override {
       put("dispatch " + std::to_string(std::uintptr_t(p)) + " " + bytes(push, n) + " " + std::to_string(x) + " " +
           std::to_string(y) + " " + std::to_string(z));
@@ -5166,21 +5167,25 @@ TEST(Reservation, EachUnitReservesItsDevicesNeedAndThePlanIsTheSameOnEveryDevice
       ++textured;
       EXPECT_GT(ub.reservation.textures, ua.reservation.textures);
     }
-    // growth asks for what the device's need is beyond the frame's free room: a frame admitted at needOf grows by the
-    // padding.
+    // growth is what placing the unit on the frame takes, not the unit's reservation: the trace device places the graph
+    // in what needOf gives, so a frame admitted at that needs nothing, though the padded reservation is larger.
     gpu::Reservation lower_bound = gpu::needOf(ub.graph, w.cls);
     lower_bound.stream = ub.reservation.stream;
     gpu::Admission adm = w.td->device().admit(w.td->device().frameBudget(), lower_bound);
     ASSERT_TRUE(adm.frame) << adm.what;
-    // A frame may be charged more than it asked (the layer charges in chunks, rounded up), so what it has free is read
-    // from it, never taken to be what was asked: the growth is the padding less whatever slack the charge left.
-    const std::uint64_t free = adm.frame->reserved() - adm.frame->used();
-    ASSERT_GE(free, lower_bound.total());
-    const std::uint64_t padding = ub.reservation.total() - lower_bound.total();
-    const std::uint64_t slack = free - lower_bound.total();
-    EXPECT_EQ(growth(ub, *adm.frame), padding > slack ? padding - slack : 0);
-    if (na.textures && slack < padding) EXPECT_GT(growth(ub, *adm.frame), 0u);
+    EXPECT_EQ(growth(ub, *adm.frame), 0u);
     adm.frame->release();
+    // Without its textures' part, or its stream part, it is short of them however much it has free of the rest.
+    for (std::uint64_t gpu::Reservation::* part : {&gpu::Reservation::textures, &gpu::Reservation::stream}) {
+      if (!(lower_bound.*part)) continue;
+      gpu::Reservation bare = lower_bound;
+      bare.*part = 0;
+      bare.scratch += lower_bound.*part;
+      gpu::Admission odd = w.td->device().admit(w.td->device().frameBudget(), bare);
+      ASSERT_TRUE(odd.frame) << odd.what;
+      EXPECT_GT(growth(ub, *odd.frame), 0u);
+      odd.frame->release();
+    }
   }
   EXPECT_GT(textured, 0u);
   // The plan, and its key, are what they were: the device reached the instances only.
@@ -7373,6 +7378,128 @@ TEST(HostedProducts, ARejectedFramesSurfaceIsNotGivenAndItsRetryWritesBoth) {
   EXPECT_EQ(all_completed(again), "");
   EXPECT_TRUE(ctx.surfaces[0]->give());
   EXPECT_EQ(rt.instance->answers[q].product->state(), gpu::ProductState::Complete);
+}
+
+// ---- What a retry's frame is asked to grow by (growth) ------------------------------------------------------------
+
+/// Today's 3D frame of two steps, its composite's stream slot of `uniforms` bytes and its overlay's of `draws`, run once
+/// and retried. The retry is left to the test: what its frame is grown by, and whether it is then placed.
+struct Retried {
+  static ExecOptions options(std::uint64_t uniforms, std::uint64_t draws) {
+    ExecOptions o;
+    o.wrap = [uniforms, draws](const std::string& id, Executable& x) {
+      if (id != "standin.tier0" && id != "standin.composite") return;
+      x.sizes = [base = x.sizes, bytes = id == "standin.tier0" ? draws : uniforms](const SizeContext& c) {
+        Sizes s = base ? base(c) : Sizes{{0}};
+        s.slots[0] = bytes;
+        return s;
+      };
+    };
+    return o;
+  }
+  World w;
+  ResolvedPreset pr;
+  Graph g;
+  Planned p;
+  FixedResolver res;
+  InstanceContext ctx;
+  Runner run;
+  Instantiated first, again;
+  std::string error;
+  explicit Retried(std::uint64_t uniforms = 256, std::uint64_t draws = 4096)
+      : w(true, DeviceClass::VulkanCore, options(uniforms, draws)), pr(w.preset({}, 2)),
+        g(built(today_3d(*w.snapshot(), 2))), p(plan_of(g, pr, w.r)), res(w.td->device(), Answer::Keep), run(*w.td) {
+    ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  }
+  ~Retried() { run.release(); }
+  /// Runs the frame, its last view's nodes demanding `nodes` more than they had (none: its last segment fails), and
+  /// retries it, `between` the two.
+  void go(std::optional<std::uint32_t> nodes, const std::function<void()>& between = {}) {
+    first = instantiate(ctx);
+    ASSERT_TRUE(first.instance) << first.error;
+    ASSERT_EQ(first.instance->units.size(), 1u);
+    const Unit& u = first.instance->units[0];
+    const JudgedSegment& last = *std::ranges::max_element(u.judged, {}, &JudgedSegment::segment);
+    run.fail = [&](std::uint32_t, std::uint32_t seg) { return !nodes && seg + 1 == u.graph.segments.size(); };
+    run.before = [&](std::uint32_t, std::uint32_t seg, gpu::Recording& rec) {
+      if (nodes && seg == last.segment) run.words(rec, last.readbacks[0], over(1024, *nodes));
+    };
+    const std::vector<UnitOutcome> out = run.run(*first.instance, ctx, &error);
+    ASSERT_EQ(out.size(), 1u) << error;
+    ASSERT_TRUE(cutoff(out[0]));
+    if (between) between();
+    again = retry(*first.instance, out, ctx);
+    ASSERT_TRUE(again.instance) << again.error;
+    ASSERT_EQ(again.instance->units.size(), 1u);
+  }
+  const Unit& unit() const { return again.instance->units[0]; }
+  gpu::Frame& frame() const { return *run.frames[0]; }
+  /// Grows the frame by growth(unit) in a frame budget with that much room and no more, then prepares and records the
+  /// unit: why it was refused, or empty.
+  std::string placed() {
+    gpu::Device& d = w.td->device();
+    const std::uint64_t more = growth(unit(), frame()), want = frame().reserved() + more;
+    d.frameBudget().setLimit(d.frameBudget().used());
+    d.reclaim();  // no idle chunk of an earlier frame's in the pool
+    d.frameBudget().setLimit(d.frameBudget().used() + more);
+    if (more && frame().grow(gpu::kWholeFrame, more, nullptr) != gpu::Grow::Granted) return "not grown";
+    std::string e;
+    if (!prepare(*again.instance, 0, frame(), ctx, &e)) return e;
+    const auto rec = d.record(run.frames[0], unit().graph, unit().bindings, unit().labels);
+    if (rec->state() == gpu::RecordingState::Refused) return rec->refusal();
+    rec->drop();
+    EXPECT_EQ(frame().reserved(), want);
+    return "";
+  }
+};
+
+/// What the frame has free, whatever kind of memory it is in, less than the unit's whole reservation.
+std::uint64_t by_the_total(const Unit& u, const gpu::Frame& f) {
+  const std::uint64_t need = u.reservation.total(), free = f.reserved() - f.used();
+  return need > free ? need - free : 0;
+}
+
+// A pool that overflowed is sized again, and the frame has bytes free, but not of its kind or not together: they are no
+// room for the pool, so the frame grows by more than its free bytes leave short.
+TEST(Growth, CoversAPoolTheFramesFreeBytesDoNotHold) {
+  Retried r;
+  ASSERT_NO_FATAL_FAILURE(r.go(40000));
+  EXPECT_GT(growth(r.unit(), r.frame()), 2 * by_the_total(r.unit(), r.frame()));
+  EXPECT_EQ(r.placed(), "");
+}
+
+// A failed segment is made again at the sizes it had: its frame has room for that, and its stream regions, which it
+// still holds, are not asked for again. In a budget that is full the retry goes on.
+TEST(Growth, AsksNothingForTheStreamRegionsTheFrameHolds) {
+  Retried r(4 << 20);
+  ASSERT_NO_FATAL_FAILURE(r.go({}));
+  EXPECT_GT(by_the_total(r.unit(), r.frame()), 1u << 20);
+  EXPECT_EQ(growth(r.unit(), r.frame()), 0u);
+  EXPECT_EQ(r.placed(), "");
+}
+
+// The retry makes the overlay that the attempt before it read, whose stream region the frame never had: the growth covers
+// that region as well, so prepare is not refused it where the budget has no more room.
+TEST(Growth, CoversAStreamRegionTheAttemptBeforeHadNot) {
+  constexpr std::uint64_t kDraws = 256 << 10;
+  Retried r(256, kDraws);
+  const Instantiated kept = instantiate(r.ctx);
+  ASSERT_TRUE(kept.instance) << kept.error;
+  const std::uint32_t overlay = *r.p.plan->nodes[node_of(r.p, "engine.overlay2d")].main;
+  Answer answer = Answer::Publish;
+  r.res.by = [&, key = kept.instance->answers[overlay].key](const ProductRequest& q) { return q.key == key ? answer : Answer::Keep; };
+  {
+    const Instantiated maker = instantiate(r.ctx);
+    ASSERT_TRUE(maker.instance) << maker.error;
+    Runner other(*r.w.td);
+    ASSERT_EQ(other.run(*maker.instance, r.ctx, &r.error).size(), 2u) << r.error;
+    other.release();
+  }
+  answer = Answer::Read;
+  ASSERT_NO_FATAL_FAILURE(r.go(4096, [&] { answer = Answer::Keep; }));
+  EXPECT_GE(growth(r.unit(), r.frame()), kDraws);
+  EXPECT_LT(by_the_total(r.unit(), r.frame()), kDraws);
+  EXPECT_EQ(r.placed(), "");
 }
 
 }  // namespace

@@ -372,8 +372,8 @@ struct InstanceContext {
   ///     (Component::defined_by): a frame-local product's, not carried in; and a published product's in the unit that
   ///     writes it, where it is bytes or a texture whose own usage lets a pass clear it (gpu::kTexColorTarget).
   /// The layer's poison (gpu::DeviceOptions::poison) covers bytes, on the CPU: a frame-local slot when it is bound, so
-  /// its first lifetime alone, unless it is carried in or Stream (which the CPU writes); a published product's component
-  /// when its first producer binds it; and a surface's plane. It fills no texture; it only makes a target Write that
+  /// its first lifetime alone, unless it is carried in or a stream region (which the CPU writes; a pass's table is
+  /// none); a published product's component when its first producer binds it; and a surface's plane. It fills no texture; it only makes a target Write that
   /// discards clear to its pattern, a transient texture's included. Neither fills a surface's texture plane, nor a
   /// published product's texture but one named above; DeviceOptions::poison lists what else its own fill misses.
   /// A byte slot's fill is a Fill with lifetime_fill_pattern(lifetime_fill, the lifetime's index in the slot), of whole
@@ -383,6 +383,9 @@ struct InstanceContext {
   /// has a timestamp pair opening right before it (time_each_dispatch, `timed`), the fill goes before the opening stamp,
   /// so no interval holds one; and a cut Write's goes before its first chunk. Not at the gpu layer: a regional band's
   /// Write stays a Write, and poisoning every Write would wipe earlier bands' rows.
+  /// A pass's row of its table (PassTemplate::table) is filled as the pass opens, with lifetime_fill_pattern(
+  /// lifetime_fill, the row), before its record callback writes it: what the callback leaves out shows like a word no
+  /// pass wrote.
   std::uint32_t lifetime_fill = 0;
   /// Test-only: the over-count check. `record` counts the dispatches each record call of a pass with a Cost makes and
   /// fails the recording, naming the pass, when they are more than the Cost declares (Cost::dispatches), or, for a
@@ -505,6 +508,7 @@ struct PassSite {
   std::uint32_t work = 0;
   std::uint32_t tmpl = 0, repetition = 0, count = 1;
   std::vector<std::vector<std::uint32_t>> uses;  // per template use: indices into the pass's run of uses
+  std::uint32_t row = 0;  // a pass with a table (PassTemplate::table): its row of the slot, in program order
   /// The rectangle of its work's output it computes (RecordContext::region): the whole raster, or inside a run a band
   /// of rows.
   Region region;
@@ -558,7 +562,7 @@ struct SlotSite {
   std::uint32_t index = 0;     // Product: the plan's product; Own: the work
   std::uint32_t component = 0, part = 0, parts = 1;  // Product: the piece; Own: the template in `component`
   std::int32_t last_segment = -1;  // the segment holding its last write here (-1: not written here)
-  std::uint64_t reserve = 0;       // a Stream slot: what the reservation holds for it
+  std::uint64_t reserve = 0;       // a Stream slot: what the reservation holds for it (a table: its bytes)
 };
 
 struct UsePart {
@@ -803,9 +807,13 @@ struct PrepareOptions {
 };
 
 /// Checks L5.read, hands the frame's stream regions out for the unit's Stream slots (frame.stream) and runs its CPU
-/// work, except, in a retry's unit, a work whose every Stream slot is a region already written (Unit::written). Before recording, on the scheduler's side (the layer's Admitting role: frame.stream may grow a pool and wait
-/// for room); the unit's frame is admitted with its reservation. A refused stream region fails it, with the refusal in
-/// options.refused (a caller that waits for room retries the whole call).
+/// work, except, in a retry's unit, a work whose every Stream slot is a region already written (Unit::written). Before
+/// recording, on the scheduler's side (the layer's Admitting role: frame.stream may grow a pool and wait for room); the
+/// unit's frame is admitted with its reservation. A refused stream region fails it, with the refusal in options.refused
+/// (a caller that waits for room retries the whole call). A pass's table (PassTemplate::table) is no region of the
+/// frame's, and none of this touches it.
+/// Precondition: no recording of `frame` has a submitted segment that has not completed. This call may write again a
+/// region that such a segment still reads, and the layer does not make it wait.
 bool prepare(const Instance& instance, std::uint32_t unit, gpu::Frame& frame, const InstanceContext& ctx,
              std::string* error = nullptr, const PrepareOptions& options = {});
 
@@ -888,9 +896,12 @@ using UnitOutcome = std::vector<SegmentOutcome>;
 /// have overflowed; none when every segment completed and fit.
 std::optional<std::uint32_t> cutoff(const UnitOutcome& outcome);
 
-/// What a unit that continues a frame (a retry's) needs the frame to grow by before it is recorded: its reservation's
-/// total (the device's need, InstanceContext::device) less what the frame has free. The frame still holds what the previous recording kept (carried or not) when
-/// the new graph binds, and the retry may size a pool larger, so N4 grows the frame by this (Frame::grow) first.
+/// What a unit that continues a frame (a retry's) needs the frame to grow by before it is prepared and recorded: the
+/// frame's shortfall for the unit's graph (Frame::shortfall), its stream regions included. The frame still holds what the
+/// previous recording kept (carried or not) and its stream regions, the retry may size a pool larger, and it may make what
+/// the attempt before it read, so N4 grows the frame by this (Frame::grow, for the frame as a whole) first; prepare and the
+/// record then charge nothing more. Not the unit's reservation less what the frame has free: bytes free in one kind of
+/// memory hold no slot of another.
 std::uint64_t growth(const Unit& unit, const gpu::Frame& frame);
 
 /// The frame's next instance: each unit with a cutoff is instantiated again on the same frame (Unit::continues), with

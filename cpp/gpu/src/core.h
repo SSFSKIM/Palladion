@@ -20,6 +20,7 @@
 #include <mutex>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace palladion::gpu::detail {
@@ -62,6 +63,66 @@ inline uint64_t chunkSize(uint64_t bytes) {
     return b && b <= kSmall ? std::bit_ceil(b) : b;
 }
 }  // namespace framepool
+
+// Memory of no owner kept for reuse (gpu.h, "Release"): resident byte ranges, products' byte components, idle staging.
+namespace kept {
+// The size a resident byte range or a product's byte component takes of the device: eight a doubling, at most 12.5%
+// over, so that sizes that differ from frame to frame find what was kept. Up to 2 KiB, where the steps are the
+// alignment, its bytes aligned. The rounding is no budget's: each is charged its aligned bytes, since an owner adds up
+// what it asked for and compares that with the budget's limit, and a wait for room that its own rounding takes would
+// never end.
+inline uint64_t sizeClass(uint64_t bytes) {
+    const uint64_t b = alignUpSat(bytes);
+    const uint64_t step = std::max<uint64_t>(kAlign, std::bit_floor(b) / 8);
+    return b > UINT64_MAX - (step - 1) ? UINT64_MAX : (b + step - 1) / step * step;
+}
+}  // namespace kept
+
+// Submits and frees at the driver, which takes one of them at a time (on an L4 a submit beside a 128 MB free took as long
+// as the free, 1.8 ms against 23 us). Between two frees every submit that is waiting or under way goes first, so a submit
+// waits behind one free at most, unless the frees have a backlog (DeviceImpl::freeNow). A submit costs two increments
+// here.
+struct SubmitGate {
+    std::atomic<uint64_t> entered{0}, left{0}, yields{0};
+    std::atomic<uint32_t> waiting{0};
+    std::mutex m;
+    std::condition_variable cv;
+
+    // A submit, from before it asks for the submitters' lock until it has let it go.
+    class In {
+    public:
+        explicit In(SubmitGate& g) : g_(&g) { ++g.entered; }
+        ~In() { leave(); }
+        In(const In&) = delete;
+        In& operator=(const In&) = delete;
+        void leave() {
+            SubmitGate* g = std::exchange(g_, nullptr);
+            if (!g) return;
+            ++g->left;
+            if (!g->waiting) return;
+            { std::lock_guard<std::mutex> l(g->m); }  // a waiter is in its wait, or sees `left`
+            g->cv.notify_all();
+        }
+
+    private:
+        SubmitGate* g_;
+    };
+    // Before a free: until the submits that are in now have left, never those that come after, so that submits with no gap
+    // between them hold no free up. `quiet` (a free nothing waits for): until none is in, or for kQuietRounds of them.
+    static constexpr int kQuietRounds = 8;
+    void yield(bool quiet) {
+        for (int round = quiet ? kQuietRounds : 1; round; --round) {
+            const uint64_t until = entered;
+            if (left >= until) return;
+            ++yields, ++waiting;
+            {
+                std::unique_lock<std::mutex> l(m);
+                cv.wait(l, [&] { return left >= until; });
+            }
+            --waiting;
+        }
+    }
+};
 
 // What the layer charges a budget: the one definition that admission, Frame::grow and Device::stage charge by and
 // that Device::frameCharge, growCharge and stagingCharge answer (gpu.h). Each saturates at UINT64_MAX.
@@ -169,6 +230,7 @@ struct ReclaimStats {
     uint64_t keptImages = 0;                              // images kept placed in idle or lent chunks
     uint64_t stagingBytes = 0, stagingIdleBytes = 0;      // the staging pool: held, and held by no copy
     uint64_t stagingMade = 0, stagingReused = 0;
+    uint64_t yieldedToSubmits = 0;                        // waits of a free for submits to go first
     uint32_t framesInFlight = 0;
     // What the last step read of the system's budget (BackendImpl::memoryBudget), and its heap's size; 0: it was not told.
     uint64_t systemBudget = 0, systemUsed = 0, systemHeap = 0;
@@ -1228,7 +1290,7 @@ public:
     // PassRefused: a pass's open refused for memory by the driver, its refusal not yet recorded under the lock.
     enum class ParkPoint : uint8_t {
         Submission, Growth, Delivery, PipelineCreate, Finished, Commit, Pin, Create, Made, Freed, Driven, Claimed,
-        Reserved, Exiting, PassRefused,
+        Reserved, Exiting, PassRefused, Freeing,
     };
     virtual void armPark(ParkPoint) = 0;
     virtual bool waitParked(ParkPoint, uint32_t ms) = 0;  // a thread is held there
