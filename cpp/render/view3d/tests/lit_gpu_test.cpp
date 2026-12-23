@@ -13,7 +13,7 @@
 namespace palladion::render::view3d::raster_test {
 namespace {
 namespace tk = gpu::testkit;
-constexpr char kShares[] = "check.shares", kRead[] = "check.read_view", kWords[] = "check.view_words";
+constexpr char kShares[] = "check.shares", kRead[] = "check.read_view", kReadWide[] = "check.read_wide_view", kWords[] = "check.view_words";
 constexpr U kPattern = 0, kNone = 15, kLamp = 16;  // csShares'
 
 struct Pixel {
@@ -88,12 +88,15 @@ void register_ends(Registry& r) {
   k.inputs = {r.kind("engine.composite")->inputs.at(0), seen};
   k.inputs[0].list = false, k.inputs[0].optional = false;
   k.output = [](const TypeArgs& a) { return ProductType{Domain::DisplayLinear, Structure::PerPixel, Coverage::None, a.first(0)->raster}; };
+  NodeKind wide = k;
   ASSERT_TRUE(r.add_kind(std::move(k), &why)) << why;
+  wide.id = kReadWide, wide.conversion = Conversion::Ingest, wide.inputs[0] = seen, wide.inputs[0].name = "light";
+  ASSERT_TRUE(r.add_kind(std::move(wide), &why)) << why;
   Component words;
   words.name = "words", words.kind = gpu::SlotKind::Bytes, words.record_bytes = 4, words.memory = gpu::Memory::Readback;
   ASSERT_TRUE(r.add_form({kWords, {words}, ""}, &why)) << why;
   Implementation i;
-  i.kind = kRead, i.id = "read";
+  i.id = "read";
   i.classes = {gpu::DeviceClass::VulkanCore};
   i.forms = {kWords, "", {{kY10}, {kSurfacesForm}}};
   i.exec.modules = {check::control()};
@@ -129,8 +132,11 @@ void register_ends(Registry& r) {
     e->dispatch(c.pipelines[0], &push, sizeof push, (c.width + 7) / 8, (c.height + 7) / 8);
     e->end();
   };
-  ASSERT_TRUE(r.add_implementation(std::move(i), &why)) << why;
-  ASSERT_TRUE(r.prefer(kRead, gpu::DeviceClass::VulkanCore, {"read"}, &why)) << why;
+  for (const char* kind : {kRead, kReadWide}) {
+    i.kind = kind;
+    ASSERT_TRUE(r.add_implementation(i, &why)) << why;
+    ASSERT_TRUE(r.prefer(kind, gpu::DeviceClass::VulkanCore, {"read"}, &why)) << why;
+  }
 }
 
 struct Case {
@@ -182,7 +188,7 @@ struct Reader {
     if (ask.shares) shares.push_back(Input::of(b.add(kShares, {Value::u32(*ask.shares)}, {{Input::of(found)}})));
     if (ask.margin) view.push_back(Value::u32(ask.light));
     const auto drawn = ask.lit ? b.add(ask.margin ? kWideLit : kLit, view, {formulas, {Input::of(found)}, shares}) : b.add("engine.view3d", view, {formulas});
-    b.picture(b.add(kRead, {}, {{Input::of(drawn)}, {Input::of(found)}}));
+    b.picture(b.add(ask.margin ? kReadWide : kRead, {}, {{Input::of(drawn)}, {Input::of(found)}}));
     f.built = b.build();
     ASSERT_TRUE(f.built.graph) << f.built.errors.at(0).message;
     f.canon = canonical(*f.built.graph);
