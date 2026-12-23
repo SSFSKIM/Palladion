@@ -76,6 +76,7 @@ struct ChunkAsk {
   std::span<const ChunkPackage> packages;  // at least one, all at one rate; the present renderer takes one
   const W::RenderSettings* settings;
   std::string sink;  // "hardware" or "readback"
+  std::uint32_t bits = 8;  // of the video's samples: 8, 10 for the loop's hardware sink alone, or 0 for path_of's choice
 };
 std::unique_ptr<ChunkPath> present_chunks(const ChunkAsk&);
 std::unique_ptr<ChunkPath> loop_chunks(const ChunkAsk&);

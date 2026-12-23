@@ -22,7 +22,16 @@ namespace {
 
 std::shared_ptr<const scene::OpenedScene> opened(const std::function<std::shared_ptr<const scene::OpenedScene>(
                                                      scene::SceneCache&, ir::Diagnostics&)>& open) {
-  static scene::SceneCache cache(2);
+  static scene::SceneCache& cache = []() -> scene::SceneCache& {
+    auto& made = *new scene::SceneCache(2);  // never destroyed: a package may be being opened at the process's end
+    // Ahead of the request only where the loop draws the pictures too: elsewhere few builds are followed by a video.
+    if (ipc::frame_path_from_env() == ipc::FramePath::Loop)
+      opened_packages().ahead([&made](const std::shared_ptr<const eval::OpenedPackage>& next) {
+        ir::Diagnostics said;
+        made.open(next, said);
+      });
+    return made;
+  }();
   ir::Diagnostics d;
   std::shared_ptr<const scene::OpenedScene> scene = open(cache, d);
   if (scene) return scene;
@@ -34,7 +43,7 @@ std::shared_ptr<const scene::OpenedScene> opened(const std::function<std::shared
 }  // namespace
 
 std::shared_ptr<const scene::OpenedScene> opened_scene(const dl::PackageFrames& package) {
-  return opened([&](scene::SceneCache& cache, ir::Diagnostics& d) { return cache.open(package.container(), d); });
+  return opened([&](scene::SceneCache& cache, ir::Diagnostics& d) { return cache.open(package.package(), d); });
 }
 
 std::shared_ptr<const scene::OpenedScene> opened_scene(const PackageFile& file) {

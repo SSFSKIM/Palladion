@@ -9,6 +9,7 @@ find_package(flatbuffers CONFIG REQUIRED)
 
 pld_library(pld_daemon_build SOURCES src/build.cpp src/layout.cpp src/layout_css.cpp src/layout_items.cpp
   src/layout_poses.cpp src/layout_state.cpp src/layout_text.cpp src/layout_avoid.cpp
+  src/opened_packages.cpp src/publish_order.cpp
   DEPS pld_typeset pld_curve pld_daemon_item_outline pld_eval PUBLIC_DEPS pld_ir_build pld_ir)
 
 pld_test(pld_daemon_build_test SOURCES tests/build_test.cpp tests/layout_test.cpp tests/layout_bytes_test.cpp
@@ -17,6 +18,10 @@ pld_test(pld_daemon_build_test SOURCES tests/build_test.cpp tests/layout_test.cp
   DEPS pld_daemon_build pld_daemon_lint pld_eval pld_curve pld_daemon_item_outline pld_typeset)
 target_include_directories(pld_daemon_build_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests"
   "${CMAKE_CURRENT_SOURCE_DIR}/src")  # typeset_call.h, the layout stage's headers
+
+pld_test(pld_daemon_opened_packages_test SOURCES tests/opened_packages_test.cpp DEPS pld_daemon_build pld_eval pld_ir_build)
+target_include_directories(pld_daemon_opened_packages_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests"
+  "${CMAKE_CURRENT_SOURCE_DIR}/src")  # opened_packages.h
 
 # A Morph through the build job (C3 V2): K1's bake stage bakes it after layout.
 pld_test(pld_daemon_morph_build_test SOURCES tests/morph_build_test.cpp DEPS pld_daemon_build pld_eval)

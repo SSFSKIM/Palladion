@@ -358,6 +358,11 @@ TEST(Captures, ClipsStartingTogetherShareTheirInstant) {
         EXPECT_DOUBLE_EQ(end.nodes[m[k]][P::Translation][0], expect[k][0]) << reversed << k;
         EXPECT_DOUBLE_EQ(end.nodes[m[k]][P::Translation][1], expect[k][1]) << reversed << k;
       }
+      const SceneEvaluator::Impl& kept = impl_of(*e);
+      EXPECT_FALSE(kept.states.kept.empty());
+      e->release_scratch();
+      EXPECT_TRUE(kept.states.kept.empty() && kept.scratch.free.empty() && kept.scratch.free_done.empty());
+      EXPECT_EQ(e->evaluate(21 * s.frame).nodes[m[0]][P::Translation], end.nodes[m[0]][P::Translation]);
     }
   }
 }
