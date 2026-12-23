@@ -66,7 +66,10 @@ std::optional<Sheet> sheet_of(std::span<const std::uint8_t> bytes) {
     s.normal = normal(index[0]);
     for (U i : index) {
       const Vec3 d = sub(normal(i), s.normal);
-      if (dot(d, d) > 1e-12 * dot(s.normal, s.normal)) return ++refused["mesh normals"], std::nullopt;
+      if (dot(d, d) > 1e-12 * dot(s.normal, s.normal)) {
+        std::fprintf(stderr, "normals: %u triangles, %u vertices, %d places, size %.4g, first %.4f %.4f %.4f, other %.6f %.6f %.6f, face %.4f %.4f %.4f\n", triangles, p.size() / 3, 0, size, s.normal[0], s.normal[1], s.normal[2], normal(i)[0], normal(i)[1], normal(i)[2], n[0], n[1], n[2]);
+        return ++refused["mesh normals"], std::nullopt;
+      }
     }
   }
   std::map<Vec3, U> places;
