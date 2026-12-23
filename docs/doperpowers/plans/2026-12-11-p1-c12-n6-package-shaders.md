@@ -32,7 +32,8 @@ So one target takes about 0.1 s warm on that machine and both by `slangc` 0.84 s
 `import palladion.shader;`, a type that implements one interface, and a `Params` struct. Nothing else is asked:
 
 - **`Params` has no layout rule and no size limit.** Fields stand in any order: `float3`, `bool`, matrices and handles as is natural. The builder reflects the struct and writes the code that fills it from plain words and handles, so one block has one layout on both targets. Without this the obvious struct is refused: a `float3` in a pushed block takes 12 bytes in SPIR-V and 16 in Metal, and Metal's reflection misplaces what follows a handle. The test's `UNPACK` is that generated code by hand.
-- **Values come from the scene.** A field holds a constant or an `ExprIR` expression, so a value that moves is animated as everything else is, and its value enters the frame key. **No interface passes the time**: a key covers source, values and textures only (root `I2`), and two frames that differed in time alone would share one.
+- **Values come from the scene** and are animated as every other property is, so a value enters the frame key. **No interface passes the time**: a key covers source, values and textures only (root `I2`), and two frames that differed in time alone would share one.
+- **Two marks on a field say what its type cannot.** `[Color]`: the author gives an sRGB-encoded colour as everywhere in the SDK, clips mix it so, and the engine converts it once to what the point works in; without the mark a material would get a washed-out colour and nobody would be told. `[Range(low, high)]`: the scene's values are held to it, and the checker's CPU run samples it; a field without one is tried at the values the scene gives it.
 - **A mistake is a message with a place**: in the Slang file for what the compiler or checker finds, in the Python script for a field that is missing, unknown or of the wrong type.
 
 The names Python authors write (`P.Shader(...)` and where it is accepted) are settled with C3-Manim-Advisor before M2 lands.
@@ -70,11 +71,14 @@ With light-transport, render-research and C2-shapes-svg:
 
 ## The resource kind (schema 45)
 
-Proposed shape; the number and the final spelling go through palladion-architecture-design.
+The number and this form are agreed with palladion-architecture-design, whose the first and third points are.
 
-- **A shader is a node that defines, as a gradient is**: `Shader { point; source; type_name; values; identity; reach; repeat }`. `values` name a field and hold a `Value` (constant or expression), an image resource, or another `Shader` node that is a data texel, with that product's format and extent. Uses name the node: the composition's ordered frame effects and filters now, a paint, a material or a look as each point is added.
+- **A shader is a node that defines and paints nothing, as a gradient is**: `Shader { point; source; type_name; textures; identity; reach; repeat }`. Its uses name it: the composition's ordered frame effects and filters (`Composition`, id 14) now, a paint, a material or a look as each point is added. `point` is an enum that grows, and a reader refuses one it does not know by name.
+- **Each value is a child node, `ShaderValue { field; element }`, with one property of four components**, as a gradient's stop is. Clips reach a (node, property) pair and nothing inside a kind's table, so tweens, springs, `from_current()` and rates work on a shader's values with nothing added. `element` is a matrix's column or an array's entry; a long table is a data texel's job. A tween on an integer field rounds to nearest, and on a `bool` acts as on `Visible`. `identity`, `reach` and `repeat` read a field by the `Read` that exists.
+- **Textures are a list on the `Shader`**, since no clip moves them: a field with an image resource, or with another `Shader` node that is a data texel.
+- **A data texel's format and extent are on its own node**: one node, one product, one key.
 - **`source` is a resource holding every file the shader is made of**: the author's, what those import, the published module as it was, and the compiler's version. Its hash and `type_name` are what the frame key takes. The published module has to be in it: its functions decide pixels, so a package built against another version of it must not share a key. The same goes for one file that holds two types.
-- **`Baked.shaders`** holds what the build adds for each distinct (source, type): the reflected fields with their types and places, what a material reads, and the code: one resource for each (target, form, output rounding), and with a specialised one the engine build it was compiled against. Code never enters a frame key.
+- **`Baked.shaders`** holds what the build adds for each distinct (source, type): the reflected fields with their names, types, marks and places, what a material or paint reads, and the code: one resource for each (target, form, output rounding), and with a specialised one the engine build it was compiled against. Code never enters a frame key.
 - The builder writes the text of a kernel; the daemon never composes one.
 
 ## Binding rules of this child
@@ -84,7 +88,8 @@ Proposed shape; the number and the final spelling go through palladion-architect
 3. **The scan reads code that holds only the author's.** Where the engine's wrapper loads values through an address, the scanned build is one whose values are pushed; block size is no limit to a module that is never run.
 4. **Two forms, one picture.** A frame effect has a separate form that runs on any engine build and a specialised one inside the engine's pass, contraction off in both. **Which one runs is the engine's choice by time measured on that machine** and enters no key. A specialised form shares its registers with the engine's pass, and on NVIDIA a kernel that spills runs several times slower, so fusing is not assumed to win.
 5. **A material has two forms for the same reason** (3d-light): one compiled against the engine's own layouts, for the build it was made with, and one that reads points the engine has written in a published packed layout, for any other. Until the second exists, a package from another engine build is refused by name, with the command that rebuilds it.
-6. **Nothing an author cannot see is left for them to choose.** A limit that remains (a texture's size, a repeat's maximum) is refused with the number and the line.
+6. **Surfaces of one code are shaded by one dispatch, whatever their values** (palladion-architecture-design). Many objects with one shader and different values is the ordinary case (a forest whose leaves differ in tint), so a material's kernel fetches its values by surface and never has them pushed.
+7. **Nothing an author cannot see is left for them to choose.** A limit that remains (a texture's size, a repeat's maximum) is refused with the number and the line.
 
 ## Milestones
 
@@ -114,11 +119,12 @@ Each milestone is a landing. `C2`, `C4` and `C5` add their points from M1 on; wh
 
 ## Changes asked of the composite
 
-1. 4.11 and `NX6`, property 2: the 80-byte cap and "handles last" become properties of the block the builder writes, not of `Params`.
-2. 4.12, "The key": "the hash of its source" becomes the hash of its source closure and the type's name.
-3. 4.11, the checker's part 2: a handle must come from `Params`.
-4. Stage 2 of the table of insertion points: fixed, by `ISurfaceMaterial`.
-5. 4.11's "two compiled forms of a pointwise extension" and `N6`'s acceptance line "Specialised form": a 2D paint has its separate form alone, so the specialised one is the frame effect's (M4) and no longer `N5`'s to show.
+1. 4.11, the checker's part 3: at the frame points it refuses NaN, infinity and an alpha outside 0 to 1, and no colour. The working space is about to be unbounded (`C4`, for root `I4`), and "outside 0 to 1" would refuse correct effects.
+2. 4.11 and `NX6`, property 2: the 80-byte cap and "handles last" become properties of the block the builder writes, not of `Params`.
+3. 4.12, "The key": "the hash of its source" becomes the hash of its source closure and the type's name.
+4. 4.11, the checker's part 2: a handle must come from `Params`.
+5. Stage 2 of the table of insertion points: fixed, by `ISurfaceMaterial`.
+6. 4.11's "two compiled forms of a pointwise extension" and `N6`'s acceptance line "Specialised form": a 2D paint has its separate form alone, so the specialised one is the frame effect's (M4) and no longer `N5`'s to show.
 
 ## Open
 

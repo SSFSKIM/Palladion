@@ -2,16 +2,26 @@
 // (docs/doperpowers/plans/2026-12-11-p1-c12-n6-package-shaders.md); the engine's side is palladion.graph.package.
 //
 // An author writes a type that implements one of the interfaces below; the engine calls it. For all of them:
-//  - `Params` is a struct of numbers, vectors and matrices, then of Tex2D and Sampler handles: 80 bytes at most, handles
-//    last. The scene gives each its value; one that moves is an expression of time there, so a shader never sees the time.
+//  - `Params` is a struct of numbers, vectors, matrices, arrays of them, and Tex2D and Sampler handles, in any order. The
+//    scene gives each field its value, by its name; one that moves is animated there, so a shader never sees the time.
+//    [Color] marks a colour: an author gives it as any other colour, and it arrives as the point's own colours are.
+//    [Range(low, high)] says what a number may be: the scene's values are held to it, and the shader is tried over it.
 //  - A function returns the same for the same arguments. It has no pointer, no global and no binding, and no derivative
 //    either (ddx, Sample): what a pixel covers is passed in.
 //  - `seed` is a random number's only source. It is the same in every frame that shows the same values: what should
 //    flicker takes a value that moves.
 //  - A pattern finer than a pixel has to fade to its mean, or it shimmers when it moves:
 //        lerp(mean, pattern, resolved(period, length(at.positionX)))
-//  - Colours are linear light in the sRGB primaries unless a point says otherwise.
+//  - Colours are linear light in the sRGB primaries, but for a paint's, which are sRGB-encoded.
 module shader;
+
+[__AttributeUsage(_AttributeTargets.Var)]
+public struct ColorAttribute {}
+[__AttributeUsage(_AttributeTargets.Var)]
+public struct RangeAttribute {
+    public float low;
+    public float high;
+}
 
 public typealias Tex2D = DescriptorHandle<Texture2D<float4>>;
 public typealias Tex2DUint = DescriptorHandle<Texture2D<uint>>;
@@ -29,7 +39,10 @@ public interface IDataTexel {
     static Texel eval(Params p, uint2 xy, uint2 extent, uint seed);
 }
 
-// ---- The whole frame, after the view transform: display-linear ------------------------------------------------------
+// ---- The whole frame ------------------------------------------------------------------------------------------------
+
+// The frame's colours are linear light with white at 1. They can be brighter, and a colour outside sRGB has a negative
+// part, so an effect keeps what it does not mean to change.
 
 // From a pixel's own colour. `pos` is its centre, in pixels.
 public interface IFrameEffect {

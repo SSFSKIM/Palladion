@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ctypes
 import importlib.util
+import json
 import math
 import random
 import shutil
@@ -33,8 +34,8 @@ BRICK = """
 import palladion.shader;
 struct BrickParams {
     Tex2D normals;
-    float3 base;
-    float rough;
+    [Color] float3 base;
+    [Range(0.05, 1.0)] float rough;
     bool wet;
     Sampler smp;
     float3x3 turn;
@@ -161,6 +162,24 @@ void csPaint(uint3 t : SV_DispatchThreadID) {
 def test_a_paint_compiles_for_both_targets(tmp_path):
     spv, metal = gpu(tmp_path, "paint", PAINT)
     assert spv and "[[" in metal
+
+
+@pytest.mark.parametrize("target", ["spirv", "metal"])
+def test_a_fields_marks_can_be_read(tmp_path, target):
+    """What the builder learns of Params: the fields' names in the author's order, and their marks."""
+    (tmp_path / "brick.slang").write_text(BRICK)
+    src = tmp_path / "read.slang"
+    src.write_text("import palladion.shader;\nimport brick;\nstruct Push { BrickParams p; float4* o; };\n"
+                   "[[vk::push_constant]] ConstantBuffer<Push> g;\n"
+                   '[shader("compute")] [numthreads(1, 1, 1)] void csRead() { *g.o = float4(g.p.base, g.p.rough); }\n')
+    r = subprocess.run([SLANGC, str(src), "-I", str(MODULES), "-I", str(tmp_path), "-target", target,
+                        "-o", str(tmp_path / "read.out"), "-reflection-json", str(tmp_path / "read.json")],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    fields = json.loads((tmp_path / "read.json").read_text())["parameters"][0]["type"]["elementType"]["fields"][0]["type"]["fields"]
+    assert [f["name"] for f in fields] == ["normals", "base", "rough", "wet", "smp", "turn", "glow"]
+    marks = {f["name"]: [(m["name"], m["arguments"]) for m in f["userAttribs"]] for f in fields if "userAttribs" in f}
+    assert marks == {"base": [("Color", [])], "rough": [("Range", [pytest.approx(0.05), 1.0])]}
 
 
 MISUSE = """
