@@ -108,39 +108,41 @@ void cardsOver(int2 p, inout uint4 words[4]) {
         words[s] = uint4(packHalf2(o.r, o.g), packHalf2(o.b, left[s] * ow.w), packHalf2(r.r, r.g), packHalf2(r.b, 0.0));
     }
 }
-// Where the pixel has a list: the cards join it. How many links they add.
+// Where the pixel has a list: the cards join it. How many links they add. The nodes are taken at once: with an atomic for
+// each inside the loop, ahead of the group's barrier, an L4 stops for good in about one frame of a hundred.
 uint cardsJoin(int2 p, uint pixel) {
     CardWalk walk = CardWalk(p);
-    const uint trial = walk.cards[0].pad;
-    if ((trial & 2u) != 0u) return 0u;
-    const uint words = min(walk.words, 8u);
-    uint links = 0u, any = 0u;
-    for (uint w = 0u; w < words; ++w) any |= walk.bins[w];
-    if (any == 0u) return 0u;
-    walk.loadOpaque(p);
-    for (uint w = 0u; w < words; ++w) {
-        uint bits = walk.bins[w];
-        for (uint k = 0u; k < 32u && bits != 0u; ++k) {
-            const uint card = 32u * w + firstbitlow(bits);
-            bits &= bits - 1u;
-            const CardPicture c = walk.cards[card];
-            const LayerSpot spot = cardSpot(gRes.shaded, walk.cards, c, uint2(p));
-            if ((spot.word & 7u) == LAYER_EMPTY) continue;
-            const float3 z = cardPlaneAt(c.draw, p);
-            const uint m = walk.shown(c, z);
-            if (m == 0u) continue;
-            const float4 v = (trial & 64u) != 0u ? float4(0.1) : cardLight(spot);
-            if ((trial & 128u) != 0u) continue;
-            const uint at = (trial & 1024u) != 0u ? 16u * pixel % 65536u : bumpTakeGuarded((BumpCounter*)((uint*)gRes.report - 4), 8u);
-            if (bumpRefused(at) || (trial & 512u) != 0u) continue;
-            uint* n = gRes.nodes + at;
-            n[0] = gRes.heads[pixel], n[1] = asuint(z.x), n[2] = asuint(z.y), n[3] = asuint(z.z);
-            n[4] = c.draw << 16, n[5] = packHalf2(v.r, v.g), n[6] = packHalf2(v.b, v.a), n[7] = m;
-            if ((trial & 256u) != 0u) continue;
-            gRes.heads[pixel] = at / 8u + 1u;
-            ++links;
+    if ((walk.cards[0].pad & 2u) != 0u) return 0u;
+    uint links = 0u, base = 0u;
+    [ForceUnroll] for (uint pass = 0u; pass < 2u; ++pass) {
+        uint k = 0u;
+        for (uint w = 0u; w < walk.words; ++w)
+            for (uint bits = walk.bins[w]; bits != 0u; bits &= bits - 1u) {
+                const CardPicture c = walk.cards[32u * w + firstbitlow(bits)];
+                const LayerSpot spot = cardSpot(gRes.shaded, walk.cards, c, uint2(p));
+                if ((spot.word & 7u) == LAYER_EMPTY) continue;
+                if (pass == 0u) {
+                    ++k;
+                    continue;
+                }
+                const float3 z = cardPlaneAt(c.draw, p);
+                const float4 v = cardLight(spot);
+                uint* n = gRes.nodes + base + 8u * k;
+                n[0] = k == 0u ? gRes.heads[pixel] : base / 8u + k;
+                n[1] = asuint(z.x), n[2] = asuint(z.y), n[3] = asuint(z.z);
+                n[4] = c.draw << 16, n[5] = packHalf2(v.r, v.g), n[6] = packHalf2(v.b, v.a), n[7] = walk.shown(c, z);
+                ++k;
+            }
+        if (pass == 0u) {
+            if (k == 0u) return 0u;
+            base = bumpTakeGuarded((BumpCounter*)((uint*)gRes.report - 4), 8u * k);
+            if (bumpRefused(base)) return 0u;
+            walk.loadOpaque(p);
+        } else {
+            links = k;
         }
     }
+    gRes.heads[pixel] = base / 8u + links;
     return links;
 }
 #endif

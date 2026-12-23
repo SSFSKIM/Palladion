@@ -856,7 +856,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
     const bool ids = c.tmpl.uses.size() > output + 1 && c.tmpl.uses[output + 1].slot == SlotRef::own(Entities);
     const auto q = lists ? pages(c.sizes) : tail::Tickets{};
     const auto page = deep ? q.page(c.repetition) : tail::Page{};
-    if (pictures && !deep) e->bump({counter, 0, U(c.sizes.slots[Nodes] / 4), 8, 0, gpu::BumpForm::Guarded});
+    if (pictures && !deep) e->bump({counter, 0, U(c.sizes.slots[Nodes] / 4), 8 * U(f.pictures->cards.size()), 0, gpu::BumpForm::Guarded});
     if (lists && !deep) {
       for (U i = 0; i < 4; ++i)
         e->bump({counter, offsetof(Report, queues) + i * sizeof(gpu::BumpCounterWords), 2 * q.deep.tickets[i], 2, 0,
