@@ -1117,6 +1117,16 @@ class _Emitter:
                 fb.LightAddMeanColor(b, fb.CreateVec3(b, *surfaces[0]))
                 fb.LightAddArea(b, surfaces[1])
             return fb.NodeKind.Light, fb.LightEnd(b)
+        if isinstance(n, N._Paint):
+            return self.paint(n)
+        if isinstance(n, N.WholePicture):
+            return self.path2d(fb.PathSource.NONE, 0, n)
+        if isinstance(n, N.StopList):
+            fb.StopListStart(b)
+            return fb.NodeKind.StopList, fb.StopListEnd(b)
+        if isinstance(n, N.GradientStop):
+            fb.GradientStopStart(b)
+            return fb.NodeKind.GradientStop, fb.GradientStopEnd(b)
         fb.GroupStart(b)
         return fb.NodeKind.Group, fb.GroupEnd(b)
 
@@ -1186,9 +1196,11 @@ class _Emitter:
             if float(n.dash.dash_length) != 0.0:
                 fb.DashAddDashLength(b, float(n.dash.dash_length))
             dash = fb.DashEnd(b)
+        paints = [self.paint_use(n, use) for use in (n.fill_paint, n.stroke_paint)]
         fb.Path2DStart(b)
         fb.Path2DAddSourceType(b, source_type)
-        fb.Path2DAddSource(b, source)
+        if source:
+            fb.Path2DAddSource(b, source)
         fb.Path2DAddFillRule(b, n.fill_rule)
         fb.Path2DAddJoin(b, n.join)
         fb.Path2DAddCap(b, n.cap)
@@ -1196,7 +1208,59 @@ class _Emitter:
         fb.Path2DAddTrimMode(b, n.trim_mode)
         if dash is not None:
             fb.Path2DAddDash(b, dash)
+        for add, use in zip((fb.Path2DAddFillPaint, fb.Path2DAddStrokePaint), paints, strict=True):
+            if use is not None:
+                add(b, use)
         return fb.NodeKind.Path2D, fb.Path2DEnd(b)
+
+    def paint_use(self, n: N.Node, use: N.PaintUse | None) -> int | None:
+        if use is None:
+            return None
+        b, of = self.b, self.named(n, use.node, "is painted with")
+        fb.PaintUseStart(b)
+        fb.PaintUseAddNode(b, of)
+        if use.place is not None:
+            fb.PaintUseAddPlace(b, fb.CreateAffine2d(b, use.place))
+        fb.PaintUseAddUnit(b, N.UNITS[use.unit])
+        return fb.PaintUseEnd(b)
+
+    def named(self, n: N.Node, other: N.Node, how: str) -> int:
+        """The index of `other`, which `n` names."""
+        i = self.node_index.get(id(other))
+        if i is None:
+            raise SceneInvalid(self._absent(f"what {_named(n)} {how}", other), n.site)
+        return i
+
+    def paint(self, n: N._Paint) -> tuple[int, int]:
+        b = self.b
+        if isinstance(n, N._Gradient):
+            name = type(n).__name__
+            stops = n.stop_list()
+            stops = None if stops is None else self.named(n, stops, "takes its colours from")
+            getattr(fb, f"{name}Start")(b)
+            if stops is not None:
+                getattr(fb, f"{name}AddStops")(b, stops)
+            getattr(fb, f"{name}AddSpread")(b, n.spread)
+            getattr(fb, f"{name}AddInterpolation")(b, n.mix)
+            getattr(fb, f"{name}AddPremultiplied")(b, n.premultiplied)
+            return n.KIND, getattr(fb, f"{name}End")(b)
+        if isinstance(n, N.SoftPicture):
+            source = self.named(n, n.source, "is the picture of")
+            fb.SoftPictureStart(b)
+            fb.SoftPictureAddSource(b, source)
+            fb.SoftPictureAddTinted(b, n.tinted)
+            fb.SoftPictureAddInverse(b, n.inverse)
+            fb.SoftPictureAddInterpolation(b, n.mix)
+            return n.KIND, fb.SoftPictureEnd(b)
+        height, width, _ = n.pixels.shape
+        r = self.resource(self._flat_resource(fb.ImageDataStart, [
+            (fb.ImageDataAddWidth, width), (fb.ImageDataAddHeight, height),
+            (fb.ImageDataAddPixels, n.pixels.reshape(-1))], fb.ImageDataEnd))
+        fb.ImagePaintStart(b)
+        fb.ImagePaintAddData(b, fb.CreateResourceRef(b, r))
+        fb.ImagePaintAddPixelated(b, n.pixelated)
+        fb.ImagePaintAddTinted(b, n.tinted)
+        return n.KIND, fb.ImagePaintEnd(b)
 
     def layout_table(self, table: str, members: dict) -> int:
         """A FlexContainer, GridContainer or LayoutItem holding `members` (as
@@ -1313,6 +1377,15 @@ class _Emitter:
             fb.NodeAddLayoutItem(b, item)
         if avoid is not None:
             fb.NodeAddAvoid(b, avoid)
+        # Each only where it is stated: the builder stores defaults.
+        if n.blend != fb.BlendMode.Normal:
+            fb.NodeAddBlend(b, n.blend)
+        if n.part != fb.Part.Content:
+            fb.NodeAddPart(b, n.part)
+        if n.isolate if self.only is None else self.only.isolated(n):
+            fb.NodeAddIsolate(b, True)
+        if n.mask_kind != fb.MaskKind.Alpha:
+            fb.NodeAddMaskKind(b, n.mask_kind)
         return fb.NodeEnd(b)
 
     def avoid(self, n: N.Node) -> int:

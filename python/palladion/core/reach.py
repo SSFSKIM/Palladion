@@ -167,6 +167,7 @@ class Reached:
         stack = list(roots)
         while stack:
             n = stack.pop()
+            n.isolate = self.isolated(n)
             n.children, n._clips = self.children(n), self.written(n)
             stack.extend(n.children)
         self.core._layout_poses = self.poses()
@@ -178,6 +179,12 @@ class Reached:
     def written(self, n: N.Node) -> list:
         """The clips of `n` that are needed, as the wire writes them."""
         return [self._written(c) for c in n._clips if id(c) in self.clips]
+
+    @staticmethod
+    def isolated(n: N.Node) -> bool:
+        """What the wire writes of `n`'s `isolate`: a node whose layer opacity changes at any time blends among itself
+        alone all through (package.fbs Node.isolate), in a frame that needs none of its clips too."""
+        return n.isolate or any(c.prop is N.Node.layer_opacity for c in n._clips)
 
     def poses(self) -> list:
         """The layout poses of the containers that are needed."""
@@ -199,6 +206,9 @@ class Reached:
         if isinstance(n, (N.Text, N.Equation)):  # a glyph node takes its ink from the text it is in
             for c in n.children:
                 self.need(c, t)
+        if n.NAMES:  # what paints it; of a picture, all that its source draws
+            for c in n.named():
+                self.need(c, t, inside=isinstance(n, N.SoftPicture))
         tracks = self._track(n)
         if first:
             self._whole(n)
