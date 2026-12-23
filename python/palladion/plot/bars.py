@@ -45,9 +45,10 @@ from palladion.theme.colors import BLUE, Color
 from palladion.theme.constants import DL, SMALL_BUFF, UP, UR
 from palladion.timeline.animation import Change, manim_flags
 
+from ._fit import WORDS
 from ._ranges import BarRange, _tidy
 from ._values import contains_expr, difference
-from .numbers import decimal_number
+from .numbers import InWords, decimal_number
 from .regions import MovingRegion, at_base
 
 FINE = .015  # a gap narrower than this is not seen: two pixels of a 1080p frame
@@ -467,7 +468,7 @@ class Bars(KeyedGroup):
                 raise ValueError("get_bar_labels(write=...): the values follow a tracker, and a label is written once: "
                                  "leave out write= for numbers that follow it")
             else:
-                label = words(write(v), font_size, color=style)
+                label = words(write(v), font_size, self.axes.y_axis.font, color=style)
             up = self._up(i)
             down = not isinstance(v, Expr) and v < self.baseline
             label.next_to(self.top(key), -up if down else up, buff=buff)
@@ -600,11 +601,14 @@ class Bars(KeyedGroup):
         return np.round(np.array([-d[1], d[0], 0.]) / np.hypot(d[0], d[1]), 9) + 0.
 
     def _number(self, v, places: int, **style):
+        y = self.axes.y_axis
+        made = y.label_constructor if isinstance(y.label_constructor, InWords) else None  # as the axis's numbers
         if not isinstance(v, Expr):
-            return decimal_number(v, num_decimal_places=places, **style)
+            return decimal_number(v, num_decimal_places=places, mob_class=made, **style)
         from palladion.tex import DecimalNumber
 
-        y = self.axes.y_axis
+        if made is not None:
+            style = {**style, "font": made.font, "font_size": WORDS * style["font_size"]}
         return DecimalNumber(v, num_decimal_places=places, value_range=(y.x_min, y.x_max), **style)
 
     def _member(self, i: int) -> tuple:

@@ -24,8 +24,8 @@ fix = "Split it into several nodes, or reduce its nesting or macro use."
 
 [TYPESET_GLYPH]
 severity = "error"
-summary = "The text holds a character no linked font has a glyph for (the text face covers Latin scripts only)."
-fix = "Remove or replace the characters the message names."
+summary = "The text holds a character that neither its own font nor a linked one has a glyph for (the linked ones cover Latin, Greek and Cyrillic)."
+fix = "Set the text in a font file that has the characters the message names, font=\"fonts/Name.otf\", or replace them."
 
 [TYPESET_INTERNAL]
 severity = "error"

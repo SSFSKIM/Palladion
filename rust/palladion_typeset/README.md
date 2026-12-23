@@ -20,6 +20,8 @@ typesets.
   job, latency measurement and diagnostics.
 - `vendor/typst-layout/` — Typst's layout engine with TeX's script and delimiter rules
   (`vendor/typst-layout/PATCHES.md`).
+- `vendor/ttf-parser/` — what the shaper reads a font with, and a variable font's kerning at its weight
+  (`vendor/ttf-parser/PATCHES.md`).
 - `vendor/mitex/` — the LaTeX parser, patched (`vendor/mitex/PATCHES.md`); `mitex-specs/` —
   its command specification, embedded as committed JSON so that the build never runs a
   `typst` binary.

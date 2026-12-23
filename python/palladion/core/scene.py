@@ -37,6 +37,7 @@ from .invocation import scene_script
 
 SDK = "palladion-sdk/0"
 _DIGEST = re.compile(r"^[0-9a-f]{64}$")
+_FILE = re.compile("sha256:([0-9a-f]{64})")  # a font file in a text's style
 _NONE = 0xFFFFFFFF  # GeneratedClip.first and last without a picture
 
 
@@ -161,8 +162,8 @@ class Scene:
     @property
     def blobs(self) -> tuple[Blob, ...]:
         """The external blobs the scene names, one each, in the order of the package's
-        blob table (by digest, as `to_wire` writes it). A copy: changing it changes
-        nothing in the scene."""
+        blob table (by digest, as `to_wire` writes it, which adds the font files its texts
+        name, role "font"). A copy: changing it changes nothing in the scene."""
         return tuple(Blob(d.hex(), *self._blobs[d]) for d in sorted(self._blobs))
 
     def narration(self, sha256: str, *, size: int, duration_flicks: int, key: str | None = None, text: str = "",
@@ -824,6 +825,7 @@ class _Emitter:
         self.resources: list[bytes] = []
         self._resource_index: dict[bytes, int] = {}
         self._strings: dict[str, int] = {}
+        self._fonts: set[bytes] = set()  # the digests of the font files the styles name
         # Equal tables are written once and shared (a buffer may be a DAG): most
         # nodes repeat the same constants, provenance lines and property lists.
         self._shared: dict[tuple, int] = {}
@@ -1241,6 +1243,7 @@ class _Emitter:
     def style(self, st: N.TextStyle) -> int:
         b = self.b
         family = self.string(st.font_family)
+        self._fonts.update(map(bytes.fromhex, _FILE.findall(st.font_family)))
         fb.TextStyleStart(b)
         fb.TextStyleAddFontFamily(b, family)
         fb.TextStyleAddFontSize(b, float(st.font_size))
@@ -1507,7 +1510,8 @@ class _Emitter:
             fb.CueAddTime(b, c.time)
             cue_offsets.append(fb.CueEnd(b))
 
-        digests = sorted(s._blobs)
+        named = self._blob_table()
+        digests = sorted(named)
         clip_offsets = []
         for digest, iv, duration, key, text, words, cue_grade in s._narrations:
             if id(iv) not in self.interval_index:
@@ -1628,8 +1632,8 @@ class _Emitter:
             fb.ResourceEntryAddSize(b, len(r))
             entries.append(fb.ResourceEntryEnd(b))
         blobs = []
-        for digest in sorted(s._blobs):
-            size, role = s._blobs[digest]
+        for digest in digests:
+            size, role = named[digest]
             r_off = self.string(role) if role else None
             fb.BlobStart(b)
             fb.BlobAddDigest(b, fb.CreateBlobDigest(b, fb.BlobHashAlgorithm.Sha256, digest))
@@ -1654,6 +1658,14 @@ class _Emitter:
         fb.ScenePackageAddBuildInfo(b, info)
         b.Finish(fb.ScenePackageEnd(b), file_identifier=b"PLIR")
         return container.write_wire(bytes(b.Output()), self.resources)
+
+    def _blob_table(self) -> dict[bytes, tuple[int, str]]:
+        """The scene's blobs and its texts' font files, which are bytes the package reads like any other."""
+        if not self._fonts:
+            return self.s._blobs
+        from palladion import files
+
+        return {**{d: (files.size(d.hex()), "font") for d in self._fonts}, **self.s._blobs}
 
     def track(self, node: int, pid: int, clips: list[N.Clip]) -> int:
         b = self.b

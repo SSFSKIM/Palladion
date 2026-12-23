@@ -70,17 +70,22 @@ def test_an_area_breaks_the_text_and_keeps_its_lines_apart():
     assert "\n" not in t.text and t.height == pytest.approx(P.Text(WORDS).height, abs=1e-6)
 
 
-def test_a_container_that_breaks_the_text_by_its_own_width_refuses_the_distance_by_name():
+def test_a_container_that_breaks_the_text_by_its_own_width_keeps_the_distance():
+    """The build sets those lines, and it is told how far apart: as an area that breaks the same text."""
     def column(text, **more):
+        t = P.Text(text, line_spacing=1.4)
         s = P.Scene()
-        s.add(P.Flex(P.Text(text, line_spacing=1), direction="column", **more))
+        s.add(P.Flex(t, direction="column", **more))
         s.to_wire()
+        return t
 
-    column("nab\nnab")
-    column("nab", width=5)
-    for text in (WORDS, "nab\nnab"):
-        with pytest.raises(ValueError, match=r"line_spacing=1 is not kept there: place it in an area"):
-            column(text, width=5)
+    lines = column("nab\nnab", width=5)
+    assert lines.height == pytest.approx(P.Text("nab\nnab", line_spacing=1.4).height, abs=1e-6)
+    wrapped, area = column(WORDS, width=3.2), P.Text(WORDS, line_spacing=1.4)
+    P.Grid(width=3.2, height=99, areas=["a"]).area("a").place(area)
+    assert area.text.count("\n") >= 2
+    assert (wrapped.width, wrapped.height) == pytest.approx((area.width, area.height), abs=1e-4)
+    assert wrapped.height > 1.2 * P.Text(area.text).height
 
 
 def test_a_text_takes_its_layer_and_its_outline_where_it_is_made():

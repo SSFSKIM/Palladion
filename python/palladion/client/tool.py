@@ -55,6 +55,10 @@ def measure(items: Sequence[Math | Text | TexParagraph], exe: str | os.PathLike 
     what one daemon message can carry), naming what it said; ProtocolError when its output is
     not a reply to `items`."""
     argv = [os.fspath(exe or default_tool())] + (["--outlines"] if outlines else [])
+    if any("sha256:" in (getattr(i, "font", None) or "") for i in items):  # an author's font file, from the default store
+        from palladion_materializer.blobstore import blob_root
+
+        argv += ["--blobs", os.fspath(blob_root(None))]
     run = subprocess.run(argv, input=encode_measure(items), capture_output=True)
     if run.returncode != 0:
         said = run.stderr.decode(errors="replace").strip()[:4000]

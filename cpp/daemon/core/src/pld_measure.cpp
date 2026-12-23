@@ -1,7 +1,7 @@
 // pld-measure: the `measure` job without the daemon (C1 K3.i), for the typesetting tool's
 // provider (palladion.glyphs.structure.TypesetToolProvider, through palladion.client.tool).
 //
-//   pld-measure [--outlines] < REQUEST
+//   pld-measure [--outlines] [--blobs DIR] < REQUEST
 //
 // REQUEST is one wire::MeasureRequest (cpp/daemon/ipc/schema/measure.fbs), as the Python
 // client's encode_measure writes it. Each item is read, measured and answered by the job's own
@@ -158,10 +158,17 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "pld-measure: %s\n", why.c_str());
     return 1;
   }
-  const bool outlines = argc == 2 && std::strcmp(argv[1], "--outlines") == 0;
-  if (argc > 2 || (argc == 2 && !outlines)) {
-    std::fprintf(stderr, "usage: pld-measure [--outlines] < MeasureRequest\n");
-    return 2;
+  bool outlines = false;
+  std::filesystem::path blobs;  // the store with the font files the request names
+  for (int i = 1; i < argc; ++i) {
+    if (std::strcmp(argv[i], "--outlines") == 0) {
+      outlines = true;
+    } else if (std::strcmp(argv[i], "--blobs") == 0 && i + 1 < argc) {
+      blobs = argv[++i];
+    } else {
+      std::fprintf(stderr, "usage: pld-measure [--outlines] [--blobs DIR] < MeasureRequest\n");
+      return 2;
+    }
   }
   std::vector<std::uint8_t> request;
   if (!read_all(STDIN_FILENO, request)) {
@@ -185,7 +192,9 @@ int main(int argc, char** argv) {
     for (std::size_t i = 0; i < n; ++i) {
       const MeasureInput in = measure_input(*root->items()->Get(i));
       structured = structured || in.structure;
-      if (std::optional<MeasureValue> refused = refused_kind(in)) {
+      std::optional<MeasureValue> refused = refused_kind(in);
+      if (!refused) refused = refused_font(in, blobs);
+      if (refused) {
         values[i] = std::move(*refused);
       } else {
         batch.push_back(in);

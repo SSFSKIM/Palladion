@@ -68,8 +68,8 @@ from . import _fit
 from ._values import (contains_expr, difference, dot, expr_batch, has_expr, interpolate, merge_dicts_recursively,
                       normalize)
 from .live_range import LiveRange
-from .numbers import decimal_number
-from .scale import LinearBase
+from .numbers import InWords, decimal_number, resize
+from .scale import LinearBase, LogBase
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
@@ -209,6 +209,8 @@ class NumberLine(Line):
 
         P.NumberLine((0, .3679), within=page.area("line"), include_numbers=True)
 
+    `font=`, as `P.Text` takes it, sets the numbers in a text's face; they are an equation's without.
+
     Give a LiveRange in place of the pair to zoom without enlarging the numbers.
     Its n2p(value) follows the range; a Dot there fades as it leaves the line."""
 
@@ -226,13 +228,15 @@ class NumberLine(Line):
                  tip_height: float = DEFAULT_ARROW_TIP_LENGTH, tip_shape=None, include_numbers: bool = False,
                  font_size: float = 36, label_direction=DOWN, label_constructor=None, scaling=None,
                  line_to_number_buff: float = MED_SMALL_BUFF, decimal_number_config: dict | None = None,
-                 numbers_to_exclude=None, numbers_to_include=None, *, within=None, _plan=None, **kwargs):
+                 numbers_to_exclude=None, numbers_to_include=None, *, within=None, font=None, _plan=None, **kwargs):
         if numbers_to_exclude is None:
             numbers_to_exclude = []
         if numbers_with_elongated_ticks is None:
             numbers_with_elongated_ticks = []
+        self.font = font
         if label_constructor is None:
-            label_constructor = _math_tex()
+            font = current_theme().number_font if font is None else font
+            label_constructor = _math_tex() if font is None else InWords(font)
         if scaling is None:
             scaling = LinearBase()
         fit = None
@@ -248,7 +252,7 @@ class NumberLine(Line):
                 tip_height=tip_height, include_numbers=include_numbers, font_size=font_size,
                 label_direction=label_direction, label_constructor=label_constructor,
                 line_to_number_buff=line_to_number_buff, decimal_number_config=decimal_number_config,
-                numbers_to_include=numbers_to_include)
+                numbers_to_include=numbers_to_include, font=self.font)
             if within is not None:
                 fit = self._fit_within(within, x_range, length, rotation, numbers_to_exclude, config, view)
                 _plan, = fit.plans
@@ -374,9 +378,15 @@ class NumberLine(Line):
             raise ValueError(f"{what}: this axis was sized to its area with the labels it was made with, and has no "
                              f"room for more: ask for them there, {self._fitted}")
 
+    def _scaled(self, values, **kwargs) -> list:
+        """The scaling's own labels for `values`, in the line's font where it has one."""
+        if isinstance(self.scaling, LogBase) and isinstance(self.label_constructor, InWords):
+            kwargs["mob_class"] = self.label_constructor
+        return list(self.scaling.get_custom_labels(values, **kwargs))
+
     def _custom_labels(self, tick_range, **kwargs) -> list:
         """The scaling's own labels for `tick_range`, each keyed as this line's next label."""
-        labels = list(self.scaling.get_custom_labels(tick_range, **kwargs))
+        labels = self._scaled(tick_range, **kwargs)
         for label in labels:
             label.node.key = self._part_key("label")
             self._dressed(label, True)
@@ -631,6 +641,9 @@ class NumberLine(Line):
             font_size = self.font_size
         if label_constructor is None:
             label_constructor = self.label_constructor
+        face = {k: number_config_merged.pop(k) for k in ("font", "weight", "slant") if k in number_config_merged}
+        if face:
+            label_constructor = InWords(**{"font": self.font, **face})
         num_mob = decimal_number(x, font_size=font_size, mob_class=label_constructor, key=key,
                                  **number_config_merged)
         num_mob.next_to(self.number_to_point(x), direction=direction, buff=buff)
@@ -707,7 +720,7 @@ class NumberLine(Line):
                 label = self._create_label_tex(label, label_constructor, key=self._part_key("label"))
             if hasattr(label, "font_size"):
                 assert isinstance(label, Typeset), label
-                label.font_size = font_size
+                resize(label, font_size)
             else:
                 raise AttributeError(f"{label} is not compatible with add_labels.")
             label.next_to(self.number_to_point(x), direction=direction, buff=buff)

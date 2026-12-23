@@ -139,6 +139,7 @@ from typing import NoReturn
 
 import flatbuffers
 
+from palladion import files
 from palladion.client import Client, DaemonError, JobFailed, Roots
 from palladion.client.client import BuildMismatch
 from palladion.core import invocation
@@ -592,6 +593,7 @@ class Runner:
         J.BuildRequestAddJobsSchema(b, sid)
         J.BuildRequestAddPackage(b, pkg)
         b.Finish(J.BuildRequestEnd(b))
+        files.hand(self.connect(), wire)
         payload, dt = self._job("build", bytes(b.Output()), [wire], "BuildReply", deadline=_build_deadline())
         r = J.BuildReply.GetRootAs(payload, 0)
         o = r.Outcome()

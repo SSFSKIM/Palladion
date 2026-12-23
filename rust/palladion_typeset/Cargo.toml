@@ -53,3 +53,6 @@ panic = "unwind"   # panics are caught at the C boundary (C1 FD13)
 typst-layout = { path = "vendor/typst-layout" }
 # taffy with two flex fixes toward CSS (vendor/taffy/PATCHES.md).
 taffy = { path = "vendor/taffy" }
+# ttf-parser, which the shaper reads fonts with: a variable font's kerning at its weight
+# (vendor/ttf-parser/PATCHES.md).
+ttf-parser = { path = "vendor/ttf-parser" }

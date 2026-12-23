@@ -18,9 +18,16 @@ node: the box of the whole string is the typesetter's.
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 
 from palladion.theme.constants import DEFAULT_FONT_SIZE, LEFT
+from palladion.theme.default import current_theme
+from palladion.theme.fonts import font_of
+from palladion.theme.text import NORMAL
+
+from ._fit import WORDS
 
 
 def _formatter(include_sign: bool, group_with_commas: bool, num_decimal_places: int, field_name: str = "") -> str:
@@ -41,6 +48,34 @@ def num_string(number, num_decimal_places: int = 2, include_sign: bool = False, 
     if s.startswith("-") and rounded_num == 0:
         s = "+" + s[1:] if include_sign else s[1:]
     return s
+
+
+_RAISED = str.maketrans("0123456789-+.", "⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺·")
+
+
+class InWords:
+    """What makes the numbers of an axis that has a font, in place of `MathTex`: of the TeX an axis writes, a `Text`
+    in that face, as large as an equation of the same `font_size` looks."""
+
+    def __init__(self, font=None, weight=None, slant: str | None = None):
+        self.font, self.weight, self.slant = font_of(font or current_theme().font), weight or NORMAL, slant or NORMAL
+
+    def __call__(self, tex: str, font_size: float = DEFAULT_FONT_SIZE, **given):
+        from palladion.tex.following import words
+        from palladion.text import Text
+
+        s = re.sub(r"\^\{([-+.\d]+)\}", lambda m: m[1].translate(_RAISED), tex)
+        s = re.sub(r"\s*\\times\s*", " × ", s)
+        for written, own in words(self.font.family).items():
+            s = s.replace(written, own)
+        text = Text(s, font_size=WORDS * font_size, font=self.font, weight=self.weight, slant=self.slant, **given)
+        text._beside_numbers = WORDS
+        return text
+
+
+def resize(label, font_size: float) -> None:
+    """Makes a label as large as numbers of `font_size`."""
+    label.font_size = font_size * getattr(label, "_beside_numbers", 1)
 
 
 def decimal_number(number: float = 0, num_decimal_places: int = 2, mob_class=None, include_sign: bool = False,
