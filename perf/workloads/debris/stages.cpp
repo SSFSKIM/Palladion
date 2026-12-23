@@ -10,10 +10,15 @@
 //       and per frame the pool's threads' time, the writing of what the passes read, the placing and the encoding of
 //       commands. `held`: the same with every frame described and prepared before the clock starts, so without those stages.
 //       `passes`: the GPU time of each pass, with a pair of timestamps round every one, in program order.
+//   pld-frame-stages table COUNT STEPS
+//       No package and no engine: the least that placing COUNT moving copies costs a processor, from a table of their places,
+//       axes, sizes and rates, evaluated as the debris moves, into one 3 x 4 matrix a copy and step. The figure that a node
+//       which states many copies is held against, on one thread and on all.
 //
 // STEPS is the shutter's: 1, 8, or 8v for eight steps from two views (view3d/shutter.h). One JSON object on standard output.
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <iostream>
@@ -24,6 +29,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "../../../cpp/render/source/tests/loop_rate.h"
@@ -314,7 +320,52 @@ void drawn(const Given& g, const std::shared_ptr<const scene::OpenedScene>& scen
 }
 }  // namespace
 
+// The debris field as columns: what a copy's place is made of, and its pose at a time.
+void table(U count, U steps, Row& row) {
+  std::vector<std::vector<float>> column(13, std::vector<float>(count));  // place, way, axis, size, phase, rate, spare
+  for (U c = 0; c < column.size(); ++c)
+    for (U i = 0; i < count; ++i) column[c][i] = float((i * 2654435761u + c * 40503u) % 10007) / 10007.f + .01f;
+  std::vector<float> out(std::size_t(count) * steps * 12);
+  const auto place = [&](double t, U step, U from, U to) {
+    for (U i = from; i < to; ++i) {
+      const auto at = [&](U c) { return column[c][i]; };
+      const float a = at(10) + at(11) * float(t), s = std::sin(a), c = std::cos(a), d = 1 - c, size = at(9);
+      const float x = at(6), y = at(7), z = at(8), swing = std::sin(at(11) * float(t) * .5f + at(10));
+      const float m[12] = {size * (x * x * d + c), size * (x * y * d - z * s), size * (x * z * d + y * s), at(0) + at(3) * swing,
+                           size * (x * y * d + z * s), size * (y * y * d + c), size * (y * z * d - x * s), at(1) + at(4) * swing,
+                           size * (x * z * d - y * s), size * (y * z * d + x * s), size * (z * z * d + c), at(2) + at(5) * swing};
+      std::copy_n(m, 12, out.data() + (std::size_t(step) * count + i) * 12);
+    }
+  };
+  const auto timed = [&](U threads) {
+    std::vector<double> took;
+    for (U frame = 0; frame < 30; ++frame) {
+      const auto from = Clock::now();
+      std::vector<std::thread> pool;
+      const auto part = [&](U k) {
+        for (U s = 0; s < steps; ++s) place((frame + s / 16.) / 30., s, U(std::uint64_t(count) * k / threads), U(std::uint64_t(count) * (k + 1) / threads));
+      };
+      for (U k = 1; k < threads; ++k) pool.emplace_back(part, k);
+      part(0);
+      for (auto& t : pool) t.join();
+      took.push_back(ms(Clock::now() - from));
+    }
+    return median(took);
+  };
+  row.add("count", double(count)), row.add("ms_1", timed(1)), row.add("wall_ms_all", timed(std::thread::hardware_concurrency()));
+  row.add("mb", double(out.size() * sizeof(float)) / 1e6), row.add("columns_mb", double(count) * 12 * 4 / 1e6);
+  float sum = 0;
+  for (std::size_t i = 0; i < out.size(); i += 997) sum += out[i];
+  row.add("sum", sum);
+}
+
 int main(int argc, char** argv) try {
+  if (argc == 4 && std::string(argv[1]) == "table") {
+    Row row;
+    table(U(std::stoul(argv[2])), U(std::stoul(argv[3])), row);
+    row.print();
+    return 0;
+  }
   require(argc == 8 || argc == 10, "usage: pld-frame-stages cpu|rate|held|passes PACKAGE FIRST COUNT WIDTH HEIGHT 1|8|8v [POOL WINDOW]");
   const auto number = [](const char* s) { return U(std::stoul(s)); };
   const std::string steps = argv[7];
