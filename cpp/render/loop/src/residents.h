@@ -64,7 +64,7 @@ class Residents final : public ResidentStore {
   std::shared_ptr<const Set> known(std::span<const ResidentRequest>, std::uint64_t hash, std::unique_lock<std::mutex>&) const;
   std::shared_ptr<Content> content(const ResidentRequest&, const ir::Hash&);  // under m_
   void measure(const ResidentLoader&, Content&, bool wait);
-  void seal(Set&, bool stage) const;  // what the core reads of it, once every content is measured
+  void seal(Set&, bool unmapped) const;  // what the core reads of it, once every content is measured
   std::string learnStaged();  // empty, or why it is not known yet
   bool staged();
 
