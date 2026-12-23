@@ -108,18 +108,6 @@ def _tree(root) -> list:
     return out
 
 
-def _has_moment(e) -> bool:
-    seen, stack = set(), [e]
-    while stack:
-        x = stack.pop()
-        if id(x) not in seen:
-            seen.add(id(x))
-            if x.op in (X.AT, X.SINCE):
-                return True
-            stack.extend(x.args)
-    return False
-
-
 class _Moments:
     def __init__(self, compiler):
         self.compiler, self.solved = compiler, None
@@ -135,7 +123,7 @@ class _Moments:
         new = {}
         for e in expressions(v, []):
             if id(e) not in self.plain and id(e) not in new:
-                if _has_moment(e):
+                if X.holds(e, X.AT, X.SINCE):
                     new[id(e)] = self.at(e, None, clip=clip)
                 else:
                     self.plain[id(e)] = e
