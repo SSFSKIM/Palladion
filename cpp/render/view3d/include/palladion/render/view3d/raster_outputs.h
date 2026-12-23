@@ -6,6 +6,9 @@
 // Taken where the exposure has one step, nothing in the view is translucent and no glyph is on a card, nothing else
 // reads the view or the picture, the store keeps neither, and no ids are asked for. An overlay may lie over the view.
 // Otherwise loop::register_fused_outputs' forms, or the chain, run.
+//
+// Its linear planes tell no rows (loop/outputs.h, kRowCellsPoint): the kernel's groups are squares, and a cell is a group's
+// of the other forms. An encoder takes such a picture as changed everywhere.
 #pragma once
 #include <string>
 
