@@ -1,0 +1,21 @@
+[package]
+name = "pld-svg-draws"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "An imported SVG file as the list of draws that pld-n5-svg reads."
+
+[[bin]]
+name = "pld-svg-draws"
+path = "main.rs"
+
+[dependencies]
+kurbo = "=0.13.2"
+palladion_vector = { path = "../../../../../../rust/palladion_vector" }
+
+[workspace]
+
+# Those of palladion_vector's own manifest, which count only in the package that is built.
+[patch.crates-io]
+linesweeper = { path = "../../../../../../rust/palladion_vector/vendor/linesweeper" }
+usvg = { path = "../../../../../../rust/palladion_vector/vendor/usvg" }

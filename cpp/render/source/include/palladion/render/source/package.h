@@ -42,6 +42,9 @@ inline std::uint64_t pick_distance(std::int64_t last, std::int64_t frame) {
   return last <= frame ? std::uint64_t(frame - last) : (std::uint64_t(1) << 63) + std::uint64_t(last - frame);
 }
 
+// The scene's surfaces given as a formula, lowered: what a registry for its frames takes the Kernel evaluator from.
+std::shared_ptr<const exprnodes::Package> formulas_of(const std::shared_ptr<const scene::OpenedScene>& scene);
+
 // Share one of these between jobs using the same opened scene. Workers
 // are exclusive during N1 evaluation, not tied to an OS thread. At most
 // the high-water mark of concurrent evaluations survives for reuse. A frame
@@ -50,10 +53,11 @@ inline std::uint64_t pick_distance(std::int64_t last, std::int64_t frame) {
 // nearer that instant, the fewer steps it runs and records it writes.
 class SceneWorkers final {
  public:
-  explicit SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened);
+  // `lowered`: formulas_of() the same scene, by who has them already.
+  explicit SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened,
+                        std::shared_ptr<const exprnodes::Package> lowered = nullptr);
   const std::shared_ptr<const scene::OpenedScene> scene;
-  // The scene's surfaces given as a formula, lowered once here. A registry
-  // for the scene takes the Kernel evaluator of them from it.
+  // formulas_of(scene), once.
   const std::shared_ptr<const exprnodes::Package> formulas;
   std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const eval::Shutter& shutter,
                                                           ir::Diagnostics& diagnostics);
@@ -92,7 +96,12 @@ class PackageSource final : public loop::JobSource {
                 std::shared_ptr<const graph::ResolvedPreset> preset, std::shared_ptr<loop::ResidentStore> store,
                 graph::TodayRoots roots = {{graph::OutputKind::Rgba8}, false, false},
                 ViewBounds bounds = ViewBounds::Whole, Positions positions = Positions::Runs,
-                std::span<const ir::Hash> keys = {}, Rows rows = Rows::None, OverlayStores kept = {});
+                std::span<const ir::Hash> keys = {}, Rows rows = Rows::None, OverlayStores kept = {},
+                std::shared_ptr<graph::PlanMemo> plans = {});
+
+  // The positions of `frames` where their keys say which are equal, with nothing opened: `duration` is the scene's.
+  static std::vector<scene::OpenedScene::Run> runs_of(std::span<const std::int64_t> frames, std::span<const ir::Hash> keys,
+                                                      std::int64_t duration);
 
   std::shared_ptr<const loop::Described> describe(std::uint32_t stream, std::uint32_t pos) override;
   std::uint32_t frames(std::uint32_t stream, std::uint32_t pos) const override;
@@ -113,7 +122,7 @@ class PackageSource final : public loop::JobSource {
   const graph::TodayRoots roots_;
   const ViewBounds bounds_;
   const Rows rows_;
-  graph::PlanMemo plans_;
+  const std::shared_ptr<graph::PlanMemo> plans_;  // the caller's for several sources, or its own
   // The caller's, or made with the source, because several workers describe at once. One reuse, since a source is one
   // stream.
   std::shared_ptr<coverage2d::OutlineStore> outlines_;

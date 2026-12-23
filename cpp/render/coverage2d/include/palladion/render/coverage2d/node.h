@@ -6,17 +6,20 @@
 //
 // Two members, which give the same pixels, ids and records. kFront (G.2) draws
 // a step wholly on the GPU, from the draws' paths (front.cpp): one it can prove
-// the size of, with paths enough that their coverage would cost the CPU more
-// than the front passes cost the GPU (CostRow::front_from). kRecords (G.1),
-// which takes every step, is described here. As the bytes are the same, the
-// choice is in no key; it reads the step's description alone, so a render
-// repeats it.
+// the size of, if the frame leaves its light steps to the GPU (LightSteps,
+// frame_data.h) or the step has CostRow::front_from path points. kRecords
+// (G.1), which takes every step, is described here. As the bytes are the same,
+// the choice is in no key; it reads the frame's description and what the job
+// asks for, so a render repeats it.
 //
 // P draws the coverage on the CPU, and one pass composites its records on
 // the GPU: a dispatch for the tiles' records and one for each
 // kind of stored pixel (streams.h), and with ids one more for the tiles that
 // store none. No two write one place, so there is no barrier between them. The
 // pass is cut along the lists in a row, one tile at the finest.
+//
+// Every kernel that composites is there twice: for steps of solid, normal
+// draws alone, and for the others (coverage2d_paint.slang).
 //
 // The frame data is regions::Producers::coverage. `sizes` builds the step,
 // the CPU work fills the streams, `record` pushes one block a dispatch.
@@ -56,7 +59,7 @@ struct ComposePush {
   uint32_t width = 0, height = 0;
   uint32_t begin = 0, count = 0;
   uint32_t list = 0, values = 0, empties = 0, flats = 0, edged = 0;
-  uint32_t points = 0, columns = 0, pad = 0;
+  uint32_t points = 0, columns = 0, base = 0;
   uint64_t ids = 0;
 };
 static_assert(sizeof(ComposePush) == 104);
@@ -71,7 +74,7 @@ struct CostRow {
   gpu::DeviceClass device_class;
   graph::Cost compose;  // without ids
   graph::Cost::Fs ids;  // more a tile with them
-  uint64_t front_from = 0;  // the least points (bin::drawn_points) of a step the front passes draw
+  uint64_t front_from = 0;  // the least points (bin::drawn_points) of a step the front passes draw under LightSteps::Cpu
 };
 // Provisional on both classes (node_cost.cpp says from what).
 std::span<const CostRow> cost_rows();
@@ -91,6 +94,7 @@ struct Options {
   // is the check build, and every tile's own counts are left in a Readback
   // slot, kFoundWords a tile.
   std::shared_ptr<const gpu::ShaderModule> module;
+  std::shared_ptr<const gpu::ShaderModule> paint_module;  // the same of coverage2d_compose_paint
   bool found = false;
   // Test-only: fills the ids with a pattern in a pass of its own first.
   std::shared_ptr<const gpu::ShaderModule> prefill;

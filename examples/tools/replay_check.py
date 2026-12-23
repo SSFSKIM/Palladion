@@ -79,7 +79,7 @@ def settings_of(report: dict) -> list[str]:
     """The options that ask a `palladion` command for the pictures of the run `report` tells of."""
     size = report.get("size") or [0, 0]
     out = ["--preset", report["preset"]] + (["--size", f"{size[0]}x{size[1]}"] if size[0] else [])
-    for name in ("shutter_angle", "shutter_steps"):
+    for name in ("look", "shutter_angle", "shutter_steps"):
         if report.get(name):
             out += [f"--{name.replace('_', '-')}", str(report[name])]
     return out

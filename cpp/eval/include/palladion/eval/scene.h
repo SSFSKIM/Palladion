@@ -187,6 +187,34 @@ struct NodeGeometry {
   Bounds window_bounds{};
 };
 
+/// A gradient as its user paints with it at an instant (package.fbs PaintUse), its degenerate cases taken as SVG 2 has
+/// them.
+struct EvaluatedGradient {
+  enum class Kind : std::uint8_t {
+    None,   // nothing is painted
+    Solid,  // one colour everywhere: `color`
+    Linear,
+    Radial,
+  };
+  struct Stop {
+    double place = 0;              // in [0, 1], never falling
+    std::array<double, 4> color{};  // sRGB-encoded, straight alpha
+    bool operator==(const Stop&) const = default;
+  };
+  Kind kind = Kind::None;
+  std::array<double, 4> color{};
+  std::vector<Stop> stops;
+  schema::Spread spread = schema::Spread::Pad;
+  schema::Interpolation interpolation = schema::Interpolation::Encoded;
+  bool premultiplied = false;
+  std::array<double, 6> place{1, 0, 0, 1, 0, 0};  // the gradient's coordinates to the node's local ones
+  std::array<double, 3> from{}, to{};              // x, y, radius (0 for a Linear)
+};
+/// What a node's fill and stroke use, each absent where its own colour paints it.
+struct NodePaints {
+  std::optional<EvaluatedGradient> fill, stroke;
+};
+
 struct EvaluatedNode {
   Mat4 world{};
   /// The node's transform in its parent's frame (its layout origin and a Glyph's item
@@ -210,6 +238,11 @@ struct EvaluatedNode {
   /// this box carried through `world` (world_bounds), and a read in a frame carries it
   /// through the frame's product.
   Bounds local_bounds;
+  /// Of a node that uses a gradient in its box (package.fbs PaintUnit::Box): that box, x and y of its lowest corner and
+  /// then of its highest; empty (lowest above highest) where it has no point. Zeros on any other node.
+  std::array<double, 4> paint_box{};
+  /// Of a node that uses a gradient; null on any other.
+  std::shared_ptr<const NodePaints> paints;
 
   const std::array<double, 4>& operator[](schema::PropertyId id) const { return properties[std::size_t(id)]; }
 };
@@ -399,6 +432,11 @@ class SceneEvaluator {
   /// Bytes a snapshot names by hash: a resource of the package, or a kernel the
   /// evaluator derived from it (an ExprGraph buffer). Nothing for any other hash.
   std::optional<std::span<const std::uint8_t>> resource(const ir::Hash& hash) const;
+
+  /// Lets go of the storage kept for the next frames (their steps' scenes, the builders, the instants' states), which grows
+  /// with the scene and the steps: hundreds of MB for a large one. For an evaluator kept with nobody asking it. It changes
+  /// no value, and is safe beside other calls, which keep what they hold.
+  void release_scratch() const;
 
   struct Impl;
   friend const Impl& impl_of(const SceneEvaluator&);  // for tests (scene_impl.h)

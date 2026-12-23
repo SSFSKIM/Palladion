@@ -39,6 +39,7 @@
 #include <string>
 #include <vector>
 
+#include "palladion/eval/opened_package.h"
 #include "palladion/eval/scene.h"
 #include "palladion/ir/diagnostics.h"
 #include "palladion/scene/description.h"
@@ -64,8 +65,8 @@ struct OpenOptions {
 /// Opening, stage by stage (untimed figures from a steady clock; the plan's D8 table).
 struct OpenStages {
   double read_ms = 0;      // the file read (open_file only)
-  double verify_ms = 0;    // parse_container(Verify::Full): every resource and the package hash
-  double create_ms = 0;    // SceneEvaluator::create
+  double verify_ms = 0;    // parse_container(Verify::Full): every resource and the package hash (from bytes only)
+  double create_ms = 0;    // SceneEvaluator::create, or the wait for it; nothing where the package's was made before
   double analysis_ms = 0;  // what varies (D5)
   double resident_ms = 0;  // the resident evaluation (Impl::evaluate at the first instant)
   double records_ms = 0;   // the paint order, which records are resident, and their scene maps (the records
@@ -150,6 +151,9 @@ class OpenedScene {
   /// SceneEvaluator::create refuses it (D15).
   static std::shared_ptr<const OpenedScene> open(std::vector<std::uint8_t> bytes, ir::Diagnostics& diagnostics,
                                                  const OpenOptions& options = {});
+  /// The same of a package its caller opened: its bytes, container and evaluator are shared, not made again.
+  static std::shared_ptr<const OpenedScene> open(std::shared_ptr<const eval::OpenedPackage> package,
+                                                 ir::Diagnostics& diagnostics, const OpenOptions& options = {});
   static std::shared_ptr<const OpenedScene> open_file(const std::filesystem::path& path, ir::Diagnostics& diagnostics,
                                                       const OpenOptions& options = {});
   ~OpenedScene();
@@ -190,6 +194,14 @@ class OpenedScene {
   /// that keeps meshes on the device can load before its first frame.
   std::vector<ir::Hash> meshes() const;
 
+  /// The programs the scene's formulas are written out as (WorkerOptions::formulas), for measurement:
+  /// it makes every one of them. `nodes`: what the interpreter visits to give each formula once.
+  struct FormulaCounts {
+    std::size_t programs = 0, formulas = 0, refused = 0, nodes = 0, ops = 0, runs = 0, bytes = 0;
+    double index_ms = 0, make_ms = 0;
+  };
+  FormulaCounts formula_counts() const;
+
   /// The resident realizations' counters (D7, D8's counts).
   SlotCounts slot_counts() const;
   /// Empties every resident slot (the control of D7; NA2's forced eviction): later frames realize
@@ -203,12 +215,7 @@ class OpenedScene {
   const Impl& impl() const { return *impl_; }
 
  private:
-  friend class SceneCache;
   OpenedScene();
-  /// `verified`: the bytes are known to be bytes a full verification accepted (the cache verified
-  /// them, or its caller's container was), so they are parsed for structure only.
-  static std::shared_ptr<const OpenedScene> open_bytes(std::vector<std::uint8_t> bytes, bool verified,
-                                                       ir::Diagnostics& diagnostics, const OpenOptions& options);
   std::unique_ptr<Impl> impl_;
 };
 
@@ -222,6 +229,9 @@ struct WorkerOptions {
   /// For measurement only (D19's fourth property): K5.d's switch tested on each kept stretch's bound
   /// first (true), or on every node's own bound (false). The same bytes either way.
   bool stretch_bound = true;
+  /// Whether the scene's formulas are evaluated many instants at a time where the worker knows what it
+  /// will be asked: a frame's shutter steps, and what expect() names. The same bytes either way.
+  bool formulas = true;
   /// For measurement only: the geometry memo's gate per node (worker.cpp's State::Gate). Off, every geometry step
   /// asks the memo. The same bytes either way.
   bool memo_gate = true;
@@ -317,6 +327,11 @@ class Worker {
   /// finite.
   std::shared_ptr<const FrameDescription> describe(std::int64_t frame, const eval::Shutter& shutter,
                                                    ir::Diagnostics& diagnostics);
+
+  /// The frames describe() will be asked next, in that order and under `shutter`: a hint, which lets the
+  /// worker evaluate the scene's formulas for several of them at once. It changes no byte; a frame not
+  /// named is described as ever, and one named and never asked costs its share of an evaluation at most.
+  void expect(std::span<const std::int64_t> frames, const eval::Shutter& shutter);
 
   /// The description's oracle (D4, D18): the frame's full evaluation at every shutter step, written
   /// by the same writer with nothing kept, no memo and no resident record, in the paint order of

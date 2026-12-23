@@ -15,9 +15,10 @@
 //                     keys), and per shutter step the 3D view's node and the overlay's node, each optional; a list of
 //                     one holds for every step. The picture node. It reads the ids of each port's first element only:
 //                     the entity buffer is composited at the shutter's first step.
-//   engine.out.rgba8, engine.out.nv12, engine.out.surface
+//   engine.out.rgba8, engine.out.nv12, engine.out.surface, engine.out.surface10
 //                     the output kinds, each a root reading the picture and nothing else, with no parameter; one fixed
-//                     form each (N4's): RGBA8 sRGB-encoded, NV12, an encoder's NV12 surface. engine.out.rgba8's product
+//                     form each (N4's): RGBA8 sRGB-encoded, NV12, an encoder's NV12 surface, an encoder's surface of
+//                     10-bit samples. engine.out.rgba8's product
 //                     is the frame cache's stored layout, so a cache write roots it (NodeKind::frame_cache). Which
 //                     outputs are asked for is outside the frame key and the render key.
 //
@@ -33,8 +34,8 @@
 
 namespace palladion::graph {
 
-/// The output kinds: engine.out.rgba8, engine.out.nv12, engine.out.surface.
-enum class OutputKind : std::uint8_t { Rgba8, Nv12, Surface };
+/// The output kinds: engine.out.rgba8, engine.out.nv12, engine.out.surface, engine.out.surface10.
+enum class OutputKind : std::uint8_t { Rgba8, Nv12, Surface, Surface10 };
 /// The output kind's id.
 const char* output_kind_id(OutputKind k);
 
@@ -48,6 +49,11 @@ struct TodayRoots {
   std::set<OutputKind> outputs;
   bool cache_write = false;
   bool ids = false;
+  /// A shutter whose 3D view moves is looked up in two views of the scene (engine.shutter, cpp/render/view3d/shutter.h)
+  /// instead of adding one for each step, where the description is one that takes it: four steps or a multiple of it, one
+  /// overlay at most, and no ids asked for. What the node can draw beside is the caller's to ask first
+  /// (view3d::shutter_draws).
+  bool two_views = false;
 };
 
 /// The parameters of a surface's engine.expr_surface node, in the order cpp/render/exprnodes' kind.h declares.

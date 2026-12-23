@@ -4,10 +4,13 @@
 // run it alone on the machine, with the clocks held (tools/measure
 // --hold-clocks), without validation (PALLADION_GPU_NO_VALIDATION=1).
 //
-//   pld-n5-compose-times LAPS PACKAGES [CAPTURE...|knot:POINTS[xCOPIES]...]
+//   pld-n5-compose-times LAPS PACKAGES|- [CAPTURE...|knot:POINTS[xCOPIES]...|paint:NAME...]
 //
 // A knot is a line of POINTS turning about inside 40 pixels, so all of it is in
 // a few tiles: the front passes' slowest kernel. COPIES of it are apart.
+//
+// paint:NAME is one of kPaints: gradients and blends over whole frames, which
+// today's node has not, beside the same frame in solid colours.
 //
 // A line per file, scale and arm: least, median and p90 of LAPS, over the
 // whole node and over each of its passes, in microseconds; before them the frame's
@@ -20,6 +23,7 @@
 #include "cpu_corpus.h"
 #include "node_fixture.h"
 #include "palladion/gpu/testkit.h"
+#include "paint_scenes.h"
 #include "video_frames.h"
 
 using namespace palladion::render::coverage2d;
@@ -51,13 +55,13 @@ int main(int argc, char** argv) try {
   const auto validation = device->validationState();
   std::printf("{\"validation\": %s}\n", validation.api || validation.shader ? "true" : "false");
 
-  const std::vector<Arm> arms{{"records", kGroup}, {"front", kGroup, Options::Members::Both}, {"today", "tier0"}};
+  const std::vector<Arm> all_arms{{"records", kGroup}, {"front", kGroup, Options::Members::Both}, {"today", "tier0"}};
   struct Warm {
     std::shared_ptr<const graph::RegistrySnapshot> reg;
     std::shared_ptr<const graph::Pipelines> pipelines;
   };
   std::vector<Warm> warm;
-  for (const Arm& a : arms) {
+  for (const Arm& a : all_arms) {
     Options o;
     o.members = a.members, o.front_from = 0;
     auto reg = test::registry(o, a.group);
@@ -67,7 +71,8 @@ int main(int argc, char** argv) try {
   }
 
   const auto measure = [&](const std::string& name, const test::Frame& frame, test::Size size,
-                           const palladion::render::regions::ResourceFn& resources) {
+                           const palladion::render::regions::ResourceFn& resources, size_t skip = 0) {
+    const std::span<const Arm> arms(all_arms.data(), all_arms.size() - skip);
     // Two setups an arm: the node in one bracket, and each pass in its own.
     std::vector<std::array<std::unique_ptr<test::NodeFrame>, 2>> frames;
     std::vector<std::map<std::string, std::vector<uint64_t>>> times(arms.size());
@@ -135,13 +140,22 @@ int main(int argc, char** argv) try {
     std::fflush(stdout);
   };
   constexpr test::Size kSizes[]{{1920, 1080}, {3840, 2160}};
-  for (const auto& p : palladion::render::coverage2d::testing::kPairs) {
+  if (std::string_view(argv[2]) != "-") for (const auto& p : palladion::render::coverage2d::testing::kPairs) {
     palladion::render::coverage2d::testing::Video video(argv[2], p.scene);
     for (const auto size : kSizes)
       measure(std::string(p.scene) + "@" + std::to_string(p.frame), video.frame(p.frame), size, video.resources());
   }
   for (int a = 3; a < argc; ++a) {
     const std::string file = argv[a];
+    if (file.starts_with("paint:")) {
+      for (const auto size : kSizes)
+        for (const bool solid : {false, true}) {
+          const auto frame = palladion::render::coverage2d::testing::PaintScenes(5).timed(file.substr(6), int(size.width), int(size.height), solid);
+          if (!frame) throw std::runtime_error("no such paint: " + file);
+          measure(file + (solid ? " solid" : ""), frame, size, [](const palladion::ir::Hash&) { return std::span<const uint8_t>{}; }, solid ? 0 : 1);
+        }
+      continue;
+    }
     if (unsigned points = 0, copies = 1; std::sscanf(file.c_str(), "knot:%ux%u", &points, &copies) >= 1) {
       measure(file, test::knots(points, copies), kSizes[0], [](const palladion::ir::Hash&) { return std::span<const uint8_t>{}; });
       continue;
