@@ -8,7 +8,7 @@
 # gradient's step in the read graph, and the paint box a geometry step leaves (the memo's GeometryEffect).
 # C5 read (schema 41): a material's colour by value (writer.cpp kept_list, the description's ValueColor).
 # C5 read (schema 41): the frame's light, made for both writers by cpp/eval/src/frame_light.h; a draw's shadow; the look.
-frame_snapshot.cpp	13bb223422fc5ce67a55c446a7c00c3a
+frame_snapshot.cpp	455f8529239267b981306b14d56c71e4
 static_path.cpp	42a6ccc89bc1304e8cc1370d8419e1dd
 read_dependencies	88555a6e1f2b6186be1a965f3ca0149b
 progress_clip_varies	5bcc5ed5579282b70a74feb53d830ae9
