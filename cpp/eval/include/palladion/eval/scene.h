@@ -98,9 +98,11 @@ struct Shutter {
 };
 
 /// Writes into a preset's settings what is drawn for the shutter a caller asks for, 0 being "not given". The one place
-/// that chooses how motion blur is made: called where a preset is resolved, before its key is taken, so the key covers
-/// what is drawn. An angle alone leaves the method to the engine; steps alone cover 180 degrees. One step shows the
-/// frame's start whatever the angle, so it is always the whole frame's, and has the key of no blur.
+/// that chooses the steps of motion blur: called where a preset is resolved, before its key is taken, so the key covers
+/// what is drawn. An angle alone leaves the method to the engine: eight steps, whose moving 3D the frame loop on Linux
+/// looks up in two views (daemon/jobs/src/loop_request.cpp, which has a finished video's default too). Steps alone cover
+/// 180 degrees. One step shows the frame's start whatever the angle, so it is always the whole frame's, and has the key of
+/// no blur.
 void choose_shutter(schema::PresetSettingsT& settings, std::uint32_t steps, std::uint32_t angle);
 
 /// When step `step` of `frame`'s shutter opens: floor(step * angle * frame length / (360 * steps)) after the frame's

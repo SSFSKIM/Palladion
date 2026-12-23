@@ -31,8 +31,10 @@
 
 namespace palladion::daemon::jobs::detail {
 
-// What the frames of one 2D function are drawn with.
+// What the frames of one 2D function are drawn with, and of one form of motion blur: plain steps, or two views of what
+// moves in 3D with a lookup (render/view3d/shutter.h). Each has an epoch of its own, so their frames never share a key.
 struct Drawing {
+  bool two_views = false;
   std::shared_ptr<const graph::RegistrySnapshot> registry;  // every scene's part, which names the frames' epoch
   std::shared_ptr<const graph::RegistrySnapshot> plain;     // with no formula's kernels: a scene's that has none
   // The plain one's by the groups a preset chose, being made since the first request for one that will draw. The process's
@@ -44,7 +46,7 @@ struct Drawing {
 struct LoopGpu {
   std::unique_ptr<gpu::Device> device;
   std::string kept_in;  // where the device's pipelines wait for the next daemon; empty: nowhere
-  std::map<std::string, Drawing> drawings;  // by the function's name, each made when first asked for
+  std::map<std::pair<std::string, bool>, Drawing> drawings;  // by the function's name and two_views, each made when first asked for
   std::unique_ptr<render::tier0::ThreadPool> threads;  // for a job's own work on a picture (picture_path.h)
   // The daemon runs one request at a time, which holds this for its whole life; what is below is under it.
   std::mutex requests;
@@ -61,16 +63,26 @@ struct LoopGpu {
 #endif
 };
 
+// The frames of a finished video, or a look at some: a still, a sheet, a frame's key.
+enum class Look { Quick, Finished };
+
 class LoopRequest {
  public:
   // `job` opens the messages. What is given outlives the request.
-  LoopRequest(const JobRequest&, const char* job, const dl::PackageFrames&, const W::RenderSettings*, Laps* = nullptr);
+  LoopRequest(const JobRequest&, const char* job, Look, const dl::PackageFrames&, const W::RenderSettings*, Laps* = nullptr);
 
   const JobRequest& q;
   const char* const job;
   LoopGpu& g;
   const std::unique_lock<std::mutex> alone;
-  Drawing& drawing;  // of the 2D function asked for
+
+ private:
+  const dl::PackageFrames& package_;
+  const W::RenderSettings* const settings_;
+  const std::uint32_t angle_;  // of a shutter drawn from two views; 0: plain steps, or none
+
+ public:
+  Drawing& drawing;  // of the 2D function asked for, and of that shutter
   std::shared_ptr<const graph::ResolvedPreset> preset;
   ir::Hash render_epoch;
   std::string device;  // the backend and the adapter
@@ -113,8 +125,6 @@ class LoopRequest {
 
  private:
   std::shared_ptr<const graph::ResolvedPreset> preset_on(const graph::RegistrySnapshot&) const;
-  const dl::PackageFrames& package_;
-  const W::RenderSettings* const settings_;
   Laps* const laps_;
   const std::uint64_t errors_;
   std::shared_ptr<render::source::SceneWorkers> scene_;

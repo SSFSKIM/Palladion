@@ -19,7 +19,7 @@ using namespace std::chrono_literals;
 
 class LoopPictures final : public PicturePath {
  public:
-  explicit LoopPictures(const PictureAsk& a) : by_(a.q, a.job, a.package, a.settings, a.laps) {
+  explicit LoopPictures(const PictureAsk& a) : by_(a.q, a.job, Look::Quick, a.package, a.settings, a.laps) {
     if (a.entity) refuse_elsewhere(std::string(a.job) + ": the frame loop gives no entity ids yet");
     m_ = {by_.render_epoch, by_.preset->key, by_.device, by_.preset->table.settings->output_width,
           by_.preset->table.settings->output_height};
@@ -139,7 +139,7 @@ class LoopPictures final : public PicturePath {
     Running run(by_);
     const auto s = std::make_shared<source::PackageSource>(by_.scene(), std::move(drawn), by.registry, by.preset,
                                                            run.engine.residents(),
-                                                           graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false},
+                                                           graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, by_.drawing.two_views},
                                                            source::ViewBounds::Whole, source::Positions::Frames,
                                                            std::span<const ir::Hash>{}, source::Rows::None, by_.g.overlay);
     by_.lap("engine");

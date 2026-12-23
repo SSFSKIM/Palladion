@@ -159,7 +159,8 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
     return refuse(why);
   }
   auto roots = roots_;
-  roots.two_views = roots.two_views && view3d::shutter_draws(*description, settings.output_width, settings.output_height);
+  roots.two_views = roots.two_views && !preset_->group(view3d::kShutter).empty() &&
+                    view3d::shutter_draws(*description, settings.output_width, settings.output_height);
   auto built = graph::build_today(*description, *registry_, roots);
   if (!built.graph) {
     std::string why = "graph construction failed";

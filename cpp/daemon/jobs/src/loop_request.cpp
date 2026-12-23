@@ -151,9 +151,32 @@ std::string overlay_of(const W::RenderSettings* s) {
   return asked.empty() ? render::coverage2d::kGroup : asked;
 }
 
+// Whether something of the package may lie in the 3D pass: a surface, or 2D content on a plane in the world.
+bool has_3d(const dl::PackageFrames& package) {
+  const auto* scene = package.container().package()->composition();
+  return scene && scene->nodes() && std::ranges::any_of(*scene->nodes(), [](const schema::Node* n) {
+    return n->kind_type() == schema::NodeKind::Surface || n->embedding() == schema::Embedding::PlanarInWorld;
+  });
+}
+
+// The shutter that is drawn from two views of a frame, in degrees, where that is how the request's is drawn, else 0. An
+// angle asks for motion blur, however it is drawn best; so does a finished video with 3D in it, by a film camera's half of
+// the frame, unless the request says otherwise (the owner, 2026-12-22: Phase 1 spec). A number of steps is just that.
+std::uint32_t two_view_angle(const gpu::Device& device, Look look, const dl::PackageFrames& package, const W::RenderSettings* s) {
+  constexpr std::uint32_t kFilm = 180;
+  if (device.deviceClass() != gpu::DeviceClass::VulkanCore || (s && s->shutter_steps())) return 0;
+  if (s && s->shutter_angle()) return s->shutter_angle();
+  return look == Look::Finished && has_3d(package) ? kFilm : 0;
+}
+
 // A registry names the epoch, so the frames and chunks of two functions never share a key.
-Drawing& drawing_of(LoopGpu& g, const std::string& overlay) {
-  if (const auto it = g.drawings.find(overlay); it != g.drawings.end()) return it->second;
+Drawing& drawing_of(LoopGpu& g, const std::string& overlay, bool two_views = false) {
+  if (const auto it = g.drawings.find({overlay, two_views}); it != g.drawings.end()) return it->second;
+  if (two_views) {
+    const Drawing& steps = drawing_of(g, overlay);
+    return g.drawings.emplace(std::pair(overlay, true), Drawing{true, source::add_two_views(*steps.registry), source::add_two_views(*steps.plain), {}})
+        .first->second;
+  }
   // Not one of N5's members either: the epoch does not tell them apart.
   if (overlay != ipc::kTodaysOverlay && overlay != render::coverage2d::kGroup)
     throw JobError(std::string(ipc::kOverlayVar) + "=" + overlay.substr(0, 40) + " names no 2D function: \"" +
@@ -163,7 +186,7 @@ Drawing& drawing_of(LoopGpu& g, const std::string& overlay) {
   Drawing d;
   d.registry = source::make_registry(g.device->deviceClass(), parts);
   d.plain = source::add_kernels(*d.registry, std::make_shared<const render::exprnodes::Package>());
-  return g.drawings.emplace(overlay, std::move(d)).first->second;
+  return g.drawings.emplace(std::pair(overlay, false), std::move(d)).first->second;
 }
 
 // Into the log: what the backend reported since it had counted `before` errors.
@@ -189,9 +212,12 @@ Drawing::Pipelines pipelines_for(LoopGpu& g, Drawing& by, const std::shared_ptr<
   if (const auto it = by.pipelines.find(groups);
       it != by.pipelines.end() && (it->second.wait_for(0s) != std::future_status::ready || made_by(it->second)))
     return it->second;
-  std::shared_ptr<const graph::Pipelines> base;  // another preset's, for what both use
+  std::shared_ptr<const graph::Pipelines> base;  // another preset's or drawing's, for what both use
   for (const auto& [_, other] : by.pipelines)
     if (!base) base = made_by(other);
+  for (const auto& [name, drawing] : g.drawings)
+    for (const auto& [_, other] : drawing.pipelines)
+      if (!base) base = made_by(other);
   return by.pipelines[groups] = std::async(std::launch::async, [&g, plain = by.plain, preset, base] {
     const auto start = std::chrono::steady_clock::now();
     const std::uint64_t before = g.device->errorCount();
@@ -270,10 +296,10 @@ void Running::refuse_failure(loop::JobId id) const {
   throw JobError(engine.failureText(id));
 }
 
-LoopRequest::LoopRequest(const JobRequest& request, const char* name, const dl::PackageFrames& package,
+LoopRequest::LoopRequest(const JobRequest& request, const char* name, Look look, const dl::PackageFrames& package,
                          const W::RenderSettings* settings, Laps* laps)
-    : q(request), job(name), g(loop_gpu(q.roots.cache)), alone(g.requests), drawing(drawing_of(g, overlay_of(settings))), package_(package),
-      settings_(settings), laps_(laps), errors_(g.device->errorCount()) {
+    : q(request), job(name), g(loop_gpu(q.roots.cache)), alone(g.requests), package_(package), settings_(settings),
+      angle_(two_view_angle(*g.device, look, package, settings)), drawing(drawing_of(g, overlay_of(settings), angle_ != 0)), laps_(laps), errors_(g.device->errorCount()) {
   preset = preset_on(*drawing.plain);
   if (const std::string overlay = overlay_of(settings); preset->group("engine.overlay2d") != overlay)
     throw LoopRefusal("preset " + preset_name(settings) + " does not draw with the 2D function " + overlay);
@@ -293,7 +319,7 @@ std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph:
       if (const std::uint32_t most = g.device->facts().limits.maxTextureExtent; !width || !height || width > most || height > most)
         throw std::runtime_error("output size " + std::to_string(width) + "x" + std::to_string(height) + " is outside this "
                                  "device's 2D texture limit: each side from 1 to " + std::to_string(most) + " pixels");
-      set_shutter(*p.settings, settings_);
+      if (set_shutter(*p.settings, settings_); angle_) eval::choose_shutter(*p.settings, 0, angle_);
     });
   } catch (const std::runtime_error& e) {
     throw LoopRefusal("preset " + named + ": " + e.what());

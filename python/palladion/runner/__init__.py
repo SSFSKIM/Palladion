@@ -17,10 +17,12 @@ computes nothing of what the daemon builds (FD3): no hash, no solve, no layout. 
 after the build starts from the `.pldn` and needs no Python (`palladion render` does the same
 from the package alone).
 
-`--shutter-angle` draws motion blur of that shutter length in every picture and in the video, 1 to 360
-degrees: 180 is a film camera's, 360 the whole frame. `--shutter-steps`, 1 to 8, asks for plain steps
-instead, for whoever wants a certain number of them: over the angle, or over 180 degrees with none given.
-Neither, or one step, is no blur.
+The finished video (`--encode`) of a scene with 3D in it has motion blur, by a film camera's shutter, 180
+degrees, where the frame loop draws it: on Linux so far. Every other picture is sharp, and so is a video of
+2D alone. `--shutter-angle` draws motion blur of that shutter length in every picture and in the video, 1 to
+360 degrees: 360 is the whole frame. `--shutter-steps`, 1 to 8, asks for plain steps instead, for whoever
+wants a certain number of them: over the angle, or over 180 degrees with none given. `--shutter-steps 1` is
+no blur anywhere.
 
 What a run leaves in `--out` (default `<script stem>.out/` beside the script):
 
@@ -255,10 +257,10 @@ def _parser(strict: bool) -> _Parser:
     p.add_argument("--preset", default="preview", help="render preset (default preview)")
     p.add_argument("--size", default=None, help="output size WxH, replacing the preset's")
     p.add_argument("--shutter-angle", type=_up_to(360), default=0, metavar="DEGREES",
-                   help="motion blur of this shutter length, 1 to 360 degrees (360 is the whole frame); no blur "
-                        "without this or --shutter-steps")
+                   help="motion blur of this shutter length, 1 to 360 degrees (360 is the whole frame); without this or "
+                        "--shutter-steps a finished video with 3D has 180 on Linux, and nothing else has any")
     p.add_argument("--shutter-steps", type=_up_to(8), default=0, metavar="N",
-                   help="plain steps, 1 to 8, for a certain number of them: over --shutter-angle, or 180 degrees")
+                   help="plain steps, 1 to 8, for a certain number of them: over --shutter-angle, or 180 degrees; 1 is no blur")
     p.add_argument("--out", default=None, help="output directory (default <stem>.out beside the script)")
     p.add_argument("--no-cache", action="store_true", help="read and write neither the frame cache nor the chunk store")
     p.add_argument("--cache-write", action="store_true",

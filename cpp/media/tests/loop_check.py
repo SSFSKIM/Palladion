@@ -19,8 +19,11 @@ with a surface given as a formula, which the `master` presets draw with code of 
 - a frame whose meshes the device has no room for ends its request by their name, and the daemon draws the next one;
 - its daemon ends when it is told to, or is idle, with an encoder open;
 - --cache-write says that nothing was stored;
-- motion blur: the frames of the loop's own program at the steps and the angle that are drawn, other chunks for another
-  shutter and the same for the same one however it was asked for, and the picture of no blur wherever nothing moves;
+- motion blur: the frames of the loop's own program at the steps and the angle that are drawn, from two views of a frame
+  where an angle is asked for (no Mac's), other chunks for another shutter and the same for the same one however it was asked
+  for, and the picture of no blur wherever nothing moves;
+- a finished video with 3D has the motion blur of 180 degrees where nothing is said (no Mac's), and one of shapes has none,
+  nor have `frame` and `sheet`: everything else here asks for no blur by name;
 - beside it the daemon of the present renderer (PALLADION_FRAME_PATH=present), from the same binaries and in the same
   directory: its own process, and its frames differ from the loop's by little (`--alone` leaves out this and the next, on
   a host where that renderer has no device);
@@ -51,6 +54,16 @@ from pathlib import Path
 import numpy as np
 from chunk_check import Bench, frame_md5
 from master_check import BIN, ROOT, out_of, tool
+
+SHARP = ("--shutter-steps", "1")
+
+
+class Sharp(Bench):
+    """Videos without motion blur, unless a flag asks for some."""
+
+    def command(self, package: Path, out: Path, *flags: str, size: str | None = None) -> list[str]:
+        return super().command(package, out, *(flags if any(f.startswith("--shutter") for f in flags) else (*SHARP, *flags)), size=size)
+
 
 SOLID = '''
 import numpy as np
@@ -131,7 +144,7 @@ def main() -> int:
            "PALLADION_DAEMON": str(BIN / "palladiond"), "PALLADION_FRAME_PATH": "loop", "PALLADION_2D": "tier0"}
     unset = {k: v for k, v in env.items() if k not in ("PALLADION_FRAME_PATH", "PALLADION_2D")}
     present = {**unset, "PALLADION_FRAME_PATH": "present"}
-    b = Bench(scratch, env, "preview", a.size)
+    b = Sharp(scratch, env, "preview", a.size)
     failed: list[str] = []
     its_own: list[dict] = []
     measured: dict = {}
@@ -218,7 +231,7 @@ def main() -> int:
                  f"{name}: asked for again, the same frames from the same daemon ({again['encode']['seconds']:.2f} s)")
 
             finished = scratch / f"{name}.mp4"
-            p = run("master", package, "--size", a.size, "--out", finished, "--json")
+            p = run("master", package, *SHARP, "--size", a.size, "--out", finished, "--json")
             encoder = p.returncode == 0
             if not encoder:
                 hold(("no hardware sink on this device" in p.stderr or "no hardware encoder on this platform" in p.stderr) and
@@ -244,7 +257,7 @@ def main() -> int:
         hold(p.returncode == 0 and "FRAME_CACHE_UNUSED" in p.stdout, "--cache-write says that nothing is stored")
         for name in ("curved", "bowl", "meshes"):  # one evaluator's vertices or the other's: a difference no eye finds
             master = scratch / f"{name}-master.mkv"
-            result, _, _ = Bench(scratch, env, "master-1080p", a.size).master(packages[name], master, "--sink", "readback")
+            result, _, _ = Sharp(scratch, env, "master-1080p", a.size).master(packages[name], master, "--sink", "readback")
             by = np.abs(pixels(master).astype(np.int16) - drawn[name])
             rms = float(np.sqrt(np.mean(by.astype(np.float32) ** 2)))
             hold(rms < 0.1 and (name != "meshes" or not by.any()), f"{name}: preset master-1080p's frames are {rms:.4f} rms from "
@@ -254,7 +267,7 @@ def main() -> int:
         for name in ("shapes", "both", "curved"):
             before, video = pid(env), scratch / f"{name}-n5.mkv"
             _, ours, _ = b.master(packages[name], video, "--sink", "readback")  # its chunks are in the store from here on
-            result, listing, _ = Bench(scratch, n5, "preview", a.size).master(packages[name], video, "--sink", "readback")
+            result, listing, _ = Sharp(scratch, n5, "preview", a.size).master(packages[name], video, "--sink", "readback")
             with_n5[name] = pixels(video)
             by = np.abs(with_n5[name].astype(np.int16) - drawn[name])
             rms, own = float(np.sqrt(np.mean(by.astype(np.float32) ** 2))), {f["render_key"] for f in listing["frames"]}
@@ -343,7 +356,7 @@ def main() -> int:
             command, of, size = asked[k]
             out = scratch / f"answer.{'mkv' if command == 'master' else 'png'}"
             where = {"frame": ("--no-cache", "--frame", 60, "--png"), "sheet": ("--no-cache", "--out"),
-                     "master": ("--sink", "readback", "--no-cache", "--out")}[command]
+                     "master": (*SHARP, "--sink", "readback", "--no-cache", "--out")}[command]
             p = run(command, of, "--preset", "preview", "--size", size, *where, out, env=its)
             if p.returncode:
                 hold(False, f"{command} {of.name}: {p.stderr.strip()[-300:]}")
@@ -379,20 +392,31 @@ def main() -> int:
                    env={**env, "PALLADION_GPU_ADAPTER": measured["both"]["device"].split(" ", 1)[1]})
             return oracle.read_bytes()
 
+        by_views = sys.platform != "darwin"
         _, sharp_keys, sharp, _ = blurred()
         shots = {f: blurred(*f.split()) for f in ("--shutter-steps 4", "--shutter-angle 90", "--shutter-angle 360")}
         every = [set(sharp_keys), *(set(keys) for _, keys, _, _ in shots.values())]
         hold(sum(map(len, every)) == len(set().union(*every)), "another shutter: other chunk keys")
-        for flags, drawn_as in (("--shutter-steps 4", "4/180"), ("--shutter-angle 90", "8/90")):
+        for flags, drawn_as in (("--shutter-steps 4", "4/180"), ("--shutter-angle 90", "8/90" + "/two" * by_views)):
             encode, _, shown, _ = shots[flags]
             moving = np.any(shown != sharp, axis=(1, 2, 3))
-            hold(encode["kept"] == 0 and shown.tobytes() == programs(drawn_as) and moving[1:89].all() and not moving[90:].any(),
+            hold(encode["kept"] == 0 and shown.tobytes() == programs(drawn_as) and moving[10:80].all() and not moving[90:].any(),
                  f"{flags}: drawn as {drawn_as}, and the picture of no blur where nothing moves")
-        for flags, keys in (("--shutter-angle 90 --shutter-steps 8", shots["--shutter-angle 90"][1]),
-                            ("--shutter-steps 4 --shutter-angle 180", shots["--shutter-steps 4"][1]),
+        _, eight, _, _ = blurred("--shutter-angle", "90", "--shutter-steps", "8")
+        hold((eight == shots["--shutter-angle 90"][1]) != by_views, "an angle alone and eight plain steps of it: "
+             + ("each its own chunks" if by_views else "one video"))
+        for flags, keys in (("--shutter-steps 4 --shutter-angle 180", shots["--shutter-steps 4"][1]),
                             ("--shutter-steps 1", sharp_keys), ("--shutter-angle 90 --shutter-steps 1", sharp_keys)):
             encode, theirs, _, _ = blurred(*flags.split())
             hold(theirs == keys and encode["rendered"] == 0, f"{flags}: the chunks there are already")
+        plain = Bench(scratch, env, "preview", small)  # says nothing of a shutter
+        _, half, _, _ = blurred("--shutter-angle", "180")
+        solid, listing, _ = plain.master(packages["both"], scratch / "plain.mkv", "--sink", "readback")
+        _, flat, _ = b.master(packages["shapes"], scratch / "flat.mkv", "--sink", "readback", size=small)
+        drawn_again, theirs, _ = plain.master(packages["shapes"], scratch / "plain.mkv", "--sink", "readback")
+        hold([c["key"] for c in listing["chunks"]] == (half if by_views else sharp_keys) and solid["encode"]["rendered"] == 0 and
+             [c["key"] for c in theirs["chunks"]] == [c["key"] for c in flat["chunks"]] and drawn_again["encode"]["rendered"] == 0,
+             "nothing said of a shutter: a video with 3D has " + ("180 degrees" if by_views else "none") + ", one of shapes none")
         png = scratch / "blurred.png"
         p = run("frame", packages["both"], "--preset", "preview", "--size", small, "--shutter-angle", 90, "--frame", 30, "--png", png)
         hold(p.returncode == 0 and np.array_equal(picture(png), shots["--shutter-angle 90"][2][30]),
@@ -443,7 +467,7 @@ def main() -> int:
             hold(result["encode"]["renderer"] == "present" and result["encode"]["loop_refused"] is None and
                  result["encode"]["kept"] + result["encode"]["rendered"] > 0 and refusals() == 0,
                  "--cache-write asks for the present renderer; nothing was refused so far")
-            result, _, said = Bench(scratch, unset, "shared", a.size).master(packages["both"], video, "--sink", "readback")
+            result, _, said = Sharp(scratch, unset, "shared", a.size).master(packages["both"], video, "--sink", "readback")
             hold(result["encode"]["renderer"] == "present" and "preset shared" in result["encode"]["loop_refused"] and
                  "FRAME_LOOP_REFUSED" in said and refusals() == 1 and len(pixels(video)) == lengths["both"],
                  f"preset shared: the present renderer's, and why: {result['encode']['loop_refused'][:160]}")

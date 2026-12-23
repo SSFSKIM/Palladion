@@ -328,7 +328,7 @@ class Runner:
                      '--no-reuse', '--no-cache', '--out', work / 'gpu'], self.env)
                 drawn = rendered(work / 'gpu', len(group))
             elif self.renderer == 'loop':
-                run([BIN / 'palladion', 'master', package, '--preset', 'preview', '--size', f'{W}x{H}', '--sink', 'readback',
+                run([BIN / 'palladion', 'master', package, '--preset', 'preview', '--size', f'{W}x{H}', '--sink', 'readback', '--shutter-steps', '1',
                      '--no-cache', '--out', work / 'loop.mkv'], self.env)
                 drawn = decoded(work / 'loop.mkv', len(group))
             items = [(batch[i], k, package, self.renderer, drawn[k], self.mode, keep is not None) for k, i in enumerate(group)]

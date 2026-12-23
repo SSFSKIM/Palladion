@@ -69,7 +69,7 @@ class PartFiles {
 
 class LoopChunks final : public ChunkPath {
  public:
-  explicit LoopChunks(const ChunkAsk& a) : a_(a), by_(a.q, a.job, a.package, a.settings), g_(by_.g) {
+  explicit LoopChunks(const ChunkAsk& a) : a_(a), by_(a.q, a.job, Look::Finished, a.package, a.settings), g_(by_.g) {
     m_.format = video_format(a.package, *by_.preset->table.settings, a.job);
     m_.stream = a.sink == "hardware" ? hardware_stream() : readback_stream();
     m_.render_epoch = by_.render_epoch;
@@ -209,7 +209,7 @@ class LoopChunks final : public ChunkPath {
     }
     auto s = std::make_shared<source::PackageSource>(by_.scene(), std::move(frames), by.registry, by.preset,
                                                      engine.residents(),
-                                                     graph::TodayRoots{{kind}, false, false}, source::ViewBounds::Whole,
+                                                     graph::TodayRoots{{kind}, false, false, by_.drawing.two_views}, source::ViewBounds::Whole,
                                                      source::Positions::Runs, keys, rows, g_.overlay);
     tell_sources(*s, files);
     return s;
