@@ -8831,6 +8831,10 @@ std::unique_ptr<Device> makeDevice(std::unique_ptr<BackendImpl> backend, const D
         return nullptr;
     }
     DeviceFacts facts = backend->facts();
+    if (options.guard && !backend->guards()) {
+        if (error) *error = "DeviceOptions::guard: '" + facts.adapter + "' reports no access past the end of a kernel's memory";
+        return nullptr;
+    }
     const std::optional<DeviceClass> c = forced ? forced : classOf(facts);
     if (!c) {
         if (error) *error = "the device meets no class (" + facts.fingerprint() + ")";

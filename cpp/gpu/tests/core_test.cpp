@@ -3231,6 +3231,15 @@ TEST(Device, AResidentTextureWithNoTableEntryLeftIsRefusedAndGivesItsMemoryBack)
     f.t->capTableEntries(~uint64_t(0));
 }
 
+// The guard mode is a promise to report a kernel that leaves its memory: a device that cannot does not open with it,
+// rather than run unguarded without a word.
+TEST(Device, OneThatCannotGuardDoesNotOpenWithTheGuardAskedFor) {
+    DeviceOptions o;
+    o.guard = true;
+    for (DeviceClass c : {DeviceClass::VulkanCore, DeviceClass::AppleTile})
+        EXPECT_EQ(TraceDevice::create(c, o), nullptr) << "opened, with no guard";
+}
+
 // What an owner lets go of is never freed on the thread that lets it go, at an idle point or not (gpu.h, "Release"): it
 // is queued, and the reclaim step frees it with no lock of the layer's held (a freeing driver call is made outside the
 // device's lock). On a device with no reclaim thread nothing frees it but Device::reclaim: a product's memory, a

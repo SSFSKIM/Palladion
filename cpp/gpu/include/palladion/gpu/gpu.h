@@ -160,7 +160,8 @@ struct DeviceOptions {
     //    discarding target Write: a compute pass that writes part of a storage texture is not caught.
     bool poison = false;
     uint32_t poisonPattern = 0xDEADBEEFu;
-    // Guard: on a CPU Vulkan driver every slot and range is host memory with an unreadable page on each side (M4).
+    // Guard: a kernel's access past the end of its slot or range is reported (M4). No device does it yet: asked for, the
+    // device does not open.
     bool guard = false;
     bool transferQueue = false;  // staged copies above the route's threshold go to the transfer queue, where one exists
     BudgetLimits budgets;
