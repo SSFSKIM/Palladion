@@ -181,11 +181,11 @@ import palladion.gpu.bump;
     tail = (here / "tail.slang").read_text()
     for limit in (32, 128, 512, 4096):
         emit(f"view_tail_{limit}", f"#define TAIL_LIMIT {limit}u\n" + tail)
-        if limit != 128:
-            emit(f"view_shaded_tail_{limit}", ids + f"#define TAIL_LIMIT {limit}u\n" + tail)
+        emit(f"view_shaded_tail_{limit}", ids + f"#define TAIL_LIMIT {limit}u\n" + tail)
     fours = (here / "tail_fours.slang").read_text()
     middle = "#define TAIL_LINKS 128\n#define TAIL_PIXELS 1\n" + fours  # tail_args.slang's kMiddlePixels
-    emit("view_shaded_tail_128", ids + middle)
+    emit("view_tail_parallel128", middle)
+    emit("view_shaded_tail_parallel128", ids + middle)
     emit("view_tail_parallel32", fours)
     emit("view_shaded_tail_parallel32", ids + fours)
     # The same lists of a view of engine.shutter: only what a pixel keeps differs.

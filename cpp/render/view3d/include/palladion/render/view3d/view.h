@@ -66,8 +66,9 @@ inline const char* view_implementation(gpu::DeviceClass cls, CountLinks counts) 
   if (counts == CountLinks::Requested) return metal ? "abuf_requested.metal" : "abuf_requested";
   return metal ? "abuf_px_cs.metal" : "abuf_px_cs";
 }
-// How lists of 9 to 32 links are ordered: a list to a group and its four samples one after another (tail.slang), or four
-// lists to a group, each sorted once for the samples that see one order (tail_fours.slang). The bytes are the same. The
+// How lists of 9 to 128 links are ordered: a list to a group and its four samples one after another (tail.slang), or
+// several short ones to a group, each without what lies behind something solid and sorted once for the samples that see
+// one order (tail_fours.slang). The bytes are the same. The
 // list member that carries the group's own name uses the device's sort. The second is not yet timed on Apple.
 enum class TailSort { Serial, Parallel };
 inline TailSort device_tail_sort(gpu::DeviceClass cls) {
