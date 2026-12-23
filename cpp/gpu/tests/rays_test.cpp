@@ -200,6 +200,16 @@ TEST(Rays, AMisuseIsRefusedByName) {
          }},
         {"buildTop", [](PassEncoder* e, Work& w) { e->buildTop({&kTop, 0, 1, 0, 1, 0, {}}), (void)w; }},
         {"a pass that is not a Build pass", {}, {}},
+        {"more than 1024 compacted sizes", {}, [](PassEncoder* e, Work& w) {
+             const std::vector<StructurePlace> of(1025, {1, 0, w.b.structure});
+             e->compactedSizes(of, 5, 0);
+         }},
+        {"which feeds no build", {}, [](PassEncoder* e, Work& w) {
+             TriangleData tri[1] = {w.from()};
+             tri[0].vertices = BuildSource::slot(6);
+             const BottomBuild b[1] = {{&kBottom, tri, {0, 0, w.b.structure}, {}, 2, 0}};
+             e->buildBottom(b);
+         }},
         sayTop("no description of a top-level structure", [](U& b, I&) { b.desc = &kBottom; }),
         sayTop("past 24 bits", [](U&, I& i) { i.index = 1u << 24; }),
         sayTop("instance 0's structure names no use", [](U&, I& i) { i.structure.use = 8; }),
@@ -213,14 +223,17 @@ TEST(Rays, AMisuseIsRefusedByName) {
         const uint32_t bottom = w.g.structure(w.b.structure), top = w.g.structure(w.t.structure);
         w.bottomPass(bottom);
         const uint32_t above_ = w.topPass(top, bottom);
-        // One more use of the top's pass: byte memory that is no Stream slot, for its records' case.
+        // More uses of the top's pass: byte memory that is no Stream slot, room for sizes, and Readback memory.
         (void)above_;
-        const uint32_t bytes = w.g.scratch(256);
-        w.g.compute({{bytes, W, kStageCompute}});
-        w.g.build({{w.g.structure(w.t.structure), W, kStageStructure}, {bottom, R, kStageStructure}, {w.g.scratch(w.t.build), W, kStageStructure},
-                   {w.g.stream(4 * f.d().facts().rays.instanceBytes), R, kStageStructure}, {bytes, R, kStageStructure}});
+        const uint32_t bytes = w.g.scratch(256), read = w.g.readback(512);
+        w.g.compute({{bytes, W, kStageCompute}, {read, W, kStageCompute}});
+        w.g.build({{w.g.structure(std::max(w.t.structure, w.b.structure)), W, kStageStructure}, {bottom, R, kStageStructure},
+                   {w.g.scratch(std::max(w.t.build, w.b.build)), W, kStageStructure},
+                   {w.g.stream(4 * f.d().facts().rays.instanceBytes), R, kStageStructure}, {bytes, R, kStageStructure},
+                   {w.g.scratch(1025 * 8), W, kStageCopy}, {read, R, kStageStructure}});
         const PassGraph graph = w.g.build();
-        auto r = w.record(f.admit());
+        Reservation need = f.d().need(graph);
+        auto r = w.record(f.d().admit(f.d().frameBudget(), need).frame);
         ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
         const bool compute = !c.bottom && !c.top;
         each(*r, graph, [&](PassEncoder* e, uint32_t p) {
@@ -343,6 +356,33 @@ TEST(Rays, AKeptSlotWrittenAgainIsNotTheOneNamed) {
     EXPECT_EQ(graph(false, false), "");
     EXPECT_EQ(graph(true, true), "");
     EXPECT_EQ(graph(false, false), "");
+    // Its own graph wrote what it names after it was built: whoever asks next is refused, within that graph or after.
+    {
+        Work w(f.d());
+        const uint32_t s = w.g.structure(w.b.structure, 500), t = w.g.structure(w.t.structure, 501);
+        w.g.slot(s).kept = w.g.slot(t).kept = true;
+        w.bottomPass(s), w.topPass(t, s);
+        w.g.build({{s, RW, kStageStructure}, {w.g.scratch(w.b.refit), W, kStageStructure}}, kPassBuildPinned);
+        auto r = w.record(frame);
+        each(*r, w.g.build(), [&](PassEncoder* e, uint32_t p) {
+            if (p == 1) w.top(e);
+            else w.bottom(e, p ? std::optional(StructurePlace{0, 0, w.b.structure}) : std::nullopt);
+        });
+        ASSERT_TRUE(f.submit(r)) << r->refusal();
+    }
+    const std::string own = graph(false, false);
+    EXPECT_NE(own.find("pass 2 of the graph that built it wrote that slot since"), std::string::npos) << own;
+    auto fresh = f.admit();
+    std::swap(frame, fresh);
+    {
+        Work w(f.d());
+        const uint32_t s = w.g.structure(w.b.structure, 500), t = w.g.structure(w.t.structure, 501);
+        w.g.slot(s).kept = w.g.slot(t).kept = true;
+        w.bottomPass(s), w.topPass(t, s);
+        auto r = w.record(frame);
+        each(*r, w.g.build(), [&](PassEncoder* e, uint32_t p) { p ? w.top(e) : w.bottom(e); });
+        ASSERT_TRUE(f.submit(r)) << r->refusal();
+    }
     const std::string why = graph(true, false);
     EXPECT_NE(why.find("wrote that slot since"), std::string::npos) << why;
 }

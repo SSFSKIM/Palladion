@@ -2594,10 +2594,6 @@ void VkList::buildTop(const TopView& v) {
 }
 
 void VkList::compactedSizes(std::span<const StructureView> from, const BuildBytes& to) {
-    if (from.size() > kCompactedSizesPerList - sizesAsked) {
-        noteRefusal("more than " + std::to_string(kCompactedSizesPerList) + " compacted sizes asked for in one list");
-        return;
-    }
     std::vector<VkAccelerationStructureKHR> objects;
     for (const StructureView& v : from) {
         const VkStructure* s = structure(v);

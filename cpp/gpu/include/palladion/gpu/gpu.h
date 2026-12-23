@@ -1623,7 +1623,7 @@ struct IndexSource {
 //  - a Structure slot: a Write where structures are built or copied; a Read of what is refitted from, copied, measured
 //    or named by an instance; a ReadWrite where they are refitted in place;
 //  - a build's scratch: a Write of a frame-local Scratch slot;
-//  - vertices, indices and transforms: a Read of a byte slot, or the pass is flagged kPassBuildPinned and names pins;
+//  - vertices, indices and transforms: a Read of a byte slot (none in Readback memory or an encoder's surface), or the pass is flagged kPassBuildPinned and names pins;
 //  - instance records: a Read of a Stream slot, which buildTop fills;
 //  - compacted sizes: a Write of a byte slot at kStageCopy; every other use is at kStageStructure.
 // A Compute pass that asks rays Reads the top-level structure's slot at kStageCompute and, beside it, every slot that

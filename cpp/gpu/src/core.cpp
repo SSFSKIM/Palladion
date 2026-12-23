@@ -1118,6 +1118,7 @@ struct StructureContents {
         uint32_t slot = 0;  // of the graph that built the top-level structure
         std::weak_ptr<StructureContents> contents;
         std::string label;
+        std::string rewritten;  // the last pass of that graph to write the slot, if it comes after the build; else empty
     };
     mutable LeafMutex m;
     std::map<uint32_t, std::vector<Named>> tops;
@@ -1536,6 +1537,7 @@ public:
     RecordingImpl* rec = nullptr;
     uint32_t index = 0;
     uint32_t next = 0;  // the next pass to open, relative to the list's first
+    uint32_t sizesAsked = 0;  // compacted sizes (kCompactedSizesPerList)
     bool ended = false;
     // On the list's thread: a pass was opened and the list has not finished (RecordingImpl::listsRecording).
     bool recording = false;
@@ -5092,6 +5094,7 @@ uint64_t PassImpl::handle(uint32_t use) const {
     if (r.graph->slots[u.slot].kind == SlotKind::Structure) {
         if (pd.kind != PassKind::Compute || !list->nat) return 0;
         const SlotView v = view(use);
+        (void)takeRefusal();
         const uint64_t h = list->nat->structureHandle({v, 0, v.bytes, true});
         settleBuild("handle");
         return h;
@@ -5411,6 +5414,8 @@ std::string PassImpl::bytesAt(uint32_t use, uint64_t offset, uint64_t align, uin
     if (scratch && (sd.own != Ownership::FrameLocal || sd.memory != Memory::Scratch || u.access != Access::Write))
         return what + ": " + slot + " is not a Write of the frame's own Scratch memory, which all build scratch is";
     if (!scratch && u.access == Access::Write) return what + ": the pass does not read " + slot;
+    if (!scratch && (sd.own == Ownership::EncoderSurface || sd.memory == Memory::Readback))
+        return what + ": " + slot + " is Readback memory or an encoder's surface, which feeds no build";
     if (!(u.stages & kStageStructure)) return what + ": " + slot + " is not used at kStageStructure";
     if (offset % align)
         return what + ": offset " + std::to_string(offset) + " of " + slot + " is not a multiple of " + std::to_string(align);
@@ -5565,7 +5570,8 @@ void PassImpl::buildTop(const TopBuild& b) {
         const std::string label = sb.product ? "product '" + sb.product->label_ + "'" : "slot " + r.slotName(s);
         if (product && !sb.product)
             why = "a product's structure names " + label + ", which is the frame's own and goes with it";
-        named.push_back({s, sb.built ? sb.built : sb.held, label});
+        const int32_t last = r.derived->slots[s].lastWritePass;
+        named.push_back({s, sb.built ? sb.built : sb.held, label, last > int32_t(pass) ? r.passName(uint32_t(last)) : ""});
     }
     if (!why.empty()) return refuseBuild("buildTop", why);
     {
@@ -5597,9 +5603,12 @@ void PassImpl::compactedSizes(std::span<const StructurePlace> from, uint32_t use
         if (offset % 8 || offset > sd.bytes || from.size() * 8 > sd.bytes - offset)
             why = std::to_string(from.size()) + " sizes at offset " + std::to_string(offset) +
                   " are not 8 bytes each, 8-aligned, within their slot (" + std::to_string(sd.bytes) + " bytes)";
+        else if (from.size() > kCompactedSizesPerList - list->sizesAsked)
+            why = "more than " + std::to_string(kCompactedSizesPerList) + " compacted sizes asked for in one list";
         to = {view(use), offset};
     }
     if (!why.empty()) return refuseBuild("compactedSizes", why);
+    list->sizesAsked += uint32_t(from.size());
     if (out.empty() || !list->nat) return;
     (void)takeRefusal();
     list->nat->compactedSizes(out, to);
@@ -5648,6 +5657,8 @@ std::string RecordingImpl::unnamedStructure(uint32_t p) const {
                 const auto contents = n.contents.lock();
                 for (s = 0; s < slots.size() && !(contents && slots[s].held == contents); ++s) {}
                 if (s == slots.size()) return who + ": the graph binds no slot that still holds them";
+                if (!n.rewritten.empty())
+                    return who + ": pass " + n.rewritten + " of the graph that built it wrote that slot since, so it is to be built again";
             }
             bool reads = false;
             for (uint32_t u = pd.firstUse; u < pd.firstUse + pd.useCount; ++u) reads |= g.uses[u].slot == s;
