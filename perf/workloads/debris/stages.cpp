@@ -17,6 +17,7 @@
 //
 // STEPS is the shutter's: 1, 8, or 8v for eight steps from two views (view3d/shutter.h). One JSON object on standard output.
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -326,6 +327,38 @@ void cards(const Given& g, const std::shared_ptr<const scene::OpenedScene>& scen
   row.out << "]";
 }
 
+// Describing alone, as the plan of a video does it for every frame: in blocks on `pool` threads, each block's first
+// frame apart from those after it.
+void described(const Given& g, const std::shared_ptr<const scene::OpenedScene>& scene, double opened_ms, Row& row) {
+  auto device = gpu::trace::TraceDevice::running(gpu::DeviceClass::VulkanCore);
+  const loop::EngineJob job = job_of(*device, g, source::SceneWorkers(scene), false, false);
+  const auto shutter = eval::Shutter::of(*job.preset->table.settings);
+  const U threads = g.pool ? g.pool : 1, block = std::clamp<U>(g.count / (4 * threads), 8, 128);
+  std::atomic<U> next{0}, holds{0};
+  std::vector<double> firsts(threads), rests(threads);
+  std::vector<U> blocks(threads);
+  std::vector<std::thread> pool;
+  const auto begun = std::chrono::steady_clock::now();
+  const auto since = [](auto t) { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count(); };
+  for (U t = 0; t < threads; ++t)
+    pool.emplace_back([&, t] {
+      scene::Worker worker(scene, {.memo_entries = 1024, .memo_bytes = std::size_t(8) << 20});
+      ir::Diagnostics diagnostics;
+      for (U first; (first = next.fetch_add(block)) < g.count; ++blocks[t])
+        for (U i = first; i < std::min(first + block, g.count); ++i) {
+          const auto at = std::chrono::steady_clock::now();
+          if (i > first && scene->holds_between(g.first + i - 1, g.first + i, shutter)) { ++holds; continue; }
+          require(bool(worker.describe(g.first + i, shutter, diagnostics)), "a frame is not described");
+          (i == first ? firsts : rests)[t] += since(at);
+        }
+    });
+  for (auto& t : pool) t.join();
+  double first = 0, rest = 0, n = 0;
+  for (U t = 0; t < threads; ++t) first += firsts[t], rest += rests[t], n += blocks[t];
+  row.add("threads", threads), row.add("opened_ms", opened_ms), row.add("wall_ms", since(begun)), row.add("blocks", n), row.add("held", holds.load());
+  row.add("a_blocks_first_ms", first / n), row.add("a_later_ms", rest / std::max(1., g.count - n - holds.load())), row.add("firsts_ms", first), row.add("rests_ms", rest);
+}
+
 // An encoder's surfaces without the encoder, as source::rate's: each is let go as its frame is committed.
 class Stays final : public loop::Sink {
  public:
@@ -525,7 +558,7 @@ int main(int argc, char** argv) try {
   const std::string steps = argv[7];
   Given g{argv[1], argv[2], number(argv[3]), number(argv[4]), number(argv[5]), number(argv[6]), number(argv[7]), steps.ends_with('v')};
   if (argc == 10) g.pool = number(argv[8]), g.window = number(argv[9]);
-  require(g.mode == "cpu" || g.mode == "rate" || g.mode == "held" || g.mode == "passes" || g.mode == "cards", "no mode " + g.mode);
+  require(g.mode == "cpu" || g.mode == "rate" || g.mode == "held" || g.mode == "passes" || g.mode == "cards" || g.mode == "plan", "no mode " + g.mode);
   Row row;
   row.add("mode", g.mode), row.add("steps", steps), row.add("width", g.width);
   ir::Diagnostics diagnostics;
@@ -536,6 +569,7 @@ int main(int argc, char** argv) try {
   require(scene && !diagnostics.has_errors() && g.first + g.count < scene->duration(), "no such package or frames");
   if (g.mode == "cpu") cpu(g, scene, open_ms, row);
   else if (g.mode == "cards") cards(g, scene, row);
+  else if (g.mode == "plan") described(g, scene, open_ms, row);
   else drawn(g, scene, row);
   row.print();
   return 0;
