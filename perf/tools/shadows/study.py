@@ -41,9 +41,9 @@ def net(n, per, seed=0):
     return best[1]
 
 
-def nested(n, per):
+def nested(n, per, seed=0):
     """Four runs of n points each; the k-th of every run lies in the same small cell of the lamp. So one of each k is even whichever runs they come from, and all four are finer."""
-    X = net(4 * n, per); b = int(math.log2(n)); cx, cy = 1 << (b + 1) // 2, 1 << b // 2; cell = lambda Y: np.floor(Y[:, 0] * cx).astype(int) * cy + np.floor(Y[:, 1] * cy).astype(int); first = cell(X[:n]); out = [X[:n]]; assert len(set(first)) == n
+    X = net(4 * n, per, seed); b = int(math.log2(n)); cx, cy = 1 << (b + 1) // 2, 1 << b // 2; cell = lambda Y: np.floor(Y[:, 0] * cx).astype(int) * cy + np.floor(Y[:, 1] * cy).astype(int); first = cell(X[:n]); out = [X[:n]]; assert len(set(first)) == n
     for r in range(1, 4): Y = X[r * n:(r + 1) * n]; at = {int(c): i for i, c in enumerate(cell(Y))}; out.append(Y[[at[int(c)] for c in first]])
     return np.concatenate(out)
 
@@ -177,9 +177,9 @@ class Study:
     def raypat(s, n):  # in the unit square: moved by the noise of the pixel, then put on the lamp
         if ('r', n) not in s.pats: X = pattern(n); a = np.zeros((n, 8), np.float32); a[:, :2] = X[:, :2] * 2 - 1; a[:, 2:4] = X[:, 2:4] - .5; a[:, 4] = X[:, 4]; s.pats['r', n] = (s.d.create_buffer(usage=U.shader_resource, struct_size=32, data=a), a)
         return s.pats['r', n]
-    def sharepat(s, n, per, sun, wide=False):
-        k = ('s', n, per, sun, wide)
-        if k not in s.pats: X = nested(n, per) if wide else net(n, per); n = len(X); a = np.zeros((n, 8), np.float32); a[:, :2] = disc(X[:, :2]) if sun else X[:, :2] * 2 - 1; a[:, 2:4] = X[:, 2:4] - .5; a[:, 4] = X[:, 4]; s.pats[k] = (s.d.create_buffer(usage=U.shader_resource, struct_size=32, data=a), a)
+    def sharepat(s, n, per, sun, wide=False, seed=0):
+        k = ('s', n, per, sun, wide, seed)
+        if k not in s.pats: X = nested(n, per, seed) if wide else net(n, per); n = len(X); a = np.zeros((n, 8), np.float32); a[:, :2] = disc(X[:, :2]) if sun else X[:, :2] * 2 - 1; a[:, 2:4] = X[:, 2:4] - .5; a[:, 4] = X[:, 4]; s.pats[k] = (s.d.create_buffer(usage=U.shader_resource, struct_size=32, data=a), a)
         return s.pats[k]
     def filterpat(s, search, taps):
         k = ('f', search, taps)
@@ -303,6 +303,7 @@ class Study:
     def ask(s, e, W, out, moment=0):
         """The pixels' part of a way, into out."""
         k = W.k
+        if k.get('fast'): s.vm = moment; s.pack(e) if out is not None else 0; s.fast(e, W); return
         if W.kind == 'exact': s.submit(e); s.exact(k['spp'], out=out, first=777); return s.d.create_command_encoder()
         mv = int(s.S.n[2] > 0); D = dict(MAPSIZE=k.get('map', s.mapsize), MOVERS=mv, GLASS=int(s.glassA > 0), GLASSALPHA=s.glassA); size = (s.w, s.h); mo = dict(moment=moment)
         if W.kind in ('filter', 'points'):
@@ -324,30 +325,58 @@ class Study:
             if k.get('share'): s.shares(e, out, mo)
         else:
             f = k.get('radius', 0); D.update(METHOD=9, SAMPLES=k['n'], SHARE=k.get('share', 0), WIDE=k.get('wide', 0), FIRST=k.get('first', 0)); first = s.v[1] if f or k.get('share') else out
-            s.go(e, s.kernel('shadow', 'csRays', **D), size, mo, tlas=s.tlas, pat=W.pat, blue=s.blue, outV=first, outD=s.D[0], **s.surf)
-            if k.get('share'): s.shares(e, out, mo, k.get('more', 0.), W.pat, k.get('own', 16), wide=k.get('wide', 0), keen=k.get('keen', 1.), keenw=k.get('keenw', k.get('keen', 1.)))
+            if k.get('adapt'):
+                s.edges(); s.go(e, s.kernel('shadow', 'csRays', SPLIT=1, **D), size, mo, tlas=s.tlas, pat=W.pat, outV=first, outD=s.D[0], **s.surf); F = dict(MAPSIZE=1, METHOD=9); tn = ((s.w + 7) // 8, (s.h + 7) // 8)
+                s.go(e, s.kernel('shadow', 'csAgree', **F), (s.tw.width, s.tw.height), mo, inV=first, outB=s.tb, tC=s.tC); s.go(e, s.kernel('shadow', 'csTilesZero', **F), (1,), mo, tileArgs=s.targs); s.go(e, s.kernel('shadow', 'csTilesAgree', **F), tn, mo, inB=s.tb, tileArgs=s.targs, tileOut=s.tlist)
+                if k['n'] > 1: s.go(e, s.kernel('shadow', 'csRays', SPLIT=2, TILED=1, **D), (s.targs, 0), {**mo, 'n': 0}, tlas=s.tlas, pat=W.pat, addV=first, addD=s.D[0], tileIn=s.tlist, **s.surf)
+            else: s.go(e, s.kernel('shadow', 'csRays', **D), size, mo, tlas=s.tlas, pat=W.pat, blue=s.blue, outV=first, outD=s.D[0], **s.surf)
+            if k.get('share'): s.shares(e, out, mo, k.get('more', 0.), W.pat, k.get('own', 16), wide=k.get('wide', 0), keen=k.get('keen', 1.), keenw=k.get('keenw', k.get('keen', 1.)), calm=k.get('calm', 0), per=k['n'], first=k.get('first', 0))
             if f:
                 F = dict(MAPSIZE=1, METHOD=9, RADIUS=f, MAXR=float(k.get('maxr', 32)), WIDTHSTEP=k.get('widthstep', 3)); s.go(e, s.kernel('shadow', 'csWidth', **F), size, mo, inD=s.D[0], outD=s.D[1], **s.surf)
                 ps = k.get('passes', 1); t = [s.v[1], s.v[2]]
                 for i in range(2 * ps): s.go(e, s.kernel('shadow', 'csFilter', **F), size, {**mo, 'pass': i % 2}, inV=t[i % 2], inD=s.D[1], outV=out if i == 2 * ps - 1 else t[1 - i % 2], **s.surf)
 
-    def shares(s, e, out, mo, more=0., pat=None, own=16, wide=0, keen=1., keenw=1., sky=0):
+    def edges(s):
+        if hasattr(s, 'tw'): return
+        cap = ((s.w + 7) // 8) * ((s.h + 7) // 8); s.tw = s.tex(FM.rgba16_float, w=(s.w + 3) // 4, h=(s.h + 3) // 4); s.tb = s.tex(FM.r32_uint, w=(s.w + 3) // 4, h=(s.h + 3) // 4); s.targs = s.d.create_buffer(size=32, struct_size=4, usage=U.unordered_access | U.shader_resource | U.indirect_argument | U.copy_source); s.tlist = s.d.create_buffer(size=8 * cap, struct_size=4, usage=U.unordered_access | U.shader_resource)
+    def fast(s, e, W, first=True, old=None):
+        """The chosen way (fast.slang), its light in s.f['V']. old: another view's, whose light this one takes where it finds its surfaces there."""
+        k = W.k; z = (s.w, s.h); tn = ((s.w + 7) // 8, (s.h + 7) // 8); cap = tn[0] * tn[1]; mo = dict(moment=s.vm)
+        if not hasattr(s, 'f'): s.f = s.fastroom()
+        f = s.f; D = dict(SAMPLES=k['n'], LAMPS=s.nl, OWN=k.get('own', 16), GLASS=int(s.glassA > 0), GLASSALPHA=s.glassA); K = lambda n, **x: s.kernel('fast', n, **D, **x); T = lambda o: (f['args'], o); keys = dict(tK=f['K'], tS=f['S'])
+        s.go(e, K('csZero'), (1,), args=f['args'])
+        if old:
+            c, m = old['cam'], old['moment']; ty = math.tan(c[4] / 2); v4 = lambda v, q=0.: [*map(float, v), float(q)]
+            s.go(e, K('csAgain'), z, mo, oldK=old['K'], oldV=old['V'], was=v4(c[0]), wrx=v4(c[1], ty * s.w / s.h), wry=v4(c[2], ty), wrz=v4(c[3]), wasMoment=m, outV=f['V'], args=f['args'], own=f['own'], **keys); s.go(e, K('csOwnArgs'), (1,), args=f['args']); s.go(e, K('csOwn'), T(48), mo, tlas=s.tlas, pat=W.pat, args=f['args'], owns=f['own'], outV=f['V'], **keys); return
+        s.go(e, K('csFirst'), z, mo, tlas=s.tlas, pat=W.pat, outV=f['V'], outD=f['D'], outB=f['B'], outW=f['W'], **keys); s.go(e, K('csNeed'), tn, mo, inB=f['B'], args=f['args'], list=f['list'])
+        s.go(e, K('csRest', TILED=1), T(0), {**mo, 'n': 0}, tlas=s.tlas, pat=W.pat, outV=f['V'], outD=f['D'], outW=f['W'], tiles=f['list'], **keys)
+        s.go(e, K('csZero'), (1,), args=f['args']); s.go(e, K('csEdges'), tn, mo, inW=f['W'], args=f['args'], list=f['list'])
+        s.go(e, K('csAlone', TILED=1), T(0), {**mo, 'n': 0}, inV=f['V'], inW=f['W'], tiles=f['list'], args=f['args'], own=f['own'], **keys); s.go(e, K('csOwnArgs'), (1,), args=f['args']); s.go(e, K('csOwn'), T(48), mo, tlas=s.tlas, pat=W.pat, args=f['args'], owns=f['own'], outV=f['V'], **keys)
+        s.go(e, K('csGather', TILED=1), T(16), {**mo, 'pass': 0, 'n': cap}, inV=f['V'], inW=f['W'], outV=f['V2'], tiles=f['list'], **keys); s.go(e, K('csGather', TILED=1), T(0), {**mo, 'pass': 1, 'n': 0}, inV=f['V2'], inW=f['W'], outV=f['V'], tiles=f['list'], **keys)
+    def fastroom(s):
+        q = ((s.w + 3) // 4, (s.h + 3) // 4); cap = ((s.w + 7) // 8) * ((s.h + 7) // 8); us = U.unordered_access | U.shader_resource; b = lambda n, x=0: s.d.create_buffer(size=4 * n, struct_size=4, usage=us | x)
+        return dict(K=s.tex(FM.rg32_uint, 4), S=s.tex(FM.rg32_uint, 4), V=s.tex(FM.rgb10a2_unorm, 4), V2=s.tex(FM.rgb10a2_unorm, 4), D=s.tex(FM.r11g11b10_float, 4), B=s.tex(FM.r32_uint, w=q[0], h=q[1]), W=s.tex(FM.rgba16_float, w=q[0], h=q[1]), args=b(16, U.indirect_argument), list=b(2 * cap), own=b(2 * s.w * s.h))
+    def pack(s, e):
+        if not hasattr(s, 'f'): s.f = s.fastroom()
+        s.go(e, s.kernel('fast', 'csPack'), (s.w, s.h), dict(moment=s.vm), outK=s.f['K'], outS=s.f['S'], **s.surf)
+    def shares(s, e, out, mo, more=0., pat=None, own=16, wide=0, keen=1., keenw=1., sky=0, calm=0, per=4, first=0):
         """Evens out the shares of the lamp's points, in place in v[1], on the tiles that hold an edge; then `out` gets a copy unless it is v[1] itself."""
         F = dict(MAPSIZE=1, METHOD=9, SHARE=4); z = (s.w, s.h); tn = ((s.w + 7) // 8, (s.h + 7) // 8); cap = tn[0] * tn[1]
-        if not hasattr(s, 'tw'):
-            s.tw = s.tex(FM.rgba16_float, w=(s.w + 3) // 4, h=(s.h + 3) // 4); s.targs = s.d.create_buffer(size=32, struct_size=4, usage=U.unordered_access | U.shader_resource | U.indirect_argument | U.copy_source); s.tlist = s.d.create_buffer(size=8 * cap, struct_size=4, usage=U.unordered_access | U.shader_resource)
+        s.edges()
         s.go(e, s.kernel('shadow', 'csBlockWidth', **F), (s.tw.width, s.tw.height), mo, inV=s.v[1], inD=s.D[0], outW=s.tw, tC=s.tC)
         s.go(e, s.kernel('shadow', 'csTilesZero', **F), (1,), mo, tileArgs=s.targs); s.go(e, s.kernel('shadow', 'csTiles', **F), tn, mo, inW=s.tw, tileArgs=s.targs, tileOut=s.tlist); F.update(TILED=1, WIDE=wide, KEEN=keen, KEENW=keenw)
         if os.environ.get('TELL'): F['TELL'] = 1
         k = s.kernel('shadow', 'csGatherShares', **F)
-        if more: s.go(e, s.kernel('shadow', 'csMore', LEAST=more, OWN=own, SKY=sky, GLASS=int(s.glassA > 0), GLASSALPHA=s.glassA, **F), (s.targs, 0), {**mo, 'n': 0}, inW=s.tw, addV=s.v[1], tK=s.tK, tlas=s.tlasA if sky else s.tlas, pat=pat, tileIn=s.tlist, **s.surf)
+        if more: s.go(e, s.kernel('shadow', 'csMore', LEAST=more, OWN=own, SKY=sky, CALM=calm, CALMN=per, FIRST=first, GLASS=int(s.glassA > 0), GLASSALPHA=s.glassA, **F), (s.targs, 0), {**mo, 'n': 0}, inW=s.tw, addV=s.v[1], tK=s.tK, tlas=s.tlasA if sky else s.tlas, pat=pat, tileIn=s.tlist, **s.surf)
         s.go(e, k, (s.targs, 16), {**mo, 'pass': 0, 'n': cap}, inV=s.v[1], inW=s.tw, outV=s.v[2], tK=s.tK, tileIn=s.tlist, **s.surf); s.go(e, k, (s.targs, 0), {**mo, 'pass': 1, 'n': 0}, inV=s.v[2], inW=s.tw, outV=s.v[1], tK=s.tK, tileIn=s.tlist, **s.surf)
         if out is not s.v[1]: [e.copy_texture(out, q, 0, [0, 0, 0], s.v[1], q, 0, [0, 0, 0]) for q in range(4)]
     def shade(s, e, vis, out, flags=0): s.go(e, s.kernel('picture', 'csShade'), (s.w, s.h), dict(flags=flags, moment=s.vm), tVis=vis, tAmb=s.amb, outA=out, tP=s.tP, tG=s.tG, tN=s.tN, tC=s.tC)
 
+    def setcam(s, t):
+        c = s.S.cam(t); ty = math.tan(c[4] / 2); f = lambda v, w=0.: [*map(float, v), float(w)]; s.camnow = c; s.P.update(eye=f(c[0]), rx=f(c[1], ty * s.w / s.h), ry=f(c[2], ty), rz=f(c[3]))
     def picture(s, t, ways, shutter=0., spp=1024, views=None, flags=0, amb=256, raw=False):
         """Finished frames (sRGB-encoded floats) by name: the exact one and one a way. With a shutter, eight views across it are averaged."""
-        s.frame(t, shutter); vs = range(REF) if shutter else [0]; names = ['exact'] + [W.name for W in ways]
+        s.frame(t, shutter); vs = (views or range(REF)) if shutter else [0]; names = ['exact'] + [W.name for W in ways]
         if not hasattr(s, 'sum'): s.sum, s.fin, s.out = {}, {}, s.tex(FM.rgba16_float, 4)
         for n in names:
             if n not in s.sum: s.sum[n], s.fin[n] = s.tex(FM.rgba32_float), s.tex(FM.rgba16_float)
@@ -359,11 +388,16 @@ class Study:
             W.fr = dict(s.fr); s.fr = dict(base)
         # the maps are made way by way because they share memory
         for v in vs:
+            if views: s.setcam(t + (v + .5) / REF * shutter)  # two views, each from its own place, movers' shadows from the whole shutter
             s.vm = v; e = s.d.create_command_encoder(); s.view(e, v); s.submit(e); s.ambient(amb); s.exact(spp, out=s.out); e = s.d.create_command_encoder(); s.shade(e, s.out, s.sum['exact'], flags); s.submit(e)
             for W in ways:
                 s.fr = {**W.fr, 'lamps': base['lamps']}; e = s.d.create_command_encoder()
                 for p in W.parts.values(): p(e)
-                e = s.ask(e, W, s.out, v) or e; s.shade(e, s.out, s.sum[W.name], flags); s.submit(e); s.fr = dict(base)
+                if views and W.k.get('fast'):
+                    if not hasattr(W, 'rooms'): W.rooms = [s.fastroom(), s.fastroom()]; W.pats = [W.pat, s.sharepat(W.k['n'] * 16, W.k['n'], False, True, 1)[0]]
+                    i = vs.index(v); s.f = W.rooms[i]; W.pat = W.pats[i]; s.pack(e); s.fast(e, W, old=dict(K=W.rooms[0]['K'], V=W.rooms[0]['V'], cam=W.cam, moment=vs[0]) if i and W.k.get('reuse') else None); W.cam = s.camnow
+                else: e = s.ask(e, W, s.out, v) or e
+                s.shade(e, s.f['V'] if W.k.get('fast') else s.out, s.sum[W.name], flags); s.submit(e); s.fr = dict(base)
             s.d.wait_for_idle()
         e = s.d.create_command_encoder(); [s.go(e, s.kernel('picture', 'csEncode'), (s.w, s.h), tA=s.sum[n], outA=s.fin[n]) for n in names]; s.submit(e); s.d.wait_for_idle()
         if raw: return
@@ -376,6 +410,8 @@ def save(p, a):
 
 
 WAYS = {
+    'U4': Way('U4', 'rays', share=4, more=.5, wide=1, keen=.5, first=1, adapt=1, n=4, calm=20), 'U4x': Way('U4x', 'rays', share=4, more=.5, wide=1, keen=.5, first=1, adapt=1, n=4, calm=20, own=32), 'U4n': Way('U4n', 'rays', share=4, more=.5, wide=1, keen=.5, first=1, adapt=1, n=4), 'U2': Way('U2', 'rays', share=4, more=.5, wide=1, keen=.5, first=1, adapt=1, n=2, calm=16), 'U4o': Way('U4o', 'rays', share=4, more=.5, wide=1, keen=.5, first=1, adapt=1, n=4, calm=20, own=1), 'U1': Way('U1', 'rays', share=4, more=.5, wide=1, keen=.5, first=1, adapt=1, n=1, calm=9),
+    'Z4': Way('Z4', 'rays', share=4, wide=1, fast=1, n=4), 'Z4x': Way('Z4x', 'rays', share=4, wide=1, fast=1, n=4, own=32), 'Z2': Way('Z2', 'rays', share=4, wide=1, fast=1, n=2), 'Z2r': Way('Z2r', 'rays', share=4, wide=1, fast=1, n=2, reuse=1), 'Z4r': Way('Z4r', 'rays', share=4, wide=1, fast=1, n=4, reuse=1),
     'sky4h': Way('sky4h', 'skyrays', n=4, w=.5), 'sky4w': Way('sky4w', 'skyrays', n=4, w=2.), **{f'sky{n}': Way(f'sky{n}', 'skyrays', n=n) for n in (1, 2, 4)}, **{f'skym{n}': Way(f'skym{n}', 'skymaps', n=n, size=1024) for n in (32, 64, 128)}, 'skym64h': Way('skym64h', 'skymaps', n=64, size=2048), 'gtao': Way('gtao', 'screen', slices=32, steps=32), 'gtao2': Way('gtao2', 'screen', slices=2, steps=8),
     'again': Way('again', 'exact', spp=1024),
     'A': Way('A', 'filter', search=16, taps=32), 'Ap': Way('Ap', 'filter', search=16, taps=32, plane=1, BIAS=.3), 'Ah': Way('Ah', 'filter', search=32, taps=64, plane=1, BIAS=.3, map=4096), 'At': Way('At', 'filter', search=16, taps=32, turn=1),

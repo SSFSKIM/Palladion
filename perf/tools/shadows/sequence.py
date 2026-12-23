@@ -5,7 +5,7 @@ from study import *
 from PIL import Image, ImageDraw, ImageFont
 import imageio_ffmpeg
 
-LABEL = dict(exact='Exact: 512 rays', A='A: one map, filter', At='A, turned per pixel', B='B: 1 ray, wide filter', C='C: 4 rays, small filter', E16='D: 16 maps', E32='D: 32 maps', E64='D: 64 maps', K4='D: 64 maps, 4 reads a pixel', K44='D: 16 maps, 4 reads a pixel', J1='D: 16 maps, 1 read', I1='1 ray, points shared 4 x 4', I2='2 rays, points shared 4 x 4', M4='4 rays, points shared, 16 where alone', I4='4 rays, points shared 4 x 4', Q4='4 rays shared, 16 where alone', Q2='2 rays shared, 16 where alone', again='Exact, other rays')
+LABEL = dict(exact='Exact: 512 rays', A='A: one map, filter', At='A, turned per pixel', B='B: 1 ray, wide filter', C='C: 4 rays, small filter', E16='D: 16 maps', E32='D: 32 maps', E64='D: 64 maps', K4='D: 64 maps, 4 reads a pixel', K44='D: 16 maps, 4 reads a pixel', J1='D: 16 maps, 1 read', I1='1 ray, points shared 4 x 4', I2='2 rays, points shared 4 x 4', M4='4 rays, points shared, 16 where alone', I4='4 rays, points shared 4 x 4', Q4='4 rays shared, 16 where alone', Q2='2 rays shared, 16 where alone', again='Exact, other rays', Z4='4 rays shared, 16 where alone', Z2='2 rays shared, 16 where alone', Z2r='2 rays, second view reuses')
 
 
 class Film:
@@ -20,12 +20,12 @@ def label(text, w=640, h=30):
 
 
 if __name__ == '__main__':
-    a = sys.argv; boxes = [tuple(map(int, x.split(','))) for x in a[a.index('--boxes') + 1:]] if '--boxes' in a else []; name, ways, n = a[1], [WAYS[k] for k in a[2].split(',')], int(a[3]); blur = 'blur' in a; tag = name[:2] + ('-' + name.split('@')[1] if '@' in name else '') + ('-blur' if blur else ''); full = os.environ.get('FULL', 'Q4').split(',')
+    a = sys.argv; boxes = [tuple(map(int, x.split(','))) for x in a[a.index('--boxes') + 1:]] if '--boxes' in a else []; name, ways, n = a[1], [WAYS[k] for k in a[2].split(',')], int(a[3]); blur = 'blur' in a; tag = name[:2] + ('-' + name.split('@')[1] if '@' in name else '') + ('-blur' if blur else ''); full = os.environ.get('FULL', 'Z4').split(',')
     S = Study(name); os.makedirs(f'{ROOT}/film', exist_ok=True); order = ['exact'] + [W.name for W in ways]; prev = None; rows = []; t0 = time.time()
     films = {f'{tag}-cut{i + 1}': Film(f'{ROOT}/film/{tag}-cut{i + 1}.mp4', 1920, 1080) for i in range(len(boxes))}; whole = {k: Film(f'{ROOT}/film/{tag}-{k}.mp4', 1920, 1080) for k in full if k in order}; lab = [label(LABEL.get(k, k)) for k in order[:6]]
     cmp_ = S.tex(FM.rgba32_float); old = {k: S.tex(FM.rgba16_float) for k in order}; oldP = S.tex(FM.rgba32_float)
     for f in range(n):
-        t = f / 60; S.picture(t, ways, 1 / 120 if blur else 0, spp=256 if blur else 512, amb=128, raw=True); pics = {k: S.fin[k].to_numpy()[..., :3].astype(np.float32) for k in order[:6] + [k for k in whole if k not in order[:6]]}; c = S.camnow; ty = math.tan(c[4] / 2); w = c if prev is None else prev; v4 = lambda v, q=0.: [*map(float, v), float(q)]
+        t = f / 60; S.picture(t, ways, 1 / 120 if blur else 0, spp=512, amb=128, raw=True, views=(2, 6) if blur else None); pics = {k: S.fin[k].to_numpy()[..., :3].astype(np.float32) for k in order[:6] + [k for k in whole if k not in order[:6]]}; c = S.camnow; ty = math.tan(c[4] / 2); w = c if prev is None else prev; v4 = lambda v, q=0.: [*map(float, v), float(q)]
         row = dict(frame=f)
         for k in order[1:]:
             e = S.d.create_command_encoder(); S.go(e, S.kernel('picture', 'csCompare'), (S.w, S.h), curC=S.fin[k], curR=S.fin['exact'], prevC=old[k], prevR=old['exact'], prevP=oldP, lin=S.lin, was=v4(w[0]), wrx=v4(w[1], ty * S.w / S.h), wry=v4(w[2], ty), wrz=v4(w[3]), outA=cmp_, tP=S.tP, tC=S.tC); S.submit(e); S.d.wait_for_idle(); m = cmp_.to_numpy(); d = m[..., 0]; row[k] = dict(mean=float(d.mean()) * 100, p99=float(np.quantile(d[::2, ::2], .99)) * 100)

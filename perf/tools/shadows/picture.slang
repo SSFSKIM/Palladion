@@ -10,7 +10,7 @@ RWTexture2D<uint> outC;
 static const float2 kSample[4] = { float2(.375, .125), float2(.875, .375), float2(.125, .625), float2(.625, .875) };
 [shader("compute")][numthreads(8, 8, 1)]
 void csSurfaces(uint3 i : SV_DispatchThreadID) {
-    float4 pos[4] = {}; float3 geo[4] = {}, shn[4] = {}; uint mat[4] = {}; float cov[4] = {}; uint tri[4] = {}; uint n = 0;
+    float4 pos[4] = {}; float3 geo[4] = {}, shn[4] = {}; uint mat[4] = {}; float cov[4] = {}; uint tri[4] = {}; uint mask[4] = {}; uint n = 0;
     for (uint s = 0; s < 4; ++s) {
         uint id = ids.Load(int2(i.xy), s); if (id == 0) continue; id--;
         uint a = F[id * 3], b = F[id * 3 + 1], c = F[id * 3 + 2]; float3 A = place(a, P.moment), B = place(b, P.moment), C = place(c, P.moment);
@@ -20,11 +20,11 @@ void csSurfaces(uint3 i : SV_DispatchThreadID) {
         float3 m = normalize(placeN(a, P.moment) * u + placeN(b, P.moment) * v + placeN(c, P.moment) * max(1 - u - v, 0) + g * 1e-4); if (dot(m, g) < 0) m = -m;
         g *= back; m *= back; uint k = 0; float px = 2 * P.ry.w / P.size.y * length(p - P.eye.xyz);
         for (; k < n; ++k) if (mat[k] == M[id] && dot(shn[k], m) > .9 && abs(dot(p - pos[k].xyz / cov[k], geo[k] / cov[k])) < px * 1.5) break;  // one surface: same thing, normals and places agree
-        if (k == n) { n++; pos[k] = 0; geo[k] = 0; shn[k] = m; mat[k] = M[id]; tri[k] = id; cov[k] = 0; }
-        pos[k] += float4(p, 0); geo[k] += g; shn[k] = normalize(shn[k] * cov[k] + m); cov[k] += 1;
+        if (k == n) { n++; pos[k] = 0; geo[k] = 0; shn[k] = m; mat[k] = M[id]; tri[k] = id; cov[k] = 0; mask[k] = 0; }
+        pos[k] += float4(p, 0); geo[k] += g; shn[k] = normalize(shn[k] * cov[k] + m); cov[k] += 1; mask[k] |= 1u << s;
     }
     outC[i.xy] = n;
-    for (uint k = 0; k < 4; ++k) { if (k >= n) { outP[uint3(i.xy, k)] = 0; outG[uint3(i.xy, k)] = 0; continue; } outP[uint3(i.xy, k)] = float4(pos[k].xyz / cov[k], asfloat(tri[k] + 1)); outG[uint3(i.xy, k)] = float4(normalize(geo[k]), cov[k] / 4); outN[uint3(i.xy, k)] = float4(shn[k], 0); }
+    for (uint k = 0; k < 4; ++k) { if (k >= n) { outP[uint3(i.xy, k)] = 0; outG[uint3(i.xy, k)] = 0; continue; } outP[uint3(i.xy, k)] = float4(pos[k].xyz / cov[k], asfloat(tri[k] + 1)); outG[uint3(i.xy, k)] = float4(normalize(geo[k]), cov[k] / 4); outN[uint3(i.xy, k)] = float4(shn[k], mask[k]); }
 }
 
 Texture2DArray<float4> tP, tG, tN, tVis, tAmb;  // tVis: how much of each lamp arrives; tAmb: sky and fill, how much arrives

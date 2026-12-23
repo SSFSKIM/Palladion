@@ -262,6 +262,18 @@ void csMaps(uint3 i : SV_DispatchThreadID) {
 [shader("compute")][numthreads(8, 8, 1)]
 void csNothing(uint3 i : SV_DispatchThreadID) { uint n = tC[i.xy]; for (uint k = 0; k < n; ++k) { Surf s = surf(i.xy, k); outV[uint3(i.xy, k)] = float4(s.p + s.g + s.n + s.dx + s.dy, 1); } }
 
+StructuredBuffer<uint> tileIn;
+#ifndef TILED
+#define TILED 0
+#endif
+uint2 pixelOf(uint3 i, uint3 g, uint3 l) {
+#if TILED
+    uint t = tileIn[g.x + P.n]; return uint2(t & 0xffff, t >> 16) * 8 + l.xy;
+#else
+    return i.xy;
+#endif
+}
+RWTexture2DArray<float4> addV, addD;
 // ---- rays
 #ifndef FIRST
 #define FIRST 0
@@ -278,6 +290,9 @@ void csNothing(uint3 i : SV_DispatchThreadID) { uint n = tC[i.xy]; for (uint k =
 #ifndef SLICES
 #define SLICES 2
 #define STEPS 8
+#endif
+#ifndef SPLIT  // 1: the first ray of every pixel; 2: the others, where the first ones near by did not agree
+#define SPLIT 0
 #endif
 #ifndef PATS
 #define PATS 0
@@ -343,26 +358,36 @@ void csSkyScreen(uint3 i : SV_DispatchThreadID) {
 }
 // SAMPLES rays a pixel, a surface and a lamp. outV: what arrives; outD: how wide the edge is at the receiver, in metres, by the blockers met.
 [shader("compute")][numthreads(8, 8, 1)]
-void csRays(uint3 i : SV_DispatchThreadID) {
-    uint n = tC[i.xy]; float4 b = blue[i.xy & 63], b2 = blue[(i.xy + uint2(23, 41)) & 63];
+void csRays(uint3 id : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
+    uint2 i = pixelOf(id, gid, lid); if (any(i >= P.size)) return;
+    uint n = tC[i]; float4 b = blue[i & 63], b2 = blue[(i + uint2(23, 41)) & 63];
     for (uint k = 0; k < n; ++k) {
-        Surf s = surf(i.xy, k); uint g = G[F[s.tri * 3]]; float4 o = 1, e = 0;
+        Surf s = surf(i, k); uint g = G[F[s.tri * 3]]; float4 o = 1, e = 0;
         for (uint j = 0; j < P.lamps; ++j) {
             Lamp L = lamps[j]; if (!faces(L, s)) continue; float num = 0, den = 0, wide = 0, nb = 0;
-            for (uint t = 0; t < SAMPLES; ++t) {
+            for (uint t = 0; t < (SPLIT == 1 ? 1 : SAMPLES); ++t) {
                 
 #if SHARE
-                Pat a = pat[share(i.xy) * SAMPLES + t + P.flags * PATS]; float2 u = a.lamp * .5 + .5, f = a.px; uint m = uint(a.more.x * 8);
+                // the first rays of neighbours lie in different quarters of the lamp
+                uint sh = share(i); Pat a = pat[sh * SAMPLES + (t ^ (sh ^ sh >> 2) & SAMPLES - 1) + P.flags * PATS]; float2 u = a.lamp * .5 + .5, f = a.px; uint m = uint(a.more.x * 8);
 #else
                 float2 u = frac(pat[t].lamp * .5 + .5 + b.xy + j * float2(.754878, .569840)); float2 f = frac(pat[t].px + .5 + b.zw + j * float2(.819173, .671044)) - .5; uint m = uint(frac(pat[t].more.x + b2.x + j * .618034) * 8);
 #endif
                 float3 p = s.p + s.dx * f.x + s.dy * f.y; if (g != 0) p = carry(p, g, P.moment, m);
-                float dist, w; float3 d = towards(L, p, lampPoint(L, u), s.n, dist, w); if (w <= 0) continue; float hit; float v = ray(p + s.g * lift(s), d, dist - .001, 1u << m, hit); num += w * v; den += w;
+                float dist, w; float3 d = towards(L, p, lampPoint(L, u), s.n, dist, w); if (w <= 0) continue;
+#if SPLIT == 2
+                if (t == 0) { float4 v0 = addV[uint3(i, k)], d0 = addD[uint3(i, k)]; num = w * v0[j]; den = w; float e0 = d0[j]; if (e0 > 0) { wide = e0; nb = 1; } continue; }  // the first ray has gone before
+#endif
+                float hit; float v = ray(p + s.g * lift(s), d, dist - .001, 1u << m, hit); num += w * v; den += w;
                 if (hit > 0) { wide += L.at.w > 0 ? hit * L.u.w * 2 : max(L.u.w, L.v.w) * 2 * hit / max(dist - hit, .05); nb++; }
             }
             o[j] = den > 0 ? num / den : 1; e[j] = nb > 0 ? wide / nb : 0;
         }
-        outV[uint3(i.xy, k)] = o; outD[uint3(i.xy, k)] = e;
+#if SPLIT == 2
+        addV[uint3(i, k)] = o; addD[uint3(i, k)] = e;
+#else
+        outV[uint3(i, k)] = o; outD[uint3(i, k)] = e;
+#endif
     }
 }
 bool same(Surf s, uint2 q, uint j, out float w) { float3 r = tP[uint3(q, j)].xyz; w = saturate(1 - abs(dot(r - s.p, s.g)) / (length(s.dx) * 1.5 + 1e-4)) * (dot(tG[uint3(q, j)].xyz, s.g) > .9 ? 1 : 0); return w > 0; }
@@ -418,7 +443,6 @@ void csBlockWidth(uint3 i : SV_DispatchThreadID) {
 }
 // The tiles of 8 x 8 pixels that hold an edge, and those the pass across must also do for the pass down: everything else keeps what its own rays said.
 RWStructuredBuffer<uint> tileArgs, tileOut;
-StructuredBuffer<uint> tileIn;
 [shader("compute")][numthreads(1, 1, 1)]
 void csTilesZero(uint3 i : SV_DispatchThreadID) { for (uint k = 0; k < 8; ++k) tileArgs[k] = (k & 3) == 0 ? 0 : 1; }
 [shader("compute")][numthreads(8, 8, 1)]
@@ -427,29 +451,39 @@ void csTiles(uint3 i : SV_DispatchThreadID) {
     for (int y = -3; y <= 4; ++y) for (int x = -1; x <= 2; ++x) if (any(inW[clamp(b + int2(x, y), 0, lim)] > 0)) { near = true; if (y >= -1 && y <= 2) here = true; }
     uint o; uint id = i.x | i.y << 16, cap = tn.x * tn.y; if (here) { InterlockedAdd(tileArgs[0], 1, o); tileOut[o] = id; } if (near) { InterlockedAdd(tileArgs[4], 1, o); tileOut[cap + o] = id; }
 }
-#ifndef TILED
-#define TILED 0
-#endif
-uint2 pixelOf(uint3 i, uint3 g, uint3 l) {
-#if TILED
-    uint t = tileIn[g.x + P.n]; return uint2(t & 0xffff, t >> 16) * 8 + l.xy;
-#else
-    return i.xy;
-#endif
+// Where the first rays disagree, by blocks of 4 x 4 pixels: least and most in a word, four lamps.
+RWTexture2D<uint> outB;
+Texture2D<uint> inB;
+[shader("compute")][numthreads(8, 8, 1)]
+void csAgree(uint3 i : SV_DispatchThreadID) {
+    float4 lo = 1, hi = 0; for (uint y = 0; y < 4; ++y) for (uint x = 0; x < 4; ++x) { uint2 q = i.xy * 4 + uint2(x, y); uint n = any(q >= P.size) ? 0 : tC[q]; for (uint k = 0; k < n; ++k) { float4 v = inV[uint3(q, k)]; lo = min(lo, v); hi = max(hi, v); } }
+    uint4 a = uint4(lo < .999), b = uint4(hi > .001); outB[i.xy] = dot(a, uint4(1, 2, 4, 8)) | dot(b, uint4(1, 2, 4, 8)) << 4;  // some way was blocked, some was free
+}
+[shader("compute")][numthreads(8, 8, 1)]
+void csTilesAgree(uint3 i : SV_DispatchThreadID) {
+    uint2 tn = (P.size + 7) / 8; if (any(i.xy >= tn)) return; int2 b = int2(i.xy) * 2, lim = int2((P.size + 3) / 4) - 1; uint m = 0; for (int y = -1; y <= 2; ++y) for (int x = -1; x <= 2; ++x) m |= inB[clamp(b + int2(x, y), 0, lim)];
+    if ((m & m >> 4 & 15) != 0) { uint o; InterlockedAdd(tileArgs[0], 1, o); tileOut[o] = i.x | i.y << 16; }
 }
 float4 widthAt(int2 p) {
     float4 wd = 0, wc = 0; int2 t = (p - 2) >> 2; for (int y = 0; y < 2; ++y) for (int x = 0; x < 2; ++x) { int2 q = clamp(t + int2(x, y), 0, (int2(P.size) + 3) / 4 - 1); float2 d = 1 - abs((float2(p) + .5) / 4 - (float2(q) + .5)); float4 v = inW[q], g = max(d.x * d.y, 1e-3) * select(v > 0, 1, 0); wd += v * g; wc += g; } return wd / max(wc, 1e-6);
 }
 // Where too few neighbours lie on a surface to complete the lamp's points, or the edge is too narrow to share them, the pixel asks more itself.
-RWTexture2DArray<float4> addV;
+float4 inV0(uint2 q, uint k) { return addV[uint3(q, k)]; }
+#ifndef CALM
+#define CALM 0
+#endif
+#ifndef CALMN
+#define CALMN 4
+#endif
 [shader("compute")][numthreads(8, 8, 1)]
 void csMore(uint3 id : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
     uint2 i = pixelOf(id, gid, lid); if (any(i >= P.size)) return;
     float4 wd = widthAt(i); if (!any(wd > 0)) return; uint n = tK[uint3(i, 0)].y >> 28;
     for (uint k = 0; k < n; ++k) {
-        Surf s = surf(i, k); Near m = near(s); float4 cover = 1;
+        Surf s = surf(i, k); Near m = near(s); float4 cover = 1, lo = inV0(i, k), hi = lo; uint seen = 1;
         for (uint ax = 0; ax < 2; ++ax) { int2 dir = ax == 0 ? int2(1, 0) : int2(0, 1); float px = length(ax == 0 ? s.dx : s.dy); float4 five = saturate(wd / px * (.5 * KEEN) - 1), three = saturate(wd / px * KEEN - .5), W = 2;
-            for (int x = -2; x <= 2; ++x) { if (x == 0) continue; int2 q = int2(i) + dir * x; if (any(q < 0) || any(q >= int2(P.size))) continue; float w; if (match(m, q, w) < 4) W += w * (abs(x) == 1 ? three * (1 + five) : five); } cover *= W / 8; }
+            for (int x = -2; x <= 2; ++x) { if (x == 0) continue; int2 q = int2(i) + dir * x; if (any(q < 0) || any(q >= int2(P.size))) continue; float w; uint mk = match(m, q, w); if (mk < 4) { float4 c4 = inV0(q, mk); lo = min(lo, c4); hi = max(hi, c4); seen++; W += w * (abs(x) == 1 ? three * (1 + five) : five); } } cover *= W / 8; }
+        if (CALM > 0 && seen * CALMN >= CALM && all(hi - lo < 2e-3)) continue;  // so many rays agree: no edge here
         float4 v = addV[uint3(i, k)]; uint g = G[F[s.tri * 3]]; bool did = false;
 #if SKY
         if (any(wd.xy > 0 && cover.xy < LEAST)) { did = true; float3 t, b; basis(s.n, t, b); float2 o = 0; for (uint q = 0; q < OWN; ++q) { Pat a = pat[q]; float hit; o += skyRay(s, s.p + s.dx * a.px.x + s.dy * a.px.y, t, b, a.lamp * .5 + .5, 1u << P.moment, hit); } v.xy = o / OWN; }
