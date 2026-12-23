@@ -89,7 +89,10 @@ void register_reader(Registry& r) {
     std::memcpy(c.stream[1].data(), chunks.data(), chunks.size() * 4);
   };
   i.exec.record = [](RecordContext& c) {
-    if (c.template_index) return c.list.copy(c.pass, 0, 0, c.sizes.slots[2]);
+    if (c.template_index) {
+      c.list.copy(c.pass, 0, 0, c.sizes.slots[2]);
+      return;
+    }
     auto* e = c.open();
     if (!e) return;
     const auto& in = c.uses[3];
