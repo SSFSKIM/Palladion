@@ -320,7 +320,7 @@ TEST(LitGpu, EachLampIsTakenByItsShareAtEachSurface) {
       }
     std::printf("[lit] %s: %u samples, %u of a surface in the list, %u dimmed parts, %u wrong\n", name, checked, listed, dimmed, wrong);
     EXPECT_EQ(wrong, 0u);
-    EXPECT_GT(red[0] * blue[1], 2 * blue[0] * red[1]) << "the first lamp is the warm one";
+    EXPECT_GT(red[0] * blue[1], 2 * blue[0] * red[1]) << "the first lamp is the warm one: " << red[0] << " " << blue[0] << ", " << red[1] << " " << blue[1];
     EXPECT_GT(listed, 500u);
     EXPECT_GT(dimmed, 2000u);
   }
