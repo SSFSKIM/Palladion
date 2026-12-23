@@ -33,10 +33,8 @@ of one scene at once (two agents, one temp directory) would otherwise make the s
 
 Stability: what moves a scene's draws. Every later change is judged against this text.
 - Stable under adding or removing updaters on other objects, and under inserting or
-  removing plays and waits: in full on the default frame clock (`frame_clock="exact"`); on
-  Manim's, but for its boundary passes' draws (the limit below). A run's call is
-  keyed by its frame less the run's first frame, both whole frames the solve placed on the
-  frame grid, and a Do by its name, not its frame. The cost: a run lengthened or shortened
+  removing plays and waits. A run's call is keyed by its frame less the run's first frame,
+  both whole frames the solve placed on the frame grid, and a Do by its name, not its frame. The cost: a run lengthened or shortened
   at its start, or by an item inserted inside its span, shifts its own draws after that
   point.
 - Moves under: inserting an object earlier in the tree when handles have no node key (they are
@@ -66,11 +64,6 @@ Known limits, none caught before either:
   its runs are keyed by their order among the handle's runs, so an updater attached and removed
   before a later run moves that run's draws, and an updater appended to a running group changes
   the group's key;
-- Manim's frame clock, its boundary passes: on a non-static wait's first frame and at a
-  play's end, a handle updating alone has its adjacent passes' calls (both at dt 0) made as
-  one call; an updater added on another object interleaves them, so the handle's draws on
-  those frames can move (keeping each pass's call apart would change the grouping a call's
-  binding holds);
 - a set `lock_dir` written with `..` through a symbolic link: the key collapses the `..` as
   written, the lock reader follows the link, so it can share a stream with another lock
   directory's scene;

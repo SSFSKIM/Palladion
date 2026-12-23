@@ -23,16 +23,7 @@ namespace S = palladion::schema;
 constexpr std::uint32_t kProps = std::uint32_t(kPropertyCount);
 constexpr std::uint32_t kStepsPerNode = kProps + 4;  // properties, transform, paint, geometry, gradient
 
-/// What a node's world transform is made of (with its parent's world). A Glyph's also takes its
-/// Choice: the chosen item's placement is in it (glyph_nodes.h), and so is its outline's box.
-constexpr S::PropertyId kTransformProps[] = {S::PropertyId::Translation, S::PropertyId::Rotation,
-                                             S::PropertyId::Angle, S::PropertyId::Scale};
-/// What its linear part is made of: what a curve's sampling follows (scene.cpp run_geometry).
-constexpr S::PropertyId kLinearProps[] = {S::PropertyId::Rotation, S::PropertyId::Angle, S::PropertyId::Scale};
 bool is_glyph(const S::Node& n) { return n.kind_type() == S::NodeKind::Glyph; }
-/// What its inherited paint state is made of (with its parent's).
-constexpr S::PropertyId kPaintProps[] = {S::PropertyId::Visible, S::PropertyId::Opacity,
-                                         S::PropertyId::StrokeScale};
 /// The properties that can change a node's points (path operations, morph), with its
 /// world transform and its geometry's own expressions: what a box read depends on.
 constexpr S::PropertyId kGeometryProps[] = {S::PropertyId::TrimStart, S::PropertyId::TrimEnd,
@@ -602,6 +593,8 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
   for (std::uint32_t i = 0; i < count && !morphs; ++i) morphs = is_morph(*comp->nodes()->Get(i));
   bool gradients = false;  // a use of one: its step comes after its definition's, which may be later nodes
   for (std::uint32_t i = 0; i < count && !gradients; ++i) gradients = uses_paint(*comp->nodes()->Get(i));
+  // A node with an order_by: its place shows as the nodes it may be ordered by do, which may be later nodes.
+  const std::vector<Ordered> ordered = comp ? ordered_nodes(*comp) : std::vector<Ordered>{};
   // An external StepClip (step_bake.h): the stage asks for reads the package does not
   // declare, through the steps' dependencies (read_dependencies).
   bool external = false;
@@ -610,7 +603,8 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
       for (std::uint32_t c = 0; tr->clips() && c < tr->clips()->size() && !external; ++c)
         if (const auto* st = tr->clips()->Get(c)->content_as_StepClip())
           external = st->source() != S::StepSource::Traced;
-  if ((reads == nullptr || reads->size() == 0) && !warps && !morphs && !gradients && !external) {  // node by node, as without reads
+  if ((reads == nullptr || reads->size() == 0) && !warps && !morphs && !gradients && ordered.empty() &&
+      !external) {  // node by node, as without reads
     out.order = std::move(natural);
     return out;
   }
@@ -688,6 +682,13 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     if (is_morph(*comp->nodes()->Get(i)))
       for (S::PropertyId p : kMorphStyleProps)
         waits_for(prop(i, p), prop(i, S::PropertyId::MorphProgress));
+  }
+  for (const Ordered& o : ordered) {  // scene_impl.h place_shows
+    waits_for(paint(o.node), prop(o.node, S::PropertyId::Order));
+    for (std::uint32_t by : o.reach) {
+      waits_for(paint(o.node), prop(by, S::PropertyId::Order));
+      if (const std::int32_t p = comp->nodes()->Get(by)->parent(); p >= 0) waits_for(paint(o.node), paint(std::uint32_t(p)));
+    }
   }
   for (std::size_t s = 0; s < steps; ++s)
     for (std::uint32_t r : natural[s].reads) {

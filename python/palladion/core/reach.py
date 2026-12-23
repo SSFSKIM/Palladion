@@ -15,6 +15,7 @@ from __future__ import annotations
 from bisect import bisect_right
 from collections.abc import Callable
 
+from palladion import expr as X
 from palladion.expr import Expr, Graph, Op
 
 from . import nodes as N
@@ -234,6 +235,8 @@ class Reached:
             self._read(_exprs(*(getattr(n, m) for m in N.LAYOUT_TABLES[n.TABLE])), ALL, ALL)
         if n.layout_item:
             self._read(_exprs(n.layout_item), ALL, ALL)
+        for o, _ in n.order_by:  # its place, and whether what holds it shows
+            self.need(o, self.at)
         if n.avoid is not None:
             self.need(n, ALL)
             for o in n.avoid.obstacles:
@@ -247,6 +250,8 @@ class Reached:
         varying = [e for e in exprs if e.has_time]  # as a read does
         if not varying:
             return
+        if t != ALL and X.moments_made and (past := [e for e in varying if X.holds(e, X.AT)]):
+            self._read(past, ALL, ALL)  # what an `ago` reads is of an earlier instant, which may itself vary
         walked = self._walked.get((t, captured))
         if walked is None:
             walked = self._walked[t, captured] = Graph()

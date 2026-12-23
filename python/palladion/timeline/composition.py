@@ -12,8 +12,7 @@ On the native timeline a plain group whose members never overlap (lag at least o
 is a Succession with waits for any gaps. Instant edits at an ordinary parallel start
 have their own intervals too. Both use the solver's release and capture order. The
 remaining overlapping or remapped groups share one clip per channel and their
-members capture at the group's start; two writers cannot share such a clip. The explicit
-legacy clock keeps its own object-level refusals.
+members capture at the group's start; two writers cannot share such a clip.
 """
 
 from __future__ import annotations
@@ -82,8 +81,7 @@ class AnimationGroup(Animation):
                                  "an animation group has a fixed length: put elastic content in a Sequential")
         self.group = group
         self._build_timings(lag_ratio)
-        self._run_time_given = run_time is not None  # Manim's init_run_time: the given one, else max_end_time
-        if run_time is None:
+        if run_time is None:  # Manim's init_run_time
             run_time = self.max_end_time
         super().__init__(*self._mobjects(), run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio, key=key)
 
@@ -129,7 +127,7 @@ class AnimationGroup(Animation):
             end = 0
             for a, (start, stop) in zip(self.animations, self.timings, strict=True):
                 if start > end:
-                    gap = Wait(run_time=start - end, frozen_frame=None, key=None)
+                    gap = Wait(run_time=start - end, key=None)
                     gap.site = self.site
                     members.append(gap)
                 members.append(a)
@@ -256,16 +254,8 @@ class AnimationGroup(Animation):
 
     # -- change: one clip per node and property, piecewise in the group's progress --------
     def _float_timings(self) -> tuple:
-        """`(starts, ends, max_end_time)` as floats: under Manim's frame clock the release's
-        float64 sums (`compile._manim_timings`), else the exact timings' floats."""
-        # each made once: the members' run times are fixed once the group is made
-        if getattr(self, "_frame_clock", "exact") == "manim":
-            got = self.__dict__.get("_manim_float")
-            if got is None:
-                from .compile import _manim_timings
-
-                got = self.__dict__["_manim_float"] = _manim_timings(self)[:3]
-            return got
+        """`(starts, ends, max_end_time)` as floats, made once: the members' run times are fixed
+        once the group is made."""
         got = self.__dict__.get("_exact_float")
         if got is None:
             got = self.__dict__["_exact_float"] = ([float(s) for s, _ in self.timings],
@@ -279,7 +269,7 @@ class AnimationGroup(Animation):
     def member_progress(self, k: int, tau):
         """Member k's linear progress at group time `tau`: clipped to [0, 1], as Manim's
         `interpolate` clips a begun member's sub-alpha (1 for a member of no length once begun),
-        over `end - start` of its window (the release's floats under Manim's frame clock)."""
+        over `end - start` of its window."""
         starts, ends, _ = self._float_timings()
         s, e = starts[k], ends[k]
         if e == s:
@@ -310,7 +300,7 @@ class AnimationGroup(Animation):
             if isinstance(a, Succession):
                 continue
             changes = self._member_changes(k, a)
-            if (len(members) > 1 and a.run_time == 0 and getattr(self, "_frame_clock", "exact") != "manim"
+            if (len(members) > 1 and a.run_time == 0
                     and (changes or (a._handles() and not getattr(a, "_no_play", False)))):
                 raise DiagnosticError(
                     "GROUP_INSTANT_JOIN",
@@ -329,7 +319,7 @@ class AnimationGroup(Animation):
             ws = writers[key]
             node, prop = ws[0][1].node, ws[0][1].prop
             conflict = ws[0][1].conflict
-            if len(ws) > 1 and getattr(self, "_frame_clock", "exact") != "manim":
+            if len(ws) > 1:
                 a, b = (self.animations[k] for k, _ in ws[:2])
                 conflict = DiagnosticError(
                     "PROPERTY_CONFLICT",
@@ -341,7 +331,7 @@ class AnimationGroup(Animation):
             by = tuple(dict.fromkeys(m for k, c in ws for m in (c.by or (members[k],))))
             out.append(Change(node, prop, self._composed(ws), finish=_finish_of(ws[-1][1]),
                               stretches=any(c.stretches for _, c in ws), from_scene=any(c.from_scene for _, c in ws),
-                              deepens=any(c.deepens for _, c in ws),
+                              deepens=any(c.deepens for _, c in ws), rigid=any(c.rigid for _, c in ws),
                               chain=_one_chain_of(ws), by=by, conflict=conflict))
         return out
 
@@ -427,30 +417,10 @@ class AnimationGroup(Animation):
         return known[1]
 
     def _composed(self, ws: list):
-        """A single writer on the group's clock. Only the explicit legacy clock
-        samples competing writers; on the native clock the compiler reports the
-        conflict after checking for more specific errors."""
-        starts, ends, _ = self._float_timings()
-        single = len(ws) == 1 or getattr(self, "_frame_clock", "exact") != "manim"
-
-        def value(p, cur):
-            tau = self.group_time(p)
-            if single:
-                k, c = ws[0]
-                return tuple(c.value(self.member_progress(k, tau), cur))
-            _, last = ws[-1]
-            v = list(last.value(0.0, cur))  # before every window: begin()'s writes, the last listed last
-            # where no window is open: the value last written, the latest end (ties: the last listed)
-            for k, c in sorted(ws, key=lambda w: (ends[w[0]], w[0])):
-                done = _gt(tau, ends[k])
-                v = [_where(done, a, b) for a, b in zip(c.value(1.0, cur), v, strict=True)]
-            for k, c in ws:  # inside its own window, the last listed of those open
-                s, e = starts[k], ends[k]
-                inside = _and(_ge(tau, s), _ge(e, tau))
-                v = [_where(inside, a, b) for a, b in zip(c.value(self.member_progress(k, tau), cur), v, strict=True)]
-            return tuple(v)
-
-        return value
+        """A single writer on the group's clock: the compiler reports the conflict of
+        two after checking for more specific errors."""
+        k, c = ws[0]
+        return lambda p, cur: tuple(c.value(self.member_progress(k, self.group_time(p)), cur))
 
 
 # The engine's timing limit (cpp/eval timing.h): bounds and the solved timeline within
@@ -594,17 +564,6 @@ class Succession(AnimationGroup):
         b0, b1, N = frames
         starts, ends, M = self._float_timings()
         s, e = starts[k], ends[k]
-        if getattr(self, "_frame_clock", "exact") == "manim" and isinstance(self, Succession):
-            # the release's Succession.interpolate: (time - start) / the member's own run time,
-            # not clipped (1 for a member of no run time), and its finish at its window's end
-            r = _manim_run_time(self.animations[k])
-
-            def value(p, cur):
-                tau = self.rate_func((b0 + p * (b1 - b0)) / N if N else 1.0) * M
-                q = (tau - s) / r if r else 1.0
-                return tuple(change.value(_where(_eq1(p), 1.0, q), cur))
-
-            return value
 
         def value(p, cur):
             tau = self.rate_func((b0 + p * (b1 - b0)) / N if N else 1.0) * M
@@ -628,28 +587,6 @@ def _where(c, a, b):
 
 def _ge(a, b):
     return a >= b if _num(a) and _num(b) else X.lift(a) >= b if _num(a) else a >= b
-
-
-def _gt(a, b):
-    return a > b if _num(a) and _num(b) else X.lift(a) > b if _num(a) else a > b
-
-
-def _and(a, b):
-    if _num(a):
-        return b if a else False
-    if _num(b):
-        return a if b else False
-    return a & b
-
-
-def _manim_run_time(a) -> float:
-    from .compile import _manim_run_time as run_time
-
-    return run_time(a)
-
-
-def _eq1(p):
-    return p == 1 if _num(p) else X.eq(p, 1.0)
 
 
 def _clip01(v):

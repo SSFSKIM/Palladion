@@ -166,8 +166,6 @@ CASES = {
     "two_writers_last_finishes_first": lambda s: [[s.a.animate(run_time=2).shift(M.RIGHT),
                                                    s.a.animate(run_time=1).shift(M.UP).set_color(M.RED)]],
     "two_paint_writers": lambda s: [[s.a.animate.set_color(M.RED), s.a.animate.set_color(M.BLUE)]],
-    "two_paint_writers_keys_differ": lambda s: [[s.f.animate.set_stroke(opacity=0.35),
-                                                 s.f.animate.set_fill(opacity=0.35)]],
     "succession_fade_after_move": lambda s: [[M.Succession(M.FadeIn(s.dot), M.MoveAlongPath(s.dot, s.path),
                                                            M.FadeOut(s.dot))]],
     "lagged_group_fade_after_move": lambda s: [[M.AnimationGroup(M.FadeIn(s.dot), M.MoveAlongPath(s.dot, s.path),

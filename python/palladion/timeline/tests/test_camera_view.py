@@ -913,42 +913,38 @@ def test_an_explicit_offset_follow_combines_pan_motion_and_zoom(pld_ir):
         assert shown[0] == pytest.approx(1.5*u * 8. / (4. - 2*u), abs=1e-9)
 
 
-# Pinned Manim (CE 0.20.1, `MovingCameraScene`, 10 fps, linear), a frame that follows a dot at
-# (2, 0) by an updater (`frame.add_updater(lambda m: m.move_to(dot))`), height 4: the frame's
-# centre x and height at each frame the camera captured, over the animation (a 0.3 s wait after
-# it captures nothing new). "pan": `frame.animate.move_to([-3, 0, 0])`; "pan and zoom": the same
-# with `.set(height=2)`; "the point moves": that, and `dot.animate.shift(2 * RIGHT)` with it.
-MANIM_FOLLOWED = {
-    "pan": [(2.0, 4.0)] * 11,
-    "pan and zoom": [(2.0, 4.0 - 0.2 * k) for k in range(11)],
-    "the point moves": [(2.0 + 0.2 * k, 4.0 - 0.2 * k) for k in range(11)],
-}
-
-
-@pytest.mark.parametrize("case", sorted(MANIM_FOLLOWED))
-def test_a_following_camera_asked_to_pan_stays_on_its_point_as_manims_does(pld_ir, case) -> None:
-    """A camera that follows a value draws what pinned Manim draws when its frame is
-    animated: the updater holds the frame on the point, so a pan asked of it is dropped,
-    a height animated with it is followed, and the point moving is followed too."""
-    s = TL.Scene(fps=FPS, frame_clock="manim")
+def _following():
+    """A camera at height 4 that follows a dot at (2, 0), and a square to carry its animations."""
+    s = TL.Scene(fps=FPS)
     dot = square(0.2, at=(1.9, -0.1), key="dot")
     carrier = square(0.1, at=(-3.0, -2.0), key="carrier")
     s.add(dot, carrier)
     V.set_frame(s, center=dot.live.get_center()[:2], height=4.0)
-    to = {"center": (-3.0, 0.0)} if case == "pan" else {"center": (-3.0, 0.0), "height": 2.0}
-    items = [Frame(s, carrier, run_time=1.0, **to)]
-    if case == "the point moves":
-        items.append(dot.animate(run_time=1.0, rate_func=linear).shift(2 * C.RIGHT))
-    play = items[0] if len(items) == 1 else TL.Parallel(*items)
-    s.timeline = TL.Sequential(play, TL.Wait(0.3))
+    return s, dot, carrier
+
+
+@pytest.mark.parametrize("moves", [False, True], ids=["the point rests", "the point moves"])
+def test_a_camera_that_follows_a_point_stays_on_it_as_it_zooms(pld_ir, moves) -> None:
+    s, dot, carrier = _following()
+    zoom = Frame(s, carrier, run_time=1.0, height=2.0)
+    s.timeline = TL.Sequential(TL.Parallel(zoom, dot.animate(run_time=1.0, rate_func=linear).shift(2 * C.RIGHT))
+                               if moves else zoom, TL.Wait(0.3))
     ids, frames = _evaluate(pld_ir, s, "followed")
-    manim = MANIM_FOLLOWED[case]
-    assert len(frames) >= len(manim) + 2
+    assert len(frames) >= 13
     for k, f in enumerate(frames):
-        cx, h = manim[min(k, len(manim) - 1)]
+        p = min(k / 10, 1)
+        cx, h = 2.0 + 2.0 * p * moves, 4.0 - 2.0 * p
         shown = _world(f, ids[V.VIEW_TYPE]) @ np.array([1.5, 1.0, 0.0, 1.0])
         np.testing.assert_allclose(shown[:2], ((1.5 - cx) * 8.0 / h, 1.0 * 8.0 / h), atol=1e-9,
                                    err_msg=f"frame {k}")
+
+
+@pytest.mark.parametrize("to", [{"center": (-3.0, 0.0)}, {"center": (-3.0, 0.0), "height": 2.0}, {"by": (1.5, -0.5)}])
+def test_a_pan_asked_of_a_camera_that_follows_a_point_is_refused(to) -> None:
+    s, _, carrier = _following()
+    s.timeline = TL.Sequential(Frame(s, carrier, run_time=1.0, **to))
+    with pytest.raises(ValueError, match="already follows a live centre.*add a ValueTracker offset"):
+        s.to_wire()
 
 
 # -- building twice -------------------------------------------------------------------------
@@ -1039,24 +1035,6 @@ def test_a_relative_frame_change_draws_what_manim_draws(pld_ir, case) -> None:
         cx, cy, h = manim[min(k, len(manim) - 1)]
         shown = _world(f, ids[V.VIEW_TYPE]) @ np.array([1.5, 1.0, 0.0, 1.0])
         np.testing.assert_allclose(shown[:2], ((1.5 - cx) * 8.0 / h, (1.0 - cy) * 8.0 / h), atol=1e-9,
-                                   err_msg=f"frame {k}")
-
-
-def test_a_following_camera_asked_to_shift_stays_on_its_point_as_manims_does(pld_ir) -> None:
-    """Pinned Manim, the frame following a dot at (2, 0) by an updater at height 6, then
-    `frame.animate.shift([1.5, -0.5, 0])`: centre (2, 0), height 6, on every captured frame
-    (11). The shift is dropped, as a centre asked of a following camera is."""
-    s = TL.Scene(fps=FPS, frame_clock="manim")
-    dot = square(0.2, at=(1.9, -0.1), key="dot")
-    carrier = square(0.1, at=(-3.0, -2.0), key="carrier")
-    s.add(dot, carrier)
-    V.set_frame(s, center=dot.live.get_center()[:2], height=6.0)
-    s.timeline = TL.Sequential(Frame(s, carrier, run_time=1.0, by=(1.5, -0.5)), TL.Wait(0.3))
-    ids, frames = _evaluate(pld_ir, s, "follow-shift")
-    assert len(frames) >= 13
-    for k, f in enumerate(frames):
-        shown = _world(f, ids[V.VIEW_TYPE]) @ np.array([1.5, 1.0, 0.0, 1.0])
-        np.testing.assert_allclose(shown[:2], ((1.5 - 2.0) * 8.0 / 6.0, 1.0 * 8.0 / 6.0), atol=1e-9,
                                    err_msg=f"frame {k}")
 
 
@@ -1203,7 +1181,9 @@ def test_the_camera_frames_save_state_text_and_its_instruction_built(pld_ir) -> 
 
     assert SAVE_STATE_FRAME == (
         "`save_state` and `Restore` on the camera frame raise MANIM_IDIOM. Keep the centre and height to come back "
-        "to (`c, h = frame.get_center(), frame.height`) and play `frame.animate.move_to(c).set(height=h)`.")
+        "to (`c, h = frame.get_center(), frame.height`) and play `frame.animate.move_to(c).set(height=h)`, or keep "
+        "`saved = frame.copy()` and play `Transform(frame, saved)`: both come back to the frame as the plays so far "
+        "left it.")
     s = TL.Scene(fps=FPS)
     carrier = square(0.1, at=(-3.0, -2.0), key="carrier")
     s.add(square(0.2, at=(1.9, -0.1), key="dot"), carrier)

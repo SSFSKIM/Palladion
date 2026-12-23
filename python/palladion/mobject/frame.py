@@ -84,6 +84,23 @@ def mul(a, b):
     return fold(a * b)
 
 
+def multiplied(a, b) -> list:
+    """The quaternion of turning by `b` and then by `a`."""
+    ax, ay, az, aw = a
+    bx, by, bz, bw = b
+
+    def total(*terms):
+        out = 0.0
+        for sign, p, q in terms:
+            out = add(out, mul(sign, mul(p, q)))
+        return out
+
+    return [total((1., aw, bx), (1., ax, bw), (1., ay, bz), (-1., az, by)),
+            total((1., aw, by), (-1., ax, bz), (1., ay, bw), (1., az, bx)),
+            total((1., aw, bz), (1., ax, by), (-1., ay, bx), (1., az, bw)),
+            total((1., aw, bw), (-1., ax, bx), (-1., ay, by), (-1., az, bz))]
+
+
 def map_rows(a: np.ndarray, M=None, c=None) -> np.ndarray:
     """The rows of `a` (points, n×3) mapped by `x -> M x + c` (`M` the identity, `c` zero
     when not given): numpy's arithmetic when everything is a number; otherwise an object

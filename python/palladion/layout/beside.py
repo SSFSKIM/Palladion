@@ -1,10 +1,12 @@
-"""A place beside each of several curves for its label: the arithmetic of `CurveLabels`, on numbers.
+"""A place beside each of several curves and points for its label: the arithmetic of `CurveLabels`, on numbers.
 
-**A place** is a box that keeps `buff` from its curve, on one side of it or past its end.
-Every place along every curve is tried. One is clear when its box
+**A place** is a box that keeps `buff` from its curve, on one side of it or past its end, or
+from its point, on any side. Every place along every curve and around every point is tried.
+One is clear when its box
 - is inside the room;
 - keeps `buff` from everything drawn: its own curve as a whole, texts, lines, shapes;
-- has every other curve half as far again from it as its own, so it can be read as no other's;
+- has every other curve and point half as far again from it as its own, so it can be read as no
+  other's (a point's label only the other points: a curve runs through its point);
 - has nothing between it and the point it stands beside.
 
 A label with no such place, between curves that run close together, may stand nearer: `CLOSER`,
@@ -12,7 +14,8 @@ as far down as `choose` is told.
 
 **The choice** is the clear places, one for each label and `buff` apart, that cost least. A place
 costs by how far along its curve it is from where the family's labels want to stand (`_wanted`),
-by what it has close to it, and by standing on another side than the rest of the family. The
+by what it has close to it, and by standing on another side than the rest of the family; one at a
+point by its side of it (`_around`). The
 search is exact up to `STEPS`, and has no chance in it: the same picture has the same labels.
 """
 
@@ -43,6 +46,15 @@ class Curve:
 
 
 @dataclass
+class Point(Curve):
+    """A marked point, the one point of its one run; `reach` is the radius of its mark."""
+
+    @property
+    def at(self) -> np.ndarray:
+        return self.runs[0][0]
+
+
+@dataclass
 class Mark:
     """Something a label keeps off: points along its lines (`reach` to each side of them), the
     outlines of what it fills, and the box of each of its texts, (x0, y0, x1, y1)."""
@@ -56,11 +68,12 @@ class Mark:
 
 class NoPlace(Exception):
     """No clear place for label `which`. `blocks` counts, by name, what is in the way at the places
-    tried, most often first; `alone` says whether it has places and only the other labels take them."""
+    tried, most often first; `alone` says whether it has places and only the other labels take them;
+    `when`, for a point that moves, where it is then; `why` says it where no one thing is in the way."""
 
-    def __init__(self, which: int, blocks: list, alone: bool = False):
+    def __init__(self, which: int, blocks: list, alone: bool = False, when: str = "", why: str = ""):
         super().__init__(which)
-        self.which, self.blocks, self.alone = which, blocks, alone
+        self.which, self.blocks, self.alone, self.when, self.why = which, blocks, alone, when, why
 
 
 # -- lines as points -----------------------------------------------------------------------
@@ -241,9 +254,10 @@ class _Places:
     along: np.ndarray   # how far along the curve that is
     above: np.ndarray   # 1 on the upper side of the curve, -1 on the lower
     extra: np.ndarray   # how far past `buff` it stands off
+    cost: np.ndarray    # what its side costs, at a point
 
     def keep(self, which) -> _Places:
-        return _Places(*(v[which] for v in (self.at, self.beside, self.out, self.along, self.above, self.extra)))
+        return _Places(*(v[which] for v in (self.at, self.beside, self.out, self.along, self.above, self.extra, self.cost)))
 
 
 def _places(line: _Line, half, off: float) -> _Places:
@@ -255,7 +269,7 @@ def _places(line: _Line, half, off: float) -> _Places:
 
     def add(p, out, along, above, extra):
         reach = np.abs(out) @ half + off + extra
-        parts.append((p + out * reach[:, None], p, out, along, above, np.full(len(p), extra)))
+        parts.append((p + out * reach[:, None], p, out, along, above, np.full(len(p), extra), np.zeros(len(p))))
 
     upper = np.column_stack([-way[:, 1], way[:, 0]])
     upper *= np.where((upper[:, 1] < -1e-3) | ((np.abs(upper[:, 1]) <= 1e-3) & (upper[:, 0] < 0)), -1., 1.)[:, None]
@@ -268,6 +282,28 @@ def _places(line: _Line, half, off: float) -> _Places:
             i = which[sign * line.ways[which] @ d > .5]
             add(line.points[i], np.tile(d, (len(i), 1)), line.along[i], np.zeros(len(i)), 0.)
     return _Places(*map(np.concatenate, zip(*parts)))
+
+
+# What each way out from a point costs, from the right by eighths of a turn: over it first, then right.
+_WAYS = .06, .05, 0., .07, .12, .13, .04, .1
+
+
+FAR = 3.8, 5.2  # at the last of `CLOSER`, for a point: how many times the whole `buff` farther off to look too
+
+
+def _around(point: Point, half, buff: float, far=()) -> _Places:
+    """Every place to try around a point: a box straight over it, beside it, at a corner of it or between,
+    `buff` off and a little more, and `far` past `buff` too."""
+    turn = np.arange(48) / 48
+    out = np.column_stack([np.cos(2 * np.pi * turn), np.sin(2 * np.pi * turn)])
+    cost = np.interp(turn * 8, np.arange(9), (*_WAYS, _WAYS[0])) + .16 * np.abs(turn * 8 - np.round(turn * 8))
+    off = point.reach + buff
+    extra = np.repeat((0., .5 * buff, 1.2 * buff, 2.5 * buff, *far), len(turn))
+    n = len(extra) // len(turn)
+    out, cost = np.tile(out, (n, 1)), np.tile(cost, n)
+    beside = np.tile(point.at, (len(extra), 1))
+    return _Places(beside + out * (np.abs(out) @ half + off + extra)[:, None], beside, out, np.zeros(len(extra)),
+                   np.zeros(len(extra)), extra, cost)
 
 
 @dataclass
@@ -315,7 +351,9 @@ def _clear(places, i, curves, half, room, marks, buff, nearer) -> tuple[_Places,
     places, own = places.keep(inside), own[inside]
     blocks[""] = int(np.sum(~inside))
     near = np.full(len(own), np.inf)
-    things = [(c, nearer, to_curve) for j, c in enumerate(curves) if j != i] + [(m, 0., to_mark) for m in marks]
+    spot = isinstance(curves[i], Point)
+    things = [(c, 0. if spot and not isinstance(c, Point) else nearer, to_curve) for j, c in enumerate(curves) if j != i]
+    things += [(m, 0., to_mark) for m in marks]
 
     def keep(ok, name):
         nonlocal places, own, near
@@ -323,12 +361,20 @@ def _clear(places, i, curves, half, room, marks, buff, nearer) -> tuple[_Places,
         places, own, near = places.keep(ok), own[ok], near[ok]
 
     keep(own >= buff - slack, curves[i].name)
-    for what, times, to in things:
+    if spot:  # all that is in the way at each place, of so few
+        gaps = [(what.name, to(places.at, half, what), times * own) for what, times, to in things]
+        oks = [(name, gap >= np.maximum(buff - slack, least)) for name, gap, least in gaps]
+        for name, ok in oks:
+            blocks[name] += int(np.sum(~ok))
+        near = np.min([near, *(gap for _, gap, _ in gaps)], axis=0)
+        ok = np.all([np.ones(len(own), dtype=bool), *(ok for _, ok in oks)], axis=0)
+        places, own, near = places.keep(ok), own[ok], near[ok]
+    for what, times, to in [] if spot else things:
         gap = to(places.at, half, what)
         near = np.minimum(near, gap)
         keep(gap >= np.maximum(buff - slack, times * own), what.name)
     # Nothing between the label and the point it stands beside: seen at points on the way.
-    for share in (.35, .7, 1.):
+    for share in (.7, 1.) if spot else (.35, .7, 1.):  # what runs through a point is near the way at its start
         for what, _, _ in things:
             way = places.at - places.beside
             size = np.maximum(np.hypot(*way.T), 1e-9)
@@ -341,8 +387,9 @@ def _clear(places, i, curves, half, room, marks, buff, nearer) -> tuple[_Places,
 
 
 def choose(curves: list[Curve], sizes, room, marks: list[Mark], buff: float, wishes: list[Wish],
-           closest: int = 2) -> list[np.ndarray]:
-    """The middle of each label's box. Raises `NoPlace` where one has none, at `CLOSER[closest]`."""
+           closest: int = 2, more=None) -> list[np.ndarray]:
+    """The middle of each label's box. Raises `NoPlace` where one has none, at `CLOSER[closest]`.
+    `more` lists, for each label, the marks that it alone keeps off."""
     halves = [np.array(s, dtype=float) / 2 for s in sizes]
     lines = [_Line.of(c, room, window=max(.1, h.min())) for c, h in zip(curves, halves)]
     clear, levels = [None] * len(curves), [0] * len(curves)
@@ -351,7 +398,7 @@ def choose(curves: list[Curve], sizes, room, marks: list[Mark], buff: float, wis
         """The clear places of label `i`, closer to its curve than before where it has none."""
         while True:
             share, nearer = CLOSER[levels[i]]
-            got, blocks = one(i, buff * share, nearer)
+            got, blocks = one(i, buff * share, nearer, [buff * f for f in FAR] if levels[i] == len(CLOSER) - 1 else ())
             if len(got[0].at):
                 clear[i] = got
                 return
@@ -359,18 +406,19 @@ def choose(curves: list[Curve], sizes, room, marks: list[Mark], buff: float, wis
                 raise NoPlace(i, blocks)
             levels[i] += 1
 
-    def one(i, buff, nearer):
+    def one(i, buff, nearer, far):
         line, half, wish = lines[i], halves[i], wishes[i]
-        places = _places(line, half, curves[i].reach + buff)
+        spot = isinstance(curves[i], Point)
+        places = _around(curves[i], half, buff, far) if spot else _places(line, half, curves[i].reach + buff)
         ok = np.ones(len(places.at), dtype=bool)
         if wish.side is not None:
             ok &= places.out @ np.asarray(wish.side, dtype=float)[:2] > .5
-        if wish.at is not None and len(places.at):
+        if wish.at is not None and len(places.at) and not spot:
             goal = _asked(line, wish.at, half[1] * 2)
             if goal is None:
                 raise NoPlace(i, [("crest", 0)])
             ok &= np.abs(places.along - goal) <= 2 * half.max()  # it may slide by its own length
-        *got, blocks = _clear(places.keep(ok), i, curves, half, room, marks, buff, nearer)
+        *got, blocks = _clear(places.keep(ok), i, curves, half, room, [*marks, *(more[i] if more else ())], buff, nearer)
         return got, [(n, k) for n, k in blocks.most_common() if k]
 
     for i in range(len(curves)):
@@ -379,7 +427,7 @@ def choose(curves: list[Curve], sizes, room, marks: list[Mark], buff: float, wis
         gaps = [buff * CLOSER[level][0] for level in levels]
         apart = [[_apart(clear[i][0].at, halves[i], clear[j][0].at, halves[j], min(gaps[i], gaps[j])) if i != j else None
                   for j in range(len(curves))] for i in range(len(curves))]
-        best, stuck = _together(clear, apart, lines, halves, wishes)
+        best, stuck = _together(clear, apart, curves, lines, halves, wishes)
         if best is not None:
             return [places.at[k] for (places, _), k in zip(clear, best)]
         if levels[stuck] == closest:
@@ -389,16 +437,20 @@ def choose(curves: list[Curve], sizes, room, marks: list[Mark], buff: float, wis
         find(stuck)
 
 
-def _together(clear, apart, lines, halves, wishes) -> tuple:
+def _together(clear, apart, curves, lines, halves, wishes) -> tuple:
     """The places of least cost that are clear of each other, one for each label, or None and the
     label that had none left."""
     best, stuck = None, None
-    for rank, goals in enumerate(_wanted(lines, [2 * h[1] for h in halves])):
+    runs = [i for i, c in enumerate(curves) if not isinstance(c, Point)]
+    for rank, goals in enumerate(_wanted([lines[i] for i in runs], [2 * halves[i][1] for i in runs])):
+        goals = dict(zip(runs, goals))
         for above in (1., -1.):
             costs = []
-            for (places, near), goal, line, wish, half in zip(clear, goals, lines, wishes, halves):
-                if wish.at is not None:
-                    goal = _asked(line, wish.at, half[1] * 2)
+            for i, ((places, near), line, wish, half) in enumerate(zip(clear, lines, wishes, halves)):
+                if i not in goals:
+                    costs.append(places.cost + 1. - np.minimum(near, OPEN) / OPEN + 2. * places.extra)
+                    continue
+                goal = goals[i] if wish.at is None else _asked(line, wish.at, half[1] * 2)
                 costs.append(.5 * np.abs(places.along - goal) + 1. * (1. - np.minimum(near, OPEN) / OPEN)
                              + (0. if wish.side is not None else .5 * np.abs(places.above - above))
                              + 5. * places.extra + .4 * rank + (.05 if above < 0 else 0.))

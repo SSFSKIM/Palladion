@@ -27,11 +27,11 @@ def _chain(item) -> list | None:
     return None
 
 
-def compiled(item, clock="exact"):
+def compiled(item):
     """`item` as the compile plays it: a wrapper's stand-in, and a group whose members need
     intervals of their own as the sequence that gives them."""
     item = played(item)
-    return item._native_intervals() if isinstance(item, AnimationGroup) and clock != "manim" else item
+    return item._native_intervals() if isinstance(item, AnimationGroup) else item
 
 
 def _one_interval(item) -> bool:
@@ -53,6 +53,26 @@ def _parts(item) -> int:
     if held is not None:
         return _parts(held)
     return sum(1 + _parts(a) for a in item.animations) if isinstance(item, AnimationGroup) else 0
+
+
+def length(item, frame: int) -> int | None:
+    """How many flicks a play lasts, or None where only the solve says: every length in it is given
+    in whole frames, and nothing starts or ends anything by another."""
+    if item._at is not None or item._until is not None or item._stands_for() is not None:
+        return None
+    if isinstance(item, Narration):
+        return None if item.entry is None else -(-item.duration_flicks // frame) * frame
+    if isinstance(item, (Sequential, Parallel)):
+        lengths = [length(x, frame) for x in item.items]
+        return None if None in lengths else sum(lengths) if isinstance(item, Sequential) else max(lengths, default=0)
+    if isinstance(item, AnimationGroup) and not _one_interval(item):
+        return None
+    try:
+        kind, lo, *_ = item.length
+    except DiagnosticError:  # as long as an equation that is not compiled has glyphs
+        return None
+    flicks = T.to_flicks(lo)
+    return flicks if kind == "fixed" and flicks % frame == 0 else None
 
 
 class Order:
@@ -175,6 +195,10 @@ class Order:
             group = self.places.get(id(group), (None,))[0]
         return flicks >= 2 * frame
 
+    def no_sooner(self, a, b) -> bool:
+        """Whether `b` starts with `a` or after it does."""
+        return a is b or self._least_after((id(a), "start"), (id(b), "start"), 0)
+
     def together(self, a, b) -> bool:
         """Whether `a` and `b` start on one frame."""
         a, b = (id(a), "start"), (id(b), "start")
@@ -226,4 +250,4 @@ class Order:
             yield True
 
 
-__all__ = ["Order", "compiled"]
+__all__ = ["Order", "compiled", "length"]

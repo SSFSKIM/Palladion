@@ -7,8 +7,7 @@ Ambiguous order, precomputed families, a change during removal and changes
 requiring a new physical hierarchy still need explicit operands.
 
 The guarded replay (`scenelist.run`) supplies the order and marks the
-boundaries before starts and removals. On the native clock its paint lists
-are *not* the ownership graph: effects may select overlapping groups, and
+boundaries before starts and removals. Its paint lists are *not* the ownership graph: effects may select overlapping groups, and
 a hidden child still occupies a slot. `table` applies the ordered writes to
 a compile-local graph rooted in the pre-timeline lists and explicit
 introductions. `Owners` indexes the resulting structural edits per owner;
@@ -136,7 +135,6 @@ class Owners:
         self.scene_list, self.marks, self.stopped = scene_list, marks or {}, stopped
         self.unfollowed: list = []  # owners whose members Manim keeps apart and the author edited unfollowably
         self.edges: list[Edge] = []
-        self.diverged = False  # the visibility replay wrote a different structural slot
         # id(owner) -> ([edge count after each version], [(Held, {slot: Entry})]), in order
         self._versions: dict[int, tuple[list, list]] = {}
         self._upto = [0]  # writes -> the edges they made
@@ -436,13 +434,11 @@ def table(compiler) -> Owners:
     root = compiler.root_item
     if root is None or not any(SL.may_replace(it) for it in compiler.items):  # nothing writes into a list
         return Owners()
-    # the items' own flags, as the base read them: stage A leaves the default path as it was (AD17)
     solved = compiler.model_frames()  # the build's solved frames, where the compile read them (the solve page)
     plays = SL.from_timeline(root, compiler.core.frame, classify=SL.own_flags, solved=solved)
     if plays is None:
         return Owners()
-    if not compiler._manim_clock():  # a Succession's members hand over at their own ends, as presence's do
-        SL.hand_over(plays)
+    SL.hand_over(plays)  # a Succession's members hand over at their own ends, as presence's do
     manim = scene._manim  # Manim's own lists, and the members its replace edited before the timeline
     for key in list(manim.members):  # follow the author's later edits of them (`_ManimLists.of`)
         manim.of(manim.members[key][0])
@@ -461,7 +457,7 @@ def table(compiler) -> Owners:
         SL.run(sl, plays, fps=float(scene.frame_rate), marks=marks, name=_desc, guard=True, solved=solved)
     except (SL.ManimRaises, SL.Unmodelled) as e:
         stopped = e
-    if compiler._manim_clock() or not sl.writes or isinstance(stopped, SL.Unmodelled):
+    if not sl.writes or isinstance(stopped, SL.Unmodelled):
         return Owners(sl, marks, stopped)
 
     # Reuse the ordered replacement boundaries and the guarded list-edit
@@ -485,16 +481,7 @@ def table(compiler) -> Owners:
             return Owners(sl, marks, cycle)
         except SL.Unported as e:
             return Owners(sl, marks, e)
-    out = Owners(sl, marks, stopped, slots=slots)
-
-    # A temporary group in the replay is not itself an owner. Only
-    # disagreement about a named slot can invalidate its presence verdict.
-    def edits(w):
-        into = (id(w.owner), w.index) if _is_owner(w.owner) else None
-        return into, tuple(id(x) for x in w.removed_from if _is_owner(x))
-
-    out.diverged = any(edits(a) != edits(b) for a, b in zip(slots.writes, sl.writes, strict=True))
-    return out
+    return Owners(sl, marks, stopped, slots=slots)
 
 
 # -- the refusal ---------------------------------------------------------------------------
@@ -506,7 +493,7 @@ def refuse(compiler) -> None:
         raise _unfollowed(owners.unfollowed[0])
     if isinstance(owners.stopped, SL.Unmodelled):
         raise _stopped(compiler, owners.stopped)
-    incomplete = isinstance(owners.stopped, SL.ManimRaises) and not compiler._manim_clock()
+    incomplete = isinstance(owners.stopped, SL.ManimRaises)
     if not owners and not incomplete:
         return
     from .composition import AnimationGroup
@@ -876,11 +863,11 @@ def _later(item, root, role, path, held: Held, held_of) -> OwnerRefused:
 
 def _remedy(item, owner) -> str:
     """What to write where `owner` is a layout container, whose slots are its own items'."""
-    if not getattr(owner, "LAYS_OUT", False):
-        return ""
     if getattr(item, "_layout_calls", None):
         return (" A key pose sets the slots of the container's own items, and what replaced one has no slot: play the "
                 "pose before the replacement, or move the items themselves (`item.animate.shift(...)`).")
+    if not getattr(owner, "LAYS_OUT", False):
+        return ""
     return (f" Name what stands there now: `{_cls(item)}(P.VGroup(target, *others))`, the replacement's target and the "
             "container's other items.")
 

@@ -233,15 +233,13 @@ def test_an_animation_in_a_group_of_an_object_another_scene_added_names_the_grou
     builds(case(message)[0])
 
 
-@pytest.mark.parametrize("clock", ["exact", "manim"])
-def test_an_animation_in_a_group_inside_a_parallel_names_the_top_level_play_rewritten_which_builds(clock,
-                                                                                                    builds) -> None:
+def test_an_animation_in_a_group_inside_a_parallel_names_the_top_level_play_rewritten_which_builds(builds) -> None:
     """Manim's one play of the Parallel adds the subject at its start: the Add goes before the Parallel, whose
-    members stay together (a Sequential inside it is refused under Manim's frame clock)."""
+    members stay together."""
     from palladion.timeline.presence import NeverOnScreen
 
     def case(message=None):
-        s, other = Scene(fps=30, frame_clock=clock), Scene(fps=30)
+        s, other = Scene(fps=30), Scene(fps=30)
         sq, ci, c2 = _shapes()
         other.add(sq)
         if message is not None:

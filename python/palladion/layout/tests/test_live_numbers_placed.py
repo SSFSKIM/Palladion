@@ -38,14 +38,20 @@ def test_the_widest_value_is_inside_the_area(align, fixed):
     assert x1 - x0 >= wide - 1e-6
 
 
-def test_a_number_that_starts_against_the_left_is_where_it_was():
-    area = P.Area(1., -1., 5., .5)
-    _, n = live(0, 1000, 1.)
-    area.place(n, align=P.LEFT)
-    np.testing.assert_allclose(n.get_left(), (1., -.25, 0.), atol=1e-6)
-    _, right = live(0, 1000, 1., edge_to_fix=P.RIGHT)
-    area.place(right, align=P.RIGHT)
-    np.testing.assert_allclose(right.get_right(), (5., -.25, 0.), atol=1e-6)
+def test_the_slots_of_a_number_are_against_the_side_it_starts_at():
+    """The slot of its first digit has the area's edge, whatever digit is in it: a 1 stands a little in."""
+    from palladion.layout.fitting import _kept_room
+
+    area, em = P.Area(1., -1., 5., .5), P.DecimalNumber(1.).node.style.font_size
+    for value in (1., 4.):
+        _, n = live(0, 1000, value)
+        area.place(n, align=P.LEFT)
+        assert _kept_room(n)[0] == pytest.approx(1., abs=1e-6)
+        np.testing.assert_allclose(n.get_left(), (1. + (.061 * em if value == 1. else 0.), -.25, 0.), atol=1e-4)
+        _, right = live(0, 1000, value, edge_to_fix=P.RIGHT)
+        area.place(right, align=P.RIGHT)
+        assert _kept_room(right)[2] == pytest.approx(5., abs=1e-6)
+        np.testing.assert_allclose(right.get_right(), (5. - .025 * em, -.25, 0.), atol=1e-4)
 
 
 def test_a_number_too_wide_at_its_widest_is_smaller_or_stops_the_build():
@@ -130,3 +136,20 @@ def test_a_turned_number_keeps_its_room_the_way_it_grows(angle, fixed, tmp_path,
     for f in range(len(ev.frames)):
         for k in ("low", "high"):
             assert np.all(np.abs(ev.points(k, f)[:, :2].mean(axis=0)) <= 2 + 1e-3)
+
+
+@pytest.mark.parametrize("group, says", [
+    (lambda x: P.VGroup(P.Line(P.LEFT, P.RIGHT), P.Dot((x.value, 0, 0))), r"the Dot of .*py:\d+ in it follows the ValueTracker 'speed' of "
+     r".*py:\d+, so its edges move.*Place what stands still.*P\.interpolate"),
+    (lambda x: P.Rectangle(width=x.value), r"place\(Rectangle\): it follows the ValueTracker 'speed'.*of a bar that grows, its full"),
+    (lambda x: P.VGroup(P.Rectangle(width=x.value), P.DecimalNumber(x.value, value_range=(0, 3))), "the Rectangle .* follows the Value"),
+    (lambda x: P.VGroup(P.Square(), P.Text("fast").move_to((x.value, 0, 0))), r"the Text 'fast' .*P\.Readout\(.*value_range="),
+    (lambda x: (lambda ax: P.VGroup(ax, ax.plot(lambda t: x.value*t)))(P.Axes((0, 2), (0, 2), x_length=3, y_length=3)),
+     r"the ParametricFunction .*P\.Axes\(\.\.\., within=area\)"),
+    (lambda x: (lambda d: P.VGroup(d, P.Square().next_to(d.live, P.UP)))(P.Dot()), r"the Square .* follows what the .* draws \(`\.live`\)"),
+    (lambda x: P.VGroup(P.Square(), P.Dot((P.expr.time(), 0, 0)), P.Dot((x.value, 0, 0))), "follows the time, as does 1 more of its parts")])
+def test_a_group_whose_edge_follows_a_value_names_it_and_what_to_write(group, says):
+    x = P.ValueTracker(1., key="speed")
+    with pytest.raises(ValueError, match=says) as e:
+        P.Area(0., 0., 4., 2.).place(group(x))
+    assert "TIME_VARYING_READ" not in str(e.value)

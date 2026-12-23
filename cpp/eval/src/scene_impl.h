@@ -29,6 +29,7 @@
 #include "palladion/eval/glyph_nodes.h"
 #include "palladion/eval/lattice_lines.h"
 #include "palladion/eval/morph_bake.h"
+#include "palladion/eval/paint_order.h"
 #include "palladion/eval/path_ops.h"
 #include "palladion/eval/path_place.h"
 #include "palladion/eval/properties.h"
@@ -41,6 +42,15 @@ namespace palladion::eval {
 namespace S = palladion::schema;
 
 using Vec4 = std::array<double, 4>;
+
+/// What each step of a node takes of the node's own properties (scene.cpp run_step): its transform's (with its
+/// parent's world, and a Glyph's Choice, whose item's placement is in it), the linear part's among them, and its
+/// paint's (with its parent's, and those of the nodes it may be ordered by: Ordered).
+inline constexpr S::PropertyId kTransformProps[] = {S::PropertyId::Translation, S::PropertyId::Rotation,
+                                                    S::PropertyId::Angle, S::PropertyId::Skew, S::PropertyId::Scale};
+inline constexpr std::span<const S::PropertyId> kLinearProps = std::span(kTransformProps).subspan(1);
+inline constexpr S::PropertyId kPaintProps[] = {S::PropertyId::Visible, S::PropertyId::Opacity,
+                                                S::PropertyId::StrokeScale};
 
 /// A Value read at an instant: a constant (also a time-independent expression,
 /// evaluated once), or an expression of time.
@@ -344,6 +354,7 @@ struct NodePrep {
   bool uses_paint() const { return fill_paint || stroke_paint; }
   bool in_paint_box() const { return (fill_paint && fill_paint->box) || (stroke_paint && stroke_paint->box); }
   S::BlendMode blend = S::BlendMode::Normal;
+  const Ordered* ordered = nullptr;  // in Impl::ordered, for a node with an order_by
 
   S::FillRule fill_rule = S::FillRule::NonZero;
   // A Path2D's stroke style (package.fbs Path2D); every other 2D draw strokes with the defaults.
@@ -370,6 +381,33 @@ bool gradient_follows(const NodePrep& p, bool geometry, Any&& any) {
     if (any(use->node, std::span<const S::PropertyId>(kGradientProps))) return true;
     for (std::uint32_t s : use->stops)
       if (any(s, std::span<const S::PropertyId>(kStopProps))) return true;
+  }
+  return false;
+}
+
+/// Whether where `o`'s node stands lets it show: every node its picks lead to, one after the other, under parents that
+/// do. `at(i)` is node i's EvaluatedNode, its Order and its parent's paint in it. The picks make no circle
+/// (validate.cpp check_orders).
+template <class NodeAt>
+bool place_shows(const std::vector<NodePrep>& nodes, const Ordered& o, const NodeAt& at) {
+  for (const Ordered* x = &o; x;) {
+    const Ordered::Entry* e = x->at(at(x->node)[S::PropertyId::Order][0]);
+    if (!e) return true;
+    const NodePrep& by = nodes[e->node];
+    if (by.parent >= 0 && !at(std::uint32_t(by.parent)).visible) return false;
+    x = by.ordered;
+  }
+  return true;
+}
+
+/// Whether that follows something that varies: `order(node)`, the node's Order; `shows(node)`, of its paint step, whether
+/// it is visible.
+template <class OrderVaries, class ShowsVaries>
+bool place_follows(const std::vector<NodePrep>& nodes, const Ordered& o, OrderVaries&& order, ShowsVaries&& shows) {
+  if (order(o.node)) return true;
+  for (std::uint32_t by : o.reach) {
+    if (nodes[by].ordered && order(by)) return true;
+    if (nodes[by].parent >= 0 && shows(std::uint32_t(nodes[by].parent))) return true;
   }
   return false;
 }
@@ -551,6 +589,7 @@ struct SceneEvaluator::Impl {
   std::int64_t duration = 0;
   Graph graph;
   std::vector<NodePrep> nodes;
+  std::vector<Ordered> ordered;  // the nodes with an order_by (NodePrep::ordered)
   /// The nodes with an `ops_source` that can switch between the resource and its cut, ascending.
   std::vector<std::uint32_t> ops_on_resources;
   std::vector<std::uint32_t> roots;
@@ -774,7 +813,7 @@ struct SceneEvaluator::Impl {
   void run_step(const StepScene& scene, std::size_t s, std::int64_t t, const Activation& activation,
                 FormulaTable* formulas = nullptr) const;
   /// Node i's transform in its parent's frame at `t` (EvaluatedNode::local) from its
-  /// evaluated properties `n`: T * R * Rz(angle) * S, a Glyph's item placement and the
+  /// evaluated properties `n`: T * R * Rz(angle) * K * S, a Glyph's item placement and the
   /// layout origin in force. The one list of the factors the world transform and a read in
   /// a frame compose (relative).
   Mat4 local_of(const EvaluatedNode& n, std::uint32_t i, std::int64_t t, const Activation& activation) const;

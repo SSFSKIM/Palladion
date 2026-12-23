@@ -28,7 +28,7 @@ table FromCurrent {}
 union Value { Constant, ExprRef, FromCurrent }
 
 /// Animatable properties. Component count and meaning in the comment; the evaluator
-/// (K1.d) composes a node's local transform as T * R * Rz(angle) * S.
+/// (K1.d) composes a node's local transform as T * R * Rz(angle) * K * S, K the matrix of Skew.
 enum PropertyId : ushort {
   Translation = 0,    // 3: metres in world; frame units for Screen content (z orders nothing)
   Rotation = 1,       // 4: unit quaternion x, y, z, w
@@ -83,6 +83,14 @@ enum PropertyId : ushort {
   GradientFrom = 33,  // 3: x, y and radius of a gradient's coordinate 0, in the gradient's own space: a
                       // LinearGradient's first end (its radius is not read), a RadialGradient's focal circle
   GradientTo = 34,    // 3: the same of coordinate 1: the second end, or the end circle
+  Skew = 35,          // 3: xy, xz, yz of K, the unit upper triangular map between the size and the turn:
+                      // (x + xy y + xz z, y + yz z, z). With it a node holds every linear map whose determinant is
+                      // not 0. Base 0, where K is not in the product at all. A constant 0 on the composition's view
+                      // group and what holds it.
+  Order = 36,         // 1: which entry of the node's order_by places it in the paint order: k for entry k - 1; any
+                      // other value (0, a fraction, NaN) for none, its own place among its siblings. Base 0. Discrete,
+                      // as Visible is. A constant is an integer from 0 to the number of entries; a track holds steps
+                      // (tweens over an interval of no length), step, expression and progress clips, none additive.
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -729,6 +737,17 @@ union NodeKind {
 /// transform; Curve3D draws a path through 3D space.
 enum Embedding : ubyte { Inherit = 0, Screen = 1, PlanarInWorld = 2, Curve3D = 3 }
 
+enum OrderSide : ubyte {
+  InFront = 0,  // painted directly after the whole of the named node
+  Behind = 1,   // painted directly before it
+}
+
+/// A node another may be ordered by (Node.order_by), and on which side of it.
+struct OrderBy {
+  node:uint;
+  side:OrderSide;
+}
+
 table Node {
   /// NodeId (FD5): 64 bits of BLAKE3(parent's id, local key), computed by the
   /// build, never by Python; 0 in the wire form.
@@ -755,6 +774,18 @@ table Node {
   /// group's picture: on a node that draws through others, and on one that can show a fill and a stroke at once;
   /// and any but Normal and Plus in a scene that has 3D content.
   blend:BlendMode (id: 13);
+  /// The nodes this one may be ordered by; its Order picks one, or none. While one is picked, what the node draws, all
+  /// it holds included, is painted directly after the whole of the named node (InFront) or directly before it (Behind),
+  /// wherever that node is painted then, whatever either's ZIndex. Several on one side of one node are painted by their
+  /// own ZIndex, PaintRank and node order. The node's transform, opacity and stroke scale stay its parents'. It is
+  /// hidden where its parents hide it, and where a parent of the named node, or of a node that one is ordered by in
+  /// turn, is hidden; a named node that is itself hidden keeps its place, and hides nothing beside it.
+  ///
+  /// Refused by name (ORDER_INVALID): an entry that names the node itself, a node it holds or one that holds it, or
+  /// what the composition does not have; a circle of any length, each node followed to its parent and to every node it
+  /// lists; a side that is not one of the two; and, for the node and for the named one, anything but 2D content of the
+  /// overlay: Screen content of a kind that draws or groups, with no Surface and no in-world card in it.
+  order_by:[OrderBy] (id: 14);
 }
 
 /// A node placed by avoidance (C3 V8 M4, AD11): at frame 0 and at each re-choice pose
@@ -1269,8 +1300,8 @@ table TypesetResult {
 /// when the leaf has padding). Evaluation reads `origin` and requires it.
 ///
 /// `min` and `max` are the border box of the node's extent under its measured linear
-/// part, R * Rz(angle) * S in PropertyId's composition order. Each of Rotation, Angle
-/// and Scale is taken at its base value where that value's binding time is Constant,
+/// part, R * Rz(angle) * K * S in PropertyId's composition order. Each of Rotation, Angle,
+/// Skew and Scale is taken at its base value where that value's binding time is Constant,
 /// and as the identity otherwise. The extent is projected onto the container's plane
 /// (its x and y), as Manim's `arrange` reads a 3D box. Translation is never measured:
 /// a base translation offsets the node from its slot. The dump and lint take drawn

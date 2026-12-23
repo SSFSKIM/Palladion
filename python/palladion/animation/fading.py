@@ -19,7 +19,8 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject.lag import lag_units
+from palladion.mobject.values import is_expr
 from palladion.timeline.animation import Change, _handles_only
 
 from ._base import ScoreValue
@@ -78,13 +79,13 @@ class _Fade(Recorded):
     def _set_up(self) -> list[tuple]:
         """At the hand-over: the chain, and `(node, index, count)` of each node whose
         opacity fades: the subjects' nodes together (those no other subject holds: opacity
-        multiplies down the tree), or under a lag each painted member's in Manim's order
-        (an equation declares its glyphs here), never the node of an owner that carries
+        multiplies down the tree), or under a lag each member's it goes over (`mobject.lag`:
+        the letters of one text, a text in a collection whole), never the node of an owner that carries
         others, whose opacity would multiply theirs (`_painted`)."""
         super()._set_up()
         if not self.lag_ratio:
             return [(n, 0, 1) for n in self.outermost_subjects()]
-        members = _painted(self.mobjects[0].family_members_with_points(), type(self).__name__)
+        members = _painted(lag_units(self.mobjects[0]), type(self).__name__)
         return [(m.node, i, len(members)) for i, m in enumerate(members)]
 
     def changes(self) -> list[Change]:
@@ -97,18 +98,25 @@ class _Fade(Recorded):
                 out.append(Change(n, "opacity", lambda p, cur, base=base, i=i, count=count:
                                   (base * self.alpha(p, i, count),), tween=tween))
             else:
-                out.append(Change(n, "opacity", lambda p, cur, i=i, count=count:
-                                  (cur[0] * (1.0 - self.alpha(p, i, count)),)))
+                # An opacity that follows a value (a mark's, on a range that moves) goes on following it.
+                live = n.base("opacity") if is_expr(n.base("opacity")) else None
+                out.append(Change(n, "opacity", lambda p, cur, live=live, i=i, count=count:
+                                  ((cur[0] if live is None else live) * (1.0 - self.alpha(p, i, count)),)))
+        follows = {id(n) for n, _, _ in faded if is_expr(n.base("opacity"))}
         out.extend(super().changes())
         if not self.fade_in:  # off screen, as `interpolate(0)` leaves it
             whole = all(_is_zero(self.alpha(0.0, i, count)) for _, i, count in faded)
-            out = [replace(c, tween=None, finish=_as_it_was if whole else _at_start(c.value)) for c in out]
+            out = [replace(c, tween=None, finish=_as_it_was if whole and not (c.prop == "opacity" and id(c.node) in follows)
+                           else _at_start(c.value)) for c in out]
         return out
 
 
 class FadeIn(_Fade):
     """Puts its subjects on screen and fades them in from nothing, from `shift` behind
-    their place (or from `target_position`) and from `scale` times their size."""
+    their place (or from `target_position`) and from `scale` times their size.
+
+    `lag_ratio` starts them one after another: `FadeIn(text, lag_ratio=.3)` letter by letter,
+    `FadeIn(group, lag_ratio=.3)` member by member, a text in the group one member whole."""
 
     def __init__(self, *mobjects, shift=None, target_position=None, scale: float = 1, **kwargs):
         super().__init__(*mobjects, shift=shift, target_position=target_position, scale=scale, fade_in=True,
@@ -117,24 +125,11 @@ class FadeIn(_Fade):
 
 class FadeOut(_Fade):
     """Fades its subjects out to nothing, travelling `shift` (or to `target_position`)
-    and to `scale` times their size, and takes them off screen."""
+    and to `scale` times their size, and takes them off screen. `lag_ratio` as `FadeIn`'s."""
 
     def __init__(self, *mobjects, shift=None, target_position=None, scale: float = 1, **kwargs):
         super().__init__(*mobjects, shift=shift, target_position=target_position, scale=scale, fade_in=False,
                          remover=True, **kwargs)
-
-    def _ends_invisible(self) -> bool:
-        """Its subjects end at opacity 0 by construction, where its rate function ends at 1
-        (`rate_func(1) == 1` as a number) and it is not reversed: then it draws nothing at
-        its end (the frame-clock guard's G3 exemption). Where that value cannot be read as a
-        number (a rate that reads a tracker or the time gives an expression), the exemption
-        does not hold, and G3 applies."""
-        if self.reverse_rate_function:
-            return False
-        try:
-            return float(self.rate_func(1.0)) == 1.0
-        except (TypeError, ValueError, DiagnosticError):
-            return False
 
 
 def _painted(members: list, what: str) -> list:

@@ -19,7 +19,7 @@ from palladion.mobject.membership import reachable, scene_affine, scene_linear
 from palladion.mobject.style import undrawn_field
 from palladion.mobject.typeset import Typeset
 
-from .animation import TRANSFORM
+from .animation import TRANSFORM, Parallel
 from .mapped import Move, maps
 
 _UNKNOWN = plain_reads._NotNumbers
@@ -54,13 +54,16 @@ def _world(h, component):
 class Cut:
     """An edit at full progress. Its rate end is proved by ScriptState."""
 
-    def __init__(self, state, item, writing, held):
-        self.writing, self.held = writing, held
-        self.state, self.item = state, item
+    def __init__(self, state, leaf, writing):
+        self.writing, self.held = writing, leaf.held
+        self.state, self.item = state, leaf.item
+        play = state._play
+        self.first = leaf.place is play or type(play) is Parallel and leaf.place._at is None and any(
+            leaf.place is x for x in play.items)  # whether it starts as the play does
         self.handles = {}
         self.cache = {}
         self.reason = ""
-        with settling(), plain_reads.Off():
+        with settling(), plain_reads.Off(), plain_reads.at_cut(state, self):
             self.writes = list(self._writes())
 
     def _capture(self, e):
@@ -201,12 +204,11 @@ class Cut:
                 for prop in v.__dict__.get("_undrawn_paint", ()):
                     record, key = undrawn_field(v, prop)
                     yield h, prop, tuple(map(self._number, _components(record[key]))), True
-        historical = self.state._scene().frame_clock == "manim"
         for change in item.changes():
             h = self.handles[id(change.node)]
-            if resumes_binding(change.node, change.prop, historical=historical):
+            if resumes_binding(change.node, change.prop):
                 held = self.held.get(id(change.node), False)
-                if historical or held or not maps(item, change.prop):
+                if held or not maps(item, change.prop):
                     continue  # the live value comes back at the end
                 if held is None:
                     self.reason = self.reason or _HELD
@@ -220,3 +222,5 @@ class Cut:
         with settling(), plain_reads.Off():
             for h, prop, result, style in self.writes:
                 self.state.settle_field(self.item, h, prop, result, style, self.reason)
+            for placed in vars(self.item).get("_placed_in", ())[-1:]:  # what `place_in` leaves an object knowing
+                placed.settle(self.state, self.item.mobjects[0])

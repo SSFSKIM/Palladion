@@ -1,5 +1,4 @@
-"""Manim's updaters as step clips (C3 AD7, AD13; V5's updater emitter, head 1: the default
-frame clock).
+"""Manim's updaters as step clips (C3 AD7, AD13; V5's updater emitter, head 1).
 
 A Manim updater, `fn(m)` or `fn(m, dt)`, attached to a handle, becomes V1's step clips
 (`Node.step`) on the properties it writes: the build iterates each once a frame and bakes
@@ -161,7 +160,7 @@ place of the node (or of one above or below it), which an earlier one moves in t
 refused (`_refuse_stale`: `set_x` lowers through the box).
 
 **The admitted forms**, each pinned by a release run (`admitted.out`, `admitted_build.out` in
-`docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/`), on the default clock:
+`docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/`):
 
 - A follower of an animated object (`m.next_to(y, UP)`): equal to the release but frame 0, the
   named first-frame difference below.
@@ -170,9 +169,6 @@ refused (`_refuse_stale`: `set_x` lowers through the box).
   play's entry, then one step ahead of it, the engine's meaning (one step a frame; Manim's
   zero step at a play's first frame is no event here), a named difference.
 - A tracker copying one no updater writes (`v.set_value(t.get_value())`): equal every frame.
-
-Under `Scene(frame_clock="manim")` none builds: every updater is refused there
-(`_refuse_frame_clock`), since this head writes no zero step.
 
 **Two phases**, one per hook of the compile's (`Mobject._plan_updaters` and
 `Mobject._emit_updaters`, each handed the scene's reached handles in update order).
@@ -233,9 +229,8 @@ updater reaches here (clause 5), and only through its first parameter (clause 1)
   compile places no hold over them (`_refuse_unplaced_hold`); an updater that writes what an
   animation writes while nothing holds its own updaters (`_check_writers`). Refused with its
   facts: pieces the tree does not order (`_refuse_unordered`).
-- `call_updater=True` on an `AddUpdater` is refused on the default clock: Manim's call at the
-  attachment is a zero step between two plays, which only Manim's frame clock writes. On the
-  handle it is a base edit.
+- `call_updater=True` on an `AddUpdater` is refused: Manim's call at the attachment is a zero
+  step between two plays, which no step clip writes. On the handle it is a base edit.
 
 **Named differences** (stated where an author meets them):
 
@@ -245,29 +240,23 @@ updater reaches here (clause 5), and only through its first parameter (clause 1)
   once more at each later boundary between plays. A step that advances by `dt` shows it:
   here it is one step ahead from each later play's first frame (`admitted.out` and
   `admitted_build.out`, cases (step) and (counter), in
-  `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/`). Head 2 restores those calls
-  under `frame_clock="manim"`.
-- On the default clock, an updater's first write in a window shows one frame after the
-  window starts, whether by its attachment or by its object's entry onto the scene's lists;
-  Manim shows it on that frame. It
-  is seen where the value in force differs from the function's first write (an absolute
+  `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/`).
+- An updater's first write in a window shows one frame after the window starts, whether by
+  its attachment or by its object's entry onto the scene's lists; Manim shows it on that
+  frame. It is seen where the value in force differs from the function's first write (an absolute
   follower attached away from its target; `admitted_build.out`, case (follower), frame 0),
   and in a write cut to the lists that a recurrence makes, one updater's or a handle's
   updaters' together, which is one step behind from the entry (`feedback.out` and
   `feedback_build.out`, cases (feedback) and (single), frames 10 on, in
-  `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/`). Head 2 removes it under
-  `frame_clock="manim"`.
+  `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/`).
 - A stateless write split around a play member shorter than its play, under frozen copies
   (`AnimationGroup(Indicate(x))` beside a longer member), follows again from the member's
   end, where Manim holds it to the play's end, and equals the release from there (in
   `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/`: `shorter_holder.out` and
   `shorter_holder_build.out`, case (d)).
 - A step that advances from its own value without taking `dt` (`m.shift(RIGHT * 0.1)`) is
-  called every frame of a lone `Wait` here; Manim's lone wait is static and calls it on none.
-  The default clock keeps true time and its own stepping, a static wait being a departure of
-  Manim's frame clock only (`docs/doperpowers/plans/2026-12-11-p1-c3-frame-clock.md`, section
-  1, and B8's default-clock meaning): Manim's skip is a shortcut over frozen frames, and parity
-  with it is `frame_clock="manim"`'s, refused in this head.
+  called every frame of a lone `Wait` here; Manim's lone wait is static and calls it on none, a
+  shortcut over frozen frames.
 - After a `Succession` hands a frozen holder off, this build would first step the updater on
   the frame after the hand-off, where Manim steps it on the hand-off frame itself
   (`holder_ends.out` and `holder_ends_build.out`, cases (handoff) and (handoff-end), in the
@@ -362,14 +351,15 @@ import numpy as np
 
 from palladion.expr import Expr, call_site
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject.making_order import SEQ
 from palladion.mobject.stepping import TRACING as _STEPPING
 
+from . import fill_spans
 from ._base import ManimAnimation
 # The plan: the scene's one schedule (`schedule`), read here for every interval, order and split.
 from .schedule import (_PLANS, Schedule, Span, _Clock, _edge_text, _Lists, _Piece, _Planned, _Pt, _gaps, _meets,
                        _runs, _segments, _span, _suspension_reads, _unproved, check_writers, classify, suspended,
                        suspenders, suspension_spans)
-from palladion.timeline.animation import played
 
 # -- what V3 has not built: one seam each ------------------------------------------------
 
@@ -480,7 +470,7 @@ def _node_name(node) -> str:
 _LOG = "_updaters"
 
 
-_CALLS = itertools.count()  # the order of the script's calls on handles, across handles
+_CALLS = SEQ  # the order of the script's calls on handles, across handles and among its items
 
 
 @dataclass(frozen=True, eq=False)
@@ -505,7 +495,27 @@ def _refuse_on_a_trail(handles, name: str, kind: str) -> None:
             refuse(name)
 
 
+# On a node: itself, then the handles with updaters whose family it is of (`refuse_idle`). A copy of
+# the node's attributes names another node, and says nothing.
+UPDATED = "_palladion_updated"
+
+
+def link(handle) -> None:
+    """Notes on each node of `handle`'s family that `handle` has updaters: the script may drop the
+    handle, and the nodes it moves are still read."""
+    from palladion.mobject.membership import reachable
+
+    for h in reachable([handle]):
+        if h.node is not None:
+            held = h.node.__dict__.get(UPDATED, (None,))
+            if held[0] is not h.node:
+                held = h.node.__dict__[UPDATED] = [h.node]
+            if not any(x is handle for x in held):
+                held.append(handle)
+
+
 def _record(handle, event: _Event) -> None:
+    link(handle)
     own = event.fn.__self__ if isinstance(event.fn, types.MethodType) and event.fn.__self__ is handle else None
     handle.__dict__.setdefault(_LOG, []).append((event, own))
 
@@ -654,6 +664,11 @@ _RESUMING = threading.local()
 
 class _ScoreEdit(DiagnosticError):
     """A forbidden write, never a request to retry the updater as a Python bake."""
+
+
+class _FilledLater(_ScoreEdit, UpdaterRefused):
+    """`set_opacity` in an updater, of a shape that something fills while the updater runs (`fill_spans`): a
+    bake would step the same updater over the same span."""
 
 
 def _refuse_edit(error: _ScoreEdit | Inadmissible) -> None:
@@ -827,6 +842,33 @@ def _attached_now(handle) -> list:
     return [] if suspended else fns
 
 
+def refuse_idle(compiler, nodes) -> None:
+    """Refuses a scene that reads one of `nodes` whose updater never runs: it is on an object
+    the scene does not reach, a tracker above all, which a scene that reads it puts on itself.
+    What reads it stands still, and no frame says why."""
+    idle, reached = [], None
+    held = [n.__dict__.get(UPDATED, (None,)) for n in nodes]
+    for h in {id(h): h for n, of in zip(nodes, held, strict=True) if of[0] is n for h in of[1:]}.values():
+        reached = {id(x) for x in compiler._reached} if reached is None else reached
+        if id(h) not in reached:
+            on = _attached_now(h)
+            idle += [(e.n, h, e) for e in _events(h) if e.kind == "add" and any(e.fn == f for f in on)]
+    if not idle:
+        return
+    from palladion.mobject.tracker import ValueTracker
+    from palladion.timeline.authored import receiver
+
+    _, h, event = min(idle, key=lambda x: x[0])
+    mob, tracker = receiver(event.site, "add_updater") or repr(h), isinstance(h, ValueTracker)
+    if "_updaters_copied" in h.__dict__:
+        mob = f"the copy of {mob}"
+    held = f"its value stays {h.base:g}" if tracker and isinstance(h.base, float) else "it stands still"
+    raise UpdaterRefused(
+        f"{event.site[0]}:{event.site[1]}: this updater of {mob} never runs: the scene reads {mob} and was not given it, "
+        f"so {held} for the whole film. Write `scene.add({mob})` before the first play"
+        + ("" if tracker else f" (with `{mob}.set_opacity(0)`, to keep it unseen)"))
+
+
 # -- the timeline's items: attachment and removal during the scene -----------------------
 
 # C3's names for the items: Manim's method in capitals, the handle first, then Manim's own
@@ -870,8 +912,8 @@ class _AddUpdater(_UpdaterItem):
     """Manim's `add_updater` during the scene: `update_function` runs on `mobject` every
     frame from the next child of positive length of the scene's root `Sequential` until a
     removal (`RemoveUpdater`, `ClearUpdaters`) or the scene's end. With `call_updater=True`
-    Manim calls it once at the item's instant, with a zero step, which Manim's frame clock
-    writes (`calls`) and the default clock refuses (`_refuse_call_updater`)."""
+    Manim calls it once at the item's instant, with a zero step: refused
+    (`_refuse_call_updater`)."""
 
     kind = "add"
     _no_play = True  # V3's scene-list model plays no updater item: it changes no list
@@ -911,8 +953,7 @@ class _SuspendUpdating(_UpdaterItem):
     """Manim's `suspend_updating` during the scene: from the end of the previous child of
     positive length of the scene's root `Sequential`, Manim calls none of `mobject`'s
     updaters (with `recursive`, its members' as they stand at the compile), through plays and
-    waits alike, until a `ResumeUpdating` or the finish of a play that animates it. It ends and
-    splits no span the frame clock declares: Manim's static test ignores suspension."""
+    waits alike, until a `ResumeUpdating` or the finish of a play that animates it."""
 
     kind = "suspend"
     _no_play = True  # V3's scene-list model plays no updater item: it changes no list
@@ -924,9 +965,8 @@ class _SuspendUpdating(_UpdaterItem):
 class _ResumeUpdating(_UpdaterItem):
     """Manim's `resume_updating` during the scene: `mobject`'s updaters (with `recursive`, its
     members') run again from the next child of positive length of the scene's root
-    `Sequential`, and Manim calls them at the item's instant as its method does: each member
-    resumes and updates its own family first, then `mobject` updates its whole family, each at
-    a zero step (`calls`; the default clock makes no zero-step call)."""
+    `Sequential`. Manim also calls them at the item's instant, each at a zero step, which is not
+    done here."""
 
     kind = "resume"
     _no_play = True  # V3's scene-list model plays no updater item: it changes no list
@@ -1077,6 +1117,14 @@ def _family_views():
             self.log: list = []  # (view, method, (file, line), the updater) the author's code reached
             self.current = None  # the updater running
             self.capture = None  # the trace's `_Capture`, where an attribute the author sets is state
+            self.gives: dict = {}  # id(node) -> whether the call gives it a fill or takes it (`fill_spans`)
+
+        def fills(self, real) -> bool:
+            return fill_spans.fills(real, self.current)
+
+        def says_fill(self, real, filled: bool, *, shown: bool) -> None:
+            if not shown:
+                self.gives[id(real.node)] = filled
 
         def _held_handle(self, h) -> None:
             """The real handle behind `h` (itself, or the handle a view of any family is
@@ -1146,6 +1194,7 @@ class Trace:
 
     writes: dict  # (id(node), prop) -> Write
     log: list  # (path, method, (file, line), the updater) of every call the author's code made on a view
+    gives: dict = field(default_factory=dict)  # id(node) -> whether `set_fill` in it gives a fill or takes it
 
 
 def trace(fns, handle, *, dt: float, split: bool = False) -> Trace:
@@ -1560,7 +1609,7 @@ def _traced(arg_family, cap_family, capture, split) -> Trace:
                     writes[key].path = "both"  # refuses a captured write of any property, clause 1)
                     continue
                 writes[key] = w
-    return Trace(writes, log)
+    return Trace(writes, log, {**cap_family.gives, **arg_family.gives})
 
 
 def _credit(arg_family, cap_family, fn, credits: dict) -> None:
@@ -2482,152 +2531,6 @@ def _where(site) -> str:
 
 
 
-_MANIM_CLOCK = ("Manim's frame clock (frame_clock='manim'), whose zero steps, boundary calls and first-frame call "
-                "this build does not write for updaters. Build the scene without frame_clock='manim'")
-
-
-def _refuse_frame_clock(compiler, items, handles) -> None:
-    """Under `Scene(frame_clock="manim")`, every updater, attached by a call on a handle or
-    by an updater item (`AddUpdater`, `RemoveUpdater`, `ClearUpdaters`), is refused: Manim's
-    frame loop steps an updater by zero at each play's first frame and calls it at each
-    boundary, which no step clip here writes, so an updater attached by a call over two
-    waits would draw a step ahead of the release from the second wait on
-    (`updater_manim_clock.out` in `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/`).
-    Names the first in Manim's update order: a call on a handle, else the first item. The
-    default clock refuses a `Wait(frozen_frame=...)` (`Compiler._check_frame_clock`), so
-    where the scene has one the remedy drops that too, naming each by site: applied as
-    worded, it builds. Dropping an explicit `frozen_frame=True` from a wait that is itself a play
-    (`Compiler.root_child`) changes what the scene does (Manim holds the updaters over that wait,
-    the default clock steps them), so the text says so, and only there: inside a play Manim
-    calls the updaters over the wait whatever its argument
-    (`docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/frozen_in_group.out`)."""
-    from palladion.timeline.animation import Wait, played
-
-    def sites(ws) -> str:
-        return _and([_where(w.site) if w.site is not None else 'an unknown line' for w in ws])
-
-    def a_play(w) -> bool:
-        try:
-            return played(compiler.root_child(w)) is played(w)
-        except ValueError:
-            return False
-
-    frozen = [it for it in compiler.items if isinstance(it, Wait) and it.frozen_frame is not None]
-    held = [w for w in frozen if w.frozen_frame is True and a_play(w)]  # Manim holds the updaters over these
-    remedy = _MANIM_CLOCK + (
-        f", and drop frozen_frame=... from {'the Wait' if len(frozen) == 1 else 'each Wait'} at {sites(frozen)}"
-        if frozen else "") + (
-        f"; on the default clock the updaters step over {'the Wait' if len(held) == 1 else 'each Wait'} at "
-        f"{sites(held)}, which frozen_frame=True holds them over in Manim" if held else "") + "."
-    for h in handles:
-        for e in _events(h):
-            if e.kind == "add":
-                raise UpdaterRefused(f"{_updater_name(e.fn)} on {h!r} would run under {remedy}")
-    for it in items:
-        raise UpdaterRefused(f"{it._text()} at {_where(it.site)} changes {it.mobject!r}'s updaters under "
-                             f"{remedy}")
-
-
-# -- the frame clock's declarations (`Scene(frame_clock="manim")`; the frame-clock plan's B3) --
-
-def _declare_steps(h, compiler) -> None:
-    """The handle's declarations for Manim's frame clock (`Compiler._declare`, which asks
-    every reached handle once, before any interval exists): each attachment of an updater
-    with a parameter named `dt` (Manim's static test reads the signature, not the body,
-    `_takes_dt`) declares `compiler.declare_steps(node, (start, end))` over its window cut
-    to where `on_lists` holds the handle. The window runs from the scene's start (a call on
-    the handle) or an `AddUpdater` item to a `RemoveUpdater` or `ClearUpdaters` item, or the
-    scene's end; suspension neither ends nor splits it. Each end is a root child as the
-    compile flattens the root (`calls.root_children`), zero-length children passed as they
-    stand (`declare_steps` moves them). An `on_lists` edge maps to its `Edge.child`, covered,
-    by `child_bound` alone: an `on` at the child's "end" starts at the next child, an `off`
-    at its "begin" ends at the previous one, an `off` of None or `STOPPED` is the scene's
-    end. A window that meets no span declares nothing; one that meets two (a return) and a
-    call on a handle the model never listed before it stopped declare nothing here and are
-    refused at the plan (`_Lists`), after the admission. Asks no `frames()` of a wait: a
-    wait's count waits on these declarations. Nothing under the default clock."""
-    if compiler.frame_clock != "manim":
-        return
-    node = getattr(h, "node", None)
-    if node is None:  # no node: the admission refuses it (clause 2)
-        return
-    from .calls import root_children
-
-    kids = root_children(compiler)
-    windows = _dt_windows(h, kids)
-    if not windows:
-        return
-    got = compiler.on_lists(h)
-    at = {id(k): i for i, k in enumerate(kids)}
-
-    def index(edge) -> int:
-        return at[id(played(edge.child))]
-
-    spans = []
-    for sp in got.spans:
-        start = index(sp.on) + (1 if compiler.child_bound(sp.on) == "end" else 0)
-        off = sp.off
-        if off is None or not (hasattr(off, "child") and hasattr(off, "at")):  # the scene's end, or STOPPED
-            end = None
-        else:
-            end = index(off) - (1 if compiler.child_bound(off) == "begin" else 0)
-        spans.append((start, end))
-    last = len(kids) - 1
-    declared = set()
-    for ws, we, by_item in windows:
-        met = [(s, e) for s, e in spans if max(ws, s) <= min(last if we is None else we, last if e is None else e)]
-        if len(met) >= 2:  # a return: refused at the plan
-            continue
-        if met:
-            s, e = met[0]
-            a = max(ws, s)
-            b = None if we is None and e is None else min(last if we is None else we, last if e is None else e)
-        elif got.stop is not None and not got.spans and by_item:  # the model stopped before it came on
-            a, b = ws, we
-        else:
-            continue
-        if b is not None and b < a or (a, b) in declared:
-            continue
-        declared.add((a, b))
-        compiler.declare_steps(node, (kids[a], None if b is None else kids[b]))
-
-
-def _dt_windows(h, kids: list) -> list:
-    """`(start, end, by an item)` for each attachment of an updater of `h` with a parameter
-    named `dt`: indices into the root children `kids`, `end` None to the scene's end; a call
-    on the handle at index 0, an `AddUpdater` at its own index, a removal ending at its own
-    index (the declaration moves both off a child of zero length). Suspension is not read: it
-    neither ends nor splits a span (B3)."""
-    def dt(fn) -> bool:
-        try:
-            return _takes_dt(fn)
-        except (TypeError, ValueError):  # unreadable: the admission refuses it (clause 5)
-            return False
-
-    attached: list = []  # [fn, start, by an item]
-    out: list = []
-    for e in _events(h):
-        if e.kind == "add":
-            attached.append([e.fn, 0, False])
-        elif e.kind == "remove":  # a removal before time runs: never attached
-            attached = [a for a in attached if not a[0] == e.fn]
-        elif e.kind == "clear":
-            attached = []
-    for i, k in enumerate(kids):
-        if not isinstance(k, _UpdaterItem):
-            continue
-        if k.kind == "add" and k.mobject is h:
-            attached.append([k.update_function, i, True])
-        elif k.kind in ("remove", "clear"):
-            hit = [a for a in attached if a[0] == k.update_function] if k.kind == "remove" and k.mobject is h else \
-                list(attached) if k.kind == "clear" and any(m is h for m in _family(k.mobject, k.recursive)) else []
-            for a in hit:
-                out.append((a[0], a[1], i, a[2]))
-                attached.remove(a)
-    out += [(a[0], a[1], None, a[2]) for a in attached]
-    return [(s, e, by) for fn, s, e, by in out if dt(fn)]
-
-
 # -- the admission (C3's ruling (a): the allow-list) ---------------------------------------
 
 @dataclass(eq=False)
@@ -2644,6 +2547,7 @@ class _Updater:
     stateful: bool = False
     unclassified: str | None = None  # the first read the trace cannot classify, as clause 4 states it
     sources: list = field(default_factory=list)  # (label, getter, value after the trace): `_Capture.sources`
+    bare: set = field(default_factory=set)  # ids of the nodes without a fill that it calls `set_opacity` on
 
     def who(self) -> str:
         return f"{_updater_name(self.fn)}, attached to {self.h!r} at {_where(self.site)}"
@@ -2711,13 +2615,22 @@ def _admit(compiler, handles) -> _Admission | None:
     tops = _tops(compiler, handles)
     known = _known(compiler, handles)
     with _RealReads.watching():
-        for u in ups:
-            try:
-                _read_alone(u, dt, tops)
-            except _ScoreEdit:
-                raise
-            except Exception as e:  # noqa: BLE001  raised in update order, below
-                u.failed = e
+        fillable, left = fill_spans.Anywhen(), ups
+        while left:
+            for u in left:
+                fillable.bare = u.bare
+                try:
+                    with fill_spans.asking(fillable):
+                        _read_alone(u, dt, tops)
+                except _ScoreEdit:
+                    raise
+                except Exception as e:  # noqa: BLE001  raised in update order, below
+                    u.failed = e
+            given = {n for u in ups if u.trace is not None for n, filled in u.trace.gives.items() if filled}
+            left = [u for u in left if u.bare & given]  # it met a shape that another updater fills
+            for u in left:
+                u.trace, u.failed, u.unclassified, u.bare = None, None, None, set()
+            fillable = fill_spans.Anywhen(given)
     written = {id(w.node): w.node for u in ups if u.trace is not None for w in u.trace.writes.values()}
     follows, near = _zone(known, written, clips=False)
     pins = None
@@ -3503,15 +3416,13 @@ def _plan(compiler, handles, items: list, admission) -> Schedule:
     classed into it (`_plan_segment`)."""
     from palladion.core import timing as T
 
-    if compiler.frame_clock != "manim":
-        _refuse_call_updater(items)
-    if compiler.frame_clock == "manim":
-        _refuse_frame_clock(compiler, items, handles)
+    _refuse_call_updater(items)
     out = Schedule(compiler, items, handles, admission)
     dt = compiler.core.frame / T.FLICKS_PER_SECOND
     # every segment's updaters admitted together before the plan refuses anything else
     segmented = [(h, *_segments(compiler, out.clock, h, out.timed[id(h)])) for h in handles if out.timed.get(id(h))]
     together = _admit_together(compiler, out.clock, segmented, admission, dt)
+    turns: dict = {}  # id(handle) -> how many of its runs are planned
     windows = {id(h): w for h, segments, w in segmented if segments}
     blocked: set = set()
     lists_of: dict = {}
@@ -3520,23 +3431,22 @@ def _plan(compiler, handles, items: list, admission) -> Schedule:
             blocked.add(id(run.handle))
             _refuse_blocked(run.handle, handles, windows[id(run.handle)])
         lists_of[id(run.handle)] = run.lists
+        turn = turns[id(run.handle)] = turns.get(id(run.handle), -1) + 1
         _plan_segment(compiler, out.clock, run.handle, out.place(run), run.start, run.end, run.entries, dt,
-                      run.lists, out.planned, admission,
-                      together[(id(run.handle), tuple(id(e[1]) for e in run.entries))])
+                      run.lists, out.planned, admission, together[(id(run.handle), turn)])
     _refuse_seeded(out.clock, out.planned, lists_of)
     return out
 
 
 def _refuse_call_updater(items: list) -> None:
-    """On the default clock, an `AddUpdater(..., call_updater=True)`: Manim's call at the
-    item's instant is a zero step between two plays, which the default clock does not make
-    (only Manim's frame clock writes its calls, `calls`)."""
+    """Refuses `AddUpdater(..., call_updater=True)`: Manim's call at the item's instant is a
+    zero step between two plays, which no step clip makes."""
     for it in items:
         if it.kind == "add" and getattr(it, "call_updater", False):
             raise UpdaterRefused(
                 f"{it._text()[:-1]}, call_updater=True) at {_where(it.site)}: Manim calls "
                 f"{_updater_name(it.update_function)} once when it is attached, a zero step between two plays, which "
-                f"the default clock does not make. Write {it._text()} without call_updater=True.")
+                f"this timeline does not make. Write {it._text()} without call_updater=True.")
 
 
 def _constant(w: Write) -> bool:
@@ -3596,7 +3506,7 @@ class _Together:
 
 def _admit_together(compiler, clock: _Clock, segmented: list, admission, dt: float) -> dict:
     """Clauses 1 and 5 read over each segment's updaters of a handle together, as the plan
-    emits them (`(id(handle), ids of the updaters)` -> `_Together`), for every segment of the
+    emits them (`(id(handle), its place among the handle's segments)` -> `_Together`), for every segment of the
     scene before the plan refuses anything else. Clause 1: the trace the plan emits (the first
     parameter the object itself) does what the admitted trace did (apart from the captured
     names): the two traces do not part (`_parted`; under a live play `_plan_segment` refuses
@@ -3605,19 +3515,30 @@ def _admit_together(compiler, clock: _Clock, segmented: list, admission, dt: flo
     together read a property they write (`_reads_own`), they are stateful, so none of their
     family's suspenders may stand in the scene."""
     out: dict = {}
-    for h, segments, _ in segmented:
+    fillers = fill_spans.Fillers(compiler, clock)
+    for rank, (h, segments, _) in enumerate(segmented):
         for s0, s1, entries in segments:
+            for _, fn, site in entries:
+                for u in admission.updaters:
+                    if u.h is h and u.fn == fn:
+                        for n, filled in u.trace.gives.items():
+                            fillers.add(n, fill_spans.Filler(s0, s1, filled, h, rank, fn, site))
+    for rank, (h, segments, _) in enumerate(segmented):
+        made: dict = {}  # the same updaters over spans that differ in nothing are read once
+        varies = fillers.varies(h)
+        for turn, (s0, s1, entries) in enumerate(segments):
             fns = [e[1] for e in entries]
-            key = (id(h), tuple(map(id, fns)))
-            if key in out:
+            if not varies and tuple(map(id, fns)) in made:
+                out[(id(h), turn)] = made[tuple(map(id, fns))]
                 continue
 
             def who(fn, entries=entries):
                 site = next((e[2] for e in entries if e[1] is fn), entries[0][2])
                 return f"{_updater_name(fn)}, attached to {h!r} at {_where(site)}"
 
-            plain = _emitted(fns, h, dt, False, who)
-            split = _emitted(fns, h, dt, True, who)
+            with fill_spans.asking(fill_spans.Span(fillers, h, rank, s0, s1)):
+                plain = _emitted(fns, h, dt, False, who)
+                split = _emitted(fns, h, dt, True, who)
             live = any(_kind(compiler, it, h.node) == "live" for it, iv in suspenders(compiler, h.node)
                        if not clock.disjoint(it, iv, s0, s1))
             parted = _parted(plain, split)
@@ -3645,7 +3566,7 @@ def _admit_together(compiler, clock: _Clock, segmented: list, admission, dt: flo
                                         f"them together, it is stateful (together they read "
                                         f"{_node_name(w.node)}'s {w.prop}, which they write), and {_play(it)} at "
                                         f"{_where(it.site)} suspends {h!r}'s family")
-            out[key] = _Together(plain, split, stateful)
+            out[(id(h), turn)] = made[tuple(map(id, fns))] = _Together(plain, split, stateful)
     return out
 
 
@@ -3736,8 +3657,9 @@ def emit(compiler, handles) -> None:
             node = first.write.node
             u = updaters.setdefault(first.rank, Updater(key=(float(first.rank),)))
             iv = _span(compiler, clock, first.start, first.end, first.fns[0])
-            node.step(prop, [w.step for w in (p.write for p in group)], during=iv, updater=u,
-                      site=_site_of(first.fns[0]))
+            clip = node.step(prop, [w.step for w in (p.write for p in group)], during=iv, updater=u,
+                             site=_site_of(first.fns[0]))
+            compiler.stepped_over(clip, clock, first.start, first.end, _site_of(first.fns[0]))
 
 
 def _site_of(fn):
@@ -4355,13 +4277,11 @@ def _lines(lines: list) -> str:
 def _install() -> None:
     """The compile's two updater hooks (`Compiler._updaters`), which the SDK leaves empty
     (`mobject.handle`): `plan` and `emit`, filled once this module is imported, each read
-    from this module when called; and the frame clock's declaration on every handle
-    (`Compiler._declare` asks `_declare_steps(compiler)`), `_declare_steps` here."""
+    from this module when called."""
     from palladion.mobject.handle import Mobject
 
     Mobject._plan_updaters = staticmethod(lambda compiler, handles: plan(compiler, handles))
     Mobject._emit_updaters = staticmethod(lambda compiler, handles: emit(compiler, handles))
-    Mobject._declare_steps = lambda self, compiler: _declare_steps(self, compiler)  # the frame clock's pass
 
 
 _install()

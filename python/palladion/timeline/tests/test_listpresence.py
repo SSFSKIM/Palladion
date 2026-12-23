@@ -1,14 +1,9 @@
-"""Differential checks of structural presence and the historical list replay.
-
-Every native wire must equal the tree-only wire regardless of whether
-the replay recognizes the score. The explicit replay still has to draw
-its recorded boundaries when it decides, and fall back to the tree
-throughout the scene when it stops.
+"""The replay of Manim's scene list that `Compiler.on_lists` answers from (`listpresence`): what
+it plays, and where it stops by name rather than answer; and the places presence gives a
+member that replaces late and a fade's copies.
 """
 
 from __future__ import annotations
-
-import subprocess
 
 import pytest
 
@@ -16,144 +11,18 @@ import palladion as P
 from palladion import timeline as TL
 from palladion.timeline import listpresence as LP
 
-from . import arms as A
 from . import listdiff as LD
-
-# Cases the model decides whose model-arm wire the engine rejects on the windows route, each with
-# the properties the engine names and why (`test_each_provisional_case_is_rejected_as_listed`
-# fails when one builds, so each stays listed only while its reason holds).
-PROVISIONAL = {
-    # (own0643, two rank steps of one node on a frame the tree does not prove apart, builds on the
-    # windows route since C3 AD17 stage C's fix wave: a finished stand-in no longer holds a rank)
-    # the tree refuses it (an Indicate and a FadeTransform move one Dot at once); the model's arm
-    # brings both clips to the engine
-    "own0680": (("scale", "translation"), "two absolute clips of one Dot at once"),
-}
-
-
-def _wire(case, arm):
-    return LD.scene_of(case)._to_wire(arm)  # one line: a wire holds its caller's line in sites
-
-
-def _verdicts(case) -> LP.Verdicts:
-    import palladion.timeline.presence as PR
-
-    got = {}
-    real = PR.PresenceMixin.presence
-
-    def presence(self):
-        real(self)
-        got["v"] = self.model_verdicts
-
-    PR.PresenceMixin.presence = presence
-    try:
-        LD.scene_of(case)._to_wire(A.MODEL)
-    finally:
-        PR.PresenceMixin.presence = real
-    return got["v"]
-
-
-@pytest.fixture(scope="module")
-def built():
-    """Every case's wire on each arm (None where the SDK refuses it), and the model's verdicts."""
-    return _built()
-
-
-@pytest.fixture(scope="module")
-def built_windows():
-    """`built` on the windows route (the solver hidden: the model orders by the tree's windows)."""
-    from palladion.timeline import solve
-
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(solve, "tool", lambda: None)
-        return _built()
-
-
-def _built() -> dict:
-    out = {}
-    for name, case in LD.cases().items():
-        try:
-            tree = _wire(case, LP.TREE_ONLY)
-        except Exception:  # noqa: BLE001 (refused: on every arm, below)
-            out[name] = None
-            continue
-        out[name] = (tree, _wire(case, None), _wire(case, A.MODEL), _verdicts(case), _wire(case, A.TREE))
-    return out
-
-
-def test_the_native_wire_is_the_structural_wire_in_every_case(built) -> None:
-    wires = [w for w in built.values() if w is not None]
-    assert len(wires) >= 400
-    assert [n for n, w in built.items() if w is not None and w[1] != w[0]] == []
-
-
-def test_the_trees_arm_draws_every_case_as_the_tree_alone_does(built) -> None:
-    assert [n for n, w in built.items() if w is not None and w[4] != w[0]] == []
-
-
-def test_a_case_with_a_stop_is_drawn_by_the_tree_throughout(built) -> None:
-    stopped = {n: w for n, w in built.items() if w is not None and w[3].stop is not None}
-    assert len(stopped) >= 20
-    assert [n for n, w in stopped.items() if w[2] != w[0]] == []
-
-
-def test_every_case_the_model_decides_draws_manims_record_at_every_boundary(built) -> None:
-    decided = [n for n, w in built.items() if w is not None and w[3].stop is None]
-    assert len(decided) >= 350
-    cases = LD.cases()
-    wrong = {n: got for n in decided if (got := LD.reading(cases[n], arm=A.MODEL)) is not None}
-    assert wrong == {}
-
-
-def test_every_case_the_model_decides_builds_and_draws_manims_record(built_windows, pld_ir) -> None:
-    """On the windows route (its solved twin is `test_solved_twins`')."""
-    built = built_windows
-    tmp = pld_ir.tmp
-
-    def build(wire: bytes) -> bool:
-        (tmp / "case.wire").write_bytes(wire)
-        return subprocess.run([pld_ir.exe, "build", str(tmp / "case.wire"), "-o", str(tmp / "case.pldn")],
-                              capture_output=True).returncode == 0
-
-    cases = LD.cases()
-
-    def tree_rejected(n: str) -> bool:  # built on the tree's arm here, not read from a list the model's arm wrote
-        return LD.reading(cases[n], build, A.TREE) == {"rejected": True}
-
-    decided = [n for n, w in built.items() if w is not None and w[3].stop is None]
-    wrong = {}
-    for n in decided:
-        got = LD.reading(cases[n], build, A.MODEL)
-        if got is None or got == {"rejected": True} and (n in PROVISIONAL or tree_rejected(n)):
-            continue  # Manim's record, or a case the engine rejects on the tree's arm too
-        wrong[n] = got
-    assert wrong == {}
-
-
-def test_a_second_group_does_not_keep_a_departed_source_on_screen() -> None:
-    """Both groups hold p but there is only one drawing to replace."""
-    case = LD.cases()["row9"]
-    *_, (_, kind, _, _, drawn) = LD.compare(case)
-    assert kind == "end" and "p" not in drawn and "t" in drawn
-    assert _wire(case, A.TREE) == _wire(case, None)
-    assert LD.reading(case, arm=A.MODEL) is None
 
 
 def test_a_member_replacing_later_in_a_succession_leaves_its_source_drawn_until_it_starts(pld_ir) -> None:
-    """`Succession(FadeOut(b), ReplacementTransform(a, t))`: Manim draws `a` until the
-    replacement's own set-up, a second in; the model's arm takes `a` off for its morph only
-    from there, not from the Succession's start (the census's "neither": the arm drew `a`
-    nowhere the verdict and the tree both drew it)."""
+    """`Succession(FadeOut(b), ReplacementTransform(a, t))`: `a` is drawn until the
+    replacement starts, a second in, not taken off for its morph from the Succession's start."""
     s = TL.Scene(fps=30)
     a, b, t = P.Square(), P.Circle(), P.Triangle()
     s.add(a, b)
     s.timeline = TL.Sequential(P.Succession(P.FadeOut(b, run_time=1), P.ReplacementTransform(a, t, run_time=1)))
     assert _stop_of(s) is None
-    wire = pld_ir.tmp / "m.wire"
-    wire.write_bytes(A.wire(s, A.MODEL))
-    built = subprocess.run([pld_ir.exe, "build", str(wire), "-o", str(pld_ir.tmp / "scene.pldn")],
-                           capture_output=True, text=True)
-    assert built.returncode == 0, built.stderr
+    pld_ir.build(s)
     assert len(pld_ir.entities(15)) == 2  # a, and b fading
 
 
@@ -248,9 +117,8 @@ def test_an_add_of_no_length_beside_a_longer_animation_begins_with_it(tmp_path, 
     longer animation as one play, whose adds come before the `Add`'s set-up; the SDK's
     `Parallel` makes the `Add` a play of its own beside the other's (their ends differ). The
     model begins the two as Manim's one play (`scenelist._CoBegin`: its two phases over the
-    animations in authored order), so it decides each case, where it stopped at "two edits
-    with no proven order" before C3 AD17 stage C's fix wave (the two begins are one edit, and
-    the `Add`'s end edits nothing). Exercise the full historical scripts separately
+    animations in authored order), so it decides each case (the two begins are one edit, and
+    the `Add`'s end edits nothing). Exercise the full recorded scripts separately
     against the recorded lists."""
     import runpy
 
@@ -286,28 +154,22 @@ def test_a_succession_holding_a_succession_is_a_stop() -> None:
 
 
 def test_a_member_a_succession_sets_up_only_in_its_finish_leaves_its_source_drawn(pld_ir) -> None:
-    """Members of 23 frames and 1 at 30 fps: Manim's clock reaches the last member's start
-    only up to rounding, so its set-up comes in the Succession's finish and Manim draws `a`
-    through the whole play; the arm does not take `a` off from the play's start."""
+    """Members of 23 frames and 1 at 30 fps: `a` is drawn until the last member's one frame,
+    not taken off from the Succession's start."""
     s = TL.Scene(fps=30)
     a, b, t = P.Square(), P.Circle(), P.Triangle()
     s.add(a, b)
     s.timeline = TL.Sequential(P.Succession(P.FadeOut(b, run_time=23 / 30), P.ReplacementTransform(a, t, run_time=1 / 30)))
     assert _stop_of(s) is None
-    wire = pld_ir.tmp / "m.wire"
-    wire.write_bytes(A.wire(s, A.MODEL))
-    built = subprocess.run([pld_ir.exe, "build", str(wire), "-o", str(pld_ir.tmp / "scene.pldn")],
-                           capture_output=True, text=True)
-    assert built.returncode == 0, built.stderr
+    pld_ir.build(s)
     assert len(pld_ir.entities(15)) == 2  # a, and b fading
 
 
-def test_the_owners_table_classifies_introducers_and_removers_as_the_base_did() -> None:
-    """Stage A leaves the default path as the base had it: the owners' table (AD14's
-    replay, on every default compile holding a replacement) reads an item's own
-    `introducer` and `remover`, not the one classification the model's arm reads, so a
-    timeline Animation whose `removes()` names its subject is no remover there. The base
-    built this scene (the reader's case: a replacement into `g` beside a `Hide(g)`)."""
+def test_the_owners_table_reads_an_items_own_introducer_and_remover() -> None:
+    """The owners' table (AD14's replay, on every compile holding a replacement) reads an item's
+    own `introducer` and `remover`, not the classification `on_lists` reads, so a timeline
+    Animation whose `removes()` names its subject is no remover there: a replacement into `g`
+    beside a `Hide(g)` builds."""
     from .test_introducers import Hide
 
     s = TL.Scene(fps=30)
@@ -321,8 +183,7 @@ def test_the_owners_table_classifies_introducers_and_removers_as_the_base_did() 
 def test_a_transform_the_sdk_draws_as_a_replacement_where_manims_keeps_its_source_is_a_stop() -> None:
     """The SDK's `ClockwiseTransform` is a `ReplacementTransform` along an arc (the target
     takes the source's place); Manim's is a `Transform`, which keeps the source wearing the
-    target's shape. The model plays Manim's, so it does not reproduce what presence would
-    honour: a stop (the census drew both the source and the target there)."""
+    target's shape. The model plays Manim's, so it does not reproduce what presence draws."""
     from palladion.morph.kin import ClockwiseTransform
 
     s = TL.Scene(fps=30)
@@ -337,22 +198,44 @@ def _stop_of(scene) -> str | None:
     return _verdicts_of(scene).stop
 
 
-def _verdicts_of(scene) -> LP.Verdicts:
+class _Read(Exception):
+    """The compile has reached the point the lists are read at, and need go no further."""
+
+
+def _verdicts_of(scene, watch=None) -> LP.Verdicts:
+    """The replay's verdicts on `scene`, read where `presence` reads them."""
     import palladion.timeline.presence as PR
 
     got = {}
-    real = PR.PresenceMixin.presence
 
     def presence(self):
-        real(self)
-        got["v"] = self.model_verdicts
+        got["v"] = LP.verdicts(self, watch)
+        raise _Read
 
-    PR.PresenceMixin.presence = presence
-    try:
-        scene._to_wire(A.MODEL)
-    finally:
-        PR.PresenceMixin.presence = real
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(PR.PresenceMixin, "presence", presence)
+        with pytest.raises(_Read):
+            scene.to_wire()
     return got["v"]
+
+
+@pytest.mark.parametrize("timeline, stop", [
+    (lambda x, y: TL.Sequential(P.FadeOut(x), TL.Parallel(TL.Parallel(P.Indicate(x), P.FadeIn(y)), TL.Wait(1))),
+     "nested in a Parallel"),
+    (lambda x, y: TL.Sequential(TL.Parallel(P.Indicate(x), TL.Sequential(P.FadeIn(y), TL.Wait(1)))),
+     "nested in a Parallel"),
+    (lambda x, y: TL.Parallel(TL.Sequential(P.FadeIn(y), P.FadeOut(x)), TL.Wait(2)), "nested in a Parallel"),
+    (lambda x, y: TL.Sequential(TL.Parallel(P.FadeIn(y).at(1), P.Indicate(x, run_time=3))),
+     "does not begin with them"),
+    (lambda x, y: TL.Sequential(P.FadeOut(x, run_time=0.04), TL.Wait(1)), "authored duration is under one frame"),
+    (lambda x, y: TL.Sequential(P.LaggedStart(P.FadeOut(x), P.FadeOut(y), lag_ratio=1.0)), "member intervals"),
+])
+def test_a_shape_the_replay_does_not_prove_is_a_stop(timeline, stop) -> None:
+    s = TL.Scene(fps=10)
+    x, y = P.Square(), P.Circle()
+    s.add(x)
+    s.timeline = timeline(x, y)
+    assert stop in (_stop_of(s) or "")
 
 
 def _own_introduces(self):
@@ -484,80 +367,6 @@ def test_a_remove_anchored_or_off_the_root_sequential_is_a_stop(remove_class) ->
     assert _stop_of(scene(lambda f, rm, last: TL.Sequential(f, rm, last))) is None
 
 
-def _reached(monkeypatch, scene, ask):
-    """`ask(compiler)`, called from the emitter's planning hook (as V5's `Remove` asks), and
-    the scene's wire built: what it returned."""
-    from palladion.mobject import Mobject
-
-    got: dict = {}
-
-    def plan(compiler, _reached) -> None:
-        got["v"] = ask(compiler)
-
-    monkeypatch.setattr(Mobject, "_plan_updaters", staticmethod(plan))
-    scene.to_wire()
-    return got["v"]
-
-
-def test_model_reached_tells_a_stop_after_an_item_from_one_at_or_before_it(monkeypatch, remove_class) -> None:
-    """The reader's case: `f` alone, then `Wait, Remove(VGroup(f)), Wait`. The Remove
-    changes no list (Manim's `self.remove` of a group not on them) and is reached. With an
-    empty `AnimationGroup` appended the model stops at that group's begin: the Remove's
-    instants stay reached, the group's and what follows are not, and every instant an
-    `on_lists` edge names is reached. A Remove placed off the root `Sequential` stops the
-    model before the timeline: nothing is reached."""
-    def scene(*tail):
-        s = TL.Scene(fps=30)
-        f = P.Square()
-        s.add(f)
-        w1, rm, w2 = TL.Wait(1), remove_class(P.VGroup(f)), TL.Wait(1)
-        s.timeline = TL.Sequential(w1, rm, w2, *tail)
-        return s, f, w1, rm, w2
-
-    s, f, w1, rm, w2 = scene()
-    got = _reached(monkeypatch, s, lambda c: ([c.model_reached(rm), c.model_reached(rm, "end"),
-                                               c.model_reached(w2, "end")], c.on_lists(f).stop))
-    assert got == ([True, True, True], None)
-
-    empty, after = TL.AnimationGroup(), TL.Wait(1)
-    s, f, w1, rm, w2 = scene(empty, after)
-    asks = [(s.timeline, "begin"), (w1, "begin"), (w1, "end"), (rm, "begin"), (rm, "end"), (w2, "end"),
-            (empty, "begin"), (empty, "end"), (after, "begin")]
-
-    def ask(c):
-        on_f = c.on_lists(f)
-        edges = [e for sp in on_f.spans for e in (sp.on, sp.off) if isinstance(e, LP.Edge)]
-        return [c.model_reached(i, at) for i, at in asks], on_f.stop, edges, [c.model_reached(e.item, e.at)
-                                                                             for e in edges]
-
-    got, stop, edges, on_edges = _reached(monkeypatch, s, ask)
-    assert stop is not None and str(stop).startswith("the model stops")
-    assert got == [True] * 6 + [False] * 3
-    assert edges and all(on_edges)
-
-    s = TL.Scene(fps=30)
-    f = P.Square()
-    s.add(f)
-    first, nested = TL.Wait(1), remove_class(f)
-    s.timeline = TL.Sequential(first, TL.Sequential(nested, TL.Wait(1)))
-    asks = [(s.timeline, "begin"), (first, "begin"), (nested, "begin")]
-    assert _reached(monkeypatch, s, lambda c: [c.model_reached(i, at) for i, at in asks]) == [False] * 3
-    for root in (lambda: TL.AnimationGroup(), lambda: TL.Parallel(P.FadeIn(P.Circle()), TL.AnimationGroup(run_time=1))):
-        s = TL.Scene(fps=30)  # a root that is its own play: its begin is the stop's own instant
-        s.add(P.Square())
-        s.timeline = root()
-        assert _reached(monkeypatch, s, lambda c: (c.model_reached(c.root_item), c.on_lists(c.root_item).stop is not None)) \
-            == (False, True)
-    for between in ((), (_Between(),)):  # a root Parallel of one play, a call between plays left out of it
-        s = TL.Scene(fps=30)
-        q = P.Square()
-        s.add(q)
-        s.timeline = TL.Parallel(P.FadeIn(P.Circle()), P.Indicate(q), *between)
-        assert (id(s.timeline), "begin") in _verdicts_of(s).reached  # its begin applied: the root's reached
-    with pytest.raises(ValueError, match="'begin', 'setup' or 'end'"):
-        _reached(monkeypatch, scene()[0], lambda c: c.model_reached(c.root_item, "start"))
-
-
 def test_a_remove_of_nothing_changes_nothing_and_one_without_its_subjects_is_a_stop(remove_class) -> None:
     """An empty record (V5 leaves a camera frame out of `_subjects_given`) is a `Scene.remove`
     of nothing; no record at all is a stop."""
@@ -586,6 +395,14 @@ class _Between(TL.Animation):
         super().__init__(run_time=0)
 
 
+def _edges_of(scene) -> list:
+    """Each boundary the replay plays, in its order: the class of the item it sits on, and which."""
+    seen: list = []
+    v = _verdicts_of(scene, lambda edge, _lists: seen.append(edge))
+    assert v.stop is None, v.stop
+    return [(type(item).__name__, at) for item, at in seen[1:]]  # the first is the lists before the timeline
+
+
 def test_a_call_between_plays_is_passed_over_with_no_stop_and_no_boundary() -> None:
     from palladion.timeline import scenelist as SL
 
@@ -598,11 +415,8 @@ def test_a_call_between_plays_is_passed_over_with_no_stop_and_no_boundary() -> N
 
     assert _Between.__module__.startswith("palladion.") and SL._no_play(_Between())
     assert LP._unported(_Between()) is None and SL.from_timeline(TL.Sequential(_Between())) is None
-    got, plain = _verdicts_of(scene(True)), _verdicts_of(scene(False))
-    assert got.stop is None
-    assert not any(isinstance(x, _Between) for st in got.steps for x in (st.item, *st.play))
-    assert [(st.kind, type(st.item).__name__) for st in got.steps] == \
-        [(st.kind, type(st.item).__name__) for st in plain.steps]
+    got, plain = _edges_of(scene(True)), _edges_of(scene(False))
+    assert got == plain == [("FadeIn", "begin"), ("FadeIn", "end"), ("FadeOut", "begin"), ("FadeOut", "end")]
 
 
 def test_a_class_outside_the_sdk_that_claims_no_play_is_played_as_a_native_class() -> None:
@@ -617,9 +431,7 @@ def test_a_class_outside_the_sdk_that_claims_no_play_is_played_as_a_native_class
     from palladion.timeline import scenelist as SL
 
     assert not SL._no_play(Outside()) and LP._native(Outside())
-    got = _verdicts_of(s)
-    assert got.stop is None, got.stop
-    assert [(st.kind, type(st.item).__name__) for st in got.steps][:2] == [("begin", "Outside"), ("end", "Outside")]
+    assert _edges_of(s)[:2] == [("Outside", "begin"), ("Outside", "end")]
 
 
 def test_a_layout_call_is_a_stop() -> None:
@@ -634,7 +446,7 @@ def test_a_layout_call_is_a_stop() -> None:
 def test_where_manim_raises_or_two_edits_have_no_proven_order_the_model_stops(name, stop, request) -> None:
     if name == "own0789":  # the windows route's: the solve orders it (`test_solved_twins`)
         request.getfixturevalue("windows_route")
-    v = _verdicts(LD.cases()[name])
+    v = _verdicts_of(LD.scene_of(LD.cases()[name]))
     assert v.stop is not None and v.stop.startswith(stop), v.stop
 
 
@@ -714,31 +526,6 @@ def test_on_one_frame_an_end_comes_before_a_begin_or_the_model_stops(beyond_prov
         assert stop is None
     else:
         assert (stop or "").startswith("on one frame the model takes a begin before an end")
-
-
-# -- the model's order writer (stage B': `paint_rank`) ----------------------------------------
-def test_the_models_writer_writes_paint_rank_and_leaves_the_authored_z_index() -> None:
-    """On the model's arm each top node's place in the model's order is its `paint_rank`
-    (`PresenceMixin.write_model_order`); `z_index` stays what the author wrote, an expression
-    included, so a re-placed scene with one builds (stage A's writer refused it)."""
-    from palladion.ir import schema_fb as fb
-
-    from .wiremodel import Model
-
-    s = TL.Scene(fps=30)
-    t = P.ValueTracker(0.0, key="t")
-    a, b = P.Square(key="a"), P.Circle(key="b")
-    a.node.z_index = t.value * 0 + 1
-    s.add(t, a, b)
-    s.timeline = TL.Sequential(P.FadeOut(b), P.FadeIn(b))
-    assert _stop_of(s) is None
-    model = Model(A.wire(s, A.MODEL))
-    Z, R = fb.PropertyId.ZIndex, fb.PropertyId.PaintRank
-    ia, ib = model.node("a"), model.node("b")
-    assert not model.clips(ia, Z) and not model.clips(ib, Z)
-    assert (ib, Z) not in model.base  # b's z_index is its default, never written
-    assert model.base[(ia, R)] < model.base[(ib, R)] and [c.end[0] for c in model.clips(ib, R)] == []
-    assert a.node.base("z_index") is not None and b.z_index == 0
 
 
 def test_an_alignment_with_a_play_open_beside_it_is_guarded_as_the_run_guards_it(beyond_proved, monkeypatch) -> None:
@@ -940,57 +727,6 @@ def test_the_sdks_native_classes_are_exactly_its_list() -> None:
         sorted(f"{c.__module__}.{c.__qualname__}" for c in found if LP._native_class(c))
 
 
-def test_each_provisional_case_is_rejected_as_listed(windows_route, pld_ir) -> None:
-    """The engine rejects every `PROVISIONAL` case's model's-arm wire on the windows route,
-    naming exactly the listed properties: a change that builds one, or rejects it for another
-    reason, fails here until the list says so."""
-    import json
-
-    for n, (props, _why) in PROVISIONAL.items():
-        case = LD.cases()[n]
-        if n == "own0680":
-            from palladion.timeline.presence import NeverOnScreen
-
-            # Explicit presence now exposes the unintroduced square first.
-            # The explicit comparison still tests the independent writer conflict.
-            with pytest.raises(NeverOnScreen, match="x0"):
-                _wire(case, None)
-        (pld_ir.tmp / "case.wire").write_bytes(_wire(case, A.MODEL))
-        p = subprocess.run([pld_ir.exe, "build", str(pld_ir.tmp / "case.wire"), "-o", str(pld_ir.tmp / "case.pldn")],
-                           capture_output=True, text=True)
-        assert p.returncode != 0, n
-        named = {json.loads(line)["message"].split(" (the node")[0].rsplit(".", 1)[-1]
-                 for line in (p.stderr or p.stdout).splitlines() if line.startswith("{")}
-        assert named == set(props), (n, named)
-
-
-def _overlay_keys(pld_ir, wire: bytes, name: str) -> list:
-    """Each frame's overlay key (`pld-ir keys`) of the package built from `wire`."""
-    import json
-
-    src, pkg = pld_ir.tmp / f"{name}.wire", pld_ir.tmp / f"{name}.pldn"
-    src.write_bytes(wire)
-    b = subprocess.run([pld_ir.exe, "build", str(src), "-o", str(pkg)], capture_output=True, text=True)
-    assert b.returncode == 0, b.stderr
-    k = subprocess.run([pld_ir.exe, "keys", str(pkg)], capture_output=True, text=True, check=True)
-    return [json.loads(line)["overlay"] for line in k.stdout.splitlines() if line.strip()]
-
-
-@pytest.mark.parametrize("route", ["solved", "windows"])
-def test_a_fade_copy_draws_below_a_source_the_foreground_holds(route, pld_ir, request) -> None:
-    """gen0296 (the oracle's stage C check against trunk): in its second FadeTransformPieces
-    play (frames 61-89), x0 in the foreground, the release draws the copy below x0
-    (`[t1, x1, a4', x0]`), as trunk's tree does. Manim's camera draws the fade's group (source,
-    copy) where its play appended it, and x0 at its last place, the foreground's
-    (`listpresence._drawn_and_copies`), so the default writer draws those frames as the tree."""
-    request.getfixturevalue("needs_solver" if route == "solved" else "windows_route")
-    case = LD.cases()["gen0296"]
-    head = _overlay_keys(pld_ir, LD.scene_of(case)._to_wire(A.MODEL), "head")
-    tree = _overlay_keys(pld_ir, LD.scene_of(case)._to_wire(LP.TREE), "tree")
-    assert len(head) == len(tree) >= 90
-    assert [f for f in range(61, 90) if head[f] != tree[f]] == []
-
-
 # The 8 cases V10's 48-case check found reversed at f8bf543a1 (`stagec-f8bf-8.md`): each fade
 # transform's target is a group, and the release draws its copy's members L'.0 ... L'.N in
 # order, as trunk's tree does; (the play's frames after its first, where the copy shows).
@@ -1037,20 +773,6 @@ def test_a_fade_copys_members_paint_in_the_targets_order(name) -> None:
         assert len(shown) >= 2, f"frame {f}"
         ranks = [read.prop(i, fb.PropertyId.PaintRank, f)[0] for i in shown]
         assert ranks == sorted(ranks), f"frame {f}: the copy's members paint out of the target's order"
-
-
-@pytest.mark.parametrize("route", ["solved", "windows"])
-@pytest.mark.parametrize("name", list(FADE_GROUP_TARGETS))
-def test_a_fade_of_a_group_target_draws_as_the_release(name, route, pld_ir, request) -> None:
-    """Over the fade's frames the default writer draws each of the 8 as trunk's tree, whose
-    order V10's record shows equal to the release's (`L'.0 ... L'.N`, the block in its slot)."""
-    request.getfixturevalue("needs_solver" if route == "solved" else "windows_route")
-    case = _fade_case(name)
-    head = _overlay_keys(pld_ir, LD.scene_of(case)._to_wire(A.MODEL), "head")
-    tree = _overlay_keys(pld_ir, LD.scene_of(case)._to_wire(LP.TREE), "tree")
-    lo, hi = FADE_GROUP_TARGETS[name]
-    assert len(head) == len(tree) >= hi
-    assert [f for f in range(lo, hi) if head[f] != tree[f]] == []
 
 
 def test_a_fade_copy_below_every_top_node_keeps_its_members_order() -> None:

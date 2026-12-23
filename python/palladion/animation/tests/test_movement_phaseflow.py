@@ -15,7 +15,8 @@ from palladion.timeline import Scene, Sequential, Wait
 from . import golden
 from ._warp_functions import W, namespace
 
-CASES = golden.load("v5_movement_phaseflow")
+# Manim's flow ignores a lag; here one is refused (`test_lag.py`).
+CASES = [c for c in golden.load("v5_movement_phaseflow") if "its lag unused" not in c["name"]]
 
 
 @pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])

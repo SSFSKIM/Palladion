@@ -13,8 +13,8 @@ import warnings
 import numpy as np
 import pytest
 
-from palladion import RIGHT, UP, Add, AnimationGroup, Circle, Dot, FadeIn, FadeOut, Parallel, Sequential, Square, Wait
-from palladion.animation.updaters import UpdaterRefused
+from palladion import (RIGHT, UP, Add, AnimationGroup, Circle, Dot, FadeIn, FadeOut, Parallel, Sequential, Square, VGroup,
+                       Wait)
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import plain_reads
 from palladion.rate import linear
@@ -55,14 +55,13 @@ def test_plays_and_waits_are_the_roots_children_in_script_order(pld_ir):
     root = s.timeline
     assert isinstance(root, Sequential) and len(root.items) == 3 and root.items[0] is first
     assert isinstance(root.items[1], Wait)
-    assert s.frame_clock == "exact"
     _built(pld_ir, s)
 
 
 @pytest.mark.parametrize("form", ["play", "tree"])
 @pytest.mark.parametrize("tail", ["none", "narration", "elastic"])
 def test_fixed_motion_does_not_depend_on_authoring_form_or_tail(pld_ir, tmp_path, form, tail):
-    """23/30 s and 4.1 s at 30 fps: the historical frame loop took 24 and 122
+    """23/30 s and 4.1 s at 30 fps: Manim's frame loop takes 24 and 122
     frames respectively. Check each cut; the total alone could hide both errors."""
     from .test_timeline import _opacity, by_label, narrated, square
 
@@ -114,7 +113,7 @@ def test_only_the_action_using_a_cue_moves(pld_ir, tmp_path, form, reverse, word
 
 def test_an_instant_edit_settles_before_the_next_play_at_the_solved_cut(pld_ir, tmp_path):
     """A plain read of a known pose must agree with the next clip's actual start.
-    The historical frame loop applied the instant shift a frame later."""
+    Manim's frame loop applies the instant shift a frame later."""
     from palladion.animation.tests.golden import Evaluated
 
     s = Scene(fps=30)
@@ -216,11 +215,10 @@ def test_a_read_of_what_an_updater_moves_is_named_and_its_remedy_builds(pld_ir):
     _built(pld_ir, s)
 
 
-def _held(*, frozen=None, **clock):
+def _held():
     """A square holding two dots, its updater moving the first, whose own updater reads where it
-    is: Manim calls the holder before its members at frame 0, which Manim's clock here refuses
-    (before and after its updaters are lifted onto that clock); the exact clock draws it."""
-    s = Scene(fps=10, **clock)
+    is."""
+    s = Scene(fps=10)
     a, b, g = Dot(), Dot(), Square(2.0)
     g.add(a, b)
 
@@ -233,40 +231,28 @@ def _held(*, frozen=None, **clock):
     g.add_updater(halve_a)
     a.add_updater(fade)
     s.add(g)
-    s.wait(0.5) if frozen is None else s.wait(0.5, frozen_frame=frozen)
+    s.wait(0.5)
     return s
 
 
-def test_the_default_builds_an_updater_without_trying_the_historical_clock(pld_ir):
+def test_an_updater_of_a_holder_and_one_of_its_member_build_without_a_warning(pld_ir):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         _built(pld_ir, _held())
-    assert _held().to_wire() == _held(frame_clock="exact").to_wire()
-    with pytest.raises(UpdaterRefused, match="frame_clock='manim'"):
-        _held(frame_clock="manim").to_wire()
 
 
-@pytest.mark.parametrize("frozen", [False, True])
-def test_a_frozen_wait_is_not_an_implicit_clock_switch(pld_ir, frozen):
-    with pytest.raises(ValueError, match="drop frozen_frame"):
-        _held(frozen=frozen).to_wire()
-    _built(pld_ir, _held())
-
-
-def _nested(**clock):
-    s = Scene(fps=10, **clock)
+def _nested():
+    s = Scene(fps=10)
     a, b, c = Square(), Circle(), Dot()
     s.play(AnimationGroup(AnimationGroup(FadeIn(a), FadeIn(b)), FadeIn(c)))
     s.wait(0.5)
     return s
 
 
-def test_nested_groups_build_without_retry_and_an_explicit_clock_is_not_changed(pld_ir):
+def test_nested_groups_build_without_a_warning(pld_ir):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         _built(pld_ir, _nested())
-    with pytest.raises(NotImplementedError, match='drop frame_clock="manim"'):
-        _nested(frame_clock="manim").to_wire()
 
 
 # -- the script state answers its own scene's reads, and the package's reads for the author's call
@@ -380,12 +366,12 @@ def test_two_writers_of_one_object_in_a_play_compose_without_a_warning(pld_ir, t
         np.testing.assert_allclose(ev.style("z", f)[[3, 7, 8]], want, atol=1e-9, err_msg=f)
 
 
-def _owners_pair(**clock):
+def _owners_pair():
     """test_owners' a2 shape in the play form: a replacement beside a Sequential whose removing
     indication names the group holding the source."""
     from palladion import Circle, Indicate, ReplacementTransform, Triangle, VGroup
 
-    s = Scene(fps=10, **clock)
+    s = Scene(fps=10)
     p, r, t = Square(), Circle(), Triangle()
     g = VGroup(p, r)
     s.add(g)
@@ -395,17 +381,14 @@ def _owners_pair(**clock):
 
 
 @pytest.mark.parametrize("route", ["solved", "windows"])
-def test_a_scene_list_refusal_is_the_native_refusal_without_a_second_attempt(route, request):
+def test_a_replacement_beside_a_remover_of_the_group_holding_its_source_is_refused(route, request):
     from palladion.timeline.owners import OwnerRefused
     from palladion.timeline.scenelist import OrderRefused
 
     if route == "windows":
         request.getfixturevalue("windows_route")
-    with pytest.raises((OrderRefused, OwnerRefused)) as want:
-        _owners_pair(frame_clock="exact").to_wire()
-    with pytest.raises(type(want.value)) as got:
+    with pytest.raises((OrderRefused, OwnerRefused)):
         _owners_pair().to_wire()
-    assert getattr(got.value, "__notes__", ()) == getattr(want.value, "__notes__", ())
 
 
 _POINT_READS = {
@@ -478,19 +461,6 @@ def test_a_play_of_another_made_scene_names_the_dropped_script_at_that_play():
     assert "a play of the Scene made at test_play_form.py:" in str(w.message), str(w.message)
     assert plain_reads.HOOK[0] is second._script
     assert np.allclose(a.get_center(), (0.0, 0.0, 0.0))  # the first scene's state answers nothing now
-
-
-def test_a_frozen_wait_with_an_elastic_one_names_the_same_remedy(pld_ir):
-    def scene(**kw):
-        s = Scene(fps=10)
-        s.play(FadeIn(Square()))
-        s.wait((1, None))
-        s.wait(0.5, **kw)
-        return s
-
-    with pytest.raises(ValueError, match="drop frozen_frame"):
-        scene(frozen_frame=True).to_wire()
-    _built(pld_ir, scene())
 
 
 def test_a_clear_after_a_play_states_the_rule_over_what_is_on_screen_there_and_following_it_builds(pld_ir):
@@ -674,8 +644,7 @@ def test_play_preflights_every_argument_before_overriding_any():
     fresh = AnimationGroup(Wait())
     with pytest.raises(DiagnosticError, match="PLAY_SCRIPT_EDIT"):
         s.play(fresh, played, run_time=3, rate_func=smooth)
-    # Under the Manim clock the group must still inherit its members' duration.
-    assert (fresh.run_time, fresh.rate_func, fresh._run_time_given) == (1, linear, False)
+    assert (fresh.run_time, fresh.rate_func) == (1, linear)
     s.play(fresh)
     s.to_wire()
 
@@ -690,24 +659,26 @@ def test_play_can_animate_a_readout_without_taking_an_independent_copy(fake, cha
         readout = DecimalNumber(time(), value_range=(0, 4))
         subject = VGroup(readout, Square()) if change == "owner" else readout
         scene.add(subject)
+        at = readout.get_center()
         move = subject.animate.set_color(BLUE) if change == "paint" else subject.animate.shift(RIGHT)
         if play:
             scene.play(move)
-            _refused(lambda: readout.get_center(), "PLAY_READ_UNKNOWN", "following", ".live")
+            # Where it is now, at the time of this line (here every digit is as wide).
+            assert np.allclose(readout.get_center(), at + (RIGHT if change != "paint" else 0))
         else:
             scene.timeline = Sequential(move)
         return scene.to_wire()
 
     from .wiremodel import Model
 
-    # A failed private snapshot cannot change the declarations or lose
-    # an edit. The scripts' provenance may differ.
+    # The private snapshot cannot change the declarations or lose an
+    # edit. The scripts' provenance may differ.
     play, tree = Model(wire(True)), Model(wire(False))
     assert tree.tracks and play.tracks == tree.tracks
     assert play.base == tree.base and play.parents == tree.parents
 
 
-def test_failed_readout_snapshot_does_not_poison_an_independent_end(fake):
+def test_a_readout_and_what_plays_beside_it_are_read_where_they_end(fake):
     from palladion import DecimalNumber
     from palladion.expr import time
 
@@ -715,9 +686,10 @@ def test_failed_readout_snapshot_does_not_poison_an_independent_end(fake):
     value = DecimalNumber(time(), value_range=(0, 4))
     box = Square()
     s.add(box, value)
+    at = value.get_center()
     s.play(value.animate.shift(UP), box.animate.shift(RIGHT))
     assert np.allclose(box.get_center(), RIGHT)
-    _refused(lambda: value.get_center(), "PLAY_READ_UNKNOWN", "following")
+    assert np.allclose(value.get_center(), at + UP) and np.allclose(VGroup(value).get_center(), at + UP)
     s.to_wire()
     with pytest.raises(NotImplementedError, match="same value tracker"):
         value.copy()

@@ -19,7 +19,11 @@ handle. A collection or an owner keeps the values it was given, as Manim's group
 and passes them on; paint on a wrapped node with no paint the package draws (a
 camera, a light, a plain group node) is refused.
 
-Differences, named: `set_fill`, `set_stroke` and `set_opacity` on a `Group` reach its
+Differences, named: `set_opacity` leaves a plain shape or curve that has no fill without
+one, where Manim's fills it in: one made without a fill, or whose fill `set_fill(opacity=0)`
+took, until `set_fill` gives it one (`StyleMixin._unfilled`). `set_opacity(0)` takes no fill
+away: it hides, and `set_opacity(1)` shows. Everything else (text, an equation, a glyph, a
+dot) is as in Manim. `set_fill`, `set_stroke` and `set_opacity` on a `Group` reach its
 members (Manim's `Group` has no such methods and sets an unused attribute). Paint
 that the package cannot draw yet raises at the author's line: a gradient of colours
 on one shape, a gradient across the glyphs of a typeset node (one node until V2's
@@ -32,12 +36,14 @@ from __future__ import annotations
 import numpy as np
 
 from palladion import expr as X
+from palladion.core.nodes import _Path2D
 from palladion.theme.colors import BLACK, Color, _computed, _live, linear_to_srgb, srgb_to_linear
 from palladion.theme.colors import color as _color
 
 from . import manim_math as mm
 from . import plain_reads
 from . import stepping as _stepping
+from .frame import authored
 from .stepping import CALL
 from .values import fold, is_expr, pack
 from palladion.theme.default import current_theme
@@ -45,6 +51,8 @@ from . import handle as _handle
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
+_SHOWING = False  # inside `set_opacity`: the fill's opacity is for what has a fill
+_FADING = False  # inside `fade`: it says nothing of its fill, which it may take to 0
 
 
 STROKE_WIDTH_UNIT = 0.01
@@ -91,6 +99,17 @@ def _one_value(v, name: str):
                                       "package yet")
         v = a[0]
     return float(v) if isinstance(v, (int, float, np.integer, np.floating)) and not isinstance(v, bool) else v
+
+
+def _stepping_now() -> bool:
+    """Whether an updater's step is being made, which paints a frame and says nothing of the object."""
+    return _IN_CALL and CALL.get() is not None
+
+
+def _is_zero(v) -> bool:
+    """Whether a value of paint is the number 0: one that varies is not."""
+    v = fold(v)
+    return not is_expr(v) and v == 0
 
 
 def _or_none(color: Color, opacity):
@@ -210,16 +229,49 @@ class StyleMixin:
         else:
             self._style[name] = value  # a stroke of width 0: its colour and opacity draw nothing
 
+    # -- a shape without a fill ------------------------------------------------------------
+    # The mark of a plain shape or curve that was made without a fill (`Mobject.__init__`) or whose fill
+    # `set_fill(opacity=0)` took, which `set_opacity` leaves without one. It is known, never inferred:
+    # what nothing says it of has a fill. What the timeline's statements say of it is apart, each at its
+    # line (`_fill_said`, read by `animate.fills`; for an updater, which runs over a span of the film, by
+    # `animation.fill_spans`).
+    _unfilled = False
+
+    def _fills(self) -> bool:
+        """Whether `set_opacity` writes its fill too."""
+        return CALL.get().fills(self) if _stepping_now() else self._made_filled()
+
+    def _made_filled(self) -> bool:
+        """Whether it has a fill before the timeline. A marked shape has one where its node was given one, and
+        where it has no stroke: nothing else would show it."""
+        return not self._unfilled or not self._stroked() or not _is_zero(authored(self.node, "fill_opacity")[0])
+
+    def _say_fill(self, filled: bool) -> None:
+        """A statement gives it a fill or takes it; `set_opacity` (`_SHOWING`) writes the one it has."""
+        if _stepping_now():
+            if not _SHOWING:
+                CALL.get().says_fill(self, filled)
+        elif self._unfilled == filled:
+            self._unfilled = not filled
+
+    def _stroked(self) -> bool:
+        return not _is_zero(authored(self.node, "stroke_width")[0])
+
     # -- setters ---------------------------------------------------------------------------
     def set_fill(self, color=None, opacity=None, family: bool = True):
+        """The colour and the opacity of the fill. An opacity above 0 gives a fill to what has none, and 0
+        takes the fill of a shape that has a stroke."""
         _guard_family(self, family)
         if family:
             for s in self._submobjects:
                 s.set_fill(color, opacity, family)
         if color is not None:
             self._set_paint("fill_color", color)
-        if opacity is not None:
+        if opacity is not None and (not _SHOWING or self._fills()):
             self._set_paint("fill_opacity", opacity)
+            filled = _SHOWING or not _is_zero(_one_value(opacity, "fill_opacity"))
+            if not _FADING and (filled or isinstance(self.node, _Path2D)):
+                self._say_fill(filled)
         return self
 
     def set_stroke(self, color=None, width=None, opacity=None, background: bool = False, family: bool = True):
@@ -294,6 +346,8 @@ class StyleMixin:
         if family and self._submobjects and isinstance(vmobject, StyleMixin):
             vmobject._prepare_family_paint()
         self.set_style(**vmobject.get_style(), family=False)
+        if isinstance(vmobject, StyleMixin) and vmobject._paints() and isinstance(self.node, _Path2D):
+            self._say_fill(vmobject._fills())  # what the other hides, this one hides
         if family:
             submobs1, submobs2 = self._submobjects, vmobject._submobjects
             if len(submobs1) == 0:
@@ -311,16 +365,32 @@ class StyleMixin:
         return self
 
     def set_opacity(self, opacity, family: bool = True):
+        """The opacity of its fill and its stroke. A plain shape or curve without a fill stays without one
+        (`set_fill(opacity=...)` fills it). `set_opacity(0)` hides, and `set_opacity(1)` shows again."""
+        global _SHOWING
+
         _guard_family(self, family)
-        self.set_fill(opacity=opacity, family=family)
+        outer, _SHOWING = _SHOWING, True
+        try:
+            self.set_fill(opacity=opacity, family=family)
+        finally:
+            _SHOWING = outer
         self.set_stroke(opacity=opacity, family=family)
         self.set_stroke(opacity=opacity, family=family, background=True)
         return self
 
     def fade(self, darkness: float = 0.5, family: bool = True):
+        global _FADING
+
         _guard_family(self, family)
         factor = 1.0 - darkness
-        self.set_fill(opacity=factor * self.get_fill_opacity(), family=False)
+        if self._unfilled and self._fills() and not _stepping_now():
+            self._unfilled = False  # known by its opacity, which this may take to 0
+        outer, _FADING = _FADING, True
+        try:
+            self.set_fill(opacity=factor * self.get_fill_opacity(), family=False)
+        finally:
+            _FADING = outer
         self.set_stroke(opacity=factor * self.get_stroke_opacity(), family=False)
         self.set_background_stroke(opacity=factor * self.get_stroke_opacity(background=True), family=False)
         if family:

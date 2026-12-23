@@ -212,9 +212,10 @@ def test_the_composed_registration_matches_its_goldens():
     golden = json.loads((HERE / "goldens/v10_composed.json").read_text())
     assert golden["manim"] == "0.20.1" and golden["fps"] == registry.FPS == 30
     cases = {c["scene"]: c for c in golden["cases"]}
-    assert set(cases) == set(registry.BY_NAME) and len(registry.SCENES) == 46
+    # the file keeps the bytes it was registered with, three cases of Manim's frame clock among them
+    assert set(cases) > set(registry.BY_NAME) and len(registry.SCENES) == 46
     assert [s["use"] for s in registry.SCENES] == sorted((s["use"] for s in registry.SCENES), reverse=True)
-    for s in registry.ALL:
+    for s in registry.SCENES:
         c = cases[s["scene"]]
         n = s["frames"]["count"]
         frames = list(range(n)) if s["frames"]["registered"] == "all" else s["frames"]["registered"]
@@ -223,42 +224,6 @@ def test_the_composed_registration_matches_its_goldens():
         assert all(len(f) == len(s["quantities"]) for f in c["geometry"])
         assert any(v is not None for f in c["geometry"] for v in f)
         assert s["rows"] and s["needs"]
-        assert ("plays" in c) == (s in registry.CLOCK_SCENES)
-
-
-def test_manims_frame_clock_in_the_goldens():
-    """What `frame_clock="manim"` has to reproduce, read from the pinned release's goldens:
-    its two frame counts, progress over an animation's own run time, the end state first
-    shown on the next play's first frame, and a zero step on the first frame of each play."""
-    golden = json.loads((HERE / "goldens/v10_composed.json").read_text())
-    cases = {c["scene"]: c for c in golden["cases"]}
-    for s in registry.CLOCK_SCENES:
-        c = cases[s["scene"]]
-        assert c["clock"] == s["clock"] == "manim" and c["plays"] == s["plays"] and sum(s["plays"]) == c["frames"]
-
-    def xs(scene, quantity):
-        return [f[quantity]["x"] for f in cases[scene]["geometry"]]
-
-    # 0.52 s: 16 frames for a play and for a wait that steps an updater, 15 for a wait that steps none.
-    assert cases["FractionalPlayAndWaits"]["plays"][:3] == [16, 15, 16]
-    red, green, blue = (xs("FractionalPlayAndWaits", q) for q in range(3))
-    assert red[15] < -1.0 and red[16] == pytest.approx(-1.0, abs=1e-9)  # the end is first shown by the next wait
-    assert green[31:47] == pytest.approx([-5 + 3 * k / 30 for k in range(16)], abs=1e-9)  # 15 steps in 16 frames
-    # 1.37 s at a linear rate: 42 frames, progress (k / 30) / 1.37, and the end on the frame after.
-    assert blue[47:89] == pytest.approx([-4.5 + 6 * (k / 30) / 1.37 for k in range(42)], abs=1e-9)
-    assert blue[88] < 1.5 and blue[89] == pytest.approx(1.5, abs=1e-9)
-
-    # A member shorter than its play ends between frames 15 and 16 and holds; the longest ends after the last.
-    red, green = xs("ShortMemberInAPlay", 0), xs("ShortMemberInAPlay", 1)
-    assert red[15] < -1.0 and red[16:39] == pytest.approx([-1.0] * 23, abs=1e-9)
-    assert green[38] < 1.0 and green[39] == pytest.approx(1.0, abs=1e-9)
-
-    # Five plays and waits: on frame k of the play of index i, a stepped value has taken k - i steps of 1/30 s.
-    red, green = xs("TimeStepAcrossPlays", 0), xs("TimeStepAcrossPlays", 1)
-    plays = cases["TimeStepAcrossPlays"]["plays"]
-    steps = [k - index for index in range(len(plays)) for k in range(sum(plays[:index]), sum(plays[:index + 1]))]
-    assert green == pytest.approx([-5 + 2 * n / 30 for n in steps], abs=1e-9)
-    assert red == pytest.approx(green, abs=1e-9)
 
 
 def test_a_rate_function_is_read_through_the_coordinate_it_animates():

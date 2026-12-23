@@ -51,28 +51,6 @@ def row(receiver: str, name: str) -> Row:
     raise KeyError(f"no idiom row for {name!r} at {receiver!r}")
 
 
-# Temporary recipes for fixtures already using the historical clock. The normal
-# coverage table must not tell a new scene to opt out of solving its cues.
-_HISTORICAL = {
-    "wait_until": "for a measured wait of F frames use `Wait((F - 0.5) / fps, frozen_frame=False)`",
-    "pause": "for a pause of d seconds use `Wait(d, frozen_frame=True)`",
-    "renderer": (
-        "skip zero-length plays and waits. Count each positive duration raised to one frame "
-        "(`1 / fps`) where it is shorter, as Manim's `validate_run_time` raises it: add "
-        "`len(np.arange(0, run_time, 1 / fps)) / fps` for each play, and `int(d / (1 / fps)) / fps` for a static "
-        "`Wait(d)`, which is one with `frozen_frame=True`, or with no `frozen_frame` while no mobject of the scene "
-        "has a time-based updater (one that takes `dt`) and nothing stops it early; any other wait counts as a play "
-        "(`frozen_frame=False` included)"),
-}
-
-
-def scene_row(scene, r: Row) -> Row:
-    name = "renderer" if r.name == "time" else r.name
-    if name in _HISTORICAL and getattr(scene, "frame_clock", None) == "manim":
-        return r._replace(form=_HISTORICAL[name])
-    return r
-
-
 def _written(r: Row) -> str:
     if r.receiver == "top":
         return f"`{r.name}`"
@@ -100,6 +78,27 @@ def idiom(receiver: str, name: str) -> None:
     raise_idiom(row(receiver, name))
 
 
+# -- arguments that are gone -------------------------------------------------------------
+_GONE = {  # each argument: why it is gone, and what to write
+    "frame_clock": ("a scene has one timeline, and plays at its own times", "Leave frame_clock out."),
+    "frozen_frame": ("a wait lets its time pass, and what follows a value goes on following it",
+                     "Leave frozen_frame out; to hold a thing still, hold the value it follows."),
+}
+
+
+class ArgumentGone(DiagnosticError, TypeError):
+    """An argument the SDK once took: a TypeError too, as for any keyword that is not there."""
+
+
+def refuse_arguments(name: str, given: dict) -> None:
+    """Refuses `name(**given)`: keywords `name` does not take, and what to write for one that is gone."""
+    for k in given:
+        if k not in _GONE:
+            raise TypeError(f"{name}() got an unexpected keyword argument {k!r}")
+        why, fix = _GONE[k]
+        raise ArgumentGone("MANIM_IDIOM", f"`{name}({k}=...)` is gone: {why}.", *call_site(), fix=fix)
+
+
 # -- methods and attributes of a receiver ------------------------------------------------
 def install(cls: type, receiver: str) -> None:
     """Gives `cls` a `__getattr__` that diagnoses `receiver`'s rows once normal lookup has
@@ -111,7 +110,7 @@ def install(cls: type, receiver: str) -> None:
     def __getattr__(self, name: str):
         r = rows.get(name)
         if r is not None:
-            raise_idiom(scene_row(self, r) if receiver == "Scene" else r, IdiomError)
+            raise_idiom(r, IdiomError)
         if inherited is not None:
             return inherited(self, name)
         raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}", name=name, obj=self)

@@ -8,9 +8,10 @@ long scene it takes 20 to 21 s, and 10 after an edit.
 
 [`film.py`](film.py) puts eleven of the library's 2D shots into one
 narrated scene, one after another: 20,271 frames at 30 fps, 11.3
-minutes, eleven source projects. Each shot is built by its own script,
-unchanged. The film counts its clock and anchors from its start and
-takes everything off screen at its end. The repository's two locked
+minutes, eleven source projects. The records name six of them, the
+library's [native cuts](library/native-cuts.md), with `_native` appended.
+Each shot is built by its own script, unchanged. The film counts its clock
+and anchors from its start and takes everything off screen at its end. The repository's two locked
 takes are spoken over and over, inside the shots. Nothing is synthesized.
 
 **Ten of the shots show the same in the film as alone, at every frame**
@@ -134,7 +135,7 @@ objects that aren't on screen out of a frame.
 - **With *presence* about 0.10 ms a frame is left** (0.07 to 0.18 by
   shot), and it still grows with the film: 0.01 ms with two shots, 0.05
   with four or eight, 0.10 with eleven. The cheapest shots show it most
-  (`tangent_native`: 0.007 → 0.101 ms).
+  (`tangent`: 0.007 → 0.101 ms).
 - **Before *presence* the new renderer joined none of the film's
   repeats,** since a clock reader anywhere counted the whole film as
   changing. With it, the renderer draws 14,827 of the 20,271 frames,
