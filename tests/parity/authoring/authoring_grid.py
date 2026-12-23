@@ -245,6 +245,7 @@ def _build(runner, out: Path, scene, tag: str, pld_ir: str, floor: int = 0,
 
 
 PIXELS = (960, 540)  # the CPU render `drawn_alike` compares at
+FORMULA = ("kernel", "outputs", "params", "leaf_count")  # a snapshot's KernelGeometry but its grid
 SHIFT = 0.1  # a channel apart by more than this is a different drawing: a shift of about a tenth of a pixel
 
 
@@ -253,10 +254,16 @@ def drawn_alike(pld_ir: str, a: dict, b: dict) -> str | None:
     are equal, else "pixels" when both frames rendered on the CPU (`pld-overlay-pdl`, then
     `pld-tier0`) agree channel by channel within SHIFT, since one picture can be drawn as different
     draws (a whole's path, or its glyphs' paths, each in its own units); None when they differ.
+    The CPU draws no 3D: a frame with a surface is compared by its draws, all but the formula of a
+    surface that was revealed, which reads the shares it is drawn between
+    (python/palladion/three_d/tests/test_solids.py holds that the whole of it is the surface).
     _Uncompared when the pixels cannot be had (no tools, a tool that fails or overruns, an image
     not of the expected size): that is no observation of the cell."""
     if a["picture"] == b["picture"]:
         return "structure"
+    frames = [json.loads(p["picture"]) for p in (a, b)]
+    if any(_formulas_out(f) for f in frames):
+        return "structure" if frames[0] == frames[1] else None
     exe = Path(pld_ir).resolve()  # a build tree's cpp/ir/pld-ir has its tools in bin/; an installed one, beside it
     places = [exe.parent] + ([exe.parents[2] / "bin"] if len(exe.parents) > 2 else []) + \
              [HERE.parents[2] / "build" / "release" / "bin"]
@@ -284,6 +291,18 @@ def drawn_alike(pld_ir: str, a: dict, b: dict) -> str | None:
         raise _Uncompared(f"{type(e).__name__}: {e}") from e
     x, y = memoryview(images[0]).cast("f"), memoryview(images[1]).cast("f")
     return "pixels" if all(abs(u - v) <= SHIFT for u, v in zip(x, y)) else None
+
+
+def _formulas_out(frame) -> int:
+    """Leaves out of a `picture` what computes the points of each surface given as a formula; how many."""
+    found = 0
+    for v in frame.values() if isinstance(frame, dict) else frame if isinstance(frame, list) else ():
+        found += _formulas_out(v)
+    if isinstance(frame, dict) and "u_samples" in frame:
+        for name in FORMULA:
+            frame.pop(name, None)
+        found += 1
+    return found
 
 
 class _Uncompared(Exception):
