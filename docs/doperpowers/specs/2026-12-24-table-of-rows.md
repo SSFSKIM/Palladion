@@ -97,7 +97,7 @@ In `expr.fbs`: `ExprOp.Column = 41`: `index` names the ColumnRead. Without `a` i
 
 **What is not finite** in constants and samples is refused. A copy whose place, turn or size comes out so from a formula is not drawn.
 
-**Keys.** A frame's key covers what its rows are made of: constants by their resources, samples by the values of k and k + 1 and the share between them, never by the resource that holds them, so that an edit to one sample changes the keys of its neighbours' frames alone; or by the one sample where nothing is mixed, so that a simulation that is over stands still, formulas by their graph and what they read. It never covers which copies are in view. A film in which nothing of a table changes draws it as one still thing.
+**Keys.** A frame's key covers what its rows are made of: constants by their resources, samples by the values of k and k + 1 and the share between them, and of a column with a `rate` also by the rate's values at both and the seconds from one sample to the next; never by the resource that holds them, so that an edit to one sample changes the keys of its neighbours' frames alone; or by the one sample where nothing is mixed, so that a simulation that is over stands still, formulas by their graph and what they read. It never covers which copies are in view. A film in which nothing of a table changes draws it as one still thing.
 
 ## Who uses it
 
