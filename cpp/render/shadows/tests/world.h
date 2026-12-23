@@ -64,6 +64,7 @@ struct Ask {
   U step = 0;
   bool whole = false;
   Rays rays = kRays[0];
+  bool kept = false;  // compare by what the first node asked with, as another kernel's rays would
 };
 
 inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
@@ -93,7 +94,7 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
   i.forms = {"check.seen", "", {{view3d::kSurfacesForm}, {rays::kSceneForm}, {kLampSharesForm}}};
   i.exec.modules = {check::check(), check::check_glass()};
   i.exec.pipelines = {gpu::ComputePipelineDesc{i.exec.modules[0], "csCheck", "check"}, gpu::ComputePipelineDesc{i.exec.modules[1], "csCheck", "check.glass"}};
-  i.exec.plan = [](std::span<const NodeShape> n, const PlanContext&) {
+  i.exec.plan = [ask](std::span<const NodeShape> n, const PlanContext&) {
     using enum gpu::Access;
     constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy;
     Fragment f;
@@ -105,6 +106,7 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
     for (U k = 0; k < 4; ++k) p.uses.push_back({SlotRef::input(0, 0, k), Read, cs});
     for (U e = 0; e < n[0].inputs[2].size(); ++e)
       for (U k = 0; k < 2; ++k) p.uses.push_back({SlotRef::input(2, std::int32_t(e), k), Read, cs});
+    if (ask->kept) p.uses.push_back({SlotRef::input(2, 0, view3d::LampSharesAsked), Read, cs});
     q.name = "back", q.kind = gpu::PassKind::Copy;
     q.uses = {{SlotRef::own(2), Read, copy}, {SlotRef::output(), Write, copy}};
     f.passes = {p, q};
@@ -158,11 +160,12 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
     CheckPush p{};
     p.k = e->handle(in(view3d::SurfacesK)), p.s = e->handle(in(view3d::SurfacesS)), p.more = e->handle(in(view3d::SurfacesMore));
     p.others = e->address(in(view3d::SurfacesRest));
-    for (std::size_t j = 0; 9 + 2 * j < c.uses.size(); ++j) p.first[j] = e->handle(c.uses[9 + 2 * j][0]), p.rest[j] = e->address(c.uses[10 + 2 * j][0]);
+    for (std::size_t j = 0; 10 + 2 * j < c.uses.size(); ++j) p.first[j] = e->handle(c.uses[9 + 2 * j][0]), p.rest[j] = e->address(c.uses[10 + 2 * j][0]);
     // By the place among those that cast, which the kernel counts by.
     for (U j = 0; j < casting_lamps(*d.scene3).size(); ++j) p.where |= (j + 1) << 4 * j;
     p.room = ~0u;
     p.frame = e->address(c.uses[0][0]), p.looks = e->address(c.uses[1][0]), p.seen = e->address(c.uses[2][0]), p.scene = e->handle(c.uses[3][0]), p.glass = e->handle(c.uses[4][0]);
+    if (ask->kept) p.frame = e->address(c.uses.back()[0]);
     if (ask->read)
       for (; p.row < c.height; p.row += ask->exact ? kBand : c.height)
         e->dispatch(c.pipelines[lets_through(*d.scene3).empty() ? 0 : 1], &p, sizeof p, (c.width + 7) / 8, ((ask->exact ? kBand : c.height) + 7) / 8);
@@ -237,7 +240,7 @@ struct World {
     std::vector<Input> asked;
     for (const auto& c : casters) scenes.push_back(rays::add_scene(b, *c)), asked.push_back(Input::of(scenes.back()));
     std::vector<Input> shares;
-    for (const NodeRef n : add_shares(b, *desc, surfaces, scenes, ask->step, ask->whole)) shares.push_back(Input::of(n));
+    for (const NodeRef n : add_shares(b, *desc, surfaces, scenes, ask->step, ask->whole, ask->kept)) shares.push_back(Input::of(n));
     b.picture(b.add(kCheck, {Value::u32(0)}, {{Input::of(surfaces)}, asked, shares}));
     auto built = b.build();
     ASSERT_TRUE(built.graph) << built.errors.at(0).to_string();
