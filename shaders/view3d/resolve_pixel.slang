@@ -108,15 +108,10 @@ void cardsOver(int2 p, inout uint4 words[4]) {
         words[s] = uint4(packHalf2(o.r, o.g), packHalf2(o.b, left[s] * ow.w), packHalf2(r.r, r.g), packHalf2(r.b, 0.0));
     }
 }
-// Where the pixel has a list: the cards join it. How many links they add. The nodes are taken at once: with an atomic for
-// each inside the loop, ahead of the group's barrier, an L4 stops for good in about one frame of a hundred.
-void debugAdd(uint i, uint v) { InterlockedAdd(((uint*)gRes.report)[26u + i], v); }
-void debugMax(uint i, uint v) { InterlockedMax(((uint*)gRes.report)[26u + i], v); }
+// Where the pixel has a list: the cards join it. How many links they add. The nodes are taken at once; their counter lies
+// before the report, and a negative step from a pointer reached other memory on an L4, so its address is counted in 64 bits.
 uint cardsJoin(int2 p, uint pixel) {
     CardWalk walk = CardWalk(p);
-    debugAdd(0u, 1u);
-    if (walk.bits != 0u) debugAdd(1u, 1u);
-    debugMax(2u, walk.words);
     if ((walk.cards[0].pad & 2u) != 0u) return 0u;
     uint links = 0u, base = 0u;
     [ForceUnroll] for (uint pass = 0u; pass < 2u; ++pass) {
@@ -140,15 +135,18 @@ uint cardsJoin(int2 p, uint pixel) {
             }
         if (pass == 0u) {
             if (k == 0u) return 0u;
+<<<<<<< ours
             debugAdd(3u, 1u), debugMax(4u, k);
             base = bumpTakeGuarded((BumpCounter*)(uint64_t(gRes.report) - 16ull), 8u * k);
+=======
+            base = bumpTakeGuarded((BumpCounter*)((uint*)gRes.report - 4), 8u * k);
+>>>>>>> theirs
             if (bumpRefused(base)) return 0u;
             walk.loadOpaque(p);
         } else {
             links = k;
         }
     }
-    debugAdd(5u, 1u);
     gRes.heads[pixel] = base / 8u + links;
     return links;
 }
