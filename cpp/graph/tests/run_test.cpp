@@ -1062,6 +1062,33 @@ TEST(Runs, AProductPublishedInMidRunIsWrittenByRowsInItsProducersUnitAndReadWhol
     run.release();
   }
   {
+    // Hosted, the same two runs in one unit: neither goes through the product, whose reader still reads it whole.
+    const auto m = make(w, g(), {}, Answer::Publish);
+    ASSERT_TRUE(m->in.instance);
+    m->res->own_unit = [](const ProductRequest&) { return false; };
+    m->in = instantiate(m->ctx);
+    ASSERT_TRUE(m->in.instance) << m->in.error;
+    ASSERT_EQ(m->instance().units.size(), 1u);
+    const Unit& u = frame_unit(*m);
+    ASSERT_EQ(u.runs.size(), 2u) << m->instance().print();
+    for (const RunSite& x : u.runs) {
+      EXPECT_EQ(x.works.size(), 2u);
+      EXPECT_EQ(x.order.size(), 1u);
+    }
+    const std::int64_t s = slot_of(u, "t.tint_shared#");
+    ASSERT_GE(s, 0);
+    EXPECT_TRUE(u.graph.slots[std::size_t(s)].produced);
+    for (std::uint32_t ui = 0; ui < u.graph.uses.size(); ++ui)
+      if (u.graph.uses[ui].slot == std::uint32_t(s) && u.graph.uses[ui].access == gpu::Access::Read) EXPECT_EQ(u.parts[ui].rows, 0u);
+    EXPECT_EQ(rows_hold(u), "");
+    Runner run(*w.td);
+    std::string e;
+    const std::vector<UnitOutcome> out = run.run(m->instance(), m->ctx, &e);
+    ASSERT_FALSE(out.empty()) << e;
+    EXPECT_EQ(all_completed(out), "");
+    run.release();
+  }
+  {
     const auto m = make(w, g(), {}, Answer::Keep);
     ASSERT_TRUE(m->in.instance);
     ASSERT_EQ(m->instance().units.size(), 1u);

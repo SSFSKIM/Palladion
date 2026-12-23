@@ -172,7 +172,9 @@ void defined_arm(const Exec& base);
 
 /// The recycle arm (recycle_arm.cpp): the world extended by register_recycle, its views' main products declared
 /// recyclable with `declare`, its folds reading and stating `reads`, warmed on `base`'s device.
-Exec recycle_exec(const Exec& base, bool declare, std::string* error, RecycleReads reads = RecycleReads::Whole);
+/// With `shared`, the views' products are of a shared kind, which the resolver answers for.
+Exec recycle_exec(const Exec& base, bool declare, std::string* error, RecycleReads reads = RecycleReads::Whole,
+                  bool shared = false);
 /// Called in each judged segment's onSegment hook before the judge, with the attempt (0 the first instance, each retry
 /// the next): where the trace device's test writes the report a view's kernel writes on a GPU (the trace device runs no
 /// kernel). Unset on a GPU.
@@ -188,6 +190,8 @@ struct Recycled {
   std::vector<std::optional<std::uint32_t>> cutoffs;  // per attempt: the frame unit's cutoff
   std::vector<std::uint32_t> joined;                  // per attempt: the frame unit's runs of two or more stages
   std::vector<std::vector<NeededInput>> needed;       // per attempt: the frame unit's
+  std::vector<std::uint32_t> units, segments;         // per attempt: the instance's units, the frame unit's segments
+  std::vector<std::uint32_t> hosted;                  // per attempt: the products the frame unit hosts
   std::vector<std::uint32_t> fills;                   // per attempt: the frame unit's per-lifetime fills
   std::vector<std::uint32_t> view_fills;              // per attempt: of those, the ones of a view's product
 };
@@ -203,6 +207,10 @@ Recycled recycle_run(const Exec& ex, const recycle::Cell& cell, int overflow, co
 /// the two pictures are equal, byte for byte, and a batch cell's equals the same cell's folded a view a pass. With
 /// `force_off` the recycled run's world declares nothing: the arm's negative control, which must fail.
 void recycle_arm(const Exec& base, const RecycleHook& hook = {}, bool force_off = false);
+/// The same cells with every view a shared product the frame's unit hosts (Resolution::own_unit), against the views kept
+/// and staged: one unit of one segment in each attempt, an overflow at either end rejecting every view and retried once,
+/// and, where the device runs kernels, equal pictures.
+void hosted_arm(const Exec& base, const RecycleHook& hook = {});
 /// What is needed of a view (Executable::input_region, RecordContext::needed), over every gpu_subset() and
 /// batch_cells() cell of the class:
 /// views that write nothing outside what they are granted, under a fold that reads a rectangle of each. Its honest

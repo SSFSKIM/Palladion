@@ -102,6 +102,26 @@ def test_a_function_that_bends_a_plane_is_refused_naming_the_morph_to_its_smooth
             np.testing.assert_allclose(b[1], (2 * b[0] + b[3]) / 3, atol=1e-9)
 
 
+def test_a_prepared_plane_bends_as_written_and_ends_on_manims_smoothed_lines() -> None:
+    """`prepare_for_nonlinear_transform` cuts the lines so finely that the map's own handles and
+    Manim's smoothed ones draw the same lines, to less than half a pixel at 1080p."""
+    plane = _plane().prepare_for_nonlinear_transform()
+    _build(ApplyPointwiseFunction(bend, plane), plane)
+    sent, smoothed = (plane.copy() for _ in range(2))
+    for t in (sent, smoothed):
+        VGroup(*t.family_members_with_points()).apply_function(bend)
+    VGroup(*smoothed.family_members_with_points()).make_smooth()
+    for a, b in zip(sent.family_members_with_points(), smoothed.family_members_with_points(), strict=True):
+        np.testing.assert_allclose(np.asarray(a.points, float), np.asarray(b.points, float), atol=0.5 * 8 / 1080)
+
+
+def test_a_plane_not_prepared_is_told_how_to_be() -> None:
+    plane = _plane()
+    with pytest.raises(DiagnosticError, match=r"`mob\.prepare_for_nonlinear_transform\(\)`.*"
+                                              r"`make_smooth_after_applying_functions=False`"):
+        _build(ApplyPointwiseFunction(bend, plane), plane)
+
+
 def test_an_affine_function_carries_a_group_and_one_that_bends_is_refused_by_name() -> None:
     plane = _plane()
     sq, circ = _shapes(plane)

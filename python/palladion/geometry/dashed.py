@@ -377,33 +377,47 @@ class _Dashed:
 def _dashed_source(vmobject):
     """The path `DashedVMobject` dashes: `vmobject` itself, or for a plot (`ParametricFunction`,
     `FunctionGraph`, `ax.plot(...)`, whose node is the engine's curve) the same path as
-    point_from_proportion: sampled chords or a trace's Manim control points, where it stands. A plot whose function or
-    range reads a value that varies has no such points: refused by name."""
-    if isinstance(vmobject, VMobject) or not hasattr(vmobject, "_drawn_path"):
+    point_from_proportion: sampled chords or a trace's Manim control points, where it stands."""
+    if not _is_plot(vmobject):
         return vmobject
-    if vmobject._varies():
-        file, line = call_site()
-        raise DashedSourceRefused(
-            "MANIM_FORM_UNSUPPORTED",
-            f"DashedVMobject({vmobject!r}): Manim cuts its dashes once, from the plot's control points as they are "
-            "when the dashes are made, and this plot's function or range reads a value that varies, so it has no "
-            "points to cut until the frame is drawn. Dash a plot whose function reads numbers: "
-            "`DashedVMobject(ax.plot(lambda x: f(x, v)))`, with `v` the number the value holds where the dashes are "
-            "made (a tracker's `tracker.base` before the timeline)", file, line)
     path = vmobject._drawn_path()
     path.match_style(vmobject, family=False)
     return path
 
 
-class DashedSourceRefused(DiagnosticError, TypeError):
-    """A plot dashed whose points vary (MANIM_FORM_UNSUPPORTED); a TypeError too, as the
-    plot's own read of them is."""
+def _is_plot(vmobject) -> bool:
+    return not isinstance(vmobject, VMobject) and hasattr(vmobject, "_drawn_path")
+
+
+def _dashed_plot(plot, num_dashes: int = 15, dashed_ratio: float = 0.5, dash_offset=0, color=WHITE,
+                 equal_lengths: bool = True, *, key=None, z_index=None, **style):
+    """`plot`, whose function or range reads a value that varies, drawn in dashes: the plot
+    itself, its node given the dash, since it has no one path to cut. The engine lays the
+    `num_dashes` dashes along the curve as it is at each instant, so they spread and close with it
+    (Manim has no such shape: its dashes are cut once). Its paint is the plot's, as the paint of
+    every dashed shape is its source's."""
+    dashed = plot.copy()
+    if key is not None:
+        dashed.node.key = str(key)
+    if z_index is not None:
+        dashed.z_index = z_index
+    dashed.node.dash = Dash(count=max(0, int(num_dashes)), ratio=float(dashed_ratio), equal_lengths=bool(equal_lengths))
+    dashed.node.dash_offset = dash_offset
+    return dashed
 
 
 class DashedVMobject(_Dashed, VMobject):
     """`vmobject`'s path drawn in `num_dashes` dashes, `dashed_ratio` of it dashed. Its
     tips are kept whole as `tip` and `start_tip`, and its other members whole (none with
-    no dashes); each is keyed as its source is under the source's key, else by its role."""
+    no dashes); each is keyed as its source is under the source's key, else by its role.
+
+    A plot whose function or range reads a value that varies comes back as that plot, dashed
+    (`_dashed_plot`): its dashes follow the curve."""
+
+    def __new__(cls, vmobject=None, *args, **kwargs):
+        if _is_plot(vmobject) and vmobject._varies():
+            return _dashed_plot(vmobject, *args, **kwargs)  # not one of `cls`: `__init__` is not run
+        return super().__new__(cls)
 
     @classified(
         expression=("dash_offset",),

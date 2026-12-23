@@ -436,7 +436,8 @@ bool Preparer::run() {
   const PackageResources resources{[&](std::uint32_t r) { return e_.container->resource(r); },
                                    std::uint32_t(e_.container->resources.size()), points ? &*points : nullptr};
   std::vector<NodeFacts> through;  // facts through reads, as validation computed them
-  if (!validate_expressions(pkg, d_, through, &resources) || !check_tracks(pkg, d_) ||
+  std::optional<ReadGraph> graph;  // reads (C3 AD6): the order of evaluation's steps, and what each read reads
+  if (!validate_expressions(pkg, d_, through, &resources, &graph) || !check_tracks(pkg, d_) ||
       !check_sampled_expressions(pkg, resources.count, resources.bytes, d_))
     return false;
   e_.graph = package_graph(pkg, resources);  // from_schema's nodes, indexed as `through` is
@@ -593,9 +594,6 @@ bool Preparer::run() {
       if (e_.box_masked[i] && e_.nodes[i].parent >= 0) e_.box_masked[std::size_t(e_.nodes[i].parent)] = 1;
   }
 
-  // Reads (C3 AD6): the order of evaluation's steps, and what each read reads.
-  auto graph = read_graph(pkg, e_.graph, d_);
-  if (!graph) return false;
   // A property no node sets, tracks or reads has no step: it keeps the blank node's
   // unset value (and so no read waits on it).
   e_.order_of.assign(graph->order.size(), -1);

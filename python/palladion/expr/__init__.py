@@ -567,8 +567,13 @@ def floor_divide(a, b) -> Expr:
     return where(logical_and(abs(q) < 2.0 ** 49, eq(0.0 * b, 0.0)), near, far)
 
 
-def where(cond, if_true, if_false) -> Expr:
-    """`if_true` where `cond` holds, else `if_false` (ExprIR's Select)."""
+def where(cond, if_true, if_false):
+    """`if_true` where `cond` holds, else `if_false` (ExprIR's Select). Of two colours, the colour
+    that follows the choice."""
+    if isinstance(if_true, (str, tuple)) and isinstance(if_false, (str, tuple)):
+        from palladion.theme.colors import LiveColor, color
+
+        return LiveColor(where(cond, t, f) for t, f in zip(color(if_true), color(if_false), strict=True))
     t, f = lift(if_true), lift(if_false)
     if t.type != f.type:
         raise TypeError("where(): both branches must have one type")

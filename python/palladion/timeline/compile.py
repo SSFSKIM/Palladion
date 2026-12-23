@@ -23,8 +23,9 @@ cannot move: its anchor is a time or a cue of a narration placed so, or an item'
 fixed by such pins and fixed lengths, and nothing before the hold in its chain is
 placed by an anchor that can move. Otherwise it is a free wait, so the hold pulls on
 no anchor (the solve trades holds against lengths, and a hold an anchor could shorten
-would move it). In a `Sequential` a pin then follows the item it names and never changes
-that item. In a `Parallel` it can: a pinned sibling that ends later than the group's
+would move it). Whatever fills the time before a pin, no group is held for it: an unpinned
+item starts as soon as what precedes it ends (`group_ends.py`). In a `Sequential` a pin then
+follows the item it names and never changes that item. In a `Parallel` it can: a pinned sibling that ends later than the group's
 named child (the child with the latest preferred end) holds the group's end, and an
 elastic named child stretches to it (C1 FD6's fill rule): the pin lengthens that child,
 even a pin to the child's own start.
@@ -49,8 +50,10 @@ from palladion.ir.schema_fb import ExprOp
 
 from .animation import _STAND_INS, Animation, Change, Hold, Item, Parallel, Sequential, TimePoint, Wait, played
 from .composition import AnimationGroup, Succession, _finish_of, _has_sequence, _reads_live, _written
+from .fixed_points import FixedPoints
 from .replacements import _ACTIVE as _REPLACEMENTS
 from .replacements import Replacements
+from . import group_ends
 from . import late_cues
 from . import mapped
 from . import owners
@@ -303,29 +306,40 @@ class Compiler(PresenceMixin):
 
     def _solve_now(self) -> None:
         """Step 3 of the compile on the default clock: the solve of the timing table as it
-        stands. Where no order depends on it, ask only to check narration
-        timing and leave the on-time compile alone."""
+        stands. Where no order depends on it, ask only to check narration timing and the groups'
+        ends, and leave the on-time compile alone."""
         if self._manim_clock():
             return
         ordering = _needs_solve(self.root_item)
-        if not ordering and not self.word_pins:
+        if not ordering and not self.word_pins and not group_ends.could_hold(self):
             return
+        warn = False
         try:
             if not ordering:
-                if self._ask_solver(self.core.timing_wire) is None and self.for_build:
+                got = self._ask_solver(self.core.timing_wire)
+                if got is not None:
+                    group_ends.settle(self, got)
+                elif self.for_build:
                     raise solve.NoSolverAnswered(solve.why_missing())
                 return
             self.__dict__["_asked_solve"] = True
             got = self._read_solve(self.core.timing_wire)
         except solve.SolveRefused as error:
+            if not ordering and not self.word_pins:  # asked for the groups' ends alone: the build says it
+                self.__dict__.pop("_solve_refused", None)
+                return
             if not self.word_pins or error.code not in ("TIMING_CONFLICT", "GRID_INFEASIBLE"):
                 raise
             late_cues.recover(self, error)
             self.__dict__.pop("_solve_refused", None)
             got = self._read_solve(self.core.timing_wire)
-            if got is not None:
-                late_cues.warn(self, got)
+            warn = True
         if got is not None:
+            settled = group_ends.settle(self, got)
+            if settled is not got:
+                got = self._read_solve(self.core.timing_wire)
+            if warn:
+                late_cues.warn(self, got)
             self.__dict__["_model_solved"] = {k: got.intervals[i] for k, i in self._interval_indices().items()}
         elif self.for_build:
             raise solve.NoSolverAnswered(solve.why_missing())
@@ -2258,8 +2272,9 @@ class Compiler(PresenceMixin):
         # An anchor can name a member in a later branch. Only now do we
         # know which beat edge it follows. A free leaf, unlike an empty
         # sequence, cannot pull a movable handoff earlier to shorten a wait.
+        fixed = FixedPoints(self)
         for item, iv in self._pending_holds:
-            if not self.fixed_anchor(item._at) or self.moved_before(item):
+            if not fixed.anchor(item._at) or fixed.moved_before(item):
                 iv.group = T.LEAF
         for it in self.items:
             if id(it) not in self.intervals:
@@ -2324,57 +2339,8 @@ class Compiler(PresenceMixin):
                              "scene's narrate()")
         return narration
 
-    # Whether a point's time is fixed by pins and fixed lengths alone (so a hold before a
-    # pin to it can stretch what precedes without moving it), and whether the start of a
-    # pinned item's hold is placed by an anchor that can move.
-    def fixed_anchor(self, p, depth: int = 0) -> bool:
-        from palladion.narration.narration import NarrationCue
-
-        if isinstance(p, TimePoint):
-            return self._fixed_start(p.item, depth) if p.which == "start" else self._fixed_end(p.item, depth)
-        if isinstance(p, NarrationCue):
-            return id(p.narration) in self.places and self._fixed_start(p.narration, depth)
-        return True
-
-    def _fixed_start(self, item: Item, depth: int = 0) -> bool:
-        if depth > len(self.items):
-            return False  # a cycle of anchors: the solve reports it
-        item = played(item)
-        if item._at is not None:
-            return self.fixed_anchor(item._at, depth + 1)
-        anchor = self._member_edges.get((id(item), "start"))
-        if anchor is not None:
-            return self.fixed_anchor(anchor, depth + 1)
-        place = self.places.get(id(item))
-        if place is None:
-            return False
-        parent = place.parent
-        if parent is None:
-            return True
-        if isinstance(parent, Succession) and place.index > 0:
-            return self._fixed_end(parent.animations[place.index - 1], depth + 1)
-        if isinstance(parent, Sequential) and place.index > 0:
-            return self._fixed_end(parent.items[place.index - 1], depth + 1)
-        return self._fixed_start(parent, depth + 1)
-
-    def _fixed_end(self, item: Item, depth: int = 0) -> bool:
-        if depth > len(self.items):
-            return False
-        item = played(item)
-        if item._until is not None:
-            return self.fixed_anchor(item._until, depth + 1)
-        anchor = self._member_edges.get((id(item), "end"))
-        if anchor is not None:
-            return self.fixed_anchor(anchor, depth + 1)
-        if isinstance(item, Sequential):
-            return bool(item.items) and self._fixed_end(item.items[-1], depth + 1)
-        if isinstance(item, Parallel):
-            return all(self._fixed_end(c, depth + 1) for c in item.items)
-        if isinstance(item, Succession) and not getattr(item, "_native_beat", False):
-            return bool(item.animations) and self._fixed_end(item.animations[-1], depth + 1)
-        return self._fixed_length(item) and self._fixed_start(item, depth + 1)
-
     def _fixed_length(self, item: Item) -> bool:
+        """Whether `item`'s own length is a whole number of frames nothing changes (`fixed_points`)."""
         from palladion.narration.narration import Narration
 
         if isinstance(item, Narration):
@@ -2387,28 +2353,6 @@ class Compiler(PresenceMixin):
                 return False
             return T.to_flicks(item.length[1]) % self.core.frame == 0
         return False
-
-    def moved_before(self, item: Item) -> bool:
-        """Whether what precedes `item`'s hold in its chain is placed by an anchor that can move."""
-        place = self.places.get(id(item))
-        while place is not None and place.parent is not None:
-            parent = place.parent
-            if isinstance(parent, Sequential):
-                for sib in parent.items[:place.index]:
-                    if self._moved_within(sib):
-                        return True
-            if parent._at is not None and not self.fixed_anchor(parent._at):
-                return True
-            place = self.places.get(id(parent))
-        return False
-
-    def _moved_within(self, item: Item) -> bool:
-        item = played(item)
-        if item._at is not None and not self.fixed_anchor(item._at):
-            return True
-        if item._until is not None and not self.fixed_anchor(item._until):
-            return True
-        return any(self._moved_within(c) for c in getattr(item, "items", ()))
 
     # -- clips ---------------------------------------------------------------------------
     # Expression bindings are live by default. A writer of a bound property

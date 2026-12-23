@@ -1466,7 +1466,7 @@ Region recycle_stated(std::uint32_t step, std::uint32_t width, std::uint32_t hei
   return {r.x + 2, r.y, r.width - 5, r.height - 4};
 }
 
-void register_recycle(Registry& r, bool declare, RecycleReads reads) {
+void register_recycle(Registry& r, bool declare, RecycleReads reads, bool shared) {
   Reg g{r, {}};
   const auto module = rsh::recycle();
   register_engine_forms(r);
@@ -1475,7 +1475,9 @@ void register_recycle(Registry& r, bool declare, RecycleReads reads) {
   // store, whose records are the capacity "store", and the judged report: `demand` where it exceeds the store's records).
   for (const bool cut : {false, true}) {
     const std::string id = cut ? "g.rview.cut" : "g.rview";
-    g.kind(stage6(id, {}, {u32("step"), u32("demand")}));
+    NodeKind k = stage6(id, {}, {u32("step"), u32("demand")});
+    if (shared) k.reuse = Reuse::Shared;
+    g.kind(std::move(k));
     Implementation i;
     i.kind = i.id = id;
     i.forms = {kY10, "", {}};

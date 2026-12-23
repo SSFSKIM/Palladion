@@ -72,9 +72,9 @@ recycle::Cell one_at_a_time(recycle::Cell c) {
 
 }  // namespace
 
-Exec recycle_exec(const Exec& base, bool declare, std::string* error, RecycleReads reads) {
+Exec recycle_exec(const Exec& base, bool declare, std::string* error, RecycleReads reads, bool shared) {
   Registry reg(*(base.registry ? base.registry : world()));
-  register_recycle(reg, declare, reads);
+  register_recycle(reg, declare, reads, shared);
   Exec ex = base;
   ex.registry = reg.freeze();
   ex.pipelines = Pipelines::warm(*ex.registry, *base.device, base.pipelines.get(), error);
@@ -103,6 +103,7 @@ Recycled recycle_run(const Exec& ex, const recycle::Cell& cell, int overflow, co
   if (!lowered.plan) return fail("not lowered: " + lowered.error);
   const Plan& plan = *lowered.plan;
   LocalResolver resolver(dev, dev.derivedBudget());
+  resolver.policy = ex.policy, resolver.own_unit = ex.own_unit;
   CheckFrame frame_data{kRecycleW, kRecycleH};
   InstanceContext ctx;
   ctx.graph = &graph;
@@ -260,6 +261,9 @@ Recycled recycle_run(const Exec& ex, const recycle::Cell& cell, int overflow, co
         for (const RunSite& x : u.runs) joined += x.works.size() > 1;
         out.joined.push_back(joined);
         out.needed.push_back(u.needed);
+        out.units.push_back(std::uint32_t(I.units.size()));
+        out.segments.push_back(std::uint32_t(u.graph.segments.size()));
+        out.hosted.push_back(std::uint32_t(u.products.size()));
         std::uint32_t fills = 0, of_views = 0;
         for (std::size_t p = 0; p < u.passes.size(); ++p) {
           if (u.passes[p].kind != PassSite::Kind::LifetimeFill) continue;
@@ -345,6 +349,36 @@ void recycle_arm(const Exec& base, const RecycleHook& hook, bool force_off) {
     ASSERT_EQ(c.error, "") << where << ", folded a view a pass";
     EXPECT_TRUE(b.picture == c.picture) << where << ": the picture differs from the fold's of a view a pass in "
                                         << differing(b.picture, c.picture) << " words";
+  }
+  EXPECT_GT(ran, 0u) << "no cell of class " << gpu::className(base.device->deviceClass());
+}
+
+void hosted_arm(const Exec& base, const RecycleHook& hook) {
+  std::string error;
+  const Exec kept = recycle_exec(base, false, &error);
+  ASSERT_TRUE(kept.pipelines) << error;
+  Exec hosted = recycle_exec(base, true, &error, RecycleReads::Whole, true);
+  ASSERT_TRUE(hosted.pipelines) << error;
+  hosted.own_unit = [](const ProductRequest&) { return false; };
+  std::uint32_t ran = 0;
+  std::vector<recycle::GpuCase> cells = recycle::gpu_subset();
+  for (const recycle::GpuCase& g : recycle::batch_cells()) cells.push_back(g);
+  for (const recycle::GpuCase& g : cells) {
+    if (g.cell.cls != base.device->deviceClass()) continue;
+    ++ran;
+    const std::string where = g.cell.name() + " overflow " + std::to_string(g.overflow);
+    const Recycled a = recycle_run(hosted, g.cell, g.overflow, hook), b = recycle_run(kept, g.cell, g.overflow, hook);
+    ASSERT_EQ(a.error, "") << where << ", hosted";
+    ASSERT_EQ(b.error, "") << where << ", kept";
+    const std::size_t attempts = g.overflow < 0 ? 1 : 2;
+    EXPECT_EQ(a.units, std::vector<std::uint32_t>(attempts, 1)) << where;
+    EXPECT_EQ(a.segments, std::vector<std::uint32_t>(attempts, 1)) << where;
+    EXPECT_EQ(a.hosted, std::vector<std::uint32_t>(attempts, g.cell.steps)) << where;
+    EXPECT_EQ(b.hosted, std::vector<std::uint32_t>(attempts, 0)) << where;
+    for (const Recycling& r : a.recycling) EXPECT_EQ(r.views, 0u) << where << ": a published view was recycled";
+    ASSERT_EQ(a.picture.size(), std::size_t(kRecycleW) * kRecycleH * 16) << where;
+    ASSERT_EQ(b.picture.size(), a.picture.size()) << where;
+    if (base.kernels) EXPECT_EQ(differing(a.picture, b.picture), 0u) << where << ": hosted differs from kept";
   }
   EXPECT_GT(ran, 0u) << "no cell of class " << gpu::className(base.device->deviceClass());
 }

@@ -4,6 +4,7 @@ import pytest
 
 import palladion as P
 from palladion.ir import schema_fb as fb
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import using_measure_provider
 from palladion.morph import Transform
 from palladion.timeline.tests.wiremodel import Model
@@ -99,7 +100,29 @@ def test_a_plot_that_follows_a_tracker_is_refused_as_a_source_and_the_named_form
             s.add(ax, a)
             return s.to_wire()
 
-    with pytest.raises(NotImplementedError, match=r"Transform at .*: g, of its source <ParametricFunction key='g'>, "
+    with pytest.raises(NotImplementedError, match=r"MANIM_FORM_UNSUPPORTED: Transform: g, of its source <ParametricFunction key='g'>, "
                                                   r"follows something \(its function: .*Write ReplacementTransform\(a, b\)"):
         scene(Transform)
     assert scene(P.ReplacementTransform)
+
+
+@pytest.mark.parametrize("follows", ["source", "target", "both"])
+def test_a_label_that_follows_is_refused_at_the_line_and_the_named_form_builds(follows):
+    """Of `TransformMatchingTex` too: `ReplacementTransform` ends with the target itself on
+    screen, which follows from there on."""
+    from palladion.tex.tests.conftest import FakeStructures
+
+    def scene(cls):
+        dot, a, b = P.Dot(key="dot"), P.MathTex("x", "=", "1", key="a"), P.MathTex("x", "=", "2", key="b")
+        for name, label in (("source", a), ("target", b)):
+            if follows in (name, "both"):
+                label.always.next_to(dot, P.UP)
+        s = _scene(dot, cls(a, b), dot.animate.shift(P.RIGHT))
+        s.add(a)
+        return s.to_wire()
+
+    with using_measure_provider(FakeStructures()):
+        with pytest.raises(DiagnosticError, match=r"test_transform_guards.py:\d+: .*follows something.*"
+                                                  r"Write ReplacementTransform\(a, b\)"):
+            scene(P.TransformMatchingTex)
+        assert scene(P.ReplacementTransform)

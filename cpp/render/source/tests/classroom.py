@@ -131,7 +131,7 @@ def main():
     settings = [str(n) for n in (*params, steps)]
     run(args.build / "bin/pld-first-3d", package, out, *settings, args.executor)
     if args.executor == "trace":
-        print("Trace: preparation and unloaded-mesh rejection only; no picture comparison.")
+        print("Trace: preparation, and the refusal of meshes over the budget; no picture comparison.")
         return
 
     reference = None
