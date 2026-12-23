@@ -403,6 +403,9 @@ struct CmdSet {
 class VkList final : public NativeList {
 public:
     VkList(VkBackend& b, const ListContext& ctx);
+    void mark(const char* what);  // trial: PALLADION_MARKS, a timestamp after each piece of work, read as the device stalls
+    VkQueryPool marks = VK_NULL_HANDLE;
+    std::vector<std::string> marked;
     ~VkList() override;
     // Its command set back to the pool, once the device has ended the submission that ran it (VkBackend::complete):
     // its destruction then gives nothing back.
@@ -2049,6 +2052,19 @@ void VkBackend::recordBarrier(VkCommandBuffer cb, const Barrier& br) {
 }
 
 VkList::VkList(VkBackend& backend, const ListContext&) : b(backend) { set = b.takeSet(); }
+static const bool kMarks = std::getenv("PALLADION_MARKS") != nullptr;
+void VkList::mark(const char* what) {
+    if (!kMarks || marked.size() >= 256) return;
+    if (!marks) {
+        VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+        qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
+        qi.queryCount = 256;
+        vkCreateQueryPool(b.dev, &qi, nullptr, &marks);
+        vkResetQueryPool(b.dev, marks, 0, 256);
+    }
+    vkCmdWriteTimestamp2(set.cb, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, marks, uint32_t(marked.size()));
+    marked.push_back(what);
+}
 
 VkList::~VkList() {
     if (!ended) {
@@ -2082,6 +2098,7 @@ void VkList::bind(VkPipe& p, const void* push, uint32_t bytes) {
 
 void VkList::open(const PassOpen& po) {
     barriers(po.lowered);
+    mark(("open pass " + std::to_string(po.pass) + " kind " + std::to_string(int(po.kind))).c_str());
     VkCommandBuffer cb = set.cb;
     switch (po.kind) {
         case PassKind::Compute: break;
@@ -2221,18 +2238,22 @@ void VkList::open(const PassOpen& po) {
 void VkList::dispatch(Pipeline& p, const void* push, uint32_t bytes, uint32_t x, uint32_t y, uint32_t z) {
     bind(static_cast<VkPipe&>(p), push, bytes);
     vkCmdDispatch(set.cb, x, y, z);
+    mark(static_cast<VkPipe&>(p).label().c_str());
 }
 void VkList::dispatchIndirect(Pipeline& p, const void* push, uint32_t bytes, const SlotView& a, uint64_t offset) {
     bind(static_cast<VkPipe&>(p), push, bytes);
     vkCmdDispatchIndirect(set.cb, reinterpret_cast<VkBuffer>(a.buffer), a.offset + offset);
+    mark(static_cast<VkPipe&>(p).label().c_str());
 }
 void VkList::draw(Pipeline& p, const void* push, uint32_t bytes, uint32_t vertices, uint32_t instances) {
     bind(static_cast<VkPipe&>(p), push, bytes);
     vkCmdDraw(set.cb, vertices, instances, 0, 0);
+    mark(static_cast<VkPipe&>(p).label().c_str());
 }
 void VkList::drawIndirect(Pipeline& p, const void* push, uint32_t bytes, const SlotView& a, uint64_t offset) {
     bind(static_cast<VkPipe&>(p), push, bytes);
     vkCmdDrawIndirect(set.cb, reinterpret_cast<VkBuffer>(a.buffer), a.offset + offset, 1, 16);
+    mark(static_cast<VkPipe&>(p).label().c_str());
 }
 // The offset is a multiple of 4 and the indices lie inside the buffer (the core's checks): VUID-vkCmdBindIndexBuffer-
 // offset-08783 and -08784. No vertex offset, first index or first instance; the pipeline has no primitive restart.
@@ -2242,6 +2263,7 @@ void VkList::drawIndexed(Pipeline& p, const void* push, uint32_t bytes, const Sl
     vkCmdBindIndexBuffer(set.cb, reinterpret_cast<VkBuffer>(indices.buffer), indices.offset + offset,
                          VK_INDEX_TYPE_UINT32);
     vkCmdDrawIndexed(set.cb, count, instances, 0, 0, 0);
+    mark(static_cast<VkPipe&>(p).label().c_str());
 }
 
 void VkList::close() {
@@ -2559,7 +2581,25 @@ void VkBackend::watch() {
         ended = std::max<uint64_t>(ended, doneSerial.load());
         char line[1024];
         const auto now = DeliveryWatch::Clock::now();
-        if (watch.observe(delivery, ended, now, line, sizeof line, "vulkan")) stallAbort("%s", line);
+        if (watch.observe(delivery, ended, now, line, sizeof line, "vulkan")) {
+            if (kMarks) {
+                std::lock_guard<std::mutex> g(m);
+                for (const Flight& f : flights) {
+                    std::fprintf(stderr, "submission %llu\n", (unsigned long long)f.serial);
+                    for (const SegmentRec& s : f.rec->segments)
+                        for (const auto& n : s.native) {
+                            if (!n) continue;
+                            auto& vl = static_cast<VkList&>(*n);
+                            for (size_t i = 0; i < vl.marked.size(); ++i) {
+                                uint64_t v[2] = {};
+                                vkGetQueryPoolResults(dev, vl.marks, uint32_t(i), 1, sizeof v, v, sizeof v, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+                                std::fprintf(stderr, "  %s %llu %s\n", v[1] ? "done" : "----", (unsigned long long)(double(v[0]) * tsPeriod / 1000), vl.marked[i].c_str());
+                            }
+                        }
+                }
+            }
+            stallAbort("%s", line);
+        }
         if (lines && watch.periodic(delivery, now, line, sizeof line, "vulkan")) watchdogWrite(line, std::strlen(line));
     }
 }
