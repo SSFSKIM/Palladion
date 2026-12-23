@@ -36,11 +36,11 @@ void csExact(uint3 id : SV_DispatchThreadID) {
                 one.x = u.z - .5, one.y = u.w - .5;
                 ask(Ask::Fresh, false, spot, axes, one, o);
             }
-            a += float4(o.sum.out, o.sum.free), b += float4(o.sum.asked, 0.0);
+            a += float4(o.sum.out, o.sum.free), b += float4(o.sum.asked, o.sum.whole);
         }
         g.work[workAt(p, s.index)] = asuint(a), g.work[betweenAt(p, s.index)] = asuint(b);
         if (first != last) continue;
-        const float4 light = s.lit ? float4(openSky(s.normal.z) * saturate(a.xyz / max(b.xyz, 1e-6)), saturate(a.w / max(b.x + b.y + b.z, 1e-6))) : 0.0;
+        const float4 light = s.lit ? float4(openSky(s.normal.z) * saturate(a.xyz / max(b.xyz, 1e-6)), saturate(a.w / max(b.w, 1e-6))) : 0.0;
         if (s.index == kFirstSurface) setLight(p, light);
         else g.rest[s.index] = packAround(light);
     }

@@ -70,19 +70,21 @@ struct Found {
     float3 out;    // got out, as overhead, horizon and ground take it
     float free;    // the way was free, for a fill
     float3 asked;  // as `out`, were nothing in the way
+    float whole;   // as `free`, the same: the two are shared as far as different things in the way let them, and so apart
     uint goes;     // 0 a surface that shares; else it has asked for itself, and 1 shares on along its row, 2 along its
                    // column, 3 with nobody
 };
 uint4 packFound(Found v) {
     return uint4(f32tof16(v.out.x) | f32tof16(v.out.y) << 16, f32tof16(v.out.z) | f32tof16(v.free) << 16,
-                 f32tof16(v.asked.x) | f32tof16(v.asked.y) << 16, f32tof16(v.asked.z) | v.goes << 16);
+                 f32tof16(v.asked.x) | f32tof16(v.asked.y) << 16, f32tof16(v.asked.z) | uint(saturate(v.whole) * 16383.0 + .5) << 16 | v.goes << 30);
 }
 Found unpackFound(uint4 w) {
     Found o;
     o.out = float3(f16tof32(w.x), f16tof32(w.x >> 16), f16tof32(w.y));
     o.free = f16tof32(w.y >> 16);
     o.asked = float3(f16tof32(w.z), f16tof32(w.z >> 16), f16tof32(w.w));
-    o.goes = w.w >> 16;
+    o.whole = float(w.w >> 16 & 0x3fffu) / 16383.0;
+    o.goes = w.w >> 30;
     return o;
 }
 
@@ -451,7 +453,7 @@ void ask(Ask whose, bool moving, Spot s, float3x3 axes, SkyPoint a, inout Rays o
     const float3 from = s.at + s.across * a.x + s.down * a.y + s.flat * (5e-4 + s.depth * 1e-4);
     const float3 band = bands(way.z);
     const float reach = g.frame->reach;
-    o.sum.asked += band;
+    o.sum.asked += band, o.sum.whole += 1.0;
     if (whose == Ask::Moved && !moving) {
         const Met m = meet(g.moving, from, way);
         if (!m.blocked && m.through >= 1.0) return;
@@ -481,7 +483,7 @@ Rays rayed(Ask whose, bool moving, Spot s, uint first, uint count) {
     Rays o = {};
     for (uint q = 0; q < count; ++q) ask(whose, moving, s, axes, g.frame->point[(first + q) % kPoints], o);
     const float each = whose == Ask::Moved && !moving ? felt(s) : 1.0;
-    o.sum.out *= each / float(count), o.sum.free *= each / float(count), o.sum.asked /= float(count);
+    o.sum.out *= each / float(count), o.sum.free *= each / float(count), o.sum.asked /= float(count), o.sum.whole /= float(count);
     return o;
 }
 
@@ -489,8 +491,7 @@ groupshared float2 groupLow[64], groupHigh[64], groupWide[64], groupMet[64];
 
 // How much of the light gets to it, for the sky and for a fill: what an edge is told by.
 float2 openness(Found v) {
-    const float all = max(v.asked.x + v.asked.y + v.asked.z, 1e-3);
-    return float2(v.out.x + v.out.y + v.out.z, v.free) / all;
+    return float2(v.out.x + v.out.y + v.out.z, v.free) / max(float2(v.asked.x + v.asked.y + v.asked.z, v.whole), 1e-3);
 }
 
 void askTile<let W : Ask>(uint2 tile, uint2 lane, uint at) {
@@ -644,7 +645,7 @@ Found lent(bool all, int2 p, uint index, uint2 key, bool between) {
         const float4 has = productAt(p, index);
         if (has.x >= 0.0) {
             Found o;
-            o.out = has.xyz, o.free = has.w, o.asked = openSky(fromOctahedral(key.y, 14).z), o.goes = 3u;
+            o.out = has.xyz, o.free = has.w, o.asked = openSky(fromOctahedral(key.y, 14).z), o.whole = 1.0, o.goes = 3u;
             return o;
         }
     }
@@ -752,7 +753,7 @@ void gather(bool all, bool down, uint group, uint2 lane) {
             const Reach r = reachOf(wide, down ? side.y : side.x);
             const int far = any(r.nine > 0.0) ? 4 : any(r.five > 0.0) ? 2 : 1;
             float3 out = kept.out * 2.0, asked = kept.asked * 2.0;
-            float free = kept.free * 2.0;
+            float2 free = float2(kept.free, kept.whole) * 2.0;
             float2 sum = 2.0;
             for (int t = -far; t <= far; ++t) {
                 const int2 q = p + way * t;
@@ -762,10 +763,10 @@ void gather(bool all, bool down, uint group, uint2 lane) {
                 if (!matching(m, q, near, w)) continue;
                 const float2 f = w * weightAt(r, abs(t));
                 const Found v = lent(all, q, near, keyOf(q, near), down);
-                out += v.out * f.x, asked += v.asked * f.x, free += v.free * f.y;
+                out += v.out * f.x, asked += v.asked * f.x, free += float2(v.free, v.whole) * f.y;
                 sum += f;
             }
-            kept.out = out / sum.x, kept.asked = asked / sum.x, kept.free = free / sum.y;
+            kept.out = out / sum.x, kept.asked = asked / sum.x, kept.free = free.x / sum.y, kept.whole = free.y / sum.y;
         }
         g.work[down ? workAt(p, index) : betweenAt(p, index)] = packFound(kept);
     }
@@ -792,7 +793,7 @@ float4 settled(Found v, float up) {
     const float all = v.asked.x + v.asked.y + v.asked.z, out = v.out.x + v.out.y + v.out.z;
     if (all <= 0.0) return 0.0;
     const float k = 1.0 / 64.0;
-    return float4(openSky(up) * saturate((v.out + k * out) / (v.asked + k * all)), saturate(v.free / all));
+    return float4(openSky(up) * saturate((v.out + k * out) / (v.asked + k * all)), saturate(v.free / max(v.whole, 1e-3)));
 }
 void settle(bool all, uint2 id) {
     if (any(id >= size())) return;
