@@ -48,11 +48,11 @@ std::optional<LayerPlace> layer_place(const std::array<double, 4>& box, std::arr
   return p;
 }
 
-std::vector<std::array<int32_t, 2>> layer_parts(const std::array<double, 4>& box, std::array<float, 2> cells) {
+std::vector<std::array<int32_t, 2>> layer_parts(const std::array<double, 4>& box, std::array<float, 2> cells, const PartRange& in) {
   const Tiles t = tiles_of(box, cells);
   std::vector<std::array<int32_t, 2>> out;
-  for (int64_t y = below(t.y0, LAYER_PART); y * LAYER_PART < t.y1; ++y)
-    for (int64_t x = below(t.x0, LAYER_PART); x * LAYER_PART < t.x1; ++x) out.push_back({int32_t(x), int32_t(y)});
+  for (int64_t y = std::max(below(t.y0, LAYER_PART), in[1]); y * LAYER_PART < t.y1 && y <= in[3]; ++y)
+    for (int64_t x = std::max(below(t.x0, LAYER_PART), in[0]); x * LAYER_PART < t.x1 && x <= in[2]; ++x) out.push_back({int32_t(x), int32_t(y)});
   return out;
 }
 
@@ -164,7 +164,7 @@ LayerCells::~LayerCells() = default;
 
 std::optional<std::array<double, 4>> LayerCells::box(const scene::PictureContent& content, const CpuResources& resources) {
   constexpr size_t kMost = 4096;
-  const auto keep = [&](const Impl::Box& box) {
+  const auto keep = [&](Impl::Box box) {  // a copy: what it was found in may go here
     if (impl_->boxes.size() >= kMost) impl_->before = std::exchange(impl_->boxes, {});
     impl_->boxes.insert_or_assign(content.hash, box);
     return box;
@@ -226,16 +226,18 @@ std::shared_ptr<const LayerView> StepLayers::lay(const std::shared_ptr<const sce
   const Box seen = mapped(to_cells, {0, 0, double(width), double(height)});
   constexpr double kPart = LAYER_TILE * LAYER_PART;
   // The parts that a pixel's middle can lie in and that show anything.
-  std::array<int64_t, 4> range{INT64_MAX, INT64_MAX, INT64_MIN, INT64_MIN};
+  PartRange range{INT64_MAX, INT64_MAX, INT64_MIN, INT64_MIN};
   if (!std::ranges::all_of(seen, [](double v) { return std::fabs(v) < 0x1p40; })) return nullptr;
-  const std::array<int64_t, 4> in{int64_t(std::floor(seen[0] / kPart)), int64_t(std::floor(seen[1] / kPart)), int64_t(std::floor(seen[2] / kPart)), int64_t(std::floor(seen[3] / kPart))};
+  const PartRange in{int64_t(std::floor(seen[0] / kPart)), int64_t(std::floor(seen[1] / kPart)), int64_t(std::floor(seen[2] / kPart)), int64_t(std::floor(seen[3] / kPart))};
   std::vector<std::array<int32_t, 2>> shown;
+  const Box at = widened(mapped(m, *box), 2, 2);
+  const std::array<int, 4> reach{int(std::clamp(std::floor(at[0]), 0., double(width))), int(std::clamp(std::floor(at[1]), 0., double(height))),
+                                 int(std::clamp(std::ceil(at[2]), 0., double(width))), int(std::clamp(std::ceil(at[3]), 0., double(height)))};
   try {
-    shown = layer_parts(*box, k);
+    if (reach[0] < reach[2] && reach[1] < reach[3]) shown = layer_parts(*box, k, in);
   } catch (const std::invalid_argument&) {
     return nullptr;  // past its grid: only what the frame shows of it is drawn
   }
-  std::erase_if(shown, [&](const auto& p) { return p[0] < in[0] || p[1] < in[1] || p[0] > in[2] || p[1] > in[3]; });
   for (const auto& p : shown)
     range = {std::min<int64_t>(range[0], p[0]), std::min<int64_t>(range[1], p[1]), std::max<int64_t>(range[2], p[0]), std::max<int64_t>(range[3], p[1])};
   const uint32_t across = shown.empty() ? 0 : uint32_t(range[2] - range[0] + 1), down = shown.empty() ? 0 : uint32_t(range[3] - range[1] + 1);
@@ -260,13 +262,11 @@ std::shared_ptr<const LayerView> StepLayers::lay(const std::shared_ptr<const sce
       put(LAYER_TURN + i, t[i]), put(LAYER_TURN + 2 + i, t[i + 2]);
       put(LAYER_FROM + i, .5 * (t[i] + t[i + 2]) + t[i + 4] - double(range[i]) * kPart);
     }
-    const double c = t[0] / r[0], n = t[1] / r[0], reach = (.5 * r[0] + 1.5) * (std::fabs(c) + std::fabs(n));
+    const double c = t[0] / r[0], n = t[1] / r[0], wide = (.5 * r[0] + 1.5) * (std::fabs(c) + std::fabs(n));
     put(LAYER_WIDE, r[0]), put(LAYER_PER, 1 / r[0]), put(LAYER_AXES, c), put(LAYER_AXES + 1, n);
-    put(LAYER_REACH, turned ? reach : r[1]), put(LAYER_REACH + 1, turned ? reach : 1 / r[1]);
+    put(LAYER_REACH, turned ? wide : r[1]), put(LAYER_REACH + 1, turned ? wide : 1 / r[1]);
     w[LAYER_ACROSS] = across, w[LAYER_ACROSS + 1] = down, w[LAYER_TURNED] = turned;
-    const Box at = widened(mapped(m, *box), 2, 2);
-    view->reach = {int(std::clamp(std::floor(at[0]), 0., double(width))), int(std::clamp(std::floor(at[1]), 0., double(height))),
-                   int(std::clamp(std::ceil(at[2]), 0., double(width))), int(std::clamp(std::ceil(at[3]), 0., double(height)))};
+    view->reach = reach;
     view->words = [cells, content, k, resources, across, x0 = int32_t(range[0]), y0 = int32_t(range[1])](uint32_t part) {
       return cells->words({content->hash, k, x0 + int32_t(part % across), y0 + int32_t(part / across)}, content, resources);
     };

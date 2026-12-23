@@ -175,11 +175,16 @@ The walk has the colour below at hand, so a blend mode on a draw is another line
 
 `screen` and `multiply` could follow, since they too only scale what is below and add to it: *out = colour + pass × below*, each channel by itself. For one value below that is exact. But the resolve pools the scene's samples by the overlay's one alpha and tone-maps the pool once, and a different pass for each channel would need three pools and three tone-maps, or a new rule. So they are refused by name over 3D until the resolve has such a rule. The other modes stay refused there.
 
-### 5. Blurred pictures live in a store, and one node a level fills it **[binding — host time, and `NX6`]**
+### 5. Blurred pictures and images live in the resident store, and the CPU makes them **[binding — host time, and `NX6`]**
 
-- **Each picture, or block of one, is an entry of its own,** named by its content, σ, light and the grid's place, none of which holds the camera. It is not a node's product: a product is keyed whole, so one moving shadow would redraw the fifty beside it.
-- **One node a nesting level draws what the frame lacks,** all its missing pictures together, and they are blurred together. A frame with 50 new shadows adds the same handful of passes as one with a single shadow, and a frame that lacks nothing adds none.
-- **The store is `N3`'s** ("Kept entries (request `D`)" in its plan; it can take `N5`'s kept coverage later, which that child no longer asks for). A frame writes what it makes into one page that never changes afterwards; only pages whose frame ended clean are found; nobody waits for another frame's entry; an entry that finds no room is made for its frame alone, with the same bytes. So a full store never fails a frame, and the loop knows its bound. An entry is bytes, 16 bits a channel, and a block carries the border cells its reader needs.
+*Changed on 2026-12-23, when `B` was built.* The design had one node a nesting level draw and blur the missing pictures on the GPU, into `N3`'s kept entries. Measured, one CPU thread makes all of a target scene's pictures in 41 to 94 ms at 4K (3 to 4 ns a byte), once a shot; threads share that work, and a pan or a push makes none of the kept ones again. So there is no GPU maker, no node and no kept entry.
+
+- **Each picture has a name of its own,** made of all that its cells depend on: its content, σ, light and the grid's place, none of which holds the camera. An image's copies are named the same way. Nothing about how a picture is stored enters a key or a pixel.
+- **Standing pictures are contents of the frame loop's resident store** (`C12` `N4`'s plan, "A second client"), written once and read by address. They lie in runs of up to 1 MB, since a device range costs its driver about 0.15 ms whatever its size; where a run ends hangs on its own pictures, so an edit loads one run again.
+- **A picture that its draw did not have in the frame before goes with the frame's upload,** as one that changes with every frame does. Both ways give the same bytes.
+- **A picture's place holds the addresses** and is written while the pass is recorded. The kernel makes no load more than when cells lay in the paint table.
+
+On the L4 a frame of the landscape uploads 0.2 MB instead of 12, and `Anime_Girl` at 4K 0.07 instead of 35. The first frame after a cut waits for its pictures: 0.8 to 0.35 of the time that making and uploading them with the frame took, and less once the store splits its loads by time (the forty-ninth).
 
 ### 6. What changed, and where it can reach
 
@@ -227,4 +232,4 @@ The target frames and the count agree on gradients first and soft effects next. 
 - **The walk gets slower for everyone.** Groups have their own kernel, and gradients their own lists, so what is left is the choice of the list. The four films are the check.
 - **A small group with a wide blur far outside the frame** still colours the frame's edge. Bounds are cut after widening, never before.
 - **Content that changes every frame inside a wide glow** is drawn and blurred every frame. The coarse grid bounds it; the target scenes show the cost.
-- **Many blurs appear at once,** at a cut. The fullest counted file has 13 million cells to draw and blur in that frame, about one and a half 4K frames. The imported targets measure it.
+- **Many blurs appear at once,** at a cut. The fullest counted file has 13 million cells to draw and blur in that frame, about one and a half 4K frames. `pld-source-cut` times it: what the first frame waits for, and how many threads make the pictures.

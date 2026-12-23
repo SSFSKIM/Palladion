@@ -40,6 +40,9 @@ int main(int argc, char** argv) {
         for (const testing::Blur& b : blurs) {
           paint_picture(b.draw({1, 0, 0, 1, 0, 0}), {k * b.place[0], k * b.place[1], k * b.place[2], k * b.place[3], k * b.place[4] + shift, k * b.place[5]}, W, H, {}, store, placed);
         }
+        for (const PlacedPicture& p : placed)
+          for (const auto& of : p.sources())
+            if (of) of->make();
         return placed;
       };
       SoftTimes::reset();
@@ -52,15 +55,15 @@ int main(int argc, char** argv) {
       const std::array got{b - a, parts[0], parts[1], parts[2], c - b};
       for (size_t i = 0; i < got.size(); ++i) least[i] = std::min(least[i], got[i]);
       kept = narrow = 0, kept_cells = narrow_cells = 0;
-      std::vector<const Cells*> seen;
-      const auto count = [&](const std::shared_ptr<const Cells>& p, size_t& n, double& cells) {
+      std::vector<const PictureWords*> seen;
+      const auto count = [&](const std::shared_ptr<const Later<Cells>>& p, size_t& n, double& cells) {
         if (!p || std::ranges::find(seen, p.get()) != seen.end()) return;
         seen.push_back(p.get()), ++n, cells += double(p->width) * p->height * 1e-6;
       };
       pixels = {};
       for (const auto& p : placed) {
         const double area = double(std::max(p.reach[2] - p.reach[0], 0)) * std::max(p.reach[3] - p.reach[1], 0) * 1e-6;
-        pixels[!p.kept ? 3 : p.narrow || p.place[PICTURE_READS] > 1 ? 2 : p.kept->colour ? 1 : 0] += area;
+        pixels[!p.kept ? 3 : p.narrow || p.place[PICTURE_READS] > 1 ? 2 : (*p.kept)->colour ? 1 : 0] += area;
       }
       for (const auto& p : placed) count(p.kept, kept, kept_cells), count(p.narrow, narrow, narrow_cells);
     }

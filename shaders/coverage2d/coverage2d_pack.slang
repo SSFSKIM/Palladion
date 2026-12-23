@@ -13,12 +13,14 @@ import palladion.gpu.bump;
 #include "../tier1/half16.slang"
 #include "overlay_record.slang"
 #include "../../cpp/render/coverage2d/include/palladion/render/coverage2d/layer_layout.h"
+#include "../../cpp/render/coverage2d/include/palladion/render/coverage2d/bin_layout.h"
 
 struct Pack {
     uint4* pixels;  // motion.overlay.v2 of the cells drawn
     uint4* tiles;
     uint* out;
     uint* report;  // LAYER_REPORT_WORDS: a bump counter, then the tiles of each kind
+    uint* front;   // the front passes' own: once they have failed, what the overlay says is not to be followed
     uint drawn_across, drawn_down;  // tiles
     uint across, down;              // tiles kept
     uint skip_x, skip_y;            // tiles drawn before the first of those
@@ -56,6 +58,12 @@ uint2 inside(int2 c) { return sCells[uint((c.y + LAYER_BORDER) * kSide + c.x + L
 void packLayer(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     const uint2 tile = group.xy;
     if (any(tile >= uint2(g.across, g.down))) return;
+    uint failed = 0u;
+    [ForceUnroll] for (uint i = K_ERROR; i < K_PAIRS; ++i) failed |= g.front[i];
+    if (failed != 0u) {
+        if (lane == 0u) g.out[tile.y * g.across + tile.x] = 0u;
+        return;
+    }
     if (lane < 9u) {
         const int2 t = int2(tile + uint2(g.skip_x, g.skip_y)) + int2(int(lane % 3u) - 1, int(lane / 3u) - 1);
         const bool there = all(t >= 0) && all(t < int2(int(g.drawn_across), int(g.drawn_down)));

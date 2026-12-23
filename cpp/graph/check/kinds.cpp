@@ -1230,6 +1230,7 @@ void register_runs(Registry& r, std::optional<std::uint64_t> declared_texel_ps, 
 
 namespace rsh = palladion::graph::rshaders;
 namespace dpush = palladion::graph::rshaders::push::defined;
+namespace tpush = palladion::graph::rshaders::push::table;
 
 namespace {
 
@@ -1247,6 +1248,19 @@ struct InkedPush {
 static_assert(sizeof(InkedPush) == dpush::gInked::size && offsetof(InkedPush, pixels) == dpush::gInked::offset::pixels &&
               offsetof(InkedPush, careless) == dpush::gInked::offset::careless &&
               offsetof(InkedPush, output) == dpush::gInked::offset::output);
+/// A row of g.sum's table: the head, then a handle a picture.
+struct RowHead {
+  std::uint32_t first, texels, pictures, bias;
+};
+struct PicturesPush {
+  std::uint64_t head, pictures;
+  std::uint32_t width, pad;
+  std::uint64_t output;
+};
+static_assert(sizeof(PicturesPush) == tpush::gPictures::size &&
+              offsetof(PicturesPush, pictures) == tpush::gPictures::offset::pictures &&
+              offsetof(PicturesPush, width) == tpush::gPictures::offset::width &&
+              offsetof(PicturesPush, output) == tpush::gPictures::offset::output);
 
 }  // namespace
 
@@ -1389,6 +1403,58 @@ void register_lifetime(Registry& r) {
       });
     };
     g.impl(std::move(i), {{defined, "csInked"}});
+    g.line(id, id);
+  }
+  // g.sum and g.sum.false: the pictures of a list added up, by one Write the time rule cuts like g.cutstage's. What a
+  // chunk covers and which pictures it reads are in its row of the pass's table (PassTemplate::table) alone.
+  const auto table = rsh::table();
+  for (const bool careless : {false, true}) {
+    const std::string id = careless ? "g.sum.false" : "g.sum";
+    PortDecl pictures = port("pictures", display());
+    pictures.list = true;
+    g.kind(stage6(id, {pictures}, {}));
+    Implementation i;
+    i.kind = i.id = id;
+    i.forms = {"g.f32", "", {{"g.f32"}}};
+    i.exec.plan = [](std::span<const NodeShape> s, const PlanContext&) {
+      Fragment f;
+      SlotTemplate rows;
+      rows.role = "table";
+      rows.memory = gpu::Memory::Stream;
+      f.slots = {rows};
+      PassTemplate p = pass("sum", gpu::PassKind::Compute, {use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)});
+      for (std::size_t k = 0; k < s[0].inputs[0].size(); ++k) p.uses.push_back(use(SlotRef::input(0, std::int32_t(k)), R, kC));
+      p.cost = Cost{Cost::Fs::fs(1'000'000'000), Cost::Fs::fs(10'000'000), {}};
+      p.cut = CutAxis{"records", 64, std::nullopt};
+      p.table = 0;
+      f.passes = {p};
+      return f;
+    };
+    i.exec.sizes = [](const SizeContext& c) {
+      Sizes s;
+      s.counts = {{"records", std::uint64_t(c.width) * c.height, std::nullopt}};
+      s.slots = {sizeof(RowHead) + 8 * c.nodes[0]->inputs[0].size()};
+      return s;
+    };
+    i.exec.record = [careless, t = threads_1d(table, "csPictures")](RecordContext& c) {
+      gpu::Pipeline* pl = pipe(c, 0);
+      with_pass(c, pl, [&](Pass& p) {
+        const TableRow row = c.table(*p.e);
+        const std::uint32_t n = c.width * c.height, first = std::uint32_t(c.chunk.begin);
+        const std::uint32_t texels = std::uint32_t(c.chunk.count > 1 ? c.chunk.end : n) - first;
+        const std::uint32_t many = std::uint32_t(c.uses.size() - 2);
+        if (row.bytes.size() < sizeof(RowHead) + 8 * many) return;
+        const RowHead head{first, texels, many, 0};
+        std::memcpy(row.bytes.data(), &head, careless ? offsetof(RowHead, bias) : sizeof head);
+        for (std::uint32_t k = 0; k < many; ++k) {
+          const std::uint64_t h = p.handle(2 + k);
+          std::memcpy(row.bytes.data() + sizeof head + 8 * k, &h, 8);
+        }
+        dispatch(p, pl, PicturesPush{row.address, row.address + sizeof head, c.width, 0, p.handle(1)},
+                 groups(texels, t[0]));
+      });
+    };
+    g.impl(std::move(i), {{table, "csPictures"}});
     g.line(id, id);
   }
 }

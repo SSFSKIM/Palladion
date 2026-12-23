@@ -1,6 +1,7 @@
 #include "palladion/render/source/package.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cstdlib>
 #include <iterator>
@@ -97,6 +98,7 @@ PackageSource::PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<
     reuse_ = std::make_shared<coverage2d::CpuReuse>();
     if (preset_->group(coverage2d::kLayerKind) == coverage2d::kGroup)
       layers_ = kept.layers ? std::move(kept.layers) : std::make_shared<coverage2d::LayerStore>();
+    pictures_ = std::make_shared<coverage2d::PictureHistory>();
   }
   if (!keys.empty() && keys.size() != frames.size()) throw std::invalid_argument("package source: one key for each frame");
   const std::int64_t duration = workers_->scene->duration();
@@ -188,10 +190,12 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
       // Empty until the node's own preparation: a section already published is never built
       // (N5's may still have the input of its front passes laid out, which says which member would draw it).
       if (node.kind->id == "engine.overlay2d" && !data.overlay && !data.coverage) {
-        if (outlines_)
-          data.coverage = coverage2d::FrameData::make(description, outlines_, reuse_, paths_, light, soft_, layers);
-        else
+        if (outlines_) {
+          const coverage2d::KeepPictures keep{*store_, *pictures_, int(settings.output_width), int(settings.output_height), resources};
+          data.coverage = coverage2d::FrameData::make(description, outlines_, reuse_, paths_, light, soft_, &keep, layers);
+        } else {
           data.overlay = overlay2d::FrameData::make(*description);
+        }
       }
       if (node.kind->id == coverage2d::kLayerKind && !data.layers) {
         std::vector<coverage2d::StepLayers> all = layers ? *layers : std::vector<coverage2d::StepLayers>{};
@@ -204,7 +208,9 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
         data.view = std::make_shared<const view3d::FrameData>(description, settings, resources, *store_, pictures);
       if (node.kind->id == view3d::kShutter) data.shutter = std::make_shared<const view3d::ShutterData>(data.view);
     }
-    if (data.view) result->residents = data.view->residents();
+    // Each reads its own set, and the loop the two as one.
+    const std::array both{data.view ? data.view->residents() : nullptr, data.coverage ? data.coverage->residents() : nullptr};
+    result->residents = store_->join(both);
     // A held overlay folds with half the general fold's record per pixel. Without bounds a moving view folds whole.
     const auto bounds = data.view && bounds_ == ViewBounds::Swept ? view3d::footprint(data.view) : regions::Footprint{};
     result->context = std::make_shared<const regions::FrameContext>(description, settings, std::move(resources),

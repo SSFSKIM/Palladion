@@ -1,6 +1,7 @@
 // What the node's two members share.
 #pragma once
-#include <optional>
+#include <algorithm>
+#include <array>
 #include <stdexcept>
 
 #include "palladion/graph/forms.h"
@@ -22,6 +23,19 @@ inline const FrameData& frame_data(const regions::FrameContext& ctx) {
 
 // The four 3D positions among a pixel's samples, a byte each.
 uint32_t point_samples();
+// The pass that writes the pictures' places with their addresses: the paints' stream, then the places. `at`: their byte in
+// the stream. A step without any dispatches nothing.
+struct PlacesPush {
+  uint64_t from = 0, to = 0;
+  uint32_t first = 0, count = 0;
+  std::array<uint64_t, 4 * PLACE_ADDRESSES> at{};
+};
+static_assert(sizeof(PlacesPush) == 120);
+constexpr uint32_t kMostPlaces = 1 << 14;  // one pass writes: as many as thousands of blurred draws have
+graph::PassTemplate places_pass(gpu::DeviceClass, uint32_t paints, uint32_t places);
+gpu::ComputePipelineDesc places_kernel(std::vector<std::shared_ptr<const gpu::ShaderModule>>& modules);
+inline uint64_t places_bytes(const PaintTable& t) { return std::max<uint64_t>(t.places.size() * sizeof t.places[0], 16); }
+void record_places(graph::RecordContext& c, const PaintTable& table, uint64_t at, gpu::Pipeline* pipeline, bool residents = true);  // `residents`: it is of the frame's own step
 // coverage2d_compose_paint, whose kernels composite records with gradients, blends and levels.
 std::shared_ptr<const gpu::ShaderModule> paint_kernels(const Options&);
 
@@ -43,17 +57,12 @@ inline graph::Implementation member(const char* id) {
   return i;
 }
 
-// A step that reads kept layers has a slot of its own more, the last, and a pass before the others that writes into it
-// where they are; the pass that composites reads that and them.
-constexpr char kProductsPass[] = "coverage2d.products";
+// The pass that composites a step reads its kept layers, whose addresses are in the pass's table (PassTemplate::table), the
+// last slot.
 uint32_t layers_of(const graph::NodeShape&);
-void plan_products(graph::Fragment&, uint32_t layers);
-void read_products(graph::PassTemplate&, uint32_t slot, uint32_t layers);
-uint64_t products_bytes(size_t layers);
-gpu::ComputePipelineDesc products_pipeline();  // the implementation's last
-void record_products(graph::RecordContext&);
-// Which graph use of a pass is a slot of the fragment's own; none: it uses no such slot.
-std::optional<uint32_t> own_use(const graph::RecordContext&, uint32_t slot);
+void read_layers(graph::Fragment&, graph::PassTemplate&, uint32_t layers);
+uint64_t layer_table_bytes(size_t layers);
+uint64_t write_layer_table(const graph::RecordContext&, const gpu::PassEncoder&);  // its address; 0: the pass has none
 
 // `folds`: the one for steps with groups or paints, else for steps of solid draws.
 graph::Implementation front_member(const Options&, bool folds);
@@ -61,5 +70,6 @@ graph::Implementation front_member(const Options&, bool folds);
 std::vector<graph::Count> front_counts(const bin::Upload&);
 // The same of engine.layer2d.
 graph::Implementation layer_member(const Options&, bool folds);
+graph::Implementation packed_layer_member();
 
 }  // namespace palladion::render::coverage2d::parts

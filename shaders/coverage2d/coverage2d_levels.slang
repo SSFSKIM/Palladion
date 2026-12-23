@@ -97,6 +97,9 @@ void levelsTile<let N : uint, let RARE : bool>(uint3 group, uint lane) {
             } else {
                 const uint hit = w.next(entry);
                 if (hit == 0u) continue;
+#ifdef COVERAGE2D_FOUND
+                if (hit != 1u) ++read;
+#endif
                 let row = rowOf(entry);
                 const Drawn d = drawnAt<RARE>(row, p);
                 if (RARE && unseen(row, d)) continue;
@@ -105,9 +108,6 @@ void levelsTile<let N : uint, let RARE : bool>(uint3 group, uint lane) {
                     const uint v = w.record[hit];
                     cover = v & 0x1FFFFu;
                     bits = v >> 17;
-#ifdef COVERAGE2D_FOUND
-                    ++read;
-#endif
                 }
                 c = scaled(d.color, cover);
                 mode = d.mode;
@@ -200,16 +200,14 @@ void levelsComplexTile<let N : uint, let RARE : bool>(uint3 group, uint lane) {
             } else {
                 const uint hit = w.next(entry);
                 if (hit == 0u) continue;
+#ifdef COVERAGE2D_FOUND
+                if (hit != 1u) here += 2u;
+#endif
                 let row = rowOf(entry);
                 d[5] = drawnAt<RARE>(row, p);
                 if (RARE && unseen(row, d[5])) continue;
                 m[5] = uint2(0xFFFFFFFFu);
-                if (hit != 1u) {
-                    m[5] = uint2(w.record[hit], w.record[hit + 1u]);
-#ifdef COVERAGE2D_FOUND
-                    here += 2u;
-#endif
-                }
+                if (hit != 1u) m[5] = uint2(w.record[hit], w.record[hit + 1u]);
                 top.at.cover(pointBits(m[5]), d[5].keep, row);
             }
             for (; k < 12u; ++k) {

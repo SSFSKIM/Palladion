@@ -52,7 +52,7 @@ bool one_value(const CpuStep& step, size_t tile) {
   }));
 }
 
-TileLists tile_lists(const CpuStep& step) {
+TileLists tile_lists(const CpuStep& step, const ResidentPlaces* resident) {
   const auto v = step.view();
   TileLists out;
   out.width = uint32_t(v.width), out.height = uint32_t(v.height);
@@ -65,10 +65,10 @@ TileLists tile_lists(const CpuStep& step) {
   out.plain = paints.plain() && !paints.groups;
   out.base = paints.base ? uint32_t(paints.size()) + 1 : 0;
   out.nothing = composite_solids({}, paints);
-  out.paints = paint_table(paints, (paints.size() + (paints.base ? 1 : 0)) * PAINT_WORDS);
+  out.paints = paint_table(paints, (paints.size() + (paints.base ? 1 : 0)) * PAINT_WORDS, resident);
 
   out.ends = uint32_t((paints.size() + (paints.base ? 1 : 0)) * PAINT_WORDS + out.paints.words.size());
-  out.paints.end_at(out.paints.words, size_t(out.ends) + (paints.groups ? paints.groups->ends.size() * kEndWords : 0));
+  out.places = out.ends + (paints.groups ? uint64_t(paints.groups->ends.size()) * kEndWords : 0);
 
   require(out.ends % kEndWords == 0, "coverage2d: the ends lie across the table's words");
   std::vector<uint32_t> flat;
@@ -128,8 +128,7 @@ TileLists tile_lists(const CpuStep& step) {
 }
 
 StreamBytes stream_bytes(const TileLists& lists, const CpuStep& step) {
-  const GroupTable* groups = step.paints().groups;
-  return {lists.tiles.size() * 4, step.view().words.size_bytes(), (size_t(lists.ends) + (groups ? groups->ends.size() * kEndWords : 0) + lists.paints.pixel_words) * 4};
+  return {lists.tiles.size() * 4, step.view().words.size_bytes(), (size_t(lists.places) + lists.paints.picture_words()) * 4};
 }
 
 void write_streams(const TileLists& lists, const CpuStep& step, std::span<std::byte> tiles, std::span<std::byte> words,
@@ -160,7 +159,7 @@ void write_streams(const TileLists& lists, const CpuStep& step, std::span<std::b
       const std::array<uint32_t, kEndWords> row{e.fixed, std::bit_cast<uint32_t>(e.opacity), e.blend | uint32_t(e.mask) << 4, 0};
       put(row.data(), sizeof row);
     }
-  lists.paints.put_pixels(at);
+  lists.paints.put_pictures(at);
 }
 
 }  // namespace palladion::render::coverage2d

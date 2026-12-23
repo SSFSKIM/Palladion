@@ -5,7 +5,8 @@
 //   paints  the table of paint_layout.h: a row per draw index, clear draws
 //           included, then those of draws that took over a group (groups.h),
 //           then one for the base if the step has one, then what the
-//           gradients' rows name, then kEndWords for each of the groups' ends
+//           gradients' rows name, then kEndWords for each of the groups' ends,
+//           then the pictures' places and the words that are not resident
 //   tiles   the lists below, one after another, each in ascending tile order
 //
 //   empty   a tile no draw reaches: its number. Y5 is the base's, or zero,
@@ -73,10 +74,11 @@ struct TileLists {
   FlatValue nothing{};          // of a tile no draw reaches
   PaintTable paints;            // after the rows
   uint32_t ends = 0;            // the first word of the groups' ends in the paint table
+  uint64_t places = 0;          // that of the pictures' places
 };
 
 // Throws where a tile holds more than kMostLevels.
-TileLists tile_lists(const CpuStep& step);
+TileLists tile_lists(const CpuStep& step, const ResidentPlaces* resident = nullptr);
 // Whether a tile has one value: no edge meets it, and no gradient covers it.
 bool one_value(const CpuStep& step, size_t tile);
 

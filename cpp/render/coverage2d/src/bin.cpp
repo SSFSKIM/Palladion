@@ -29,7 +29,7 @@ static_assert(G2_GRID == kGrid && (1 << G2_TILE_GRID_BITS) == kTile*kGrid);
 // 0.1 s for a whole frame of such tiles. The videos' fullest tile has 319 and
 // their largest frame 10 MB.
 constexpr U kMostTileSegments = 32768, kMostWorkWords = 1u<<25;
-constexpr U kMostCoverWords = 1u<<26;  // of the slot that groups add, which scratch memory backs only while a step has some
+constexpr U kMostCoverWords = 1u<<27;  // of the slot that groups add, which scratch memory backs only while a step has some
 static_assert(G2_MOST_LEVELS == kMostLevels);
 U bits(float v) { return std::bit_cast<U>(v); }
 float real(U v) { return std::bit_cast<float>(v); }
@@ -739,6 +739,32 @@ struct Summary {
     b.cover_words = at;
   }
 
+  // After finish()'s sums. What a picture paints can be as fine as an edge.
+  void varied(std::span<const Paint> paints, std::span<const Extent> extents) {
+    const size_t R = size_t(frame.r), B = size_t(frame.b);
+    std::vector<uint8_t> at(R*B);
+    const auto painted = [&](auto&& of) {
+      if (std::ranges::none_of(paints,of)) return;
+      std::vector<int64_t> store;
+      Difference boxes(frame.r,frame.b,store);
+      for (size_t d=0; d<extents.size(); ++d) if (of(paints[d])) boxes.insert(extents[d].box,1);
+      boxes.sum();
+      for (size_t y=0; y<B; ++y) for (size_t x=0; x<R; ++x) at[y*R+x] |= boxes.at(int(x),int(y)) != 0;
+    };
+    const auto count = [&] {  // with the eight around each
+      std::vector<uint8_t> wide(R*B);
+      for (size_t y=0; y<B; ++y) for (size_t x=0; x<R; ++x) wide[y*R+x] = at[y*R+x] | (x ? at[y*R+x-1] : 0) | (x+1 < R ? at[y*R+x+1] : 0);
+      U n = 0;
+      for (size_t y=0; y<B; ++y) for (size_t x=0; x<R; ++x) n += wide[y*R+x] | (y ? wide[(y-1)*R+x] : 0) | (y+1 < B ? wide[(y+1)*R+x] : 0);
+      return n;
+    };
+    for (size_t y=0; y<B; ++y) for (size_t x=0; x<R; ++x) at[y*R+x] = plus(segments.at(int(x),int(y)),single[y*R+x]) != 0;
+    painted([](const Paint& p) { return p.pictured(); });
+    out.bounds.edge_tiles = count();
+    painted([](const Paint& p) { return p.kind() != PAINT_SOLID && !p.pictured(); });
+    out.bounds.shaded_tiles = count()-out.bounds.edge_tiles;
+  }
+
   // The entries of a tile stay in `draws` once this has run.
   void finish(const GroupTable& table, std::span<const Paint> paints, std::span<const Extent> extents) {
     auto& c = out.constants;
@@ -751,18 +777,10 @@ struct Summary {
       b.max_entries = std::max(b.max_entries,n);
       const U n_segments = plus(segments.at(x,y),single[size_t(y)*frame.r+x]);
       b.max_tile_segments = std::max(b.max_tile_segments,n_segments);
-      b.edge_tiles += n_segments != 0;
       add(b.rank_pairs,times(n,n),"P4 rank pairs");
     }
     b.max_path_segments = std::min(b.max_path_segments,b.max_tile_segments);
-    if (std::ranges::any_of(paints,&Paint::pictured)) {  // and what a picture paints, which can be as fine as an edge
-      std::vector<int64_t> of;
-      Difference pictures(frame.r,frame.b,of);
-      for (size_t d=0; d<extents.size(); ++d) if (paints[d].pictured()) pictures.insert(extents[d].box,1);
-      pictures.sum();
-      for (int y=0; y<frame.b; ++y) for (int x=0; x<frame.r; ++x)
-        b.edge_tiles += pictures.at(x,y) && !plus(segments.at(x,y),single[size_t(y)*frame.r+x]);
-    }
+    varied(paints,extents);
     if (b.max_tile_segments > kMostTileSegments) throw Refused{"P6 tile segments"};
     if (out.folds) grouped(table,paints,extents);
     // One group per scan, at most G2_MAX_BLOCKS steps.
@@ -854,7 +872,6 @@ void put_groups(Upload& u, const GroupTable& t, std::span<const Paint> paints, c
   std::array<U,PAINT_WORDS> under{};
   if (base) std::ranges::copy(*base,under.begin());
   to.insert(to.end(),under.begin(),under.end());
-  const size_t own = to.size();
   to.insert(to.end(),table.words.begin(),table.words.end());
   while (to.size()%kEndWords) to.push_back(0);
   c[C_ENDS] = word();
@@ -871,7 +888,6 @@ void put_groups(Upload& u, const GroupTable& t, std::span<const Paint> paints, c
     to.insert(to.end(),{it.first,it.last,it.mask_first,t.parent[g],flags,t.end[g],0,0});
   }
   while (word()%4) to.push_back(0);
-  table.end_at(std::span(to).subspan(own,table.words.size()),word());
 }
 const scene::Path32& square() {
   static const scene::Path32 unit{{0,1,1,1,4},{{0,0},{1,0},{1,1},{0,1}}};
@@ -920,7 +936,7 @@ uint64_t drawn_points(const scene::FrameDescription& frame, size_t step, const C
 }
 
 Upload build(const scene::FrameDescription& frame, size_t step, int width, int height, const CpuResources& resources,
-             float tolerance, PathStore* kept, bool lanes, SoftStore* soft, const StepLayers* layers) try {
+             float tolerance, PathStore* kept, bool lanes, SoftStore* soft, const ResidentPlaces* resident, const StepLayers* layers) try {
   if (width<=0 || height<=0 || width>kGridLimit || height>kGridLimit ||
       !(tolerance>0 && tolerance<=curve::kMaxDeviceTolerance) ||
       !frame.view || !(frame.view->frame_size[0]>0 && std::isfinite(frame.view->frame_size[0])))
@@ -1109,7 +1125,7 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
   PaintTable table;
   const Paints placed({},gradients,{},nullptr,pictures);
   if (!gradients.empty() || !pictures.empty()) {
-    table = paint_table(placed,rows);
+    table = paint_table(placed,rows,resident);
   }
   if (u.folds) put_groups(u,groups,paints,placed,table,s.base ? std::optional(base_colour(*s.base)) : std::nullopt);
   u.paints = std::move(table);

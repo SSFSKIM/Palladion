@@ -394,6 +394,13 @@ struct PassTemplate {
   /// Native one with no rasterised use) with none is refused by name when lowered; a render pass with none is reported.
   std::optional<Cost> cost;
   std::optional<CutAxis> cut;  // an axis of its own (CutAxis); a regional fragment's passes declare none
+  /// An own Stream slot its record callback writes as it records (RecordContext::table): what the pass's kernel reads
+  /// and a push is too small for, such as the addresses of a list of inputs, which exist only while a pass is recorded.
+  /// Sizes::slots gives the bytes of one row, and every pass the lowering emits of this template, one per repetition,
+  /// rectangle and chunk, gets a row of its own. The pass declares its Read of the slot like any other, at the stages
+  /// its kernel reads it; only passes that name a slot as their table use it, and CPU work never sees it (CpuContext).
+  /// A Compute, Render or Native pass. In the plan's print.
+  std::optional<std::uint32_t> table;
   bool operator==(const PassTemplate&) const = default;
 };
 
@@ -499,7 +506,9 @@ struct Count {
 };
 
 struct Sizes {
-  std::vector<std::uint64_t> slots;    // per own slot: its bytes (a Bytes slot; for one the GPU fills, its capacity)
+  /// Per own slot: its bytes (a Bytes slot; for one the GPU fills, its capacity; for a pass's table, PassTemplate::table,
+  /// those of one row: the instance multiplies them by the passes it emits, once they are cut).
+  std::vector<std::uint64_t> slots;
   /// Per own Stream slot (else 0 or absent): what the frame's reservation holds for it, at least its bytes (more holds
   /// room the frame's later graphs may take without growing; a retry's Stream slot is never written at other bytes
   /// than the region of its key the frame holds, L5.stream). Absent or 0: its bytes. Below its bytes the unit fails
@@ -698,6 +707,19 @@ struct Region {
   bool operator==(const Region&) const = default;
 };
 
+/// The row of its pass's table a record callback writes (PassTemplate::table; RecordContext::table).
+struct TableRow {
+  /// Of Sizes::slots' bytes, starting at a multiple of kTableAlign. Empty where there is none to write: the template
+  /// names no table, or the recording has stopped, which leaves nothing to record.
+  std::span<std::byte> bytes;
+  /// Its first byte as the kernel reads it, to push; 0 where `bytes` is empty.
+  std::uint64_t address = 0;
+};
+/// Every row starts at a multiple of this, which any block a shader reads by address may start at.
+inline constexpr std::uint64_t kTableAlign = 256;
+/// The distance between two rows of a table of `bytes` a row.
+constexpr std::uint64_t table_stride(std::uint64_t bytes) { return (bytes + kTableAlign - 1) / kTableAlign * kTableAlign; }
+
 /// A range of a pass's own cut axis (CutAxis; RecordContext::chunk).
 struct Chunk {
   std::uint64_t begin = 0, end = 0;
@@ -737,7 +759,8 @@ struct RecordContext {
   /// passes need a halo between them keeps it inside the node, or is not regional (Executable::regional). Its first
   /// Write is partial and preserves other rows. Every rectangle of the node binds the same full-size own slot, as
   /// `sizes` gave it, and nothing passes from one rectangle to the next through it; a Stream slot is written once, by
-  /// the instance's CPU work before any pass, and read whole by every rectangle.
+  /// the instance's CPU work before any pass, and read whole by every rectangle; but of a table each rectangle's pass
+  /// writes and reads its own row (PassTemplate::table).
   Region region{};
   /// A pass with a CutAxis: the range of its axis this dispatch computes, [begin, end), its index among the pass's
   /// `count` chunks. A combine template: begin 0, end the axis's extent and `count` the chunks of the pass it combines.
@@ -766,9 +789,19 @@ struct RecordContext {
   /// It speaks of the main product only (never granted where the work writes ids), and only here: sizes, output layout,
   /// CPU work, estimates and cuts are those of the whole raster.
   Region needed{};
+  std::uint32_t row = 0;  // the pass's row of its table (table())
   /// Opens the pass as declared: a Compute or Native pass; a Render pass with an attachment per target use, a Write
   /// clearing and a ReadWrite or Read loading. Copy, Fill: none (call list.copy / list.fill with `pass`).
   gpu::PassEncoder* open() const;
+  /// The row of its table this pass reads (PassTemplate::table), of the pass `open()` opened, `encoder`. No other pass
+  /// has it, so the lists of a unit may be recorded at once.
+  ///
+  /// The callback writes every byte its kernel will read, at every recording: the memory is this recording's own, and
+  /// holds nothing of an earlier one's (a retry's row is written afresh, while the recording it retries may still be
+  /// read). It is the CPU's to write until the callback returns and never to read: it may be memory the CPU writes
+  /// through without a cache. Under InstanceContext::lifetime_fill it holds a pattern when the pass is opened, which
+  /// shows what a callback left unwritten and its kernel read.
+  TableRow table(const gpu::PassEncoder& encoder) const;
   /// Pins a resident range this pass reads (a mesh, instance data) on the recording being recorded
   /// (gpu::Recording::pin), and returns its address and handle. The range is one the node's parameters name, so its
   /// content is in the node's hash: the pin resolves what is read, it does not decide it. N4 hands a producer ranges
@@ -797,7 +830,8 @@ struct RecordContext {
 struct CpuContext {
   std::span<const Node* const> nodes;
   const Sizes& sizes;
-  std::span<const std::span<std::byte>> stream;  // per own slot: its stream region (empty for any other slot)
+  /// Per own slot: its stream region (empty for any other slot, a pass's table included: that is its recording's).
+  std::span<const std::span<std::byte>> stream;
   const void* frame = nullptr;
 };
 

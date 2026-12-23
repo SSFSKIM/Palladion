@@ -132,5 +132,35 @@ TEST(Layers, WhatNoLayerHoldsIsDrawnAsItIs) {
   }
 }
 
+TEST(Layers, OnlyWhatTheFrameSeesIsNamed) {
+  KeptScenes make(9);
+  const auto c = make.content(60, 3, true, false);
+  // Beside the frame, in a part that it sees some of; and dived into, where its parts would be a hundred million.
+  const auto beside = KeptScenes::layer(c, {1, 0, 0, 1, 150, 0}, 1, 1), deep = KeptScenes::layer(c, {4e5, 0, 0, 4e5, 1e5, 7e4}, 1, 2);
+  Drawn got = draw(KeptScenes::frame({beside}, 100, 80), 100, 80);
+  EXPECT_EQ(got.views, 1u);
+  EXPECT_EQ(got.parts, 0u);
+  got = draw(KeptScenes::frame({beside, deep}, 100, 80), 100, 80);
+  EXPECT_GE(got.parts, 1u);
+  EXPECT_LE(got.parts, 4u);
+}
+
+TEST(Layers, ABoxIsItsContentsHoweverManyAreAsked) {
+  LayerCells cells;
+  std::vector<std::shared_ptr<const scene::PictureContent>> all;
+  for (int i = 0; i < 4500; ++i) {
+    scene::Draw2 d;
+    d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 4}, {{0, 0}, {float(i + 1), 0}, {0, 1}}));
+    d.transform = {1, 0, 0, 1, 0, 0}, d.color = {1, 0, 0, 1}, d.opacity = 1;
+    all.push_back(scene::make_picture_content({d}));
+  }
+  for (int turn = 0; turn < 3; ++turn)  // the later ones move from the full table to the next
+    for (size_t i = 0; i < all.size(); ++i) {
+      const auto box = cells.box(*all[i], testing::scene_images);
+      ASSERT_TRUE(box);
+      ASSERT_NEAR((*box)[2], double(i + 1), 1e-3) << turn << ' ' << i;
+    }
+}
+
 }  // namespace
 }  // namespace palladion::render::coverage2d

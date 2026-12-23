@@ -28,17 +28,19 @@ LayerName layer_name(std::span<const graph::Value>);
 
 // What the graph asks of a part in every frame that reads it, whether or not it is made there.
 struct LayerFacts {
-  std::string error;  // it can't be drawn, and nothing below is set
+  std::string error;  // it can't be drawn, and nothing below is set; kept for its frame alone
   LayerPlace place;
+  bool packed = false;  // the front passes can't take it: the CPU draws and packs it, to `words` words
   bool folds = false;
-  // The words that its tiles can take, by the tiles that an edge can lie in or beside, or a paint in: a first size, which
-  // the pack pass's own count corrects.
-  uint32_t words = 0;
+  // The words that its tiles are given, and the most that they can take. The two differ by the tiles that hold gradients
+  // alone, which are taken to be smooth; where they aren't, the pack pass's own count corrects it.
+  uint32_t words = 0, most_words = 0;
   std::vector<graph::Count> counts;
 };
 struct LayerInput {
   std::shared_ptr<const LayerFacts> facts;
   bin::Upload upload;  // what it is drawn from, laid out on the host
+  std::shared_ptr<const LayerWords> words;  // or what it is, if it is packed there
 };
 
 // Of the contents and parts that a render's frames named, by their names, so that a frame that only reads a layer lays
@@ -79,8 +81,8 @@ class LayerData {
   mutable std::vector<std::unique_ptr<Slot>> slots_;
 };
 
-// The kind, its form and its two members: the front passes of engine.overlay2d, for solid steps and for those that fold,
-// drawing into scratch, and the pass that packs it.
+// The kind, its form and its members: the front passes of engine.overlay2d, for solid steps and for those that fold,
+// drawing into scratch, and the pass that packs it; and for a part that they refuse, the CPU, whose words are uploaded.
 void register_layer2d(graph::Registry& r, const Options& options = {});
 // kLayerForm, where the registry has it not yet: the overlay's members name it, whether or not the kind is there.
 void ensure_layer_form(graph::Registry& r);

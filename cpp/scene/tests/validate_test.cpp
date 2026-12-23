@@ -2,6 +2,7 @@
 // that are their records'.
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <limits>
 
 #include "palladion/scene/bridge.h"
@@ -239,6 +240,18 @@ TEST(SceneValidate, APictureIsMadeForWhatItPaints) {
   EXPECT_TRUE(names(of(d), at + ".picture.content.draws[0].place")) << messages(of(d));
   d = pictured({pictured({red, blue}, std::nullopt), red}, std::nullopt);  // one inside another
   EXPECT_EQ(messages(of(d)), "");
+  // Kept, it is a picture without a blur, at a size.
+  Draw2 kept = square(0);
+  kept.geometry = GeometryRef::whole();
+  const auto sharp = make_soft_picture(make_picture_content({red, blue}), {0, 0}, S::Interpolation::Encoded, false);
+  paint_with(kept, sharp, {2, 0, 0, 2, 1, 0}, std::nullopt, 1, false, 2);
+  EXPECT_EQ(messages(of(kept)), "");
+  for (const float size : {-1.f, INFINITY}) {
+    d = with(kept, [&](PictureUse& u) { u.kept = size; });
+    EXPECT_TRUE(names(of(d), at + ".picture.kept")) << messages(of(d));
+  }
+  d = with(colours, [](PictureUse& u) { u.kept = 2; });
+  EXPECT_TRUE(names(of(d), at + ".picture.kept")) << messages(of(d));
 }
 
 TEST(ScenePictures, ContentsThatShowTheSameAreOnePicture) {

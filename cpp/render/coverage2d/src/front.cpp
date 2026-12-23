@@ -44,15 +44,15 @@ static_assert(sizeof(bin::FinePush) == FineLayout::size && offsetof(bin::FinePus
               offsetof(bin::FinePush, cover) == FineLayout::offset::cover);
 static_assert(bin::shaders::push::coverage2d_groups::g::size == FineLayout::size);
 
-enum Role : U { Constants, Draws, Paths, Work, Report, Found, Cover, Pixels, Tiles, Ids };
-constexpr U kOwn = Cover + 1;  // slots of the member's own, by role
+enum Role : U { Constants, Draws, Paths, Work, Report, Found, Cover, Places, Pixels, Tiles, Ids };
+constexpr U kOwn = Places + 1;  // slots of the member's own, by role
 // Of a layer's node, whose overlay is its own too, after those: the pack pass's report as the host starts it, as the pass
 // writes it, and as the judge reads it.
 enum LayerSlot : U { LayerPixels, LayerTiles, ReportStart, PackReport, ReportFound, kLayerSlots };
 U layer_slot(LayerSlot s, bool folds) { return (folds ? kOwn : U(Cover)) + s; }
 using PackLayout = bin::shaders::push::coverage2d_pack::g;
 struct PackPush {
-  uint64_t pixels, tiles, out, report;
+  uint64_t pixels, tiles, out, report, front;
   U drawn_across, drawn_down, across, down, skip_x, skip_y, first, pad = 0;
 };
 static_assert(sizeof(PackPush) == PackLayout::size && offsetof(PackPush, first) == PackLayout::offset::first);
@@ -65,7 +65,7 @@ struct Operand {
 };
 enum Kernel : U { BinDraws, BinPrep, BinCurves, BinCount, BinRows, BinScan, BinPlace, Records, FineOne, FineBatch, FineAny, FlatIds, kKernels,
                   // The further ones of steps that fold.
-                  FoldGroups = kKernels, CoverDraws, LayTiles, Edged, EdgedComplex, Few, FewComplex, Many, ManyComplex, LayersAlone, kAllKernels,
+                  FoldGroups = kKernels, CoverDraws, LayTiles, Edged, EdgedComplex, Few, FewComplex, Many, ManyComplex, LayersAlone, PicturePlaces, kAllKernels,
                   PackLayer = kAllKernels };  // a layer's node's, its last pipeline
 struct Stage {
   const char* name;
@@ -83,6 +83,7 @@ const std::vector<Stage>& stages(bool folds) {
   using enum gpu::Access;
   constexpr U both = gpu::kStageCompute | gpu::kStageIndirect;
   static const std::vector<Stage> all = {
+      {kPlacesPass, PicturePlaces, {{Draws, Read}, {Places, Write}}},
       {"coverage2d.draws", BinDraws, {{Constants, Read}, {Draws, Read}, {Paths, Read}, {Work, Write}, {Report, Write}}, kDrawGroups},
       {"coverage2d.bases", BinPrep, {{Constants, Read}, {Work, ReadWrite}, {Report, ReadWrite}}},
       {"coverage2d.chords", BinCurves, {{Constants, Read}, {Draws, Read}, {Paths, Read}, {Work, ReadWrite}, {Report, ReadWrite}}, kVerbGroups},
@@ -99,7 +100,7 @@ const std::vector<Stage>& stages(bool folds) {
       {"coverage2d.any", FineAny, {{Constants, Read}, {Draws, Read}, {Work, Read}, {Report, Read, both}, {Pixels, ReadWrite}, {Ids, ReadWrite}}},
       {"coverage2d.cover", CoverDraws, {{Constants, Read}, {Draws, Read}, {Work, Read, both}, {Report, ReadWrite}, {Cover, ReadWrite}}},
       {"coverage2d.lay", LayTiles, {{Constants, Read}, {Work, Read, both}, {Report, ReadWrite}, {Cover, ReadWrite}}},
-      {"coverage2d.levels", Edged, {{Draws, Read}, {Cover, Read, both}, {Pixels, ReadWrite}, {Tiles, ReadWrite}, {Ids, ReadWrite}}},
+      {"coverage2d.levels", Edged, {{Draws, Read}, {Cover, Read, both}, {Places, Read}, {Pixels, ReadWrite}, {Tiles, ReadWrite}, {Ids, ReadWrite}}},
       {"coverage2d.flat_ids", FlatIds, {{Constants, Read}, {Draws, Read}, {Work, Read}, {Report, Read}, {Ids, ReadWrite}}},
   };
   static const std::vector<Stage> others = [] {
@@ -170,7 +171,8 @@ void plan_pack(Fragment& f, const PlanContext& pc, bool folds) {
   p.name = kLayerPack;
   p.cost = price(PackLayer, pc.device_class);
   p.uses = {{own(LayerPixels), Read, gpu::kStageCompute}, {own(LayerTiles), Read, gpu::kStageCompute},
-            {SlotRef::output(Port::Main), Write, gpu::kStageCompute}, {own(PackReport), ReadWrite, gpu::kStageCompute}};
+            {SlotRef::output(Port::Main), Write, gpu::kStageCompute}, {own(PackReport), ReadWrite, gpu::kStageCompute},
+            {SlotRef::own(Report), Read, gpu::kStageCompute}};
   f.passes.push_back(std::move(p));
   copy(kPackReport, PackReport, ReportFound);
   f.judged[0].readbacks.push_back(layer_slot(ReportFound, folds));
@@ -186,13 +188,17 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Op
   f.cpu = true;
   f.slots = {{"constants", Bytes, Stream}, {"draws", Bytes, Stream}, {"paths", Bytes, Stream},
              {"work"}, {"report"}, {"found", Bytes, Readback}};
-  if (folds) f.slots.push_back({"cover"});
+  if (folds) f.slots.insert(f.slots.end(), {{"cover"}, {"places"}});
   // P0 clears what the passes add to, and each reads only what one before it
   // wrote. Neither slot holds a bump pool's header: their counts are proven.
   f.slots[Work].lifetime_local = f.slots[Report].lifetime_local = true;
-  if (folds) f.slots[Cover].lifetime_local = true;
+  if (folds) f.slots[Cover].lifetime_local = f.slots[Places].lifetime_local = true;
   for (const Stage& s : stages(folds)) {
     if (s.kernel == FlatIds && !ids) continue;
+    if (s.kernel == PicturePlaces) {
+      f.passes.push_back(places_pass(pc.device_class, Draws, Places));
+      continue;
+    }
     PassTemplate p;
     p.name = s.name;
     p.cost = price(s.kernel, pc.device_class);
@@ -208,10 +214,9 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Op
                                            : SlotRef::output(Port::Ids),
                         x.access, x.stages});
     }
-    if (s.kernel == Edged && layers) read_products(p, U(f.slots.size()), layers);
+    if (s.kernel == Edged && layers) read_layers(f, p, layers);
     f.passes.push_back(std::move(p));
   }
-  if (layers) plan_products(f, layers);
   PassTemplate p;
   p.name = kReportPass;
   p.kind = gpu::PassKind::Copy;
@@ -230,7 +235,8 @@ std::vector<Count> counts(const Upload& u) {
           {kFrontDraws, u.draws.size(), std::nullopt},
           {kPathTiles, b.path_tiles, std::min<uint64_t>(b.path_tiles, 64ull * b.max_width)},
           {kSegments, b.incidences, std::nullopt},
-          {kFrontTiles, uint64_t(u.constants[C_TX]) * u.constants[C_TY], std::nullopt}};
+          {kFrontTiles, uint64_t(u.constants[C_TX]) * u.constants[C_TY], std::nullopt},
+          {kPictures, u.paints.places.size(), std::nullopt}};
 }
 
 bool fits(const FitContext& c, uint64_t from, bool folds) {
@@ -245,6 +251,7 @@ bool fits(const FitContext& c, uint64_t from, bool folds) {
     if (!front) return c.within("a step the frame does not have", 1, 0);
     const Upload& u = front->upload;
     if (!u) return c.within(u.refusal, 1, 0);
+    if (u.paints.places.size() > kMostPlaces) return c.within("pictures", u.paints.places.size(), kMostPlaces);
     if (u.folds != folds) return c.within(folds ? "a step of solid draws without groups" : "a step with groups or paints", 1, 0);
     return c.within(counts(u));
   } catch (const std::exception&) {
@@ -255,7 +262,7 @@ bool fits(const FitContext& c, uint64_t from, bool folds) {
 void front_sizes(const Upload& u, Sizes& s) {
   s.slots = {4 * kConstantWords, std::max<uint64_t>(u.draws.size() * sizeof(bin::Draw) + 4 * u.table_words(), 4), std::max<uint64_t>(4ull * u.path_words, 4),
              4ull * u.bounds.work_words, 4ull * u.bounds.report_words, 4 * K_WORDS};
-  if (u.folds) s.slots.push_back(4ull * u.bounds.cover_words);
+  if (u.folds) s.slots.insert(s.slots.end(), {4ull * u.bounds.cover_words, places_bytes(u.paints)});
   s.counts = counts(u);
 }
 
@@ -273,6 +280,7 @@ bool fits_layer(const FitContext& c, bool folds) {
     const auto in = layer_facts(c.frame, c.nodes);
     if (!in) return c.within("a layer the frame does not have", 1, 0);
     if (!in->error.empty()) return c.within(in->error, 1, 0);
+    if (in->packed) return c.within("a layer that the front passes cannot take", 1, 0);
     if (in->folds != folds) return c.within(folds ? "a layer of solid draws without groups" : "a layer with groups or paints", 1, 0);
     return c.within(in->counts);
   } catch (const std::exception&) {
@@ -280,10 +288,9 @@ bool fits_layer(const FitContext& c, bool folds) {
   }
 }
 // The words its product has room for: as counted on the host, or as a pass found, which the largest of another node's may
-// be too, so no more than all tiles full.
+// be too, so no more than it can take.
 uint64_t layer_words(const SizeContext& c, const LayerFacts& in) {
-  const uint64_t all = uint64_t(in.place.tiles()) * LAYER_FULL_WORDS;
-  return std::min(all, std::max<uint64_t>(in.words, c.demand(0).value_or(0)));
+  return in.packed ? in.words : std::min<uint64_t>(in.most_words, std::max<uint64_t>(in.words, c.demand(0).value_or(0)));
 }
 std::vector<std::vector<uint64_t>> layer_outputs(const SizeContext& c) {
   const auto in = layer_facts(c.frame, c.nodes);
@@ -344,7 +351,7 @@ Sizes sizes(const SizeContext& c) {
       s.error = "coverage2d: the step was not laid out at the node's size";
     if (!s.error.empty()) return s;
     front_sizes(front->upload, s);
-    if (const size_t layers = c.nodes.front()->inputs.at(0).size()) s.slots.push_back(products_bytes(layers));
+    if (const size_t layers = c.nodes.front()->inputs.at(0).size()) s.slots.push_back(layer_table_bytes(layers));
     const uint64_t limit = c.slot_bytes_limit ? c.slot_bytes_limit : UINT64_MAX;
     const uint64_t largest = std::max(std::ranges::max(s.slots), regions::overlay_pixel_bytes(c.width, c.height));
     if (largest > limit)
@@ -370,7 +377,7 @@ void cpu(const CpuContext& c) {
   if (!u.draws.empty()) std::memcpy(c.stream[Draws].data(), u.draws.data(), u.draws.size() * sizeof(bin::Draw));
   if (!u.tables.empty())
     std::memcpy(c.stream[Draws].data() + u.draws.size() * sizeof(bin::Draw), u.tables.data(), 4 * u.tables.size());
-  if (u.folds) u.paints.put_pixels(c.stream[Draws].data() + u.draws.size() * sizeof(bin::Draw) + 4 * u.tables.size());
+  if (u.folds) u.paints.put_pictures(c.stream[Draws].data() + u.places_at());
   bin::write_paths(u, c.stream[Paths]);
   count_stream(4 * kConstantWords + u.draws.size() * sizeof(bin::Draw) + 4 * u.table_words() + 4ull * u.path_words);
 }
@@ -381,10 +388,10 @@ void composite(gpu::PassEncoder& e, const RecordContext& c, const Drawing& d, co
   ComposePush p;
   p.tiles = p.words = e.address(use[Cover]);
   p.paints = e.address(use[Draws]), p.pixels = e.address(use[Pixels]), p.records = e.address(use[Tiles]);
-  const bool ids = c.tmpl.uses.size() > 4 && c.tmpl.uses[4].slot == SlotRef::output(Port::Ids);
+  p.places = e.address(use[Places]);
+  const bool ids = c.tmpl.uses.size() > 5 && c.tmpl.uses[5].slot == SlotRef::output(Port::Ids);
   if (ids) p.ids = e.handle(use[Ids]);
-  if (!d.layer)
-    if (const auto at = own_use(c, kOwn)) p.products = e.address(*at);
+  p.products = write_layer_table(c, e);
   p.width = d.width, p.height = d.height;
   p.count = UINT32_MAX, p.columns = 1;
   p.points = point_samples();
@@ -408,7 +415,7 @@ void record_pack(RecordContext& c, const Drawing& d) {
   if (!e) return;
   const LayerPlace& at = *d.layer;
   const auto address = [&](U k) { return e->address(c.uses[k][0]); };
-  const PackPush p{address(0), address(1), address(2), address(3), at.drawn_across, at.drawn_down, at.across, at.down, at.skip_x, at.skip_y, at.first()};
+  const PackPush p{address(0), address(1), address(2), address(3), address(4), at.drawn_across, at.drawn_down, at.across, at.down, at.skip_x, at.skip_y, at.first()};
   e->bump({c.uses[3][0], 0, U(c.sizes.output_bytes.at(0).at(0) / 4 - at.first()), LAYER_FULL_WORDS});
   e->dispatch(c.pipelines[d.upload.folds ? U(PackLayer) : U(kKernels)], &p, sizeof p, at.across, at.down);
   e->end();
@@ -423,11 +430,11 @@ void record(RecordContext& c, const Options& o) {
     c.list.copy(c.pass, 0, 0, 4 * LAYER_REPORT_WORDS);
     return;
   }
-  if (c.tmpl.name == kProductsPass) return record_products(c);
   const Drawing d = drawing(c.frame, c.nodes, c.width, c.height);
   if (c.tmpl.name == kLayerPack) return record_pack(c, d);
   const Upload& u = d.upload;
   const Stage& s = *std::ranges::find(stages(u.folds), c.tmpl.name, [](const Stage& t) { return std::string_view(t.name); });
+  if (s.kernel == PicturePlaces) return record_places(c, u.paints, u.places_at(), c.pipelines[PicturePlaces], !d.layer);
   gpu::PassEncoder* e = c.open();
   if (!e) return;
   std::array<U, Ids + 1> use{};
@@ -526,13 +533,14 @@ uint64_t front_from(const Options& o) {
 namespace {
 // The kernels that steps that fold have more.
 void add_folds(Implementation& i, const Options& o) {
-  const auto groups = bin::shaders::coverage2d_groups(), levels = paint_kernels(o);
+  const auto groups = bin::shaders::coverage2d_groups(), levels = o.found ? shaders::coverage2d_compose_paint() : paint_kernels(o);  // the check build counts in the records member alone
   i.exec.modules.insert(i.exec.modules.end(), {groups, levels});
   for (const char* e : {"foldTiles", "coverDraws", "layTiles"})
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{groups, e, "coverage2d." + std::string(e)});
   // As the records member names them, which has them made already.
   for (const std::string e : {"coverage_edged_ids.paint", "coverage_complex_ids.paint", "coverage_few", "coverage_few_complex", "coverage_many", "coverage_many_complex", "coverage_layers"})
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{levels, e.substr(0, e.find('.')), "coverage2d." + e});
+  i.exec.pipelines.push_back(places_kernel(i.exec.modules));
   if (i.exec.pipelines.size() != kAllKernels) throw std::logic_error("coverage2d: the front member's kernels");
 }
 }  // namespace
@@ -559,9 +567,6 @@ Implementation front(Implementation i, const Options& o, bool folds, bool layer)
   if (layer) {
     i.exec.modules.push_back(bin::shaders::coverage2d_pack());
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{bin::shaders::coverage2d_pack(), "packLayer", "coverage2d.packLayer"});
-  } else {
-    i.exec.modules.push_back(shaders::coverage2d_products());
-    i.exec.pipelines.push_back(products_pipeline());
   }
   i.exec.plan = [o, folds, layer](auto shapes, const PlanContext& pc) { return plan(shapes, pc, o, folds, layer); };
   if (layer) i.exec.fits = [folds](const FitContext& c) { return fits_layer(c, folds); }, i.exec.sizes = layer_sizes, i.exec.outputs = layer_outputs;
@@ -582,6 +587,56 @@ Implementation layer_member(const Options& o, bool folds) {
   i.group = kGroup;
   i.forms = {kLayerForm, "", {}};
   return front(std::move(i), o, folds, true);
+}
+
+// A part whose words the CPU made (LayerFacts::packed), uploaded.
+Implementation packed_layer_member() {
+  Implementation i;
+  i.kind = kLayerKind;
+  i.id = "coverage2d.layer.packed";
+  i.group = kGroup;
+  i.forms = {kLayerForm, "", {}};
+  i.classes = {gpu::DeviceClass::VulkanCore};
+  i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
+    Fragment f;
+    f.cpu = true;
+    f.slots = {{"words", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
+    PassTemplate p;
+    p.name = "coverage2d.upload";
+    p.kind = gpu::PassKind::Copy;
+    p.uses = {{SlotRef::own(0), gpu::Access::Read, gpu::kStageCopy}, {SlotRef::output(Port::Main), gpu::Access::Write, gpu::kStageCopy}};
+    f.passes.push_back(std::move(p));
+    return f;
+  };
+  i.exec.fits = [](const FitContext& c) {
+    try {
+      const auto in = layer_facts(c.frame, c.nodes);
+      return c.within(!in ? "a layer the frame does not have" : !in->error.empty() ? in->error : "a layer for the front passes", in && in->error.empty() && in->packed ? 0 : 1, 0);
+    } catch (const std::exception&) {
+      return c.within("invalid frame data", 1, 0);
+    }
+  };
+  i.exec.outputs = layer_outputs;
+  i.exec.sizes = [](const SizeContext& c) {
+    Sizes s;
+    try {
+      const auto& ctx = regions::FrameContext::from(c.frame);
+      const LayerInput* in = layers(ctx).build(layer_name(c.nodes.front()->params), ctx.resources);
+      if (!in || !in->words) s.error = in && !in->facts->error.empty() ? in->facts->error : "the frame has no such layer";
+      else s.slots = {4 * in->words->size()};
+    } catch (const std::exception& e) {
+      s.error = *e.what() ? e.what() : "coverage2d: a layer could not be drawn";
+    }
+    return s;
+  };
+  i.exec.cpu = [](const CpuContext& c) {
+    const LayerInput* in = layers(regions::FrameContext::from(c.frame)).find(layer_name(c.nodes.front()->params));
+    if (!in || !in->words || c.stream[0].size() < 4 * in->words->size()) throw std::logic_error("coverage2d: a layer that was not sized");
+    std::memcpy(c.stream[0].data(), in->words->data(), 4 * in->words->size());
+    count_stream(4 * in->words->size());
+  };
+  i.exec.record = [](RecordContext& c) { c.list.copy(c.pass, 0, 0, c.sizes.slots.at(0)); };
+  return i;
 }
 
 }  // namespace palladion::render::coverage2d::parts

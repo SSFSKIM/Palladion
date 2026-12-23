@@ -8,6 +8,7 @@
 #include <pthread.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -1249,6 +1250,7 @@ TEST(TraceLoop, ProductNeverEndsThoughSiblingWaits) {
   {
     Rig r;
     r.reopen([](EngineOptions& o) { o.core.mutation = Mutation::ProductNeverIgnored; });
+    r.w.td->device().reclaim();  // what the engine's opening let go: its return, amid the trade, can end it
     r.w.td->refuseAllocationsAfter(0);
     r.start(1, 1);
     EXPECT_FALSE(r.engine->wait(kJob, 3s)) << "the red arm ended: " << r.failureText();
@@ -4924,6 +4926,10 @@ struct Reading {
   gpu::ResidentUsage usage = gpu::ResidentUsage::Bytes;
   std::mutex m;
   std::map<std::uint32_t, std::shared_ptr<const ResidentSet>> sets;  // by the position its frame's context names
+  // A second client's contents, asked for with a loader of its own and joined to the first's.
+  Of besides;
+  std::shared_ptr<MadeLoader> second = std::make_shared<MadeLoader>("second ");
+  std::map<std::uint32_t, std::shared_ptr<const ResidentSet>> seconds, joined;
   Engine* engine = nullptr;
   bool staged = false;
   std::atomic<std::uint64_t> checked{0};
@@ -4940,12 +4946,18 @@ struct Reading {
     return o;
   }
   void read(graph::RecordContext& c) {
-    std::shared_ptr<const ResidentSet> set;
+    std::vector<std::shared_ptr<const ResidentSet>> its;
     {
       std::lock_guard l(m);
-      if (const auto it = sets.find(test::position_of(regions::FrameContext::from(c.frame))); it != sets.end()) set = it->second;
+      for (const auto* of : {&sets, &seconds})
+        if (const auto it = of->find(test::position_of(regions::FrameContext::from(c.frame))); it != of->end())
+          its.push_back(it->second);
     }
-    if (!set) return;
+    for (const auto& set : its) check(c, *set);
+    if (!its.empty()) ++checked;
+  }
+  void check(graph::RecordContext& c, const ResidentSet& of) {
+    const ResidentSet* set = &of;
     const std::vector<gpu::Pin> pins = set->pin(c);
     ASSERT_EQ(pins.size(), set->size());
     for (std::uint32_t p = 0; p < set->size(); ++p) {
@@ -4961,7 +4973,6 @@ struct Reading {
           break;
         }
     }
-    ++checked;
   }
   struct Source final : JobSource {
     Reading& reading;
@@ -4972,9 +4983,14 @@ struct Reading {
       auto d = std::make_shared<Described>(*rest->describe(s, pos));
       ResidentRequest q = madeRequest(of(pos), reading.loader);
       q.usage = reading.usage;
-      d->residents = reading.engine->residents()->request(q);
+      const auto store = reading.engine->residents();
+      const auto first = store->request(q);
+      std::shared_ptr<const ResidentSet> second;
+      if (reading.besides) second = store->request(madeRequest(reading.besides(pos), reading.second));
+      d->residents = store->join(std::array{first, second});
       std::lock_guard l(reading.m);
-      reading.sets[pos] = d->residents;
+      reading.sets[pos] = first;
+      if (second) reading.seconds[pos] = second, reading.joined[pos] = d->residents;
       return d;
     }
   };
@@ -5167,6 +5183,73 @@ TEST(ResidentStore, AThrowingLoaderEndsItsJobAlone) {
   reading.add(r, 2, Class::Master, 4, 2, of);
   ASSERT_TRUE(r.engine->wait(2, 30s));
   EXPECT_EQ(r.engine->failure(2), Failure::None) << r.engine->failureText(2);
+}
+
+// Two clients in one frame, each with its loader: every frame reads both sets, a content that both name is loaded once, and
+// equal frames name one joined set, so a second job loads and makes nothing.
+TEST(ResidentStore, TwoClientsInOneFrame) {
+  Reading reading;
+  reading.besides = [](std::uint32_t pos) { return std::vector<Made>{{3, 256}, {4 + pos / 6 % 2, 5000}, {3, 256}}; };
+  Rig r(/*jitterUs=*/50, /*shuffle=*/3, /*threads=*/4, 0, {}, false, {}, reading.options());
+  const auto run = [&](JobId id) {
+    const auto sink = reading.add(r, id, Class::Master, 24, 6, [](std::uint32_t) { return std::vector<Made>{{1, 1000}, {3, 256}}; });
+    ASSERT_TRUE(r.engine->wait(id, 30s));
+    ASSERT_EQ(r.engine->failure(id), Failure::None) << r.engine->failureText(id);
+    ASSERT_TRUE(r.engine->settle(10s));
+    EXPECT_EQ(sink->committed().size(), 24u);
+  };
+  run(1);
+  EXPECT_GE(reading.checked, 24u);
+  EXPECT_EQ(reading.loader->written, 2u);
+  EXPECT_EQ(reading.second->written, 2u);
+  const auto first = reading.joined.at(0);
+  ASSERT_EQ(first->size(), 3u);
+  EXPECT_EQ(madeOf(first->key(0).content).id, 1u);
+  EXPECT_EQ(madeOf(first->key(2).content).id, 4u);
+  EXPECT_NE(reading.joined.at(6), first);
+  EXPECT_EQ(reading.joined.at(12), first);
+  run(2);
+  EXPECT_EQ(reading.joined.at(0), first);
+  EXPECT_EQ(countersOf(r).rangeLoads, 4u);
+  EXPECT_EQ(reading.loader->measured + reading.second->measured, 4u);
+
+  const auto store = r.engine->residents();
+  const auto a = reading.sets.at(0), b = reading.seconds.at(0);
+  using Parts = std::vector<std::shared_ptr<const ResidentSet>>;
+  EXPECT_EQ(store->join(Parts{a, nullptr}), a);
+  EXPECT_EQ(store->join(Parts{a, a}), a);
+  EXPECT_EQ(store->join(Parts{first, b}), first);
+  EXPECT_EQ(store->join(Parts{nullptr}), nullptr);
+  Rig other;
+  EXPECT_THROW(other.engine->residents()->join(Parts{a, b}), std::invalid_argument);
+}
+
+// What ends a job names the client's own content, whichever of the two it is: a loader that throws, and a set that the
+// budget never holds.
+TEST(ResidentStore, AJoinedSetNamesTheClientsContent) {
+  Reading reading;
+  std::atomic<bool> torn{true};
+  reading.second->onWrite = [&](Made m) {
+    if (m.id == 9 && torn) throw std::runtime_error("the picture is torn");
+  };
+  std::atomic<std::uint64_t> bytes{512};
+  reading.besides = [&](std::uint32_t) { return std::vector<Made>{{8, 256}, {9, bytes}}; };
+  Rig r(0, 0, 3, 0, {}, false, budgetsOf(0, 1 << 20), reading.options());
+  const auto run = [&](JobId id) {
+    reading.add(r, id, Class::Master, 4, 2, [](std::uint32_t) { return std::vector<Made>{{1, 512}}; });
+    EXPECT_TRUE(r.engine->wait(id, 30s));
+    return r.engine->failureText(id);
+  };
+  const std::string threw = run(1);
+  EXPECT_EQ(r.engine->failure(1), Failure::Instantiation);
+  EXPECT_NE(threw.find("test.made second content 9: the picture is torn"), std::string::npos) << threw;
+  torn = false;
+  bytes = 2 << 20;
+  const std::string large = run(2);
+  EXPECT_EQ(r.engine->failure(2), Failure::Impossible);
+  EXPECT_NE(large.find("test.made second content 9 of 2097152 bytes, test.made content 1 of 512 bytes"), std::string::npos) << large;
+  bytes = 512;
+  EXPECT_EQ(run(3), "");
 }
 
 // What a frame costs, whatever its scene holds: a set that is there is one count to the core, and one lookup to the
