@@ -200,20 +200,37 @@ enum MorphRule : ubyte {
   Topology = 1,  // the topology-aware rule, no self-intersection pop (opt-in)
 }
 
-/// A morph (C3 AD8) from node `source`'s geometry and style at the start of timing
-/// interval `interval`, taken before activation (C3 AD7), to node `target`'s
-/// evaluated at its end, both expressed in this node's parent space. The build aligns them by `rule` into
-/// Baked.morphs; MorphProgress interpolates points (straight, or along an arc of
-/// `path_arc` radians) and style (in encoded sRGB). That style is the base value of
-/// this node's FillColor, FillOpacity, StrokeColor, StrokeOpacity and StrokeWidth (C3
-/// AD15): its own clips of those five apply over it, and each starts at or after the
-/// interval's end.
-table Morph {
-  source:uint (id: 0);
-  target:uint (id: 1);
+/// An outline a change of shape goes from or to (OutlineCapture): what node `node` draws, in its own coordinates, its
+/// warps, dash and trim applied (but for the node that draws the LinearPath, whose trim goes on cutting what it draws, so
+/// its own end is taken untrimmed), at the start of the capture's interval as the instant's steps leave it (C3 AD7), or with
+/// `at_end` in the left limit of its end. `choice` is the drawing taken, by the number the node's Choice picks it with,
+/// whatever it holds then (the warps of that drawing with it); without it, the one it picks then. A Glyph's items are
+/// outlines like any other. With `point`, one curve of no length at the middle of the anchor box of the node and all it
+/// holds, or at the origin of the scene (of the view group under it) where `node` is 0xFFFFFFFF, which only `point` may be.
+table OutlineEnd {
+  node:uint = 4294967295 (id: 0);
+  choice:uint = 4294967295 (id: 1);
+  at_end:bool (id: 2);
+  point:bool (id: 3);
+}
+
+/// Two outlines paired by the build (C3's change of shape), which a LinearPath mixes: `source` and `target`, aligned by
+/// `rule` by the curves their authors drew (PathVerbs.pieces), in the coordinates of the node that draws the LinearPath.
+/// An end that is that node's own keeps its points to the last bit. Another's go through inverse(W) V, W and V the plane
+/// parts of the two nodes' transforms at the interval's start, both in the scene (in the view group, under it; on a card,
+/// in its plane), so that they lie where they lay, less `move`: two outputs in those same coordinates, read at the same
+/// instant, which the way of the node's own place adds back (absent: none).
+///
+/// The matrix has 4 columns: x and y of the source, x and y of the target. With `turned`, 4 more: the same after a quarter
+/// turn, counterclockwise in the scene, inverse(W) J W. So the values (1 - a, 0), (0, 1 - a), (a, 0), (0, a) are the
+/// straight way at progress a, and those of two complex numbers with the sum 1 an arc.
+table OutlineCapture {
+  source:OutlineEnd (id: 0);
+  target:OutlineEnd (id: 1);
   interval:uint (id: 2);
-  path_arc:double (id: 3);
-  rule:MorphRule (id: 4);
+  rule:MorphRule (id: 3);
+  move:ExprRef (id: 4);
+  turned:bool (id: 5);
 }
 
 /// What a LatticeLines node draws of its lattice (C3 V7).
@@ -289,7 +306,7 @@ enum LatticePart : ubyte {
 ///
 /// Refused: a node that is not screen content or lies on an in-world card; a node
 /// outside the view group when one is marked; a ratio below 2; TrimStart or
-/// TrimEnd off their defaults, a Dash, a clip on Geometry, and a Morph that names the node.
+/// TrimEnd off their defaults, a Dash, a clip on Geometry, and an OutlineEnd that names the node.
 table LatticeLines {
   /// Where the plane's axes cross, in the node's local units: line 0 of each family
   /// passes through it.
@@ -359,7 +376,7 @@ struct PathAlt {
 /// Refused at load (PACKAGE_INVALID): an alternate whose PathData has no points; a
 /// non-finite value in an alternate's points or in its `place`; on the Path2D, a `dash`,
 /// a non-default `trim_mode`, or a TrimStart, TrimEnd, DashOffset or Geometry track (a
-/// path operation or a warp on a slot); a Morph whose source or target is such a node;
+/// path operation or a warp on a slot); an OutlineEnd that names such a node;
 /// on such a node's Choice property, a base value that is not a Constant integer k with
 /// 0 <= k <= the number of alternates (an expression is refused, even one that folds), a
 /// clip that is not a StepClip, or a StepClip
@@ -389,9 +406,13 @@ table LinearTerm {
 /// the snapshot's inline path, made once when no value varies, a point that is not finite no error, trims, dashes and
 /// warps on the points. Refused: a term whose LinearData has another number of rows than the verbs consume points, or
 /// whose values are not two per column; a path with points and no term.
+///
+/// With `captured` (schema 48) the build writes the verbs and the matrix, into Baked.outlines: `verbs` is absent, and the
+/// one term has no `data`. Such a path stands only as an alternate of a PathSwitch or among a Glyph's outlines.
 table LinearPath {
   verbs:ResourceRef (id: 0);
   terms:[LinearTerm] (id: 1);
+  captured:OutlineCapture (id: 2);
 }
 
 /// One of several sources of a path in one node. The node's Choice property selects alternates[k - 1] at an instant
@@ -404,10 +425,11 @@ table LinearPath {
 /// Choice holds for whole frames, so that a frame's shutter steps show one drawing. Its base is a Constant, its clips are
 /// zero-length Tweens to a value (an instant's write) and StepClips; a write whose value is an expression stands where a
 /// StepClip starts, and gives its sample 0. Refused at load (PACKAGE_INVALID): any other clip there; a constant, or a
-/// StepClip's sample, that is not an integer from 0 to the number of alternates; an alternate that is a Morph,
-/// LatticeLines, a StepTrail, a PathChoice or a PathSwitch, whose geometry is made for the node it stands in; a Geometry
-/// track on a node whose Choice has a track (a warp takes the points at its clip's start, which are one alternate's); a
-/// Morph whose source or target is such a node with a tracked Choice.
+/// StepClip's sample, that is not an integer from 0 to the number of alternates; an alternate that is
+/// LatticeLines, a StepTrail, a PathChoice or a PathSwitch, whose geometry is made for the node it stands in.
+///
+/// A warp belongs to the drawing it began on (schema 48): it stands while Choice keeps the value it had at the warp's
+/// start, and another choice draws its own outline, unwarped until a warp begins on it.
 table PathSwitch {
   alternates:[PathAlternate] (id: 0);
 }
@@ -415,12 +437,23 @@ table PathSwitch {
 /// Geometry sources are an extensible union (FD4): a path deformed through ExprIR
 /// is an appended member, and what a path is does not change.
 union PathSource {
-  PathResource, ParametricCurve, SampledCurve, ExprPath, Morph, LatticeLines, StepTrail, PathChoice, LinearPath, PathSwitch
+  PathResource, ParametricCurve, SampledCurve, ExprPath, LatticeLines, StepTrail, PathChoice, LinearPath, PathSwitch
 }
 
-/// An alternate of a PathSwitch.
+/// How an outline is drawn, apart from its colours and width.
+table PathLook {
+  fill_rule:FillRule (id: 0);
+  join:LineJoin (id: 1);
+  cap:LineCap (id: 2);
+  miter_limit:double = 4.0 (id: 3);
+  dash:Dash (id: 4);
+}
+
+/// An alternate of a PathSwitch, or one of a Glyph's outlines. `look` stands in the place of the node's own fill rule,
+/// join, cap, miter limit and dash while it is drawn, a dash it does not state included; absent, the node's own.
 table PathAlternate {
   source:PathSource (id: 1);
+  look:PathLook (id: 2);
 }
 
 /// How TrimStart and TrimEnd measure a path (C3 AD8). Both clamp to [0, 1]. The path is drawn whole where
@@ -429,7 +462,7 @@ table PathAlternate {
 /// TrimEnd = TrimStart; NaN stays empty.
 enum TrimMode : ubyte {
   /// A proportion of the source's own curves: Manim's proportion of curves (pointwise_become_partial), for
-  /// a source whose curves are its verbs (a PathResource, an ExprPath, a Morph, a SampledCurve's segments). Where the
+  /// a source whose curves are its verbs (a PathResource, an ExprPath, a LinearPath, a SampledCurve's segments). Where the
   /// source's PathVerbs says how many pieces each curve was cut into, the curves counted are the ones before the cut.
   ///
   /// (schema 32) A ParametricCurve has no curves of its own: its chords are the evaluator's (FD11) and
@@ -527,7 +560,7 @@ table RadialGradient {
 enum PaintUnit : ubyte {
   User = 0,  // the user's local coordinates
   Box = 1,   // (0, 0) to (1, 1) is the user's box, from its lowest x and y: the tight box of its source's points at that
-             // instant, morphed and warped but not trimmed or dashed, without its stroke
+             // instant, warped but not trimmed or dashed, without its stroke
 }
 
 /// A use of a definition: `place` takes its coordinates on, before `unit` does (absent: as they are).
@@ -737,11 +770,11 @@ table Tracker {
 /// 0's placement. Every item of the request is named exactly once over its glyph
 /// nodes, as a node's own key or as one alternate. A box read of the node is over the
 /// chosen item at the instant read; at the empty choice the node contributes nothing
-/// to a box. A Morph endpoint that is this node takes the item chosen at the
-/// endpoint's instant (the Morph's start for `source`, its end for `target`), and
-/// an endpoint at the empty choice is an empty path at choice 0's placement, so the
-/// Morph grows from or shrinks to that point. With no alternates the node draws its own
-/// item.
+/// to a box. With no alternates the node draws its own item.
+///
+/// `outlines` (schema 48): choice 1 + the number of alternates + k draws outlines[k], as a PathSwitch's node draws an
+/// alternate, in the coordinates choice 0's outline has: at choice 0's placement, before its item's linear part. The
+/// refusals of a PathSwitch's alternates are theirs.
 table Glyph {
   source_start:uint (id: 0);
   source_end:uint (id: 1);
@@ -751,6 +784,7 @@ table Glyph {
   /// Proportion counts curves of the chosen outline. ArcLength measures distance
   /// along that outline in its own coordinates, as for a PathResource (see TrimMode).
   trim_mode:TrimMode (id: 5);
+  outlines:[PathAlternate] (id: 6);
 }
 
 /// A further item a Glyph may draw (C3 AD9), declared by the same key as the Glyph's
@@ -1261,9 +1295,9 @@ table Composition {
   /// kind other than Group, Tracker, Path2D, Text, Equation, Glyph, FlexContainer or
   /// GridContainer; and when a node placed by avoidance holds it, or is not on the same
   /// side of it as an obstacle it names (both under it, or neither under it nor holding
-  /// it); and when a Morph is on the other side of it from its source or its target (the
-  /// three all under it, or none of them), or its source or its target holds it (the
-  /// Morph's cases under MORPH_ENDPOINT); and when it, or a node that holds it, has a
+  /// it); and when a node that draws a captured outline (OutlineCapture) is on the other
+  /// side of it from one of its ends (all under it, or none of them), or an end holds it
+  /// (under MORPH_ENDPOINT); and when it, or a node that holds it, has a
   /// Rotation other than the constant identity: the camera turns its content in the
   /// frame's plane, by Angle. So is a World, AnchorBox or PointsBox read of it or of
   /// anything under it whose frame (Read.frame) is none or an ancestor of the view group:
@@ -1417,11 +1451,14 @@ table LayoutBox {
   origin:Vec2 (id: 5);
 }
 
-/// A Morph's aligned endpoints and both styles, baked by the morph stage (C3 AD8):
-/// `data` names a MorphData resource.
-table MorphBake {
+/// A captured outline as the build paired it (OutlineCapture): alternate `alternate` (from 0) of node `node`'s PathSwitch,
+/// or that one of its Glyph's outlines. `verbs` names a PathVerbs resource, its curves the pairs of the author's with the
+/// pieces they were cut into; `data` a LinearData, wide, of 4 or 8 columns.
+table OutlineBake {
   node:uint (id: 0);
-  data:ResourceRef (id: 1);
+  alternate:uint (id: 1);
+  verbs:ResourceRef (id: 2);
+  data:ResourceRef (id: 3);
 }
 
 /// A StepTrail node's polyline, written by the build's trail stage from its track's baked
@@ -1459,9 +1496,9 @@ table Baked {
   tracks:[BakedTrack] (id: 2);
   typeset:[TypesetResult] (id: 3);
   layout:[LayoutBox] (id: 4);
-  morphs:[MorphBake] (id: 5);        // by node
+  outlines:[OutlineBake] (id: 5);        // by node, then alternate, unique
   layout_travel:[LayoutTravel] (id: 6);  // by node, then start
-  trails:[BakedTrail] (id: 7);           // by node, unique, as morphs
+  trails:[BakedTrail] (id: 7);           // by node, unique
 }
 
 table BuildInfo {

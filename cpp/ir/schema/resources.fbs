@@ -60,15 +60,3 @@ table LinearData {
   wide:[double] (id: 2);
   narrow:[float] (id: 3);
 }
-
-/// A Morph's bake (package.fbs MorphBake, C3 AD8): the source and target aligned to
-/// one verb list, x and y interleaved in the morph node's parent space, and each
-/// endpoint's style as fill colour (3, sRGB-encoded), fill opacity, stroke colour
-/// (3), stroke opacity and stroke width: 9 values.
-table MorphData {
-  verbs:[ubyte] (id: 0);
-  source_points:[double] (id: 1);
-  target_points:[double] (id: 2);
-  source_style:[double] (id: 3);
-  target_style:[double] (id: 4);
-}
