@@ -4,6 +4,7 @@
 #include <random>
 
 #include "palladion/gpu/testkit.h"
+#include "palladion/render/view3d/abi.h"
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/shaders/pld_view3d_control_shaders.h"
 #include "raster_frames.h"
@@ -382,8 +383,12 @@ TEST(SurfacesGpu, APixelHasTheSurfacesThatItsSamplesSee) {
     ASSERT_NO_FATAL_FAILURE(read(describe(meshes, scene, frame_width, frame_height), meshes, frame_width, frame_height, got, ns, margin, of));
     if (of == Of::Front || of == Of::Glass) {  // of describe()'s six see-through things, by the first one's number
       const U first = read.data->source->scene3->draw_count - 6;
-      const auto drawn = read.data->front(of == Of::Glass);
-      EXPECT_EQ(std::set<U>(drawn.begin(), drawn.end()), of == Of::Glass ? (std::set<U>{first + 1, first + 3}) : (std::set<U>{first, first + 2}));
+      const ChunkRange range = read.data->front(of == Of::Glass);
+      std::vector<abi::Chunk> chunks(read.data->triangle_ids().chunks);
+      read.data->set->put_chunks(0, reinterpret_cast<std::byte*>(chunks.data()));
+      std::set<U> drawn;
+      for (U k = 0; k < range.count; ++k) drawn.insert(chunks[range.first + k].draw);
+      EXPECT_EQ(drawn, of == Of::Glass ? (std::set<U>{first + 1, first + 3}) : (std::set<U>{first, first + 2}));
     }
     const Oracle oracle(*read.data, meshes, frame_width, frame_height, margin, of, of == Of::Under ? &nearest : nullptr);
     const U width = oracle.width, height = oracle.height;
