@@ -140,7 +140,8 @@ EncoderKind encoder_kind(const gpu::PassDecl& d) {
   switch (d.kind) {
     case gpu::PassKind::Compute:
     case gpu::PassKind::Copy:
-    case gpu::PassKind::Fill: return EncoderKind::SharesCompute;
+    case gpu::PassKind::Fill:
+    case gpu::PassKind::BuildStructures: return EncoderKind::SharesCompute;
     default: return EncoderKind::OwnEncoder;  // Render, Native; HandOff and Timestamp are placed after ordering
   }
 }
@@ -4428,6 +4429,12 @@ class CountingEncoder final : public gpu::PassEncoder {
     inner->drawIndexed(pl, push, bytes, src, indices, instances);
   }
   void bump(const gpu::BumpPool& pool) override { inner->bump(pool); }
+  void buildBottom(std::span<const gpu::BottomBuild> b) override { inner->buildBottom(b); }
+  void buildTop(const gpu::TopBuild& b) override { inner->buildTop(b); }
+  void compactedSizes(std::span<const gpu::StructurePlace> from, std::uint32_t use, std::uint64_t offset) override {
+    inner->compactedSizes(from, use, offset);
+  }
+  void compact(const gpu::StructurePlace& from, const gpu::StructurePlace& into) override { inner->compact(from, into); }
   void* native() override { return inner->native(); }
   void end() override { inner->end(); }
 };
@@ -4450,6 +4457,7 @@ class CountingList final : public gpu::List {
   bool fill(std::uint32_t pass, std::uint64_t offset, std::uint64_t size, std::uint32_t value) override {
     return inner_.fill(pass, offset, size, value);
   }
+  gpu::PassEncoder* build(std::uint32_t pass) override { return wrap(inner_.build(pass)); }
   bool handOff(std::uint32_t pass) override { return inner_.handOff(pass); }
   bool timestamp(std::uint32_t pass) override { return inner_.timestamp(pass); }
   bool end() override { return inner_.end(); }
@@ -4500,6 +4508,12 @@ class CheckedEncoder final : public gpu::PassEncoder {
                    std::uint32_t indices, std::uint32_t instances) override {
     in_->drawIndexed(p, push, bytes, src, indices, instances);
   }
+  void buildBottom(std::span<const gpu::BottomBuild> b) override { in_->buildBottom(b); }
+  void buildTop(const gpu::TopBuild& b) override { in_->buildTop(b); }
+  void compactedSizes(std::span<const gpu::StructurePlace> from, std::uint32_t use, std::uint64_t offset) override {
+    in_->compactedSizes(from, use, offset);
+  }
+  void compact(const gpu::StructurePlace& from, const gpu::StructurePlace& into) override { in_->compact(from, into); }
   void bump(const gpu::BumpPool& pool) override {
     const gpu::PassGraph& g = u_->graph;
     if (pass_ < g.passes.size() && pool.use < g.passes[pass_].useCount) {
@@ -4549,6 +4563,7 @@ class CheckedList final : public gpu::List {
   bool fill(std::uint32_t pass, std::uint64_t offset, std::uint64_t size, std::uint32_t value) override {
     return in_->fill(pass, offset, size, value);
   }
+  gpu::PassEncoder* build(std::uint32_t pass) override { return checked(in_->build(pass), pass); }
   bool handOff(std::uint32_t pass) override { return in_->handOff(pass); }
   bool timestamp(std::uint32_t pass) override { return in_->timestamp(pass); }
   bool end() override { return in_->end(); }
