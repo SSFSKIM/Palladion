@@ -27,6 +27,10 @@ add_executable(pld-cards-count EXCLUDE_FROM_ALL workloads/cards/count.cpp)
 target_link_libraries(pld-cards-count PRIVATE pld_package_source pld_coverage2d_node pld_view3d)
 target_compile_options(pld-cards-count PRIVATE -Wall -Wextra)
 set_target_properties(pld-cards-count PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_executable(pld-films-count EXCLUDE_FROM_ALL workloads/cards/films.cpp)
+target_link_libraries(pld-films-count PRIVATE pld_package_source pld_view3d)
+target_compile_options(pld-films-count PRIVATE -Wall -Wextra)
+set_target_properties(pld-films-count PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 # What each stage of a 3D scene's frame costs in the frame loop (workloads/debris). driver_memory.cpp stands in front of two
 # entry points of the Vulkan loader.
 find_package(Vulkan REQUIRED)

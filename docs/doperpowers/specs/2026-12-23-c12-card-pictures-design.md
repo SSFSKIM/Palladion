@@ -1,12 +1,12 @@
 # Cards as pictures: drawn content standing in 3D
 
-> **Parent:** `C12` (`2026-12-11-below-package-design.md`), beside the kept layers of `N5` (`2026-12-23-n5-kept-layers-design.md`), whose picture it reads. Status: **proposed**, 2026-12-23; counted on the CPU, no GPU time of it measured yet. Owner: `C12-cards`.
+> **Parent:** `C12` (`2026-12-11-below-package-design.md`), beside the kept layers of `N5` (`2026-12-23-n5-kept-layers-design.md`), whose picture it reads. Status: **proposed**, 2026-12-23; step 1 is built as a trial and timed on an L4 (`c12/cards-trial`). Owner: `C12-cards`.
 
 ## What it is for
 
 An illustrated film with depth is drawn cards on a 3D stage under a moving camera. `cats`, the first such film by an author who knew nothing of the renderer, takes 25 ms a picture at 1080p on an L4; the aim is 1.6. Every path on a card is its own see-through entry in each pixel it covers, and 27 of 37 ms sort them. A card also takes plain fills only: no gradient, stroke, blend, group, clip or blur.
 
-Afterwards a card costs a pixel at most one entry, and none where it is opaque; it is painted by the 2D function, so all that works flat works on a card and looks the same; and it keeps its sharpness in perspective and in motion.
+Afterwards a card costs a pixel at most one read of a picture, and none where a nearer card is opaque; it is painted by the 2D function, so all that works flat works on a card and looks the same; and it keeps its sharpness in perspective and in motion.
 
 ## What was counted
 
@@ -33,11 +33,14 @@ Of 29 cards in `branch`, 17 never change their content and hold nearly all the a
 
 **4. One reading rule** (binding). A pixel's footprint on the card is the parallelogram of the map's slopes at its middle. Every cell counts by its place along the footprint's two sides (`N5`'s turned read with a general 2 x 2 matrix in place of a turn), over the sum. Where the footprint is longer than a tile's border allows, which happens only for a skewed one, up to 16 such reads lie along it. Both passes of rule 5 call this one function with the same pixel.
 
-**5. Opaque tiles are surfaces, the rest one entry** (the split binding, the passes provisional). A pass ahead of the raster goes through the tiles in view of each card and writes two lists of quads: opaque tiles, joined along a row, for the depth pass, and the partly covered ones for the lists. Empty ones are gone. An opaque tile is drawn as any opaque surface, so it hides what lies behind it, takes 3D's shadows and motion, and is coloured once a pixel after hiding is settled. A partly covered tile gives a pixel one entry, on the card's exact plane.
-- *No seam between the two:* an entry covers the samples that lie inside its own tile, a surface likewise, so nothing counts twice, and the colour of both comes from the same read at the pixel's middle. A tile is opaque only if its cells and a border of 3 around it are, so that read has alpha one on either side of the line. For a longer footprint the pass asks the neighbouring tiles as well.
-- *Colour without alpha:* light and glow have colour where alpha is 0 (#811). A tile is empty only if both are, an entry of alpha 0 with colour is kept by the lists and by `engine.shutter`, and the read does not cut colour to alpha.
+**5. Opaque tiles are surfaces, the rest is read by the resolve** (the split binding, the passes provisional). A pass ahead of the raster goes through the tiles in view of each card. Opaque tiles, joined along a row, become quads of the depth pass, drawn as any opaque surface: they hide what lies behind them, take 3D's shadows and motion, and are coloured once a pixel after hiding is settled. For partly covered ones the pass sets a bit, one for each card in each 8 x 8 pixels that such a tile reaches. Empty ones leave nothing.
+
+The resolve then reads the cards itself. At a pixel with nothing else see-through it takes the cards of its 8 x 8 pixels from the nearest on, finds each one's tile, and lays the read colour on what is behind, until nothing shows through: no list, no entry, no sort. Only where a pixel also has a list, because something curved or crossing is see-through there, do its cards join that list, one entry each on the card's exact plane, in a pass between the raster and the resolve. The first trial put every partly covered tile through the raster into the lists; that took `branch` 1.90 ms where this takes 1.17, since writing entries (0.40) and reading them back (0.34) cost more than reading the picture.
+- *No seam between the two:* an opaque card holds the samples inside its opaque quads, and the resolve gives the same card only the samples that its own quads do not hold, so nothing counts twice. The colour of both comes from the same read at the pixel's middle. A tile is opaque only if its cells and a border of 3 around it are, so that read has alpha one on either side of the line. For a longer footprint the pass asks the neighbouring tiles as well.
+- *Order:* the bits follow the cards' order, nearest first, which is one order for the whole picture as long as every card is parallel to it. Cards that lean can cross or stand in a different order from place to place. Until step 3 settles it for them in the resolve, by depth at the pixel, they go through the lists.
+- *Colour without alpha:* light and glow have colour where alpha is 0 (#811). A tile is empty only if both are, the resolve and the lists keep a read of alpha 0 with colour, as does `engine.shutter`, and the read does not cut colour to alpha.
 - *Two cards that cross, and a card through a mesh,* are decided at each sample by depth, opaque against partly covered included.
-- *Cards in one plane* keep their order: an entry is compared with an opaque card by the two planes' own depths, as entries are among themselves today, and opaque tiles of cards in one plane are set apart by their order.
+- *Cards in one plane* keep their order: a read is compared with an opaque card by the two planes' own depths, as entries are among themselves today, and opaque tiles of cards in one plane are set apart by their order.
 
 **6. A card that is lit** is shaded once a pixel, its picture as the surface's colour, by the function that lights surfaces. Today it is shaded once a path.
 
@@ -51,25 +54,27 @@ Of 29 cards in `branch`, 17 never change their content and hold nearly all the a
 
 **11. Entities.** An entry has the card's entity. A frame asked for its entities (selection, checks) draws them as today, path by path, beside the picture.
 
-## What it costs, expected
+## What it costs
 
-| `branch`, 1080p, sharp | ms |
-|---|---|
-| what is not cards, as measured | 0.9 |
-| sorting tiles, opaque quads, lists, reads | 0.3 to 0.5 |
-| changing cards, one run | 0.3 to 0.6 |
-| making what is kept, over the shot | under 0.1 |
+Measured on an L4 with nothing else on it, 1080p, sharp, the passes of `engine.view3d` alone, kept pictures and parallel cards:
 
-So 1.5 to 2.1 against 1.6. If one run costs its upper figure, the star fields decide it: four sky-wide cards of small discs whose opacity alone changes. A card where only opacity or colour changes could keep its coverage.
+| ms a picture | today | as pictures |
+|---|---|---|
+| `branch` | 39.0 | 1.17 |
+| `echoed` | 37.6 | ECHOED |
+| `trick` | 8.28 | 0.94 |
+| `drops` | 2.50 | 0.67 |
+
+In `branch`: 0.26 for the resolve's fixed work, 0.31 for reading opaque cards, 0.35 for the partly covered ones (0.09 to find them, 0.26 to read them), 0.16 for the opaque raster, 0.02 for sorting tiles. Beside the view stand the formula surfaces (0.36), the picture's output (0.10) and the changing cards, whose one run is estimated at 0.3 to 0.6; drawn one run a card, as the trial does, they take 5.7. That makes 1.9 to 2.2 against 1.6. The star fields weigh most in that run: four sky-wide cards of small discs whose opacity alone changes. A card where only opacity or colour changes could keep its coverage.
 
 ## Risks, and what settles each
 
-- *Many small quads.* A card over the whole picture has 32,000 tiles at 2 cells a pixel. Joined along rows they are a few hundred to a few thousand. The first GPU trial times this pass alone.
+- *Many small quads.* A card over the whole picture has 32,000 tiles at 2 cells a pixel. Joined along rows they are a few hundred to a few thousand. Settled by the trial: 0.02 ms to sort them, 0.16 for the whole opaque raster.
 - *A first frame after a cut* makes all its kept pictures: about 20 ms for `branch`, by `N5`'s rate. Acceptable in a video; for a preview, several in one run.
 - *Text at an angle.* The exact pictures for comparison are today's path-by-path cards for plain fills, which are exact-area, and 64 x 64 samples a pixel for anything else.
 - *Memory:* 250,000 tiles for `branch`'s still cards, most of them empty or smooth; `N5`'s mean of 0.4 KB a tile makes 100 MB, and 400 at 4K. Only parts in view are asked for, and the frame loop lets go of what it has not read for longest; a Mac with 16 GB must hold a 4K shot so.
 - *Small labels* (axis numbers, a formula in space) are the most common cards. Many tiny pictures, each a product, may cost more than their few paths do today: they are timed beside today's, and small still cards share a product if so.
-- *A card of glows alone* is an entry a pixel for each glow it does not hold in one picture. Glows of one card are one entry; ten cards of one glow each are ten.
+- *A card of glows alone* is one read a pixel. Ten cards of one glow each are ten, over all the pixels they cover.
 
 ## Order of building
 
