@@ -12990,6 +12990,34 @@ TEST(Device, RangesWhoseBytesComeToTheLimitAreAllServed) {
     frame->release();
 }
 
+// A device's largest allocation need not be a size class, nor aligned. A request within it is never rounded past it, so
+// what the device can hold is served: at the limit and just under it, and each finds the memory the other left.
+TEST(Device, ARequestWithinTheLargestAllocationIsNotRoundedPastIt) {
+    for (const uint64_t most : {3 * MiB + 100 * KiB, 3 * MiB + 100 * KiB + 17}) {
+        SCOPED_TRACE(most);
+        ASSERT_GT(detail::kept::sizeClass(most), most);
+        DeviceFacts facts = trace::factsFor(DeviceClass::VulkanCore);
+        facts.limits.maxSlotBytes = most;
+        DeviceOptions o;
+        o.budgets.resident = 16 * MiB, o.budgets.frame = 64 * KiB, o.reclaimKeptMs = 600'000, o.reclaimThread = false;
+        auto t = TraceDevice::create(DeviceClass::VulkanCore, facts, o);
+        Device& d = t->device();
+        Budget& b = d.residentBudget();
+        auto frame = d.admit(d.frameBudget(), {256, 0, 0, 0, {}}).frame;  // in flight, so that what is let go is kept
+        ASSERT_TRUE(frame);
+        detail::resetInstruments();
+        for (const uint64_t bytes : {most, most - 1, most - 50 * KiB, most}) {
+            auto r = d.allocate(b, bytes, "range");
+            ASSERT_EQ(r->state(), RangeState::Allocated) << bytes << ": " << r->refusal();
+            EXPECT_EQ(b.used(), detail::alignUp(bytes));
+        }
+        EXPECT_EQ(detail::instruments().backendAllocs[size_t(detail::MemKind::Resident)], 1u);
+        // Past it, the device is asked and refuses.
+        EXPECT_EQ(d.allocate(b, most + 256, "too large")->state(), RangeState::Refused);
+        frame->release();
+    }
+}
+
 // The size a resident byte range takes: aligned, at most an eighth more than asked, few sizes a doubling.
 TEST(Device, AResidentRangesSizeClassIsAtMostAnEighthMore) {
     std::set<uint64_t> classes;

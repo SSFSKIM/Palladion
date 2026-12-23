@@ -2370,6 +2370,13 @@ public:
         dueHeld_ = true;
         reclaimCv_.notify_all();
     }
+    // The memory a request of `bytes` takes, by which kept memory is found too: its size class (kept::sizeClass), or the
+    // device's largest allocation where the class is past that and the request is not. One size serves all at the top,
+    // whether or not the limit is a class's or aligned.
+    uint64_t memoryFor(uint64_t bytes) const {
+        const uint64_t c = kept::sizeClass(bytes), most = facts_.limits.maxSlotBytes;
+        return most && bytes <= most ? std::min(c, most) : c;
+    }
     void retireKept(const Allocation& a, bool pressed, std::vector<Retired>& to) {
         Retired x{a};
         x.pressed = pressed, x.kept = a.kind != MemKind::Staging;
@@ -8121,7 +8128,7 @@ struct DeviceImpl::CreationGuard {
 // is returned. A kept range of its size class (the steady loop's) is taken under the lock, with no driver call.
 std::shared_ptr<ResidentRange> DeviceImpl::allocate(Budget& budget, uint64_t bytes, std::string label,
                                                     Lineage retryOf, ResidentUsage usage) {
-    const uint64_t size = alignUp(bytes), memory = kept::sizeClass(size);  // its charge, and what the device gives it
+    const uint64_t size = alignUp(bytes), memory = memoryFor(bytes);  // its charge, and what the device gives it
     const bool index = usage == ResidentUsage::Index;
     const MemKind kind = index ? MemKind::ResidentIndex : MemKind::Resident;
     LineageScope lineage(retryOf, fixedShape(index ? LineageOp::AllocateIndex : LineageOp::Allocate, std::array{bytes}));
