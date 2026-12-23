@@ -205,7 +205,7 @@ TEST(ImagesGpu, EachKindIsAsTheMaterialWithItsNumbers) {
   alpha.alpha = true;
   const std::vector<Look> looks = {
       {"colour", {second}, [&](auto& d) { d.material.base_color = {float(.9 * code(188)), float(.8 * code(100)), float(.7 * code(220)), 1}; }},
-      {"metal and roughness", {on(Kind::MetalRough, s.plain(9, 128, 64))}, [](auto& d) { d.material.roughness *= 128 / 255.f, d.material.metalness *= 64 / 255.f; }},
+      {"metal and roughness", {on(Kind::MetalRoughness, s.plain(9, 128, 64))}, [](auto& d) { d.material.roughness *= 128 / 255.f, d.material.metalness *= 64 / 255.f; }},
       {"emission", {on(Kind::Emission, s.plain(50, 200, 255))}, [&](auto& d) { d.material.emission = {float(.5 * code(50)), float(.4 * code(200)), .2f}; }},
       {"a level normal", {on(Kind::Normal, s.plain(128, 128, 255))}, [](auto&) {}},
       {"no alpha", {[&] { auto m = alpha; m.alpha = false; return m; }()}, [](auto&) {}},

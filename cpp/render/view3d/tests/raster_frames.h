@@ -135,6 +135,7 @@ struct Meshes {
   // Beside them, a ring given as a formula of u, v and one leaf: its graph, its x, y and z.
   ir::Hash ring;
   std::vector<U> ring_outputs;
+  ir::Hash pattern;  // an image without two texels alike
   Meshes() {
     std::vector<double> p, n;
     std::vector<U> at;
@@ -176,6 +177,12 @@ struct Meshes {
     const auto graph = eval::serialize(b.graph);
     ring = ir::blake3(graph);
     bytes[ring] = graph;
+    std::vector<std::uint8_t> px;
+    for (U i = 0; i < 16 * 16; ++i)
+      for (U c : {60 + i * 47 % 180, 60 + i * 101 % 180, 128 + i % 128, 255u}) px.push_back(std::uint8_t(c));
+    flatbuffers::FlatBufferBuilder fb;
+    fb.Finish(schema::CreateImageDataDirect(fb, 16, 16, &px));
+    keep(pattern, fb);
   }
   std::span<const std::uint8_t> operator()(const ir::Hash& h) const { return bytes.at(h); }
 
@@ -183,10 +190,13 @@ struct Meshes {
   ir::Hash add(const std::vector<double>& p, const std::vector<double>& n, const std::vector<U>& at) {
     flatbuffers::FlatBufferBuilder fb;
     fb.Finish(schema::CreateMeshDataDirect(fb, &p, n.empty() ? nullptr : &n, nullptr, &at));
-    const std::span<const std::uint8_t> b(fb.GetBufferPointer(), fb.GetSize());
-    const auto h = ir::blake3(b);
-    bytes[h].assign(b.begin(), b.end());
+    ir::Hash h;
+    keep(h, fb);
     return h;
+  }
+  void keep(ir::Hash& h, const flatbuffers::FlatBufferBuilder& fb) {
+    const std::span<const std::uint8_t> b(fb.GetBufferPointer(), fb.GetSize());
+    bytes[h = ir::blake3(b)].assign(b.begin(), b.end());
   }
 };
 
@@ -199,6 +209,7 @@ struct Scene {
   float fov = .9f;
   bool lamp_goes = false;           // the first lamp turns, and it and the sky brighten from step to step
   U camera_step = 0, lamp_step = 0;  // what the first step shows
+  bool images = false;  // on the rings, one for each thing that an image says of a surface
 };
 
 /// Lit and display-referred draws over one another, some mirrored, behind and past the frame's edge, over a background
@@ -270,6 +281,15 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
       d.domain = schema::RadiometricDomain::SceneReferred;
       d.material = {{.3f, .6f, .8f, 1}, .1f, .4f, {}};
       d.entity = samples;
+      if (scene.images)
+        for (const auto kind : schema::EnumValuesSurfaceMapKind()) {
+          scene::SurfaceMap m;
+          m.kind = kind, m.image = meshes.pattern;
+          m.to_image = {1, 0, 0, -1, 0, 1};
+          m.wrap_u = m.wrap_v = schema::Spread::Repeat;
+          if (kind == schema::SurfaceMapKind::Emission) d.material.emission = {.2f, .1f, .3f};
+          if (kind != schema::SurfaceMapKind::Cut) d.maps.push_back(m);
+        }
       scene::seal(d);
       b.draw3(d);
     }
