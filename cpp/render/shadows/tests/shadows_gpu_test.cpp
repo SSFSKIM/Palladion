@@ -1,0 +1,168 @@
+// The shares on a GPU that has rays, against their closed forms and against themselves drawn in other ways.
+#include <random>
+
+#include "scenes.h"
+
+namespace palladion::render::shadows::test {
+namespace {
+namespace tk = gpu::testkit;
+
+#define PLD_SHADOWS_OPEN(dev)                      \
+  gpu::DeviceOptions dev##Options = tk::options(); \
+  dev##Options.rays = true;                        \
+  PLD_GPU_OPEN(dev, dev##Options);                 \
+  if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+
+const Box kFloor{{0, 0, -.5f}, {8, 8, .5f}};
+
+struct Off {
+  double mean = 0, worst = 0;
+  U pixels = 0, half = 0;  // half: those in part shadow
+};
+/// Every seventh pixel of the floor against `expected`.
+template <class F>
+Off off(const World& w, F&& expected, U lamp = 0) {
+  Off o;
+  for (U y = 3; y < w.ask->height; y += 7)
+    for (U x = 3; x < w.ask->width; x += 7) {
+      const Seen& s = w.seen[std::size_t(y) * w.ask->width + x];
+      if (std::abs(s.arrives[3] - 20) > .001f) continue;  // the plate
+      const double e = expected(place(*w.ask, x, y)), a = std::abs(s.arrives[lamp] - e);
+      o.mean += a, o.worst = std::max(o.worst, a), ++o.pixels;
+      o.half += e > .02 && e < .98;
+    }
+  o.mean /= o.pixels;
+  return o;
+}
+
+// The edge of a plate at a height: as wide as the sun is seen from there, and in between the share of a disc that a line
+// leaves.
+TEST(ShadowsGpu, ASunsEdgeIsAsWideAsTheSunIsSeen) {
+  PLD_SHADOWS_OPEN(dev);
+  std::printf("[shadows] device %s\n", tk::validationTag(*dev).c_str());
+  World w(*dev);
+  w.ask->width = 960, w.ask->height = 540;
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  for (const auto& [angle, height] : {std::pair{.0093f, .5f}, {.0093f, 3.f}, {.05f, 1.f}, {.1f, 2.f}}) {
+    const Box plate{{-8, 0, height}, {8, 8, 1e-4f}};
+    const auto d = above({box(kFloor), box(plate)}, {sun({0, 0, 1}, angle)});
+    w.capacities = {};
+    ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+    const double r = height * std::tan(angle / 2);
+    // The camera sees the floor from where the plate ends.
+    const Off o = off(w, [&](std::array<double, 2> at) {
+      const double x = std::clamp(at[0] / r, -1., 1.);
+      return .5 + (x * std::sqrt(1 - x * x) + std::asin(x)) / M_PI;
+    });
+    std::printf("[shadows] a sun of %.4f, a plate %.1f m up, an edge of %.1f mm: %.4f off in the middle, %.3f at most, of %u, %u in part shadow\n", angle,
+                height, 2000 * r, o.mean, o.worst, o.pixels, o.half);
+    EXPECT_LT(o.mean, .002);
+    EXPECT_LT(o.worst, .15);
+    EXPECT_GT(o.half, 40u);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Plates of a known shape, one behind another, whole and translucent, before a slanting sun and before panels.
+TEST(ShadowsGpu, BlockersOfKnownShapeTakeWhatTheyCover) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 640, w.ask->height = 360;
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  const Box small{{.1f, .05f, .9f}, {.12f, .2f, 1e-4f}}, glass{{-.3f, .1f, .5f}, {.3f, .25f, 1e-4f}, .4f}, over{{-.2f, 0, .7f}, {.2f, .1f, 1e-4f}, .5f};
+  const std::vector<scene::Lamp> lamps{sun({.3f, -.2f, 1}, .3f), panel(3, 1.2f, .6f), panel(2, .3f, .3f, .8f)};
+  for (const std::vector<Box>& plates : {std::vector{small}, {small, glass, over}}) {
+    std::vector<scene::Draw3> draws{box(kFloor)};
+    for (const Box& p : plates) draws.push_back(box(p));
+    const auto d = above(draws, lamps);
+    ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+    for (U j = 0; j < lamps.size(); ++j) {
+      const CastLamp l = cast_lamp(lamps[j], 0);
+      const Off o = off(w, [&](std::array<double, 2> at) { return summed(l, at, [&](const double (&v)[3]) { return left(plates, at, v); }, 64); }, j);
+      std::printf("[shadows] %zu plates, lamp %u: %.4f off in the middle, %.3f at most, of %u, %u in part shadow\n", plates.size(), j, o.mean, o.worst, o.pixels, o.half);
+      EXPECT_LT(o.mean, .01);
+      EXPECT_LT(o.worst, .25);
+      EXPECT_GT(o.half, 100u);
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+/// Boxes in a heap, some thin, some of glass, one going fast.
+std::shared_ptr<const scene::FrameDescription> heap(U seed, U steps, U lamps = 3) {
+  std::mt19937 random(seed);
+  const auto u = [&](float a, float b) { return a + (b - a) * float(random() >> 8) / float(1 << 24); };
+  std::vector<scene::Draw3> draws{box(kFloor)};
+  for (U k = 0; k < 60; ++k)
+    draws.push_back(box({{u(-1.6f, 1.6f), u(-.9f, .9f), u(0, 1)}, {u(.004f, .2f), u(.004f, .2f), u(.004f, .3f)}, k % 9 == 4 ? .4f : 1, k % 11 != 3, k % 8 == 1 ? .2f : 0}, steps));
+  std::vector<scene::Lamp> all{sun({.5f, -.3f, 1}, .04f), panel(3, 1, 1), panel(2, 1.5f, .2f, 1), sun({-1, .4f, .8f}, .01f), panel(4, .1f, .1f, -1)};
+  all.resize(lamps);
+  return above(draws, all);
+}
+std::vector<std::array<float, 8>> told(const World& w) {
+  std::vector<std::array<float, 8>> out;
+  out.reserve(w.seen.size());
+  for (const Seen& s : w.seen) {
+    out.emplace_back();
+    std::memcpy(out.back().data(), s.picture, 16), std::memcpy(out.back().data() + 4, s.arrives, 16);
+  }
+  return out;
+}
+
+// The same bytes from a renderer of its own, after other frames, after a retry, and with the lamps five to three nodes.
+TEST(ShadowsGpu, TheSameBytesWhateverCameBefore) {
+  PLD_SHADOWS_OPEN(dev);
+  for (const U steps : {1u, 4u}) {
+    std::vector<std::vector<std::array<float, 8>>> alone;
+    std::vector<std::shared_ptr<const scene::FrameDescription>> frames;
+    for (U k = 0; k < 4; ++k) frames.push_back(heap(k, steps, k % 2 ? 5 : 3));
+    U retried = 0;
+    for (const auto& d : frames) {
+      World w(*dev);
+      w.ask->width = 960, w.ask->height = 540, w.ask->step = steps / 2;
+      ASSERT_NO_FATAL_FAILURE(w.open(steps));
+      ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+      retried += w.attempts > 1;
+      alone.push_back(told(w));
+    }
+    World w(*dev);
+    w.ask->width = 960, w.ask->height = 540, w.ask->step = steps / 2;
+    ASSERT_NO_FATAL_FAILURE(w.open(steps));
+    for (const U k : {3, 1, 0, 2, 2, 0, 3, 1}) {
+      ASSERT_NO_FATAL_FAILURE(w.frame(frames[k], resources(), formulas(frames[k])));
+      EXPECT_TRUE(told(w) == alone[k]) << "frame " << k << " of " << steps << " steps";
+    }
+    std::printf("[shadows] %u steps: %u of %zu frames were made again\n", steps, retried, frames.size());
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A heap of small things, beside the same with 1,024 rays a surface: no bias, and no pixel far off.
+TEST(ShadowsGpu, AHeapIsNearWhatManyRaysFind) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 960, w.ask->height = 540, w.ask->exact = 1024;
+  ASSERT_NO_FATAL_FAILURE(w.open(4));
+  for (const U step : {0u, 3u}) {
+    w.ask->step = step;
+    const auto d = heap(11, 4);
+    ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+    for (U j = 0; j < 3; ++j) {
+      double mean = 0, bias = 0;
+      U far = 0;
+      for (const Seen& s : w.seen) {
+        const double a = s.arrives[j] - s.arrived[j];
+        mean += std::abs(a), bias += a, far += std::abs(a) > .25;
+      }
+      const double n = double(w.seen.size());
+      std::printf("[shadows] step %u, lamp %u: %.4f off, %+.5f on the whole, %u of %.0f by a quarter\n", step, j, mean / n, bias / n, far, n);
+      EXPECT_LT(mean / n, .01);
+      EXPECT_LT(std::abs(bias / n), .001);
+      EXPECT_LT(far, n / 2000);
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+}  // namespace
+}  // namespace palladion::render::shadows::test

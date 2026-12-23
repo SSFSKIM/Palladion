@@ -33,7 +33,7 @@ inline constexpr char kLampSharesKind[] = "engine.lamp_shares";
 inline constexpr char kLampSharesForm[] = "lamp_shares.v1";
 inline constexpr std::uint32_t kNodeLamps = 3, kMostNodes = 3;
 
-/// The lamps of a frame that cast, by their places in Scene3::lamps, ascending.
+/// The lamps of a frame that cast and give light, by their places in Scene3::lamps, ascending.
 std::vector<std::uint32_t> casting_lamps(const scene::Scene3&);
 /// Whether anything of a frame is in shadow: a lamp casts and a surface does.
 bool casts(const scene::FrameDescription&);
