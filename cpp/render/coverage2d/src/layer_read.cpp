@@ -87,7 +87,7 @@ std::array<float, 4> LayerView::at(int x, int y) const {
     const auto cell = [&](int cx, int cy, size_t i) { return float(w[4 + (cy + LAYER_BORDER) * LAYER_PITCH + cx + LAYER_BORDER] >> (8 * i) & 255); };
     const float r = real(LAYER_WIDE);
     if (!place[LAYER_TURNED]) {
-      const Taps u = taps(qx - .5f * r, r, real(LAYER_PER)), n = taps(qy - .5f * r, r, real(LAYER_PER));
+      const Taps u = taps(qx - .5f * r, r, real(LAYER_PER)), n = taps(qy - .5f * real(LAYER_REACH), real(LAYER_REACH), real(LAYER_REACH + 1));
       for (int b = 0; b < n.count; ++b) {
         Four line{};
         for (int a = 0; a < u.count; ++a)

@@ -71,6 +71,20 @@ TEST(Layers, OneIsNearItsContentWhereverItLies) {
   EXPECT_LT(worst.mean, .05);
 }
 
+TEST(Layers, OneMayBeSquashedAlongItsAxes) {
+  KeptScenes make(5);
+  const int W = 200, H = 140;
+  const auto c = make.content(90, 6, true, false);
+  for (const scene::Affine2d& m : {scene::Affine2d{1, 0, 0, .3, .37, .2}, {.4, 0, 0, -1.9, 3, 4}, {0, 1.3, -.5, 0, 0, .5}}) {
+    const Drawn got = draw(KeptScenes::frame({KeptScenes::layer(c, m, 1, 1)}, W, H), W, H);
+    EXPECT_EQ(got.views, 1u);
+    const Off off = apart(got.overlay, draw(KeptScenes::frame({KeptScenes::layer(c, m, 1, 1, 1, false)}, W, H), W, H).overlay);
+    std::printf("squashed %.1f %.1f: rms %.3f most %.1f mean %.4f\n", m[0] + m[1], m[2] + m[3], off.rms, off.most, off.mean);
+    EXPECT_LT(off.rms, 1.6);
+    EXPECT_LT(std::fabs(off.mean), .05);
+  }
+}
+
 TEST(Layers, AFramesBytesAreItsOwn) {
   // In the middle of a move that a store has seen all of, forwards and back, and alone.
   KeptScenes make(6);
@@ -111,7 +125,7 @@ TEST(Layers, APixelIsAnEntitysOnlyWhereItsLayerShows) {
 TEST(Layers, WhatNoLayerHoldsIsDrawnAsItIs) {
   KeptScenes make(8);
   const auto c = make.content(40, 3, false, false);
-  for (const scene::Affine2d& m : {scene::Affine2d{1, 0, .2, 1, 0, 0}, {1, 0, 0, .8, 3, 4}}) {
+  for (const scene::Affine2d& m : {scene::Affine2d{1, 0, .2, 1, 0, 0}, {.8, .6, -.4, .3 * 16 / 9, 3, 4}}) {  // sheared; turned and squashed
     const Drawn got = draw(KeptScenes::frame({KeptScenes::layer(c, m, 1, 1)}, 100, 80), 100, 80);
     EXPECT_EQ(got.views, 0u);
     EXPECT_EQ(got.overlay.pixels, draw(KeptScenes::frame({KeptScenes::layer(c, m, 1, 1, 1, false)}, 100, 80), 100, 80).overlay.pixels);

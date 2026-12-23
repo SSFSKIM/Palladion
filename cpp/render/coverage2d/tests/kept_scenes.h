@@ -63,7 +63,9 @@ class KeptScenes {
       const bool ground = i == 0 || !pick(5);
       const auto& c = made.empty() || pick(4) ? made.emplace_back(content(half * (ground ? 1.4f : .3f + .6f * float(unit())), 1 + int(pick(4)), ground, !pick(3))) : made[pick(uint32_t(made.size()))];
       const double scale = std::exp2(signed_(1.5)), turn = !pick(3) ? signed_(3) : !pick(3) ? std::numbers::pi / 2 : 0;
-      all.push_back(layer(c, even(scale, turn, !pick(4), signed_(half), signed_(half)), float(scale * std::exp2(signed_(1))), ++entity, pick(3) ? 1 : float(unit())));
+      auto m = even(scale, turn, !pick(4), signed_(half), signed_(half));
+      if (turn == 0 && !pick(3)) m[3] *= std::exp2(signed_(2));  // squashed
+      all.push_back(layer(c, m, float(scale * std::exp2(signed_(1))), ++entity, pick(3) ? 1 : float(unit())));
       if (mixed && pick(2)) all.push_back(paints_.draw(half * .5f, false));
     }
     if (mixed) all.push_back(layer(made[0], {.5, 0, .3, .7, 0, 0}, 1, ++entity));  // sheared, so drawn on the frame's own pixels
