@@ -308,7 +308,7 @@ def test_a_shape_is_drawn_smaller_and_a_group_with_type_only_down_to_readable_ty
         big = area.place(P.Square(9.0), align=P.ORIGIN)
     assert big.width == pytest.approx(5.4) and area.type_scale is None
     group = area.place(P.VGroup(P.Text("hello"), P.Square(9.0)).arrange(P.DOWN))
-    with pytest.raises(DiagnosticError, match="VGroup in area 'math' is .* 0.85, the smallest"):
+    with pytest.raises(DiagnosticError, match=r"VGroup of 2 \(test_areas.py:\d+\) in area 'math' is .* 0.85, the smallest"):
         scene(group).to_wire()
 
 

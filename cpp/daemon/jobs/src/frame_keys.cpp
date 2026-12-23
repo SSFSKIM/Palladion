@@ -86,13 +86,16 @@ Shown shown_by(const scene::FrameDescription& d) {
 }
 
 // Shared out among threads in blocks, since a shot's frames cost many times another's; a worker describes a frame by what
-// changed since its last one, so a block of a film's frames is long. A sheet's lie far apart: each is a block of its own.
+// changed since its last one, so a block's first frame costs the most: about four blocks for each thread, and none under 8
+// frames. A sheet's lie far apart: each is a block of its own.
 std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const scene::OpenedScene>& scene,
                                                   std::span<const std::int64_t> frames, const render::source::Blur& blur,
                                                   ir::Diagnostics& d) {
-  const std::size_t block = !frames.empty() && std::size_t(frames.back() - frames.front()) >= 2 * frames.size() ? 1 : 128;
+  const std::size_t threads = std::max(1u, std::thread::hardware_concurrency());
+  const bool apart = !frames.empty() && std::size_t(frames.back() - frames.front()) >= 2 * frames.size();
+  const std::size_t block = apart ? 1 : std::clamp<std::size_t>(frames.size() / (4 * threads), 8, 128);
   std::vector<Shown> out(frames.size());
-  const std::size_t n = std::clamp<std::size_t>((frames.size() + block - 1) / block, 1, std::max(1u, std::thread::hardware_concurrency()));
+  const std::size_t n = std::clamp<std::size_t>((frames.size() + block - 1) / block, 1, threads);
   std::vector<std::exception_ptr> thrown(n);
   std::vector<ir::Diagnostics> said(n);
   std::atomic<std::size_t> next{0};
@@ -116,10 +119,10 @@ std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const sc
       failed = true;
     }
   };
-  std::vector<std::thread> threads;
-  for (std::size_t t = 1; t < n; ++t) threads.emplace_back(describe, t);
+  std::vector<std::thread> others;
+  for (std::size_t t = 1; t < n; ++t) others.emplace_back(describe, t);
   describe(0);
-  for (std::thread& t : threads) t.join();
+  for (std::thread& t : others) t.join();
   for (const std::exception_ptr& e : thrown)
     if (e) std::rethrow_exception(e);
   if (!failed) return out;

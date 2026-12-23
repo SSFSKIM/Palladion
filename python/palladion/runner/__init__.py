@@ -202,12 +202,14 @@ def preload() -> tuple[str, ...]:
     from palladion.client import protocol
     from palladion.client.verify import daemon_schema
     from palladion.expr import _NODES
-    from palladion.ir import _VERSION_FILE, builder, diagnostics
+    from palladion.ir import _VERSION_FILE, builder, diagnostics, schema_fb
     from palladion.timeline.solve import in_process
 
     _schema_id(), _schema(), diagnostics.registry(), protocol.protocol_id(), daemon_schema(protocol.SCHEMA_DIR)
     _parser(True), _parser(False), _code()
     compiled, _ = builder._compiled(builder.DIRECTORY)
+    if compiled is not None:  # whichever writer the run then chooses (`builder._choose`)
+        compiled.install(schema_fb)
     codes, wire = diagnostics.DEFAULT_DIR, protocol.SCHEMA_DIR
     return tuple(map(str, (SCHEMA, _VERSION_FILE, _NODES.__file__, codes, *codes.glob("*.toml"),
                            wire / "daemon.fbs", wire / "measure.fbs",
@@ -1557,7 +1559,8 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
                 set_measure_provider(DaemonMeasure(runner.connect, runner.measured(script_path)))
             to_wire = functools.partial(scene.to_wire, for_build=True) if scene is not core else scene.to_wire
             if flags.at is not None:
-                runner.first_frame(to_wire, out / f"{stem}.frame.png", flags.preset, size, flags.at, cache=cache)
+                alone = to_wire if scene is core else functools.partial(to_wire, last=True)  # its copy ends with it
+                runner.first_frame(alone, out / f"{stem}.frame.png", flags.preset, size, flags.at, cache=cache)
             t0 = time.perf_counter()
             wire = to_wire()
         runner.report["builder_seconds"] = round(time.perf_counter() - t0, 4)

@@ -6,7 +6,7 @@ import math
 
 import numpy as np
 
-from palladion.expr import call_site
+from palladion.expr import call_site, packed
 
 SMOOTH = math.radians(30)  # `normals="smooth"`: what a modeller's "shade smooth by angle" starts from
 
@@ -18,9 +18,19 @@ def refuse(message: str):
     raise DiagnosticError("SURFACE_MESH_INVALID", message, file, line)
 
 
+def as_array(values, width: int) -> np.ndarray:
+    """`np.asarray(values)`, quicker for a list of numbers or of rows of `width` of them."""
+    got = packed(values, width) if type(values) is list else None
+    if got is None:
+        return np.asarray(values)
+    data, ints, in_rows = got
+    a = np.frombuffer(data, np.int64 if ints else np.float64)
+    return a.reshape(-1, width) if in_rows else a
+
+
 def numbers(values, what: str, each: int, of: str) -> np.ndarray:
     """`values` as float64 rows of `each`, finite."""
-    a = np.asarray(values)
+    a = as_array(values, each)
     if a.dtype == object or not np.issubdtype(a.dtype, np.number) or np.issubdtype(a.dtype, np.complexfloating):
         raise TypeError(f"{what}: a numeric array (the package stores numbers, never objects)")
     if a.size % each or (a.ndim > 1 and a.shape[-1] != each):
@@ -33,7 +43,7 @@ def numbers(values, what: str, each: int, of: str) -> np.ndarray:
 
 
 def triangles(indices, vertices: int) -> np.ndarray:
-    a = np.asarray(indices)
+    a = as_array(indices, 3)
     if a.dtype == object or not (np.issubdtype(a.dtype, np.integer) or a.size == 0):
         raise TypeError("indices: an array of whole numbers, three vertices a triangle")
     if a.size % 3 or (a.ndim > 1 and a.shape[-1] != 3):

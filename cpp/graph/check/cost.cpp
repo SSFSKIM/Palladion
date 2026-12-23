@@ -462,7 +462,7 @@ TEST_P(GraphCost, SeparatePackageKernelOrSpecialised) {
               RecordsPush q{at, w, r.first, r.count, 0, e->handle(0), 0};
               e->dispatch(encode, &q, sizeof q, groups(r.count, pp.line_threads(encode)));
             } else {
-              EffectEncodePush<TintParams> q{at, w, r.first, r.count, 0, 0, 0, tp, e->handle(0)};
+              EffectEncodePush<TintParams> q{at, w, r.first, r.count, 0, h, 0, tp, e->handle(0)};
               e->dispatch(fused, &q, sizeof q, groups(r.count, pp.line_threads(fused)));
             }
           }

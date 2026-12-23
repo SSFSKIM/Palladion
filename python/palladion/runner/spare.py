@@ -57,7 +57,9 @@ EXTRAS = ("palladion.runner.measure", "palladion.runner.first", "palladion.timel
           "palladion.animation.live_copies", "palladion.plot.camera",
           "palladion.generation", "palladion.generation.lock", "palladion.expr.containers", "palladion.narration",
           "palladion.timeline.lens", "palladion.animation.running", "palladion.animation.entropy",
-          "palladion.animation.bake", "palladion.mobject.copying", "palladion.graph", "palladion.chart",
+          "palladion.animation.bake", "palladion.animation.callform", "palladion.timeline.script_state",
+          "palladion.timeline.order", "palladion.timeline.settled", "palladion.layout.moving_in", "ctypes.util",
+          "palladion.mobject.copying", "palladion.graph", "palladion.chart",
           "palladion_materializer.formats", "palladion_materializer.blobstore",
           "palladion.copies", "palladion.film.ahead", "palladion.film.run")
 

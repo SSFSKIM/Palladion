@@ -428,6 +428,13 @@ def _compare_dashed(case, ev, member, first, count, o, style, tol, dash_tol) -> 
     check_trim_ends(case, member, first, ends, at)
 
 
+def filled(case: dict) -> list:
+    """The case's program with a fill in every shape it makes without one, for `compare`'s `steps`: what
+    shows a shape at an opacity gives it no fill here, where Manim's `set_opacity` does (`style.py`)."""
+    return [[*s[:3], {"fill_opacity": 1.0, **(s[3] if len(s) > 3 else {})}]
+            if s[0] == "new" and s[2] in ("Circle", "Square", "Triangle", "Line") else s for s in case["steps"]]
+
+
 def compare(case: dict, pld_ir: str, tmp: Path, *, tol: float = TOL, extra: dict | None = None,
             steps: list | None = None, drawn_during: dict | None = None, keys: dict | None = None,
             dash_tol: float | None = None, before=None) -> tuple:
