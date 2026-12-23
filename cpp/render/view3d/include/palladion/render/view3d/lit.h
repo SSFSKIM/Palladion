@@ -8,7 +8,7 @@
 //   params   engine.view3d's
 //   product  engine.view3d's, in the same forms, so whatever reads a stored view reads this one
 //
-// Transparent surfaces and cards lie over it as over engine.view3d's view, and are lit without shadow.
+// Transparent surfaces and cards lie over it as over engine.view3d's view, lit by the same functions, without shadow.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -41,6 +41,8 @@ static_assert(sizeof(LampShares) == 56);
 
 /// The lamps of a frame that cast and give light, by their places in Scene3::lamps, ascending.
 std::vector<std::uint32_t> casting_lamps(const scene::Scene3&);
+/// Whether a frame has a lamp that engine.lit3d alone draws.
+bool has_panel(const scene::Scene3&);
 /// LampShares::where, for products that hold casting_lamps in order, kNodeLamps each.
 std::uint32_t shares_where(const scene::Scene3&);
 

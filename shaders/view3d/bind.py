@@ -67,12 +67,17 @@ import palladion.gpu.bump;
     VSIn i;
     i.pos = float3(gScene.vertices[base], gScene.vertices[base + 1], gScene.vertices[base + 2]);
     i.nrm = float3(gScene.vertices[base + 3], gScene.vertices[base + 4], gScene.vertices[base + 5]);""")
-    emit("tier1_geometry", geom)
+    # A view of engine.lit3d lights what is transparent as it lights the rest.
+    emit("tier1_geometry", replace(geom, "// A surface's own colour at a point:", '''#ifdef VIEW_LIT_THROUGH
+#include "lit_through.slang"
+#endif
+
+// A surface's own colour at a point:'''))
     # The one shading model, for kernels: from its first function to where fragments begin.
     model = geom[geom.index("[ForceInline]\nfloat ggxD"):geom.index("// A fragment's premultiplied colour:")]
     emit("shading", "#pragma once\n" + model.replace("gScene.step.", "SHADED->step[0].").replace("gScene.draws[", "SHADED->draws["))
     emit("view_ids", (here / "ids.slang").read_text())
-    for name in ("surfaces", "find_surfaces", "lit"):
+    for name in ("surfaces", "find_surfaces", "lit", "lamps_of", "lit_through"):
         emit(name, (here / f"{name}.slang").read_text())
     emit("view_opaque", replace(read("opaque"), "    OpaqueOut o;", "    if (culled(i.draw, front)) discard;\n    OpaqueOut o;"))
     # The views of engine.shutter: one target, the draw's number in its alpha.
@@ -111,6 +116,8 @@ import palladion.gpu.bump;
         raise ValueError("sample-rate entry in a VulkanCore module")
     variants("build", build, ids)
     variants("card_build", cards, ids)
+    emit("view_lit_build", ids + "#define VIEW_LIT_THROUGH\n#define VIEW_COUNT_LINKS\n" + build)
+    emit("view_lit_card_build", ids + "#define VIEW_LIT_THROUGH\n#define VIEW_COUNT_LINKS\n" + cards)
     emit("view_glass_build", "#define VIEW_GLASS\n#define VIEW_COUNT_LINKS\n" + build)
     emit("view_glass_card_build", "#define VIEW_GLASS\n#define VIEW_COUNT_LINKS\n" + cards)
 

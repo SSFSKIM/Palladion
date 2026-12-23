@@ -189,7 +189,7 @@ StepUniforms lighting(const scene::Scene3& s, const scene::View& view, uint32_t 
     u.background[c] = round_half(float(srgb_decode(view.background[c])));
   }
   for (size_t l = 0; l < s.lamps.size(); ++l) {
-    const auto& light = s.lamps[l].value.at(step);
+    const auto& light = s.lamps[l].value.at(step);  // of a rectangle, which lit.h's node alone draws, the power and no direction
     normalized(u.lightDir[l], light.direction[0], light.direction[1], light.direction[2]);
     for (size_t c = 0; c < 3; ++c) u.lightE[l][c] = float(double(light.color[c]) * light.strength * exposure);
   }
@@ -434,8 +434,6 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
                      const ResourceFn& resources, SlugCache& shapes) {
   const auto& s = *desc.scene3;
   if (s.lamps.size() > kMaxLights) throw std::invalid_argument("tier1.lamps: more than 8 lamps");
-  for (const auto& l : s.lamps)
-    if (l.kind != schema::LightKind::Directional) throw std::invalid_argument("tier1.lamps: a Rectangle light is not drawn yet");
   if (!s.fill.dark()) throw std::invalid_argument("tier1.fill: a fill is not drawn yet");
   for (const auto& v : s.sky.values)
     if (v.overhead != v.horizon || v.overhead != v.ground)

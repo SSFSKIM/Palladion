@@ -15,8 +15,10 @@ void uses(graph::PassTemplate&, const graph::NodeShape&);
 
 /// Why its list of shares is not the frame's, or "".
 std::string refusal(const graph::SizeContext&, const FrameData&);
+/// Why a view of the frame is engine.lit3d's to draw and not engine.view3d's, or "".
+std::string needed(const FrameData&);
 
-/// The camera and the lamps of one step, `bytes` in all, in memory that the CPU fills.
+/// The camera and the lamps of one step, with the table that a rectangle needs, `bytes` in all, in memory that the CPU fills.
 std::uint64_t bytes(const FrameData&);
 void put(const FrameData&, std::uint32_t step, std::byte* to);
 /// lit.slang's Lit, which a pass with `uses` writes before the view's Shaded.

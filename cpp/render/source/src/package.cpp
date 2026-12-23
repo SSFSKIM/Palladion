@@ -146,7 +146,7 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
   roots.two_views = roots.two_views && view3d::shutter_draws(*description, settings.output_width, settings.output_height);
   std::shared_ptr<const rays::Casters> casters;
   std::optional<graph::NodeRef> scene;
-  if ((kShadows || registry_->kind(view3d::kLit)) && shadows::shadowed(*description)) {
+  if ((kShadows || registry_->kind(view3d::kLit)) && description->scene3 && (shadows::shadowed(*description) || view3d::has_panel(*description->scene3))) {
     roots.lit = true;
     if (shadows::casts(*description)) {
       if (!registry_->kind(shadows::kLampSharesKind))
