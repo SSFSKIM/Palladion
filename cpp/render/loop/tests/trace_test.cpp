@@ -3557,6 +3557,7 @@ TEST(TraceLoop, APublishMakesItsOwnRoom) {
   EXPECT_EQ(reclaims, 0u);
   EXPECT_GE(least + oneFrame, store.limit()) << "an ask evicted more than it needed";
   // Between two requests the oldest of them go, and no more than the next one's room asks for.
+  EXPECT_TRUE(w.r.engine->settle(10s));
   w.r.engine->requestEnded(true);
   const auto until = std::chrono::steady_clock::now() + 10s;
   while (store.used() > store.limit() - store.limit() / 4 && std::chrono::steady_clock::now() < until)
@@ -3564,6 +3565,41 @@ TEST(TraceLoop, APublishMakesItsOwnRoom) {
   EXPECT_LE(store.used(), store.limit() - store.limit() / 4);
   EXPECT_TRUE(w.r.engine->settle(10s));
   EXPECT_GE(store.used() + store.limit() / 4 + oneFrame, store.limit());
+}
+
+// Room is made ahead for nobody yet, so a view that a described position will ask for stays, however full the store is. The
+// engine's one thread is held at the first position's instance, when the others are described and hold nothing.
+TEST(TraceLoop, RoomMadeAheadTakesNothingThatAPositionWants) {
+  const auto lone = [](ShotRig& w) {
+    const auto sink = w.add(1, Class::Edit, 1, 1, 1, named("a"), kStill);
+    w.delivered(1, *sink, 1);
+    return w.r.w.td->device().derivedBudget().used();
+  };
+  gpu::DeviceOptions device;
+  {
+    ShotRig w;
+    device.budgets.derived = lone(w) * 5 / 4;
+  }
+  std::atomic<bool> held{false}, go{false};
+  ShotRig w(false, device, [&](EngineOptions& o) {
+    o.poolThreads = 1, o.narrowStart = false;
+    o.onInstance = [&](JobId job, std::uint32_t pos, bool, const graph::Instance&) {
+      if (job != 2 || pos) return;
+      held = true;
+      while (!go) std::this_thread::sleep_for(1ms);
+    };
+  });
+  const std::uint64_t used = lone(w);
+  const auto sink = w.add(2, Class::Master, 1, 3, 3, [](std::uint32_t p, std::uint32_t) { return p ? "a" : "b"; }, kStill);
+  const auto until = std::chrono::steady_clock::now() + 10s;
+  while (!held && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(1ms);
+  ASSERT_TRUE(held);
+  w.r.engine->requestEnded(true);
+  std::this_thread::sleep_for(50ms);  // the reaper's turn
+  EXPECT_EQ(w.r.w.td->device().derivedBudget().used(), used);
+  go = true;
+  w.delivered(2, *sink, 3);
+  EXPECT_EQ(w.draws("standin.abuf"), 2u) << "a stored view was drawn again";
 }
 
 // A full store, and an edit that needs its room. What a frame before held is over and not destroyed yet: queued, with the
