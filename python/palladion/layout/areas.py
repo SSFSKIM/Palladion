@@ -92,16 +92,24 @@ class Area:
         out in the room there is, and `P.Axes(within=area)` draws axes to its size.
 
         **A number that follows a value**, on its own or in such a group, keeps the room of the
-        widest value its `value_range` allows, and grows away from the edge it keeps
-        (`edge_to_fix`, the left). A row or a stack with one in it is a group:
+        widest value its `value_range` allows, its digits of one width so that they stand still as
+        it counts, and grows away from the edge it keeps (`edge_to_fix`, the left). A row or a
+        stack with one in it is a group:
 
             row = area.place(P.VGroup(P.Text("left"), P.DecimalNumber(v.value, value_range=(0, 100))).arrange(P.RIGHT))
 
         **A shape or an image** larger than the area is made smaller until it is inside,
-        with a warning, however much that takes; one that fits keeps its size."""
+        with a warning, however much that takes; one that fits keeps its size.
+
+        `scene.play(mob.animate.place_in(area))` does the same in motion, from where the object is."""
         from .fitting import place
 
         return place(self, mob, align, breaks)
+
+    @property
+    def animate(self):
+        raise AttributeError(f"{self._label()} does not move, and has no `animate`: to move an object into it as `place` would "
+                             "put it there, `scene.play(mob.animate.place_in(area))`")
 
     def _label(self) -> str:
         return f"area {self.name!r}" if self.name is not None else f"the area {self.width:.2f} by {self.height:.2f}"

@@ -49,12 +49,14 @@ import numpy as np
 
 from palladion.compat import idioms
 from palladion.core import Node
+from palladion.core.nodes import Morph, _Path2D
 
+from . import in_frame
 from . import manim_math as mm
 from .placement import Placement
 from . import stepping as _stepping
 from .stepping import CALL
-from .style import StyleMixin
+from .style import StyleMixin, _is_zero
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
@@ -92,6 +94,8 @@ class Mobject(Placement, StyleMixin):
             raise TypeError(f"Mobject(node) wraps a core node and takes nothing else, not {sorted(manim_kwargs)}")
         self.node = node
         self._init_family()
+        if isinstance(node, _Path2D) and not isinstance(node, Morph) and _is_zero(node.base("fill_opacity")):
+            self._unfilled = True  # until a statement gives it a fill (`StyleMixin._unfilled`)
 
     def _init_family(self) -> None:
         self._submobjects: list[Mobject] = []
@@ -330,6 +334,16 @@ class Mobject(Placement, StyleMixin):
         self._member_op(("remove", tuple(mobjects)), _without(self._submobjects, mobjects))
         return self
 
+    def fix_in_frame(self) -> Mobject:
+        """Holds the object where it stands on screen while the 2D camera moves and zooms (a title, a
+        counter in a corner), over the picture and for the whole scene: `title.to_corner(UL).fix_in_frame()`.
+        A group holds its members, those it takes later included. What is made of it or about it (`Brace`,
+        `SurroundingRectangle`, `DashedVMobject`, `Cutout`, `Flash`) is held with it, and so is what held axes
+        draw and label (`ax.plot(f)`, `ax.get_area(...)`). What is made of a point, `P.Dot(ax.c2p(1, 2))`, is
+        not: call it there too."""
+        in_frame.fix(self)
+        return self
+
     def replace_submobject(self, index: int, new_submob) -> Mobject:
         """OpenGL Mobject's: `new_submob` takes the member's place at `index`."""
         self._assert_valid_submobjects([new_submob])
@@ -414,11 +428,6 @@ class Mobject(Placement, StyleMixin):
         """The nodes this handle stands for, in Manim's paint order: its family's,
         a node reached twice at its last place (an owner's members come with its node)."""
         return family_nodes([self], type(self).__name__)
-
-    def _offset_member(self, member, v) -> bool:
-        """Takes a shift of `member` by `v` (the scene's) on its own node, where its member's
-        place says nothing (the group of a container's item); False: the member moves itself."""
-        return False
 
     def _owns_members(self) -> bool:
         """An owner's members' nodes are its node's children: they come with it."""
@@ -1000,6 +1009,8 @@ _NOT_RECORDED = {
                 "animation of it is made"),
     "z_index": "z_index is not interpolated: set it before the first animation of it is made",
     "set_z_index": "z_index is not interpolated: set it before the first animation of it is made",
+    "fix_in_frame": ("an object is held in the frame for the whole scene: call fix_in_frame() where the object is "
+                     "made, before the first animation of it is made"),
     "avoid": ("avoidance is stated for the whole scene, not at a point of it: give `avoid(label, ...)` every candidate "
               "the label may take, and its obstacles, before the timeline names it, and to move it to another "
               "candidate at a point of the timeline, write `Rechoose(label)` there, which takes the first candidate "
@@ -1011,6 +1022,7 @@ _RECORDED_AS = {"color": "set_color(...)", "fill_color": "set_fill(...)", "strok
                 "fill_opacity": "set_fill(opacity=..., family=False)",
                 "stroke_opacity": "set_stroke(opacity=..., family=False)",
                 "stroke_width": "set_stroke(width=..., family=False)",
+                "place": "place_in(area)",  # `area.place(mob)`
                 "width": "set_width(...)", "height": "set_height(...)", "depth": "set_depth(...)"}
 
 
