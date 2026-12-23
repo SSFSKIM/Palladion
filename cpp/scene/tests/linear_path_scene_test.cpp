@@ -60,9 +60,10 @@ std::unique_ptr<Built> scene(Trim trim, bool dash) {
       s.pkg->composition->nodes[n]->kind.AsPath2D()->dash = std::move(d);
     }
     if (trim == Trim::None) return;
-    s.base(n, P::TrimStart, constant({0.1}));
+    s.base(n, P::TrimStart, constant({trim == Trim::Moving ? 0.0 : 0.1}));
     s.base(n, P::TrimEnd, constant({0.8}));
-    if (trim == Trim::Moving) s.tween(n, P::TrimEnd, iv, constant({0.2}), constant({1}));
+    if (trim != Trim::Moving) return;
+    s.tween(n, P::TrimEnd, iv, constant({1}), constant({0.2}));  // whole at the first shutter step alone
   };
   S::PathSourceUnion alone;
   alone.Set(sum(value_of(s, marks[0], 0), value_of(s, marks[0], 1)));

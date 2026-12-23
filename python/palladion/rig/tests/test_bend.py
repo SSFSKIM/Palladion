@@ -71,6 +71,9 @@ def test_what_the_marks_do_to_a_drawing() -> None:
         for axis, step in enumerate(np.eye(2) * h):
             slope = (marks.weights(p + step) - marks.weights(p - step)) / (2 * h)
             assert np.allclose(marks.slopes(p)[:, axis], slope, atol=1e-6)
+    square = np.array([(0, 0), (1, 0), (1, 1), (0, 1.2)])
+    here, there = (Marks(dict(zip("abcd", square + at)), loose=.1) for at in ((0, 0), (100, 3)))
+    assert np.allclose(here.weights(p), there.weights(p + (100, 3)), atol=1e-9)  # wherever the drawing stands
     with pytest.raises(ValueError, match="'a' and 'b' stand on one place"):
         Marks({"a": (1, 1), "b": (1, 1)})
 

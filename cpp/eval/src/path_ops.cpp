@@ -561,10 +561,14 @@ std::shared_ptr<const std::vector<std::uint32_t>> warped_pieces(const EvaluatedP
   auto out = std::make_shared<std::vector<std::uint32_t>>();
   std::size_t at = 0, cut = 0;
   std::uint32_t left = 0;
+  bool open = false;  // as curve::warp has it: a close of no open subpath is dropped
   for (std::uint8_t v : start.verbs) {
+    const bool close = curve::Verb(v) == curve::Verb::Close;
+    if (close && !open) continue;
+    open = !close;
     if (curve::Verb(v) == curve::Verb::Move) continue;
     while (is(at, curve::Verb::Move)) ++at;
-    if (curve::Verb(v) == curve::Verb::Close) {
+    if (close) {
       if (is(at, curve::Verb::Cubic)) out->push_back(1), ++at;
       if (is(at, curve::Verb::Close)) ++at;
       continue;

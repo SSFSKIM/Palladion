@@ -993,6 +993,10 @@ bool take_endpoint(const SceneEvaluator& e, const S::Composition& comp, const Ev
             return report(d, ir::code("PLOT_UNRESOLVED"), comp, node,
                           what + " is a curve whose sampling did not resolve at the morph's instant");
           }
+          if (n.geometry.path->pieces)
+            return invalid(d, comp, node,
+                           what + " is an outline whose curves were cut into pieces to bend, which a Morph would pair as "
+                                  "curves of their own; morph the drawing it was cut from");
           path = {n.geometry.path->verbs, n.geometry.path->points};
         }
         break;

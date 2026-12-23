@@ -49,7 +49,7 @@ class Marks:
         #: How far the marks lie from their middle, in the root mean square; 1 with one mark.
         self.spread = float(np.sqrt(((self.rest - self.rest.mean(axis=0)) ** 2).sum(1).mean())) if n > 1 else 1.0
         self._centre = self.rest.mean(axis=0)
-        self._scale = 1 / max(float(self.rest.std()), 1e-9) if n > 1 else 1.0
+        self._scale = 1 / self.spread
         q = (self.rest - self._centre) * self._scale
         # One mark carries the drawing along; marks on one line stretch and slant it; three apart take any map of the plane.
         across = np.linalg.matrix_rank(q, tol=1e-6) if n > 1 else 0

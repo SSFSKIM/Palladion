@@ -5,6 +5,7 @@
 
 #include "palladion/curve/spline.h"
 #include "palladion/eval/linear_path.h"
+#include "palladion/eval/path_ops.h"
 #include "palladion/eval/reads.h"
 #include "scene_build.h"
 
@@ -258,6 +259,17 @@ TEST(LinearPath, ATrimCountsTheCurvesBeforeTheCut) {
   EXPECT_THROW(curve::Spline::of(cut, std::vector<std::uint32_t>{2, 2}), std::invalid_argument);
 }
 
+/// A warp raises its lines and writes out the line of a close: the pieces follow, a close of nothing aside.
+TEST(LinearPath, AWarpKeepsThePiecesOfWhatItRaises) {
+  EvaluatedPath p{{0, 1, 1, 4, 4, 0, 1, 1, 1}, {0, 0, 1, 0, 2, 1, 5, 5, 6, 5, 7, 5, 8, 6}};
+  p.pieces = std::make_shared<const std::vector<std::uint32_t>>(std::vector<std::uint32_t>{2, 1, 2});
+  const Mat4 at = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  const EvaluatedPath q = apply_warp(p, at, [](double x, double y) { return std::array{x + y, y}; }, false);
+  ASSERT_TRUE(q.pieces);
+  EXPECT_EQ(*q.pieces, (std::vector<std::uint32_t>{2, 1, 1, 2}));
+  EXPECT_NO_THROW(curve::Spline::of({q.verbs, q.points}, *q.pieces));
+}
+
 // ------------------------------------------------------------------ the switch
 
 template <class T>
@@ -389,6 +401,25 @@ TEST(PathSwitch, WhatIsNotAChoiceIsRefusedByName) {
     x.s.clip(x.node, P::Geometry, x.iv, std::move(u));
   });
   EXPECT_TRUE(has(m, "a warp takes the points at its start")) << m;
+  m = why([](Drawings& x) {
+    S::ValueUnion v;
+    S::ExprRefT ref;
+    ref.outputs = {floor(read(x.s, x.m1, C::Property, 0, P::Value)).id};
+    v.Set(std::move(ref));
+    const auto now = x.s.frames(0);
+    x.s.t().root = x.s.seq({now, x.iv});
+    x.s.tween(x.node, P::Choice, now, from_current(), std::move(v));
+  });
+  EXPECT_TRUE(has(m, "sets it to an expression where no StepClip starts")) << m;
+  m = why([](Drawings& x) {  // an outline cut to bend, as a morph's end
+    const E one = x.s.b.constant(1), zero = x.s.b.constant(0);
+    S::MorphT morph;
+    morph.source = x.s.linear_path(0, path_verbs(kSquare, {2, 1}), {{linear_data(4, pair(kX, kY)), {one, zero, zero, one}}});
+    morph.target = x.s.path(0, unit_square());
+    morph.interval = x.iv;
+    x.s.path2d(0, source(std::move(morph)), "Morph");
+  });
+  EXPECT_TRUE(has(m, "cut into pieces to bend")) << m;
   m = why([](Drawings& x) { x.s.path_switch(0, [] { std::vector<S::PathSourceUnion> k(1); k[0].Set(S::StepTrailT{}); return k; }()); });
   EXPECT_TRUE(has(m, "alternate 1 is a StepTrail")) << m;
 }

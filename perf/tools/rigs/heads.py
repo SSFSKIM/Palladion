@@ -25,6 +25,9 @@ PLACES = [
     [(1770, 226), (1850, 312), (1895, 312), (1876, 392), (1886, 392), (1960, 520), (1912, 545), (1740, 640), (1945, 660), (1868, 905), (1582, 440), (1910, 300)],
 ]
 CENTRE = [(212, 560), (612, 560), (1000, 560), (1385, 560), (1770, 560)]
+# Marks a drawing doesn't show: their places above say only where the other drawings' go. In profile the far eye stands
+# behind the near one, and a mark there would pull the near eye wide.
+UNSEEN = {4: ("eyeR", "browR")}
 UNIT = 6.4 / 680  # the head 6.4 units high
 
 
@@ -50,29 +53,36 @@ def shapes(svg: str):
         yield tuple(int(fill.group(1)[j:j + 2], 16) / 255 for j in (0, 2, 4)), verbs, np.array(points)
 
 
-def scene(svg: str, seconds: float = 4.0, fps: int = 24) -> Scene:
+def scene(svg: str, seconds: float = 5.0, fps: int = 24) -> Scene:
     s = Scene(fps=fps)
-    beats = [s.beat(seconds * w) for w in (.1, .08, .12, .2, .1, .2, .2)]
+    beats = [s.beat(seconds * w) for w in (.12, .08, .2, .12, .18, .1, .2)]
     s.timeline = s.seq(*beats)
-    turn, sway = Tracker(key="turn"), Tracker(key="sway")
+    turn, late = Tracker(key="turn"), Tracker(key="late")
     turn.value, at = (2, 0), 2
     for beat, to in zip(beats, (2, 4, 4, 0, 0, 2, 2)):
         if to != at:
             turn.tween("value", to=(to, 0), during=beat, rate=rate.ease_in_out_sine)
         at = to
-    s.add(turn, sway)
     x = turn.read("value", 0)
+    # The hair and the beard come after, on a spring: its place and its speed, once a frame.
+    late.value, pull, hold = (2, 0), 130.0, 13.0
+
+    def follow(v):
+        speed = v.value[1] + (pull * (x - v.value[0]) - hold * v.value[1]) * v.dt
+        return v.value[0] + speed * v.dt, speed
+
+    late.step("value", follow, during=s.timeline)
+    s.add(turn, late)
     places = np.array([[((px - cx) * UNIT, (cy - py) * UNIT) for px, py in row] for row, (cx, cy) in zip(PLACES, CENTRE)])
-    # Where each mark is at any turn: on the straight way from one drawing's place to the next one's.
+    # Where each mark is at any turn: on the straight way from one drawing's place to the next one's, and on past the ends.
     aim = []
-    for m in range(len(NAMES)):
+    for m, name in enumerate(NAMES):
+        share = {"beard": 1.0, "hairL": .4, "hairR": .4}.get(name, 0.0)
+        t = x + (late.read("value", 0) - x) * share if share else x
         xy = []
         for c in (0, 1):
-            e = float(places[4, m, c])
-            for i in (3, 2, 1, 0):
-                a, b = float(places[i, m, c]), float(places[i + 1, m, c])
-                e = where(x < i + 1, a + (x - i) * (b - a), e)
-            xy.append(e)
+            way = [float(places[i, m, c]) + (t - i) * float(places[i + 1, m, c] - places[i, m, c]) for i in range(4)]
+            xy.append(where(t < 1, way[0], where(t < 2, way[1], where(t < 3, way[2], way[3]))))
         aim.append(tuple(xy))
     paper = Outline([0, 1, 1, 1, 4], [(-8, -4.5), (8, -4.5), (8, 4.5), (-8, 4.5)], key="paper")
     paper.fill_color, paper.fill_opacity, paper.stroke_opacity = (.478, .635, .482), 1, 0
@@ -80,9 +90,9 @@ def scene(svg: str, seconds: float = 4.0, fps: int = 24) -> Scene:
     heads = [Group(key=f"head{i}") for i in range(5)]
     for i, g in enumerate(heads):
         g.visible = where((x >= i - .5) & (x < i + .5) if i else x < .5, 1.0, 0.0)
-        marks = Marks(dict(zip(NAMES, places[i])))
-        moves = [(a[0] - float(p[0]), a[1] - float(p[1])) for a, p in zip(aim, places[i])]
-        g.marks, g.moves = marks, moves
+        seen = [m for m, name in enumerate(NAMES) if name not in UNSEEN.get(i, ())]
+        g.marks = Marks({NAMES[m]: places[i, m] for m in seen})
+        g.moves = [(aim[m][0] - float(places[i, m, 0]), aim[m][1] - float(places[i, m, 1])) for m in seen]
     count = 0
     for fill, verbs, points in shapes(svg):
         i = int(np.argmin([abs(points[:, 0].mean() - cx) for cx, _ in CENTRE]))

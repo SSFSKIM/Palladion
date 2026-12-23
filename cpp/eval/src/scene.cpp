@@ -375,6 +375,10 @@ class Preparer {
     NodePrep& p = e_.nodes[i];
     p.ops_source = std::make_shared<EvaluatedPath>(evaluated_path(*p.path_data));
     prepare_ops_source(p.ops, p.ops_source);  // its spline, made here and not per frame (C3 V7's lift 1)
+    note_ops_on_resource(i);
+  }
+  void note_ops_on_resource(std::uint32_t i) {
+    const NodePrep& p = e_.nodes[i];
     const bool varies = path_ops_tracked_.count(i) || p.base[std::size_t(S::PropertyId::TrimStart)].program ||
                         p.base[std::size_t(S::PropertyId::TrimEnd)].program;
     if (!p.ops.dash && varies) e_.ops_on_resources.push_back(i);  // nodes are prepared in order
@@ -835,6 +839,8 @@ bool Preparer::geometry(std::uint32_t i) {
           if (x.path_data) x.ops_source = std::make_shared<EvaluatedPath>(evaluated_path(*x.path_data));
           if (const auto& fixed = x.path_data ? x.ops_source : x.geometry.path) prepare_ops_source(p.ops, fixed);
         }
+      if (p.ops.any && p.any_source([](const SourcePrep& x) { return bool(x.path_data); }) && p.switches)
+        note_ops_on_resource(i);
       return true;
     }
     case S::NodeKind::Glyph: {
@@ -1222,17 +1228,6 @@ bool Preparer::tracks() {
       switch (ce.kind) {
         case S::ClipContent::Tween: {
           const S::Tween& tw = *clip.content_as_Tween();
-          if (node.switches && out.property == S::PropertyId::Choice && tw.to_type() == S::Value::ExprRef) {
-            // Shown only as a StepClip's sample 0, which the build checks and a frame holds (package.fbs PathSwitch).
-            const auto* spans = e_.pkg->baked()->solved();
-            const bool stepped = std::any_of(tr.clips()->begin(), tr.clips()->end(), [&](const S::Clip* x) {
-              return x->content_as_StepClip() && spans->Get(x->interval())->start() == span.start();
-            });
-            if (!stepped)
-              return invalid(what() + ": its choice is set to an expression where no StepClip starts, so nothing would "
-                                      "hold it for whole frames; give it a number, or a StepClip from there",
-                             std::int32_t(tr.node()));
-          }
           ce.from_current = tw.from_type() == S::Value::FromCurrent;
           if (ce.from_current) {
             auto it = resolved_.find({t, c});

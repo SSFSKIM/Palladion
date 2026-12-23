@@ -2061,13 +2061,13 @@ class Compiler(PresenceMixin):
         def drawing(node, frame) -> bool:
             curve = False
             for m in _subtree(node):
-                if any(value(m, k) for k in _GEOMETRY_PROPS) or (isinstance(m, N.Glyph) and value(m, "choice")):
+                if any(value(m, k) for k in _GEOMETRY_PROPS) or (isinstance(m, (N.Glyph, N.PathSwitch)) and value(m, "choice")):
                     return True
                 if geometry(m) or world(m, frame):
                     return True
                 if has(m, "geometry") and any(c.kind == "warp" for c in m.clips("geometry")) and world(m, None):
                     return True
-                curve = curve or isinstance(m, N.ParametricCurve)
+                curve = curve or any(isinstance(x, N.ParametricCurve) for x in (m, *getattr(m, "alternates", ())))
             m = frame if curve else None
             while m is not None:
                 if any(value(m, k) for k in _LINEAR_PROPS) or (isinstance(m, N.Glyph) and value(m, "choice")):

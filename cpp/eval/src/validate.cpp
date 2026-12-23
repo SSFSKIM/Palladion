@@ -938,6 +938,7 @@ bool check_switches(const schema::ScenePackage& pkg, ir::Diagnostics& d, const P
         if (p->id() == schema::PropertyId::Choice) constant(i, p->value_as_Constant(), ": the choice it starts from", nullptr);
   const auto* tracks = comp.tracks();
   const auto* intervals = comp.timing() ? comp.timing()->intervals() : nullptr;
+  const auto* solved = pkg.baked() ? pkg.baked()->solved() : nullptr;
   std::vector<char> chosen(count, 0);  // its Choice has a clip
   const auto has_clip = [&](const schema::Track& tr, schema::PropertyId id) {
     return tr.property() == id && tr.node() < count && of[tr.node()] && tr.clips() && tr.clips()->size();
@@ -958,8 +959,14 @@ bool check_switches(const schema::ScenePackage& pkg, ir::Diagnostics& d, const P
         refuse(tr.node(), what + std::string(" is a Tween with a length") + held, provenance);
       else if (!tween && clip.content_type() != schema::ClipContent::StepClip)
         refuse(tr.node(), what + " is a " + schema::EnumNameClipContent(clip.content_type()) + held, provenance);
-      else if (tween && tween->to_type() != schema::Value::ExprRef)  // an expression's is a StepClip's sample 0 (tracks())
+      else if (tween && tween->to_type() != schema::Value::ExprRef)
         constant(tr.node(), tween->to_as_Constant(), what, provenance);
+      else if (tween && solved && clip.interval() < solved->size() &&
+               !std::any_of(tr.clips()->begin(), tr.clips()->end(), [&](const schema::Clip* x) {
+                 return x->content_as_StepClip() && x->interval() < solved->size() &&
+                        solved->Get(x->interval())->start() == solved->Get(clip.interval())->start();
+               }))
+        refuse(tr.node(), what + std::string(" sets it to an expression where no StepClip starts") + held, provenance);
     }
   }
   for (std::uint32_t t = 0; tracks && t < tracks->size(); ++t)
