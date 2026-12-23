@@ -16,9 +16,11 @@ import math
 
 import numpy as np
 
+from palladion import expr as X
 from palladion.core.properties import UNSET
+from palladion.ir.schema_fb import ExprOp
 
-from .values import fold, is_expr, split_constant
+from .values import fold, is_expr, objects, split_constant
 
 _TOL = 1e-12
 _EYE = np.eye(3)
@@ -94,18 +96,23 @@ def map_rows(a: np.ndarray, M=None, c=None) -> np.ndarray:
     if numeric:
         out = a if M is None else a @ np.asarray(M, dtype=float).T
         return out if c is None else out + np.asarray([fold(x) for x in c], dtype=float)
+    n = a.shape[0]
+    columns = [X.folded(a[:, j].tolist(), fold)[0] for j in range(3)]
+    if M is not None:
+        columns = [_sum_of_products(M[i], columns, n) for i in range(3)]
+    if c is not None:
+        columns = [X.pairwise(ExprOp.Add, v, [fold(x)] * n, add, True) for v, x in zip(columns, c, strict=True)]
     out = np.empty(a.shape, dtype=object)
-    for r in range(a.shape[0]):
-        row = [fold(x) for x in a[r]]
-        for i in range(3):
-            if M is None:
-                v = row[i]
-            else:
-                v = 0.0
-                for j in range(3):
-                    v = add(v, mul(M[i, j], row[j]))
-            out[r, i] = v if c is None else add(v, c[i])
+    for i, v in enumerate(columns):
+        out[:, i] = objects(v)
     return out
+
+
+def _sum_of_products(coefficients, columns: list, n: int) -> list:
+    v = [0.0] * n
+    for m, x in zip(coefficients, columns, strict=True):
+        v = X.pairwise(ExprOp.Add, v, X.pairwise(ExprOp.Mul, [fold(m)] * n, x, mul, True), add, True)
+    return v
 
 
 def matmul3(A, B) -> np.ndarray:
@@ -127,8 +134,7 @@ def matmul3(A, B) -> np.ndarray:
 def add_column(a: np.ndarray, i: int, c: float) -> None:
     """Adds the number `c` to column `i` of `a` in place (folding, for an object array)."""
     if a.dtype == object:
-        for r in range(a.shape[0]):
-            a[r, i] = add(a[r, i], c)
+        a[:, i] = objects(X.pairwise(ExprOp.Add, a[:, i].tolist(), [fold(c)] * a.shape[0], add, True))
     else:
         a[:, i] += c
 

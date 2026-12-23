@@ -21,6 +21,8 @@ _NONE = (0.0, 0.0, 0.0)
 
 
 def _slotted(handle) -> bool:
+    if getattr(handle, "_PATH", False):  # boxed wherever its points are
+        return False
     from .typeset import Typeset
 
     return handle.node is not None and (isinstance(handle, Typeset) or (handle._owns_members() and handle.RIGID))
@@ -55,9 +57,7 @@ def shifted(handle) -> tuple:
 def note_edit(handle, edit, v=None, L=None) -> None:
     """Runs `edit` on `handle`, a base edit that shifts it by `v`, or maps it by `L`, and keeps its
     record of its author's shifts: a map about its own middle leaves them as they are."""
-    from .handle import is_view
-
-    if is_view(handle) or not _slotted(handle):
+    if not _slotted(handle) or getattr(type(handle), "_IS_VIEW", False):  # `handle.is_view`
         edit()
         return
     was, at = shifted(handle), _stands(handle)

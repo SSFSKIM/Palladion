@@ -6,6 +6,7 @@
 //   Graph                  the base class of palladion.expr.Graph: nodes numbered, operands first, and handed to the
 //                          compiled wire writer (cpp/pywire) as records
 //   const, lift, f64, boolean, unary, binary, compare    the module's functions of those names
+//   pairwise, folded, reads_in    whole lists of numbers and nodes at once
 //   setup(cls, ops, types, slow_lift, slow_operator)    called once, with the class Expr
 //   made_beside            SHA-256 of the _nodes.py this was built beside
 //
@@ -17,6 +18,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -34,6 +36,7 @@ struct Node {
   PyObject* weakrefs;
   std::uint64_t hash;   // of the key, never 0; 0 for a node that is not in the table
   std::uint64_t bits;   // of the value
+  std::uint64_t walked;  // the last walk (`reads_in`) that came by
   long long number;     // the index
   int code, kind;       // the op, the type
   struct State* state;  // the copy of the module it is of
@@ -105,6 +108,7 @@ class Table {
 struct State {
   std::size_t held = 1;
   Table table;
+  std::uint64_t walks = 0;
   PyTypeObject* node_type = nullptr;
   PyObject* no_args = nullptr;
   // What setup() gives.
@@ -364,6 +368,145 @@ PyObject* py_binary(PyObject* m, PyObject* const* a, Py_ssize_t n) {
 PyObject* py_compare(PyObject* m, PyObject* const* a, Py_ssize_t n) {
   int code = 0;
   return counted<3>(n) && code_of(a[0], code) ? binary(state_of(m), code, state_of(m).type_of.Bool, a[1], a[2]) : nullptr;
+}
+
+// ------------------------------------------------------------------ whole lists
+
+bool is_list(PyObject* o) {
+  if (!PyList_CheckExact(o)) PyErr_Format(PyExc_TypeError, "expected a list, not %.200s", Py_TYPE(o)->tp_name);
+  return PyList_CheckExact(o);
+}
+bool timed(const State& s, PyObject* o) { return Py_TYPE(o) == s.expr_class && node(o)->has_time == Py_True; }
+
+/// `x <op> y`, one at least an expression that reads the time and the other that or a float: the operand itself, or 0,
+/// where a 0 or a 1 makes it so.
+PyObject* simplified(State& s, int code, PyObject* x, PyObject* y) {
+  const bool number_x = PyFloat_CheckExact(x), number_y = PyFloat_CheckExact(y);
+  const double a = number_x ? PyFloat_AS_DOUBLE(x) : 2.0, b = number_y ? PyFloat_AS_DOUBLE(y) : 2.0;
+  if (code == s.op.Mul) {
+    if (a == 0 || b == 0) return PyFloat_FromDouble(0.0);
+    if (a == 1) return Py_NewRef(y);
+    if (b == 1) return Py_NewRef(x);
+  } else {
+    if (code == s.op.Add && a == 0) return Py_NewRef(y);
+    if (b == 0) return Py_NewRef(x);
+  }
+  return binary(s, code, s.type_of.F64, x, y);
+}
+
+double of_numbers(const State& s, int code, double a, double b, bool folding) {
+  if (folding && code == s.op.Mul) return a == 0 || (b == 0 && a != 1) ? 0.0 : a * b;  // 1 * -0.0 is -0.0
+  if (folding && (a == 0 || b == 0)) return a == 0 ? b : a;  // -0.0 stays
+  return code == s.op.Mul ? a * b : code == s.op.Add ? a + b : a - b;
+}
+
+/// pairwise(op, xs, ys, other, folding)
+PyObject* py_pairwise(PyObject* m, PyObject* const* a, Py_ssize_t n) {
+  State& s = state_of(m);
+  int code = 0;
+  if (!counted<5>(n) || !code_of(a[0], code) || !is_list(a[1]) || !is_list(a[2])) return nullptr;
+  const int folding = PyObject_IsTrue(a[4]);
+  if (folding < 0) return nullptr;
+  const Py_ssize_t count = PyList_GET_SIZE(a[1]);
+  if (PyList_GET_SIZE(a[2]) != count || (code != s.op.Mul && code != s.op.Add && (code != s.op.Sub || folding))) {
+    PyErr_SetString(PyExc_ValueError, "pairwise: a sum, a product or a difference of two lists of one length");
+    return nullptr;
+  }
+  PyObject* out = PyList_New(count);
+  if (!out) return nullptr;
+  for (Py_ssize_t i = 0; i < count; ++i) {
+    PyObject* r = nullptr;
+    if (i < PyList_GET_SIZE(a[1]) && i < PyList_GET_SIZE(a[2])) {  // `other` is Python's, and may have done anything
+      PyObject *x = Py_NewRef(PyList_GET_ITEM(a[1], i)), *y = Py_NewRef(PyList_GET_ITEM(a[2], i));
+      const bool number_x = PyFloat_CheckExact(x), number_y = PyFloat_CheckExact(y);
+      if (number_x && number_y)
+        r = PyFloat_FromDouble(of_numbers(s, code, PyFloat_AS_DOUBLE(x), PyFloat_AS_DOUBLE(y), folding));
+      else if ((number_x || timed(s, x)) && (number_y || timed(s, y)))
+        r = simplified(s, code, x, y);
+      else
+        r = PyObject_CallFunctionObjArgs(a[3], x, y, nullptr);
+      Py_DECREF(x);
+      Py_DECREF(y);
+    } else {
+      PyErr_SetString(PyExc_RuntimeError, "pairwise: its lists changed");
+    }
+    if (!r) {
+      Py_DECREF(out);
+      return nullptr;
+    }
+    PyList_SET_ITEM(out, i, r);
+  }
+  return out;
+}
+
+/// folded(values, other) -> (values, whether an expression is among them, whether the rest are finite floats)
+PyObject* py_folded(PyObject* m, PyObject* const* a, Py_ssize_t n) {
+  State& s = state_of(m);
+  if (!counted<2>(n) || !is_list(a[0])) return nullptr;
+  bool varies = false, plain = true;
+  PyObject* out = PyList_New(PyList_GET_SIZE(a[0]));
+  for (Py_ssize_t i = 0; out && i < PyList_GET_SIZE(out); ++i) {
+    PyObject* v = i < PyList_GET_SIZE(a[0]) ? Py_NewRef(PyList_GET_ITEM(a[0], i)) : nullptr;
+    PyObject* r = nullptr;
+    if (!v) {
+      PyErr_SetString(PyExc_RuntimeError, "folded: its list changed");
+    } else if (PyFloat_CheckExact(v)) {
+      r = Py_NewRef(v);
+    } else if (is_node(s, v) && node(v)->code == s.op.Const) {
+      r = Py_NewRef(node(v)->value);
+    } else if (is_node(s, v) && (node(v)->has_time == Py_True || node(v)->has_param == Py_True || node(v)->has_loop == Py_True)) {
+      r = Py_NewRef(v);
+    } else {
+      r = PyObject_CallOneArg(a[1], v);
+    }
+    Py_XDECREF(v);
+    if (!r) {
+      Py_CLEAR(out);
+      break;
+    }
+    if (is_node(s, r)) varies = true;
+    else if (!PyFloat_CheckExact(r) || !std::isfinite(PyFloat_AS_DOUBLE(r))) plain = false;
+    PyList_SET_ITEM(out, i, r);
+  }
+  return out ? Py_BuildValue("(NOO)", out, varies ? Py_True : Py_False, plain ? Py_True : Py_False) : nullptr;
+}
+
+/// reads_in(roots): the owners of the distinct Read leaves under them, in no order
+PyObject* py_reads_in(PyObject* m, PyObject* roots) {
+  State& s = state_of(m);
+  if (!is_list(roots)) return nullptr;
+  PyObject* out = PyList_New(0);
+  if (!out) return nullptr;
+  try {
+    std::vector<Node*> stack;  // borrowed: nothing here runs Python that could let go of one
+    const std::uint64_t walk = ++s.walks;
+    const auto come = [&](PyObject* o) {
+      Node* e = node(o);
+      if (e->walked != walk && e->has_time == Py_True) e->walked = walk, stack.push_back(e);
+    };
+    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(roots); ++i) {
+      PyObject* o = PyList_GET_ITEM(roots, i);
+      if (!is_node(s, o)) {
+        PyErr_Format(PyExc_TypeError, "%.200s is not an expression", Py_TYPE(o)->tp_name);
+        Py_DECREF(out);
+        return nullptr;
+      }
+      come(o);
+    }
+    while (!stack.empty()) {
+      const Node* e = stack.back();
+      stack.pop_back();
+      if (e->code == s.op.Read && PyList_Append(out, e->owner) < 0) {
+        Py_DECREF(out);
+        return nullptr;
+      }
+      for (Py_ssize_t i = 0; i < PyTuple_GET_SIZE(e->args); ++i) come(PyTuple_GET_ITEM(e->args, i));
+    }
+  } catch (const std::bad_alloc&) {
+    Py_DECREF(out);
+    return PyErr_NoMemory();
+  }
+  return out;
 }
 
 // ------------------------------------------------------------------ the class
@@ -824,6 +967,9 @@ PyMethodDef functions[] = {{"setup", setup, METH_VARARGS, nullptr},
                            {"unary", fast(py_unary), METH_FASTCALL, nullptr},
                            {"binary", fast(py_binary), METH_FASTCALL, nullptr},
                            {"compare", fast(py_compare), METH_FASTCALL, nullptr},
+                           {"pairwise", fast(py_pairwise), METH_FASTCALL, nullptr},
+                           {"folded", fast(py_folded), METH_FASTCALL, nullptr},
+                           {"reads_in", py_reads_in, METH_O, nullptr},
                            {nullptr, nullptr, 0, nullptr}};
 
 int executed(PyObject* m) {

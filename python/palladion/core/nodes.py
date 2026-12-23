@@ -54,6 +54,7 @@ hint only, so an access in a thread outside the call still takes the full `_STEP
 _PROP_NAMES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 _PROPS: dict[tuple[type, str], Prop] = {}  # `Node._prop`'s answers
 _LINEAR = P.Rotation, P.Angle, P.Scale
+_PLACED = P.Translation, P.Rotation, P.Angle, P.Scale
 
 
 class FromCurrent:
@@ -599,6 +600,11 @@ class Node:
         if call is None:
             return self.base(prop)
         return call.current(self, prop)
+
+    def is_unplaced(self) -> bool:
+        """Whether the node states no translation, rotation, angle or scale, outside a stepped bake's call (whose
+        frame's values `current` gives): its transform is the identity."""
+        return self._props.keys().isdisjoint(_PLACED) and not (_ANY and _STEPPING.get() is not None)
 
     def is_unturned(self) -> bool:
         """Whether `current` gives the identity for the rotation, the angle and the scale."""

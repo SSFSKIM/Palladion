@@ -144,6 +144,7 @@ class Scene:
         self._manim = _ManimLists()
         self._foreground: list = []  # Manim's foreground mobjects: painted above the rest of their z_index
         self._placed: set[int] = set()  # the root's children those handles put there
+        self._beside = None  # what the last `add` left settled (`_Beside`)
         self._view = None  # the 2D camera's view group, once the camera is touched (`view.py`)
         script = scene_script()  # the scene script, as the runner and the materializer name it
         file = str(script) if script is not None else call_site()[0]
@@ -394,12 +395,16 @@ class Scene:
         family_nodes(mobjects, "Scene.add")  # handles only, at the author's line
         # Manim's `add`: the foreground mobjects go back on top with them, after the list is
         # restructured without the families of all of them.
+        if self._beside is not None and self._beside.add(self, mobjects):
+            return self
         moved = [m for m in mobjects if not any(m is f for f in self._foreground)] + list(self._foreground)
         manim = self._manim.copy()
         manim.add(*mobjects)
-        self._edit(_restructured(self._handles, _families(moved)) + moved, "Scene.add")
+        reached: list = []
+        self._edit(_restructured(self._handles, _families(moved)) + moved, "Scene.add", reached=reached)
         manim.settle()
         self._manim = manim
+        self._beside = _Beside.of(self, reached)
         return self
 
     # -- layers (Manim's `Scene` methods, ported from Manim CE 0.20.1, `scene/scene.py`) ----
@@ -610,7 +615,8 @@ class Scene:
         """Manim's `scene.foreground_mobjects` (`_ManimLists`)."""
         return list(self._manim.foreground)
 
-    def _edit(self, handles: list, what: str, members=(), *, foreground: list | None = None) -> Scene:
+    def _edit(self, handles: list, what: str, members=(), *, foreground: list | None = None,
+              reached: list | None = None) -> Scene:
         """One edit of the scene: the handles' members (`members`, pairs of a handle and
         its new members), the scene's own handles and its foreground list (`foreground`,
         when given), applied together or not at all."""
@@ -623,7 +629,7 @@ class Scene:
             self._handles = handles
             if foreground is not None:
                 self._foreground = foreground
-            self._sync_root(what)
+            self._sync_root(what, reached)
         except BaseException:
             self._handles, self._foreground = old_handles, old_foreground
             for h, old in reversed(done):
@@ -631,11 +637,12 @@ class Scene:
             raise
         return self
 
-    def _sync_root(self, what: str = "Scene.add") -> None:
+    def _sync_root(self, what: str = "Scene.add", reached: list | None = None) -> None:
         from palladion.mobject.membership import settle
 
+        self._beside = None
         self._placed = settle(self._handles, root=self.core.root, placed=self._placed, also=self._timeline_handles(),
-                              what=what)
+                              what=what, reached=reached)
 
     def _timeline_handles(self) -> list:
         """What the timeline's items animate, and the groups given to animation groups
@@ -1138,6 +1145,81 @@ __all__ = ["Scene"]
 
 def _families(mobjects) -> set[int]:
     return {id(f) for m in mobjects for f in m.get_family()}
+
+
+class _Beside:
+    """What an `add` left settled, so that the next one costs what it adds and not what the scene holds.
+
+    An `add` of handles that share nothing with what the scene holds, neither a handle nor a node, changes nothing
+    of that: no collection is dissolved, and the root's children stay and get the new ones after them. This is so
+    while what the scene holds is as it was left: `_set_members` tells of a change (`handle.CHANGED`) of every handle
+    whose members are its own list (`membership.followed`), the others are asked, and a glance at the end of the
+    root's children tells of a node put there or taken away. Anything else goes the long way, which looks at
+    everything, refuses what is to be refused, and leaves a new one of these."""
+
+    __slots__ = ("known", "asked", "changed", "at", "children", "last")
+
+    def __init__(self):
+        self.known: set = set()  # the ids of the handles the scene reaches: alive while this holds
+        self.asked: list = []  # (a handle whose changes nothing tells of, what it placed)
+
+    @staticmethod
+    def of(scene, reached: list) -> _Beside | None:
+        manim = scene._manim
+        if (scene._timeline is not None or scene._plays or scene._foreground or manim.foreground or manim.members
+                or len(manim.mobjects) != len(scene._handles)
+                or not all(a is b for a, b in zip(manim.mobjects, scene._handles, strict=True))
+                or any(map(_external, reached))):
+            return None
+        out = _Beside()
+        out.take(scene, reached)
+        return out
+
+    def take(self, scene, reached: list) -> None:
+        from palladion.mobject.handle import CHANGED
+        from palladion.mobject.membership import followed
+
+        self.known.update(map(id, reached))
+        self.asked += [(h, list(h._placed_members())) for h in reached if not followed(h)]
+        children = scene.core.root.children
+        self.changed, self.at = CHANGED[0], len(CHANGED[0])
+        self.children, self.last = len(children), children[-1] if children else None
+
+    def holds(self, scene) -> bool:
+        from palladion.mobject.handle import CHANGED
+
+        children = scene.core.root.children
+        return (scene._timeline is None and not scene._plays and not scene._foreground and self.changed is CHANGED[0]
+                and self.known.isdisjoint(self.changed[self.at:]) and len(children) == self.children
+                and (not children or children[-1] is self.last)
+                and all([h._placed_members() == placed for h, placed in self.asked]))
+
+    def add(self, scene, mobjects: tuple) -> bool:
+        """Whether `mobjects` went on `scene` beside what it holds; if not, nothing changed."""
+        from palladion.mobject.membership import reachable, settle
+
+        try:
+            if not self.holds(scene):
+                return False
+            reached = reachable(mobjects)
+            nodes = {id(h.node) for h in reached if h.node is not None}
+            if not self.known.isdisjoint(map(id, reached)) or any(  # or a node of them is on the root, or under what is
+                    [_external(h) or h.node is not None and h.node.parent is not None and id(h.node.parent) not in nodes
+                     for h in reached]):
+                return False
+            placed = settle(mobjects, root=scene.core.root, what="Scene.add", beside=True)
+        except Exception:  # said by the long way, which looks at everything
+            return False
+        scene._handles.extend(mobjects)
+        scene._manim.mobjects.extend(mobjects)
+        scene._placed |= placed
+        self.take(scene, reached)
+        return True
+
+
+def _external(h) -> bool:
+    """Whether `h` is an equation of an external TeX or of its glyphs, whose page every look at its family checks."""
+    return bool((getattr(h, "_equation", None) or h).__dict__.get("_external_tex"))
 
 
 class _ManimLists:

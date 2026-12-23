@@ -147,6 +147,76 @@ def test_a_graph_is_the_same_from_either_nodes_and_either_writer():
             assert a == b, (which, i)
 
 
+# Whole lists at once, against the elementwise arithmetic they stand for: every pair of operands, every operation.
+LISTS = r"""
+import itertools, json
+import numpy as np
+from palladion import expr as X
+from palladion.expr import Op
+from palladion.mobject import frame, values
+np.seterr(all="ignore")
+t, p, kept = X.time(), X.param(0), []
+X.loop(3, 0., lambda k, a: kept.extend((k, a)) or a + k)
+pool = [0.0, -0.0, 1.0, -1.0, 2.5, float("nan"), float("inf"), -float("inf"), 0, 1, 3, np.float64(0.0),
+        np.float64(1.0), np.float64(-0.0), t, t * 2, p, p * 2, kept[0], kept[1], kept[0] * t, X.const(0.0),
+        X.const(1.0), X.const(-0.0), X.const(4.0), X.sin(X.const(2.0)), X.const(2.0) + 1]
+def same(a, b):
+    if isinstance(a, X.Expr) or isinstance(b, X.Expr): return a is b
+    return repr(float(a)) == repr(float(b))
+said, short = [], []
+xs, ys = map(list, zip(*itertools.product(pool, pool)))
+for op, ufunc, folding, want in ((Op.Mul, np.multiply, False, None), (Op.Add, np.add, False, None),
+                                 (Op.Sub, np.subtract, False, None), (Op.Mul, None, True, frame.mul), (Op.Add, None, True, frame.add)):
+    want = want or (lambda a, b: values._apply(ufunc, X.UFUNCS[ufunc], (a, b)))
+    asked = []
+    def other(a, b): asked.append((a, b)); return want(a, b)
+    got = X.pairwise(op, xs, ys, other, folding)
+    wrong = [(op, folding, repr(a), repr(b), repr(g)) for a, b, g in zip(xs, ys, got, strict=True) if not same(g, want(a, b))]
+    assert not wrong, wrong[:5]
+    short.append(len(xs) - len(asked))
+    said.append([repr(g) for g in got])
+    for a, b in itertools.product([t < 1, True, False, *pool], repeat=2):  # what a boolean is refused with, or comes to
+        try: alone = want(a, b)
+        except TypeError as e: alone = str(e)
+        try: got, = X.pairwise(op, [a], [b], want, folding)
+        except TypeError as e: got = str(e)
+        assert got == alone if isinstance(alone, str) else same(got, alone), (op, folding, a, b, got, alone)
+for vs in [*([v] for v in pool), [True], [t < 1], pool, [1.0, 2.0], [1.0, t], []]:
+    out, varies, plain = X.folded(vs, values.fold)
+    assert all(same(a, values.fold(v)) and type(a) is type(values.fold(v)) for a, v in zip(out, vs, strict=True)), vs
+    assert varies == any(isinstance(v, X.Expr) for v in out), vs
+    assert plain == all(isinstance(v, X.Expr) or type(v) is float and np.isfinite(v) for v in out), vs
+    said.append([repr(out), varies, plain])
+a, b = X.read("a"), X.read("b")
+deep = X.loop(2, 0., lambda k, s: s + b * k)
+said.append([sorted(X.reads_in(r)) for r in ([], [p, X.const(1.0)], [a * a + a], [a, a + t], [deep, a, X.sin(b)], [deep])])
+def refused(f):
+    try: f()
+    except Exception as e: return [type(e).__name__, str(e)]
+def fails(*given): raise LookupError(str(given))
+said.append([refused(f) for f in (lambda: X.pairwise(Op.Add, [1.0], [], None, False), lambda: X.pairwise(Op.Div, [1.0], [1.0], None, False),
+             lambda: X.pairwise(Op.Sub, [1.0], [1.0], None, True), lambda: X.pairwise(Op.Add, [1.0, 2], [1.0, 3], fails, True),
+             lambda: X.folded([1.0, None], fails), lambda: X.reads_in([a, 1.0]))])
+print(json.dumps([X._nodes.report()["nodes"], short, said]))
+"""
+
+
+def test_whole_lists_are_what_their_pairs_are():
+    """`pairwise`, `folded` and `reads_in` from both makers, and the pairs they answer themselves the same ones."""
+    compiled()
+    got = []
+    for which in ("python", "compiled"):
+        p = subprocess.run([sys.executable, "-c", LISTS], capture_output=True, text=True,
+                           env={**os.environ, "PALLADION_EXPR_NODES": which})
+        assert p.returncode == 0, p.stderr
+        got.append(json.loads(p.stdout))
+        assert got[-1].pop(0) == which
+    short, said = got[0]
+    assert min(short) > 100 and said[-2] == [[], [], ["a"], ["a"], ["a", "b"], ["b"]]
+    assert [name for name, _ in said[-1]] == ["ValueError"] * 3 + ["LookupError"] * 2 + ["TypeError"]
+    assert got[0] == got[1]
+
+
 def test_a_graph_ends_with_what_holds_it():
     e = time()
     for i in range(200_000):

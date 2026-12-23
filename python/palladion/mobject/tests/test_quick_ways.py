@@ -1,0 +1,240 @@
+"""What a path and its members do the quick way where nothing asks for more (numbers alone, no owner, no class's own
+way), against the long way that answers for everything else: the same to the bit, and not taken where it would not be."""
+
+from __future__ import annotations
+
+import itertools
+
+import numpy as np
+import pytest
+
+import palladion as P
+from palladion import expr as X
+from palladion.core import nodes
+from palladion.mobject import VGroup, VMobject, frame, values, vmobject
+from palladion.mobject.collection import projection
+
+T, Q = X.time(), X.param(0)
+SPECIAL = [0.0, -0.0, 1.0, -1.0, 2.5, np.inf, np.nan]
+VARYING = [T, T * 2, Q, Q + T, X.const(1.0), X.const(-0.0), X.const(2.0) * 3]
+
+
+def same(a, b) -> bool:
+    """One expression, or one number to the bit (any NaN is any other)."""
+    if isinstance(a, X.Expr) or isinstance(b, X.Expr):
+        return a is b
+    return repr(float(a)) == repr(float(b))
+
+
+def all_same(a, b) -> bool:
+    a, b = np.asarray(a), np.asarray(b)
+    return a.shape == b.shape and a.dtype == b.dtype and all(map(same, a.reshape(-1).tolist(), b.reshape(-1).tolist()))
+
+
+def points_of(rng, n: int, varying: bool) -> np.ndarray:
+    pool = SPECIAL + VARYING if varying else SPECIAL
+    out = np.empty((n, 3), dtype=object)
+    for i in np.ndindex(n, 3):
+        out[i] = pool[rng.integers(len(pool))] if rng.random() < .7 else float(rng.normal())
+    return out
+
+
+# -- rows of expressions, a column at a time ----------------------------------------------
+
+def rows_by_the_loop(a, M, c):
+    out = np.empty(a.shape, dtype=object)
+    for r in range(a.shape[0]):
+        row = [values.fold(x) for x in a[r]]
+        for i in range(3):
+            v = row[i]
+            if M is not None:
+                v = 0.0
+                for j in range(3):
+                    v = frame.add(v, frame.mul(M[i, j], row[j]))
+            out[r, i] = v if c is None else frame.add(v, c[i])
+    return out
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_mapped_rows_are_each_components_sum_of_products(seed) -> None:
+    rng = np.random.default_rng(seed)
+    a = points_of(rng, 12, True)
+    turned = np.array([[.6, -.8, 0], [.8, .6, 0], [0, 0, 1.0]])
+    with np.errstate(all="ignore"):
+        for M, c in itertools.product((None, np.eye(3), turned, points_of(rng, 3, True)),
+                                      (None, [0.0, -0.0, 2.0], points_of(rng, 1, True)[0])):
+            assert all_same(frame.map_rows(a, M, c), rows_by_the_loop(a, M, c))
+        for i, c in enumerate((0.0, -1.5, -0.0)):
+            moved, want = a.copy(), rows_by_the_loop(a, None, [c if j == i else 0.0 for j in range(3)])[:, i]
+            frame.add_column(moved, i, c)
+            assert all_same(moved[:, i], want)
+
+
+# -- a read of a path of numbers alone ----------------------------------------------------
+
+READS = {
+    **{f"at {d}": lambda m, d=d: m.get_critical_point(np.array(d, dtype=float)) for d in itertools.product((-1, 0, 1), repeat=3)},
+    "width": lambda m: m.width, "height": lambda m: m.height, "depth": lambda m: m.length_over_dim(2),
+    "center": lambda m: m.get_center(), "top": lambda m: m.get_top(), "corner": lambda m: m.get_corner(P.UR),
+}
+
+
+def read(m) -> dict:
+    return {k: f(m) for k, f in READS.items()}
+
+
+def the_same_reads(a: dict, b: dict) -> bool:
+    return all(type(a[k]) is type(b[k]) and all_same(a[k], b[k]) for k in READS)
+
+
+def long_way(monkeypatch, m) -> dict:
+    with monkeypatch.context() as patch:
+        patch.setattr(VMobject, "_plain_points", lambda self: None)
+        return read(m)
+
+
+@pytest.mark.parametrize("n", [0, 1, 2, 3, 4, 5, 7, 8, 12, 14])
+@pytest.mark.parametrize("seed", range(3))
+def test_a_plain_paths_box_is_the_long_ways(monkeypatch, n, seed) -> None:
+    rng = np.random.default_rng(seed)
+    finite = np.array([v for v in SPECIAL if np.isfinite(v)])
+    m = VMobject()._set_points(np.where(rng.random((n, 3)) < .5, rng.choice(finite, (n, 3)), rng.normal(size=(n, 3))))
+    assert m._plain_points() is not None
+    assert the_same_reads(read(m), long_way(monkeypatch, m))
+
+
+@pytest.mark.parametrize("change", [
+    lambda m: setattr(m.node, "translation", (1.0, 2.0, 0.0)),
+    lambda m: setattr(m.node, "scale", (2.0, 1.0, 1.0)),
+    lambda m: setattr(m.node, "angle", 1.0),
+    lambda m: m.shift(P.RIGHT * T),
+    lambda m: m.add(P.Square().shift(5 * P.UP)),
+    lambda m: P.InWorld(m).shift(P.RIGHT),
+], ids=["moved", "scaled", "turned", "follows", "has a member", "in an owner"])
+def test_a_path_with_more_to_it_is_read_the_long_way(monkeypatch, change) -> None:
+    m = P.Circle()
+    before = read(m)
+    kept = change(m)  # an owner lives while it is held  # noqa: F841
+    assert m._plain_points() is None
+    now = read(m)
+    assert the_same_reads(now, long_way(monkeypatch, m)) and not the_same_reads(now, before)
+
+
+def test_a_path_is_not_plain_in_a_baked_call(monkeypatch) -> None:
+    """The call's own values place it there, whatever its node states."""
+    m = P.Circle()
+    monkeypatch.setattr(nodes, "_ANY", 1)
+    assert m._plain_points() is not None and m._takes_points()
+    token = nodes._STEPPING.set(object())
+    try:
+        assert m._plain_points() is None and not m._takes_points()
+    finally:
+        nodes._STEPPING.reset(token)
+
+
+def test_a_class_that_reads_its_own_way_is_asked() -> None:
+    class Wide(P.Square):
+        def _anchor_array(self):
+            return super()._anchor_array() * 3
+
+    assert P.Square().get_right()[0] == 1.0 and Wide().get_right()[0] == 3.0
+
+
+# -- the subpaths ---------------------------------------------------------------------------
+
+def corners(*xy):
+    ends = np.array([(*p, 0.0) for p in xy])
+    return np.concatenate([[a, a + (b - a) / 3, a + (b - a) * 2 / 3, b] for a, b in itertools.pairwise(ends)])
+
+
+def broken(at: int, by) -> np.ndarray:
+    out = corners((0, 0), (1, 0), (1, 1), (0, 1), (0, 0))
+    out[at, :len(by)] += by
+    return out
+
+
+@pytest.mark.parametrize("points", [
+    corners((0, 0), (1, 0), (1, 1)), broken(4, (.5,)), broken(12, (0, 1e-9)), broken(8, (0, 1e-3)), broken(8, (0, 0, 1)),
+    broken(4, (np.inf,)), broken(4, (np.nan,)), np.where(np.arange(48).reshape(16, 3) // 3 % 4 % 3 == 0, np.inf, 1.0),
+    corners((0, 0), (-0.0, 0)), corners((0, 0), (1, 0), (1, 1))[:7], np.zeros((3, 3)),
+], ids=["one", "apart", "apart by less than counts", "apart by a little", "apart in depth", "an end at infinity", "no number",
+        "all at infinity", "a null curve", "a curve begun", "no curve"])
+@pytest.mark.parametrize("breaks", [(), (4,)])
+def test_the_subpaths_of_an_unbroken_path_are_found_as_any_others(monkeypatch, points, breaks) -> None:
+    breaks = breaks if len(points) > 4 else ()
+    with np.errstate(all="ignore"):
+        got = vmobject._subpaths(points, breaks, 1e-6)
+        verbs, xy = vmobject._lowered(points, lambda: got)
+        monkeypatch.setattr(vmobject, "_unbroken", lambda P: False)
+        assert got == vmobject._subpaths(points, breaks, 1e-6)
+    want = [points[i:i + 1, :2] if j == 0 else points[i + 1:i + 4, :2] for i1, i2 in got
+            for j, i in enumerate([i1, *range(i1, i2, 4)])]
+    assert list(verbs) == [k for i1, i2 in got for k in [0] + [vmobject.V.CubicTo] * ((i2 - i1) // 4)]
+    assert all_same(xy, np.concatenate(want).reshape(-1) if want else np.zeros(0))
+
+
+def test_a_path_keeps_its_verbs_from_another_of_as_many_curves() -> None:
+    a, b = P.Square(), P.Square()
+    a.node.verbs[0] = 9
+    assert b.node.verbs[0] == P.Square().node.verbs[0] == vmobject.V.MoveTo
+
+
+# -- points of expressions ------------------------------------------------------------------
+
+@pytest.mark.parametrize("seed", range(6))
+def test_given_points_come_into_the_paths_frame_as_each_alone(seed) -> None:
+    rng = np.random.default_rng(seed)
+    m = VMobject(expression_points=True)
+    given = points_of(rng, 9, True)
+    plain = np.vectorize(lambda v: isinstance(values.fold(v), X.Expr) or bool(np.isfinite(values.fold(v))), otypes=[bool])(given)
+    given[~plain] = 3.0
+    got = m._local_array(given)
+    assert type(got) is values.Vector
+    assert all_same(got, np.array([[values.fold(v) for v in m._local(p)] for p in given], dtype=object))
+    given[2, 1] = np.nan  # a number no point has: said as it is said of one point
+    said = []
+    for ask in (lambda: m._local_array(given), lambda: [m._local(p) for p in given]):
+        try:
+            said.append([[repr(v) for v in p] for p in ask()])
+        except Exception as e:
+            said.append((type(e), str(e)))
+    assert said[0] == said[1]
+
+
+# -- members that join at the end -----------------------------------------------------------
+
+def test_a_members_parents_are_the_groups_that_have_it() -> None:
+    rng = np.random.default_rng(5)
+    shapes = [VMobject() for _ in range(8)]
+    groups = [VGroup() for _ in range(3)]
+    lists = [[] for _ in groups]
+    for _ in range(600):
+        k, some = rng.integers(3), [shapes[i] for i in rng.integers(0, 8, rng.integers(1, 4))]
+        g, held = groups[k], lists[k]
+        if (what := rng.integers(5)) < 3:
+            g.add(*some)
+            last = [m for i, m in enumerate(some) if m not in some[i + 1:]]
+            lists[k] = [m for m in held if m not in some] + last
+        elif what == 3:
+            g.remove(*some)
+            lists[k] = [m for m in held if m not in some]
+        else:
+            lists[k] = [m for i, m in enumerate(some) if m not in some[:i]]
+            g.submobjects = lists[k]
+        for g, held in zip(groups, lists, strict=True):
+            assert [id(m) for m in g.submobjects] == [id(m) for m in held]
+        for m in shapes:
+            assert set(m._parents) == {id(g) for g in groups if any(m is x for x in g.submobjects)}
+            assert all(ref() is not None and id(ref()) == key for key, ref in m._parents.items())
+
+
+def test_a_member_added_to_a_group_that_was_not_its_parent_makes_it_one() -> None:
+    a, b, c = VMobject(), VMobject(), VMobject()
+    shown = projection(VGroup(a, b), [a, b])
+    assert id(shown) not in a._parents
+    shown.add(c)
+    assert all(id(shown) in m._parents for m in (a, b, c))
+    shown = projection(VGroup(a, b), [a, b])
+    shown.add(a, c)  # a is there already, and moves to the end
+    assert [id(m) for m in shown.submobjects] == [id(b), id(a), id(c)]
+    assert all(id(shown) in m._parents for m in (a, b, c))

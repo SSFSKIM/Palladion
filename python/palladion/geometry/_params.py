@@ -127,6 +127,23 @@ def _constants(v):
     return v, False
 
 
+_PLAIN = frozenset((int, float, bool, str, type(None), np.float64, np.int64))
+
+
+def _number_like(v) -> bool:
+    """Whether `v` holds no expression and no mobject, by its type alone."""
+    kind = type(v)
+    if kind in _PLAIN:
+        return True
+    if kind is tuple or kind is list:
+        return _PLAIN.issuperset(map(type, v)) or all([type(x) in _PLAIN or _array_of_numbers(x) for x in v])
+    return _array_of_numbers(v)
+
+
+def _array_of_numbers(v) -> bool:
+    return isinstance(v, np.ndarray) and v.dtype != object
+
+
 class _Varies(Exception):
     def __init__(self, expr: Expr) -> None:
         self.expr = expr
@@ -143,9 +160,29 @@ def classified(*, expression=(), structural: dict[str, str] | None = None, targe
         sig = inspect.signature(init)
         var_kw = next((p.name for p in sig.parameters.values() if p.kind is inspect.Parameter.VAR_KEYWORD), None)
         following = (*params.expression, *params.targets, *params.passed)  # a piece that varies, the whole too
+        kinds = {p.name: p.kind for p in sig.parameters.values()}
+        _, *in_order = [n for n, k in kinds.items() if k is inspect.Parameter.POSITIONAL_OR_KEYWORD]
+        rest = next((n for n, k in kinds.items() if k is inspect.Parameter.VAR_POSITIONAL), None)
+        checked = {*params.structural, *following}
+        named = frozenset(kinds) - {var_kw, rest}
+        assert inspect.Parameter.POSITIONAL_ONLY not in kinds.values(), "`constant` takes every parameter by name"
+
+        def constant(args, kwargs) -> bool:
+            """Whether what is looked at below is plain numbers, words and points of numbers, so that nothing there
+            would be changed or refused, and the arguments fit (the binding says how they do not)."""
+            if var_kw is None and not named.issuperset(kwargs) or rest is None and len(args) > len(in_order):
+                return False
+            for name, v in zip(in_order, args):
+                if name in kwargs or name in checked and not _number_like(v):
+                    return False
+            return all([_number_like(v) for name, v in kwargs.items() if name in checked]) and (
+                rest not in checked or all(map(_number_like, args[len(in_order):])))
 
         @functools.wraps(init)
         def __init__(self, *args, **kwargs):
+            if constant(args, kwargs):
+                init(self, *args, **kwargs)
+                return
             ba = sig.bind_partial(self, *args, **kwargs)
             changed = False
             for name, decides in params.structural.items():

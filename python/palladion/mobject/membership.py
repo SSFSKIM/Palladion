@@ -472,9 +472,21 @@ def _kept(v):
     return v
 
 
+def linked(parent, members: list) -> bool:
+    """Whether each of `members`, those `parent` has, names it among its parents: all do, or none (a collection
+    the SDK made of handles that are another's, `collection.projection`)."""
+    ref = members[-1]._parents.get(id(parent)) if members else None
+    return not members or ref is not None and ref() is parent
+
+
 def link(parent, old: list, new: list) -> None:
     """Records `parent` among the parents of its new members and drops it from the
     members it no longer has."""
+    if new[:len(old)] == old and linked(parent, old) and not in_frame.held_group(parent):  # what joins comes last
+        ref = weakref.ref(parent)
+        for m in new[len(old):]:
+            m._parents[id(parent)] = ref
+        return
     keep = {id(m) for m in new}
     for m in old:
         if id(m) not in keep:
@@ -688,14 +700,34 @@ def _alone(what: str) -> str:
     return "; to show one member of it alone, add it in the timeline, scene.play(P.Add(member))"
 
 
-def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset(), also=(), what: str) -> set:
+def followed(handle) -> bool:
+    """Whether `Mobject._set_members` hears of every change of what `handle` places: it places its own list of
+    members, not one that is computed or read on demand."""
+    cls = type(handle)
+    known = _FOLLOWED.get(cls)
+    if known is None:
+        from .handle import Mobject
+
+        known = _FOLLOWED[cls] = cls._placed_members is Mobject._placed_members and not hasattr(cls, "_submobjects")
+    return known
+
+
+_FOLLOWED: dict = {}
+
+
+def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset(), also=(), what: str,
+           beside: bool = False, reached: list | None = None) -> set:
     """Places the nodes `handles` (and `also`, reached for their owners only) stand for:
     each owner's members under its node, and with `root`, the rest of `handles`' family
     nodes under it (`placed` are the root's children an earlier settlement put there).
-    Raises before changing anything; returns the root's children it placed."""
+    Raises before changing anything; returns the root's children it placed. `reached` is given
+    the handles it walked. `beside`: nothing `handles` reach is on the root or shared with what is, so
+    what the root holds is not looked at."""
     from .handle import family_nodes
 
     reach = reachable(list(handles) + list(also))
+    if reached is not None:
+        reached.extend(reach)
     owners, claims, parent, nodes = _resolve(reach, what)
     reach_by_node: dict[int, object] = {}
     for h in reach:
@@ -783,6 +815,11 @@ def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset()
     if root is None:
         return set()
     keep = {id(n) for n in on_root}
+    if beside:
+        for n in on_root:
+            n.parent = root
+        root.children.extend(on_root)
+        return keep
     managed = set(placed) | keep
     for c in root.children:
         if id(c) in managed and id(c) not in keep and c.parent is root:

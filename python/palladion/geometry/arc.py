@@ -296,6 +296,10 @@ class TipableVMobject(VMobject):
         return float(np.linalg.norm(start - end))
 
 
+_REAL = frozenset((int, float, np.float64))
+_UNIT_ARCS: dict[tuple, np.ndarray] = {}  # by start angle, angle and number of components: `_set_pre_positioned_points`
+
+
 class Arc(TipableVMobject):
     """A circular arc about `arc_center`, from the direction `start_angle` through `angle`, in
     radians, anticlockwise where positive.
@@ -322,9 +326,36 @@ class Arc(TipableVMobject):
         super().__init__(**kwargs)
 
     def generate_points(self) -> None:
+        if self._made_of_numbers():
+            return
         self._set_pre_positioned_points()
         self.scale(self.radius, about_point=ORIGIN)
         self.shift(self.arc_center)
+
+    def _made_of_numbers(self) -> bool:
+        """The three steps of `generate_points` in one where all is numbers, by the same arithmetic in the same order:
+        the arc of the unit circle, which many shapes share, scaled about the origin and shifted."""
+        given = self.start_angle, self.angle, self.num_components
+        centre = self.arc_center
+        if (type(self.radius) not in _REAL or centre.shape != (3,) or centre.dtype.kind not in "fi"
+                or type(given[0]) not in _REAL or type(given[1]) not in _REAL or type(given[2]) is not int
+                or not self._takes_points()
+                or any([getattr(type(self), n) is not getattr(TipableVMobject, n) for n in ("scale", "shift")])
+                or type(self)._set_pre_positioned_points is not Arc._set_pre_positioned_points):
+            return False
+        unit = _UNIT_ARCS.get(given)
+        if unit is None:
+            self._set_pre_positioned_points()
+            unit = self._pts
+            if np.isfinite(unit).all():  # else each says what numpy says of it
+                if len(_UNIT_ARCS) >= 1024:
+                    _UNIT_ARCS.clear()
+                _UNIT_ARCS[given] = unit
+        origin = np.asarray(ORIGIN, dtype=float)
+        points = float(self.radius) * (unit - origin)
+        points += origin
+        self._set_points(points + centre.astype(float))
+        return True
 
     def _set_pre_positioned_points(self) -> None:
         if varies(self.start_angle) and not varies(self.angle):
