@@ -42,7 +42,7 @@ from palladion.expr import Expr
 from palladion.ir.schema_fb import ExprOp as Op
 from palladion.ir.schema_fb import PathVerb
 from palladion.mobject import Mobject, VMobject
-from palladion.mobject.frame import frame_of
+from palladion.mobject.frame import Placed, frame_of
 from palladion.mobject.handle import _authored_method
 from palladion.mobject.membership import member_read, to_scene
 from palladion.mobject.placement import _row
@@ -171,7 +171,8 @@ class MovingRegion(Mobject):
     # The contract with V3's kernel (python/palladion/mobject/placement.py):
     # (a) `_base_box` gates the box path: it is never None for a region, since the kernel's
     #     `_reads_own`, `_gives_boxes`, `replace` and the refusal walk ask only whether it is.
-    # (b) At base values `_base_box(which)` is the box of `_placed_local_groups(anchors)`.
+    # (b) At base values `_base_box(which)` is the box of `_placed_local_groups(anchors)`; of a region that a value turns
+    #     or sizes, that of its own vertices.
     # (c) The groups are in the region's own coordinates: where its node is drawn.
     # (d) An expression offset in the groups stays one.
     def _placed_local_groups(self, anchors: bool) -> list:
@@ -198,6 +199,8 @@ class MovingRegion(Mobject):
         if not groups:
             return [0.0] * 3, [0.0] * 3
         pts, off = groups[0]
+        if isinstance(pts, Placed):
+            pts = pts.points
         pts = pts + [self._offset_at_base(o) for o in off]
         return list(pts.min(axis=0)), list(pts.max(axis=0))
 

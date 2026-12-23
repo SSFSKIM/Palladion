@@ -206,6 +206,8 @@ ARGUMENTS = {
 CALLS = {
     "Mobject.apply_complex_function": lambda m: m(lambda z: z * (1 + 0.5j)),
     "Mobject.shift": lambda m: m(np.array((1.0, 0.0, 0.0))),
+    "Mobject.set_points": lambda m: m([(0, 0), (1, 0), (1, 1), (0, 1)]),
+    "Mobject.append_points": lambda m: m([(0, 0), (1, 0), (1, 1), (0, 1)]),
     "Mobject.set_color_by_gradient": lambda m: m(palladion.RED, palladion.BLUE),
     "Mobject.set_submobject_colors_by_gradient": lambda m: m(palladion.RED, palladion.BLUE),
     "Mobject.proportion_from_point": lambda m: m(np.array((1.0, 0.5, 0.0))),

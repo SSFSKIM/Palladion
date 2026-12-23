@@ -255,15 +255,18 @@ def _there(handle, name: str, depth: int, *, copy_memo=None):
     return None
 
 
-def deepcopy_at_line(handle, memo):
-    """All handle copies read the whole pose and share one alias map per operation."""
+def deepcopy_at_line(handle, memo, own=None):
+    """All handle copies read the whole pose and share one alias map per operation. Whether the copy has values of its
+    `own` in the place of those that belong to it is asked of the caller where it isn't said: an author's has, and one the
+    SDK draws beside the original follows what that does."""
     from palladion.core import Node
     from palladion.layout.measure import forget_plays
 
-    from .copying import SHADOW, copy_placed, rebind_reads
+    from .copying import SHADOW, copy_placed, own_values, rebind_reads
 
     if _OFF or _IN_CALL or "_real" in handle.__dict__:
         return copy_placed(handle, memo)
+    own_values(handle, memo, not _internal(sys._getframe(2).f_code.co_filename) if own is None else own)
     there = _there(handle, "copy", 2, copy_memo=memo)
     result = copy_placed(handle, memo) if there is None else there
     rebind_reads(memo)

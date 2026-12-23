@@ -59,6 +59,10 @@ class Theme:
         for name in ("background", "color"):
             object.__setattr__(self, name, color(getattr(self, name)))
 
+    def filled(self, fill_color) -> float:
+        """The fill opacity of a shape that is given none: one given a colour for its fill is filled."""
+        return self.fill_opacity if fill_color is None else self.fill_opacity or 1.0
+
     @property
     def frame_width(self) -> float:
         return self.frame_height * self.pixel_width / self.pixel_height

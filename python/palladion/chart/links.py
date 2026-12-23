@@ -78,10 +78,10 @@ def _outline(body):
     """Fit the entire original outline, including handles. A change that
     isn't affine (even with the same point count) is a new shape."""
     p = body._pts[:, :2]
-    if len(p) != len(body._outline) or body.node.clips("geometry"):
+    if len(p) != len(body._affine_rows) or body.node.clips("geometry"):
         return None
     fit = body._fit @ p
-    if not np.allclose(body._outline @ fit, p, atol=1e-10, rtol=0):
+    if not np.allclose(body._affine_rows @ fit, p, atol=1e-10, rtol=0):
         return None
     return fit[2], fit[:2].T
 
@@ -172,9 +172,9 @@ def remember(graph, positions, layered):
         h._vertex_name = k
         h._original = h._pts.copy()
         h._origin = positions[k][:2]
-        h._outline = np.column_stack((h._pts[:, :2] - h._origin, np.ones(len(h._pts))))
-        h._fit = np.linalg.pinv(h._outline)
-        h._radius = _length(h._outline[0, :2])
+        h._affine_rows = np.column_stack((h._pts[:, :2] - h._origin, np.ones(len(h._pts))))
+        h._fit = np.linalg.pinv(h._affine_rows)
+        h._radius = _length(h._affine_rows[0, :2])
     for edge, shaft in graph.edges.items():
         for mark in (shaft, graph.tips.get(edge)):
             if mark is None:

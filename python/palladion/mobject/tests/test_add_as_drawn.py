@@ -478,8 +478,7 @@ def test_a_member_whose_placing_owner_stays_is_not_moved_with_its_parent() -> No
 
 
 def test_a_refusal_of_any_kind_restores_the_scene_graph() -> None:
-    # An expression on an owner's turn: reading its map raises the core's diagnostic,
-    # not a ValueError, and the add is still undone.
+    # An expression on an owner's turn: its map has no numbers to take off, and the add is undone.
     from palladion import expr as X
     from palladion.geometry import Square
 
@@ -488,9 +487,8 @@ def test_a_refusal_of_any_kind_restores_the_scene_graph() -> None:
     w.node.angle = X.time()
     sq = Square()
     before = _tree(w.node, sq.node)
-    with pytest.raises(Exception) as e:
+    with pytest.raises(ValueError, match="place, turn or size it by a value"):
         add_as_drawn(g, sq)
-    assert type(e.value).__name__ == "DiagnosticError"
     assert g.submobjects == [g[0]] and len(g.submobjects) == 1 and _tree(w.node, sq.node) == before
 
 

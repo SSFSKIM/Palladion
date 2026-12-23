@@ -459,6 +459,9 @@ class Change:
     # A recorded absolute target at full eased progress. Unlike the
     # interpolant, it doesn't require a known outgoing value at the cut.
     destination: tuple | None = None
+    # It says what the property is to be (the turn and the size of a line whose ends are set), not by how much it
+    # changes: a value it followed is let go, as a place is by a placement (`timeline.mapped`).
+    places: bool = False
 
 
 TRANSFORM = frozenset(("translation", "angle", "rotation", "scale"))
@@ -503,6 +506,7 @@ class Animation(Item):
     _translation_offset = False
     # A native edit holds its map on these channels, not their values.
     _mapped_props = ()
+    _takes_over = False  # it moves what follows a value too, though it suspends no updater
 
     def _local_translation(self, node) -> bool:
         """Whether this writer supplies a displacement from the subject's own pose."""
@@ -908,6 +912,39 @@ def held(item) -> list:
     out = [*item.items] if "items" in d or _states(cls, "items") else []
     if "animations" in d or _states(cls, "animations"):
         out += item.animations
+    return out
+
+
+def played_again(item, seen: set | None = None):
+    """`item`, with a copy in the place of whatever in it has a place on the timeline already: an animation played a second
+    time plays again. One held to a moment of the scene can't."""
+    seen = set() if seen is None else seen
+    if "_play_site" in item.__dict__ or id(item) in seen:
+        if getattr(item, "placed_twice", None) is not None:  # a generated video, which says so itself
+            return item
+        new = item.copy()
+        inside = {id(it) for it in _walk(new)}
+        for it in _walk(new):
+            vars(it)["_made_seq"] = next(SEQ)
+            for name, point in (("at", it._at), ("until", it._until)):
+                if point is not None and id(getattr(point, "item", None) or getattr(point, "narration", None)) not in inside:
+                    what, (_, line) = type(it).__name__, it.site[:2]
+                    raise ValueError(f"the {what} of line {line} has been played, and `.{name}(...)` holds it to one moment of "
+                                     f"the scene. To play it again, hold a copy to another: `again = first.copy().{name}(...)`")
+        return new
+    seen.add(id(item))
+    for name in _SCORE_LISTS:
+        values = item.__dict__.get(name)
+        for k, it in enumerate(values if isinstance(values, list) else ()):
+            if isinstance(it, Item) and (new := played_again(it, seen)) is not it:
+                list.__setitem__(values, k, new)
+    return item
+
+
+def _walk(item: Item) -> list:
+    out = [item]
+    for it in out:
+        out += [c for c in held(it) if isinstance(c, Item)]
     return out
 
 

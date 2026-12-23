@@ -40,7 +40,7 @@ import numpy as np
 
 from palladion.ir import schema_fb as fb
 
-from .frame import add, authored, frame_of
+from .frame import add, authored, frame_of, mapped_vector, matmul3
 from .membership import scene_linear
 from .handle import Mobject, _guard_edit, is_view
 from .slots import in_slot
@@ -273,7 +273,15 @@ def refuse_turned(handle, M: np.ndarray, what: str) -> None:
     typeset: its class and source), or makes that name when called: only a refusal
     formats it."""
     A = scene_linear(handle)
-    C = (M if A is None else A @ M)[:, :2]
+    C = np.asarray(M if A is None else matmul3(A, M))[:, :2]
+    if C.dtype == object:
+        if not any(all(is_expr(v) or v != 0 for v in row) for row in C):
+            return
+        name = what() if callable(what) else what
+        raise TypeError(
+            f"{name}: its turn follows a value, and what a turned text covers is that of its letters' outlines, which "
+            "only the engine has. Place and measure it before you turn it, turn it about a point you name "
+            "(`about_point=...`), or read it where it is needed as the scene plays, by `.live` (`x.live.get_center()`)")
     if C.dtype == float:  # numbers: read one by one, which for six of them is quicker
         rows = C.tolist()
         tol = 1e-12 * max([abs(v) for row in rows for v in row])
@@ -430,11 +438,11 @@ class Typeset(VectorFamily, Mobject):
         c = self.__dict__.get("_correction")
         if c is None:
             return None
-        vector, t = c
+        centring, t = c
         if t is not self._mark():
             self._correction = None
             return None
-        return vector
+        return centring
 
     def _center_on_ink(self) -> None:
         """Compose the automatic centring beneath authored edits. A different
@@ -449,10 +457,10 @@ class Typeset(VectorFamily, Mobject):
             return
         x0, y0, x1, y1 = ink
         f = frame_of(self)
-        vector = -(f.M @ np.array([(x0 + x1) / 2, (y0 + y1) / 2, 0.0]))
+        to_origin = -mapped_vector(f.M, np.array([(x0 + x1) / 2, (y0 + y1) / 2, 0.0]))
         with settling():  # Manim's construction, not an edit of the author's
-            f.edit(np.identity(3), None, vector if previous is None else vector - previous)
-        self._correction = (vector, self._mark())
+            f.edit(np.identity(3), None, to_origin if previous is None else to_origin - previous)
+        self._correction = (to_origin, self._mark())
         self._centred_ink = ink
 
     def _centring_pending(self) -> bool:
@@ -479,11 +487,11 @@ class Typeset(VectorFamily, Mobject):
         It reads no frame: an item never centred has nothing to take off."""
         if "_correction" not in self.__dict__ or self.__dict__.get("_centring_waived"):
             return
-        vector = self._correction_now()
+        centring = self._correction_now()
         del self._correction
-        if vector is not None:
+        if centring is not None:
             t = authored(self.node, "translation")  # beneath any clips, which start from it
-            self.node.translation = tuple(add(t[i], -vector[i]) for i in range(3))
+            self.node.translation = tuple(add(t[i], -centring[i]) for i in range(3))
 
     def _leave_container(self, item) -> None:
         """Called on the copy of `item`, an item of a layout container, before it is put where
@@ -491,7 +499,7 @@ class Typeset(VectorFamily, Mobject):
         if "_correction" in self.__dict__:
             return
         x0, y0, x1, y1 = ink = self._ink_box()
-        self._correction = (-(frame_of(self).M @ np.array([(x0 + x1) / 2, (y0 + y1) / 2, 0.0])), self._mark())
+        self._correction = (-mapped_vector(frame_of(self).M, np.array([(x0 + x1) / 2, (y0 + y1) / 2, 0.0])), self._mark())
         self._centred_ink = ink
 
     def _join_container(self):
@@ -501,10 +509,10 @@ class Typeset(VectorFamily, Mobject):
     def _edit(self, L, about, v) -> None:
         """A base edit composed onto the node; the centring vector maps with it."""
         f = self._typeset_frame()
-        vector = self._correction_now()
+        centring = self._correction_now()
         f.edit(L, about, v)
-        if vector is not None:
-            self._correction = (vector if v is not None else L @ vector, self._mark())
+        if centring is not None:
+            self._correction = (centring if v is not None else mapped_vector(L, centring), self._mark())
 
     def _hand_over(self) -> None:
         if self._in_container():
@@ -691,7 +699,13 @@ class Typeset(VectorFamily, Mobject):
         refuse_bent_read(self)
         M = frame_of(self).M
         A = scene_linear(self)  # the owners above scale it too, on screen
-        C = M if A is None else A @ M
+        C = np.asarray(M if A is None else matmul3(A, M))
+        if C.dtype == object:
+            self._refuse_turned(M)
+            if self._submobjects or not (is_expr(C[1, 1]) or C[1, 1] != 0):
+                x0, y0, x1, y1 = self._ink_box()
+                return self._font_size * self.height / (y1 - y0)
+            return self._font_size * abs(C[1, 1])
         if not self._submobjects and abs(C[1, 0]) <= 1e-12 * float(np.max(np.abs(C[:, :2]))):  # as `_refuse_turned`
             return self._font_size * abs(float(C[1, 1]))
         x0, y0, x1, y1 = self._ink_box()

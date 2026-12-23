@@ -93,7 +93,7 @@ class Line(TipableVMobject):
         self._set_start_and_end_attrs(start, end)
         if path_arc:
             arc = ArcBetweenPoints(self.start, self.end, angle=self.path_arc)
-            self._set_points(arc.points)
+            self.set_points(arc.points)
         else:
             self.set_points_as_corners(np.asarray([self.start, self.end]))
         self._account_for_buff(buff)
@@ -146,7 +146,8 @@ class Line(TipableVMobject):
             if direction is None:
                 return mob.get_center()
             return mob.get_boundary_point(direction)
-        return np.array(mob_or_point)
+        p = np.array(mob_or_point)
+        return p if p.shape == (3,) else as_point(p)
 
     def set_path_arc(self, new_value: float) -> None:
         self.path_arc = new_value
@@ -196,7 +197,7 @@ class Line(TipableVMobject):
         start = self.get_start()
         end = self.get_end()
         unit_vect = unit(end - start)
-        distance = fold(np.dot(point - start, unit_vect))
+        distance = fold(np.dot(as_point(point) - start, unit_vect))
         return start + distance * unit_vect
 
     def get_slope(self) -> float:

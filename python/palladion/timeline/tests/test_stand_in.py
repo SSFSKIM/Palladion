@@ -83,12 +83,14 @@ def test_a_pin_to_a_wrapper_is_a_pin_to_its_stand_in() -> None:
     s.to_wire()  # the anchor names an item of the timeline
 
 
-def test_a_wrapper_appears_once() -> None:
+def test_a_wrapper_plays_again() -> None:
     x, y = subject("x"), subject("y")
     w = Stand(TL.Succession(*members(x, y)), run_time=2)
     s = TL.Scene(fps=30)
     s.add(x, y)
     s.timeline = TL.Sequential(w, w)
+    s.to_wire()
+    s.timeline.items.append(w)  # in the tree already, which is the compile's to find
     with pytest.raises(ValueError, match="appears twice"):
         s.to_wire()
 
