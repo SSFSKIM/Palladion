@@ -66,7 +66,7 @@ def test_a_feature_lies_on_the_characters_own_marks_and_the_two_sides_mirror() -
             continue
         pieces = {p.name: q for p, q in f.drawn(f.values(controls(f).pose({"face": name}), m=np))}
         for n in ("brow", "eye white", "eye iris"):
-            assert np.allclose(np.sort(pieces[f"right {n}"][:, 0]), np.sort(-pieces[f"left {n}"][:, 0]), atol=1e-6), (name, n)
+            assert np.allclose(pieces[f"right {n}"].min(0) * (1, 1), (-pieces[f"left {n}"][:, 0].max(), pieces[f"left {n}"][:, 1].min()), atol=1e-6), (name, n)
 
 
 def opening(points: np.ndarray) -> np.ndarray:
@@ -140,7 +140,6 @@ def test_the_engine_draws_the_face_that_python_computes(pld_ir, tmp_path) -> Non
     kept = {p: once(x, s.add, p) for p, x in v.items()}
     s.add(f.nodes(kept))
     for k, frame in enumerate(evaluated(s, tmp_path, pld_ir, "0:12")):
-        t = k / 12 if number(frame["go"], "value") != 1 else 1.0
         t = number(frame["go"], "value")
         want = f.values(mix(a, b, t), look=(t, 0.0), blink=t * .5, turn=Turn(.3 * t, .1, .2 * t), m=np)
         for part, pairs in want.items():

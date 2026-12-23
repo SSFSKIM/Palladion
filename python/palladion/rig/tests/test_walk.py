@@ -83,7 +83,7 @@ def test_the_legs_carry_the_hips_and_a_runner_leaves_the_ground() -> None:
         w = Walk(s, 5.0, name, sole=SOLE)
         up = max(min(sole(p, SOLE, side)[:, 1].min() for side in ("left", "right"))
                  for p in (solved(w, q) for q in np.linspace(1, w.steps, 200)))
-        assert up > .03 if name == "run" else up < 2e-3, name
+        assert up > .03 if GAITS[name].double < 0 else up < 2e-3, name
     # A longer step lets the hips down further; a gait of any figure is a gait of its double.
     low = [Walk(s, 5.0, NATURAL.but(stride=x, bounce=0), sole=SOLE).rows(np.linspace(1.5, 3.5, 200))["y"].min() for x in (.5, .7, .9)]
     assert low[0] > low[1] > low[2]
