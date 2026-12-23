@@ -149,11 +149,11 @@ constexpr uint32_t defaultReclaimIdleMs(DeviceClass) { return 600'000; }
 struct DeviceOptions {
     SyncMode sync = SyncMode::Derived;
     Mutation mutation = Mutation::None;
-    // Poison: every frame-local slot that is neither carried nor Stream, and every surface plane, is filled with
-    // `poisonPattern` at binding, a product's component as a producer first binds its memory, and on every class a
-    // target Write that discards clears to the pattern instead. A test that runs twice with two patterns and gets the
-    // same bytes has shown that nothing read what it did not write (rule 3's claim), and that no pass leaned on a
-    // discarded target keeping its contents. Not covered:
+    // Poison: every frame-local slot that is neither carried nor one of the frame's stream regions, and every surface
+    // plane, is filled with `poisonPattern` at binding, a product's component as a producer first binds its memory, and
+    // on every class a target Write that discards clears to the pattern instead. A test that runs twice with two
+    // patterns and gets the same bytes has shown that nothing read what it did not write (rule 3's claim), and that no
+    // pass leaned on a discarded target keeping its contents. Not covered:
     //  - a producer after a failed one on the same memory. It is given no fill, since what an earlier segment settled
     //    stays, so what the failed one wrote can hide what it leaves out.
     //  - a texture, frame-local or a product's component. It has no CPU view, so no fill reaches it, only the clear of a
@@ -1125,9 +1125,10 @@ public:
     // A Stream slot binds to the region of its key in every graph of the frame, with no kept and no carried, and a
     // recording that names it holds it until its last submitted segment completes. A region no recording holds may move
     // when it grows; one a recording holds stays where it is for that recording, and a larger request gives a new
-    // region. Refused (empty bytes): Wait, its ticket the obstacle met (Frame when the frame's reservation cannot hold
-    // it: grow first; Budget or Growth for a new chunk's extra credit; Bound, Gate or Device for its memory), or Never
-    // (the frame released, or memory the device can never give).
+    // region. The caller writes it only while no submitted segment that reads it is unfinished: the layer makes no call
+    // wait, and what such a segment then reads is undefined. Refused (empty bytes): Wait, its ticket the obstacle met
+    // (Frame when the frame's reservation cannot hold it: grow first; Budget or Growth for a new chunk's extra credit;
+    // Bound, Gate or Device for its memory), or Never (the frame released, or memory the device can never give).
     struct StreamAnswer {
         std::span<std::byte> bytes;  // empty exactly when refused
         Refusal refused;
@@ -1144,15 +1145,17 @@ public:
     // leaves the frame with what it had, and makes every live recording of the frame whose Stream slot of `key` is not
     // yet bound Refused at once (none for kWholeFrame). `done` may be null.
     virtual Grow grow(uint32_t key, uint64_t bytes, std::function<void(bool granted, const std::string& why)> done) = 0;
-    // What recording `graph` on the frame now would add beyond its slack (reserved() less the bytes of the chunks it
-    // holds): a dry run, changing nothing, of the placement record makes for the graph's frame-local slots that take
-    // new memory, each in its kind's usable chunks, first fit, at its placement alignment, among the free ranges the
-    // frame's placements leave, else in a new chunk, at the reservation the figure itself would give the frame (a new
-    // chunk takes its size class where the reservation holds it, else its block's size: the figure is one at which that
-    // placement needs no more). 0 when the graph places as the frame is. Stream slots are outside it (they bind to the
-    // frame's stream regions, which Frame::stream places and moves and grow(key, bytes) governs), and so are carried
-    // slots. Its cost is a walk of those slots over the frame's free ranges: meant for the path a refusal or a growth
-    // takes, not for every record.
+    // What the stream regions of `graph` and recording it on the frame now would add beyond its slack (reserved() less
+    // the bytes of the chunks it holds): a dry run, changing nothing, of what is placed in new memory for the graph's
+    // frame-local slots. First the regions of its Stream slots, in the graph's order, as Frame::stream(key, the slot's
+    // bytes) places each: none for a slot whose key has a region of at least its bytes on the frame. Then the other
+    // slots, one written as it is recorded (SlotDecl::recorded) among them, as record places them; a carried slot takes
+    // none. Each is placed in its kind's usable chunks, first fit,
+    // at its placement alignment, among the free ranges the frame's placements leave, else in a new chunk, at the
+    // reservation the figure itself would give the frame (a new chunk takes its size class where the reservation holds
+    // it, else its block's size: the figure is one at which that placement needs no more). 0 when the graph and its
+    // regions place as the frame is. Its cost is a walk of those slots over the frame's free ranges: meant for the path
+    // a refusal or a growth takes, not for every record.
     virtual uint64_t shortfall(const PassGraph& graph) const = 0;
     // A growth for the frame as a whole (kWholeFrame) of shortfall(graph), computed under the same hold: Granted at
     // once with nothing charged when that is 0, a growth of the frame's own that waits left as it is; else Granted,
@@ -1481,6 +1484,10 @@ public:
     // DescriptorHandle<RaytracingAccelerationStructure> takes it (Rays).
     virtual uint64_t handle(uint32_t use) const = 0;
     virtual Location location(uint32_t use) const = 0;
+    // The CPU's view of the whole of a slot written as it is recorded (SlotDecl::recorded) that a use names, to write
+    // until the pass ends, and not to read (it may be uncached). Passes recorded at once on several lists write parts of
+    // their own. Empty for any other slot, for a refused one, and once the recording has stopped.
+    virtual std::span<std::byte> stream(uint32_t use) const = 0;
     // Compute passes. A dispatch of zero groups records nothing; one past DeviceFacts::limits.maxDispatch in any
     // dimension refuses the recording (an indirect one's counts are the GPU's, and its writer keeps them in bounds).
     virtual void dispatch(Pipeline*, const void* push, uint32_t pushBytes, uint32_t x, uint32_t y = 1, uint32_t z = 1) = 0;
@@ -1528,7 +1535,8 @@ public:
     virtual void buildBottom(std::span<const BottomBuild>) = 0;
     virtual void buildTop(const TopBuild&) = 0;
     // What an InstanceRecord names each of `from` by, bottom-level structures the pass Reads: 8 bytes each, in order,
-    // from `offset` (a multiple of 8) of `use`, a Read of a Stream slot, written before this call returns.
+    // from `offset` (a multiple of 8) of `use`, a Read of a Stream slot written as it is recorded (SlotDecl::recorded),
+    // before this call returns.
     virtual void references(std::span<const StructurePlace> from, uint32_t use, uint64_t offset) = 0;
     // The bytes each of `from`, built with StructureDesc::compact, takes once compacted: a uint64 each, in order, from
     // `offset` (a multiple of 8) of `use`, a Write of a byte slot at kStageCopy (a Readback slot, normally). At most
@@ -1659,8 +1667,8 @@ struct IndexSource {
 //    or named by an instance; a ReadWrite where they are refitted in place;
 //  - a build's scratch: a Write of a frame-local Scratch slot;
 //  - vertices, indices and transforms: a Read of a byte slot (none in Readback memory or an encoder's surface), or the pass is flagged kPassBuildPinned and names pins;
-//  - instance records: a Read of a Stream slot, which buildTop fills, or of any that passes of the graph filled
-//    (InstanceRecord);
+//  - instance records: a Read of a Stream slot written as it is recorded (SlotDecl::recorded), which buildTop fills, or
+//    of any slot that passes of the graph filled (InstanceRecord);
 //  - compacted sizes: a Write of a byte slot at kStageCopy; every other use is at kStageStructure.
 // A Compute pass that asks rays Reads the top-level structure's slot at kStageCompute and, beside it, every slot that
 // holds a bottom-level structure the top-level one names: the query reads those too, and nothing but the declaration
@@ -1788,7 +1796,8 @@ struct TopBuild {
     uint32_t into = 0;  // a use: the whole slot is its own
     uint32_t scratch = 0;
     uint64_t scratchOffset = 0;
-    // Where the layer writes the instances' records, before this call returns: a Stream slot, DeviceFacts::rays
+    // Where the layer writes the instances' records, before this call returns: a Stream slot written as it is recorded
+    // (SlotDecl::recorded; any other is the frame's, which another recording's passes may be reading), DeviceFacts::rays
     // .instanceBytes each from an offset that is a multiple of 16.
     uint32_t records = 0;
     uint64_t recordsOffset = 0;
@@ -1864,7 +1873,8 @@ class ReadbackHold;
 // Why a Refused recording was refused, in a form its owner routes on (refusal()'s text is for people):
 // - Placement: a frame-local slot found no room in the frame's reservation, or its budget had none for the new chunk
 //   (the record-time charge); refusalShortfall() is the graph's shortfall then (Frame::shortfall), which one grow
-//   answers (Frame::grow(graph)).
+//   answers (Frame::grow(graph)), the regions of the graph's Stream slots asked for before the next record, as the
+//   figure places them.
 // - Physical: the device or the frame pool refused memory the reservation and the budget had room for, a driver out
 //   of memory at a pass's open (an attachment view) among them. No growth answers it and it carries no shortfall:
 //   memory comes back as frames finish and the reclaim step frees idle chunks.
@@ -2109,17 +2119,18 @@ public:
     // their parts, an admission at the pool's bound may be lent an idle readback chunk larger than its part's charge,
     // and the first holdReadback on it charges the rest.
     //
-    // A grant of Frame::grow(graph) means that recording that graph next places with no record-time budget charge, if
-    // nothing is placed on the frame and no range of it is returned between the grant's dry run and the record;
-    // physical memory can still wait or be refused at the pool's bound. So a frame that records only graphs it was
-    // admitted or grown for is charged exactly frameCharge(r) plus its grants, the record-time charge of a new chunk
-    // being the named exception: charged where the budget has room, else the record is refused as
-    // RefusalKind::Placement, with the graph's shortfall then (Recording::refusalShortfall), so that one grow by it
-    // converges. Placements on the frame between a grant and its record are its owner's own calls: another recording
-    // of the frame, Frame::stream placing or moving a region, and holdReadback taking a chunk. A return in that window
-    // (a recording of the frame completing, its slots coming back) can change first fit, so that the graph no longer
-    // places in what the dry run saw: the backstop's refusal then carries the new shortfall, and one more grow
-    // converges unless another return lands in the new window.
+    // A grant of Frame::grow(graph) means that asking for the regions of that graph's Stream slots, in its order at the
+    // slots' bytes, and then recording it, places with no further budget charge, if nothing else is placed on the frame
+    // and no range of it is returned between the grant's dry run and the record; physical memory can still wait or be
+    // refused at the pool's bound. So a frame that records only graphs it was admitted or grown for is charged exactly
+    // frameCharge(r) plus its grants, the record-time charge of a new chunk being the named exception: charged where
+    // the budget has room, else the record is refused as RefusalKind::Placement, with the graph's shortfall then
+    // (Recording::refusalShortfall), so that one grow by it converges. Placements on the frame between a grant and its
+    // record are its owner's own calls: another recording of the frame, Frame::stream placing or moving any other
+    // region, and holdReadback taking a chunk. A return in that window (a recording of the frame completing, its slots
+    // coming back) can change first fit, so that the graph no longer places in what the dry run saw: the backstop's
+    // refusal then carries the new shortfall, and one more grow converges unless another return lands in the new
+    // window.
     virtual uint64_t frameCharge(const Reservation& r) const = 0;
     // What Frame::grow(key, bytes) charges the frame's budget when granted (at once, or when its wait is served).
     virtual uint64_t growCharge(uint64_t bytes) const = 0;

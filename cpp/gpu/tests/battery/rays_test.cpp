@@ -295,7 +295,7 @@ Captures askScene(Device& d, const Scene& s, uint32_t mask) {
     for (int i = 0; i < 3; ++i) at[i + 1] = at[i] + b[i].size.structure, scratch[i + 1] = scratch[i] + up(b[i].size.build, align);
     Builder g;
     const uint32_t bottoms = g.structure(at[3]), top = g.structure(t.size.structure);
-    const uint32_t sb = g.scratch(scratch[3]), st = g.scratch(t.size.build), records = g.stream(4 * d.facts().rays.instanceBytes);
+    const uint32_t sb = g.scratch(scratch[3]), st = g.scratch(t.size.build), records = g.recorded(4 * d.facts().rays.instanceBytes);
     const uint32_t hits = g.scratch(s.rays.size() * sizeof(Hit)), read = g.readback(s.rays.size() * sizeof(Hit));
     g.build({{bottoms, W, kStageStructure}, {sb, W, kStageStructure}}, kPassBuildPinned);
     g.build({{top, W, kStageStructure}, {bottoms, R, kStageStructure}, {st, W, kStageStructure}, {records, R, kStageStructure}});
@@ -323,7 +323,6 @@ Captures askScene(Device& d, const Scene& s, uint32_t mask) {
                 builds[i] = {&b[i].desc, from[i], {0, at[i], b[i].size.structure}, {}, 1, scratch[i]};
             e->buildBottom(builds);
         } else if (p == 1) {
-            f.stream(records, 4 * d.facts().rays.instanceBytes);
             std::vector<Instance> in = s.instances();
             const int which[4] = {0, 0, 1, 2};
             for (int i = 0; i < 4; ++i) in[i].structure = {1, at[which[i]], b[which[i]].size.structure};
@@ -336,7 +335,7 @@ Captures askScene(Device& d, const Scene& s, uint32_t mask) {
         }
         e->end();
         return true;
-    }, {read}, o, [&](Frame& f) { f.stream(graph.slots[records].key, graph.slots[records].bytes); });
+    }, {read}, o);
 }
 
 TEST(Rays, MeetWhatTheTrianglesThemselvesSay) {
@@ -431,7 +430,7 @@ TEST(Rays, ARefitMeetsWhatARebuildMeets) {
         const uint32_t refitted = g.structure(rest.size.structure), rebuilt = g.structure(rest.size.structure);
         const uint32_t scratch = g.scratch(up(rest.size.refit) + rest.size.build), topScratch = g.scratch(2 * up(top.size.build));
         const uint32_t tops[2] = {g.structure(top.size.structure), g.structure(top.size.structure)};
-        const uint32_t records = g.stream(2 * d->facts().rays.instanceBytes);
+        const uint32_t records = g.recorded(2 * d->facts().rays.instanceBytes);
         const uint32_t hits[2] = {g.readback(hitBytes), g.readback(hitBytes)};
         const bool twice = amount > 0.5f;  // the refit made again in place, from itself
         g.compute({{vertices, W, kStageCompute}});
@@ -445,7 +444,6 @@ TEST(Rays, ARefitMeetsWhatARebuildMeets) {
         const PassGraph graph = g.build();
         auto f = testkit::admit(*d, graph);
         ASSERT_TRUE(f);
-        f->stream(graph.slots[records].key, graph.slots[records].bytes);
         Bindings bind;
         bind.slots.resize(graph.slots.size());
         bind.slots[held].product = product;
@@ -583,14 +581,13 @@ Asking submitAsking(Device& d, Pipeline& ask, const std::shared_ptr<Product>& me
                     const std::shared_ptr<ResidentRange>& rays, uint32_t n) {
     Builder g;
     const uint32_t bottom = g.structureProduct(false, bytes), t = g.structure(top.size.structure), scratch = g.scratch(top.size.build);
-    const uint32_t records = g.stream(d.facts().rays.instanceBytes), hits = g.readback(n * sizeof(Hit));
+    const uint32_t records = g.recorded(d.facts().rays.instanceBytes), hits = g.readback(n * sizeof(Hit));
     g.build({{t, W, kStageStructure}, {bottom, R, kStageStructure}, {scratch, W, kStageStructure}, {records, R, kStageStructure}});
     g.compute({{t, R, kStageCompute}, {bottom, R, kStageCompute}, {hits, W, kStageCompute}});
     const PassGraph graph = g.build();
     Asking a;
     a.frame = testkit::admit(d, graph);
     if (!a.frame) return a;
-    a.frame->stream(graph.slots[records].key, graph.slots[records].bytes);
     Bindings bind;
     bind.slots.resize(graph.slots.size());
     bind.slots[bottom].product = mesh;
@@ -820,7 +817,7 @@ TEST(RaysCost, AMeshOfAHundredThousandTriangles) {
         Builder g;
         const uint32_t bent = g.scratch(m.indexOffset()), own = g.structure(b.size.structure);
         const uint32_t scratch = g.scratch(std::max(b.size.build, b.size.refit)), t = g.structure(top.size.structure);
-        const uint32_t topScratch = g.scratch(top.size.build), records = g.stream(d->facts().rays.instanceBytes);
+        const uint32_t topScratch = g.scratch(top.size.build), records = g.recorded(d->facts().rays.instanceBytes);
         const uint32_t z = g.scratch(uint64_t(kW) * kH * 4), out = g.scratch(uint64_t(kW) * kH * 4), read = g.readback(uint64_t(kW) * kH * 4);
         const uint32_t kept = small ? g.structureProduct(false, smallBytes) : own;
         const uint32_t pBend = g.compute({{bent, W, kStageCompute}});
@@ -842,7 +839,6 @@ TEST(RaysCost, AMeshOfAHundredThousandTriangles) {
         for (int run = 0; run < 24; ++run) {
             auto f = testkit::admit(*d, graph);
             ASSERT_TRUE(f);
-            f->stream(graph.slots[records].key, graph.slots[records].bytes);
             Bindings bind;
             bind.slots.resize(graph.slots.size());
             if (small) bind.slots[kept].product = small;
@@ -938,13 +934,12 @@ TEST(RaysCost, AFramesTopLevelStructureOfManyInstances) {
         } else {
             g.timestamp();
             g.build({{g.structure(top.size.structure), W, kStageStructure}, {bottoms, R, kStageStructure}, {scratch, W, kStageStructure},
-                     {g.stream(records), R, kStageStructure}});
+                     {g.recorded(records), R, kStageStructure}});
             g.timestamp();
         }
         const PassGraph graph = g.build();
         auto f = testkit::admit(*d, graph);
         ASSERT_TRUE(f);
-        if (run >= 0) f->stream(graph.slots.back().key, records);
         Bindings bind;
         bind.slots.resize(graph.slots.size());
         bind.slots[bottoms].product = meshes;
