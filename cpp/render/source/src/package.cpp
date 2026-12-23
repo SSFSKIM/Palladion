@@ -151,11 +151,10 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
   if (description->around && registry_->kind(sky::kSkyLight)) {
     roots.lit = true;
     try {
-      lit = sky::Lit::of(description, settings);
+      lit = sky::Lit::of(description, *preset_);
     } catch (const std::invalid_argument& e) {
       return refuse(e.what());
     }
-    casters = lit->casters();
     roots.around = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole) { return lit->add(b, surfaces, step, whole); };
   } else if (const std::string light = view3d::directed_light(*description->scene3); !light.empty()) {
     return refuse(std::string(kNoSky) + ": " + light + " on a device with rays");
@@ -166,11 +165,11 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
       if (!registry_->kind(shadows::kLampSharesKind))
         return refuse(std::string(kNoShadows) + ": a lamp casts shadows, which this device does not draw yet; "
                       "the lamp's casts_shadows=False leaves them out");
-      if (!casters) casters = rays::Casters::of(description, settings.shutter_steps);
+      casters = rays::Casters::of(description, settings.shutter_steps);
     }
-    if (casters && shadows::casts(*description))
+    if (casters)
       roots.shares = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole) {
-        if (!scene) scene = lit ? *lit->scene(b) : rays::add_scene(b, *casters);
+        if (!scene) scene = rays::add_scene(b, *casters);
         return shadows::add_shares(b, *description, surfaces, *scene, step, whole);
       };
   }

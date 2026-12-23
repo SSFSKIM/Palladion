@@ -33,8 +33,6 @@ MoverBox upright(const Box& b) {
   return out;
 }
 
-bool casts(const scene::Draw3& w) { return w.casts_shadows && w.domain == schema::RadiometricDomain::SceneReferred; }
-
 // A place in a 1024-cell cube round everything, its digits in turn.
 std::uint32_t curve(const D3& p, const Box& all) {
   std::uint32_t out = 0;
@@ -65,7 +63,7 @@ std::vector<MoverBox> boxes_at(const scene::FrameDescription& d, std::uint32_t s
   Box all;
   for (const scene::Around::Box& b : d.around->moving) {
     const scene::Draw3& w = d.scene3->draws.at(b.draw);
-    if (!casts(w)) continue;
+    if (!rays::Casters::blocks(w, true)) continue;
     const auto& m = w.model.at(w.model.size() == 1 ? 0 : step);
     Thing t{{m[12], m[13], m[14]}, {}, {}};
     for (int a = 0; a < 3; ++a) {
@@ -155,9 +153,10 @@ void put_points(Frame& f) {
 }
 
 std::vector<float> lets_through(const scene::Scene3& s) {
-  if (std::ranges::none_of(s.draws, [](const scene::Draw3& d) { return casts(d) && d.translucent; })) return {};
+  const auto glass = [](const scene::Draw3& d) { return d.translucent && rays::Casters::blocks(d, true); };
+  if (std::ranges::none_of(s.draws, glass)) return {};
   std::vector<float> out;
-  for (const scene::Draw3& d : s.draws) out.push_back(casts(d) && d.translucent ? 1 - std::clamp(d.material.base_color[3], 0.f, 1.f) : 1);
+  for (const scene::Draw3& d : s.draws) out.push_back(glass(d) ? 1 - std::clamp(d.material.base_color[3], 0.f, 1.f) : 1);
   return out;
 }
 

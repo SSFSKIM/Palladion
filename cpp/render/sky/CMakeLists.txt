@@ -1,3 +1,8 @@
 # cpp/render/sky/ — owner C5 (3D light): how much of the light from all round arrives at what a view shows.
 pld_library(pld_render_sky SOURCES src/frame.cpp src/node.cpp
   PUBLIC_DEPS pld_graph pld_scene pld_view3d pld_render_rays DEPS pld_sky_shaders pld_render_context)
+# A package's frames with it, or with the exact light beside: run by hand (tests/frames_main.cpp).
+add_executable(pld-sky-frames tests/frames_main.cpp)
+target_link_libraries(pld-sky-frames PRIVATE pld_render_sky pld_sky_check_shaders pld_package_source pld_loop_engine pld_loop_outputs pld_loop_fused_outputs
+  pld_loop_sinks pld_view3d_raster_outputs pld_view3d)
+set_target_properties(pld-sky-frames PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

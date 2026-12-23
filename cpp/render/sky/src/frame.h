@@ -4,6 +4,7 @@
 #include <optional>
 #include <vector>
 
+#include "palladion/graph/exec.h"
 #include "palladion/render/sky/sky.h"
 #include "palladion/render/view3d/prepare.h"
 
@@ -44,6 +45,8 @@ std::vector<MoverBox> boxes_at(const scene::FrameDescription&, std::uint32_t ste
 /// A key view as a frame reads it, `width` by `height`.
 KeyPlace key_place(const scene::KeyView&, std::uint32_t width, std::uint32_t height);
 void put_points(Frame&);
+/// All that a node's kernels read in its first slot, from its context; its third is the list of surfaces that ask alone.
+void put_frame(const graph::CpuContext&, const Quality&);
 /// By draw, what a translucent caster lets through; empty where none is.
 std::vector<float> lets_through(const scene::Scene3&);
 

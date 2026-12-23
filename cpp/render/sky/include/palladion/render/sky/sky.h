@@ -11,7 +11,7 @@
 // a surface it asks for itself. What moves asks for itself too, and so do the still surfaces near it, for how much it takes
 // from them. So a frame's light is a function of the frame, whoever draws it and whatever is still kept.
 //
-//   const Lit lit = Lit::of(description, settings, quality);  // throws std::invalid_argument for one that cannot be drawn
+//   const Lit lit = Lit::of(description, preset);  // throws std::invalid_argument for one that cannot be drawn
 //   roots.around = [&](GraphBuilder& b, NodeRef surfaces, std::uint32_t step, bool whole) { return lit.add(b, surfaces, step, whole); };
 //   ... build the graph, make the frame's data, then
 //   described.others = lit.contexts(graph, view, resources, kept);
@@ -29,6 +29,7 @@
 #include <vector>
 
 #include "palladion/graph/graph.h"
+#include "palladion/graph/preset.h"
 #include "palladion/graph/registry.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/regions/context.h"
@@ -45,25 +46,27 @@ inline constexpr char kKeyLight[] = "engine.key_light";
 inline constexpr char kKeyForm[] = "key_light.v1";
 enum KeyComponent : std::uint32_t { KeyK, KeyLightPart, KeyRest };
 /// A frame's, in view3d::kAroundForm, for engine.lit3d. Inputs: its surfaces; its key views' light; and the structures of
-/// all that casts or, where something moves, of all, of what moves and of what does not.
+/// all that is in its way (rays::Casters::Choice::blockers) or, where something moves, of all, of what moves and of what
+/// does not.
 inline constexpr char kSkyLight[] = "engine.sky_light";
 
-/// The preset's: a key view's side is 1 / `divide` of the frame's; a surface asks `shared` rays, which its neighbours use
-/// too, or `own` where it has none.
+/// How fine: a key view's side is 1 / `divide` of the frame's; a surface asks `shared` rays, which its neighbours use too,
+/// or `own` where it has none to share with. The preset's choice, by the groups that it names for the two kinds: for the
+/// key views that of kKeyLight, for what a frame asks by itself that of kSkyLight; kQualities' first where it names none.
 struct Quality {
-  std::uint32_t divide = 2, shared = 4, own = 16;
+  std::uint32_t divide, shared, own;
 };
-std::string refusal(const Quality&);
+inline constexpr Quality kQualities[] = {{2, 4, 16}, {1, 4, 16}, {3, 4, 16}, {2, 4, 32}, {2, 2, 16}};
+std::string group_of(const Quality&);  // "half.4.16"
+/// The key views' divide under a preset.
+std::uint32_t divide_of(const graph::ResolvedPreset&);
 
 class Lit {
  public:
   /// Of a frame with an Around.
-  static Lit of(std::shared_ptr<const scene::FrameDescription>, const schema::PresetSettingsT&, const Quality& = {});
+  static Lit of(std::shared_ptr<const scene::FrameDescription>, const graph::ResolvedPreset&);
   /// The node of a view over `surfaces`, an engine.surfaces; none where nothing is in any light's way.
   std::optional<graph::NodeRef> add(graph::GraphBuilder&, graph::NodeRef surfaces, std::uint32_t step, bool whole);
-  /// The structure of all that casts, for whatever else asks rays; none where nothing does.
-  std::optional<graph::NodeRef> scene(graph::GraphBuilder&);
-  const std::shared_ptr<const rays::Casters>& casters() const { return all_; }
   /// The data of the nodes that are not made from the frame's own (loop::Described::others), once the graph is built.
   /// `kept`: the key views' data by what they are of, for frames near one another to share.
   using Contexts = std::map<ir::Hash, std::shared_ptr<const regions::FrameContext>>;
@@ -78,7 +81,7 @@ class Lit {
   };
   std::shared_ptr<const scene::FrameDescription> d_;
   schema::PresetSettingsT settings_;
-  Quality quality_;
+  std::uint32_t divide_ = 1;
   std::shared_ptr<const rays::Casters> all_, moving_, still_;
   bool moved_ = false;
   std::vector<Key> keys_;
