@@ -1,0 +1,161 @@
+"""Light for several places of a lamp: each place shows as it was drawn, and between them one light travels."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from palladion.ir import schema_fb as fb
+from palladion.rig.light import Lights, covered, distances, lights, lit, painted, step, unstep, widths
+
+V = fb.PathVerb
+H, W = 200, 300
+Y, X = np.mgrid[:H, :W] + .5
+
+
+def disc(x, y, r):
+    return np.clip(r - np.hypot(X - x, Y - y) + .5, 0, 1)
+
+
+def wedge(slope=.3, at=150.0):
+    """Light left of a slanted line; and the true distance to it."""
+    d = (X - at - slope * (Y - H / 2)) / np.hypot(1, slope)
+    return np.clip(.5 - d, 0, 1), d
+
+
+def seen(l: Lights, weights, **more):
+    x, y = (X[0] - 0) / 100, (H - Y[:, 0]) / 100
+    return step(l.depth(np.tile(x, H), np.repeat(y, W), weights, **more)).reshape(H, W)
+
+
+BOX = (0, 0, W / 100, H / 100)
+
+
+def test_the_step_and_its_inverse():
+    v = np.linspace(-.5, .5, 41)
+    assert np.allclose(unstep(step(v)), v, atol=1e-7)
+    assert step(-1) == 1 and step(1) == 0
+
+
+def test_a_straight_border_keeps_its_distance_near_and_far():
+    share, d = wedge()
+    got = distances(share)
+    inner = (slice(60, 140), slice(60, 240))
+    assert np.abs(got - d)[inner].max() < .35
+    assert np.abs(got - d)[inner][np.abs(d[inner]) < 6].max() < .06
+
+
+@pytest.mark.parametrize("soft", [8, 40, 90])
+def test_one_place_shows_the_drawn_light_blurred_by_its_softness_without_a_ridge(soft):
+    from scipy import ndimage
+
+    thin = np.clip(5.5 - np.abs(Y - 100 - .1 * (X - 150)), 0, 1) * (np.abs(X - 150) < 90)
+    share = np.maximum(thin, disc(60, 60, 30))
+    got = step(distances(share, None, soft) / soft)
+    assert np.abs(got - ndimage.gaussian_filter(share, .2236 * soft, mode="nearest")).max() < .02
+
+
+def test_between_two_places_one_border_travels_and_stays_as_wide():
+    shares = [wedge(0, 90)[0], wedge(0, 210)[0]]
+    l = lights(shares, BOX, softness=.02)
+    for u in (0, .25, .5, .75, 1):
+        row = seen(l, (1 - u, u))[100]
+        assert abs(row.sum() - (90 + 120 * u)) < .5  # one edge, where it should be
+        assert ((row > .02) & (row < .98)).sum() <= 5  # and never a double exposure
+
+
+def test_a_border_between_opposite_lights_is_not_smeared():
+    l = lights([wedge(0, 100)[0], 1 - wedge(0, 220)[0]], BOX, softness=.02)  # from the left, from the right
+    at = seen(l, (.56, .44))[100]
+    assert ((at > .05) & (at < .95)).sum() < 16
+
+
+def test_the_kept_numbers_give_the_border_back():
+    share = disc(150, 100, 60)
+    l = lights([share], BOX, softness=.015)
+    assert l.distance.shape == (1, 34, 50)
+    assert np.abs(seen(l, (1,)) - share).max() < .2
+    numbers, (low, high), most = l.numbers()
+    assert numbers.dtype == np.uint16 and numbers.shape == (1, 34, 50, 2)
+    assert np.abs(numbers[..., 0] / 65535 * (high - low) + low - l.distance).max() < 1e-4
+    assert abs(most - .015) < 1e-9
+
+
+def test_an_offset_lets_the_light_swell():
+    l = lights([disc(150, 100, 50)], BOX, softness=.02)
+    areas = [seen(l, (1,), offset=o).sum() for o in (0, -.1, .1)]
+    assert np.allclose(np.sqrt(np.array(areas) / np.pi), [50, 60, 40], atol=1)
+
+
+def test_under_a_line_and_past_the_part_the_light_goes_on():
+    share, _ = wedge(.2)
+    own = np.hypot(X - 150, Y - 100) < 70
+    own &= np.abs(Y - 100) > 4  # a line of ink across it
+    broken = np.where(own, share, 0)
+    l = lights([broken], BOX, own=own, softness=.02)
+    x0, y0, x1, y1 = l.box
+    assert x0 > .6 and x1 < 2.4 and x1 - x0 < 1.8  # only the part is kept
+    near = np.hypot(X - 150, Y - 100) < 66
+    assert np.abs(seen(l, (1,)) - share)[near].max() < .45
+    assert np.abs(seen(l, (1,)) - share)[near].mean() < .005
+
+
+def test_a_painting_s_own_softness_is_found_and_shown():
+    _, d = wedge(.1)
+    for soft in (6, 25):
+        share = step(d / soft)
+        got = painted(share, np.ones((H, W), bool))
+        assert np.abs(got[40:160, 130:170] / soft - 1).max() < .12
+        l = lights([share], BOX)
+        assert np.abs(seen(l, (1,)) - share)[20:180].max() < .05
+
+
+def test_sharp_in_one_place_and_soft_in_another():
+    w = widths({(.5, 1): .01, (2.5, 1): .4}, BOX, (H, W))
+    assert abs(w[100, 50] - .01) < .002 and abs(w[100, 250] - .4) < .05 and w.min() > .0099
+    with pytest.raises(ValueError, match="one place"):
+        widths({}, BOX, (H, W))
+
+
+def test_two_tones_of_a_painting():
+    light, shade = np.array([.93, .6, .33]), np.array([.29, .16, .14])
+    share, _ = wedge()
+    picture = shade + share[..., None] * (light - shade)
+    picture[90:94] = (.05, .02, .02)  # ink
+    picture[:, :10] = (.1, .3, .8)  # another part
+    got, own = lit((picture * 255).round().astype(np.uint8), light, shade)
+    assert not own[:, :10].any() and own[20:80, 20:].all()
+    assert np.abs(got - share)[own & (Y < 80)].max() < .01
+
+
+def test_outlines_cover_what_they_enclose():
+    k = .5523
+    circle = [(1, 0), (1, k), (k, 1), (0, 1), (-k, 1), (-1, k), (-1, 0), (-1, -k), (-k, -1), (0, -1), (k, -1), (1, -k), (1, 0)]
+    verbs = [V.MoveTo, *[V.CubicTo] * 4, V.Close]
+    ring = [(verbs, np.array(circle) * .8 + (1.5, 1)), (verbs, np.array(circle)[::-1] * .3 + (1.5, 1))]
+    got = covered(ring, BOX, (H, W))
+    assert abs(got.sum() / 1e4 - np.pi * (.64 - .09)) < .002
+    assert np.abs(got - disc(150, 100, 80) + disc(150, 100, 30)).max() < .12
+    assert np.array_equal(covered(ring, BOX, (H, W), evenodd=True), got)
+    square = [([V.MoveTo, V.LineTo, V.LineTo, V.LineTo], [(-1, .505), (1, .505), (1, 1), (-1, 1)])]  # open, and past the box
+    assert abs(covered(square, BOX, (H, W)).sum() - 100 * 49.5) < 1
+    assert covered([], BOX, (H, W)).sum() == 0
+
+
+def test_a_part_wholly_lit_or_dark():
+    l = lights([np.ones((H, W)), np.zeros((H, W))], BOX, softness=.02)
+    assert seen(l, (1, 0)).min() == 1 and seen(l, (0, 1)).max() == 0
+
+
+def test_what_is_refused():
+    share = disc(150, 100, 50)
+    with pytest.raises(ValueError, match="same rows"):
+        lights([share, share[1:]], BOX)
+    with pytest.raises(ValueError, match="square"):
+        lights([share], (0, 0, 1, 1))
+    with pytest.raises(ValueError, match="2 softnesses for 1"):
+        lights([share], BOX, softness=[1, 2])
+    with pytest.raises(ValueError, match="empty"):
+        lights([share], BOX, own=np.zeros((H, W), bool))
+    with pytest.raises(ValueError, match="same"):
+        lit(np.zeros((2, 2, 3)), (1, 0, 0), (1, 0, 0))
