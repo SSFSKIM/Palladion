@@ -168,6 +168,16 @@ TEST(CoveragePaint, ASmoothLinearGradientIsItsColoursAtThePixelsCentre) {
     }
 }
 
+TEST(CoveragePaint, AReflectedCornerIsItsCentresColourUntilTheEyeSeesIt) {
+  // Black to white and back: a pixel's mean at the corner is under a code off from 64 pixels a stretch on.
+  for (const auto& [length, rare] : {std::pair{50., true}, {70., false}, {400., false}}) {
+    const Case c{linear(stops({{0, {0, 0, 0, 1}}, {1, {1, 1, 1, 1}}}), 10, 0, 10 + length, 0, schema::Spread::Reflect), false, {1, 0, 0, 1, 0, 0}};
+    std::vector<PlacedGradient> placed;
+    EXPECT_EQ((paint_of(draw_of(c), c.px, 640, 8, placed).what & PAINT_RARE) != 0, rare) << length;
+    EXPECT_LT(worst(c, 640, 8).off, 1. / 255) << length;
+  }
+}
+
 TEST(CoveragePaint, AHardStopIsAveragedOverThePixel) {
   // Under a turn, a stretch and a shear, in every spread, and squeezed to a few pixels a period.
   for (const auto s : {schema::Spread::Pad, schema::Spread::Reflect, schema::Spread::Repeat})

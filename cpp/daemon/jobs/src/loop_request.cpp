@@ -98,8 +98,8 @@ void rest(LoopGpu& g) {
     if (!empty(g)) continue;
     g.last_request = {};
     std::fprintf(stderr, "palladiond: no request for %lld s: the frame loop gives its idle device memory back, and keeps %.1f MB "
-                         "of outlines and paths\n", (long long)(kIdle / 1s),
-                 double(g.overlay.outlines->bytes() + g.overlay.paths->bytes()) / 1e6);
+                         "of outlines, paths and pictures\n", (long long)(kIdle / 1s),
+                 double(g.overlay.bytes()) / 1e6);
   }
 }
 

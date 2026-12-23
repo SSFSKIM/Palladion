@@ -157,8 +157,7 @@ Sizes sizes_records(const SizeContext& c, const Options& o) {
                 {kComplexEntries, x.batch_entries, x.worst.batch_entries},
                 {kComplexMasks, x.payload, x.worst.payload},
                 {kComplexDepth, x.worst.batch_entries, x.worst.batch_entries, true},
-                {kLevelEntries, l.level_entries, l.most_level_entries},
-                {kPictures, l.paints.places.size(), std::nullopt}};
+                {kLevelEntries, l.level_entries, l.most_level_entries}};
     stack_sizes(c, s);
   });
 }
@@ -265,8 +264,7 @@ PassTemplate parts::places_pass(gpu::DeviceClass device_class, uint32_t paints, 
   PassTemplate p;
   p.name = kPlacesPass;
   Cost c;
-  c.fixed = Cost::Fs::fs(5'000'000 * scale);  // of each
-  c.counts.push_back({kPictures, Cost::Fs::fs(200'000'000 * scale)});
+  c.fixed = Cost::Fs::fs(5'000'000 * scale);  // of each, whatever of its four places it writes
   c.dispatches = kMostPlaces / 4;
   p.cost = c;
   p.uses = {{SlotRef::own(paints), gpu::Access::Read, gpu::kStageCompute}, {SlotRef::own(places), gpu::Access::Write, gpu::kStageCompute}};

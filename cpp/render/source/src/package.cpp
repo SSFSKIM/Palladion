@@ -96,6 +96,17 @@ OverlayStores OverlayStores::make() {
           std::make_shared<coverage2d::SoftStore>(), std::make_shared<coverage2d::LayerStore>()};
 }
 
+std::size_t OverlayStores::bytes() const { return outlines->bytes() + paths->bytes() + soft->bytes() + soft->images().bytes(); }
+
+// The resident bytes that the pictures of a frame's overlay may take beside its 3D and its shaders' pictures: half of what that leaves, so that there is room
+// for the staging of a copy, and beside one shot's for the next's. Without room they go with the frame.
+static std::uint64_t room_beside(const loop::ResidentSet* first, std::uint64_t limit) {
+  std::uint64_t taken = 0, largest = 0;
+  for (std::uint32_t i = 0; first && i < first->size(); ++i) taken += first->layout(i).bytes, largest = std::max(largest, first->layout(i).bytes);
+  const std::uint64_t left = limit > taken ? limit - taken : 0;
+  return std::min({left / 2, left > largest ? left - largest : 0, std::uint64_t{1} << 30});
+}
+
 // A frame before the scene or past its end is refused by name when it is described, so it joins no other.
 static bool follows(std::int64_t a, std::int64_t b, std::int64_t duration) { return a >= 0 && b == a + 1 && b < duration; }
 
@@ -236,18 +247,27 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       nodes, [](const auto& n) { return view3d::reads_view(n.kind->id); });
   const auto light = in_3d ? coverage2d::LightSteps::Cpu : coverage2d::LightSteps::Gpu;
   try {
-    // A frame reads one set of what the store holds, so its shaders' pictures are asked for with its meshes.
+    // Its shaders' pictures are asked for with its meshes.
     const auto& shaders = brought.shaders;
     std::vector<loop::ResidentRequest> also;
     if (!description->effects.empty() && shaders) also = package::pictures(*description, *shaders, resources);
     std::size_t asked = 0;
     for (const auto& r : also) asked += r.contents.size();
+    // A frame's 3D and its shaders read one set, its overlay another, and the loop the two as one.
+    std::shared_ptr<const loop::ResidentSet> first;
+    if (in_3d) {
+      data.view = std::make_shared<const view3d::FrameData>(description, settings, resources, *store_, also);
+      first = data.view->residents();
+    } else if (asked) {
+      first = store_->request(also);
+    }
     for (const auto& node : nodes) {
       // Empty until the node's own preparation: a section already published is never built
       // (N5's may still have the input of its front passes laid out, which says which member would draw it).
       if (node.kind->id == "engine.overlay2d" && !data.overlay && !data.coverage) {
         if (outlines_) {
-          const coverage2d::KeepPictures keep{*store_, *pictures_, int(settings.output_width), int(settings.output_height), resources};
+          const coverage2d::KeepPictures keep{*store_, *pictures_, int(settings.output_width), int(settings.output_height), resources,
+                                              room_beside(first.get(), store_->limit())};
           data.coverage = coverage2d::FrameData::make(description, outlines_, reuse_, paths_, light, soft_, &keep, layers);
         } else {
           data.overlay = overlay2d::FrameData::make(*description);
@@ -256,17 +276,11 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       if (node.kind->id == coverage2d::kLayerKind && !data.layers) data.layers = coverage2d::LayerData::make(coverage2d::contents_of(*layers), layers_, paths_, soft_);
       if (node.kind->id == graph::kExprSurface && !data.expressions)
         data.expressions = exprnodes::FrameData::make(*description, brought.formulas);
-      if (view3d::reads_view(node.kind->id) && !data.view)
-        data.view = std::make_shared<const view3d::FrameData>(description, settings, resources, *store_, also);
       if (node.kind->id == view3d::kShutter) data.shutter = std::make_shared<const view3d::ShutterData>(data.view);
     }
-    // The view and the shaders read one set, the overlay its own, and the loop the two as one.
-    std::shared_ptr<const loop::ResidentSet> set;
-    if (data.view) set = data.view->residents();
-    else if (asked) set = store_->request(also);
     if (!description->effects.empty())
-      data.shaders = std::make_shared<const package::FrameData>(*description, shaders, set, asked ? set->size() - asked : 0, *store_);
-    const std::array both{std::move(set), data.coverage ? data.coverage->residents() : nullptr};
+      data.shaders = std::make_shared<const package::FrameData>(*description, shaders, first, asked ? first->size() - asked : 0, *store_);
+    const std::array both{first, data.coverage ? data.coverage->residents() : nullptr};
     result->residents = store_->join(both);
     // A held overlay folds with half the general fold's record per pixel. Without bounds a moving view folds whole.
     const auto bounds = data.view && bounds_ == ViewBounds::Swept ? view3d::footprint(data.view) : regions::Footprint{};

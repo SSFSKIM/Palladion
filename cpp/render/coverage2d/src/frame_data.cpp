@@ -22,33 +22,48 @@ namespace {
 // Pictures that lie in one resident range, one after another: a range costs the driver much the same whatever its size.
 struct Run {
   std::vector<std::shared_ptr<const PictureWords>> pictures;
-  uint64_t bytes = 0;
+  uint64_t bytes = 0, nanos = 0;
+  uint32_t entity = 0;  // that the first of them paints
   ir::Hash name;
 };
-constexpr uint64_t kLongRun = 1 << 20, kAlone = 1 << 19, kMostResident = uint64_t(1) << 30;
+// What a run takes: one of few sizes, a quarter apart, so that what one shot leaves serves the next.
+uint64_t room_of(uint64_t bytes) {
+  const uint64_t n = std::max<uint64_t>(bytes, 1 << 14), step = std::bit_floor(n) / 4;
+  return (n + step - 1) / step * step;
+}
+struct Kept {
+  std::shared_ptr<const PictureWords> words;
+  uint32_t entity;
+};
+constexpr uint64_t kLongRun = 1 << 20, kAlone = 1 << 19;
 uint64_t bytes_of(const PictureWords& p) { return (uint64_t(p.words) * 4 + 15) / 16 * 16; }
 
-// Where a run ends hangs on its own pictures, so a changed one changes its own run and leaves the others.
-std::vector<Run> runs_of(const std::vector<std::shared_ptr<const PictureWords>>& pictures) {
+// The names say where a run ends, after half a megabyte or 32 pictures on average, so a changed picture changes its own
+// run and leaves the others; where they let one grow to a whole megabyte that ends it, and the next begin elsewhere too.
+std::vector<Run> runs_of(const std::vector<Kept>& pictures, uint64_t most) {
   std::vector<Run> out;
   Run open;
+  uint64_t all = 0;
   const auto close = [&](Run& r) {
     scene::Encoder e("palladion.coverage2d.run.v1");
     for (const auto& p : r.pictures) e.hash(p->name);
     r.name = e.done();
+    all += room_of(r.bytes);
     out.push_back(std::exchange(r, {}));
   };
-  uint64_t all = 0;
-  for (const auto& p : pictures) {
+  for (const auto& [p, entity] : pictures) {
     const uint64_t n = bytes_of(*p);
-    if ((all += n) > kMostResident) break;  // the rest go with the frame
-    if (n >= kAlone) {
-      Run alone{{p}, n, {}};
+    Run alone;
+    Run& to = n >= kAlone ? alone : open;
+    if (all + (&to == &alone ? room_of(open.bytes) : 0) + room_of(to.bytes + n) > most) continue;  // it goes with the frame
+    if (to.pictures.empty()) to.entity = entity;
+    to.pictures.push_back(p), to.bytes += n, to.nanos += n * p->nanos;
+    if (&to == &alone) {
       close(alone);
       continue;
     }
-    open.pictures.push_back(p), open.bytes += n;
-    if (open.bytes >= kLongRun || (p->name.bytes.back() & 31u) == 0) close(open);
+    const uint64_t draw = p->name.bytes[30] << 8 | p->name.bytes[31];  // even up to 2^16
+    if (open.bytes >= kLongRun || draw * kAlone < (std::max(n, kAlone / 32) << 16)) close(open);
   }
   if (!open.pictures.empty()) close(open);
   return out;
@@ -59,10 +74,15 @@ class PictureLoader final : public loop::ResidentLoader {
   explicit PictureLoader(std::vector<Run> runs) {
     for (Run& r : runs) runs_.try_emplace(r.name, std::move(r));
   }
-  // In few sizes, a quarter apart, so that what one shot leaves serves the next.
   loop::ResidentLayout measure(const ir::Hash& name) const override {
-    const uint64_t n = std::max<uint64_t>(runs_.at(name).bytes, 1 << 14), step = std::bit_floor(n) / 4;
-    return {(n + step - 1) / step * step, {}};
+    const Run& run = runs_.at(name);
+    loop::ResidentLayout layout;
+    layout.bytes = room_of(run.bytes), layout.writeNs = run.nanos;
+    return layout;
+  }
+  std::string name(const ir::Hash& name) const override {
+    const Run& run = runs_.at(name);
+    return "the pictures that paint entity " + std::to_string(run.entity) + (run.pictures.size() > 1 ? " and others" : "");
   }
   void write(const ir::Hash& name, const loop::ResidentLayout& layout, std::span<std::byte> to) const override {
     const Run& run = runs_.at(name);
@@ -128,24 +148,24 @@ std::shared_ptr<const FrameData> FrameData::make(std::shared_ptr<const scene::Fr
   out->soft_ = soft ? std::move(soft) : std::make_shared<SoftStore>();
   if (keep) {
     std::vector<std::pair<PictureHistory::Draw, ir::Hash>> names;
-    std::vector<std::shared_ptr<const PictureWords>> words;
+    std::vector<Kept> words;
     for (const auto& s : out->slots_) {
       std::map<uint32_t, uint32_t> of;  // an entity's pictures so far
       for (const DrawnPicture& d : pictures_of(*frame, s->data.step, keep->width, keep->height, keep->resources, *out->soft_,
                                                 layers ? &(*layers)[s->data.step] : nullptr)) {
         const uint32_t nth = of[d.entity]++;
         for (uint32_t k = 0; const auto& w : d.picture.sources()) {
-          if (w) names.push_back({{s->data.step, d.entity, nth, k}, w->name}), words.push_back(w);
+          if (w) names.push_back({{s->data.step, d.entity, nth, k}, w->name}), words.push_back({w, d.entity});
           ++k;
         }
       }
     }
     const auto stands = keep->history.standing(names);
-    std::vector<std::shared_ptr<const PictureWords>> kept;
+    std::vector<Kept> kept;
     for (size_t i = 0; i < words.size(); ++i)
-      if (stands[i] && out->resident_.try_emplace(words[i]->name).second) kept.push_back(words[i]);
+      if (stands[i] && out->resident_.try_emplace(words[i].words->name).second) kept.push_back(words[i]);
     out->resident_.clear();
-    if (auto runs = runs_of(kept); !runs.empty()) {
+    if (auto runs = runs_of(kept, keep->room); !runs.empty()) {
       loop::ResidentRequest ask{"coverage2d.pictures", 1, gpu::ResidentUsage::Bytes, {}, nullptr};
       for (const Run& r : runs) ask.contents.push_back(r.name);
       ask.loader = std::make_shared<PictureLoader>(runs);
