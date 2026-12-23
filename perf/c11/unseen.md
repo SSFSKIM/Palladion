@@ -71,6 +71,9 @@ a second was drawn.
   company. So does the film. Both get the same brief, and the page gives each shot's maker.
 - **The reading says what each shot leaves idle** (`read --load`): one more video of
   it, beside the two that are timed, while the GPU, its encoder and the processors are watched.
+- **3D has motion blur** in a finished video from the forty-eighth landing on, so a user
+  gets it and the reading has it. Beside figures from before it, `read --sharp` makes the same
+  videos without.
 - The first set keeps the rules it was read by.
 
 **The first set's four topics in 3D are written once more** when shadows and

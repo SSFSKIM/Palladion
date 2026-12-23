@@ -134,9 +134,9 @@ def load():
                      thread=name, thread_share=round(seconds/wall, 2))
 
 
-def shot(source, directory, env, size, watched=False):
+def shot(source, directory, env, size, watched=False, flags=()):
     """One shot's reading. What fails is its result, beside whatever came before it. At 4K only the videos: a heavy film is hours.
-    With `watched` one more video like the timed two is made while load() looks on."""
+    With `watched` one more video like the timed two is made while load() looks on. `flags` go to `palladion master`."""
     from . import film
     row, script = {}, directory/"scene.py"
     shutil.copytree(source, directory)
@@ -151,17 +151,17 @@ def shot(source, directory, env, size, watched=False):
         shutil.copytree(directory/"out", kept, ignore=shutil.ignore_patterns("*.mp4"))
         package, = [p for p in (kept/"scene.film.json", kept/"scene.pldn") if p.exists()][:1]
         if size not in WHOLE:
-            row["first"] = video(package, directory/"master.mp4", env, size)
+            row["first"] = video(package, directory/"master.mp4", env, size, *flags)
         # The command, or that one, made this very video in this daemon, so each of these is a later one.
-        row["masters"] = [video(package, directory/"master.mp4", env, size) for _ in range(2)]
+        row["masters"] = [video(package, directory/"master.mp4", env, size, *flags) for _ in range(2)]
         if watched:
             with load() as row["load"]:
-                extra = video(package, directory/"master.mp4", env, size)
+                extra = video(package, directory/"master.mp4", env, size, *flags)
             row["load"]["seconds"] = extra["seconds"]
         if size not in WHOLE:
             return row
         for _ in range(2):  # the first opens its encoders anew
-            row["eight_bits"] = video(package, directory/"eight_bits.mp4", env, size, "--bits", "8")
+            row["eight_bits"] = video(package, directory/"eight_bits.mp4", env, size, "--bits", "8", *flags)
         shutil.copyfile(source/"changed.py", script)
         row["changed"] = whole(film.finish(script, directory/"out", env, size))
     except (ValueError, subprocess.SubprocessError, OSError) as e:
@@ -169,13 +169,14 @@ def shot(source, directory, env, size, watched=False):
     return row
 
 
-def read(which, directory, sizes, names=None, watched=False):
+def read(which, directory, sizes, names=None, watched=False, sharp=False):
     from . import executor, film
     chosen = json.loads((SETS/which/"set.json").read_text())
     if names:
         chosen["shots"] = {n: chosen["shots"][n] for n in names}
     directory.mkdir()
-    record = dict(film.host(), set=which, shots=chosen["shots"], complete=False, sizes={})
+    flags = ("--shutter-steps", "1") if sharp else ()
+    record = dict(film.host(), set=which, flags=flags, shots=chosen["shots"], complete=False, sizes={})
     for size in sizes:
         rows = record["sizes"][size] = {}
         with tempfile.TemporaryDirectory(prefix="c11-unseen-", dir="/tmp") as root:
@@ -186,7 +187,7 @@ def read(which, directory, sizes, names=None, watched=False):
                 for name in chosen["shots"]:
                     own = Path(root)/"own"/name  # a script may keep its work in the system's temporary directory: its first run finds nothing there
                     own.mkdir(parents=True)
-                    rows[name] = shot(SETS/which/name, directory/size/name, dict(env, TMPDIR=str(own)), size, watched)
+                    rows[name] = shot(SETS/which/name, directory/size/name, dict(env, TMPDIR=str(own)), size, watched, flags)
                     (directory/"reading.json").write_text(json.dumps(record, indent=1) + "\n")
                     print(size, name, json.dumps(rows[name]), flush=True)
             finally:
@@ -283,7 +284,8 @@ def settle(record, size, passes):
 def pack(which, directories):
     """Readings of the same tree and host, a size each, as the set's record: reading.json and pictures.json."""
     found = [json.loads((d/"reading.json").read_text()) for d in directories]
-    require(all(r["complete"] and {k: r[k] for k in ("set", "shots", "gpu")} == {k: found[0][k] for k in ("set", "shots", "gpu")} for r in found), "not one set's readings")
+    same = lambda r: {k: r.get(k) for k in ("set", "shots", "gpu", "flags")}
+    require(all(r["complete"] and same(r) == same(found[0]) for r in found), "not one set's readings")
     record = dict(found[0], sizes={size: rows for r in found for size, rows in r["sizes"].items()})
     record["commits"] = {size: r["commit"] for r in found for size in r["sizes"]}
     del record["commit"]
@@ -368,6 +370,7 @@ if __name__ == "__main__":
     p.add_argument("--sizes", nargs="+", default=["1920x1080", "3840x2160"])
     p.add_argument("--shots", nargs="+", help="only these: before and after a change, once the set is read")
     p.add_argument("--load", action="store_true", help="one more video of each, untimed, while the GPU, its encoder and the processors are watched")
+    p.add_argument("--sharp", action="store_true", help="without the motion blur that a finished video's 3D has from the forty-eighth on: beside readings from before it")
     p = sub.add_parser("pictures", help="untimed: a reading's flat pictures against the exact area")
     p.add_argument("directory", type=Path)
     p.add_argument("--jobs", type=int, default=6)
@@ -382,7 +385,7 @@ if __name__ == "__main__":
         for family, topics in draw(args.tree, args.used).items():
             print(family, *topics, sep="\n  ")
     elif args.command == "read":
-        read(args.set, args.directory.resolve(), args.sizes, args.shots, args.load)
+        read(args.set, args.directory.resolve(), args.sizes, args.shots, args.load, args.sharp)
     elif args.command == "pictures":
         pictures(args.directory.resolve(), args.jobs, args.shots)
     elif args.command == "pack":
