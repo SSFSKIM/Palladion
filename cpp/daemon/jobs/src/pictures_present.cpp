@@ -72,7 +72,7 @@ class PresentPictures final : public PicturePath {
       throw JobError(e.what());
     }
     refuse_on_backend_errors(g_, errors_, a_.job);
-    report_render(stats, d);
+    report_store_errors(stats, d);
     if (!kept.empty()) *order.later = [cache = *cache, kept = std::move(kept)] { store(cache, kept); };
     return stats;
   }

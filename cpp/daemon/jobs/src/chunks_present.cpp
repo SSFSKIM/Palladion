@@ -150,7 +150,7 @@ class PresentChunks final : public ChunkPath {
       throw JobError(e.what());
     }
     refuse_on_backend_errors(g_, errors_, a_.job);
-    report_render(total, d);
+    report_store_errors(total, d);
     out.frame_bytes_read_on_cpu = media::frameBytesReadOnCpu() - cpu_bytes;
     out.host_barriers = g_.device->syncCounters().hostBarriers - host_barriers;
     return out;

@@ -95,6 +95,13 @@ TEST_F(Traced, ASceneOverWhatIsKeptIsKept) {
   ASSERT_NO_FATAL_FAILURE(ask(frame({draw(meshes().cube, {at(0)})})));
   EXPECT_EQ(ran(true), Names{});
   EXPECT_EQ(asked(*w), (std::set<std::string>{kSceneRays, kMeshRays}));
+  // The addresses are written as the scene is recorded, for that recording alone; where the casters are, before.
+  const Unit& u = w->attempts.back().units.back();
+  std::map<std::string, bool> streams;
+  for (U s = 0; s < u.slots.size(); ++s)
+    if (u.graph.slots[s].memory == gpu::Memory::Stream) streams[u.labels.slots[s].substr(u.labels.slots[s].rfind('.') + 1)] = u.graph.slots[s].recorded;
+  EXPECT_TRUE(streams.at("named"));
+  EXPECT_FALSE(streams.at("placed"));
 }
 
 TEST_F(Traced, ASceneWhoseMeshIsBuiltAgainIsBuiltAgain) {

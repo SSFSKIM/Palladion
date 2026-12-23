@@ -18,6 +18,7 @@
 #include "encode_seam.h"
 #include "jobs_fixture.h"
 #include "skeleton_package.h"
+#include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/media/process.h"
 #include "palladion/rhi/rhi.h"
 
@@ -66,11 +67,18 @@ struct Scene {
                                           nullptr, cache, cache_write));
     return daemon.call<W::EncodeReply>("encode", b);
   }
-  const W::FrameReply* frame(std::int64_t f, const fs::path& out, bool cache = true) {
+  const W::FrameReply* frame(std::int64_t f, const fs::path& out, bool cache = true, const char* renderer = "present",
+                             const char* preset = "preview", const char* overlay = nullptr) {
     flatbuffers::FlatBufferBuilder b;
     b.Finish(W::CreateFrameRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(),
-                                         W::CreateRenderSettingsDirect(b, "preview", kW, kH), f, out.c_str(), cache));
+                                         W::CreateRenderSettingsDirect(b, preset, kW, kH, overlay), f, out.c_str(), cache, renderer));
     return daemon.call<W::FrameReply>("frame", b);
+  }
+  const W::SheetReply* sheet(const fs::path& out, const char* renderer) {
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateSheetRequestDirect(b, schema_id(), pkg.c_str(), W::CreateRenderSettingsDirect(b, "preview", kW, kH),
+                                         out.c_str(), 4, 2, 32, hash.c_str(), true, nullptr, false, 1, 0, -1, nullptr, renderer));
+    return daemon.call<W::SheetReply>("sheet", b);
   }
   const W::ChunkPlanReply* chunk_plan(const char* renderer) {
     flatbuffers::FlatBufferBuilder b;
@@ -575,6 +583,149 @@ TEST(CacheJobsGpu, AFailedChunkLeavesTheOnesBeforeIt) {
   EXPECT_EQ(count(store / epoch.substr(0, 16)), 2u);
 }
 
+// Who draws a picture that somebody asks an idle daemon for: whom the request names, and else the platform's default, but the
+// present renderer for what the loop refuses. The keys are those of who drew it.
+TEST(CacheJobsGpu, APicturesRendererIsTheOneItNamesOrTheDefaults) {
+  if (!have_device()) GTEST_SKIP();
+  Scene s;
+  const fs::path out = s.daemon.dir / "a.png";
+  const std::string usual = palladion::daemon::ipc::kLoopByDefault ? "loop" : "present";
+  for (const std::string by : {"", "present", "loop"}) {
+    const auto* p = s.frame(3, out, true, by.c_str());
+    ASSERT_TRUE(p->outcome()->ok()) << diagnostics(p->outcome());
+    const std::string who = p->renderer()->str();
+    EXPECT_EQ(who, by.empty() ? usual : by);
+    EXPECT_EQ(p->render_key()->str(), s.keys({3}, who.c_str())->render_keys()->Get(0)->str());
+    const auto* sheet = s.sheet(s.daemon.dir / "sheet.png", by.c_str());
+    ASSERT_TRUE(sheet->outcome()->ok()) << diagnostics(sheet->outcome());
+    EXPECT_EQ(sheet->renderer()->str(), who);
+    EXPECT_EQ(sheet->rendered() + sheet->cached(), 4u);
+  }
+  const auto* refused = s.frame(3, out, true, "", "shared");  // the loop has no 3D view for this preset
+  ASSERT_TRUE(refused->outcome()->ok()) << diagnostics(refused->outcome());
+  EXPECT_EQ(refused->renderer()->str(), "present");
+  EXPECT_THROW(s.frame(3, out, true, "loop", "shared"), std::exception);
+  if (palladion::daemon::ipc::kLoopByDefault) try {  // the present renderer has no such 2D function: the loop's reason stays
+      s.frame(3, out, true, "", "shared", "coverage2d");
+      ADD_FAILURE() << "drawn";
+    } catch (const std::exception& e) {
+      EXPECT_NE(std::string(e.what()).find("preset shared"), std::string::npos) << e.what();
+    }
+  EXPECT_THROW(s.frame(3, out, true, "another"), std::exception);
+}
+
+// What only the loop draws goes to it wherever nobody names a renderer, on a Mac too: pictures, a video, and `render` with
+// `keys`, which have to agree. The present renderer, asked for by name, still says what its frames' keys are (an author's
+// first picture, drawn without the gradient, is compared by them) and refuses the frame that shows the gradient.
+TEST(CacheJobsGpu, APackageThatOnlyTheLoopDrawsIsTheLoops) {
+  if (!have_device()) GTEST_SKIP();
+  Scene s(sliding_square(8, {}, true));
+  const fs::path out = s.daemon.dir / "a.png";
+  const auto* p = s.frame(3, out, true, "");
+  ASSERT_TRUE(p->outcome()->ok()) << diagnostics(p->outcome());
+  EXPECT_EQ(p->renderer()->str(), "loop");
+  const std::string key = p->render_key()->str();
+  EXPECT_EQ(s.keys({3})->render_keys()->Get(0)->str(), key);
+  const auto* sheet = s.sheet(s.daemon.dir / "sheet.png", "");
+  ASSERT_TRUE(sheet->outcome()->ok()) << diagnostics(sheet->outcome());
+  EXPECT_EQ(sheet->renderer()->str(), "loop");
+  const auto* all = s.render(s.daemon.dir / "all");
+  ASSERT_TRUE(all->outcome()->ok()) << diagnostics(all->outcome());
+  EXPECT_EQ(all->render_epoch()->str(), p->render_epoch()->str());
+  const auto* plan = s.chunk_plan("");
+  ASSERT_TRUE(plan->outcome()->ok()) << diagnostics(plan->outcome());
+  EXPECT_EQ(plan->renderer()->str(), "loop");
+  const auto* made = s.chunk_encode(*plan, s.daemon.dir / "chunks", "");
+  ASSERT_TRUE(made->outcome()->ok()) << diagnostics(made->outcome());
+  EXPECT_EQ(made->rendered(), 8u);
+  const auto* named = s.keys({3}, "present");
+  ASSERT_TRUE(named->outcome()->ok()) << diagnostics(named->outcome());
+  EXPECT_NE(named->render_keys()->Get(0)->str(), key);
+  try {
+    const auto* drawn = s.frame(3, out);
+    EXPECT_FALSE(drawn->outcome()->ok());
+    EXPECT_NE(diagnostics(drawn->outcome()).find("painted by a gradient"), std::string::npos) << diagnostics(drawn->outcome());
+  } catch (const std::exception& e) {
+    EXPECT_NE(std::string(e.what()).find("painted by a gradient"), std::string::npos) << e.what();
+  }
+  // Where the loop refuses it too, the author reads both reasons.
+  try {
+    const auto* drawn = s.frame(3, out, true, "", "shared");
+    EXPECT_FALSE(drawn->outcome()->ok());
+  } catch (const std::exception& e) {
+    for (const char* why : {"painted by a gradient", "; and the frame loop: ", "preset shared"})
+      EXPECT_NE(std::string(e.what()).find(why), std::string::npos) << why << ": " << e.what();
+  }
+}
+
+// Surfaces of one function have one kernel, whatever each reads (SceneEvaluator::surface_inputs): two of them in a frame are
+// each what it is alone, on both renderers.
+TEST(CacheJobsGpu, TwoSurfacesOfOneFunctionAreEachWhatItReads) {
+  if (!have_device()) GTEST_SKIP();
+  using P = S::PropertyId;
+  // The left half's surface by the first tracker, which grows, and the right half's by the second, which stands.
+  const auto package = [](bool left, bool right, double stands = 1) {
+    et::Package p;
+    p.base(p.camera(), P::Translation, et::constant({0, 0, 6}));
+    p.base(p.light(), P::Illuminance, et::constant({5}));
+    const std::uint32_t all = p.frames(30);
+    p.t().root = all;
+    const auto time = p.b.time();
+    for (const bool second : {false, true}) {
+      if (!(second ? right : left)) continue;
+      S::NodeKindUnion tracker;
+      tracker.Set(S::TrackerT{});
+      auto r = std::make_unique<S::ReadT>();
+      r->node = p.add(std::move(tracker), 0, "Tracker");
+      r->channel = S::ReadChannel::Property;
+      r->property = P::Value;
+      p.base(r->node, P::Value, et::constant({second ? stands : 0.2, 0}));
+      if (!second) p.tween(r->node, P::Value, all, et::constant({0.2, 0}), et::constant({0.6, 0}));
+      p.pkg->composition->reads.push_back(std::move(r));
+      const auto size = p.b.read(std::uint32_t(p.pkg->composition->reads.size()) - 1);
+      const auto u = p.b.param(0), v = p.b.param(1);
+      const std::uint32_t n = p.surface(0, u * 1.5, (v - 1.0) * (size + 0.5), size * sin(u * 6.0 + time), 24);
+      p.base(n, P::Translation, et::constant({second ? 1.0 : -2.5, 0, 0}));
+      p.base(n, P::BaseColor, et::constant({0.8, 0.4, 0.2}));
+      p.base(n, P::Roughness, et::constant({0.6}));
+      p.pkg->composition->nodes[n]->kind.AsSurface()->double_sided = true;
+    }
+    return std::move(et::build(p)->file);
+  };
+  const auto pixels = [](const std::vector<std::uint8_t>& file, const char* renderer, const char* preset) {
+    Scene s(file);
+    const fs::path png = s.daemon.dir / "a.png", raw = s.daemon.dir / "a.rgb";
+    const auto* f = s.frame(20, png, false, renderer, preset);
+    EXPECT_TRUE(f->outcome()->ok()) << diagnostics(f->outcome());
+    EXPECT_EQ(f->renderer()->str(), renderer);
+    EXPECT_EQ(f->backend_errors(), 0u);
+    const media::RunResult r = media::run(media::pinnedTool("ffmpeg"), {"-v", "error", "-y", "-i", png.string(), "-f", "rawvideo",
+                                                                       "-pix_fmt", "rgb24", raw.string()});
+    EXPECT_EQ(r.status, 0) << r.err;
+    std::vector<std::uint8_t> out = bytes_of(raw);
+    EXPECT_EQ(out.size(), std::size_t(kW) * kH * 3);
+    out.resize(std::size_t(kW) * kH * 3);
+    return out;
+  };
+  for (const char* renderer : {"present", "loop"})
+    for (const char* preset : {"preview", "master-1080p"}) {
+      SCOPED_TRACE(std::string(renderer) + ", " + preset);
+      const auto left = pixels(package(true, false), renderer, preset), right = pixels(package(false, true), renderer, preset),
+                 both = pixels(package(true, true), renderer, preset);
+      std::size_t seen[2] = {}, wrong = 0;
+      for (std::size_t i = 0; i < both.size(); ++i) {
+        const bool second = i / 3 % kW >= kW / 2;
+        seen[second] += (second ? right : left)[i] != 0;
+        wrong += both[i] != (second ? right : left)[i];
+        EXPECT_EQ(int((second ? left : right)[i]), 0) << "a surface reaches over the middle";
+      }
+      EXPECT_EQ(wrong, 0u);
+      EXPECT_GT(seen[0], 200u);
+      EXPECT_GT(seen[1], 200u);
+      EXPECT_NE(pixels(package(false, true, 0.2), renderer, preset), right) << "what it reads doesn't show";
+    }
+}
+
 // While the frame loop makes a video, it draws the pictures asked for beside it too, and neither changes the other: what a
 // picture shows, and every frame of the video.
 TEST(CacheJobsGpu, PicturesBesideTheLoopsVideoAreTheLoops) {
@@ -600,7 +751,7 @@ TEST(CacheJobsGpu, PicturesBesideTheLoopsVideoAreTheLoops) {
   int during = 0;
   for (std::int64_t f = 0; !over || f < 3; f = (f + 1) % 100) {
     const fs::path out = edit.daemon.dir / "picture.png";
-    const auto* p = edit.frame(f, out);
+    const auto* p = edit.frame(f, out, true, "");
     EXPECT_TRUE(p->outcome()->ok()) << diagnostics(p->outcome());
     if (!p->outcome()->ok()) break;
     EXPECT_EQ(p->source()->str(), "rendered");
@@ -619,7 +770,7 @@ TEST(CacheJobsGpu, PicturesBesideTheLoopsVideoAreTheLoops) {
   std::printf("%d pictures beside %u frames\n", during, unsigned(made->rendered()));
   // A picture is compared by the keys of who drew it (`palladion preview`), also once the video is over. The rest of the
   // daemon's work stays today's renderer's, whose frames and keys are asked for apart.
-  const auto* last = edit.frame(2, edit.daemon.dir / "picture.png");
+  const auto* last = edit.frame(2, edit.daemon.dir / "picture.png", true, "");
   ASSERT_EQ(last->renderer()->str(), "loop") << "just after the video";
   EXPECT_EQ(edit.keys({2}, "loop")->render_keys()->Get(0)->str(), last->render_key()->str());
   const auto* range = edit.render(edit.daemon.dir / "range", false, true);

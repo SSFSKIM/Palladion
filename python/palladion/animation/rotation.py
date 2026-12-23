@@ -9,14 +9,14 @@ object by `angle` times its progress about that axis and point. Here that is a t
 each node (AD7) from its values when the animation starts: about OUT (or IN) its
 translation on the arc and its angle, recorded on the kernel's view (`recorded.py`);
 about any other axis its translation on the arc and its rotation, the quaternion of
-the turn composed onto the node's own, written directly (`_direct.py`).
+the turn composed onto the node's own (`mobject.spin`), as `.animate.rotate` writes it.
 """
 
 from __future__ import annotations
 
 import numpy as np
 
-from palladion import expr as X
+from palladion.mobject import spin
 from palladion.rate import linear
 from palladion.theme import constants as C
 from palladion.timeline.animation import Change, moved
@@ -78,21 +78,12 @@ class _Turn(Recorded):
             return super().changes()
         centre, u, theta = made["centre"], self._axis, float(self.angle)
         out = []
-        for node, i, n, frame in made["nodes"]:  # at the scene's root, or in containers that turn nothing
-            c = frame.point(centre)
+        for node, i, n, frame in made["nodes"]:
             def phi(p, i=i, n=n):
                 lag = self.lag_ratio
                 return self._shape(p * ((n - 1) * lag + 1) - i * lag if lag and n > 1 else p) * theta
 
-            def translation(p, cur, phi=phi, c=c):
-                return D.about(D.turn_matrix(u, phi(p)), cur, c)
-
-            def rotation(p, cur, phi=phi):
-                half = 0.5 * phi(p)
-                s = X.sin(half)
-                return D.compose((s * float(u[0]), s * float(u[1]), s * float(u[2]), X.cos(half)), cur)
-
-            out += [Change(node, "translation", translation), Change(node, "rotation", rotation)]
+            out += spin.changes(node, frame.read, u, centre, phi)
         self._moved = moved(out)
         return out
 

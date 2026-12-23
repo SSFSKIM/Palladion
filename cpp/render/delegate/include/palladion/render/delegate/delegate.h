@@ -219,9 +219,6 @@ struct RenderStats {
   /// waited for the oldest copy or for a writer to release a buffer (back-pressure).
   std::uint64_t cache_ring_waits = 0;
   EntryWriter::Counts cache_writes;  // where the cache's writes spent their time (the cost table)
-  /// Frames in which a lamp's shadow is stated, by a lamp and by a surface that casts: this renderer
-  /// draws none, so such a frame is not the frame loop's.
-  std::uint64_t without_shadows = 0;
 };
 
 struct RenderOptions {

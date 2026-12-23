@@ -7,6 +7,7 @@
 
 #include "frame_keys.h"
 #include "loop_request.h"
+#include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/ir/keys.h"
 #include "palladion/media/loop_sinks.h"
 #include "picture_path.h"
@@ -60,9 +61,12 @@ class LoopPictures final : public PicturePath {
   }
 
  private:
-  // Only a daemon of the loop alone draws pictures through it.
-  [[noreturn]] static void refuse_elsewhere(const std::string& why) {
-    throw LoopRefusal(why + "; without PALLADION_FRAME_PATH=loop the present renderer draws it");
+  // The daemon of the loop alone has no other renderer: it says who has.
+  [[noreturn]] void refuse_elsewhere(const std::string& why) const {
+    const bool alone = ipc::frame_path_from_env() == ipc::FramePath::Loop;
+    if (!alone && by_.g.device->facts().rays.enabled && !lamp_that_casts(*package_.container().package()).empty())
+      throw JobError(why + "; the present renderer would leave out the shadows of its lights, so it draws it only by name");
+    throw LoopRefusal(why + (alone ? "; without PALLADION_FRAME_PATH=loop the present renderer draws it" : ""));
   }
 
   // Opened at the first call.

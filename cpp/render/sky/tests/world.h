@@ -61,6 +61,57 @@ inline void register_reader(Registry& r) {
   ASSERT_TRUE(r.prefer(kRead, gpu::DeviceClass::VulkanCore, {"read"}, &why)) << why;
 }
 
+/// Runs an instance's units one after another. `out` gets what its last output wrote for the CPU; `again`: something was
+/// larger than its room, which `capacities` has learned. `times`, where the context asks for them: each pass's name and
+/// nanoseconds.
+inline void run(gpu::Device& d, const Instance& inst, InstanceContext& ctx, CapacityTable& capacities, std::vector<std::uint8_t>& out, bool& again,
+                std::vector<std::pair<std::string, A>>* times = nullptr) {
+  std::string why;
+  for (U n = 0; n < inst.units.size() && !again; ++n) {
+    const Unit& unit = inst.units[n];
+    auto a = view3d::testing::serial_admit(d, unit.reservation);
+    ASSERT_TRUE(a.frame) << a.what;
+    ASSERT_TRUE(prepare(inst, n, *a.frame, ctx, &why)) << why;
+    auto rec = d.record(a.frame, unit.graph, unit.bindings, unit.labels);
+    ASSERT_EQ(rec->state(), gpu::RecordingState::Recording) << rec->refusal();
+    ASSERT_TRUE(record(inst, n, *rec, d, ctx, &why)) << why;
+    rec->onSegment([&, raw = rec.get()](gpu::SegmentEvent& event) {
+      for (const auto& j : unit.judged)
+        if (j.segment == event.segment()) {
+          const auto v = judge(inst, n, event.segment(), *raw);
+          again |= v.retry;
+          for (U k = 0; k < v.count; ++k) capacities.learn(inst.capacities[v.demands[k].first], v.demands[k].second);
+        }
+      for (U s = 0; s < unit.slots.size(); ++s) {
+        if (unit.graph.slots[s].memory != gpu::Memory::Readback || unit.slots[s].role != SlotSite::Role::Product) continue;
+        const auto bytes = raw->readback(s);
+        const auto* at = reinterpret_cast<const std::uint8_t*>(bytes.data());
+        if (!bytes.empty()) out.assign(at, at + bytes.size());
+      }
+    });
+    std::vector<gpu::SegmentRef> segs;
+    for (U s = 0; s < unit.graph.segments.size(); ++s) segs.push_back({rec, s});
+    const auto serial = d.submit(segs);
+    ASSERT_NE(serial, 0u) << rec->refusal();
+    ASSERT_EQ(d.wait(serial).outcome, gpu::Outcome::Completed);
+    std::optional<U> open;
+    std::string name;
+    for (U p = 0; times && p < unit.passes.size(); ++p) {
+      if (unit.passes[p].kind != PassSite::Kind::Timestamp) {
+        if (open && unit.passes[p].kind == PassSite::Kind::Work) name = unit.labels.passes.at(p);
+      } else if (!open) {
+        open = p;
+      } else {
+        const auto from = rec->timestamp(*open), to = rec->timestamp(p);
+        if (from && to && *from != gpu::kTimestampNotYet && *to != gpu::kTimestampNotYet && *from <= *to) times->emplace_back(name, *to - *from);
+        open.reset();
+      }
+    }
+    a.frame->release();
+    d.reclaim();
+  }
+}
+
 struct World {
   gpu::Device& d;
   std::string group = group_of(kQualities[0]);
@@ -145,7 +196,7 @@ struct World {
       ASSERT_TRUE(made.instance) << made.error;
       std::vector<std::uint8_t> bytes;
       bool again = false;
-      ASSERT_NO_FATAL_FAILURE(run(*made.instance, ctx, bytes, again));
+      ASSERT_NO_FATAL_FAILURE(run(d, *made.instance, ctx, capacities, bytes, again));
       if (again) continue;
       ASSERT_EQ(bytes.size(), std::size_t(width) * height * 8);
       out.resize(std::size_t(width) * height);
@@ -155,40 +206,6 @@ struct World {
     }
   }
 
- private:
-  void run(const Instance& inst, InstanceContext& ctx, std::vector<std::uint8_t>& out, bool& again) {
-    std::string why;
-    for (U n = 0; n < inst.units.size() && !again; ++n) {
-      const Unit& unit = inst.units[n];
-      auto a = view3d::testing::serial_admit(d, unit.reservation);
-      ASSERT_TRUE(a.frame) << a.what;
-      ASSERT_TRUE(prepare(inst, n, *a.frame, ctx, &why)) << why;
-      auto rec = d.record(a.frame, unit.graph, unit.bindings, unit.labels);
-      ASSERT_EQ(rec->state(), gpu::RecordingState::Recording) << rec->refusal();
-      ASSERT_TRUE(record(inst, n, *rec, d, ctx, &why)) << why;
-      rec->onSegment([&, raw = rec.get()](gpu::SegmentEvent& event) {
-        for (const auto& j : unit.judged)
-          if (j.segment == event.segment()) {
-            const auto v = judge(inst, n, event.segment(), *raw);
-            again |= v.retry;
-            for (U k = 0; k < v.count; ++k) capacities.learn(inst.capacities[v.demands[k].first], v.demands[k].second);
-          }
-        for (U s = 0; s < unit.slots.size(); ++s) {
-          if (unit.graph.slots[s].memory != gpu::Memory::Readback || unit.slots[s].role != SlotSite::Role::Product) continue;
-          const auto bytes = raw->readback(s);
-          const auto* at = reinterpret_cast<const std::uint8_t*>(bytes.data());
-          if (!bytes.empty()) out.assign(at, at + bytes.size());
-        }
-      });
-      std::vector<gpu::SegmentRef> segs;
-      for (U s = 0; s < unit.graph.segments.size(); ++s) segs.push_back({rec, s});
-      const auto serial = d.submit(segs);
-      ASSERT_NE(serial, 0u) << rec->refusal();
-      ASSERT_EQ(d.wait(serial).outcome, gpu::Outcome::Completed);
-      a.frame->release();
-      d.reclaim();
-    }
-  }
 };
 
 }  // namespace palladion::render::sky::test

@@ -18,8 +18,8 @@ static const uint kMaxLights = 8u;
 struct StepUniforms {
     float4 camPos;               // xyz: the camera position (view-relative world); w: 1 perspective, 0 orthographic
     float4 camBack;              // xyz: unit vector from the scene towards an orthographic camera
-    float4 env;                  // rgb: the constant environment's radiance, pre-exposed; w: unused
-    float4 lightDir[kMaxLights]; // xyz: unit vector towards the light
+    float4 env;                  // rgb: the level of the light from all round, pre-exposed (ir::OpenLight); w: unused
+    float4 lightDir[kMaxLights]; // xyz: unit vector towards the light; w of the first three: that light's slope
     float4 lightE[kMaxLights];   // rgb: colour x illuminance (lux), pre-exposed
     float4 background;           // rgb: the background, display-linear, half-representable
     uint4 size;                  // x width, y height, z node capacity, w unresolved-store capacity (pixels)
@@ -45,6 +45,11 @@ struct SceneParams {
     StructuredBuffer<DrawRec> draws;
 };
 ParameterBlock<SceneParams> gScene;
+
+// The light from all round at a surface whose normal's z is `up`, with nothing in its way.
+float3 openLight(float up) {
+    return gScene.step.env.rgb + up * float3(gScene.step.lightDir[0].w, gScene.step.lightDir[1].w, gScene.step.lightDir[2].w);
+}
 
 // The entity-table slot of a fragment key (draw << 16 | sub-element).
 uint entitySlot(uint key) { return gScene.draws[key >> 16].meta.z + (key & 0xFFFFu); }

@@ -256,6 +256,7 @@ class Observed final : public gpu::PassEncoder {
   std::uint64_t address(std::uint32_t use) const override { return inner_.address(use); }
   std::uint64_t handle(std::uint32_t use) const override { return inner_.handle(use); }
   gpu::Location location(std::uint32_t use) const override { return inner_.location(use); }
+  std::span<std::byte> stream(std::uint32_t use) const override { return inner_.stream(use); }
   void dispatch(gpu::Pipeline* pl, const void* push, std::uint32_t bytes, std::uint32_t x, std::uint32_t y,
                 std::uint32_t z) override {
     Options::Dispatched d;

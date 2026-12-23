@@ -8,6 +8,7 @@
 #include <pthread.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -1483,6 +1484,7 @@ TEST(TraceLoop, EachThreadLeasesItsOwnBuilders) {
   constexpr std::uint32_t kPositions = 6;
   Rig r(/*jitterUs=*/100, /*shuffle=*/3, /*threads=*/2, 0, {}, false, {}, log.options());
   r.source = std::make_shared<LeasingSource>(log, std::make_shared<TodaySource>(r.g, r.canonical, r.plan));
+  r.reopen([](EngineOptions& o) { o.poolThreads = 2, o.narrowStart = false; });  // the two wait for each other at the start
   r.start(kPositions, 3);
   ASSERT_EQ(r.end(), Failure::None) << r.failureText();
   ASSERT_TRUE(r.engine->settle(10s));
@@ -1677,6 +1679,22 @@ struct Refusals {
   }
 };
 
+// Describes the later positions once the first has claimed what they share, so that it makes it.
+struct HeadClaimsFirst final : JobSource {
+  Rig& r;
+  std::shared_ptr<JobSource> rest;
+  explicit HeadClaimsFirst(Rig& rig) : r(rig), rest(std::make_shared<TodaySource>(rig.g, rig.canonical, rig.plan)) {}
+  std::shared_ptr<const Described> describe(std::uint32_t s, std::uint32_t pos) override {
+    const auto claimed = [&] {
+      bool on = false;
+      r.engine->read([&](const Core& c) { on = !c.claims().empty(); });
+      return on;
+    };
+    for (int i = 0; pos && i < 5000 && !claimed(); ++i) std::this_thread::sleep_for(1ms);
+    return rest->describe(s, pos);
+  }
+};
+
 TEST(TraceLoop, ARefusedPreparationIsMadeAgain) {
   Refusals::Drawn plain;
   for (const std::uint32_t times : {0u, 1u}) {
@@ -1684,13 +1702,20 @@ TEST(TraceLoop, ARefusedPreparationIsMadeAgain) {
     Refusals f;
     Rig r;
     f.open(r, kJob, times);
+    r.source = std::make_shared<HeadClaimsFirst>(r);
     r.start(2, 2);
     ASSERT_EQ(r.end(), Failure::None) << r.failureText();
     checkCommitted(r, 2);
     ASSERT_EQ(f.refused.size(), times);
     f.check(r);
     EXPECT_EQ(f.produced, 2u);  // the view and the overlay, each made once for both positions
-    r.engine->read([&](const Core& c) { EXPECT_EQ(counters(c).cold, times); });
+    // Refused once and no more. An attempt may start again beside that: after the refusal both positions claim the products
+    // again, and the second gives them up to the head. What was submitted (above, below) tells that none is made twice.
+    r.engine->read([&](const Core& c) {
+      std::uint32_t refused = 0;
+      for (const auto& [id, a] : c.attemptRecords()) refused += a.cause == Cause::RefusedBeforeRecord;
+      EXPECT_EQ(refused, times);
+    });
     if (times) EXPECT_EQ(f.drawn, plain);
     else plain = f.drawn;
     checkLetGo(r);
@@ -2889,6 +2914,14 @@ TEST(TraceLoop, AFrameOfItsOwnIsOneUnit) {
   }
 }
 
+// A sheet's frames, each of which draws what no other does, leave nothing in the store.
+TEST(TraceLoop, AnEditOfSeveralFramesKeepsWhatNoOtherWants) {
+  ShotRig w;
+  const auto sheet = w.add(1, Class::Edit, 1, 4, 4, kMoving, kMoving);
+  w.delivered(1, *sheet, 4);
+  EXPECT_EQ(w.r.w.td->device().derivedBudget().used(), 0u);
+}
+
 // Two edits of one frame that change only its overlay: the second draws no view.
 TEST(TraceLoop, AnEditReadsTheViewsOfTheOneBefore) {
   constexpr std::uint32_t kSteps = 4;
@@ -3357,9 +3390,9 @@ gpu::DeviceOptions frameBudget(std::uint64_t bytes) {
 using Members = std::vector<std::string>;
 
 // What a frame needs with only this member beside today's, or with today's alone.
-std::uint64_t needWith(std::uint32_t views, std::uint64_t bytes, Class cls = Class::Master) {
+std::uint64_t needWith(std::uint32_t views, std::uint64_t bytes) {
   FoldRig w(views > 1 ? std::map<std::uint32_t, std::uint64_t>{{views, bytes}} : std::map<std::uint32_t, std::uint64_t>{});
-  EXPECT_EQ(w.run(1, 1, cls), Failure::None);
+  EXPECT_EQ(w.run(1, 1), Failure::None);
   EXPECT_EQ(w.members(), Members{views > 1 ? ".views" + std::to_string(views) : ""});
   return w.made.front().need;
 }
@@ -3443,10 +3476,11 @@ TEST(TraceLoop, AFastFrameNeedsMoreOfThemAtOnce) {
       << "more than the other pool threads had under way";
 }
 
-// A master counts on the budget less the reserve that stands for edits, an edit on that reserve.
+// A master counts on the budget less the reserve that stands for edits, an edit on that reserve. Its frames need the same:
+// one of several keeps its views as a master's does.
 TEST(TraceLoop, AClassCountsOnItsOwnRoom) {
   const std::map<std::uint32_t, std::uint64_t> members{{8, 4 * kMiB}};
-  const std::uint64_t need = needWith(8, 4 * kMiB), edit = needWith(8, 4 * kMiB, Class::Edit);
+  const std::uint64_t need = needWith(8, 4 * kMiB);
   struct Case {
     Class cls;
     ReserveForm form;
@@ -3456,10 +3490,10 @@ TEST(TraceLoop, AClassCountsOnItsOwnRoom) {
   for (const Case& c : {Case{Class::Master, ReserveForm::Standing, 3 * need, need, ".views8"},
                         Case{Class::Master, ReserveForm::Standing, 3 * need - 1, need, ""},
                         Case{Class::Master, ReserveForm::WhileLive, 2 * need, need, ".views8"},
-                        Case{Class::Edit, ReserveForm::Standing, 5 * edit, 2 * edit, ".views8"},
-                        Case{Class::Edit, ReserveForm::Standing, 5 * edit, 2 * edit - 1, ""},
-                        Case{Class::Edit, ReserveForm::WhileLive, 5 * edit, 2 * edit - 1, ""},
-                        Case{Class::Edit, ReserveForm::None, 2 * edit, 0, ".views8"}}) {
+                        Case{Class::Edit, ReserveForm::Standing, 5 * need, 2 * need, ".views8"},
+                        Case{Class::Edit, ReserveForm::Standing, 5 * need, 2 * need - 1, ""},
+                        Case{Class::Edit, ReserveForm::WhileLive, 5 * need, 2 * need - 1, ""},
+                        Case{Class::Edit, ReserveForm::None, 2 * need, 0, ".views8"}}) {
     FoldRig w(members, frameBudget(c.budget), [&](EngineOptions& o) {
       o.core.reserveForm = c.form;
       o.core.reserveBytes = c.reserve;
@@ -3548,6 +3582,50 @@ TEST(TraceLoop, APublishMakesItsOwnRoom) {
   EXPECT_EQ(waits, 0u);
   EXPECT_EQ(reclaims, 0u);
   EXPECT_GE(least + oneFrame, store.limit()) << "an ask evicted more than it needed";
+  // Between two requests the oldest of them go, and no more than the next one's room asks for.
+  EXPECT_TRUE(w.r.engine->settle(10s));
+  w.r.engine->requestEnded(true);
+  const auto until = std::chrono::steady_clock::now() + 10s;
+  while (store.used() > store.limit() - store.limit() / 4 && std::chrono::steady_clock::now() < until)
+    std::this_thread::sleep_for(1ms);
+  EXPECT_LE(store.used(), store.limit() - store.limit() / 4);
+  EXPECT_TRUE(w.r.engine->settle(10s));
+  EXPECT_GE(store.used() + store.limit() / 4 + oneFrame, store.limit());
+}
+
+// Room is made ahead for nobody yet, so a view that a described position will ask for stays, however full the store is. The
+// engine's one thread is held at the first position's instance, when the others are described and hold nothing.
+TEST(TraceLoop, RoomMadeAheadTakesNothingThatAPositionWants) {
+  const auto lone = [](ShotRig& w) {
+    const auto sink = w.add(1, Class::Edit, 1, 1, 1, named("a"), kStill);
+    w.delivered(1, *sink, 1);
+    return w.r.w.td->device().derivedBudget().used();
+  };
+  gpu::DeviceOptions device;
+  {
+    ShotRig w;
+    device.budgets.derived = lone(w) * 5 / 4;
+  }
+  std::atomic<bool> held{false}, go{false};
+  ShotRig w(false, device, [&](EngineOptions& o) {
+    o.poolThreads = 1, o.narrowStart = false;
+    o.onInstance = [&](JobId job, std::uint32_t pos, bool, const graph::Instance&) {
+      if (job != 2 || pos) return;
+      held = true;
+      while (!go) std::this_thread::sleep_for(1ms);
+    };
+  });
+  const std::uint64_t used = lone(w);
+  const auto sink = w.add(2, Class::Master, 1, 3, 3, [](std::uint32_t p, std::uint32_t) { return p ? "a" : "b"; }, kStill);
+  const auto until = std::chrono::steady_clock::now() + 10s;
+  while (!held && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(1ms);
+  ASSERT_TRUE(held);
+  w.r.engine->requestEnded(true);
+  std::this_thread::sleep_for(50ms);  // the reaper's turn
+  EXPECT_EQ(w.r.w.td->device().derivedBudget().used(), used);
+  go = true;
+  w.delivered(2, *sink, 3);
+  EXPECT_EQ(w.draws("standin.abuf"), 2u) << "a stored view was drawn again";
 }
 
 // A full store, and an edit that needs its room. What a frame before held is over and not destroyed yet: queued, with the
@@ -5057,6 +5135,39 @@ TEST(ResidentStore, SetsTakeTurnsInAHalfBudget) {
     if (!staged) EXPECT_EQ(c.loadRefusals, 0u) << "the budget refused what the core counted as free";
     EXPECT_LE(c.rangeLoads, 2 * kFrames / 4);
     EXPECT_EQ(c.rangesUnused, 0u);
+  }
+}
+
+// Position 1 is described last, once a later one has written its set (or a time has passed in which it would have): what it
+// turns out to read is there once, and nobody was revoked for its room.
+TEST(ResidentStore, ALaterFrameLeavesRoomForOneBeingDescribed) {
+  struct Case {
+    const char* name;
+    std::uint64_t sets;  // that the budget holds
+    std::array<std::uint64_t, 4> reads;
+    std::uint64_t loads;
+  };
+  for (const Case& c : {Case{"free room", 2, {1, 2, 3, 4}, 4}, Case{"a full budget", 1, {1, 1, 2, 2}, 2}}) {
+    SCOPED_TRACE(c.name);
+    Reading reading;
+    std::promise<void> later;
+    std::once_flag once;
+    reading.loader->onWrite = [&](Made m) {
+      if (m.id >= 3 || (c.sets == 1 && m.id == 2)) std::call_once(once, [&] { later.set_value(); });
+    };
+    Rig r(0, 0, 3, 0, {}, false, budgetsOf(0, c.sets << 16), reading.options());
+    r.reopen([](EngineOptions&) {});
+    const auto sink = reading.add(r, 1, Class::Master, 4, 4, [&](std::uint32_t pos) {
+      if (pos == 1) later.get_future().wait_for(300ms);
+      return std::vector<Made>{{c.reads[pos], 1 << 16}};
+    });
+    ASSERT_TRUE(r.engine->wait(1, 30s));
+    ASSERT_EQ(r.engine->failure(1), Failure::None) << r.engine->failureText(1);
+    EXPECT_EQ(sink->committed().size(), 4u);
+    const CoreCounters n = countersOf(r);
+    EXPECT_EQ(n.rangeLoads, c.loads);
+    EXPECT_EQ(n.revocations, 0u);
+    EXPECT_EQ(n.rangesUnused, 0u);
   }
 }
 
