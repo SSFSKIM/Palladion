@@ -278,12 +278,15 @@ impl Document {
         }
     }
 
-    /// The one color of a gradient whose geometry says nothing: it has one stop, or a radius of zero. It
+    /// The one color of a gradient whose geometry says nothing: it has one stop, no length, or no radius. It
     /// paints users without an extent too, for which [`Document::gradient_map`] has no answer.
     pub fn solid(&self, gradient: NodeId) -> Option<Stop> {
         let Kind::Gradient(g) = &self.nodes[gradient].kind else { return None };
         let ramp = self.ramp(gradient);
-        let flat = matches!(g.ends, Ends::Radial { radius, .. } if radius <= 0.0);
+        let flat = match g.ends {
+            Ends::Linear(from, to) => from == to,
+            Ends::Radial { radius, .. } => radius <= 0.0,
+        };
         ramp.last().copied().filter(|_| flat || ramp.len() == 1)
     }
 
