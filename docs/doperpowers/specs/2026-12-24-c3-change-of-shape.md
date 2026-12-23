@@ -1,12 +1,12 @@
 # A change of shape inside the object
 
-> **Parent:** [the SDK's core](2026-12-23-c3-core-design.md), step 5. Stands on [the outline that is a sum](2026-12-23-linear-outline-design.md) (schema 47). Status: design, 2026-12-24; what is marked *settled* was checked in the code. Built on `c3/core-shape`.
+> **Parent:** [the SDK's core](2026-12-23-c3-core-design.md), step 5. Stands on [the outline that is a sum](2026-12-23-linear-outline-design.md) (schema 48). Status: design, 2026-12-24; what is marked *settled* was checked in the code. Built on `c3/core-shape`.
 
 ## What it is
 
 `Transform(a, b)` no longer draws a separate object among the scene's. `a`'s own node draws another outline from the frame it starts, in `a`'s own coordinates. `ReplacementTransform(a, b)` puts `b` on the screen at its start, in `a`'s place, and `b` draws `a`'s outline on its way to its own. Everything else of the object (place, turn, size, lean, paint, opacity, order, visibility) stays its own node's and takes other clips at the same time.
 
-## What the package holds (schema 48)
+## What the package holds (schema 49)
 
 - **A captured outline.** `LinearPath` gains `captured: OutlineCapture {source, target, interval, rule, move, arc}`: the build takes the two outlines, pairs them, and writes the verbs and the matrix (`Baked.outlines`, one entry per node and alternate). An end is a node and which of its drawings (`choice`), taken at the interval's start with the steps of that instant applied; the end that is the node's own drawing is taken as it stands where the interval ends (`ReplacementTransform` of something that follows a value ends on it without a jump).
 - **The matrix is in the node's own coordinates:** the other end's points through W⁻¹V, `V` its place in the scene and `W` this node's, both at the start, less `move` (below). The node's own end is its own bits.

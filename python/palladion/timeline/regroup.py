@@ -14,6 +14,7 @@ import types
 import weakref
 from dataclasses import replace
 
+from palladion.core.nodes import outline_exprs
 from palladion.expr.containers import mapped
 from palladion.ir.diagnostics import DiagnosticError
 

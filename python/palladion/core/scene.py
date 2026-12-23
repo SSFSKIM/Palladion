@@ -996,7 +996,7 @@ class _Emitter:
             for role, end in (("source", d.source), ("target", d.target)):
                 if end.node is not None and id(end.node) not in self.node_index:
                     raise SceneInvalid(self._absent(f"{what}'s {role}", end.node), n.site)
-                move = self.expr_ref(end.move) if end.move else None
+                move = self.expr_ref([lift(x) for x in end.move]) if end.move else None
                 fb.OutlineEndStart(b)
                 fb.OutlineEndAddNode(b, _NONE if end.node is None else self.node_index[id(end.node)])
                 fb.OutlineEndAddChoice(b, _NONE if end.choice is None else int(end.choice))

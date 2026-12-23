@@ -1356,7 +1356,7 @@ class Glyph(_Shape):
                 "expression that gives an integer from the clip's start)")
 
     def tween(self, prop: str, **kw) -> Clip:
-        if prop == "choice":
+        if prop == "choice" and not (isinstance(to := kw.get("to"), float) and kw.get("start") == to):
             raise ValueError(self._STEPPED.format("tween"))
         return super().tween(prop, **kw)
 
