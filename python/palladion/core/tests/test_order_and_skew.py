@@ -80,8 +80,8 @@ def order(draws) -> str:
 
 def test_unset_it_is_nothing_and_is_not_written() -> None:
     n = square("a")
-    assert n.skew == (0., 0., 0.) and n.order == 0. and n.is_unturned()
-    assert not {"skew", "order"} & set(n.stated_properties())
+    assert n.skew == (0., 0., 0.) and n.paint_order == 0. and n.is_unturned()
+    assert not {"skew", "paint_order"} & set(n.stated_properties())
     n.skew = (0.5, 0, 0)
     assert n.skew == (.5, 0., 0.) and not n.is_unturned()
 
@@ -141,9 +141,9 @@ def test_a_sword_is_drawn_behind_a_hand_and_before_its_thumb(film) -> None:
     s.add(sword, hand, p["x"])
     sword.z_index = 7
     assert order(film(s)(0)) == "ptxsg"
-    sword.order = sword.beside(p["t"], behind=True)
+    sword.paint_order = sword.beside(p["t"], behind=True)
     assert order(film(s)(0)) == "psgtx"
-    sword.order = sword.beside(hand)
+    sword.paint_order = sword.beside(hand)
     assert order(film(s)(0)) == "ptsgx"
     assert sword.beside(p["t"], behind=True) == 1 and sword.beside(hand) == 2 and len(sword.order_by) == 2
 
@@ -152,9 +152,9 @@ def test_an_order_changes_at_an_instant_and_goes_back(film) -> None:
     s, p, (first, second, third) = film_of("a", "b", "c", instants=3)
     s.add(*p.values())
     a = p["a"]
-    a.tween("order", to=a.beside(p["b"]), during=first)
-    a.tween("order", to=a.beside(p["c"]), during=second)
-    a.tween("order", to=0, during=third)
+    a.tween("paint_order", to=a.beside(p["b"]), during=first)
+    a.tween("paint_order", to=a.beside(p["c"]), during=second)
+    a.tween("paint_order", to=0, during=third)
     draws = film(s)
     assert [order(draws(f)) for f in (0, 9, 10, 19, 20, 29, 30, 39)] == ["abc", "abc", "bac", "bac", "bca", "bca", "abc", "abc"]
     for f in (5, 12, 25, 33):  # the frame alone, with what it needs of the scene
@@ -166,7 +166,7 @@ def test_several_beside_one_are_ordered_among_themselves(film) -> None:
     s.add(*p.values())
     n = p["n"]
     for k, z, behind in (("a", 2, False), ("b", 1, False), ("c", 1, True), ("d", 3, True)):
-        p[k].z_index, p[k].order = z, p[k].beside(n, behind=behind)
+        p[k].z_index, p[k].paint_order = z, p[k].beside(n, behind=behind)
     assert order(film(s)(0)) == "cdnba"  # the nearest in front is the lowest, the nearest behind the highest
 
 
@@ -174,7 +174,7 @@ def test_it_is_seen_as_what_it_stands_in_is_and_fades_with_its_own(film) -> None
     s, p, (away,) = film_of("a", "b", "c", instants=1)
     picture, own = N.Group(p["a"], p["b"], key="picture"), N.Group(p["c"], key="own")
     s.add(own, picture)
-    p["c"].order = p["c"].beside(p["a"])
+    p["c"].paint_order = p["c"].beside(p["a"])
     p["a"].visible = False  # its place stands
     picture.opacity, own.opacity = .25, .5
     picture.tween("visible", to=0, during=away)
@@ -187,7 +187,7 @@ def test_an_expression_picks_too(film) -> None:
     s, p, _ = film_of("a", "b", "c")
     s.add(*p.values())
     front = p["a"].beside(p["c"])
-    p["a"].order = where(time() < .45, 0., front)
+    p["a"].paint_order = where(time() < .45, 0., front)
     draws = film(s)
     assert [order(draws(f)) for f in (0, 4, 5, 9)] == ["abc", "abc", "bca", "bca"]
 
@@ -195,8 +195,8 @@ def test_an_expression_picks_too(film) -> None:
 def test_a_copy_stands_beside_the_copy_of_what_was_copied_with_it(film) -> None:
     s, p, _ = film_of("a", "b", "c")
     pair = N.Group(p["a"], p["b"])
-    p["a"].order = p["a"].beside(p["b"])
-    p["c"].order = p["c"].beside(p["b"])
+    p["a"].paint_order = p["a"].beside(p["b"])
+    p["c"].paint_order = p["c"].beside(p["b"])
     twin, lone = pair.copy(), p["c"].copy()
     assert twin.children[0].order_by == ((twin.children[1], False),)
     assert p["a"].order_by == ((p["b"], False),) and lone.order_by == p["c"].order_by
@@ -213,12 +213,12 @@ def test_what_cannot_be_is_refused_in_words(film) -> None:
     s.add(a, group)
     with pytest.raises(TypeError, match="drawn beside a Node, not str"):
         a.beside("b")
-    a.order = a.beside(c)
+    a.paint_order = a.beside(c)
     with pytest.raises(Exception, match=r"a node .*a.* is drawn beside"):  # it is in no scene
         s.to_wire()
     s.add(c)
-    b.order = b.beside(group)
+    b.paint_order = b.beside(group)
     assert "is ordered by Group[group]" in (said := film(s)) and "which holds it" in said, said
-    b.order_by, b.order = (), 0
+    b.order_by, b.paint_order = (), 0
     c.beside(a)
     assert "a circle, in which none has a place" in (said := film(s)), said

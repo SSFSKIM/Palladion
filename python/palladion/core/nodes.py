@@ -369,7 +369,7 @@ class Node:
     # Paint order among siblings of equal z_index, ties in node order: written by the timeline's
     # presence pass (Manim's place in the scene list), not an authoring name.
     paint_rank = Prop(P.PaintRank, 1)
-    order = Prop(P.Order, 1)  # where it stands in the paint order: beside a node (`beside`), or 0, its own place
+    paint_order = Prop(P.Order, 1)  # beside a node (a value `beside` gives), or 0, its own place among its siblings
     stroke_scale = Prop(P.StrokeScale, 1)
 
     def __init__(self, *children: Node, key: str | None = None, type_name: str | None = None,
@@ -466,19 +466,19 @@ class Node:
 
     # -- in the paint order beside another node (package.fbs Node.order_by) ------------
     # The nodes this one can be drawn beside, each with whether behind it: entry k - 1 is what a
-    # value k of `order` picks. Empty (the class's) for one that has only its own place.
+    # value k of `paint_order` picks. Empty (the class's) for one that has only its own place.
     order_by: tuple[tuple[Node, bool], ...] = ()
 
     def beside(self, node: Node, *, behind: bool = False) -> int:
-        """The value of `order` that places the node beside `node`: drawn, with all it holds,
+        """The value of `paint_order` that places the node beside `node`: drawn, with all it holds,
         directly after the whole of `node`, or with `behind` directly before it, wherever that is
         drawn then and whatever either's `z_index`. It keeps its own parents' transform and
         opacity, and is hidden where a parent of `node` is; several beside one node on one side
         are drawn by their own `z_index`. As the base value it holds from the first frame; an
         instant tween changes it at a time, and to 0 puts it back in its own place::
 
-            sword.order = sword.beside(hand)
-            sword.tween("order", to=sword.beside(hand, behind=True), during=instant)
+            sword.paint_order = sword.beside(hand)
+            sword.tween("paint_order", to=sword.beside(hand, behind=True), during=instant)
 
         What it may not stand beside (itself, a node it holds or that holds it, one that is
         ordered by it in turn, 3D content) the build refuses by name (`ORDER_INVALID`)."""

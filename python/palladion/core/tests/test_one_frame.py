@@ -133,10 +133,10 @@ def scene(seed: int) -> Scene:
                 n.tween("skew", to=(slant.uniform(-1, 1), 0., 0.), during=slant.choice(beats))
         if (others := [o for o in nodes if o not in above]) and slant.random() < .4:  # drawn beside some that came before
             places = [0, *(n.beside(o, behind=slant.random() < .5) for o in slant.sample(others, min(2, len(others))))]
-            n.order = slant.choice(places)
+            n.paint_order = slant.choice(places)
             if slant.random() < .5:
                 turn = slant.uniform(0, .5), slant.choice(places), slant.choice(places)
-                n.follow("order", lambda t: where(t < turn[0], *turn[1:]), during=slant.choice(beats))
+                n.follow("paint_order", lambda t: where(t < turn[0], *turn[1:]), during=slant.choice(beats))
         nodes.append(n)
     view = next((n for n in nodes if isinstance(n, N.Group) and n.parent is s.root), None)
     if view is not None and not world[0]:
