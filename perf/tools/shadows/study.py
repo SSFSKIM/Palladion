@@ -127,7 +127,7 @@ class Study:
     def kernel(s, file, entry, **D):
         key = (file, entry, *sorted((a, repr(b)) for a, b in D.items()))
         if key not in s.k:
-            src = ''.join(f'#define {a} {b}\n' for a, b in D.items()) + f'#include "{file}.slang"\n'; m = s.d.load_module_from_source(f'm{abs(hash(key))}', src, f'{HERE}/gen_{abs(hash(key))}.slang'); s.k[key] = s.d.create_compute_pipeline(s.d.link_program([m], [m.entry_point(entry)]))
+            src = '#define APPLE 1\n' * (sys.platform == 'darwin') + ''.join(f'#define {a} {b}\n' for a, b in D.items()) + f'#include "{file}.slang"\n'; m = s.d.load_module_from_source(f'm{abs(hash(key))}', src, f'{HERE}/gen_{abs(hash(key))}.slang'); s.k[key] = s.d.create_compute_pipeline(s.d.link_program([m], [m.entry_point(entry)]))
         return s.k[key]
     def go(s, e, pipe, size, P={}, **v):
         with e.begin_compute_pass() as c:

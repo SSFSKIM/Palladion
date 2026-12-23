@@ -14,6 +14,9 @@ def wall(S, f, tries=5):
 
 
 if __name__ == '__main__':
+    if os.environ.get('DRY'):  # every pipeline made and every command recorded, nothing given to the GPU
+        Study.submit = lambda S, e: e.finish()
+        def wall(S, f, tries=0): e = S.d.create_command_encoder(); f(e); e.finish(); return 0., 0.
     for name in sys.argv[1:] or ['s1_classroom', 's1_classroom@three', 's4_gearbox', 's3_diorama']:
         S = Study(name); S.frame(1.); S.vm = 0; e = S.d.create_command_encoder(); S.view(e); S.rays(e); S.submit(e); S.d.wait_for_idle(); sun = S.S.L[0].sun; print(name, S.nl, 'lamps', S.d.info.adapter_name, 'load', os.getloadavg()[0], flush=True)
         def say(what, f):

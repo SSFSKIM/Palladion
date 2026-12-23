@@ -1,5 +1,8 @@
 // What every kernel of the study shares: the frame, the lamps, the moving geometry, the picture's surfaces.
 #pragma once
+#ifdef APPLE  // Metal has no such mark, and needs none
+#define NonUniformResourceIndex(x) (x)
+#endif
 struct Lamp {               // sun: at = 0, half = tangent of its angular radius, E = illuminance; rectangle: half sizes, E = radiance
     float4 at;              // w: 1 for a sun
     float4 u, v, w;         // w points away from the lamp; u.w, v.w: half sizes; w.w: D, the distance of the reference plane
