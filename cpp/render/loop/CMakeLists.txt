@@ -174,7 +174,7 @@ set_tests_properties(pld_loop_sinks_test PROPERTIES TIMEOUT 300)
 
 # The output kinds (S16): engine.out.rgba8, engine.out.nv12 and engine.out.surface, their kernels in shaders/loop. They
 # read the composite's picture form by name (pld_render_context's header) and link no producer.
-pld_library(pld_loop_outputs SOURCES src/outputs.cpp src/output_blocks.cpp PUBLIC_DEPS pld_graph pld_gpu DEPS pld_loop_shaders pld_render_context)
+pld_library(pld_loop_outputs SOURCES src/outputs.cpp src/output_blocks.cpp PUBLIC_DEPS pld_graph pld_gpu DEPS pld_loop_shaders pld_render_context pld_motion_composite)
 target_compile_options(pld_loop_outputs PRIVATE ${_pld_loop_prefix_map})
 
 # The composite and an output kind in one pass (fused_outputs.h): fused forms over the kinds above and the composite.

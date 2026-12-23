@@ -1,6 +1,6 @@
 #include "palladion/media/assembly.h"
 
-#include "adts.h"
+#include "aac.h"
 #include "loudness.h"
 #include "mapped.h"
 #include "mp4.h"
@@ -225,187 +225,73 @@ bool mix(const std::vector<Stem>& stems, int64_t length, const MixOptions& o, Mi
         out->played.push_back(double(p.count) / kMixRate);
         parts.push_back(p);
     }
-    out->samples.resize(size_t(total) * channels);
+    out->samples.resize(size_t(total) * channels);  // filled below, by the threads that go on with it
     const auto add = [&](bool effects) {
         stretches(size_t(total), [&](size_t first, size_t end) {
+            float* const to = out->samples.data();
+            if (!effects) std::fill(to + first * channels, to + end * channels, 0.0f);
             for (size_t i = 0; i < parts.size(); ++i) {
                 if (stems[i].effect != effects) continue;
                 const Part& p = parts[i];
-                for (int64_t k = std::max<int64_t>(0, int64_t(first) - p.start); k < std::min(p.count, int64_t(end) - p.start); ++k) {
+                const Pcm& from = pcm[i];
+                const int64_t begin = std::max<int64_t>(0, int64_t(first) - p.start), stop = std::min(p.count, int64_t(end) - p.start);
+                const auto play = [&](int64_t a, int64_t b, const auto& gain) {
+                    for (int64_t k = std::max(a, begin); k < std::min(b, stop); ++k)
+                        for (uint32_t c = 0; c < channels; ++c)
+                            to[size_t(p.start + k) * channels + c] += from(size_t(p.from + k), from.channels == 1 ? 0 : c) * float(gain(k));
+                };
+                const int64_t faded = std::min(p.in, p.count), fading = std::max(faded, p.count - p.out);
+                const auto fade = [&](int64_t k) {
                     double g = p.gain;
                     if (k < p.in) g *= (double(k) + 0.5) / double(p.in);
                     if (p.count - k <= p.out) g *= (double(p.count - k) - 0.5) / double(p.out);
-                    for (uint32_t c = 0; c < channels; ++c)
-                        out->samples[size_t(p.start + k) * channels + c] +=
-                            float(pcm[i](size_t(p.from + k), pcm[i].channels == 1 ? 0 : c) * g);
-                }
+                    return g;
+                };
+                play(0, faded, fade);
+                play(faded, fading, [g = float(p.gain)](int64_t) { return g; });
+                play(fading, p.count, fade);
             }
         });
     };
     const double ceiling = std::pow(10, o.truePeakDb / 20);
-    // Scales the samples by `gainDb` and holds their peaks under the ceiling.
-    const auto finish = [&](double gainDb, std::span<const float> peak) {
-        out->limitedDb = 20 * std::log10(limit(out->samples, channels, std::pow(10, gainDb / 20), ceiling, peak));
-    };
-    const auto under = [&](double gainDb, std::span<const float> peak) {
-        return peak.empty() || *std::ranges::max_element(peak) * std::pow(10, gainDb / 20) <= ceiling;
-    };
+    const auto linear = [](double db) { return std::pow(10, db / 20); };
     const bool effects = std::ranges::any_of(stems, &Stem::effect);
     add(false);
-    std::vector<float> dry;
-    if (effects) dry = out->samples;
-    std::vector<float> peak = peaks(out->samples, channels);
-    const double loudness = out->loudnessIn = out->loudness = integrated(out->samples, channels);
+    std::vector<double> energy = energies(out->samples, channels);
+    const double loudness = out->loudnessIn = out->loudness = integrated(energy);
+    std::vector<Cut> cuts;
     if (loudness > -1e8) {
+        auto cutsAt = [&, peak = std::vector<float>(), from = 0.0](double gainDb) mutable {
+            const double under = ceiling / linear(gainDb);
+            // Peaks that matter at a gain somewhat higher, too: the next round's.
+            if (peak.empty() || under < from) peak = peaks(out->samples, channels, from = under / linear(1));
+            return limit(peak, linear(gainDb), ceiling);
+        };
         double gainDb = std::min(o.loudness - loudness, o.mostGainDb);
-        if (under(gainDb, peak)) {
-            if (!effects) finish(gainDb, peak);
-            out->limitedDb = 0;
-            out->loudness = loudness + gainDb;
-        } else {
-            // The limiter takes some of the loudness with the peaks: the gain is raised by what it took, twice at most.
-            if (!effects) dry = out->samples;
-            for (int round = 0;; ++round) {
-                finish(gainDb, peak);
-                out->loudness = integrated(out->samples, channels);
-                const double short_by = o.loudness - out->loudness;
-                if (round == 2 || short_by < 0.1 || gainDb >= o.mostGainDb) break;
-                gainDb = std::min(gainDb + short_by, o.mostGainDb);
-                out->samples = dry;
-            }
+        // The limiter takes some of the loudness with the peaks: the gain is raised by what it took, twice at most.
+        for (int round = 0;; ++round) {
+            cuts = cutsAt(gainDb);
+            std::vector<double> held = energy;
+            cut(held, out->samples, channels, cuts);
+            out->loudness = integrated(held, linear(gainDb));
+            const double short_by = o.loudness - out->loudness;
+            if (cuts.empty() || round == 2 || short_by < 0.1 || gainDb >= o.mostGainDb) break;
+            gainDb = std::min(gainDb + short_by, o.mostGainDb);
         }
         out->gainDb = gainDb;
     }
-    if (effects) {
-        out->samples = std::move(dry);
-        add(true);
-        peak = peaks(out->samples, channels);
-    }
-    if (effects || (loudness < -1e8 && !under(0, peak))) {
+    if (effects) add(true);
+    if (effects || loudness < -1e8) {
         // The effects at the gain of the rest, or what is too short or too faint to have a loudness at none: still no peak
         // over the ceiling.
-        finish(out->gainDb, peak);
-        out->loudness = integrated(out->samples, channels);
+        cuts = limit(peaks(out->samples, channels, ceiling / linear(out->gainDb)), linear(out->gainDb), ceiling);
+        energy = energies(out->samples, channels);
+        cut(energy, out->samples, channels, cuts);
+        out->loudness = integrated(energy, linear(out->gainDb));
     }
+    out->limitedDb = 20 * std::log10(scale(out->samples, channels, linear(out->gainDb), cuts));
     return true;
 }
-
-namespace {
-
-// Encodes interleaved `samples` into `output` with the arguments `codec`.
-bool encodeSamples(std::span<const float> samples, uint32_t channels, std::vector<std::string> codec,
-                   const std::string& output, std::string* error, const std::string& ffmpeg) {
-    std::vector<std::string> args = {"-hide_banner", "-nostats", "-loglevel", "error", "-y", "-xerror",
-                                     "-f", "f32le", "-ar", std::to_string(kMixRate), "-ch_layout",
-                                     channels == 1 ? "mono" : "stereo", "-i", "pipe:0"};
-    // Two channels always: the one-channel form is what some players put on one side only. The one is copied, where
-    // ffmpeg's own up-mix would take 3 dB off it.
-    if (channels == 1) args.insert(args.end(), {"-af", "pan=stereo|c0=c0|c1=c0"});
-    args.insert(args.end(), codec.begin(), codec.end());
-    args.push_back("file:" + output);
-    return feed(ffmpeg, args, {reinterpret_cast<const uint8_t*>(samples.data()), samples.size_bytes()}, error);
-}
-
-// How the AAC encoder is asked. Of its searches the quickest: speech is 40.4 dB over its error, and 41.0 with the slowest.
-const std::vector<std::string> kAac = {"-c:a", "aac", "-aac_nmr_speed", "4", "-b:a", "192k", "-f", "adts"};
-
-// The transform windows of packet i, or -1 when it does not open with a pair of channels sharing one (two channels with
-// windows of their own state the second's deep inside the packet).
-int windows(const Adts& aac, size_t i) {
-    const unsigned a = static_cast<unsigned char>(aac.bytes[aac.at[i] + 7]), b = static_cast<unsigned char>(aac.bytes[aac.at[i] + 8]);
-    if (a >> 5 != 1 || !(a & 1)) return -1;  // channel_pair_element, common_window
-    return int(b >> 4 & 7);                  // window_sequence and window_shape
-}
-
-// ffmpeg's AAC encoder runs at some forty times real time on one core, so a mix is encoded as pieces side by side and
-// their packets joined. Packet k holds the transform of samples (k-1) x 1024 to (k+1) x 1024 and nothing of other
-// packets, so on one grid of 1024 samples the packets of two encodes are interchangeable, given that the windows of the
-// two that meet are those each encode had beside it: the aliasing of their shared half cancels as inside one encode.
-// Neighbouring pieces therefore overlap, and the join is where both chose the same windows; two that have no such place
-// are encoded again as one. The pieces depend on the sound alone, never on the machine. False with no error for a track
-// too short for two.
-constexpr int64_t kPacket = 1024, kPiece = 5 * int64_t(kMixRate) / kPacket, kOverlap = 32, kMostPieces = 32;
-
-struct Piece {
-    int64_t cut = 0;  // the track's packet where it should begin; it is encoded from kOverlap before
-    Adts aac;         // empty until it is encoded
-    int64_t from() const { return cut ? cut - kOverlap : 0; }
-};
-
-// Encodes the pieces that are not encoded yet, side by side.
-bool encodeMissing(const Mix& m, std::vector<Piece>& pieces, const std::string& output, std::string* error,
-                   const std::string& ffmpeg) {
-    const int64_t n = int64_t(m.frames());
-    const auto end = [&](size_t i) { return i + 1 == pieces.size() ? n : std::min(n, (pieces[i + 1].cut + kOverlap) * kPacket); };
-    std::vector<size_t> todo;
-    for (size_t i = 0; i < pieces.size(); ++i)
-        if (pieces[i].aac.at.empty()) todo.push_back(i);
-    // The longest first.
-    std::ranges::stable_sort(todo, std::greater{}, [&](size_t i) { return end(i) - pieces[i].from() * kPacket; });
-    std::vector<std::string> errors(todo.size());
-    soundWork(todo.size(), 16, [&](size_t k) {
-        Piece& p = pieces[todo[k]];
-        const int64_t a = p.from() * kPacket, b = end(todo[k]);
-        const Temporary file(output, ".aac");
-        if (!encodeSamples(std::span(m.samples).subspan(size_t(a) * m.channels, size_t(b - a) * m.channels), m.channels,
-                           kAac, file.path.string(), &errors[k], ffmpeg))
-            return;
-        // Every packet: the joins count on where each one stands, and only the last piece's end is seen again.
-        const int64_t packets = (b - a + kPacket - 1) / kPacket + 1;
-        if (!p.aac.read(file.path.string()) || int64_t(p.aac.frames()) != packets)
-            errors[k] = "ffmpeg wrote " + std::to_string(p.aac.at.empty() ? 0 : p.aac.frames()) +
-                        " packets of a piece of the sound in place of " + std::to_string(packets);
-    });
-    for (const std::string& e : errors)
-        if (!e.empty()) return fail(error, e);
-    return true;
-}
-
-// The track's packet nearest to b's cut from which b's packets can follow a's, or 0. A few packets in from both ends of
-// the overlap: an encoder's choices settle after its start, and look ahead of its end.
-int64_t joinOf(const Piece& a, const Piece& b) {
-    const auto same = [&](int64_t k) {
-        const int w = windows(a.aac, size_t(k - a.from()));
-        return w >= 0 && w == windows(b.aac, size_t(k - b.from()));
-    };
-    for (int64_t d = 0; d < kOverlap - 8; ++d)
-        for (const int64_t k : {b.cut + d, b.cut - d})
-            if (same(k - 1) && same(k)) return k;
-    return 0;
-}
-
-bool encodePieces(const Mix& m, const std::string& output, std::string* error, const std::string& ffmpeg) {
-    const int64_t n = int64_t(m.frames());
-    // Longer ones for a long track: past what the threads share out, each piece only costs a start and an overlap.
-    const int64_t piece = std::max(kPiece, n / kPacket / kMostPieces);
-    // The last is between a half and one and a half as long.
-    std::vector<Piece> pieces(size_t(std::max<int64_t>(1, (n / kPacket + piece / 2) / piece)));
-    if (pieces.size() < 2) return false;
-    for (size_t i = 0; i < pieces.size(); ++i) pieces[i].cut = int64_t(i) * piece;
-    std::vector<int64_t> joins;  // where each piece's packets begin, and the end of the last's
-    for (bool joined = false; !joined;) {
-        if (!encodeMissing(m, pieces, output, error, ffmpeg)) return false;
-        joined = true;
-        joins = {0};
-        for (size_t i = 1; i < pieces.size(); ++i) joins.push_back(joinOf(pieces[i - 1], pieces[i]));
-        for (size_t i = pieces.size(); --i > 0;) {
-            if (joins[i]) continue;
-            pieces[i - 1].aac = {};  // from its own beginning to the end of the one after it
-            pieces.erase(pieces.begin() + std::ptrdiff_t(i));
-            joined = false;
-        }
-    }
-    joins.push_back(pieces.back().from() + int64_t(pieces.back().aac.frames()));
-    std::string joined;
-    for (size_t i = 0; i < pieces.size(); ++i)
-        for (int64_t k = joins[i]; k < joins[i + 1]; ++k) joined += pieces[i].aac.frame(size_t(k - pieces[i].from()));
-    std::ofstream f(output, std::ios::binary | std::ios::trunc);
-    f.write(joined.data(), std::streamsize(joined.size()));
-    f.close();
-    return f || fail(error, "writing " + output + " failed");
-}
-
-}  // namespace
 
 bool decodeSound(const std::string& file, const std::string& wav, std::string* error, const std::string& ffmpeg) {
     const RunResult r = run(ffmpeg, decodeArgs(file, "file:" + wav));
@@ -413,13 +299,22 @@ bool decodeSound(const std::string& file, const std::string& wav, std::string* e
 }
 
 bool encodeSound(const Mix& m, const std::string& output, std::string* error, const std::string& ffmpeg) {
-    if (fs::path(output).extension() == ".mka")
-        return encodeSamples(m.samples, m.channels, {"-c:a", "flac", "-sample_fmt", "s32", "-f", "matroska"}, output,
-                             error, ffmpeg);
-    std::string why;
-    if (encodePieces(m, output, &why, ffmpeg)) return true;
-    if (!why.empty()) return fail(error, why);
-    return encodeSamples(m.samples, m.channels, kAac, output, error, ffmpeg);
+    if (fs::path(output).extension() != ".mka") {
+        std::string track;
+        if (!encodeAacTrack(m.samples, m.channels, &track, nullptr, error)) return false;
+        std::ofstream f(output, std::ios::binary | std::ios::trunc);
+        f.write(track.data(), std::streamsize(track.size()));
+        f.close();
+        return f || fail(error, "writing " + output + " failed");
+    }
+    std::vector<std::string> args = {"-hide_banner", "-nostats", "-loglevel", "error", "-y", "-xerror",
+                                     "-f", "f32le", "-ar", std::to_string(kMixRate), "-ch_layout",
+                                     m.channels == 1 ? "mono" : "stereo", "-i", "pipe:0"};
+    // Two channels always: the one-channel form is what some players put on one side only. The one is copied, where
+    // ffmpeg's own up-mix would take 3 dB off it.
+    if (m.channels == 1) args.insert(args.end(), {"-af", "pan=stereo|c0=c0|c1=c0"});
+    args.insert(args.end(), {"-c:a", "flac", "-sample_fmt", "s32", "-f", "matroska", "file:" + output});
+    return feed(ffmpeg, args, {reinterpret_cast<const uint8_t*>(m.samples.data()), m.samples.size() * sizeof(float)}, error);
 }
 
 bool assemble(const AssemblyRequest& q, std::string* error) {

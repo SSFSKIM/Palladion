@@ -104,14 +104,14 @@ class OneFrame final : public loop::JobSource {
   OneFrame(const cf::RenderInput& in, source::FrameMaker maker)
       : name_(in.name), snapshot_(in.snapshot), resources_(in.resources), maker_(std::move(maker)) {}
   std::shared_ptr<const loop::Described> describe(U, U) override {
-    static const auto no_formulas = std::make_shared<const exprnodes::Package>();
+    static const source::Brought nothing{std::make_shared<const exprnodes::Package>(), nullptr};
     auto made = maker_.make(
         name_, [&](ir::Diagnostics& d) { return scene::describe_snapshot(snapshot_, d); },
         [&](const ir::Hash& id) {
           const auto it = resources_.find(id);
           return it == resources_.end() ? std::span<const std::uint8_t>{} : std::span<const std::uint8_t>(it->second);
         },
-        no_formulas);
+        nothing);
     if (made->plan)
       for (const graph::Root& r : made->plan->roots)
         if (r.kind == graph::RootKind::Ids) ids_ = made->plan->nodes[r.node].ids;

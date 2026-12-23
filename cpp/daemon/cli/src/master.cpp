@@ -409,7 +409,7 @@ struct Sound {
 
 // What the track is made of, and nothing of where it is used: an edit that moves no narration finds it again.
 std::string sound_key(const Plan& plan, const std::string& file, double loudness) {
-  std::string s = "palladion.sound.v4 " + file + " " + number17(loudness) + " " + std::to_string(plan.length);
+  std::string s = "palladion.sound.v5 " + file + " " + number17(loudness) + " " + std::to_string(plan.length);
   for (std::size_t i = 0; i < plan.stems.size(); ++i)
     s += "\n" + plan.digests[i] + " " + std::to_string(plan.stems[i].start) + " " + std::to_string(plan.stems[i].duration) + " " +
          std::to_string(plan.stems[i].fadeOut) + " " + std::to_string(plan.stems[i].from) + " " +

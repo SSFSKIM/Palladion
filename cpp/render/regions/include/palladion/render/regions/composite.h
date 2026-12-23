@@ -38,6 +38,10 @@ constexpr std::uint64_t overlay_pixel_bytes(U width, U height) {
 /// The form as register_composite adds it, for a producer that is registered without the composite.
 graph::Form overlay_tiled_form();
 inline constexpr char kPicture[] = "motion.display-linear.v1";  // RGBA32Float
+// What a package's effect makes of the picture (cpp/render/package), RGBA16Float: whoever reads the picture reads either.
+inline constexpr char kPackagePicture[] = "package.picture.v1";
+/// Its form, for whoever writes or reads it: once in a registry, whichever of them is registered first.
+void add_package_picture(graph::Registry& r);
 inline constexpr char kPicking[] = "motion.picking.v1";         // uint32 Readback
 
 // Only a Tier 0 resolve with the same settings across the shutter may
