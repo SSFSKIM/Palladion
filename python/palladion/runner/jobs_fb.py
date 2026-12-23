@@ -91,8 +91,15 @@ class RenderSettings(object):
             return self._tab.String(o + self._tab.Pos)
         return None
 
+    # RenderSettings
+    def OutputTransform(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
 def RenderSettingsStart(builder):
-    builder.StartObject(7)
+    builder.StartObject(8)
 
 def RenderSettingsAddPreset(builder, preset):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(preset), 0)
@@ -114,6 +121,9 @@ def RenderSettingsAddShutterSteps(builder, shutterSteps):
 
 def RenderSettingsAddLook(builder, look):
     builder.PrependUOffsetTRelativeSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(look), 0)
+
+def RenderSettingsAddOutputTransform(builder, outputTransform):
+    builder.PrependUOffsetTRelativeSlot(7, flatbuffers.number_types.UOffsetTFlags.py_type(outputTransform), 0)
 
 def RenderSettingsEnd(builder):
     return builder.EndObject()

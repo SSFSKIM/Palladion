@@ -200,10 +200,27 @@ std::vector<std::int64_t> beats_of(const schema::ScenePackage& p) {
   return out;
 }
 
+// By the nodes alone: a Surface that states no other domain is in light, and so is a plane in the world that states it.
+bool light_of(const schema::ScenePackage& p) {
+  const auto* nodes = p.composition() ? p.composition()->nodes() : nullptr;
+  if (!nodes) return false;
+  using enum schema::RadiometricDomain;
+  std::vector<schema::RadiometricDomain> domain;  // through the parents, which come first
+  for (const schema::Node* n : *nodes) {
+    const bool inherits = n->domain() == Inherit && n->parent() >= 0 && std::size_t(n->parent()) < domain.size();
+    domain.push_back(inherits ? domain[std::size_t(n->parent())] : n->domain());
+    if (n->kind_type() == schema::NodeKind::Surface ? domain.back() != DisplayReferred
+                                                    : n->embedding() == schema::Embedding::PlanarInWorld && domain.back() == SceneReferred)
+      return true;
+  }
+  return false;
+}
+
 }  // namespace
 
 PackageFacts facts_of(const dl::PackageFrames& package) {
-  const PackageFacts out{package.frame_count(), package.frame_size(), rate_of(package), beats_of(*package.container().package())};
+  const PackageFacts out{package.frame_count(), package.frame_size(), rate_of(package), beats_of(*package.container().package()),
+                         light_of(*package.container().package())};
   const ir::Hash hash = package.container().package_hash;
   Facts& f = facts();
   std::lock_guard lock(f.m);

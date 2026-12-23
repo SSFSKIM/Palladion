@@ -9,11 +9,12 @@
 //   palladion encode <package> [--preset NAME] [--size WxH] [LOOK] [BLUR] [--out FILE] [--sink hardware|readback|nv12]
 //                    [--frames LIST] [--no-cache] [--cache-write]
 //   palladion master <package> [--preset NAME] [--size WxH] [LOOK] [BLUR] [--out FILE] [--sink hardware|readback]
-//                    [--bits 8|10] [--loudness LUFS] [--no-cache] [--cache-write] [--json]
+//                    [--bits 8|10] [--output-transform NAME] [--loudness LUFS] [--no-cache] [--cache-write] [--json]
 //                    [--project DIR] [--package-hash HEX] [--build-id HEX]
 //                    [--chunks DIR ...] [--accept-build HEX ...]
 //   palladion chunks <package> --out DIR [--frame-range A:B] [--preset NAME] [--size WxH] [LOOK] [BLUR]
-//                    [--sink hardware|readback] [--bits 8|10] [--no-cache] [--cache-write] [--package-hash HEX]
+//                    [--sink hardware|readback] [--bits 8|10] [--output-transform NAME] [--no-cache] [--cache-write]
+//                    [--package-hash HEX]
 //   palladion frame  <package> --preset NAME [--size WxH] [LOOK] [BLUR] --frame DESCRIPTOR --png PATH [--no-cache]
 //   palladion keys   <package> --preset NAME [--size WxH] [LOOK] [BLUR] --frames FILE
 //   palladion lint   <package>
@@ -56,6 +57,10 @@
 // for a Mac's present renderer, and every other one 8. What the loop refuses then has the present renderer's pictures of 8
 // bits in a stream of 10. TEN_BITS_REFUSED says why one of 10 became one of 8, and --json's "bits" what it has. Asked for by name, 10 bits
 // are the loop's or fail.
+// --output-transform: what the video's samples are, and its tags with them: sRGB (the default), Rec.709 (gamma 2.4, for
+// whoever is told to deliver that), "Display P3" or PQ (HDR10: graphics white at 203 nits, the peak at 1,000). All but sRGB
+// have 10 bits, come from the hardware sink and are the frame loop's or fail, and PQ of a scene with 3D light is refused
+// until its looks are made. The picture is the same one in each: no colour outside sRGB can be written yet.
 // The frame loop draws master's video, or the present renderer where the loop does not (FRAME_LOOP_REFUSED says why, and
 // --json's "renderer" who drew); $PALLADION_FRAME_PATH=loop or =present names one, and chunks goes by the same rule
 // (ipc/frame_path.h). --cache-write asks for the present one, whose frame cache it fills.
@@ -63,7 +68,7 @@
 // frames A to B - 1 (default: all), so ranges that meet cover every chunk once wherever they are
 // cut, and prints {"chunks", "made", "frames", "drawn", "seconds", "package_hash", "renderer", "bits"}. It keeps no
 // state but DIR: run again, it makes what is missing there. master --chunks DIR joins what workers
-// made, given the same package, preset, size, look, shutter, sink and bits, and encodes only what no DIR has. A chunk of
+// made, given the same package, preset, size, look, shutter, sink, bits and output, and encodes only what no DIR has. A chunk of
 // another backend, shader pack or colour configuration is refused, and one of another engine build
 // unless --accept-build names it, which says that build's shaders are this one's (nothing else tells).
 // frame renders one frame, by its index, to a PNG and prints {"frame", "index", "png",
@@ -119,6 +124,7 @@
 #include "palladion/daemon/cli/client.h"
 #include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/ir/look.h"
+#include "palladion/ir/output_transform.h"
 #include "palladion/daemon/jobs/schema_id.h"
 #include "palladion/daemon/jobs/wire/jobs_generated.h"
 #include "palladion/media/store.h"
@@ -140,10 +146,10 @@ const char* kUsageText =
     "       palladion encode <package> [--preset NAME] [--size WxH] [LOOK] [BLUR] [--out FILE] [--sink hardware|readback|nv12] "
     "[--frames LIST] [--no-cache] [--cache-write]\n"
     "       palladion master <package|film> [--preset NAME] [--size WxH] [LOOK] [BLUR] [--out FILE] [--sink hardware|readback] "
-    "[--bits 8|10] [--loudness LUFS] [--no-cache] [--cache-write] [--json] [--hold] [--project DIR] [--package-hash HEX] [--build-id HEX] "
+    "[--bits 8|10] [--output-transform NAME] [--loudness LUFS] [--no-cache] [--cache-write] [--json] [--hold] [--project DIR] [--package-hash HEX] [--build-id HEX] "
     "[--chunks DIR ...] [--accept-build HEX ...]\n"
     "       palladion chunks <package|film> --out DIR [--frame-range A:B] [--preset NAME] [--size WxH] [LOOK] [BLUR] "
-    "[--sink hardware|readback] [--bits 8|10] [--no-cache] [--cache-write] [--package-hash HEX]\n"
+    "[--sink hardware|readback] [--bits 8|10] [--output-transform NAME] [--no-cache] [--cache-write] [--package-hash HEX]\n"
     "       palladion frame  <package> --preset NAME [--size WxH] [LOOK] [BLUR] --frame DESCRIPTOR --png PATH [--no-cache]\n"
     "       palladion keys   <package> --preset NAME [--size WxH] [LOOK] [BLUR] --frames FILE\n"
     "       palladion lint   <package>\n"
@@ -170,6 +176,7 @@ struct Args {
   bool cache_write = false;  // encode: also write the frame cache (it reads it whenever on)
   std::uint32_t width = 0, height = 0, cells = 12;
   std::uint32_t bits = 0;  // master, chunks; 0: the preset's
+  std::string output_transform;  // master, chunks; empty: sRGB
   std::uint32_t shutter_angle = 0, shutter_steps = 0;  // 0: not given
   bool reuse = true, entity = false, preset_given = false;
   double wait = 10;
@@ -248,6 +255,11 @@ Args parse(int argc, char** argv) {
       if (v != "8" && v != "10") throw Usage("--bits takes 8 or 10, got " + v);
       a.bits = v == "10" ? 10 : 8;
     }
+    else if (s == "--output-transform") {
+      a.output_transform = value();
+      if (!palladion::ir::output_transform_of(a.output_transform))
+        throw Usage("--output-transform takes one of " + std::string(palladion::ir::kOutputTransformNames) + ", got " + a.output_transform);
+    }
     else if (s == "--size") {
       const std::string v = value();
       const auto x = v.find('x');
@@ -314,6 +326,8 @@ Args parse(int argc, char** argv) {
     throw Usage("unknown command " + a.command);
   }
   if (a.bits && a.command != "master" && a.command != "chunks") throw Usage("--bits is for palladion master and chunks");
+  if (!a.output_transform.empty() && a.command != "master" && a.command != "chunks")
+    throw Usage("--output-transform is for palladion master and chunks: every other picture is sRGB");
   if (a.bits == 10 && a.sink != "hardware") throw Usage("--bits 10 is for the hardware sink");
   return a;
 }
@@ -523,6 +537,7 @@ int chunks(cli::Client& c, const Args& a, const fs::path& cache_root) {
   }
   o.preset = a.preset, o.look = a.look, o.sink = a.sink, o.width = a.width, o.height = a.height;
   o.shutter_angle = a.shutter_angle, o.shutter_steps = a.shutter_steps, o.bits = a.bits;
+  o.output_transform = a.output_transform;
   o.cache = a.cache, o.cache_write = a.cache_write;
   if (a.cache) o.store = cache_root / "chunks";
   o.out = fs::absolute(a.out).lexically_normal();
@@ -759,6 +774,7 @@ int main(int argc, char** argv) {
       m.build_id = a.expected_build;
       m.preset = a.preset, m.look = a.look, m.width = a.width, m.height = a.height;
       m.shutter_angle = a.shutter_angle, m.shutter_steps = a.shutter_steps, m.bits = a.bits;
+      m.output_transform = a.output_transform;
       m.sink = a.sink, m.cache = a.cache, m.cache_write = a.cache_write;
       m.loudness = a.loudness, m.json = a.json, m.hold = a.hold;
       m.chunk_dirs = a.chunk_dirs, m.accepted_builds = a.accepted_builds;

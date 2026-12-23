@@ -364,6 +364,7 @@ std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph:
                                  "device's 2D texture limit: each side from 1 to " + std::to_string(most) + " pixels");
       set_shutter(*p.settings, settings_);
       set_look(*p.settings, settings_);
+      set_output(*p.settings, settings_);
     });
   } catch (const std::runtime_error& e) {
     throw LoopRefusal("preset " + named + ": " + e.what());

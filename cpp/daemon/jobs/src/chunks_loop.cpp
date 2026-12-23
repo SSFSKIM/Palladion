@@ -103,7 +103,7 @@ class LoopChunks final : public ChunkPath {
  public:
   explicit LoopChunks(const ChunkAsk& a) : a_(a), by_(a.q, a.job, a.settings, LoopRequest::For::Video), g_(by_.g) {
     m_.format = video_format(a.packages[0].facts.rate, *by_.preset->table.settings, a.job);
-    m_.format.bits = a.bits;
+    m_.format.bits = a.bits, m_.format.output = output_name(a.settings);
     m_.stream = a.sink == "hardware" ? hardware_stream() : readback_stream();
     m_.render_epoch = by_.render_epoch;
     m_.preset_key = by_.preset->key;
@@ -190,7 +190,8 @@ class LoopChunks final : public ChunkPath {
     const auto same = [&](const media::LoopEncoder& e, const media::LoopEncoderOptions& o) {
       const media::VideoFormat& f = e.format();
       return f.width == o.format.width && f.height == o.format.height && f.rate.num == o.format.rate.num &&
-             f.rate.den == o.format.rate.den && f.bits == o.format.bits && e.ring() == o.ring;
+             f.rate.den == o.format.rate.den && f.bits == o.format.bits &&
+             f.output == o.format.output && e.ring() == o.ring;
     };
     bool refused = false;
     for (auto& e : g_.encoders)
