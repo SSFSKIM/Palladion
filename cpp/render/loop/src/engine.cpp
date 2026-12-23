@@ -1341,7 +1341,8 @@ void Engine::dropHolds(AttemptId att, KeptSet kept) {
   if (ended) reapDue();
 }
 
-void Engine::failThrown(JobId job, std::uint32_t pos, const std::string& text) {
+void Engine::failThrown(AttemptId att, JobId job, std::uint32_t pos, const std::string& text) {
+  if (dead(att)) return;
   ++faults_;
   failJob(job, Failure::Instantiation, "position " + std::to_string(pos) + ": " + text);
 }
@@ -2394,7 +2395,7 @@ void Engine::execPool(const Effect& e) {
         } catch (...) {
           ok = false;
           err = thrown("a node's CPU work");
-          failThrown(job, pos, err);  // first, so that the answer below finds its attempt dead and retries nothing
+          failThrown(e.att, job, pos, err);  // first, so that the answer below finds its attempt dead and retries nothing
         }
       } else {
         err = "no instance or frame";
@@ -2466,7 +2467,14 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
   // Returning the lease is the last access to the instance, including
   // worker-local references: a later shared_ptr drop cannot wake a ticket
   // when the store still owns the generation.
-  const gpu::RoomTicket ticket = buildInstance(e, retry, d);
+  gpu::RoomTicket ticket;
+  try {
+    ticket = buildInstance(e, retry, d);
+  } catch (...) {
+    if (!dead(e.att)) ++faults_;
+    d.units.clear();
+    d.text = "position " + std::to_string(e.pos) + ": " + thrown("a node");
+  }
   if (ticket) registerPlacement(e.req, ticket, true);
   post(d);
   if (productProbe_) productProbe_->posted(d);
@@ -3007,8 +3015,17 @@ void Engine::doRecord(const Effect& e) {
   std::string err;
   const bool bound = rec->state() != gpu::RecordingState::Refused;
   bool ok = bound;
+  bool threw = false;
   if (ok) {
-    ok = graph::record(*inst, e.unit, *rec, dev_, ctx, &err);
+    try {
+      ok = graph::record(*inst, e.unit, *rec, dev_, ctx, &err);
+    } catch (...) {
+      ok = false, threw = true;
+      err = thrown("a node's recording");
+      failThrown(e.att, t->job, t->pos, err);  // first: its attempt is dead when Recorded comes
+    }
+    // Half made, and nobody else drops it: its onDone answers for it.
+    if (!ok && rec->state() != gpu::RecordingState::Refused) rec->drop();
   } else {
     err = rec->refusal();
   }
@@ -3027,7 +3044,9 @@ void Engine::doRecord(const Effect& e) {
     const gpu::Refusal why = rec->refused();
     r.text = err.empty() ? rec->refusal() : err;
     r.passOpen = bound && rec->refusalKind() == gpu::RefusalKind::Physical;
-    if (dev_.errorCount() != before) {
+    if (threw) {
+      r.refusal = Refusal::BindNever;
+    } else if (dev_.errorCount() != before) {
       r.refusal = Refusal::Counted;
     } else if (why.waits()) {
       r.obstacle = obstacle(why.obstacle());
@@ -3230,14 +3249,25 @@ void Engine::execStream(StreamRt& s, const Effect& e) {
       Event d;
       d.kind = Event::Kind::DrainAnswer;
       d.req = e.req;
-      d.flag = s.sink && s.sink->drain();
+      try {
+        d.flag = s.sink && s.sink->drain();
+      } catch (...) {
+        failJob(s.job, Failure::Sink, thrown("the sink"));
+      }
       post(d);
       return;
     }
     case Effect::Kind::Finish: {
       if (s.sink) {
-        const std::uint32_t put = s.sink->finish();
-        if (std::string why = s.sink->failure(); !why.empty())
+        std::uint32_t put = 0;
+        std::string why;
+        try {
+          put = s.sink->finish();
+          why = s.sink->failure();
+        } catch (...) {
+          why = thrown("the sink");
+        }
+        if (!why.empty())
           failJob(s.job, Failure::Sink, why);
         else if (put != s.given && !stopped(s.job))
           failJob(s.job, Failure::Sink,
@@ -3329,6 +3359,7 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
     dropHolds(e.att, std::move(kept));
     return;
   }
+  std::string threw;
   if (s.sink) {
     // The output: of the latest round (and unit) that wrote it. The holds go when the sink's commit returns.
     const Held* output = nullptr;
@@ -3349,17 +3380,21 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
       held->h = output->hold.get();
       o.bytes = std::move(held);
     }
-    if (s.sink->ring() || s.sink->takesCounts()) {
-      o.position = s.given;
-      o.count = frames;
-      s.given += frames;
-      s.sink->commit(o);
-    } else {
-      // The run's frames one by one. The attempt's check stands for all of them; a stop or a failed write ends them.
-      for (std::uint32_t k = 0; k < frames && (!k || (s.sink->failure().empty() && !stopped(e.job))); ++k) {
-        o.position = s.given++;
+    try {
+      if (s.sink->ring() || s.sink->takesCounts()) {
+        o.position = s.given;
+        o.count = frames;
+        s.given += frames;
         s.sink->commit(o);
+      } else {
+        // The run's frames one by one. The attempt's check stands for all of them; a stop or a failed write ends them.
+        for (std::uint32_t k = 0; k < frames && (!k || (s.sink->failure().empty() && !stopped(e.job))); ++k) {
+          o.position = s.given++;
+          s.sink->commit(o);
+        }
       }
+    } catch (...) {
+      threw = thrown("the sink");
     }
     o.bytes.reset();
   }
@@ -3367,7 +3402,7 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
   if (s.sink) {
     // A failed I/O: the position is committed and never delivered; the job fails by name and nothing later of it is
     // committed (S7's sinks).
-    if (std::string why = s.sink->failure(); !why.empty()) {
+    if (std::string why = threw.empty() ? s.sink->failure() : threw; !why.empty()) {
       failJob(e.job, Failure::Sink, why);
       return;
     }

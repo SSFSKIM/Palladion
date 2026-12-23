@@ -116,8 +116,9 @@ class JobSource {
   // An exception it throws, or a null return, is a refusal of the position (Described::refusal).
   virtual std::shared_ptr<const Described> describe(std::uint32_t stream, std::uint32_t pos) = 0;
   // How many equal frames in a row the position stands for: it is described and drawn once, and put out that many times.
-  // The same answer for the whole job, from any thread. Only a proof that nothing drawn changes over the whole of them
-  // (scene::OpenedScene::runs), or an equal key at every one of them, makes a run, never equal keys at its ends alone.
+  // The same answer for the whole job, from any thread, and it throws nothing. Only a proof that nothing drawn changes
+  // over the whole of them (scene::OpenedScene::runs), or an equal key at every one of them, makes a run, never equal
+  // keys at its ends alone.
   virtual std::uint32_t frames(std::uint32_t stream, std::uint32_t pos) const {
     (void)stream, (void)pos;
     return 1;
@@ -424,8 +425,9 @@ class Engine {
   // A job's failure by name from outside the core (a sink's failed I/O, a refused description): no later commit check of
   // it passes.
   void failJob(JobId job, Failure f, const std::string& text);
-  // ... because a node's own code threw, which is a fault (faults).
-  void failThrown(JobId job, std::uint32_t pos, const std::string& text);
+  // ... because a node's own code threw, which is a fault (faults). Of an attempt already dead it is neither: the
+  // attempt's answer is dropped, and the job goes on with what replaced it.
+  void failThrown(AttemptId att, JobId job, std::uint32_t pos, const std::string& text);
   bool dead(AttemptId att) const;
   bool stopped(JobId job);  // its commits are refused from now on
   Key keyOf(const ir::Hash& h);

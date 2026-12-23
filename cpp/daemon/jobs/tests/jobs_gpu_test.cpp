@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <atomic>
 #include <cstdlib>
 #include <fstream>
 #include <map>
@@ -12,7 +13,10 @@
 #include <flatbuffers/flatbuffers.h>
 
 #include "jobs_fixture.h"
+#include "loop_seam.h"
+#include "palladion/render/loop/outputs.h"
 #include "palladion/rhi/rhi.h"
+#include "render_job.h"
 #include "tier1_package.h"
 
 namespace {
@@ -62,6 +66,68 @@ TEST(JobsGpu, AnInterruptedRenderLeavesNoManifest) {
   fs::remove_all(out / "frames" / "000003.rgba");
   ASSERT_TRUE(render()->outcome()->ok());
   EXPECT_TRUE(fs::exists(out / "frames.json"));
+}
+
+// The frame loop's own daemon, whose code for a node throws while it prepares a frame: that request ends by name, and the
+// same process draws the next one. Run alone, by pld_daemon_jobs_loop_fault_test.
+TEST(JobsGpu, ANodeThatThrowsEndsItsRequestAlone) {
+  namespace graph = palladion::graph;
+  const char* path = std::getenv("PALLADION_FRAME_PATH");
+  if (!path || std::string(path) != "loop") GTEST_SKIP();
+  static std::atomic<bool> bad{false};
+  palladion::daemon::jobs::detail::loop_parts_edit() = [](palladion::render::source::Parts& parts) {
+    parts.outputs = [](graph::Registry& r) {
+      namespace loop = palladion::render::loop;
+      loop::register_output_forms(r);
+      graph::Implementation out = loop::output_implementation_of(graph::OutputKind::Rgba8);
+      out.id = "test.thrower";
+      out.exec.plan = [inner = out.exec.plan](std::span<const graph::NodeShape> s, const graph::PlanContext& c) {
+        graph::Fragment f = inner(s, c);
+        f.cpu = true;
+        return f;
+      };
+      out.exec.cpu = [](const graph::CpuContext&) {
+        if (bad) throw std::runtime_error("the node gave up");
+      };
+      std::string why;
+      if (!r.add_implementation(out, &why)) throw std::logic_error(why);
+      for (const auto cls : out.classes)
+        if (!r.prefer(out.kind, cls, {out.id}, &why)) throw std::logic_error(why);
+    };
+  };
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "scene.pldn";
+  const std::string hash = write_package(pkg, sliding_square(6));
+  const auto render = [&](const char* name) {
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateRenderRequestDirect(b, schema_id(), pkg.c_str(), size(b, 64, 36), (daemon.dir / name).c_str(), nullptr,
+                                          true, false, hash.c_str()));
+    const auto* r = daemon.call<W::RenderReply>("render", b);
+    EXPECT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+    EXPECT_EQ(r->backend_errors(), 0u);
+    std::ifstream f(daemon.dir / name / "frames" / "000003.rgba", std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(f), {});
+  };
+  std::string before;
+  try {
+    before = render("before");
+  } catch (const palladion::daemon::jobs::detail::LoopRefusal& e) {  // the loop's device, which is not have_device()'s
+    const char* v = std::getenv("PALLADION_REQUIRE_GPU");
+    if (v && std::string(v) == "1") FAIL() << e.what();
+    GTEST_SKIP() << e.what();
+  }
+  EXPECT_EQ(before.size(), 64u * 36 * 4);
+  bad = true;
+  expect_refused([&] {
+    try {
+      render("bad");
+    } catch (const palladion::daemon::jobs::detail::LoopRefusal& e) {
+      ADD_FAILURE() << "a fault, and not a refusal that the present renderer may draw over: " << e.what();
+    }
+  }, "the node gave up");
+  EXPECT_FALSE(fs::exists(daemon.dir / "bad" / "frames.json"));
+  bad = false;
+  EXPECT_EQ(render("after"), before);
 }
 
 TEST(JobsGpu, ASheetOfANarrowPortraitIsRefused) {

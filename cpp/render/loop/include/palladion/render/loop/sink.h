@@ -27,7 +27,9 @@
 //   6. It never sees a frame after its job's stop: the loop's commit check refuses a position, and the loop reads the
 //      stop again before each later frame of a run. A run given with its count is one commit, whole.
 //   7. A failed I/O fails the stream by name: failure() says why from then (empty while it holds), and the loop stops
-//      the job with that text (Failure::Sink). The position whose I/O failed is committed and never delivered.
+//      the job with that text (Failure::Sink). The position whose I/O failed is committed and never delivered. What
+//      commit, drain or finish throws ends the job the same way. The other calls and the destructor throw nothing: they
+//      run on the loop's own threads, the destructor also after a finish that threw.
 //
 // A bytes sink receives the readback hold (Recording::holdReadback, R1) the loop took in the hook of the segment holding
 // the output root's last write (S2), as `Output::bytes`; the hold is dropped once commit returns (or, for a position
