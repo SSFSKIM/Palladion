@@ -1,6 +1,7 @@
 // C12 N4: the per-frame data and executable for engine.composite. No cached image or
 // previous frame participates. Set InstanceContext::frame to this frame's CompositeFrame.
 #pragma once
+#include "palladion/ir/output_transform.h"
 #include "palladion/render/regions/regions.h"
 
 namespace palladion::graph { struct Form; class Registry; }
@@ -57,6 +58,7 @@ class CompositeFrame {
   U height() const { return height_; }
   U steps() const { return steps_; }
   U view() const { return view_; }
+  ir::OutputTransform output() const { return output_; }  // the video's, which the output kinds alone read
   bool single_run() const { return single_run_; }
   bool local() const { return !tiles_.empty(); }
   U active() const { return active_; }
@@ -70,6 +72,7 @@ class CompositeFrame {
 
  private:
   U width_, height_, steps_, view_, active_ = 0;
+  ir::OutputTransform output_ = ir::OutputTransform::Srgb;
   bool single_run_ = false;
   Rect middle_{};
   std::vector<U> tiles_;  // one-based run slots by tile, then compact tile indices

@@ -9,6 +9,8 @@
 //   csPack10   engine.out.surface10's linear form: 10-bit samples in 16 bits, laid out like csPack32's.
 //   csPlanes   engine.out.surface: the same NV12 into an encoder surface's two planes (R8 luma, RG8 CbCr at half size).
 //   csPlanes10 engine.out.surface10: 10-bit samples at the top of 16 bits in two such planes (R16, RG16).
+//   csPackWide, csPlanesWide
+//              the last two for the outputs beside sRGB, by what `output` says of the one asked for.
 // The arithmetic is the present path's, with every rounding pinned so that each byte equals the CPU reference's on every
 // device (the coordinator's gate, 2026-12-22: exact equality, both GPUs): writeFinal's code (shaders/frame/
 // composite_common.slang: floor(srgbEncode(saturate(lin)) * 255 + 0.5)), decided by thresholds rather than pow; then
@@ -37,6 +39,13 @@ struct Stored : IPicture {
     float3 linearAt(uint2 xy) { return picture.Load(int3(int2(xy), 0)).rgb; }
     float3 valueAt(uint2 xy) { return finalValue(linearAt(xy)); }
     float3 encodedAt(uint2 xy) { return encodedValue(linearAt(xy)); }
+};
+struct StoredWide : IPicture {
+    DescriptorHandle<Texture2D<float4>> picture;
+    OutputBlock output;
+    float3 linearAt(uint2 xy) { return picture.Load(int3(int2(xy), 0)).rgb; }
+    float3 valueAt(uint2 xy) { return float3(0); }  // no conversion to 10 bits asks for it
+    float3 encodedAt(uint2 xy) { return outputValue(output, linearAt(xy)); }
 };
 
 // ---- RGBA8 into Readback memory -----------------------------------------------------------------------------------
@@ -80,7 +89,8 @@ struct Nv12Push {
     uint pairs;
     uint pitch;      // csPack32: the bytes from one row to the next, a multiple of 4 (csNv12's rows are `width` apart)
     uint pad1;
-    uint2* cells;    // csPack32, csPack10: a linear plane's cells (row_cells.slang), or null
+    uint2* cells;    // of a linear plane (row_cells.slang), or null
+    float* output;   // csPackWide: the output's block
     DescriptorHandle<Texture2D<float4>> picture;
 };
 [[vk::push_constant]] ConstantBuffer<Nv12Push> gNv12;
@@ -131,6 +141,24 @@ void csPack10(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, uint thre
     closeCell(gNv12.cells, part, thread, cellOf(group.xy));
 }
 
+// csPack10 for the outputs beside sRGB.
+[shader("compute")]
+[numthreads(32, 2, 1)]
+void csPackWide(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, uint thread : SV_GroupIndex) {
+    uint2 part = uint2(0u);
+    if (blockInside(t.xy, 7u)) {
+        const uint stride = gNv12.pitch / 4u, pair = gNv12.pair0 + t.y;
+        const uint2 source = uint2(gNv12.srcWidth, gNv12.srcHeight);
+        const OutputBlock output = { gNv12.output, 0u };
+        const StoredWide picture = { gNv12.picture, output };
+        uint2 words[3];
+        if (sitedTopLeft(output)) p010Sited(picture, source, gNv12.rows, gNv12.bytes, stride, gNv12.height * stride, pair, t.x, words);
+        else p010Block(picture, source, gNv12.rows, gNv12.bytes, stride, gNv12.height * stride, pair, t.x, words);
+        part = cellPart10(uint2(t.x, pair), words);
+    }
+    closeCell(gNv12.cells, part, thread, cellOf(group.xy));
+}
+
 // ---- NV12 into an encoder surface's planes ------------------------------------------------------------------------
 
 struct PlanesPush {
@@ -143,6 +171,7 @@ struct PlanesPush {
     uint pairs;
     uint pad0;
     uint pad1;
+    float* output;   // csPlanesWide: the output's block
     DescriptorHandle<Texture2D<float4>> picture;
     DescriptorHandle<RWTexture2D<float>> luma;     // R8Unorm (csPlanes10: R16Unorm), the even extent
     DescriptorHandle<RWTexture2D<float2>> chroma;  // RG8Unorm (csPlanes10: RG16Unorm), Cb and Cr, half of it
@@ -168,4 +197,16 @@ void csPlanes10(uint3 t : SV_DispatchThreadID) {
     const Stored picture = { gPlanes.picture };
     planes10Block(picture, uint2(gPlanes.srcWidth, gPlanes.srcHeight), gPlanes.rows, gPlanes.luma, gPlanes.chroma,
                   uint2(t.x, gPlanes.pair0 + t.y));
+}
+
+// csPlanes10 for the outputs beside sRGB.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csPlanesWide(uint3 t : SV_DispatchThreadID) {
+    if (t.y >= gPlanes.pairs || t.x * 2u >= gPlanes.width) return;
+    const uint2 source = uint2(gPlanes.srcWidth, gPlanes.srcHeight), block = uint2(t.x, gPlanes.pair0 + t.y);
+    const OutputBlock output = { gPlanes.output, 0u };
+    const StoredWide picture = { gPlanes.picture, output };
+    if (sitedTopLeft(output)) planes10Sited(picture, source, gPlanes.rows, gPlanes.luma, gPlanes.chroma, block);
+    else planes10Block(picture, source, gPlanes.rows, gPlanes.luma, gPlanes.chroma, block);
 }

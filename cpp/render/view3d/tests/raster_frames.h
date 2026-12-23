@@ -104,15 +104,16 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
     EXPECT_TRUE(r.add_implementation(i, &why)) << why;
     for (auto cls : i.classes) EXPECT_TRUE(r.prefer(i.kind, cls, {i.id}, &why)) << why;
   };
-  const auto surface = [&](OutputKind k) { return one_plane ? loop::test::linear_check(k) : loop::test::planes_check(k); };
+  const auto surface = [&](OutputKind k, bool wide = false) { return one_plane ? loop::test::linear_check(k, wide) : loop::test::planes_check(k, wide); };
   add(loop::output_implementation_of(OutputKind::Rgba8));
   add(loop::output_implementation_of(OutputKind::Nv12));
   add(surface(OutputKind::Surface));
   add(surface(OutputKind::Surface10));
+  EXPECT_TRUE(r.add_implementation(surface(OutputKind::Surface10, true), &why)) << why;  // preset_of names it
   for (FusedOutput o : loop::kFusedOutputs) {
     if (one_plane ? planar(o) : linear(o)) continue;
     const auto form = [&](FusedForm f, U link, U passes) {  // before the capture
-      if (planar(o) || linear(o)) f.chain.back().group = surface(kind_of(o)).id;
+      if (planar(o) || linear(o)) f.chain.back().group = surface(kind_of(o), wide(o)).id;
       if (planar(o)) f.exec = loop::test::captured(std::move(f.exec), f.id, bits_of(o), link, passes);
       EXPECT_TRUE(r.add_fused(std::move(f), &why)) << why;
     };
@@ -259,11 +260,17 @@ struct Ask {
   bool fused = true;  // off: every link by itself
   bool ids = false;
   bool two_views = false;  // a moving shutter by engine.shutter (shutter.h)
-  const char* transform = "AgX";
+  const char* transform = "AgX", *output = "sRGB";
   std::vector<std::pair<std::string, A>> pools;  // of the views' lists, by the capacity's name
   const char* shutter = "shutter.lookup";  // the member of engine.shutter that the preset names
   std::function<Answer(const ProductRequest&)> store = [](const ProductRequest&) { return Answer::Keep; };
 };
+
+/// The outputs a form is for.
+inline std::vector<const char*> outputs_of(FusedOutput o) {
+  if (loop::wide(o)) return {"Rec.709", "Display P3", "PQ"};
+  return {"sRGB"};
+}
 
 /// Holds everything an instance points into.
 struct Frame {
@@ -299,6 +306,12 @@ inline void preset_of(const gpu::Device& d, const RegistrySnapshot& reg, const A
   p->settings->shutter_steps = ask.steps;
   p->settings->samples_3d = 4;
   p->settings->view_transform = ask.transform;
+  p->settings->output_transform = ask.output;
+  if (ask.output != std::string("sRGB"))
+    for (auto& line : p->class_preferences)
+      if (line->node == "engine.out.surface10")
+        for (const char* id : {"check.out.surface10.wide", "check.out.surface10-linear.wide"})
+          if (reg.implementation(line->node, id)) line->implementations = {id};
   const auto tune = [&](const char* name, A value) {
     std::erase_if(p->tuning->entries, [&](const auto& e) { return e->name == name; });
     auto t = std::make_unique<schema::TuningEntryT>();

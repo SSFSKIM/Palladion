@@ -39,12 +39,20 @@ TEST_P(RasterOutputs, AnOpaqueFrameOfOneStepIsOneWork) {
   for (FusedOutput o : loop::kFusedOutputs) {
     if (!runs(o)) continue;
     SCOPED_TRACE(loop::name(o));
-    EXPECT_EQ(ran({}, {.form = o}), (Ran{raster(o)}));
-    EXPECT_EQ(ran({.overlay = true}, {.form = o}), (Ran{raster(o), kOverlay}));
-    EXPECT_EQ(ran({.empty = true}, {.form = o}), (Ran{raster(o)}));
-    EXPECT_EQ(ran({.formula = true}, {.form = o}), (Ran{exprnodes::kTapeImplementation, exprnodes::kTapeImplementation, raster(o)}));
-    EXPECT_EQ(ran({}, {.form = o, .width = 1366, .height = 11, .dispatch_ns = 20'000}), (Ran{raster(o)}));
+    const char* const output = outputs_of(o).front();
+    EXPECT_EQ(ran({}, {.form = o, .output = output}), (Ran{raster(o)}));
+    EXPECT_EQ(ran({.overlay = true}, {.form = o, .output = output}), (Ran{raster(o), kOverlay}));
+    EXPECT_EQ(ran({.empty = true}, {.form = o, .output = output}), (Ran{raster(o)}));
+    EXPECT_EQ(ran({.formula = true}, {.form = o, .output = output}), (Ran{exprnodes::kTapeImplementation, exprnodes::kTapeImplementation, raster(o)}));
+    EXPECT_EQ(ran({}, {.form = o, .width = 1366, .height = 11, .dispatch_ns = 20'000, .output = output}), (Ran{raster(o)}));
   }
+}
+
+// A group that shades its own square has no pixel before it, and PQ's chroma reads one.
+TEST_P(RasterOutputs, PqsLinearPlaneOfAShadedViewIsTheChains) {
+  EXPECT_EQ(ran({}, {.form = FusedOutput::PlanesWide, .output = "PQ"}), (Ran{raster(FusedOutput::PlanesWide)}));
+  if (runs(FusedOutput::LinearWide))
+    EXPECT_EQ(ran({}, {.form = FusedOutput::LinearWide, .output = "PQ"}), (Ran{view() + ".opaque", loop::name(FusedOutput::LinearWide)}));
 }
 
 TEST_P(RasterOutputs, ItHoldsLessAndDrawsTheSameTriangles) {

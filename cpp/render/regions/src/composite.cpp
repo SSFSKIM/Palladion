@@ -533,8 +533,8 @@ Sizes sizes(const SizeContext& c) {
 
 Address table_bytes(const CompositeFrame& f) { return 16 + (f.view() >= 2 ? kOcio.table_floats * sizeof(float) : 0); }
 
-void upload(const CpuContext& c, U slot) {
-  const Address bytes = upload_tables(*c.nodes[0], c.stream[slot].first(c.sizes.slots[slot]));
+void upload(const CpuContext& c, U slot, Address spare) {
+  const Address bytes = upload_tables(*c.nodes[0], c.stream[slot].first(c.sizes.slots[slot] - spare));
   if (auto* counts = CounterScope::current()) counts->composite_stream_bytes += bytes;
 }
 
@@ -588,6 +588,11 @@ CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::P
   if (shown == "test:reinhard-w4") view_ = 1;
   for (std::size_t i = 0; i < kOcio.count; ++i)
     if (shown == kOcio.views[i].name) view_ = kOcio.views[i].shader_id;
+  if (!s.output_transform.empty()) {
+    const auto output = ir::output_transform_of(s.output_transform);
+    if (!output) throw std::invalid_argument("no output transform \"" + s.output_transform + "\"");
+    output_ = *output;
+  }
   if (view_ > 0xff || steps_ > 0xffff) throw std::invalid_argument("view index or shutter steps exceed the composite push field");
   if (!view_ && d.scene3) {
     const auto scene_draw = [](const scene::Draw3& draw) {

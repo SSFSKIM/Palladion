@@ -69,8 +69,10 @@ void producer(Registry& r, const char* kind, const char* form, const char* entry
   for (auto cls : i.classes) ASSERT_TRUE(r.prefer(i.kind, cls, {i.id}, &why)) << why;
 }
 
-// With the surface kinds' two planes, or the linear ones; the overlay as motion.overlay.v1, or as v2.
-std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool tiled) {
+// With the surface kinds' two planes, or the linear ones, and engine.out.surface10 as `form` has it; the overlay as
+// motion.overlay.v1, or as v2.
+std::shared_ptr<const RegistrySnapshot> registry(FusedOutput form, bool tiled) {
+  const bool one_plane = linear(form);
   Registry r;
   register_today_kinds(r);
   register_engine_forms(r);
@@ -86,14 +88,17 @@ std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool tiled) {
   };
   add(output_implementation_of(OutputKind::Rgba8));
   add(output_implementation_of(OutputKind::Nv12));
-  for (OutputKind k : {OutputKind::Surface, OutputKind::Surface10}) add(one_plane ? linear_check(k) : planes_check(k));
+  const auto surface = [&](OutputKind k) {
+    const bool beside = k == OutputKind::Surface10 && wide(form);
+    return one_plane ? linear_check(k, beside) : planes_check(k, beside);
+  };
+  for (OutputKind k : {OutputKind::Surface, OutputKind::Surface10}) add(surface(k));
   for (FusedOutput o : kFusedOutputs) {
-    if (one_plane ? planar(o) : linear(o)) continue;
+    if ((one_plane ? planar(o) : linear(o)) || (bits_of(o) == 10 && wide(o) != wide(form))) continue;
     FusedForm f = fused_output(o);
     f.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
     if (planar(o)) f.exec = captured(std::move(f.exec), f.id, bits_of(o), 1);
-    if (linear(o)) f.chain.back().group = linear_check(kind_of(o)).id;
-    if (planar(o)) f.chain.back().group = planes_check(kind_of(o)).id;
+    if (linear(o) || planar(o)) f.chain.back().group = surface(kind_of(o)).id;
     EXPECT_TRUE(r.add_fused(std::move(f), &why)) << why;
   }
   producer(r, "engine.view3d", kY10, "csView", [](RecordContext& c, gpu::PassEncoder* e) {
@@ -121,6 +126,7 @@ std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool tiled) {
 struct Inputs {
   bool view, overlay;
   const char* transform;
+  const char* output = "sRGB";
 };
 
 std::shared_ptr<const scene::FrameDescription> describe(const Inputs& in, U width, U height) {
@@ -150,6 +156,7 @@ void frame(gpu::Device& dev, const std::shared_ptr<const RegistrySnapshot>& reg,
   p->settings->output_height = height;
   p->settings->shutter_steps = 1;
   p->settings->view_transform = in.transform;
+  p->settings->output_transform = in.output;
   const auto tune = [&](const char* name, A value) {
     std::erase_if(p->tuning->entries, [&](const auto& e) { return e->name == name; });
     auto t = std::make_unique<schema::TuningEntryT>();
@@ -241,14 +248,17 @@ TEST(FusedOutputsGpu, EveryFormWritesTheChainsBytes) {
   constexpr Inputs inputs[] = {{true, true, "AgX"}, {true, false, "AgX"}, {false, true, "AgX"}, {false, false, "AgX"},
                                {true, true, "test:reinhard-w4"}};
   for (FusedOutput form : kFusedOutputs) {
-    const auto reg = registry(linear(form), false), tiled = registry(linear(form), true);
+    const auto reg = registry(form, false), tiled = registry(form, true);
     std::string why;
     const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why), tiled_pl = Pipelines::warm(*tiled, *dev, nullptr, &why);
     ASSERT_TRUE(pl && tiled_pl) << why;
-    for (const Inputs& in : inputs)
+    std::vector<const char*> outputs{"sRGB"};
+    if (wide(form)) outputs = {"Rec.709", "Display P3", "PQ"};
+    for (const char* output : outputs) for (Inputs in : inputs)
       for (const auto& [width, height] : extents)
         for (A ns : {0, 20'000}) {
-          SCOPED_TRACE(std::string(name(form)) + (in.view ? " view" : "") + (in.overlay ? " overlay " : " ") + in.transform + " " +
+          in.output = output;
+          SCOPED_TRACE(std::string(name(form)) + " " + output + (in.view ? " view" : "") + (in.overlay ? " overlay " : " ") + in.transform + " " +
                        std::to_string(width) + "x" + std::to_string(height) + " dispatch_ns " + std::to_string(ns));
           std::vector<std::uint8_t> chain, fused;
           U chunks = 0;
