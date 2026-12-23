@@ -230,7 +230,9 @@ struct World {
              std::shared_ptr<const exprnodes::Package> formulas) {
     times.clear(), reports.clear(), seen.clear();
     ASSERT_TRUE(casts(*desc));
-    const auto casters = rays::Scenes::of(desc, settings->shutter_steps).all();
+    rays::Casters::Choice choice;
+    choice.bytes = [&](const ir::Hash& mesh) { return resources(mesh).size(); };
+    const auto casters = rays::Scenes::of(desc, settings->shutter_steps, choice).all();
     ASSERT_FALSE(casters.empty());
     GraphBuilder b(*registry);
     std::vector<Input> products;

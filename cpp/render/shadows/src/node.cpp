@@ -133,6 +133,8 @@ Asked asked_of(const scene::Scene3& s, const Node& n) {
   return a;
 }
 
+constexpr float kClear = .8f;     // glass that lets by this much or more is asked apart
+constexpr U kGlassRays = 4;       // by a surface that asks for itself
 bool some_glass(const Node& n) { return n.params[kThrough].hash != ir::Hash{}; }
 A values_room(const Node& n, const scene::Scene3& s) { return sizeof(Frame) + (some_glass(n) ? s.draws.size() * 4 : 0); }
 
@@ -163,7 +165,6 @@ A upload(const CpuContext& c, const Rays& rays, std::size_t scenes, U own) {
   put_lamps(d, a, f);
   put_points(rays.shared, f);
   f.rays = rays.shared, f.own = rays.own;
-  if (const char* apart = std::getenv("APART")) f.apart = U(std::atoi(apart));
   f.solid = scenes == 2 || !some_glass(n);
   put_glass(regions::FrameContext::from(c.frame).producers.rays.get(), f);
   f.room = U(c.sizes.output_bytes[0][kRest] / 4);
@@ -171,6 +172,10 @@ A upload(const CpuContext& c, const Rays& rays, std::size_t scenes, U own) {
   std::memcpy(c.stream[0].data(), &f, sizeof f);
   if (some_glass(n)) {
     const auto through = lets_through(*d.scene3);
+    // Clear glass takes little, and what it takes changes slowly over a lamp: a few rays tell it. Asked apart, a sheet that
+    // takes most of the light would leave the picture half as far off again (perf/tools/shadows), and gain a tenth.
+    if (std::ranges::all_of(through, [](float v) { return v >= kClear; })) f.apart = kGlassRays;
+    std::memcpy(c.stream[0].data(), &f, sizeof f);
     std::memcpy(c.stream[0].data() + sizeof f, through.data(), through.size() * 4);
   }
   return values_room(n, *d.scene3);
