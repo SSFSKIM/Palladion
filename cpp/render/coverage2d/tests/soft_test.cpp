@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <random>
 
 #include "palladion/render/coverage2d/soft.h"
 #include "palladion/scene/pictures.h"
@@ -185,6 +186,52 @@ TEST(Soft, AStrokeIsBentWithItsPicture) {
   double across = 0;
   for (int x = 0; x < 64; ++x) across += pixel(got, 64, x, 32)[3];
   EXPECT_NEAR(across, 6, .02);
+}
+
+TEST(Soft, APassIsTheMeanByItsWeights) {
+  std::mt19937 rng(7);
+  const auto upto = [&](uint32_t n) { return uint32_t(rng() % (n + 1)); };
+  for (int round = 0; round < 60; ++round) {
+    Cells from;
+    from.width = 1 + upto(150), from.height = 1 + upto(40), from.colour = round & 1;
+    from.words.resize(size_t(from.pitch()) * from.height);
+    const auto channel = [](auto& cells, int64_t x, int64_t y, int k) -> auto& {
+      auto* halves = reinterpret_cast<std::conditional_t<std::is_const_v<std::remove_reference_t<decltype(cells)>>, const uint16_t, uint16_t>*>(cells.words.data());
+      return halves[size_t(y) * cells.pitch() * 2 + size_t(cells.colour ? 4 * x + k : x)];
+    };
+    const int channels = from.colour ? 4 : 1;
+    const uint32_t empty = upto(3);  // of four rows
+    for (uint32_t y = 0; y < from.height; ++y)
+      for (uint32_t x = upto(3) < empty ? from.width : upto(9); x < from.width; ++x)
+        for (int k = 0; k < channels; ++k) channel(from, x, y, k) = uint16_t(upto(4) ? rng() : 65535);
+    const auto pass = [&] {
+      std::vector<Tap> taps;
+      uint32_t rest = 65536;
+      for (uint32_t k = 0, n = upto(24); k < n; ++k) {
+        taps.push_back({int32_t(upto(30)) - 15, int32_t(upto(30)) - 15, upto(rest / (k ? 4 : 1))});
+        rest -= taps.back().weight;
+      }
+      taps.push_back({0, 0, rest});
+      return taps;
+    };
+    const auto mean = [&](const Cells& of, const std::vector<Tap>& taps) {
+      Cells to = of;
+      for (int64_t y = 0; y < of.height; ++y)
+        for (int64_t x = 0; x < of.width; ++x)
+          for (int k = 0; k < channels; ++k) {
+            uint64_t sum = 32768;
+            for (const Tap& t : taps)
+              if (x + t.x >= 0 && x + t.x < of.width && y + t.y >= 0 && y + t.y < of.height)
+                sum += uint64_t(t.weight) * channel(of, x + t.x, y + t.y, k);
+            channel(to, x, y, k) = uint16_t(sum >> 16);
+          }
+      return to;
+    };
+    const auto along = pass(), across = pass();
+    const Cells ideal = mean(mean(from, along), across), to = blurred(from, along, across);
+    ASSERT_EQ(to.words, ideal.words) << round;
+    ASSERT_EQ(blurred(from, {}, across).words, mean(from, across).words) << round;
+  }
 }
 
 }  // namespace

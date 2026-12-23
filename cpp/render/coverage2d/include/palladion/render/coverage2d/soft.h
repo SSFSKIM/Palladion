@@ -65,7 +65,7 @@ struct SoftTimes {
 
 // A content's cells, unblurred, then blurred.
 Cells draw_cells(const CellsJob& job, const CpuResources& resources, SoftStore& inner);
-Cells blurred(const Cells& cells, std::span<const Tap> taps);
+Cells blurred(Cells cells, std::span<const Tap> along, std::span<const Tap> across);
 
 // The box of all a content shows, in its own space (y up): x0, y0, x1, y1. Nullopt: nothing.
 std::optional<std::array<double, 4>> content_box(const scene::PictureContent& content, const CpuResources& resources);
