@@ -664,6 +664,12 @@ class Scene:
         os.replace(tmp, path)
 
 
+def _picks(node: N.Node | None, choice: int | None) -> int:
+    """How the package names the drawing of `node` that its `choice` shows: not at all where it has one alone."""
+    several = getattr(node, "drawings", ()) or isinstance(node, (N.Glyph, N.PathSwitch))
+    return int(choice) if several and choice is not None else _NONE
+
+
 def _site_path(file: str) -> str:
     """A site's file, or the script Python started on, as the package names it: from its root,
     so the same from every working directory and naming no directory above the root (#287).
@@ -999,7 +1005,7 @@ class _Emitter:
                 move = self.expr_ref([lift(x) for x in end.move]) if end.move else None
                 fb.OutlineEndStart(b)
                 fb.OutlineEndAddNode(b, _NONE if end.node is None else self.node_index[id(end.node)])
-                fb.OutlineEndAddChoice(b, _NONE if end.choice is None else int(end.choice))
+                fb.OutlineEndAddChoice(b, _picks(end.node, end.choice))
                 fb.OutlineEndAddAtEnd(b, end.at_end)
                 fb.OutlineEndAddPoint(b, end.point)
                 if move is not None:
@@ -1637,8 +1643,7 @@ class _Emitter:
             fb.ReadAddCaptured(b, r.captured)
             if r.frame is not None:
                 fb.ReadAddFrame(b, self.node_index[id(r.frame)])
-            if r.drawing is not None:
-                fb.ReadAddDrawing(b, r.drawing)
+            fb.ReadAddDrawing(b, _picks(r.node, r.drawing))
             reads.append(fb.ReadEnd(b))
         view_group = None
         if s._view_group is not None:
