@@ -56,7 +56,9 @@ if plan["world"]:  # ten units before the cards, and as wide there as the frame
     camera = core.Camera(key="camera")
     camera.translation, camera.vertical_fov = (0.0, 0.0, 10.0), 2 * math.atan(0.4)
     s.add(P.Mobject(camera))
-s.timeline = P.Sequential(*steps)
+# Then something small moves in the ground below the patches, which NVENC encodes as one strip of the picture.
+dot = P.Square(side_length=0.1, fill_color="#FFFFFF", fill_opacity=1, stroke_width=0).move_to((-3, -3.91, 0))
+s.timeline = P.Sequential(*steps, P.Add(dot), dot.animate(run_time=0.5).shift(P.RIGHT * 6))
 if __name__ == "__main__":
     P.run(s)
 '''.format(across=ACROSS)
@@ -265,6 +267,8 @@ def main() -> int:
                 hold(all(n == (key and output == "PQ") for key, n, _ in units) and any(key for key, _, _ in units),
                      f"{what}: messages in {sum(n for _, n, _ in units)} units over {sum(key for key, _, _ in units)} key frames, up to "
                      f"{max(s for _, _, s in units)} slices a picture")
+                if sys.platform == "linux" and height == 2160:
+                    hold({1} < {s for _, _, s in units}, f"{what}: whole pictures and pictures of strips")
                 far = ciede2000(want, lab(shown(patches(video), stated)))
                 worst = int(far.argmax())
                 best = ciede2000(want, lab(shown(nearest(light, stated), stated)))
