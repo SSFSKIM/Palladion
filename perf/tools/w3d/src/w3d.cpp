@@ -1,6 +1,7 @@
 // W-3d as FrameSnapshots (w3d.h). The geometry and motion are S3's gen/w3d_gen.cpp, ported: the
 // shapes, their tessellation and materials, the camera orbit and the movers. The text and its
 // placement are this port's: the typesetting library's outlines on in-world cards.
+#include <palladion/ir/snapshot.h>
 #include "palladion/perf/w3d.h"
 
 #include <flatbuffers/flatbuffers.h>
@@ -405,14 +406,10 @@ std::vector<std::uint8_t> Workload::snapshot(std::uint32_t frame) const {
   }
 
   snap.tier1 = std::make_unique<S::Tier1SectionT>();
-  snap.tier1->environment = std::make_unique<S::Vec3f>(0.08f, 0.09f, 0.11f);
+  snap.tier1->sky = palladion::ir::even_sky({0.08f, 0.09f, 0.11f});
   {
-    auto light = std::make_unique<S::DirectionalLightT>();
     const V3 l = normalize({0.4, -0.3, 0.85});
-    light->direction = std::make_unique<S::Vec3f>(float(l.x), float(l.y), float(l.z));
-    light->color = std::make_unique<S::Vec3f>(1.0f, 0.97f, 0.92f);
-    light->illuminance = 3.0f;
-    snap.tier1->lights.push_back(std::move(light));
+    snap.tier1->lamps.push_back(palladion::ir::still_sun({float(l.x), float(l.y), float(l.z)}, {1.0f, 0.97f, 0.92f}, 3.0f));
   }
   for (size_t i = 0; i < sc.draws.size(); ++i) {
     const Scene::Draw& d = sc.draws[i];

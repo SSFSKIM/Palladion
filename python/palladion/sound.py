@@ -47,10 +47,10 @@ class Sound:
     """One `Scene.add_sound`. `at` is a point of the timeline or seconds of the scene; None is the script's own point
     before anything has played, which a scene with a declared timeline does not have."""
 
-    __slots__ = "path", "at", "offset", "gain", "site"
+    __slots__ = "path", "at", "delay", "gain", "site"
 
-    def __init__(self, path: str, at, offset, gain: float, site: tuple):
-        self.path, self.at, self.offset, self.gain, self.site = path, at, offset, gain, site
+    def __init__(self, path: str, at, delay, gain: float, site: tuple):
+        self.path, self.at, self.delay, self.gain, self.site = path, at, delay, gain, site
 
     @property
     def name(self) -> str:
@@ -86,16 +86,16 @@ def write_sounds(compiler) -> None:
             raise ValueError(f"{s.site[0]}:{s.site[1]}: {what}: {e}") from None
         try:
             digest = files.digest(s.path)
+            size = store.path("sha256:" + digest).stat().st_size
         except OSError as e:
-            raise type(e)(e.errno, f"{s.site[0]}:{s.site[1]}: {what}: {e.strerror or e}", os.path.join(scene._dir, s.path)) from None
+            raise type(e)(e.errno, f"{s.site[0]}:{s.site[1]}: {what}: {e.strerror or e}", str(e.filename or s.path)) from None
         except MaterializerError as e:
             if e.code != ASSET_NOT_IMPORTED:
                 raise
             raise DiagnosticError(e.code, f"{what}: {e}", *s.site[:2]) from None
-        compiler.core.sound(digest, compiler.core.timeline if point is None else point.target,
-                            size=store.path("sha256:" + digest).stat().st_size,
-                            at_end=point is not None and point.kind == TimeAnchorKind.IntervalEnd, gain_db=s.gain, name=s.name,
-                            offset_flicks=int(offset) + T.to_flicks(s.offset))
+        compiler.core.sound(digest, compiler.core.timeline if point is None else point.target, size=size,
+                            at_end=point is not None and point.kind == TimeAnchorKind.IntervalEnd,
+                            offset_flicks=int(offset), delay_flicks=T.to_flicks(s.delay), gain_db=s.gain, name=s.name)
 
 
 __all__ = ["Sound", "SoundFiles", "sound_path", "why", "write_sounds"]

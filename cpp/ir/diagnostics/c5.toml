@@ -3,4 +3,24 @@
 [SURFACE_MESH_INVALID]
 severity = "error"
 summary = "The arrays a mesh Surface was given do not describe one: rows of another length, a value that is not finite, an index past the positions, a normal that is zero or missing, or normals that point to the back of the triangles. The message names the first place that is wrong."
-fix = "Give positions as x, y, z rows, indices as three whole numbers a triangle, counter-clockwise as seen from the front, and normals (when given) one a position; or smooth=True in place of normals to have them computed."
+fix = "Give positions as x, y, z rows, indices as three whole numbers a triangle, counter-clockwise as seen from the front, and normals (when given) one a position; or normals=\"smooth\" to have them computed."
+
+[SURFACE_COLOR_INVALID]
+severity = "error"
+summary = "A surface's colour by value cannot be read: no such palette, a colour or a place outside its bounds, values that are not one a vertex, or a range that is not two finite numbers."
+fix = "Give palette= a name the message lists, a list of colours, or a list of (colour, value) pairs in rising order, and color_range=(low, high) as two numbers."
+
+[SURFACE_LINES_INVALID]
+severity = "error"
+summary = "The lines on a surface cannot be drawn as stated: the surface is a mesh, no line is asked for, a colour or an opacity is outside 0 to 1, or the width is not above 0."
+fix = "Give lines to a surface made from a formula, how many along u and along v, a colour, an opacity and a width in frame units."
+
+[LIGHT_INVALID]
+severity = "error"
+summary = "A light holds what its kind has not, or a value outside its bounds, or stands beside one it cannot stand beside: a size that is not above 0, a rectangle that its parents shear, a second sky or fill, a sky and an environment."
+fix = "State what the message names as that kind of light has it; for a sheared rectangle, put the uneven scale on its own node."
+
+[NOT_DRAWN_YET]
+severity = "error"
+summary = "The scene states something of its light or its surfaces that no renderer draws yet, so the video would not show it."
+fix = "Leave it out. Directional and environment lights are drawn, and surfaces of one colour or coloured by their own height, x or y."

@@ -32,7 +32,7 @@ et::Package scene(const std::function<void(S::SoundClipT&)>& change = nullptr) {
   p.t().root = p.seq({one, two});
   p.fixed(kFlicksPerSecond, "in no group");
   auto s = std::make_unique<S::SoundClipT>();
-  s->interval = two, s->offset = -kFlicksPerSecond / 4, s->gain_db = -6, s->name = "pop.wav";
+  s->interval = two, s->delay = -kFlicksPerSecond / 4, s->gain_db = -6, s->name = "pop.wav";
   if (change) change(*s);
   p.pkg->composition->sounds.push_back(std::move(s));
   return p;
@@ -56,6 +56,7 @@ std::string hash(et::Package p) {
 TEST(SoundClip, ASoundIsInThePackageAndItsHash) {
   const std::string is = hash(scene());
   EXPECT_NE(is, hash(scene([](S::SoundClipT& s) { s.offset += 1; })));
+  EXPECT_NE(is, hash(scene([](S::SoundClipT& s) { s.delay += 1; })));
   EXPECT_NE(is, hash(scene([](S::SoundClipT& s) { s.gain_db = -5; })));
   EXPECT_NE(is, hash(scene([](S::SoundClipT& s) { s.at_end = true; })));
   EXPECT_EQ(is, hash(scene([](S::SoundClipT& s) { s.name = "renamed.wav"; })));
@@ -70,6 +71,7 @@ TEST(SoundClip, RefusalsNameTheSound) {
   EXPECT_TRUE(says(refused([](S::SoundClipT& s) { s.interval = 99; }), "under the timing's root"));
   EXPECT_TRUE(says(refused([](S::SoundClipT& s) { s.interval = 3; }), "under the timing's root"));
   EXPECT_TRUE(says(refused([](S::SoundClipT& s) { s.offset = std::numeric_limits<std::int64_t>::min(); }), "offset"));
+  EXPECT_TRUE(says(refused([](S::SoundClipT& s) { s.delay = std::numeric_limits<std::int64_t>::max(); }), "delay"));
   EXPECT_TRUE(says(refused([](S::SoundClipT& s) { s.gain_db = std::numeric_limits<double>::quiet_NaN(); }), "decibels"));
   EXPECT_TRUE(says(refused([](S::SoundClipT& s) { s.gain_db = 41; }), "decibels"));
 }

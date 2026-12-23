@@ -30,7 +30,9 @@
 #include <vector>
 
 #include "palladion/ir/diagnostics.h"
+#include "palladion/ir/draw_groups.h"
 #include "palladion/ir/hash.h"
+#include "palladion/ir/light.h"
 #include "palladion/ir/schema.h"
 
 namespace palladion::scene {
@@ -158,6 +160,15 @@ struct Material {
   Vec3 emission{};
 };
 
+/// A surface's colour by the number at each of its points (snapshot.fbs ValueColor): the list's colour at the number's
+/// place between `low` and `high`, mixed with base_color by `share`, over 0 and at most 1. At 1 base_color's rgb is zero.
+struct ValueColor {
+  schema::SurfaceValue value = schema::SurfaceValue::Z;
+  float low = 0, high = 0;
+  std::shared_ptr<const StopList> stops;
+  float share = 1;
+};
+
 /// A Tier-1 draw (Tier1Draw): a mesh by its hash, or a kernel surface.
 struct Draw3 {
   enum class Kind : std::uint8_t { Mesh = 0, Kernel = 1 };
@@ -166,9 +177,11 @@ struct Draw3 {
   Kernel kernel;  // Kind::Kernel
   std::vector<Mat4> model;  // per shutter step
   Material material;
+  std::optional<ValueColor> color_by;
   bool translucent = false;
   schema::RadiometricDomain domain = schema::RadiometricDomain::DisplayReferred;
   bool double_sided = false;
+  bool casts_shadows = false;  // it throws a shadow; never a display-referred draw
   std::uint32_t entity = 0;
   Hash leaf;
 };
@@ -200,9 +213,26 @@ struct View {
   Vec2 frame_size{};
   float exposure_ev100 = 0;
   std::vector<CameraStep> steps;  // per shutter step
+  /// Film in a frame without scene-referred 3D content. The composite alone reads it, so it is in the frame's digest and
+  /// not in `hash`: another look draws no 3D view again.
+  schema::Look look = schema::Look::Film;
   Hash hash;
 };
 
+using ir::LampValue;
+using ir::SkyValue;
+using ir::Within;
+
+/// A sun or a panel (snapshot.fbs Lamp): what it is stands once, what it gives a value at a time.
+struct Lamp {
+  schema::LightKind kind = schema::LightKind::Directional;
+  float angular_size = float(ir::kSunAngularSize);  // a Directional's; else zero, as a field that is another kind's always is
+  float width = 0, height = 0;
+  bool two_sided = false, casts_shadows = true;
+  Within<LampValue> value;
+};
+
+/// A Directional lamp that holds still.
 struct Light {
   Vec3 direction{}, color{};
   float illuminance = 0;
@@ -210,8 +240,9 @@ struct Light {
 
 /// The 3D section (Tier1Section).
 struct Scene3 {
-  std::vector<Light> lights;
-  Vec3 environment{};
+  std::vector<Lamp> lamps;
+  Within<SkyValue> sky;  // dark where there is none, as the fill
+  Within<Vec3> fill;
   std::vector<Draw3> draws;
   std::vector<Card> cards;
   Hash hash;
@@ -225,6 +256,26 @@ struct OverlayHeader {
   bool operator==(const OverlayHeader&) const = default;
 };
 
+using MaskKind = schema::MaskKind;
+
+/// A run of a step's draws, [first, last), that shows as one: its picture is faded, blended, clipped and masked whole. A
+/// clip is the first draw of its group, a fill whose paint shows nowhere. A mask is its last draws, from `mask_first` on
+/// (0 without a mask), whose alpha or luminance the group's picture is multiplied by.
+struct DrawGroup {
+  std::uint32_t first = 0, last = 0, mask_first = 0;
+  MaskKind mask = MaskKind::None;
+  bool clipped = false;
+  bool isolate = false;  // its draws blend among themselves alone, though nothing else sets it apart
+  schema::BlendMode blend = schema::BlendMode::Normal;
+  float opacity = 1;
+
+  /// Whether its draws meet nothing but one another before it is laid down. A clip alone does not do that.
+  bool isolated() const {
+    return ir::isolates(isolate, opacity, blend, mask);
+  }
+  bool operator==(const DrawGroup&) const = default;
+};
+
 /// One shutter step's overlay section: its header, present exactly when the composition has a
 /// view group and the step holds a draw in view (a step the camera cannot change keys without
 /// one), and its draws in resolved paint order. The draws, and the order that lists them,
@@ -234,10 +285,15 @@ struct OverlayHeader {
 /// step's (over the header and `list`), so steps that differ only by the camera have equal lists.
 ///
 /// `base`, the sRGB-encoded background, is there exactly when the frame has no 3D draw and no card and a draw of the step
-/// blends otherwise than normally: the draws then lie on it, not on nothing, so that what blends has it below.
+/// blends otherwise than normally: the draws then lie on it, not on nothing, so that what blends has it below. A blend
+/// inside an isolated group does not count, as it never meets what the group lies on; an isolated group's own does.
+///
+/// `groups`: in paint order, an outer one before those inside it. They nest, and none crosses the border of another's
+/// mask. They are in the step's hash and not in the list's.
 struct OverlayStep {
   std::optional<OverlayHeader> header;
   std::optional<Vec3> base;
+  std::vector<DrawGroup> groups;
   std::span<const Draw2* const> draws;
   std::vector<std::shared_ptr<const void>> blocks;
   Hash list;
@@ -262,6 +318,9 @@ struct Section {
   Hash hash;
 };
 
+/// Whether the section has light: a lamp, a sky or a fill.
+bool lit(const Scene3& s);
+
 /// Every section's kind and hash: the view, the 3D scene, each card's content in card order,
 /// each overlay step in step order.
 std::vector<Section> sections(const FrameDescription& d);
@@ -269,9 +328,18 @@ std::vector<Section> sections(const FrameDescription& d);
 /// The number of distinct 3D shutter steps: the largest count among the per-step vectors of the
 /// view and the 3D section, which the one encoding collapses to one entry when their steps are
 /// equal: the view's camera `steps`, every Draw3's `model`, every kernel Draw3's `params` counted
-/// in slices of `leaf_count`, and every Card's `plane`. So 1 when each holds one entry, else the
-/// preset's count. (An overlay step's count is the description's `overlay.size()`.)
+/// in slices of `leaf_count`, every Card's `plane`, and the steps of every lamp, the sky and the
+/// fill. So 1 when each holds one entry, else the preset's count. (An overlay step's count is the description's `overlay.size()`.)
 std::size_t scene3_steps(const FrameDescription& d);
+/// The same without the light: 1 where the camera, the draws and the cards all hold still.
+std::size_t moving_steps(const FrameDescription& d);
+/// And of the light alone. None where its lamps, sky and fill do not agree on the count, or a step names a value that is
+/// not there: neither a hash nor a picture can be made of it.
+std::optional<std::size_t> light_steps(const Scene3& s);
+/// Whether the light changes in amount and colour alone: each lamp keeps its direction and place wherever it gives light.
+/// What a point that holds still sends is then linear in it, so that its mean over the shutter is what the mean light
+/// makes of it.
+bool only_dims(const Scene3& s);
 
 /// The digest of the section list (NX2), as the description holds it. Injective on the list
 /// of view, 3D and overlay-step hashes (the cards' content is inside the 3D section's hash).
@@ -284,15 +352,19 @@ inline const Hash& sections_digest(const FrameDescription& d) { return d.digest;
 class DescriptionBuilder {
  public:
   void view(View v);
+  void lamp(Lamp l);
   void light(const Light& l);
+  void sky(Within<SkyValue> s);
+  /// A sky that holds still and is `e` on all sides.
   void environment(const Vec3& e);
+  void fill(Within<Vec3> f);
   void draw3(Draw3 d);
   /// A card and its content, in paint order.
   void card(std::vector<Mat4> plane, schema::RadiometricDomain domain, std::vector<Draw2> content,
             std::uint32_t entity = 0);
   /// The next shutter step's overlay, in resolved paint order, with its header.
   void overlay_step(std::vector<Draw2> draws, std::optional<OverlayHeader> header = std::nullopt,
-                    std::optional<Vec3> base = std::nullopt);
+                    std::optional<Vec3> base = std::nullopt, std::vector<DrawGroup> groups = {});
   void pin(std::shared_ptr<const void> p);
 
   /// The description; the builder is left empty.
@@ -328,6 +400,9 @@ bool needs_base(const FrameDescription& d);
 
 /// `step` lying on `base` (OverlayStep::base), its order shared and not copied.
 std::shared_ptr<const OverlayStep> with_base(std::shared_ptr<const OverlayStep> step, const Vec3& base);
+
+/// `step` with `groups` over its draws, its order shared and not copied.
+std::shared_ptr<const OverlayStep> with_groups(std::shared_ptr<const OverlayStep> step, std::vector<DrawGroup> groups);
 
 /// Whether the description is in the snapshot's one encoding against the preset's
 /// `shutter_steps`, as validate_snapshot states it (its per-step vectors, required fields,

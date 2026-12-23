@@ -36,9 +36,9 @@ def package(s, **how):
 
 
 def sounds(s) -> list[tuple]:
-    """(name, the interval's label or place, at its end, seconds after it, dB)"""
+    """(name, whether on the scene's own interval, at its end, seconds to its event, from there to its start, dB)"""
     comp = package(s).Composition()
-    return [(c.Name().decode(), c.Interval() == comp.Timing().Root(), c.AtEnd(), Fraction(c.Offset(), S), c.GainDb())
+    return [(c.Name().decode(), c.Interval() == comp.Timing().Root(), c.AtEnd(), Fraction(c.Offset(), S), Fraction(c.Delay(), S), c.GainDb())
             for c in map(comp.Sounds, range(comp.SoundsLength()))]
 
 
@@ -52,9 +52,9 @@ def test_a_sound_is_at_the_scripts_point_or_at_the_one_named(scene) -> None:
     s.add_sound("ding.wav", at=grow)
     s.add_sound("ding.wav", .5, at=grow.end - .25)
     s.add_sound("ding.wav", at=1.001)
-    assert sounds(s) == [("pop.wav", True, False, 0, 0), ("pop.wav", False, True, Fraction(-1, 8), -6),
-                         ("ding.wav", False, False, 0, 0), ("ding.wav", False, True, Fraction(1, 4), 0),
-                         ("ding.wav", True, False, Fraction(T.to_flicks(1.001), S), 0)]
+    assert sounds(s) == [("pop.wav", True, False, 0, 0, 0), ("pop.wav", False, True, 0, Fraction(-1, 8), -6),
+                         ("ding.wav", False, False, 0, 0, 0), ("ding.wav", False, True, Fraction(-1, 4), Fraction(1, 2), 0),
+                         ("ding.wav", True, False, Fraction(T.to_flicks(1.001), S), 0, 0)]
     pkg = package(s)
     comp = pkg.Composition()
     assert comp.Sounds(1).Interval() == comp.Sounds(2).Interval() == comp.Sounds(3).Interval()  # it goes where `grow` goes
@@ -70,7 +70,8 @@ def test_a_sound_on_a_word_is_at_its_sample(scene, tmp_path) -> None:
     s.add_sound("pop.wav", -.1, at=voice.cue("curve") + .5)
     comp = package(s).Composition()
     assert comp.Sounds(0).Interval() == comp.Narrations(0).Interval() and not comp.Sounds(0).AtEnd()
-    assert comp.Sounds(0).Offset() == voice.cue("curve").offset + T.to_flicks(.5) + T.to_flicks(-.1)
+    assert comp.Sounds(0).Offset() == voice.cue("curve").offset + T.to_flicks(.5)
+    assert comp.Sounds(0).Delay() == T.to_flicks(-.1)
 
 
 def test_a_sound_changes_nothing_else(scene) -> None:

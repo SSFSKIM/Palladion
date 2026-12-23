@@ -153,6 +153,88 @@ TEST(SceneCorpus, BlendModes) {
   }
 }
 
+// Groups over draws that hold and draws that move: a fade over still ones, a clip that moves, empties and hides, a mask
+// that comes and goes, a node that changes its place among its siblings (and never passes the clip or the mask), and
+// all of it under a view group that zooms past K5.d's switch, where a clip far off the view is left out of its record.
+TEST(SceneCorpus, GroupsThatShowAsOne) {
+  for (const std::string name : {"groups", "groups-moving", "groups-zoomed"}) {
+    const bool moving = name != "groups";
+    Package s;
+    Spans span{s, {}};
+    const auto view = s.group();
+    if (name == "groups-zoomed") {
+      s.pkg->composition->view_group = view;
+      s.tween(view, P::Scale, span(0, 20), constant({1, 1, 1}), constant({3000, 3000, 1}));
+    }
+    auto& nodes = s.pkg->composition->nodes;
+    const auto shape = [&](std::uint32_t parent) {
+      const auto n = s.path(parent, unit_square());
+      styled(s, n);
+      return n;
+    };
+    shape(view);
+    const auto faded = s.group(view);
+    shape(faded), shape(faded);
+    s.tween(faded, P::LayerOpacity, span(2, 6), constant({1}), constant({0.25}));
+    const auto cut = s.group(view);
+    const auto low = shape(cut), high = shape(cut);
+    s.base(high, P::ZIndex, constant({2}));
+    const auto clip = shape(cut);
+    nodes[clip]->part = S::Part::Clip;
+    const auto mask = s.group(cut);
+    nodes[mask]->part = S::Part::Mask;
+    nodes[cut]->mask_kind = S::MaskKind::Luminance;
+    shape(mask), shape(mask);
+    nodes[cut]->blend = S::BlendMode::Multiply;
+    const auto inner = s.group(cut);
+    nodes[inner]->isolate = true;
+    nodes[shape(inner)]->blend = S::BlendMode::Screen;
+    if (moving) {
+      s.tween(clip, P::Translation, span(1, 6), constant({0, 0, 0}), constant({3, 0, 0}));
+      s.tween(clip, P::TrimEnd, span(8, 3), constant({1}), constant({0}));
+      s.tween(low, P::ZIndex, span(3, 8), constant({0}), constant({5}));
+      s.tween(mask, P::Opacity, span(5, 5), constant({1}), constant({0}));
+      s.tween(low, P::Translation, span(2, 7), constant({0, 0, 0}), constant({2, 1, 0}));
+      auto box = std::make_unique<S::ReadT>();  // the mask follows what its group shows
+      box->node = box->frame = cut;
+      box->channel = S::ReadChannel::PointsBox;
+      box->component = 3;
+      s.pkg->composition->reads.push_back(std::move(box));
+      const E right = s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1)), none = s.b.constant(0.0);
+      s.base(mask, P::Translation, expr({right.id, none.id, none.id}));
+      const E at = s.b.time(), on = s.b.constant(1.0), off = s.b.constant(0.0);
+      s.base(mask, P::Visible, expr({select(lt(at, s.b.constant(12.0 / 60)), on, off).id}));
+      s.base(clip, P::Visible, expr({select(lt(at, s.b.constant(15.0 / 60)), on, off).id}));
+    }
+    span.finish(20);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    expect_same(name, *built);
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(built->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    Worker w(o);
+    const auto of = [&](std::int64_t f) {
+      const auto desc = w.describe(f, {1}, d);
+      EXPECT_TRUE(desc) << messages(d);
+      return desc ? desc->overlay[0]->groups : std::vector<DrawGroup>{};
+    };
+    const auto first = of(0), later = of(19);
+    ASSERT_EQ(first.size(), 4u);
+    EXPECT_EQ(first[0].opacity, 1.0f);
+    EXPECT_TRUE(first[0].isolate);
+    EXPECT_TRUE(first[1].clipped);
+    EXPECT_EQ(first[1].mask, MaskKind::Luminance);
+    EXPECT_EQ(first[1].blend, S::BlendMode::Multiply);
+    EXPECT_TRUE(first[2].isolate);
+    EXPECT_EQ(first[3].blend, S::BlendMode::Screen);  // of a fill and a stroke together
+    ASSERT_EQ(later.size(), 4u);
+    EXPECT_EQ(later[0].opacity, 0.25f);
+    EXPECT_EQ(later[1].clipped, !moving);
+    EXPECT_EQ(later[1].mask, moving ? MaskKind::None : MaskKind::Luminance);
+  }
+}
+
 TEST(SceneCorpus, TrimAndDashIdentityAtOneShutterStepOnly) {
   // TrimEnd from 1 (the identity: the resource by its hash) to 0.5 over a span starting at frame
   // 10, so frame 10's first shutter step draws the resource and its later ones its cut: the frame
@@ -1331,6 +1413,40 @@ TEST(SceneCorpus, AnOrthographicCamera) {
   expect_same("3d-orthographic", *built);
 }
 
+TEST(SceneCorpus, LampsASkyAndAFillThatMoveWithinTheShutter) {
+  Package s;
+  Spans span{s, {}};
+  s.camera();
+  s.mesh(0);
+  const auto shy = s.mesh(0);
+  s.pkg->composition->nodes[shy]->kind.AsSurface()->casts_shadows = false;
+  const auto carrier = s.group();
+  s.tween(carrier, P::Translation, span(2, 8), constant({0, 0, 1}), constant({1, 2, 3}));
+  const auto panel = s.light(carrier, S::LightKind::Rectangle);
+  auto& l = *s.pkg->composition->nodes[panel]->kind.AsLight();
+  l.width = 2, l.height = 1, l.two_sided = true;
+  s.base(panel, P::Power, constant({900}));
+  s.tween(panel, P::LightColor, span(6, 6), constant({1, 1, 1}), constant({0, 0, 0}));  // out
+  const auto sun = s.light();
+  s.pkg->composition->nodes[sun]->kind.AsLight()->angular_size = 0.2;
+  s.tween(sun, P::Rotation, span(8, 8), constant({1, 0, 0, 0}), constant({0.92388, 0.38268, 0, 0}));
+  const auto sky = s.light(0, S::LightKind::Sky);
+  s.base(sky, P::LightColor, constant({0.1, 0.2, 0.6}));
+  s.base(sky, P::HorizonColor, constant({0.5, 0.5, 0.6}));
+  s.base(sky, P::GroundColor, constant({0.1, 0.1, 0.1}));
+  s.tween(sky, P::Illuminance, span(0, 5), constant({1}), constant({2}));
+  const auto fill = s.light(0, S::LightKind::Fill);
+  auto& f = *s.pkg->composition->nodes[fill]->kind.AsLight();
+  f.automatic = true;
+  f.mean_color = std::make_unique<S::Vec3>(0.5, 0.4, 0.3);
+  f.area = 12;
+  s.pkg->composition->look = S::Look::Vivid;
+  span.finish(24);
+  auto built = build(s, {}, true);
+  ASSERT_TRUE(built);
+  expect_same("lamps", *built);
+}
+
 TEST(SceneCorpus, LayoutPosesAndTravels) {
   Package s;
   const auto row = s.group();
@@ -1716,6 +1832,50 @@ TEST(SceneCorpus, RefusedFrames) {
   const auto results = expect_same("refused", *built);
   ASSERT_FALSE(results.empty());
   EXPECT_GT(results[0].refused_both, 0u);
+}
+
+TEST(SceneCorpus, LightThatIsNotFiniteIsRefusedWithOneMessage) {
+  // At one instant (1/time, at the first frame), past what a float holds, and in the colours of a sky and a fill.
+  const auto refused = [](const char* name, bool every, const std::function<void(Package&)>& light, std::int64_t frames = 6) {
+    Package s;
+    Spans span{s, {}};
+    s.camera();
+    s.mesh(0);
+    light(s);
+    span.finish(frames);
+    auto built = build(s, {}, true);
+    ASSERT_TRUE(built) << name;
+    const auto results = expect_same(name, *built);
+    ASSERT_FALSE(results.empty()) << name;
+    EXPECT_GT(results[0].refused_both, 0u) << name;
+    EXPECT_EQ(results[0].refused_both == results[0].frames, every) << name;
+  };
+  refused("sun-at-no-time", false, [](Package& s) {
+    s.base(s.light(), P::Illuminance, expr({(s.b.constant(1) / s.b.time()).id}));
+  });
+  refused("sun-past-floats", true, [](Package& s) { s.base(s.light(), P::Illuminance, constant({1e39})); });
+  // A panel sheared in frame 1 alone, which is not one of the 61 frames at which the build looks.
+  refused("panel-sheared-for-a-moment", false, [](Package& s) {
+    const auto group = s.group();
+    const E t = s.b.time(), one = s.b.constant(1);
+    const double frame = double(s.frame) / double(eval::kFlicksPerSecond);
+    const E in = select(lt(t, s.b.constant(1.9 * frame)), s.b.constant(2), one);
+    const E here = select(lt(t, s.b.constant(0.9 * frame)), one, in);
+    s.base(group, P::Scale, expr({here.id, one.id, one.id}));
+    const auto panel = s.light(group, S::LightKind::Rectangle);
+    auto& l = *s.pkg->composition->nodes[panel]->kind.AsLight();
+    l.width = 2, l.height = 1;
+    s.base(panel, P::Power, constant({900}));
+    s.base(panel, P::Rotation, constant({0, 0, 0.38268343236508977, 0.9238795325112867}));
+  }, 183);
+  refused("sky-past-floats", true, [](Package& s) {
+    const auto sky = s.light(0, S::LightKind::Sky);
+    s.base(sky, P::LightColor, constant({0.1, 0.2, 0.6}));
+    s.base(sky, P::GroundColor, constant({0, 1e39, 0}));
+  });
+  refused("fill-past-floats", true, [](Package& s) {
+    s.base(s.light(0, S::LightKind::Fill), P::LightColor, constant({1e39, 0, 0}));
+  });
 }
 
 TEST(SceneCorpus, AStrokeOnlyUnresolvedPlotInViewIsRefusedWhereProductionDrawsIt) {

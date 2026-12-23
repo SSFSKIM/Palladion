@@ -257,6 +257,10 @@ def main() -> int:
         cut = 390 * RATE // 60
         off = heard(scratch / "struck-film.mkv", [(cut - RATE // 4, 1), (cut + 84 * RATE // 60, half)])
         hold(off < 1e-4, f"one is heard before the cut to its picture, one rings on after it, and one is cut away (off by {off:.1e})")
+        path = film("before", [shot("struck", struck, 0, 59), quiet])
+        b.master(path, scratch / "before.mkv", "--sink", "readback")
+        off = heard(scratch / "before.mkv", [(9600, 1)])
+        hold(off < 1e-4, f"one that would begin before the cut goes with its event, which is after it (off by {off:.1e})")
 
         # What a film cannot be.
         def refused(name: str, says: list[str], shots: list[dict], music: list[dict] = (), **more) -> None:

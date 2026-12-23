@@ -173,17 +173,19 @@ bool add_shot(const MasterOptions& o, Film::Shot& shot, Plan& p, std::vector<std
     for (std::uint32_t k = 0; k < sounds->size(); ++k) {
       const S::SoundClip& c = *sounds->Get(k);
       const auto* at = solved->Get(c.interval());
-      const std::int64_t event = (c.at_end() ? at->end() : at->start()) * frame, start = event + c.offset();
+      const std::int64_t event = (c.at_end() ? at->end() : at->start()) * frame + c.offset(), start = event + c.delay();
+      const std::int64_t end = frames * frame;
       media::Stem s;
       s.name = which + "sound " + (c.name() ? "\"" + c.name()->str() + "\"" : std::to_string(k));
-      if (start >= frames * frame)
+      if (start >= end)
         std::fprintf(stderr, "palladion: warning: %s starts at %s s of its scene, which ends at %s s: it is not heard\n",
                      s.name.c_str(), number(double(start) / media::kFlicksPerSecond).c_str(),
-                     number(double(frames * frame) / media::kFlicksPerSecond).c_str());
-      // It goes with the picture of its event: one that is cut away takes it along, and one that is shown keeps what is
-      // heard before it, over the shot before. What it rings on for is heard over the shot after.
-      const auto shown = [&](std::int64_t t) { return t >= shot.first * frame && t < shot.end * frame; };
-      if (!shown(start) && !(c.offset() < 0 && shown(event))) continue;
+                     number(double(end) / media::kFlicksPerSecond).c_str());
+      // It goes with the picture at its event, or where it starts when that is later: cut away, it takes the sound along;
+      // shown, the sound is heard over the shot before for what it begins ahead, and over the shot after as long as it
+      // rings. An event at the scene's end is the last picture's, for a sound that leads up to it.
+      const std::int64_t of = start >= end ? start : std::min(std::max(event, start), end - 1);
+      if (of < shot.first * frame || of >= shot.end * frame) continue;
       s.effect = true;
       s.gainDb = c.gain_db();
       s.start = std::max<std::int64_t>(0, clock + start);

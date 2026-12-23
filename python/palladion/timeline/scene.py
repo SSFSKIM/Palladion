@@ -86,7 +86,7 @@ class Scene:
 
     def __init__(self, fps=60, *, background=None, frame_height: float | None = None, aspect=None,
                  key: str | None = None, plane_lines: str = "lattice", frame_clock: str | None = None,
-                 default_lights: bool = True):
+                 default_lights: bool = True, look: str | None = None, fill_light: float | None = None):
         """`background`, `frame_height` and `aspect` not given are the current theme's
         (in the default theme BLACK, 8.0 and 16:9). The frame is the theme's, which
         placement reads (`to_edge`, ...): a frame given here must be the theme's, and
@@ -98,7 +98,10 @@ class Scene:
         `frame_clock="manim"` is retained for historical comparisons only: each root
         child takes the release's frame count (`Compiler.frames`). A scene with surfaces and
         no `Light` gets a set of lamps for its first view (`core/lighting.py`); stating any
-        lamp, or `default_lights=False`, leaves the light to you."""
+        lamp, or `default_lights=False`, leaves the light to you. `look` is how the light of its
+        3D content becomes colour: "film" (contrast), "vivid" (surface colours nearly as written) or
+        "soft"; not given, its film's, else "film". `fill_light=0` leaves out the even light that a scene
+        with a lamp gets (none does yet)."""
         if plane_lines not in _PLANE_LINES:
             raise ValueError(f"Scene(plane_lines={plane_lines!r}): plane_lines is one of "
                              f"{', '.join(repr(v) for v in _PLANE_LINES)}")
@@ -130,7 +133,7 @@ class Scene:
         frame_height = theme.frame_height
         aspect = theme_aspect
         self.core = CoreScene(fps, background=color(background), frame_height=frame_height, aspect=aspect,
-                              key=key, default_lights=default_lights)
+                              key=key, default_lights=default_lights, look=look, fill_light=fill_light)
         self._pixel_aspect = theme_aspect  # the frame's pixel aspect, reduced: a generated asset's default
         self._timeline: Item | None = None
         self.narrations: list = _ScoreList()

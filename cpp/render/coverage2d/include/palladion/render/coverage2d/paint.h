@@ -56,14 +56,20 @@ struct Paint {
   bool opaque() const { return plain() ? color[3] == 1 : (what & PAINT_OPAQUE) != 0; }
 };
 
-// A step's, by draw.
+// Is the mean of blends the blend of the means, where one side varies?
+constexpr bool linear_blend(uint32_t mode) { return mode == BLEND_NORMAL || mode == BLEND_SCREEN || mode == BLEND_MULTIPLY; }
+
+struct GroupTable;  // groups.h
+
+// A step's, by draw, then those of draws that took over groups (groups.h).
 struct Paints {
   std::span<const Paint> draws;
   std::span<const PlacedGradient> gradients;
   std::optional<C4> base;  // what the draws lie on, opaque; nothing where absent
+  const GroupTable* groups = nullptr;
 
-  Paints(std::span<const Paint> d, std::span<const PlacedGradient> g = {}, std::optional<C4> b = {})
-      : draws(d), gradients(g), base(b) {}
+  Paints(std::span<const Paint> d, std::span<const PlacedGradient> g = {}, std::optional<C4> b = {}, const GroupTable* t = nullptr)
+      : draws(d), gradients(g), base(b), groups(t) {}
   Paints(const std::vector<Paint>& d) : draws(d) {}
   size_t size() const { return draws.size(); }
   const Paint* data() const { return draws.data(); }

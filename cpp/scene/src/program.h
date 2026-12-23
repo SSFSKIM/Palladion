@@ -515,6 +515,10 @@ struct OpenedScene::Impl {
   std::vector<std::uint32_t> run_nodes;   // the runs' resident Screen 2D nodes, run after run
   std::vector<std::uint32_t> run_pos;     // each run node's skeleton position
   std::vector<std::uint32_t> run_starts;  // run r is run_nodes[run_starts[r], run_starts[r + 1])
+  /// In a scene with groups, each run's stretches of nodes in one innermost group (eval Impl::group_of): the stretch's
+  /// first place in the run, and the group. Run r's are run_groups[run_group_starts[r], run_group_starts[r + 1]).
+  std::vector<std::pair<std::uint32_t, std::int32_t>> run_groups;
+  std::vector<std::uint32_t> run_group_starts;
 
   /// Per node: its overlay records are resident (none of its steps can ever vary, and nothing
   /// else its records read can: a lattice's view group), realized at first use.

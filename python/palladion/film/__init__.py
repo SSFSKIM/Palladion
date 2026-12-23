@@ -23,6 +23,7 @@ import os
 import re
 from pathlib import Path
 
+from palladion.core.lighting import look as named_look
 from palladion.core.timing import to_flicks
 from palladion.expr import call_site
 from palladion.sound import sound_path
@@ -129,11 +130,13 @@ class Music:
 
 class Film:
     """`Film(shot, ...)`: the shots in order. Each is a `Shot`, or what `Shot` takes first. `music` is a
-    `Music`, or what `Music` takes first, or a list of them."""
+    `Music`, or what `Music` takes first, or a list of them. `look` is that of every scene that states none of its own
+    (`Scene(look=)`)."""
 
-    def __init__(self, *shots, music=None):
+    def __init__(self, *shots, music=None, look: str | None = None):
         if not shots:
             raise ValueError("Film(): a film has at least one shot")
+        self.look = named_look(look)
         self.shots = tuple(s if isinstance(s, Shot) else Shot(s) for s in shots)
         given = music if isinstance(music, (list, tuple)) else () if music is None else (music,)
         self.music = tuple(m if isinstance(m, Music) else Music(m) for m in given)

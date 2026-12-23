@@ -68,8 +68,7 @@ const StepData* FrameData::build(const ir::Hash& step, const regions::FrameConte
         executor = own.get();
       }
       const CpuStep& drawn = drawn_->sizes(d.step, *executor);
-      const auto n = drawn.bytes();
-      s->bytes += sizeof(CpuStep) + n.index + n.words + n.paint + drawn.counts().size_bytes();
+      s->bytes += drawn.kept_bytes();
       d.lists = tile_lists(drawn);
       s->bytes += d.lists.tiles.capacity() * 4;
       d.drawn = &drawn;
