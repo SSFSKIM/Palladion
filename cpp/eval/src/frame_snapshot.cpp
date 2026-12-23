@@ -1139,6 +1139,10 @@ S::InlinePathT narrowed_path(const EvaluatedPath& p) {
   // the closed subpath stays one run with its one break where the segment was: a fill
   // closes each run, and two would fill a region the path does not bound.
   S::InlinePathT g;
+  // At most a verb and its points more than the source holds for each break it makes; as many as it holds
+  // is what nearly every path writes, so the vectors are made once.
+  g.verbs.reserve(p.verbs.size());
+  g.points.reserve(p.points.size() / 2);
   bool open = false;
   bool run_is_sub = false;  // the open run starts at `sub`
   bool dropped = false;     // a segment of the current subpath was left out
