@@ -5,7 +5,6 @@ Python and taken from the built package."""
 from __future__ import annotations
 
 import random
-import time
 import warnings
 
 import numpy as np
@@ -15,8 +14,8 @@ import palladion as P
 from palladion.animation.tests.conftest import pld_ir  # noqa: F401
 from palladion.animation.tests.test_transform_owned_build import _run
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.layout import rooms
 from palladion.layout.fitting import _grown
-from palladion.layout.rooms import set_evenly
 from palladion.layout.tests.test_number_items import measured, read  # noqa: F401
 from palladion.runner.tests.test_runner import needs_daemon, runtime  # noqa: F401
 
@@ -46,7 +45,7 @@ CHANGING = {"number": number, "readout": readout, "group": named, "group in a gr
 def still(m):
     """The same object with a rectangle where each number and each readout in it has its room."""
     if isinstance(m, (P.Readout, P.DecimalNumber)):
-        set_evenly(m)
+        rooms.set_evenly(m)
         x0, y0, x1, y1 = read(m) if isinstance(m, P.Readout) else _grown(m)
         return P.Rectangle(width=x1 - x0, height=y1 - y0).move_to(((x0 + x1) / 2, (y0 + y1) / 2, 0))
     return P.VGroup(*map(still, m)) if type(m) is P.VGroup else m
@@ -218,19 +217,25 @@ def test_a_layout_with_a_changing_item_is_one_with_a_rectangle_for_its_room(seed
         same_boxes(random_scene(seed), pld_ir, tmp_path, ("a", "b", "at", "live"), tol=2e-3)
 
 
-def test_reading_every_item_costs_about_as_much_as_there_are() -> None:
-    def seconds(n) -> float:
-        v = P.ValueTracker(5.)
-        box = P.Flex(*[P.VGroup(P.Text(f"row {k}"), number(v)).arrange(P.RIGHT) for k in range(n)], direction="column")
-        box.get_center()
-        start = time.perf_counter()
-        for m in box:
+def test_a_room_is_measured_once_however_many_items_are_read(monkeypatch) -> None:
+    """Reading each row of a live table measures no row again; an edit of one row measures that row alone."""
+    measured_rooms = []
+    room_of = rooms.room_of
+    monkeypatch.setattr(rooms, "room_of", lambda owner, container: measured_rooms.append(owner) or room_of(owner, container))
+    v = P.ValueTracker(5.)
+    table = P.Flex(*[P.VGroup(P.Text(f"row {k}"), number(v)).arrange(P.RIGHT) for k in range(6)], direction="column")
+    table.get_center()
+    assert len({id(g) for g in measured_rooms}) == 6
+    for edited, edit in ((0, lambda: None), (1, lambda: table[2][1].scale(2)), (6, lambda: v.set_value(2 * TOP))):
+        edit()
+        table.get_center()
+        measured_rooms.clear()
+        for m in table:
             P.Arrow(P.ORIGIN, m.get_left())
-        return time.perf_counter() - start
-
-    seconds(2)
-    few, many = seconds(5), seconds(20)
-    assert many < 8 * few + .5, (few, many)
+        assert not measured_rooms
+        edit()
+        table.get_center()
+        assert len({id(g) for g in measured_rooms}) == edited
 
 
 EDITS = {
