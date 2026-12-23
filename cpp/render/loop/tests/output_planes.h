@@ -146,6 +146,7 @@ inline std::vector<std::uint8_t> cells_of(const std::vector<std::uint8_t>& plane
       const std::size_t top = 2 * pair * stride + at, bottom = top + stride, chroma = (e.height + pair) * stride + at;
       if (wide == 1) mix(words[top], words[bottom]), mix(words[chroma], 0);
       else for (const std::size_t w : {top, bottom, chroma}) mix(words[w], words[w + 1]);
+      mix(0, 0);
       const std::size_t cell = 2 * (pair / 2 * across + block / 32);
       out[cell] += x, out[cell + 1] += y;
     }

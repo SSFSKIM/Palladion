@@ -3291,6 +3291,9 @@ class Build {
         for (std::uint32_t r : j.readbacks) at = std::max(at, last_write[a.own.at({w, r})]);
         if (hosts || (seg_bound && at >= *seg_bound)) continue;
         std::size_t start = std::size_t(at + 1);
+        // A surface goes to its encoder with what wrote it: a hand-off is no work, and alone it would be a submission more.
+        const auto past_handoff = [&] { start += start < m && seq[start].site.kind == PassSite::Kind::HandOff; };
+        past_handoff();
         // Keep a closing stamp with its writer, never take the next opening stamp. A node bracket
         // can end on a report copy, whereas dispatch and pass brackets never cover a copy or fill.
         if (at >= 0 && start < m && seq[start].site.kind == PassSite::Kind::Timestamp &&
@@ -3298,8 +3301,7 @@ class Build {
           const auto kind = seq[std::size_t(at)].decl.kind;
           if ((!each && !per_pass) || (kind != gpu::PassKind::Copy && kind != gpu::PassKind::Fill)) ++start;
         }
-        // A surface goes to its encoder with what wrote it: a hand-off is no work, and alone it would be a submission more.
-        if (start < m && seq[start].site.kind == PassSite::Kind::HandOff) ++start;
+        past_handoff();  // it follows a dispatch's own closing stamp, and is before a node's
         const std::size_t end = run_end[start];
         // Moved to the run's end when the segment rules permit: no segment after the bound (a producer's product's
         // last write, a Readback root's).
