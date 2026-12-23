@@ -226,7 +226,7 @@ float depth_range(const void* frame, U step) {
   const auto& cameras = regions::FrameContext::from(frame).description->view->steps;
   const auto& c = cameras[std::min<std::size_t>(step, cameras.size() - 1)];
   if (c.projection == schema::Projection::Perspective) return 0;
-  return c.near > 0 ? std::min((c.far - c.near) / c.near, 1e4f) : 1e4f;
+  return c.near > 0 ? std::clamp((c.far - c.near) / c.near, 1.f, 1e4f) : 1e4f;
 }
 // The longest motion, in px along either side, that a draw has where a view with the widest margin shows the faces of its
 // box. A box round the camera has things nearer than its faces; they are left out.
