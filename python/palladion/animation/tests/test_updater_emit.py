@@ -2970,8 +2970,8 @@ def test_an_updater_item_names_a_callable_whose_truth_is_false_or_raises(emittin
             return False
 
     d = dot("d")
-    s = scene(d, timeline=Sequential(Wait(0.5), AddUpdater(d, Step(), call_updater=True), Wait(0.5)))
-    with pytest.raises(UpdaterRefused, match=r"^AddUpdater\(<Dot key='d'>, step, call_updater=True\) at "):
+    s = scene(d, timeline=Sequential(Wait(0.5), Parallel(RemoveUpdater(d, Step()), Wait(0.5))))
+    with pytest.raises(UpdaterRefused, match=r"Put RemoveUpdater\(<Dot key='d'>, step\) between two children "):
         s.to_wire()
 
 

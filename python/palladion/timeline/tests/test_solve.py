@@ -950,7 +950,8 @@ def test_off_grid_releases_follow_the_solve_even_when_replay_stops(
         f"the model stops: the build's solve places the events of the play of AnimationGroup "
         f"at {group.site[0]}:{group.site[1]} out of the play's own order (in that order, on frames: begin 0, ")
     monkeypatch.setattr(solve, "tool", lambda: None)
-    assert _off_grid()[0].to_wire() == solved
+    windows, comp = _compiled(monkeypatch, _off_grid()[0])
+    assert comp.order_route != "solved" and windows == solved
 
 
 def test_a_scene_the_solve_places_in_order_never_takes_the_trees_order(monkeypatch, needs_solver) -> None:

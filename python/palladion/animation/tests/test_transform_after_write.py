@@ -345,7 +345,7 @@ def test_write_by_its_default_lag_leaves_the_releases_paint_and_the_morph_takes_
 
 
 @pytest.mark.parametrize("paint", ["half fill and stroke", "half fill, no stroke width"])
-def test_write_then_a_repeated_last_member_builds(paint, clock) -> None:
+def test_write_then_a_repeated_last_member_builds(paint) -> None:
     """Write (its default lag), then TransformMatchingShapes into the same three shapes and a
     second square: the square, written last, is repeated (Manim's faded copy), and its paint
     at the morph's start is the release's, 1e-16 off the authored value."""
