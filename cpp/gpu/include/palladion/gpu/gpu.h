@@ -861,7 +861,8 @@ struct SurfaceAnswer {
 //    device's time does not count, so a pause ages nothing. A root with no limit is bounded by the age alone.
 //  - an owner done with it: what was let go with no frame in flight, on a thread that is not admitting, recording,
 //    committing, submitting or delivering, is a loop's between two frames or an owner's last use, and a pause tells
-//    which. It goes once nothing has been in flight for DeviceOptions::reclaimKeptMs, with no floor.
+//    which. It goes once nothing has been in flight for DeviceOptions::reclaimKeptMs, or as soon as the owner itself
+//    calls Device::reclaim with nothing in flight, with no floor.
 //  - the system short of memory, other programs' use included, where the backend hears it (Metal: the system's memory
 //    pressure, read as the device opens and followed from then; Vulkan: a budget that leaves little room is the warning
 //    level, Room, "The system's budget"); the more severe where both speak. At its warning level the time above is at
@@ -2021,10 +2022,13 @@ public:
 
     // The reclaim step, on the calling thread (Budget, "Release"): what is retired is freed, what a batch or a lowered
     // limit sent to its free (Release, "Room") among it; on a device's refusal, and while a wait on the device stands,
-    // everything idle too (every pool's chunks, the staging memory, the kept ranges). Otherwise it leaves idle memory
-    // where it is, though nothing is in flight: the call is no reason of its own to trim, and idle memory beyond the
-    // floors goes only if DeviceOptions::reclaimIdleMs has passed with nothing in flight, or the shorter time a system
-    // short of memory sets (Release). For an owner whose device has no reclaim thread (DeviceOptions::reclaimThread
+    // everything idle too (every pool's chunks, the staging memory, the kept ranges). With nothing in flight it frees the
+    // kept memory that was let go with no frame in flight too, so an owner that drops what it is done with and calls
+    // this has the memory back at the device. Otherwise it leaves idle memory where it is, though nothing is in flight:
+    // the call is no reason of its own to trim, what was let go beside a frame in flight stays kept until its bound or
+    // its age (DeviceOptions::reclaimKeptMs), and idle memory beyond the floors goes only if DeviceOptions::reclaimIdleMs
+    // has passed with nothing in flight, or the shorter time a system short of memory sets (Release). To have all kept
+    // memory of a budget back at once, lower its limit and raise it again (Budget::setLimit), then call this. For an owner whose device has no reclaim thread (DeviceOptions::reclaimThread
     // false): it must call this, when an admission says "wait" and none of its frames is in flight, and after it has
     // let memory go while a room ticket is out or it wants the memory returned to the device (nothing else frees it
     // before the device closes, and a wait on the device is served by the free, not by the drop). Called on a thread
