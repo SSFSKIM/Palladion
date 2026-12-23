@@ -533,7 +533,8 @@ class PresenceMixin:
                 return any(self._before(first, item) for first in by.get(id(x), ()))
 
             up = n.parent
-            if not n.waits and (up is None or not was(framed_by, up) or was(shown_by, up)):
+            if not n.waits and (up is None or not was(framed_by, up) or was(shown_by, up)
+                                or any(first is item for first in shown_by.get(id(up), ()))):
                 return False
             return not was(shown_by, n) and not was(framed_by, n)
 

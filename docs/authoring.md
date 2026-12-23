@@ -425,7 +425,7 @@ scene.play(P.FadeIn(photo), lake.animate(run_time=6).scale(1.2))
 P.run(scene)
 ```
 
-- PNG, JPEG, WebP and GIF, or an array of numbers from 0 to 255, height by width, grey or with 3 or 4 colours. Transparent stays transparent. `height=` or `width=` sizes it; `pixelated=True` keeps its pixels square.
+- PNG, JPEG, WebP and GIF, or an array of numbers from 0 to 255, height by width, grey or with 3 or 4 colours. Transparent stays transparent. `height=` or `width=` sizes it; `pixelated=True` keeps its pixels square. A picture has its own colours: no `set_color` changes them. It turns into another with `P.FadeTransform`.
 - Give a picture you push in on more pixels than the frame has: at twice the size it needs twice as many.
 
 ## Shapes from shapes
@@ -469,7 +469,7 @@ P.run(scene)
 - `P.Shadow(color=, opacity=, blur=, offset=)` and `P.Glow(color=, size=, strength=)` say more, in units of the scene; `glow=P.RED` is a red one. `.set_shadow(blur=.5)` and `.set_glow(strength=2)` change what they name, and take the place of the keyword on anything made without it. `False` takes one away. Any number may follow a tracker: `strength=1 + .2*X.sin(9*X.time())` flickers.
 - The offset is the scene's: a card that turns keeps its shadow on the same side. `P.Shadow(inner=True)` falls inside the shape, as if it were cut out of the page.
 - **`.set_blur(.2)`** draws a thing out of focus, `.animate.set_blur(0)` pulls it into focus. `P.Layer(..., blur=.2)` takes its parts together, and a mask with a blur has a soft edge.
-- A `P.VGroup` has no picture of its own: put its members in a `P.Layer` for one shadow or one blur, or give each its own.
+- A `P.VGroup` has no picture of its own, and an arrow is a shaft and a tip: put them in a `P.Layer` for one shadow, glow or blur, `P.Layer(arrow, glow=True)`.
 - A shape painted half transparent (`fill_opacity=.5`) shows its shadow through itself. Faded, it does not.
 
 ## What there is
