@@ -6,6 +6,7 @@ import pytest
 import palladion as P
 from palladion.core import meshes
 from palladion.core.lighting import mean_light
+from palladion.ir import container
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.three_d import shapes
@@ -143,3 +144,43 @@ def test_a_scene_with_images_builds():
 
     wire = Shown().to_wire()
     assert wire
+
+
+def shine_of(thing):
+    return {m.kind: tuple(int(v) for v in m.paint.node.pixels[0, 0, :3]) for m in thing.node.maps}
+
+
+def test_what_a_surface_is_made_of_is_said_and_read_afterwards_by_the_words_it_was_made_with():
+    a, b = P.ImagePaint(np.full((4, 4, 3), 100, np.uint8)), P.ImagePaint(np.full((4, 4, 3), 50, np.uint8))
+    ball = P.Sphere(roughness=.3)
+    assert (ball.roughness, ball.metalness, ball.normal) == (.3, 0, None)
+    ball.set(roughness=a)
+    ball.metalness = b
+    assert ball.roughness is a and ball.metalness is b and shine_of(ball) == {"metal_rough": (255, 100, 50)}
+    twin = ball.copy()
+    twin.roughness = .25
+    assert twin.roughness == .25 and shine_of(twin) == {"metal_rough": (255, 255, 50)} and shine_of(ball) == {"metal_rough": (255, 100, 50)}
+    twin.set(metalness=0, normal=a, occlusion=b).set_color(a)
+    assert shine_of(twin) == {"color": (100,) * 3, "normal": (100,) * 3, "occlusion": (50,) * 3} and twin.normal is a
+    twin.set(normal=None, occlusion=None).set_color(P.RED)
+    assert not twin.node.maps and not twin.node.children  # and no image is left behind in the package
+    both = P.Group(P.Sphere(), P.Box()).set_color(a)
+    assert [shine_of(m) for m in both] == [{"color": (100,) * 3}] * 2
+    for wrong in (lambda: P.Square(color=a), lambda: P.Square().set_fill(a), lambda: P.Group(ball, P.Square()).set_color(a)):
+        with pytest.raises(DiagnosticError, match="3D surface"):
+            wrong()
+
+
+def test_roughness_and_metalness_are_animated_as_numbers():
+    ball, worn = P.Sphere(roughness=.2), P.Sphere(roughness=P.ImagePaint(picture()))
+    scene = P.Scene()
+    scene.add(ball)
+    scene.play(ball.animate.set(roughness=.8, metalness=1))
+    scene.play(ball.animate.set(roughness=0))
+    whole = fb.ScenePackage.GetRootAs(container.read(scene.to_wire()).ir).Composition()
+    tracks = {t.Property(): t.ClipsLength() for t in map(whole.Tracks, range(whole.TracksLength()))}
+    assert tracks == {fb.PropertyId.Roughness: 2, fb.PropertyId.Metalness: 1}
+    for animated in (lambda: worn.animate.set(roughness=.5), lambda: ball.animate.set(roughness=P.ImagePaint(picture())),
+                     lambda: ball.animate.set(normal=P.ImagePaint(picture()))):
+        with pytest.raises(NotImplementedError, match="image"):
+            animated()

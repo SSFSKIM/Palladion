@@ -98,6 +98,8 @@ class Solid(_Closed):
     """A mesh drawn moved, turned and stretched: what the solids below are. `color`, `roughness` and `metalness` are each one
     for all of it or an `ImagePaint`; `normal` and `occlusion` are images (`three_d/images.py`)."""
 
+    _closes = (False, False)
+
     def __init__(self, shape, *, place=(0., 0., 0.), turn=(0., 0., 0., 1.), size=(1., 1., 1.), color=None, default=BLUE,
                  opacity=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, casts_shadows: bool = True,
                  key: str | None = None):
@@ -110,6 +112,7 @@ class Solid(_Closed):
             _see_through(node, opacity)
         node.translation, node.rotation, node.scale = tuple(place), tuple(turn), tuple(size)
         super().__init__(node)
+        self._closes = shape.closes
 
 
 class Sphere(Solid):

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 
 import numpy as np
 
@@ -51,6 +52,8 @@ class ImagePaint:
         if len(self.spread) != 2 or any(s is not None and s not in SPREADS for s in self.spread):
             _refuse(f"ImagePaint(spread={spread!r})", 'Give "pad", "repeat" or "reflect", or two of them, across and up.')
         self.pixelated, self.strength = bool(pixelated), float(strength)
+
+    _LIES_ON_SURFACES = True  # what `set_color` knows it by
 
     def __repr__(self) -> str:
         return f"ImagePaint({self.name!r})"
@@ -119,28 +122,116 @@ def lay(node, what: str, image: ImagePaint, kind: str, *, closes=(False, False),
 
 def finish(node, what: str, *, metalness, roughness, normal=None, occlusion=None, closes=(False, False)) -> None:
     """How `node` shines, faces and is shut in, each a number or an image."""
-    images = {k: v for k, v in (("roughness", roughness), ("metalness", metalness)) if isinstance(v, ImagePaint)}
-    node.metalness = 1.0 if "metalness" in images else metalness
-    node.roughness = 1.0 if "roughness" in images else roughness
-    if images:
-        first = next(iter(images.values()))
-        both = len(images) == 2
-        if both and (images["roughness"].pixels.shape != images["metalness"].pixels.shape
-                     or images["roughness"]._placed() != images["metalness"]._placed()):
-            _refuse(f"{what}(roughness={images['roughness']!r}, metalness={images['metalness']!r}): the two are read together, and "
-                    "are not of one size and in one place", "Give both images one size, repeat=, offset= and angle=.")
-        if both and images["roughness"].pixels is images["metalness"].pixels:
-            pixels = first.pixels
-        else:  # roughness is read from the green, metalness from the blue, as glTF has them; a grey image is alike in all
-            pixels = np.full(first.pixels.shape, 255, np.uint8)
-            if "roughness" in images:
-                pixels[..., 1] = images["roughness"].pixels[..., 1]
-            if "metalness" in images:
-                pixels[..., 2] = images["metalness"].pixels[..., 2]
-        lay(node, what, first, "metal_rough", closes=closes, pixels=pixels)
+    shine(node, what, closes, metalness=metalness, roughness=roughness)
     for kind, image in (("normal", normal), ("occlusion", occlusion)):
-        if image is None:
-            continue
-        if not isinstance(image, ImagePaint):
-            _refuse(f"{what}({kind}={image!r})", f'Give {kind}= an image: P.ImagePaint("file.png").')
-        lay(node, what, image, kind, closes=closes)
+        if image is not None:
+            lean(node, what, kind, image, closes)
+
+
+def lean(node, what: str, kind: str, image, closes=(False, False)) -> None:
+    """Gives `node` its `normal` or `occlusion`, or with None takes it."""
+    if image is None:
+        node.maps = tuple(m for m in node.maps if m.kind != kind)
+        tidy(node)
+        return
+    if not isinstance(image, ImagePaint):
+        _refuse(f"{what}({kind}={image!r})", f'Give {kind}= an image: P.ImagePaint("file.png").')
+    lay(node, what, image, kind, closes=closes)
+    tidy(node)
+
+
+# Roughness is read from an image's green and metalness from its blue, as glTF has them; a grey image is alike in all. The two
+# are one map, so one that is a number leaves its part at 255 and is the material's.
+_PART = {"roughness": 1, "metalness": 2}
+
+
+def _map(node, kind: str):
+    return next((m for m in node.maps if m.kind == kind), None)
+
+
+def worn(node, kind: str):
+    """The `ImagePaint` that `node` was given as its `kind`; a model's own answers None."""
+    on = _map(node, kind)
+    return None if on is None else on.paint.node.__dict__.get("_from")
+
+
+def shone(node, name: str):
+    """The image that says `node`'s roughness or metalness, or None where a number does."""
+    on = _map(node, "metal_rough")
+    if on is None or (on.paint.node.pixels[..., _PART[name]] == 255).all():
+        return None
+    return on.paint.node.__dict__.get("_said", {}).get(name, on)
+
+
+def shine(node, what: str, closes=(False, False), **given) -> None:
+    """Gives `node` its roughness or its metalness or both, each a number or an image; the other stays as it is."""
+    images = {k: v for k, v in given.items() if isinstance(v, ImagePaint)}
+    kept = {k: shone(node, k) for k in _PART if k not in given}
+    kept = {k: v for k, v in kept.items() if v is not None}
+    on = _map(node, "metal_rough")
+    for k, v in given.items():
+        setattr(node, k, 1.0 if k in images else v)
+    if on is None and not images:
+        return
+    said = {**kept, **images}
+    if len(said) == 2:
+        a, b = said["roughness"], said["metalness"]
+        size = lambda i: (i if isinstance(i, ImagePaint) else i.paint.node).pixels.shape  # noqa: E731
+        placed = lambda i: i._placed() if isinstance(i, ImagePaint) else id(i)  # noqa: E731
+        if size(a) != size(b) or placed(a) != placed(b):
+            named = lambda i: repr(i) if isinstance(i, ImagePaint) else "the model's own"  # noqa: E731
+            _refuse(f"{what}(roughness={named(a)}, metalness={named(b)}): the two are read together, and are not of one size "
+                    "and in one place", "Give both images one size, repeat=, offset= and angle=, or one of the two a number.")
+    if not said:
+        node.maps = tuple(m for m in node.maps if m.kind != "metal_rough")
+        tidy(node)
+        return
+    source = lambda i: i.pixels if isinstance(i, ImagePaint) else i.paint.node.pixels  # noqa: E731
+    first = next(iter(said.values()))
+    if len(said) == 2 and source(said["roughness"]) is source(said["metalness"]):
+        pixels = source(first)
+    else:
+        pixels = np.full(source(first).shape, 255, np.uint8)
+        for k, i in said.items():
+            pixels[..., _PART[k]] = source(i)[..., _PART[k]]
+    if isinstance(first, ImagePaint):
+        lay(node, what, first, "metal_rough", closes=closes, pixels=pixels)
+        _map(node, "metal_rough").paint.node._said = said
+    else:  # a model's, one of whose two is a number from now on
+        paint = first.paint.node.copy()
+        paint.pixels = pixels
+        node.add(paint)
+        node.maps = tuple(replace(m, paint=replace(m.paint, node=paint)) if m.kind == "metal_rough" else m for m in node.maps)
+    tidy(node)
+
+
+def tidy(node) -> None:
+    """Takes away the images that lie on `node` no more."""
+    used = {id(m.paint.node) for m in node.maps}
+    for c in [c for c in node.children if isinstance(c, ImageNode) and id(c) not in used]:
+        node.children.remove(c)
+
+
+def refuse_flat(who: str) -> None:
+    _refuse(f"{who}: a P.ImagePaint lies on a 3D surface, which this is not",
+            "Give it as the color= of a P.Sphere, a P.Box, a P.ParametricSurface or a part of a P.Model.")
+
+
+def wear(handle, image: ImagePaint, family: bool) -> None:
+    """`handle.set_color(image)`: on each surface it holds."""
+    from palladion.mobject.handle import _guard_edit, is_view
+
+    if is_view(handle):
+        _refuse(f"{handle._real!r}.animate: its colour does not change into an image yet",
+                "Give it the image before the scene plays, or show another surface in its place: `P.FadeTransform(it, other)`.")
+    members = handle.get_family() if family else [handle]
+    flat = next((m for m in members if m._paints()), None)
+    surfaces = [m for m in members if m._material()]
+    if flat is not None or not surfaces:
+        refuse_flat(repr(handle if flat is None else flat))
+    for m in surfaces:
+        _guard_edit(m)
+        m.node.base_color, m.node.color_by = (1.0, 1.0, 1.0), None
+        m._style.pop("material_color", None)
+        lay(m.node, type(m).__name__, image, "color", closes=getattr(m, "_closes", (False, False)))
+        tidy(m.node)

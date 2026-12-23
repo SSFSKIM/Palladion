@@ -105,6 +105,10 @@ def _paint_color(c, handle=None, along=None):
         if along is None:
             along = (-1.0, 1.0) if handle is None else handle.sheen_direction
         return _drawn_gradient(from_list(c, along), handle)
+    if hasattr(type(c), "_LIES_ON_SURFACES"):
+        from palladion.three_d.images import refuse_flat
+
+        refuse_flat("this fill" if handle is None else repr(handle))
     return _color(c)
 
 
@@ -276,7 +280,11 @@ class StyleMixin:
                                           "yet: give it one colour, or animate it with `.animate.set_color(...)`")
             node.base_color = srgb_to_linear(value)
             node.color_by = None  # one colour now, whatever it was coloured by
-            node.maps = tuple(m for m in node.maps if m.kind != "color")
+            if node.maps:
+                from palladion.three_d.images import tidy
+
+                node.maps = tuple(m for m in node.maps if m.kind != "color")
+                tidy(node)
             self._style["material_color"] = value
         elif name == "fill_opacity":
             node.opacity = value
@@ -439,6 +447,11 @@ class StyleMixin:
         return self
 
     def set_color(self, color, family: bool = True):
+        if hasattr(type(color), "_LIES_ON_SURFACES"):
+            from palladion.three_d.images import wear
+
+            wear(self, color, family)
+            return self
         _guard_family(self, family)
         self.set_fill(color, family=family)
         self.set_stroke(color, family=family)

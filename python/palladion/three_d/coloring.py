@@ -17,7 +17,7 @@ from palladion.theme.colors import color as _color
 from palladion.theme.palettes import DEFAULT_PALETTE, palette_stops
 
 from . import placing
-from .images import ImagePaint, lay
+from .images import ImagePaint, lay, lean, shine, shone, worn
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 stepping.register(globals())
@@ -101,6 +101,65 @@ class SurfaceHandle(Mobject):
             call.refuse_edit(self, "the frame")
         _guard_edit(self)
         placing.edit(self.node, L, about, v)
+
+    def _shine(self, name: str):
+        image = shone(self.node, name)
+        if image is not None:
+            return image if isinstance(image, ImagePaint) else None
+        return self.node.base(name)
+
+    def _free(self, name: str) -> None:
+        """Refuses a new `name` where nothing may be set any more, or only an animation says what is."""
+        from palladion.mobject.handle import _guard_edit, is_view
+
+        if is_view(self):
+            raise NotImplementedError(f"`.animate` sets the {name} of {self._real!r}, an image, which does not change yet: give "
+                                      "it before the timeline")
+        if _IN_CALL and (call := stepping.CALL.get()) is not None:
+            call.refuse_edit(self, f"the {name}")
+        _guard_edit(self)
+
+    def _set_shine(self, name: str, value) -> None:
+        self._free(name)
+        shine(self.node, type(self).__name__, getattr(self, "_closes", (False, False)), **{name: value})
+
+    @property
+    def roughness(self):
+        """How rough it is, from 0, polished, to 1: a number, or an `ImagePaint` that says it at each place."""
+        return self._shine("roughness")
+
+    @roughness.setter
+    def roughness(self, value) -> None:
+        self._set_shine("roughness", value)
+
+    @property
+    def metalness(self):
+        """How much of it is metal, from 0 to 1: a number, or an `ImagePaint`."""
+        return self._shine("metalness")
+
+    @metalness.setter
+    def metalness(self, value) -> None:
+        self._set_shine("metalness", value)
+
+    @property
+    def normal(self):
+        """The `ImagePaint` that says which way it faces at each place, or None."""
+        return worn(self.node, "normal")
+
+    @normal.setter
+    def normal(self, value) -> None:
+        self._free("normal")
+        lean(self.node, type(self).__name__, "normal", value, getattr(self, "_closes", (False, False)))
+
+    @property
+    def occlusion(self):
+        """The `ImagePaint` that says how much of the light from all sides reaches each place, or None."""
+        return worn(self.node, "occlusion")
+
+    @occlusion.setter
+    def occlusion(self, value) -> None:
+        self._free("occlusion")
+        lean(self.node, type(self).__name__, "occlusion", value, getattr(self, "_closes", (False, False)))
 
     @property
     def casts_shadows(self) -> bool:
