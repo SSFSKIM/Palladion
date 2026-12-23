@@ -1,0 +1,62 @@
+{
+  "approval": {"at": "2026-12-23T19:16:36Z", "blob": "sha256:440e585f9b6fb16965259ac6e3f8cb251b9a2e9fb91f4bc665da8a80116a12b0", "by": "policy:speech-auto"},
+  "blob": "sha256:440e585f9b6fb16965259ac6e3f8cb251b9a2e9fb91f4bc665da8a80116a12b0",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 6422518200, "sample_rate": 24000, "samples": 218453},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-68d4ed676c92caf87b162646c4aa67ab",
+    "cost": {"amount": "58", "unit": "credits"},
+    "delivered_at": "2026-12-23T19:16:35Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:cee8f85ef976df44cbb1f499080f60e844ef38705a6f2d1e63934633d81110a4",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "mSj1UT1UgI1BIVYzWK0V", "request-id": "70gBHAd8pYbwi3A6RZWD"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "At its start the rim runs straight up, so there, walking and climbing are almost the same thing. Close to zero, the sine of t is nearly t itself.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:cee8f85ef976df44cbb1f499080f60e844ef38705a6f2d1e63934633d81110a4",
+  "size": 436950,
+  "speech": {
+    "alignment_blob": "sha256:4f7aa6ddc7b6299348fa9b818e0d654c7a95d93665682109a947cc908f6af1c0",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 2, "t0": 0, "t1": 115012800, "w": "At"},
+      {"c0": 3, "c1": 6, "t0": 147470400, "t1": 237787200, "w": "its"},
+      {"c0": 7, "c1": 12, "t0": 262483200, "t1": 524260800, "w": "start"},
+      {"c0": 13, "c1": 16, "t0": 581414400, "t1": 663264000, "w": "the"},
+      {"c0": 17, "c1": 20, "t0": 712656000, "t1": 843897600, "w": "rim"},
+      {"c0": 21, "c1": 25, "t0": 892584000, "t1": 1048521600, "w": "runs"},
+      {"c0": 26, "c1": 34, "t0": 1073217600, "t1": 1294070400, "w": "straight"},
+      {"c0": 35, "c1": 38, "t0": 1334995200, "t1": 1474704000, "w": "up,"},
+      {"c0": 39, "c1": 41, "t0": 1638403200, "t1": 1736481600, "w": "so"},
+      {"c0": 42, "c1": 48, "t0": 1785873600, "t1": 2006726400, "w": "there,"},
+      {"c0": 49, "c1": 56, "t0": 2056118400, "t1": 2326363200, "w": "walking"},
+      {"c0": 57, "c1": 60, "t0": 2359526400, "t1": 2408212800, "w": "and"},
+      {"c0": 61, "c1": 69, "t0": 2457604800, "t1": 2711620800, "w": "climbing"},
+      {"c0": 70, "c1": 73, "t0": 2752545600, "t1": 2825928000, "w": "are"},
+      {"c0": 74, "c1": 80, "t0": 2850624000, "t1": 3079944000, "w": "almost"},
+      {"c0": 81, "c1": 84, "t0": 3113107200, "t1": 3161793600, "w": "the"},
+      {"c0": 85, "c1": 89, "t0": 3194956800, "t1": 3358656000, "w": "same"},
+      {"c0": 90, "c1": 96, "t0": 3391819200, "t1": 3621139200, "w": "thing."},
+      {"c0": 97, "c1": 102, "t0": 4014158400, "t1": 4227249600, "w": "Close"},
+      {"c0": 103, "c1": 105, "t0": 4243478400, "t1": 4284403200, "w": "to"},
+      {"c0": 106, "c1": 111, "t0": 4333795200, "t1": 4595572800, "w": "zero,"},
+      {"c0": 112, "c1": 115, "t0": 4652726400, "t1": 4710585600, "w": "the"},
+      {"c0": 116, "c1": 120, "t0": 4751510400, "t1": 4931438400, "w": "sine"},
+      {"c0": 121, "c1": 123, "t0": 4947667200, "t1": 4980830400, "w": "of"},
+      {"c0": 124, "c1": 125, "t0": 5030222400, "t1": 5259542400, "w": "t"},
+      {"c0": 126, "c1": 128, "t0": 5308228800, "t1": 5390078400, "w": "is"},
+      {"c0": 129, "c1": 135, "t0": 5431003200, "t1": 5611636800, "w": "nearly"},
+      {"c0": 136, "c1": 137, "t0": 5644094400, "t1": 5791564800, "w": "t"},
+      {"c0": 138, "c1": 145, "t0": 5816260800, "t1": 6152126400, "w": "itself."}
+    ]
+  },
+  "tier": "final"
+}

@@ -1,0 +1,61 @@
+{
+  "approval": {"at": "2026-12-23T19:15:03Z", "blob": "sha256:298296ad568bf0cb370871bff1d1542983a3ff21e1a01f877bf3629e299f7cc7", "by": "policy:speech-auto"},
+  "blob": "sha256:298296ad568bf0cb370871bff1d1542983a3ff21e1a01f877bf3629e299f7cc7",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 6225920400, "sample_rate": 24000, "samples": 211766},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-df7bb768e6379dfba98495f21b459301",
+    "cost": {"amount": "54", "unit": "credits"},
+    "delivered_at": "2026-12-23T19:15:03Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:dc4090422aa5f826d36a47039a4635f2bc747181deb207e5bdcfdd587f05a022",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "FXYekMu1JNKQFgfybkCM", "request-id": "hxYeS86TvMGKSLQem9Ex"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "So let it go. The point runs all the way round, and what it draws is the unit circle: radius one, with its centre where the axes cross.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:dc4090422aa5f826d36a47039a4635f2bc747181deb207e5bdcfdd587f05a022",
+  "size": 423576,
+  "speech": {
+    "alignment_blob": "sha256:be1e5ce04c35be2024c66f7e0d70188909c54ff3a2ed815beeaacb84973487d7",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 2, "t0": 0, "t1": 115012800, "w": "So"},
+      {"c0": 3, "c1": 6, "t0": 155937600, "t1": 245548800, "w": "let"},
+      {"c0": 7, "c1": 9, "t0": 278712000, "t1": 319636800, "w": "it"},
+      {"c0": 10, "c1": 13, "t0": 352094400, "t1": 508032000, "w": "go."},
+      {"c0": 14, "c1": 17, "t0": 941976000, "t1": 1023825600, "w": "The"},
+      {"c0": 18, "c1": 23, "t0": 1064750400, "t1": 1212220800, "w": "point"},
+      {"c0": 24, "c1": 28, "t0": 1245384000, "t1": 1417550400, "w": "runs"},
+      {"c0": 29, "c1": 32, "t0": 1458475200, "t1": 1597478400, "w": "all"},
+      {"c0": 33, "c1": 36, "t0": 1638403200, "t1": 1687795200, "w": "the"},
+      {"c0": 37, "c1": 40, "t0": 1711785600, "t1": 1802102400, "w": "way"},
+      {"c0": 41, "c1": 47, "t0": 1851494400, "t1": 2121739200, "w": "round,"},
+      {"c0": 48, "c1": 51, "t0": 2293905600, "t1": 2391984000, "w": "and"},
+      {"c0": 52, "c1": 56, "t0": 2425147200, "t1": 2523225600, "w": "what"},
+      {"c0": 57, "c1": 59, "t0": 2564150400, "t1": 2613542400, "w": "it"},
+      {"c0": 60, "c1": 65, "t0": 2646000000, "t1": 2900016000, "w": "draws"},
+      {"c0": 66, "c1": 68, "t0": 2949408000, "t1": 3014323200, "w": "is"},
+      {"c0": 69, "c1": 72, "t0": 3039019200, "t1": 3088411200, "w": "the"},
+      {"c0": 73, "c1": 77, "t0": 3154032000, "t1": 3326198400, "w": "unit"},
+      {"c0": 78, "c1": 85, "t0": 3358656000, "t1": 3702988800, "w": "circle:"},
+      {"c0": 86, "c1": 92, "t0": 3916080000, "t1": 4194086400, "w": "radius"},
+      {"c0": 93, "c1": 97, "t0": 4243478400, "t1": 4505256000, "w": "one,"},
+      {"c0": 98, "c1": 102, "t0": 4661193600, "t1": 4783968000, "w": "with"},
+      {"c0": 103, "c1": 106, "t0": 4808664000, "t1": 4890513600, "w": "its"},
+      {"c0": 107, "c1": 113, "t0": 4915209600, "t1": 5160758400, "w": "centre"},
+      {"c0": 114, "c1": 119, "t0": 5177692800, "t1": 5300467200, "w": "where"},
+      {"c0": 120, "c1": 123, "t0": 5316696000, "t1": 5366088000, "w": "the"},
+      {"c0": 124, "c1": 128, "t0": 5414774400, "t1": 5668790400, "w": "axes"},
+      {"c0": 129, "c1": 135, "t0": 5709715200, "t1": 6013123200, "w": "cross."}
+    ]
+  },
+  "tier": "final"
+}

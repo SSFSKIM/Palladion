@@ -1,0 +1,62 @@
+{
+  "approval": {"at": "2026-12-23T19:16:04Z", "blob": "sha256:a5f06c9b58b695e15e6f7204817915f0eaec22e1cb45518c7a2d7815be6828f0", "by": "policy:speech-auto"},
+  "blob": "sha256:a5f06c9b58b695e15e6f7204817915f0eaec22e1cb45518c7a2d7815be6828f0",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 7012341000, "sample_rate": 24000, "samples": 238515},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-663e26b4d6d062c538fcd9f8399eb9a9",
+    "cost": {"amount": "60", "unit": "credits"},
+    "delivered_at": "2026-12-23T19:16:03Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:3e61170b919b57949c7771f19b7bc0bc62f70f46a770e2d8323574d6199ec5bd",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "7G4l4RVya44Bpz8SlRh4", "request-id": "fTakLfS6oCPbIWp8ihDx"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "And the half of the line below zero? It wraps as well, only the other way round, clockwise. Minus one, minus two, minus three: they all find a place.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:3e61170b919b57949c7771f19b7bc0bc62f70f46a770e2d8323574d6199ec5bd",
+  "size": 477074,
+  "speech": {
+    "alignment_blob": "sha256:4918c153a11fa2a3d45835ef406f9841e09e07d2263c7e1337480aea6bc7fb42",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 3, "t0": 0, "t1": 115012800, "w": "And"},
+      {"c0": 4, "c1": 7, "t0": 147470400, "t1": 196862400, "w": "the"},
+      {"c0": 8, "c1": 12, "t0": 245548800, "t1": 401486400, "w": "half"},
+      {"c0": 13, "c1": 15, "t0": 442411200, "t1": 474868800, "w": "of"},
+      {"c0": 16, "c1": 19, "t0": 508032000, "t1": 556718400, "w": "the"},
+      {"c0": 20, "c1": 24, "t0": 598348800, "t1": 762048000, "w": "line"},
+      {"c0": 25, "c1": 30, "t0": 786744000, "t1": 941976000, "w": "below"},
+      {"c0": 31, "c1": 36, "t0": 999129600, "t1": 1302537600, "w": "zero?"},
+      {"c0": 37, "c1": 39, "t0": 1695556800, "t1": 1794340800, "w": "It"},
+      {"c0": 40, "c1": 45, "t0": 1818331200, "t1": 2006726400, "w": "wraps"},
+      {"c0": 46, "c1": 48, "t0": 2031422400, "t1": 2089281600, "w": "as"},
+      {"c0": 49, "c1": 54, "t0": 2137968000, "t1": 2351059200, "w": "well,"},
+      {"c0": 55, "c1": 59, "t0": 2514758400, "t1": 2670696000, "w": "only"},
+      {"c0": 60, "c1": 63, "t0": 2703153600, "t1": 2752545600, "w": "the"},
+      {"c0": 64, "c1": 69, "t0": 2785003200, "t1": 2883787200, "w": "other"},
+      {"c0": 70, "c1": 73, "t0": 2916244800, "t1": 2981865600, "w": "way"},
+      {"c0": 74, "c1": 80, "t0": 3031257600, "t1": 3227414400, "w": "round,"},
+      {"c0": 81, "c1": 91, "t0": 3276806400, "t1": 3735446400, "w": "clockwise."},
+      {"c0": 92, "c1": 97, "t0": 3891384000, "t1": 4136932800, "w": "Minus"},
+      {"c0": 98, "c1": 102, "t0": 4186324800, "t1": 4399416000, "w": "one,"},
+      {"c0": 103, "c1": 108, "t0": 4497494400, "t1": 4710585600, "w": "minus"},
+      {"c0": 109, "c1": 113, "t0": 4743043200, "t1": 4931438400, "w": "two,"},
+      {"c0": 114, "c1": 119, "t0": 5136062400, "t1": 5357620800, "w": "minus"},
+      {"c0": 120, "c1": 126, "t0": 5390078400, "t1": 5677257600, "w": "three:"},
+      {"c0": 127, "c1": 131, "t0": 6070276800, "t1": 6160593600, "w": "they"},
+      {"c0": 132, "c1": 135, "t0": 6176822400, "t1": 6258672000, "w": "all"},
+      {"c0": 136, "c1": 140, "t0": 6299596800, "t1": 6455534400, "w": "find"},
+      {"c0": 141, "c1": 142, "t0": 6487992000, "t1": 6512688000, "w": "a"},
+      {"c0": 143, "c1": 149, "t0": 6537384000, "t1": 6857020800, "w": "place."}
+    ]
+  },
+  "tier": "final"
+}
