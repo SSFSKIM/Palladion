@@ -149,15 +149,16 @@ std::string overlay_of(const W::RenderSettings* s) {
 }
 
 // How a request's motion blur is drawn. An angle asks for it, however it is drawn best: from two views of a frame on
-// Vulkan. So does a finished video of which nothing is said (the owner, 2026-12-22, Phase 1 spec), by kFilmAngle and of 3D
-// alone: a frame with nothing in the 3D pass stays sharp, and is drawn as ever. Every such video is one drawing's, with 3D
-// or without, so that a film of both is one job. A number of steps is just that, and one step is no blur.
+// Vulkan. So does a video of a finished preset of which nothing is said (the owner, 2026-12-22, Phase 1 spec), by
+// kFilmAngle and of 3D alone: a frame with nothing in the 3D pass stays sharp, and is drawn as ever. Every such video is
+// one drawing's, with 3D or without, so that a film of both is one job. A number of steps is just that, and one step is no
+// blur.
 constexpr std::uint32_t kFilmAngle = 180;
 LoopRequest::How blur_of(const gpu::Device& device, LoopRequest::For what, const W::RenderSettings* s) {
   if (device.deviceClass() != gpu::DeviceClass::VulkanCore || (s && s->shutter_steps())) return {};
   if (s && s->shutter_angle()) return {.two_views = true};
-  const bool video = what == LoopRequest::For::Video;
-  return {.two_views = video, .only_3d = video};
+  const bool film = what == LoopRequest::For::Video && finished(s);
+  return {.two_views = film, .only_3d = film};
 }
 
 // A registry names the epoch, so the frames and chunks of two functions never share a key.
@@ -209,17 +210,19 @@ Drawing::Pipelines pipelines_for(LoopGpu& g, Drawing& by, const std::shared_ptr<
   if (const auto it = by.pipelines.find(groups);
       it != by.pipelines.end() && (it->second.wait_for(0s) != std::future_status::ready || made_by(it->second)))
     return it->second;
-  std::shared_ptr<const graph::Pipelines> base;  // another preset's or drawing's, for what both use
-  for (const auto& [_, other] : by.pipelines)
-    if (!base) base = made_by(other);
+  Drawing::Pipelines base;  // another preset's or drawing's, for what both use: one that is there, or is being made
   for (const auto& [_, drawing] : g.drawings)
-    for (const auto& [__, other] : drawing.pipelines)
-      if (!base) base = made_by(other);
-  return by.pipelines[groups] = std::async(std::launch::async, [&g, plain = by.plain, preset, base] {
+    for (const auto& [__, other] : drawing.pipelines) {
+      const bool there = made_by(other) != nullptr, coming = other.wait_for(0s) != std::future_status::ready;
+      if (there || (coming && !base.valid())) base = other;
+    }
+  return by.pipelines[groups] = std::async(std::launch::async, [&g, plain = by.plain, preset, made_by, base] {
+    if (base.valid()) base.wait();
+    const std::shared_ptr<const graph::Pipelines> shared = base.valid() ? made_by(base) : nullptr;
     const auto start = std::chrono::steady_clock::now();
     const std::uint64_t before = g.device->errorCount();
     try {
-      auto made = source::warm_pipelines(*plain, *preset, *g.device, base.get());
+      auto made = source::warm_pipelines(*plain, *preset, *g.device, shared.get());
       std::fprintf(stderr, "palladiond: the frame loop's %zu pipelines were ready in %.2f s, %zu of them made\n", made->size(),
                    seconds_since(start), made->created());
       tell_errors(*g.device, before);

@@ -42,10 +42,6 @@ std::string sink_of(const flatbuffers::String* s, const char* job) {
 constexpr const char* kLoop = "loop";
 constexpr const char* kPresent = "present";
 
-// The presets of a finished video, whose samples have 10 bits unless the request says 8 (owner's ruling, 2026-12-22). A
-// quick look's have 8.
-bool finished(const W::RenderSettings* s) { return preset_name(s).starts_with("master-"); }
-
 // Whether the present renderer's encoder writes its pictures, which have 8 bits, into a stream of 10. So every shot of a
 // film has one depth, whoever draws it, and one that the loop refuses costs the others nothing.
 #ifdef __APPLE__

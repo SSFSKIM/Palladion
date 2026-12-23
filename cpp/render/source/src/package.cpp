@@ -45,10 +45,18 @@ std::shared_ptr<const scene::FrameDescription> Describer::describe(std::int64_t 
   if (!blur.only_3d) return worker_.describe(frame, blur.shutter, diagnostics);
   // What lies in the 3D pass is read at the frame's start under any shutter, so both descriptions answer alike.
   if (!scene_->draws_3d()) return worker_.describe(frame, {}, diagnostics);
-  auto out = worker_.describe(frame, flat_ ? eval::Shutter{} : blur.shutter, diagnostics);
-  if (!out || has_3d(*out) != flat_) return out;
-  flat_ = !flat_;
-  return worker_.describe(frame, flat_ ? eval::Shutter{} : blur.shutter, diagnostics);
+  if (!flat_) {
+    ir::Diagnostics later;  // what is wrong at a later step than the first is nothing to a frame that has the first alone
+    auto out = worker_.describe(frame, blur.shutter, later);
+    if (out && has_3d(*out)) {
+      for (const ir::Diagnostic& i : later.items()) diagnostics.add(*i.code, i.message);
+      return out;
+    }
+  }
+  auto out = worker_.describe(frame, {}, diagnostics);
+  flat_ = out && !has_3d(*out);
+  if (!out || flat_) return out;
+  return worker_.describe(frame, blur.shutter, diagnostics);
 }
 
 std::shared_ptr<const scene::FrameDescription> SceneWorkers::describe(std::int64_t frame, const Blur& blur,
