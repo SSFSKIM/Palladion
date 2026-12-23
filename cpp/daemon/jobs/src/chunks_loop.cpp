@@ -180,7 +180,7 @@ class LoopChunks final : public ChunkPath {
     media::LoopEncoderOptions o;
     o.format = m_.format;
     o.ring = std::max(LoopRequest::window() + kEncoderDepth, kStripsRing);
-    o.strips = true;  // of a 4K picture; a smaller one stays whole
+    o.strips = true;  // from 1080p up; a smaller picture stays whole
     o.host = g_.host;
     return o;
   }

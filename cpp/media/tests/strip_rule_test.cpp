@@ -16,7 +16,7 @@ constexpr uint32_t kBands = 135, kAll = 255;
 // A stream at 4K whose pictures are told by the bands of rows that differ from the picture before. Its plan as text: a
 // letter for each picture, W or S, and k or s beside it where it is a key frame.
 struct Stream {
-    StripRule<uint32_t> rule{3840, 2160, kCut, 8};
+    StripRule<uint32_t> rule{3840, 2160, kCut, 8, 7};
     std::vector<StripRule<uint32_t>::Planned> out;
     std::vector<uint64_t> bands = std::vector<uint64_t>(kBands);
     uint32_t at = 0, key = 0;
@@ -81,6 +81,22 @@ TEST(StripRule, ItLeansToStripsAsSoonAsAPictureSpeaksForThem) {
     EXPECT_FALSE(few.rule.leans());
 }
 
+// Four of six strips at 1080p cost 81 to 91% of a whole picture.
+TEST(StripRule, TheLimitIsTheCallers) {
+    for (const uint32_t under : {7u, 9u}) {
+        StripRule<uint32_t> rule(1920, 1080, {192, 192, 192, 192, 160, 152}, 8, under);
+        std::vector<StripRule<uint32_t>::Planned> out;
+        for (uint64_t n = 0; n < 10; ++n) {
+            auto rows = std::make_shared<RowHashes>(68);
+            for (size_t b = 24; b < 68; ++b) (*rows)[b] = n;  // from row 384 on
+            rule.add(uint32_t(n), rows, !n, false, out);
+        }
+        ASSERT_EQ(out.size(), 10u);
+        EXPECT_EQ(out[1].changed, 0b111100u);
+        for (const auto& p : out) EXPECT_EQ(p.strips, under == 9) << under;
+    }
+}
+
 TEST(StripRule, WithoutHashesNothingIsHeldBack) {
     Stream s;
     s.add(0, 1, 70, false, false);
@@ -88,7 +104,7 @@ TEST(StripRule, WithoutHashesNothingIsHeldBack) {
     EXPECT_EQ(s.text(), run('k', 'W', 60) + run('k', 'W', 10));
     // Hashes of another length say nothing either.
     std::vector<StripRule<uint32_t>::Planned> out;
-    StripRule<uint32_t> rule(3840, 2160, kCut, 8);
+    StripRule<uint32_t> rule(3840, 2160, kCut, 8, 7);
     rule.add(0, std::make_shared<RowHashes>(68), true, false, out);
     EXPECT_EQ(out.size(), 1u);
 }
