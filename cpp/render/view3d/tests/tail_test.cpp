@@ -29,11 +29,6 @@ void under(Acc& a, Frag f) { a.seen.push_back(f); }
 float asfloat(uint u) { return std::bit_cast<float>(u); }
 uint asuint(float f) { return std::bit_cast<uint>(f); }
 struct float2 { float x, y; };
-struct float4 {
-  float at[4];
-  explicit float4(float v) : at{v, v, v, v} {}
-  float& operator[](uint s) { return at[s]; }
-};
 float sampleDepthAt(float centre, float2 slope, uint s) {
   constexpr float2 offsets[] = {{-.125f,-.375f}, {.375f,-.125f}, {-.375f,.125f}, {.125f,.375f}};
   return std::clamp(centre + slope.x * offsets[s].x + slope.y * offsets[s].y, 0.f, 1.f);
@@ -78,7 +73,6 @@ TEST(ViewTail, RequestCountSaturatesAtTruncationEvenWhenAllNodesFail) {
   EXPECT_EQ(requestedGroups(2, 2, 1, 0, 0, 1), 0u);  // node demand crossed 2^32 words
 }
 
-uint dropped = 0, again = 0;  // by the parallel sort: links left out, samples sorted for themselves
 void check(uint n, uint limit, uint seed, bool coincident, bool four = false) {
   std::mt19937 rng(seed);
   std::vector<uint> order(n);
@@ -91,7 +85,7 @@ void check(uint n, uint limit, uint seed, bool coincident, bool four = false) {
     const float dx = coincident ? 0 : float(int(rng() % 3) - 1) / 8;
     const float dy = coincident ? 0 : float(int(rng() % 3) - 1) / 8;
     const uint id = coincident ? 0 : rng() % 37;
-    const uint rg = rng(), ba = rng() % 4 | (n > 2 && rng() % n < 2 ? 0x3C000000u : 0), mask = 1 + rng() % 15;
+    const uint rg = rng(), ba = rng() % 4, mask = 1 + rng() % 15;
     const uint next = i + 1 == n ? 0 : order[i + 1];
     uint* dst = &gRes.nodes[(order[i] - 1) * 8];
     const uint node[] = {next, asuint(z), asuint(dx), asuint(dy), id, rg, ba, mask};
@@ -111,49 +105,32 @@ void check(uint n, uint limit, uint seed, bool coincident, bool four = false) {
       // The group's last pixel, sorted by sample 0 and by another only where that one's order is wrong.
       const uint start = 3 * fours::kLinks, extent = tailExtent(n);
       for (uint i = 0, at = order.front(); i < n; ++i, at = gRes.nodes[(at - 1) * 8]) fours::groupNode[start + i] = at;
-      float solid[4]{};
-      for (uint i = 0; i < extent; ++i) {
-        float4 one = fours::takeFragment(start, i, n);
-        for (uint s = 0; s < 4; ++s) solid[s] = std::max(solid[s], one[s]);
-      }
-      float4 all(0);
-      std::copy_n(solid, 4, all.at);
-      uint kept = 0;
-      for (uint i = 0; i < n; ++i) {
-        const bool seen = fours::seenBefore(start + i, all);
-        fours::groupOrder[start + i] = 0;
-        if (seen) fours::groupOrder[start + kept++] = i + 1;
-      }
-      dropped += n - kept;
+      for (uint i = 0; i < extent; ++i) fours::takeFragment(start, i, n);
       const auto sort = [&](uint s) {
         for (uint span = 2; span <= extent; span *= 2)
           for (uint step = span / 2; step; step /= 2)
             for (uint pair = 0; pair < extent / 2; ++pair) fours::exchange(start, pair, span, step, s);
       };
       sort(0);
-      // Up to the first one that lets nothing through, all are there and in their order; what comes after is nobody's concern.
-      const auto until = [](std::vector<Frag>& of) {
-        const auto it = std::find_if(of.begin(), of.end(), [](const Frag& f) { return f.ba >> 16 == 0x3C00; });
-        if (it != of.end()) of.erase(it + 1, of.end());
-      };
-      for (uint s = 0; s < 4; ++s) {
-        auto want = ref[s];
+      uint wrong = 0;
+      for (uint i = 0; i + 1 < n; ++i) wrong |= fours::misplaced(start, i);
+      ASSERT_EQ(wrong & ~14u, 0u);
+      if (coincident) ASSERT_EQ(wrong, 0u);
+      const auto folds = [&](uint s) {
+        auto& want = ref[s];
         std::sort(want.begin(), want.end(), inFront);
         want.erase(std::unique(want.begin(), want.end(), sameKey), want.end());
-        until(want);
         Acc acc;
-        if (fours::foldOrder(start, kept, s, acc) == fours::kMisplaced) {
-          ASSERT_NE(s, 0u);
-          ASSERT_FALSE(coincident);
-          ++again;
-          acc = {};
-          sort(s);
-          ASSERT_NE(fours::foldOrder(start, kept, s, acc), fours::kMisplaced);
-          sort(0);
-        }
-        until(acc.seen);
+        ASSERT_EQ(fours::foldOrder(start, n, s, acc), want.size());
         ASSERT_EQ(acc.seen, want) << "sample " << s;
-      }
+      };
+      for (uint s = 0; s < 4; ++s)
+        if (!(wrong >> s & 1)) ASSERT_NO_FATAL_FAILURE(folds(s));
+      for (uint s = 1; s < 4; ++s)
+        if (wrong >> s & 1) {
+          sort(s);
+          ASSERT_NO_FATAL_FAILURE(folds(s));
+        }
       ASSERT_EQ(gRes.nodes, pool);
     }
     return;
@@ -187,14 +164,11 @@ void check(uint n, uint limit, uint seed, bool coincident, bool four = false) {
 }
 
 TEST(ViewTail, OneOrderServesTheSamplesItIsRightForAndTheOthersAreSortedAgain) {
-  dropped = again = 0;
   for (uint n = 9; n <= 128; ++n) {
     SCOPED_TRACE(n);
     ASSERT_NO_FATAL_FAILURE(check(n, 128, n, false, true));
     ASSERT_NO_FATAL_FAILURE(check(n, 128, n + 200, true, true));
   }
-  EXPECT_GT(dropped, 100u);
-  EXPECT_GT(again, 100u);
 }
 
 TEST(ViewTail, CrossingsMasksAndPackedColourTies) {

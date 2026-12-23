@@ -1,10 +1,10 @@
 #define VIEW_RESOLVE
 #include "tier1_list.slang"
-// Lists of nine to 32 links, four pixels to a group and eight threads to each: walking a list is one load after another,
+// Lists of nine to 32 links, four pixels to a group and eight threads to each. Walking a list is one load after another,
 // so a group spends most of its time waiting, and four lists wait together. Lists of 33 to 128 links, whose sort outweighs
-// the walk, have a group each (bind.py; two or four of them to a group took 4 and 25 % longer on an L4). The four samples
+// the walk, have a group each (bind.py; two and four of them to a group took 4 and 25 % longer on an L4). The four samples
 // of a pixel nearly always see its fragments in one order: they are sorted once, by sample 0, and a sample is sorted again
-// only where that order proves to be another than its own. inFront is a total order, so the sequence is the one that a
+// only where a neighbour in that order is out of place for it. inFront is a total order, so the sequence is the one that a
 // sort of its own gives.
 //
 // firstRow is the page's tickets and width the first one's place in words. The true width lives in step.
@@ -19,9 +19,7 @@ groupshared uint groupDepth[4 * kLinks * kPixels];   // a fragment's depth at ea
 groupshared uint groupId[kLinks * kPixels], groupRg[kLinks * kPixels], groupBa[kLinks * kPixels];
 groupshared uint groupOrder[kLinks * kPixels];       // from the front: one more than a fragment's place, 0 past the end
 groupshared uint groupCount[kPixels];
-groupshared uint groupWrong[kPixels];                // the samples that a pixel's order is wrong for
-groupshared uint groupSolid[4 * kPixels];            // by sample: the nearest depth of what lets nothing through, or 0
-groupshared uint groupKept[kPixels * kLinks / 32];   // the fragments that something is seen of
+groupshared uint groupWrong[32];                     // a thread's samples that the order is wrong for
 #include "resolve_pixel.slang"
 #include "resolve_store.slang"
 #include "fours_order.slang"
@@ -32,14 +30,6 @@ void sort(uint start, uint thread, uint extent, uint s, bool ours) {
             if (ours) for (uint pair = thread; pair < extent / 2; pair += kThreads) exchange(start, pair, span, step, s);
             GroupMemoryBarrierWithGroupSync();
         }
-}
-
-// The width of the network that sorts the longest of the group's lists.
-uint extentOf() {
-    uint most = 1, extent = 1;
-    [ForceUnroll] for (uint k = 0; k < kPixels; ++k) most = max(most, groupCount[k]);
-    while (extent < most) extent *= 2;
-    return extent;
 }
 
 [shader("compute")]
@@ -65,55 +55,35 @@ void csTail(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
             groupNode[start + n++] = cur;
         }
         groupCount[local] = n;
-        groupWrong[local] = 0;
-        for (uint s = 0; s < 4; ++s) groupSolid[4 * local + s] = 0;
-        for (uint k = 0; k < kLinks / 32; ++k) groupKept[kLinks / 32 * local + k] = 0;
     }
     GroupMemoryBarrierWithGroupSync();
-    uint count = groupCount[local], extent = extentOf();
-    float4 solid = float4(0.0);
-    for (uint i = thread; i < extent; i += kThreads) solid = max(solid, takeFragment(start, i, count));
-    for (uint s = 0; s < 4; ++s) if (solid[s] > 0.0) InterlockedMax(groupSolid[4 * local + s], asuint(solid[s]));
+    const uint count = groupCount[local];
+    uint most = 1;
+    [ForceUnroll] for (uint k = 0; k < kPixels; ++k) most = max(most, groupCount[k]);
+    uint extent = 1;
+    while (extent < most) extent *= 2;
+    for (uint i = thread; i < extent; i += kThreads) takeFragment(start, i, count);
     GroupMemoryBarrierWithGroupSync();
-    // What lies behind something that lets nothing through adds nothing, so it is not sorted either.
-    uint some = 0;
-    [ForceUnroll] for (uint k = 0; k < 4 * kPixels; ++k) some |= groupSolid[k];
-    if (some != 0) {
-        for (uint s = 0; s < 4; ++s) solid[s] = asfloat(groupSolid[4 * local + s]);
-        for (uint i = thread; i < count; i += kThreads) {
-            if (seenBefore(start + i, solid)) InterlockedOr(groupKept[kLinks / 32 * local + i / 32], 1u << (i % 32));
-            groupOrder[start + i] = 0;
-        }
-        GroupMemoryBarrierWithGroupSync();
-        for (uint i = thread; i < count; i += kThreads) {
-            const uint word = groupKept[kLinks / 32 * local + i / 32];
-            if ((word >> (i % 32) & 1u) == 0) continue;
-            uint before = countbits(word & ((1u << (i % 32)) - 1u));
-            for (uint k = 0; k < i / 32; ++k) before += countbits(groupKept[kLinks / 32 * local + k]);
-            groupOrder[start + before] = i + 1;
-        }
-        if (thread == 0) {
-            uint n = 0;
-            for (uint k = 0; k < kLinks / 32; ++k) n += countbits(groupKept[kLinks / 32 * local + k]);
-            groupCount[local] = n;
-        }
-        GroupMemoryBarrierWithGroupSync();
-        count = groupCount[local], extent = extentOf();
-    }
     sort(start, thread, extent, 0, true);
+
+    uint wrong = 0;
+    for (uint i = thread; i + 1 < count; i += kThreads) wrong |= misplaced(start, i);
+    groupWrong[lane] = wrong;
+    GroupMemoryBarrierWithGroupSync();
+    uint mine = 0, any = 0;
+    [ForceUnroll] for (uint k = 0; k < 32; ++k) {
+        any |= groupWrong[k];
+        if (k / kThreads == local) mine |= groupWrong[k];
+    }
 
     const bool folds = thread < 4 && count != 0;
     uint front = kNoDraw;
-    if (folds) {
+    if (folds && (mine >> thread & 1u) == 0) {
         Acc acc = emptyAcc();
         const uint layers = foldOrder(start, count, thread, acc);
-        if (layers == kMisplaced) InterlockedOr(groupWrong[local], 1u << thread);
-        else front = finishSample(20 * local, p, thread, acc, layers);
+        front = finishSample(20 * local, p, thread, acc, layers);
     }
     GroupMemoryBarrierWithGroupSync();
-    const uint mine = groupWrong[local];
-    uint any = 0;
-    [ForceUnroll] for (uint k = 0; k < kPixels; ++k) any |= groupWrong[k];
     if (any != 0)
         for (uint s = 1; s < 4; ++s) {
             if ((any >> s & 1u) == 0) continue;
