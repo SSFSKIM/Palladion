@@ -10,6 +10,7 @@ A set is unseen/SET/set.json, {"tree": ..., "shots": {NAME: {"family": ..., "top
 scene.py as its writer left it and changed.py, the same after the change they were asked for."""
 import argparse
 from concurrent.futures import ProcessPoolExecutor
+from contextlib import contextmanager
 from hashlib import sha256
 import json
 from math import log10
@@ -21,6 +22,7 @@ from statistics import mean
 import subprocess
 import sys
 import tempfile
+from threading import Event, Thread
 import time
 
 from . import suite
@@ -80,8 +82,61 @@ def video(package, out, env, size, *flags):
     return dict(seconds=round(wall, 3), fps=said["rate"][0]/said["rate"][1], **{k: said[k] for k in ("frames", "rendered", "renderer", "loop_refused")})
 
 
-def shot(source, directory, env, size):
-    """One shot's reading. What fails is its result, beside whatever came before it. At 4K only the videos: a heavy film is hours."""
+GPU = dict(gpu="utilization.gpu", encoder="utilization.encoder", watts="power.draw.instant", mhz="clocks.sm")
+
+
+def ticks():
+    """Idle processor seconds of the machine since it started, and the busy ones of each thread of this user's but our own: {(process, thread, name): s}."""
+    second, busy = os.sysconf("SC_CLK_TCK"), {}
+    for process in Path("/proc").iterdir():
+        try:
+            if process.name.isdigit() and process.name != str(os.getpid()) and process.stat().st_uid == os.getuid():
+                for thread in (process/"task").iterdir():
+                    name, rest = (thread/"stat").read_text().split("(", 1)[1].rsplit(")", 1)
+                    busy[process.name, thread.name, name] = sum(map(int, rest.split()[11:13]))/second
+        except OSError:  # it ended
+            continue
+    return sum(map(int, Path("/proc/stat").read_text().split("\n", 1)[0].split()[4:6]))/second, busy
+
+
+def busiest(looks):
+    """(seconds, name) of the thread that worked longest from the first of the looks to the last look it was in."""
+    first, last = looks[0], {k: s for look in looks for k, s in look.items()}
+    return max(((s-first.get(k, 0), k[2]) for k, s in last.items()), default=(0, None))
+
+
+@contextmanager
+def load():
+    """What the machine does meanwhile, filled in at the end: means of the GPU's own counters, processors at work, and the busiest
+    thread with its share of the time. One near 1 is what everything else waits for."""
+    found, looks, done = {}, [], Event()
+
+    def look():
+        while True:
+            looks.append((time.monotonic(), *ticks()))
+            if done.is_set():
+                return
+            done.wait(.5)
+
+    gpu = subprocess.Popen(["nvidia-smi", f"--query-gpu={','.join(GPU.values())}", "--format=csv,noheader,nounits", "--loop-ms=200"], stdout=subprocess.PIPE, text=True)
+    watcher = Thread(target=look)
+    watcher.start()
+    try:
+        yield found
+    finally:
+        done.set()
+        watcher.join()
+        gpu.terminate()
+        rows = [[float(v) for v in line.split(",")] for line in gpu.communicate()[0].splitlines() if line.count(",") == len(GPU)-1]
+        wall = looks[-1][0] - looks[0][0]
+        seconds, name = busiest([b for _, _, b in looks])
+        found.update({k: round(mean(v), 1) for k, v in zip(GPU, zip(*rows))}, looks=len(rows), processors=round(os.cpu_count() - (looks[-1][1]-looks[0][1])/wall, 2),
+                     thread=name, thread_share=round(seconds/wall, 2))
+
+
+def shot(source, directory, env, size, watched=False):
+    """One shot's reading. What fails is its result, beside whatever came before it. At 4K only the videos: a heavy film is hours.
+    With `watched` one more video like the timed two is made while load() looks on."""
     from . import film
     row, script = {}, directory/"scene.py"
     shutil.copytree(source, directory)
@@ -99,6 +154,10 @@ def shot(source, directory, env, size):
             row["first"] = video(package, directory/"master.mp4", env, size)
         # The command, or that one, made this very video in this daemon, so each of these is a later one.
         row["masters"] = [video(package, directory/"master.mp4", env, size) for _ in range(2)]
+        if watched:
+            with load() as row["load"]:
+                extra = video(package, directory/"master.mp4", env, size)
+            row["load"]["seconds"] = extra["seconds"]
         if size not in WHOLE:
             return row
         for _ in range(2):  # the first opens its encoders anew
@@ -110,7 +169,7 @@ def shot(source, directory, env, size):
     return row
 
 
-def read(which, directory, sizes, names=None):
+def read(which, directory, sizes, names=None, watched=False):
     from . import executor, film
     chosen = json.loads((SETS/which/"set.json").read_text())
     if names:
@@ -125,7 +184,7 @@ def read(which, directory, sizes, names=None):
                 (directory/size/"warm").mkdir(parents=True)
                 film.finish(film.stage(directory/size/"warm", ("area_scale_native",))[0], directory/size/"warm-out", env, size, "--no-cache")
                 for name in chosen["shots"]:
-                    rows[name] = shot(SETS/which/name, directory/size/name, env, size)
+                    rows[name] = shot(SETS/which/name, directory/size/name, env, size, watched)
                     (directory/"reading.json").write_text(json.dumps(record, indent=1) + "\n")
                     print(size, name, json.dumps(rows[name]), flush=True)
             finally:
@@ -274,6 +333,14 @@ def table(record):
     return out
 
 
+def loads(record):
+    """What each shot leaves idle, where a reading watched it."""
+    rows = [(size, n, r["load"]) for size, shots in record["sizes"].items() for n, r in shots.items() if "load" in r]
+    return ["| Shot | A video, s | GPU | Encoder | Power, W | Clock, MHz | Processors at work | Busiest thread, share of the time |", "|---|---:|---:|---:|---:|---:|---:|---|",
+            *(f"| `{n}`, {size.split('x')[1]}p | {r['seconds']:.1f} | {r['gpu']:.0f}% | {r['encoder']:.0f}% | {r['watts']:.0f} | {r['mhz']:.0f} | {r['processors']:.1f} | "
+              f"`{r['thread']}` {r['thread_share']:.0%} |" for size, n, r in rows)] if rows else []
+
+
 def compared(record, seen):
     """The page's table of flat pictures against their exact area. Shots with 3D in them have none."""
     out = ["| Against the exact area | Shots, pictures | the 2D pass before | **2D pass** | pixels more than 8 codes off, in a million | finished file, luma | the same with 8 bits |",
@@ -298,6 +365,7 @@ if __name__ == "__main__":
     p.add_argument("directory", type=Path)
     p.add_argument("--sizes", nargs="+", default=["1920x1080", "3840x2160"])
     p.add_argument("--shots", nargs="+", help="only these: before and after a change, once the set is read")
+    p.add_argument("--load", action="store_true", help="one more video of each, untimed, while the GPU, its encoder and the processors are watched")
     p = sub.add_parser("pictures", help="untimed: a reading's flat pictures against the exact area")
     p.add_argument("directory", type=Path)
     p.add_argument("--jobs", type=int, default=6)
@@ -312,7 +380,7 @@ if __name__ == "__main__":
         for family, topics in draw(args.tree, args.used).items():
             print(family, *topics, sep="\n  ")
     elif args.command == "read":
-        read(args.set, args.directory.resolve(), args.sizes, args.shots)
+        read(args.set, args.directory.resolve(), args.sizes, args.shots, args.load)
     elif args.command == "pictures":
         pictures(args.directory.resolve(), args.jobs, args.shots)
     elif args.command == "pack":
@@ -321,5 +389,6 @@ if __name__ == "__main__":
         record, seen = json.loads((args.directory/"reading.json").read_text()), args.directory/"pictures.json"
         if len(record["sizes"]) == 2:
             print(*families(record), "", *table(record), "", *(compared(record, json.loads(seen.read_text())) if seen.exists() else ()), sep="\n")
+        print(*loads(record), "", sep="\n")
         print(json.dumps({size: dict(speed=score(record, size), **(dict(pictures=accuracy(record, json.loads(seen.read_text()), size)) if seen.exists() else {}))
                           for size in record["sizes"]}, indent=1))
