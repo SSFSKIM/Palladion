@@ -24,6 +24,7 @@
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
 #include "palladion/render/view3d/view.h"
+#include "palladion/scene/bridge.h"
 #include "scene_build.h"
 
 namespace palladion::render::source::test {
@@ -95,6 +96,30 @@ TEST_F(PackageTest, ArbitraryPositionsAndRepeatedFramesKeepTheirOwnValuesAndPins
   EXPECT_EQ(ctx.steps(), 2u);
   EXPECT_TRUE(ctx.single_run());  // no moving overlay, so not the general fold's larger record
   EXPECT_EQ(ctx.run_bytes(), 32u * ctx.width() * ctx.height());
+}
+
+// What the closed-form fixtures rest on (closedform.cpp): a frame given as a snapshot, with no package, is made as the
+// package's own frame is.
+TEST_F(PackageTest, AFrameGivenAsASnapshotIsMadeAsThePackagesIs) {
+  auto device = gpu::trace::TraceDevice::running(cls);
+  loop::Engine engine(*device, {});
+  PackageSource source(workers, {4}, registry, preset, engine.residents());
+  const auto own = source.describe(0, 0);
+  ASSERT_TRUE(own->refusal.empty()) << own->refusal;
+  const auto snapshot = scene::to_snapshot(*own->context->description);
+  const FrameMaker maker(registry, preset, engine.residents(), {{graph::OutputKind::Rgba8}, false, false});
+  const auto given = maker.make("a snapshot", [&](ir::Diagnostics& d) { return scene::describe_snapshot(snapshot, d); },
+                                own->context->resources, workers->brought);
+  ASSERT_TRUE(given->refusal.empty()) << given->refusal;
+  EXPECT_EQ(given->name, "a snapshot");
+  EXPECT_EQ(given->frameKey, own->frameKey);
+  EXPECT_EQ(graph::frame_key(*given->graph), graph::frame_key(*own->graph));
+  EXPECT_EQ(given->residents, own->residents);
+  const auto broken = maker.make("half of one", [&](ir::Diagnostics& d) {
+    return scene::describe_snapshot(std::span(snapshot).first(snapshot.size() / 2), d);
+  }, {}, workers->brought);
+  EXPECT_TRUE(broken->refusal.starts_with("half of one: frame description failed") && broken->refusal.contains("SNAPSHOT_INVALID"))
+      << broken->refusal;
 }
 
 TEST_F(PackageTest, NeighboursTheSceneProvesEqualAreOnePosition) {
