@@ -87,7 +87,8 @@ int main(int argc, char** argv) try {
   const test::Tuning tuning = laps ? test::Tuning{{"timed", 1}} : test::Tuning{};
   // What a render keeps from frame to frame: the products, the layers' facts, and what is learned of their room.
   graph::LocalResolver products(*device, device->derivedBudget());
-  products.policy = [](const graph::ProductRequest&) { return graph::Answer::Keep; };
+  products.policy = [](const graph::ProductRequest& r) { return r.label.find("layer2d") != std::string::npos ? graph::Answer::Publish : graph::Answer::Keep; };
+  products.own_unit = [](const graph::ProductRequest&) { return false; };
   const auto store = std::make_shared<LayerStore>();
   std::map<graph::CapacityId, uint64_t> demands;
   const auto frame_of = [&](int f, const std::shared_ptr<LayerStore>& kept) {
@@ -101,7 +102,7 @@ int main(int argc, char** argv) try {
     const auto in = graph::instantiate(f.ic);
     if (!in.instance) throw std::runtime_error(in.error);
     made = 0;
-    for (const auto& name : in.instance->units.at(0).labels.passes) made += name.starts_with(kLayerKind) && name.find(kLayerPack) != std::string::npos;
+    for (const auto& name : in.instance->units.at(0).labels.passes) made += name.starts_with(kLayerKind) && name.ends_with(kLayerPack);
     test::Pixels p = test::run(f, *in.instance, error);
     if (p.layer_words) {
       test::room_for_layers(f, p.layer_words), error.clear();
