@@ -48,9 +48,9 @@ void cut(std::vector<double>& energies, std::span<const float> samples, uint32_t
 // Scales the samples by `gain` and takes the cuts. Nothing moves in time. Returns the lowest of the cuts (1: none).
 double scale(std::span<float> samples, uint32_t channels, double gain, const std::vector<Cut>&);
 
-// What of a long track depends on the samples before is worked out in stretches of ten seconds side by side, each begun a
-// second early: by then the filters and the limiter's gain have forgotten how they began (what is left of a state after a
-// second is under a part in 10^20). The stretches depend on the length alone, never on the machine.
+// What of a long track depends on the samples before is worked out in stretches of ten seconds side by side, the
+// limiter's each begun a second early: by then its gain has forgotten how it began (what is left of a state after a second
+// is under a part in 10^20). The stretches depend on the length alone, never on the machine.
 inline constexpr size_t kStretch = 10 * size_t(kMixRate), kEarly = kMixRate;
 
 template <class Work>  // work(first, end)

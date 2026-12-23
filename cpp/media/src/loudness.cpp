@@ -75,14 +75,15 @@ const Cut* cutAt(const std::vector<Cut>& cuts, size_t i) {  // the first that en
     return std::to_address(std::ranges::partition_point(cuts, [&](const Cut& c) { return c.end() <= i; }));
 }
 
-// The energies of the 100 ms from `first` to `end` into `out`, with the cuts taken.
+// The energies of the 100 ms from `first` to `end` into `out`, with the cuts taken. Begun 200 ms early: by then a part in
+// 10^20 is left of the filters' state.
 void filter(std::span<const float> s, uint32_t channels, const std::vector<Cut>& cuts, size_t first, size_t end, double* out) {
     std::fill(out + first, out + end, 0.0);
     std::vector<float> line(kHop);
     for (uint32_t c = 0; c < channels; ++c) {
         Biquad shelf = kShelf, high = kHighPass;
         const Cut* cut = nullptr;
-        for (size_t h = first - std::min(first, kEarly / kHop); h < end; ++h) {
+        for (size_t h = first - std::min<size_t>(first, 2); h < end; ++h) {
             const size_t at = h * kHop;
             for (size_t i = 0; i < kHop; ++i) line[i] = s[(at + i) * channels + c];
             if (!cuts.empty()) {
@@ -147,7 +148,7 @@ Loudness measure(std::span<const float> s, uint32_t channels) {
 }
 
 std::vector<double> energies(std::span<const float> s, uint32_t channels) {
-    static_assert(kStretch % kHop == 0 && kEarly % kHop == 0);
+    static_assert(kStretch % kHop == 0);
     std::vector<double> out(s.size() / channels / kHop);
     stretches(out.size() * kHop, [&](size_t first, size_t end) { filter(s, channels, {}, first / kHop, end / kHop, out.data()); });
     return out;
