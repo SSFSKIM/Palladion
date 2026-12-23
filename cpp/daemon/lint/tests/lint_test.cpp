@@ -731,6 +731,7 @@ TEST(Lint, AGradientThatMovesIsMotion) {
 TEST(Lint, AnImageThatSlidesOnASurfaceIsMotion) {
   const auto belt = [](bool moves) {
     return quiet(9, [&](et::Package& p) {
+      p.camera();
       const std::uint32_t mesh = p.surface(0, p.b.param(0), p.b.param(1), p.b.param(0)), image = p.image_paint(et::image_data(2, 1, std::vector<std::uint8_t>(8, 200)));
       auto map = std::make_unique<S::SurfaceMapT>();
       map->paint = std::make_unique<S::PaintUseT>();
