@@ -5,11 +5,15 @@
 //
 //   inputs   the scene's surfaces given as a formula, as engine.view3d has them; engine.surfaces' product for the same view
 //            and step; the products that hold lamps' shares, in order, or none; and how much of the light from all round
-//            arrives (cpp/render/sky), or nothing, where nothing is in its way
+//            arrives (cpp/render/sky), or nothing, where nothing is in its way. Then the same of the nearest transparent
+//            surfaces, or nothing: engine.surfaces.front's products, those that fade before those of glass, where the frame
+//            has them (FrameData::front); the products of lamps' shares made from the first, then from the second; and of
+//            the light from all round, one each
 //   params   engine.view3d's
 //   product  engine.view3d's, in the same forms, so whatever reads a stored view reads this one
 //
-// Transparent surfaces and cards lie over it as over engine.view3d's view, lit by the same functions, without shadow.
+// Transparent surfaces and cards lie over it as over engine.view3d's view, lit by the same functions. All the light arrives
+// at a card, and at a transparent surface that the last three ports say nothing of: one behind another of its class.
 #pragma once
 #include <array>
 #include <cstdint>

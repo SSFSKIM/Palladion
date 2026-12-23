@@ -143,14 +143,28 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
         v3[k] = b.add("engine.view3d", what, {surfaces});
         continue;
       }
+      // How much of each light arrives at the surfaces of a product.
+      const auto arrives = [&](NodeRef seen, std::vector<Input>& shares, std::vector<Input>& around) {
+        const std::uint32_t step = steps3 == 1 ? 0 : std::uint32_t(k);
+        if (roots.shares)
+          for (const NodeRef n : roots.shares(b, seen, step, lamps_alone)) shares.push_back(Input::of(n));
+        if (roots.around)
+          if (const auto n = roots.around(b, seen, step, lamps_alone)) around.push_back(Input::of(*n));
+      };
       const NodeRef seen = b.add("engine.surfaces", what, {surfaces});
-      std::vector<Input> shares;
-      if (roots.shares)
-        for (const NodeRef n : roots.shares(b, seen, steps3 == 1 ? 0 : std::uint32_t(k), lamps_alone)) shares.push_back(Input::of(n));
-      std::vector<Input> around;
-      if (roots.around)
-        if (const auto n = roots.around(b, seen, steps3 == 1 ? 0 : std::uint32_t(k), lamps_alone)) around.push_back(Input::of(*n));
-      v3[k] = b.add("engine.lit3d", what, {surfaces, {Input::of(seen)}, std::move(shares), std::move(around)});
+      std::vector<Input> shares, around, front, front_shares, front_around;
+      arrives(seen, shares, around);
+      for (const bool glass : {false, true}) {
+        const auto asks = [&](const scene::Draw3& d) {
+          return d.translucent && d.glass == glass && d.domain == schema::RadiometricDomain::SceneReferred && d.material.base_color[3] > 0;
+        };
+        if ((shares.empty() && around.empty()) || std::ranges::none_of(s3.draws, asks)) continue;
+        Params of = what;
+        of.push_back(Value::u32(glass));
+        front.push_back(Input::of(b.add("engine.surfaces.front", std::move(of), {surfaces})));
+        arrives(front.back().node, front_shares, front_around);
+      }
+      v3[k] = b.add("engine.lit3d", what, {surfaces, {Input::of(seen)}, std::move(shares), std::move(around), std::move(front), std::move(front_shares), std::move(front_around)});
     }
 
   // The overlay: one node per step with draws (equal hashes become one node).

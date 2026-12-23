@@ -16,7 +16,7 @@ struct Lit {
     SurfaceCamera* camera;  // the lamps follow it, then the AroundLight if there is light from all round, then the lobes'
                             // table if that or a rectangle needs it; a light the same from all sides is the step's `env`
     uint lamps;
-    uint kinds;             // 1 << a lamp's kind, of those there are; kLampSky's is the light from all round
+    uint kinds;             // 1 << a lamp's kind, of those there are; kLampSky's is the light from all round; and kFrontLit
     float2 depth;           // the raster's depth of a surface: x + y / its depth, or x + y * its depth where nothing is in perspective
     Surfaces surfaces;
     LampShares shares;
@@ -24,6 +24,19 @@ struct Lit {
     DescriptorHandle<Texture2D<float4>> aroundFirst;
 };
 Lit* litOf(Shaded* shaded) { return (Lit*)(uint64_t(shaded) - uint64_t(sizeof(Lit))); }
+// The nearest transparent surfaces and what arrives at them, by a draw's class: 1 for one of glass (kFlagGlass). Lies before
+// the Lit where that has either's bit.
+struct FrontRound {
+    uint2* rest;  // 0: all of the light from all round arrives
+    DescriptorHandle<Texture2D<float4>> first;
+};
+struct FrontLit {
+    Surfaces surfaces[2];
+    LampShares shares[2];
+    FrontRound around[2];
+};
+static const uint kFrontLit = 1u << 8;  // of Lit::kinds: class 0's, and the next bit class 1's
+FrontLit* frontOf(Lit* lit) { return (FrontLit*)(uint64_t(lit) - uint64_t(sizeof(FrontLit))); }
 static const uint kLitLamps = 1u << kLampDirectional | 1u << kLampSun | 1u << kLampRectangle;
 
 interface IArriving {
