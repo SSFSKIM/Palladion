@@ -251,6 +251,7 @@ void drawn(const Given& g, const std::shared_ptr<const scene::OpenedScene>& scen
   device_options.submissionTiming = true;
   if (const char* asked = std::getenv("PALLADION_GPU_ADAPTER")) device_options.adapter = asked;
   if (std::getenv("GUARD")) device_options.guard = true;
+  if (std::getenv("POISON")) device_options.poison = true;
   std::string why;
   auto device = gpu::Device::create(device_options, &why);
   require(device != nullptr, why);
