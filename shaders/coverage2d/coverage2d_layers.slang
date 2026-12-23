@@ -12,17 +12,25 @@ struct Layers {
     uint* words;
     uint2* cells;
     uint2* pixels;
+    uint* words8;  // the same tiles, whose full ones have 8 bits a channel between the least and the most in the tile:
+    uint* data8;   // four words of those, then a word a cell. What a tile's word says is its first word here
     uint width, height, count, columns;  // columns: 16 x 16 pixels each
 };
+static const uint kWide = 0u, kNarrow = 1u, kOneTap = 2u, kNoRead = 3u;  // the last two to see what the time goes to
 [[vk::push_constant]] ConstantBuffer<Layers> g;
 
 static const uint kTile = 16u, kBorder = 3u, kPitch = kTile + 2u * kBorder;
 enum : uint { kEmpty, kOne, kEighth, kFourth, kSecond, kFull };
 
-float4 cellAt(uint i) {
-    const uint2 c = g.cells[i];
+float4 unpack16(uint2 c) {
     return float4(float(c.x & 0xFFFFu), float(c.x >> 16), float(c.y & 0xFFFFu), float(c.y >> 16));
 }
+
+float4 cellAt<let HOW : uint>(uint first, uint i) {
+    if (HOW == kNarrow) return unpack16(uint2(g.data8[first + 2u * i], g.data8[first + 2u * i + 1u]));
+    return unpack16(g.cells[first + i]);
+}
+float4 unpack8(uint c) { return float4(float(c & 255u), float((c >> 8) & 255u), float((c >> 16) & 255u), float(c >> 24)); }
 
 // The cells' weights from cell `first` on, for the mean over [a, a + r), 2 <= r < 3: `count` of them, 5 or 6.
 struct Taps {
@@ -46,26 +54,32 @@ Taps tapsOf(float a, float r) {
     return t;
 }
 
-float4 fullAt(uint first, float2 p, float r) {  // p: from the tile's corner
+float4 fullAt<let HOW : uint>(uint first, float2 p, float r) {  // p: from the tile's corner
     const Taps x = tapsOf(p.x - 0.5f * r, r), y = tapsOf(p.y - 0.5f * r, r);
-    uint row = first + uint(y.first + int(kBorder)) * kPitch + uint(x.first + int(kBorder));
+    if (HOW == kOneTap) return cellAt<HOW>(first, uint(p.y + float(kBorder)) * kPitch + uint(p.x + float(kBorder)));
+    uint row = (HOW == kNarrow ? first + 4u : first) + uint(y.first + int(kBorder)) * kPitch + uint(x.first + int(kBorder));
     float4 sum = float4(0.0f);
     for (uint j = 0u; j < y.count; ++j, row += kPitch) {
         float4 line = float4(0.0f);
-        for (uint i = 0u; i < x.count; ++i) line += x.w[i] * cellAt(row + i);
+        for (uint i = 0u; i < x.count; ++i) line += x.w[i] * (HOW == kNarrow ? unpack8(g.data8[row + i]) : unpack16(g.cells[row + i]));
         sum += y.w[j] * line;
+    }
+    if (HOW == kNarrow) {
+        const uint4 h = ((uint4*)(g.data8 + first))[0];
+        return unpack16(h.xy) + sum * unpack16(h.zw) * (1.0f / 255.0f);
     }
     return sum;
 }
-float4 smoothAt(uint first, float2 p, uint kind) {
+float4 smoothAt<let HOW : uint>(uint first, float2 p, uint kind) {
     const uint n = 2u << (kind - kEighth);  // steps an axis
     const float2 at = (p - 0.5f) * (float(n) / float(kTile));
     const float2 lo = clamp(floor(at), 0.0f, float(n - 1u)), f = at - lo;
-    const uint i = first + uint(lo.y) * (n + 1u) + uint(lo.x);
-    return lerp(lerp(cellAt(i), cellAt(i + 1u), f.x), lerp(cellAt(i + n + 1u), cellAt(i + n + 2u), f.x), f.y);
+    const uint i = uint(lo.y) * (n + 1u) + uint(lo.x);
+    return lerp(lerp(cellAt<HOW>(first, i), cellAt<HOW>(first, i + 1u), f.x),
+                lerp(cellAt<HOW>(first, i + n + 1u), cellAt<HOW>(first, i + n + 2u), f.x), f.y);
 }
 
-uint2 frontToBack(float2 middle) {
+uint2 frontToBack<let HOW : uint>(float2 middle) {
     float3 color = float3(0.0f);
     float left = 1.0f;
     for (uint k = g.count; k-- > 0u && left > 0.0f;) {
@@ -73,14 +87,15 @@ uint2 frontToBack(float2 middle) {
         const float2 p = middle * l.r + l.at;
         if (any(p < 0.0f) || any(p >= float2(float(kTile * l.across), float(kTile * l.down)))) continue;
         const uint2 c = uint2(p) / kTile;
-        const uint word = g.words[l.tiles + c.y * l.across + c.x];
+        const uint word = (HOW == kNarrow ? g.words8 : g.words)[l.tiles + c.y * l.across + c.x];
         const uint kind = word & 7u, first = word >> 4;
         if (kind == kEmpty) continue;
         const float2 q = p - float2(c * kTile);
         float4 v;
-        if (kind == kOne) v = cellAt(first);
-        else if (kind == kFull) v = fullAt(first, q, l.r);
-        else v = smoothAt(first, q, kind);
+        if (HOW == kNoRead) v = float4(float(first & 255u), 0.0f, 0.0f, 1000.0f);
+        else if (kind == kOne) v = cellAt<HOW>(first, 0u);
+        else if (kind == kFull) v = fullAt<HOW>(first, q, l.r);
+        else v = smoothAt<HOW>(first, q, kind);
         v *= 1.0f / 65535.0f;
         const bool opaque = (word & 8u) != 0u;
         v.w = opaque ? 1.0f : saturate(v.w);
@@ -91,11 +106,12 @@ uint2 frontToBack(float2 middle) {
     return uint2(u.x | (u.y << 16), u.z | (u.w << 16));
 }
 
-void pixel(uint2 p) {
+void pixel<let HOW : uint>(uint2 p) {
     if (p.x >= g.width || p.y >= g.height) return;
     const uint2 t = p / 16u, q = p % 16u;
-    g.pixels[256u * (t.y * g.columns + t.x) + 16u * q.y + q.x] = frontToBack(float2(p) + 0.5f);
+    g.pixels[256u * (t.y * g.columns + t.x) + 16u * q.y + q.x] = frontToBack<HOW>(float2(p) + 0.5f);
 }
-[shader("compute")] [numthreads(16, 16, 1)] void layers16(uint2 p : SV_DispatchThreadID) { pixel(p); }
-[shader("compute")] [numthreads(8, 8, 1)] void layers8(uint2 p : SV_DispatchThreadID) { pixel(p); }
-[shader("compute")] [numthreads(8, 4, 1)] void layers84(uint2 p : SV_DispatchThreadID) { pixel(p); }
+[shader("compute")] [numthreads(8, 8, 1)] void layers(uint2 p : SV_DispatchThreadID) { pixel<kWide>(p); }
+[shader("compute")] [numthreads(8, 8, 1)] void layersNarrow(uint2 p : SV_DispatchThreadID) { pixel<kNarrow>(p); }
+[shader("compute")] [numthreads(8, 8, 1)] void layersOneTap(uint2 p : SV_DispatchThreadID) { pixel<kOneTap>(p); }
+[shader("compute")] [numthreads(8, 8, 1)] void layersNoRead(uint2 p : SV_DispatchThreadID) { pixel<kNoRead>(p); }
