@@ -749,6 +749,11 @@ def _roles(v: _View, term: _VNode, items: set[int]) -> tuple[list[int], ...]:
     return tuple(v.structure.in_order([k for k in part.items if k in items]) for part in term.children)
 
 
+def _apart(a: tuple, b: tuple) -> bool:
+    """Whether each of two scripted terms has a script the other has not (`x_2`, `y^2`): those go in order."""
+    return any(p and not q for p, q in zip(a, b)) and any(q and not p for p, q in zip(a, b))
+
+
 def _pinned(vs: _View | None, vt: _View | None, a: list[int], b: list[int], fa: bool, fb: bool, out: list) -> None:
     """A pair of parts the author gives (the module's docstring). `fa`, `fb`: it has gone to, or come from, another
     part already."""
@@ -756,7 +761,7 @@ def _pinned(vs: _View | None, vt: _View | None, a: list[int], b: list[int], fa: 
         sa, sb = set(a), set(b)
         x, y = ([_roles(v, n, items) for n in v.nodes if n.kind == "attach" and set(n.items) == items]
                 for v, items in ((vs, sa), (vt, sb)))
-        if not (x and y):
+        if not (x and y) or _apart(x[0], y[0]):
             x, y = _operators(vs, sa), _operators(vt, sb)
         if len(x) == len(y):
             for one, other in zip(x, y):

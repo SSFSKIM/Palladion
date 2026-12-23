@@ -677,6 +677,10 @@ def test_tool_a_scripted_term_goes_base_to_base_and_script_to_script(tool) -> No
     assert _signs(MathTex("x^2_1", "=c"), MathTex("=", "y^3"), part_pairs=[(0, 1)]) >= {("x", "y"), ("2", "3"), ("1", None)}
 
 
+def test_tool_a_script_that_changes_sides_still_goes_along(tool) -> None:
+    assert _signs(MathTex("x_2", "=c"), MathTex("=", "y^2"), part_pairs=[(0, 1)]) >= {("x", "y"), ("2", "2")}
+
+
 def test_tool_one_part_goes_to_several_and_several_to_one(tool) -> None:
     left, right = MathTex("k", "(a", "+", "b)"), MathTex("k", "a", "+", "k", "b")
 

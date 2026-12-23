@@ -960,8 +960,12 @@ class Placement:
                 **kwargs) -> Placement:
         in_layout = center and item_group_above(self.__dict__.get("_real", self)) is not None
         at = self.get_center() if in_layout else None
-        for m1, m2 in zip(self._submobjects[:-1], self._submobjects[1:], strict=True):
-            m2.next_to(m1, direction, buff, **kwargs)
+        worded = [m._line_words() is not None for m in self._submobjects] if kwargs.get("align") is not None else ()
+        for k, (m1, m2) in enumerate(zip(self._submobjects[:-1], self._submobjects[1:], strict=True)):
+            if any(worded) and not any(worded[k:k + 2]):  # two drawings in a row of words have their middles level
+                m2.next_to(m1, direction, buff, **{name: v for name, v in kwargs.items() if name != "align"})
+            else:
+                m2.next_to(m1, direction, buff, **kwargs)
         if at is not None:  # in a layout, which places the item it is or is in
             self.shift(at - self.get_center())
         elif center:

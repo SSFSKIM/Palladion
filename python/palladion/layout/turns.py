@@ -50,7 +50,9 @@ class _Ways(Reads):
     def __init__(self, compiler, reads: Reads, axis: int, marks: list):
         self.__dict__.update(reads.__dict__)
         self.axis, self.made, self.frames, self.before = axis, {}, np.zeros(1), None
-        self.outlines = {id(m.mark.node): m.mark for m in marks if isinstance(m.mark, Mobject) and m.mark.node is not None}
+        self.outlines = {id(h.node): h for m in marks if isinstance(m.mark, Mobject) for h in m.mark.get_family()
+                         if h.node is not None}
+        self.starts, self.boxes = {}, {}
 
     def route(self, key):
         count, before = None, self.before
@@ -68,7 +70,10 @@ class _Ways(Reads):
         return route
 
     def _start(self, clip) -> float:
-        return frame_of(self._compiler, self._items.get(id(clip.interval)), "start")
+        key = id(clip.interval)
+        if key not in self.starts:
+            self.starts[key] = frame_of(self._compiler, self._items.get(key), "start")
+        return self.starts[key]
 
     def along(self, exprs, frames) -> np.ndarray:
         """`exprs` at `frames`, `(frames, exprs)`."""
@@ -91,16 +96,21 @@ class _Ways(Reads):
         if any(hasattr(type(n), prop) and n.clips(prop) for n in nodes for prop in SHAPE):
             raise Unread("its shape changes")
         with Off():
-            at = np.array([_number(v) for v in mob.get_center()[:2]])
+            at = self._first(mob.get_center()[:2])
         ways = [self._out(n, self._into(n, at), self.frames) for n in nodes]
         if not ways or any(np.abs(w - ways[0]).max() > 1e-6 for w in ways):
             raise Unread("its parts move apart")
         return ways[0][:, self.axis]
 
+    def _first(self, exprs) -> np.ndarray:
+        """Numbers, or values at the first frame."""
+        exprs = list(exprs)
+        return self.along(exprs, np.zeros(1))[0] if any(isinstance(v, Expr) for v in exprs) else np.array(exprs, dtype=float)
+
     def _into(self, node, at) -> np.ndarray:
         """The point `at` of the scene in the coordinates of `node`, where its author put that."""
         for n in reversed(_chain(node)):
-            linear, by = _placing([np.array([[_number(_base(n, p, k)) for k in range(getattr(type(n), p).components)]])
+            linear, by = _placing([self._first(_base(n, p, k) for k in range(getattr(type(n), p).components))[None]
                                    for p in PLACING])
             at = np.linalg.solve(linear[0], at - by[0])
         return at
@@ -116,7 +126,7 @@ class _Ways(Reads):
 
     def at_start(self, node, prop, now, clip, frame):
         """The boxes of the marks, and what else a move reads as it starts (`Node.read_box(captured=True)`)."""
-        frames, own, boxes = np.array([frame]), {prop: np.array([now])}, {}
+        frames, own, since = np.array([frame]), {prop: np.array([now])}, (id(clip.interval), frame)
 
         def box(of, anchors: bool) -> list:
             mob = self.outlines.get(id(of))
@@ -126,8 +136,8 @@ class _Ways(Reads):
                 points = np.asarray(mob._local_points(anchors), dtype=float)[:, :2]
             else:  # type, by the corners of its box
                 with Off():
-                    points = [self._into(of, np.array([_number(v) for v in mob.get_corner(d)[:2]])) for d in (UL, UR, DL, DR)]
-            at = np.array([self._out(of, p, frames, own if of is node else None)[0] for p in points])
+                    points = np.array([self._into(of, self._first(mob.get_corner(d)[:2])) for d in (UL, UR, DL, DR)])
+            at = self._out(of, points, np.repeat(frames, len(points)), own if of is node else None)
             return [*at.min(axis=0), 0., *at.max(axis=0), 0.]
 
         def number(e):
@@ -144,10 +154,10 @@ class _Ways(Reads):
                         self.property(t.node, p, frames)[0, t.component])
                 if t.channel not in ("anchor_box", "points_box"):
                     raise Unread("it moves by the ink of an object")
-                key = id(t.node), t.channel
-                if key not in boxes:
-                    boxes[key] = box(t.node, t.channel == "anchor_box")
-                return float(boxes[key][t.component])
+                key = id(t.node), t.channel, *(since if t.node is not node else (id(clip),))
+                if key not in self.boxes:
+                    self.boxes[key] = box(t.node, t.channel == "anchor_box")
+                return float(self.boxes[key][t.component])
             finally:
                 self.before = before
 
@@ -162,12 +172,6 @@ def _chain(node) -> list:
         out.append(node)
         node = node.parent
     return out
-
-
-def _number(v) -> float:
-    if isinstance(v, Expr):
-        raise Unread("a value it follows is moved with it")
-    return float(v)
 
 
 def _placing(values) -> tuple[np.ndarray, np.ndarray]:
@@ -188,10 +192,13 @@ def turns(plan, compiler, reads: Reads, spans, given: list) -> list[Turn]:
     ways = _Ways(compiler, reads, plan.axis, plan.marks)
     for m in plan.marks:  # each asks for the routes it goes by
         ways.levels(m)
-    moves = [np.arange(math.floor(m.start) - 1., math.ceil(m.end) + 2.) for r in ways.made.values() if r for m in r.moves]
-    if not moves:
+    clips = {(start, end) for t in ways.made.values() for start, end, _ in t.clips}
+    if not clips:
         return []
-    cuts = {start for r in ways.made.values() if r for start, end, _ in r.clips if start == end}
+    if any(math.isnan(v) for span in clips for v in span):
+        raise Unread("a value it follows moves at times that are not known")
+    moves = [np.arange(math.floor(start) - 1., math.ceil(end) + 2.) for start, end in clips]
+    cuts = {start for start, end in clips if start == end}
     known = [f for span in spans for f in span if math.isfinite(f)]
     frames = np.unique(np.concatenate([*moves, known, [0.]]))
     shown = np.array([any(a <= f <= b for a, b in spans) for f in frames])
@@ -202,13 +209,18 @@ def turns(plan, compiler, reads: Reads, spans, given: list) -> list[Turn]:
     second = FLICKS_PER_SECOND / compiler.core.frame  # in frames
     out = [Turn(_first(levels, 0, given), -math.inf, -math.inf)]
     which = np.sign(levels[:, None] - levels[None])  # is above which
+    stops = [off / second for _, off in spans]  # no turn goes on past one of these
     for i in 1 + np.flatnonzero((which[..., 1:] != which[..., :-1]).any(axis=(0, 1))):
         now = sorted(out[-1].order, key=lambda k: levels[k, i])  # those level with each other stay as they are
         if now != out[-1].order:
-            at, half = (frames[i] + frames[i - 1]) / 2 / second, SWAP / 2
+            at = (frames[i] + frames[i - 1]) / 2 / second
+            out.append(Turn(now, at, at))
             if any(frames[i - 1] <= off < frames[i] for _, off in spans) or any(frames[i - 1] < cut <= frames[i] for cut in cuts):
-                half = 0.  # while the labels are away, or as the marks jump
-            out.append(Turn(now, at - half, at + half))
+                stops.append(at)  # while the labels are away, or as the marks jump
+    for turn in out[1:]:
+        at = turn.start
+        turn.start = max(at - SWAP / 2, *(t for t in stops if t <= at), -math.inf)
+        turn.end = min(at + SWAP / 2, *(t for t in stops if t >= at), math.inf)
     return out
 
 
@@ -246,12 +258,11 @@ def layers(found: list[Turn]) -> list[Layer]:
         if len(out) <= LAYERS or max(t.end - t.start for t in moving) <= LEAST:
             return [Layer([j for j, _ in layer], [(end + found[j].start) / 2 for (_, end), (j, _) in zip(layer, layer[1:])])
                     for layer in out]
-        close = [(b.start + b.end - a.start - a.end, k) for k, (a, b) in enumerate(zip(moving, moving[1:]))
-                 if b.end - a.start <= JOINED]
+        close = [(b.start + b.end - a.start - a.end, k) for k, (a, b) in enumerate(zip(found, found[1:]))
+                 if a.end > a.start > -math.inf and b.end > b.start and b.end - a.start <= JOINED]
         if close:
-            a, b = moving[min(close)[1]:][:2]
-            b.start = a.start
-            found.remove(a)
+            k = min(close)[1]
+            found[k + 1].start = found.pop(k).start
             continue
         for t in moving:
             middle, half = (t.start + t.end) / 2, (t.end - t.start) * .35

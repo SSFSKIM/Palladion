@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from functools import cached_property
 from itertools import product
 
 import numpy as np
@@ -73,64 +74,98 @@ class _Move:
     way: np.ndarray
 
 
+class _Track:
+    """What a property of a node does in the film, all of its components: the numbers it starts at and its clips, worked
+    out one after another as far as they are asked for (`upto`). `made` are the tracks there are: a clip may read other
+    values on its way (`b.animate.set_value(a.value)`)."""
+
+    def __init__(self, compiler, reads: Reads, node, prop, made: dict):
+        self._compiler, self._reads, self._node, self._prop, self._made = compiler, reads, node, prop, made
+        self.n = getattr(type(node), prop).components
+        self.first = [self._number(_base(node, prop, j)) for j in range(self.n)]
+        self.clips, self.legs = [], []  # each clip's start, end and way of each component, and its moves by component
+        self.sure = [[True] * self.n]  # whether the times of the first so many, of each component, are known and in turn
+        self._last, self._busy = [-math.inf] * self.n, False
+
+    def _number(self, v) -> float:
+        got = self._reads.over([v]).ravel()
+        if np.ptp(got) > 1e-9:
+            raise Unread("a value it follows is another value until it is moved by itself, so where it moves from is not "
+                         "known. Give it a number to start at")
+        return float(got[0])
+
+    def upto(self, count: int) -> None:
+        while len(self.clips) < count:
+            if self._busy:
+                raise Unread("a value it follows is worked out from itself")
+            self._busy = True
+            try:
+                self._add(self._node.clips(self._prop)[len(self.clips)])
+            finally:
+                self._busy = False
+
+    def _add(self, clip) -> None:
+        compiler, reads, node, prop, n = self._compiler, self._reads, self._node, self._prop, self.n
+        if clip.additive or clip.kind not in ("tween", "progress"):
+            raise Unread("the value it follows is moved by steps, which are not known before the scene plays")
+        now = [float(way[-1]) for way in self.clips[-1][2]] if self.clips else self.first
+        item = reads._items.get(id(clip.interval))
+        start, end = frame_of(compiler, item, "start"), frame_of(compiler, item, "end")
+        then = reads.at_start(node, prop, now, clip, start)  # what the clip reads as it starts
+        if clip.kind == "tween":
+            rate = PARTS if clip.rate is None else reads.over([clip.rate], PARTS).reshape(-1, len(PARTS))[0]
+            starts = now if not isinstance(clip.start, tuple) else [self._number(v) for v in then(clip.start[:n])]
+            ways = [a + rate * (self._number(b) - a) for a, b in zip(starts, then(clip.end[:n]))]
+        else:
+            exprs = then(clip.expr[:n])
+            starts = np.array(now).reshape(n, 1, 1)
+            held = {(id(node), prop, j): starts[j] for j in range(n)}
+            for other in reads.followed(exprs):
+                if (name := (id(other[0]), other[1], other[2])) not in held:
+                    its = _route(compiler, reads, other, self._made)
+                    if not its.known or math.isnan(start + end):
+                        raise Unread("a value it follows moves to where another value is then, at a time that is not known "
+                                     "before the scene plays")
+                    held[name] = np.array([[its.at(f) for f in start + (end - start) * PARTS]])
+            ways = [reads.over([e], PARTS[None, :], starts, held).reshape(-1, len(PARTS))[0] for e in exprs]
+        legs, sure = [_legs(way, start, end) for way in ways], []
+        for k, moves in enumerate(legs):
+            known = self.sure[-1][k]
+            for m in moves:
+                known = known and not math.isnan(m.start + m.end) and self._last[k] <= m.start + EDGE
+                self._last[k] = m.end
+            sure.append(known)
+        self.clips.append((start, end, ways))
+        self.legs.append(legs)
+        self.sure.append(sure)
+
+
 class _Route:
-    """What a value does in the film: the number it starts at, and its moves in turn. `known` says whether
-    their order is. `made` are those there are: it may read other values on its way (`b.animate.set_value(a.value)`).
-    `count` is how many of its clips are looked at."""
+    """What a value does in the film, or as far as the first `count` clips of it go: the number it starts at, and its
+    moves in turn. `known` says whether their order is."""
 
-    def __init__(self, compiler, reads: Reads, key, made: dict, count: int | None = None):
-        node, prop, k = key
-        n = getattr(type(node), prop).components
+    def __init__(self, track: _Track, k: int, count: int):
+        self._track, self._k, self._count = track, k, count
+        self.first, self.known = track.first[k], track.sure[count][k]
 
-        def number(v) -> float:
-            got = reads.over([v]).ravel()
-            if np.ptp(got) > 1e-9:
-                raise Unread("a value it follows is another value until it is moved by itself, so where it moves from is not "
-                             "known. Give it a number to start at")
-            return float(got[0])
-
-        now = [number(_base(node, prop, j)) for j in range(n)]
-        self.first, self.clips, self.moves = now[k], [], []
-        for clip in node.clips(prop)[:count]:
-            if clip.additive or clip.kind not in ("tween", "progress"):
-                raise Unread("the value it follows is moved by steps, which are not known before the scene plays")
-            item = reads._items.get(id(clip.interval))
-            start, end = frame_of(compiler, item, "start"), frame_of(compiler, item, "end")
-            then = reads.at_start(node, prop, now, clip, start)  # what the clip reads as it starts
-            if clip.kind == "tween":
-                rate = PARTS if clip.rate is None else reads.over([clip.rate], PARTS).reshape(-1, len(PARTS))[0]
-                starts = now if not isinstance(clip.start, tuple) else [number(v) for v in then(clip.start[:n])]
-                ways = [a + rate * (number(b) - a) for a, b in zip(starts, then(clip.end[:n]))]
-            else:
-                exprs = then(clip.expr[:n])
-                starts = np.array(now).reshape(n, 1, 1)
-                held = {(id(node), prop, j): starts[j] for j in range(n)}
-                for other in reads.followed(exprs):
-                    if (name := (id(other[0]), other[1], other[2])) not in held:
-                        its = _route(compiler, reads, other, made)
-                        if not its.known or math.isnan(start + end):
-                            raise Unread("a value it follows moves to where another value is then, at a time that is not known "
-                                         "before the scene plays")
-                        held[name] = np.array([[its.at(f) for f in start + (end - start) * PARTS]])
-                ways = [reads.over([e], PARTS[None, :], starts, held).reshape(-1, len(PARTS))[0] for e in exprs]
-            now = [float(way[-1]) for way in ways]
-            self.clips.append((start, end, ways[k]))
-            self.moves += _legs(ways[k], start, end)
-        self.known = not any(math.isnan(f) for m in self.moves for f in (m.start, m.end)) and all(
-            a.end <= b.start + EDGE for a, b in zip(self.moves, self.moves[1:]))
+    @cached_property
+    def moves(self) -> list:
+        return [m for legs in self._track.legs[:self._count] for m in legs[self._k]]
 
     def at(self, frame: float) -> float:
-        now = self.first
-        for start, end, way in self.clips:
+        for start, end, ways in reversed(self._track.clips[:self._count]):
             if frame > start or frame >= end:
-                now = float(way[-1] if frame >= end else np.interp((frame - start) / (end - start), PARTS, way))
-        return now
+                way = ways[self._k]
+                return float(way[-1] if frame >= end else np.interp((frame - start) / (end - start), PARTS, way))
+        return self.first
 
     def along(self, frames: np.ndarray) -> np.ndarray:
         """`at` of each of `frames`."""
+        if len(frames) == 1:
+            return np.array([self.at(float(frames[0]))])
         now = np.full(len(frames), self.first)
-        for start, end, way in self.clips:
-            on = (frames > start) | (frames >= end)
+        for start, end, ways in self._track.clips[:self._count]:
+            on, way = (frames > start) | (frames >= end), ways[self._k]
             now[on] = np.where(frames[on] >= end, way[-1], np.interp((frames[on] - start) / max(end - start, 1e-9), PARTS, way))
         return now
 
@@ -154,13 +189,12 @@ class _Route:
 
 
 def _route(compiler, reads: Reads, key, made: dict, count: int | None = None) -> _Route:
-    name = id(key[0]), key[1], key[2], len(key[0].clips(key[1])) if count is None else count
-    if name not in made:
-        made[name] = None  # being made
-        made[name] = _Route(compiler, reads, key, made, count)
-    if made[name] is None:
-        raise Unread("a value it follows is worked out from itself")
-    return made[name]
+    node, prop, k = key
+    if (track := made.get((id(node), prop))) is None:
+        track = made[id(node), prop] = _Track(compiler, reads, node, prop, made)
+    count = len(node.clips(prop)) if count is None else count
+    track.upto(count)
+    return _Route(track, k, count)
 
 
 def _legs(way: np.ndarray, start: float, end: float) -> list[_Move]:

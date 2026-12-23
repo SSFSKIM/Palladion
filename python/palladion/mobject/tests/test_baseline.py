@@ -96,3 +96,11 @@ def test_an_updater_keeps_the_line(tmp_path, pld_ir):  # noqa: F811
     ev = _run(s, tmp_path, pld_ir)
     for f in (1, 4, 10):  # an updater first runs in the first play
         assert np.isclose(*(float.fromhex(ev.node(k, f)["world"][13]) for k in ("n", "gap")), atol=1e-6)
+
+
+def test_a_row_of_words_and_drawings_beside_each_other(release):
+    square, line = P.Square(.3), P.Line(P.ORIGIN, .5 * P.RIGHT)
+    P.VGroup(square, line, P.Text("gap"), P.Dot(), P.Dot(), P.Text("up")).arrange(P.RIGHT, align="baseline")
+    assert square.get_center()[1] == pytest.approx(line.get_center()[1])
+    with pytest.raises(ValueError, match="holds words"):
+        P.VGroup(P.Square(), P.Dot()).arrange(P.RIGHT, align="baseline")
