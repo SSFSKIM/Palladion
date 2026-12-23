@@ -128,6 +128,7 @@ uint64_t textureBytes(const TextureDesc& t) {
         case Format::RG16Unorm:
         case Format::RG16Float:
         case Format::RGBA8Unorm:
+        case Format::RGBA8UnormSrgb:
         case Format::BGRA8Unorm:
         case Format::R32Uint:
         case Format::R32Float:
@@ -152,6 +153,7 @@ const char* formatName(Format f) {
         case Format::R8Unorm: return "R8Unorm";
         case Format::RG8Unorm: return "RG8Unorm";
         case Format::RGBA8Unorm: return "RGBA8Unorm";
+        case Format::RGBA8UnormSrgb: return "RGBA8UnormSrgb";
         case Format::BGRA8Unorm: return "BGRA8Unorm";
         case Format::R16Unorm: return "R16Unorm";
         case Format::RG16Unorm: return "RG16Unorm";

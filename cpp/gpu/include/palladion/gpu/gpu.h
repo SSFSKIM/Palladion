@@ -672,6 +672,10 @@ public:
     virtual std::byte* cpu() = 0;
     virtual Location location() const = 0;
     virtual TableIndex index() const = 0;  // a table entry's index once published (kNoTableIndex before, or for bytes)
+    // A texture's DescriptorHandle, as Pin::handle gives it, from its allocation on (0 for bytes and where refused). For
+    // an owner that writes a recording's stream before it records: what reads the handle there reads it under a pin the
+    // same recording takes.
+    virtual uint64_t handle() const = 0;
     // A mapped write is complete: Allocated -> Published.
     virtual bool publish() = 0;
     // The owner is done with it: no new pin; its memory goes when the last pin is released.
@@ -2001,7 +2005,8 @@ public:
                                                     ResidentUsage usage) = 0;
     virtual std::shared_ptr<ResidentRange> allocateTexture(Budget&, const TextureDesc&, std::string label,
                                                            Lineage retryOf = {}) = 0;
-    // Mapped staging memory for a range's copy (counted against the resident budget until the copy completes).
+    // Mapped staging memory for a range's copy (counted against the resident budget until the copy completes). A
+    // texture's: its levels from the largest, each its layers, rows from the top without padding (textureBytes).
     virtual std::unique_ptr<Staged> stage(const std::shared_ptr<ResidentRange>&, Lineage retryOf = {}) = 0;
     // Submits the queued copies alone and returns the serial that covers them (a mark() when none is queued): an owner
     // with no frame to ride, and a close, call it.
@@ -2060,6 +2065,8 @@ public:
     // What a shader turns a TableIndex into a handle with (shaders/gpu/palladion/gpu/table.slang, tableHandle): on
     // Metal the address of the device's table of resource ids; on Vulkan 0, the index being the descriptor index.
     virtual uint64_t tableAddress() const = 0;
+    // The DescriptorHandle<SamplerState> of a sampler (SamplerDesc), for as long as the device is open.
+    virtual uint64_t samplerHandle(const SamplerDesc&) const = 0;
     // Validation as the backend set it up (ValidationState).
     virtual ValidationState validationState() const = 0;
 };

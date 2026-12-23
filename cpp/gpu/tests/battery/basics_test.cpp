@@ -161,6 +161,88 @@ TEST(PointerForms, EveryFormAgainstCpuValues) {
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
+// A staged texture's levels and every sampler there is: each level its own colour, read by a pixel that covers one, two or
+// four texels; past the edge by each wrap; enlarged, between two texels or not; an sRGB one as linear light.
+TEST(Samplers, LevelsWrapsAndLight) {
+    PLD_GPU_OPEN(d, testkit::options());
+    Kernels k(*d);
+    auto sampled = k.compute(shaders::forms(), "csSampled");
+    ASSERT_TRUE(sampled);
+    // 4 x 2 texels, then 2 x 1, then 1 x 1. Red the column, green the row, blue the level.
+    TextureDesc td;
+    td.format = Format::RGBA8Unorm, td.width = 4, td.height = 2, td.levels = 3, td.usage = kTexSampled | kTexCopyDst;
+    const auto texture = [&](Format f) {
+        td.format = f;
+        auto t = d->allocateTexture(d->residentBudget(), td, "levels");
+        auto st = d->stage(t);
+        EXPECT_EQ(st->bytes().size(), (8u + 2u + 1u) * 4u);
+        auto* w = reinterpret_cast<uint8_t*>(st->bytes().data());
+        for (uint32_t l = 0; l < 3; ++l)
+            for (uint32_t y = 0; y < std::max(1u, 2u >> l); ++y)
+                for (uint32_t x = 0; x < (4u >> l); ++x)
+                    for (uint32_t c : {x * 60, y * 200, l * 100, 255u}) *w++ = uint8_t(c);
+        EXPECT_TRUE(st->commit());
+        EXPECT_NE(t->handle(), 0u);
+        return t;
+    };
+    auto plain = texture(Format::RGBA8Unorm), light = texture(Format::RGBA8UnormSrgb);
+    struct Read {
+        float at[2], across[2], down[2], pad[2], got[4];
+        uint64_t texture, sampler;
+    };
+    static_assert(sizeof(Read) == 64);
+    std::vector<Read> reads;
+    std::vector<std::array<float, 4>> want;  // in 1 / 255; a negative one is not looked at
+    const auto read = [&](ResidentRange& t, SamplerDesc s, float x, float y, float texels, std::array<float, 4> w) {
+        reads.push_back({{x / 4, y / 2}, {texels / 4, 0}, {0, texels / 2}, {}, {}, t.handle(), d->samplerHandle(s)});
+        want.push_back(w);
+    };
+    const auto wrapped = [](Wrap w, int i, int n) {
+        const int m = ((i % n) + n) % n;
+        return w == Wrap::Clamp ? std::clamp(i, 0, n - 1) : w == Wrap::Repeat ? m : (((i % (2 * n)) + 2 * n) % (2 * n)) < n ? m : n - 1 - m;
+    };
+    for (uint32_t s = 0; s < kSamplers; ++s)
+        for (int x = -5; x < 10; x += 2)
+            for (int y = -3; y < 5; ++y) {
+                const SamplerDesc sd = samplerAt(s);
+                read(*plain, sd, x + 0.5f, y + 0.5f, 1, {wrapped(sd.u, x, 4) * 60.f, wrapped(sd.v, y, 2) * 200.f, 0, 255});
+            }
+    const SamplerDesc smooth{}, squares{.squares = true};
+    read(*plain, smooth, 2, 0.5f, 0.25f, {90, 0, 0, 255});     // half way between two texels
+    read(*plain, squares, 1.9f, 0.5f, 0.25f, {60, 0, 0, 255});
+    read(*plain, smooth, 1, 1, 2, {0, 0, 100, 255});           // two texels a pixel: the second level's
+    read(*plain, smooth, 2, 1, 4, {0, 0, 200, 255});
+    const auto linear = [](float c) { c /= 255; return 255 * (c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f)); };
+    read(*light, smooth, 2, 0.5f, 0.25f, {(linear(60) + linear(120)) / 2, 0, 0, 255});
+    const uint32_t n = uint32_t(reads.size());
+    Builder b;
+    const uint32_t in = b.stream(n * sizeof(Read)), out = b.readback(n * 16);
+    b.compute({{in, R, kStageCompute}, {out, W, kStageCompute}});
+    const PassGraph g = b.build();
+    std::shared_ptr<Frame> f = testkit::admit(*d, g);
+    ASSERT_TRUE(f);
+    std::memcpy(f->stream(g.slots[in].key, n * sizeof(Read)).bytes.data(), reads.data(), n * sizeof(Read));
+    auto r = d->record(f, g);
+    auto captured = Captured::on(r, {out});
+    for (const auto& t : {plain, light}) ASSERT_EQ(r->pin(t).handle, t->handle());
+    List* l = r->list(0);
+    PassEncoder* e = l->compute(0);
+    ASSERT_TRUE(e);
+    const struct { uint64_t reads, to; uint32_t n, pad; } push{e->address(0), e->address(1), n, 0};
+    e->dispatch(sampled.get(), &push, sizeof push, n);
+    e->end();
+    ASSERT_TRUE(l->end());
+    const SegmentRef ref{r, 0};
+    d->wait(d->submit({&ref, 1}));
+    const auto bytes = captured->get()[0];
+    const auto* got = reinterpret_cast<const float*>(bytes.data());
+    for (uint32_t i = 0; i < n; ++i)
+        for (uint32_t c = 0; c < 4; ++c)
+            ASSERT_NEAR(got[4 * i + c] * 255, want[i][c], 1.5f) << "read " << i << " of " << n << ", channel " << c;
+    f->release();
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
 // location() of resident byte ranges, mapped and staged: address == bufferAddress(buffer) + offset, and the mapped
 // write and the staged copy both reach a kernel.
 TEST(Location, ResidentRangesMappedAndStaged) {

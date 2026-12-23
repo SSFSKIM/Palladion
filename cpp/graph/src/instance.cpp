@@ -3930,6 +3930,7 @@ float lifetime_fill_texel(std::uint32_t fill, std::uint32_t lifetime, gpu::Forma
     case gpu::Format::R8Unorm:
     case gpu::Format::RG8Unorm:
     case gpu::Format::RGBA8Unorm:
+    case gpu::Format::RGBA8UnormSrgb:
     case gpu::Format::BGRA8Unorm:
     case gpu::Format::R16Unorm:
     case gpu::Format::RG16Unorm:
