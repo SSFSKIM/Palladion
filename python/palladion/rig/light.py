@@ -26,7 +26,7 @@ import numpy as np
 from palladion.ir import schema_fb as fb
 
 _V = fb.PathVerb
-#: The deviation of the Gaussian whose blurred edge is nearest the smooth step 3v^2 - 2v^3, for a step of width 1.
+#: A border of width 1 is a hard edge blurred by a Gaussian of this deviation: 1.3 in 100 of it are left at either end.
 SPREAD = .2236
 #: No window is narrower than this many pixels: it takes the stairs out of a border.
 LEAST = 4.0
@@ -38,15 +38,19 @@ OTHERS = 1e-3
 KEPT = 1 / 8
 
 
-def step(v):
-    """The smooth step a border's colours follow, from 1 at t = -1/2 to 0 at 1/2."""
-    v = np.clip(.5 - np.asarray(v, float), 0, 1)
-    return v * v * (3 - 2 * v)
+def step(t):
+    """How much light there is at t, from 1 at -1/2 to 0 at 1/2: a hard edge blurred by a Gaussian, its tails cut off."""
+    from scipy.special import ndtr
+
+    tail = ndtr(-.5 / SPREAD)
+    return np.clip((ndtr(-np.asarray(t, float) / SPREAD) - tail) / (1 - 2 * tail), 0, 1)
 
 
-def unstep(share):
-    """The t at which `step` has this value."""
-    return np.sin(np.arcsin(np.clip(1 - 2 * np.asarray(share, float), -1, 1)) / 3)
+def _unblurred(share, sigma):
+    """How far from a straight border a point lies that shows this much light, the border blurred by `sigma`; below 0 in the light."""
+    from scipy.special import ndtri
+
+    return -sigma * ndtri(np.clip(share, 1e-6, 1 - 1e-6))
 
 
 def lit(picture, light, shade, *, loose: float = .15):
@@ -157,7 +161,8 @@ def painted(share: np.ndarray, own: np.ndarray, across: float = 24.0) -> np.ndar
     over, along = np.where(inner, soft * (1 - soft), 0), np.where(inner, np.hypot(gx, gy), 0)
     wide = [ndimage.gaussian_filter(v, across, mode="constant") for v in (over, along)]
     least = 1e-3 * float(wide[1].max())
-    return np.maximum((wide[0] + least * .2) / (wide[1] + least) / (9 / 70), 1.0)  # 9/70: the step's own integral of v (1 - v)
+    # Across a border blurred by a Gaussian of deviation g, v (1 - v) adds up to g / sqrt(pi), and its slope to 1.
+    return np.maximum((wide[0] + least * .2) / (wide[1] + least) * np.pi ** .5 / SPREAD, 1.0)
 
 
 def distances(share: np.ndarray, own: np.ndarray | None = None, softness=1.0, blurred_by=1.0) -> np.ndarray:
@@ -183,9 +188,11 @@ def distances(share: np.ndarray, own: np.ndarray | None = None, softness=1.0, bl
     window = s + GROWTH * np.maximum(d - s / 2, 0)
     sigma = SPREAD * np.sqrt(np.maximum(window ** 2 - drawn ** 2, 0))
     if own.all():
-        return window * unstep(_blurred(c, sigma))
-    w = np.where(own, 1.0, OTHERS)
-    return window * unstep(_blurred(c * w, sigma) / _blurred(w, sigma))
+        seen = _blurred(c, sigma)
+    else:
+        w = np.where(own, 1.0, OTHERS)
+        seen = _blurred(c * w, sigma) / _blurred(w, sigma)
+    return _unblurred(seen, SPREAD * window)
 
 
 def _nine(n: int, x: np.ndarray):
@@ -268,11 +275,13 @@ def lights(shares: Sequence[np.ndarray], box: Sequence[float], *, own: np.ndarra
     if not len(ys):
         raise ValueError("lights: `own` is empty, so no picture shows the part")
     edge = int(np.ceil(2 * cell))
-    a, b, c, d = max(ys[0] - edge, 0), min(ys[-1] + 1 + edge, h), max(xs[0] - edge, 0), min(xs[-1] + 1 + edge, w)
-    cut, (rows, columns) = (slice(a, b), slice(c, d)), (b - a, d - c)
+    a, b, c, d = ys[0] - edge, ys[-1] + 1 + edge, xs[0] - edge, xs[-1] + 1 + edge  # a margin past the part, past the picture too
+    rows, columns = b - a, d - c
+    cut = np.ix_(np.clip(np.arange(a, b), 0, h - 1), np.clip(np.arange(c, d), 0, w - 1))
     down, across = max(3, int(np.ceil(rows / cell))), max(3, int(np.ceil(columns / cell)))
     fit = _fit(rows, down), _fit(columns, across).T
     mine, far, near = own[cut], [], []
+    mine[:edge] = mine[-edge:] = mine[:, :edge] = mine[:, -edge:] = False
     for share, soft in zip(shares, each):
         share = share[cut]
         if soft is None:

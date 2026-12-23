@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from palladion.ir import schema_fb as fb
-from palladion.rig.light import Lights, covered, distances, lights, lit, painted, step, unstep, widths
+from palladion.rig.light import Lights, covered, distances, lights, lit, painted, step, widths
 
 V = fb.PathVerb
 H, W = 200, 300
@@ -31,17 +31,17 @@ def seen(l: Lights, weights, **more):
 BOX = (0, 0, W / 100, H / 100)
 
 
-def test_the_step_and_its_inverse():
+def test_the_step_is_a_blurred_edge():
     v = np.linspace(-.5, .5, 41)
-    assert np.allclose(unstep(step(v)), v, atol=1e-7)
-    assert step(-1) == 1 and step(1) == 0
+    assert step(-1) == 1 and step(1) == 0 and step(0) == .5
+    assert np.all(np.diff(step(v)) < 0) and np.allclose(step(v) + step(-v), 1)
 
 
 def test_a_straight_border_keeps_its_distance_near_and_far():
     share, d = wedge()
     got = distances(share)
     inner = (slice(60, 140), slice(60, 240))
-    for within, off in ((6, .06), (25, .3), (60, 4)):  # the farther, the more the picture's own end counts
+    for within, off in ((6, .06), (25, .2), (60, 2)):  # the farther, the more the picture's own end counts
         assert np.abs(got - d)[inner][np.abs(d[inner]) < within].max() < off
 
 
@@ -73,10 +73,10 @@ def test_a_border_between_opposite_lights_is_not_smeared():
 def test_the_kept_numbers_give_the_border_back():
     share = disc(150, 100, 60)
     l = lights([share], BOX, softness=.015)
-    assert l.distance.shape == (1, 34, 50)
+    assert l.distance.shape == (1, 38, 54)
     assert np.abs(seen(l, (1,)) - share).max() < .2
     numbers, (low, high), most = l.numbers()
-    assert numbers.dtype == np.uint16 and numbers.shape == (1, 34, 50, 2)
+    assert numbers.dtype == np.uint16 and numbers.shape == (1, 38, 54, 2)
     assert np.abs(numbers[..., 0] / 65535 * (high - low) + low - l.distance).max() < 1e-4
     assert abs(most - .015) < 1e-9
 
