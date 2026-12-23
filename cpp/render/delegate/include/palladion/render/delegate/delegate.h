@@ -106,6 +106,10 @@ class PackageFrames {
   /// The same of a package opened before.
   static std::unique_ptr<PackageFrames> open(std::shared_ptr<const eval::OpenedPackage> package,
                                              ir::Diagnostics& diagnostics);
+  /// The package may be kept by others: what its evaluator holds for more frames goes with this.
+  ~PackageFrames();
+  PackageFrames(const PackageFrames&) = delete;
+  PackageFrames& operator=(const PackageFrames&) = delete;
 
   const std::shared_ptr<const eval::OpenedPackage>& package() const { return package_; }
   const ir::Container& container() const { return package_->container(); }

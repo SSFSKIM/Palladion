@@ -9,9 +9,11 @@
 #include <cstring>
 #include <functional>
 #include <iterator>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
 
 #include "palladion/eval/bake.h"
@@ -2367,6 +2369,19 @@ std::vector<std::int64_t> SceneEvaluator::step_times(std::int64_t frame, const S
   std::vector<std::int64_t> out;
   for (std::uint32_t s = 0; s < shutter.steps; ++s) out.push_back(step_time(impl_->grid, frame, shutter, s));
   return out;
+}
+
+void SceneEvaluator::release_scratch() const {
+  const auto drop = [](std::mutex& mutex, auto& kept) {
+    std::remove_reference_t<decltype(kept)> gone;  // freed outside the lock
+    const std::lock_guard lock(mutex);
+    gone.swap(kept);
+  };
+  drop(impl_->states.mutex, impl_->states.kept);
+  drop(impl_->scratch.mutex, impl_->scratch.free);
+  drop(impl_->scratch.mutex, impl_->scratch.free_done);
+  drop(impl_->step_scratch.mutex, impl_->step_scratch.free);
+  drop(impl_->builder_scratch.mutex, impl_->builder_scratch.free);
 }
 
 std::optional<std::span<const std::uint8_t>> SceneEvaluator::resource(const ir::Hash& hash) const {
