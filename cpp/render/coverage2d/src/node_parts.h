@@ -18,6 +18,11 @@ inline const FrameData& frame_data(const regions::FrameContext& ctx) {
   return *ctx.producers.coverage;
 }
 
+// The four 3D positions among a pixel's samples, a byte each.
+uint32_t point_samples();
+// coverage2d_compose_paint, whose kernels composite records with gradients, blends and levels.
+std::shared_ptr<const gpu::ShaderModule> paint_kernels(const Options&);
+
 inline void count_stream(uint64_t bytes) {
   if (auto* counts = regions::CounterScope::current()) counts->overlay_stream_bytes += bytes;
 }
@@ -36,6 +41,7 @@ inline graph::Implementation member(const char* id) {
   return i;
 }
 
-graph::Implementation front_member(const Options&);
+// `grouped`: the one for steps with groups, else for all others.
+graph::Implementation front_member(const Options&, bool grouped);
 
 }  // namespace palladion::render::coverage2d::parts

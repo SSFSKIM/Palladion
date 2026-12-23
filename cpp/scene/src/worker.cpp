@@ -204,7 +204,7 @@ Stale stale_at(const OpenedScene::Impl& o, std::int64_t frame) {
 bool same_paint(const std::optional<eval::EvaluatedPaint>& a, const std::optional<eval::EvaluatedPaint>& b) {
   if (!a || !b) return !a && !b;
   const auto bits = [](const auto& x, const auto& y) {
-    return x.size() == y.size() && std::memcmp(x.data(), y.data(), sizeof(x[0]) * x.size()) == 0;
+    return x.size() == y.size() && (x.empty() || std::memcmp(x.data(), y.data(), sizeof(x[0]) * x.size()) == 0);
   };
   static_assert(sizeof(eval::EvaluatedPaint::Stop) == 5 * sizeof(double));
   return a->kind == b->kind && bits(a->color, b->color) && bits(a->stops, b->stops) && a->spread == b->spread &&
@@ -224,7 +224,7 @@ bool same_paint(const std::optional<eval::EvaluatedPaint>& a, const std::optiona
 std::string scene_difference(const Scene& a, std::size_t count, const EvaluatedScene& b, bool resident,
                              const std::vector<char>& inexact, const Stale& stale) {
   auto bits = [](const auto& x, const auto& y) {
-    return x.size() == y.size() && std::memcmp(x.data(), y.data(), sizeof(x[0]) * x.size()) == 0;
+    return x.size() == y.size() && (x.empty() || std::memcmp(x.data(), y.data(), sizeof(x[0]) * x.size()) == 0);
   };
   auto same = [](double x, double y) { return std::bit_cast<std::uint64_t>(x) == std::bit_cast<std::uint64_t>(y); };
   auto same_bounds = [&](const eval::Bounds& x, const eval::Bounds& y) { return bits(x.min, y.min) && bits(x.max, y.max); };

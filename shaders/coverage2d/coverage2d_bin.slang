@@ -79,6 +79,12 @@ void binDraws(uint3 tid : SV_DispatchThreadID) {
     gWork[regOff(R_DENSE)] = gCtr[K_HARD] = 0u;
     gWork[regOff(R_DENSE)+1u] = gWork[regOff(R_DENSE)+2u] = 1u;
     gCtr[K_HARD+1u] = gCtr[K_HARD+2u] = 1u;
+    if (regCap(R_ARGS) != 0u) {  // of coverDraws, 64 groups a row, and of layTiles
+      const uint args = regOff(R_ARGS);
+      gWork[args] = 64u;
+      gWork[args+1u] = gWork[args+3u] = 0u;
+      gWork[args+2u] = gWork[args+4u] = gWork[args+5u] = 1u;
+    }
   }
   if (d < regCap(R_PT)) {
     gWork[at(R_PT,G2_PT_WORDS,d,0u)] = 0u;
@@ -527,7 +533,7 @@ void binRows(uint3 tid : SV_DispatchThreadID) {
     ptb = gWork[xb + 5u] + uint(r * bw);
     const uint flags = gDraws[d * G2_DRAW_WORDS + 10u];
     rule = flags & 1u;
-    if ((flags & G2_GRADIENT) != 0u) solid = 0x10001u;  // no tile of it has one value
+    if ((flags & (G2_GRADIENT|G2_GROUPED)) != 0u) solid = 0x10001u;  // no tile of it has one value, or folding says
   }
   if (!live) return;
   largest(3,B_WIDTH,uint(bw));

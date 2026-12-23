@@ -28,7 +28,8 @@ static_assert(layout::g::size == sizeof(ComposePush) && layout::g::offset::found
               layout::g::offset::edged == offsetof(ComposePush, edged) &&
               layout::g::offset::columns == offsetof(ComposePush, columns) &&
               layout::g::offset::base == offsetof(ComposePush, base) &&
-              layout::g::offset::ids == offsetof(ComposePush, ids) && layout::g::offset::ends == offsetof(ComposePush, ends));
+              layout::g::offset::ids == offsetof(ComposePush, ids) && layout::g::offset::ends == offsetof(ComposePush, ends) &&
+              layout::g::offset::one == offsetof(ComposePush, one));
 static_assert(kMostLevels == 16);  // coverage2d_levels.slang's kMostBelow
 
 constexpr uint32_t kPipelines = 6;       // of plain steps
@@ -156,13 +157,6 @@ void cpu_records(const CpuContext& c) {
   count_stream(n.tiles + n.words + n.paints);
 }
 
-uint32_t point_samples() {
-  const auto& bits = tier0::standard_pattern().bits;
-  uint32_t packed = 0;
-  for (uint32_t k = 0; k < 4; ++k) packed |= uint32_t(bits[k]) << (8 * k);
-  return packed;
-}
-
 void record_prefill(RecordContext& c, const Options& o) {
   if (gpu::PassEncoder* e = c.open()) {
     const PrefillPush q{c.width, c.height, o.prefill_pattern, 0, e->handle(c.uses[0][0])};
@@ -222,17 +216,29 @@ void record_records(RecordContext& c, const Options& o) {
 
 }  // namespace
 
+std::shared_ptr<const gpu::ShaderModule> parts::paint_kernels(const Options& o) {
+  return o.paint_module ? o.paint_module : shaders::coverage2d_compose_paint();
+}
+uint32_t parts::point_samples() {
+  const auto& bits = tier0::standard_pattern().bits;
+  uint32_t packed = 0;
+  for (uint32_t k = 0; k < 4; ++k) packed |= uint32_t(bits[k]) << (8 * k);
+  return packed;
+}
+
 void register_coverage2d(Registry& r, const Options& o) {
   if (!r.form(regions::kOverlayTiled)) throw std::logic_error("coverage2d: register the composite first, with its overlay forms");
   if (o.found && !o.module) throw std::logic_error("coverage2d: the counts found need the check build");
   const auto module = o.module ? o.module : shaders::coverage2d_compose();
   // First, so that it is the group's choice wherever it fits.
   std::string error;
-  if (o.members != Options::Members::Records && !r.add_implementation(front_member(o), &error)) throw std::logic_error(error);
+  if (o.members != Options::Members::Records)
+    for (const bool grouped : {false, true})
+      if (!r.add_implementation(front_member(o, grouped), &error)) throw std::logic_error(error);
   if (o.members == Options::Members::Front) return;
   Implementation i = member(kRecords);
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-  const auto paints = o.paint_module ? o.paint_module : shaders::coverage2d_compose_paint();
+  const auto paints = paint_kernels(o);
   i.exec.modules = {module, paints};
   for (const char* e : {"coverage_records", "coverage_flat_ids", "coverage_edged", "coverage_edged_ids", "coverage_complex",
                         "coverage_complex_ids"})
