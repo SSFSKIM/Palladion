@@ -55,7 +55,7 @@ again.
 
 ## From the second set on
 
-Registered 2026-12-23, when the first set's 1080p figures were known and before
+Registered 2026-12-23, when the first set's figures were known and before
 a second was drawn.
 
 - **Mathematics, science and the film are narrated.** Our videos are, and a
@@ -65,6 +65,15 @@ a second was drawn.
   3D stays without words.
 - **Each family's figure is also given for a thousand different pictures,** which
   holds can't improve.
+- **Two makers.** All of the first set was written by one model, and what it finds
+  natural to draw is in every figure. In a family of four, the first and third
+  topics drawn go to that maker again, the second and fourth to a model of another
+  company. So does the film. Both get the same brief, and the page gives each shot's maker.
+- **The reading says what each shot leaves idle** (`read --load`): one more video of
+  it, beside the two that are timed, while the GPU, its encoder and the processors are watched.
+- **3D has motion blur** in a finished video from the forty-eighth landing on, so a user
+  gets it and the reading has it. Beside figures from before it, `read --sharp` makes the same
+  videos without.
 - The first set keeps the rules it was read by.
 
 **The first set's four topics in 3D are written once more** when shadows and
