@@ -389,6 +389,7 @@ void register_output_forms(Registry& r) {
   require(r.add_form({kLinearSurfaceForm, {linear}, "", true}, &error));
   linear.name = "p010";
   require(r.add_form({kLinearSurface10Form, {linear}, "", true}, &error));
+  regions::add_package_picture(r);
 }
 
 namespace {
@@ -399,7 +400,7 @@ Implementation make_implementation(Out k) {
   i.id = implementation_of(k);
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
   if (linear(k)) i.classes = {gpu::DeviceClass::VulkanCore};
-  i.forms = {k == Out::Linear ? kLinearSurfaceForm : k == Out::Linear10 ? kLinearSurface10Form : output_form(kind_of(k)), "", {{regions::kPicture}}};
+  i.forms = {k == Out::Linear ? kLinearSurfaceForm : k == Out::Linear10 ? kLinearSurface10Form : output_form(kind_of(k)), "", {{regions::kPicture, regions::kPackagePicture}}};
   i.exec.modules = {module};
   const char* entry = k == Out::Rgba8 ? "csRgba8" : k == Out::Nv12 ? "csNv12" : k == Out::Linear ? "csPack32" : k == Out::Linear10 ? "csPack10" : k == Out::Planes10 ? "csPlanes10" : "csPlanes";
   i.exec.pipelines = {gpu::ComputePipelineDesc{module, entry, i.id}};

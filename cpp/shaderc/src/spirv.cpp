@@ -1,0 +1,560 @@
+#include "palladion/shaderc/spirv.h"
+
+#include <algorithm>
+#include <cstring>
+#include <map>
+#include <set>
+#include <utility>
+
+#include "pointers.h"
+
+#define SPV_ENABLE_UTILITY_CODE
+#include <spirv/unified1/spirv.hpp>
+#include <spirv/unified1/GLSL.std.450.h>
+
+namespace palladion::shaderc {
+namespace {
+
+std::string string_at(std::span<const std::uint32_t> w) {
+  const char* c = reinterpret_cast<const char*>(w.data());
+  return std::string(c, ::strnlen(c, w.size() * 4));
+}
+
+}  // namespace
+
+std::optional<Module> parse(std::span<const std::uint32_t> words, Fault& error, bool far) {
+  Module m;
+  const auto refuse = [&](std::string what, const Instruction* at = nullptr) {
+    error = {at && at->file ? Place{m.strings[at->file], at->line} : Place{}, std::move(what)};
+    return std::nullopt;
+  };
+  if (words.size() < 5 || words[0] != spv::MagicNumber) return refuse("is no SPIR-V");
+  m.words.assign(words.begin(), words.end());
+  const std::uint32_t bound = m.words[3];
+  if (bound > (1u << 24)) return refuse("is no SPIR-V");
+  m.types.resize(bound);
+  m.constants.resize(bound);
+  m.names.resize(bound);
+  m.strings.resize(bound);
+  m.type_of.resize(bound);
+  m.where.assign(bound, -1);
+  m.decorations.resize(bound);
+  std::uint32_t file = 0, line = 0;
+  std::vector<std::uint8_t> wide;  // types made of numbers that have not 32 bits, and how many
+  const auto width = [&](std::uint32_t bits) { return "computes in numbers of " + std::to_string(bits) + " bits; a package's shader has float, int, uint and bool, of 32"; };
+  for (std::size_t i = 5; i < m.words.size();) {
+    const std::uint32_t n = m.words[i] >> 16;
+    Instruction x;
+    x.op = std::uint16_t(m.words[i] & 0xffff);
+    if (!n || i + n > m.words.size()) return refuse("is no SPIR-V");
+    std::uint32_t at = std::uint32_t(i) + 1;
+    bool result = false, type = false;
+    spv::HasResultAndType(spv::Op(x.op), &result, &type);
+    if (type) x.type = m.words[at++];
+    if (result) x.result = m.words[at++];
+    x.at = at;
+    x.count = std::uint32_t(i + n - at);
+    x.file = file;
+    x.line = line;
+    i += n;
+    if (x.result >= bound || x.type >= bound) return refuse("is no SPIR-V");
+    const std::span<const std::uint32_t> o = m.operands(x);
+    if (x.result) {
+      m.where[x.result] = std::int64_t(m.instructions.size());
+      m.type_of[x.result] = x.type;
+    }
+    const auto leaves = [&](std::uint32_t t) { return m.types[t].leaves; };
+    Type t;
+    switch (spv::Op(x.op)) {
+      case spv::OpLine:
+        file = o[0];
+        line = o[1];
+        break;
+      case spv::OpNoLine: file = line = 0; break;
+      case spv::OpLabel: break;
+      case spv::OpFunctionEnd: file = line = 0; break;
+      case spv::OpString: {
+        m.strings[x.result] = string_at(o);
+        break;
+      }
+      case spv::OpName: m.names[o[0]] = string_at(o.subspan(1)); break;
+      case spv::OpDecorate: m.decorations[o[0]].push_back({o[1], o.size() > 2 ? o[2] : 0}); break;
+      case spv::OpExtInstImport:
+        if (string_at(o) == "GLSL.std.450") m.standard = x.result;
+        break;
+      case spv::OpEntryPoint: m.entry = o[1]; break;
+      case spv::OpExecutionMode:
+        if (o[1] == spv::ExecutionModeLocalSize) m.group = {o[2], o[3], o[4]};
+        break;
+      case spv::OpTypeVoid: t.kind = Type::Void; break;
+      case spv::OpTypeBool: t.kind = Type::Bool, t.leaves = 1; break;
+      case spv::OpTypeInt:
+      case spv::OpTypeFloat:
+        t.kind = x.op == spv::OpTypeInt ? Type::Int : Type::Float;
+        t.width = o[0];
+        t.is_signed = x.op == spv::OpTypeInt && o[1];
+        t.leaves = 1;
+        if (t.width != 32 && !far) wide.resize(bound), wide[x.result] = std::uint8_t(t.width);
+        break;
+      case spv::OpTypeVector: t.kind = Type::Vector, t.of = o[0], t.count = o[1], t.leaves = o[1] * leaves(o[0]); break;
+      case spv::OpTypeMatrix: t.kind = Type::Matrix, t.of = o[0], t.count = o[1], t.leaves = o[1] * leaves(o[0]); break;
+      case spv::OpTypeArray:
+        t.kind = Type::Array, t.of = o[0], t.count = m.constants[o[1]].empty() ? 0 : m.constants[o[1]][0];
+        if (std::uint64_t(t.count) * leaves(o[0]) > (1u << 20)) return refuse("holds an array of " + std::to_string(t.count) + " elements; a larger table is a texture");
+        t.leaves = t.count * leaves(o[0]);
+        break;
+      case spv::OpTypeRuntimeArray: t.kind = Type::RuntimeArray, t.of = o[0]; break;
+      case spv::OpTypeStruct:
+        t.kind = Type::Struct;
+        for (const std::uint32_t k : o) t.members.push_back(k), t.leaves += leaves(k);
+        t.count = std::uint32_t(o.size());
+        break;
+      case spv::OpTypePointer: t.kind = Type::Pointer, t.storage = o[0], t.of = o[1], t.leaves = 1; break;
+      case spv::OpTypeFunction: t.kind = Type::Function, t.of = o[0]; break;
+      case spv::OpTypeImage: t.kind = Type::Image, t.of = o[0], t.count = o[1], t.storage = o[5], t.leaves = 1; break;
+      case spv::OpTypeSampler: t.kind = Type::Sampler, t.leaves = 1; break;
+      case spv::OpTypeSampledImage: t.kind = Type::SampledImage, t.of = o[0], t.leaves = 2; break;
+      case spv::OpConstantTrue: m.constants[x.result] = {1}; break;
+      case spv::OpConstantFalse: m.constants[x.result] = {0}; break;
+      case spv::OpConstant: m.constants[x.result] = {o[0]}; break;
+      case spv::OpConstantNull: m.constants[x.result].assign(leaves(x.type), 0); break;
+      case spv::OpConstantComposite: {
+        auto& c = m.constants[x.result];
+        for (const std::uint32_t k : o) c.insert(c.end(), m.constants[k].begin(), m.constants[k].end());
+        if (c.size() != leaves(x.type)) c.clear();  // of a value never set, which is no constant
+        break;
+      }
+      default: break;
+    }
+    if (!wide.empty()) {
+      if ((t.kind == Type::Vector || t.kind == Type::Matrix || t.kind == Type::Array) && wide[t.of]) wide[x.result] = wide[t.of];
+      if (x.type && wide[x.type] && x.line) return refuse(width(wide[x.type]), &x);
+    }
+    if (t.kind != Type::None) m.types[x.result] = std::move(t);
+    m.instructions.push_back(x);
+  }
+  if (const auto w = std::find_if(wide.begin(), wide.end(), [](std::uint8_t b) { return b != 0; }); w != wide.end()) return refuse(width(*w));
+  if (!m.entry || m.where[m.entry] < 0) return refuse("has no entry point");
+  return m;
+}
+
+// ---- What a shader may do -----------------------------------------------------------------------------------------
+
+namespace {
+
+const std::set<std::uint32_t>& allowed_ops() {
+  using namespace spv;
+  static const std::set<std::uint32_t> ops = {
+      OpUndef, OpExtInst, OpFunctionParameter, OpFunction, OpFunctionEnd, OpFunctionCall, OpVariable, OpLoad, OpStore, OpAccessChain,
+      OpInBoundsAccessChain, OpVectorExtractDynamic, OpVectorInsertDynamic, OpVectorShuffle, OpCompositeConstruct, OpCompositeExtract,
+      OpCompositeInsert, OpCopyObject, OpCopyLogical, OpTranspose, OpSampledImage, OpImage, OpImageSampleExplicitLod, OpImageFetch,
+      OpImageGather, OpImageRead, OpImageWrite, OpImageQuerySizeLod, OpImageQuerySize, OpImageQueryLevels, OpConvertFToU, OpConvertFToS,
+      OpConvertSToF, OpConvertUToF, OpBitcast, OpSNegate, OpFNegate, OpIAdd, OpFAdd, OpISub, OpFSub, OpIMul, OpFMul, OpUDiv, OpSDiv, OpFDiv,
+      OpUMod, OpSRem, OpSMod, OpFRem, OpFMod, OpVectorTimesScalar, OpMatrixTimesScalar, OpVectorTimesMatrix, OpMatrixTimesVector,
+      OpMatrixTimesMatrix, OpOuterProduct, OpDot, OpIAddCarry, OpISubBorrow, OpUMulExtended, OpSMulExtended, OpAny, OpAll, OpIsNan, OpIsInf,
+      OpLogicalEqual, OpLogicalNotEqual, OpLogicalOr, OpLogicalAnd, OpLogicalNot, OpSelect, OpIEqual, OpINotEqual, OpUGreaterThan, OpSGreaterThan,
+      OpUGreaterThanEqual, OpSGreaterThanEqual, OpULessThan, OpSLessThan, OpULessThanEqual, OpSLessThanEqual, OpFOrdEqual, OpFUnordEqual,
+      OpFOrdNotEqual, OpFUnordNotEqual, OpFOrdLessThan, OpFUnordLessThan, OpFOrdGreaterThan, OpFUnordGreaterThan, OpFOrdLessThanEqual,
+      OpFUnordLessThanEqual, OpFOrdGreaterThanEqual, OpFUnordGreaterThanEqual, OpShiftRightLogical, OpShiftRightArithmetic, OpShiftLeftLogical,
+      OpBitwiseOr, OpBitwiseXor, OpBitwiseAnd, OpNot, OpBitFieldInsert, OpBitFieldSExtract, OpBitFieldUExtract, OpBitReverse, OpBitCount, OpPhi,
+      OpLoopMerge, OpSelectionMerge, OpLabel, OpBranch, OpBranchConditional, OpSwitch, OpReturn, OpReturnValue, OpUnreachable, OpLine, OpNoLine,
+      OpNop};
+  return ops;
+}
+
+// What the standard's functions may be: all of 32 bits but those that read a neighbour (Interpolate*).
+bool allowed_function(std::uint32_t f) { return f && f <= GLSLstd450NClamp && !(f >= GLSLstd450InterpolateAtCentroid && f <= GLSLstd450InterpolateAtOffset) && f != GLSLstd450PackDouble2x32 && f != GLSLstd450UnpackDouble2x32 && f != GLSLstd450IMix; }
+
+std::string about(std::uint32_t op) {
+  using namespace spv;
+  if ((op >= OpDPdx && op <= OpFwidthCoarse) || op == OpImageSampleImplicitLod || op == OpImageQueryLod)
+    return "takes a derivative (ddx, Sample), and neighbouring pixels are not together where it runs; what a pixel covers is passed in, for SampleGrad or resolved()";
+  if ((op >= OpAtomicLoad && op <= OpAtomicXor) || op == OpControlBarrier || op == OpMemoryBarrier || op == OpImageTexelPointer)
+    return "shares memory between pixels (an atomic operation or a barrier); a pixel's result may depend on its arguments alone";
+  if ((op >= OpGroupNonUniformElect && op <= OpGroupNonUniformQuadSwap) || (op >= OpSubgroupBallotKHR && op <= OpSubgroupReadInvocationKHR))
+    return "asks what other pixels of its group hold (a Wave or Quad function), which differs between devices";
+  if (op == OpKill || op == OpTerminateInvocation || op == OpDemoteToHelperInvocation) return "discards its pixel; it has to return a value";
+  return std::string("does what no package's shader may (SPIR-V's ") + OpToString(Op(op)) + ")";
+}
+
+/// What is known of each scalar without running it: which of these it may be.
+enum Known : std::uint8_t { kNumber = 1, kHandle = 2, kNever = 4 };
+
+class Scan {
+ public:
+  Scan(const Module& m, const Given& g) : m_(m), g_(g), values_(m.where.size()), memory_(m.where.size()), pointers_(m.where.size()) {}
+
+  std::vector<Fault> run() {
+    globals();
+    for (const Instruction& i : m_.instructions) {
+      author_line(i);
+      if (i.op == spv::OpFunction) in_code_ = true;
+      if (!in_code_) continue;
+      if (!allowed_ops().count(i.op)) say(about(i.op));
+      if (i.op == spv::OpExtInst && m_.operands(i)[0] == m_.standard && !allowed_function(m_.operands(i)[1]))
+        say("calls a function no package's shader may (GLSL.std.450's " + std::to_string(m_.operands(i)[1]) + ")");
+    }
+    if (!faults_.empty()) return faults_;  // what follows reads the operations it knows
+    const auto code = std::span(m_.instructions).subspan(std::size_t(std::find_if(m_.instructions.begin(), m_.instructions.end(), [](const Instruction& i) { return i.op == spv::OpFunction; }) - m_.instructions.begin()));
+    for (bool more = true; std::exchange(more, false);)
+      for (const Instruction& i : code) more |= step(i, false);
+    for (const Instruction& i : code) {
+      author_line(i);
+      step(i, true);
+    }
+    return faults_;
+  }
+  std::vector<std::set<Pointer>> pointers() && { return std::move(pointers_); }
+
+ private:
+  using Set = std::vector<std::uint8_t>;
+  void author_line(const Instruction& i) {
+    if (i.op == spv::OpFunction) at_ = {};
+    if (i.file && !g_.is_engines(m_.strings[i.file]))
+      at_ = {m_.strings[i.file], i.line};
+  }
+  void say(std::string what) {
+    for (const Fault& f : faults_)
+      if (f.what == what && f.at.file == at_.file && f.at.line == at_.line) return;
+    faults_.push_back({at_, std::move(what)});
+  }
+
+  void globals() {
+    using namespace spv;
+    for (const Instruction& i : m_.instructions) {
+      if (i.op == OpFunction) break;
+      if (i.op == OpCapability) {
+        // Named by an operation or a type below where that is the author's; the rest are what the wrapper needs.
+        static const std::set<std::uint32_t> known = {CapabilityMatrix, CapabilityShader, CapabilityImageQuery, CapabilityImageGatherExtended,
+                                                      CapabilityStorageImageReadWithoutFormat, CapabilityStorageImageWriteWithoutFormat,
+                                                      CapabilityShaderNonUniform, CapabilityRuntimeDescriptorArray,
+                                                      CapabilitySampledImageArrayNonUniformIndexing};
+        const std::uint32_t c = m_.operands(i)[0];
+        if (!known.count(c) && c != CapabilityDerivativeControl && c != CapabilityGroupNonUniform && c != CapabilityDemoteToHelperInvocation &&
+            !(c >= CapabilityGroupNonUniform && c <= CapabilityGroupNonUniformQuad) && c != CapabilityComputeDerivativeGroupQuadsKHR &&
+            c != CapabilityComputeDerivativeGroupLinearKHR)
+          say(std::string("asks the device for what no package's shader may (SPIR-V's ") + CapabilityToString(Capability(c)) + ")");
+      }
+      if (i.op == OpTypeImage && (m_.operands(i)[1] != Dim2D || m_.operands(i)[3] || m_.operands(i)[4]))
+        say("reads a texture that is not Tex2D or Tex2DUint");
+      if (i.op == OpUndef || i.op == OpConstantComposite) {
+        Set s(m_.types[i.type].leaves, i.op == OpUndef ? kNever : kNumber);
+        if (i.op == OpConstantComposite && m_.constants[i.result].empty()) construct(i, s);
+        values_[i.result] = s;
+      } else if (!m_.constants[i.result].empty()) {
+        values_[i.result] = Set(m_.constants[i.result].size(), kNumber);
+      }
+      if (i.op != OpVariable) continue;
+      const std::uint32_t storage = m_.operands(i)[0], of = m_.types[i.type].of;
+      const std::string name = m_.names[i.result].empty() ? "a variable" : "\"" + m_.names[i.result] + "\"";
+      Set s(m_.types[of].leaves, kNumber);
+      switch (storage) {
+        case StorageClassPushConstant:
+          for (std::uint32_t k = g_.handles_from; k < std::min<std::uint32_t>(g_.handles_to, std::uint32_t(s.size())); ++k) s[k] = kHandle;
+          if (std::exchange(pushed_, true)) say("holds " + name + ", a parameter of its own; everything it is given is a field of Params");
+          break;
+        case StorageClassInput: {
+          const auto& d = m_.decorations[i.result];
+          if (d.empty() || d[0][0] != DecorationBuiltIn || d[0][1] != BuiltInGlobalInvocationId) say("reads " + name + ", which it was not given");
+          break;
+        }
+        case StorageClassUniformConstant:
+          if (m_.names[i.result] != "__slang_resource_heap" || m_.types[of].kind != Type::RuntimeArray)
+            say("holds " + name + ", a texture, buffer or sampler of its own; a texture or a sampler is a field of Params");
+          break;
+        case StorageClassPrivate: s.assign(s.size(), m_.operands(i).size() > 1 ? kNumber : kNever); break;
+        case StorageClassWorkgroup: say("holds " + name + ", which is groupshared; a pixel's result may depend on its arguments alone"); break;
+        default: say("holds " + name + ", memory of its own; everything it is given is a field of Params");
+      }
+      memory_[i.result] = std::move(s);
+      pointers_[i.result] = {{i.result, 0}};
+    }
+  }
+
+  void construct(const Instruction& i, Set& out) {
+    out.clear();
+    for (const std::uint32_t k : m_.operands(i)) out.insert(out.end(), values_[k].begin(), values_[k].end());
+    out.resize(m_.types[i.type].leaves, 0);
+  }
+
+  // The leaves constant indices lead to, and the type there.
+  std::pair<std::uint32_t, std::uint32_t> along(std::uint32_t type, std::span<const std::uint32_t> path) const {
+    std::uint32_t leaf = 0;
+    for (const std::uint32_t k : path) {
+      const Type& t = m_.types[type];
+      if (t.kind == Type::Struct) {
+        for (std::uint32_t j = 0; j < k; ++j) leaf += m_.types[t.members[j]].leaves;
+        type = t.members[k];
+      } else {
+        leaf += k * m_.types[t.of].leaves;
+        type = t.of;
+      }
+    }
+    return {leaf, type};
+  }
+
+  bool merge(Set& into, const Set& from) {
+    bool more = into.size() < from.size();
+    if (more) into.resize(from.size(), 0);
+    for (std::size_t k = 0; k < from.size(); ++k) {
+      const std::uint8_t both = into[k] | from[k];
+      more |= both != into[k];
+      into[k] = both;
+    }
+    return more;
+  }
+
+  Set load(const std::set<Pointer>& from, std::uint32_t leaves) const {
+    Set s(leaves, 0);
+    for (const Pointer& p : from)
+      for (std::uint32_t k = 0; k < leaves; ++k) s[k] |= p.leaf + k < memory_[p.variable].size() ? memory_[p.variable][p.leaf + k] : 0;
+    return s;
+  }
+
+  // One instruction's effect on what is known; with `judge`, whether it may be given what it is.
+  bool step(const Instruction& i, bool judge) {
+    using namespace spv;
+    const auto o = m_.operands(i);
+    if (i.op == OpFunction) function_ = i.result, parameter_ = 0;
+    const auto number = [&](std::uint32_t id) {
+      if (!judge) return;
+      for (const std::uint8_t k : values_[id]) {
+        if (k & kHandle) return say("computes with the bits of a texture's or a sampler's handle, which are not the same on two backends");
+        if (k == kNever) return say("reads a value that was never set");
+      }
+    };
+    const auto handle = [&](std::uint32_t id) {
+      if (!judge) return;
+      for (const std::uint8_t k : values_[id])
+        if (k != kHandle) return say("reads a texture or a sampler whose handle is not simply a field of Params: it was made of numbers or kept in an array");
+    };
+    const auto is = [&](Set s) { return merge(values_[i.result], s); };
+    switch (Op(i.op)) {
+      case OpFunctionParameter: {
+        params_[function_].resize(std::max<std::size_t>(params_[function_].size(), parameter_ + 1));
+        params_[function_][parameter_++] = i.result;
+        return false;
+      }
+      case OpFunctionCall: {
+        bool more = false;
+        const auto& to = params_[o[0]];
+        for (std::size_t k = 0; k < to.size() && k + 1 < o.size(); ++k) {
+          more |= merge(values_[to[k]], values_[o[k + 1]]);
+          const std::size_t had = pointers_[to[k]].size();
+          pointers_[to[k]].insert(pointers_[o[k + 1]].begin(), pointers_[o[k + 1]].end());
+          more |= pointers_[to[k]].size() != had;
+        }
+        return is(values_[o[0]]) || more;
+      }
+      case OpReturnValue: return merge(values_[function_], values_[o[0]]);
+      case OpVariable:
+        if (o[0] == StorageClassFunction && memory_[i.result].empty()) {
+          memory_[i.result].assign(m_.types[m_.types[i.type].of].leaves, kNever);
+          if (o.size() > 1) memory_[i.result] = values_[o[1]];
+          pointers_[i.result] = {{i.result, 0}};
+          return true;
+        }
+        return false;
+      case OpAccessChain:
+      case OpInBoundsAccessChain: {
+        const Instruction& base = m_.instructions[std::size_t(m_.where[o[0]])];
+        if (m_.types[base.type].storage == StorageClassUniformConstant) {
+          handle(o[1]);
+          return is({kHandle});
+        }
+        std::set<Pointer> at = pointers_[o[0]];
+        std::uint32_t type = m_.types[m_.type_of[o[0]]].of;
+        for (const std::uint32_t index : o.subspan(1)) {
+          const auto& c = m_.constants[index];
+          const std::uint32_t count = std::max(m_.types[type].count, 1u);
+          std::set<Pointer> next;
+          std::uint32_t inner = type;
+          for (std::uint32_t k = c.empty() ? 0 : c[0]; k < (c.empty() ? count : c[0] + 1); ++k) {
+            const auto [leaf, t] = along(type, std::array{k});
+            inner = t;
+            for (const Pointer& p : at) next.insert({p.variable, p.leaf + leaf});
+          }
+          if (c.empty()) number(index);
+          at = std::move(next);
+          type = inner;
+        }
+        const bool more = at != pointers_[i.result];
+        pointers_[i.result] = std::move(at);
+        return more;
+      }
+      case OpLoad: {
+        const std::uint32_t s = m_.types[m_.type_of[o[0]]].storage;
+        return is(s == StorageClassUniformConstant ? Set(m_.types[i.type].leaves, kHandle) : load(pointers_[o[0]], m_.types[i.type].leaves));
+      }
+      case OpStore: {
+        bool more = false;
+        const Set& v = values_[o[1]];
+        for (const Pointer& p : pointers_[o[0]]) {
+          Set& to = memory_[p.variable];
+          for (std::size_t k = 0; k < v.size() && p.leaf + k < to.size(); ++k) {
+            more |= (to[p.leaf + k] | v[k]) != to[p.leaf + k];
+            to[p.leaf + k] |= v[k];
+          }
+        }
+        return more;
+      }
+      case OpPhi: {
+        bool more = false;
+        for (std::size_t k = 0; k + 1 < o.size(); k += 2) more |= is(values_[o[k]]);
+        return more;
+      }
+      case OpSelect: {
+        number(o[0]);
+        const bool more = is(values_[o[1]]);
+        return is(values_[o[2]]) || more;
+      }
+      case OpCopyObject:
+      case OpCopyLogical: return is(values_[o[0]]);
+      case OpUndef: return is(Set(m_.types[i.type].leaves, kNever));
+      case OpCompositeConstruct: {
+        Set s;
+        construct(i, s);
+        return is(s);
+      }
+      case OpCompositeExtract: {
+        const auto [leaf, t] = along(m_.type_of[o[0]], o.subspan(1));
+        const Set& v = values_[o[0]];
+        Set s(m_.types[t].leaves, 0);
+        for (std::size_t k = 0; k < s.size() && leaf + k < v.size(); ++k) s[k] = v[leaf + k];
+        return is(s);
+      }
+      case OpCompositeInsert: {
+        const std::uint32_t leaf = along(i.type, o.subspan(2)).first;
+        Set s = values_[o[1]];
+        s.resize(m_.types[i.type].leaves, 0);
+        for (std::size_t k = 0; k < values_[o[0]].size(); ++k) s[leaf + k] = values_[o[0]][k];
+        return is(s);
+      }
+      case OpVectorShuffle: {
+        Set both = values_[o[0]];
+        both.resize(m_.types[m_.type_of[o[0]]].leaves, 0);
+        Set right = values_[o[1]];
+        right.resize(m_.types[m_.type_of[o[1]]].leaves, 0);
+        both.insert(both.end(), right.begin(), right.end());
+        Set s;
+        for (const std::uint32_t k : o.subspan(2)) s.push_back(k < both.size() ? both[k] : std::uint8_t(kNever));
+        return is(s);
+      }
+      case OpVectorExtractDynamic:
+      case OpVectorInsertDynamic: {
+        std::uint8_t any = 0;
+        for (const std::uint8_t k : values_[o[0]]) any |= k;
+        if (i.op == OpVectorInsertDynamic) any |= values_[o[1]].empty() ? 0 : values_[o[1]][0];
+        number(o[i.op == OpVectorInsertDynamic ? 2 : 1]);
+        return is(Set(m_.types[i.type].leaves, any));
+      }
+      case OpSampledImage: return is({kHandle, kHandle});
+      case OpImage: return is({kHandle});
+      case OpBranchConditional:
+      case OpSwitch: return number(o[0]), false;
+      case OpExtInst:
+        if (by_lane(i)) return is(lanes(i, o.subspan(2), judge));
+        for (const std::uint32_t k : o.subspan(2))
+          if (m_.types[m_.type_of[k]].kind != Type::Pointer) number(k);
+          else  // Modf's and Frexp's second result
+            for (const Pointer& p : pointers_[k])
+              for (std::uint8_t& at : memory_[p.variable]) at |= kNumber;
+        return is(Set(m_.types[i.type].leaves, kNumber));
+      case OpImageSampleExplicitLod:
+      case OpImageFetch:
+      case OpImageGather:
+      case OpImageRead: {
+        number(o[1]);
+        if (i.op == OpImageGather) number(o[2]);
+        const std::size_t from = i.op == OpImageGather ? 4 : 3;
+        for (std::size_t k = from; k < o.size(); ++k) number(o[k]);
+        return is(Set(m_.types[i.type].leaves, kNumber));
+      }
+      case OpImageWrite: return number(o[1]), number(o[2]), false;  // what it returns
+      case OpImageQuerySizeLod: return number(o[1]), is(Set(m_.types[i.type].leaves, kNumber));
+      case OpImageQuerySize:
+      case OpImageQueryLevels: return is(Set(m_.types[i.type].leaves, kNumber));
+      default:
+        if (!i.result || !i.type || i.op == OpFunction) return false;
+        if (by_lane(i)) return is(lanes(i, o, judge));
+        for (const std::uint32_t k : o) number(k);
+        return is(Set(m_.types[i.type].leaves, kNumber));
+    }
+  }
+
+  // An operation on each lane of its vectors: of a lane that was never set it makes one that was not, which the compiler
+  // leaves where nobody uses it. Whoever does is told so.
+  static bool by_lane(const Instruction& i, std::uint32_t function) {
+    using namespace spv;
+    if (i.op == OpExtInst)
+      return function <= GLSLstd450InverseSqrt || (function >= GLSLstd450FMin && function <= GLSLstd450Fma) || function == GLSLstd450Ldexp ||
+             (function >= GLSLstd450FindILsb && function <= GLSLstd450FindUMsb) || (function >= GLSLstd450NMin && function <= GLSLstd450NClamp);
+    return (i.op >= OpConvertFToU && i.op <= OpConvertUToF) || i.op == OpBitcast || (i.op >= OpSNegate && i.op <= OpMatrixTimesScalar) || i.op == OpIsNan || i.op == OpIsInf ||
+           (i.op >= OpLogicalEqual && i.op <= OpBitCount);
+  }
+  bool by_lane(const Instruction& i) const { return by_lane(i, i.op == spv::OpExtInst ? m_.operands(i)[1] : 0); }
+  Set lanes(const Instruction& i, std::span<const std::uint32_t> from, bool judge) {
+    const std::uint32_t n = m_.types[i.type].leaves;
+    Set s(n, kNumber);
+    for (const std::uint32_t id : from) {
+      const Set& v = values_[id];
+      for (std::size_t k = 0; k < v.size(); ++k) {
+        if (v[k] & kHandle && judge) say("computes with the bits of a texture's or a sampler's handle, which are not the same on two backends");
+        if (v[k] == kNever) {
+          if (v.size() == n) s[k] = kNever;
+          else s.assign(n, kNever);
+        }
+      }
+    }
+    return s;
+  }
+
+  const Module& m_;
+  const Given& g_;
+  std::vector<Set> values_, memory_;
+  std::vector<std::set<Pointer>> pointers_;
+  std::map<std::uint32_t, std::vector<std::uint32_t>> params_;
+  std::uint32_t function_ = 0, parameter_ = 0;
+  bool in_code_ = false, pushed_ = false;
+  Place at_;
+  std::vector<Fault> faults_;
+};
+
+}  // namespace
+
+std::vector<Fault> scan(const Module& m, const Given& given) { return Scan(m, given).run(); }
+
+std::vector<std::set<Pointer>> pointers(const Module& m, const Given& given) {
+  Scan s(m, given);
+  s.run();
+  return std::move(s).pointers();
+}
+
+std::vector<std::uint32_t> shipped(const Module& m) {
+  using namespace spv;
+  static const std::set<std::uint32_t> talk = {OpLine, OpNoLine, OpString, OpSource, OpSourceContinued, OpSourceExtension, OpName, OpMemberName, OpModuleProcessed};
+  static const std::set<std::uint32_t> notes = {OpDecorate, OpMemberDecorate, OpDecorationGroup, OpGroupDecorate, OpGroupMemberDecorate, OpDecorateId, OpDecorateString, OpMemberDecorateString};
+  static const std::set<std::uint32_t> head = {OpCapability, OpExtension, OpExtInstImport, OpMemoryModel, OpEntryPoint, OpExecutionMode, OpExecutionModeId};
+  // tools/shaders/pld_shaderc.py's NO_CONTRACT_OPS.
+  static const std::set<std::uint32_t> rounded = {OpFNegate, OpFAdd, OpFSub, OpFMul, OpFDiv, OpFRem, OpFMod, OpVectorTimesScalar, OpMatrixTimesScalar,
+                                                  OpVectorTimesMatrix, OpMatrixTimesVector, OpMatrixTimesMatrix, OpOuterProduct, OpDot};
+  std::vector<std::uint32_t> out(m.words.begin(), m.words.begin() + 5), marks;
+  std::set<std::uint32_t> marked;
+  for (const Instruction& i : m.instructions)
+    if (i.op == OpDecorate && m.operands(i)[1] == DecorationNoContraction) marked.insert(m.operands(i)[0]);
+  for (const Instruction& i : m.instructions)
+    if (rounded.count(i.op) && marked.insert(i.result).second) marks.insert(marks.end(), {3u << 16 | OpDecorate, i.result, DecorationNoContraction});
+  bool placed = false;
+  for (const Instruction& i : m.instructions) {
+    if (talk.count(i.op)) continue;
+    if (!placed && !head.count(i.op) && !notes.count(i.op)) {
+      out.insert(out.end(), marks.begin(), marks.end());
+      placed = true;
+    }
+    const std::uint32_t from = i.at - (i.result ? 1 : 0) - (i.type ? 1 : 0) - 1;
+    out.insert(out.end(), m.words.begin() + from, m.words.begin() + i.at + i.count);
+  }
+  return out;
+}
+
+}  // namespace palladion::shaderc
