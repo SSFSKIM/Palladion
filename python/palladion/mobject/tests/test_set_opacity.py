@@ -216,6 +216,17 @@ def test_an_updater_goes_by_the_lines_before_it(tmp_path, pld_ir):  # noqa: F811
     assert frames(s, tmp_path, pld_ir)[-1] == Counter({(.4, .4): 1})
 
 
+def test_an_updater_before_the_line_that_fills_is_refused_at_its_line():
+    s = P.Scene(fps=10)
+    r, v = ring(), P.ValueTracker(1)
+    s.add(r.add_updater(lambda m: m.set_opacity(v.get_value())), v)
+    s.play(v.animate.set_value(.5))
+    s.play(r.animate.set_fill(opacity=1))
+    with pytest.raises(P.ir.diagnostics.DiagnosticError, match="a later line of the script fills it") as e:
+        s.to_wire()
+    assert e.value.code == "MANIM_FORM_UNSUPPORTED" and e.value.file == __file__
+
+
 def test_a_fill_an_updater_wrote_is_not_left_behind():
     s = P.Scene(fps=10)
     r, v = ring(), P.ValueTracker(1)

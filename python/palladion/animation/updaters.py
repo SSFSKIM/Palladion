@@ -677,6 +677,11 @@ class _ScoreEdit(DiagnosticError):
     """A forbidden write, never a request to retry the updater as a Python bake."""
 
 
+class _FilledLater(_ScoreEdit, UpdaterRefused):
+    """`set_opacity` in an updater, of a shape that a later line fills (`fills_for`): a bake would step the
+    same updater from the same line."""
+
+
 def _refuse_edit(error: _ScoreEdit | Inadmissible) -> None:
     for trace in _STEPPING.traces:  # a nested trace can have its own catch
         if trace.score_edit is None:
@@ -746,10 +751,11 @@ def fills_for(real, carrier, fn) -> bool:
     line = min((n for f, n in getattr(carrier, "__dict__", {}).get(_LINES, ()) if f == fn), default=0)
     filled = fills(real, line)
     if not filled and any(given and n > line for n, given in real.__dict__.get("_fill_said", {}).items()):
-        raise UpdaterRefused(f"{_updater_name(fn)} calls set_opacity on {real!r}, which had no fill where the updater "
-                             "was attached, and a later line of the script fills it: attach it after that line, with "
-                             "`AddUpdater(mob, fn)`, or call `m.set_stroke(opacity=...)` and `m.set_fill(opacity=...)` "
-                             "in it.")
+        _refuse_edit(_FilledLater(
+            "MANIM_FORM_UNSUPPORTED",
+            f"{_updater_name(fn)} calls set_opacity on {real!r}, which had no fill where the updater was attached, and a "
+            "later line of the script fills it: attach it after that line, with `AddUpdater(mob, fn)`, or call "
+            "`m.set_stroke(opacity=...)` and `m.set_fill(opacity=...)` in it.", *call_site()))
     return filled
 
 
