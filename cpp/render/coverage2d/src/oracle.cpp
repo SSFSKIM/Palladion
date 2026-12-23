@@ -47,6 +47,19 @@ curve::Point eval(const curve::Point* q, int npts, float t) {
   float a = mt * mt * mt, b = 3 * mt * mt * t, c = 3 * mt * t * t, d = t * t * t;
   return {a * q[0].x + b * q[1].x + c * q[2].x + d * q[3].x, a * q[0].y + b * q[1].y + c * q[2].y + d * q[3].y};
 }
+// The end of chord i of k: moved off the curve, so that curve and chords take the same area (cpu_flat.cpp).
+curve::Point chord_end(const curve::Point* q, int npts, int i, int k) {
+  const float t = float(i) / float(k), n = float(k), over = k < 4 ? (4.f * n) * n : (6.f * n) * (n - 1.f), c = 1.f / over;
+  curve::Point p = eval(q, npts, t);
+  const auto second = [&](int j) {
+    return curve::Point{(q[j].x - 2.f * q[j + 1].x) + q[j + 2].x, (q[j].y - 2.f * q[j + 1].y) + q[j + 2].y};
+  };
+  const curve::Point a = second(0);
+  if (npts == 3) return {p.x - c * a.x, p.y - c * a.y};
+  const curve::Point b = second(1);
+  const float w = 3.f * c, s = 1.f - t;
+  return {p.x - w * (s * a.x + t * b.x), p.y - w * (s * a.y + t * b.y)};
+}
 bool less(curve::Point a, curve::Point b) { return a.x < b.x || (a.x == b.x && a.y < b.y); }
 curve::Point mid(curve::Point a, curve::Point b) { return {0.5f * a.x + 0.5f * b.x, 0.5f * a.y + 0.5f * b.y}; }
 bool outside(const curve::Point* q, int npts, const curve::Bounds& v) {
@@ -71,7 +84,7 @@ void emit(const curve::Point* q, int npts, float tol, const curve::Bounds* view,
     if (out.size() + size_t(n) > kMaxCurveSegments)
       throw std::length_error("curve: more than 2^22 segments within the tolerance");
     int k = int(n);
-    for (int i = 1; i < k; ++i) out.push_back(eval(q, npts, float(i) / float(k)));
+    for (int i = 1; i < k; ++i) out.push_back(chord_end(q, npts, i, k));
     out.push_back(q[npts - 1]);
     return;
   }
