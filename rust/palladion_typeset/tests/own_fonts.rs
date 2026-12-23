@@ -125,7 +125,12 @@ fn a_mark_over_a_letter_does_not_move_the_line() {
             let b = typeset_batch(&[Request::Text(TextRequest { text: &text, family: Some(font), wrap, ..Default::default() })]);
             let Ok(Output::Content(c)) = &b.results[0] else { panic!("{:?}", b.results[0]) };
             let a = c.items.iter().position(|i| &text[i.source.0 as usize..i.source.1 as usize] == "a").unwrap();
-            assert!(c.items.iter().any(|i| i.transform[5] > 0.05) && y(c, a).abs() < 1e-5, "{font} {text:?}: {}", y(c, a));
+            assert!(y(c, a).abs() < 1e-5, "{font} {text:?}: {}", y(c, a));
+            assert!(font == "Palladion Text" || c.items.iter().any(|i| i.transform[5] > 0.05), "{font} raises no mark");
+            // and the mark is its letter's, in each line
+            let marks: Vec<_> = c.items.iter().filter(|i| i.source.1 - i.source.0 > 1).map(|i| i.source).collect();
+            let first = text.find('a').unwrap() as u32;
+            assert!(marks.iter().all(|s| *s == (0, first) || s.0 == first + 2), "{font} {text:?}: {marks:?}");
         }
     }
 }

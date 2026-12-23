@@ -100,12 +100,8 @@ struct Piece {
 
 /// The body that sets `text`: one string literal when no character is rewritten (the
 /// body text has always had), else literals between the calls that raise or lower the
-/// script characters' bases, with the pieces that map the document back to the source, as a
-/// text that runs from right to left has them too: its runs are not in the source's order.
-fn body(text: &str, setting: &Setting, leftward: bool) -> (String, Option<Vec<Piece>>) {
-    if !leftward && !text.chars().any(|c| script_char_in(c, setting).is_some()) {
-        return (format!("#{}", literal(text)), None);
-    }
+/// script characters' bases; with the pieces that map the document back to the source.
+fn body(text: &str, setting: &Setting) -> (String, Vec<Piece>) {
     let mut out = String::new();
     let mut pieces = Vec::new();
     let lit = |out: &mut String, pieces: &mut Vec<Piece>, s: &str, src: (u32, u32), plain: bool| {
@@ -135,7 +131,7 @@ fn body(text: &str, setting: &Setting, leftward: bool) -> (String, Option<Vec<Pi
     if run < text.len() {
         lit(&mut out, &mut pieces, &text[run..], (run as u32, text.len() as u32), true);
     }
-    (out, Some(pieces))
+    (out, pieces)
 }
 
 fn setting(t: &TextRequest) -> Result<Setting, TsError> {
@@ -204,7 +200,7 @@ fn class(chars: impl Iterator<Item = char>) -> Option<String> {
     (!class.is_empty()).then_some(class)
 }
 
-fn document(t: &TextRequest, setting: &Setting, wrap: Option<f64>) -> Result<(String, Option<Vec<Piece>>), TsError> {
+fn document(t: &TextRequest, setting: &Setting, wrap: Option<f64>) -> Result<(String, Vec<Piece>), TsError> {
     if t.text.len() > MAX_SOURCE_BYTES {
         return Err(TsError::new(
             ErrorKind::Limit,
@@ -216,8 +212,7 @@ fn document(t: &TextRequest, setting: &Setting, wrap: Option<f64>) -> Result<(St
         return Err(TsError::new(ErrorKind::Invalid, format!("weight {weight} is outside 1-1000")));
     }
     let style = if t.italic { "italic" } else { "normal" };
-    let leftward = t.text.chars().any(is_leftward);
-    let (body, mut pieces) = body(t.text, setting, leftward);
+    let (body, mut pieces) = body(t.text, setting);
     let wrap = match wrap {
         // zero is a layout's min-content measure: every break taken
         Some(w) if w.is_finite() && w >= 0.0 => Some(w),
@@ -254,7 +249,7 @@ fn document(t: &TextRequest, setting: &Setting, wrap: Option<f64>) -> Result<(St
         more.push_str(&format!("#set text(variations: ({}))\n", at.join(", ")));
     }
     // its direction is that of its first letter, as Pango takes it and Unicode advises (UAX 9, P2)
-    if leftward && t.text.chars().find(|c| c.is_alphabetic()).is_some_and(is_leftward) {
+    if t.text.chars().find(|c| c.is_alphabetic()).is_some_and(is_leftward) {
         more.push_str("#set text(dir: rtl)\n");
     }
     let head = format!(
@@ -263,7 +258,7 @@ fn document(t: &TextRequest, setting: &Setting, wrap: Option<f64>) -> Result<(St
         fonts(setting, weight, t.italic, t.text)
     );
     let at = head.len() + placed.find(&body).expect("the body is placed");
-    for p in pieces.iter_mut().flatten() {
+    for p in &mut pieces {
         p.doc = p.doc.start + at..p.doc.end + at;
     }
     Ok((format!("{head}{placed}\n"), pieces))
@@ -319,7 +314,7 @@ pub(crate) fn typeset_at(t: &TextRequest, wrap: Option<f64>) -> Result<Typeset, 
     let held = page.items().find_map(|(p, it)| if let FrameItem::Group(g) = it { Some((p, g)) } else { None });
     if let Some((p, g)) = held.filter(|(_, g)| g.frame.has_baseline()) {
         let line = (p.y + g.frame.baseline()).to_pt();
-        if pieces.is_some() || first.is_none_or(|y| (y - line).abs() > 1e-6) {
+        if pieces.iter().any(|p| !p.plain) || first.is_none_or(|y| (y - line).abs() > 1e-6) {
             first = Some(line);
         }
     }
@@ -333,49 +328,25 @@ pub(crate) fn typeset_at(t: &TextRequest, wrap: Option<f64>) -> Result<Typeset, 
     })?;
     let height = page.height().to_pt();
     let mut ts = Typeset::new(right / EM_PT, base / EM_PT, (height - base) / EM_PT);
-    if let Some(pieces) = pieces {
-        // a glyph's span names the literal it was set from, and its place in that text
-        let spans = crate::math::span_table(&w);
-        let by_doc: std::collections::HashMap<_, _> = pieces.iter().map(|p| (p.doc.clone(), p)).collect();
-        let mut placed: Vec<_> = raw.into_iter().map(|item| {
-            let source = spans.get(&item.span).and_then(|r| by_doc.get(r)).map(|p| {
-                if p.plain {
-                    let s = p.src.0 + u32::from(item.span_off);
-                    (s, (s + item.text_range.len() as u32).min(p.src.1))
-                } else {
-                    p.src
-                }
-            });
-            (item, source)
-        }).collect();
-        if leftward {
-            // in the order it is read, not the one its runs stand in from left to right
-            placed.sort_by_key(|(_, source)| source.map_or(u32::MAX, |s| s.0));
-        }
-        for (item, source) in placed {
-            ts.push(item, NONE, source);
-        }
-        return Ok(ts);
-    }
-    // Each text run is a contiguous slice of the source, in reading order.
-    let mut cursor = 0usize;
-    let mut run_start: Option<(u32, usize)> = None; // (run, its offset in the source)
-    let src = t.text;
-    for item in raw {
-        let text = item.run_text.clone();
-        let key = item.run_id;
-        let base = match run_start {
-            Some((k, b)) if k == key => Some(b),
-            _ => {
-                let found = src.get(cursor..).and_then(|rest| rest.find(&*text)).map(|p| cursor + p);
-                if let Some(b) = found {
-                    cursor = b + text.len();
-                }
-                run_start = found.map(|b| (key, b));
-                found
+    // a glyph's span names the literal it was set from, and its place in that text
+    let spans = crate::math::span_table(&w);
+    let by_doc: std::collections::HashMap<_, _> = pieces.iter().map(|p| (p.doc.clone(), p)).collect();
+    let mut placed: Vec<_> = raw.into_iter().map(|item| {
+        let source = spans.get(&item.span).and_then(|r| by_doc.get(r)).map(|p| {
+            if p.plain {
+                let s = p.src.0 + u32::from(item.span_off);
+                (s, (s + item.text_range.len() as u32).min(p.src.1))
+            } else {
+                p.src
             }
-        };
-        let source = base.map(|b| ((b + item.text_range.start) as u32, (b + item.text_range.end) as u32));
+        });
+        (item, source)
+    }).collect();
+    if leftward {
+        // in the order it is read, not the one its runs stand in from left to right
+        placed.sort_by_key(|(_, source)| source.map_or(u32::MAX, |s| s.0));
+    }
+    for (item, source) in placed {
         ts.push(item, NONE, source);
     }
     Ok(ts)
