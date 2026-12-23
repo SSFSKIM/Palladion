@@ -47,14 +47,14 @@ PathD wave() {
 }
 
 // How far q lies outside the circles of a line's pen, less than 0 inside one.
-double outside(Point q, const Path& path, const std::vector<float>& half) {
+double outside(Point q, const Path& path, const std::vector<float>& half, int steps = 400) {
   double best = 1e9;
   Point cur{}, start{};
   float r_cur = 0, r_start = 0;
   std::size_t k = 0;
   auto along = [&](const Point* c, const float* r, int n) {
-    for (int i = 0; i <= 400; ++i) {
-      const double t = i / 400., u = 1 - t;
+    for (int i = 0; i <= steps; ++i) {
+      const double t = double(i) / steps, u = 1 - t;
       double w[4] = {u, t, 0, 0};
       if (n == 3) w[0] = u * u, w[1] = 2 * u * t, w[2] = t * t;
       if (n == 4) w[0] = u * u * u, w[1] = 3 * u * u * t, w[2] = 3 * u * t * t, w[3] = t * t * t;
@@ -235,11 +235,13 @@ TEST(WideStroke, IsTheUnionOfItsPensCircles) {
     const Path outline = stroke(p, StrokeStyle{20, Cap::Round, Join::Round, 4, w}, kTol);
     for (int i = 0; i < 400; ++i) {
       const Point q{place(rng) * 1.2f - 10, place(rng) * 1.2f - 10};
-      const double d = outside(q, p, half);
+      double d = outside(q, p, half);
       if (std::fabs(d) < 2 * kTol) continue;
       ++seen;
       const int at = winding(outline, q);
       if ((at != 0) != (d < 0)) {
+        d = outside(q, p, half, 100000);  // a thin line's circles stand far apart above
+        if (std::fabs(d) < 2 * kTol || (at != 0) == (d < 0)) continue;
         if (++wrong < 12) ADD_FAILURE() << "path " << n << " at " << q.x << ", " << q.y << ": " << d << " outside, winding " << at;
       }
     }
