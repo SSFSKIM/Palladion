@@ -37,6 +37,8 @@ table RenderSettings {
   overlay: string;
   shutter_angle: uint;  // motion blur of this shutter length, 1 to 360 degrees; 360 is the whole frame
   shutter_steps: uint;  // plain steps, 1 to 8
+  // The look of scene light (palladion/ir/look.h: "film", "vivid", "soft"), in place of the preset's; its own when empty.
+  look: string;
 }
 
 // What every reply carries: whether the job did what it was asked, and the diagnostics (C1

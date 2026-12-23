@@ -330,5 +330,29 @@ TEST(View3dPrepare, RefusesLeavesOfAnotherShutterAndMissingCardResources) {
   EXPECT_THROW(prepare_view(*card, preset(), {}), std::invalid_argument);
 }
 
+// C2's gradients and blend modes on a card are refused, never drawn as a solid colour.
+TEST(View3dPrepare, RefusesAGradientAndABlendModeOnACard) {
+  auto graded = square(), blended = square();
+  graded.paint = scene::PaintKind::Linear;
+  graded.color = {0, 0, 0, 1};
+  auto g = std::make_shared<scene::Gradient>();
+  g->stops = scene::make_stop_list({{0, {1, 0, 0, 1}}, {1, {0, 0, 1, 1}}}, schema::Interpolation::Encoded, false);
+  g->to = {1, 0};
+  graded.gradient = g;
+  blended.blend = schema::BlendMode::Plus;
+  for (const auto& [draw, says] : {std::pair{graded, "a gradient on a card"}, {blended, "a blend mode on a card"}}) {
+    scene::DescriptionBuilder b;
+    b.view(ortho());
+    b.card({identity}, RadiometricDomain::DisplayReferred, {draw});
+    b.overlay_step({});
+    try {
+      prepare_view(*b.finish(), preset(), {});
+      ADD_FAILURE() << "accepted; expected " << says;
+    } catch (const std::invalid_argument& e) {
+      EXPECT_NE(std::string(e.what()).find(says), std::string::npos) << e.what();
+    }
+  }
+}
+
 }  // namespace
 }  // namespace palladion::render::view3d

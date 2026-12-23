@@ -65,11 +65,22 @@ inline Seen check_streams(const CpuStep& step) {
   hold(std::ranges::equal(std::span(words).first(words.size() - 1), v.words), "words differ");
   const auto draws = step.paints();
   for (size_t i = 0; i < draws.size(); ++i) {
-    const uint32_t* p = paints.data() + 6 * i;
+    const uint32_t* p = paints.data() + PAINT_WORDS * i;
+    hold(p[PAINT_ENTITY] == draws[i].entity && p[PAINT_WHAT] == draws[i].what, "a paint differs");
+    if (draws[i].kind() != PAINT_SOLID) {
+      const auto& g = draws.gradients[draws[i].gradient];
+      hold(std::ranges::equal(std::span(paints).subspan(p[0], PLACE_WORDS), g.place), "a gradient's place differs");
+      hold(std::ranges::equal(std::span(paints).subspan(p[1], g.list->words.size()), g.list->words) && p[2] == g.list->entries(),
+           "a gradient's list differs");
+      hold(p[3] == tier0::to_fixed(draws[i].color[3]), "a gradient's opacity differs");
+      continue;
+    }
     for (size_t k = 0; k < 4; ++k) hold(p[k] == uint32_t(tier0::to_fixed(draws[i].color[k])), "a paint's colour differs");
-    hold(std::bit_cast<float>(p[4]) == 1.f - draws[i].color[3] && p[5] == draws[i].entity, "a paint differs");
+    hold(std::bit_cast<float>(p[PAINT_KEEP]) == 1.f - draws[i].color[3], "a paint differs");
     hold((p[3] == 1u << 24) == (draws[i].color[3] == 1), "a paint's opacity differs");
   }
+  hold((lists.base != 0) == draws.base.has_value() && lists.plain == draws.plain(), "the step's kind differs");
+  if (draws.base) hold(std::ranges::equal(std::span(paints).subspan(PAINT_WORDS * (lists.base - 1), 4), *draws.base), "the base differs");
 
   const Overlay pixels = step.finish();
   const auto every = [&](uint32_t tile, const Y5& y5, uint32_t entity) {
@@ -101,7 +112,7 @@ inline Seen check_streams(const CpuStep& step) {
   hold(size_t(end) + 1 == tiles.size(), "the lists do not fill the stream");
   for (size_t i = 0; i < lists.empty.count; ++i) {
     const uint32_t t = take(empty, i, 1);
-    hold(v.tile(t).empty() && every(t, Y5{}, 0), "a tile with a record listed as empty");
+    hold(v.tile(t).empty() && every(t, lists.nothing.y5, 0), "a tile with a record listed as empty");
   }
   for (size_t i = 0; i < lists.flat.count; ++i) {
     const uint32_t t = take(flat, i, 2), at = flat[i * 2 + 1];
@@ -121,7 +132,9 @@ inline Seen check_streams(const CpuStep& step) {
   for (size_t i = 0; i < lists.edged.count; ++i) {
     const uint32_t t = take(edged, i, 2);
     const auto w = plain_work(v.tile(t));
-    hold(w.any_edged && edged[i * 2 + 1] == v.index[t].offset, "an edged tile's record differs");
+    const auto entries = v.tile(t).subspan(2, w.any_edged ? 0 : v.tile(t)[0]);
+    const bool graded = std::ranges::any_of(entries, [&](uint32_t e) { return draws[e & kIndexMask].kind() != PAINT_SOLID; });
+    hold((w.any_edged || graded) && edged[i * 2 + 1] == v.index[t].offset, "an edged tile's record differs");
     hold(edged_work(step, t) == w.edged && complex_work(step, t) == w.complex, "a tile's work differs");
     add(simple, w.edged);
     if (!w.any_complex) continue;

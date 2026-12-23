@@ -115,7 +115,6 @@ PackagePlan plan_of(const ir::Hash& package, const std::function<std::shared_ptr
     PackagePlan plan;
     std::size_t frames() const { return plan->keys.size() + kFormulaFrames * plan->formulas->surfaces().size(); }
   };
-  constexpr std::size_t kFramesKept = std::size_t(1) << 20;  // nearly five hours at 60 a second, a film's shots among them
   static std::mutex m;
   static std::vector<Kept> kept;  // the last used first
   const auto find = [&]() -> PackagePlan {

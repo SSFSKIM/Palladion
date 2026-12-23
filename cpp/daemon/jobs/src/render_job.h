@@ -74,6 +74,8 @@ void require_drawable(const W::RenderSettings* s, const std::array<double, 2>& f
 inline void require_drawable(const W::RenderSettings* s, const dl::PackageFrames& pkg) { require_drawable(s, pkg.frame_size()); }
 /// The request's shutter written into a preset's settings (eval::choose_shutter), for the resolvers of both renderers.
 void set_shutter(schema::PresetSettingsT& settings, const W::RenderSettings* s);
+/// The same of the look, where the request names one.
+void set_look(schema::PresetSettingsT& settings, const W::RenderSettings* s);
 rhi::ResolvedPreset resolve_preset(Gpu& g, const W::RenderSettings* s);
 dl::RenderDelegate& delegate_for(Gpu& g, rhi::ResolvedPreset preset, ir::Diagnostics& d);
 std::string device_name(const rhi::Device& dev);

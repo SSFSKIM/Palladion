@@ -115,7 +115,10 @@ uint4 inkAt(uint2 xy) {
     const uint kind = pcg(i ^ 0x9e3779b9u) % 3u;
     const float a = kind == 0u ? 0.0 : kind == 1u ? 1.0 : draw(i, 40u);
     const float4 b = kind == 2u ? float4(draw(i, 41u), draw(i, 42u), draw(i, 43u), i % 5u == 0u ? 1.0 : 0.0) : float4(a);
-    return uint4(halves(float4(a * float3(draw(i, 44u), draw(i, 45u), draw(i, 46u)), a)), halves(b));
+    // Some have added light: more colour than alpha, or a colour and no alpha at all.
+    const float light = pcg(i ^ 0x2545f491u) % 4u == 0u ? 1.0 : 0.0;
+    const float3 rgb = a * float3(draw(i, 44u), draw(i, 45u), draw(i, 46u)) + light * float3(draw(i, 47u), draw(i, 48u), draw(i, 49u));
+    return uint4(halves(float4(min(rgb, 1.0), a)), halves(b));
 }
 struct Ink : IInk {
     uint4 at(uint2 xy) { return inkAt(xy); }

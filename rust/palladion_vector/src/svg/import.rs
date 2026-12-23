@@ -132,7 +132,9 @@ impl Builder<'_> {
         // The child was the last node made: definitions its uses needed come before it.
         let child = outer.children[0];
         let inner = &self.nodes[child];
-        let still = inner.place == Affine::IDENTITY;
+        // An opacity is the same in any space.
+        let anywhere = outer.filters.is_empty() && outer.clip.is_none() && outer.mask.is_none();
+        let still = inner.place == Affine::IDENTITY || anywhere;
         if outer.has_effects() && (inner.has_effects() || !still) {
             return outer;
         }
