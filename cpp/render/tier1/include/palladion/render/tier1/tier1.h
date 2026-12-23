@@ -70,10 +70,10 @@
 // display-linear colour with alpha base_color.a, unlit, emission ignored. A SceneReferred draw's
 // radiance is emission + E_env (c_diff (1 - M) + M m) + sum over lights of f(l, v) E_l (n . l), with
 // c_diff = base (1 - metalness), f0 = lerp(0.04, base, metalness), alpha = max(roughness^2, 0.002),
-// F = f0 + (1 - f0)(1 - v . h)^5, f = (1 - F) c_diff / pi + F D V m, M the share of an even light that
-// one bounce mirrors and m = 1 + f0 (1 / W - 1) q / (1 - f0 (1 - q)), W being M for f0 = 1 and q its root,
-// what the bounces after it multiply that by (shaders/common/palladion/mirrored.slang), D the GGX
-// distribution and V the
+// F = f0 + (1 - f0)(1 - v . h)^5, f = (1 - M) c_diff / pi + F D V m, M the share of an even light that
+// one bounce mirrors towards v, so that the matte part gets what it leaves of any light, and
+// m = 1 + f0 (1 / W - 1) q / (1 - f0 (1 - q)), W being M for f0 = 1 and q its root, what the bounces after
+// it multiply that by (shaders/common/palladion/mirrored.slang), D the GGX distribution and V the
 // height-correlated Smith visibility with 1 / (4 (n . l)(n . v)) folded in, E_l the light's colour
 // times its illuminance in lux, E_env the constant environment's radiance; a translucent draw
 // premultiplies that by base_color.a (straight alpha). An opaque draw ignores base_color.a. v points

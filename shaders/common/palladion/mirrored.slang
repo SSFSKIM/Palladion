@@ -48,8 +48,16 @@ float3 manyBounces(MirrorShares m, float3 f0) {
     return 1.0 + f0 * (1.0 / m.whole - 1.0) * leaves / (1.0 - f0 * (1.0 - leaves));
 }
 
-// The first bounce's light with that of the others. Never fused with a sum it goes into: what the matte part adds there is a
-// product too, and a compiler that may fuse one of the two takes another in another kernel.
+// The matte part, of any light: `diffuse` gets what the first bounce leaves of a light from all sides, whichever side a lamp
+// stands on, so that a white surface is white in even light and lamps that add up to it. Asked once a surface.
+[ForceInline]
+float3 matteShare(float3 diffuse, float3 once) {
+    precise float3 left = diffuse * (1.0 - once);
+    return left;
+}
+
+// The first bounce's light with that of the others. Neither this nor matteShare is fused with the sum it goes into: a
+// compiler that may fuse one of the two takes another in another kernel.
 [ForceInline]
 float3 withBounces(float3 once, float3 bounces) {
     precise float3 all = once * bounces;

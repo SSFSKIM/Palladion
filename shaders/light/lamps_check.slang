@@ -201,9 +201,9 @@ bool seen(float3 eye, float3 way, out Scattering s) {
     return true;
 }
 
-// What GGX and Lambert times 1 - F send to the eye of light of one from l, its cosine included.
+// What GGX and the matte part send to the eye of light of one from l, its cosine included.
 float3 scattered(Scattering s, float3 l) {
-    const LampLight one = directionLight(s, lobeOf(s).bounces, l, float3(1.0));
+    const LampLight one = directionLight(s, lobeOf(s), l, float3(1.0));
     return one.cosine > 0.0 ? one.total() : float3(0.0);
 }
 

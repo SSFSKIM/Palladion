@@ -41,16 +41,13 @@ inline double visible(double nv, double nl, double a) {
   return .5 / (nl * std::sqrt(nv * nv * (1 - a2) + a2) + nv * std::sqrt(nl * nl * (1 - a2) + a2));
 }
 
-struct Answer {
-  double diffuse = 0, mirrored = 0;
-};
-// What light of one from l becomes, its cosine included.
-inline Answer answer(const Surface& s, V l) {
+// What one bounce mirrors of light of one from l, its cosine included.
+inline double answer(const Surface& s, V l) {
   const double nl = dot(s.n, l);
-  if (nl <= 0) return {};
+  if (nl <= 0) return 0;
   const V h = unit(s.v + l);
   const double f = s.f0 + (1 - s.f0) * fresnel5(dot(s.v, h));
-  return {(1 - f) * s.diffuse / pi * nl, f * height(dot(s.n, h), s.a) * visible(s.nv(), nl, s.a) * nl};
+  return f * height(dot(s.n, h), s.a) * visible(s.nv(), nl, s.a) * nl;
 }
 
 struct Rectangle {
@@ -97,7 +94,10 @@ inline double bounces(Surface s) {
   return 1 + f0 * (1 / whole - 1) * leaves / (1 - f0 * (1 - leaves));
 }
 
-// The diffuse part under a rectangle of luminance one, over n x n points of it.
+// What the matte part sends back of any light that falls on it: its colour times what the first bounce leaves of an even one.
+inline double matte(const Surface& s) { return s.diffuse > 0 ? s.diffuse * (1 - mirrored(s, 200, [](V) { return 1.; })) : 0; }
+
+// The matte part under a rectangle of luminance one, over n x n points of it.
 inline double diffuse(const Surface& s, const Rectangle& r, int n) {
   if (!r.lights()) return 0;
   const V k = cross(r.x, r.y);
@@ -106,10 +106,9 @@ inline double diffuse(const Surface& s, const Rectangle& r, int n) {
     for (int j = 0; j < n; ++j) {
       const V p = r.c + r.x * (2 * (i + .5) / n - 1) + r.y * (2 * (j + .5) / n - 1);
       const double d2 = dot(p, p);
-      const V l = p * (1 / std::sqrt(d2));
-      sum += answer(s, l).diffuse * std::abs(dot(l, k)) / d2;
+      sum += std::max(dot(s.n, p), 0.) * std::abs(dot(p, k)) / (d2 * d2);
     }
-  return sum * 4 / n / n;
+  return matte(s) / pi * sum * 4 / n / n;
 }
 
 // The share of the half-sphere round n, by cosine, that a rectangle fills: Lambert's sum over the part above ground.
@@ -140,7 +139,7 @@ inline double under_disc(const Surface& s, V l, double angle, int n) {
     if (dot(s.n, w) <= 0) return;
     const V h = unit(s.v + w);
     const double nh = dot(s.n, h);
-    sum += answer(s, w).mirrored / (by_disc + height(nh, s.a) * nh / (4 * dot(s.v, h)));
+    sum += answer(s, w) / (by_disc + height(nh, s.a) * nh / (4 * dot(s.v, h)));
   };
   for (int i = 0; i < n; ++i)
     for (int j = 0; j < n; ++j) {

@@ -348,7 +348,7 @@ TEST_F(LampsGpu, ASmallLampFarAwayIsADirection) {
   }
 }
 
-// GGX and the diffuse part under rectangles, the first against a sum of 400 x 400 slopes. Errors are of the lamp's luminance.
+// GGX and the matte part under rectangles, the first against a sum of 400 x 400 slopes. Errors are of the lamp's luminance.
 TEST_F(LampsGpu, ARectangleInGgxAgainstBruteForce) {
   Random r;
   struct Row {
@@ -391,7 +391,7 @@ TEST_F(LampsGpu, ARectangleInGgxAgainstBruteForce) {
     // One cosine lobe follows GGX closely where one looks at a surface, and less so along it.
     const double bound = rows[k].nv >= .9 ? .012 : rows[k].nv >= .6 ? .03 : rows[k].nv >= .3 ? .04 : .12;
     EXPECT_LT(e.most, rows[k].rough < .1 && rows[k].nv >= .3 ? .003 : bound) << rows[k].rough << " " << rows[k].nv;
-    EXPECT_LT(f.most, .02) << rows[k].rough << " " << rows[k].nv;
+    EXPECT_LT(f.most, .005) << rows[k].rough << " " << rows[k].nv;
   }
 }
 
@@ -613,8 +613,7 @@ TEST_F(LampsGpu, ASkyByHeight) {
       auto s = setup(r, r.in(.1, 1), rough, i % 2);
       s.c.lamp = light::sky({.9f, .9f, .9f}, {1.6f, 1.6f, 1.6f}, {.25f, .25f, .25f}, 1);
       cases.push_back(s.c);
-      const double sent = ref::mirrored(s.s, 200, [](V) { return 1.; });
-      even.push_back(s.s.diffuse * (1 - sent) * sky.even(s.s.n.z));
+      even.push_back(ref::matte(s.s) * sky.even(s.s.n.z));
       mirror.push_back(ref::mirrored(s.s, 200, sky) * ref::bounces(s.s));
       roughs.push_back(rough);
     }
@@ -697,14 +696,14 @@ TEST_F(LampsGpu, UnitsAreTrue) {
   cases[2].lamp = rectangle(place, .1, .05, false, white, lux * ref::pi * 25, e);
   cases[3].lamp = light::sphere({0, 0, 5}, .02, white, lux * 4 * ref::pi * 25, e);
   ref::Surface s{{0, 0, 1}, ref::unit({1, 0, 1}), 1, .04, grey};
-  const auto a = ref::answer(s, {0, 0, 1});
+  const double once = ref::answer(s, {0, 0, 1}), matte = ref::matte(s) / ref::pi;
   const double more = ref::bounces(s);
   const auto got = run(cases);
   for (std::size_t i = 0; i < cases.size(); ++i) {
-    EXPECT_NEAR(got[i].diffuse[0] / (a.diffuse * lux * e), 1, 2e-3) << i;
-    // The card as a photographer's light meter has it: grey lux / pi, but for what Fresnel keeps.
-    EXPECT_NEAR(got[i].diffuse[0] / (grey * lux / ref::pi * e), .96, .002) << i;
-    EXPECT_NEAR(got[i].mirrored[0] / (a.mirrored * more * lux * e), 1, i == 2 ? .15 : 2e-3) << i;
+    EXPECT_NEAR(got[i].diffuse[0] / (matte * lux * e), 1, 2e-3) << i;
+    // The card as a photographer's light meter has it: grey lux / pi, but for what the first bounce mirrors.
+    EXPECT_NEAR(got[i].diffuse[0] / (grey * lux / ref::pi * e), .984, .002) << i;
+    EXPECT_NEAR(got[i].mirrored[0] / (once * more * lux * e), 1, i == 2 ? .15 : 2e-3) << i;
   }
 
   // A ball without a radius is a point: the same light, and none, not a fault, from behind, level or on the spot.
@@ -715,8 +714,8 @@ TEST_F(LampsGpu, UnitsAreTrue) {
   cases[3].lamp = light::sphere({0, 0, 0}, 0, white, 0, e);
   cases[4].lamp = light::sphere({0, 0, -5}, .02, white, lux, e);
   const auto points = run(cases);
-  EXPECT_NEAR(points[0].diffuse[0] / (a.diffuse * lux * e), 1, 2e-3);
-  EXPECT_NEAR(points[0].mirrored[0] / (a.mirrored * more * lux * e), 1, 2e-3);
+  EXPECT_NEAR(points[0].diffuse[0] / (matte * lux * e), 1, 2e-3);
+  EXPECT_NEAR(points[0].mirrored[0] / (once * more * lux * e), 1, 2e-3);
   for (int i : {1, 2, 4}) EXPECT_LT(points[i].diffuse[0] + points[i].mirrored[0], 1e-5) << i;
   for (const auto& p : points) EXPECT_TRUE(std::isfinite(p.diffuse[0]) && std::isfinite(p.mirrored[0]));
 

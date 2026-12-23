@@ -57,7 +57,7 @@ struct AllArrives : IArriving {
 float3 allRound(AroundLight* c, Scattering s, Lobe lobe, float4 part) {
     const float3 even = c->overhead.rgb * part.x + c->horizon.rgb * part.y + c->ground.rgb * part.z;
     const float3 mirrored = skyLight(s, lobe, c->overhead.rgb, c->horizon.rgb, c->ground.rgb).mirrored;
-    return s.diffuse * (1.0 - lobe.reflected) * even + mirrored * saturate(part.x + part.y + part.z) + evenLight(s, lobe, c->fill.rgb).total() * part.w;
+    return lobe.matte * even + mirrored * saturate(part.x + part.y + part.z) + evenLight(s, lobe, c->fill.rgb).total() * part.w;
 }
 #endif
 

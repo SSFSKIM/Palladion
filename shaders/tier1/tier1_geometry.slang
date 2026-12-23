@@ -68,9 +68,9 @@ float3 openLight(float up) {
 static const int kLightsDynamic = -1;
 static const int kLightsSpecialised = 2;
 
-// One directional light's term added to L. `bounces`: manyBounces, of the surface.
+// One directional light's term added to L. `matte` and `bounces`: matteShare and manyBounces, of the surface.
 [ForceInline]
-void addLight(inout float3 L, uint k, float3 n, float3 v, float nv, float a, float3 f0, float3 cDiff, float3 bounces) {
+void addLight(inout float3 L, uint k, float3 n, float3 v, float nv, float a, float3 f0, float3 matte, float3 bounces) {
     float3 l = gScene.step.lightDir[k].xyz;
     float nl = dot(n, l);
     if (!(nl <= 0.0)) {
@@ -78,7 +78,7 @@ void addLight(inout float3 L, uint k, float3 n, float3 v, float nv, float a, flo
         float nh = saturate(dot(n, h));
         float vh = saturate(dot(v, h));
         float3 F = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
-        float3 brdf = (1.0 - F) * cDiff / kPi + withBounces(F * (ggxD(nh, a) * smithV(nv, nl, a)), bounces);
+        float3 brdf = matte / kPi + withBounces(F * (ggxD(nh, a) * smithV(nv, nl, a)), bounces);
         L += brdf * gScene.step.lightE[k].rgb * nl;
     }
 }
@@ -97,11 +97,12 @@ float3 sceneRadiance<let NL : int>(DrawRec d, float3 world, float3 nIn, bool fro
     float nv = max(dot(n, v), 1e-4);
     MirrorShares shares = mirrorShares(nv, a);
     float3 once = mirroredOnce(shares, f0), bounces = manyBounces(shares, f0);
-    float3 L = d.emission.rgb + openLight(n.z) * (cDiff * (1.0 - once) + withBounces(once, bounces));
+    float3 matte = matteShare(cDiff, once);
+    float3 L = d.emission.rgb + openLight(n.z) * (matte + withBounces(once, bounces));
     if (NL == kLightsDynamic) {
-        for (uint k = 0; k < gScene.step.band.y; ++k) addLight(L, k, n, v, nv, a, f0, cDiff, bounces);
+        for (uint k = 0; k < gScene.step.band.y; ++k) addLight(L, k, n, v, nv, a, f0, matte, bounces);
     } else {
-        [ForceUnroll] for (int k = 0; k < NL; ++k) addLight(L, uint(k), n, v, nv, a, f0, cDiff, bounces);
+        [ForceUnroll] for (int k = 0; k < NL; ++k) addLight(L, uint(k), n, v, nv, a, f0, matte, bounces);
     }
     return L;
 }
