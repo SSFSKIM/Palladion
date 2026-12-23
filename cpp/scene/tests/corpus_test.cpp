@@ -195,6 +195,8 @@ TEST(SceneCorpus, GroupsThatShowAsOne) {
       s.tween(low, P::ZIndex, span(3, 8), constant({0}), constant({5}));
       s.tween(mask, P::Opacity, span(5, 5), constant({1}), constant({0}));
       s.tween(low, P::Translation, span(2, 7), constant({0, 0, 0}), constant({2, 1, 0}));
+      s.tween(cut, P::Opacity, span(4, 5), constant({1}), constant({0.5}));  // its picture's, by the mask
+      s.tween(inner, P::Opacity, span(6, 5), constant({1}), constant({0.5}));
       auto box = std::make_unique<S::ReadT>();  // the mask follows what its group shows
       box->node = box->frame = cut;
       box->channel = S::ReadChannel::PointsBox;
@@ -220,14 +222,12 @@ TEST(SceneCorpus, GroupsThatShowAsOne) {
       return desc ? desc->overlay[0]->groups : std::vector<DrawGroup>{};
     };
     const auto first = of(0), later = of(19);
-    ASSERT_EQ(first.size(), 4u);
-    EXPECT_EQ(first[0].opacity, 1.0f);
-    EXPECT_TRUE(first[0].isolate);
-    EXPECT_TRUE(first[1].clipped);
-    EXPECT_EQ(first[1].mask, MaskKind::Luminance);
-    EXPECT_EQ(first[1].blend, S::BlendMode::Multiply);
-    EXPECT_TRUE(first[2].isolate);
-    EXPECT_EQ(first[3].blend, S::BlendMode::Screen);  // of a fill and a stroke together
+    ASSERT_EQ(first.size(), 3u);  // the fade is at 1, and nothing blends in it
+    EXPECT_TRUE(first[0].clipped);
+    EXPECT_EQ(first[0].mask, MaskKind::Luminance);
+    EXPECT_EQ(first[0].blend, S::BlendMode::Multiply);
+    EXPECT_TRUE(first[1].isolate);
+    EXPECT_EQ(first[2].blend, S::BlendMode::Screen);  // of a fill and a stroke together
     ASSERT_EQ(later.size(), 4u);
     EXPECT_EQ(later[0].opacity, 0.25f);
     EXPECT_EQ(later[1].clipped, !moving);
@@ -270,6 +270,7 @@ TEST(SceneCorpus, PicturesOfNodes) {
     s.tween(walker, P::Translation, span(1, 7), constant({0, 0, 0}), constant({4, 1, 0}));
     s.tween(arm, P::Angle, span(8, 3), constant({0}), constant({1}));
     s.tween(walker, P::Opacity, span(12, 2), constant({1}), constant({0.5}));
+    s.tween(inner, P::Opacity, span(6, 3), constant({1}), constant({0.25}));  // whole, in the frame and in the pictures
     const E there = select(lt(s.b.time(), s.b.constant(16.0 / 60)), s.b.constant(1.0), s.b.constant(0.0));
     s.base(walker, P::Visible, expr({there.id}));
     // The badge: its ink is a source, and what is painted is its blur, which holds a picture of its own.

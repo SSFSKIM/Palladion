@@ -741,7 +741,7 @@ void Writer::lattice(const R& r, std::vector<Draw2>& out, const Scene* scene, st
     d.paint = PaintKind::Solid;
     d.color = {f32(c[0]), f32(c[1]), f32(c[2]), f32(clamp01(a))};
     d.blend = prep(i).draw_blend();
-    d.opacity = f32(clamp01(n.opacity));
+    d.opacity = f32(clamp01(n.within));
     d.fill_rule = S::FillRule::NonZero;  // a stroke is filled non-zero (snapshot.fbs)
     d.stroke = Stroke{f32(w), prep(i).join, prep(i).cap, miter_of(prep(i))};
     out.push_back(std::move(d));
@@ -866,12 +866,14 @@ std::shared_ptr<const PictureContent> Writer::content_of(std::uint32_t source, c
 std::shared_ptr<const PictureContent> Writer::make_content(std::uint32_t source, const Scene& sc, KeptPicture* kept) {
   std::vector<Draw2> out;
   eval::GroupRuns runs(e_, source);
+  std::vector<double> within(e_.grouped.size(), 1);  // by the group: what fades its picture here
   // The paint walk from the source down (paint()), on the nodes' own values: a node here may be hidden in the frame, or
   // out of its paint order, and what lies above the source is no part of its picture.
   const auto visit = [&](const auto& self, std::uint32_t i, const eval::Mat4& m, double opacity, double scale) -> void {
     const std::size_t before = out.size();
     content_draws(i, source, m, opacity, scale, sc, kept, out);
     if (!e_.grouped.empty()) runs.add(e_.group_of[i], std::uint32_t(out.size() - before));
+    if (prep(i).fades) within[std::size_t(e_.group_of[i])] = opacity, opacity = 1;
     std::vector<std::uint32_t> order;
     for (std::uint32_t c : prep(i).children)
       if (prep(c).part != S::Part::Source && node(sc, c)[P::Visible][0] != 0) order.push_back(c);
@@ -892,7 +894,8 @@ std::shared_ptr<const PictureContent> Writer::make_content(std::uint32_t source,
   std::vector<DrawGroup> groups;
   if (!e_.grouped.empty())
     groups = listed(runs.made([&](std::uint32_t i) -> const EvaluatedNode& { return node(sc, i); },
-                              [&](std::uint32_t i) { return node(sc, i)[P::Visible][0] != 0; }));
+                              [&](std::uint32_t i) { return node(sc, i)[P::Visible][0] != 0; },
+                              [&](std::uint32_t i) { return within[std::size_t(e_.group_of[i])]; }));
   return make_picture_content(std::move(out), std::move(groups));
 }
 
@@ -1016,7 +1019,7 @@ void Writer::drawn_by(const R& r, std::int64_t time, std::vector<Draw2>& out, co
   if (by_range) place = Place::Own;
   if (stroke_by_range) ++ctx_.counts->own_by_range;
   drew_by_range_ = stroke_by_range;
-  const float opacity = clip ? 1.0f : f32(clamp01(n.opacity));
+  const float opacity = clip ? 1.0f : f32(clamp01(n.within));
   const bool fills = clip || eval::fill_shows(n[P::FillOpacity][0]);
   const double alpha = clip ? 0 : n[P::StrokeOpacity][0];
   // A stroke in view is decided on its width below the group (D18): its opacity shows and that
@@ -2468,7 +2471,7 @@ std::vector<DrawGroup> Writer::groups_of(const eval::GroupRuns& runs, const Scen
   const bool whole = ctx_.oracle || is_resident(sc);  // else a node not present may hold a stale visibility
   return listed(runs.made([&](std::uint32_t i) -> const EvaluatedNode& { return node(sc, i); }, [&](std::uint32_t i) {
     return (whole || o_.varies->present_at(i, ctx_.frame)) && node(sc, i).visible;
-  }));
+  }, [&](std::uint32_t i) { return node(sc, i).within; }));
 }
 
 std::vector<DrawGroup> Writer::groups_of(std::span<const Kept::Piece> pieces, const Scene& sc) const {

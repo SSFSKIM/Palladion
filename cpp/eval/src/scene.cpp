@@ -873,6 +873,11 @@ void Preparer::groups() {
       p.picture = !one_draw;
     }
     if (p.picture || p.part != S::Part::Content) e_.grouped.push_back(i);
+    p.fades = p.isolate && p.kind == S::NodeKind::Group;
+  }
+  for (std::uint32_t i = count; i-- > 0;) {  // parents precede children
+    const NodePrep& p = e_.nodes[i];
+    if (p.parent >= 0 && (p.blend != S::BlendMode::Normal || (p.mixes && !p.isolate))) e_.nodes[std::size_t(p.parent)].mixes = true;
   }
   if (e_.grouped.empty()) return;
   e_.group_of.assign(count, -1);
@@ -2332,6 +2337,10 @@ void SceneEvaluator::Impl::run_step(const StepScene& scene, std::size_t s, std::
       n.opacity = p.part == S::Part::Clip                      ? 0.0
                   : parent && takes_room(p.part)         ? parent->opacity * n[S::PropertyId::Opacity][0]
                                                                : n[S::PropertyId::Opacity][0];
+      n.within = parent && takes_room(p.part) && !nodes[std::size_t(p.parent)].fades
+                     ? parent->within * n[S::PropertyId::Opacity][0]
+                 : p.part == S::Part::Clip ? 0.0
+                                           : n[S::PropertyId::Opacity][0];
       n.stroke_scale =
           parent ? parent->stroke_scale * n[S::PropertyId::StrokeScale][0] : n[S::PropertyId::StrokeScale][0];
       break;
@@ -2357,6 +2366,7 @@ void SceneEvaluator::Impl::run_step(const StepScene& scene, std::size_t s, std::
     n.local.fill(nan);
     n.world.fill(nan);
     n.opacity = nan;
+    n.within = nan;
     n.stroke_scale = nan;
     n.bounds.min.fill(nan);
     n.bounds.max.fill(nan);

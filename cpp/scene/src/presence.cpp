@@ -426,6 +426,7 @@ void Varies::index_presence(const EvaluatedScene& resident) {
                                                                                      step.property == P::ZIndex ||
                                                                                      step.property == P::PaintRank));
     if (walked || (step.kind == Kind::Property && step.property == P::LayerOpacity)) need[j] = present_[n];
+    if (p.fades && opacity_of[j] >= 0) need[std::size_t(opacity_of[j])] = present_[n];  // its group's
     if (p.draws_2d()) need[opacity_of[j] >= 0 ? std::size_t(opacity_of[j]) : j] = present_[n];
   }
 

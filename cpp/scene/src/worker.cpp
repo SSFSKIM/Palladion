@@ -241,7 +241,7 @@ std::string scene_difference(const Scene& a, std::size_t count, const EvaluatedS
         return at + "property " + std::to_string(k);
     if (!transform_stale && ((!exempt && !bits(x.world, y.world)) || !bits(x.local, y.local))) return at + "transform";
     if ((!paint_stale && x.visible != y.visible) ||
-        (!opacity_stale && (!same(x.opacity, y.opacity) || (!exempt && !same(x.stroke_scale, y.stroke_scale)))))
+        (!opacity_stale && (!same(x.opacity, y.opacity) || !same(x.within, y.within) || (!exempt && !same(x.stroke_scale, y.stroke_scale)))))
       return at + "paint";
     if (!stale.gradient[i]) {
       if (!x.paints != !y.paints) return at + "paints";

@@ -102,7 +102,9 @@ TEST(Groups, GroupsNestAndOneWithoutEffectIsAbsent) {
   s.base(plain, P::LayerOpacity, constant({1}));
   node(s, inner).isolate = true;
   square(s, inner), square(s, inner);
-  EXPECT_EQ(groups(snapshots(s)[0]), "0-2 isolate 50; 0-2 isolate");
+  EXPECT_EQ(groups(snapshots(s)[0]), "0-2 50");  // nothing blends in the inner one, so that it isolates shows nowhere
+  node(s, square(s, inner)).blend = S::BlendMode::Multiply;
+  EXPECT_EQ(groups(snapshots(s)[0]), "0-4 isolate 50; 0-4 isolate; 2-4 Multiply");
   Package none;
   square(none, none.group());
   EXPECT_EQ(step(snapshots(none)[0]).groups(), nullptr);
@@ -181,9 +183,9 @@ TEST(Groups, AMaskThatDrawsNothingHidesAHiddenOneDoesNotAct) {
     if (!shown) s.base(mask, P::Visible, constant({0}));
     return snapshots(s)[0];
   };
-  EXPECT_EQ(groups(frame(1, true)), "0-2 Alpha@1 isolate");
-  EXPECT_EQ(groups(frame(0, true)), "0-1 Alpha@1 isolate");  // from its last draw on: none
-  EXPECT_EQ(groups(frame(1, false)), "0-1 isolate");         // what it isolates it goes on isolating
+  EXPECT_EQ(groups(frame(1, true)), "0-2 Alpha@1");
+  EXPECT_EQ(groups(frame(0, true)), "0-1 Alpha@1");  // from its last draw on: none
+  EXPECT_EQ(groups(frame(1, false)), "");
 }
 
 TEST(Groups, AFadeIsolatesThroughout) {
@@ -194,8 +196,28 @@ TEST(Groups, AFadeIsolatesThroughout) {
   s.tween(g, P::LayerOpacity, s.t().root, constant({1}), constant({0}));
   const auto f = snapshots(s, 4);
   ASSERT_EQ(f.size(), 4u);
-  EXPECT_EQ(groups(f[0]), "0-1 isolate");
-  EXPECT_EQ(groups(f[2]), "0-1 isolate 50");
+  EXPECT_EQ(groups(f[0]), "");
+  EXPECT_EQ(groups(f[2]), "0-1 50");
+  node(s, square(s, g, 1)).blend = S::BlendMode::Multiply;
+  EXPECT_EQ(groups(snapshots(s, 4)[0]), "0-3 isolate; 1-3 Multiply");  // at 1 too: a fade changes nothing about what they meet
+}
+
+TEST(Groups, OpacityFadesAGroupThatIsolatesAsOne) {
+  Package s;
+  const auto around = s.group(), g = s.group(around), plain = s.group(g);
+  s.base(around, P::Opacity, constant({0.5}));
+  s.base(g, P::Opacity, constant({0.5}));
+  s.base(g, P::LayerOpacity, constant({0.5}));
+  s.base(plain, P::Opacity, constant({0.25}));
+  square(s, plain), square(s, plain), square(s, around, 1);
+  const Bytes f = snapshots(s)[0];
+  EXPECT_EQ(groups(f), "0-2 12");
+  EXPECT_EQ(step(f).draws()->Get(0)->opacity(), 0.25f);
+  EXPECT_EQ(step(f).draws()->Get(2)->opacity(), 0.5f);
+  node(s, plain).isolate = true;
+  const Bytes inside = snapshots(s)[0];
+  EXPECT_EQ(groups(inside), "0-2 12; 0-2 25");
+  EXPECT_EQ(step(inside).draws()->Get(0)->opacity(), 1.0f);
 }
 
 TEST(Groups, AClipAndAMaskMayFollowTheBoxOfTheirGroup) {
