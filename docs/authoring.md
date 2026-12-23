@@ -339,7 +339,7 @@ In `Graph`, `DiGraph` and `Flowchart` (`from palladion.chart import Flowchart`),
 |---|---|
 | **Text and numbers** | |
 | put changing numbers in a line of words that stands still | `P.Readout("angle ", P.DecimalNumber(v.value, num_decimal_places=0, value_range=(0, 180)), "°")` |
-| show one changing number | `P.DecimalNumber(v.value, value_range=(0, 100), edge_to_fix=P.RIGHT)`; placed in an area or given to a `Flex`, it keeps the room of its widest value |
+| show one changing number | `P.DecimalNumber(v.value, value_range=(0, 100), edge_to_fix=P.RIGHT)`; placed in an area or given to a `Flex`, it keeps the room of its widest value, and its digits stand still as it counts |
 | set text on a background | `P.Text(...).add_background_rectangle()`; for a number `include_background_rectangle=True` |
 | make a table or a matrix | `P.Table(rows, col_labels=[...])`, `.get_rows()`, `.get_cell((2, 1))`; `P.Matrix(rows)`, `.get_entries()`, `.get_columns()`; for a list to reveal by rows, `P.Grid(*cells, columns=2)` |
 | **Equations** | |
