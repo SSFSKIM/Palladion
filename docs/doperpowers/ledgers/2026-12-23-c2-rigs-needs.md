@@ -20,7 +20,7 @@ So the two engine members I had proposed, a bend on `Node` and a stroke whose wi
 | Need | Today | Whose | Until then |
 |---|---|---|---|
 | **1. A part keeps a turn, a place and a size of its own that follow values.** An upper arm turns about a shoulder that moves | The core's nodes do it. The SDK's objects refuse: `rotate by an expression ... makes the points vary` | `C3`; for imported parts `C2-shapes-svg`, whose parts have nodes of their own | Rigs wait. Going round the SDK's objects to the core's nodes would make rig parts that don't answer as other objects do |
-| **2. Depth that changes during a shot.** An arm passes from behind the body to in front of it, inside one character | A `z_index` that follows a value works among siblings. `.animate.set_z_index` is refused, and entering or leaving changes the order | `C3`, whose design of what lies in front comes on 2026-12-24 | Rigs take that rule and add none |
+| **2. Depth that changes during a shot.** An arm passes from behind the body to in front of it, inside one character | A `z_index` that follows a value is accepted (its picture was not checked). `.animate.set_z_index` is refused, and entering or leaving changes the order | `C3`, whose design of what lies in front comes on 2026-12-24 | Rigs take that rule and add none |
 | **3. Layers and clips in the SDK.** Shade cut to an arm; a character that fades as one | In the engine from schema 42; its authoring is being built | `C2-shapes-svg` | Light on form waits |
 | **4. Gradients that bend with a part** | No gradient in the SDK on this tree | `C2-shapes-svg`; its ends take values, so a rig can carry them | – |
 
