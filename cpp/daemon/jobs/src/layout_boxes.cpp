@@ -116,7 +116,7 @@ JobReply layout_boxes(const JobRequest& q) {
 }
 
 void register_layout_boxes(JobRegistry& registry) {
-  registry.add_flatbuffer<W::LayoutRequest>("layout_boxes", Replay::Yes, layout_boxes);
+  registry.add_flatbuffer<W::LayoutRequest>("layout_boxes", Replay::Yes, layout_boxes, Lane::Processor);
 }
 
 }  // namespace

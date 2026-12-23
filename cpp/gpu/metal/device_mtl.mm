@@ -2510,7 +2510,8 @@ ImportedSurface importSurface(Device& d, IOSurfaceRef memory, std::string label)
     if (!(d.facts().encoderInterop & kInteropVideoToolbox)) return never("this device imports no IOSurface");
     if (!memory) return never("no IOSurface");
     const OSType format = IOSurfaceGetPixelFormat(memory);
-    if (format != kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange &&
+    const bool ten = format == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange;
+    if (!ten && format != kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange &&
         format != kCVPixelFormatType_420YpCbCr8BiPlanarFullRange) {
         std::string name;
         for (int shift = 24; shift >= 0; shift -= 8) {
@@ -2518,16 +2519,16 @@ ImportedSurface importSurface(Device& d, IOSurfaceRef memory, std::string label)
             name += c >= 0x20 && c < 0x7f ? c : '?';
         }
         return never("an IOSurface of pixel format '" + name + "' (" + std::to_string(format) +
-                     "); it takes '420v' and '420f'");
+                     "); it takes '420v', '420f' and 'x420'");
     }
     if (const size_t n = IOSurfaceGetPlaneCount(memory); n != 2)
         return never("an IOSurface of " + std::to_string(n) + " planes, not two");
     detail::Core::SurfaceImport in;
-    const Format formats[] = {Format::R8Unorm, Format::RG8Unorm};
+    const Format formats[] = {ten ? Format::R16Unorm : Format::R8Unorm, ten ? Format::RG16Unorm : Format::RG8Unorm};
     const size_t width = IOSurfaceGetWidth(memory), height = IOSurfaceGetHeight(memory);
     for (size_t i = 0; i < 2; ++i) {
         // The format's planes, which the IOSurface's maker states apart from it.
-        const size_t w = i ? (width + 1) / 2 : width, h = i ? (height + 1) / 2 : height, element = i + 1;
+        const size_t w = i ? (width + 1) / 2 : width, h = i ? (height + 1) / 2 : height, element = (i + 1) * (ten ? 2 : 1);
         const size_t pw = IOSurfaceGetWidthOfPlane(memory, i), ph = IOSurfaceGetHeightOfPlane(memory, i);
         const size_t pe = IOSurfaceGetBytesPerElementOfPlane(memory, i), row = IOSurfaceGetBytesPerRowOfPlane(memory, i);
         if (!w || !h || pw != w || ph != h || pe != element || row < w * element)

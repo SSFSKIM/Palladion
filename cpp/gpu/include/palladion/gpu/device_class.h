@@ -56,8 +56,10 @@ struct DeviceLimits {
     // Vulkan: kMaxDrawIndexValue where the device has fullDrawIndexUint32 (the layer enables it where present), else
     // maxDrawIndexedIndexValue (at least 2^24 - 1), never above kMaxDrawIndexValue.
     uint32_t maxDrawIndexValue = 0;
-    uint64_t memoryBudget = 0;  // what the device reports it can hold (Metal: recommendedMaxWorkingSetSize, MTLDevice.h;
-                                // Vulkan: the device-local heap's budget, VK_EXT_memory_budget, else its size)
+    // How much memory the device has for the GPU's work, whatever holds it now (Metal: recommendedMaxWorkingSetSize,
+    // MTLDevice.h; Vulkan: the size of the device-local heap). What the system leaves this process of it moves, and is met
+    // elsewhere (gpu.h, Room, "The system's budget").
+    uint64_t memoryBudget = 0;
     bool operator==(const DeviceLimits&) const = default;
 };
 

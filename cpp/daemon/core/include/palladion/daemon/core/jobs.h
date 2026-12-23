@@ -1,13 +1,14 @@
 // palladiond's job registration (C1 FD14, contract Y8; owner K3, extended by K9).
 //
 // A job is a name, a verifier for its payload, and a function. The daemon verifies a
-// Submit's payload with the job's verifier before queuing it, runs jobs one at a time
-// on its worker thread in arrival order, and sends the function's reply (or its
-// failure) back to the client that submitted it. A job reads and writes only through
+// Submit's payload with the job's verifier before queuing it, runs it on a worker thread of
+// its lane (Lane, below), where jobs start in arrival order (one registered Patient::Yes, a
+// master's, gives way to the others), and sends the function's reply
+// (or its failure) back to the client that submitted it. A job reads and writes only through
 // the roots its request carries: the daemon holds no project state between jobs, so
 // clients from different worktrees can share it (FD14). A job registered Calls::Yes (the
 // session of the Python stepped bake, C3) may call its client and wait for the answer; it
-// gives up the worker at its first call and runs on beside it (Calls, Session below).
+// gives up its worker at its first call and runs on beside it (Calls, Session below).
 //
 // A job runs only after its Started is on its client's socket, so a client that loses
 // the daemon before reading Started knows the job ran nothing and sends it again. A job
@@ -56,6 +57,10 @@ struct Roots {
 
 class Session;
 
+// Who waits for a job's worker while the job runs: a job that does not give way or a client in the middle of an
+// edit, or only jobs that do give way.
+enum class Waiting { Nobody, PatientJob, Edit };
+
 struct JobRequest {
   std::string_view job;
   const Roots& roots;
@@ -67,17 +72,19 @@ struct JobRequest {
   // bound: the client gets status Failed with the message, and the daemon exits with the job
   // still running. Its other clients find it gone and start it again, as after a shutdown.
   const std::function<void(std::string)>* hung = nullptr;
-  // Whether another job waits for the worker. A long job that can stop between two pieces of
-  // its work, and be asked for the rest, looks here to let an edit's job through.
-  const std::function<bool()>* waiting = nullptr;
+  // Who waits for this job's worker now. A long job that can stop between two pieces of its work, and
+  // be asked for the rest, looks here to let another through.
+  const std::function<Waiting()>* waiting = nullptr;
+  // Its place among all the daemon's requests: a later request has a larger one, whatever its lane.
+  std::uint64_t arrival = 0;
 };
 
 struct JobReply {
   Bytes payload;
   std::vector<Bytes> resources;  // sent as resource frames after the Result
   bool shutdown = false;         // the daemon exits once this reply is sent
-  // Work of the job's that its client need not wait for: run by the worker with the reply on its way, and over before
-  // the next job starts. It says itself, in the log, what fails. A stopping daemon gives it a moment and then ends.
+  // Work of the job's that its client need not wait for: run by the job's worker with the reply on its way, and over
+  // before that worker's next job starts. It says itself, in the log, what fails. A stopping daemon gives it a moment and then ends.
   // Of a Calls::Yes job: run before the reply.
   std::function<void()> after;
 };
@@ -96,11 +103,44 @@ enum class Replay : bool { No, Yes };
 
 // Whether a job may call the client that submitted it (contract Y8, as amended for the
 // Python stepped bake). A property of the registration, never of a job's name. A job
-// registered Calls::Yes gets a Session in its request; it runs on the serial worker until
+// registered Calls::Yes gets a Session in its request; it runs on a worker of its lane until
 // its first call, then gives up the worker for good and runs on beside it (parked) until it
 // returns. It must hold nothing another job needs when it calls: no device, renderer or
 // frame state, no lock another job waits on.
 enum class Calls : bool { No, Yes };
+
+// What a job needs to itself, and so whom it waits for. A property of the registration, never
+// of a job's name; which lane a queued job waits in is asked when a worker could take it
+// (JobQueue::lane_locked).
+enum class Lane : std::uint8_t {
+  // The daemon's GPU: all that draws, encodes, or reads what the device says of itself (a render
+  // epoch). One at a time, so what these jobs share needs no lock against each other. The default.
+  Device,
+  // The GPU too, for what somebody waits to see: it waits with the device's jobs, but goes beside the one that runs while
+  // that one's renderer draws pictures ahead of its own frames (Beside). One at a time then as well.
+  Picture,
+  // The processor alone: never waits for the device. Several at once, beside each other and beside
+  // the device's job, so such a job shares only what is made for several threads, opens no device,
+  // and publishes a file so that the latest request's stays (publish_in_order, in the jobs library).
+  Processor,
+  // Nothing beside it but parked sessions: it starts when every job before it is over (a patient one
+  // that has not started gives way to it), and none behind it starts first.
+  Alone,
+};
+
+// Whether pictures go beside the device's job.
+enum class Beside : std::uint8_t {
+  No,
+  Soon,  // no; but the next Patient::BesidePictures job is one that lets them
+  Now,
+};
+
+// Whether a job gives way to the jobs that do not. For the parts of a long piece of work nobody watches,
+// a master's: an author who edits meanwhile sees a picture without waiting for the master. A patient job
+// starts when no other waits in its lane and no client is in the middle of an edit; once the masters have been
+// held up for 10 s they have a turn as long, in which only a job for their lane goes first (Turns, job_queue.h).
+// BesidePictures: the same, but where pictures go beside it (Beside) no edit holds it up.
+enum class Patient : std::uint8_t { No, Yes, BesidePictures };
 
 // One read query of a call: its index within the call and what it reads, (read, state):
 // `read` in the job's own encoding, `state` a tag of the job's closed set. The daemon
@@ -163,17 +203,30 @@ class JobRegistry {
     PayloadVerifier verify;
     JobFunction run;
     Calls calls = Calls::No;
+    Patient patient = Patient::No;
+    Lane lane = Lane::Device;
   };
 
   // Registers a job; throws std::logic_error if the name is taken or empty.
-  void add(std::string name, Replay replay, PayloadVerifier verify, JobFunction run, Calls calls = Calls::No);
+  void add(std::string name, Replay replay, PayloadVerifier verify, JobFunction run, Calls calls = Calls::No,
+           Patient patient = Patient::No, Lane lane = Lane::Device);
 
   // A job whose payload is a FlatBuffer with root table T (no file identifier).
   template <class T>
-  void add_flatbuffer(std::string name, Replay replay, JobFunction run, Calls calls = Calls::No) {
+  void add_flatbuffer(std::string name, Replay replay, JobFunction run, Calls calls = Calls::No,
+                      Patient patient = Patient::No, Lane lane = Lane::Device) {
     add(std::move(name), replay, [](std::span<const std::uint8_t> p) { return ipc::verify_root<T>(p); },
-        std::move(run), calls);
+        std::move(run), calls, patient, lane);
   }
+  template <class T>
+  void add_flatbuffer(std::string name, Replay replay, JobFunction run, Lane lane) {
+    add_flatbuffer<T>(std::move(name), replay, std::move(run), Calls::No, Patient::No, lane);
+  }
+
+  // Who answers Beside. The queue asks at every turn, under its lock, from any thread, so it returns at once. No, where
+  // nobody is set.
+  void pictures_beside(std::function<Beside()> when) { pictures_beside_ = std::move(when); }
+  Beside pictures_beside() const { return pictures_beside_ ? pictures_beside_() : Beside::No; }
 
   const Job* find(std::string_view name) const;
   std::vector<std::string> names() const;             // sorted
@@ -181,13 +234,15 @@ class JobRegistry {
 
  private:
   std::map<std::string, Job, std::less<>> jobs_;
+  std::function<Beside()> pictures_beside_;
 };
 
 // A verifier for a job whose payload is empty or raw bytes it checks itself.
 bool any_payload(std::span<const std::uint8_t> payload) noexcept;
 
 // The daemon's own jobs: `measure` (measure.h) and `shutdown`; with `test_jobs`, also
-// the test-only jobs `test.echo`, `test.hold`, `test.hold_once`, `test.hang`,
+// the test-only jobs `test.echo`, `test.hold`, `test.hold_once`, `test.hold_after`, `test.patient`, `test.hang`,
+// `test.processor.echo`, `test.processor.hold`, `test.processor.hang`, `test.processor.hung`,
 // `test.pause_store` and `test.throwing_verifier` (palladiond --test-jobs).
 void register_builtin_jobs(JobRegistry& registry, bool test_jobs);
 

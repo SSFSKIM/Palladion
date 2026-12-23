@@ -9,10 +9,11 @@ import pytest
 
 import palladion as P
 import palladion.expr as E
-from palladion.core import Camera, Group, Light, Scene, Surface, SurfaceLines
+from palladion.core import Camera, ColorBy, Group, Light, Scene, Surface, SurfaceLines
 from palladion.core import lighting
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.runner import LOOKS
 from palladion.theme.colors import srgb_to_linear
 
@@ -184,6 +185,89 @@ def test_aim_turns_a_sun_and_refuses_what_moves_and_what_comes_from_all_round():
         sun.aim((0, 0, 0))
 
 
+@pytest.mark.parametrize("scales, lux", [((2.0,), 100), ((2.0, 0.25), 100), ((-3.0,), 7)])
+def test_the_light_asked_for_is_there_in_a_group_that_is_scaled(scales, lux):
+    lamp = Light(kind="rectangle", size=(2, 1))
+    lamp.translation = 0, 0, 4
+    lamp.aim((0, 1, 0), illuminance=lux)
+    alone, held = lamp.power, lamp
+    for k in scales:
+        held = Group(held)
+        held.scale = k
+    _, node = written(surface(), held)[0]
+    size = abs(math.prod(scales))
+    assert constants(node)[fb.PropertyId.Power] == pytest.approx((alone * size**2,))
+    assert lamp.power == alone
+    # The panel as the world has it, by the sum over it: as far and as large as the groups make it.
+    there = Light(kind="rectangle", size=(2 * size, size))
+    there.translation = 0, 0, 4 * size
+    there.aim((0, size, 0))
+    there.power = constants(node)[fb.PropertyId.Power][0]
+    assert lit(there, (0, size, 0)) == pytest.approx(lux, rel=1e-3)
+    lamp.power = 5  # stated after: as it is
+    held.parent.children.clear()
+    held.parent = None
+    assert constants(written(surface(), held)[0][1])[fb.PropertyId.Power] == (5,)
+
+
+def test_a_group_that_makes_the_light_asked_for_impossible_is_refused_by_name():
+    def scene(edit, **kw):
+        s = Scene()
+        s.timeline = s.beat(1)
+        lamp = Light(kind="rectangle", size=(1, 1))
+        lamp.translation = 0, 0, 2
+        lamp.aim((0, 0, 0), **kw)
+        s.add(surface(), g := Group(lamp))
+        edit(g, s)
+        return s
+
+    def stretched(g, s): g.scale = 1, 2, 1
+    def grows(g, s): g.tween("scale", to=(2, 2, 2), during=s.timeline)
+    def follows(g, s): g.scale = 1 + E.time()
+
+    for edit, what in ((stretched, "same along every axis"), (grows, "changes its scale"), (follows, "changes its scale")):
+        with pytest.raises(DiagnosticError, match=what) as e:
+            scene(edit, illuminance=10).to_wire()
+        assert e.value.code == "LIGHT_INVALID" and e.value.file == __file__
+        scene(edit).to_wire()  # no light asked for, no power to find
+
+
+@pytest.mark.parametrize("edit, point, error, what", [
+    (lambda n: setattr(n, "scale", (1, 0, 1)), (0, 0, 0), ValueError, "pressed flat"),
+    (lambda n: None, (math.inf, 0, 0), ValueError, "the point is .*three finite numbers"),
+    (lambda n: None, (math.nan, 0, 0), ValueError, "the point is .*three finite numbers"),
+    (lambda n: setattr(n, "translation", (0, math.nan, 5)), (0, 0, 0), ValueError, "the lamp's translation is"),
+    (lambda n: None, (1.7e308, 1.7e308, 0), ValueError, "further from the lamp")])
+def test_aim_names_what_it_cannot_aim_by(edit, point, error, what):
+    for kind in (dict(), dict(kind="rectangle", size=(1, 1))):
+        lamp = Light(**kind)
+        lamp.translation = 0, 0, 5
+        edit(lamp)
+        with pytest.raises(error, match=what):
+            lamp.aim(point, illuminance=3)
+
+
+def test_aim_refuses_a_lamp_that_a_clip_turns_or_brightens():
+    s = Scene()
+    s.timeline = s.beat(1)
+    for prop, to in (("rotation", (0, 0, 1, 0)), ("angle", 1.0), ("power", 5.0)):
+        lamp = Light(kind="rectangle", size=(1, 1))
+        lamp.translation = 0, 0, 5
+        lamp.tween(prop, to=to, during=s.timeline)
+        with pytest.raises(TypeError, match=f"the lamp's {prop} is animated already"):
+            lamp.aim((0, 0, 0), illuminance=3)
+        if prop == "power":
+            lamp.aim((0, 0, 0))  # which leaves the power alone
+
+
+def test_a_mirrored_lamp_shines_at_the_point_too():
+    lamp = Light(kind="rectangle", size=(1, 1))
+    lamp.translation, lamp.scale = (0, 0, 5), (1, 1, -1)
+    lamp.aim((0, 0, 0))
+    back = lighting._Start().linear(lamp)[:, 2]  # its light goes along the other way
+    assert tuple(-back) == pytest.approx((0, 0, -1))
+
+
 def test_a_fill_without_a_colour_reads_the_surfaces_by_their_area():
     red, white = surface(), surface()
     red.base_color, white.base_color = (1, 0, 0), (1, 1, 1)
@@ -195,6 +279,15 @@ def test_a_fill_without_a_colour_reads_the_surfaces_by_their_area():
     assert (c.X(), c.Y(), c.Z()) == pytest.approx((1, 0.2, 0.2))
     ((t, _),) = written(surface(), Light(kind="fill", color=(1, 1, 1)))
     assert not t.Automatic() and t.MeanColor() is None
+
+
+@pytest.mark.parametrize("share, want", [(0.0, (1, 0, 0)), (0.25, (0.75, 0.25, 0.25)), (1.0, (0, 1, 1)), (3.0, (0, 1, 1))])
+def test_a_colour_by_value_counts_by_its_share(share, want):
+    sheet = surface(color_by=ColorBy("z", (((0.0, 1.0, 1.0), 0.0), ((0.0, 1.0, 1.0), 1.0))))
+    sheet.base_color, sheet.color_by_share = (1, 0, 0), share
+    ((t, _),) = written(sheet, Light(kind="fill"))
+    c = t.MeanColor()
+    assert (c.X(), c.Y(), c.Z()) == pytest.approx(want)
 
 
 def test_a_frame_alone_reads_the_surfaces_of_the_whole_scene():

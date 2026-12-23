@@ -40,9 +40,10 @@ report `"whole": false`; use it to check the program, not to quote a rate.
   makes the keys before any clock starts, as the daemon has them from its chunk plan. Results from
   before 2026-12-23 joined only what the scene can prove: linearity then drew 1,446 frames, not 1,266.
 - **`coverage-POOLxWINDOW`** and **`coverage-runs-POOLxWINDOW`** are `core` and `runs` with
-  N5's 2D function in place of today's: the overlay node's group `coverage2d`, which
-  draws the coverage of a frame with many path points on the GPU and of the others on the CPU
-  (`cost_rows` in `cpp/render/coverage2d/src/node_cost.cpp`). `--functions tier0 coverage2d` runs both
+  N5's 2D function in place of today's: the overlay node's group `coverage2d`, whose frames say
+  who draws the coverage (`LightSteps` in `cpp/render/coverage2d`'s `frame_data.h`): the GPU
+  here, as `front` does. Results from before 2026-12-23 had the frames of fewer than 12,000
+  path points drawn on the CPU. `--functions tier0 coverage2d` runs both
   functions with the same settings; without the option only today's runs.
 - **`front-POOLxWINDOW`** and **`front-runs-POOLxWINDOW`** (`--functions coverage2d.front`) are
   N5's with the coverage drawn on the GPU wherever it can be.

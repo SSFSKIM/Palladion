@@ -1692,8 +1692,8 @@ class Light(Node):
     - "fill": an artist's light, the same from every side, which only what is near darkens. Without a `color` it is what
       the scene's surfaces send on of its lamps' light.
 
-    A scene has one sky or environments, and one fill. `casts_shadows` False: what a sun or a rectangle lights has no shadows of
-    it."""
+    A scene has one sky or environments, and one fill. `casts_shadows` False: what a sun or a rectangle lights has no
+    shadows of it."""
 
     KIND = fb.NodeKind.Light
     color = LightColor(P.LightColor, 3)
@@ -1743,7 +1743,8 @@ class Light(Node):
     def aim(self, point, *, illuminance: float | None = None) -> Light:
         """Turns a rectangle or a sun to shine at `point`, given as the light's own position is, a rectangle's width
         level. With `illuminance`, a surface at that point which faces the light gets as many lux: a sun's own, or the
-        `power` a rectangle needs for it. Both are worked out for where the light and the point stand at this call."""
+        `power` a rectangle needs for it, also in a group that is scaled. Both are worked out for where the light and the
+        point stand at this call."""
         from .lighting import aim
 
         aim(self, point, illuminance)

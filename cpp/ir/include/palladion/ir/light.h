@@ -3,6 +3,7 @@
 #pragma once
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <span>
@@ -30,6 +31,25 @@ template <class V>
 bool same_light(const V& a, const V& b) {
   static_assert(sizeof(V) % sizeof(float) == 0 && alignof(V) == alignof(float), "floats alone: no padding");
   return std::memcmp(&a, &b, sizeof(V)) == 0;
+}
+
+template <class V>
+bool finite_light(const V& v) {
+  static_assert(sizeof(V) % sizeof(float) == 0 && alignof(V) == alignof(float), "floats alone: no padding");
+  std::array<float, sizeof(V) / sizeof(float)> x;
+  std::memcpy(x.data(), &v, sizeof v);
+  return std::all_of(x.begin(), x.end(), [](float f) { return std::isfinite(f); });
+}
+
+/// Whether a panel's sides are at right angles where `place` puts it. The build tests this at instants it samples; a
+/// frame's own shows here.
+inline bool square_panel(const std::array<float, 16>& place) {
+  double along = 0, across = 0, up = 0;
+  for (std::size_t k = 0; k < 3; ++k) {
+    const double a = place[k], b = place[4 + k];
+    along += a * b, across += a * a, up += b * b;
+  }
+  return !(along * along > 1e-9 * across * up);
 }
 
 /// What a light is within the shutter: its distinct values, in the order in which the steps first take them, and each

@@ -12,13 +12,13 @@ namespace {
 namespace tk = gpu::testkit;
 
 // The linear plane without what its rows hold past the even width, which is unspecified.
-std::vector<std::uint8_t> tight(const std::vector<std::uint8_t>& plane, U width, U height) {
+std::vector<std::uint8_t> tight(const std::vector<std::uint8_t>& plane, U bits, U width, U height) {
   const loop::Extent e = loop::even_extent(width, height);
-  const U pitch = loop::surface_pitch(width);
+  const U pitch = loop::surface_pitch(width, bits), row = e.width * (bits > 8 ? 2 : 1);
   std::vector<std::uint8_t> out;
   for (std::size_t at = 0; at + pitch <= plane.size(); at += pitch)
-    out.insert(out.end(), plane.begin() + at, plane.begin() + at + e.width);
-  EXPECT_EQ(out.size(), std::size_t(e.width) * e.height * 3 / 2);
+    out.insert(out.end(), plane.begin() + at, plane.begin() + at + row);
+  EXPECT_EQ(out.size(), std::size_t(row) * e.height * 3 / 2);
   return out;
 }
 
@@ -37,8 +37,8 @@ void draw(gpu::Device& d, const std::shared_ptr<const RegistrySnapshot>& reg, co
     ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, on ? out.fused : out.chain));
   }
   ASSERT_FALSE(out.chain.empty());
-  if (ask.form == FusedOutput::Linear)
-    for (auto* bytes : {&out.chain, &out.fused}) *bytes = tight(*bytes, ask.width, ask.height);
+  if (linear(ask.form))
+    for (auto* bytes : {&out.chain, &out.fused}) *bytes = tight(*bytes, bits_of(ask.form), ask.width, ask.height);
   ASSERT_EQ(out.fused.size(), out.chain.size());
 }
 // How many bytes differ, and the most that one does.
@@ -66,12 +66,12 @@ TEST(RasterOutputsGpu, EveryFormWritesTheBytesOfThePassesItReplaces) {
   constexpr Look looks[] = {{{}, "AgX"}, {{.overlay = true}, "AgX"}, {{.empty = true}, "AgX"}, {{.overlay = true}, "test:reinhard-w4"},
                             {{.overlay = true, .formula = true}, "AgX"}};
   for (FusedOutput form : loop::kFusedOutputs) {
-    if (form == FusedOutput::Linear && dev->deviceClass() != gpu::DeviceClass::VulkanCore) continue;
-    const auto reg = registry(form == FusedOutput::Linear);
+    if (linear(form) && dev->deviceClass() != gpu::DeviceClass::VulkanCore) continue;
+    const auto reg = registry(linear(form));
     std::string why;
     const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
     ASSERT_TRUE(pl) << why;
-    const auto tiled = registry(form == FusedOutput::Linear, true, true);
+    const auto tiled = registry(linear(form), true, true);
     const auto tiled_pl = Pipelines::warm(*tiled, *dev, nullptr, &why);
     ASSERT_TRUE(tiled_pl) << why;
     U shown = 0;  // frames in which the overlay's or the scene's many colours reach the bytes
@@ -106,13 +106,14 @@ TEST(RasterOutputsGpu, AFrameHasOnePictureWhereverItsViewCameFrom) {
   namespace reuse = graph::check::reuse;
   const Meshes meshes;
   TestStore store(*dev);
-  for (const bool linear : {false, true}) {
-    if (linear && dev->deviceClass() != gpu::DeviceClass::VulkanCore) continue;
-    const auto reg = registry(linear);
+  for (const bool one_plane : {false, true}) {
+    if (one_plane && dev->deviceClass() != gpu::DeviceClass::VulkanCore) continue;
+    const auto reg = registry(one_plane);
     std::string why;
     const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
     ASSERT_TRUE(pl) << why;
-    const Ask size{.width = 130, .height = 74};
+    // The linear plane's rows without padding at either depth: nobody writes it, and here every byte is compared.
+    const Ask size{.width = one_plane ? 256u : 130u, .height = 74};
     std::deque<Frame> frames;
     reuse::Bench bench{.device = dev.get(), .registry = reg, .pipelines = pl, .kernels = true};
     bench.preset = [&](const reuse::Tuning& extra, std::string*) {
@@ -124,7 +125,7 @@ TEST(RasterOutputsGpu, AFrameHasOnePictureWhereverItsViewCameFrom) {
     };
     std::vector<reuse::Case> cases;
     for (const FusedOutput form : loop::kFusedOutputs) {
-      if (form == (linear ? FusedOutput::Planes : FusedOutput::Linear)) continue;
+      if (one_plane ? planar(form) : linear(form)) continue;
       const auto subject = [&](float camera) {
         Ask ask = size;
         ask.form = form;

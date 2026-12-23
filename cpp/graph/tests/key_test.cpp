@@ -435,6 +435,44 @@ TEST(TodaysGraph, AnOverlayUnderAMovingCameraKeepsItsHash) {
   EXPECT_NE(frame_key(a), frame_key(b));
 }
 
+// A still scene under light that changes within the shutter: a view a step, or one where the caller takes two for a
+// shutter, under the steps' mean where the light only dims and as it is in the middle where a lamp turns.
+TEST(TodaysGraph, LightAloneThatChangesTakesOneViewWhereAShutterTakesTwo) {
+  const scene::LampValue on{{0, 0, 1}, {}, {1, 1, 1}, 5}, turned{{0, 1, 0}, {}, {1, 1, 1}, 5};
+  const auto frame = [&](const scene::LampValue& between, bool moves) {
+    scene::DescriptionBuilder b;
+    b.view(*golden_description()->view);
+    b.lamp({.value = {{on, between}, {0, 1, 1, 0}}});
+    scene::Draw3 mesh = golden_description()->scene3->draws[0];
+    if (moves) mesh.model.resize(4, mesh.model[0]), mesh.model[3][12] = 1;
+    b.draw3(mesh);
+    b.overlay_step({});
+    return b.finish();
+  };
+  const auto selectors = [&](const scene::FrameDescription& d, bool two_views, bool ids = false) {
+    TodayRoots roots;
+    roots.outputs = {OutputKind::Rgba8};
+    roots.two_views = two_views, roots.ids = ids;
+    const BuildResult r = build_today(d, registry(), roots);
+    std::vector<std::uint32_t> out;
+    if (!r.graph) ADD_FAILURE() << all(r);
+    else
+      for (const Node& n : r.graph->nodes())
+        if (n.kind->id == "engine.view3d") out.push_back(n.params[2].u);
+    std::sort(out.begin(), out.end());
+    return out;
+  };
+  using Steps = std::vector<std::uint32_t>;
+  const Steps each{0, 1, 2, 3};
+  for (const auto& between : {scene::LampValue{}, scene::LampValue{{0, 0, 1}, {}, {1, 0, 0}, 2}, turned}) {
+    const auto still = frame(between, false);
+    EXPECT_EQ(selectors(*still, false), each);
+    EXPECT_EQ(selectors(*still, true, true), each) << "ids are of a step";
+    EXPECT_EQ(selectors(*still, true), Steps{between.direction[1] != 0 ? 2u : 4u});
+  }
+  EXPECT_EQ(selectors(*frame({}, true), false), each);
+}
+
 // Surfaces given as a formula: one node per distinct evaluation, one list element per draw that has a grid.
 TEST(TodaysGraph, SurfacesAreNodesOfTheirOwnReadByEveryStepsView) {
   const auto frame = [](float camera) {
