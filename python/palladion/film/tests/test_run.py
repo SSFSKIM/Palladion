@@ -319,6 +319,9 @@ print(json.dumps(dict(ok=True, encode=dict(ok=True, seconds=1), master=dict(shot
     calls.unlink()
     assert P.run(broken, ["--encode", "--out", str(out)], script=bench.root / "both.py") == 1 and not calls.exists()
     assert "both.mp4 is an earlier run's" in capsys.readouterr().err and not (out / "both.film.json").exists()
+    (out / "both.rehearsal.mp4").touch()  # whether the broken scene was rehearsed is not known
+    assert P.run(broken, ["--rehearse", "--encode", "--out", str(out)], script=bench.root / "both.py") == 1
+    assert "both.rehearsal.mp4 is an earlier run's" in capsys.readouterr().err
 
 
 def test_a_film_in_the_spare_process_is_the_same(bench):
