@@ -39,7 +39,8 @@ struct PictureOptions {
   // its build id tells two sets of them apart: who names a build says its shaders are these.
   std::vector<std::filesystem::path> from;
   std::vector<std::string> builds;
-  // Told how many frames the encode job about to be asked for makes, and 0 when it has ended.
+  // Told how many frames the encode job about to be asked for makes, and 0 when it has ended. The frame loop's shots are
+  // one job; the present renderer has one for each.
   std::function<void(std::int64_t)> drawing;
 };
 

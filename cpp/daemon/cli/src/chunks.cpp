@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cstdio>
 #include <map>
+#include <string_view>
 #include <memory>
 #include <set>
 #include <thread>
@@ -272,10 +273,12 @@ Asked encode_all(Client& client, std::vector<Shoot*> shoots) {
   const std::function<void(std::int64_t)> tell = before ? shoots[0]->o.drawing : nullptr;
   for (int idle = 0; before;) {
     if (tell) {
-      std::int64_t frames = 0;
+      std::map<std::string_view, std::int64_t> frames;  // one to a chunk, whichever shots show it
       for (const Shoot* s : shoots)
-        for (const std::string& k : s->todo) frames += s->wanted.at(k)->count;
-      tell(frames);
+        for (const std::string& k : s->todo) frames.emplace(k, s->wanted.at(k)->count);
+      std::int64_t all = 0;
+      for (const auto& [k, n] : frames) all += n;
+      tell(all);
     }
     out = encode(client, shoots);
     if (tell) tell(0);
