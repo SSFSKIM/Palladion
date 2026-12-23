@@ -336,7 +336,7 @@ def test_an_animation_that_shows_by_opacity_after_an_updater_gave_a_fill(tmp_pat
     def show(f):
         return P.ShowIncreasingSubsets(P.VGroup(f.r, f.d))
 
-    with pytest.raises(NotImplementedError, match=r"Say first what its fill is.*run_time=0\).set_fill"):
+    with pytest.raises(NotImplementedError, match=r"Say first what its fill is, on a line before this play"):
         Followed(*before, show).s.to_wire()
     f = Followed(*before, lambda f: f.r.animate(run_time=0).set_fill(opacity=.6), show)
     assert f.last(tmp_path, pld_ir) == (1, 1)

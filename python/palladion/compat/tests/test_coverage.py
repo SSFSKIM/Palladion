@@ -345,7 +345,8 @@ def _op(row):
     if row.access == "set":
         return lambda: setattr(target, row.name, None)
     if row.access == "call":
-        return lambda: getattr(target, row.name)()
+        given = (VMobject(),) if (row.receiver, row.name) == ("Mobject", "become") else ()
+        return lambda: getattr(target, row.name)(*given)
     return lambda: getattr(target, row.name)
 
 

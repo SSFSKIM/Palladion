@@ -18,7 +18,11 @@ from palladion.expr import _internal
 from palladion.ir.diagnostics import DiagnosticError
 
 from . import plain_reads
-from .stepping import TRACING
+from . import stepping as _stepping
+from .stepping import CALL, TRACING
+
+_IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
+_stepping.register(globals())
 
 _HELD = None  # while an author's call runs: the ids of what the film holds of its object
 # What changes the members of a group, or their order.
@@ -46,8 +50,8 @@ def script():
     from .handle import _QUIET
 
     state = plain_reads.HOOK[0]
-    if (state is None or plain_reads._OFF or plain_reads._IN_CALL or _QUIET[0] or TRACING.traces or not state.plays
-            or state._scene() is None):
+    if (state is None or plain_reads._OFF or _IN_CALL and CALL.get() is not None or _QUIET[0] or TRACING.traces
+            or not state.plays or state._scene() is None):
         return None
     return state
 
@@ -113,13 +117,16 @@ def _made_at_line(fn, name: str, *, setter: bool = False):
             if unread is None:
                 raise
             raise unread from None
+        if unread is not None and _only_read(made):
+            raise unread
         if isinstance(made, Regrouped):
             made.play(state._scene())
         elif made is not None:
             state._scene()._at_line(made)
         return None if setter or name in _NOTHING else self
 
-    edit.__code__ = edit.__code__.replace(co_name=fn.__code__.co_name)  # read as the author's method
+    edit.__code__ = edit.__code__.replace(  # read as the author's method
+        co_name=fn.__code__.co_name, co_qualname=fn.__code__.co_qualname)
     edit._at_line = name
     return edit
 
@@ -135,9 +142,17 @@ def install(cls) -> None:
             if isinstance(fn, property):
                 if fn.fset is not None and not name.startswith("_") and _internal(fn.fset.__code__.co_filename):
                     setattr(base, name, property(fn.fget, _made_at_line(fn.fset, name, setter=True), fn.fdel, fn.__doc__))
-            elif isinstance(fn, types.FunctionType) and (name in IN_PLACE | _MEMBER_ITEMS or not name.startswith(_READS)) and \
-                    not getattr(fn, "plain_read", False) and _internal(fn.__code__.co_filename):
+            elif isinstance(fn, types.FunctionType) and name not in _NO_EDITS and \
+                    (name in IN_PLACE | _MEMBER_ITEMS or not name.startswith(_READS)) and not getattr(fn, "plain_read", False) and _internal(fn.__code__.co_filename):
                 setattr(base, name, _made_at_line(fn, name))
+
+
+def _only_read(made) -> bool:
+    """Whether a call that made `made` (`change`) asked something and changed nothing: `axes.i2gc(x, graph)`."""
+    if "_views" not in getattr(made, "__dict__", ()):
+        return made is None
+    return not made._layout_calls and not any(
+        v._ops or v._paint or v._values or v.__dict__.get("_says") for v in made._views.views.values())
 
 
 def item_of(fn, args, kwargs):

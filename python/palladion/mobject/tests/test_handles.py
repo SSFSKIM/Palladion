@@ -353,7 +353,7 @@ def test_visible_is_authored_on_a_node_and_distributed_by_a_collection() -> None
     g.visible = shown
     assert g.visible is shown and a.visible is shown and b.visible is shown
     assert isinstance(b.node.visible, X.Expr)
-    with pytest.raises(TypeError, match="bool or a boolean expression"):
+    with pytest.raises(TypeError, match="a bool or a value it follows"):
         a.visible = 0.5
 
 

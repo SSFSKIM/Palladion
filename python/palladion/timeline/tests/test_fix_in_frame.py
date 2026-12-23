@@ -306,7 +306,7 @@ def test_when_it_is_said():
     with pytest.raises(NotImplementedError, match="held in the frame for the whole scene"):
         held.animate.fix_in_frame()
     s.play(P.FadeIn(held))
-    with pytest.raises(Exception, match="held in the frame for the whole scene: call fix_in_frame"):
+    with pytest.raises(Exception, match="held in the frame for the whole scene\\. Write `mob.fix_in_frame\\(\\)` where the object is made"):
         held.fix_in_frame()
 
 

@@ -724,6 +724,7 @@ class ScriptState:
         return any(id(x) in self.put for x in above(h))
 
     def _comes_and_goes(self, item) -> None:
+        from palladion.mobject.animate import _family_ids
         from palladion.morph.kin import TransformFromCopy
         from palladion.morph.transform import Transform
 
@@ -733,7 +734,7 @@ class ScriptState:
             self.put.setdefault(id(h), h)
         gone = given if getattr(item, "remover", False) else [item.mobject] if target is not None and not isinstance(
             item, TransformFromCopy) else ()
-        for k in {id(m) for h in gone for m in h.get_family()}:
+        for k in {k for h in gone for k in _family_ids(h)}:
             self.put.pop(k, None)
         if target is not None:
             self.put.setdefault(id(target), target)

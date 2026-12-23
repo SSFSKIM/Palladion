@@ -68,10 +68,9 @@ def _drawn(ev, frame: int) -> list:
     return [n.get("key") for n in top]
 
 
-def test_the_play_puts_the_source_and_then_the_target_on_top(pld_ir, tmp_path) -> None:
-    """Manim's play adds the group of the source and the target's copy at the top, so the
-    source leaves its place for the top and the copy paints above it; the clean-up puts
-    the target itself on screen at the top."""
+def test_the_source_keeps_its_place_and_the_target_takes_it(pld_ir, tmp_path) -> None:
+    """The target's copy paints directly over the source, under what lay over that, and the clean-up puts
+    the target itself there (Manim's play and its clean-up bring them to the top)."""
     from palladion import Circle, FadeTransform, Square, Triangle
     from palladion.timeline import Scene, Sequential, Wait
 
@@ -85,8 +84,8 @@ def test_the_play_puts_the_source_and_then_the_target_on_top(pld_ir, tmp_path) -
     ev.pld_ir = pld_ir
     assert _drawn(ev, 0) == ["a", "over"]
     for k in (1, 8, 15):
-        assert _drawn(ev, k) == ["over", "a", "f.target.0"], k
-    assert _drawn(ev, 16) == ["over", "b"]
+        assert _drawn(ev, k) == ["a", "f.target.0", "over"], k
+    assert _drawn(ev, 16) == ["b", "over"]
 
 
 def test_an_arc_or_pieces_that_do_not_zip_are_refused_and_their_neighbours_build(pld_ir, tmp_path) -> None:
@@ -203,8 +202,8 @@ def test_a_fade_delayed_in_a_lagged_group_is_refused_and_one_first_in_it_builds(
 
 
 def _on_screen_target(cls_name: str, on_screen: bool):
-    """A fade (`FadeTransform`, or `TransformMatchingShapes` of a group) onto a circle `b`,
-    with a triangle `o` added after it (above it) where the circle is on screen first."""
+    """A fade (`FadeTransform`, or `TransformMatchingShapes` of a group) of a square onto a circle `b`, with a
+    triangle `o` between the two where the circle is on screen first."""
     import palladion
     from palladion import Circle, Square, Triangle, VGroup
     from palladion.timeline import Scene, Sequential, Wait
@@ -214,28 +213,25 @@ def _on_screen_target(cls_name: str, on_screen: bool):
     if cls_name == "TransformMatchingShapes":
         a, b = VGroup(a), VGroup(b)
     scene = Scene(fps=30)
-    scene.add(a, *([b, o] if on_screen else [o]))
+    scene.add(a, *([o, b] if on_screen else [o]))
     scene.timeline = Sequential(getattr(palladion, cls_name)(a, b, key="f"), Wait(1 / 30))
     return scene
 
 
 @pytest.mark.parametrize("cls_name", ["FadeTransform", "TransformMatchingShapes"])
-def test_a_target_already_on_screen_comes_to_the_top_at_the_clean_up(cls_name, pld_ir, tmp_path) -> None:
-    """Manim's clean-up `scene.add(target)` re-adds a target already on screen at the top,
-    above the triangle added after it."""
+def test_a_target_already_on_screen_takes_the_place_at_the_clean_up(cls_name, pld_ir, tmp_path) -> None:
+    """Where it lay stops counting: it lies where the square did, under the triangle."""
     ev = golden.Evaluated(pld_ir, _on_screen_target(cls_name, on_screen=True), tmp_path)
     ev.pld_ir = pld_ir
-    assert _two(ev, 0) == ["b", "o"]
-    assert _two(ev, 31) == ["o", "b"], _drawn(ev, 31)
+    assert _two(ev, 0) == ["o", "b"]
+    assert _two(ev, 31) == ["b", "o"], _drawn(ev, 31)
 
 
 @pytest.mark.parametrize("cls_name", ["FadeTransform", "TransformMatchingShapes"])
-def test_a_target_off_screen_comes_on_at_the_top_at_the_clean_up(cls_name, pld_ir, tmp_path) -> None:
-    """The control: a target off screen until the clean-up comes on at the top, above the
-    triangle (the kernel's introduction at the end)."""
+def test_a_target_off_screen_comes_on_in_the_place_at_the_clean_up(cls_name, pld_ir, tmp_path) -> None:
     ev = golden.Evaluated(pld_ir, _on_screen_target(cls_name, on_screen=False), tmp_path)
     ev.pld_ir = pld_ir
-    assert _two(ev, 31) == ["o", "b"], _drawn(ev, 31)
+    assert _two(ev, 31) == ["b", "o"], _drawn(ev, 31)
 
 
 def _two(ev, frame: int) -> list:
@@ -353,21 +349,19 @@ def test_a_target_inside_an_owner_on_screen_comes_out_on_top_at_the_clean_up(cls
 
 
 @pytest.mark.parametrize("cls_name, kind", EVALUATED, ids=[f"{c}-{k}" for c, k in EVALUATED])
-def test_a_target_inside_an_owner_off_screen_is_introduced_alone_at_the_top(cls_name, kind, fake, pld_ir,
+def test_a_target_inside_an_owner_off_screen_is_introduced_alone_in_the_place(cls_name, kind, fake, pld_ir,
                                                                            tmp_path) -> None:
-    """The owner off screen until the clean-up: Manim's `scene.add(tip)` draws the tip
-    alone, above the triangle (Manim's draw after the play: the triangle, the tip). Here
-    the clean-up brings the tip on (the kernel's `introduces_at_end`) and the axes as its
-    frame, at the top: at the play's last frame and after it the draw is the triangle and
-    the tip, the source and the copy gone, the tip at its scene points, where the copy the
-    play faded in ends."""
+    """The owner off screen until the clean-up, which brings the tip on (the kernel's `introduces_at_end`) and
+    the axes as its frame, in the square's place: at the play's last frame and after it the draw is the tip and
+    the triangle over it, the source and the copy gone, the tip at its scene points, where the copy the play
+    faded in ends."""
     ev = golden.Evaluated(pld_ir, _owned_play(cls_name, kind, on_screen=False), tmp_path)
     end = len(ev.frames) - 1
     assert ev.spans["f"][1] == end - 1  # the play ends a frame before the last, its clean-up there
     copy = next(k for k in ev.ids if k.startswith("f.") and k.endswith("target.0"))
     assert _painted(ev, 0) == ["a", "o"]
     for k in (end - 1, end):
-        assert _painted(ev, k) == ["o", "y"], k
+        assert _painted(ev, k) == ["y", "o"], k
     tip = _tip_points()
     np.testing.assert_allclose(ev.points("y", end), tip, rtol=0, atol=golden.TOL)
     np.testing.assert_allclose(ev.points(copy, end - 1), tip, rtol=0, atol=golden.TOL)
@@ -443,7 +437,7 @@ def _at_end(m, interval: int) -> bool:
 @pytest.mark.parametrize("cls_name, kind", TYPESET, ids=[f"{c}-{k}" for c, k in TYPESET])
 def test_an_equation_part_off_screen_is_introduced_alone_at_the_clean_up(cls_name, kind, fake) -> None:
     """The equation off screen: where the play ends, the clean-up brings its glyph `y` on
-    (and the equation as its frame, above the triangle); its glyph `x` stays off."""
+    (and the equation as its frame, in the square's place, under the triangle); its glyph `x` stays off."""
     from palladion.ir import schema_fb as fb
 
     m = _wire(_owned_play(cls_name, kind, on_screen=False))
@@ -455,16 +449,16 @@ def test_an_equation_part_off_screen_is_introduced_alone_at_the_clean_up(cls_nam
         assert _at_end(m, clips[0].interval), key
     x = m.node("x")
     assert m.base[(x, vis)] == (0.0,) and not m.clips(x, vis)
-    # above the triangle once on: a rank step where the play ends, or none where its rank before
-    # the timeline already puts it above (the model's order writer, C3 AD17 stage C)
+    # under the triangle once on: a rank step where the play ends, or none where its rank before the
+    # timeline already puts it there
     placed = m.clips(m.node("own"), z)
     assert len(placed) <= 1 and all(_at_end(m, c.interval) for c in placed)
 
-    def last(key):  # the rank written last: the latest boundary's
+    def last(key):  # the rank written last, the latest boundary's; where none is, the order among the siblings
         clips = m.clips(m.node(key), z)
-        return (clips[-1].end if clips else m.base[(m.node(key), z)])[0]
+        return (clips[-1].end if clips else m.base.get((m.node(key), z), (0.,)))[0], m.node(key)
 
-    assert last("own") > last("o")
+    assert last("own") < last("o")
 
 
 @pytest.mark.parametrize("cls_name, kind", TYPESET, ids=[f"{c}-{k}" for c, k in TYPESET])

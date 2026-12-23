@@ -535,7 +535,8 @@ class PresenceMixin:
                     a = a.parent
                     if a is None or a is self.core.root:
                         if id(top_a) not in introduced and id(top_a) not in self.present:
-                            placements.append(_Placement(top_a, _Event(0.0, iv, which, item, order)))
+                            placements.append(_Placement(top_a, _Event(0.0, iv, which, item, order),
+                                                         None if self._manim_clock() else slot, inner))
                         introduced.add(id(top_a))
 
         def brings_on(top: Node, n: Node, item: Item) -> bool:

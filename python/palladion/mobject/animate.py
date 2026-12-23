@@ -785,12 +785,12 @@ def _declares_on_demand(real) -> bool:
 
 
 def _membership(real, name: str, via: str = ".animate") -> Exception:
+    line = "before the first play" if real._owns_members() else "on a line between two plays"
+    how = f"write `x.{name}({'y' if name == 'remove' else '...'})` {line}"
     if name in ("add", "insert", "add_to_back", "add_background_rectangle"):
-        how = f"write `x.{name}(...)` on a line between two plays, or bring the new object on with `FadeIn(y)`"
+        how += ", or bring the new object on with `FadeIn(y)`"
     elif name == "remove":
-        how = "write `x.remove(y)` on a line between two plays, or take it off screen with `FadeOut(y)`"
-    else:
-        how = f"write `x.{name}(...)` on a line between two plays"
+        how += ", or take it off screen with `FadeOut(y)`"
     return TypeError(f"`{via}.{name}(...)` on {real!r} changes its members, which is not a value that moves: {how}"
                      " (a layout container animates its members' slots; a plain collection has none)")
 
