@@ -5399,7 +5399,8 @@ TEST(ResidentStore, TheNearestFrameIsLoadedFirst) {
     std::unique_lock l(m);
     writes.push_back(made.id);
     cv.notify_all();
-    EXPECT_TRUE(cv.wait_for(l, 20s, [&] { return open; }));
+    // The first write keeps its thread to the end, so that one thread takes all the others, in the pool's order.
+    EXPECT_TRUE(cv.wait_for(l, 20s, [&] { return made.id == 11 ? writes.size() == 6 : open; }));
   };
   Rig r(0, 0, 0, 0, {}, false, {}, reading.options());
   r.reopen([](EngineOptions& o) { o.poolThreads = 2, o.narrowStart = false; });
@@ -5409,7 +5410,16 @@ TEST(ResidentStore, TheNearestFrameIsLoadedFirst) {
     EXPECT_TRUE(cv.wait_for(l, 20s, [&] { return !writes.empty(); }));
     return contentsFrom(1, 2);
   });
-  for (int i = 0; i < 2000 && countersOf(r).loadTasks < 6; ++i) std::this_thread::sleep_for(5ms);
+  // Asked for, and then queued: a step's tasks are queued before the next step.
+  EXPECT_TRUE(within(20s, [&] { return countersOf(r).loadTasks == 6; }));
+  const auto steps = [&] {
+    std::uint64_t n = 0;
+    r.engine->read([&](const Core& c) { n = c.processed(); });
+    return n;
+  };
+  const std::uint64_t asked = steps();
+  r.engine->sampleLoad(0);
+  EXPECT_TRUE(within(20s, [&] { return steps() > asked; }));
   {
     std::lock_guard l(m);
     open = true;
@@ -5418,7 +5428,7 @@ TEST(ResidentStore, TheNearestFrameIsLoadedFirst) {
   ASSERT_TRUE(r.engine->wait(1, 60s));
   EXPECT_EQ(r.engine->failure(1), Failure::None) << r.engine->failureText(1);
   ASSERT_EQ(writes.size(), 6u);
-  // The thread that described frame 0 may take one more of frame 1's before frame 0's are queued.
+  // It may take one more of frame 1's before frame 0's are queued.
   EXPECT_EQ((std::set(writes.begin(), writes.begin() + 4)), (std::set<std::uint64_t>{11, 12, 1, 2}));
 }
 
