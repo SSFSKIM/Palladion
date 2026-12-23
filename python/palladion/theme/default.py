@@ -84,7 +84,7 @@ def current_theme() -> Theme:
     return _current
 
 
-def set_theme(theme: Theme | None = None, /, **changes) -> Theme:
+def set_theme(theme: Theme | None = None, **changes) -> Theme:
     """Makes `theme` the one placement, new paths and collections, and new scenes read;
     returns the previous one. Objects already built keep what they took. Without a theme it
     is the current one with what is named changed:
