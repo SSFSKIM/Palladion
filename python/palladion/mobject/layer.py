@@ -15,6 +15,7 @@ import weakref
 
 import numpy as np
 
+from palladion import expr as X
 from palladion.core import Group as GroupNode
 from palladion.ir import schema_fb as fb
 
@@ -43,8 +44,8 @@ class Layer(Owner):
     KEEPS_MEMBERS_PLACED = True
     _VECTOR = True  # it goes wherever a drawing does, into a `VGroup` too
 
-    def __init__(self, *mobjects, opacity=1, clip=None, mask=None, mask_by: str = "alpha", blend: str = "normal",
-                 z_index: float = 0, key: str | None = None):
+    def __init__(self, *mobjects, opacity=1, clip=None, mask=None, mask_by: str = "alpha", blur=0,
+                 blend: str = "normal", shadow=None, glow=None, z_index: float = 0, key: str | None = None):
         if mask_by not in _MASK_BY:
             raise ValueError(f"mask_by is one of {', '.join(map(repr, _MASK_BY))}, not {mask_by!r}")
         self._clip = self._mask = None
@@ -61,6 +62,12 @@ class Layer(Owner):
             self.z_index = z_index
         if is_expr(fold(opacity)) or opacity != 1:
             self.set_opacity(opacity)
+        if is_expr(fold(blur)) or blur != 0:
+            self.set_blur(blur)
+        if shadow is not None and shadow is not False:
+            self.set_shadow(shadow)
+        if glow is not None and glow is not False:
+            self.set_glow(glow)
 
     @classmethod
     def _of(cls, node) -> Layer:
@@ -68,7 +75,14 @@ class Layer(Owner):
         layer = object.__new__(Layer)
         layer._clip = layer._mask = None
         Owner.__init__(layer, node)
+        layer._scale_strokes()
         return layer
+
+    def _scale_strokes(self) -> None:
+        """The lines in it get wider and thinner with it, as a drawing's do. (An author's own layer keeps the widths they
+        gave, as everything of Manim's does when it is scaled.)"""
+        self._strokes_scale = True
+        self.node.stroke_scale = X.sqrt(abs(self.node.read("scale", 0) * self.node.read("scale", 1)))
 
     def _fill(self, parts: list, clip, mask) -> None:
         """What the import finds in the layer, its nodes saying already which is the clip and which the mask."""
@@ -163,6 +177,8 @@ class Layer(Owner):
 
     def _copied(self) -> None:
         super()._copied()
+        if self.__dict__.get("_strokes_scale"):
+            self._scale_strokes()  # by the copy's own size
         for p in self._parts():
             p._parents[id(self)] = weakref.ref(self)
 

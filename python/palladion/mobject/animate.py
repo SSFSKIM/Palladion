@@ -105,7 +105,8 @@ VIEW_BOOKKEEPING = frozenset(("_submobjects", "_parents", "_taken_by", "_read_on
                               "_unfilled", "_fill_said",
                               "_points", "_z_index", "_visible", "node", "_vs", "_real", "_ops", "_paint", "_values",
                               "_turned", "_members_seen", "_made_from", "_on_demand", "_drawn_whole",
-                              "_members_view", "_own_paint"))
+                              "_members_view", "_own_paint", "_casts", "_said_casts", "_cast_ends", "_cast_nodes",
+                              "_beneath", "_over"))
 # The commonest types of a handle's attributes, none of which holds a handle (`_Views._rebound`).
 _HOLDS_NOTHING = frozenset((type(None), bool, int, float, str, bytes, np.ndarray))
 # Manim's methods that place or transform the handle as a whole: on a container, its own node,
@@ -1802,6 +1803,10 @@ class _View:
     def _set_number(self, name: str, value) -> None:
         self._values[name] = (fold(_one_value(value, name)),)
 
+    def _casts_to(self, node, prop: str, value: tuple) -> None:
+        """What a node of the object's shadow or glow ends at."""
+        self.__dict__.setdefault("_cast_ends", {})[id(node), prop] = node, prop, tuple(map(fold, value))
+
     # -- the clips ----------------------------------------------------------------------------
     def _changes(self, builder: AnimationBuilder, index: int, count: int) -> list[Change]:
         out = []
@@ -1814,6 +1819,8 @@ class _View:
             out.extend(_placement_changes(self, node, r_of))
         out += _toward_changes(builder, index, count, node, [*self._paint_targets(), *self._values.items()],
                                points=("value",))
+        for cast, prop, target in self.__dict__.get("_cast_ends", {}).values():
+            out += _toward_changes(builder, index, count, cast, [(prop, target)])
         for name, paint in self._paint.items():  # and the colours of its gradient, where it has one
             if name.endswith("color") and not self._material():
                 for stop, prop, target in _gradients.targets(node, _gradients.part_of(name), paint):
@@ -2052,7 +2059,7 @@ class _LiveView(_View):
         raise TypeError(f"{_caller_name()} edits {self!r}, which is a read of the engine's state: edit "
                         f"{self._real!r} itself (before the timeline), or write its `.animate` form on the timeline")
 
-    _shift_own = _affine_own = _frame_edit = _set_members = _lower_to_node = _set_tracked = _set_number = _refuse_points = _refuse
+    _shift_own = _affine_own = _frame_edit = _set_members = _lower_to_node = _set_tracked = _set_number = _set_casts = _refuse_points = _refuse
     put_start_and_end_on = place_in = set_angle = _kernel_put_start_and_end_on = _kernel_set_angle = _refuse
 
     # `.live`'s reads of the engine, refused in a stepped bake's call when they run: a view made

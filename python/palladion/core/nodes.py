@@ -443,6 +443,9 @@ class Node:
     mask_kind = fb.MaskKind.Alpha
     # The attributes that name other nodes by a PaintUse or by themselves; a copy names the copies of those it copied.
     NAMES: tuple[str, ...] = ()
+    # Whether what brings its owner on leaves it off until something brings it on by itself (what an imported picture
+    # hides). Its `visible` is 0 till then: the timeline's presence reads that as presence and not as the author's mask.
+    waits = False
 
     def __init__(self, *children: Node, key: str | None = None, type_name: str | None = None,
                  label: str = "", embedding: str = "inherit", domain: str = "inherit"):

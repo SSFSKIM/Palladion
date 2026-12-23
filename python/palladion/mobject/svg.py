@@ -143,7 +143,7 @@ class _Build:
             self.members(i, h)
         h._element = n.element
         if not n.visible:
-            h.visible = False
+            h.node.visible, h.node.waits, h._visible = 0.0, True, False  # until something brings it on by itself
         return h
 
     def group(self, i: int, n) -> Group:
@@ -175,7 +175,7 @@ class _Build:
     def stated(node, n):
         node.blend, node.group_part = getattr(fb.BlendMode, n.blend), _PART[n.part]
         for name, v in n.properties.items():
-            if name != "Visible":
+            if name != "Visible" and not (name == "StrokeScale" and node.KIND == fb.NodeKind.Group):  # `Layer._scale_strokes`
                 setattr(node, _names(type(node))[name], tuple(v) if len(v) > 1 else v[0])
         return node
 
@@ -222,6 +222,7 @@ class SVGMobject(Layer):
         build = _Build(picture)
         build.core[0] = self.node
         build.stated(self.node, picture.nodes[0])
+        self._scale_strokes()
         build.members(0, self)
         for node, source in build.soft:
             node.source = build.core[source]

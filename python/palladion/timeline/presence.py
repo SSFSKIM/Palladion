@@ -372,13 +372,16 @@ class PresenceMixin:
         from palladion.mobject.handle import family_nodes
 
         structural = set()
+        for n in family_nodes(self.s._handles, "Scene.add"):  # a waiting part the script added by itself
+            if n.waits:
+                n.visible, n.waits = 1.0, False
         for it in self.items:
             for n in family_nodes(getattr(it, "_structural", list)(), type(it).__name__):
                 structural.update(id(x) for x in _subtree(n))
         out, stack = set(), list(self.core.root.children)
         while stack:
             n = stack.pop()
-            if id(n) in structural:
+            if id(n) in structural or n.waits:
                 continue
             out.add(id(n))
             stack.extend(n.children)
@@ -436,6 +439,7 @@ class PresenceMixin:
         joined_by: dict[int, list] = {}  # node id -> the poses that add it to a container
         released_by: dict[int, list] = {}  # node id -> the poses that take it out of one
         posed_tops: set[int] = set()
+        shown_by: dict[int, list] = {}  # the id of a node that waits -> what brings it on by itself
         for item, *_ in self.presence_items:
             for n in family_nodes(getattr(item, "_structural", list)(), type(item).__name__):
                 posed_tops.add(id(n))
@@ -500,7 +504,7 @@ class PresenceMixin:
                     if n is not top and id(n) in posed_by and not any(self._before(pose, item)
                                                                          for pose in posed_by[id(n)]):
                         continue
-                    if n is not top and released_before(id(n), item):  # a member no longer, with its family
+                    if n is not top and (released_before(id(n), item) or waiting(n, item)):  # with its family
                         skip.update(id(x) for x in _subtree(n))
                         continue
                     add(n, _Event(1.0, iv, which, item, order, span=which == "start"))
@@ -521,6 +525,10 @@ class PresenceMixin:
                             placements.append(_Placement(top_a, _Event(0.0, iv, which, item, order)))
                         introduced.add(id(top_a))
 
+        def waiting(n: Node, item: Item) -> bool:
+            """Whether `n` waits (`Node.waits`) and nothing brought it on by itself before `item`."""
+            return n.waits and not any(self._before(first, item) for first in shown_by.get(id(n), ()))
+
         def brings_on(top: Node, n: Node, item: Item) -> bool:
             """Whether `item`'s introduction of `top` brings `n`, a node under it, on: as
             `introduce` walks it, a member a pose not yet played holds, or one released
@@ -528,7 +536,7 @@ class PresenceMixin:
             while n is not top:
                 if id(n) in posed_by and not any(self._before(pose, item) for pose in posed_by[id(n)]):
                     return False
-                if released_before(id(n), item):
+                if released_before(id(n), item) or waiting(n, item):
                     return False
                 n = n.parent
             return True
@@ -568,6 +576,8 @@ class PresenceMixin:
                         if id(n) in seen:
                             continue
                         seen.add(id(n))
+                        if kind == "in" and n.waits:
+                            shown_by.setdefault(id(n), []).append(item)
                         if n.parent is None or n.parent is self.core.root:
                             changes_of.setdefault(id(n), []).append((kind, self.item_of[id(iv)], edge, order))
                         elif kind == "in":  # a member brought on brings its top owner on as a frame
@@ -666,6 +676,8 @@ class PresenceMixin:
             p = n.parent
             if nid in removed or p is None or p is self.core.root or id(p) in frame_only or nid in posed_tops \
                     or id(p) in self.present and id(n) not in self.present:
+                own[nid] = None
+            elif n.waits:  # its own coming on, whatever its owner does
                 own[nid] = None
         with_owner = {} if self._manim_clock() else self._shown_with_owner(own, nodes, events)
         # A node is drawn where it is present and its authored `visible` holds (AD3): read
@@ -2011,6 +2023,8 @@ def _own_presence(g: AnimationGroup, base=AnimationGroup) -> frozenset:
 
 def _authored_visible(node: Node):
     """The `visible` an author gave the node (a number or an expression), unset as 1."""
+    if node.waits:
+        return 1.0
     v = node.base("visible")
     from palladion import expr as X
 

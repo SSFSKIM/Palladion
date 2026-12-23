@@ -53,6 +53,7 @@ from palladion.core.nodes import Morph, _Path2D
 
 from . import in_frame
 from . import manim_math as mm
+from .effects import EffectsMixin
 from .membership import linked
 from .placement import Placement
 from . import stepping as _stepping
@@ -63,7 +64,7 @@ _IN_CALL = False  # this module's hint that a stepped bake's call is active (`st
 _stepping.register(globals())
 
 
-class Mobject(Placement, StyleMixin):
+class Mobject(Placement, StyleMixin, EffectsMixin):
     """A handle standing for one node; `Mobject(node)` wraps a core node.
 
     A wrapped node's geometry is the build's: Python edits its transform (a shift
@@ -145,7 +146,7 @@ class Mobject(Placement, StyleMixin):
             call.refuse_edit(self, "visible")
         guard_family(self)  # a base edit: refused once the timeline has taken the family, before it changes
         if self.node is not None:
-            self.node.visible = base
+            self.node.visible, self.node.waits = base, False
         for m in self._submobjects if self.node is None else ():
             m.visible = value
         self._visible = value
