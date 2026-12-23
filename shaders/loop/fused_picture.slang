@@ -12,12 +12,22 @@
 // the colour rounded to halves, in RGB; its alpha says what the colour is, 1 radiance and 0 display-linear, as the
 // background that the target is cleared to. The resolve stores nothing else of a pixel: the first sample of four that
 // are equal, or all four for the edge's own shares below. So the bytes are the same.
+//
+// With FUSED_SHADED as well (shaders/view3d/shaded_bytes.slang, shaded_planes.slang) the raster holds triangle numbers,
+// `samples` is a Shaded, and the four colours are shaded here, as the view's own resolve shades them (shade.slang).
 #include "views.slang"
 #include "../regions/compose_step.slang"
 #include "output_codes.slang"
 #ifdef FUSED_RASTER
 #include "../common/palladion/msaa.slang"
+#ifdef FUSED_SHADED
+#include "scene_types.slang"
+#define SHADED ((Shaded*)g.samples)
+#include "shade.slang"
+typedef Texture2DMS<uint> Backdrop;
+#else
 typedef Texture2DMS<float4> Backdrop;
+#endif
 #else
 typedef Texture2D<float4> Backdrop;
 #endif
@@ -38,7 +48,13 @@ VideoRows videoRows(float zero = 128.0) {
 float3 rasterStep(uint2 xy, uint4 overlay) {
     const OverlayRec ov = unpackOverlay(overlay);
     float4 c[4];
+#ifdef FUSED_SHADED
+    uint id[4];
+    [ForceUnroll] for (uint j = 0; j < 4; ++j) id[j] = loadMS(g.ow, int2(xy), int(j));
+    sampleColours(id, int2(xy), SHADED->step[0].background.rgb, c);
+#else
     [ForceUnroll] for (uint j = 0; j < 4; ++j) c[j] = loadMS(g.ow, int2(xy), int(j));
+#endif
     const bool same = all(c[1] == c[0]) && all(c[2] == c[0]) && all(c[3] == c[0]);
     const float4 q = same ? float4(1, 0, 0, 0) : sampleShares(ov);
     float4 ow = float4(0);
@@ -52,18 +68,52 @@ float3 rasterStep(uint2 xy, uint4 overlay) {
 }
 #endif
 
-struct Composed : IPicture {
-    float3 linearAt(uint2 xy) {
-        uint4 overlay = uint4(0u);
-        if ((g.flags & HAS_OVERLAY) != 0u) overlay = overlayRecord(g.overlay, g.overlayTiles, xy, low(g.extent));
+float3 composedAt(uint2 xy) {
+    uint4 overlay = uint4(0u);
+    if ((g.flags & HAS_OVERLAY) != 0u) overlay = overlayRecord(g.overlay, g.overlayTiles, xy, low(g.extent));
 #ifdef FUSED_RASTER
-        return rasterStep(xy, overlay);
+    return rasterStep(xy, overlay);
 #else
-        const View view = { g.samples, g.records, g.flags & HAS_VIEW, g.ow, g.s, g.edge };
-        return oneStep(view, xy, overlay);
+    const View view = { g.samples, g.records, g.flags & HAS_VIEW, g.ow, g.s, g.edge };
+    return oneStep(view, xy, overlay);
 #endif
-    }
+}
+struct Composed : IPicture {
+    float3 linearAt(uint2 xy) { return composedAt(xy); }
+    float3 valueAt(uint2 xy) { return finalValue(composedAt(xy)); }
+    float3 encodedAt(uint2 xy) { return encodedValue(composedAt(xy)); }
 };
+#ifdef FUSED_SHADED
+// Shading waits for memory again and again, and its cost differs from pixel to pixel: a thread for each pixel of a square
+// does it, where a thread for each block of the output would shade the block's texels one after another. The group keeps
+// what the conversion takes of the picture, valueAt for 8 bits or encodedAt for 10, and then packs the blocks.
+// SQUARE is in px, fused_outputs.h's kShadedSquare. In squares of 8, which are four times as many groups with memory to
+// share and a barrier, a kernel that shades nothing took 1.03 ms of an L4 for a 4K picture, and so 0.67.
+static const uint SQUARE = 16u;
+groupshared float3 groupPicture[SQUARE * SQUARE];
+struct ShadedPicture : IPicture {
+    uint2 origin;
+    float3 kept(uint2 xy) {
+        const uint2 at = xy - origin;
+        return groupPicture[SQUARE * at.y + at.x];
+    }
+    float3 linearAt(uint2 xy) { return float3(0); }  // no conversion by blocks asks for it
+    float3 valueAt(uint2 xy) { return kept(xy); }
+    float3 encodedAt(uint2 xy) { return kept(xy); }
+};
+// The square of a group, counted from the chunk's first row; `at` is the thread's place in it. No output reads past the
+// picture's own last column and row.
+ShadedPicture shadedSquare<let TEN : bool>(uint2 group, uint2 at) {
+    const uint2 origin = uint2(SQUARE * group.x, 2u * low(g.chunk) + SQUARE * group.y), xy = origin + at;
+    if (all(xy < source()) && xy.y < 2u * (low(g.chunk) + high(g.chunk))) {
+        const float3 lin = composedAt(xy);
+        groupPicture[SQUARE * at.y + at.x] = TEN ? encodedValue(lin) : finalValue(lin);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    const ShadedPicture picture = { origin };
+    return picture;
+}
+#endif
 
 // Whether the texels of xy's tile of the overlay have one value, `linear`, as far as is known without reading them: the
 // background alone, or under a flat tile. Nothing is seen through the view transform then, so this is oneStep without it.

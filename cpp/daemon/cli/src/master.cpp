@@ -1,7 +1,6 @@
 #include "master.h"
 
 #include <algorithm>
-#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <cmath>
@@ -18,7 +17,6 @@
 #include <optional>
 #include <random>
 #include <sstream>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -32,6 +30,7 @@
 #include "palladion/ir/container.h"
 #include "palladion/ir/keys.h"
 #include "palladion/media/assembly.h"
+#include "palladion/media/sound_work.h"
 #include "palladion/media/store.h"
 
 namespace palladion::daemon::cli {
@@ -427,37 +426,31 @@ std::optional<std::vector<media::Stem>> decoded(const Plan& plan, const media::E
   for (std::size_t i = 0; i < stems.size(); ++i) users[plan.digests[i]].push_back(i);
   const std::vector<std::pair<std::string, std::vector<std::size_t>>> files(users.begin(), users.end());
   std::vector<std::string> wrong(files.size());
-  std::atomic<std::size_t> next{0};
-  std::vector<std::thread> threads;
-  for (std::size_t t = std::min<std::size_t>({8, files.size(), std::max(1u, std::thread::hardware_concurrency())}); t-- > 0;)
-    threads.emplace_back([&] {
-      for (std::size_t i; (i = next++) < files.size();) {
-        const auto& [digest, of] = files[i];
-        const std::string key = "decoded1-" + digest;
-        std::optional<media::Entry> e = store ? mine.link(*store, key, nullptr) : std::nullopt;
-        if (e && !media::EntryDir::intact(*e)) {
-          mine.remove(key);
-          store->remove(key);
-          e.reset();
-        }
-        if (!e) {
-          const media::Stem& s = stems[of[0]];
-          std::string why;
-          const auto bytes = ir::read_file(s.file, why);
-          if (!bytes || hex_of(curve::sha256(*bytes)) != digest) {
-            wrong[i] = s.name + ": " + s.file + " does not hold the sound it is named for";
-            continue;
-          }
-          // One that cannot be decoded is the mix's to refuse, by its name.
-          std::optional<media::EntryDir::Staged> staged = mine.stage(nullptr);
-          if (!staged || !media::decodeSound(s.file, (staged->path() / "sound.wav").string(), nullptr)) continue;
-          if (!(e = mine.publish(std::move(*staged), key, "sound.wav", {}, nullptr))) continue;
-          if (store) store->link(mine, key, nullptr);
-        }
-        for (const std::size_t k : of) stems[k].file = e->file.string();
+  media::soundWork(files.size(), 8, [&](std::size_t i) {
+    const auto& [digest, of] = files[i];
+    const std::string key = "decoded1-" + digest;
+    std::optional<media::Entry> e = store ? mine.link(*store, key, nullptr) : std::nullopt;
+    if (e && !media::EntryDir::intact(*e)) {
+      mine.remove(key);
+      store->remove(key);
+      e.reset();
+    }
+    if (!e) {
+      const media::Stem& s = stems[of[0]];
+      std::string why;
+      const auto bytes = ir::read_file(s.file, why);
+      if (!bytes || hex_of(curve::sha256(*bytes)) != digest) {
+        wrong[i] = s.name + ": " + s.file + " does not hold the sound it is named for";
+        return;
       }
-    });
-  for (std::thread& t : threads) t.join();
+      // One that cannot be decoded is the mix's to refuse, by its name.
+      std::optional<media::EntryDir::Staged> staged = mine.stage(nullptr);
+      if (!staged || !media::decodeSound(s.file, (staged->path() / "sound.wav").string(), nullptr)) return;
+      if (!(e = mine.publish(std::move(*staged), key, "sound.wav", {}, nullptr))) return;
+      if (store) store->link(mine, key, nullptr);
+    }
+    for (const std::size_t k : of) stems[k].file = e->file.string();
+  });
   for (std::string& w : wrong)
     if (!w.empty()) return *error = std::move(w), std::nullopt;
   return stems;
@@ -604,7 +597,15 @@ bool master(Client& client, const MasterOptions& o) {
     mixed = std::async(std::launch::async,
                        [&] { return make_sound(*plan, o, mine, o.cache ? &sounds : nullptr, &track, &sound_error); });
 
+  // While half the film or more is drawn, the picture is what is waited for, and the sound keeps out of its way. After an
+  // edit to a shot it is the sound.
+  struct Wide {
+    ~Wide() { media::soundThreads(0); }
+  } const wide;
   PictureOptions po;
+  po.drawing = [&](std::int64_t frames) {
+    media::soundThreads(std::uint64_t(frames) * 2 >= plan->frames && frames ? media::soundThreadsBesideAPicture() : 0);
+  };
   po.preset = o.preset, po.look = o.look, po.sink = o.sink, po.width = o.width, po.height = o.height;
   po.shutter_angle = o.shutter_angle, po.shutter_steps = o.shutter_steps, po.bits = o.bits;
   po.cache = o.cache, po.cache_write = o.cache_write;
