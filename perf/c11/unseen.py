@@ -29,6 +29,10 @@ from .panel import masters
 
 SETS = Path(__file__).with_name("unseen")
 WHOLE = ("1920x1080",)  # where the whole command is timed too, and the 8-bit video
+# The below-package spec's aims by subject, seconds for 18,000 frames at 1080p, and the library's shots on the forty-seventh as it
+# states them, with the pictures among those frames that are different (it gives them for these two).
+AIMS = {"mathematics": dict(aim=6, library="7.5", different=10500), "science": dict(aim=10, library="10.3", different=13900),
+        "3D with light": dict(aim="60 and 90", library="16 to 31, without light"), "illustrated film": dict(aim=30, library="28")}
 
 SPACE = dict(
     mathematics=("a Möbius strip made from a rectangle", "the cone and the sections planes cut from it", "stereographic projection of a globe",
@@ -164,7 +168,9 @@ def pictures(directory, jobs):
                               for m in quality.moments(f"{name}/{i}", end-first)]
     with ProcessPoolExecutor(jobs) as pool:
         done = list(zip((n for n, _ in tasks), pool.map(against, [t for _, t in tasks])))
-    rows = [dict(shot=n, rows=[r for m, r in done if m == n]) for n in record["shots"]]
+    size = min(record["sizes"])
+    rows = [dict(shot=n, rows=[r for m, r in done if m == n],
+                 package_bytes=sum(p.stat().st_size for p in (directory/size/n/"written").rglob("*") if p.is_file())) for n in record["shots"]]
     (directory/"pictures.json").write_text(json.dumps(rows, sort_keys=True) + "\n")
 
 
@@ -207,13 +213,31 @@ def pack(which, directories):
     (SETS/which/"reading.json").write_text(json.dumps(record, indent=1) + "\n")
     seen = [json.loads((d/"pictures.json").read_text()) for d in directories if (d/"pictures.json").exists()]
     if seen:
-        rows = [dict(shot=n, rows=[r for part in seen for s in part if s["shot"] == n for r in s["rows"]]) for n in record["shots"]]
+        rows = [dict(shot=n, rows=[r for part in seen for s in part if s["shot"] == n for r in s["rows"]],
+                     package_bytes=max(s["package_bytes"] for part in seen for s in part if s["shot"] == n)) for n in record["shots"]]
         (SETS/which/"pictures.json").write_text(json.dumps(rows, sort_keys=True, separators=(",", ":")) + "\n")
 
 
 def five_minutes(row):
     """Seconds for 18,000 frames at the shot's own rate, or None without a video."""
     return 18000*mean(m["seconds"] for m in row["masters"])/row["masters"][0]["frames"] if len(row.get("masters", ())) == 2 else None
+
+
+def families(record):
+    """The page's first table: each family beside its aim and the library."""
+    small, large = (score(record, s) for s in ("1920x1080", "3840x2160"))
+    out = ["| Seconds for five minutes | Aim | The library | **Unseen** | 4K | for 1,000 different pictures: the library | unseen |", "|---|---:|---:|---:|---:|---:|---:|"]
+    for family, about in AIMS.items():
+        s = small[family]
+        thousand = f"{float(about['library'])*1000/about['different']:.2f}" if "different" in about else "–"
+        out.append(f"| {family} | {about['aim']} | {about['library']} | **{s['seconds']:.1f}** | {large[family]['seconds']:.0f} | {thousand} | {s['seconds']/18/s['distinct']:.2f} |")
+    return out
+
+
+def held(record, family):
+    """What a family's unseen shots would take at 1080p with as many repeated pictures as the library's, if a repeated one cost nothing."""
+    s = score(record, "1920x1080")[family]
+    return s["seconds"]*AIMS[family]["different"]/18000/s["distinct"]
 
 
 def table(record):
@@ -261,5 +285,7 @@ if __name__ == "__main__":
         pack(args.set, args.directories)
     else:
         record, seen = json.loads((args.directory/"reading.json").read_text()), args.directory/"pictures.json"
+        if len(record["sizes"]) == 2:
+            print(*families(record), "", *table(record), sep="\n")
         print(json.dumps({size: dict(speed=score(record, size), **(dict(pictures=accuracy(record, json.loads(seen.read_text()), size)) if seen.exists() else {}))
                           for size in record["sizes"]}, indent=1))
