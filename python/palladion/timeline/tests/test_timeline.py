@@ -249,7 +249,7 @@ def test_the_fixture_scene_builds_with_its_cues_as_constants(pld_ir) -> None:
     ax = Axes(x_range=(0, 2, 0.5), y_range=(0, 4, 1), x_length=6, y_length=4, key="axes")
     traced = ax.plot(lambda x: x * x, key="traced")
     sampled = ax.plot(lambda x: math.sqrt(x), key="sampled")
-    surface = ParametricSurface(lambda u, v: (u, v, X.sin(u) * X.cos(v)), key="surface")
+    surface = ParametricSurface(lambda u, v: (u, v, X.sin(u) * X.cos(v)), color_range=(-1, 1), key="surface")
     card = InWorld(Text("in the world", key="card_text"), key="card")
     grid = Grid(Flex(Text("a"), Text("b"), gap=0.25, key="row"), columns=2, key="grid")
     s.add(ax, traced, sampled, surface, card, grid)

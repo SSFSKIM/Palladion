@@ -258,7 +258,8 @@ TEST(GlyphTrim, APackageWithNoTrimKeepsItsBytesAndKeys) {
   // trim, digested; the snapshots' digest is trunk 7ec39866's, recorded on the CPU build machine
   // (the bytes and keys together were trunk ab7a6eca's, before glyph trim, until the keys moved).
   // Arithmetic only (no transcendental op): the same on every IEEE host. A change that means to
-  // move these bytes records the new digest it prints.
+  // move these bytes records the new digest it prints. Schema 41 moved both once: a frame without light
+  // holds no environment, and the view holds its look.
   auto b = untrimmed();
   ASSERT_TRUE(b);
   auto e = evaluator(*b);
@@ -280,8 +281,8 @@ TEST(GlyphTrim, APackageWithNoTrimKeepsItsBytesAndKeys) {
   std::printf("no-trim digests: snapshots %s, keys %s (package %s, schema version %u)\n", digest.c_str(),
               key_digest.c_str(), ir::blake3(b->file).hex().c_str(),
               b->container->package()->schema_version());
-  EXPECT_EQ(digest, "e6275808dc37618ab4fb764690c89c6cfcc975f8608c3d18aa6c9ab8ee3c9dc6");
-  EXPECT_EQ(key_digest, "d76d34f940066341a159f061be7b8ae26de6420ccd708d4291f0bcab6f38e287");
+  EXPECT_EQ(digest, "1a8fa03a810f49f6c83f28fa4cbb71913a556b9574e4a6a17086c9a1e5877ad2");
+  EXPECT_EQ(key_digest, "3d5b0236cd5ba48dae52a2a0ea7a5995631eaaaab3f48cdd10275f584dbe3426");
 }
 
 TEST(GlyphTrim, OnlyAResourceWhoseRouteCanSwitchIsACandidate) {

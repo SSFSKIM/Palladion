@@ -56,7 +56,7 @@ void register_key_contract(std::string_view suite, KeyFn key);
 /// per-step vector at two entries that differ in more than one bit, built by hand with no
 /// package and no evaluator. Without the two fields of a frame that blends, which has no 3D:
 /// those are the next one's.
-std::vector<std::uint8_t> rich_snapshot();
+std::vector<std::uint8_t> rich_snapshot(bool usual_light = false);
 /// A valid snapshot of one step without 3D: two draws, the second blending, over the step's base.
 std::vector<std::uint8_t> blended_snapshot();
 
@@ -76,6 +76,10 @@ void stored_bytes(const reflection::Object& type, const flatbuffers::Table& tabl
 
 /// Every field of every table and struct type a FrameSnapshot can hold, by the binary schema.
 std::set<std::string> reachable_fields();
+
+/// Whether `field` is a lamp's kind or the steps of a light: a number changed there may name what is not there, which
+/// the bridge refuses.
+bool names_a_light(const std::string& field);
 
 /// Whether `field` ("palladion.schema.Draw2D.entity") carries `non_semantic`.
 bool non_semantic(const std::string& field);

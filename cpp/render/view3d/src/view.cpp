@@ -366,7 +366,7 @@ bool opaque_fits(const FitContext& c) {
 // Why the view's node is not the one that this frame's data was prepared for, or "".
 std::string mismatch(const SizeContext& c, const FrameData& f) {
   const auto& p = c.nodes.front()->params;
-  if (p[0].hash == f.source->view->hash && p[1].hash == f.source->scene3->hash && p[2].u < f.view3d.steps3d &&
+  if (p[0].hash == f.source->view->hash && p[1].hash == f.source->scene3->hash && p[2].u < f.view3d.steps.size() &&
       f.width == c.width && f.height == c.height)
     return c.nodes.front()->inputs.at(kSurfacePort).size() == f.view3d.surfaces.size()
                ? "" : "the view's list of surfaces does not match the prepared description";
@@ -828,6 +828,12 @@ void upload(const CpuContext& c) {
   upload(c.frame, c.nodes.front()->params[2].u, {f.width, f.height, 0}, c.stream[0], c.stream[1]);
 }
 
+void light_at(const void* context, U light, std::span<std::byte> uniforms) {
+  const StepUniforms& from = frame(context).view3d.steps[light];
+  std::memcpy(uniforms.data() + offsetof(StepUniforms, env), from.env, sizeof from.env);
+  std::memcpy(uniforms.data() + offsetof(StepUniforms, lightDir), from.lightDir, sizeof from.lightDir + sizeof from.lightE);
+}
+
 void upload(const void* context, U k, const Target& t, std::span<std::byte> uniforms, std::span<std::byte> to) {
   const auto& f = frame(context);
   const auto& v = f.view3d;
@@ -842,7 +848,8 @@ void upload(const void* context, U k, const Target& t, std::span<std::byte> unif
     step.size[0] = t.width, step.size[1] = t.height;
     std::memcpy(uniforms.data(), &step, sizeof step);
     // A card's depth plane and its glyphs' maps are of pixels, from an anchor that moves with the frame (card.h).
-    for (std::size_t i = v.draw_count; i < v.record_count; ++i) {
+    const std::size_t maps = v.draw_count + f.source->scene3->cards.size() + v.glyphs.size();  // after them, colours by value
+    for (std::size_t i = v.draw_count; i < maps; ++i) {
       constexpr std::size_t kAnchor = offsetof(DrawRecord, mvp) + 10 * sizeof(float);
       U anchor;
       std::memcpy(&anchor, to.data() + i * sizeof(DrawRecord) + kAnchor, sizeof anchor);
