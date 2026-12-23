@@ -114,9 +114,10 @@ struct World {
     EXPECT_TRUE(pipelines) << e;
   }
   // "preview" at the extent, with `dispatch_ns` when given (0: the class's default).
-  std::optional<graph::ResolvedPreset> preset(U width, U height, std::uint64_t dispatch_ns = 0, U steps = 1) const {
+  std::optional<graph::ResolvedPreset> preset(U width, U height, std::uint64_t dispatch_ns = 0, U steps = 1, bool timed = false) const {
     std::vector<std::pair<std::string, std::uint64_t>> tuning;
     if (dispatch_ns) tuning.push_back({"dispatch_ns", dispatch_ns});
+    if (timed) tuning.push_back({"timed", 1});
     std::string e;
     auto p = graph::test::preset_for(r, cls, tuning, steps, width, height, &e);
     EXPECT_TRUE(p) << e;
@@ -531,11 +532,13 @@ TEST(OutputKinds, CostMatchesWhatThePassDispatches) {
 // ---- The surface binding and its HandOff ------------------------------------------------------------------------
 
 TEST(OutputKinds, SurfaceIsBoundAndHandedOff) {
-  for (gpu::DeviceClass cls : kClasses) {
+  for (const auto& [cls, timed] : {std::pair{kClasses[0], false}, {kClasses[1], false}, {kClasses[0], true}, {kClasses[1], true}}) {
+    SCOPED_TRACE(std::string(gpu::className(cls)) + (timed ? " timed" : ""));
     World w(cls);
-    auto p = w.preset(65, 33);
+    auto p = w.preset(65, 33, 0, 1, timed);
     ASSERT_TRUE(p);
-    const Planned pl = plan_of(w, *p, {OutputKind::Surface, OutputKind::Rgba8}, 65, 33);
+    // A timed frame is taken node by node, and here in an order that puts the other output last.
+    const Planned pl = plan_of(w, *p, timed ? std::set{OutputKind::Surface} : std::set{OutputKind::Surface, OutputKind::Rgba8}, 65, 33);
     ASSERT_TRUE(pl.plan) << pl.error;
     graph::LocalResolver resolver(w.td->device(), w.td->device().derivedBudget());
     resolver.policy = [](const graph::ProductRequest&) { return graph::Answer::Keep; };

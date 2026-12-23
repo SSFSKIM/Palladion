@@ -15,9 +15,13 @@ uint2 cellMix(uint2 v) {
     v.y += v.x * 1664525u;
     return v ^ (v >> 16);
 }
-uint2 cellPart(uint2 block, uint3 words) { return cellMix(cellMix(cellMix(block) ^ words.xy) ^ uint2(words.z, 0u)); }
+// One round more after the last word: parts are added, and after a single round a small change of that word makes one of
+// few differences, which another block's could cancel.
+uint2 cellPart(uint2 block, uint3 words) {
+    return cellMix(cellMix(cellMix(cellMix(block) ^ words.xy) ^ uint2(words.z, 0u)));
+}
 uint2 cellPart10(uint2 block, uint2 words[3]) {
-    return cellMix(cellMix(cellMix(cellMix(block) ^ words[0]) ^ words[1]) ^ words[2]);
+    return cellMix(cellMix(cellMix(cellMix(cellMix(block) ^ words[0]) ^ words[1]) ^ words[2]));
 }
 
 // Called by every thread of the group, those past the picture with a part of 0. `cells`: null where nobody reads them.
