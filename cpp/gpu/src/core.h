@@ -180,6 +180,7 @@ struct ReclaimStats {
     uint64_t keptImages = 0;                              // images kept placed in idle or lent chunks
     uint64_t stagingBytes = 0, stagingIdleBytes = 0;      // the staging pool: held, and held by no copy
     uint64_t stagingMade = 0, stagingReused = 0;
+    uint64_t yieldedToSubmits = 0;                        // waits of a free for submits to go first
     uint32_t framesInFlight = 0;
     // What the last step read of the system's budget (BackendImpl::memoryBudget), and its heap's size; 0: it was not told.
     uint64_t systemBudget = 0, systemUsed = 0, systemHeap = 0;
@@ -1239,7 +1240,7 @@ public:
     // PassRefused: a pass's open refused for memory by the driver, its refusal not yet recorded under the lock.
     enum class ParkPoint : uint8_t {
         Submission, Growth, Delivery, PipelineCreate, Finished, Commit, Pin, Create, Made, Freed, Driven, Claimed,
-        Reserved, Exiting, PassRefused,
+        Reserved, Exiting, PassRefused, Freeing,
     };
     virtual void armPark(ParkPoint) = 0;
     virtual bool waitParked(ParkPoint, uint32_t ms) = 0;  // a thread is held there

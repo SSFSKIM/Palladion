@@ -848,8 +848,8 @@ struct SurfaceAnswer {
 //    budgets are charged, so a root's never exceed what its limit leaves of it: a charge, a credit or a lowered
 //    limit that puts them past it sends the longest kept to their free at once, on no thread but the reclaim step's,
 //    and no request is refused or waits for it (the device holds more than the limit until that step, by what was
-//    sent). Idle staging is no budget's: it is held to 16 MiB, or to twice its largest buffer, so that a loop's
-//    uploads find theirs again however full the resident budget is. And what was kept for
+//    sent). Idle staging is no budget's: with what copies hold it stays within the most they held at once lately, or
+//    within 16 MiB, so that a loop's uploads find theirs again however full the resident budget is. And what was kept for
 //    DeviceOptions::reclaimKeptMs without being reused goes at the next step; an idle device's time does not count,
 //    so a pause ages nothing. A root with no limit is bounded by the age alone.
 //  - the system short of memory, other programs' use included, where the backend hears it (Metal: the system's memory
@@ -858,6 +858,9 @@ struct SurfaceAnswer {
 //    most DeviceOptions::reclaimWarnedIdleMs. At its critical level all idle memory is freed as for a device
 //    refusal, by the first reclaim step after the level arrives (none, if the level has gone by then), and while it
 //    lasts the time is at most 250 ms and no floor is kept.
+// The driver takes one free or submit at a time, so the frees are made one by one, and a submit that is waiting or under
+// way goes before the next: it waits behind one of them at most. What goes for its age alone also waits for a moment
+// with no submit, a few times.
 // Until one of them comes, a device keeps all of it, each pool within its root's limit. A device with no reclaim
 // thread is trimmed for time only by a call its owner makes after the time has passed.
 // A refusal frees nothing on the refused thread, but for the batch it schedules (Room): the reclaim step frees, each

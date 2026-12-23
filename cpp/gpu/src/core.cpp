@@ -131,6 +131,50 @@ std::unique_lock<SubmitMutex> submitters(SubmitMutex& m) {
     return std::unique_lock<SubmitMutex>(m, std::adopt_lock);
 }
 
+// Submits and frees at the driver, which takes one of them at a time (on an L4 a submit beside a 128 MB free took as long
+// as the free, 1.8 ms against 23 us). Between two frees every submit that is waiting or under way goes first, so a submit
+// waits behind one free at most. A submit costs two increments here.
+struct SubmitGate {
+    std::atomic<uint64_t> entered{0}, left{0}, yields{0};
+    std::atomic<uint32_t> waiting{0};
+    std::mutex m;
+    std::condition_variable cv;
+
+    // A submit, from before it asks for the submitters' lock until it has let it go.
+    class In {
+    public:
+        explicit In(SubmitGate& g) : g_(&g) { ++g.entered; }
+        ~In() { leave(); }
+        In(const In&) = delete;
+        In& operator=(const In&) = delete;
+        void leave() {
+            SubmitGate* g = std::exchange(g_, nullptr);
+            if (!g) return;
+            ++g->left;
+            if (!g->waiting) return;
+            { std::lock_guard<std::mutex> l(g->m); }  // a waiter is in its wait, or sees `left`
+            g->cv.notify_all();
+        }
+
+    private:
+        SubmitGate* g_;
+    };
+    // Before a free: until the submits that are in now have left. `quiet` (a free nothing waits for): until none is, for a
+    // few rounds of them.
+    void yield(bool quiet) {
+        for (int round = quiet ? 8 : 1; round; --round) {
+            const uint64_t until = entered;
+            if (left >= until) return;
+            ++yields, ++waiting;
+            {
+                std::unique_lock<std::mutex> l(m);
+                cv.wait(l, [&] { return left >= until; });
+            }
+            --waiting;
+        }
+    }
+};
+
 // A lock as the device's entry points take it: uncontended, one try; else the wait is timed and counted by the
 // waiting thread's role (Instruments::lockWaits).
 template <class M>
@@ -904,9 +948,13 @@ public:
     void push(const Allocation& a, BudgetImpl* root, Time since);
     bool take(MemKind k, uint64_t bytes, Allocation& out);
     const Entry* oldest() const { return byAge_.empty() ? nullptr : &byAge_.front(); }
-    // Takes out the oldest of a root's (none: of the staging).
+    // Takes out the oldest; or the oldest of a root's (none: of the staging).
+    Allocation takeOldest() {
+        const Allocation a = byAge_.front().alloc;
+        remove(byAge_.begin());
+        return a;
+    }
     bool takeOldest(const BudgetImpl* root, Allocation& out);
-    uint64_t largest(MemKind k) const;  // the size of the largest kept of a kind; 0: none
     // Takes out each entry `goes(alloc, since)` says, the most recently kept asked first.
     template <class F>
     void takeOut(F&& goes, std::vector<Allocation>& out) {
@@ -1201,13 +1249,6 @@ bool KeptMemory::take(MemKind k, uint64_t bytes, Allocation& out) {
     out = it->alloc;
     remove(it);
     return true;
-}
-
-uint64_t KeptMemory::largest(MemKind k) const {
-    for (auto it = bySize_.lower_bound({int(k) + 1, 0}); it != bySize_.begin();)
-        if (--it; it->first.first != int(k)) break;
-        else if (!it->second.empty()) return it->first.second;
-    return 0;
 }
 
 bool KeptMemory::takeOldest(const BudgetImpl* root, Allocation& out) {
@@ -2330,6 +2371,7 @@ public:
         BudgetImpl* pool = nullptr;  // a frame pool's chunk: its root, whose pool counts the chunk until it is freed
         bool staging = false;        // an idle staging buffer: counted in stagingHeld_ until it is freed
         bool kept = false;     // a kept range (KeptMemory) sent to its free (Reclaimed::keptBytes)
+        bool aged = false;     // for its age alone: nothing waits for its free
         bool pressed = false;  // a pool's chunk sent to its free for an unserved need (Reclaimed::pressure)
         // Set by freeNow: its memory's release completed in this step on the calling thread (Reclaimed::freed). A
         // free asked again that the backend had released on another thread (a parked removal, released as its
@@ -2751,10 +2793,11 @@ public:
     // Pool chunks put on the retire list since the reclaim step last took it: the reclaim thread runs a step for them.
     bool poolRetired_ = false;
     // Staging memory (the staging pool): taken at Device::stage on the caller's thread, returned at the copy's
-    // completion; idle staging is no budget's: giveStaging bounds it, and it ages as kept ranges do.
+    // completion; idle staging is no budget's: boundStaging bounds it, and it ages as kept ranges do.
     static uint64_t stagingClass(uint64_t bytes);
     bool takeStaging(uint64_t size, Allocation& out);  // from the pool (under the lock)
     void giveStaging(const Allocation& a);
+    void boundStaging();
     // Kept images (frame-local textures stay placed): by the chunk they sit in (0: a memoryless one), then by place and
     // description. A kept image is undefined at its next use (BackendImpl::reuseTexture).
     struct KeptImage {
@@ -3035,6 +3078,7 @@ public:
     // The backend's queue submission of `rec`, outside the device's lock, with submitM_ held (NX3).
     void handToBackend(const std::shared_ptr<SubmissionRec>& rec);
     SubmitMutex submitM_;  // submitters only: serials reach the backend in order; never held by a recording thread
+    SubmitGate submits_;  // what lets them past the frees
 
     // Recursive: an object's destructor takes it, and the last reference to an object may be dropped by a call that
     // already holds it.
@@ -3071,7 +3115,7 @@ public:
         std::atomic<bool> armed{false};
         bool parked = false;
     };
-    Park parks_[size_t(ParkPoint::PassRefused) + 1];  // by ParkPoint
+    Park parks_[size_t(ParkPoint::Freeing) + 1];  // by ParkPoint
     // The reclaim step's state (under the lock).
     std::vector<Retired> retired_;
     Serial heldNext_ = 0;  // the smallest `after` of what the backend held (0: none): its delivery wakes the reclaim step
@@ -3081,6 +3125,9 @@ public:
     std::condition_variable_any freesEnded_;  // none is in progress any more: an owner's reclaim waits for it
     KeptMemory kept_;  // idle staging and kept resident ranges
     uint64_t stagingHeld_ = 0, stagingIdle_ = 0, stagingMade_ = 0, stagingReused_ = 0;
+    // Staging with a copy, written or in flight; its most at once since stagingPeakSince_, and in the time before that.
+    uint64_t stagingUsed_ = 0, stagingPeak_ = 0, stagingPeakBefore_ = 0;
+    KeptMemory::Time stagingPeakSince_{};
     std::unordered_map<uint64_t, std::vector<KeptImage>> keptImages_;
     uint64_t keptCount_ = 0;
     uint32_t framesInFlight_ = 0;
@@ -4496,6 +4543,7 @@ bool StagedImpl::commit() {
         // At once, on the transfer queue: a submission of its own, made here.
         std::shared_ptr<SubmissionRec> rec;
         Deferred d;
+        SubmitGate::In in(dev_->submits_);
         std::unique_lock<SubmitMutex> order = submitters(dev_->submitM_);
         bool gone = false;
         {
@@ -4515,6 +4563,7 @@ bool StagedImpl::commit() {
         }
         if (!gone) dev_->handToBackend(rec);
         order.unlock();
+        in.leave();
         runAll(d);
         return !gone;
     }
@@ -6108,24 +6157,34 @@ uint64_t DeviceImpl::stagingClass(uint64_t bytes) {
 
 bool DeviceImpl::takeStaging(uint64_t size, Allocation& out) {
     if (!kept_.take(MemKind::Staging, size, out)) return false;
-    stagingIdle_ -= size;
+    stagingIdle_ -= size, stagingUsed_ += size;
     ++stagingReused_;
+    boundStaging();
     return true;
 }
 
 void DeviceImpl::giveStaging(const Allocation& a) {
     if (!a.id) return;
     kept_.push(a, nullptr, activeNow());
-    stagingIdle_ += a.bytes;
-    // Its bound: twice the largest of it, so that a loop's uploads of any size find theirs again beside a second in
-    // flight, and small ones of many sizes the floor a trim leaves.
-    const uint64_t bound = std::max(framepool::kFloorBytes, satAdd(kept_.largest(MemKind::Staging), kept_.largest(MemKind::Staging)));
-    if (stagingIdle_ > bound) {
-        for (Allocation old; stagingIdle_ > bound && kept_.takeOldest(nullptr, old);) retireKept(old, false, retired_);
-        dueHeld_ = true;
-        reclaimCv_.notify_all();
-    }
+    stagingIdle_ += a.bytes, stagingUsed_ -= a.bytes;
+    boundStaging();
     if (idleLocked() || kept_.size() == 1) reclaimCv_.notify_all();  // its trim, or its age, is the thread's to wait for
+}
+
+// Under the lock, as staging is taken, made or given back: all of it stays within the most that copies had at once
+// lately, which is what a steady loop comes back to however many frames it has in flight, or within the floor of a trim.
+// The longest idle goes.
+void DeviceImpl::boundStaging() {
+    if (const KeptMemory::Time now = activeNow(); now - stagingPeakSince_ >= keptFor()) {
+        stagingPeakBefore_ = now - stagingPeakSince_ < 2 * keptFor() ? stagingPeak_ : 0;
+        stagingPeak_ = 0, stagingPeakSince_ = now;
+    }
+    stagingPeak_ = std::max(stagingPeak_, stagingUsed_);
+    const uint64_t bound = std::max({framepool::kFloorBytes, stagingPeak_, stagingPeakBefore_});
+    if (stagingUsed_ + stagingIdle_ <= bound) return;
+    for (Allocation old; stagingUsed_ + stagingIdle_ > bound && kept_.takeOldest(nullptr, old);) retireKept(old, false, retired_);
+    dueHeld_ = true;
+    reclaimCv_.notify_all();
 }
 
 // ---- Retiring and the reclaim step ----------------------------------------------------------------------------------
@@ -6166,6 +6225,7 @@ std::vector<DeviceImpl::Retired> DeviceImpl::freeNow(const std::vector<Retired>&
     for (Retired& r : left) r.after = 0;  // asked again now: only this answer counts
     for (Retired& r : left)
         if (r.placed) {
+            submits_.yield(false);
             r.after = backend_->unplaceTexture(r.placed);
             if (!r.after) r.placed = 0;
         }
@@ -6175,6 +6235,8 @@ std::vector<DeviceImpl::Retired> DeviceImpl::freeNow(const std::vector<Retired>&
         Retired& r = left[i];
         if (!r.alloc.id) continue;
         const MemKind kind = r.alloc.kind;
+        submits_.yield(r.aged);
+        parkAt(ParkPoint::Freeing);  // testing: past the submits, its free not yet asked
         const uint64_t before = backend_->releasedHereSoFar();
         const Serial s = backend_->free(r.alloc);
         r.after = std::max(r.after, s);
@@ -6307,21 +6369,27 @@ Reclaimed DeviceImpl::reclaimStep() {
         // Idle staging and kept ranges: freed under the device's pressure, else trimmed to the floor with the pools (a
         // root's mark is no reason: they are no pool's, and freeing them lifts no bound); those the system's
         // budget counts go while the process is over it.
-        // And what was kept too long goes at every step.
-        const KeptMemory::Time old = activeNow() - keptFor();
-        if (const KeptMemory::Entry* e = kept_.oldest(); e && (pressure || trim || over || e->since <= old)) {
+        if (!kept_.empty() && (pressure || trim || over)) {
             uint64_t stays = 0;
             std::vector<Allocation> swept, rest;
             kept_.takeOut([&](const Allocation& a, KeptMemory::Time) { return pressure || counted(a.kind); }, swept);
             kept_.takeOut(
-                [&](const Allocation& a, KeptMemory::Time since) {
-                    const bool goes = since <= old || (trim && stays + a.bytes > floor);
+                [&](const Allocation& a, KeptMemory::Time) {
+                    const bool goes = trim && stays + a.bytes > floor;
                     if (!goes) stays += a.bytes;
                     return goes;
                 },
                 rest);
             for (const Allocation& a : swept) retireKept(a, true, todo), idleFreed += a.bytes;
             for (const Allocation& a : rest) retireKept(a, false, todo), idleFreed += a.bytes;
+        }
+        // What was kept too long goes at every step: one of them on the device's own thread, whose next step takes the
+        // next, so that a need that comes meanwhile is met first.
+        const KeptMemory::Time old = activeNow() - keptFor();
+        for (size_t n = tlReclaimThread ? 1 : kept_.size(); n && kept_.oldest() && kept_.oldest()->since <= old; --n) {
+            const Allocation a = kept_.takeOldest();
+            retireKept(a, false, todo), idleFreed += a.bytes;
+            todo.back().aged = true;
         }
         // A pressure step is one that starts a qualifying free (a batch's, a lowered limit's, the device's mark):
         // an entry asked again (Retired::after set) is an acknowledgement, another call's (gpu.h, Reclaimed).
@@ -6446,6 +6514,7 @@ ReclaimStats DeviceImpl::reclaimStats() const {
     st.retired = retired_.size(), st.keptImages = keptCount_;
     st.stagingBytes = stagingHeld_, st.stagingIdleBytes = stagingIdle_;
     st.stagingMade = stagingMade_, st.stagingReused = stagingReused_;
+    st.yieldedToSubmits = submits_.yields;
     st.framesInFlight = framesInFlight_;
     st.systemBudget = systemRead_.budget, st.systemUsed = systemRead_.used, st.systemHeap = systemRead_.heap;
     return st;
@@ -7471,6 +7540,7 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
     Deferred d;
     Serial serial = 0;
     std::shared_ptr<SubmissionRec> rec;
+    SubmitGate::In in(submits_);
     std::unique_lock<SubmitMutex> order = submitters(submitM_);
     {
         DeviceLockInto l(m_, d);  // what it defers runs after the submitters' lock goes
@@ -7726,6 +7796,7 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
     }
     if (rec) handToBackend(rec);
     order.unlock();
+    in.leave();
     runAll(d);
     if (serial && rec && opts_.sync == SyncMode::Oracle) {
         // Under Oracle submit waits for its submission's delivery, not only its end on the device: another deliverer
@@ -8296,7 +8367,8 @@ std::unique_ptr<Staged> DeviceImpl::stage(const std::shared_ptr<ResidentRange>& 
     if (ok) {
         a.kind = MemKind::Staging;
         s->alloc = a;
-        stagingHeld_ += size, ++stagingMade_;
+        stagingHeld_ += size, stagingUsed_ += size, ++stagingMade_;
+        boundStaging();
         leaveMaker(guard.entry, needplan::Exit::Published, 0);
         return s;
     }
@@ -8314,6 +8386,7 @@ Serial DeviceImpl::flushUploads() {
     std::shared_ptr<SubmissionRec> rec;
     Deferred d;
     {
+        SubmitGate::In in(submits_);
         std::unique_lock<SubmitMutex> order = submitters(submitM_);
         {
             DeviceLockInto l(m_, d);

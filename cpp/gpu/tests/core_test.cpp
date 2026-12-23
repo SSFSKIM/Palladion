@@ -12797,10 +12797,66 @@ TEST(Device, ALoopThatUploadsBesideAFullBudgetKeepsItsStagingBuffer) {
     for (uint64_t n = 6 * MiB; n > 1 * MiB && !HasFatalFailure(); n -= n / 7) upload(n);
     EXPECT_GT(detail::coreOf(f.d()).reclaimStats().stagingIdleBytes, 8 * MiB);
     EXPECT_LE(detail::coreOf(f.d()).reclaimStats().stagingIdleBytes, 16 * MiB);
-    // Larger ones find theirs again too: one idle, and one more.
+    // Larger ones find theirs again too.
     detail::resetInstruments();
     for (int i = 0; i < 4 && !HasFatalFailure(); ++i) upload(20 * MiB);
     EXPECT_EQ(detail::instruments().backendAllocs[size_t(detail::MemKind::Staging)], 1u);
+    // Eight frames in flight whose uploads end together: past the floor, and all of them come back to the next eight.
+    b.setLimit(256 * MiB);
+    detail::resetInstruments();
+    auto frame = f.admit(256);
+    for (int round = 0; round < 4; ++round) {
+        std::vector<std::shared_ptr<ResidentRange>> eight;
+        for (int i = 0; i < 8; ++i) {
+            eight.push_back(f.d().allocate(b, 4 * MiB, "mesh"));
+            ASSERT_TRUE(f.d().stage(eight.back())->commit());
+            f.d().flushUploads();
+        }
+        f.t->completeAll();
+        ASSERT_TRUE(f.d().reclaim());
+    }
+    EXPECT_EQ(detail::instruments().backendAllocs[size_t(detail::MemKind::Staging)], 8u);
+    frame->release();
+}
+
+// The driver takes one submit or free at a time. A sweep of many frees lets a submit that comes during one go before
+// the next, so no submit waits behind more than one.
+TEST(Device, ASubmitGoesBeforeTheNextOfManyFrees) {
+    using detail::Core;
+    DeviceOptions o;
+    o.budgets.resident = 4 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto& core = detail::coreOf(f.d());
+    Budget& budget = f.d().residentBudget();
+    auto frame = f.admit(256);
+    Builder b;
+    b.compute({{b.scratch(256), W, kStageCompute}});
+    const auto rec = f.record(frame, b.build());
+    constexpr uint64_t kMany = 20;
+    std::vector<std::shared_ptr<ResidentRange>> ranges;
+    for (uint64_t i = 0; i < kMany; ++i) ranges.push_back(f.d().allocate(budget, (i + 1) * 4 * KiB, "range"));
+    ranges.clear();
+    ASSERT_EQ(f.d().outstanding().spareRanges, kMany);
+    budget.setLimit(1);  // all of them are past it
+    ASSERT_EQ(f.d().outstanding().pendingFrees, kMany);
+    detail::resetInstruments();
+    core.armPark(Core::ParkPoint::Freeing);
+    core.armPark(Core::ParkPoint::Submission);
+    std::thread sweep([&] { EXPECT_TRUE(f.d().reclaim()); });
+    const bool freeing = core.waitParked(Core::ParkPoint::Freeing, 10'000);  // the first free, no submit before it
+    std::thread submitter([&] { f.submitAll(rec); });
+    const bool submitting = core.waitParked(Core::ParkPoint::Submission, 10'000);
+    core.releasePark(Core::ParkPoint::Freeing);
+    EXPECT_TRUE(within10s([&] { return core.reclaimStats().yieldedToSubmits || backendFrees() == kMany; }));
+    EXPECT_EQ(backendFrees(), 1u) << "frees went on beside a submit";
+    core.releasePark(Core::ParkPoint::Submission);
+    submitter.join();
+    sweep.join();
+    EXPECT_TRUE(freeing && submitting);
+    EXPECT_EQ(backendFrees(), kMany);
+    EXPECT_EQ(core.reclaimStats().yieldedToSubmits, 1u);
+    f.t->completeAll();
+    frame->release();
 }
 
 // Ranges whose size changes every frame, with frames always in flight (graph-entries-cost's case at a 32nd of its size:
