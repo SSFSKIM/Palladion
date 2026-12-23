@@ -1,6 +1,6 @@
 # Cards as pictures: drawn content standing in 3D
 
-> **Parent:** `C12` (`2026-12-11-below-package-design.md`), beside the kept layers of `N5` (`2026-12-23-n5-kept-layers-design.md`), whose picture it reads. Status: **proposed**, 2026-12-23; step 1 is built as a trial and timed on an L4 (`c12/cards-trial`). Owner: `C12-cards`.
+> **Parent:** `C12` (`2026-12-11-below-package-design.md`), beside the kept layers of `N5` (`2026-12-23-n5-kept-layers-design.md`), whose picture it reads. Status: steps 1 and 2 are built and timed on an L4, switched off (`graph::TodayRoots::cards`), 2026-12-24. Owner: `C12-cards`.
 
 ## What it is for
 
@@ -25,7 +25,7 @@ Of 29 cards in `branch`, 17 never change their content and hold nearly all the a
 
 **1. A card's content is one picture, in the layer's format** (binding). The words of `engine.layer2d` (`layer_layout.h`) have two readers, the flat draw and the 3D view. There is no second painter and no second format. Within a card, draws blend as they do flat, in encoded values. The picture is then laid on what is behind it as light, which is `C4`'s rule 5. *This changes a look:* today a card's see-through paths blend among themselves as light, so a stack of discs falls off differently. It becomes what the same drawing is when flat.
 
-**2. Content that stands still is kept; content that changes is drawn for its picture** (binding that the package decides, never the job). Still means what `N5`'s rule 6 means, by the same function: the content is the same for a stretch of frames around this one. So an edit at second 40 draws again only the frames near it, and a card and a flat layer never disagree. The word is in the hashed description, since a kept card and a drawn one have different pixels. The card's own plane may move.
+**2. Content that stands still is kept; content that changes is drawn for its picture** (binding that the package decides, never the job). Still means what `N5`'s rule 6 means, by the same function: the content is the same for a stretch of frames around this one. So an edit at second 40 draws again only the frames near it, and a card and a flat layer never disagree. The word (`scene::Card::still`) is in the hashed description, since a kept card and a drawn one have different pixels; it is said only where a frame is described with kept layers, as `N5`'s are. The card's own plane may move.
 - *Kept:* `engine.layer2d`, a product for each part, shared by all frames, as in `N5`.
 - *Drawn:* `engine.cards2d`, one node a frame, which draws every changing card in view in **one run** of the front passes: each pass has a dispatch for each card, on a ground of its own, and nothing waits between them, so no kernel had to change. One product holds the words of all. A card parallel to the picture is drawn on the frame's own pixels, one cell each, which is exact, a quarter of the cells, and one fetch to read; any other at the density of a kept one.
 
@@ -68,13 +68,27 @@ Measured on an L4 with nothing else on it, 1080p, sharp, the passes of `engine.v
 
 The clocks dipped in 9 of 123 samples; an earlier run gave `branch` 1.17. Its parts there: 0.26 for the resolve's fixed work, 0.31 for reading opaque cards, 0.35 for the partly covered ones (0.09 to find them, 0.26 to read them), 0.16 for the opaque raster, 0.02 for sorting tiles. Beside the view stand the formula surfaces (0.36), the picture's output (0.10) and the changing cards, whose one run is estimated at 0.3 to 0.6; drawn one run a card, as the trial does, they take 5.7. That makes 1.9 to 2.2 against 1.6. The star fields weigh most in that run: four sky-wide cards of small discs whose opacity alone changes. A card where only opacity or colour changes could keep its coverage.
 
+**Step 2, whole frames.** 1080p, sharp, an L4 with nothing else on it, clocks free, 120 frames, on the 49th's base with its shared formula surfaces; the package itself says what stands still:
+
+| ms a frame, steady | paths | pictures | GPU, with the making of kept pictures spread over the 120 |
+|---|---|---|---|
+| `branch` | 13.96 | 1.75 | 1.98 |
+| `echoed` | 13.09 | 1.70 | 1.89 |
+| `drops` | 2.91 | 1.01 | 1.09 |
+| `trick` | 9.15 | 4.1 to 5.4 | 1.48 |
+
+`branch`, passes in µs: the resolve 926, the opaque raster 149, the changing cards 240 (`engine.cards2d`: 7 cards take one run of its passes, so 12 dispatches wait for nothing), output 102, sorting and joining 55, formula surfaces 21, lists 58. What is left above 1.6 is the resolve.
+
+`trick` is not the GPU's: it works 27% of the time. Its camera moves along the view, so its cards go up the ladder of sizes at different frames, and each new part is made behind the frames already in flight, while all its readers wait for it. A window of 6 frames gives 1.9 ms, one of 26 gives 3.1, and once no part is new both give 1.5. The frame loop should hand in what makes a product ahead of the frames that don't need it (`N4`); the flat kept layers of a zoom meet the same.
+
 ## Risks, and what settles each
 
 - *Many small quads.* A card over the whole picture has 32,000 tiles at 2 cells a pixel. Joined along rows they are a few hundred to a few thousand. Settled by the trial: 0.02 ms to sort them, 0.16 for the whole opaque raster.
 - *A first frame after a cut* makes all its kept pictures: about 20 ms for `branch`, by `N5`'s rate. Acceptable in a video; for a preview, several in one run.
 - *Text at an angle.* The exact pictures for comparison are today's path-by-path cards for plain fills, which are exact-area, and 64 x 64 samples a pixel for anything else.
 - *Memory:* 250,000 tiles for `branch`'s still cards, most of them empty or smooth; `N5`'s mean of 0.4 KB a tile makes 100 MB, and 400 at 4K. Only parts in view are asked for, and the frame loop lets go of what it has not read for longest; a Mac with 16 GB must hold a 4K shot so.
-- *Small labels* (axis numbers, a formula in space) are the most common cards. Many tiny pictures, each a product, may cost more than their few paths do today: they are timed beside today's, and small still cards share a product if so.
+- *Curved rings that let little light through* (`saddle`: 100 surfaces of opacity 0.02) gain nothing here: they are no cards.
+- *Small labels* (axis numbers, a formula in space) are the most common cards. Many tiny pictures, each a product, may cost more than their few paths do today: they are timed beside today's, and small still cards share a product, and the products in view stay near a hundred.
 - *A card of glows alone* is one read a pixel. Ten cards of one glow each are ten, over all the pixels they cover.
 
 ## Order of building
