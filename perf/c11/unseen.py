@@ -110,9 +110,11 @@ def shot(source, directory, env, size):
     return row
 
 
-def read(which, directory, sizes):
+def read(which, directory, sizes, names=None):
     from . import executor, film
     chosen = json.loads((SETS/which/"set.json").read_text())
+    if names:
+        chosen["shots"] = {n: chosen["shots"][n] for n in names}
     directory.mkdir()
     record = dict(film.host(), set=which, shots=chosen["shots"], complete=False, sizes={})
     for size in sizes:
@@ -243,15 +245,17 @@ def held(record, family):
 def table(record):
     """The page's row for each shot, by family."""
     small, large = (record["sizes"][s] for s in ("1920x1080", "3840x2160"))
-    out = ["| Shot | five minutes of it, 1080p | 4K | different pictures | the whole command, from nothing | after the change |", "|---|---:|---:|---:|---:|---:|"]
+    out = ["| Shot | Length, s | Different pictures | Five minutes of it, 1080p | 4K | Whole command, from nothing | of it script and package | After the change | of it script and package |",
+           "|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
     cell = lambda v, form: "–" if v is None else format(v, form)
     for family in dict.fromkeys(a["family"] for a in record["shots"].values()):
-        out.append(f"| *{family}* | | | | | |")
+        out.append(f"| *{family}* | | | | | | | | |")
         for name in (n for n, a in record["shots"].items() if a["family"] == family):
             row = small[name]
             first = row["masters"][0] if row.get("masters") else None
-            out.append(f"| `{name}` | {cell(five_minutes(row), '.1f')} | {cell(five_minutes(large[name]), '.1f')} | {cell(first and first['rendered']/first['frames'], '.0%')} | "
-                       f"{cell(row.get('nothing', {}).get('wall_s'), '.0f')} | {cell(row.get('changed', {}).get('wall_s'), '.0f')} |")
+            waits = [f(row.get(k)) for k in ("nothing", "changed") for f in (lambda r: r and r["wall_s"], lambda r: r and r["wall_s"]-r["plan_s"]-r["draw_s"]-r["join_s"])]
+            out.append(f"| `{name}` | {cell(first and first['frames']/first['fps'], '.0f')} | {cell(first and first['rendered']/first['frames'], '.0%')} | "
+                       f"{cell(five_minutes(row), '.1f')} | {cell(five_minutes(large[name]), '.1f')} | " + " | ".join(cell(w, '.1f') for w in waits) + " |")
     return out
 
 
@@ -265,6 +269,7 @@ if __name__ == "__main__":
     p.add_argument("set")
     p.add_argument("directory", type=Path)
     p.add_argument("--sizes", nargs="+", default=["1920x1080", "3840x2160"])
+    p.add_argument("--shots", nargs="+", help="only these: before and after a change, once the set is read")
     p = sub.add_parser("pictures", help="untimed: a reading's flat pictures against the exact area")
     p.add_argument("directory", type=Path)
     p.add_argument("--jobs", type=int, default=6)
@@ -278,7 +283,7 @@ if __name__ == "__main__":
         for family, topics in draw(args.tree, args.used).items():
             print(family, *topics, sep="\n  ")
     elif args.command == "read":
-        read(args.set, args.directory.resolve(), args.sizes)
+        read(args.set, args.directory.resolve(), args.sizes, args.shots)
     elif args.command == "pictures":
         pictures(args.directory.resolve(), args.jobs)
     elif args.command == "pack":
