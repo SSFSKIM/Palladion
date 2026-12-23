@@ -16,6 +16,7 @@
 #include <functional>
 #include <memory>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -52,10 +53,13 @@ struct ResidentKeyHash {
   }
 };
 
-// What a content takes on the device. Both fields are deterministic functions of the key.
+// What a content takes on the device, and to load. Every field is a deterministic function of the key: none is measured.
 struct ResidentLayout {
   std::uint64_t bytes = 0;                 // exact size of the one range
   std::array<std::byte, 64> metadata{};    // the client's: index offset, counts, bounds
+  // About how long write() takes on an idle core beyond copying the bytes: a picture's decode, say. It only decides how a
+  // set is shared out among the loop's threads (Config::loadNs), so a rough figure serves, and 0 is right for a copy.
+  std::uint64_t writeNs = 0;
 };
 
 // Loads a client's contents. A set keeps it for as long as anything may load that set again, so it owns what it reads
@@ -101,6 +105,14 @@ class ResidentStore {
  public:
   virtual ~ResidentStore() = default;
   virtual std::shared_ptr<const ResidentSet> request(const ResidentRequest&) = 0;  // throws what the loader does
+  // One set of all that a frame reads through several clients, for Described::residents. Each client reads by its own set
+  // still: its places, sizes and pin() hold in a frame that names the joined one. A content that two parts name is one
+  // range. A null part is left out, a single one is given back as it is, and none at all is null. The same parts in
+  // the same order give the same set for as long as somebody keeps it. (Not pure: a test's store may have one client.)
+  virtual std::shared_ptr<const ResidentSet> join(std::span<const std::shared_ptr<const ResidentSet>> parts) {
+    (void)parts;
+    throw std::logic_error("this resident store joins no sets");
+  }
 };
 
 }  // namespace palladion::render::loop

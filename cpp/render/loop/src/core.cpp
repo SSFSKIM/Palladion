@@ -4432,11 +4432,11 @@ bool Core::haveSet(Attempt& a, bool winner) {
   return false;
 }
 
-// Every range nobody loads yet, in tasks of Config::loadBytes. Staging is taken as far as it fits beside all of the set.
+// Every range nobody loads yet, in tasks of Config::loadBytes and loadNs. Staging is taken as far as it fits beside all of the set.
 void Core::askLoads(Attempt& a, const Set& s) {
   const std::uint64_t all = residentHeld_ + s.absent;
   std::uint64_t spare = config_.residentLimit > all ? config_.residentLimit - all : 0;
-  std::uint64_t bytes = 0;
+  std::uint64_t bytes = 0, ns = 0;
   Effect x;
   const auto send = [&] {
     if (x.ranges.empty()) return;
@@ -4456,7 +4456,7 @@ void Core::askLoads(Attempt& a, const Set& s) {
     tally_.add(&CoreCounters::loadTasks);
     emit(x);
     x = Effect{};
-    bytes = 0;
+    bytes = ns = 0;
   };
   for (const RangeNeed& n : s.of->needs) {
     Range& r = ranges_.at(n.id);
@@ -4467,12 +4467,15 @@ void Core::askLoads(Attempt& a, const Set& s) {
       break;
     }
     spare -= staging;
-    if (config_.loadBytes && bytes && bytes + n.bytes > config_.loadBytes) send();
+    if ((config_.loadBytes && bytes + n.bytes > config_.loadBytes) ||
+        (config_.loadNs && ns + n.writeNs > config_.loadNs))
+      send();
     r.staging = staging;
     residentHeld_ += staging;
     rangeState(r, Range::State::Loading);
     x.ranges.push_back(n.id);
     bytes += n.bytes;
+    ns += n.writeNs;
   }
   send();
 }

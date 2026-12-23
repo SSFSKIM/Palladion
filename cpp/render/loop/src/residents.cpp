@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cstring>
 #include <exception>
+#include <numeric>
 #include <stdexcept>
+#include <unordered_set>
 #include <utility>
 
 namespace palladion::render::loop {
@@ -23,12 +25,15 @@ struct Residents::Content {
 
 struct Residents::Set final : ResidentSet {
   const Residents* store = nullptr;
-  std::shared_ptr<const ResidentLoader> loader;
+  std::shared_ptr<const ResidentLoader> loader;    // none in a joined set
+  std::vector<std::shared_ptr<const Set>> parts;   // of a joined set, none of them joined itself
+  std::vector<const ResidentLoader*> loaders;      // ... by place, the first part's to name the content
   std::vector<std::shared_ptr<Content>> contents;  // by place, as `ranges.needs`
   std::vector<std::uint32_t> places;               // by the request's index
   ResidentRequest asked;                           // with no loader
   RangeSet ranges;
 
+  const ResidentLoader& loaderOf(std::size_t place) const { return parts.empty() ? *loader : *loaders.at(place); }
   std::size_t size() const override { return contents.size(); }
   std::uint32_t place(std::size_t i) const override { return places.at(i); }
   const ResidentKey& key(std::uint32_t p) const override { return contents.at(p)->key; }
@@ -140,6 +145,31 @@ std::shared_ptr<const Residents::Set> Residents::known(const ResidentRequest& r,
   }
 }
 
+void Residents::seal(Set& set, bool stage) const {
+  std::uint64_t bytes = 0, staging = 0;
+  set.ranges.needs.reserve(set.contents.size());
+  for (const auto& c : set.contents) {
+    // What the layer charges: the range and its staged copy are each rounded alike.
+    const std::uint64_t charge = dev_.stagingCharge(c->layout.bytes);
+    set.ranges.needs.push_back({c->id, charge, stage, stage ? copyNs(charge) : 0, c->layout.writeNs});
+    bytes += charge;
+    if (stage) staging = std::max(staging, charge);
+  }
+  if (bytes + staging <= limit_) return;
+  // It will end its job: say of what it is made.
+  std::vector<std::size_t> largest(set.contents.size());
+  std::iota(largest.begin(), largest.end(), 0);
+  const std::size_t n = std::min<std::size_t>(3, largest.size());
+  std::partial_sort(largest.begin(), largest.begin() + n, largest.end(), [&](std::size_t a, std::size_t b) {
+    return set.contents[a]->layout.bytes > set.contents[b]->layout.bytes;
+  });
+  for (std::size_t i = 0; i < n; ++i) {
+    const Content& c = *set.contents[largest[i]];
+    set.ranges.what += (i ? ", " : "") + c.key.layout + " " + set.loaderOf(largest[i]).name(c.key.content) + " of " +
+                       std::to_string(c.layout.bytes) + " bytes";
+  }
+}
+
 std::shared_ptr<const ResidentSet> Residents::request(const ResidentRequest& r) {
   if (!r.contents.empty() && !r.loader) throw std::invalid_argument("a resident request without a loader");
   const std::uint64_t h = hashOf(r);
@@ -163,30 +193,52 @@ std::shared_ptr<const ResidentSet> Residents::request(const ResidentRequest& r) 
   set->asked = {r.layout, r.version, r.usage, r.contents, nullptr};
   for (const bool wait : {false, true})
     for (const auto& c : set->contents) measure(*r.loader, *c, wait);
-  const bool stage = staged();
-  std::uint64_t bytes = 0, staging = 0;
-  set->ranges.needs.reserve(set->contents.size());
-  for (const auto& c : set->contents) {
-    // What the layer charges: the range and its staged copy are each rounded alike.
-    const std::uint64_t charge = dev_.stagingCharge(c->layout.bytes);
-    set->ranges.needs.push_back({c->id, charge, stage, stage ? copyNs(charge) : 0});
-    bytes += charge;
-    if (stage) staging = std::max(staging, charge);
-  }
-  if (bytes + staging > limit_) {  // it will end its job: say of what it is made
-    std::vector<const Content*> largest;
-    for (const auto& c : set->contents) largest.push_back(c.get());
-    const std::size_t n = std::min<std::size_t>(3, largest.size());
-    std::partial_sort(largest.begin(), largest.begin() + n, largest.end(),
-                      [](const Content* a, const Content* b) { return a->layout.bytes > b->layout.bytes; });
-    for (std::size_t i = 0; i < n; ++i)
-      set->ranges.what += (i ? ", " : "") + r.layout + " " + r.loader->name(largest[i]->key.content) + " of " +
-                          std::to_string(largest[i]->layout.bytes) + " bytes";
-  }
+  seal(*set, staged());
   std::unique_lock l(m_);
   if (auto s = known(r, h, l)) return s;  // another thread may have made it meanwhile: one set for both
   sets_.emplace(h, set);
   sweep(sets_, sweepSets_);
+  return set;
+}
+
+std::shared_ptr<const ResidentSet> Residents::join(std::span<const std::shared_ptr<const ResidentSet>> given) {
+  std::vector<std::shared_ptr<const Set>> parts;
+  const auto add = [&](const std::shared_ptr<const Set>& s) {
+    if (!std::ranges::count(parts, s)) parts.push_back(s);
+  };
+  std::shared_ptr<const ResidentSet> last;
+  for (const auto& p : given) {
+    if (!p) continue;
+    const auto s = std::dynamic_pointer_cast<const Set>(p);
+    if (!s || s->store != this) throw std::invalid_argument("a resident set of another store");
+    last = p;
+    if (s->parts.empty()) add(s);
+    else std::ranges::for_each(s->parts, add);
+  }
+  if (parts.size() < 2) return last;
+  std::vector<SetId> key;
+  for (const auto& p : parts) key.push_back(p->ranges.id);
+  auto set = std::make_shared<Set>();
+  {
+    std::lock_guard l(m_);
+    if (const auto it = joined_.find(key); it != joined_.end())
+      if (auto s = it->second.lock()) return s;
+    set->ranges.id = ++lastSet_;
+  }
+  set->store = this;
+  std::unordered_set<RangeId> named;
+  for (const auto& p : parts)
+    for (const auto& c : p->contents)
+      if (named.insert(c->id).second) set->contents.push_back(c), set->loaders.push_back(p->loader.get());
+  set->places.resize(set->contents.size());
+  std::iota(set->places.begin(), set->places.end(), 0u);
+  set->parts = std::move(parts);
+  seal(*set, staged());
+  std::lock_guard l(m_);
+  std::weak_ptr<const Set>& known = joined_[std::move(key)];
+  if (auto s = known.lock()) return s;  // another thread made it meanwhile
+  known = set;
+  sweep(joined_, sweepJoined_);
   return set;
 }
 
@@ -212,7 +264,7 @@ Residents::Load Residents::load(const ResidentSet& set, std::span<const RangeId>
     };
     std::string label = c.key.layout + " " + c.key.content.hex();
     try {
-      label = c.key.layout + " " + s.loader->name(c.key.content);
+      label = c.key.layout + " " + s.loaderOf(at).name(c.key.content);
     } catch (...) {
     }
     // A range and its staging are one ask, both had or neither. The range's own coming and going would call the staging's
@@ -267,7 +319,7 @@ Residents::Load Residents::load(const ResidentSet& set, std::span<const RangeId>
     out.final = false;
     try {
       if (dst.empty()) throw std::logic_error("the device maps no resident memory, and the store was not told");
-      s.loader->write(c.key.content, c.layout, dst.first(bytes));
+      s.loaderOf(at).write(c.key.content, c.layout, dst.first(bytes));
       if (!stage && !range->publish()) throw std::logic_error("the range could not be published");
     } catch (const std::exception& e) {
       out.threw = true, out.text = label + ": " + e.what();
@@ -331,6 +383,7 @@ Residents::Counts Residents::counts() const {
   std::lock_guard l(m_);
   Counts n{0, 0, there_.size(), measured_};
   for (const auto& [h, s] : sets_) n.sets += !s.expired();
+  for (const auto& [k, s] : joined_) n.sets += !s.expired();
   for (const auto& [k, c] : contents_) n.contents += !c.expired();
   return n;
 }
