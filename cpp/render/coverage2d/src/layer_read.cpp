@@ -112,9 +112,8 @@ std::array<float, 4> LayerView::at(int x, int y) const {
     const Four least = wide(w), span = wide(w + 2);
     for (size_t i = 0; i < 4; ++i) v[i] = least[i] + (v[i] * span[i]) * (1.f / 255.f);
   }
-  const float alpha = word & LAYER_OPAQUE ? 1.f : std::clamp(v[3] * kPer, 0.f, 1.f);
-  for (size_t i = 0; i < 3; ++i) v[i] = std::clamp(v[i] * kPer, 0.f, alpha);
-  v[3] = alpha;
+  for (float& f : v) f = std::clamp(f * kPer, 0.f, 1.f);  // a colour may be more than its alpha: light that was added
+  if (word & LAYER_OPAQUE) v[3] = 1;
   return v;
 }
 

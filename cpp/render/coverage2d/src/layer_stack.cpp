@@ -154,7 +154,6 @@ Overlay lay(const LayerStack& stack, std::span<const Overlay* const> runs, int w
         const Paint& p = stack.paints[j - 1];
         const auto v = stack.pictures[p.gradient].layer->at(int(x), int(y));
         const float alpha = v[3] * p.color[3];
-        if (alpha == 0) continue;
         for (size_t k = 0; k < 3; ++k) color[k] += left * (v[p.what & PICTURE_COLOUR ? k : 3] * p.color[k]);
         left *= 1.f - alpha, open *= 1.f - alpha;
       }

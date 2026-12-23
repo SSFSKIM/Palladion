@@ -30,6 +30,11 @@ std::optional<double> even_size(const Affine2d& m) {
   return a;
 }
 
+/// Whether what lies off the plane of a space so turned shows elsewhere in the plane than what lies in it does; and whether
+/// a node in one lies off it. Such a layer is no picture of its space.
+bool leans(const eval::Mat4& m) { return std::fabs(m[8]) + std::fabs(m[9]) > 1e-9 * (std::fabs(m[0]) + std::fabs(m[1]) + std::fabs(m[4]) + std::fabs(m[5])); }
+bool deep(const eval::Mat4& m) { return m[2] != 0 || m[6] != 0 || m[14] != 0; }
+
 // The box of `b` through `m`.
 std::array<double, 4> box_of(const eval::Bounds& b, const Affine2d& m, double grown) {
   std::array<double, 4> out{INFINITY, INFINITY, -INFINITY, -INFINITY};
@@ -325,7 +330,10 @@ std::shared_ptr<const OverlayStep> LayerRule::layered(const std::shared_ptr<cons
     const std::uint32_t space = std::uint32_t(r.at.space);
     const std::span<const Listed> nodes = all.subspan(r.first, r.end - r.first);
     SharedLayers::Key key{space, std::uint64_t(r.at.frames.first), std::uint64_t(r.at.frames.end)};
-    for (const Listed& l : nodes) key.push_back(std::uint64_t(l.node) << 32 | l.count);
+    // How its geometry goes out too: at several shutter steps a frame is written first as the one before it was, and a
+    // picture made then may name as a path what the frame itself names as a resource.
+    for (const Listed& l : nodes)
+      key.push_back(std::uint64_t(l.node) << 32 | std::uint64_t(step->draws[l.first]->geometry.kind) << 28 | l.count);
     std::shared_ptr<const LayerPictures> pictures;
     if (const auto it = std::ranges::find(last_, key, &Run::key); it != last_.end()) pictures = it->made;
     if (!pictures) pictures = shared_.find(key);
@@ -342,9 +350,10 @@ std::shared_ptr<const OverlayStep> LayerRule::layered(const std::shared_ptr<cons
     now_.push_back({key, pictures});
 
     const bool in_view = space == e_.view_group || e_.nodes[space].in_view;
-    const Affine2d place = eval::affine2(relative(sc, space, in_view ? e_.view_group : eval::kWorldFrame));
+    const eval::Mat4 turned = relative(sc, space, in_view ? e_.view_group : eval::kWorldFrame);
+    const Affine2d place = eval::affine2(turned);
     const Affine2d shown = in_view ? composed_affine(step->header->transform, place) : place;
-    if (!reads_kept(shown)) continue;
+    if (!reads_kept(shown) || (leans(turned) && std::ranges::any_of(nodes, [&](const Listed& l) { return deep(relative(sc, l.node, space)); }))) continue;
     const double grown = std::fabs(shown[0] * shown[3] - shown[1] * shown[2]) / frame_area;
     double worth = 0;
     for (const LayerPictures::Draw& d : pictures->draws) worth += std::min(1., double(d.area) * grown) + d.work;
