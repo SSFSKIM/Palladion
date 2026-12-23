@@ -3233,8 +3233,8 @@ TEST(Device, AResidentTextureWithNoTableEntryLeftIsRefusedAndGivesItsMemoryBack)
 
 // What an owner lets go of is never freed on the thread that lets it go, at an idle point or not (gpu.h, "Release"): it
 // is queued, and the reclaim step frees it with no lock of the layer's held (a freeing driver call is made outside the
-// device's lock). On a device with no reclaim thread nothing frees it but Device::reclaim: a texture's
-// memory, a surface's planes, and a product's or a range's once its budget has no room for what it keeps.
+// device's lock). On a device with no reclaim thread nothing frees it but Device::reclaim: a product's memory, a
+// range's, a texture's, a surface's planes.
 TEST(Device, AnOwnersDropAtAnIdlePointFreesNothingOnItsThread) {
     Fixture f;  // no reclaim thread
     const uint64_t before = f.t->liveAllocations();
@@ -3256,13 +3256,6 @@ TEST(Device, AnOwnersDropAtAnIdlePointFreesNothingOnItsThread) {
     EXPECT_EQ(frees, 0u) << "an idle owner's drop made a backend free on the dropping thread";
     EXPECT_EQ(f.d().outstanding().pendingFrees, made - 2) << "the dropped objects are not queued for the step";
     EXPECT_EQ(f.d().outstanding().spareRanges, 2u) << "what a range and a product let go at an idle point was not kept";
-    ASSERT_TRUE(f.d().reclaim().allowed);
-    EXPECT_EQ(f.t->liveAllocations(), before + 2) << "what is kept went with nothing to end its keeping";
-    for (Budget* b : {&f.d().residentBudget(), &f.d().derivedBudget()}) {
-        const uint64_t limit = b->limit();
-        b->setLimit(1), b->setLimit(limit);
-    }
-    EXPECT_EQ(f.d().outstanding().spareRanges, 0u);
     // The owner's call frees them: counted by kind, and as frees made off a reclaim thread.
     ASSERT_TRUE(f.d().reclaim().allowed);
     in = detail::instruments();
@@ -6988,7 +6981,6 @@ TEST(Room, AFrameTicketThatOutlivesItsFrameIsRefusedByWhenRoom) {
 TEST(Room, EachNeverTextSaysWhyTheAnswerIsFinal) {
     DeviceOptions o;
     o.budgets.resident = 64 * KiB, o.budgets.derived = 1 * MiB;
-    o.reclaimKeptMs = 0;  // what the case lets go leaves the device at its reclaim
     Fixture f(DeviceClass::VulkanCore, o);
     Budget& rb = f.d().residentBudget();
     // Larger than a budget can ever hold.
@@ -12858,15 +12850,17 @@ TEST(Device, ARangeLetGoBetweenFramesServesTheNextUntilAPauseEndsIt) {
         detail::resetInstruments();
         for (int i = 0; i < 20; ++i) {
             auto frame = f.admit(256);
+            EXPECT_TRUE(f.d().reclaim());
             auto range = f.d().allocate(f.d().residentBudget(), 8 * KiB, "mesh");
             ASSERT_EQ(range->state(), RangeState::Allocated) << range->refusal();
             frame->release(), frame.reset();
             range.reset();
             EXPECT_EQ(f.d().outstanding().spareRanges, 1u);
-            EXPECT_TRUE(f.d().reclaim());
         }
         EXPECT_EQ(resident(detail::instruments().backendAllocs), 1u);
         EXPECT_EQ(resident(detail::instruments().backendFrees), 0u);
+        EXPECT_TRUE(f.d().reclaim());  // the owner's own, with nothing in flight: it is done with it
+        EXPECT_EQ(resident(detail::instruments().backendFrees), 1u);
     }
     DeviceOptions o;
     o.reclaimKeptMs = 300, o.reclaimIdleMs = 3'600'000;
@@ -13235,6 +13229,11 @@ TEST(Device, ARequestWithinTheLargestAllocationIsNotRoundedPastIt) {
             EXPECT_EQ(b.used(), detail::alignUp(bytes));
         }
         EXPECT_EQ(detail::instruments().backendAllocs[size_t(detail::MemKind::Resident)], 1u);
+        for (const uint64_t bytes : {most, most - 50 * KiB}) {  // and their copies' staging
+            auto r = d.allocate(b, bytes, "range");
+            EXPECT_EQ(d.stage(r)->bytes().size(), bytes);
+        }
+        EXPECT_EQ(detail::instruments().backendAllocs[size_t(detail::MemKind::Staging)], 1u);
         // A product's components the same, made, found again and resized.
         const auto part = [](uint64_t n) { return ComponentDesc{SlotKind::Bytes, n, {}, "part"}; };
         for (const uint64_t bytes : {most, most - 50 * KiB}) {
@@ -13655,7 +13654,7 @@ TEST(Device, AFullCardsRefusalWithinTheLimitIsTheDevices) {
     t->capMemory(~uint64_t(0));
 }
 
-// Device::reclaim gives back what is kept past its budget's room and what a need sent to its free. A wait on another budget gains nothing
+// Device::reclaim gives back what was let go and what a need sent to its free. A wait on another budget gains nothing
 // from the frame pool, so the call an owner makes for it takes nothing from the pool.
 TEST(FramePool, AReclaimForAWaitOnAnotherBudgetKeepsTheFramePool) {
     DeviceOptions o;
@@ -13678,8 +13677,6 @@ TEST(FramePool, AReclaimForAWaitOnAnotherBudgetKeepsTheFramePool) {
     EXPECT_EQ(calls, 0);
     held.reset();  // the wait's own event: its credit
     EXPECT_EQ(calls, 1);
-    EXPECT_EQ(f.d().reclaim().freed(), 0u) << "what was let go is kept for the next";
-    derived.setLimit(1);
     const Reclaimed dropped = f.d().reclaim();
     ASSERT_TRUE(dropped);
     EXPECT_EQ(dropped.keptBytes, 48 * KiB);

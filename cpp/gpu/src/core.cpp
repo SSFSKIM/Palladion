@@ -2327,7 +2327,7 @@ public:
     // nothing"). Every device allocation is made by the caller (outside the lock where it can wait); a refusal is not
     // retried here: it marks pressure, the reclaim step frees idle memory, and the caller waits for room. Every free goes
     // through `retire`, which frees nothing: to the retire list, which only the reclaim step frees (a plain resident
-    // range let go with a frame in flight to the kept ranges instead). Under the lock.
+    // range and a product's byte component to the kept memory instead). Under the lock.
     struct Retired {
         Allocation alloc;                    // its memory (id 0: none)
         uint64_t placed = 0;                 // a placed texture object (a kept image)
@@ -2372,9 +2372,9 @@ public:
     }
     // To the retire list, for the reclaim step to free (never on the caller's thread).
     void retire(Retired r);
-    // The memory of a range or of a product's component, `charged` under `root`: plain bytes let go on a frame's path
-    // or with a frame in flight are kept for the next allocation of their size (the steady loop that replaces a range
-    // each frame); else as retire.
+    // The memory of a range or of a product's component, `charged` under `root`: plain bytes are kept for the next
+    // allocation of their size (the steady loop that replaces a range each frame), but while a wait on the device
+    // stands; else as retire.
     void letGo(const Allocation& a, TableIndex entry, BudgetImpl* root, uint64_t charged);
     // Kept memory of `root` to its free, the longest kept first, until it is within the root's bound
     // (BudgetImpl::keptWithin). On the thread that put it past: the reclaim step frees it.
@@ -2775,7 +2775,7 @@ public:
     bool poolRetired_ = false;
     // Staging memory (the staging pool): taken at Device::stage on the caller's thread, returned at the copy's
     // completion; idle staging is no budget's: boundStaging bounds it, and it ages as kept ranges do.
-    static uint64_t stagingClass(uint64_t bytes);
+    uint64_t stagingClass(uint64_t bytes) const;
     bool takeStaging(uint64_t size, Allocation& out);  // from the pool (under the lock)
     void giveStaging(const Allocation& a);
     void boundStaging();
@@ -6146,9 +6146,12 @@ void DeviceImpl::retireImagesOf(uint64_t chunk, std::vector<Retired>& out) {
 
 // ---- Staging --------------------------------------------------------------------------------------------------------
 
-// Few sizes, so that the copies of a steady loop find theirs: the frame pool's, from 64 KiB.
-uint64_t DeviceImpl::stagingClass(uint64_t bytes) {
-    return framepool::chunkSize(std::max<uint64_t>(bytes, uint64_t(64) << 10));
+// Few sizes, so that the copies of a steady loop find theirs: the frame pool's, from 64 KiB, and no more than the device's
+// largest allocation for a copy that is within it (as memoryFor).
+uint64_t DeviceImpl::stagingClass(uint64_t bytes) const {
+    const uint64_t c = framepool::chunkSize(std::max<uint64_t>(bytes, uint64_t(64) << 10));
+    const uint64_t most = facts_.limits.maxSlotBytes;
+    return most && bytes <= most ? std::min(c, most) : c;
 }
 
 bool DeviceImpl::takeStaging(uint64_t size, Allocation& out) {
@@ -6383,7 +6386,8 @@ Reclaimed DeviceImpl::reclaimStep() {
             for (const Allocation& a : swept) retireKept(a, true, todo), idleFreed += a.bytes;
             for (const Allocation& a : rest) retireKept(a, false, todo), idleFreed += a.bytes;
         }
-        if (const auto due = keptIdleDueLocked(); due && now >= *due) {
+        // What owners let go with no frame in flight: after a pause, or at once for an owner that asks here itself.
+        if (const auto due = keptIdleDueLocked(); due && (now >= *due || !tlReclaimThread)) {
             std::vector<Allocation> let;
             kept_.takeOut([](const KeptMemory::Entry& e) { return e.idle; }, let);
             for (const Allocation& a : let) retireKept(a, false, todo), idleFreed += a.bytes;
