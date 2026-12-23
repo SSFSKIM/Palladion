@@ -9,7 +9,10 @@
 // `check` hashes every frame and compares bytes, and the frame keys but for `early`, which is another implementation and
 // so another preset; PALLADION_GPU_EXECUTOR=lavapipe runs it on the CPU. `time` takes the arms in turn, each as often in
 // each place, for LAPS laps (8), with no validation and nothing read back but by the sink. `w3d` is the synthetic
-// 3D shot (perf/tools/w3d) with its camera, movers and overlay moving. One line a run; the last ones are medians.
+// 3D shot (perf/tools/w3d) with its camera, movers and overlay moving. One line a run; the last ones are medians. again_at
+// has the frames that were submitted more than once, and short_of why: the sizes that were too small, or another_attempt
+// where the loop let a submitted attempt go and began anew. A frame made again before anything of it was submitted, as one
+// that waited for room is, costs no drawing and is counted apart (made_again).
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -157,7 +160,8 @@ struct Run {
   std::size_t arm = 0;
   std::vector<Frame> frames;
   std::set<U> again;             // positions drawn more than once
-  std::map<std::string, U> why;  // of their redraws, by the size that was too small
+  std::map<std::string, U> why;  // of their redraws, by the size that was too small, or another_attempt
+  U made = 0;                    // instances made beyond one for each time a position was drawn
   std::set<std::string> folds;   // the composite's members that ran
   Bytes frame = 0, most = 0;     // a frame's reservation as first made: the mean, the largest
   Bytes held = 0;                // the frame budget's most use, seen at a submission
@@ -191,6 +195,7 @@ class Film {
     std::mutex m;
     Bytes sum = 0;
     std::map<U, U> made;
+    std::map<U, std::set<std::pair<loop::AttemptId, U>>> drawn;  // by position, the attempts and rounds that submitted
     std::map<U, std::map<graph::CapacityId, Bytes>> asked;  // by position, what its own draws have shown it needs
     loop::EngineOptions options;
     options.capacityMargin = arm.margin;
@@ -199,16 +204,16 @@ class Film {
       Bytes charge = 0;
       for (const graph::Unit& u : i.units) charge += device.frameCharge(u.reservation);
       std::lock_guard l(m);
-      if (++made[pos] > 1) out.again.insert(pos);
-      else sum += charge, out.most = std::max(out.most, charge);
+      if (++made[pos] == 1) sum += charge, out.most = std::max(out.most, charge);
       for (const auto& [id, demand] : i.demands)
         if (std::exchange(asked[pos][id], demand) != demand) ++out.why[id.role];
       for (const graph::Work& w : i.works)
         if (const auto& id = w.implementation; id.contains("composite")) out.folds.insert(id);
     };
-    options.onSubmitted = [&](gpu::Serial, const auto&) {
+    options.onSubmitted = [&](gpu::Serial, const std::vector<loop::SubmittedSegment>& segments) {
       const Bytes used = device.frameBudget().used();
       std::lock_guard l(m);
+      for (const loop::SubmittedSegment& s : segments) drawn[s.pos].emplace(s.att, s.round);
       out.held = std::max(out.held, used);
     };
     loop::Engine engine(device, options);
@@ -239,15 +244,22 @@ class Film {
     require(engine.failure(1) == loop::Failure::None, engine.failureText(1));
     require(!device.errorCount(), "GPU errors");
     out.frame = sum / count;
+    for (const auto& [pos, by] : drawn) {
+      std::set<loop::AttemptId> attempts;
+      for (const auto& [attempt, round] : by) attempts.insert(attempt);
+      if (by.size() > 1) out.again.insert(pos);
+      if (attempts.size() > 1) out.why["another_attempt"] += U(attempts.size() - 1);
+      out.made += made[pos] - U(by.size());
+    }
     std::string folds, again, short_of;
     for (const std::string& id : out.folds) folds += " " + id;
     for (const U pos : out.again) again += (again.empty() ? "" : ",") + std::to_string(pos);
     for (const auto& [role, n] : out.why) short_of += (short_of.empty() ? "" : ",") + role + ":" + std::to_string(n);
     std::printf("spare arm=%s frames=%u again=%zu fps=%.3f frame_B=%llu most_B=%llu held_B=%llu folds=%s first_ms=%.0f 8th_ms=%.0f "
-                "short_of=%s again_at=%s\n", arm.name, count,
+                "short_of=%s again_at=%s made_again=%u\n", arm.name, count,
                 out.again.size(), out.fps, (unsigned long long)out.frame, (unsigned long long)out.most,
                 (unsigned long long)out.held, folds.c_str() + !folds.empty(), out.at.front(),
-                out.at[std::min(count, 8u) - 1], short_of.c_str(), again.c_str());
+                out.at[std::min(count, 8u) - 1], short_of.c_str(), again.c_str(), out.made);
     std::fflush(stdout);
     return out;
   }
