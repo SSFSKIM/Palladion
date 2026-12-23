@@ -2,11 +2,13 @@
 #pragma once
 #include "common.slang"
 Texture2DMS<uint> ids;
+// Slang writes a signed place for Metal's read of a many-sampled picture, which Metal refuses.
+uint idAt(Texture2DMS<uint> t, uint2 p, uint s) { __target_switch { case metal: __intrinsic_asm "$0.read($1, $2).x"; default: return t.Load(int2(p), s); } }
 static const float2 kSample[4] = { float2(.375, .125), float2(.875, .375), float2(.125, .625), float2(.625, .875) };
 void surfaces(uint2 i, out uint n, out float4 pos[4], out float3 geo[4], out float3 shn[4], out float cov[4], out uint tri[4], out uint mask[4]) {
     uint mat[4] = {}, ids_[4] = {}; float3 at[4] = {}, flat_[4] = {}; n = 0; for (uint k = 0; k < 4; ++k) { pos[k] = 0; geo[k] = shn[k] = 0; cov[k] = 0; tri[k] = mask[k] = 0; }
     for (uint s = 0; s < 4; ++s) {
-        uint id = ids.Load(int2(i), s); if (id == 0) continue; id--;
+        uint id = idAt(ids, i, s); if (id == 0) continue; id--;
         uint a = F[id * 3], b = F[id * 3 + 1], c = F[id * 3 + 2]; float3 A = place(a, P.moment), B = place(b, P.moment), C = place(c, P.moment);
         float3 g = cross(B - A, C - A); if (dot(g, g) < 1e-20) continue; g = normalize(g); float3 d = viewRay(float2(i) + kSample[s]); float back = dot(g, d) > 0 ? -1 : 1;
         float3 p = P.eye.xyz + d * (dot(A - P.eye.xyz, g) / dot(d, g));
