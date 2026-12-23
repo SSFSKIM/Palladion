@@ -26,7 +26,7 @@ struct Stream {
         for (; times; --times, ++at) {
             for (uint32_t b = from; b < to; ++b) ++bands[b];
             auto rows = std::make_shared<RowHashes>();
-            for (uint64_t b : bands) rows->push_back({b, 7});
+            for (uint64_t b : bands) rows->push_back(b);
             const bool isKey = !at || at - key >= interval || rule.restarts();
             if (isKey) key = at;
             rule.add(at, known ? rows : nullptr, isKey, ends && times == 1, out);

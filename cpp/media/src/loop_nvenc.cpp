@@ -261,7 +261,6 @@ public:
 
     const VideoFormat& format() const override { return o_.format; }
     uint32_t ring() const override { return uint32_t(slots.size()); }
-    bool takesRows() const override { return !strips.empty(); }
 
     // Makes the surfaces, which the loop needs at once, and starts the rest on the opening thread.
     std::string open(gpu::Device& d) {

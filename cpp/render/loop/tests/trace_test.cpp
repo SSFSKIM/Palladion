@@ -265,7 +265,6 @@ class TestSink final : public Sink {
       for (std::uint32_t k = 0; k < o.count; ++k) {
         committed_.push_back(o.position + k);
         keys_.push_back(o.frameKey);
-        rows_.push_back(o.rows ? o.rows->at(0)[0] : 0);
       }
       if (o.surface >= 0) {
         if (consumer_ == Consumer::Eager) wake = wake_;
@@ -300,10 +299,6 @@ class TestSink final : public Sink {
     std::lock_guard l(m_);
     return committed_;
   }
-  std::vector<std::uint64_t> rows() const {  // the first band's hash; 0 where a commit had none
-    std::lock_guard l(m_);
-    return rows_;
-  }
   std::vector<std::uint64_t> keys() const {
     std::lock_guard l(m_);
     return keys_;
@@ -324,7 +319,7 @@ class TestSink final : public Sink {
   std::function<void(std::uint32_t)> wake_;
   std::function<void(const Output&)> during_;
   std::vector<std::uint32_t> committed_, held_;
-  std::vector<std::uint64_t> keys_, rows_;
+  std::vector<std::uint64_t> keys_;
   std::uint32_t drains_ = 0;
   bool finished_ = false;
 };
@@ -1737,7 +1732,6 @@ TEST(TraceLoop, EachStreamReadsItsOwnDescriptions) {
       auto d = std::make_shared<Described>(*rest->describe(s, pos));
       d->context = test::frame_context(s * kOther + pos);
       d->frameKey = s * kOther + pos;
-      if (pos % 3) d->rows = std::make_shared<const RowHashes>(RowHashes{{d->frameKey, 0}});  // each third is not known
       return d;
     }
   };
@@ -1763,11 +1757,6 @@ TEST(TraceLoop, EachStreamReadsItsOwnDescriptions) {
     };
     EXPECT_EQ(first->keys(), from(0, kShort));
     EXPECT_EQ(second->keys(), from(kOther, kLong));
-    for (const auto& sink : {first, second}) {  // the rows are the position's own
-      const auto keys = sink->keys(), rows = sink->rows();
-      ASSERT_EQ(rows.size(), keys.size());
-      for (std::size_t i = 0; i < rows.size(); ++i) EXPECT_EQ(rows[i], i % 3 ? keys[i] : 0) << i;
-    }
     for (std::uint32_t k = 0; k < kLong; ++k) {
       if (k < kShort) {
         EXPECT_GE(log.count("standin.encode", LeaseLog::Call::Record, k), 1u) << "stream 0, position " << k;

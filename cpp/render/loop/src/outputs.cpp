@@ -276,7 +276,7 @@ RowHashes fold_row_cells(std::span<const std::byte> cells, std::uint32_t width, 
       std::memcpy(&cell, cells.data() + 8 * (y * across + x), 8);
       sum += cell;
     }
-    out[y / (kRowBand / kRowCell[1])][0] += sum;
+    out[y / (kRowBand / kRowCell[1])] += sum;
   }
   return out;
 }

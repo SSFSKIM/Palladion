@@ -3360,7 +3360,7 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
       j = it->second.get();
       source = j->job.source;
       if (auto d = j->described.find({s.index, e.pos}); d != j->described.end() && d->second)
-        frameKey = d->second->frameKey, rows = d->second->rows;
+        frameKey = d->second->frameKey;
     }
   }
   Event c;
@@ -3405,7 +3405,7 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
       // The consumer's now. Before the sink's commit, after which the surface may be back and given by another attempt.
       std::lock_guard l(eM_);
       if (auto given = s.gave.extract(std::uint32_t(e.value))) {
-        if (!rows) rows = std::move(given.mapped());
+        rows = std::move(given.mapped());
       } else {
         const auto why = s.ungiven.find(std::uint32_t(e.value));
         notGiven = why == s.ungiven.end() ? "no frame of its attempt was released with it" : why->second;

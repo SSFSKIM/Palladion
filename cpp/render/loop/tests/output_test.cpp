@@ -589,6 +589,7 @@ TEST(OutputKinds, SurfaceIsBoundAndHandedOff) {
     }
     EXPECT_GE(last_write, 0);
     EXPECT_GT(handoff, last_write);
+    EXPECT_EQ(unit.graph.segments.size(), 1u) << "the hand-off is a submission of its own";
     // It records and submits on the trace device.
     auto a = w.td->device().admit(w.td->device().frameBudget(), unit.reservation);
     ASSERT_TRUE(a.frame) << a.what;
@@ -680,6 +681,7 @@ class SurfaceSink final : public Sink {
       for (U k = 0; k < o.count; ++k) committed_.push_back(o.position + k);
       used_.push_back(o.surface);
       if (o.surface < 0) return;
+      rows_.push_back(o.rows ? *o.rows : RowHashes{});
       if (const auto& s = surfaces_.at(U(o.surface))) given_ += s->state() == gpu::SurfaceState::ConsumerHeld;
       held_.push_back(U(o.surface));
     }
@@ -717,6 +719,10 @@ class SurfaceSink final : public Sink {
     std::lock_guard l(m_);
     return released_;
   }
+  std::vector<RowHashes> rows() const {  // of each commit; empty where it had none
+    std::lock_guard l(m_);
+    return rows_;
+  }
 
  private:
   // Releases the oldest held surfaces down to `keep`: the surface first, then the ring's wake. Whether any was.
@@ -745,6 +751,7 @@ class SurfaceSink final : public Sink {
   std::function<void(std::uint32_t)> wake_;
   std::vector<std::uint32_t> committed_;
   std::vector<std::int32_t> used_;
+  std::vector<RowHashes> rows_;
   U given_ = 0, released_ = 0;
 };
 
@@ -800,6 +807,7 @@ struct EngineRun {
   std::vector<std::uint32_t> committed;
   std::vector<std::int32_t> used;
   U given = 0, released = 0, drains = 0;
+  std::vector<RowHashes> rows;
   std::vector<gpu::SurfaceState> ring;  // at the end
 };
 
@@ -869,7 +877,16 @@ EngineRun run_stepped(gpu::DeviceClass cls, U ring, U positions,
   for (U i = 0; i < ring; ++i) surfaces.push_back(encoder_surface(*w.td, 65, 33));
   const auto sink = std::make_shared<SurfaceSink>(surfaces);
   {
-    EngineTestPeer::Sync s(w.td->device(), {});
+    EngineOptions options;
+    options.onSubmitted = [&](gpu::Serial, const std::vector<SubmittedSegment>& segments) {
+      for (const SubmittedSegment& x : segments)  // the GPU's part: position p's cells are p + 1 each
+        for (const U slot : x.readbacks) {
+          const std::span<std::byte> cells = w.td->bytes(*x.recording, slot);
+          const std::uint64_t cell = x.pos + 1;
+          for (std::size_t at = 0; at + 8 <= cells.size(); at += 8) std::memcpy(cells.data() + at, &cell, 8);
+        }
+    };
+    EngineTestPeer::Sync s(w.td->device(), options);
     s.stepped = [&] { stepped(s, surfaces); };
     EngineJob job;
     job.spec.id = 1;
@@ -894,12 +911,13 @@ EngineRun run_stepped(gpu::DeviceClass cls, U ring, U positions,
   out.given = sink->given();
   out.ring = sink->states();
   out.released = sink->released();
+  out.rows = sink->rows();
   return out;
 }
 
 // A pool thread that finds the store full lets go of every attempt the core is done with, and it can come between the step
 // that ends an attempt's frame and the frame's release, which is where the surface is given: it is the consumer's all the
-// same when its commit comes.
+// same when its commit comes, which has what the pass that wrote it said of its rows.
 TEST(OutputKinds, AnAttemptTakenOutBeforeItsFramesReleaseStillGivesItsSurface) {
   for (gpu::DeviceClass cls : kClasses) {
     SCOPED_TRACE(gpu::className(cls));
@@ -909,6 +927,9 @@ TEST(OutputKinds, AnAttemptTakenOutBeforeItsFramesReleaseStillGivesItsSurface) {
     EXPECT_EQ(r.given, 6u);
     EXPECT_EQ(r.released, 6u);
     for (gpu::SurfaceState s : r.ring) EXPECT_EQ(s, gpu::SurfaceState::Free);
+    ASSERT_EQ(r.rows.size(), 6u);
+    for (std::uint64_t p = 0; p < 6; ++p)  // 34 rows of one cell across: bands of four cells, four and one
+      EXPECT_EQ(r.rows[p], cls == gpu::DeviceClass::VulkanCore ? RowHashes({4 * (p + 1), 4 * (p + 1), p + 1}) : RowHashes{}) << p;
   }
 }
 
