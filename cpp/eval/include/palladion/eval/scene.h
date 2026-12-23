@@ -137,17 +137,22 @@ struct EvaluatedPath {
     /// A curve's sampling ran out of its limits (plot.h sample_curve: a budget of segment
     /// visits per piece, a depth of bisection, and no parameter left between a segment's ends).
     /// The points are the best it came to, `loose` says how good that is, and they are drawn, with
-    /// PLOT_APPROXIMATE for the frame (loose_curves.h); with nothing to draw the frame is refused (PLOT_UNRESOLVED).
-    /// Whatever is made from such a path keeps this.
+    /// PLOT_APPROXIMATE for the frame, or PLOT_EMPTY where the curve has none (loose_curves.h). What is made
+    /// from such a path keeps this.
     Unresolved,
     /// A ParametricCurve's partial trim under a Warp clip, active or held (C3 V7): the trim is
     /// measured on the curve's parameter (package.fbs TrimMode), which this evaluator does not
     /// keep through a warp's capture (PLOT_TRIM_UNDER_WARP). Set by run_geometry alone.
     TrimUnderWarp,
+    /// More than the 2^20 dashes a path may have (curve/dash.h): none of them is laid (PLOT_UNRESOLVED).
+    Dashes,
   };
   Refusal refusal = Refusal::Unresolved;  // read only where `complete` is false
   /// Of an Unresolved curve: how far it is from its points, and where.
   struct Loose {
+    /// No finite point of it was found at this instant: a frame that shows it draws nothing of it. Set by
+    /// run_geometry, on a sampling of the curve's whole range.
+    bool nothing = false;
     /// The farthest the curve may be from the line drawn (infinite: no bound is known), and the
     /// farthest it was found at the points looked at between those drawn. From sample_curve in the
     /// curve's units; on an evaluated node as shares of the frame's height, up to twice too large
@@ -160,12 +165,12 @@ struct EvaluatedPath {
   /// Where its curves were cut into shorter ones, how many each became (package.fbs PathVerbs.pieces); null where none
   /// was. Only the path operations read it (path_ops.h), and what they make has none.
   std::shared_ptr<const std::vector<std::uint32_t>> pieces = nullptr;
-  /// Whether its points may be drawn: they are the curve, or as near as its sampling came.
-  bool drawable() const {
-    return complete || (refusal == Refusal::Unresolved &&
-                        std::any_of(verbs.begin(), verbs.end(),
-                                    [](std::uint8_t v) { return v != std::uint8_t(schema::PathVerb::MoveTo); }));
+  /// Whether it has a line, not single points alone.
+  bool joined() const {
+    return std::any_of(verbs.begin(), verbs.end(), [](std::uint8_t v) { return v != std::uint8_t(schema::PathVerb::MoveTo); });
   }
+  /// Whether its points may be drawn: they are the curve, or as near as its sampling came, or it has none.
+  bool drawable() const { return complete || refusal == Refusal::Unresolved; }
 };
 
 class LooseCurves;  // loose_curves.h
@@ -450,11 +455,11 @@ class SceneEvaluator {
   /// The FrameSnapshot of `frame` under the preset's `shutter`, serialized
   /// (root FrameSnapshot), which validate_snapshot accepts; nothing, with the
   /// diagnostics, otherwise: a frame out of range or a shutter at fault (SNAPSHOT_INVALID),
-  /// a plot of which nothing can be drawn (PLOT_UNRESOLVED), a transform that is not finite at
+  /// a path that is not drawable (EvaluatedPath::Refusal), a transform that is not finite at
   /// this frame (an overflowing scale, a camera of zero scale; SNAPSHOT_INVALID naming
-  /// the field), or else a defect of the evaluator. The curves it drew unresolved go to `loose`
-  /// where given, to be reported over many frames, and are reported here otherwise
-  /// (PLOT_APPROXIMATE, loose_curves.h).
+  /// the field), or else a defect of the evaluator. The curves it drew unresolved, or as nothing, go to
+  /// `loose` where given, to be reported over many frames, and are reported here otherwise
+  /// (PLOT_APPROXIMATE, PLOT_EMPTY, loose_curves.h).
   std::optional<std::vector<std::uint8_t>> snapshot(std::int64_t frame, const Shutter& shutter,
                                                     ir::Diagnostics& diagnostics, LooseCurves* loose = nullptr) const;
 

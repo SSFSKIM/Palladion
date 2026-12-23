@@ -113,8 +113,7 @@ inline E manim_smooth(Builder& b, E t) {
   return select(inside, clipped, select(lt(t, b.constant(0.0)), b.constant(0.0), b.constant(1.0)));
 }
 
-/// The y of a curve with no point to draw (it overflows): it stays unresolved with nothing of it
-/// drawn (PLOT_UNRESOLVED).
+/// The y of a curve with no point to draw (it overflows): it is drawn as nothing (PLOT_EMPTY).
 inline E no_finite_point(E t) { return exp(t + 1000.0); }
 
 /// A package under construction: node 0 is the root group.
@@ -219,6 +218,13 @@ struct Package : Scene {
     S::NodeKindUnion k;
     k.Set(std::move(p));
     return add(std::move(k), parent, "ParametricCurve");
+  }
+  /// `node`'s path under a pattern of more dashes than a path may have, if it is a unit long: a frame that draws it is
+  /// refused (PLOT_UNRESOLVED).
+  void overdash(std::uint32_t node) {
+    auto dash = std::make_unique<S::DashT>();
+    dash->pattern = {1e-7, 1e-7};
+    pkg->composition->nodes[node]->kind.AsPath2D()->dash = std::move(dash);
   }
   /// A Path2D whose points are expressions, x and y per point interleaved, its
   /// verbs a PathVerbs resource (path_verbs).

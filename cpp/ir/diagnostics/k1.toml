@@ -56,13 +56,18 @@ fix = "Use the supported form the message names (a Screen or PlanarInWorld 2D no
 
 [PLOT_UNRESOLVED]
 severity = "error"
-summary = "A plotted curve was not resolved within the evaluator's sampling limits (PLOT_APPROXIMATE), and there is nothing of it to draw (no two finite points that no pole parts), or it is asked for where only a resolved curve serves."
+summary = "A plotted curve was not resolved within the evaluator's sampling limits (PLOT_APPROXIMATE), or has no finite point (PLOT_EMPTY), where only a resolved curve serves: a morph's end, a layout. Or a path has more dashes than the 2^20 one may have."
 fix = "Narrow the curve's parameter range to where it has a graph to draw, leave its poles out with discontinuities=, or take its points yourself with samples=."
 
 [PLOT_APPROXIMATE]
 severity = "warning"
 summary = "A plotted curve is drawn from as many points as the evaluator's sampling limits allow, and part of it could not be shown to be within a tenth of a pixel of them: an oscillation or jumps finer than the points, or a function the interval evaluator encloses too loosely to tell."
 fix = "Look at the frames named. Where the line is wrong, end the curve's range before the parameters named (t_range=, x_range=), or plot what can be seen of it (an oscillation's envelope); where it looks right, say so on the curve's line: `# lint: ok PLOT_APPROXIMATE why`."
+
+[PLOT_EMPTY]
+severity = "warning"
+summary = "A plotted curve is shown at an instant at which it has no finite point, so nothing of it is drawn there: its expression has no value anywhere in its range (a secant's slope whose step reaches 0, a logarithm of what is never positive)."
+fix = "Where it should have a graph, keep its expression defined (end the step just above 0) or move its range to where it is; where it should have none, hide it there, or say so on the curve's line: `# lint: ok PLOT_EMPTY why`."
 
 [EXPR_SAMPLED_IN_KERNEL]
 severity = "error"

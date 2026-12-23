@@ -1,7 +1,7 @@
 // The draws that read a path that is not complete (scene.h EvaluatedPath), and what is said of
 // them. A curve its sampling did not resolve is drawn as near as it came, and the frame says so
-// (PLOT_APPROXIMATE); with nothing to draw, or for another reason, the frame is refused. Every
-// producer of a frame, and what runs over many of them, says it through this file.
+// (PLOT_APPROXIMATE), as it says of one that has no point at all (PLOT_EMPTY); for another reason
+// the frame is refused. Every producer of a frame, and what runs over many of them, says it through this file.
 #pragma once
 #include <cstdint>
 #include <limits>
@@ -37,9 +37,10 @@ class LooseCurves {
   void add(const LooseCurves& other);
   bool empty() const { return curves_.empty(); }
 
-  /// One PLOT_APPROXIMATE for each curve, in node order, over the frames of [first, end): between
-  /// which parameters it was not resolved, how far it may be from what is drawn, and the runs of
-  /// frames. `note` ends the message.
+  /// For each curve, in node order, over the frames of [first, end): one PLOT_EMPTY for those at which it has
+  /// no point, and one PLOT_APPROXIMATE for those at which it was not resolved: between which parameters,
+  /// how far it may be from what is drawn, and the runs of frames. `note`, for curves that are not
+  /// drawn but whose boxes are read, ends the latter.
   void report(const schema::Composition& composition, const FrameGrid& grid, ir::Diagnostics& diagnostics,
               std::int64_t first, std::int64_t end, std::string_view note = {}) const;
   /// Over every frame.

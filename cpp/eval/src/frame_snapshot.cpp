@@ -1422,8 +1422,8 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
       std::abort();
     }
   }
-  // A draw of a curve that was not resolved says so, and one with nothing to draw, or a curve's
-  // partial trim under a warp, refuses the frame (geometry nothing draws does neither).
+  // A draw of a curve that was not resolved, or has no point, says so, and one that cannot be drawn
+  // (EvaluatedPath::Refusal) refuses the frame (geometry nothing draws does neither).
   if (!settle_incomplete(r.unresolved, frame, *impl_->pkg->composition(), impl_->grid, diagnostics, loose)) return std::nullopt;
   std::vector<std::uint8_t> bytes = std::move(r.bytes);
   // Every snapshot leaves in its one encoding. A non-finite transform (an overflowing

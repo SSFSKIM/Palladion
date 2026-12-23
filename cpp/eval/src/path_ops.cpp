@@ -143,7 +143,7 @@ void as_complete_as(const EvaluatedPath& source, EvaluatedPath& part) {
 }
 /// A part with no line of a curve that is drawn is nothing to draw, and that is what it should be.
 void settle_empty(const EvaluatedPath& source, EvaluatedPath& part) {
-  if (!part.complete && !part.drawable() && source.drawable()) part.complete = true;
+  if (source.drawable() && !source.loose.nothing && !part.joined()) part.complete = true;
 }
 
 std::shared_ptr<const SourceSpline> spline_of(const PathOpsPrep& ops, const EvaluatedPath& source) {
@@ -224,6 +224,7 @@ std::shared_ptr<const EvaluatedPath> compute(const PathOpsPrep& ops, const Evalu
     out->verbs.clear();
     out->points.clear();
     out->complete = false;
+    out->refusal = EvaluatedPath::Refusal::Dashes;
   }
   return out;
 }
@@ -501,6 +502,8 @@ std::shared_ptr<const EvaluatedPath> apply_curve_ops(const PathOpsPrep& ops, con
   const bool descending = sampling.t_max < sampling.t_min;
   if (empty) {
     result = std::make_shared<EvaluatedPath>();
+  } else if (!path.complete && !path.joined() && ta != tb) {
+    result = sampling.path;  // no part of it is a line either
   } else if ((!path.complete && !ops.dash) || (sampling.params->empty() && ta == tb)) {
     // The visible range sampled anew (5.5); at equal ends, or on a range of one parameter whose
     // sampling holds no point, the curve's single point there, written twice.
@@ -527,7 +530,7 @@ std::shared_ptr<const EvaluatedPath> apply_curve_ops(const PathOpsPrep& ops, con
     }
     // A part that does not resolve either is cut from the whole curve's line, below: a reveal then
     // uncovers the line that stays when it is over, not one that differs in every frame.
-    if (out->complete || !path.drawable()) result = std::move(out);
+    if (out->complete) result = std::move(out);
   }
   if (!result && sampling.params->empty()) {  // no point to cut: the sampling as it is (every point not finite)
     result = sampling.path;
@@ -690,7 +693,7 @@ EvaluatedPath apply_warp(const EvaluatedPath& start, const Mat4& m, const WarpMa
   EvaluatedPath out;
   as_complete_as(start, out);
   // The map may stretch what lies between the points by any factor.
-  if (!start.complete) out.loose.bound = std::numeric_limits<double>::infinity();
+  if (!start.complete && !start.loose.nothing) out.loose.bound = std::numeric_limits<double>::infinity();
   curve::PathD in{start.verbs, start.points};
   if (finite && s2 > kTau * s1) {
     for (std::size_t k = 0; k + 1 < in.points.size(); k += 2) {

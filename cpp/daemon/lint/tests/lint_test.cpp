@@ -870,11 +870,28 @@ TEST(Lint, ACurveThatOnlyLendsItsBoxIsNamedToo) {
   }
 }
 
-TEST(Lint, ACurveWithNothingToDrawIsAnErrorAtItsFirstFrame) {
+TEST(Lint, ACurveWithNoPointIsNamedWhereItIsShown) {
   et::Package p;
   const std::uint32_t before = p.frames(20), after = p.frames(20);
   p.t().root = p.seq({before, after});
   const std::uint32_t plot = p.curve(0, p.b.param(0), et::no_finite_point(p.b.param(0)), 0, 1);
+  paint(p, plot, 0, 1);
+  line_of(p, plot, 41);
+  p.base(plot, P::Opacity, constant({0}));
+  p.tween(plot, P::Opacity, after, constant({1}), constant({1}));
+  const ir::Diagnostics d = lint_of(p);
+  ASSERT_EQ(codes(d), "PLOT_EMPTY") << et::messages(d);
+  EXPECT_NE(d.items()[0].message.find("frames 20 to 39"), std::string::npos) << et::messages(d);
+  EXPECT_EQ(d.items()[0].line, 41u);
+  EXPECT_FALSE(d.has_errors());
+}
+
+TEST(Lint, ACurveThatCannotBeDrawnIsAnErrorAtItsFirstFrame) {
+  et::Package p;
+  const std::uint32_t before = p.frames(20), after = p.frames(20);
+  p.t().root = p.seq({before, after});
+  const std::uint32_t plot = p.curve(0, p.b.param(0), p.b.param(0), 0, 1);
+  p.overdash(plot);
   paint(p, plot, 0, 1);
   p.base(plot, P::Opacity, constant({0}));
   p.tween(plot, P::Opacity, after, constant({1}), constant({1}));

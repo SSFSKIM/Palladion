@@ -1845,14 +1845,15 @@ TEST(SceneCorpus, ASpringZeroLengthStepsAndAReleasedClip) {
 }
 
 TEST(SceneCorpus, RefusedFrames) {
-  // A plot whose sampling finds nothing to draw (PLOT_UNRESOLVED), shown from frame
+  // A plot of more dashes than a path may have (PLOT_UNRESOLVED), shown from frame
   // 5 on (its opacity tweened in over that frame; its sampling is constant, so it is made once),
   // and a scale past float32's range from frame 9 (a transform that is not finite: SNAPSHOT_INVALID).
   // Every mode refuses the same frames with the same messages.
   Package s;
   Spans span{s, {}};
   const E t = s.b.param(0);
-  const auto plot = s.curve(0, t, no_finite_point(t), 0, 1);
+  const auto plot = s.curve(0, t, t, 0, 1);
+  s.overdash(plot);
   styled(s, plot, 0.02, 0);
   s.tween(plot, P::Opacity, span(5, 1), constant({0}), constant({1}));
   const auto big = s.path(0, unit_square());
@@ -1902,10 +1903,47 @@ TEST(SceneCorpus, UnresolvedPlotsAreDrawnAndSaidAsProductionSaysThem) {
   }
 }
 
-TEST(SceneCorpus, AStrokeOnlyPlotWithNothingToDrawIsRefusedWhereProductionDrawsIt) {
-  // A stroke-only plot whose sampling finds nothing to draw, under a view group whose StrokeScale tweens to 0 and
-  // back: production draws it, and refuses the frame, only where its stroke shows at the width the
-  // group's scale composes (Realizer::draws' gate before the unresolved check). Under a still camera
+TEST(SceneCorpus, PlotsWithNoPointAreDrawnAsNothingAndSaidAsProductionSaysThem) {
+  // One that never has a point, and a secant whose step passes 0 at frame 3, so that its slope is 0 / 0 there: on
+  // the screen, on an in-world card, and the first alone, when the whole overlay is resident.
+  for (const char* name : {"empty", "empty-on-a-card", "empty-and-resident"}) {
+    const bool on_card = std::string(name) == "empty-on-a-card", alone = std::string(name) == "empty-and-resident";
+    Package s;
+    Spans span{s, {}};
+    const E x = s.b.param(0);
+    std::uint32_t parent = 0;
+    if (on_card) {
+      s.base(s.camera(), P::Translation, constant({0, -6, 1}));
+      parent = s.group(0, S::Embedding::PlanarInWorld);
+    }
+    styled(s, s.curve(parent, x, log(-1.0 - x * x), 0, 1), 0.02, 0);
+    if (!alone) {
+      const E h = floor(s.b.time() * 60.0 + 0.25) - 3.0;
+      const auto secant = s.curve(parent, x, (sin(h + 1.0) - std::sin(1.0)) / h * x, 0, 1);
+      styled(s, secant, 0.02, 0);
+      s.tween(secant, P::Scale, span(0, 4), constant({1, 1, 1}), constant({3, 3, 1}));
+    }
+    span.finish(8);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    const auto results = expect_same(name, *built);
+    ASSERT_FALSE(results.empty());
+    EXPECT_EQ(results[0].refused_both, 0u);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    for (const std::int64_t f : {2, 3}) {
+      ir::Diagnostics d;
+      EXPECT_TRUE(e->snapshot(f, {2}, d));
+      EXPECT_EQ(d.items().size(), alone || f == 2 ? 1u : 2u) << messages(d);
+      for (const auto& x : d.items()) EXPECT_EQ(x.code->code, "PLOT_EMPTY") << messages(d);
+    }
+  }
+}
+
+TEST(SceneCorpus, AStrokeOnlyPlotThatCannotBeDrawnIsRefusedWhereProductionDrawsIt) {
+  // A stroke-only plot of more dashes than a path may have, under a view group whose StrokeScale tweens to 0
+  // and back: production draws it, and refuses the frame, only where its stroke shows at the width the
+  // group's scale composes (Realizer::draws' gate before the refusal). Under a still camera
   // the scale's steps move the plot without writing it again, so its decision is read again at each
   // step (Kept::Node::by_width); under a panning one its sampling runs again.
   for (const bool pan : {false, true}) {
@@ -1917,11 +1955,9 @@ TEST(SceneCorpus, AStrokeOnlyPlotWithNothingToDrawIsRefusedWhereProductionDrawsI
     s.tween(view, P::StrokeScale, span(3, 2), constant({1}), constant({0}));
     s.tween(view, P::StrokeScale, span(8, 2), constant({0}), constant({1}));
     const E t = s.b.param(0);
-    const auto plot = s.curve(s.group(view), t, no_finite_point(t), 0, 1);
+    const auto plot = s.curve(s.group(view), t, t, 0, 1);
+    s.overdash(plot);  // so it is no clipped plot: the group's scale moves it (Impl::moves_only)
     styled(s, plot, 0.02, 0);
-    // A fill opacity on a track (0 throughout) makes it no clipped plot, so the group's scale moves
-    // it (Impl::moves_only) rather than writing it again.
-    s.tween(plot, P::FillOpacity, span(11, 1), constant({0}), constant({0}));
     styled(s, s.path(view, unit_square()));
     span.finish(12);
     auto built = build(s);
@@ -1933,8 +1969,8 @@ TEST(SceneCorpus, AStrokeOnlyPlotWithNothingToDrawIsRefusedWhereProductionDrawsI
   }
 }
 
-TEST(SceneCorpus, AConstantPlotWithNothingToDrawIsRefusedFromItsResidentRecords) {
-  // A plot whose sampling finds nothing to draw and that never varies: its records are made at open, flagged, and
+TEST(SceneCorpus, AConstantPlotThatCannotBeDrawnIsRefusedFromItsResidentRecords) {
+  // A plot of more dashes than a path may have, that never varies: its records are made at open, flagged, and
   // every frame that draws it is refused with the snapshot's message at each shutter step's time;
   // alone (the whole overlay resident), and beside a node that moves (its records resident).
   // And on an in-world card, where Tier 1 names the frame's first instant (Realizer's scenes_[0]).
@@ -1947,7 +1983,9 @@ TEST(SceneCorpus, AConstantPlotWithNothingToDrawIsRefusedFromItsResidentRecords)
       s.base(s.camera(), P::Translation, constant({0, -6, 1}));
       parent = s.group(0, S::Embedding::PlanarInWorld);
     }
-    styled(s, s.curve(parent, t, no_finite_point(t), 0, 1), 0.02, 0);
+    const auto plot = s.curve(parent, t, t, 0, 1);
+    s.overdash(plot);
+    styled(s, plot, 0.02, 0);
     if (moving) {
       const auto m = s.path(0, unit_square());
       styled(s, m);

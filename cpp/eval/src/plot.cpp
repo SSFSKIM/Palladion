@@ -267,6 +267,7 @@ template <bool kCertify>
 
 constexpr std::uint32_t kCubicParts = 8;   // cubics of equal steps that one enclosure may answer for
 constexpr std::uint32_t kCubicSplit = 4;   // parts a segment is cut into whose enclosures answer for too many
+constexpr std::size_t kNothing = 1u << 12;  // segment visits of a piece none of whose points so far is finite
 constexpr double kCubicSpan = 0x1p19;      // tolerances a cubic reaches along an axis, about 8 frames: a renderer cuts one into equal steps, and only some show
 
 /// Equal steps of a segment whose chords, or whose cubics where `curved`, are each certified.
@@ -474,9 +475,9 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
   std::vector<std::uint8_t> holds;
   const auto unresolved = [&](double t0, double t1, double bound, double seen) {
     auto& all = out.loose;
-    if (out.complete) all = {0, 0, t0, t1};
+    if (out.complete) all = {false, 0, 0, t0, t1};
     out.complete = false;
-    all = {std::max(all.bound, bound), std::max(all.seen, seen), std::min(all.t0, t0), std::max(all.t1, t1)};
+    all = {false, std::max(all.bound, bound), std::max(all.seen, seen), std::min(all.t0, t0), std::max(all.t1, t1)};
   };
   // The segments of a piece that nothing certified when their bisection stopped. Each is drawn through
   // one more point of the curve, at another share of each: on the grid of the bisections alone, or at one
@@ -571,9 +572,11 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
     level.clear();
     for (std::uint32_t i = 0; i < kCubicSplit; ++i) level.push_back({middles[i], middles[i + 1]});
     std::size_t visits = 0;
+    bool found = false;  // a finite point
     for (int depth = 0; !level.empty(); ++depth) {
       const std::size_t n = level.size();
-      const bool spent = visits + n > budget;  // no segment is cut any more
+      for (const Sample& s : middles) found = found || (std::isfinite(s.xy[0]) && std::isfinite(s.xy[1]));
+      const bool spent = visits + n > (found ? budget : std::min(budget, kNothing));  // no segment is cut any more
       visits += n;
       from.resize(n), to.resize(n), jets.resize(2 * n);
       for (std::size_t i = 0; i < n; ++i)

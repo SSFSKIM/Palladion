@@ -148,9 +148,11 @@ PathRefusal path_refusal(EvaluatedPath::Refusal why, std::int64_t time) {
       return {ir::code("PLOT_TRIM_UNDER_WARP"), "its curve's trim is partial under a warp at " + at +
                                           ": the trim is measured on the curve's parameter, which this evaluator "
                                           "does not keep through a warp"};
+    case EvaluatedPath::Refusal::Dashes:
+      return {ir::code("PLOT_UNRESOLVED"), "it has more than the 2^20 dashes a path may have at " + at};
     case EvaluatedPath::Refusal::Unresolved: break;
   }
-  return {ir::code("PLOT_UNRESOLVED"), "its curve was not resolved within the sampling limits, and nothing of it can be drawn, at " + at};
+  return {ir::code("PLOT_UNRESOLVED"), "its curve was not resolved within the sampling limits at " + at};  // drawn, never refused
 }
 
 namespace {
@@ -2335,6 +2337,10 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
       auto path = std::make_shared<EvaluatedPath>(counted_sample(*line, curve.t_min(), curve.t_max(), curve_values, tolerance,
                                                                  cuts, curve_form(*this, p), by_param ? &params : nullptr));
       in_frames(*path, tolerance);
+      if (path->verbs.empty() && curve.t_min() != curve.t_max()) {
+        path->complete = false;
+        path->loose = {true, 0, 0, std::min(curve.t_min(), curve.t_max()), std::max(curve.t_min(), curve.t_max())};
+      }
       out.path = std::move(path);
       if (by_param) out.params = std::make_shared<const std::vector<double>>(std::move(params));
       out.bounds = curve_bounds(*out.path);

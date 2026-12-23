@@ -1,6 +1,6 @@
 // Curves that their sampling does not resolve (loose_curves.h): each is drawn from as many of its
-// points as the sampling came to, never across a pole, the frame says how far off the line may be, and
-// a frame that has nothing of the curve to draw is refused.
+// points as the sampling came to, never across a pole, and the frame says how far off the line may be;
+// one with no finite point is drawn as nothing, and the frame says that.
 #include "palladion/eval/loose_curves.h"
 
 #include <gtest/gtest.h>
@@ -139,7 +139,7 @@ TEST(LooseCurves, NoPoleIsEverDrawnAcross) {
       poles += turns(c.params[a]) != turns(c.params[b]);
     }
     EXPECT_EQ(poles, 0u) << f;
-    EXPECT_EQ(c.path.drawable(), f < 1e7) << f;  // where every two points have one between them, no line is the graph
+    EXPECT_EQ(c.path.joined(), f < 1e7) << f;  // where every two points have one between them, no line is the graph
     EXPECT_TRUE(std::isinf(c.path.loose.bound)) << f;
   }
 }
@@ -185,7 +185,6 @@ TEST(LooseCurves, ACurveWithNoFinitePointHasNothingToDraw) {
   const auto undefined = [](E t) { return sqrt(t * 0x1p20 - t * 0x1p20 - 1e-3); };
   for (const Curve& c : {sampled([](E t) { return no_finite_point(t); }, 0, 1), sampled(undefined, 0, 1)}) {
     EXPECT_FALSE(c.path.complete);
-    EXPECT_FALSE(c.path.drawable());
     EXPECT_TRUE(c.path.verbs.empty());
   }
 }
@@ -330,11 +329,12 @@ TEST(LooseCurves, NoneOfItShownIsNothingToSay) {
     }
 }
 
-TEST(LooseCurves, NothingToDrawRefusesTheFrameAndNamesTheCurvesLine) {
+TEST(LooseCurves, ARefusedFrameSaysNothingOfItsLooseCurves) {
   Package s;
   s.t().root = s.frames(1);
   s.curve(0, s.b.param(0), fast(s, s.b.param(0)), 0, 1);
-  const auto none = s.curve(0, s.b.param(0), no_finite_point(s.b.param(0)), 0, 1);
+  const auto refused = s.curve(0, s.b.param(0), s.b.param(0), 0, 1);
+  s.overdash(refused);
   auto built = build(s);
   ASSERT_TRUE(built);
   auto e = evaluator(*built);
@@ -343,7 +343,150 @@ TEST(LooseCurves, NothingToDrawRefusesTheFrameAndNamesTheCurvesLine) {
   EXPECT_FALSE(e->snapshot(0, {1}, d));
   ASSERT_EQ(d.items().size(), 1u) << messages(d);  // the other curve's warning is for a frame that is drawn
   EXPECT_EQ(d.items()[0].code->code, "PLOT_UNRESOLVED");
-  EXPECT_EQ(d.items()[0].line, 10 + none);
+  EXPECT_EQ(d.items()[0].line, 10 + refused);
+  EXPECT_NE(d.items()[0].message.find("2^20 dashes"), std::string::npos) << messages(d);
+}
+
+/// The slope of a secant through sin(1) and a point h beside it, h(frame) = frame - `at`: at that frame
+/// it is 0 / 0, so the line has no point there.
+E secant(Package& s, E x, double at) {
+  const E h = floor(s.b.time() * 60.0 + 0.5) - at;
+  return (sin(h + 1.0) - std::sin(1.0)) / h * (x - 1.0) + std::sin(1.0);
+}
+
+TEST(LooseCurves, ACurveWithNoPointAtAnInstantIsNothingThereAndSaidOnce) {
+  // A secant whose step passes 0 at frame 4; the logarithm of what is never positive, in every frame; and
+  // both read by a node that stands at a corner of their boxes, under a trim, dashed, and under a warp.
+  for (const int variant : {0, 1, 2, 3}) {
+    Package s;
+    const auto iv = s.frames(9);
+    s.t().root = iv;
+    const E x = s.b.param(0);
+    const auto line = s.curve(0, x, secant(s, x, 4), 0, 1), none = s.curve(0, x, log(-1.0 - x * x), 0, 1);
+    for (const auto n : {line, none}) {
+      if (variant == 1) s.tween(n, P::TrimEnd, iv, constant({0.25}), constant({0.75}));
+      if (variant == 2) {
+        S::Path2DT& p = *s.pkg->composition->nodes[n]->kind.AsPath2D();
+        p.dash = std::make_unique<S::DashT>();
+        p.dash->pattern = {0.1, 0.05};
+      }
+      if (variant == 3) {
+        S::WarpClipT w;
+        w.map = std::make_unique<S::ExprRefT>();
+        const E wx = s.b.param(1) + s.b.param(0) * s.b.param(2), wy = s.b.param(2);
+        w.map->outputs = {wx.id, wy.id};
+        S::ClipContentUnion u;
+        u.Set(std::move(w));
+        s.clip(n, P::Geometry, iv, std::move(u));
+      }
+    }
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    LooseCurves loose;
+    ir::Diagnostics d;
+    for (std::int64_t f = 0; f < 9; ++f) {
+      EXPECT_TRUE(e->snapshot(f, {1}, d, &loose)) << variant << " frame " << f << ": " << messages(d);
+      const EvaluatedScene at = e->evaluate(e->grid().frame_start(f));
+      // A warp captures the line it starts from, as it is at the clip's start.
+      EXPECT_EQ(at.nodes[line].geometry.path->joined(), f != 4 || variant == 3) << variant << " frame " << f;
+      EXPECT_FALSE(at.nodes[none].geometry.path->joined()) << variant << " frame " << f;
+    }
+    EXPECT_EQ(messages(d), "");
+    loose.report(*built->container->package()->composition(), e->grid(), d);
+    ASSERT_EQ(d.items().size(), variant == 3 ? 1u : 2u) << variant << ": " << messages(d);
+    if (variant != 3) {
+      EXPECT_EQ(d.items()[0].code->code, "PLOT_EMPTY");
+      EXPECT_EQ(d.items()[0].line, 10 + line);
+      EXPECT_NE(d.items()[0].message.find("has no point at frame 4, so nothing of it is drawn there"), std::string::npos)
+          << messages(d);
+    }
+    const ir::Diagnostic& film = d.items()[variant == 3 ? 0 : 1];
+    EXPECT_EQ(film.code->code, "PLOT_EMPTY");
+    EXPECT_EQ(film.code->severity, ir::Severity::Warning);
+    EXPECT_EQ(film.line, 10 + none);
+    EXPECT_NE(film.message.find("has no point at frames 0 to 8, so nothing of it is drawn there"), std::string::npos)
+        << messages(d);
+  }
+}
+
+TEST(LooseCurves, ARangeOfOneParameterIsNothingToSay) {
+  Package s;
+  s.t().root = s.frames(1);
+  s.curve(0, s.b.param(0), s.b.param(0), 1, 1);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  ir::Diagnostics d;
+  EXPECT_TRUE(e->snapshot(0, {1}, d));
+  EXPECT_EQ(messages(d), "");
+}
+
+TEST(LooseCurves, OneOfASwitchsCurvesIsSaidWhereItIsTheOnePicked) {
+  // Three curves of one switch, picked in turn and one again: a resolved one, one that is not, and one with
+  // no point. Each is said for its frames alone, and drawn as it is by itself.
+  const std::vector<double> picks = {2, 1, 1, 2, 3, 3, 0, 2, 1};
+  const auto source = [](Package& s, int k) {
+    const E x = s.b.param(0), drift = s.b.time() * 0.5;
+    S::ParametricCurveT c;
+    const E y = k == 1 ? sin(x * 3.0 + drift) : k == 2 ? fast(s, x) : log(-1.0 - x * x + drift * 0.0);
+    c.x = x.id, c.y = y.id, c.t_min = 0, c.t_max = 1;
+    S::PathSourceUnion u;
+    u.Set(std::move(c));
+    return u;
+  };
+  const auto film = [&](int alone) {  // the switch, or one of its curves by itself
+    Package s;
+    if (alone) {
+      s.t().root = s.frames(9);
+      s.path2d(0, source(s, alone), "ParametricCurve");
+      return build(s);
+    }
+    std::vector<S::PathSourceUnion> k;
+    for (int i = 1; i <= 3; ++i) k.push_back(source(s, i));
+    const auto n = s.path_switch(0, std::move(k));
+    std::vector<std::uint32_t> parts;
+    for (const double pick : picks) {
+      parts.push_back(s.frames(0));
+      s.tween(n, P::Choice, parts.back(), from_current(), constant({pick}));
+      parts.push_back(s.frames(1));
+    }
+    s.t().root = s.seq(parts);
+    return build(s);
+  };
+  const auto together = film(0);
+  ASSERT_TRUE(together);
+  auto e = evaluator(*together);
+  ASSERT_TRUE(e);
+  std::vector<std::unique_ptr<Built>> own;
+  std::vector<SceneEvaluator> by;
+  for (int k = 1; k <= 3; ++k) {
+    own.push_back(film(k));
+    ASSERT_TRUE(own.back());
+    auto one = evaluator(*own.back());
+    ASSERT_TRUE(one);
+    by.push_back(std::move(*one));
+  }
+  LooseCurves loose;
+  ir::Diagnostics d;
+  for (std::int64_t f = 0; f < 9; ++f) {
+    EXPECT_TRUE(e->snapshot(f, {1}, d, &loose)) << f << ": " << messages(d);
+    const std::int64_t t = e->grid().frame_start(f);
+    const EvaluatedScene at = e->evaluate(t);
+    if (picks[std::size_t(f)] == 0) continue;
+    const EvaluatedScene want = by[std::size_t(picks[std::size_t(f)]) - 1].evaluate(t);
+    EXPECT_EQ(at.nodes[1].geometry.path->points, want.nodes[1].geometry.path->points) << f;
+    EXPECT_EQ(at.nodes[1].geometry.path->loose, want.nodes[1].geometry.path->loose) << f;
+  }
+  EXPECT_EQ(messages(d), "");
+  loose.report(*together->container->package()->composition(), e->grid(), d);
+  ASSERT_EQ(d.items().size(), 2u) << messages(d);
+  EXPECT_EQ(d.items()[0].code->code, "PLOT_EMPTY");
+  EXPECT_NE(d.items()[0].message.find("frames 4 to 5,"), std::string::npos) << messages(d);
+  EXPECT_EQ(d.items()[1].code->code, "PLOT_APPROXIMATE");
+  EXPECT_NE(d.items()[1].message.find("frames 0, 3, 7"), std::string::npos) << messages(d);
 }
 
 }  // namespace

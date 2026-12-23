@@ -12,7 +12,7 @@
 # walk calls too and its kept one is checked against; a paint step waits for the parents of the nodes its own may be
 # ordered by, is needed with them, and varies as they come and go (not as they fade); Skew is one more property of the
 # transform.
-frame_snapshot.cpp	22bf63ac2f5bd178752b65fe4513c699
+frame_snapshot.cpp	f1a0ba2d8f607961d5dd517d920f26a9
 static_path.cpp	4fb8c585d1891b6b58ffc01aba245b4c
 read_dependencies	88555a6e1f2b6186be1a965f3ca0149b
 # This branch: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
@@ -31,6 +31,6 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # D2 read (#811, schema 40): both also give the box a gradient lies in, which the memo and the worker carry.
 # D2 read (as frame_snapshot.cpp above): a sampling's distances are put in shares of the frame from its tolerance
 # alone, which the memo's key holds, and lie in the path, which its value holds.
-run_geometry	6377688c25fea417751b415c2fef8ddf
+run_geometry	51edfe63700b7e5130ceee7c9f8be755
 run_step's geometry case	5bc637ad3a3ace8c49d2ee3a082cc9d2
 warp	4f932bc16783ca59422dd96c69fcdee8

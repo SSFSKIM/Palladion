@@ -2130,7 +2130,7 @@ TEST(CurveClip, APlotInsideTheBoxKeepsItsHeldSampling) {
 
 TEST(CurveClip, AnUnresolvedPlotStaysUnresolved) {
   // An oscillation the budget cannot resolve, a million units tall: drawn with what is to be said of
-  // it, the clip notwithstanding, and refused where nothing of it is finite.
+  // it, the clip notwithstanding; and one of which nothing is finite.
   for (const bool drawn : {true, false}) {
     Package s;
     const E t = s.b.param(0);
@@ -2141,8 +2141,8 @@ TEST(CurveClip, AnUnresolvedPlotStaysUnresolved) {
     ASSERT_TRUE(e);
     EXPECT_FALSE(e->evaluate(0).nodes[plot].geometry.path->complete);
     ir::Diagnostics d;
-    EXPECT_EQ(e->snapshot(0, {1}, d).has_value(), drawn);
-    EXPECT_NE(messages(d).find(drawn ? "PLOT_APPROXIMATE" : "PLOT_UNRESOLVED"), std::string::npos) << messages(d);
+    EXPECT_TRUE(e->snapshot(0, {1}, d));
+    EXPECT_NE(messages(d).find(drawn ? "PLOT_APPROXIMATE" : "PLOT_EMPTY"), std::string::npos) << messages(d);
   }
 }
 

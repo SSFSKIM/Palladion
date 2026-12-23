@@ -990,7 +990,14 @@ bool take_endpoint(const SceneEvaluator& e, const S::Composition& comp, const Ev
               return report(d, ir::code("PLOT_TRIM_UNDER_WARP"), comp, node,
                             what + " is a curve whose partial trim is under a warp at the morph's instant: the "
                                    "trim is measured on the curve's parameter, which a warp does not keep");
+            if (n.geometry.path->refusal == EvaluatedPath::Refusal::Dashes)
+              return report(d, ir::code("PLOT_UNRESOLVED"), comp, node,
+                            what + " has more than the 2^20 dashes a path may have at the morph's instant");
             const EvaluatedPath::Loose& at = n.geometry.path->loose;
+            if (at.nothing)
+              return report(d, ir::code("PLOT_UNRESOLVED"), comp, node,
+                            what + " is a curve with no point at the morph's instant (its expression has no value there), "
+                                   "and a morph takes its points: morph where it has some, or fade it instead");
             char range[96];
             std::snprintf(range, sizeof range, "from t = %.6g to %.6g", at.t0, at.t1);
             return report(d, ir::code("PLOT_UNRESOLVED"), comp, node,
