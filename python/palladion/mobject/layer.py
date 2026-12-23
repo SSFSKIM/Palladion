@@ -56,18 +56,13 @@ class Layer(Owner):
             self.set_clip(clip)
         if mask is not None:
             self.set_mask(mask)
-        if blend != "normal":
-            self.set_blend(blend)
         if z_index:
             self.z_index = z_index
         if is_expr(fold(opacity)) or opacity != 1:
             self.set_opacity(opacity)
         if is_expr(fold(blur)) or blur != 0:
             self.set_blur(blur)
-        if shadow is not None and shadow is not False:
-            self.set_shadow(shadow)
-        if glow is not None and glow is not False:
-            self.set_glow(glow)
+        self._first_effects(shadow, glow, blend)
 
     @classmethod
     def _of(cls, node) -> Layer:

@@ -80,6 +80,7 @@ from palladion.mobject.membership import _is_root, _top
 from palladion.theme.constants import OUT
 from palladion.timeline.animation import Change
 
+from palladion.mobject import effects as _effects
 from palladion.paint import node as _gradients
 
 from .family import End, align, tree
@@ -281,17 +282,36 @@ class Morphing(ManimAnimation):
                 node.parent.children.remove(node)
                 node.parent = None
         del self._nodes[len(ends):]
+        if self._group is not None:
+            self._group.node.children[:] = [c for c in self._group.node.children if c.casts is None]
+        self._cast = []  # (a stand-in that casts what the two ends do, the pair whose progress it follows)
         if grouped:
             g = self._group.node
             g.key = child_key(self.key, "morph")
-            g.add(*self._nodes)
+            for i, (s, t) in enumerate(ends):
+                stand = Mobject(self._nodes[i])
+                if s.handle is not self.mobject and t.handle is not self.target_mobject:
+                    self._casting(stand, s.handle, t.handle, i)
+                g.add(*stand.__dict__.get("_beneath", ()), self._nodes[i])
+            self._casting(self._group, self.mobject, self.target_mobject, 0)
             g.z_index = band  # the replaced handle's band: the slot passes a rank, not a band
         else:
             if self._single is None or self._single.node is not self._nodes[0]:
                 self._single = Mobject(self._nodes[0])
             self._nodes[0].z_index = band
+            self._casting(self._single, self.mobject, self.target_mobject, 0)
         self._mark_read_only()
         return pairs
+
+    def _casting(self, stand, source, target, i: int) -> None:
+        for name in ("_casts", "_joined", "_beneath"):
+            stand.__dict__.pop(name, None)
+        if stand.node is None or source is None or target is None:
+            return
+        _effects.join(stand, source, target)
+        if "_casts" in stand.__dict__:
+            _effects.tie(stand)
+            self._cast.append((stand, i))
 
     def _mark_read_only(self) -> None:
         """Marks each pair's node read only, owned by the item that writes it (`_owner`),
@@ -512,6 +532,10 @@ class Morphing(ManimAnimation):
         n = len(pairs)
         out = []
         self._read = {}
+        for stand, i in self._cast:
+            for node, prop, a, b in _effects.joined(stand):
+                out.append(Change(node, prop, lambda p, cur, i=i, a=a, b=b: tuple(
+                    x + (y - x) * self._progress(p, i, n) for x, y in zip(a, b, strict=True))))
         for i, pr in enumerate(pairs):
             for part in _gradients.PARTS:
                 for node, prop, a, b in _gradients.joined(pr.node, pr.source_node, pr.target_node, part):

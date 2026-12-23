@@ -262,12 +262,7 @@ class VMobject(VectorFamily, Mobject):
                           stroke_opacity)
         if z_index:
             self.z_index = z_index
-        if blend != "normal":
-            self.set_blend(blend)
-        if shadow is not None and shadow is not False:
-            self.set_shadow(shadow)
-        if glow is not None and glow is not False:
-            self.set_glow(glow)
+        self._first_effects(shadow, glow, blend)
         self.generate_points()
         if self._submobjects:
             self._paint_members()

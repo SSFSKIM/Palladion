@@ -143,13 +143,15 @@ def _node(paint, blend) -> WholePicture:
 
 
 # -- making them -------------------------------------------------------------------------------------------------------
-def _made(source, kind: str, spec=None, share: int = 0) -> Cast:
+def _made(source, kind: str, spec=None, share: int = 0, like: tuple | None = None) -> Cast:
     """A picture of `source` that nobody sees yet, with the numbers `spec` says of it otherwise."""
     lengths = Tracker(label=kind)
     offset = Tracker(label="offset") if kind == "shadow" else None
     fixed = () if spec is None else _fixed(spec)
-    tinted = kind == "shadow" or kind == "glow" and spec.color is not None
-    paint = SoftPicture(source, tinted=tinted, mix=spec.mix if kind == "glow" else "srgb")
+    tinted = kind == "shadow" or kind == "glow" and spec is not None and spec.color is not None
+    paint = SoftPicture(source, tinted=tinted, mix=spec.mix if kind == "glow" and spec is not None else "srgb")
+    if like is not None:
+        paint.tinted, paint.mix = like
     first = _node(paint, fb.BlendMode.Plus if kind == "glow" else fb.BlendMode.Normal)
     first.add(paint, lengths, *([offset] if offset is not None else ()))
     first.casts = kind
@@ -164,9 +166,9 @@ def _fixed(spec) -> tuple:
     return (spec.inner,) if isinstance(spec, Shadow) else (spec.color is not None, spec.mix)
 
 
-def _enough(cast: Cast, strength) -> Cast:
-    """The cast with as many draws as a glow of that strength takes."""
-    first, count = cast.draws[0], _draws(strength, cast.share)
+def _enough(cast: Cast, count: int) -> Cast:
+    """The cast with as many draws."""
+    first = cast.draws[0]
     more = [_node(first.fill_paint.node, fb.BlendMode.Plus) for _ in range(count - len(cast.draws))]
     for n in more:
         n.casts = "glow"
@@ -219,6 +221,67 @@ def tie(h) -> None:
             first.angle, first.scale = X.arctan2(y, x), (length, length, 1.0)
             if first.fill_paint.place is None:
                 first.fill_paint = PaintUse(first.fill_paint.node, (1.0, 0.0, 0.0, 1.0, 1.0, 0.0), "user")
+
+
+# -- an object that turns into another ------------------------------------------------------------------------------------
+def join(stand, source, target) -> None:
+    """Gives `stand`, the handle of what is drawn while `source` turns into `target`, what the two cast."""
+    ends = [h.__dict__.get("_casts") or {} for h in (source, target)]
+    if not any(map(_all, ends)):
+        return
+    pairs = []
+    for kind in ("shadow", "glow", "blur"):
+        a, b = ([c for c in _all(e) if c.kind == kind] for e in ends)
+        for c in a:
+            like = next((d for d in b if (d.fixed, d.share) == (c.fixed, c.share)), None)
+            b = [d for d in b if d is not like]
+            pairs.append((c, like))
+        pairs += [(None, d) for d in b]
+    casts: dict = {}
+    made = []
+    for a, b in pairs:
+        like, count = a or b, max(len(c.draws) for c in (a, b) if c is not None)
+        of = like.draws[0].fill_paint.node
+        cast = _made(stand.node, like.kind, None, like.share, (of.tinted, of.mix))._replace(fixed=like.fixed)
+        cast = _enough(cast, count) if count > 1 else cast
+        casts.setdefault(like.kind, []).append(cast)
+        made.append((cast, a, b))
+    stand.__dict__["_casts"] = {k: v[0] if k == "blur" else tuple(v) for k, v in casts.items()}
+    stand.__dict__["_joined"] = made
+    stand.__dict__["_beneath"] = [n for c in _all(stand.__dict__["_casts"]) for n in c.draws]
+
+
+def joined(stand) -> list:
+    """For each number of what `stand` casts, (node, property, components at the source, at the target)."""
+    from palladion.paint.node import _at_start, now
+
+    out = []
+    for cast, a, b in stand.__dict__.get("_joined", ()):
+        for of, nodes, prop, none in _parts(cast):
+            ends = []
+            for c, value in ((a, _at_start), (b, now)):
+                if c is None:  # it comes or goes with the change: as the other has it, unseen
+                    v = list((now if value is _at_start else _at_start)(of(b or a), prop))
+                    if none is not None:
+                        v[none] = 0.0
+                    ends.append(tuple(v))
+                else:
+                    ends.append(value(of(c), prop))
+            out += [(n, prop, *ends) for n in nodes]
+    return out
+
+
+def _parts(cast: Cast) -> list:
+    """What a picture has numbers in: which node of one like it, its own nodes, the property, and which component being
+    0 hides it."""
+    first = lambda c: c.draws[0]  # noqa: E731
+    out = [(lambda c: c.lengths, (cast.lengths,), "value", {"glow": 1, "blur": 0}.get(cast.kind))]
+    if cast.draws[0].fill_paint.node.tinted:
+        out.append((first, cast.draws, "fill_color", None))
+    if cast.kind == "shadow":
+        out.append((first, cast.draws[:1], "fill_opacity", 0))
+        out.append((lambda c: c.offset, (cast.offset,), "value", None))
+    return out
 
 
 def gather(root) -> None:
@@ -402,6 +465,15 @@ def _refuse(h, kind: str) -> None:
 class EffectsMixin:
     """What every object says of its shadow, its glow and its blur. In `.animate` each says what it becomes."""
 
+    def _first_effects(self, shadow, glow, blend="normal") -> None:
+        """What a constructor is given of them."""
+        if blend != "normal":
+            self.set_blend(blend)
+        if shadow is not None and shadow is not False:
+            self.set_shadow(shadow)
+        if glow is not None and glow is not False:
+            self.set_glow(glow)
+
     def set_shadow(self, shadow=None, *, color=None, opacity=None, blur=None, offset=None):
         """Gives it a shadow: `card.set_shadow()`, or a `P.Shadow(...)`, a list of them, a colour; False takes it away.
         `card.set_shadow(blur=.5, offset=(0, -.45))` changes what is said and leaves the rest. The shadow of `shadow=True`
@@ -465,12 +537,16 @@ def say(h, kind: str, given, changes: dict, later: bool) -> list:
             for share in per:
                 like = next((c for c in have if c.fixed == _fixed(spec) and c.share == share), None)
                 fresh = like is None
+                if fresh and getattr(h, "transform", None) is not None:
+                    raise NotImplementedError(f"a {kind} for what a Transform left on screen: give the shape it turned into one "
+                                              f"when it is made, one that is not seen yet (`P.{type(spec).__name__}("
+                                              f"{'opacity' if kind == 'shadow' else 'strength'}=0)`)")
                 if fresh:
                     like = _made(h.node, kind, spec, share)
                 else:
                     have.remove(like)
                 if kind == "glow":
-                    like = _enough(like, spec.strength)
+                    like = _enough(like, _draws(spec.strength, share))
                     if not later:
                         like = like._replace(draws=like.draws[:_draws(spec.strength, share)])
                 new.append(like)

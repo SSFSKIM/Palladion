@@ -135,3 +135,22 @@ def test_it_fades_with_what_it_casts() -> None:
     compiled(scene, seen)
     assert a.node.parent is not None and a.node.parent.type_name == "Scene" or a.node.parent is None
     assert b.node.group_part == fb.Part.Content
+
+
+def test_what_turns_into_another_casts_what_both_do() -> None:
+    scene = P.Scene()
+    a, b, c = card(shadow=True), P.Circle(1, fill_opacity=1, glow=P.RED).shift(P.UP), P.Star(5, fill_opacity=1, glow=True)
+    scene.add(a)
+    turn = P.ReplacementTransform(a, b)
+    scene.play(turn)
+    scene.play(P.ReplacementTransform(b, c))
+    scene.play(P.FadeOut(c))
+
+    def seen(core):
+        stand = turn._single
+        kinds = [k.kind for k, _, _ in stand._joined]
+        assert kinds == ["shadow", "shadow", "glow", "glow"] and stand.node.parent.type_name == "Whole"
+        assert all(k.lengths.clips("value") for k, _, _ in stand._joined)
+
+    compiled(scene, seen)
+    assert scene.to_wire(at=.5) and scene.to_wire(at=1.5)
