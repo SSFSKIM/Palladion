@@ -14,7 +14,7 @@ from palladion.core.tables import NUMBER
 from palladion.core.tests.test_lights import package
 from palladion.core.tests.test_one_frame import PLD_IR
 from palladion.core.tests.test_paints import kind_of, nodes_of
-from palladion.core.tests.test_reach import _kept, _reached, _scene
+from palladion.core.tests.test_reach import _reached, _scene
 from palladion.ir import schema_fb as fb
 
 STEP = 705_600_000 // 24
@@ -120,6 +120,6 @@ def test_a_frame_needs_what_a_tables_formulas_read() -> None:
     t.formula("place", away.read("push", row=0))
     hidden = Group(wind, away, other)
     hidden.visible = 0.0
-    s = _scene(t, hidden)
-    kept = _kept(_reached(s, 0))
-    assert t in kept and away in kept and wind in kept and other not in kept
+    s, _ = _scene(1, t, hidden)
+    kept = _reached(s, 0).nodes
+    assert [id(n) in kept for n in (t, away, wind, other)] == [True, True, True, False]
