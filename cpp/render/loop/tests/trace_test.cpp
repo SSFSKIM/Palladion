@@ -5046,7 +5046,9 @@ struct Reading {
       EXPECT_EQ(range->usage(), set->key(p).usage);
       const Made made = madeOf(set->key(p).content);
       EXPECT_EQ(range->bytes(), made.bytes);
-      if (staged) continue;  // the trace device makes no copy
+      const bool texture = set->layout(p).texture.format != gpu::Format::Undefined;
+      EXPECT_EQ(set->handle(p) != 0, texture);
+      if (staged || texture) continue;  // the trace device makes no copy
       for (std::uint64_t i = 0; i < made.bytes; ++i)
         if (range->cpu()[i] != madeByte(made, i)) {
           ADD_FAILURE() << "content " << made.id << " differs at " << i;
@@ -5335,6 +5337,27 @@ TEST(ResidentStore, TwoClientsInOneFrame) {
   EXPECT_EQ(store->join(Parts{nullptr}), nullptr);
   Rig other;
   EXPECT_THROW(other.engine->residents()->join(Parts{a, b}), std::invalid_argument);
+}
+
+// One client's contents are textures and the other's plain ranges, on a device that maps its resident memory: the textures
+// alone are staged, and each client reads its own handles from its own set (Reading::check).
+TEST(ResidentStore, TexturesBesidePlainRanges) {
+  Reading reading;
+  reading.second->texture = {gpu::Format::RGBA8Unorm, 16, 16, 1, 1, 1, gpu::kTexSampled};
+  const std::uint64_t bytes = gpu::textureBytes(reading.second->texture);
+  reading.besides = [&](std::uint32_t pos) { return std::vector<Made>{{4 + pos % 2, bytes}, {6, bytes}}; };
+  Rig r(0, 0, 3, 0, {}, false, {}, reading.options());
+  const auto sink = reading.add(r, 1, Class::Master, 8, 4, [](std::uint32_t) { return std::vector<Made>{{1, 1000}, {2, 256}}; });
+  ASSERT_TRUE(r.engine->wait(1, 30s));
+  ASSERT_EQ(r.engine->failure(1), Failure::None) << r.engine->failureText(1);
+  EXPECT_EQ(sink->committed().size(), 8u);
+  EXPECT_GE(reading.checked, 8u);
+  EXPECT_EQ(countersOf(r).rangeLoads, 5u);
+  ASSERT_TRUE(r.engine->settle(10s));
+  const ResidentSet& all = *reading.joined.at(0);
+  ASSERT_EQ(all.size(), 4u);
+  for (std::uint32_t p = 0; p < 4; ++p)  // a submission carried the staged ones
+    EXPECT_EQ(EngineTestPeer::resident(*r.engine, all, p)->uploadSerial() != 0, p >= 2) << "place " << p;
 }
 
 // What ends a job names the client's own content, whichever of the two it is: a loader that throws, and a set that the

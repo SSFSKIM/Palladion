@@ -670,7 +670,7 @@ std::string dispatched(gpu::Device& d, const std::shared_ptr<const Pipelines>& s
   ex.registry = w.registry;
   const Dispatched u = dispatch_every(ex);
   EXPECT_EQ(u.error, "");
-  EXPECT_EQ(u.distinct, u.held) << "pipelines shared between entries of the set";
+  EXPECT_EQ(u.distinct, set->created()) << "a pipeline of the set that no entry of it holds";
   std::string missing;
   for (const std::string& l : u.undispatched) missing += (missing.empty() ? "" : ", ") + l;
   EXPECT_TRUE(u.undispatched.empty()) << "pipelines no run dispatched: " << missing;

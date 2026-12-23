@@ -4366,7 +4366,8 @@ AttemptId Core::pinToRevoke(const Attempt& w, const Set& s, std::uint64_t need, 
   std::uint64_t most = mine;
   for (const auto& [id, n] : free) {
     const Set& x = sets_.at(id);
-    most += (x.bytes - x.absent) * (x.of->needs.empty() || !x.of->needs.front().staged ? 1 : 2);
+    // A set may hold both kinds: a device that maps its memory has a texture staged all the same.
+    most += (x.bytes - x.absent) * (std::ranges::any_of(x.of->needs, &RangeNeed::staged) ? 2 : 1);
   }
   if (most <= config_.residentLimit) return 0;
   std::uint64_t bytes = 0;
