@@ -23,7 +23,7 @@
 #include "palladion/render/coverage2d/layer_view.h"
 #include "palladion/render/coverage2d/soft.h"
 #include "palladion/render/view3d/prepare.h"
-#include "palladion/scene/compose.h"
+#include "palladion/scene/hashes.h"
 #include "palladion/scene/frame_program.h"
 
 namespace {
