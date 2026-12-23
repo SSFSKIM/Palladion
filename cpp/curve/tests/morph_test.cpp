@@ -788,14 +788,17 @@ TEST(Morph, PairsTheCurvesBeforeACut) {
   const auto g = golden("v2_align.json");
   std::mt19937 rng(48);
   int cut_pairs = 0;
-  for (const auto& c : g["cases"].a) {
-    SCOPED_TRACE(c["name"].s);
+  for (std::size_t k = 0; k < 3 * g["cases"].a.size(); ++k) {
+    const auto& c = g["cases"].a[k / 3];
+    const std::size_t alone = k % 3;  // cut one side alone, or both
+    SCOPED_TRACE(c["name"].s + ", " + std::to_string(alone));
     const std::vector<double> a = c["a"].numbers(), b = c["b"].numbers();
     const Aligned whole = align(a, b, MorphRule::Manim);
     EXPECT_TRUE(whole.pieces.empty());
-    std::vector<std::uint32_t> ca(a.size() / 8), cb(b.size() / 8);
-    for (auto* cuts : {&ca, &cb})
-      for (std::uint32_t& n : *cuts) n = 1 + rng() % 4;
+    std::vector<std::uint32_t> ca(a.size() / 8, 1), cb(b.size() / 8, 1);
+    for (std::size_t side = 0; side < 2; ++side)
+      for (std::uint32_t& n : side ? cb : ca)
+        if (alone == 2 || side == alone) n = 1 + rng() % 4;
     EXPECT_EQ(align(a, b, MorphRule::Manim, std::vector<std::uint32_t>(ca.size(), 1), {}), whole);
     const std::vector<double> pa = cut_up(a, ca), pb = cut_up(b, cb);
     const Aligned out = align(pa, pb, MorphRule::Manim, ca, cb);

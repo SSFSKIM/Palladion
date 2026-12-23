@@ -71,9 +71,9 @@ double exact_stroke_width(const NodeRef& r) {
   return v;
 }
 
-double exact_stroke_reach(const eval::SceneEvaluator::Impl& e, const NodeRef& r) {
-  const double v = eval::stroke_reach(e, stroke_values(r), r.i);
-  if (r.x->check && !same(v, eval::stroke_reach(e, with_exact(r), r.i))) stroke_differs(r, "stroke reach");
+double exact_stroke_reach(const eval::SourcePrep& drawn, const NodeRef& r) {
+  const double v = eval::stroke_reach(stroke_values(r), drawn);
+  if (r.x->check && !same(v, eval::stroke_reach(with_exact(r), drawn))) stroke_differs(r, "stroke reach");
   return v;
 }
 

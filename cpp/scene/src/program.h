@@ -44,13 +44,11 @@ struct Span {
   static Span between(std::int64_t a, std::int64_t b) { return a < b ? Span{a, b} : Span{b, a}; }
 };
 
-// What a transform, paint and geometry step reads of its node's properties (varies.cpp, presence.cpp): the
-// evaluator's own lists, a Glyph's Choice besides for its transform, and static_path.cpp's for its geometry, restated.
+// What a transform, paint and geometry step reads of its node's properties (varies.cpp, presence.cpp), besides, for a
+// transform and a geometry step, its Choice.
+using eval::kGeometryProps;
 using eval::kPaintProps;
 using eval::kTransformProps;
-inline constexpr S::PropertyId kGeometryProps[] = {S::PropertyId::TrimStart, S::PropertyId::TrimEnd,
-                                                   S::PropertyId::DashOffset, S::PropertyId::MorphProgress,
-                                                   S::PropertyId::Geometry, S::PropertyId::Choice};
 
 /// D19 at open (carry.cpp): the nodes under the view group, its read nodes, and whether the decision
 /// holds for the package. With it on, D5's pass carries two flags down the tree where it carried one:

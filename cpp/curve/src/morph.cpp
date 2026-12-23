@@ -144,8 +144,8 @@ std::vector<Part> remap(Range r, std::size_t total) {
 // renderer asks it of a subpath (consider_points_equals_2d(first, last)).
 //
 // A pair goes in the fewest equal pieces that hold both curves' cuts: those of a curve of p pieces lie, in one of its m
-// parts, on the multiples of 1 / g of that part where p divides m g.
-void emit(const Drawn* const shape[2], const std::array<std::vector<Part>, 2>& parts, Aligned& out) {
+// parts, on the multiples of 1 / g of that part where p divides m g. `cut`: whether the result states its pieces.
+void emit(const Drawn* const shape[2], const std::array<std::vector<Part>, 2>& parts, bool cut, Aligned& out) {
   std::vector<double>* const points[2] = {&out.source, &out.target};
   bool closed = true;
   for (int s = 0; s < 2; ++s) {
@@ -169,7 +169,7 @@ void emit(const Drawn* const shape[2], const std::array<std::vector<Part>, 2>& p
       }
     }
     out.verbs.insert(out.verbs.end(), pieces, std::uint8_t(Verb::Cubic));
-    if (shape[0]->cut || shape[1]->cut) out.pieces.push_back(std::uint32_t(pieces));
+    if (cut) out.pieces.push_back(std::uint32_t(pieces));
   }
   if (closed) out.verbs.push_back(std::uint8_t(Verb::Close));
 }
@@ -177,6 +177,7 @@ void emit(const Drawn* const shape[2], const std::array<std::vector<Part>, 2>& p
 Aligned align_manim(const Drawn& source, const Drawn& target) {
   Aligned out;
   const Drawn* shape[2] = {&source, &target};
+  const bool cut = source.cut || target.cut;
   // "This shortcut can be a bit over eager", as Manim's own comment has it: equal point counts
   // are taken as aligned, whatever the subpaths. Between its two ends Manim's renderer then
   // finds a subpath wherever either shape starts one, and those are the contours here.
@@ -188,7 +189,7 @@ Aligned align_manim(const Drawn& source, const Drawn& target) {
     starts.erase(std::unique(starts.begin(), starts.end()), starts.end());
     for (std::size_t i = 0; i < starts.size(); ++i) {
       const Range r{starts[i], i + 1 < starts.size() ? starts[i + 1] : source.size()};
-      emit(shape, {remap(r, r.size()), remap(r, r.size())}, out);
+      emit(shape, {remap(r, r.size()), remap(r, r.size())}, cut, out);
     }
     return out;
   }
@@ -216,7 +217,7 @@ Aligned align_manim(const Drawn& source, const Drawn& target) {
     }
     const std::size_t curves = std::max(r[0].size(), r[1].size());
     // The pair is one contour. Subdividing keeps a subpath's first and last points as they are.
-    emit(pair, {remap(r[0], curves), remap(r[1], curves)}, out);
+    emit(pair, {remap(r[0], curves), remap(r[1], curves)}, cut, out);
   }
   return out;
 }

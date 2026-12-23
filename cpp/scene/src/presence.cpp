@@ -216,7 +216,7 @@ void Varies::index_presence(const EvaluatedScene& resident) {
   // property whose step cannot vary reads its resident value; one that is a function of time alone, its value on the
   // piece (the pieces are cut at the clip bounds of every such property reached, and one that a clip which can change
   // it runs over is not known); one with no track whose base value reads or reads time, its program over the piece
-  // likewise; anything else (another channel, a tracked property that reads, a rotation, a morph's style), every value
+  // likewise; anything else (another channel, a tracked property that reads, a rotation), every value
   // and NaN. Hidden over a piece where 0 is all its Visible can be.
   if (!reading.empty()) {
     constexpr double kInf = std::numeric_limits<double>::infinity();
@@ -232,13 +232,10 @@ void Varies::index_presence(const EvaluatedScene& resident) {
       const eval::NodePrep& q = e_.nodes[re.node];
       const eval::ValueSource& base = q.base[std::size_t(re.property)];
       const std::int32_t t = q.track[std::size_t(re.property)];
-      // What the step makes of its source besides: a rotation normalized (scene.cpp run_step), a morph's style its
-      // bake's at its progress (base_value_of): neither is enclosed here.
-      const bool made = re.property == P::Rotation || (q.morph && eval::is_morph_style(re.property));
       if (st < 0 || !ever_flag_[std::size_t(st)])
         source[r] = Source::Constant;
-      else if (made)
-        continue;
+      else if (re.property == P::Rotation)
+        continue;  // normalized by its step (scene.cpp run_step): not enclosed here
       else if (e_.order[std::size_t(st)].reads.empty() && !base_time_[k] && !base.time && !base.reads && t >= 0)
         source[r] = Source::Pieces;
       else if (t < 0 && base.program)
@@ -486,7 +483,6 @@ void Varies::index_presence(const EvaluatedScene& resident) {
         if (q < e_.order_of.size()) at(e_.order_of[q]);
     switch (step.kind) {
       case Kind::Property:
-        if (p.morph && eval::is_morph_style(step.property)) prop(P::MorphProgress);
         break;
       case Kind::Transform:
         for (P q : kTransformProps) prop(q);
@@ -502,6 +498,7 @@ void Varies::index_presence(const EvaluatedScene& resident) {
       case Kind::Geometry:
         at(transform_step[n]);
         for (P q : kGeometryProps) prop(q);
+        prop(P::Choice);
         break;
       case Kind::Gradient:
         if (p.in_paint_box()) at(geometry_step[n]);

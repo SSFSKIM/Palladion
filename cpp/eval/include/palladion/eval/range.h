@@ -25,10 +25,10 @@
 //   taken as a point: the evaluator's own (SceneEvaluator::clip_memo), the value frames
 //   use, never sampled at a Flick before or after; and only once what it depends on,
 //   in the state of its instant (captures.h), has passed the refusals a range over it
-//   would make, and reaches no Spring or Morph without its bake (clip_memo refuses it).
+//   would make, and reaches no Spring without its bake (clip_memo refuses it).
 // - It never guesses: a construct not enclosed is a refusal with a diagnostic naming
 //   the node, the construct and the chain of reads that reached it (BAKE_INPUT_UNAVAILABLE
-//   for a later stage's output: a Spring, a Morph; LAYOUT_UNSUPPORTED for geometry or
+//   for a later stage's output: a Spring; LAYOUT_UNSUPPORTED for geometry or
 //   content not enclosed yet), never
 //   an unbounded or default answer. Every schema enum it reads is switched over in
 //   full, and a value it does not know is refused.

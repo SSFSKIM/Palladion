@@ -95,11 +95,8 @@ std::optional<GeometryRef> generated(S::InlinePathT g) {
 /// A narrowed InlinePath (frame_snapshot.cpp narrowed_path) as a generated Path32.
 std::optional<GeometryRef> generated(const eval::EvaluatedPath& path) { return generated(eval::narrowed_path(path)); }
 
-/// Stroke's miter limit as the writer writes it: read only by a Miter join, its default otherwise.
-float miter_of(const eval::NodePrep& p) {
-  return p.join == S::LineJoin::Miter ? f32(std::min(p.miter_limit, double(std::numeric_limits<float>::max())))
-                                      : S::StrokeT{}.miter_limit;
-}
+/// A stroke of `width` as node source `drawn` states it.
+Stroke stroke_of(float width, const eval::SourcePrep& drawn) { return {width, drawn.join, drawn.cap, drawn.written_miter()}; }
 
 bool finite(std::span<const float> v) {
   return std::all_of(v.begin(), v.end(), [](float x) { return std::isfinite(x); });
@@ -764,7 +761,7 @@ void Writer::lattice(const R& r, std::vector<Draw2>& out, const Scene* scene, st
     d.blend = prep(i).blend;
     d.opacity = f32(clamp01(n.opacity));
     d.fill_rule = S::FillRule::NonZero;  // a stroke is filled non-zero (snapshot.fbs)
-    d.stroke = Stroke{f32(w), prep(i).join, prep(i).cap, miter_of(prep(i))};
+    d.stroke = stroke_of(f32(w), prep(i));
     out.push_back(std::move(d));
   }
 }
@@ -971,15 +968,14 @@ void Writer::draws(const R& r, std::int64_t time, std::vector<Draw2>& out, const
     return d;
   };
   if (auto d = fills ? make(P::FillColor, fill) : std::nullopt) {
-    d->fill_rule = prep(i).fill_rule;
+    d->fill_rule = prep(i).drawn(n).fill_rule;
     out.push_back(std::move(*d));
   }
   if (auto made = strokes ? make(P::StrokeColor, stroke) : std::nullopt) {
     Draw2& d = *made;
     d.fill_rule = S::FillRule::NonZero;  // a stroke is filled non-zero (snapshot.fbs)
     const bool in_view = place == Place::InView && !stroke_by_range;
-    d.stroke = Stroke{in_view ? 0.0f : f32(stroke_width(r, stroke_by_range ? Reader::W3 : Reader::W7)), prep(i).join,
-                      prep(i).cap, miter_of(prep(i))};
+    d.stroke = stroke_of(in_view ? 0.0f : f32(stroke_width(r, stroke_by_range ? Reader::W3 : Reader::W7)), prep(i).drawn(n));
     if (in_view) d.width_in_view = below;
     if (stroke_by_range && !by_range) {  // production's record: its transform and scene map, each narrowed once
       d.place = Place::Own;
@@ -1175,7 +1171,7 @@ bool Writer::rebased_draws(const R& rn, const eval::Mat4& transform, std::vector
   in.world = eval::affine2(transform);
   in.fill = fill.has_value();
   in.stroke = stroke.has_value();
-  in.reach = stroke ? stroke_reach(e_, rn, Reader::W2) : 0;
+  in.reach = stroke ? stroke_reach(prep(i).drawn(n), rn, Reader::W2) : 0;
   in.frame_size = e_.frame_size;
   in.form = form_;
   eval::RebaseDecision d = eval::decide_rebase(in);
@@ -1195,10 +1191,10 @@ bool Writer::rebased_draws(const R& rn, const eval::Mat4& transform, std::vector
     r.scene_map = affine2f(eval::rebased_affine(to_scene, draw.q0));
     r.opacity = opacity;
     if (is_fill) {
-      r.fill_rule = prep(i).fill_rule;
+      r.fill_rule = prep(i).drawn(n).fill_rule;
     } else {
       r.fill_rule = S::FillRule::NonZero;  // a stroke is filled non-zero (snapshot.fbs)
-      r.stroke = Stroke{width, prep(i).join, prep(i).cap, miter_of(prep(i))};
+      r.stroke = stroke_of(width, prep(i).drawn(n));
     }
     out.push_back(std::move(r));
   };

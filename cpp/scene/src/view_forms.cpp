@@ -141,7 +141,7 @@ std::optional<ViewFormCounts> view_form_counts(std::span<const std::uint8_t> pac
           in.world = a;
           in.fill = fills;
           in.stroke = strokes;
-          in.reach = strokes ? eval::stroke_reach(e, n, i) : 0;
+          in.reach = strokes ? eval::stroke_reach(n, p.drawn(n)) : 0;
           in.frame_size = e.frame_size;
           in.form = form;
           return eval::decide_rebase(in);

@@ -124,8 +124,8 @@
 // A box near 2^1023 would let the ends' difference overflow, and the bounds below fail
 // there.
 //
-// Nothing that reads a clipped plot's geometry sees the cut (reads, captures, morph and
-// warp endpoints, bounds, layout): only the frame's drawing does. Within a frame, a
+// Nothing that reads a clipped plot's geometry sees the cut (reads, captures,
+// the ends of an outline or a warp, bounds, layout): only the frame's drawing does. Within a frame, a
 // clipped plot whose path, world and box are unchanged between shutter steps is cut once;
 // across frames the clip runs on every frame, in constant time for a plot inside the box
 // and in one pass over its segments for one that reaches past it.
@@ -195,7 +195,6 @@
 // point as a MoveTo alone, so a warped plot of lone points only reaches the clip as
 // MoveTos and, with its finite points in the box, is returned whole, its NaN included;
 // the writer leaves such a point out (AWarpedPlotsPointThatIsNotFiniteIsLeftOutByTheSnapshot).
-// A morph is never clipped.
 //
 // Domain: a segment is drawn when neither end is extreme, at least one end is not far,
 // both ends and their images are finite doubles, its local ends differ by less than a
@@ -247,7 +246,7 @@
 // operations. The snapshot's
 // writer calls it (frame_snapshot.cpp drawn_path) on the evaluated scene's path, after
 // its warp, for each draw: the scene itself keeps the whole curve, and every reader of
-// it (a box or point read, a capture, a morph's or warp's endpoint, the node's bounds,
+// it (a box or point read, a capture, an end of an outline or a warp, the node's bounds,
 // layout) reads that. The cut is never stored in the scene or the sampling, and never
 // kept past the frame (the writer's reuse within it: frame_snapshot.cpp drawn_once), so a
 // curve sampled once at rest is cut afresh under each view.

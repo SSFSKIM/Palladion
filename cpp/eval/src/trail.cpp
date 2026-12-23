@@ -75,15 +75,6 @@ void subtree(std::uint32_t node, std::span<const std::vector<std::uint32_t>> chi
   }
 }
 
-std::vector<std::vector<std::uint32_t>> children_of(const S::Composition& comp) {
-  const std::uint32_t count = comp.nodes() ? comp.nodes()->size() : 0;
-  std::vector<std::vector<std::uint32_t>> out(count);
-  for (std::uint32_t i = 0; i < count; ++i)
-    if (const std::int32_t parent = comp.nodes()->Get(i)->parent(); parent >= 0 && std::uint32_t(parent) < i)
-      out[std::size_t(parent)].push_back(i);
-  return out;
-}
-
 bool is_box(S::ReadChannel c) { return c == S::ReadChannel::AnchorBox || c == S::ReadChannel::PointsBox; }
 
 }  // namespace
