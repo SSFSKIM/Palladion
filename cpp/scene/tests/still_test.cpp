@@ -86,9 +86,14 @@ struct Card {
     above = s.group();
     root = s.group(above, S::Embedding::PlanarInWorld);
   }
-  std::uint32_t square(std::uint32_t parent, double x = 0) {
+  /// Its place is the caller's to set.
+  std::uint32_t loose(std::uint32_t parent) {
     const auto n = s.path(parent, unit_square());
     styled(s, n);
+    return n;
+  }
+  std::uint32_t square(std::uint32_t parent, double x = 0) {
+    const auto n = loose(parent);
     s.base(n, P::Translation, constant({x, 0, 0}));
     return n;
   }
@@ -149,7 +154,7 @@ TEST(SceneStill, WhatIsReadOutsideCounts) {
   c.s.tween(free, P::Value, c.span(10, 5), constant({0, 0}), constant({1, 0}));
   const auto flies = c.s.group();
   c.s.tween(flies, P::Translation, c.span(20, 5), constant({0, 0, 0}), constant({1, 0, 0}));
-  const auto a = c.square(c.root), b = c.square(c.root);
+  const auto a = c.loose(c.root), b = c.loose(c.root);
   const auto place = [&](std::uint32_t n, E x) { c.s.base(n, P::Translation, expr({x.id, c.s.b.constant(0.0).id, c.s.b.constant(0.0).id})); };
   place(a, read(c.s, free, C::Property, 0, P::Value));
   place(b, read(c.s, flies, C::World, 0));
@@ -186,7 +191,7 @@ TEST(SceneStill, WhatIsHiddenDoesNotMove) {
     c.s.tween(n, P::Visible, c.span(from, 0), constant({1}), constant({1}));
     if (to < kFrames) c.s.tween(n, P::Visible, c.span(to, 0), constant({0}), constant({0}));
   };
-  const auto clock = c.square(c.root), late = c.square(c.root), always = c.square(c.root);
+  const auto clock = c.loose(c.root), late = c.square(c.root), always = c.square(c.root);
   c.s.base(clock, P::Translation, expr({c.s.b.time().id, c.s.b.constant(0.0).id, c.s.b.constant(0.0).id}));
   show(clock, 0, 10);
   c.s.tween(late, P::Translation, c.span(12, 5), constant({0, 0, 0}), constant({1, 0, 0}));
@@ -214,9 +219,9 @@ TEST(SceneStill, AnEditFarOffChangesNoAnswer) {
   const auto before = made(false), after = made(true);
   for (std::int64_t f = 0; f < kFrames; ++f)
     EXPECT_EQ(before[std::size_t(f)] == after[std::size_t(f)], f < 30 - kReach) << "frame " << f;
-  // And a stretch is long in all of its frames or in none.
+  // And a stretch is long in all of its frames or in none; the first is as long as one likes before the scene.
   for (std::int64_t f = 0; f < kFrames; ++f)
-    EXPECT_EQ(after[std::size_t(f)].length() > kReach, (f >= 8 && f < 30) || f >= 33) << "frame " << f;
+    EXPECT_EQ(after[std::size_t(f)].length() > kReach, f < 5 || (f >= 8 && f < 30) || f >= 33) << "frame " << f;
 }
 
 TEST(SceneStill, AShutterSeesWhatChangesWhileItIsOpen) {
