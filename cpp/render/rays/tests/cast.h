@@ -399,7 +399,7 @@ struct World {
         if (s.verdict.retry) bad[n] = 1;
       }
       if (!bad[n]) ASSERT_EQ(outcome, gpu::Outcome::Completed) << what;
-      if (ctx.time_each_dispatch || ctx.time_each_pass) read_times(unit, *rec);
+      if (outcome == gpu::Outcome::Completed && (ctx.time_each_dispatch || ctx.time_each_pass)) read_times(unit, *rec);
       a.frame->release();
       d.reclaim();
     }

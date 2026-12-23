@@ -144,7 +144,9 @@ void time(World& w, const Opened& o) {
     ASSERT_NO_FATAL_FAILURE(w.frame(d, o.resources, o.workers->formulas, k, false, asked.moments));
     if (k < 2) continue;  // the first builds the meshes, the second meets memory still cold
     cast.push_back(ms(t1 - t0)), key.push_back(ms(t2 - t1)), prepared.push_back(w.prepared), recorded.push_back(w.recorded);
-    for (const auto& [name, ns] : w.spent()) took[name.substr(0, name.find('#')) + (name.find('/') == std::string::npos ? "" : name.substr(name.rfind('/')))].push_back(double(ns) / 1e6);
+std::map<std::string, double> frame;
+    for (const auto& [name, ns] : w.spent()) frame[name.substr(name.find('.', name.find('#')) + 1)] += double(ns) / 1e6;
+    for (const auto& [name, v] : frame) took[name].push_back(v);
     placed = casters->placed.size(), structures = casters->structures.size(), draws = d->scene3->draws.size();
     mesh_bytes = 0;
     for (const ProductAnswer& a : w.attempts.back().answers)
