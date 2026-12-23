@@ -55,6 +55,7 @@ struct PackageFacts {
   std::array<std::int64_t, 2> rate = {};  // as the package has it (rate_of)
   std::vector<std::int64_t> beats = {};   // the frames where one starts or ends
   std::string loop_only = {};             // what it holds that only the frame loop draws (loop_only below); "": nothing
+  bool sooner_by_present = false;         // the other way round, and only by time (sooner_by_present below)
   bool draws_3d = false;
 };
 PackageFacts facts_of(const dl::PackageFrames&);
@@ -66,6 +67,10 @@ std::optional<PackageFacts> facts_of(const ir::Hash& package);  // one of the la
 // shadow, once the loop draws them: Tier 1 never reads who casts one). What the loop refuses of such a package is handed on
 // to the present renderer today, which is right only while that one refuses it too: a shadow has to stop there.
 std::string loop_only(const schema::ScenePackage&);
+// Whether the present renderer draws the package's frames in less time than the loop: where nobody named a renderer it draws
+// them then, unless loop_only finds something. By time alone, so a rough answer costs time and never a picture. No package's
+// so far: the ones in doubt lie under many see-through 3D surfaces, on a Mac.
+bool sooner_by_present(const schema::ScenePackage&);
 
 struct PlannedFrames {
   std::vector<ir::Hash> keys;  // of every frame (Shown::key)

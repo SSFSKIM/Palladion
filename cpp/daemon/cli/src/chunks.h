@@ -25,6 +25,7 @@ struct PictureOptions {
   // One, or those of the two shots that a passage goes between: `mixed` then has its frames, by their places here.
   std::vector<Package> packages;
   std::vector<jobs::wire::MixedFrame> mixed;
+  bool passages = false;  // the film has some: jobs.fbs says what follows for its shots
   std::int64_t first = 0, end = 0;  // the package's frames that are the video, [first, end); 0 and 0: all
   std::string preset, sink;  // the sink "hardware" or "readback"
   std::uint32_t width = 0, height = 0;

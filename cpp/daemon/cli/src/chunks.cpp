@@ -109,7 +109,7 @@ std::unique_ptr<Shoot> planned(Client& client, const PictureOptions& options, co
     const char *const package = mixed ? nullptr : o.packages[0].path.c_str(), *const hash = mixed ? nullptr : o.packages[0].hash.c_str();
     b.Finish(W::CreateChunkPlanRequestDirect(b, jobs::kJobsSchemaId, package, hash, settings(b, o), o.sink.c_str(), renderer.c_str(),
                                              o.cache_write, o.first, o.end, std::uint8_t(o.bits), mixed ? &refs : nullptr,
-                                             mixed ? &o.mixed : nullptr));
+                                             mixed ? &o.mixed : nullptr, o.passages));
     const Reply reply = client.call("chunk_plan", bytes(b));
     const auto* r = reply_as<W::ChunkPlanReply>(reply);
     collect(r->outcome(), p.diagnostics);
@@ -230,7 +230,7 @@ Asked encode(Client& client, const std::vector<Shoot*>& shoots) {
   b.Finish(W::CreateChunkEncodeRequestDirect(b, jobs::kJobsSchemaId, nullptr, nullptr, settings(b, first.o), first.o.sink.c_str(),
                                              first.p.render_epoch.c_str(), &specs, first.out.c_str(), first.o.store.c_str(),
                                              first.o.cache, first.o.cache_write, first.renderer.c_str(), &refs,
-                                             std::uint8_t(first.o.bits)));
+                                             std::uint8_t(first.o.bits), first.o.passages));
   const Reply reply = client.call("chunk_encode", bytes(b));
   const auto* r = reply_as<W::ChunkEncodeReply>(reply);
   Asked out;
@@ -361,6 +361,7 @@ std::optional<std::vector<Picture>> pictures_of(Client& client, const PictureOpt
   const auto plan = [&](std::size_t i, const std::string& by) {
     const Film::Part& part = parts[i];
     PictureOptions o = options;
+    o.passages = !film.passages.empty();
     if (part.passage) {
       const Film::Passage& p = film.passages[part.index];
       o.range.reset();  // whole, or not at all

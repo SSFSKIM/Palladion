@@ -18,6 +18,7 @@
 
 #include <flatbuffers/flatbuffers.h>
 
+#include "chunk_path.h"
 #include "frame_files.h"
 #include "frame_keys.h"
 #include "jobs_fixture.h"
@@ -414,6 +415,17 @@ TEST(Jobs, ASheetOfPartsThatCannotBeShownIsRefusedByName) {
   EXPECT_FALSE(fs::exists(daemon.dir / "sheet.png.json"));
 }
 
+// Where no renderer is named. By time alone no shot of a film with a passage may go to the present renderer, since the
+// passage beside it is then refused.
+TEST(Jobs, TimeDecidesNothingInAFilmWithPassages) {
+  using palladion::daemon::jobs::detail::the_loops;
+  EXPECT_TRUE(the_loops({}));
+  EXPECT_FALSE(the_loops({.sooner_by_present = true}));
+  EXPECT_TRUE(the_loops({.sooner_by_present = true, .passages = true}));
+  EXPECT_TRUE(the_loops({.needed = true, .cache_write = true, .sooner_by_present = true}));
+  EXPECT_FALSE(the_loops({.cache_write = true, .passages = true})) << "asked for, and said as the reason";
+}
+
 // A film's passage, by the jobs that show one: what is wrong with the request is said before a device is opened. Film-check
 // has them drawn.
 TEST(Jobs, AFrameMadeOfTwoPicturesIsRefusedByWhatIsWrongWithIt) {
@@ -668,8 +680,8 @@ TEST(Jobs, AReusedFrameIsALinkOrItsOwnBytes) {
   EXPECT_FALSE(fs::exists(daemon.dir / "000002.rgba.link.tmp"));
 }
 
-// What sends a package to the frame loop whatever the platform's default is: each kind of thing that it alone
-// draws, by the node that holds it. Nothing where there is none, or every scene of a Mac's would change its renderer.
+// What sends a package to the frame loop for its `render` and `keys` too: each kind of thing that it alone
+// draws, by the node that holds it. Nothing where there is none, or every scene's keys would change.
 TEST(LoopOnly, NamesWhatThePresentRendererDoesNotDraw) {
   const auto what = [](const std::function<void(et::Package&, std::uint32_t)>& change) {
     et::Package p;
