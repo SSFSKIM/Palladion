@@ -22,3 +22,8 @@ add_executable(pld-both-passes EXCLUDE_FROM_ALL c11/both_passes.cpp)
 target_compile_options(pld-both-passes PRIVATE -Wall -Wextra)
 target_link_libraries(pld-both-passes PRIVATE pld_coverage2d_cpu pld_render_tier0_overlay)
 set_target_properties(pld-both-passes PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+# What the drawings on cards are made of, and what one picture a card would leave (workloads/cards).
+add_executable(pld-cards-count EXCLUDE_FROM_ALL workloads/cards/count.cpp)
+target_link_libraries(pld-cards-count PRIVATE pld_package_source pld_coverage2d_node pld_view3d)
+target_compile_options(pld-cards-count PRIVATE -Wall -Wextra)
+set_target_properties(pld-cards-count PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
