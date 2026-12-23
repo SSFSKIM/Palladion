@@ -328,10 +328,10 @@ std::deque<QueuedJob>::iterator JobQueue::next_locked(const Worker& worker, Stea
   if (other != queue_.end()) return other;
   if (turn_) return patient;
   const auto held = edits_until_locked();
-  if (now >= held) return patient;
-  if (beside != queue_.end() && pictures_beside() != Beside::No)  // past a master that waits for an edit, but not for ever
-    return now < patient->since + turns_.bound ? beside : patient;
-  again = std::min(held, due);
+  const auto passed = patient->since + turns_.bound;  // by masters that wait for no edit, whose turns `due` counts from
+  if (now >= held || now >= passed) return patient;
+  if (beside != queue_.end() && pictures_beside() != Beside::No) return beside;
+  again = std::min({held, due, passed});
   return queue_.end();
 }
 

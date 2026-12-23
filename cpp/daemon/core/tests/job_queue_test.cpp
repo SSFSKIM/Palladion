@@ -628,6 +628,23 @@ TEST(Turns, AMasterIsNotPassedForEver) {
   q.end("b1");
 }
 
+// Nor does what went past it count against it once nobody does any more.
+TEST(Turns, AMasterThatWasPassedWaitsNoLonger) {
+  Queue q({.quiet = kNever, .grace = 0ms, .bound = 1s});
+  q.beside = pd::Beside::Soon;
+  q.do_at_once(kMaster, "film", "a0");
+  q.do_at_once(kEditor, "text", "t");
+  const auto asked = pd::SteadyClock::now();
+  q.ask(kOther, "chunk", "b1");
+  std::this_thread::sleep_for(700ms);
+  ASSERT_FALSE(q.started("b1"));
+  q.do_at_once(kMaster, "film", "a1");
+  q.wait_started("b1");
+  EXPECT_GE(q.started_at("b1") - asked, 1s);
+  EXPECT_LT(q.started_at("b1") - asked, 1500ms);
+  q.end("b1");
+}
+
 TEST(Turns, AStopDoesNotWaitForAChunksTurn) {
   Queue q({.quiet = kNever, .grace = 0ms, .bound = kNever});
   q.do_at_once(kMaster, "chunk", "a1");
