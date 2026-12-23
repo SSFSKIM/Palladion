@@ -112,7 +112,8 @@ void cardsOver(int2 p, inout uint4 words[4]) {
 // before the report, and a negative step from a pointer reached other memory on an L4, so its address is counted in 64 bits.
 uint cardsJoin(int2 p, uint pixel) {
     CardWalk walk = CardWalk(p);
-    if ((walk.cards[0].pad & 2u) != 0u) return 0u;
+    if ((walk.cards[0].pad & 2u) != 0u || !walk.more()) return 0u;
+    walk.loadOpaque(p);
     uint links = 0u, base = 0u;
     [ForceUnroll] for (uint pass = 0u; pass < 2u; ++pass) {
         uint k = 0u;
@@ -121,28 +122,22 @@ uint cardsJoin(int2 p, uint pixel) {
                 const CardPicture c = walk.cards[32u * w + firstbitlow(bits)];
                 const LayerSpot spot = cardSpot(gRes.shaded, walk.cards, c, uint2(p));
                 if ((spot.word & 7u) == LAYER_EMPTY) continue;
-                if (pass == 0u) {
-                    ++k;
-                    continue;
-                }
                 const float3 z = cardPlaneAt(c.draw, p);
-                const float4 v = cardLight(spot);
-                uint* n = gRes.nodes + base + 8u * k;
-                n[0] = k == 0u ? gRes.heads[pixel] : base / 8u + k;
-                n[1] = asuint(z.x), n[2] = asuint(z.y), n[3] = asuint(z.z);
-                n[4] = c.draw << 16, n[5] = packHalf2(v.r, v.g), n[6] = packHalf2(v.b, v.a), n[7] = walk.shown(c, z);
+                const uint m = walk.shown(c, z);
+                if (m == 0u) continue;
+                if (pass == 1u) {
+                    const float4 v = cardLight(spot);
+                    uint* n = gRes.nodes + base + 8u * k;
+                    n[0] = k == 0u ? gRes.heads[pixel] : base / 8u + k;
+                    n[1] = asuint(z.x), n[2] = asuint(z.y), n[3] = asuint(z.z);
+                    n[4] = c.draw << 16, n[5] = packHalf2(v.r, v.g), n[6] = packHalf2(v.b, v.a), n[7] = m;
+                }
                 ++k;
             }
         if (pass == 0u) {
             if (k == 0u) return 0u;
-<<<<<<< ours
-            debugAdd(3u, 1u), debugMax(4u, k);
             base = bumpTakeGuarded((BumpCounter*)(uint64_t(gRes.report) - 16ull), 8u * k);
-=======
-            base = bumpTakeGuarded((BumpCounter*)((uint*)gRes.report - 4), 8u * k);
->>>>>>> theirs
             if (bumpRefused(base)) return 0u;
-            walk.loadOpaque(p);
         } else {
             links = k;
         }
