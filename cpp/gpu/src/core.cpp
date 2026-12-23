@@ -4192,7 +4192,6 @@ Frame::StreamAnswer FrameImpl::streamOnce(uint32_t key, uint64_t bytes, Growth* 
         unhold(cur);
     }
     streams[key] = b;
-    if (waitForGraph) dev_->m_.changed();  // the figure its growth for a graph waits with may count this region
     // Live recordings whose Stream slot of this key waits for a region bind to this one.
     for (auto& r : liveOfFrame()) {
         for (uint32_t s = 0; s < r->slots.size(); ++s) {
