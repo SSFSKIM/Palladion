@@ -22,17 +22,18 @@ namespace palladion::render::coverage2d {
 
 struct ImageCopy {
   uint32_t width = 0, height = 0;
-  std::vector<uint32_t> words;  // as IMAGE_COPIES'
+  std::vector<uint32_t> words;  // paint_layout.h
   ir::Hash name;                // the image's
-  uint32_t pitch() const { return width + IMAGE_BEFORE + IMAGE_AFTER; }
+  static uint32_t pitch(uint32_t width) { return width + IMAGE_BEFORE + IMAGE_AFTER; }
+  uint32_t pitch() const { return pitch(width); }
   uint32_t at(int x, int y) const { return words[size_t(y + IMAGE_BEFORE) * pitch() + size_t(x + IMAGE_BEFORE)]; }
 };
 
 // Copies kept across frames and shared by a render's workers. Bounded: the image used longest ago goes first.
+// A copy is the same store.
 class ImageStore {
  public:
   explicit ImageStore(size_t bytes = size_t(512) << 20);
-  ~ImageStore();
   struct Extent {
     uint32_t width, height, copies;  // the last copy is one pixel
     bool opaque;
@@ -40,12 +41,14 @@ class ImageStore {
   Extent extent(const ir::Hash& image, const CpuResources& resources);
   // Copy `k`, 0 being the image itself, and those before it.
   std::shared_ptr<const ImageCopy> copy(const ir::Hash& image, uint32_t k, const CpuResources& resources);
+  // The same, when it is asked for.
+  std::shared_ptr<const Later<ImageCopy>> later(const ir::Hash& image, uint32_t k, const CpuResources& resources);
   size_t bytes() const;    // held now
   uint64_t made() const;   // copies
 
  private:
   struct Impl;
-  std::unique_ptr<Impl> impl_;
+  std::shared_ptr<Impl> impl_;
 };
 
 // A draw painted by an image, as paint_picture's. One that no pixel of the frame sees reads none of its copies.

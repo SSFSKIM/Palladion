@@ -227,7 +227,8 @@ class Engine {
   void letGoIdle();
   // The jobs added since the last call were one request of the caller's. A later one starts from the buffer sizes that its
   // frames and those of the two requests before it needed; not from one's that asked for more than the device could hold
-  // (`keep` false). An engine nobody tells keeps the largest it ever learned.
+  // (`keep` false). An engine nobody tells keeps the largest it ever learned. Told, it also has room in the product store
+  // for the next request soon, on a thread of its own: a full store would make that one's every frame wait for frees.
   void requestEnded(bool keep);
 
   void add(EngineJob job);
@@ -385,12 +386,14 @@ class Engine {
   void settleOver();  // the scheduler: returns once nothing taken out is left to destroy
   // Under coreM_ and eM_: what the store can give up for `bytes` more of a frame of position `at`. The products it may
   // take out now, taken out if they are enough (the caller destroys them outside both locks); and whether it could be
-  // enough once other frames let go of theirs.
+  // enough once other frames let go of theirs. `ahead`: for no frame yet, so only what no described position wants, and as
+  // much of it as there is.
   struct Room {
     Over out;
     bool later = false;
   };
-  Room makeRoom(std::uint64_t bytes, const Where& at);
+  Room makeRoom(std::uint64_t bytes, const Where& at, bool ahead = false);
+  void makeRoomAhead();  // on the reaper's thread: what is missing of a quarter of the store, free for the next request
   void evictProducts();  // Device pressure: retire store-only generations before the layer's reclaim
   void doSubmit(const Effect& e);
   void doCommit(StreamRt& s, const Effect& e);
@@ -441,7 +444,8 @@ class Engine {
   bool stopped(JobId job);  // its commits are refused from now on
   Key keyOf(const ir::Hash& h);
   // Under eM_: whether the attempt keeps a product that is neither stored nor being made. `fits`: publishing it leaves
-  // what the frame pins within the derived budget.
+  // what the frame pins within the derived budget. A lone picture publishes: an author's next edit may change what is drawn
+  // over it alone. A frame of several does so where another wants the product, or asked for it before.
   bool keeps(const AttRt& a, Key key, const graph::ProductRequest& r, bool fits);
   void dropWants(JobRt& j, const Where& at);  // under eM_
   void trimKept();                            // under eM_
@@ -525,9 +529,10 @@ class Engine {
   std::thread scheduler_;
   std::vector<std::thread> pool_;
   std::thread reaper_;
-  std::mutex rM_;  // a leaf: the reaper's two flags
+  std::mutex rM_;  // a leaf: the reaper's flags
   std::condition_variable rCv_;
   bool reapDue_ = false, reapStop_ = false;
+  bool roomDue_ = false;  // a request ended
   // S6's estimates and the submissions they learn from (any thread that instantiates or submits; the scheduler learns).
   struct Timing {
     std::uint64_t submitNs = 0;

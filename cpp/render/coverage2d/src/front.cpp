@@ -38,8 +38,8 @@ static_assert(sizeof(bin::FinePush) == FineLayout::size && offsetof(bin::FinePus
               offsetof(bin::FinePush, cover) == FineLayout::offset::cover);
 static_assert(bin::shaders::push::coverage2d_groups::g::size == FineLayout::size);
 
-enum Role : U { Constants, Draws, Paths, Work, Report, Found, Cover, Pixels, Tiles, Ids };
-constexpr U kOwn = Cover + 1;  // slots of the member's own, by role
+enum Role : U { Constants, Draws, Paths, Work, Report, Found, Cover, Places, Pixels, Tiles, Ids };
+constexpr U kOwn = Places + 1;  // slots of the member's own, by role
 constexpr U kPatternWords = 65, kConstantWords = C_WORDS + kPatternWords;  // P6's sample pattern behind the constants
 
 struct Operand {
@@ -49,7 +49,7 @@ struct Operand {
 };
 enum Kernel : U { BinDraws, BinPrep, BinCurves, BinCount, BinRows, BinScan, BinPlace, Records, FineOne, FineBatch, FineAny, FlatIds, kKernels,
                   // The further ones of steps that fold.
-                  FoldGroups = kKernels, CoverDraws, LayTiles, Edged, EdgedComplex, Few, FewComplex, Many, ManyComplex, kAllKernels };
+                  FoldGroups = kKernels, CoverDraws, LayTiles, Edged, EdgedComplex, Few, FewComplex, Many, ManyComplex, PicturePlaces, kAllKernels };
 struct Stage {
   const char* name;
   Kernel kernel;
@@ -66,6 +66,7 @@ const std::vector<Stage>& stages(bool folds) {
   using enum gpu::Access;
   constexpr U both = gpu::kStageCompute | gpu::kStageIndirect;
   static const std::vector<Stage> all = {
+      {kPlacesPass, PicturePlaces, {{Draws, Read}, {Places, Write}}},
       {"coverage2d.draws", BinDraws, {{Constants, Read}, {Draws, Read}, {Paths, Read}, {Work, Write}, {Report, Write}}, kDrawGroups},
       {"coverage2d.bases", BinPrep, {{Constants, Read}, {Work, ReadWrite}, {Report, ReadWrite}}},
       {"coverage2d.chords", BinCurves, {{Constants, Read}, {Draws, Read}, {Paths, Read}, {Work, ReadWrite}, {Report, ReadWrite}}, kVerbGroups},
@@ -82,7 +83,7 @@ const std::vector<Stage>& stages(bool folds) {
       {"coverage2d.any", FineAny, {{Constants, Read}, {Draws, Read}, {Work, Read}, {Report, Read, both}, {Pixels, ReadWrite}, {Ids, ReadWrite}}},
       {"coverage2d.cover", CoverDraws, {{Constants, Read}, {Draws, Read}, {Work, Read, both}, {Report, ReadWrite}, {Cover, ReadWrite}}},
       {"coverage2d.lay", LayTiles, {{Constants, Read}, {Work, Read, both}, {Report, ReadWrite}, {Cover, ReadWrite}}},
-      {"coverage2d.levels", Edged, {{Draws, Read}, {Cover, Read, both}, {Pixels, ReadWrite}, {Tiles, ReadWrite}, {Ids, ReadWrite}}},
+      {"coverage2d.levels", Edged, {{Draws, Read}, {Cover, Read, both}, {Places, Read}, {Pixels, ReadWrite}, {Tiles, ReadWrite}, {Ids, ReadWrite}}},
       {"coverage2d.flat_ids", FlatIds, {{Constants, Read}, {Draws, Read}, {Work, Read}, {Report, Read}, {Ids, ReadWrite}}},
   };
   static const std::vector<Stage> others = [] {
@@ -140,13 +141,17 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Op
   f.cpu = true;
   f.slots = {{"constants", Bytes, Stream}, {"draws", Bytes, Stream}, {"paths", Bytes, Stream},
              {"work"}, {"report"}, {"found", Bytes, Readback}};
-  if (folds) f.slots.push_back({"cover"});
+  if (folds) f.slots.insert(f.slots.end(), {{"cover"}, {"places"}});
   // P0 clears what the passes add to, and each reads only what one before it
   // wrote. Neither slot holds a bump pool's header: their counts are proven.
   f.slots[Work].lifetime_local = f.slots[Report].lifetime_local = true;
-  if (folds) f.slots[Cover].lifetime_local = true;
+  if (folds) f.slots[Cover].lifetime_local = f.slots[Places].lifetime_local = true;
   for (const Stage& s : stages(folds)) {
     if (s.kernel == FlatIds && !ids) continue;
+    if (s.kernel == PicturePlaces) {
+      f.passes.push_back(places_pass(pc.device_class, Draws, Places));
+      continue;
+    }
     PassTemplate p;
     p.name = s.name;
     p.cost = price(s.kernel, pc.device_class);
@@ -180,7 +185,8 @@ std::vector<Count> counts(const Upload& u) {
           {kFrontDraws, u.draws.size(), std::nullopt},
           {kPathTiles, b.path_tiles, std::min<uint64_t>(b.path_tiles, 64ull * b.max_width)},
           {kSegments, b.incidences, std::nullopt},
-          {kFrontTiles, uint64_t(u.constants[C_TX]) * u.constants[C_TY], std::nullopt}};
+          {kFrontTiles, uint64_t(u.constants[C_TX]) * u.constants[C_TY], std::nullopt},
+          {kPictures, u.paints.places.size(), std::nullopt}};
 }
 
 bool fits(const FitContext& c, uint64_t from, bool folds) {
@@ -195,6 +201,7 @@ bool fits(const FitContext& c, uint64_t from, bool folds) {
     if (!front) return c.within("a step the frame does not have", 1, 0);
     const Upload& u = front->upload;
     if (!u) return c.within(u.refusal, 1, 0);
+    if (u.paints.places.size() > kMostPlaces) return c.within("pictures", u.paints.places.size(), kMostPlaces);
     if (u.folds != folds) return c.within(folds ? "a step of solid draws without groups" : "a step with groups or paints", 1, 0);
     return c.within(counts(u));
   } catch (const std::exception&) {
@@ -221,7 +228,7 @@ Sizes sizes(const SizeContext& c) {
     const Upload& u = front->upload;
     s.slots = {4 * kConstantWords, std::max<uint64_t>(u.draws.size() * sizeof(bin::Draw) + 4 * u.table_words(), 4), std::max<uint64_t>(4ull * u.path_words, 4),
                4ull * u.bounds.work_words, 4ull * u.bounds.report_words, 4 * K_WORDS};
-    if (u.folds) s.slots.push_back(4ull * u.bounds.cover_words);
+    if (u.folds) s.slots.insert(s.slots.end(), {4ull * u.bounds.cover_words, places_bytes(u.paints)});
     s.counts = counts(u);
     const uint64_t limit = c.slot_bytes_limit ? c.slot_bytes_limit : UINT64_MAX;
     const uint64_t largest = std::max(std::ranges::max(s.slots), regions::overlay_pixel_bytes(c.width, c.height));
@@ -242,7 +249,7 @@ void cpu(const CpuContext& c) {
   if (!u.draws.empty()) std::memcpy(c.stream[Draws].data(), u.draws.data(), u.draws.size() * sizeof(bin::Draw));
   if (!u.tables.empty())
     std::memcpy(c.stream[Draws].data() + u.draws.size() * sizeof(bin::Draw), u.tables.data(), 4 * u.tables.size());
-  if (u.folds) u.paints.put_pixels(c.stream[Draws].data() + u.draws.size() * sizeof(bin::Draw) + 4 * u.tables.size());
+  if (u.folds) u.paints.put_pictures(c.stream[Draws].data() + u.places_at());
   bin::write_paths(u, c.stream[Paths]);
   count_stream(4 * kConstantWords + u.draws.size() * sizeof(bin::Draw) + 4 * u.table_words() + 4ull * u.path_words);
 }
@@ -252,7 +259,8 @@ void composite(gpu::PassEncoder& e, const RecordContext& c, const Upload& u, con
   ComposePush p;
   p.tiles = p.words = e.address(use[Cover]);
   p.paints = e.address(use[Draws]), p.pixels = e.address(use[Pixels]), p.records = e.address(use[Tiles]);
-  const bool ids = c.uses.size() > 4;
+  p.places = e.address(use[Places]);
+  const bool ids = c.uses.size() > 5;
   if (ids) p.ids = e.handle(use[Ids]);
   p.width = c.width, p.height = c.height;
   p.count = UINT32_MAX, p.columns = 1;
@@ -278,6 +286,7 @@ void record(RecordContext& c, const Options& o) {
   }
   const Upload& u = upload(c.frame, c.nodes);
   const Stage& s = stages(u.folds)[c.template_index];
+  if (s.kernel == PicturePlaces) return record_places(c, u.paints, u.places_at(), c.pipelines[PicturePlaces]);
   gpu::PassEncoder* e = c.open();
   if (!e) return;
   std::array<U, Ids + 1> use{};
@@ -369,6 +378,7 @@ void add_folds(Implementation& i, const Options& o) {
   // As the records member names them, which has them made already.
   for (const std::string e : {"coverage_edged_ids.paint", "coverage_complex_ids.paint", "coverage_few", "coverage_few_complex", "coverage_many", "coverage_many_complex"})
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{levels, e.substr(0, e.find('.')), "coverage2d." + e});
+  i.exec.pipelines.push_back(places_kernel(i.exec.modules));
   if (i.exec.pipelines.size() != kAllKernels) throw std::logic_error("coverage2d: the front member's kernels");
 }
 }  // namespace

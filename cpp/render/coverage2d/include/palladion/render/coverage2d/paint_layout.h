@@ -1,10 +1,11 @@
 // The paint table, in uint32 words; included by the Slang kernels too. A row for each draw, then what the gradients'
-// rows name: places and lists of colours, by their first word from the table's start.
+// rows name: places and lists of colours, by their first word from the table's start. The places of blurred pictures and
+// images lie in a buffer of their own, since they hold addresses, which only the pass that draws them knows.
 #pragma once
 
 // A row, by its paint. Solid: its premultiplied colour in 2^-24, and 1 - alpha as binary32. A gradient: the form T, its
 // opacity, its list's word, and in PAINT_MORE its reach if it is linear, or the word of its place. A blurred picture or an
-// image: its tint, and the word of its place. What is not a word of the table or said otherwise is binary32.
+// image: its tint, and its place in fours of words. What is not a word or said otherwise is binary32.
 #define PAINT_WORDS 8
 #define PAINT_KEEP 4    // solid
 #define PAINT_AT 4      // the others: the list, or a picture's place
@@ -34,6 +35,8 @@
 #define PICTURE_COLOUR 0x10000u   // four channels, not an alpha alone
 #define PICTURE_INVERSE 0x20000u  // one less the alpha
 #define PICTURE_POINTS 0x40000u   // over 3D: what it lets through differs at the four positions of its samples
+#define PICTURE_KEPT 0x80000u     // the kept picture counts, and
+#define PICTURE_OWN 0x100000u     // the one on the frame's own pixels: by PICTURE_SHARE, if both do
 
 // schema::BlendMode and schema::Spread.
 #define BLEND_NORMAL 0u
@@ -69,50 +72,52 @@
 #define ENTRY_COLOR 2
 #define ENTRY_SUM 4    // f32: the integral of the colour up to it
 
-// A blurred picture's place. Cells are 16 bits a channel, 65535 being one: an alpha alone two to a word, low half first, or
-// premultiplied and encoded, red and green in a word, blue and alpha in the next; each row begins a word. They
-// follow in the table. What a pixel of a kept picture needs comes first, four words at a time. Binary32 unless said.
-#define PICTURE_WORDS 24
-#define PICTURE_KEPT 0     // the word of the kept picture's cells; 0: none, and PICTURE_SHARE is not read
-#define PICTURE_SIZE 1     // its width | its height << 16
-#define PICTURE_FROM 2     // u and v, in its cells, at pixel 0's first read, less a cell
+// The place of a blurred picture or an image: 32 words, in up to three of which pairs is the address of what it is read
+// from, low word first, by PLACE_ADDRESS. Four words are read at a time, and what most pixels need comes first.
+#define PICTURE_WORDS 32
+#define PLACE_ADDRESSES 3
+#define PLACE_ADDRESS {0, 12, 18}
+
+// A blurred picture's. Cells are 16 bits a channel, 65535 being one: an alpha alone two to a word, low half first, or
+// premultiplied and encoded, red and green in a word, blue and alpha in the next; each row begins a word. Binary32 unless
+// said.
+#define PICTURE_FROM 2     // u and v, in the kept picture's cells, at pixel 0's first read, less a cell
 #define PICTURE_TURN 4     // what u, then v, gain by a pixel along x, then along y
 #define PICTURE_SPREAD 8   // square cells: what the spline's second derivatives count, along u, v, and across
-#define PICTURE_SHARE 11   // of the kept picture; the rest is the narrow one's
-#define PICTURE_NARROW 12  // the word of the cells on the output's own pixels
-#define PICTURE_EXTENT 13  // their width | height << 16
-#define PICTURE_CORNER 14  // int: the pixel of the first
-#define PICTURE_STEP 16    // along u and v: from one read to the next
-#define PICTURE_READS 18   // whole: of the kept picture, along the pixel's longer side
-#define PICTURE_PER 19     // 1 / the sum of the reads' weights: of the one that lies s from the middle, clamp(HALF - |s|, 0, FLAT)
-#define PICTURE_HALF 22
-#define PICTURE_FLAT 23
-#define PICTURE_POINTS_AT 20  // with PICTURE_POINTS, the word of the narrow one's alphas at the positions: as many cells, of four channels
+#define PICTURE_SIZE 11    // whole: its width | its height << 16
+#define PICTURE_CORNER 14  // int: the pixel of the first cell of the one on the output's own pixels
+#define PICTURE_EXTENT 16  // whole: that one's width | height << 16; 0: there is none
+#define PICTURE_SHARE 17   // of the kept picture, where both count; the rest is the other's
+//      its third address, with PICTURE_POINTS: the alphas at the four positions, as many cells, of four channels
+#define PICTURE_STEP 20    // along u and v: from one read of the kept picture to the next
+#define PICTURE_READS 22   // whole: along the pixel's longer side
+#define PICTURE_PER 23     // 1 / the sum of the reads' weights: of the one that lies s from the middle, clamp(HALF - |s|, 0, FLAT)
+#define PICTURE_HALF 24
+#define PICTURE_FLAT 25
 
 // The four positions of a pixel's 3D samples, from its middle.
 #define POINTS_X {-0.125f, 0.375f, -0.375f, 0.125f}
 #define POINTS_Y {-0.375f, -0.125f, 0.125f, 0.375f}
 
-// An image's place. Its copies follow in the table, each half as wide and high as the one before
-// it, rounded up: a pixel a word, premultiplied, encoded, eight bits a channel from red up, with IMAGE_BEFORE pixels of
-// its edge repeated before it and IMAGE_AFTER past it along both axes. It is read from two copies that follow each
-// other, the finer and the coarser. f32: a binary32.
-#define IMAGE_WORDS 28
+// An image's. Its copies are each half as wide and high as the one before, rounded up: a pixel a word, premultiplied,
+// encoded, eight bits a channel from red up, with IMAGE_BEFORE pixels of its edge repeated before it and IMAGE_AFTER past
+// it along both axes. It is read from two copies that follow each other, the finer and the coarser. f32: a binary32.
 #define IMAGE_BEFORE 2
 #define IMAGE_AFTER 3
-#define IMAGE_FLAGS 0
+#define IMAGE_PITCH 2      // the finer copy's words a row, and
+#define IMAGE_COARSER 14   // the coarser one's
+#define IMAGE_FLAGS 3
 #define IMAGE_TINTED 1u    // only its alpha counts
 #define IMAGE_INVERSE 2u   // one less that
 #define IMAGE_SQUARE 4u    // its pixels keep their edges
 #define IMAGE_OPAQUE 8u    // it has no alpha below one
 #define IMAGE_BITS(flags) ((flags) >> 8)  // below a pixel of the finer copy in its coordinates, 16 to 30
-#define IMAGE_READS 1      // along the pixel's longer side, an odd number
-#define IMAGE_SHARE 2      // f32: of the coarser copy; 0: it is not there
-#define IMAGE_PER 3        // f32: what the reads' sum counts
-#define IMAGE_COPIES 4     // the finer copy's first word, words a row, and the coarser one's
-#define IMAGE_TURN 8       // int: what u, then v, gain by a pixel along x, then along y
-#define IMAGE_FROM 12      // int64: u and v at pixel 0's first read
-#define IMAGE_END 16       // int64: the image's width and height
-#define IMAGE_STEP 20      // int, along u and v: from one read to the next
-#define IMAGE_LAST 22      // f32: what the first and the last read count beside the others
-#define IMAGE_SHARP 24     // f32, with IMAGE_SQUARE: what a pixel of the finer, then of the coarser copy measures in the frame's along u, v, 1 or more
+#define IMAGE_TURN 4       // int: what u, then v, gain by a pixel along x, then along y
+#define IMAGE_FROM 8       // int64: u and v at pixel 0's first read
+#define IMAGE_READS 15     // along the pixel's longer side, an odd number
+#define IMAGE_SHARE 16     // f32: of the coarser copy; 0: it is not there
+#define IMAGE_PER 17       // f32: what the reads' sum counts
+#define IMAGE_END 20       // int64: the image's width and height
+#define IMAGE_STEP 24      // int, along u and v: from one read to the next
+#define IMAGE_LAST 26      // f32: what the first and the last read count beside the others
+#define IMAGE_SHARP 28     // f32, with IMAGE_SQUARE: what a pixel of the finer, then of the coarser copy measures in the frame's along u, v, 1 or more

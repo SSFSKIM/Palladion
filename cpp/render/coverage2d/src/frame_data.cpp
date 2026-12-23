@@ -2,14 +2,99 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
+#include <cstring>
 #include <stdexcept>
+#include <unordered_map>
+#include <utility>
 
 #include "palladion/render/coverage2d/soft.h"
+#include "palladion/render/loop/residency.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/regions/worker.h"
 #include "palladion/render/tier0/strips.h"
+#include "palladion/scene/encoder.h"
 
 namespace palladion::render::coverage2d {
+namespace {
+
+// Pictures that lie in one resident range, one after another: a range costs the driver much the same whatever its size.
+struct Run {
+  std::vector<std::shared_ptr<const PictureWords>> pictures;
+  uint64_t bytes = 0;
+  ir::Hash name;
+};
+constexpr uint64_t kLongRun = 1 << 20, kAlone = 1 << 19, kMostResident = uint64_t(1) << 30;
+uint64_t bytes_of(const PictureWords& p) { return (uint64_t(p.words) * 4 + 15) / 16 * 16; }
+
+// Where a run ends hangs on its own pictures, so a changed one changes its own run and leaves the others.
+std::vector<Run> runs_of(const std::vector<std::shared_ptr<const PictureWords>>& pictures) {
+  std::vector<Run> out;
+  Run open;
+  const auto close = [&](Run& r) {
+    scene::Encoder e("palladion.coverage2d.run.v1");
+    for (const auto& p : r.pictures) e.hash(p->name);
+    r.name = e.done();
+    out.push_back(std::exchange(r, {}));
+  };
+  uint64_t all = 0;
+  for (const auto& p : pictures) {
+    const uint64_t n = bytes_of(*p);
+    if ((all += n) > kMostResident) break;  // the rest go with the frame
+    if (n >= kAlone) {
+      Run alone{{p}, n, {}};
+      close(alone);
+      continue;
+    }
+    open.pictures.push_back(p), open.bytes += n;
+    if (open.bytes >= kLongRun || (p->name.bytes.back() & 31u) == 0) close(open);
+  }
+  if (!open.pictures.empty()) close(open);
+  return out;
+}
+
+class PictureLoader final : public loop::ResidentLoader {
+ public:
+  explicit PictureLoader(std::vector<Run> runs) {
+    for (Run& r : runs) runs_.try_emplace(r.name, std::move(r));
+  }
+  // In few sizes, a quarter apart, so that what one shot leaves serves the next.
+  loop::ResidentLayout measure(const ir::Hash& name) const override {
+    const uint64_t n = std::max<uint64_t>(runs_.at(name).bytes, 1 << 14), step = std::bit_floor(n) / 4;
+    return {(n + step - 1) / step * step, {}};
+  }
+  void write(const ir::Hash& name, const loop::ResidentLayout& layout, std::span<std::byte> to) const override {
+    const Run& run = runs_.at(name);
+    if (to.size() != layout.bytes || to.size() < run.bytes) throw std::invalid_argument("coverage2d: a resident range of another size");
+    size_t at = 0;
+    const auto clear = [&](size_t end) { std::memset(to.data() + at, 0, end - at), at = end; };
+    for (const auto& p : run.pictures) {
+      const auto made = p->make();
+      if (made->size() != p->words) throw std::logic_error("coverage2d: a picture is not as large as was said");
+      const size_t end = at + bytes_of(*p);
+      std::memcpy(to.data() + at, made->data(), made->size() * 4), at += made->size() * 4;
+      clear(end);
+    }
+    clear(to.size());
+  }
+
+ private:
+  std::unordered_map<ir::Hash, Run, NameHash> runs_;
+};
+
+}  // namespace
+
+std::vector<bool> PictureHistory::standing(const std::vector<std::pair<Draw, ir::Hash>>& now) {
+  std::vector<bool> out;
+  std::map<Draw, ir::Hash> next(now.begin(), now.end());
+  std::lock_guard lock(mutex_);
+  for (const auto& [draw, name] : now) {
+    const auto was = last_.find(draw);
+    out.push_back(was == last_.end() || was->second == name);
+  }
+  last_ = std::move(next);
+  return out;
+}
 
 struct FrameData::Slot {
   ir::Hash hash;
@@ -27,7 +112,7 @@ FrameData::~FrameData() = default;
 std::shared_ptr<const FrameData> FrameData::make(std::shared_ptr<const scene::FrameDescription> frame,
                                                  std::shared_ptr<OutlineStore> outlines, std::shared_ptr<CpuReuse> reuse,
                                                  std::shared_ptr<bin::PathStore> paths, LightSteps light,
-                                                 std::shared_ptr<SoftStore> soft) {
+                                                 std::shared_ptr<SoftStore> soft, const KeepPictures* keep) {
   if (!frame) throw std::invalid_argument("coverage2d: missing frame");
   std::shared_ptr<FrameData> out(new FrameData);
   for (uint32_t k = 0; k < frame->overlay.size(); ++k) {
@@ -37,12 +122,39 @@ std::shared_ptr<const FrameData> FrameData::make(std::shared_ptr<const scene::Fr
     s->data.step = s->front.step = k;
     out->slots_.push_back(std::move(s));
   }
+  out->soft_ = soft ? std::move(soft) : std::make_shared<SoftStore>();
+  if (keep) {
+    std::vector<std::pair<PictureHistory::Draw, ir::Hash>> names;
+    std::vector<std::shared_ptr<const PictureWords>> words;
+    for (const auto& s : out->slots_) {
+      std::map<uint32_t, uint32_t> of;  // an entity's pictures so far
+      for (const DrawnPicture& d : pictures_of(*frame, s->data.step, keep->width, keep->height, keep->resources, *out->soft_)) {
+        const uint32_t nth = of[d.entity]++;
+        for (uint32_t k = 0; const auto& w : d.picture.sources()) {
+          if (w) names.push_back({{s->data.step, d.entity, nth, k}, w->name}), words.push_back(w);
+          ++k;
+        }
+      }
+    }
+    const auto stands = keep->history.standing(names);
+    std::vector<std::shared_ptr<const PictureWords>> kept;
+    for (size_t i = 0; i < words.size(); ++i)
+      if (stands[i] && out->resident_.try_emplace(words[i]->name).second) kept.push_back(words[i]);
+    out->resident_.clear();
+    if (auto runs = runs_of(kept); !runs.empty()) {
+      loop::ResidentRequest ask{"coverage2d.pictures", 1, gpu::ResidentUsage::Bytes, {}, nullptr};
+      for (const Run& r : runs) ask.contents.push_back(r.name);
+      ask.loader = std::make_shared<PictureLoader>(runs);
+      out->residents_ = keep->store.request(ask);
+      if (out->residents_) for (size_t r = 0; r < runs.size(); ++r)
+        for (uint64_t at = 0; const auto& p : runs[r].pictures) out->resident_[p->name] = {out->residents_->place(r), at}, at += bytes_of(*p);
+    }
+  }
   out->frame_ = std::move(frame);
   out->outlines_ = std::move(outlines);
   out->reuse_ = std::move(reuse);
   out->light_ = light;
   out->paths_ = std::move(paths);
-  out->soft_ = soft ? std::move(soft) : std::make_shared<SoftStore>();
   return out;
 }
 
@@ -72,7 +184,7 @@ const StepData* FrameData::build(const ir::Hash& step, const regions::FrameConte
       }
       const CpuStep& drawn = drawn_->sizes(d.step, *executor);
       s->bytes += drawn.kept_bytes();
-      d.lists = tile_lists(drawn);
+      d.lists = tile_lists(drawn, &resident_);
       s->bytes += d.lists.tiles.capacity() * 4;
       d.drawn = &drawn;
     } catch (const std::exception& e) {
@@ -97,7 +209,7 @@ const FrontData* FrameData::front(const ir::Hash& step, const regions::FrameCont
     auto& u = s->front.upload;
     try {
       u = bin::build(*frame_, s->front.step, int(context.settings.output_width), int(context.settings.output_height),
-                     context.resources, tier0::kFlattenTolerance, paths_.get(), true, soft_.get());
+                     context.resources, tier0::kFlattenTolerance, paths_.get(), true, soft_.get(), &resident_);
     } catch (const std::exception& e) {
       u = {};
       u.refusal = *e.what() ? e.what() : "coverage2d: a step could not be laid out";

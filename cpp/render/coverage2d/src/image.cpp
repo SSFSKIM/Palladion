@@ -12,13 +12,14 @@
 
 #include "maps.h"
 #include "palladion/render/tier0/fixed.h"
+#include "palladion/scene/encoder.h"
 #include "path_input.h"
 
 namespace palladion::render::coverage2d {
 namespace {
 
 using namespace maps;
-static_assert(IMAGE_WORDS % 4 == 0 && IMAGE_SHARP + 4 == IMAGE_WORDS && PICTURE_WORDS <= IMAGE_WORDS);
+static_assert(IMAGE_SHARP + 4 == PICTURE_WORDS);
 
 constexpr double kLongest = 15;  // sides of a pixel's parallelogram, one to the other, before it is read blurred
 
@@ -167,8 +168,7 @@ struct ImageStore::Impl {
   }
 };
 
-ImageStore::ImageStore(size_t bytes) : impl_(std::make_unique<Impl>()) { impl_->limit = bytes; }
-ImageStore::~ImageStore() = default;
+ImageStore::ImageStore(size_t bytes) : impl_(std::make_shared<Impl>()) { impl_->limit = bytes; }
 uint64_t ImageStore::made() const { return impl_->made; }
 size_t ImageStore::bytes() const {
   std::lock_guard lock(impl_->mutex);
@@ -227,6 +227,15 @@ std::shared_ptr<const ImageCopy> ImageStore::copy(const ir::Hash& image, uint32_
   return out;
 }
 
+std::shared_ptr<const Later<ImageCopy>> ImageStore::later(const ir::Hash& image, uint32_t k, const CpuResources& resources) {
+  const Extent whole = extent(image, resources);
+  const auto side = [&](uint32_t of) { return uint32_t((uint64_t(of) + (uint64_t(1) << k) - 1) >> k); };
+  const uint32_t W = side(whole.width), H = side(whole.height);
+  const ir::Hash name = scene::Encoder("palladion.coverage2d.image.v1").hash(image).u32(k).done();
+  return std::make_shared<Later<ImageCopy>>(name, W, H, size_t(ImageCopy::pitch(W)) * (size_t(H) + IMAGE_BEFORE + IMAGE_AFTER),
+                                            [store = *this, image, k, resources]() mutable { return store.copy(image, k, resources); });
+}
+
 Paint paint_image(const scene::Draw2& d, const Affine2d& px, int width, int height, const CpuResources& resources,
                   ImageStore& store, std::vector<PlacedPicture>& pictures) {
   const scene::PictureUse& use = *d.picture;
@@ -279,8 +288,9 @@ Paint paint_image(const scene::Draw2& d, const Affine2d& px, int width, int heig
     w[IMAGE_SHARP + i] = real(std::max(1., 1 / across)), w[IMAGE_SHARP + 2 + i] = real(std::max(1., 2 / across));
   }
   for (size_t i = 0; i < 4; ++i) p.color[i] = use.tinted && i < 3 ? d.color[i] * a : a;
-  at.copies[0] = store.copy(use.image, k, resources);
-  if (share > 0) at.copies[1] = store.copy(use.image, k + 1, resources);
+  at.copies[0] = store.later(use.image, k, resources);
+  if (share > 0) at.copies[1] = store.later(use.image, k + 1, resources);
+  w[IMAGE_PITCH] = ImageCopy::pitch(at.copies[0]->width), w[IMAGE_COARSER] = share > 0 ? ImageCopy::pitch(at.copies[1]->width) : 0;
   at.reach = {0, 0, width, height};
   if (opaque && a == 1 && p.blend() == BLEND_NORMAL) p.what |= PAINT_OPAQUE;
   p.what |= PAINT_RARE;
@@ -334,9 +344,9 @@ C4 image_at(const PlacedPicture& p, const std::array<float, 4>& tint, int x, int
   const int64_t far_u = wide(IMAGE_END), far_v = wide(IMAGE_END + 2);
   F4 sum{};
   for (uint32_t k = 0; k < reads; ++k, u += int32_t(w[IMAGE_STEP]), v += int32_t(w[IMAGE_STEP + 1])) {
-    F4 c = read(*p.copies[0], u, v, bits, far_u, far_v, square, real(IMAGE_SHARP), real(IMAGE_SHARP + 1));
+    F4 c = read(**p.copies[0], u, v, bits, far_u, far_v, square, real(IMAGE_SHARP), real(IMAGE_SHARP + 1));
     if (share != 0) {  // half as large, so its coordinates have a bit more below a pixel
-      const F4 b = read(*p.copies[1], u, v, bits + 1, far_u, far_v, square, real(IMAGE_SHARP + 2), real(IMAGE_SHARP + 3));
+      const F4 b = read(**p.copies[1], u, v, bits + 1, far_u, far_v, square, real(IMAGE_SHARP + 2), real(IMAGE_SHARP + 3));
       for (size_t i = 0; i < 4; ++i) c[i] = (1.f - share) * c[i] + share * b[i];
     }
     const float counts = k == 0 || k + 1 == reads ? real(IMAGE_LAST) : 1.f;

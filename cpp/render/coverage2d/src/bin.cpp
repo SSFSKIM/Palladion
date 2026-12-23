@@ -28,7 +28,7 @@ static_assert(G2_GRID == kGrid && (1 << G2_TILE_GRID_BITS) == kTile*kGrid);
 // 0.1 s for a whole frame of such tiles. The videos' fullest tile has 319 and
 // their largest frame 10 MB.
 constexpr U kMostTileSegments = 32768, kMostWorkWords = 1u<<25;
-constexpr U kMostCoverWords = 1u<<26;  // of the slot that groups add, which scratch memory backs only while a step has some
+constexpr U kMostCoverWords = 1u<<27;  // of the slot that groups add, which scratch memory backs only while a step has some
 static_assert(G2_MOST_LEVELS == kMostLevels);
 U bits(float v) { return std::bit_cast<U>(v); }
 float real(U v) { return std::bit_cast<float>(v); }
@@ -841,7 +841,6 @@ void put_groups(Upload& u, const GroupTable& t, std::span<const Paint> paints, c
   std::array<U,PAINT_WORDS> under{};
   if (base) std::ranges::copy(*base,under.begin());
   to.insert(to.end(),under.begin(),under.end());
-  const size_t own = to.size();
   to.insert(to.end(),table.words.begin(),table.words.end());
   while (to.size()%kEndWords) to.push_back(0);
   c[C_ENDS] = word();
@@ -858,7 +857,6 @@ void put_groups(Upload& u, const GroupTable& t, std::span<const Paint> paints, c
     to.insert(to.end(),{it.first,it.last,it.mask_first,t.parent[g],flags,t.end[g],0,0});
   }
   while (word()%4) to.push_back(0);
-  table.end_at(std::span(to).subspan(own,table.words.size()),word());
 }
 const scene::Path32& square() {
   static const scene::Path32 unit{{0,1,1,1,4},{{0,0},{1,0},{1,1},{0,1}}};
@@ -907,7 +905,7 @@ uint64_t drawn_points(const scene::FrameDescription& frame, size_t step, const C
 }
 
 Upload build(const scene::FrameDescription& frame, size_t step, int width, int height, const CpuResources& resources,
-             float tolerance, PathStore* kept, bool lanes, SoftStore* soft) try {
+             float tolerance, PathStore* kept, bool lanes, SoftStore* soft, const ResidentPlaces* resident) try {
   if (width<=0 || height<=0 || width>kGridLimit || height>kGridLimit ||
       !(tolerance>0 && tolerance<=curve::kMaxDeviceTolerance) ||
       !frame.view || !(frame.view->frame_size[0]>0 && std::isfinite(frame.view->frame_size[0])))
@@ -1096,7 +1094,7 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
   PaintTable table;
   const Paints placed({},gradients,{},nullptr,pictures);
   if (!gradients.empty() || !pictures.empty()) {
-    table = paint_table(placed,rows);
+    table = paint_table(placed,rows,resident);
   }
   if (u.folds) put_groups(u,groups,paints,placed,table,s.base ? std::optional(base_colour(*s.base)) : std::nullopt);
   u.paints = std::move(table);

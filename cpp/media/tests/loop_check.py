@@ -452,7 +452,7 @@ def main() -> int:
                 return sum(f.read_text(errors="replace").count("FRAME_LOOP_REFUSED") for f in runtime.rglob("*.log"))
 
             both, video = pid(present), scratch / "unset.mkv"
-            if sys.platform == "darwin":  # where the present renderer is the default (ipc/frame_path.h, kVideosByLoop)
+            if sys.platform == "darwin":  # where the present renderer is the default (ipc/frame_path.h, kLoopByDefault)
                 result, _, _ = b.master(packages["both"], video, "--sink", "readback", "--no-cache", env=unset)
                 hold(pid(unset) == both and result["encode"]["renderer"] == "present" and refusals() == 0 and
                      np.array_equal(pixels(video), pixels(scratch / "both-present.mkv")),
