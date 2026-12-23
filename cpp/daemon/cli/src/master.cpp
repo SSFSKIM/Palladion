@@ -1,17 +1,21 @@
 #include "master.h"
 
 #include <cerrno>
+#include <csignal>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <future>
 #include <iterator>
+#include <mutex>
 #include <optional>
 #include <random>
 #include <sstream>
+#include <thread>
 #include <vector>
 
 #include <fcntl.h>
@@ -287,6 +291,38 @@ bool publish(const fs::path& out, const fs::path& video, const fs::path& list, c
   return rename(video, out) && rename(list, list_path) && (!captions || rename(*captions, captions_path));
 }
 
+// The word this run's files wait for (MasterOptions::hold). It is read from the start: a refusal ends the process at once,
+// but not while it writes the finished files, which it takes away itself.
+class Word {
+ public:
+  explicit Word(bool wanted) : said_(wanted ? std::nullopt : std::optional(true)) {
+    if (!wanted) return;
+    std::thread([this] {
+      std::string line;
+      for (char c; ::read(0, &c, 1) == 1 && c != '\n';) line += c;
+      std::lock_guard lock(m_);
+      said_ = line == "publish";
+      if (!*said_ && !writing_) ::raise(SIGTERM);
+      cv_.notify_all();
+    }).detach();
+  }
+  void writing() {
+    std::lock_guard lock(m_);
+    writing_ = true;
+  }
+  bool publish() {
+    std::unique_lock lock(m_);
+    cv_.wait(lock, [&] { return said_.has_value(); });
+    return *said_;
+  }
+
+ private:
+  std::mutex m_;
+  std::condition_variable cv_;
+  std::optional<bool> said_;
+  bool writing_ = false;
+};
+
 // The captions of the video `out`: scene.vtt for scene.mp4, the name players look for, and scene.mkv.vtt for the lossless
 // scene.mkv, so that each of the two keeps the captions of its own version.
 fs::path captions_of(const fs::path& out) {
@@ -421,6 +457,7 @@ bool master(Client& client, const MasterOptions& o) {
                       "this palladiond is build " + client.build_id() + ", and the caller built the package with " +
                       o.build_id + ": the binary was replaced meanwhile, so run again");
   const bool sound = !plan->stems.empty();
+  Word& word = *new Word(o.hold);  // its thread may outlive all that this process does
   std::error_code ec;
   fs::create_directories(o.out.parent_path(), ec);
 
@@ -469,6 +506,7 @@ bool master(Client& client, const MasterOptions& o) {
   if (planned != plan->frames) return say("the daemon planned another number of frames than the package has");
   const Picture p = together(*pictures);
 
+  word.writing();
   const Beside beside(o.out);
   std::string captions;
   double join_seconds = 0;
@@ -488,6 +526,7 @@ bool master(Client& client, const MasterOptions& o) {
     const bool words = !plan->utterances.empty();
     if (ok) ok = write(beside.list, listing_of(*plan, *pictures, o.sink));
     if (ok && words) ok = write(beside.captions, media::webVtt(media::captionsOf(plan->utterances, plan->length)));
+    if (ok && !word.publish()) return false;
     if (ok) {
       const fs::path captions_path = captions_of(o.out);
       ok = publish(o.out, beside.finished, beside.list, words ? &beside.captions : nullptr, captions_path);

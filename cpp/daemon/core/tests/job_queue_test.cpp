@@ -54,9 +54,9 @@ class Queue {
   }
 
   // Client `conn` asks for `job`, which the test knows as `name`.
-  std::uint32_t ask(std::uint64_t conn, const std::string& job, const std::string& name) {
+  std::uint32_t ask(std::uint64_t conn, const std::string& job, const std::string& name, bool no_edit = false) {
     pd::QueuedJob q;
-    q.conn = conn, q.request = ++request_, q.name = job, q.job = registry_.find(job);
+    q.no_edit = no_edit, q.conn = conn, q.request = ++request_, q.name = job, q.job = registry_.find(job);
     q.payload.assign(name.begin(), name.end());
     if (job == "session") sessions_.push_back(q.session = std::make_shared<pd::SessionChannel>(conn, q.request, [] {}));
     return queue_.push(std::move(q));
@@ -209,6 +209,24 @@ TEST(Turns, AChunkWaitsBetweenTwoRequestsOfAnEdit) {
   EXPECT_FALSE(q.queue().idle()) << "a chunk waits";
   q.hang_up(kEditor);
   q.wait_done("a2");
+}
+
+// A film's scenes that did not change are built beside its master.
+TEST(Turns, AClientThatIsNoEditHoldsNoMasterUp) {
+  Queue q({.quiet = kNever, .grace = kNever, .bound = kNever});
+  q.ask(kEditor, "text", "t1", true);
+  q.wait_started("t1");
+  q.ask(kMaster, "chunk", "a1");
+  q.wait_started("a1");
+  EXPECT_EQ(q.waiting(), pd::Waiting::Nobody);
+  q.end("t1");
+  q.wait_done("t1");
+  q.do_at_once(kMaster, "text", "own");
+  q.end("a1");
+  q.wait_done("a1");
+  q.do_at_once(kMaster, "chunk", "a2");  // between two of its requests
+  q.hang_up(kEditor);
+  q.do_at_once(kMaster, "chunk", "a3");
 }
 
 // An edit under way when the master asks for its first chunk is no other than one that comes later.
