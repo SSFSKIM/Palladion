@@ -67,18 +67,44 @@ float3 rasterStep(uint2 xy, uint4 overlay) {
 }
 #endif
 
-struct Composed : IPicture {
-    float3 linearAt(uint2 xy) {
-        uint4 overlay = uint4(0u);
-        if ((g.flags & HAS_OVERLAY) != 0u) overlay = overlayRecord(g.overlay, g.overlayTiles, xy, low(g.extent));
+float3 composedAt(uint2 xy) {
+    uint4 overlay = uint4(0u);
+    if ((g.flags & HAS_OVERLAY) != 0u) overlay = overlayRecord(g.overlay, g.overlayTiles, xy, low(g.extent));
 #ifdef FUSED_RASTER
-        return rasterStep(xy, overlay);
+    return rasterStep(xy, overlay);
 #else
-        const View view = { g.samples, g.records, g.flags & HAS_VIEW, g.ow, g.s, g.edge };
-        return oneStep(view, xy, overlay);
+    const View view = { g.samples, g.records, g.flags & HAS_VIEW, g.ow, g.s, g.edge };
+    return oneStep(view, xy, overlay);
 #endif
+}
+struct Composed : IPicture {
+    uint3 codeAt(uint2 xy) { return finalCode(composedAt(xy)); }
+};
+#ifdef FUSED_SHADED
+// Shading waits for memory again and again, and its cost differs from pixel to pixel: a thread for each pixel of a square
+// does it, where a thread for each block of the output would shade the block's texels one after another. The group keeps
+// the picture's codes, all that an output reads of it, and then codes the blocks.
+groupshared uint groupCodes[64];
+struct Coded : IPicture {
+    uint2 origin;
+    uint3 codeAt(uint2 xy) {
+        const uint2 at = xy - origin;
+        const uint c = groupCodes[8u * at.y + at.x];
+        return uint3(c, c >> 8, c >> 16) & 0xffu;
     }
 };
+// The square of a group that writes four row pairs of the chunk; `at` is the thread's place in it.
+Coded codeSquare(uint2 group, uint2 at) {
+    const uint2 origin = uint2(8u * group.x, 2u * low(g.chunk) + 8u * group.y);
+    if (4u * group.y + at.y / 2u < high(g.chunk)) {
+        const uint3 c = finalCode(composedAt(min(origin + at, source() - 1u)));
+        groupCodes[8u * at.y + at.x] = c.x | c.y << 8 | c.z << 16;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    const Coded picture = { origin };
+    return picture;
+}
+#endif
 
 // Whether the texels of xy's tile of the overlay have one value, `linear`, as far as is known without reading them: the
 // background alone, or under a flat tile. Nothing is seen through the view transform then, so this is oneStep without it.

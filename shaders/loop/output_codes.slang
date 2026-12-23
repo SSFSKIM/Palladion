@@ -6,7 +6,7 @@ import palladion.graph.forms;
 
 // The display-linear value of a texel inside the picture.
 interface IPicture {
-    float3 linearAt(uint2 xy);
+    uint3 codeAt(uint2 xy);  // finalCode of the display-linear picture there
 }
 
 // ---- The sRGB code ------------------------------------------------------------------------------------------------
@@ -28,14 +28,12 @@ uint srgbCode(float x) {
 }
 uint3 finalCode(float3 lin) { return uint3(srgbCode(lin.x), srgbCode(lin.y), srgbCode(lin.z)); }
 // The R'G'B' a load of that RGBA8 texel gives: code / 255, rounded to nearest (N3's exact form of the conversion).
-float3 finalValue(float3 lin) {
-    const uint3 c = finalCode(lin);
-    return float3(unorm8Value(c.x), unorm8Value(c.y), unorm8Value(c.z));
-}
+float3 codeValue(uint3 c) { return float3(unorm8Value(c.x), unorm8Value(c.y), unorm8Value(c.z)); }
+float3 finalValue(float3 lin) { return codeValue(finalCode(lin)); }
 
 // The word of csRgba8's product: R, G, B, 255.
 uint rgba8Word<P : IPicture>(P picture, uint2 xy) {
-    const uint3 c = finalCode(picture.linearAt(xy));
+    const uint3 c = picture.codeAt(xy);
     return c.x | (c.y << 8) | (c.z << 16) | (255u << 24);
 }
 
@@ -60,7 +58,7 @@ uint2 chromaCode(VideoRows m, float3 sum4) {
 
 // The R'G'B' of texel (x, y) of the even extent: the picture's, its last column and row repeated past an odd edge.
 float3 paddedValue<P : IPicture>(P picture, uint2 source, uint x, uint y) {
-    return finalValue(picture.linearAt(min(uint2(x, y), source - 1u)));
+    return codeValue(picture.codeAt(min(uint2(x, y), source - 1u)));
 }
 
 // ---- NV12 in words ------------------------------------------------------------------------------------------------

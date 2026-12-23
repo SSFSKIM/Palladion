@@ -104,7 +104,14 @@ std::shared_ptr<const gpu::ShaderModule> raster_module(FusedOutput o) {
 }
 
 std::vector<gpu::ComputePipelineDesc> pipelines(FusedOutput o, const std::shared_ptr<const gpu::ShaderModule>& module,
-                                                const std::string& id) {
+                                                const std::string& id, Backdrop backdrop) {
+  if (backdrop == Backdrop::Shaded) {
+    if (o == FusedOutput::Rgba8) return {{module, "csFusedRgba8", id}};
+    if (o == FusedOutput::Planes) return {{module, "csShadedPlanes", id}};
+    std::vector<gpu::ComputePipelineDesc> out{{module, "csShadedBlocks", id}};
+    if (o == FusedOutput::Nv12) out.push_back({module, "csFusedWords", id + ".words"});
+    return out;
+  }
   const char* entry = o == FusedOutput::Rgba8    ? "csFusedRgba8"
                       : o == FusedOutput::Planes ? "csFusedPlanes"
                       : o == FusedOutput::Linear ? "csFusedBlocks32"
@@ -153,7 +160,8 @@ std::string refusal(FusedOutput o, const SizeContext& c) {
 }
 
 void record(FusedOutput o, RecordContext& c, std::size_t first,
-            const std::function<step::Inputs(const RecordContext&, const gpu::PassEncoder&)>& inputs) {
+            const std::function<step::Inputs(const RecordContext&, const gpu::PassEncoder&)>& inputs, Backdrop backdrop) {
+  const bool shaded = backdrop == Backdrop::Shaded;
   for (const auto& use : c.uses)
     if (use.size() > 1) throw std::runtime_error(std::string(name(o)) + " received a split product");
   auto* e = c.open();
@@ -172,19 +180,22 @@ void record(FusedOutput o, RecordContext& c, std::size_t first,
     check_bound_planes(c, luma, chroma);
     const abi::FusedPlanes p{in.tables, in.samples, rows, in.overlay, in.overlay_tiles, extent, chunk, in.flags,
                              in.records, in.ow, in.s, in.edge, e->handle(c.uses[luma][0]), e->handle(c.uses[chroma][0])};
-    e->dispatch(c.pipelines[first], &p, sizeof p, groups(x.width / 2, abi::kFusedPlanesGroup[0]), groups(units, abi::kFusedPlanesGroup[1]));
+    const auto& group = shaded ? abi::kShadedPlanesGroup : abi::kFusedPlanesGroup;
+    e->dispatch(c.pipelines[first], &p, sizeof p, groups(x.width / 2, group[0]), groups(units, group[1]));
   } else {
     const U stride = o == FusedOutput::Linear ? surface_pitch(c.width) / 4 : x.width / 4;
     const abi::FusedBytes p{e->address(c.uses.back()[0]), in.tables, in.samples, in.overlay, rows, in.overlay_tiles, extent, chunk,
                             stride, in.flags, in.records, 0, in.ow, in.s, in.edge};
     const bool words = o == FusedOutput::Nv12 && !whole_words(x.width);
-    const bool wide = o == FusedOutput::Linear || (!words && c.device.deviceClass() == gpu::DeviceClass::VulkanCore);
+    const bool wide = !shaded && (o == FusedOutput::Linear || (!words && c.device.deviceClass() == gpu::DeviceClass::VulkanCore));
     const auto& group = wide                      ? abi::kFusedWideGroup
                         : o == FusedOutput::Rgba8 ? abi::kFusedRgba8Group
                         : words                   ? abi::kFusedWordsGroup
+                        : shaded                  ? abi::kShadedBlocksGroup
                                                   : abi::kFusedBlocksGroup;
     const std::uint64_t threads = o == FusedOutput::Rgba8 ? c.width : words ? nv12_threads(x.width) : groups(x.width, 4);
-    e->dispatch(c.pipelines[first + (o == FusedOutput::Linear ? 0 : wide ? kWide : words ? kWords : 0)], &p, sizeof p, groups(threads, group[0]), groups(units, group[1]));
+    const U pipeline = o == FusedOutput::Linear ? 0 : wide ? kWide : words ? (shaded ? kWords - kWide : kWords) : 0;
+    e->dispatch(c.pipelines[first + pipeline], &p, sizeof p, groups(threads, group[0]), groups(units, group[1]));
   }
   e->end();
 }

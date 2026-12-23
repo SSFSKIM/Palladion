@@ -3,6 +3,7 @@
 //   csFusedBlocks  NV12 in rows of whole words, `stride` words apart: engine.out.nv12 where the width is a multiple of 4,
 //                  and engine.out.surface's linear plane.
 //   csFusedWords   engine.out.nv12 at any other even width: every texel is composed twice or more.
+//   csShadedBlocks is csFusedBlocks where the kernel shades too (FUSED_SHADED).
 // csFusedRgba32 and csFusedBlocks32 are the first two for Vulkan, in groups 32 threads wide (kFusedWideGroup).
 struct FusedBytesPush {
     uint* bytes;      // the product
@@ -71,3 +72,15 @@ void csFusedWords(uint3 t : SV_DispatchThreadID) {
     const Composed picture = {};
     nv12Word(picture, source(), videoRows(), g.bytes, e.x, e.y, low(g.chunk) + t.y, t.x);
 }
+
+#ifdef FUSED_SHADED
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csShadedBlocks(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint lane : SV_GroupIndex) {
+    const Coded picture = codeSquare(gid.xy, at.xy);
+    const uint2 t = uint2(2u * gid.x + (lane & 1u), 4u * gid.y + (lane >> 1));
+    const uint2 e = even();
+    if (lane >= 8u || t.y >= high(g.chunk) || t.x >= (e.x + 3u) / 4u) return;
+    nv12Block(picture, source(), videoRows(), g.bytes, g.stride, e.y * g.stride, low(g.chunk) + t.y, t.x);
+}
+#endif

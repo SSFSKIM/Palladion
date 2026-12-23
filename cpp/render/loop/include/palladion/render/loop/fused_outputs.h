@@ -66,6 +66,8 @@ inline constexpr std::uint32_t kFusedRgba8Group[2] = {8, 8};
 inline constexpr std::uint32_t kFusedBlocksGroup[2] = {8, 4};
 inline constexpr std::uint32_t kFusedWordsGroup[2] = {64, 1};
 inline constexpr std::uint32_t kFusedPlanesGroup[2] = {8, 8};
+/// csShadedBlocks' and csShadedPlanes', in the same units: 8x8 pixels.
+inline constexpr std::uint32_t kShadedBlocksGroup[2] = {2, 4}, kShadedPlanesGroup[2] = {4, 4};
 }  // namespace abi
 
 }  // namespace palladion::render::loop

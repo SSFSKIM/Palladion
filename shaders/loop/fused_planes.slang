@@ -33,3 +33,14 @@ void csFusedPlanes(uint3 t : SV_DispatchThreadID) {
     const Composed picture = {};
     planesBlock(picture, source(), videoRows(), g.luma, g.chroma, block);
 }
+
+#ifdef FUSED_SHADED
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csShadedPlanes(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint lane : SV_GroupIndex) {
+    const Coded picture = codeSquare(gid.xy, at.xy);
+    const uint2 t = uint2(4u * gid.x + (lane & 3u), 4u * gid.y + (lane >> 2));
+    if (lane >= 16u || t.y >= high(g.chunk) || t.x * 2u >= even().x) return;
+    planesBlock(picture, source(), videoRows(), g.luma, g.chroma, uint2(t.x, low(g.chunk) + t.y));
+}
+#endif

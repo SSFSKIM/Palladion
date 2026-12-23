@@ -31,7 +31,7 @@
 // A picture an earlier pass stored.
 struct Stored : IPicture {
     DescriptorHandle<Texture2D<float4>> picture;
-    float3 linearAt(uint2 xy) { return picture.Load(int3(int2(xy), 0)).rgb; }
+    uint3 codeAt(uint2 xy) { return finalCode(picture.Load(int3(int2(xy), 0)).rgb); }
 };
 
 // ---- RGBA8 into Readback memory -----------------------------------------------------------------------------------
