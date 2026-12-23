@@ -1,21 +1,25 @@
 #include "master.h"
 
+#include <algorithm>
+#include <atomic>
 #include <cerrno>
-#include <csignal>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <future>
 #include <iterator>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <random>
 #include <sstream>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <fcntl.h>
@@ -76,14 +80,11 @@ std::string hex_of(std::span<const std::uint8_t> bytes) {
   return o;
 }
 
-// A sound in the blob store, its bytes those its name says.
+// A sound in the blob store. Its bytes are checked where they are decoded.
 bool resolve(const fs::path& blobs, const std::string& hex, const std::string& name, std::string* file) {
   const fs::path path = blobs / "sha256" / hex.substr(0, 2) / hex;
-  std::ifstream in(path, std::ios::binary);
-  if (!in) return say(name + ": its sound sha256:" + hex + " is not in the blob store " + blobs.string());
-  const std::vector<std::uint8_t> bytes(std::istreambuf_iterator<char>(in), {});
-  if (hex_of(curve::sha256(bytes)) != hex)
-    return say(name + ": " + path.string() + " does not hold the sound it is named for");
+  if (::access(path.c_str(), R_OK) != 0)
+    return say(name + ": its sound sha256:" + hex + " is not in the blob store " + blobs.string());
   *file = path.string();
   return true;
 }
@@ -93,11 +94,11 @@ bool resolve(const fs::path& blobs, const std::string& hex, const std::string& n
 // that is the whole video, `shot` is filled from it.
 bool add_shot(const MasterOptions& o, Film::Shot& shot, Plan& p, std::vector<std::pair<std::int64_t, std::int64_t>>& spoken) {
   const std::string which = p.film ? "shot \"" + shot.name + "\": " : "";
-  std::ifstream in(shot.package, std::ios::binary);
-  if (!in) return say(which + "cannot read the package " + shot.package.string());
-  const std::vector<std::uint8_t> file(std::istreambuf_iterator<char>(in), {});
+  std::string error;
+  const std::optional<std::vector<std::uint8_t>> file = ir::read_file(shot.package, error);
+  if (!file) return say(which + "cannot read the package: " + error);
   ir::Diagnostics d;
-  const std::optional<ir::Container> c = ir::parse_container(file, ir::Verify::Full, d);
+  const std::optional<ir::Container> c = ir::parse_container(*file, ir::Verify::Full, d);
   if (!c || !c->built()) {
     for (const ir::Diagnostic& x : d.items()) std::fprintf(stderr, "%s\n", x.to_json().c_str());
     return say(which + shot.package.string() + " is not a built package");
@@ -353,10 +354,55 @@ std::string sound_key(const Plan& plan, const std::string& file, double loudness
   return hex_of(ir::blake3({reinterpret_cast<const std::uint8_t*>(s.data()), s.size()}).bytes);
 }
 
+// The stems with each file decoded once, and kept with a store: what an edit leaves as it was is only read again. Nothing,
+// with the reason, when a file does not hold the bytes its name says.
+std::optional<std::vector<media::Stem>> decoded(const Plan& plan, const media::EntryDir& mine, const media::EntryDir* store,
+                                                std::string* error) {
+  std::vector<media::Stem> stems = plan.stems;
+  std::map<std::string, std::vector<std::size_t>> users;  // by file
+  for (std::size_t i = 0; i < stems.size(); ++i) users[plan.digests[i]].push_back(i);
+  const std::vector<std::pair<std::string, std::vector<std::size_t>>> files(users.begin(), users.end());
+  std::vector<std::string> wrong(files.size());
+  std::atomic<std::size_t> next{0};
+  std::vector<std::thread> threads;
+  for (std::size_t t = std::min<std::size_t>({8, files.size(), std::max(1u, std::thread::hardware_concurrency())}); t-- > 0;)
+    threads.emplace_back([&] {
+      for (std::size_t i; (i = next++) < files.size();) {
+        const auto& [digest, of] = files[i];
+        const std::string key = "decoded1-" + digest;
+        std::optional<media::Entry> e = store ? mine.link(*store, key, nullptr) : std::nullopt;
+        if (e && !media::EntryDir::intact(*e)) {
+          mine.remove(key);
+          store->remove(key);
+          e.reset();
+        }
+        if (!e) {
+          const media::Stem& s = stems[of[0]];
+          std::string why;
+          const auto bytes = ir::read_file(s.file, why);
+          if (!bytes || hex_of(curve::sha256(*bytes)) != digest) {
+            wrong[i] = s.name + ": " + s.file + " does not hold the sound it is named for";
+            continue;
+          }
+          // One that cannot be decoded is the mix's to refuse, by its name.
+          std::optional<media::EntryDir::Staged> staged = mine.stage(nullptr);
+          if (!staged || !media::decodeSound(s.file, (staged->path() / "sound.wav").string(), nullptr)) continue;
+          if (!(e = mine.publish(std::move(*staged), key, "sound.wav", {}, nullptr))) continue;
+          if (store) store->link(mine, key, nullptr);
+        }
+        for (const std::size_t k : of) stems[k].file = e->file.string();
+      }
+    });
+  for (std::thread& t : threads) t.join();
+  for (std::string& w : wrong)
+    if (!w.empty()) return *error = std::move(w), std::nullopt;
+  return stems;
+}
+
 bool make_sound(const Plan& plan, const MasterOptions& o, const media::EntryDir& mine, const media::EntryDir* store,
                 Sound* out, std::string* error) {
   const auto t0 = std::chrono::steady_clock::now();
-  const std::string file = o.sink == "readback" ? "track.mka" : "track.m4a";
+  const std::string file = o.sink == "readback" ? "track.mka" : "track.aac";
   const std::string key = sound_key(plan, file, o.loudness);
   std::optional<media::Entry> e = store ? mine.link(*store, key, nullptr) : std::nullopt;
   if (e && !media::EntryDir::intact(*e)) {
@@ -369,7 +415,8 @@ bool make_sound(const Plan& plan, const MasterOptions& o, const media::EntryDir&
     media::MixOptions m;
     m.loudness = o.loudness;
     media::Mix mix;
-    if (!media::mix(plan.stems, plan.length, m, &mix, error)) return false;
+    const std::optional<std::vector<media::Stem>> stems = decoded(plan, mine, store, error);
+    if (!stems || !media::mix(*stems, plan.length, m, &mix, error)) return false;
     std::string music;
     for (std::size_t i = plan.stems.size() - plan.music; i < plan.stems.size(); ++i) {
       const media::Stem& s = plan.stems[i];
@@ -449,7 +496,8 @@ std::string listing_of(const Plan& plan, const std::vector<Picture>& pictures, c
 bool master(Client& client, const MasterOptions& o) {
   if (o.out.extension() != (o.sink == "readback" ? ".mkv" : ".mp4"))
     return say(o.out.string() + ": the " + (o.sink == "readback" ? "lossless video's name ends in .mkv" : "video's name ends in .mp4"));
-  // Everything the package can be refused for comes before the render.
+  // What the package can be refused for comes before the render, but for a sound that is not what its name says, which is
+  // read where it is mixed.
   const std::optional<Plan> plan = plan_of(o);
   if (!plan) return false;
   if (!o.build_id.empty() && client.build_id() != o.build_id)
