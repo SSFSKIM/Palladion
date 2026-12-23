@@ -243,6 +243,36 @@ TEST(SceneLayers, OneThatLiesTooDeepSomewhereIsSeveral) {
   EXPECT_EQ(got[5], (Sizes{48, 48, 5}));
 }
 
+// At two shutter steps the frame after a trim ends is written first as the one before it was, whose paths were cut.
+TEST(SceneLayers, WhoeverDrawsAFrameNamesItsPathsAlike) {
+  Package s;
+  Spans span{s, {}};
+  const auto world = s.group();
+  s.tween(world, P::Translation, span(0, 60), constant({0, 0, 0}), constant({3, 1, 0}));
+  const auto grow = span(0, 10);
+  for (int k = 0; k < 3; ++k) s.tween(sheet(s, world, 0.05), P::TrimEnd, grow, constant({0.5}), constant({1}));
+  const auto got = frames_of(told(s, span, 60), "a trim", 2);
+  ASSERT_EQ(got.size(), 60u);
+  EXPECT_EQ(got[5], Sizes{});
+  EXPECT_EQ(got[20], Sizes{6});
+}
+
+// What lies off the plane of a group that turns out of the frame's shows beside where that plane's picture has it.
+TEST(SceneLayers, ALeaningSpaceKeepsWhatLiesInItsPlane) {
+  for (const double off : {0., 0.5}) {
+    Package s;
+    Spans span{s, {}};
+    const auto card = s.group();
+    s.tween(card, P::Rotation, span(0, 40), constant({0, 0.1, 0, 0.99498743710662}), constant({0, 0.38268343236508977, 0, 0.9238795325112867}));
+    const auto inner = s.group(card);
+    s.base(inner, P::Translation, constant({0, 0, off}));
+    for (int k = 0; k < 6; ++k) sheet(s, inner);
+    const auto got = frames_of(told(s, span, 40), "a card");
+    ASSERT_EQ(got.size(), 40u);
+    for (const Sizes& f : got) EXPECT_EQ(f, off == 0 ? Sizes{6} : Sizes{}) << off;
+  }
+}
+
 TEST(SceneLayers, AChangeFartherOffThanTheReachChangesNoFrame) {
   const auto film = [](bool longer) {
     Package s;

@@ -9,7 +9,8 @@
 //
 // Drawn in every frame as before: what is fixed to the frame or to a scene at rest; a draw whose shape depends on where it
 // stands (a lattice, a curve sampled by its size or cut to the view, one past K5.d's switch); a stroke whose width does not
-// grow with its space; and a draw that blends otherwise than normally with what is below its layer.
+// grow with its space; what lies off the plane of a space that leans out of the frame's; and a draw that blends otherwise
+// than normally with what is below its layer.
 #pragma once
 #include <array>
 #include <cstdint>

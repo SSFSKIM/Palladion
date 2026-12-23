@@ -127,7 +127,6 @@ void stackTile<let SIDE : uint, let TURNS : bool, let RUNS : bool>(uint3 group, 
             if (all(found == 0u)) continue;
             uint* w = (uint*)(uint64_t(found.x & ~15u) | (uint64_t(found.y) << 32));
             const float4 v = layerPainted(row, layerIn<TURNS>(place, found.x & 15u, w, p - float2(LAYER_TILE * at)));
-            if (v.w == 0.0f) continue;
             color += left * v.xyz;
             left *= 1.0f - v.w;
             open *= 1.0f - v.w;

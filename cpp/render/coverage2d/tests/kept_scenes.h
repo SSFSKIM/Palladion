@@ -31,6 +31,19 @@ class KeptScenes {
     if (folds && all.size() > 1) groups.push_back({.first = 0, .last = uint32_t(all.size()), .opacity = .7f});
     return scene::make_picture_content(std::move(all), std::move(groups));
   }
+  // A lamp with a glow that adds light, three times as wide, in a group of their own.
+  static Content lamp(float half) {
+    std::vector<scene::Draw2> all;
+    for (const float r : {half / 3, half}) {
+      scene::Draw2 d;
+      d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 1, 1, 4}, {{r, 0}, {.5f * r, .8f * r}, {-.5f * r, .8f * r}, {-r, 0}, {-.5f * r, -.8f * r}, {.5f * r, -.8f * r}}));
+      d.transform = {1, 0, 0, 1, 0, 0}, d.opacity = 1;
+      d.color = r == half ? std::array<float, 4>{.6f, .3f, .1f, .8f} : std::array<float, 4>{.2f, .2f, .3f, 1};
+      if (r == half) d.blend = schema::BlendMode::Plus;
+      all.push_back(d);
+    }
+    return scene::make_picture_content(std::move(all), {{.first = 0, .last = 2, .isolate = true}});
+  }
   // `m` takes its space to the frame's, y up, a pixel a unit; it rests at `rest`.
   static scene::Draw2 layer(const Content& c, const scene::Affine2d& m, float rest, uint32_t entity, float alpha = 1, bool kept = true) {
     scene::Draw2 d;
@@ -96,6 +109,13 @@ class KeptScenes {
     }
     out.push_back({"kept, by the CPU", frame({layer(deep.content(60, 2, true, false), even(1, 0, false, 3.4, 1), 1, 1),
                                              layer(scene::make_picture_content(std::move(heap), {}), even(1, .1, false, 5.2, -3.3), 1, 2)}, 96, 64), 96, 64});
+    {  // light that is brighter than what it lies on: laid, and among draws that multiply
+      const auto c = lamp(40);
+      scene::Draw2 shade = layer(wide.content(50, 2, true, false), even(1, 0, false, 9, 4), 1, 2);
+      shade.blend = schema::BlendMode::Multiply;
+      out.push_back({"kept, a lamp", frame({layer(c, even(1, 0, false, .3, 2), 1, 1), layer(c, even(1.2, .3, false, 20, -9), 1, 3, .7f)}, 120, 90), 120, 90});
+      out.push_back({"kept, a lamp in shade", frame({layer(c, even(1, 0, false, .3, 2), 1, 1), shade, layer(c, even(1.2, .3, false, 20, -9), 1, 3)}, 120, 90), 120, 90});
+    }
     // Other draws between layers, as a film's figures between its ground and what stands before them: solids alone, any paint,
     // light, and one that multiplies, under which no layer may lie; on a colour, and in a group of their own.
     for (uint32_t i = 0; i < 12; ++i) {

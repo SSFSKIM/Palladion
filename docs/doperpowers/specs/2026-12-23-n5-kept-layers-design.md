@@ -67,7 +67,7 @@ The blurred pictures that the CPU draws are not products: hundreds of small ones
 
 One node makes one part: the front passes of the 2D function draw into scratch of the node's own, and one pass more packs it. So the overlay's node knows nothing of it.
 
-**2. The grid is the layer's own** (binding). Cells a unit are taken from a ladder of steps of √2 that starts at 2 cells a pixel for a layer at rest: the first at which a pixel is at least 2 cells wide in this frame. The grid starts at the layer's origin. A layer is cut into parts of 4048 x 4048 cells (253 tiles, so that with one more on each side they are what the passes take at once), each drawn alone, so that its bytes don't depend on which parts the frame sees.
+**2. The grid is the layer's own** (binding). Cells a unit are taken from a ladder of steps of √2 that starts at 2 cells a pixel for a layer at rest: the first at which a pixel is at least 2 cells wide in this frame. The grid starts at the layer's origin. A layer is cut into parts of 2016 x 2016 cells (126 tiles; 253 is the most that the passes take at once, and a frame that zooms made twice as many cells by those, see below), each drawn alone, so that its bytes don't depend on which parts the frame sees.
 
 **3. Tiles of 16 x 16 cells, by kind** (provisional). A word a tile: empty; one value; smooth, held at 9 points with a parabola through them along each axis; or full, 8 bits a channel between the tile's least and most, with 3 more cells on each side. What a tile is said to be holds for those 3 cells too. So a pixel reads the one tile its middle lies in, and an empty, plain or opaque tile is settled by its word.
 
@@ -78,7 +78,7 @@ One node makes one part: the front passes of the 2D function draw into scratch o
 **6. When a layer is kept follows from the package and the frame, never from the job** (binding; built, `cpp/scene/src/layers.{h,cpp}`). A frame drawn alone, in a shard or in a preview takes the same path to the same bytes, and pays for the making.
 - **Its space** is the lowest node above a draw that moves. The draw, and every node between the two, must hold still in that space for more than 12 frames in a row about this one (`StillFinder`, `C12-cards`' analysis of when a content changes). So a drawing on twos is drawn, and one held for half a second is kept. (Provisional: the making above is paid back after 8 reads at 1080p and 10 at 4K.) What the package holds farther than 12 frames from a frame changes nothing in it.
 - **A layer** is a run of neighbouring draws, in paint order, with one space. A draw that changes, or belongs to another space, parts the run. A group (a clip, a mask, a fade as one) goes in whole or not at all.
-- **Drawn as before:** what is fixed to the frame or to a scene at rest; a stroke whose width doesn't grow with its space (the 2D camera's strokes do, a scaled group's don't); a curve sampled by its size or cut to the view, a grid that follows the view, and a draw past the deep zoom's switch; a draw that multiplies or screens what is below its layer; a map that shears, or turns and squashes at once; every frame with 3D in it.
+- **Drawn as before:** what is fixed to the frame or to a scene at rest; what lies off the plane of a space that leans out of the frame's; a stroke whose width doesn't grow with its space (the 2D camera's strokes do, a scaled group's don't); a curve sampled by its size or cut to the view, a grid that follows the view, and a draw past the deep zoom's switch; a draw that multiplies or screens what is below its layer; a map that shears, or turns and squashes at once; every frame with 3D in it.
 - **Worth it:** the draws' boxes, as shares of the frame, together cover it at least twice, and 1,000 path verbs count as one more cover. Whether the box lies in the frame doesn't count, so a layer isn't dropped as it slides out.
 - **Deep layers** are cut into pictures of at most 48 covers each, because the front passes keep a bounded list a tile.
 - **Where it is asked for:** `Worker::describe(…, layers)`. The frame loop asks where its preset has a group for `engine.layer2d` (the 2D function `coverage2d` on Vulkan). The description then holds the kept picture, so the frame's key differs from that of a frame drawn without layers. Ids of single draws are not in a kept picture: a source that gives ids asks for none.
@@ -118,6 +118,21 @@ The 14 layers as one step. A frame drawn alone has the same bytes, and a frame w
 | a pan before, the layers binned as other draws are | 1.64 | 4.04 |
 
 With clocks that fell below their hold at times, a zoom took 0.46 to 0.70 and turning 0.92 at 1080p.
+
+## A real shot, measured (2026-12-24, NVIDIA L4, the frame loop, 1080p)
+
+`orbits`, 600 frames in which a planet of 174 draws zooms 1 : 28, turns and slides under a story: `[stars] 16 twinkling lights [planet, three pictures] [clouds] 28 draws`. It is the hard case, as its layers are made again at each of about ten steps of the ladder.
+
+| GPU, ms | drawn | parts of 253 tiles | parts of 126 |
+|---|---|---|---|
+| the overlay in a frame, median | 1.48 | 0.77 | 0.74 |
+| a whole frame, median | 2.11 | 1.41 | 1.36 |
+| a whole frame, mean, the making in it | 2.25 | 2.44 | 1.71 |
+| making, over all 600 | 0 | 416 | 206 |
+| the longest frame | 7 | 146 | 43 |
+| memory taken from the driver, GB | 0.28 | 6.2 | 3.8 |
+
+At 4K with parts of 126: the overlay 2.1 at the median, a frame 4.6, 5.7 in the mean. The machine was shared, so single frames can be longer than they need. Pixels against the frames drawn anew, over 300 frames: 0.08 % differ by 5 codes of 255 or more, the most by 30.
 
 ## Open, and what settles it
 

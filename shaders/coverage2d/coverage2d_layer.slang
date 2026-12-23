@@ -82,9 +82,9 @@ float4 layerIn<let TURNS : bool>(uint4* place, uint word, uint* w, float2 q) {
         }
         v = layerWide(ends.xy) + (v * layerWide(ends.zw)) * (1.0f / 255.0f);
     }
-    v *= 1.0f / 65535.0f;
-    const float alpha = (word & LAYER_OPAQUE) != 0u ? 1.0f : clamp(v.w, 0.0f, 1.0f);
-    return float4(clamp(v.xyz, float3(0.0f), float3(alpha)), alpha);
+    v = clamp(v * (1.0f / 65535.0f), float4(0.0f), float4(1.0f));  // a colour may be more than its alpha: light that was added
+    if ((word & LAYER_OPAQUE) != 0u) v.w = 1.0f;
+    return v;
 }
 // The tile that a pixel's middle lies in; `word` is zero where the layer shows nothing there.
 struct LayerSpot {

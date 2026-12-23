@@ -190,6 +190,22 @@ TEST(Layers, ARunThatStaysHasItsName) {
   EXPECT_EQ(a[1], b.at(1));
 }
 
+// Light that a content adds inside a group of its own shows about what it is added to, where nothing else does.
+TEST(Layers, LightIsKeptWhereNothingLiesUnderIt) {
+  const auto c = KeptScenes::lamp(30);
+  for (const auto& m : {KeptScenes::even(1, 0, false, .3, 0), KeptScenes::even(1.3, .2, false, 4, 2)}) {
+    const Overlay plain = draw(KeptScenes::frame({KeptScenes::layer(c, m, 1, 1, 1, false)}, 96, 80), 96, 80).overlay;
+    size_t light = 0;
+    for (const Y5& p : plain.pixels) light += half(p[0] & 0xffff) > half(p[1] >> 16) + .1f;
+    EXPECT_GT(light, 100u);
+    for (const bool cut : {true, false}) {
+      const Off off = apart(draw(KeptScenes::frame({KeptScenes::layer(c, m, 1, 1)}, 96, 80), 96, 80, {}, cut).overlay, plain);
+      EXPECT_LT(off.rms, 1.6);
+      EXPECT_LT(std::fabs(off.mean), .05);
+    }
+  }
+}
+
 TEST(Layers, OnlyWhatTheFrameSeesIsNamed) {
   KeptScenes make(9);
   const auto c = make.content(60, 3, true, false);
