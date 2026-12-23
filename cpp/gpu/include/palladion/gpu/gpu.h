@@ -868,9 +868,10 @@ struct SurfaceAnswer {
 //    refusal, by the first reclaim step after the level arrives (none, if the level has gone by then), and while it
 //    lasts the time is at most 250 ms and no floor is kept.
 // The driver takes one free or submit at a time, so the frees are made one by one, and a submit that is waiting or under
-// way goes before the next: it waits behind one of them at most. What goes for its age alone also waits for a moment
-// with no submit, a few times. A step with more than a 64th of the device's memory to free lets no submit go first, so
-// that frees keep up with a loop that makes as much as it lets go.
+// way goes before the next: it waits behind one of them at most, unless more than a 64th of the device's memory is
+// waiting to be freed. Then the frees wait for no submit, so that they keep up with a loop that makes as much as it lets
+// go: nothing else bounds what waits for its free. What goes for its age alone also waits for a moment with no submit, a
+// few times.
 // Until one of them comes, a device keeps all of it, each pool within its root's limit. A device with no reclaim
 // thread is trimmed for time only by a call its owner makes after the time has passed.
 // A refusal frees nothing on the refused thread, but for the batch it schedules (Room): the reclaim step frees, each
@@ -2001,9 +2002,11 @@ public:
     virtual Serial flushUploads() = 0;
 
     // A product of these components under `budget` (normally the derived budget or a child of it). Its byte components
-    // take their size classes and are charged their aligned bytes, as a byte range is (allocate). A new product's
-    // memory holds what was there before, an earlier product's bytes among them: a producer writes all that a reader
-    // reads, and the poison mode shows one that does not (DeviceOptions::poison).
+    // take their size classes and are charged their aligned bytes, as a byte range is (allocate). It takes the memory a
+    // dropped product left (Release) for all of its components or for none; one with a texture component is always made,
+    // since an image is made with its memory. A new product's memory holds what was there before, an earlier product's
+    // bytes among them: a producer writes all that a reader reads, and the poison mode shows one that does not
+    // (DeviceOptions::poison).
     virtual std::shared_ptr<Product> product(Budget&, std::vector<ComponentDesc>, std::string label,
                                              Lineage retryOf = {}) = 0;
     // Encoder surfaces are made by the encoder's session (Metal: imported from its pool; Vulkan: an exportable
