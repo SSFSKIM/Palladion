@@ -1,6 +1,6 @@
 # The place at rest, and light mixed between lamp places (C2, engine half)
 
-Child of `C2`, on the paints of `2026-12-23-c2-paints-groups-effects-design.md`. Written and built by `light-transport`, 2026-12-24. The division of work around it is settled: `C2-shapes-svg` writes the author's side of the light and the outline way to the same edge (`2026-12-24-c2-edge-paint-design.md`), `C2-rigs` makes the pictures of distances and the meshes, `C5-3d-content` has the format of images.
+Child of `C2`, on the paints of `2026-12-23-c2-paints-groups-effects-design.md`. Written and built by `light-transport`, 2026-12-24. The division of work around it is settled: `C2-shapes-svg` writes the author's side of the light and the outline way to the same edge (`2026-12-24-c2-edge-paint-design.md`), `C2-rigs` makes the pictures of distances and the meshes, `C5-3d-content` has the format of images. Read by all of them and `palladion-architecture-design`, and by an independent reviewer, the same day; their changes are in.
 
 ## Purpose
 
@@ -19,20 +19,24 @@ A path may name a `RestMesh`: a net of triangles whose corners have a constant p
 
 For a point of the path, the place at rest is found in the triangle the point lies in now, mixed from its three corners. A paint whose unit is `Rest` is read there. `place` acts before it, as with every unit.
 
-- Where triangles lie over one another, as a forearm over its own upper arm, the later one in the list counts.
-- Outside all of them the paint goes on as the nearest triangle's map has it. So an outline that reaches a little past the net has no hole.
+- Where triangles lie over one another, as a forearm over its own upper arm, the later one in the list counts. The one below doesn't show through where the paint above is clear, so a limb that crosses its own body *with a picture of its own* is a layer of its own.
+- **A net covers all that its draws can touch,** strokes included. Whoever makes it puts a ring of triangles round each part, listed directly before the part's own: it lies over what is behind and under its own part. Otherwise the strip just outside a forearm would show the upper arm's light, along the contour where the eye looks. Outside all triangles the paint goes on as a triangle near by has it (of those listed for the place, the one it is least outside of by its shares). That is there for roundings and not for use.
 - A triangle without area now, or with a corner that isn't finite, is left out. With none left, nothing is painted.
 - The net never cuts and never draws: the outline alone is the edge.
+- **A drawing brings its own net and paint.** A `PathSwitch` holds several drawings with their own coordinates at rest, so an alternate may name its own net, fill and stroke paint. Outline, net and paint then change on the same frame.
+- A warp on the path would leave the net behind, so `rest` on a node with a warp is refused by name. Later the net's corners can go through the same warps.
 
 It is a unit of a paint's use and not a kind of paint, so gradients, images, blurred pictures, the light below and the edge paint's grain all have it, on fills and on strokes. A shader of the package that asks for the place at rest reads the same thing.
 
 ### How it is drawn
 
-**A frame at rest.** The drawing at rest is laid into a frame of its own, at one scale: the root of the net's area now, in pixels, over its area at rest. A pixel's place becomes a place in that frame, with parts of a pixel, and everything after that is the paint as it is: the paint is placed against that frame as against a real one, and its kernel takes a place that is no longer a whole number. So nothing is written twice, and paints that come later have it for nothing.
+**A frame at rest.** The drawing at rest is laid into a frame of its own whose pixels are about the output's. A pixel's place becomes a place in that frame, with parts of a pixel, and everything after that is the paint as it is: the paint is placed against that frame as against a real one, and its kernel takes a place that is no longer a whole number. So nothing is written twice, and paints that come later have it for nothing.
 
-What this gives up: how much a paint is smoothed follows the net's mean scale and not each triangle's. At a pressed elbow it's a little sharper than it should be, on stretched skin a little softer. If that is ever seen, a triangle can carry its own scale.
+The frame is stretched as the net is on the whole: by the symmetric root of the mean of `J^T J` over the triangles, weighed by their area at rest, `J` being a triangle's map from rest to pixels. (The mean of `J` itself would vanish for a curled tail.) So where one map bends the whole net, a turned head's narrow width included, an image and a gradient are smoothed exactly as without a net. What it gives up is the difference between one triangle and the whole: at a pressed elbow an image is a little sharper than it should be, on stretched skin a little softer. The field below takes its pixel through the triangle itself, so a hard edge is one pixel wide everywhere.
 
-**Finding the triangle.** The CPU turns each triangle into 12 floats (two of its three weights as forms of the pixel, and its corners in the rest frame) and lists them by cells of 16 x 16 pixels. The kernel goes through its cell's list from the last and takes the first triangle that holds the pixel, up to a slack of 2^-12, else the one it is least outside of. An empty cell lists the nearest triangle. The record says nothing about who writes it: a pass on the GPU can make the lists later, if 18,000 triangles cost the CPU too much (expected: 1 to 2 ms on one core).
+**Finding the triangle.** The CPU turns each triangle into 12 floats (two of its three weights as forms of the pixel, and its corners in the rest frame) and lists them by cells of 8 or 16 pixels, by how small its triangles are. The kernel goes through its cell's list from the last and takes the first triangle that holds the pixel, up to a slack of 2^-12. An empty cell has the list of a filled one near by.
+
+This is likely the dearer half: a figure of 5,900 triangles over 250 x 720 pixels has 18 in a cell of 16, about 10 tests of six floats before the hit, at every pixel of every draw that names the net. So it is kept replaceable. The record says nothing about who writes it, so a pass on the GPU can make the lists; and a place depends on the net and the pixel alone, so a pass can find it once and all the net's draws can read it.
 
 **One net, many draws.** The net belongs to the step and is named by its content, so a part's skin, its three lights and its grain use one.
 
@@ -44,23 +48,27 @@ What this gives up: how much a paint is smoothed follows the net's mean scale an
 
     d(p) = sum over k of w_k d_k(p)  +  offset              how far p is from the border: below 0 in the light
     s(p) = sum over k of |w_k| s_k(p)  +  softness          how wide the edge is there, at least 0
-    t(p) = d(p) / (s(p) r(p))                               -1/2 where the softness begins on the lit side, 0 on the border, 1/2 where it ends
+    G(p) = sum over k of w_k grad d_k(p)
+    r(p) = (|G| + e) / (sum over k of |w_k grad d_k| + e)   held to 1/8 .. 1;  e = 2^-10;  1 with fewer than two sets
+    t(p) = d(p) / max(s(p) r(p), g(p) / 1024, 2^-20)        -1/2 where the softness begins on the lit side, 0 on the border, 1/2 where it ends
 
-and the colour is that of a list of stops at `t`, the same meaning of `t` as the edge paint's.
+with `g` the change of `d` over the pixel along its slope: `|G|` through the pixel's own map. The colour is that of a list of stops at `t`, the same meaning of `t` as the edge paint's.
 
-- `d_k` and `s_k` are channels of pictures of numbers, one set a lamp place. Both, and `offset` and `softness`, are lengths in the coordinates the paint's unit names, so `softness = .3` is what it is for the edge paint.
-- **`r` keeps an edge as wide as asked while the light travels.** Between two lamp places the slopes of two distances partly cancel, and the edge would widen. `r = |sum of w_k grad d_k| / sum of |w_k grad d_k|`, held at 1/8 or more. Where one set counts alone it is 1, so a painting is shown exactly as it was baked.
-- **A pixel shows the mean of the stops over itself:** over the stretch `|grad d| / (s r)` of `t`. So an edge of no width is a clean edge of one pixel at every size, and a warm seam thinner than a pixel becomes fainter and doesn't flicker. No least width is needed.
-- **A picture's numbers are read by the quadratic B-spline over 3 x 3 cells**: they are the spline's coefficients, which the bake fits. A cell may be about 6 pixels of a 1536-pixel drawing wide with no visible loss (`C2-rigs`' study: 8 rounds a sharp nose shadow a little, 12 visibly). Past the picture's edge its outermost cells go on.
+- **The paint has lengths of its own.** Its pictures fill (0, 0) to (`width`, `height`), and `d_k`, `s_k`, `offset` and `softness` are lengths there, so slopes are about 1. `place` and the unit carry the picture and its lengths together: a light used at twice the size is twice as soft. Without a `place` they are the drawing's units, and `softness = .3` is what it is for the edge paint.
+- `d_k` and `s_k` are channels of pictures of numbers, one set a lamp place. The weights are expected to add up to 1. Other sums make every edge narrower or wider by that factor. With all of them 0, `d` is `offset`: lit below 0, in shade above, the border's colour at exactly 0. So a light that goes out by its offset is no special case.
+- **`r` keeps an edge as wide as asked while the light travels.** Between two lamp places the slopes of two distances partly cancel, and the edge would widen. Where one set counts alone it is 1, so a painting is shown exactly as it was baked.
+- **A pixel shows the mean of the stops over itself:** over the stretch `g / max(...)` of `t`. So an edge of no width is a clean edge of one pixel at every size, and a warm seam thinner than a pixel becomes fainter and doesn't flicker.
+- **A picture's numbers are read by the quadratic B-spline over 3 x 3 cells**: they are the spline's coefficients, which the bake fits. A cell may be about 6 pixels of a 1536-pixel drawing wide with no visible loss (`C2-rigs`' study: 8 rounds a sharp nose shadow a little, 12 visibly). A read is held to one cell inside the picture's edge, so a bake gives one cell of margin on every side.
 - **Any number of sets.** A set of weight 0 isn't read. The kernel has no limit; each set that counts costs its own reads, and weights from a lamp's place make two or three count.
 - **Several borders** are several uses: the brightest light has channels of its own in the same pictures. A seam is a stop.
+- **A soft edge's roundness is in its stops:** between two of them the colour goes straight. The author's side writes the Gaussian's profile as stops, for both ways to an edge.
 - **Grain** moves the place where the stops are read: `t + strength (g - 1/2) (1 - 4 t^2)` within the edge, `g` the mean of an image's three colours. It is most on the border, nothing at the edge's two ends, and nothing at all, in length, where the edge is hard.
 
 With one set, weight 1, it is also a kept field with a ramp: tearing, a bevel, light that swells by its offset.
 
 ### The colour at `t`
 
-One function in one file, `shaders/coverage2d/coverage2d_edge.slang`, with its twin on the CPU: list, `t`, the stretch of `t` that the pixel covers, and grain, to the colour. The edge paint calls the same. It is the gradient's list and its mean over a stretch, which exist.
+One function in one file, `shaders/coverage2d/coverage2d_edge.slang`, with its twin on the CPU: list, `t`, the stretch of `t` that the pixel covers, and grain, to the colour. The edge paint calls the same. Colours above white (`brightness`) are the factor `C2-shapes-svg` gives every draw, behind this function. It is the gradient's list and its mean over a stretch, which exist.
 
 ### How it is drawn
 
@@ -92,6 +100,9 @@ enum PaintUnit : ubyte { User = 0, Box = 1,
 
 table Path2D { ...  rest:uint = 4294967295; }   // a RestMesh
 
+/// Absent: the Path2D's.
+table PathAlternate { ...  rest:uint = 4294967295;  fill_paint:PaintUse;  stroke_paint:PaintUse; }
+
 /// A paint by the distance from a border that several pictures give together: light drawn for several places of a lamp,
 /// mixed for a place between them. A definition. Its colour is its StopList's at t, whose offset 0 stands for t = `from`
 /// and 1 for t = `to`.
@@ -105,8 +116,11 @@ table FieldPaint {
   weights:ExprRef (id: 6);    // an output a set
   grain:PaintUse (id: 7);     // an ImagePaint; its unit is User or Rest
   grain_strength:double (id: 8);
+  /// Its pictures fill (0, 0) to (width, height) of its space upright, the first row along y = height. Every length of it
+  /// (distances, softnesses, FieldOffset, FieldSoftness) is one of that space, before its use's `place` and unit.
+  width:double = 1 (id: 9);
+  height:double = 1 (id: 10);
 }
-/// The picture fills (0, 0) to (1, 1) of the paint's space upright, as an ImagePaint's does.
 table FieldSet {
   data:ResourceRef (id: 0);          // an ImageData of numbers
   distance:ubyte (id: 1);            // its channel; the number 0 is `distance_low`, the largest `distance_high`
@@ -117,14 +131,16 @@ table FieldSet {
 }
 // PropertyId: FieldOffset (1), FieldSoftness (1): a FieldPaint's, 0 by default.
 
-/// ImageData (resources.fbs): `pixels` as today, or numbers.
+/// ImageData (resources.fbs): `pixels` as today, or numbers. A number n is n / 65535; what 0 and 1 stand for is its user's.
 table ImageData { width; height; pixels:[ubyte] (id: 2);
   numbers:[ushort] (id: 3);   // `channels` a pixel, rows from the top; `pixels` is then absent
   channels:ubyte (id: 4);     // 1 to 4
 }
 ```
 
-Refused at load, by node: a mesh or a set without its resource; terms with another number of rows than corners, a corner index past the last, a place that isn't finite; a channel the picture doesn't have; ends that aren't in order; another number of weights than sets; a unit `Rest` on a path without a `rest`; `rest` on a path whose fill is a whole `SoftPicture`; either paint on an in-world card, until cards are drawn by the 2D function. A weight, offset or softness that isn't finite at an instant paints nothing there.
+Settled with `C5-3d-content`: exactly one of `pixels` and `numbers`; what reads an image as colour refuses one of numbers by node.
+
+Refused at load, by node: a mesh or a set without its resource; terms with another number of rows than corners, a corner index past the last, a place that isn't finite; a channel the picture doesn't have; ends that aren't in order; another number of weights than sets; a unit `Rest` where no net is named; `rest` on a node with a warp; `rest` on a path whose fill is a whole `SoftPicture`; either paint on an in-world card, until cards are drawn by the 2D function. A weight, offset or softness that isn't finite at an instant paints nothing there.
 
 ## Order of work
 
@@ -136,13 +152,13 @@ Refused at load, by node: a mesh or a set without its resource; terms with anoth
 ## What must be true at the end
 
 - The CPU and both GPUs agree on every pixel, bit for bit, in the 2D function's test battery: every kind of paint at rest, folded nets, pixels outside of a net and on its seams, one to five sets, hard and soft edges, grain.
-- A net that isn't bent shows what the paint shows without one, to a code of 255.
-- On `C2-rigs`' portrait, the lamp travelling over its four painted places: one light at every moment, no double exposure, an edge at the nose within 1.5 pixels wide on every frame, seen as a film.
+- A net that isn't bent, turned and stretched unevenly included, shows what the paint shows without one, to a code of 255.
+- On `C2-rigs`' portrait, the lamp travelling over its four painted places: one light at every moment, no double exposure, an edge at the nose no wider than 1.5 pixels, seen as a film.
 - A frame without these paints costs what it costs now.
-- Measured on the L4 at 1080p and 4K: 40 lights of 2% of the frame each with two sets counting; an arm of 550 triangles with an image, three lights and grain; 18,000 triangles on the CPU.
+- Measured on the L4 at 1080p and 4K: 40 lights of 2% of the frame each with two sets counting; an arm of 550 triangles with an image, three lights and grain; and the full shot of the purpose, three figures near and three far, its triangles listed by the CPU.
 
 ## Later, behind these
 
 - **Tiles where a light is surely whole or gone** can be drawn as one colour, from the least and the most of each set's cells. A light usually covers a whole part and is clear over most of it.
 - **The lists of triangles on the GPU.**
-- **A picture on each side of the border** (a painting in light, one in shade) in place of plain stops.
+- **A picture on each side of the border** (a painting in light, one in shade), as two optional uses of a paint. Until then it is two draws, the second under the first's light as its mask.
