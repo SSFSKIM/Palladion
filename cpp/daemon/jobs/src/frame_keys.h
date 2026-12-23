@@ -58,7 +58,8 @@ std::optional<PackageFacts> facts_of(const ir::Hash& package);  // one of the la
 // gradient or a picture, which only the frame loop draws"; "" where there is none. It chooses the renderer where nobody named
 // one and refuses nothing: it asks no frame, and the present renderer still draws the frames that show no such thing. What the
 // loop alone learns to draw (a lamp) is added here, and so is what the present renderer would leave out without a word (a
-// shadow, once the loop draws them: Tier 1 never reads who casts one).
+// shadow, once the loop draws them: Tier 1 never reads who casts one). What the loop refuses of such a package is handed on
+// to the present renderer today, which is right only while that one refuses it too: a shadow has to stop there.
 std::string loop_only(const schema::ScenePackage&);
 
 struct PlannedFrames {

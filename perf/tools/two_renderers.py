@@ -7,8 +7,9 @@ of a channel and where, pixels in a million over 2 and over 8 codes, the PSNR, a
 the materializer reads (perceptual.py: a paid clip whose input has a tile under 40 dB is stale). The pictures of the frames
 that differ by more than 8 codes stay in the directory. Untimed. `--exact N` then says which renderer is right: it takes
 the N scenes with the largest differences, draws the worst frame of each four times as wide and high by both, averages that
-down as the exact picture (both agree to about 3 codes) and gives each renderer's error to it, over the frame and where the
-two differ by more than 8 codes. It builds nothing but the packages: palladiond and
+down as the exact picture and gives each renderer's error to it, over the frame and where the two differ by more than 8 codes.
+It says how far the two large pictures are apart, which is what "exact" is good for. Frames with 3D in them have none: their
+samples are averaged as light, and a picture's codes are not. It builds nothing but the packages: palladiond and
 palladion must be there."""
 import argparse
 import json
@@ -87,13 +88,18 @@ def apart(a, b):
 def exact(row, out, env):
     kind, name = row["scene"].split("/")
     stem, i, scale = f"{kind}-{name}", row["frame"], 4
+    head = f"exact  {row['scene']} {row['preset']} frame {i}"
+    if row["3d"]:
+        return print(f"{head}: has 3D in it, not judged", flush=True)
     drawn = {r: pixels(out/f"{stem}-{row['preset']}-{i}-{r}.png")[..., :3].astype(float) for r in ("present", "loop")}
     h, w = drawn["loop"].shape[:2]
     large = []
     for r in drawn:
         png = out/"large.png"
-        subprocess.run([CLI, "frame", out/f"{stem}.pldn", "--preset", row["preset"], "--size", f"{w*scale}x{h*scale}", "--frame", str(i),
-                        "--png", png, "--no-cache"], env=dict(env, PALLADION_FRAME_PATH=r), capture_output=True, check=True)
+        done = subprocess.run([CLI, "frame", out/f"{stem}.pldn", "--preset", row["preset"], "--size", f"{w*scale}x{h*scale}", "--frame", str(i),
+                               "--png", png, "--no-cache"], env=dict(env, PALLADION_FRAME_PATH=r), capture_output=True, text=True)
+        if done.returncode:
+            return print(f"{head}: {r} refuses it at {w*scale}x{h*scale}: {done.stderr.strip()[-300:]}", flush=True)
         large.append(pixels(png)[..., :3].astype(float).reshape(h, scale, w, scale, 3).mean(axis=(1, 3)))
         png.unlink()
     true = (large[0]+large[1])/2
@@ -102,7 +108,8 @@ def exact(row, out, env):
     for r, a in drawn.items():
         e = np.abs(a-true)
         said.append(f"{r} {math.sqrt((e**2).mean()):.3f} rms, {e.max(axis=2)[far].mean():.1f} there and {e.max(axis=2)[far].max():.1f} at most")
-    print(f"exact  {row['scene']} {row['preset']} frame {i}, {int(far.sum())} pixels apart by over 8: {'; '.join(said)}", flush=True)
+    print(f"{head}, {int(far.sum())} pixels apart by over 8 and the large pictures by {np.abs(large[0]-large[1]).max(axis=2)[far].max():.1f}: "
+          f"{'; '.join(said)}", flush=True)
 
 
 def main():
@@ -140,12 +147,13 @@ def main():
                                 print(scene, preset, i, renderer, "REFUSED", r.stderr.strip()[-300:], flush=True)
                                 break
                         else:
-                            row = dict(scene=scene, preset=preset, frame=i, **apart(*map(pixels, pngs)))
+                            row = {"scene": scene, "preset": preset, "frame": i, "3d": json.loads(r.stdout)["tier1"], **apart(*map(pixels, pngs))}
                             rows.append(row)
                             print(json.dumps(row), flush=True)
                             if row["max"] <= 8:
                                 for png in pngs:
                                     png.unlink()
+            (out/"rows.json").write_text(json.dumps(rows))
             worst = {}
             for r in rows:
                 if r["max"] > 8 and r["max"] > worst.get(r["scene"], r | {"max": 0})["max"]:
@@ -155,7 +163,6 @@ def main():
         finally:
             for renderer in ("present", "loop"):  # a daemon each
                 subprocess.run([CLI, "daemon", "stop"], env=dict(env, PALLADION_FRAME_PATH=renderer), capture_output=True)
-    (out/"rows.json").write_text(json.dumps(rows))
     print(f"{len(rows)} pairs, {refused} refused, {time.monotonic()-began:.0f} s; tiles under 40 dB in {sum(r['tile'] < 40 for r in rows)} of them")
     for key, pick in dict(max=max, over8=max, psnr=min, tile=min).items() if rows else ():
         r = pick(rows, key=lambda r: r[key])
