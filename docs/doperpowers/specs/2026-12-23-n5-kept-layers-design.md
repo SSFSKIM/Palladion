@@ -10,7 +10,7 @@ It also fits `C4`'s camera, where a layer is a picture of its own whose place al
 
 ## What was measured
 
-`1-landscape` cut into 14 layers that pan at their own rates or are zoomed into, 1080p unless said. Tools: `pld-n5-layers` (CPU, both ways, every filter), `pld-n5-layers-gpu` (the kernel), on `c12/n5-kept-layers`.
+`1-landscape` cut into 14 layers that pan at their own rates or are zoomed into, 1080p unless said. The trial's two tools, `pld-n5-layers` (CPU, both ways, every filter) and `pld-n5-layers-gpu` (the kernel), are in the history of `c12/n5-kept-layers`, last at 7d9338e87.
 
 **Time on an NVIDIA L4**, a whole frame:
 

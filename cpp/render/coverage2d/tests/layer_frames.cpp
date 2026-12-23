@@ -59,7 +59,7 @@ int main(int argc, char** argv) try {
     throw std::runtime_error("a resource that no layer has");
   };
   const char* const figure = std::getenv("PLD_N5_FIGURE");
-  // As the trial's (layers_trial.cpp): the nearer the faster, the last 0.12 of the width a second.
+  // The nearer the faster, the last 0.12 of the width a second.
   const auto describe = [&](int f) {
     std::vector<scene::Draw2> draws;
     std::vector<scene::DrawGroup> groups;
