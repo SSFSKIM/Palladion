@@ -17,6 +17,7 @@
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/node.h"
 #include "palladion/render/view3d/raster_outputs.h"
+#include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/math_identity.h"
 
@@ -57,6 +58,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
     regions::register_composite(r, parts.reads);
     if (cls != gpu::DeviceClass::AppleTile) regions::register_composite_views(r, parts.reads);
   }
+  if (parts.two_views) view3d::register_shutter(r, 64, parts.under);
   register_overlay(r, parts.overlay);
   if (parts.outputs) {
     parts.outputs(r);
