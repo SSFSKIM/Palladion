@@ -1,0 +1,101 @@
+// Frames of kept layers (layer_view.h) for the executors' tests: contents of paint_scenes.h's draws, that slide, turn,
+// mirror and scale, over and under one another and draws of the frame's own, in groups, beside one that no layer can hold.
+#pragma once
+#include "paint_scenes.h"
+
+namespace palladion::render::coverage2d::testing {
+
+class KeptScenes {
+ public:
+  explicit KeptScenes(uint32_t seed) : rng_(seed), paints_(seed ^ 0x9e37) {}
+
+  using Content = std::shared_ptr<const scene::PictureContent>;
+  // `half`: how far its draws lie from its middle, about. `ground`: one that shows everywhere within that is first.
+  Content content(float half, int draws, bool ground, bool folds) {
+    std::vector<scene::Draw2> all;
+    if (ground) {
+      scene::Draw2 d;
+      d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-half, -half}, {half, -half}, {half, half}, {-half, half}}));
+      d.transform = {1, 0, 0, 1, 0, 0};
+      d.color = {float(unit()), float(unit()), float(unit()), 1}, d.opacity = 1;
+      if (pick(2)) {
+        scene::Gradient g;
+        g.stops = scene::make_stop_list({{0, {.1f, .2f, .5f, 1}}, {1, {1, .7f, .3f, 1}}}, schema::Interpolation::OkLab, false);
+        g.from = {0, half}, g.to = {.3f * half, -half};
+        d.paint = scene::PaintKind::Linear, d.color = {0, 0, 0, 1}, d.gradient = std::make_shared<scene::Gradient>(std::move(g));
+      }
+      all.push_back(d);
+    }
+    for (int i = 0; i < draws; ++i) all.push_back(paints_.draw(half * .6f, false));
+    std::vector<scene::DrawGroup> groups;
+    if (folds && all.size() > 1) groups.push_back({.first = 0, .last = uint32_t(all.size()), .opacity = .7f});
+    return scene::make_picture_content(std::move(all), std::move(groups));
+  }
+  // `m` takes its space to the frame's, y up, a pixel a unit; it rests at `rest`.
+  static scene::Draw2 layer(const Content& c, const scene::Affine2d& m, float rest, uint32_t entity, float alpha = 1, bool kept = true) {
+    scene::Draw2 d;
+    d.geometry = scene::GeometryRef::whole();
+    d.transform = {1, 0, 0, 1, 0, 0};
+    d.opacity = 1, d.entity = entity;
+    scene::paint_with(d, scene::make_soft_picture(c, {0, 0}, schema::Interpolation::Encoded, false), m, std::nullopt, alpha, false, kept ? rest : 0);
+    return d;
+  }
+  static scene::Affine2d even(double scale, double turn, bool mirrored, double x, double y) {
+    const double c = scale * std::cos(turn), s = scale * std::sin(turn);
+    return mirrored ? scene::Affine2d{c, s, s, -c, x, y} : scene::Affine2d{c, s, -s, c, x, y};
+  }
+  static std::shared_ptr<const scene::FrameDescription> frame(std::vector<scene::Draw2> draws, int width, int height, std::vector<scene::DrawGroup> groups = {}) {
+    scene::DescriptionBuilder db;
+    scene::View view;
+    view.background = {.1f, .3f, .2f};
+    view.frame_size = {float(width), float(height)};
+    db.view(view);
+    db.overlay_step(std::move(draws), std::nullopt, std::nullopt, std::move(groups));
+    return db.finish();
+  }
+
+  PaintScene scene(std::string name, int width, int height, int layers, bool mixed) {
+    std::vector<scene::Draw2> all;
+    const float half = .5f * float(std::max(width, height));
+    std::vector<Content> made;
+    uint32_t entity = 100;
+    for (int i = 0; i < layers; ++i) {
+      const bool ground = i == 0 || !pick(5);
+      const auto& c = made.empty() || pick(4) ? made.emplace_back(content(half * (ground ? 1.4f : .3f + .6f * float(unit())), 1 + int(pick(4)), ground, !pick(3))) : made[pick(uint32_t(made.size()))];
+      const double scale = std::exp2(signed_(1.5)), turn = !pick(3) ? signed_(3) : !pick(3) ? std::numbers::pi / 2 : 0;
+      all.push_back(layer(c, even(scale, turn, !pick(4), signed_(half), signed_(half)), float(scale * std::exp2(signed_(1))), ++entity, pick(3) ? 1 : float(unit())));
+      if (mixed && pick(2)) all.push_back(paints_.draw(half * .5f, false));
+    }
+    if (mixed) all.push_back(layer(made[0], {.5, 0, .3, .7, 0, 0}, 1, ++entity));  // sheared, so drawn on the frame's own pixels
+    std::vector<scene::DrawGroup> groups;
+    if (mixed && !pick(2)) groups.push_back({.first = 1, .last = uint32_t(all.size()), .opacity = .8f});
+    return {std::move(name), frame(std::move(all), width, height, std::move(groups)), width, height};
+  }
+
+  static std::vector<PaintScene> all() {
+    std::vector<PaintScene> out;
+    for (uint32_t i = 0; i < 24; ++i)
+      out.push_back(KeptScenes(i + 1).scene("kept " + std::to_string(i), 90 + 11 * int(i), 70 + 5 * int(i), i % 6 == 5 ? 20 : 1 + int(i % 5), i % 2));
+    // So wide that the frame looks at the corner where four of its parts meet; and on a frame of many tiles.
+    KeptScenes wide(77);
+    const auto c = wide.content(2100, 9, true, false);
+    out.push_back({"kept, four parts", frame({layer(c, even(1, 0, false, 10.3, -7.8), 1, 1), layer(c, even(1, .02, true, 30, 5), 1, 2, .5f)}, 320, 200), 320, 200});
+    // A hundred of them on one another, half of what they show of nothing.
+    KeptScenes many(78);
+    std::vector<scene::Draw2> all;
+    std::vector<Content> made;
+    for (int i = 0; i < 7; ++i) made.push_back(many.content(40, 2, false, i % 2));
+    for (uint32_t i = 0; i < 100; ++i) all.push_back(layer(made[i % 7], even(.8 + .004 * i, 0, false, many.signed_(60), many.signed_(40)), 1, i + 1, .7f));
+    out.push_back({"kept, a hundred", frame(std::move(all), 160, 100), 160, 100});
+    return out;
+  }
+
+ private:
+  uint32_t pick(uint32_t n) { return rng_() % n; }
+  double unit() { return double(rng_() >> 8) * 0x1p-24; }
+  double signed_(double k) { return k * (2 * unit() - 1); }
+  std::mt19937 rng_;
+  PaintScenes paints_;
+};
+
+}  // namespace palladion::render::coverage2d::testing

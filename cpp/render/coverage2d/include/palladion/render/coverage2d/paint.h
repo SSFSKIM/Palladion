@@ -1,5 +1,6 @@
 // What a draw paints a pixel with, and how that meets what lies below: the scalar definition, which the kernels repeat
-// in coverage2d_paint.slang. Integers only, so that every executor has the same bits.
+// in coverage2d_paint.slang. Coverage and blends are integers; a gradient and a picture are read in binary32 by single
+// operations that every device rounds alike, in one order. So every executor has the same bits.
 //
 //  * A draw has one colour at a pixel, taken at its centre and scaled by the opacity. A gradient's is its list's, straight
 //    between two entries. Where the pixel, seen along the gradient, meets a hard stop (or any entry, for a gradient
@@ -30,17 +31,21 @@ struct ColourList {
   std::vector<uint32_t> words;
   ir::Hash stops;
   schema::Spread spread;
-  bool opaque = false;
+  bool opaque = false, hard = false;  // has it a hard stop?
+  bool plain = false;                 // every cell holds its colours
+  uint32_t bits = 0;                  // PAINT_BITS
+  float fine = 0;                     // with a reach past this a pixel needs the mean at every corner, else at hard stops alone
+  C4 first, last, mean;               // before the first stop, after the last, and over the whole period
   uint32_t entries() const { return words[LIST_ENTRIES]; }
-  C4 end(bool last) const;  // before the first stop or after the last
-  C4 mean() const;
 };
 // The straight pieces keep within a quarter of a code of 1023 of the colours between two stops. Kept for the lists used
 // last, so a list that holds still is made once. Any thread.
 std::shared_ptr<const ColourList> colour_list(const scene::StopList& stops, schema::Spread spread);
 
 struct PlacedGradient {
-  std::array<uint32_t, PLACE_WORDS> place{};
+  std::array<float, 3> form{};              // T
+  float reach = 0;                          // PLACE_REACH
+  std::array<uint32_t, PLACE_WORDS> place{};  // a radial one's
   std::shared_ptr<const ColourList> list;
 };
 
@@ -56,20 +61,26 @@ struct Cells {
     return (colour ? channel : x) & 1 ? w >> 16 : w & 0xffffu;
   }
 };
+struct ImageCopy;  // image.h
+struct LayerView;  // layer_read.h
 struct PlacedPicture {
-  std::array<uint32_t, PICTURE_WORDS> place{};  // the words of the table in it are the table's to fill
+  std::array<uint32_t, IMAGE_WORDS> place{};    // PICTURE_WORDS of them, or an image's; the words of the table in it are the table's to fill
   std::shared_ptr<const Cells> kept, narrow;    // either may be missing
+  std::shared_ptr<const Cells> points;          // the narrow one's alphas at the four positions, with PICTURE_POINTS
+  std::array<std::shared_ptr<const ImageCopy>, 2> copies;  // of an image, whose place it then is
+  std::shared_ptr<const LayerView> layer;       // it is a kept one, and none of the above
   std::array<int, 4> reach{};                   // the pixels it can show in: from, up to
 };
 
 struct Paint {
-  std::array<float, 4> color{};  // solid: premultiplied, encoded. A gradient: its opacity in [3]
+  std::array<float, 4> color{};  // solid: premultiplied, encoded. A gradient: its opacity in [3]. A picture: its tint
   uint32_t entity = 0;
   uint32_t what = PAINT_SOLID;   // PAINT_WHAT's word
-  uint32_t gradient = 0;         // of Paints::gradients, or of its pictures
+  uint32_t gradient = 0;         // of Paints::gradients, or of its pictures, images among them
 
   uint32_t kind() const { return what & 15u; }
   uint32_t blend() const { return PAINT_BLEND(what); }
+  bool pictured() const { return kind() >= PAINT_PICTURE; }
   bool plain() const { return !(what & 255u); }  // solid and normal
   bool opaque() const { return plain() ? color[3] == 1 : (what & PAINT_OPAQUE) != 0; }
 };
@@ -108,21 +119,24 @@ C4 colour_at(const Paint& paint, const Paints& of, int x, int y);
 inline C4 colour_at(const Paint& paint, std::span<const PlacedGradient> gradients, int x, int y) {
   return colour_at(paint, Paints({}, gradients), x, y);
 }
-// What a blurred picture holds at pixel (x, y), encoded and premultiplied, before the draw's tint or opacity.
-C4 picture_at(const PlacedPicture& picture, int x, int y);
 
 // sRGB-encoded and linear light, premultiplied; what a colour has beyond its alpha is light added to it.
 C4 to_linear(const C4& encoded);
 C4 to_encoded(const C4& linear);
-std::span<const uint32_t> encode_table();
 C4 blend(uint32_t mode, const C4& below, const C4& colour);
 inline bool replaces(uint32_t mode, const C4& colour) { return mode == BLEND_NORMAL && colour[3] == 1u << 24; }
-// What it lets through of the 3D scene where it covers.
-float keep_of(const Paint& paint, const C4& colour);
+// What it lets through of the 3D scene where it covers, at the four positions of a pixel's samples.
+std::array<float, 4> keep_of(const Paint& paint, const Paints& of, const C4& colour, int x, int y);
 
-// What follows the `row_words` of a table's rows: each gradient's place and each list once.
+// What follows the `row_words` of a table's rows: each gradient's place, each list once, and each picture's place. The
+// pictures' own words, which can be megabytes, are named and not copied: they go last, from the word that `end_at` is told.
 struct PaintTable {
   std::vector<uint32_t> words;
+  std::vector<std::shared_ptr<const std::vector<uint32_t>>> pixels;  // each to four words
+  size_t pixel_words = 0;
+  std::vector<uint32_t> named;  // the words above that count from the first of the pixels
+  void end_at(std::span<uint32_t> own, size_t word) const;  // `own`: `words`, wherever they are now
+  void put_pixels(std::byte* to) const;
   std::vector<std::array<uint32_t, 2>> at;  // by gradient: its place, its list, from the table's start
   std::vector<uint32_t> pictures;           // by picture: its place
 };

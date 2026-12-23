@@ -101,7 +101,7 @@ SoftPaint make_soft_picture(std::shared_ptr<const PictureContent> content, std::
 }
 
 void paint_with(Draw2& d, const SoftPaint& paint, const Affine2d& place, const std::optional<Vec4>& tint, float alpha,
-                bool inverse) {
+                bool inverse, float kept) {
   if (paint.picture->alpha ? !tint && !paint.colour : tint.has_value())
     throw std::invalid_argument("a blurred picture made to be tinted, or not, and painted the other way");
   if (inverse && !tint) throw std::invalid_argument("the inverse of a blurred picture without a tint");
@@ -110,6 +110,7 @@ void paint_with(Draw2& d, const SoftPaint& paint, const Affine2d& place, const s
   u->place = place;
   u->tinted = paint.picture->alpha;
   u->inverse = inverse;
+  u->kept = kept;
   d.paint = PaintKind::Picture;
   if (tint) {
     d.color = {(*tint)[0], (*tint)[1], (*tint)[2], (*tint)[3] * alpha};

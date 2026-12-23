@@ -1,5 +1,6 @@
-// N5 G.2, a step with groups (coverage2d/groups.h): what its tiles' groups
-// leave, and the coverage of the tiles that keep some. bin_layout.h has the
+// N5 G.2, a step with groups or paints (coverage2d/groups.h): what its tiles'
+// groups leave, and the coverage of the tiles that keep some, or show a draw
+// that isn't a solid of normal blending. bin_layout.h has the
 // plan and every word; the rules are Fold's (src/fold.cpp) and
 // `grouped_coverage`'s (src/cpu.cpp), whose lists and values these equal.
 //
@@ -7,6 +8,7 @@
 // knows a colour. Neither pass bounds a tile: a path's edges in one tile are
 // taken by themselves, by as many turns as they need.
 #define PAINTS 1
+#define FOLDS 1
 #include "coverage2d_fine_common.slang"
 #include "coverage2d_area.slang"
 
@@ -211,7 +213,7 @@ uint row_of(uint d, uint taken) { return taken == 0u ? d : gDraws[cU(C_GROUP_OF)
 void put_steps(uint tile, uint first, Folding f) {
   const uint word = at(R_TCNT,1u,tile,0u);
   uint n = 0u, now = 1u, levels = 1u, deep = 0u, edged = 0u, own = 0u;
-  bool held = false, sampled = false, graded_ = false;
+  bool held = false, sampled = false, graded_ = false, rare = false, layers = true;  // `held`: a level, a clip or a draw that P6 can't paint
   for (uint i=0u; i<f.steps; ++i) {
     const uint s = sStep[STEP(i)];
     if (s == G2_NONE) continue;
@@ -220,6 +222,7 @@ void put_steps(uint tile, uint first, Folding f) {
     sMore[STEP(n)] = more;
     ++n;
     held = held || kind != S_DRAW || (more&0xffffu) != 0u;
+    layers = layers && kind == S_DRAW && (more&0xffffu) == 0u && (sWhat[ENT(k)]&E_EDGED) == 0u;
     if (kind == S_BEGIN) sMaskAt[OPEN(deep++)] = now;
     if (kind == S_BEGIN || kind == S_MASK) ++now;
     if (kind == S_END) now = sMaskAt[OPEN(--deep)];
@@ -230,6 +233,9 @@ void put_steps(uint tile, uint first, Folding f) {
     const uint flags = gDraws[G2_DRAW_WORDS*row_of(sDraw[ENT(k)],more>>16)+10u];
     sampled = sampled || !linear(PAINT_BLEND(flags>>8));
     graded_ = graded_ || (flags&G2_GRADIENT) != 0u;
+    rare = rare || ((flags>>8)&PAINT_RARE) != 0u;
+    held = held || (flags&G2_PAINTED) != 0u;
+    layers = layers && ((flags>>8)&255u) == PAINT_LAYER;  // and of normal blending
     if ((sWhat[ENT(k)]&E_EDGED) != 0u) ++own;
     if ((sWhat[ENT(k)]&E_EDGED) != 0u || (more&0xffffu) != 0u) ++edged;
     for (uint c = more&0xffffu; c != 0u && (clip_of(c)&C_USED) == 0u; c = (clip_of(c)>>10)&1023u) sClip[ENT(c-1u)] |= C_USED;
@@ -240,7 +246,7 @@ void put_steps(uint tile, uint first, Folding f) {
       gWork[e] = row_of(sDraw[ENT(k)],sMore[STEP(i)]>>16);
       gWork[e+1u] = sWhat[ENT(k)]&E_PATH_TILE;
     }
-    gWork[word] = n|G2_ORDERED|(own == 0u && !graded_ && n <= G2_MAX_FLAT ? G2_FLAT : 0u);
+    gWork[word] = n|G2_ORDERED|(own == 0u && n <= G2_MAX_FLAT ? G2_FLAT : 0u);
     return;
   }
   uint clips = 0u;
@@ -250,7 +256,7 @@ void put_steps(uint tile, uint first, Folding f) {
   const bool fits = take(B_STEP_WORDS,n+2u*(edged+clips),steps) && take(B_COVERS,own+clips,covers) && take(B_HELD,1u,slot);
   if (!fits) return;
   const bool value = edged == 0u && !graded_;
-  const uint kind = levels == 1u ? 0u : levels == 2u ? 1u : 2u;
+  const uint kind = layers ? 3u : rare || levels > 2u ? 2u : levels-1u;
   const uint h = at(R_HELD,G2_HELD_WORDS,slot,0u), to = regOff(R_STEPS)+steps, list = at(R_COVERS,G2_COVER_WORDS,covers,0u);
   gWork[h] = tile;
   gWork[h+1u] = steps;
@@ -316,7 +322,7 @@ void foldTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
     const uint d = sKeys[i], flags = gDraws[d*G2_DRAW_WORDS+10u], pt = gWork[at(R_ENT,G2_ENT_WORDS,first+i,1u)];
     uint rank = 0u;
     for (uint j=0u; j<n; ++j) rank += sKeys[j] < d ? 1u : 0u;
-    if ((flags&G2_GROUPED) != 0u) sSome = 1u;
+    if ((flags&(G2_GROUPED|G2_PAINTED)) != 0u) sSome = 1u;
     const uint mode = PAINT_BLEND(flags>>8);
     sDraw[rank] = d;
     sWhat[rank] = pt|(gWork[at(R_PT,G2_PT_WORDS,pt,0u)] != 0u ? E_EDGED : 0u)|((flags&2u) != 0u ? E_OPAQUE : 0u)
@@ -698,9 +704,9 @@ void layTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
   }
   [unroll] for (uint k=0u; k<2u; ++k) {
     if (k == 1u && any_ == 0u) break;
-    const uint list = kind+k*V_KINDS;
+    const uint list = kind == 3u ? V_LAYERS : kind+k*V_KINDS;
     uint slot;
-    InterlockedAdd(g.cover[3u*list],1u,slot);
+    InterlockedAdd(g.cover[3u*(kind == 3u ? V_LAYERS_ARGS : list)],1u,slot);
     const uint w = cover_at(V_LISTS)+2u*(list*nt+slot);
     g.cover[w] = tile;
     g.cover[w+1u] = sHead;

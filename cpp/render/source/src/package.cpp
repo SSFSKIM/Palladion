@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <iterator>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -11,7 +12,9 @@
 #include "palladion/graph/key.h"
 #include "palladion/graph/preset.h"
 #include "palladion/render/coverage2d/frame_data.h"
+#include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/coverage2d/node.h"
+#include "palladion/render/coverage2d/soft.h"
 #include "palladion/render/exprnodes/frame_data.h"
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/view3d/shutter.h"
@@ -57,7 +60,8 @@ std::shared_ptr<const scene::FrameDescription> SceneWorkers::describe(std::int64
 }
 
 OverlayStores OverlayStores::make() {
-  return {std::make_shared<coverage2d::OutlineStore>(), std::make_shared<coverage2d::bin::PathStore>()};
+  return {std::make_shared<coverage2d::OutlineStore>(), std::make_shared<coverage2d::bin::PathStore>(),
+          std::make_shared<coverage2d::SoftStore>(), std::make_shared<coverage2d::LayerStore>()};
 }
 
 // A frame before the scene or past its end is refused by name when it is described, so it joins no other.
@@ -88,7 +92,10 @@ PackageSource::PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<
   if (preset_->group("engine.overlay2d") == coverage2d::kGroup) {
     outlines_ = kept.outlines ? std::move(kept.outlines) : std::make_shared<coverage2d::OutlineStore>();
     paths_ = kept.paths ? std::move(kept.paths) : std::make_shared<coverage2d::bin::PathStore>();
+    soft_ = kept.soft ? std::move(kept.soft) : std::make_shared<coverage2d::SoftStore>();
     reuse_ = std::make_shared<coverage2d::CpuReuse>();
+    if (preset_->group(coverage2d::kLayerKind) == coverage2d::kGroup)
+      layers_ = kept.layers ? std::move(kept.layers) : std::make_shared<coverage2d::LayerStore>();
   }
   if (!keys.empty() && keys.size() != frames.size()) throw std::invalid_argument("package source: one key for each frame");
   const std::int64_t duration = workers_->scene->duration();
@@ -140,7 +147,17 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
   }
   auto roots = roots_;
   roots.two_views = roots.two_views && view3d::shutter_draws(*description, settings.output_width, settings.output_height);
-  auto built = graph::build_today(*description, *registry_, roots);
+  regions::ResourceFn resources = resources_of(workers_->scene);
+  std::shared_ptr<const std::vector<coverage2d::StepLayers>> layers;  // null: no step reads any
+  std::vector<std::vector<graph::Params>> read;
+  try {
+    if (layers_) layers = coverage2d::frame_layers(*description, int(settings.output_width), int(settings.output_height), resources, layers_->cells());
+    if (layers)
+      for (const auto& step : *layers) std::ranges::transform(step.names, std::back_inserter(read.emplace_back()), coverage2d::layer_params);
+  } catch (const std::exception& e) {
+    return refuse(std::string("frame preparation failed: ") + e.what());
+  }
+  auto built = graph::build_today(*description, *registry_, roots, read);
   if (!built.graph) {
     std::string why = "graph construction failed";
     for (const auto& error : built.errors) why += "\n" + error.to_string();
@@ -150,7 +167,6 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
   result->fault = !shaped.plan;  // every refusal of the lowering is a defect (graph/plan.h, Lowered)
   if (!shaped.plan) return refuse("graph lowering failed: " + shaped.error);
 
-  regions::ResourceFn resources = resources_of(workers_->scene);
   regions::Producers data;
   const auto& nodes = built.graph->nodes();
   const bool in_3d = std::ranges::any_of(
@@ -162,10 +178,11 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
       // (N5's may still have the input of its front passes laid out, which says which member would draw it).
       if (node.kind->id == "engine.overlay2d" && !data.overlay && !data.coverage) {
         if (outlines_)
-          data.coverage = coverage2d::FrameData::make(description, outlines_, reuse_, paths_, light);
+          data.coverage = coverage2d::FrameData::make(description, outlines_, reuse_, paths_, light, soft_, layers);
         else
           data.overlay = overlay2d::FrameData::make(*description);
       }
+      if (node.kind->id == coverage2d::kLayerKind && !data.layers) data.layers = coverage2d::LayerData::make(coverage2d::contents_of(*layers), layers_, paths_, soft_);
       if (node.kind->id == graph::kExprSurface && !data.expressions)
         data.expressions = exprnodes::FrameData::make(*description, workers_->formulas);
       if (view3d::reads_view(node.kind->id) && !data.view)

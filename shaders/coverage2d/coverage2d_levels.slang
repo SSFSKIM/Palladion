@@ -36,13 +36,16 @@ Points nobody() {
     return p;
 }
 
+// Where a kept layer shows nothing it is not picked either.
+bool unseen(Row row, Drawn d) { return (row.what() & 15u) == PAINT_LAYER && d.color.w == 0u; }
+
 struct Simple {
     uint4 color;
     Points at;
     bool mask;
 };
 
-void levelsTile<let N : uint>(uint3 group, uint lane) {
+void levelsTile<let N : uint, let RARE : bool>(uint3 group, uint lane) {
     const bool value = g.one != 0u;
     const uint slot = value ? 256u * group.x + lane : slotOf(group), q = value ? 0u : lane;
     if (slot >= (value ? g.tiles[g.one] : g.count)) return;
@@ -95,7 +98,8 @@ void levelsTile<let N : uint>(uint3 group, uint lane) {
                 const uint hit = w.next(entry);
                 if (hit == 0u) continue;
                 let row = rowOf(entry);
-                const Drawn d = drawnAt(row, p);
+                const Drawn d = drawnAt<RARE>(row, p);
+                if (RARE && unseen(row, d)) continue;
                 uint cover = 65536u, bits = 15u;
                 if (hit != 1u) {
                     const uint v = w.record[hit];
@@ -130,7 +134,7 @@ struct Complex {
     bool mask;
 };
 
-void levelsComplexTile<let N : uint>(uint3 group, uint lane) {
+void levelsComplexTile<let N : uint, let RARE : bool>(uint3 group, uint lane) {
     const uint slot = slotOf(group);
     if (slot >= g.count) return;
     let pair = g.tiles + g.list + 2u * (g.begin + slot);
@@ -185,7 +189,7 @@ void levelsComplexTile<let N : uint>(uint3 group, uint lane) {
                     [ForceUnroll] for (uint f = 0u; f < kFragments; ++f) {
                         const uint seen = readMask(top.f.color[f], e.luminance);
                         m[f] = seen == kOne ? uint2(0u) : top.f.mask[f];
-                        d[f] = Drawn(uint4(seen), 1.0f, BLEND_SCALE);
+                        d[f] = Drawn(uint4(seen), float4(1.0f), BLEND_SCALE);
                         const uint bits = pointBits(top.f.mask[f]);
                         if (e.luminance) let = select(bool4((bits & 1u) != 0u, (bits & 2u) != 0u, (bits & 4u) != 0u, (bits & 8u) != 0u),
                                                       float4(float(seen) * asfloat(0x33800000u)), let);
@@ -197,7 +201,8 @@ void levelsComplexTile<let N : uint>(uint3 group, uint lane) {
                 const uint hit = w.next(entry);
                 if (hit == 0u) continue;
                 let row = rowOf(entry);
-                d[5] = drawnAt(row, p);
+                d[5] = drawnAt<RARE>(row, p);
+                if (RARE && unseen(row, d[5])) continue;
                 m[5] = uint2(0xFFFFFFFFu);
                 if (hit != 1u) {
                     m[5] = uint2(w.record[hit], w.record[hit + 1u]);
@@ -212,7 +217,7 @@ void levelsComplexTile<let N : uint>(uint3 group, uint lane) {
                     [ForceUnroll] for (uint f = 0u; f < kFragments; ++f) {
                         const uint4 c = mulFixed4(top.f.color[f], e.fixed);
                         m[f] = any(c != 0u) ? top.f.mask[f] : uint2(0u);
-                        d[f] = Drawn(c, 1.0f, e.blend);
+                        d[f] = Drawn(c, float4(1.0f), e.blend);
                     }
                     top = below[--depth];
                 }
@@ -231,11 +236,49 @@ void levelsComplexTile<let N : uint>(uint3 group, uint lane) {
 #endif
 }
 
-#define COVERAGE2D_LEVELS(NAME, THREADS, BODY, N)   \
+#define COVERAGE2D_LEVELS(NAME, THREADS, BODY, N, RARE)   \
     [shader("compute")] [numthreads(THREADS, 1, 1)] \
-    void NAME(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) { BODY<N>(group, lane); }
+    void NAME(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) { BODY<N, RARE>(group, lane); }
 
-COVERAGE2D_LEVELS(coverage_few, 256, levelsTile, 1u)
-COVERAGE2D_LEVELS(coverage_few_complex, 32, levelsComplexTile, 1u)
-COVERAGE2D_LEVELS(coverage_many, 256, levelsTile, kMostBelow)
-COVERAGE2D_LEVELS(coverage_many_complex, 32, levelsComplexTile, kMostBelow)
+COVERAGE2D_LEVELS(coverage_few, 256, levelsTile, 1u, false)
+COVERAGE2D_LEVELS(coverage_few_complex, 32, levelsComplexTile, 1u, false)
+COVERAGE2D_LEVELS(coverage_many, 256, levelsTile, kMostBelow, true)
+COVERAGE2D_LEVELS(coverage_many_complex, 32, levelsComplexTile, kMostBelow, true)
+
+// Tiles that show kept layers alone, all of them whole and blended normally: from the front, and no further than the
+// first that lets nothing through.
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void coverage_layers(uint3 group : SV_GroupID, uint q : SV_GroupIndex) {
+    const uint slot = slotOf(group);
+    if (slot >= g.count) return;
+    let pair = g.tiles + g.list + 2u * (g.begin + slot);
+    const uint tile = pair[0];
+    const uint2 p = pixelOf(tile, q);
+    if (!kCheck && !inside(p)) return;
+    uint* record = g.words + pair[1];
+    float3 color = float3(0.0f);
+    float left = 1.0f;
+    uint entity = kNobody, read = 0u;
+    for (uint j = record[0]; j != 0u && left > 0.0f; ++read) {
+        const Row row = rowOf(record[2u + --j]);
+        const float4 v = layerShown(g.paints, g.products, row, p);
+        if (v.w == 0.0f) continue;
+        if (entity == kNobody) entity = row.entity();
+        color += left * v.xyz;
+        left *= 1.0f - v.w;
+    }
+    if (based() && left > 0.0f) {
+        color += left * (float3(baseColor().xyz) * asfloat(0x33800000u));
+        left = 0.0f;
+    }
+#ifdef COVERAGE2D_FOUND
+    foundStart(q);
+    foundAdd(record[0], 0u, 0u, 0u);
+    foundEnd(q, tile, 0u);
+    if (q < 4u) g.found[8u * tile + 4u + q] = 0u;
+    if (!inside(p)) return;
+#endif
+    const float alpha = 1.0f - left;
+    store<true>(tile, q, p, packY5(fixed4Of(float4(clamp(color, float3(0.0f), float3(1.0f)), alpha)), float4(left)), entity == kNobody ? 0u : entity, opaqueTile(record));
+}

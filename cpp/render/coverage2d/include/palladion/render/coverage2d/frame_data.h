@@ -49,13 +49,17 @@ enum class LightSteps : uint8_t { Cpu, Gpu };
 
 class FrameData {
  public:
-  // Any store may be missing: strokes are then expanded, tiles drawn or
-  // paths laid out afresh, to the same bytes.
+  // Any store may be missing: strokes are then expanded, tiles drawn, paths
+  // laid out or blurred pictures made afresh, to the same bytes. `layers`: by
+  // step of the description, those that its nodes name (step_layers); without
+  // them kept pictures are drawn on the frame's own pixels.
   static std::shared_ptr<const FrameData> make(std::shared_ptr<const scene::FrameDescription> frame,
                                                std::shared_ptr<OutlineStore> outlines = nullptr,
                                                std::shared_ptr<CpuReuse> reuse = nullptr,
                                                std::shared_ptr<bin::PathStore> paths = nullptr,
-                                               LightSteps light = LightSteps::Cpu);
+                                               LightSteps light = LightSteps::Cpu,
+                                               std::shared_ptr<SoftStore> soft = nullptr,
+                                               std::shared_ptr<const std::vector<StepLayers>> layers = nullptr);
   ~FrameData();
 
   // Draws the step on the first call, with this worker's executor
@@ -88,6 +92,8 @@ class FrameData {
   std::shared_ptr<OutlineStore> outlines_;
   std::shared_ptr<CpuReuse> reuse_;
   std::shared_ptr<bin::PathStore> paths_;
+  std::shared_ptr<SoftStore> soft_;
+  std::shared_ptr<const std::vector<StepLayers>> layers_;
   LightSteps light_ = LightSteps::Cpu;
   mutable std::once_flag once_;
   mutable std::unique_ptr<const CpuFrame> drawn_;  // needs the context's extent

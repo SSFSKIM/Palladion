@@ -4,6 +4,8 @@
 #include <atomic>
 #include <stdexcept>
 
+#include "palladion/render/coverage2d/layer_view.h"
+#include "palladion/render/coverage2d/soft.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/regions/worker.h"
 #include "palladion/render/tier0/strips.h"
@@ -25,8 +27,11 @@ FrameData::~FrameData() = default;
 
 std::shared_ptr<const FrameData> FrameData::make(std::shared_ptr<const scene::FrameDescription> frame,
                                                  std::shared_ptr<OutlineStore> outlines, std::shared_ptr<CpuReuse> reuse,
-                                                 std::shared_ptr<bin::PathStore> paths, LightSteps light) {
+                                                 std::shared_ptr<bin::PathStore> paths, LightSteps light,
+                                                 std::shared_ptr<SoftStore> soft,
+                                                 std::shared_ptr<const std::vector<StepLayers>> layers) {
   if (!frame) throw std::invalid_argument("coverage2d: missing frame");
+  if (layers && layers->size() != frame->overlay.size()) throw std::invalid_argument("coverage2d: another frame's layers");
   std::shared_ptr<FrameData> out(new FrameData);
   for (uint32_t k = 0; k < frame->overlay.size(); ++k) {
     if (!frame->overlay[k] || out->slot(frame->overlay[k]->hash)) continue;
@@ -40,6 +45,8 @@ std::shared_ptr<const FrameData> FrameData::make(std::shared_ptr<const scene::Fr
   out->reuse_ = std::move(reuse);
   out->light_ = light;
   out->paths_ = std::move(paths);
+  out->layers_ = std::move(layers);
+  out->soft_ = soft ? std::move(soft) : std::make_shared<SoftStore>();
   return out;
 }
 
@@ -57,7 +64,7 @@ const StepData* FrameData::build(const ir::Hash& step, const regions::FrameConte
     try {
       std::call_once(once_, [&] {
         drawn_ = std::make_unique<const CpuFrame>(frame_, int(context.settings.output_width), int(context.settings.output_height),
-                                                  context.resources, tier0::kFlattenTolerance, Keys::Write, reuse_, outlines_);
+                                                  context.resources, tier0::kFlattenTolerance, Keys::Write, reuse_, outlines_, soft_.get(), layers_);
       });
       regions::WorkerLease lease;
       std::unique_ptr<CpuExecutor> own;
@@ -94,7 +101,7 @@ const FrontData* FrameData::front(const ir::Hash& step, const regions::FrameCont
     auto& u = s->front.upload;
     try {
       u = bin::build(*frame_, s->front.step, int(context.settings.output_width), int(context.settings.output_height),
-                     context.resources, tier0::kFlattenTolerance, paths_.get());
+                     context.resources, tier0::kFlattenTolerance, paths_.get(), true, soft_.get(), layers_ ? &(*layers_)[s->front.step] : nullptr);
     } catch (const std::exception& e) {
       u = {};
       u.refusal = *e.what() ? e.what() : "coverage2d: a step could not be laid out";

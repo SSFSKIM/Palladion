@@ -8,13 +8,14 @@
 // Count zero is solid. R_SEGT[first..first+count) is a multiset of directed
 // int4s (x0,y0,x1,y1) in absolute 2^-10 px units. The draw's word 0 is the
 // original composed index; flags bit 0 even/odd, bit 1 opaque, and from bit 8
-// the paint table's word of what it is (paint_layout.h). A gradient's four
-// colour words are its row's; what they name follows the draws. No P6 clears.
-// A step with groups has more passes between P5 and P6: see below, "Groups".
+// the paint table's word of what it is (paint_layout.h), whose rows follow the
+// draws. No P6 clears.
+// A step with groups or such paints has more passes between P5 and P6: see below, "Groups".
 #pragma once
 
 #define G2_DRAW_WORDS 16  // original, path, LastMap (8), flags, colour (4), entity
 #define G2_GRADIENT 0xf00u        // in its flags: not a solid
+#define G2_PAINTED 0xff00u        // not a solid of normal blending
 #define G2_GROUPED 4u             // it lies in a group
 #define G2_WHITE 8u               // a solid of opaque white
 #define G2_DX_WORDS 8     // tx0, ty0, bw, bh, verb base, path-tile base, row base, reserved
@@ -67,7 +68,7 @@
 #define R_ARGS 12   // the indirect dispatches of those two passes, xyz each
 #define R_COUNT 13
 #define C_PROMISE (C_REG + 2 * R_COUNT)
-#define C_BASE (C_PROMISE + B_COUNT)  // the colour the draws lie on, 2^-24; alpha 0: nothing
+#define C_BASE (C_PROMISE + B_COUNT)  // these where a step folds: the colour the draws lie on, 2^-24; alpha 0: nothing
 #define C_ROWS (C_BASE + 4)            // a paint's row of eight words, less its number: in such rows from the draws' start
 #define C_GROUP_OF (C_BASE + 5)        // word there: by draw, its innermost group and the first of its further paints
 #define C_GROUPS (C_BASE + 6)          // word there: the groups' records
@@ -75,15 +76,16 @@
 #define C_COVER (C_BASE + 8)           // words in the cover slot, where begin: V_*
 #define C_WORDS (C_COVER + V_COUNT)
 
-// Groups (groups.h). `foldTiles` folds each tile that has some. What is left
-// with neither a level nor a clip's edge stays P6's: its entries lie in paint
-// order, cut, and G2_ORDERED says so; one that took over a group names the row of
-// its further paint, which follow the draws' rows. Any other tile is HELD: its
-// folded list goes to R_STEPS, and three passes take over what the CPU does for
-// the records member. `coverDraws` takes the coverage of one path in one tile,
-// by itself, so that nothing about the tile bounds it. `layTiles` lays the
-// clips over it and writes the tile's record as record.h has it. The records
-// member's own kernels composite those.
+// Groups (groups.h), and paints. `foldTiles` folds each tile that has some. What
+// is left with no level, no clip's edge and only solid draws of normal blending
+// stays P6's: its entries lie in paint order, cut, and G2_ORDERED says so; one
+// that took over a group names the row of its further paint, which follow the
+// draws' rows. Any other tile is HELD: its folded list goes to R_STEPS, and
+// three passes take over what the CPU does for the records member. `coverDraws`
+// takes the coverage of one path in one tile, by itself, so that nothing about
+// the tile bounds it. `layTiles` lays the clips over it and writes the tile's
+// record as record.h has it. The records member's own kernels composite those:
+// they alone know paints.
 #define G2_ORDERED 0x40000000u    // in R_TCNT
 #define G2_HELD 0x20000000u
 #define G2_OPAQUE 0x10000000u     // held, and all of it opaque
@@ -94,7 +96,7 @@
 #define G2_HELD_WORDS 4   // tile, place in R_STEPS, steps | H_*, layers | clips << 16
 #define H_SAMPLED 0x80000000u
 #define H_VALUE 0x40000000u
-#define H_KIND(word) (((word) >> 28) & 3u)  // without levels, a few, many
+#define H_KIND(word) (((word) >> 28) & 3u)  // without levels, a few, many or with a rare paint, kept layers alone (streams.h)
 // In R_STEPS: the record's entries, then for each edged one its own cover and
 // its innermost clip, then for each clip its cover and the next one out. The
 // covers and clips are numbered in R_COVERS and here; G2_NONE is none.
@@ -112,12 +114,14 @@
 // The cover slot. First the composite's indirect dispatches: V_KINDS x 2
 // lists of held tiles {tile, record's first word}, those of the second half the
 // tiles with complex pixels; then the tiles of one value, 256 a group; and
-// these one a group.
+// these one a group; and those that show kept layers alone.
 #define V_KINDS 3
 #define V_VALUES (2 * V_KINDS)
-#define V_ARGS (V_VALUES + 2)
+#define V_LAYERS (V_VALUES + 1)       // the list of the tiles that show kept layers alone, and their dispatch
+#define V_LAYERS_ARGS (V_VALUES + 2)
+#define V_ARGS (V_VALUES + 3)
 #define V_FIRST 32      // where the lists begin; the values' count is the word before
-#define V_LISTS 0       // two words a tile, V_VALUES + 1 lists of as many as the frame has
+#define V_LISTS 0       // two words a tile, V_VALUES + 2 lists of as many as the frame has
 #define V_RAW 1         // by cover: G2_RAW_WORDS
 #define V_PIXELS 2      // of the covers, three words each: the area and its four points as in a record, the mask
 #define V_HEADS 3       // the records without their chunks

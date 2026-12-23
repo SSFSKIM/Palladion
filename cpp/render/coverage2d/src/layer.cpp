@@ -1,0 +1,172 @@
+#include "palladion/render/coverage2d/layer.h"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <bit>
+#include <cmath>
+#include <cstring>
+#include <map>
+#include <stdexcept>
+#include <utility>
+
+#include "node_parts.h"
+#include "palladion/render/tier0/strips.h"
+
+namespace palladion::render::coverage2d {
+
+graph::Params layer_params(const LayerName& n) {
+  using graph::Value;
+  return {Value::of(n.content), Value::f32(n.cells), Value::i32(n.x), Value::i32(n.y)};
+}
+LayerName layer_name(std::span<const graph::Value> p) {
+  if (p.size() != 4) throw std::invalid_argument("coverage2d: a layer's node has four parameters");
+  return {p[0].hash, p[1].f[0], p[2].i, p[3].i};
+}
+
+struct LayerStore::Impl {
+  using Name = std::array<uint32_t, 11>;
+  static Name of(const LayerName& n) {
+    Name out;
+    static_assert(sizeof n.content == 32);
+    std::memcpy(out.data(), &n.content, 32);
+    out[8] = std::bit_cast<uint32_t>(n.cells), out[9] = uint32_t(n.x), out[10] = uint32_t(n.y);
+    return out;
+  }
+  using Table = std::map<Name, std::shared_ptr<const LayerFacts>>;
+  void keep(const Name& name, std::shared_ptr<const LayerFacts> facts) {  // under the mutex
+    if (now.size() >= most) before = std::exchange(now, {});
+    now.insert_or_assign(name, std::move(facts));
+  }
+  std::mutex mutex;
+  size_t most;
+  Table now, before;
+  std::atomic<uint64_t> laid_out{0};
+  std::shared_ptr<LayerCells> cells = std::make_shared<LayerCells>();
+};
+LayerStore::LayerStore(size_t most) : impl_(std::make_unique<Impl>()) { impl_->most = std::max<size_t>(most / 2, 1); }
+LayerStore::~LayerStore() = default;
+uint64_t LayerStore::laid_out() const { return impl_->laid_out; }
+const std::shared_ptr<LayerCells>& LayerStore::cells() const { return impl_->cells; }
+
+std::shared_ptr<const LayerFacts> LayerStore::facts(const LayerName& name) const {
+  const auto key = Impl::of(name);
+  std::lock_guard lock(impl_->mutex);
+  if (const auto it = impl_->now.find(key); it != impl_->now.end()) return it->second;
+  const auto old = impl_->before.find(key);
+  if (old == impl_->before.end()) return nullptr;
+  auto facts = old->second;
+  impl_->keep(key, facts);
+  return facts;
+}
+void LayerStore::keep(const LayerName& name, std::shared_ptr<const LayerFacts> facts) {
+  ++impl_->laid_out;
+  std::lock_guard lock(impl_->mutex);
+  impl_->keep(Impl::of(name), std::move(facts));
+}
+
+struct LayerData::Slot {
+  LayerName name;
+  std::shared_ptr<const scene::PictureContent> content;
+  std::once_flag once;
+  bool ready = false;  // under the data's mutex
+  LayerInput input;
+};
+LayerData::LayerData() = default;
+LayerData::~LayerData() = default;
+
+std::shared_ptr<const LayerData> LayerData::make(std::vector<std::shared_ptr<const scene::PictureContent>> contents,
+                                                 std::shared_ptr<LayerStore> store, std::shared_ptr<bin::PathStore> paths,
+                                                 std::shared_ptr<SoftStore> soft) {
+  std::shared_ptr<LayerData> out(new LayerData);
+  out->contents_ = std::move(contents), out->paths_ = std::move(paths);
+  out->store_ = store ? std::move(store) : std::make_shared<LayerStore>();
+  out->soft_ = soft ? std::move(soft) : std::make_shared<SoftStore>();
+  return out;
+}
+
+std::shared_ptr<const LayerFacts> LayerData::facts(const LayerName& name, const CpuResources& resources) const {
+  if (auto have = store_->facts(name)) return have;
+  const LayerInput* in = build(name, resources);
+  return in ? in->facts : nullptr;
+}
+
+const LayerInput* LayerData::build(const LayerName& name, const CpuResources& resources) const {
+  Slot* s = nullptr;
+  {
+    std::lock_guard lock(mutex_);
+    for (const auto& have : slots_)
+      if (have->name == name) s = have.get();
+    if (!s) {
+      const auto it = std::ranges::find_if(contents_, [&](const auto& c) { return c->hash == name.content; });
+      if (it == contents_.end()) return nullptr;
+      s = slots_.emplace_back(std::make_unique<Slot>()).get();
+      s->name = name, s->content = *it;
+    }
+  }
+  std::call_once(s->once, [&] {
+    auto facts = std::make_shared<LayerFacts>();
+    bin::Upload& upload = s->input.upload;
+    try {
+      const auto box = store_->cells()->box(*s->content, resources);
+      const auto place = box ? layer_place(*box, name.cells, name.x, name.y) : std::nullopt;
+      if (!place) throw std::invalid_argument("coverage2d: a part of a layer that shows nothing");
+      const CellsJob job = layer_job(s->content, name.cells, *place);
+      upload = bin::build(*cells_frame(job, resources), 0, int(job.width), int(job.height), resources, tier0::kFlattenTolerance,
+                          paths_.get(), true, soft_.get());
+      if (!upload) throw std::invalid_argument("coverage2d: a layer that the front passes cannot take: " + upload.refusal);
+      facts->place = *place, facts->folds = upload.folds, facts->counts = parts::front_counts(upload);
+      const auto& b = upload.bounds;
+      const uint64_t tiles = place->tiles(), edges = std::min<uint64_t>(tiles, b.edge_tiles + b.edge_tiles / 4 + 16);
+      facts->words = uint32_t(edges * LAYER_FULL_WORDS + (tiles - edges) * LAYER_EIGHTH_WORDS);
+    } catch (const std::exception& e) {
+      upload = {};
+      *facts = {};
+      facts->error = *e.what() ? e.what() : "coverage2d: a layer could not be laid out";
+    }
+    s->input.facts = facts;
+    store_->keep(name, std::move(facts));
+    std::lock_guard lock(mutex_);
+    s->ready = true;
+  });
+  return &s->input;
+}
+
+const LayerInput* LayerData::find(const LayerName& name) const {
+  std::lock_guard lock(mutex_);
+  for (const auto& s : slots_)
+    if (s->name == name && s->ready) return &s->input;
+  return nullptr;
+}
+
+void ensure_layer_form(graph::Registry& r) {
+  if (r.form(kLayerForm)) return;
+  graph::Component words;
+  words.name = "words", words.kind = gpu::SlotKind::Bytes, words.record_bytes = 4;
+  std::string error;
+  if (!r.add_form({kLayerForm, {words}, ""}, &error)) throw std::logic_error("coverage2d: " + error);
+}
+
+void register_layer2d(graph::Registry& r, const Options& options) {
+  using namespace graph;
+  std::string error;
+  const auto require = [&](bool ok) {
+    if (!ok) throw std::logic_error("coverage2d: " + error);
+  };
+  const auto param = [](const char* name, ParamType type) {
+    ParamDecl p;
+    p.name = name, p.type = type;
+    return p;
+  };
+  NodeKind k;
+  k.id = kLayerKind;
+  k.stage = Stage::Data;
+  k.params = {param("content", ParamType::Hash), param("cells", ParamType::F32), param("part_x", ParamType::I32), param("part_y", ParamType::I32)};
+  k.output = fixed(ProductType{Domain::Data, Structure::Records, graph::Coverage::None, {}});
+  k.reuse = Reuse::Shared;
+  require(r.add_kind(std::move(k), &error));
+  ensure_layer_form(r);
+  for (const bool folds : {false, true}) require(r.add_implementation(parts::layer_member(options, folds), &error));
+}
+
+}  // namespace palladion::render::coverage2d

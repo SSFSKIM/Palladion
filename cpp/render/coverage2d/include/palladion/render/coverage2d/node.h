@@ -8,7 +8,9 @@
 // a step wholly on the GPU, from the draws' paths (front.cpp): one it can prove
 // the size of, if the frame leaves its light steps to the GPU (LightSteps,
 // frame_data.h) or the step has CostRow::front_from path points. kFrontGroups
-// does so for a step whose groups clip or set draws apart, with more passes.
+// does so for a step with groups that clip or set draws apart or with paints that
+// aren't solid and normal: with more passes, and the records member's kernels
+// composite those tiles.
 // kRecords (G.1), which takes every step, is described here. As the bytes are
 // the same, the choice is in no key; it reads the frame's description alone,
 // so a render repeats it.
@@ -65,9 +67,10 @@ struct ComposePush {
   uint32_t list = 0, values = 0, empties = 0, flats = 0, edged = 0;
   uint32_t points = 0, columns = 0, base = 0;
   uint32_t ends = 0, one = 0;
+  uint64_t products = 0;  // where the step's kept layers are
   uint64_t ids = 0;
 };
-static_assert(sizeof(ComposePush) == 112);
+static_assert(sizeof(ComposePush) == 120);
 
 struct PrefillPush {  // overlay2d's test-only prefill of the ids
   uint32_t width = 0, height = 0, pattern = 0, pad = 0;
@@ -105,7 +108,7 @@ struct Options {
   std::shared_ptr<const gpu::ShaderModule> prefill;
   uint32_t prefill_pattern = 0;
   struct Dispatched {
-    std::string_view list;  // "records", "flat ids", "edged", "few", "many", "complex", "few complex" or "many complex"
+    std::string_view list;  // "records", "flat ids", "edged", "few", "many", "complex", "few complex", "many complex" or "layers"
     uint32_t each = 1;      // tiles a group
     uint32_t index = 0;     // of the pass in the graph
     graph::Chunk chunk;
@@ -122,6 +125,7 @@ struct Options {
 // complex list.
 inline constexpr uint32_t kFoundWords = 8;
 
+// The kept layers that a step reads are its node's inputs (port `layers`), in the order of StepLayers::names.
 // On a registry that has the kind, ids.v1 and the composite's forms. Adds no preset line.
 void register_coverage2d(graph::Registry& r, const Options& options = {});
 
