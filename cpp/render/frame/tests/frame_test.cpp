@@ -57,7 +57,7 @@ TEST(ViewTransforms, TheTableHoldsTheFormulaAndTheOpenColorIOViews) {
   EXPECT_EQ(neutral->shader_id, id);
   EXPECT_EQ(fr::find_view_transform("no-such-view"), nullptr);
   for (const palladion::ir::Look& l : palladion::ir::kLooks) EXPECT_NE(fr::find_view_transform(l.view_transform), nullptr) << l.name;
-  EXPECT_FALSE(palladion::ir::look_view_transform(palladion::ir::kDefaultLook).empty());
+  EXPECT_FALSE(palladion::ir::shown_by({}, S::Look::Film).empty());
   // The config named from the checkout's root, so nothing generated names a local directory.
   EXPECT_NE(fr::find_view_transform("AgX")->definition.find("config cpp/render/frame/colour/agx.ocio,"), std::string_view::npos);
   EXPECT_FALSE(fr::colour_configuration_hash().is_zero());

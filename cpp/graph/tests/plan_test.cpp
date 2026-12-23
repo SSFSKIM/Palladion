@@ -642,7 +642,7 @@ Graph frame_of(const RegistrySnapshot& r, const std::vector<std::optional<std::u
       view.emplace(*k, b.add("engine.view3d", {Value::of(section("view")), Value::of(section("scene3")), Value::u32(*k)}, {{}}));
   for (const auto& k : views) vs.push_back(k ? Input::of(view.at(*k)) : Input::absent());
   for (const auto& k : overlays) os.push_back(k ? Input::of(overlay.at(*k)) : Input::absent());
-  const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)},
+  const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size), Value::u32(0)},
                              {std::move(vs), std::move(os)});
   b.picture(comp);
   b.root(RootKind::Output, b.add("engine.out.rgba8", {}, {{Input::of(comp)}}));
@@ -1537,7 +1537,7 @@ Graph wired(const RegistrySnapshot& r, const std::vector<std::uint32_t>& view_of
     vs.push_back(Input::of(views.at(v)));
     os.push_back(o == kNone ? Input::absent() : Input::of(overlays.at(o)));
   }
-  const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)},
+  const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size), Value::u32(0)},
                              {std::move(vs), std::move(os)});
   b.picture(comp);
   b.root(RootKind::Output, b.add("engine.out.rgba8", {}, {{Input::of(comp)}}));
@@ -1910,7 +1910,7 @@ TEST(OrderKey, AShapeParameterChangesIt) {
     GraphBuilder b(*s.snapshot());
     const std::array<float, 2> size{64, 64};
     const NodeRef ov = b.add("engine.overlay2d", {Value::of(ir::blake3({})), Value::f32s(size)});
-    const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)},
+    const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size), Value::u32(0)},
                                {{Input::absent()}, {Input::of(ov)}});
     const NodeRef pic = b.add("t.shaped", {Value::u32(m)}, {{Input::of(comp)}});
     b.picture(pic);

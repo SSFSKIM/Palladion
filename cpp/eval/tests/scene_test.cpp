@@ -1605,8 +1605,8 @@ TEST(FrameSnapshot, AFrameWithNoTier1ContentHoldsTheEmptySection) {
   const auto bytes = snapshot_of(*e, 0);
   const auto& snap = root(bytes);
   EXPECT_EQ(count(snap.tier1()->draws()), 0u);
-  EXPECT_EQ(count(snap.tier1()->lights()), 0u);
-  EXPECT_EQ(snap.tier1()->environment()->x(), 0.0f);
+  EXPECT_EQ(count(snap.tier1()->lamps()), 0u);
+  EXPECT_EQ(snap.tier1()->sky(), nullptr);
   EXPECT_EQ(snap.view()->exposure_ev100(), 0.0f);
   ASSERT_EQ(snap.view()->steps()->size(), 1u);
   EXPECT_EQ(snap.view()->steps()->Get(0)->near(), 0.0f);
@@ -1642,11 +1642,11 @@ TEST(FrameSnapshot, AFrameWithNoTier1ContentHoldsTheEmptySection) {
   EXPECT_EQ(model.Get(12), 0.0f);
   EXPECT_EQ(model.Get(13), 1.0f);
   EXPECT_EQ(model.Get(14), 0.0f);
-  ASSERT_EQ(count(snap2.tier1()->lights()), 1u);
+  ASSERT_EQ(count(snap2.tier1()->lamps()), 1u);
   // Rotated a quarter turn about +X, the sun's +Z (towards it) points along -Y.
-  EXPECT_NEAR(snap2.tier1()->lights()->Get(0)->direction()->y(), -1.0f, 1e-6);
-  EXPECT_EQ(snap2.tier1()->environment()->x(), 1.0f);
-  EXPECT_EQ(snap2.tier1()->environment()->y(), 2.0f);
+  EXPECT_NEAR(snap2.tier1()->lamps()->Get(0)->values()->Get(0)->direction()->y(), -1.0f, 1e-6);
+  const S::SkyValue& sky = *snap2.tier1()->sky()->values()->Get(0);
+  for (const S::Vec3f& side : {sky.overhead(), sky.horizon(), sky.ground()}) EXPECT_TRUE(side.x() == 1.0f && side.y() == 2.0f);
 }
 
 TEST(FrameSnapshot, PaintOrderFollowsZIndexAmongSiblings) {

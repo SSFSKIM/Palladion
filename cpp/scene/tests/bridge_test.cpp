@@ -201,8 +201,8 @@ TEST(SceneBridge, RefusesWhatARecordCannotHold) {
   }
   {
     S::FrameSnapshotT s = unpacked(rich);
-    s.tier1->environment.reset();
-    refused(std::move(s), "tier1.environment: absent");
+    s.tier1->sky->values.clear();
+    refused(std::move(s), "tier1.sky: no value");
   }
 }
 

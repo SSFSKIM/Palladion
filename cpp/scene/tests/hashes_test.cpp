@@ -199,8 +199,11 @@ struct World {
     card.entity = 4;
     card.leaf = card_leaf(card);
     v.hash = view_hash(v);
-    s.lights = {{{0, 0, 1}, {1, 0.9f, 0.8f}, 1000}, {{1, 0, 0}, {0.5f, 0.5f, 0.5f}, 20}};
-    s.environment = {0.01f, 0.02f, 0.03f};
+    s.lamps.resize(2);  // suns as any package before the lamps' kinds has them
+    s.lamps[0].value.values = {{{0, 0, 1}, {}, {1, 0.9f, 0.8f}, 1000}};
+    s.lamps[1].value.values = {{{1, 0, 0}, {}, {0.5f, 0.5f, 0.5f}, 20}};
+    const Vec3 even = {0.01f, 0.02f, 0.03f};
+    s.sky.values = {{even, even, even}};
     s.draws = {m, k};
     s.cards = {card};
     s.hash = scene3_hash(s);
@@ -356,9 +359,12 @@ Pre view_pre(const View& v) {
 
 Pre scene3_pre(const Scene3& s) {
   Pre p("palladion.scene.scene3.v2");
-  p.u64(s.lights.size());
-  for (const Light& l : s.lights) p.f32s(l.direction).f32s(l.color).f32(l.illuminance);
-  p.f32s(s.environment);
+  p.u64(s.lamps.size());
+  for (const Lamp& l : s.lamps) {
+    const LampValue& v = l.value.values[0];
+    p.f32s(v.direction).f32s(v.color).f32(v.strength);
+  }
+  p.f32s(s.sky.values[0].overhead);
   std::vector<Hash> draws, cards;
   for (const Draw3& d : s.draws) draws.push_back(d.leaf);
   for (const Card& c : s.cards) cards.push_back(c.leaf);
@@ -468,6 +474,85 @@ TEST(SceneHashes, EachPreimageIsTheContractsAndHashesToItsHash) {
     EXPECT_EQ(hex(draw2_encoding(*d)), hex(encoding(*d)));
   }
   EXPECT_EQ(w.b.geometry.hash, path32_hash(kVerbs, kPoints));
+}
+
+/// What light can be beyond those suns is hashed by what each step sees, whatever numbers name it.
+TEST(SceneHashes, LightBeyondStillSunsIsHashedByEachStepsValues) {
+  const World w;
+  const auto hash = [](const Scene3& s) { return scene3_hash(s); };
+  const Hash usual = hash(w.s);
+  std::vector<std::pair<const char*, void (*)(Scene3&)>> edits = {
+      {"angular_size", [](Scene3& s) { s.lamps[1].angular_size = 0.5f; }},
+      {"casts_shadows", [](Scene3& s) { s.lamps[1].casts_shadows = false; }},
+      {"kind", [](Scene3& s) { s.lamps[1].kind = S::LightKind::Rectangle; }},
+      {"width", [](Scene3& s) { s.lamps[1].kind = S::LightKind::Rectangle, s.lamps[1].width = 2; }},
+      {"height", [](Scene3& s) { s.lamps[1].kind = S::LightKind::Rectangle, s.lamps[1].height = 2; }},
+      {"two_sided", [](Scene3& s) { s.lamps[1].kind = S::LightKind::Rectangle, s.lamps[1].two_sided = true; }},
+      {"place", [](Scene3& s) { s.lamps[1].kind = S::LightKind::Rectangle, s.lamps[1].value.values[0].place[12] = 1; }},
+      {"horizon", [](Scene3& s) { s.sky.values[0].horizon = {1, 1, 1}; }},
+      {"ground", [](Scene3& s) { s.sky.values[0].ground = {1, 1, 1}; }},
+      {"fill", [](Scene3& s) { s.fill.values = {{1, 1, 1}}; }},
+      {"a second value", [](Scene3& s) {
+         s.lamps[0].value.values.push_back({{0, 1, 0}, {}, {1, 0.9f, 0.8f}, 1000});
+         s.lamps[0].value.steps = {0, 1, 1};
+       }},
+      {"at other steps", [](Scene3& s) {
+         s.lamps[0].value.values.push_back({{0, 1, 0}, {}, {1, 0.9f, 0.8f}, 1000});
+         s.lamps[0].value.steps = {0, 0, 1};
+       }},
+  };
+  std::set<Hash> seen = {usual};
+  for (const auto& [what, edit] : edits) {
+    Scene3 s = w.s;
+    edit(s);
+    EXPECT_TRUE(seen.insert(hash(s)).second) << what;
+  }
+
+  // Steps that see the same light have the same hash, in one frame and in two whose values are listed otherwise.
+  Scene3 a = w.s, b = w.s;
+  const LampValue one = w.s.lamps[0].value.values[0], two = {{0, 1, 0}, {}, {1, 0.9f, 0.8f}, 1000};
+  a.lamps[0].value = {{one, two}, {0, 1, 0}};
+  b.lamps[0].value = {{two, one}, {0, 1, 1}};
+  EXPECT_EQ(light_step_hash(a, 0), light_step_hash(a, 2));
+  EXPECT_NE(light_step_hash(a, 0), light_step_hash(a, 1));
+  EXPECT_EQ(light_step_hash(a, 1), light_step_hash(b, 0));
+  EXPECT_EQ(light_step_hash(a, 0), light_step_hash(b, 1));
+
+  Pre p("palladion.scene.light-step.v1");
+  p.u64(2);
+  for (const Lamp& l : a.lamps) {
+    const LampValue& v = &l == &a.lamps[0] ? two : l.value.values[0];
+    p.u8(0).f32(l.angular_size).f32(0).f32(0).u8(0).u8(1);
+    p.f32s(v.direction).f32s(v.place).f32s(v.color).f32(v.strength);
+  }
+  for (int k = 0; k < 3; ++k) p.f32s(w.s.sky.values[0].overhead);
+  p.f32s(Vec3{});
+  Bytes got;
+  light_step_hash(a, 1, &got);
+  EXPECT_EQ(hex(got), hex(p.bytes()));
+}
+
+/// The composite alone reads a look: another one is another frame, over the same view and the same 3D section.
+TEST(SceneHashes, ALookIsInTheFramesDigestAlone) {
+  World w;
+  const std::vector<Hash> steps = {filled(1)};
+  const Hash film = sections_digest(w.v.hash, w.s.hash, steps);
+  EXPECT_EQ(sections_digest(w.v.hash, w.s.hash, steps, nullptr, S::Look::Film), film);
+  EXPECT_NE(sections_digest(w.v.hash, w.s.hash, steps, nullptr, S::Look::Vivid), film);
+  EXPECT_NE(sections_digest(w.v.hash, w.s.hash, steps, nullptr, S::Look::Vivid),
+            sections_digest(w.v.hash, w.s.hash, steps, nullptr, S::Look::Soft));
+  View v = w.v;
+  v.look = S::Look::Vivid;
+  EXPECT_EQ(view_hash(v), w.v.hash);
+}
+
+/// A surface that throws no shadow is another draw; ink throws none and has one form.
+TEST(SceneHashes, AShadowlessSurfaceIsAnotherDraw) {
+  World w;
+  Draw3 d = w.m;
+  ASSERT_TRUE(d.casts_shadows && d.domain == S::RadiometricDomain::SceneReferred);
+  d.casts_shadows = false;
+  EXPECT_NE(draw3_leaf(d), draw3_leaf(w.m));
 }
 
 TEST(SceneHashes, GoldenBytesOfEveryKind) {

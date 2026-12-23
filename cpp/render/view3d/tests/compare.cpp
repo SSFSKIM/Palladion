@@ -59,7 +59,7 @@ TEST(View3dCompare, AllPreparedShaderRecordsAndEntitiesMatchTier1) {
       ASSERT_EQ(expected->steps3d, 8u);
       ASSERT_EQ(expected->steps3d, actual.steps3d);
       ASSERT_EQ(expected->draw_count, actual.draw_count);
-      ASSERT_EQ(expected->lights, actual.lights);
+      ASSERT_EQ(expected->lamps.size(), actual.lamps.size());
       ASSERT_EQ(expected->record_count, actual.record_count);
       ASSERT_EQ(actual.double_sided.size(), expected->draw_count);
       ASSERT_EQ(expected->cards.size(), actual.cards.size());

@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <map>
+#include <set>
 #include <stdexcept>
 
 #include <flatbuffers/flatbuffers.h>
@@ -428,8 +429,8 @@ std::vector<std::uint8_t> two_beats() {
   return std::move(built->file);
 }
 
-// A request's look reaches the preset of either renderer, and with it every key: film is the presets' own, the others
-// differ, and a name that is none is refused.
+// A request's look reaches the preset of either renderer, and with it every key: one asked for goes over the package's, so
+// none asked for is a key of its own, and a name that is none is refused.
 TEST(CacheJobsGpu, TheLookAskedForIsInThePresetKey) {
   if (!have_device()) GTEST_SKIP();
   Scene s;
@@ -448,10 +449,9 @@ TEST(CacheJobsGpu, TheLookAskedForIsInThePresetKey) {
       ASSERT_TRUE(r->outcome()->ok()) << look << ": " << diagnostics(r->outcome());
       keys[look] = r->preset_key()->str();
     }
-    EXPECT_EQ(keys[""], keys["film"]);
-    EXPECT_NE(keys["film"], keys["vivid"]);
-    EXPECT_NE(keys["film"], keys["soft"]);
-    EXPECT_NE(keys["vivid"], keys["soft"]);
+    std::set<std::string> apart;
+    for (const auto& [look, key] : keys) apart.insert(key);
+    EXPECT_EQ(apart.size(), 4u);
     expect_refused([&] { plan(renderer, "nope"); }, "no look \"nope\"");
   }
 }

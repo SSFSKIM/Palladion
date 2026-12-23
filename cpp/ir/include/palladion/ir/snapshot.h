@@ -45,11 +45,6 @@ namespace palladion::ir {
 /// producer_snapshot_checks().
 enum class SnapshotChecks { Full, Producer };
 
-/// For a snapshot written by hand: a lamp of one value, a sun of the usual width that casts; and a sky of one
-/// radiance on all sides.
-std::unique_ptr<schema::LampT> still_sun(const std::array<float, 3>& direction, const std::array<float, 3>& color, float lux);
-std::unique_ptr<schema::SkyLightT> even_sky(const std::array<float, 3>& radiance);
-
 Diagnostics validate_snapshot(const schema::FrameSnapshot& snapshot, std::uint32_t shutter_steps,
                               SnapshotChecks checks = SnapshotChecks::Full);
 
@@ -63,5 +58,10 @@ Diagnostics validate_snapshot(std::span<const std::uint8_t> buffer, std::uint32_
 /// What a snapshot's producer checks of its own output: `Full` under self_check()
 /// (self_check.h: debug and sanitizer builds, tests), `Producer` otherwise.
 SnapshotChecks producer_snapshot_checks();
+
+/// For a snapshot written by hand: a lamp of one value, a sun of the usual width that casts; and a sky of one
+/// radiance on all sides.
+std::unique_ptr<schema::LampT> still_sun(const std::array<float, 3>& direction, const std::array<float, 3>& color, float lux);
+std::unique_ptr<schema::SkyLightT> even_sky(const std::array<float, 3>& radiance);
 
 }  // namespace palladion::ir
