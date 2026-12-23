@@ -139,7 +139,8 @@ TEST(Budget, FramesOf4KFillTheBudgetEveryAdmittedFrameCompletesAndAWaitingOneIsA
         Admission a = d->admit(budget, need);
         if (!a.frame) {
             ASSERT_FALSE(a.refused.never()) << a.what;
-            ASSERT_TRUE(a.what.empty()) << "the device refused memory the budget had room for: " << a.what;
+            // The budget, or the pool's bound on a card that others fill.
+            ASSERT_NE(a.refused.obstacle(), RoomObstacle::Device) << "the device refused memory the budget had room for: " << a.what;
             refusedAt = a.refused.ticket();
             break;
         }
@@ -612,6 +613,8 @@ TEST(Budget, AReclaimStepReadsWhatTheSystemLetsTheProcessHold) {
                 double(later - std::min(later, more)) / double(kMiB), double(heap) / double(kMiB),
                 double(heap / 16) / double(kMiB));
     EXPECT_GE(heap, later) << "a budget larger than its heap";
+    // The default limits are of the heap, not of what others left of it as the device opened.
+    EXPECT_EQ(d->facts().limits.memoryBudget, heap);
     EXPECT_GT(later, 0u);
     // lavapipe reports the whole machine's memory in use, and memory no page of which is touched is not in use yet: an
     // allocation need not show there, and others' do.
