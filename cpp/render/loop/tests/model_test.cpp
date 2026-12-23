@@ -194,7 +194,7 @@ void coverageBudget(WorldConfig& w) {
       {"joint/three-jobs", {0, 1'000}},
       {"joint/ticket-in-turn", {0, 1'000}},
       {"lead/edit-in-placement-turn", {0, 1'000}},
-      {"lent-master-over-backlog", {0, 1'000}},
+      {"lent-master-over-backlog", {200'000, 1'000}},
       {"non-winner-own-reclaim", {0, 1'000}},
       {"pack-quarantine-retry", {400'000, 0}},
       {"parked-holder/pooled", {0, 1'000}},
@@ -203,6 +203,7 @@ void coverageBudget(WorldConfig& w) {
       {"producer-parks-under-waiting-winner", {0, 1'000}},
       {"queued-x-stage-y/early-room-retired", {0, 3'000}},
       {"resident/anothers", {0, 1'000}},
+      {"revoked-under-a-lease", {0, 1'000}},
       {"shared-claim-two-classes/takeover", {0, 1'000}},
       {"two-rejections-in-a-pack", {0, 1'000}},
       {"winner-on-producer-waiting-on-claim", {0, 3'000}},
@@ -647,24 +648,8 @@ TEST(NamedCase, ParkInPrepareAndAfterGrant) {
   EXPECT_GT(r.witness.freshAfterRevoke, 0u);
   EXPECT_GT(r.witness.revokedWhilePreparing, 0u);
   EXPECT_GT(r.witness.revokedAfterGrant, 0u);
-  // S4's cover, condition 4: a lost position passes on the room its own ask in flight will take, which the winner's
-  // forecast already counts once (the exclusion); counting it again as held would have deferred it.
-  if (!coverageRun()) EXPECT_GT(r.witness.coverExclusionPasses, 0u);
 }
 TEST(Mutant, RetryAfterEligible) { expectRed(parks(), Mutation::RetryAfterEligible, "retired instance:"); }
-// The same world counting the excluded ask twice: the pass the exclusion makes defers instead (0 by construction: the
-// counter is the pass the rule makes and this read refuses; not evidence on its own, the clean run's count above is).
-TEST(Mutant, CoverAsksCountedTwice) {
-  if (coverageRun()) GTEST_SKIP() << "mutants are the release run's";
-  WorldConfig m = parks();
-  m.core.mutation = Mutation::CoverAsksCountedTwice;
-  m.name += "/cover-asks-counted-twice";
-  const Result r = explore(m);
-  ASSERT_TRUE(r.ok) << r.violation;
-  std::printf("[mutant] %-48s -> witness: exclusion passes %llu, cover deferrals %llu\n", m.name.c_str(),
-              (unsigned long long)r.witness.coverExclusionPasses, (unsigned long long)r.witness.coverDeferrals);
-  EXPECT_EQ(r.witness.coverExclusionPasses, 0u);
-}
 TEST(NamedCase, ParksWhenEffectsDoNotReadTheMark) {
   WorldConfig w = parks();
   w.name += "/no-mark-read";
@@ -2299,6 +2284,22 @@ TEST(Credit, RevokedUnderALease) {
   expectComplete(r);
   EXPECT_GT(r.witness.revocations, 0u);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  // S4's cover, condition 4: a lost position passes on the room its own ask in flight will take, which the winner's
+  // forecast already counts once (the exclusion); counting it again as held would have deferred it.
+  if (!coverageRun()) EXPECT_GT(r.witness.coverExclusionPasses, 0u);
+}
+// The same world counting the excluded ask twice: the pass the exclusion makes defers instead (0 by construction: the
+// counter is the pass the rule makes and this read refuses; not evidence on its own, the clean run's count above is).
+TEST(Mutant, CoverAsksCountedTwice) {
+  if (coverageRun()) GTEST_SKIP() << "mutants are the release run's";
+  WorldConfig m = revokedUnderALease();
+  m.core.mutation = Mutation::CoverAsksCountedTwice;
+  m.name += "/cover-asks-counted-twice";
+  const Result r = explore(m);
+  ASSERT_TRUE(r.ok) << r.violation;
+  std::printf("[mutant] %-48s -> witness: exclusion passes %llu, cover deferrals %llu\n", m.name.c_str(),
+              (unsigned long long)r.witness.coverExclusionPasses, (unsigned long long)r.witness.coverDeferrals);
+  EXPECT_EQ(r.witness.coverExclusionPasses, 0u);
 }
 TEST(Mutant, FallbackBesideDead) { expectRed(revokedUnderALease(), Mutation::FallbackBesideDead, "return"); }
 TEST(Mutant, NoPoolFallback) { expectRed(poolLendsLargerChunk(false), Mutation::NoPoolFallback, "return: stranded frame ticket"); }
