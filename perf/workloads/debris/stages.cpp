@@ -244,7 +244,7 @@ void drawn(const Given& g, const std::shared_ptr<const scene::OpenedScene>& scen
 
   loop::EngineOptions options;
   options.poolThreads = g.pool;
-  if (passes) options.onContext = [](graph::InstanceContext& c) { c.time_each_dispatch = true; };
+  if (passes) options.onContext = [](graph::InstanceContext& c) { c.time_each_dispatch = !std::getenv("PASS"), c.time_each_pass = std::getenv("PASS"); };
   source::rate::GpuTimes times(*device);
   times.hook(options);
   std::optional<source::rate::PassTimes> spent;
@@ -316,7 +316,10 @@ void drawn(const Given& g, const std::shared_ptr<const scene::OpenedScene>& scen
   row.add("gpu_frames_mb", double(frame_bytes) / 1e6), row.add("gpu_meshes_mb", double(device->residentBudget().used()) / 1e6);
   row.add("gpu_products_mb", double(device->derivedBudget().used()) / 1e6), row.add("held_mb", held_mb());
   row.out << used.json();
-  if (spent) row.out << spent->json(g.count);
+  if (spent) {
+    // By node kind and pass: "engine.x#12.pass" gives "engine.x.pass"; mean ms a frame.
+    row.out << spent->sums(g.count);
+  }
 }
 }  // namespace
 
