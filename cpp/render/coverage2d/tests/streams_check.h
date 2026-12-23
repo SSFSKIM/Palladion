@@ -2,6 +2,7 @@
 // tile in its list, once; flat values against the finished pixels; work
 // counted pixel by pixel on the expanded records.
 #pragma once
+#include "palladion/render/coverage2d/image.h"
 #include <array>
 #include <bit>
 #include <cstring>
@@ -68,6 +69,18 @@ inline Seen check_streams(const CpuStep& step) {
   for (size_t i = 0; i < draws.size(); ++i) {
     const uint32_t* p = paints.data() + PAINT_WORDS * i;
     hold(p[PAINT_ENTITY] == draws[i].entity && p[PAINT_WHAT] == draws[i].what, "a paint differs");
+    if (draws[i].kind() == PAINT_IMAGE) {
+      const auto& image = draws.pictures[draws[i].gradient];
+      const uint32_t* w = paints.data() + p[0];
+      hold(p[0] % 4 == 0 && p[3] == 1u << 24 && image.copies[0], "an image's row differs");
+      for (size_t k = 0; k < 2; ++k) {
+        const uint32_t* c = w + IMAGE_COPIES + 2 * k;
+        if (!image.copies[k]) hold(c[0] == 0 && w[IMAGE_SHARE] == 0, "an image's copy that is not there");
+        else hold(c[0] % 4 == 0 && c[1] == image.copies[k]->pitch() && std::ranges::equal(std::span(paints).subspan(c[0], image.copies[k]->words.size()), image.copies[k]->words), "an image's pixels differ");
+      }
+      hold(std::equal(w + IMAGE_TURN, w + PICTURE_WORDS, image.place.begin() + IMAGE_TURN), "an image's place differs");
+      continue;
+    }
     if (draws[i].kind() == PAINT_PICTURE) {
       const auto& picture = draws.pictures[draws[i].gradient];
       const uint32_t* w = paints.data() + p[0];

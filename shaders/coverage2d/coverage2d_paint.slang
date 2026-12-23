@@ -359,6 +359,8 @@ uint4 pictureAt(uint* table, uint first, uint2 pixel) {
     return fixed4Of(c * tint);
 }
 
+#include "coverage2d_image.slang"
+
 uint4 blend(uint mode, uint4 d, uint4 s) {
     if (mode == BLEND_NORMAL) {
         if (s.w == kOne) return s;
@@ -409,6 +411,7 @@ Drawn drawn(uint* table, uint4 v, float keep, uint what, uint2 pixel) {
     r.mode = PAINT_BLEND(what);
     if ((what & 15u) != PAINT_SOLID) {
         if ((what & 15u) == PAINT_PICTURE) r.color = pictureAt(table, v.x, pixel);
+        else if ((what & 15u) == PAINT_IMAGE) r.color = imageAt(table, v.x, pixel);
         else r.color = gradientAt(table, v, what, pixel);
     }
     if ((what & 255u) != 0u) r.keep = r.mode == BLEND_PLUS ? 1.0f : float(kOne - r.color.w) * asfloat(0x33800000u);
@@ -444,7 +447,7 @@ struct Block {
             }
             return s;
         }
-        if (kind != PAINT_PICTURE) {
+        if (kind == PAINT_LINEAR || kind == PAINT_RADIAL) {
             const Place at = Place(table, v, what);
             if ((at.flags & PLACE_PLAIN) != 0u) {
                 // Centres' colours: nearly all pixels.
