@@ -262,9 +262,14 @@ class Engine::LettingGo {
 // be every later scene's, since a capacity's id names no package. Where a first frame's guess is not known to be too
 // small for that, it says nothing: the guess leaves room for the frames to come, and this does not. Read and learned from
 // pool threads, and from the hooks of a recording, which may outlive the engine.
-class Engine::Capacities final : public graph::CapacityTable {
+class Engine::Capacities final {
  public:
-  std::optional<std::uint64_t> get(const graph::CapacityId& id) const override {
+  // Whose need: a position of a job's stream.
+  struct At {
+    JobId job = 0;
+    std::uint32_t stream = 0, pos = 0;
+  };
+  std::optional<std::uint64_t> get(const graph::CapacityId& id) const {
     std::lock_guard l(m_);
     const auto it = t_.find(id);
     return it == t_.end() ? std::nullopt : it->second.past_guess(std::ranges::max(it->second.needed));
@@ -275,23 +280,31 @@ class Engine::Capacities final : public graph::CapacityTable {
     const auto it = t_.find(id);
     return it == t_.end() ? std::nullopt : it->second.past_guess(it->second.needed[0]);
   }
+  // What a frame may need by what those before it in its stream did, where that climbs: as much again as the last of
+  // them rose over as many frames as lie between it and this one. 0: nothing says so.
+  std::uint64_t ahead(const graph::CapacityId& id, const At& at) const {
+    std::lock_guard l(m_);
+    const auto it = t_.find(id);
+    return it == t_.end() ? 0 : it->second.ahead(at);
+  }
   // What a frame's size did not hold.
-  void learn(const graph::CapacityId& id, std::uint64_t demand) override {
+  void learn(const graph::CapacityId& id, std::uint64_t demand, const At& at) {
     std::lock_guard l(m_);
     Needs& n = t_[id];
     n.past = std::min(n.past, demand);  // a size read here is no less than the guess, so this is above it as well
-    n.need(demand);
+    n.need(demand, at);
   }
   // What one that held its size needed.
-  void needed(const graph::CapacityId& id, std::uint64_t demand) {
+  void needed(const graph::CapacityId& id, std::uint64_t demand, const At& at) {
     std::lock_guard l(m_);
-    t_[id].need(demand);
+    t_[id].need(demand, at);
   }
   void requestEnded(bool keep) {
     std::lock_guard l(m_);
     for (auto& [id, n] : t_) {
       if (std::exchange(n.asked, false) && keep) std::shift_right(n.needed.begin(), n.needed.end(), 1);
       n.needed[0] = 0;
+      n.last = {};  // a later job's id may be the same
     }
   }
 
@@ -300,9 +313,34 @@ class Engine::Capacities final : public graph::CapacityTable {
     std::array<std::uint64_t, 4> needed{};  // by request, this one first
     bool asked = false;                     // a frame of this one said what it needed
     std::uint64_t past = ~std::uint64_t(0);  // the least that was more than the guess
-    void need(std::uint64_t demand) {
+    struct Point {
+      At at;
+      std::uint64_t demand = 0;
+    };
+    std::array<Point, 32> last{};  // what the latest frames to say needed, in no order; 0: none
+    std::uint32_t next = 0;
+    void need(std::uint64_t demand, const At& at) {
       needed[0] = std::max(needed[0], demand);
       asked = true;
+      for (Point& p : last)
+        if (p.demand && p.at.job == at.job && p.at.stream == at.stream && p.at.pos == at.pos) {
+          p.demand = std::max(p.demand, demand);  // one of its several views, or draws
+          return;
+        }
+      last[next++ % last.size()] = {at, demand};
+    }
+    std::uint64_t ahead(const At& at) const {
+      const auto latest = [&](std::int64_t to) {  // of those up to this position
+        const Point* found = nullptr;
+        for (const Point& p : last)
+          if (p.demand && p.at.job == at.job && p.at.stream == at.stream && p.at.pos <= to && (!found || p.at.pos > found->at.pos)) found = &p;
+        return found;
+      };
+      const Point* const b = latest(std::int64_t(at.pos) - 1);
+      const Point* const a = b ? latest(2 * std::int64_t(b->at.pos) - at.pos) : nullptr;
+      if (!a || a->demand >= b->demand) return 0;
+      const std::uint64_t rise = b->demand - a->demand, frames = b->at.pos - a->at.pos, gap = at.pos - b->at.pos;
+      return b->demand + std::min(b->demand, std::uint64_t(double(rise) * double(gap) / double(frames)));
     }
     std::optional<std::uint64_t> past_guess(std::uint64_t most) const {
       return most >= past ? std::optional(most) : std::nullopt;
@@ -318,28 +356,29 @@ struct Sized {
   bool bare = false;  // nothing to spare (EngineOptions::capacityMargin)
 };
 
-// The loop's table as one instantiation reads it: with `spare` percent more than it holds, and with what earlier requests'
-// frames needed beside this one's own. Neither says for certain what this frame needs, so one that its sizes would keep from
+// The loop's table as one instantiation reads it: with `spare` percent more than it holds, or as much as a climb of its
+// stream's frames says where that is more, and with what earlier requests' frames needed beside this one's own. Neither says for certain what this frame needs, so one that its sizes would keep from
 // being made or admitted is made again with less of either. A capacity is read once, though another frame may teach the
 // table a new size meanwhile. The table keeps what frames demanded, so the spare does not grow from frame to frame.
 class Engine::FixedCapacities final : public graph::CapacityTable {
  public:
-  FixedCapacities(Capacities& of, std::uint32_t spare, Sized at) : of_(of), spare_(spare), at_(at) {}
+  FixedCapacities(Capacities& of, std::uint32_t spare, Sized at, const Capacities::At& whose)
+      : of_(of), spare_(spare), at_(at), whose_(whose) {}
   std::optional<std::uint64_t> get(const graph::CapacityId& id) const override {
     auto it = read_.find(id);
     if (it == read_.end()) {
       const auto own = of_.own(id), all = at_.own ? own : of_.get(id);
       older_ |= all != own;
-      it = read_.emplace(id, all).first;
+      it = read_.emplace(id, Read{all, all && spare_ ? of_.ahead(id, whose_) : 0}).first;
     }
-    if (!it->second) return std::nullopt;
-    const std::uint64_t needed = *it->second;
-    const std::uint64_t more = at_.bare ? 0 : needed / 100 * spare_ + (needed % 100 * spare_ + 99) / 100;
+    if (!it->second.needed) return std::nullopt;
+    const std::uint64_t needed = *it->second.needed, ahead = it->second.ahead;
+    const std::uint64_t more = at_.bare ? 0 : std::max(needed / 100 * spare_ + (needed % 100 * spare_ + 99) / 100, ahead > needed ? ahead - needed : 0);
     if (!more || needed >= graph::kUnmeetableDemand - more) return needed;  // the mark of a demand nothing meets stays it
     spared_ = true;
     return needed + more;
   }
-  void learn(const graph::CapacityId& id, std::uint64_t demand) override { of_.learn(id, demand); }
+  void learn(const graph::CapacityId& id, std::uint64_t demand) override { of_.learn(id, demand, whose_); }
   Sized at() const { return at_; }
   bool older() const { return older_; }  // whether an earlier request made anything that was read larger
   bool may_shrink() const { return spared_ || older_; }
@@ -357,8 +396,13 @@ class Engine::FixedCapacities final : public graph::CapacityTable {
   Capacities& of_;
   std::uint32_t spare_;
   Sized at_;
+  const Capacities::At whose_;
+  struct Read {
+    std::optional<std::uint64_t> needed;
+    std::uint64_t ahead = 0;
+  };
   mutable bool spared_ = false, older_ = false;
-  mutable std::map<graph::CapacityId, std::optional<std::uint64_t>> read_;
+  mutable std::map<graph::CapacityId, Read> read_;
 };
 
 // One unit's recording in one round: what its hooks write and post.
@@ -366,7 +410,7 @@ struct Engine::UnitTrack {
   std::mutex m;
   AttemptId att = 0;
   JobId job = 0;
-  std::uint32_t pos = 0, unit = 0, round = 0;
+  std::uint32_t stream = 0, pos = 0, unit = 0, round = 0;
   std::shared_ptr<const graph::Instance> inst;  // held until the recording is done (its hooks judge with it)
   std::shared_ptr<gpu::Recording> rec;
   graph::UnitOutcome out;            // per segment, for the retry
@@ -1030,7 +1074,7 @@ bool Engine::reclaimFreed(const gpu::Reclaimed& r) {
 // which the model checks ("placement"), so the engine counts a contention at the placement call rather than waiting.
 std::uint64_t Engine::growthFor(const graph::Unit& unit, gpu::Frame& frame) { return graph::growth(unit, frame); }
 
-void Engine::learnCapacity(const graph::CapacityId& id, std::uint64_t demand) { capacities_->learn(id, demand); }
+void Engine::learnCapacity(const graph::CapacityId& id, std::uint64_t demand) { capacities_->learn(id, demand, {}); }
 
 bool Engine::fitsAFrame(const graph::Instance& frame, JobId job) const {
   std::uint64_t room = 0;
@@ -2596,7 +2640,6 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
         c.resolver = rt->resolver.get();
         rt->chooser = std::make_unique<ViewsChooser>(severalSteps(c));
         c.chooser = rt->chooser.get();
-        c.capacities = capacities_.get();
         c.render_epoch = j.job.renderEpoch;
         c.frame = ds.context ? ds.context->context() : nullptr;
         // frame_at stays unset: no neighbour context is built yet (S11), and a plan that needs one is refused below.
@@ -2696,7 +2739,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
     if (e.lastAsk) of = {.own = true, .bare = true};  // a refusal of this one ends the job
     sized = of;
   }
-  FixedCapacities fixed(*capacities_, options_.capacityMargin, sized);
+  FixedCapacities fixed(*capacities_, options_.capacityMargin, sized, {e.job, e.stream, e.pos});
   ctx.capacities = &fixed;
   {
     Builders& own = builders();
@@ -2754,7 +2797,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
     return {};
   }
   // The cold route's interim (L6): what the retry asked for is learned into the loop's table.
-  for (const auto& [id, demand] : made.instance->demands) learnCapacity(id, demand);
+  for (const auto& [id, demand] : made.instance->demands) fixed.learn(id, demand);
   auto inst = std::make_shared<const graph::Instance>(std::move(*made.instance));
   if (options_.onInstance) options_.onInstance(e.job, e.pos, retry, *inst);
   for (std::uint32_t u = 0; u < inst->units.size(); ++u) {
@@ -2901,6 +2944,7 @@ void Engine::doRecord(const Effect& e) {
       ctx = a.ctx;
       keep = a.described;
       t->job = a.job;
+      t->stream = a.stream;
       t->pos = a.pos;
       readsBytes = a.stream < streams_.size() && streams_[a.stream]->sink && streams_[a.stream]->sink->readsBytes();
       if (readsBytes) layout = streams_[a.stream]->sink->bytesLayout();
@@ -2979,7 +3023,7 @@ void Engine::doRecord(const Effect& e) {
     if (c.outcome == gpu::Outcome::Completed) {
       so.verdict = graph::judge(*tr->inst, tr->unit, ev.segment(), *raw);
       for (std::size_t k = 0; k < so.verdict.needed; ++k)
-        sizes->needed(tr->inst->capacities[so.verdict.needs[k].first], so.verdict.needs[k].second);
+        sizes->needed(tr->inst->capacities[so.verdict.needs[k].first], so.verdict.needs[k].second, {tr->job, tr->stream, tr->pos});
       if (so.verdict.reject) {
         ev.reject("overflowed");
       } else {

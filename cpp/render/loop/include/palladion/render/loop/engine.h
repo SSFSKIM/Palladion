@@ -185,7 +185,8 @@ struct EngineOptions {
   // Tests only: resident ranges are written through staging copies, as where the device maps no resident memory.
   bool stageResident = false;
   // The percent more than an earlier frame needed that a later one asks for (0: none), so that one which needs a little
-  // more is not drawn twice. A frame that its room to spare would keep from being made is made without it.
+  // more is not drawn twice; more yet where its stream's sizes climb faster. A frame that its room to spare would keep
+  // from being made is made without it.
   std::uint32_t capacityMargin = 12;
   // Called on the submitting thread after each submission is made (tests only).
   std::function<void(gpu::Serial, const std::vector<SubmittedSegment>&)> onSubmitted;
