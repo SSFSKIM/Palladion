@@ -29,6 +29,7 @@ class PresentChunks final : public ChunkPath {
       : a_(a), g_(gpu()), errors_(backend_errors(g_)), preset_(resolve_preset(g_, a.settings)) {
     if (a.packages.size() != 1) throw JobError(std::string(a.job) + ": the present renderer draws one package's chunks at a time");
     m_.format = video_format(a.packages[0].facts.rate, *preset_.table.settings, a.job);
+    m_.format.bits = a.bits;  // the stream's: its pictures have 8
     m_.stream = a.sink == "hardware" ? media::streamSettings(g_.device->caps().backend, hardware(m_.format))
                                      : media::streamSettings(lossless(m_.format));
     m_.render_epoch = dl::render_epoch(build_id(a.q), g_.device->caps());
@@ -93,7 +94,10 @@ class PresentChunks final : public ChunkPath {
         sink = media::createReadbackSink(*g_.device, o, &error);
       }
       if (sink && encode_sink_wrapper()) sink = encode_sink_wrapper()(std::move(sink));
-      if (!sink) throw JobError(std::string(a_.job) + ": no " + a_.sink + " sink on this device: " + error);
+      if (sink) return;
+      const std::string why = std::string(a_.job) + ": no " + a_.sink + " sink on this device: " + error;
+      if (m_.format.bits == 10) throw LoopRefusal(why, 0, true);  // one of 8 bits may open
+      throw JobError(why);
     };
     const auto close_sink = [&] {
       const bool finished = sink->finish();
@@ -141,6 +145,7 @@ class PresentChunks final : public ChunkPath {
       sink.reset();
       feed.release();
       drop_renderers_on_backend_errors(g_, errors_);
+      if (const auto* refusal = dynamic_cast<const LoopRefusal*>(&e)) throw LoopRefusal(refusal->what(), refusal->package, refusal->of_bits);
       throw JobError(e.what());
     }
     refuse_on_backend_errors(g_, errors_, a_.job);

@@ -19,8 +19,10 @@
 
 namespace palladion::gpu {
 
-// The Surface over `memory`, an IOSurface of 8-bit bi-planar 4:2:0 ('420v' or '420f'): plane 0 the luma (R8Unorm, the
-// IOSurface's extent), plane 1 the chroma (RG8Unorm, half of it), each a texture over the IOSurface's own bytes.
+// The Surface over `memory`, an IOSurface of bi-planar 4:2:0: plane 0 the luma (the IOSurface's extent), plane 1 the
+// chroma (half of it, Cb then Cr), each a texture over the IOSurface's own bytes. Of 8 bits ('420v' or '420f') they are
+// R8Unorm and RG8Unorm; of 10 bits in limited range ('x420'), R16Unorm and RG16Unorm, a sample's 10 bits the high ones
+// of its 16 and the rest zero, which is the writer's to keep.
 //
 // One IOSurface is one Surface: while a Surface over an IOSurface of this IOSurfaceID lives, importing it again answers
 // that Surface, in whatever state it is (the label is the first import's). So a pool's few IOSurfaces are imported as
