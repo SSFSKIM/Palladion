@@ -16,7 +16,12 @@ CutRule CutRule::at(Rate rate) {
 
 std::vector<ChunkRange> chunkRanges(std::span<const ir::Hash> keys, std::span<const int64_t> boundaries,
                                     const CutRule& rule) {
-    const int64_t n = int64_t(keys.size());
+    return chunkRangesSoFar(keys, int64_t(keys.size()), boundaries, rule);
+}
+
+std::vector<ChunkRange> chunkRangesSoFar(std::span<const ir::Hash> keys, int64_t n, std::span<const int64_t> boundaries,
+                                         const CutRule& rule) {
+    const int64_t known = std::min(int64_t(keys.size()), n);
     std::vector<int64_t> at;
     for (int64_t b : boundaries)
         if (b > 0 && b < n) at.push_back(b);
@@ -26,28 +31,52 @@ std::vector<ChunkRange> chunkRanges(std::span<const ir::Hash> keys, std::span<co
     // A boundary a frame or two after another opens nothing of its own (a one-frame step, the end of a set-up).
     std::vector<bool> trails(at.size());
     for (size_t i = 0; i < at.size(); ++i) trails[i] = at[i] - (i ? at[i - 1] : 0) <= 2;
+    enum class Is { No, Yes, Unknown };
     const auto wins = [&](size_t a, size_t b) {
-        if (trails[a] != trails[b]) return !trails[a];
+        if (trails[a] != trails[b]) return trails[a] ? Is::No : Is::Yes;
         // Beats often open on the same still, so what follows decides between equal keys.
-        for (int64_t k = 0; k <= rule.window && std::max(at[a], at[b]) + k < n; ++k)
-            if (const auto order = keys[size_t(at[a] + k)] <=> keys[size_t(at[b] + k)]; order != 0) return order < 0;
-        return a < b;
+        const int64_t later = std::max(at[a], at[b]);
+        for (int64_t k = 0; k <= rule.window && later + k < n; ++k) {
+            if (later + k >= known) return Is::Unknown;
+            if (const auto order = keys[size_t(at[a] + k)] <=> keys[size_t(at[b] + k)]; order != 0)
+                return order < 0 ? Is::Yes : Is::No;
+        }
+        return a < b ? Is::Yes : Is::No;
     };
-    std::vector<int64_t> cuts{0};
-    for (size_t i = 0; i < at.size(); ++i) {
-        bool cut = at[i] > rule.window && n - at[i] > rule.window;
-        for (size_t j = i; cut && j-- > 0 && at[i] - at[j] <= rule.window;) cut = !wins(j, i);
-        for (size_t j = i + 1; cut && j < at.size() && at[j] - at[i] <= rule.window; ++j) cut = !wins(j, i);
-        if (cut) cuts.push_back(at[i]);
-    }
+    // Whether at[i] is a cut: one win over it settles that it is not.
+    const auto is_cut = [&](size_t i) {
+        if (at[i] <= rule.window || n - at[i] <= rule.window) return Is::No;
+        Is cut = Is::Yes;
+        const auto against = [&](size_t j) {
+            const Is won = wins(j, i);
+            if (won == Is::Yes) cut = Is::No;
+            if (won == Is::Unknown) cut = Is::Unknown;
+            return cut != Is::No;
+        };
+        for (size_t j = i; j-- > 0 && at[i] - at[j] <= rule.window;)
+            if (!against(j)) return cut;
+        for (size_t j = i + 1; j < at.size() && at[j] - at[i] <= rule.window; ++j)
+            if (!against(j)) return cut;
+        return cut;
+    };
 
     std::vector<ChunkRange> out;
-    for (size_t i = 0; i < cuts.size() && n > 0; ++i) {
-        int64_t first = cuts[i];
-        const int64_t end = i + 1 < cuts.size() ? cuts[i + 1] : n;
-        for (; end - first > rule.longest + rule.longest / 2; first += rule.longest) out.push_back({first, rule.longest});
-        out.push_back({first, end - first});
-    }
+    int64_t first = 0;
+    // Up to `end`, which is a cut or, not `settled`, the first place where one may be: the frames known give a range as
+    // long as nothing that may still come changes it. False: that is as far as they go.
+    const auto up_to = [&](int64_t end, bool settled) {
+        while (first < end) {
+            const bool divided = end - first > rule.longest + rule.longest / 2;
+            const int64_t count = divided ? rule.longest : end - first;
+            if ((!divided && !settled) || first + count > known) return false;
+            out.push_back({first, count});
+            first += count;
+        }
+        return settled;
+    };
+    for (size_t i = 0; i < at.size(); ++i)
+        if (const Is cut = is_cut(i); cut != Is::No && !up_to(at[i], cut == Is::Yes)) return out;
+    up_to(n, true);
     return out;
 }
 

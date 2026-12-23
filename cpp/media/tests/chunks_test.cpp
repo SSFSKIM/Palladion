@@ -153,6 +153,55 @@ TEST(Chunks, BeatsThatOpenAlikeAreToldApartByWhatFollows) {
     EXPECT_LE(encodedAgain(before, with(61)), 8 * CutRule{}.window);
 }
 
+// A planner that has only the first keys: whatever it cuts off is what the whole plan has there, and it is not late.
+TEST(Chunks, APrefixOfTheKeysGivesTheFirstOfTheSameRanges) {
+    const CutRule r{12, 48};  // as in a video of six frames a second, so that every prefix can be tried
+    size_t cut_at_beats = 0, divided = 0;
+    for (const auto& [low, high] : {std::pair{1, 4}, {3, 20}, {10, 60}, {40, 300}})
+        for (unsigned seed = 0; seed < 12; ++seed) {
+            Video v = video(beats(low < 10 ? 60 : 12, low, high, seed));
+            // The first frames of some beats the same still, up to beyond a window long; the last seeds one-frame steps too.
+            std::mt19937 rng(seed);
+            if (seed % 3)
+                for (int64_t f : std::vector<int64_t>(v.boundaries))
+                    for (int64_t k = f, e = f + int64_t(rng() % 16); k < e && k < int64_t(v.keys.size()); ++k)
+                        v.keys[size_t(k)] = Hash{};
+            if (seed % 4 == 3)
+                for (int64_t f : std::vector<int64_t>(v.boundaries)) v.boundaries.push_back(f + 1);
+            const std::vector<ChunkRange> whole = plan(v, r);
+            const int64_t n = int64_t(v.keys.size());
+            size_t had = 0;
+            for (int64_t known = 0; known <= n; ++known) {
+                const auto some = chunkRangesSoFar(std::span(v.keys).first(size_t(known)), n, v.boundaries, r);
+                ASSERT_GE(some.size(), had);
+                ASSERT_LE(some.size(), whole.size());
+                for (size_t i = 0; i < some.size(); ++i) ASSERT_EQ(some[i], whole[i]) << known << " of " << n;
+                if (!some.empty()) ASSERT_LE(some.back().first + some.back().count, known);
+                had = some.size();
+                // No later than two windows after its end: one in which a rival may stand, one in which the two may be alike.
+                // One of the longest is divided off only where no cut comes for half its length more.
+                const auto last = [&](const ChunkRange& c) {
+                    return c.first + (c.count == r.longest ? r.longest + r.longest / 2 : c.count) + 2 * r.window;
+                };
+                size_t due = 0;
+                while (due < whole.size() && last(whole[due]) < known) ++due;
+                ASSERT_GE(some.size(), due) << known << " of " << n;
+            }
+            ASSERT_EQ(had, whole.size());
+            for (const ChunkRange& c : whole) (c.count == r.longest ? divided : cut_at_beats) += 1;
+        }
+    EXPECT_GT(cut_at_beats, 100u);
+    EXPECT_GT(divided, 100u);
+}
+
+TEST(Chunks, ALongStretchIsDividedAsItsKeysCome) {
+    const Video v = video({{1, 3000}});
+    for (int64_t known : {0, 479, 480, 959, 960, 2400, 2999, 3000}) {
+        const auto some = chunkRangesSoFar(std::span(v.keys).first(size_t(known)), 3000, v.boundaries, {});
+        EXPECT_EQ(int64_t(some.size()), known == 3000 ? 6 : std::min<int64_t>(known / 480, 5)) << known;
+    }
+}
+
 TEST(Chunks, TheKeyIsOfTheSettingsThePresetAndTheFramesInOrder) {
     const Video v = video({{1, 3}});
     const std::span<const Hash> k = v.keys;
