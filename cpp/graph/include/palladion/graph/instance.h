@@ -383,6 +383,9 @@ struct InstanceContext {
   /// has a timestamp pair opening right before it (time_each_dispatch, `timed`), the fill goes before the opening stamp,
   /// so no interval holds one; and a cut Write's goes before its first chunk. Not at the gpu layer: a regional band's
   /// Write stays a Write, and poisoning every Write would wipe earlier bands' rows.
+  /// A pass's row of its table (PassTemplate::table) is filled as the pass opens, with lifetime_fill_pattern(
+  /// lifetime_fill, the row), before its record callback writes it: what the callback leaves out shows like a word no
+  /// pass wrote.
   std::uint32_t lifetime_fill = 0;
   /// Test-only: the over-count check. `record` counts the dispatches each record call of a pass with a Cost makes and
   /// fails the recording, naming the pass, when they are more than the Cost declares (Cost::dispatches), or, for a
