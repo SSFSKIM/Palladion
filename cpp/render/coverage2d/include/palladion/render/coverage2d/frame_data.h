@@ -16,6 +16,7 @@
 
 #include "palladion/ir/hash.h"
 #include "palladion/render/coverage2d/bin.h"
+#include "palladion/render/coverage2d/layer_view.h"
 #include "palladion/render/coverage2d/streams.h"
 
 namespace palladion::render::regions {
@@ -100,6 +101,8 @@ class FrameData {
   // then names the error.
   const FrontData* front(const ir::Hash& step, const regions::FrameContext& context) const;
   const FrontData* find_front(const ir::Hash& step) const;
+  // The kept layers that lie over and under all else of a step, which `build` and `front` then leave out; null: none do.
+  const LayerStack* stack(const ir::Hash& step) const;
   // bin::drawn_points of a step; 0 for one the frame does not have.
   uint64_t points(const ir::Hash& step, const regions::FrameContext& context) const;
   // The finished pixels of a built step, for the member that needs no GPU

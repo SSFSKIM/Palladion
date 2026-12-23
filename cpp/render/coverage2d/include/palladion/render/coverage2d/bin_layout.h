@@ -96,7 +96,7 @@
 #define G2_HELD_WORDS 4   // tile, place in R_STEPS, steps | H_*, layers | clips << 16
 #define H_SAMPLED 0x80000000u
 #define H_VALUE 0x40000000u
-#define H_KIND(word) (((word) >> 28) & 3u)  // without levels, a few, many or with a rare paint, kept layers alone (streams.h)
+#define H_KIND(word) (((word) >> 28) & 3u)  // without levels, a few, many or with a rare paint (streams.h)
 // In R_STEPS: the record's entries, then for each edged one its own cover and
 // its innermost clip, then for each clip its cover and the next one out. The
 // covers and clips are numbered in R_COVERS and here; G2_NONE is none.
@@ -114,14 +114,12 @@
 // The cover slot. First the composite's indirect dispatches: V_KINDS x 2
 // lists of held tiles {tile, record's first word}, those of the second half the
 // tiles with complex pixels; then the tiles of one value, 256 a group; and
-// these one a group; and those that show kept layers alone.
+// these one a group.
 #define V_KINDS 3
 #define V_VALUES (2 * V_KINDS)
-#define V_LAYERS (V_VALUES + 1)       // the list of the tiles that show kept layers alone, and their dispatch
-#define V_LAYERS_ARGS (V_VALUES + 2)
-#define V_ARGS (V_VALUES + 3)
+#define V_ARGS (V_VALUES + 2)
 #define V_FIRST 32      // where the lists begin; the values' count is the word before
-#define V_LISTS 0       // two words a tile, V_VALUES + 2 lists of as many as the frame has
+#define V_LISTS 0       // two words a tile, V_VALUES + 1 lists of as many as the frame has
 #define V_RAW 1         // by cover: G2_RAW_WORDS
 #define V_PIXELS 2      // of the covers, three words each: the area and its four points as in a record, the mask
 #define V_HEADS 3       // the records without their chunks

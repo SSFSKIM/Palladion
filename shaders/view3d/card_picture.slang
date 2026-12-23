@@ -29,9 +29,18 @@ uint64_t* cardProducts(Shaded* v, CardPicture c) { return (uint64_t*)(v + 1) + c
 
 float cardDecode1(float x) { return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4); }
 LayerSpot cardSpot(Shaded* v, CardPicture* all, CardPicture c, uint2 p) { return layerSpot((uint*)all, cardProducts(v, c), c.place, p); }
+// Premultiplied, encoded. A card drawn for its frame alone has the frame's pixels for cells (drawn_cards.h): one is read.
+float4 cardCells(LayerSpot spot) {
+    if (spot.word == 0u) return float4(0);
+    if ((spot.word & 7u) != LAYER_FULL || asfloat(spot.place[LAYER_WIDE / 4][LAYER_WIDE % 4]) > 1.5) return layerIn<true>(spot.place, spot.word, spot.words, spot.q);
+    const uint4 ends = ((uint4*)spot.words)[0];
+    const uint2 own = uint2(spot.q) + uint(LAYER_BORDER);
+    const float4 v = (layerWide(ends.xy) + layerBytes(spot.words[4u + own.y * uint(LAYER_PITCH) + own.x]) * layerWide(ends.zw) * (1.0f / 255.0f)) * (1.0f / 65535.0f);
+    return float4(min(v.rgb, v.a), v.a);
+}
 // What the card shows at a pixel: display-linear light times alpha.
 float4 cardLight(LayerSpot spot) {
-    const float4 e = layerOf(spot);
+    const float4 e = cardCells(spot);
     if (e.a <= 0.0) return float4(0);
     const float3 s = e.rgb / e.a;
     return float4(float3(cardDecode1(s.r), cardDecode1(s.g), cardDecode1(s.b)) * e.a, e.a);

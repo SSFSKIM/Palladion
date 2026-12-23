@@ -226,6 +226,11 @@ const FrontData* FrameData::front(const ir::Hash& step, const regions::FrameCont
   return &s->front;
 }
 
+const LayerStack* FrameData::stack(const ir::Hash& step) const {
+  const Slot* s = slot(step);
+  return s && layers_ ? (*layers_)[s->data.step].stack.get() : nullptr;
+}
+
 uint64_t FrameData::points(const ir::Hash& step, const regions::FrameContext& context) const {
   const Slot* s = slot(step);
   return s ? bin::drawn_points(*frame_, s->front.step, context.resources) : 0;

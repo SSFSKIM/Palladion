@@ -32,42 +32,16 @@ float2 layerUnder(float2 x) { return (layerIn(x + 0.5f) + layerLine(layerIn(x + 
 // The weights of a cell whose middle lies d from a turned pixel's, along both of its axes, by half of its side.
 float2 layerWeight(float2 d, float half_) { return layerUnder(half_ - d) - layerUnder(-half_ - d); }
 
-// The tile that a pixel reads; `word` is zero where the layer shows nothing there.
-struct LayerSpot {
-    uint4* place;
-    uint* words;
-    uint word;
-    float2 q;  // the pixel's middle, in cells from the tile's corner
-    float4 head;
-    uint4 grid;
-};
-LayerSpot layerSpot(uint* table, uint64_t* products, uint place_, uint2 pixel) {
-    LayerSpot spot;
-    uint4* place = (uint4*)(table + place_);
-    const float4 turn = asfloat(place[LAYER_TURN / 4]), head = asfloat(place[LAYER_FROM / 4]);
-    spot.place = place, spot.words = nullptr, spot.word = 0u, spot.q = float2(0.0f), spot.head = head, spot.grid = uint4(0u);
-    const float2 p = (turn.xy * float(pixel.x) + turn.zw * float(pixel.y)) + head.xy;
-    if (!(p.x >= 0.0f && p.y >= 0.0f)) return spot;
-    const uint4 grid = place[LAYER_ACROSS / 4];
-    const uint2 tile = uint2(p) / uint(LAYER_TILE), at = tile / uint(LAYER_PART);
-    if (at.x >= grid.x || at.y >= grid.y) return spot;
-    uint4* part = place + LAYER_PLACE_WORDS / 4 + LAYER_PART_WORDS / 4 * (at.y * grid.x + at.x);
-    const uint4 where = part[0];
-    const uint2 own = tile - where.xy;
-    if (own.x >= where.z || own.y >= where.w) return spot;
-    uint* words = (uint*)products[part[1].x];
-    spot.words = words, spot.word = words[own.y * where.z + own.x], spot.q = p - float2(tile * uint(LAYER_TILE)), spot.grid = grid;
-    return spot;
+// Where a pixel's middle lies, in cells.
+float2 layerPoint(uint4* place, uint2 pixel) {
+    const float4 turn = asfloat(place[LAYER_TURN / 4]);
+    return (turn.xy * float(pixel.x) + turn.zw * float(pixel.y)) + asfloat(place[LAYER_FROM / 4]).xy;
 }
-// Premultiplied, 0 to 1; its alpha is one exactly where the tile says that it is opaque, or all of the pixel is.
-float4 layerOf(LayerSpot spot) {
-    const uint word = spot.word, kind = word & 7u;
-    if (kind == LAYER_EMPTY) return float4(0.0f);
-    uint* w = spot.words + (word >> 4);
-    const float2 q = spot.q;
-    const float4 head = spot.head;
-    const uint4 grid = spot.grid;
-    uint4* place = spot.place;
+// What a tile holds at q, counted in its cells from its corner; not of an empty one. `place`: the layer's; `word`: the
+// tile's, `w`: what it names. Premultiplied, 0 to 1; its alpha is one exactly where the tile says that it is opaque, or all
+// of the pixel is. Without TURNS of a layer that isn't turned.
+float4 layerIn<let TURNS : bool>(uint4* place, uint word, uint* w, float2 q) {
+    const uint kind = word & 7u;
     float4 v = float4(0.0f);
     if (kind == LAYER_ONE) v = layerWide(*(uint2*)w);
     else if (kind == LAYER_EIGHTH) {
@@ -75,17 +49,13 @@ float4 layerOf(LayerSpot spot) {
         [ForceUnroll] for (uint b = 0u; b < 3u; ++b)
             [ForceUnroll] for (uint a = 0u; a < 3u; ++a) v += (x[a] * y[b]) * layerWide(((uint2*)w)[3u * b + a]);
     } else {
+        const float4 head = asfloat(place[LAYER_FROM / 4]);
+        const uint4 grid = place[LAYER_ACROSS / 4];
         const float r = head.z;
         const uint4 ends = ((uint4*)w)[0];
         uint* cells = w + 4;
         const uint4 turned = place[LAYER_TURNED / 4];
-#ifdef LAYER_READ_ALONE
-        if (r < 1.5f) {  // a card drawn for its frame: its cells are the frame's pixels (drawn_cards.h)
-            const int2 own = int2(q) + LAYER_BORDER;
-            v = layerBytes(cells[own.y * LAYER_PITCH + own.x]);
-        } else
-#endif
-        if (turned.x == 0u) {
+        if (!TURNS || turned.x == 0u) {
             const float2 v_ = asfloat(grid.zw);
             const LayerTaps x = LayerTaps(q.x - 0.5f * r, r, head.w), y = LayerTaps(q.y - 0.5f * v_.x, v_.x, v_.y);
             uint row = uint(y.first + LAYER_BORDER) * uint(LAYER_PITCH) + uint(x.first + LAYER_BORDER);
@@ -116,11 +86,40 @@ float4 layerOf(LayerSpot spot) {
     const float alpha = (word & LAYER_OPAQUE) != 0u ? 1.0f : clamp(v.w, 0.0f, 1.0f);
     return float4(clamp(v.xyz, float3(0.0f), float3(alpha)), alpha);
 }
-float4 layerAt(uint* table, uint64_t* products, uint place, uint2 pixel) { return layerOf(layerSpot(table, products, place, pixel)); }
+// The tile that a pixel's middle lies in; `word` is zero where the layer shows nothing there.
+struct LayerSpot {
+    uint4* place;
+    uint* words;  // that it names
+    uint word;
+    float2 q;     // layerIn's
+};
+LayerSpot layerSpot(uint* table, uint64_t* products, uint place_, uint2 pixel) {
+    LayerSpot spot;
+    uint4* place = (uint4*)(table + place_);
+    spot.place = place, spot.words = nullptr, spot.word = 0u, spot.q = float2(0.0f);
+    const float2 p = layerPoint(place, pixel);
+    if (!(p.x >= 0.0f && p.y >= 0.0f)) return spot;
+    const uint4 grid = place[LAYER_ACROSS / 4];
+    const uint2 tile = uint2(p) / uint(LAYER_TILE), at = tile / uint(LAYER_PART);
+    if (at.x >= grid.x || at.y >= grid.y) return spot;
+    uint4* part = place + LAYER_PLACE_WORDS / 4 + LAYER_PART_WORDS / 4 * (at.y * grid.x + at.x);
+    const uint4 where = part[0];
+    const uint2 own = tile - where.xy;
+    if (own.x >= where.z || own.y >= where.w) return spot;
+    uint* words = (uint*)products[part[1].x];
+    const uint word = words[own.y * where.z + own.x];
+    if ((word & 7u) == LAYER_EMPTY) return spot;
+    spot.words = words + (word >> 4), spot.word = word, spot.q = p - float2(tile * uint(LAYER_TILE));
+    return spot;
+}
 #ifndef LAYER_READ_ALONE
+float4 layerAt(uint* table, uint64_t* products, uint place, uint2 pixel) {
+    const LayerSpot spot = layerSpot(table, products, place, pixel);
+    return spot.word == 0u ? float4(0.0f) : layerIn<true>(spot.place, spot.word, spot.words, spot.q);
+}
 // With the draw's opacity and tint.
+float4 layerPainted(Row row, float4 v) { return ((row.what() & PICTURE_COLOUR) != 0u ? v : float4(v.w)) * asfloat(row.color); }
 float4 layerShown(uint* table, uint64_t* products, Row row, uint2 pixel) {
-    const float4 v = layerAt(table, products, row.at(), pixel);
-    return ((row.what() & PICTURE_COLOUR) != 0u ? v : float4(v.w)) * asfloat(row.color);
+    return layerPainted(row, layerAt(table, products, row.at(), pixel));
 }
 #endif

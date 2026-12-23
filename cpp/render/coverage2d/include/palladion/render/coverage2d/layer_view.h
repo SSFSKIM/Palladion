@@ -61,12 +61,31 @@ class LayerCells {
   std::unique_ptr<Impl> impl_;
 };
 
+// The kept layers of a step that lie under all of its other draws, and those over all of them: the overlay is a pixel's
+// sum of them, from the front, about the one colour that the others leave there, drawn as a step of their own (`rest`). So
+// they are in no tile's list, and where the others are opaque, or show nothing, that is known of a tile at once. A layer
+// among the others is one of them; and so are those under them where one blends by what lies below it: by any mode but
+// the normal one and plus, which take one factor of all that is below. A pixel's overlay is so rounded to halves once more.
+struct LayerStack {
+  std::vector<Paint> paints;  // the layers', the front one last
+  std::vector<PlacedPicture> pictures;
+  std::optional<C4> base;  // under them, and so not under the others
+  uint32_t under = 0;      // how many of the layers lie under the others
+  bool drawn = false;      // whether there are any others
+  bool turned = false;     // whether a layer is
+  std::shared_ptr<const scene::OverlayStep> rest;
+  std::vector<uint32_t> words;  // as the kernel reads it (coverage2d_stack.slang): the layers' rows, the base's, their places
+};
+// Lays them over and under what `rest` shows.
+void lay(const LayerStack& stack, int width, int height, Overlay& out);
+
 // The layers that a step reads: `names`, in the order of its node's inputs, are the parts that its frame can see, once
 // each. A draw without a view is drawn on the frame's own pixels.
 struct StepLayers {
   std::vector<LayerName> names;
   std::vector<std::shared_ptr<const scene::PictureContent>> contents;  // once each
   std::vector<std::pair<const scene::Draw2*, std::shared_ptr<const LayerView>>> views;
+  std::shared_ptr<const LayerStack> stack;  // null: the step has none that lie so
   std::shared_ptr<const LayerView> of(const scene::Draw2&) const;
   // The view of a content that `m` takes to pixels, and its parts among the names; `rest`: layer_cells. Null: the map is
   // none that a layer is read through.

@@ -523,10 +523,28 @@ std::optional<Box> picture_box(const scene::Draw2& d, const Affine2d& px, const 
   return widened(mapped(after(px, d.picture->place), widened(*box, ir::kSoftReach * soft.sigma[0], ir::kSoftReach * soft.sigma[1])), 4, 4);
 }
 
-Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int height, const CpuResources& resources,
-                    SoftStore& store, std::vector<PlacedPicture>& pictures, bool points, std::shared_ptr<const LayerView> layer) {
+namespace {
+void in_range(const scene::Draw2& d) {
   for (const float v : {d.color[0], d.color[1], d.color[2], d.color[3], d.opacity})
     if (!(v >= 0 && v <= 1)) throw std::invalid_argument("coverage2d: color or opacity outside [0, 1]");
+}
+}  // namespace
+
+Paint paint_layer(const scene::Draw2& d, std::shared_ptr<const LayerView> layer, std::vector<PlacedPicture>& pictures) {
+  in_range(d);
+  const scene::PictureUse& use = *d.picture;
+  const float a = d.color[3] * d.opacity;
+  Paint p{{0, 0, 0, a}, d.entity, uint32_t(d.blend) << 4 | PAINT_LAYER | PAINT_RARE | (use.soft->alpha ? 0 : PICTURE_COLOUR)};
+  for (size_t k = 0; k < 3; ++k) p.color[k] = use.tinted ? d.color[k] * a : a;
+  p.gradient = uint32_t(pictures.size());
+  PlacedPicture& at = pictures.emplace_back();
+  at.reach = layer->reach, at.layer = std::move(layer);
+  return p;
+}
+
+Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int height, const CpuResources& resources,
+                    SoftStore& store, std::vector<PlacedPicture>& pictures, bool points, std::shared_ptr<const LayerView> layer) {
+  in_range(d);
   if (d.blend > schema::BlendMode::MAX) throw std::invalid_argument("coverage2d: an unknown blend mode");
   if (!d.picture || d.paint != scene::PaintKind::Picture) throw std::invalid_argument("coverage2d: a picture's draw without one");
   const scene::PictureUse& use = *d.picture;
@@ -545,13 +563,8 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
   };
   if (a == 0) return nothing();
   if (layer) {
-    if (layer->parts.empty() || layer->reach[0] >= layer->reach[2] || layer->reach[1] >= layer->reach[3]) return nothing();
-    p.what = uint32_t(d.blend) << 4 | PAINT_LAYER | PAINT_RARE | (soft.alpha ? 0 : PICTURE_COLOUR);
-    for (size_t k = 0; k < 3; ++k) p.color[k] = use.tinted ? d.color[k] * a : a;
-    p.gradient = uint32_t(pictures.size());
-    PlacedPicture& at = pictures.emplace_back();
-    at.reach = layer->reach, at.layer = std::move(layer);
-    return p;
+    if (!layer->shows()) return nothing();
+    return paint_layer(d, std::move(layer), pictures);
   }
   const auto box = store.box(*soft.content, resources);
   if (!box) return everywhere();

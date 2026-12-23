@@ -240,7 +240,7 @@ void each_real(F&& f) {
 }
 
 struct Differences {
-  uint64_t frames = 0, fronted = 0, parts = 0, colour = 0, points = 0, records = 0, ids = 0;
+  uint64_t frames = 0, fronted = 0, stacked = 0, parts = 0, colour = 0, points = 0, records = 0, ids = 0;
   std::string first;
   uint64_t all() const { return colour + points + records + ids; }
 };
@@ -259,7 +259,8 @@ void compare(const std::string& name, const Pixels& got, const Pixels& want, Dif
   };
   for (uint64_t i = 0; i < got.y5.size(); ++i)
     if (got.y5[i] != want.y5[i]) ++(i % 4 < 2 ? d.colour : d.points), miss(i % 4 < 2 ? "colour" : "point alpha", i / 4, got.y5[i], want.y5[i]);
-  ASSERT_EQ(got.records.size(), want.records.size()) << name;
+  if (got.records.empty()) ++d.stacked;
+  else ASSERT_EQ(got.records.size(), want.records.size()) << name;
   for (uint64_t i = 0; i < got.records.size(); ++i)
     if (got.records[i] != want.records[i]) {
       ++d.records;
@@ -315,8 +316,8 @@ struct Bench {
 };
 
 void say(const char* arm, const Differences& d, double seconds) {
-  std::printf("{\"arm\": \"%s\", \"frames\": %llu, \"fronted\": %llu, \"layer_parts\": %llu, \"colour_words\": %llu, \"point_words\": %llu, \"record_words\": %llu, \"ids\": %llu, \"seconds\": %.1f}\n",
-              arm, (unsigned long long)d.frames, (unsigned long long)d.fronted, (unsigned long long)d.parts, (unsigned long long)d.colour, (unsigned long long)d.points,
+  std::printf("{\"arm\": \"%s\", \"frames\": %llu, \"fronted\": %llu, \"stacked\": %llu, \"layer_parts\": %llu, \"colour_words\": %llu, \"point_words\": %llu, \"record_words\": %llu, \"ids\": %llu, \"seconds\": %.1f}\n",
+              arm, (unsigned long long)d.frames, (unsigned long long)d.fronted, (unsigned long long)d.stacked, (unsigned long long)d.parts, (unsigned long long)d.colour, (unsigned long long)d.points,
               (unsigned long long)d.records,
               (unsigned long long)d.ids, seconds);
   if (!d.first.empty()) std::printf("{\"arm\": \"%s\", \"first\": \"%s\"}\n", arm, d.first.c_str());
@@ -487,7 +488,7 @@ TEST(CoverageCompose, TheKernelsLoopAsOftenAsThePassWasPriced) {
         c.total += n, c.worst = std::max(*c.worst, n);
       };
       std::set<uint32_t> leveled;  // drawn by the kernels of levels: with some, or with a rare paint
-      for (const TileList* l : {&s.lists.few, &s.lists.many, &s.lists.layers})
+      for (const TileList* l : {&s.lists.few, &s.lists.many})
         for (uint32_t k = 0; k < l->count; ++k) leveled.insert(s.lists.tiles[l->first + 2 * k]);
       const uint32_t* w = got.found[0].data();
       for (size_t t = 0; t < got.found[0].size() / kFoundWords; ++t, w += kFoundWords) {

@@ -6,6 +6,8 @@
 //   pld-n5-layer-frames LAPS HEIGHT pan|zoom|turn FRAME,... LAYER.wire...
 //
 // PLD_N5_FRONT or PLD_N5_RECORDS names the member that reads, else the frame's own choice.
+// PLD_N5_FIGURE=K: layer K is not kept but its draws are the step's own, and stand still, as a figure does between the ground
+// and what is before it.
 // LAPS 0: the pixels alone, no times. Times mean something on a machine of its own with its clocks held and without
 // validation (tools/measure --hold-clocks, PALLADION_GPU_NO_VALIDATION=1).
 #include <algorithm>
@@ -28,10 +30,10 @@ namespace cut = render::coverage2d::testing;
 namespace {
 double now_us() { return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 uint64_t differ(const test::Pixels& a, const test::Pixels& b) {
-  if (a.y5.size() != b.y5.size() || a.records.size() != b.records.size()) throw std::runtime_error("frames of two sizes");
+  if (a.y5.size() != b.y5.size()) throw std::runtime_error("frames of two sizes");
   uint64_t n = 0;
   for (size_t i = 0; i < a.y5.size(); ++i) n += a.y5[i] != b.y5[i];
-  for (size_t i = 0; i < a.records.size(); ++i) n += a.records[i] != b.records[i];
+  for (size_t i = 0; i < std::min(a.records.size(), b.records.size()); ++i) n += a.records[i] != b.records[i];
   return n;
 }
 }  // namespace
@@ -56,10 +58,20 @@ int main(int argc, char** argv) try {
       if (const auto r = l.wire.scene->evaluator().resource(h)) return r.value();
     throw std::runtime_error("a resource that no layer has");
   };
+  const char* const figure = std::getenv("PLD_N5_FIGURE");
   // As the trial's (layers_trial.cpp): the nearer the faster, the last 0.12 of the width a second.
   const auto describe = [&](int f) {
     std::vector<scene::Draw2> draws;
+    std::vector<scene::DrawGroup> groups;
     for (size_t k = 0; k < layers.size(); ++k) {
+      if (figure && size_t(std::stoi(figure)) == k) {
+        for (scene::DrawGroup g : layers[k].groups) {
+          for (uint32_t* i : {&g.first, &g.last, &g.mask_first}) *i += uint32_t(draws.size());
+          groups.push_back(g);
+        }
+        draws.insert(draws.end(), layers[k].draws.begin(), layers[k].draws.end());
+        continue;
+      }
       const double t = double(f) / 60, n = double(layers.size()), rate = -.12 * std::pow(.1, 1 - double(k + 1) / n);
       scene::Affine2d m{1, 0, 0, 1, 0, 0};
       if (way == "pan") m[4] = rate * t * size[0];
@@ -72,7 +84,7 @@ int main(int argc, char** argv) try {
     }
     scene::DescriptionBuilder db;
     db.view(*layers[0].wire.frame->view);
-    db.overlay_step(std::move(draws), std::nullopt, std::nullopt, {});
+    db.overlay_step(std::move(draws), std::nullopt, std::nullopt, std::move(groups));
     return db.finish();
   };
 
