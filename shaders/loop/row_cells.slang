@@ -1,6 +1,7 @@
-// What a surface's linear plane holds, told to the host: one hash for each cell of 128x4 pixels, of the words that one
-// group of 32x2 threads writes there (a thread's are its 4x2 block's), so a cell has one writer. The host adds the cells
-// of a band of rows and compares the sums of one picture and the next (outputs.h, fold_row_cells).
+// What a surface's linear plane holds, told to the host: one hash for each cell, of the words that one group writes there
+// (a thread's are its 4x2 block's), so a cell has one writer: 128x4 pixels for a group of 32x2 threads, 16x16 for a square
+// that shades (outputs.h, RowCells). The host adds the cells of a band of rows and compares the sums of one picture and the
+// next (fold_row_cells).
 //
 // A thread's part starts from its place in the picture and takes in its words one after another by a bijection of 64
 // bits (pcg2d, Jarzynski and Olano 2020), so a word that changes alone always changes it. A cell is the sum of its parts.
@@ -24,9 +25,10 @@ uint2 cellPart10(uint2 block, uint2 words[3]) {
     return cellMix(cellMix(cellMix(cellMix(cellMix(block) ^ words[0]) ^ words[1]) ^ words[2]));
 }
 
-// Called by every thread of the group, those past the picture with a part of 0. `cells`: null where nobody reads them.
+// Called by every thread of the group, those without a block with a part of 0; the group's blocks are its first threads'.
+// `cells`: null where nobody reads them.
 void closeCell(uint2* cells, uint2 part, uint thread, uint cell) {
-    cellParts[thread] = part;
+    if (thread < 64u) cellParts[thread] = part;
     GroupMemoryBarrierWithGroupSync();
     if (thread != 0u || cells == nullptr) return;
     uint2 sum = uint2(0u);

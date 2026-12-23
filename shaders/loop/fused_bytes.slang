@@ -113,21 +113,30 @@ bool blockOf(uint2 group, uint lane, out uint2 t) {
     t = uint2(SQUARE / 4u * group.x + lane % (SQUARE / 4u), SQUARE / 2u * group.y + lane / (SQUARE / 4u));
     return lane < SQUARE * SQUARE / 8u && blockInside(t);
 }
+// Its cell: a chunk starts at a multiple of SQUARE rows (its cut's finest chunk).
+uint squareOf(uint2 group) { return (low(g.chunk) / (SQUARE / 2u) + group.y) * ((even().x + SQUARE - 1u) / SQUARE) + group.x; }
 [shader("compute")]
 [numthreads(SQUARE, SQUARE, 1)]
 void csShadedBlocks(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint lane : SV_GroupIndex) {
     const ShadedPicture picture = shadedSquare<false>(gid.xy, at.xy);
-    uint2 t;
-    if (blockOf(gid.xy, lane, t))
-        nv12Block(picture, source(), videoRows(), g.bytes, stride(), even().y * stride(), low(g.chunk) + t.y, t.x);
+    uint2 t, part = uint2(0u);
+    if (blockOf(gid.xy, lane, t)) {
+        const uint pair = low(g.chunk) + t.y;
+        part = cellPart(uint2(t.x, pair), nv12Block(picture, source(), videoRows(), g.bytes, stride(), even().y * stride(), pair, t.x));
+    }
+    closeCell(g.cells, part, lane, squareOf(gid.xy));
 }
 [shader("compute")]
 [numthreads(SQUARE, SQUARE, 1)]
 void csShadedBlocks10(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint lane : SV_GroupIndex) {
     const ShadedPicture picture = shadedSquare<true>(gid.xy, at.xy);
-    uint2 t;
-    uint2 words[3];
-    if (blockOf(gid.xy, lane, t))
-        p010Block(picture, source(), videoRows(512.0), g.bytes, stride(), even().y * stride(), low(g.chunk) + t.y, t.x, words);
+    uint2 t, part = uint2(0u);
+    if (blockOf(gid.xy, lane, t)) {
+        const uint pair = low(g.chunk) + t.y;
+        uint2 words[3];
+        p010Block(picture, source(), videoRows(512.0), g.bytes, stride(), even().y * stride(), pair, t.x, words);
+        part = cellPart10(uint2(t.x, pair), words);
+    }
+    closeCell(g.cells, part, lane, squareOf(gid.xy));
 }
 #endif
