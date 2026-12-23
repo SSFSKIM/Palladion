@@ -23,7 +23,7 @@ The names are `C3`'s (2026-12-23). `distance` and not `depth`, which in Manim is
 
 ## The rules
 
-**1. A layer keeps the look it was drawn with.** An author lays everything out in the frame's 8 units, as now, and gives a layer a depth. Seen from the camera it was laid out for, the picture is the same with depths and without; a layer twice as far away is a plane twice as large. So depth never disturbs a composition. The camera meant is the opening one, or the one at a moment the author names, so that a later composition is laid out like the first. This distance is where the layer is laid out: a constant, and the only thing that sets its scale. **Moving a thing to another distance is a movement:** it keeps its true size, so it grows, softens and passes others. What an author measures (`get_center`, `width`, `next_to`) stays in the layout's numbers, whatever the camera does. *(Rejected: true sizes, where a layer shrinks as its depth grows and the layout is redone for every depth.)*
+**1. A layer keeps the look it was drawn with.** An author lays everything out in the frame's 8 units, as now, and gives a layer a depth. Seen from the camera it was laid out for, everything has the place and the size it has without depths; a layer twice as far away is a plane twice as large. (What is half transparent looks lighter, since layers mix as light.) So depth never disturbs a composition. The camera meant is the opening one, or the one at a moment the author names, so that a later composition is laid out like the first. This distance is where the layer is laid out: a constant, and the only thing that sets its scale. **Moving a thing to another distance is a movement:** it keeps its true size, so it grows, softens and passes others. What an author measures (`get_center`, `width`, `next_to`) stays in the layout's numbers, whatever the camera does. *(Rejected: true sizes, where a layer shrinks as its depth grows and the layout is redone for every depth.)*
 
 **2. A thing with a distance is in the world. A thing without one is flat:** drawn over the world, sharp, in its authored colours, and moved by `camera.frame` alone. That is every drawing of today, in 2D scenes and over 3D, and adding a 3D object to a scene changes nothing about the others. What is also fixed to the frame, as a caption is, does not follow `camera.frame` either. **Passing from one to another during a film never jumps:** at that moment the thing keeps its place and size on the screen, and from then on it follows what it now belongs to. So `fix_in_frame()` after a play takes what the camera sees then, and `at_distance` after a play is laid out for the camera of that moment. Only its softness, and what stands before it, change at once.
 
@@ -89,7 +89,6 @@ Shot 3 of `cinematic-2d`'s four (a square in Syene at noon: 70 drawn layers, a r
 
 | | |
 |---|---|
-| The record in the package | proposed on the engine's page; `C3` and the Phase 1 writer read the shape |
 | A lamp for layers: from their distances, the shadow one throws on the next is one more read of its kept blur, by `cinematic-2d`'s derivation | `light-transport`, with these distances |
 | Haze that thickens with distance: one colour and one length for the scene | step 1, if the shot shows its worth |
 | A camera that breathes like a held one | later, an animation helper |
