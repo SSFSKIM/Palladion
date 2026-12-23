@@ -74,6 +74,8 @@ class SceneCache {
 
   /// Drops every scene it keeps (the control).
   void clear();
+  /// Drops scenes until the rest hold no more than `bytes`, as its own bound does.
+  void trim(std::size_t bytes);
   SceneCacheCounts counts() const;
 
  private:
@@ -89,7 +91,7 @@ class SceneCache {
   };
   std::map<ir::Hash, Entry> entries_;
   /// What goes for the bounds (mutex_ held), to be freed without it: a large scene takes a while.
-  std::vector<std::shared_ptr<const OpenedScene>> evict();
+  std::vector<std::shared_ptr<const OpenedScene>> evict(std::size_t bytes);
   /// A key being opened: the first caller opens it outside the lock; later callers of the same key
   /// wait for its result (one evaluator created per key, D8), callers of other keys do not.
   struct Opening {

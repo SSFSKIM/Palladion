@@ -218,6 +218,10 @@ TEST(SceneOpening, TheCacheKeepsWhatIsHeldAndWhatWasUsedLately) {
     ASSERT_TRUE(c->open(files[2], d));
     EXPECT_FALSE(c->find(hashes[0]));
     EXPECT_EQ(c->counts().evicted, 4u);
+    held = c->find(hashes[3]);
+    c->trim(0);
+    EXPECT_EQ(c->counts().entries, 1u);
+    EXPECT_EQ(c->find(hashes[3]), held);
   }
 }
 

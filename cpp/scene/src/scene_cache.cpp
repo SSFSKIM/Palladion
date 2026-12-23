@@ -123,7 +123,7 @@ std::shared_ptr<const OpenedScene> SceneCache::lookup_or_open(
           throw;
         }
         ++counts_.opened;
-        gone = evict();
+        gone = evict(bytes_);
       }
       mine = end_opening(key);
     }
@@ -153,11 +153,11 @@ std::shared_ptr<const OpenedScene> SceneCache::find(const ir::Hash& package, con
   return it->second.scene;
 }
 
-std::vector<std::shared_ptr<const OpenedScene>> SceneCache::evict() {
+std::vector<std::shared_ptr<const OpenedScene>> SceneCache::evict(std::size_t most) {
   std::vector<std::shared_ptr<const OpenedScene>> gone;
   std::size_t bytes = 0;
   for (const auto& [key, e] : entries_) bytes += e.scene->held_bytes();
-  for (auto at = lru_.end(); at != lru_.begin() && (entries_.size() > bound_ || bytes > bytes_);) {
+  for (auto at = lru_.end(); at != lru_.begin() && (entries_.size() > bound_ || bytes > most);) {
     --at;
     const auto it = entries_.find(*at);
     if (it->second.scene.use_count() > 1) continue;
@@ -194,6 +194,12 @@ void SceneCache::clear() {
   counts_.evicted += entries_.size();
   entries_.clear();
   lru_.clear();
+}
+
+void SceneCache::trim(std::size_t bytes) {
+  std::vector<std::shared_ptr<const OpenedScene>> gone;
+  std::lock_guard lock(mutex_);
+  gone = evict(bytes);
 }
 
 SceneCacheCounts SceneCache::counts() const {

@@ -2,6 +2,7 @@
 // it has planned. For chunks.cpp on both paths, and for pictures_loop.cpp.
 #pragma once
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -18,7 +19,7 @@
 namespace palladion::daemon::jobs::detail {
 
 // The package's scene. On the frame loop's path the last ones stay open, each with its package, within a share of the
-// host's memory: a video's plan and its chunks, a film's of many shots too, and the pictures of one package open it once,
+// host's memory (frame_keys.cpp, scenes): a video's plan and its chunks, a film's of many shots too, open each once,
 // whatever an author builds and draws meanwhile. The present renderer has no other use for it.
 // Throws JobError for one that cannot be opened.
 std::shared_ptr<const scene::OpenedScene> opened_scene(const dl::PackageFrames&);
@@ -30,6 +31,8 @@ struct PackageFile {
 };
 // The same from there. JobError too where it is not open and the file is another package's by now.
 std::shared_ptr<const scene::OpenedScene> opened_scene(const PackageFile&);
+// Where nobody has asked for a scene for so long, keeps a small part of them (loop_request.cpp, rest).
+void rest_scenes(std::chrono::steady_clock::duration idle);
 
 struct Shown {
   // The description's digest. Frames share one when their pictures are the same; their snapshots then differ at most in
@@ -43,8 +46,8 @@ Shown shown_by(const scene::FrameDescription&);
 std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const scene::OpenedScene>&,
                                                   std::span<const std::int64_t> frames, const eval::Shutter&, ir::Diagnostics&);
 
-// What a video asks of its packages before one of their frames is drawn. A plan leaves it here, so neither the chunks that
-// follow it nor the next plan opens a package but to describe or draw it.
+// What a video asks of its packages before one of their frames is drawn. A plan leaves it here for the chunks that follow
+// it and for the next plan.
 struct PackageFacts {
   std::int64_t frames = 0;
   std::array<double, 2> frame_size = {};

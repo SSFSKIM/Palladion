@@ -24,7 +24,7 @@ namespace palladion::daemon::jobs::detail {
 namespace {
 
 // Its bound is a thirty-second of the host's memory, from half a gigabyte to four: a film's shots beside a few authors'
-// scenes. A heavy flat scene of 15,000 nodes holds some 200 MB, a lesson's shot some 10.
+// scenes. A heavy flat scene of 15,000 nodes holds some 230 MB, a lesson's shot some 10.
 scene::SceneCache& scenes() {
   static scene::SceneCache& cache = []() -> scene::SceneCache& {
     const std::size_t memory = std::size_t(sysconf(_SC_PHYS_PAGES)) * std::size_t(sysconf(_SC_PAGESIZE));
@@ -41,7 +41,10 @@ scene::SceneCache& scenes() {
   return cache;
 }
 
+std::atomic<std::chrono::steady_clock::duration> scenes_asked{};  // when one was last
+
 std::shared_ptr<const scene::OpenedScene> opened(const std::shared_ptr<const eval::OpenedPackage>& package, ir::Diagnostics& d) {
+  scenes_asked = std::chrono::steady_clock::now().time_since_epoch();
   if (package)
     if (auto scene = scenes().open(package, d)) return scene;
   std::string why = "the package's scene cannot be opened";
@@ -58,12 +61,20 @@ std::shared_ptr<const scene::OpenedScene> opened_scene(const dl::PackageFrames& 
 
 std::shared_ptr<const scene::OpenedScene> opened_scene(const PackageFile& file) {
   // By the plan's hash: no file is read, and none need be there any more.
-  if (auto open = scenes().find(file.hash)) return open;
+  if (auto open = scenes().find(file.hash)) {
+    scenes_asked = std::chrono::steady_clock::now().time_since_epoch();
+    return open;
+  }
   ir::Diagnostics d;
   const std::shared_ptr<const eval::OpenedPackage> package = opened_packages().open(file.path, d);
   if (package && package->container().package_hash != file.hash)
     throw JobError("the package at " + file.path.string() + " is another one than its video was planned from");
   return opened(package, d);
+}
+
+void rest_scenes(std::chrono::steady_clock::duration idle) {
+  constexpr std::size_t kIdleBytes = std::size_t(256) << 20;  // the last scene, unless it is a very large one, or a short film's
+  if (std::chrono::steady_clock::now().time_since_epoch() - scenes_asked.load() >= idle) scenes().trim(kIdleBytes);
 }
 
 Shown shown_by(const scene::FrameDescription& d) {
