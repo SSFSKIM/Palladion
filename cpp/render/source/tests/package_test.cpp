@@ -341,8 +341,8 @@ TEST_F(PackageTest, SurfacesGivenAsAFormulaAreEvaluatedOnceAndDrawn) {
   loop::Engine engine(*device, {});
   auto store = engine.residents();
   const auto shared = std::make_shared<SceneWorkers>(scene);
-  ASSERT_EQ(shared->formulas->surfaces().size(), 2u);
-  for (const auto& s : shared->formulas->surfaces()) EXPECT_EQ(s.error + s.tape_error, "");
+  ASSERT_EQ(shared->brought.formulas->surfaces().size(), 2u);
+  for (const auto& s : shared->brought.formulas->surfaces()) EXPECT_EQ(s.error + s.tape_error, "");
   // Eight steps, one view a fold: the views still take turns with one view's storage, as without surfaces.
   Parts parts;
   parts.reads = regions::ViewReads::ActiveTiles;
@@ -406,7 +406,7 @@ TEST_F(PackageTest, AScenesKernelsJoinTheRegistryUnderOnePreset) {
   ASSERT_TRUE(package);
   ir::Diagnostics diag;
   const SceneWorkers curved(scene::OpenedScene::open(std::move(package->file), diag));
-  const auto plain = add_kernels(*registry, workers->formulas), own = add_kernels(*registry, curved.formulas);
+  const auto plain = add_kernels(*registry, workers->brought.formulas), own = add_kernels(*registry, curved.brought.formulas);
   EXPECT_THROW(make_preset("master-1080p", *registry, *device), std::runtime_error);
   const auto one = make_preset("master-1080p", *plain, *device), other = make_preset("master-1080p", *own, *device);
   EXPECT_EQ(one->key, other->key);
@@ -502,7 +502,7 @@ TEST_F(PackageTest, TheOverlayIsTodaysUnlessN5sIsAskedForByName) {
     };
     const auto today = make_registry(c);
     EXPECT_TRUE(today->members(overlay2d::kKind, coverage2d::kGroup).empty());
-    const auto kernels = add_kernels(*today, workers->formulas);  // the masters name a scene's own formula kernels
+    const auto kernels = add_kernels(*today, workers->brought.formulas);  // the masters name a scene's own formula kernels
     for (const char* preset : {"preview", "master-1080p", "master-4k"}) EXPECT_EQ(drawn_by(*kernels, preset), overlay2d::kGroup) << preset;
     std::set<ir::Hash> contents{today->content_hash()};
     for (const char* name : {coverage2d::kGroup, coverage2d::kFront, coverage2d::kRecords}) {

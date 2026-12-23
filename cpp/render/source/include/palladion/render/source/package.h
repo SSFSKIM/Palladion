@@ -20,6 +20,7 @@ class OutlineStore;
 namespace bin { class PathStore; }
 }  // namespace palladion::render::coverage2d
 namespace palladion::render::exprnodes { class Package; }
+namespace palladion::render::package { class Package; }
 
 namespace palladion::render::source {
 
@@ -28,20 +29,26 @@ enum class ViewBounds { Whole, Swept };
 // caller has them, are one position, drawn once.
 // Frames: each frame is a position of its own (what a run is checked against).
 enum class Positions { Runs, Frames };
-// The scene's surfaces given as a formula, lowered: what a registry for its frames takes the Kernel evaluator from.
-std::shared_ptr<const exprnodes::Package> formulas_of(const std::shared_ptr<const scene::OpenedScene>& scene);
+// What a scene brings that is drawn by code of its own, made once when it opens: what a registry for its frames is made of
+// beside the engine's.
+struct Brought {
+  std::shared_ptr<const exprnodes::Package> formulas;  // its surfaces given as a formula, lowered; never null once made
+  std::shared_ptr<const package::Package> shaders;     // its shaders; null for none
+};
+Brought brought_by(const std::shared_ptr<const scene::OpenedScene>& scene);
+// Of all of them, each once: for the one registry of a job over several scenes.
+Brought join(std::span<const Brought> all);
 
 // Share one of these between jobs using the same opened scene. Workers
 // are exclusive during N1 evaluation, not tied to an OS thread. At most
 // the high-water mark of concurrent evaluations survives for reuse.
 class SceneWorkers final {
  public:
-  // `lowered`: formulas_of() the same scene, by who has them already.
-  explicit SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened,
-                        std::shared_ptr<const exprnodes::Package> lowered = nullptr);
+  // `made`: brought_by() the same scene, by who has it already.
+  explicit SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made = {});
   const std::shared_ptr<const scene::OpenedScene> scene;
-  // formulas_of(scene), once.
-  const std::shared_ptr<const exprnodes::Package> formulas;
+  // brought_by(scene), once.
+  const Brought brought;
   std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const eval::Shutter& shutter,
                                                           ir::Diagnostics& diagnostics);
 

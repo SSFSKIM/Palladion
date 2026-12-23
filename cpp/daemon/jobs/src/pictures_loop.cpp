@@ -76,9 +76,9 @@ class LoopPictures final : public PicturePath {
   const LoopRequest::Making& making() {
     if (!making_) try {
         by_.warm();
-        const auto formulas = scene()->formulas;
+        const source::Brought brought = scene()->brought;
         by_.lap("scene");
-        making_ = by_.make(formulas);
+        making_ = by_.make(brought);
       } catch (const LoopRefusal& e) {
         if (!errors()) refuse_elsewhere(by_.in_job(e));
         by_.refuse(e);
@@ -93,7 +93,7 @@ class LoopPictures final : public PicturePath {
     if (frames.size() != 1) return describe_frames(scene()->scene, frames, by_.shutter, d);
     const auto description = scene()->describe(frames[0], by_.shutter, d);
     if (!description) return std::nullopt;
-    return std::vector{shown_by(*description)};
+    return std::vector{shown_by(*scene()->scene, *description)};
   }
 
   dl::RenderStats drawn(std::span<const std::int64_t> frames, const PictureOrder& order,

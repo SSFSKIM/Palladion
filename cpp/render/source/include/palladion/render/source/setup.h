@@ -13,6 +13,7 @@
 #include "palladion/graph/registry.h"
 #include "palladion/ir/hash.h"
 #include "palladion/render/exprnodes/package.h"
+#include "palladion/render/package/package.h"
 #include "palladion/render/loop/engine.h"
 #include "palladion/render/regions/composite.h"
 
@@ -43,6 +44,11 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass, c
 // draw. A scene with none needs it too: such a preset names the kernels' group. The same registry comes of every such scene.
 std::shared_ptr<const graph::RegistrySnapshot> add_kernels(const graph::RegistrySnapshot&,
                                                            std::shared_ptr<const exprnodes::Package> formulas);
+
+// The registry with a scene's own shaders (SceneWorkers::brought), which every preset draws them by. Their pictures are of
+// another render epoch (package::render_epoch).
+std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::RegistrySnapshot&,
+                                                           std::shared_ptr<const package::Package> shaders);
 
 // A built-in preset on a device; `change` edits it first (its size, a program's own settings). The three below throw
 // std::runtime_error, by name, for what the device or the registry refuses.

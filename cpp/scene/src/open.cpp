@@ -40,6 +40,7 @@ OpenedScene::~OpenedScene() = default;
 const eval::SceneEvaluator& OpenedScene::evaluator() const { return *impl_->evaluator; }
 std::int64_t OpenedScene::duration() const { return impl_->evaluator->duration(); }
 const ir::Hash& OpenedScene::package_hash() const { return impl_->package->container().package_hash; }
+const ir::Container& OpenedScene::container() const { return impl_->package->container(); }
 const OpenStages& OpenedScene::stages() const { return impl_->stages; }
 const OpenCounts& OpenedScene::counts() const { return impl_->counts; }
 // What the arrays counted here point to is about as much again.
