@@ -9,20 +9,30 @@ filled on its own: `check_fill` refuses one whose pieces join to another shape t
 
 A curve or bounds that follow values are compared once the timeline is written, over all the values
 the clips take them to (`MovingRegion._settle_form`), and take one set of inputs for all of these: an
-input is a number, or where the bounds pass over each other a share of the way between them."""
+input is a number, or where the bounds pass over each other a share of the way between them. A value
+that a function moves at every frame is played for them (`_Frames`). Where nobody can tell the values
+before the engine draws (a bound that is where another object stands, a spring), a bound is taken to be
+anywhere along the plot, and a curve gets as many vertices as an edge can have."""
 
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from contextlib import suppress
+from dataclasses import dataclass, replace
+from itertools import product
 from typing import Callable
 
 import numpy as np
 
 from palladion import expr as X
 from palladion.core import Tracker
+from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.expr import Expr
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import ExprOp as Op
+from palladion.layout.ink import Reads, Unread, _base, _Over, _source
+from palladion.timeline.moments import _Moments, _When
+from palladion.timeline.solve import NoSolverAnswered, why_missing
 
 KEPT = .005          # units: an edge nearer the curve than this is it (two thirds of a pixel at 1080p)
 FINE = .0015         # and as near one that is not is brought
@@ -34,8 +44,9 @@ INSIDE = .21, .5, .78  # where a chord is compared with the curve: at no even sh
                        # with the vertices is seen
 MARGIN = .25         # units past the axes it is compared in; beyond, near a pole, it may be any distance off
 MITER = 2.           # the outline's miter limit then: where so many short sides turn a corner, each would spike
-TIME = 10.           # seconds of the scene that are looked at of what follows its clock
+TIME = 10.           # seconds that are looked at first of what follows the scene's clock; the rest of it comes after
 VALUES = 98, 57      # how many of the values an area follows are looked at, and then between them
+REST = 0             # and then where some have moved and others have not, as they rest between two plays
 
 
 def input_leaf() -> Expr:
@@ -57,11 +68,13 @@ def spread(scaling) -> Callable:
 @dataclass
 class Side:
     """One graph's part of an edge: its point at the input `leaf`, and the `room` (left, bottom, right,
-    top) it is compared in."""
+    top) it is compared in. `placed`: the node of a graph that is followed wherever it is drawn
+    (`ax.live`); the edge is compared where the graph was plotted."""
 
     leaf: Expr
     point: tuple
     room: tuple
+    placed: object = None
 
     def drawn(self, xs) -> np.ndarray:
         """The points at an array of inputs, where nothing in them follows a value."""
@@ -88,7 +101,7 @@ class Side:
 @dataclass
 class Edges:
     """The edges of an area that follows values, from `a` to `b` along one graph and back along another
-    or the axis: `whole` makes its vertices of theirs."""
+    or the axis: `whole` makes its vertices of theirs. `plotted`: the ends of the graph."""
 
     a: object
     b: object
@@ -96,50 +109,79 @@ class Edges:
     whole: Callable
     count: int
     scaling: object = None
+    plotted: tuple = (0., 1.)
 
     def __post_init__(self):
         self._spread = spread(self.scaling)
 
     def settled(self, compiler) -> list | None:
         """The vertices it needs over the values the timeline takes it to; None where those it has do."""
-        exprs = [e for s in self.sides for e in s.point] + [self.a, self.b]
-        values = _Values(compiler, exprs, {id(s.leaf.owner.node) for s in self.sides})
-        if not self._leaves(values, VALUES[0]):
+        try:
+            read = self
+            if X.moments_made:  # what is looked at has each value a moment ago written out
+                told = _frames(compiler).settled
+                read = replace(self, a=told(self.a), b=told(self.b), sides=[replace(s, point=told(s.point)) for s in self.sides])
+            return self._settled(compiler, read)
+        except (NotImplementedError, Unread):  # nobody can read the curve before the engine does
+            return None if self.count >= MOST else self._through(
+                [self._spread(self.a, self.b, i / MOST) for i in range(1, MOST)])
+
+    def _settled(self, compiler, read: Edges) -> list | None:
+        own = {id(s.leaf.owner.node) for s in self.sides}, {id(s.placed) for s in self.sides if s.placed is not None}
+        curve, ends = [e for s in read.sides for e in s.point], (read.a, read.b)
+        try:
+            values = _Values(compiler, [*curve, *ends], *own)
+            known = not values.lost
+        except Unread:
+            known = False
+        if not known:  # the ends then, which may be anywhere on the plot
+            try:
+                values = _Values(compiler, curve, *own, ends=[tuple(map(float, self.plotted))] * 2)
+            except (TypeError, DiagnosticError) as e:
+                raise Unread(str(e)) from None
+            if values.lost:
+                raise Unread("a value it follows is moved by what gives no ends to it")
+            ends = "a", "b"
+        looked = [VALUES[0], *([REST] if values.rests else [])]
+        if not any([read._leaves(values, ends, n) for n in looked]):
             return None
-        a, b = (values.of(e, VALUES[0]) for e in (self.a, self.b))
-        rising, falling = np.all(a <= b), np.all(a >= b)
+        a, b = (np.concatenate([values.of(e, n) for n in looked]) for e in ends)
+        rising, falling = known and np.all(a <= b), known and np.all(a >= b)
         if rising or falling:  # fixed inputs, which stay where the curve turns
             low, high = (a, b) if rising else (b, a)
-            ends = float(low.min()), float(high.max())
+            across = float(low.min()), float(high.max())
             def inputs(u, n):
-                lo, hi = (values.of(e, n) for e in ((self.a, self.b) if rising else (self.b, self.a)))
-                return np.clip(self._spread(*ends, u)[None, :], lo, hi)
+                lo, hi = (values.of(e, n) for e in (ends if rising else ends[::-1]))
+                return np.clip(self._spread(*across, u)[None, :], lo, hi)
         else:
             def inputs(u, n):
-                return self._spread(values.of(self.a, n), values.of(self.b, n), u[None, :])
+                return self._spread(*(values.of(e, n) for e in ends), u[None, :])
 
         us = np.linspace(0., 1., START + 1)
-        for n in VALUES if values.moves else VALUES[:1]:
-            us = needed([(s, lambda u, s=s, n=n: values.points(s, inputs(u, n), n)) for s in self.sides], us, moving=values.moves)
+        for n in (*VALUES, *looked[1:]) if values.moves else VALUES[:1]:
+            us = needed([(s, lambda u, s=s, n=n: values.points(s, inputs(u, n), n)) for s in read.sides], us, moving=values.moves)
         us = us[1:-1]
         if not (rising or falling):
             xs = [self._spread(self.a, self.b, u) for u in us]
         else:
-            xs = [self._spread(*ends, u) for u in us]
+            xs = [self._spread(*across, u) for u in us]
             xs = [x for x in xs if np.any((x > low) & (x < high))]
             lo, hi = (self.a, self.b) if rising else (self.b, self.a)
             held = [X.maximum(x, lo) if x <= low.max() else x for x in xs]  # by an end that passes it
             xs = [X.minimum(h, hi) if x >= high.min() else h for x, h in zip(xs, held)]
             if not rising:
                 xs = xs[::-1]
+        return self._through(xs)
+
+    def _through(self, xs) -> list:
         return self.whole([s.at([self.a, *xs, self.b]) for s in self.sides])
 
-    def _leaves(self, values, n: int) -> bool:
+    def _leaves(self, values, ends, n: int) -> bool:
         """Whether an edge through the vertices it has leaves the curve at some value."""
         inside = np.array(INSIDE) if self.count > 160 else np.linspace(0., 1., max(5, 2 + 400 // self.count))[1:-1] * .98 + .01
         step = np.arange(self.count) / self.count
         u = (step[:, None] + np.array([0., *inside, 1.]) / self.count).ravel()
-        x = self._spread(values.of(self.a, n), values.of(self.b, n), u[None, :])
+        x = self._spread(*(values.of(e, n) for e in ends), u[None, :])
         return any(s.off(values.points(s, x, n).reshape(-1, self.count, len(inside) + 2, 2)).max(initial=0.) > KEPT
                    for s in self.sides)
 
@@ -201,15 +243,17 @@ def check_fill(curve, compiler) -> None:
     shown = node.base("fill_opacity")
     if not node.clips("fill_opacity") and not isinstance(shown, Expr) and not shown > 0:
         return
-    jumps = _jumps(node.components[:2])
-    if not jumps:
+    if not _jumps(node.components[:2]):
         return
-    from palladion.layout.ink import Unread
+    with suppress(NotImplementedError, Unread):  # it follows what only the engine knows
+        _check_pieces(curve, tuple(node.components[:2]), compiler)
 
-    try:
-        values = _Values(compiler, list(node.components[:2]), ())
-    except (Unread, NotImplementedError):
-        return
+
+def _check_pieces(curve, formula, compiler) -> None:
+    node = curve.node
+    if X.moments_made:
+        formula = _frames(compiler).settled(formula)
+    jumps, values = _jumps(formula), _Values(compiler, formula)
     n, (a, b) = VALUES[1] if values.moves else 1, node.t_range
     t = np.linspace(a, b, MOST + 1)
 
@@ -227,8 +271,8 @@ def check_fill(curve, compiler) -> None:
             middle = (low + high) / 2
             same = np.all(over(jumps, middle)[row] == was, axis=-1)
             low, high = np.where(same, middle, low), np.where(same, high, middle)
-        ends = over(node.components[:2], np.array([a, b]))[row]
-        before, after = over(node.components[:2], low)[row], over(node.components[:2], high)[row]
+        ends = over(formula, np.array([a, b]))[row]
+        before, after = over(formula, low)[row], over(formula, high)[row]
         meets = np.hypot(*(after - before).T) < .01
         corners = np.concatenate([ends[:1], before, ends[1:]])
         if not (meets.all() and np.isfinite(corners).all()):
@@ -264,19 +308,19 @@ def _jumps(formula) -> list:
 
 class _Values:
     """The values an area follows, over what the timeline takes them to: each between its ends, all the
-    others anywhere between theirs."""
+    others anywhere between theirs. `ends`: more of them, called "a" and "b". `lost`: whether one is
+    moved so that its ends are not known; it is then as it starts."""
 
-    def __init__(self, compiler, exprs, own):
-        from palladion.layout.ink import Reads, Unread, _base, _source
-
-        self.spans: list = []
+    def __init__(self, compiler, exprs, own=(), placed=(), ends=()):
+        self.spans, self.lost, self._placed, long = [], False, placed, 0.
         reads, seen, stack = Reads(compiler), set(own), [e for e in exprs if isinstance(e, Expr)]
         while stack:
             for leaf in X.leaves(stack.pop()):
                 if leaf.op == Op.Time and "time" not in seen:
                     seen.add("time")
+                    long = _length(compiler)
                     self.spans.append(("time", (0., TIME)))
-                if leaf.op != Op.Read:
+                if leaf.op != Op.Read or _of_placed(leaf, placed):
                     continue
                 node, prop, k = key = _source(leaf.owner)
                 if id(node) in own or (id(node), prop, k) in seen:
@@ -285,50 +329,200 @@ class _Values:
                 base = _base(*key)
                 if node.clips(prop):
                     try:
-                        self.spans.append(((id(node), prop, k), reads.span(key)))
-                    except Unread:  # moved by what gives no ends to it: where it starts
-                        pass
+                        span = _span(compiler, reads, key)
+                    except Unread:
+                        self.lost = True
+                    else:
+                        self.spans.append(((id(node), prop, k), span))
                 elif isinstance(base, Expr):
                     stack.append(base)
-        self.spans = [s for s in self.spans if s[1][1] > s[1][0]]
+        self.spans = [s for s in [*self.spans, *zip("ab", ends)] if s[1][1] > s[1][0]]
         self.moves = bool(self.spans)
-        self._held: dict = {}
+        self.rests = len(self.spans) > 1 or long > TIME
+        self._long, self._held = long, {}
 
     def held(self, n: int) -> dict:
+        """`n` values of each, or those at `REST`: each at one of its ends, and what is left of the scene."""
         if n not in self._held:
-            steps = np.linspace(0., 1., n if self.moves else 1)
-            out = self._held[n] = {}
+            out, count = {}, len(self.spans)
+            if n != REST:
+                shares = self._lattice(n if self.moves else 1)
+            else:
+                shares = np.array(list(product((0., 1.), repeat=count)) if count <= 6 else
+                                  [*np.eye(count), *1. - np.eye(count), *np.tri(count)])
             for i, (key, (low, high)) in enumerate(self.spans):
-                # One goes through its values in order, and each other in an order of its own: a lattice of
-                # good points (Kronecker), with all at their least and all at their most among them.
-                at = steps if i == 0 else np.where((steps == 0) | (steps == 1), steps, (steps * n * math.sqrt(_PRIMES[i % 8])) % 1.)
-                out[key] = (low + at * (high - low))[:, None]
+                at = low + shares[:, i] * (high - low)
+                if n == REST and key == "time":
+                    at = low + shares[:, i] * ((self._long or high) - low)
+                out[key] = at[:, None]
+            if n == REST and self._long > TIME:
+                for (key, (low, high)), at in zip(self.spans, self._lattice(sum(VALUES)).T):
+                    low, high = (TIME, self._long) if key == "time" else (low, high)
+                    out[key] = np.concatenate([out[key], (low + at * (high - low))[:, None]])
+            self._held[n] = out
         return self._held[n]
 
+    def _lattice(self, n: int) -> np.ndarray:
+        """`n` rows of how far each value is on its way. One goes through its values in order, and each other
+        in an order of its own: a lattice of good points (Kronecker), with all at their least and all at their
+        most among them."""
+        steps = np.linspace(0., 1., n)
+        inner = (steps != 0) & (steps != 1)
+        return np.stack([steps, *(np.where(inner, (steps * n * math.sqrt(_PRIMES[i % 8])) % 1., steps)
+                                  for i in range(1, len(self.spans)))], axis=-1)
+
+    def _count(self, n: int) -> int:
+        return len(next(iter(self.held(n).values()))) if self.moves else 1
+
     def of(self, e, n: int) -> np.ndarray:
-        """An expression at each of `n` values, `(values, 1)`."""
-        got = _value(e, self.held(n))
-        return np.broadcast_to(np.asarray(got, dtype=float), (n if self.moves else 1, 1))
+        """An expression, or one of the `ends`, at each of `n` values, `(values, 1)`."""
+        got = self.held(n)[e] if isinstance(e, str) else self._value(e, self.held(n))
+        return np.broadcast_to(np.asarray(got, dtype=float), (self._count(n), 1))
 
     def points(self, side, xs, n: int) -> np.ndarray:
         """The curve at the inputs `xs`, `(values, inputs)`."""
         owner = side.leaf.owner
         held = {**self.held(n), (id(owner.node), "value", owner.component): xs}
-        got = [np.asarray(_value(e, held), dtype=float) for e in side.point]
-        shape = np.broadcast_shapes((n if self.moves else 1, 1), np.shape(xs), *(g.shape for g in got))
+        got = [np.asarray(self._value(e, held), dtype=float) for e in side.point]
+        shape = np.broadcast_shapes((self._count(n), 1), np.shape(xs), *(g.shape for g in got))
         return np.stack([np.broadcast_to(g, shape) for g in got], axis=-1)
+
+    def _value(self, e, held):
+        return _value(e, held, self._placed)
+
+
+def _of_placed(leaf, placed) -> bool:
+    return bool(placed) and leaf.owner.channel == "world" and id(leaf.owner.node) in placed
+
+
+def _length(compiler) -> float:
+    """The scene's, in seconds; 0 where it has no timeline, or no engine is there to say (some tests)."""
+    if compiler.root_item is None:
+        return 0.
+    if compiler.frame_clock == "manim":
+        frames = sum(compiler.frames(c) for c in compiler._root_children()[0] if compiler._positive(c))
+    else:
+        try:
+            frames = _frames(compiler)._solve().frames
+        except Unread:
+            return 0.
+    return frames * compiler.core.frame / FLICKS_PER_SECOND
+
+
+def _span(compiler, reads, key) -> tuple[float, float]:
+    """The least and the most a value is taken to: between the ends of its clips in any order they may have
+    or, where a clip has none, over the frames of the scene as it plays."""
+    try:
+        return reads.span(key)
+    except Unread:
+        return _frames(compiler).span(key)
+
+
+def _frames(compiler) -> _Frames:
+    """The one of a compile, which plays each value once."""
+    got = compiler.__dict__.setdefault("_area_frames", _Frames(compiler))
+    got.asking.clear()  # what a refusal left there
+    return got
+
+
+class _Frames(_Moments):
+    """What a value is at every frame, where a function moves it at each (an updater): the function's
+    steps are run from what the value is as they begin, as the build runs them (what one reads of another's
+    may be a frame newer here). It asks the solver itself, and leaves what the compile has asked alone."""
+
+    KINDS = *_Moments.KINDS, "step"
+
+    def __init__(self, compiler):
+        super().__init__(compiler)
+        self.runs, self.spans, self.index = {}, {}, {}
+
+    def span(self, key) -> tuple[float, float]:
+        node, prop, k = key
+        got = self.spans.get((id(node), prop, k))
+        if got is None:
+            now = X.param()
+            try:
+                formula = X.lift(self.property(node, prop, k, _When(now)))
+                times = np.arange(self._solve().frames + 1) * (self.compiler.core.frame / FLICKS_PER_SECOND)
+                got = _value(formula, {"along": times})
+            except (NotImplementedError, RecursionError) as e:
+                raise Unread(str(e)) from None
+            if not np.isfinite(got).all():
+                raise Unread("a value it follows is not a finite number")
+            got = self.spans[id(node), prop, k] = float(np.min(got)), float(np.max(got))
+        return got
+
+    def _refuse(self, why: str):
+        raise Unread(why)
+
+    def _solve(self):
+        c = self.compiler
+        if self.solved is None:
+            if c.root_item is None or c.frame_clock == "manim":
+                self._refuse("the solver does not place what plays")
+            self.solved = c._ask_solver(c.core.timing_wire)
+            if self.solved is None:
+                if c.for_build:
+                    raise NoSolverAnswered(why_missing())
+                self._refuse("no solver is there to place what plays")
+            self.index = dict(zip(map(id, c.core.intervals()), self.solved.intervals))
+        return self.solved
+
+    def _frames_of(self, interval):
+        self._solve()
+        return self.index.get(id(interval))
+
+    def _value(self, node, clip, k: int, when: _When):
+        if clip.kind != "step":
+            return super()._value(node, clip, k, when)
+        return X.sampled(self._run(node, clip), when.time, k)
+
+    def _run(self, node, clip):
+        """What the steps of a clip make of the value, a sample a frame."""
+        if id(clip) in self.runs:
+            if self.runs[id(clip)] is None:
+                self._refuse(f"{clip.prop.name} is moved by what it moves itself")
+            return self.runs[id(clip)]
+        self.runs[id(clip)] = None
+        n, name, frame = clip.prop.components, clip.prop.name, self.compiler.core.frame
+        start, end = self._span(clip)
+        began = _When(start / FLICKS_PER_SECOND, start, "capture")
+        state = [float(_value(self.property(node, name, i, began, clip), {})) for i in range(n)]
+        now, dt, count = X.param(n + 3), frame / FLICKS_PER_SECOND, (end - start) // frame
+
+        def itself(e):  # as the frame before left it, however the function reads it
+            mine = e.op == Op.Read and not e.owner.captured and e.owner.channel == "property" and e.owner.node is node
+            return X.param(1 + e.owner.component) if mine and _source(e.owner)[1] == name else None
+
+        steps = [self.at(e, _When(now), None, clip) for e in X.replace_leaves(clip.expr, itself)]
+        rows = [state]
+        for j in range(1, count + 1):
+            play = _Over([j / count, *rows[-1], j * dt, dt, start / FLICKS_PER_SECOND + j * dt], {})
+            rows.append([float(play.value(e, None)) for e in steps])
+        try:
+            table = X.SampledTable(start / FLICKS_PER_SECOND, max(end, start + frame) / FLICKS_PER_SECOND,
+                                   rows if count else rows * 2)
+        except ValueError as e:
+            raise Unread(str(e)) from None
+        self.runs[id(clip)] = table
+        return table
 
 
 _PRIMES = 2, 3, 5, 7, 11, 13, 17, 19
 
 
-def _value(e, held: dict):
-    """An expression, its reads as `held` has them and its parameter `along`."""
-    from palladion.layout.ink import _Over
-
+def _value(e, held: dict, placed=()):
+    """An expression, its reads as `held` has them and its parameter `along`; the place of a node of
+    `placed` as where it was made."""
     class Over(_Over):
         def value(self, e, frame):
-            return held.get("time", 0.) if e.op == Op.Time else super().value(e, frame)
+            if e.op == Op.Time:
+                return held.get("time", 0.)
+            if e.op in (X.AT, X.SINCE):  # in what a value it reads is made of
+                raise Unread("a value it follows is one of a moment ago")
+            if e.op == Op.Read and _of_placed(e, placed):
+                return float(e.owner.component % 5 == 0)
+            return super().value(e, frame)
 
     if not isinstance(e, Expr):
         return float(e)
