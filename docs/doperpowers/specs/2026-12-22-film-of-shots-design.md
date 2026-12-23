@@ -78,7 +78,7 @@ film = P.Film("shots/01_question.py", formula, "shots/04_end.py", music=[
 ```
 
 - `start` and `end` are seconds of the film, or a place of a shot in it: `formula.start` and `formula.end`, with seconds added or taken, as with an item of a scene's timeline. Moving or cutting a shot then moves the music with it. Neither given is the whole film. A shot that stands twice is two `P.Shot`s, so that a place means one of them.
-- Times go to whole frames by the rule of a cut. `offset`, the seconds into the file, goes to a sample of the mix. A file that is over early is silent from there.
+- Times go to whole frames by the rule of a cut. `offset`, the seconds into the file, goes to a sample of the mix. A file that is over before its `end` is silent from there, with a warning at `--encode`: give the `end` that is meant. An `offset` past the end of its file is refused there.
 - The file follows the rule for every file that a script names (C6): one inside the project is read as it is at each run and put in the blob store; one from outside it has to be in the film's lock directory, by `palladion-materializer import`. So a film with music needs the project's `palladion.json`, as a scene with speech does.
 - `gain_db` is its level beside the speech. The film's loudness is set after that, over everything.
 
