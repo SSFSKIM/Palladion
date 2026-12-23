@@ -2485,7 +2485,7 @@ void tail_pairs(gpu::Device& d, gpu::trace::TraceDevice* trace) {
         ASSERT_GT(r.demand[2], 0u);
         if (split) {
           ASSERT_EQ(r.attempts, 1u);
-          ASSERT_EQ(meter.stamps, 10 * meter.views);
+          ASSERT_EQ(meter.stamps, (d.deviceClass() == gpu::DeviceClass::VulkanCore ? 12 : 10) * meter.views);  // two a pass
           for (auto name : {"opaque", "build", "resolve", "tail args", "tail"})
             ASSERT_TRUE(meter.ns.contains(name)) << name;
         }
