@@ -2,6 +2,7 @@
 // (shaders/view3d/shade.slang): the same draws, depths and records. A pass before all others writes down the addresses
 // that such a kernel reads, which are known only while the frame is recorded.
 #pragma once
+#include <span>
 #include <string>
 #include <vector>
 
@@ -37,6 +38,11 @@ std::vector<graph::UseTemplate> uses(const graph::NodeShape& view);
 /// As raster_step's, whose `fits` and `counts` hold here too. The context's first node is the view's.
 graph::Sizes sizes(const graph::SizeContext&);
 void upload(const graph::CpuContext&);
-void record(graph::RecordContext&, gpu::Pipeline*);
+/// `over`: draws that are drawn over the opaque ones.
+void record(graph::RecordContext&, gpu::Pipeline*, std::span<const std::uint32_t> over = {});
+/// The same of what a pixel shows without its nearest draw, in some tiles alone: `pipeline` and `open` are these two, and
+/// after the pass's own uses come surfaces.h's OpenTiles (at the indirect and the vertex stage) and OpenNear.
+gpu::RenderPipelineDesc under_pipeline(std::string label), open_pipeline(std::string label);
+void record_under(graph::RecordContext&, gpu::Pipeline* pipeline, gpu::Pipeline* open);
 
 }  // namespace palladion::render::view3d::id_step

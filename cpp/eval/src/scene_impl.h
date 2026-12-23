@@ -893,6 +893,9 @@ struct SceneEvaluator::Impl {
   /// A clip's start (from the current value) and end values.
   const Vec4& start_of(const TrackEval& tr, const ClipEval& c) const;
   const Vec4& end_of(const TrackEval& tr, const ClipEval& c) const;
+  /// Whether some opacity that a surface is drawn with, its own or one above it, is below 1 whenever it rests: as it is
+  /// stated, and where each clip on it leaves it. What a formula of time gives is not looked at, and counts as 1.
+  bool never_opaque(std::uint32_t node) const;
   /// A clip's captured read values, parallel to its ClipGraph::Clip::captured.
   const ClipMemo& captures_of(const TrackEval& tr, const ClipEval& c) const;
   /// A clip's captured reads (Composition.reads indices), empty when it has none.

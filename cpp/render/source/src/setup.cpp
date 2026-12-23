@@ -18,6 +18,7 @@
 #include "palladion/render/overlay2d/node.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/shadows/shadows.h"
+#include "palladion/render/sky/sky.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/raster_outputs.h"
 #include "palladion/render/view3d/shutter.h"
@@ -57,7 +58,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
   if (parts.lit && cls == gpu::DeviceClass::VulkanCore) {
     view3d::register_surfaces_kind(r), view3d::register_surfaces(r);
     view3d::register_lit_kind(r), view3d::register_lit(r);
-    if (parts.rays) rays::register_rays(r), shadows::register_shadows(r);
+    if (parts.rays) rays::register_rays(r), shadows::register_shadows(r), view3d::register_key_surfaces(r), sky::register_sky(r);
   }
   if (parts.folds) {
     parts.folds(r);

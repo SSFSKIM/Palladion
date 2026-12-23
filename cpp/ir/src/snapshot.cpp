@@ -453,6 +453,9 @@ struct Checker {
     boolean(at(".translucent"), d, S::Tier1Draw::VT_TRANSLUCENT);
     boolean(at(".double_sided"), d, S::Tier1Draw::VT_DOUBLE_SIDED);
     boolean(at(".casts_shadows"), d, S::Tier1Draw::VT_CASTS_SHADOWS);
+    boolean(at(".glass"), d, S::Tier1Draw::VT_GLASS);
+    if (d.glass() && (!d.translucent() || d.domain() != S::RadiometricDomain::SceneReferred))
+      fail(at(".glass"), "set on a draw that is opaque, or display-referred; it holds false");
     if (d.casts_shadows() && d.domain() == S::RadiometricDomain::DisplayReferred)
       fail(at(".casts_shadows"), "set on a display-referred draw, which throws no shadow; it holds false");
     const At material = at(".material");

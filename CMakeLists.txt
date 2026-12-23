@@ -26,6 +26,7 @@ set(PALLADION_DIRECTORIES
   cpp/render/view3d                                 # N4 3D producer (C12)
   cpp/render/rays                                   # C5 the scene for rays
   cpp/render/shadows                                # C5 shadows
+  cpp/render/sky                                    # C5 light from all round
   cpp/render/light                                  # C5 lamps
   cpp/render/overlay2d                              # N4 2D nodes (C12)
   cpp/render/coverage2d                             # N5 2D function (C12)
@@ -49,6 +50,7 @@ set(PALLADION_DIRECTORIES
   shaders/view3d                                    # N4 3D producer (C12)
   shaders/rays                                      # C5
   shaders/shadows                                   # C5 shadows
+  shaders/sky                                       # C5 light from all round
   shaders/light                                     # C5 lamps
   shaders/overlay2d                                 # N4 2D nodes (C12)
   shaders/coverage2d                                # N5 2D function (C12)

@@ -2694,6 +2694,11 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
         c.capacities = capacities_.get();
         c.render_epoch = j.job.renderEpoch;
         c.frame = ds.context ? ds.context->context() : nullptr;
+        if (!ds.others.empty())
+          c.node_frame = [&others = ds.others](const ir::Hash& node) -> const void* {
+            const auto it = others.find(node);
+            return it == others.end() ? nullptr : it->second->context();
+          };
         // frame_at stays unset: no neighbour context is built yet (S11), and a plan that needs one is refused below.
         c.pipelines = j.job.pipelines;
         c.device = &dev_;

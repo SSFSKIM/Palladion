@@ -8,6 +8,7 @@
 #include "half16.slang"
 
 static const uint kFlagTranslucent = 1u;
+static const uint kFlagGlass = 4u;      // Translucent, and never opaque in the whole scene
 static const uint kFlagDisplay = 2u;    // DisplayReferred: base colour as display-linear, unlit
 static const uint kNoDraw = 0xFFFFFFFFu;
 static const float kPi = 3.14159265358979;
@@ -18,8 +19,8 @@ static const uint kMaxLights = 8u;
 struct StepUniforms {
     float4 camPos;               // xyz: the camera position (view-relative world); w: 1 perspective, 0 orthographic
     float4 camBack;              // xyz: unit vector from the scene towards an orthographic camera
-    float4 env;                  // rgb: the constant environment's radiance, pre-exposed; w: unused
-    float4 lightDir[kMaxLights]; // xyz: unit vector towards the light
+    float4 env;                  // rgb: the level of the light from all round, pre-exposed (ir::OpenLight); w: unused
+    float4 lightDir[kMaxLights]; // xyz: unit vector towards the light; w of the first three: that light's slope
     float4 lightE[kMaxLights];   // rgb: colour x illuminance (lux), pre-exposed
     float4 background;           // rgb: the background, display-linear, half-representable
     uint4 size;                  // x width, y height, z node capacity, w unresolved-store capacity (pixels)

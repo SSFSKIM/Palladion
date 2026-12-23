@@ -116,7 +116,7 @@ Hash draw3_leaf(const Draw3& d, Bytes* preimage) {
   const Material& m = d.material;
   e.f32s(m.base_color).f32(m.metalness).f32(m.roughness).f32s(m.emission);
   const bool shadowless = !d.casts_shadows && d.domain == schema::RadiometricDomain::SceneReferred;
-  e.u8(d.translucent ? 1 : 0).u8(std::uint8_t(d.domain)).u8(std::uint8_t((d.double_sided ? 1 : 0) | (shadowless ? 2 : 0)));
+  e.u8(d.translucent ? 1 : 0).u8(std::uint8_t(d.domain)).u8(std::uint8_t((d.double_sided ? 1 : 0) | (shadowless ? 2 : 0) | (d.translucent && d.glass ? 4 : 0)));
   if (const auto& c = d.color_by)  // absent: the bytes from before it
     e.u8(std::uint8_t(c->value)).f32(c->low).f32(c->high).hash(c->stops ? c->stops->hash : Hash{}).f32(c->share);
   return e.done();
@@ -215,6 +215,21 @@ Hash sections_digest(const Hash& view, const Hash& scene3, std::span<const Hash>
   Encoder e(kSectionsDomain, preimage);
   e.hash(view).hash(scene3).count(overlay_steps).hashes(overlay_steps);
   if (look != schema::Look::Film) e.u8(std::uint8_t(look));
+  return e.done();
+}
+
+Hash around_hash(const Around& a, Bytes* preimage) {
+  Encoder e(kAroundDomain, preimage);
+  e.count(a.keys);
+  for (const KeyView& k : a.keys) e.hash(k.seen->digest).f32s(k.origin);
+  e.f32(a.weight).count(a.still).raw(a.still.data(), a.still.size()).f32(a.reach).count(a.moving);
+  for (const Around::Box& b : a.moving) e.u32(b.draw).f32s(b.lo).f32s(b.hi).f32(b.loose);
+  return e.done();
+}
+
+Hash digest_with(const Hash& sections, const Around& a, Bytes* preimage) {
+  Encoder e(kLitAroundDomain, preimage);
+  e.hash(sections).hash(a.hash);
   return e.done();
 }
 

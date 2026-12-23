@@ -749,6 +749,12 @@ class Build {
     if (it != frames_.end()) return it->second;
     return frames_.emplace(offset, ctx_.frame_at(offset)).first->second;
   }
+  const void* data_of(std::uint32_t node) {
+    const std::int32_t offset = ctx_.plan->nodes[node].frame;
+    if (offset == 0 && ctx_.node_frame)
+      if (const void* own = ctx_.node_frame(gnode(node)->hash)) return own;
+    return frame_of(offset);
+  }
 
   /// A node's raster: its grid over the preset's output size, every frame's extent, or its explicit extent.
   std::pair<std::uint32_t, std::uint32_t> raster(std::uint32_t node) const {
@@ -770,7 +776,7 @@ class Build {
     Work& w = d.w;
     w.nodes.clear();
     for (std::uint32_t v : w.links) w.nodes.push_back(gnode(v));
-    w.frame = frame_of(ctx_.plan->nodes[w.node].frame);
+    w.frame = data_of(w.node);
     std::tie(w.width, w.height) = raster(w.node);
     d.caps.clear();
     const ir::Hash node = w.fragment->node_capacities ? w.nodes.back()->hash : ir::Hash{};
@@ -1094,7 +1100,7 @@ class Build {
     for (std::uint32_t v : links) nodes.push_back(gnode(v));
     const std::uint32_t node = links.back();
     const auto [w, h] = raster(node);
-    const void* frame = frame_of(ctx_.plan->nodes[node].frame);
+    const void* frame = data_of(node);
     for (const Fragment* f : {&plain, with_ids, published}) {
       if (!f) continue;
       const FitContext c{nodes, *f, w, h, frame, bound_ps_, ceiling_ps_, by_rows(x, node)};

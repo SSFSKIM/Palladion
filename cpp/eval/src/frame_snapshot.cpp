@@ -1009,6 +1009,7 @@ class Realizer {
     }
     d->double_sided = p.double_sided;
     d->casts_shadows = p.casts_shadows && d->domain == S::RadiometricDomain::SceneReferred;
+    d->glass = d->translucent && d->domain == S::RadiometricDomain::SceneReferred && e_.never_opaque(i);
     return d;
   }
 

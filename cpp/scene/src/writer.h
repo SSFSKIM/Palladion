@@ -271,6 +271,21 @@ class Writer {
   /// parallel to it: read from the scene of that shutter step while it was the frame's (a held
   /// frame's one scene).
   const std::vector<eval::EvaluatedPath::Refusal>& refusals() const { return refusals_; }
+  /// Of the frame that run() gave: the node of each draw of its 3D section, and where its space's origin is in the world.
+  std::vector<std::uint32_t> draw_nodes() const {
+    std::vector<std::uint32_t> out;
+    for (const Placed3& p : placed3_)
+      if (!p.card) out.push_back(p.node);
+    return out;
+  }
+  const std::array<double, 3>& origin() const { return origin_; }
+  /// And, by draw, what holds it in its own space at every step.
+  std::vector<eval::Bounds> draw_boxes() const {
+    std::vector<eval::Bounds> out;
+    for (const Placed3& p : placed3_)
+      if (!p.card) out.push_back(p.box);
+    return out;
+  }
   /// Whether every overlay draw's transform and scene map is finite (validate_snapshot's rule).
   bool overlay_finite() const { return finite_; }
 
@@ -505,6 +520,7 @@ class Writer {
     bool card = false;
     std::size_t index = 0;  // in scene3_'s draws or cards
     std::vector<Mat4> per_step;
+    eval::Bounds box;
   };
   std::vector<Placed3> placed3_;
   struct Kernel3 {  // a kernel draw's parameters per step

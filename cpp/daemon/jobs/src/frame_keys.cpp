@@ -239,9 +239,10 @@ std::string lamp_that_casts(const schema::ScenePackage& package) {
     const schema::Node& n = *nodes->Get(i);
     surface |= n.kind_as_Surface() != nullptr;
     const schema::Light* l = n.kind_as_Light();
-    const bool sun = l && l->kind() == schema::LightKind::Directional;
-    if (!l || !lamp.empty() || (!sun && l->kind() != schema::LightKind::Rectangle)) continue;
-    const char* what = l->casts_shadows() ? " is a lamp that casts shadows"
+    if (!l || !lamp.empty()) continue;
+    const bool sun = l->kind() == schema::LightKind::Directional, lamps = sun || l->kind() == schema::LightKind::Rectangle;
+    const char* what = !lamps                ? " is light from all round, darker where things stand in its way"
+                       : l->casts_shadows() ? " is a lamp that casts shadows"
                        : sun && l->angular_size() != 0 && l->angular_size() != ir::kSunAngularSize ? " is a sun of a stated width" : nullptr;
     if (what) lamp = "node " + std::to_string(i) + (n.key() ? " ('" + n.key()->str().substr(0, 60) + "')" : "") + what;
   }

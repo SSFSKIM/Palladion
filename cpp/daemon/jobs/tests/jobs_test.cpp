@@ -641,6 +641,12 @@ TEST(LoopOnly, ALampThatCastsIsTheLoopsWhereItsDeviceTracesRays) {
   EXPECT_EQ(asked, 2);
   const auto wide = [](et::Package&, S::LightT& l) { l.casts_shadows = false, l.angular_size = .1; };
   EXPECT_NE(the_loops_alone(facts(wide), device(true)).find("a sun of a stated width"), std::string::npos);
+  // Light from all round, whether the lamp beside it casts or not.
+  for (const auto kind : {S::LightKind::Sky, S::LightKind::Environment, S::LightKind::Fill}) {
+    const auto round = [&](et::Package& p, S::LightT& l) { l.casts_shadows = false, p.light(0, kind); };
+    EXPECT_NE(the_loops_alone(facts(round), device(true)).find("is light from all round"), std::string::npos);
+    EXPECT_EQ(the_loops_alone(facts(round), device(false)), "");
+  }
   // What the loop alone draws anywhere stays its.
   const auto blends = [](et::Package& p, S::LightT&) { p.pkg->composition->nodes.back()->blend = S::BlendMode::Multiply; };
   EXPECT_NE(the_loops_alone(facts(blends), device(false)), "");

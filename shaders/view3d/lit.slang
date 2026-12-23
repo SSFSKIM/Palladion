@@ -9,6 +9,12 @@ struct Arriving : IArriving {
     Surface at;
     int2 p;
     float share(uint lamp) { return lampArrives(shares, p, at, lamp); }
+#ifdef VIEW_AROUND
+    float4 around(Lit* lit, float up) {
+        if (uint64_t(lit->aroundRest) == 0u) return float4(openSky(up), 1.0);
+        return at.index == kFirstSurface ? lit->aroundFirst.Load(int3(p, 0)) : aroundOf(lit->aroundRest[at.index]);
+    }
+#endif
 };
 
 // Radiance with alpha 1, or display-linear light with alpha 0, rounded to halves as a target would keep them.

@@ -61,8 +61,9 @@ std::optional<PackageFacts> facts_of(const ir::Hash& package);  // one of the la
 // one and refuses nothing: it asks no frame, and the present renderer still draws the frames that show no such thing. What the
 // loop refuses of such a package is handed on to the present renderer.
 std::string loop_only(const schema::ScenePackage&);
-// The first lamp of a package with a surface to light that casts, as "node 3 ('sun') is a lamp that casts shadows", or is a
-// sun of a stated width, whose highlight is as wide where shadows are drawn, and a point's elsewhere.
+// The first light of a package with a surface to light that shows less without rays: a lamp that casts, as "node 3 ('sun') is
+// a lamp that casts shadows", or a sun of a stated width, whose highlight is as wide where shadows are drawn, and a point's
+// elsewhere; or a sky, an environment or a fill, which arrives whole everywhere where nothing can be asked what it blocks.
 std::string lamp_that_casts(const schema::ScenePackage&);
 // Of what a package is the loop's alone here, "" where it is not. The one place that decides it for shadows, which the loop
 // draws only on a device that traces rays, and `traces_rays` is asked only of a package that has some. There the loop draws
