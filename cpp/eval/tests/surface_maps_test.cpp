@@ -35,7 +35,7 @@ struct Imaged : Package {
     q.Set(std::move(i));
     image = add(std::move(q), 0, "ImagePaint");
     camera();
-    t().root = frames(3);
+    this->t().root = frames(3);
   }
   S::SurfaceT& surface() { return *pkg->composition->nodes[mesh]->kind.AsSurface(); }
   S::ImagePaintT& paint() { return *pkg->composition->nodes[image]->kind.AsImagePaint(); }
@@ -52,7 +52,7 @@ struct Imaged : Package {
 TEST(SurfaceMaps, AnImageLiesWhereItsOwnTurnAndTheSurfacesUsePutIt) {
   Imaged s;
   auto& m = s.put(K::Color);
-  m.paint->place = std::make_unique<S::Affine2>(std::array<double, 6>{2, 0, 0, 3, 10, 20});
+  m.paint->place = std::make_unique<S::Affine2d>(std::array<double, 6>{2, 0, 0, 3, 10, 20});
   s.base(s.image, P::Translation, constant({1, 2, 0}));
   s.base(s.image, P::Scale, constant({4, 5, 1}));
   s.paint().wrap_u = S::Spread::Repeat;
