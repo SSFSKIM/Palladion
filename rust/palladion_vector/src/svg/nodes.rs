@@ -117,6 +117,8 @@ impl Document {
             };
             let scene = out.add(None, Is::Group, "Scene");
             let art = out.add(Some(scene), Is::Group, "SVG");
+            // As a browser shows a file: nothing in it blends with what lies below it.
+            out.nodes[art].isolate = blends(&lowered.items);
             let (edge, middle) = (Rect::new(0.0, 0.0, w, h), out.up(Affine::translate((-w / 2.0, -h / 2.0))));
             if extent(&lowered.items).is_some_and(|all| !holds(edge, all)) {
                 let cut = Region::new(edge.to_path(0.1), FillRule::NonZero);

@@ -7,7 +7,7 @@
 //! items. What the terms can't say is refused by name, and its node is not drawn.
 use std::sync::Arc;
 
-use kurbo::{Affine, BezPath, Rect, Shape as _, Vec2};
+use kurbo::{Affine, BezPath, ParamCurve as _, ParamCurveArclen as _, PathEl, PathSeg, Rect, Shape as _, Vec2};
 
 use super::document::*;
 use super::noise;
@@ -464,17 +464,19 @@ fn weight(items: &[Item]) -> usize {
     items.iter().map(one).sum()
 }
 
+/// Whether something in them blends with what lies below them.
+pub(super) fn blends(items: &[Item]) -> bool {
+    items.iter().any(|item| match item {
+        Item::Draw(d) => d.blend != Blend::Normal,
+        Item::Group(g) => {
+            let own = g.isolate || g.mask.is_some() || g.opacity < 1.0;
+            g.blend != Blend::Normal || (!own && blends(&g.items))
+        }
+    })
+}
+
 /// What a filter reads is a picture of its own: what blends in it meets nothing outside.
 fn apart(node: NodeId, items: Vec<Item>) -> Vec<Item> {
-    fn blends(items: &[Item]) -> bool {
-        items.iter().any(|item| match item {
-            Item::Draw(d) => d.blend != Blend::Normal,
-            Item::Group(g) => {
-                let own = g.isolate || g.mask.is_some() || g.opacity < 1.0;
-                g.blend != Blend::Normal || (!own && blends(&g.items))
-            }
-        })
-    }
     if !blends(&items) {
         return items;
     }
@@ -1072,9 +1074,43 @@ fn style(width: f64, cap: Cap, join: Join) -> kurbo::Stroke {
     kurbo::Stroke::new(width).with_caps(cap).with_join(join).with_miter_limit(limit)
 }
 
+/// The way a segment of some length leaves its start.
+fn leaves(s: PathSeg) -> Vec2 {
+    let points = s.to_cubic();
+    [points.p1, points.p2, points.p3].into_iter().find(|p| *p != points.p0).map_or(Vec2::ZERO, |p| p - points.p0)
+}
+
+/// Whether the renderer would draw some end of the path otherwise: it joins an open one whose ends meet, and draws none
+/// that has no length.
+fn seamed(path: &BezPath, s: &Stroke) -> bool {
+    let differ = |out: Vec2, back: Vec2| {
+        let turned = out.cross(back).abs() > 1e-3 * out.hypot() * back.hypot() || out.dot(back) < 0.0;
+        turned && (s.cap, s.join) != (Cap::Round, Join::Round)
+    };
+    let open = |part: BezPath| {
+        let segments: Vec<PathSeg> = part.segments().filter(|s| s.arclen(1e-3) > 0.0).collect();
+        match (&segments[..], part.elements().last()) {
+            (_, Some(PathEl::ClosePath)) => false,
+            ([], _) => s.cap == Cap::Square && part.elements().len() > 1,
+            ([first, ..], _) => {
+                let last = segments.last().unwrap_or(first);
+                first.start() == last.end() && differ(leaves(*first), -leaves(last.reverse()))
+            }
+        }
+    };
+    let mut parts: Vec<BezPath> = Vec::new();
+    for &el in path.elements() {
+        match (el, parts.last_mut()) {
+            (PathEl::MoveTo(_), _) | (_, None) => parts.push(BezPath::from_vec(vec![el])),
+            (_, Some(part)) => part.push(el),
+        }
+    }
+    parts.into_iter().any(open)
+}
+
 /// What is drawn of a stroke: the path itself, or the outline of its stroke to fill.
 pub(super) fn stroked(path: &BezPath, s: &Stroke, to: Affine) -> (BezPath, Ink) {
-    if even(to) && s.dash.is_empty() && !matches!(s.join, Join::MiterClip(_)) {
+    if even(to) && s.dash.is_empty() && !matches!(s.join, Join::MiterClip(_)) && !seamed(path, s) {
         return (path.clone(), Ink::Stroke { width: s.width, cap: s.cap, join: s.join });
     }
     let mut style = style(s.width, s.cap, s.join);
