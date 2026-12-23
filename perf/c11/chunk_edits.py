@@ -110,7 +110,7 @@ def _example(name):
 
 
 def panel():
-    """Every development timeline of the library, its native cut where it has one. No A1 anchor."""
+    """Every development timeline of the library, by the name the record has. No A1 anchor."""
     names = [n for n in suite.SHOTS if n not in suite.NATIVE_CUTS.values()] + list(suite.NATIVE_CUTS)
     data = suite.catalog(names)
     require(not data["gaps"], "incomplete library")

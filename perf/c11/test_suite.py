@@ -22,6 +22,21 @@ def test_variants_do_not_inflate_project_or_asset_family_coverage():
         suite.catalog(["../../examples"])
 
 
+def test_a_native_cut_is_one_shot_under_two_names(tmp_path):
+    from perf.c11 import suite
+    from perf.c11.panel import motion_pair
+    for second, name in suite.NATIVE_CUTS.items():
+        first, = suite.catalog([name])["shots"]
+        other, = suite.catalog([second])["shots"]
+        assert other == dict(first, name=second) and motion_pair.reference(other) == motion_pair.reference(first)
+        with pytest.raises(ValueError):
+            suite.catalog([name, second])
+        script = suite.stage(other, tmp_path)
+        before = script.read_bytes()
+        suite.edit(other, script)
+        assert script.read_bytes() != before
+
+
 def test_stale_input_is_a_gap_without_erasing_other_shots(tmp_path, monkeypatch):
     from perf.c11 import suite
     monkeypatch.setattr(suite, "ROOT", tmp_path)

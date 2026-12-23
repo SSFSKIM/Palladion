@@ -6,16 +6,7 @@ import numpy as np
 import pytest
 
 from perf.c11 import suite
-from perf.c11.library.standing_wave.native import scene as shot
-
-
-def test_replacement_changes_workload_features_without_adding_an_origin():
-    old, = suite.catalog(["standing_wave"])["shots"]
-    new, = suite.catalog(["standing_wave_native"])["shots"]
-    assert "sampled-tables" in old["features"] and "sampled-tables" not in new["features"]
-    assert "expression-paths" in new["features"] and "interference" in new["features"]
-    with pytest.raises(ValueError):
-        suite.catalog([old["name"], new["name"]])
+from perf.c11.library.standing_wave import scene as shot
 
 
 def test_travelling_components_cancel_at_every_node_and_reverse_at_the_flat_hold():
@@ -56,10 +47,10 @@ def test_short_displacements_have_no_billowing_arrowheads():
 
 
 @pytest.mark.skipif(not all(p.exists() for p in suite.TOOLS), reason="release tools")
-def test_native_phase_at_the_movie_cuts_and_exclusive_end():
+def test_phase_at_the_movie_cuts_and_exclusive_end():
     from palladion.ir import container, schema_fb as fb
 
-    native, = suite.catalog(["standing_wave_native"])["shots"]
+    native, = suite.catalog(["standing_wave"])["shots"]
     with suite.private_build(native) as (root, script, env):
         _, keys = suite._build(native, script, root/"first", env)
         assert len(set(keys[1105:1184])) == 1

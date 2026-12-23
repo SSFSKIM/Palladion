@@ -10,18 +10,7 @@ from palladion.mobject import using_measure_provider
 from palladion.tex.tests.conftest import FakeStructures
 from palladion.timeline.tests.wiremodel import Model
 from perf.c11 import suite
-from perf.c11.library.projectile.native import scene as shot
-
-
-def test_catalog_distinguishes_flight_work_from_the_baked_replay():
-    original, = suite.catalog(["projectile"])["shots"]
-    replay, = suite.catalog(["projectile_native"])["shots"]
-    assert "sampled-tables" in original["features"]
-    assert "sampled-tables" not in replay["features"]
-    assert "expression-paths" in replay["features"]
-    assert replay["project"] == original["project"]
-    with pytest.raises(ValueError):
-        suite.catalog(["projectile", "projectile_native"])
+from perf.c11.library.projectile import scene as shot
 
 
 def test_trail_passes_through_the_flown_poses_and_stops_one_step_short():
@@ -46,7 +35,7 @@ def test_range_opens_from_the_middle_and_the_right_tip_turns_over():
             assert (min(edges), max(edges)) == pytest.approx(extent, abs=2)
 
 
-def test_native_flight_has_a_delayed_trail_and_a_slow_replay():
+def test_flight_has_a_delayed_trail_and_a_slow_replay():
     with using_measure_provider(FakeStructures()):
         scene = shot.build()
         model = Model(scene.to_wire())
@@ -83,7 +72,7 @@ def centre(node):
 def test_released_movie_holds_the_ball_at_both_cuts():
     from palladion.ir import container
 
-    native, = suite.catalog(["projectile_native"])["shots"]
+    native, = suite.catalog(["projectile"])["shots"]
     with suite.private_build(native) as (root, script, env):
         _, keys = suite._build(native, script, root/"first", env)
         assert len(keys) == 3025
