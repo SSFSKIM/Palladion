@@ -1,6 +1,6 @@
 # An outline that is a sum
 
-> **Parent:** [Phase 1](2026-12-05-phase1-studio-visual-core.md), child `C2` (rigs), and step 5 of [`C3`'s core](2026-12-23-c3-core-design.md). Status: **draft** 2026-12-23, by `C2-rigs`. Read by `C3-Manim-Advisor` (who holds `cpp/eval`) the same day, who would build it, with the changes folded in here. Still to read it: `light-transport` (painted meshes), `palladion-architecture-design` (the schema). An independent reviewer read it too; its eight findings are folded in, and three of them changed the package's form (real matrices, terms, the count of pieces).
+> **Parent:** [Phase 1](2026-12-05-phase1-studio-visual-core.md), child `C2` (rigs), and step 5 of [`C3`'s core](2026-12-23-c3-core-design.md). Status: **built** 2026-12-24 on `c2/linear-outline` (schema 47), by `C2-rigs`: the package, the evaluator, the frame description and the core's nodes `LinearPath` and `PathSwitch`; marks, `Transform` and the mesh stand on it and follow. Read by `C3-Manim-Advisor` (who holds `cpp/eval`) the same day, with the changes folded in here. An independent reviewer read it too; its eight findings are folded in, and three of them changed the package's form (real matrices, terms, the count of pieces).
 
 ## Purpose
 
@@ -26,15 +26,16 @@ An outline as two columns, its x and its y, takes any map of the plane, so a lea
 
 - **Exact ends.** Columns are summed in order, each coordinate for itself, each operation rounded by itself (no fused multiply-add). Where a value's coordinate is exactly 0 its column is left out, where it is exactly 1 the entry is taken as it is; the sum begins with the first that is not left out, and is +0 when all are. So an outline under (1, 0) and (0, 1) is its own bits, a morph's last frame is the target's, and a drawing whose marks haven't moved is the drawing.
 - **Entries are finite;** others are refused at build and at load, since the rule above would show such a point at exactly 0 and lose it beside it. A *value* that isn't finite gives points that aren't, as in an `ExprPath`.
-- **Several outlines in one object: `PathSwitch {alternates: [{source}]}`,** each alternate a path source of any kind but another switch, and `Choice` picks one for whole frames. Nine drawings are nine `LinearPath`s that name the same marks; an object that is first a plot, then on its way to another shape, then that shape, is three sources of three kinds (`C3`'s step 5). One name, place, paint and order hold over all of them, and only the one picked is evaluated.
+- **Several outlines in one object: `PathSwitch {alternates: [{source}]}`,** each alternate a path source with points of its own, and `Choice` picks one for whole frames. Nine drawings are nine `LinearPath`s that name the same marks; an object that is first a plot, then on its way to another shape, then that shape, is three sources of three kinds (`C3`'s step 5). One name, place, paint and order hold over all of them, and only the one picked is evaluated.
   - The value of `Choice` may follow anything (a head's angle, floored). 0 draws nothing. A choice that follows a value is written as a `StepClip` with a traced step, never as an `ExprClip`, which is refused by name (`C3`, 2026-12-23): the build samples it once a frame, it holds through the shutter, the key holds a number, and one frame drawn alone gives the same. A value that isn't a whole number or is out of range is an **error at build that names the frame**, over the whole film.
-  - *To settle while building:* a step clip's first sample is the value from before it, so the choice at its own first frame has to be set there as well (as the Python bakes do, with an instant at the clip's start); and which reads the step stage can't take (a box of an object that waits for a later bake, for one) are listed here as refused.
+  - *Settled while building.* A step clip's first sample is the value from before it, so a choice that follows a value is written twice: a zero-length write of the same expression where the clip starts, which gives sample 0, then the clip. Such a write is refused where no step clip starts. A read of something the build makes later (a box of an object that waits for a bake) is refused as every step clip's is, by the step stage, and names the read.
+  - *Narrower than first written.* An alternate is a resource, a sampled or a parametric curve, an expression path or a sum. A morph, a lattice, a trail, a redraw slot and another switch are refused by name: their geometry is made for the node they stand in. None is needed by the uses above; lifting one later changes no package. A curve in a switch is not cut to the view, which only matters at a very large zoom.
   - Unlike a redraw slot (`PathChoice`, whose rules stay as they are), a switch takes trim, dash and warp and may be an end of a morph: the outline of the alternate picked at that instant. A warp on a switch whose `Choice` varies is refused, as on a glyph.
   - Only the picked alternate's reads are waited for and are in the key: marks that move for another drawing don't make this one again.
 - **What it is not.** It carries no paint, no fade and no presence, and does nothing about shapes with different numbers of contours: those stay with `Transform`.
 - **A point that isn't finite, trim, dash, warp, clip, shape operations:** as for `ExprPath`, in the same order.
 
-**The resource,** `LinearData {rows, columns, form, entries}`: `form` is 64 or 32 bits. An outline's own points are 64-bit, since the ends must be exact. Mark weights are 32-bit: over a picture 16 units wide that is an error under a hundredth of a pixel at 4K, and 0.5 MB for 4,000 points on 30 marks. A matrix with few entries that aren't zero is a later form, added when a measurement asks for it. A `LinearData` may be written by the SDK or be a result of the build: `C3`'s morphs capture two outlines there (a glyph's, a plot's), pair them and leave this resource in place of today's `Baked.morphs`. An outline's own points are 64-bit, since the ends must be exact. Mark weights are real and 32-bit: over a picture 16 units wide that is an error under a hundredth of a pixel at 4K, and 0.5 MB for 4,000 points on 30 marks.
+**The resource,** `LinearData {rows, columns, form, entries}`: `form` is 64 or 32 bits. An outline's own points are 64-bit, since the ends must be exact. Mark weights are 32-bit: over a picture 16 units wide that is an error under a hundredth of a pixel at 4K, and 0.5 MB for 4,000 points on 30 marks. A matrix with few entries that aren't zero is a later form, added when a measurement asks for it. A `LinearData` may be written by the SDK or be a result of the build: `C3`'s morphs capture two outlines there (a glyph's, a plot's), pair them and leave this resource in place of today's `Baked.morphs`.
 
 ## Bending curves, not only points
 
@@ -68,6 +69,17 @@ The corners of a bent picture (needs 5) are the same product. `light-transport`'
 4. **Speed, measured in one run and recorded:** script, wire, build, the product, and *the flattening and the renderer's front passes after it*, for 4,000 points on 30 marks and for 32,000 points of mixed outlines. If flattening is the larger part, the record says so and to whom it goes.
 5. **`Transform` on it** (`C3`'s step 5): the same picture on every frame of the scenes that have one, exactly at both ends, and in between within a tolerance registered beforehand (an arc is computed another way today). Scenes without one keep their bytes.
 6. **The scholar's head** from the cinematic study, by its own marks and drawings, matches the study's own frames in outline within a pixel at 1080p. This is a development scene and closes nothing on taste.
+
+## What it measures
+
+On `palladion-cpu` (EPYC, load 30 of 64), one run, 4,000 points on 30 moving marks in 40 paths, five seconds at 24 frames a second (`perf/tools/rigs/marks_cost.py`):
+
+| | script | wire | build | describing a frame, after the first |
+|---|---|---|---|---|
+| Each point an expression | 1.5 s | 0.17 s, 21.6 MB | 0.43 s | 0.83 ms |
+| The sum | 0.003 s | 0.005 s, 0.6 MB | 0.005 s | 0.15 ms |
+
+Describing includes narrowing and hashing the points. Flattening and the renderer's front passes after it are not measured yet (acceptance 4).
 
 ## Who builds what
 
