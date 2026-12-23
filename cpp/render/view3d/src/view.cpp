@@ -192,8 +192,9 @@ struct Report {
   U layers, truncated;
   std::array<gpu::BumpCounterWords, 4> queues;
   gpu::BumpCounterWords lists;  // the shaders' fifth queue
+  std::array<U, 8> debug;  // trial
 };
-static_assert(sizeof(Report) == 120 && offsetof(Report, queues) == 40 && offsetof(Report, lists) == 104);
+static_assert(sizeof(Report) == 152 && offsetof(Report, queues) == 40 && offsetof(Report, lists) == 104);
 // The prefix starting at Report::samples is the shader's ResolveReport.
 struct SampleReport {
   gpu::BumpCounterWords samples;
@@ -719,6 +720,8 @@ Judgement judge_pools(bool requested, bool apple, std::span<const std::span<cons
   if (std::getenv("SEGMENTS")) {
     std::fprintf(stderr, "view: nodes %llu of %u, samples %llu of %u, lists %llu of %u", (unsigned long long)r.nodes.demand(form), r.nodes.capacity, (unsigned long long)r.samples.demand(form), r.samples.capacity, (unsigned long long)r.lists.demand(form), r.lists.capacity);
     for (const auto& q : r.queues) std::fprintf(stderr, ", %llu of %u", (unsigned long long)q.demand(form), q.capacity);
+    std::fprintf(stderr, ", debug");
+    for (const U d : r.debug) std::fprintf(stderr, " %u", d);
     std::fprintf(stderr, "%s\n", r.truncated ? " truncated" : "");
   }
   if (r.nodes.overflowed(form)) j.overflowed(0, r.nodes.demand(form) / 8);

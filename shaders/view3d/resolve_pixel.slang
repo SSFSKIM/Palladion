@@ -110,8 +110,13 @@ void cardsOver(int2 p, inout uint4 words[4]) {
 }
 // Where the pixel has a list: the cards join it. How many links they add. The nodes are taken at once: with an atomic for
 // each inside the loop, ahead of the group's barrier, an L4 stops for good in about one frame of a hundred.
+void debugAdd(uint i, uint v) { InterlockedAdd(((uint*)gRes.report)[26u + i], v); }
+void debugMax(uint i, uint v) { InterlockedMax(((uint*)gRes.report)[26u + i], v); }
 uint cardsJoin(int2 p, uint pixel) {
     CardWalk walk = CardWalk(p);
+    debugAdd(0u, 1u);
+    if (walk.bits != 0u) debugAdd(1u, 1u);
+    debugMax(2u, walk.words);
     if ((walk.cards[0].pad & 2u) != 0u) return 0u;
     uint links = 0u, base = 0u;
     [ForceUnroll] for (uint pass = 0u; pass < 2u; ++pass) {
@@ -135,6 +140,7 @@ uint cardsJoin(int2 p, uint pixel) {
             }
         if (pass == 0u) {
             if (k == 0u) return 0u;
+            debugAdd(3u, 1u), debugMax(4u, k);
             base = bumpTakeGuarded((BumpCounter*)((uint*)gRes.report - 4), 8u * k);
             if (bumpRefused(base)) return 0u;
             walk.loadOpaque(p);
@@ -142,6 +148,7 @@ uint cardsJoin(int2 p, uint pixel) {
             links = k;
         }
     }
+    debugAdd(5u, 1u);
     gRes.heads[pixel] = base / 8u + links;
     return links;
 }

@@ -20,7 +20,7 @@ enum Slot : U { Glyphs, Curves, Words, Initial, Pools, Report, Extent, Heads, No
 std::vector<graph::SlotTemplate> slots();
 std::vector<std::string> capacities();
 /// The bytes of a view's header in Pools and Report, and where in it are the resolve's report and the queues.
-inline constexpr U kHeader = 120, kReport = 16, kQueues = 40;
+inline constexpr U kHeader = 152, kReport = 16, kQueues = 40;
 
 /// Where the node keeps them, and the raster's own slots of the view.
 struct Own {
