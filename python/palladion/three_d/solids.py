@@ -80,7 +80,7 @@ class Solid(SurfaceHandle):
                  opacity=None, metalness: float = 0.0, roughness: float = 0.5, casts_shadows: bool = True,
                  key: str | None = None):
         what = type(self).__name__
-        node = Surface(mesh=shape.mesh, casts_shadows=casts_shadows, key=key, type_name=what)
+        node = Surface(mesh=shape.mesh, casts_shadows=casts_shadows, key=key, type_name=what.lstrip("_"))
         surface_color(node, what, color=color, default=default, color_by=None, palette=None, color_range=None)
         node.metalness, node.roughness = metalness, roughness
         if opacity is not None:
@@ -92,6 +92,8 @@ class Solid(SurfaceHandle):
 
 class Sphere(Solid):
     """`Sphere(radius=1)` about `center`."""
+
+    _FORM = ((0., 0., 1.),)
 
     def __init__(self, center=C.ORIGIN, radius=1, *, resolution=None, **kwargs):
         r = _size(radius, type(self).__name__, "radius")
@@ -147,6 +149,8 @@ class Cylinder(Solid):
     """`Cylinder(radius=1, height=2, direction=P.OUT)`, about the origin, its axis along `direction`. Closed at its
     ends."""
 
+    _FORM = ((-.5, 1., 0.), (.5, 1., 0.))
+
     def __init__(self, radius=1, height=2, direction=C.OUT, *, resolution=None, **kwargs):
         what = type(self).__name__
         r, h = _size(radius, what, "radius"), _size(height, what, "height")
@@ -157,6 +161,8 @@ class Cylinder(Solid):
 class Cone(Solid):
     """`Cone(base_radius=1, height=1, direction=P.OUT)`, its tip towards `direction` and the middle of its height at the
     origin. Closed at its base; `show_base=False` leaves it open."""
+
+    _FORM = ((-.5, 1., 0.), (.5, 0., 0.))
 
     def __init__(self, base_radius=1, height=1, direction=C.OUT, show_base: bool = True, *, resolution=None, **kwargs):
         what = type(self).__name__
@@ -178,6 +184,7 @@ class Torus(Solid):
         n = _sides(resolution, R + r, what)
         m = _sides(resolution[1] if isinstance(resolution, (tuple, list)) else None, r, what)
         super().__init__(shapes.torus(n, m, r / R), size=(R, R, R), **kwargs)
+        self._FORM = ((0., 1., r / R),)
 
 
 def _between(start, end, what: str):
@@ -206,6 +213,8 @@ class Line3D(Solid):
     """A round rod from `start` to `end`, `thickness` its radius, as in Manim. Its ends may follow what moves:
     `Line3D(a.live.get_center(), b.live.get_center())`."""
 
+    _FORM = Cylinder._FORM
+
     def __init__(self, start=C.LEFT, end=C.RIGHT, thickness=0.02, color=WHITE, *, resolution=None, **kwargs):
         what = type(self).__name__
         r = _size(thickness, what, "thickness")
@@ -221,6 +230,14 @@ class Line3D(Solid):
 
     def get_start_and_end(self):
         return self.get_start(), self.get_end()
+
+
+class _Rod(Solid):
+    _FORM = Cylinder._FORM
+
+
+class _Tip(Solid):
+    _FORM = Cone._FORM
 
 
 class Arrow3D(Owner):
@@ -240,10 +257,10 @@ class Arrow3D(Owner):
         share = tip / length
         rod_end = [add(b[i], mul(-share, v[i])) for i in range(3)]
         half = [add(b[i], mul(-0.5 * share, v[i])) for i in range(3)]
-        self.rod = Solid(shapes.cylinder(_sides(resolution, r, what)), color=color,
+        self.rod = _Rod(shapes.cylinder(_sides(resolution, r, what)), color=color,
                          place=[mul(0.5, add(a[i], rod_end[i])) for i in range(3)], turn=turn,
                          size=(mul(r, k), mul(r, k), add(length, mul(-1.0, tip))), key="rod", **kwargs)
-        self.tip = Solid(shapes.cone(_sides(resolution, w, what)), color=color, place=half, turn=turn,
+        self.tip = _Tip(shapes.cone(_sides(resolution, w, what)), color=color, place=half, turn=turn,
                          size=(mul(w, k), mul(w, k), tip), key="tip", **kwargs)
         super().__init__(Group(key=key, type_name=what), self.rod, self.tip)
 

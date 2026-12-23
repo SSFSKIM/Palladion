@@ -23,6 +23,9 @@ class SurfaceHandle(Mobject):
     """A lit surface. `get_center`, `width`, `depth` and the rest answer from the points it is drawn by; one that
     changes shape answers through `.live`."""
 
+    _expression_path = True  # a factor that follows a value may scale it: its node's transform takes one
+    _FORM = None  # its hull in closed form (`placing.live_box`), for one whose size or direction follows a value
+
     def _points(self) -> np.ndarray:
         """Its own points, n x 3, before its node's transform."""
         node = self.node
@@ -37,7 +40,7 @@ class SurfaceHandle(Mobject):
         return kept[2]
 
     def _point_groups(self, anchors: bool) -> list:
-        return placing.map_points(self.node, self._points())
+        return placing.map_points(self.node, self._points(), self._FORM)
 
     def get_critical_point(self, direction):
         from palladion.mobject.handle import is_view
@@ -50,8 +53,9 @@ class SurfaceHandle(Mobject):
                 or placing.numbers(self.node)):
             return super().get_critical_point(direction)
         toward = np.sign(_direction(direction))  # said outright, so that what follows it stays a short expression
-        middle, half = placing.live_box(self.node, self._points())
-        return point([placing.add(m, placing.mul(float(s), h)) for m, h, s in zip(middle, half, toward)])
+        low, high = placing.live_box(self.node, self._points(), self._FORM)
+        return point([hi if s > 0 else lo if s < 0 else placing.mul(0.5, placing.add(lo, hi))
+                      for lo, hi, s in zip(low, high, toward)])
 
     def _has_own_points(self) -> bool:
         return True

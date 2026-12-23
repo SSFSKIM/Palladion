@@ -1,0 +1,144 @@
+"""Solids as objects: where Python says they are, against the points they are drawn by, live or not."""
+
+import numpy as np
+import pytest
+
+import palladion as P
+from palladion import expr as X
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.ir.schema_fb import ExprOp as Op
+from palladion.mobject.frame import quaternion_matrix
+
+
+class _At(X._Eval):
+    """An expression where every tracker holds its base."""
+
+    def value(self, e, frame):
+        if e.op == Op.Read:
+            v = e.owner.node._props[e.owner.property]
+            v = v[e.owner.component] if isinstance(v, tuple) else v
+            return self.value(v, frame) if isinstance(v, X.Expr) else np.float64(v)
+        return super().value(e, frame)
+
+
+def now(v):
+    return np.array([float(_At().value(c, None)) if isinstance(c, X.Expr) else float(c) for c in np.ravel(np.asarray(v, object))])
+
+
+def drawn(mob) -> np.ndarray:
+    """The points the engine draws, by the node's transform as it documents it."""
+    node = mob.node
+    q, size, place = now(node.rotation), now(node.scale), now(node.translation)
+    a = float(now(node.angle)[0])
+    turn = quaternion_matrix(q) @ np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
+    return node.mesh[0].reshape(-1, 3) * size @ turn.T + place
+
+
+MADE = {
+    "sphere": lambda k: P.Sphere(radius=k(1.3)), "dot": lambda k: P.Dot3D((k(1), 2, 0.5)),
+    "box": lambda k: P.Box(k(1), 2, k(0.5)), "cube": lambda k: P.Cube(k(1.5)), "prism": lambda k: P.Prism((3, k(2), 1)),
+    "cylinder": lambda k: P.Cylinder(k(0.5), 2, direction=(1, 1, 0)), "cone": lambda k: P.Cone(0.7, k(1.2), direction=(k(0.3), 0, 1)),
+    "torus": lambda k: P.Torus(1, 0.3).scale(k(1.4)), "line": lambda k: P.Line3D((0, k(1), 0), (2, 0, k(1))), "down": lambda k: P.Line3D((0, 0, k(1)), (0, 0, k(-1))),
+}
+
+
+def _edits(rng):
+    for _ in range(4):
+        kind = rng.integers(4)
+        if kind == 0:
+            v = rng.normal(size=3)
+            yield lambda m, v=v: m.shift(v)
+        elif kind == 1:
+            angle, axis = rng.uniform(-3, 3), rng.normal(size=3)
+            yield lambda m, a=angle, u=axis: m.rotate(a, axis=u, about_point=(0.3, -0.2, 0.1))
+        elif kind == 2:
+            k = rng.uniform(0.3, 2)
+            yield lambda m, k=k: m.scale(k, about_point=(0, 1, 0))
+        else:
+            p = rng.normal(size=3)
+            yield lambda m, p=p: m.move_to(p)
+
+
+@pytest.mark.parametrize("name", MADE)
+def test_a_live_solid_is_the_plain_one_at_that_value(name):
+    """Sizes and ends that follow a tracker, through any edits, stand where the same numbers do."""
+    rng = np.random.default_rng(len(name))
+    for _ in range(12):
+        plain, live = MADE[name](float), MADE[name](lambda v: P.ValueTracker(v).value)
+        for i, edit in enumerate(_edits(rng)):
+            edit(plain), edit(live)
+            a, b = drawn(plain), drawn(live)
+            if len(a) == len(b):
+                assert np.abs(a - b).max() < 3e-3, i  # a box of points, and of the round thing they stand for
+            else:  # another number of sides
+                assert np.abs(a.min(0) - b.min(0)).max() < 1e-2 and np.abs(a.max(0) - b.max(0)).max() < 1e-2
+            corner = now(live.get_corner((1, -1, 1)))
+            assert np.abs(corner - (b[:, 0].max(), b[:, 1].min(), b[:, 2].max())).max() < 2e-3, i
+
+
+@pytest.mark.parametrize("name", MADE)
+def test_reads_are_of_the_points_drawn(name):
+    rng = np.random.default_rng(7 + len(name))
+    for _ in range(6):
+        mob = MADE[name](float)
+        for edit in _edits(rng):
+            edit(mob)
+        p = drawn(mob)
+        lo, hi = p.min(0), p.max(0)
+        assert np.abs(mob.get_center() - (lo + hi) / 2).max() < 1e-9
+        assert np.abs(np.array([mob.width, mob.height, mob.depth]) - (hi - lo)).max() < 1e-9
+        assert np.abs(mob.get_corner((1, -1, 1)) - (hi[0], lo[1], hi[2])).max() < 1e-9
+
+
+def test_a_live_read_is_the_box_and_stays_short():
+    r = P.ValueTracker(0.7)
+    ball = P.Sphere(radius=r.value)
+    for _ in range(5):
+        ball.move_to((1, 2, 3)).scale(1.1).rotate(0.4, axis=P.UP)
+    assert np.allclose(now(ball.get_center()), (1, 2, 3))
+    assert np.allclose(now([P.Sphere(radius=r.value).width]), 1.4)
+    assert np.allclose(now(P.Box(r.value, 1, 2).shift(P.UP).get_corner((1, 1, 1))), (0.35, 1.5, 1))
+
+
+def test_a_line_and_an_arrow_know_their_ends():
+    a, b = np.array((0.5, -1, 2)), np.array((2, 1, 1.0))
+    for made in (P.Line3D(a, b), P.Arrow3D(a, b)):
+        made.shift((1, 0, 0)).rotate(0.7, axis=(1, 2, 3), about_point=P.ORIGIN)
+        turn = P.Line3D(a + (1, 0, 0), b + (1, 0, 0)).rotate(0.7, axis=(1, 2, 3), about_point=P.ORIGIN)
+        assert np.allclose(made.get_start(), turn.get_start()) and np.allclose(made.get_end(), turn.get_end())
+    assert np.allclose(P.Arrow3D(a, b).get_start(), a) and np.allclose(P.Arrow3D(a, b).get_end(), b)
+    t = P.ValueTracker(2)
+    live = P.Arrow3D(a, (t.value, 1, 1))
+    assert np.allclose(now(live.get_end()), b) and np.allclose(now(live.get_start()), a)
+
+
+def test_a_short_arrow_keeps_its_form():
+    arrow = P.Arrow3D((0, 0, 0), (0, 0, 0.3))
+    assert arrow.tip.depth == pytest.approx(0.15) and arrow.depth == pytest.approx(0.3)
+
+
+def test_like_solids_share_a_mesh():
+    many = [P.Sphere(radius=0.3 + 0.001 * i) for i in range(5)] + [P.Sphere(radius=0.3).copy()]
+    assert len({id(m.node.mesh[0]) for m in many}) == 1
+    scene = P.Scene()
+    scene.add(P.Camera3D(), *many)
+    scene.wait(1)
+
+
+def test_an_unchanging_surface_answers_and_a_changing_one_says_how():
+    dish = P.ParametricSurface(lambda u, v: (u, v, u * u + v * v), u_range=(-1, 1), v_range=(-1, 1)).shift((0, 0, 1))
+    assert np.allclose(dish.get_center(), (0, 0, 2)) and dish.depth == pytest.approx(2)
+    wave = P.ParametricSurface(lambda u, v: (u, v, X.sin(u + X.time())))
+    with pytest.raises(TypeError, match=r"live"):
+        wave.get_center()
+
+
+@pytest.mark.parametrize("make, says", [
+    (lambda t: P.Sphere(radius=0), "above 0"), (lambda t: P.Box(1, 1, 1, bevel=0.6), "0.5"),
+    (lambda t: P.Box(t, 1, 1, bevel=0.1), "stretch the rounding"), (lambda t: P.Torus(t), "animate its scale"),
+    (lambda t: P.Cylinder(direction=(0, 0, 0)), "no direction"), (lambda t: P.Line3D(P.UP, P.UP), "one point"),
+    (lambda t: P.Sphere(resolution=2), "at least 3"), (lambda t: P.Cone(height=-1), "above 0")])
+def test_what_a_solid_cannot_be_is_named(make, says):
+    with pytest.raises(DiagnosticError, match=says) as e:
+        make(P.ValueTracker(1).value)
+    assert e.value.code == "SOLID_INVALID"
