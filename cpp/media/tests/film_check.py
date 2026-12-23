@@ -250,7 +250,7 @@ def main() -> int:
         told, _, warned = b.master(struck, scratch / "struck.mkv", "--sink", "readback")
         half = 10 ** (-6 / 20)
         off = heard(scratch / "struck.mkv", [(9600, 1), (36000, 1), (115200, half)])
-        hold(off < 1e-4 and told["master"]["sounds"] == 4 and told["encode"]["frames"] == 156 and "it is not heard" in warned,
+        hold(off < 1e-4 and told["master"]["sounds"] == 3 and told["encode"]["frames"] == 156 and "it is not heard" in warned,
              f"a scene's sound effects, on their samples (off by {off:.1e}); one after its end is named, and adds no frame")
         path = film("struck", [quiet, shot("struck", struck, 60, 150), quiet | {"name": "quiet-2"}])
         b.master(path, scratch / "struck-film.mkv", "--sink", "readback")
