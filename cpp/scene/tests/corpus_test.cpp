@@ -1784,7 +1784,7 @@ TEST(SceneCorpus, LightThatIsNotFiniteIsRefusedWithOneMessage) {
     auto& l = *s.pkg->composition->nodes[panel]->kind.AsLight();
     l.width = 2, l.height = 1;
     s.base(panel, P::Power, constant({900}));
-    s.base(panel, P::Rotation, constant({0.92388, 0, 0, 0.38268}));
+    s.base(panel, P::Rotation, constant({0, 0, 0.38268343236508977, 0.9238795325112867}));
   }, 183);
   refused("sky-past-floats", true, [](Package& s) {
     const auto sky = s.light(0, S::LightKind::Sky);
