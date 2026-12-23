@@ -1,4 +1,3 @@
-//! targets spirv
 // The second view of a blurred frame takes the first one's light (cpp/render/shadows): each surface goes to where it stood
 // in the first view and takes what arrives at the up to four pixels about it there that lie on its plane. One that finds
 // none is listed, and csOwn asks for it.

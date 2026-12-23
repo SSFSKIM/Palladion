@@ -5,6 +5,7 @@
 #include <string>
 
 #include "frame.h"
+#include "palladion/render/rays/parts.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/view3d/surfaces.h"
@@ -44,6 +45,8 @@ struct Step {
   std::vector<Used> uses;
 };
 constexpr U kList = 1000;
+using rays::parts::Over;
+Over over_of(const Step& s) { return s.over >= kList ? Over::List : s.over == 8 ? Over::Rows : Over::Whole; }
 const std::vector<Step>& steps() {
   using enum Of;
   static const std::vector<Step> all{
@@ -88,7 +91,7 @@ SlotRef slot(Of what) {
   }
 }
 
-Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
+Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   const bool both = nodes[0].inputs.at(1).size() == 2;
   Fragment f;
   f.cpu = true;
@@ -103,9 +106,11 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
   pass("clear", gpu::PassKind::Fill, {{slot(Of::Own), Write, copy}});
   for (const Step& s : steps()) {
     std::vector<UseTemplate> uses;
-    for (const Used& u : s.uses) uses.push_back({slot(u.what), u.access, gpu::kStageCompute | (u.sizes ? U(gpu::kStageIndirect) : 0u)});
+    const bool sized = !rays::parts::held(pc.device_class);  // by its list
+    for (const Used& u : s.uses) uses.push_back({slot(u.what), u.access, gpu::kStageCompute | (u.sizes && sized ? U(gpu::kStageIndirect) : 0u)});
     if (both && std::ranges::any_of(s.uses, [](const Used& u) { return u.what == Of::Scene; })) uses.push_back({slot(Of::Glass), Read, gpu::kStageCompute});
     pass(s.name, gpu::PassKind::Compute, std::move(uses));
+    rays::parts::tell(f.passes.back(), pc.device_class, over_of(s));
   }
   pass("report", gpu::PassKind::Copy, {{slot(Of::Own), Read, copy}, {slot(Of::Report), Write, copy}});
   f.judged = {{"shadows", {U(Of::Report)}}};
@@ -138,12 +143,23 @@ constexpr U kGlassRays = 4;       // by a surface that asks for itself
 bool some_glass(const Node& n) { return n.params[kThrough].hash != ir::Hash{}; }
 A values_room(const Node& n, const scene::Scene3& s) { return sizeof(Frame) + (some_glass(n) ? s.draws.size() * 4 : 0); }
 
-Sizes sizes(const SizeContext& c) {
+Sizes sizes(const SizeContext& c, const Rays& rays) {
   Sizes s;
   const A tiles = A((c.width + 7) / 8) * ((c.height + 7) / 8), own = own_room(c), rest = rest_room(c);
   const auto& scene = *regions::FrameContext::from(c.frame).description->scene3;
   s.slots = {values_room(*c.nodes[0], scene), kTileHead + 3 * 4 * tiles, kOwnHead + 8 * own, 8 * rest, 0, 0, 0, 0, kOwnHead};
   s.extents.resize(s.slots.size());
+  {
+    using namespace rays::parts;
+    const A across = (c.width + 7) / 8, down = (c.height + 7) / 8, lamps = asked_of(scene, *c.nodes[0]).lamps.size();
+    const A ray = lamps * kRay * (some_glass(*c.nodes[0]) ? 2 : 1);
+    const auto say = [&](const char* pass, A many, A each) { count(s, std::string("shadows.") + pass, many, each); };
+    say("first", down, across * 64 * (kPixel + ray));
+    say("need", 1, tiles * kTile), say("edges", 1, tiles * kTile);
+    say("rest", tiles, 64 * (kPixel + (rays.shared - 1) * ray));
+    say("own", own / 64, 64 * (kPixel + rays.own * ray));
+    say("alone", tiles, 64 * kFiltered), say("across", tiles, 64 * kFiltered), say("down", tiles, 64 * kFiltered);
+  }
   for (const Of quarter : {Of::Seen, Of::Edge}) s.extents[U(quarter)] = {(c.width + 3) / 4, (c.height + 3) / 4};
   if (c.dispatch_limit && tiles > c.dispatch_limit)
     s.error = "shadows: " + std::to_string(tiles) + " tiles of 8 x 8, past the " + std::to_string(c.dispatch_limit) + " that one dispatch covers here";
@@ -225,8 +241,15 @@ void record(RecordContext& c) {
   if (c.uses.size() > s.uses.size()) p.glass = e->handle(c.uses.back()[0]);
   const bool glass = some_glass(*c.nodes[0]);
   gpu::Pipeline* pipeline = c.pipelines[(glass ? steps().size() : 0) + k];
-  if (s.over >= kList) e->dispatchIndirect(pipeline, &p, sizeof p, sizes, 4 * (s.over - kList));
-  else e->dispatch(pipeline, &p, sizeof p, (c.width + s.over - 1) / s.over, (c.height + s.over - 1) / s.over);
+  const Over over = over_of(s);
+  // Where a part begins, in the handle of a texture that the pass has none of (shared_rays.slang, firstRow and inList).
+  if (over != Over::Whole) {
+    A& to = over == Over::Rows ? p.between : p.seen;
+    if (to) throw std::logic_error("shadows: a pass has no room for where its part begins");
+    std::memcpy(&to, rays::parts::part(c, over).data(), sizeof to);
+  }
+  const U side = over == Over::List ? 8 : s.over;
+  rays::parts::dispatch(c, *e, pipeline, &p, sizeof p, over, (c.width + side - 1) / side, (c.height + side - 1) / side, sizes, over == Over::List ? 4 * (s.over - kList) : 0);
   e->end();
 }
 
@@ -435,7 +458,7 @@ void register_shadows(Registry& r) {
     Implementation i;
     i.kind = kLampSharesKind;
     i.id = group_of(asked);
-    i.classes = {gpu::DeviceClass::VulkanCore};
+    i.classes = {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile};
     i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
     i.forms = {kLampSharesForm, "", {{view3d::kSurfacesForm}, {rays::kSceneForm}}};
     auto& x = i.exec;
@@ -445,7 +468,7 @@ void register_shadows(Registry& r) {
     x.plan = plan;
     x.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, rest_room(c) * 4}}; };
     x.cpu = [asked](const CpuContext& c) { upload(c, asked, c.nodes[0]->inputs.at(1).size(), U(Of::Own)); };
-    x.sizes = sizes, x.record = record, x.judge = judge;
+    x.sizes = [asked](const SizeContext& c) { return sizes(c, asked); }, x.record = record, x.judge = judge;
     require(r.add_implementation(std::move(i), &error));
 
     Implementation again;
@@ -473,7 +496,9 @@ void register_shadows(Registry& r) {
     require(r.add_implementation(std::move(again), &error));
   }
   const std::string first = group_of(kRays[0]);
+  // A second view's is Vulkan's alone, as the shutter of two views is.
   for (const char* kind : {kLampSharesKind, kLampSharesFromFirst}) require(r.prefer(kind, gpu::DeviceClass::VulkanCore, {first}, &error));
+  require(r.prefer(kLampSharesKind, gpu::DeviceClass::AppleTile, {first}, &error));
 }
 
 }  // namespace palladion::render::shadows

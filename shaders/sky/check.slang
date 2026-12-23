@@ -1,4 +1,3 @@
-//! targets spirv
 // The light from all round of every surface by many rays of its own, for the tests and for pictures to compare with: a
 // dispatch asks 64 more of each. Which one it is, is in `edge`; the sums are in `work`, two a surface.
 #include "around.slang"

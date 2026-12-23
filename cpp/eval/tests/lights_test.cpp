@@ -314,20 +314,14 @@ TEST(Lights, TheLinesOfASurfaceAreCheckedAndThoseOfAMeshRefused) {
   EXPECT_NE(refusal(*with(false, [](auto&) {}), false).find("lines, which are not drawn yet"), std::string::npos);
 }
 
-TEST(Lights, WhatNoRendererDrawsYetIsRefusedUntilItDoes) {
+TEST(Lights, EveryKindIsDrawn) {
   for (const K kind : {K::Rectangle, K::Sky, K::Fill}) {
     Package s;
     stage(s);
     if (kind == K::Rectangle) panel(s, 100);
     else s.light(0, kind);
-    if (kind != K::Rectangle) {
-      ir::Diagnostics d;
-      EXPECT_TRUE(ir::build_package(s.wire(), d)) << messages(d);
-      continue;
-    }
-    const std::string said = refusal(s, false);
-    EXPECT_NE(said.find("NOT_DRAWN_YET"), std::string::npos) << said;
-    EXPECT_NE(said.find(S::EnumNameLightKind(kind)), std::string::npos) << said;
+    ir::Diagnostics d;
+    EXPECT_TRUE(ir::build_package(s.wire(), d)) << messages(d);
   }
   for (const double angle : {0., ir::kSunAngularSize, .3}) {
     Package s;

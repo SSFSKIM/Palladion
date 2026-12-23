@@ -55,7 +55,8 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
   graph::register_graph_tuning(r);
   view3d::register_view3d(r, parts.reads == regions::ViewReads::ActiveTiles ? view3d::ViewStorage::Recyclable
                                                                             : view3d::ViewStorage::Stored);
-  if (parts.lit && cls == gpu::DeviceClass::VulkanCore) {
+  // A Mac's device that was not opened for rays draws the lamps without their shadows, by engine.view3d.
+  if (parts.lit && (parts.rays || cls == gpu::DeviceClass::VulkanCore)) {
     view3d::register_surfaces_kind(r), view3d::register_surfaces(r);
     view3d::register_lit_kind(r), view3d::register_lit(r);
     if (parts.rays) rays::register_rays(r), shadows::register_shadows(r), view3d::register_key_surfaces(r), sky::register_sky(r);

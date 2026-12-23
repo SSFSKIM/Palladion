@@ -10,7 +10,7 @@ foreach(name opaque build card_build build_metal card_build_metal resolve
              tail_32 tail_128 tail_512 tail_4096 tail_parallel32 coded motion under open shape
              glass_build glass_card_build glass_lists glass_tail_32 glass_tail_128 glass_tail_512 glass_tail_4096
              ids ids_under shaded_lists shaded_tail_32 shaded_tail_128 shaded_tail_512 shaded_tail_4096 shaded_tail_parallel32
-             lit opaque_lit lit_around opaque_lit_around lit_build lit_card_build)
+             lit opaque_lit lit_around opaque_lit_around lit_build lit_card_build lit_build_metal lit_card_build_metal)
   list(APPEND _modules "${_gen}/view_${name}.slang")
 endforeach()
 list(APPEND _modules "${_gen}/find_surfaces.slang")

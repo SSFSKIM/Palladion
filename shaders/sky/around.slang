@@ -1,4 +1,3 @@
-//! targets spirv
 // How much of the light from all round arrives at each surface of each pixel, by rays over the half sphere that neighbours
 // share (cpp/render/sky/sky.h says what goes in and comes out; perf/tools/shadows has the study and its numbers).
 //
@@ -88,7 +87,15 @@ Found unpackFound(uint4 w) {
     return o;
 }
 
-struct Push {
+#ifdef TAKE
+// The key views' products, which a pushed block has no room for: written as the pass is recorded.
+struct KeyLights {
+    uint* rest[2];  // the places of a pixel's other surfaces by pixel, then those, k and light together
+    DescriptorHandle<Texture2D<uint2>> k0, k1;  // the first ones'
+    DescriptorHandle<Texture2D<float4>> light0, light1;
+};
+#endif
+struct Push<Light> {
     SkyFrame* frame;
     uint* lists;    // kHead words, then three lists of tiles
     uint* own;      // kOwnHead words, then the surfaces that ask for themselves, two words each
@@ -98,28 +105,50 @@ struct Push {
     uint* edge;     // by 4 x 4: how far off what is in the way stands, metres, two halves: for the sky, for a fill
     uint4* others;  // Surfaces::rest
     uint2* rest;    // the product's
+#ifdef TAKE
+    KeyLights* keys;
+#elif defined(KEEP)
+    uint* keptRest;
+#endif
+    // Where a device holds one dispatch to some milliseconds (a Mac's), a pass is several, each of some rows of tiles or of
+    // some groups of its list: where this one begins, and 1 where its groups are not the list's own number (rays/parts.h),
+    // so that some have nothing to do.
+    uint2 part;
+    Light light;    // the product's first surfaces
     DescriptorHandle<Texture2D<uint2>> k;  // and these three with `others`, the view's Surfaces
     DescriptorHandle<Texture2D<uint2>> s;
     DescriptorHandle<Texture2D<uint>> more;
-    uint2 light;    // the product's first surfaces
-#ifdef TAKE
-    uint2 keyK[2];     // a key view's product: its surfaces' k and light; and their places in `rest` by pixel, then those,
-    uint2 keyLight[2]; // k and light together
-    uint* keyRest[2];
-#elif defined(KEEP)
-    uint2 keptK;
-    uint* keptRest;
-#else
+#ifdef KEEP
+    DescriptorHandle<RWTexture2D<uint2>> keptK;
+#elif !defined(TAKE)
     CastScene scene;   // all that casts
     CastScene moving;  // of that, what moves, and what stands still
     CastScene still;
 #endif
 };
-[[vk::push_constant]] ConstantBuffer<Push> g;
+[[vk::push_constant]] ConstantBuffer<Push<uint2>> g;
 
-float4 lightAt(int2 p) { return DescriptorHandle<Texture2D<float4>>(g.light).Load(int3(p, 0)); }
-float4 lightBack(int2 p) { return DescriptorHandle<RWTexture2D<float4>>(g.light).Load(p); }  // where the pass writes it too
-void setLight(int2 p, float4 v) { DescriptorHandle<RWTexture2D<float4>>(g.light).Store(p, v); }
+// The words of a handle are a texture to read or to write, as the pass has it. In Metal no words are one: there the block
+// once more has it as what it is, and it may be read as one to write.
+[[vk::push_constant]] ConstantBuffer<Push<DescriptorHandle<RWTexture2D<float4>>>> gMetal;
+float4 lightAt(int2 p) {
+    __target_switch {
+    case metal: return gMetal.light.Load(p);
+    default: return DescriptorHandle<Texture2D<float4>>(g.light).Load(int3(p, 0));
+    }
+}
+float4 lightBack(int2 p) {  // where the pass writes it too
+    __target_switch {
+    case metal: return gMetal.light.Load(p);
+    default: return DescriptorHandle<RWTexture2D<float4>>(g.light).Load(p);
+    }
+}
+void setLight(int2 p, float4 v) {
+    __target_switch {
+    case metal: gMetal.light.Store(p, v); return;
+    default: DescriptorHandle<RWTexture2D<float4>>(g.light).Store(p, v); return;
+    }
+}
 
 static const uint kHead = 16u, kOwnHead = 8u;          // words
 static const uint kAsk = 0u, kEdge = 1u, kNear = 2u;   // the lists of tiles, their dispatches' arguments 4 words each
@@ -142,6 +171,10 @@ void list(uint which, uint2 tile) {
 uint2 tileAt(uint which, uint group) {
     const uint t = g.lists[tileList(which) + group];
     return uint2(t & 0xffffu, t >> 16);
+}
+bool inList(inout uint group, uint which) {
+    group += g.part.x;
+    return g.part.y == 0u || group < g.lists[4u * which];
 }
 float2 edgeAt(int2 b) {
     const uint w = g.edge[b.y * int(blocks().x) + b.x];
@@ -243,6 +276,7 @@ void clearEdges(uint2 group, uint at) {
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csNear(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
+    group.y += g.part.x, id.y += 8u * g.part.x;
     if (at == 0u) groupSome = 0u;
     GroupMemoryBarrierWithGroupSync();
     if (all(id.xy == 0u)) openLists();
@@ -288,14 +322,12 @@ FromKey fromKey(uint j, Spot s, float tolerance) {
     const int2 b = int2(floor(px));
     const float2 f = px - float2(b);
     const float plane = dot(s.at - v.from, s.flat);
-    DescriptorHandle<Texture2D<uint2>> ks = DescriptorHandle<Texture2D<uint2>>(g.keyK[j]);
-    DescriptorHandle<Texture2D<float4>> lights = DescriptorHandle<Texture2D<float4>>(g.keyLight[j]);
     [ForceUnroll] for (uint c = 0; c < 4; ++c) {
         const int2 q = b + int2(c & 1u, c >> 1);
         if (any(q < 0) || any(q >= wide)) continue;
         const float share = ((c & 1u) != 0u ? f.x : 1.0 - f.x) * ((c >> 1) != 0u ? f.y : 1.0 - f.y);
         if (share < .02) continue;
-        uint2 key = ks.Load(int3(q, 0));
+        uint2 key = j == 0u ? g.keys->k0.Load(int3(q, 0)) : g.keys->k1.Load(int3(q, 0));
         const uint n = key.y >> 28;
         if (n == 0u) continue;
         const float2 at = float2(q) + .5;
@@ -303,11 +335,11 @@ FromKey fromKey(uint j, Spot s, float tolerance) {
         const float into = dot(v.camera.ahead + (perspective ? aside : 0.0), s.flat), from = perspective ? 0.0 : dot(aside, s.flat);
         float w = saturate(1.0 - abs(into * asfloat(key.x) + from - plane) * tolerance);
         if (w > 0.0 && dot(fromOctahedral(key.y, 14), s.flat) > .9) {
-            o.light += lights.Load(int3(q, 0)) * (share * w), o.found += share * w;
+            o.light += (j == 0u ? g.keys->light0.Load(int3(q, 0)) : g.keys->light1.Load(int3(q, 0))) * (share * w), o.found += share * w;
             continue;
         }
         if (n == 1u) continue;
-        uint* rest = g.keyRest[j];
+        uint* rest = g.keys->rest[j];
         const uint pixels = v.camera.width * v.camera.height, more = rest[uint(q.y) * v.camera.width + uint(q.x)];
         for (uint l = 0; l + 1u < n; ++l) {
             uint* r = rest + (pixels + 3u) / 4u * 4u + 4u * (more + l);
@@ -323,6 +355,7 @@ FromKey fromKey(uint j, Spot s, float tolerance) {
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csTake(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
+    group.y += g.part.x, id.y += 8u * g.part.x;
     if (at == 0u) groupSome = 0u, groupRest = 0u;
     GroupMemoryBarrierWithGroupSync();
     if (all(id.xy == 0u)) openLists();
@@ -545,13 +578,17 @@ void askTile<let W : Ask>(uint2 tile, uint2 lane, uint at) {
 }
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csAskAll(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : SV_GroupIndex) { askTile<Ask::All>(group.xy, lane.xy, at); }
+void csAskAll(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : SV_GroupIndex) { askTile<Ask::All>(group.xy + uint2(0u, g.part.x), lane.xy, at); }
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csAskMoved(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : SV_GroupIndex) { askTile<Ask::Moved>(tileAt(kAsk, group.x), lane.xy, at); }
+void csAskMoved(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : SV_GroupIndex) {
+    if (inList(group.x, kAsk)) askTile<Ask::Moved>(tileAt(kAsk, group.x), lane.xy, at);
+}
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csAskFresh(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : SV_GroupIndex) { askTile<Ask::Fresh>(tileAt(kAsk, group.x), lane.xy, at); }
+void csAskFresh(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : SV_GroupIndex) {
+    if (inList(group.x, kAsk)) askTile<Ask::Fresh>(tileAt(kAsk, group.x), lane.xy, at);
+}
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -709,13 +746,18 @@ void alone(bool all, uint2 id) {
 }
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csAloneAll(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) { alone(true, tileAt(kEdge, group.x) * 8u + lane.xy); }
+void csAloneAll(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
+    if (inList(group.x, kEdge)) alone(true, tileAt(kEdge, group.x) * 8u + lane.xy);
+}
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csAlone(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) { alone(false, tileAt(kEdge, group.x) * 8u + lane.xy); }
+void csAlone(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
+    if (inList(group.x, kEdge)) alone(false, tileAt(kEdge, group.x) * 8u + lane.xy);
+}
 
 // Those that share on hold four sets of directions between them, the others all the same one: others would leave a pattern.
 void own<let W : Ask>(uint id) {
+    id += 64u * g.part.x;
     if (id >= min(g.own[kOwnCount], g.frame->list)) return;
     const uint at = g.own[kOwnHead + 2u * id], what = g.own[kOwnHead + 2u * id + 1u];
     const uint2 px = uint2(at & 0xffffu, at >> 16);
@@ -738,6 +780,7 @@ void csOwnMoved(uint3 id : SV_DispatchThreadID) { own<Ask::Moved>(id.x); }
 void csOwnFresh(uint3 id : SV_DispatchThreadID) { own<Ask::Fresh>(id.x); }
 
 void gather(bool all, bool down, uint group, uint2 lane) {
+    if (!inList(group, down ? kEdge : kNear)) return;
     const uint2 id = tileAt(down ? kEdge : kNear, group) * 8u + lane;
     if (any(id >= size())) return;
     const int2 p = int2(id), way = down ? int2(0, 1) : int2(1, 0);
@@ -802,7 +845,7 @@ void settle(bool all, uint2 id) {
     const int2 p = int2(id);
     const Pixel x = pixelAt(p);
 #ifdef KEEP
-    DescriptorHandle<RWTexture2D<uint2>>(g.keptK).Store(p, x.first);
+    g.keptK.Store(p, x.first);
     const uint pixels = size().x * size().y;
     if (x.count > 1u) g.keptRest[uint(p.y) * size().x + uint(p.x)] = x.more;
     if (x.count == 0u) setLight(p, 0.0);
@@ -828,10 +871,12 @@ void settle(bool all, uint2 id) {
 #ifdef KEEP
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csKeep(uint3 id : SV_DispatchThreadID) { settle(true, id.xy); }
+void csKeep(uint3 id : SV_DispatchThreadID) { settle(true, id.xy + uint2(0u, 8u * g.part.x)); }
 #else
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csSettle(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) { settle(false, tileAt(kAsk, group.x) * 8u + lane.xy); }
+void csSettle(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
+    if (inList(group.x, kAsk)) settle(false, tileAt(kAsk, group.x) * 8u + lane.xy);
+}
 #endif
 #endif  // TAKE

@@ -348,7 +348,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
       {own(Counters, Read, cs), own(Indirect, Write, cs)}, {}, {}},
     {"tail", Compute, 0, Axis::Band, {}, {}, {}},
     {"report", Copy, 0, Axis::None, {own(Counters, Read, copy), own(Slot::Readback, Write, copy)}, {}, {}}};
-  const bool shaded = shades(pc.device_class);
+  const bool shaded = lit || shades(pc.device_class);
   if (shaded) {
     f.slots[Shaded] = {"addresses"};
     auto& draw = f.passes[Opaque].uses;
@@ -589,7 +589,7 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool lit, TileResolve 
   s.slots = {sizeof(StepUniforms) + listed_bytes(listed_tiles(c.frame, choice).size()), v.record_count * sizeof(DrawRecord), v.glyphs.size() * sizeof(CardGlyph),
              v.curves.size() * sizeof(float), v.words.size() * sizeof(U), v.entities.size() * sizeof(U),
              report, report, report, 0, 0, 0};
-  if (!apple) {
+  if (lit || !apple) {
     s.slots[Draws] = numbered_records(f), s.slots[Shaded] = address_bytes(f);
     if (lit) s.slots[Draws] += lit_step::bytes(f), s.slots[Shaded] += lit_step::head_words(*c.nodes.front()) * sizeof(Bytes);
     if (s.error = too_many_addresses(f); !s.error.empty()) return s;
@@ -645,7 +645,7 @@ void prepare_step(const CpuContext& c, bool apple, bool lists, bool lit, TileRes
     std::memset(to.data() + tiles.size_bytes(), 0xff, to.size() - tiles.size_bytes());
     written += to.size();
   }
-  if (!apple) put_chunks(f, k, c.stream[Draws].data() + v.record_count * sizeof(DrawRecord)), written += f.triangle_ids().chunks * sizeof(abi::Chunk);
+  if (lit || !apple) put_chunks(f, k, c.stream[Draws].data() + v.record_count * sizeof(DrawRecord)), written += f.triangle_ids().chunks * sizeof(abi::Chunk);
   if (lit) lit_step::put(f, k, light, c.width, c.stream[Draws].data() + numbered_records(f)), written += lit_step::bytes(f);
   put(Glyphs, std::span(v.glyphs));
   put(Curves, std::span(v.curves));
@@ -745,9 +745,9 @@ enum Pipeline : U { OpaqueMesh, BuildMesh, BuildCards, ResolveLists, MakeArgumen
 constexpr U kAroundResolves = 3;
 
 // The threads of a view's resolve: four a pixel, one a sample, for Apple's opaque member alone, where the other has not
-// been timed.
+// been timed. A lit view shades from triangle numbers there too, which only the other does.
 enum class Threads : U { Samples, Pixels };
-constexpr Threads threads_of(bool apple, bool lists) { return apple && !lists ? Threads::Samples : Threads::Pixels; }
+constexpr Threads threads_of(bool apple, bool lists, bool lit) { return apple && !lists && !lit ? Threads::Samples : Threads::Pixels; }
 
 void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit, TileResolve choice, Threads threads) {
   const U pass = pass_of(c.template_index, shaded, lists, lit);
@@ -1400,14 +1400,16 @@ static gpu::ComputePipelineDesc tail32_pipeline(TailSort sort, bool shaded) {
   return {shaded ? shaders::view_shaded_tail_32() : shaders::view_tail_32(), "csTail", "view3d.tail0"};
 }
 
+std::string lit_implementation(gpu::DeviceClass cls) { return cls == gpu::DeviceClass::AppleTile ? "lit.surfaces.metal" : "lit.surfaces"; }
+
 static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStorage storage, CountLinks counts,
                              TileResolve tiles, bool lit = false) {
-  const bool metal = cls == gpu::DeviceClass::AppleTile, shaded = shades(cls);
+  const bool metal = cls == gpu::DeviceClass::AppleTile, shaded = lit || shades(cls);
   // Only a recyclable view is granted less than the whole of itself.
   if (storage != ViewStorage::Recyclable || (metal && tiles == TileResolve::PerFrame)) tiles = TileResolve::Never;
   graph::Implementation i;
   i.kind = lit ? kLit : "engine.view3d";
-  i.id = lit ? "lit.surfaces" : view_implementation(cls, counts);
+  i.id = lit ? lit_implementation(cls) : view_implementation(cls, counts);
   i.classes = {cls};
   // Opaque writes three targets later read per sample; build uses a
   // separate depth-only extent. sampleDepthAt assumes the standard pattern.
@@ -1434,7 +1436,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     x.modules[1] = metal ? shaders::view_requested_build_metal() : shaders::view_requested_build();
     x.modules[2] = metal ? shaders::view_requested_card_build_metal() : shaders::view_requested_card_build();
   }
-  if (lit) x.modules[1] = shaders::view_lit_build(), x.modules[2] = shaders::view_lit_card_build();
+  if (lit) x.modules[1] = metal ? shaders::view_lit_build_metal() : shaders::view_lit_build(), x.modules[2] = metal ? shaders::view_lit_card_build_metal() : shaders::view_lit_card_build();
   auto p = shaded ? id_step::pipeline("view3d.opaque") : raster_step::pipeline("view3d.opaque");
   if (!shaded) p.colors.push_back({gpu::Format::R32Uint});
   x.pipelines.push_back(p);
@@ -1481,7 +1483,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     };
     exec.sizes = [metal, lists, lit, tiles](const SizeContext& c) { return sizes(c, metal, lists, lit, tiles); };
     exec.cpu = [metal, lists, lit, tiles](const CpuContext& c) { prepare_step(c, metal, lists, lit, tiles); };
-    const auto threads = threads_of(metal, lists);
+    const auto threads = threads_of(metal, lists, lit);
     exec.record = [requested, lists, shaded, lit, tiles, threads](RecordContext& c) { record(c, requested, lists, shaded, lit, tiles, threads); };
     if (lists) {
       exec.judge = [requested, metal](U, std::span<const std::span<const std::byte>> words) {
@@ -1515,6 +1517,7 @@ void register_view3d(graph::Registry& r, ViewStorage storage, CountLinks counts,
 
 void register_lit(graph::Registry& r, ViewStorage storage, TileResolve tiles) {
   register_variant(r, gpu::DeviceClass::VulkanCore, storage, CountLinks::Granted, tiles, true);
+  register_variant(r, gpu::DeviceClass::AppleTile, storage, CountLinks::Granted, tiles, true);
   // What draws a picture without transparent things draws the opaque part of any.
   auto wide = *r.implementation(kLit, "lit.surfaces.opaque");
   wide.kind = kWideLit, wide.id = "lit.surfaces.wide", wide.group.clear();

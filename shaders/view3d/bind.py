@@ -106,8 +106,10 @@ import palladion.gpu.bump;
         emit(f"view_count_{name}", ids + "#define VIEW_COUNT_LINKS\n" + text)
         emit(f"view_requested_{name}", ids + "#define VIEW_REQUESTED_LINKS\n" + text)
 
-    # VulkanCore's opaque raster holds triangle numbers (ids.slang), Metal's colours and draw numbers.
+    # VulkanCore's opaque raster holds triangle numbers (ids.slang), Metal's colours and draw numbers; that of a lit view
+    # holds triangle numbers on both.
     ids = "#define VIEW_IDS\n"
+    gated = build, cards
     variants("build_metal", build)
     variants("card_build_metal", cards)
     mesh_gate = build.index('    [shader("fragment")] void fsBuildGated')
@@ -117,9 +119,10 @@ import palladion.gpu.bump;
         raise ValueError("sample-rate entry in a VulkanCore module")
     variants("build", build, ids)
     variants("card_build", cards, ids)
-    emit("view_lit_build", ids + "#define VIEW_LIT_THROUGH\n#define VIEW_COUNT_LINKS\n" +
-         replace(build, "    buildWrite(p, i.draw << 16,", "    shadingAt(p, i.draw, m);\n    buildWrite(p, i.draw << 16,"))
-    emit("view_lit_card_build", ids + "#define VIEW_LIT_THROUGH\n#define VIEW_COUNT_LINKS\n" + cards)
+    for name, meshes, card in (("", build, cards), ("_metal", *gated)):
+        emit(f"view_lit_build{name}", ids + "#define VIEW_LIT_THROUGH\n#define VIEW_COUNT_LINKS\n" +
+             replace(meshes, "    buildWrite(p, i.draw << 16,", "    shadingAt(p, i.draw, m);\n    buildWrite(p, i.draw << 16,"))
+        emit(f"view_lit_card_build{name}", ids + "#define VIEW_LIT_THROUGH\n#define VIEW_COUNT_LINKS\n" + card)
     emit("view_glass_build", "#define VIEW_GLASS\n#define VIEW_COUNT_LINKS\n" + build)
     emit("view_glass_card_build", "#define VIEW_GLASS\n#define VIEW_COUNT_LINKS\n" + cards)
 

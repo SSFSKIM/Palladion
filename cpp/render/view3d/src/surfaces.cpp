@@ -46,7 +46,9 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, Of of) {
   for (auto& use : id_step::uses(nodes.front())) find.uses.push_back(use);
   find.cut = CutAxis{"rows", 1, std::nullopt};
   // Twice what an L4 took, raster included, for Classroom at 4K: 1.73 ms, which is 209 ps a pixel.
-  find.cost = Cost{Cost::Fs::fs(20'000'000), {}, {{"pixels", Cost::Fs::fs(400'000)}}};
+  // A Mac's is provisional, ten times as much.
+  const std::uint64_t slow = pc.device_class == gpu::DeviceClass::AppleTile ? 10 : 1;
+  find.cost = Cost{Cost::Fs::fs(20'000'000), {}, {{"pixels", Cost::Fs::fs(slow * 400'000)}}};
   f.passes = {id_step::addresses_pass(nodes.front()), id_step::pass(pc.device_class, nodes.front()),
               {"initialize pool", gpu::PassKind::Copy, 0, Axis::None, {{SlotRef::own(Initial), Read, copy}, {SlotRef::own(Pool), Write, copy}}, {}, {}},
               std::move(find),
@@ -205,7 +207,7 @@ void implement(Registry& r, std::string kind, Of of = Of::View) {
   Implementation i;
   i.kind = kind;
   i.id = "surfaces.ids";
-  i.classes = {gpu::DeviceClass::VulkanCore};
+  i.classes = {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile};
   i.needs = {{"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }},
              {"4x sampled R32Uint", [](const auto& f) { return (f.msaa.sampledTargetR32Uint & 4) != 0; }},
              {"standard sample locations at 4x", [](const auto& f) { return f.msaa.standardSampleLocations; }}};
@@ -226,8 +228,9 @@ void implement(Registry& r, std::string kind, Of of = Of::View) {
   x.record = [of](RecordContext& c) { record(c, of); };
   x.judge = judge;
   std::string error;
-  if (!r.add_implementation(std::move(i), &error) || !r.prefer(kind, gpu::DeviceClass::VulkanCore, {"surfaces.ids"}, &error))
-    throw std::logic_error("register_surfaces: " + error);
+  bool ok = r.add_implementation(std::move(i), &error);
+  for (const auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) ok = ok && r.prefer(kind, cls, {"surfaces.ids"}, &error);
+  if (!ok) throw std::logic_error("register_surfaces: " + error);
 }
 }  // namespace
 
