@@ -1,7 +1,7 @@
 """The study's four scenes, moving: meshes, groups that move, lamps, camera, colours. Times are in seconds."""
 import gzip, json, math, os
 import numpy as np
-ROOT = os.path.expanduser('~/.local/share/palladion-3d-shadows')
+ROOT = os.path.expanduser(os.environ.get('SHADOWS_ROOT', '~/.local/share/palladion-3d-shadows'))
 FPS = 60
 nrm = lambda v: np.asarray(v, float) / np.linalg.norm(v)
 hexlin = lambda h: tuple(((int(h[i:i + 2], 16) / 255 + .055) / 1.055) ** 2.4 for i in (1, 3, 5))
@@ -61,9 +61,10 @@ def dolly(t):
 
 class Scene:
     def __init__(s, name):
-        name, _, how = name.partition('@'); s.name = name; src = json.load(gzip.open(f'{ROOT}/mesh/{name}.json.gz')) if name not in ('s5_blinds', 's6_wires') else []; s.bg = (0, 0, 0); s.kind = 0; s.lamps = lambda t: s.L; s.groups = [lambda t: move((0, 0, 0))]; s.look = dict(power=1.20, sat=1.18); s.glass = None
+        name, _, how = name.partition('@'); s.name = name; src = json.load(gzip.open(f'{ROOT}/mesh/{name}.json.gz')) if os.path.exists(f'{ROOT}/mesh/{name}.json.gz') else []; s.bg = (0, 0, 0); s.kind = 0; s.lamps = lambda t: s.L; s.groups = [lambda t: move((0, 0, 0))]; s.look = dict(power=1.20, sat=1.18); s.glass = None
         objs = [(m['name'].split('#')[0], np.array(m['positions'], float).reshape(-1, 3), np.array(m['indices'], np.int64).reshape(-1, 3), m['color'], m.get('metal', 0.), m.get('rough', .6), m.get('alpha', 1), m.get('emission', (0, 0, 0)), m.get('domain') == 'display') for m in src]
-        getattr(s, name)(objs)
+        if hasattr(s, name): getattr(s, name)(objs)
+        else: import night; getattr(night, name)(s, objs, how)  # the scenes of many lamps (many.py)
         if how == 'three':  # the classroom's sun gives way to three lamps a metre and more wide, under the ceiling
             s.L = [Rect((x, y, 2.62), (x * .85, y * .9, 0), (1.6, 1.2), 90, (1., .93, .82)) for x, y in ((-2., -3.), (2., -3.), (.3, 1.))]  # the ceiling is at 2.95
         if how in ('turn', 'side', 'hold'):  # from one place 90 degrees in a second; two and a half metres sideways in a second; the dolly with half a second of standing still before and after
@@ -99,7 +100,7 @@ class Scene:
             crease = 180 if nm.startswith(('ripple', 'desk', 'land')) else 35
             v, f, nn, ok = normals(v, f, crease); g = np.full(len(f), g) if np.ndim(g) == 0 else g[ok]
             V.append(v); N.append(nn); F.append(f + n); vg = np.zeros(len(v), np.uint32); vg[f.ravel()] = np.repeat(g, 3); G.append(vg)
-            M.append(np.full(len(f), len(mats), np.uint32)); C.append(np.full(len(f), cast)); mats.append([*[min(c, .9) for c in col], float(metal), *[x if not disp else c for x, c in zip(em, col)], float(rough), 1. if disp else 0., float(nm.startswith('ripple')), float(nm == 'plane'), 0.]); n += len(v)
+            M.append(np.full(len(f), len(mats), np.uint32)); C.append(np.full(len(f), cast)); mats.append([*[min(c, .9) for c in col], float(metal), *[x if not disp else c for x, c in zip(em, col)], float(rough), 1. if disp else 0., float(nm.startswith('ripple')), float(nm == 'plane'), float(nm.split('!')[1]) + 1 if '!' in nm else 0.]); n += len(v)  # a name that ends in !7 glows with lamp 7
         s.V, s.N, s.F, s.G, s.M, s.C = np.concatenate(V).astype(np.float32), np.concatenate(N).astype(np.float32), np.concatenate(F).astype(np.uint32), np.concatenate(G), np.concatenate(M), np.concatenate(C); s.mats = np.array(mats, np.float32)
         s.moves = s.G[s.F[:, 0]] > 0; o = np.lexsort((s.C, s.moves)); s.F, s.M, s.C, s.moves = s.F[o], s.M[o], s.C[o], s.moves[o]  # order: still and not casting, still and casting, moving
         s.n = [int((~s.moves & ~s.C).sum()), int((~s.moves & s.C).sum()), int(s.moves.sum())]

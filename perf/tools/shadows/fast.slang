@@ -131,7 +131,7 @@ float3 carry(float3 p, uint g, uint a, uint b) {
     float4 q = float4(r, 1); return float3(dot(xf[j], q), dot(xf[j + 1], q), dot(xf[j + 2], q));
 }
 bool faces(Lamp L, Surf s) {
-    float3 n = s.n; if (L.at.w > 0) return dot(-L.w.xyz, n) > -max(L.u.w, L.v.w);
+    float3 n = s.n; if (L.at.w > 1.5) { float3 c = L.at.xyz - s.p; return dot(c, n) > -L.u.w; } if (L.at.w > 0) return dot(-L.w.xyz, n) > -max(L.u.w, L.v.w);
     float3 d = L.at.xyz - s.p; return dot(d, n) + abs(dot(L.u.xyz, n)) * L.u.w + abs(dot(L.v.xyz, n)) * L.v.w > 0 && dot(d, L.w.xyz) < 0;
 }
 float ray(float3 o, float3 d, float far, uint mask, out float hit) {
@@ -172,7 +172,7 @@ void ask(Lamp L, Surf s, uint g, Pat a, inout float num, inout float den, inout 
     v = ray(o, d, dist - .001, 1u << m, hit); tell(16);
 #endif
     num += w * v; den += w;
-    if (hit > 0) { wide += L.at.w > 0 ? hit * L.u.w * 2 : max(L.u.w, L.v.w) * 2 * hit / max(dist - hit, .05); met++; }
+    if (hit > 0) { wide += L.at.w == 1 ? hit * L.u.w * 2 : max(L.u.w, L.v.w) * 2 * hit / max(dist - hit, .05); met++; }
 }
 // Point k of the pattern, or the next one of its run that the surface can see: a lamp half under a surface's horizon leaves some pixels no point of their own, and "nothing asked" must not be averaged in as light.
 Pat point(Lamp L, Surf s, uint k) {

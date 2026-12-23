@@ -9,7 +9,10 @@ struct Lamp {               // sun: at = 0, half = tangent of its angular radius
     float4 fit;             // the maps' window on the reference plane: centre x, y, half x, y
     float4 E;               // w: near
     float4 z;               // x: far, y: the blockers' nearest z over the shot, z: farthest
+    // A local lamp (many.slang), at.w 2: a ball of radius u.w = v.w, E its candela along w. fit: the cone's outer cosine and 1 / (inner - outer), 0 for none;
+    // the distance where it has faded to nothing (0: never); how far before its middle a ray to it ends, so that its own shade does not count. A local rectangle, at.w -1, has the last two as well. z.w: the level, for what glows with the lamp.
 };
+float rimOf(Lamp L, float c) { float q = saturate((c - L.fit.x) * L.fit.y); return L.fit.y > 0 ? q * q : 1; }  // c: the cosine between the axis and the way to the point
 struct Params {
     float4 eye, rx, ry, rz; // camera; rx.w, ry.w: tangents of the half angles
     float4 bg, sky, fill;   // bg.w: exposure, fill.w: reach
@@ -54,11 +57,15 @@ uint hash(uint x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68
 void basis(float3 n, out float3 t, out float3 b) { float s = n.z >= 0 ? 1.0 : -1.0, a = -1.0 / (s + n.z), c = n.x * n.y * a; t = float3(1 + s * n.x * n.x * a, s * c, -s * n.x); b = float3(c, s + n.y * n.y * a, -n.y); }
 float2 disc(float2 u) { float2 o = u * 2 - 1; if (all(o == 0)) return 0; float r, f; if (abs(o.x) > abs(o.y)) { r = o.x; f = kPi / 4 * (o.y / o.x); } else { r = o.y; f = kPi / 2 - kPi / 4 * (o.x / o.y); } return r * float2(cos(f), sin(f)); }
 // A lamp's point from the unit square, in half sizes.
-float2 lampPoint(Lamp L, float2 u) { return L.at.w > 0 ? disc(u) : u * 2 - 1; }
+float2 lampPoint(Lamp L, float2 u) { return L.at.w != 0 ? disc(u) : u * 2 - 1; }
 // Towards that point from p: direction, distance, and the weight of its light on a surface with normal n.
 float3 towards(Lamp L, float3 p, float2 s, float3 n, out float dist, out float w) {
+    if (L.at.w > 1.5) {
+        float3 c = L.at.xyz - p; float r2 = max(dot(c, c), L.u.w * L.u.w * 1.02), one = rsqrt(r2); float3 t, b; basis(c * one, t, b); float3 d = c + (t * s.x + b * s.y) * L.u.w; dist = length(d); d /= dist;
+        w = max(dot(n, d), 0) * rimOf(L, -dot(L.w.xyz, c * one)) / r2; dist = max(dist - L.fit.w, 0); return d;
+    }
     if (L.at.w > 0) { float3 d = normalize(-L.w.xyz + L.u.xyz * (s.x * L.u.w) + L.v.xyz * (s.y * L.v.w)); dist = 1e4; w = max(dot(n, d), 0); return d; }
-    float3 d = L.at.xyz + L.u.xyz * (s.x * L.u.w) + L.v.xyz * (s.y * L.v.w) - p; float r2 = dot(d, d); dist = sqrt(r2); d /= dist; w = max(dot(n, d), 0) * max(-dot(L.w.xyz, d), 0) / r2; return d;
+    float3 d = L.at.xyz + L.u.xyz * (s.x * L.u.w) + L.v.xyz * (s.y * L.v.w) - p; float r2 = dot(d, d); dist = sqrt(r2); d /= dist; w = max(dot(n, d), 0) * max(-dot(L.w.xyz, d), 0) / r2; if (L.at.w < 0) dist -= L.fit.w; return d;
 }
 float3 viewRay(float2 px) { float2 u = px / float2(P.size) * 2 - 1; return P.rx.xyz * u.x * P.rx.w - P.ry.xyz * u.y * P.ry.w - P.rz.xyz; }
 

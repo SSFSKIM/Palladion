@@ -1,0 +1,91 @@
+"""many.py SCENE TIMES WAYS [ms]: scenes of many lamps (night.py), drawn by the ways of many.slang beside an exact picture; with `ms` the GPU's time by pass, at 1080p and 4K.
+A way is a name of WAYS, with settings after it if wanted: m4:MIXED=.5:own=8."""
+import json, math, os, sys
+from study import *
+import night
+from timing import clock
+
+WAYS = {'m4': dict(n=4), 'm2': dict(n=2), 'm1': dict(n=1), 'm8': dict(n=8), 'a4': dict(n=4, ALLC=1), 'a2': dict(n=2, ALLC=1), 'old2': dict(old=2), 'old4': dict(old=4), 'none': dict(none=1)}
+OPTS = dict(own=16, keen=.5, least=.8, calm=16)
+def way(name):
+    a = name.split(':'); k = {**OPTS, **WAYS[a[0]]}
+    for x in a[1:]: q, v = x.split('='); k[q] = float(v) if '.' in v else int(v)
+    k['name'] = name; return k
+
+
+class Many(Study):
+    def __init__(s, scene, w=1920, h=1080, eps=float(os.environ.get('EPS', 5e-4)), **k): s.eps = eps; super().__init__(scene, w, h, **k)
+    def fit(s): s.nl = len(s.S.L); s.sunmoves = False
+    def lampdata(s, t): return np.array([night.record(L, t, 2**s.S.ev, s.eps) for L in s.S.lamps(t)], np.float32)
+    def room(s):
+        r = s.fastroom(); tn = ((s.w + 7) // 8, (s.h + 7) // 8); us = U.unordered_access | U.shader_resource; r.update(active=s.d.create_buffer(size=8 * tn[0] * tn[1], struct_size=8, usage=us), seen=s.tex(FM.rgba32_uint, w=(s.w + 3) // 4, h=(s.h + 3) // 4), tile=s.tex(FM.rgba32_uint, w=tn[0], h=tn[1]), Sh=[s.tex(FM.rg16_float, 4), s.tex(FM.rg16_float, 4)], V=s.tex(FM.rgb10a2_unorm, 4), count=s.d.create_buffer(size=128, struct_size=4, usage=us)); return r
+    def open(s, t, shutter=0., moment=0):
+        """The frame's own things: lamps, moved things, the ray structure, the surfaces seen."""
+        s.frame(t, shutter); s.vm = moment; e = s.d.create_command_encoder(); s.rays(e); s.view(e, moment); s.submit(e)
+        if not hasattr(s, 'f') or 'Sh' not in s.f: s.f = s.room()
+        e = s.d.create_command_encoder(); s.pack(e); s.submit(e)
+    def many(s, e, k):
+        f = s.f; z = (s.w, s.h); tn = ((s.w + 7) // 8, (s.h + 7) // 8); cap = tn[0] * tn[1]; mo = dict(moment=s.vm); n = k['n']; pat, _ = s.sharepat(max(n, 1) * 16, n, False, True) if n > 1 else s.sharepat(16, 4, False, True)
+        D = dict(SAMPLES=n, OWN=k['own'], KEEN=k['keen'], LEAST=k['least'], CALM=k['calm'], NEAREST=1, GLASS=int(s.glassA > 0), GLASSALPHA=s.glassA, **{q: v for q, v in k.items() if q.isupper()}); K = lambda name, **x: s.kernel('many', name, **D, **x); T = lambda o: (f['args'], o); keys = dict(tK=f['K'], tS=f['S']); tl = dict(tileActive=f['active'], inTile=f['tile']); rest = {**mo, 'n': 0}
+        s.go(e, K('csZero'), (1,), args=f['args'])
+        s.go(e, K('csMFirst'), z, mo, tlas=s.tlas, pat=pat, outActive=f['active'], outSeen=f['seen'], outW=f['W'], **keys); s.go(e, K('csMNeed'), tn, mo, inSeen=f['seen'], tileActive=f['active'], outTile=f['tile']); s.go(e, K('csMNear'), tn, mo, inTile=f['tile'], args=f['args'], list=f['list'])
+        s.go(e, K('csMRest', TILEDM=1), T(0), rest, tlas=s.tlas, pat=pat, outV=f['V'], outS2=f['Sh'][0], outW=f['W'], tiles=f['list'], **keys, **tl)
+        s.go(e, K('csZero'), (1,), args=f['args']); s.go(e, K('csEdges'), tn, mo, inW=f['W'], args=f['args'], list=f['list'])
+        s.go(e, K('csMAlone', TILEDM=1), T(0), rest, inV=f['V'], inW=f['W'], tiles=f['list'], args=f['args'], own=f['own'], inTile=f['tile'], **keys); s.go(e, K('csOwnArgs'), (1,), args=f['args']); s.go(e, K('csMOwn'), T(48), mo, tlas=s.tlas, pat=pat, args=f['args'], owns=f['own'], outV=f['V'], outS2=f['Sh'][0], **keys, **tl)
+        for p in (0, 1): s.go(e, K('csMGather', TILEDM=1), T(16 - 16 * p), {**mo, 'pass': p, 'n': cap * (1 - p)}, inV=f['V' if p == 0 else 'V2'], inS=f['Sh'][p], inW=f['W'], outV=f['V2' if p == 0 else 'V'], outS2=f['Sh'][1 - p], tiles=f['list'], **keys)
+    def old(s, e, k, add=True):
+        """Today's way: every lamp asked at every pixel, three at a time."""
+        W = Way('Z', 'rays', share=4, wide=1, fast=1, n=k['old']); s.prepare(W); all_ = s.fr['lamps']; nl = s.nl; s.nl = 3; f = s.f; data = s.lampdata(s.t)
+        if add: e.clear_texture_float(s.acc, clear_value=spy.float4(0))
+        for j in range(0, nl, 3):
+            q = np.concatenate([data[j:j + 3], np.zeros((3, 28), np.float32)])[:3]; q[len(data[j:j + 3]):, 3] = 1; q[len(data[j:j + 3]):, 10] = 0; s.fr['lamps'] = s.d.create_buffer(usage=U.shader_resource, struct_size=112, data=q.copy()); s.fast(e, W); s.fr['lamps'] = all_
+            if add: s.go(e, s.kernel('many', 'csMAdd'), (s.w, s.h), dict(moment=s.vm, n=j), inV=f['V'], acc=s.acc, tK=f['K'], tS=f['S'])
+        s.nl = nl
+        if add: s.mmean(e)
+    def mmean(s, e): s.go(e, s.kernel('many', 'csMMean'), (s.w, s.h), tAcc=s.acc, outV=s.f['X'], outS2=s.f['Sh'][0], tK=s.f['K'])
+    def exactm(s, spp=2048, per=32, first=0):
+        s.clear(s.acc); k = s.kernel('many', 'csMExact', NEAREST=1)
+        for i in range(spp // per): e = s.d.create_command_encoder(); s.go(e, k, (s.w, s.h), dict(spp=per, moment=s.vm, **{'pass': i + first}), acc=s.acc, tlas=s.tlas, tK=s.f['K'], tS=s.f['S']); s.submit(e)
+        s.f.setdefault('X', s.tex(FM.rgba16_float, 4)); e = s.d.create_command_encoder(); s.mmean(e); s.submit(e); s.d.wait()
+    def shadem(s, e, out, V, flags=0): s.go(e, s.kernel('many', 'csMShade'), (s.w, s.h), dict(flags=flags, moment=s.vm), inV=V, inS=s.f['Sh'][0], tAmb=s.amb, outPic=out, tK=s.f['K'], tS=s.f['S'], tileActive=s.f['active'], inTile=s.f['tile'])
+    def draw(s, k, out, spp=2048):
+        """One way's picture, added to `out`."""
+        s.f.setdefault('X', s.tex(FM.rgba16_float, 4))
+        if k.get('exact') is not None: s.exactm(spp, first=k['exact']); e = s.d.create_command_encoder(); s.shadem(e, out, s.f['X'], 2)
+        elif 'old' in k: e = s.d.create_command_encoder(); s.old(e, k); s.shadem(e, out, s.f['X'], 2)
+        elif 'none' in k: e = s.d.create_command_encoder(); s.shadem(e, out, s.f['X'], 6)
+        else: e = s.d.create_command_encoder(); s.many(e, k); s.shadem(e, out, s.f['V'], k.get('flags', 0))
+        s.submit(e); s.d.wait_for_idle()
+
+
+def compare(S, cur, ref, prev=None, prevref=None, was=None, oldP=None, out=None):
+    c = was or S.camnow; ty = math.tan(c[4] / 2); v4 = lambda v, q=0.: [*map(float, v), float(q)]; e = S.d.create_command_encoder(); S.go(e, S.kernel('picture', 'csCompare'), (S.w, S.h), curC=cur, curR=ref, prevC=prev or cur, prevR=prevref or ref, prevP=oldP or S.tP, lin=S.lin, was=v4(c[0]), wrx=v4(c[1], ty * S.w / S.h), wry=v4(c[2], ty), wrz=v4(c[3]), outA=out, tP=S.tP, tC=S.tC); S.submit(e); S.d.wait_for_idle(); return out.to_numpy()
+
+
+if __name__ == '__main__':
+    a = sys.argv; ways = [way(x) for x in a[3].split(',')]; ms = 'ms' in a[4:]; tag = a[1].split('_')[0]
+    for w, h in ((1920, 1080), (3840, 2160)) if ms else ((1920, 1080),):
+        S = Many(a[1], w, h); print(a[1], 'triangles still', S.S.n[0] + S.S.n[1], 'moving', S.S.n[2], 'groups', len(S.S.groups), 'lamps', S.nl, flush=True)
+        for t in map(float, a[2].split(',')):
+            S.open(t); X = S.f; D = S.lampdata(t); print(f'{h} t {t:g}: lamps on', int((D[:, 27] > 0).sum()), 'faded at, metres', np.round(np.sort(D[:, 18]), 1)[::max(1, len(D) // 6)], flush=True)
+            if ms:
+                print('  structure %.3f/%.3f' % clock(S, {'s': lambda e: S.rays(e)}, 20)['s'] if S.S.n[2] else '')
+                names = []; q = S.d.create_query_pool(spy.QueryType.timestamp, 1024); go, ker, last = S.go, S.kernel, ['']
+                def kernel(f, n, **D): last[0] = n; return ker(f, n, **D)
+                def tgo(e, *x, **v): e.write_timestamp(q, len(names)); names.append(last[0]); go(e, *x, **v)
+                S.shadem_ = lambda k: (S.f['X'] if 'X' in S.f else S.f['V'])
+                for k in ways:
+                    T = []; tmp = S.tex(FM.rgba32_float)
+                    for i in range(40):
+                        S.go, S.kernel = tgo, kernel; names.clear(); e = S.d.create_command_encoder(); S.old(e, k, False) if 'old' in k else S.many(e, k) if 'none' not in k else None; S.shadem(e, tmp, S.f['V'], 6 if 'none' in k else 2 if 'old' in k else 0); e.write_timestamp(q, len(names)); S.submit(e); S.go, S.kernel = go, ker; S.d.wait_for_idle(); T.append(np.diff(np.array(q.get_timestamp_results(0, len(names) + 1))) * 1e3)
+                    T = np.sort(np.stack(T), 0)[4]; by = {}
+                    for n_, x in zip(names, T): by[n_] = by.get(n_, 0) + x
+                    g = S.f['args'].to_numpy().view(np.uint32); print(f'  {h} {k["name"]:16} light {T[:-1].sum():.3f} shading {T[-1]:.3f} |', '  '.join(f'{n_[2:]} {x:.3f}' for n_, x in by.items() if x > .004), f'| own {g[9] / (w * h):.4f} a pixel, tiles {g[0] / (((w + 7) // 8) * ((h + 7) // 8)):.2f}', flush=True)
+                continue
+            S.ambient(256); names = ['exact', 'again'] + [k['name'] for k in ways]; tex = {n: S.tex(FM.rgba32_float) for n in names}; fin = {n: S.tex(FM.rgba16_float) for n in names}; S.clear(*tex.values())
+            S.draw(dict(exact=0), tex['exact'], 4096); S.draw(dict(exact=5000), tex['again'], 4096); cmp_ = S.tex(FM.rgba32_float)
+            for k in ways: S.draw(k, tex[k['name']]); T = S.f['tile'].to_numpy() if 'old' not in k and 'none' not in k else None; k['said'] = '' if T is None else 'contested lamps a tile: mean %.1f most %d, tiles with any %.2f, own %.4f a pixel' % ((lambda c: (c.mean(), c.max(), (c > 0).mean()))(np.unpackbits(np.ascontiguousarray(T[..., 2:]).view(np.uint8), axis=-1).sum(-1)) + (S.f['args'].to_numpy().view(np.uint32)[9] / (w * h),))
+            e = S.d.create_command_encoder(); [S.go(e, S.kernel('picture', 'csEncode'), (w, h), tA=tex[n], outA=fin[n]) for n in names]; S.submit(e); S.d.wait_for_idle()
+            for n in names:
+                save(f'{ROOT}/try/{tag}-{t:g}-{n.replace(":", "_")}.png', fin[n].to_numpy()[..., :3])
+                if n != 'exact': d = compare(S, fin[n], fin['exact'], out=cmp_)[..., 0] * 100; print(f'  {n:24} error {d.mean():.3f}  99th {np.quantile(d, .99):.2f}  99.9th {np.quantile(d, .999):.2f}', *[k['said'] for k in ways if k['name'] == n], flush=True)
