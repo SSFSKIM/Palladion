@@ -34,6 +34,8 @@
 struct Stored : IPicture {
     DescriptorHandle<Texture2D<float4>> picture;
     float3 linearAt(uint2 xy) { return picture.Load(int3(int2(xy), 0)).rgb; }
+    float3 valueAt(uint2 xy) { return finalValue(linearAt(xy)); }
+    float3 encodedAt(uint2 xy) { return encodedValue(linearAt(xy)); }
 };
 
 // ---- RGBA8 into Readback memory -----------------------------------------------------------------------------------
