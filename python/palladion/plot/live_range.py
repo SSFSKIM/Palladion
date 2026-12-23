@@ -29,7 +29,8 @@ class LiveRange:
     ordinary range does, and then every stop does: LiveRange((0, 8, 2), (3, 6, 1)). The steps
     are counted where an ordinary range counts them, from 0 where it holds 0 and else from its
     low end: (1, 9, 2), (1, 5, 1) shows 1 3 5 7 9, then 1 2 3 4 5. Where the stops have no such
-    grid in common, as (1, 9, 2), (2, 10, 2), they are counted from 0: 2 4 6 8. The numbers are written as `numbers=` says, by a function of the value too:
+    grid in common, as (1, 9, 2), (2, 10, 2), they are counted from 0: 2 4 6 8. The numbers
+    are written as `numbers=` says, by a function of the value too:
     numbers=(P.multiples_of(P.PI, r"\\pi"), True).
     """
 
