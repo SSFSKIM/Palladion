@@ -65,7 +65,7 @@ class Scene:
         objs = [(m['name'].split('#')[0], np.array(m['positions'], float).reshape(-1, 3), np.array(m['indices'], np.int64).reshape(-1, 3), m['color'], m.get('metal', 0.), m.get('rough', .6), m.get('alpha', 1), m.get('emission', (0, 0, 0)), m.get('domain') == 'display') for m in src]
         getattr(s, name)(objs)
         if how == 'three':  # the classroom's sun gives way to three lamps a metre and more wide, under the ceiling
-            P = np.concatenate([o[0][1] for o in s.objs]); lo, hi = np.quantile(P, .02, 0), np.quantile(P, .98, 0); c = (lo + hi) / 2; z = hi[2] - .35; s.L = [Rect((c[0] + dx * (hi[0] - lo[0]), c[1] + dy * (hi[1] - lo[1]), z), (c[0] + dx * .3, c[1] + dy * .3, lo[2]), (1.6, 1.2), 90, (1., .93, .82)) for dx, dy in ((-.25, .2), (.25, .2), (0, -.25))]
+            s.L = [Rect((x, y, 2.62), (x * .85, y * .9, 0), (1.6, 1.2), 90, (1., .93, .82)) for x, y in ((-2., -3.), (2., -3.), (.3, 1.))]  # the ceiling is at 2.95
         if how in ('slow', 'lamp'):  # a tenth of the camera's pace; or the camera still and the first lamp drifting
             cam = s.cam; s.cam = (lambda t: cam(2 + t * .1)) if how == 'slow' else (lambda t: cam(2.))
             if how == 'lamp':

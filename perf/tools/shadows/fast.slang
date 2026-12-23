@@ -31,6 +31,21 @@
 #ifndef ALONG
 #define ALONG 1
 #endif
+#ifndef HORIZON
+#define HORIZON 1
+#endif
+#ifndef UP
+#define UP 4
+#endif
+#ifndef COARSE  // the passes run on one pixel in COARSE x COARSE of the picture; P.size is then the coarse size
+#define COARSE 1
+#endif
+#ifndef NEARPX  // a hit nearer than so many (coarse) pixels is a contact's
+#define NEARPX 2.0
+#endif
+#ifndef CONTACT  // from this share of such hits on a pixel asks for itself
+#define CONTACT 0.25
+#endif
 #ifndef TILED
 #define TILED 0
 #endif
@@ -69,7 +84,13 @@ void csKeys(uint3 i : SV_DispatchThreadID) {
 }
 Surf surf(uint2 px, uint k, uint2 a, out uint g) {
     uint b = tS[uint3(px, k)].x, m = b >> 22 & 15; float2 c = 0; for (uint s = 0; s < 4; ++s) if (m >> s & 1) c += kSample[s]; c /= max(countbits(m), 1);
-    Surf s; s.p = P.eye.xyz + viewRay(float2(px) + c) * asfloat(a.x); s.g = unoct(a.y & 0xfffffff, 14); s.n = unoct(b & 0x3fffff, 11); s.cov = 1; s.tri = 0; g = b >> 26; footprint(s); return s;
+    Surf s; s.g = unoct(a.y & 0xfffffff, 14);
+#if COARSE > 1
+    uint at = tS[uint3(px, k)].y; float3 mid = viewRay(float2(px) + .5), to = viewRay(float2(px) + (float2(at & 15, at >> 4 & 15) + .5) / COARSE); s.p = P.eye.xyz + to * (asfloat(a.x) * dot(mid, s.g) / dot(to, s.g));
+#else
+    s.p = P.eye.xyz + viewRay(float2(px) + c) * asfloat(a.x);
+#endif
+     s.n = unoct(b & 0x3fffff, 11); s.cov = 1; s.tri = 0; g = b >> 26; footprint(s); return s;
 }
 float3 carry(float3 p, uint g, uint a, uint b) {
     if (P.kind == 2 && g == 1) return p + float3(0, 0, rippleZ(p.xy, times[b]) - rippleZ(p.xy, times[a]));
@@ -99,15 +120,21 @@ void ask(Lamp L, Surf s, uint g, Pat a, inout float num, inout float den, inout 
     float hit, v = ray(p + s.g * (5e-4 + s.z * 1e-4), d, dist - .001, 1u << m, hit); num += w * v; den += w;
     if (hit > 0) { wide += L.at.w > 0 ? hit * L.u.w * 2 : max(L.u.w, L.v.w) * 2 * hit / max(dist - hit, .05); met++; }
 }
+// Point k of the pattern, or the next one of its run that the surface can see: a lamp half under a surface's horizon leaves some pixels no point of their own, and "nothing asked" must not be averaged in as light.
+Pat point(Lamp L, Surf s, uint k) {
+    Pat a = pat[k]; if (!HORIZON) return a;
+    for (uint q = 1; q < 16; ++q) { float dist, w; towards(L, s.p, lampPoint(L, a.lamp * .5 + .5), s.n, dist, w); if (w > 0) return a; a = pat[(k & ~63u) | (k + q * 37 & 63)]; }
+    return a;
+}
 // The sky and the fill instead of lamps, from one ray over the half sphere by the cosine. x: the sky is seen; y: how far the way is free, up to the reach.
 #ifndef SKY
 #define SKY 0
 #endif
-void askSky(Surf s, uint g, float3 t, float3 b, Pat a, inout float3 o, inout float3 wide, inout float3 met) {
-    float3 p = s.p + s.dx * a.px.x + s.dy * a.px.y; uint m = uint(a.more.x * 8); if (g != 0) p = carry(p, g, P.moment, m); float2 u = a.lamp * .5 + .5; float r = sqrt(u.x), f = 2 * kPi * u.y;
+void askSky(Surf s, uint g, float3 t, float3 b, Pat a, inout float3 o, inout float3 wide, inout float3 met) {  // o.z: hits so near that a coarse pixel cannot tell their edge
+    float3 p = s.p + (s.dx * a.px.x + s.dy * a.px.y) / COARSE; uint m = uint(a.more.x * 8); if (g != 0) p = carry(p, g, P.moment, m); float2 u = a.lamp * .5 + .5; float r = sqrt(u.x), f = 2 * kPi * u.y;
     RayDesc q; q.Origin = p + s.g * (5e-4 + s.z * 1e-4); q.Direction = normalize(t * (r * cos(f)) + b * (r * sin(f)) + s.n * sqrt(1 - u.x)); q.TMin = 0; q.TMax = SHORT ? P.fill.w : 1e4;
     RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES | RAY_FLAG_FORCE_OPAQUE> c; c.TraceRayInline(tlas, RAY_FLAG_NONE, 1u << m, q); c.Proceed(); if (c.CommittedStatus() != COMMITTED_TRIANGLE_HIT) { o += float3(1, 1, 0); return; }
-    float h = c.CommittedRayT(); bool in_ = h < P.fill.w; o.y += in_ ? h / P.fill.w * .5 : 1; wide += float3(h, in_ ? h : 0, 0); met += float3(1, in_ ? 1 : 0, 0);
+    float h = c.CommittedRayT(); bool in_ = h < P.fill.w; o.z += h < NEARPX * length(s.dx) ? 1 : 0; o.y += in_ ? h / P.fill.w * .5 : 1; wide += float3(h, in_ ? h : 0, 0); met += float3(1, in_ ? 1 : 0, 0);
 }
 uint2 tileOf(uint3 id, uint3 group, uint3 lane) {
 #if TILED
@@ -127,7 +154,7 @@ void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lan
         uint2 a = tK[uint3(i, 0)]; uint n = a.y >> 28, sh = share(i);
         for (uint k = 0; k < n; ++k) {
             if (k > 0) a = tK[uint3(i, k)]; uint g; Surf s = surf(i, k, a, g); float3 o = 1, e = 0;
-            for (uint j = 0; j < LAMPS; ++j) { Lamp L = lamps[j]; if (!faces(L, s)) continue; float num = 0, den = 0, wide = 0, met = 0; ask(L, s, g, pat[sh * SAMPLES + ((sh ^ sh >> 2) & (SAMPLES - 1))], num, den, wide, met); if (den > 0) { o[j] = num / den; e[j] = wide; bits |= (o[j] < .999 ? 1u << j : 0) | (o[j] > .001 ? 16u << j : 0); } }
+            for (uint j = 0; j < LAMPS; ++j) { Lamp L = lamps[j]; if (!faces(L, s)) continue; float num = 0, den = 0, wide = 0, met = 0; ask(L, s, g, point(L, s, sh * SAMPLES + ((sh ^ sh >> 2) & (SAMPLES - 1))), num, den, wide, met); if (den > 0) { o[j] = num / den; e[j] = wide; bits |= (o[j] < .999 ? 1u << j : 0) | (o[j] > .001 ? 16u << j : 0); } }
             outV[uint3(i, k)] = float4(o, 0); outD[uint3(i, k)] = e;
         }
     }
@@ -165,8 +192,8 @@ void csRest(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lane
         for (uint k = 0; k < n; ++k) {
             if (k > 0) a = tK[uint3(i, k)]; uint g; Surf s = surf(i, k, a, g); float3 o = 1, e = 0, v0 = outV[uint3(i, k)].xyz, e0 = outD[uint3(i, k)];
             for (uint j = 0; j < LAMPS; ++j) { Lamp L = lamps[j]; if (!faces(L, s)) continue; float num = 0, den = 0, wide = 0, met = 0; uint first = (sh ^ sh >> 2) & (SAMPLES - 1);
-                { Pat f = pat[sh * SAMPLES + first]; float3 p = s.p + s.dx * f.px.x + s.dy * f.px.y; if (g != 0) p = carry(p, g, P.moment, uint(f.more.x * 8)); float dist, w; towards(L, p, lampPoint(L, f.lamp * .5 + .5), s.n, dist, w); if (w > 0) { num = w * v0[j]; den = w; wide = e0[j]; met = e0[j] > 0 ? 1 : 0; } }
-                for (uint t = 1; t < SAMPLES; ++t) ask(L, s, g, pat[sh * SAMPLES + (t ^ first)], num, den, wide, met);
+                { Pat f = point(L, s, sh * SAMPLES + first); float3 p = s.p + s.dx * f.px.x + s.dy * f.px.y; if (g != 0) p = carry(p, g, P.moment, uint(f.more.x * 8)); float dist, w; towards(L, p, lampPoint(L, f.lamp * .5 + .5), s.n, dist, w); if (w > 0) { num = w * v0[j]; den = w; wide = e0[j]; met = e0[j] > 0 ? 1 : 0; } }
+                for (uint t = 1; t < SAMPLES; ++t) ask(L, s, g, point(L, s, sh * SAMPLES + (t ^ first)), num, den, wide, met);
                 if (den > 0) o[j] = num / den; e[j] = met > 0 ? wide / met : 0; }
             outV[uint3(i, k)] = float4(o, 0); lo = min(lo, o); hi = max(hi, o); W += e; M += select(e > 0, 1.0, 0.0);
         }
@@ -237,15 +264,50 @@ void csGather(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 la
     }
 }
 // The second view of a blurred frame: each surface looks where it stood in the first one. w: 1 where it was found; csOwn asks for the rest.
+#ifndef BOTH
+#define BOTH 0
+#endif
+Texture2DArray<float4> oldA; RWTexture2DArray<float4> outA;  // the sky's light goes along
 Texture2DArray<uint2> oldK; Texture2DArray<float4> oldV; float4 was, wrx, wry, wrz; uint wasMoment;
 [shader("compute")][numthreads(8, 8, 1)]
 void csAgain(uint3 i : SV_DispatchThreadID) {
     uint2 a = tK[uint3(i.xy, 0)]; uint n = a.y >> 28; if (any(i.xy >= P.size)) return;
     for (uint k = 0; k < n; ++k) {
         if (k > 0) a = tK[uint3(i.xy, k)]; uint g; Surf s = surf(i.xy, k, a, g); float3 p = s.p; if (g != 0) p = carry(p, g, P.moment, wasMoment);
-        float3 d = p - was.xyz; float z = -dot(d, wrz.xyz); float2 u = (float2(dot(d, wrx.xyz) / (z * wrx.w), -dot(d, wry.xyz) / (z * wry.w)) * .5 + .5) * float2(P.size) - .5; int2 b = int2(floor(u)); float2 f = u - b; float4 sum = 0; float tol = 1 / (length(s.dx) * 1.5 + 1e-4);
+        float3 d = p - was.xyz; float z = -dot(d, wrz.xyz); float2 u = (float2(dot(d, wrx.xyz) / (z * wrx.w), -dot(d, wry.xyz) / (z * wry.w)) * .5 + .5) * float2(P.size) - .5; int2 b = int2(floor(u)); float2 f = u - b; float4 sum = 0; float2 amb = 0; float tol = 1 / (length(s.dx) * 1.5 + 1e-4);
         for (int c = 0; c < 4; ++c) { int2 q = b + int2(c & 1, c >> 1); if (any(q < 0) || any(q >= int2(P.size))) continue; float wb = ((c & 1) != 0 ? f.x : 1 - f.x) * ((c >> 1) != 0 ? f.y : 1 - f.y); if (wb < .02) continue; uint2 o = oldK[uint3(q, 0)]; uint on = o.y >> 28; float2 ru = (float2(q) + .5) / float2(P.size) * 2 - 1; float3 r = wrx.xyz * ru.x * wrx.w - wry.xyz * ru.y * wry.w - wrz.xyz;
-            for (uint j = 0; j < on; ++j) { if (j > 0) o = oldK[uint3(q, j)]; float w = saturate(1 - abs(dot(r * asfloat(o.x) - d, s.g)) * tol); if (w > 0 && dot(unoct(o.y & 0xfffffff, 14), s.g) > .9) { sum += float4(oldV[uint3(q, j)].xyz, 1) * wb * w; break; } } }
-        bool ok = sum.w > .2; outV[uint3(i.xy, k)] = float4(ok ? sum.xyz / sum.w : 1, ok ? 1 : 0); if (!ok) listOwn(i.xy, k, 7, 3);
+            for (uint j = 0; j < on; ++j) { if (j > 0) o = oldK[uint3(q, j)]; float w = saturate(1 - abs(dot(r * asfloat(o.x) - d, s.g)) * tol); if (w > 0 && dot(unoct(o.y & 0xfffffff, 14), s.g) > .9) { sum += float4(oldV[uint3(q, j)].xyz, 1) * wb * w;
+#if BOTH
+                amb += oldA[uint3(q, j)].xy * wb * w;
+#endif
+                break; } } }
+        bool ok = sum.w > .2;
+#if BOTH
+        outA[uint3(i.xy, k)] = float4(ok ? amb / sum.w : 1, 0, 1);
+#endif
+        outV[uint3(i.xy, k)] = float4(ok ? sum.xyz / sum.w : 1, ok ? 1 : 0); if (!ok) listOwn(i.xy, k, 7, 3);
+    }
+}
+
+// ---- the sky on a coarse picture. A coarse pixel holds one surface: the nearest of its pixels', or the farthest, in turn like a chessboard, so that both sides of an edge have one near by.
+Texture2DArray<uint2> hiK, hiS;
+float3 fineRay(float2 px) { float2 u = px / float2(P.size * COARSE) * 2 - 1; return P.rx.xyz * u.x * P.rx.w - P.ry.xyz * u.y * P.ry.w - P.rz.xyz; }
+[shader("compute")][numthreads(8, 8, 1)]
+void csCoarse(uint3 i : SV_DispatchThreadID) {
+    if (any(i.xy >= P.size)) return; bool far = ((i.x ^ i.y) & 1) != 0; float best = far ? 0 : 1e9; uint2 at = 0, key = 0;
+    for (uint y = 0; y < COARSE; ++y) for (uint x = 0; x < COARSE; ++x) { uint2 a = hiK[uint3(i.xy * COARSE + uint2(x, y), 0)]; if (a.y >> 28 == 0) continue; float z = asfloat(a.x); if (far ? z > best : z < best) { best = z; at = uint2(x, y); key = a; } }
+    if (key.y == 0) { outK[uint3(i.xy, 0)] = 0; return; }
+    float3 g = unoct(key.y & 0xfffffff, 14), mid = viewRay(float2(i.xy) + .5), to = fineRay(float2(i.xy * COARSE + at) + .5); float d = dot(mid, g); float z = best * dot(to, g) / (abs(d) < 1e-3 ? -1e-3 : d);
+    outK[uint3(i.xy, 0)] = uint2(asuint(z > 0 ? z : best), (key.y & 0xfffffff) | 1u << 28); outS[uint3(i.xy, 0)] = uint2(hiS[uint3(i.xy * COARSE + at, 0)].x, at.x | at.y << 4);
+}
+// Up to every pixel and surface: the four coarse ones about it that lie on its plane. Those that find none, and those at a contact, are listed. Here P.size is the picture's.
+Texture2DArray<uint2> loK; Texture2DArray<float4> loV;
+[shader("compute")][numthreads(8, 8, 1)]
+void csUp(uint3 i : SV_DispatchThreadID) {
+    if (any(i.xy >= P.size)) return; uint2 a = tK[uint3(i.xy, 0)]; uint n = a.y >> 28; int2 size = int2(P.size / UP); float2 u = (float2(i.xy) + .5) / UP - .5; int2 b = int2(floor(u)); float2 f = u - b;
+    for (uint k = 0; k < n; ++k) {
+        if (k > 0) a = tK[uint3(i.xy, k)]; float2 side; Near m = near(i.xy, a, side); m.tol /= UP * .5; float3 sum = 0; float W = 0;
+        for (int c = 0; c < 4; ++c) { int2 q = clamp(b + int2(c & 1, c >> 1), 0, size - 1); uint2 o = loK[uint3(q, 0)]; if (o.y == 0) continue; float w = saturate(1 - abs(dot(viewRay((float2(q) + .5) * UP), m.g) * asfloat(o.x) - m.d) * m.tol); float d = dot(unoct(o.y & 0xfffffff, 14), m.g); w *= saturate(d * 5 - 4) * (((c & 1) != 0 ? f.x : 1 - f.x) * ((c >> 1) != 0 ? f.y : 1 - f.y) + .02); if (w <= 0) continue; sum += loV[uint3(q, 0)].xyz * w; W += w; }
+        sum /= max(W, 1e-6); outV[uint3(i.xy, k)] = float4(sum.xy, 0, 0); if (W < .1 || sum.z > CONTACT) listOwn(i.xy, k, 7, 3);
     }
 }

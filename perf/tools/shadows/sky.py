@@ -17,12 +17,13 @@ if __name__ == '__main__':
         W = WAYS[n]; parts, out = S.sky(W); 
         for p in parts.values(): e = S.d.create_command_encoder(); p(e); S.submit(e); S.d.wait_for_idle()
         x, A = shot('sky-' + n, out)
-        if W.kind != 'skyfast':  # each part of the light by itself, the other exact
+        if W.kind not in ('skyfast', 'skycoarse'):  # each part of the light by itself, the other exact
             full = np.stack([out.to_numpy(layer=q) for q in range(4)]).astype(np.float32); two = []
             for c in (0, 1):
                 m2 = amb0.copy(); m2[..., c] = full[..., c]; [part.copy_from_numpy(m2[q], layer=q) for q in range(4)]; two.append(shot(f'sky-{n}-{"sky" if c == 0 else "fill"}', part)[0])
         else: two = []
         L = lambda y: (lambda q: f'{q.mean():.3f} {np.quantile(q[::2], .99):.2f} {np.quantile(q[::2], .999):.2f}')(np.sqrt(((lab(y) - R0)**2).sum(2)) * 100); two = ' OKLab x 100 mean 99th 99.9th: ' + L(x) + (f' the sky alone {L(two[0])} the fill alone {L(two[1])}' if two else ''); d = np.abs(x - R); g = np.abs(A - RA)[m]; save(f'{ROOT}/try/{a[1][:2]}-{t:g}-sky-{n}-part.png', np.dstack([A[..., 0]] * 3)); line = f'  {n:8} picture {d.mean() * 255:.3f} codes, 99% {np.quantile(d.max(2), .99) * 255:.1f}, 99.9% {np.quantile(d.max(2), .999) * 255:.1f} | sky {g[:, 0].mean() * 100:.2f} % 99% {np.quantile(g[:, 0], .99) * 100:.1f} | fill {g[:, 1].mean() * 100:.2f} % 99% {np.quantile(g[:, 1], .99) * 100:.1f}' + two
+        if W.kind == 'skycoarse': line += ' | alone: coarse %.1f %%, fine %.1f %%' % tuple(int(x['args'].to_numpy().view(np.uint32)[9]) / (S.w * S.h) * c for x, c in zip(W.rooms, (100 * W.k['coarse']**2, 100)))
         if len(a) > 4:
             from timing import clock
             line += ' | ms ' + '  '.join(f'{k} {v[0]:.2f}/{v[1]:.2f}' for k, v in clock(S, parts, 32).items())
