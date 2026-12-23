@@ -4,9 +4,12 @@
 // copy: a kernel of an output kind includes this file and repeats none of it. Only in a module with NO_CONTRACT.
 import palladion.graph.forms;
 
-// The display-linear value of a texel inside the picture.
+// A texel inside the picture: its display-linear value, and what the conversions take of it, finalValue and encodedValue of
+// that, which a picture that has them at hand returns as they are.
 interface IPicture {
     float3 linearAt(uint2 xy);
+    float3 valueAt(uint2 xy);
+    float3 encodedAt(uint2 xy);
 }
 
 // ---- The sRGB code ------------------------------------------------------------------------------------------------
@@ -60,7 +63,7 @@ uint2 chromaCode(VideoRows m, float3 sum4) {
 
 // The R'G'B' of texel (x, y) of the even extent: the picture's, its last column and row repeated past an odd edge.
 float3 paddedValue<P : IPicture>(P picture, uint2 source, uint x, uint y) {
-    return finalValue(picture.linearAt(min(uint2(x, y), source - 1u)));
+    return picture.valueAt(min(uint2(x, y), source - 1u));
 }
 
 // ---- NV12 in words ------------------------------------------------------------------------------------------------
@@ -156,9 +159,9 @@ float srgbValue(float x) {
     const uint i = uint(clamp(at, 0, kSrgbSegments - 1));
     return v * asfloat(kSrgbSegment[2u * i]) + asfloat(kSrgbSegment[2u * i + 1u]);
 }
+float3 encodedValue(float3 lin) { return float3(srgbValue(lin.x), srgbValue(lin.y), srgbValue(lin.z)); }
 float3 paddedEncoded<P : IPicture>(P picture, uint2 source, uint x, uint y) {
-    const float3 lin = picture.linearAt(min(uint2(x, y), source - 1u));
-    return float3(srgbValue(lin.x), srgbValue(lin.y), srgbValue(lin.z));
+    return picture.encodedAt(min(uint2(x, y), source - 1u));
 }
 // A sample as P010 stores it: ten bits at the top of sixteen.
 uint sample10(float v) { return uint(clamp(floor(v + 0.5), 0.0, 1023.0)) << 6; }
