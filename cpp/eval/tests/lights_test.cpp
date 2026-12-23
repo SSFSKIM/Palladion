@@ -312,6 +312,11 @@ TEST(Lights, WhatNoRendererDrawsYetIsRefusedUntilItDoes) {
     stage(s);
     if (kind == K::Rectangle) panel(s, 100);
     else s.light(0, kind);
+    if (kind != K::Rectangle) {
+      ir::Diagnostics d;
+      EXPECT_TRUE(ir::build_package(s.wire(), d)) << messages(d);
+      continue;
+    }
     const std::string said = refusal(s, false);
     EXPECT_NE(said.find("NOT_DRAWN_YET"), std::string::npos) << said;
     EXPECT_NE(said.find(S::EnumNameLightKind(kind)), std::string::npos) << said;

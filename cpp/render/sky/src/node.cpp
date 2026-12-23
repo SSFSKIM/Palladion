@@ -397,14 +397,16 @@ ir::Hash through_hash(const scene::Scene3& s) {
 }  // namespace
 
 std::string group_of(const Quality& q) {
-  static const char* const side[] = {"full", "half", "third"};
-  static_assert(std::size(side) == view3d::kMostDivide);
-  return std::string(side[q.divide - 1]) + "." + std::to_string(q.shared) + "." + std::to_string(q.own);
+  return (q.lines ? std::to_string(q.lines) : "full") + "." + std::to_string(q.shared) + "." + std::to_string(q.own);
 }
 U divide_of(const ResolvedPreset& p) {
   const auto group = p.group(kKeyLight);
   const auto it = std::ranges::find_if(kQualities, [&](const Quality& q) { return group_of(q) == group; });
-  return it == std::end(kQualities) ? kQualities[0].divide : it->divide;
+  const U lines = (it == std::end(kQualities) ? kQualities[0] : *it).lines, height = p.table.settings->output_height;
+  if (!lines || height <= lines) return 1;
+  const U under = height / lines;  // which of the two next to it, by the lines that it gives
+  const U divide = double(height) / under - lines <= lines - double(height) / (under + 1) ? under : under + 1;
+  return std::min(divide, view3d::kMostDivide);
 }
 
 Lit Lit::of(std::shared_ptr<const scene::FrameDescription> d, const ResolvedPreset& preset) {

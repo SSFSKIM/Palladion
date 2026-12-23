@@ -50,15 +50,16 @@ enum KeyComponent : std::uint32_t { KeyK, KeyLightPart, KeyRest };
 /// does not.
 inline constexpr char kSkyLight[] = "engine.sky_light";
 
-/// How fine: a key view's side is 1 / `divide` of the frame's; a surface asks `shared` rays, which its neighbours use too,
+/// How fine: a key view has the frame's sides divided by the whole number that brings its height nearest to `lines` (0: the
+/// frame's own); a surface asks `shared` rays, which its neighbours use too,
 /// or `own` where it has none to share with. The preset's choice, by the groups that it names for the two kinds: for the
 /// key views that of kKeyLight, for what a frame asks by itself that of kSkyLight; kQualities' first where it names none.
 struct Quality {
-  std::uint32_t divide, shared, own;
+  std::uint32_t lines, shared, own;
 };
-inline constexpr Quality kQualities[] = {{2, 4, 16}, {1, 4, 16}, {3, 4, 16}, {2, 4, 32}, {2, 2, 16}};
-std::string group_of(const Quality&);  // "half.4.16"
-/// The key views' divide under a preset.
+inline constexpr Quality kQualities[] = {{1080, 4, 16}, {0, 4, 16}, {540, 4, 16}, {1080, 4, 32}, {1080, 2, 16}};
+std::string group_of(const Quality&);  // "1080.4.16"
+/// What the key views' sides are divided by under a preset.
 std::uint32_t divide_of(const graph::ResolvedPreset&);
 
 struct KeptViews;

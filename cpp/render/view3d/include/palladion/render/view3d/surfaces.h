@@ -47,7 +47,7 @@ void register_surfaces(graph::Registry&);
 /// (cpp/render/sky), whose data the frame gives beside its own (loop::Described::others), at 1 / `divide` of the frame's
 /// side. Never kept: what is made from it is.
 inline constexpr char kKeySurfaces[] = "engine.key_surfaces.";
-inline constexpr std::uint32_t kMostDivide = 3;
+inline constexpr std::uint32_t kMostDivide = 4;
 std::string key_surfaces(std::uint32_t divide);  // its kind, 1 to kMostDivide
 void register_key_surfaces(graph::Registry&);
 
