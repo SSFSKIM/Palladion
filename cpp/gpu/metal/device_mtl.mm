@@ -24,9 +24,9 @@
 //    command buffer of a second queue of Metal's older kind, which ends the list's own as a Timestamp pass does
 //    (Piece::built); consecutive Build passes share one, and one that records nothing for the GPU takes none. Two values
 //    of an event put it in its place among the commits (Turn): the Metal 4 queue signals before it and waits after it,
-//    so nothing overlaps it and no barrier crosses it. A queued wait that runs out (src/brackets.h) would let work past
-//    a build without a word, so each submission's GPU times are held to that order (turnsKept) and one that broke it
-//    fails.
+//    so nothing overlaps it and no barrier crosses it. A queued wait runs out after some seconds (src/brackets.h), so a
+//    submission with builds is not queued behind long ones (keepsBack); and since one that ran out would let work past a
+//    build without a word, each submission's GPU times are held to that order (turnsKept) and one that broke it fails.
 //  * Binding. A pushed block is copied into shared memory the list holds and its address set in the list's
 //    MTL4ArgumentTable at every buffer index its entry point takes (ShaderEntry::pushMask: Slang gives an entry every
 //    pushed block of its module). Metal snapshots the table at each dispatch and draw (MTL4ArgumentTable.h), so one
@@ -808,7 +808,18 @@ private:
     std::vector<Turn> freeTurns;  // under m
     uint32_t tsCurrent = 0, tsUsed[kTimestampHeaps] = {}, tsLive[kTimestampHeaps] = {};
     uint64_t tsEventValue = 0;
+    // Command buffers committed at once: a run of them, ending at a piece a timestamp ended or before one of builds.
+    struct Commit {
+        std::vector<id<MTL4CommandBuffer>> cmds;
+        bool timestamp = false;  // ends at one
+        id<MTLCommandBuffer> built;  // or a command buffer of builds, alone, and its turn
+        Turn turn;
+    };
     struct Flight {
+        // A submission kept back (keepsBack): the completion thread commits these once all before it have ended.
+        bool kept = false;       // under m; false again once they are committed
+        std::vector<Commit> commits;
+        bool lose = false;       // testing: its completion signal (armNext)
         Serial serial = 0;
         std::shared_ptr<const SubmissionRec> rec;
         id<MTL4CommandAllocator> headAllocator;
@@ -817,6 +828,8 @@ private:
         Inject inject = Inject::None;  // testing: the error its feedback is taken to carry (armNext)
         bool allocatorFirst = false;   // testing: its gives in the order before the allocator's rule (armNext)
     };
+    void commit(Serial, const std::vector<Commit>&, bool lose);
+    bool keepsBack(const std::vector<Commit>&) const;  // under m
     void retire(Flight&&);   // gives a finished flight's pieces back; no lock held
     std::deque<Flight> flights;
     std::map<StampKey, uint64_t> stampsDone;
@@ -2484,13 +2497,6 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         [hc endCommandBuffer];
         f.head.push_back({hc, false});
     }
-    // The commits: runs of command buffers, each ending at a piece a timestamp ended or before one of builds.
-    struct Commit {
-        std::vector<id<MTL4CommandBuffer>> cmds;
-        bool timestamp = false;  // ends at one
-        id<MTLCommandBuffer> built;  // or a command buffer of builds, alone, and its turn
-        Turn turn;
-    };
     std::vector<Commit> commits(1);
     Tracked t;  // the bracket check's record: which commit each timestamp ends
     for (Piece& p : f.head) commits.back().cmds.push_back(p.cmd), p.committed = true;
@@ -2563,12 +2569,52 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         }
     }
     const Serial serial = rec->serial;
-    const bool timing = submissionTiming;
     // Before its commits: a removal committed from here on is parked under this serial or a later one, so it outlives
     // every commit of this submission (item G), whichever of the two commits comes first.
     lastSubmitted.store(serial, std::memory_order_relaxed);
     std::atomic_thread_fence(std::memory_order_seq_cst);  // pairs with commitResidency's (D6)
     if (throwAt == Throw::BeforeCommit) throw std::runtime_error("the Metal submit threw before its commit (testing: ThrowSubmission)");
+    bool kept;
+    {
+        std::lock_guard<std::mutex> l(m);
+        f.kept = kept = keepsBack(commits);
+        if (kept) {
+            f.commits = std::move(commits), f.lose = lose;
+            flights.push_back(std::move(f));
+        }
+    }
+    if (!kept) {
+        commit(serial, commits, lose);
+        if (throwAt == Throw::AfterCommit)
+            throw std::runtime_error("the Metal submit threw after its commit (testing: ThrowSubmissionAfterCommit)");
+        commits.clear();  // this submit's references to the command buffers, gone before the completion can give them back
+        std::lock_guard<std::mutex> l(m);
+        flights.push_back(std::move(f));
+    }
+    cv.notify_all();
+}
+
+// A queued wait runs out 4 s after it is queued on the Metal 4 queue, a command buffer of builds that waits 5 s after
+// its commit (the mini's M2 Pro, macOS 27.0), however long the work before them takes. So where a submission with
+// builds would wait near that, it is not queued behind the others: it is committed when they have ended, and so is
+// whatever comes after it meanwhile. By then the queue's idle moment is nothing beside its work.
+bool MtlBackend::keepsBack(const std::vector<Commit>& commits) const {
+    if (flights.empty()) return false;
+    if (flights.back().kept) return true;
+    if (std::none_of(commits.begin(), commits.end(), [](const Commit& c) { return c.built != nil; })) return false;
+    double longest = 0;  // of the last eight submissions
+    int seen = 0;
+    for (auto it = recentTimes.rbegin(); it != recentTimes.rend() && seen < 8; ++it, ++seen) {
+        double from = 0, to = 0;
+        for (const auto& [start, end] : it->second)
+            if (start > 0) from = from > 0 ? std::min(from, start) : start, to = std::max(to, end);
+        longest = std::max(longest, to - from);
+    }
+    return !seen || longest * double(flights.size() + 1) > 1.0;
+}
+
+void MtlBackend::commit(Serial serial, const std::vector<Commit>& commits, bool lose) {
+    const bool timing = submissionTiming;
     const std::shared_ptr<Feedback> fb = feedback;
     // What a commit's end says, on Metal's thread: its error, if it has one, and its GPU start and end.
     const auto ended = [fb, serial, timing](size_t i, NSError* e, double start, double end) {
@@ -2633,15 +2679,7 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
             [queue waitForEvent:tsEvent value:tsEventValue];
         }
     }
-    if (throwAt == Throw::AfterCommit)
-        throw std::runtime_error("the Metal submit threw after its commit (testing: ThrowSubmissionAfterCommit)");
     if (!lose) [queue signalEvent:event value:serial];  // testing: a lost completion signal (the watchdog's case)
-    commits.clear();  // this submit's references to the command buffers, gone before the completion can give them back
-    {
-        std::lock_guard<std::mutex> l(m);
-        flights.push_back(std::move(f));
-    }
-    cv.notify_all();
 }
 
 void MtlBackend::drain(Serial serial) {
@@ -2709,6 +2747,22 @@ void MtlBackend::complete() {
             f = &flights.front();
         }
         const Serial serial = f->serial;
+        if (f->kept) {  // read here alone while it is true; all before it have ended
+            const double now = hostSeconds();
+            {
+                std::lock_guard<std::mutex> l(m);
+                brackets::Submission& x = tracked[serial].sub;
+                x.committedAt = now, x.doneAtCommit = doneSerial.load();
+            }
+            {
+                std::lock_guard<std::mutex> l(feedback->m);
+                feedback->pending[serial].committedAt = now;
+            }
+            commit(serial, f->commits, f->lose);
+            f->commits.clear();
+            std::lock_guard<std::mutex> l(m);
+            f->kept = false;  // what is submitted from here on follows it in the queue
+        }
         // A loss reported by any pending submission's feedback (an injected one: the feedback handler ends the process
         // on a real one as it arrives) ends the process here: the queue is one, and a revoked queue may never signal
         // the event. Under feedback->m; the map holds the submissions in flight.

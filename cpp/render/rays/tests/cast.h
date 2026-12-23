@@ -103,7 +103,7 @@ inline void register_cast(Registry& r, std::shared_ptr<Ask> ask) {
   const auto m = check::check();
   i.exec.modules = {m};
   i.exec.pipelines = {gpu::ComputePipelineDesc{m, "csAsk", "check.ask"}, gpu::ComputePipelineDesc{m, "csShadow", "check.shadow"}};
-  i.exec.plan = [ask](std::span<const NodeShape> n, const PlanContext&) {
+  i.exec.plan = [ask](std::span<const NodeShape> n, const PlanContext& pc) {
     Fragment f;
     f.cpu = true;
     using enum gpu::Access;
@@ -113,6 +113,8 @@ inline void register_cast(Registry& r, std::shared_ptr<Ask> ask) {
     p.name = "ask";
     constexpr U on = gpu::kStageCompute;
     p.uses = {{SlotRef::own(0), Read, on}, {SlotRef::own(1), Read, on}, {SlotRef::output(), Write, on}, {SlotRef::input(0), Read, on}};
+    // A Mac's bound on one dispatch wants a figure; of rays on an M2 Pro, some hundreds of ns each.
+    if (pc.device_class == gpu::DeviceClass::AppleTile) p.cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
     f.passes.push_back(p);
     const auto copy = [&](SlotRef from, U to) {
       PassTemplate q;
