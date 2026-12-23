@@ -748,6 +748,12 @@ struct Tap {
       put("bump " + std::to_string(b.use) + " " + std::to_string(b.offset) + " " + std::to_string(b.capacity));
       in->bump(b);
     }
+    void buildBottom(std::span<const gpu::BottomBuild> b) override { in->buildBottom(b); }
+    void buildTop(const gpu::TopBuild& b) override { in->buildTop(b); }
+    void compactedSizes(std::span<const gpu::StructurePlace> from, std::uint32_t use, std::uint64_t at) override {
+      in->compactedSizes(from, use, at);
+    }
+    void compact(const gpu::StructurePlace& from, const gpu::StructurePlace& into) override { in->compact(from, into); }
     void* native() override { return in->native(); }
     void end() override {
       put("end");
@@ -776,6 +782,10 @@ struct Tap {
     gpu::PassEncoder* native(std::uint32_t p, gpu::NativeSafety s) override {
       *log += "native " + std::to_string(p) + "\n";
       return wrap(in->native(p, s));
+    }
+    gpu::PassEncoder* build(std::uint32_t p) override {
+      *log += "build " + std::to_string(p) + "\n";
+      return wrap(in->build(p));
     }
     bool copy(std::uint32_t p, std::uint64_t a, std::uint64_t b, std::uint64_t n, std::uint32_t l, std::uint32_t r) override {
       *log += "copy " + std::to_string(p) + " " + std::to_string(a) + " " + std::to_string(b) + " " + std::to_string(n) + "\n";
@@ -3562,6 +3572,7 @@ class CountingDevice : public gpu::Device {
     ++created;
     return d_->product(b, std::move(c), std::move(l), retryOf);
   }
+  gpu::StructureSizes structureSizes(const gpu::StructureDesc& d) const override { return d_->structureSizes(d); }
   std::shared_ptr<gpu::Pipeline> computePipeline(const gpu::ComputePipelineDesc& d) override {
     ++created;
     return d_->computePipeline(d);
