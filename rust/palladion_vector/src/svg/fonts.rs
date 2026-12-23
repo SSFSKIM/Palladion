@@ -33,17 +33,19 @@ const SERIFS: [&str; 16] = [
 ];
 const MONOS: [&str; 8] = ["mono", "courier", "consol", "inconsolata", "menlo", "typewriter", "code", "terminal"];
 
-/// A name's words, in small letters: "DejaVuSansMono-Bold" has five. What follows a hyphen names the style
-/// ("HelveticaNeue-Roman") and is the second part.
+/// A name's words, in small letters: "DejaVuSansMono-Bold" has five, "PTSerif" two. What follows a hyphen names the
+/// style ("HelveticaNeue-Roman") and is the second part.
 fn words(name: &str) -> (Vec<String>, String) {
     let (family, style) = name.split_once('-').unwrap_or((name, ""));
     let mut words = vec![String::new()];
-    let mut small = false;
-    for c in family.chars() {
-        if c == ' ' || c == '_' || small && c.is_uppercase() {
+    let mut last = ' ';
+    let mut letters = family.chars().peekable();
+    while let Some(c) = letters.next() {
+        let begins = last.is_lowercase() || last.is_uppercase() && letters.peek().is_some_and(|n| n.is_lowercase());
+        if c == ' ' || c == '_' || begins && c.is_uppercase() {
             words.push(String::new());
         }
-        small = c.is_lowercase();
+        last = c;
         words.last_mut().unwrap().extend(c.to_lowercase().filter(|c| !matches!(c, ' ' | '_')));
     }
     (words, style.to_lowercase())
@@ -60,10 +62,13 @@ impl Class {
             FontFamily::Monospace => Class::Mono,
             FontFamily::SansSerif | FontFamily::Cursive | FontFamily::Fantasy => Class::Sans,
             FontFamily::Named(name) => {
-                let (words, _) = words(name);
-                let has = |parts: &[&str]| {
-                    words.iter().any(|w| w != "monotype" && parts.iter().any(|p| w.starts_with(p)))
-                };
+                let (mut words, _) = words(name);
+                // Neither says "mono" or "code" of the face.
+                words.iter_mut().for_each(|w| *w = w.replace("monotype", "").replace("unicode", ""));
+                // A name in small letters throughout doesn't show where its words begin.
+                let one = words.len() == 1;
+                let says = |w: &str, part: &str| w.starts_with(part) || one && w.contains(part);
+                let has = |parts: &[&str]| words.iter().any(|w| parts.iter().any(|p| says(w, p)));
                 if has(&MONOS) {
                     Class::Mono
                 } else if has(&SERIFS) && !has(&["sans"]) {
@@ -86,10 +91,9 @@ impl Class {
 
 /// The faces text is set in.
 ///
-/// A text takes the first family it names that is here. Where none is, a generic one it names (`serif`,
-/// `sans-serif`, `monospace`) stands for Noto's, and else the first name says which to take, one as wide or else
-/// one of the three, and whether bold or slanted (`DejaVuSans-Bold`). Without any of them here the first face's is
-/// taken.
+/// A text takes the first of its families that is here, or that has one here whose letters are as wide; a generic
+/// one (`serif`, `sans-serif`, `monospace`) is Noto's. Where there is none, the first name says which of Noto's
+/// three to take, and whether bold or slanted (`DejaVuSans-Bold`). Without any of them here the first face's is taken.
 #[derive(Debug)]
 pub struct Faces {
     db: Database,
@@ -111,37 +115,37 @@ impl Faces {
         self.db.faces().flat_map(|f| &f.families).map(|(n, _)| n.as_str()).find(|n| plain(n) == wanted)
     }
 
-    /// Whether a text's families are here: one it names, or, where it starts with a generic one, that.
-    fn has(&self, families: &[FontFamily]) -> bool {
-        let named = |f: &FontFamily| matches!(f, FontFamily::Named(n) if self.named(n).is_some());
-        let generic = |f: &&FontFamily| !matches!(f, FontFamily::Named(_));
-        families.iter().any(named)
-            || families.first().filter(generic).is_some_and(|f| self.named(Class::of(f).family()).is_some())
+    /// The family whose letters are as wide as those of the one that `name` begins with.
+    fn as_wide(&self, name: &str) -> Option<&str> {
+        let name = plain(name);
+        let (wide, _) = AS_WIDE.iter().find(|(_, names)| names.iter().any(|n| name.starts_with(n)))?;
+        self.named(wide)
     }
 
-    /// The family that a text is set in when none of those it names is here.
-    pub fn stand_in(&self, first: &FontFamily) -> Option<&str> {
-        let as_wide = AS_WIDE.iter().find(|(_, names)| {
-            matches!(first, FontFamily::Named(n) if names.iter().any(|w| plain(n).starts_with(w)))
-        });
-        as_wide
-            .and_then(|(name, _)| self.named(name))
-            .or_else(|| self.named(Class::of(first).family()))
-            .or_else(|| Some(self.db.face(*self.ids.first()?)?.families.first()?.0.as_str()))
-    }
-
-    /// The first of a text's families that is here, a generic one by the family it stands for.
-    fn first_here(&self, families: &[FontFamily]) -> Option<&str> {
-        families.iter().find_map(|f| match f {
-            FontFamily::Named(name) => self.named(name),
-            generic => self.named(Class::of(generic).family()),
+    /// The first of a text's families that is here, or has one here that is as wide, and whether it is itself what
+    /// the text asks for: a generic family is that only where it stands first.
+    fn first_here(&self, families: &[FontFamily]) -> Option<(&str, bool)> {
+        families.iter().enumerate().find_map(|(i, f)| match f {
+            FontFamily::Named(name) => {
+                self.named(name).map(|n| (n, true)).or_else(|| Some((self.as_wide(name)?, false)))
+            }
+            generic => Some((self.named(Class::of(generic).family())?, i == 0)),
         })
     }
 
-    /// The family a text is set in, where that isn't one it asks for: where it names one, and none it names is here.
+    /// The family that a text is set in when it has none of its own here.
+    fn stand_in(&self, first: &FontFamily) -> Option<&str> {
+        self.named(Class::of(first).family())
+            .or_else(|| Some(self.db.face(*self.ids.first()?)?.families.first()?.0.as_str()))
+    }
+
+    /// The family a text is set in, where that isn't one it asks for.
     pub fn instead(&self, families: &[FontFamily]) -> Option<&str> {
-        let first = families.first()?;
-        (!self.has(families)).then(|| self.first_here(families).or_else(|| self.stand_in(first)))?
+        match self.first_here(families) {
+            Some((_, true)) => None,
+            Some((name, false)) => Some(name),
+            None => self.stand_in(families.first()?),
+        }
     }
 
     fn select(&self, family: &str, font: &Font, bold: bool, slanted: bool) -> Option<ID> {
@@ -174,7 +178,8 @@ impl Faces {
 impl FontResolver for Faces {
     fn select_font(&self, font: &Font) -> Option<FontKey> {
         let families = font.families();
-        if let Some(name) = self.first_here(families) {
+        let here = self.first_here(families);
+        if let Some((name, true)) = here {
             return self.key(self.select(name, font, false, false)?);
         }
         let first = families.first()?;
@@ -182,7 +187,8 @@ impl FontResolver for Faces {
         said.push(style);
         let says = |words: &[&str]| words.iter().any(|w| said.iter().any(|s| s.contains(w)));
         let (bold, slanted) = (says(&["bold", "black", "heavy"]), says(&["italic", "oblique"]));
-        self.key(self.select(self.stand_in(first)?, font, bold, slanted)?)
+        let name = here.map(|(name, _)| name).or_else(|| self.stand_in(first))?;
+        self.key(self.select(name, font, bold, slanted)?)
     }
 
     fn select_fallback(&self, c: char, font: &Font, used: &[FontKey]) -> Option<FontKey> {
