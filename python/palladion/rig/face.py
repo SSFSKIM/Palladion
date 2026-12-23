@@ -344,7 +344,7 @@ class Face:
                     "chin": low + np.array([(-.26, -.62), (.02, -.46), (.30, -.60)]) * size, "s": s}
 
         made = {n: lips(s) for n, s in shapes.items()}
-        self._jaw = {n: float(max(0.0, -.55 - np.array(s.get("lower", s["upper"]))[:, 1].min()) * .36 * size) for n, s in shapes.items()}
+        self._jaw = {n: float(max(0.0, -.55 - np.array(s["lower"])[:, 1].min()) * .36 * size) for n, s in shapes.items() if "lower" in s}
         part, self._open = "mouth", {n for n, s in shapes.items() if "lower" in s}
         self._size[part] = np.array([size, size])
         self._add("mouth inside", part, lambda s: between(s["upper"], s["lower"]), made, ink.mouth)

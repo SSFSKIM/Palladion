@@ -135,9 +135,15 @@ class Form:
             a = self._rest[:, :2][None] + self._rest[:, 2][None, :, None] * d[:, None, :]
             det = a[:, 0, 0] * a[:, 1, 1] - a[:, 0, 1] * a[:, 1, 0]
             if np.abs(det).min() < .05:
-                raise ValueError(f"the place {tuple(p[np.abs(det).argmin()])} is past the rim of the form as it is seen: is `view` or `centre` right?")
+                self._refuse(p[np.abs(det).argmin()])
             f = f + np.stack([a[:, 1, 1] * off[:, 0] - a[:, 0, 1] * off[:, 1], a[:, 0, 0] * off[:, 1] - a[:, 1, 0] * off[:, 0]], 1) / det[:, None]
+        if (s := (f[:, 0] / self.radii[0]) ** 2 + np.abs(f[:, 1] / self.radii[1]) ** self.upright).max() > .97:
+            self._refuse(p[s.argmax()])
         return f
+
+    @staticmethod
+    def _refuse(place):
+        raise ValueError(f"the place ({place[0]:g}, {place[1]:g}) is past the rim of the form as it is seen: is `view` or `centre` right?")
 
 
 class Alike:
