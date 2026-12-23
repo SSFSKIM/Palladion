@@ -340,9 +340,18 @@ void Running::refuse_failure(loop::JobId id) const {
   throw JobError(engine.failureText(id));
 }
 
+namespace {
+template <class T>
+T& timed(Laps* laps, const char* part, T& made) {
+  if (laps) (*laps)(part);
+  return made;
+}
+}  // namespace
+
 LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::RenderSettings* settings, For what, Laps* laps)
-    : q(request), job(name), g(loop_gpu(q.roots.cache)), in(g.presence, what), drawing(drawing_of(g, overlay_of(settings))),
-      settings_(settings), laps_(laps), errors_(g.device->errorCount()) {
+    : q(request), job(name), g(timed(laps, "device", loop_gpu(q.roots.cache))), in(g.presence, what),
+      drawing(timed(laps, "registry", drawing_of(g, overlay_of(settings)))), settings_(settings), laps_(laps),
+      errors_(g.device->errorCount()) {
   preset = preset_on(*drawing.plain);
   if (const std::string overlay = overlay_of(settings); preset->group("engine.overlay2d") != overlay)
     throw LoopRefusal("preset " + preset_name(settings) + " does not draw with the 2D function " + overlay);
@@ -368,6 +377,19 @@ std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph:
   } catch (const std::runtime_error& e) {
     throw LoopRefusal("preset " + named + ": " + e.what());
   }
+}
+
+void open_ahead(const std::filesystem::path& cache_root, std::string_view build_id) {
+  if (ipc::frame_path_from_env() != ipc::FramePath::Loop && (!ipc::kLoopByDefault || ipc::renderer_from_env() == "present")) return;
+  end_at_once();  // the daemon may end while a driver's library is still being opened
+  std::thread([roots = Roots{.cache = cache_root}, id = std::string(build_id)] {
+    try {
+      const JobRequest q{"the first job", roots, {}, {}, id};
+      LoopRequest(q, "the first job", nullptr, LoopRequest::For::Pictures).warm();
+    } catch (const std::exception&) {
+    }
+    end_at_once(false);  // a device that is open has said so for itself
+  }).detach();
 }
 
 void LoopRequest::warm() { pipelines_for(g, drawing, preset); }

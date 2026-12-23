@@ -520,6 +520,40 @@ def main() -> int:
         hold(full.returncode == 1 and after.returncode == 0 and p.poll() is None and
              all(w in full.stderr for w in ("scene frame ", "over the resident limit of 256", "view3d.mesh", "without PALLADION_FRAME_PATH=loop")),
              f"meshes with no room: refused by name, and the next request drawn {full.stderr.strip()[-300:]}")
+        # A new daemon opens the device beside its first job, whatever that is, and once.
+        def opened(log: Path) -> tuple[int, int]:
+            said = log.read_text()
+            return said.count("palladiond: device: "), said.count("pipelines were ready")
+
+        def first_picture(name: str, its: dict) -> subprocess.CompletedProcess:
+            return run("frame", packages["both"], "--preset", "preview", "--size", small, "--frame", "0", "--png", scratch / f"{name}.png",
+                       env={**its, "PALLADION_2D": ""})
+
+        its, p, log = daemon("ahead")
+        fine = run("lint", packages["both"], env=its).returncode == 0
+        for _ in range(3000):
+            if opened(log)[1]:
+                break
+            time.sleep(0.02)
+        ahead = opened(log)
+        fine &= first_picture("ahead", its).returncode == 0 and opened(log) == (1, 1)
+        run("daemon", "stop", env=its)
+        its, p2, log = daemon("drawing")
+        meanwhile = first_picture("drawing", its).returncode == 0 and opened(log) == (1, 1)
+        run("daemon", "stop", env=its)
+        its, p3, log = daemon("barely")
+        run("lint", packages["both"], env=its)
+        run("daemon", "stop", env=its)
+        its, p4, log = daemon("none", PALLADION_GPU_ADAPTER="no such device")
+        without = run("lint", packages["both"], env=its).returncode == 0
+        why = first_picture("none", its)
+        without &= why.returncode == 1 and "no device on this host" in why.stderr and p4.poll() is None
+        run("daemon", "stop", env=its)
+        bad = [ends(x) for x in (p, p2, p3, p4)]
+        hold(fine and ahead == (1, 1) and meanwhile and without and not any(bad),
+             f"a new daemon opens the device once, beside its first job: {ahead}, for a picture at once: {meanwhile}, without a "
+             f"device: {without} ({bad})")
+
         # The ways a daemon ends, each with an encoder open where the device has one. `daemon stop` kills one that does not.
         master = ("master", packages["shapes"], "--sink", "hardware" if encoder else "readback", "--no-cache", "--out",
                   scratch / f"ends.{'mp4' if encoder else 'mkv'}")
