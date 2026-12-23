@@ -8,7 +8,7 @@ if __name__ == '__main__':
         def kernel(f, n, **D): last[0] = n + str(D.get('SPLIT', '')); return ker(f, n, **D)
         S.kernel = kernel
         for n in a[2].split(','):
-            W = WAYS[n]; from timing import clock; S.f = getattr(S, 'f', None) or S.fastroom(); print(h, 'keys from the triangles seen: %.3f/%.3f' % clock(S, {'k': lambda e: go(e, ker('fast', 'csKeys'), (w, h), dict(moment=0), ids=S.ids, outK=S.f['K'], outS=S.f['S'])})['k']) if n == a[2].split(',')[0] else 0; sk = W.kind.startswith('sky'); got = S.sky(W)[0] if sk else S.prepare(W); T = []
+            W = WAYS[n]; from timing import clock; S.f = getattr(S, 'f', None) or S.fastroom(); print(h, 'keys from the triangles seen: %.3f/%.3f' % clock(S, {'k': lambda e: go(e, ker('fast', 'csKeys', WG=WG), (w, h), dict(moment=0), ids=S.ids, outK=S.f['K'], outS=S.f['S'])})['k']) if n == a[2].split(',')[0] else 0; sk = W.kind.startswith('sky'); got = S.sky(W)[0] if sk else S.prepare(W); T = []
             if W.k.get('fast'): e = S.d.create_command_encoder(); S.pack(e); S.submit(e)
             def tgo(e, *x, **v): e.write_timestamp(q, len(names)); names.append(last[0]); go(e, *x, **v)
             S.go = tgo

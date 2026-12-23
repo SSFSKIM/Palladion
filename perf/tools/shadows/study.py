@@ -5,7 +5,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import scenes
 from scenes import ROOT, Scene
 HERE = os.path.dirname(os.path.abspath(__file__)); U, TU, FM = spy.BufferUsage, spy.TextureUsage, spy.Format
-REF = 8  # moments the geometry is known at; a map layer has its own beside them
+WG = int(os.environ.get('GROUP', 8)); REF = 8  # moments the geometry is known at; a map layer has its own beside them
 
 
 def pattern(n, seed=1):
@@ -353,7 +353,7 @@ class Study:
         """The chosen way (fast.slang), its light in s.f['V']. old: another view's, whose light this one takes where it finds its surfaces there."""
         k = W.k; z = (s.w, s.h); tn = ((s.w + 7) // 8, (s.h + 7) // 8); cap = tn[0] * tn[1]; mo = dict(moment=s.vm); tlas = s.tlasA if sky else s.tlas
         if not hasattr(s, 'f'): s.f = s.fastroom()
-        f = s.f; D = dict(SAMPLES=k['n'], HORIZON=k.get('horizon', 1), ALL=k.get('all', 0), ALONG=k.get('along', 1), LEAST=k.get('least', .8), CALM=k.get('calm', 16), SHORT=k.get('short', 0), PART=k.get('part', 0), NEAREST=k.get('nearest', 1), SKY=int(sky), KEEN=k.get('keen', .5), LAMPS=2 if sky else s.nl, OWN=k.get('own', 16), GLASS=int(s.glassA > 0), GLASSALPHA=s.glassA); K = lambda n, **x: s.kernel('fast', n, **D, **x); T = lambda o: (f['args'], o); keys = dict(tK=f['K'], tS=f['S'])
+        f = s.f; D = dict(WG=WG, SAMPLES=k['n'], HORIZON=k.get('horizon', 1), ALL=k.get('all', 0), ALONG=k.get('along', 1), LEAST=k.get('least', .8), CALM=k.get('calm', 16), SHORT=k.get('short', 0), PART=k.get('part', 0), NEAREST=k.get('nearest', 1), SKY=int(sky), KEEN=k.get('keen', .5), LAMPS=2 if sky else s.nl, OWN=k.get('own', 16), GLASS=int(s.glassA > 0), GLASSALPHA=s.glassA); K = lambda n, **x: s.kernel('fast', n, **D, **x); T = lambda o: (f['args'], o); keys = dict(tK=f['K'], tS=f['S'])
         s.go(e, K('csZero'), (1,), args=f['args'])
         if old:
             c, m = old['cam'], old['moment']; ty = math.tan(c[4] / 2); v4 = lambda v, q=0.: [*map(float, v), float(q)]
@@ -371,7 +371,7 @@ class Study:
     def skycoarse(s, e, W, low, full):
         """The sky and the fill asked at one pixel in B x B (room `low`), brought to every pixel of room `full`, whose K and S are there; the light in full['V']."""
         k = W.k; B = k['coarse']; w, h = s.w // B, s.h // B; tn = ((w + 7) // 8, (h + 7) // 8); cap = tn[0] * tn[1]; mo = dict(moment=s.vm); lo = {**mo, 'size': [w, h]}
-        D = dict(SAMPLES=k['n'], SKY=1, SHORT=k.get('short', 0), KEEN=k.get('keen', 1.), LAMPS=2, LEAST=k.get('least', .8), OWN=k.get('own', 16), CONTACT=k.get('contact', .25), NEARPX=k.get('near', 2.)); two = 'nearn' in k; L = lambda n, **x: s.kernel('fast', n, COARSE=B, PART=2 if two else 0, **D, **x); H = lambda n, **x: s.kernel('fast', n, UP=B, **{'PART': 0, **D, **x}); T = lambda r, o: (r['args'], o); keys = dict(tK=low['K'], tS=low['S']); hi = dict(tK=full['K'], tS=full['S'])
+        D = dict(WG=WG, SAMPLES=k['n'], SKY=1, SHORT=k.get('short', 0), KEEN=k.get('keen', 1.), LAMPS=2, LEAST=k.get('least', .8), OWN=k.get('own', 16), CONTACT=k.get('contact', .25), NEARPX=k.get('near', 2.)); two = 'nearn' in k; L = lambda n, **x: s.kernel('fast', n, COARSE=B, PART=2 if two else 0, **{**D, 'OWN': k.get('lowown', k.get('own', 16))}, **x); H = lambda n, **x: s.kernel('fast', n, UP=B, **{'PART': 0, **D, **x}); T = lambda r, o: (r['args'], o); keys = dict(tK=low['K'], tS=low['S']); hi = dict(tK=full['K'], tS=full['S'])
         s.go(e, L('csCoarse'), (w, h), lo, hiK=full['K'], hiS=full['S'], outK=low['K'], outS=low['S'])
         s.go(e, L('csZero'), (1,), args=low['args']); s.go(e, L('csSkyAll'), (w, h), lo, tlas=s.tlasA, pat=W.pat, outV=low['V'], outW=low['W'], **keys); s.go(e, L('csEdges'), tn, lo, inW=low['W'], args=low['args'], list=low['list'])
         if k.get('alone', 1): s.go(e, L('csAlone', TILED=1), T(low, 0), {**lo, 'n': 0}, inV=low['V'], inW=low['W'], tiles=low['list'], args=low['args'], own=low['own'], **keys); s.go(e, L('csOwnArgs'), (1,), args=low['args']); s.go(e, L('csOwn'), T(low, 48), lo, tlas=s.tlasA, pat=W.pat, args=low['args'], owns=low['own'], outV=low['V'], **keys)
@@ -441,6 +441,7 @@ WAYS = {
     'L64s': Way('L64s', 'points', n=64, taps=4, map=1024, keen=.7, share=4, plane=1, BIAS=.3, atlas=1, ), 'L64': Way('L64', 'points', n=64, taps=4, keen=.7, share=4, plane=1, BIAS=.3, atlas=1, ), 'L16': Way('L16', 'points', n=16, taps=4, share=2, plane=1, BIAS=.3, atlas=1, keen=.7), 'L64t': Way('L64t', 'points', n=64, taps=8, map=1024, keen=.7, share=2, plane=1, BIAS=.3, atlas=1),
     'skyms64': Way('skyms64', 'skymaps', n=64, size=1024, share=4), 'skyms128': Way('skyms128', 'skymaps', n=128, size=1024, share=4),
     **{f'fill{n}': Way(f'fill{n}', 'skyfast', n=n, keen=1., short=1) for n in (1, 2, 4)},
+    'e2': Way('e2', 'skycoarse', coarse=2, n=2, contact=2., lowown=8), 'e4': Way('e4', 'skycoarse', coarse=4, n=4, contact=2., lowown=8), 'e4w': Way('e4w', 'skycoarse', coarse=4, n=4, contact=.4, own=32, lowown=8), 'e2w': Way('e2w', 'skycoarse', coarse=2, n=2, contact=.4, own=32, lowown=8), 'e2m': Way('e2m', 'skycoarse', coarse=2, n=4, contact=2., lowown=16),
     **{f'p{b}n{n}m{m}': Way(f'p{b}n{n}m{m}', 'skycoarse', coarse=b, n=n, nearn=m) for b in (2, 4, 8) for n in (2, 4, 8) for m in (1, 2, 4)},
     **{f'c{b}n{n}{x}': Way(f'c{b}n{n}{x}', 'skycoarse', coarse=b, n=n, **o) for b in (2, 4) for n in (2, 4, 8) for x, o in (('', {}), ('s', dict(short=1)), ('c', dict(contact=.5)), ('f', dict(contact=2.)), ('w', dict(own=32)), ('d', dict(alone=0)))},
     'sky4h': Way('sky4h', 'skyrays', n=4, w=.5), 'sky4w': Way('sky4w', 'skyrays', n=4, w=2.), **{f'sky{n}': Way(f'sky{n}', 'skyrays', n=n) for n in (1, 2, 4)}, **{f'skym{n}': Way(f'skym{n}', 'skymaps', n=n, size=1024) for n in (32, 64, 128)}, 'skym64h': Way('skym64h', 'skymaps', n=64, size=2048), 'gtao': Way('gtao', 'screen', slices=32, steps=32), 'gtao2': Way('gtao2', 'screen', slices=2, steps=8),

@@ -4,7 +4,7 @@ from sequence import Film, label
 
 NAME = {'exact': 'Exact sky: 2,048 rays', 'again': 'Exact, other rays', 'skyf4': 'Sky: 4 rays, every pixel'}
 if __name__ == '__main__':
-    a = sys.argv; boxes = [tuple(map(int, x.split(','))) for x in a[a.index('--boxes') + 1:]] if '--boxes' in a else []; S = Study(a[1]); n = int(a[2]); names = a[3].split(','); order = ['exact'] + names; tag = 'sky-' + a[1][:2] + ('-' + a[1].split('@')[1] if '@' in a[1] else ''); prev = None; rows = []
+    a = sys.argv; boxes = [tuple(map(int, x.split(','))) for x in a[a.index('--boxes') + 1:]] if '--boxes' in a else []; big = bool(os.environ.get('BIG')); S = Study(a[1], *((3840, 2160) if big else (1920, 1080))); n = int(a[2]); names = a[3].split(','); order = ['exact'] + names; tag = 'sky-' + a[1][:2] + ('-' + a[1].split('@')[1] if '@' in a[1] else '') + ('-4k' if big else ''); prev = None; rows = []
     title = lambda k: NAME.get(k) or f'Sky: {WAYS[k].k["n"]} rays, one pixel in {WAYS[k].k["coarse"]} x {WAYS[k].k["coarse"]}'
     films = [Film(f'{ROOT}/film/{tag}-cut{i + 1}.mp4', 1920, 1080) for i in range(len(boxes))]; lab = [label(title(k)) for k in order[:6]]
     acc, cmp_, oldP = S.tex(FM.rgba32_float), S.tex(FM.rgba32_float), S.tex(FM.rgba32_float); cur = {k: S.tex(FM.rgba16_float) for k in order}; old = {k: S.tex(FM.rgba16_float) for k in order}; V = WAYS['Z4']; S.prepare(V); vpat = V.pat; vroom = S.fastroom()
