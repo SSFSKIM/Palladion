@@ -73,7 +73,7 @@ One node makes one part: the front passes of the 2D function draw into scratch o
 
 **4. The read.** The mean over the pixel, with a slope in every cell that keeps its mean: 5 x 5 cells in a pan, up to 6 x 6 in a zoom. In a smooth tile, the value at the pixel's middle. A turned layer: every cell by the same weight along both of the pixel's own axes, over their sum (measured above).
 
-**5. In the frame a kept layer is one draw in paint order**, painted by its picture. A tile whose draws are all kept layers is read front to back and stops at the first opaque one, by the kernel that was timed; in any other tile it is one more paint. `C4`'s blend of layers as light takes the same read and mixes otherwise.
+**5. In the frame the kept layers lie about what is drawn anew.** Those under all of a step's other draws, and those over all of them, are laid pixel by pixel from the front, with the others' one colour in its place among them, and stop at the first that is opaque. The other draws are drawn as a step of their own, over nothing. That is the same sum as drawing them over the layers, because a normal blend and `plus` take one factor of all that lies below. A layer between two other draws is one more paint, as are those under a draw that multiplies or screens what is below it. `C4`'s blend of layers as light takes the same read and mixes otherwise.
 
 **6. When a layer is kept follows from the package and the frame, never from the job** (binding). It is kept if all of this holds:
 - its content is the same for at least 12 frames in a row around this one (provisional: the making above is paid back after 8 reads at 1080p and 10 at 4K, and less once it is leaner). So a drawing on twos is drawn, one held for half a second is kept;
@@ -98,26 +98,22 @@ A frame drawn alone, in a shard or in a preview takes the same path to the same 
 - **A part that the front passes refuse** (they take about 64 draws that cover all of a part, and 512 that share a tile) is drawn and packed once by the CPU and uploaded, by a member of its own: the same words, a slower first frame. Later: a part this deep in smaller pieces on the GPU.
 - **Paint.** `PAINT_LAYER`, one draw a layer. Its place lies among the paint table's words: what the cell's coordinates gain by a pixel along x and y, where pixel 0 lies, and the parts in view, each with its first tile, its size and its place in the port.
 - **Addresses.** The products' addresses exist only while a pass is recorded, and are too many to push. The pass that composites writes them into its own table (N3's `PassTemplate::table`).
-- **Tiles that hold layers alone** are a list of their own, whose kernel goes from the front and stops at the first opaque one. Laid that way in binary32, a pixel is not bit for bit what the other tiles' order gives, so the CPU does the same for the same tiles (`lay_front_first`), and where a group or another draw is in a tile a layer is one more paint.
+- **Layers about the other draws** (`LayerStack`, `coverage2d_stack.slang`). One pass, a group a tile, after the member's own passes and in place, or by itself where the step shows nothing else. No layer is binned: the group finds from the layers' own tile words which of them show in its 16 x 16 pixels, up to the first that is opaque in all of it, and its pixels go through those alone. A tile that the other draws hide, or where no layer shows, is left as it is, and one that ends up opaque is stored so, at half the bytes. The figures of a film frame so keep the kernels of steps of solid draws. The other draws' colour is rounded to halves before it is laid, a quarter of a 10-bit step at most; the CPU does the same (`lay`).
 - **The CPU** packs its own cells into the same words, so frames of both are compared word for word (`layers_test.cpp`, `pld-n5-compose`). `pld-n5-layer-frames` runs whole frames with their products kept as a render keeps them.
 
-## Whole frames, measured (2026-12-23, NVIDIA L4, clocks held, `pld-n5-layer-frames`)
+## Whole frames, measured (2026-12-24, NVIDIA L4, `pld-n5-layer-frames`)
 
-The 14 layers as one step, in a pan, a zoom and turning, at 1080p: every word is the CPU's, a frame drawn alone has the same bytes, and a frame whose parts are all stored makes and lays out none. The time to read them is not yet the trial's:
+The 14 layers as one step. A frame drawn alone has the same bytes, and a frame whose parts are all stored makes and lays out none.
 
-| a pan, ms | 1080p | 4K |
+| ms | 1080p | 4K |
 |---|---|---|
-| the trial's kernel, which only reads | 0.52 | 1.39 |
-| the front member: all of it | 1.64 | 4.04 |
-| of that, compositing | 1.06 | 2.70 |
-| of that, binning the layers' boxes into tiles | 0.57 | 1.34 |
-| the records member | 1.07 | 2.65 |
-| the host's preparation with it, against about 4 with the front member (the test's own set-up counted in both) | 19 | 47 |
+| the trial's kernel, which only reads (a pan) | 0.52 | 1.39 |
+| a pan | 0.46 to 0.53 | 1.5 to 1.65 |
+| a zoom | 0.46 to 0.70 | 1.5 |
+| turning | 0.92 | |
+| a pan before, the layers binned as other draws are | 1.64 | 4.04 |
 
-A step with few path points is given to the records member today, so as it stands kept layers would cost the host more than they save. What follows from it, in this order:
-
-1. **A member for a step of layers alone**, before the other two: no binning and no lists, since a layer says by its own tiles where it shows. One dispatch, a group a tile. The group first finds, from the layers' tile words, which of them show anything in its 16 x 16 pixels, from the front to the first that is opaque in all of it; its pixels then go through those alone. That is the same bytes, since a tile that shows nothing adds nothing. A tile whose last layer is opaque throughout can be stored as opaque, at half the bytes.
-2. **Layers under other draws**, the ordinary film frame (figures over a kept background): the run of layers at the bottom of a step is what its other draws lie on, read where a pixel needs it, and not binned. Tiles that no other draw touches are the first case.
+The clocks fell below their hold at times in this run, so these are upper bounds.
 
 ## Open, and what settles it
 
@@ -128,9 +124,11 @@ A step with few path points is given to the records member today, so as it stand
 | Who says for how many frames a content holds | the evaluator knows when a value next changes; to agree with `C4` and `incremental-animation` |
 | 9 cells of a spline at 1.5 cells a pixel, on a picture sharpened once (`cinematic-2d`'s test) | the same table; it would nearly halve memory and reads |
 | Many layers made in one run of the passes | worth doing if first frames prove slow: the whole frame at that size takes 7 ms in one run, 14 in fourteen |
+| Layers under a draw that multiplies or screens, as a film's shadows do | the other draws' overlay would have to hold a factor by channel, not one; until then those layers are binned, as before |
+| Layers between two other draws | a second such pass, if films need it: each run of other draws has its own colour |
 
 ## Order of building
 
 1. The node that makes a picture on the GPU, compared cell by cell with the CPU's. (Built.)
-2. The kept layer as a draw, and the kernel for tiles that hold nothing else. (Built.)
+2. The kept layer as a draw, and the pass that lays them about the other draws. (Built.)
 3. The rule in the plan, with `C4`'s layers.
