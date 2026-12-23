@@ -3799,47 +3799,36 @@ TEST(Beside, APassThatNobodyAskedForWaitsForItsOwnAsItRecords) {
   device.let_all();
 }
 
-TEST(Beside, TheUsualOnesAreAllBegunAtOnceAndTheRestByFew) {
+TEST(Beside, TheRestAreMadeByFewAndNoneIsBegunWhileAFrameWaits) {
   World w;
-  Registry r;
-  // Two implementations of three pipelines, of which the last two are usual, the third before the second.
-  register_test_forms(r);
-  register_test_kinds(r);
-  register_exec_kinds(r);
-  for (const char* name : {"a", "b"}) {
-    Implementation i = *w.snapshot()->implementation("t.tint", "t.tint");
-    i.id = i.group = std::string("t.tint.") + name;
-    i.exec.pipelines.clear();
-    for (const char* k : {"0", "1", "2"})
-      i.exec.pipelines.push_back(gpu::ComputePipelineDesc{i.exec.modules.front(), "main", name + std::string(k)});
-    i.exec.usual = {2, 1};
-    std::string e;
-    ASSERT_TRUE(r.add_implementation(std::move(i), &e)) << e;
-  }
-  const auto registry = r.freeze();
   HoldingDevice device(w.td->device());
   std::string e;
-  const auto set = Pipelines::begin(*registry, device, nullptr, &e, 1);
+  const auto set = Pipelines::begin(*w.snapshot(), device, nullptr, &e, 1);
   ASSERT_TRUE(set) << e;
-  ASSERT_EQ(set->size(), 6u);
-  const std::multiset<std::string> usual{"a1", "a2", "b1", "b2"};
-  const std::size_t at_once = std::min<std::size_t>(usual.size(), std::max(2u, std::thread::hardware_concurrency()));
-  const auto held = device.await_held(at_once);
-  EXPECT_TRUE(at_once < usual.size() || held == usual) << "every usual one, and no other";
-  EXPECT_TRUE(held.contains("a2") && held.contains("b2")) << "the first of each before the second of either";
-  // Of the others one at a time.
-  device.let({"a1", "a2", "b1", "b2"});
-  std::vector<gpu::Pipeline*> of;
-  for (const char* id : {"t.tint.a", "t.tint.b"}) of.insert(of.end(), set->of("t.tint", id)->begin() + 1, set->of("t.tint", id)->end());
-  EXPECT_EQ(set->await(of), "");
-  device.await_held(1);
+  ASSERT_GT(set->size(), 4u);
+  const std::string under_way = *device.await_held(1).begin();
+  std::vector<gpu::Pipeline*> others;  // two that nothing has begun
+  for (const auto& i : w.snapshot()->implementations())
+    if (const auto* of = set->of(*i))
+      for (gpu::Pipeline* p : *of)
+        if (others.size() < 2 && p->label() != under_way && std::ranges::find(others, p) == others.end()) others.push_back(p);
+  ASSERT_EQ(others.size(), 2u);
+  std::promise<std::string> there;
+  set->first(others, [&](const std::string& refused) { there.set_value(refused); });
+  const std::multiset<std::string> three{under_way, others[0]->label(), others[1]->label()};
+  EXPECT_EQ(device.await_held(3), three) << "both of the frame's at once, beside the one";
+  // Its thread has done with that one and begins no other: not while the frame waits.
+  device.let({under_way});
+  while (!device.made().contains(under_way)) std::this_thread::yield();
   std::this_thread::sleep_for(std::chrono::milliseconds(20));
-  EXPECT_EQ(device.await_held(1), std::multiset<std::string>{"a0"});
+  EXPECT_EQ(device.await_held(2), (std::multiset<std::string>{others[0]->label(), others[1]->label()}));
+  device.let({others[0]->label(), others[1]->label()});
+  EXPECT_EQ(there.get_future().get(), "");
+  EXPECT_EQ(device.await_held(1).size(), 1u);
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  EXPECT_EQ(device.await_held(1).size(), 1u) << "one at a time again";
+  EXPECT_EQ(device.made().size(), 3u);
   device.let_all();
-  std::promise<void> over;
-  set->settled([&](const std::string&) { over.set_value(); });
-  over.get_future().get();
-  EXPECT_EQ(device.created, 6u);
 }
 
 TEST(Beside, SetsThatShareABaseMakeEachPipelineOnce) {
