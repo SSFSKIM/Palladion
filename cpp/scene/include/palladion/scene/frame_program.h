@@ -181,6 +181,9 @@ class OpenedScene {
   };
   std::vector<Formula> formulas() const;
 
+  /// Whether something of the scene may lie in the 3D pass, at whatever frame: a surface, or content on a plane in the world.
+  bool draws_3d() const;
+
   /// Whether frames `a` and `b` under `shutter` have the same description because nothing
   /// the frame program evaluates can vary from the first shutter step of the earlier to the last
   /// of the later (a run of identical frames found without describing them). False when a frame

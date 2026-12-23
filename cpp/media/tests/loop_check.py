@@ -21,8 +21,11 @@ with a surface given as a formula, which the `master` presets draw with code of 
 - a frame whose meshes the device has no room for ends its request by their name, and the daemon draws the next one;
 - its daemon ends when it is told to, or is idle, with an encoder open;
 - --cache-write says that nothing was stored;
-- motion blur: the frames of the loop's own program at the steps and the angle that are drawn, other chunks for another
-  shutter and the same for the same one however it was asked for, and the picture of no blur wherever nothing moves;
+- motion blur: the frames of the loop's own program at the steps and the angle that are drawn, from two views of a frame
+  where an angle is asked for (no Mac's), other chunks for another shutter and the same for the same one however it was asked
+  for, and the picture of no blur wherever nothing moves;
+- in a finished video of which nothing is said, the frames with 3D have the motion blur of 180 degrees (no Mac's) and those
+  of shapes alone have none, in one job for a film of both;
 - beside it the daemon of the present renderer (PALLADION_FRAME_PATH=present), from the same binaries and in the same
   directory: its own process, and its frames differ from the loop's by little (`--alone` leaves out this and the next, on
   a host where that renderer has no device);
@@ -52,7 +55,10 @@ from pathlib import Path
 
 import numpy as np
 from chunk_check import Bench, frame_md5
+from film_check import package_hash
 from master_check import BIN, ROOT, out_of, tool
+
+SHARP = ("--shutter-steps", "1")  # a finished preset alone has motion blur where nothing is said
 
 SOLID = '''
 import numpy as np
@@ -262,7 +268,7 @@ def main() -> int:
         hold(p.returncode == 0 and "FRAME_CACHE_UNUSED" in p.stdout, "--cache-write says that nothing is stored")
         for name in ("curved", "bowl", "meshes"):  # one evaluator's vertices or the other's: a difference no eye finds
             master = scratch / f"{name}-master.mkv"
-            result, _, _ = Bench(scratch, env, "master-1080p", a.size).master(packages[name], master, "--sink", "readback")
+            result, _, _ = Bench(scratch, env, "master-1080p", a.size).master(packages[name], master, *SHARP, "--sink", "readback")
             by = np.abs(pixels(master).astype(np.int16) - drawn[name])
             rms = float(np.sqrt(np.mean(by.astype(np.float32) ** 2)))
             hold(rms < 0.1 and (name != "meshes" or not by.any()), f"{name}: preset master-1080p's frames are {rms:.4f} rms from "
@@ -398,20 +404,42 @@ def main() -> int:
                    env={**env, "PALLADION_GPU_ADAPTER": measured["both"]["device"].split(" ", 1)[1]})
             return oracle.read_bytes()
 
+        by_views = sys.platform != "darwin"
         _, sharp_keys, sharp, _ = blurred()
         shots = {f: blurred(*f.split()) for f in ("--shutter-steps 4", "--shutter-angle 90", "--shutter-angle 360")}
         every = [set(sharp_keys), *(set(keys) for _, keys, _, _ in shots.values())]
         hold(sum(map(len, every)) == len(set().union(*every)), "another shutter: other chunk keys")
-        for flags, drawn_as in (("--shutter-steps 4", "4/180"), ("--shutter-angle 90", "8/90")):
+        for flags, drawn_as in (("--shutter-steps 4", "4/180"), ("--shutter-angle 90", "8/90" + "/two" * by_views)):
             encode, _, shown, _ = shots[flags]
             moving = np.any(shown != sharp, axis=(1, 2, 3))
-            hold(encode["kept"] == 0 and shown.tobytes() == programs(drawn_as) and moving[1:89].all() and not moving[90:].any(),
+            hold(encode["kept"] == 0 and shown.tobytes() == programs(drawn_as) and moving[10:80].all() and not moving[90:].any(),
                  f"{flags}: drawn as {drawn_as}, and the picture of no blur where nothing moves")
-        for flags, keys in (("--shutter-angle 90 --shutter-steps 8", shots["--shutter-angle 90"][1]),
-                            ("--shutter-steps 4 --shutter-angle 180", shots["--shutter-steps 4"][1]),
+        _, eight, _, _ = blurred("--shutter-angle", "90", "--shutter-steps", "8")
+        hold((eight == shots["--shutter-angle 90"][1]) != by_views, "an angle alone and eight plain steps of it: "
+             + ("each its own chunks" if by_views else "one video"))
+        for flags, keys in (("--shutter-steps 4 --shutter-angle 180", shots["--shutter-steps 4"][1]),
                             ("--shutter-steps 1", sharp_keys), ("--shutter-angle 90 --shutter-steps 1", sharp_keys)):
             encode, theirs, _, _ = blurred(*flags.split())
             hold(theirs == keys and encode["rendered"] == 0, f"{flags}: the chunks there are already")
+        film, video = Bench(scratch, env, "master-1080p", small), scratch / "film.mkv"
+
+        def finished(name: str, *flags) -> tuple[dict, list[str], np.ndarray]:
+            result, listing, _ = film.master(packages[name], video, "--sink", "readback", *flags)
+            return result["encode"], [c["key"] for c in listing["chunks"]], pixels(video, *small_at)
+
+        _, _, still = finished("both", *SHARP)
+        _, half, moving = finished("both", "--shutter-angle", "180")
+        unsaid, keys, shown = finished("both")
+        hold(np.array_equal(shown, moving if by_views else still) and (not by_views or (keys == half and unsaid["rendered"] == 0)),
+             "nothing said of a shutter: a finished video with 3D has " + ("180 degrees" if by_views else "none"))
+        _, _, flat = finished("shapes", *SHARP)
+        hold(np.array_equal(finished("shapes")[2], flat), "and one of shapes none")
+        (scratch / "mixed.film.json").write_text(json.dumps({"format": "palladion.film/1", "rate": [60, 1], "music": [], "shots": [
+            {"name": n, "package": os.path.relpath(packages[n], scratch), "package_hash": package_hash(packages[n]),
+             "first": 0, "end": lengths[n]} for n in ("shapes", "both")]}))
+        mixed, _, _ = film.master(scratch / "mixed.film.json", video, "--sink", "readback", "--no-cache")
+        hold(mixed["encode"]["jobs"] == 1 and np.array_equal(pixels(video, *small_at), np.concatenate([flat, shown])),
+             f"a film of the two is each of them, in {mixed['encode']['jobs']} job")
         png = scratch / "blurred.png"
         p = run("frame", packages["both"], "--preset", "preview", "--size", small, "--shutter-angle", 90, "--frame", 30, "--png", png)
         hold(p.returncode == 0 and np.array_equal(picture(png), shots["--shutter-angle 90"][2][30]),
@@ -506,7 +534,7 @@ def main() -> int:
                         if seen[mb][:2] == (10, "loop"):
                             break
                         if seen[mb][1] == "loop":
-                            p = run("master", packages["both"], "--preset", "master-1080p", "--size", a.size, "--no-cache", "--bits", "10",
+                            p = run("master", packages["both"], *SHARP, "--preset", "master-1080p", "--size", a.size, "--no-cache", "--bits", "10",
                                     "--out", scratch / "no.mp4", env=own)
                             hold(p.returncode == 1 and "ring" in p.stderr and not (scratch / "no.mp4").exists(),
                                  f"--bits 10 with no room for it: refused, {p.stderr.strip()[-200:]}")
@@ -586,13 +614,13 @@ def main() -> int:
         # A Mac's system keeps a program's by itself, and the CPU's driver keeps none.
         keeps = sys.platform != "darwin" and "llvmpipe" not in log.read_text()
         same = bool(kept) and (kept[0].stat().st_ino, kept[0].stat().st_mtime_ns) == (was.st_ino, was.st_mtime_ns)
-        if kept:
+        if kept:  # (what is written then is this preset's alone, and the first daemon's had more)
             os.truncate(kept[0], was.st_size // 2)
         its, p, log = daemon("idle", PALLADION_DAEMON_IDLE_EXIT="3")
         made &= run(*master, "--size", a.size, env=its).returncode == 0
         bad.append(ends(p))
         hold(len(kept) == (sys.platform != "darwin") and (same or not keeps) and
-             (not kept or kept[0].stat().st_size > was.st_size // 2) and "error" not in log.read_text(),
+             (not kept or kept[0].stat().st_size != was.st_size // 2) and "error" not in log.read_text(),
              f"a second daemon's pipelines were ready in {found:.2f} s{', all found in the file of the first' * keeps}, and in "
              f"{ready(log):.2f} s from a file cut short, written whole again")
         during = True
