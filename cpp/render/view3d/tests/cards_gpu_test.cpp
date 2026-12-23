@@ -59,9 +59,8 @@ std::vector<scene::Draw2> content(U k) {
       std::vector<scene::Draw2> out;
       for (U i = 0; i < 11; ++i) {
         const float t = std::numbers::pi_v<float> * float(i) / 11, x = std::cos(t), y = std::sin(t);
-        auto line = shape({{{-x, -y}, {x, y}}}, i % 2 ? c : a);
-        line.stroke = scene::Stroke{.008f + .004f * float(i % 4), schema::LineJoin::Round, schema::LineCap::Round, 4};
-        out.push_back(line);
+        const float half = .004f + .002f * float(i % 4), u = -y * half, w = x * half;
+        out.push_back(shape({{{-x - u, -y - w}, {x - u, y - w}, {x + u, y + w}, {-x + u, -y + w}}}, i % 2 ? c : a));
       }
       return out;
     }
