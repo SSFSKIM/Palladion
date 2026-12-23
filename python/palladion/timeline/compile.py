@@ -195,7 +195,7 @@ def wire(scene, arm=None, *, for_build: bool = False, at=None, last: bool = Fals
                 compiler.lens.bind_live_boxes()
             if compiler.traces():  # after the camera and the lens have settled every read's node and frame
                 trails.bind_boxes(core.root)
-            gather(core.root)
+            gather(core)
             moments.settle(compiler)  # last: every clip, and the frames each plays over
             out = core.to_wire()
             compiler.check_solve(out)  # after presence and every other writer (the solve page's B3)

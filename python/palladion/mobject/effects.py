@@ -40,6 +40,7 @@ _WHOLE = {int(p.pid): name for name in ("opacity", "layer_opacity", "z_index", "
 _SOLID = frozenset((fb.NodeKind.Surface, fb.NodeKind.SubdivMesh, fb.NodeKind.VolumeField, fb.NodeKind.PointSplatCloud,
                     fb.NodeKind.ImplicitExpr, fb.NodeKind.Sliced4D, fb.NodeKind.Camera, fb.NodeKind.Light,
                     fb.NodeKind.Tracker))
+_CONTAINERS = (fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer)
 _LEAST = .02  # of an object's own size: under it a blur gets smaller with it, for a picture has some size
 _DRAWS = 8
 
@@ -284,13 +285,14 @@ def _parts(cast: Cast) -> list:
     return out
 
 
-def gather(root) -> None:
-    """Puts each object under `root` that casts something, and what it casts, in a group that fades as one, as the last
-    thing before the package is written."""
+def gather(scene) -> None:
+    """Puts each object of the core `scene` that casts something, and what it casts, in a group that fades as one, as the
+    last thing before the package is written."""
     from palladion.expr import Op
 
     from palladion.timeline.view import _replace_reads
 
+    root = scene.root
     lifted, stack = {}, [root]
     while stack:
         up = stack.pop()
@@ -320,21 +322,31 @@ def gather(root) -> None:
         return
 
     def leaf(e):
-        if e.op == Op.Read and e.owner.channel == "property" and e.owner.property in _WHOLE and \
-                (group := lifted.get(id(e.owner.node))) is not None:
-            return group.read(_WHOLE[e.owner.property], e.owner.component, captured=e.owner.captured)
+        if e.op == Op.Read and e.owner.channel == "property" and (group := lifted.get(id(e.owner.node))) is not None and \
+                (name := _taken(group.parent).get(e.owner.property)) is not None:
+            return group.read(name, e.owner.component, captured=e.owner.captured)
         return None
 
     _replace_reads(root, leaf)
+    if scene._layout_poses:
+        scene._layout_poses = [replace(p, sets=tuple((lifted.get(id(n), n), *rest) for n, *rest in p.sets))
+                               for p in scene._layout_poses]
+
+
+def _taken(up) -> dict:
+    """What the group takes from the object, by property: in a layout, its offset from its slot too."""
+    return {**_WHOLE, int(Group.translation.pid): "translation"} if up.KIND in _CONTAINERS else _WHOLE
 
 
 def _together(src, up, nodes: list) -> Group:
+    if up.KIND in _CONTAINERS:
+        _as_item(src, up)
     group = Group(type_name="Whole")
     group.site, group.isolate, group.layout_item = src.site, True, src.layout_item
     group.group_part, group.blend = src.group_part, src.blend
     blurred = any(getattr(n, "casts", None) == "blur" for n in nodes)
     src.group_part, src.blend, src.layout_item = fb.Part.Source if blurred else fb.Part.Content, fb.BlendMode.Normal, None
-    for pid, name in _WHOLE.items():
+    for pid, name in _taken(up).items():
         if pid in src._props:
             group._props[pid] = src._props.pop(pid)
         for n in nodes:
@@ -403,6 +415,22 @@ def _list(h) -> None:
         for p in [ref() for ref in h._parents.values()]:
             if p is not None:
                 follow(p)
+
+
+def _as_item(src, up) -> None:
+    """An item of a layout is laid out as a group is, by the box of what it draws: so a text has the lines its container
+    gives it written out (as `layout/lettered.py` does), and a layout in a layout, which a group cannot size, is refused."""
+    from palladion.layout import lettered
+    from palladion.layout.reach import width_reaches
+
+    owner = up.__dict__.get("_palladion_owner")
+    if src.KIND in _CONTAINERS:
+        raise NotImplementedError(f"a layout in {owner!r} has a shadow, a glow or a blur of its own: give it to what the layout "
+                                  "holds, or to a card behind it")
+    text = next((h for h, n in owner._held_items() if n is src), None) if src.KIND == fb.NodeKind.Text and owner is not None \
+        and hasattr(owner, "_held_items") else None
+    if text is not None and (giver := width_reaches(text)) is not None:
+        src.source = lettered._source(owner, text, giver)
 
 
 # -- what an author says of them ---------------------------------------------------------------------------------------------
