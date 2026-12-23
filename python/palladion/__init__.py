@@ -16,7 +16,8 @@ Importing the package also registers the daemon's measure provider as the defaul
 (`palladion.runner.default_measure_provider`): a scene script that measures a typeset handle
 before `run` gets it at that first measurement, and a provider the script sets wins over it.
 
-And it registers what lets the process end without taking the scene apart (`_leave_the_scene`).
+And it registers what lets the process end without taking the scene apart (`_leave_the_scene`), and in a process
+started on a scene script it begins to look where the script's time goes (palladion/core/watch.py).
 """
 
 import atexit as _atexit
@@ -119,8 +120,17 @@ def _register_measure_provider() -> None:
     register_default_measure_provider(_daemon_measure_provider)
 
 
+def _watch_the_script() -> None:
+    from palladion.core import watch
+    from palladion.core.invocation import scene_script
+
+    if scene_script() is not None:
+        watch.begin()
+
+
 _install_exit_hook()
 _register_measure_provider()
+_watch_the_script()
 
 
 # ------------------------------------------------------------------------- the process's end

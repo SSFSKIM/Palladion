@@ -212,6 +212,7 @@ class _Kept:
         self._give(self.group_of[name])
         if name == "palladion" and self.loading is None:
             module._install_exit_hook()  # in front of the hook the script has by now
+            module._watch_the_script()
 
 
 def _stamps(modules, data, since):

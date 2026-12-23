@@ -54,7 +54,9 @@ What a run leaves in `--out` (default `<script stem>.out/` beside the script):
     report.json        each job's result, diagnostics, timings, and the client's report lines;
                        `builder`: whether the script ran in a fresh Python or in the spare one
                        `palladion preview` keeps (spare.py), and the seconds it took from the SDK's
-                       import, or from the spare taking it, to `palladion.run`
+                       import, or from the spare taking it, to `palladion.run`; and `where` they went,
+                       function by function, when the scene took more than 5 s to reach the build,
+                       which the run prints too (palladion/core/watch.py)
 
 The frame cache (FD6, FD14) is the present renderer's; the frame loop, which draws the frame, the sheet
 and the video on Linux ($PALLADION_FRAME_PATH, `.doperpowers/repo-facts.md`), keeps no frames. Every job of
@@ -143,7 +145,7 @@ import flatbuffers
 
 from palladion.client import Client, DaemonError, JobFailed, Roots
 from palladion.client.client import BuildMismatch, renderer_asked
-from palladion.core import invocation
+from palladion.core import invocation, watch
 from palladion.core.invocation import scene_script
 from palladion.client.verify import VerifyError, parse_schema, verify
 from palladion.expr._nodes import report as expression_nodes
@@ -1479,7 +1481,10 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
 
         flags = main_flags(argv)
         if flags.scene is None:
+            watch.end()
             return run_film(scene, argv, script)
+        if os.environ.get(FILM_SHOT):
+            watch.begin()  # what came before is every shot's, and the film's own run says it
         if argv is not None:  # this process goes on after it
             try:
                 return run(pick(scene, flags, argv, script), argv, script=script)
@@ -1569,6 +1574,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
                 runner.first_frame(alone, out / f"{stem}.frame.png", flags.preset, size, flags.at, cache=cache)
             t0 = time.perf_counter()
             wire = to_wire()
+        runner.report["builder"] |= watch.end()
         runner.report["builder_seconds"] = round(time.perf_counter() - t0, 4)
         if _measured is not None:
             _measured.save()
@@ -1629,6 +1635,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
         print(f"palladion: the daemon's reply does not verify: {e}", file=sys.stderr)
         status = EXIT_DAEMON
     finally:
+        runner.report["builder"] |= watch.end()  # where the scene was refused after a long wait
         runner.first_over()  # its picture stands beside an error elsewhere in the scene
         if provide:
             set_measure_provider(None)
