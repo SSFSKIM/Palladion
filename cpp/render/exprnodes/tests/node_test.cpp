@@ -196,7 +196,7 @@ TEST(ExprNode, ManySmallSurfacesShareTwoNodes) {
           std::memcpy(&r, packed.data() + i * sizeof r / 4, sizeof r);
           EXPECT_EQ(r.job, job_record(k, g->entries[i].layout, g->entries[i].offset));
           ASSERT_LE(r.leaves + k.params.size(), packed.size());
-          EXPECT_EQ(std::memcmp(packed.data() + r.leaves, k.params.data(), 4 * k.params.size()), 0);
+          EXPECT_TRUE(k.params.empty() || !std::memcmp(packed.data() + r.leaves, k.params.data(), 4 * k.params.size()));
           const std::vector<std::uint32_t>& aux = ev == Evaluator::Tape ? lowered->tape : lowered->constants;
           ASSERT_LE(r.aux + aux.size(), packed.size());
           EXPECT_TRUE(std::equal(aux.begin(), aux.end(), packed.begin() + r.aux));
