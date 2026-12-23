@@ -11,7 +11,8 @@ import pytest
 import palladion as P
 from palladion import expr as X
 from palladion.core import meshes, nodes
-from palladion.mobject import VGroup, VMobject, frame, style, values, vmobject
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject import VGroup, VMobject, frame, handle, style, values, vmobject
 from palladion.mobject.collection import projection
 from palladion.theme import colors
 
@@ -342,6 +343,27 @@ def test_paint_a_theme_does_not_state_is_left_alone(monkeypatch) -> None:
     got = told(P.Square())
     monkeypatch.setattr(style, "_own_setters", lambda cls: True)
     assert got == told(P.Square())
+
+
+@pytest.mark.parametrize("quick", [True, False])
+@pytest.mark.parametrize("had", ["played", "read only", "named"])
+def test_a_shape_made_a_second_time_is_an_edit_of_what_an_item_has(monkeypatch, quick, had) -> None:
+    """Python lets a script call `__init__` again: the paint it gives is an edit like any other."""
+    if not quick:
+        monkeypatch.setattr(style, "_own_setters", lambda cls: True)
+    m, s = VMobject().set_points_as_corners([[0, 0, 0], [1, 0, 0], [1, 1, 0]]), P.Scene(fps=10)
+    if had == "named":
+        fade = P.FadeOut(m)
+        m.__init__(color=P.RED)
+        assert fade is not None and [e.method for e in m._edits] == ["__init__"] * len(m._edits) and m._edits
+        return
+    if had == "played":
+        s.play(P.Create(m))
+    else:
+        handle.read_only(m, owner=P.Wait(1), why="it is drawn")
+    with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE" if had == "played" else "READ_ONLY_HANDLE") as e:
+        m.__init__(color=P.RED)
+    assert e.value.file == __file__
 
 
 def test_each_paths_sheen_is_its_own() -> None:
