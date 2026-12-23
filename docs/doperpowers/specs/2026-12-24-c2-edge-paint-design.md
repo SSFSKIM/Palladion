@@ -1,6 +1,6 @@
 # A paint that knows its shape's edge, and lines whose width varies (C2): a proposal
 
-2026-12-24, `C2-shapes-svg`. Status: agreed with `palladion-architecture-design` (it replaces the varying line alone, and `C2-shapes-svg` builds it, its part of the kernels included). The trial is done, in numpy and in a kernel timed by itself; nothing is in the engine.
+2026-12-24, `C2-shapes-svg`. Status: agreed with `palladion-architecture-design` (it replaces the varying line alone, and `C2-shapes-svg` builds it, its part of the kernels included). The trial is done, in numpy and in kernels timed by themselves; nothing is in the engine.
 
 ## Why
 
@@ -80,7 +80,27 @@ What replaces it is the amount of a Gaussian, centred on the pixel, that falls i
 
 `t` is then the depth at which a straight edge would show the same amount, so stops, seams and grain mean the same on every shape. The width at a pixel is the mean of the outline's near it, each piece weighed by nearness up to twice the nearest distance, which has no jump where two places are equally near.
 
-**By cells.** What is drawn is the shape grown by its reach. For each cell of 16 by 16 pixels that the reach touches, the CPU lists the pieces that count for some pixel in it, and the kernel reads those and no others; a softer edge needs a coarser outline, so the number stays small. Its cost on an L4 is being measured. It is a rare paint, in the kernels that only tiles with one run, as pictures are (`docs/doperpowers/specs/2026-12-23-c2-paints-groups-effects-design.md`, "A paint that few draws use must not slow the others").
+**By cells, in two steps.** What is drawn is the shape grown by its reach. For each cell of 16 by 16 pixels that the reach touches, the CPU lists the pieces that count for some pixel in it, and nothing else is read.
+
+1. *A pass of its own* works out the share at samples: every pixel of a cell where the edge is hard, and every 2, 4, 8 or 16 pixels where it is soft, at most one sigma of the cell's least width apart.
+2. *The paint kernel* reads them: a sample as it is, or a Catmull-Rom spline over 4 by 4 of them.
+
+The spline is off by less than one code of 255 from the share worked out at every pixel (one shape; half of the pixels by .03, 99 of 100 by .5). One case must be handled: a sample that lies exactly on the outline is not a piece to skip but half inside, so its distance from the piece's line is held at 1e-5 px or more, on the side that the winding's test gives it.
+
+Times on the L4, in ms, eight runs in one submission, the least of 25 (2026-12-24, Slang on Vulkan, outside the engine). Every shape is a lobed ellipse of 64 straight pieces whose softness goes from 0 to half its size:
+
+| Frame | Shapes, each of the frame | Every piece at every pixel, nearest edge | By cells, nearest edge | By cells, Gaussian at every pixel | **By samples, Gaussian** (samples + reads) |
+|---|---|---|---|---|---|
+| 1080p | 40, 2% | .64 | .08 | 1.13 | **.41** (.36 + .05) |
+| 1080p | 100, 2% | 1.98 | .88 | 2.80 | **.99** (.91 + .10) |
+| 1080p | 30, 15% | 2.83 | .20 | 3.78 | **1.12** (.95 + .16) |
+| 4K | 40, 2% | 2.92 | .53 | 3.23 | **1.46** (.82 + .70) |
+| 4K | 100, 2% | 6.66 | .85 | 8.62 | **3.00** (2.03 + 1.05) |
+| 4K | 30, 15% | 11.90 | .83 | 14.16 | **2.76** (1.91 + 1.09) |
+
+So a figure's few dozen light shapes cost about half a millisecond at 1080p. The samples hold still as long as the shape does, so a later version can keep them from frame to frame.
+
+It is a rare paint, in the kernels that only tiles with one run, as pictures are (`docs/doperpowers/specs/2026-12-23-c2-paints-groups-effects-design.md`, "A paint that few draws use must not slow the others").
 
 One condition: the outline must not cross itself, or the terms are summed for the wrong inside. The shape operations already give such outlines (`P.Difference` and its kin), and the CPU can pass any other through them.
 
@@ -89,6 +109,14 @@ Considered and not chosen:
 - *A blur of varying width made on pixels.* Made again for every bend, never exactly hard, and it knows no place along the edge.
 - *Strips of gradient along the outline.* They overlap in tight corners and leave wedges at blunt ones.
 - *A distance field kept as a picture.* Good for what holds still, and the edge paint can be kept in a layer as any draw is (`render-research`). Figures bend on most frames.
+
+## Light between two places of a lamp
+
+A light shape that changes into another, with no curves in common, is not an outline: `C2-rigs` found that a mix of the *distances* to the two borders shows one light that travels (`docs/doperpowers/ledgers/2026-12-24-c2-light-between.md`). It is the same paint with another way to `t`, settled with `light-transport`, `C2-rigs`, `cinematic-2d` and `palladion-architecture-design` (2026-12-24):
+
+- `t = (sum(w_k * d_k) + offset) / softness`: any number of distances, each a channel of a picture with a weight that moves in time, and an offset that lets the light swell and shrink. `light-transport` writes it, record and kernels, as a third form of the kept picture.
+- What stands behind `t` is one function for both ways: the stops, in encoded values, and the grain. Whoever gets there first writes it.
+- `C2-rigs` makes the pictures of distances, and this work writes the author's side.
 
 ## The record both kinds share
 
