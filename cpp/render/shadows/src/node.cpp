@@ -17,8 +17,8 @@ using U = std::uint32_t;
 using A = std::uint64_t;
 using enum gpu::Access;
 
-enum : U { kLamps, kThrough, kFirst, kStep, kWhole };  // parameters
-constexpr U kLight = view3d::LampSharesLight, kRest = view3d::LampSharesRest;
+enum : U { kLamps, kThrough, kFirst, kStep, kWhole, kKept };  // parameters
+constexpr U kLight = view3d::LampSharesLight, kRest = view3d::LampSharesRest, kAsked = view3d::LampSharesAsked;
 
 // shared_rays.slang's.
 struct Push {
@@ -107,6 +107,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
     pass(s.name, gpu::PassKind::Compute, std::move(uses));
   }
   pass("report", gpu::PassKind::Copy, {{slot(Of::Own), Read, copy}, {slot(Of::Report), Write, copy}});
+  if (nodes[0].param("kept")->u) pass("keep", gpu::PassKind::Copy, {{slot(Of::Values), Read, copy}, {SlotRef::output(Port::Main, kAsked), Write, copy}});
   f.judged = {{"shadows", {U(Of::Report)}}};
   f.capacities = {"own", "rest"};
   return f;
@@ -132,12 +133,14 @@ Asked asked_of(const scene::Scene3& s, const Node& n) {
   return a;
 }
 
+bool some_glass(const Node& n) { return n.params[kThrough].hash != ir::Hash{}; }
+A values_room(const Node& n, const scene::Scene3& s) { return sizeof(Frame) + (some_glass(n) ? s.draws.size() * 4 : 0); }
+
 Sizes sizes(const SizeContext& c) {
   Sizes s;
   const A tiles = A((c.width + 7) / 8) * ((c.height + 7) / 8), own = own_room(c), rest = rest_room(c);
   const auto& scene = *regions::FrameContext::from(c.frame).description->scene3;
-  const bool glass = c.nodes[0]->params[kThrough].hash != ir::Hash{};
-  s.slots = {sizeof(Frame) + (glass ? scene.draws.size() * 4 : 0), kTileHead + 3 * 4 * tiles, kOwnHead + 8 * own, 8 * rest, 0, 0, 0, 0, kOwnHead};
+  s.slots = {values_room(*c.nodes[0], scene), kTileHead + 3 * 4 * tiles, kOwnHead + 8 * own, 8 * rest, 0, 0, 0, 0, kOwnHead};
   s.extents.resize(s.slots.size());
   for (const Of quarter : {Of::Seen, Of::Edge}) s.extents[U(quarter)] = {(c.width + 3) / 4, (c.height + 3) / 4};
   if (c.dispatch_limit && tiles > c.dispatch_limit)
@@ -159,12 +162,12 @@ void upload(const CpuContext& c, const Rays& rays) {
   put_lamps(d, a, f);
   put_points(rays.shared, f);
   f.rays = rays.shared, f.own = rays.own;
-  f.solid = n.inputs.at(1).size() == 2 || n.params[kThrough].hash == ir::Hash{};
+  f.solid = n.inputs.at(1).size() == 2 || !some_glass(n);
   put_glass(regions::FrameContext::from(c.frame).producers.rays.get(), f);
   f.room = U(c.sizes.output_bytes[0][kRest] / 4);
   f.list = U((c.sizes.slots[U(Of::Own)] - kOwnHead) / 8);
   std::memcpy(c.stream[0].data(), &f, sizeof f);
-  if (n.params[kThrough].hash != ir::Hash{}) {
+  if (some_glass(n)) {
     const auto through = lets_through(*d.scene3);
     std::memcpy(c.stream[0].data() + sizeof f, through.data(), through.size() * 4);
   }
@@ -178,6 +181,10 @@ void record(RecordContext& c) {
   const U k = c.template_index - kBefore;
   if (k == steps().size()) {
     c.list.copy(c.pass, 0, 0, kOwnHead);
+    return;
+  }
+  if (k > steps().size()) {
+    c.list.copy(c.pass, 0, 0, values_room(*c.nodes[0], *regions::FrameContext::from(c.frame).description->scene3));
     return;
   }
   gpu::PassEncoder* e = c.open();
@@ -209,7 +216,7 @@ void record(RecordContext& c) {
     }
   }
   if (c.uses.size() > s.uses.size()) p.glass = e->handle(c.uses.back()[0]);
-  const bool glass = c.nodes[0]->params[kThrough].hash != ir::Hash{};
+  const bool glass = some_glass(*c.nodes[0]);
   gpu::Pipeline* pipeline = c.pipelines[(glass ? steps().size() : 0) + k];
   if (s.over >= kList) e->dispatchIndirect(pipeline, &p, sizeof p, sizes, 4 * (s.over - kList));
   else e->dispatch(pipeline, &p, sizeof p, (c.width + s.over - 1) / s.over, (c.height + s.over - 1) / s.over);
@@ -235,7 +242,8 @@ ir::Hash hash_of(const void* data, std::size_t bytes) { return ir::blake3({stati
 
 }  // namespace
 
-std::vector<NodeRef> add_shares(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, std::span<const NodeRef> scenes, U step, bool whole) {
+std::vector<NodeRef> add_shares(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, std::span<const NodeRef> scenes, U step, bool whole,
+                                bool kept) {
   const std::vector<U> lamps = casting_lamps(*d.scene3);
   if (lamps.size() > kMostNodes * kNodeLamps) throw std::invalid_argument("shadows: more than " + std::to_string(kMostNodes * kNodeLamps) + " lamps that cast");
   if (scene::scene3_steps(d) > kMoments)
@@ -256,7 +264,7 @@ std::vector<NodeRef> add_shares(GraphBuilder& b, const scene::FrameDescription& 
     std::memcpy(values.data() + sizeof f.lamp + 4, &f.lamps, 4);
     out.push_back(b.add(kLampSharesKind,
                         {Value::of(hash_of(values.data(), values.size())), Value::of(through.empty() ? ir::Hash{} : hash_of(through.data(), through.size() * 4)),
-                         Value::u32(first), Value::u32(step), Value::boolean(whole)},
+                         Value::u32(first), Value::u32(step), Value::boolean(whole), Value::boolean(kept)},
                         {{Input::of(surfaces)}, asked}));
   }
   return out;
@@ -279,7 +287,8 @@ void register_shadows(Registry& r) {
     k.params.push_back(p);
   };
   param("lamps", ParamType::Hash), param("through", ParamType::Hash), param("first", ParamType::U32), param("step", ParamType::U32);
-  param("whole", ParamType::Bool);
+  param("whole", ParamType::Bool), param("kept", ParamType::Bool);
+  k.params.back().shape = true;
   k.output = as_port(0);  // as large as the surfaces
   // Its records lie where the surfaces' product has its own, which another making of the same surfaces may order in
   // another way: the two are read together, so this one is not kept for a frame that would make the surfaces again.
@@ -298,7 +307,7 @@ void register_shadows(Registry& r) {
     for (const auto& module : x.modules)
       for (const Step& s : steps()) x.pipelines.push_back(gpu::ComputePipelineDesc{module, s.entry, std::string("shadows.") + s.name});
     x.plan = plan;
-    x.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, rest_room(c) * 4}}; };
+    x.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, rest_room(c) * 4, c.nodes[0]->params[kKept].u ? values_room(*c.nodes[0], *regions::FrameContext::from(c.frame).description->scene3) : 4}}; };
     x.cpu = [asked](const CpuContext& c) { upload(c, asked); };
     x.sizes = sizes, x.record = record, x.judge = judge;
     require(r.add_implementation(std::move(i), &error));

@@ -310,17 +310,18 @@ TEST(LitGpu, APanelFarOffIsASun) {
     ASSERT_NO_FATAL_FAILURE(read(suns, meshes, ask, want));
     ASSERT_NO_FATAL_FAILURE(read(panels, meshes, ask, got));
     U wrong = 0;
-    double most = 0, light = 0;
+    double most = 0, light = 0, apart = 0;
     for (std::size_t i = 0; i < got.size(); ++i)
       for (U j = 0; j < 4; ++j)
         for (U c = 0; c < 7; ++c) {
           const double a = want[i].samples[j][c], off = std::abs(got[i].samples[j][c] - a);
-          most = std::max(most, off / std::max(a, .05)), light += a;
-          // The lobe over a panel is a fit of the highlight's shape: near by where it shines.
-          if (off > .1 * a + .05 && ++wrong <= 3) std::cout << "pixel " << i % ask.width << "," << i / ask.width << " part " << c << ": " << got[i].samples[j][c] << " for " << a << std::endl;
+          most = std::max(most, off / std::max(a, .05)), light += a, apart += off;
+          // Both forms fit the highlight, each in its own way, and part at its rim; what is not in it agrees.
+          if (off > .3 * a + .1 && ++wrong <= 3) std::cout << "pixel " << i % ask.width << "," << i / ask.width << " part " << c << ": " << got[i].samples[j][c] << " for " << a << std::endl;
         }
-    std::printf("[lit] %s: a panel for each sun, %.3f off at most\n", name, most);
+    std::printf("[lit] %s: a panel for each sun, %.3f off at most, %u far off, %.4f of the light\n", name, most, wrong, apart / light);
     EXPECT_LT(wrong, got.size() / 200);
+    EXPECT_LT(apart, .02 * light);
     EXPECT_GT(light, 100.);
   }
   EXPECT_TRUE(tk::noErrors(*dev));

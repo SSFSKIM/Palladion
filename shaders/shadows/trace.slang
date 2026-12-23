@@ -115,12 +115,12 @@ float arriving(CastScene scene, CastScene glass, ShadowFrame* f, float3 from, fl
     r.TMin = 0.0;
     r.TMax = far;
     hit = 0.0;
-    RayQuery<RAY_FLAG_NONE> q;  // one for both: a second makes every ray dearer, asked or not
 #ifdef GLASS
     if (f->solid != 0u)
 #endif
     {
-        q.TraceRayInline(scene, RAY_FLAG_FORCE_OPAQUE, mask, r);
+        RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
+        q.TraceRayInline(scene, RAY_FLAG_NONE, mask, r);
         q.Proceed();
         if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
             hit = q.CommittedRayT();
@@ -133,6 +133,7 @@ float arriving(CastScene scene, CastScene glass, ShadowFrame* f, float3 from, fl
     const float3 slope = select(abs(way) < 1e-12, float3(1e-12), way);
     const float3 a = (f->glassLo - from) / slope, b = (f->glassHi - from) / slope, near = min(a, b), beyond = max(a, b);
     if (max(max(near.x, near.y), max(near.z, 0.0)) > min(min(beyond.x, beyond.y), min(beyond.z, far))) return 1.0;
+    RayQuery<RAY_FLAG_NONE> q;
     q.TraceRayInline(glass, RAY_FLAG_NONE, mask, r);
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
@@ -150,7 +151,8 @@ struct Asked {
 };
 uint momentOf(CastPoint a) { return min(uint(a.moment * float(kMoments)), kMoments - 1u); }
 CastLamp lampAt(ShadowFrame* f, uint lamp, CastPoint a) { return f->lamp[f->turning != 0u ? kNodeLamps * momentOf(a) + lamp : lamp]; }
-void ask(CastScene scene, CastScene glass, ShadowFrame* f, uint lamp, Spot s, CastPoint a, inout Asked o) {
+// `mask`: the moments whose things the ray can meet; the view's own, or that of the moment that `a` falls in.
+void ask(CastScene scene, CastScene glass, ShadowFrame* f, uint lamp, Spot s, CastPoint a, uint mask, inout Asked o) {
     const CastLamp l = lampAt(f, lamp, a);
     const float3 from = s.at + s.across * a.pixel.x + s.down * a.pixel.y;
     float far, weight;
@@ -158,7 +160,7 @@ void ask(CastScene scene, CastScene glass, ShadowFrame* f, uint lamp, Spot s, Ca
     if (weight <= 0.0) return;
     float hit;
     // Off the surface along the triangle's own normal, by 0.5 mm and what a depth's last bits are worth.
-    const float v = arriving(scene, glass, f, from + s.flat * (5e-4 + s.depth * 1e-4), way, far - .001, f->mask, hit);
+    const float v = arriving(scene, glass, f, from + s.flat * (5e-4 + s.depth * 1e-4), way, far - .001, mask, hit);
     o.arrived += weight * v;
     o.sent += weight;
     if (hit > 0.0) {

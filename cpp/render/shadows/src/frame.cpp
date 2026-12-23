@@ -114,8 +114,7 @@ void put_points(std::uint32_t shared, Frame& f) {
 
 void put_glass(const rays::FrameData* data, Frame& f) {
   if (!data) throw std::invalid_argument("shadows: the frame context holds no casters");
-  regions::Box box = data->translucent_box();
-  if (getenv("PBOX")) box.lo.fill(1e20f), box.hi.fill(1e20f);
+  const regions::Box& box = data->translucent_box();
   std::ranges::copy(box.lo, f.glass_lo), std::ranges::copy(box.hi, f.glass_hi);
 }
 

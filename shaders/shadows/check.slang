@@ -59,7 +59,7 @@ float exactly(ShadowFrame* f, uint lamp, Spot spot, uint2 p, uint rays) {
         if (f->lamp[lamp].kind == kCastSun) a.lamp = ontoDisc(a.lamp);
         a.pixel = float2(at[2], at[3]) - 0.5;
         a.moment = at[4];
-        ask(gCheck.scene, gCheck.glass, f, lamp, spot, a, o);
+        ask(gCheck.scene, gCheck.glass, f, lamp, spot, a, f->mask, o);
     }
     return o.sent > 0.0 ? o.arrived / o.sent : 1.0;
 }

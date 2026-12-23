@@ -51,9 +51,11 @@ std::string group_of(const Rays&);  // "shared_rays.4.16"
 /// Adds the nodes of a frame that casts(), for the view at 3D step `step`; or, where nothing but lamps changes in the
 /// shutter and one view shows all of it, with `whole`: each lamp then casts from where it is at each moment. In order,
 /// kNodeLamps casting lamps each: engine.lit3d's list. `scenes`: rays::Scenes' nodes, of those there are and in that order.
-/// Throws std::invalid_argument where that cannot be drawn.
+/// `kept`: another kernel asks more of the same lamps (trace.slang's `ask`), and reads what this node asked with, the
+/// product's component LampSharesAsked; without it nothing writes that. Throws std::invalid_argument where that cannot be
+/// drawn.
 std::vector<graph::NodeRef> add_shares(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef surfaces,
-                                       std::span<const graph::NodeRef> scenes, std::uint32_t step, bool whole);
+                                       std::span<const graph::NodeRef> scenes, std::uint32_t step, bool whole, bool kept = false);
 
 /// The kind and its implementations. After view3d::register_lit_kind and rays::register_rays.
 void register_shadows(graph::Registry&);
