@@ -46,7 +46,7 @@ import numpy as np
 from palladion import expr as X
 from palladion.expr import Expr
 from palladion.mobject import VGroup, VMobject
-from palladion.mobject.values import Vector, as_point
+from palladion.mobject.values import Vector, as_point, in_plane
 from palladion.theme.colors import BLACK, BLUE, RED, WHITE
 from palladion.theme.constants import (DEFAULT_ARROW_TIP_LENGTH, DEFAULT_DOT_RADIUS, LEFT, ORIGIN, OUT, PI, RIGHT,
                                        SMALL_BUFF, TAU, UP)
@@ -196,7 +196,8 @@ class TipableVMobject(VMobject):
         else:
             handle = self.get_last_handle()
             anchor = self.get_end()
-        angles = cartesian_to_spherical(handle - anchor)
+        angles = cartesian_to_spherical(in_plane(handle - anchor) if varies(handle) or varies(anchor)
+                                        else handle - anchor)
         azimuth = angles[1] - PI - tip.tip_angle
         if varies(azimuth):  # Manim's turn about the tip's centre, as a matrix (rotate takes a number)
             c, s = np.cos(azimuth), np.sin(azimuth)
@@ -409,6 +410,8 @@ class ArcBetweenPoints(Arc):
         structural={"radius": "which side the arc bows to (the radius's sign) and whether it can join the points"},
     )
     def __init__(self, start, end, angle: float = TAU / 4, radius: float | None = None, **kwargs) -> None:
+        if varies(start) or varies(end):
+            start, end = in_plane(start), in_plane(end)
         if radius is not None:
             if varies(start) or varies(end):
                 refuse_varying(

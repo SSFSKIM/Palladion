@@ -38,7 +38,7 @@ from . import stepping as _stepping
 from .slots import note_edit, note_shift
 from .stepping import CALL
 from .values import (Lin, Vector, as_point, constant, fold, is_expr, lin_mid, lin_reduce, lin_sub, pack, point,
-                     split_constant, static)
+                     settled, split_constant, static)
 from . import handle as _handle
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
@@ -854,6 +854,7 @@ class Placement:
         refused."""
         c = [_sub(curr_end[d], curr_start[d]) for d in range(3)]
         t = [_sub(end[d], start[d]) for d in range(3)]
+        c[2], t[2] = settled(c[2]), settled(t[2])
         if any(is_expr(v) or v != 0 for v in (c[2], t[2])):
             raise TypeError("put_start_and_end_on: an end that is an expression is placed in the plane of the screen "
                             "(the turn about an axis that varies has no linear form); give the start and the end "

@@ -57,6 +57,7 @@ from palladion import expr as X
 from palladion.expr import Expr
 from palladion.mobject import Mobject, VMobject
 from palladion.mobject.frame import frame_of
+from palladion.mobject.values import settled
 from palladion.theme.colors import PURE_YELLOW
 from palladion.theme.default import current_theme
 
@@ -83,7 +84,7 @@ def _planar(p, name: str) -> tuple:
     (the engine draws 2D curves), on every path alike."""
     seq = list(p) if not isinstance(p, Expr) else [p]
     if len(seq) == 3:
-        z = constant(seq[2])
+        z = constant(settled(seq[2]))
         if z is None or z != 0:
             raise _z_refused(name)
         seq = seq[:2]
