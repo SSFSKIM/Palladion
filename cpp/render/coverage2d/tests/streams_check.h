@@ -195,7 +195,7 @@ inline Seen check_streams(const CpuStep& step) {
       hold(w[0] == uint32_t(tier0::to_fixed(e.opacity)) && std::bit_cast<float>(w[1]) == e.opacity && w[2] == (e.blend | uint32_t(e.mask) << 4),
            "a group's end differs");
     }
-  hold(n.paints == (size_t(lists.ends) + (draws.groups ? draws.groups->ends.size() * kEndWords : 0)) * 4, "the paints' size differs");
+  hold(n.paints == (size_t(lists.ends) + (draws.groups ? draws.groups->ends.size() * kEndWords : 0) + lists.paints.pixel_words) * 4, "the paints' size differs");
   return seen;
 }
 

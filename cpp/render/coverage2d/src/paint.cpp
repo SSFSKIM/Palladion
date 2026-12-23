@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstring>
 #include <list>
 #include <map>
 #include <mutex>
@@ -682,7 +683,8 @@ std::array<float, 4> read(const PlacedPicture& p, uint32_t what, int x, int y) {
         // The three outermost cells on each side are 0, so all that lies past them is.
         first[i] = uint32_t(std::clamp(whole, 0.f, float(size[i] - 3))), part[i] = at - whole;
       }
-      for (uint32_t i = colour ? 0 : 3; i < 4; ++i) out[i] += spline(*p.kept, first[0], first[1], part[0], part[1], spread, i);
+      const float weight = reads == 1 ? 1.f : std::clamp(real(PICTURE_HALF) - std::fabs(float(k) - .5f * float(reads - 1)), 0.f, real(PICTURE_FLAT));
+      for (uint32_t i = colour ? 0 : 3; i < 4; ++i) out[i] += weight * spline(*p.kept, first[0], first[1], part[0], part[1], spread, i);
     }
     if (reads != 1)
       for (float& c : out) c *= real(PICTURE_PER);
@@ -820,6 +822,17 @@ C4 blend(uint32_t mode, const C4& d, const C4& s) {
   return r;
 }
 
+void PaintTable::end_at(std::span<uint32_t> own, size_t word) const {
+  if (word % 4 || word + pixel_words > UINT32_MAX) throw std::length_error("coverage2d: the pictures of a step do not fit its table");
+  for (const uint32_t i : named) own[i] += uint32_t(word);
+}
+void PaintTable::put_pixels(std::byte* to) const {
+  for (const auto& p : pixels) {
+    std::memcpy(to, p->data(), p->size() * 4);
+    to += (p->size() + 3) / 4 * 16;
+  }
+}
+
 PaintTable paint_table(const Paints& paints, size_t row_words) {
   PaintTable t;
   std::map<const ColourList*, uint32_t> named;
@@ -843,38 +856,45 @@ PaintTable paint_table(const Paints& paints, size_t row_words) {
     }
     t.at.push_back({at, it->second});
   }
-  std::map<const Cells*, uint32_t> cells;
-  std::map<const ImageCopy*, uint32_t> copies;
+  std::map<const void*, uint32_t> pixels;
+  // Where a picture's words are, from the first of all of them; a zero says that there is none, so the place of the word
+  // that says it is kept.
+  std::vector<uint32_t> here;
+  const auto name = [&](const auto& c, std::span<uint32_t> w, uint32_t to) {
+    auto [it, fresh] = pixels.try_emplace(c.get(), uint32_t(t.pixel_words));
+    if (fresh) {
+      t.pixels.push_back(std::shared_ptr<const std::vector<uint32_t>>(c, &c->words));
+      t.pixel_words += (c->words.size() + 3) / 4 * 4;
+      if (t.pixel_words > UINT32_MAX) throw std::length_error("coverage2d: too many pictures");
+    }
+    w[to] = it->second, here.push_back(to);
+  };
+  const auto put_place = [&](std::span<const uint32_t> w) {
+    t.pictures.push_back(place(w.size()));
+    const size_t at = t.pictures.back() - row_words;
+    std::ranges::copy(w, t.words.begin() + ptrdiff_t(at));
+    for (const uint32_t k : here) t.named.push_back(uint32_t(at + k));
+    here.clear();
+  };
   for (const auto& p : paints.pictures) {
     auto w = p.place;
     if (p.copies[0]) {
       for (size_t k = 0; k < 2; ++k) {
-        const ImageCopy* c = p.copies[k].get();
-        if (!c) continue;
-        auto [it, fresh] = copies.try_emplace(c, 0);
-        if (fresh) {
-          it->second = place(c->words.size());
-          std::ranges::copy(c->words, t.words.begin() + ptrdiff_t(it->second - row_words));
-        }
-        w[IMAGE_COPIES + 2 * k] = it->second, w[IMAGE_COPIES + 2 * k + 1] = c->pitch();
+        if (!p.copies[k]) continue;
+        name(p.copies[k], w, IMAGE_COPIES + 2 * k);
+        w[IMAGE_COPIES + 2 * k + 1] = p.copies[k]->pitch();
       }
-      t.pictures.push_back(place(IMAGE_WORDS));
-      std::ranges::copy(w, t.words.begin() + ptrdiff_t(t.pictures.back() - row_words));
+      put_place(w);
       continue;
     }
-    const auto put = [&](const std::shared_ptr<const Cells>& c, size_t to) {
+    const auto put = [&](const std::shared_ptr<const Cells>& c, uint32_t to) {
       if (!c) return;
-      auto [it, fresh] = cells.try_emplace(c.get(), 0);
-      if (fresh) {
-        it->second = place(c->words.size());
-        std::ranges::copy(c->words, t.words.begin() + ptrdiff_t(it->second - row_words));
-      }
-      w[to] = it->second, w[to + 1] = c->width | c->height << 16;
+      name(c, w, to);
+      w[to + 1] = c->width | c->height << 16;
     };
     put(p.kept, PICTURE_KEPT), put(p.narrow, PICTURE_NARROW);
     put(p.points, PICTURE_POINTS_AT);  // and their extent, the narrow one's
-    t.pictures.push_back(place(PICTURE_WORDS));
-    std::ranges::copy(std::span(w).first(PICTURE_WORDS), t.words.begin() + ptrdiff_t(t.pictures.back() - row_words));
+    put_place(std::span(w).first(PICTURE_WORDS));
   }
   return t;
 }

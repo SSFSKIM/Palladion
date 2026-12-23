@@ -841,6 +841,7 @@ void put_groups(Upload& u, const GroupTable& t, std::span<const Paint> paints, c
   std::array<U,PAINT_WORDS> under{};
   if (base) std::ranges::copy(*base,under.begin());
   to.insert(to.end(),under.begin(),under.end());
+  const size_t own = to.size();
   to.insert(to.end(),table.words.begin(),table.words.end());
   while (to.size()%kEndWords) to.push_back(0);
   c[C_ENDS] = word();
@@ -856,6 +857,8 @@ void put_groups(Upload& u, const GroupTable& t, std::span<const Paint> paints, c
                     (it.opacity == 1 ? GROUP_WHOLE : 0);
     to.insert(to.end(),{it.first,it.last,it.mask_first,t.parent[g],flags,t.end[g],0,0});
   }
+  while (word()%4) to.push_back(0);
+  table.end_at(std::span(to).subspan(own,table.words.size()),word());
 }
 const scene::Path32& square() {
   static const scene::Path32 unit{{0,1,1,1,4},{{0,0},{1,0},{1,1},{0,1}}};
@@ -1096,6 +1099,7 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     table = paint_table(placed,rows);
   }
   if (u.folds) put_groups(u,groups,paints,placed,table,s.base ? std::optional(base_colour(*s.base)) : std::nullopt);
+  u.paints = std::move(table);
   summary.finish(groups,paints,extents);
   return u;
 } catch (Refused failure) {

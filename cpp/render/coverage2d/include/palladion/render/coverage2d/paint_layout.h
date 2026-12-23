@@ -84,7 +84,9 @@
 #define PICTURE_CORNER 14  // int: the pixel of the first
 #define PICTURE_STEP 16    // along u and v: from one read to the next
 #define PICTURE_READS 18   // whole: of the kept picture, along the pixel's longer side
-#define PICTURE_PER 19     // 1 / reads
+#define PICTURE_PER 19     // 1 / the sum of the reads' weights: of the one that lies s from the middle, clamp(HALF - |s|, 0, FLAT)
+#define PICTURE_HALF 22
+#define PICTURE_FLAT 23
 #define PICTURE_POINTS_AT 20  // with PICTURE_POINTS, the word of the narrow one's alphas at the positions: as many cells, of four channels
 
 // The four positions of a pixel's 3D samples, from its middle.

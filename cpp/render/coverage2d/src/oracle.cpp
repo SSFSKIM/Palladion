@@ -1157,7 +1157,8 @@ Cells cells_of(Coverage coverage, const Paints& paints, const CellMean& how) {
       };
       if (const Frags* f = walk.fragments()) {
         for (int k = 0; k < kFragments; ++k)
-          if (const uint64_t m = f->fm[k]) add(f->fc[k], inside == kByCount ? uint32_t(std::popcount(m)) << 10 : m & kInside ? inside : 65536 - inside);
+          if (const uint64_t m = f->fm[k])
+            add(f->fc[k], inside == kByCount ? uint32_t(std::popcount(m)) << 10 : (m & kInside ? inside : 0) + (m & ~kInside ? 65536 - inside : 0));
       } else add(walk.color(), 65536);
       for (size_t k = 0; k < 4; ++k) c[k] = uint32_t((lit[k] + 32768) >> 16);
       if (how.encoded) {

@@ -120,6 +120,8 @@ struct Upload {
   // Of a step that folds, after them: the rows of further paints, of all paints again as record.h's readers take them,
   // and the base's; what the painted ones' rows name; the groups' ends, and what folding reads (bin_layout.h).
   std::vector<uint32_t> tables;
+  PaintTable paints;  // whose words are in `tables`, and whose pictures' own follow them
+  size_t table_words() const { return tables.size() + paints.pixel_words; }
   bool folds = false;  // groups that clip or set draws apart, a draw that isn't solid and normal, or a base
   uint32_t rows = 0;   // paints, the further ones included
   std::vector<Path> paths;  // those a draw names, by offset

@@ -125,9 +125,15 @@ inline bool replaces(uint32_t mode, const C4& colour) { return mode == BLEND_NOR
 // What it lets through of the 3D scene where it covers, at the four positions of a pixel's samples.
 std::array<float, 4> keep_of(const Paint& paint, const Paints& of, const C4& colour, int x, int y);
 
-// What follows the `row_words` of a table's rows: each gradient's place and each list once.
+// What follows the `row_words` of a table's rows: each gradient's place, each list once, and each picture's place. The
+// pictures' own words, which can be megabytes, are named and not copied: they go last, from the word that `end_at` is told.
 struct PaintTable {
   std::vector<uint32_t> words;
+  std::vector<std::shared_ptr<const std::vector<uint32_t>>> pixels;  // each to four words
+  size_t pixel_words = 0;
+  std::vector<uint32_t> named;  // the words above that count from the first of the pixels
+  void end_at(std::span<uint32_t> own, size_t word) const;  // `own`: `words`, wherever they are now
+  void put_pixels(std::byte* to) const;
   std::vector<std::array<uint32_t, 2>> at;  // by gradient: its place, its list, from the table's start
   std::vector<uint32_t> pictures;           // by picture: its place
 };

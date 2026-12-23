@@ -565,10 +565,20 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
       const Affine2d& t = to_cells;
       const double A = t[0] * t[0] + t[2] * t[2], B = t[0] * t[1] + t[2] * t[3], C = t[1] * t[1] + t[3] * t[3];
       const double most = (A + C) / 2 + std::hypot((A - C) / 2, B), turn = .5 * std::atan2(2 * B, A - C);
-      const double lx = std::cos(turn) * std::sqrt(most), ly = std::sin(turn) * std::sqrt(most);
-      const double reads = std::clamp(std::ceil(std::sqrt(most) / 4 - 1e-6), 1., 16.), less = (1 - 1 / (reads * reads)) / 24;
+      // Of a pixel longer than four cells several reads along its longer side, a read a stretch of up to four, weighed by
+      // how much of the pixel lies there: both its sides seen along that line, one over the other.
+      const double dx = std::cos(turn), dy = std::sin(turn), one = std::fabs(t[0] * dx + t[1] * dy), other = std::fabs(t[2] * dx + t[3] * dy);
+      const double reads = std::sqrt(most) <= 4 * (1 + 1e-6) ? 1 : std::clamp(std::ceil((one + other) / 4), 2., 256.);
+      const double length = one + other, lx = dx * length, ly = dy * length;
+      const double half = .5 * reads, flat = reads * std::max(std::min(one, other) / length, 1e-6);
+      double sum = 0, square = 0;
+      for (int k = 0; k < int(reads); ++k) {
+        const double at = k - .5 * (reads - 1), w = std::clamp(half - std::fabs(at), 0., flat);
+        sum += w, square += w * at * at;
+      }
+      const double less = reads == 1 ? 0 : square / sum / (2 * reads * reads);  // half of what the reads' places vary by, in lengths
       const auto put = [&](size_t to, double v) { w[to] = real(std::fabs(v) < 0x1p-60 ? 0 : v); };
-      w[PICTURE_READS] = uint32_t(reads), w[PICTURE_PER] = real(1 / reads);
+      w[PICTURE_READS] = uint32_t(reads), w[PICTURE_PER] = real(1 / sum), w[PICTURE_HALF] = real(half), w[PICTURE_FLAT] = real(flat);
       for (size_t k = 0; k < 2; ++k) {
         const double step = (k ? ly : lx) / reads, from = .5 * (t[k] + t[k + 2]) + t[k + 4] - cells[k] - .5 * (reads - 1) * step - 1;
         if (!(std::fabs(from) < 0x1p29)) throw std::invalid_argument("coverage2d: a picture placed too far away");

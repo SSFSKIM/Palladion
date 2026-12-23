@@ -219,7 +219,7 @@ Sizes sizes(const SizeContext& c) {
       s.error = "coverage2d: the step was not laid out at the node's size";
     if (!s.error.empty()) return s;
     const Upload& u = front->upload;
-    s.slots = {4 * kConstantWords, std::max<uint64_t>(u.draws.size() * sizeof(bin::Draw) + 4 * u.tables.size(), 4), std::max<uint64_t>(4ull * u.path_words, 4),
+    s.slots = {4 * kConstantWords, std::max<uint64_t>(u.draws.size() * sizeof(bin::Draw) + 4 * u.table_words(), 4), std::max<uint64_t>(4ull * u.path_words, 4),
                4ull * u.bounds.work_words, 4ull * u.bounds.report_words, 4 * K_WORDS};
     if (u.folds) s.slots.push_back(4ull * u.bounds.cover_words);
     s.counts = counts(u);
@@ -242,8 +242,9 @@ void cpu(const CpuContext& c) {
   if (!u.draws.empty()) std::memcpy(c.stream[Draws].data(), u.draws.data(), u.draws.size() * sizeof(bin::Draw));
   if (!u.tables.empty())
     std::memcpy(c.stream[Draws].data() + u.draws.size() * sizeof(bin::Draw), u.tables.data(), 4 * u.tables.size());
+  if (u.folds) u.paints.put_pixels(c.stream[Draws].data() + u.draws.size() * sizeof(bin::Draw) + 4 * u.tables.size());
   bin::write_paths(u, c.stream[Paths]);
-  count_stream(4 * kConstantWords + u.draws.size() * sizeof(bin::Draw) + 4 * u.tables.size() + 4ull * u.path_words);
+  count_stream(4 * kConstantWords + u.draws.size() * sizeof(bin::Draw) + 4 * u.table_words() + 4ull * u.path_words);
 }
 
 // The lists of layTiles, by the records member's kernels. Each writes tiles or pixels that no other does.

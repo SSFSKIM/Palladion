@@ -309,7 +309,11 @@ uint4 pictureAt<let RARE : bool>(uint* table, Row row, uint2 pixel) {
         const float2 last = float2(float((head.y & 0xFFFFu) - 3u), float((head.y >> 16) - 3u));
         const uint2 rows = rowsOf(head.x, head.y, colour);
         uint4 steps = uint4(0u);
-        if (RARE) steps = place[PICTURE_STEP / 4];
+        float2 shape = float2(0.0f);
+        if (RARE) {
+            steps = place[PICTURE_STEP / 4];
+            shape = asfloat(place[PICTURE_HALF / 4].zw);
+        }
         const uint reads = RARE ? steps.z : 1u;
         [loop] for (uint k = 0u; k < reads; ++k) {
             float2 at = first;
@@ -318,8 +322,10 @@ uint4 pictureAt<let RARE : bool>(uint* table, Row row, uint2 pixel) {
             // The three outermost cells on each side are 0, so all that lies past them is.
             const uint2 cell = uint2(clamp(whole, float2(0.0f), last));
             const Weights w = Weights(at - whole, spread.xyz);
-            if (colour) c += colourMean(table, rows, cell, w);
-            else c.w += alphaMean(table, rows, cell, w);
+            float weight = 1.0f;
+            if (RARE && reads != 1u) weight = clamp(shape.x - abs(float(k) - 0.5f * float(reads - 1u)), 0.0f, shape.y);
+            if (colour) c += weight * colourMean(table, rows, cell, w);
+            else c.w += weight * alphaMean(table, rows, cell, w);
             if (!RARE) break;
         }
         if (RARE && reads != 1u) c *= asfloat(steps.w);

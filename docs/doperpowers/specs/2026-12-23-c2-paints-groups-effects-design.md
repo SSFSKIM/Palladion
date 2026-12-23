@@ -105,7 +105,7 @@ A picture that reaches far beyond the frame, such as a blurred background under 
 **Narrow blurs are drawn on the output's own pixels.** Where σ is under a pixel on screen, cells of σ/3 would be many times finer than a pixel. There the content is drawn at the output's resolution and blurred by a few taps, whose variance is σ² and which go to nothing as σ does. Such a picture belongs to its frame and is made again when the camera moves. It is the weaker method at every width below 2 pixels (5 to 9 codes off at one pixel, 36 at a third), so it is used only there:
 
 - **From 1.25 pixels on the kept picture is shown, under 1 the narrow one, and between them a mixture,** its weight linear in σ. A switch would jump by up to 12 codes at one pixel, and by up to 5 even at two. Mixed, the change of method moves a pixel by 0.5 codes a frame for a round blur in a push of 1% a frame, and 1.6 for one four times as wide as narrow. Between the two widths both pictures are drawn.
-- **The wide side of an uneven blur decides.** A glow whose object is squeezed flat stays kept, and is read once for every four cells the pixel spans, along the squeezed direction. The squeezed object covers fewer pixels as each needs more reads. On the output's pixels the same glow is 43 to 64 codes off and crawls.
+- **The wide side of an uneven blur decides.** A glow whose object is squeezed flat stays kept, and is read once for every four cells the pixel spans, along the squeezed direction, each read weighed by how much of the pixel lies there (equal weights left the last degrees of a turn 8 to 19 codes off). The squeezed object covers fewer pixels as each needs more reads. On the output's pixels the same glow is 43 to 64 codes off and crawls.
 - **Under 1 pixel an uneven blur is two passes,** along the rows and along a slanted line.
 
 The width is a function of the frame's own map, never of the frame before, and that is the only place where the camera decides anything. In the counted files at 1080p this leaves 0.3 million pixels a moving frame to draw afresh, at the most. *Advisory:* the two widths; moving them trades memory for pixels drawn a frame.
@@ -141,7 +141,7 @@ A blurred group may hold another, one level deeper. The inner picture is read on
 | Fixture | At most |
 |---|---|
 | any turn, from 1.25 pixels of blur on; under 0.7 pixels along the narrow side | 1.5; 3 |
-| a flip through edge on, turned or not, from one kept picture | 1.5 |
+| a flip through edge on, turned or not, from one kept picture; under 0.7 pixels along the narrow side and turned | 1.5; 3 |
 | white beside black in linear light, from 1.3 pixels on | 1 |
 | stripes finer than a cell in linear light | 1 |
 | a blur of 4 pixels over one of 1 or 3 | 1.2 |

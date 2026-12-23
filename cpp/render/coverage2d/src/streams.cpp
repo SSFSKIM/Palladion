@@ -68,6 +68,7 @@ TileLists tile_lists(const CpuStep& step) {
   out.paints = paint_table(paints, (paints.size() + (paints.base ? 1 : 0)) * PAINT_WORDS);
 
   out.ends = uint32_t((paints.size() + (paints.base ? 1 : 0)) * PAINT_WORDS + out.paints.words.size());
+  out.paints.end_at(out.paints.words, size_t(out.ends) + (paints.groups ? paints.groups->ends.size() * kEndWords : 0));
 
   require(out.ends % kEndWords == 0, "coverage2d: the ends lie across the table's words");
   std::vector<uint32_t> flat;
@@ -126,7 +127,7 @@ TileLists tile_lists(const CpuStep& step) {
 
 StreamBytes stream_bytes(const TileLists& lists, const CpuStep& step) {
   const GroupTable* groups = step.paints().groups;
-  return {lists.tiles.size() * 4, step.view().words.size_bytes(), (size_t(lists.ends) + (groups ? groups->ends.size() * kEndWords : 0)) * 4};
+  return {lists.tiles.size() * 4, step.view().words.size_bytes(), (size_t(lists.ends) + (groups ? groups->ends.size() * kEndWords : 0) + lists.paints.pixel_words) * 4};
 }
 
 void write_streams(const TileLists& lists, const CpuStep& step, std::span<std::byte> tiles, std::span<std::byte> words,
@@ -152,11 +153,12 @@ void write_streams(const TileLists& lists, const CpuStep& step, std::span<std::b
     put(row.data(), sizeof row);
   }
   put(lists.paints.words.data(), lists.paints.words.size() * 4);
-  if (!from.groups) return;
-  for (const LevelEnd& e : from.groups->ends) {
-    const std::array<uint32_t, kEndWords> row{e.fixed, std::bit_cast<uint32_t>(e.opacity), e.blend | uint32_t(e.mask) << 4, 0};
-    put(row.data(), sizeof row);
-  }
+  if (from.groups)
+    for (const LevelEnd& e : from.groups->ends) {
+      const std::array<uint32_t, kEndWords> row{e.fixed, std::bit_cast<uint32_t>(e.opacity), e.blend | uint32_t(e.mask) << 4, 0};
+      put(row.data(), sizeof row);
+    }
+  lists.paints.put_pixels(at);
 }
 
 }  // namespace palladion::render::coverage2d

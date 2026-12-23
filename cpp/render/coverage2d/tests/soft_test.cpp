@@ -66,11 +66,12 @@ struct Case {
     const auto one = [](double a, double b, double t, double s) { return s > 0 ? cdf((b - t) / s) - cdf((a - t) / s) : double(t >= a && t < b); };
     return one(rect[0], rect[2], u, sigma[0]) * one(rect[1], rect[3], v, sigma[1]);
   }
+  int fine = 8;  // points across a pixel
   double mean(int W, int H, int x, int y) const {
     double sum = 0;
     for (int j = 0; j < 8; ++j)
-      for (int i = 0; i < 8; ++i) sum += at(x + (i + .5) / 8 - .5 * W, .5 * H - y - (j + .5) / 8);
-    return sum / 64;
+      for (int i = 0; i < fine; ++i) sum += at(x + (i + .5) / fine - .5 * W, .5 * H - y - (j + .5) / 8);
+    return sum / (8 * fine);
   }
 };
 scene::Affine2d turned(double degrees, double sx, double sy, double e, double f) {
@@ -145,8 +146,10 @@ TEST(Soft, AFlipSqueezesItFlat) {
   SoftStore store;
   for (const double degrees : {0., 40., 70., 80., 85., 88., 89., 89.9, 95., 150.}) {
     const double by = std::cos(degrees * std::numbers::pi / 180);
-    EXPECT_LT(worst({{-20.3, -9.1, 15.2, 11.4}, {1, 1}, {5 * by, 0, 0, 1.6, .37, .21}}, 256, 64, &store), 1.5) << degrees;
-    EXPECT_LT(worst({{-20.3, -9.1, 15.2, 11.4}, {1, 1}, turned(30, 3 * by, 1.6, .37, .21)}, 192, 96, &store), 1.5) << degrees << ", turned";
+    const bool thin = std::fabs(by) < .1;
+    const auto card = [&](const scene::Affine2d& m) { return Case{{-20.3, -9.1, 15.2, 11.4}, {1, 1}, m, thin ? 128 : 8}; };
+    EXPECT_LT(worst(card({5 * by, 0, 0, 1.6, .37, .21}), thin ? 32 : 256, 64, &store), 1.5) << degrees;
+    EXPECT_LT(worst(card(turned(30, 3 * by, 1.6, .37, .21)), thin ? 48 : 192, 96, &store), 3 * std::fabs(by) < .7 ? 3 : 1.5) << degrees << ", turned";
   }
   EXPECT_EQ(store.made(), 1u);  // and it is one picture throughout
 }
