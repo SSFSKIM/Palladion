@@ -86,7 +86,8 @@ def shot(source, directory, env, size):
         package, = [p for p in (kept/"scene.film.json", kept/"scene.pldn") if p.exists()][:1]
         # That command made this very video in this daemon, so each of these is a later one.
         row["masters"] = [video(package, directory/"master.mp4", env, size) for _ in range(2)]
-        row["eight_bits"] = video(package, directory/"eight_bits.mp4", env, size, "--bits", "8")
+        for _ in range(2):  # the first opens its encoders anew
+            row["eight_bits"] = video(package, directory/"eight_bits.mp4", env, size, "--bits", "8")
         shutil.copyfile(source/"changed.py", script)
         row["changed"] = whole(film.finish(script, directory/"out", env, size))
     except (ValueError, subprocess.SubprocessError, OSError) as e:

@@ -36,7 +36,7 @@ goes down as something the guide lacks.
 **The reading** (`unseen.py read`), on the frozen tree, an NVIDIA L4, one warm daemon for a size:
 
 - seconds from the built package to the finished file by `palladion master`, a later
-  video of that daemon, mean of two, at 1080p and 4K; as a user gets it, and once
+  video of that daemon, mean of two, at 1080p and 4K; as a user gets it, and one
   with 8 bits, as the library's earlier figures are;
 - how many of its frames are distinct pictures, and which renderer drew it;
 - the whole command, from nothing and after the writer's change;
