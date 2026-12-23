@@ -6,7 +6,8 @@
 // section's, the step). One product, Pixels of data, in form kSurfacesForm.
 //
 // A reader's kernel includes shaders/view3d/surfaces.slang and takes a Surfaces and the address of a SurfaceCamera, which it
-// uploads itself. A frame that needs more of `rest` than it was given is drawn again.
+// uploads itself. Its pass names each component that it reads as a use of its own, k among them, which says where the
+// others are defined. A frame that needs more of `rest` than it was given is drawn again.
 #pragma once
 #include <cstdint>
 #include <vector>
