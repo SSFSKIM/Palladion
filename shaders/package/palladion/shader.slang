@@ -34,7 +34,7 @@ public float resolved(float period, float step) { return saturate(0.5 * period /
 
 // A random number in [0, 1) for each cell of a grid, the same bits on every machine. `number` tells apart what draws from
 // one seed: let it be a value of Params, or two shapes with one paint have the same grain. A grain that looks alike at
-// every size has cells of the frame's units: int3(floor(at.position / size), 0).
+// every size has cells of the frame's units: int3(int2(floor(at.position / size)), 0).
 public float random(uint seed, uint number, int3 cell) {
     uint3 v = uint3(cell) ^ uint3(seed, number * 0x9e3779b9u, seed * 0x85ebca6bu + number);
     // PCG's three-dimensional hash (Jarzynski and Olano, "Hash Functions for GPU Rendering", 2020).
@@ -166,9 +166,14 @@ public struct MaterialPoint {
     // mirrors; a hand of 0 where the mesh has none.
     public float4 tangent;
 
-    // A texture over (u, v), filtered to what the pixel covers.
-    public float4 sample(Tex2D texture, Sampler sampler) { return texture.SampleGrad(sampler, uv, uvX, uvY); }
-    public float4 sample2(Tex2D texture, Sampler sampler) { return texture.SampleGrad(sampler, uv2, uv2X, uv2Y); }
+    // A texture over (u, v), filtered to what the pixel covers. (`nonuniform`: one dispatch shades surfaces whose textures
+    // differ.)
+    public float4 sample(Tex2D texture, Sampler sampler) {
+        return nonuniform(texture).SampleGrad(nonuniform(sampler), uv, uvX, uvY);
+    }
+    public float4 sample2(Tex2D texture, Sampler sampler) {
+        return nonuniform(texture).SampleGrad(nonuniform(sampler), uv2, uv2X, uv2Y);
+    }
 
     // The normal a normal map gives: `n` is its texel times 2 minus 1, x along u and y along falling v (glTF's), `scale`
     // its strength. The map belongs to the front: from behind, what rises there sinks.
@@ -177,15 +182,14 @@ public struct MaterialPoint {
         float3 t = tangent.xyz, b;
         if (tangent.w != 0.0) b = cross(normal * side, t) * tangent.w;
         else {
-            // How u and v rise along the surface, from their change across the pixel. The sign is that of the pixel's own
-            // turn about the normal, so a mirrored (u, v) needs nothing more.
-            const float3 across = cross(positionY, normal), down = cross(normal, positionX);
-            t = across * uvX.x + down * uvY.x;
-            b = -(across * uvX.y + down * uvY.y);
-            const float size = max(dot(t, t), dot(b, b));
-            const float inverse = size > 0.0 ? (dot(positionX, across) < 0.0 ? -rsqrt(size) : rsqrt(size)) : 0.0;
-            t *= inverse;
-            b *= inverse;
+            // As a mesh's tangents are made (MikkTSpace): t where u alone rises, b square to it on falling v's side.
+            const float turn = uvX.x * uvY.y - uvX.y * uvY.x < 0.0 ? -1.0 : 1.0;
+            t = (positionX * uvY.y - positionY * uvX.y) * turn;
+            t -= normal * dot(normal, t);
+            const float size = dot(t, t);
+            t *= size > 0.0 ? rsqrt(size) : 0.0;
+            b = cross(normal, t);
+            if (dot(b, positionY * uvX.x - positionX * uvY.x) * turn > 0.0) b = -b;
         }
         SpreadNormal o;
         const float3 turned = (t * n.x + b * n.y) * (scale * side) + normal * n.z;

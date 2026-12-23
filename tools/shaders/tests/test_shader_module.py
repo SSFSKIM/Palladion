@@ -133,6 +133,28 @@ def test_a_material_compiles_for_both_targets(tmp_path, name, text):
     assert 87 not in ops, "a sample without its level or gradient"
 
 
+# As the builder will write it for surfaces of one code (the plan's rule 6): each surface's own values and textures.
+MANY = UNPACK + """
+struct Root { float* points; Block* params; uint4* records; uint count; };
+struct ManyPush { Root* root; };
+[[vk::push_constant]] ConstantBuffer<ManyPush> g;
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csMany(uint3 t : SV_DispatchThreadID) {
+    if (t.x >= g.root.count) return;
+    g.root.records[t.x] = Brick::eval(load(g.root.params[t.x]), pointOf(g.root.points + 12u * t.x)).packed(1.0);
+}
+"""
+
+
+def test_surfaces_of_one_dispatch_may_differ_in_their_textures(tmp_path):
+    spv, _ = gpu(tmp_path, "many", MANY)
+    instructions = list(shaderc.spirv_instructions(shaderc.spirv_words(spv)))
+    marked = {ops[0] for _, op, ops in instructions if op == shaderc.OP_DECORATE and ops[1] == 5300}  # NonUniform
+    samples = [ops for _, op, ops in instructions if op == 88]  # OpImageSampleExplicitLod: type, result, sampled image
+    assert samples and all(ops[2] in marked for ops in samples)
+
+
 PAINT = """
 import palladion.shader;
 struct HatchParams { float4 ink; float period; Tex2D day, night; Sampler smp; };
@@ -321,7 +343,7 @@ export __extern_cpp void tangentNormal(float* in, float* out) {
 
 
 def test_a_normal_map_turns_the_normal_the_way_its_uv_lies(tmp_path):
-    """A plane seen from anywhere, its (u, v) turned, scaled and mirrored, with and without the mesh's own tangent, from
+    """A plane seen from anywhere, its (u, v) turned, stretched, skewed and mirrored, with and without the mesh's own tangent, from
     in front and from behind: x of the map leans along rising u, y along falling v, and the back is the front reversed."""
     call = on_the_cpu(tmp_path, TANGENT, "tangentNormal")
     rnd = random.Random(7)
@@ -342,8 +364,9 @@ def test_a_normal_map_turns_the_normal_the_way_its_uv_lies(tmp_path):
         assert dot(cross(right, down), eye) < 0
         on_plane = lambda d: [1e-3 * (a - b * dot(d, n) / dot(eye, n)) for a, b in zip(d, eye)]
         px, py = on_plane(right), on_plane(down)
-        scale = rnd.uniform(0.2, 9.0)
-        uv = lambda d: (scale * dot(d, u), -scale * dot(d, minus_v))
+        # Stretched and skewed: u rises across the lines of equal v, too.
+        su, sv, skew = rnd.uniform(0.2, 9.0), rnd.uniform(0.2, 9.0), rnd.uniform(-3.0, 3.0)
+        uv = lambda d: (su * dot(d, u) + skew * dot(d, minus_v), -sv * dot(d, minus_v))
         m = unit([rnd.uniform(-1, 1), rnd.uniform(-1, 1), 1.5])
         want = [m[0] * a + m[1] * b + m[2] * c for a, b, c in zip(u, minus_v, n)]
         if not front:
