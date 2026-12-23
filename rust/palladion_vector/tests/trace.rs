@@ -119,6 +119,33 @@ fn an_area_goes_on_beneath_what_lies_in_it_and_beside_it() {
     assert!(of(BLUE).path.winding(Point::new(80.0, 40.0)) == 0, "the hole is one");
 }
 
+#[test]
+fn what_a_ring_goes_round_shows_through() {
+    let ring = |x: f64, y: f64| match (x - 60.0).hypot(y - 50.0) {
+        r if (12.0..22.0).contains(&r) => BLUE,
+        r if (22.0..45.0).contains(&r) => RED,
+        _ => NONE,
+    };
+    let flat = Options { lines: Some(false), ..Options::default() };
+    let all = drawn(&trace(&png(120, 100, ring), &flat).unwrap());
+    assert!(seen(&all, Point::new(60.0, 50.0)).is_none());
+    assert!((0..60).all(|k| seen(&all, Point::new(60.0 + 13.0 + f64::from(k) / 2.0, 50.0)).is_some()));
+    let red = all.iter().find(|d| near(d.color, RED)).unwrap();
+    assert!(red.path.winding(Point::new(60.0 + 20.5, 50.0)) != 0, "it goes on beneath the ring");
+}
+
+#[test]
+fn a_speck_at_any_edge_goes_to_what_is_around_it() {
+    for (x0, y0) in [(0.0, 40.0), (97.0, 40.0), (40.0, 0.0), (40.0, 97.0)] {
+        let page = |x: f64, y: f64| {
+            let speck = (x0..x0 + 3.0).contains(&x) && (y0..y0 + 3.0).contains(&y);
+            if speck || (30.0..60.0).contains(&x) && (30.0..60.0).contains(&y) { INK } else { [255; 4] }
+        };
+        let all = drawn(&trace(&png(100, 100, page), &Options { lines: Some(false), ..Options::default() }).unwrap());
+        assert_eq!(seen(&all, Point::new(x0 + 1.5, y0 + 1.5)), Some([255; 3]), "{x0}, {y0}");
+    }
+}
+
 /// A cloth with three lines on it, one of them half as wide, and its outline.
 fn cloth(x: f64, y: f64) -> Rgba {
     let on = |at: f64, half: f64| (x - at - 6.0 * (y / 30.0).sin()).abs() < half && (30.0..170.0).contains(&y);

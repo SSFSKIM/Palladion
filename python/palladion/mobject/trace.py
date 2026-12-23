@@ -20,7 +20,9 @@ from .svg import SVGMobject, _file
 # Counts up when the tracing of the same picture comes out otherwise: files nobody edited are then made anew.
 VERSION = 1
 
-_HEAD = re.compile(rb"\A(?:\s*<\?xml.*?\?>)?\s*<!-- traced from .*? \((\d+) by (\d+) pixels\): (\w+) (\w+)\..*?-->\n?", re.DOTALL)
+_HEAD = re.compile(rb"\A(?:\s*<\?xml.*?\?>)?\s*<!-- traced from .*? \((\d+) by (\d+) pixels\): (\w+) (\w+)\..*?-->(?:\r?\n)?", re.DOTALL)
+_KEY = re.compile(rb'<svg [^>]*?data-traced="(\w+)"')
+_made: dict[Path, tuple] = {}  # what this process traced: the picture, the key, and where it was asked for
 
 
 class TraceWarning(UserWarning):
@@ -47,7 +49,7 @@ def trace(picture, *, height: float | None = None, width: float | None = None, c
     over earlier ones. With `labels="head-parts.png"`, a picture of the same size painted flat, a part is a colour of it:
     `parts={"arm": "#ff0000"}`.
 
-    The drawing is written beside the picture as `head.trace.svg`, or where `svg=` says, and `svg=False` writes none. Edit it
+    The drawing is written beside the picture as `head.png.trace.svg`, or where `svg=` says, and `svg=False` writes none. Edit it
     in any drawing program: an edited file is used as it is, and never written over. Remove it to trace the picture anew."""
     from .typeset import measure_provider
 
@@ -64,21 +66,37 @@ def trace(picture, *, height: float | None = None, width: float | None = None, c
     if kept is not None:
         head = _HEAD.match(kept)
         if head is None or head[4].decode() != _sum(kept[head.end():]):  # someone's own work by now
-            if head is not None and head[3].decode() != key:
+            of = _KEY.search(kept)
+            if of and of[1].decode() != key:
                 _say(f"{path} was edited, so it is used as it is; {name} or what `trace` is told has changed since it was "
                      "traced. Remove or rename the file to trace the picture anew")
+            elif not of and (source := _source(picture)) is not None and source.stat().st_mtime_ns > path.stat().st_mtime_ns:
+                _say(f"{path} is used as it is; it does not say what it was traced from, and {name} is newer. Remove or rename the "
+                     "file to trace the picture anew")
         elif head[3].decode() != key:
             use = None
+            was = _made.get(path)
+            if was is not None and was[0] == name and was[1] != key and was[2] != call_site()[:2]:
+                _say(f"{path} was traced in another way at line {was[2][1]}, so each run traces both anew, and neither keeps an "
+                     "edit: name a file for each with `svg=`")
         size = head and (int(head[1]), int(head[2]))
     if use is None:
         body = measure_provider().trace_picture(data, label_data, name=name, **how)
+        body = body.replace(b"<svg ", f'<svg data-traced="{key}" '.encode(), 1)  # programs that drop comments keep it
         size = tuple(int(v) for v in re.search(rb'width="(\d+)" height="(\d+)"', body).groups())
         use = (f"<!-- traced from {Path(name).name.replace('--', '-')} ({size[0]} by {size[1]} pixels): {key} {_sum(body)}. Edit this file "
                "as you like: palladion uses an edited one as it is and does not write over it. -->\n").encode() + body
         if path is not None:
-            _write(path, use)
+            now = path.read_bytes() if path.is_file() else None
+            if now is not None and now != kept:  # saved in a drawing program meanwhile
+                _say(f"{path} was saved while {name} was being traced: the saved drawing is used and stays")
+                use = now
+            else:
+                _write(path, use)
     if height is None and width is None:
         height = 8 * (size[1] if size else _height(use)) / 1080  # as `ImageMobject`
+    if path is not None:
+        _made[path] = (name, key, call_site()[:2])
     made = SVGMobject.__new__(SVGMobject)
     made._read(str(path) if path is not None else name, use, height=height, width=width, page=True, **options)
     return made
@@ -126,19 +144,21 @@ def _sum(body: bytes) -> str:
 
 
 def _place(given) -> Path:
-    """A file to write: beside the script, as files are looked for there, where the path is relative and nothing is here."""
+    """The drawing's file: one that is there, here or beside the script, as files are looked for, else a new one beside the
+    script."""
     path = Path(os.fspath(given)).expanduser()
-    if path.is_absolute() or path.exists() or path.parent.is_dir() and path.parent != Path("."):
-        return path
-    return Path(call_site()[0]).parent / path
+    return path if path.is_absolute() or path.is_file() else Path(call_site()[0]).parent / path
+
+
+def _source(picture) -> Path | None:
+    path = Path(os.fspath(picture)).expanduser()
+    return next((p for p in (path, Path(call_site()[0]).parent / path) if p.is_file()), None)
 
 
 def _beside(picture, crop) -> Path:
-    path = Path(os.fspath(picture)).expanduser()
-    if not path.is_file():
-        path = Path(call_site()[0]).parent / path
+    path = _source(picture)
     which = "" if crop is None else "." + "-".join(str(int(round(v))) for v in crop)
-    return path.with_name(f"{path.stem}{which}.trace.svg")
+    return path.with_name(f"{path.name}{which}.trace.svg")
 
 
 def _write(path: Path, data: bytes) -> None:

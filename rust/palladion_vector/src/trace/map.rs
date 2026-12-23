@@ -27,6 +27,26 @@ pub struct Map {
     pub loops: Vec<Vec<Vec<(usize, bool)>>>,
 }
 
+impl Map {
+    /// Whether all that a closed way goes round, but for `area` whose way it is, is `so`: what lies in it, and in that.
+    pub fn holds_only(&self, way: &[(usize, bool)], area: usize, so: impl Fn(u32) -> bool) -> bool {
+        let beyond = |&(b, forward): &(usize, bool)| if forward { self.borders[b].right } else { self.borders[b].left };
+        let mut open: Vec<u32> = way.iter().map(beyond).collect();
+        let mut seen: std::collections::HashSet<u32> = open.iter().copied().collect();
+        while let Some(a) = open.pop() {
+            if !so(a) {
+                return false;
+            }
+            for next in self.loops[a as usize].iter().flatten().map(beyond) {
+                if next as usize != area && seen.insert(next) {
+                    open.push(next);
+                }
+            }
+        }
+        true
+    }
+}
+
 /// The sides of a square of the net, clockwise from the upper.
 const SIDES: usize = 4;
 

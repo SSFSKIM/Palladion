@@ -438,7 +438,7 @@ fox = P.trace("art/fox-painted.png", height=5, ground="white")
 print(fox.parts())  # areas from the back, named by their colours, then the lines over them
 
 tail = fox.select(inside=P.Ellipse(width=2, height=3).move_to((2.2, .4, 0)))
-scene.play(P.FadeIn(fox["areas"]), P.Create(fox["lines"]))
+scene.play(P.FadeIn(fox["areas"]), P.Create(fox["lines"].select("path")))
 scene.play(P.Rotate(tail, 15*P.DEGREES, about_point=(1.3, -.6, 0)), fox.select(".orange").animate.set_fill("#8fa3b8"))
 P.run(scene)
 ```
@@ -446,7 +446,7 @@ P.run(scene)
 - `P.trace` turns a picture somebody drew, painted or had an image model make into an artwork of parts, as `P.SVGMobject` gives one. It suits flat and inked art; a photograph stays a `P.ImageMobject`. It lies where `P.ImageMobject` of the picture would.
 - **Areas are closed shapes, drawn lines are strokes** along their middle. An area has its colour's name as its class (`".tan"`) and a number within it (`"tan-3"`). `fox.select(".beside-tan-3")` are the lines along that area. An area goes on beneath what lies in it and a little beneath what lies beside it, so a part that moves some way leaves no hole.
 - **`select(inside=shape)`** takes the parts that lie in a place, on any artwork: an ear, a hand.
-- **The drawing is a file beside the picture**, `fox-painted.trace.svg`. Open it in a drawing program to put a point right or name a part: an edited file is used as it is and never written over. Remove it to trace anew. `svg=False` writes none.
+- **The drawing is a file beside the picture**, `fox-painted.png.trace.svg`. Open it in a drawing program to put a point right or name a part: an edited file is used as it is and never written over. Remove it to trace anew. `svg=False` writes none; two tracings of one picture need a file each, `svg="fox-coarse.svg"`.
 - `colors=8`, or a list of colours, where there come out too many or too few. `lines=False` for flat art whose thin shapes came out as strokes, `lines=True` for the other way. `tolerance=1.5` (pixels a curve may be off) for fewer points. `ground="white"` takes the paper away, or use a picture with a transparent ground.
 - `parts={"arm": (x, y, width, height)}` puts what lies in a box of pixels into a layer `fox["arm"]`. With `labels="fox-parts.png"`, a flat colour for each part over the same picture, `parts={"arm": "#ff0000"}` follows its shape.
 - One drawing of a sheet of several: `P.trace("heads.png", crop=(x, y, width, height))`. With crops of one size the drawings stay in register; SVG files drawn on pages of one size do with `P.SVGMobject(file, height=5, page=True)`.

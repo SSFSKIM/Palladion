@@ -107,7 +107,7 @@ def test_a_ring_holds_nothing_in_its_middle(head) -> None:
 
 
 def test_the_drawing_is_written_once_and_an_edited_one_kept(head) -> None:
-    file = head.with_name("head.trace.svg")
+    file = head.with_name("head.png.trace.svg")
     P.trace(head, height=6)
     first = file.read_bytes()
     assert b"traced from head.png (160 by 120 pixels)" in first
@@ -124,7 +124,7 @@ def test_the_drawing_is_written_once_and_an_edited_one_kept(head) -> None:
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         assert P.trace(head, height=6)["mouth"].width == pytest.approx(18 / 20, abs=.03)
-    with pytest.warns(TraceWarning, match="head.trace.svg was edited"):
+    with pytest.warns(TraceWarning, match="head.png.trace.svg was edited"):
         P.trace(head, colors=2, height=6)["mouth"]
     png(head, discs(*HEAD[:2]))
     with pytest.warns(TraceWarning, match="Remove or rename"):
@@ -133,7 +133,49 @@ def test_the_drawing_is_written_once_and_an_edited_one_kept(head) -> None:
     # A drawing program that drops what it doesn't know leaves the author's own file too.
     bare = edited[edited.index(b"<svg"):]
     file.write_bytes(bare)
-    assert P.trace(head, height=6)["mouth"].width == pytest.approx(18 / 20, abs=.03) and file.read_bytes() == bare
+    with pytest.warns(TraceWarning, match="was edited"):
+        P.trace(head)
+    assert file.read_bytes() == bare
+    file.write_bytes(bare.replace(b"data-traced", b"data-was"))
+    os.utime(file, (1, 1))
+    with pytest.warns(TraceWarning, match="is newer"):
+        assert P.trace(head, height=6)["mouth"]
+
+
+def test_line_ends_of_another_system_are_no_edit(head) -> None:
+    P.trace(head)
+    file = head.with_name("head.png.trace.svg")
+    first = file.read_bytes()
+    file.write_bytes(first.replace(b"\n", b"\r\n"))
+    P.trace(head, colors=2)
+    assert b"\r" not in file.read_bytes() and file.read_bytes() != first
+
+
+def test_a_drawing_saved_while_the_picture_is_traced_stays(head) -> None:
+    from palladion.mobject.typeset import measure_provider
+
+    P.trace(head)
+    file, provider = head.with_name("head.png.trace.svg"), measure_provider()
+    mine = file.read_bytes().replace(b'id="red-1"', b'id="mouth"')
+
+    class Slow:
+        def __getattr__(self, name):
+            return getattr(provider, name)
+
+        def trace_picture(self, *args, **how):
+            file.write_bytes(mine)
+            return provider.trace_picture(*args, **how)
+
+    set_measure_provider(Slow())
+    with pytest.warns(TraceWarning, match="was saved while"):
+        assert P.trace(head, colors=3)["mouth"]
+    assert file.read_bytes() == mine
+
+
+def test_two_tracings_of_one_picture_ask_for_two_files(head) -> None:
+    P.trace(head)
+    with pytest.warns(TraceWarning, match="name a file for each"):
+        P.trace(head, colors=2)
 
 
 def test_a_drawing_goes_where_it_is_told_or_nowhere(head, tmp_path) -> None:
@@ -141,7 +183,7 @@ def test_a_drawing_goes_where_it_is_told_or_nowhere(head, tmp_path) -> None:
     P.trace(head, svg=tmp_path / "face.svg", crop=(20, 10, 80, 80))
     assert sorted(p.name for p in tmp_path.iterdir()) == ["face.svg", "head.png"]
     P.trace(head, crop=(20, 10, 80, 80))
-    assert (tmp_path / "head.20-10-80-80.trace.svg").exists()
+    assert (tmp_path / "head.png.20-10-80-80.trace.svg").exists()
     with pytest.warns(TraceWarning, match="could not be written"):
         assert P.trace(head, svg=tmp_path / "none" / "face.svg", height=6).select(".cream")
 

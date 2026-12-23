@@ -99,7 +99,7 @@ scene.play(P.Create(rim), P.FadeIn(face), P.Transform(shield, face))
 ### A painted figure, taken apart
 
 ```python
-head = P.trace("art/head.png", height=4)                    # writes art/head.trace.svg beside it
+head = P.trace("art/head.png", height=4)                    # writes art/head.png.trace.svg beside it
 brow = head.select(inside=P.Ellipse(width=1.5, height=.5).move_to((.3, 1.1, 0)))
 scene.play(brow.animate.shift(.1*P.UP), head.select(".cream").animate.set_fill("#d8e2f0"))
 poses = [P.trace("art/heads.png", crop=(x, 0, 300, 864), height=4) for x in range(0, 1500, 300)]

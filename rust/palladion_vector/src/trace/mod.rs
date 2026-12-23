@@ -493,10 +493,10 @@ fn painted(map: &Map, area: usize, ids: &Grid<u32>, rank: &[u32], margin: f64) -
         let covered: Vec<bool> = way.iter().map(beyond).collect();
         if covered.iter().all(|&c| c) {
             let whole = outline(map, way);
-            if whole.area() * outer < 0.0 {
+            if whole.area() * outer < 0.0 && map.holds_only(way, area, over) {
                 continue;
             }
-            // Small things all around it: it runs on beneath them.
+            // It runs on beneath small things all around it, and beneath a ring in it, not to what shows through that.
             let run = pushed(&whole, true, under, margin);
             out.extend(run);
             continue;

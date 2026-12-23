@@ -210,8 +210,12 @@ pub fn areas(labels: &mut Grid<u32>, color: impl Fn(u32) -> Lab, least: usize) -
         for y in 0..h {
             for x in 0..w {
                 let a = ids.px(x, y);
-                touch(a, if x + 1 < w { ids.px(x + 1, y) } else { GROUND });
-                touch(a, if y + 1 < h { ids.px(x, y + 1) } else { GROUND });
+                if x + 1 < w {
+                    touch(a, ids.px(x + 1, y));
+                }
+                if y + 1 < h {
+                    touch(a, ids.px(x, y + 1));
+                }
             }
         }
         let mut to: Vec<Option<(f32, u32)>> = vec![None; all.len()];
