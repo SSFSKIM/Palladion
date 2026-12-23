@@ -206,6 +206,19 @@ def score(record, size):
     return out
 
 
+def settle(record, size, passes):
+    """Where two passes over a shot are more than a tenth apart it is read twice more, and stands with the second quickest of the four.
+    `passes` is every other reading of that size on the same host and tree; the record keeps the seconds of each."""
+    for name in record["shots"]:
+        rows = sorted((r["sizes"][size][name] for r in passes+[record] if len(r["sizes"][size].get(name, {}).get("masters", ())) == 2), key=five_minutes)
+        if rows:
+            found = [round(five_minutes(r), 1) for r in rows]
+            if max(found[0], found[-1]) > 1.1*min(found[0], found[-1]):
+                require(len(found) == 4, f"{name}: {found} don't agree")
+                record["sizes"][size][name] = rows[1]
+            record.setdefault("passes", {})[name] = found
+
+
 def pack(which, directories):
     """Readings of the same tree and host, a size each, as the set's record: reading.json and pictures.json."""
     found = [json.loads((d/"reading.json").read_text()) for d in directories]
@@ -213,6 +226,7 @@ def pack(which, directories):
     record = dict(found[0], sizes={size: rows for r in found for size, rows in r["sizes"].items()})
     record["commits"] = {size: r["commit"] for r in found for size in r["sizes"]}
     del record["commit"]
+    settle(record, WHOLE[0], [json.loads(p.read_text()) for d in directories for p in sorted(d.glob("again-*.json"))])
     (SETS/which/"reading.json").write_text(json.dumps(record, indent=1) + "\n")
     seen = [json.loads(p.read_text()) for d in directories for p in sorted(d.glob("pictures-*.json"))]
     if seen:

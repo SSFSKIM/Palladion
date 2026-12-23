@@ -55,3 +55,48 @@ def test_a_shots_script_is_told_from_its_renderer_and_a_missing_video_from_a_slo
     record = dict(shots=dict(a=dict(family="science"), b=dict(family="science")), sizes={"1920x1080": dict(a=made, b=dict(failed="no video")), "3840x2160": dict(a=made, b={})})
     assert unseen.table(record)[-2:] == ["| `a` | 30 | 50% | 30.0 | 30.0 | 10.0 | 3.5 | 8.0 | 1.5 |", "| `b` | – | – | – | – | – | – | – | – |"]
     assert unseen.held(record, "science") == pytest.approx(30*13900/9000)
+
+
+def test_a_shot_whose_passes_disagree_stands_with_the_second_quickest_of_four():
+    reading = lambda **s: dict(shots=dict.fromkeys("ab"), sizes=dict(x={n: dict(masters=[dict(seconds=v, frames=18000)]*2) for n, v in s.items()}))
+    record = reading(a=10., b=20.)
+    unseen.settle(record, "x", [reading(a=10.9, b=15.), reading(b=15.5), reading(b=14.)])
+    assert record["passes"] == dict(a=[10., 10.9], b=[14., 15., 15.5, 20.])
+    assert [unseen.five_minutes(record["sizes"]["x"][n]) for n in "ab"] == [10., 15.]
+    with pytest.raises(ValueError, match="don't agree"):
+        unseen.settle(reading(a=10.), "x", [reading(a=12.)])
+
+
+def test_the_first_sets_page_says_what_its_record_holds():
+    record, seen = (json.loads((unseen.SETS/"1"/f).read_text()) for f in ("reading.json", "pictures.json"))
+    raw = unseen.SETS.with_name("unseen-1.md").read_text()
+    page = " ".join(raw.split())
+    for table in (unseen.families(record), unseen.table(record), unseen.compared(record, seen)):
+        assert "\n".join(table) in raw
+    small, large = (unseen.score(record, s) for s in ("1920x1080", "3840x2160"))
+    said = [f"{small[f]['seconds']:.0f}" for f in unseen.AIMS]
+    assert "mathematics take {} s where 6 is the aim, of science {} for 10, of 3D {} for 60 to 90".format(*said) in page and f"illustrated film {said[3]} for 30" in page
+    assert small["mathematics"]["missing"] == large["mathematics"]["missing"] == ["ivt"] and not any(small[f]["missing"] for f in list(unseen.AIMS)[1:])
+    maths = small["mathematics"]["distinct"]
+    assert f"{maths:.0%} of the mathematics' frames are different pictures, {10500/18000:.0%} of the library's" in page
+    assert f"would take {unseen.held(record, 'mathematics'):.1f} s and the science {unseen.held(record, 'science'):.0f}" in page
+    rows, wide = record["sizes"]["1920x1080"], record["sizes"]["3840x2160"]
+    each = {n: unseen.five_minutes(r)/18*r["masters"][0]["frames"]/r["masters"][0]["rendered"] for n, r in rows.items() if "masters" in r}
+    library = 10.3/13.9
+    assert each["rotation"] < 1.05*library and [round(each[n]/library) for n in ("orbits", "kirchhoff")] == [2, 12] and round(each["cats"]) == 25
+    times = lambda r: unseen.five_minutes(r)/300
+    assert [n for n, r in rows.items() if "masters" in r and times(r) > 1] == ["cats"] and (round(times(rows["cats"]), 1), round(times(wide["cats"]), 1)) == (1.5, 6.3)
+    port = lambda r: round(r["container_port"]["masters"][0]["seconds"])
+    assert f"{port(wide)} s a video against {port(rows)}" in page
+    script = lambda r: r["wall_s"] - r["plan_s"] - r["draw_s"] - r["join_s"]
+    slow = {n: script(r["nothing"]) for n, r in rows.items() if "nothing" in r and script(r["nothing"]) > 5}
+    assert set(slow) == {"forces", "saddle", "reading_room", "container_port"} and f"wait {min(slow.values()):.0f} to {max(slow.values()):.0f} s" in page
+    changed = [r["changed"]["kept"] for r in rows.values() if "changed" in r]
+    assert (len(changed), changed.count(0)) == (12, 6) and rows["cats"]["changed"]["kept"] == rows["cats"]["masters"][0]["frames"]
+    assert record["passes"]["kirchhoff"] == [151.9, 152.4, 156.2, 209.9] and [round(v) for v in record["passes"]["reading_room"]] == [183, 183, 188, 255]
+    assert all(p[-1] <= 1.1*p[0] for n, p in record["passes"].items() if n not in ("kirchhoff", "reading_room"))
+    flat = [r["passes"] for s in seen for r in s["rows"] if "passes" in r]
+    assert len(flat) == 60 and all(p["coverage2d"]["mse"] < p["tier0"]["mse"] for p in flat) and round(max(p["coverage2d"]["worst"] for p in flat)) == 21
+    assert sum(all("refused" in r for r in s["rows"]) and bool(s["rows"]) for s in seen) == 7
+    q = unseen.accuracy(record, seen, "1920x1080")
+    assert [round(q[f]["coverage2d"]["luma"]-q[f]["eight_bits"]["luma"], 1) for f in ("mathematics", "science")] == [2.3, .7]

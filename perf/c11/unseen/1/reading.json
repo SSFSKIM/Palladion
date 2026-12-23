@@ -240,16 +240,16 @@
    },
    "kirchhoff": {
     "nothing": {
-     "wall_s": 57.82726394801284,
-     "plan_s": 0.373187,
-     "draw_s": 55.798213,
-     "join_s": 0.0535665,
+     "wall_s": 44.25906911600032,
+     "plan_s": 0.422285,
+     "draw_s": 42.205315,
+     "join_s": 0.0552637,
      "rendered": 3391,
      "kept": 0
     },
     "masters": [
      {
-      "seconds": 40.392,
+      "seconds": 29.297,
       "fps": 60.0,
       "frames": 3477,
       "rendered": 3391,
@@ -257,7 +257,7 @@
       "loop_refused": null
      },
      {
-      "seconds": 40.697,
+      "seconds": 29.562,
       "fps": 60.0,
       "frames": 3477,
       "rendered": 3391,
@@ -266,7 +266,7 @@
      }
     ],
     "eight_bits": {
-     "seconds": 39.99,
+     "seconds": 29.933,
      "fps": 60.0,
      "frames": 3477,
      "rendered": 3391,
@@ -274,10 +274,10 @@
      "loop_refused": null
     },
     "changed": {
-     "wall_s": 17.92828940099571,
-     "plan_s": 0.382494,
-     "draw_s": 15.970106,
-     "join_s": 0.0603794,
+     "wall_s": 17.232072034006706,
+     "plan_s": 0.397883,
+     "draw_s": 15.242716999999999,
+     "join_s": 0.0653507,
      "rendered": 1208,
      "kept": 2269
     }
@@ -460,16 +460,16 @@
    },
    "reading_room": {
     "nothing": {
-     "wall_s": 54.14307622300112,
-     "plan_s": 0.746639,
-     "draw_s": 36.297961,
-     "join_s": 0.122277,
+     "wall_s": 63.75805552399834,
+     "plan_s": 0.753821,
+     "draw_s": 45.865179,
+     "join_s": 0.124709,
      "rendered": 3360,
      "kept": 0
     },
     "masters": [
      {
-      "seconds": 35.18,
+      "seconds": 34.022,
       "fps": 60.0,
       "frames": 3360,
       "rendered": 3360,
@@ -477,7 +477,7 @@
       "loop_refused": null
      },
      {
-      "seconds": 35.006,
+      "seconds": 34.169,
       "fps": 60.0,
       "frames": 3360,
       "rendered": 3360,
@@ -486,7 +486,7 @@
      }
     ],
     "eight_bits": {
-     "seconds": 34.906,
+     "seconds": 34.061,
      "fps": 60.0,
      "frames": 3360,
      "rendered": 3360,
@@ -494,10 +494,10 @@
      "loop_refused": null
     },
     "changed": {
-     "wall_s": 52.997328199999174,
-     "plan_s": 1.2223,
-     "draw_s": 30.266099999999998,
-     "join_s": 0.145937,
+     "wall_s": 51.86617476301035,
+     "plan_s": 1.19997,
+     "draw_s": 29.44693,
+     "join_s": 0.149704,
      "rendered": 2880,
      "kept": 480
     }
@@ -936,5 +936,59 @@
  "commits": {
   "1920x1080": "53e7be9fa045e4fe212e4153cd2e8a753b459d56",
   "3840x2160": "53e7be9fa045e4fe212e4153cd2e8a753b459d56"
+ },
+ "passes": {
+  "accumulation": [
+   12.7,
+   12.7
+  ],
+  "fourier": [
+   21.2,
+   21.5
+  ],
+  "vector_spaces": [
+   8.9,
+   9.1
+  ],
+  "orbits": [
+   30.8,
+   31.3
+  ],
+  "kirchhoff": [
+   151.9,
+   152.4,
+   156.2,
+   209.9
+  ],
+  "forces": [
+   43.0,
+   45.5
+  ],
+  "rotation": [
+   10.1,
+   11.0
+  ],
+  "saddle": [
+   75.4,
+   78.8
+  ],
+  "hub_gear": [
+   67.2,
+   68.6
+  ],
+  "reading_room": [
+   182.6,
+   182.7,
+   188.0,
+   255.0
+  ],
+  "container_port": [
+   264.6,
+   283.2
+  ],
+  "cats": [
+   457.1,
+   457.9
+  ]
  }
 }
