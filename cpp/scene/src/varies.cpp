@@ -32,11 +32,15 @@ using P = S::PropertyId;
 constexpr unsigned kShowsBit = 63;  // Scratch::properties
 static_assert(eval::kPropertyCount <= kShowsBit, "Scratch::properties holds a property per bit, and one more");
 
-bool any_of(std::uint64_t bits, std::span<const P> ids) {
-  for (P p : ids)
-    if (bits >> std::uint32_t(p) & 1u) return true;
-  return false;
+constexpr std::uint64_t bit_of(P p) { return std::uint64_t(1) << std::uint32_t(p); }
+constexpr std::uint64_t bits_of(std::span<const P> ids) {
+  std::uint64_t out = 0;
+  for (P p : ids) out |= bit_of(p);
+  return out;
 }
+constexpr std::uint64_t kTransformBits = bits_of(kTransformProps) | bit_of(P::Choice);
+constexpr std::uint64_t kPaintBits = bits_of(kPaintProps), kGeometryBits = bits_of(kGeometryProps);
+constexpr std::uint64_t kFadeBits = bit_of(P::Visible) | bit_of(P::Opacity);
 
 /// validate's binding times over the graph, a read a leaf: what has a Time leaf of its own.
 struct OwnTime {
@@ -62,7 +66,7 @@ struct OwnTime {
 }  // namespace
 
 Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int64_t unknown_read)
-    : e_(e), frame_period_(e.grid.frame_start(1)), every_step_(every_step) {
+    : e_(e), frame_period_(e.grid.frame_start(1)), every_step_(every_step), ordered_(!e.ordered.empty()) {
   if (carry && carry->on() && !every_step) {
     under_ = carry->under;
     read_node_ = carry->read_node;
@@ -465,7 +469,7 @@ bool Varies::step_varies(std::uint32_t slot, Span span, Scratch& sc, bool forced
       if (out) props |= std::uint64_t(1) << std::uint32_t(step.property);
       break;
     case Kind::Transform:
-      out = out || any_of(props, kTransformProps) || (props >> std::uint32_t(P::Choice) & 1u);
+      out = out || (props & kTransformBits);
       if (!C || !under_[i]) {
         out = out || (up >= 0 && sc.transform[std::size_t(up)]);
         sc.transform[at] = out;
@@ -483,23 +487,26 @@ bool Varies::step_varies(std::uint32_t slot, Span span, Scratch& sc, bool forced
     case Kind::Paint: {
       // Its reads, and where it may be ordered by others, whether their parents show (static_path.cpp): a parent that
       // fades leaves it as it is.
-      const auto varies_at = [&](std::uint32_t n, unsigned bit) {
-        return node_slot_[n] >= 0 && (sc.properties[std::size_t(node_slot_[n])] >> bit & 1u);
-      };
-      const bool own = out || (p.ordered && eval::place_follows(
-                                                e_.nodes, *p.ordered,
-                                                [&](std::uint32_t n) { return varies_at(n, unsigned(P::Order)); },
-                                                [&](std::uint32_t n) { return varies_at(n, kShowsBit); }));
-      if (!e_.ordered.empty() && (own || (props >> std::uint32_t(P::Visible) & 1u) ||
-                                  (p.parent >= 0 && varies_at(std::uint32_t(p.parent), kShowsBit))))
-        props |= std::uint64_t(1) << kShowsBit;
-      out = own || any_of(props, kPaintProps);
+      bool own = out;
+      if (ordered_) {
+        const auto varies_at = [&](std::uint32_t n, unsigned bit) {
+          return node_slot_[n] >= 0 && (sc.properties[std::size_t(node_slot_[n])] >> bit & 1u);
+        };
+        own = own || (p.ordered && eval::place_follows(
+                                       e_.nodes, *p.ordered,
+                                       [&](std::uint32_t n) { return varies_at(n, unsigned(P::Order)); },
+                                       [&](std::uint32_t n) { return varies_at(n, kShowsBit); }));
+        if (own || (props & bit_of(P::Visible)) ||
+            (p.parent >= 0 && varies_at(std::uint32_t(p.parent), kShowsBit)))
+          props |= std::uint64_t(1) << kShowsBit;
+      }
+      out = own || (props & kPaintBits);
       if (!C || !under_[i]) {
         out = out || (up >= 0 && sc.paint[std::size_t(up)]);
         sc.paint[at] = out;
         // The Visible and Opacity part, which a node under the group inherits as a real change.
         if (C)
-          sc.paint_vo[at] = own || any_of(props, std::span<const P>(kPaintProps, 2)) ||
+          sc.paint_vo[at] = own || (props & kFadeBits) ||
                             (up >= 0 && sc.paint_vo[std::size_t(up)]);
         break;
       }
@@ -516,12 +523,12 @@ bool Varies::step_varies(std::uint32_t slot, Span span, Scratch& sc, bool forced
     case Kind::Geometry:
       out = out ||
             ((sc.transform[at] || (C && sc.transform_carried[at])) && p.curve) ||
-            any_of(props, kGeometryProps);
+            (props & kGeometryBits);
       sc.geometry[at] = out;
       break;
     case Kind::Gradient:
       out = out || eval::gradient_follows(p, sc.geometry[at], [&](std::uint32_t node, std::span<const P> ids) {
-              return node_slot_[node] >= 0 && any_of(sc.properties[std::size_t(node_slot_[node])], ids);
+              return node_slot_[node] >= 0 && (sc.properties[std::size_t(node_slot_[node])] & bits_of(ids));
             });
       break;
   }

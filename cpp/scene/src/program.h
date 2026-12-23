@@ -228,6 +228,7 @@ class Varies {
   const EvalImpl& e_;
   std::int64_t frame_period_ = 0;  // F: the evaluator's sample period for a step clip (frame_start(1))
   bool every_step_ = false;
+  bool ordered_ = false;  // some node may be ordered by others
   // D19 (empty when off): per node, under the group, and a read node.
   std::vector<char> under_, read_node_;
   bool carried_ = false;  // a bit of under_ set: D19's analysis per step
