@@ -179,8 +179,9 @@ struct Reader {
     ASSERT_NO_FATAL_FAILURE(preset_of(d, *reg, {.width = ask.width, .height = ask.height, .steps = U(scene::scene3_steps(*desc)), .dispatch_ns = ask.dispatch_ns}, {}, f.preset, &settings));
     GraphBuilder b(*reg);
     std::vector<Input> formulas, shares;
-    for (const auto& draw : desc->scene3->draws)
+    desc->scene3->each_draw([&](U, const scene::Draw3& draw) {
       if (draw.kind == scene::Draw3::Kind::Kernel) formulas.push_back(Input::of(b.add(kExprSurface, expr_surface_params(draw.kernel))));
+    });
     Params view{Value::of(desc->view->hash), Value::of(desc->scene3->hash), Value::u32(ask.step)};
     const U across = ask.width + 2 * ask.margin, down = ask.height + 2 * ask.margin;
     Params wide = view;

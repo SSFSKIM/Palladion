@@ -135,12 +135,15 @@ std::vector<SurfaceKey> surfaces_of(std::span<const std::shared_ptr<const scene:
   std::set<SurfaceKey> seen;
   for (const auto& d : frames) {
     if (!d || !d->scene3) continue;
-    for (const scene::Draw3& draw : d->scene3->draws) {
-      if (draw.kind != scene::Draw3::Kind::Kernel) continue;
-      const scene::Kernel& k = draw.kernel;
-      if (std::uint64_t(k.u_samples) * k.v_samples == 0) continue;
-      SurfaceKey key{k.kernel, k.outputs};
-      if (seen.insert(key).second) out.push_back(std::move(key));
+    for (const auto& placed : d->scene3->runs) {
+      if (!placed.run->formula) continue;
+      for (const scene::Draw3& draw : placed.run->draws) {
+        if (draw.kind != scene::Draw3::Kind::Kernel) continue;
+        const scene::Kernel& k = draw.kernel;
+        if (std::uint64_t(k.u_samples) * k.v_samples == 0) continue;
+        SurfaceKey key{k.kernel, k.outputs};
+        if (seen.insert(key).second) out.push_back(std::move(key));
+      }
     }
   }
   return out;

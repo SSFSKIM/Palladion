@@ -17,7 +17,10 @@
 // 4. Closed under what a step reads (its live reads, the read graph's waits, and what varies.cpp's step_varies follows:
 //    a node's own properties, its parent's transform or paint, its own transform for its geometry), so a step needed at a
 //    frame finds everything it reads up to date there.
-// 5. Epochs: maximal runs of frames needing the same steps, consecutive epochs never equal.
+// 5. When each part of the 3D objects can change (Parts3, D21): the changes of every step that its objects' records are
+//    computed from, by the same following. Where those are too many to be worth it, or presence is off, the part is one
+//    that every frame writes.
+// 6. Epochs: maximal runs of frames needing the same steps, consecutive epochs never equal.
 //
 // Where a step's reads cannot be followed (a read N1 has no rule for, one of a step not yet reached), presence is off:
 // every step is needed at every frame, as before it.
@@ -110,9 +113,20 @@ bool constant_tween(const eval::ClipEval& c, const eval::TrackEval& tr) {
 
 }  // namespace
 
-void Varies::index_presence(const EvaluatedScene& resident) {
+void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
   one_epoch();
-  auto off = [&](std::string why) { presence_off_ = std::move(why); };
+  if (parts)
+    for (Parts3::Part& p : parts->parts) p.always = every_step_;
+  // Until they are known below: a part with a node that varies.
+  const auto unknown = [&] {
+    if (parts)
+      for (Parts3::Part& p : parts->parts)
+        for (std::uint32_t x = p.begin; x < p.end; ++x) p.always |= node_varies(parts->nodes[x]);
+  };
+  auto off = [&](std::string why) {
+    presence_off_ = std::move(why);
+    unknown();
+  };
   if (every_step_) return off("every step varies (OpenOptions::every_step_varies)");
   if (ever_.empty()) return off("nothing varies");
   for (std::uint32_t s : ever_)
@@ -533,19 +547,68 @@ void Varies::index_presence(const EvaluatedScene& resident) {
 
   // Each step's own changes (runs), and whether it varies at every instant by itself.
   std::vector<char> always(ever_.size(), 0);
+  std::vector<std::uint32_t> tagged_at;  // per slot its first in tagged_, before they are sorted
   {
     std::vector<Change> buf;
     std::vector<std::uint32_t> seen;
     for (std::uint32_t j = 0; j < ever_.size(); ++j) {
       buf.clear();
       always[j] = own_changes(j, buf, seen);
+      tagged_at.push_back(std::uint32_t(tagged_.size()));
       if (!always[j])
         for (const Change& c : buf) tagged_.push_back({c.first, c.last, j});
     }
-    std::sort(tagged_.begin(), tagged_.end(), [](const Tagged& a, const Tagged& b) { return a.first < b.first; });
+    tagged_at.push_back(std::uint32_t(tagged_.size()));
   }
 
-  // 5. Epochs, by a sweep over the frames where a step's need begins or ends.
+  // 5. The parts' changes.
+  if (parts) {
+    std::vector<std::int32_t> part_of(count, -1);
+    for (std::size_t x = 0; x < parts->parts.size(); ++x)
+      for (std::uint32_t k = parts->parts[x].begin; k < parts->parts[x].end; ++k) part_of[parts->nodes[k]] = std::int32_t(x);
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> start;  // a part, and an item of one of its objects
+    for (std::uint32_t j = 0; j < slots; ++j)
+      if (const std::int32_t x = part_of[e_.order[ever_[j]].node]; x >= 0)
+        start.emplace_back(std::uint32_t(x), opacity_of[j] >= 0 ? std::uint32_t(opacity_of[j]) : j);
+    std::sort(start.begin(), start.end());
+    // Following is seldom more than a few items an object. Past these, a table shared by all has its readers walk it whole.
+    std::size_t visits = 64 * std::size_t(items) + (std::size_t(1) << 20);
+    constexpr std::size_t kMostChanges = std::size_t(1) << 22;
+    std::vector<std::uint32_t> seen(items, 0), stack;
+    std::vector<Parts3::Change> found;
+    for (std::size_t s = 0; s < start.size();) {
+      const std::uint32_t x = start[s].first;
+      Parts3::Part& part = parts->parts[x];
+      const auto visit = [&](std::uint32_t item) {
+        if (seen[item] == x + 1) return;
+        seen[item] = x + 1;
+        stack.push_back(item);
+      };
+      for (; s < start.size() && start[s].first == x; ++s) visit(start[s].second);
+      found.clear();
+      while (!stack.empty() && !part.always) {
+        const std::uint32_t item = stack.back(), slot = slot_at[item];
+        stack.pop_back();
+        part.always = always[slot] || visits == 0 || found.size() + parts->changes.size() > kMostChanges;
+        visits -= visits > 0;
+        for (std::uint32_t t = tagged_at[slot]; t < tagged_at[slot + 1]; ++t) found.push_back({tagged_[t].first, tagged_[t].last});
+        reads(item, visit);
+      }
+      stack.clear();
+      if (part.always) continue;
+      std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+      part.first = std::uint32_t(parts->changes.size());
+      for (const Parts3::Change& c : found)
+        if (parts->changes.size() > part.first && c.first <= parts->changes.back().last)
+          parts->changes.back().last = std::max(parts->changes.back().last, c.last);
+        else
+          parts->changes.push_back(c);
+      part.last = std::uint32_t(parts->changes.size());
+    }
+  }
+  std::sort(tagged_.begin(), tagged_.end(), [](const Tagged& a, const Tagged& b) { return a.first < b.first; });
+
+  // 6. Epochs, by a sweep over the frames where a step's need begins or ends.
   struct Event {
     std::int64_t frame;
     std::uint32_t slot;
@@ -627,6 +690,38 @@ void Varies::index_presence(const EvaluatedScene& resident) {
   epoch_always_ = std::move(epoch_always);
   presence_ = true;
   presence_off_.clear();
+}
+
+void Parts3::part(std::span<const char> varies) {
+  parts.clear();
+  std::uint32_t open = 0;  // the first object of the part being gathered
+  const auto close = [&](std::uint32_t end) {
+    if (open < end) parts.push_back({open, end});
+    open = end;
+  };
+  for (std::uint32_t x = 0; x < nodes.size();) {
+    std::uint32_t still = x;
+    while (still < nodes.size() && !varies[nodes[still]]) ++still;
+    if (still - x >= kShortest) {
+      close(x);
+      close(x = still);
+      continue;
+    }
+    if (++x - open == kMost) close(x);
+  }
+  close(std::uint32_t(nodes.size()));
+}
+
+bool Parts3::holds(std::uint32_t x, std::int64_t t0, std::int64_t t1, std::int64_t& from, std::int64_t& to) const {
+  const Part& p = parts[x];
+  if (p.always) return false;
+  // The first change that is not over at t0.
+  const auto begin = changes.begin() + p.first, end = changes.begin() + p.last;
+  const auto next = std::partition_point(begin, end, [&](const Change& c) { return c.last <= t0; });
+  if (next != end && next->first <= t1) return false;
+  from = next == begin ? kMin : std::prev(next)->last;
+  to = next == end ? kMax : next->first;
+  return true;
 }
 
 std::vector<std::uint64_t> Varies::labels() const {

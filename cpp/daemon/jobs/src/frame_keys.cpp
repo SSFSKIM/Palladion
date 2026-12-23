@@ -82,7 +82,7 @@ std::shared_ptr<const scene::OpenedScene> opened_scene(const PackageFile& file) 
 }
 
 Shown shown_by(const scene::FrameDescription& d) {
-  return {scene::sections_digest(d), !d.scene3->draws.empty() || !d.scene3->cards.empty()};
+  return {scene::sections_digest(d), !d.scene3->runs.empty() || !d.scene3->cards.empty()};
 }
 
 // Shared out among threads in blocks, since a shot's frames cost many times another's; a worker describes a frame by what

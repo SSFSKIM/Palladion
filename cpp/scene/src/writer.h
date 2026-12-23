@@ -218,6 +218,7 @@ struct FrameContext {
   std::int64_t frame = 0;          // for a defect's message
   std::uint32_t steps = 0;
   Resident* resident = nullptr;    // the generation the frame reads (run()'s pin holds it)
+  std::span<Stretch3> held3;       // D21: per part of the 3D objects, the worker's last run that frames share; empty: none
   const Scene* resident_view = nullptr;  // the worker's ResidentView: how the writer reads the resident scene
   std::span<Kept* const> kept;     // per shutter step of the frame (one when the frame holds)
   std::span<KeptPicture> pictures;  // by picture_slot; empty: none kept
@@ -422,11 +423,18 @@ class Writer {
   template <class T>
   const T& realize(Slot<T>& slot, std::unique_ptr<T> made, std::uint64_t draws, std::uint64_t paths);
 
-  /// Tier 1 at the frame's instant (the first step's scene): its draws and cards, their
-  /// transforms per step to come (sections_at), as is the light; tier1() seals them once every step is taken.
+  /// Tier 1 at the frame's instant (the first step's scene): the runs it shares with other frames, its own runs' draws
+  /// and its cards, the transforms of those per step to come (sections_at), as is the light; tier1() makes its runs
+  /// and seals the cards once every step is taken.
   void tier1_first();
   std::shared_ptr<const Scene3> tier1();
   std::optional<Draw3> draw3d(std::uint32_t i);
+  /// Part x of the 3D objects as frames share it, where nothing of it changes over this one's instants (D21); null
+  /// where the frame writes it.
+  const Stretch3* shared_run3(std::uint32_t x);
+  Pose pose(const Scene& sc, std::uint32_t i) const;
+  /// The kernel's parameters of node i at scene `sc`, appended to `out`.
+  void kernel_slice(const Scene& sc, std::uint32_t i, std::vector<float>& out) const;
   std::shared_ptr<const StopList> kept_list(std::shared_ptr<const StopList> list);
   std::optional<Card> card(std::uint32_t root);
   std::shared_ptr<const View> view(const Scene3& scene3) const;
@@ -499,20 +507,25 @@ class Writer {
   std::vector<std::shared_ptr<const OverlayStep>> steps_;
   std::size_t overlay_first_ = 0;  // unresolved_ before the overlay's first step
   bool overlay_held_ = false;      // a resident overlay with no header: one step
-  std::shared_ptr<Scene3> scene3_;
-  struct Placed3 {  // a Tier-1 draw's or card's transform per step
-    std::uint32_t node = 0;
-    bool card = false;
-    std::size_t index = 0;  // in scene3_'s draws or cards
-    std::vector<Mat4> per_step;
+  std::shared_ptr<Scene3> scene3_;  // null while nothing 3D shows
+  struct Run {                      // the frame's runs in order: one it shares, or its own, whose draws are
+    std::shared_ptr<const Run3> shared;
+    BlockArray<Draw3> draws;
+    BlockArray<Hash> leaves;
   };
-  std::vector<Placed3> placed3_;
-  struct Kernel3 {  // a kernel draw's parameters per step
-    std::uint32_t node = 0;
-    std::size_t draw = 0;
-    std::vector<std::vector<float>> slices;
+  std::vector<Run> runs3_;
+  std::vector<std::uint32_t> own3_;  // the nodes of the frame's own draws, run after run
+  std::vector<Pose> poses3_;         // and their poses, step after step, each in that order
+  struct Kernel3 {  // the parameters of an own draw that is a kernel, step after step
+    std::uint32_t node = 0, run = 0, draw = 0;
+    std::vector<float> params;
   };
   std::vector<Kernel3> kernels3_;
+  struct Placed {  // a card's transform per step
+    std::uint32_t node = 0;
+    std::vector<Mat4> per_step;
+  };
+  std::vector<Placed> cards3_;  // parallel to scene3_'s cards
   std::vector<CameraStep> camera_steps_;
   float exposure_ = 0;
   std::optional<eval::LightSteps> light_;  // a frame with a 3D draw or card: its light, step by step
