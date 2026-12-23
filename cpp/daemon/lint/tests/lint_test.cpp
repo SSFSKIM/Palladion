@@ -344,6 +344,25 @@ TEST(Lint, AStrikeOutABackingAndAFrameAreMeant) {
   }
 }
 
+TEST(Lint, ATextsOwnBackingIsNoLetterOfIt) {
+  for (const double opacity : {1.0, 0.75, 0.4}) {
+    et::Package p;
+    line(p, -3, 0.35, 3, 0.35);  // clear of the letters, behind the backing's upper part
+    line(p, -3, 0, 3, 0);
+    const std::uint32_t t = p.group();
+    p.pkg->composition->nodes[t]->type_name = "Text";
+    const std::uint32_t backing = p.path(t, box(2.4, 0.9));
+    p.pkg->composition->nodes[backing]->type_name = "BackgroundRectangle";
+    paint(p, backing, opacity, 0);
+    for (int k = 0; k < 4; ++k) {
+      const std::uint32_t g = p.path(t, box(0.3, 0.4));
+      p.base(g, P::Translation, constant({0.5 * (k - 1.5), 0, 0}));
+      paint(p, g, 1, 0);
+    }
+    EXPECT_EQ(codes(held(p)), opacity > 0.5 ? "" : "TEXT_STRUCK") << opacity;
+  }
+}
+
 TEST(Lint, ARingOrAThickLineOnSomeLettersIsNoStrikeOut) {
   et::Package ring;  // round one letter and through the next
   text(ring, 0, 0);
@@ -394,8 +413,8 @@ TEST(Lint, AnAxisAndItsOwnNumeralsAndAPlanesGridAreMeant) {
   const std::uint32_t axis = p.path(axes, et::path_data({V::MoveTo, V::LineTo}, {-9, 0, 9, 0}));
   p.pkg->composition->nodes[axis]->type_name = "NumberLine";
   paint(p, axis, 0, 1);
-  text(p, 0, 0, 1, axes);
-  text(p, 7.1, 0, 1, axes);  // its last numeral, half past the edge
+  text(p, 0, 0, 1, axis);
+  text(p, 7.1, 0, 1, axis);  // its last numeral, half past the edge
   EXPECT_EQ(codes(held(p)), "");
   text(p, -3, 0);  // a caption set on the axis is not
   EXPECT_EQ(codes(held(p)), "TEXT_STRUCK");
@@ -430,6 +449,32 @@ TEST(Lint, ANumeralPastTheEdgeIsMeantOnlyWhereItsAxisGoesOn) {
     text(p, 7.0, -0.5, 1, axis);
     EXPECT_EQ(codes(held(p)), end < 7.1 ? "TEXT_PAST_FRAME" : "");
   }
+}
+
+TEST(Lint, AnAxissNamePastTheEdgeIsNoNumeral) {
+  et::Package p;
+  const std::uint32_t axes = p.group();
+  p.pkg->composition->nodes[axes]->type_name = "Axes";
+  const std::uint32_t axis = p.path(axes, et::path_data({V::MoveTo, V::LineTo}, {-7.2, 0, 7.2, 0}));
+  p.pkg->composition->nodes[axis]->type_name = "NumberLine";
+  paint(p, axis, 0, 1);
+  text(p, 7.0, 0.5, 1, axes);
+  EXPECT_EQ(codes(held(p)), "TEXT_PAST_FRAME");
+}
+
+TEST(Lint, ALabelThatDipsPastTheEdgeAndComesBackIsCut) {
+  // From inside to `far`, and back or gone; the ink is 1.8 wide and the frame ends at 7.11.
+  auto dips = [](double far, bool back) {
+    et::Package p;
+    const std::uint32_t t = text(p, 5, 0), out = p.frames(30), home = p.frames(30), after = p.frames(60);
+    p.t().root = p.seq({p.frames(30), out, home, after});
+    p.tween(t, P::Translation, out, constant({5, 0, 0}), constant({far, 0, 0}));
+    p.tween(t, P::Translation, home, constant({far, 0, 0}), constant({back ? 5.0 : 2 * far - 5, 0, 0}));
+    return codes(lint_of(p));
+  };
+  EXPECT_EQ(dips(7, true), "TEXT_PAST_FRAME");
+  EXPECT_EQ(dips(7, false), "");
+  EXPECT_EQ(dips(6.2, true), "");
 }
 
 TEST(Lint, ALettersStrokeCountsAtTheEdge) {

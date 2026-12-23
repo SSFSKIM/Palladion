@@ -49,6 +49,9 @@ struct Elements {
       if (text[i] < 0 && (x.kind_type() == S::NodeKind::Text || x.kind_type() == S::NodeKind::Equation ||
                           one_of(type, {"DecimalNumber", "Integer", "Variable", "Paragraph", "MathTex", "Tex", "Text"})))
         text[i] = std::int32_t(i);
+      // A box a text was given is a shape: letters are not struck where it is, but hidden from what is behind.
+      if (text[i] >= 0 && text[i] != std::int32_t(i) && x.kind_type() == S::NodeKind::Path2D && type.ends_with("Rectangle"))
+        text[i] = -1;
       const bool line = one_of(type, {"NumberLine", "UnitInterval"});
       if (axes[i] < 0 && (line || one_of(type, {"Axes", "ThreeDAxes", "NumberPlane", "ComplexPlane", "PolarPlane"})))
         axes[i] = std::int32_t(i);
@@ -77,6 +80,12 @@ struct Elements {
     }
     for (std::uint32_t i = 0; i < n; ++i)  // parents come first
       if (nodes[i]->parent() >= 0 && helper[std::size_t(nodes[i]->parent())] == 2) helper[i] = 2;
+  }
+
+  // Whether a text of an axis is its name and not one of the numerals along it.
+  bool names_axis(std::uint32_t i) const {
+    return axes[i] >= 0 && nodes[i]->parent() >= 0 && one_of(type_of(nodes[i]->parent()), {"Axes", "ThreeDAxes"}) &&
+           !one_of(type_of(std::int32_t(i)), {"DecimalNumber", "Integer"});
   }
 
   std::string_view type_of(std::int32_t i) const {

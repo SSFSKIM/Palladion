@@ -30,8 +30,9 @@ namespace {
 // ---------------------------------------------------------------- thresholds
 
 constexpr double kLasts = 1.0;      // a contact on screen this long in all is one a viewer sees
+constexpr double kDips = 0.3;       // a text that goes past the edge and comes back: this long is seen
 constexpr double kReadable = 0.5;   // below this opacity a text or a line is arriving or leaving
-constexpr double kOpaque = 0.8;     // a fill at least this opaque hides what is under it
+constexpr double kOpaque = 0.75 - 1e-6;  // a fill at least this opaque, a text's backing as Manim makes it, hides what is under it
 constexpr double kMargin = 0.01;    // frame units, a pixel at 1080p: ink that close is cut by the last row
 constexpr double kOverlap = 0.15;   // of the smaller letter's box, on both axes: letters that touch are not this
 constexpr double kDeadAir = 4.0;    // seconds with nothing moving and nothing said: a viewer thinks it stopped
@@ -50,6 +51,7 @@ struct Hit {
 struct Lasting {
   std::int64_t first = std::numeric_limits<std::int64_t>::max(), last = 0;  // frames
   std::size_t samples = 0;
+  bool enough = false;  // to be told of, however short
   Hit hit{0, 0, -1e9, Hit::Edge};  // who met whom at the first, how much and how at the worst
 
   void add(const Lasting& o) {
@@ -62,6 +64,10 @@ struct Lasting {
 };
 // One for a finding's code and the two nodes, whichever is on top.
 using Contacts = std::map<std::tuple<std::string_view, std::uint32_t, std::uint32_t>, Lasting>;
+
+// By text, how far past the frame's edge it is at each instant it is readable, without end where it
+// is all outside.
+using Edges = std::map<std::uint32_t, std::vector<std::pair<std::size_t, double>>>;
 
 const char* code_of(Hit::Kind k) {
   return k == Hit::Overlap ? "TEXT_OVERLAP" : k == Hit::Edge ? "TEXT_PAST_FRAME" : "TEXT_STRUCK";
@@ -166,7 +172,7 @@ bool struck_out(double width, bool filled, const Box& box, const Outline& shape,
 
 // The contacts at one instant.
 std::vector<Hit> contacts(const Elements& e, const eval::EvaluatedScene& s, const std::vector<std::uint32_t>& order,
-                          const Box& frame, Ink& ink) {
+                          const Box& frame, Ink& ink, std::size_t instant, Edges& edges) {
   struct Text {
     Outline letters;
     Box box, drawn;      // of the letters, and with their strokes
@@ -225,8 +231,9 @@ std::vector<Hit> contacts(const Elements& e, const eval::EvaluatedScene& s, cons
   std::vector<Hit> hits;
   for (auto a = texts.begin(); a != texts.end(); ++a) {
     const Text& t = a->second;
-    if (!running_off.contains(e.axes[a->first])) {  // an axis's own numerals run off with it
+    if (!running_off.contains(e.axes[a->first]) || e.names_axis(a->first)) {  // an axis's own numerals run off with it
       const double past = past_edge(t.drawn);
+      edges[a->first].emplace_back(instant, t.drawn.meets(frame) ? past : std::numeric_limits<double>::infinity());
       if (past > -kMargin && !unseen(t.drawn.common(frame), t.at, nullptr)) hits.push_back({a->first, a->first, past, Hit::Edge});
     }
     for (auto b = std::next(a); b != texts.end(); ++b) {
@@ -300,6 +307,7 @@ struct Worker {
   Ink ink;
   Seen seen;
   Contacts lasting;
+  Edges edges;
 };
 
 std::string seconds(double v) {
@@ -394,25 +402,45 @@ void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, i
   std::mutex mutex;
   auto worker = [&] {
     const std::lock_guard lock(mutex);
-    return &workers.emplace_back(Ink(evaluator, *c), Seen(e.nodes.size()), Contacts());
+    return &workers.emplace_back(Ink(evaluator, *c), Seen(e.nodes.size()), Contacts(), Edges());
   };
   in_parallel(instants.count(), worker, [&](std::size_t k, Worker* w) {
     const std::int64_t first = instants.frame(k), last = std::min(frames, instants.frame(k + 1)) - 1;
     const eval::EvaluatedScene s = evaluator.evaluate(grid.frame_start(first));
     const std::vector<std::uint32_t> order = paint_order(e.children, e.roots, s);
-    for (const Hit& h : contacts(e, s, order, frame, w->ink))
+    for (const Hit& h : contacts(e, s, order, frame, w->ink, k, w->edges))
       w->lasting[{code_of(h.kind), std::min(h.text, h.other), std::max(h.text, h.other)}].add({first, last, 1, h});
     look(e, s, first, order, frame, w->ink, w->seen);
   });
   Contacts lasting;
+  Edges edges;
   Seen seen(e.nodes.size());
   for (const Worker& w : workers) {
+    for (const auto& [text, at] : w.edges) edges[text].insert(edges[text].end(), at.begin(), at.end());
     for (const auto& [key, l] : w.lasting) lasting[key].add(l);
     seen.add(w.seen);
   }
 
+  // Past the edge for less than that is a text sliding in or out, unless it comes from inside the
+  // frame and does not leave it: a label that follows something too close to the edge.
+  for (auto& [text, at] : edges) {
+    const auto told = lasting.find({code_of(Hit::Edge), text, text});
+    if (told == lasting.end() || told->second.samples >= instants.in(kLasts)) continue;
+    std::sort(at.begin(), at.end());
+    std::size_t dips = 0;
+    for (std::size_t k = 0, end; k < at.size(); k = end) {
+      end = k + 1;
+      if (at[k].second <= 0 || std::isinf(at[k].second)) continue;
+      while (end < at.size() && at[end].second > 0 && !std::isinf(at[end].second) && at[end].first == at[end - 1].first + 1) ++end;
+      const bool from_inside = k > 0 && at[k - 1].first + 1 == at[k].first && at[k - 1].second <= 0;
+      const bool leaves = end < at.size() && at[end - 1].first + 1 == at[end].first && std::isinf(at[end].second);
+      if (from_inside && !leaves) dips += end - k;
+    }
+    if (dips >= instants.in(kDips)) told->second.enough = true;
+  }
+
   for (const auto& [key, l] : lasting) {
-    if (l.samples < instants.in(kLasts)) continue;
+    if (!l.enough && l.samples < instants.in(kLasts)) continue;
     const auto& [text, other, measured, kind] = l.hit;
     const double held = double(l.samples) * instants.seconds;
     const std::string when = " for " + seconds(held) + " (frames " + std::to_string(l.first) + " to " + std::to_string(l.last) + ")";
