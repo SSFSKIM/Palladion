@@ -555,12 +555,15 @@ def main() -> int:
         its, p3, log = daemon("barely")
         run("lint", packages["both"], env=its)
         run("daemon", "stop", env=its)
-        its, p4, log = daemon("none", PALLADION_GPU_ADAPTER="no such device")
-        without = run("lint", packages["both"], env=its).returncode == 0
-        why = first_picture("none", its)
-        without &= why.returncode == 1 and "no device on this host" in why.stderr and p4.poll() is None
-        run("daemon", "stop", env=its)
-        bad = [ends(x) for x in (p, p2, p3, p4, p5)]
+        daemons, without = [p, p2, p3, p5], "not asked"
+        if sys.platform != "darwin":  # where the system names the device, and no variable can take it away
+            its, p4, log = daemon("none", PALLADION_GPU_ADAPTER="no such device")
+            without = run("lint", packages["both"], env=its).returncode == 0
+            why = first_picture("none", its)
+            without &= why.returncode == 1 and "no device on this host" in why.stderr and p4.poll() is None
+            run("daemon", "stop", env=its)
+            daemons.append(p4)
+        bad = [ends(x) for x in daemons]
         hold(fine and ahead == (1, 1) and meanwhile and without and not any(bad),
              f"a new daemon opens the device once, beside its first job: {ahead}, for a picture at once: {meanwhile}, with {made} pipelines for a preview and a master, without a "
              f"device: {without} ({bad})")

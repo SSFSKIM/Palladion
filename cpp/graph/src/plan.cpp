@@ -87,6 +87,7 @@ const char* pass_kind_name(gpu::PassKind k) {
     case gpu::PassKind::Native: return "native";
     case gpu::PassKind::HandOff: return "handoff";
     case gpu::PassKind::Timestamp: return "timestamp";
+    case gpu::PassKind::BuildStructures: return "build";
   }
   return "?";
 }
