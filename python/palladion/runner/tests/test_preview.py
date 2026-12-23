@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from palladion.client import default_daemon
+from palladion.film.tests.test_copies import alive
 
 PALLADION = default_daemon().with_name("palladion")
 SDK = Path(__file__).resolve().parents[3]  # python/
@@ -284,6 +285,100 @@ def test_a_signal_reaches_the_run_and_a_caller_that_dies_takes_it_along(bench):
         else:
             pytest.fail("the run outlived its caller")
 
+
+HOW = "from palladion import copies\nprint('scenes from', copies._begun and type(copies._begun.process).__name__)\n"
+
+
+def by_scene(got: tuple) -> tuple:
+    """`(status, {scene: its lines}, ...)` of a film's run, whose scenes end in any order."""
+    code, *texts = got[:3]
+    split = [{name: [line for line in t.splitlines() if line.partition(":")[0] == name] for name in {x.partition(":")[0] for x in t.splitlines()}}
+             for t in texts]
+    return code, *split
+
+
+def test_a_films_scenes_are_run_by_a_copy_of_the_spare_as_by_a_process_of_the_films_own(bench):
+    """With what the caller gave the film, whose open files and pipes are no scene's."""
+    names = ["scene", "helper", "random", "measured", "bad_tex", "diagnostic", "modules", "own_hook", "exit_3", "killed", "process"]
+    for name in names:
+        bench.script(name, SCRIPTS[name])
+    listed = ", ".join(f"P.Shot('../{n}/scene.py', name={n!r})" for n in names)
+    script = bench.script("film", f"import palladion as P\n{HOW}if __name__ == '__main__':\n    P.run(P.Film({listed}))\n")
+    pipes = "import os, sys; r, w = os.pipe(); os.dup2(w, 11); os.dup2(r, 3); os.close(r); os.close(w); os.environ['MINE'] = 'x y'; " \
+            "import signal; signal.signal(signal.SIGUSR2, signal.SIG_IGN); os.execvp(sys.argv[1], sys.argv[1:])"
+
+    def run(*command):
+        shutil.rmtree(script.with_name("scene.out"), ignore_errors=True)
+        got = by_scene(bench.run(sys.executable, "-c", pipes, *command, script, *["--no-sheet"] * (len(command) > 1), cwd=script.parent))
+        shots = json.loads((script.parent / "scene.out/report.json").read_text())["shots"]
+        packages = [f.read_bytes() for f in sorted(script.parent.glob("scene.out/*/*.pldn"))]
+        return *got, {s["name"]: s["status"] for s in shots}, packages
+
+    fresh, spare = run("python3"), bench.in_spare(lambda: run(PALLADION, "preview"))
+    assert fresh[1].pop("scenes from Popen") and spare[1].pop("scenes from _Forked")
+    for name in names:
+        for i in (1, 2, 3):
+            assert spare[i].get(name) == fresh[i].get(name), name
+    assert spare == fresh and fresh[0] == 3 and len(fresh[4]) == 4
+    assert fresh[3] == dict.fromkeys(names, 0) | {"bad_tex": 1, "diagnostic": 1, "own_hook": 1, "exit_3": 3, "killed": -9}
+
+
+def test_a_film_and_its_scenes_have_the_callers_temporary_directory(bench, tmp_path):
+    said = "import tempfile\nprint('files in', tempfile.gettempdir())\n"
+    bench.script("tmp_a", said)
+    script = bench.script("film", f"import palladion as P\n{HOW}{said}P.run(P.Film(P.Shot('../tmp_a/scene.py', name='a')))\n")
+    _, out, _ = bench.in_spare(lambda: bench.preview(script, env={**bench.env, "TMPDIR": str(tmp_path)}))
+    assert "_Forked" in out and [line for line in out.splitlines() if "files in" in line] == [f"files in {tmp_path}", f"a: files in {tmp_path}"]
+
+
+def test_a_films_scenes_draw_different_numbers(bench):
+    for n in "xy":
+        bench.script(f"draws_{n}", "import random, numpy as np\nprint(random.random(), np.random.rand())\n")
+    script = bench.script("film", f"import palladion as P\n{HOW}P.run(P.Film(P.Shot('../draws_x/scene.py', name='x'), P.Shot('../draws_y/scene.py', name='y')))\n")
+    _, out, _ = bench.in_spare(lambda: bench.preview(script))
+    drawn = [line.split()[1:] for line in out.splitlines() if line[:3] in ("x: ", "y: ")]
+    assert "_Forked" in out and len({n for scene in drawn for n in scene}) == 4, out
+
+
+def test_a_film_that_changes_what_a_load_reads_has_a_process_of_its_own(bench):
+    bench.script("scene", DOT)
+    script = bench.script("film", f"import atexit, os\nimport palladion as P\n{HOW}os.environ['SOMETHING'] = '1'\nprint(copies._begun.process.pid)\n"
+                                  "P.run(P.Film('../scene/scene.py'))\n")
+    code, out, said = bench.in_spare(lambda: bench.preview(script))
+    assert code == 0 and "scenes from _Forked" in out and not alive(int(out.splitlines()[1])), said
+    assert "scene: palladion: done" in said
+
+
+@pytest.mark.parametrize("how", [signal.SIGINT, signal.SIGTERM, signal.SIGKILL, None])
+def test_nothing_of_a_film_outlives_its_caller(bench, tmp_path, how):
+    """However it goes: by a signal, or by an error of the film's script before it is run."""
+    text = ("import os, subprocess, time\np = subprocess.Popen(['sleep', '120'])\n"
+            "print(os.getpid(), os.getppid(), p.pid, file=open(f'{os.environ[\"TOLD\"]}/{os.getpid()}', 'w'))\ntime.sleep(120)\n")
+    for n in "ab":
+        bench.script(f"stays_{n}", text)
+    listed = "P.Film(P.Shot('../stays_a/scene.py', name='a'), P.Shot('../stays_b/scene.py', name='b'))"
+    script = bench.script("film", f"import os\nimport palladion as P\n{HOW}print(copies._begun.process.pid, flush=True)\n"
+                                  + (f"P.run({listed})\n" if how else "1 / 0\nP.Film()\n"))
+
+    def run():
+        told = Path(tempfile.mkdtemp(dir=tmp_path))
+        p = subprocess.Popen([str(PALLADION), "preview", str(script)], env={**bench.env, "TOLD": str(told)}, stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, text=True, preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+        found = {int(p.stdout.readline()) for _ in range(1) if "_Forked" in p.stdout.readline()}
+        end = time.monotonic() + 60
+        while how and time.monotonic() < end and [len(f.read_text().split()) for f in told.iterdir()] != [3, 3]:
+            time.sleep(.02)
+        if how:
+            p.send_signal(how)
+        p.communicate(timeout=30)
+        return p.returncode, found | {int(n) for f in told.iterdir() for n in f.read_text().split()}
+
+    code, pids = bench.in_spare(run)
+    assert code == (-how if how else 1) and len(pids) == (5 if how else 1)
+    end = time.monotonic() + 20
+    while any(map(alive, pids)) and time.monotonic() < end:
+        time.sleep(.02)
+    assert not [n for n in pids if alive(n)]
 
 def test_at_writes_that_frame_before_the_sheet(bench):
     script = bench.script("at", DOT)
