@@ -259,6 +259,7 @@ struct Ask {
   bool two_views = false;  // a moving shutter by engine.shutter (shutter.h)
   const char* transform = "AgX";
   std::vector<std::pair<std::string, A>> pools;  // of the views' lists, by the capacity's name
+  const char* shutter = "shutter.lookup";  // the member of engine.shutter that the preset names
   std::function<Answer(const ProductRequest&)> store = [](const ProductRequest&) { return Answer::Keep; };
 };
 
@@ -305,6 +306,8 @@ inline void preset_of(const gpu::Device& d, const RegistrySnapshot& reg, const A
   };
   if (ask.dispatch_ns) tune("dispatch_ns", ask.dispatch_ns);
   tune("unfused", !ask.fused);
+  for (auto& line : p->class_preferences)
+    if (line->node == kShutter) line->implementations = {ask.shutter};
   for (const auto& [name, value] : extra) tune(name.c_str(), value);
   std::string why;
   out = resolve_preset(*p, reg, d.deviceClass(), d.facts(), &why);
@@ -319,7 +322,7 @@ inline void learn_edges(const gpu::Device& d, const Ask& ask, const ResolvedPres
     capacities.learn({"engine.view3d", member, "edges", preset.key}, A(ask.width) * ask.height);
   for (const auto& [name, records] : ask.pools) {
     capacities.learn({"engine.view3d", view, name, preset.key}, records);
-    capacities.learn({kShutter, "shutter.lookup", name, preset.key}, records);
+    capacities.learn({kShutter, ask.shutter, name, preset.key}, records);
   }
 }
 
@@ -365,8 +368,9 @@ inline void instantiate_frame(gpu::Device& d, const std::shared_ptr<const Regist
 }
 
 /// Records and submits every unit; `out` gets the last Readback slot that a pass of the output kind or its form wrote.
+/// The pools must hold what they are asked for, or `demands` gets those that did not, and nothing after them is run.
 inline void run(gpu::Device& d, gpu::trace::TraceDevice* trace, Frame& f, std::vector<std::uint8_t>& out,
-                regions::ProducerCounts* counts = nullptr) {
+                regions::ProducerCounts* counts = nullptr, std::vector<std::pair<std::string, A>>* demands = nullptr) {
   const regions::CounterScope scope(counts);
   std::string why;
   for (U n = 0; n < f.inst.instance->units.size(); ++n) {
@@ -381,7 +385,13 @@ inline void run(gpu::Device& d, gpu::trace::TraceDevice* trace, Frame& f, std::v
     rec->onSegment([&, raw = rec.get()](gpu::SegmentEvent& event) {
       if (trace) return;
       for (const auto& j : unit.judged)
-        if (j.segment == event.segment()) again |= judge(*f.inst.instance, n, event.segment(), *raw).retry;
+        if (j.segment == event.segment()) {
+          const auto verdict = judge(*f.inst.instance, n, event.segment(), *raw);
+          again |= verdict.retry;
+          EXPECT_FALSE(verdict.reject);
+          for (const auto& [i, demand] : std::span(verdict.demands).first(verdict.count))
+            if (demands) demands->emplace_back(f.inst.instance->capacities.at(i).role, demand);
+        }
       for (U i = 0; i < unit.slots.size(); ++i) {
         if (unit.graph.slots[i].memory != gpu::Memory::Readback || unit.slots[i].role != SlotSite::Role::Product) continue;
         const auto bytes = raw->readback(i);
@@ -394,9 +404,10 @@ inline void run(gpu::Device& d, gpu::trace::TraceDevice* trace, Frame& f, std::v
     ASSERT_NE(serial, 0u) << rec->refusal();
     if (trace) trace->completeAll();
     ASSERT_EQ(d.wait(serial).outcome, gpu::Outcome::Completed);
-    ASSERT_FALSE(again) << "the reference has to be whole at its first attempt";
+    if (!demands) ASSERT_FALSE(again) << "the reference has to be whole at its first attempt";
     a.frame->release();
     d.reclaim();
+    if (again) return;
   }
 }
 
