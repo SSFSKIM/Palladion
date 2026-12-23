@@ -75,14 +75,14 @@ void csFusedWords(uint3 t : SV_DispatchThreadID) {
 
 #ifdef FUSED_SHADED
 [shader("compute")]
-[numthreads(8, 8, 1)]
+[numthreads(SQUARE, SQUARE, 1)]
 void csShadedBlocks(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint lane : SV_GroupIndex) {
     const VideoRows rows = videoRows();
     uint luma;
     const Coded picture = codeSquare(gid.xy, at.xy, rows, luma);
-    const uint2 t = uint2(2u * gid.x + (lane & 1u), 4u * gid.y + (lane >> 1));
+    const uint2 t = uint2(SQUARE / 4u * gid.x + lane % (SQUARE / 4u), SQUARE / 2u * gid.y + lane / (SQUARE / 4u));
     const uint2 e = even();
-    if (lane >= 8u || t.y >= high(g.chunk) || t.x >= (e.x + 3u) / 4u) return;
+    if (lane >= SQUARE * SQUARE / 8u || t.y >= high(g.chunk) || t.x >= (e.x + 3u) / 4u) return;
     nv12Block(picture, source(), rows, g.bytes, g.stride, e.y * g.stride, low(g.chunk) + t.y, t.x);
 }
 #endif

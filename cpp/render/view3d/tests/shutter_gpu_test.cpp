@@ -58,7 +58,7 @@ TEST(ShutterGpu, WhatStandsStillIsAsInAFrameOfOneStep) {
       for (U y = 0; y < kHeight; ++y)
         for (U x = 0; x < kWidth / 3 * 4; ++x) {
           const std::size_t i = (std::size_t(y) * kWidth) * 4 + x;
-          differ += two[i] != held[i];
+          differ += std::abs(int(two[i]) - held[i]) > 1;  // the views' fragments shade, the held frame's kernel does (shade.slang)
           values.insert(two[i]);
         }
       // The views' textures are larger than the frame, and there a corner may be put a rounding of its place away: a pixel
