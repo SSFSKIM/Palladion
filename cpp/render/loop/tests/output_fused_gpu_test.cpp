@@ -34,6 +34,7 @@ struct OverlayPush {
   A records;
   U width, height;
   A tiles;
+  U shift = 0, pad = 0;
 };
 static_assert(sizeof(ViewPush) == check::push::check::gView::size && sizeof(OverlayPush) == check::push::check::gOverlay::size);
 
