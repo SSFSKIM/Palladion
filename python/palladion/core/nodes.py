@@ -754,6 +754,15 @@ class Node:
         p = self._prop(prop)
         return tuple(c for c in self._clips if c.prop is p)
 
+    def give(self, other: Node, names) -> None:
+        """Moves what the node holds of the properties `names`, their base and their clips, to `other`."""
+        for name in names:
+            prop = self._prop(name)
+            if prop.pid in self._props:
+                other._props[prop.pid] = self._props.pop(prop.pid)
+            other._clips += self.clips(name)
+            self._clips = [c for c in self._clips if c.prop is not prop]
+
     def drop_clip(self, clip: Clip) -> None:
         """Takes off `clip`, one of the node's own."""
         self._clips = [c for c in self._clips if c is not clip]

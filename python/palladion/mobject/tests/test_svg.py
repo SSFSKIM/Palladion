@@ -92,7 +92,7 @@ def test_a_part_moves_with_what_holds_it_and_alone(fox) -> None:
 def test_what_is_drawn_beside_a_part_goes_with_it(fox) -> None:
     def shadow(box):
         """The shadow in the box's own layer, and what it is of."""
-        (soft,), (graphic,) = box[0]._beneath, box.submobjects
+        (soft,), (graphic,) = box[0]._laid_under, box.submobjects
         assert isinstance(soft, N.WholePicture) and box.node.children == [soft, graphic.node]
         assert soft.fill_paint.node.source is graphic.node
         return soft

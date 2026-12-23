@@ -1128,9 +1128,9 @@ def _without(members: list, mobjects) -> list:
 
 def _walk(m: Mobject, out: list) -> None:
     if m.node is not None:
-        out += m.__dict__.get("_beneath", ())  # what is drawn beside it: a shadow, a blurred picture of it
+        out += m.__dict__.get("_laid_under", ())  # what is drawn beside it: a shadow, a blurred picture of it
         out.append(m.node)
-        out += m.__dict__.get("_over", ())
+        out += m.__dict__.get("_laid_over", ())
     if not m._owns_members():
         for s in m._submobjects:
             _walk(s, out)

@@ -16,7 +16,7 @@ class Result(Mobject):
         self.transform, self.index = transform, index
         for stand, i in transform._cast:  # what the two ends cast goes on with it
             if stand.node is node:
-                for name in ("_casts", "_beneath"):
+                for name in ("_casts", "_laid_under"):
                     self.__dict__[name] = stand.__dict__[name]
                 target = transform._ready()[i].target.handle
                 self.__dict__["_said_casts"] = {} if target is None else target.__dict__.get("_said_casts", {})

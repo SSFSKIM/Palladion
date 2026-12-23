@@ -106,7 +106,7 @@ VIEW_BOOKKEEPING = frozenset(("_submobjects", "_parents", "_taken_by", "_read_on
                               "_points", "_z_index", "_visible", "node", "_vs", "_real", "_ops", "_paint", "_values",
                               "_turned", "_members_seen", "_made_from", "_on_demand", "_drawn_whole",
                               "_members_view", "_own_paint", "_casts", "_said_casts", "_cast_ends", "_cast_nodes",
-                              "_beneath", "_over"))
+                              "_laid_under", "_laid_over"))
 # The commonest types of a handle's attributes, none of which holds a handle (`_Views._rebound`).
 _HOLDS_NOTHING = frozenset((type(None), bool, int, float, str, bytes, np.ndarray))
 # Manim's methods that place or transform the handle as a whole: on a container, its own node,

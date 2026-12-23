@@ -127,10 +127,10 @@ class _Build:
                 mask = h
             else:
                 if beside:
-                    h.__dict__["_beneath"], beside = beside, []
+                    h.__dict__["_laid_under"], beside = beside, []
                 parts.append(h)
         if beside:  # over the last
-            (parts[-1] if parts else layer).__dict__["_over"] = beside
+            (parts[-1] if parts else layer).__dict__["_laid_over"] = beside
         layer._fill(parts, clip, mask)
 
     def object(self, i: int) -> Mobject:

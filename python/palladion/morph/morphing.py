@@ -292,7 +292,7 @@ class Morphing(ManimAnimation):
                 stand = Mobject(self._nodes[i])
                 if s.handle is not self.mobject and t.handle is not self.target_mobject:
                     self._casting(stand, s.handle, t.handle, i)
-                g.add(*stand.__dict__.get("_beneath", ()), self._nodes[i])
+                g.add(*stand.__dict__.get("_laid_under", ()), self._nodes[i])
             self._casting(self._group, self.mobject, self.target_mobject, 0)
             g.z_index = band  # the replaced handle's band: the slot passes a rank, not a band
         else:
@@ -304,7 +304,7 @@ class Morphing(ManimAnimation):
         return pairs
 
     def _casting(self, stand, source, target, i: int) -> None:
-        for name in ("_casts", "_joined", "_beneath"):
+        for name in ("_casts", "_joined", "_laid_under"):
             stand.__dict__.pop(name, None)
         if stand.node is None or source is None or target is None:
             return

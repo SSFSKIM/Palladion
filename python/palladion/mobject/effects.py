@@ -3,7 +3,7 @@
 Each is a blurred picture of what the object's node draws, laid beside it in the same place of the paint order: a path
 (`WholePicture`) painted with a `SoftPicture` whose source is the object's own node. The engine makes that picture anew
 wherever the object's drawing changes and carries the object's place, presence and opacity into it, so a fade, a move, a
-`Create` or a turn needs nothing here. A handle lists these nodes in `_beneath` and `_over`, and `handle._walk` places them
+`Create` or a turn needs nothing here. A handle lists these nodes in `_laid_under` and `_over`, and `handle._walk` places them
 beside its own node, whoever holds it. They are no members, and count in no box.
 
 What an author says of them in numbers is held by the nodes: a colour and an opacity by the path, the rest by a tracker
@@ -34,8 +34,12 @@ from palladion.core import Group, PaintUse, SoftPicture, Tracker, WholePicture
 from palladion.ir import schema_fb as fb
 from palladion.theme.colors import ManimColor
 
+from . import stepping as _stepping
+from .stepping import CALL
 from .values import fold, is_expr
 
+_IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
+_stepping.register(globals())
 _WHOLE = {int(p.pid): name for name in ("opacity", "layer_opacity", "z_index", "paint_rank") for p in [getattr(Group, name)]}
 _SOLID = frozenset((fb.NodeKind.Surface, fb.NodeKind.SubdivMesh, fb.NodeKind.VolumeField, fb.NodeKind.PointSplatCloud,
                     fb.NodeKind.ImplicitExpr, fb.NodeKind.Sliced4D, fb.NodeKind.Camera, fb.NodeKind.Light,
@@ -249,7 +253,7 @@ def join(stand, source, target) -> None:
         made.append((cast, a, b))
     stand.__dict__["_casts"] = {k: v[0] if k == "blur" else tuple(v) for k, v in casts.items()}
     stand.__dict__["_joined"] = made
-    stand.__dict__["_beneath"] = [n for c in _all(stand.__dict__["_casts"]) for n in c.draws]
+    stand.__dict__["_laid_under"] = [n for c in _all(stand.__dict__["_casts"]) for n in c.draws]
 
 
 def joined(stand) -> list:
@@ -328,9 +332,7 @@ def gather(scene) -> None:
         return None
 
     _replace_reads(root, leaf)
-    if scene._layout_poses:
-        scene._layout_poses = [replace(p, sets=tuple((lifted.get(id(n), n), *rest) for n, *rest in p.sets))
-                               for p in scene._layout_poses]
+    scene.stand_in(lifted)
 
 
 def _taken(up) -> dict:
@@ -346,16 +348,8 @@ def _together(src, up, nodes: list) -> Group:
     group.group_part, group.blend = src.group_part, src.blend
     blurred = any(getattr(n, "casts", None) == "blur" for n in nodes)
     src.group_part, src.blend, src.layout_item = fb.Part.Source if blurred else fb.Part.Content, fb.BlendMode.Normal, None
-    for pid, name in _taken(up).items():
-        if pid in src._props:
-            group._props[pid] = src._props.pop(pid)
-        for n in nodes:
-            n._props.pop(pid, None)
-            for clip in n.clips(name):
-                n.drop_clip(clip)
-                if n is src:
-                    group._clips.append(clip)
     for n in nodes:
+        n.give(group if n is src else Group(), _taken(up).values())
         n.parent = group
     group.children[:], group.parent = nodes, up
     return group
@@ -402,10 +396,10 @@ def _list(h) -> None:
 
     casts = h.__dict__["_casts"]
     mine = {id(n) for n in h.__dict__.get("_cast_nodes", ())}
-    beneath = [n for n in h.__dict__.get("_beneath", ()) if id(n) not in mine]
-    over = [n for n in h.__dict__.get("_over", ()) if id(n) not in mine]
+    beneath = [n for n in h.__dict__.get("_laid_under", ()) if id(n) not in mine]
+    over = [n for n in h.__dict__.get("_laid_over", ()) if id(n) not in mine]
     under = [n for c in _all(casts) for n in c.draws]
-    h.__dict__["_beneath"], h.__dict__["_over"], h.__dict__["_cast_nodes"] = [*under, *beneath], over, under
+    h.__dict__["_laid_under"], h.__dict__["_laid_over"], h.__dict__["_cast_nodes"] = [*under, *beneath], over, under
     kept = {id(n) for n in under}
     up = h.node.parent
     for n in [n for n in (up.children if up is not None else ()) if id(n) in mine - kept]:
@@ -524,10 +518,9 @@ class EffectsMixin:
         return said if said is not None else 0.0
 
     def _set_casts(self, kind: str, given, changes: dict):
-        from . import stepping
         from .handle import _guard_edit, is_view
 
-        if stepping.CALL.get() is not None:
+        if _IN_CALL and CALL.get() is not None:
             raise NotImplementedError(f"an updater does not set the {kind} of {self!r}: give it an expression or a tracker, "
                                       f"`set_{kind}({'...' if kind == 'blur' else 'blur=t.value' if kind == 'shadow' else 'strength=t.value'})`")
         real = self._real if is_view(self) else self

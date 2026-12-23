@@ -21,7 +21,7 @@ def test_one_word_gives_a_shadow_and_a_glow() -> None:
     scene = P.Scene()
     a = card(shadow=True, glow=True)
     scene.add(a)
-    under = a._beneath
+    under = a._laid_under
     assert all(isinstance(n, N.WholePicture) for n in under) and scene.core.root.children[-len(under) - 1:] == [*under, a.node]
     assert [n.blend for n in under] == [fb.BlendMode.Normal] * 2 + [fb.BlendMode.Plus] * 5
     assert a.width == 4 and a.get_family() == [a]
@@ -38,7 +38,7 @@ def test_what_is_said_changes_and_the_rest_stays() -> None:
     a.set_shadow(True).set_shadow(blur=.44)
     assert [round(s.blur, 3) for s in a._said_casts["shadow"]] == [.44, .088]
     a.set_shadow(False)
-    assert not a._beneath
+    assert not a._laid_under
     a.set_glow(P.GREEN).set_glow(strength=.5)
     assert [len(c.draws) for c in casts(a, "glow")] == [2, 1] and all(c.fixed == (True, "srgb") for c in casts(a, "glow"))
 
@@ -58,7 +58,7 @@ def test_a_layer_has_them_and_a_group_says_so(tmp_path) -> None:
     scene = P.Scene()
     a, b = card(shadow=True), P.Circle(1, glow=True)
     layer = P.Layer(a, b, shadow=True, glow=P.BLUE, blur=.1)
-    assert [n for n in layer.node.children if isinstance(n, N.WholePicture)] == [*a._beneath, *b._beneath]
+    assert [n for n in layer.node.children if isinstance(n, N.WholePicture)] == [*a._laid_under, *b._laid_under]
     scene.play(P.FadeIn(layer))
     scene.play(P.Rotate(layer, 1), layer.animate.set_blur(0))
     assert scene.to_wire()
@@ -126,9 +126,9 @@ def test_it_fades_with_what_it_casts() -> None:
 
     def seen(core):
         whole = a.node.parent
-        assert whole.type_name == "Whole" and whole.isolate and whole.children == [*a._beneath, a.node]
+        assert whole.type_name == "Whole" and whole.isolate and whole.children == [*a._laid_under, a.node]
         assert len(whole.clips("opacity")) == 2 and not a.node.clips("opacity") and a.node.clips("scale")
-        assert {c.prop.name for n in a._beneath for c in n.clips()} == {"visible"}
+        assert {c.prop.name for n in a._laid_under for c in n.clips()} == {"visible"}
         assert b.node.group_part == fb.Part.Source and b.node.parent.group_part == fb.Part.Content
         assert layer.mask.node.parent.group_part == fb.Part.Mask and layer.mask.node.parent.parent is layer.node
 
