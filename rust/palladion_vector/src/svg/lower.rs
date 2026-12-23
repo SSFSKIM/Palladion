@@ -1,0 +1,1087 @@
+//! A document in the terms the 2D function draws: fills and strokes whose paint is a colour, a gradient or a
+//! picture, blurred or read from a file, and groups that fade, clip, mask and blend
+//! (`docs/doperpowers/specs/2026-12-23-c2-paints-groups-effects-design.md`).
+//!
+//! The tree stays: a group keeps its place, and every item names the node it was made from. A filter is
+//! evaluated by what its primitives mean, so programs that write the same shadow differently get the same
+//! items. What the terms can't say is refused by name, and its node is not drawn.
+use std::sync::Arc;
+
+use kurbo::{Affine, BezPath, Rect, Shape as _, Vec2};
+
+use super::document::*;
+use super::noise;
+use crate::shape::{FillRule, Op, Region, combine};
+
+#[derive(Clone, Debug)]
+pub struct Lowered {
+    pub size: [f64; 2],
+    pub items: Vec<Item>,
+    pub refused: Vec<Remark>,
+    /// Drawn, but not quite as the file says.
+    pub altered: Vec<Remark>,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Remark {
+    pub what: String,
+    pub node: NodeId,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Item {
+    Draw(Draw),
+    Group(Group),
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Draw {
+    pub node: NodeId,
+    /// Maps its space into its parent's.
+    pub place: Affine,
+    pub outline: BezPath,
+    pub ink: Ink,
+    pub paint: Ground,
+    pub opacity: f64,
+    pub blend: Blend,
+}
+
+/// What of an outline is painted.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Ink {
+    Fill(FillRule),
+    /// The width applies in the draw's own space, which no map above it stretches unevenly. Strokes with dashes
+    /// or other joins, and those that are stretched, come as the fill of their outline.
+    Stroke { width: f64, cap: Cap, join: Join },
+}
+
+/// A paint with nothing left to look up.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Ground {
+    Color(Color),
+    Gradient(Ramped),
+    Pixels(Pixels),
+    Soft(Soft),
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Ramped {
+    pub ends: Ends,
+    /// Maps the space of the ends to the draw's own.
+    pub place: Affine,
+    pub spread: Spread,
+    pub linear_light: bool,
+    /// Two at least.
+    pub stops: Ramp,
+}
+
+/// The pixels of a file, over the rectangle from the origin to `size`.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Pixels {
+    pub size: [f64; 2],
+    /// Maps the space of that rectangle to the draw's own.
+    pub place: Affine,
+    /// `image/png`, `image/jpeg`, `image/gif` or `image/webp`.
+    pub media_type: &'static str,
+    pub data: Arc<Vec<u8>>,
+    /// Pixels keep their edges when enlarged.
+    pub pixelated: bool,
+    /// Only their alpha counts, and this is its colour.
+    pub tint: Option<Color>,
+}
+
+/// A picture of its own, blurred, read as a paint by the draw that shows it.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Soft {
+    /// In the draw's own space.
+    pub content: Vec<Item>,
+    /// Zero for a picture used as it is.
+    pub sigma: [f64; 2],
+    pub linear_light: bool,
+    /// Only the content's alpha counts, and this is its colour.
+    pub tint: Option<Color>,
+    /// One minus the alpha. Only with a tint.
+    pub inverse: bool,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Group {
+    pub node: NodeId,
+    pub place: Affine,
+    /// These apply in this order, in the group's own space.
+    pub clip: Option<Region>,
+    pub mask: Option<Cover>,
+    pub opacity: f64,
+    pub blend: Blend,
+    pub isolate: bool,
+    pub items: Vec<Item>,
+}
+
+/// A picture read as coverage.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Cover {
+    pub items: Vec<Item>,
+    /// Its alpha, not its luminance times its alpha.
+    pub alpha: bool,
+    pub linear_light: bool,
+}
+
+/// A blurred picture ends this many widths of its blur outside its content.
+const REACH: f64 = 4.0;
+/// A blur in a blurred picture, and no deeper.
+const DEEPEST: usize = 2;
+/// Points and items that the filters of a document may make: a result that is read twice is there twice, so a few
+/// lines of a file can ask for any number. The illustrations' most is 31,000.
+const MOST: usize = 2_000_000;
+/// Dashes of one stroke.
+const DASHES: f64 = 200_000.0;
+
+impl Document {
+    pub fn lower(&self) -> Lowered {
+        super::deep(|| {
+            let mut l = Lower { doc: self, refused: Vec::new(), altered: Vec::new(), made: 0 };
+            let items = l.node(self.root, Affine::IDENTITY);
+            Lowered { size: self.size, items, refused: l.refused, altered: l.altered }
+        })
+    }
+}
+
+struct Lower<'a> {
+    doc: &'a Document,
+    refused: Vec<Remark>,
+    altered: Vec<Remark>,
+    /// Counted against [`MOST`].
+    made: usize,
+}
+
+/// What of a primitive's result the later ones read.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Read {
+    No,
+    Alpha,
+    All,
+}
+
+/// What a filter can't be lowered for.
+type Refused = String;
+
+impl Lower<'_> {
+    fn refuse(&mut self, what: impl Into<String>, node: NodeId) -> Vec<Item> {
+        self.refused.push(Remark { what: what.into(), node });
+        Vec::new()
+    }
+
+    /// A node's items in its parent's space, which `above` maps to the picture.
+    fn node(&mut self, id: NodeId, above: Affine) -> Vec<Item> {
+        let doc = self.doc;
+        let node = &doc.nodes[id];
+        let to = above * node.place;
+        if node.opacity == 0.0 || to.determinant() == 0.0 {
+            return Vec::new();
+        }
+        let mut items = match &node.kind {
+            Kind::Path(p) if p.visible => self.path(id, p, to),
+            Kind::Path(_) => Vec::new(),
+            Kind::Image(i) if i.visible => vec![image(id, i)],
+            Kind::Image(_) => Vec::new(),
+            _ => node.children.iter().flat_map(|&c| self.node(c, to)).collect(),
+        };
+        for f in node.filters.iter().filter_map(|u| doc.filter_in(u, id)) {
+            items = match self.filter(id, items, &f, to) {
+                Ok(items) => items,
+                Err(what) => return self.refuse(what, id),
+            };
+        }
+        if items.is_empty() {
+            return items;
+        }
+        if !drawn(node.blend) {
+            return self.refuse(format!("blend mode {}", node.blend), id);
+        }
+        if node.blend == Blend::PlusLighter {
+            let what = "plus-lighter: adds light, and no alpha where nothing lies below";
+            self.altered.push(Remark { what: what.into(), node: id });
+        }
+        let clip = match node.clip.as_ref().map(|u| doc.clip_region(&doc.clips(u, id))) {
+            None => None,
+            Some(Ok(region)) => region,
+            Some(Err(e)) => return self.refuse(format!("clip: {e}"), id),
+        };
+        if clip.as_ref().is_some_and(|r| r.path.is_empty()) {
+            return Vec::new();
+        }
+        let mask = match &node.mask {
+            None => None,
+            Some(u) => match doc.masks(u, id).map(|chain| self.cover(id, &chain, to)) {
+                Some(Some(cover)) => Some(cover),
+                _ => return Vec::new(),
+            },
+        };
+        if let ([Item::Draw(d)], None, None, true) = (&mut items[..], &clip, &mask, node.filters.is_empty()) {
+            if d.node == id {
+                (d.place, d.blend) = (node.place, node.blend);
+                d.opacity *= node.opacity;
+                return items;
+            }
+        }
+        let (place, opacity, blend, isolate) = (node.place, node.opacity, node.blend, node.isolate);
+        vec![Item::Group(Group { node: id, place, clip, mask, opacity, blend, isolate, items })]
+    }
+
+    /// The first of `chain`, and in its picture what the others keep of it. `None` where nothing passes.
+    fn cover(&mut self, user: NodeId, chain: &[(NodeId, Rect, Affine)], to: Affine) -> Option<Cover> {
+        let (&(id, region, content), rest) = chain.split_first()?;
+        let doc = self.doc;
+        let Kind::Mask(m) = &doc.nodes[id].kind else { return None };
+        let before = self.refused.len();
+        let items: Vec<Item> = doc.nodes[id].children.iter().flat_map(|&c| self.node(c, to * content)).collect();
+        let mut items = cut(user, placed(user, content, items), region);
+        if !rest.is_empty() {
+            let mask = Some(self.cover(user, rest, to)?);
+            items = vec![Item::Group(Group { mask, ..group(user, items) })];
+        }
+        // A mask that lacks something would show or hide the wrong part.
+        (!items.is_empty() && self.refused.len() == before)
+            .then_some(Cover { items, alpha: m.alpha, linear_light: m.linear_light })
+    }
+
+    fn path(&mut self, id: NodeId, p: &Path, to: Affine) -> Vec<Item> {
+        if !p.antialias {
+            self.altered.push(Remark { what: "edges asked to be hard".into(), node: id });
+        }
+        let draw = |outline, ink, (paint, opacity)| {
+            Item::Draw(Draw { node: id, place: Affine::IDENTITY, outline, ink, paint, opacity, blend: Blend::Normal })
+        };
+        let fill = p.fill.as_ref().and_then(|f| {
+            let rule = if f.even_odd { FillRule::EvenOdd } else { FillRule::NonZero };
+            Some(draw(p.outline.clone(), Ink::Fill(rule), self.paint(&f.paint, f.opacity, id)?))
+        });
+        let stroke = p.stroke.as_ref().and_then(|s| {
+            if matches!(s.join, Join::MiterClip(_)) {
+                self.altered.push(Remark { what: "miter-clip joins drawn as miter".into(), node: id });
+            }
+            let pattern = s.dash.iter().sum::<f64>().max(f64::MIN_POSITIVE) / s.dash.len().max(1) as f64;
+            let (mut s, mut opacity) = (s.clone(), s.opacity);
+            if !s.dash.is_empty() && p.outline.perimeter(1.0) / pattern > DASHES {
+                self.altered.push(Remark { what: "dashes too fine to see, drawn as a fainter line".into(), node: id });
+                let on: f64 = s.dash.iter().step_by(2).sum();
+                opacity *= if s.dash.len() % 2 == 0 { on / s.dash.iter().sum::<f64>() } else { 0.5 };
+                s.dash.clear();
+            }
+            let (outline, ink) = stroked(&p.outline, &s, to);
+            Some(draw(outline, ink, self.paint(&s.paint, opacity, id)?))
+        });
+        let both = if p.stroke_first { [stroke, fill] } else { [fill, stroke] };
+        both.into_iter().flatten().collect()
+    }
+
+    /// The paint and its opacity; `None` where it paints nothing.
+    fn paint(&mut self, paint: &Paint, opacity: f64, user: NodeId) -> Option<(Ground, f64)> {
+        let u = match paint {
+            Paint::Color(c) => return (opacity > 0.0).then_some((Ground::Color(*c), opacity)),
+            Paint::Server(u) => u,
+        };
+        let Kind::Gradient(g) = &self.doc.nodes[u.node].kind else {
+            self.refuse("pattern", user);
+            return None;
+        };
+        if let Some(s) = self.doc.solid(u.node) {
+            let opacity = opacity * s.opacity;
+            return (opacity > 0.0).then_some((Ground::Color(s.color), opacity));
+        }
+        let (ends, spread, linear_light) = (g.ends, g.spread, g.linear_light);
+        let (place, stops) = (self.doc.gradient_map(u, user)?, self.doc.ramp(u.node));
+        (!stops.is_empty()).then_some((Ground::Gradient(Ramped { ends, place, spread, linear_light, stops }), opacity))
+    }
+
+    /// What a filter makes of its graphic. Both in the space of the filtered node, which `to` maps to the
+    /// picture.
+    fn filter(&mut self, id: NodeId, graphic: Vec<Item>, f: &Filter, to: Affine) -> Result<Vec<Item>, Refused> {
+        use filter::{CompositeOperator as C, Input, Primitive as P};
+        let r = f.region;
+        let [x, y, w, h] = [r.x0, r.y0, r.width(), r.height()].map(|v| v as f32);
+        let mut all = filter::Filter::new(filter::Rect::new(x, y, w, h));
+        f.primitives.iter().for_each(|p| { all.push(p.clone()); });
+        let regions = all.subregions();
+        // Only what the last one reads is drawn, or refused.
+        let mut read = vec![Read::No; f.primitives.len()];
+        read.last_mut().into_iter().for_each(|r| *r = Read::All);
+        for (i, p) in f.primitives.iter().enumerate().rev() {
+            for (nth, input) in p.inputs.iter().enumerate().filter(|_| read[i] != Read::No).collect::<Vec<_>>() {
+                if let Input::Result(at) = input {
+                    let alpha = match &p.primitive {
+                        P::Composite(c) => nth == 1 && matches!(c.operator, C::In | C::Out),
+                        P::ColorMatrix(filter::ColorMatrix::Matrix(m)) => constant(m),
+                        P::Offset(_) | P::GaussianBlur(_) => read[i] == Read::Alpha,
+                        _ => false,
+                    };
+                    read[*at] = read[*at].max(if alpha { Read::Alpha } else { Read::All });
+                }
+            }
+        }
+        let graphic = cut(id, apart(id, graphic), f.region);
+        let mut made: Vec<Vec<Item>> = Vec::new();
+        for (i, p) in f.primitives.iter().enumerate() {
+            if read[i] == Read::No {
+                made.push(Vec::new());
+                continue;
+            }
+            let input = |at: usize| match p.inputs.get(at) {
+                Some(Input::SourceGraphic) => graphic.clone(),
+                Some(Input::SourceAlpha) => recolored(&graphic, BLACK, false),
+                Some(Input::Result(n)) => made[*n].clone(),
+                None => Vec::new(),
+            };
+            let linear = p.color_interpolation != filter::ColorInterpolation::Srgb;
+            // Subtracting colours is subtracting alphas where both have the same one, or nobody reads it.
+            let alike = |a: &[Item], b: &[Item]| {
+                read[i] == Read::Alpha || one_color(a).is_some_and(|c| one_color(b) == Some(c))
+            };
+            let mut merge = |below: Vec<Item>, above: Vec<Item>| {
+                if linear && !below.is_empty() && !above.is_empty() {
+                    self.altered.push(Remark { what: "layers of a filter merged in linear light".into(), node: id });
+                }
+                [below, above].concat()
+            };
+            let r = regions[i];
+            let own = Rect::new(r.x.into(), r.y.into(), (r.x + r.width).into(), (r.y + r.height).into());
+            let region = common(own, f.region).unwrap_or(Rect::ZERO);
+            let items = match &p.primitive {
+                P::Flood(v) => flood(id, region, v.color, v.opacity),
+                P::Offset(v) => placed(id, Affine::translate((v.dx.into(), v.dy.into())), input(0)),
+                P::GaussianBlur(v) => blurred(id, input(0), [v.std_dev_x, v.std_dev_y], linear)?,
+                P::DropShadow(v) => {
+                    let color = v.color;
+                    let shadow = faded(id, recolored(&input(0), rgb(color, false), false), (color.a * v.opacity).into());
+                    let moved = placed(id, Affine::translate((v.dx.into(), v.dy.into())), shadow);
+                    merge(blurred(id, moved, [v.std_dev_x, v.std_dev_y], linear)?, input(0))
+                }
+                P::Merge(_) => (0..p.inputs.len()).map(input).reduce(merge).unwrap_or_default(),
+                P::Blend(v) if v.mode == filter::BlendMode::Normal => merge(input(1), input(0)),
+                P::Blend(v) => {
+                    let blend = mode(v.mode).ok_or_else(|| format!("blend mode {}", v.mode.keyword()))?;
+                    let above = vec![Item::Group(Group { blend, ..group(id, input(0)) })];
+                    let items = merge(input(1), above);
+                    vec![Item::Group(Group { isolate: true, ..group(id, items) })]
+                }
+                P::ColorMatrix(v) => {
+                    let items = input(0);
+                    let mut remark = |what: &str| self.altered.push(Remark { what: what.into(), node: id });
+                    if graded(&items) && matches!(v, filter::ColorMatrix::Matrix(m) if m[18] >= 100.0) {
+                        remark("the hard outline of a soft picture");
+                    }
+                    let (items, near) = tinted(id, items, v, linear).ok_or("feColorMatrix")?;
+                    if near {
+                        remark("a colour matrix on layers that mix, applied to each");
+                    }
+                    items
+                }
+                P::ComponentTransfer(v) => {
+                    use filter::TransferFunction as T;
+                    match (&v.red, &v.green, &v.blue, &v.alpha) {
+                        (T::Identity, T::Identity, T::Identity, T::Identity) => input(0),
+                        (T::Identity, T::Identity, T::Identity, T::Linear { slope, intercept })
+                            if *intercept == 0.0 && (0.0..=1.0).contains(slope) => faded(id, input(0), (*slope).into()),
+                        _ => return Err("feComponentTransfer".into()),
+                    }
+                }
+                P::Composite(v) => match v.operator {
+                    C::Over => merge(input(1), input(0)),
+                    C::In => inside(id, input(0), input(1)),
+                    C::Out => outside(id, input(0), input(1)),
+                    // Of a shape without half-covered parts, what a blurred copy leaves of it.
+                    C::Arithmetic { k1: 0.0, k2: -1.0, k3: 1.0, k4: 0.0 }
+                        if hard(&input(1)) && alike(&input(0), &input(1)) =>
+                    {
+                        outside(id, input(1), input(0))
+                    }
+                    C::Arithmetic { k1: 0.0, k2: 1.0, k3: -1.0, k4: 0.0 }
+                        if hard(&input(0)) && alike(&input(0), &input(1)) =>
+                    {
+                        outside(id, input(0), input(1))
+                    }
+                    o => return Err(format!("feComposite {}", o.keyword())),
+                },
+                P::Image(v) => {
+                    let map = Affine::translate(own.origin().to_vec2()) * f.picture_map(i);
+                    let before = self.refused.len();
+                    let items = self.doc.nodes[v.group].children.iter().flat_map(|&c| self.node(c, to * map)).collect();
+                    match self.refused.drain(before..).next() {
+                        Some(inner) => return Err(inner.what),
+                        None => placed(id, map, apart(id, items)),
+                    }
+                }
+                P::Morphology(v) => return Err(format!("feMorphology {}", v.operator.keyword())),
+                P::ConvolveMatrix(_) => return Err("feConvolveMatrix".into()),
+                P::DiffuseLighting(_) => return Err("feDiffuseLighting".into()),
+                P::SpecularLighting(_) => return Err("feSpecularLighting".into()),
+                P::DisplacementMap(_) => return Err("feDisplacementMap".into()),
+                P::Tile(_) => return Err("feTile".into()),
+                P::Turbulence(_) if region.is_zero_area() => Vec::new(),
+                P::Turbulence(v) => {
+                    let [a, b, c, d, ..] = to.as_coeffs();
+                    let (scale, side) = ([a.hypot(b), c.hypot(d)], self.doc.size[0].max(self.doc.size[1]));
+                    let (noise, soft) = noise::picture(v, linear, region, scale, side, read[i] == Read::Alpha);
+                    if let Some(by) = soft {
+                        let what = format!("noise made for the file at {by:.1} times its size, and soft when drawn larger");
+                        self.altered.push(Remark { what, node: id });
+                    }
+                    let (outline, ink) = (region.to_path(0.1), Ink::Fill(FillRule::NonZero));
+                    let (place, paint) = (Affine::IDENTITY, Ground::Pixels(noise));
+                    vec![Item::Draw(Draw { node: id, place, outline, ink, paint, opacity: 1.0, blend: Blend::Normal })]
+                }
+            };
+            self.made += weight(&items);
+            if self.made > MOST {
+                return Err("a filter of too many layers".into());
+            }
+            made.push(cut(id, items, region));
+        }
+        Ok(made.pop().unwrap_or_default())
+    }
+}
+
+const BLACK: Color = Color { r: 0, g: 0, b: 0 };
+const WHITE: Color = Color { r: 255, g: 255, b: 255 };
+
+/// Whether the matrix gives one colour, whatever it is given.
+fn constant(m: &[f32; 20]) -> bool {
+    (0..3).all(|row| m[5 * row..5 * row + 4] == [0.0; 4])
+}
+
+/// Items and points of their outlines.
+fn weight(items: &[Item]) -> usize {
+    let one = |item: &Item| match item {
+        Item::Draw(d) => {
+            let inner = if let Ground::Soft(s) = &d.paint { weight(&s.content) } else { 0 };
+            1 + d.outline.elements().len() + inner
+        }
+        Item::Group(g) => {
+            let clip = g.clip.as_ref().map_or(0, |c| c.path.elements().len());
+            1 + clip + weight(&g.items) + g.mask.as_ref().map_or(0, |m| weight(&m.items))
+        }
+    };
+    items.iter().map(one).sum()
+}
+
+/// What a filter reads is a picture of its own: what blends in it meets nothing outside.
+fn apart(node: NodeId, items: Vec<Item>) -> Vec<Item> {
+    fn blends(items: &[Item]) -> bool {
+        items.iter().any(|item| match item {
+            Item::Draw(d) => d.blend != Blend::Normal,
+            Item::Group(g) => {
+                let own = g.isolate || g.mask.is_some() || g.opacity < 1.0;
+                g.blend != Blend::Normal || (!own && blends(&g.items))
+            }
+        })
+    }
+    if !blends(&items) {
+        return items;
+    }
+    vec![Item::Group(Group { isolate: true, ..group(node, items) })]
+}
+
+fn image(node: NodeId, i: &Image) -> Item {
+    let Image { size, media_type, pixelated, .. } = *i;
+    let picture = Pixels { size, place: Affine::IDENTITY, media_type, data: Arc::clone(&i.data), pixelated, tint: None };
+    let (outline, ink) = (picture.frame().to_path(0.1), Ink::Fill(FillRule::NonZero));
+    let (place, paint) = (Affine::IDENTITY, Ground::Pixels(picture));
+    Item::Draw(Draw { node, place, outline, ink, paint, opacity: 1.0, blend: Blend::Normal })
+}
+
+impl Pixels {
+    pub fn frame(&self) -> Rect {
+        Rect::new(0.0, 0.0, self.size[0], self.size[1])
+    }
+
+    /// The format has no alpha.
+    pub fn opaque(&self) -> bool {
+        self.media_type == "image/jpeg"
+    }
+}
+
+/// A group that does nothing to its items.
+fn group(node: NodeId, items: Vec<Item>) -> Group {
+    let (place, blend) = (Affine::IDENTITY, Blend::Normal);
+    Group { node, place, clip: None, mask: None, opacity: 1.0, blend, isolate: false, items }
+}
+
+/// The modes the 2D function has.
+fn drawn(blend: Blend) -> bool {
+    use Blend::*;
+    matches!(blend, Normal | PlusLighter | Screen | Multiply | Darken | Lighten | Overlay | SoftLight)
+}
+
+fn mode(m: filter::BlendMode) -> Option<Blend> {
+    use filter::BlendMode as F;
+    Some(match m {
+        F::Normal => Blend::Normal,
+        F::Screen => Blend::Screen,
+        F::Multiply => Blend::Multiply,
+        F::Darken => Blend::Darken,
+        F::Lighten => Blend::Lighten,
+        F::Overlay => Blend::Overlay,
+        F::SoftLight => Blend::SoftLight,
+        _ => return None,
+    })
+}
+
+/// A colour of a filter; `linear` where its numbers are of linear light.
+fn rgb(c: filter::Color, linear: bool) -> Color {
+    let code = |v: f32| {
+        let v = f64::from(v).clamp(0.0, 1.0);
+        let v = match linear {
+            false => v,
+            true if v <= 0.0031308 => v * 12.92,
+            true => 1.055 * v.powf(1.0 / 2.4) - 0.055,
+        };
+        (v * 255.0).round() as u8
+    };
+    Color { r: code(c.r), g: code(c.g), b: code(c.b) }
+}
+
+fn flood(node: NodeId, region: Rect, color: filter::Color, opacity: f32) -> Vec<Item> {
+    let opacity = f64::from(color.a * opacity);
+    let (place, blend, paint) = (Affine::IDENTITY, Blend::Normal, Ground::Color(rgb(color, false)));
+    let (outline, ink) = (region.to_path(0.1), Ink::Fill(FillRule::NonZero));
+    let draw = Item::Draw(Draw { node, place, outline, ink, paint, opacity, blend });
+    if opacity > 0.0 { vec![draw] } else { Vec::new() }
+}
+
+/// The items, all moved by one map. Its group is what [`blurred`] looks through.
+fn placed(node: NodeId, map: Affine, items: Vec<Item>) -> Vec<Item> {
+    if items.is_empty() || map == Affine::IDENTITY {
+        return items;
+    }
+    let (map, items) = match unplaced(&items) {
+        Some((first, items)) => (map * first, items.to_vec()),
+        None => (map, items),
+    };
+    vec![Item::Group(Group { place: map, ..group(node, items) })]
+}
+
+/// The map and the items of a group that only maps.
+fn unplaced(items: &[Item]) -> Option<(Affine, &[Item])> {
+    let [Item::Group(g)] = items else { return None };
+    let plain = g.clip.is_none() && g.mask.is_none() && g.opacity == 1.0 && g.blend == Blend::Normal && !g.isolate;
+    plain.then_some((g.place, &g.items))
+}
+
+fn faded(node: NodeId, mut items: Vec<Item>, by: f64) -> Vec<Item> {
+    if by <= 0.0 {
+        return Vec::new();
+    }
+    match &mut items[..] {
+        [] => {}
+        _ if by == 1.0 => {}
+        [Item::Draw(d)] => d.opacity *= by,
+        [Item::Group(g)] => g.opacity *= by,
+        _ => return vec![Item::Group(Group { opacity: by, ..group(node, items) })],
+    }
+    items
+}
+
+/// The items' alpha in one colour. `full` makes everything they touch opaque.
+fn recolored(items: &[Item], color: Color, full: bool) -> Vec<Item> {
+    let one = |item: &Item| match item {
+        Item::Draw(d) => {
+            let mut d = Draw { blend: Blend::Normal, ..d.clone() };
+            d.paint = match d.paint {
+                Ground::Color(_) => Ground::Color(color),
+                Ground::Gradient(mut g) => {
+                    if full {
+                        g.stops = hardened(&g.stops, d.opacity);
+                    }
+                    g.stops.iter_mut().for_each(|s| s.color = color);
+                    let opaque = g.stops.iter().all(|s| s.opacity == 1.0) && g.covers();
+                    if opaque { Ground::Color(color) } else { Ground::Gradient(g) }
+                }
+                Ground::Pixels(p) if p.opaque() => Ground::Color(color),
+                Ground::Pixels(p) => Ground::Pixels(Pixels { tint: Some(color), ..p }),
+                Ground::Soft(s) => Ground::Soft(Soft { tint: Some(color), ..s }),
+            };
+            if full {
+                d.opacity = 1.0;
+            }
+            Item::Draw(d)
+        }
+        Item::Group(g) => Item::Group(Group {
+            blend: Blend::Normal,
+            isolate: false,
+            opacity: if full { 1.0 } else { g.opacity },
+            items: recolored(&g.items, color, full),
+            ..g.clone()
+        }),
+    };
+    items.iter().map(one).collect()
+}
+
+/// A ramp that is opaque where this one, faded by `opacity`, shows at all, and clear where it doesn't.
+fn hardened(stops: &[Stop], opacity: f64) -> Ramp {
+    const SEEN: f64 = 0.5 / 127.0;
+    let hard = |s: Stop| Stop { opacity: if s.opacity * opacity > SEEN { 1.0 } else { 0.0 }, ..s };
+    let mut ramp: Ramp = stops.first().map(|&s| hard(s)).into_iter().collect();
+    for w in stops.windows(2) {
+        let (a, b) = (hard(w[0]), hard(w[1]));
+        if a.opacity != b.opacity {
+            let at = (SEEN / opacity - w[0].opacity) / (w[1].opacity - w[0].opacity);
+            let offset = a.offset + (b.offset - a.offset) * at;
+            ramp.extend([Stop { offset, ..a }, Stop { offset, ..b }]);
+        }
+        ramp.push(b);
+    }
+    ramp
+}
+
+impl Ramped {
+    /// It has a colour everywhere.
+    pub fn covers(&self) -> bool {
+        match self.ends {
+            Ends::Linear(a, b) => a != b,
+            Ends::Radial { center, radius, focus, focus_radius } => center.distance(focus) + focus_radius < radius,
+        }
+    }
+}
+
+/// The colour all of the items have.
+fn one_color(items: &[Item]) -> Option<Color> {
+    let mut colors = items.iter().map(|item| match item {
+        Item::Draw(d) if d.blend == Blend::Normal => match &d.paint {
+            Ground::Color(c) => Some(*c),
+            Ground::Gradient(g) => {
+                let c = g.stops[0].color;
+                g.stops.iter().all(|s| s.color == c).then_some(c)
+            }
+            Ground::Pixels(p) => p.tint,
+            Ground::Soft(s) => s.tint,
+        },
+        Item::Group(g) if g.blend == Blend::Normal => one_color(&g.items),
+        _ => None,
+    });
+    let first = colors.next()??;
+    colors.all(|c| c == Some(first)).then_some(first)
+}
+
+/// Opaque or clear at every point.
+fn hard(items: &[Item]) -> bool {
+    items.iter().all(|item| match item {
+        Item::Draw(d) => {
+            let paint = match &d.paint {
+                Ground::Color(_) => true,
+                Ground::Gradient(g) => {
+                    let steps = |w: &[Stop]| w[0].opacity == w[1].opacity || w[0].offset == w[1].offset;
+                    g.stops.iter().all(|s| matches!(s.opacity, 0.0 | 1.0)) && g.stops.windows(2).all(steps)
+                }
+                Ground::Pixels(p) => p.opaque(),
+                Ground::Soft(_) => false,
+            };
+            paint && d.opacity == 1.0
+        }
+        Item::Group(g) => g.opacity == 1.0 && g.mask.is_none() && hard(&g.items),
+    })
+}
+
+/// Opaque wherever they are.
+fn solid(items: &[Item]) -> bool {
+    items.iter().all(|item| match item {
+        Item::Draw(d) => {
+            let covers = match &d.paint {
+                Ground::Color(_) => true,
+                Ground::Pixels(p) => p.opaque(),
+                _ => false,
+            };
+            covers && d.opacity == 1.0
+        }
+        Item::Group(g) => g.opacity == 1.0 && g.mask.is_none() && solid(&g.items),
+    })
+}
+
+/// How many blurred pictures lie in one another.
+fn depth(items: &[Item]) -> usize {
+    let one = |item: &Item| match item {
+        Item::Draw(d) => match &d.paint {
+            Ground::Soft(s) => usize::from(s.sigma != [0.0; 2]) + depth(&s.content),
+            _ => 0,
+        },
+        Item::Group(g) => depth(&g.items).max(g.mask.as_ref().map_or(0, |m| depth(&m.items))),
+    };
+    items.iter().map(one).max().unwrap_or(0)
+}
+
+/// Whether something in them has an alpha that only its pixels know.
+fn graded(items: &[Item]) -> bool {
+    items.iter().any(|item| match item {
+        Item::Draw(d) => match &d.paint {
+            Ground::Pixels(p) => !p.opaque(),
+            p => matches!(p, Ground::Soft(_)),
+        },
+        Item::Group(g) => graded(&g.items) || g.mask.as_ref().is_some_and(|m| !m.alpha || !hard(&m.items)),
+    })
+}
+
+/// A box around everything the items paint.
+pub(super) fn extent(items: &[Item]) -> Option<Rect> {
+    let one = |item: &Item| match item {
+        Item::Draw(d) => {
+            let more = match d.ink {
+                Ink::Fill(_) => 0.0,
+                Ink::Stroke { width, join: Join::Miter(limit), .. } => width / 2.0 * limit.max(2f64.sqrt()),
+                Ink::Stroke { width, .. } => width / 2.0 * 2f64.sqrt(),
+            };
+            let around = d.outline.bounding_box().inflate(more, more);
+            (!d.outline.is_empty()).then(|| d.place.transform_rect_bbox(around))
+        }
+        Item::Group(g) => {
+            let mut all = extent(&g.items)?;
+            if let Some(clip) = &g.clip {
+                all = common(all, clip.path.bounding_box())?;
+            }
+            Some(g.place.transform_rect_bbox(all))
+        }
+    };
+    items.iter().filter_map(one).reduce(|a, b| a.union(b))
+}
+
+fn common(a: Rect, b: Rect) -> Option<Rect> {
+    let r = Rect::new(a.x0.max(b.x0), a.y0.max(b.y0), a.x1.min(b.x1), a.y1.min(b.y1));
+    (r.x1 > r.x0 && r.y1 > r.y0).then_some(r)
+}
+
+/// Whether `a` holds all of `b`, but for what a file's rounded numbers leave out.
+fn holds(a: Rect, b: Rect) -> bool {
+    let little = 1e-4 * b.width().max(b.height());
+    let a = a.inflate(little, little);
+    a.x0 <= b.x0 && a.y0 <= b.y0 && a.x1 >= b.x1 && a.y1 >= b.y1
+}
+
+/// What of the items lies in a rectangle.
+fn cut(node: NodeId, mut items: Vec<Item>, region: Rect) -> Vec<Item> {
+    let Some(all) = extent(&items) else { return Vec::new() };
+    if holds(region, all) {
+        return items;
+    }
+    let Some(left) = common(all, region) else { return Vec::new() };
+    // A blurred picture's rectangle only gets smaller.
+    if let [Item::Draw(Draw { place, outline, paint: Ground::Soft(_), .. })] = &mut items[..] {
+        if let Some(by) = moved(*place).filter(|_| *outline == outline.bounding_box().to_path(0.1)) {
+            *outline = (left - by).to_path(0.1);
+            return items;
+        }
+    }
+    let clip = Some(Region::new(region.to_path(0.1), FillRule::NonZero));
+    vec![Item::Group(Group { clip, ..group(node, items) })]
+}
+
+/// How far a map that only moves does.
+fn moved(map: Affine) -> Option<Vec2> {
+    (map.with_translation(Vec2::ZERO) == Affine::IDENTITY).then_some(map.translation())
+}
+
+/// The draw that shows a picture in a rectangle of `place`'s space.
+fn shown(node: NodeId, place: Affine, region: Rect, soft: Soft) -> Vec<Item> {
+    let (outline, ink) = (region.to_path(0.1), Ink::Fill(FillRule::NonZero));
+    let (paint, opacity, blend) = (Ground::Soft(soft), 1.0, Blend::Normal);
+    vec![Item::Draw(Draw { node, place, outline, ink, paint, opacity, blend })]
+}
+
+/// A single blurred picture, moved at most, that nothing cuts short, or not where `seen` lies.
+fn whole(items: &[Item], seen: Option<Rect>) -> Option<(Vec2, &Draw, &Soft)> {
+    let [Item::Draw(d)] = items else { return None };
+    let (Ground::Soft(s), Some(by)) = (&d.paint, moved(d.place)) else { return None };
+    let content = extent(&s.content)?;
+    let all = content.inflate(3.0 * s.sigma[0], 3.0 * s.sigma[1]);
+    let all = seen.map_or(Some(all), |seen| common(all, seen - by));
+    let shown = d.outline.bounding_box();
+    let short = all.is_some_and(|all| !holds(shown, all)) || d.outline != shown.to_path(0.1);
+    (!s.inverse && d.blend == Blend::Normal && !short).then_some((by, d, s))
+}
+
+fn blurred(node: NodeId, items: Vec<Item>, sigma: [f32; 2], linear_light: bool) -> Result<Vec<Item>, Refused> {
+    let sigma = sigma.map(|s| f64::from(s).max(0.0));
+    if items.is_empty() || sigma == [0.0; 2] {
+        return Ok(items);
+    }
+    // One blur after another is one wider blur.
+    if let Some((by, d, s)) = whole(&items, None).filter(|(_, _, s)| s.tint.is_some() || s.linear_light == linear_light) {
+        let sigma = [0, 1].map(|i| s.sigma[i].hypot(sigma[i]));
+        let all = extent(&s.content).unwrap_or_default().inflate(REACH * sigma[0], REACH * sigma[1]);
+        let made = shown(node, Affine::translate(by), all, Soft { sigma, ..s.clone() });
+        return Ok(faded(node, made, d.opacity));
+    }
+    // The blur of what is moved is the blur, moved: many shadows share one picture.
+    let (place, content) = match unplaced(&items) {
+        Some((map, inner)) if moved(map).is_some() => (map, inner.to_vec()),
+        _ => (Affine::IDENTITY, items),
+    };
+    if depth(&content) >= DEEPEST {
+        return Err("a blur of a blur of a blur".into());
+    }
+    let Some(all) = extent(&content) else { return Ok(Vec::new()) };
+    let all = all.inflate(REACH * sigma[0], REACH * sigma[1]);
+    // So do shadows of any colour and strength.
+    let tint = one_color(&content);
+    let mut content = if tint.is_some() { recolored(&content, BLACK, false) } else { content };
+    let opacity = match &mut content[..] {
+        [Item::Draw(Draw { opacity, .. }) | Item::Group(Group { opacity, .. })] => std::mem::replace(opacity, 1.0),
+        _ => 1.0,
+    };
+    Ok(faded(node, shown(node, place, all, Soft { content, sigma, linear_light, tint, inverse: false }), opacity))
+}
+
+/// A colour matrix whose alpha needs the alpha alone, and whether the result is only near. One applied to a stack
+/// of layers is one applied to each, since a layer's share of a pixel is a matter of alpha, as long as the layers mix
+/// in the matrix's own light and no colour is cut off at full strength.
+fn tinted(node: NodeId, items: Vec<Item>, matrix: &filter::ColorMatrix, linear: bool) -> Option<(Vec<Item>, bool)> {
+    use filter::ColorMatrix as M;
+    let turn = |keep: [f32; 9], cos: [f32; 9], sin: [f32; 9], degrees: f32| {
+        let (s, c) = degrees.to_radians().sin_cos();
+        let mut m = M::IDENTITY;
+        (0..9).for_each(|i| m[i / 3 * 5 + i % 3] = keep[i] + c * cos[i] + s * sin[i]);
+        m
+    };
+    const LUMA: [f32; 9] = [0.213, 0.715, 0.072, 0.213, 0.715, 0.072, 0.213, 0.715, 0.072];
+    const REST: [f32; 9] = [0.787, -0.715, -0.072, -0.213, 0.285, -0.072, -0.213, -0.715, 0.928];
+    const TURN: [f32; 9] = [-0.213, -0.715, 0.928, 0.143, 0.140, -0.283, -0.787, 0.715, 0.072];
+    let m = match matrix {
+        M::Matrix(m) => *m,
+        M::Saturate(s) => turn(LUMA, REST.map(|v| v * s), [0.0; 9], 0.0),
+        M::HueRotate(by) => turn(LUMA, REST, TURN, *by),
+        M::LuminanceToAlpha => return None,
+    };
+    if m == M::IDENTITY || matches!(matrix, M::Saturate(1.0) | M::HueRotate(0.0)) {
+        return Some((items, false));
+    }
+    if m[15..18] != [0.0; 3] || m[19] != 0.0 {
+        return None;
+    }
+    let mut near = false;
+    let items = if constant(&m) {
+        let color = rgb(filter::Color { r: m[4], g: m[9], b: m[14], a: 1.0 }, linear);
+        // What drawing programs write to get a shape without its soft edges and its opacity.
+        if m[18] >= 100.0 {
+            return Some((recolored(&items, color, true), false));
+        }
+        recolored(&items, color, false)
+    } else {
+        let cut_off = std::cell::Cell::new(false);
+        let through = |c: Color| {
+            let v = [c.r, c.g, c.b].map(|v| light(v, linear));
+            let of = |row: usize| {
+                let v = (0..3).map(|i| m[5 * row + i] * v[i]).sum::<f32>() + m[5 * row + 4];
+                cut_off.set(cut_off.get() || !(-0.01..=1.01).contains(&v));
+                v
+            };
+            rgb(filter::Color { r: of(0), g: of(1), b: of(2), a: 1.0 }, linear)
+        };
+        if [m[3], m[8], m[13]] != [0.0; 3] || !mapped(&mut items.clone(), &through) {
+            return None;
+        }
+        let mut items = items;
+        mapped(&mut items, &through);
+        // Layers mix in encoded values, a blurred picture in its own light.
+        near = !hard(&items) && mixes(&items, &|light| cut_off.get() || light != linear);
+        items
+    };
+    (m[18] <= 1.0).then(|| (faded(node, items, m[18].into()), near))
+}
+
+/// Whether colours mix in the items in a light that `wrong` names (true: linear).
+fn mixes(items: &[Item], wrong: &impl Fn(bool) -> bool) -> bool {
+    let soft = |item: &Item| match item {
+        Item::Draw(d) => match &d.paint {
+            Ground::Soft(s) if s.tint.is_none() => wrong(s.linear_light) || mixes(&s.content, wrong),
+            _ => false,
+        },
+        Item::Group(g) => mixes(&g.items, wrong),
+    };
+    (items.len() > 1 && wrong(false)) || items.iter().any(soft)
+}
+
+/// The number of an sRGB code, or that of its light.
+fn light(code: u8, linear: bool) -> f32 {
+    let v = f32::from(code) / 255.0;
+    match linear {
+        false => v,
+        true if v <= 0.04045 => v / 12.92,
+        true => ((v + 0.055) / 1.055).powf(2.4),
+    }
+}
+
+/// Puts every colour of the items through `f`. False where something in them blends, and the colours don't add.
+fn mapped(items: &mut [Item], f: &impl Fn(Color) -> Color) -> bool {
+    items.iter_mut().all(|item| match item {
+        Item::Group(g) => g.blend == Blend::Normal && mapped(&mut g.items, f),
+        Item::Draw(d) => {
+            match &mut d.paint {
+                Ground::Color(c) => *c = f(*c),
+                Ground::Pixels(Pixels { tint: Some(c), .. }) => *c = f(*c),
+                Ground::Pixels(_) => return false,
+                Ground::Soft(Soft { tint: Some(c), .. }) => *c = f(*c),
+                Ground::Soft(s) => return d.blend == Blend::Normal && mapped(&mut s.content, f),
+                Ground::Gradient(g) => g.stops = finer(&g.stops).map(|s| Stop { color: f(s.color), ..s }).collect(),
+            }
+            d.blend == Blend::Normal
+        }
+    })
+}
+
+/// The same ramp with stops between its stops, which a map of colours that is no line needs.
+fn finer(stops: &[Stop]) -> impl Iterator<Item = Stop> {
+    const PARTS: u32 = 16;
+    let between = |a: Stop, b: Stop| {
+        let parts = if a.offset < b.offset && a.color != b.color { PARTS } else { 1 };
+        (0..parts).map(move |i| {
+            let t = f64::from(i) / f64::from(parts);
+            let mix = |p: f64, q: f64| p + (q - p) * t;
+            let code = |p: u8, q: u8| mix(p.into(), q.into()).round() as u8;
+            let color = Color { r: code(a.color.r, b.color.r), g: code(a.color.g, b.color.g), b: code(a.color.b, b.color.b) };
+            Stop { offset: mix(a.offset, b.offset), color, opacity: mix(a.opacity, b.opacity) }
+        })
+    };
+    let pairs: Vec<Stop> = stops.windows(2).flat_map(|w| between(w[0], w[1])).collect();
+    pairs.into_iter().chain(stops.last().copied())
+}
+
+/// `items` where `by` is.
+fn inside(node: NodeId, items: Vec<Item>, by: Vec<Item>) -> Vec<Item> {
+    let Some(all) = extent(&by) else { return Vec::new() };
+    if let [Item::Draw(d)] = &items[..] {
+        // A flood over all of it colours it.
+        if let (Ground::Color(c), Ink::Fill(_), Some(_)) = (&d.paint, d.ink, moved(d.place)) {
+            let r = d.outline.bounding_box();
+            if d.outline == r.to_path(0.1) && holds(r + d.place.translation(), all) {
+                return faded(node, recolored(&by, *c, false), d.opacity);
+            }
+        }
+        // A shape in one colour through a paint over all of it has that paint, in its colour.
+        if let ([Item::Draw(over)], Ground::Color(c), Ink::Fill(rule)) = (&by[..], &d.paint, d.ink) {
+            let (r, shape) = (over.outline.bounding_box(), d.place * d.outline.clone());
+            if let Some(by) = moved(over.place).filter(|by| holds(r + *by, shape.bounding_box())) {
+                let mut paint = recolored(std::slice::from_ref(&Item::Draw(over.clone())), *c, false);
+                let [Item::Draw(made)] = &mut paint[..] else { unreachable!("a draw stays one") };
+                if over.outline == r.to_path(0.1) && matches!(over.ink, Ink::Fill(_)) {
+                    (made.outline, made.ink) = (Affine::translate(-by) * shape, Ink::Fill(rule));
+                    made.opacity *= d.opacity;
+                    return paint;
+                }
+            }
+        }
+    }
+    masked(node, items, by)
+}
+
+fn masked(node: NodeId, items: Vec<Item>, by: Vec<Item>) -> Vec<Item> {
+    if items.is_empty() || by.is_empty() {
+        return Vec::new();
+    }
+    let mask = Some(Cover { items: by, alpha: true, linear_light: false });
+    vec![Item::Group(Group { mask, ..group(node, items) })]
+}
+
+/// The one region that solid items cover, while nothing in them moves.
+fn silhouette(items: &[Item]) -> Option<Region> {
+    let one = |item: &Item| match item {
+        Item::Draw(d) => {
+            let region = match d.ink {
+                Ink::Fill(rule) => Region::new(d.outline.clone(), rule),
+                Ink::Stroke { width, cap, join } => {
+                    let size = d.outline.bounding_box();
+                    let fine = 1e-4 * size.width().max(size.height()).max(width);
+                    let outline = kurbo::stroke(&d.outline, &style(width, cap, join), &Default::default(), fine);
+                    Region::new(outline, FillRule::NonZero)
+                }
+            };
+            Some(Region::new(d.place * region.path, region.rule))
+        }
+        Item::Group(g) => {
+            let mut region = silhouette(&g.items)?;
+            if let Some(clip) = &g.clip {
+                region = combine(Op::Intersect, &[region, clip.clone()]).ok()?.region();
+            }
+            Some(Region::new(g.place * region.path, region.rule))
+        }
+    };
+    let mut all = items.iter().map(one).collect::<Option<Vec<_>>>()?;
+    match all.len() {
+        1 => all.pop(),
+        _ => Some(combine(Op::Union, &all).ok()?.region()),
+    }
+}
+
+/// `items` where `by` is not.
+fn outside(node: NodeId, items: Vec<Item>, by: Vec<Item>) -> Vec<Item> {
+    let Some(all) = extent(&items) else { return items };
+    if by.is_empty() {
+        return items;
+    }
+    // A clip costs less than a mask.
+    if solid(&by) {
+        let frame = Region::new(all.to_path(0.1), FillRule::NonZero);
+        let rest = silhouette(&by).and_then(|r| combine(Op::Subtract, &[frame, r]).ok());
+        if let Some(rest) = rest {
+            let clip = Some(rest.region());
+            return if rest.is_empty() { Vec::new() } else { vec![Item::Group(Group { clip, ..group(node, items) })] };
+        }
+    }
+    let (by, soft) = match whole(&by, Some(all)) {
+        Some((by, d, s)) if d.opacity == 1.0 => (by, Soft { inverse: true, tint: Some(WHITE), ..s.clone() }),
+        _ => {
+            let soft = Soft { content: by, sigma: [0.0; 2], linear_light: false, tint: Some(WHITE), inverse: true };
+            (Vec2::ZERO, soft)
+        }
+    };
+    // Shapes in one colour are drawn again with that paint; anything else is masked with it.
+    let shape = match &items[..] {
+        [Item::Draw(Draw { place, outline, ink: Ink::Fill(rule), paint: Ground::Color(c), opacity, .. })] => {
+            Some((*place * outline.clone(), *rule, *c, *opacity))
+        }
+        _ => one_color(&items).filter(|_| solid(&items)).and_then(|c| {
+            let region = silhouette(&items)?;
+            Some((region.path, region.rule, c, 1.0))
+        }),
+    };
+    if let Some((outline, rule, color, opacity)) = shape {
+        let outline = Affine::translate(-by) * outline;
+        let (place, paint) = (Affine::translate(by), Ground::Soft(Soft { tint: Some(color), ..soft }));
+        let blend = Blend::Normal;
+        return vec![Item::Draw(Draw { node, place, outline, ink: Ink::Fill(rule), paint, opacity, blend })];
+    }
+    let rest = shown(node, Affine::translate(by), all - by, soft);
+    masked(node, items, rest)
+}
+
+/// Whether a map keeps every shape's proportions.
+fn even(m: Affine) -> bool {
+    let [a, b, c, d, ..] = m.as_coeffs();
+    let little = 1e-6 * a.hypot(b);
+    let same = |p: f64, q: f64| (p - q).abs() <= little;
+    (same(a, d) && same(b, -c)) || (same(a, -d) && same(b, c))
+}
+
+fn style(width: f64, cap: Cap, join: Join) -> kurbo::Stroke {
+    let cap = match cap {
+        Cap::Butt => kurbo::Cap::Butt,
+        Cap::Round => kurbo::Cap::Round,
+        Cap::Square => kurbo::Cap::Square,
+    };
+    let (join, limit) = match join {
+        Join::Miter(limit) | Join::MiterClip(limit) => (kurbo::Join::Miter, limit),
+        Join::Round => (kurbo::Join::Round, 4.0),
+        Join::Bevel => (kurbo::Join::Bevel, 4.0),
+    };
+    kurbo::Stroke::new(width).with_caps(cap).with_join(join).with_miter_limit(limit)
+}
+
+/// What is drawn of a stroke: the path itself, or the outline of its stroke to fill.
+fn stroked(path: &BezPath, s: &Stroke, to: Affine) -> (BezPath, Ink) {
+    if even(to) && s.dash.is_empty() && !matches!(s.join, Join::MiterClip(_)) {
+        return (path.clone(), Ink::Stroke { width: s.width, cap: s.cap, join: s.join });
+    }
+    let mut style = style(s.width, s.cap, s.join);
+    if !s.dash.is_empty() {
+        style = style.with_dashes(s.dash_offset, s.dash.iter().copied());
+    }
+    let [a, b, c, d, ..] = to.as_coeffs();
+    let fine = 0.01 / a.hypot(b).max(c.hypot(d));
+    (kurbo::stroke(path, &style, &Default::default(), fine), Ink::Fill(FillRule::NonZero))
+}

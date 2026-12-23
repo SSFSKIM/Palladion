@@ -42,3 +42,7 @@ add_executable(pld-n5-supply tests/supply.cpp)
 target_link_libraries(pld-n5-supply PRIVATE pld_coverage2d_cpu)
 set_target_properties(pld-n5-supply PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 include(tests/cpu_bench.cmake)
+# The resvg suite's gradients against resvg: tests/svg/run.sh.
+add_executable(pld-n5-svg tests/svg/svg.cpp)
+target_link_libraries(pld-n5-svg PRIVATE pld_coverage2d_cpu)
+set_target_properties(pld-n5-svg PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

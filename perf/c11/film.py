@@ -26,7 +26,7 @@ CLOCK = ("physics", "impulse", "squeeze")  # an expression of theirs reads the s
 TAKES = dict(seams=suite.ROOT/"examples/foundation_seams/scene.lock/assets/narr/seams.json",
              area=suite.ROOT/"examples/circle_area/scene.lock/assets/narr/area.json")
 FLICKS, FPS = 705_600_000, 30
-SCENE = Path(__file__).with_name("film")/"scene.py"
+SCRIPTS = dict(scene=Path(__file__).with_name("film")/"scene.py", list=Path(__file__).with_name("film")/"film.py")
 TOOL = suite.BIN/"pld-scene"
 
 
@@ -44,10 +44,12 @@ def speech(shots, seconds):
     return out
 
 
-def stage(root, names=SHOTS, *, edit=None, longer=0, clock="scene"):
+def stage(root, names=SHOTS, *, edit=None, longer=0, clock="scene", form="scene"):
     """An author's project: the film's script, the shots' own scripts, and the narration's lock. `edit` names a shot to
     revise; `longer` holds the first shot's last picture that many frames more, so that everything after it moves;
-    `clock="own"` gives each shot a clock of its own, driven by an animation, in place of the scene's."""
+    `clock="own"` gives each shot a clock of its own, driven by an animation, in place of the scene's. `form="list"` writes
+    the same lesson as a list of shots, each a scene of its own with what is said over it."""
+    require(form == "scene" or clock == "scene", "a shot of a list has a clock of its own already")
     takes = {name: json.loads(path.read_text()) for name, path in TAKES.items()}
     data = suite.catalog(list(names))
     require(not data["gaps"] and all(s["fps"] == FPS for s in data["shots"]), "a shot is missing or at another rate")
@@ -56,22 +58,24 @@ def stage(root, names=SHOTS, *, edit=None, longer=0, clock="scene"):
         if shot["name"] == edit:
             suite.edit(shot, script)
     require(edit is None or edit in names, "the edited shot is not in the film")
-    shots = [dict(name=s["name"], script=s["script"], frames=s["frames"]) for s in data["shots"]]
-    shots[0]["frames"] += longer
+    shots = [dict(name=s["name"], script=s["script"], frames=s["frames"], held=0) for s in data["shots"]]
+    shots[0].update(frames=shots[0]["frames"] + longer, held=longer)
     said = speech(shots, {k: t["media"]["duration_flicks"]/FLICKS for k, t in takes.items()})
+    require(said, "no shot is long enough for a take")
+    project, starts = "palladion-c11-film", np.cumsum([0, *(s["frames"] for s in shots)]).tolist()
     for n in said:
         spec = dict(takes[n["take"]]["request"]["spec"])
-        n.update(text=spec.pop("text"), voice=spec)
-        lock = root/"scene.lock/assets/narr"/f"{n['id']}.json"
+        at = int(np.searchsorted(starts, n["frame"], "right")) - 1
+        n.update(text=spec.pop("text"), voice=spec, shot=shots[at]["name"], in_shot=n["frame"] - starts[at])
+        scene = "scene" if form == "scene" else f"film.{n['shot']}"
+        lock = root/f"{scene}.lock/assets/narr"/f"{n['id']}.json"
         lock.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(TAKES[n["take"]], lock)
-    require(said, "no shot is long enough for a take")
-    project = "palladion-c11-film"
-    (root/"scene.lock/lock.json").write_text(json.dumps(dict(format="palladion.lock/1", project=project, scene="scene")))
+        (lock.parents[2]/"lock.json").write_text(json.dumps(dict(format="palladion.lock/1", project=project, scene=scene)))
     (root/"palladion.json").write_text(json.dumps(dict(format="palladion.project/1", project=project)))
     (root/"film.json").write_text(json.dumps(dict(shots=shots, narration=said, clock=clock)))
-    shutil.copyfile(SCENE, root/"scene.py")
-    return root/"scene.py", shots
+    shutil.copyfile(SCRIPTS[form], root/SCRIPTS[form].name)
+    return root/SCRIPTS[form].name, shots
 
 
 class Built:
@@ -106,6 +110,9 @@ class Built:
                               cwd=suite.ROOT, capture_output=True, text=True, timeout=300)
         wall = time.monotonic() - start
         require(proc.returncode == 0, f"{name} did not build: {proc.stderr[-2000:]}")
+        if script.name == "film.py":
+            self.report[name] = dict(wall_s=wall)
+            return out/"film.film.json"
         report = json.loads((out/"report.json").read_text())
         job, = report["jobs"]
         self.report[name] = dict(wall_s=wall, script_s=report["builder_seconds"], job_s=job["job_seconds"], frames=job["frames"])
@@ -113,6 +120,11 @@ class Built:
 
     def package(self, name):
         return self.root/"out"/name/"scene.pldn"
+
+    def placed(self, name):
+        """The package of a shot in a film that is a list."""
+        shot, = [s for s in json.loads(self.film.read_text())["shots"] if s["name"] == name]
+        return self.film.parent/shot["package"]
 
     def spans(self):
         at = 0
@@ -205,14 +217,18 @@ def finish(script, out, env, size, *flags):
     out.with_suffix(".log").write_text(done.stdout + done.stderr)
     require(done.returncode == 0, f"{out.name} failed: {done.stderr[-2000:]}")
     report = json.loads((out/"report.json").read_text())
-    for part, name in (("expression_nodes", "nodes"), ("wire_writer", "writer")):  # Python's own are several times slower
-        require(report[part][name] == "compiled", f"timed without the build's compiled {name}: {report[part].get('reason')}")
+    # A film that is a list has a report for each shot; they are built side by side, so their seconds don't add up to a wait.
+    scenes = [json.loads((out/s["report"]).read_text()) for s in report["shots"]] if "shots" in report else [report]
+    for scene in scenes:
+        for part, name in (("expression_nodes", "nodes"), ("wire_writer", "writer")):  # Python's own are several times slower
+            require(scene[part][name] == "compiled", f"timed without the build's compiled {name}: {scene[part].get('reason')}")
     jobs = {j["job"]: j for j in report["jobs"]}
-    build, encode = jobs["build"], jobs["encode"]
+    builds, encode = [next(j for j in scene["jobs"] if j["job"] == "build") for scene in scenes], jobs["encode"]
     # A silent scene has no master job: its one job is the picture, joined, and its seconds are the whole command's.
     master = jobs.get("master") or dict(mix_seconds=0, join_seconds=encode["join_seconds"], sound_kept=None)
-    return dict(wall_s=wall, script_s=report["builder_seconds"], build_s=build["job_seconds"], frames=build["frames"],
-                package=build["package_hash"], plan_s=encode["plan_seconds"], picture_s=encode["seconds"],
+    return dict(wall_s=wall, script_s=sum(s["builder_seconds"] for s in scenes), build_s=sum(b["job_seconds"] for b in builds),
+                built_s=max((s["seconds"] for s in report.get("shots", ())), default=None), frames=sum(b["frames"] for b in builds),
+                package=[b["package_hash"] for b in builds] if "shots" in report else builds[0]["package_hash"], plan_s=encode["plan_seconds"], picture_s=encode["seconds"],
                 draw_s=encode["job_seconds"] - encode["plan_seconds"], sound_s=master["mix_seconds"], join_s=master["join_seconds"],
                 sound_kept=master["sound_kept"], **{k: encode[k] for k in ("chunks", "chunks_made", "rendered", "reused", "cached", "kept")})
 
@@ -256,11 +272,11 @@ def host():
 
 
 @contextmanager
-def takes(directory, size, names):
+def takes(directory, size, names, form="scene"):
     """`take(name, script, *flags)` times a finished file and keeps its row as it ends. One warm daemon: a short film of
     the same settings goes first and isn't recorded."""
     from . import executor
-    record = dict(host(), size=size, shots=list(names), complete=False, rows={})
+    record = dict(host(), size=size, form=form, shots=list(names), complete=False, rows={})
     directory.mkdir()
     env = dict(os.environ, PALLADION_CACHE_DIR=str(directory/"cache"), PALLADION_DAEMON=str(suite.BIN/"palladiond"),
                PALLADION_DAEMON_IDLE_EXIT="600")
@@ -283,21 +299,21 @@ def takes(directory, size, names):
     save()
 
 
-def sitting(directory, size, names=SHOTS, edits=SHOTS):
+def sitting(directory, size, names=SHOTS, edits=SHOTS, form="scene"):
     """The film from nothing, again unchanged, after one edit in each shot, and an edited film from nothing."""
-    with takes(directory, size, names) as take:
+    with takes(directory, size, names, form) as take:
         projects = {}
         for name in (None, *edits):
             projects[name] = directory/"projects"/(name or "original")
             projects[name].mkdir()
-            stage(projects[name], names, edit=name)
-        original = projects[None]/"scene.py"
+            projects[name], _ = stage(projects[name], names, edit=name, form=form)
+        original = projects[None]
         take("first", original)
         take("again", original)
         for name in edits:
-            take(f"edit-{name}", projects[name]/"scene.py")
+            take(f"edit-{name}", projects[name])
         take("again-last", original)
-        take("whole", projects[edits[0]]/"scene.py", "--no-cache")
+        take("whole", projects[edits[0]], "--no-cache")
 
 
 def alone(directory, size, names=SHOTS):
@@ -328,6 +344,8 @@ if __name__ == "__main__":
     p = sub.choices["sitting"]
     p.add_argument("--shots", nargs="+", choices=(*SHOTS, "volume"), default=list(SHOTS), help="another film")
     p.add_argument("--edits", nargs="+", choices=(*SHOTS, "volume"), help="default: every shot's")
+    for name in ("stage", "sitting"):
+        sub.choices[name].add_argument("--form", choices=SCRIPTS, default="scene", help="one scene, or a list of shots")
     for name in ("check", "cost", "hold"):
         sub.choices[name].add_argument("--clock", choices=("scene", "own"), default="scene")
     p = sub.add_parser("encoded", help="cpp/render/source/tests/encoded.py on the film: today's renderer and the new one to a closed file")
@@ -335,7 +353,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.command == "stage":
         args.directory.mkdir()
-        print(stage(args.directory, edit=args.edit)[0])
+        print(stage(args.directory, edit=args.edit, form=args.form)[0])
     elif args.command == "check":
         with Built(SHOTS, clock=args.clock) as built:
             for name, rows in check(built, os.cpu_count() or 4).items():
@@ -351,7 +369,7 @@ if __name__ == "__main__":
         sys.argv = ["encoded.py", *args.arguments, "--shots", "film"]
         encoded.main()
     elif args.command == "sitting":
-        sitting(args.directory.resolve(), args.size, args.shots, args.edits or args.shots)
+        sitting(args.directory.resolve(), args.size, args.shots, args.edits or args.shots, args.form)
     elif args.command == "alone":
         alone(args.directory.resolve(), args.size)
     else:

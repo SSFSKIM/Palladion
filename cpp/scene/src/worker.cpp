@@ -109,6 +109,7 @@ void apply(const detail::GeometryEffect& g, const eval::NodePrep& p, eval::Evalu
   n.embedding = p.embedding;
   n.domain = p.domain;
   n.geometry = g.geometry;
+  if (p.in_paint_box()) n.paint_box = g.paint_box;
   if (g.empty_choice) {
     n.bounds = eval::Bounds{};
     n.local_bounds = eval::Bounds{};
@@ -128,6 +129,7 @@ std::size_t bytes_of(const detail::GeometryEffect& g) {
 std::string effect_difference(const eval::EvaluatedNode& a, const eval::EvaluatedNode& b) {
   auto same = [](const auto& x, const auto& y) { return std::memcmp(&x, &y, sizeof x) == 0; };
   if (a.embedding != b.embedding || a.domain != b.domain) return "embedding";
+  if (!same(a.paint_box, b.paint_box)) return "paint box";
   if (a.geometry.kind != b.geometry.kind || a.geometry.resource != b.geometry.resource || !a.geometry.path != !b.geometry.path)
     return "geometry";
   if (a.geometry.path && a.geometry.path != b.geometry.path &&
@@ -156,8 +158,8 @@ std::string effect_difference(const eval::EvaluatedNode& a, const eval::Evaluate
 /// properties whose steps are not needed (a bit per PropertyId) and whether its transform, paint and
 /// geometry steps are not; per read, whether a step not needed takes it and none needed does.
 struct Stale {
-  std::vector<std::uint32_t> properties;
-  std::vector<char> transform, paint, opacity, geometry, read;
+  std::vector<std::uint64_t> properties;
+  std::vector<char> transform, paint, opacity, geometry, gradient, read;
 };
 
 Stale stale_at(const OpenedScene::Impl& o, std::int64_t frame) {
@@ -168,6 +170,7 @@ Stale stale_at(const OpenedScene::Impl& o, std::int64_t frame) {
   st.paint.assign(count, 0);
   st.opacity.assign(count, 0);
   st.geometry.assign(count, 0);
+  st.gradient.assign(count, 0);
   st.read.assign(reads, 0);
   if (!o.varies->presence()) return st;
   std::vector<char> taken(reads, 0);
@@ -186,14 +189,26 @@ Stale stale_at(const OpenedScene::Impl& o, std::int64_t frame) {
       continue;
     }
     switch (step.kind) {
-      case eval::EvalStep::Kind::Property: st.properties[step.node] |= 1u << std::uint32_t(step.property); break;
+      case eval::EvalStep::Kind::Property: st.properties[step.node] |= std::uint64_t(1) << std::uint32_t(step.property); break;
       case eval::EvalStep::Kind::Transform: st.transform[step.node] = 1; break;
       case eval::EvalStep::Kind::Paint: st.paint[step.node] = 1; break;
       case eval::EvalStep::Kind::Geometry: st.geometry[step.node] = 1; break;
+      case eval::EvalStep::Kind::Gradient: st.gradient[step.node] = 1; break;
     }
   }
   for (std::size_t r = 0; r < reads; ++r) st.read[r] = st.read[r] && !taken[r];
   return st;
+}
+
+bool same_paint(const std::optional<eval::EvaluatedGradient>& a, const std::optional<eval::EvaluatedGradient>& b) {
+  if (!a || !b) return !a && !b;
+  const auto bits = [](const auto& x, const auto& y) {
+    return x.size() == y.size() && std::memcmp(x.data(), y.data(), sizeof(x[0]) * x.size()) == 0;
+  };
+  static_assert(sizeof(eval::EvaluatedGradient::Stop) == 5 * sizeof(double));
+  return a->kind == b->kind && bits(a->color, b->color) && bits(a->stops, b->stops) && a->spread == b->spread &&
+         a->interpolation == b->interpolation && a->premultiplied == b->premultiplied && bits(a->place, b->place) &&
+         bits(a->from, b->from) && bits(a->to, b->to);
 }
 
 /// The first difference between a scene a worker ran steps in (`a`) and the scene evaluated in
@@ -219,13 +234,19 @@ std::string scene_difference(const Scene& a, std::size_t count, const EvaluatedS
     const bool transform_stale = stale.transform[i] != 0, paint_stale = stale.paint[i] != 0,
                opacity_stale = paint_stale || stale.opacity[i] != 0, geometry_stale = stale.geometry[i] != 0;
     for (std::size_t k = 0; k < eval::kPropertyCount; ++k)
-      if (!(stale.properties[i] & (1u << k)) && !bits(x.properties[k], y.properties[k]))
+      if (!(stale.properties[i] >> k & 1u) && !bits(x.properties[k], y.properties[k]))
         return at + "property " + std::to_string(k);
     if (!transform_stale && ((!exempt && !bits(x.world, y.world)) || !bits(x.local, y.local))) return at + "transform";
     if ((!paint_stale && x.visible != y.visible) ||
         (!opacity_stale && (!same(x.opacity, y.opacity) || (!exempt && !same(x.stroke_scale, y.stroke_scale)))))
       return at + "paint";
+    if (!stale.gradient[i]) {
+      if (!x.paints != !y.paints) return at + "paints";
+      if (x.paints && !(same_paint(x.paints->fill, y.paints->fill) && same_paint(x.paints->stroke, y.paints->stroke)))
+        return at + "gradient";
+    }
     if (geometry_stale) continue;
+    if (!bits(x.paint_box, y.paint_box)) return at + "paint box";
     if (x.embedding != y.embedding || x.domain != y.domain) return at + "embedding";
     if ((!exempt && !transform_stale && !same_bounds(x.bounds, y.bounds)) || !same_bounds(x.local_bounds, y.local_bounds))
       return at + "bounds";
@@ -318,11 +339,30 @@ struct Worker::State {
 
   bool time_steps = false;
   bool stretch_bound = true;
+  bool formulas = true;
   bool memo_gate = true;
+  eval::FormulaTable table;             // the formulas' values at the instants expected
+  std::vector<std::int64_t> expected;   // those instants
+
+  /// Tells the table the instants asked next. The scene's first frames asked one instant at a time do not
+  /// pay for finding its formulas.
+  void expect(std::vector<std::int64_t> times) {
+    expected = std::move(times);
+    if (!formulas || expected.empty()) return;
+    if (!table.used()) {
+      if (expected.size() < 2 && o.alone.load(std::memory_order_relaxed) < 8) {
+        o.alone.fetch_add(1, std::memory_order_relaxed);
+        return;
+      }
+      table.use(o.formulas());
+    }
+    table.expect(expected);
+  }
 
   State(std::shared_ptr<const OpenedScene> s, const WorkerOptions& options)
       : scene(std::move(s)), o(scene->impl()), scratch(o.varies->scratch()), resident_view(o),
-        time_steps(options.time_steps), stretch_bound(options.stretch_bound), memo_gate(options.memo_gate) {
+        time_steps(options.time_steps), stretch_bound(options.stretch_bound), formulas(options.formulas),
+        memo_gate(options.memo_gate) {
     memos.geometry.bound(options.memo_entries, options.memo_bytes);
     memos.narrow.bound(options.memo_entries, options.memo_bytes);
     memos.cut.bound(options.memo_entries, options.memo_bytes);
@@ -340,12 +380,23 @@ struct Worker::State {
     const std::uint32_t i = step.node;
     const std::int32_t g = o.geometry_slot[i];
     if (step.kind == eval::EvalStep::Kind::Geometry && g >= 0) {
-      if (!memos.geometry.on() || !through_memo(s, t, std::size_t(g))) {
+      // The table's points first: they cost less than the memo's key, so no memo is asked and none keeps them. The
+      // path is left unkeyed as one the gate ran past is (through_memo), so the narrowing keeps it once it holds; the
+      // table's bits are the interpreter's (formulas.h), so its key names the same path by either route. The memo's
+      // gate then covers what the table does not hold.
+      if (table.holds_path(s, t)) {
+        o.e->run_step(sc, s, t, {}, &table);
+        clock.identity[std::size_t(g)] = {};
+        if (memos.geometry.on()) {
+          clock.unkeyed_step[std::size_t(g)] = s + 1;
+          clock.unkeyed_at[std::size_t(g)] = clock.advance;
+        }
+      } else if (!memos.geometry.on() || !through_memo(s, t, std::size_t(g))) {
         o.e->run_step(sc, s, t, {});
         clock.identity[std::size_t(g)] = {};
       }
     } else {
-      o.e->run_step(sc, s, t, {});
+      o.e->run_step(sc, s, t, {}, &table);
     }
     // A rank's step moves its node in the paint order and nothing a record or a local holds (D6):
     // no field of a Draw2 reads ZIndex or PaintRank, which only the paint order reads
@@ -375,6 +426,7 @@ struct Worker::State {
   /// The geometry step of slot g through the memo, unless its gate is shut (Gate): false then, and the step is the
   /// caller's to run.
   bool through_memo(std::uint32_t s, std::int64_t t, std::size_t g) {
+    clock.unkeyed_step[g] = 0;
     if (!memo_gate) {
       geometry(s, t, g);
       return true;
@@ -387,7 +439,6 @@ struct Worker::State {
       clock.unkeyed_at[g] = clock.advance;
       return false;
     }
-    clock.unkeyed_step[g] = 0;
     if (geometry(s, t, g)) {
       gate = {};
     } else if (++gate.misses >= kMissRun) {
@@ -422,7 +473,7 @@ struct Worker::State {
     }
     o.e->run_step(sc, s, t, {});
     const eval::EvaluatedNode& n = node(sc, i);
-    detail::GeometryEffect effect{n.geometry, n.local_bounds, p.chooses && !p.chosen(n)};
+    detail::GeometryEffect effect{n.geometry, n.local_bounds, p.chooses && !p.chosen(n), n.paint_box};
     const std::size_t size = bytes_of(effect);
     memos.geometry.put(key, std::move(effect), size);
     return false;
@@ -556,6 +607,16 @@ WorkerCounts Worker::counts() const {
   return c;
 }
 
+void Worker::expect(std::span<const std::int64_t> frames, const eval::Shutter& shutter) {
+  const eval::SceneEvaluator& ev = *s_->o.evaluator;
+  std::vector<std::int64_t> times;
+  if (shutter.fault().empty())
+    for (std::int64_t f : frames)
+      if (ev.grid().frame_in_range(f))
+        for (std::int64_t t : ev.step_times(f, shutter)) times.push_back(t);
+  s_->expect(std::move(times));
+}
+
 void Worker::empty_memos() {
   s_->memos.geometry.clear();
   s_->memos.narrow.clear();
@@ -590,7 +651,8 @@ Worker::StateParts Worker::state_parts() const {
   // The state itself, its scenes' slots, and the resident view's own tables (its time, reads and
   // framed products, which the view keeps apart from the published scene).
   out.fixed = sizeof(State) - sizeof(Leaf4Hasher) + s_->leaves.bytes() + s_->kept.capacity() * sizeof(detail::Kept) +
-              s_->inline_guess.capacity() * sizeof(std::uint32_t);
+              s_->inline_guess.capacity() * sizeof(std::uint32_t) + s_->table.bytes() +
+              s_->expected.capacity() * sizeof(std::int64_t);
   const EvaluatedScene& shell = s_->resident_view.shell;
   out.fixed += sizeof(Scene) + shell.reads.capacity() * sizeof(double) + shell.has_read.capacity() +
                shell.in_frame.size() * (sizeof(eval::Mat4) + 32);
@@ -631,7 +693,7 @@ Worker::StateParts Worker::state_parts() const {
   }
   kept_bytes(s_->none);
   const detail::Varies::Scratch& x = s_->scratch;
-  out.fixed += x.properties.capacity() * sizeof(std::uint32_t) + x.transform.capacity() + x.paint.capacity() +
+  out.fixed += x.properties.capacity() * sizeof(x.properties[0]) + x.geometry.capacity() * sizeof(x.geometry[0]) + x.transform.capacity() + x.paint.capacity() +
                x.transform_carried.capacity() + x.paint_carried.capacity() + x.paint_vo.capacity() + x.step.capacity() + x.read.capacity() + x.touched_reads.capacity() * sizeof(std::uint32_t) +
                (s_->rerun.capacity() + s_->fresh.capacity()) * sizeof(std::uint32_t) +
                s_->hops.capacity() * sizeof(State::Hop);
@@ -699,6 +761,8 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
     std::vector<detail::Kept*> kept;
     if (s.kept.size() < m) s.kept.resize(m);
     for (std::size_t k = 0; k < m; ++k) kept.push_back(varies ? &s.kept_at(k) : &s.none);
+    if (std::find(s.expected.begin(), s.expected.end(), times[0]) == s.expected.end())
+      s.expect({times.begin(), times.begin() + std::ptrdiff_t(m)});
     s.plan(std::span<const std::int64_t>(times).first(m));
     std::vector<EvaluatedScene> full;  // under the self-check: each step's full evaluation
     Stale stale;                       // and what presence leaves stale at the frame

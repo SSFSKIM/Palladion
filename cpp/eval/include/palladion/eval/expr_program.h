@@ -102,6 +102,8 @@ class Program {
   template <class D>
   friend struct Run;
   friend class LineProgram;  // cpp/eval/src/expr_line.h
+  friend class FormulaProgram;  // cpp/eval/src/formula_program.h
+  friend class Formulas;  // cpp/eval/src/formulas.h
 
   std::vector<Node> nodes_;                    // the live subgraph, topologically ordered
   std::vector<std::uint32_t> operands_;        // into nodes_
