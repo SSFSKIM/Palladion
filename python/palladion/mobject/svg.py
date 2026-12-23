@@ -300,6 +300,20 @@ class SVGMobject(Layer):
             raise ValueError(text)
         warnings.warn_explicit(SvgWarning(text), SvgWarning, *call_site())
 
+    _pixels = None
+
+    def at_pixel(self, x: float, y: float) -> np.ndarray:
+        """Where a pixel of the picture that `P.trace` was given is in the scene now: `x` to the right and `y` down from the
+        upper left corner of the whole picture, whatever was cropped of it."""
+        from .layer import _down
+        from .values import as_point
+
+        if self._pixels is None:
+            raise ValueError(f"{self!r} was not traced from a picture: `at_pixel` is for what `P.trace` gives")
+        into, at = _down(self, self)
+        p = into @ (np.array((x, y, 1.0)) @ self._pixels)
+        return as_point([a + b for a, b in zip(p, at)])
+
     def split(self) -> list:
         """Its shapes in the order they are drawn, as Manim's are its submobjects."""
         return shapes(self)

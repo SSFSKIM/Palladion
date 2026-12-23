@@ -185,6 +185,33 @@ fn drawn_lines_become_strokes_along_their_middle() {
 }
 
 #[test]
+fn a_dotted_line_is_drawn_through() {
+    let cloth = |x: f64, y: f64| {
+        let at = 100.0 + 12.0 * (x / 60.0).sin();
+        // Dots of five pixels, some farther apart.
+        let on = x % 9.0 < 5.0 && !(150.0..162.0).contains(&x);
+        if on && (y - at).abs() < 1.3 && (20.0..380.0).contains(&x) { INK } else { CREAM }
+    };
+    let all = drawn(&trace(&png(400, 200, cloth), &Options { lines: Some(true), ..Options::default() }).unwrap());
+    let lines: Vec<&Drawn> = all.iter().filter(|d| d.width.is_some()).collect();
+    // Forty dots, of which the row is made of a few long lines.
+    let long: f64 = lines.iter().map(|l| l.path.bounding_box().width()).sum();
+    assert!(lines.len() < 4 && (270.0..365.0).contains(&long), "{long}: {lines:?}");
+}
+
+#[test]
+fn soft_edges_leave_no_rim() {
+    // A pixel's width of green between red and cream, as where every pixel was given its nearest colour.
+    let rim = |x: f64, y: f64| match (x - 60.0).hypot(y - 50.0) {
+        r if r < 30.0 => RED,
+        r if r < 31.4 => [60, 200, 60, 255],
+        _ => CREAM,
+    };
+    let svg = trace(&png(120, 100, rim), &Options { lines: Some(false), ..Options::default() }).unwrap();
+    assert_eq!(drawn(&svg).len(), 2, "{svg}");
+}
+
+#[test]
 fn flat_art_has_no_lines_unless_asked() {
     let wedge = |x: f64, y: f64| if (y - 50.0).abs() < x / 18.0 { INK } else if disc(x, y, 60.0, 50.0, 48.0) { CREAM } else { NONE };
     let picture = png(120, 100, wedge);

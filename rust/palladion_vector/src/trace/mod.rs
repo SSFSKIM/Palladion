@@ -227,6 +227,7 @@ impl Traced {
         };
         let palette = if palette.is_empty() { vec![[0.0; 3]] } else { palette };
         let mut of = regions::labels(&field::sharpened(&calm, &solid), &solid, &palette);
+        of = regions::without_rims(&of, &palette);
         if grain >= 0.0015 {
             of = regions::settled(&of, &calm, &palette, grain);
         }

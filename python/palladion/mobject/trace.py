@@ -13,8 +13,11 @@ import re
 import warnings
 from pathlib import Path
 
+import numpy as np
+
 from palladion.expr import call_site
 
+from .layer import _down
 from .svg import SVGMobject, _file
 
 # Counts up when the tracing of the same picture comes out otherwise: files nobody edited are then made anew.
@@ -37,7 +40,8 @@ def trace(picture, *, height: float | None = None, width: float | None = None, c
 
     `head["areas"]` holds the areas from the back, `head["lines"]` the lines over them. An area has its colour's name as its
     class and is numbered within it: `head.select(".cream")`, `head["cream-2"]`. A line has the areas it runs beside:
-    `head.select(".beside-cream-2")`. `head.select(inside=P.Circle(1))` takes what lies in a place.
+    `head.select(".beside-cream-2")`. `head.select(inside=P.Circle(1))` takes what lies in a place, and
+    `head.at_pixel(x, y)` is where a pixel of the picture is.
 
     `colors` is how many colours it has at most, or a list of them; without it as many as can be told apart. `lines=False`
     makes thin dark shapes areas too, `lines=True` strokes; without it the look of the picture decides. `tolerance` is how
@@ -94,11 +98,19 @@ def trace(picture, *, height: float | None = None, width: float | None = None, c
             else:
                 _write(path, use)
     if height is None and width is None:
-        height = 8 * (size[1] if size else _height(use)) / 1080  # as `ImageMobject`
+        height = 8 * (size or _size(use))[1] / 1080  # as `ImageMobject`
     if path is not None:
         _made[path] = (name, key, call_site()[:2])
     made = SVGMobject.__new__(SVGMobject)
     made._read(str(path) if path is not None else name, use, height=height, width=width, page=True, **options)
+    wide, high = size or _size(use)
+    each = height / high if width is None else width / wide
+    left, top = (0, 0) if crop is None else how["crop"][:2]
+    # From a pixel (x, y, 1) to the layer's own coordinates, which go with it.
+    drawn = np.array([[each, 0, 0], [0, -each, 0], [-(left + wide / 2) * each, (top + high / 2) * each, 0]])
+    into, at = _down(made, made)
+    drawn[2] -= np.array(at, float)
+    made._pixels = drawn @ np.linalg.inv(into).T
     return made
 
 
@@ -172,9 +184,12 @@ def _write(path: Path, data: bytes) -> None:
              "each time. `svg=` names another place, `svg=False` asks for no file")
 
 
-def _height(svg: bytes) -> float:
-    page = re.search(rb'viewBox="[^"]*?([\d.]+)"', svg)
-    return float(page[1]) if page else 1080.0
+def _size(svg: bytes) -> tuple[float, float]:
+    page = re.search(rb'<svg [^>]*?viewBox="\s*[\d.eE+-]+[\s,]+[\d.eE+-]+[\s,]+([\d.eE+]+)[\s,]+([\d.eE+]+)\s*"', svg)
+    if page is None:
+        raise ValueError("the edited drawing has no viewBox, which says how many pixels the picture has: "
+                         "save it with one, or remove the file to trace the picture anew")
+    return float(page[1]), float(page[2])
 
 
 def _say(text: str) -> None:

@@ -77,6 +77,21 @@ def test_a_picture_lies_where_the_image_of_it_would(head) -> None:
     assert crop.select(".cream").get_center() == pytest.approx([0, 0, 0], abs=.02)
 
 
+def test_a_pixel_is_found_wherever_the_picture_goes(head) -> None:
+    traced = P.trace(head, height=6)
+    mouth = traced["red-1"]
+    assert traced.at_pixel(80, 60) == pytest.approx([0, 0, 0]) and traced.at_pixel(60, 70) == pytest.approx(mouth.get_center(), abs=.02)
+    crop = P.trace(head, height=6, crop=(20, 10, 80, 80))
+    assert crop.at_pixel(60, 50) == pytest.approx([0, 0, 0]) and crop.at_pixel(20, 10) == pytest.approx([-3, 3, 0])
+    traced.shift(2*P.RIGHT).rotate(.7).scale(.5)
+    P.Layer(traced).shift(P.UP)
+    middle = P.VGroup(*traced.select(".black")).get_center()
+    for of in (traced, traced.copy()):
+        assert of.at_pixel(60, 45) == pytest.approx(middle, abs=.02)
+    with pytest.raises(ValueError, match="P.trace"):
+        P.SVGMobject(Path(__file__).parent / "data" / "walker.svg").at_pixel(0, 0)
+
+
 def test_its_parts_are_found_by_colour_and_by_place(head) -> None:
     traced = P.trace(head, height=6)
     assert isinstance(traced, P.SVGMobject) and [m.node.key for m in traced["areas"]][0] == "cream-1"

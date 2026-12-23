@@ -183,11 +183,31 @@ fn trace([depth, measured]: &[Grid<f32>; 2], colors: &Grid<Lab>, solid: &Grid<bo
     let mut thin = on.clone();
     thinned(&mut thin);
     let ways = ways(&thin, |k| f64::from(far[k]));
-    joined(ways.into_iter().filter_map(|(points, closed)| line(points, closed, measured, colors, solid, radius)).collect())
+    let mut lines = ways.into_iter().filter_map(|(points, closed)| line(points, closed, measured, colors, solid, radius)).collect();
+    // Near ends first; then what lies on in the direction of a longer line, dot by dot, as far as a dotted line's gaps go.
+    lines = joined(lines, false);
+    for _ in 0..3 {
+        let before = lines.len();
+        lines = joined(lines, true);
+        if lines.len() == before {
+            break;
+        }
+    }
+    lines.retain(|l| l.length() >= (3.5 * l.width).max(6.0));
+    lines
 }
 
-/// Lines that go on into one another past a gap where the pen left the paper's grain, as one.
-fn joined(lines: Vec<Line>) -> Vec<Line> {
+/// Lines that go on into one another past a gap where the pen left the paper's grain, as one. `along` a long line's own
+/// direction the gaps may be wider and what lies past them a dot, which has no direction.
+fn joined(lines: Vec<Line>, along: bool) -> Vec<Line> {
+    let long = |l: &Line| l.length() > 8.0 * l.width;
+    let widest = if along { 9.0 } else { 5.0 };
+    // A broad stroke has no longer gaps than the picture's others.
+    let usual = {
+        let mut all: Vec<f64> = lines.iter().map(|l| l.width).collect();
+        all.sort_by(f64::total_cmp);
+        all.get(all.len() / 2).copied().unwrap_or(0.0)
+    };
     // Out of an end, over some of the line.
     let out = |l: &Line, end: usize| {
         let n = l.points.len();
@@ -205,7 +225,7 @@ fn joined(lines: Vec<Line>) -> Vec<Line> {
         })
         .collect();
     // By squares as wide as a gap may be: what is farther than the next square need not be looked at.
-    let square = 5.0 * lines.iter().map(|l| l.width).fold(0.0, f64::max) + 4.0;
+    let square = widest * lines.iter().map(|l| l.width).fold(0.0, f64::max) + 4.0;
     let cell = |p: Point| ((p.x / square).floor() as i32, (p.y / square).floor() as i32);
     let mut near: std::collections::HashMap<(i32, i32), Vec<usize>> = std::collections::HashMap::new();
     let mut found = Vec::new();
@@ -218,8 +238,19 @@ fn joined(lines: Vec<Line>) -> Vec<Line> {
             let (la, lb) = (&lines[a.0], &lines[b.0]);
             let gap = b.2 - a.2;
             let far = gap.hypot();
-            let wide = la.width.max(lb.width);
-            if a.0 == b.0 || far > 5.0 * wide + 4.0 || wide > 3.0 * la.width.min(lb.width) {
+            let wide = if along { la.width.min(lb.width).min(1.5 * usual) } else { la.width.max(lb.width) };
+            if a.0 == b.0 || far > widest * wide + 4.0 || la.width.max(lb.width) > if along { 2.0 } else { 3.0 } * la.width.min(lb.width) {
+                continue;
+            }
+            if along {
+                // Every long one of the two looks at the other's end, which is its nearer.
+                let looks = |l: &Line, way: Vec2, to: Vec2| !long(l) || way.dot(to) > 0.97 * far;
+                let nearer = |l: &Line, p: Point, from: Point| l.closed || [l.points[0], l.points[l.points.len() - 1]].iter().all(|q| (*q - from).hypot() >= (p - from).hypot());
+                let one = long(la) || long(lb);
+                if one && far > 1.0 && looks(la, a.3, gap) && looks(lb, b.3, -gap) && nearer(lb, b.2, a.2) && nearer(la, a.2, b.2)
+                    && super::field::dist(la.color, lb.color) < 0.2 {
+                    found.push((far, (a.0, a.1), (b.0, b.1)));
+                }
                 continue;
             }
             if far > 0.8 * la.length().min(lb.length()) + 6.0 || super::field::dist(la.color, lb.color) > 0.3 {
@@ -227,7 +258,10 @@ fn joined(lines: Vec<Line>) -> Vec<Line> {
             }
             // Both ends look at one another.
             let straight = if far > 1.5 { (a.3.dot(gap) / far).min(-b.3.dot(gap) / far) } else { -a.3.dot(b.3) };
-            if straight > 0.8 && a.3.dot(b.3) < -0.6 {
+            // Of a dot, or a dash hardly longer, the direction is a guess.
+            let dots = far < 3.0 * wide && la.length().min(lb.length()) < 4.0 * wide;
+            let (one, both) = if dots { (0.6, -0.3) } else { (0.8, -0.6) };
+            if straight > one && a.3.dot(b.3) < both {
                 found.push((far * (2.0 - straight), (a.0, a.1), (b.0, b.1)));
             }
         }
@@ -294,7 +328,7 @@ fn joined(lines: Vec<Line>) -> Vec<Line> {
 /// A line from the pixels of its middle: its true middle, width and colour.
 fn line(points: Vec<Point>, closed: bool, depth: &Grid<f32>, colors: &Grid<Lab>, solid: &Grid<bool>, radius: usize) -> Option<Line> {
     let n = points.len();
-    if n < 4 {
+    if n < 2 {
         return None;
     }
     let reach = radius as f64 + 1.0;
@@ -347,7 +381,8 @@ fn line(points: Vec<Point>, closed: bool, depth: &Grid<f32>, colors: &Grid<Lab>,
         return None;
     }
     let line = Line { points: moved, widths, color: color.map(|c| c / all), width, closed, depth: depths[deep[n / 6]] };
-    (line.length() >= (3.5 * width).max(6.0)).then_some(line)
+    // A dot may yet be one of a row.
+    (line.length() >= (0.4 * width).max(1.0)).then_some(line)
 }
 
 /// A mask down to lines a pixel wide (Zhang and Suen).

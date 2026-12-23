@@ -156,6 +156,85 @@ pub fn labels(colors: &Grid<Lab>, solid: &Grid<bool>, palette: &[Lab]) -> Grid<u
     Grid::from(w, h, of, 0)
 }
 
+/// Takes away the rims that soft edges leave: strips a pixel or two wide, of a colour of their own, with another on each
+/// side. A thin thing on one ground has the same on both sides, and an ink line is darker than either: those stay, and so
+/// does the narrow place of a wider area, which is short.
+pub fn without_rims(labels: &Grid<u32>, palette: &[Lab]) -> Grid<u32> {
+    let (w, h) = (labels.w as isize, labels.h as isize);
+    // Within some three by three of its own colour.
+    let whole = |x: usize, y: usize| {
+        let (x, y) = (x as isize, y as isize);
+        let v = labels.near(x, y);
+        v == GROUND
+            || (0..9).any(|k| {
+                let (i, j) = (x - 2 + k % 3, y - 2 + k / 3);
+                (0..9).all(|m| labels.get(i + m % 3, j + m / 3) == Some(v))
+            })
+    };
+    let firm = Grid::from(labels.w, labels.h, whole, false);
+    let mut narrow = Grid::new(labels.w, labels.h, false);
+    let mut seen = firm.clone();
+    let mut strip = Vec::new();
+    for start in 0..labels.at.len() {
+        if seen.at[start] {
+            continue;
+        }
+        strip.clear();
+        strip.push(start);
+        seen.at[start] = true;
+        let (mut k, mut wider) = (0, false);
+        while let Some(&at) = strip.get(k) {
+            k += 1;
+            let (x, y) = ((at % labels.w) as isize, (at / labels.w) as isize);
+            for (i, j) in [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)] {
+                if labels.get(x + i, y + j) == Some(labels.at[at]) {
+                    let to = (y + j) as usize * labels.w + (x + i) as usize;
+                    wider |= firm.at[to];
+                    if !std::mem::replace(&mut seen.at[to], true) {
+                        strip.push(to);
+                    }
+                }
+            }
+        }
+        if !wider || strip.len() >= 60 {
+            strip.iter().for_each(|&k| narrow.at[k] = true);
+        }
+    }
+    let of = |x: usize, y: usize| {
+        let v = labels.px(x, y);
+        if !narrow.px(x, y) {
+            return v;
+        }
+        // Along a row, a column or a diagonal the first firm thing on each side.
+        let mut best: Option<(isize, u32)> = None;
+        for (i, j) in [(1, 0), (0, 1), (1, 1), (1, -1)] {
+            let find = |way: isize| {
+                (1..=3).find_map(|k| {
+                    let (x, y) = (x as isize + way * k * i, y as isize + way * k * j);
+                    if x < 0 || y < 0 || x >= w || y >= h {
+                        return None;
+                    }
+                    firm.near(x, y).then(|| (k, labels.near(x, y)))
+                })
+            };
+            let (Some(a), Some(b)) = (find(-1), find(1)) else { continue };
+            if a.1 == b.1 || a.1 == v || b.1 == v {
+                return v;
+            }
+            let light = |l: u32| if l == GROUND { 1.0 } else { palette[l as usize - 1][0] };
+            if light(v) < light(a.1).min(light(b.1)) - 0.02 {
+                return v;
+            }
+            let near = if a.0 <= b.0 { a } else { b };
+            if best.is_none_or(|b| near.0 < b.0) {
+                best = Some(near);
+            }
+        }
+        best.map_or(v, |b| b.1)
+    };
+    Grid::from(labels.w, labels.h, of, 0)
+}
+
 /// Labels as a painter would have filled them: where grain makes a pixel undecided it goes with those around it.
 pub fn settled(labels: &Grid<u32>, colors: &Grid<Lab>, palette: &[Lab], grain: f32) -> Grid<u32> {
     let mut now = labels.clone();
