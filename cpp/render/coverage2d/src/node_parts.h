@@ -62,7 +62,7 @@ inline graph::Implementation member(const char* id) {
 uint32_t layers_of(const graph::NodeShape&);
 void read_products(graph::Fragment&, graph::PassTemplate&, uint32_t runs, uint32_t layers);
 uint64_t product_table_bytes(size_t runs, size_t layers);
-uint64_t write_products(const graph::RecordContext&, const gpu::PassEncoder&, uint32_t runs);  // its address; 0: the pass has none
+uint64_t write_products(const graph::RecordContext&, const gpu::PassEncoder&);  // its address; 0: the pass has none
 
 // `folds`: the one for steps with groups or paints, else for steps of solid draws.
 graph::Implementation front_member(const Options&, bool folds);

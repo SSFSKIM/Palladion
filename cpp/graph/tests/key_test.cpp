@@ -259,12 +259,12 @@ TEST(TodaysGraph, GoldenNodeHashesAndFrameKey) {
     EXPECT_EQ(std::string(pre.begin() + 8, pre.begin() + 8 + std::ptrdiff_t(kNodeDomain.size())), kNodeDomain);
   }
   EXPECT_EQ(by_kind, (std::map<std::string, std::string>{
-                         {"engine.composite", "ff72bd4da8a7b6663185588a685b78c6dfe26a2112ddf3468c5d89befb1cafed"},
-                         {"engine.out.rgba8", "5953bb5172e6c266daafdfa7becbbd0fee8a0e5bd878460eb4603b155c1ec361"},
-                         {"engine.overlay2d", "6ccc5836678d2e4e933293d45aa5b125bb4fc1db5e6da018aa4e587cb0ae6df1"},
+                         {"engine.composite", "f6dd0b5c55c5e9f79d4f5cfb915869e9deb4a2387a2f93fb94480dd63bb7aa54"},
+                         {"engine.out.rgba8", "0975bd2058eda3affe24c218d0ba7534003a10686b796bab0f793c2c65474e8c"},
+                         {"engine.overlay2d", "4559648afc6a0bfbc5331ca50367f72805bdfe3187f4c212eb6e219a414b0a82"},
                          {"engine.view3d", "9114342cef173e727f4f8f1f35b73f471f053aecbff2db66fd7a6536452a1297"},
                      }));
-  EXPECT_EQ(frame_key(g).hex(), "34648a527264331f612b993ffbf516f340132a2e3f2433407fa6e9a6a523589c");
+  EXPECT_EQ(frame_key(g).hex(), "9f27969fa0bb43d48effc8a3f24a6d7ae17c4f375235e6c2635f8b291bb2d46b");
 
   // The overlay node's preimage, written out by hand from graph.h's definition: the domain, the kind as text,
   // vec(parameter) (the step's hash, frame_size as two f32), and vec(port): the lists of kept layers and of runs, with none.
@@ -372,7 +372,7 @@ std::vector<std::string> ids_keys_of(const Graph& g) {
 TEST(TodaysGraph, TheIdsAKindReadsMoveNoNodeHashFrameKeyOrProductKey) {
   EXPECT_EQ(keys_of(eight_step_graph(registry())),
             (std::vector<std::string>{
-                "engine.overlay2d 6ccc5836678d2e4e933293d45aa5b125bb4fc1db5e6da018aa4e587cb0ae6df1",
+                "engine.overlay2d 4559648afc6a0bfbc5331ca50367f72805bdfe3187f4c212eb6e219a414b0a82",
                 "engine.view3d 9114342cef173e727f4f8f1f35b73f471f053aecbff2db66fd7a6536452a1297",
                 "engine.view3d 966eb339205bddcf09b042b3ba5672f3602a7b237ffe6eeeb7ab2f4bc38b98b3",
                 "engine.view3d ee8dedc63f9e9904bafa7182f800e69f5e3c0f934d7f586814b455020194e121",
@@ -398,7 +398,7 @@ TEST(TodaysGraph, TheIdsAKindReadsMoveNoNodeHashFrameKeyOrProductKey) {
             }));
   EXPECT_EQ(ids_keys_of(eight_step_graph(registry())),
             (std::vector<std::string>{
-                "engine.overlay2d 4c39c096d5849b8ee0c5d346067f35f614750567978a3c7fd5c9d32aecdbc0ca",
+                "engine.overlay2d 2b07a9eff2ac3dd635d0a7c9bd94e11e185316f5014873c940b674a78730680a",
                 "engine.view3d c3077829716b73e6b470dff0754cc6bb7f6d0d4d13395370b3d03ab92741c383",
                 "engine.view3d d719ff4057d06e9e3d3ee491d06d86bcca6e5eaa18cb6e04286636898ee63d00",
                 "engine.view3d c164aa87e375ce3e5b158b61f56550c626550b3025f5fdc51b6ef8c7ecfaa439",

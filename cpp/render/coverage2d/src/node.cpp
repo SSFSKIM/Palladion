@@ -194,7 +194,7 @@ void record_records(RecordContext& c, const Options& o) {
   p.records = e->address(c.uses[kUseMain][regions::OverlayTiles]);
   if (ids) p.ids = e->handle(c.uses[next++][0]);
   if (o.found) p.found = e->address(c.uses[next][0]);
-  p.products = write_products(c, *e, 0);
+  p.products = write_products(c, *e);
   p.width = c.width, p.height = c.height;
   p.values = l.values.first;
   p.empties = l.empty.count, p.flats = l.flat.count, p.edged = l.edged.first;
@@ -239,22 +239,16 @@ void parts::read_products(Fragment& f, PassTemplate& p, uint32_t runs, uint32_t 
   p.table = uint32_t(f.slots.size());
   f.slots.push_back({"products", gpu::SlotKind::Bytes, gpu::Memory::Stream});
   p.uses.push_back({SlotRef::own(*p.table), gpu::Access::Read, gpu::kStageCompute});
-  for (uint32_t k = 0; k < runs; ++k) p.uses.push_back({SlotRef::input(1, int32_t(k)), gpu::Access::Read, gpu::kStageCompute});
+  for (uint32_t k = 0; k < runs; ++k)
+    for (const uint32_t part : {regions::OverlayPixels, regions::OverlayTiles}) p.uses.push_back({SlotRef::input(1, int32_t(k), part), gpu::Access::Read, gpu::kStageCompute});
   for (uint32_t k = 0; k < layers; ++k) p.uses.push_back({SlotRef::input(0, int32_t(k)), gpu::Access::Read, gpu::kStageCompute});
 }
 uint64_t parts::product_table_bytes(size_t runs, size_t layers) { return 8 * (2 * uint64_t(runs) + layers); }
-uint64_t parts::write_products(const RecordContext& c, const gpu::PassEncoder& e, uint32_t runs) {
+uint64_t parts::write_products(const RecordContext& c, const gpu::PassEncoder& e) {
   const TableRow row = c.table(e);
-  std::byte* to = row.bytes.data();
-  const auto put = [&](const auto& slot) {
-    const uint64_t at = e.address(slot);
-    std::memcpy(to, &at, 8), to += 8;
-  };
-  const size_t all = row.bytes.size() / 8 - runs;  // they are the pass's last uses
-  for (size_t k = 0; k < all; ++k) {
-    const auto& use = c.uses[c.uses.size() - all + k];
-    if (k < runs) put(use[regions::OverlayPixels]), put(use[regions::OverlayTiles]);
-    else put(use[0]);
+  for (size_t k = 0, n = row.bytes.size() / 8, first = c.uses.size() - n; k < n; ++k) {  // they are its last uses
+    const uint64_t at = e.address(c.uses[first + k][0]);
+    std::memcpy(row.bytes.data() + 8 * k, &at, 8);
   }
   return row.address;
 }

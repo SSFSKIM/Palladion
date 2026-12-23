@@ -102,7 +102,7 @@ void record(RecordContext& c) {
   StackPush p;
   p.paints = e->address(c.uses[0][0]);
   p.pixels = e->address(c.uses[1][regions::OverlayPixels]), p.records = e->address(c.uses[1][regions::OverlayTiles]);
-  p.products = write_products(c, *e, step.runs);
+  p.products = write_products(c, *e);
   p.width = c.width, p.height = c.height;
   p.begin = uint32_t(c.chunk.begin), p.count = uint32_t(c.chunk.end - c.chunk.begin);
   const uint32_t rows = (p.count - 1) / 65535 + 1;
