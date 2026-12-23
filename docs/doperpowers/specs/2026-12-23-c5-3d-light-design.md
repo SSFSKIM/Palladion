@@ -33,6 +33,7 @@ It is also where the engine's shading gets the form that later steps need: refle
 7. **Same results.** A frame is the same bytes on one host whatever draws beside it, on however many workers, whether it was drawn alone, in a shard or in the whole job, and whether a shadow, a sky or a fill was read from what was kept or made afresh. A caster that passes from still to moving changes no byte of what others show.
 8. **By name.** A lamp, a material or a combination outside this step is refused at build by name, never drawn otherwise.
 9. **The units are true.** Light under a rectangle lamp, the width of a sun's soft edge at a known distance and a grey card at a known exposure agree with their closed forms.
+10. **New scenes decide.** The four scenes choose and tune, so by Phase 1's rule on evidence they close nothing by themselves. Once the step is frozen, scenes that nobody who built it has seen are drawn and held to 1, 2 and 5: at least one interior, one outdoor scene and one object or mathematics scene, made by someone else. One that forces a change of the engine becomes a regression scene, and another takes its place.
 
 ## Grounding
 
