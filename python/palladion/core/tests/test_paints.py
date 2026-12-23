@@ -54,7 +54,7 @@ def test_a_gradient_a_picture_and_an_image_are_written_and_built(tmp_path) -> No
     image = N.ImagePaint(np.arange(24, dtype=np.uint8).reshape(2, 3, 4), pixelated=True)
     s.add(whole, painted(image, place=(2, 0, 0, 1, 0, 0)))
     clipped = N.Group(_box(), cut := _box())
-    cut.part, cut.fill_opacity, clipped.isolate, clipped.blend = fb.Part.Clip, 1.0, True, fb.BlendMode.Screen
+    cut.group_part, cut.fill_opacity, clipped.isolate, clipped.blend = fb.Part.Clip, 1.0, True, fb.BlendMode.Screen
     clipped.layer_opacity = .5
     s.add(clipped)
 
@@ -113,6 +113,6 @@ def test_a_frame_needs_what_paints_it_and_all_that_its_picture_shows() -> None:
     moved = inner.tween("translation", start=(0., 0., 0.), to=(1., 0., 0.), during=first)
     blurred = soft.tween("blur_sigma", start=(0., 0.), to=(1., 1.), during=first)
     unseen = other.tween("opacity", start=0., to=1., during=first)
-    away.part = fb.Part.Source
+    away.group_part = fb.Part.Source
     away.tween("opacity", start=1., to=0., during=second)  # off by itself at the end, not in the picture's words
     assert _kept(_reached(s, 15), moved, blurred, unseen) == [True, True, False]

@@ -155,7 +155,7 @@ def scene(seed: int, painted: bool = False) -> Scene:
             for part in (1, 2):
                 if r.random() < .3:
                     n.add(cut := N.Path(square, [(r.random() - .5, r.random() - .5) for _ in range(3)]))
-                    cut.part, cut.fill_opacity = part, 1.
+                    cut.group_part, cut.fill_opacity = part, 1.
                     animate(cut)
         nodes.append(n)
     view = next((n for n in nodes if isinstance(n, N.Group) and n.parent is s.root), None)
