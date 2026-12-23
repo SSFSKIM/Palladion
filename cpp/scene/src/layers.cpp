@@ -14,6 +14,7 @@
 namespace palladion::scene::detail {
 namespace {
 
+constexpr eval::Mat4 kIdentity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 constexpr std::int64_t kFar = std::int64_t(1) << 26;  // frames: past every video's end
 
 Affine2 narrowed(const Affine2d& m) {
@@ -129,7 +130,7 @@ std::size_t LayerRule::bytes() const {
 
 eval::Mat4 LayerRule::relative(const Scene& sc, std::uint32_t node, std::uint32_t space) const {
   const auto local = [&](std::int32_t m) { return e_.local_of(sc.node(std::uint32_t(m)), std::uint32_t(m), sc.time, eval::Activation{}); };
-  if (node == space) return eval::kIdentity;
+  if (node == space) return kIdentity;
   eval::Mat4 out = local(std::int32_t(node));
   for (std::int32_t m = e_.nodes[node].parent; m >= 0 && std::uint32_t(m) != space; m = e_.nodes[std::size_t(m)].parent)
     out = eval::multiply(local(m), out);

@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "groups.h"
+#include "palladion/scene/pictures.h"
 #include "program.h"
 #include "still.h"
 
