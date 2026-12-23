@@ -117,7 +117,7 @@ void each_look(const S::Composition& c, const eval::SceneEvaluator& evaluator, s
     Inputs inputs;
   };
   in_parallel(count, [&] { return Own{Ink(evaluator, c), Inputs(evaluator)}; }, [&](std::size_t k, Own& own) {
-    const eval::EvaluatedScene s = evaluator.evaluate(grid.frame_start(frame(k)));
+    const eval::EvaluatedScene s = seen_at(evaluator, c, grid.frame_start(frame(k)));
     std::vector<std::uint64_t> out(n);
     std::uint64_t seen_from = 0;
     for (std::uint32_t i : view) {

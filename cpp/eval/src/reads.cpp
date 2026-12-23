@@ -164,12 +164,14 @@ std::span<const std::uint32_t> ValueRoots::geometry(std::uint32_t node) const {
 
 namespace {
 
-std::vector<std::vector<std::uint32_t>> children_of(const S::Composition& comp) {
+/// Each node's children but for clips and masks (package.fbs Part), which no box but their own counts: a clip or a mask
+/// may be placed by the box of its group.
+std::vector<std::vector<std::uint32_t>> content_of(const S::Composition& comp) {
   const std::size_t count = comp.nodes() ? comp.nodes()->size() : 0;
   std::vector<std::vector<std::uint32_t>> out(count);
   for (std::uint32_t i = 0; i < count; ++i) {
     const std::int32_t p = comp.nodes()->Get(i)->parent();
-    if (p >= 0 && std::uint32_t(p) < i) out[std::size_t(p)].push_back(i);
+    if (p >= 0 && std::uint32_t(p) < i && comp.nodes()->Get(i)->part() == S::Part::Content) out[std::size_t(p)].push_back(i);
   }
   return out;
 }
@@ -453,7 +455,7 @@ void each_source(const S::Composition& comp, const ReadAt& e, std::span<const st
 std::vector<ReadSource> read_sources(const S::Composition& comp, const ReadAt& read) {
   std::vector<ReadSource> out;
   if (!comp.nodes() || read.node >= comp.nodes()->size()) return out;
-  const auto children = children_of(comp);
+  const auto children = content_of(comp);
   const std::vector<std::uint32_t> warped = warp_frames(comp);
   each_source(
       comp, read, children, warped, [&](std::uint32_t node, S::PropertyId p) { out.push_back({node, p}); },
@@ -491,7 +493,7 @@ std::optional<std::vector<NodeFacts>> facts_through_reads(const S::ScenePackage&
   if (count == 0) return facts;
 
   const Roots roots(*comp);
-  const auto children = children_of(*comp);
+  const auto children = content_of(*comp);
   const std::vector<std::uint32_t> warped = warp_frames(*comp);
   std::vector<char> timed(count, 0);  // per read: its value varies with time
   auto of_roots = [&](const std::vector<std::uint32_t>& rs, char& t) {
@@ -611,7 +613,7 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     natural[std::size_t(node) * kStepsPerNode + kProps + 2].reads = live(reads_of(graph, rs));
 
   // Dependencies: the step indices each waits for.
-  const auto children = children_of(*comp);
+  const auto children = content_of(*comp);
   auto prop = [](std::uint32_t node, S::PropertyId p) { return std::size_t(node) * kStepsPerNode + std::size_t(p); };
   auto transform = [](std::uint32_t node) { return std::size_t(node) * kStepsPerNode + kProps; };
   auto paint = [](std::uint32_t node) { return std::size_t(node) * kStepsPerNode + kProps + 1; };
@@ -788,7 +790,7 @@ std::optional<NodeReach> NodeReach::of(const S::ScenePackage& pkg, ir::Diagnosti
   // Each node's read targets, its expressions walked with one stamp array for the
   // whole pass (a node stamped for this node is seen), so nothing is cleared per node.
   const Roots roots(*comp);
-  const auto children = children_of(*comp);
+  const auto children = content_of(*comp);
   out.targets_.resize(count);
   out.place_.resize(count);
   out.depth_.resize(count);

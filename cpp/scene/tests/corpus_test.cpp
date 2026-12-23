@@ -194,6 +194,14 @@ TEST(SceneCorpus, GroupsThatShowAsOne) {
       s.tween(clip, P::TrimEnd, span(8, 3), constant({1}), constant({0}));
       s.tween(low, P::ZIndex, span(3, 8), constant({0}), constant({5}));
       s.tween(mask, P::Opacity, span(5, 5), constant({1}), constant({0}));
+      s.tween(low, P::Translation, span(2, 7), constant({0, 0, 0}), constant({2, 1, 0}));
+      auto box = std::make_unique<S::ReadT>();  // the mask follows what its group shows
+      box->node = box->frame = cut;
+      box->channel = S::ReadChannel::PointsBox;
+      box->component = 3;
+      s.pkg->composition->reads.push_back(std::move(box));
+      const E right = s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1)), none = s.b.constant(0.0);
+      s.base(mask, P::Translation, expr({right.id, none.id, none.id}));
       const E at = s.b.time(), on = s.b.constant(1.0), off = s.b.constant(0.0);
       s.base(mask, P::Visible, expr({select(lt(at, s.b.constant(12.0 / 60)), on, off).id}));
       s.base(clip, P::Visible, expr({select(lt(at, s.b.constant(15.0 / 60)), on, off).id}));

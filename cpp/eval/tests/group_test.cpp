@@ -198,6 +198,39 @@ TEST(Groups, AFadeIsolatesThroughout) {
   EXPECT_EQ(groups(f[2]), "0-1 isolate 50");
 }
 
+TEST(Groups, AClipAndAMaskMayFollowTheBoxOfTheirGroup) {
+  for (const bool world : {true, false}) {
+    Package s;
+    const auto g = s.group();
+    const auto shape = square(s, g);
+    const auto clip = part(s, square(s, g), S::Part::Clip);
+    const auto mask = part(s, s.group(g), S::Part::Mask);
+    square(s, mask);
+    const auto edge = [&] {  // the largest x of what the group shows
+      auto r = std::make_unique<S::ReadT>();
+      r->node = g;
+      r->channel = S::ReadChannel::PointsBox;
+      r->component = 3;
+      if (!world) r->frame = g;
+      s.pkg->composition->reads.push_back(std::move(r));
+      return s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1));
+    };
+    for (const auto n : {clip, mask}) s.base(n, P::Translation, expr({edge().id, s.b.constant(0).id, s.b.constant(0).id}));
+    s.t().root = s.frames(4);
+    s.tween(shape, P::Translation, s.t().root, constant({0, 0, 0}), constant({4, 0, 0}));
+    const auto b = build(s);
+    ASSERT_TRUE(b);
+    const auto e = evaluator(*b);
+    ASSERT_TRUE(e);
+    for (std::int64_t f = 0; f < 4; ++f) {
+      const EvaluatedScene at = e->evaluate(e->grid().frame_start(f));
+      const double right = at.nodes[shape].bounds.max[0];
+      EXPECT_EQ(at.nodes[clip].world[12], right) << f;
+      EXPECT_EQ(at.nodes[mask].world[12], right) << f;
+    }
+  }
+}
+
 TEST(Groups, WhatCannotBeIsRefusedByName) {
   struct Case {
     const char* name;

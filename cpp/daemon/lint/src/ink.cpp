@@ -193,6 +193,17 @@ std::vector<std::uint32_t> Ink::cover(const eval::EvaluatedScene& s, std::uint32
   return hidden;
 }
 
+eval::EvaluatedScene seen_at(const eval::SceneEvaluator& evaluator, const S::Composition& c, std::int64_t flicks) {
+  eval::EvaluatedScene s = evaluator.evaluate(flicks);
+  std::vector<double> layer(s.nodes.size(), 1);
+  for (std::uint32_t i = 0; i < s.nodes.size(); ++i) {  // parents precede children
+    const std::int32_t up = c.nodes()->Get(i)->parent();
+    layer[i] = std::clamp(s.nodes[i][S::PropertyId::LayerOpacity][0], 0.0, 1.0) * (up < 0 ? 1.0 : layer[std::size_t(up)]);
+    s.nodes[i].opacity *= layer[i];
+  }
+  return s;
+}
+
 Ink::Ink(const eval::SceneEvaluator& evaluator, const S::Composition& c)
     : thinned_(c.nodes()->size()), evaluator_(evaluator), composition_(c), nodes_(*c.nodes()) {
   const auto layer = [](S::PropertyId id) { return id == S::PropertyId::LayerOpacity; };

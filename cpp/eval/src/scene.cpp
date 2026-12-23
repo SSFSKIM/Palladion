@@ -596,7 +596,7 @@ bool Preparer::run() {
     e_.masked = e_.reach->reaching(targets);
     e_.box_masked = e_.masked;  // parents precede children: one pass from the last node up
     for (std::uint32_t i = count; i-- > 0;)
-      if (e_.box_masked[i] && e_.nodes[i].parent >= 0) e_.box_masked[std::size_t(e_.nodes[i].parent)] = 1;
+      if (e_.box_masked[i] && e_.nodes[i].parent >= 0 && e_.nodes[i].part == S::Part::Content) e_.box_masked[std::size_t(e_.nodes[i].parent)] = 1;
   }
 
   // A property no node sets, tracks or reads has no step: it keeps the blank node's
@@ -634,7 +634,7 @@ bool Preparer::run() {
         e_.read_groups[{e.node(), e.channel(), e.frame()}].push_back(r);
       if (box && e.frame() != kWorldFrame)
         mark_framed_subtree(
-            e.node(), e_.children, [&](std::uint32_t m) { return e_.nodes[m].in_framed_box; },
+            e.node(), e_.content, [&](std::uint32_t m) { return e_.nodes[m].in_framed_box; },
             [&](std::uint32_t m) { e_.nodes[m].in_framed_box = true; });
     }
 
@@ -1889,7 +1889,7 @@ std::array<double, 6> SceneEvaluator::Impl::read_box(const ReadEntry& e, const S
 bool SceneEvaluator::Impl::mark_query_framed_box(std::uint32_t node) const {
   if (query_framed_box.empty()) query_framed_box.assign(nodes.size(), 0);
   return mark_framed_subtree(
-      node, children, [&](std::uint32_t m) { return framed_box(m); },
+      node, content, [&](std::uint32_t m) { return framed_box(m); },
       [&](std::uint32_t m) { query_framed_box[m] = 1; });
 }
 
@@ -2501,7 +2501,7 @@ bool SceneEvaluator::bakes_available(std::span<const std::uint32_t> nodes, ir::D
     const std::uint32_t x = stack.back();
     stack.pop_back();
     from.push_back(x);
-    stack.insert(stack.end(), e.nodes[x].children.begin(), e.nodes[x].children.end());
+    stack.insert(stack.end(), e.content[x].begin(), e.content[x].end());
   }
   return e.missing_bakes(from, diagnostics);
 }
