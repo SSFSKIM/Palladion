@@ -85,7 +85,7 @@ std::vector<Input> made() {
                         {float(i % 11) / 11, float(i % 13) / 13, float(i % 17) / 17, i % 2 ? .01f : .3f}, i + 1));
   one("deep", std::move(deep), {33, 32});
   for (auto& s : testing::PaintScenes::all())
-    out.push_back({s.name, s.frame, 1, {uint32_t(s.width), uint32_t(s.height)}, std::cref(paths)});
+    out.push_back({s.name, s.frame, 1, {uint32_t(s.width), uint32_t(s.height)}, testing::scene_images});
   for (uint32_t seed = 0; seed < 80; ++seed) {
     const testing::Scene s = testing::random_scene(seed);
     out.push_back({"groups " + std::to_string(seed), testing::frame_of(s, seed % 2), 1, {uint32_t(s.width), uint32_t(s.height)}, std::cref(paths)});

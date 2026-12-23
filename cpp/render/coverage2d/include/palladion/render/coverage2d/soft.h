@@ -4,11 +4,14 @@
 //
 //  * Kept: the content on its own coarse grid, cells of a third of the blur's width along each axis of its space, under
 //    one kernel of 23 taps along the rows and one down the columns. It is read through the frame's map as a quadratic
-//    spline's mean over the pixel (picture_at). Nothing of the frame is in it.
+//    spline's mean over the pixel (colour_at). Nothing of the frame is in it.
 //  * Narrow: the content on the frame's own pixels under a few taps, for a blur of about a pixel or less.
 //  * Which: by the blur's wide side in pixels, the kept one from 1.25 on, the narrow one up to 1, a mixture between. A
 //    blur more than kUneven times as wide as it is narrow (0 along one axis) has no grid of its own and is always narrow.
-//  * In linear light the narrow one's mean goes back to the frame's own as the blur goes to nothing.
+//  * A blur in linear light is done there; its cells are then encoded, so they are read as all others are. The narrow
+//    one's mean goes back to the frame's own as the blur goes to nothing.
+//  * Over 3D (`points`) a picture's alpha is also read at the four positions of a pixel's samples: from the kept one at
+//    those places, from cells of their own beside the narrow one's.
 //  * A picture inside another content lies in that one's cells as in a frame's pixels.
 #pragma once
 #include <memory>
@@ -18,6 +21,7 @@
 #include <vector>
 
 #include "palladion/render/coverage2d/cpu.h"
+#include "palladion/render/coverage2d/image.h"
 #include "palladion/render/coverage2d/paint.h"
 
 namespace palladion::render::coverage2d {
@@ -38,6 +42,12 @@ struct CellsJob {
   uint32_t width = 0, height = 0;
   CellMean mean;
   std::vector<Tap> along, across;  // the two passes; none: no blur
+  bool kept = false;               // to be read through the spline
+  struct Points {
+    std::vector<Tap> along, across;
+    uint32_t sharp;  // 2^-16
+  };
+  std::optional<Points> points;  // instead of the picture, its alphas at the four positions of 3D samples (points_of)
   ir::Hash name() const;
 };
 
@@ -50,6 +60,7 @@ class SoftStore {
   std::shared_ptr<const Cells> get(const CellsJob& job, const CpuResources& resources);
   size_t bytes() const;    // held now
   uint64_t made() const;   // pictures drawn and blurred
+  ImageStore& images();    // the package's, kept beside them under a bound of their own
 
  private:
   friend Cells draw_cells(const CellsJob&, const CpuResources&, SoftStore&);
@@ -66,14 +77,19 @@ struct SoftTimes {
 // A content's cells, unblurred, then blurred.
 Cells draw_cells(const CellsJob& job, const CpuResources& resources, SoftStore& inner);
 Cells blurred(Cells cells, std::span<const Tap> along, std::span<const Tap> across);
+// Colours in linear light to encoded ones; of a kept picture so that its spline has what the cells had.
+Cells encoded(Cells cells, bool kept);
 
 // The box of all a content shows, in its own space (y up): x0, y0, x1, y1. Nullopt: nothing.
 std::optional<std::array<double, 4>> content_box(const scene::PictureContent& content, const CpuResources& resources);
 
-// A draw painted by a blurred picture, as paint_of's others. `px` takes the draw's geometry to pixels, y down. Where the
+// The pixels that the blurred picture of `draw` can show in, x0, y0, x1, y1, of its content alone; nullopt: none.
+std::optional<std::array<double, 4>> picture_box(const scene::Draw2& draw, const scene::Affine2d& px, const CpuResources& resources);
+
+// A draw painted by a blurred picture or an image (paint_image), as paint_of's others. `px` takes the draw's geometry to pixels, y down. Where the
 // picture shows nothing, or no part of it is in the frame, the paint is clear.
 Paint paint_picture(const scene::Draw2& draw, const scene::Affine2d& px, int width, int height, const CpuResources& resources,
-                    SoftStore& store, std::vector<PlacedPicture>& pictures);
+                    SoftStore& store, std::vector<PlacedPicture>& pictures, bool points = false);
 
 // The pixels it can show in, as a path in pixels, y down: the geometry of a draw that is the whole of it.
 scene::Path32 whole_path(const PlacedPicture& picture);

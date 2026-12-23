@@ -42,7 +42,7 @@ struct Simple {
     bool mask;
 };
 
-void levelsTile<let N : uint>(uint3 group, uint lane) {
+void levelsTile<let N : uint, let RARE : bool>(uint3 group, uint lane) {
     const bool value = g.one != 0u;
     const uint slot = value ? 256u * group.x + lane : slotOf(group), q = value ? 0u : lane;
     if (slot >= (value ? g.tiles[g.one] : g.count)) return;
@@ -95,7 +95,7 @@ void levelsTile<let N : uint>(uint3 group, uint lane) {
                 const uint hit = w.next(entry);
                 if (hit == 0u) continue;
                 let row = rowOf(entry);
-                const Drawn d = drawnAt(row, p);
+                const Drawn d = drawnAt<RARE>(row, p);
                 uint cover = 65536u, bits = 15u;
                 if (hit != 1u) {
                     const uint v = w.record[hit];
@@ -130,7 +130,7 @@ struct Complex {
     bool mask;
 };
 
-void levelsComplexTile<let N : uint>(uint3 group, uint lane) {
+void levelsComplexTile<let N : uint, let RARE : bool>(uint3 group, uint lane) {
     const uint slot = slotOf(group);
     if (slot >= g.count) return;
     let pair = g.tiles + g.list + 2u * (g.begin + slot);
@@ -185,7 +185,7 @@ void levelsComplexTile<let N : uint>(uint3 group, uint lane) {
                     [ForceUnroll] for (uint f = 0u; f < kFragments; ++f) {
                         const uint seen = readMask(top.f.color[f], e.luminance);
                         m[f] = seen == kOne ? uint2(0u) : top.f.mask[f];
-                        d[f] = Drawn(uint4(seen), 1.0f, BLEND_SCALE);
+                        d[f] = Drawn(uint4(seen), float4(1.0f), BLEND_SCALE);
                         const uint bits = pointBits(top.f.mask[f]);
                         if (e.luminance) let = select(bool4((bits & 1u) != 0u, (bits & 2u) != 0u, (bits & 4u) != 0u, (bits & 8u) != 0u),
                                                       float4(float(seen) * asfloat(0x33800000u)), let);
@@ -197,7 +197,7 @@ void levelsComplexTile<let N : uint>(uint3 group, uint lane) {
                 const uint hit = w.next(entry);
                 if (hit == 0u) continue;
                 let row = rowOf(entry);
-                d[5] = drawnAt(row, p);
+                d[5] = drawnAt<RARE>(row, p);
                 m[5] = uint2(0xFFFFFFFFu);
                 if (hit != 1u) {
                     m[5] = uint2(w.record[hit], w.record[hit + 1u]);
@@ -212,7 +212,7 @@ void levelsComplexTile<let N : uint>(uint3 group, uint lane) {
                     [ForceUnroll] for (uint f = 0u; f < kFragments; ++f) {
                         const uint4 c = mulFixed4(top.f.color[f], e.fixed);
                         m[f] = any(c != 0u) ? top.f.mask[f] : uint2(0u);
-                        d[f] = Drawn(c, 1.0f, e.blend);
+                        d[f] = Drawn(c, float4(1.0f), e.blend);
                     }
                     top = below[--depth];
                 }
@@ -231,11 +231,11 @@ void levelsComplexTile<let N : uint>(uint3 group, uint lane) {
 #endif
 }
 
-#define COVERAGE2D_LEVELS(NAME, THREADS, BODY, N)   \
+#define COVERAGE2D_LEVELS(NAME, THREADS, BODY, N, RARE)   \
     [shader("compute")] [numthreads(THREADS, 1, 1)] \
-    void NAME(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) { BODY<N>(group, lane); }
+    void NAME(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) { BODY<N, RARE>(group, lane); }
 
-COVERAGE2D_LEVELS(coverage_few, 256, levelsTile, 1u)
-COVERAGE2D_LEVELS(coverage_few_complex, 32, levelsComplexTile, 1u)
-COVERAGE2D_LEVELS(coverage_many, 256, levelsTile, kMostBelow)
-COVERAGE2D_LEVELS(coverage_many_complex, 32, levelsComplexTile, kMostBelow)
+COVERAGE2D_LEVELS(coverage_few, 256, levelsTile, 1u, false)
+COVERAGE2D_LEVELS(coverage_few_complex, 32, levelsComplexTile, 1u, false)
+COVERAGE2D_LEVELS(coverage_many, 256, levelsTile, kMostBelow, true)
+COVERAGE2D_LEVELS(coverage_many_complex, 32, levelsComplexTile, kMostBelow, true)

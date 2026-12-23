@@ -8,7 +8,9 @@
 // a step wholly on the GPU, from the draws' paths (front.cpp): one it can prove
 // the size of, if the frame leaves its light steps to the GPU (LightSteps,
 // frame_data.h) or the step has CostRow::front_from path points. kFrontGroups
-// does so for a step whose groups clip or set draws apart, with more passes.
+// does so for a step with groups that clip or set draws apart or with paints that
+// aren't solid and normal: with more passes, and the records member's kernels
+// composite those tiles.
 // kRecords (G.1), which takes every step, is described here. As the bytes are
 // the same, the choice is in no key; it reads the frame's description alone,
 // so a render repeats it.

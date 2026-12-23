@@ -233,8 +233,8 @@ void register_coverage2d(Registry& r, const Options& o) {
   // First, so that it is the group's choice wherever it fits.
   std::string error;
   if (o.members != Options::Members::Records)
-    for (const bool grouped : {false, true})
-      if (!r.add_implementation(front_member(o, grouped), &error)) throw std::logic_error(error);
+    for (const bool folds : {false, true})
+      if (!r.add_implementation(front_member(o, folds), &error)) throw std::logic_error(error);
   if (o.members == Options::Members::Front) return;
   Implementation i = member(kRecords);
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
