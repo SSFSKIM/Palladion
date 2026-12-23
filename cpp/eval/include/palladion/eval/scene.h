@@ -146,6 +146,9 @@ struct EvaluatedPath {
     TrimUnderWarp,
   };
   Refusal refusal = Refusal::Unresolved;  // read only where `complete` is false
+  /// Where its curves were cut into shorter ones, how many each became (package.fbs PathVerbs.pieces); null where none
+  /// was. Only the path operations read it (path_ops.h), and what they make has none.
+  std::shared_ptr<const std::vector<std::uint32_t>> pieces = nullptr;
 };
 
 /// The diagnostic a frame is refused with where it draws a path that is not complete, for `why`

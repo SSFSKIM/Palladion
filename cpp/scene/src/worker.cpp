@@ -74,10 +74,10 @@ int curve_exponent(const detail::EvalImpl& e, const eval::NodePrep& p, const det
 
 namespace detail {
 /// Everything a memoized geometry step reads (its sources' input list, D7): the node (its
-/// constants: the curve's or ExprPath's program, the curve's parameter range and declared cuts,
+/// constants: the curve's, ExprPath's or LinearPath's program (a switch's drawn alternate's: its Choice says which), the curve's parameter range and declared cuts,
 /// the morph's bake, the path operations and their source, a glyph's items); every value its
 /// live reads took, in the step's order; the instant if its expressions read time themselves;
-/// a glyph's Choice; a morph's progress; a trim's and dash's TrimStart, TrimEnd and DashOffset;
+/// a glyph's or a switch's Choice; a morph's progress; a trim's and dash's TrimStart, TrimEnd and DashOffset;
 /// a curve's tolerance exponent. A warp, a box read in a frame and every other source are run as
 /// they are (D3; open.cpp sets which nodes come here).
 ir::Hash geometry_key(const OpenedScene::Impl& o, const Scene& sc, const eval::EvalStep& step,
@@ -85,15 +85,18 @@ ir::Hash geometry_key(const OpenedScene::Impl& o, const Scene& sc, const eval::E
   const std::uint32_t i = step.node;
   const eval::NodePrep& p = o.e->nodes[i];
   const eval::EvaluatedNode& n = node(sc, i);
+  const eval::SourcePrep& source = p.drawn(n);
+  const std::span<const std::uint32_t> reads = o.e->reads_taken(step, sc);
+  const bool time = p.switches ? source.own_time : o.varies->geometry_time(i);
   Encoder h("palladion.scene.memo.geometry.v1");
-  h.u32(i).u64(step.reads.size());
-  for (std::uint32_t r : step.reads) h.u64(bits(sc.reads[r]));
-  h.u8(o.varies->geometry_time(i) ? 1 : 0);
-  if (o.varies->geometry_time(i)) h.u64(std::uint64_t(t));
+  h.u32(i).u64(reads.size());
+  for (std::uint32_t r : reads) h.u64(bits(sc.reads[r]));
+  h.u8(time ? 1 : 0);
+  if (time) h.u64(std::uint64_t(t));
   if (p.chooses) h.u64(bits(n[P::Choice][0]));
   if (p.morph) h.u64(bits(n[P::MorphProgress][0]));
   if (p.ops.any) h.u64(bits(n[P::TrimStart][0])).u64(bits(n[P::TrimEnd][0])).u64(bits(n[P::DashOffset][0]));
-  if (p.curve) h.u32(std::uint32_t(curve_exponent(*o.e, p, at(o, sc, i))));
+  if (source.curve) h.u32(std::uint32_t(curve_exponent(*o.e, p, at(o, sc, i))));
   return h.done();
 }
 }  // namespace detail

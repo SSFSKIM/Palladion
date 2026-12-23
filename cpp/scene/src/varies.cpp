@@ -94,16 +94,15 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
             if (const auto* ref = prop->value_as_ExprRef()) time = own.of(ref->outputs());
       base_time_[i * eval::kPropertyCount + k] = time;
     }
-    if ((p.curve && p.curve_time) || (p.surface && p.surface_time) || p.expr_path_time) {
+    if (p.source_timed() || (p.surface && p.surface_time)) {
       bool time = true;
       if (node) {
         if (const auto* path = node->kind_as_Path2D()) {
-          if (const auto* c = path->source_as_ParametricCurve()) {
-            const std::uint32_t xy[2] = {c->x(), c->y()};
-            time = own.of(xy);
-          } else if (const auto* x = path->source_as_ExprPath()) {
-            time = own.of(x->points() ? x->points()->outputs() : nullptr);
-          }
+          std::vector<std::uint32_t> roots;
+          eval::each_point_root(*path, [&](std::uint32_t o) {
+            if (o != eval::kNone) roots.push_back(o);
+          });
+          time = own.of(roots);
         } else if (const auto* sf = node->kind_as_Surface()) {
           if (const auto* ps = sf->source_as_ParametricSurface()) {
             const std::uint32_t xyz[3] = {ps->x(), ps->y(), ps->z()};
@@ -522,7 +521,7 @@ bool Varies::step_varies(std::uint32_t slot, Span span, Scratch& sc, bool forced
     }
     case Kind::Geometry:
       out = out ||
-            ((sc.transform[at] || (C && sc.transform_carried[at])) && p.curve) ||
+            ((sc.transform[at] || (C && sc.transform_carried[at])) && p.samples_curve()) ||
             (props & kGeometryBits);
       sc.geometry[at] = out;
       break;

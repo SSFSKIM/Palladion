@@ -35,20 +35,24 @@ constexpr S::PropertyId kMorphStyleProps[] = {S::PropertyId::FillColor, S::Prope
                                               S::PropertyId::StrokeColor, S::PropertyId::StrokeOpacity,
                                               S::PropertyId::StrokeWidth};
 
-/// A redraw slot (C3's redraw floor; package.fbs PathChoice): its Choice selects its points.
+/// A redraw slot or a switch (package.fbs PathChoice, PathSwitch): its Choice selects its points.
 bool is_slot(const S::Node& n) {
   const S::Path2D* path = n.kind_as_Path2D();
-  return path && path->source_type() == S::PathSource::PathChoice;
+  return path && (path->source_type() == S::PathSource::PathChoice || path->source_type() == S::PathSource::PathSwitch);
 }
 bool is_morph(const S::Node& n) {
   const S::Path2D* path = n.kind_as_Path2D();
   return path && path->source_type() == S::PathSource::Morph;
 }
 /// A curve: sampled at the frame tolerance through its world transform's stretch, so its
-/// points follow its world transform's linear part (scene.cpp run_geometry).
+/// points follow its world transform's linear part (scene.cpp run_geometry). So is a switch with one among its alternates.
 bool is_curve(const S::Node& n) {
   const S::Path2D* path = n.kind_as_Path2D();
-  return path && path->source_type() == S::PathSource::ParametricCurve;
+  if (!path) return false;
+  const S::PathSwitch* s = path->source_as_PathSwitch();
+  if (!s || !s->alternates()) return path->source_type() == S::PathSource::ParametricCurve;
+  return std::any_of(s->alternates()->begin(), s->alternates()->end(),
+                     [](const S::PathAlternate* a) { return a->source_type() == S::PathSource::ParametricCurve; });
 }
 bool is_box(S::ReadChannel c) { return c == S::ReadChannel::AnchorBox || c == S::ReadChannel::PointsBox; }
 /// Whether `p` of node `n` is a morph's style: a value of its MorphProgress.
@@ -86,13 +90,7 @@ struct Roots {
           if (std::uint32_t(p->id()) < kProps) append(property[key(i, p->id())], p->value_type(), p->value());
       std::vector<std::uint32_t> g;
       if (const S::Path2D* path = n.kind_as_Path2D()) {
-        if (const S::ParametricCurve* c = path->source_as_ParametricCurve()) {
-          append_node(g, c->x());
-          append_node(g, c->y());
-          append_node(g, c->z());
-        } else if (const S::ExprPath* e = path->source_as_ExprPath()) {
-          append(g, e->points());
-        }
+        each_point_root(*path, [&](std::uint32_t o) { append_node(g, o); });
       } else if (const S::Surface* s = n.kind_as_Surface()) {
         if (const S::ParametricSurface* ps = s->source_as_ParametricSurface()) {
           append_node(g, ps->x());

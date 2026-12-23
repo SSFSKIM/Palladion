@@ -88,6 +88,7 @@
 #include "palladion/eval/captures.h"
 #include "palladion/eval/expr_graph.h"
 #include "palladion/eval/expr_path.h"
+#include "palladion/eval/linear_path.h"
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/glyph_nodes.h"
 #include "palladion/eval/lattice_lines.h"
@@ -312,11 +313,45 @@ struct RangePath {
   }
 };
 
+/// The sum of a LinearPath (linear_path.h) over intervals of its values: the evaluator's own points where every value is
+/// one number, else each rounded sum enclosed (a product or a sum of doubles lies within one step of the exact one).
+std::vector<Interval> linear_enclosure(const LinearPathPrep& sum, std::span<const Interval> values) {
+  const std::size_t rows = sum.rows;
+  std::vector<Interval> out(2 * rows, Interval::point(0));
+  if (std::all_of(values.begin(), values.end(), [](const Interval& v) { return v.is_point() && !v.may_be_nan; })) {
+    std::vector<double> at, points(2 * rows);
+    for (const Interval& v : values) at.push_back(v.lo);
+    linear_sum(sum.terms, at, rows, points);
+    for (std::size_t i = 0; i < points.size(); ++i) out[i] = Interval::point(points[i]);
+    return out;
+  }
+  constexpr double inf = std::numeric_limits<double>::infinity();
+  const auto down = [](double v) { return std::nextafter(v, -inf); };
+  const auto up = [](double v) { return std::nextafter(v, inf); };
+  const Interval* v = values.data();
+  for (const LinearColumns& t : sum.terms)
+    for (std::uint32_t k = 0; k < t.columns; ++k, v += 2)
+      for (std::size_t c = 0; c < 2; ++c) {
+        if (v[c].is_point() && v[c].lo == 0 && !v[c].may_be_nan) continue;
+        for (std::size_t i = 0; i < rows; ++i) {
+          const double m = t.wide ? t.wide[k * rows + i] : double(t.narrow[k * rows + i]);
+          const double a = m * v[c].lo, b = m * v[c].hi;
+          Interval& o = out[2 * i + c];
+          o.lo = down(o.lo + down(std::min(a, b)));
+          o.hi = up(o.hi + up(std::max(a, b)));
+          o.may_be_nan = o.may_be_nan || v[c].may_be_nan;
+          o.may_jump = o.may_jump || v[c].may_jump;
+        }
+      }
+  return out;
+}
+
 /// Where a node's points come from, for a box read and a footprint.
 enum class Geo : std::uint8_t {
   None,      // no geometry: a group, container, tracker, camera or light; a typeset node drawn by glyphs
   Resource,  // path data of the package: a Path2D's PathResource, a Text's or Equation's outlines
-  Expr,      // an ExprPath: fixed points, or the program of their x, y outputs
+  Expr,      // an ExprPath: fixed points, or the program of their x, y outputs; a LinearPath: fixed points, or the
+             // program of its values, whose sum they are
   Sampled,   // a SampledCurve: the polyline of its SampledFunction resource
   Curve,     // a ParametricCurve of its parameter alone: its footprint from chords sampled here
   Lattice,   // a LatticeLines path (C3 V7): its constant read path (level 0's lines) for a box read; a
@@ -346,6 +381,7 @@ struct NodeInfo {
   std::string refusal;
   std::span<const std::uint8_t> verbs;  // Resource and Expr: the package's; Sampled and Lattice: polyline's
   std::span<const double> points;
+  std::unique_ptr<const LinearPathPrep> linear;  // Expr of a LinearPath: `expr`'s outputs are its values, and it their sum
   std::unique_ptr<Source> expr;  // Expr: the varying points' program and reads (no four-component limit)
   EvaluatedPath polyline;  // Sampled; Lattice: the read path; Expr: fixed coordinates
   bool lattice_moves = false;  // Lattice: its drawn lines depend on the view (a marked view group, follows_view)
@@ -945,6 +981,39 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
           }
           return;
         }
+        case S::PathSource::LinearPath: {  // linear_path.h: as an ExprPath, whose points the sum gives
+          const auto& src = *path.source_as_LinearPath();
+          const auto bytes = [&](std::uint32_t r) { return container->resource(r); };
+          if (auto why = linear_path_refusal(src, std::uint32_t(container->resources.size()), bytes); !why.empty())
+            return refused(ir::code("PACKAGE_INVALID"), why);
+          LinearPathPrep sum = prepare_linear_path(src, bytes);
+          if (const auto* v = flatbuffers::GetRoot<S::PathVerbs>(bytes(src.verbs()->index()).data())->verbs())
+            p.verbs = {v->data(), v->size()};
+          p.geo = Geo::Expr;
+          if (!sum.rows) return;
+          std::string error;
+          auto program = Program::compile(graph, sum.values, 0, error);
+          if (!program) return refused(ir::code("PACKAGE_INVALID"), "its LinearPath: " + error);
+          Source v;
+          reached(sum.values, v.live, v.captured);
+          if (!v.captured.empty()) return refused(ir::code("PACKAGE_INVALID"), "its LinearPath holds a captured read");
+          sum.program = std::make_shared<const Program>(std::move(*program));
+          if (!v.live.empty() || expr_path_varies(facts, sum.values)) {
+            v.v.program = sum.program;
+            p.expr = std::make_unique<Source>(std::move(v));
+            p.linear = std::make_unique<const LinearPathPrep>(std::move(sum));
+          } else {
+            p.polyline.points = realize_linear_path(sum, 0, {})->points;
+            p.points = p.polyline.points;
+            for (double x : p.points)
+              if (!std::isfinite(x)) return refused(ir::code("LAYOUT_UNSUPPORTED"), "its LinearPath is not finite");
+          }
+          return;
+        }
+        case S::PathSource::PathSwitch:
+          return refused(ir::code("LAYOUT_UNSUPPORTED"),
+                         "a PathSwitch draws the alternate its Choice selects at each instant, which may be a StepClip's "
+                         "sample, made by the bake stage after layout; its points are not enclosed");
         case S::PathSource::Morph:
           return refused(ir::code("BAKE_INPUT_UNAVAILABLE"),
                          "a Morph's geometry is the morph stage's output, which runs after layout");
@@ -969,7 +1038,7 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
         case S::PathSource::NONE:
           return refused(ir::code("PACKAGE_INVALID"), "a Path2D with no source");
       }
-      static_assert(S::PathSource::MAX == S::PathSource::PathChoice, "Impl::geometry: a new PathSource member");
+      static_assert(S::PathSource::MAX == S::PathSource::PathSwitch, "Impl::geometry: a new PathSource member");
       return refused(ir::code("LAYOUT_UNSUPPORTED"), "a path source this file does not know");
     }
     case S::NodeKind::Text:
@@ -2147,6 +2216,7 @@ bool RangeEvaluator::Impl::path_of(std::uint32_t node, std::int64_t a, std::int6
         const Link link(chain, "the ExprPath points of " + n.name);
         out.varying.resize(n.expr->v.program->output_count());
         if (!evaluate_source(*n.expr, out.varying, node, "its ExprPath", a, b, d)) return false;
+        if (n.linear) out.varying = linear_enclosure(*n.linear, out.varying);
         for (const Interval& v : out.varying)
           if (!finite(v)) return unsupported(d, node, "its ExprPath may have a non-finite point over the range");
         if (trimmed && n.ops) {
