@@ -18,7 +18,7 @@ from .evidence import require
 
 # The first six of film.py's shots, in its order: 9,280 frames at 30 fps, 5 minutes 9 seconds.
 SHOTS = film.SHOTS[:6]
-COMMANDS = dict(python=[sys.executable], preview=[suite.BIN/"palladion", "preview"])
+COMMANDS = dict(python=([sys.executable], ()), preview=([suite.BIN/"palladion", "preview"], ("--no-sheet",)))
 # Each a shot after the other. Only two shots have room for the long line, so there the words change three times.
 EDITS = dict(picture=SHOTS, longer=SHOTS, words=("worked", "impulse", "worked"))
 FIRST = re.compile(r"'(s\d+)', (AREA|SEAMS)\)")
@@ -97,11 +97,12 @@ def edit(root, name, kind):
     script.write_text(FIRST.sub(lambda m: m[0].replace(take, other), old, count=1))
 
 
-def run(command, script, out, env, size, change=lambda: None):
+def run(which, script, out, env, size, change=lambda: None):
     """The command from the edit on, and when what it leaves was there: seconds after the edit was saved."""
+    command, flags = COMMANDS[which]
     began = time.time_ns()
     change()
-    done = subprocess.run([*command, script, "--encode", "--preset", film.PRESETS[size], "--size", size, "--out", out],
+    done = subprocess.run([*command, script, "--encode", "--preset", film.PRESETS[size], "--size", size, "--out", out, *flags],
                           env=env, cwd=script.parent, capture_output=True, text=True, timeout=600)
     whole = (time.time_ns() - began)/1e9
     require(done.returncode == 0, f"{script.name}: {done.stderr[-2000:]}")
@@ -141,7 +142,7 @@ def sitting(directory, size, commands):
                          *((n, k) for k, names in EDITS.items() for n in names), (None, "unchanged")]
                 for name, kind in turns:
                     time.sleep(2)  # an author looks before the next edit; the next ready process loads
-                    row = run(COMMANDS[which], script, out, env, size, lambda: name and edit(root, name, kind))
+                    row = run(which, script, out, env, size, lambda: name and edit(root, name, kind))
                     record["rows"].append(dict(command=which, edited=name, kind=kind, **row))
                     (directory/"sitting.json").write_text(json.dumps(record, indent=1) + "\n")
                     print(which, kind, name, row["whole"], json.dumps(row["master"]), row["ahead"], flush=True)
