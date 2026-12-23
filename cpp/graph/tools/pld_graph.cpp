@@ -21,7 +21,7 @@
 // window over a window.
 //
 // `list` gives what a long list port costs: N shared makers (a hash, a number and a part each; one byte component), one
-// reader of them all in one compute pass, and an encode, at N of 14, 50, 100 and 300. Each step of a frame is timed on
+// reader of them all in one compute pass, and an encode, at N of 14, 50, 100, 300 and 1000 (a quarter of the frames). Each step of a frame is timed on
 // its own, `batches` frames of each, as median and p90: a frame whose shape was seen and whose makers are all stored, and
 // one whose shape was not. The answers are LocalResolver's, so the frame loop's locks and its store are not in it.
 #include <algorithm>
@@ -486,7 +486,7 @@ struct Samples {
 }
 
 int list_cmd(const Args& a) {
-  const std::vector<std::uint32_t> counts{14, 50, 100, 300};
+  const std::vector<std::uint32_t> counts{14, 50, 100, 300, 1000};
   // Per step, its samples at each N, in the order the steps were first timed.
   std::vector<std::pair<std::string, std::vector<Samples>>> table;
   const auto row = [&](const std::string& name, std::size_t c) -> Samples& {
@@ -497,7 +497,7 @@ int list_cmd(const Args& a) {
   };
   const gpu::detail::Api api = gpu::detail::apiOf(a.cls);
   for (std::size_t c = 0; c < counts.size(); ++c) {
-    const std::uint32_t n = counts[c];
+    const std::uint32_t n = counts[c], batches = n < 1000 ? a.batches : std::max(1u, a.batches / 4);
     Registry registry;
     test::register_exec(registry);
     test::register_list_kinds(registry);
@@ -593,10 +593,10 @@ int list_cmd(const Args& a) {
       run.release();
     }
     // A frame of a shape and a derivation seen before, all stored; its first is not counted.
-    for (std::uint32_t i = 0; i <= a.batches; ++i) frame("seen: ", n, 0, i > 0);
+    for (std::uint32_t i = 0; i <= batches; ++i) frame("seen: ", n, 0, i > 0);
     // A frame with one layer more, of a shape neither the plan's memo, the instance's check nor the layer has met, after
     // one of N that they have.
-    for (std::uint32_t i = 0; i < std::min(a.batches, 1000u); ++i) {
+    for (std::uint32_t i = 0; i < std::min(batches, 1000u); ++i) {
       frame("", n, 0, false);
       frame("new: ", n + 1, i + 1, true);
     }
@@ -609,7 +609,7 @@ int list_cmd(const Args& a) {
     const Instantiated in = instantiate(reads);
     const Unit& u = in.instance->units[0];
     (void)instantiate(publishes);  // makes the empty products, which every later one finds and publishes into
-    for (std::uint32_t i = 0; i < a.batches; ++i) {
+    for (std::uint32_t i = 0; i < batches; ++i) {
       const Instantiated made = row("alone: make the instance, every layer published from its own unit", c).time([&] { return instantiate(publishes); });
       if (!made.instance || made.instance->units.size() != n + 1) list_failed("the layers were not all published");
       const Canonical shape = row("alone: canonical shape", c).time([&] { return canonical(g); });
@@ -627,15 +627,16 @@ int list_cmd(const Args& a) {
   }
   std::printf("microseconds, median (p90) of %u frames (of the new shapes: at most 1000); one thread; extent 1920x1080; %s\n",
               a.batches, a.cls == gpu::DeviceClass::AppleTile ? "apple_tile" : "vulkan_core");
-  std::printf("per layer: the slope from 100 to 300; growth: its exponent there, 1 for a cost that follows N\n");
+  std::printf("per layer: the slope from 100 to 300; growth: the exponents from 100 to 300 and from 300 to 1000, 1 for a cost that follows N\n");
   std::printf("%-68s", "step");
   for (std::uint32_t n : counts) std::printf(" | %17s", ("N = " + std::to_string(n)).c_str());
-  std::printf(" | %9s | %6s\n", "per layer", "growth");
+  std::printf(" | %9s | %s\n", "per layer", "growth");
   for (const auto& [name, s] : table) {
     std::printf("%-68s", name.c_str());
     for (const Samples& x : s) std::printf(" | %8.2f (%6.2f)", x.at(0.5) / 1000, x.at(0.9) / 1000);
-    const double lo = s[2].at(0.5) / 1000, hi = s[3].at(0.5) / 1000;
-    std::printf(" | %9.3f | %6.2f\n", (hi - lo) / 200, std::log(hi / lo) / std::log(3.0));
+    const double lo = s[2].at(0.5) / 1000, hi = s[3].at(0.5) / 1000, far = s[4].at(0.5) / 1000;
+    std::printf(" | %9.3f | %.2f %.2f\n", (hi - lo) / 200, std::log(hi / lo) / std::log(3.0),
+                std::log(far / hi) / std::log(1000.0 / 300));
   }
   return 0;
 }
