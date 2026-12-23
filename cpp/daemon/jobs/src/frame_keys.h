@@ -13,9 +13,13 @@
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/hash.h"
 #include "palladion/render/exprnodes/package.h"
+#include "palladion/render/source/package.h"
 #include "palladion/scene/frame_program.h"
 #include "render_job.h"
 
+namespace palladion::render::source {
+struct Blur;
+}
 namespace palladion::daemon::jobs::detail {
 
 // The package's scene. On the frame loop's path the last ones stay open, each with its package, within a share of the
@@ -38,11 +42,11 @@ struct Shown {
   ir::Hash key;
   bool has_3d = false;  // it draws in the 3D pass
 };
-Shown shown_by(const scene::FrameDescription&);
+Shown shown_by(const scene::OpenedScene&, const scene::FrameDescription&);
 
 // Each of `frames`, on as many threads as help. Nothing, with the reason, when one has no description.
 std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const scene::OpenedScene>&,
-                                                  std::span<const std::int64_t> frames, const eval::Shutter&, ir::Diagnostics&);
+                                                  std::span<const std::int64_t> frames, const render::source::Blur&, ir::Diagnostics&);
 
 // What a video asks of its packages before one of their frames is drawn. A plan leaves it here for the chunks that follow
 // it and for the next plan.
@@ -53,6 +57,7 @@ struct PackageFacts {
   std::vector<std::int64_t> beats = {};   // the frames where one starts or ends
   std::string loop_only = {};             // what it holds that only the frame loop draws (loop_only below); "": nothing
   std::string casts = {};                 // the first lamp that shows less without shadows (lamp_that_casts below); "": none
+  bool draws_3d = false;
 };
 PackageFacts facts_of(const dl::PackageFrames&);
 std::optional<PackageFacts> facts_of(const ir::Hash& package);  // one of the last few thousand
@@ -73,13 +78,13 @@ std::string the_loops_alone(const PackageFacts&, const std::function<bool()>& tr
 
 struct PlannedFrames {
   std::vector<ir::Hash> keys;  // of every frame (Shown::key)
-  std::shared_ptr<const render::exprnodes::Package> formulas;  // render/source's formulas_of
+  render::source::Brought brought;  // render/source's brought_by
 };
 using PackagePlan = std::shared_ptr<const PlannedFrames>;
 // Remembered for some five hours of frames: they follow from the package and the shutter as it is drawn, so a master run
 // again, resumed, or made at another size does not describe a long video twice. Nothing where a frame has no description.
-PackagePlan plan_of(const dl::PackageFrames&, const eval::Shutter&, ir::Diagnostics&);
-PackagePlan plan_of(const PackageFile&, const eval::Shutter&, ir::Diagnostics&);
-PackagePlan planned(const ir::Hash& package, const eval::Shutter&);  // where it is remembered; else nothing
+PackagePlan plan_of(const dl::PackageFrames&, const render::source::Blur&, ir::Diagnostics&);
+PackagePlan plan_of(const PackageFile&, const render::source::Blur&, ir::Diagnostics&);
+PackagePlan planned(const ir::Hash& package, const render::source::Blur&);  // where it is remembered; else nothing
 
 }  // namespace palladion::daemon::jobs::detail

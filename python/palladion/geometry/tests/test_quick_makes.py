@@ -78,6 +78,70 @@ def test_an_arc_whose_class_takes_a_step_its_own_way(name) -> None:
     assert np.array_equal(Mine()._pts, P.Arc()._pts) and asked
 
 
+def _grown(*groups, **kwargs):
+    """The Polygram a subpath at a time, as Manim makes it: a class of its own steps takes the longer way."""
+    class Grown(P.Polygram):
+        def start_new_path(self, point):
+            return super().start_new_path(point)
+
+    return Grown(*groups, **kwargs)
+
+
+SQUARE = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)]
+GROUPS = [
+    [SQUARE], [SQUARE, np.array([(3, 0, 0), (4, 0, 1), (3.5, 2, 0)])], [[(1, 2, 3)]], [[(0, 0, 0)], SQUARE],
+    [SQUARE, [(0, 0, 0), (0, -1, 0), (-1, 0, 0)]],  # starts where the last ends: one subpath
+    [SQUARE[:3], [(1e-7, 0, 0), (0, -1, 0), (-1, 0, 0)]], [[(-0.0, 1 / 3, -0.0), (1e300, 1, 1), (1e-300, 2, 2)]],
+    [[P.UP, P.LEFT * np.float64(.1), P.RIGHT / 7], (P.DOWN, P.DL)],
+]
+
+
+@pytest.mark.parametrize("groups", GROUPS, ids=range(len(GROUPS)))
+def test_a_polygram_of_numbers_is_its_groups_one_by_one(groups) -> None:
+    got, want = P.Polygram(*groups, fill_opacity=.5), _grown(*groups, fill_opacity=.5)
+    # and what follows it: another subpath, a line on, a turn
+    for grow in (lambda m: m, lambda m: m.start_new_path((5, 5, 0)), lambda m: m.add_points_as_corners([(6, 5, 0), (6, 6, 0)]),
+                 lambda m: m.rotate(.3)):
+        grow(got), grow(want)
+        assert got._pts.tobytes() == want._pts.tobytes() and got._pts.dtype == want._pts.dtype
+        assert got.node.points.tobytes() == want.node.points.tobytes() and np.array_equal(got.node.verbs, want.node.verbs)
+        assert (got._breaks, got._alias) == (want._breaks, want._alias)
+    assert vars(got).keys() == vars(want).keys()
+
+
+def test_a_polygram_with_a_corner_that_moves_takes_the_longer_way() -> None:
+    moving = [(X.time(), 0, 0), (4, 0, 0), (3, 1, 0)]
+    for groups in ([SQUARE, moving], [moving, SQUARE], [moving]):
+        got, want = P.Polygram(*groups), _grown(*groups)
+        assert np.array_equal(got.node.verbs, want.node.verbs) and len(got.node.points) == len(want.node.points)
+        assert all(repr(a) == repr(b) for a, b in zip(got.node.points, want.node.points, strict=True))
+    for wrong in ([SQUARE, []], [[(0, 0, 0), (1, 1)]], [[0, 0, 0]], [[("a", 0, 0)]]):
+        with pytest.raises(Exception) as a:
+            P.Polygram(*wrong)
+        with pytest.raises(Exception) as b:
+            _grown(*wrong)
+        assert (type(a.value), str(a.value).replace("Grown", "Polygram")) == (type(b.value), str(b.value).replace("Grown", "Polygram"))
+
+
+def test_a_polygram_keeps_what_its_class_drew_before_its_groups() -> None:
+    class Ruled(P.Polygram):
+        def generate_points(self):
+            self.start_new_path((-1, 0, 0)).add_points_as_corners([(-2, 0, 0)])
+
+    line, square = Ruled(), P.Polygram(SQUARE)
+    assert len(line._pts) == 4 and np.array_equal(Ruled(SQUARE)._pts, np.vstack([line._pts, square._pts]))
+
+
+def test_a_polygram_is_written_to_its_node_once_for_all_its_groups(monkeypatch) -> None:
+    lower, written = VMobject._lower, []
+    monkeypatch.setattr(VMobject, "_lower", lambda self: written.append(len(self._pts)) or lower(self))
+    P.Polygram(SQUARE)
+    one = len(written)
+    written.clear()
+    dots = P.Polygram(*[[(x, y, 0), (x + .1, y, 0), (x, y + .1, 0)] for x in range(10) for y in range(10)])
+    assert len(written) == one and len(dots.node.verbs) == 400
+
+
 CENTRES = """
 import hashlib, json
 import palladion as P

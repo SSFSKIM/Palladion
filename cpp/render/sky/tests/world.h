@@ -172,7 +172,7 @@ struct World {
     const auto view = std::make_shared<const view3d::FrameData>(desc, *settings, resources, store);
     producers.view = view;
     const regions::FrameContext data(desc, *settings, resources, producers);
-    const auto others = lit.contexts(*built.graph, view, resources, kept);
+    const auto others = lit.contexts(*built.graph, view, resources, {}, kept);
     InstanceContext ctx;
     ctx.graph = &*built.graph, ctx.canonical = &canon, ctx.plan = lowered.plan.get();
     ctx.registry = registry, ctx.preset = &*preset, ctx.capacities = &capacities;
