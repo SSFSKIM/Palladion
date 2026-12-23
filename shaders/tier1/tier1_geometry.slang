@@ -101,6 +101,7 @@ float3 sceneRadiance<let NL : int>(DrawRec d, float3 world, float3 nIn, bool fro
 // linear in the position, so what the vertices give is exact at every fragment between them; the colours are kColours
 // even places of a list, four to a record from meta.w on, in linear light.
 static const uint kColours = 256u;
+[ForceInline]
 float3 colourEntry(uint first, uint i) { return gScene.draws[first + (i >> 2)].mvp[i & 3u].rgb; }
 [ForceInline]
 float3 surfaceColour(DrawRec d, float place) {
