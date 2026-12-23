@@ -906,6 +906,20 @@ TEST(Moments, APictureStandingStillIsLookedAtOnce) {
   EXPECT_EQ(settled(p), (std::vector<std::int64_t>{480 * kSecond - 1}));
 }
 
+TEST(Moments, AnEmptyPictureIsLookedAtWhereItLasts) {
+  for (const int length : {30, 120}) {
+    et::Package p;  // one leaves, and the next comes after a while of nothing
+    const std::uint32_t a = shape(p, 0, 0, 1, 1), b = shape(p, 0, 0, 2, 2);
+    const std::uint32_t first = p.frames(120), none = p.frames(length), second = p.frames(120);
+    p.t().root = p.seq({first, none, second});
+    p.tween(a, P::Visible, none, constant({0}), constant({0}));
+    p.tween(a, P::Visible, second, constant({0}), constant({0}));
+    p.base(b, P::Visible, constant({0}));
+    p.tween(b, P::Visible, second, constant({1}), constant({1}));
+    EXPECT_EQ(settled(p), length < 60 ? (std::vector<std::int64_t>{114, 269}) : (std::vector<std::int64_t>{114, 234, 359}));
+  }
+}
+
 TEST(Moments, WhatAPanelCoversIsSeenBeforeIt) {
   et::Package p;
   text(p, 0, 0);
