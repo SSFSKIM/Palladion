@@ -1,0 +1,122 @@
+"""What a frame needs of a scene (core/reach.py), and the clips that wait to be traced."""
+
+from __future__ import annotations
+
+from palladion.core import Scene
+from palladion.core import nodes as N
+from palladion.core import reach
+from palladion.expr import Op
+
+
+def _box(**kw) -> N.Path:
+    return N.Path([0, 1, 1, 4], [[-1, -1], [1, -1], [0, 1]], **kw)
+
+
+def _scene(seconds: int, *nodes) -> tuple:
+    """A scene of `nodes`, and an interval for each of its seconds."""
+    s = Scene(fps=10)
+    beats = [s.beat(1) for _ in range(seconds)]
+    s.timeline = s.seq(*beats)
+    s.add(*nodes)
+    return s, beats
+
+
+def _reached(s, frame: int) -> reach.Reached:
+    r = reach.Reached(s, reach.interval_frames(s, None)[0], frame)
+    r.shown()
+    r.run()
+    return r
+
+
+def _kept(r, *clips) -> list:
+    return [id(c) in r.clips for c in clips]
+
+
+def test_what_ended_and_what_has_not_begun_are_left_out_but_for_what_holds() -> None:
+    a, gone = _box(), _box()
+    s, beats = _scene(4, a, gone)
+    moves = [a.tween("translation", start=(0., 0., 0.), to=(float(i), 0., 0.), during=b) for i, b in enumerate(beats)]
+    gone.visible = False
+    r = _reached(s, 25)
+    assert _kept(r, *moves) == [False, False, True, False]
+    assert id(gone) not in r.nodes and id(a) in r.nodes
+
+
+def test_a_warp_starts_from_its_outline_and_place_then() -> None:
+    a = _box()
+    s, (first, second, third) = _scene(3, a)
+    moved = a.tween("translation", start=(0., 0., 0.), to=(1., 0., 0.), during=first)
+    warp = a.warp(lambda p, x, y: (x * (1 + p), y), during=second)
+    back = a.tween("translation", start=(1., 0., 0.), to=(0., 0., 0.), during=third)
+    assert _kept(_reached(s, 29), moved, warp, back) == [True, True, True]
+
+
+def test_a_change_starts_from_a_base_that_reads_another() -> None:
+    a, b = _box(), _box()
+    s, (first, second, third) = _scene(3, a, b)
+    b.opacity = a.read("opacity")
+    faded = a.tween("opacity", start=1., to=.5, during=first)
+    half = b.progress("opacity", lambda p, o: (o * (1 - p / 2),), during=second)
+    again = a.tween("opacity", start=1., to=1., during=third)
+    assert _kept(_reached(s, 29), faded, half, again) == [True, True, True]
+
+
+def test_a_step_starts_from_a_base_that_reads_another() -> None:
+    a, b = _box(), _box()
+    s, (first, second, third) = _scene(3, a, b)
+    b.opacity = a.read("opacity")
+    faded = a.tween("opacity", start=1., to=.5, during=first)
+    stepped = b.step("opacity", lambda x: (x.value[0] * .9,), during=second)
+    again = a.tween("opacity", start=1., to=1., during=third)
+    assert _kept(_reached(s, 25), faded, stepped, again) == [True, True, True]
+
+
+def test_a_long_chain_of_changes_that_start_from_one_another() -> None:
+    a = _box()
+    s = Scene(fps=10)
+    beats = [s.beat(.1) for _ in range(3000)]
+    s.timeline = s.seq(*beats)
+    s.add(a)
+    clips = [a.progress("opacity", lambda p, o: (o * (1 - p / 9),), during=b) for b in beats]
+    assert all(_kept(_reached(s, 2999), *clips))
+
+
+def test_a_spring_that_starts_later_is_kept_for_a_read_of_later_still() -> None:
+    a, b, dot = _box(), _box(), _box()
+    s, (first, second) = _scene(2, dot)
+    spring = dot.spring("translation", target=(1., 0., 0.), during=second, stiffness=40., damping=6.)
+    b.translation = tuple(dot.read("translation", i) for i in range(3))
+    b.visible = False
+    s.add(a, b, N.Morph(a, b, during=s.timeline))
+    assert _kept(_reached(s, 5), spring) == [True]
+
+
+def test_the_first_camera_is_the_frames_whether_it_shows_or_not() -> None:
+    hidden, other = N.Camera(), N.Camera()
+    hidden.visible = False
+    s, _ = _scene(1, hidden, other)
+    assert id(hidden) in _reached(s, 5).nodes
+
+
+def test_a_deferred_clip_is_traced_at_its_first_read_and_ends_as_a_value() -> None:
+    n, calls = _box(), []
+    _, (during,) = _scene(1, n)
+
+    def turn(p, x, y, z):
+        calls.append(p)
+        return x + p, y, z * 2
+
+    with N.deferring():
+        clip = n.progress("translation", turn, during=during)
+        plain = n.tween("opacity", start=1., to=.5, during=during)
+    assert not calls and isinstance(clip, N.DeferredClip) and plain.rate is None
+    end = clip.ended()
+    assert calls == [1.] and type(end) is N.Clip
+    params, stack = set(), list(end.expr)
+    while stack:
+        e = stack.pop()
+        params |= {e.index} if e.op == Op.Param else set()
+        stack.extend(e.args)
+    assert 0 not in params  # the progress
+    assert len(clip.expr) == 3 and clip.expr is clip.expr and len(calls) == 2
+    assert type(n.progress("translation", turn, during=during)) is N.Clip

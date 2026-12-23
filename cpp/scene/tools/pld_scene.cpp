@@ -5,7 +5,8 @@
 //                    [--memo-cap n | --no-memo] [--empty-memos]] [--frames a:b]
 //       Every frame's description against the snapshot of a second evaluator, byte for byte, and
 //       the two key partitions, on one worker or one per thread. Exits 0 when every run has
-//       differing 0, refused_one_side 0, split 0, merged 0.
+//       differing 0, refused_one_side 0, merged 0, runs_differing 0; a split (a lost reuse, never a
+//       wrong picture) is printed with its count and does not fail it.
 //   pld-scene keys <package> [--steps n] [--frames a:b]
 //       Per frame: its sections_digest and ir::frame_key, or the refusal.
 //   pld-scene edit <base> <edited> [--steps n] [--frames a:b]

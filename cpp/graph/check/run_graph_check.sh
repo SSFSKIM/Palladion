@@ -14,7 +14,7 @@
 #      the install's cpu-vulkan extra (`tools/bootstrap --require-extra cpu-vulkan` fails naming the extra and the
 #      fix) and its manifest, PALLADION_LAVAPIPE_ICD (with PALLADION_LAVAPIPE_LIBRARY_PATH when set), as the install's
 #      environment (tools/env) supplies them: the script names no driver path of its own, and fails by name where the
-#      manifest is absent. linux is not a host of the job yet (ci/jobs.d/n3.toml says why). Any other role, or none:
+#      manifest is absent. Any other role, or none:
 #      the host's GPU executors as run_battery.sh picks them; the extra is never read and lavapipe is not run.
 #    - It fails by name unless every executor that ran completed every GraphCheck.* test and passed it: GoogleTest's
 #      completion line ("N tests from ... ran.") and its pass line ("[  PASSED  ] N tests.") must both give the count

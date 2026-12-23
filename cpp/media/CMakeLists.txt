@@ -49,11 +49,16 @@ endif()
 
 # HEVC repeat pictures (C12 N4): a bitstream library alone, without a device, an encoder or a file. Its test decodes with
 # the pinned ffmpeg; pld-hevc-repeats rewrites a file, times the writer and counts its allocations.
-pld_library(pld_hevc_repeats SOURCES src/hevc_repeats.cpp src/hevc_skip.cpp src/hevc_syntax.cpp)
+pld_library(pld_hevc_repeats SOURCES src/hevc_repeats.cpp src/hevc_skip.cpp src/hevc_strips.cpp src/hevc_syntax.cpp)
 target_compile_options(pld_hevc_repeats PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 pld_test(pld_hevc_repeats_test SOURCES tests/hevc_repeats_test.cpp DEPS pld_hevc_repeats)
 target_compile_definitions(pld_hevc_repeats_test PRIVATE
   PLD_HEVC_REPEATS_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/hevc_repeats")
+# One picture from strips of several encoder sessions, on the same syntax.
+pld_test(pld_hevc_strips_test SOURCES tests/hevc_strips_test.cpp DEPS pld_hevc_repeats)
+target_compile_definitions(pld_hevc_strips_test PRIVATE
+  PLD_HEVC_STRIPS_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/hevc_strips")
+pld_test(pld_strip_rule_test SOURCES tests/strip_rule_test.cpp DEPS pld_loop)
 add_executable(pld-hevc-repeats tools/pld_hevc_repeats.cpp)
 target_compile_options(pld-hevc-repeats PRIVATE -Wall -Wextra)
 target_link_libraries(pld-hevc-repeats PRIVATE pld_hevc_repeats)
@@ -97,13 +102,26 @@ pld_library(pld_loop_sinks SOURCES src/loop_sinks.cpp PUBLIC_DEPS pld_media_io p
 target_compile_options(pld_loop_sinks PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 
 # The frame loop's hardware encoder sink (C12 N4, M4; palladion/media/loop_encoder.h): NVENC on the GPU layer's exported
-# surfaces. pld_media_io (the muxer), the layer and the loop only: no RHI, no pld_media.
-if(PLD_FFNVCODEC_INCLUDE)
-  pld_library(pld_loop_encoder SOURCES src/loop_nvenc.cpp src/loop_file.cpp PUBLIC_DEPS pld_media_io pld_loop pld_gpu
+# surfaces, VideoToolbox on imported ones. pld_media_io (the muxer), the layer and the loop only: no RHI, no pld_media.
+set(_loop_encoder)
+if(APPLE)
+  set(_loop_encoder src/loop_videotoolbox.mm)
+elseif(PLD_FFNVCODEC_INCLUDE)
+  set(_loop_encoder src/loop_nvenc.cpp)
+endif()
+if(_loop_encoder)
+  pld_library(pld_loop_encoder SOURCES ${_loop_encoder} src/loop_file.cpp PUBLIC_DEPS pld_media_io pld_loop pld_gpu
     DEPS pld_loop_outputs pld_hevc_repeats)
-  target_compile_options(pld_loop_encoder PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=" -Wno-missing-field-initializers)
-  target_include_directories(pld_loop_encoder SYSTEM PRIVATE "${PLD_FFNVCODEC_INCLUDE}")
-  target_link_libraries(pld_loop_encoder PRIVATE ${CMAKE_DL_LIBS})
+  target_compile_options(pld_loop_encoder PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
+  if(APPLE)
+    set_source_files_properties(${_loop_encoder} PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_link_libraries(pld_loop_encoder PRIVATE "-framework VideoToolbox" "-framework CoreMedia" "-framework CoreVideo"
+      "-framework IOSurface" "-framework CoreFoundation" "-framework Foundation")
+  else()
+    set_source_files_properties(${_loop_encoder} PROPERTIES COMPILE_OPTIONS "-Wno-missing-field-initializers")
+    target_include_directories(pld_loop_encoder SYSTEM PRIVATE "${PLD_FFNVCODEC_INCLUDE}")
+    target_link_libraries(pld_loop_encoder PRIVATE ${CMAKE_DL_LIBS})
+  endif()
   # encode-check on it, beside today's sinks and against their file.
   target_sources(pld_media_gpu_test PRIVATE tests/loop_feed.cpp)
   target_include_directories(pld_media_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/gpu/tests")  # builder.h

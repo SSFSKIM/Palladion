@@ -99,6 +99,12 @@ public:
     // A surface of these planes, or why it was refused (a Wait's ticket is what to pass to the surface budget's
     // whenRoom; a plane DeviceFacts::msaa does not state is a Never, named in `what`).
     detail::SurfaceAnswer surface(std::vector<PlaneDesc> planes, std::string label, Lineage retryOf = {});
+    // A surface over memory another API owns (Core::importSurface), of identity `key` and `bytes`: this device makes
+    // nothing for it. The planes over such memory now alive, retired ones included until the reclaim step frees them;
+    // and whether the device takes any (true: the default).
+    detail::SurfaceAnswer importSurface(uint64_t key, uint64_t bytes, std::vector<PlaneDesc> planes, std::string label);
+    uint64_t importedPlanes() const;
+    void takeImports(bool);
 
     // Every submission made, in the order made (marks are none: they reach no backend).
     std::vector<Serial> submitted() const;
@@ -158,9 +164,12 @@ public:
     void refusePassOpensAfter(uint64_t count);
     // Testing: every free and unplacing answers `until` (does nothing) while submission `until` has not completed, as
     // a backend whose own queued work still names what it was asked to free answers (BackendImpl::free); 0 ends it.
+    // `until` is a submission's serial: with a mark's, which completes nothing here, reclaim() asks again for ever.
     // And how many it answered so.
     void holdFrees(Serial until);
     uint64_t heldFrees() const;
+    // Testing: every free of memory takes this long on the thread that makes it, as a driver's does (0: none, the default).
+    void slowFrees(std::chrono::microseconds each);
     // Testing, as Metal parks a removal (device_mtl.mm, releaseParked): like holdFrees, but the device itself releases
     // each memory it answered held when submission `until` completes, on the completing thread, and a free asked again
     // after that only acknowledges the release (answers 0, releasing nothing). A parked free keeps its allocation's

@@ -256,6 +256,8 @@ enum class Mutation : std::uint8_t {
   DerivedTicketNoTurn,       // ... walks beside the winner's queued retry at the derived budget             -> return
   SupersededLosesTurn,       // the winner's superseded walk starts again without the turn its ticket began     -> return
   LayoutEndsJob,             // a producer that finds its generation at another layout fails its job           -> product
+  SpareEndsJob,              // the store's refusal of a product asked for with room to spare fails its job    -> progress
+  WaitSkipsRestart,          // the winner's superseded walk holds no room until it has asked again            -> return
   KeepFinishedClaims,        // a claim stays when its generation has ended and nobody names it                -> claims
   GenerationStartsOver,      // a key whose claim left comes back at its first generation                      -> claims
   SettledRangeStaysOpen,     // a published range stays among those a step walks                               -> index
@@ -277,6 +279,7 @@ enum class Mutation : std::uint8_t {
   WaitSkipsChild,            // its frame need at the master class's child                                  -> return
   WindowOpensAtOnce,         // a stream's later positions start beside its first                        -> window
   WindowOpensAtSubmit,       // ... once the first one's round is submitted                              -> window
+  WindowOpensAtRetry,        // ... once its first retry is made, whatever that one has yet to learn      -> window
   SecondWaits,               // a second master submission waits beyond T_q                              -> credit
   WaitsBesideEdit,           // one waits beyond T_q while an edit job is live                           -> credit
   WaitsInQuiet,              // ... or before editQuietNs have passed since the last one                 -> credit
@@ -492,6 +495,8 @@ struct IncidentNote {
 // Only Bound/Budget admissions and placements are compared with the joint frame limit.
 enum class Obstacle : std::uint8_t { None, Root, Frame, Device, Gate, Other };
 struct DeviceRoom {
+  // pendingFrees: read after Device::reclaim, which waits for the frees other threads make. A free that calls no ticket
+  // (of what a refused call had made) is over by then.
   std::uint64_t pendingFrees = 0, makersInFlight = 0, idleBytes = 0, stagingBytes = 0, spareRanges = 0;
   std::uint64_t pinnedProducts = 0;
   std::uint64_t residentUsed = 0;  // for the failure's text alone: no verdict reads it
@@ -503,7 +508,8 @@ struct Event {
     AddJob,          // spec
     Cancel,          // job
     Described,       // stream, pos; ranges the position needs
-    Instantiated,    // att, req; units (round's), or text on failure; answer Wait: a derived product waits (its ticket kept)
+    Instantiated,    // att, req; units (round's), or text on failure; answer Wait: a derived product waits (its ticket
+                     // kept); flag: a product was refused, and it had asked for more than it needs (its last ask does not)
     Admitted,        // att, req; answer; frame; value = reserved bytes, or a Wait's whole charge; its obstacle
     Room,            // req: the room waiter of an admission, an allocation, a staging, a placement or a product
     GrowAnswer,      // att, req; answer (Granted, Wait, Never = Refused)
@@ -819,10 +825,10 @@ struct Config {
   // S5's load guard: master admission and master submission pause while the sampled one-minute load is above this
   // (PALLADION_LOAD_CEILING, in hundredths), and resume once it is below 0.9 of it. 0: nothing pauses.
   std::uint64_t loadCeiling = 0;
-  // A stream starts with one position, which so gets the pool's and the GPU's first turn, and its window opens at that
-  // position's verdict: its round clean, or its retry made. A scene whose sizes nobody has learned so loses one frame to
-  // an overflow and not a window of them. On in the engine; off in the model's worlds that
-  // need several positions to start together.
+  // A stream starts with one position, which so gets the pool's and the GPU's first turn, and its window opens once a
+  // round of that position is clean. A frame can overflow several times over, each time by a pool that the one before
+  // hid, so a scene whose sizes nobody has learned loses one frame to them and not a window of them. On in the engine;
+  // off in the model's worlds that need several positions to start together.
   bool firstAlone = false;
   // Beyond T_q: master work is also granted while at most this many other master submissions are outstanding, whatever
   // the estimates, so the GPU finds the next frame waiting when one ends. Off while an edit job is live and for
@@ -963,12 +969,11 @@ class Core {
   std::optional<std::pair<JobId, std::uint32_t>> winnerHead() const;
   loop::PositionKey keyOf(std::uint32_t stream, std::uint32_t pos) const;  // of a stream index (winnerHead's)
   AttemptId winnerAttempt() const;
-  // A stream's head and where its attempt stands (none: a Candidate of no rounds): the model's check of when a window
+  // A stream's head and where its attempt stands (none: a Candidate): the model's check of when a window
   // opens.
   struct Head {
     std::uint32_t pos = 0;
     Phase phase = Phase::Candidate;
-    std::uint32_t rounds = 0;
   };
   Head head(std::uint32_t stream) const;
   using Counters = CoreCounters;
@@ -1251,7 +1256,8 @@ class Core {
     bool device = false;       // a creation or placement the device refused waits on its ticket
     bool deviceRetry = false;  // ... its ticket was called and the retry is not answered
     bool products = false;     // what a walk makes would take the winner's room: a retry at either budget (the device,
-                               // the derived root) is not answered, or its creation waits at the derived root
+                               // the derived root) is not answered, its creation waits at the derived root, or its
+                               // superseded walk has still to ask again
   };
   WinnerWait winnerWait() const;
   enum class Take : std::uint8_t { Walk, Product, Range, Admit, Grow };

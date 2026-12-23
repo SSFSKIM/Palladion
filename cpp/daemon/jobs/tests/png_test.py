@@ -45,15 +45,31 @@ def pictures():
         yield f"gradient-{c}", np.stack([(x // 8 + y // 5 * k) & 255 for k in range(c)], -1).astype(np.uint8)
         yield f"all255-{c}", np.full((1080, 1920, c), 255, np.uint8)
         yield f"noise-large-{c}", r.integers(0, 256, (1080, 1920, c), np.uint8)
+        # The writer codes bands of 256 KiB of rows: one row less than two and three bands, and up to one more; a band
+        # of many short rows; rows longer than a band.
+        for w, h in ((640, 204 * 4 // c), (640, 205 * 4 // c), (640, 206 * 4 // c), (640, 307 * 4 // c),
+                     (640, 308 * 4 // c), (1, 400_000), (200_001, 3)):
+            yield f"noise-{w}x{h}x{c}", r.integers(0, 256, (h, w, c), np.uint8)
+            yield f"rows-{w}x{h}x{c}", np.repeat(r.integers(0, 256, (h, 1, c), np.uint8) // 200, w, axis=1)
+    opaque = r.integers(0, 256, (700, 640, 4), np.uint8)
+    opaque[..., 3] = 255
+    yield "opaque", opaque
+    yield "opaque-small", opaque[:3, :5]
+    for y, x in ((0, 0), (349, 77), (699, 639)):
+        nearly = opaque.copy()
+        nearly[y, x, 3] = 254
+        yield f"one-clear-pixel-{y}-{x}", nearly
 
 
 @pytest.mark.parametrize("name,a", [pytest.param(n, a, id=n) for n, a in pictures()])
 def test_the_pixels_come_back(name, a, tmp_path):
     (tmp_path / "raw").write_bytes(a.tobytes())
     h, w, c = a.shape
-    subprocess.run([PROBE, tmp_path / "raw", str(w), str(h), str(c), tmp_path / "p.png"], check=True, capture_output=True)
+    # On seven threads; the probe fails unless the calling thread alone gives the same bytes.
+    subprocess.run([PROBE, tmp_path / "raw", str(w), str(h), str(c), tmp_path / "p.png", "3", "7"], check=True)
     data = (tmp_path / "p.png").read_bytes()
-    np.testing.assert_array_equal(decode(data), a)
+    opaque = c == 4 and (a[..., 3] == 255).all()  # stored as RGB
+    np.testing.assert_array_equal(decode(data), a[..., :3] if opaque else a)
     assert len(data) <= a.size * 9 / 8 + 2 * h + 128  # noise: 9 bits a byte at worst
     if name.startswith(("disc", "all255")):
         assert len(data) < a.size / 40

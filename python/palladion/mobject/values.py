@@ -29,6 +29,8 @@ def fold(v):
     """A number for a number or a constant expression (one that reads no time,
     domain parameter or loop leaf, however it is built: the core's evaluation of
     it, AD3); the expression otherwise."""
+    if type(v) is float:
+        return v
     if isinstance(v, Expr):
         if v.op == ExprOp.Const:
             return v.value
@@ -45,6 +47,7 @@ def is_expr(v) -> bool:
 
 
 _PLAIN_INDEX = (int, slice, type(None), type(Ellipsis), np.integer)
+_USUAL_INDEX = frozenset({int, slice, type(None), type(Ellipsis), np.int64})  # by the type itself, which is quicker
 
 
 class Static(np.ndarray):
@@ -54,7 +57,9 @@ class Static(np.ndarray):
     tuple of them takes numpy's path unchanged."""
 
     def __getitem__(self, index):
-        if not (isinstance(index, _PLAIN_INDEX) or (isinstance(index, tuple)
+        kind = type(index)
+        if not (kind in _USUAL_INDEX or kind is tuple and _USUAL_INDEX.issuperset(map(type, index))
+                or isinstance(index, _PLAIN_INDEX) or (isinstance(index, tuple)
                                                     and all(isinstance(i, _PLAIN_INDEX) for i in index))):
             guards.check_index(index)
         return super().__getitem__(index)
@@ -99,7 +104,8 @@ class Vector(np.ndarray):
                 raise TypeError(f"numpy.{ufunc.__name__} is not traced for expressions")
             arrays = np.broadcast_arrays(*[np.asarray(i, dtype=object) if isinstance(i, np.ndarray) else
                                            np.array(i, dtype=object) for i in inputs])
-            values = [_apply(ufunc, fn, args) for args in zip(*[a.reshape(-1) for a in arrays], strict=True)]
+            flat, quick = [a.reshape(-1).tolist() for a in arrays], _QUICK.get(ufunc)
+            values = quick(fn, *flat) if quick else [_apply(ufunc, fn, args) for args in zip(*flat, strict=True)]
             shape = arrays[0].shape
             result = point(values) if len(shape) == 1 else np.array(values, dtype=object).reshape(shape).view(Vector)
         if out is None:
@@ -167,10 +173,11 @@ def pack(values) -> np.ndarray:
 def _apply(ufunc, fn, args):
     """One component of a ufunc over a `Vector`: adding no node where a number 0 or 1
     makes the operation an identity (a coordinate mask, a zero offset)."""
-    if not any(isinstance(a, Expr) for a in args):
-        return ufunc(*args)
     if len(args) == 2:
-        a, b = (fold(x) for x in args)
+        a, b = args
+        if not isinstance(a, Expr) and not isinstance(b, Expr):
+            return ufunc(a, b)
+        a, b = fold(a), fold(b)
         num_a, num_b = not isinstance(a, Expr), not isinstance(b, Expr)
         if ufunc is np.multiply:
             if (num_a and a == 0) or (num_b and b == 0):
@@ -186,7 +193,38 @@ def _apply(ufunc, fn, args):
                 return a
         if ufunc is np.subtract and num_b and b == 0:
             return a
+    elif not any([isinstance(a, Expr) for a in args]):
+        return ufunc(*args)
     return fold(fn(*args))
+
+
+def _quick(ufunc, left, right):
+    """`_apply` over the pairs of two lists, quicker for a varying expression with a plain number: `left` and `right`
+    are what `_apply` answers for some numbers on that side, None standing for the expression."""
+
+    def over(fn, xs, ys):
+        out = []
+        for a, b in zip(xs, ys, strict=True):
+            if type(b) is float and type(a) is Expr and a.has_time:
+                e, known = a, right.get(b, over)
+            elif type(a) is float and type(b) is Expr and b.has_time:
+                e, known = b, left.get(a, over)
+            else:
+                out.append(_apply(ufunc, fn, (a, b)))
+                continue
+            if known is over:
+                r = fn(a, b)
+                out.append(r if r.has_time else fold(r))
+            else:
+                out.append(e if known is None else known)
+        return out
+
+    return over
+
+
+_QUICK = {np.multiply: _quick(np.multiply, {0.0: 0.0, 1.0: None}, {0.0: 0.0, 1.0: None}),
+          np.add: _quick(np.add, {0.0: None}, {0.0: None}),
+          np.subtract: _quick(np.subtract, {}, {0.0: None})}
 
 
 def _matmul(a, b):
@@ -263,6 +301,8 @@ def split_constant(v) -> tuple[Expr | None, float]:
     by constants and negations gathered into `c`: so a position written as an
     expression plus offsets (placing one object next to another that an expression
     moves) shares the other's expression, and a reduction over both stays exact."""
+    if type(v) is float:
+        return None, v
     v = fold(v)
     if not isinstance(v, Expr):
         return None, float(v)

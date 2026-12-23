@@ -1,8 +1,10 @@
 // What a job of the frame loop needs beside its source and its sinks, made one way for everything that draws: the
 // daemon and the programs that measure and compare it, so that what is timed is what ships.
 #pragma once
+#include <cstdint>
 #include <functional>
 #include <memory>
+#include <string>
 #include <string_view>
 
 #include "palladion/gpu/device_class.h"
@@ -10,6 +12,7 @@
 #include "palladion/graph/preset.h"
 #include "palladion/graph/registry.h"
 #include "palladion/ir/hash.h"
+#include "palladion/render/exprnodes/package.h"
 #include "palladion/render/loop/engine.h"
 #include "palladion/render/regions/composite.h"
 
@@ -21,20 +24,35 @@ struct Parts {
   regions::ViewReads reads = regions::ViewReads::Whole;
   // In place of the folds, and of the output kinds with their fused forms.
   std::function<void(graph::Registry&)> folds, outputs;
+  // Who draws the overlay: today's nodes, or N5's 2D function where it is asked for by name, "coverage2d". Then its group
+  // is in the registry, and "preview" and the masters of that registry name it. By a member's name, "coverage2d.front" or
+  // "coverage2d.records", that member alone, the first wherever it fits. Any other name throws std::runtime_error.
+  std::string overlay = "tier0";
 };
 
-// Every node, form and output a package's frames use on a device class, frozen.
+// Every node, form and output a package's frames use on a device class, frozen. Of the surfaces given as a formula, only
+// the interpreter of the `preview` presets.
 std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass, const Parts& = {});
+
+// The registry with the generated kernels of one scene's formulas (SceneWorkers::formulas), which the `master` presets
+// draw. A scene with none needs it too: such a preset names the kernels' group. The same registry comes of every such scene.
+std::shared_ptr<const graph::RegistrySnapshot> add_kernels(const graph::RegistrySnapshot&,
+                                                           std::shared_ptr<const exprnodes::Package> formulas);
 
 // A built-in preset on a device; `change` edits it first (its size, a program's own settings). The three below throw
 // std::runtime_error, by name, for what the device or the registry refuses.
 std::shared_ptr<const graph::ResolvedPreset> make_preset(std::string_view name, const graph::RegistrySnapshot&,
                                                          gpu::Device&,
                                                          const std::function<void(schema::PresetT&)>& change = {});
-// Every pipeline of the registry, compiled: the slow part, and the same for every preset.
-std::shared_ptr<const graph::Pipelines> warm_pipelines(const graph::RegistrySnapshot&, gpu::Device&);
+// Every pipeline a job of the preset can use, compiled: the slow part, and the same for two presets that choose the same
+// groups. `base`: a set of this device's whose pipelines are taken where it has them. On so many threads; 0 is as many as
+// help on the device's class and this host.
+std::shared_ptr<const graph::Pipelines> warm_pipelines(const graph::RegistrySnapshot&, const graph::ResolvedPreset&,
+                                                       gpu::Device&, const graph::Pipelines* base = nullptr,
+                                                       std::uint32_t threads = 0);
 
-// Whose frames these are. The registry's content is the shader pack. The colour code has no hash of its own yet, so the
+// Whose frames these are. The registry's content is the shader pack, without a scene's kernels (make_registry's): a
+// surface's node holds its formula, and the engine's build the generator. The colour code has no hash of its own yet, so the
 // engine's build stands for it: two builds never share an epoch or a colour configuration.
 ir::Hash render_epoch(const ir::Hash& engine_build, const graph::RegistrySnapshot&, gpu::Device&);
 

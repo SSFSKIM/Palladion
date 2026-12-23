@@ -96,10 +96,14 @@ struct Described {
   std::shared_ptr<const graph::Plan> plan;
   std::vector<RangeNeed> ranges;  // resident ranges the position needs (NX9)
   std::uint64_t frameKey = 0;     // the record's join key beside the position
+  // For the sink, with the position's commit (Output::rows): only from a source that knows everything its rows' pixels
+  // depend on. Null, for a sink to take the whole picture as changed, is always right.
+  std::shared_ptr<const RowHashes> rows;
   // Not empty: the source could not describe the position, for this reason, and nothing else here is read. The job ends
   // at once as Failure::Instantiation, "position N: <reason>", with no retry; earlier positions not yet committed are
   // dropped with it.
   std::string refusal;
+  bool fault = false;  // the refusal is an error in the source, and not something the position asks for (Engine::faulted)
 };
 
 // A job's positions, described on a pool thread (the demand pass).
@@ -110,7 +114,7 @@ class JobSource {
   virtual std::shared_ptr<const Described> describe(std::uint32_t stream, std::uint32_t pos) = 0;
   // How many equal frames in a row the position stands for: it is described and drawn once, and put out that many times.
   // The same answer for the whole job, from any thread. Only a proof that nothing drawn changes over the whole of them
-  // makes a run (scene::OpenedScene::runs), never equal keys at its ends.
+  // (scene::OpenedScene::runs), or an equal key at every one of them, makes a run, never equal keys at its ends alone.
   virtual std::uint32_t frames(std::uint32_t stream, std::uint32_t pos) const {
     (void)stream, (void)pos;
     return 1;
@@ -169,6 +173,9 @@ struct EngineOptions {
   std::uint32_t loadSampleMs = 1000;
   // Every product is published, whatever else wants it.
   bool publishAll = false;
+  // The percent more than an earlier frame needed that a later one asks for (0: none), so that one which needs a little
+  // more is not drawn twice. A frame that its room to spare would keep from being made is made without it.
+  std::uint32_t capacityMargin = 12;
   // Called on the submitting thread after each submission is made (tests only).
   std::function<void(gpu::Serial, const std::vector<SubmittedSegment>&)> onSubmitted;
   // Tests only: the slots of a unit of an attempt's round that hold its output (whose readback holds the hook takes),
@@ -212,6 +219,10 @@ class Engine {
   // Failure::Instantiation, by name).
   Failure failure(JobId job);
   std::string failureText(JobId job);
+  // Whether an Impossible or an Instantiation of a job's had an error behind it: an answer the layer's contract rules out,
+  // state the engine should have had, or a source that threw. Otherwise what a job asked for is what ended it, and
+  // another renderer may well draw it.
+  bool faulted() const { return faulted_.load(); }
   // Reads the core under its lock.
   void read(const std::function<void(const Core&)>& f) const;
   // What the engine holds now (a test's check that it lets go of what nothing needs).
@@ -243,6 +254,7 @@ class Engine {
 
  private:
   friend struct EngineTestPeer;  // the trace tests' seam (tests/trace_test.cpp), outside the production interface
+  std::atomic<bool> faulted_{false};
   // The refusal text of the last staged copy the layer answered Wait (a test's check of what a retry presented: a
   // stage's standing Wait names its last attempt only when the retry carries its lineage).
   std::string lastStageRefusal() const;
@@ -283,7 +295,10 @@ class Engine {
   struct RangeRt;
 
   struct Inbox;
+  class LettingGo;
   void post(Event e);
+  // Testing: a thread is held up for `post` after each event it posts, and a recording's for `letGo` before it lets go.
+  void slowThreads(std::chrono::microseconds post, std::chrono::microseconds letGo);
   std::uint64_t now() const;
   void learnCapacity(const graph::CapacityId& id, std::uint64_t demand);  // later instantiations read it
   // On the scheduler thread: what gone attempts, passed generations and committed positions held goes to the pool, which

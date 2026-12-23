@@ -134,11 +134,12 @@ def warn_at(warning: Warning, file: str, line: int) -> None:
 class DiagnosticError(Exception):
     """An authoring-time diagnostic raised in the script, with its registry code."""
 
-    def __init__(self, code: str, message: str, file: str | None = None, line: int | None = None):
+    def __init__(self, code: str, message: str, file: str | None = None, line: int | None = None,
+                 *, fix: str | None = None):
         entry = registry()[code]
         self.code, self.severity, self.file, self.line = code, entry.severity, file, line
         where = f"{file}:{line}: " if file is not None else ""
-        super().__init__(f"{where}{code}: {message} Fix: {entry.fix}")
+        super().__init__(f"{where}{code}: {message} Fix: {fix or entry.fix}")
 
 
 def main(argv: list[str] | None = None) -> int:

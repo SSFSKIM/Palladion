@@ -61,7 +61,7 @@ presence's tree logic, `presence.py`, as before the model ran):
   pass the base `Animation`'s checks below, its declarations its own. The set is closed
   (`_native_class`): an author's class whose only SDK base is `timeline.Animation` (a
   test's or an example's own), or one the SDK lists by name with its reason
-  (`NATIVE_SDK`: `SpringTo`, `GeneratedVideo`); any other SDK class the table lacks is a
+  (`NATIVE_SDK`: `SpringTo`, `GeneratedVideo`, `GrowBars`); any other SDK class the table lacks is a
   stop, whatever the coverage table files it under (`FrameAnimation`'s one persisting
   frame is not a fresh empty `Mobject` at every move); a declaration (`introduces`, `removes`,
   `replaces`, `introduces_at_end`, `places`, `places_at_end`) written outside the SDK; a
@@ -922,6 +922,7 @@ def NATIVE_SDK() -> tuple:
     a class Manim has no counterpart of, whose list effects are its declarations."""
     from palladion.animation.spring import SpringTo
     from palladion.generation.generation import GeneratedVideo
+    from palladion.plot.bars import GrowBars
 
     return (
         # a spring a native scene writes (Manim's scripts simulate theirs with updaters): it
@@ -931,6 +932,8 @@ def NATIVE_SDK() -> tuple:
         # neither it nor `_Generated` declares anything: the ruled play of an item with no
         # subject (Manim's base `Animation` of an empty `Mobject`)
         GeneratedVideo,
+        # bars growing from their baseline: one subject, which it puts on screen
+        GrowBars,
     )
 
 

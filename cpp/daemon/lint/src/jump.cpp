@@ -53,6 +53,7 @@ std::vector<Jump> jumps(const Elements& e, const S::Composition& c, const eval::
   const std::uint32_t n = e.nodes.size(), view = c.view_group();
   const eval::FrameGrid& grid = evaluator.grid();
   const std::int64_t frames = evaluator.duration();
+  const double least = least_jump(frame);
   std::vector<char> carried(n);  // by the camera
   for (std::uint32_t i = 0; i < n; ++i)  // parents come first
     carried[i] = i == view || (e.nodes[i]->parent() >= 0 && carried[std::size_t(e.nodes[i]->parent())]);
@@ -88,7 +89,7 @@ std::vector<Jump> jumps(const Elements& e, const S::Composition& c, const eval::
   auto look_at = [&](std::int64_t at, const Spots& p, const Spots& a, const Spots& b, const Spots& q) {
     std::map<std::pair<std::int64_t, std::int64_t>, std::pair<double, std::set<std::uint32_t>>> together;  // by where it went
     for (std::uint32_t i = 0; i < n; ++i)
-      if (a[i].seen && b[i].seen && far(a[i], b[i]) * b[i].scale >= kJump && same_size(a[i], b[i]) && jumped(p[i], a[i], b[i], q[i])) {
+      if (a[i].seen && b[i].seen && far(a[i], b[i]) * b[i].scale >= least && same_size(a[i], b[i]) && jumped(p[i], a[i], b[i], q[i])) {
         auto& [step, nodes] = together[{std::llround((b[i].x - a[i].x) * b[i].scale * 20), std::llround((b[i].y - a[i].y) * b[i].scale * 20)}];
         step = std::max(step, far(a[i], b[i]) * b[i].scale);
         nodes.insert(e.text[i] >= 0 ? std::uint32_t(e.text[i]) : i);

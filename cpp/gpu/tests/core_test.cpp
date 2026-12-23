@@ -2863,6 +2863,57 @@ TEST(DeviceDeathTest, AClosingDeviceWithWorkLeftEndsTheProcessByName) {
     EXPECT_DEATH(closeWithARecordingAlive(), "closed with 1 recordings still alive");
 }
 
+// One submission on `d`, waited for, whose onComplete callback is `then`: registered before the device can deliver it, so
+// that it runs on the delivering thread. Every handle but the submission's own is gone on return.
+void deliverThen(Device& d, std::function<void()> then) {
+    std::atomic<bool> registered{false};
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto frame = d.admit(d.frameBudget(), d.need(g)).frame;
+    auto r = d.record(frame, g);
+    r->onSegment([&](SegmentEvent&) {
+        while (!registered) std::this_thread::yield();
+    });
+    Fixture::recordAll(*r, g);
+    const SegmentRef ref{r, 0};
+    const Serial s = d.submit({&ref, 1});
+    d.onComplete(s, [then = std::move(then)](const Completion&) { then(); });
+    registered = true;
+    d.wait(s);
+}
+
+// wait returns once a submission is delivered, and only then does the delivering thread run its onComplete callbacks and
+// let go of the submission, which may hold a recording's last handle. A close waits for that.
+TEST(Submit, ACloseWaitsForTheLastDeliveryToLetGo) {
+    auto d = TraceDevice::running(DeviceClass::VulkanCore);
+    std::atomic<bool> over{false};
+    deliverThen(*d, [&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        over = true;
+    });
+    d.reset();
+    EXPECT_TRUE(over);
+}
+
+// It waits on a thread that is delivering for another device too: only a device's own delivery is never waited for there.
+TEST(Submit, ACloseInAnotherDevicesCallbackWaitsForTheLastDelivery) {
+    auto a = TraceDevice::running(DeviceClass::VulkanCore), b = TraceDevice::running(DeviceClass::VulkanCore);
+    std::atomic<bool> closing{false}, over{false}, waited{false};
+    deliverThen(*b, [&] {
+        while (!closing) std::this_thread::yield();  // under way when the close begins
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        over = true;
+    });
+    deliverThen(*a, [&] {
+        closing = true;
+        b.reset();
+        waited = over.load();
+    });
+    a.reset();
+    EXPECT_TRUE(waited);
+}
+
 // A submission's outcome is the worst of its segments' after their hooks, Failed over Invalidated: here one segment
 // Invalidated (it reads a product whose producer failed) and one rejected in its hook, in either order.
 TEST(Submit, ASubmissionIsFailedWhenAnySegmentFailsAndAnotherIsInvalidated) {
@@ -11335,6 +11386,89 @@ TEST(Room, OutstandingReadsWhatMayComeBackAndAFreeInProgress) {
     K->release();
 }
 
+// An owner's reclaim returns only once the frees another thread is making have ended. A product of two components whose
+// second the device refuses leaves the first to be freed, speculative: with the device already short of memory (the
+// second refusal), that free is no return and calls nobody, so an owner that saw it pending would wait for ever. `held`:
+// the backend answers it with a submission in flight, as Metal does, which is delivered before the free's thread hands it
+// back, so it comes back due. The other thread is a second owner's and no reclaim thread, which would hide what is missed.
+namespace {
+void reclaimBesideAFree(bool held) {
+    DeviceOptions o;
+    o.budgets.derived = 1 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto& core = detail::coreOf(f.d());
+    auto frame = f.admit(4 * KiB);
+    ASSERT_TRUE(frame);
+    Builder b;
+    b.compute({{b.scratch(4 * KiB), W, kStageCompute}});
+    const Serial s = held ? f.submitAll(f.record(frame, b.build())) : 0;
+    const std::vector<ComponentDesc> two{{SlotKind::Bytes, 64 * KiB, {}, "a"}, {SlotKind::Bytes, 64 * KiB, {}, "b"}};
+    f.t->capMemory(f.t->liveBytes() + 96 * KiB);
+    auto first = f.d().product(f.d().derivedBudget(), two, "p");
+    ASSERT_TRUE(first->refused().waits()) << first->refusal();
+    ASSERT_EQ(first->refused().ticket().obstacle(), RoomObstacle::Device);
+    ASSERT_TRUE(f.d().reclaim());
+    EXPECT_EQ(f.d().outstanding().pendingFrees, 0u);
+    core.armPark(detail::Core::ParkPoint::Freed);
+    if (held) f.t->parkFrees(s);
+    auto again = f.d().product(f.d().derivedBudget(), two, "p", first->refused().lineage());
+    EXPECT_TRUE(again->refused().waits()) << again->refusal();
+    std::thread other([&] { f.d().reclaim(); });
+    const bool parked = core.waitParked(detail::Core::ParkPoint::Freed, 5000);
+    std::atomic<int> calls{0};
+    EXPECT_TRUE(f.d().derivedBudget().whenRoom(again->refused().ticket(), [&] { ++calls; }));
+    const uint64_t during = f.d().outstanding().pendingFrees;
+    if (held) f.t->completeAll();  // the device releases the memory, and the submission is delivered
+    std::atomic<bool> back{false};
+    uint64_t after = 0;
+    std::thread owner([&] {
+        f.d().reclaim();
+        after = f.d().outstanding().pendingFrees;
+        back = true;
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    const bool early = back;
+    core.releasePark(detail::Core::ParkPoint::Freed);
+    owner.join();
+    other.join();
+    if (held) f.t->parkFrees(0);
+    frame->release();
+    ASSERT_TRUE(parked) << "nothing was freed";
+    EXPECT_EQ(during, 1u);
+    EXPECT_FALSE(early) << "reclaim returned beside a free in progress";
+    EXPECT_EQ(after, 0u);
+    EXPECT_EQ(calls.load(), 0) << "the free of what no call published called a ticket";
+}
+}  // namespace
+TEST(Room, ReclaimWaitsForAnotherThreadsFrees) { reclaimBesideAFree(false); }
+TEST(Room, ReclaimAsksAgainForWhatAnotherThreadHandsBackDue) { reclaimBesideAFree(true); }
+
+// A ticket called inside a step, here by the bound the system's budget gives back while the step has a texture to free, may
+// call reclaim: it does not wait for the frees of its own step.
+TEST(Room, ReclaimInsideATicketsCallReturns) {
+    DeviceOptions o;
+    o.budgets.frame = 64 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto held = f.admit(4 * MiB);
+    ASSERT_TRUE(held);
+    f.t->memoryBudget(f.t->budgetedBytes() - 1 * MiB);
+    ASSERT_TRUE(f.d().reclaim());  // the frame pool's bound is lowered
+    Reservation r;
+    r.scratch = 8 * MiB;
+    const Admission waits = f.d().admit(f.d().frameBudget(), r);
+    ASSERT_TRUE(waits.refused.waits()) << waits.what;
+    int calls = 0;
+    ASSERT_TRUE(f.d().frameBudget().whenRoom(waits.refused.ticket(), [&] { ++calls, f.d().reclaim(); }));
+    f.d().allocateTexture(f.d().residentBudget(), {Format::RGBA8Unorm, 16, 16, 1, 1, 1, kTexSampled}, "retired").reset();
+    ASSERT_EQ(f.d().outstanding().pendingFrees, 1u);
+    f.t->memoryBudget(f.t->budgetedBytes() + 64 * MiB);
+    ASSERT_EQ(calls, 0);
+    f.d().reclaim();
+    EXPECT_EQ(calls, 1);
+    EXPECT_EQ(f.d().outstanding().pendingFrees, 0u);
+    held->release();
+}
+
 // Device::outstanding counts a make in flight: a range's memory parked at ParkPoint::Made, between its reservation and
 // its exit, is one maker; once it publishes, none.
 TEST(Room, OutstandingCountsAMakeInFlight) {
@@ -13748,6 +13882,162 @@ TEST(Surface, IsGivenOnlyAfterCompletionAndIsWrittenAgainWhenItWasNot) {
     EXPECT_EQ(s->state(), SurfaceState::ConsumerHeld) << "the consumer holds it";
     EXPECT_TRUE(s->released());
     EXPECT_EQ(s->state(), SurfaceState::Free);
+}
+
+// The planes of an encoder's 4:2:0 surface.
+std::vector<PlaneDesc> nv12Planes(uint32_t w = 16, uint32_t h = 16) {
+    std::vector<PlaneDesc> p(2);
+    p[0].texture.format = Format::R8Unorm, p[0].texture.width = w, p[0].texture.height = h;
+    p[1].texture.format = Format::RG8Unorm, p[1].texture.width = w / 2, p[1].texture.height = h / 2;
+    for (PlaneDesc& x : p) x.texture.usage = kTexStorage;
+    return p;
+}
+
+// Memory another API owns, imported as a surface (import.h): one surface a memory, in whatever state it is, charged to
+// the surface budget while it lives.
+TEST(Surface, AnImportIsOneSurfaceAMemoryThroughAFrameAndItsConsumer) {
+    Fixture f;
+    Budget& b = f.d().surfaceBudget();
+    auto import = [&](uint64_t key) { return f.t->importSurface(key, 5000, nv12Planes(), "import"); };
+    auto a = import(7).surface;
+    ASSERT_TRUE(a);
+    EXPECT_EQ(a->state(), SurfaceState::Free);
+    EXPECT_EQ(b.used(), 5120u) << "its bytes, 256-byte aligned";
+    EXPECT_EQ(import(7).surface, a);
+    EXPECT_NE(import(8).surface, a);  // let go at once
+    EXPECT_EQ(b.used(), 5120u);
+    Builder g;
+    std::vector<uint32_t> slots;
+    for (const PlaneDesc& p : nv12Planes())
+        slots.push_back(g.surface(p.texture.format, p.texture.width, p.texture.height)),
+            g.slot(slots.back()).texture.usage = kTexStorage;
+    g.compute({{slots[0], W, kStageCompute}, {slots[1], W, kStageCompute}});
+    g.handOff({slots[0], slots[1]});
+    const PassGraph graph = g.build();
+    const Bindings bind{{{nullptr, 0, a, 0}, {nullptr, 0, a, 1}}};
+    for (int round = 0; round < 2; ++round) {
+        auto frame = f.admit(1 * KiB, 0, 0, 0, {a});
+        ASSERT_TRUE(frame);
+        EXPECT_EQ(import(7).surface, a);
+        auto r = f.record(frame, graph, bind);
+        ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+        f.submitAll(r);
+        f.t->completeAll();
+        EXPECT_TRUE(a->give());
+        frame->release();
+        EXPECT_FALSE(f.d().admit(f.d().frameBudget(), {1 * KiB, 0, 0, 0, {a}}).frame) << "its consumer holds it";
+        EXPECT_EQ(import(7).surface, a);
+        EXPECT_TRUE(a->released());
+    }
+    EXPECT_EQ(b.used(), 5120u);
+}
+
+// The end of an import lets go of its textures and gives the device no memory: none was the device's.
+TEST(Surface, AnImportEndsFreeingNoMemoryAndItsMemoryIsImportedAnew) {
+    Fixture f;
+    Budget& b = f.d().surfaceBudget();
+    const uint64_t live = f.t->liveBytes();
+    auto a = f.t->importSurface(7, 5000, nv12Planes(), "first").surface;
+    ASSERT_TRUE(a);
+    a.reset();
+    EXPECT_EQ(b.used(), 0u);
+    // Again before the first one's planes are let go: a surface of its own.
+    a = f.t->importSurface(7, 5000, nv12Planes(), "second").surface;
+    ASSERT_TRUE(a);
+    EXPECT_EQ(a->state(), SurfaceState::Free);
+    EXPECT_EQ(f.t->importedPlanes(), 4u);
+    const Reclaimed r = f.d().reclaim();
+    EXPECT_EQ(r.freed() + r.speculativeBytes, 0u);
+    EXPECT_EQ(f.t->importedPlanes(), 2u);
+    EXPECT_EQ(f.t->importSurface(7, 5000, nv12Planes(), "third").surface, a);
+    EXPECT_EQ(f.t->liveBytes(), live);
+    a.reset();
+    EXPECT_TRUE(f.d().reclaim());
+    EXPECT_EQ(f.t->importedPlanes(), 0u);
+    EXPECT_EQ(f.t->liveBytes(), live);
+}
+
+TEST(Surface, AnImportIsRefusedByItsBudgetOrByName) {
+    DeviceOptions o;
+    o.budgets.surface = 8 * KiB;
+    Fixture f(DeviceClass::AppleTile, o);
+    Budget& b = f.d().surfaceBudget();
+    const auto big = f.t->importSurface(1, 8 * KiB + 1, nv12Planes(), "big");
+    EXPECT_FALSE(big.surface);
+    EXPECT_TRUE(big.refused.never());
+    f.t->takeImports(false);
+    const auto odd = f.t->importSurface(1, 4 * KiB, nv12Planes(), "odd");
+    EXPECT_FALSE(odd.surface);
+    EXPECT_TRUE(odd.refused.never());
+    EXPECT_EQ(odd.what, "surface 'odd' plane 0: the test refuses it");
+    EXPECT_EQ(b.used(), 0u);
+    EXPECT_EQ(f.d().errorCount(), 0u);
+    f.t->takeImports(true);
+    auto held = f.t->importSurface(1, 8 * KiB, nv12Planes(), "held").surface;
+    ASSERT_TRUE(held);
+    const auto wait = f.t->importSurface(2, 4 * KiB, nv12Planes(), "waits");
+    EXPECT_FALSE(wait.surface);
+    ASSERT_EQ(wait.refused.state(), Refusal::State::Wait);
+    EXPECT_EQ(wait.refused.obstacle(), RoomObstacle::Budget);
+    int called = 0;
+    ASSERT_TRUE(b.whenRoom(wait.refused.ticket(), [&] { ++called; }));
+    held.reset();
+    EXPECT_EQ(called, 1);
+    EXPECT_TRUE(f.t->importSurface(2, 4 * KiB, nv12Planes(), "served").surface);
+}
+
+// Two calls that import one memory at once get one surface, charged once; what the other made is let go.
+TEST(Surface, ImportsOfOneMemoryAtOnceAreOneSurface) {
+    for (int round = 0; round < 200; ++round) {
+        Fixture f;
+        std::shared_ptr<Surface> got[2];
+        std::atomic<int> ready{0};
+        std::vector<std::thread> threads;
+        for (int k = 0; k < 2; ++k)
+            threads.emplace_back([&, k] {
+                ++ready;
+                while (ready.load() < 2) std::this_thread::yield();
+                got[k] = f.t->importSurface(7, 5000, nv12Planes(), "both").surface;
+            });
+        for (auto& t : threads) t.join();
+        ASSERT_TRUE(got[0]);
+        ASSERT_EQ(got[0], got[1]);
+        ASSERT_EQ(f.d().surfaceBudget().used(), 5120u);
+        EXPECT_TRUE(f.d().reclaim());
+        ASSERT_EQ(f.t->importedPlanes(), 2u);
+    }
+}
+
+// A surface ending while its memory is imported again leaves the new one's entry: the next import finds it. A third
+// thread keeps the device's lock busy, so that the end waits for it with the last reference gone.
+TEST(Surface, AnImportStaysFoundWhileAnEarlierOneOfItsMemoryEnds) {
+    Fixture f;
+    std::shared_ptr<Surface> ending = f.t->importSurface(7, 5000, nv12Planes(), "round").surface;
+    std::atomic<bool> done{false};
+    std::thread busy([&] {
+        while (!done.load()) (void)f.d().surfaceBudget().used();
+    });
+    bool found = true;
+    for (int round = 0; round < 1000 && found; ++round) {
+        std::shared_ptr<Surface> next;
+        std::atomic<int> ready{0};
+        auto together = [&] {
+            ++ready;
+            while (ready.load() < 2) {}
+        };
+        std::thread t([&] {
+            together();
+            next = f.t->importSurface(7, 5000, nv12Planes(), "round").surface;
+        });
+        together();
+        ending.reset();
+        t.join();
+        found = next && f.t->importSurface(7, 5000, nv12Planes(), "round").surface == next;
+        EXPECT_TRUE(found) << "round " << round;
+        ending = std::move(next);
+    }
+    done = true;
+    busy.join();
 }
 
 TEST(Surface, ARejectedSegmentsSurfaceIsNotGiven) {

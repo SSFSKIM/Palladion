@@ -984,7 +984,7 @@ void cut_write_arm(const Exec& base) {
     EXPECT_GE(o.count(".stage<"), 8u) << where << ": each stage cut into chunks";
     if (!reuse) separate_slots = o.own_byte_slots;
     EXPECT_EQ(o.own_byte_slots + (reuse ? 1u : 0u), separate_slots) << where << ": the staging slots shared";
-    EXPECT_EQ(o.count("lifetime-fill"), fill ? 2u : 0u) << where;
+    EXPECT_EQ(o.fills(".staging"), fill ? 2u : 0u) << where;
     const std::vector<std::uint8_t>* got = picture(o, where);
     if (!got) return;
     if (!reuse) {
@@ -1015,7 +1015,8 @@ void defined_arm(const Exec& base) {
       return b.build();
     });
     const Outcome o = go(ex, r);
-    EXPECT_EQ(o.count("lifetime-fill"), fill ? 2u : 0u) << r.name << ": the pixels of each ink, and nothing else";
+    EXPECT_EQ(o.fills(".g.tiles.pixels"), fill ? 2u : 0u) << r.name << ": the pixels of each ink";
+    EXPECT_EQ(o.fills(".g.tiles.tiles"), 0u) << r.name << ": and not the tiles that define them";
     const std::vector<std::uint8_t>* p = picture(o, r.name);
     return p ? *p : std::vector<std::uint8_t>{};
   };

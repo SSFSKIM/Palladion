@@ -89,9 +89,7 @@ _NONE3 = (None, None, None)
 
 def _identity(node) -> bool:
     """Whether the node's linear part is the identity: its base, the frame's in a baked call."""
-    return all(not is_expr(a) and a == b
-               for a, b in zip((*node.current("rotation"), node.current("angle"), *node.current("scale")),
-                               (0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0), strict=True))
+    return node.is_unturned()
 
 
 def _equal_2d(p0: np.ndarray, p1: np.ndarray, atol: float) -> np.ndarray:
@@ -278,16 +276,13 @@ class VMobject(VectorFamily, Mobject):
                    node.stored("rotation"), node.stored("scale"))
             if held is not None and all(x is y for x, y in zip(held[0], key)):
                 return held[1]
-        T, c = [], np.zeros(3)
-        for i, v in enumerate(node.base("translation")):
-            e, c[i] = split_constant(v)
-            T.append(e)
+        T, c = zip(*map(split_constant, node.base("translation")))
         A = self._pts
         if not _identity(node):
             A = map_rows(A, linear_of(node))
-        if c.any():
+        if any(c):
             A = map_rows(A, None, c)
-        result = A, tuple(T)
+        result = A, T
         if "_cut_view" in self.__dict__:
             self._cut_view = key, result
         return result
@@ -377,18 +372,18 @@ class VMobject(VectorFamily, Mobject):
                         f"(`{name}(..., expression_points=True)`)")
 
     def _refuse_captured(self, exprs) -> None:
-        seen: set[int] = set()
-        for e in exprs:
-            if id(e) in seen:
-                continue
-            seen.add(id(e))
-            for leaf in X.leaves(e):
-                if leaf.op == fb.ExprOp.Read and getattr(leaf.owner, "captured", False):
-                    raise TypeError(f"{type(self).__name__}: the path's base state (a control point, or its "
-                                    f"translation) would read {leaf.owner!r}, a captured read "
-                                    "(the state at a clip's start). A captured read belongs to a clip's expression "
-                                    "(`.animate`, a progress clip); a path's points are base values and take live "
-                                    "reads: read the other object through `mob.live`, or without captured=True")
+        def captured(e) -> bool:
+            return e.op == fb.ExprOp.Read and getattr(e.owner, "captured", False)
+
+        if not any(map(captured, X.nodes(exprs))):
+            return
+        for leaf in X.leaves(*exprs):
+            if leaf.op == fb.ExprOp.Read and getattr(leaf.owner, "captured", False):
+                raise TypeError(f"{type(self).__name__}: the path's base state (a control point, or its "
+                                f"translation) would read {leaf.owner!r}, a captured read "
+                                "(the state at a clip's start). A captured read belongs to a clip's expression "
+                                "(`.animate`, a progress clip); a path's points are base values and take live "
+                                "reads: read the other object through `mob.live`, or without captured=True")
 
     @property
     def _T(self) -> tuple:
@@ -569,15 +564,16 @@ class VMobject(VectorFamily, Mobject):
         P = self._pts
         if len(P) == 0:
             return np.zeros(0, dtype=np.uint8), np.zeros(0, dtype=P.dtype)
-        verbs, out = [], []
-        for i1, i2 in self._structure(P):
-            m = (i2 - i1) // 4
-            quads = P[i1:i2].reshape(m, 4, 3)
-            verbs.append([V.MoveTo] + [V.CubicTo] * m)
-            out.append(P[i1:i1 + 1, :2])
-            out.append(quads[:, 1:, :2].reshape(-1, 2))
-        return (np.array([v for vs in verbs for v in vs], dtype=np.uint8),
-                np.concatenate(out).reshape(-1) if out else np.zeros(0, dtype=P.dtype))
+        spans = np.array(self._structure(P), dtype=int).reshape(-1, 2)
+        curves = (spans[:, 1] - spans[:, 0]) // 4
+        moves = np.cumsum(curves + 1) - curves - 1  # the place of each subpath's MoveTo among the verbs
+        verbs = np.full(curves.sum() + len(spans), V.CubicTo, dtype=np.uint8)
+        verbs[moves] = V.MoveTo
+        # A subpath's points, but for the first of each of its curves after the first, which the last one ends in.
+        first = np.repeat(spans[:, 0] - 4 * (np.cumsum(curves) - curves), curves) + 4 * np.arange(curves.sum())
+        rows = np.repeat(first, 3) + np.tile([1, 2, 3], len(first))
+        rows = np.insert(rows, 3 * (np.cumsum(curves) - curves), spans[:, 0])
+        return verbs, P[rows, :2].reshape(-1)
 
     def _reveal(self, start, end) -> list:
         """A path shows a part of itself by its visible range (`Mobject._reveal`): the
@@ -721,13 +717,13 @@ class VMobject(VectorFamily, Mobject):
         P = self._pts
         if not anchors or P.shape[0] <= 1:
             return P
-        return np.array(list(zip(P[::4], P[3::4], strict=True))).reshape(-1, 3)
+        return np.stack([P[::4], P[3::4]], axis=1).reshape(-1, 3)
 
     def _anchor_array(self) -> np.ndarray:
         if self._points.shape[0] == 1:
             return self._points
         s, e = self._points[::4], self._points[3::4]
-        return np.array(list(zip(s, e, strict=True))).reshape(-1, 3)
+        return np.stack([s, e], axis=1).reshape(-1, 3)
 
     # -- building points (Manim's names) ------------------------------------------------
     def set_anchors_and_handles(self, anchors1, handles1, handles2, anchors2) -> VMobject:

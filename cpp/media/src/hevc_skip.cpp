@@ -102,7 +102,7 @@ private:
     bool first_ = true;
 };
 
-// A whole picture's blocks: each the largest that fits, skipped, merging with a neighbour's zero motion.
+// The blocks of a picture, or of whole rows as if they were one: each the largest that fits, skipped, merging with a neighbour's zero motion.
 class Picture {
 public:
     Picture(const Sps& s, const Pps& p)
@@ -202,10 +202,16 @@ private:
 }  // namespace
 
 bool SkipSlice::build(const Sps& s, const Pps& p, CtbRegion region, uint32_t orderBits, Failure& fail) {
-    if (region.first != 0 || region.count != s.ctbs())
-        return fail(HevcRefusal::Region, "a skip slice over part of a picture (" + std::to_string(region.count) +
-                                             " blocks from " + std::to_string(region.first) + " of " +
-                                             std::to_string(s.ctbs()) + ") is not built");
+    const uint32_t columns = s.ctbColumns(), row = region.first / columns, rows = region.count / columns;
+    if (!region.count || region.first % columns || region.count % columns || row + rows > s.ctbRows())
+        return fail(HevcRefusal::Region, "a skip slice of " + std::to_string(region.count) + " blocks from " +
+                                             std::to_string(region.first) + " of " + std::to_string(s.ctbs()) +
+                                             " is not whole rows of " + std::to_string(columns));
+    if (region.count != s.ctbs() && p.filterAcrossSlices)
+        return fail(HevcRefusal::Region, "a skip slice over part of a picture whose slices are filtered across their "
+                                         "edges");
+    Sps part = s;
+    part.height = std::min(rows << s.log2Ctb, s.height - (row << s.log2Ctb));
     data_.clear();
     ending_.clear();
     ppsId_ = p.id;
@@ -213,8 +219,11 @@ bool SkipSlice::build(const Sps& s, const Pps& p, CtbRegion region, uint32_t ord
     outputFlag_ = p.outputFlag;
     orderBits_ = orderBits;
     refSets_ = uint32_t(s.refSets.size());
+    address_ = region.first;
+    addressBits_ = ceilLog2(s.ctbs());
+    dependentSlices_ = p.dependentSlices;
     std::vector<uint32_t> entryPoints;
-    Picture(s, p).write(data_, entryPoints);
+    Picture(part, p).write(data_, entryPoints);
 
     const bool chroma = s.chromaFormat != 0;
     BitWriter w(ending_);
@@ -265,8 +274,12 @@ void SkipSlice::writeHeader(std::vector<uint8_t>& out, uint32_t orderLsb, const 
                             uint8_t temporalId) const {
     BitWriter w(out);
     w.u(16, uint32_t(kTrailR) << 9 | (temporalId + 1u));
-    w.flag(true);  // the picture's first slice
+    w.flag(address_ == 0);  // the picture's first slice
     w.ue(ppsId_);
+    if (address_) {
+        if (dependentSlices_) w.flag(false);
+        w.u(addressBits_, address_);
+    }
     w.u(extraBits_, 0);
     w.ue(1);  // P
     if (outputFlag_) w.flag(true);

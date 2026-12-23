@@ -120,13 +120,20 @@ class ShowPartial(_Prepared):
             n = len(members)
             return [(_member(i, n), _revealed(m, start, end, what, self.site)) for i, m in enumerate(members)]
         # Manim's drawn members: a dashed path stands for its dashes (none with no dash),
-        # each with its own slot in the lag; the shape itself has no points there.
-        plans = [dashed_reveal.plan(m, what, self.site) if dashed_reveal.is_dashed(m) else None for m in members]
+        # each with its own slot in the lag; the shape itself has no points there. One whose
+        # dashes have no one place is drawn as a path is, by one visible range.
+        plans = [dashed_reveal.plan(m, what, self.site) if dashed_reveal.is_dashed(m) and dashed_reveal.stand(m)
+                 else None for m in members]
+        if len(members) > 1 and self.lag_ratio < 1:  # the lag is over the shapes (`dashed_reveal._InTurn`)
+            n = len(members)
+            return [(_member(i, n), m._reveal(start, end)) if p is None else
+                    (dashed_reveal._InTurn(m, p[0], i, n, p[1], p[2], what), m._reveal(None, lambda e: e))
+                    for i, (m, p) in enumerate(zip(members, plans, strict=True)) if p is None or p[0]]
         total = sum(1 if p is None else len(p[0]) for p in plans)
         out, k = [], 0
         for m, p in zip(members, plans, strict=True):
             if p is None:
-                out.append((_member(k, total), _revealed(m, start, end, what, self.site)))
+                out.append((_member(k, total), m._reveal(start, end)))
                 k += 1
             elif p[0]:
                 spans, offset, equal = p
@@ -172,9 +179,11 @@ def _check_whole(anim, compiler) -> None:
             seen.add(id(node))
             for prop, k, name, covers in ends:
                 writers = [w for w in compiler.writers(node, prop) if w is not anim]
+                order = ""
                 beside = [w for w in writers if not compiler.before(w, anim) and not compiler.before(anim, w)]
                 if beside:
                     why = f"{type(beside[0]).__name__} changes its {name} beside it"
+                    order = f". Or play them one after the other: {compiler.put_in_order(anim, beside[0])}"
                 elif any(compiler.before(w, anim) for w in writers):
                     held = compiler.held(node, prop, at=anim)
                     if held is not None and covers(held[k]):
@@ -188,7 +197,8 @@ def _check_whole(anim, compiler) -> None:
                     f"{what} at {anim.site[0]}:{anim.site[1]} reveals {node.type_name} {node.key or ''}".rstrip()
                     + f" whose visible range is not all of it ({why}): Manim reveals the part of the path as it "
                     "stands when the reveal starts, and here the reveal is of the whole path. Reveal a fresh path, "
-                    "or a copy of this one taken before the earlier animation (`path.copy()`), whose range is whole")
+                    "or a copy of this one taken before the earlier animation (`path.copy()`), whose range is whole"
+                    + order)
 
 
 def _check_dashes(anim, compiler) -> None:
@@ -310,7 +320,10 @@ def _keeps_cut(w, equal_lengths: bool) -> str | None:
 class Create(ShowPartial):
     """Draws `mobject` from the start of each of its paths to the end, one member after
     another (`lag_ratio` 1), and puts it on screen. A dashed path is drawn dash after
-    dash, each dash a member of the lag as in Manim (`dashed_reveal.py`)."""
+    dash, each dash a member of the lag as in Manim (`dashed_reveal.py`); in a group with
+    a `lag_ratio` below 1 each dashed path is one member, `lag_ratio=0` drawing all of them
+    together. One whose dashes move with a live value is drawn along its path, dashes and
+    gaps, by one visible range."""
 
     _by_dash = True
 
@@ -468,7 +481,8 @@ idioms.install(DrawBorderThenFill, "class:DrawBorderThenFill")
 
 class Write(DrawBorderThenFill):
     """Hand-writes `vmobject`: `DrawBorderThenFill` over its drawn members one after
-    another, linear. Manim's defaults come from the number of drawn members `n`: a run
+    another, linear. It takes 1 s, and 2 s for 15 letters or more; `run_time=` says otherwise.
+    Manim's defaults come from the number of drawn members `n` (the letters of a text): a run
     time of 1 s below 15 members and 2 s from 15, a lag ratio of `min(4 / n, 0.2)`.
 
     Manim counts at `Write`'s own line. Here the count waits for the first reader of
@@ -678,7 +692,7 @@ def _center_of_mass(shape):
     total, count = [0.0, 0.0, 0.0], 0
     for m in shape.family_members_with_points():  # what it holds now: no glyph is declared for it
         pts = getattr(m, "_pts", None)
-        if pts is None or pts.dtype == object:
+        if pts is None or pts.dtype == object or not len(pts):
             raise NotImplementedError(f"SpiralIn turns each shape about its centre of mass, the mean of its control "
                                       f"points, and Python does not hold the points of {m!r}: spiral in paths")
         s, k = pts.sum(axis=0), len(pts)

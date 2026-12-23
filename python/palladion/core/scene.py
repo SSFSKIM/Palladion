@@ -605,6 +605,21 @@ class Scene:
         `to_wire` writes. A snapshot of the table as it stands, not a view of later writes."""
         return tuple(self._intervals)
 
+    def constraints(self) -> tuple[T.Constraint, ...]:
+        """The scene's constraints in wire order, a snapshot as `intervals` is."""
+        return tuple(self._constraints)
+
+    def timing_fork(self, *, omit=()) -> Scene:
+        """A timing table for a trial solve. It can add intervals, constraints
+        and cues without changing this scene, and omit selected constraints.
+        Existing intervals and points keep their identities and are shared."""
+        t = Scene(self._frame_rate, _register=False)
+        t.timeline = self.timeline
+        t._intervals, t._grouped, t._cues = self._intervals.copy(), self._grouped.copy(), self._cues.copy()
+        skip = set(omit)
+        t._constraints = [x for x in self._constraints if x not in skip]
+        return t
+
     def timing_wire(self) -> bytes:
         """A wire container of this scene's timing alone: its frame rate, and the timing table
         (root, intervals, groups, constraints, weights) and cues `to_wire` writes, in a scene
@@ -1060,7 +1075,7 @@ class _Emitter:
         if n.resolver is not None:
             try:
                 keep = n.resolver(self.s.frame_rate)
-            except ValueError as e:  # its refusal of this frame rate (`plot.trail`'s keeps no segment), named here
+            except ValueError as e:  # its refusal of this frame rate (`dissipation_keep`'s, of no segment), named here
                 raise SceneInvalid(f"{what}: {e}", n.site) from e
             if isinstance(keep, bool) or not isinstance(keep, (int, np.integer)) or not 0 <= keep < 2**32:
                 raise SceneInvalid(f"{what}: its resolver gave keep {keep!r}, not a whole number from 0 to "
@@ -1262,7 +1277,7 @@ class _Emitter:
         held = "" if top is node else f", held by {_named(top)}"
         if child_of is not None and top is node:
             return (f"{what} is {_named(node)}, which is not on this scene: make it {_named(child_of)}'s child, as "
-                    "`palladion.plot.trail` does (`StepTrail(holder, holder, ...)`), or add it with "
+                    "`TracedPath` does (`StepTrail(holder, holder, ...)`), or add it with "
                     "`scene.add(holder)`")
         return (f"{what} is {_named(node)}, which is not on this scene{held}: add it, `scene.add(node)` (node being "
                 f"{_named(top)}), with `node.visible = 0.0` where it should not be drawn")

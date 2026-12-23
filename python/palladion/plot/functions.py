@@ -38,8 +38,8 @@ reveal.
 control points Manim's construction gives (the function at Manim's sample parameters,
 joined as corners and smoothed), computed in Python when first read and carried through
 the node's transform as edits move it (`mobject/frame.py`). A function that reads a
-tracker has no constant points: such a read raises, naming `axes.i2gp(x, graph)`, a
-point that follows the tracker. For sampled curves, distance and dashes instead
+tracker has no constant points: such a read raises, naming `axes.live.i2gp(x, graph)`,
+a point that follows the tracker. For sampled curves, distance and dashes instead
 use the captured straight segments; the placement grid is not their path.
 """
 
@@ -454,6 +454,11 @@ class ParametricFunction(Mobject):
         from palladion.ir import schema_fb as fb
         from palladion.timeline.animation import Change
 
+        if getattr(self, "_windowed", False):
+            # Parameterized over the visible interval, so a trim already measures
+            # the proportion drawn, even while the window changes.
+            return [Change(self.node, prop, lambda p, cur, f=f: (_clamped(f(p)),))
+                    for prop, f in (("trim_start", start), ("trim_end", end)) if f is not None]
         if self._ranged():
             raise NotImplementedError(
                 f"a reveal of {self!r}: its range reads a value that varies, which already shows the part of the "
@@ -554,7 +559,7 @@ class ParametricFunction(Mobject):
         made); a string saying why there are none where the function or the range reads
         a value that varies."""
         varying = (f"{type(self).__name__}: its function or its range reads a value that varies, so its points "
-                   "are not numbers in Python: read a point of it as axes.i2gp(x, graph), which follows the value")
+                   "are not numbers in Python: read a point of it as axes.live.i2gp(x, graph), which follows the value")
         if self._reads_varying:
             return varying
         name = type(self).__name__

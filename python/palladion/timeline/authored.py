@@ -55,6 +55,19 @@ def call_text(site, what: str) -> str | None:
     return texts.pop() if len(texts) == 1 else None
 
 
+def animated_text(site) -> str | None:
+    """What the author wrote before `.animate` at `site` (file, line), as source text; None
+    where the line holds not one distinct such chain Python can read."""
+    text = "".join(linecache.getlines(site[0])) if site and site[1] > 0 else ""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return None
+    texts = {ast.unparse(x.value) for x in ast.walk(tree) if isinstance(x, ast.Attribute) and x.attr == "animate"
+             and x.lineno <= site[1] <= (x.end_lineno or x.lineno)}
+    return texts.pop() if len(texts) == 1 else None
+
+
 def _calls(site, what: str) -> list | None:
     """The calls to `what` written on `site`'s line (a call over several lines holding it
     included); None where Python holds no source for the file."""

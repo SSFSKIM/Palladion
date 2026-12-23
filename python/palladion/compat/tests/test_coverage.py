@@ -27,6 +27,7 @@ import numpy as np
 import pytest
 
 import palladion
+from palladion.compat.missing import MISSING
 from palladion.compat.table import ROWS
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import RecordedBoxes, VMobject, using_measure_provider
@@ -99,6 +100,7 @@ def _arrow_tip(cls):
 SAMPLES = {
     "FadeIn": lambda cls: cls(VMobject()),
     "LaggedStartMap": lambda cls: cls(palladion.FadeIn, palladion.VGroup(_path(), _path())),
+    "TracedPath": lambda cls: cls(_path()),
     "MathTex": lambda cls: cls("x"),
     "TransformMatchingTex": lambda cls: cls(palladion.MathTex("x"), palladion.MathTex("2x")),
     "SingleStringMathTex": lambda cls: cls("x"),
@@ -112,6 +114,7 @@ SAMPLES = {
     "ChangingDecimal": _grouped(lambda cls: cls(palladion.Integer(0), lambda a: a)),
     "ChangeDecimalToValue": _grouped(lambda cls: cls(palladion.Integer(0), 5)),
     "CurvesAsSubmobjects": lambda cls: cls(VMobject().set_points_as_corners([(0, 0, 0), (1, 0, 0), (1, 1, 0)])),
+    "BarChart": _measured(lambda cls: cls([1, 2], bar_names=["a", "b"])),
     # V6's matrices, tables and brace labels
     "Matrix": _measured(lambda cls: cls([["a", "b"], ["c", "d"]])),
     "DecimalMatrix": _structured(lambda cls: cls([[0]], element_to_mobject_config={"num_decimal_places": 0})),
@@ -233,6 +236,8 @@ CALLS = {
     "class:ParametricFunction.get_point_from_function": lambda m: m(0.5),
     "class:ArrowVectorField.get_vector": lambda m: m((1., 2.)),
     "class:ArrowVectorField.scale_func": lambda m: m(lambda p: p, 2.),
+    "class:BarChart.get_bar_labels": _measured(lambda m: m()),
+    "class:BarChart.change_bar_values": lambda m: m([2, 1]),
     "class:NumberPlane.get_vector": lambda m: m((1.0, 1.0)),
     "class:ComplexPlane.n2p": lambda m: m(1 + 1j),
     "class:ComplexPlane.number_to_point": lambda m: m(1 + 1j),
@@ -285,7 +290,7 @@ def _instance(receiver: str):
         return getattr(palladion, "ValueTracker", _MISSING)
     if receiver.startswith("class:"):
         name = receiver[len("class:"):]
-        return _construct(name) if hasattr(palladion, name) else _MISSING
+        return _construct(name) if hasattr(palladion, name) and name not in MISSING["top"] else _MISSING
     raise AssertionError(receiver)
 
 
@@ -309,7 +314,8 @@ def _missing(row) -> str | None:
         return f"animate.{row.name}" if _animated(row.name) is _MISSING else None
     if row.receiver == "top":
         name = row.counterpart if row.check in ("construct", "call", "name", "covered") else row.name
-        return None if hasattr(palladion, name) else f"palladion.{name}"
+        there = hasattr(palladion, name) and (name not in MISSING["top"] or row.check == "raise")
+        return None if there else f"palladion.{name}"
     if row.receiver in _BASES:
         return None
     target = _instance(row.receiver)

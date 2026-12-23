@@ -158,7 +158,9 @@ struct DeviceOptions {
     bool guard = false;
     bool transferQueue = false;  // staged copies above the route's threshold go to the transfer queue, where one exists
     BudgetLimits budgets;
-    std::string pipelineCache;  // a directory for the pipeline cache by content hash; empty: none
+    // A directory, which is there, for the pipeline cache by content hash; empty: none. A file cut short, damaged or
+    // another driver's costs what no file costs.
+    std::string pipelineCache;
     std::string adapter;        // pick a device by name (the CPU driver is asked for by name, never fallen to)
     // Which API: none given, Metal on macOS and Vulkan elsewhere (Vulkan on macOS is the KosmicKrisp pre-flight).
     std::optional<Backend> backend;
@@ -1831,8 +1833,10 @@ public:
     // at the close, by name, in every build; a call still in flight on another thread is the caller's error, which no
     // check sees. Every other object the device made (frames and the answers that hold them, ranges, products, staged
     // copies, surfaces and budgets) is let go before the device too: one that outlives it is the caller's error, which
-    // no check sees, and a held room answer (an Admission's frame) is the usual way one does. The close calls no room
-    // waiter and runs nothing deferred.
+    // no check sees, and a held room answer (an Admission's frame) is the usual way one does. The close waits for the
+    // delivering thread to end what it still does after wait's return (onComplete callbacks, the submission's own
+    // handles), as joining that thread does: do not close a device while holding a lock that its callbacks take. It
+    // calls no room waiter and runs nothing deferred.
     virtual ~Device() = default;
     // Opens a device of a class (Metal or Vulkan; M2). Null, with `error`, when none meets a class.
     static std::unique_ptr<Device> create(const DeviceOptions&, std::string* error = nullptr);
@@ -1970,6 +1974,11 @@ public:
     // device on an Apple GPU is given a module without the mutation-safe mark.
     virtual std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&) = 0;
     virtual std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&) = 0;
+    // Writes the pipeline cache's file now, for an owner that never closes its device: a close writes it by itself. From
+    // any thread, beside creations and frames. Writes nothing where every pipeline made since the last time was found in
+    // the cache. False where there is no such file: none asked for, a write that failed, and on Metal, whose archive is
+    // written only at the close.
+    virtual bool savePipelines() { return false; }
 
     // The reclaim step, on the calling thread (Budget, "Release"): what is retired is freed, what a batch or a lowered
     // limit sent to its free (Release, "Room") among it; on a device's refusal, and while a wait on the device stands,
@@ -1981,7 +1990,9 @@ public:
     // let memory go while a room ticket is out or it wants the memory returned to the device (nothing else frees it
     // before the device closes, and a wait on the device is served by the free, not by the drop). Called on a thread
     // that is recording, committing, submitting or delivering (inside a hook), it is refused: not allowed, nothing
-    // done, and an error counted. What it answers is Reclaimed.
+    // done, and an error counted. It returns once no free is in progress on another thread either (the reclaim thread's),
+    // but from a room ticket's call inside a step: what outstanding() then counts as a pending free waits for a submission
+    // not yet delivered, or began since. What it answers is Reclaimed, which counts this call's own releases alone.
     virtual Reclaimed reclaim() = 0;
     // What may still come back, or is still being made (Outstanding), from any thread: a snapshot under one hold of the
     // device's lock, which changes nothing.

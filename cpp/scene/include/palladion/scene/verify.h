@@ -69,7 +69,10 @@ struct VerifyResult {
   MemoCounts geometry, narrow, cut, lattice;  // over every worker
   std::size_t max_state_bytes = 0;       // the largest worker's
   std::vector<std::string> examples;  // the first few differences, for the reader
-  bool ok() const { return differing == 0 && refused_one_side == 0 && split == 0 && merged == 0 && runs_differing == 0; }
+  /// What fails the tool: a differing frame, a one-sided refusal, a merge or a run that disagrees. A split is a lost
+  /// reuse and never a wrong picture (two digests for one production key, as compose.h allows a composed product to
+  /// differ in its last place), so it is counted and printed and does not fail it; the corpus asserts it apart.
+  bool ok() const { return differing == 0 && refused_one_side == 0 && merged == 0 && runs_differing == 0; }
 };
 
 /// Runs `mode` over frames [first, last) of the package (`last` < 0: the scene's duration, at

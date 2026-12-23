@@ -30,7 +30,9 @@
 //     writes ids); where its main product is read, published from a unit of its own, or elided by a fused form that does
 //     not write ids, one more production of the node writes its ids and its main product into a slot of its own that
 //     only other such productions read (a shadow production), and the inputs it needs that this unit does not hold are
-//     made by shadow productions too. So an ids demand never changes how the main products are lowered.
+//     made by shadow productions too. So an ids demand never changes how the main products are lowered, but for a
+//     fused form that says it is without ids (FusedForm::without_ids), which such a frame does not take; the chain
+//     gives the same bytes.
 // L4. Units and their order. Each product this instance produces and publishes has a recording of its own (a Producer
 //     unit) on a frame of its own, holding the publishing node and every ancestor whose product is neither published
 //     nor read; it comes before every unit that reads the product (units are listed in admission order, producers
@@ -325,21 +327,27 @@ struct InstanceContext {
   /// submission's commit cap (kCalibrationMaxCommits) beside neighbours it does not measure. In no key, hash or plan.
   std::function<bool(const Work&)> bracket_only;
   /// Check-only (graph-check's per-lifetime fill, modelled on time_each_dispatch: off by default, not tuning, in no key,
-  /// hash or plan). Nonzero: with reuse_scratch, a pass of its own (PassSite::Kind::LifetimeFill) goes before the
-  /// first use of each lifetime of every Scratch slot that reuse made hold more than one, and of every slot of a
-  /// granted product (Unit::needed) and of every component another defines (Component::defined_by) however many it
-  /// holds. Of those components, a published product's (which the layer's poison never fills) is filled by the unit
-  /// that writes it where it is bytes, or a texture whose own usage lets a pass clear it (gpu::kTexColorTarget); any
-  /// other published texture is not. A byte slot's is a Fill with
-  /// lifetime_fill_pattern(lifetime_fill, the lifetime's index in the slot), of whole words: a last word the slot
-  /// holds part of is not filled. A texture's is a Render pass with no draw that clears it to lifetime_fill_texel,
-  /// for which the slot's usage gains a target bit while this is on. Where the first use's pass has a timestamp pair
-  /// opening right before it (time_each_dispatch, `timed`), the fill goes before the opening stamp, so no interval
-  /// holds one; and a cut Write's goes before its first chunk. A read of what its own lifetime never wrote then
-  /// depends on the fill, where the layer's poison at bind reaches only a slot's first lifetime; so does a read
-  /// outside a granted rectangle (RecordContext::needed), and one of what a form leaves undefined, which it reaches
-  /// with reuse_scratch off as well. Not at the gpu layer: a regional band's Write stays a
-  /// Write, and poisoning every Write would wipe earlier bands' rows.
+  /// hash or plan). Nonzero: a pass of its own (PassSite::Kind::LifetimeFill) goes before the first use of each lifetime
+  /// of these slots, so a read of what the lifetime never wrote depends on the fill, and so does a read outside a
+  /// granted rectangle (RecordContext::needed) or of what a form leaves undefined:
+  ///   - a Scratch slot that scratch reuse made hold several lifetimes;
+  ///   - with reuse on or off, a frame-local texture, but one carried in from an earlier unit (gpu::SlotDecl::carried)
+  ///     and a transient one (gpu::kTexTransient), which no second pass may use;
+  ///   - with reuse on or off, a granted product's (Unit::needed), and a component another defines
+  ///     (Component::defined_by): a frame-local product's, not carried in; and a published product's in the unit that
+  ///     writes it, where it is bytes or a texture whose own usage lets a pass clear it (gpu::kTexColorTarget).
+  /// The layer's poison (gpu::DeviceOptions::poison) covers bytes, on the CPU: a frame-local slot when it is bound, so
+  /// its first lifetime alone, unless it is carried in or Stream (which the CPU writes); a published product's component
+  /// when its first producer binds it; and a surface's plane. It fills no texture; it only makes a target Write that
+  /// discards clear to its pattern, a transient texture's included. Neither fills a surface's texture plane, nor a
+  /// published product's texture but one named above; DeviceOptions::poison lists what else its own fill misses.
+  /// A byte slot's fill is a Fill with lifetime_fill_pattern(lifetime_fill, the lifetime's index in the slot), of whole
+  /// words: a last word the slot holds part of is not filled. A texture's is a Render pass with no draw that clears it to
+  /// lifetime_fill_texel, for which the slot's usage gains a target bit while this is on; an integer format's texel is 0
+  /// under every fill, so there an unwritten read shows only against a run without the fill. Where the first use's pass
+  /// has a timestamp pair opening right before it (time_each_dispatch, `timed`), the fill goes before the opening stamp,
+  /// so no interval holds one; and a cut Write's goes before its first chunk. Not at the gpu layer: a regional band's
+  /// Write stays a Write, and poisoning every Write would wipe earlier bands' rows.
   std::uint32_t lifetime_fill = 0;
   /// Test-only: the over-count check. `record` counts the dispatches each record call of a pass with a Cost makes and
   /// fails the recording, naming the pass, when they are more than the Cost declares (Cost::dispatches), or, for a

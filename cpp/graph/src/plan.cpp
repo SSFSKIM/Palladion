@@ -1212,10 +1212,12 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
     for (const FusedForm* F : reg.fused_forms()) {
       if (!F->runs_on(cls)) continue;
       // A link holds a node of its kind and group; written for a step count (ChainLink::steps), one of exactly that
-      // count, its own shape's; with ports it needs absent (ChainLink::absent), one with no product on any of them.
+      // count, its own shape's; with ports it needs absent (ChainLink::absent), one with no product on any of them; of
+      // a form without ids (FusedForm::without_ids), one whose ids nothing demands.
       const auto holds = [&](const ChainLink& link, std::uint32_t node) {
         const PlanNode& n = P.nodes[node];
         return n.shape.kind == link.kind && n.group == link.group && (link.steps == 0 || n.shape.steps == link.steps) &&
+               !(F->without_ids && n.shape.ids) &&
                std::all_of(link.absent.begin(), link.absent.end(), [&](std::uint32_t p) {
                  return std::none_of(n.shape.inputs[p].begin(), n.shape.inputs[p].end(),
                                      [](const InputShape& in) { return in.type.has_value(); });

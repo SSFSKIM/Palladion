@@ -52,6 +52,7 @@ void csCapturePlanes(uint3 t : SV_DispatchThreadID) {
 
 // A view (graph::kY10) and an overlay (motion.overlay.v1) of values drawn from each pixel's index, for the forms that
 // compose and code in one pass: every branch of the composite's arithmetic, at neighbouring pixels.
+#include "../regions/overlay_tiles_check.slang"
 uint pcg(uint v) {
     const uint state = v * 747796405u + 2891336453u;
     const uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
@@ -101,17 +102,35 @@ struct OverlayPush {
     uint4* records;
     uint width;
     uint height;
+    uint4* tiles;  // csOverlayTiled
 };
 [[vk::push_constant]] ConstantBuffer<OverlayPush> gOverlay;
+
+// In a quarter of the 16x16 tiles nothing, and in another one value.
+uint4 inkAt(uint2 xy) {
+    const uint tile = pcg(xy.y / 16u * 977u + xy.x / 16u);
+    if (tile % 4u == 1u) return uint4(0u);
+    const uint i = tile % 4u == 2u ? tile : xy.y * gOverlay.width + xy.x;
+    // None, opaque, or in between; in between, each sample has its own coverage.
+    const uint kind = pcg(i ^ 0x9e3779b9u) % 3u;
+    const float a = kind == 0u ? 0.0 : kind == 1u ? 1.0 : draw(i, 40u);
+    const float4 b = kind == 2u ? float4(draw(i, 41u), draw(i, 42u), draw(i, 43u), i % 5u == 0u ? 1.0 : 0.0) : float4(a);
+    return uint4(halves(float4(a * float3(draw(i, 44u), draw(i, 45u), draw(i, 46u)), a)), halves(b));
+}
+struct Ink : IInk {
+    uint4 at(uint2 xy) { return inkAt(xy); }
+};
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csOverlay(uint3 t : SV_DispatchThreadID) {
     if (t.x >= gOverlay.width || t.y >= gOverlay.height) return;
-    const uint i = t.y * gOverlay.width + t.x;
-    // None, opaque, or in between; in between, each sample has its own coverage.
-    const uint kind = pcg(i ^ 0x9e3779b9u) % 3u;
-    const float a = kind == 0u ? 0.0 : kind == 1u ? 1.0 : draw(i, 40u);
-    const float4 b = kind == 2u ? float4(draw(i, 41u), draw(i, 42u), draw(i, 43u), i % 5u == 0u ? 1.0 : 0.0) : float4(a);
-    gOverlay.records[i] = uint4(halves(float4(a * float3(draw(i, 44u), draw(i, 45u), draw(i, 46u)), a)), halves(b));
+    gOverlay.records[t.y * gOverlay.width + t.x] = inkAt(t.xy);
+}
+// motion.overlay.v2 of the same values.
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void csOverlayTiled(uint3 t : SV_DispatchThreadID) {
+    const Ink ink = {};
+    writeOverlayTile(ink, uint2(gOverlay.width, gOverlay.height), t.xy, gOverlay.records, gOverlay.tiles);
 }

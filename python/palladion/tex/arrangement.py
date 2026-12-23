@@ -85,7 +85,8 @@ def lay_out(ops, value, fmt: NumberFormat, boxes: dict, *, buff: float, unit_gap
     """Manim's arrangement of the number `value` shows under `fmt`, given each glyph's
     ink width and height (`boxes[g] = (w, h)` for `g` in `GLYPHS`, in units).
     `anchor` None is Manim's constructor (centred on the origin before the moves);
-    else the critical point of `edge` of the box is put at `anchor` (x, y)."""
+    else the critical point of `edge` of the box is put at `anchor` (x, y); an `edge` whose
+    y is None puts the digits' baseline there."""
     def w(g): return boxes[g][0]
     def h(g): return boxes[g][1]
     digit_w = tuple(w(str(d)) for d in range(10))
@@ -145,9 +146,9 @@ def lay_out(ops, value, fmt: NumberFormat, boxes: dict, *, buff: float, unit_gap
         tallest = ops.max(unmoved, ops.max(sel(minus_on, h("-"), 0.0), sel(sep_on, h(","), 0.0)))
         left, bottom = ops.div(width, -2.0), ops.div(tallest, -2.0)
     else:
-        ex, ey = _side(edge[0]), _side(edge[1])
+        ex, ey = _side(edge[0]), None if edge[1] is None else _side(edge[1])
         left = anchor[0] if ex < 0 else ops.sub(anchor[0], width if ex > 0 else ops.div(width, 2.0))
-        to = low if ey < 0 else high if ey > 0 else ops.div(add(low, high), 2.0)
+        to = 0.0 if ey is None else low if ey < 0 else high if ey > 0 else ops.div(add(low, high), 2.0)
         bottom = ops.sub(anchor[1], to)
     left, bottom = store("Rl", left, bottom)
 

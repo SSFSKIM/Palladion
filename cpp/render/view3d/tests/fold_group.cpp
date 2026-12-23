@@ -21,6 +21,7 @@
 #include "palladion/graph/instance.h"
 #include "palladion/graph/today.h"
 #include "palladion/perf/w3d.h"
+#include "palladion/render/exprnodes/form.h"
 #include "palladion/render/regions/counters.h"
 #include "palladion/render/regions/worker.h"
 #include "palladion/render/view3d/view.h"
@@ -116,7 +117,7 @@ void register_overlay(Registry& r, const scene::FrameDescription& desc) {
     if (!e) return;
     const auto key = c.nodes.front()->params[0].hash;
     const auto step = std::ranges::find_if(desc.overlay, [&](const auto& o) { return o->hash == key; }) - desc.overlay.begin();
-    struct { A records; U w, h, id, opaque; A entity; } push{e->address(c.uses[0][0]), c.width, c.height, 0, step % 2 ? 2u : 0u, 0};
+    struct { A records; U w, h, id, opaque; A tiles, entity; } push{e->address(c.uses[0][0]), c.width, c.height, 0, step % 2 ? 2u : 0u, 0, 0};
     e->dispatch(c.pipelines.front(), &push, sizeof push, (c.width + 7) / 8, (c.height + 7) / 8);
     e->end();
   };
@@ -171,6 +172,7 @@ struct Arm {
 };
 
 void register_views(Registry& r, const Arm& arm) {
+  exprnodes::ensure_streams_form(r);
   Registry source = r;
   Registry& to = arm.drop ? source : r;
   register_view3d(to, ViewStorage::Recyclable, CountLinks::Granted, arm.tiles);
@@ -292,7 +294,7 @@ void run(gpu::Device& d, gpu::trace::TraceDevice* trace, const std::shared_ptr<c
   const A pixels = A(width) * height;
   const bool small = pixels < 1'000'000;  // smaller pixels, more triangle edges in each
   if (!capacities.size()) for (auto [role, n] : {std::pair{"nodes", pixels * (small ? 8 : 2)}, {"edges", pixels / (small ? 1 : 8)}, {"tail32", pixels / 4},
-                         {"tail128", small ? pixels / 8 : 4096}})
+                         {"tail128", small ? pixels / 8 : 4096}, {"lists", small ? pixels : pixels / 2}})
     capacities.learn({"engine.view3d", impl, role, resolved->key}, std::string_view(role) == "nodes" ? pixels / 4 : n);
   regions::Producers data;
   {

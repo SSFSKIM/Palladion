@@ -18,6 +18,7 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.geometry import Dot, Line
+from palladion.layout.columns import apart, stacked
 from palladion.mobject import VMobject
 from palladion.text import Text
 
@@ -27,30 +28,14 @@ from .scale import axis
 
 
 def _rail(ideals, names, labels, height):
-    """Least-squares positions in a fixed order on the right margin.
-
-    Subtract the minimum spacing. The remaining offsets must be nondecreasing;
-    pool adjacent out-of-order blocks until they are. Linear interpolation of
-    feasible positions preserves clearance even while the marks exchange rows.
-    """
-    offsets = {}
-    cursor = 0.
-    for name in names:
-        h = labels[name].height
-        offsets[name] = cursor + h / 2
-        cursor += h + .11
-    slack = height - (cursor - .11)
+    """The label column's rule (`palladion.layout.columns.apart`) on the right margin, in a
+    fixed order. Linear interpolation of feasible positions preserves clearance even while
+    the marks exchange rows."""
+    offsets, need = stacked([labels[name].height for name in names], .11)
+    slack = height - need
     if slack < 0:
         raise ValueError("direct labels exceed the available height; increase height")
-    blocks = []
-    for name in names:
-        total, count = ideals[name] - offsets[name] + height / 2, 1
-        while blocks and blocks[-1][0] / blocks[-1][1] > total / count:
-            previous, n = blocks.pop()
-            total, count = total + previous, count + n
-        blocks.append((total, count))
-    shifts = (min(slack, max(0., total / n)) for total, n in blocks for _ in range(n))
-    return {name: offsets[name] + x - height / 2 for name, x in zip(names, shifts, strict=True)}
+    return dict(zip(names, apart([ideals[name] for name in names], offsets, -height / 2, slack), strict=True))
 
 
 def _label_paths(targets, labels, height, phase):

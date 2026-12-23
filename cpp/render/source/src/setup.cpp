@@ -1,24 +1,50 @@
 #include "palladion/render/source/setup.h"
 
+#include <algorithm>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 
 #include "palladion/gpu/gpu.h"
 #include "palladion/graph/forms.h"
 #include "palladion/graph/key.h"
 #include "palladion/graph/today.h"
+#include "palladion/render/coverage2d/frame_data.h"
+#include "palladion/render/coverage2d/node.h"
+#include "palladion/render/exprnodes/node.h"
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/node.h"
+#include "palladion/render/view3d/raster_outputs.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/math_identity.h"
 
 namespace palladion::render::source {
+namespace {
+
+void register_overlay(graph::Registry& r, const std::string& name) {
+  overlay2d::Options today;
+  today.line = name == overlay2d::kGroup;
+  overlay2d::register_overlay2d(r, today);
+  if (today.line) return;
+  coverage2d::Options n5;
+  if (name == coverage2d::kRecords) n5.members = coverage2d::Options::Members::Records;
+  else if (name == coverage2d::kFront) n5.front_from = 0;
+  else if (name != coverage2d::kGroup) throw std::runtime_error("no 2D function \"" + name + "\"");
+  coverage2d::register_coverage2d(r, n5);
+  std::string why;
+  for (const gpu::DeviceClass c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
+    if (!r.prefer(coverage2d::kKind, c, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
+}
+
+}  // namespace
 
 std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cls, const Parts& parts) {
   graph::Registry r;
   graph::register_today_kinds(r);
+  exprnodes::register_kind(r);
+  exprnodes::register_tape(r);
   graph::register_engine_forms(r);
   graph::register_graph_tuning(r);
   view3d::register_view3d(r, parts.reads == regions::ViewReads::ActiveTiles ? view3d::ViewStorage::Recyclable
@@ -31,13 +57,21 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
     regions::register_composite(r, parts.reads);
     if (cls != gpu::DeviceClass::AppleTile) regions::register_composite_views(r, parts.reads);
   }
-  overlay2d::register_overlay2d(r);
+  register_overlay(r, parts.overlay);
   if (parts.outputs) {
     parts.outputs(r);
   } else {
     loop::register_output_kinds(r);
     loop::register_fused_outputs(r);
+    view3d::register_raster_outputs(r);
   }
+  return r.freeze();
+}
+
+std::shared_ptr<const graph::RegistrySnapshot> add_kernels(const graph::RegistrySnapshot& base,
+                                                           std::shared_ptr<const exprnodes::Package> formulas) {
+  graph::Registry r(base);
+  exprnodes::add_kernel_evaluator(r, std::move(formulas));
   return r.freeze();
 }
 
@@ -57,9 +91,13 @@ std::shared_ptr<const graph::ResolvedPreset> make_preset(std::string_view name, 
   return std::make_shared<const graph::ResolvedPreset>(std::move(*resolved));
 }
 
-std::shared_ptr<const graph::Pipelines> warm_pipelines(const graph::RegistrySnapshot& registry, gpu::Device& device) {
+std::shared_ptr<const graph::Pipelines> warm_pipelines(const graph::RegistrySnapshot& registry,
+                                                       const graph::ResolvedPreset& preset, gpu::Device& device,
+                                                       const graph::Pipelines* base, std::uint32_t threads) {
+  // On Metal two pipelines of one module wait for each other's compile, and nobody has timed it.
+  if (!threads) threads = device.deviceClass() == gpu::DeviceClass::AppleTile ? 1 : std::clamp(std::thread::hardware_concurrency(), 1u, 8u);
   std::string why;
-  auto pipelines = graph::Pipelines::warm(registry, device, nullptr, &why);
+  auto pipelines = graph::Pipelines::warm(registry, device, base, &why, threads, &preset);
   if (!pipelines) throw std::runtime_error(why);
   return pipelines;
 }
@@ -74,7 +112,7 @@ loop::EngineJob make_job(gpu::Device& device, const ir::Hash& build, std::string
   loop::EngineJob job;
   job.registry = make_registry(device.deviceClass(), parts);
   job.preset = make_preset(preset, *job.registry, device, change);
-  job.pipelines = warm_pipelines(*job.registry, device);
+  job.pipelines = warm_pipelines(*job.registry, *job.preset, device);
   job.renderEpoch = render_epoch(build, *job.registry, device);
   return job;
 }

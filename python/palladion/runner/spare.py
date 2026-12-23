@@ -45,7 +45,9 @@ FRESH: set  # the keeper's line gives it
 
 # What a run imports after `import palladion` and the runner, over the supported examples. One
 # missing here is loaded from disk when it is asked for; one too many costs only memory.
-EXTRAS = ("palladion.runner.measure", "palladion.timeline.view", "palladion.plot.camera",
+EXTRAS = ("palladion.runner.measure", "palladion.runner.first", "palladion.timeline.oneframe",
+          "palladion.timeline.view", "palladion.timeline.cowrites", "palladion.animation.calls",
+          "palladion.animation.live_copies", "palladion.plot.camera",
           "palladion.generation", "palladion.generation.lock", "palladion.expr.containers", "palladion.narration",
           "palladion.timeline.lens", "palladion.animation.running", "palladion.animation.entropy",
           "palladion.animation.bake", "palladion.mobject.copying", "palladion.graph", "palladion.chart",

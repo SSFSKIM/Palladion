@@ -617,6 +617,12 @@ def _tell_owners(owners: dict, new_children: dict, proposed: dict, reach_by_node
         raise
 
 
+def _alone(what: str) -> str:
+    if not what.lower().startswith("scene.add"):
+        return ""
+    return "; to show one member of it alone, add it in the timeline, scene.play(P.Add(member))"
+
+
 def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset(), also=(), what: str) -> set:
     """Places the nodes `handles` (and `also`, reached for their owners only) stand for:
     each owner's members under its node, and with `root`, the rest of `handles`' family
@@ -647,7 +653,7 @@ def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset()
             raise ValueError(f"{what}: {_label(n)} is on a scene already (scene.add): give it to the "
                              f"{claimant.type_name} before adding the {claimant.type_name} to the scene")
         raise ValueError(f"{what}: {_label(n)} is a member of {_label(p)}, which is not added with it: add the "
-                         f"{p.type_name} instead, or remove the member from it first")
+                         f"{p.type_name} instead, or remove the member from it first{_alone(what)}")
 
     for nid in parent:
         check_current(nodes[nid], owner_of(nid))
@@ -664,7 +670,7 @@ def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset()
                 if id(o) not in top_level:
                     p = owner_of(id(n))
                     raise ValueError(f"{what}: {_label(n)} is a member of {_label(p)}, which is not added with it: "
-                                     f"add the {p.type_name} instead, or remove the member from it first")
+                                     f"add the {p.type_name} instead, or remove the member from it first{_alone(what)}")
                 continue
             check_current(n, None)
             on_root.append(n)

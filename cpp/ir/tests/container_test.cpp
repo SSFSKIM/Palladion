@@ -1,12 +1,17 @@
 // The C++ half of G2's round trip: a package with awkward values goes through the
 // wire form, the build and a reload bit for bit; plus the container's refusals.
+#include <fcntl.h>
 #include <gtest/gtest.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
-#include <tuple>
-
+#include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <limits>
+#include <thread>
+#include <tuple>
 
 #include "palladion/ir/build.h"
 #include "palladion/ir/container.h"
@@ -569,6 +574,51 @@ TEST(Container, DumpShowsExactBits) {
   EXPECT_NE(json.find("-9223372036854775808"), std::string::npos);
   EXPECT_NE(json.find("9223372036854775807"), std::string::npos);
   EXPECT_NE(json.find("{\"type\":\"PathResource\""), std::string::npos) << json.substr(0, 2000);
+}
+
+// What is read is what the file gives until it ends, whatever size it states.
+TEST(ReadFile, GivesTheBytesOfAnyKindOfFile) {
+  const std::filesystem::path dir = std::filesystem::temp_directory_path() / ("pld-read-file-" + std::to_string(::getpid()));
+  std::filesystem::create_directories(dir);
+  std::string error;
+  for (const std::size_t size : {std::size_t(0), std::size_t(1), std::size_t(65536), std::size_t(3'000'001)}) {
+    std::vector<std::uint8_t> bytes(size);
+    for (std::size_t i = 0; i < size; ++i) bytes[i] = std::uint8_t(i * 31 + i / 251);
+    ASSERT_TRUE(write_file_atomic(dir / "file", bytes, error)) << error;
+    const auto read = read_file(dir / "file", error);
+    ASSERT_TRUE(read) << error;
+    EXPECT_TRUE(*read == bytes) << size;
+
+    // A pipe states no size and gives its bytes in pieces.
+    const std::string pipe = (dir / ("pipe-" + std::to_string(size))).string();
+    ASSERT_EQ(::mkfifo(pipe.c_str(), 0600), 0);
+    std::thread writer([&] {
+      const int fd = ::open(pipe.c_str(), O_WRONLY);
+      for (std::size_t at = 0; at < size;) {
+        const ssize_t n = ::write(fd, bytes.data() + at, std::min<std::size_t>(size - at, 1000));
+        if (n <= 0) break;
+        at += std::size_t(n);
+      }
+      ::close(fd);
+    });
+    const auto piped = read_file(pipe, error);
+    writer.join();
+    ASSERT_TRUE(piped) << error;
+    EXPECT_TRUE(*piped == bytes) << size;
+  }
+  // Linux's sysfs states 4096 for a file of a few bytes: as one that shrank before it was read.
+  if (struct stat st; ::stat("/sys/devices/system/cpu/online", &st) == 0) {
+    const auto read = read_file("/sys/devices/system/cpu/online", error);
+    ASSERT_TRUE(read) << error;
+    EXPECT_GT(read->size(), 0u);
+    EXPECT_LT(read->size(), std::size_t(st.st_size));
+    EXPECT_EQ(read->back(), '\n');
+  }
+  EXPECT_FALSE(read_file(dir / "missing", error));
+  EXPECT_EQ(error, "cannot open " + (dir / "missing").string());
+  EXPECT_FALSE(read_file(dir, error));
+  EXPECT_EQ(error, "cannot read " + dir.string());
+  std::filesystem::remove_all(dir);
 }
 
 }  // namespace

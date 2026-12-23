@@ -290,9 +290,8 @@ def test_an_object_inside_a_plain_collection_is_refused_naming_the_way_in() -> N
         group.add(table("t2"))  # the group is held live: its edit settles the row
     assert len(row.node.children) == 1
     path = rect()
-    path.add(table("t3"))
-    with pytest.raises(TypeError, match="one item only when it is given to the container"):
-        Grid(path, columns=2)
+    path.add(table("t3"))  # a path with its parts is one item itself, whatever they are
+    assert len(Grid(path, columns=2).node.children) == 1
 
 
 def test_deeply_nested_plain_groups_still_give_their_members() -> None:
@@ -659,3 +658,29 @@ def test_base_slots_expose_authors_items_not_the_private_owner_or_its_descendant
     assert [h for h, box in slots] == [a, m, c]
     assert [box.origin_x for h, box in slots] == [1, 2, 3]
     assert len(provider.asked) == 1
+
+
+def test_an_object_left_with_one_piece_keeps_its_place_when_another_item_joins() -> None:
+    from palladion.geometry import Arrow
+
+    arrow, a = Arrow((0, 0, 0), (2, 0, 0), key="arrow"), rect(key="a")
+    row = Flex(arrow, a, key="row")
+    row.layout(arrow, width=5.)
+    group = row._group_of(arrow)
+    assert group is not None
+    arrow.remove(arrow.tip)
+    for change in (lambda: row.add(rect(key="b")), lambda: row.remove(a), lambda: row.add_to_back(rect(key="c"))):
+        change()
+        assert row._group_of(arrow) is group and group.node.layout_item["width"] == (5.,)
+        assert group.node.parent is row.node
+
+
+def test_an_item_alone_is_shown_in_the_timeline_and_scene_add_says_so():
+    import palladion as pl
+
+    row = pl.Flex(pl.Text("a"), pl.Text("b"))
+    s = pl.Scene(fps=30)
+    with pytest.raises(ValueError, match=r"scene.play\(P.Add\(member\)\)"):
+        s.add(row[0])
+    s.play(pl.Add(row[0]))
+    s.to_wire()

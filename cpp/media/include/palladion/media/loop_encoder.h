@@ -1,19 +1,24 @@
 // The frame loop's hardware encoder sink (C12 N4, the frame loop plan's M4; palladion/render/loop/sink.h): frames go
-// from the GPU to the encoder's file with no copy through the CPU. NVENC through CUDA on Linux; VideoToolbox follows.
+// from the GPU to the encoder's file with no copy through the CPU. NVENC through CUDA on Linux, VideoToolbox on macOS.
 //
 // Three objects, because opening costs more than a short chunk takes to render and because a job's sink ends with its job:
-//   LoopEncoderHost  what every encoder on a device needs of the host first: CUDA's context, most of the time of opening.
-//                 A process that will encode makes one beside its device and keeps it; an encoder without one makes its own.
+//   LoopEncoderHost  what every encoder on a device needs of the host first: CUDA's context, most of the time of opening
+//                 (VideoToolbox: a process's first session, about 100 ms). A process that will encode makes one beside its
+//                 device and keeps it; an encoder without one makes its own.
 //   LoopEncoder   a session and its ring of surfaces. It outlives jobs and serves one sink at a time. Only the ring is
 //                 there when createLoopEncoder returns: the session opens on a thread of its own, beside the job's first
-//                 frames, and the first commit waits for it.
+//                 frames, and the first commit waits for it. On Linux another thread imports the surfaces into CUDA
+//                 meanwhile. VideoToolbox makes the ring itself, so there a session is open once before (about 5 ms);
+//                 and it restarts none, so there each sink opens one of its own, on its own thread.
 //   its sink      one job's stream into one file, made with createLoopEncoderSink.
 //
-// Who does what: the loop renders into a ring surface in the encoder's own form (engine.out.surface, on Vulkan
-// loop.nv12-linear.v1) and gives it once the frame completed and was judged, so when commit() comes the encoder may read
-// at once and nothing waits on the GPU. commit() queues the picture and returns. A thread of the encoder's collects the
-// bitstreams in order, writes them to the muxer, and only then (the bitstream returned, the input unmapped) releases the
-// surface and wakes the ring: a slow encoder holds the ring, which is what slows the loop, and never a commit.
+// Who does what: the loop renders into a ring surface in the encoder's own form (engine.out.surface: on Vulkan
+// loop.nv12-linear.v1, on Metal loop.nv12-surface.v1's two planes over an IOSurface) and gives it once the frame completed
+// and was judged, so when commit() comes the encoder may read at once and nothing waits on the GPU. commit() queues the picture and returns. A thread of the encoder's collects the
+// bitstreams in order, releases each one's surface once the encoder has let go of it (NVENC: the bitstream returned and the
+// input unmapped; VideoToolbox: the picture out and its IOSurface in nobody's use), wakes the ring and writes the bitstream
+// to the muxer: a slow encoder holds the ring, which is what slows the loop. A commit waits only where the encoder takes no
+// more pictures.
 //
 // A run of equal frames comes as one commit with its length. It is encoded once, and its repeats are pictures the writer
 // constructs (hevc_repeats.h): they take no surface and no encoder time.
@@ -60,10 +65,18 @@ struct LoopEncoderOptions {
     // Frames between key frames (0: two seconds), counted as shown. A run is one encoded picture, so a key frame waits for
     // the first one that starts at least this far from the last.
     uint32_t keyframeInterval = 0;
-    uint32_t qp = 20;               // NVENC's constant QP, at preset P1 (sink.h's HardwareSinkOptions, B18)
+    // sink.h's HardwareSinkOptions (B18), each encoder's own scale:
+    double quality = 0.9;           // VideoToolbox's kVTCompressionPropertyKey_Quality, in speed-priority mode
+    uint32_t qp = 20;               // NVENC's constant QP, at preset P1
     uint32_t ring = 16;             // surfaces
     // Off: every frame of a run is encoded, one after another from the run's one surface, which is slow for a long run.
     bool repeats = true;
+    // Encode only the strips of a picture whose rows changed, in the parts of a stream where that is worth it
+    // (docs/doperpowers/plans/2026-12-22-c12-n4-strips.md): for a picture of 2,112 lines or more, from commits that say
+    // what is in their rows (Output::rows). A stream without them is the whole pictures' with one more picture parameter
+    // set. It wants a ring of 32 or more: the choice looks at a quarter of it, up to eight pictures.
+    // NVENC only: VideoToolbox encodes whole pictures and says so in stripsRefused.
+    bool strips = false;
     std::shared_ptr<LoopEncoderHost> host;  // the device's; null: one of the encoder's own
 };
 
@@ -85,7 +98,8 @@ public:
     virtual uint32_t ring() const = 0;
 };
 // Null, with the reason in *error, where the device hands no surface to an encoder or the ring's do not fit. What the
-// host's encoder refuses is known only at opened(): ask there before choosing between this and another sink.
+// host's encoder refuses is known only at opened(): ask there before choosing between this and another sink. (VideoToolbox
+// refuses a session here: no encoder, no ring.)
 std::shared_ptr<LoopEncoder> createLoopEncoder(gpu::Device&, const LoopEncoderOptions&, std::string* error = nullptr);
 
 // What a sink did, from finish() on.
@@ -97,11 +111,16 @@ struct LoopEncoderStats {
     uint64_t openWaitNs = 0;      // the first commit, waiting for the encoder to open
     uint64_t submitNs = 0;        // in commit(): handing pictures to the encoder
     uint64_t submitCpuNs = 0;     // of it, that thread on a CPU
-    uint64_t slotsNs = 0;         // of it, introducing each surface to the encoder at its first picture
+    uint64_t slotsNs = 0;         // of it, introducing each surface to the encoder and making bitstream buffers
     uint64_t waitNs = 0;          // the collecting thread, waiting for the encoder
     uint64_t writeNs = 0;         // the collecting thread, writing to the file (the muxer's back-pressure included)
     uint64_t collectCpuNs = 0;    // the collecting thread on a CPU, over its life
     uint32_t mostQueued = 0;      // pictures the encoder held at once
+    uint64_t inStrips = 0;        // of `coded`, those made of strips
+    uint64_t strips = 0;          // the strips encoded for them
+    std::string stripsRefused;    // why the strips' sessions could not be had: the stream is one of whole pictures
+    uint64_t stripsOpenNs = 0;    // opening those sessions, on a thread of its own
+    uint64_t stripsWaitNs = 0;    // the commit that first needed them, waiting
 };
 
 class LoopEncoderSink : public render::loop::Sink {
@@ -165,8 +184,9 @@ struct LoopEncoderSinkOptions {
 // the encoder too, and changes when what the writer makes of the same pictures does.
 std::string streamSettings(const LoopEncoderOptions&);
 // The stream starts with a key frame and refers to nothing before it. Null, with the reason in *error, when the encoder
-// serves another sink or did not open, NVENC itself failed in an earlier stream (the encoder is then to be made anew), or ffmpeg cannot be
-// started. A job that was stopped, or a file that could not be written, leaves the encoder usable.
+// serves another sink or did not open, NVENC itself failed in an earlier stream or VideoToolbox never let go of a surface
+// in one (the encoder is then to be made anew), or ffmpeg cannot be started. A job that was stopped, or a file that could
+// not be written, leaves the encoder usable.
 std::shared_ptr<LoopEncoderSink> createLoopEncoderSink(std::shared_ptr<LoopEncoder>, const LoopEncoderSinkOptions&,
                                                        std::string* error = nullptr);
 

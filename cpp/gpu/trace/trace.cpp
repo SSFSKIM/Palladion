@@ -147,6 +147,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     Serial holdUntil = 0;  // testing (holdFrees): frees answer this serial until it has ended
     std::atomic<bool> coreCounts{false};  // testing (releasesCountedByCore): countsReleases false, free counts nothing
     uint64_t heldFrees = 0;
+    std::atomic<int64_t> freeTakesUs{0};  // testing (slowFrees)
     // Testing (parkFrees): memory answered held is released by the device as `holdUntil` lands (Metal's park), and a
     // later ask of it only acknowledges. By id: the serial it waits for; then released, awaiting the acknowledgement.
     bool parkMode = false;
@@ -366,6 +367,16 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         return true;
     }
 
+    std::string importPlane(void*, size_t, const TextureDesc&, detail::Allocation& out) override {
+        std::lock_guard<std::mutex> l(m);
+        if (!takesImports) return "the test refuses it";
+        out.id = out.buffer = out.texture = ++nextId;
+        imported.insert(out.id);
+        return {};
+    }
+    std::set<uint64_t> imported;  // the planes over another API's memory, by id: no memory of this device's
+    bool takesImports = true;
+
     // Under m: the serial a free answers while TraceDevice::holdFrees holds it (0: none).
     Serial held() {
         if (!holdUntil || ended.load() >= holdUntil) return 0;
@@ -374,6 +385,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     }
     Serial free(const detail::Allocation& a) override {
         const bool underLock = detail::layerLocksHeld() > 0;
+        if (const int64_t us = freeTakesUs.load()) std::this_thread::sleep_for(std::chrono::microseconds(us));
         std::lock_guard<std::mutex> l(m);
         if (releasedParked.erase(a.id)) {  // released as its serial landed: acknowledged, and its id reusable now
             if (auto q = quarantine.find(a.id); q != quarantine.end()) {
@@ -390,6 +402,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         if (underLock) ++freedUnderLock;
         named(a.id, "freed allocation");
         if (a.texture) named(a.texture, "freed texture");
+        if (imported.erase(a.id)) return 0;
         release(a.id, a.bytes, a.speculative);
         return 0;
     }
@@ -748,6 +761,19 @@ detail::SurfaceAnswer TraceDevice::surface(std::vector<PlaneDesc> planes, std::s
     return backend_->core->makeSurface(std::move(planes), std::move(label), retryOf);
 }
 
+detail::SurfaceAnswer TraceDevice::importSurface(uint64_t key, uint64_t bytes, std::vector<PlaneDesc> planes,
+                                                 std::string label) {
+    return backend_->core->importSurface({key, nullptr, bytes, std::move(planes), std::move(label)});
+}
+uint64_t TraceDevice::importedPlanes() const {
+    std::lock_guard<std::mutex> l(backend_->m);
+    return backend_->imported.size();
+}
+void TraceDevice::takeImports(bool on) {
+    std::lock_guard<std::mutex> l(backend_->m);
+    backend_->takesImports = on;
+}
+
 std::vector<Serial> TraceDevice::submitted() const {
     std::lock_guard<std::mutex> l(backend_->m);
     std::vector<Serial> out;
@@ -856,6 +882,8 @@ void TraceDevice::parkFrees(Serial until) {
     backend_->holdUntil = until;
     backend_->parkMode = until != 0;
 }
+
+void TraceDevice::slowFrees(std::chrono::microseconds each) { backend_->freeTakesUs = each.count(); }
 
 void TraceDevice::releasesCountedByCore(bool on) { backend_->coreCounts = on; }
 

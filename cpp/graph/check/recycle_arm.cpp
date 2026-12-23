@@ -11,6 +11,7 @@
 #include <mutex>
 #include <set>
 
+#include "palladion/graph/forms.h"
 #include "palladion/graph/graph.h"
 #include "palladion/graph/instance.h"
 #include "palladion/graph/plan.h"
@@ -259,9 +260,15 @@ Recycled recycle_run(const Exec& ex, const recycle::Cell& cell, int overflow, co
         for (const RunSite& x : u.runs) joined += x.works.size() > 1;
         out.joined.push_back(joined);
         out.needed.push_back(u.needed);
-        out.fills.push_back(std::uint32_t(std::count_if(u.passes.begin(), u.passes.end(), [](const PassSite& x) {
-          return x.kind == PassSite::Kind::LifetimeFill;
-        })));
+        std::uint32_t fills = 0, of_views = 0;
+        for (std::size_t p = 0; p < u.passes.size(); ++p) {
+          if (u.passes[p].kind != PassSite::Kind::LifetimeFill) continue;
+          const SlotSite& s = u.slots[u.graph.uses[u.graph.passes[p].firstUse].slot];
+          ++fills;
+          of_views += s.role == SlotSite::Role::Product && !s.shadow && ctx.plan->products[s.index].form == kY10;
+        }
+        out.fills.push_back(fills);
+        out.view_fills.push_back(of_views);
         if (!cut) {
           std::lock_guard<std::mutex> l(taken->m);
           out.picture.clear();
@@ -401,10 +408,11 @@ void needed_arm(const Exec& base, const RecycleHook& hook) {
                                       : recycle_read(n.element, kRecycleW, kRecycleH))
                   << where << ", attempt " << a << ", step " << n.element;
           }
-          // The five slots of y10.v1, once for each view; but not for one needed whole and alone in its slots.
-          const std::uint32_t filled = g.cell.steps - (g.cell.batch >= g.cell.steps && !lie);
-          if (fill) EXPECT_GE(got.fills[a], 5 * filled) << where << ", attempt " << a;
-          else EXPECT_EQ(got.fills[a], 0u) << where << ", attempt " << a;
+          // The five slots of y10.v1, once for each view; but of one needed whole and alone in its slots, the four
+          // textures.
+          const std::uint32_t alone = g.cell.batch >= g.cell.steps && !lie;
+          EXPECT_EQ(got.view_fills[a], fill ? 5 * g.cell.steps - alone : 0u) << where << ", attempt " << a;
+          if (!fill) EXPECT_EQ(got.fills[a], 0u) << where << ", attempt " << a;
         }
         ASSERT_EQ(got.picture.size(), want.picture.size()) << where;
         if (!base.kernels) continue;  // the trace device runs no kernel: its bytes are whatever its memory held

@@ -25,9 +25,9 @@ the unwrapped line's. A read of a letter's geometry (its extent, its centre, a p
 relative to it) is refused where a width reaches the text: at the read, when one reaches it
 by then; at the hand-over, naming the read's line, when one reaches it afterwards; and at
 the compile, through `_width_reached` (which the layout stage's record of a pose calls),
-when a pose declared there gives the width. Declaring the letters is not refused, so a
-per-glyph animation of a wrapped text works; the build draws each letter where the lines
-put it.
+when a pose declared there gives the width. Declaring the letters is not refused: the
+hand-over writes such a text on the lines the build gives it (`palladion.layout.lettered`),
+so its letters are written, morphed and animated where those lines put them.
 
 **Its face.** `font` names a linked family ("Noto Serif", "Palladion Text"); left empty,
 the text takes the current theme's `font` when it is built (`palladion.theme.default`),
@@ -74,6 +74,15 @@ def _where(site) -> str:
     return f"{site[0]}:{site[1]}"
 
 
+# Arguments of Manim's `Text` that this one does not take, and what to write instead.
+_PART = "the part after the text is made: `text = Text(...)`, then `text.chars[i:j].{}`, i and j counting letters without spaces"
+_MANIM_ARGUMENTS = {
+    "gradient": "`Text(...).set_color_by_gradient(a, b)`",
+    "t2g": _PART.format("set_color_by_gradient(a, b)"), "text2gradient": _PART.format("set_color_by_gradient(a, b)"),
+    "t2c": _PART.format("set_color(...)"), "text2color": _PART.format("set_color(...)"),
+}
+
+
 class Text(GlyphTypeset):
     """For reveals, glyph_trim_mode measures progress by curve count
     ("proportion") or distance along each letter ("arc_length")."""
@@ -86,7 +95,10 @@ class Text(GlyphTypeset):
                  "out of what a later animation acts on, use a VGroup of the letters wanted")
 
     def __init__(self, text: str, *, font_size: float = 48, color=WHITE, font: str = "", weight=NORMAL,
-                 slant=NORMAL, key: str | None = None, glyph_trim_mode: str = "proportion"):
+                 slant=NORMAL, key: str | None = None, glyph_trim_mode: str = "proportion", **manim):
+        for name in manim:  # Manim's other arguments: refused, by the form here where there is one
+            form = f": write {_MANIM_ARGUMENTS[name]}" if name in _MANIM_ARGUMENTS else ""
+            raise TypeError(f"Text takes no {name}={form}")
         if weight not in WEIGHTS:
             raise ValueError(f"weight is one of {', '.join(WEIGHTS)}, not {weight!r}")
         if slant not in SLANTS:
@@ -120,6 +132,33 @@ class Text(GlyphTypeset):
             if ink is not None:
                 return ink
         return super()._placement_ink()
+
+    def _leave_container(self, item) -> None:
+        """A copy of a wrapped item keeps the lines the item is drawn on."""
+        from palladion.layout.lettered import wrapped
+
+        source = wrapped(item)
+        if source is not None and source != self.text:
+            self._item_text = self.text
+            self._set_lines(source)
+        super()._leave_container(item)
+
+    def _join_container(self):
+        text, now = self.__dict__.pop("_item_text", None), self.text
+        if text is None:
+            return None
+        self._set_lines(text)
+
+        def undo() -> None:
+            self._set_lines(now)
+            self._item_text = text
+
+        return undo
+
+    def _set_lines(self, source: str) -> None:
+        from palladion.layout.fitting import _set_source
+
+        _set_source(self, source)
 
     def _letter_read(self) -> None:
         """A letter's geometry is read: refused if a layout width reaches the text now,

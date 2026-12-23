@@ -2,7 +2,7 @@
 #   cargo deny --manifest-path rust/palladion_vector/Cargo.toml check licenses
 [licenses]
 confidence-threshold = 0.93
-allow = ["Apache-2.0", "MIT", "Unicode-3.0", "Zlib"]
+allow = ["Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "MIT", "Unicode-3.0", "Zlib"]
 
 [licenses.private]
 ignore = true

@@ -28,6 +28,7 @@ set(PALLADION_DIRECTORIES
   cpp/render/loop                                   # N4 frame loop (C12)
   cpp/render/source                                 # N4 job source (C12)
   cpp/render/expr                                   # K8
+  cpp/render/exprnodes                              # N4 expression nodes (C12)
   cpp/render/delegate                               # K9
   cpp/media                                         # K7
   cpp/daemon/core cpp/daemon/ipc                    # K3
@@ -43,13 +44,16 @@ set(PALLADION_DIRECTORIES
   shaders/media                                     # K7
   shaders/view3d                                    # N4 3D producer (C12)
   shaders/overlay2d                                 # N4 2D nodes (C12)
+  shaders/coverage2d                                # N5 2D function (C12)
   shaders/loop                                      # N4 frame loop (C12)
   shaders/expr                                      # K8
+  shaders/exprnodes                                 # N4 expression nodes (C12)
   tests/reference                                   # K4
   tests/deps tests/gpu tests/sanitize              # K0
   tests/fuzz                                        # C9
   perf/tools/pdl                                    # K5
   perf/tools/w3d                                    # K6
+  perf/tools/motionblur                             # the motion blur study (C12)
   perf                                              # K9
 )
 foreach(dir IN LISTS PALLADION_DIRECTORIES)

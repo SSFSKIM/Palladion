@@ -2,13 +2,31 @@
 pld_library(pld_view3d_mesh SOURCES src/mesh.cpp PUBLIC_DEPS pld_loop_residency pld_regions DEPS pld_eval)
 pld_test(pld_view3d_mesh_test SOURCES tests/mesh_test.cpp DEPS pld_view3d_mesh pld_gpu_trace)
 
-pld_library(pld_view3d_prepare SOURCES src/prepare.cpp src/card.cpp ../tier1/src/slug.cpp PUBLIC_DEPS pld_scene)
+pld_library(pld_view3d_prepare SOURCES src/prepare.cpp src/card.cpp ../tier1/src/slug.cpp
+  PUBLIC_DEPS pld_scene pld_exprnodes_layout)
 target_include_directories(pld_view3d_prepare PRIVATE ../tier1/src)
 pld_test(pld_view3d_prepare_test SOURCES tests/prepare_test.cpp DEPS pld_view3d_prepare pld_perf_w3d)
 
 pld_library(pld_view3d SOURCES src/view.cpp PUBLIC_DEPS pld_motion_composite pld_view3d_prepare pld_view3d_mesh
-  DEPS pld_view3d_shaders)
+  DEPS pld_view3d_shaders pld_view3d_exact_shaders)
 pld_test(pld_view3d_record_test SOURCES tests/record_test.cpp DEPS pld_view3d pld_perf_w3d pld_gpu_trace)
+
+# A one-step frame of an opaque view, composed and coded from its raster (raster_outputs.h). On the trace device, which
+# frames take it; on a GPU, its bytes against those of the passes it replaces, for every output kind.
+pld_library(pld_view3d_raster_outputs SOURCES src/raster_outputs.cpp PUBLIC_DEPS pld_view3d pld_loop_fused_outputs
+  DEPS pld_view3d_shaders)
+set(_raster_deps pld_view3d_raster_outputs pld_loop_outputs pld_loop_output_reference pld_loop_check_shaders
+  pld_motion_composite pld_exprnodes pld_gpu_testkit pld_gpu_trace)
+pld_test(pld_view3d_raster_test SOURCES tests/raster_test.cpp DEPS ${_raster_deps})
+pld_test(pld_view3d_raster_gpu_test SOURCES tests/raster_gpu_test.cpp DEPS ${_raster_deps} pld_graph_reuse_check LABELS gpu)
+foreach(test pld_view3d_raster_test pld_view3d_raster_gpu_test)
+  target_include_directories(${test} PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/loop/tests")
+endforeach()
+set_tests_properties(pld_view3d_raster_gpu_test PROPERTIES TIMEOUT 600)
+if(APPLE)  # Metal reads its validation switches when the process starts
+  set_tests_properties(pld_view3d_raster_gpu_test PROPERTIES ENVIRONMENT
+    "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
+endif()
 
 # Only test executables link the RHI. Even CPU preparation by
 # Tier1Pass needs a validated native device. Run explicitly, not in CPU ctest.

@@ -265,18 +265,60 @@ TEST(View3dPrepare, CardSupportIsIndependentOfPathCoordinates) {
   EXPECT_FALSE(plane_boxes(p, 64, 64));
 }
 
-TEST(View3dPrepare, RefusesUnsupportedGeometryAndMissingCardResources) {
+// Element i of the view's list is the i-th surface with a grid, whatever is drawn between them.
+TEST(View3dPrepare, SurfacesKeepTheirDrawIndicesAndStepCounts) {
+  scene::Draw3 d;
+  d.kind = scene::Draw3::Kind::Kernel;
+  d.model = {identity};
+  auto grid = [&](uint32_t u, uint32_t v, std::vector<float> leaves, bool translucent) {
+    d.kernel.u_samples = u;
+    d.kernel.v_samples = v;
+    d.kernel.leaf_count = 1;
+    d.kernel.params = std::move(leaves);
+    d.translucent = translucent;
+    d.material.base_color = {1, 1, 1, translucent ? .5f : 1.f};
+    return d;
+  };
+  scene::DescriptionBuilder b;
+  b.view(ortho());
+  b.draw3(grid(0, 4, {1}, false));  // empty: no triangles, no element
+  b.draw3(grid(3, 4, {1}, true));
+  scene::Draw3 mesh;
+  mesh.model = {identity};
+  mesh.mesh.bytes[0] = 7;
+  b.draw3(mesh);
+  b.draw3(grid(2, 5, {1, 2}, false));
+  b.overlay_step({});
+  const auto desc = b.finish();
+  const auto p = prepare_view(*desc, preset(), {});
+  EXPECT_EQ(p.steps3d, 2u);
+  EXPECT_EQ(p.opaque, (std::vector<uint32_t>{2, 3}));
+  EXPECT_EQ(p.translucent, (std::vector<uint32_t>{1}));
+  ASSERT_EQ(p.meshes.size(), 4u);
+  EXPECT_EQ(p.meshes[2], mesh.mesh);
+  ASSERT_EQ(p.surfaces.size(), 2u);
+  EXPECT_EQ(p.surface(0), nullptr);
+  EXPECT_EQ(p.surface(2), nullptr);
+  ASSERT_EQ(p.surface(1), &p.surfaces[0]);
+  ASSERT_EQ(p.surface(3), &p.surfaces[1]);
+  EXPECT_EQ(p.surfaces[0].layout, exprnodes::streams_layout(3, 4, 1));
+  EXPECT_EQ(p.surfaces[0].indices(), 6u * 2 * 3);
+  EXPECT_EQ(p.surfaces[1].layout, exprnodes::streams_layout(2, 5, 2));
+  EXPECT_EQ(p.surfaces[1].indices(), 6u * 1 * 4);
+}
+
+TEST(View3dPrepare, RefusesLeavesOfAnotherShutterAndMissingCardResources) {
   scene::DescriptionBuilder b;
   b.view(ortho());
   scene::Draw3 kernel;
   kernel.kind = scene::Draw3::Kind::Kernel;
   kernel.kernel.u_samples = kernel.kernel.v_samples = 2;
+  kernel.kernel.leaf_count = 2;
+  kernel.kernel.params = {1, 2, 3};
   kernel.model = {identity};
   b.draw3(kernel);
   b.overlay_step({});
-  const auto surface = b.finish();
-  ASSERT_FALSE(scene::validate_description(*surface, 2).has_errors());
-  EXPECT_THROW(prepare_view(*surface, preset(), {}), std::invalid_argument);
+  EXPECT_THROW(prepare_view(*b.finish(), preset(), {}), std::invalid_argument);
 
   b.view(ortho());
   auto draw = square();

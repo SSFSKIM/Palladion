@@ -1,6 +1,7 @@
 #include "hevc_syntax.h"
 
 #include <algorithm>
+#include <cstring>
 
 namespace palladion::media::hevc {
 
@@ -219,10 +220,12 @@ bool parse(std::span<const uint8_t> nal, Sps& s, Failure& fail) {
     s.chromaFormat = r.ue();
     if (s.chromaFormat > 3) return fail(Malformed, "the chroma format is out of range");
     if (s.chromaFormat == 3 && r.flag()) return fail(SeparateColourPlanes, "the colour planes are coded separately");
+    s.sizeAt = r.bits();
     s.width = r.ue();
     s.height = r.ue();
     if (r.flag())
         for (int i = 0; i < 4; ++i) r.ue();  // conformance window
+    s.sizeEnd = r.bits();
     r.ue(), r.ue();                          // bit depths
     s.orderBitsAt = r.bits();
     s.orderBits = r.ue() + 4;
@@ -270,8 +273,10 @@ bool parse(std::span<const uint8_t> nal, Sps& s, Failure& fail) {
     return noExtensions(r, "the sequence parameter set", fail) && ends(r, "the sequence parameter set", fail);
 }
 
-void widenOrderBits(std::span<const uint8_t> nal, const Sps& s, uint32_t bits, std::vector<uint8_t>& out) {
-    // The payload's bits up to its stop bit: read to the end once, then step back over the trailing zeros.
+namespace {
+
+// The payload's bits up to its stop bit: read to the end once, then step back over the trailing zeros.
+uint64_t payloadBits(std::span<const uint8_t> nal) {
     BitReader r(nal);
     uint64_t stop = 0;
     for (;;) {
@@ -279,13 +284,62 @@ void widenOrderBits(std::span<const uint8_t> nal, const Sps& s, uint32_t bits, s
         if (!r.ok()) break;
         if (b) stop = r.bits() - 1 - uint32_t(std::countr_zero(b));
     }
+    return stop;
+}
+
+BitReader readerAt(std::span<const uint8_t> nal, uint64_t bit) {
+    BitReader r(nal);
+    for (uint64_t i = 0; i < bit; i += 32) r.u(uint32_t(std::min<uint64_t>(32, bit - i)));
+    return r;
+}
+
+}  // namespace
+
+void widenOrderBits(std::span<const uint8_t> nal, const Sps& s, uint32_t bits, std::vector<uint8_t>& out) {
     BitWriter w(out);
-    BitReader from(nal);
-    w.copy(from, s.orderBitsAt);
-    for (uint64_t i = 0; i < s.orderBitsEnd; i += 32) from.u(uint32_t(std::min<uint64_t>(32, s.orderBitsEnd - i)));
+    w.copy(BitReader(nal), s.orderBitsAt);
     w.ue(bits - 4);
-    w.copy(from, stop - s.orderBitsEnd);
+    w.copy(readerAt(nal, s.orderBitsEnd), payloadBits(nal) - s.orderBitsEnd);
     w.trailing();
+}
+
+void unfiltered(std::span<const uint8_t> nal, const Pps& p, uint32_t id, std::vector<uint8_t>& out) {
+    constexpr uint64_t kHeader = 16;
+    const uint64_t end = kHeader + 2 * uint32_t(std::bit_width(p.id + 1)) - 1;
+    BitWriter w(out);
+    w.copy(BitReader(nal), kHeader);
+    w.ue(id);
+    w.copy(readerAt(nal, end), p.filterAcrossAt - end);
+    w.flag(false);
+    w.copy(readerAt(nal, p.filterAcrossAt + 1), payloadBits(nal) - p.filterAcrossAt - 1);
+    w.trailing();
+}
+
+bool sameButSize(std::span<const uint8_t> a, const Sps& s, std::span<const uint8_t> b, const Sps& t) {
+    // The level is the last byte of the general profile, behind the NAL unit's header, a byte and eleven of the profile.
+    constexpr uint64_t kLevel = 16 + 8 + 88, kLevelEnd = kLevel + 8;
+    const auto equal = [&](uint64_t fromA, uint64_t endA, uint64_t fromB, uint64_t endB) {
+        if (endA - fromA != endB - fromB) return false;
+        BitReader x = readerAt(a, fromA), y = readerAt(b, fromB);
+        for (uint64_t left = endA - fromA; left;) {
+            const uint32_t n = uint32_t(std::min<uint64_t>(32, left));
+            if (x.u(n) != y.u(n)) return false;
+            left -= n;
+        }
+        return true;
+    };
+    return equal(0, kLevel, 0, kLevel) && equal(kLevelEnd, s.sizeAt, kLevelEnd, t.sizeAt) &&
+           equal(s.sizeEnd, payloadBits(a), t.sizeEnd, payloadBits(b));
+}
+
+size_t nextUnit(std::span<const uint8_t> b, size_t from) {
+    for (size_t at = from + 2; at < b.size(); ++at) {
+        const void* one = std::memchr(b.data() + at, 1, b.size() - at);
+        if (!one) break;
+        at = size_t(static_cast<const uint8_t*>(one) - b.data());
+        if (!b[at - 1] && !b[at - 2]) return at + 1;
+    }
+    return std::string::npos;
 }
 
 bool parse(std::span<const uint8_t> nal, Pps& p, Failure& fail) {
@@ -315,6 +369,7 @@ bool parse(std::span<const uint8_t> nal, Pps& p, Failure& fail) {
     p.losslessBlocks = r.flag();
     if (r.flag()) return fail(Tiles, "the pictures are coded in tiles");
     p.wavefront = r.flag();
+    p.filterAcrossAt = r.bits();
     p.filterAcrossSlices = r.flag();
     if (r.flag()) {  // deblocking control
         p.deblockOverride = r.flag();

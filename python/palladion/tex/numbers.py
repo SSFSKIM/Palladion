@@ -52,9 +52,10 @@ Named differences from Manim 0.20.1:
 - `mob_class` other than `MathTex` (Manim's `Text` digits), complex values and NaN or
   infinite values are not available, nor is `set_value` on a number made with
   `include_background_rectangle` (Manim makes the new rectangle in the same rebuild,
-  which here would join its one change of the tree). The constructor option is Manim's,
-  quirk included: its constructor paints the family after adding the rectangle, so the
-  rectangle takes the number's paint (white and opaque by default).
+  which here would join its one change of the tree). That rectangle has the background's
+  paint, and of a number that follows a value it follows the width of what is shown;
+  Manim's takes the number's own paint (its constructor paints the family after adding
+  it), white by default, and hides the number.
 
 Recorded and not fixed (review of M2):
 - after a character is moved (`d[2].shift(UP)`), Manim's `set_value` reads a larger
@@ -88,6 +89,7 @@ from palladion.mobject.placement import OWN_READS_LIVE
 from palladion.mobject.collection import VGroup
 from palladion.mobject.frame import frame_of
 from palladion.mobject.handle import is_taken, is_view, settling, take_with
+from palladion.mobject.membership import owner_of
 from palladion.mobject.tracker import ValueTracker
 from palladion.theme.constants import DEFAULT_FONT_SIZE, LEFT, RIGHT
 
@@ -101,6 +103,9 @@ from .resolution import resolve
 from .source import Source
 
 _NAN_BOX = (math.nan, math.nan)
+# What to write where a constant number with a background rectangle is to change its value.
+_PLATE_REMEDY = ("make the number of a tracker's value, `t = ValueTracker(...)` and `DecimalNumber(t.value, "
+                 "include_background_rectangle=True)`, whose rectangle follows its width, and animate `t`")
 # A glyph node's paint, which a number's own paint sets on every glyph.
 _PAINT_KEYS = frozenset(("fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width",
                          "z_index", "sheen_factor", "sheen_direction"))
@@ -151,7 +156,7 @@ class _Follow:
     once declared, its registers, its layout and its nodes."""
 
     def __init__(self, fmt: NumberFormat, value: ValueTracker, anchor, edge):
-        self.fmt, self.value, self.anchor, self.edge = fmt, value, anchor, tuple(float(c) for c in edge)
+        self.fmt, self.value, self.anchor, self.edge = fmt, value, anchor, tuple(None if c is None else float(c) for c in edge)
         self.composition = compose(fmt)
         self.registers: list = []
         self.layout = None
@@ -230,8 +235,17 @@ class _SlotGlyph(TexGlyph):
 
 
 class DecimalNumber(SingleStringMathTex):
-    """Manim's `DecimalNumber`: a number shown with `num_decimal_places` places. One made
-    with `include_background_rectangle=True` refuses `set_value`: make a new number instead."""
+    """Manim's `DecimalNumber`: a number shown with `num_decimal_places` places.
+
+        P.DecimalNumber(v.value, num_decimal_places=1, value_range=(0, 100), unit=r"\\%")
+
+    `number` may be an expression, which it then shows at every frame. `value_range=(low, high)`
+    says how far it goes, so that a layout, an area or a `Readout` keeps the room of its widest
+    value. It grows away from `edge_to_fix`, its left edge by default. `unit` is TeX;
+    `unit_buff_per_font_unit=.005` sets it a little apart. In a line of words use `P.Readout`.
+
+    A constant one made with `include_background_rectangle=True` refuses `set_value`: make a new
+    number instead."""
 
     _PARTS = True
 
@@ -259,11 +273,7 @@ class DecimalNumber(SingleStringMathTex):
         self.number = number
         self._follow = None
         if value is None:  # a value that varies: the following form, laid out as Manim's constructor at every frame
-            if include_background_rectangle:
-                raise NotImplementedError(
-                    f"{type(self).__name__} of an expression with include_background_rectangle: a rectangle that "
-                    "follows the number's box is not built yet; give the number a constant value, or put a "
-                    "BackgroundRectangle of the widest value behind it")
+            self.include_background_rectangle = False  # until its slots are there
             sized = next((k for k in ("width", "height") if kwargs.get(k) is not None), None)
             if sized is not None:
                 raise NotImplementedError(
@@ -284,6 +294,7 @@ class DecimalNumber(SingleStringMathTex):
                 self._place(start, shown, None)
                 self._become_following(ValueTracker(number), ())
                 self.number = number
+                self._add_plate(include_background_rectangle)
                 return
             # A start Python cannot evaluate (another node's geometry): laid out
             # about the origin at every frame, Manim's constructor at each value.
@@ -294,20 +305,33 @@ class DecimalNumber(SingleStringMathTex):
             self._waive_centring()
             self._follow = follow
             self._declare()
+            self._add_plate(include_background_rectangle)
             return
         shown = self._shown(value)
         self._setup([group(t) for _, t in shown], "", None, font_size=font_size, stroke_width=stroke_width,
                     fill_opacity=fill_opacity, **kwargs)
         self._waive_centring()  # the glyphs are placed where Manim's constructor puts them
         self._place(value, shown, None)
-        if include_background_rectangle:
+        self._add_plate(include_background_rectangle)
+
+    def _add_plate(self, wanted: bool) -> None:
+        """`include_background_rectangle`: the rectangle `add_background_rectangle` gives. It
+        keeps that one's paint, the background's, where Manim's constructor paints it as the
+        number (`init_colors` after adding it), which it then hides."""
+        if wanted:
             self.add_background_rectangle()
-            # Manim's constructor then paints its whole family (`init_colors`), the rectangle
-            # included: in the pinned release the rectangle takes the number's paint (white,
-            # opaque by default), kept as Manim does it.
-            rect = self.background_rectangle
-            rect.set_fill(self.get_fill_color(), self.get_fill_opacity(), family=False)
-            rect.set_stroke(self.get_stroke_color(), self.get_stroke_width(), self.get_stroke_opacity(), family=False)
+            self.include_background_rectangle = True
+
+    def add_background_rectangle(self, color=None, opacity: float = 0.75, **kwargs):
+        """Manim's. Of a number that follows a value the rectangle follows its box, which
+        widens and narrows with what it shows."""
+        if self.__dict__.get("_follow") is None:
+            return super().add_background_rectangle(color, opacity, **kwargs)
+        token = OWN_READS_LIVE.set(True)
+        try:
+            return super().add_background_rectangle(color, opacity, **kwargs)
+        finally:
+            OWN_READS_LIVE.reset(token)
 
     # -- the value ----------------------------------------------------------------------------
     def _format(self, int_slots: int, negatives: bool, unit: bool = True) -> NumberFormat:
@@ -480,12 +504,19 @@ class DecimalNumber(SingleStringMathTex):
 
     def _unplaceable(self, container: str) -> NotImplementedError:
         """The refusal of a following number as a layout item of `container` (named)."""
+        if getattr(owner_of(self), "KEEPS_ROOM", False):
+            return NotImplementedError(
+                f"a Readout whose number changes cannot be an item of {container}: the build lays items out before it "
+                "knows any value. Put the line in an area of the page, `page.area(\"note\").place(line)`, or stack it "
+                "with what it goes with, `VGroup(first, line).arrange(DOWN)`")
         return NotImplementedError(
             f"{type(self).__name__} following {self._describe()}: it follows a value, so its ink changes with the "
             f"value, and {container} would lay it out (as an item, or inside a group item) as one box over every "
             "character it can show, not the box of the value shown: a layout cannot place it at build. Place it "
             "by the container instead with next_to or move_to, which follow the value (`number.next_to(row, "
-            "RIGHT)`), or take the item holding it out of the flow (`row.layout(item, in_flow=False)`); a number "
+            "RIGHT)`), or take the item holding it out of the flow (`row.layout(item, in_flow=False)`); in an area of the "
+            "page, place a group, `area.place(VGroup(words, number).arrange(RIGHT))`, which keeps room for the widest "
+            "value of its `value_range`; a number "
             "of one value (`DecimalNumber(3.25)`) is an item like any other")
 
     def _check_layout_item(self, container) -> None:
@@ -651,6 +682,43 @@ class DecimalNumber(SingleStringMathTex):
         pts = np.vstack([a for a, _ in groups]).astype(float)
         return float(pts[:, 0].min()), float(pts[:, 0].max()), float(pts[:, 1].min()), float(pts[:, 1].max())
 
+    def _digits_bottom(self) -> float:
+        """The height a constant number's digits stand on, in its own coordinates."""
+        self._declare()
+        first = next(i for i, (role, _) in enumerate(self._shown(float(self.number))) if role == "digit")
+        return min(float(a[:, 1].min()) for a, _ in self._glyphs[first]._local_groups())
+
+    def _keep_room(self) -> tuple:
+        """Sets a following number so that at every value its left edge is at x = 0 and its digits
+        stand on y = 0 of its own coordinates. Gives the box (left, bottom, right, top) there of
+        everything its `value_range` lets it show, each digit as wide as the widest, and how wide
+        what it shows is by that measure: now, an expression that changes with the count of its
+        digits and not with which they are, and at the least."""
+        follow = self._follow
+        follow.anchor, follow.edge = (0.0, 0.0), (-1.0, None, 0.0)
+        if self._glyphs is not None:  # placed already by the edge it kept
+            self._become_following(None, ())
+        self._declare()
+        follow = self._follow
+        typeset = follow.fmt, follow.composition, self._structure
+        boxes, fmt = CHOICE.boxes(*typeset, self.node.style.font_size), CHOICE.layout_format(*typeset)
+        widths, heights = zip(*(boxes[str(d)] for d in range(10)), strict=True)
+        largest = {**boxes, **dict.fromkeys(map(str, range(10)), (max(widths), max(heights)))}
+        buff, gap = self._buffs()
+        start = self._start_value(self.get_value())
+        low, high = self.value_range
+        ends = [low, high, min(max(low, 0.0), high), *(() if start is None else (start,))]
+        shown = [lay_out(NUMBERS, v, fmt, largest, buff=buff, unit_gap=gap, anchor=(0.0, 0.0), edge=follow.edge).box
+                 for v in ends]
+        l, r, b, t = (np.array(side, dtype=float) for side in zip(*shown, strict=True))
+        wide = {role: float(np.nan_to_num([boxes[g][0] for g in glyphs]).max()) for role, glyphs in (  # NaN: never shown
+            ("digit", "0123456789"), ("sign", "+-"), ("mark", "<>"), ("separator", ","), ("point", "."), ("dots", ["dots"]),
+            ("unit", ["unit"]))}
+        wide["unit"] += gap
+        now = sum((EXPRESSIONS.sel(p.shown, wide[p.role] + buff, 0.0) for p in follow.layout.placed), -buff)
+        follow.read = True  # of its registers, which a rebuild would replace
+        return (float(l.min()), float(b.min()), float(r.max()), float(t.max())), now, float(r.min())
+
     def _describe(self) -> str:
         return repr(self.number)
 
@@ -765,9 +833,7 @@ class DecimalNumber(SingleStringMathTex):
         (`_refuse_visible_change`)."""
         follow = self.__dict__.get("_follow")
         if self.include_background_rectangle:
-            raise NotImplementedError(f"{type(self).__name__} with include_background_rectangle: a rectangle that "
-                                      "follows the number's box is not built yet; make the number without it and put "
-                                      "a BackgroundRectangle of the widest value behind it")
+            raise NotImplementedError(f"{type(self).__name__} with include_background_rectangle: {_PLATE_REMEDY}")
         if what is not None or follow is not None:
             self._refuse_visible_change(what or "a value outside its slots")
         self._refuse_other_holders()
@@ -837,9 +903,8 @@ class DecimalNumber(SingleStringMathTex):
         where = f"{type(self).__name__} showing {self._describe()}: {what} rebuilds its glyphs, as Manim's set_value " \
                 "does, "
         if self.include_background_rectangle:
-            raise NotImplementedError(where + "and a rectangle that follows the number's box is not built yet "
-                                      "(include_background_rectangle): make the number without it and put a "
-                                      "BackgroundRectangle of the widest value behind it")
+            raise NotImplementedError(where + "and its background rectangle (include_background_rectangle) was made for "
+                                      f"the characters it has: {_PLATE_REMEDY}")
         if self._foreign():
             raise NotImplementedError(where + f"which drops what was added to it ({self._foreign()[0]!r}): keep that "
                                       "beside the number in a VGroup")
