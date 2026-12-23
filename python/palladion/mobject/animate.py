@@ -27,6 +27,8 @@ equals for moves, scales and stretches. Differences, named:
   reads boxes, and the box of a turned shape is not the turn of its box. So are edits
   of control points (a warp's, AD8), `z_index`, and a change of a collection's
   members, which is not a value of progress (`Add`, `FadeIn`, `FadeOut`).
+- `lag_ratio` starts the letters of one text one after another, and the members of a
+  collection, a text among them whole, where Manim counts every letter of it (`lag.py`).
 - `put_start_and_end_on` and `Line.set_angle` read the line's two ends themselves (its
   own points under its node's world transform captured at the start) and move them
   along Manim's chords, the family following by the similarity that carries the ends
@@ -67,6 +69,7 @@ from .frame import add, affine_vector
 from . import constant_points as CP
 from . import manim_math as mm
 from .edits import name as _named
+from .lag import is_typeset, lag_index, lag_units
 from . import stepping as _stepping
 from .lowering import _check_move, _composed, _from_current, _placement_changes, _toward, _toward_arc
 from .placement import OWN_READS_LIVE
@@ -154,6 +157,9 @@ class AnimationBuilder(Animation):
     On the native timeline, shift, turn, stretch and scale map a live place,
     even after the play. To replace it instead, use `mob.animate.move_to(point)`
     (or `set_x` for x alone). An explicit hold resumes the binding at the cut.
+
+    `text.animate(lag_ratio=.2).shift(UP)` starts its letters one after another;
+    `group.animate(lag_ratio=.2)` its members, a text among them one member whole.
     """
 
     _mapped_props = ("translation", "angle", "rotation", "scale")
@@ -409,6 +415,10 @@ class AnimationBuilder(Animation):
         if layout is not None and layout(name):
             def pose(*args, **kwargs):
                 self._guard_recording(name)
+                if self.lag_ratio:
+                    raise NotImplementedError(
+                        f"`.animate(lag_ratio={self.lag_ratio:g}).{name}(...)` on {real!r}: a layout moves all its items to "
+                        "their new places together, so a lag starts nothing later; give it none")
                 self._pose_members(name, args, kwargs)  # asks presence first: a refusal records nothing
                 args, kwargs = _recorded(args), _recorded(kwargs)  # the values of this call, not the author's objects
                 self._layout_calls.append((name, args, kwargs))
@@ -420,12 +430,18 @@ class AnimationBuilder(Animation):
             return pose
         if name in FAMILY_METHODS:
             raise _membership(real, name)
-        if self.lag_ratio and "_order" not in self.__dict__:  # the family as Manim's target copy has it, for
-            # lag_ratio only: an equation's glyphs are not declared for a chain that does not stagger
-            _resolve_family(self._views.view(real))
-            self._order = [m._real for m in self._views.view(real).family_members_with_points()
-                           if not (m._real._owns_members() and m._real._carries())]  # drawn parts, no carrier
-        method = getattr(self._views.view(real), name)  # AttributeError, as Manim's getattr on the target
+        subject = real
+        if self.lag_ratio:  # what the lag goes over (`lag.lag_units`), taken once: the family as Manim's
+            # target copy has it; an equation's glyphs are not declared for a chain that does not stagger
+            if "_order" not in self.__dict__:
+                self._order = [m for m in lag_units(real) if is_typeset(m) or not (m._owns_members() and m._carries())]
+            if is_typeset(real) and (name in NODE_ONLY or name == "set"):  # the letters move one after another, as their collection
+                if "_letters" not in self.__dict__:
+                    from .collection import VGroup
+
+                    self._letters = VGroup(*self._order)
+                subject = self._letters
+        method = getattr(self._views.view(subject), name)  # AttributeError, as Manim's getattr on the target
         if not callable(method):
             raise TypeError(f"`.animate.{name}`: {name} of {type(real).__name__} is not a method: call one of its "
                             "methods")
@@ -647,17 +663,17 @@ class AnimationBuilder(Animation):
 
         self._local_placements = set()
         ordered = self.__dict__.get("_order", [])
-        count = len(ordered)
+        count, place = len(ordered), lag_index(ordered)
         out: list[Change] = []
         painted = []  # (view, its index): views whose paint may be drawn by other nodes
         for h in self._chain_order():
             v = self._views.views[id(h)]
             if self.lag_ratio and count > 1 and v._ops and h._owns_members() and h._carries() \
-                    and any(m is not h for m in h.get_family() if any(m is o for o in ordered)):
+                    and id(h) not in place and any(id(m) in place for m in h.get_family()):
                 raise NotImplementedError(f"`.animate(lag_ratio=...)` staggers the members of {h!r}, whose node carries "
                                           "them as one: one transform cannot stagger what it carries; animate it "
                                           "without a lag_ratio, or stagger animations of its own members")
-            index = next((i for i, m in enumerate(ordered) if m is h), 0)
+            index = place.get(id(h), 0)
             out.extend(v._changes(self, index, count))
             if v._ops and not v.__dict__.get("_fixed_pivot") and all(op[0] == "affine" for op in v._ops):
                 self._local_placements.add(id(h.node))
@@ -731,20 +747,6 @@ def _family_ids(real) -> set:
             stack.extend(_members_as_they_stand(h))
             stack.extend(h._taken_with())
     return family
-
-
-def _resolve_family(v) -> None:
-    """Every handle of a view's family that declares members on demand declares them (a
-    stagger orders the drawn members throughout the family)."""
-    stack, seen = [v], set()
-    while stack:
-        x = stack.pop()
-        if id(x) in seen:
-            continue
-        seen.add(id(x))
-        if x.__dict__["_on_demand"] or x._real.__dict__.get("_lazy"):
-            x._resolve_for_view()
-        stack.extend(x._submobjects)
 
 
 def _declares_on_demand(real) -> bool:

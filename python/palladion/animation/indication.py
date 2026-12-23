@@ -51,7 +51,7 @@ from palladion.timeline.composition import AnimationGroup, Succession
 
 from . import _arrow as A
 from . import _direct as D
-from ._base import HandOver, ManimAnimation, ManimGroup, ScoreValue
+from ._base import HandOver, ManimAnimation, ManimGroup, ScoreValue, refuse_lag
 from .creation import Create, ShowPartial
 from .fading import FadeIn, FadeOut
 from .recorded import Recorded
@@ -97,6 +97,8 @@ class FocusOn(ManimAnimation):
 
     focus_point = ScoreValue(vector=True)
     color = ScoreValue()
+    _NO_LAG = ("one spotlight closes on one point, so a lag changes nothing; focus on several one after another as "
+               "`Succession(*(FocusOn(p) for p in points))`")
 
     def __init__(self, focus_point, opacity: float = 0.2, color=GREY, run_time=2, **kwargs):
         theme = current_theme()
@@ -267,6 +269,9 @@ class Flash(HandOver, AnimationGroup):
                  key: str | None = None, **kwargs):
         # A mobject's centre is read when the flash starts: the lines are drawn about the
         # origin and carried there (their translation).
+        refuse_lag(type(self).__name__, kwargs.get("lag_ratio"),
+                   "its lines go out together, each a flash of its own, so a lag changes nothing; flash several points "
+                   "one after another as `LaggedStart(*(Flash(p) for p in points), lag_ratio=...)`")
         self.focus = point if isinstance(point, Mobject) else None
         self.point = C.ORIGIN if self.focus is not None else as_point(point, "Flash.point")
         self.color, self.line_length, self.num_lines = color, line_length, num_lines
@@ -339,8 +344,7 @@ class Wiggle(ManimAnimation):
         """At the hand-over: the centre a point not given is, and what each member's
         progress moves (`_direct.placed`): without a lag every member moves alike, so each
         node of the family no other draws takes the map (an owner carries its members);
-        under one, each drawn member at its own progress, in Manim's order (an equation
-        declares its glyphs here)."""
+        under one, each member it goes over at its own progress (`mobject.lag`)."""
         h = self.mobjects[0]
         centre = None
         if self.scale_about_point is None or self.rotate_about_point is None:
@@ -348,8 +352,7 @@ class Wiggle(ManimAnimation):
         members = h.family_members_with_points()
         for m in members:  # Manim scales each with its own `scale`
             D.own_scale(m, "Wiggle", "scales each drawn member", grows=False)
-        lagged = members if self.lag_ratio and len(members) > 1 else None
-        return {"centre": centre, "units": D.placed(h, "Wiggle", lagged, turns=True)}
+        return {"centre": centre, "units": D.placed(h, "Wiggle", D.drawn(h, self.lag_ratio), turns=True)}
 
     def changes(self) -> list[Change]:
         made = self._ready()
@@ -456,6 +459,10 @@ class Circumscribe(ManimGroup, Succession):
                              "evenly")
         self.subject, self.frame, self.shape, self.buff = mobject, frame, shape, buff
         half = run_time / 2
+        if not (fade_in or fade_out):  # with either it is two animations, which a lag overlaps
+            refuse_lag(type(self).__name__, kwargs.get("lag_ratio"),
+                       "it draws one frame around the whole subject, so a lag changes nothing; frame the members one "
+                       "after another as `LaggedStart(*(Circumscribe(m) for m in group), lag_ratio=...)`")
         if fade_in and fade_out:
             members = [_placed(FadeIn)(frame, run_time=half), FadeOut(frame, run_time=half)]
         elif fade_in:
