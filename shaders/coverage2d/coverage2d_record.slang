@@ -86,7 +86,10 @@ bool isFlat(uint tile) { return (gWork[at(R_TCNT,1u,tile,0u)]&G2_FLAT) != 0u; }
 [numthreads(64,1,1)]
 void tileRecords(uint3 tid : SV_DispatchThreadID) {
   if (tid.x >= cU(C_TX)*cU(C_TY) || failed()) return;
-  if (g.fault == 3u && tid.x == 0u) return;
+  if (g.fault == 3u && tid.x == 0u) {
+    g.tiles[0] = uint4(0xbadcafeu);  // a value; one left unwritten could name pixels past the last
+    return;
+  }
   uint4 y5;
 #if PAINTS
   const uint w = gWork[at(R_TCNT,1u,tid.x,0u)];

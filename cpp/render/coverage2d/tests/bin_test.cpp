@@ -260,6 +260,58 @@ TEST(Bin, AKeptResourceIsNotReadAgain) {
   EXPECT_EQ(read, 1);
 }
 
+TEST(Bin, GroupsKeepWhatCanShow) {
+  const auto laid = [](std::vector<Draw2> draws, std::vector<DrawGroup> groups) {
+    View v;
+    v.frame_size = {64,64};
+    DescriptionBuilder b;
+    b.view(v);
+    b.overlay_step(std::move(draws), std::nullopt, std::nullopt, std::move(groups));
+    return build(*b.finish(), 0, 64, 64);
+  };
+  const auto kept = [](const Upload& u) {
+    std::vector<uint32_t> out;
+    for (const Draw& d : u.draws) out.push_back(d.original);
+    return out;
+  };
+  const auto all = std::vector<uint32_t>{0,1,2,3};
+  const auto a = box();
+  auto clear = a, nothing = a;
+  clear.color[3] = 0;
+  nothing.geometry = GeometryRef::generated(make_path32({}, {}));
+  // One that neither clips nor sets its draws apart is none, but the levels' kernels draw the step all the same.
+  auto u = laid({a,a,a,a}, {{.first = 1, .last = 3}});
+  ASSERT_TRUE(u) << u.refusal;
+  EXPECT_FALSE(u.grouped);
+  EXPECT_FALSE(u.plain);
+  EXPECT_EQ(u.bounds.cover_words, 0u);
+  // Of opacity 0: nothing of it is laid out, nor of a group inside it.
+  u = laid({a,a,a,a}, {{.first = 1, .last = 3, .opacity = 0}, {.first = 2, .last = 3, .opacity = .5f}});
+  EXPECT_EQ(kept(u), (std::vector<uint32_t>{0,3}));
+  EXPECT_FALSE(u.grouped);
+  // A clip without a point hides its draws; one in a clear colour is a clip like any other.
+  u = laid({a,nothing,a,a}, {{.first = 1, .last = 3, .clipped = true}});
+  EXPECT_EQ(kept(u), (std::vector<uint32_t>{0,3}));
+  u = laid({a,clear,a,a}, {{.first = 1, .last = 3, .clipped = true}});
+  EXPECT_EQ(kept(u), all);
+  EXPECT_TRUE(u.grouped);
+  EXPECT_FALSE(u.draws[0].flags & G2_GROUPED);
+  EXPECT_TRUE(u.draws[2].flags & G2_GROUPED);
+  EXPECT_FALSE(u.draws[3].flags & G2_GROUPED);
+  // Each draw has a row more for what a group can hand it.
+  u = laid({a,a,a,a}, {{.first = 1, .last = 3, .opacity = .5f}});
+  EXPECT_EQ(u.rows, 6u);
+  EXPECT_GT(u.bounds.pixels, 0u);
+  // Sixteen levels at once can be drawn, and not seventeen.
+  for (const size_t deep : {15u,16u}) {
+    u = laid({a,a,a,a}, std::vector<DrawGroup>(deep, {.first = 0, .last = 4, .opacity = .5f}));
+    EXPECT_EQ(u.refusal, deep == 15 ? "" : "groups in one another");
+  }
+  auto line = a;
+  line.stroke = Stroke{1};
+  EXPECT_THROW(laid({line,a}, {{.first = 0, .last = 2, .clipped = true}}), std::invalid_argument);
+}
+
 TEST(Bin, RefuseUnboundedGeometryAndOversizeP6GridBeforeNarrowing) {
   auto a = box();
   a.geometry = GeometryRef::generated(make_path32({0,2}, {{-4,0},{0,8},{4,0}}));

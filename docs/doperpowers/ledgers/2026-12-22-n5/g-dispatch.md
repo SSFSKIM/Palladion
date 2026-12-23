@@ -875,9 +875,8 @@ passes pay from fewer points on.
 
 ## Groups, clips and masks
 
-C2's child G. The rules every executor follows are in `groups.h`; the
-records member draws them, and a step with groups that would go to the front
-passes is drawn from the CPU's records instead.
+C2's child G. The rules every executor follows are in `groups.h`. Both
+members draw them.
 
 - **Most groups cost nothing on the GPU.** The CPU folds a tile's groups
   first (`fold.cpp`): a clip that covers the tile, a mask that is one solid
@@ -922,6 +921,34 @@ without it. `glows` was 403 and 1,360 before a pixel under added light became
 complex from one draw on. The four kernels add 5.3 s to the 37 s that the
 frame loop's other 73 pipelines take there from cold on one thread.
 
+### Groups in the front passes
+
+A step whose groups clip or set draws apart has a member of its own,
+`coverage2d.front.groups`: the front passes with four more. Other steps don't
+run them, and pay nothing.
+
+- **`foldTiles` folds a tile's groups on the GPU,** by the CPU's rules
+  (`fold.cpp`), one lane a tile. A tile left with neither a level nor a clip's
+  edge goes on to the kernels it always had, with its entries cut and in
+  paint order.
+- **`coverDraws` takes the coverage of one path in one tile by itself.** So
+  no number of draws, clips or segments in a tile is a limit there, and a
+  clip's coverage is taken once for all that lies under it.
+- **`layTiles` lays the clips over it and writes the tile's record** in the
+  records member's own form, and that member's kernels composite it. There is
+  one definition of what a level does, not two.
+- **What it needs is proven beforehand,** as for the other passes. A path
+  that goes `s` pixels without a break, both axes together, meets at most
+  4 (s + 1) pixels, so its length bounds its edges' pixels. A bound by its
+  segments was 1.5 to 2.5 times looser.
+- **A step is the CPU's** where groups lie more than 16 levels or 32 groups
+  deep, where a tile can have more than 1,024 entries and borders, or where
+  the slot would pass 256 MB.
+- **NVIDIA's compiler (615.71) gives up on `coverDraws`** ("NVVM compilation
+  failed: 3") with the general correctly rounded division in it. The kernel
+  uses the form without denormals, which its operands never are.
+
+FIGURES
 ## What gets admitted
 
 Before the resolver, even for a hit, read a small immutable summary of the
