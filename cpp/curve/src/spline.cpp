@@ -123,7 +123,42 @@ Spline Spline::of(const PathD& path) {
     k += n;
   }
   if (k != npoints) throw std::invalid_argument("path has more points than its verbs use");
+  if (path.carries || !path.numbers.empty()) s.carry(path);
   return s;
+}
+
+void Spline::carry(const PathD& path) {
+  const std::size_t n = std::size_t(path.each());
+  if (path.carries > (bit(Number::Along) << 1) - 1 || path.numbers.size() != n * (path.points.size() / 2))
+    throw std::invalid_argument("path: its numbers do not match its points");
+  for (double v : path.numbers)
+    if (!std::isfinite(v)) throw std::invalid_argument("path: a number at a point is not finite");
+  carries_ = path.carries, each_ = int(n);
+  numbers_.assign(curves_.size() * 4 * n, 0);
+  std::size_t i = 0, k = 0, start = 0, at = 0;  // the next curve and point; the points of the subpath's start and of where it is
+  auto put = [&](int to, const double* from) { std::copy(from, from + n, &numbers_[(4 * i + std::size_t(to)) * n]); };
+  for (std::uint8_t v : path.verbs) {
+    if (Verb(v) == Verb::Move) {
+      start = at = k++;
+    } else if (Verb(v) == Verb::Close) {
+      if (i < curves_.size() && curves_[i].closing) {
+        put(0, &path.numbers[at * n]);
+        put(1, &path.numbers[start * n]);
+        if (carries_ & bit(Number::Along)) {
+          double* p = &numbers_[4 * i * n] + path.place(Number::Along);
+          p[n] = p[0] + curve_length(curves_[i]);
+        }
+        ++i;
+      }
+      at = start;
+    } else {
+      const int points = verb_points(Verb(v));
+      put(0, &path.numbers[at * n]);
+      for (int j = 1; j <= points; ++j) put(j, &path.numbers[k++ * n]);
+      at = k - 1;
+      ++i;
+    }
+  }
 }
 
 CurvePos Spline::at_proportion(double a) const {
@@ -139,30 +174,26 @@ CurvePos Spline::at_proportion(double a) const {
 
 Curve partial(const Curve& c, double a, double b) {
   Curve out = c;
-  const int n = c.degree + 1;
-  if (a == 1) {
-    for (int k = 0; k < n; ++k) {
-      out.p[2 * k] = c.p[2 * c.degree];
-      out.p[2 * k + 1] = c.p[2 * c.degree + 1];
-    }
-    return out;
-  }
-  if (b == 0) {
-    for (int k = 0; k < n; ++k) {
-      out.p[2 * k] = c.p[0];
-      out.p[2 * k + 1] = c.p[1];
-    }
-    return out;
+  partial(c.p.data(), c.degree, 2, a, b, out.p.data());
+  return out;
+}
+
+void partial(const double* p, int degree, int each, double a, double b, double* out) {
+  const int n = degree + 1;
+  if (a == 1 || b == 0) {
+    const double* from = a == 1 ? p + degree * each : p;
+    for (int k = 0; k < n; ++k) std::copy(from, from + each, out + k * each);
+    return;
   }
   auto apply = [&](const double* m) {  // m: n x n, row-major; out = m @ points
     for (int r = 0; r < n; ++r)
-      for (int d = 0; d < 2; ++d) {
-        double acc = m[r * n] * c.p[d];
-        for (int k = 1; k < n; ++k) acc = acc + m[r * n + k] * c.p[2 * k + d];
-        out.p[2 * r + d] = acc;
+      for (int d = 0; d < each; ++d) {
+        double acc = m[r * n] * p[d];
+        for (int k = 1; k < n; ++k) acc = acc + m[r * n + k] * p[each * k + d];
+        out[each * r + d] = acc;
       }
   };
-  if (c.degree == 3) {
+  if (degree == 3) {
     const double ma = 1 - a, mb = 1 - b;
     const double a2 = a * a, b2 = b * b, ma2 = ma * ma, mb2 = mb * mb;
     const double a3 = a2 * a, b3 = b2 * b, ma3 = ma2 * ma, mb3 = mb2 * mb;
@@ -171,19 +202,18 @@ Curve partial(const Curve& c, double a, double b) {
                           ma * mb2, a * mb2 + 2 * ma * mb * b,   2 * a * mb * b + ma * b2,    a * b2,
                           mb3,      3 * mb2 * b,                 3 * mb * b2,                 b3};
     apply(m);
-  } else if (c.degree == 2) {
+  } else if (degree == 2) {
     const double ma = 1 - a, mb = 1 - b;
     const double m[9] = {ma * ma, 2 * a * ma, a * a, ma * mb, a * mb + ma * b, a * b, mb * mb, 2 * b * mb, b * b};
     apply(m);
   } else {
     // points[0] + a * direction, points[0] + b * direction
-    const double dx = c.p[2] - c.p[0], dy = c.p[3] - c.p[1];
-    out.p[0] = c.p[0] + a * dx;
-    out.p[1] = c.p[1] + a * dy;
-    out.p[2] = c.p[0] + b * dx;
-    out.p[3] = c.p[1] + b * dy;
+    for (int d = 0; d < each; ++d) {
+      const double way = p[each + d] - p[d];
+      out[d] = p[d] + a * way;
+      out[each + d] = p[d] + b * way;
+    }
   }
-  return out;
 }
 
 std::array<double, 2> curve_point(const Curve& c, double t) {
@@ -418,6 +448,7 @@ void Spline::extract(CurvePos from, CurvePos to, PathD& out) const {
     const bool tail = to.index > last || (to.index == last && to.t >= 1);
     return head && tail;
   };
+  if (out.verbs.empty()) out.carries = carries_;
   std::uint32_t current = std::numeric_limits<std::uint32_t>::max();
   bool closing = false;  // the current subpath is whole and closed: end it with a Close
   auto end_subpath = [&] {
@@ -437,18 +468,61 @@ void Spline::extract(CurvePos from, CurvePos to, PathD& out) const {
               : i == from.index      ? partial(src, from.t, 1)
               : i == to.index        ? partial(src, 0, to.t)
                                      : src;
+    double cut[4 * 3];
+    const double* numbers = this->numbers(i);
+    if (numbers && (i == from.index || i == to.index)) {
+      partial(numbers, src.degree, each_, i == from.index ? from.t : 0, i == to.index ? to.t : 1, cut);
+      numbers = cut;
+    }
     if (i == from.index || i == sp.first) {
+      if (numbers) out.numbers.insert(out.numbers.end(), numbers, numbers + each_);
       out.verbs.push_back(std::uint8_t(Verb::Move));
       out.points.push_back(c.p[0]);
       out.points.push_back(c.p[1]);
     }
     out.verbs.push_back(std::uint8_t(c.degree == 1 ? Verb::Line : c.degree == 2 ? Verb::Quad : Verb::Cubic));
+    if (numbers) out.numbers.insert(out.numbers.end(), numbers + each_, numbers + (c.degree + 1) * each_);
     for (int k = 1; k <= c.degree; ++k) {
       out.points.push_back(c.p[2 * k]);
       out.points.push_back(c.p[2 * k + 1]);
     }
   }
   end_subpath();
+}
+
+PathD with_distances(PathD path) {
+  if (path.carries & bit(Number::Along)) return path;
+  const Spline spline = Spline::of(path);
+  const std::size_t had = std::size_t(path.each()), points = path.points.size() / 2;
+  std::vector<double> numbers;
+  numbers.reserve((had + 1) * points);
+  std::size_t i = 0, k = 0;
+  double at = 0;
+  auto put = [&](double along) {
+    numbers.insert(numbers.end(), path.numbers.begin() + std::ptrdiff_t(k * had), path.numbers.begin() + std::ptrdiff_t(++k * had));
+    numbers.push_back(along);
+  };
+  for (std::uint8_t v : path.verbs) {
+    if (Verb(v) == Verb::Move) {
+      put(at = 0);
+    } else if (Verb(v) == Verb::Close) {
+      if (i < spline.size() && spline.curves()[i].closing) ++i;
+      at = 0;
+    } else {
+      const Curve& c = spline.curves()[i++];
+      const double end = at + curve_length(c);
+      auto leg = [&](int a) {
+        const double dx = c.p[2 * a + 2] - c.p[2 * a], dy = c.p[2 * a + 3] - c.p[2 * a + 1];
+        return std::sqrt(dx * dx + dy * dy);
+      };
+      if (c.degree == 2) put(0.5 * (at + leg(0) + (end - leg(1))));
+      if (c.degree == 3) put(at + leg(0)), put(end - leg(2));
+      put(at = end);
+    }
+  }
+  path.carries |= bit(Number::Along);
+  path.numbers = std::move(numbers);
+  return path;
 }
 
 }  // namespace palladion::curve

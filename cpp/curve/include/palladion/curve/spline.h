@@ -27,12 +27,29 @@ struct AffineD {
   std::array<double, 2> apply(double x, double y) const { return {a * x + c * y + e, b * x + d * y + f}; }
 };
 
+// What a path may carry at each of its points, control points included, beside x and y (C2: lines
+// whose width varies, and the edge paint, whose page is docs/doperpowers/specs/2026-12-24-c2-edge-
+// paint-design.md). They are coordinates of the curve like the other two: what cuts a curve cuts
+// them by the same weights, and what bends one leaves them as they are, so a width stays where it
+// was drawn on the shape.
+enum class Number : std::uint8_t {
+  Width = 0,  // the stroke's, as a share of the stroke width
+  Soft = 1,   // how soft the edge is, as a share of the paint's softness
+  Along = 2,  // the distance along the path at rest
+};
+constexpr std::uint8_t bit(Number n) { return std::uint8_t(1u << unsigned(n)); }
+
 // A path in float64: Verb values and x, y per point, interleaved (the layout of a PathData
 // resource and of the evaluator's paths).
 struct PathD {
   std::vector<std::uint8_t> verbs;
   std::vector<double> points;
+  std::uint8_t carries = 0;     // the bits of the Numbers it carries
+  std::vector<double> numbers;  // for each point those it carries, in the order of Number
   bool empty() const { return verbs.empty(); }
+  int each() const { return __builtin_popcount(carries); }  // numbers for a point
+  // The place of `n` among a point's numbers; it must carry it.
+  int place(Number n) const { return __builtin_popcount(carries & (bit(n) - 1)); }
   friend bool operator==(const PathD&, const PathD&) = default;
 };
 
@@ -75,8 +92,9 @@ class Spline {
     bool closed = false;                 // it ends with a Close (the source's; what partial emission keeps)
   };
 
-  // Throws std::invalid_argument unless every subpath begins with a move and the points match
-  // the verbs. A subpath with no curve (a lone move) is kept with count 0.
+  // Throws std::invalid_argument unless every subpath begins with a move and the points and their
+  // numbers match the verbs. A subpath with no curve (a lone move) is kept with count 0. The line
+  // a Close draws comes back to the start's numbers, but for its distance along, which goes on.
   static Spline of(const PathD& path);
 
   const std::vector<Curve>& curves() const { return curves_; }
@@ -86,6 +104,9 @@ class Spline {
   std::array<double, 2> first_point() const { return first_; }
   std::array<double, 2> last_point() const { return last_; }
   std::size_t size() const { return curves_.size(); }
+  std::uint8_t carries() const { return carries_; }
+  // The numbers of curve `i`, those of its control points one after another; null without any.
+  const double* numbers(std::size_t i) const { return each_ ? &numbers_[i * 4 * std::size_t(each_)] : nullptr; }
 
   // Manim's integer_interpolate(0, N, a): (N - 1, 1) for a >= 1, (0, 0) for a <= 0 or NaN, else
   // (floor(a·N), a·N mod 1). Requires at least one curve.
@@ -99,9 +120,13 @@ class Spline {
   void extract(CurvePos from, CurvePos to, PathD& out) const;
 
  private:
+  void carry(const PathD& path);
   std::vector<Curve> curves_;
   std::vector<Subpath> subpaths_;
   std::array<double, 2> first_{}, last_{};
+  std::uint8_t carries_ = 0;
+  int each_ = 0;
+  std::vector<double> numbers_;  // 4 * each_ a curve
 };
 
 // The arc length of each curve of a spline as a running sum: N + 1 entries from 0.
@@ -128,6 +153,14 @@ CurvePos at_length_in(const Spline& spline, std::span<const double> cumulative, 
 // 1), by its portion matrix for degrees 1 to 3; a == 1 gives the end point repeated, b == 0 the
 // start point.
 Curve partial(const Curve& c, double a, double b);
+// The same for whatever stands at a curve's `degree` + 1 control points, `each` numbers at every one,
+// x and y being two such: the one function that cuts a curve with what it carries. `out` as `in`,
+// and not the same memory.
+void partial(const double* in, int degree, int each, double a, double b, double* out);
+
+// The path with its distances along (Number::Along) at every point: 0 at each subpath's start, and
+// between a curve's ends such that they grow at its ends as fast as the curve does.
+PathD with_distances(PathD path);
 
 // The point and the derivative of a curve at t.
 std::array<double, 2> curve_point(const Curve& c, double t);
