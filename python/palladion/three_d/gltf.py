@@ -439,7 +439,7 @@ class _File:
             flat = upright(normals).reshape(-1)
         else:
             flat = np.zeros(0)  # a normal a facet, as glTF has it
-        return upright(points).reshape(-1), faces.reshape(-1), flat
+        return upright(points).reshape(-1), faces.astype(np.uint32).reshape(-1), flat
 
     def _morphed(self, p, points, normals, weights, at: str, called: str) -> tuple:
         """The shape at the weights the file is saved with."""
