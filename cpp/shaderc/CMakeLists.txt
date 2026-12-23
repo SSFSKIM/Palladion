@@ -5,7 +5,7 @@
 find_package(flatbuffers CONFIG REQUIRED)
 find_package(slang CONFIG REQUIRED PATHS "${PALLADION_ENV_SLANG_DIR}" NO_DEFAULT_PATH)
 
-pld_library(pld_shaderc_code SOURCES src/spirv.cpp src/run.cpp)
+pld_library(pld_shaderc_code SOURCES src/spirv.cpp src/loops.cpp src/run.cpp)
 target_include_directories(pld_shaderc_code SYSTEM PRIVATE "${PALLADION_ENV_VULKAN_SDK}/include")
 
 set(_schema "${CMAKE_CURRENT_SOURCE_DIR}/schema/shaderc.fbs")

@@ -1609,6 +1609,10 @@ table BakedShader {
   fields:[ShaderField] (id: 3);  // as Params declares them
   reads:uint (id: 4);            // the type's `reads`, where its point has it
   codes:[ShaderCode] (id: 5);    // by kernel, then target, then engine
+  /// The most one pixel or texel can take, each loop going round as often as the source allows: operations on one number,
+  /// in additions, and reads of a texture. What a frame's cost is planned with; no pixel depends on it.
+  operations:ulong (id: 6);
+  texture_reads:ulong (id: 7);
 }
 
 /// What compiled the package's shaders. `module` and `compiler` are in every frame key of a frame that a shader draws, as

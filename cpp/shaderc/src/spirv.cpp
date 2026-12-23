@@ -6,6 +6,8 @@
 #include <set>
 #include <utility>
 
+#include "pointers.h"
+
 #define SPV_ENABLE_UTILITY_CODE
 #include <spirv/unified1/spirv.hpp>
 #include <spirv/unified1/GLSL.std.450.h>
@@ -202,15 +204,10 @@ class Scan {
     }
     return faults_;
   }
+  std::vector<std::set<Pointer>> pointers() && { return std::move(pointers_); }
 
  private:
   using Set = std::vector<std::uint8_t>;
-  struct Pointer {
-    std::uint32_t variable = 0;
-    std::uint32_t leaf = 0;
-    auto operator<=>(const Pointer&) const = default;
-  };
-
   void author_line(const Instruction& i) {
     if (i.op == spv::OpFunction) at_ = {};
     if (i.file && !g_.is_engines(m_.strings[i.file]))
@@ -526,6 +523,12 @@ class Scan {
 }  // namespace
 
 std::vector<Fault> scan(const Module& m, const Given& given) { return Scan(m, given).run(); }
+
+std::vector<std::set<Pointer>> pointers(const Module& m, const Given& given) {
+  Scan s(m, given);
+  s.run();
+  return std::move(s).pointers();
+}
 
 std::vector<std::uint32_t> shipped(const Module& m) {
   using namespace spv;

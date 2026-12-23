@@ -68,7 +68,7 @@ class Shader {
     Fault why;
     module_ = parse(words, why);
     if (!module_) return;
-    given_ = {block_.handles_from(), block_.leaves(), {}};
+    given_ = {block_.handles_from(), block_.leaves(), {}, {}};
     for (const EngineModule& m : modules()) given_.engine_files.emplace_back(m.path);
     runner_ = std::make_unique<Runner>(*module_, given_);
     // Its resources, by its handles, then the frame.

@@ -3076,6 +3076,7 @@ class Shader(object):
     def Init(self, buf, pos):
         self._tab = flatbuffers.table.Table(buf, pos)
 
+    # On the wire an effect may be a FrameEffect though its type is an IFrameFilter: the build reads the type.
     # Shader
     def Point(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
@@ -9502,8 +9503,24 @@ class BakedShader(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
         return o == 0
 
+    # The most one pixel or texel can take, each loop going round as often as the source allows: operations on one number,
+    # in additions, and reads of a texture. What a frame's cost is planned with; no pixel depends on it.
+    # BakedShader
+    def Operations(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint64Flags, o + self._tab.Pos)
+        return 0
+
+    # BakedShader
+    def TextureReads(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint64Flags, o + self._tab.Pos)
+        return 0
+
 def BakedShaderStart(builder):
-    builder.StartObject(6)
+    builder.StartObject(8)
 
 def BakedShaderAddSource(builder, source):
     builder.PrependStructSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(source), 0)
@@ -9528,6 +9545,12 @@ def BakedShaderAddCodes(builder, codes):
 
 def BakedShaderStartCodesVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
+
+def BakedShaderAddOperations(builder, operations):
+    builder.PrependUint64Slot(6, operations, 0)
+
+def BakedShaderAddTextureReads(builder, textureReads):
+    builder.PrependUint64Slot(7, textureReads, 0)
 
 def BakedShaderEnd(builder):
     return builder.EndObject()
