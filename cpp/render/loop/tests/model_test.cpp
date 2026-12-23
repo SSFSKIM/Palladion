@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <deque>
 #include <map>
 #include <set>
 #include <string>
@@ -5026,6 +5027,45 @@ TEST(Resident, FailedRangeStays) { expectRed(copyFails(Settlement::Final, true),
 TEST(Resident, JudgeBeforeEvicting) {
   expectRed(refusedBesideIdle("load"), Mutation::JudgeBeforeEvicting, "return: ");
   expectRed(refusedBesideIdle("frame"), Mutation::JudgeBeforeEvicting, "return: ");
+}
+
+// How a set is shared out among Loads: a task ends at the bytes or the time its ranges' writes take, whichever comes
+// first, and a range that is longer alone goes alone.
+TEST(Resident, TasksEndAtBytesOrTime) {
+  using Tasks = std::vector<std::vector<RangeId>>;
+  const auto tasksOf = [](std::vector<RangeNeed> needs, std::uint64_t loadBytes, std::uint64_t loadNs) {
+    Config c;
+    c.frameLimit = c.residentLimit = 1000;
+    c.loadBytes = loadBytes, c.loadNs = loadNs;
+    Core core(c);
+    Tasks tasks;
+    std::deque<Event> events(1);
+    events[0].kind = Event::Kind::AddJob;
+    events[0].spec.id = 1;
+    events[0].spec.window = 1;
+    events[0].spec.streams.push_back(StreamSpec{1, 0});
+    while (!events.empty()) {
+      std::vector<Effect> out;
+      core.step(events.front(), out);
+      events.pop_front();
+      for (const Effect& x : out) {
+        if (x.kind == Effect::Kind::Load) tasks.push_back(x.ranges);
+        if (x.kind != Effect::Kind::Describe) continue;
+        Event& d = events.emplace_back();
+        d.kind = Event::Kind::Described;
+        d.stream = x.stream, d.pos = x.pos, d.job = x.job;
+        d.set = std::make_shared<RangeSet>(RangeSet{1, needs, ""});
+      }
+    }
+    return tasks;
+  };
+  const auto need = [](RangeId id, std::uint64_t bytes, std::uint64_t ns) { return RangeNeed{id, bytes, false, 0, ns}; };
+  const std::vector<RangeNeed> mixed = {need(1, 4, 0), need(2, 4, 10), need(3, 4, 10), need(4, 1, 30),
+                                        need(5, 1, 0), need(6, 9, 0),  need(7, 1, 0)};
+  EXPECT_EQ(tasksOf(mixed, 8, 20), (Tasks{{1, 2}, {3}, {4}, {5}, {6}, {7}}));
+  EXPECT_EQ(tasksOf(mixed, 0, 20), (Tasks{{1, 2, 3}, {4}, {5, 6, 7}}));
+  EXPECT_EQ(tasksOf(mixed, 8, 0), (Tasks{{1, 2}, {3, 4, 5}, {6}, {7}}));
+  EXPECT_EQ(tasksOf(mixed, 0, 0), (Tasks{{1, 2, 3, 4, 5, 6, 7}}));
 }
 
 // What the core holds of its past: a claim leaves with its last name, its key's next generation is a new one, and a

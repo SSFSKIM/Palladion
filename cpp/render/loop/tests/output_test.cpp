@@ -788,7 +788,7 @@ class Source final : public JobSource {
   std::shared_ptr<const Described> describe(std::uint32_t, std::uint32_t pos) override {
     while (open_ && pos >= from_ && !*open_) std::this_thread::sleep_for(50us);
     auto d = std::make_shared<Described>();
-    d->context = test::frame_context(pos);
+    d->contexts = {test::frame_context(pos)};
     d->graph = g_;
     d->canonical = c_;
     d->plan = p_;

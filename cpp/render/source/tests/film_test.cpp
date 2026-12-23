@@ -2,12 +2,17 @@
 // of it, and a film of many shots holds a few of them.
 #include <gtest/gtest.h>
 
+#include <stdlib.h>
+
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <future>
 #include <map>
 #include <mutex>
 #include <numeric>
+#include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -15,29 +20,49 @@
 
 #include "palladion/gpu/trace.h"
 #include "palladion/graph/key.h"
+#include "palladion/media/loop_sinks.h"
 #include "palladion/render/exprnodes/package.h"
+#include "palladion/render/loop/mix.h"
 #include "palladion/render/source/film.h"
 #include "palladion/render/source/setup.h"
 #include "palladion/scene/description.h"
 #include "scene_build.h"
+#include "works.h"
 
 namespace palladion::render::source::test {
 namespace {
 
 using Scene = std::shared_ptr<const scene::OpenedScene>;
 
-// A triangle that goes `far` over `moves` frames, and rests for `rests`.
-Scene shot_scene(double far, int moves, int rests) {
+// A triangle that goes `far` over `moves` frames, and rests for `rests`; beside another one of `beside`'s size.
+Scene shot_scene(double far, int moves, int rests, float beside = 0) {
   using eval::test::constant;
   eval::test::Package p;
   const auto span = p.frames(moves);
   p.t().root = p.seq({span, p.frames(rests)});
   p.camera();
   p.tween(p.mesh(0), schema::PropertyId::Translation, span, constant({0, 0, 0}), constant({far, 0, 0}));
+  if (beside) p.mesh(0), p.resources.back() = eval::test::mesh_data({0, 0, 0, beside, 0, 0, 0, beside, 0}, {0, 1, 2});
   auto package = eval::test::build(p);
   if (!package) return nullptr;
   ir::Diagnostics diag;
   auto opened = scene::OpenedScene::open(std::move(package->file), diag);
+  EXPECT_TRUE(opened) << eval::test::messages(diag);
+  return opened;
+}
+
+// A square that does the same, and nothing in 3D: a trace device draws no view that the loop would take for one.
+Scene flat_shot(int moves, int rests) {
+  using eval::test::constant;
+  eval::test::Package p;
+  const auto span = p.frames(moves);
+  p.t().root = p.seq({span, p.frames(rests)});
+  const auto square = p.path(0, eval::test::unit_square());
+  p.base(square, schema::PropertyId::StrokeWidth, constant({.1}));
+  p.tween(square, schema::PropertyId::Translation, span, constant({0, 0, 0}), constant({3, 0, 0}));
+  auto package = eval::test::build(p);
+  ir::Diagnostics diag;
+  auto opened = package ? scene::OpenedScene::open(std::move(package->file), diag) : nullptr;
   EXPECT_TRUE(opened) << eval::test::messages(diag);
   return opened;
 }
@@ -74,6 +99,47 @@ class FilmTest : public ::testing::Test {
                                            ViewBounds::Whole, Positions::Runs, s.keys);
   }
 
+  // What a film with passages is drawn with, small.
+  FilmSource::With mixing() const {
+    FilmSource::With w = with;
+    w.registry = add_mix(*with.registry);
+    schema::PresetT p = graph::builtin_preset("preview", *w.registry).value();
+    p.settings->output_width = 64, p.settings->output_height = 36;
+    w.preset = std::make_shared<const graph::ResolvedPreset>(
+        graph::resolve_preset(p, *w.registry, cls, gpu::trace::factsFor(cls)).value());
+    return w;
+  }
+
+  // The works drawn of a film that is one passage over `shots`, all of whose frames come out.
+  std::map<std::string, std::uint32_t> run(const std::vector<Shot>& shots, const Passage& p) const {
+    Works works;
+    loop::EngineOptions options;
+    works.hook(options);
+    const auto gpu = gpu::trace::TraceDevice::running(cls);
+    loop::Engine drawing(*gpu, options);
+    FilmSource::With w = mixing();
+    w.store = drawing.residents();
+    const auto film = std::make_shared<FilmSource>(shots, w, std::vector{p});
+    loop::EngineJob job;
+    job.registry = w.registry, job.preset = w.preset, job.source = film;
+    std::string why;
+    job.pipelines = graph::Pipelines::warm(*w.registry, *gpu, nullptr, &why);
+    EXPECT_TRUE(job.pipelines) << why;
+    std::uint32_t frames = 0;
+    media::LoopRawSinkOptions raw;
+    raw.format.width = 64, raw.format.height = 36;
+    raw.deliver = [&](std::uint32_t, auto) { return ++frames, true; };
+    job.sinks.push_back(media::createLoopRawSink(raw, &why));
+    EXPECT_TRUE(job.sinks.front()) << why;
+    job.spec.id = 1;
+    job.spec.streams.push_back({film->positions(), 0});
+    drawing.add(std::move(job));
+    EXPECT_TRUE(drawing.settle(std::chrono::seconds(60)));
+    EXPECT_EQ(drawing.failure(1), loop::Failure::None) << drawing.failureText(1);
+    EXPECT_EQ(frames, p.frames.size());
+    return works.drawn();
+  }
+
   static constexpr auto cls = gpu::DeviceClass::VulkanCore;
   std::unique_ptr<gpu::Device> device;
   std::unique_ptr<loop::Engine> engine;
@@ -96,7 +162,7 @@ TEST_F(FilmTest, EachFrameIsItsPackagesOwn) {
       EXPECT_EQ(film.frames(0, at), own->frames(0, p));
       EXPECT_EQ(got->frameKey, expected->frameKey);
       EXPECT_EQ(graph::frame_key(*got->graph), graph::frame_key(*expected->graph));
-      EXPECT_EQ(got->context->description->digest, expected->context->description->digest);
+      EXPECT_EQ(got->contexts[0]->description->digest, expected->contexts[0]->description->digest);
       EXPECT_EQ(got->name, s.name + ", " + expected->name);
       EXPECT_EQ(shots[film.shot_at(at)].name, s.name);
     }
@@ -172,6 +238,244 @@ TEST_F(FilmTest, AShotThatCannotBeOpenedSaysSo) {
   none = shot("none", scene, 0, 10);
   none.keys.pop_back();
   EXPECT_THROW(FilmSource({none}, with), std::invalid_argument);
+}
+
+// Up from a colour, one shot, through another colour, the next, and a colour alone: each mix over the shot's own picture,
+// in its place, and every other frame what it is in a film that has no passage.
+TEST_F(FilmTest, AFadeIsTheShotsOwnPictureUnderAMix) {
+  const Scene one = shot_scene(3, 5, 5), two = shot_scene(1, 8, 2);
+  ASSERT_TRUE(one && two);
+  with = mixing();
+  const std::vector<Shot> shots{shot("a", one, 2, 8), shot("b", two, 2, 10)};
+  const std::array<float, 3> black{}, blue{0, 0, 1};
+  std::vector<Passage> passages(3);
+  for (std::uint32_t k = 0; k < 2; ++k) passages[0].frames.push_back({std::nullopt, Mix::Frame{0, k}, black, k + 1, 3});
+  passages[1].before = 1;
+  for (std::uint32_t k = 0; k < 2; ++k) passages[1].frames.push_back({Mix::Frame{0, 8 + k}, std::nullopt, blue, k + 1, 3});
+  passages[1].frames.push_back({Mix::Frame{0, 9}, std::nullopt, blue, 3, 3});  // the colour alone
+  for (std::uint32_t k = 0; k < 2; ++k) passages[1].frames.push_back({std::nullopt, Mix::Frame{1, k}, blue, k + 1, 3});
+  passages[2] = {2, {{std::nullopt, std::nullopt, black, 1, 2}}};
+  FilmSource film(shots, with, passages), cut(shots, with);
+  const auto own = [&](const Scene& scene, std::int64_t frame) {
+    return PackageSource(std::make_shared<SceneWorkers>(scene), {frame}, with.registry, with.preset, with.store, with.roots).describe(0, 0);
+  };
+  std::uint32_t at = 0, plain = 0;
+  std::set<std::uint64_t> keys;
+  const auto mixes = [&](const Passage& p) {
+    for (const Mix& m : p.frames) {
+      SCOPED_TRACE("position " + std::to_string(at));
+      const auto got = film.describe(0, at);
+      ASSERT_EQ(got->refusal, "");
+      EXPECT_EQ(film.frames(0, at), 1u);
+      const graph::Node& mix = got->graph->picture();
+      ASSERT_EQ(mix.kind->id, loop::kMix);
+      EXPECT_TRUE(keys.insert(got->frameKey).second) << "another weight, frame, side or colour is another key";
+      const std::optional<Mix::Frame> shown = m.weight == m.of ? std::nullopt : m.first ? m.first : m.second;
+      if (!shown) {
+        EXPECT_TRUE(got->contexts.empty());
+        EXPECT_FALSE(got->residents);
+        EXPECT_EQ(got->graph->nodes().size(), 2u);
+      } else {
+        const auto alone = own(shown->shot ? two : one, shown->frame);
+        const graph::Input& read = mix.inputs[m.first ? 0 : 1][0];
+        ASSERT_EQ(read.from, graph::Input::From::Node);
+        EXPECT_EQ(mix.inputs[m.first ? 1 : 0][0].from, graph::Input::From::Absent);
+        EXPECT_EQ(got->graph->nodes()[read.node.index].hash, alone->graph->picture().hash);
+        EXPECT_EQ(got->graph->nodes().size(), alone->graph->nodes().size() + 1);
+        EXPECT_EQ(got->contexts[0]->description->digest, alone->contexts[0]->description->digest);
+        EXPECT_EQ(got->residents, alone->residents);
+        EXPECT_EQ(film.shot_at(at), shown->shot);
+        EXPECT_TRUE(got->name.starts_with(shown->shot ? "shot b, scene frame " : "shot a, scene frame ")) << got->name;
+      }
+      ++at;
+    }
+  };
+  const auto frames = [&](std::uint32_t n) {
+    for (; n--; ++at, ++plain) {
+      const auto got = film.describe(0, at), expected = cut.describe(0, plain);
+      ASSERT_EQ(got->refusal, "");
+      EXPECT_EQ(got->frameKey, expected->frameKey);
+      EXPECT_EQ(got->canonical->shape, expected->canonical->shape);
+      EXPECT_EQ(got->plan->print(), expected->plan->print());
+      EXPECT_EQ(film.frames(0, at), cut.frames(0, plain));
+      EXPECT_EQ(film.shot_at(at), cut.shot_at(plain));
+    }
+  };
+  mixes(passages[0]);
+  frames(alone(shots[0])->positions());
+  mixes(passages[1]);
+  frames(alone(shots[1])->positions());
+  EXPECT_EQ(film.shot_at(at), 1u);
+  mixes(passages[2]);
+  EXPECT_EQ(at, film.positions());
+  EXPECT_EQ(plain, cut.positions());
+}
+
+// Each shot's own picture, in a context of its own, and what both read loaded as one: two triangles of three are the same.
+TEST_F(FilmTest, ADissolveIsTwoShotsPicturesUnderAMix) {
+  const Scene one = shot_scene(3, 5, 5, 2), two = shot_scene(1, 8, 2, 3);
+  ASSERT_TRUE(one && two);
+  with = mixing();
+  const std::vector<Shot> shots{shot("a", one, 0, 6), shot("b", two, 4, 10)};
+  const Passage p{1, {{Mix::Frame{0, 6}, Mix::Frame{1, 2}, {}, 1, 3}, {Mix::Frame{0, 7}, Mix::Frame{1, 3}, {}, 2, 3}}};
+  FilmSource film(shots, with, {p});
+  const std::uint32_t first = alone(shots[0])->positions();
+  std::shared_ptr<const loop::ResidentSet> read;
+  for (std::uint32_t k = 0; k < 2; ++k) {
+    const auto got = film.describe(0, first + k);
+    ASSERT_EQ(got->refusal, "");
+    EXPECT_EQ(film.frames(0, first + k), 1u);
+    EXPECT_EQ(got->name, "shot a, scene frame " + std::to_string(6 + k) + " and shot b, scene frame " + std::to_string(2 + k));
+    const graph::Node& mix = got->graph->picture();
+    ASSERT_EQ(mix.kind->id, loop::kMix);
+    ASSERT_EQ(got->contexts.size(), 2u);
+    for (const std::uint32_t side : {0u, 1u}) {
+      const auto own = PackageSource(std::make_shared<SceneWorkers>(side ? two : one), {(side ? 2 : 6) + k}, with.registry, with.preset,
+                                     with.store, with.roots).describe(0, 0);
+      const graph::Node& shown = got->graph->nodes()[mix.inputs[side][0].node.index];
+      EXPECT_EQ(shown.hash, own->graph->picture().hash);
+      EXPECT_EQ(shown.context, side);
+      EXPECT_EQ(got->contexts[side]->description->digest, own->contexts[0]->description->digest);
+      EXPECT_EQ(own->residents->size(), 2u);
+    }
+    ASSERT_TRUE(got->residents);
+    EXPECT_EQ(got->residents->size(), 3u);
+    if (read) EXPECT_EQ(got->residents, read) << "one set for every frame of the dissolve";
+    read = got->residents;
+  }
+}
+
+// Where the shutter is for frames with something in 3D alone (Blur::only_3d): a passage of flat shots is drawn as they are,
+// and a flat picture beside one in 3D is described at the frame's start still, and drawn by the one preset they share.
+TEST_F(FilmTest, AFlatPictureTakesTheShutterOfTheOneBesideIt) {
+  FilmSource::With w = mixing();
+  const auto under = [&](std::uint32_t steps) {
+    schema::PresetT p = graph::builtin_preset("preview", *w.registry).value();
+    p.settings->output_width = 64, p.settings->output_height = 36, p.settings->shutter_steps = steps;
+    return std::make_shared<const graph::ResolvedPreset>(graph::resolve_preset(p, *w.registry, cls, gpu::trace::factsFor(cls)).value());
+  };
+  w.preset = under(8), w.flat = under(1);
+  const Shot flat = shot("flat", flat_shot(13, 14), 0, 0), solid = shot("solid", shot_scene(3, 13, 14), 0, 0);
+  const auto mix = [](std::uint32_t a, std::optional<std::uint32_t> b) {
+    return Mix{Mix::Frame{a, 5}, b ? std::optional(Mix::Frame{*b, 6}) : std::nullopt, {}, 1, 3};
+  };
+  FilmSource film({flat, solid}, w, {{2, {mix(0, {}), mix(0, 0), mix(0, 1), mix(1, 0), mix(1, {})}}});
+  for (std::uint32_t pos = 0; pos < 5; ++pos) {
+    SCOPED_TRACE(pos);
+    const auto d = film.describe(0, pos);
+    ASSERT_TRUE(d->refusal.empty()) << d->refusal;
+    EXPECT_EQ(d->preset, pos < 2 ? w.flat : nullptr);
+    const std::uint32_t steps = pos < 2 ? 1 : 8;
+    EXPECT_EQ(d->plan->context.shutter_steps, steps);
+    for (const auto& c : d->contexts) {
+      EXPECT_EQ(c->settings.shutter_steps, steps);
+      EXPECT_EQ(c->steps(), steps);
+      if (!has_3d(*c->description)) EXPECT_EQ(c->description->overlay.size(), 1u);
+      else EXPECT_EQ(scene::scene3_steps(*c->description), 8u);
+    }
+  }
+}
+
+// Of a mix that is all its second picture, nothing is mixed: the frame is the shot's own.
+TEST_F(FilmTest, AMixOfOnePictureAloneIsThatPicture) {
+  const Scene one = shot_scene(3, 5, 5), two = shot_scene(1, 8, 2);
+  ASSERT_TRUE(one && two);
+  with = mixing();
+  const std::vector<Shot> shots{shot("a", one, 0, 2), shot("b", two, 4, 5)};
+  FilmSource film(shots, with, {{1, {{Mix::Frame{0, 3}, Mix::Frame{1, 4}, {}, 2, 2}}}});
+  const auto whole = film.describe(0, 2), own = film.describe(0, 3);
+  ASSERT_EQ(whole->refusal, "");
+  EXPECT_EQ(whole->frameKey, own->frameKey);
+  EXPECT_EQ(whole->canonical->shape, own->canonical->shape);
+  EXPECT_EQ(whole->contexts.size(), 1u);
+}
+
+// A job of a passage alone: the shot has no frame of its own here, and is let go of after the last mix.
+TEST_F(FilmTest, AShotMayBeThereForAPassageAlone) {
+  const Scene scene = shot_scene(2, 6, 4);
+  ASSERT_TRUE(scene);
+  std::weak_ptr<SceneWorkers> alive;
+  int opened = 0;
+  Shot s = shot("a", scene, 0, 0);
+  s.open = [&] {
+    const auto w = std::make_shared<SceneWorkers>(scene);
+    alive = w, ++opened;
+    return w;
+  };
+  const Passage p{1, {{Mix::Frame{0, 4}, std::nullopt, {}, 1, 3}, {Mix::Frame{0, 5}, std::nullopt, {}, 2, 3}}};
+  FilmSource film({s}, mixing(), {p});
+  ASSERT_EQ(film.positions(), 2u);
+  {
+    const auto held = film.describe(0, 1);
+    EXPECT_EQ(held->refusal, "");
+    EXPECT_FALSE(alive.expired());
+  }
+  EXPECT_EQ(film.describe(0, 0)->refusal, "");
+  EXPECT_TRUE(alive.expired());
+  EXPECT_EQ(opened, 1);
+}
+
+TEST_F(FilmTest, RefusesAPassageItCannotShow) {
+  const Scene scene = shot_scene(2, 6, 4);
+  ASSERT_TRUE(scene);
+  const std::vector<Shot> shots{shot("a", scene, 0, 9), shot("b", scene, 1, 10)};
+  const auto refused = [&](const FilmSource::With& w, const std::vector<Passage>& p) -> std::string {
+    try {
+      FilmSource film(shots, w, p);
+    } catch (const std::invalid_argument& e) {
+      return e.what();
+    }
+    return "not refused";
+  };
+  const Mix::Frame last{0, 9};
+  const Mix fade{last, std::nullopt, {}, 1, 2};
+  const FilmSource::With w = mixing();
+  EXPECT_EQ(refused(w, {{1, {fade}}}), "not refused");
+  EXPECT_TRUE(refused(with, {{1, {fade}}}).contains("add_mix"));
+  EXPECT_EQ(refused(w, {{1, {{last, Mix::Frame{1, 0}, {}, 1, 2}}}}), "not refused");
+  EXPECT_TRUE(refused(w, {{1, {{last, Mix::Frame{2, 0}, {}, 1, 2}}}}).contains("shot 2"));
+  EXPECT_TRUE(refused(w, {{1, {{Mix::Frame{2, 9}, std::nullopt, {}, 1, 2}}}}).contains("shot 2"));
+  EXPECT_TRUE(refused(w, {{1, {{last, std::nullopt, {}, 0, 2}}}}).contains("weighs"));
+  EXPECT_TRUE(refused(w, {{1, {{last, std::nullopt, {}, 3, 2}}}}).contains("weighs"));
+  EXPECT_TRUE(refused(w, {{3, {fade}}}).contains("order"));
+  EXPECT_TRUE(refused(w, {{1, {fade}}, {0, {fade}}}).contains("order"));
+  // A frame past its scene's end is its package's to refuse, by the shot's name.
+  FilmSource past(shots, w, {{2, {{Mix::Frame{0, 10}, std::nullopt, {}, 1, 2}}}});
+  EXPECT_TRUE(past.describe(0, past.positions() - 1)->refusal.starts_with("shot a: scene frame 10: "));
+}
+
+// Through the loop: a fade's frames share the picture of a shot that stands still, and one that moves is drawn for each.
+// The first frame may be made before the second is described, and then keeps its picture to itself (Engine::keeps).
+TEST_F(FilmTest, AFadesFramesShareAStillShotsPicture) {
+  ::unsetenv("PALLADION_LOAD_CEILING");  // as the loop's tests do (their no_load_guard.h)
+  constexpr std::uint32_t kFrames = 12;
+  const Scene scene = flat_shot(13, 14);
+  ASSERT_TRUE(scene);
+  for (const bool still : {true, false}) {
+    SCOPED_TRACE(still ? "still" : "moving");
+    Passage p;
+    for (std::uint32_t k = 0; k < kFrames; ++k)
+      p.frames.push_back({Mix::Frame{0, still ? 14 + k : k}, std::nullopt, {}, k + 1, kFrames + 1});
+    auto drawn = run({shot("a", scene, 0, 0)}, p);
+    EXPECT_EQ(drawn[loop::kMixImplementation], kFrames);
+    std::erase_if(drawn, [](const auto& w) { return w.first == loop::kMixImplementation || w.first.starts_with("loop.out."); });
+    EXPECT_GE(drawn.size(), 2u) << "the composite and what draws the overlay";
+    for (const auto& [name, times] : drawn) EXPECT_TRUE(still ? times <= 2 : times == kFrames) << name << ' ' << times;
+  }
+}
+
+// Through the loop: a still shot's picture is made for no frame of a dissolve but the first, beside one that moves.
+TEST_F(FilmTest, ADissolveDrawsAStillShotOnce) {
+  ::unsetenv("PALLADION_LOAD_CEILING");
+  constexpr std::uint32_t kFrames = 12;
+  const Scene scene = flat_shot(13, 14);
+  ASSERT_TRUE(scene);
+  Passage p;
+  for (std::uint32_t k = 0; k < kFrames; ++k) p.frames.push_back({Mix::Frame{0, 14 + k}, Mix::Frame{1, k}, {}, k + 1, kFrames + 1});
+  auto drawn = run({shot("a", scene, 0, 0), shot("b", scene, 0, 0)}, p);
+  EXPECT_EQ(drawn[loop::kMixImplementation], kFrames);
+  EXPECT_GE(drawn["motion.composite"], kFrames + 1);
+  EXPECT_LE(drawn["motion.composite"], kFrames + 2);
 }
 
 // One job has one registry, so it takes the kernels of all its shots' surfaces, each once.

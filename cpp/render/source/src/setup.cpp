@@ -14,6 +14,7 @@
 #include "palladion/render/coverage2d/node.h"
 #include "palladion/render/exprnodes/node.h"
 #include "palladion/render/loop/fused_outputs.h"
+#include "palladion/render/loop/mix.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/node.h"
 #include "palladion/render/view3d/lit.h"
@@ -86,6 +87,12 @@ std::shared_ptr<const graph::RegistrySnapshot> add_kernels(const graph::Registry
 std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::RegistrySnapshot& base) {
   graph::Registry r(base);
   view3d::register_shutter(r);
+  return r.freeze();
+}
+
+std::shared_ptr<const graph::RegistrySnapshot> add_mix(const graph::RegistrySnapshot& base) {
+  graph::Registry r(base);
+  loop::register_mix(r);
   return r.freeze();
 }
 

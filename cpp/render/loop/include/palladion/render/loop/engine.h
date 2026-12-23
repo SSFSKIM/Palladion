@@ -93,7 +93,8 @@ namespace palladion::render::loop {
 
 // What the demand pass makes of one position: its graph, plan and context.
 struct Described {
-  std::shared_ptr<const regions::FrameContext> context;
+  // The data of the graph's contexts (graph.h), the frame's own first, each with its own settings. None: no node reads any.
+  std::vector<std::shared_ptr<const regions::FrameContext>> contexts;
   std::shared_ptr<const graph::Graph> graph;
   std::shared_ptr<const graph::Canonical> canonical;
   std::shared_ptr<const graph::Plan> plan;
@@ -459,7 +460,8 @@ class Engine {
   Key keyOf(const ir::Hash& h);
   // Under eM_: whether the attempt keeps a product that is neither stored nor being made. `fits`: publishing it leaves
   // what the frame pins within the derived budget. A lone picture publishes: an author's next edit may change what is drawn
-  // over it alone. A frame of several does so where another wants the product, or asked for it before.
+  // over it alone. A frame of several does so where another wants the product, or asked for it before; but not where the
+  // product lies under one that it publishes and is wanted under that one alone, since who finds that reads nothing below.
   bool keeps(const AttRt& a, Key key, const graph::ProductRequest& r, bool fits);
   void dropWants(JobRt& j, const Where& at);  // under eM_
   void trimKept();                            // under eM_
@@ -516,7 +518,11 @@ class Engine {
   std::map<std::pair<Key, std::uint64_t>, Stored> products_;
   std::uint64_t useClock_ = 0;
   std::size_t claimsLooked_ = 0;
-  std::multimap<Key, Where> wants_;  // the products each described position not yet committed can ask for
+  struct Want {
+    Where at;
+    Key over = 0;  // the nearest product that every reader of this one there is under; 0: none
+  };
+  std::multimap<Key, Want> wants_;  // the products each described position not yet committed can ask for
   // Products kept of late and who kept them, oldest first: as many as this, or twice what the described positions can ask
   // for, whichever is more, so a product held across frames is found again when its next position asks. Not as long as a
   // shot: a second render of it would then publish every view.

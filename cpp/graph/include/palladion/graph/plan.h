@@ -13,10 +13,10 @@
 //     is outside the preset key and changes the plan) and the registry's content hash (which an opened package's fused
 //     forms extend).
 // L3. Materialisation is fixed by the plan and the resolver's answers. A product is stored Shared (the resolver is
-//     asked for it at instantiation) when its kind is `shared`, when a port with an offset reaches it, or when its place
-//     is read at an offset; otherwise Local. A Shared product is materialised when the answer is to read it or to
-//     produce and publish it; where the answer is to produce and keep it, it is elided when a match the instance takes
-//     covers it, and is otherwise a frame-local slot of the host's recording. A Local product is elided exactly when a
+//     asked for it at instantiation) when its kind is `shared`, when a port with an offset reaches it, when its place
+//     is read at an offset, or when a port that reads whole pictures reads it (PortDecl::other_contexts); otherwise
+//     Local. A Shared product is materialised when the answer is to read it or to produce and publish it; where the
+//     answer is to produce and keep it, it is elided when a match the instance takes covers it, and is otherwise a frame-local slot of the host's recording. A Local product is elided exactly when a
 //     match the instance takes covers it. A demand for ids changes none of this, but for a fused form that says it is
 //     without ids (FusedForm::without_ids), which such a frame does not take; the chain gives the same bytes. A node's
 //     ids are made in the host frame's own recording, by the production that writes its main product there, or else by
@@ -24,8 +24,8 @@
 //
 // Fusion. The plan holds every match of a fused form where these, the shape's conditions, hold: every product it
 // elides has one read in the graph (through any port), is no root, is reached through no port with an offset (the
-// condition "is read by no other frame" in graph terms), and has a form with a rounding function; tuning `unfused` is
-// off; no module contracts but one that the chain runs too (FusedForm, checked by the registry); the resolved group of
+// condition "is read by no other frame" in graph terms) nor one that reads whole pictures, and has a form with a
+// rounding function; tuning `unfused` is off; no module contracts but one that the chain runs too (FusedForm, checked by the registry); the resolved group of
 // each link's kind is the one the fused form replaces; every input port a link needs absent has no product
 // (ChainLink::absent); and no link's ids are demanded where the form is without them (FusedForm::without_ids). A match
 // whose fragment names no use of a present input from outside its chain is a refusal of the lowering, by name: the form
@@ -87,6 +87,7 @@ struct ShapeNode {
   bool ids = false;          // its ids port is demanded (an ids root on it, or on a node that reads its ids through
                              // an element whose ids that node's kind declares it reads: PortDecl::ids_reads)
   std::int32_t frame = 0;    // the frame whose values it holds, from the host's (never the absolute frame)
+  std::uint32_t context = 0;  // and the context they are of (graph.h)
   bool offset_read = false;  // a port with an offset reaches it: another frame wants it, and it is never elided
   bool place_read = false;   // its place is read at an offset, so other frames' graphs likely read it too
   bool operator==(const ShapeNode&) const = default;
@@ -127,6 +128,7 @@ struct PlanProduct {
   bool root = false;          // a cache write, an output, or an ids root
   bool offset_read = false;   // a port with an offset reaches it (never elided)
   bool place_read = false;    // its place is read at an offset (other frames' graphs likely read it)
+  bool context_read = false;  // a port that reads whole pictures reaches it (PortDecl::other_contexts; never elided)
   /// A main product a member of its node's group declares recyclable (Fragment::recyclable): printed, so it moves the
   /// plan's hash only where it is declared. Whether it is recycled is the instance's (Unit::recycling).
   bool recyclable = false;
@@ -137,6 +139,7 @@ struct PlanNode {
   NodeShape shape;
   std::vector<std::vector<ShapeInput>> wiring;
   std::int32_t frame = 0;            // the frame whose values it holds, from the host's
+  std::uint32_t context = 0;         // and the context they are of
   std::string group;                 // the identity group the preset resolved for its kind
   std::vector<std::string> members;  // the group's members registered for the class, in registration order
   std::vector<Fragment> fragments;   // per member, without its ids

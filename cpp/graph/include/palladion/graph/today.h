@@ -62,6 +62,9 @@ struct TodayRoots {
   bool lit = false;
 };
 
+/// The roots of `roots` on `picture`: one node for each output asked for, each reading it, and the ids of the picture.
+void add_roots(GraphBuilder& b, NodeRef picture, const TodayRoots& roots);
+
 /// The parameters of a surface's engine.expr_surface node, in the order cpp/render/exprnodes' kind.h declares.
 Params expr_surface_params(const scene::Kernel& k);
 

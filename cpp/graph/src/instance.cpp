@@ -640,6 +640,7 @@ class Build {
       return fail("the instance's warmed pipelines were warmed on another device than the one it is sized for");
     if (ctx_.device && ctx_.device->deviceClass() != P.context.device_class)
       return fail("the instance's device is of another class than its plan's");
+    if (std::string e = check_contexts(); !e.empty()) return fail(e);
     I_.demands = carry_ ? carry_->demands : ctx_.demands;  // a retry's from its carry; a fresh one's as given
     I_.registry = ctx_.registry;
     checked_ = std::ranges::any_of(ctx_.registry->implementations(), [](const auto& x) { return bool(x->exec.fits); });
@@ -721,12 +722,32 @@ class Build {
     return "node " + std::to_string(i) + " (" + ctx_.plan->nodes[i].shape.kind + ")";
   }
 
-  /// The data of the frame a node of offset `offset` belongs to: this frame's, or a neighbour's as N4 describes it.
-  const void* frame_of(std::int32_t offset) {
-    if (offset == 0 || !ctx_.frame_at) return ctx_.frame;
-    auto it = frames_.find(offset);
-    if (it != frames_.end()) return it->second;
-    return frames_.emplace(offset, ctx_.frame_at(offset)).first->second;
+  /// Every context that a node is of has data, and its pictures are of the frame's size.
+  std::string check_contexts() {
+    for (std::uint32_t i = 0; i < ctx_.plan->nodes.size(); ++i) {
+      const PlanNode& n = ctx_.plan->nodes[i];
+      if (!n.context) continue;
+      const std::string of = who(i) + " is of context " + std::to_string(n.context);
+      if (n.context > ctx_.contexts.size() || !ctx_.contexts[n.context - 1].frame)
+        return refuse(Refusal::Kind::Defect, i, of + ", which the instance is given no data of");
+      const InstanceContext::Context& c = ctx_.contexts[n.context - 1];
+      if (n.frame && !c.frame_at)
+        return refuse(Refusal::Kind::Defect, i, of + " and frame " + std::to_string(n.frame) + ", and it gives no neighbour's data");
+      if ((c.width && c.width != width_) || (c.height && c.height != height_))
+        return refuse(Refusal::Kind::Defect, i, of + ", whose pictures are " + std::to_string(c.width) + "x" + std::to_string(c.height) +
+                          " in a frame of " + std::to_string(width_) + "x" + std::to_string(height_) + ": not drawn so far");
+    }
+    return {};
+  }
+
+  /// The data of the frame and the context a node belongs to: this frame's, or a neighbour's as N4 describes it.
+  const void* frame_of(std::uint32_t node) {
+    const PlanNode& n = ctx_.plan->nodes[node];
+    const auto& at = n.context ? ctx_.contexts[n.context - 1].frame_at : ctx_.frame_at;
+    if (n.frame == 0 || !at) return n.context ? ctx_.contexts[n.context - 1].frame : ctx_.frame;
+    const auto [it, fresh] = frames_.try_emplace({n.frame, n.context}, nullptr);
+    if (fresh) it->second = at(n.frame);
+    return it->second;
   }
 
   /// A node's raster: its grid over the preset's output size, every frame's extent, or its explicit extent.
@@ -749,7 +770,7 @@ class Build {
     Work& w = d.w;
     w.nodes.clear();
     for (std::uint32_t v : w.links) w.nodes.push_back(gnode(v));
-    w.frame = frame_of(ctx_.plan->nodes[w.node].frame);
+    w.frame = frame_of(w.node);
     std::tie(w.width, w.height) = raster(w.node);
     d.caps.clear();
     for (const std::string& role : w.fragment->capacities) d.caps.push_back({kind_name, w.implementation, role, ctx_.preset->key});
@@ -1068,7 +1089,7 @@ class Build {
     for (std::uint32_t v : links) nodes.push_back(gnode(v));
     const std::uint32_t node = links.back();
     const auto [w, h] = raster(node);
-    const void* frame = frame_of(ctx_.plan->nodes[node].frame);
+    const void* frame = frame_of(node);
     for (const Fragment* f : {&plain, with_ids}) {
       if (!f) continue;
       const FitContext c{nodes, *f, w, h, frame, bound_ps_, ceiling_ps_, by_rows(x, node)};
@@ -2404,6 +2425,8 @@ class Build {
       else if (pp.reads != 1 || found != 1) why = "it has " + std::to_string(pp.reads) + " readers, not one";
       else if (pp.root) why = "it is a root";
       else if (pp.offset_read || pp.place_read) why = "it is read at an offset, by other frames";
+      else if (pp.context_read) why = "it is read as a whole picture, which its reader's frame says nothing of";
+      else if (P.nodes[std::get<0>(readers.front())].context != P.nodes[pp.node].context) why = "it is of another context than its reader";
       else if (ans.asked && ans.answer != Answer::Keep) why = std::string("it is stored shared (") + name(ans.answer) + ")";
       else if (carried_anywhere(q)) why = "a retry carries it";
       else if (!whole_pieces(q)) why = "it is in parts";
@@ -3877,7 +3900,7 @@ class Build {
   std::optional<Refusal> refusal_;  // the first typed refusal (refuse), which ends the run
   bool timed_ = false, no_reuse_ = false, caps_on_ = true;
   std::uint32_t width_ = 0, height_ = 0;  // the preset's output size: every frame's extent
-  std::map<std::int32_t, const void*> frames_;
+  std::map<std::pair<std::int32_t, std::uint32_t>, const void*> frames_;  // by frame and context
   std::map<std::string_view, const std::vector<std::string>*> runnable_;
   std::vector<Draft> draft_;             // per node: its own work, unsized (where drafted_)
   std::vector<std::uint8_t> drafted_;    // per node: picked, drafted and its products laid out

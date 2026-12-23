@@ -8,7 +8,6 @@
 #include <utility>
 
 #include "palladion/eval/scene.h"
-#include "palladion/graph/key.h"
 #include "palladion/graph/preset.h"
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/node.h"
@@ -16,6 +15,7 @@
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/view.h"
+#include "planned.h"
 
 namespace palladion::render::source {
 
@@ -169,19 +169,13 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
   auto roots = roots_;
   roots.two_views = roots.two_views && !preset_->group(view3d::kShutter).empty() &&
                     view3d::shutter_draws(*description, settings.output_width, settings.output_height);
-  auto built = graph::build_today(*description, *registry_, roots);
-  if (!built.graph) {
-    std::string why = "graph construction failed";
-    for (const auto& error : built.errors) why += "\n" + error.to_string();
+  if (const std::string why = plan_into(*result, graph::build_today(*description, *registry_, roots), *plans_, preset, *registry_);
+      !why.empty())
     return refuse(why);
-  }
-  auto shaped = plans_->get(*built.graph, preset, *registry_);
-  result->fault = !shaped.plan;  // every refusal of the lowering is a defect (graph/plan.h, Lowered)
-  if (!shaped.plan) return refuse("graph lowering failed: " + shaped.error);
 
   regions::ResourceFn resources = resources_of(workers_->scene);
   regions::Producers data;
-  const auto& nodes = built.graph->nodes();
+  const auto& nodes = result->graph->nodes();
   const bool in_3d = std::ranges::any_of(
       nodes, [](const auto& n) { return view3d::reads_view(n.kind->id); });
   const auto light = in_3d ? coverage2d::LightSteps::Cpu : coverage2d::LightSteps::Gpu;
@@ -204,8 +198,8 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
     if (data.view) result->residents = data.view->residents();
     // A held overlay folds with half the general fold's record per pixel. Without bounds a moving view folds whole.
     const auto bounds = data.view && bounds_ == ViewBounds::Swept ? view3d::footprint(data.view) : regions::Footprint{};
-    result->context = std::make_shared<const regions::FrameContext>(description, settings, std::move(resources),
-                                                                   std::move(data), bounds, true);
+    result->contexts = {std::make_shared<const regions::FrameContext>(description, settings, std::move(resources),
+                                                                     std::move(data), bounds, true)};
   } catch (const std::exception& e) {
     // The mesh's loader names the content. Add its package draw(s) to the
     // diagnostic only; never use diagnostic text to decide what to run.
@@ -219,12 +213,6 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
                     !dynamic_cast<const std::runtime_error*>(&e);
     return refuse("frame preparation failed: " + why);
   }
-  result->graph = std::make_shared<const graph::Graph>(std::move(*built.graph));
-  result->canonical = std::move(shaped.canonical);
-  result->plan = std::move(shaped.plan);
-  // The loop's 64-bit record join field, never used for cache identity.
-  const auto key = graph::frame_key(*result->graph);
-  for (unsigned i = 0; i < 8; ++i) result->frameKey |= std::uint64_t(key.bytes[i]) << (8 * i);
   return result;
 }
 
