@@ -97,7 +97,7 @@ float3 sceneRadiance<let NL : int>(DrawRec d, float3 world, float3 nIn, bool fro
     float nv = max(dot(n, v), 1e-4);
     MirrorShares shares = mirrorShares(nv, a);
     float3 once = mirroredOnce(shares, f0), bounces = manyBounces(shares, f0);
-    float3 L = d.emission.rgb + openLight(n.z) * (cDiff * (1.0 - once) + once * bounces);
+    float3 L = d.emission.rgb + openLight(n.z) * (cDiff * (1.0 - once) + mirroredInAll(once, bounces));
     if (NL == kLightsDynamic) {
         for (uint k = 0; k < gScene.step.band.y; ++k) addLight(L, k, n, v, nv, a, f0, cDiff, bounces);
     } else {

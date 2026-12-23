@@ -452,7 +452,7 @@ LampLight rectangleLight(Scattering s, Lobe lobe, float3 middle, float3 x, float
 LampLight evenLight(Scattering s, Lobe lobe, float3 radiance) {
     LampLight o;
     o.diffuse = s.diffuse * (1.0 - lobe.reflected);
-    o.mirrored = lobe.reflected * lobe.bounces;
+    o.mirrored = mirroredInAll(lobe.reflected, lobe.bounces);
     o.light = radiance;
     o.cosine = 1.0;
     return o;
