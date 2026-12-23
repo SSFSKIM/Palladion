@@ -8,9 +8,14 @@
 // takes. A frame that adds no scene has none of this in its graph.
 //
 // Which. Every scene-referred draw that casts (scene::Draw3::casts_shadows), a translucent one too. Ink never does. A
-// hit's instance (Slang: InstanceID) is the draw's index in scene::Scene3::draws, so whatever the kernel needs of the
-// draw, its alpha first (material.base_color[3]), it reads from its own stream by that index: no value of a draw's look
-// is in a structure or in a key here. A translucent draw's triangles are not opaque, and are each offered once a ray.
+// translucent hit's instance (Slang: InstanceID) is the draw's index in scene::Scene3::draws, so whatever the kernel needs
+// of the draw, its alpha first (material.base_color[3]), it reads from its own stream by that index: no value of a draw's
+// look is in a structure or in a key here. A translucent draw's triangles are not opaque, and are each offered once a ray.
+//
+// Opaque meshes that lie under one transform through the whole shutter (what stands in the world as it was made, the parts
+// of one moving thing) are one structure, or a ray would go down into each whose box it crosses: such an instance is the
+// first of its draws, and a hit's geometry says which of them it met (Casters::Part::draw_of).
+//
 // Both sides of every triangle are hit. In-world cards are not here: a card's shape is a curve's coverage, which only a
 // kernel that draws it knows.
 //
@@ -20,7 +25,8 @@
 //
 // Nodes, all of data and all Shared, so that a frame or a worker reads what another built:
 //   kMeshRays     a mesh's structure, by the mesh's hash: compacted where it is published and large enough to be worth
-//                 the frame's one retry that this costs the first time.
+//                 the frame's one retry that this costs the first time. Or that of several, by all of theirs: as built,
+//                 since which meshes stand together can change as things come and go.
 //   kSurfaceRays  a formula surface's structures, one for each step that a moment shows, by its kernel's node.
 //   kSceneRays    the structure over both, by where each caster is, so a camera, a lamp or a colour builds nothing.
 // Every implementation needs the device's rays (gpu::RayFacts): a preset without them is refused by that name.
@@ -69,9 +75,12 @@ static_assert(sizeof(Placed) == 56);
 struct Casters {
   struct Part {  // a node of bottom-level structures
     std::uint32_t draw = 0;       // the first caster that it is the shape of
+    std::vector<std::uint32_t> more{};  // the others whose meshes are in the structure with that one's, in order
+    ir::Hash meshes{};            // the one's hash, or that of all of theirs
     bool mesh = true;             // else a formula surface
     bool opaque = true;
     std::uint32_t structures = 1;  // in its product
+    std::uint32_t draw_of(std::uint32_t geometry) const { return geometry ? more.at(geometry - 1) : draw; }
   };
   struct Structure {
     std::uint32_t part = 0, ordinal = 0;
@@ -110,10 +119,10 @@ struct FrameData final {
             const std::function<Mesh(std::uint32_t draw)>& mesh);
   const std::shared_ptr<const Casters> casters;
   const std::shared_ptr<const loop::ResidentSet> residents;
-  const Mesh& mesh(const ir::Hash&) const;  // of a caster; throws for any other
+  std::span<const Mesh> meshes(const ir::Hash&) const;  // of a part (Casters::Part::meshes); throws for any other
 
  private:
-  std::map<ir::Hash, Mesh> meshes_;
+  std::map<ir::Hash, std::vector<Mesh>> meshes_;
 };
 
 /// The kinds, their forms and their implementations. A formula surface of several steps is built at one and refitted to

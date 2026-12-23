@@ -29,12 +29,12 @@ struct Push {
     uint* own;     // the surfaces that ask for themselves. 8 words first: arguments, count, the most of `rest` that any pixel
                    // names, and from kOwnGiven the room for each of these two; then two words a surface
     uint* rest;    // of a pixel's other surfaces, by Surface::index: the light
-    uint* spare;   // of the same: the light between the two passes of the filter, and the first ray's width; two words each
+    uint* spare;   // of the same: the light between the two passes of the filter, and what `width` is of a first; two words each
     uint4* others;  // Surfaces::rest
     // Handles of textures, as a pass has them: to read alone, or to write.
     uint2 light;    // the lamps' shares
     uint2 between;  // the same between the filter's two passes
-    uint2 width;    // of the edge that the first ray met, by lamp
+    uint2 width;    // of the edge that the first ray met, by lamp; from csOwn on, of one that asked, the lamps it asked
     uint2 seen;     // by 4 x 4: which lamps some first ray reached, and missed
     uint2 edge;     // by 4 x 4: the edges' mean width, metres on the receiver, by lamp
     uint2 pad;
@@ -59,8 +59,8 @@ uint2 blocks() { return (size() + 3u) / 4u; }
 uint2 tilesOf() { return (size() + 7u) / 8u; }
 uint tileList(uint which) { return kTileHead + which * tilesOf().x * tilesOf().y; }
 
-// Three shares in ten bits each. In the upper two, what csOwn leaves: 0 a surface that shares; else it has asked for
-// itself, and 1 shares on along its row, 2 along its column, 3 with nobody.
+// Three shares in ten bits each. In the upper two, what csOwn leaves: 0 a surface that shares; else it has asked some lamps
+// for itself (`width` says which), and of those 1 shares on along its row, 2 along its column, 3 with nobody.
 uint packLight(float3 v, uint along = 0u) {
     const uint3 u = uint3(saturate(v) * 1023.0 + 0.5);
     return u.x | u.y << 10 | u.z << 20 | along << 30;
@@ -397,6 +397,16 @@ void csOwn(uint3 id : SV_DispatchThreadID) {
         light[j] = o.sent > 0.0 ? o.arrived / o.sent : 1.0;
     }
     keepLight(p, s.index, packLight(light, goes));
+    const uint asked = what >> 2 & 7u;
+    if (s.index == kFirstSurface) write(g.width, p, asked);
+    else if (roomFor(s.index)) g.spare[2u * s.index + 1u] = asked;
+}
+// The lamps that a surface goes on to share along this way: where one lamp's edge is narrow and another's is wide, it asks
+// the first for itself, and the other's few rays are nothing without the neighbours'.
+bool3 shares<let down : bool>(int2 p, uint index, uint goes) {
+    if (goes == 0u || goes == (down ? 2u : 1u)) return true;
+    const uint asked = index == kFirstSurface ? read(g.width, p) : roomFor(index) ? g.spare[2u * index + 1u] : 7u;
+    return bool3((asked & 1u) == 0u, (asked & 2u) == 0u, (asked & 4u) == 0u);
 }
 
 void gather<let down : bool>(uint group, uint2 lane) {
@@ -410,7 +420,8 @@ void gather<let down : bool>(uint group, uint2 lane) {
         const uint index = indexIn(x, k);
         const uint kept = down ? keptBetween(p, index) : keptLight(p, index), goes = kept >> 30;
         uint result = kept;
-        if (edge && x.count > 0u && goes != 3u && goes != (down ? 1u : 2u)) {
+        const bool3 shared = edge && x.count > 0u ? shares<down>(p, index, goes) : bool3(false);
+        if (any(shared)) {
             float2 side;
             const Plane m = planeOf(id, keyIn(x, k), side);
             const Reach r = reachOf(width, down ? side.y : side.x);
@@ -426,7 +437,7 @@ void gather<let down : bool>(uint group, uint2 lane) {
                 sum += lightOf(down ? keptBetween(q, near) : keptLight(q, near)) * f;
                 all += f;
             }
-            result = packLight(sum / all, goes);
+            result = packLight(select(shared, sum / all, lightOf(kept)), goes);
         }
         if (down) keepLight(p, index, result);
         else keepBetween(p, index, result);

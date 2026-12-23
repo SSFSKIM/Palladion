@@ -43,7 +43,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
                     {{SlotRef::own(id_step::kIds), Read, cs}, {SlotRef::own(Pool), ReadWrite, cs}, {SlotRef::output(), Write, cs}}, {}, {}};
   for (auto& use : id_step::uses(nodes.front())) find.uses.push_back(use);
   find.cut = CutAxis{"rows", 1, std::nullopt};
-  // Provisional: the study's took 1.74 ms at 4K on an L4, which is 210 ps a pixel.
+  // Twice what an L4 took, raster included, for Classroom at 4K: 1.73 ms, which is 209 ps a pixel.
   find.cost = Cost{Cost::Fs::fs(20'000'000), {}, {{"pixels", Cost::Fs::fs(400'000)}}};
   f.passes = {id_step::addresses_pass(nodes.front()), id_step::pass(pc.device_class, nodes.front()),
               {"initialize pool", gpu::PassKind::Copy, 0, Axis::None, {{SlotRef::own(Initial), Read, copy}, {SlotRef::own(Pool), Write, copy}}, {}, {}},

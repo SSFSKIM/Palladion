@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <span>
@@ -82,6 +83,42 @@ struct HashOfHash {
   }
 };
 
+// Of each opaque mesh that blocks, the next that has the same transform through the shutter, or none; and whether one
+// before it has.
+struct Alike {
+  static constexpr std::uint32_t kNone = ~0u;
+  std::vector<std::uint32_t> next;
+  std::vector<std::uint8_t> follows;
+};
+template <class F>
+Alike alike(const std::vector<scene::Draw3>& draws, F&& takes) {
+  struct Seen {
+    std::uint64_t hash = 0;
+    std::uint32_t last = Alike::kNone;
+  };
+  Alike out{std::vector(draws.size(), Alike::kNone), std::vector<std::uint8_t>(draws.size())};
+  std::vector<Seen> table(std::bit_ceil(2 * draws.size() + 2));
+  for (std::uint32_t i = 0; i < draws.size(); ++i) {
+    const scene::Draw3& draw = draws[i];
+    if (draw.kind != scene::Draw3::Kind::Mesh || draw.translucent || draw.model.empty() || !takes(i)) continue;
+    std::uint64_t words[sizeof(scene::Mat4) / 8], hash = draw.model.size();
+    std::memcpy(words, draw.model.data(), sizeof words);
+    for (const std::uint64_t w : words) hash = std::rotl((hash ^ w) * 0x9E3779B97F4A7C15ull, 29);
+    for (std::size_t at = hash >> 7;; ++at) {
+      Seen& s = table[at & (table.size() - 1)];
+      if (s.last != Alike::kNone) {
+        if (s.hash != hash) continue;
+        const auto& other = draws[s.last].model;
+        if (other.size() != draw.model.size() || std::memcmp(other.data(), draw.model.data(), other.size() * sizeof(scene::Mat4)) != 0) continue;
+        out.next[s.last] = i, out.follows[i] = 1;
+      }
+      s = {hash, i};
+      break;
+    }
+  }
+  return out;
+}
+
 std::uint32_t leaf_steps(const scene::Kernel& k) {
   return k.leaf_count ? std::uint32_t(k.params.size() / k.leaf_count) : 1;
 }
@@ -118,6 +155,8 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
   auto out = std::make_shared<Casters>();
   out->moments = moments;
   std::array<std::unordered_map<ir::Hash, std::uint32_t, HashOfHash>, 2> meshes;  // of what is opaque or not: a mesh's structure
+  const auto takes = [&](std::uint32_t i) { return blocks(draws[i], choice.blockers) && (choice.only.empty() || choice.only[i]); };
+  const Alike same = alike(draws, takes);
   std::size_t moving = 0;
   for (const scene::Draw3& draw : draws) moving += blocks(draw, choice.blockers) && draw.model.size() > 1;
   out->placed.reserve(draws.size() + moving * (moment_steps(steps, moments).size() - 1));
@@ -129,7 +168,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
         for (std::size_t k = 0; k < soon.model.size(); ++k) __builtin_prefetch(&soon.model[k]);
       for (std::size_t at = 0; at < sizeof draw; at += 64) __builtin_prefetch(reinterpret_cast<const char*>(&draws[i + 8]) + at);
     }
-    if (!blocks(draw, choice.blockers) || draw.model.empty() || (!choice.only.empty() && !choice.only[i])) continue;
+    if (!takes(i) || draw.model.empty() || same.follows[i]) continue;
     const bool mesh = draw.kind == scene::Draw3::Kind::Mesh, opaque = !draw.translucent;
     if (!mesh && (draw.kernel.u_samples < 2 || draw.kernel.v_samples < 2)) continue;  // no triangle
     const std::uint32_t of_leaves = mesh ? 1 : std::max(1u, leaf_steps(draw.kernel));
@@ -137,8 +176,15 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
     std::uint32_t first = ~0u;      // its first structure, named once an instance is
     const auto name = [&] {
       if (first != ~0u) return;
+      Part part{.draw = i, .meshes = draw.mesh, .mesh = mesh, .opaque = opaque};
+      if (same.next[i] != Alike::kNone) {
+        scene::Encoder e("palladion.rays.meshes.v1");
+        e.hash(draw.mesh);
+        for (std::uint32_t k = same.next[i]; k != Alike::kNone; k = same.next[k]) part.more.push_back(k), e.hash(draws[k].mesh);
+        part.meshes = e.done();
+      }
       if (mesh) {
-        const auto [it, fresh] = meshes[opaque].emplace(draw.mesh, std::uint32_t(out->structures.size()));
+        const auto [it, fresh] = meshes[opaque].emplace(part.meshes, std::uint32_t(out->structures.size()));
         first = it->second;
         if (!fresh) return;
       } else {
@@ -146,7 +192,8 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
       }
       const std::uint32_t count = mesh ? 1 : std::uint32_t(at.size());
       for (std::uint32_t k = 0; k < count; ++k) out->structures.push_back({std::uint32_t(out->parts.size()), k});
-      out->parts.push_back({i, mesh, opaque, count});
+      part.structures = count;
+      out->parts.push_back(std::move(part));
     };
     if (!mesh) at = moment_steps(of_leaves, moments);
     const std::size_t from = out->placed.size();
@@ -190,7 +237,7 @@ void register_kinds(Registry& r) {
   data.structure = Structure::Records;
   NodeKind mesh;
   mesh.id = kMeshRays;
-  mesh.params = {param("mesh", ParamType::Hash), param("opaque", ParamType::Bool)};
+  mesh.params = {param("meshes", ParamType::Hash), param("opaque", ParamType::Bool), param("count", ParamType::U32, true)};
   add(std::move(mesh));
   NodeKind surface;
   surface.id = kSurfaceRays;
@@ -215,7 +262,7 @@ NodeRef add_scene(GraphBuilder& b, const Casters& c) {
   for (const Casters::Part& p : c.parts) {
     const scene::Draw3& draw = draws[p.draw];
     if (p.mesh) {
-      parts.push_back(Input::of(b.add(kMeshRays, {Value::of(draw.mesh), Value::boolean(p.opaque)})));
+      parts.push_back(Input::of(b.add(kMeshRays, {Value::of(p.meshes), Value::boolean(p.opaque), Value::u32(std::uint32_t(p.more.size()) + 1)})));
     } else {
       const scene::Kernel& k = draw.kernel;
       const NodeRef streams = b.add(kExprSurface, expr_surface_params(k));
@@ -237,11 +284,14 @@ FrameData::FrameData(std::shared_ptr<const Casters> c, std::shared_ptr<const loo
                      const std::function<Mesh(std::uint32_t)>& mesh)
     : casters(std::move(c)), residents(std::move(set)) {
   if (!casters) throw std::invalid_argument("rays: a frame's data without its casters");
-  for (const Casters::Part& p : casters->parts)
-    if (p.mesh) meshes_.emplace(casters->description->scene3->draws[p.draw].mesh, mesh(p.draw));
+  for (const Casters::Part& p : casters->parts) {
+    if (!p.mesh) continue;
+    auto& of = meshes_[p.meshes];
+    for (std::uint32_t k = std::uint32_t(of.size()); k <= p.more.size(); ++k) of.push_back(mesh(p.draw_of(k)));
+  }
 }
 
-const FrameData::Mesh& FrameData::mesh(const ir::Hash& h) const {
+std::span<const FrameData::Mesh> FrameData::meshes(const ir::Hash& h) const {
   const auto it = meshes_.find(h);
   if (it == meshes_.end()) throw std::invalid_argument("rays: mesh " + h.hex() + " is none of the frame's casters");
   return it->second;

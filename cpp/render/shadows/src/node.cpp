@@ -53,10 +53,11 @@ const std::vector<Step>& steps() {
                                  {Light, ReadWrite}, {Rest, ReadWrite}}},
       {"edges", "csEdges", 64, {{Values, Read}, {Edge, Read}, {Tiles, ReadWrite}}},
       {"alone", "csAlone", kList + 4, {{Tiles, Read, true}, {Values, Read}, {K, Read}, {More, Read}, {Others, Read}, {Edge, Read}, {Own, ReadWrite}, {Light, Read}, {Rest, Read}}},
-      {"own", "csOwn", kList, {{Own, Read, true}, {Values, Read}, {K, Read}, {S, Read}, {More, Read}, {Others, Read}, {Scene, Read}, {Light, ReadWrite}, {Rest, ReadWrite}}},
-      {"across", "csAcross", kList + 8, {{Tiles, Read, true}, {Values, Read}, {K, Read}, {More, Read}, {Others, Read}, {Edge, Read}, {Spare, ReadWrite}, {Between, Write},
+      {"own", "csOwn", kList, {{Own, Read, true}, {Values, Read}, {K, Read}, {S, Read}, {More, Read}, {Others, Read}, {Scene, Read}, {Spare, Write}, {Width, Write},
+                             {Light, ReadWrite}, {Rest, ReadWrite}}},
+      {"across", "csAcross", kList + 8, {{Tiles, Read, true}, {Values, Read}, {K, Read}, {More, Read}, {Others, Read}, {Edge, Read}, {Spare, ReadWrite}, {Width, Read}, {Between, Write},
                                          {Light, Read}, {Rest, Read}}},
-      {"down", "csDown", kList + 4, {{Tiles, Read, true}, {Values, Read}, {K, Read}, {More, Read}, {Others, Read}, {Edge, Read}, {Spare, Read}, {Between, Read},
+      {"down", "csDown", kList + 4, {{Tiles, Read, true}, {Values, Read}, {K, Read}, {More, Read}, {Others, Read}, {Edge, Read}, {Spare, Read}, {Width, Read}, {Between, Read},
                                      {Light, ReadWrite}, {Rest, ReadWrite}}}};
   return all;
 }

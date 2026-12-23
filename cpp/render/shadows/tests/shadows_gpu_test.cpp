@@ -148,6 +148,10 @@ TEST(ShadowsGpu, AHeapIsNearWhatManyRaysFind) {
     w.ask->step = step;
     const auto d = heap(11, 4);
     ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+    if (const char* to = std::getenv("PLD_DUMP")) {
+      std::FILE* f = std::fopen((std::string(to) + std::to_string(step)).c_str(), "wb");
+      std::fwrite(w.seen.data(), sizeof(Seen), w.seen.size(), f), std::fclose(f);
+    }
     for (U j = 0; j < 3; ++j) {
       double mean = 0, bias = 0;
       U far = 0;

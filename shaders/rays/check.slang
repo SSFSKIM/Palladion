@@ -2,8 +2,8 @@
 struct AskPush {
     float4* rays;   // three a ray: origin and least distance; direction and greatest; its mask, as bits, in x
     float* alphas;  // one a draw
-    uint* hits;     // four a ray: the nearest opaque draw and one, or 0; its distance; how many triangles that are not
-                    // opaque lie before it; the share of light they let through
+    uint* hits;     // four a ray: the nearest opaque hit's instance and one, or 0, with its geometry in the upper 16 bits;
+                    // its distance; how many triangles that are not opaque lie before it; the share of light they let through
     uint n;
     uint pad;
     DescriptorHandle<RaytracingAccelerationStructure> scene;
@@ -27,7 +27,7 @@ void csAsk(uint3 id: SV_DispatchThreadID) {
     uint* h = gAsk.hits + 4 * id.x;
     const bool met = solid.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
     if (met) r.TMax = solid.CommittedRayT();
-    h[0] = met ? solid.CommittedInstanceID() + 1 : 0;
+    h[0] = met ? solid.CommittedInstanceID() + 1 | solid.CommittedGeometryIndex() << 16 : 0;
     h[1] = met ? asuint(r.TMax) : 0;
     RayQuery<RAY_FLAG_CULL_OPAQUE> glass;
     glass.TraceRayInline(gAsk.scene, RAY_FLAG_CULL_OPAQUE, mask, r);
