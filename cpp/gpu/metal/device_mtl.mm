@@ -218,6 +218,7 @@ MTLPixelFormat toMtl(Format f) {
         case Format::R8Unorm: return MTLPixelFormatR8Unorm;
         case Format::RG8Unorm: return MTLPixelFormatRG8Unorm;
         case Format::RGBA8Unorm: return MTLPixelFormatRGBA8Unorm;
+        case Format::RGBA8UnormSrgb: return MTLPixelFormatRGBA8Unorm_sRGB;
         case Format::BGRA8Unorm: return MTLPixelFormatBGRA8Unorm;
         case Format::R16Unorm: return MTLPixelFormatR16Unorm;
         case Format::RG16Unorm: return MTLPixelFormatRG16Unorm;
@@ -226,6 +227,7 @@ MTLPixelFormat toMtl(Format f) {
         case Format::RGBA16Float: return MTLPixelFormatRGBA16Float;
         case Format::R32Uint: return MTLPixelFormatR32Uint;
         case Format::RG32Uint: return MTLPixelFormatRG32Uint;
+        case Format::RGBA32Uint: return MTLPixelFormatRGBA32Uint;
         case Format::R32Float: return MTLPixelFormatR32Float;
         case Format::RG32Float: return MTLPixelFormatRG32Float;
         case Format::RGBA32Float: return MTLPixelFormatRGBA32Float;
@@ -423,7 +425,8 @@ public:
             case Hook::RefuseSubmission:
             case Hook::LoseObservedEnd:
             case Hook::LoseCounterRead:
-            case Hook::FailTextureView: return false;  // Vulkan's
+            case Hook::FailTextureView:
+            case Hook::FailStructure: return false;  // Vulkan's
         }
         return false;
     }
@@ -432,6 +435,7 @@ public:
     std::string manifest() const override { return manifest_; }
     ValidationState validationState() const override { return validationRead; }
     uint64_t tableAddress() const override { return resourceTable.gpuAddress; }
+    uint64_t samplerHandle(const SamplerDesc& s) const override { return samplers[samplerIndex(s)].gpuResourceID._impl; }
     CacheStats cacheStats() const override {
         CacheStats c;
         c.hits = cacheHits.load(), c.misses = cacheMisses.load();
@@ -705,6 +709,7 @@ private:
     std::unordered_map<uint64_t, MtlMem> mems;
     std::unordered_map<uint64_t, std::unique_ptr<MtlTex>> textures;  // by texture id (its address)
     id<MTLBuffer> resourceTable;  // the table of resource ids (TableIndex)
+    id<MTLSamplerState> samplers[kSamplers];
     // The free lists (src/pools.h: a second give is a named fatal), all under m.
     struct ObjKey {
         uint64_t operator()(id o) const { return uint64_t(uintptr_t((__bridge void*)o)); }
@@ -868,6 +873,22 @@ bool MtlBackend::init(const DeviceOptions& opt, std::string* error) {
     tsEvent = [device newEvent];
     resourceTable = [device newBufferWithLength:kResourceTable * 8 options:MTLResourceStorageModeShared];
     freeEntries.limit(0, kResourceTable);
+    for (uint32_t i = 0; i < kSamplers; ++i) {
+        const SamplerDesc d = samplerAt(i);
+        const auto wrap = [](Wrap w) {
+            return w == Wrap::Clamp ? MTLSamplerAddressModeClampToEdge
+                                    : w == Wrap::Repeat ? MTLSamplerAddressModeRepeat : MTLSamplerAddressModeMirrorRepeat;
+        };
+        MTLSamplerDescriptor* sd = [MTLSamplerDescriptor new];
+        sd.magFilter = d.squares ? MTLSamplerMinMagFilterNearest : MTLSamplerMinMagFilterLinear;
+        sd.minFilter = MTLSamplerMinMagFilterLinear;
+        sd.mipFilter = MTLSamplerMipFilterLinear;
+        sd.sAddressMode = wrap(d.u), sd.tAddressMode = wrap(d.v);
+        sd.maxAnisotropy = 16;
+        sd.supportArgumentBuffers = YES;
+        samplers[i] = [device newSamplerStateWithDescriptor:sd];
+        if (!samplers[i]) return fail("no sampler");
+    }
     {
         std::lock_guard<std::mutex> rl(resM);
         addResident(resourceTable);
@@ -1010,6 +1031,7 @@ MtlBackend::~MtlBackend() {
         for (auto& h : tsHeaps) h = nil;
         archive = nil, serializer = nil, taskOptions = nil;
         fill32 = nil, tsWait = nil, tsEvent = nil, event = nil, resourceTable = nil;
+        for (size_t k = 0; k < std::size(samplers); ++k) samplers[k] = nil;
         residency = nil, compiler = nil, queue = nil, device = nil;
     }
 }
@@ -1758,7 +1780,7 @@ void MtlList::beginEncoder(Encoder k, const PassOpen& po) {
                 if (a.poisonClear) {
                     // The pattern as the target's clear value (Vulkan's poisonClear, the same values).
                     const uint32_t p = a.poisonPattern;
-                    if (d.format == Format::R32Uint || d.format == Format::RG32Uint) {
+                    if (d.format == Format::R32Uint || d.format == Format::RG32Uint || d.format == Format::RGBA32Uint) {
                         c = MTLClearColorMake(double(p), double(p), double(p), double(p));
                     } else if (d.format == Format::R32Float || d.format == Format::RG32Float ||
                                d.format == Format::RGBA32Float) {
@@ -1888,7 +1910,8 @@ void MtlList::open(const PassOpen& po) {
     }
     switch (po.kind) {
         case PassKind::Compute:
-        case PassKind::Render: break;
+        case PassKind::Render:
+        case PassKind::BuildStructures: break;  // a Build pass is refused by name: no facts().rays here
         case PassKind::Native: nativeOpen = encoder != nil; break;
         case PassKind::Copy: {
             id<MTL4ComputeCommandEncoder> ce = computeEncoder();
@@ -2067,18 +2090,22 @@ void MtlBackend::recordCopies(id<MTL4ComputeCommandEncoder> ce, std::span<const 
             if (u.texture) {
                 id<MTLTexture> t = tex(u.target.texture);
                 if (!t) continue;
-                const uint32_t w = std::max(1u, u.desc.width), h = std::max(1u, u.desc.height);
-                const uint64_t row = w * texelBytes(u.desc.format);
-                for (uint32_t layer = 0; layer < std::max(1u, u.desc.layers); ++layer)
+                uint64_t at = 0;
+                for (uint32_t i = 0; i < std::max(1u, u.desc.levels) * std::max(1u, u.desc.layers); ++i) {
+                    const uint32_t layer = i % std::max(1u, u.desc.layers), level = i / std::max(1u, u.desc.layers);
+                    const uint32_t w = std::max(1u, u.desc.width >> level), h = std::max(1u, u.desc.height >> level);
+                    const uint64_t row = w * texelBytes(u.desc.format);
                     [ce copyFromBuffer:bufferOf(u.staging.buffer)
-                               sourceOffset:row * h * layer
+                               sourceOffset:at
                           sourceBytesPerRow:row
                         sourceBytesPerImage:row * h
                                  sourceSize:MTLSizeMake(w, h, 1)
                                   toTexture:t
                            destinationSlice:layer
-                           destinationLevel:0
+                           destinationLevel:level
                           destinationOrigin:MTLOriginMake(0, 0, 0)];
+                    at += row * h;
+                }
             } else {
                 [ce copyFromBuffer:bufferOf(u.staging.buffer)
                          sourceOffset:0

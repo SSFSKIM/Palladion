@@ -64,9 +64,9 @@ inline uint64_t chunkSize(uint64_t bytes) {
 }
 }  // namespace framepool
 
-// Memory of no owner kept for reuse (gpu.h, "Release"): resident byte ranges, products' byte components, idle staging.
+// Memory of no owner kept for reuse (gpu.h, "Release"): resident byte ranges, products' components but textures, idle staging.
 namespace kept {
-// The size a resident byte range or a product's byte component takes of the device: eight a doubling, at most 12.5%
+// The size a resident byte range or a product's component of bytes or structures takes of the device: eight a doubling, at most 12.5%
 // over, so that sizes that differ from frame to frame find what was kept. Up to 2 KiB, where the steps are the
 // alignment, its bytes aligned. The rounding is no budget's: each is charged its aligned bytes, since an owner adds up
 // what it asked for and compares that with the budget's limit, and a wait for room that its own rounding takes would
@@ -204,10 +204,10 @@ inline bool framePath(Role r) {
 enum class DriverOp : uint8_t { Made, Released, Residency };
 enum class DriverClass : uint8_t {
     Memory, Buffer, Texture, TextureView, CommandBuffer, CommandPool, ArgumentTable, ValidationArgumentTable, PushChunk,
-    QueryPool, ResidencySet, ValidationCommandBuffer,
+    QueryPool, ResidencySet, ValidationCommandBuffer, Structure,
 };
-inline constexpr size_t kDriverClasses = 12;
-static_assert(size_t(DriverClass::ValidationCommandBuffer) + 1 == kDriverClasses, "kDriverClasses counts every class");
+inline constexpr size_t kDriverClasses = 13;
+static_assert(size_t(DriverClass::Structure) + 1 == kDriverClasses, "kDriverClasses counts every class");
 void countDriver(DriverOp, DriverClass, uint64_t n = 1);
 void countEncoder();
 struct DriverCounts {
@@ -902,6 +902,38 @@ struct PassOpen {
     uint32_t level = 0, bytesPerRow = 0, value = 0;
 };
 
+// A Build pass's work as the backend records it (gpu.h, Rays), checked and resolved by the core. A structure is a
+// range of its slot's memory, named the same way (`slot`, `offset`, `bytes`, `top`) wherever it is named.
+struct StructureView {
+    SlotView slot;
+    uint64_t offset = 0, bytes = 0;
+    bool top = false;
+};
+// Bytes a build reads or scratches: `offset` into `slot` (a slot's memory, or a pinned range's).
+struct BuildBytes {
+    SlotView slot;
+    uint64_t offset = 0;
+    uint64_t address() const { return slot.address + offset; }
+};
+struct TriangleView {
+    BuildBytes vertices, indices, transform;
+};
+struct BottomView {
+    const StructureDesc* desc = nullptr;
+    std::vector<TriangleView> triangles;
+    StructureView into;
+    std::optional<StructureView> from;  // a refit's
+    BuildBytes scratch;
+};
+struct TopView {
+    const StructureDesc* desc = nullptr;
+    StructureView into;
+    BuildBytes scratch, records;
+    std::byte* recordsCpu = nullptr;  // where the backend writes the records
+    std::span<const Instance> instances;
+    std::span<const StructureView> structures;  // one an instance
+};
+
 // A command list's native recording, made by the backend on the thread that records the list and used by that thread
 // only. It lives until the submission that carried it has completed (the core holds it in its SegmentRec), or until the
 // recording is dropped or refused before submitting it.
@@ -921,6 +953,14 @@ public:
     // a pinned Index range's, checked to hold them), a triangle list, base vertex, first index and first instance 0.
     virtual void drawIndexed(Pipeline&, const void* push, uint32_t pushBytes, const SlotView& indices, uint64_t offset,
                              uint32_t count, uint32_t instances) = 0;
+    // Rays: the open Build pass's work, and the value a shader's DescriptorHandle takes for a top-level structure, which
+    // the list keeps until its submission has ended. Only a backend whose facts say RayFacts::enabled is asked. What the
+    // driver refuses is noted (noteRefusal), and the core refuses the recording.
+    virtual void buildBottom(std::span<const BottomView>) {}
+    virtual void buildTop(const TopView&) {}
+    virtual void compactedSizes(std::span<const StructureView>, const BuildBytes& to) { (void)to; }
+    virtual void compact(const StructureView& from, const StructureView& into) { (void)from, (void)into; }
+    virtual uint64_t structureHandle(const StructureView&) { return 0; }
     virtual void* native() = 0;  // the open Native pass's encoder or command buffer
     virtual void close() = 0;    // the open pass ends
     virtual void end() = 0;      // the list ends: every pass recorded
@@ -991,6 +1031,8 @@ public:
     virtual DeviceFacts facts() const = 0;
     // True only for the trace device's backend, which runs no kernel (detail::waiveIndirectHangRule).
     virtual bool runsNoKernel() const { return false; }
+    // What a structure takes (Device::structureSizes), checked by the core; asked only where RayFacts::enabled.
+    virtual StructureSizes structureSizes(const StructureDesc&) const { return {}; }
     // Whether it begins a render pass suspending or resuming (PassOpen::suspending, ::resuming; detail::
     // continueRenderPass): Vulkan's dynamic rendering and Metal 4 can; the trace device models it.
     virtual bool suspendsRenderPasses() const { return false; }
@@ -1084,6 +1126,8 @@ public:
     virtual void releaseTableEntry(TableIndex) {}
     // Where a shader reads a TableIndex's handle (Device::tableAddress).
     virtual uint64_t tableAddress() const { return 0; }
+    // Device::samplerHandle: by default the sampler's place in the global table's first binding, as on Vulkan.
+    virtual uint64_t samplerHandle(const SamplerDesc& s) const { return samplerIndex(s); }
     virtual ValidationState validationState() const { return {}; }
     // A list's native recording; null records nothing (the trace device).
     virtual std::unique_ptr<NativeList> list(const ListContext&) { return nullptr; }
@@ -1121,6 +1165,8 @@ public:
         LoseObservedEnd,  // the end-time observer's next wait fails, nothing outstanding (Vulkan only: a loss)
         LoseCounterRead,  // the next read of the completion counter outside a wait fails, nothing outstanding (Vulkan:
                           // the stall watchdog's, every 250 ms; the trace device: at once): a fault outside a wait
+        FailStructure,    // Vulkan and the trace device: the next structure a Build pass makes is refused as a driver out of
+                          // memory would (the recording is refused; not in testkit.h)
         FailTextureView,  // Vulkan: the next view creation, a texture's or a render pass's attachment's, fails as a
                           // driver out of memory would (the texture, or the recording, is refused; not in testkit.h)
         PoolAllocatorBeforeItsCommandBuffers,  // Metal: the next submission's completion gives each allocator back

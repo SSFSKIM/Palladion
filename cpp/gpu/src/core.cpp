@@ -890,8 +890,8 @@ struct FramePool {
     }
 };
 
-// Memory of no owner kept for the next request of its size and kind: resident byte ranges, products' byte components
-// and idle staging (gpu.h, "Release"). A request takes the most recently kept of its size, so what a loop no longer
+// Memory of no owner kept for the next request of its size and kind: resident byte ranges, products' components
+// but textures, and idle staging (gpu.h, "Release"). A request takes the most recently kept of its size, so what a loop no longer
 // needs grows old. Under the device's lock; a steady loop's keeping and taking allocate nothing.
 class KeptMemory {
 public:
@@ -946,6 +946,7 @@ public:
         : dev_(d), name_(std::move(name)), limit_(limit), parent_(parent) {}
     const std::string& name() const override { return name_; }
     uint64_t limit() const override;
+    uint64_t bound() const override { return std::min(lim(), systemBound.load(std::memory_order_relaxed)); }
     void setLimit(uint64_t bytes) override;
     uint64_t used() const override;
     Budget* child(std::string name, uint64_t limit) override;
@@ -1046,11 +1047,11 @@ public:
         if (pool) top->poolMakers_ += uint64_t(delta);
     }
     FramePool pool;  // a root's: the memory of the frames admitted under it
-    // The frame budget's, under the device's lock: how much memory of `systemKinds` new frames may bring the pool to while
+    // The frame budget's, written under the device's lock and read by bound() with none: how much memory of `systemKinds` new frames may bring the pool to while
     // the system leaves the process little (DeviceImpl::followSystemBudget). An estimate's bound, so it
     // refuses nothing for good and holds back no frame admitted already (DeviceImpl::admitOnce).
     static constexpr uint64_t kNotLowered = ~0ull;
-    uint64_t systemBound = kNotLowered;
+    std::atomic<uint64_t> systemBound = kNotLowered;
     uint32_t systemKinds = 0;  // the kinds the system's budget counts, one bit a MemKind
 
 private:
@@ -1100,11 +1101,12 @@ struct Arena {
     bool held() const { return hold && hold->holds > 0; }
 };
 
-// A frame-local slot as record places it (DeviceImpl::placeOf): its kind, and its bytes and alignment as the backend
-// places it (a transient texture on apple_tile takes none).
+// A frame-local slot as record places it (DeviceImpl::placeOf), or as Frame::stream places its region: its kind, and its
+// bytes and alignment as the backend places it (a transient texture on apple_tile takes none).
 struct Place {
     MemKind kind = MemKind::Scratch;
     uint64_t bytes = 0, align = kAlign;
+    uint32_t key = 0;  // a stream region's: placed only where the frame's region of the key does not hold the bytes
 };
 
 // Why FrameImpl::allocBlock placed nothing: the frame's reservation had no room (a growth answers it: a Frame ticket);
@@ -1133,6 +1135,23 @@ bool takeFit(std::vector<Arena>& arenas, MemKind kind, uint64_t size, uint64_t a
         }
     }
     return false;
+}
+// A block's range back among the free ones of its arena, joined to its neighbours.
+void giveRange(Arena& a, uint64_t offset, uint64_t size) {
+    auto it = a.free.emplace(offset, size).first;
+    if (it != a.free.begin()) {
+        auto prev = std::prev(it);
+        if (prev->first + prev->second == it->first) {
+            prev->second += it->second;
+            a.free.erase(it);
+            it = prev;
+        }
+    }
+    auto nx = std::next(it);
+    if (nx != a.free.end() && it->first + it->second == nx->first) {
+        it->second += nx->second;
+        a.free.erase(nx);
+    }
 }
 // Else a new chunk: of the block's size class (framepool::placedSize) where the reservation still holds that much
 // beyond the frame's arenas, else of the block's size.
@@ -1166,9 +1185,26 @@ struct RoomSample {
     uint64_t serial = 0;  // TA::serial: the refusal this record is
 };
 
+// What the passes of one graph leave in a Structure slot (gpu.h, "Rays"), as an identity: made by the recording that
+// writes the slot, and shared with what it leaves them in, a kept slot or a product, and with every graph that reads
+// them there. So it tells these structures from any that later take their memory. For each top-level structure built in
+// the slot, by its pass, it says what that one's instances name. The lists' threads write it under its own leaf; submit
+// reads it, once the lists that wrote have ended.
+struct StructureContents {
+    struct Named {
+        uint32_t slot = 0;  // of the graph that built the top-level structure
+        std::weak_ptr<StructureContents> contents;
+        std::string label;
+        std::string rewritten;  // the last pass of that graph to write the slot, if it comes after the build; else empty
+    };
+    mutable LeafMutex m;
+    std::map<uint32_t, std::vector<Named>> tops;
+};
+
 struct Kept {
     Block* block = nullptr;
     uint64_t bytes = 0;
+    std::shared_ptr<StructureContents> structures;  // a Structure slot's
     Obligations obligations;  // concrete: what a carrying graph's dependency names
     SegRef lastWriter;        // the segment holding its last write (empty: none known)
     // The segments that read what its last write left (of the graph that wrote it and of later graphs that carried it
@@ -1238,6 +1274,7 @@ public:
     std::byte* cpu() override { return alloc.cpu; }
     Location location() const override { return {alloc.buffer, 0}; }
     TableIndex index() const override;
+    uint64_t handle() const override;
     bool publish() override;
     void retire() override;
     Serial uploadSerial() const override { return uploadSerial_.load(std::memory_order_acquire); }
@@ -1329,6 +1366,7 @@ public:
     // segments may still be running), which every later producer's dependency names beside the latest producer's
     // writes. Cleared when the component's memory is new.
     std::vector<Obligations> abandoned;
+    std::vector<std::shared_ptr<StructureContents>> structures;  // per Structure component: its latest producer's
     std::vector<uint8_t> poisoned;  // per component: its memory was filled as a producer first bound it (poison)
     bool writesKnown = false;  // a producer has been recorded since the product's memory was made
     SegRef producer;           // Producing: the segment holding the product's last write
@@ -1422,9 +1460,10 @@ public:
     // are the slots whose dry run a served wait reruns.
     Grow growLocked(uint32_t key, uint64_t size, std::vector<Place> places,
                     std::function<void(bool, const std::string&)>& done, Deferred& d);
-    // Under the lock, changing nothing: allocBlock's placement of `places`, in order, against the frame as it is, at a
-    // reservation of `reservedAt`: what its arenas' bytes and its used bytes would then reach (`top`), and the least
-    // reservation above `reservedAt` at which a choice of newChunk's would change (`next`; UINT64_MAX: none).
+    // Under the lock, changing nothing: allocBlock's placement of `places`, in order (a stream region as streamOnce has
+    // it placed: none where the frame's region of its key holds it), against the frame as it is, at a reservation of
+    // `reservedAt`: what its arenas' bytes and its used bytes would then reach (`top`), and the least reservation above
+    // `reservedAt` at which a choice of newChunk's would change (`next`; UINT64_MAX: none).
     struct PlaceTrial {
         uint64_t top = 0, next = UINT64_MAX;
     };
@@ -1537,6 +1576,8 @@ struct SlotBind {
     std::vector<SegRef> carriedReaders;  // a carried slot this graph writes: the pending readers it waits for
     SegRef producedBy;   // a product read here: its producer when bound (empty: Complete then)
     uint64_t productGeneration = 0;
+    // A Structure slot: what it held when it was bound, and what this graph leaves in it (null: it writes none).
+    std::shared_ptr<StructureContents> held, built;
 };
 
 struct SegState {
@@ -1566,8 +1607,24 @@ public:
     void drawIndirect(Pipeline*, const void*, uint32_t pushBytes, uint32_t use, uint64_t) override;
     void drawIndexed(Pipeline*, const void*, uint32_t pushBytes, const IndexSource&, uint32_t, uint32_t) override;
     void bump(const BumpPool&) override;
+    void buildBottom(std::span<const BottomBuild>) override;
+    void buildTop(const TopBuild&) override;
+    void compactedSizes(std::span<const StructurePlace>, uint32_t use, uint64_t offset) override;
+    void compact(const StructurePlace& from, const StructurePlace& into) override;
     void* native() override;
     void end() override;
+
+    // A Build pass's calls (gpu.h, "Rays"): whether one may record, and each thing it names, resolved; the answer is
+    // what is wrong (empty: nothing).
+    bool building(const char* call);
+    // `what`, and its index `at` where it is one of many: words only a refusal spells, for a scene names thousands.
+    std::string structureAt(const StructurePlace&, bool write, const char* what, StructureView& out, int64_t at = -1) const;
+    std::string bytesAt(uint32_t use, uint64_t offset, uint64_t align, uint64_t bytes, const std::string& what,
+                        bool scratch, BuildBytes& out) const;
+    std::string sourceAt(const BuildSource&, uint64_t align, uint64_t bytes, const std::string& what, BuildBytes& out) const;
+    void refuseBuild(const char* call, const std::string& why);
+    // What the backend noted while it recorded the call (memory the driver refused) refuses the recording.
+    void settleBuild(const char* call) const;
 
     bool check(Pipeline*, uint32_t pushBytes, int indirectUse, const char* call, const uint32_t* groups = nullptr);
     // The bump helper's check at a dispatch; `groups` null for an indirect one.
@@ -1590,6 +1647,7 @@ public:
     bool fill(uint32_t pass, uint64_t offset, uint64_t size, uint32_t value) override;
     bool handOff(uint32_t pass) override;
     bool timestamp(uint32_t pass) override;
+    PassEncoder* build(uint32_t pass) override;
     bool end() override;
 
     // Opens `pass` if it is the list's next and of `kind` and `check` passes; else refuses (a counted error, the
@@ -1600,6 +1658,7 @@ public:
     RecordingImpl* rec = nullptr;
     uint32_t index = 0;
     uint32_t next = 0;  // the next pass to open, relative to the list's first
+    uint32_t sizesAsked = 0;  // compacted sizes (kCompactedSizesPerList)
     bool ended = false;
     // On the list's thread: a pass was opened and the list has not finished (RecordingImpl::listsRecording).
     bool recording = false;
@@ -1763,8 +1822,13 @@ public:
     mutable LeafMutex pinM_;
     std::vector<std::shared_ptr<RangeImpl>> pins;
     std::vector<std::shared_ptr<RangeImpl>> uploadingPins;
-    // The pinned Index ranges by their buffer (Pin::location), for an indexed draw's source: held by `pins`.
-    std::unordered_map<uint64_t, RangeImpl*> indexPins;
+    // The pinned Index ranges by their buffer (Pin::location), for an indexed draw's source: held by `pins`. On a device
+    // with rays, every pinned byte range too, for a build's sources.
+    std::unordered_map<uint64_t, RangeImpl*> indexPins, buildPins;
+    bool hasStructures = false;  // its graph has a Structure slot
+    // Why pass `p`, which asks rays of a top-level structure, may not run: what that one names is not what the graph
+    // binds, or the pass does not Read it (gpu.h, "Rays"). Empty where it may. Once every list up to the pass's ended.
+    std::string unnamedStructure(uint32_t p) const;
     std::function<void(SegmentEvent&)> segmentHook;
     std::function<void(const Completion&)> doneHook;
     Completion doneCompletion;
@@ -1972,9 +2036,10 @@ public:
     Serial flushUploads() override;
     std::shared_ptr<Product> product(Budget&, std::vector<ComponentDesc>, std::string label,
                                      Lineage retryOf = {}) override;
+    StructureSizes structureSizes(const StructureDesc&) const override;
     bool reserveProduct(ProductImpl& p, BudgetImpl* b, Budget& budget, uint64_t& total, bool& reused);
     static uint64_t charged(const ComponentDesc& c) {
-        return alignUp(c.kind == SlotKind::Bytes ? c.bytes : textureBytes(c.texture));
+        return alignUp(c.kind == SlotKind::Texture ? textureBytes(c.texture) : c.bytes);
     }
     std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&) override;
     std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&) override;
@@ -1983,6 +2048,7 @@ public:
     uint64_t budgetUnderruns_ = 0;  // credits past what a budget had charged (BudgetImpl::credit), under the lock
     size_t recordingsAlive_ = 0;    // recordings made and not yet destroyed (a closing device's check), under the lock
     uint64_t tableAddress() const override { return backend_->tableAddress(); }
+    uint64_t samplerHandle(const SamplerDesc& s) const override { return backend_->samplerHandle(s); }
     ValidationState validationState() const override { return backend_->validationState(); }
 
     void backendFinished(Serial, std::span<const Incident> errors, uint64_t gpuStartNs, uint64_t gpuEndNs,
@@ -2013,7 +2079,8 @@ public:
                 if (why = msaaRefusal(facts_, g.slots[s].texture); !why.empty()) return s;
         return 0;
     }
-    // Such a slot as record places it, and a graph's such slots in record's order (Frame::shortfall's dry run).
+    // Such a slot as record places it; and what a graph has placed on its frame (Frame::shortfall's dry run): its stream
+    // slots' regions, which Frame::stream places before the record, then such slots in record's order.
     Place placeOf(const SlotDecl& sd);
     // A record's request for the lineage key: its graph's placements in order (kind, bytes, alignment, a texture's
     // description). Pointers, labels and recording ids are not in it.
@@ -2327,7 +2394,7 @@ public:
     // nothing"). Every device allocation is made by the caller (outside the lock where it can wait); a refusal is not
     // retried here: it marks pressure, the reclaim step frees idle memory, and the caller waits for room. Every free goes
     // through `retire`, which frees nothing: to the retire list, which only the reclaim step frees (a plain resident
-    // range and a product's byte component to the kept memory instead). Under the lock.
+    // range and a product's component but a texture to the kept memory instead). Under the lock.
     struct Retired {
         Allocation alloc;                    // its memory (id 0: none)
         uint64_t placed = 0;                 // a placed texture object (a kept image)
@@ -2357,7 +2424,7 @@ public:
     bool create(MemKind k, SlotKind kind, uint64_t bytes, const TextureDesc& t, Allocation& out) {
         assert(layerLocksHeld() == 0 && "a creating driver call under a lock of the layer's");
         parkAt(ParkPoint::Create);  // testing: a reservation held while its memory is made
-        const bool ok = kind == SlotKind::Bytes ? backend_->allocate(k, bytes, out) : backend_->allocateTexture(k, t, out);
+        const bool ok = kind != SlotKind::Texture ? backend_->allocate(k, bytes, out) : backend_->allocateTexture(k, t, out);
         parkAt(ParkPoint::Driven);  // testing: made by the driver, not yet counted
         if (ok) out.kind = k, countBackendAlloc(k);
         parkAt(ParkPoint::Made);  // testing: its answer held before the lock is taken again
@@ -2479,7 +2546,7 @@ public:
         // The limit to come back to: the default even while an owner lowers it for a time, as the daemon does to empty
         // the pool, or its return would find no bound until the next reading.
         const bool shared = frame_->limit() <= defaultFrameLimit_;
-        const uint64_t was = frame_->systemBound, limit = shared ? defaultFrameLimit_ : frame_->limit();
+        const uint64_t was = frame_->systemBound.load(), limit = shared ? defaultFrameLimit_ : frame_->limit();
         const bool over = m.used > m.budget;
         uint64_t to = limit;
         if (shared && m.budget) {
@@ -2549,12 +2616,12 @@ public:
             if (kinds >> k & 1) mine[k] = parts[k], whole = satAdd(whole, parts[k]);
         if (!whole) return pl;
         const FramePool& p = root->pool;
-        const uint64_t held = FramePool::sum(p.heldBy, kinds);
+        const uint64_t held = FramePool::sum(p.heldBy, kinds), bound = root->systemBound;
         const uint64_t active = held - std::min(held, satAdd(p.idleOf(kinds), FramePool::sum(p.retiringBy, kinds)));
         needplan::Plan wait;
         wait.outcome = needplan::Outcome::Wait;
-        if (active && !BudgetImpl::within(active, whole, root->systemBound)) return wait;
-        needplan::Plan own = decideOver(root, mine, loan, std::max(root->systemBound, whole), kinds);
+        if (active && !BudgetImpl::within(active, whole, bound)) return wait;
+        needplan::Plan own = decideOver(root, mine, loan, std::max(bound, whole), kinds);
         if (own.outcome != needplan::Outcome::Commit) return own;
         for (int k = 0; k < 4; ++k)
             if (!mine[k]) own.step[k] = pl.step[k], own.keep[k] = pl.keep[k];
@@ -4045,28 +4112,17 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
 }
 
 void FrameImpl::unhold(Block* b, bool own) {
-    if (--b->holders > 0) return;
+    if (--b->holders > 0) {
+        // A recording lets go of a stream region. The frame may hold it alone now, and one that a waiting graph
+        // outgrows is then room in that graph's dry run (placeAt).
+        if (waitForGraph && b->kind == MemKind::Stream) dev_->m_.changed();
+        return;
+    }
     if (!own) roomChanged();  // a usable block returned to the frame (not a recording's own unwind)
     // Kept placed where it sits, for a later frame's slot of its place and description (a chunk's images go when the
     // reclaim step frees the chunk).
     if (b->texture) dev_->keepImage(b->arena >= 0 ? arenas[size_t(b->arena)].alloc.id : 0, b->offset, b->desc, b->texture);
-    if (b->arena >= 0) {
-        Arena& a = arenas[size_t(b->arena)];
-        auto it = a.free.emplace(b->offset, b->charged).first;
-        if (it != a.free.begin()) {
-            auto prev = std::prev(it);
-            if (prev->first + prev->second == it->first) {
-                prev->second += it->second;
-                a.free.erase(it);
-                it = prev;
-            }
-        }
-        auto nx = std::next(it);
-        if (nx != a.free.end() && it->first + it->second == nx->first) {
-            it->second += nx->second;
-            a.free.erase(nx);
-        }
-    }
+    if (b->arena >= 0) giveRange(arenas[size_t(b->arena)], b->offset, b->charged);
     used_ -= b->charged;
     if (waitForGraph) dev_->m_.changed();  // its growth for a graph is served at its figure now (serveGrowths)
     if (b->kind == MemKind::Stream) {
@@ -4290,15 +4346,30 @@ Grow FrameImpl::growLocked(uint32_t key, uint64_t size, std::vector<Place> place
 
 FrameImpl::PlaceTrial FrameImpl::placeAt(const std::vector<Place>& places, uint64_t reservedAt) const {
     std::vector<Arena> sim = arenas;  // a copy: the dry run takes its ranges from the copy's free lists
-    uint64_t physical = physical_, used = used_;
+    uint64_t physical = physical_, used = used_, most = used_;
     PlaceTrial t;
     for (const Place& p : places) {
         const uint64_t size = alignUpSat(p.bytes);
         if (size == 0) continue;
-        used = satAdd(used, size);
+        const Block* moved = nullptr;  // the region a stream slot outgrew
+        if (p.kind == MemKind::Stream) {
+            const auto it = streams.find(p.key);
+            if (it != streams.end() && it->second->bytes >= p.bytes) continue;  // bound where it is (Frame::stream)
+            if (it != streams.end()) moved = it->second;
+        }
+        used = satAdd(used, size), most = std::max(most, used);
+        // It returns once the new one is placed, where no recording holds it.
+        const auto returned = [&] {
+            if (!moved || moved->holders > 1) return;
+            used -= moved->charged;
+            if (moved->arena >= 0) giveRange(sim[size_t(moved->arena)], moved->offset, moved->charged);
+        };
         int arena = -1;
         uint64_t offset = 0;
-        if (takeFit(sim, p.kind, size, std::max<uint64_t>(p.align, kAlign), arena, offset)) continue;
+        if (takeFit(sim, p.kind, size, std::max<uint64_t>(p.align, kAlign), arena, offset)) {
+            returned();
+            continue;
+        }
         const uint64_t chunk = newChunk(size, physical, reservedAt);
         // A block given its size where its size class is larger would take the class at a reservation of this much.
         if (chunk == size && framepool::placedSize(size) > size)
@@ -4308,8 +4379,9 @@ FrameImpl::PlaceTrial FrameImpl::placeAt(const std::vector<Place>& places, uint6
         if (chunk > size) ar.free[size] = chunk - size;  // the block takes the chunk's head
         physical = satAdd(physical, chunk);
         sim.push_back(std::move(ar));
+        returned();
     }
-    t.top = std::max(physical, used);
+    t.top = std::max(physical, most);
     return t;
 }
 
@@ -4452,6 +4524,8 @@ TableIndex RangeImpl::index() const {
     DeviceLock l(dev_->m_);
     return texture_ && state_ == RangeState::Published ? index_ : kNoTableIndex;
 }
+
+uint64_t RangeImpl::handle() const { return texture_ && alloc.texture ? dev_->backend_->textureHandle(alloc.texture, false) : 0; }
 
 bool RangeImpl::publish() {
     DeviceLock l(dev_->m_);
@@ -4623,7 +4697,7 @@ Refusal ProductImpl::resize(size_t i, uint64_t bytes, Lineage retryOf) {
     lineage.at(budget_);
     {
         DeviceLock l(dev_->m_);
-        if (i >= comps_.size() || comps_[i].kind != SlotKind::Bytes || bytes == 0) return TA::never();
+        if (i >= comps_.size() || comps_[i].kind == SlotKind::Texture || bytes == 0) return TA::never();
         if (state_ == ProductState::Complete || state_ == ProductState::Refused) return TA::never();
         if (state_ == ProductState::Producing) return TA::ownEvent(Refusal::Action::ProducerSettles);
         now = alignUp(bytes);
@@ -4910,6 +4984,7 @@ void RecordingImpl::releaseHeld(Deferred& d) {
         gonePins.swap(pins);
         goneUploading.swap(uploadingPins);
         indexPins.clear();
+        buildPins.clear();
     }
     gonePins.clear();
     goneUploading.clear();
@@ -4987,10 +5062,11 @@ Pin RecordingImpl::pin(const std::shared_ptr<ResidentRange>& range) {
         pins.push_back(r);
         if (st == RangeState::Uploading) uploadingPins.push_back(r);
         if (r->usage_ == ResidentUsage::Index) indexPins.emplace(r->alloc.buffer, r.get());
+        if (dev->facts_.rays.enabled && !r->texture_) buildPins.emplace(r->alloc.buffer, r.get());
     }
     p.address = r->alloc.address;
     p.location = {r->alloc.buffer, 0};
-    if (r->usage_ == ResidentUsage::Index) p.owner = owner_;
+    if (r->usage_ == ResidentUsage::Index || (dev->facts_.rays.enabled && !r->texture_)) p.owner = owner_;
     if (r->texture_) {
         p.index = r->index_;
         p.handle = dev->backend_->textureHandle(r->alloc.texture, false);
@@ -5229,6 +5305,14 @@ uint64_t PassImpl::handle(uint32_t use) const {
     const PassDecl& pd = r.graph->passes[pass];
     if (!open || !r.live() || use >= pd.useCount) return 0;
     const UseDecl& u = r.graph->uses[pd.firstUse + use];
+    if (r.graph->slots[u.slot].kind == SlotKind::Structure) {
+        if (pd.kind != PassKind::Compute || !list->nat) return 0;
+        const SlotView v = view(use);
+        (void)takeRefusal();
+        const uint64_t h = list->nat->structureHandle({v, 0, v.bytes, true});
+        settleBuild("handle");
+        return h;
+    }
     if (r.graph->slots[u.slot].kind != SlotKind::Texture) return 0;
     const SlotBind& sb = r.slots[u.slot];
     return sb.texture ? r.dev->backend_->textureHandle(sb.texture, u.access != Access::Read) : 0;
@@ -5478,6 +5562,330 @@ void PassImpl::drawIndexed(Pipeline* p, const void* push, uint32_t pushBytes, co
         list->nat->drawIndexed(*p, push, pushBytes, v, src.offset, indices, instances);
 }
 
+// ---- Rays (gpu.h, "Rays") -------------------------------------------------------------------------------------------
+
+bool PassImpl::building(const char* call) {
+    RecordingImpl& r = *list->rec;
+    if (!r.live()) return false;
+    if (open && r.graph->passes[pass].kind == PassKind::BuildStructures) return true;
+    refuseBuild(call, open ? "a pass that is not a Build pass" : "the pass is not open");
+    return false;
+}
+
+void PassImpl::refuseBuild(const char* call, const std::string& why) {
+    RecordingImpl& r = *list->rec;
+    if (r.live()) r.refuseOnRecorder(std::string(call) + ": pass " + r.passName(pass) + ": " + why, true);
+}
+
+void PassImpl::settleBuild(const char* call) const {
+    bool memory = false;
+    std::string why = takeRefusal(&memory);
+    if (why.empty()) return;
+    RecordingImpl& r = *list->rec;
+    if (memory) why += ": physical memory, which no growth answers";
+    r.refuseOnRecorder(std::string(call) + ": pass " + r.passName(pass) + ": refused by the device: " + why, false,
+                       LayerRule::Pass, memory ? RefusalKind::Physical : RefusalKind::None);
+}
+
+std::string PassImpl::structureAt(const StructurePlace& at, bool write, const char* name, StructureView& out,
+                                  int64_t index) const {
+    RecordingImpl& r = *list->rec;
+    const PassDecl& pd = r.graph->passes[pass];
+    const uint32_t align = r.dev->facts_.rays.structureAlign;
+    if (at.use < pd.useCount) {
+        const UseDecl& u = r.graph->uses[pd.firstUse + at.use];
+        const SlotDecl& sd = r.graph->slots[u.slot];
+        if (sd.kind == SlotKind::Structure && u.access != (write ? Access::Read : Access::Write) && at.offset % align == 0 &&
+            at.bytes && at.offset <= sd.bytes && at.bytes <= sd.bytes - at.offset) {
+            out = {view(at.use), at.offset, at.bytes, false};
+            return {};
+        }
+    }
+    std::string what = name;
+    if (index >= 0) what = what.substr(0, what.find('#')) + std::to_string(index) + what.substr(what.find('#') + 1);
+    if (at.use >= pd.useCount) return what + " names no use of the pass";
+    const UseDecl& u = r.graph->uses[pd.firstUse + at.use];
+    const SlotDecl& sd = r.graph->slots[u.slot];
+    const std::string slot = "slot " + r.slotName(u.slot);
+    if (sd.kind != SlotKind::Structure) return what + " is in " + slot + ", which holds no structures (SlotKind::Structure)";
+    if (u.access == (write ? Access::Read : Access::Write))
+        return what + " is in " + slot + ", which the pass does not " + (write ? "write" : "read");
+    if (at.offset % align)
+        return what + " is at " + std::to_string(at.offset) + " of " + slot + ", not a multiple of " + std::to_string(align);
+    return what + ", " + std::to_string(at.bytes) + " bytes at " + std::to_string(at.offset) + ", is not within " + slot +
+           " (" + std::to_string(sd.bytes) + " bytes)";
+}
+
+std::string PassImpl::bytesAt(uint32_t use, uint64_t offset, uint64_t align, uint64_t bytes, const std::string& what,
+                              bool scratch, BuildBytes& out) const {
+    RecordingImpl& r = *list->rec;
+    const PassDecl& pd = r.graph->passes[pass];
+    if (use >= pd.useCount) return what + " names no use of the pass";
+    const UseDecl& u = r.graph->uses[pd.firstUse + use];
+    const SlotDecl& sd = r.graph->slots[u.slot];
+    const std::string slot = "slot " + r.slotName(u.slot);
+    if (sd.kind != SlotKind::Bytes) return what + ": " + slot + " is not a byte slot";
+    if (scratch && (sd.own != Ownership::FrameLocal || sd.memory != Memory::Scratch || u.access != Access::Write))
+        return what + ": " + slot + " is not a Write of the frame's own Scratch memory, which all build scratch is";
+    if (!scratch && u.access == Access::Write) return what + ": the pass does not read " + slot;
+    if (!scratch && (sd.own == Ownership::EncoderSurface || sd.memory == Memory::Readback))
+        return what + ": " + slot + " is Readback memory or an encoder's surface, which feeds no build";
+    if (!(u.stages & kStageStructure)) return what + ": " + slot + " is not used at kStageStructure";
+    if (offset % align)
+        return what + ": offset " + std::to_string(offset) + " of " + slot + " is not a multiple of " + std::to_string(align);
+    if (offset > sd.bytes || bytes > sd.bytes - offset)
+        return what + ": " + std::to_string(bytes) + " bytes at " + std::to_string(offset) + " run past " + slot + " (" +
+               std::to_string(sd.bytes) + " bytes)";
+    out = {view(use), offset};
+    return {};
+}
+
+std::string PassImpl::sourceAt(const BuildSource& s, uint64_t align, uint64_t bytes, const std::string& what,
+                               BuildBytes& out) const {
+    if (s.kind == BuildSource::Kind::Slot) return bytesAt(s.use, s.offset, align, bytes, what, false, out);
+    RecordingImpl& r = *list->rec;
+    if (!(r.graph->passes[pass].flags & kPassBuildPinned))
+        return what + ": a pinned range in a pass not flagged kPassBuildPinned";
+    TimedLock<LeafMutex> l(r.pinM_);
+    if (!r.live()) return "the recording stopped";  // its pins are gone, and its refusal was counted once
+    const auto it = r.buildPins.find(s.pin.location.buffer);
+    if (it == r.buildPins.end() || s.pin.owner != r.owner_)
+        return what + ": its Pin is not one this recording took of a resident byte range";
+    const RangeImpl& x = *it->second;
+    if (s.offset % align || s.offset > x.bytes_ || bytes > x.bytes_ - s.offset)
+        return what + ": " + std::to_string(bytes) + " bytes at " + std::to_string(s.offset) + " are not within range '" +
+               x.label_ + "' (" + std::to_string(x.bytes_) + " bytes) at a multiple of " + std::to_string(align);
+    out.slot.buffer = x.alloc.buffer, out.slot.address = x.alloc.address, out.slot.bytes = x.bytes_;
+    out.offset = s.offset;
+    return {};
+}
+
+void PassImpl::buildBottom(std::span<const BottomBuild> builds) {
+    RoleScope role_(Role::Recording);
+    if (!building("buildBottom")) return;
+    const DeviceImpl& dev = *list->rec->dev;
+    std::vector<BottomView> out;
+    out.reserve(builds.size());
+    // What each build writes, as (buffer, first byte, past the last): one call's are apart, having no order.
+    std::vector<std::array<uint64_t, 3>> written;
+    std::string why;
+    for (size_t i = 0; i < builds.size() && why.empty(); ++i) {
+        const BottomBuild& b = builds[i];
+        const std::string me = "structure " + std::to_string(i);
+        if (!b.desc || b.desc->top) {
+            why = me + " has no description of a bottom-level structure";
+            break;
+        }
+        const StructureSizes z = dev.structureSizes(*b.desc);
+        BottomView v;
+        v.desc = b.desc;
+        const uint64_t scratch = b.from ? z.refit : z.build;
+        if (!z.refusal.empty()) why = me + ": " + z.refusal;
+        else if (b.triangles.size() != b.desc->triangles.size())
+            why = me + " has " + std::to_string(b.triangles.size()) + " sets of triangles where its description has " +
+                  std::to_string(b.desc->triangles.size());
+        else if (b.from && !b.desc->refit) why = me + " is refitted, and its description does not say it may be";
+        // A refit may be into a compacted copy's bytes: only the copy's maker knows them.
+        else if (!b.from && b.into.bytes < z.structure)
+            why = me + " is given " + std::to_string(b.into.bytes) + " bytes and takes " + std::to_string(z.structure);
+        if (why.empty()) why = structureAt(b.into, true, "structure #", v.into, int64_t(i));
+        if (why.empty() && b.from) why = structureAt(*b.from, false, "structure #'s source", v.from.emplace(), int64_t(i));
+        if (why.empty() && b.from && b.into.bytes < b.from->bytes)
+            why = me + " is given " + std::to_string(b.into.bytes) + " bytes and what it is refitted from has " +
+                  std::to_string(b.from->bytes);
+        if (why.empty())
+            why = bytesAt(b.scratch, b.scratchOffset, dev.facts_.rays.scratchAlign, scratch, me + "'s scratch", true, v.scratch);
+        for (size_t k = 0; k < b.triangles.size() && why.empty(); ++k) {
+            const TriangleDesc& t = b.desc->triangles[k];
+            const TriangleData& d = b.triangles[k];
+            const std::string set = me + "'s triangles " + std::to_string(k);
+            TriangleView& tv = v.triangles.emplace_back();
+            // The last vertex is read as far as its position goes.
+            why = sourceAt(d.vertices, 4, uint64_t(t.vertices - 1) * t.stride + 12, set + ": vertices", tv.vertices);
+            if (why.empty() && t.indexed) why = sourceAt(d.indices, 4, uint64_t(t.triangles) * 12, set + ": indices", tv.indices);
+            if (why.empty() && t.transformed) why = sourceAt(d.transform, 16, 48, set + ": transform", tv.transform);
+        }
+        if (!why.empty()) break;
+        const auto range = [&](const SlotView& s, uint64_t offset, uint64_t bytes) {
+            if (bytes) written.push_back({s.buffer, s.offset + offset, s.offset + offset + bytes});
+        };
+        range(v.into.slot, v.into.offset, v.into.bytes), range(v.scratch.slot, v.scratch.offset, scratch);
+        out.push_back(std::move(v));
+    }
+    std::sort(written.begin(), written.end());
+    for (size_t i = 1; i < written.size() && why.empty(); ++i)
+        if (written[i][0] == written[i - 1][0] && written[i][1] < written[i - 1][2])
+            why = "two structures or scratches of the call overlap, and nothing orders its builds";
+    if (!why.empty()) return refuseBuild("buildBottom", why);
+    if (out.empty() || !list->nat) return;
+    (void)takeRefusal();
+    list->nat->buildBottom(out);
+    settleBuild("buildBottom");
+}
+
+void PassImpl::buildTop(const TopBuild& b) {
+    RoleScope role_(Role::Recording);
+    if (!building("buildTop")) return;
+    RecordingImpl& r = *list->rec;
+    const PassGraph& g = *r.graph;
+    const PassDecl& pd = g.passes[pass];
+    const RayFacts& rays = r.dev->facts_.rays;
+    const auto slotOf = [&](uint32_t use) { return g.uses[pd.firstUse + use].slot; };
+    TopView v;
+    v.desc = b.desc, v.instances = b.instances;
+    std::string why;
+    StructureSizes z;
+    if (!b.desc || !b.desc->top) why = "it has no description of a top-level structure";
+    else if (z = r.dev->structureSizes(*b.desc); !z.refusal.empty()) why = z.refusal;
+    else if (b.instances.size() > b.desc->instances)
+        why = std::to_string(b.instances.size()) + " instances where its description allows " + std::to_string(b.desc->instances);
+    else if (b.into >= pd.useCount) why = "the structure names no use of the pass";
+    if (why.empty()) why = structureAt({b.into, 0, g.slots[slotOf(b.into)].bytes}, true, "the structure", v.into);
+    if (why.empty() && v.into.bytes < z.structure)
+        why = "its slot has " + std::to_string(v.into.bytes) + " bytes and it takes " + std::to_string(z.structure);
+    v.into.top = true;
+    if (why.empty()) why = bytesAt(b.scratch, b.scratchOffset, rays.scratchAlign, z.build, "its scratch", true, v.scratch);
+    if (why.empty())
+        why = bytesAt(b.records, b.recordsOffset, 16, b.instances.size() * uint64_t(rays.instanceBytes),
+                      "its instances' records", false, v.records);
+    if (why.empty()) {
+        const SlotDecl& sd = g.slots[slotOf(b.records)];
+        const SlotBind& sb = r.slots[slotOf(b.records)];
+        if (sd.own != Ownership::FrameLocal || sd.memory != Memory::Stream || !sb.cpu)
+            why = "its instances' records are not in a Stream slot";
+        else v.recordsCpu = sb.cpu + b.recordsOffset;
+    }
+    const bool product = why.empty() && g.slots[slotOf(b.into)].own == Ownership::SharedDerived;
+    std::vector<StructureView> structures(b.instances.size());
+    std::set<uint32_t> slotsNamed;
+    std::vector<const SlotDecl*> usesNamed(pd.useCount);  // each checked whole where first named, then by its place alone
+    std::vector<SlotView> views(pd.useCount);
+    for (size_t i = 0; i < b.instances.size() && why.empty(); ++i) {
+        const Instance& in = b.instances[i];
+        if (in.index >> 24) {
+            why = "instance " + std::to_string(i) + "'s index is " + std::to_string(in.index) + ", past 24 bits";
+            break;
+        }
+        const StructurePlace& at = in.structure;
+        if (const SlotDecl* sd = at.use < pd.useCount ? usesNamed[at.use] : nullptr;
+            sd && at.offset % rays.structureAlign == 0 && at.bytes && at.offset <= sd->bytes && at.bytes <= sd->bytes - at.offset) {
+            structures[i] = {views[at.use], at.offset, at.bytes, false};
+            continue;
+        }
+        why = structureAt(at, false, "instance #'s structure", structures[i], int64_t(i));
+        if (why.empty()) usesNamed[at.use] = &g.slots[slotOf(at.use)], views[at.use] = structures[i].slot;
+    }
+    for (uint32_t u = 0; u < pd.useCount && why.empty(); ++u)
+        if (usesNamed[u]) slotsNamed.insert(slotOf(u));
+    std::vector<StructureContents::Named> named;
+    for (uint32_t s : slotsNamed) {
+        if (!why.empty()) break;
+        const SlotBind& sb = r.slots[s];
+        const std::string label = sb.product ? "product '" + sb.product->label_ + "'" : "slot " + r.slotName(s);
+        if (product && !sb.product)
+            why = "a product's structure names " + label + ", which is the frame's own and goes with it";
+        const int32_t last = r.derived->slots[s].lastWritePass;
+        named.push_back({s, sb.built ? sb.built : sb.held, label, last > int32_t(pass) ? r.passName(uint32_t(last)) : ""});
+    }
+    if (!why.empty()) return refuseBuild("buildTop", why);
+    {
+        StructureContents& c = *r.slots[slotOf(b.into)].built;
+        TimedLock<LeafMutex> l(c.m);
+        c.tops[pass] = std::move(named);
+    }
+    if (!list->nat) return;
+    v.structures = structures;
+    (void)takeRefusal();
+    list->nat->buildTop(v);
+    settleBuild("buildTop");
+}
+
+void PassImpl::compactedSizes(std::span<const StructurePlace> from, uint32_t use, uint64_t offset) {
+    RoleScope role_(Role::Recording);
+    if (!building("compactedSizes")) return;
+    RecordingImpl& r = *list->rec;
+    const PassDecl& pd = r.graph->passes[pass];
+    std::vector<StructureView> out(from.size());
+    std::string why;
+    for (size_t i = 0; i < from.size() && why.empty(); ++i)
+        why = structureAt(from[i], false, "structure #", out[i], int64_t(i));
+    if (why.empty() && (use >= pd.useCount || !(r.graph->uses[pd.firstUse + use].stages & kStageCopy)))
+        why = "the sizes' use is not a Write of a byte slot at kStageCopy";
+    BuildBytes to;
+    if (why.empty()) {
+        const SlotDecl& sd = r.graph->slots[r.graph->uses[pd.firstUse + use].slot];
+        if (offset % 8 || offset > sd.bytes || from.size() * 8 > sd.bytes - offset)
+            why = std::to_string(from.size()) + " sizes at offset " + std::to_string(offset) +
+                  " are not 8 bytes each, 8-aligned, within their slot (" + std::to_string(sd.bytes) + " bytes)";
+        else if (from.size() > kCompactedSizesPerList - list->sizesAsked)
+            why = "more than " + std::to_string(kCompactedSizesPerList) + " compacted sizes asked for in one list";
+        to = {view(use), offset};
+    }
+    if (!why.empty()) return refuseBuild("compactedSizes", why);
+    list->sizesAsked += uint32_t(from.size());
+    if (out.empty() || !list->nat) return;
+    (void)takeRefusal();
+    list->nat->compactedSizes(out, to);
+    settleBuild("compactedSizes");
+}
+
+void PassImpl::compact(const StructurePlace& from, const StructurePlace& into) {
+    RoleScope role_(Role::Recording);
+    if (!building("compact")) return;
+    StructureView a, b;
+    std::string why = structureAt(from, false, "the source", a);
+    if (why.empty()) why = structureAt(into, true, "the copy", b);
+    if (!why.empty()) return refuseBuild("compact", why);
+    if (!list->nat) return;
+    (void)takeRefusal();
+    list->nat->compact(a, b);
+    settleBuild("compact");
+}
+
+std::string RecordingImpl::unnamedStructure(uint32_t p) const {
+    const PassGraph& g = *graph;
+    const PassDecl& pd = g.passes[p];
+    if (pd.kind == PassKind::BuildStructures) return {};
+    for (uint32_t i = pd.firstUse; i < pd.firstUse + pd.useCount; ++i) {
+        const uint32_t top = g.uses[i].slot;
+        if (g.slots[top].kind != SlotKind::Structure) continue;
+        const SlotBind& sb = slots[top];
+        // The last one built in the slot before the pass: by this graph, else by what the slot held when it was bound.
+        std::vector<StructureContents::Named> named;
+        bool here = false;
+        uint32_t since = 0;  // the graph's first pass after it was built
+        if (sb.built) {
+            TimedLock<LeafMutex> l(sb.built->m);
+            if (auto it = sb.built->tops.lower_bound(p); it != sb.built->tops.begin())
+                named = std::prev(it)->second, here = true, since = std::prev(it)->first + 1;
+        }
+        if (!here && sb.held) {
+            TimedLock<LeafMutex> l(sb.held->m);
+            if (!sb.held->tops.empty()) named = sb.held->tops.rbegin()->second;
+        }
+        for (const StructureContents::Named& n : named) {
+            const std::string who = "pass " + passName(p) + " asks rays of the structure in slot " + slotName(top) +
+                                    ", which names structures in " + n.label;
+            uint32_t s = n.slot;
+            if (!here) {  // another graph's: the slot that holds the very structures it names, if one does
+                const auto contents = n.contents.lock();
+                for (s = 0; s < slots.size() && !(contents && slots[s].held == contents); ++s) {}
+                if (s == slots.size()) return who + ": the graph binds no slot that still holds them";
+                if (!n.rewritten.empty())
+                    return who + ": pass " + n.rewritten + " of the graph that built it wrote that slot since, so it is to be built again";
+            }
+            bool reads = false;
+            for (uint32_t u = pd.firstUse; u < pd.firstUse + pd.useCount; ++u) reads |= g.uses[u].slot == s;
+            if (!reads) return who + ": the pass does not Read them";
+            for (uint32_t w = since; w < p; ++w)
+                for (uint32_t u = g.passes[w].firstUse; u < g.passes[w].firstUse + g.passes[w].useCount; ++u)
+                    if (g.uses[u].slot == s && g.uses[u].access != Access::Read)
+                        return who + ": pass " + passName(w) + " wrote that slot since, so it is to be built again";
+        }
+    }
+    return {};
+}
+
 void PassImpl::end() {
     RoleScope role_(Role::Recording);
     if (!open) return;
@@ -5566,7 +5974,8 @@ bool ListImpl::open(uint32_t pass, PassKind kind, const char* call, const std::f
     ++next;
     enc.list = this, enc.pass = pass;
     enc.pools.clear();
-    enc.open = kind == PassKind::Compute || kind == PassKind::Render || kind == PassKind::Native;
+    enc.open = kind == PassKind::Compute || kind == PassKind::Render || kind == PassKind::Native ||
+               kind == PassKind::BuildStructures;
     tlRecording = r.id_;
     if (nat) {
         PassOpen po;
@@ -5749,6 +6158,7 @@ bool ListImpl::handOff(uint32_t pass) {
     });
 }
 bool ListImpl::timestamp(uint32_t pass) { return open(pass, PassKind::Timestamp, "timestamp"); }
+PassEncoder* ListImpl::build(uint32_t pass) { return open(pass, PassKind::BuildStructures, "build") ? &enc : nullptr; }
 
 #if PALLADION_GPU_PIPELINE_GUARD
 // The pipeline guard's registry: each pipeline's uses outstanding (a list that drew or dispatched with it, until its
@@ -6311,6 +6721,7 @@ Reclaimed DeviceImpl::reclaimStep() {
         DeviceLock l(m_);
         budgetStale_ = system && (beside || frees != freesBegun_);
         const bool over = system && !budgetStale_ && followSystemBudget(*system, budgetSaid);
+        out.frameBound = frame_->bound();
         const auto counted = [&](MemKind k) { return over && system->kinds >> int(k) & 1; };
         const auto now = std::chrono::steady_clock::now();
         if (!budgetStale_) {
@@ -6548,7 +6959,7 @@ Reclaimed DeviceImpl::reclaim() {
             if (std::ranges::none_of(retired_, [&](const Retired& r) { return takeable(r); })) break;
         }
         const Reclaimed more = reclaimStep();
-        out.pressure |= more.pressure;
+        out.pressure |= more.pressure, out.frameBound = more.frameBound;
         for (size_t k = 0; k < kFrameKinds; ++k)
             out.frameBytes[k] += more.frameBytes[k], out.deferredBytes[k] += more.deferredBytes[k];
         out.frameChunks += more.frameChunks, out.stagingBytes += more.stagingBytes, out.keptBytes += more.keptBytes;
@@ -6563,7 +6974,7 @@ FramePoolStats DeviceImpl::framePool() const {
     FramePoolStats st;
     st.chunks = p.chunks, st.bytes = p.held, st.made = p.made, st.freed = p.freed, st.reused = p.reused;
     st.textureMade = p.textureMade, st.textureFreed = p.textureFreed;
-    st.limit = frame_->limit(), st.bound = std::min(frame_->limit(), frame_->systemBound);
+    st.limit = frame_->limit(), st.bound = frame_->bound();
     st.idleChunks = p.idle.size(), st.idleBytes = p.idle.bytes();
     return st;
 }
@@ -6848,7 +7259,7 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
     if (growthWaits) return wait(needplan::Obstacle::Growth, false);
     if (!b->fits(total)) return wait(needplan::Obstacle::Budget, false);
     const needplan::Plan pl = withinSystem(root, c.parts, !r.noLoan, decideRoom(root, c.parts, !r.noLoan));
-    const uint64_t bound = std::min(root->limit(), root->systemBound);
+    const uint64_t bound = root->bound();
     if (pl.outcome != needplan::Outcome::Commit) {
         out.what = pl.outcome == needplan::Outcome::Batch
                        ? "the frame pool is at its bound (" + std::to_string(bound) + " bytes): " +
@@ -6968,6 +7379,9 @@ Place DeviceImpl::placeOf(const SlotDecl& sd) {
 
 std::vector<Place> DeviceImpl::placesOf(const PassGraph& g) {
     std::vector<Place> out;
+    for (const SlotDecl& sd : g.slots)
+        if (sd.own == Ownership::FrameLocal && sd.kind == SlotKind::Bytes && sd.memory == Memory::Stream)
+            out.push_back({MemKind::Stream, sd.bytes, kAlign, sd.key});
     for (const SlotDecl& sd : g.slots)
         if (placed(sd)) out.push_back(placeOf(sd));
     return out;
@@ -7120,7 +7534,7 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                         why = "product '" + p->label_ + "' was refused: " + p->refusal_;
                     } else {
                         const ComponentDesc& c = p->comps_[b.component];
-                        const bool same = c.kind == sd.kind && (sd.kind == SlotKind::Bytes ? c.bytes == sd.bytes
+                        const bool same = c.kind == sd.kind && (sd.kind != SlotKind::Texture ? c.bytes == sd.bytes
                                                                                            : c.texture == sd.texture);
                         if (!same) why = "slot " + r->slotName(s) + " does not match component " +
                                          std::to_string(b.component) + " of product '" + p->label_ + "'";
@@ -7161,7 +7575,7 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                         a.usage = b.usage = 0;
                         return a == b && (t.usage & ~p.usage) == 0;
                     };
-                    if (pl.kind != sd.kind || (sd.kind == SlotKind::Bytes ? pl.bytes != sd.bytes : !sameTexture(pl.texture, sd.texture))) {
+                    if (pl.kind != sd.kind || (sd.kind != SlotKind::Texture ? pl.bytes != sd.bytes : !sameTexture(pl.texture, sd.texture))) {
                         why = "slot " + r->slotName(s) + " does not match plane " + std::to_string(b.plane) + " of surface '" +
                               sf->label_ + "'";
                         continue;
@@ -7200,6 +7614,15 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                     why = "slot " + r->slotName(s) + " has the key kWholeFrame, reserved for a growth of the whole frame";
                 else if (g.slots[s].own == Ownership::FrameLocal && !keys.insert(g.slots[s].key).second)
                     why = "slot " + r->slotName(s) + " has a key another frame-local slot of the graph has";
+            for (const SlotDecl& sd : g.slots) r->hasStructures |= sd.kind == SlotKind::Structure;
+            if (!facts_.rays.enabled) {
+                for (uint32_t s = 0; s < g.slots.size() && why.empty(); ++s)
+                    if (g.slots[s].kind == SlotKind::Structure)
+                        why = "slot " + r->slotName(s) + " holds acceleration structures, and " + rayRefusal(facts_);
+                for (uint32_t p = 0; p < g.passes.size() && why.empty(); ++p)
+                    if (g.passes[p].kind == PassKind::BuildStructures)
+                        why = "pass " + r->passName(p) + " builds acceleration structures, and " + rayRefusal(facts_);
+            }
             // Multisampled textures this recording makes (its frame-local ones): each format, use and count one
             // DeviceFacts::msaa states, before any is made.
             if (why.empty()) {
@@ -7212,10 +7635,13 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                 const SlotDecl& sd = g.slots[s];
                 if (sd.own != Ownership::FrameLocal || !sd.carried) continue;
                 auto it = fr.kept.find(sd.key);
-                const uint64_t size = sd.kind == SlotKind::Bytes ? sd.bytes : textureBytes(sd.texture);
+                const uint64_t size = sd.kind != SlotKind::Texture ? sd.bytes : textureBytes(sd.texture);
                 if (it == fr.kept.end() || it->second.bytes != size)
                     why = "carried slot " + r->slotName(s) + ": key " + std::to_string(sd.key) +
                           (it == fr.kept.end() ? " is not kept by the frame's previous recording" : " was kept at another size");
+                else if (sd.kind == SlotKind::Structure && !it->second.structures)
+                    why = "carried slot " + r->slotName(s) + ": what was kept under key " + std::to_string(sd.key) +
+                          " is no acceleration structure";
                 else if (it->second.lastWriter &&
                          it->second.lastWriter.verdict() == Verdict::Bad)
                     why = "carried slot " + r->slotName(s) + ": its last writer failed or was rejected";
@@ -7322,7 +7748,7 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                     // Committed: products, surfaces, seeds, the frame's kept slots.
                     auto conservative = Obligations{kStageCompute | kStageVertex | kStageFragment | kStageColorTarget |
                                                         kStageDepthTarget | kStageCopy | kStageTile,
-                                                    kAccWrites, 0, false, false};
+                                                    kAccWrites & ~kAccStructureWrite, 0, false, false};
                     // A product's producer is the segment holding the last write of any of its components here.
                     std::map<ProductImpl*, int32_t> lastOfProduct;
                     for (uint32_t s = 0; s < g.slots.size(); ++s)
@@ -7334,9 +7760,13 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                     for (uint32_t s = 0; s < g.slots.size(); ++s) {
                         const SlotDecl& sd = g.slots[s];
                         SlotBind& sb = r->slots[s];
+                        const bool structure = sd.kind == SlotKind::Structure;
+                        if (structure && dv.slots[s].lastWriteSegment >= 0) sb.built = std::make_shared<StructureContents>();
                         if (sd.own == Ownership::SharedDerived) {
                             const SlotBinding& b = bindings.slots[s];
                             auto p = std::static_pointer_cast<ProductImpl>(b.product);
+                            if (structure && sd.produced) p->structures[b.component] = sb.built;
+                            else if (structure) sb.held = p->structures[b.component];
                             sb.product = p, sb.component = b.component, sb.mem = p->mem[b.component];
                             const Allocation& pa = sb.mem->a;
                             sb.memId = p->memIds[b.component], sb.buffer = pa.buffer, sb.address = pa.address;
@@ -7373,6 +7803,9 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                                 p->writesKnown = true;
                             } else {
                                 seed.obligations = p->writesKnown ? p->writes[b.component] : conservative;
+                                if (structure && !p->writesKnown)
+                                    seed.obligations.writeStages = kStageStructure,
+                                    seed.obligations.writeAccess = kAccStructureWrite;
                                 seed.obligations.readStages = 0;
                                 if (p->state_ == ProductState::Producing) {
                                     sb.producedBy = p->producer;
@@ -7397,6 +7830,7 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                         } else if (sd.carried) {
                             const Kept& k = fr.kept[sd.key];
                             sb.carriedFrom = k.lastWriter;
+                            sb.held = k.structures;
                             // Only a graph that overwrites it waits for the readers: a reading one passes them on.
                             if (dv.slots[s].lastWriteSegment >= 0)
                                 for (const SegRef& x : k.readers)
@@ -7416,8 +7850,9 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                         if (sd.own != Ownership::FrameLocal || !sd.kept) continue;
                         Kept k;
                         k.block = r->slots[s].block;
+                        k.structures = r->slots[s].built ? r->slots[s].built : r->slots[s].held;
                         fr.hold(k.block);
-                        k.bytes = sd.kind == SlotKind::Bytes ? sd.bytes : textureBytes(sd.texture);
+                        k.bytes = sd.kind != SlotKind::Texture ? sd.bytes : textureBytes(sd.texture);
                         const Obligations& f = dv.slots[s].final;
                         k.obligations = {f.writeStages, f.writeAccess, f.readStages, false, false};
                         if (sd.carried) {
@@ -7619,6 +8054,9 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
                         !r->headerWritten(h.pass, h.slot, h.offset))
                         why = r->headerUnwritten(h);
             }
+            if (r->hasStructures && why.empty())
+                for (uint32_t p = 0; p < g.passes.size() && why.empty(); ++p)
+                    if (r->derived->segmentOfList[r->derived->listOfPass[p]] == ref.segment) why = r->unnamedStructure(p);
             for (uint32_t s = 0; s < g.slots.size() && why.empty(); ++s) {
                 const SlotFacts& f = r->derived->slots[s];
                 if (!std::binary_search(f.segments.begin(), f.segments.end(), ref.segment)) continue;
@@ -7706,7 +8144,7 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
             if (api_ == Api::Vulkan && lastTransfer_ > waitedTransfer_) {
                 if (opts_.mutation != Mutation::TransferWait || opts_.sync == SyncMode::Oracle)
                     // Everything after it may read the copies (and fetch indices from an Index range's).
-                    rec->waits.push_back({lastTransfer_, transferWaitStages(transferIndex_)});
+                    rec->waits.push_back({lastTransfer_, transferWaitStages(transferIndex_, facts_.rays.enabled)});
                 waitedTransfer_ = lastTransfer_;
                 transferIndex_ = false;
             }
@@ -8514,6 +8952,7 @@ bool DeviceImpl::reserveProduct(ProductImpl& pr, BudgetImpl* b, Budget& budget, 
     p->readerStages.resize(p->comps_.size());
     p->abandoned.resize(p->comps_.size());
     p->poisoned.resize(p->comps_.size());
+    p->structures.resize(p->comps_.size());
     p->memIds.resize(p->comps_.size());
     auto refuse = [&](std::string why, Refusal a) {
         p->state_ = ProductState::Refused;
@@ -8524,8 +8963,11 @@ bool DeviceImpl::reserveProduct(ProductImpl& pr, BudgetImpl* b, Budget& budget, 
     if (!b) return refuse(foreign(budget), TA::never());
     // A component of no bytes: the budget would charge nothing for the device's smallest allocation (256 bytes).
     for (const ComponentDesc& c : p->comps_)
-        if ((c.kind == SlotKind::Bytes ? c.bytes : textureBytes(c.texture)) == 0)
+        if ((c.kind != SlotKind::Texture ? c.bytes : textureBytes(c.texture)) == 0)
             return refuse("component '" + c.label + "' has no bytes", TA::never());
+    for (const ComponentDesc& c : p->comps_)
+        if (std::string m = c.kind == SlotKind::Structure ? rayRefusal(facts_) : std::string(); !m.empty())
+            return refuse("component '" + c.label + "' holds acceleration structures, and " + m, TA::never());
     for (const ComponentDesc& c : p->comps_)  // a multisampled texture no fact states
         if (std::string m = c.kind == SlotKind::Texture ? msaaRefusal(facts_, c.texture) : std::string(); !m.empty())
             return refuse("component '" + c.label + "': " + m, TA::never());
@@ -8537,9 +8979,9 @@ bool DeviceImpl::reserveProduct(ProductImpl& pr, BudgetImpl* b, Budget& budget, 
     // Each component's memory is kept: as many of its size class as the product has components of that class.
     const auto served = [&](const ComponentDesc& c) {
         const uint64_t n = memoryFor(c.bytes);
-        return c.kind == SlotKind::Bytes &&
+        return c.kind != SlotKind::Texture &&  // bytes and structures lie in buffers of one make
                kept_.count(MemKind::Product, n) >= size_t(std::ranges::count_if(p->comps_, [&](const ComponentDesc& o) {
-                   return o.kind == SlotKind::Bytes && memoryFor(o.bytes) == n;
+                   return o.kind != SlotKind::Texture && memoryFor(o.bytes) == n;
                }));
     };
     if (std::ranges::all_of(p->comps_, served)) {
@@ -8580,7 +9022,7 @@ detail::SurfaceAnswer DeviceImpl::makeSurface(std::vector<PlaneDesc> planes, std
     LineageScope lineage(retryOf, listShape(LineageOp::Surface, planes));
     lineage.at(surface_.get());
     uint64_t total = 0;
-    for (const PlaneDesc& p : planes) total += alignUp(p.kind == SlotKind::Bytes ? p.bytes : textureBytes(p.texture));
+    for (const PlaneDesc& p : planes) total += alignUp(p.kind != SlotKind::Texture ? p.bytes : textureBytes(p.texture));
     // Owned from its make on, as product's: `made` reserved, the surface and its vectors made before the memory.
     std::vector<Allocation> made;
     made.reserve(planes.size());
@@ -8678,11 +9120,28 @@ detail::SurfaceAnswer DeviceImpl::importSurface(SurfaceImport in) {
     return out;
 }
 
+namespace {
+// Whether a module's code asks rays: its SPIR-V declares the RayQueryKHR capability (4472). Capabilities are a module's
+// first instructions, so this reads a few words.
+bool asksRays(const ShaderModule& m) {
+    constexpr uint32_t kOpCapability = 17, kRayQueryKHR = 4472;
+    for (size_t at = 20; at + 8 <= m.spirv.size(); at += 8) {
+        uint32_t w[2];
+        std::memcpy(w, m.spirv.data() + at, sizeof w);
+        if (w[0] != (2u << 16 | kOpCapability)) return false;
+        if (w[1] == kRayQueryKHR) return true;
+    }
+    return false;
+}
+}  // namespace
+
 std::shared_ptr<Pipeline> DeviceImpl::computePipeline(const ComputePipelineDesc& desc) {
     std::string error;
     std::shared_ptr<Pipeline> p;
     if (!desc.module) {
         error = "compute pipeline '" + desc.label + "': no module";
+    } else if (!facts_.rays.enabled && asksRays(*desc.module)) {
+        error = "compute pipeline '" + desc.label + "': module '" + desc.module->id + "' asks rays, and " + rayRefusal(facts_);
     } else if (opts_.mutation != Mutation::None && facts_.appleGpu && !desc.module->mutationSafe) {
         // The hang rule, kept by the device: under a mutation on an Apple GPU, a module without the mark is refused.
         error = "compute pipeline '" + desc.label + "': module '" + desc.module->id +
@@ -8701,6 +9160,8 @@ std::shared_ptr<Pipeline> DeviceImpl::renderPipeline(const RenderPipelineDesc& d
     std::shared_ptr<Pipeline> p;
     if (!desc.module) {
         error = "render pipeline '" + desc.label + "': no module";
+    } else if (!facts_.rays.enabled && asksRays(*desc.module)) {
+        error = "render pipeline '" + desc.label + "': module '" + desc.module->id + "' asks rays, and " + rayRefusal(facts_);
     } else if (opts_.mutation != Mutation::None && facts_.appleGpu && !desc.module->mutationSafe) {
         error = "render pipeline '" + desc.label + "': module '" + desc.module->id +
                 "' is not mutation-safe, and this device runs a mutation on an Apple GPU";
@@ -8721,13 +9182,48 @@ std::shared_ptr<Pipeline> DeviceImpl::renderPipeline(const RenderPipelineDesc& d
     return p;
 }
 
+StructureSizes DeviceImpl::structureSizes(const StructureDesc& d) const {
+    StructureSizes z;
+    const RayFacts& rays = facts_.rays;
+    std::string& why = z.refusal;
+    why = rayRefusal(facts_);
+    if (!why.empty()) return z;
+    if (d.top) {
+        if (!d.triangles.empty()) why = "a top-level structure has instances and no triangles";
+        else if (d.refit || d.compact) why = "only a bottom-level structure is refitted or compacted";
+        else if (d.instances > rays.maxInstances)
+            why = std::to_string(d.instances) + " instances, more than the device's " + std::to_string(rays.maxInstances);
+    } else {
+        uint64_t n = 0;
+        if (d.instances) why = "a bottom-level structure has triangles and no instances";
+        else if (d.triangles.empty()) why = "a bottom-level structure has at least one set of triangles";
+        else if (d.triangles.size() > rays.maxGeometries)
+            why = std::to_string(d.triangles.size()) + " sets of triangles, more than the device's " +
+                  std::to_string(rays.maxGeometries);
+        for (const TriangleDesc& t : d.triangles) {
+            n += t.triangles;
+            if (!why.empty()) continue;
+            if (!t.vertices || !t.triangles) why = "a set of no triangles, or of no vertices";
+            else if (t.stride < 12 || t.stride % 4) why = "a stride of " + std::to_string(t.stride) + ": at least 12, a multiple of 4";
+            else if (!t.indexed && uint64_t(t.triangles) * 3 > t.vertices) why = "fewer vertices than its triangles have, and no indices";
+        }
+        if (why.empty() && n > rays.maxTriangles)
+            why = std::to_string(n) + " triangles, more than the device's " + std::to_string(rays.maxTriangles);
+    }
+    if (!why.empty()) return z;
+    z = backend_->structureSizes(d);
+    // So that structures placed one after another each start where one may.
+    if (z.refusal.empty()) z.structure = (z.structure + rays.structureAlign - 1) / rays.structureAlign * rays.structureAlign;
+    return z;
+}
+
 std::span<std::byte> DeviceImpl::slotBytes(Recording& rec, uint32_t slot) {
     DeviceLock l(m_);
     auto& r = static_cast<RecordingImpl&>(rec);
     if (slot >= r.slots.size() || !r.slots[slot].cpu) return {};
     const SlotDecl& sd = r.graph->slots[slot];
     const SlotBind& sb = r.slots[slot];
-    uint64_t bytes = sd.kind == SlotKind::Bytes ? sd.bytes : textureBytes(sd.texture);
+    uint64_t bytes = sd.kind != SlotKind::Texture ? sd.bytes : textureBytes(sd.texture);
     if (sb.surface) bytes = sb.surface->allocs[sb.plane].bytes;
     return {sb.cpu, bytes};
 }

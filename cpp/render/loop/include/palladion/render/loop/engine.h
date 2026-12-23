@@ -97,6 +97,8 @@ struct Described {
   std::shared_ptr<const graph::Graph> graph;
   std::shared_ptr<const graph::Canonical> canonical;
   std::shared_ptr<const graph::Plan> plan;
+  // What it was lowered for, where that is not the job's: the same groups of implementations, and the same size.
+  std::shared_ptr<const graph::ResolvedPreset> preset;
   // What the position reads from resident memory: one set, of this engine's store (Engine::residents()); null: nothing.
   std::shared_ptr<const ResidentSet> residents;
   std::uint64_t frameKey = 0;     // the record's join key beside the position
@@ -467,8 +469,9 @@ class Engine {
 
   std::mutex pM_;
   std::condition_variable pCv_;
-  // The pool's tasks: an edit's and every submit, which go first, then a master's, each in order of arrival. A submit is
-  // short, its order was settled before it was queued, and an edit can be waiting for a master's.
+  // The pool's tasks: an edit's and every submit, which go first, then a master's, each in order of arrival, but a task
+  // goes before those of later frames of its stream. A submit is short, its order was settled before it was queued, and
+  // an edit can be waiting for a master's.
   std::deque<Effect> pq_[2];
   bool poolEmpty() const { return pq_[0].empty() && pq_[1].empty() && over_.empty(); }  // under pM_
   std::uint64_t rng_ = 0;
