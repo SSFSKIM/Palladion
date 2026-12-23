@@ -128,17 +128,18 @@ def lines_in_force(announce_file: str, now: float) -> list[str]:
 
 class Who:
     """What a waiter says of itself: its run, its job, how long the job may take, whether the run is
-    a landing's, whether it is timed, and when it first asked (kept when it must queue again)."""
+    a landing's, whether it is timed, and when it first asked (kept when it must queue again).
+    `ahead_h` lines it up as if it had asked that much earlier: a deadline's, by arrangement."""
 
     def __init__(self, run: str, job: str, limit_min: float, landing: bool = False, arrived: float | None = None,
-                 timed: bool = False):
-        self.run, self.job, self.limit_min, self.landing = run, job, limit_min, landing
+                 timed: bool = False, ahead_h: float = 0):
+        self.run, self.job, self.limit_min, self.landing, self.ahead_h = run, job, limit_min, landing, ahead_h
         self.short = not timed and not landing and 0 < limit_min <= SHORT_MIN
         self.arrived = time.time() if arrived is None else arrived
 
     def said(self) -> dict:
         return {"run": self.run, "job": self.job, "limit_min": self.limit_min, "landing": self.landing,
-                "arrived": self.arrived, "pid": os.getpid()}
+                "arrived": self.arrived, "ahead_h": self.ahead_h, "pid": os.getpid()}
 
 
 class Slot:
@@ -187,8 +188,8 @@ class Queue:
     def ticket(self, who: Who, first: bool = False):
         """A place in line. `first` puts it ahead of every other but a landing's: a short job's, whose
         name then sorts so for every waiter, those that know no short jobs included."""
-        name = (f"{0 if who.landing else 1}-{0 if first else int(who.arrived * 1000):015d}-{os.getpid()}-"
-                f"{secrets.token_hex(4)}")
+        name = (f"{0 if who.landing else 1}-{0 if first else int((who.arrived - 3600 * who.ahead_h) * 1000):015d}-"
+                f"{os.getpid()}-{secrets.token_hex(4)}")
         tmp = self.q / f".{name}.tmp"
         with open(tmp, "w") as f:
             fcntl.flock(f, fcntl.LOCK_EX)  # before it has its name: a ticket seen unlocked is a dead one
@@ -413,7 +414,7 @@ def clock(t) -> str:
 
 def describe(r: dict) -> str:
     return (f"{r.get('job')} of {'landing ' if r.get('landing') else ''}{r.get('run')} "
-            f"(limit {float(r.get('limit_min') or 0):.0f} min)")
+            f"(limit {float(r.get('limit_min') or 0):.0f} min{', moved up' if r.get('ahead_h') else ''})")
 
 
 def state(r: dict) -> str:
@@ -451,7 +452,7 @@ def cmd_run(a, q: Queue) -> int:
     def say(s: str) -> None:
         with contextlib.suppress(OSError, ValueError):  # a caller that is gone must not cut the cleanup short
             print(f"queue: {s}", file=sys.stderr, flush=True)
-    who = Who(a.name, "a command", a.limit, a.landing, timed=a.alone)
+    who = Who(a.name, "a command", a.limit, a.landing, timed=a.alone, ahead_h=a.ahead)
     stopped = []
 
     def stop(n, _):
@@ -542,6 +543,9 @@ def main(argv: list[str]) -> int:
     r.add_argument("--alone", action="store_true", help="a measured run: first wait for the CI jobs already running")
     r.add_argument("--alone-wait", type=float, default=45, metavar="MIN", help="how long --alone waits for them")
     r.add_argument("--landing", action="store_true", help="only for a Palladion landing's own check: ahead of the rest")
+    r.add_argument("--ahead", type=float, default=0, metavar="HOURS",
+                   help="for a deadline, by arrangement with whoever looks after the queue: line up as if it had "
+                        "come this much earlier (at most 24)")
     r.add_argument("command", nargs=argparse.REMAINDER, metavar="-- COMMAND")
     a = ap.parse_args(argv)
     q = Queue(Path(os.path.expanduser(a.slots_dir)), a.slots, a.announce or None,
@@ -553,6 +557,8 @@ def main(argv: list[str]) -> int:
         a.command = a.command[1:]
     if not a.command:
         ap.error("run: no command (run --name ... --limit MIN -- <command>)")
+    if not 0 <= a.ahead <= 24:
+        ap.error("run: --ahead is 0 to 24 hours")
     return cmd_run(a, q)
 
 

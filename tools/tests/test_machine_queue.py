@@ -270,6 +270,16 @@ def test_a_landing_waits_for_no_turn_and_ends_one(tmp_path, clock):
     assert clock.now() - t >= 110 + 300 + 20 * 60  # and the CI's whole turn came after
 
 
+def test_a_job_moved_up_goes_before_earlier_ones_but_after_landings_and_short_jobs(tmp_path, clock):
+    q = queue(tmp_path, clock)
+    up = mq.Who("up", "j", 30, arrived=clock.now() + 60, ahead_h=2)
+    old = mq.Who("old", "j", 30, arrived=clock.now() - 3 * 3600)
+    with q.ticket(who(clock, "early")) as early, q.ticket(old) as older, q.ticket(up) as moved, \
+            q.ticket(who(clock, "s"), True) as short, q.ticket(who(clock, "land", landing=True)) as land:
+        assert q.waiting() == [land, short, older, moved, early]
+        assert q.show().count("moved up") == 1 and "of up (limit 30 min, moved up)" in q.show()
+
+
 def test_show_names_what_runs_what_waits_and_the_longest_wait(tmp_path, clock):
     q = queue(tmp_path, clock)
     assert q.show() == "running  nothing\nwaiting  nobody"
