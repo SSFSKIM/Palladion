@@ -311,7 +311,10 @@ TEST(ValidateSnapshot, EmptySectionsHaveOneForm) {
 
   S::FrameSnapshotT card_only = snapshot(Shape{});  // a card keeps the light, exposure, camera
   card_only.tier1->draws.clear();
+  for (auto& card : card_only.tier1->cards) card->domain = S::RadiometricDomain::SceneReferred;
   EXPECT_EQ(paths(pack(card_only), 4), Paths{});
+  for (auto& card : card_only.tier1->cards) card->domain = S::RadiometricDomain::DisplayReferred;
+  EXPECT_EQ(paths(pack(card_only), 4), (Paths{"tier1.lamps", "tier1.sky"}));  // ink, which is drawn unlit
 }
 
 TEST(ValidateSnapshot, EmptyTier1HoldsTheSentinelCamera) {
