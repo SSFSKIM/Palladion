@@ -127,7 +127,8 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   // A caller that takes two views for a shutter takes one where only light changes in it: under the mean of its steps,
   // which is what their pictures would add up to, or as it is in the middle where a lamp turns or moves. Not under an
   // overlay that changes too: what it covers at a step is of that step's light (I4).
-  const bool lamps_alone = roots.two_views && !roots.ids && all > 1 && scene::moving_steps(d) == 1 && d.overlay.size() <= 1;
+  const bool still = all > 1 && scene::moving_steps(d) == 1, one_overlay = d.overlay.size() <= 1;
+  const bool lamps_alone = roots.two_views && !roots.ids && still && one_overlay;
   const std::size_t light = scene::only_dims(s3) ? all : all / 2;
   const std::size_t steps3 = lamps_alone ? 1 : all;
   std::vector<std::optional<NodeRef>> v3(steps3);
@@ -135,7 +136,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   for (const scene::Draw3& draw : s3.draws)
     if (draw.kind == scene::Draw3::Kind::Kernel && draw.kernel.u_samples && draw.kernel.v_samples)
       surfaces.push_back(Input::of(b.add(kExprSurface, expr_surface_params(draw.kernel))));
-  const bool pair = roots.two_views && !roots.ids && steps3 >= 4 && steps3 % 4 == 0 && (d.overlay.size() <= 1 || (d.overlay.size() == steps3 && steps3 <= 8));
+  const bool pair = roots.two_views && !roots.ids && steps3 >= 4 && steps3 % 4 == 0 && (one_overlay || (!still && d.overlay.size() == steps3 && steps3 <= 8));
   if (has3d && !pair)
     for (std::size_t k = 0; k < steps3; ++k)
       v3[k] = b.add("engine.view3d",

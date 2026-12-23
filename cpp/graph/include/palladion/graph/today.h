@@ -54,7 +54,8 @@ struct TodayRoots {
   /// instead of adding one for each step, where the description is one that takes it: four steps or a multiple of it, one
   /// overlay at most or eight steps at most with one for each, and no ids asked for. What the node can draw beside is the
   /// caller's to ask first (view3d::shutter_draws). Where only the light changes, under an overlay that holds still, one
-  /// engine.view3d is enough: under the steps' mean light, or the middle step's where a lamp turns or moves.
+  /// engine.view3d is enough: under the steps' mean light, or the middle step's where a lamp turns or moves. Under one that
+  /// changes too, each step's light has its own view, as without two views.
   bool two_views = false;
 };
 
