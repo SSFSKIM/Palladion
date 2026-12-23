@@ -18,7 +18,7 @@ from palladion.rig.drawings import DrawnKeys, along, largest
 from palladion.rig.spring import following
 
 UNIT = 6.6 / 600  # units a pixel of the pictures: the head some 6.6 units high
-HAIR = ("hLx", "hRx", "hLt", "hRt")
+HAIR = ("hLx", "hRx")
 BEARD = ("stL", "stR", "r0L", "r0R", "r1L", "r1R")
 TIP = ("r2L", "r2R", "r3L", "r3R", "btip")
 FPS = 24
@@ -91,7 +91,7 @@ def scene(folder: Path) -> Scene:
             out[keys.names[i]] = t.read("value", 0)
         return out
 
-    sets = [dict(zip(keys.names, weights)), later("hair", 3.4, .42), later("beard", 3.0, .5), later("tip", 1.9, .42)]
+    sets = [dict(zip(keys.names, weights)), later("hair", 3.4, .5), later("beard", 3.0, .5), later("tip", 1.9, .42)]
     brows = Tracker(key="brows")
     brows.value = (0, 0)
     for k, up in ((3, .16), (5, .0), (7, .2), (9, 0.0)):
