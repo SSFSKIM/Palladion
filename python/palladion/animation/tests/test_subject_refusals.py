@@ -41,7 +41,7 @@ def _subject(kind: str, up: bool = False):
     elif kind == "grid":
         s, shown = Grid(Square(), Circle(), columns=2, column_gap=0.5), []
     else:
-        up_and_down = palladion.time() if kind == "wave" else 1.0
+        up_and_down = palladion.expr.time() if kind == "wave" else 1.0
         s = ParametricSurface(lambda u, v: (u, v, u * v * up_and_down), u_range=(-1, 1), v_range=(-1, 1),
                               resolution=(4, 4))
         shown = _camera()
