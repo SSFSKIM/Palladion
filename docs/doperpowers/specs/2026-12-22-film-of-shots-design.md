@@ -97,15 +97,16 @@ film = P.Film("shots/01_question.py", formula, "shots/04_end.py", music=[
 **The film file,** `<out>/<stem>.film.json`, is written once every shot is built, and the film's pictures and its video are made from it. The film's run removes an earlier one before it builds a shot. A script that fails before that (an error of its own, a list `P.Film` refuses, a flag that doesn't parse) leaves what the last run made, as a scene's script does: the exit status says so.
 
 ```json
-{"format": "palladion.film/1",
+{"format": "palladion.film/2",
  "rate": [60, 1],
  "shots": [
   {"name": "02_area", "package": "02_area/02_area.pldn", "package_hash": "<64 hex>", "first": 0, "end": 2490}],
+ "passages": [],
  "music": [
   {"name": "theme", "blob": "<64 hex>", "start": 0, "end": 40680, "offset": [0, 1], "gain_db": -18.0, "fade_in": 60, "fade_out": 120}]}
 ```
 
-- `first` and `end` are frames of the shot's scene: its picture shows `first` up to, not including, `end`. No position is written: a shot starts where those before it end. A shot's clock 0 lies `first` frames before its cut, and its speech is placed from there.
+- `first` and `end` are frames of the shot's scene: its picture shows `first` up to, not including, `end`. No position is written: a shot starts where those before it end, and *Passages between shots* has what `passages` holds. A shot's clock 0 lies `first` frames before its cut, and its speech is placed from there.
 - `package` is relative to the film file; the hash decides which package it is. `name` is the place's, unique in the film. Two places may name one package.
 - Music's `start` and `end` are frames of the film, `fade_in` and `fade_out` lengths in frames, `offset` the seconds into the music file at `start`, as a fraction. `music` is always there, and empty for a film without any. A file's second row has `-2` after its name.
 - Size, preset and shutter aren't in it: they are a job's options, as for one package.
@@ -117,7 +118,7 @@ film = P.Film("shots/01_question.py", formula, "shots/04_end.py", music=[
 
 ## Passages between shots
 
-> **Status, 2026-12-23:** proposed for the 49th landing, not built. Two authors of films asked for it (C10's ten-minute film, an author of the third round): "no fade between scenes of a film". The owner's ruling was "a cross-fade between two shots needs one scene *at first*"; this is what comes after. Each shot is still built by itself, so an edit still builds one shot.
+> **Status, 2026-12-23:** built, but for the drawing: the daemon refuses a mixed frame by name (`cpp/daemon/jobs/src/mixed.h`, `require_mixing`), so a film with a passage makes no video yet. Two authors of films asked for it (C10's ten-minute film, an author of the third round): "no fade between scenes of a film". The owner's ruling was "a cross-fade between two shots needs one scene *at first*"; this is what comes after. Each shot is still built by itself, so an edit still builds one shot.
 
 ```python
 film = P.Film(
@@ -132,8 +133,8 @@ film = P.Film(
 ```
 
 - **A dissolve overlaps its two shots,** as in an editing program. The second starts while the first still has `.5` s to go, both keep moving, and the film is shorter by its length. The second shot's weight in the `k`th of its `n` frames is `k/(n+1)`, so none of them is one shot alone.
-- **A fade through a colour doesn't overlap,** and the film's length stays. Its first half lies over the end of the one shot and its second over the start of the other, whatever moves or is said there. At the film's start or end all of it lies over the one shot there. Its weights go in equal steps too, and at the middle one frame is the colour alone.
-- **Speech, music and effects aren't faded by either.** A generated clip's own sound is part of its picture and fades with it. A shot's speech is placed from the shot's own start, as at a cut, and plays at its full level under a passage; music goes on. Under a dissolve the speech of two shots may come to lie at one time: that is refused as at a cut, naming the two lines and what moves them (`until=`, `picture_from=`, a shorter dissolve).
+- **A fade through a colour doesn't overlap,** and the film's length stays. Its first half lies over the end of the one shot and its second over the start of the other, whatever moves or is said there; of an odd number of frames the first has one more. At the film's start or end all of it lies over the one shot there. Its weights go in equal steps too, and one frame is the colour alone: the last over the one shot (`k/n` of the colour in the `k`th of `n`, then `(m+1-k)/(m+1)` in the `m` over the other), and the first of all where the film opens with it (`(n+1-k)/n`).
+- **Speech, music and effects aren't faded by either.** A generated clip's own sound is part of its picture and fades with it (one that begins inside a passage rises over what is left of it, and one that ends inside falls to its end). A shot's speech is placed from the shot's own start, as at a cut, and plays at its full level under a passage; music goes on. Under a dissolve the speech of two shots may come to lie at one time: that is refused as at a cut, naming the two lines and what moves them (`until=`, `picture_from=`, a shorter dissolve).
 - **Where a shot is cut** (`until=`, `picture_from=`) is where its picture ends or starts, its part of the passage included.
 - `shot.start` and `shot.end`, where a `Music` may be placed, are where the shot's picture first and last shows. So two shots' overlap under a dissolve.
 - **The picture is mixed as the viewer sees it:** both finished frames, in the display's encoded values (sRGB's curve) and not in light, since that is what editing programs do and what a fade through black is expected to look like. The film file's record names the space, so an option can come later. The formula, whose tag is `mix/1`: each picture's display-linear light is encoded with that curve, carried on above white and mirrored below 0; then `a + (b - a) * w`, a colour standing for either picture; then it is decoded. All of it is in floats and nothing is limited or rounded before the output's own dither and rounding, or a slow dissolve would show steps. Each shot is drawn exactly as it is alone.
@@ -146,7 +147,9 @@ film = P.Film(
 
 The engine reads `/2` alone, since the SDK and the engine come from one build.
 
-**A mixed frame's digest** is the hash of a tag for the formula (`mix/1`), both frames' digests or the colour, and the weight as a fraction. So a passage is a part of the video of its own: an entry between two shots, whose frames the video's list calls by both shots' names.
+**A mixed frame's digest** is the hash of a tag for the formula (`mix/1`), both frames' digests or the colour, and the weight as a fraction in lowest terms. The daemon makes it, from what it remembers of the two packages. So a passage is a part of the video of its own: an entry between two shots, whose frames the video's list calls by both shots' names.
+
+**What the daemon is asked** (`jobs.fbs`): one `MixedFrame` for each frame, `{frame, over_frame, weight_num, weight_den, package, over_package, color, over}`, in a chunk's plan, in a chunk, as a picture and as a sheet's cells, beside the list of the packages it names. No `renderer` but the loop's has them.
 
 **For the video:** a shot's plan of parts leaves its passages out, while its sound, captions and overlap check take its whole picture; the shot carries both ranges. A worker (`palladion chunks`) that has a passage's first frame makes it whole and needs both packages.
 

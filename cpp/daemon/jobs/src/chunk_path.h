@@ -36,6 +36,8 @@ struct ChunkFile {
   std::span<const ir::Hash> keys;     // of its frames: equal ones show the same picture
   std::vector<W::ChunkFrameSource> sources;  // where each frame came from: draw() writes it
   std::uint32_t package = 0;          // of the request's
+  // Where not empty, `count` frames each made of two pictures (mixed.h), and `first` and `package` say nothing.
+  std::span<const W::MixedFrame> mixed;
 };
 
 struct ChunkCounts {
@@ -99,6 +101,7 @@ struct ChunkAsk {
   const W::RenderSettings* settings;
   std::string sink;  // "hardware" or "readback"
   std::uint32_t bits = 8;  // of the video's samples: 8, 10 for the loop's hardware sink alone, or 0 for path_of's choice
+  bool mixed = false;      // some of its frames are made of two pictures: the loop's alone
 };
 std::unique_ptr<ChunkPath> present_chunks(const ChunkAsk&);
 std::unique_ptr<ChunkPath> loop_chunks(const ChunkAsk&);

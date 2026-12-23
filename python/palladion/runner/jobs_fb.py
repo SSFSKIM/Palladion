@@ -6,6 +6,11 @@ import flatbuffers
 from flatbuffers.compat import import_numpy
 np = import_numpy()
 
+class Over(object):
+    Picture = 0
+    Color = 1
+
+
 class FrameEdge(object):
     Start = 0
     End = 1
@@ -118,6 +123,94 @@ def RenderSettingsAddLook(builder, look):
 def RenderSettingsEnd(builder):
     return builder.EndObject()
 
+
+
+class PackageRef(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = PackageRef()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsPackageRef(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    # PackageRef
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # PackageRef
+    def Path(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # PackageRef
+    def Hash(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+def PackageRefStart(builder):
+    builder.StartObject(2)
+
+def PackageRefAddPath(builder, path):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(path), 0)
+
+def PackageRefAddHash(builder, hash):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(hash), 0)
+
+def PackageRefEnd(builder):
+    return builder.EndObject()
+
+
+
+class MixedFrame(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def SizeOf(cls):
+        return 48
+
+    # MixedFrame
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # MixedFrame
+    def Frame(self): return self._tab.Get(flatbuffers.number_types.Int64Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(0))
+    # MixedFrame
+    def OverFrame(self): return self._tab.Get(flatbuffers.number_types.Int64Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(8))
+    # MixedFrame
+    def WeightNum(self): return self._tab.Get(flatbuffers.number_types.Int64Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(16))
+    # MixedFrame
+    def WeightDen(self): return self._tab.Get(flatbuffers.number_types.Int64Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(24))
+    # MixedFrame
+    def Package(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(32))
+    # MixedFrame
+    def OverPackage(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(36))
+    # MixedFrame
+    def Color(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(40))
+    # MixedFrame
+    def Over(self): return self._tab.Get(flatbuffers.number_types.Uint8Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(44))
+
+def CreateMixedFrame(builder, frame, overFrame, weightNum, weightDen, package, overPackage, color, over):
+    builder.Prep(8, 48)
+    builder.Pad(3)
+    builder.PrependUint8(over)
+    builder.PrependUint32(color)
+    builder.PrependUint32(overPackage)
+    builder.PrependUint32(package)
+    builder.PrependInt64(weightDen)
+    builder.PrependInt64(weightNum)
+    builder.PrependInt64(overFrame)
+    builder.PrependInt64(frame)
+    return builder.Offset()
 
 
 class Outcome(object):
@@ -853,8 +946,55 @@ class SheetPart(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
         return o == 0
 
+    # SheetPart
+    def Packages(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = PackageRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # SheetPart
+    def PackagesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # SheetPart
+    def PackagesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        return o == 0
+
+    # SheetPart
+    def Mixed(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 48
+            obj = MixedFrame()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # SheetPart
+    def MixedLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # SheetPart
+    def MixedIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        return o == 0
+
 def SheetPartStart(builder):
-    builder.StartObject(4)
+    builder.StartObject(6)
 
 def SheetPartAddPackage(builder, package):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(package), 0)
@@ -873,6 +1013,18 @@ def SheetPartAddLabels(builder, labels):
 
 def SheetPartStartLabelsVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
+
+def SheetPartAddPackages(builder, packages):
+    builder.PrependUOffsetTRelativeSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(packages), 0)
+
+def SheetPartStartPackagesVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def SheetPartAddMixed(builder, mixed):
+    builder.PrependUOffsetTRelativeSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(mixed), 0)
+
+def SheetPartStartMixedVector(builder, numElems):
+    return builder.StartVector(48, numElems, 8)
 
 def SheetPartEnd(builder):
     return builder.EndObject()
@@ -3006,8 +3158,42 @@ class FrameRequest(object):
             return self._tab.String(o + self._tab.Pos)
         return None
 
+    # FrameRequest
+    def Packages(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = PackageRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # FrameRequest
+    def PackagesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # FrameRequest
+    def PackagesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        return o == 0
+
+    # FrameRequest
+    def Mixed(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = MixedFrame()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def FrameRequestStart(builder):
-    builder.StartObject(8)
+    builder.StartObject(10)
 
 def FrameRequestAddJobsSchema(builder, jobsSchema):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(jobsSchema), 0)
@@ -3032,6 +3218,15 @@ def FrameRequestAddCache(builder, cache):
 
 def FrameRequestAddRenderer(builder, renderer):
     builder.PrependUOffsetTRelativeSlot(7, flatbuffers.number_types.UOffsetTFlags.py_type(renderer), 0)
+
+def FrameRequestAddPackages(builder, packages):
+    builder.PrependUOffsetTRelativeSlot(8, flatbuffers.number_types.UOffsetTFlags.py_type(packages), 0)
+
+def FrameRequestStartPackagesVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def FrameRequestAddMixed(builder, mixed):
+    builder.PrependStructSlot(9, flatbuffers.number_types.UOffsetTFlags.py_type(mixed), 0)
 
 def FrameRequestEnd(builder):
     return builder.EndObject()
@@ -3838,8 +4033,31 @@ class ChunkSpec(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 0
 
+    # ChunkSpec
+    def Mixed(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 48
+            obj = MixedFrame()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # ChunkSpec
+    def MixedLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # ChunkSpec
+    def MixedIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        return o == 0
+
 def ChunkSpecStart(builder):
-    builder.StartObject(4)
+    builder.StartObject(5)
 
 def ChunkSpecAddFirst(builder, first):
     builder.PrependInt64Slot(0, first, 0)
@@ -3852,6 +4070,12 @@ def ChunkSpecAddKey(builder, key):
 
 def ChunkSpecAddPackage(builder, package):
     builder.PrependUint32Slot(3, package, 0)
+
+def ChunkSpecAddMixed(builder, mixed):
+    builder.PrependUOffsetTRelativeSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(mixed), 0)
+
+def ChunkSpecStartMixedVector(builder, numElems):
+    return builder.StartVector(48, numElems, 8)
 
 def ChunkSpecEnd(builder):
     return builder.EndObject()
@@ -3949,8 +4173,55 @@ class ChunkPlanRequest(object):
             return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
         return 0
 
+    # ChunkPlanRequest
+    def Packages(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = PackageRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # ChunkPlanRequest
+    def PackagesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # ChunkPlanRequest
+    def PackagesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        return o == 0
+
+    # ChunkPlanRequest
+    def Mixed(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 48
+            obj = MixedFrame()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # ChunkPlanRequest
+    def MixedLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # ChunkPlanRequest
+    def MixedIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        return o == 0
+
 def ChunkPlanRequestStart(builder):
-    builder.StartObject(10)
+    builder.StartObject(12)
 
 def ChunkPlanRequestAddJobsSchema(builder, jobsSchema):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(jobsSchema), 0)
@@ -3981,6 +4252,18 @@ def ChunkPlanRequestAddEnd(builder, end):
 
 def ChunkPlanRequestAddBits(builder, bits):
     builder.PrependUint8Slot(9, bits, 0)
+
+def ChunkPlanRequestAddPackages(builder, packages):
+    builder.PrependUOffsetTRelativeSlot(10, flatbuffers.number_types.UOffsetTFlags.py_type(packages), 0)
+
+def ChunkPlanRequestStartPackagesVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def ChunkPlanRequestAddMixed(builder, mixed):
+    builder.PrependUOffsetTRelativeSlot(11, flatbuffers.number_types.UOffsetTFlags.py_type(mixed), 0)
+
+def ChunkPlanRequestStartMixedVector(builder, numElems):
+    return builder.StartVector(48, numElems, 8)
 
 def ChunkPlanRequestEnd(builder):
     return builder.EndObject()
@@ -4225,52 +4508,6 @@ def ChunkPlanReplyAddBits(builder, bits):
     builder.PrependUint8Slot(16, bits, 0)
 
 def ChunkPlanReplyEnd(builder):
-    return builder.EndObject()
-
-
-
-class PackageRef(object):
-    __slots__ = ['_tab']
-
-    @classmethod
-    def GetRootAs(cls, buf, offset=0):
-        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
-        x = PackageRef()
-        x.Init(buf, n + offset)
-        return x
-
-    @classmethod
-    def GetRootAsPackageRef(cls, buf, offset=0):
-        """This method is deprecated. Please switch to GetRootAs."""
-        return cls.GetRootAs(buf, offset)
-    # PackageRef
-    def Init(self, buf, pos):
-        self._tab = flatbuffers.table.Table(buf, pos)
-
-    # PackageRef
-    def Path(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
-        if o != 0:
-            return self._tab.String(o + self._tab.Pos)
-        return None
-
-    # PackageRef
-    def Hash(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
-        if o != 0:
-            return self._tab.String(o + self._tab.Pos)
-        return None
-
-def PackageRefStart(builder):
-    builder.StartObject(2)
-
-def PackageRefAddPath(builder, path):
-    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(path), 0)
-
-def PackageRefAddHash(builder, hash):
-    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(hash), 0)
-
-def PackageRefEnd(builder):
     return builder.EndObject()
 
 
