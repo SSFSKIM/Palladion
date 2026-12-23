@@ -6,7 +6,7 @@
 // too, so that a pixel whose middle is in it reads no other.
 //   LAYER_ONE     two words: the value, 16 bits a channel
 //   LAYER_EIGHTH  nine such values, of the cells 0, 8 and 16 both ways: along each axis it is the parabola through them,
-//                 to a quarter of a 10-bit step
+//                 to LAYER_CURVE
 //   LAYER_FULL    the least and the span of its values, then a word a cell, borders and all: 8 bits a channel of the span
 // The tiles take their words in no fixed order; whoever reads one finds the same in it.
 import palladion.gpu.bump;
@@ -87,7 +87,7 @@ void packLayer(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
             const float3 x = parabola(float(at.x) / 8.0f), y = parabola(float(at.y) / 8.0f);
             float4 v = float4(0.0f);
             [ForceUnroll] for (int b = 0; b < 3; ++b) [ForceUnroll] for (int a = 0; a < 3; ++a) v += x[a] * y[b] * float4(wide(inside(8 * int2(a, b))));
-            bent = any(abs(v - float4(wide(sCells[i]))) > float(LAYER_NEAR));
+            bent = any(abs(v - float4(wide(sCells[i]))) > float(LAYER_CURVE));
         }
         if (bent) InterlockedOr(sBent, 1u);
     }

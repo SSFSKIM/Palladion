@@ -3,7 +3,8 @@
 #define LAYER_TILE 16
 #define LAYER_BORDER 3
 #define LAYER_PITCH 22  // LAYER_TILE and a border on each side
-#define LAYER_NEAR 16   // of 65535: a quarter of a 10-bit step
+#define LAYER_NEAR 16   // of 65535, a quarter of a 10-bit step: how far apart the values of LAYER_ONE are
+#define LAYER_CURVE 40  // and how far off those of LAYER_EIGHTH: the overlay's halves alone are off by 16
 // A tile's word: what it is, LAYER_OPAQUE, and from bit 4 the first of its words.
 #define LAYER_EMPTY 0
 #define LAYER_ONE 1
