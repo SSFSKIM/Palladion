@@ -39,6 +39,7 @@
 #include <string>
 #include <vector>
 
+#include "palladion/eval/opened_package.h"
 #include "palladion/eval/scene.h"
 #include "palladion/ir/diagnostics.h"
 #include "palladion/scene/description.h"
@@ -64,8 +65,8 @@ struct OpenOptions {
 /// Opening, stage by stage (untimed figures from a steady clock; the plan's D8 table).
 struct OpenStages {
   double read_ms = 0;      // the file read (open_file only)
-  double verify_ms = 0;    // parse_container(Verify::Full): every resource and the package hash
-  double create_ms = 0;    // SceneEvaluator::create
+  double verify_ms = 0;    // parse_container(Verify::Full): every resource and the package hash (from bytes only)
+  double create_ms = 0;    // SceneEvaluator::create, or the wait for it; nothing where the package's was made before
   double analysis_ms = 0;  // what varies (D5)
   double resident_ms = 0;  // the resident evaluation (Impl::evaluate at the first instant)
   double records_ms = 0;   // the paint order, which records are resident, and their scene maps (the records
@@ -150,6 +151,9 @@ class OpenedScene {
   /// SceneEvaluator::create refuses it (D15).
   static std::shared_ptr<const OpenedScene> open(std::vector<std::uint8_t> bytes, ir::Diagnostics& diagnostics,
                                                  const OpenOptions& options = {});
+  /// The same of a package its caller opened: its bytes, container and evaluator are shared, not made again.
+  static std::shared_ptr<const OpenedScene> open(std::shared_ptr<const eval::OpenedPackage> package,
+                                                 ir::Diagnostics& diagnostics, const OpenOptions& options = {});
   static std::shared_ptr<const OpenedScene> open_file(const std::filesystem::path& path, ir::Diagnostics& diagnostics,
                                                       const OpenOptions& options = {});
   ~OpenedScene();
@@ -211,12 +215,7 @@ class OpenedScene {
   const Impl& impl() const { return *impl_; }
 
  private:
-  friend class SceneCache;
   OpenedScene();
-  /// `verified`: the bytes are known to be bytes a full verification accepted (the cache verified
-  /// them, or its caller's container was), so they are parsed for structure only.
-  static std::shared_ptr<const OpenedScene> open_bytes(std::vector<std::uint8_t> bytes, bool verified,
-                                                       ir::Diagnostics& diagnostics, const OpenOptions& options);
   std::unique_ptr<Impl> impl_;
 };
 
