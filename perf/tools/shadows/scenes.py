@@ -66,6 +66,11 @@ class Scene:
         getattr(s, name)(objs)
         if how == 'three':  # the classroom's sun gives way to three lamps a metre and more wide, under the ceiling
             s.L = [Rect((x, y, 2.62), (x * .85, y * .9, 0), (1.6, 1.2), 90, (1., .93, .82)) for x, y in ((-2., -3.), (2., -3.), (.3, 1.))]  # the ceiling is at 2.95
+        if how in ('turn', 'side', 'hold'):  # from one place 90 degrees in a second; two and a half metres sideways in a second; the dolly with half a second of standing still before and after
+            cam = s.cam; e0, r0, u0, b0, v0 = cam(2.5); smooth = lambda t: (lambda q: q * q * (3 - 2 * q))(min(max(t - .5, 0), 1))
+            def turned(t): a = math.radians(-45 + 90 * smooth(t)); c, q = math.cos(a), math.sin(a); R = np.array([[c, -q, 0], [q, c, 0], [0, 0, 1.]]); return e0, R @ r0, R @ u0, R @ b0, v0
+            def aside(t): return e0 + np.asarray(r0) * (2.5 * (smooth(t) - .5)), r0, u0, b0, v0
+            s.cam = dict(turn=turned, side=aside, hold=lambda t: cam(1.5 + min(max(t - .5, 0), 1)))[how]
         if how in ('slow', 'lamp'):  # a tenth of the camera's pace; or the camera still and the first lamp drifting
             cam = s.cam; s.cam = (lambda t: cam(2 + t * .1)) if how == 'slow' else (lambda t: cam(2.))
             if how == 'lamp':
