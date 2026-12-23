@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <set>
 #include <thread>
 #include <utility>
 
@@ -438,19 +439,33 @@ void open_ahead(const std::filesystem::path& cache_root, std::string_view build_
 
 void LoopRequest::warm() { pipelines(); }
 
-LoopRequest::Making LoopRequest::make(std::shared_ptr<const render::exprnodes::Package> formulas, bool mixing) {
+LoopRequest::Making LoopRequest::make(const source::Brought& brought, bool mixing) {
   Making out;
   out.pipelines = pipelines().get();  // throws what the compile threw
   lap("pipelines");
   out.registry = drawing.plain, out.preset = preset;
-  if (preset->table.settings->expr_evaluator == schema::ExprEvaluator::Kernel && !formulas->surfaces().empty()) {
+  if (preset->table.settings->expr_evaluator == schema::ExprEvaluator::Kernel && !brought.formulas->surfaces().empty()) {
     const auto start = std::chrono::steady_clock::now();
-    out.registry = source::add_kernels(*drawing.registry, std::move(formulas));
+    out.registry = source::add_kernels(*drawing.registry, brought.formulas);
     out.preset = preset_on(*out.registry);  // the same key: a preset names the kernels' group, whichever scene's
     out.pipelines = source::warm_pipelines(*out.registry, *out.preset, *g.device, out.pipelines.get());
     std::fprintf(stderr, "palladiond: the formulas' %zu pipelines were ready in %.3f s\n", out.pipelines->created(),
                  seconds_since(start));
     lap("formulas");
+  }
+  out.epoch = render::package::render_epoch(render_epoch, brought.shaders.get());
+  if (brought.shaders) {
+    const auto start = std::chrono::steady_clock::now();
+    out.registry = source::add_shaders(*out.registry, brought.shaders);
+    out.preset = preset_on(*out.registry);
+    out.pipelines = source::warm_pipelines(*out.registry, *out.preset, *g.device, out.pipelines.get());
+    std::fprintf(stderr, "palladiond: the package's shaders' %zu pipelines were ready in %.3f s\n", out.pipelines->created(), seconds_since(start));
+    lap("shaders");
+    std::string names;
+    std::set<std::string> had;
+    for (const auto& s : brought.shaders->shaders())
+      if (had.insert(s.name).second) names += (names.empty() ? "" : ", ") + s.name;
+    std::fprintf(stderr, "palladiond: drawing with the package's shaders %s\n", names.c_str());  // the clients read it (lost_the_gpu)
   }
   if (mixing) {
     out.registry = out.registry == drawing.plain ? drawing.mixing : source::add_mix(*out.registry);
@@ -518,7 +533,7 @@ loop::EngineJob LoopRequest::job_of(const Making& by, std::shared_ptr<loop::JobS
   out.registry = by.registry;
   out.preset = by.preset;
   out.pipelines = by.pipelines;
-  out.renderEpoch = render_epoch;
+  out.renderEpoch = by.epoch;
   out.spec.cls = cls;
   out.spec.window = std::min(window(), positions);
   out.spec.streams.push_back({positions, 0});

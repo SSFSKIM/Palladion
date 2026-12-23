@@ -1,13 +1,12 @@
 // The expression nodes' test world (C12 N4's 2D nodes, M3), shared by the trace-device tests and the identity harness:
 // the registry (N3's tuning, engine.expr_surface, the Tape evaluator or a package's Kernel evaluator, and a test-only
-// consumer), a frame of kernel draws and its graph, its instance on a device, and the product read back.
+// consumer), a frame of kernel draws and its graph, its instance on a device, and the products read back.
 //
 // The consumer is test-only and computes nothing. check.expr.capture (stage Data) reads one engine.expr_surface
-// product, a table read whole, and copies it into a Readback product of the bytes the layout header gives
-// (layout.h: the consumer knows the product only through it, as view3d will); check.expr.picture (stage Frame) lists
-// the captures and fills its own picture with zeros. engine.view3d's list port is the advisor's and does not exist yet.
+// product, a group's, and copies it whole into a Readback product; groups.h and layout.h say where in it each surface's
+// streams are, as they say it to engine.view3d. check.expr.picture (stage Frame) lists the captures and fills its own
+// picture with zeros.
 #pragma once
-#include <functional>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -15,16 +14,16 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
-#include "frame_admit.h"  // graph/check: HeldOthers
 #include "palladion/eval/expr_graph.h"
-#include "palladion/graph/check/keep_awake.h"
 #include "palladion/graph/graph.h"
 #include "palladion/graph/instance.h"
 #include "palladion/graph/plan.h"
 #include "palladion/graph/preset.h"
+#include "palladion/graph/today.h"
 #include "palladion/render/exprnodes/node.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/regions/counters.h"
@@ -211,7 +210,7 @@ inline scene::Draw3 kernel_draw(const SurfaceCase& c, Resources& res, std::uint3
 }
 
 /// A frame whose 3D section holds `draws`.
-inline std::shared_ptr<const scene::FrameDescription> frame_of(std::vector<scene::Draw3> draws, std::uint32_t steps = 1) {
+inline std::shared_ptr<const scene::FrameDescription> frame_of(std::vector<scene::Draw3> draws) {
   scene::DescriptionBuilder b;
   scene::View v;
   v.frame_size = {64, 36};
@@ -221,7 +220,6 @@ inline std::shared_ptr<const scene::FrameDescription> frame_of(std::vector<scene
     scene::seal(d);
     b.draw3(std::move(d));
   }
-  (void)steps;
   return b.finish();
 }
 
@@ -240,14 +238,20 @@ struct FrameSetup {
   std::shared_ptr<const graph::Plan> plan;
   std::unique_ptr<graph::LocalResolver> resolver;
   graph::InstanceContext ic;
-  /// Per node of `data`, in its order: the capture's canonical index and the product's layout.
+  /// Per group (groups_of's order): its capture's canonical index.
   std::vector<std::uint32_t> capture_canonical;
-  std::vector<StreamsLayout> layouts;
+  /// A surface of the frame: the layout of its streams, and the bytes before them in its group's capture.
+  struct Placed {
+    std::uint32_t draw = 0, group = 0;
+    StreamsLayout layout;
+    std::uint64_t offset = 0;
+  };
+  std::vector<Placed> surfaces;  // group by group, in the draws' order within one
   std::string error;
 
   FrameSetup(gpu::Device& dev, std::shared_ptr<const graph::RegistrySnapshot> r,
              std::shared_ptr<const scene::FrameDescription> desc, std::shared_ptr<const Package> pkg,
-             const Resources& res, std::uint32_t steps = 1, graph::Answer answer = graph::Answer::Keep,
+             std::uint32_t steps = 1, graph::Answer answer = graph::Answer::Keep,
              std::shared_ptr<const graph::Pipelines> warmed = {},
              std::vector<std::pair<std::string, std::uint64_t>> tuning = {}, graph::LocalResolver* shared = nullptr)
       : device(dev), reg(std::move(r)), d(std::move(desc)) {
@@ -272,21 +276,20 @@ struct FrameSetup {
     preset = graph::resolve_preset(*p, *reg, device.deviceClass(), device.facts(), &error);
     if (!preset) return;
     data = FrameData::make(*d, std::move(pkg));
-    ctx = std::make_unique<regions::FrameContext>(d, settings, res.fn(), regions::Producers{nullptr, data, nullptr});
+    ctx = std::make_unique<regions::FrameContext>(d, settings, regions::ResourceFn{},
+                                                  regions::Producers{nullptr, data, nullptr});
     graph::GraphBuilder b(*reg);
     std::vector<graph::NodeRef> caps;
-    for (const FrameData::Node& n : data->nodes()) {
-      const Values v = values_of(n.params);
-      const StreamsLayout l = streams_layout(v.u, v.v, v.leaf_steps);
-      layouts.push_back(l);
-      const graph::NodeRef e = b.add(kKind, n.params);
-      // At least 4 bytes, as the node's own placeholder for a node it refuses in sizes: the capture must not be the
-      // first refusal.
-      caps.push_back(b.add(kCapture, {graph::Value::u32(std::uint32_t(std::max<std::uint64_t>(4, l.bytes())))},
-                           {{graph::Input::of(e)}}));
-    }
     std::vector<graph::Input> list;
-    for (graph::NodeRef c : caps) list.push_back(graph::Input::of(c));
+    if (d->scene3) {
+      const std::vector<graph::Input> products = graph::formula_surfaces(b, *d->scene3);
+      const std::vector<Group> groups = groups_of(*d->scene3);
+      for (std::uint32_t g = 0; g < groups.size(); ++g) {
+        for (const Member& m : groups[g].members) surfaces.push_back({m.draw, g, m.layout, m.offset});
+        caps.push_back(b.add(kCapture, {graph::Value::u32(std::uint32_t(groups[g].bytes))}, {{products[g]}}));
+        list.push_back(graph::Input::of(caps.back()));
+      }
+    }
     const graph::NodeRef pic = b.add(kPicture, {}, {list});
     b.picture(pic);
     auto built = b.build();
@@ -325,21 +328,36 @@ struct FrameSetup {
   }
 };
 
-/// What one frame's run read back: per node of FrameData, the product's words.
+/// Pass `p` of a node of these surfaces, priced as N3's lowering prices it.
+inline graph::PassCut priced(Pass p, const Coefficients& c, const std::vector<Work>& surfaces) {
+  const graph::Cost cost = cost_of(p, c);
+  const std::vector<graph::Count> counts = counts_of(surfaces);
+  const auto count = [&](const std::string& name) { return *std::ranges::find(counts, name, &graph::Count::name); };
+  graph::PassCut cut;
+  cut.axis = graph::PassCut::Axis::Own;
+  cut.extent = count(axis_of(p).extent).total;
+  cut.fixed = cost.fixed, cut.unit = cost.unit, cut.dispatches = cost.dispatches;
+  for (const auto& t : cost.counts) {
+    const graph::Count n = count(t.name);
+    cut.terms.push_back({t.price, n.total, n.worst.value(), n.per_dispatch});
+  }
+  return cut;
+}
+
+/// What one frame's run read back: per group, its product's words.
 struct Products {
   std::vector<std::vector<std::uint32_t>> words;
   std::string error;
+  /// One surface's streams, as today's Prepass writes them for it alone. Empty where the capture does not hold them.
+  std::span<const std::uint32_t> of(const FrameSetup::Placed& s) const {
+    const std::span<const std::uint32_t> w(words.at(s.group));
+    const std::uint64_t first = s.offset / 4, count = s.layout.bytes() / 4;
+    return first + count <= w.size() ? w.subspan(first, count) : std::span<const std::uint32_t>();
+  }
 };
 
-/// Called after each unit's last submission completed, before its frame is released (the sweep reads its timestamps).
-using Waited = std::function<void(const graph::Instance&, std::uint32_t unit, const gpu::Recording&)>;
-
 /// Instantiates, prepares, records and submits every unit of `f`, and reads back each capture.
-/// With `awake` (the calibration's queue form, N3's keep_awake.h): each unit's one segment submitted behind the
-/// unbracketed filler; a unit of more than one segment is refused, as N3's harness refuses it. `measured`, where given,
-/// holds each unit's last (with `awake` its measured, the filler's apart) serial while `waited` runs for it.
-inline Products run_frame(FrameSetup& f, const Waited& waited = {}, const graph::check::KeepAwake* awake = nullptr,
-                          gpu::Serial* measured = nullptr) {
+inline Products run_frame(FrameSetup& f) {
   // On every return, failures included: wait(last) returns before a delivery's onComplete callbacks have run, and they
   // may still hold a recording, so a test closing its device after this frame would race the delivery thread
   // ("recordings still alive", seen once on eng1). The close contract (gpu.h, Device) asks for wait(mark()) first.
@@ -394,32 +412,14 @@ inline Products run_frame(FrameSetup& f, const Waited& waited = {}, const graph:
       }
     });
     gpu::Serial last = 0;
-    if (awake && u.graph.segments.size() != 1) {
-      out.error = "keep-awake requires one measured submission per unit, unit " + std::to_string(ui) + " holds " +
-                  std::to_string(u.graph.segments.size());
-      a.frame->release();
-      return out;
-    }
     for (std::uint32_t s = 0; s < u.graph.segments.size(); ++s) {
       const gpu::SegmentRef seg{rec, s};
-      if (awake) {
-        std::string e;
-        std::uint64_t waits = 0;
-        last = awake->execute({&seg, 1}, graph::check::HeldOthers{1, a.frame->reserved()}, e, &waits);
-        if (!last) out.error = e;
-        else if (waits) out.error = "void: the filler waited for room, so the measured submission ran without it";
-      } else {
-        last = f.device.submit({&seg, 1});
-        if (!last) out.error = "submit refused: " + rec->refusal();
-      }
+      last = f.device.submit({&seg, 1});
+      if (!last) out.error = "submit refused: " + rec->refusal();
     }
     try {
       const gpu::Completion done = f.device.wait(last);
       if (done.outcome != gpu::Outcome::Completed) out.error = "not completed: " + done.what;
-      else if (waited && out.error.empty()) {  // a void sample tells its caller nothing
-        if (measured) *measured = last;
-        waited(*in.instance, ui, *rec);
-      }
     } catch (const std::exception& x) {
       out.error = std::string("not completed: ") + x.what();
     }

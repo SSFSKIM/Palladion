@@ -54,8 +54,8 @@ struct Passage {
 
 class FilmSource final : public loop::JobSource {
  public:
-  // What every shot is drawn with, as PackageSource takes it. The registry has the formulas of all of them
-  // (exprnodes::Package::join).
+  // What every shot is drawn with, as PackageSource takes it. The registry has what all of them
+  // bring (join).
   struct With {
     std::shared_ptr<const graph::RegistrySnapshot> registry;
     std::shared_ptr<const graph::ResolvedPreset> preset;

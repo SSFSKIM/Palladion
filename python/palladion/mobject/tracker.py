@@ -40,7 +40,7 @@ class ValueTracker(Mobject):
         if _IN_CALL and (call := CALL.get()) is not None:  # a baked call: its own write first, else the source's
             return call.tracked(self)
         node = self.node
-        return tuple(node.read("value", i) for i in range(2))
+        return tuple(node.read("value", i) for i in range(type(node).value.components))
 
     def _set_tracked(self, components: tuple) -> None:
         from .handle import _guard_edit

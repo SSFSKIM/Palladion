@@ -81,10 +81,10 @@ class LoopPictures final : public PicturePath {
   const LoopRequest::Making& making() {
     if (!making_) try {
         by_.warm();
-        std::vector<std::shared_ptr<const render::exprnodes::Package>> formulas;
-        for (std::uint32_t i = 0; i < packages_.size(); ++i) formulas.push_back(scene(i)->formulas);
+        std::vector<source::Brought> brought;
+        for (std::uint32_t i = 0; i < packages_.size(); ++i) brought.push_back(scene(i)->brought);
         by_.lap("scene");
-        making_ = by_.make(formulas.size() == 1 ? formulas[0] : render::exprnodes::Package::join(formulas), !mixed_.empty());
+        making_ = by_.make(source::join(brought), !mixed_.empty());
       } catch (const LoopRefusal& e) {
         if (!errors()) refuse_elsewhere(by_.in_job(e));
         by_.refuse(e);
@@ -100,7 +100,7 @@ class LoopPictures final : public PicturePath {
     if (frames.size() != 1) return describe_frames(scene()->scene, frames, by_.blur, d);
     const auto description = scene()->describe(frames[0], by_.blur, d);
     if (!description) return std::nullopt;
-    return std::vector{shown_by(*description)};
+    return std::vector{shown_by(*scene()->scene, *description)};
   }
 
   std::optional<std::vector<Shown>> describe_mixed(std::span<const std::int64_t> frames, ir::Diagnostics& d) {
@@ -108,7 +108,7 @@ class LoopPictures final : public PicturePath {
     const auto shown = [&](std::uint32_t package, std::int64_t frame) -> std::optional<Shown> {
       const auto description = scene(package)->describe(frame, by_.blur, d);
       if (!description) return std::nullopt;
-      return shown_by(*description);
+      return shown_by(*scene(package)->scene, *description);
     };
     for (const std::int64_t i : frames) {
       const W::MixedFrame& m = mixed_[std::size_t(i)];

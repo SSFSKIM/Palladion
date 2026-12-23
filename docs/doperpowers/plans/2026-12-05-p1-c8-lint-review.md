@@ -42,6 +42,7 @@ That production's makers already had a geometric check in most of those films. I
 | `JUMPS` | an element stands a fortieth of the frame's height or more away (0.2 units of the usual 8) from one frame to the next, with no motion between |
 | `OFF_FRAME`, narrowed | an element is shown and never once reaches the frame |
 | `NEVER_SHOWN` | an element of the scene is drawn in no frame |
+| `COVERED` | an opaque shape lies over other elements in every frame they are in; told once, of the shape |
 
 - The second is a total, so a label passed over again and again counts. Contacts are looked for every tenth of a second of the whole scene, on the letters' outlines and flattened strokes, at the opacity actually drawn: a text or stroke below half opacity is arriving or leaving, and a morph on its way into a text is letters of nothing yet.
 - Intended contacts are not reported: a straight thin line drawn over a text and hardly longer than it (a strike-out; a ring or a fill is not one), a stroke hidden from the text by an opaque backing, parts of one text, axes with their own numerals, a plane's grid. A text wholly covered is taken as meant; the settled frames show it before it is covered.
@@ -70,6 +71,8 @@ Reads `C7`'s record of spoken words on `NarrationClip` (text, word offsets and t
   - *A label left behind by the shape it stood at:* dropped. 18 reports in 8 films, none of them a defect as far as names and positions show (no picture was looked at): a dot slides along a scale whose values stay, a gear turns under its ratio.
   - *A shape resting past the edge:* dropped. 3 scenes, all meant by the same reading: a cart driving off, axes the camera has zoomed into, the outer crest of a wave. The record has five such defects in 77 films, and the storyboard shows a shape cut by the edge.
 
+- **M4, built** (#863, offered for the forty-eighth): what `C3`'s third round of authors found missing. A film hidden whole under its own sky passed `--strict` (now `COVERED`); an axis's name past the edge was excused as a numeral; a label that dips past the edge and comes back was too short to count (now from 0.3 s); a backing added to a text was taken for one of its letters; words after a number that gains a digit, and an element there for two frames, were called jumps.
+
 `C3`'s `Section`, `Caption` and `Sound` marks are not in the schema yet. When they land, the storyboard lists them and lint warns once for each `Sound`.
 
 ## Verification
@@ -81,7 +84,7 @@ Reads `C7`'s record of spoken words on `NarrationClip` (text, word offsets and t
 
 The four above are regression evidence: the checks were tuned on those scenes and drafts, so their figures close nothing.
 
-**Judged on new films** (the owner's rule of 2026-12-23, [What counts as evidence](../specs/2026-12-05-phase1-studio-visual-core.md)). The checks are frozen as of d4e7dee67. `C8` is judged on eight narrated films authored after that: `C10`'s blackbody film and its film on a new topic, and six of `C3`'s unseen lessons. `C10`'s other two do not count, since the 44 scenes hold the unit circle and the discs. C8-lint-review opens none of them before they are judged.
+**Judged on new films** (the owner's rule of 2026-12-23, [What counts as evidence](../specs/2026-12-05-phase1-studio-visual-core.md)). The checks are frozen as `M4` leaves them; the first freeze, at d4e7dee67, was lifted for it before any film was judged. `C8` is judged on eight narrated films that no check was tuned on: `C10`'s blackbody film and its film on a new topic, and six of `C3`'s unseen lessons. `C10`'s other two do not count, since the 44 scenes hold the unit circle and the discs. C8-lint-review opens none of them before they are judged.
 
 - *What is judged:* each film's first complete draft, as it was before its author ran lint, and the finished film. A finished film alone cannot show a missed fault that lint had its author fix.
 - *Who judges:* a session that built neither lint nor the film. It watches the render and lists the faults of the classes above before it reads lint's findings or the storyboard.
@@ -108,3 +111,4 @@ Waiting for `C12`: nothing in `M1`–`M3` depends on the renderer beyond the exi
 | 2026-12-22 | Files outside C8's directories granted by palladion-architecture-design | `jobs.fbs` is appended to only, and whoever lands second regenerates `jobs_fb.py` |
 | 2026-12-22 | Lint looks at every frame for `JUMPS`; an 8-minute scene at 60 fps takes about 2 s instead of 0.45 s | A place held for one frame falls between tenths of a second, and it is the case nobody finds by eye. Only a run that asks for lint pays |
 | 2026-12-22 | Lint measured on 35 drafts that four authors of narrated films had made before their finished ones, replayed from their transcripts | It names nearly every overlap and off-frame text the authors had found only by reading stills, and nothing in the finished films. Two rules changed: an axis's numeral past the edge is excused only where the axis goes on too, and a text never shown is no finding when another shows the same words (it keeps a place in a layout) |
+| 2026-12-23 | The freeze of the same day is lifted once, for `M4` | A film in which nothing is seen passed `--strict`. Every scene the changes were made from is one `C3` named as outside its twelve lessons, and is a regression test from here on |

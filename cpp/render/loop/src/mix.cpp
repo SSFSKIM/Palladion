@@ -93,6 +93,7 @@ void register_mix(Registry& r) {
   };
   const NodeKind* output = r.kind(output_kind_id(OutputKind::Rgba8));
   if (!output) throw std::logic_error("register_mix: after register_today_kinds");
+  regions::add_package_picture(r);
   NodeKind k;
   k.id = kMix;
   k.stage = Stage::Frame;
@@ -107,7 +108,8 @@ void register_mix(Registry& r) {
   i.kind = kMix;
   i.id = kMixImplementation;
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-  i.forms = {regions::kPicture, "", {{regions::kPicture}, {regions::kPicture}}};
+  const std::vector<std::string> read{regions::kPicture, regions::kPackagePicture};  // the latter after an author's shader
+  i.forms = {regions::kPicture, "", {read, read}};
   const auto module = shaders::mix();
   i.exec.modules = {module};
   i.exec.pipelines = {gpu::ComputePipelineDesc{module, "csMix", i.id}};
