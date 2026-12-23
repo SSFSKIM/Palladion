@@ -50,6 +50,7 @@ using Picture = std::vector<Pixel>;
 using Call = std::shared_ptr<const scene::ShaderCall>;
 
 constexpr U kWide = 96, kHigh = 54;
+constexpr double kFrameHeight = 8;
 
 // Backdrop draws over the frame, so that what follows has a picture to change.
 const std::string kLook = R"(import palladion.shader;
@@ -102,7 +103,7 @@ struct Many : IFrameEffect {
     }
 };
 )";
-constexpr double kInk[3] = {0.8, 0.3, 0.1}, kFrameHeight = 8;
+constexpr double kInk[3] = {0.8, 0.3, 0.1};
 
 std::vector<std::uint8_t> photo_pixels() {
   std::vector<std::uint8_t> p;
@@ -124,8 +125,9 @@ struct Film {
   std::shared_ptr<const scene::FrameDescription> frame;
   std::string error;
 
-  Film() {
+  explicit Film(double height = kFrameHeight) {
     et::Package s;
+    s.pkg->composition->frame_size = std::make_unique<S::Vec2>(height * 16 / 9, height);
     s.camera();
     const U backdrop = s.shader(At::FrameEffect, "Backdrop", kLook);
     s.shader_value(backdrop, "grain", {0.75});
@@ -159,7 +161,7 @@ struct Film {
     auto built = daemon::jobs::build_package(s.wire(), d);
     if (built) scene = scene::OpenedScene::open(std::move(built->file), d);
     if (scene) frame = scene::Worker(scene).describe(0, {1}, d);
-    if (frame) package = Package::open(scene->container(), scene);
+    if (frame) package = Package::open(scene->container());
     error = said(d);
   }
   ResourceFn resources() const {
@@ -215,7 +217,7 @@ float of_half(std::uint16_t h) {
 /// The film's first frame with its first `effects` effects, drawn.
 class Drawer {
  public:
-  explicit Drawer(gpu::Device& d) : device_(d), registry_(registry(film().package)), store_(d) {
+  explicit Drawer(gpu::Device& d, std::shared_ptr<const Package> of = film().package) : device_(d), registry_(registry(std::move(of))), store_(d) {
     std::string why;
     pipelines_ = Pipelines::warm(*registry_, d, nullptr, &why);
     EXPECT_TRUE(pipelines_) << why;
@@ -224,8 +226,8 @@ class Drawer {
     Picture picture;
     std::size_t passes = 0;  // of the package's shaders
   };
-  void draw(std::size_t effects, Drawn& out, std::uint64_t dispatch_ns = 0) {
-    auto cut = std::make_shared<scene::FrameDescription>(*film().frame);
+  void draw(std::size_t effects, Drawn& out, std::uint64_t dispatch_ns = 0, const Film& f = film()) {
+    auto cut = std::make_shared<scene::FrameDescription>(*f.frame);
     cut->effects.resize(effects);
     auto p = builtin_preset("preview", *registry_);
     ASSERT_TRUE(p);
@@ -241,10 +243,10 @@ class Drawer {
     ASSERT_TRUE(preset) << why;
     const auto built = build_today(*cut, *registry_, {{OutputKind::Rgba8}});
     ASSERT_TRUE(built.graph) << built.errors.at(0).message;
-    const auto asked = pictures(*cut, *film().package, film().resources());
+    const auto asked = pictures(*cut, *f.package, f.resources());
     regions::Producers producers;
-    producers.shaders = std::make_shared<const FrameData>(*cut, film().package, asked.empty() ? nullptr : store_.request(asked), 0, store_);
-    const regions::FrameContext frame(cut, *p->settings, film().resources(), producers);
+    producers.shaders = std::make_shared<const FrameData>(*cut, f.package, asked.empty() ? nullptr : store_.request(asked), 0, store_);
+    const regions::FrameContext frame(cut, *p->settings, f.resources(), producers);
     const Canonical canon = canonical(*built.graph);
     const Lowered lowered = lower(canon.shape, *preset, *registry_);
     ASSERT_TRUE(lowered.plan) << lowered.error;
@@ -498,6 +500,29 @@ TEST(PackageGpu, APictureIsTheSameDrawnInParts) {
   EXPECT_TRUE(tk::noErrors(*device));
   PLD_GPU_COMPARES_KERNEL_BYTES(*device);
   EXPECT_EQ(parts.picture, whole.picture);
+}
+
+TEST(PackageGpu, TwoShotsOfOneShaderKeepTheirOwnCode) {
+  // The frame's height is in the code and not in what a call names.
+  const Film& f = film();
+  const Film tall(2 * kFrameHeight);
+  ASSERT_TRUE(f.package && tall.package) << f.error << tall.error;
+  ASSERT_EQ(f.frame->effects[0]->program, tall.frame->effects[0]->program);
+  const std::shared_ptr<const Package> both[] = {f.package, tall.package};
+  PLD_GPU_OPEN(device, tk::options());
+  Drawer apart(*device, tall.package), joined(*device, Package::join(both));
+  for (const Film* shot : {&f, &tall}) {
+    Drawer::Drawn alone, among;
+    ASSERT_NO_FATAL_FAILURE((shot == &tall ? apart : joined).draw(1, alone, 0, *shot));
+    ASSERT_NO_FATAL_FAILURE(joined.draw(1, among, 0, *shot));
+    PLD_GPU_COMPARES_KERNEL_BYTES(*device);
+    EXPECT_EQ(among.picture, alone.picture);
+  }
+  Drawer::Drawn small, large;
+  ASSERT_NO_FATAL_FAILURE(joined.draw(1, small, 0, f));
+  ASSERT_NO_FATAL_FAILURE(joined.draw(1, large, 0, tall));
+  EXPECT_NE(small.picture, large.picture);
+  EXPECT_TRUE(tk::noErrors(*device));
 }
 
 }  // namespace

@@ -216,18 +216,25 @@ std::optional<BuiltPackage> PackageBuild::closed_so_far(Diagnostics& diagnostics
     invalid(diagnostics, "a resource reference is out of range");
     return std::nullopt;
   }
-  std::vector<Hash> hashes(count);
   std::vector<std::uint32_t> order;
   for (std::uint32_t i = 0; i < count; ++i)
-    if (used[i]) {
-      hashes[i] = blake3(resources_[i]);
-      order.push_back(i);
+    if (used[i]) order.push_back(i);
+  hashes_.resize(count);
+  std::vector<std::uint32_t> fresh;
+  std::vector<std::span<const std::uint8_t>> parts;
+  for (std::uint32_t i : order)
+    if (!hashes_[i]) {
+      fresh.push_back(i);
+      parts.push_back(resources_[i]);
     }
-  std::stable_sort(order.begin(), order.end(), [&](auto a, auto b) { return hashes[a] < hashes[b]; });
+  const std::vector<Hash> made = blake3_each(parts);
+  for (std::size_t k = 0; k < fresh.size(); ++k) hashes_[fresh[k]] = made[k];
+  const auto hash = [&](std::uint32_t i) -> const Hash& { return *hashes_[i]; };
+  std::stable_sort(order.begin(), order.end(), [&](auto a, auto b) { return hash(a) < hash(b); });
   std::vector<std::uint32_t> remap(count);
   std::vector<std::uint32_t> kept;  // old index of each new resource
   for (std::uint32_t old : order) {
-    if (kept.empty() || hashes[kept.back()] != hashes[old]) kept.push_back(old);
+    if (kept.empty() || hash(kept.back()) != hash(old)) kept.push_back(old);
     remap[old] = static_cast<std::uint32_t>(kept.size() - 1);
   }
   // On a copy: the build keeps its package and its resource indices.
@@ -239,11 +246,11 @@ std::optional<BuiltPackage> PackageBuild::closed_so_far(Diagnostics& diagnostics
   std::vector<Hash> sorted_hashes;
   for (std::uint32_t old : kept) {
     auto entry = std::make_unique<schema::ResourceEntryT>();
-    entry->hash = std::make_unique<schema::Hash256>(flatbuffers::span<const std::uint8_t, 32>(hashes[old].bytes));
+    entry->hash = std::make_unique<schema::Hash256>(flatbuffers::span<const std::uint8_t, 32>(hash(old).bytes));
     entry->size = resources_[old].size();
     closed->resources.push_back(std::move(entry));
     resources.push_back(resources_[old]);
-    sorted_hashes.push_back(hashes[old]);
+    sorted_hashes.push_back(hash(old));
   }
   ir = pack(*closed, ir.size());
   BuiltPackage out;

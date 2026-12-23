@@ -27,6 +27,7 @@
 #include "palladion/render/view3d/shutter.h"
 #include "scratch.h"
 #include "store.h"
+#include "tail_control.h"
 
 namespace palladion::render::view3d::raster_test {
 
@@ -88,9 +89,9 @@ inline void register_overlay(Registry& r, bool tiled) {
 
 /// The production registry of an engine, with the surface kinds' two planes or their linear one, each written to
 /// Readback memory. `raster`: with the forms under test. `tiled`: overlays store only their tiles with ink.
-/// `shutter_fits`, `under`: register_shutter's.
+/// `shutter_fits`, `under`: register_shutter's. `both_sorts`: with the view's member that sorts its lists the other way.
 inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool raster = true, bool tiled = false,
-                                                       U shutter_fits = 64, bool under = true) {
+                                                       U shutter_fits = 64, bool under = true, bool both_sorts = false) {
   Registry r;
   register_today_kinds(r);
   exprnodes::register_kind(r);
@@ -98,6 +99,7 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
   register_engine_forms(r);
   register_graph_tuning(r);
   register_view3d(r);
+  if (both_sorts) register_other_tail_sort(r);
   regions::register_composite(r);
   regions::register_composite_views(r);
   register_shutter(r, shutter_fits, under);
@@ -215,6 +217,7 @@ struct Scene {
   bool lamp_goes = false;           // the first lamp turns, and it and the sky brighten from step to step
   U camera_step = 0, lamp_step = 0;  // what the first step shows
   bool images = false;  // on the rings, one for each thing that an image says of a surface
+  U pile = 0;  // that many transparent cubes about one place, some of which let nothing through
 };
 
 /// Lit and display-referred draws over one another, some mirrored, behind and past the frame's edge, over a background
@@ -300,6 +303,12 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
       b.draw3(d);
     }
   if (scene.translucent) put(meshes.cube, 0, 0, 2.f, .8f, .3f, true, {.5f, .5f, .5f, .4f}, 1, true);
+  for (U k = 0; k < scene.pile; ++k) {
+    // By threes in one place. Their faces cross, and the later ones are smaller, so that pixels hold every count of them.
+    const float a = 2.4f * float(k / 3), out = .012f * float(k / 3);
+    put(meshes.cube, out * std::cos(a), out * std::sin(a), 2.5f + .3f * std::sin(5 * a), 2.2f - 1.8f * float(k / 3 * 3) / float(scene.pile), a, k % 2,
+        {.3f + .2f * std::sin(a), .5f, .5f + .4f * std::cos(a), k % 11 == 7 ? 1.f : .02f + .01f * float(k % 7)}, 1, true);
+  }
   if (scene.overlay)
     for (U k = 0; k < scene.steps; ++k) b.overlay_step({scene::Draw2{}});
   return b.finish();
@@ -315,6 +324,7 @@ struct Ask {
   bool two_views = false;  // a moving shutter by engine.shutter (shutter.h)
   const char* transform = "AgX";
   std::vector<std::pair<std::string, A>> pools;  // of the views' lists, by the capacity's name
+  std::string view;  // the member of engine.view3d to draw with, or the device's
   const char* shutter = "shutter.lookup";  // the member of engine.shutter that the preset names
   std::function<Answer(const ProductRequest&)> store = [](const ProductRequest&) { return Answer::Keep; };
 };
@@ -329,6 +339,7 @@ struct Frame {
   std::unique_ptr<LocalResolver> resolver;
   LocalCapacityTable capacities;
   InstanceContext ctx;
+  tail_control::Pick pick;
   Instantiated inst;
 
   std::multiset<std::string> ran() const {
@@ -373,7 +384,7 @@ inline void preset_of(const gpu::Device& d, const RegistrySnapshot& reg, const A
 
 /// Every pixel may be an edge: the stored view needs no second attempt under that preset.
 inline void learn_edges(const gpu::Device& d, const Ask& ask, const ResolvedPreset& preset, LocalCapacityTable& capacities) {
-  const std::string view = view_implementation(d.deviceClass(), CountLinks::Granted);
+  const std::string view = ask.view.empty() ? view_implementation(d.deviceClass(), CountLinks::Granted) : ask.view;
   for (const std::string& member : {view, view + ".opaque"})
     capacities.learn({"engine.view3d", member, "edges", preset.key}, A(ask.width) * ask.height);
   for (const auto& [name, records] : ask.pools) {
@@ -419,6 +430,7 @@ inline void instantiate_frame(gpu::Device& d, const std::shared_ptr<const Regist
   f.ctx.device = &d;
   f.ctx.frame = f.data->context();
   f.ctx.count_dispatches = true;
+  if (!ask.view.empty()) f.pick.member = ask.view, f.ctx.chooser = &f.pick;
   f.inst = instantiate(f.ctx);
   ASSERT_TRUE(f.inst.instance) << f.inst.error;
 }

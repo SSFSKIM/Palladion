@@ -103,7 +103,7 @@ def main():
                         help="also the new core with two encoder sessions, on one half of the video's pictures each")
     parser.add_argument("--cold-two", action="store_true", help="also --cold with two sessions")
     parser.add_argument("--strips", action="store_true",
-                        help="also the new core encoding only the strips of a 4K picture whose rows changed (below 2,112 lines: "
+                        help="also the new core encoding only the strips of a picture whose rows changed (below 1,080 lines: "
                              "whole pictures, those whose rows are all equal repeated)")
     parser.add_argument("--cold-strips", action="store_true", help="also --cold with --strips")
     parser.add_argument("--ten", action="store_true",

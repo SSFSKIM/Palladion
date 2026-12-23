@@ -38,7 +38,7 @@ class PresentChunks final : public ChunkPath {
     m_.colour_config = render::frame::colour_configuration_hash();
     m_.backend = rhi::backendName(g_.device->caps().backend);
     m_.device = device_name(*g_.device);
-    m_.shutter = eval::Shutter::of(*preset_.table.settings);
+    m_.blur.shutter = eval::Shutter::of(*preset_.table.settings);
   }
 
   const ChunkMaker& maker() const override { return m_; }
