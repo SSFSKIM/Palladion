@@ -925,6 +925,33 @@ class Path(_Path2D):
             raise ValueError("points are (x, y) pairs")
 
 
+_CONSUMES = {fb.PathVerb.MoveTo: 1, fb.PathVerb.LineTo: 1, fb.PathVerb.QuadTo: 2, fb.PathVerb.CubicTo: 3,
+             fb.PathVerb.Close: 0}
+
+
+def _path_verbs(verbs) -> np.ndarray:
+    """Verbs as bytes. Each entry as given, compared in its own type before the narrowing (256 is not MoveTo, 1.99 not
+    LineTo): real integral values only, no bool; and the first of them a MoveTo."""
+    items = verbs if isinstance(verbs, np.ndarray) or np.ndim(verbs) == 0 else list(verbs)
+    raw = np.asarray(items)
+    if raw.dtype.kind not in "iuf" or (
+            isinstance(items, list) and any(isinstance(v, (bool, np.bool_)) for v in items)):
+        raise ValueError("verbs are PathVerb values")
+    flat = raw.reshape(-1)
+    if raw.dtype.kind == "f" and not bool(np.all(np.isfinite(flat) & (flat == np.floor(flat)))):
+        raise ValueError("verbs are PathVerb values")
+    if any(int(v) not in _CONSUMES for v in flat):
+        raise ValueError("verbs are PathVerb values")
+    out = _array(raw, np.uint8, "verbs").reshape(-1)  # a scalar is a stream of one
+    if out.size and out[0] != fb.PathVerb.MoveTo:
+        raise ValueError("the verbs start with MoveTo: a segment has no point to start from")
+    return out
+
+
+def _points_used(verbs: np.ndarray) -> int:
+    return sum(_CONSUMES[int(v)] for v in verbs)
+
+
 class ExprPath(_Path2D):
     """A 2D path whose control points are expressions (C3 AD6): verbs (PathVerb
     values, a resource) and points, (x, y) per point, each a number or an Expr.
@@ -932,33 +959,96 @@ class ExprPath(_Path2D):
     with MoveTo (when there are any) and consume one point each (MoveTo, LineTo),
     two (QuadTo), three (CubicTo) or none (Close)."""
 
-    _CONSUMES = {fb.PathVerb.MoveTo: 1, fb.PathVerb.LineTo: 1, fb.PathVerb.QuadTo: 2, fb.PathVerb.CubicTo: 3,
-                 fb.PathVerb.Close: 0}
-
     def __init__(self, verbs, points, *children: Node, **kw):
         super().__init__(*children, **kw)
-        # Each entry as given, compared in its own type before the narrowing to bytes
-        # (256 is not MoveTo, 1.99 not LineTo): real integral values only, no bool.
-        items = verbs if isinstance(verbs, np.ndarray) or np.ndim(verbs) == 0 else list(verbs)
-        raw = np.asarray(items)
-        if raw.dtype.kind not in "iuf" or (
-                isinstance(items, list) and any(isinstance(v, (bool, np.bool_)) for v in items)):
-            raise ValueError("verbs are PathVerb values")
-        flat = raw.reshape(-1)
-        if raw.dtype.kind == "f" and not bool(np.all(np.isfinite(flat) & (flat == np.floor(flat)))):
-            raise ValueError("verbs are PathVerb values")
-        if any(int(v) not in self._CONSUMES for v in flat):
-            raise ValueError("verbs are PathVerb values")
-        self.verbs = _array(raw, np.uint8, "verbs").reshape(-1)  # a scalar is a stream of one
-        if self.verbs.size and self.verbs[0] != fb.PathVerb.MoveTo:
-            raise ValueError("the verbs start with MoveTo: a segment has no point to start from")
+        self.verbs = _path_verbs(verbs)
         pts = [tuple(p) for p in points]
         if any(len(p) != 2 for p in pts):
             raise ValueError("points are (x, y) pairs")
-        used = sum(self._CONSUMES[int(v)] for v in self.verbs)
+        used = _points_used(self.verbs)
         if used != len(pts):
             raise ValueError(f"the verbs consume {used} points, and {len(pts)} are given")
         self.points = tuple(lift(c) for p in pts for c in p)
+
+
+class LinearPath(_Path2D):
+    """A 2D path that is a sum (package.fbs LinearPath): `terms` are pairs of a constant matrix, one row per point and any
+    number of columns, and one (x, y) value per column, each a number or an Expr; a point is its row times the values.
+    A matrix of float32 is stored as such, any other as float64. The sum begins with the first column whose value's
+    coordinate isn't 0, so an outline under (1, 0), (0, 1) (`linear.outline_columns`) is that outline to the last bit.
+
+    `pieces`, where the outline's curves were cut into shorter ones: how many each became, in drawing order, the pieces
+    equal parts of the curve's parameter; what counts curves (a trim or a dash by proportion) counts the ones before."""
+
+    def __init__(self, verbs, terms, *children: Node, pieces: Sequence[int] | None = None, **kw):
+        super().__init__(*children, **kw)
+        self.verbs = _path_verbs(verbs)
+        rows = _points_used(self.verbs)
+        self.terms = tuple(self._term(k, rows, *t) for k, t in enumerate(terms))
+        if rows and not self.terms:
+            raise ValueError(f"the verbs consume {rows} points, and no term gives them")
+        self.pieces = None if pieces is None else self._pieces(pieces)
+
+    @staticmethod
+    def _term(k: int, rows: int, matrix, values) -> tuple[np.ndarray, tuple[Expr, ...]]:
+        m = np.asarray(matrix)
+        m = _array(m, np.float32 if m.dtype == np.float32 else np.float64, f"term {k}'s matrix")
+        if m.ndim != 2 or m.shape[0] != rows:
+            raise ValueError(f"term {k}'s matrix has shape {m.shape}; it has one row for each of the path's {rows} points")
+        if not np.all(np.isfinite(m)):
+            raise ValueError(f"term {k}'s matrix holds a number that is not finite")
+        pairs = [tuple(v) for v in values]
+        if len(pairs) != m.shape[1] or any(len(v) != 2 for v in pairs):
+            raise ValueError(f"term {k} has {m.shape[1]} columns: give it one (x, y) for each, not {len(pairs)}")
+        return m, tuple(lift(c) for v in pairs for c in v)
+
+    def _pieces(self, pieces) -> np.ndarray:
+        out = _array(pieces, np.uint32, "pieces").reshape(-1)
+        want = iter(out)
+        left = 0
+        for v in self.verbs:
+            if v in (fb.PathVerb.MoveTo, fb.PathVerb.Close):
+                if left:
+                    raise ValueError("a curve's pieces run over the end of its subpath")
+                continue
+            if not left:
+                left = int(next(want, 0))
+                if not left:
+                    raise ValueError("the pieces do not add up to the path's segments, each at least 1")
+            left -= 1
+        if left or next(want, None) is not None:
+            raise ValueError("the pieces do not add up to the path's segments")
+        return out
+
+    @property
+    def points(self) -> tuple[Expr, ...]:
+        """The expressions its points are computed from: every term's values."""
+        return tuple(v for _, values in self.terms for v in values)
+
+
+class PathSwitch(_Path2D):
+    """One of several drawings in one node (package.fbs PathSwitch): `choice` k from 1 draws `alternates[k - 1]` as if its
+    outline were this node's own, under this node's place, paint, trim and dash; 0, the base, draws nothing. Each
+    alternate is a Path, ExprPath, LinearPath, ParametricCurve or SampledCurve that stands in no tree: only its outline
+    counts. A choice holds for whole frames: set it at instants, or step it (`Node.step`)."""
+
+    choice = Prop(P.Choice, 1)
+
+    def __init__(self, alternates: Sequence[_Path2D], *children: Node, **kw):
+        super().__init__(*children, **kw)
+        self.alternates = tuple(alternates)
+        for k, a in enumerate(self.alternates):
+            if not isinstance(a, (Path, ExprPath, LinearPath, ParametricCurve, SampledCurve)):
+                raise TypeError(f"alternate {k + 1} is a {type(a).__name__}: give a Path, ExprPath, LinearPath, "
+                                "ParametricCurve or SampledCurve")
+            if a.children or a._clips or a.parent is not None:
+                raise ValueError(f"alternate {k + 1} has children, clips or a parent of its own: only its outline is used")
+
+    @property
+    def points(self) -> tuple[Expr, ...]:
+        """The expressions any alternate's outline is computed from."""
+        return tuple(x for a in self.alternates for v in (getattr(a, "points", None), getattr(a, "components", None))
+                     if isinstance(v, tuple) for x in v)
 
 
 class Morph(_Path2D):
@@ -1658,7 +1748,7 @@ def _markers(markers) -> tuple[int, ...]:
     return out
 
 
-__all__ = ["Updater", "Node", "Group", "Path", "ExprPath", "Morph", "Dash", "ParametricCurve", "SampledCurve", "Text",
+__all__ = ["Updater", "Node", "Group", "Path", "ExprPath", "LinearPath", "PathSwitch", "Morph", "Dash", "ParametricCurve", "SampledCurve", "Text",
            "Equation", "TextStyle", "Glyph", "Tracker", "Flex", "Grid", "GridTrack", "LayoutPose", "Surface",
            "SurfaceKeywordWarning", "Camera",
            "Light", "FROM_CURRENT", "Clip", "Prop", "ReadTarget"]

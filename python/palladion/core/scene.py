@@ -896,6 +896,82 @@ class _Emitter:
         return bytes(rb.Output())
 
     # -- node kinds --------------------------------------------------------------
+    def source(self, n: N.Node) -> tuple[int, int] | None:
+        """A path's outline as a PathSource, (type, offset); None for a node whose geometry is not its own points."""
+        b = self.b
+        # A timeline can settle a Path to ExprPath's tuple of coordinates
+        # once clips are known. Keep the node (its key, reads and tracks).
+        if isinstance(n, N.Path) and not isinstance(n.points, tuple):
+            data = self._flat_resource(fb.PathDataStart, [(fb.PathDataAddVerbs, n.verbs),
+                                                          (fb.PathDataAddPoints, n.points)], fb.PathDataEnd)
+            r = self.resource(data)
+            fb.PathResourceStart(b)
+            fb.PathResourceAddData(b, fb.CreateResourceRef(b, r))
+            return fb.PathSource.PathResource, fb.PathResourceEnd(b)
+        if isinstance(n, (N.Path, N.ExprPath)):
+            data = self._flat_resource(fb.PathVerbsStart, [(fb.PathVerbsAddVerbs, n.verbs)], fb.PathVerbsEnd)
+            r = self.resource(data)
+            points = self.expr_ref(n.points)
+            fb.ExprPathStart(b)
+            fb.ExprPathAddVerbs(b, fb.CreateResourceRef(b, r))
+            fb.ExprPathAddPoints(b, points)
+            return fb.PathSource.ExprPath, fb.ExprPathEnd(b)
+        if isinstance(n, N.ParametricCurve):
+            idx = [self.expr_index(e) for e in n.components]
+            if n.cuts:
+                fb.ParametricCurveStartCutsVector(b, len(n.cuts))
+                for t in reversed(n.cuts):
+                    b.PrependFloat64(t)
+                cuts = b.EndVector()
+            fb.ParametricCurveStart(b)
+            fb.ParametricCurveAddX(b, idx[0])
+            fb.ParametricCurveAddY(b, idx[1])
+            fb.ParametricCurveAddZ(b, idx[2] if len(idx) == 3 else Graph.NONE)
+            fb.ParametricCurveAddTMin(b, n.t_range[0])
+            fb.ParametricCurveAddTMax(b, n.t_range[1])
+            if n.cuts:
+                fb.ParametricCurveAddCuts(b, cuts)
+            return fb.PathSource.ParametricCurve, fb.ParametricCurveEnd(b)
+        if isinstance(n, N.SampledCurve):
+            r = self.resource(sampled_function_bytes(n.x_range[0], n.x_range[1], n.values))
+            fb.SampledCurveStart(b)
+            fb.SampledCurveAddData(b, fb.CreateResourceRef(b, r))
+            return fb.PathSource.SampledCurve, fb.SampledCurveEnd(b)
+        if isinstance(n, N.LinearPath):
+            verbs = [(fb.PathVerbsAddVerbs, n.verbs)]
+            if n.pieces is not None:
+                verbs.append((fb.PathVerbsAddPieces, n.pieces))
+            r = self.resource(self._flat_resource(fb.PathVerbsStart, verbs, fb.PathVerbsEnd))
+            terms = []
+            for matrix, values in n.terms:
+                entries = fb.LinearDataAddNarrow if matrix.dtype == np.float32 else fb.LinearDataAddWide
+                data = self.resource(self._flat_resource(
+                    fb.LinearDataStart, [(fb.LinearDataAddRows, matrix.shape[0]), (fb.LinearDataAddColumns, matrix.shape[1]),
+                                         (entries, matrix.T.reshape(-1))], fb.LinearDataEnd))
+                ref = self.expr_ref(values)
+                fb.LinearTermStart(b)
+                fb.LinearTermAddData(b, fb.CreateResourceRef(b, data))
+                fb.LinearTermAddValues(b, ref)
+                terms.append(fb.LinearTermEnd(b))
+            terms = self.vector(fb.LinearPathStartTermsVector, terms)
+            fb.LinearPathStart(b)
+            fb.LinearPathAddVerbs(b, fb.CreateResourceRef(b, r))
+            fb.LinearPathAddTerms(b, terms)
+            return fb.PathSource.LinearPath, fb.LinearPathEnd(b)
+        if isinstance(n, N.PathSwitch):
+            alternates = []
+            for a in n.alternates:
+                kind, source = self.source(a)
+                fb.PathAlternateStart(b)
+                fb.PathAlternateAddSourceType(b, kind)
+                fb.PathAlternateAddSource(b, source)
+                alternates.append(fb.PathAlternateEnd(b))
+            alternates = self.vector(fb.PathSwitchStartAlternatesVector, alternates)
+            fb.PathSwitchStart(b)
+            fb.PathSwitchAddAlternates(b, alternates)
+            return fb.PathSource.PathSwitch, fb.PathSwitchEnd(b)
+        return None
+
     def kind(self, n: N.Node) -> tuple[int, int]:
         b = self.b
         # A locked external equation has its ink already. Only the
@@ -906,23 +982,8 @@ class _Emitter:
             if n is None:
                 fb.GroupStart(b)
                 return fb.NodeKind.Group, fb.GroupEnd(b)
-        # A timeline can settle a Path to ExprPath's tuple of coordinates
-        # once clips are known. Keep the node (its key, reads and tracks).
-        if isinstance(n, N.Path) and not isinstance(n.points, tuple):
-            data = self._flat_resource(fb.PathDataStart, [(fb.PathDataAddVerbs, n.verbs),
-                                                          (fb.PathDataAddPoints, n.points)], fb.PathDataEnd)
-            r = self.resource(data)
-            fb.PathResourceStart(b)
-            fb.PathResourceAddData(b, fb.CreateResourceRef(b, r))
-            return self.path2d(fb.PathSource.PathResource, fb.PathResourceEnd(b), n)
-        if isinstance(n, (N.Path, N.ExprPath)):
-            data = self._flat_resource(fb.PathVerbsStart, [(fb.PathVerbsAddVerbs, n.verbs)], fb.PathVerbsEnd)
-            r = self.resource(data)
-            points = self.expr_ref(n.points)
-            fb.ExprPathStart(b)
-            fb.ExprPathAddVerbs(b, fb.CreateResourceRef(b, r))
-            fb.ExprPathAddPoints(b, points)
-            return self.path2d(fb.PathSource.ExprPath, fb.ExprPathEnd(b), n)
+        if (source := self.source(n)) is not None:
+            return self.path2d(*source, n)
         if isinstance(n, N.Morph):
             for role, end in (("source", n.source), ("target", n.target)):
                 if id(end) not in self.node_index:
@@ -944,22 +1005,6 @@ class _Emitter:
             fb.StepTrailAddTrack(b, track)
             fb.StepTrailAddKeep(b, keep)
             return self.path2d(fb.PathSource.StepTrail, fb.StepTrailEnd(b), n)
-        if isinstance(n, N.ParametricCurve):
-            idx = [self.expr_index(e) for e in n.components]
-            if n.cuts:
-                fb.ParametricCurveStartCutsVector(b, len(n.cuts))
-                for t in reversed(n.cuts):
-                    b.PrependFloat64(t)
-                cuts = b.EndVector()
-            fb.ParametricCurveStart(b)
-            fb.ParametricCurveAddX(b, idx[0])
-            fb.ParametricCurveAddY(b, idx[1])
-            fb.ParametricCurveAddZ(b, idx[2] if len(idx) == 3 else Graph.NONE)
-            fb.ParametricCurveAddTMin(b, n.t_range[0])
-            fb.ParametricCurveAddTMax(b, n.t_range[1])
-            if n.cuts:
-                fb.ParametricCurveAddCuts(b, cuts)
-            return self.path2d(fb.PathSource.ParametricCurve, fb.ParametricCurveEnd(b), n)
         if isinstance(n, N.LatticeLines):  # C3 V7: constants only
             fb.LatticeLinesStartRatiosVector(b, len(n.ratios))
             for r in reversed(n.ratios):
@@ -978,11 +1023,6 @@ class _Emitter:
             fb.LatticeLinesAddPart(b, n.part)
             fb.LatticeLinesAddRatios(b, ratios)
             return self.path2d(fb.PathSource.LatticeLines, fb.LatticeLinesEnd(b), n)
-        if isinstance(n, N.SampledCurve):
-            r = self.resource(sampled_function_bytes(n.x_range[0], n.x_range[1], n.values))
-            fb.SampledCurveStart(b)
-            fb.SampledCurveAddData(b, fb.CreateResourceRef(b, r))
-            return self.path2d(fb.PathSource.SampledCurve, fb.SampledCurveEnd(b), n)
         if isinstance(n, (N.Text, N.Equation)):
             src = self.string(n.source)
             style = self.style(n.style)
