@@ -186,8 +186,9 @@ struct DeviceOptions {
     std::optional<uint32_t> reclaimIdleMs;  // none given: defaultReclaimIdleMs of the device's class, as options() says
     uint32_t reclaimWarnedIdleMs = 60'000;  // at most this while the system warns that its memory is short (Release)
     // How long a resident range's memory or idle staging is kept for reuse without being reused, of the time the device
-    // has work (Release). Provisional: far past a frame loop's reuse, which is a few frames.
-    uint32_t reclaimKeptMs = 1000;
+    // has work (Release). Long, because the budget bounds what is kept, and a loop that comes back to its most uploads
+    // at once after this time pays a make on a frame's path and a free beside its submits (seen on an L4 at 1 s).
+    uint32_t reclaimKeptMs = 10'000;
     // Where the driver tells a budget: the system warns while the budget leaves this process less than this beyond what
     // it holds (Room, "The system's budget"). None given: 1/16 of the heap, provisional: nothing has measured it.
     std::optional<uint64_t> lowHeadroomBytes;

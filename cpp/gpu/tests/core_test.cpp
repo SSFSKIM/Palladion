@@ -13037,7 +13037,7 @@ TEST(Device, AResidentRangesSizeClassIsAtMostAnEighthMore) {
 // whole time; an idle device's time does not count.
 TEST(Device, AKeptRangeGoesOnceItWasUnusedForItsTime) {
     using namespace std::chrono_literals;
-    EXPECT_EQ(DeviceOptions{}.reclaimKeptMs, 1000u);
+    EXPECT_EQ(DeviceOptions{}.reclaimKeptMs, 10'000u);
     for (bool pause : {false, true}) {
         SCOPED_TRACE(pause ? "with an idle time between" : "a frame in flight throughout");
         DeviceOptions o;

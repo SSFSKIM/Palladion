@@ -43,7 +43,6 @@ uint32_t framesPerPoint() {
 TEST(PipelinedRate, TheRowAtEachDepthAfterABurstWithZeroDriverCallsOnAFramesPath) {
     DeviceOptions o = testkit::options();
     o.reclaimIdleMs = 2000;  // no idle point between the points of the row
-    o.reclaimKeptMs = 600'000;  // nor does what the burst made and the shallow points leave unused go for its age
     PLD_GPU_OPEN(d, o);
     Kernels k(*d);
     auto mix = k.compute(shaders::differential(), "csMix");
