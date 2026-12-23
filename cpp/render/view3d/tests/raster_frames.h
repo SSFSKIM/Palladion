@@ -24,6 +24,7 @@
 #include "palladion/render/regions/composite.h"
 #include "palladion/render/regions/counters.h"
 #include "palladion/render/view3d/raster_outputs.h"
+#include "palladion/render/view3d/shutter.h"
 #include "scratch.h"
 #include "store.h"
 
@@ -82,7 +83,9 @@ inline void register_overlay(Registry& r, bool tiled) {
 
 /// The production registry of an engine, with engine.out.surface's two planes or its linear one, each written to
 /// Readback memory. `raster`: with the forms under test. `tiled`: overlays store only their tiles with ink.
-inline std::shared_ptr<const RegistrySnapshot> registry(bool linear, bool raster = true, bool tiled = false) {
+/// `shutter_fits`, `under`: register_shutter's.
+inline std::shared_ptr<const RegistrySnapshot> registry(bool linear, bool raster = true, bool tiled = false,
+                                                       U shutter_fits = 64, bool under = true) {
   Registry r;
   register_today_kinds(r);
   exprnodes::register_kind(r);
@@ -92,6 +95,7 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool linear, bool raster
   register_view3d(r);
   regions::register_composite(r);
   regions::register_composite_views(r);
+  register_shutter(r, shutter_fits, under);
   loop::register_output_forms(r);
   loop::test::register_readback_forms(r);
   register_overlay(r, tiled);
@@ -252,7 +256,10 @@ struct Ask {
   A dispatch_ns = 0;
   bool fused = true;  // off: every link by itself
   bool ids = false;
+  bool two_views = false;  // a moving shutter by engine.shutter (shutter.h)
   const char* transform = "AgX";
+  std::vector<std::pair<std::string, A>> pools;  // of the views' lists, by the capacity's name
+  const char* shutter = "shutter.lookup";  // the member of engine.shutter that the preset names
   std::function<Answer(const ProductRequest&)> store = [](const ProductRequest&) { return Answer::Keep; };
 };
 
@@ -299,6 +306,8 @@ inline void preset_of(const gpu::Device& d, const RegistrySnapshot& reg, const A
   };
   if (ask.dispatch_ns) tune("dispatch_ns", ask.dispatch_ns);
   tune("unfused", !ask.fused);
+  for (auto& line : p->class_preferences)
+    if (line->node == kShutter) line->implementations = {ask.shutter};
   for (const auto& [name, value] : extra) tune(name.c_str(), value);
   std::string why;
   out = resolve_preset(*p, reg, d.deviceClass(), d.facts(), &why);
@@ -311,6 +320,10 @@ inline void learn_edges(const gpu::Device& d, const Ask& ask, const ResolvedPres
   const std::string view = view_implementation(d.deviceClass(), CountLinks::Granted);
   for (const std::string& member : {view, view + ".opaque"})
     capacities.learn({"engine.view3d", member, "edges", preset.key}, A(ask.width) * ask.height);
+  for (const auto& [name, records] : ask.pools) {
+    capacities.learn({"engine.view3d", view, name, preset.key}, records);
+    capacities.learn({kShutter, ask.shutter, name, preset.key}, records);
+  }
 }
 
 /// The frame's graph, what its nodes read and its capacities: everything before a plan.
@@ -319,11 +332,12 @@ inline void build_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnap
                         const Ask& ask, Frame& f) {
   std::shared_ptr<const schema::PresetSettingsT> settings;
   ASSERT_NO_FATAL_FAILURE(preset_of(d, *reg, ask, {}, f.preset, &settings));
-  f.built = build_today(*desc, *reg, {{kind_of(ask.form)}, false, ask.ids});
+  f.built = build_today(*desc, *reg, {{kind_of(ask.form)}, false, ask.ids, ask.two_views});
   ASSERT_TRUE(f.built.graph) << f.built.errors.at(0).message;
   const ResourceFn resources = [&meshes](const ir::Hash& h) { return meshes(h); };
   regions::Producers producers;
   producers.view = std::make_shared<const FrameData>(desc, *settings, resources, store);
+  if (ask.two_views) producers.shutter = std::make_shared<const ShutterData>(producers.view);
   producers.expressions = exprnodes::FrameData::make(*desc, exprnodes::Package::open(resources, exprnodes::surfaces_of({&desc, 1})));
   f.data = std::make_shared<const regions::FrameContext>(desc, *settings, resources, producers);
   learn_edges(d, ask, *f.preset, f.capacities);
@@ -354,8 +368,9 @@ inline void instantiate_frame(gpu::Device& d, const std::shared_ptr<const Regist
 }
 
 /// Records and submits every unit; `out` gets the last Readback slot that a pass of the output kind or its form wrote.
+/// The pools must hold what they are asked for, or `demands` gets those that did not, and nothing after them is run.
 inline void run(gpu::Device& d, gpu::trace::TraceDevice* trace, Frame& f, std::vector<std::uint8_t>& out,
-                regions::ProducerCounts* counts = nullptr) {
+                regions::ProducerCounts* counts = nullptr, std::vector<std::pair<std::string, A>>* demands = nullptr) {
   const regions::CounterScope scope(counts);
   std::string why;
   for (U n = 0; n < f.inst.instance->units.size(); ++n) {
@@ -370,7 +385,13 @@ inline void run(gpu::Device& d, gpu::trace::TraceDevice* trace, Frame& f, std::v
     rec->onSegment([&, raw = rec.get()](gpu::SegmentEvent& event) {
       if (trace) return;
       for (const auto& j : unit.judged)
-        if (j.segment == event.segment()) again |= judge(*f.inst.instance, n, event.segment(), *raw).retry;
+        if (j.segment == event.segment()) {
+          const auto verdict = judge(*f.inst.instance, n, event.segment(), *raw);
+          again |= verdict.retry;
+          EXPECT_FALSE(verdict.reject);
+          for (const auto& [i, demand] : std::span(verdict.demands).first(verdict.count))
+            if (demands) demands->emplace_back(f.inst.instance->capacities.at(i).role, demand);
+        }
       for (U i = 0; i < unit.slots.size(); ++i) {
         if (unit.graph.slots[i].memory != gpu::Memory::Readback || unit.slots[i].role != SlotSite::Role::Product) continue;
         const auto bytes = raw->readback(i);
@@ -383,9 +404,10 @@ inline void run(gpu::Device& d, gpu::trace::TraceDevice* trace, Frame& f, std::v
     ASSERT_NE(serial, 0u) << rec->refusal();
     if (trace) trace->completeAll();
     ASSERT_EQ(d.wait(serial).outcome, gpu::Outcome::Completed);
-    ASSERT_FALSE(again) << "the reference has to be whole at its first attempt";
+    if (!demands) ASSERT_FALSE(again) << "the reference has to be whole at its first attempt";
     a.frame->release();
     d.reclaim();
+    if (again) return;
   }
 }
 

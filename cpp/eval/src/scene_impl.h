@@ -159,6 +159,8 @@ struct KernelInfo {
 inline constexpr std::uint32_t kTimeLeaf = 0xFFFFFFFFu;
 inline constexpr std::uint32_t kReadLeaf = 0x80000000u;
 
+class FormulaTable;  // formulas.h
+
 struct NodePrep {
   std::int32_t parent = -1;
   std::vector<std::uint32_t> children;  // in node order
@@ -775,7 +777,10 @@ struct SceneEvaluator::Impl {
   /// `scene` made blank_scene(t) in place, its storage reused.
   void blank_into(std::int64_t t, EvaluatedScene& scene) const;
   /// Runs step `s` of `order` at `t` in `scene`, the clips `activation` leaves out left out.
-  void run_step(const StepScene& scene, std::size_t s, std::int64_t t, const Activation& activation) const;
+  /// `formulas`: a worker's table of formula values (formulas.h), which gives the step's value where it
+  /// holds it, the same bits; null: every value is evaluated here.
+  void run_step(const StepScene& scene, std::size_t s, std::int64_t t, const Activation& activation,
+                FormulaTable* formulas = nullptr) const;
   /// Node i's transform in its parent's frame at `t` (EvaluatedNode::local) from its
   /// evaluated properties `n`: T * R * Rz(angle) * S, a Glyph's item placement and the
   /// layout origin in force. The one list of the factors the world transform and a read in
@@ -791,8 +796,10 @@ struct SceneEvaluator::Impl {
   const Mat4& relative(const StepScene& scene, std::uint32_t n, std::uint32_t frame,
                        const Activation& activation) const;
   /// Node i's geometry and bounds at `t`; its trim and dash only when `ops` is set.
+  /// `points`, `box`: an ExprPath's points at `t` where the caller has them (run_step), else null.
   void run_geometry(const StepScene& scene, std::uint32_t i, std::int64_t t, const Activation& activation,
-                    bool ops) const;
+                    bool ops, const std::shared_ptr<EvaluatedPath>* points = nullptr,
+                    const Bounds* box = nullptr) const;
   /// Takes the values of the reads `step` waits for into `scene`, in the state
   /// `activation` evaluates (a layout pose in a read in a frame follows it).
   void take_reads(const EvalStep& step, const StepScene& scene, const Activation& activation) const;
