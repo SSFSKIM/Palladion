@@ -493,6 +493,7 @@ class Walk:
             knees = (float(facing),) * 2
         else:
             ahead, apart = None, [s.side[leg[2]] for leg in self.legs]
+            knees = tuple(.25 * side for side in apart)  # they bend towards us, and a little out
         feet = tuple(self._down(side, place + .5 * how.apart * L * apart[side], facing) for side in (0, 1))
         at = [s.rest[leg[2]][0] + d.x - place for leg, d in zip(self.legs, feet)]
         x = how.over * (at[k] - at[1 - k]) / 2
