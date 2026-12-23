@@ -117,7 +117,7 @@ def ours() -> float:
             try:
                 if ALONE.encode() in (p / "environ").read_bytes():
                     t = (p / "stat").read_text().rsplit(")", 1)[1].split()
-                    total += (int(t[11]) + int(t[12])) / tick
+                    total += sum(map(int, t[11:15])) / tick  # with the children it has waited for, as the spare builder's keeper has
             except OSError:
                 pass
     return total
@@ -175,7 +175,7 @@ class Daemon:
         most = 0
         for p in Path("/proc").iterdir() if LINUX else ():
             try:
-                if p.name.isdigit() and str(self.runtime).encode() in (p / "environ").read_bytes() and (p / "comm").read_text().startswith("palladiond"):
+                if p.name.isdigit() and str(self.runtime).encode() in (p / "cmdline").read_bytes() and os.readlink(p / "exe").endswith("palladiond"):
                     most = max(most, int(re.search(r"VmHWM:\s+(\d+)", (p / "status").read_text())[1]) / 1e3)
             except (OSError, TypeError):
                 pass
@@ -189,6 +189,30 @@ class Daemon:
                 break
             time.sleep(.05)
         shutil.rmtree(self.runtime, ignore_errors=True)
+
+
+class Clocks:
+    """The GPU's clock while it had work. The driver lowers it for a GPU that waits, so a frame whose processors are late
+    has a slower GPU besides, and a user has that too."""
+
+    def __init__(self, on: bool):
+        self.on = on and LINUX
+        self.said = ""
+
+    def __enter__(self):
+        if self.on:
+            self.program = subprocess.Popen(["nvidia-smi", "--query-gpu=clocks.sm,utilization.gpu", "--format=csv,noheader,nounits", "-lms", "100"],
+                                            stdout=subprocess.PIPE, text=True)
+        return self
+
+    def __exit__(self, *_):
+        if self.on:
+            self.program.terminate()
+            self.said = self.program.communicate()[0]
+
+    def middle(self) -> int:
+        seen = [int(a) for a, b in (x.split(", ") for x in self.said.splitlines() if x.count(", ") == 1) if int(b) > 5]
+        return int(statistics.median(seen)) if seen else 0
 
 
 def one(row: str, spec: str, options: dict, out: Path) -> dict:
@@ -212,9 +236,11 @@ def one(row: str, spec: str, options: dict, out: Path) -> dict:
     at = package(out, spec)
     count = int(spec.split(":")[1].split(",")[0])
     if row in ("cpu", "rate", "held", "passes"):
-        many = 12 if row == "cpu" else 24 if row == "passes" else 32 if row == "held" else 96
+        many = 12 if row == "cpu" else 24 if row == "passes" else 48 if row == "held" else 200
         clocks = [ROOT / "perf/tools/hold_clocks.sh"] if row == "passes" and LINUX else []
-        got = json.loads(run([*clocks, BIN / "pld-frame-stages", row, at, 10, many, width, height, steps]))
+        with Clocks(row != "cpu") as clock:
+            got = json.loads(run([*clocks, BIN / "pld-frame-stages", row, at, 10, many, width, height, steps]))
+        got["gpu_mhz"] = clock.middle()
         for name in ("node_ns", "node_estimate_ns"):
             if name in got:
                 got[name] = {k: statistics.median(v) for k, v in got[name].items()}
@@ -224,6 +250,7 @@ def one(row: str, spec: str, options: dict, out: Path) -> dict:
             for t in threads:
                 name = re.sub(r"[ 0-9]+$", "", t["name"])
                 spent[name] = spent.get(name, 0) + t["ran_ns"] / 1e6 / many
+            got.pop("driver_allocations"), got.pop("driver_frees"), got.pop("driver_bytes")
             got["cpu_ms"] = {k: round(v, 3) for k, v in sorted(spent.items(), key=lambda i: -i[1])[:6]}
         return got
     blur = [] if steps == SHARP else ["--shutter-angle", "180"]

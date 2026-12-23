@@ -15,7 +15,7 @@ picture (README.md has the counts), so that two of them differ by one thing:
     moving=X     the share of the rocks that turn and drift, each at its own rate: 0 (the default), 0.1, 1, or `one`
     camera=still | moves    (still)
     glass=X      the share of the rocks that let light through (0)
-    seconds=S    (4) at 30 frames a second
+    seconds=S    (8) at 30 frames a second
     edit=K       one rock in front has the K-th of a row of colours, or with edit=move:K stands K centimetres aside
     handles=1    the rocks are `palladion.Mesh`, as an author's script writes them, and not the SDK's core nodes
 """
@@ -51,7 +51,7 @@ class Spec:
     camera: str = "still"
     glass: float = 0.0
     body: int = 0
-    seconds: float = 4.0
+    seconds: float = 8.0
     edit: str = ""
     handles: int = 0
     cuts: int = field(init=False)
