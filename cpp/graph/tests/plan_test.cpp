@@ -1568,6 +1568,8 @@ std::vector<FirstSameCase> first_same_cases() {
 /// the registry's content changed in both worlds (the memo key's registry part).
 /// Re-pinned when engine.view3d gained its list of surfaces: the hashes of a view, and of what reads one, moved.
 /// Schema 39 moved the preset part.
+/// Re-pinned with the look film as the presets' own view transform: the memo key's preset part moved, nothing else.
+
 TEST(FirstSame, TheShapeHashMemoKeyAndPlanHashAreAsBefore) {
   std::vector<std::string> got;
   for (const FirstSameCase& c : first_same_cases()) {
