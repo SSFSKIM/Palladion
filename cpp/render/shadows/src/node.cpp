@@ -197,7 +197,6 @@ A upload(const CpuContext& c, const Rays& rays, std::size_t scenes, U own) {
   put_points(f.rays, f);
   f.solid = scenes == 2 || !some_glass(n);
   put_glass(regions::FrameContext::from(c.frame).producers.rays.get(), f);
-  f.board = rays.board;
   f.room = U(c.sizes.output_bytes[0][kRest] / 4);
   f.list = U((c.sizes.slots[own] - kOwnHead) / 8);
   std::vector<U> taken;
@@ -489,7 +488,7 @@ void register_shadows(Registry& r) {
     auto& x = i.exec;
     x.modules = variants();
     for (const auto& module : x.modules)
-      for (const Step& s : steps()) x.pipelines.push_back(gpu::ComputePipelineDesc{module, asked.board && std::string_view(s.entry) == "csFirst" ? "csFirstHalf" : s.entry, std::string("shadows.") + s.name});
+      for (const Step& s : steps()) x.pipelines.push_back(gpu::ComputePipelineDesc{module, s.entry, std::string("shadows.") + s.name});
     x.plan = plan;
     x.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, rest_room(c) * 4}}; };
     x.cpu = [asked](const CpuContext& c) { upload(c, asked, c.nodes[0]->inputs.at(1).size(), U(Of::Own)); };
