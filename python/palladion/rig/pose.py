@@ -20,20 +20,33 @@ _REST = {"turn": 0.0, "swing": 0.0, "stretch": 1.0}
 
 
 class Controls:
-    """What a rig's poses may speak of: the joints and chains of a skeleton, and parts made of several drawings, each with
-    its drawings' names, the one it is at rest first."""
+    """What a rig's poses may speak of: the joints and chains of a skeleton, if it has one, and parts made of several drawings,
+    each with its drawings' names, the one it is at rest first. `pairs`: names for two parts at once, `{"eyes": ("right eye",
+    "left eye")}`. `whole`: names for a whole of parts, each with what may be said of it, `{"face": EXPRESSIONS}`."""
 
-    def __init__(self, skeleton: Skeleton, drawings: Mapping[str, Sequence[str]] | None = None):
-        self.skeleton, self.drawings = skeleton, {p: tuple(d) for p, d in (drawings or {}).items()}
-        if both := set(self.drawings) & {*skeleton.rest, *skeleton.chains}:
+    def __init__(self, skeleton: Skeleton | None = None, drawings: Mapping[str, Sequence[str]] | None = None, *,
+                 pairs: Mapping[str, Sequence[str]] | None = None, whole: Mapping[str, Mapping[str, Mapping]] | None = None):
+        self.skeleton = Skeleton({"root": (0, 0)}) if skeleton is None else skeleton
+        self.drawings = {p: tuple(d) for p, d in (drawings or {}).items()}
+        self.pairs, self.whole = {n: tuple(p) for n, p in (pairs or {}).items()}, dict(whole or {})
+        if both := {*self.drawings, *self.pairs, *self.whole} & {*self.skeleton.rest, *self.skeleton.chains}:
             raise ValueError(f"{sorted(both)[0]!r} is a joint or a chain and a part with drawings: a pose would not say which it means")
 
     def pose(self, says: Mapping[str, object] | None = None, **more) -> "Pose":
         """`{"right elbow": angle}` turns what hangs from a joint. A chain's name bends the chain by that angle in all, each of
         its bones by as much, and turns nothing that hangs beside it. `{"back": {"stretch": .7}}` makes its bones that long.
-        `{"right hand": "fist"}` is a drawing, `{"mouth": {"oh": .6}}` some way to one from the first."""
+        `{"right hand": "fist"}` is a drawing, `{"mouth": {"oh": .6}}` some way to one from the first; `{"face": "happy"}` is
+        an expression and `{"face": {"happy": .5, "surprised": .3}}` some way to two. What comes later in the dict goes over
+        what came before."""
         out: dict = {}
         for name, v in {**(says or {}), **more}.items():
+            if name in self.whole:
+                out.update(self._expression(name, v))
+                continue
+            if name in self.pairs:
+                for part in self.pairs[name]:
+                    out.update(self._drawing(part, v))
+                continue
             if name in self.drawings:
                 out.update(self._drawing(name, v))
                 continue
@@ -50,6 +63,16 @@ class Controls:
             if "stretch" in v:
                 out.update({(j, "stretch"): _number(name, v["stretch"]) for j in bones})
         return Pose(out, self)
+
+    def _expression(self, whole: str, v) -> dict:
+        names, out = self.whole[whole], {}
+        given = {v: 1.0} if isinstance(v, str) else {k: _number(whole, x) for k, x in dict(v).items()}
+        for n, much in given.items():
+            if n not in names:
+                raise KeyError(f"{whole!r} knows no {n!r}; there are {_list(names)}")
+            for (part, d), w in self.pose(names[n])._says.items():
+                out[part, d] = out.get((part, d), 0.0) + much * (w - self.value_at_rest((part, d)))
+        return {c: v + self.value_at_rest(c) for c, v in out.items()}
 
     def _known(self, name: str) -> None:
         if name not in self.skeleton.chains:

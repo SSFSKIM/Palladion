@@ -3,8 +3,8 @@ sleeve.
 
 `OnJoint` is one joint's own frame: a point keeps its place on it, turned and carried along. `Between` goes from one way of
 bending to another across a stretch of the drawing, so that one drawing of a whole leg may bend at the knee along its chain and
-turn at the ankle with the foot. Both have the `weights` and `slopes` of `bend.Marks` and `chain.Chain`, so
-`bend.bendable` takes any of them, and a `Between` holds a `Between`."""
+turn at the ankle with the foot. `Pull` moves the drawing about one place, and `Added` is two ways at once. All have the `weights` and `slopes` of `bend.Marks` and `chain.Chain`, so
+`bend.bendable` takes any of them, and a `Between` or an `Added` holds others of them."""
 
 from __future__ import annotations
 
@@ -80,13 +80,62 @@ class Between:
                                w[:, None, None] * self.second.slopes(points) + d[:, :, None] * b[:, None]], axis=2)
 
 
+class Pull:
+    """One place `at` taken hold of and moved: what lies within about `wide` of it goes along, less the farther it is. Its pose is
+    the way it goes, (x, y): a chin that drops, a cheek that is blown up."""
+
+    def __init__(self, at: Sequence[float], wide: float):
+        self.at, self.wide = np.array(tuple(at)[:2], dtype=float), float(wide)
+        if not self.wide > 0:
+            raise ValueError(f"wide: a pull reaches some way, not {wide!r}")
+
+    def __len__(self) -> int:
+        return 1
+
+    def moves(self, way, m=X) -> list[tuple]:
+        return [tuple(way)]
+
+    def moved(self, way) -> np.ndarray:
+        return np.array([tuple(way)], dtype=float)
+
+    def weights(self, points) -> np.ndarray:
+        d = np.asarray(points, dtype=float).reshape(-1, 2) - self.at
+        return np.exp(-(d * d).sum(1) / (self.wide * self.wide))[:, None]
+
+    def slopes(self, points) -> np.ndarray:
+        d = np.asarray(points, dtype=float).reshape(-1, 2) - self.at
+        return (-2 * d / (self.wide * self.wide) * self.weights(points))[:, :, None]
+
+
+class Added:
+    """Two ways of bending at once, how far each takes a point added up: a head that turns, and its jaw. Its pose is the two."""
+
+    def __init__(self, first, second):
+        self.first, self.second = first, second
+
+    def __len__(self) -> int:
+        return len(self.first) + len(self.second)
+
+    def moves(self, first, second, m=X) -> list[tuple]:
+        return [*_moves(self.first, first, m), *_moves(self.second, second, m)]
+
+    def moved(self, first, second) -> np.ndarray:
+        return np.concatenate([_moved(self.first, first), _moved(self.second, second)])
+
+    def weights(self, points) -> np.ndarray:
+        return np.c_[self.first.weights(points), self.second.weights(points)]
+
+    def slopes(self, points) -> np.ndarray:
+        return np.concatenate([self.first.slopes(points), self.second.slopes(points)], axis=2)
+
+
 def _moves(way, pose, m):
     if isinstance(way, Marks):  # their pose is how far each has moved
         return list(pose)
-    return way.moves(*pose, m=m) if isinstance(way, Between) else way.moves(pose, m=m)
+    return way.moves(*pose, m=m) if isinstance(way, (Between, Added)) else way.moves(pose, m=m)
 
 
 def _moved(way, pose):
     if isinstance(way, Marks):
         return np.asarray(pose, dtype=float)
-    return way.moved(*pose) if isinstance(way, Between) else way.moved(pose)
+    return way.moved(*pose) if isinstance(way, (Between, Added)) else way.moved(pose)

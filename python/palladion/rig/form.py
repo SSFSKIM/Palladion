@@ -1,0 +1,177 @@
+"""The form a flat drawing lies on, and drawings of one thing that share their curves.
+
+**A head that turns.** `Form` lays a drawing on a rounded form: each of its points gets a depth, and turned with the head it goes
+along an arc and is foreshortened, as what is painted on a ball does. Turning a point is a matrix times its three coordinates,
+so the bend is three columns whose values are the matrix's, exact for any turn. What stands out of the form, a nose, is raised
+from it. It holds for some 25 degrees either way from the view it was drawn in; past that the head has another drawing.
+
+**`Alike`** is one outline drawn in several ways with the same curves, a mouth at rest, smiling and wide open: between any of
+them, and of any mixture, it is a true in-between, and never two drawings that change places (that is `drawings.DrawnKeys`,
+for drawings that share no curves). Laid on a form, both go on at once."""
+
+from __future__ import annotations
+
+from typing import Mapping, NamedTuple, Sequence
+
+import numpy as np
+
+from palladion import expr as X
+from palladion.core import LinearPath
+
+
+
+class Turn(NamedTuple):
+    """How a head stands against how it was drawn, in radians and the drawing's units: further round to positive x, further up,
+    tilted counterclockwise, and moved."""
+
+    yaw: object = 0.0
+    pitch: object = 0.0
+    roll: object = 0.0
+    x: object = 0.0
+    y: object = 0.0
+
+
+def rotation(yaw, pitch, m=np) -> list[list]:
+    """The two rows of the matrix that takes a point of the head (x, y, and z towards the viewer) to where it is seen."""
+    cy, sy, cp, sp = m.cos(yaw), m.sin(yaw), m.cos(pitch), m.sin(pitch)
+    return [[cy, 0.0, sy], [-sp * sy, cp, sp * cy]]
+
+
+class Form:
+    """A rounded form about `centre`, `radii` wide, high and, unless as deep as wide, deep, in a drawing that shows it from `view`.
+    `upright`: 2 is an egg; 4, as a head is, falls away little until near its top and its foot, so that a chin stands under a
+    brow. `raised`: what stands out of it there, each a place in the drawing, how far it stands out and how wide it is.
+    `neck`: the place it turns about, its centre unless given.
+
+    It is a way of bending like `bend.Marks`, and its pose is a `Turn`."""
+
+    def __init__(self, centre: Sequence[float], radii: Sequence[float], *, view: Sequence[float] = (0.0, 0.0), upright: float = 4.0, raised: Sequence[tuple] = (),
+                 neck: Sequence[float] | None = None):
+        self.centre, self.view = np.array(tuple(centre)[:2], float), tuple(map(float, view))
+        r = tuple(map(float, radii))
+        if len(r) not in (2, 3) or min(r) <= 0:
+            raise ValueError(f"radii: a form is some width, height and perhaps depth, all above 0, not {tuple(radii)}")
+        self.radii, self.raised = np.array([*r, r[0]][:3]), tuple((np.array(tuple(p)[:2], float) - self.centre, float(h), float(w)) for p, h, w in raised)
+        self.upright = float(upright)
+        self._rest = np.array(rotation(*self.view))
+        self._back = np.linalg.inv(np.vstack([self._rest, np.cross(*self._rest)]))
+        self.neck = self.centre if neck is None else np.array(tuple(neck)[:2], float)
+        self._about = self._back @ np.r_[self.neck - self.centre, 0.0]
+
+    def __len__(self) -> int:
+        return 4
+
+    def larger(self, by: float) -> "Form":
+        """The form of what lies over it, hair or a hat."""
+        out = object.__new__(Form)
+        out.__dict__.update(self.__dict__, radii=self.radii * by, raised=())
+        return out
+
+    def frame(self, turn: Sequence = Turn(), m=np) -> tuple[list, list]:
+        """The matrix from the head's space to the drawing, two rows, and where the form's centre is."""
+        yaw, pitch, roll, *at = (*turn, 0.0, 0.0, 0.0, 0.0, 0.0)[:5]
+        r = rotation(self.view[0] + yaw, self.view[1] + pitch, m)
+        if not (isinstance(roll, (int, float)) and roll == 0):
+            c, s = m.cos(roll), m.sin(roll)
+            r = [[c * a - s * b for a, b in zip(*r)], [s * a + c * b for a, b in zip(*r)]]
+        return r, [float(self.neck[i]) + at[i] - sum((r[i][k] * float(self._about[k]) for k in (1, 2)), r[i][0] * float(self._about[0])) for i in (0, 1)]
+
+    def _depth(self, p: np.ndarray, raised=()) -> tuple[np.ndarray, np.ndarray]:
+        """How far towards the viewer the form is at places counted from its centre, and how that changes along x and y. It is
+        an ellipsoid's front, but for its rim, where an ellipsoid falls away without end and this meets 0 at a slope."""
+        (a, b, c), k = self.radii, self.upright
+        s = (p[:, 0] / a) ** 2 + np.abs(p[:, 1] / b) ** k
+        inside = s < 1
+        z = np.where(inside, c * (1 - .5 * s - .125 * s ** 2 - .375 * s ** 4), 0.0)
+        d = np.where(inside, c * (-.5 - .25 * s - 1.5 * s ** 3), 0.0)[:, None] * np.stack([2 * p[:, 0] / a ** 2, k * np.abs(p[:, 1] / b) ** (k - 1) * np.sign(p[:, 1]) / b], 1)
+        for at, high, wide in raised:
+            g = high * np.exp(-((p - at) ** 2).sum(1) / (2 * wide * wide))
+            z, d = z + g, d - g[:, None] * (p - at) / (wide * wide)
+        return z, d
+
+    # -- a drawing on it -------------------------------------------------------------------
+    def weights(self, points) -> np.ndarray:
+        """The points in the head's own space: x, y and z, for a head that looks straight at us; and 1, for where it is."""
+        p = np.asarray(points, float).reshape(-1, 2) - self.centre
+        return np.c_[np.c_[p, self._depth(p, self.raised)[0]] @ self._back.T, np.ones(len(p))]
+
+    def slopes(self, points) -> np.ndarray:
+        p = np.asarray(points, float).reshape(-1, 2) - self.centre
+        d = self._depth(p, self.raised)[1]
+        out = np.zeros((len(p), 2, 3))
+        out[:, 0, 0] = out[:, 1, 1] = 1
+        out[:, :, 2] = d
+        return np.concatenate([out @ self._back.T, np.zeros((len(p), 2, 1))], axis=2)
+
+    def moves(self, turn: Sequence, m=X) -> list[tuple]:
+        """The values, less those of the view it was drawn in."""
+        r, at = self.frame(turn, m)
+        return [*((r[0][k] - float(self._rest[0, k]), r[1][k] - float(self._rest[1, k])) for k in range(3)),
+                (at[0] - float(self.centre[0]), at[1] - float(self.centre[1]))]
+
+    def moved(self, turn: Sequence) -> np.ndarray:
+        return np.array(self.moves(turn, np), float)
+
+    # -- from the front --------------------------------------------------------------------
+    def lifted(self, front) -> np.ndarray:
+        """Places on the face as seen straight from the front, counted from the centre, in the head's space."""
+        f = np.asarray(front, float).reshape(-1, 2)
+        return np.c_[f, self._depth(f)[0]]
+
+    def seen(self, front, turn: Sequence = Turn()) -> np.ndarray:
+        """Where such places are in the drawing."""
+        r, at = self.frame(turn)
+        return self.lifted(front) @ np.array(r, float).T + np.array(at, float)
+
+    def front(self, points) -> np.ndarray:
+        """The places on the face, from the front, that are at these points of the drawing."""
+        p = np.asarray(points, float).reshape(-1, 2)
+        f = self.weights(p)[:, :2]
+        for _ in range(30):
+            off = p - self.seen(f)
+            if np.abs(off).max() < 1e-12 * self.radii[0]:
+                break
+            d = self._depth(f)[1]
+            a = self._rest[:, :2][None] + self._rest[:, 2][None, :, None] * d[:, None, :]
+            det = a[:, 0, 0] * a[:, 1, 1] - a[:, 0, 1] * a[:, 1, 0]
+            if np.abs(det).min() < .05:
+                raise ValueError(f"the place {tuple(p[np.abs(det).argmin()])} is past the rim of the form as it is seen: is `view` or `centre` right?")
+            f = f + np.stack([a[:, 1, 1] * off[:, 0] - a[:, 0, 1] * off[:, 1], a[:, 0, 0] * off[:, 1] - a[:, 1, 0] * off[:, 0]], 1) / det[:, None]
+        return f
+
+
+class Alike:
+    """One outline drawn in several ways, `{name: points}`, all by the same `verbs`; the first is how it is at rest. On a `form`
+    the points are places on the face as seen from the front."""
+
+    def __init__(self, verbs, ways: Mapping[str, np.ndarray], form: Form | None = None):
+        self.verbs, self.names, self.form = verbs, tuple(ways), form
+        points = [np.asarray(p, float).reshape(-1, 2) for p in ways.values()]
+        for n, p in zip(self.names, points):
+            if p.shape != points[0].shape:
+                raise ValueError(f"the way {n!r} has {len(p)} points and {self.names[0]!r} has {len(points[0])}: drawings that are alike have the same curves")
+        whole = [p if form is None else form.lifted(p) for p in points]
+        #: One matrix a way, the points at rest and how far each other way is from them.
+        self.columns = [whole[0], *(w - whole[0] for w in whole[1:])]
+
+    def values(self, weights: Mapping[str, object], frame=None) -> list[tuple]:
+        """What its columns are multiplied by, the same for all outlines of one feature: `weights`, how much there is of each way but
+        the first; `frame`, the form's in a turn (`Form.frame`). The last is where all of it is."""
+        r, at = frame or ([[1.0, 0.0], [0.0, 1.0]], (0.0, 0.0))
+        axes = [(r[0][k], r[1][k]) for k in range(len(r[0]))]
+        return axes + [(weights[n] * a, weights[n] * b) for n in self.names[1:] for a, b in axes] + [tuple(at)]
+
+    def points(self, values) -> np.ndarray:
+        """Its points in numbers."""
+        return np.c_[np.concatenate(self.columns, axis=1), np.ones(len(self.columns[0]))] @ np.array(values, float)
+
+    def path(self, values, **kw) -> LinearPath:
+        """The core's node; `values` as `values` gives them, or a tracker's reads of them."""
+        terms, live = [], []
+        for c, column in enumerate(np.concatenate(self.columns, axis=1).T):
+            if np.any(column):
+                terms.append(column), live.append(values[c])
+        out = [(np.stack(terms, axis=1).astype(np.float32), live)]
+        if self.form is not None:
+            out.append((np.ones((len(self.columns[0]), 1)), [values[-1]]))
+        return LinearPath(self.verbs, out, **kw)

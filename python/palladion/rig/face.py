@@ -1,0 +1,366 @@
+"""A face that acts: brows, eyes and a mouth, each one drawing that goes smoothly into any of its shapes, laid on a head that
+turns.
+
+**The shapes are given for faces in general** (`EYES`, `BROWS`, `MOUTHS`), as they are seen from the front, in measures of the
+feature itself: an angry brow, a closed lid, a wide laugh. A character says where its own features lie when it is at rest, by a
+few places read off its drawing, and gets the rest: the shapes are carried over onto its features, and onto the view it is drawn
+in by the `form.Form` they lie on. A character may have shapes of its own beside them.
+
+**An expression is a pose.** Each feature is a part with drawings (`pose.Controls`), so `{"mouth": "grin", "brows": {"up": .4}}`
+says what a face shows, poses mix and are kept like any other, and `EXPRESSIONS` are such poses. All shapes of a feature have the
+same curves, so a mixture of them is a drawing too: nothing jumps and nothing folds on the way from one to another.
+
+What moves besides: `look` (the irises, and the lids a little with them), `blink` over whatever the lids do, and the head's
+`turn`."""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from typing import Mapping, NamedTuple, Sequence
+
+import numpy as np
+
+from palladion import expr as X
+from palladion.core import LinearPath
+from palladion.ir import schema_fb as fb
+
+from .bend import Marks
+from .form import Alike, Form, Turn
+from .skeleton import SIDES
+
+_V = fb.PathVerb
+
+# -- shapes ------------------------------------------------------------------------------------
+# Each feature lies from -1 to 1 along x, its outer end first and its inner one last (a mouth from one corner to the other), y up
+# in the same measure. An eye: five places over its upper lid from corner to corner, three along the lower one.
+
+#: The lids. `lash`: how thick the line over them is; `crease`: the fold above the eye, there where a lid hangs; `iris`: its size.
+EYES: dict[str, dict] = {
+    "rest": dict(upper=[(-1, -.25), (-.84, .42), (-.08, 1), (.72, .66), (1, .02)], lower=[(-.70, -.76), (-.02, -1), (.72, -.74)]),
+    "wide": dict(upper=[(-1.08, -.22), (-.93, .56), (-.10, 1.22), (.78, .86), (1.08, .06)], lower=[(-.76, -.86), (-.02, -1.12), (.78, -.84)], lash=.85, iris=.80),
+    "smile": dict(upper=[(-1.03, -.22), (-.86, .40), (-.08, .95), (.72, .62), (1.03, .0)], lower=[(-.68, -.46), (-.02, -.60), (.70, -.48)]),
+    "glad": dict(upper=[(-1.12, -.36), (-.70, .20), (-.02, .42), (.66, .18), (1.10, -.36)], lower=[(-.70, .20), (-.02, .42), (.66, .18)], lash=1.25),
+    "shut": dict(upper=[(-1.05, -.34), (-.64, -.66), (0, -.80), (.64, -.68), (1.05, -.38)], lower=[(-.64, -.66), (0, -.80), (.64, -.68)], lash=1.0),
+    "low": dict(upper=[(-1.25, -.34), (-.62, -.22), (0, -.13), (.62, -.05), (1.10, .02)], lower=[(-.68, -.76), (-.02, -.98), (.70, -.74)], lash=1.0, crease=1.0),
+    "narrow": dict(upper=[(-1.30, .12), (-.66, .17), (0, .23), (.62, .28), (1.12, .33)], lower=[(-.70, -.72), (-.02, -.92), (.72, -.70)], lash=1.0),
+    "angry": dict(upper=[(-1.08, -.02), (-.78, .46), (-.14, .46), (.52, .04), (1.0, -.34)], lower=[(-.70, -.66), (-.02, -.88), (.68, -.72)], lash=1.0),
+    "sad": dict(upper=[(-1.28, -.06), (-.68, .30), (0, .53), (.64, .72), (1.12, .84)], lower=[(-.70, -.74), (-.02, -.96), (.74, -.68)], lash=1.0),
+}
+
+#: The brows: five places along the middle of each and half its thickness there. `furrow`: a line beside its inner end.
+BROWS: dict[str, dict] = {
+    "rest": dict(line=[(-1, -.45), (-.47, .06), (.32, .28), (.82, .19), (1.02, .02)], thick=[.0, .10, .13, .09, .0]),
+    "up": dict(line=[(-1.10, .02), (-.54, .66), (.20, .96), (.76, .86), (.98, .64)], thick=[.0, .11, .14, .10, .0]),
+    "glad": dict(line=[(-1.18, -.32), (-.64, .24), (.12, .52), (.68, .44), (.94, .22)], thick=[.0, .10, .13, .09, .0]),
+    "lazy": dict(line=[(-1.20, -.28), (-.70, .34), (.04, .66), (.62, .74), (.92, .60)], thick=[.01, .10, .14, .12, .04]),
+    "sad": dict(line=[(-1.25, -.22), (-.55, -.18), (.32, .06), (.92, .46), (1.16, .94)], thick=[.01, .09, .14, .13, .01], furrow=.5),
+    "afraid": dict(line=[(-1.18, .10), (-.45, .26), (.38, .52), (.98, .92), (1.18, 1.36)], thick=[.01, .09, .13, .12, .01], furrow=.8),
+    "angry": dict(line=[(-1.40, -.12), (-.80, -.06), (.22, -.52), (1.08, -1.10), (1.52, -1.20)], thick=[.03, .16, .21, .17, .01], furrow=1.0),
+    "low": dict(line=[(-1.45, -.24), (-.80, -.30), (.24, -.54), (1.04, -.62), (1.36, -.24)], thick=[.02, .13, .18, .16, .01], furrow=.7),
+}
+
+#: The mouth: seven places along the upper lip from corner to corner and seven along the lower one, in halves of its own width at
+#: rest. `teeth`: the lower edge of the upper teeth, `tongue` the tongue's upper edge, `bite` the line between closed teeth,
+#: `chin` a fold under the lip.
+MOUTHS: dict[str, dict] = {
+    "rest": dict(upper=[(-1, .07), (-.72, -.03), (-.38, -.10), (0, -.12), (.38, -.10), (.72, -.03), (1, .07)]),
+    "smile": dict(upper=[(-1.35, .34), (-1.0, .06), (-.54, -.10), (0, -.15), (.54, -.10), (1.0, .06), (1.35, .34)]),
+    "grin": dict(upper=[(-1.85, .34), (-1.30, .30), (-.66, .25), (0, .23), (.66, .25), (1.30, .30), (1.85, .34)],
+                 lower=[(-1.85, .34), (-1.66, -.70), (-1.02, -1.66), (0, -2.10), (1.02, -1.66), (1.66, -.70), (1.85, .34)],
+                 teeth=[(-1.62, .26), (-1.42, -.02), (-.80, -.24), (0, -.31), (.80, -.24), (1.42, -.02), (1.62, .26)],
+                 tongue=[(-1.62, -1.10), (-1.05, -.84), (-.52, -.86), (0, -1.00), (.52, -1.24), (.86, -1.60), (.92, -1.80)]),
+    "laugh": dict(upper=[(-1.95, .62), (-1.38, .60), (-.70, .54), (0, .52), (.70, .54), (1.38, .60), (1.95, .62)],
+                  lower=[(-1.95, .62), (-1.84, -.86), (-1.16, -2.24), (0, -2.86), (1.16, -2.24), (1.84, -.86), (1.95, .62)],
+                  teeth=[(-1.70, .54), (-1.50, .18), (-.84, -.08), (0, -.16), (.84, -.08), (1.50, .18), (1.70, .54)],
+                  tongue=[(-1.82, -1.10), (-1.30, -.86), (-.70, -.88), (0, -1.08), (.66, -1.48), (1.04, -2.10), (1.06, -2.40)]),
+    "frown": dict(upper=[(-1.16, -.60), (-.80, -.22), (-.40, .02), (0, .10), (.40, .02), (.80, -.22), (1.16, -.60)], chin=1.0),
+    "smirk": dict(upper=[(-1.10, -.52), (-.74, -.18), (-.36, .02), (.04, .10), (.46, .10), (.88, .02), (1.24, -.12)]),
+    "press": dict(upper=[(-1.05, -.02), (-.72, .0), (-.38, .02), (0, .03), (.38, .02), (.72, .0), (1.05, -.02)], chin=.6),
+    "snarl": dict(upper=[(-1.62, -.40), (-1.42, .20), (-.70, .56), (0, .42), (.70, .56), (1.42, .20), (1.62, -.40)],
+                  lower=[(-1.62, -.40), (-1.50, -.84), (-.74, -.62), (0, -.54), (.74, -.62), (1.50, -.84), (1.62, -.40)],
+                  teeth=[(-1.62, -.40), (-1.50, -.84), (-.74, -.62), (0, -.54), (.74, -.62), (1.50, -.84), (1.62, -.40)],
+                  bite=[(-1.40, -.32), (-.70, -.06), (0, -.10), (.70, -.06), (1.40, -.32)]),
+    "oh": dict(upper=[(-.52, -.10), (-.44, .36), (-.25, .62), (0, .70), (.25, .62), (.44, .36), (.52, -.10)],
+               lower=[(-.52, -.10), (-.44, -.58), (-.25, -.86), (0, -.95), (.25, -.86), (.44, -.58), (.52, -.10)],
+               tongue=[(-.50, -.30), (-.34, -.18), (-.16, -.18), (0, -.24), (.14, -.40), (.24, -.66), (.26, -.84)]),
+    "wail": dict(upper=[(-1.95, -.90), (-1.62, .16), (-.90, .74), (0, .52), (.90, .74), (1.62, .16), (1.95, -.90)],
+                 lower=[(-1.95, -.90), (-1.76, -1.46), (-.92, -1.20), (0, -1.02), (.92, -1.20), (1.76, -1.46), (1.95, -.90)],
+                 teeth=[(-1.74, -.20), (-1.38, -.12), (-.72, .10), (0, -.02), (.72, .10), (1.38, -.12), (1.74, -.20)],
+                 tongue=[(-1.84, -1.00), (-1.30, -.62), (-.66, -.44), (0, -.42), (.66, -.52), (1.26, -.86), (1.56, -1.24)], chin=1.2),
+    "yawn": dict(upper=[(-.92, -.40), (-.82, .46), (-.48, .94), (0, 1.08), (.48, .94), (.82, .46), (.92, -.40)],
+                 lower=[(-.92, -.40), (-.84, -1.30), (-.50, -1.84), (0, -2.02), (.50, -1.84), (.84, -1.30), (.92, -.40)],
+                 tongue=[(-.88, -.76), (-.62, -.52), (-.30, -.52), (0, -.66), (.28, -.96), (.48, -1.44), (.50, -1.80)]),
+}
+
+#: Expressions, for `Controls.pose`: what each says of the features.
+EXPRESSIONS: dict[str, dict] = {
+    "calm": {"brows": "rest", "eyes": "rest", "mouth": "rest"},
+    "content": {"brows": {"glad": .4}, "eyes": {"smile": .5}, "mouth": "smile"},
+    "happy": {"brows": "glad", "eyes": {"smile": .7}, "mouth": "grin"},
+    "laughing": {"brows": {"glad": 1.1}, "eyes": "glad", "mouth": "laugh"},
+    "sad": {"brows": "sad", "eyes": "sad", "mouth": "frown"},
+    "angry": {"brows": "angry", "eyes": "angry", "mouth": "snarl"},
+    "surprised": {"brows": "up", "eyes": "wide", "mouth": "oh"},
+    "afraid": {"brows": "afraid", "eyes": "wide", "mouth": "wail"},
+    "suspicious": {"right brow": "low", "left brow": {"up": .75}, "eyes": "narrow", "mouth": "smirk"},
+    "sleepy": {"brows": "lazy", "eyes": "low", "mouth": "yawn"},
+    "determined": {"brows": {"low": .8}, "eyes": {"angry": .5}, "mouth": "press"},
+}
+
+
+# -- lines -------------------------------------------------------------------------------------
+
+
+def _slopes(p: np.ndarray, x: np.ndarray) -> np.ndarray:
+    """The curve's direction at each of its points, a parabola's through a point and its neighbours."""
+    h, d = np.diff(x)[:, None], np.diff(p, axis=0) / np.diff(x)[:, None]
+    if len(d) == 1:
+        return np.repeat(d, 2, axis=0)
+    inner = (d[:-1] * h[1:] + d[1:] * h[:-1]) / (h[1:] + h[:-1])
+    return np.r_[[1.5 * d[0] - .5 * inner[0]], inner, [1.5 * d[-1] - .5 * inner[-1]]]
+
+
+def curve(points) -> np.ndarray:
+    """A smooth curve through the points, as cubics: its first point, then three for each of them."""
+    p = np.asarray(points, float)
+    x = np.r_[0, np.cumsum(np.maximum(np.linalg.norm(np.diff(p, axis=0), axis=1), 1e-9) ** .5)]
+    m, h = _slopes(p, x), np.diff(x)[:, None] / 3
+    out = np.empty((3 * len(p) - 2, 2))
+    out[::3], out[1::3], out[2::3] = p, p[:-1] + h * m[:-1], p[1:] - h * m[1:]
+    return out
+
+
+def along(c: np.ndarray, each: int) -> tuple[np.ndarray, np.ndarray]:
+    """Points of a curve, `each` a cubic, and the unit normals there, left of the way along."""
+    t = np.linspace(0, 1, each, endpoint=False)[:, None]
+    p = [np.r_[c[i:i + 4]] for i in range(0, len(c) - 1, 3)]
+    at = [(1 - t) ** 3 * a + 3 * t * (1 - t) ** 2 * b + 3 * t * t * (1 - t) * d + t ** 3 * e for a, b, d, e in p] + [c[-1:]]
+    way = [(1 - t) ** 2 * (b - a) + 2 * t * (1 - t) * (d - b) + t * t * (e - d) for a, b, d, e in p] + [c[-1:] - c[-2:-1]]
+    way = np.concatenate(way)
+    long = np.linalg.norm(way, axis=1, keepdims=True)
+    way = np.where(long > 1e-12, way / np.maximum(long, 1e-12), (1.0, 0.0))
+    return np.concatenate(at), np.c_[-way[:, 1], way[:, 0]]
+
+
+def between(a, b) -> tuple[list, np.ndarray]:
+    """What lies between two curves that begin and end together, or are closed by straight lines."""
+    a, b = curve(a), curve(b)[::-1]
+    return [_V.MoveTo, *[_V.CubicTo] * (len(a) // 3), _V.LineTo, *[_V.CubicTo] * (len(b) // 3), _V.Close], np.r_[a, b]
+
+
+def line(points, thick, *, side: float = 0.0, each: int = 3) -> tuple[list, np.ndarray]:
+    """A line drawn with a pen that presses and lifts: `thick` is half its thickness at each of the points. `side`: -1 has it
+    lie wholly on the right of the way along, 1 on the left."""
+    p, n = along(curve(points), each)
+    at = np.linspace(0, len(thick) - 1, len(p))
+    w = np.interp(at, np.arange(len(thick)), thick)
+    w = np.convolve(np.r_[w[0], w, w[-1]], [.25, .5, .25], "valid") * (w > 0)
+    w[0], w[-1] = thick[0], thick[-1]
+    mid = p + side * n * w[:, None]
+    left, right = curve(mid + n * w[:, None]), curve(mid - n * w[:, None])[::-1]
+    ends = [mid[k] + s * w[k] * np.array([n[k][1], -n[k][0]]) for k, s in ((-1, 1), (0, -1))]  # rounded a little
+    cap = lambda a, tip, b: np.array([(a + 2 * tip) / 3, (b + 2 * tip) / 3, b])  # noqa: E731
+    return [_V.MoveTo, *[_V.CubicTo] * (2 * (len(left) // 3) + 2), _V.Close], np.r_[left, cap(left[-1], ends[0], right[0]), right[1:], cap(right[-1], ends[1], left[0])]
+
+
+# -- a face ------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Ink:
+    """The colours of a face, and how thick its lines are: the lash line's half thickness in halves of the eye's height, the
+    mouth's in halves of its width."""
+
+    line: tuple = (.216, .10, .03)
+    white: tuple = (.957, .902, .835)
+    shade: tuple = (.87, .79, .71)
+    iris: tuple = (.24, .105, .035)
+    glow: tuple = (.40, .20, .11)
+    light: tuple = (1.0, .99, .97)
+    mouth: tuple = (.42, .13, .09)
+    tongue: tuple = (.86, .44, .37)
+    teeth: tuple = (.98, .95, .90)
+    fold: tuple = (.58, .34, .17)
+    lash: float = .125
+    lips: float = .045
+
+
+class Piece(NamedTuple):
+    """One shape of a face: whose shapes it follows, what draws it, and what it shows only inside of."""
+
+    name: str
+    part: str
+    draws: object
+    colour: tuple
+    inside: str | None = None
+
+
+class Iris:
+    """What lies on the eyeball and goes with the look: an outline about the iris's middle."""
+
+    def __init__(self, form: Form, middle, verbs, points):
+        self.form, self.verbs = form, verbs
+        self.at = form.lifted(middle)[0]
+        d = form._depth(np.asarray(middle, float).reshape(1, 2))[1][0]
+        p = np.asarray(points, float)
+        self.columns, self.ways = np.c_[p, p @ d], np.array([[1, 0, d[0]], [0, 1, d[1]]])
+
+    def values(self, look, size, frame) -> list[tuple]:
+        """`look` how far it goes along the face, x and y; `frame` the form's in a turn."""
+        r, centre = frame
+        at = [float(self.at[k]) + look[0] * float(self.ways[0][k]) + look[1] * float(self.ways[1][k]) for k in range(3)]
+        place = tuple(sum((r[i][k] * at[k] for k in (1, 2)), r[i][0] * at[0]) + centre[i] for i in (0, 1))
+        return [*((r[0][k] * size, r[1][k] * size) for k in range(3)), place]
+
+    def points(self, values) -> np.ndarray:
+        return np.c_[self.columns, np.ones(len(self.columns))] @ np.array(values, float)
+
+    def path(self, values, **kw) -> LinearPath:
+        return LinearPath(self.verbs, [(self.columns.astype(np.float32), values[:3]), (np.ones((len(self.columns), 1)), values[3:])], **kw)
+
+
+def ellipse(at, radii, turn: float = 0.0) -> tuple[list, np.ndarray]:
+    k = .5522847498
+    p = np.array([(1, 0), (1, k), (k, 1), (0, 1), (-k, 1), (-1, k), (-1, 0), (-1, -k), (-k, -1), (0, -1), (k, -1), (1, -k), (1, 0)]) * radii
+    c, s = math.cos(turn), math.sin(turn)
+    return [_V.MoveTo, *[_V.CubicTo] * 4, _V.Close], p @ np.array([[c, s], [-s, c]]) + at
+
+
+class Face:
+    """The features of one character, where they lie in its drawing when it is at rest.
+
+    `eyes`, for each side: eight places round the eye, five over the upper lid from the outer corner to the inner one and three
+    along the lower lid the same way. `brows`: five along each from its outer end. `mouth`: from its right corner to its left one,
+    three places or more. A side is the character's own: its right eye is on the left of a face that looks at us. `shapes`: more
+    shapes or others by feature ("eyes", "brows", "mouth"), as `EYES`, `BROWS` and `MOUTHS` give them."""
+
+    def __init__(self, form: Form, *, eyes: Mapping[str, Sequence], brows: Mapping[str, Sequence], mouth: Sequence, ink: Ink = Ink(),
+                 shapes: Mapping[str, Mapping[str, dict]] | None = None):
+        self.form, self.ink, more = form, ink, shapes or {}
+        self.pieces: list[Piece] = []
+        self._size: dict[str, np.ndarray] = {}
+        for side in SIDES[::-1]:
+            self._eye(f"{side} eye", form.front(eyes[side]), EYES | dict(more.get("eyes", {})))
+        self._mouth(form.front(mouth), MOUTHS | dict(more.get("mouth", {})))
+        for side in SIDES[::-1]:
+            self._brow(f"{side} brow", form.front(brows[side]), BROWS | dict(more.get("brows", {})))
+        #: The parts and their shapes, as `pose.Controls` takes them, and what one name says of two of them.
+        self.drawings = {p.part: p.draws.names for p in self.pieces if isinstance(p.draws, Alike)}
+        self.pairs = {"eyes": ("right eye", "left eye"), "brows": ("right brow", "left brow")}
+
+    def _add(self, name, part, draw, shapes, colour, inside=None) -> None:
+        made = {n: draw(s) for n, s in shapes.items()}
+        verbs = next(iter(made.values()))[0]
+        self.pieces.append(Piece(name, part, Alike(verbs, {n: p for n, (_, p) in made.items()}, self.form), colour, inside))
+
+    def _eye(self, part: str, own: np.ndarray, shapes: dict) -> None:
+        rest = shapes["rest"]
+        carry = Marks({str(i): p for i, p in enumerate([*rest["upper"], *rest["lower"]])})
+        off = own - carry.rest
+        on = lambda p: carry.bent(p, off)  # noqa: E731
+        middle, half = (own.max(0) + own.min(0)) / 2, np.ptp(own, axis=0) / 2
+        self._size[part] = half
+        out = 1.0 if own[4, 0] > own[0, 0] else -1.0  # which side of the way from the outer corner is up
+        lids = {n: (on(s["upper"]), np.r_[on(s["upper"])[:1], on(s["lower"]), on(s["upper"])[-1:]], s) for n, s in shapes.items()}
+        ink, thick = self.ink, self.ink.lash * half[1]
+        self._add(f"{part} white", part, lambda s: between(s[0], s[1]), lids, ink.white)
+        self._iris(part, middle, half, f"{part} white")
+        self._add(f"{part} shade", part, lambda s: between(s[0], s[0] + .09 * (s[1] - s[0])), lids, ink.shade, f"{part} white")
+        self._add(f"{part} under", part, lambda s: line(along(curve(s[1]), 2)[0][3:7], np.array([.0, .3, .3, .0]) * thick), lids, ink.line)
+        self._add(f"{part} crease", part, lambda s: line(on(np.array([(-1.0, .55), (-.62, 1.02), (0, 1.22), (.62, 1.05), (.98, .62)])),
+                                                        np.array([.0, .35, .4, .35, .0]) * thick * s[2].get("crease", 0.0)), lids, ink.line)
+        self._add(f"{part} lashes", part, lambda s: line(s[0], np.array([.12, .72, 1.0, .85, .12]) * thick * s[2].get("lash", 1.0), side=out), lids, ink.line)
+        self._shrink = getattr(self, "_shrink", {}) | {part: {n: s.get("iris", 1.0) for n, s in shapes.items()}}
+
+    def _iris(self, part, middle, half, inside) -> None:
+        w, h = .52 * half[0], .82 * half[1]
+        add = lambda name, shape, colour: self.pieces.append(Piece(f"{part} {name}", part, Iris(self.form, middle, *shape), colour, inside))  # noqa: E731
+        add("iris", ellipse((0, 0), (w, h)), self.ink.iris)
+        verbs, p = between([(-.86, -.30), (-.62, -.10), (-.34, -.42), (0, -.55), (.34, -.42), (.62, -.10), (.86, -.30)],
+                           [(-.86, -.30), (-.74, -.56), (-.44, -.80), (0, -.90), (.44, -.80), (.74, -.56), (.86, -.30)])
+        add("glow", (verbs, p * (w, h)), self.ink.glow)
+        add("light", ellipse((-.02 * w, .50 * h), (.27 * w, .22 * h)), self.ink.light)
+
+    def _brow(self, part: str, own: np.ndarray, shapes: dict) -> None:
+        rest = np.array(shapes["rest"]["line"], float)
+        (at, size), out = self._frame(own, rest), 1.0 if own[-1, 0] > own[0, 0] else -1.0
+        on = lambda p: at + np.asarray(p, float) * (out * size, size)  # noqa: E731
+        off, ink = own - on(rest), self.ink
+        self._add(part, part, lambda s: line(on(s["line"]) + off, np.array(s["thick"]) * size), shapes, ink.line)
+        for k, (x, y, long) in enumerate(((.30, .28, .42), (.50, .20, .30))):
+
+            def furrow(s, x=x, y=y, long=long):
+                end = on(s["line"])[-1] + off[-1]
+                p = [(x, y - long), (x + .08, y), (x + .02, y + long)]
+                return line(end + np.array(p) * (out * size, size), np.array([.0, .03, .0]) * size * s.get("furrow", 0.0))
+
+            self._add(f"{part} furrow {k}", part, furrow, shapes, ink.fold)
+
+    @staticmethod
+    def _frame(own, rest):
+        """The middle and the size of a feature, its ends where the general one's are."""
+        size = np.linalg.norm(own[-1] - own[0]) / np.linalg.norm(rest[-1] - rest[0])
+        return (own[0] + own[-1]) / 2 - (rest[0] + rest[-1]) / 2 * (np.sign(own[-1, 0] - own[0, 0]) * size, size), size
+
+    def _mouth(self, own: np.ndarray, shapes: dict) -> None:
+        rest = np.array(shapes["rest"]["upper"], float)
+        own = along(curve(own), 24)[0]
+        far = np.r_[0, np.cumsum(np.linalg.norm(np.diff(own, axis=0), axis=1))]
+        own = np.stack([np.interp((rest[:, 0] + 1) / 2 * far[-1], far, own[:, k]) for k in (0, 1)], axis=1)
+        at, size = self._frame(own, rest)
+        off, ink = own - (at + rest * size), self.ink
+        thick = ink.lips * size
+
+        def lips(s) -> dict:
+            on = lambda p, more=off: at + np.asarray(p, float) * size + more  # noqa: E731
+            upper = on(s["upper"])
+            lower = on(s["lower"]) if "lower" in s else upper
+            low = lower[3]
+            return {"upper": upper, "lower": lower, "teeth": on(s["teeth"]) if "teeth" in s else upper, "tongue": on(s["tongue"]) if "tongue" in s else lower,
+                    "bite": on(s["bite"], off[[0, 2, 3, 4, 6]]) if "bite" in s else ((upper + lower) / 2)[[1, 2, 3, 4, 5]],
+                    "chin": low + np.array([(-.26, -.62), (.02, -.46), (.30, -.60)]) * size, "s": s}
+
+        made = {n: lips(s) for n, s in shapes.items()}
+        self._jaw = {n: float(max(0.0, -.55 - np.array(s.get("lower", s["upper"]))[:, 1].min()) * .30 * size) for n, s in shapes.items()}
+        part = "mouth"
+        self._size[part] = np.array([size, size])
+        self._add("mouth inside", part, lambda s: between(s["upper"], s["lower"]), made, ink.mouth)
+        self._add("tongue", part, lambda s: between(s["tongue"], s["lower"]), made, ink.tongue, "mouth inside")
+        self._add("teeth", part, lambda s: between(s["upper"], s["teeth"]), made, ink.teeth, "mouth inside")
+        self._add("bite", part, lambda s: line(s["bite"], np.array([.0, .5, .5, .5, .0]) * thick * ("bite" in s["s"])), made, ink.line, "mouth inside")
+        self._add("lower lip", part, lambda s: line(s["lower"], np.array([.55, .9, 1, 1, 1, .9, .55]) * thick), made, ink.line)
+        self._add("upper lip", part, lambda s: line(s["upper"], np.array([.6, .95, 1, 1, 1, .95, .6]) * thick), made, ink.line)
+        self._add("chin fold", part, lambda s: line(s["chin"], np.array([.0, .6, .0]) * thick * s["s"].get("chin", 0.0)), made, ink.fold)
+
+    # -- in a pose -------------------------------------------------------------------------
+    def jaw(self, pose: Mapping):
+        """How far down the chin is in a pose, in the drawing's units: a mouth that opens takes it along."""
+        return sum((pose.get(("mouth", ("drawing", n)), 0.0) * v for n, v in self._jaw.items() if v), 0.0)
+
+    def values(self, pose: Mapping, *, look=(0.0, 0.0), blink=0.0, turn: Sequence = Turn(), m=X) -> dict[str, list[tuple]]:
+        """What each feature's outlines are multiplied by: for the parts, and for `"right eye look"` and the other. `pose` as
+        `pose.Controls` keeps it, `{(part, ("drawing", name)): how much}`, in numbers or expressions; `look` -1 to 1 to positive
+        x and up, `blink` 1 with the lids shut."""
+        out, frame = {}, self.form.frame(turn, m)
+        first = {p.part: p.draws for p in self.pieces if isinstance(p.draws, Alike)}
+        for part, draws in first.items():
+            w = {n: pose.get((part, ("drawing", n)), 0.0) for n in draws.names[1:]}
+            if part.endswith("eye"):
+                half = self._size[part]
+                size = 1.0 + sum((w[n] * (k - 1.0) for n, k in self._shrink[part].items() if k != 1 and n in w), 0.0)
+                out[f"{part} look"] = self.iris(part).values((look[0] * .46 * float(half[0]), look[1] * .30 * float(half[1])), size, frame)
+                # The lids go with the look, and a blink over all they do.
+                w["low"] = w.get("low", 0.0) + .55 * m.maximum(0.0 - look[1], 0.0)
+                w["wide"] = w.get("wide", 0.0) + .35 * m.maximum(0.0 + look[1], 0.0)
+                w = {n: v * (1.0 - blink) for n, v in w.items()}
+                w["shut"] = w["shut"] + blink
+            out[part] = draws.values(w, frame)
+        return out
+
+    def iris(self, part: str) -> Iris:
+        return next(p.draws for p in self.pieces if p.part == part and isinstance(p.draws, Iris))
+
+    def drawn(self, values: Mapping[str, list]) -> list[tuple[Piece, np.ndarray]]:
+        """Every piece's points, back to front, in numbers."""
+        return [(p, p.draws.points(values[f"{p.part} look" if isinstance(p.draws, Iris) else p.part])) for p in self.pieces]
