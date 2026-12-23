@@ -2,7 +2,7 @@
 
 For sessions that add entries to the Python SDK: C2's paints, groups, effects, SVG and shape operations, C2-rigs, C5-3d-content, C4's outputs and second camera. Kept by C3. The authors are agents who know Manim well and have only [the guide](../../authoring.md) and the docstrings.
 
-**How to settle names.** Write the scripts first: four or five real scenes as an author would want to write them, with no comment on how it works. Send C3 that page and nothing longer. Names under "Proposed" are advice until a page is agreed; the rules are not.
+**How to settle names.** Write the scripts first: four or five real scenes as an author would want to write them, with no comment on how it works. Send C3 that page and nothing longer. Names under "By area" are advice where they aren't marked as agreed; the rules are not advice.
 
 ## Rules
 
@@ -23,6 +23,8 @@ Each has cost us wrong pictures or stuck authors when it was not kept.
 |---|---|
 | `color`, `opacity`, `fill_*`, `stroke_*` | as in Manim; every colour in the SDK takes the same forms |
 | `radius`, `width`, `height`, `size`, `buff` | scene units; `font_size` alone is in points |
+| `offset` | a shift |
+| `mix="oklab" \| "srgb" \| "linear"` | the space in which colours are mixed |
 | angles | radians: `30 * P.DEGREES` |
 | `run_time`, `start`, `end`, `until`, `fade_out` | seconds; `scene.play(...)` and `.at(...)` place things in time |
 | `gain`, `gain_db` | decibels |
@@ -30,29 +32,22 @@ Each has cost us wrong pictures or stuck authors when it was not kept.
 | `within` | the area or axes a thing belongs in |
 | `side`, `align`, `direction` | Manim's directions (`P.UP`, `P.UR`) |
 | `key` | an object's own name, which an edit keeps |
+| a capital verb (`Create`, `Rotate`) | an animation; an object is a noun |
 | `kind="..."` | one of a few variants of one class; a small class each only where they share nothing |
 | `P.clip(x, a, b)` | a number held between two others (Manim's), so no function named `clip` cuts shapes |
 | yes and no | what the thing does: `casts_shadows=False`, `numbers=True` |
 
 Settled for 3D light (schema 41): `Light(kind="rectangle" | "directional" | "sky" | "fill", ...)`, `angular_size`, `lamp.aim(point, illuminance=)`, `casts_shadows`, `Scene(look=, fill_light=, default_lights=)`, `Surface(normals="smooth" | "flat" | array, crease=)`. For sound: `scene.add_sound(file, at=, time_offset=, gain=)`.
 
-## Proposed
+## By area
 
-**Paint.** A paint goes wherever a colour goes, so there is no second family of setters: `sky.set_fill(P.LinearGradient(P.BLUE_E, P.ORANGE, direction=P.DOWN))`, `P.RadialGradient(inner, outer, center=, radius=, focus=)`, `P.Picture("grain.png")`. A stop is a colour or `(share, color)`. Manim's `set_color_by_gradient` keeps its meaning (one colour for each member). `.animate.set_fill(another paint)` blends the two where they have the same kind and refuses otherwise.
-
-**Effects.** `mob.set_shadow()` and `mob.set_glow()`, both also as constructor words, `shadow=True` or `shadow=P.Shadow(offset=, blur=, color=, opacity=)`, `glow=P.Glow(radius=, color=, strength=)`. They belong to the object: they move, fade and are copied with it, and are not counted in its box (`next_to`, layouts and `SurroundingRectangle` go by the shape). `inner=True` for the inner ones. `blur=` on an object for a blur of itself.
-
-**Groups.** Manim's `group.set_opacity(.5)` dims each member, and overlaps show. Fading as one picture is a property of the group: `P.VGroup(..., as_one=True)`. `blend="screen"` on an object or a group. `mob.set_clip(shape)` shows only what is inside `shape`; `mob.set_mask(other, by="alpha" | "luminance")`. The clip and the mask are objects that can be moved while they cut, and are not drawn themselves.
-
-**Artwork.** `P.SVGMobject("fox.svg", height=3)` as in Manim, and by rule 3 `art["tail"]` by id, layer or group name, `art.select(class_="leaf")` for several. What the file asks for and the import leaves out is said once, by name and with the file's line.
-
-**Shapes from shapes.** Manim's `Union`, `Difference`, `Intersection`, `Exclusion`. They follow shapes that move, or say that they don't. `shape.offset(.1)` and Manim's `round_corners(radius)` return shapes.
+**Paint, effects, groups, artwork, shapes from shapes** have their own page, C2's (`2026-12-23-c2-sdk-entries-design.md`, on the branch `c2/sdk` until it lands), agreed with C3 on 2026-12-23. In short: a gradient or an image is a colour and goes wherever a colour goes; a shadow, a glow, a blend mode or a blur is a property of an object, a word when it is made and a `set_...` after, and is not counted in its box; `P.Layer(...)` is a group drawn as one picture, with `clip=` and `mask=`; `fox["arm"]` is a part of an imported file; `P.Outset(shape, .15)` grows a shape, since `offset` is a shift everywhere.
 
 **Rigs.** Bones are named parts too: `fox["elbow"].animate.rotate(40*P.DEGREES)` turns what hangs from it. What pulls a limb to a place is a relation and reads like the others we have, `always` for one that holds: `fox["hand"].always.reach(door.live.get_left())`. A spring is a way to follow a value, not an animation, so it must give the same frame when that frame is drawn alone.
 
 **Drawn timing.** Holding a motion on twos or threes, as animators do, belongs to the object that is drawn so and not to the scene or the play: `fox.set(frames_held=2)`. The camera and everything else stay on ones, and what follows the fox follows where it is drawn.
 
-**3D content.** Manim's solids by Manim's names and sizes (`Sphere`, `Cube`, `Prism`, `Cone`, `Cylinder`, `Torus`, `Line3D`, `Arrow3D`, `Dot3D`, the Platonic solids), `P.ParametricSurface` and `P.Mesh` as they are. `P.Model("robot.glb", height=2)` with parts by name and its own motions as animations: `scene.play(robot.motion("walk", run_time=3))`. The material words are the surface's own: `roughness`, `metallic`, `color` that takes a `P.Picture`. Depth of field belongs to the camera: `scene.camera.focus_on(mob)`, `aperture=`.
+**3D content** (agreed with C5-3d-content on 2026-12-23). Manim's solids by Manim's names and sizes, and `P.Box(width, depth, height, bevel=)`, of which `Prism` is Manim's spelling. A solid made from a shape is a noun, since a capital verb is an animation: `P.Extrusion(outline, depth)`, `P.SolidOfRevolution(profile, axis=, angle=)`. `P.Camera3D(look_at=, distance=, azimuth=, elevation=, fov=)` with `.animate.orbit(...)`; `view.project(point_or_object)` is the live point of the frame, by which 2D words and arrows stand beside 3D things. Proposed: `P.Model("robot.glb", height=2)` with parts by name and its own motions as animations, `scene.play(robot.motion("walk", run_time=3))`; the material words are the surface's own (`roughness`, `metallic`, a `color` that takes an image).
 
 **A second camera** is an area that shows something: `page.area("inset").place(P.View(camera))`, so that it is laid out, moved and faded like the rest. Manim's `ZoomedScene` is one use of it.
 
