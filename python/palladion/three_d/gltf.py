@@ -306,6 +306,9 @@ class _File:
         for i in order:
             place = _matrix(*self._place(i))
             self.world[i] = self.world[above[i]] @ place if i in above else place
+        looks = self._dict(self._dict(self.doc, "extensions", "file"), "KHR_materials_variants", "extensions")
+        for k, v in enumerate(self._list(looks, "variants", "extensions.KHR_materials_variants.")):
+            self._note(self.left, "material variants", str(v.get("name", k))[:80] if isinstance(v, dict) else str(k))
         made: dict = {}
         for i in reversed(order):
             made[i] = self._part(i, tuple(made[c] for c in children[i]))
@@ -358,6 +361,8 @@ class _File:
             copies = self._copies(self._dict(ext, "EXT_mesh_gpu_instancing", at), at, i, pieces)
             pieces, children = (), (*copies, *children)
         shown = self._dict(ext, "KHR_node_visibility", at).get("visible", True) is not False
+        if not shown:
+            self._note(self.left, "hidden parts", called)
         return Part(name, i, t, q, s, pieces, children, shown)
 
     def _copies(self, ext: dict, at: str, i: int, pieces: tuple) -> list:
@@ -483,7 +488,7 @@ class _File:
                 raise GltfError(f"{where} has {len(joints)} joints and {len(m)} matrices")
             back = _UPRIGHT @ m[:len(joints)].reshape(-1, 4, 4).transpose(0, 2, 1) @ _UPRIGHT.T
         own = self.world[i]
-        if abs(np.linalg.det(own[:3, :3])) < 1e-12:
+        if abs(np.linalg.det(own[:3, :3])) <= 1e-12 * np.prod(np.linalg.norm(own[:3, :3], axis=0)):
             raise GltfError(f"nodes[{i}] is of size 0 and held by a skeleton")
         self._note(self.left, "skeletons", called)
         moved = np.linalg.inv(own) @ np.stack([self.world[j] for j in joints]) @ back if joints else back
@@ -554,11 +559,14 @@ class _File:
             alpha = color[3]
         elif mode == "MASK" and not images:  # with an image it is the image that cuts it out
             alpha = float(color[3] >= self._number(m, "alphaCutoff", 0.5, at))
+        # A factor of 1 with an image means "as the image has it", which is mostly no metal and no light.
+        metal = 0.0 if "metallicRoughnessTexture" in pbr else self._number(pbr, "metallicFactor", 1.0, at)
+        light = (0.0, 0.0, 0.0) if "emissiveTexture" in m else self._numbers(m, "emissiveFactor", 3, (0, 0, 0), at)
         strength = self._number(self._dict(ext, "KHR_materials_emissive_strength", at), "emissiveStrength", 1.0, at)
         held = lambda v: min(max(v, 0.0), 1.0)  # noqa: E731
-        out = Material(name, tuple(map(held, color[:3])), held(alpha), held(self._number(pbr, "metallicFactor", 1.0, at)),
+        out = Material(name, tuple(map(held, color[:3])), held(alpha), held(metal),
                        held(self._number(pbr, "roughnessFactor", 1.0, at)),
-                       tuple(max(0.0, c * strength) for c in self._numbers(m, "emissiveFactor", 3, (0, 0, 0), at)),
+                       tuple(max(0.0, c * strength) for c in light),
                        m.get("doubleSided") is True)
         self._materials[key] = out
         return out

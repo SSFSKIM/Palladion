@@ -106,6 +106,30 @@ def test_what_it_cannot_bring_is_said(robot):
         robot(without=("glass",))
 
 
+def test_a_hidden_part_is_said_takes_no_room_and_can_be_shown(robot):
+    def hide(m):
+        m.doc["nodes"][3]["extensions"] = {"KHR_node_visibility": {"visible": False}}
+    with pytest.warns(ModelWarning, match=r"hidden parts \(right arm\), which `.set_opacity\(1\)` shows"):
+        r = robot(hide, width=2)
+    assert r.parts().endswith("    hand (steel, hidden)") and "left arm\n    hand (steel)\n" in r.parts()
+    seen = P.Group(r["steel"], r["left arm"])
+    assert np.isclose(seen.get_critical_point(P.RIGHT)[0] - seen.get_critical_point(P.LEFT)[0], 2)
+    assert r["right arm/hand"].node.opacity == 0
+    assert r["right arm"].set_opacity(1)["hand"].node.opacity == 1
+
+
+def test_names_with_a_slash_or_a_number_are_found(robot):
+    def rename(m):
+        for k, name in ((2, "arm"), (3, "arm"), (1, "arm#2"), (4, "L/hand")):
+            m.doc["nodes"][k]["name"] = name
+    r = robot(rename)
+    assert r.parts().split("\n")[3:] == ["  arm#2 (steel)", "  arm", "    L/hand (steel)", "  arm#3", "    hand (steel)"]
+    assert r["L/hand"] is r["arm/L/hand"] and r["arm#3/hand"].name == "hand" and r["arm#2"].name == "arm#2"
+    scene = P.Scene()
+    scene.add(r)
+    assert scene.to_wire()
+
+
 def test_a_file_that_is_not_there_or_no_model_is_said_at_the_authors_line(robot, tmp_path):
     for name, says in (("nobody.glb", "nobody.glb"), ("palladion.json", "asset is missing"), ("/etc/hosts", "outside the project")):
         with pytest.raises(DiagnosticError, match=says) as e:

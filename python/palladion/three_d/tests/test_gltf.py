@@ -165,6 +165,23 @@ def test_what_is_not_drawn_yet_is_said_by_name_and_left_out_when_asked():
     assert not read(m, without=("clearcoat", "textures", "vertex colors", "lines")).lacks
 
 
+def test_without_its_images_a_material_has_no_metal_and_no_light_they_would_say_how_much():
+    m = Maker()
+    lamp = m.add("materials", name="lamp", emissiveFactor=[1, 1, 1], emissiveTexture={"index": 0},
+                 pbrMetallicRoughness={"baseColorFactor": [.2, .3, .4, 1], "metallicRoughnessTexture": {"index": 0}})
+    m.add("nodes", mesh=m.triangle([(0, 0, 0), (1, 0, 0), (0, 1, 0)], material=lamp))
+    got = read(m, without=("textures",)).parts[0].pieces[0].material
+    assert got.color == (.2, .3, .4) and got.metalness == 0 and got.emission == (0, 0, 0)
+
+
+def test_other_looks_are_said():
+    m = Maker()
+    m.add("nodes", mesh=m.triangle([(0, 0, 0), (1, 0, 0), (0, 1, 0)]))
+    m.doc |= {"extensionsUsed": ["KHR_materials_variants"],
+              "extensions": {"KHR_materials_variants": {"variants": [{"name": "blue"}, {"name": "red"}]}}}
+    assert read(m).left == {"material variants": ["blue", "red"]}
+
+
 def test_a_skeleton_holds_the_shape_as_the_file_is_saved():
     m = Maker()
     points = np.array([(0, 0, 0), (0, 1, 0), (0, 2, 0), (1, 2, 0)], float)

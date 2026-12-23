@@ -20,7 +20,8 @@ from .solids import _Closed
 # What `without=` may name: what a file can have and is not drawn yet.
 _LACKS = ("textures", "vertex colors", "points", "lines", "unlit materials", "specular-glossiness materials", "specular",
           *(x.replace("_", " ") for x in gltf._LAYERS))
-_HELD = {"skeletons": "held as the file is saved", "morph targets": "held as the file is saved"}
+_HELD = {"skeletons": "held as the file is saved", "morph targets": "held as the file is saved",
+         "hidden parts": "which `.set_opacity(1)` shows"}
 
 
 class ModelWarning(UserWarning):
@@ -70,22 +71,19 @@ class _Named:
     def _below(self, path: tuple = ()):
         """`(path of names, part)` of every part it holds, in the file's order; several of one name beside one another are
         `name`, `name#2`, ..."""
-        seen: dict = {}
-        for m in self._submobjects:
-            if isinstance(m, _Named):
-                n = seen[m._name] = seen.get(m._name, 0) + 1
-                here = (*path, m._name if n == 1 else f"{m._name}#{n}")
-                yield here, m
-                yield from m._below(here)
+        held = [m for m in self._submobjects if isinstance(m, _Named)]
+        for m, called in zip(held, _keys(m._name for m in held)):
+            yield (*path, called), m
+            yield from m._below((*path, called))
 
     def __getitem__(self, value):
         """The part of that name, `arm["housing"]`; where several have it, by the names it hangs from, `arm["left/wheel"]`.
         A number or a slice counts the parts, as in Manim."""
         if not isinstance(value, str):
             return super().__getitem__(value)
-        want = tuple(value.strip("/").split("/"))
-        found = [(p, m) for p, m in self._below() if p[-len(want):] == want]
-        if len(found) > 1 and (whole := [f for f in found if f[0] == want]):
+        want = value.strip("/")
+        found = [(p, m) for p, m in self._below() if ("/" + "/".join(p)).endswith("/" + want)]
+        if len(found) > 1 and (whole := [f for f in found if "/".join(f[0]) == want]):
             found = whole
         if len(found) == 1:
             return found[0][1]
@@ -95,14 +93,18 @@ class _Named:
                     "Say which, with the names it hangs from.")
         names = list(dict.fromkeys(p[-1] for p, _ in self._below()))
         _refuse("MODEL_PART_UNKNOWN", f"no part is named {value!r}"
-                + (f"; there is {_some(names, _near(want[-1], names))}" if names else ": it has none"),
+                + (f"; there is {_some(names, _near(want.split("/")[-1], names))}" if names else ": it has none"),
             "Take a name that `print(model.parts())` lists.")
 
     def parts(self) -> str:
         """Its parts by name, those a part holds under it, with what each is made of, as text to print."""
-        return "\n".join("  " * (len(p) - 1) + p[-1] + (
-            f" ({m.material})" if isinstance(m, ModelSurface) and m.material not in (None, m._name) else "")
-            for p, m in self._below())
+        def about(m) -> str:
+            if not isinstance(m, ModelSurface):
+                return ""
+            said = [w for w in (m.material if m.material != m._name else None, "hidden" if m._hidden else None) if w]
+            return f" ({', '.join(said)})" if said else ""
+
+        return "\n".join("  " * (len(p) - 1) + p[-1] + about(m) for p, m in self._below())
 
     def made_of(self, material: str) -> Group:
         """Every part that wears the file's material of that name, as a group: `car.made_of("paint").set_color(P.RED)`."""
@@ -119,6 +121,7 @@ class ModelSurface(_Named, _Closed):
     """What a model draws in one material, whose name in the file is `material`."""
 
     material: str | None = None
+    _hidden = False  # in the file, by itself or by what it hangs from
 
 
 class ModelPart(_Named, Owner):
@@ -128,43 +131,48 @@ class ModelPart(_Named, Owner):
         return False
 
 
-def _surface(piece: gltf.Piece, name: str, key: str) -> ModelSurface:
+def _surface(piece: gltf.Piece, name: str, key: str, hidden: bool) -> ModelSurface:
     m = piece.material
     node = Surface(mesh=piece.mesh, double_sided=m.double_sided, key=key, type_name="ModelSurface")
-    node.base_color, node.opacity, node.metalness, node.roughness = m.color, m.opacity, m.metalness, m.roughness
+    node.base_color, node.opacity, node.metalness, node.roughness = (
+        m.color, 0.0 if hidden else m.opacity, m.metalness, m.roughness)
     if any(m.emission):
         node.emission = m.emission
     made = ModelSurface(node)
-    made._name, made.material = name, m.name or None
+    made._name, made.material, made._hidden = name, m.name or None, hidden
     return made
 
 
 def _keys(names) -> list:
-    """A key of its own for each, its name where that is one's alone."""
+    """A key of its own for each: its name, and for those after the first of one name `name#2`, `name#3`, ..."""
+    names = list(names)
+    taken, out = set(names), []
     seen: dict = {}
-    out = []
     for n in names:
-        k = seen[n] = seen.get(n, 0) + 1
-        out.append(n if k == 1 else f"{n}#{k}")
+        k, key = seen.get(n, 0) + 1, n
+        while k > 1 and (key := f"{n}#{k}") in taken:
+            k += 1
+        seen[n] = k
+        taken.add(key)
+        out.append(key)
     return out
 
 
-def _made(part: gltf.Part, key: str):
+def _made(part: gltf.Part, key: str, hidden: bool = False):
+    hidden = hidden or not part.shown
     name = part.name or f"node {part.number}"
     if len(part.pieces) == 1 and not part.children:
-        made = _surface(part.pieces[0], name, key)
+        made = _surface(part.pieces[0], name, key, hidden)
     else:
         called = [p.material.name or f"surface {i + 1}" for i, p in enumerate(part.pieces)]
         called += [p.name or f"node {p.number}" for p in part.children]
         keys = _keys(called)
-        held = [_surface(p, n, k) for p, n, k in zip(part.pieces, called, keys)]
-        held += [_made(p, k) for p, k in zip(part.children, keys[len(held):])]
+        held = [_surface(p, n, k, hidden) for p, n, k in zip(part.pieces, called, keys)]
+        held += [_made(p, k, hidden) for p, k in zip(part.children, keys[len(held):])]
         made = ModelPart(Group(key=key, type_name="ModelPart"), *held)
         made._name = name
     node = made.node
     node.translation, node.rotation, node.scale = part.translation, part.rotation, part.scale
-    if not part.shown:
-        node.visible = 0.0
     return made
 
 
@@ -175,8 +183,9 @@ class Model(ModelPart):
     `print(robot.parts())` lists them. It stands as in the file, the file's own origin at the scene's, its up along z and
     its front towards -y; `height=` (or `width=`, `depth=`, along x and y) makes it that large.
 
-    What a file holds and is not drawn yet stops the build; `without=("textures",)` brings the model without it. Its
-    cameras and lamps are not brought: the scene has its own."""
+    What a file holds and is not drawn yet stops the build; `without=("textures",)` brings the model without it, each
+    material in its plain colour, with no metal and no light of its own where an image says how much. Its cameras and
+    lamps are not brought: the scene has its own."""
 
     def __init__(self, file: str | os.PathLike, *, height=None, width=None, depth=None, without=(), key: str | None = None):
         without = (without,) if isinstance(without, str) else tuple(without)
@@ -213,7 +222,9 @@ class Model(ModelPart):
             raise TypeError(f"Model: one of width=, depth= and height=, not {' and '.join(given)}: it keeps its shape")
         (side, size), = given.items()
         way = {"width": C.RIGHT, "depth": C.UP, "height": C.OUT}[side]
-        now = float((np.asarray(self.get_critical_point(way), float) - np.asarray(self.get_critical_point(-way), float)) @ way)
+        seen = [m for m in self.get_family() if isinstance(m, ModelSurface) and not m._hidden]
+        all_ = self.get_group_class()(*seen) if seen else self
+        now = float((np.asarray(all_.get_critical_point(way), float) - np.asarray(all_.get_critical_point(-way), float)) @ way)
         if not size > 0:
             raise ValueError(f"Model({side}={size!r}): a length above 0")
         if now <= 0:
