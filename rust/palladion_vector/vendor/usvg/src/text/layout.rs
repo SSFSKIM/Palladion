@@ -1340,29 +1340,54 @@ pub(crate) fn shape_text(
     // Remember all fonts used for shaping.
     let mut used_fonts = vec![font.key];
 
-    // Loop until all glyphs become resolved or until no more fonts are left.
-    'outer: loop {
-        let mut missing = None;
-        for glyph in &glyphs {
-            if glyph.is_missing() {
-                missing = Some(glyph.byte_idx.char_from(text));
-                break;
-            }
-        }
+    // Until every character is drawn, or no other font has the ones left.
+    let mut lost = Vec::new();
+    loop {
+        let mut clusters = clusters_of(&glyphs, text, fonts);
+        clusters.iter_mut().for_each(|c| {
+            c.lacking &= c.glyphs.iter().any(|g| g.is_missing()) || !lost.contains(&c.first)
+        });
+        let Some(c) = clusters
+            .iter()
+            .find(|c| c.lacking && !lost.contains(&c.first))
+            .map(|c| c.first)
+        else {
+            break;
+        };
+        let Some(fallback_font) = resolver
+            .select_fallback(c, span_font, &used_fonts)
+            .filter(|key| !used_fonts.contains(key))
+            .and_then(|key| resolve_font(key, variations, resolver, fonts))
+        else {
+            lost.push(c);
+            continue;
+        };
+        let fallback_font = Arc::new(fallback_font);
 
-        if let Some(c) = missing {
-            let fallback_font = match resolver
-                .select_fallback(c, span_font, &used_fonts)
-                .filter(|key| !used_fonts.contains(key))
-                .and_then(|key| resolve_font(key, variations, resolver, fonts))
-            {
-                Some(v) => Arc::new(v),
-                None => break 'outer,
+        let mut next = Vec::with_capacity(glyphs.len());
+        let mut rest = &clusters[..];
+        while let Some(first) = rest.first() {
+            // Neighbours that need the font are shaped together, everything else stays as it is.
+            let joined = |w: &[Cluster]| {
+                w[1].lacking
+                    && (w[0].range.end == w[1].range.start || w[1].range.end == w[0].range.start)
             };
+            let count = match first.lacking {
+                true => 1 + rest.windows(2).take_while(|w| joined(w)).count(),
+                false => 1,
+            };
+            let (stretch, after) = rest.split_at(count);
+            rest = after;
+            if !first.lacking {
+                next.extend_from_slice(first.glyphs);
+                continue;
+            }
 
-            // Shape again, using a new font.
-            let fallback_glyphs = shape_text_with_font(
-                text,
+            let last = &stretch[count - 1];
+            let start = first.range.start.min(last.range.start);
+            let end = first.range.end.max(last.range.end);
+            let mut shaped = shape_text_with_font(
+                &text[start..end],
                 fallback_font.clone(),
                 small_caps,
                 apply_kerning,
@@ -1370,34 +1395,35 @@ pub(crate) fn shape_text(
                 fonts,
             )
             .unwrap_or_default();
-
-            let all_matched = fallback_glyphs.iter().all(|g| !g.is_missing());
-            if all_matched {
-                // Replace all glyphs when all of them were matched.
-                glyphs = fallback_glyphs;
-                break 'outer;
+            for glyph in &mut shaped {
+                glyph.byte_idx = ByteIndex::new(start + glyph.byte_idx.value());
             }
+            let shaped = clusters_of(&shaped, &text[..end], fonts);
 
-            // We assume, that shaping with an any font will produce the same amount of glyphs.
-            // This is incorrect, but good enough for now.
-            if glyphs.len() != fallback_glyphs.len() {
-                break 'outer;
+            // Pieces that begin and end with a cluster in both fonts, each from the new one where it has all of it.
+            let mut bounds: Vec<usize> = stretch
+                .iter()
+                .map(|c| c.range.start)
+                .filter(|s| shaped.iter().any(|c| c.range.start == *s))
+                .collect();
+            bounds.sort_unstable();
+            bounds.push(end);
+            let mut pieces: Vec<&[usize]> = bounds.windows(2).collect();
+            if first.range.start > last.range.start {
+                pieces.reverse();
             }
-
-            // TODO: Replace clusters and not glyphs. This should be more accurate.
-
-            // Copy new glyphs.
-            for i in 0..glyphs.len() {
-                if glyphs[i].is_missing() && !fallback_glyphs[i].is_missing() {
-                    glyphs[i] = fallback_glyphs[i].clone();
-                }
+            if pieces.is_empty() {
+                stretch.iter().for_each(|c| next.extend_from_slice(c.glyphs));
             }
-
-            // Remember this font.
-            used_fonts.push(fallback_font.key);
-        } else {
-            break 'outer;
+            for piece in pieces {
+                let inside = |c: &&Cluster| (piece[0]..piece[1]).contains(&c.range.start);
+                let drawn = shaped.iter().filter(inside).all(|c| !c.lacking);
+                let from = if drawn { &shaped[..] } else { stretch };
+                from.iter().filter(inside).for_each(|c| next.extend_from_slice(c.glyphs));
+            }
         }
+        glyphs = next;
+        used_fonts.push(fallback_font.key);
     }
 
     // Warn about missing glyphs.
@@ -1414,6 +1440,48 @@ pub(crate) fn shape_text(
     }
 
     glyphs
+}
+
+/// Glyphs next to each other that stand for one piece of the text.
+struct Cluster<'a> {
+    glyphs: &'a [Glyph],
+    /// In bytes of the whole text.
+    range: std::ops::Range<usize>,
+    /// The first character.
+    first: char,
+    /// The font lacks a character of it, or one character it lacks was put together from several glyphs:
+    /// ≠ from an equals sign and a loose stroke.
+    lacking: bool,
+}
+
+/// The clusters of glyphs that stand for `text`, or for the end of it.
+fn clusters_of<'a>(
+    glyphs: &'a [Glyph],
+    text: &str,
+    fonts: &mut FontCache,
+) -> Vec<Cluster<'a>> {
+    let mut starts: Vec<usize> = glyphs.iter().map(|g| g.byte_idx.value()).collect();
+    starts.push(text.len());
+    starts.sort_unstable();
+    starts.dedup();
+
+    let of = |glyphs: &'a [Glyph]| {
+        let at = glyphs[0].byte_idx.value();
+        let end = starts[starts.partition_point(|s| *s <= at)];
+        let first = glyphs[0].byte_idx.char_from(text);
+        let mut lacking = glyphs.iter().any(|g| g.is_missing());
+        if !lacking && glyphs.len() > 1 && at + first.len_utf8() == end {
+            let font = fonts.get(glyphs[0].font.key);
+            lacking = font.is_some_and(|f| f.font.charmap().map_unicode(first).is_none());
+        }
+        Cluster {
+            glyphs,
+            range: at..end,
+            first,
+            lacking,
+        }
+    };
+    glyphs.chunk_by(|a, b| a.byte_idx == b.byte_idx).map(of).collect()
 }
 
 /// Converts a text into a list of glyph IDs.

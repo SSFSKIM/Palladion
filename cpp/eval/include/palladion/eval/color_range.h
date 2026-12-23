@@ -1,0 +1,31 @@
+// The range of a surface's colours where its author states none (package.fbs ColorBy.automatic): one for the whole
+// scene, found at build, so that a surface that moves keeps the colour of a height.
+#pragma once
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+#include "palladion/ir/container.h"
+#include "palladion/ir/diagnostics.h"
+#include "palladion/ir/schema.h"
+
+namespace palladion::eval {
+
+struct ColorRangeBaked {
+  std::uint32_t node = 0;
+  double low = 0, high = 0;
+};
+
+/// The surfaces that ask for a range, by node. Empty for a package with none, which the stage does no work for.
+std::vector<std::uint32_t> plan_color_ranges(const schema::ScenePackage& package);
+
+/// Their ranges, on the package with every other bake written: between them lies the number on 94% of the surface's area,
+/// with as much beyond either end, over at most 33 by 33 samples of it (every vertex of a mesh, each alike) at at most 31
+/// instants, even over the frames that show the surface, or over the scene where none does. Far values on
+/// little area so leave the rest its colours. Where one number has all but that, the range is from the least to the
+/// greatest; where the whole of it is within rounding of one number, for the size of the surface, both ends are that.
+std::optional<std::vector<ColorRangeBaked>> bake_color_ranges(const ir::Container& package,
+                                                              const std::vector<std::uint32_t>& nodes,
+                                                              ir::Diagnostics& diagnostics);
+
+}  // namespace palladion::eval

@@ -153,6 +153,7 @@ TEST(CoverageCpu, AChangeOfPaintAloneDrawsNoCoverage) {
   for (const auto* d : from.draws) {
     auto& a = first.emplace_back(*d);
     a.opacity = std::min(a.opacity, .9f);  // nothing hides what is below it, in any of the three
+    if (!linear_blend(uint32_t(a.blend))) a.blend = schema::BlendMode::Screen;  // whose pixels would want samples
     auto& b = second.emplace_back(a);
     b.gradient = make.gradient(false, 40), b.paint = PaintKind::Linear, b.color = {0, 0, 0, 1};
     auto& c = third.emplace_back(a);

@@ -232,6 +232,24 @@ def _lit(s, first, second, third, a, b) -> None:
             group.children[0].tween("visible", start=1., to=0., during=second)
 
 
+def _ranged(s, first, second, third, a, b) -> None:
+    """A surface's colours run over the range its number has in every frame that shows it, whatever else is on."""
+    def sheet(size) -> N.Surface:
+        return N.Surface(lambda u, v: (u, v, size * u * v), samples=(5, 5),
+                         color_by=N.ColorBy("z", (((0., 0., 1.), 0.), ((1., .5, 0.), 1.))))
+
+    s.add(camera := N.Camera(), grown := N.Tracker(), shown := N.Group())
+    camera.translation = (.5, .5, 5.)
+    grown.tween("value", start=(0., 0.), to=(1., 0.), during=first)
+    grown.tween("value", start=(0., 0.), to=(3., 0.), during=third)
+    shown.tween("opacity", start=1., to=0., during=second)
+    shown.tween("opacity", start=0., to=1., during=third)
+    shown.add(sheet(grown.read("value", 0)))
+    for k in range(9):  # off all through
+        s.add(other := sheet(time() * k))
+        other.visible = False
+
+
 def _at_its_end(s, first, second, third, a, b) -> None:
     """A tween to .3 holds .30000000000000004 where it came from 1."""
     s.add(clock := N.Tracker())
@@ -250,7 +268,7 @@ def _in_a_row(s, first, second, third, a, b) -> None:
     b.opacity = before.read("opacity")
 
 
-@pytest.mark.parametrize("made", [_captured, _hidden, _off, _morphed, _lit, _at_its_end, _in_a_row])
+@pytest.mark.parametrize("made", [_captured, _hidden, _off, _morphed, _lit, _ranged, _at_its_end, _in_a_row])
 def test_what_a_frame_takes_from_elsewhere(made, tmp_path) -> None:
     s = Scene(fps=10)
     beats = [s.beat(.4) for _ in range(3)]

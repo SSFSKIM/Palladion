@@ -5,7 +5,7 @@
 //
 // What lives in a block and what does not: only what is written for the frame. A record kept for a later frame is moved
 // out of it first (Writer::keep), and a memo's outputs were never in it, so nothing kept holds a frame's block. Nothing
-// in a block is destroyed one by one, but for the records that share something from outside it (owns()).
+// in a block is destroyed one by one, but for what shares something from outside it (owns()).
 #pragma once
 #include <atomic>
 #include <cstddef>
@@ -14,11 +14,11 @@
 #include <mutex>
 #include <new>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace palladion::scene {
 
-struct Draw2;
 class FrameBlocks;
 
 /// One frame's memory, taken from the front to the back by the worker that writes the frame, and read by any thread
@@ -41,8 +41,18 @@ class FrameBlock {
     static_assert(alignof(T) <= kAlign);
     return static_cast<T*>(take(n * sizeof(T), alignof(T)));
   }
-  /// `d`, a record made in this block that shares something from outside it: destroyed when the block is let go.
-  void owns(Draw2* d) { owners_.push_back(d); }
+  /// `made`, a value in this block that shares something from outside it: destroyed when the block is let go.
+  template <class T>
+  void owns(T* made) {
+    owners_.push_back({made, [](void* p) { static_cast<T*>(p)->~T(); }});
+  }
+  /// `value`, moved into this block, which owns it: the pointer holds nothing.
+  template <class T>
+  std::shared_ptr<const T> make(T value) {
+    T* made = new (array<T>(1)) T(std::move(value));
+    owns(made);
+    return {std::shared_ptr<const T>(), made};
+  }
   /// The bytes taken from it, with what the ends of its chunks lost.
   std::size_t used() const { return bytes() - (end_ - next_); }
   /// The bytes it holds.
@@ -69,7 +79,11 @@ class FrameBlock {
   FrameBlocks& home_;  // outlives it: whoever lets it go holds its home (FrameBlocks::take)
   std::uintptr_t next_ = 0, end_ = 0;
   std::vector<Chunk> chunks_;
-  std::vector<Draw2*> owners_;
+  struct Owner {
+    void* made;
+    void (*destroy)(void*);
+  };
+  std::vector<Owner> owners_;
   std::size_t first_ = 0;      // the bytes its first chunk is made with
   std::size_t last_used_ = 0;  // by the frame before
 };

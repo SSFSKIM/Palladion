@@ -16,16 +16,18 @@ struct FusedBytesPush {
     uint4* overlayTiles;
     uint extent;
     uint chunk;
-    uint stride;      // words from one luma row to the next (csFusedBlocks)
-    uint flags;
+    uint flags;       // compose_step.slang's; above them, the words from one luma row to the next (csFusedBlocks)
     uint records;
-    uint pad;
+    uint2* cells;     // a linear plane's (row_cells.slang), or null
     DescriptorHandle<Backdrop> ow;
     DescriptorHandle<Texture2D<float4>> s;
     DescriptorHandle<Texture2D<uint>> edge;
 };
 [[vk::push_constant]] ConstantBuffer<FusedBytesPush> g;
 #include "fused_picture.slang"
+#include "row_cells.slang"
+
+uint stride() { return g.flags >> 16; }
 
 void fusedRgba8(uint3 t) {
     const uint width = low(g.extent);
@@ -35,18 +37,28 @@ void fusedRgba8(uint3 t) {
     g.bytes[xy.y * width + xy.x] = rgba8Word(picture, xy);
 }
 
-void fusedBlocks(uint3 t) {
-    const uint2 e = even();
-    if (t.y >= high(g.chunk) || t.x >= (e.x + 3u) / 4u) return;
-    const uint pair = low(g.chunk) + t.y;
+bool blockInside(uint2 t) { return t.y < high(g.chunk) && t.x < (even().x + 3u) / 4u; }
+// Block t of the chunk; what it wrote.
+uint3 fusedBlock(uint2 t) {
+    const uint pair = low(g.chunk) + t.y, plane = even().y * stride();
+    float3 linear;
+    if (flatAt(uint2(t.x * 4u, pair * 2u), linear)) return nv12Flat(linear, videoRows(), g.bytes, stride(), plane, pair, t.x);
+    const Composed picture = {};
+    return nv12Block(picture, source(), videoRows(), g.bytes, stride(), plane, pair, t.x);
+}
+void fusedBlock10(uint2 t, out uint2 words[3]) {
+    const uint pair = low(g.chunk) + t.y, plane = even().y * stride();
+    const VideoRows rows = videoRows(512.0);
     float3 linear;
     if (flatAt(uint2(t.x * 4u, pair * 2u), linear)) {
-        nv12Flat(linear, videoRows(), g.bytes, g.stride, e.y * g.stride, pair, t.x);
+        p010Flat(linear, rows, g.bytes, stride(), plane, pair, t.x, words);
         return;
     }
     const Composed picture = {};
-    nv12Block(picture, source(), videoRows(), g.bytes, g.stride, e.y * g.stride, pair, t.x);
+    p010Block(picture, source(), rows, g.bytes, stride(), plane, pair, t.x, words);
 }
+// A linear plane's chunks start at an even pair (its cut's finest chunk), so a group writes one cell whole.
+uint cellOf(uint2 group) { return (low(g.chunk) / 2u + group.y) * ((even().x + 127u) / 128u) + group.x; }
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -58,26 +70,28 @@ void csFusedRgba32(uint3 t : SV_DispatchThreadID) { fusedRgba8(t); }
 
 [shader("compute")]
 [numthreads(8, 4, 1)]
-void csFusedBlocks(uint3 t : SV_DispatchThreadID) { fusedBlocks(t); }
+void csFusedBlocks(uint3 t : SV_DispatchThreadID) {
+    if (blockInside(t.xy)) fusedBlock(t.xy);
+}
 
 [shader("compute")]
 [numthreads(32, 2, 1)]
-void csFusedBlocks32(uint3 t : SV_DispatchThreadID) { fusedBlocks(t); }
+void csFusedBlocks32(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, uint thread : SV_GroupIndex) {
+    uint2 part = uint2(0u);
+    if (blockInside(t.xy)) part = cellPart(uint2(t.x, low(g.chunk) + t.y), fusedBlock(t.xy));
+    closeCell(g.cells, part, thread, cellOf(group.xy));
+}
 
 [shader("compute")]
 [numthreads(32, 2, 1)]
-void csFusedBlocks10(uint3 t : SV_DispatchThreadID) {
-    const uint2 e = even();
-    if (t.y >= high(g.chunk) || t.x >= (e.x + 3u) / 4u) return;
-    const uint pair = low(g.chunk) + t.y;
-    const VideoRows rows = videoRows(512.0);
-    float3 linear;
-    if (flatAt(uint2(t.x * 4u, pair * 2u), linear)) {
-        p010Flat(linear, rows, g.bytes, g.stride, e.y * g.stride, pair, t.x);
-        return;
+void csFusedBlocks10(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, uint thread : SV_GroupIndex) {
+    uint2 part = uint2(0u);
+    if (blockInside(t.xy)) {
+        uint2 words[3];
+        fusedBlock10(t.xy, words);
+        part = cellPart10(uint2(t.x, low(g.chunk) + t.y), words);
     }
-    const Composed picture = {};
-    p010Block(picture, source(), rows, g.bytes, g.stride, e.y * g.stride, pair, t.x);
+    closeCell(g.cells, part, thread, cellOf(group.xy));
 }
 
 [shader("compute")]
