@@ -34,13 +34,13 @@ def test_an_edit_changes_one_shots_files_and_stands_on_the_ones_before(tmp_path)
     assert before["impulse.py"].count(b"AREA)") == first["impulse.py"].count(b"AREA)")+1 and before["worked.py"] == first["worked.py"].replace(b"held=0", b"held=1")
 
 
-def test_the_figures_leave_out_the_first_unchanged_run():
+def test_the_figures_leave_out_the_first_unchanged_run_of_each_sitting():
     row = lambda whole, kind="unchanged", edited=None: dict(command="python", kind=kind, edited=edited, whole=whole, video_written=1., video_named=2.,
-                                                           scenes=dict(a=dict(over=whole/2), b=dict(over=whole/4)))
-    rows = [row(9.), row(3.), row(2.), row(4., "picture", "b"), row(8., "picture", "a")]
-    assert film_edit.told(rows, "python", "unchanged")["slowest"] == 3.
-    found = film_edit.told(rows, "python", "picture")
-    assert (found["edits"], found["own"], found["scenes"], found["whole"]) == (2, 2.5, 3., 6.)
+                                                           scenes=dict(a=dict(over=whole/2), b=dict(over=whole/4)), master=dict(sound=0.), ahead=dict(used=whole < 8))
+    sitting = dict(rows=[row(9.), row(3.), row(2.), row(4., "picture", "b"), row(8., "picture", "a")])
+    assert film_edit.told([sitting, sitting], "python", "unchanged")["slowest"] == 3.
+    found = film_edit.told([sitting], "python", "picture")
+    assert (found["edits"], found["own"], found["scenes"], found["whole"], found["missed"]) == (2, 2.5, 3., 6., 1)
 
 
 @needs_tools
