@@ -64,6 +64,10 @@ class OffScreenWarning(UserWarning):
     """An animation takes away or changes an object that is not on screen, so nothing is seen."""
 
 
+class PartOrderWarning(UserWarning):
+    """A part of an object drawn as one has a `z_index` that would pass something outside the object."""
+
+
 class ReadRefused(DiagnosticError, ValueError):
     """A read of a node the scene cannot hold (MANIM_FORM_UNSUPPORTED): another scene's, or
     one nothing puts on screen whose family follows something, at the node's line."""
@@ -477,17 +481,19 @@ class PresenceMixin:
                     return
             placements.append(_Placement(n, ev, n, move=how))
 
-        def introduce(h, item: Item, iv, which: str, order: int, source=None) -> None:
+        def introduce(h, item: Item, iv, which: str, order: int, source=None, *, stays: bool = False) -> None:
+            """`h` comes on, in `source`'s place where one is given; `stays`: which stays on under it."""
             src = self._nodes_at(item, source) if source is not None else []
-            slot = src[0] if src else None
+            slot = src[-1 if stays else 0] if src else None
             while slot is not None and slot.parent is not None and slot.parent is not self.core.root:
                 slot = slot.parent
             inner = slot is not None and slot is not src[0]
             instant = (id(self.item_of[id(iv)]), which, order)
             # Only a real member is anchored by its parent. A top-level drawing
             # that once borrowed a parent's band can have left in the meantime.
-            if (which == "start" and slot is not None and not inner and not self._manim_clock()
-                    and not on_screen(slot, ("out", *instant))):
+            if which == "start" and slot is not None and not inner and not self._manim_clock() and not (
+                    self._verdict_at(id(slot) in self.present, changes_of.get(id(slot), []), ("in", self.item_of[id(iv)], which, order)) if stays
+                    else on_screen(slot, ("out", *instant))):
                 slot = None
             for top in self._nodes_at(item, h):
                 if top.parent is None or top.parent is self.core.root:
@@ -619,6 +625,10 @@ class PresenceMixin:
                         (ev, h.node, value if what == "z_index" else shown_base(value)))
                 return
             nodes = self._nodes_at(ev.item, h)
+            for shell in {id(n.parent): n.parent for n in nodes if n.parent is not None and n.parent.type_name == "Morphs"
+                          }.values():  # said of all a morph drew together, it is said of their group
+                if self._drawn_together(ev.item, shell) <= {id(n) for n in nodes}:
+                    nodes = [shell, *(n for n in nodes if n.parent is not shell)]
             if what == "foreground":
                 fronts.extend((ev, n, value) for n in dict.fromkeys(map(top_of, nodes)))
                 return
@@ -662,26 +672,28 @@ class PresenceMixin:
                         x = x.parent
                 remove(source, item, start_iv, start_order, "start")
                 introduce(h, item, start_iv, "start", start_order, source)
+            # what fades into another's place: what it brings on lies directly over that one, and leaves its order alone
+            whose = None if self._manim_clock() else getattr(item, "_takes_place_of", lambda: None)()
             for h in of(item, "introduces"):
-                introduce(h, item, start_iv, "start", start_order)
+                introduce(h, item, start_iv, "start", start_order, whose, stays=whose is not None)
             for h, source in of(item, "introduces_at_end"):
                 group = self.item_of.get(id(end_iv))
                 if end_iv is not self.intervals.get(id(item)) and group is not None:  # a cleanup deferred
                     for n in self._nodes_at(item, h):
                         deferred.setdefault(id(n), []).append((item, group))
-                introduce(h, item, end_iv, "end", end_order, source)
+                introduce(h, item, end_iv, "end", end_order, source or whose, stays=source is None and whose is not None)
             for h in of(item, "removes"):
                 remove(h, item, end_iv, end_order)
             said = _Event(0.0, getattr(item, "during", None) or start_iv, "start", item, start_order)
             for what, h, value in item._said():  # a group's member says it at its own start
                 say(what, h, value, said)
-            for h, how in of(item, "places"):
+            for h, how in of(item, "places") if whose is None else ():
                 for n in self._nodes_at(item, h):
                     while n.parent is not None and n.parent is not self.core.root:
                         n = n.parent
                     place_again(n, "top" if how == "front" else "back", item, start_iv, "start", start_order)
             at_end = None
-            for h, how in of(item, "places_at_end"):  # a clean-up's `scene.add` of a node on screen
+            for h, how in of(item, "places_at_end") if whose is None else ():  # a clean-up's `scene.add` of a node on screen
                 if at_end is None:  # what the item brings on at its end
                     at_end = {id(n) for h2, _ in of(item, "introduces_at_end")
                               for n in self._nodes_at(item, h2)}
@@ -693,6 +705,7 @@ class PresenceMixin:
                     # one the item brings on there folds into its introduction (`place_again`)
                     place_again(n, "top" if how == "front" else "back", item, end_iv, "end", end_order)
 
+        z = self._z_of_morphs(z)
         self._warn_off_screen(events, of)
         for n, steps in _by_node(shows):
             self._write_said(n, "visible", steps)
@@ -1342,6 +1355,32 @@ class PresenceMixin:
                 latest = [m for m in latest if order(m, e) >= 0] + [e]
         return all(e[0] == "in" for e in latest) if latest else present
 
+    def _drawn_together(self, item: Item, shell: Node) -> set[int]:
+        """The ids of what `shell`, the group a morph's shapes are drawn in, shows when `item` starts."""
+        play = next(v.result.transform for v in self.lens.versions()
+                    if v.result is not None and v.result.node.parent is shell)
+        return {id(n) for n in self.lens.at(item, play.mobject).nodes} & {id(n) for n in shell.children}
+
+    def _z_of_morphs(self, z: list) -> list:
+        """`z` (`placement_ranks`), where a `z_index` said of every shape a morph drew in one group is that group's.
+        One said of some of them is refused: they lie among one another, and nothing outside lies between them."""
+        said: dict[tuple, list] = {}  # (the edge's item and order, the group) -> its entries
+        for e, n, v in z:
+            if n.parent is not None and n.parent.type_name == "Morphs":
+                said.setdefault((id(e.item), e.order, id(n.parent)), []).append((e, n, v))
+        out = list(z)
+        for its in said.values():
+            (e, n, v), shell = its[0], its[0][1].parent
+            if not self._drawn_together(e.item, shell) <= {id(x) for _, x, _ in its} or any(
+                    w is not v and (isinstance(w, Expr) or isinstance(v, Expr) or w != v) for _, _, w in its):
+                raise DiagnosticError(
+                    "MANIM_FORM_UNSUPPORTED",
+                    "set_z_index gives parts of an object a z_index of their own, and a Transform before it drew that "
+                    "object's parts together, so that nothing outside can lie between them. Give the whole object the "
+                    "z_index, or write ReplacementTransform there and give it to the parts of its target", *_site(e.item))
+            out.append((e, shell, v))
+        return out
+
     def placement_ranks(self, placements: list[_Placement], changes: dict | None = None, z: list = (),
                         fronts: list = ()) -> None:
         """Which of the scene's own objects lies over which, through the film: one walk in time over what
@@ -1499,6 +1538,8 @@ class PresenceMixin:
                     if len(writes[id(n)]) > 1:
                         carried(p)
 
+        self._warn_parts(z, [(p.node, *level(p)) for p in stack if writes[id(p.node)][-1] is p])
+
         width = len(placements) + 1
         rank = {p: k + (width if p.front else 0) for k, p in enumerate(stack)}
 
@@ -1519,6 +1560,39 @@ class PresenceMixin:
                 self.write_ranks(n, float(rank[seq[0]]), steps)
             if any(p.owner is not None for p in seq):
                 self._owner_z(n, [(p, p.owner, rank[p]) for p in seq], authored)
+
+    def _warn_parts(self, z: list, stack: list) -> None:
+        """Says where a part's `z_index` would pass an object outside the one it is drawn with, among whose parts
+        alone it counts. `stack`: `(node, its z_index, whether it is in the foreground)` from the back to the
+        front, as the film leaves them."""
+        import warnings
+
+        at = {id(n): (k, its, front) for k, (n, its, front) in enumerate(stack)}
+        said = [(n, n.base("z_index"), n.__dict__.get("_z_site")) for o, _, _ in stack for n in _subtree(o) if n is not o]
+        said += [(n, v, _site(e.item)) for e, n, v in z]
+        found: dict = {}  # (the line, the whole) -> (how deep the part is in it, the part, its z_index, what it does not pass)
+        for n, v, site in said:
+            top, deep = n, 0
+            while top.parent is not None and top.parent is not self.core.root:
+                top, deep = top.parent, deep + 1
+            if site is None or top is n or id(top) not in at or isinstance(v, Expr) or n.parent.type_name == "Morphs":
+                continue
+            k, its, front = at[id(top)]
+            passed = None if its is None else next(
+                (o for j, (o, w, f) in enumerate(stack) if w is not None and f == front and o is not top and (
+                    v > w and (w, j) > (its, k) or v < w and (w, j) < (its, k))), None)
+            if passed is not None and deep < found.get((site, id(top)), (deep + 1,))[0]:
+                found[site, id(top)] = deep, n, top, float(v), passed
+        told = self.__dict__.setdefault("_parts_told", set())
+        for key, (_, n, top, v, passed) in found.items():
+            if key in told:
+                continue
+            told.add(key)
+            lies = "over" if v > at[id(passed)][1] else "under"
+            warnings.warn_explicit(PartOrderWarning(
+                f"z_index {v:g} orders {_name(n)} among the parts of {_name(top)} alone, which is drawn as one, so "
+                f"{_name(passed)} still lies {lies} it. To pass what is outside, give the whole the z_index: "
+                f"`x.set_z_index({v:g})`, x being the {_name(top)}"), PartOrderWarning, *key[0])
 
     @staticmethod
     def _as_said(stack: list) -> list:

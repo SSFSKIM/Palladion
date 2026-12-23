@@ -517,6 +517,9 @@ class TransformMatchingShapes(ManimAnimation):
             out.extend(a.introduces())
         return out
 
+    def _takes_place_of(self):  # `FadeTransform._takes_place_of`
+        return self.mobject
+
     def places(self):
         # Manim's play brings every member's subject to the top, in the group's order
         stand, inner = self._parts()

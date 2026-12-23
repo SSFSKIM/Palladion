@@ -786,12 +786,11 @@ def _declares_on_demand(real) -> bool:
 
 def _membership(real, name: str, via: str = ".animate") -> Exception:
     if name in ("add", "insert", "add_to_back", "add_background_rectangle"):
-        how = "introduce the new member with `Add(x)` (at once) or `FadeIn(x)`, after adding it to the collection " \
-              "before the timeline"
+        how = f"write `x.{name}(...)` on a line between two plays, or bring the new object on with `FadeIn(y)`"
     elif name == "remove":
-        how = "take it off screen with `FadeOut(x, run_time=0)` (at once) or `FadeOut(x)`"
+        how = "write `x.remove(y)` on a line between two plays, or take it off screen with `FadeOut(y)`"
     else:
-        how = "set the order before the first animation of the collection is made"
+        how = f"write `x.{name}(...)` on a line between two plays"
     return TypeError(f"`{via}.{name}(...)` on {real!r} changes its members, which is not a value that moves: {how}"
                      " (a layout container animates its members' slots; a plain collection has none)")
 
@@ -1888,8 +1887,7 @@ def refuse_filled_since(compiler, item, handles, what: str, *, chain: bool = Fal
                 f"{_line_of(met[-1][-1])} has given it as it is. " + (
                     f"To change that fill too, say both, in a chain of {of} alone: {both}; to leave it, "
                     "`.animate.set_stroke(opacity=...)`" if chain else
-                    "Say first what its fill is, in a play before this one: "
-                    "`scene.play(shape.animate(run_time=0).set_fill(opacity=...))`"))
+                    "Say first what its fill is, on a line before this play: `shape.set_fill(opacity=...)`"))
         if held is not None and held[0] > 0:
             raise NotImplementedError(
                 f"{what} of {h!r} was written while it had no fill, and it has one, of opacity {held[0]:g}, when this "

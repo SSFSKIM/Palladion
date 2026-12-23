@@ -2727,7 +2727,7 @@ ROWS = (
         'classification-vocabulary.txt:27'),
     Row('become', 'methods', 'become', 'general', 'morph', 'raise',
         'Mobject', 'call', 'V3',
-        "Manim's call gives `mob` `other`'s points and style in place, which no node takes from another here: the shape `mob` takes is an object of its own, `dst`, which is `other.copy()` where `other` keeps a role of its own (on screen, moved, morphed to elsewhere) and `other` itself only where nothing else uses it. `other.copy()` copies `other` as written, before any animation: where an earlier animation changed `other`, give `dst` the changes those animations made (position, scale, colour, opacity: `dst = other.copy().shift(RIGHT)` after `other.animate.shift(RIGHT)`). Before the timeline, build `dst` in `mob`'s place; on the timeline, write `ReplacementTransform(mob, dst, run_time=0)` where the change happens, a cut that takes no time, as Manim's does. Later lines name `dst`, not `mob`",
+        "Before the first play, make the shape `mob` is to have an object of its own, `dst`, in `mob`'s place: `other.copy()` where `other` keeps a role of its own (on screen, moved, morphed to elsewhere) and `other` itself where nothing else uses it. After a play `mob.become(other)` is as Manim's: `mob` is drawn as `other` from that line on, and keeps its name. In a script that sets `scene.timeline`, write `Do(mob.become, other)` where the change happens",
         'classification-vocabulary.txt:28'),
     Row('add_updater', 'methods', 'updaters', 'general', 'expr', 'kept',
         'Mobject', 'call', 'V5',

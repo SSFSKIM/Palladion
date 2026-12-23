@@ -95,14 +95,23 @@ def _made_at_line(fn, name: str, *, setter: bool = False):
                 or name in _MEMBER_ITEMS:
             with regrouping(self):
                 return fn(self, *args, **kwargs)
-        _HELD = held
+        _HELD, unread = held, None
         try:
             return fn(self, *args, **kwargs)
         except _Stop:
             pass
+        except DiagnosticError as e:  # it reads what only the film knows, as the play does when it starts
+            if e.code != "PLAY_READ_UNKNOWN":
+                raise
+            unread = e
         finally:
             _HELD = None
-        made = change(self, name, args, kwargs, setter=setter)
+        try:
+            made = change(self, name, args, kwargs, setter=setter)
+        except (NotImplementedError, TypeError, DiagnosticError):
+            if unread is None:
+                raise
+            raise unread from None
         if isinstance(made, Regrouped):
             made.play(state._scene())
         elif made is not None:

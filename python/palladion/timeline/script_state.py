@@ -2302,9 +2302,8 @@ def _remedy(h, name: str) -> str:
     if name == "_plot_data":
         return ("Read the target graph for its data after a Transform; a morph has no input function. "
                 "For a changing formula, animate a tracker in one plot instead")
-    place = (f"To place another object where {h!r} stands at this line, write that placement as an animation here, "
-             f"whose reads are the engine's state when it starts (`s.play(other.animate(run_time=0).next_to({h!r}, "
-             f"UP))`)")
+    place = (f"To place another object where {h!r} stands at this line, have the scene hold it first (`scene.add(other)`): "
+             f"`other.next_to({h!r}, UP)` is then worked out by the film, when it is there")
     if name in LIVE_READS:
         return f"{place}; `{h!r}.live.{_read(name)}` reads where it is at each instant, as the timeline plays"
     return (f"{place}. A read of {_read(name)} has no live form here: `.live` reads a box or a position (get_center, "

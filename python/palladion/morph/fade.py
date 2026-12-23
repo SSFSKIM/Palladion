@@ -35,9 +35,10 @@ cannot read (a surface's, which the build makes; a laid-out one's where the meas
 not answer the layout), naming a fade of each by a shift given as numbers. Differences
 from Manim: the copy is made of the target as authored, where Manim copies it as it
 stands when the animation is built, so a target
-moved by an animation before this one is refused. The clean-up's `scene.add(target)`
-brings a target of the scene's own to the top (`places_at_end`), and one drawn inside an
-owner off screen until then comes on with its owner, as its frame, at the top. Open (V3's
+moved by an animation before this one is refused; and the copy and then the target take the
+source's place in the order (`_takes_place_of`), where Manim's play and its clean-up bring
+them to the top. A target drawn inside an owner off screen until then comes on with its
+owner, as its frame. Open (V3's
 question, who holds a target after a clean-up): a target drawn inside an owner already
 on screen stays in its owner's place, where Manim's `scene.add` takes it out of the owner
 and draws it above everything (`test_transform_fade.py`, a strict xfail).
@@ -204,6 +205,11 @@ class FadeTransform(ManimAnimation):
 
     def introduces(self):
         return self._copies()
+
+    def _takes_place_of(self):
+        """Whose place what this brings on takes: the source keeps it, and the copy and then the target lie
+        directly over it. (On the "manim" clock `places` and `places_at_end` bring both to the top.)"""
+        return self.mobject
 
     def places(self):
         # Manim's play adds the group of the two at the top: the source above what it was

@@ -537,44 +537,44 @@ class Mobject(Placement, StyleMixin):
     # -- Manim's updaters: step clips, V5's emitter (`animation/updaters.py`) ----------------
     def add_updater(self, update_function, index=None, call_updater=False):
         """Manim's `add_updater`: `update_function(m)` or `update_function(m, dt)` steps what
-        it writes once a frame from the scene's start (a call on the handle is an edit
-        before time runs; during the scene, `AddUpdater`). Returns this handle."""
+        it writes once a frame, from the scene's start or, on a line after a play, from there.
+        Returns this handle."""
         from palladion.animation import updaters
 
         at_line.stop(self)
-        _refuse_updater_after_play(self, "add_updater", "AddUpdater(mob, fn)")
+        _refuse_updater_after_play(self, "add_updater")
         return updaters.add_updater(self, update_function, index, call_updater)
 
     def remove_updater(self, update_function):
-        """Manim's `remove_updater`, at the scene's start. Returns this handle."""
+        """Manim's `remove_updater`, at the scene's start or at its line after a play. Returns this handle."""
         from palladion.animation import updaters
 
         at_line.stop(self)
-        _refuse_updater_after_play(self, "remove_updater", "RemoveUpdater(mob, fn)")
+        _refuse_updater_after_play(self, "remove_updater")
         return updaters.remove_updater(self, update_function)
 
     def clear_updaters(self, recursive=True):
-        """Manim's `clear_updaters`, at the scene's start. Returns this handle."""
+        """Manim's `clear_updaters`, at the scene's start or at its line after a play. Returns this handle."""
         from palladion.animation import updaters
 
         at_line.stop(self)
-        _refuse_updater_after_play(self, "clear_updaters", "ClearUpdaters(mob)")
+        _refuse_updater_after_play(self, "clear_updaters")
         return updaters.clear_updaters(self, recursive)
 
     def suspend_updating(self, recursive=True):
-        """Manim's `suspend_updating`, at the scene's start. Returns this handle."""
+        """Manim's `suspend_updating`, at the scene's start or at its line after a play. Returns this handle."""
         from palladion.animation import updaters
 
         at_line.stop(self)
-        _refuse_updater_after_play(self, "suspend_updating", "SuspendUpdating(mob)")
+        _refuse_updater_after_play(self, "suspend_updating")
         return updaters.suspend_updating(self, recursive)
 
     def resume_updating(self, recursive=True):
-        """Manim's `resume_updating`, at the scene's start. Returns this handle."""
+        """Manim's `resume_updating`, at the scene's start or at its line after a play. Returns this handle."""
         from palladion.animation import updaters
 
         at_line.stop(self)
-        _refuse_updater_after_play(self, "resume_updating", "ResumeUpdating(mob)")
+        _refuse_updater_after_play(self, "resume_updating")
         return updaters.resume_updating(self, recursive)
 
     # -- Manim's `Mobject.set_default` (ported from Manim CE 0.20.1, `mobject/mobject.py`;
@@ -652,26 +652,18 @@ class Mobject(Placement, StyleMixin):
         return plain_reads.deepcopy_at_line(self, memo)
 
 
-def _refuse_updater_after_play(handle, method: str, item: str) -> None:
-    """In the play form, an updater call on a handle a play drew or touched: on the handle it
-    takes effect from the scene's start, where Manim's takes effect at the line; the item of
-    the same name does, played there (BASE_EDIT_AFTER_TIMELINE)."""
+def _refuse_updater_after_play(handle, method: str) -> None:
+    """An updater call on a handle a play took, once the script is over: a call at a line of the script happens
+    there (`at_line`)."""
     if _QUIET[0] or (_IN_CALL and CALL.get() is not None):
         return
     for m in handle.get_family():
         taken = _marked(m, "_taken_by", _taken_node)
         played = taken.__dict__["_taken_by"].__dict__.get("_play_site") if taken is not None else None
-        if played is None:
-            continue
-        from palladion.expr import call_site
-        from palladion.ir.diagnostics import DiagnosticError
+        if played is not None:
+            from palladion.expr import call_site
 
-        file, line = call_site()
-        at = f"{played[0].rsplit('/', 1)[-1]}:{played[1]}" if played[1] > 0 else "an earlier line"
-        raise DiagnosticError(
-            "BASE_EDIT_AFTER_TIMELINE",
-            f"{method}(...) on {handle!r} after the play at {at} drew it: on the handle it takes effect from the "
-            f"scene's start, where Manim's takes effect at this line. Write `s.play({item})` here.", file, line)
+            _refuse_after_script(handle, f"{method}(...)", played, *call_site())
 
 
 def _no_updaters(compiler, handles) -> None:
@@ -982,7 +974,10 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
     file, line = call_site()
     played = item.__dict__.get("_play_site")
     if played is not None:  # the play form: the scene's plays took it (`Scene.play`)
-        _refuse_after_play(handle, what, method, members, prop, played, file, line)
+        if at_line.script() is not None:
+            how = _NOT_RECORDED.get(method, "no line after a play makes this edit: make it before the first play")
+            raise DiagnosticError("BASE_EDIT_AFTER_TIMELINE", f"{what} of {handle!r}, which the film holds: {how}", file, line)
+        _refuse_after_script(handle, what, played, file, line)
     where = f" at {item.site[0]}:{item.site[1]}" if item.site[1] > 0 else ""
     if members:
         how = ("change its members before the first animation of it is made; to bring a member on screen at a "
@@ -994,59 +989,47 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
         how = f"set `mob.{method}` before the first animation of it is made"
     else:
         form = _RECORDED_AS.get(method, f"{method}(...)")
-        how = (f"to change it at that point of the timeline, write `mob.animate.{form}` there, or "
-               f"`mob.animate(run_time=0).{form}` to change it at once; to change it from the start, edit "
-               "it before the first animation of it is made")
+        how = (f"to change it at a moment of that timeline, write `{at_once(form)}` there, or `mob.animate.{form}` to "
+               "change it over a time; to change it from the start, edit it before the first animation of it is made")
     raise DiagnosticError(
         "BASE_EDIT_AFTER_TIMELINE",
-        f"{what} edits the base of {handle!r} after the timeline took it (the {type(item).__name__}{where}): "
-        f"it would change the object from the first frame. {how[0].upper()}{how[1:]}.", file, line)
+        f"{what} edits {handle!r} after the timeline took it (the {type(item).__name__}{where}). In a script that sets "
+        "`scene.timeline`, a line is no moment of the film (one between two `scene.play` calls is), so the edit would "
+        f"change the object from the first frame. {how[0].upper()}{how[1:]}.", file, line)
 
 
-def _refuse_after_play(handle, what: str, method: str, members: bool, prop: bool, played, file, line) -> None:
-    """BASE_EDIT_AFTER_TIMELINE in the play form: an edit, after a play, of an object a play
-    drew or touched would change it from the first frame, where Manim changes it at the line.
-    The remedy is the zero-length play of the same edit, where `.animate` records it."""
+def at_once(form: str) -> str:
+    """The item that makes the change `form` (`set_fill(...)`) at its place in a timeline."""
+    name, given = form.split("(", 1)
+    return f"mob.animate(run_time=0).{form}" if name == "place_in" else f"Do(mob.{name}, {given}"
+
+
+def _refuse_after_script(handle, what: str, played, file, line) -> None:
+    """BASE_EDIT_AFTER_TIMELINE of what a play took: a line after a play changes it there (`at_line`), and the
+    script has none after it hands its film over."""
     from palladion.ir.diagnostics import DiagnosticError
 
     at = f"{played[0].rsplit('/', 1)[-1]}:{played[1]}" if played[1] > 0 else "an earlier line"
-    if members:
-        how = ("change its members before the first play; to bring an object on screen at this line, write "
-               "`s.play(Add(x))` here")
-    elif method in _NOT_RECORDED:
-        how = _NOT_RECORDED[method].replace("before the timeline names it", "before the first play")
-    elif prop and method not in _RECORDED_AS:
-        how = f"set `mob.{method}` before the first play"
-    else:
-        form = _RECORDED_AS.get(method, f"{method}(...)")
-        how = (f"to change it at this line at once, as Manim does, write `s.play(mob.animate(run_time=0).{form})` "
-               f"here (`s.play(mob.animate.{form})` tweens it over a second)")
     raise DiagnosticError(
         "BASE_EDIT_AFTER_TIMELINE",
-        f"{what} edits the base of {handle!r} after the play at {at} drew it: the base is where every play starts "
-        f"from, so the edit would change the object from the first frame, where Manim changes it at this line. "
-        f"{how[0].upper()}{how[1:]}.", file, line)
+        f"{what} changes {handle!r}, which the film holds since the play at {at}, after the script handed that film over "
+        "(`P.run`, `to_wire`, or the plays of another scene): the change is at no moment of it. Make it before that, at "
+        "the line of the script where it is to happen.", file, line)
 
 
 # Base edits `.animate` does not record (its view refuses them): the remedy each names.
 _NOT_RECORDED = {
-    "visible": ("visible is the authored base for the whole scene, not a change at a point of it: leave it True; "
-                "for an object that appears later, leave it out of the scene's initial `scene.add` (and out of any "
-                "group added there) and introduce it where it comes on with `FadeIn(mob)` or `Add(mob)`; for one that "
-                "goes, write `FadeOut(mob)` there; to change it from the start, set `mob.visible` before the first "
-                "animation of it is made"),
-    "z_index": "z_index is not interpolated: set it before the first animation of it is made",
-    "set_z_index": "z_index is not interpolated: set it before the first animation of it is made",
-    "fix_in_frame": ("an object is held in the frame for the whole scene: call fix_in_frame() where the object is "
-                     "made, before the first animation of it is made"),
+    "fix_in_frame": ("an object is held in the frame for the whole scene: call fix_in_frame() where the object is made, "
+                     "before it is animated or shown by a play"),
     "avoid": ("avoidance is stated for the whole scene, not at a point of it: give `avoid(label, ...)` every candidate "
-              "the label may take, and its obstacles, before the timeline names it, and to move it to another "
-              "candidate at a point of the timeline, write `Rechoose(label)` there, which takes the first candidate "
-              "clear for the interval that follows"),
+              "the label may take, and its obstacles, before the film has it, and to move it to another candidate at a "
+              "point of the film, play `Rechoose(label)` there, which takes the first candidate clear for the interval "
+              "that follows"),
 }
 # Manim's attribute forms (a property assignment): the call `.animate` records for it, as the
 # setter makes it (the setters of the paint's opacity and width reach the handle alone).
-_RECORDED_AS = {"color": "set_color(...)", "fill_color": "set_fill(...)", "stroke_color": "set_stroke(...)",
+_RECORDED_AS = {"visible": "set(visible=...)", "z_index": "set_z_index(...)", "color": "set_color(...)",
+                "fill_color": "set_fill(...)", "stroke_color": "set_stroke(...)",
                 "fill_opacity": "set_fill(opacity=..., family=False)",
                 "stroke_opacity": "set_stroke(opacity=..., family=False)",
                 "stroke_width": "set_stroke(width=..., family=False)",

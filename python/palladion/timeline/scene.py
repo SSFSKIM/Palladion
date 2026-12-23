@@ -68,7 +68,7 @@ class Scene:
         scene.wait(1)
         P.run(scene)
 
-    `add` is for before the first play; after it, bring things on in a play (`P.Add(mob)` at once).
+    A line between two plays acts at its moment: `scene.add(mob)`, `mob.set_color(RED)`, `mob.next_to(other)`.
     `scene.camera.frame` is what is in view, `P.config.frame_width` by `P.config.frame_height`
     units at first. In place of `play` and `wait` a scene may set `scene.timeline`."""
 
@@ -246,9 +246,9 @@ class Scene:
 
     @property
     def timeline(self) -> Item | None:
-        """The root of the timeline tree. Its handles' bases are the timeline's once it is
-        set: an edit of one after that raises BASE_EDIT_AFTER_TIMELINE. In the play form, the
-        `Sequential` of the plays, in script order."""
+        """The root of the timeline tree. An edit of what it holds once it is set raises
+        BASE_EDIT_AFTER_TIMELINE: no line of such a script is a moment of the film. In the play
+        form, the `Sequential` of the plays and of the lines between them, in script order."""
         if self._plays:
             if self._play_root is None or len(self._play_root.items) != len(self._plays):
                 from .animation import Sequential
@@ -284,9 +284,8 @@ class Scene:
     def play(self, *animations, run_time=None, rate_func=None, **kwargs) -> None:
         """Append one item to the scene's `Sequential` timeline. Multiple arguments
         make a `Parallel`; `run_time` and `rate_func` override each animation's own.
-        A scene plays or sets `timeline`, never both (PLAY_AND_TIMELINE). An edit to
-        an object already in the timeline is refused (BASE_EDIT_AFTER_TIMELINE),
-        naming the zero-length play of the same edit."""
+        A scene plays or sets `timeline`, never both (PLAY_AND_TIMELINE). An edit on a
+        line after a play happens there, as a play of no length (`mobject.at_line`)."""
         _guard_score("Scene.play")  # before overriding even the first argument's length or rate
         from palladion.mobject.handle import Mobject
 

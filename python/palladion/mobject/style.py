@@ -477,6 +477,8 @@ class StyleMixin:
             for s in self._submobjects:
                 s.set_z_index(z_index_value)
         self._put_z_index(z_index_value)
+        if self.node is not None and _handle._authored_method() in ("set_z_index", "z_index", "set"):
+            self.node._z_site = X.call_site()
         return self
 
     def _put_z_index(self, value) -> None:

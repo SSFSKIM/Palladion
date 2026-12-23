@@ -276,6 +276,7 @@ class Compiler(PresenceMixin):
         self.only = None  # the one frame this compile writes (`oneframe.OneFrame`); None: the scene
         self._linear_changes: dict[tuple, set] = {}  # (writer id, node id) -> channels sharing a pivot
         self.written: dict[tuple, list] = {}  # (node id, property) -> (leaf, authors, end, begin) per clip
+        self.bound: dict[tuple, int] = {}  # (node id, property) -> how many of `written` are edits of a binding, no clip
         self.freezes: list = []  # (item, node, property, interval): a followed property its animation holds
         self.order = 0  # the timeline's order of events, for paint slots
         self.current: Item | None = None
@@ -3297,6 +3298,7 @@ class Compiler(PresenceMixin):
 
         if inside:
             self.maps.record(self, c, interval, fn, mode.name)
+            self.bound[id(node), c.prop] = self.bound.get((id(node), c.prop), 0) + 1
         else:
             clip = self._exprs(node.progress(c.prop, fn, during=interval, release=release, site=site))
             if relative:
@@ -3773,7 +3775,8 @@ class Compiler(PresenceMixin):
     def recorded(self, node: Node, prop: str) -> bool:
         """Whether every clip on this property was recorded by the timeline,
         including clips written inside a group but not a raw core tween."""
-        return len(node.clips(prop)) == len(self.written.get((id(node), prop), ()))
+        key = id(node), prop
+        return len(node.clips(prop)) == len(self.written.get(key, ())) - self.bound.get(key, 0)
 
     def stepped_over(self, clip, clock, start, end, site) -> None:
         """An updater's clip runs from `start` to `end`, points of its schedule (`clock`)."""

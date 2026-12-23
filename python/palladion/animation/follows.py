@@ -10,6 +10,9 @@ from palladion.timeline.animation import Change
 from ._base import ManimAnimation
 
 
+_PAINT = frozenset(("fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width"))  # a text's is its letters'
+
+
 class Follows(ManimAnimation):
     """`mobject`'s properties go by `sets`, `(object, its node, property, components, those it had)` each, from
     the moment it is played; `now` is the copy that was edited, `pairs` each object of the family with its own."""
@@ -20,11 +23,16 @@ class Follows(ManimAnimation):
 
     def _plan(self, compiler):
         """Whom the sets fall to: what draws the object now, which after a morph is not its own node."""
+        def draws(h) -> list:
+            return [m.node for m in compiler.lens.at(self, h).members if m.node is not None]
+
         self._drawn = said = []
         for h, node, prop, value, had in self._sets:
-            drawn = [m.node for m in compiler.lens.at(self, h).members if m.node is not None]
+            parts = {id(n) for m in h.get_family()[1:] for n in draws(m)}
+            drawn = [n for n in draws(h) if id(n) not in parts]
             if any(n is h.node for n in drawn):
-                said.append((node, prop, lambda p, cur, v=value: v, value))
+                letters = [g.node for g in vars(h).get("_glyphs") or ()] if node is h.node and prop in _PAINT else ()
+                said += [(n, prop, lambda p, cur, v=value: v, value) for n in letters or (node,)]
             elif node is h.node and prop == "translation":
                 by = tuple(lift(v) - w for v, w in zip(value, had))
                 said += [(n, prop, lambda p, cur, by=by: tuple(c + d for c, d in zip(cur, by)), by) for n in drawn]
