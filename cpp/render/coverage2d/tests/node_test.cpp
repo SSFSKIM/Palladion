@@ -440,7 +440,10 @@ TEST(CoverageNode, AStepWithKeptLayersIsLaidOfItsRuns) {
     const graph::Unit& u = in.instance->units.at(0);
     EXPECT_EQ(node_passes(u, kStackPass).size(), s ? 1u : 0u);
     const size_t drawn = node_passes(u, "coverage2d.draws").size() + node_passes(u, kComposePass).size();
-    if (!s) return EXPECT_EQ(drawn, 1u), Found{};
+    if (!s) {
+      EXPECT_EQ(drawn, 1u);
+      return Found{};
+    }
     Found out{s->stack->under, {}, uint32_t(s->stack->paints.size())};
     std::set<ir::Hash> steps;  // two runs of the same draws are one node
     for (uint32_t k = 0; k < s->runs; ++k) {
