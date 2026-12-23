@@ -323,6 +323,25 @@ def test_an_updater_that_runs_before_it_starts_is_refused_at_its_line(declared, 
     np.testing.assert_allclose(ci[:, 0].min() - sq[:, 0].max(), P.DEFAULT_MOBJECT_TO_MOBJECT_BUFFER, atol=1e-6)
 
 
+@pytest.mark.parametrize("off", [False, True], ids=["", "and is off"])
+def test_an_updater_that_has_moved_a_part_before_the_line_is_refused_at_its_line(off) -> None:
+    s, g = P.Scene(fps=10), labelled(None)
+    s.add(g)
+    s.wait(.5)
+    if off:
+        s.play(P.ClearUpdaters(g[1]))
+    with pytest.raises(ValueError, match=r"place_in.* attached at test_place_in.py:\d+, has moved or sized Circle 'ci' in a "
+                                         r"play before it\. Place it first"):
+        g.animate.place_in(HERE)
+    wait = P.Scene(fps=10)  # what the message names
+    g = labelled(None, attached=False)
+    wait.add(g)
+    wait.play(g.animate.place_in(HERE))
+    wait.play(P.AddUpdater(g[1], lambda m: m.next_to(g[0], P.RIGHT)))
+    wait.wait(.5)
+    wait.to_wire()
+
+
 def test_an_updater_attached_after_it_or_with_no_time_between(pld_ir, tmp_path) -> None:
     def follow(g):
         return P.AddUpdater(g[1], lambda m: m.next_to(g[0], P.RIGHT))

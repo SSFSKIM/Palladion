@@ -133,7 +133,6 @@ def check(state, item, by=None) -> None:
 def check_updaters(state, leaf, order) -> None:
     """Refuses the same where an updater runs between that line and the start of the motion, and says where a part
     of it is, or how large."""
-    from palladion.animation.updaters import ITEMS, _updater_name
     from palladion.mobject.plain_reads import Off
     from palladion.timeline.script_state import _where
 
@@ -141,15 +140,24 @@ def check_updaters(state, leaf, order) -> None:
     placed, real = vars(item)["_placed_in"][0], item.mobjects[0]
     with Off():
         got = state.moved_by(real, state.updated_since(real, placed.since, leaf, order))
-    if got is None:
-        return
-    carrier, fn, site, known = got
-    raise ValueError(
-        f"place_in({fitting.label(real)}) at {_where(item.site)}: its size and place in {placed.where} were worked out from "
-        f"how its parts stood at that line, and {_updater_name(fn)}, attached at {_where(site)}, runs before it starts and "
-        f"{'moves or sizes' if known else 'may move or size'} {fitting.label(carrier)}, so it could end outside. Place it "
-        f"first and attach the updater after it: `scene.play(mob.animate.place_in(area))`, then "
-        f"`scene.play({ITEMS['add']}(part, fn))`")
+    if got is not None:
+        what = "moves or sizes" if got[-1] else "may move or size"
+        raise ValueError(
+            f"place_in({fitting.label(real)}) at {_where(item.site)}: its size and place in {placed.where} were worked out "
+            f"from how its parts stood at that line, and {_attached(got)} runs before it starts and {what} "
+            f"{fitting.label(got[0])}, so it could end outside. {_PLACE_FIRST}")
+
+
+_PLACE_FIRST = ("Place it first and attach the updater after it: `scene.play(mob.animate.place_in(area))`, then "
+                "`scene.play(AddUpdater(part, fn))`")
+
+
+def _attached(got) -> str:
+    """An updater, and the line that attached it (`ScriptState.moved_by`'s)."""
+    from palladion.animation.updaters import _updater_name
+    from palladion.timeline.script_state import _where
+
+    return f"{_updater_name(got[1])}, attached at {_where(got[2])},"
 
 
 def refuse_changed(item, by, *, known: bool) -> None:
@@ -180,7 +188,7 @@ def check_timeline(scene) -> None:
 
 def _settle(real, before: list, area, align, breaks) -> Placed:
     """Places a copy as it stands now, after the chain's calls so far, and tells the motion there."""
-    copy, since = _as_it_stands(real)
+    copy, since = _as_it_stands(real, area)
     family, drawn = copy.get_family(), _drawn(copy)
     then, stood = _boxes(drawn), _rooms(drawn)
     still = [(i, w) for i, h in enumerate(_themselves(real, family)) if h.node is not None and h._carries()
@@ -206,18 +214,27 @@ def _settle(real, before: list, area, align, breaks) -> Placed:
                   stood, area._label(), since)
 
 
-def _as_it_stands(real) -> tuple:
+def _as_it_stands(real, area) -> tuple:
     """A copy of `real` as the script's line finds it, to be measured, and how many plays are before that line."""
     from palladion.mobject import plain_reads
 
-    state = plain_reads.HOOK[0]
+    state, got = plain_reads.HOOK[0], None
     if state is not None and state.plays:
         with plain_reads.Off():
-            if state.has_updaters(real) and state.moved_by(real, state.updated_since(real, 0)) is None \
-                    and (copy := state.standing(real)) is not None:
-                return copy, state.plays  # they have only painted it
-    with shadowing():
-        return real.copy(), 0 if state is None else state.plays
+            if state.has_updaters(real):
+                got = state.moved_by(real, state.updated_since(real, 0))
+                if got is None and (copy := state.standing(real)) is not None:
+                    return copy, state.plays  # they have only painted it
+    try:
+        with shadowing():
+            return real.copy(), 0 if state is None else state.plays
+    except DiagnosticError as e:
+        if got is None or e.code != "PLAY_READ_UNKNOWN":
+            raise
+        raise ValueError(
+            f"place_in({fitting.label(real)}): its size and place in {area._label()} go by how its parts stand at this line, "
+            f"which is not known here: {_attached(got)} {'has' if got[-1] else 'may have'} moved or sized "
+            f"{fitting.label(got[0])} in a play before it. {_PLACE_FIRST}") from None
 
 
 def _inside(real, copy, area, drawn, now) -> None:
