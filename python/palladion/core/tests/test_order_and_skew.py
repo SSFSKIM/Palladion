@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import struct
 import subprocess
 from fractions import Fraction
 from pathlib import Path as File
@@ -48,12 +49,21 @@ def film(pld_ir, tmp_path):
         def draws(frame: int) -> list[tuple[str, dict]]:
             out = subprocess.run([pld_ir, "snapshot", str(tmp_path / "s.pldn"), "--frame", str(frame)],
                                  capture_output=True, text=True, check=True).stdout
-            [step] = json.loads(out)["overlay"]["steps"]
-            return [(names[d["entity"]], d) for d in step["draws"]]
+            [step] = _numbers(json.loads(out))["overlay"]["steps"]
+            return [(names[d["entity"]], d) for d in step.get("draws", ())]
 
         return draws
 
     return build
+
+
+def _numbers(x):
+    """A snapshot's dump with its float32s (`f32:` and their bits in hex) as numbers."""
+    if isinstance(x, dict):
+        return {k: _numbers(v) for k, v in x.items()}
+    if isinstance(x, list):
+        return [_numbers(v) for v in x]
+    return struct.unpack(">f", bytes.fromhex(x[4:]))[0] if isinstance(x, str) and x.startswith("f32:") else x
 
 
 def square(key: str) -> Path:
@@ -110,8 +120,8 @@ def test_a_skew_is_animated_and_read_as_any_property_is(film) -> None:
     draws = film(s)
     for frame in (0, 5, 9):
         got = dict(draws(frame))
-        assert got["a"]["transform"]["m"][2] == pytest.approx(frame / 10)
-        assert got["b"]["transform"]["m"][4:] == pytest.approx([frame / 10, frame / 10])
+        assert got["a"]["transform"]["m"][2] == pytest.approx(frame / 10, abs=1e-6)
+        assert got["b"]["transform"]["m"][4:] == pytest.approx([frame / 10, frame / 10], abs=1e-6)
 
 
 # -- the drawing order -------------------------------------------------------------------------------
