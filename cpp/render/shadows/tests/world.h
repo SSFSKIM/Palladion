@@ -163,6 +163,7 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
     e->end();
   };
   ASSERT_TRUE(r.add_implementation(std::move(i), &why)) << why;
+  ASSERT_TRUE(r.prefer(kCheck, gpu::DeviceClass::VulkanCore, {"check"}, &why)) << why;
 }
 
 /// A device with what stays on it from frame to frame: the pipelines, the meshes and what is learned.
@@ -193,6 +194,7 @@ struct World {
     register_graph_tuning(r);
     view3d::register_surfaces_kind(r);
     view3d::register_surfaces(r);
+    (void)r.prefer(view3d::kSurfaces, gpu::DeviceClass::VulkanCore, {"surfaces.ids"});  // until register_surfaces does
     rays::register_rays(r);
     register_shadows(r);
     ASSERT_NO_FATAL_FAILURE(register_check(r, ask));
