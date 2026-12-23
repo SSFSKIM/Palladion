@@ -1347,6 +1347,29 @@ void Engine::dropHolds(AttemptId att, KeptSet kept) {
   if (ended) reapDue();
 }
 
+std::string Engine::placeOf(JobId job, std::uint32_t stream, std::uint32_t pos) const {
+  std::string name;
+  {
+    std::lock_guard l(eM_);
+    if (const auto j = jobs_.find(job); j != jobs_.end())
+      if (const auto d = j->second->described.find({stream, pos}); d != j->second->described.end()) name = d->second->name;
+  }
+  return "position " + std::to_string(pos) + (name.empty() ? "" : " (" + name + ")");
+}
+
+void Engine::failThrown(AttemptId att, const std::string& text) {
+  if (dead(att)) return;
+  ++faults_;
+  Effect at;
+  {
+    std::lock_guard l(eM_);
+    const auto it = atts_.find(att);
+    if (it == atts_.end()) return;
+    at.job = it->second->job, at.stream = it->second->stream, at.pos = it->second->pos;
+  }
+  failJob(at.job, Failure::Instantiation, placeOf(at.job, at.stream, at.pos) + ": " + text, &at);
+}
+
 void Engine::failJob(JobId job, Failure f, const std::string& text, const Effect* at) {
   JobRt* j = nullptr;
   {
@@ -2258,6 +2281,18 @@ void Engine::execSched(const Effect& e) {
 // ---- Pool-lane effects --------------------------------------------------------------------------------------------
 
 namespace {
+// What was thrown, for people; called in a handler. Nothing thrown may leave a pool task: it would end the process, with
+// every job in it.
+std::string thrown(const std::string& by) {
+  try {
+    throw;
+  } catch (const std::exception& x) {
+    return *x.what() ? x.what() : by + " threw an exception with no text";
+  } catch (...) {
+    return by + " threw something that is no std::exception";
+  }
+}
+
 // The source's description of a position, never null: what it throws, and a null return, become a refusal.
 std::shared_ptr<const Described> describe(JobSource& src, std::uint32_t stream, std::uint32_t pos) {
   Builders& own = builders();
@@ -2266,11 +2301,8 @@ std::shared_ptr<const Described> describe(JobSource& src, std::uint32_t stream, 
   try {
     if (std::shared_ptr<const Described> d = src.describe(stream, pos)) return d;
     why = "the job's source returned no description";
-  } catch (const std::exception& x) {
-    why = x.what();
-    if (why.empty()) why = "the job's source threw an exception with no text";
   } catch (...) {
-    why = "the job's source threw something that is no std::exception";
+    why = thrown("the job's source");
   }
   auto d = std::make_shared<Described>();
   d->refusal = std::move(why);
@@ -2379,7 +2411,13 @@ void Engine::execPool(const Effect& e) {
       if (ok) {
         Builders& own = builders();
         const regions::WorkerScope scope(&own.strips, &own.shapes, &own.coverage);  // S12: around prepare, which runs the unit's CPU work
-        ok = PlacementCalls(e).prepare(*inst, e.unit, *frame, ctx, &err);  // N3 forwards the policy to stream
+        try {
+          ok = PlacementCalls(e).prepare(*inst, e.unit, *frame, ctx, &err);  // N3 forwards the policy to stream
+        } catch (...) {
+          ok = false;
+          err = thrown("a node's CPU work");
+          failThrown(e.att, err);  // first, so that the answer below finds its attempt dead and retries nothing
+        }
       } else {
         err = "no instance or frame";
       }
@@ -2450,7 +2488,14 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
   // Returning the lease is the last access to the instance, including
   // worker-local references: a later shared_ptr drop cannot wake a ticket
   // when the store still owns the generation.
-  const gpu::RoomTicket ticket = buildInstance(e, retry, d);
+  gpu::RoomTicket ticket;
+  try {
+    ticket = buildInstance(e, retry, d);
+  } catch (...) {
+    if (!dead(e.att)) ++faults_;
+    d.units.clear();
+    d.text = placeOf(e.job, e.stream, e.pos) + ": " + thrown("a node");
+  }
   if (ticket) registerPlacement(e.req, ticket, true);
   post(d);
   if (productProbe_) productProbe_->posted(d);
@@ -2475,7 +2520,7 @@ const graph::Form* surfaceRoot(const Described& d, const graph::RegistrySnapshot
   }
   if (n == 1) return found;
   *why = "the sink takes a surface of its ring for each frame, and the plan has " + (n ? std::to_string(n) : "no") +
-         " engine.out.surface root" + (n ? "s" : "") + " to write one";
+         " engine.out.surface or engine.out.surface10 root" + (n ? "s" : "") + " to write one";
   return nullptr;
 }
 }  // namespace
@@ -2991,8 +3036,17 @@ void Engine::doRecord(const Effect& e) {
   std::string err;
   const bool bound = rec->state() != gpu::RecordingState::Refused;
   bool ok = bound;
+  bool threw = false;
   if (ok) {
-    ok = graph::record(*inst, e.unit, *rec, dev_, ctx, &err);
+    try {
+      ok = graph::record(*inst, e.unit, *rec, dev_, ctx, &err);
+    } catch (...) {
+      ok = false, threw = true;
+      err = thrown("a node's recording");
+      failThrown(e.att, err);  // first: its attempt is dead when Recorded comes
+    }
+    // Half made, and nobody else drops it: its onDone answers for it.
+    if (!ok && rec->state() != gpu::RecordingState::Refused) rec->drop();
   } else {
     err = rec->refusal();
   }
@@ -3011,7 +3065,9 @@ void Engine::doRecord(const Effect& e) {
     const gpu::Refusal why = rec->refused();
     r.text = err.empty() ? rec->refusal() : err;
     r.passOpen = bound && rec->refusalKind() == gpu::RefusalKind::Physical;
-    if (dev_.errorCount() != before) {
+    if (threw) {
+      r.refusal = Refusal::BindNever;
+    } else if (dev_.errorCount() != before) {
       r.refusal = Refusal::Counted;
     } else if (why.waits()) {
       r.obstacle = obstacle(why.obstacle());
@@ -3214,14 +3270,25 @@ void Engine::execStream(StreamRt& s, const Effect& e) {
       Event d;
       d.kind = Event::Kind::DrainAnswer;
       d.req = e.req;
-      d.flag = s.sink && s.sink->drain();
+      try {
+        d.flag = s.sink && s.sink->drain();
+      } catch (...) {
+        failJob(s.job, Failure::Sink, thrown("the sink"));
+      }
       post(d);
       return;
     }
     case Effect::Kind::Finish: {
       if (s.sink) {
-        const std::uint32_t put = s.sink->finish();
-        if (std::string why = s.sink->failure(); !why.empty())
+        std::uint32_t put = 0;
+        std::string why;
+        try {
+          put = s.sink->finish();
+          why = s.sink->failure();
+        } catch (...) {
+          why = thrown("the sink");
+        }
+        if (!why.empty())
           failJob(s.job, Failure::Sink, why);
         else if (put != s.given && !stopped(s.job))
           failJob(s.job, Failure::Sink,
@@ -3313,6 +3380,7 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
     dropHolds(e.att, std::move(kept));
     return;
   }
+  std::string threw;
   if (s.sink) {
     // The output: of the latest round (and unit) that wrote it. The holds go when the sink's commit returns.
     const Held* output = nullptr;
@@ -3333,17 +3401,21 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
       held->h = output->hold.get();
       o.bytes = std::move(held);
     }
-    if (s.sink->ring() || s.sink->takesCounts()) {
-      o.position = s.given;
-      o.count = frames;
-      s.given += frames;
-      s.sink->commit(o);
-    } else {
-      // The run's frames one by one. The attempt's check stands for all of them; a stop or a failed write ends them.
-      for (std::uint32_t k = 0; k < frames && (!k || (s.sink->failure().empty() && !stopped(e.job))); ++k) {
-        o.position = s.given++;
+    try {
+      if (s.sink->ring() || s.sink->takesCounts()) {
+        o.position = s.given;
+        o.count = frames;
+        s.given += frames;
         s.sink->commit(o);
+      } else {
+        // The run's frames one by one. The attempt's check stands for all of them; a stop or a failed write ends them.
+        for (std::uint32_t k = 0; k < frames && (!k || (s.sink->failure().empty() && !stopped(e.job))); ++k) {
+          o.position = s.given++;
+          s.sink->commit(o);
+        }
       }
+    } catch (...) {
+      threw = thrown("the sink");
     }
     o.bytes.reset();
   }
@@ -3351,7 +3423,7 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
   if (s.sink) {
     // A failed I/O: the position is committed and never delivered; the job fails by name and nothing later of it is
     // committed (S7's sinks).
-    if (std::string why = s.sink->failure(); !why.empty()) {
+    if (std::string why = threw.empty() ? s.sink->failure() : threw; !why.empty()) {
       failJob(e.job, Failure::Sink, why);
       return;
     }

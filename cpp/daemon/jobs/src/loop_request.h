@@ -46,7 +46,7 @@ struct LoopGpu {
   std::string kept_in;  // where the device's pipelines wait for the next daemon; empty: nowhere
   std::map<std::string, Drawing> drawings;  // by the function's name, each made when first asked for
   std::unique_ptr<render::tier0::ThreadPool> threads;  // for a job's own work on a picture (picture_path.h)
-  // The daemon runs one request at a time, which holds this for its whole life; what is below is under it.
+  // One request that needs the device runs at a time, and holds this for its whole life; what is below is under it.
   std::mutex requests;
   std::unique_ptr<render::loop::Engine> engine;
   render::source::OverlayStores overlay = render::source::OverlayStores::make();
@@ -116,6 +116,9 @@ class LoopRequest {
   Laps* const laps_;
   const std::uint64_t errors_;
 };
+
+// What the environment sets for the frame loop, or nothing.
+std::string setting(const char* name);
 
 // One request's jobs in the daemon's engine, one after another. However the request ends, no sink or source of it is called
 // afterwards: one that leaves a job running cancels it, and waits until the engine has let go of it.

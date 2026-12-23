@@ -36,9 +36,10 @@ uint low(uint v) { return v & 0xffffu; }
 uint high(uint v) { return v >> 16; }
 uint2 source() { return uint2(low(g.extent), high(g.extent)); }
 uint2 even() { return (source() + 1u) & ~1u; }
-// Both chroma rows end in the 8-bit formats' zero (abi::fused_rows holds the matrix to it), which makes room for an address.
-VideoRows videoRows() {
-    const VideoRows rows = { g.yRow, float4(g.cbRow.xyz, 128.0), float4(g.cbRow.w, g.crRest, 128.0) };
+// Both chroma rows end in the format's zero, 128 for 8 bits and 512 for 10 (abi::fused_rows holds the matrix to it),
+// which makes room for an address.
+VideoRows videoRows(float zero = 128.0) {
+    const VideoRows rows = { g.yRow, float4(g.cbRow.xyz, zero), float4(g.cbRow.w, g.crRest, zero) };
     return rows;
 }
 
@@ -78,42 +79,30 @@ float3 composedAt(uint2 xy) {
 #endif
 }
 struct Composed : IPicture {
-    uint3 codeAt(uint2 xy) { return finalCode(composedAt(xy)); }
-    uint lumaAt(VideoRows m, uint2 xy, float3 value) { return lumaCode(m, value); }
+    float3 linearAt(uint2 xy) { return composedAt(xy); }
 };
 #ifdef FUSED_SHADED
 // Shading waits for memory again and again, and its cost differs from pixel to pixel: a thread for each pixel of a square
 // does it, where a thread for each block of the output would shade the block's texels one after another. The group keeps
-// the picture's codes, all that an output reads of it, with the luma's above them, and then codes the blocks. Few threads
-// do that while the others wait, so it is left as little as can be.
+// the picture, and then codes the blocks.
 // px; fused_outputs.h's kShadedSquare. In squares of 8, which are four times as many groups with memory to share and a
 // barrier, a kernel that shades nothing took 1.03 ms of an L4 for a 4K picture, and so 0.67.
 static const uint SQUARE = 16u;
-groupshared uint groupCodes[SQUARE * SQUARE];
-struct Coded : IPicture {
+groupshared float3 groupPicture[SQUARE * SQUARE];
+struct ShadedPicture : IPicture {
     uint2 origin;
-    uint3 codeAt(uint2 xy) {
+    float3 linearAt(uint2 xy) {
         const uint2 at = xy - origin;
-        const uint c = groupCodes[SQUARE * at.y + at.x];
-        return uint3(c, c >> 8, c >> 16) & 0xffu;
-    }
-    uint lumaAt(VideoRows m, uint2 xy, float3 value) {
-        const uint2 at = xy - origin;
-        return groupCodes[SQUARE * at.y + at.x] >> 24;
+        return groupPicture[SQUARE * at.y + at.x];
     }
 };
-// The square of a group, counted from the chunk's first row; `at` is the thread's place in it, and `luma` the code of its
-// own texel, which past an odd edge is the edge's again.
-Coded codeSquare(uint2 group, uint2 at, VideoRows m, out uint luma) {
-    const uint2 origin = uint2(SQUARE * group.x, 2u * low(g.chunk) + SQUARE * group.y);
-    luma = 0u;
-    if ((SQUARE * group.y + at.y) / 2u < high(g.chunk) && origin.x + at.x < even().x) {
-        const uint3 c = finalCode(composedAt(min(origin + at, source() - 1u)));
-        luma = lumaCode(m, codeValue(c));
-        groupCodes[SQUARE * at.y + at.x] = c.x | c.y << 8 | c.z << 16 | luma << 24;
-    }
+// The square of a group, counted from the chunk's first row; `at` is the thread's place in it. No output reads past the
+// picture's own last column and row.
+ShadedPicture shadedSquare(uint2 group, uint2 at) {
+    const uint2 origin = uint2(SQUARE * group.x, 2u * low(g.chunk) + SQUARE * group.y), xy = origin + at;
+    if (all(xy < source()) && xy.y < 2u * (low(g.chunk) + high(g.chunk))) groupPicture[SQUARE * at.y + at.x] = composedAt(xy);
     GroupMemoryBarrierWithGroupSync();
-    const Coded picture = { origin };
+    const ShadedPicture picture = { origin };
     return picture;
 }
 #endif

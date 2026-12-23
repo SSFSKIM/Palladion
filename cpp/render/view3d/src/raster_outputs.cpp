@@ -38,7 +38,7 @@ std::vector<Count> counts(FusedOutput o, const void* frame, std::uint32_t width,
 void shade(FusedForm& f, FusedOutput o) {
   constexpr std::uint32_t kTables = tables(true);
   enum Pass : std::uint32_t { Addresses, Raster, Compose };
-  const auto kernel = o == FusedOutput::Planes ? shaders::shaded_planes() : shaders::shaded_bytes();
+  const auto kernel = planar(o) ? shaders::shaded_planes() : shaders::shaded_bytes();
   f.exec.modules = {shaders::addresses(), shaders::view_ids(), kernel};
   f.exec.pipelines = {id_step::addresses_pipeline(), id_step::pipeline(f.id + ".view")};
   for (auto& p : fused::pipelines(o, kernel, f.id, fused::Backdrop::Shaded)) f.exec.pipelines.push_back(std::move(p));
@@ -92,7 +92,7 @@ void take_colours(FusedForm& f, FusedOutput o) {
 }  // namespace
 
 std::string raster_output_id(FusedOutput o, gpu::DeviceClass c) {
-  const std::string kind = o == FusedOutput::Rgba8 ? "rgba8" : o == FusedOutput::Nv12 ? "nv12" : o == FusedOutput::Planes ? "planes" : "linear";
+  const std::string kind = std::string(loop::name(o)).substr(sizeof "loop.fused." - 1);
   return "view3d.raster." + kind + (c == gpu::DeviceClass::AppleTile ? ".metal" : "");
 }
 

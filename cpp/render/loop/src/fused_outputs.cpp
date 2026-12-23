@@ -74,8 +74,10 @@ std::uint64_t product_bytes(FusedOutput o, U width, U height) {
   switch (o) {
     case FusedOutput::Rgba8: return rgba8_bytes(width, height);
     case FusedOutput::Nv12: return nv12_bytes(width, height);
-    case FusedOutput::Linear: return linear_surface_bytes(width, height);
-    case FusedOutput::Planes: break;
+    case FusedOutput::Linear:
+    case FusedOutput::Linear10: return linear_surface_bytes(width, height, bits_of(o));
+    case FusedOutput::Planes:
+    case FusedOutput::Planes10: break;
   }
   return 0;  // textures
 }
@@ -100,22 +102,24 @@ Sizes sizes(FusedOutput o, const SizeContext& c) {
 namespace fused_pass {
 
 std::shared_ptr<const gpu::ShaderModule> raster_module(FusedOutput o) {
-  return o == FusedOutput::Planes ? shaders::raster_planes() : shaders::raster_bytes();
+  return planar(o) ? shaders::raster_planes() : shaders::raster_bytes();
 }
 
 std::vector<gpu::ComputePipelineDesc> pipelines(FusedOutput o, const std::shared_ptr<const gpu::ShaderModule>& module,
                                                 const std::string& id, Backdrop backdrop) {
   if (backdrop == Backdrop::Shaded) {
     if (o == FusedOutput::Rgba8) return {{module, "csFusedRgba8", id}};
-    if (o == FusedOutput::Planes) return {{module, "csShadedPlanes", id}};
-    std::vector<gpu::ComputePipelineDesc> out{{module, "csShadedBlocks", id}};
+    if (planar(o)) return {{module, bits_of(o) == 10 ? "csShadedPlanes10" : "csShadedPlanes", id}};
+    std::vector<gpu::ComputePipelineDesc> out{{module, bits_of(o) == 10 ? "csShadedBlocks10" : "csShadedBlocks", id}};
     if (o == FusedOutput::Nv12) out.push_back({module, "csFusedWords", id + ".words"});
     return out;
   }
   const char* entry = o == FusedOutput::Rgba8    ? "csFusedRgba8"
                       : o == FusedOutput::Planes ? "csFusedPlanes"
                       : o == FusedOutput::Linear ? "csFusedBlocks32"
-                                                 : "csFusedBlocks";
+                      : o == FusedOutput::Planes10 ? "csFusedPlanes10"
+                      : o == FusedOutput::Linear10 ? "csFusedBlocks10"
+                                                   : "csFusedBlocks";
   std::vector<gpu::ComputePipelineDesc> out{{module, entry, id}};
   if (o == FusedOutput::Rgba8 || o == FusedOutput::Nv12)
     out.push_back({module, o == FusedOutput::Rgba8 ? "csFusedRgba32" : "csFusedBlocks32", id + ".wide"});
@@ -130,7 +134,7 @@ PassTemplate pass(FusedOutput o, gpu::DeviceClass cls, std::vector<UseTemplate> 
   const auto write = [&](U component) {
     p.uses.push_back({SlotRef::output(Port::Main, component, link), gpu::Access::Write, gpu::kStageCompute});
   };
-  if (o == FusedOutput::Planes) write(0), write(1);
+  if (planar(o)) write(0), write(1);
   else write(SlotRef::kAll);
   p.cost = fused_output_cost(o, cls);
   p.cut = CutAxis{output_axis(kind_of(o)), 1, std::nullopt};
@@ -144,7 +148,7 @@ std::vector<Count> counts(FusedOutput o, U width, U height) {
   // straddles two rows composes the next row's first 2x2 (outputs.cpp counts the same). Padded rows end in a whole
   // block, whose last columns repeat the edge.
   const bool twice = o == FusedOutput::Nv12 && !whole_words(e.width);
-  const std::uint64_t pair = twice ? 4ull * e.width : 2ull * (o == FusedOutput::Linear ? groups(e.width, 4) * 4 : e.width);
+  const std::uint64_t pair = twice ? 4ull * e.width : 2ull * (linear(o) ? groups(e.width, 4) * 4 : e.width);
   return {{kPairsAxis, e.height / 2, 1}, {kComposedCount, pair * (e.height / 2), pair + (twice && e.height > 2 ? 4 : 0)}};
 }
 
@@ -174,8 +178,8 @@ void record(FusedOutput o, RecordContext& c, std::size_t first,
   const step::Inputs in = inputs(c, *e);
   const Extent x = even_extent(c.width, c.height);
   const U extent = abi::halves(c.width, c.height), chunk = abi::halves(begin, units);
-  const abi::FusedRows rows = abi::fused_rows();
-  if (o == FusedOutput::Planes) {
+  const abi::FusedRows rows = abi::fused_rows(bits_of(o));
+  if (planar(o)) {
     const U luma = U(c.uses.size()) - 2, chroma = luma + 1;  // the output's own uses, last
     check_bound_planes(c, luma, chroma);
     const abi::FusedPlanes p{in.tables, in.samples, rows, in.overlay, in.overlay_tiles, extent, chunk, in.flags,
@@ -183,18 +187,18 @@ void record(FusedOutput o, RecordContext& c, std::size_t first,
     const auto& group = shaded ? abi::kShadedPlanesGroup : abi::kFusedPlanesGroup;
     e->dispatch(c.pipelines[first], &p, sizeof p, groups(x.width / 2, group[0]), groups(units, group[1]));
   } else {
-    const U stride = o == FusedOutput::Linear ? surface_pitch(c.width) / 4 : x.width / 4;
+    const U stride = linear(o) ? surface_pitch(c.width, bits_of(o)) / 4 : x.width / 4;
     const abi::FusedBytes p{e->address(c.uses.back()[0]), in.tables, in.samples, in.overlay, rows, in.overlay_tiles, extent, chunk,
                             stride, in.flags, in.records, 0, in.ow, in.s, in.edge};
     const bool words = o == FusedOutput::Nv12 && !whole_words(x.width);
-    const bool wide = !shaded && (o == FusedOutput::Linear || (!words && c.device.deviceClass() == gpu::DeviceClass::VulkanCore));
+    const bool wide = !shaded && (linear(o) || (!words && c.device.deviceClass() == gpu::DeviceClass::VulkanCore));
     const auto& group = wide                      ? abi::kFusedWideGroup
                         : o == FusedOutput::Rgba8 ? abi::kFusedRgba8Group
                         : words                   ? abi::kFusedWordsGroup
                         : shaded                  ? abi::kShadedBlocksGroup
                                                   : abi::kFusedBlocksGroup;
     const std::uint64_t threads = o == FusedOutput::Rgba8 ? c.width : words ? nv12_threads(x.width) : groups(x.width, 4);
-    const U pipeline = o == FusedOutput::Linear ? 0 : wide ? kWide : words ? (shaded ? kWords - kWide : kWords) : 0;
+    const U pipeline = linear(o) ? 0 : wide ? kWide : words ? (shaded ? kWords - kWide : kWords) : 0;
     e->dispatch(c.pipelines[first + pipeline], &p, sizeof p, groups(threads, group[0]), groups(units, group[1]));
   }
   e->end();
@@ -202,9 +206,10 @@ void record(FusedOutput o, RecordContext& c, std::size_t first,
 
 }  // namespace fused_pass
 
-abi::FusedRows abi::fused_rows() {
-  const Rows all = video_rows_block();
-  if (all.cb[3] != 128.f || all.cr[3] != 128.f) throw std::logic_error("the one-pass outputs hold a chroma offset of 128");
+abi::FusedRows abi::fused_rows(std::uint32_t bits) {
+  const Rows all = video_rows_block(bits);
+  const float offset = bits == 10 ? 512.f : 128.f;
+  if (all.cb[3] != offset || all.cr[3] != offset) throw std::logic_error("the one-pass outputs hold another chroma offset");
   FusedRows r;
   std::ranges::copy(all.y, r.y);
   std::copy_n(all.cb, 3, r.cb);
@@ -218,18 +223,23 @@ const char* name(FusedOutput o) {
     case FusedOutput::Nv12: return "loop.fused.nv12";
     case FusedOutput::Planes: return "loop.fused.planes";
     case FusedOutput::Linear: return "loop.fused.linear";
+    case FusedOutput::Planes10: return "loop.fused.planes10";
+    case FusedOutput::Linear10: return "loop.fused.linear10";
   }
   return "?";
 }
 
 OutputKind kind_of(FusedOutput o) {
-  return o == FusedOutput::Rgba8 ? OutputKind::Rgba8 : o == FusedOutput::Nv12 ? OutputKind::Nv12 : OutputKind::Surface;
+  return o == FusedOutput::Rgba8  ? OutputKind::Rgba8
+         : o == FusedOutput::Nv12 ? OutputKind::Nv12
+         : bits_of(o) == 10       ? OutputKind::Surface10
+                                  : OutputKind::Surface;
 }
 
 // Provisional: the sum of the two passes it replaces, each a texel, so it is never below what either would be charged.
 Cost fused_output_cost(FusedOutput o, gpu::DeviceClass c) {
   // The linear plane is charged as engine.out.nv12, whose words it writes.
-  Cost cost = output_cost(o == FusedOutput::Linear ? OutputKind::Nv12 : kind_of(o), c);
+  Cost cost = output_cost(linear(o) ? OutputKind::Nv12 : kind_of(o), c);
   cost.counts = {{kComposedCount, Cost::Fs::fs(cost.counts.front().price.value() + step::price(c).value())}};
   return cost;
 }
@@ -239,10 +249,14 @@ FusedForm fused_output(FusedOutput o) {
   FusedForm f;
   f.id = name(o);
   f.chain = {{"engine.composite", "motion.composite", 0, 1},
-             {output_kind_id(kind), o == FusedOutput::Linear ? kLinearSurfaceImplementation : output_implementation(kind), 0, 0}};
+             {output_kind_id(kind),
+              o == FusedOutput::Linear     ? kLinearSurfaceImplementation
+              : o == FusedOutput::Linear10 ? kLinearSurface10Implementation
+                                           : output_implementation(kind),
+              0, 0}};
   f.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-  if (o == FusedOutput::Linear) f.classes = {gpu::DeviceClass::VulkanCore};
-  const auto module = o == FusedOutput::Planes ? shaders::fused_planes() : shaders::fused_bytes();
+  if (linear(o)) f.classes = {gpu::DeviceClass::VulkanCore};
+  const auto module = planar(o) ? shaders::fused_planes() : shaders::fused_bytes();
   f.exec.modules = {module};
   for (auto& p : fused_pass::pipelines(o, module, f.id)) f.exec.pipelines.push_back(std::move(p));
   f.exec.plan = [o](std::span<const NodeShape> nodes, const PlanContext& pc) { return plan(o, nodes.front(), pc); };

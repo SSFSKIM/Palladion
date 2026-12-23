@@ -10,6 +10,7 @@
 #include <thread>
 #include <utility>
 
+#include "loop_seam.h"
 #include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/outline.h"
@@ -23,11 +24,6 @@ using namespace std::chrono_literals;
 
 // An engine has nothing left to do once its jobs ended, so one that has not settled by then never will.
 constexpr auto kSettles = 60s;
-
-std::string setting(const char* name) {
-  const char* v = std::getenv(name);
-  return v ? v : "";
-}
 
 // The folder under the first request's cache root for the pipelines of the daemons to come, made here. Every build's are in
 // it, since most of one build's are the last one's too; past the bound all go, and the next daemon compiles once more.
@@ -159,6 +155,7 @@ Drawing& drawing_of(LoopGpu& g, const std::string& overlay) {
                    render::coverage2d::kGroup + "\" is N5's, which unset is too, and \"" + ipc::kTodaysOverlay + "\" today's");
   source::Parts parts;
   parts.overlay = overlay;
+  if (loop_parts_edit()) loop_parts_edit()(parts);
   Drawing d;
   d.registry = source::make_registry(g.device->deviceClass(), parts);
   d.plain = source::add_kernels(*d.registry, std::make_shared<const render::exprnodes::Package>());
@@ -217,6 +214,16 @@ Drawing::Pipelines pipelines_for(LoopGpu& g, Drawing& by, const std::shared_ptr<
 }
 
 }  // namespace
+
+std::string setting(const char* name) {
+  const char* v = std::getenv(name);
+  return v ? v : "";
+}
+
+LoopPartsEdit& loop_parts_edit() {
+  static LoopPartsEdit edit;
+  return edit;
+}
 
 Running::~Running() {
   if (last_) {

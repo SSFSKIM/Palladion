@@ -81,10 +81,10 @@ inline void register_overlay(Registry& r, bool tiled) {
   for (auto cls : i.classes) ASSERT_TRUE(r.prefer(i.kind, cls, {i.id}, &why)) << why;
 }
 
-/// The production registry of an engine, with engine.out.surface's two planes or its linear one, each written to
+/// The production registry of an engine, with the surface kinds' two planes or their linear one, each written to
 /// Readback memory. `raster`: with the forms under test. `tiled`: overlays store only their tiles with ink.
 /// `shutter_fits`, `under`: register_shutter's.
-inline std::shared_ptr<const RegistrySnapshot> registry(bool linear, bool raster = true, bool tiled = false,
+inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool raster = true, bool tiled = false,
                                                        U shutter_fits = 64, bool under = true) {
   Registry r;
   register_today_kinds(r);
@@ -104,14 +104,16 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool linear, bool raster
     EXPECT_TRUE(r.add_implementation(i, &why)) << why;
     for (auto cls : i.classes) EXPECT_TRUE(r.prefer(i.kind, cls, {i.id}, &why)) << why;
   };
-  const Implementation surface = linear ? loop::test::linear_check() : loop::test::planes_check();
+  const auto surface = [&](OutputKind k) { return one_plane ? loop::test::linear_check(k) : loop::test::planes_check(k); };
   add(loop::output_implementation_of(OutputKind::Rgba8));
   add(loop::output_implementation_of(OutputKind::Nv12));
-  add(surface);
-  for (FusedOutput o : {FusedOutput::Rgba8, FusedOutput::Nv12, linear ? FusedOutput::Linear : FusedOutput::Planes}) {
+  add(surface(OutputKind::Surface));
+  add(surface(OutputKind::Surface10));
+  for (FusedOutput o : loop::kFusedOutputs) {
+    if (one_plane ? planar(o) : linear(o)) continue;
     const auto form = [&](FusedForm f, U link, U passes) {  // before the capture
-      if (kind_of(o) == OutputKind::Surface) f.chain.back().group = surface.id;
-      if (o == FusedOutput::Planes) f.exec = loop::test::captured(std::move(f.exec), f.id, link, passes);
+      if (planar(o) || linear(o)) f.chain.back().group = surface(kind_of(o)).id;
+      if (planar(o)) f.exec = loop::test::captured(std::move(f.exec), f.id, bits_of(o), link, passes);
       EXPECT_TRUE(r.add_fused(std::move(f), &why)) << why;
     };
     FusedForm two = loop::fused_output(o);

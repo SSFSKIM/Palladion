@@ -11,7 +11,9 @@
 #include <map>
 #include <random>
 #include <memory>
+#include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -37,8 +39,10 @@
 #include "encode_seam.h"
 #include "frame_files.h"
 #include "png.h"
+#include "publish_order.h"
 #include "render_job.h"
 #include "hang_report.h"
+#include "opened_packages.h"
 #include "picture_path.h"
 
 namespace palladion::daemon::jobs {
@@ -245,6 +249,10 @@ void write(const fs::path& path, std::span<const std::uint8_t> bytes) {
   if (!ir::write_file_atomic(path, bytes, error)) throw JobError("writing " + path.string() + ": " + error);
 }
 
+void write_in_order(const JobRequest& q, const fs::path& path, std::span<const std::uint8_t> bytes) {
+  publish_in_order(q.arrival, path, [&] { write(path, bytes); });
+}
+
 EncodeSinkWrapper& encode_sink_wrapper() {
   static EncodeSinkWrapper w;
   return w;
@@ -362,9 +370,9 @@ media::VideoFormat video_format(std::array<std::int64_t, 2> rate, const schema::
   return format;
 }
 
-// The way out when an encode finds the device holding an open encoder it cannot end. The queue
-// is serial, so every later job on this device would be refused, and the daemon is crash-only:
-// it ends, and its client starts a fresh one. `last_words` runs first (a temporary to remove), since no
+// The way out when an encode finds the device holding an open encoder it cannot end. Every later
+// job on this device would be refused, and the daemon is crash-only: it ends, with the jobs beside
+// this one, and their clients start a fresh one. `last_words` runs first (a temporary to remove), since no
 // unwinding will, and nothing here touches the device, which may never answer.
 // _Exit, not abort: SIGABRT would have the system write a crash report or a core before the
 // socket closes, delaying the client's recovery (the server's own abrupt exit does the same).
@@ -410,7 +418,7 @@ void SinkFeed::feed(media::FrameSink& sink, const dl::FrameResult& f, const char
     target = upload_;
   }
   rhi::CommandEncoder* enc = g_.device->beginCommands();
-  // Null only while another encoder is open on the device: the job queue is serial, so one
+  // Null only while another encoder is open on the device: jobs of its lane run one at a time, so one
   // was left open (a submit that threw before ending it, say).
   if (!enc)
     end_daemon_on_open_encoder(last_words_, "the device refused an encode's command encoder (one was left open)",
@@ -444,9 +452,11 @@ namespace {
 
 using detail::write;  // beside the one for text below
 
-void write(const fs::path& path, const std::string& text) {
-  write(path, std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(text.data()), text.size()));
+std::span<const std::uint8_t> bytes_of(const std::string& text) {
+  return {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()};
 }
+
+void write(const fs::path& path, const std::string& text) { write(path, bytes_of(text)); }
 
 std::string json_escape(std::string_view s) {
   std::string o = "\"";
@@ -542,7 +552,7 @@ JobReply build_job(const JobRequest& q) {
   const W::BuildRequest& r = request<W::BuildRequest>(q);
   if (q.resources.size() != 1) throw JobError("build takes the wire container as its one resource");
   const fs::path out = resolve(q, r.package(), "package");
-  const std::uint64_t calls = typeset_calls();
+  const std::uint64_t calls = typeset_calls_on_this_thread();
   ir::Diagnostics d;
   BuildOptions o;
   o.threads = r.threads();
@@ -564,25 +574,22 @@ JobReply build_job(const JobRequest& q) {
     b.add_stages(st);
     b.add_outcome(oc);
     b.add_job_seconds(seconds_since(job_start));
-    b.add_typeset_calls(typeset_calls() - calls);
+    b.add_typeset_calls(typeset_calls_on_this_thread() - calls);
     return reply_of(fbb, b.Finish());
   }
+  const auto opened = detail::opened_packages().built(std::move(built->file));
   const auto write_start = std::chrono::steady_clock::now();
-  write(out, built->file);
+  write_in_order(q, out, opened->container().file);
   const double write_seconds = seconds_since(write_start);
   std::int64_t frames = 0, num = 0, den = 1;
-  {
-    ir::Diagnostics dd;
-    std::optional<ir::Container> c = ir::parse_container(built->file, ir::Verify::Structure, dd);
-    if (c && c->package()->frame_rate()) {
-      num = c->package()->frame_rate()->num();
-      den = c->package()->frame_rate()->den();
-    }
-    if (const auto* b = c ? c->package()->baked() : nullptr; b && b->solved() && c->package()->composition() &&
-                                                              c->package()->composition()->timing()) {
-      const std::uint32_t root = c->package()->composition()->timing()->root();
-      if (root < b->solved()->size()) frames = b->solved()->Get(root)->end();
-    }
+  const schema::ScenePackage& package = *opened->container().package();
+  if (package.frame_rate()) {
+    num = package.frame_rate()->num();
+    den = package.frame_rate()->den();
+  }
+  if (const auto* b = package.baked(); b && b->solved() && package.composition() && package.composition()->timing()) {
+    const std::uint32_t root = package.composition()->timing()->root();
+    if (root < b->solved()->size()) frames = b->solved()->Get(root)->end();
   }
   const auto oc = outcome(fbb, true, d);
   const auto path = fbb.CreateString(out.string());
@@ -600,7 +607,7 @@ JobReply build_job(const JobRequest& q) {
   b.add_frames(frames);
   b.add_rate_num(num);
   b.add_rate_den(den);
-  b.add_typeset_calls(typeset_calls() - calls);
+  b.add_typeset_calls(typeset_calls_on_this_thread() - calls);
   return reply_of(fbb, b.Finish());
 }
 
@@ -609,7 +616,7 @@ JobReply build_job(const JobRequest& q) {
 JobReply render_job(const JobRequest& q) {
   const auto job_start = std::chrono::steady_clock::now();
   const W::RenderRequest& r = request<W::RenderRequest>(q);
-  const std::uint64_t calls = typeset_calls();
+  const std::uint64_t calls = typeset_calls_on_this_thread();
   ir::Diagnostics d;
   flatbuffers::FlatBufferBuilder fbb;
   std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r, d);
@@ -706,7 +713,7 @@ JobReply render_job(const JobRequest& q) {
   b.add_render_epoch(ep);
   b.add_preset_key(pk);
   b.add_device(dev);
-  b.add_typeset_calls(typeset_calls() - calls);
+  b.add_typeset_calls(typeset_calls_on_this_thread() - calls);
   b.add_backend_errors(path->errors());
   b.add_cached(stats.cached);
   b.add_cache_stored(stats.stored);
@@ -791,7 +798,7 @@ struct SheetGrid {
 JobReply sheet_job(const JobRequest& q) {
   const auto job_start = std::chrono::steady_clock::now();
   const W::SheetRequest& r = request<W::SheetRequest>(q);
-  const std::uint64_t calls = typeset_calls();
+  const std::uint64_t calls = typeset_calls_on_this_thread();
   ir::Diagnostics d;
   flatbuffers::FlatBufferBuilder fbb;
   const auto* parts = r.parts() && r.parts()->size() ? r.parts() : nullptr;
@@ -910,7 +917,7 @@ JobReply sheet_job(const JobRequest& q) {
   b.add_job_seconds(seconds_since(job_start));
   b.add_out(o);
   b.add_frames(fv);
-  b.add_typeset_calls(typeset_calls() - calls);
+  b.add_typeset_calls(typeset_calls_on_this_thread() - calls);
   b.add_backend_errors(errors + path->errors());
   b.add_rendered(rendered);
   b.add_cached(cached);
@@ -931,7 +938,7 @@ fs::path temporary_beside(const fs::path& out) {
 JobReply encode_job(const JobRequest& q) {
   const auto job_start = std::chrono::steady_clock::now();
   const W::EncodeRequest& r = request<W::EncodeRequest>(q);
-  const std::uint64_t calls = typeset_calls();
+  const std::uint64_t calls = typeset_calls_on_this_thread();
   ir::Diagnostics d;
   flatbuffers::FlatBufferBuilder fbb;
   std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r, d);
@@ -1091,7 +1098,7 @@ JobReply encode_job(const JobRequest& q) {
   b.add_render_epoch(ep);
   b.add_preset_key(pk);
   b.add_device(dev);
-  b.add_typeset_calls(typeset_calls() - calls);
+  b.add_typeset_calls(typeset_calls_on_this_thread() - calls);
   b.add_backend_errors(backend_errors(g) - errors);
   return reply_of(fbb, b.Finish());
 }
@@ -1102,7 +1109,7 @@ JobReply frame_job(const JobRequest& q) {
   const auto job_start = std::chrono::steady_clock::now();
   Laps laps;
   const W::FrameRequest& r = request<W::FrameRequest>(q);
-  const std::uint64_t calls = typeset_calls();
+  const std::uint64_t calls = typeset_calls_on_this_thread();
   ir::Diagnostics d;
   flatbuffers::FlatBufferBuilder fbb;
   std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r, d);
@@ -1169,7 +1176,7 @@ JobReply frame_job(const JobRequest& q) {
   b.add_tier1(tier1);
   b.add_width(maker.width);
   b.add_height(maker.height);
-  b.add_typeset_calls(typeset_calls() - calls);
+  b.add_typeset_calls(typeset_calls_on_this_thread() - calls);
   b.add_backend_errors(path->errors());
   JobReply reply = reply_of(fbb, b.Finish());
   reply.after = std::move(later);
@@ -1269,7 +1276,7 @@ JobReply storyboard_job(const JobRequest& q) {
     require_frames(*pkg, "storyboard");
     out = resolve(q, r.out(), "storyboard");
     board = lint::storyboard(pkg->container(), pkg->evaluator());
-    write(out, std::span(reinterpret_cast<const std::uint8_t*>(board.markdown.data()), board.markdown.size()));
+    write_in_order(q, out, bytes_of(board.markdown));
   }
   const auto oc = outcome(fbb, pkg != nullptr, d);
   const auto o = fbb.CreateString(out.string());
@@ -1300,7 +1307,7 @@ JobReply dump_job(const JobRequest& q) {
   const fs::path out = resolve(q, r.out(), "dump");
   const std::vector<std::int64_t> frames =
       r.frames() && r.frames()->size() ? frames_of(r.frames(), *pkg) : spread(pkg->frame_count(), 12);
-  write(out, lint::layout_dump(pkg->container(), pkg->evaluator(), frames));
+  write_in_order(q, out, bytes_of(lint::layout_dump(pkg->container(), pkg->evaluator(), frames)));
   const auto oc = outcome(fbb, true, d);
   const auto o = fbb.CreateString(out.string());
   const auto fv = fbb.CreateVector(frames);
@@ -1316,7 +1323,7 @@ JobReply dump_job(const JobRequest& q) {
 
 JobReply pick_job(const JobRequest& q) {
   const W::PickRequest& r = request<W::PickRequest>(q);
-  const std::uint64_t calls = typeset_calls();
+  const std::uint64_t calls = typeset_calls_on_this_thread();
   ir::Diagnostics d;
   flatbuffers::FlatBufferBuilder fbb;
   std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r, d);
@@ -1410,7 +1417,7 @@ JobReply pick_job(const JobRequest& q) {
   b.add_width(width);
   b.add_height(height);
   b.add_picked(v);
-  b.add_typeset_calls(typeset_calls() - calls);
+  b.add_typeset_calls(typeset_calls_on_this_thread() - calls);
   b.add_backend_errors(backend_errors(g) - errors);
   return reply_of(fbb, b.Finish());
 }
@@ -1467,17 +1474,19 @@ void register_k9_jobs(JobRegistry& registry) { register_jobs(registry); }
 
 }  // namespace
 
+// Lane::Processor is said of what opens no device; the rest is Lane::Device. `keys` and `chunk_plan` draw
+// nothing, but a render epoch holds what the device says of itself.
 void register_jobs(JobRegistry& registry) {
-  registry.add_flatbuffer<W::BuildRequest>("build", Replay::Yes, build_job);
+  registry.add_flatbuffer<W::BuildRequest>("build", Replay::Yes, build_job, Lane::Processor);
   registry.add_flatbuffer<W::RenderRequest>("render", Replay::Yes, render_job);
   registry.add_flatbuffer<W::SheetRequest>("sheet", Replay::Yes, sheet_job);
   registry.add_flatbuffer<W::KeysRequest>("keys", Replay::Yes, keys_job);
-  registry.add_flatbuffer<W::LintRequest>("lint", Replay::Yes, lint_job);
+  registry.add_flatbuffer<W::LintRequest>("lint", Replay::Yes, lint_job, Lane::Processor);
   // No: a dump writes each node's provenance (file, line), which the package hash leaves out,
   // so the request's hash does not fix the bytes it writes (Y8's condition for Replay::Yes).
-  registry.add_flatbuffer<W::DumpRequest>("dump", Replay::No, dump_job);
-  registry.add_flatbuffer<W::StoryboardRequest>("storyboard", Replay::No, storyboard_job);  // as a dump
-  registry.add_flatbuffer<W::BlobsRequest>("blobs", Replay::Yes, blobs_job);
+  registry.add_flatbuffer<W::DumpRequest>("dump", Replay::No, dump_job, Lane::Processor);
+  registry.add_flatbuffer<W::StoryboardRequest>("storyboard", Replay::No, storyboard_job, Lane::Processor);  // as a dump
+  registry.add_flatbuffer<W::BlobsRequest>("blobs", Replay::Yes, blobs_job, Lane::Processor);
   registry.add_flatbuffer<W::PickRequest>("pick", Replay::Yes, pick_job);
   // No: a hardware encoder's bytes are not fixed by the request.
   registry.add_flatbuffer<W::EncodeRequest>("encode", Replay::No, encode_job);
