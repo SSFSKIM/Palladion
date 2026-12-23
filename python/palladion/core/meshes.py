@@ -36,7 +36,7 @@ def numbers(values, what: str, each: int, of: str) -> np.ndarray:
         raise TypeError(f"{what}: a numeric array (the package stores numbers, never objects)")
     if a.size % each or (a.ndim > 1 and a.shape[-1] != each):
         refuse(f"Surface({what}=...) has the shape {a.shape}: give {of}")
-    a = np.array(a, np.float64, order="C").reshape(-1, each)
+    a = a.astype(np.float64, order="C").reshape(-1, each)  # np.array would leave a Mac's longdouble
     finite = np.isfinite(a)
     if not finite.all():
         bad = np.flatnonzero(~finite.all(1))
@@ -57,7 +57,7 @@ def triangles(indices, vertices: int) -> np.ndarray:
     if a.min() < 0 or a.max() >= vertices:
         i, k = np.argwhere((a < 0) | (a >= vertices))[0].tolist()
         refuse(f"Surface(indices=...)[{i}] names vertex {a[i, k]}, and there are {vertices} positions (0 to {vertices - 1})")
-    return np.array(a, np.uint32, order="C")
+    return a.astype(np.uint32, order="C")
 
 
 def _unit(v: np.ndarray) -> np.ndarray:

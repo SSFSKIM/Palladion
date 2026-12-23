@@ -120,11 +120,11 @@ def test_the_compiled_normals_are_the_sdks_own_bits():
             unit_normals(*bad)
 
 
-def test_a_mesh_from_a_file_may_state_the_order_of_its_bytes():
+def test_a_mesh_may_state_its_numbers_type_in_any_way():
     v, f = ball(8)
     want = [a.tobytes() for a in Surface(positions=v, indices=f, normals=v).mesh]
-    for order in "<>=":  # a reader's arrays: FlatBuffers' and many files' say "<"
-        reals, whole = np.dtype(np.float64).newbyteorder(order), np.dtype(np.uint32).newbyteorder(order)
+    types = [(np.dtype(np.float64).newbyteorder(o), np.dtype(np.uint32).newbyteorder(o)) for o in "<>="]
+    for reals, whole in (*types, (np.longdouble, np.longlong)):  # "<": FlatBuffers' and many files'
         for shape in (lambda a: a, np.asfortranarray, lambda a: np.repeat(a, 2, 0)[::2]):
             mesh = Surface(positions=shape(v.astype(reals)), indices=shape(f.astype(whole)), normals=shape(v.astype(reals))).mesh
             assert [a.tobytes() for a in mesh] == want
