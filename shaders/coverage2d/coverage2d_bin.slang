@@ -279,13 +279,15 @@ struct Bin {
         if (mode == kModeCount) {
           InterlockedAdd(gWork[pt_word(r, c, 0u)], 1u);
         } else {
+          // None of the three waits for another.
+          const uint pw = pt_word(r, c, 0u), most = gWork[pw], first = gWork[pw+3u];
           uint slot;
-          InterlockedAdd(gWork[pt_word(r, c, 1u)], 1u, slot);
-          if (slot >= gWork[pt_word(r,c,0u)]) {
+          InterlockedAdd(gWork[pw+1u], 1u, slot);
+          if (slot >= most) {
             fail(5);
             continue;
           }
-          slot += gWork[pt_word(r, c, 3u)];
+          slot += first;
           cursor = max(cursor,slot+1u);
           if (slot < cap) {
             uint sb = segs + G2_SEG_WORDS*slot;
