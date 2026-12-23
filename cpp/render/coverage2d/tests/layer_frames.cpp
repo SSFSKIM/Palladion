@@ -1,0 +1,154 @@
+// Whole frames of a picture cut into layers that are kept (engine.layer2d) and read (engine.overlay2d), as a render has
+// them: each layer slides at its own rate, or all are zoomed into or turn. For every frame shown: the words that differ
+// from the CPU's, and from the same frame drawn alone with nothing kept; the parts it reads and had to make; the GPU's time for making and
+// for reading; and what the host does before anything is recorded.
+//
+//   pld-n5-layer-frames LAPS HEIGHT pan|zoom|turn FRAME,... LAYER.wire...
+//
+// LAPS 0: the pixels alone, no times. Times mean something on a machine of its own with its clocks held and without
+// validation (tools/measure --hold-clocks, PALLADION_GPU_NO_VALIDATION=1).
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <map>
+#include <sstream>
+
+#include "kept_scenes.h"
+#include "layer_wires.h"
+#include "node_fixture.h"
+#include "palladion/gpu/testkit.h"
+#include "palladion/render/coverage2d/layer.h"
+
+using namespace palladion;
+using namespace render::coverage2d;
+
+namespace {
+double now_us() { return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+uint64_t differ(const test::Pixels& a, const test::Pixels& b) {
+  if (a.y5.size() != b.y5.size() || a.records.size() != b.records.size()) throw std::runtime_error("frames of two sizes");
+  uint64_t n = 0;
+  for (size_t i = 0; i < a.y5.size(); ++i) n += a.y5[i] != b.y5[i];
+  for (size_t i = 0; i < a.records.size(); ++i) n += a.records[i] != b.records[i];
+  return n;
+}
+}  // namespace
+
+int main(int argc, char** argv) try {
+  if (argc < 6) throw std::invalid_argument("usage: LAPS HEIGHT pan|zoom|turn FRAME,... LAYER.wire...");
+  const int laps = std::stoi(argv[1]), H = std::stoi(argv[2]);
+  const std::string way = argv[3];
+  std::vector<int> frames;
+  for (std::istringstream in(argv[4]); in;)
+    if (std::string f; std::getline(in, f, ',')) frames.push_back(std::stoi(f));
+  std::vector<testing::Layer> layers;
+  std::vector<std::shared_ptr<const scene::PictureContent>> contents;
+  for (int a = 5; a < argc; ++a) {
+    layers.push_back(testing::read_layer(argv[a]));
+    contents.push_back(scene::make_picture_content(layers.back().draws, layers.back().groups));
+  }
+  const int W = layers[0].wire.width(H);
+  const auto size = layers[0].wire.frame->view->frame_size;
+  const CpuResources resources = [&](const ir::Hash& h) {
+    for (const auto& l : layers)
+      if (const auto r = l.wire.scene->evaluator().resource(h)) return r.value();
+    throw std::runtime_error("a resource that no layer has");
+  };
+  // As the trial's (layers_trial.cpp): the nearer the faster, the last 0.12 of the width a second.
+  const auto describe = [&](int f) {
+    std::vector<scene::Draw2> draws;
+    for (size_t k = 0; k < layers.size(); ++k) {
+      const double t = double(f) / 60, n = double(layers.size()), rate = -.12 * std::pow(.1, 1 - double(k + 1) / n);
+      scene::Affine2d m{1, 0, 0, 1, 0, 0};
+      if (way == "pan") m[4] = rate * t * size[0];
+      else if (way == "zoom") m[0] = m[3] = std::pow(1.6, double(f) / 119);
+      else {
+        const double a = 20 * std::numbers::pi / 180 * std::sin(2 * std::numbers::pi * (t + double(k) / n)), r = .25 * size[1];
+        m = {std::cos(a), std::sin(a), -std::sin(a), std::cos(a), -std::sin(a) * r, -(1 - std::cos(a)) * r};
+      }
+      draws.push_back(testing::KeptScenes::layer(contents[k], m, 1, uint32_t(k + 1)));
+    }
+    scene::DescriptionBuilder db;
+    db.view(*layers[0].wire.frame->view);
+    db.overlay_step(std::move(draws), std::nullopt, std::nullopt, {});
+    return db.finish();
+  };
+
+  std::string why;
+  const auto device = gpu::testkit::open(gpu::testkit::options(), &why);
+  if (!device) throw std::runtime_error("no device: " + why);
+  Options o;
+  o.members = Options::Members::Both, o.front_from = 0;
+  const auto reg = test::registry(o, kGroup);
+  const auto pipelines = graph::Pipelines::warm(*reg, *device, nullptr, &why);
+  if (!pipelines) throw std::runtime_error(why);
+
+  const test::Tuning tuning = laps ? test::Tuning{{"timed", 1}} : test::Tuning{};
+  // What a render keeps from frame to frame: the products, the layers' facts, and what is learned of their room.
+  graph::LocalResolver products(*device, device->derivedBudget());
+  products.policy = [](const graph::ProductRequest&) { return graph::Answer::Keep; };
+  const auto store = std::make_shared<LayerStore>();
+  std::map<graph::CapacityId, uint64_t> demands;
+  const auto frame_of = [&](int f, const std::shared_ptr<LayerStore>& kept) {
+    auto out = std::make_unique<test::NodeFrame>(*device, reg, describe(f), resources, test::Size{uint32_t(W), uint32_t(H)}, 1, tuning, nullptr, pipelines,
+                                                 false, LightSteps::Cpu, nullptr, kept);
+    if (!out->error.empty()) throw std::runtime_error(out->error);
+    return out;
+  };
+  const auto draw = [&](test::NodeFrame& f, size_t& made, double* times) {
+    std::string error;
+    const auto in = graph::instantiate(f.ic);
+    if (!in.instance) throw std::runtime_error(in.error);
+    made = 0;
+    for (const auto& name : in.instance->units.at(0).labels.passes) made += name.starts_with(kLayerKind) && name.find(kLayerPack) != std::string::npos;
+    test::Pixels p = test::run(f, *in.instance, error);
+    if (p.layer_words) {
+      test::room_for_layers(f, p.layer_words), error.clear();
+      p = test::run(f, error);
+      demands = f.ic.demands;
+    }
+    if (!error.empty()) throw std::runtime_error(error);
+    if (times)
+      for (const auto& [label, ns] : p.times)
+        if (label.find("capture") == std::string::npos) times[label.starts_with(kLayerKind) ? 0 : 1] += double(ns) / 1000;
+    return p;
+  };
+  for (const int f : frames) {
+    const uint64_t laid = store->laid_out();
+    double start = now_us();
+    auto at = frame_of(f, store);
+    const double host_first = now_us() - start;
+    at->ic.resolver = &products, at->ic.demands = demands;
+    size_t made = 0, again = 0, alone_made = 0;
+    double first[2]{}, times[2]{1e30, 1e30};
+    const auto pixels = draw(*at, made, first);
+    const uint64_t laid_here = store->laid_out() - laid;
+    double host = 1e30;
+    for (int lap = 0; lap < std::max(laps, 1); ++lap) {
+      start = now_us();
+      auto next = frame_of(f, store);
+      next->ic.resolver = &products, next->ic.demands = demands;
+      const auto in = graph::instantiate(next->ic);
+      host = std::min(host, now_us() - start);
+      double t[2]{};
+      const auto p = draw(*next, again, t);
+      if (const auto n = differ(p, pixels)) std::printf("{\"frame\": %d, \"lap\": %d, \"differs_from_first\": %llu}\n", f, lap, (unsigned long long)n);
+      for (int k = 0; k < 2; ++k) times[k] = std::min(times[k], t[k]);
+    }
+    std::printf("{\"way\": \"%s\", \"height\": %d, \"frame\": %d, \"parts\": %zu, \"made\": %zu, \"laid_out\": %llu, \"made_again\": %zu", way.c_str(), H, f,
+                at->parts, made, (unsigned long long)laid_here, again);
+    if (laps)
+      std::printf(", \"make_us\": %.0f, \"read_us\": %.0f, \"host_first_us\": %.0f, \"host_us\": %.0f", first[0], times[1], host_first, host);
+    else {
+      const auto lone = frame_of(f, std::make_shared<LayerStore>());
+      const auto by_itself = draw(*lone, alone_made, nullptr);
+      std::printf(", \"differs_alone\": %llu, \"made_alone\": %zu", (unsigned long long)differ(by_itself, pixels), alone_made);
+      std::printf(", \"differs_cpu\": %llu", (unsigned long long)differ(test::finished(*at), pixels));
+    }
+    std::printf("}\n");
+    std::fflush(stdout);
+  }
+} catch (const std::exception& e) {
+  std::fprintf(stderr, "%s\n", e.what());
+  return 1;
+}
