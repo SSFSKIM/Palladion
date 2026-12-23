@@ -141,7 +141,11 @@ class LoopChunks final : public ChunkPath {
         // It may be the daemon's own that holds the memory: its other renderer, or what earlier requests left in the engine.
         bool freed = false;
         if (!again) freed = drop_present_renderers(), freed |= by_.let_go();
-        if (!freed) throw LoopRefusal(by_.in_job(e), e.package, e.of_bits);
+        if (!freed) {
+          LoopRefusal said(by_.in_job(e), e.package, e.of_bits);
+          said.of_mixed = e.of_mixed;
+          throw said;
+        }
         std::fprintf(stderr, "palladiond: the frame loop tries again without what earlier jobs left: %s\n", e.what());
         if (out.frames) {  // as if it made room: the next request asks for the rest
           g_.last_video = std::chrono::steady_clock::now().time_since_epoch();
@@ -245,7 +249,9 @@ class LoopChunks final : public ChunkPath {
       } catch (const LoopRefusal& e) {
         const std::optional<std::uint32_t> at = run.engine.failedAt(id);
         const std::size_t shot = at ? source->shot_at(*at) : 0;
-        throw LoopRefusal(e.what(), shot < packages.size() ? packages[shot] : 0, e.of_bits);  // a colour alone is of none
+        LoopRefusal said(e.what(), shot < packages.size() ? packages[shot] : 0, e.of_bits);  // a colour alone is of none
+        said.of_mixed = at && source->in_passage(*at);
+        throw said;
       }
     }
   };

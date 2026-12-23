@@ -315,7 +315,7 @@ JobReply chunk_encode_job(const JobRequest& q) {
                        std::ranges::any_of(chunks, [](const Chunk& c) { return !c.mixed.empty(); })};
   const Drawn drawn = path_of(asked, r.renderer(), r.cache_write(), false);
   // The loop, a plan's choice, refuses: the client asks for the present renderer's plan.
-  const auto refused = [&](const std::string& why, std::uint32_t package, bool bits = false) {
+  const auto refused = [&](const std::string& why, std::uint32_t package, bool bits = false, bool mixed = false) {
     std::vector<flatbuffers::Offset<W::ChunkDone>> done;
     std::uint64_t frames = 0, rendered = 0;
     for (const Chunk& c : chunks)
@@ -336,6 +336,7 @@ JobReply chunk_encode_job(const JobRequest& q) {
     b.add_refused(text);
     b.add_refused_bits(bits);
     b.add_refused_package(package);
+    b.add_refused_mixed(mixed);
     b.add_job_seconds(seconds_since(start));
     return reply_of(fbb, b.Finish());
   };
@@ -433,7 +434,7 @@ JobReply chunk_encode_job(const JobRequest& q) {
       if (!drawn.may_refuse) throw;
       tell_refusal(e.what());
       keep_sources();
-      return refused(e.what(), e.package);
+      return refused(e.what(), e.package, false, e.of_mixed);
     }
     keep_sources();
   }

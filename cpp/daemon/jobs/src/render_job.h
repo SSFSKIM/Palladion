@@ -55,6 +55,7 @@ struct LoopRefusal : JobError {
   LoopRefusal(const std::string&, bool) = delete;  // it would be taken for the package
   std::uint32_t package;  // of the request's packages, the one whose frames it is about; the first where it is about none
   bool of_bits;           // no encoder for a stream of 10 bits, by either renderer: one of 8 may do
+  bool of_mixed = false;  // it is about a frame made of two pictures, which nobody else draws
 };
 
 /// The other way round, where nobody named a renderer: the package is the loop's (frame_keys.h's loop_only). Thrown before

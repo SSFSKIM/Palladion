@@ -269,10 +269,11 @@ Asked encode(Client& client, const std::vector<Shoot*>& shoots) {
   if (r->store_error() && r->store_error()->size() && !std::exchange(told, true))
     std::fprintf(stderr, "palladion: a chunk was not kept for the next run: %s\n", r->store_error()->c_str());
   if (out.refused.empty()) return out;
-  // Every part of the refused package that still misses a chunk, or the first that does.
+  // Every part of the refused package that still misses a chunk, or the first that does; of a passage's frame the passage.
   const std::string package = r->refused_package() < packages.size() ? packages[r->refused_package()].hash : "";
   for (Shoot* s : shoots)
-    if (!s->todo.empty() && std::ranges::count(s->o.packages, package, &PictureOptions::Package::hash)) out.who.push_back(s);
+    if (!s->todo.empty() && std::ranges::count(s->o.packages, package, &PictureOptions::Package::hash) &&
+        (!r->refused_mixed() || !s->o.mixed.empty())) out.who.push_back(s);
   for (Shoot* s : shoots)
     if (out.who.empty() && !s->todo.empty()) out.who.push_back(s);
   return out;
