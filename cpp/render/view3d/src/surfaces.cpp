@@ -169,7 +169,8 @@ void register_surfaces(Registry& r) {
   x.record = record;
   x.judge = judge;
   std::string error;
-  if (!r.add_implementation(std::move(i), &error)) throw std::logic_error("register_surfaces: " + error);
+  if (!r.add_implementation(std::move(i), &error) || !r.prefer(kSurfaces, gpu::DeviceClass::VulkanCore, {"surfaces.ids"}, &error))
+    throw std::logic_error("register_surfaces: " + error);
 }
 
 }  // namespace palladion::render::view3d

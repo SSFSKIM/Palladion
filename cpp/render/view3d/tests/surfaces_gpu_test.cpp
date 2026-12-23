@@ -102,6 +102,7 @@ void register_reader(Registry& r) {
     e->end();
   };
   ASSERT_TRUE(r.add_implementation(std::move(i), &why)) << why;
+  ASSERT_TRUE(r.prefer(kRead, gpu::DeviceClass::VulkanCore, {"read"}, &why)) << why;
 }
 
 struct Reader {
