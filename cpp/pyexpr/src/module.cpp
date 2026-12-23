@@ -111,6 +111,7 @@ struct State {
   std::uint64_t walks = 0;
   PyTypeObject* node_type = nullptr;
   PyObject* no_args = nullptr;
+  PyObject* zero = nullptr;  // 0.0
   // What setup() gives.
   PyTypeObject* expr_class = nullptr;
   PyObject *slow_lift = nullptr, *slow_operator = nullptr;
@@ -384,7 +385,7 @@ PyObject* simplified(State& s, int code, PyObject* x, PyObject* y) {
   const bool number_x = PyFloat_CheckExact(x), number_y = PyFloat_CheckExact(y);
   const double a = number_x ? PyFloat_AS_DOUBLE(x) : 2.0, b = number_y ? PyFloat_AS_DOUBLE(y) : 2.0;
   if (code == s.op.Mul) {
-    if (a == 0 || b == 0) return PyFloat_FromDouble(0.0);
+    if (a == 0 || b == 0) return Py_NewRef(s.zero);
     if (a == 1) return Py_NewRef(y);
     if (b == 1) return Py_NewRef(x);
   } else {
@@ -394,10 +395,16 @@ PyObject* simplified(State& s, int code, PyObject* x, PyObject* y) {
   return binary(s, code, s.type_of.F64, x, y);
 }
 
-double of_numbers(const State& s, int code, double a, double b, bool folding) {
-  if (folding && code == s.op.Mul) return a == 0 || (b == 0 && a != 1) ? 0.0 : a * b;  // 1 * -0.0 is -0.0
-  if (folding && (a == 0 || b == 0)) return a == 0 ? b : a;  // -0.0 stays
-  return code == s.op.Mul ? a * b : code == s.op.Add ? a + b : a - b;
+/// The same of two floats: with `folding`, an operand itself too, and the one 0, where a 0 or a 1 makes it so.
+PyObject* of_numbers(const State& s, int code, PyObject* x, PyObject* y, bool folding) {
+  const double a = PyFloat_AS_DOUBLE(x), b = PyFloat_AS_DOUBLE(y);
+  if (folding && code == s.op.Mul) {
+    if (a == 0 || a == 1) return Py_NewRef(a == 0 ? s.zero : y);  // 1 * -0.0 is -0.0
+    if (b == 0 || b == 1) return Py_NewRef(b == 0 ? s.zero : x);
+  } else if (folding && (a == 0 || b == 0)) {
+    return Py_NewRef(a == 0 ? y : x);  // -0.0 stays
+  }
+  return PyFloat_FromDouble(code == s.op.Mul ? a * b : code == s.op.Add ? a + b : a - b);
 }
 
 /// pairwise(op, xs, ys, other, folding)
@@ -420,7 +427,7 @@ PyObject* py_pairwise(PyObject* m, PyObject* const* a, Py_ssize_t n) {
       PyObject *x = Py_NewRef(PyList_GET_ITEM(a[1], i)), *y = Py_NewRef(PyList_GET_ITEM(a[2], i));
       const bool number_x = PyFloat_CheckExact(x), number_y = PyFloat_CheckExact(y);
       if (number_x && number_y)
-        r = PyFloat_FromDouble(of_numbers(s, code, PyFloat_AS_DOUBLE(x), PyFloat_AS_DOUBLE(y), folding));
+        r = of_numbers(s, code, x, y, folding);
       else if ((number_x || timed(s, x)) && (number_y || timed(s, y)))
         r = simplified(s, code, x, y);
       else
@@ -982,7 +989,8 @@ int executed(PyObject* m) {
   PyObject* cls = node_class(m);
   s->node_type = reinterpret_cast<PyTypeObject*>(cls);
   s->no_args = PyTuple_New(0);
-  if (!cls || !s->no_args) return -1;
+  s->zero = PyFloat_FromDouble(0.0);
+  if (!cls || !s->no_args || !s->zero) return -1;
   PyObject* graphs = graph_class(m);  // the module's alone
   const int failed = graphs ? PyModule_AddObjectRef(m, "Graph", graphs) : -1;
   Py_XDECREF(graphs);
@@ -1014,7 +1022,10 @@ int clear_module(PyObject* m) {
 }
 void free_module(void* m) {
   clear_module(static_cast<PyObject*>(m));
-  if (State* s = held_by(static_cast<PyObject*>(m))) release(s);
+  if (State* s = held_by(static_cast<PyObject*>(m))) {
+    Py_CLEAR(s->zero);  // no cycle holds a float: it is there to the end
+    release(s);
+  }
 }
 PyModuleDef_Slot module_slots[] = {{Py_mod_exec, reinterpret_cast<void*>(executed)}, {0, nullptr}};
 PyModuleDef module = {PyModuleDef_HEAD_INIT, "_palladion_expr", "Expression nodes in C++ (cpp/pyexpr).", sizeof(State*), functions, module_slots,

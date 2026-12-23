@@ -175,6 +175,9 @@ for op, ufunc, folding, want in ((Op.Mul, np.multiply, False, None), (Op.Add, np
     assert not wrong, wrong[:5]
     short.append(len(xs) - len(asked))
     said.append([repr(g) for g in got])
+    # What is one object, an operand among them: not two from one kind of nodes and one from the other.
+    first, own = {}, [g for a, b, g in zip(xs, ys, got) if not any(a is x and b is y for x, y in asked)]
+    said.append([first.setdefault(id(v), i) for i, v in enumerate([*xs, *ys, *own])])
     for a, b in itertools.product([t < 1, True, False, *pool], repeat=2):  # what a boolean is refused with, or comes to
         try: alone = want(a, b)
         except TypeError as e: alone = str(e)

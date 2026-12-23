@@ -406,7 +406,8 @@ class Arc(TipableVMobject):
                 center = np.array(ORIGIN, dtype=float)
             if any(not (varies(x) or varies(y)) and x != y for x, y in pairs):
                 return center
-            meet = functools.reduce(X.logical_and, [X.eq(x, y) for x, y in pairs if x is not y])
+            moving = [(x, y) for x, y in pairs if x is not y and (varies(x) or varies(y))]  # of numbers it is settled
+            meet = functools.reduce(X.logical_and, [X.eq(x, y) for x, y in moving])
             return _choose(meet, a1, center)
         if np.all(a1 == a2):  # a single point
             return np.copy(a1)

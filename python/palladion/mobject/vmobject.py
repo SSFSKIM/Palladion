@@ -1035,7 +1035,7 @@ class VMobject(VectorFamily, Mobject):
         where a curve does not start where the last ended (3D)."""
         # an expression path's own points, whose values its aliases name; a constant path's as read
         P = self._pts if self._expression_path else self._points
-        if P.dtype == object:
+        if P.dtype == object and type(self).consider_points_equals is VMobject.consider_points_equals:
             rows, tol = P.tolist(), self.tolerance_for_point_equality
             split = [n for n in range(4, len(P), 4) if not _same(rows[n - 1], rows[n], 3, tol, alias=self._alias)]
         else:
