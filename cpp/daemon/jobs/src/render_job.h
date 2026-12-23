@@ -24,6 +24,7 @@
 #include "palladion/media/sink.h"
 #include "palladion/media/video.h"
 #include "palladion/render/delegate/delegate.h"
+#include "opened_packages.h"
 
 namespace palladion::daemon::jobs::detail {
 
@@ -48,8 +49,10 @@ struct Gpu {
 // What the frame loop does not draw, by its device, the preset, the sink or the scene: nothing failed, and the present
 // renderer may draw it. Anything else that a loop's job throws is a failure, which no other renderer covers up.
 struct LoopRefusal : JobError {
-  explicit LoopRefusal(const std::string& why, std::uint32_t of = 0) : JobError(why), package(of) {}
+  explicit LoopRefusal(const std::string& why, std::uint32_t of = 0, bool bits = false) : JobError(why), package(of), of_bits(bits) {}
+  LoopRefusal(const std::string&, bool) = delete;  // it would be taken for the package
   std::uint32_t package;  // of the request's packages, the one whose frames it is about; the first where it is about none
+  bool of_bits;           // no encoder for a stream of 10 bits, by either renderer: one of 8 may do
 };
 
 /// The present renderer's device, created by the first job that needs it. JobError in a daemon of the frame loop alone,
@@ -102,6 +105,11 @@ JobReply reply_of(flatbuffers::FlatBufferBuilder& fbb, flatbuffers::Offset<T> ro
   return r;
 }
 
+/// As `write`, for a job that runs beside others of its kind (Lane::Processor): where two requests name one path, the
+/// file of the one that arrived last stays, whichever ends first. Of the other nothing is written, as if it had been
+/// replaced at once.
+void write_in_order(const JobRequest& q, const fs::path& path, std::span<const std::uint8_t> bytes);
+
 double seconds_since(std::chrono::steady_clock::time_point t0);
 /// Where a job's time went, part after part, for the daemon's log.
 class Laps {
@@ -120,7 +128,8 @@ bool same_package(const flatbuffers::String* want, const ir::Hash& have, ir::Dia
 // The package of a render-side request, or the outcome that says why there is none.
 template <class R>
 std::unique_ptr<dl::PackageFrames> open_package(const JobRequest& q, const R& r, ir::Diagnostics& d) {
-  std::unique_ptr<dl::PackageFrames> pkg = dl::PackageFrames::open(resolve(q, r.package(), "package"), d);
+  std::unique_ptr<dl::PackageFrames> pkg =
+      dl::PackageFrames::open(opened_packages().open(resolve(q, r.package(), "package"), d), d);
   if (pkg && !same_package(r.package_hash(), pkg->container().package_hash, d)) return nullptr;
   return pkg;
 }

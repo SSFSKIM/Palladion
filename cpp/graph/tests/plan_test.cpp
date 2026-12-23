@@ -1567,6 +1567,7 @@ std::vector<FirstSameCase> first_same_cases() {
 /// (their shape hash, plan hash, and the memo key's preset part, whose test line names the output kind, moved), and
 /// the registry's content changed in both worlds (the memo key's registry part).
 /// Re-pinned when engine.view3d gained its list of surfaces: the hashes of a view, and of what reads one, moved.
+/// Re-pinned with engine.out.surface10: the registry's content alone.
 /// Schema 39 moved the preset part.
 /// Re-pinned with the look film as the presets' own view transform: the memo key's preset part moved, nothing else.
 /// Again with the look the frame's own, the presets' empty, and a parameter of engine.composite: the preset and the

@@ -1495,6 +1495,137 @@ TEST(TraceLoop, EachThreadLeasesItsOwnBuilders) {
   }
 }
 
+// A node's code that throws, wherever the loop calls it on its threads, ends that job as a fault, with the name of
+// the position, here one of a second stream. The process, a job in the same call at the same time and one after it go on; of the unit that threw nothing is submitted or kept.
+struct ThrowingNode : ::testing::TestWithParam<LeaseLog::Call> {};
+TEST_P(ThrowingNode, EndsItsJobAlone) {
+  using Call = LeaseLog::Call;
+  // As the frames' contexts number the positions: the bad job's streams from 0 and from 50, the other jobs' from 100.
+  constexpr std::uint32_t kStream = 50, kOthers = 100, kBad = kStream + 3;
+  struct Numbered final : JobSource {
+    std::shared_ptr<JobSource> rest;
+    std::uint32_t from;
+    Numbered(std::shared_ptr<JobSource> r, std::uint32_t f) : rest(std::move(r)), from(f) {}
+    std::shared_ptr<const Described> describe(std::uint32_t s, std::uint32_t pos) override {
+      auto d = std::make_shared<Described>(*rest->describe(s, from + s * kStream + pos));
+      d->name = "shot " + std::to_string(s) + ", frame " + std::to_string(pos);
+      return d;
+    }
+  };
+  std::mutex m;
+  std::condition_variable cv;
+  bool bad = false, other = false;
+  const auto call = [&](const void* frame) {
+    const std::uint32_t pos = test::position_of(regions::FrameContext::from(frame));
+    std::unique_lock l(m);
+    if (pos == kBad) {
+      bad = true, cv.notify_all();
+      EXPECT_TRUE(cv.wait_for(l, 10s, [&] { return other; })) << "no other job was in the call";
+      l.unlock();
+      throw std::runtime_error("the node gave up");
+    }
+    if (pos < kOthers || other) return;
+    if (cv.wait_for(l, 10s, [&] { return bad; })) other = true, cv.notify_all();
+  };
+  graph::test::ExecOptions o;
+  o.wrap = [call](const std::string& id, graph::Executable& x) {
+    if (id != "standin.encode") return;
+    x.plan = [inner = x.plan](std::span<const graph::NodeShape> s, const graph::PlanContext& c) {
+      graph::Fragment f = inner(s, c);
+      f.cpu = true;
+      return f;
+    };
+    if (GetParam() == Call::Sizes)
+      x.sizes = [call, inner = x.sizes](const graph::SizeContext& c) { return call(c.frame), inner ? inner(c) : graph::Sizes{}; };
+    x.cpu = [call, inner = x.cpu](const graph::CpuContext& c) {
+      if (GetParam() == Call::Cpu) call(c.frame);
+      if (inner) inner(c);
+    };
+    if (GetParam() == Call::Record) x.record = [call, inner = x.record](graph::RecordContext& c) { inner(c), call(c.frame); };
+  };
+  Rig r(0, 0, /*threads=*/4, 0, {}, false, {}, o);
+  std::atomic<int> submitted{0};
+  r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
+    for (const SubmittedSegment& s : segs) submitted += s.job == kJob && s.pos == 3 && !s.producer;
+    return Decision{};
+  };
+  const auto job = [&](JobId id, const std::shared_ptr<TestSink>& sink, std::uint32_t from = kOthers) {
+    EngineJob j = jobAt(r, id, Class::Master, 64, 6, 3, sink);
+    j.source = std::make_shared<Numbered>(j.source, from);
+    return j;
+  };
+  const auto one = std::make_shared<TestSink>(0, Consumer::Eager), two = std::make_shared<TestSink>(0, Consumer::Eager);
+  const auto beside = std::make_shared<TestSink>(0, Consumer::Eager), after = std::make_shared<TestSink>(0, Consumer::Eager);
+  EngineJob first = job(kJob, one, 0), second = job(kJob + 1, beside), third = job(kJob + 2, after);
+  first.spec.streams = {StreamSpec{3, 0}, StreamSpec{6, 0}};  // only the second has a position 3
+  first.sinks.push_back(two);
+  r.gpu->start();
+  r.engine->add(std::move(first));
+  r.engine->add(std::move(second));
+  EXPECT_EQ(r.end(), Failure::Instantiation);
+  EXPECT_NE(r.failureText().find("position 3 (shot 1, frame 3): "), std::string::npos) << r.failureText();
+  EXPECT_NE(r.failureText().find("the node gave up"), std::string::npos) << r.failureText();
+  r.engine->read([&](const Core& c) { EXPECT_EQ(c.failedAt(kJob), std::pair(1u, 3u)); });
+  EXPECT_GT(r.engine->faults(), 0u);  // so nothing else draws over it
+  r.engine->add(std::move(third));
+  for (const auto& [id, sink] : {std::pair{kJob + 1, beside}, std::pair{kJob + 2, after}}) {
+    ASSERT_TRUE(r.engine->wait(id, 30s)) << "job " << id;
+    EXPECT_EQ(r.engine->failure(id), Failure::None) << r.engine->failureText(id);
+    EXPECT_EQ(sink->committed().size(), 6u);
+  }
+  EXPECT_TRUE(other);
+  EXPECT_LE(two->committed().size(), 3u);
+  EXPECT_EQ(submitted, 0) << "the unit that threw was submitted";
+  checkLetGo(r);
+  gpu::Device& d = r.w.td->device();
+  EXPECT_EQ(d.errorCount(), 0u);
+  r.engine->letGoIdle();
+  ASSERT_TRUE(r.engine->settle(10s));
+  d.frameBudget().setLimit(1);  // idle memory goes at once for a lowered limit
+  for (int i = 0; i < 1000 && d.frameBudget().used(); ++i) d.reclaim(), std::this_thread::sleep_for(1ms);
+  EXPECT_EQ(d.frameBudget().used(), 0u);
+}
+INSTANTIATE_TEST_SUITE_P(TraceLoop, ThrowingNode, ::testing::Values(LeaseLog::Call::Cpu, LeaseLog::Call::Sizes, LeaseLog::Call::Record),
+                         [](const auto& p) {
+                           return p.param == LeaseLog::Call::Cpu ? "Prepare" : p.param == LeaseLog::Call::Sizes ? "Instantiate" : "Record";
+                         });
+
+// A sink's contract says why it failed. One that throws instead ends its job the same way, and no other.
+struct ThrowingSink : ::testing::TestWithParam<const char*> {};
+TEST_P(ThrowingSink, EndsItsJobAlone) {
+  struct Bad final : Sink {
+    const std::string at;
+    std::uint32_t put = 0;
+    explicit Bad(std::string a) : at(std::move(a)) {}
+    std::uint32_t ring() const override { return at == "Drain" ? 2 : 0; }  // never released, so the third needs a drain
+    std::shared_ptr<gpu::Surface> surface(std::uint32_t) override { return nullptr; }
+    void onRelease(std::function<void(std::uint32_t)>) override {}
+    void commit(const Output&) override {
+      if (at == "Commit" && put == 2) throw std::runtime_error("the disk is gone");
+      ++put;
+    }
+    bool drain() override { throw std::runtime_error("the disk is gone"); }
+    std::uint32_t finish() override {
+      if (at == "Finish") throw std::runtime_error("the disk is gone");
+      return put;
+    }
+  };
+  Rig r;
+  const auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
+  EngineJob bad = jobAt(r, kJob + 1, Class::Master, 64, 5, 2, sink), beside = jobAt(r, kJob + 2, Class::Master, 64, 5, 2, sink);
+  bad.sinks = {std::make_shared<Bad>(GetParam())};
+  r.gpu->start();
+  r.engine->add(std::move(bad));
+  r.engine->add(std::move(beside));
+  for (const JobId id : {kJob + 1, kJob + 2}) ASSERT_TRUE(r.engine->wait(id, 30s)) << "job " << id;
+  EXPECT_EQ(r.engine->failure(kJob + 1), Failure::Sink);
+  EXPECT_EQ(r.engine->failureText(kJob + 1), "the disk is gone");
+  EXPECT_EQ(r.engine->failure(kJob + 2), Failure::None) << r.engine->failureText(kJob + 2);
+  EXPECT_EQ(sink->committed().size(), 5u);
+  checkLetGo(r);
+}
+INSTANTIATE_TEST_SUITE_P(TraceLoop, ThrowingSink, ::testing::Values("Commit", "Drain", "Finish"), [](const auto& p) { return p.param; });
+
 // A source that throws with its lease held gives the thread's builders back: the next job, on the same one thread, has
 // both in every call.
 TEST(TraceLoop, AThrowingSourceReturnsTheLease) {
