@@ -5,6 +5,14 @@ struct ResolveReport {
     Atomic<uint> layers;
     Atomic<uint> truncated;
 };
+#ifdef VIEW_IDS
+#define SHADED gScene.shaded
+#include "shade.slang"
+// Its tail reads what the pixels' own pass has stored.
+typealias Kept<T> = RWTexture2D<T>;
+#else
+typealias Kept<T> = WTexture2D<T>;
+#endif
 struct Resolve {
     StepUniforms* step;
     DrawRec* draws;
@@ -15,12 +23,16 @@ struct Resolve {
     uint* store;
     uint firstRow;
     uint width;
+#ifdef VIEW_IDS
+    Shaded* shaded;
+#else
     DescriptorHandle<Texture2DMS<float4>> opaqueColor;
-    DescriptorHandle<Texture2DMS<uint>> opaqueDraw;
+#endif
+    DescriptorHandle<Texture2DMS<uint>> opaqueDraw;  // VIEW_IDS: the triangles' numbers
     DescriptorHandle<Texture2DMS<float>> opaqueDepth;
-    DescriptorHandle<WTexture2D<float4>> outOW;
-    DescriptorHandle<WTexture2D<float4>> outS;
-    DescriptorHandle<WTexture2D<uint>> outEdge;
+    DescriptorHandle<Kept<float4>> outOW;
+    DescriptorHandle<Kept<float4>> outS;
+    DescriptorHandle<Kept<uint>> outEdge;
     DescriptorHandle<WTexture2D<uint>> outEntity;
     DescriptorHandle<WTexture2D<float>> outDepth;
 };

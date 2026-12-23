@@ -12,12 +12,22 @@
 // the colour rounded to halves, in RGB; its alpha says what the colour is, 1 radiance and 0 display-linear, as the
 // background that the target is cleared to. The resolve stores nothing else of a pixel: the first sample of four that
 // are equal, or all four for the edge's own shares below. So the bytes are the same.
+//
+// With FUSED_SHADED as well (shaders/view3d/shaded_bytes.slang, shaded_planes.slang) the raster holds triangle numbers,
+// `samples` is a Shaded, and the four colours are shaded here, as the view's own resolve shades them (shade.slang).
 #include "views.slang"
 #include "../regions/compose_step.slang"
 #include "output_codes.slang"
 #ifdef FUSED_RASTER
 #include "../common/palladion/msaa.slang"
+#ifdef FUSED_SHADED
+#include "scene_types.slang"
+#define SHADED ((Shaded*)g.samples)
+#include "shade.slang"
+typedef Texture2DMS<uint> Backdrop;
+#else
 typedef Texture2DMS<float4> Backdrop;
+#endif
 #else
 typedef Texture2D<float4> Backdrop;
 #endif
@@ -37,7 +47,13 @@ VideoRows videoRows() {
 float3 rasterStep(uint2 xy, uint4 overlay) {
     const OverlayRec ov = unpackOverlay(overlay);
     float4 c[4];
+#ifdef FUSED_SHADED
+    uint id[4];
+    [ForceUnroll] for (uint j = 0; j < 4; ++j) id[j] = loadMS(g.ow, int2(xy), int(j));
+    sampleColours(id, int2(xy), SHADED->step[0].background.rgb, c);
+#else
     [ForceUnroll] for (uint j = 0; j < 4; ++j) c[j] = loadMS(g.ow, int2(xy), int(j));
+#endif
     const bool same = all(c[1] == c[0]) && all(c[2] == c[0]) && all(c[3] == c[0]);
     const float4 q = same ? float4(1, 0, 0, 0) : sampleShares(ov);
     float4 ow = float4(0);

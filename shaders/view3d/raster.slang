@@ -1,3 +1,4 @@
+#include "shade.slang"
 // Addresses of geometry are pinned per recording. A mesh command uses vertices/indices;
 // a card command uses the three Slug arrays. Draw and glyph indices stay frame-global.
 struct Raster {
@@ -14,7 +15,10 @@ struct Raster {
     BumpCounter* counter;
     uint* nodes;
     DescriptorHandle<Texture2DMS<float>> opaqueDepth;
-    DescriptorHandle<Texture2DMS<uint>> opaqueDraw;
+    DescriptorHandle<Texture2DMS<uint>> opaqueDraw;  // VIEW_IDS: the triangles' numbers
+    Shaded* shaded;  // the build's, under VIEW_IDS
+    uint firstId;    // ids.slang's: of the draw's first triangle
+    uint pad;
 };
 [[vk::push_constant]] ConstantBuffer<Raster> gScene;
 #define gBuild gScene
