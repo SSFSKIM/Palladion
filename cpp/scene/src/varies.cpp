@@ -15,8 +15,8 @@
 // 3. Over all time it gives the resident set.
 // 4. Between any two instants, in either order, it gives the steps to run again.
 //
-// 5. A value that reads the time through tables changes where their samples do (time_changes.h, D22); trunk has it change
-//    at every instant.
+// 5. A value that reads the time through tables, clamps, comparisons and choices changes where it moves (time_changes.h,
+//    D22); trunk has it change at every instant.
 //
 // What a source of change is, line by line, is static_path.cpp's; a change there is carried
 // here with a fixture (D2), and the tripwire names this file.
@@ -72,7 +72,7 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
   base_time_.assign(count * eval::kPropertyCount, 0);
   geometry_time_.assign(count, 0);
   TimeChanges times(e.graph, e.facts, frame_period_);
-  std::unordered_map<std::size_t, std::uint32_t> known;  // per value whose own time is that of tables, its place in own_at_
+  std::unordered_map<std::size_t, std::uint32_t> known;  // per value that its own time leaves still somewhere, its place in own_at_
   own_at_.assign(1, 0);
   // Whether `outputs` have a Time leaf; and if they do, when that changes them, kept for the value `at`.
   const auto timed = [&](std::size_t at, std::span<const std::uint32_t> outputs) {

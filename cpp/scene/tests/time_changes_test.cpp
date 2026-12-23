@@ -1,6 +1,7 @@
-// When a value that a table plays over the time changes (time_changes.h, the plan's D22): between two instants that the
-// rule gives no change for, the evaluator's own program gives the same bits, and where a table goes from one sample to
-// another the way between them counts as changing. A scene played from tables shares what stands, in every mode.
+// When a value that reads the time changes (time_changes.h, the plan's D22): between two instants that the rule gives no
+// change for, the evaluator's own program gives the same bits, and where a table goes from one sample to another the way
+// between them counts as changing. A scene played from tables, or by ramps and comparisons, shares what stands, in every
+// mode.
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -50,11 +51,19 @@ struct Shot {
     return std::bit_cast<std::uint64_t>(v);
   }
   /// Between two changes the value holds, from the first instant after the one to the last before the other. `beyond`:
-  /// how far before the first and after the last is looked.
+  /// how far on either side of the first and the last is looked.
   void holds(E value, const std::vector<TimeChange>& changes, std::mt19937_64& random, std::int64_t beyond = 4 * kSecond) const {
-    std::int64_t from = changes.empty() ? -beyond : changes.front().first - 1 - beyond;
+    std::int64_t low = 0, high = 0;
+    for (const TimeChange& c : changes) {
+      EXPECT_LE(c.first, c.last);
+      for (const std::int64_t end : {c.first, c.last})
+        if (end != kMin && end != kMax) low = std::min(low, end), high = std::max(high, end);
+    }
+    low -= beyond, high += beyond;
     for (std::size_t k = 0; k <= changes.size(); ++k) {
-      const std::int64_t to = k < changes.size() ? changes[k].first - 1 : from + beyond;
+      if (k > 0 && k < changes.size()) ASSERT_GT(changes[k].first, changes[k - 1].last);
+      if ((k > 0 && changes[k - 1].last == kMax) || (k < changes.size() && changes[k].first == kMin)) continue;
+      const std::int64_t from = k ? changes[k - 1].last : low, to = k < changes.size() ? changes[k].first - 1 : high;
       ASSERT_LE(from, to);
       const std::uint64_t want = at(value, from);
       EXPECT_EQ(at(value, to), want) << "from " << from << " to " << to;
@@ -63,7 +72,6 @@ struct Shot {
         EXPECT_EQ(at(value, from + near), want);
         EXPECT_EQ(at(value, to - near), want);
       }
-      if (k < changes.size()) from = changes[k].last;
     }
   }
 };
@@ -185,6 +193,154 @@ TEST(SceneTimeChanges, WhatHoldsHasTheSameBits) {
   EXPECT_GT(found, 400u);
 }
 
+/// 0 until `from` seconds and 1 from `rise` seconds after, as authors write it.
+E ramp(E t, double from, double rise) {
+  eval::Builder& b = *t.b;
+  return min(max((t - from) / rise, b.constant(0)), b.constant(1));
+}
+
+TEST(SceneTimeChanges, ARampHoldsBeforeItsStartAndAfterItsEnd) {
+  Shot s;
+  std::mt19937_64 random(11);
+  const E t = s.b.time(), one = s.b.constant(1);
+  const auto spans = [&](E value, std::vector<std::pair<double, double>> want) {
+    const auto c = s.changes(value);
+    ASSERT_TRUE(c);
+    ASSERT_EQ(c->size(), want.size());
+    for (std::size_t k = 0; k < want.size(); ++k) {
+      EXPECT_NEAR(double((*c)[k].first) / kSecond, want[k].first, 1e-8);
+      EXPECT_NEAR(double((*c)[k].last) / kSecond, want[k].second, 1e-8);
+    }
+    s.holds(value, *c, random);
+  };
+  const E up = ramp(t, 1.5, 0.25);
+  spans(up, {{1.5, 1.75}});
+  spans(max(min((s.b.constant(1.5) - t) / 0.25, one), s.b.constant(0)), {{1.25, 1.5}});
+  spans(max(s.b.constant(0), min(one, (t - 1.5) * -4.0)), {{1.25, 1.5}});
+  spans(up * up * (s.b.constant(3) - up * 2.0), {{1.5, 1.75}});
+  spans(up - ramp(t, 3, 0.5), {{1.5, 1.75}, {3, 3.5}});
+  spans((up + ramp(t, 1.7, 1.0)) * -3.0 + 0.1, {{1.5, 2.7}});
+  // A table read through a clamp: where the clamp or the table holds.
+  spans(s.table(min(max(t - 1.0, s.b.constant(0.25)), s.b.constant(0.9)), rise()), {{1.5, 1.9}});
+  // One end alone.
+  const auto after = s.changes(max(t - 2.0, s.b.constant(0)));
+  ASSERT_TRUE(after);
+  ASSERT_EQ(after->size(), 1u);
+  EXPECT_NEAR(double(after->front().first) / kSecond, 2, 1e-8);
+  EXPECT_EQ(after->front().last, kMax);
+  const auto before = s.changes(min(t, s.b.constant(2)));
+  ASSERT_TRUE(before);
+  ASSERT_EQ(before->size(), 1u);
+  EXPECT_EQ(before->front().first, kMin);
+  // A clamp that never lets go, and a ramp of another reader's own that does not end.
+  EXPECT_EQ(s.changes(max(min(t, one), s.b.constant(2)))->size(), 0u);
+  EXPECT_FALSE(s.changes(max(sin(t), s.b.constant(0))));
+}
+
+TEST(SceneTimeChanges, AComparisonChangesAtOneInstant) {
+  Shot s;
+  std::mt19937_64 random(12);
+  const E t = s.b.time(), zero = s.b.constant(0), one = s.b.constant(1);
+  const auto at = [&](E value, std::vector<double> want) {
+    const auto c = s.changes(value);
+    ASSERT_TRUE(c);
+    ASSERT_EQ(c->size(), want.size());
+    for (std::size_t k = 0; k < want.size(); ++k) {
+      const TimeChange& x = (*c)[k];
+      EXPECT_NEAR(double(x.first) / kSecond, want[k], 1e-8);
+      EXPECT_EQ(x.first, x.last);
+      EXPECT_NE(s.at(value, x.first - 1), s.at(value, x.first));
+    }
+    s.holds(value, *c, random);
+  };
+  const auto both = [&](E a, E b) { return s.b.op(ExprOp::And, a, b); };
+  at(select(lt(t, s.b.constant(1.25)), one, zero), {1.25});
+  at(select(s.b.op(ExprOp::Not, lt(t * -2.0, s.b.constant(-3))), one, zero), {1.5});
+  at(select(both(s.b.op(ExprOp::Le, s.b.constant(1.25), t), lt(t, s.b.constant(4.5))), one, zero), {1.25, 4.5});
+  // Of a ramp: where it passes the number.
+  at(select(lt(s.b.constant(0.9), ramp(t, 1, 0.5)), one, zero), {1.45});
+}
+
+TEST(SceneTimeChanges, AChoiceChangesWhereWhatItTakesDoes) {
+  Shot s;
+  std::mt19937_64 random(13);
+  const E t = s.b.time(), zero = s.b.constant(0);
+  const E late = select(lt(t, s.b.constant(1.5)), zero, sin(t));
+  auto c = s.changes(late);
+  ASSERT_TRUE(c);
+  ASSERT_EQ(c->size(), 1u);
+  EXPECT_NEAR(double(c->front().first) / kSecond, 1.5, 1e-8);
+  EXPECT_EQ(c->front().last, kMax);
+  s.holds(late, *c, random);
+  // The other branch's changes are not its own: a wave between 1 and 2 s.
+  const E inside = s.b.op(ExprOp::And, lt(s.b.constant(1), t), lt(t, s.b.constant(2)));
+  const E wave = select(inside, sin(t * 9.0), ramp(t, 1.2, 0.5));
+  c = s.changes(wave);
+  ASSERT_TRUE(c);
+  ASSERT_EQ(c->size(), 1u);
+  EXPECT_NEAR(double(c->front().first) / kSecond, 1, 1e-8);
+  EXPECT_NEAR(double(c->front().last) / kSecond, 2, 1e-8);
+  s.holds(wave, *c, random);
+  // A choice this rule cannot make for the time alone: either branch counts.
+  const E other = select(lt(sin(t), zero), sin(t), zero);
+  EXPECT_FALSE(s.changes(other));
+}
+
+/// Expressions put together at random from what the rule knows, each held to the evaluator's own bits.
+TEST(SceneTimeChanges, WhatIsPutTogetherHoldsWhereItSays) {
+  std::mt19937_64 random(29);
+  std::size_t held = 0, parts = 0;
+  for (int round = 0; round < 1500; ++round) {
+    Shot s;
+    const auto real = [&](double a, double b) { return std::uniform_real_distribution(a, b)(random); };
+    const auto number = [&] {
+      const double some[] = {0.0, -0.0, 1.0, -1.0, 0.5, real(-3, 3)};
+      return s.b.constant(some[random() % 6]);
+    };
+    std::vector<E> numbers{s.b.time() * real(-2, 2) + real(-1, 1), s.b.time()}, truths;
+    const auto any = [&](const std::vector<E>& of) { return of[random() % of.size()]; };
+    for (unsigned k = 0, n = 3 + unsigned(random() % 12); k < n; ++k) {
+      const E x = any(numbers);
+      const bool first = random() % 2;
+      const auto two = [&](ExprOp op, E y) { return first ? s.b.op(op, y, x) : s.b.op(op, x, y); };
+      switch (random() % 12) {
+        case 0: numbers.push_back(two(ExprOp::Add, number())); break;
+        case 1: numbers.push_back(two(ExprOp::Sub, number())); break;
+        case 2: numbers.push_back(two(ExprOp::Mul, number())); break;
+        case 3: numbers.push_back(x / real(0.2, 3)); break;
+        case 4: numbers.push_back(-x); break;
+        case 5:
+        case 6: numbers.push_back(two(ExprOp::Min, number())); break;
+        case 7:
+        case 8: numbers.push_back(two(ExprOp::Max, number())); break;
+        case 9: truths.push_back(two(random() % 2 ? ExprOp::Lt : ExprOp::Le, number())); break;
+        case 10: {
+          std::vector<double> v;
+          for (unsigned m = 2 + unsigned(random() % 20); m--;) v.insert(v.end(), 1 + random() % 9, real(-1, 1));
+          numbers.push_back(s.table(x, v, -1, real(-0.5, 2)));
+          break;
+        }
+        default: numbers.push_back(any(numbers) * x + any(numbers));
+      }
+      if (!truths.empty() && random() % 3 == 0) {
+        E c = any(truths);
+        if (random() % 2) c = s.b.op(random() % 2 ? ExprOp::And : ExprOp::Or, c, any(truths));
+        if (random() % 4 == 0) c = s.b.op(ExprOp::Not, c);
+        numbers.push_back(select(c, any(numbers), any(numbers)));
+      }
+    }
+    const E value = numbers.back();
+    if (const auto c = s.changes(value)) {
+      ++held;
+      parts += c->size();
+      s.holds(value, *c, random, 3 * kSecond);
+    }
+    if (HasFailure()) FAIL() << "round " << round;
+  }
+  EXPECT_GT(held, 700u);
+  EXPECT_GT(parts, 700u);
+}
+
 TEST(SceneTimeChanges, WhatFollowsTheTimeOtherwiseChangesAtEveryInstant) {
   Shot s;
   const E t = s.b.time(), x = s.table(t, rise());
@@ -217,16 +373,16 @@ TEST(SceneTimeChanges, WhatFollowsTheTimeOtherwiseChangesAtEveryInstant) {
   }
 }
 
-/// A shot worked out frame by frame and played from tables: twelve objects in a group that goes down over frames
-/// [6, 10) and stands before and after, and six that a table shows from frame 8 on. The camera travels. The samples
-/// before it goes down are -0, as such tables have them.
+/// Twelve objects in a group that goes down over frames [6, 10) and stands before and after, and six that show from frame
+/// 8 on, while the camera travels: worked out frame by frame and played from tables, whose samples before it goes down are
+/// -0, as such tables have them, or written as a ramp of the time and a comparison with it.
 struct Played {
   static constexpr std::int64_t kFrames = 16;
   static constexpr std::uint32_t kMoved = 12, kShown = 6;
   std::unique_ptr<Built> built;
   std::shared_ptr<const OpenedScene> scene;
 
-  Played() {
+  explicit Played(bool from_tables) {
     Package s;
     Spans span{s, {}};
     const auto camera = s.camera();
@@ -243,8 +399,11 @@ struct Played {
       for (std::uint32_t k = 0; k < n; ++k) s.base(s.mesh(parent), P::Translation, constant({k / 3.0, parent / 7.0, -1}));
     };
     const auto falls = s.group(), shown = s.group();
-    s.base(falls, P::Translation, expr({s.b.constant(0).id, s.b.constant(0).id, play(down).id}));
-    s.base(shown, P::Visible, expr({play(shows).id}));
+    const E t = s.b.time(), zero = s.b.constant(0), one = s.b.constant(1);
+    const E lower = from_tables ? play(down) : ramp(t, 6 / 60.0, 4 / 60.0) * -1.2;
+    const E there = from_tables ? play(shows) : select(s.b.op(ExprOp::Le, s.b.constant(8 / 60.0), t), one, zero);
+    s.base(falls, P::Translation, expr({zero.id, zero.id, lower.id}));
+    s.base(shown, P::Visible, expr({there.id}));
     rocks(falls, kMoved);
     rocks(shown, kShown);
     span.finish(kFrames);
@@ -256,8 +415,12 @@ struct Played {
   }
 };
 
-TEST(SceneTimeChanges, WhatATablePlaysIsSharedWhereItStands) {
-  const Played y;
+/// Played from tables, and written.
+class SceneTimeChangesShot : public testing::TestWithParam<bool> {};
+INSTANTIATE_TEST_SUITE_P(Either, SceneTimeChangesShot, testing::Bool());
+
+TEST_P(SceneTimeChangesShot, WhatStandsIsShared) {
+  const Played y(GetParam());
   ASSERT_TRUE(y.scene);
   Worker a(y.scene), b(y.scene);
   const auto runs = [&](Worker& w, std::int64_t f, std::uint32_t steps) {
@@ -281,10 +444,10 @@ TEST(SceneTimeChanges, WhatATablePlaysIsSharedWhereItStands) {
   }
 }
 
-TEST(SceneTimeChanges, AShotPlayedFromTablesIsProductionsInEveryMode) {
-  const Played y;
+TEST_P(SceneTimeChangesShot, IsProductionsInEveryMode) {
+  const Played y(GetParam());
   ASSERT_TRUE(y.scene);
-  expect_same("a shot played from tables", *y.built);
+  expect_same(GetParam() ? "a shot played from tables" : "a shot of ramps and comparisons", *y.built);
 }
 
 }  // namespace
