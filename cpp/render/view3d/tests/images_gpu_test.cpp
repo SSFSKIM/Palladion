@@ -70,7 +70,7 @@ scene::Draw3 sheet(ir::Hash mesh, bool lit = true) {
   return d;
 }
 
-std::shared_ptr<const scene::FrameDescription> show(std::vector<scene::Draw3> draws, U steps = 1) {
+std::shared_ptr<const scene::FrameDescription> show(std::vector<scene::Draw3> draws, U steps = 1, float sky = 1) {
   scene::DescriptionBuilder b;
   scene::View v;
   v.background = {.13f, .27f, .41f};
@@ -79,7 +79,7 @@ std::shared_ptr<const scene::FrameDescription> show(std::vector<scene::Draw3> dr
   for (U k = 0; k < steps; ++k) v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -1e-4f * float(k), 0, -4, 1}, schema::Projection::Orthographic, 1, 4, .1f, 100.f});
   b.view(v);
   b.light({{-.3f, -.5f, -1}, {1, .9f, .8f}, 3});
-  b.environment({.35f, .3f, .4f});
+  b.environment({.35f * sky, .3f * sky, .4f * sky});
   for (auto& d : draws) scene::seal(d), b.draw3(d);
   return b.finish();
 }
@@ -94,13 +94,14 @@ class Films {
   struct How {
     bool fused = false, two_views = false;
     U steps = 1;
+    float sky = 1;
   };
   Bytes picture(const Meshes& meshes, std::vector<scene::Draw3> draws, How how) {
     Frame f;
     Bytes out;
     const Ask ask{.width = kWidth, .height = kHeight, .steps = how.steps, .fused = how.fused, .two_views = how.two_views, .transform = "Khronos PBR Neutral"};
     [&] {
-      ASSERT_NO_FATAL_FAILURE(instantiate_frame(dev_, reg_, pl_, show(std::move(draws), how.steps), meshes, store_, ask, f));
+      ASSERT_NO_FATAL_FAILURE(instantiate_frame(dev_, reg_, pl_, show(std::move(draws), how.steps, how.sky), meshes, store_, ask, f));
       ASSERT_NO_FATAL_FAILURE(run(dev_, nullptr, f, out));
     }();
     EXPECT_EQ(out.size(), kWidth * kHeight * 4u);
@@ -226,7 +227,18 @@ TEST(ImagesGpu, EachKindIsAsTheMaterialWithItsNumbers) {
           EXPECT_GT(most(with, films.picture(s, {c}, path.how)), 8) << "the image does not show";
         }
       }
-  // Occlusion takes from the light of all sides alone: without a lamp's, as a surface so much darker.
+  // Occlusion takes from the light of all sides and leaves the lamp's: as a sky so much darker.
+  for (const Path& path : kPaths) {
+    SCOPED_TRACE(path.name);
+    scene::Draw3 a = base, b = base;
+    a.mesh = mesh, a.maps = {weak};
+    a.translucent = b.translucent = path.lists;
+    Films::How dim = path.how;
+    dim.sky = .7f;  // 1 + strength * (102 / 255 - 1)
+    const Bytes with = films.picture(s, {a}, path.how);
+    EXPECT_LE(most(with, films.picture(s, {b}, dim)), 1);
+    EXPECT_GT(most(with, films.picture(s, {b}, path.how)), 4) << "the image does not show";
+  }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
