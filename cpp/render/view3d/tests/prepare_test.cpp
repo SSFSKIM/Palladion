@@ -1,8 +1,10 @@
 // CPU only: W-3d from the snapshot bridge, and analytical descriptions built at N1's boundary.
 #include <gtest/gtest.h>
 
+#include <array>
 #include <bit>
 #include <cstdint>
+#include <cstring>
 #include <set>
 #include <span>
 #include <stdexcept>
@@ -12,6 +14,7 @@
 #include "palladion/perf/w3d.h"
 #include "palladion/render/view3d/prepare.h"
 #include "palladion/scene/bridge.h"
+#include "palladion/scene/stop_colours.h"
 
 namespace palladion::render::view3d {
 namespace {
@@ -98,6 +101,46 @@ scene::View ortho() {
   return v;
 }
 
+// The shader reads a surface's colour from its position before the model (tier1_geometry.slang, vsMesh): the same sum
+// here, for a model that flattens the surface within the shutter.
+TEST(View3dPrepare, AColourByValueStaysOnTheSurfaceWhateverItsModel) {
+  scene::DescriptionBuilder b;
+  b.view(ortho());
+  const auto stops = scene::make_stop_list({{0, {1, 0, 0, 1}}, {0.5f, {0, 1, 0, 1}}, {0.5f, {0, 0, 1, 1}}, {1, {1, 1, 1, 1}}},
+                                           schema::Interpolation::Linear, false);
+  scene::Draw3 d;
+  d.domain = RadiometricDomain::SceneReferred;
+  d.model = {identity, {0, 2, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 3, -4, 5, 1}};
+  d.material.base_color = {0, 0, 0, 1};
+  d.color_by = scene::ValueColor{schema::SurfaceValue::Z, -2, 6, stops};
+  b.draw3(d);
+  d.color_by->value = schema::SurfaceValue::X;
+  d.color_by->low = d.color_by->high = 1;  // no width
+  b.draw3(d);
+  b.draw3(scene::Draw3{.model = {identity}, .material = {{0.5f, 0.25f, 1, 1}}});
+  b.overlay_step({});
+  const auto desc = b.finish();
+  ASSERT_FALSE(scene::validate_description(*desc, 2).has_errors());
+  const auto p = prepare_view(*desc, preset(), {});
+  ASSERT_EQ(p.record_count, 3u + 64u);  // one list, held once
+  for (uint32_t k = 0; k < 2; ++k) {
+    const auto* r = p.records.data() + k * p.record_count;
+    for (const std::array<float, 3> at : {std::array<float, 3>{0, 0, 0}, {1, 2, 3}, {-1, 5, 6}, {4, 0, -2}})
+      EXPECT_NEAR(r[0].base[0] * at[0] + r[0].base[1] * at[1] + r[0].base[2] * at[2] + r[0].params[1], (at[2] + 2) / 8, 1e-6);
+    EXPECT_EQ(r[0].meta[3], 3u);
+    EXPECT_EQ(r[1].meta[3], 3u);
+    EXPECT_EQ(r[1].params[1], 0.5f);
+    EXPECT_EQ(r[2].meta[3], 0u);
+    EXPECT_EQ(r[2].base[1], 0.25f);
+    const auto entry = [&](uint32_t e) { return std::span(r[3 + e / 4].mvp + 4 * (e % 4), 3); };
+    EXPECT_EQ(entry(0)[0], 1);
+    EXPECT_NEAR(entry(51)[1], 0.4f, 1e-6);  // two fifths of the way to green, in linear light
+    EXPECT_GT(entry(127)[1], 0.99f);
+    EXPECT_GT(entry(128)[2], 0.99f);  // the hard stop, one entry wide
+    EXPECT_NEAR(entry(255)[0], 1, 1e-6);
+  }
+}
+
 TEST(View3dPrepare, WindingIncludesTheViewAndTheMovingModel) {
   scene::DescriptionBuilder b;
   auto view = ortho();
@@ -157,6 +200,61 @@ double row(const float* q, int dx, int dy) {
   double v = double(q[8]) + q[9];
   for (int i = 0; i < 4; ++i) v += double(q[i]) * dx + double(q[4 + i]) * dy;
   return v;
+}
+
+// A lamp that is lit at the ends of the shutter and dim, or out, between them.
+TEST(View3dPrepare, ALampsStepsAreItsOwnAndTheirMeanFollowsWhereItOnlyDims) {
+  const scene::LampValue on{{0, 0, 2}, {}, {1, 0.5f, 0}, 12}, dim{{0, 0, 2}, {}, {0, 1, 0}, 6}, turned{{0, 3, 4}, {}, {1, 1, 1}, 12};
+  auto settings = preset();
+  settings.shutter_steps = 4;
+  const auto prepared = [&](const scene::LampValue& between, bool moves) {
+    scene::DescriptionBuilder b;
+    auto view = ortho();
+    view.exposure_ev100 = 1;
+    b.view(view);
+    b.lamp({.value = {{on, between}, {0, 1, 1, 0}}});
+    b.sky({{{{6, 6, 6}, {6, 6, 6}, {6, 6, 6}}, {}}, {0, 0, 0, 1}});
+    auto aside = identity;
+    aside[12] = 1;
+    scene::Draw3 d;
+    d.domain = RadiometricDomain::SceneReferred;
+    d.model = moves ? std::vector{identity, aside, identity, aside} : std::vector{identity};
+    b.draw3(d);
+    b.overlay_step({});
+    const auto desc = b.finish();
+    EXPECT_FALSE(scene::validate_description(*desc, 4).has_errors());
+    return prepare_view(*desc, settings, {});
+  };
+  constexpr double kExposure = 1 / 2.4;
+  for (const auto& between : {dim, scene::LampValue{}, turned}) {
+    const bool lit = between.strength != 0, turns = between.direction[1] != 0;
+    const auto p = prepared(between, false);
+    ASSERT_EQ(p.steps3d, 4u);
+    for (uint32_t k = 0; k < 4; ++k) {
+      const bool inner = k == 1 || k == 2;
+      const auto& u = p.steps[k];
+      const auto& v = inner ? between : on;
+      for (int c = 0; c < 3; ++c) {
+        EXPECT_FLOAT_EQ(u.lightE[0][c], float(double(v.color[c]) * v.strength * kExposure)) << k;
+        EXPECT_FLOAT_EQ(u.env[c], float(k < 3 ? 6 * kExposure : 0)) << k;
+      }
+      EXPECT_FLOAT_EQ(u.lightDir[0][1], inner && turns ? 0.6f : 0) << k;
+      EXPECT_FLOAT_EQ(u.lightDir[0][2], !inner ? 1 : turns ? 0.8f : lit ? 1 : 0) << k;
+    }
+    ASSERT_EQ(p.steps.size(), turns ? 4u : 5u);
+    ASSERT_EQ(p.records.size(), p.steps.size() * p.record_count);
+    if (turns) continue;
+    const auto& mean = p.steps[4];
+    for (int c = 0; c < 3; ++c) {
+      EXPECT_FLOAT_EQ(mean.lightE[0][c], (p.steps[0].lightE[0][c] + p.steps[1].lightE[0][c]) / 2);
+      EXPECT_FLOAT_EQ(mean.env[c], float(4.5 * kExposure));
+    }
+    EXPECT_EQ(mean.lightDir[0][2], 1);
+    EXPECT_EQ(mean.camPos[2], p.steps[0].camPos[2]);
+    EXPECT_EQ(mean.band[1], 1u);
+    EXPECT_EQ(std::memcmp(p.records.data() + 4 * p.record_count, p.records.data(), p.record_count * sizeof(DrawRecord)), 0);
+  }
+  EXPECT_EQ(prepared(dim, true).steps.size(), 4u);
 }
 
 TEST(View3dPrepare, EmptyOutlinesKeepTheirSlotsAndMapsRetainSubpixelPrecision) {

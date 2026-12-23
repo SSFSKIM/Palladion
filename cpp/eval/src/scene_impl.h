@@ -248,6 +248,14 @@ struct NodePrep {
   bool surface_varies = false;
   bool surface_time = false;  // it reads time, itself or through a read (K1.e)
   KernelInfo kernel;
+  /// A Surface coloured by value (package.fbs ColorBy), its range found where the build found it.
+  struct ColorByPrep {
+    S::SurfaceValue value = S::SurfaceValue::Z;
+    float low = 0, high = 0;
+    std::vector<std::pair<float, std::array<float, 3>>> stops;  // place, sRGB-encoded colour
+    S::Interpolation interpolation = S::Interpolation::OkLab;
+  };
+  std::shared_ptr<const ColorByPrep> color_by;
 
   // C3 V2's path operations (path_ops.h), morph (morph_bake.h) and glyph item
   // (glyph_nodes.h); `glyph` is set for a Glyph node.
@@ -353,6 +361,14 @@ struct NodePrep {
   bool double_sided = false;
   S::Projection projection = S::Projection::Perspective;
   S::LightKind light = S::LightKind::Directional;
+  bool casts_shadows = false;  // a Surface or a Light: package.fbs
+  float angular_size = 0, width = 0, height = 0;
+  bool two_sided = false;
+  struct {
+    bool automatic = false;
+    std::array<double, 3> color{};
+    double area = 0;
+  } surfaces;  // a Fill's
 
   bool draws_2d() const {
     return kind == S::NodeKind::Path2D || kind == S::NodeKind::Text || kind == S::NodeKind::Equation ||
@@ -558,6 +574,7 @@ struct SceneEvaluator::Impl {
   std::int32_t camera = -1;  // the first Camera node
   std::uint32_t view_group = kWorldFrame;  // Composition.view_group: the 2D camera's, or none
   std::array<double, 3> background{};
+  S::Look look = S::Look::Film;
   std::array<double, 2> frame_size{};
   double curve_tolerance = 0;                             // frame units (scene.cpp)
   std::map<ir::Hash, std::vector<std::uint8_t>> derived;  // kernels

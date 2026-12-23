@@ -70,7 +70,7 @@ import palladion.gpu.bump;
     emit("tier1_geometry", geom)
     # The one shading model, for kernels: from its first function to where fragments begin.
     model = geom[geom.index("[ForceInline]\nfloat ggxD"):geom.index("// A fragment's premultiplied colour:")]
-    emit("shading", "#pragma once\n" + model.replace("gScene.step.", "SHADED->step[0]."))
+    emit("shading", "#pragma once\n" + model.replace("gScene.step.", "SHADED->step[0].").replace("gScene.draws[", "SHADED->draws["))
     emit("view_ids", (here / "ids.slang").read_text())
     emit("view_opaque", replace(read("opaque"), "    OpaqueOut o;", "    if (culled(i.draw, front)) discard;\n    OpaqueOut o;"))
     # The views of engine.shutter: one target, the draw's number in its alpha.

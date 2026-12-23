@@ -424,7 +424,7 @@ bool opaque_fits(const FitContext& c) {
 // Why the view's node is not the one that this frame's data was prepared for, or "".
 std::string mismatch(const SizeContext& c, const FrameData& f) {
   const auto& p = c.nodes.front()->params;
-  if (p[0].hash == f.source->view->hash && p[1].hash == f.source->scene3->hash && p[2].u < f.view3d.steps3d &&
+  if (p[0].hash == f.source->view->hash && p[1].hash == f.source->scene3->hash && p[2].u < f.view3d.steps.size() &&
       f.width == c.width && f.height == c.height)
     return c.nodes.front()->inputs.at(kSurfacePort).size() == f.view3d.surfaces.size()
                ? "" : "the view's list of surfaces does not match the prepared description";
@@ -918,6 +918,12 @@ Sizes sizes(const SizeContext& c) {
 void upload(const CpuContext& c) {
   const auto& f = frame(c.frame);
   upload(c.frame, c.nodes.front()->params[2].u, {f.width, f.height, 0}, c.stream[0], c.stream[1]);
+}
+
+void light_at(const void* context, U light, std::span<std::byte> uniforms) {
+  const StepUniforms& from = frame(context).view3d.steps[light];
+  std::memcpy(uniforms.data() + offsetof(StepUniforms, env), from.env, sizeof from.env);
+  std::memcpy(uniforms.data() + offsetof(StepUniforms, lightDir), from.lightDir, sizeof from.lightDir + sizeof from.lightE);
 }
 
 void upload(const void* context, U k, const Target& t, std::span<std::byte> uniforms, std::span<std::byte> to) {

@@ -2,7 +2,7 @@
 // instants of the shutter is looked up in the view nearest in time, at the place the surface seen there comes from
 // (shaders/regions/shutter.slang; perf/tools/motionblur has the method's study).
 //
-//   engine.shutter   the background and frame size, as engine.composite has them; the view's and the scene's hashes, as
+//   engine.shutter   the background, frame size and look, as engine.composite has them; the view's and the scene's hashes, as
 //                    engine.view3d; the steps that the description has. It reads the scene's surfaces given as a formula
 //                    and one overlay that holds through the shutter, or none.
 //

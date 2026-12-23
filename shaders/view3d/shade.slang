@@ -32,10 +32,11 @@ float3 words3(uint* from) { return float3(asfloat(from[0]), asfloat(from[1]), as
 float3 clipOf(DrawRec d, float3 p) { return (d.mvp[0] * p.x + d.mvp[1] * p.y + d.mvp[2] * p.z + d.mvp[3]).xyw; }
 
 // Radiance with alpha 1, or display-linear light with alpha 0, rounded to halves as a target would keep them.
-float4 surfaceColour(uint id, int2 p) {
+float4 triangleColour(uint id, int2 p) {
     const Chunk chunk = chunkOf(SHADED, id);
-    const DrawRec d = SHADED->draws[chunk.draw];
-    if ((d.meta.x & kFlagDisplay) != 0u) return float4(roundHalf3(d.base.rgb), 0.0);
+    DrawRec d = SHADED->draws[chunk.draw];
+    const bool display = (d.meta.x & kFlagDisplay) != 0u;
+    if (display && d.meta.w == 0u) return float4(roundHalf3(d.base.rgb), 0.0);
     uint* mesh = ((MeshWords*)(SHADED + 1))[chunk.mesh].words;
     uint* at = mesh + chunk.indices + 3u * ((id - 1u) & ((1u << SHADED->bits) - 1u));
     uint* vertices = mesh + chunk.vertices;
@@ -52,6 +53,8 @@ float4 surfaceColour(uint id, int2 p) {
     float3 w = float3(dot(bc, to), dot(cross(cc, ca), to), dot(cross(ca, cb), to));
     w /= w.x + w.y + w.z;
     const float3 at3 = pa * w.x + pb * w.y + pc * w.z;
+    d.base.rgb = surfaceColour(d, d.meta.w == 0u ? 0.0 : dot(d.base.rgb, at3) + d.params.y);
+    if (display) return float4(roundHalf3(d.base.rgb), 0.0);
     const float3 world = (d.model[0] * at3.x + d.model[1] * at3.y + d.model[2] * at3.z + d.model[3]).xyz;
     const float3 n = words3(a + 3) * w.x + words3(b + 3) * w.y + words3(c + 3) * w.z;
     const float3 normal = (d.normal[0] * n.x + d.normal[1] * n.y + d.normal[2] * n.z).xyz;
@@ -67,7 +70,7 @@ void sampleColours(uint id[4], int2 p, float3 background, out float4 colour[4]) 
     }
     while (todo != 0u) {
         const uint first = firstbitlow(todo), which = id[first];
-        const float4 c = surfaceColour(which, p);
+        const float4 c = triangleColour(which, p);
         [ForceUnroll] for (uint s = 0; s < 4; ++s)
             if (id[s] == which) {
                 colour[s] = c;

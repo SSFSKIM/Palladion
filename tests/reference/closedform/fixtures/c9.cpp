@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include <palladion/ir/snapshot.h>
 #include "palladion/reference/closedform_kit.h"
 
 namespace palladion::reference::closedform {
@@ -247,7 +248,7 @@ Built white_furnace() {
   const Ball balls[] = {{80, 45, 1, 0}, {240, 45, 0.3f, 0}, {80, 135, 0.6f, 1}, {240, 135, 0.05f, 1}};
   Scene s(W, H, 1);
   const Rgb shown = tm_of(s)(environment);
-  s.snapshot().tier1->environment = std::make_unique<S::Vec3f>(float(environment[0]), float(environment[1]), float(environment[2]));
+  s.snapshot().tier1->sky = palladion::ir::even_sky({float(environment[0]), float(environment[1]), float(environment[2])});
   s.snapshot().view->background =
       std::make_unique<S::Vec3f>(float(srgb_encode(shown[0])), float(srgb_encode(shown[1])), float(srgb_encode(shown[2])));
   std::uint32_t entity = 0;
@@ -301,14 +302,10 @@ Built lit_sphere() {
   const double len = std::sqrt(0.5 * 0.5 + 0.6 * 0.6 + 0.7 * 0.7);
   const std::array<double, 3> l{0.5 / len, 0.6 / len, 0.7 / len};  // towards the light: right, up, towards the camera
   Scene s(W, H, 1);
-  s.snapshot().tier1->environment = std::make_unique<S::Vec3f>(float(environment), float(environment), float(environment));
+  s.snapshot().tier1->sky = palladion::ir::even_sky({float(environment), float(environment), float(environment)});
   const std::uint32_t d = s.draw(sphere_mesh(s, cx, cy, radius), 1, S::RadiometricDomain::SceneReferred, false, base, 1, kBlack);
   s.snapshot().tier1->draws[d]->material->roughness = roughness;
-  auto light = std::make_unique<S::DirectionalLightT>();
-  light->direction = std::make_unique<S::Vec3f>(float(l[0]), float(l[1]), float(l[2]));
-  light->color = std::make_unique<S::Vec3f>(1.0f, 1.0f, 1.0f);
-  light->illuminance = float(illuminance);
-  s.snapshot().tier1->lights.push_back(std::move(light));
+  s.snapshot().tier1->lamps.push_back(palladion::ir::still_sun({float(l[0]), float(l[1]), float(l[2])}, {1.0f, 1.0f, 1.0f}, float(illuminance)));
 
   const ToneMap tm = tm_of(s);
   Built b;

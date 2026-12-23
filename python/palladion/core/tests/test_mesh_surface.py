@@ -56,16 +56,25 @@ def test_what_does_not_describe_a_mesh_is_refused_at_the_line_that_wrote_it():
     assert "2 normals for 3 positions" in refused(normals=[(0, 0, 1)] * 2)
     assert "is zero" in refused(normals=[(0, 0, 1), (0, 0, 0), (0, 0, 1)])
     assert "[:, ::-1]" in refused(normals=[(0, 0, -1)] * 3)
-    assert "no triangle of the mesh has an area" in refused(indices=[(0, 1, 1)], smooth=True)
+    assert "no triangle of the mesh has an area" in refused(indices=[(0, 1, 1)], normals="smooth")
     for angle in (-1, 4, math.nan):
-        assert "in radians" in refused(smooth=angle)
+        assert "in radians" in refused(normals="smooth", crease=angle)
 
 
-def test_normals_and_smooth_belong_to_a_mesh_and_exclude_each_other():
-    with pytest.raises(TypeError, match="give one"):
-        Surface(positions=TRIANGLE, indices=[(0, 1, 2)], normals=[(0, 0, 1)] * 3, smooth=True)
-    with pytest.raises(TypeError, match="belong to a mesh"):
-        Surface(lambda u, v: (u, v, 0.0), smooth=True)
+def test_how_a_mesh_is_shaded_is_one_keyword():
+    mesh = {"positions": CUBE, "indices": CUBE_FACES}
+    whole = mesh_data(Surface(**mesh, normals="smooth", crease=math.pi))
+    assert (whole.PositionsLength(), whole.NormalsLength()) == (24, 24)
+    assert mesh_data(Surface(**mesh, normals="smooth")).PositionsLength() == 72  # 30 degrees: a cube keeps its edges
+    assert mesh_data(Surface(**mesh, normals="flat")).NormalsIsNone()
+    for given in ({}, {"normals": "flat"}, {"normals": CUBE - 0.5}):
+        with pytest.raises(TypeError, match="write both"):
+            Surface(**mesh, **given, crease=1.0)
+    with pytest.raises(ValueError, match="one normal for each position"):
+        Surface(**mesh, normals="round")
+    for given in ({"normals": "smooth"}, {"crease": 1.0}):
+        with pytest.raises(TypeError, match="belong to a mesh"):
+            Surface(lambda u, v: (u, v, 0.0), **given)
 
 
 def test_the_package_holds_the_normals_at_length_one_and_a_flat_mesh_holds_none():

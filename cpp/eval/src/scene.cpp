@@ -380,6 +380,7 @@ class Preparer {
   void paints(std::uint32_t i);
   bool source(std::uint32_t i, const S::Path2D& path);
   bool surface(std::uint32_t i, const S::ParametricSurface& s);
+  bool color_by(std::uint32_t i, const S::ColorBy& c);
   /// Node i's path resource as the source of its path operations (NodePrep::ops_source); a
   /// candidate for the frame's choice of route when it can switch between the resource and its
   /// cut (Impl::ops_on_resources): undashed, its trim tracked or an expression. A dashed one is
@@ -457,6 +458,7 @@ bool Preparer::run() {
   if (through.size() == facts_.size()) through_ = std::move(through);  // else every value is taken as timed
 
   if (const S::Vec3* bg = comp_->background()) e_.background = {bg->x(), bg->y(), bg->z()};
+  e_.look = comp_->look();
   if (const S::Vec2* fs = comp_->frame_size()) e_.frame_size = {fs->x(), fs->y()};
   e_.view_group = comp_->view_group();  // a node, or none (validate_expressions' check_view_group)
   // Curves are flattened to 2^-16 of the frame's height, in frame units (0.033 px at
@@ -735,9 +737,16 @@ bool Preparer::node(std::uint32_t i) {
     case S::NodeKind::Camera:
       p.projection = n.kind_as_Camera()->projection();
       return true;
-    case S::NodeKind::Light:
-      p.light = n.kind_as_Light()->kind();
+    case S::NodeKind::Light: {
+      const S::Light& l = *n.kind_as_Light();
+      p.light = l.kind();
+      p.casts_shadows = l.casts_shadows();
+      if (p.light == S::LightKind::Directional) p.angular_size = float(l.angular_size());
+      p.width = float(l.width()), p.height = float(l.height());
+      p.two_sided = l.two_sided();
+      if (const S::Vec3* c = l.mean_color(); c && l.automatic()) p.surfaces = {true, {c->x(), c->y(), c->z()}, l.area()};
       return true;
+    }
     case S::NodeKind::Path2D:
     case S::NodeKind::Text:
     case S::NodeKind::Equation:
@@ -905,6 +914,8 @@ bool Preparer::geometry(std::uint32_t i) {
     case S::NodeKind::Surface: {
       const S::Surface& s = *n.kind_as_Surface();
       p.double_sided = s.double_sided();
+      p.casts_shadows = s.casts_shadows();
+      if (s.color_by() && !color_by(i, *s.color_by())) return false;
       if (const S::ParametricSurface* ps = s.source_as_ParametricSurface()) return surface(i, *ps);
       if (const S::MeshResource* mr = s.source_as_MeshResource()) {
         ir::Hash hash;
@@ -912,6 +923,8 @@ bool Preparer::geometry(std::uint32_t i) {
         if (!mesh) return false;
         if (auto why = mesh_data_problem(e_.container->resource(mr->data()->index())); !why.empty())
           return invalid(name + ": its mesh resource " + why, std::int32_t(i));
+        if (mesh->colors() && mesh->colors()->size())
+          return unsupported(name + ": a mesh's colours per vertex are not drawn yet", std::int32_t(i));
         const std::size_t vertices = (mesh->positions() ? mesh->positions()->size() : 0) / 3;
         for (std::size_t k = 0; k < vertices; ++k)
           extend(p.local_bounds, mesh->positions()->Get(std::uint32_t(3 * k)),
@@ -1114,6 +1127,26 @@ Graph extract(const Graph& graph, std::span<const std::uint32_t> outputs, std::v
   renumbered.clear();
   for (std::uint32_t o : outputs) renumbered.push_back(live.value(o));
   return out;
+}
+
+/// check_colors (validate.cpp) holds what a ColorBy may be; here is what this version draws of it.
+bool Preparer::color_by(std::uint32_t i, const S::ColorBy& c) {
+  if (c.value() > S::SurfaceValue::Z)
+    return unsupported(node_name(i) + ": colour by " + S::EnumNameSurfaceValue(c.value()) + " is not drawn yet; colour by X, Y or Z",
+                       std::int32_t(i));
+  auto out = std::make_shared<NodePrep::ColorByPrep>();
+  out->value = c.value();
+  out->interpolation = c.interpolation();
+  double low = c.low(), high = c.high();
+  if (c.automatic())
+    if (const auto* baked = e_.pkg->baked(); baked && baked->color_ranges())
+      for (const S::ColorRange* r : *baked->color_ranges())
+        if (r->node() == i) low = r->low(), high = r->high();
+  out->low = float(low), out->high = float(high);
+  for (const S::PaletteStop* s : *c.palette())
+    out->stops.push_back({float(s->place()), {float(s->color().x()), float(s->color().y()), float(s->color().z())}});
+  e_.nodes[i].color_by = std::move(out);
+  return true;
 }
 
 bool Preparer::surface(std::uint32_t i, const S::ParametricSurface& s) {
