@@ -776,7 +776,10 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
             refuse(ir::code("PAINT_INVALID"), i, what + "'s place holds a number that is not finite");
             break;
           }
-      const std::string a = soft ? " is a picture" : image ? " is an image" : " is a gradient";
+      if (const auto* im = image ? nodes->Get(of)->kind_as_ImagePaint() : nullptr;
+          im && (im->wrap_u() != schema::Spread::Pad || im->wrap_v() != schema::Spread::Pad))
+        refuse(ir::code("PAINT_UNSUPPORTED"), i, what + " is an image that repeats, which only one on a 3D surface does yet");
+      const std::string a = soft ? " is a picture : image ? " is an image" : " is a gradient";
       if (soft && use->unit() != schema::PaintUnit::User)
         refuse(ir::code("PAINT_INVALID"), i, what + a + ", which lies where its source lies, in no box; its unit is User");
       if (card[i])
@@ -804,6 +807,8 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
 // ------------------------------------------------------------------ surfaces coloured by value (C5)
 
 /// What a ColorBy holds (package.fbs). Its formula, an expression, is checked with the others.
+std::string shortest(double v);
+
 bool check_colors(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   using V = schema::SurfaceValue;
   const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr;
@@ -837,6 +842,62 @@ bool check_colors(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       }
       last = p.place();
     }
+  }
+  return ok;
+}
+
+/// What a surface's images are (package.fbs SurfaceMap). What a mesh must bring for them is its resource's (scene.cpp).
+bool check_maps(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
+  using M = schema::SurfaceMapKind;
+  const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr;
+  bool ok = true;
+  for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
+    const auto refuse = [&](const std::string& what, const char* code = "SURFACE_MAP_INVALID") {
+      Context ctx;
+      ctx.node = i;
+      locate(d.add(ir::code(code), "node " + std::to_string(i) + what), pkg, ctx);
+      ok = false;
+    };
+    const schema::Surface* s = nodes->Get(i)->kind_as_Surface();
+    if (!s) continue;
+    std::int32_t last = -1;
+    for (std::uint32_t k = 0; s->maps() && k < s->maps()->size(); ++k) {
+      const schema::SurfaceMap& m = *s->maps()->Get(k);
+      if (m.kind() > M::MAX || std::int32_t(m.kind()) <= last) {
+        refuse(" has an image of no kind there is, two of a kind, or images out of the order of their kinds");
+        break;
+      }
+      last = std::int32_t(m.kind());
+      const std::string what = "'s " + std::string(schema::EnumNameSurfaceMapKind(m.kind())) + " image ";
+      const schema::PaintUse* use = m.paint();
+      if (!use || use->node() >= nodes->size()) {
+        refuse(what + "names no definition");
+        continue;
+      }
+      const schema::ImagePaint* image = nodes->Get(use->node())->kind_as_ImagePaint();
+      if (!image) {
+        refuse(what + "is a " + schema::EnumNameNodeKind(nodes->Get(use->node())->kind_type()) +
+                   "; of the paints only an ImagePaint can lie on a surface yet", "PAINT_UNSUPPORTED");
+        continue;
+      }
+      if (image->tinted() || use->unit() != schema::PaintUnit::User) refuse(what + "is tinted, or lies in a box: a surface has neither");
+      if (use->place())
+        for (const double v : *use->place()->m())
+          if (!std::isfinite(v)) {
+            refuse(what + "has a place that is not finite");
+            break;
+          }
+      const bool leans = m.kind() == M::Normal, shades = m.kind() == M::Occlusion;
+      if (!(m.strength() >= 0) || !std::isfinite(m.strength()) || (shades && m.strength() > 1) || (!leans && !shades && m.strength() != 1))
+        refuse(what + "has a strength of " + shortest(m.strength()) + (leans ? "; one is 0 or more" : shades ? "; one is from 0 to 1" : ", which only a normal and an occlusion have"));
+      if (m.alpha() && m.kind() != M::Color) refuse(what + "gives an alpha, which only a Color does");
+      if (m.uv_set() > (s->source_as_MeshResource() ? 1 : 0)) refuse(what + "lies by a set of coordinates the surface does not have");
+      if (m.kind() == M::Color && s->color_by()) refuse(what + "stands beside a colour by value, which is the surface's colour");
+    }
+    const bool cuts = last == std::int32_t(M::Cut);
+    if (cuts ? !(s->cut() > 0 && s->cut() <= 1) : s->cut() != 0)
+      refuse(cuts ? " is cut out where an opacity is below " + shortest(s->cut()) + ", which is not over 0 and at most 1"
+                  : std::string(" has a cut and no Cut image"));
   }
   return ok;
 }
@@ -2158,6 +2219,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   members = check_property_kinds(pkg, diagnostics) && members;
   members = check_paints(pkg, diagnostics) && members;
   members = check_colors(pkg, diagnostics) && members;
+  members = check_maps(pkg, diagnostics) && members;
   members = check_lights(pkg, diagnostics) && members;
   members = check_path_ops(pkg, diagnostics) && members;
   members = check_morphs(pkg, diagnostics) && members;

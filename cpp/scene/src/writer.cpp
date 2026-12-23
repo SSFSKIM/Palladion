@@ -59,8 +59,17 @@ bool same_bits_span(const std::vector<double>& a, const std::vector<double>& b) 
   return a.size() == b.size() && (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(double)) == 0);
 }
 /// frame_snapshot.cpp collapse: a per-step vector whose entries are all bit-identical to its first.
-void collapse(std::vector<Mat4>& v) {
-  if (std::all_of(v.begin(), v.end(), [&](const Mat4& m) { return same_bits(m, v[0]); })) v.resize(1);
+template <class M>
+void collapse(std::vector<M>& v) {
+  if (std::all_of(v.begin(), v.end(), [&](const M& m) { return same_bits(m, v[0]); })) v.resize(1);
+}
+
+/// The surface's u, v on an image that `place` puts there, its first row at 0. One with no width or height is its middle.
+Affine2 to_image(const Affine2d& p) {
+  const double det = p[0] * p[3] - p[1] * p[2];
+  if (det == 0 || !std::isfinite(1 / det)) return {0, 0, 0, 0, 0.5f, 0.5f};
+  const double a = p[3] / det, b = -p[1] / det, c = -p[2] / det, d = p[0] / det;
+  return {f32(a), f32(-b), f32(c), f32(-d), f32(-(a * p[4] + c * p[5])), f32(1 + b * p[4] + d * p[5])};
 }
 
 // -- the anchor step (frame_snapshot.cpp anchor, rebase, rebased) -------------------------------
@@ -275,6 +284,12 @@ eval::Mat4 Writer::relative(const eval::Mat4& m) const {
 
 void Writer::sections_at(const Scene& sc) {
   for (Placed3& p : placed3_) p.per_step.push_back(mat4f(relative(world(at(sc, p.node), Reader::W9))));
+  for (const auto& [i, draw] : mapped3_)
+    for (SurfaceMap& m : scene3_->draws[draw].maps) {
+      const eval::NodePrep& p = prep(i);
+      const std::size_t at = std::find_if(p.maps.begin(), p.maps.end(), [&](const auto& x) { return x.kind == m.kind; }) - p.maps.begin();
+      m.to_image.push_back(to_image(node(sc, i).paints->maps[at].place));
+    }
   for (Kernel3& kd : kernels3_) {
     const eval::KernelInfo& kn = prep(kd.node).kernel;
     std::vector<float> slice;
@@ -2668,6 +2683,7 @@ void Writer::tier1_first() {
   scene3_ = std::make_shared<Scene3>();
   placed3_.clear();
   kernels3_.clear();
+  mapped3_.clear();
   camera_steps_.clear();
   const Scene& s0 = *scenes_[0];
   Scene3& t = *scene3_;
@@ -2678,6 +2694,7 @@ void Writer::tier1_first() {
       if (auto d = draw3d(i)) {
         placed3_.push_back({i, false, t.draws.size(), {}});
         if (d->kind == Draw3::Kind::Kernel) kernels3_.push_back({i, t.draws.size(), {}});
+        if (!d->maps.empty()) mapped3_.push_back({i, t.draws.size()});
         t.draws.push_back(std::move(*d));
       }
     if (p.card == std::int32_t(i))
@@ -2722,6 +2739,7 @@ std::shared_ptr<const Scene3> Writer::tier1() {
     } else {
       Draw3& d = t.draws[p.index];
       d.model = std::move(p.per_step);
+      for (SurfaceMap& m : d.maps) collapse(m.to_image);
       seal(d);
     }
   }
@@ -2773,6 +2791,13 @@ std::optional<Draw3> Writer::draw3d(std::uint32_t i) {
     d.color_by = ValueColor{by.value, by.low, by.high, kept_list(make_stop_list(std::move(stops), by.interpolation, false)), share};
   }
   d.translucent = alpha < 1.0f;
+  const bool unlit = p.domain == S::RadiometricDomain::DisplayReferred;
+  for (const eval::NodePrep::MapPrep& m : p.maps) {
+    if (unlit && m.kind != S::SurfaceMapKind::Color && m.kind != S::SurfaceMapKind::Cut) continue;
+    d.maps.push_back({m.kind, m.paint->data, {}, m.paint->wrap_u, m.paint->wrap_v, m.paint->pixelated, m.alpha, m.uv_set, m.strength});
+    if (m.kind == S::SurfaceMapKind::Cut) d.cut = p.cut;
+    d.translucent = d.translucent || m.alpha;
+  }
   d.domain = p.domain == S::RadiometricDomain::Inherit ? S::RadiometricDomain::SceneReferred : p.domain;
   if (d.domain == S::RadiometricDomain::DisplayReferred) {  // drawn unlit: these show nothing
     d.material.metalness = 0;

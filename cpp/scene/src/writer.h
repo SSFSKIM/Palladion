@@ -513,6 +513,7 @@ class Writer {
     std::vector<std::vector<float>> slices;
   };
   std::vector<Kernel3> kernels3_;
+  std::vector<std::pair<std::uint32_t, std::size_t>> mapped3_;  // the draws with images on them: the node, and which it is
   std::vector<CameraStep> camera_steps_;
   float exposure_ = 0;
   std::optional<eval::LightSteps> light_;  // a frame with a 3D draw or card: its light, step by step
