@@ -1,20 +1,20 @@
 """What many 3D objects cost, from the Python script to finished frames (scene.py's fields of debris).
 
-    tools/env python3 perf/workloads/debris/measure.py --out DIR [--rows REGEX] [--takes 3] [--list]
+    tools/env python3 perf/workloads/debris/measure.py --out DIR [--fields SPEC...] [--rows REGEX] [--takes 3] [--list]
     tools/env python3 perf/workloads/debris/measure.py --out DIR --table
 
-Every row is one measurement of one field and holds the machine's lock by itself (`tools/measure`, and with
-`--quiet-gpu` where the GPU draws), so other sessions' runs come between them. A row that met another program's work on
+Every row is one measurement of one field. The machine's lock is held (`tools/measure --quiet-gpu`) for some rows at a
+time, so that other sessions' runs come between them. A row that met another program's work on
 the CPU (over half a processor), or on the GPU, is taken again and never recorded. DIR/rows.jsonl keeps the rows; a
-second start goes on where the first ended. --table prints what is there as Markdown. Needs the release build of
+second start goes on where the first ended, and a file DIR/stop ends the first after its row. --table prints what is there as Markdown. Needs the release build of
 palladion, palladiond, pld-ir, pld-frame-stages and the SDK's compiled parts.
 
     python     the script: its nodes and its wire (scene.py --wire), its memory
     build      pld-ir build: the package from the wire, its bytes and the build's memory
     cpu        pld-frame-stages cpu: opening, describing, hashing, preparing, on one thread
     rate       the frame loop with no encoder, every picture drawn; its threads, its GPU
-    held       the same with every frame described and prepared before the clock starts
-    passes     the GPU time of each pass, the clocks held at their most
+    held       the same with every frame described and prepared before the clock starts, the GPU's clocks held at their most
+    passes     the GPU time of each pass, the clocks held too
     master     `palladion master` as a user runs it, by a daemon that is up: the first time it sees the package, and again
     preview    `palladion preview` by a daemon that is up: the scene's first picture, and after an edit to one rock
 """
@@ -43,8 +43,9 @@ SHARP, BLUR = "1", "8"
 OTHERS = .5  # processors that other programs may use beside a row
 
 
-def plan() -> list[tuple]:
-    """(row, field, options), in the order they are taken: what the first conclusions need comes first."""
+def plan(fields: list[str] = []) -> list[tuple]:
+    """(row, field, options), in the order they are taken: what the first conclusions need comes first. Of `fields`
+    alone, at 1080p, where there are any."""
     rows: list[tuple] = []
 
     def whole(spec: str, sizes=("1080p", "4k"), steps=(SHARP, BLUR), user=True):
@@ -54,14 +55,18 @@ def plan() -> list[tuple]:
             rows.append(("cpu", spec, {"steps": s}))
         for size in sizes:
             for s in steps:
-                for row in ("rate", "held", "passes", *(("master",) if user else ())):
+                for row in ("rate", *(("held",) if size == "1080p" else ()), "passes", *(("master",) if user else ())):
                     rows.append((row, spec, {"steps": s, "size": size}))
-            if user:
+            if user and (size == "1080p" or "16000" in spec):
                 rows.append(("preview", spec, {"steps": SHARP, "size": size}))
 
+    if fields:
+        for spec in fields:
+            whole(spec, sizes=("1080p",))
+        return list(dict.fromkeys((r, s, tuple(sorted(o.items()))) for r, s, o in rows))
     for count in (4000, 16000):
         whole(f"copies:{count},moving=1")
-        whole(f"distinct:{count},moving=1")
+        whole(f"distinct:{count},moving=1", sizes=("1080p",))
     whole("copies:10,moving=1")
     for count in (1000, 64000):
         whole(f"copies:{count},moving=1")
@@ -237,7 +242,7 @@ def one(row: str, spec: str, options: dict, out: Path) -> dict:
     count = int(spec.split(":")[1].split(",")[0])
     if row in ("cpu", "rate", "held", "passes"):
         many = 12 if row == "cpu" else 24 if row == "passes" else 48 if row == "held" else 200
-        clocks = [ROOT / "perf/tools/hold_clocks.sh"] if row == "passes" and LINUX else []
+        clocks = [ROOT / "perf/tools/hold_clocks.sh"] if row in ("held", "passes") and LINUX else []
         with Clocks(row != "cpu") as clock:
             got = json.loads(run([*clocks, BIN / "pld-frame-stages", row, at, 10, many, width, height, steps]))
         got["gpu_mhz"] = clock.middle()
@@ -260,11 +265,11 @@ def one(row: str, spec: str, options: dict, out: Path) -> dict:
                 t = time.perf_counter()
                 e = json.loads(run([BIN / "palladion", "master", package, "--preset", preset, *blur, "--no-cache", "--json",
                                     "--out", Path(tmp) / "v.mp4"], env=d.env))["encode"]
-                return {"wall": time.perf_counter() - t, "jobs": e["job_seconds"], "drawn": e["rendered"], "frames": e["frames"],
+                return {"wall": time.perf_counter() - t, "plan": e["plan_seconds"], "jobs": e["job_seconds"], "drawn": e["rendered"], "frames": e["frames"],
                         "renderer": e.get("renderer"), "refused": e.get("loop_refused")}
             make(package(out, "copies:10,moving=1,seconds=1"))  # the pipelines and the encoder are up, as in a day's work
             first, again = make(at), make(at)
-            return {**{f"first_{k}": v for k, v in first.items()}, "again_wall": again["wall"], "again_jobs": again["jobs"], **d.held()}
+            return {**{f"first_{k}": v for k, v in first.items()}, "again_wall": again["wall"], "again_plan": again["plan"], **d.held()}
     assert row == "preview"
     with Daemon(out) as d, tempfile.TemporaryDirectory(dir=out) as tmp:
         (Path(tmp) / ".git").mkdir()
@@ -297,64 +302,75 @@ def one(row: str, spec: str, options: dict, out: Path) -> dict:
                 "move": middle(moves, "picture"), "edits": edits, "count": count, **d.held()}
 
 
-def inner(key: str, out: Path) -> int:
-    row, spec, options = json.loads(key)
+def quiet() -> float | None:
+    """What other programs use, once it is little; None if it never is."""
     waited = time.monotonic()
     while (o := others(2)) > OTHERS:
-        if time.monotonic() - waited > 240:
-            print(f"debris: other programs use {o:.1f} processors", file=sys.stderr)
-            return 75
-    since = (busy(), ours(), time.monotonic())
-    live = {"value": 0.}  # the daemon ends inside the row, so its time is read while it lives
-    if row in ("master", "preview"):
-        keep = Daemon.__exit__
+        if time.monotonic() - waited > 120:
+            return None
+    return o
 
-        def last(self, *a):
-            live["value"] = others(since=since)
-            keep(self, *a)
-        Daemon.__exit__ = last
-    got = one(row, spec, dict(options), out)
-    beside = live["value"] if row in ("master", "preview") else others(since=since)
-    if beside > OTHERS:
-        print(f"debris: other programs used {beside:.1f} processors beside the row", file=sys.stderr)
-        return 75
-    print("ROW " + json.dumps({"row": row, "spec": spec, **dict(options), "others": round(beside, 2), "load": os.getloadavg()[0], "at": time.strftime("%FT%TZ", time.gmtime()),
-                               "boot": Path("/proc/sys/kernel/random/boot_id").read_text()[:8] if LINUX else "", **got}))
+
+def inner(keys: list, out: Path, minutes: float) -> int:
+    """Under the lock: rows, one after another, for so long. Each row's line is printed once no other program has been
+    beside it, on the processors or the GPU (perf/tools/mark.sh --edge, between two of them)."""
+    live = {"value": None}  # the daemon ends inside the row, so its time is read while it lives
+    keep = Daemon.__exit__
+
+    def last(self, *a):
+        live["value"] = others(since=since)
+        keep(self, *a)
+    Daemon.__exit__ = last
+    begun = time.monotonic()
+    for row, spec, options in keys:
+        if time.monotonic() - begun > 60 * minutes or (out / "stop").exists():
+            break
+        if quiet() is None:
+            print("debris: other programs use the processors", file=sys.stderr)
+            return 75
+        since, live["value"] = (busy(), ours(), time.monotonic()), None
+        said = {"row": row, "spec": spec, **dict(options), "load": os.getloadavg()[0], "at": time.strftime("%FT%TZ", time.gmtime()),
+                "boot": Path("/proc/sys/kernel/random/boot_id").read_text()[:8] if LINUX else ""}
+        try:
+            got = one(row, spec, dict(options), out)
+        except SystemExit as e:
+            got = {"failed": str(e)[-2500:]}
+        beside = live["value"] if live["value"] is not None else others(since=since)
+        edge = subprocess.run([ROOT / "perf/tools/mark.sh", "--edge"], capture_output=True, text=True)
+        if beside > OTHERS or edge.returncode:
+            print(f"debris: beside {label((row, spec, options))}: {beside:.1f} processors; {edge.stderr.strip()}", file=sys.stderr)
+            continue
+        print("ROW " + json.dumps({**said, "others": round(beside, 2), **got}), flush=True)
     return 0
 
 
 # ---- all of them ------------------------------------------------------------------------------------------------------
 
-def take(key, out: Path, tries: int = 40) -> dict | None:
-    row, spec, options = key
-    lock = [ROOT / "tools/measure", *(["--quiet-gpu"] if row in ("rate", "held", "passes", "master", "preview") else [])]
+def take(keys: list, out: Path, minutes: float) -> list[dict]:
     env = {**os.environ, "PALLADION_DEBRIS_ROW": f"{os.getpid()}-{time.monotonic_ns()}"}
-    for k in range(tries):
-        p = subprocess.run([*map(str, lock), sys.executable, __file__, "--out", str(out), "--one", json.dumps(key)], env=env, capture_output=True, text=True)
-        said = [x[4:] for x in p.stdout.splitlines() if x.startswith("ROW ")]
-        if not p.returncode and said:
-            return json.loads(said[0])
-        busy_ = p.returncode == 75 or "refused" in p.stderr
-        print(f"  {label(key)}: {'busy' if busy_ else 'failed'}: {p.stderr.strip().splitlines()[-1][:300] if p.stderr.strip() else p.returncode}", flush=True)
-        if not busy_:
-            return {"row": row, "spec": spec, **dict(options), "failed": p.stderr[-2500:]}
-        time.sleep(20)
-    return None
+    p = subprocess.run([str(ROOT / "tools/measure"), "--quiet-gpu", sys.executable, __file__, "--out", str(out), "--minutes", str(minutes),
+                        "--hold", json.dumps(keys)], env=env, capture_output=True, text=True)
+    for line in p.stderr.splitlines():
+        if line.startswith("debris:") or "refused" in line:
+            print("  " + line[:300], flush=True)
+    return [json.loads(x[4:]) for x in p.stdout.splitlines() if x.startswith("ROW ")]
 
 
 def main() -> int:
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("--out", type=Path, required=True)
     a.add_argument("--rows", default="", help="only the rows whose name has this pattern")
+    a.add_argument("--fields", nargs="+", default=[], metavar="SPEC", help="these fields and not the list below")
     a.add_argument("--takes", type=int, default=1, help="how often each row is wanted in all")
     a.add_argument("--list", action="store_true")
     a.add_argument("--table", action="store_true")
-    a.add_argument("--one", help=argparse.SUPPRESS)
+    a.add_argument("--minutes", type=float, default=12, help="how long the machine is held at once")
+    a.add_argument("--hold", help=argparse.SUPPRESS)
     o = a.parse_args()
     o.out = o.out.resolve()
-    if o.one:
-        return inner(o.one, o.out)
-    rows = [k for k in plan() if re.search(o.rows, label(k))]
+    if o.hold:
+        return inner([(r, s, tuple(map(tuple, x))) for r, s, x in json.loads(o.hold)], o.out, o.minutes)
+    rows = [k for k in plan(o.fields) if re.search(o.rows, label(k))]
     if o.list:
         print("\n".join(map(label, rows)))
         return 0
@@ -366,18 +382,21 @@ def main() -> int:
         print(table(had))
         return 0
     keyed = lambda r: (r["row"], r["spec"], tuple(sorted((k, r[k]) for k in ("size", "steps") if k in r and (k == "size" or r["row"] != "build"))))  # noqa: E731
-    for turn in range(o.takes):
-        for key in rows:
-            if sum(keyed(r) == key for r in had) > turn:
-                continue
-            got = take(key, o.out)
-            if got is None:
-                print(f"  {label(key)}: never quiet", flush=True)
-                continue
-            had.append(got)
-            with file.open("a") as f:
-                f.write(json.dumps(got) + "\n")
-            print(label(key), "FAILED" if "failed" in got else {k: v for k, v in got.items() if isinstance(v, float) and k not in ("others",)}, flush=True)
+    without = 0  # holds that gave nothing
+    while without < 200 and not (o.out / "stop").exists():
+        left = [k for turn in range(o.takes) for k in rows if sum(keyed(r) == k for r in had) <= turn]
+        if not left:
+            break
+        got = take(left, o.out, o.minutes)
+        without = 0 if got else without + 1
+        with file.open("a") as f:
+            for r in got:
+                had.append(r)
+                f.write(json.dumps(r) + "\n")
+                print(label(keyed(r)), f"FAILED: {r['failed'][-300:]}" if "failed" in r else
+                      " ".join(f"{k}={v:.4g}" for k, v in r.items() if isinstance(v, float) and k not in ("others", "load")), flush=True)
+        if not got:
+            time.sleep(20)
     return 0
 
 
