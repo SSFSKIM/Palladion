@@ -197,7 +197,7 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
       roots.shares = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity,
                           const graph::TodayRoots::FirstView* first) {
         if (!scenes) scenes = shadows::add_scenes(b, casters);
-        if (first) return shadows::add_shares_from_first(b, *description, surfaces, step, first->surfaces, first->shares, first->step, *scenes);
+        if (first) return shadows::add_shares_from_first(b, *description, surfaces, step, first->surfaces, first->shares, first->step, *scenes, opacity);
         return shadows::add_shares(b, *description, surfaces, *scenes, step, whole, opacity);
       };
   }

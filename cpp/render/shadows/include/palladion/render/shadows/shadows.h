@@ -74,10 +74,10 @@ std::vector<graph::NodeRef> add_shares(graph::GraphBuilder&, const scene::FrameD
                                        const CastScenes& scenes, std::uint32_t step, bool whole, float opacity = 1);
 
 /// For a second view at `step` whose first, at `from`, has these surfaces and add_shares' `shares` of them, asked `whole`.
-/// Both views have the same size.
+/// Both views have the same size, and both products hold the same things: what is seen through as add_shares has it.
 std::vector<graph::NodeRef> add_shares_from_first(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef surfaces, std::uint32_t step,
                                                   graph::NodeRef first, std::span<const graph::NodeRef> shares, std::uint32_t from,
-                                                  const CastScenes& scenes);
+                                                  const CastScenes& scenes, float opacity = 1);
 
 /// The kinds and their implementations. After view3d::register_lit_kind and rays::register_rays.
 void register_shadows(graph::Registry&);

@@ -419,9 +419,9 @@ std::vector<NodeRef> add_shares(GraphBuilder& b, const scene::FrameDescription& 
   return add(b, d, surfaces, scenes, step, whole, opacity, nullptr);
 }
 std::vector<NodeRef> add_shares_from_first(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, U step, NodeRef first,
-                                           std::span<const NodeRef> shares, U from, const CastScenes& scenes) {
+                                           std::span<const NodeRef> shares, U from, const CastScenes& scenes, float opacity) {
   const Taken taken{first, shares, from};
-  return add(b, d, surfaces, scenes, step, true, 1, &taken);
+  return add(b, d, surfaces, scenes, step, true, opacity, &taken);
 }
 
 void register_shadows(Registry& r) {
