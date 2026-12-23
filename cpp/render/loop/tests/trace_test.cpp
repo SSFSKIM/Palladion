@@ -647,7 +647,10 @@ TEST(TraceLoop, ForcedRetry) {
   EXPECT_TRUE(forced.load());
   checkCommitted(r, 4);
   checkLetGo(r);
-  r.engine->read([&](const Core& c) { EXPECT_GE(counters(c).retries + counters(c).cold, 1u); });
+  r.engine->read([&](const Core& c) {
+    EXPECT_EQ(counters(c).retries, 1u);
+    EXPECT_EQ(counters(c).cold, 0u);  // the retry's own frame is the one delivered
+  });
 }
 
 // The two-holds control: position 0's commit I/O is held while position 1 completes and holds its own output; position
@@ -3846,8 +3849,8 @@ TEST(TraceLoop, ARegionRefusedToAKeptFrameCostsOneColdAttempt) {
         refused += !n.done && n.reason.find("holds no stream region") != std::string::npos;
       for (const auto& [id, a] : c.attemptRecords()) before += a.cause == Cause::RefusedBeforeRecord;
       EXPECT_EQ(counters(c).retries, 1u);
-      if (full) EXPECT_EQ(counters(c).cold, 1u);
-      EXPECT_LE(c.attemptRecords().size(), 2u);
+      EXPECT_EQ(counters(c).cold, full ? 1u : 0u);
+      EXPECT_EQ(c.attemptRecords().size(), full ? 2u : 1u);
     });
     EXPECT_EQ(refused, full ? 1u : 0u);
     EXPECT_EQ(before, full ? 1u : 0u);  // of the position's retryLimit
