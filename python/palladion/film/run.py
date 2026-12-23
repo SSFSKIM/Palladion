@@ -279,7 +279,7 @@ def _shot_flags(flags: argparse.Namespace) -> list[str]:
                                                         "rehearse", "no_cache")
              if name in every or name != "sheet" and getattr(flags, name)]
     given += ["--preset", flags.preset]
-    for name in ("size", "look", "shutter_angle", "shutter_steps", "blob_root"):
+    for name in ("size", "every", "look", "shutter_angle", "shutter_steps", "blob_root"):
         if value := getattr(flags, name):
             given += [f"--{name.replace('_', '-')}", str(value)]
     return given

@@ -65,8 +65,8 @@ struct Lasting {
 // One for a finding's code and the two nodes, whichever is on top.
 using Contacts = std::map<std::tuple<std::string_view, std::uint32_t, std::uint32_t>, Lasting>;
 
-// By text, how far past the frame's edge it is at each instant it is readable, without end where it
-// is all outside.
+// By text, how far past the frame's edge it is at each instant it is readable, of its own height;
+// without end where it is all outside.
 using Edges = std::map<std::uint32_t, std::vector<std::pair<std::size_t, double>>>;
 
 const char* code_of(Hit::Kind k) {
@@ -251,7 +251,7 @@ std::vector<Hit> contacts(const Elements& e, const eval::EvaluatedScene& s, cons
     const Text& t = a->second;
     if (!running_off.contains(e.axes[a->first]) || e.names_axis(a->first)) {  // an axis's own numerals run off with it
       const double past = past_edge(t.drawn);
-      edges[a->first].emplace_back(instant, t.drawn.meets(frame) ? past : std::numeric_limits<double>::infinity());
+      edges[a->first].emplace_back(instant, t.drawn.meets(frame) ? past / t.drawn.height() : std::numeric_limits<double>::infinity());
       if (past > -kMargin && !unseen(t.drawn.common(frame), t.at, nullptr)) hits.push_back({a->first, a->first, past, Hit::Edge});
     }
     for (auto b = std::next(a); b != texts.end(); ++b) {
@@ -441,7 +441,8 @@ void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, i
   }
 
   // Past the edge for less than that is a text sliding in or out, or fading as it goes, unless it
-  // comes from inside the frame and goes back: a label that follows something too close to the edge.
+  // comes from inside the frame and goes back, half its height past the edge or more: a label that
+  // follows something too close to the edge.
   for (auto& [text, at] : edges) {
     const auto told = lasting.find({code_of(Hit::Edge), text, text});
     if (told == lasting.end() || told->second.samples >= instants.in(kLasts)) continue;
@@ -450,10 +451,12 @@ void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, i
     for (std::size_t k = 0, end; k < at.size(); k = end) {
       end = k + 1;
       if (at[k].second <= 0 || std::isinf(at[k].second)) continue;
-      while (end < at.size() && at[end].second > 0 && !std::isinf(at[end].second) && at[end].first == at[end - 1].first + 1) ++end;
+      double deepest = at[k].second;
+      while (end < at.size() && at[end].second > 0 && !std::isinf(at[end].second) && at[end].first == at[end - 1].first + 1)
+        deepest = std::max(deepest, at[end++].second);
       const bool from_inside = k > 0 && at[k - 1].first + 1 == at[k].first && at[k - 1].second <= 0;
       const bool back = end < at.size() && at[end - 1].first + 1 == at[end].first && at[end].second <= 0;
-      if (from_inside && back) dips += end - k;
+      if (from_inside && back && deepest >= 0.5) dips += end - k;
     }
     if (dips >= instants.in(kDips)) told->second.enough = true;
   }
@@ -559,6 +562,18 @@ void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, i
   });
   for (const Worker& w : workers) seen.add(w.seen);
   unseen = by_line();
+  // Numbers along a line that runs out of the frame: those outside are no loss where one line of the
+  // script writes them all in one group, and three or more of them are seen.
+  auto number = [&](std::uint32_t i) {
+    std::string words = e.words(i);
+    std::erase_if(words, [](char x) { return x == '$' || x == ' ' || x == '{' || x == '}'; });
+    if (words.starts_with('-') || words.starts_with('+')) words.erase(0, 1);
+    return !words.empty() && words.find_first_not_of("0123456789.") == std::string::npos && words.find_first_of("0123456789") != std::string::npos;
+  };
+  std::map<std::tuple<std::string, std::int32_t>, std::set<std::uint32_t>> numbered;  // seen, by line and group
+  auto series = [&](std::uint32_t i) { return std::tuple(e.where(i), e.nodes[i]->parent()); };
+  for (std::uint32_t i = 0; i < e.nodes.size(); ++i)
+    if (e.text[i] == std::int32_t(i) && seen.shown[line[i]] && number(i)) numbered[series(i)].insert(i);
   // A text never drawn whose words another text shows is there to hold a place in a layout.
   std::set<std::string> read;
   for (std::uint32_t i = 0; i < e.nodes.size(); ++i)
@@ -572,6 +587,10 @@ void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, i
       continue;
     }
     if (const std::string words = e.words(first); !l.drawn && !words.empty() && read.contains(words)) continue;
+    if (l.drawn && e.text[first] == std::int32_t(first) && number(first)) {
+      const auto row = numbered.find(series(first));
+      if (row != numbered.end() && row->second.size() >= 3) continue;
+    }
     const std::string many = l.count > 1 ? " and " + std::to_string(l.count - 1) + " more from this line" : "";
     report(l.drawn ? "OFF_FRAME" : "NEVER_SHOWN", first,
            e.name(first) + many + (l.drawn ? ": outside the frame whenever drawn" : ": drawn in no frame"), 0, frames - 1);

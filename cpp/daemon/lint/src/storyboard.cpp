@@ -349,14 +349,23 @@ std::vector<Action> actions(const Elements& e, const S::ScenePackage& pkg, const
 
 }  // namespace
 
-Storyboard storyboard(const ir::Container& package, const eval::SceneEvaluator& evaluator) {
+Storyboard storyboard(const ir::Container& package, const eval::SceneEvaluator& evaluator, double every) {
   Storyboard out;
   const S::ScenePackage& pkg = *package.package();
   if (!pkg.composition() || !pkg.composition()->nodes()) return out;
   const Elements e(*pkg.composition());
   const eval::FrameGrid& grid = evaluator.grid();
   auto seconds = [&](std::int64_t frame) { return eval::FrameGrid::seconds(grid.frame_start(frame)); };
-  out.frames = settled_frames(package, evaluator);
+  if (every > 0) {
+    // Each step's own frame, not a rounded number of frames after the one before: the times stay even.
+    const double step = every * double(grid.num()) / double(grid.den());
+    const std::int64_t last = evaluator.duration() - 1;
+    for (std::int64_t k = 0, f = 0; f < last; f = std::int64_t(std::min(double(last), double(++k) * step + 1e-6)))
+      if (out.frames.empty() || f > out.frames.back()) out.frames.push_back(f);
+    if (last >= 0) out.frames.push_back(last);
+  } else {
+    out.frames = settled_frames(package, evaluator);
+  }
 
   const Speech speech(pkg, [&](std::int64_t frame) { return grid.frame_start(frame); });
   const bool spoken = speech.has_words();
@@ -369,8 +378,9 @@ Storyboard storyboard(const ir::Container& package, const eval::SceneEvaluator& 
   std::string& md = out.markdown;
   md = "# Storyboard\n\n" + std::to_string(evaluator.duration()) + " frames, " + clock(seconds(evaluator.duration())) + ", " +
        std::to_string(out.frames.size()) +
-       " cells. A cell is the last moment before something at rest leaves or changes, so together they show everything "
-       "that rests a second or longer, where it rests. Motion between them is not shown.\n\n## Pictures\n\n"
+       (every > 0 ? " cells, one each " + fixed(every) + " s and the last frame. What is there between two of them is in none.\n\n## Pictures\n\n"
+                  : " cells. A cell is the last moment before something at rest leaves or changes, so together they show everything "
+                    "that rests a second or longer, where it rests. Motion between them is not shown.\n\n## Pictures\n\n") +
        "A page is one sheet, `<stem>.storyboard.<page>.png`. The table has the texts that came since the cell before, top to "
        "bottom, and those that went; every other text is still on screen.\n";
   std::int64_t from = 0;

@@ -476,6 +476,34 @@ TEST(Lint, ALabelThatDipsPastTheEdgeAndComesBackIsCut) {
   EXPECT_EQ(dips(7, true), "TEXT_PAST_FRAME");
   EXPECT_EQ(dips(7, false), "");
   EXPECT_EQ(dips(6.2, true), "");
+  EXPECT_EQ(dips(6.35, true), "");  // a third of its height
+}
+
+TEST(Lint, NumbersAlongALineThatRunsOutOfTheFrameAreNoLoss) {
+  const auto labels = [](const std::vector<double>& places, const std::string& says, bool grouped = true) {
+    et::Package p;
+    p.t().root = p.seq({p.frames(60)});
+    const std::uint32_t row = p.group(), other = p.group();
+    std::vector<et::HandEquation> all;
+    for (const double x : places) {
+      all.push_back(et::three_items(p, false));
+      S::NodeT& n = *p.pkg->composition->nodes[all.back().node];
+      n.kind.AsEquation()->source = says;
+      n.parent = std::int32_t(grouped || x < 7 ? row : other);
+      n.provenance = et::at_line(77);
+      p.base(all.back().node, P::Translation, constant({x, 0, 0}));
+    }
+    auto built = et::build_typeset(p, [&](ir::PackageBuild& pb) { for (const auto& h : all) h.typeset(pb); });
+    if (!built) return std::string("does not build");
+    auto e = et::evaluator(*built);
+    ir::Diagnostics d;
+    lint::lint(*built->container, *e, d);
+    return codes(d);
+  };
+  EXPECT_EQ(labels({-4, 0, 4, 20, 30}, "123"), "");
+  EXPECT_EQ(labels({0, 4, 20}, "123"), "OFF_FRAME");           // two are no row
+  EXPECT_EQ(labels({-4, 0, 4, 20}, "abc"), "OFF_FRAME");       // a word is lost
+  EXPECT_EQ(labels({-4, 0, 4, 20}, "123", false), "OFF_FRAME");  // another line's
 }
 
 TEST(Lint, ATextThatFadesOrGrowsAsItGoesIsNotCut) {

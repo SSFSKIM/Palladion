@@ -17,7 +17,7 @@
 //   palladion frame  <package> --preset NAME [--size WxH] [LOOK] [BLUR] --frame DESCRIPTOR --png PATH [--no-cache]
 //   palladion keys   <package> --preset NAME [--size WxH] [LOOK] [BLUR] --frames FILE
 //   palladion lint   <package>
-//   palladion storyboard <package> [--preset NAME] [--size WxH] [LOOK] [BLUR] [--out DIR] [--no-cache]
+//   palladion storyboard <package> [--every SECONDS] [--preset NAME] [--size WxH] [LOOK] [BLUR] [--out DIR] [--no-cache]
 //   palladion dump   <package> [--out FILE] [--frames LIST]
 //   palladion blobs  <package>
 //   palladion pick   <package> --frame N --at X,Y [--at X,Y ...] [--preset NAME] [--size WxH] [LOOK] [BLUR]
@@ -40,7 +40,7 @@
 // longer than that, and any other list its own frames.
 // encode writes a video (default <package>.mp4 from the hardware sink, <package>.mkv from the
 // readback sink, lossless) and FILE.json listing each frame's render key.
-// storyboard writes DIR/<stem>.storyboard.md and, twelve cells a page, <stem>.storyboard.<page>.png
+// storyboard (--every: a picture each that many seconds, not the settled ones) writes DIR/<stem>.storyboard.md and, twelve cells a page, <stem>.storyboard.<page>.png
 // (default DIR: the package's): every picture the scene settles into, its texts and its actions.
 // master writes the finished video (master.h): what encode writes, with the package's narration
 // mixed in at -14 LUFS (or --loudness), and its captions beside it when the narration has words
@@ -152,7 +152,7 @@ const char* kUsageText =
     "       palladion frame  <package> --preset NAME [--size WxH] [LOOK] [BLUR] --frame DESCRIPTOR --png PATH [--no-cache]\n"
     "       palladion keys   <package> --preset NAME [--size WxH] [LOOK] [BLUR] --frames FILE\n"
     "       palladion lint   <package>\n"
-    "       palladion storyboard <package> [--preset NAME] [--size WxH] [LOOK] [BLUR] [--out DIR] [--no-cache]\n"
+    "       palladion storyboard <package> [--every SECONDS] [--preset NAME] [--size WxH] [LOOK] [BLUR] [--out DIR] [--no-cache]\n"
     "       palladion dump   <package> [--out FILE] [--frames LIST]\n"
     "       palladion blobs  <package>\n"
     "       palladion pick   <package> --frame N --at X,Y [--at X,Y ...] [--preset NAME] [--size WxH] [LOOK] [BLUR]\n"
@@ -179,6 +179,7 @@ struct Args {
   std::uint32_t shutter_angle = 0, shutter_steps = 0;  // 0: not given
   bool reuse = true, entity = false, preset_given = false;
   double wait = 10;
+  double every = 0;  // storyboard; 0: the frames the scene settles into
   std::int64_t frame = -1;
   std::vector<std::uint32_t> at;  // x, y pairs
   fs::path project;               // master
@@ -282,6 +283,11 @@ Args parse(int argc, char** argv) {
       const std::optional<double> w = cli::args::seconds(v);
       if (!w) throw Usage("--wait takes a non-negative number of seconds, got " + v);
       a.wait = *w;
+    } else if (s == "--every") {
+      const std::string v = value();
+      const std::optional<double> w = cli::args::seconds(v);
+      if (!w || !(*w >= 0.1)) throw Usage("--every takes a number of seconds, 0.1 or more, got " + v);
+      a.every = *w;
     } else if (s == "-h" || s == "--help") throw Usage("");
     else if (s.rfind("--", 0) == 0) throw Usage("unknown option " + s);
     else pos.push_back(s);
@@ -319,6 +325,7 @@ Args parse(int argc, char** argv) {
   } else {
     throw Usage("unknown command " + a.command);
   }
+  if (a.every > 0 && a.command != "storyboard") throw Usage("--every is for palladion storyboard");
   if (a.bits && a.command != "master" && a.command != "chunks") throw Usage("--bits is for palladion master and chunks");
   if (a.bits == 10 && a.sink != "hardware") throw Usage("--bits 10 is for the hardware sink");
   return a;
@@ -620,7 +627,7 @@ int storyboard(cli::Client& c, const Args& a) {
   const fs::path text = dir / (stem + "md");
   flatbuffers::FlatBufferBuilder b;
   b.Finish(W::CreateStoryboardRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(), text.c_str(),
-                                            hash.c_str()));
+                                            hash.c_str(), a.every));
   const cli::Reply reply = c.call("storyboard", bytes(b));
   const auto* r = reply_as<W::StoryboardReply>(reply);
   if (!print_outcome(r->outcome())) return kError;
