@@ -1044,6 +1044,19 @@ class PathSwitch(_Path2D):
             if a.children or a._clips or a.parent is not None:
                 raise ValueError(f"alternate {k + 1} has children, clips or a parent of its own: only its outline is used")
 
+    _HELD = ("a switch's choice is held for whole frames, and a {} gives it at any instant: set it at instants, or "
+             "step it (`Node.step`), which gives it once a frame")
+
+    def spring(self, prop: str, **kw) -> Clip:
+        if prop == "choice":
+            raise ValueError(self._HELD.format("spring"))
+        return super().spring(prop, **kw)
+
+    def follow(self, prop: str, *args, **kw) -> Clip:
+        if prop == "choice":
+            raise ValueError(self._HELD.format("follow()"))
+        return super().follow(prop, *args, **kw)
+
     @property
     def points(self) -> tuple[Expr, ...]:
         """The expressions any alternate's outline is computed from."""
