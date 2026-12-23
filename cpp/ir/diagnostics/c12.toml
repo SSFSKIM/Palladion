@@ -5,6 +5,21 @@ severity = "error"
 summary = "A shader the scene brings with it is stated in a way that cannot be drawn: it names no type or source, a texture size out of range, an effect that is no effect, or a texture made from itself."
 fix = "State what the message names. An effect of the scene is a FrameEffect or a FrameFilter; a texture that a shader reads comes from an image or from a DataTexel."
 
+[SHADER_SOURCE]
+severity = "error"
+summary = "A shader the scene brings with it does not compile, or does what no package's shader may: it reads what it was not given, takes a derivative, returns what is no number, reads past an array or further than its reach, or does not end. The file and line are the shader's own."
+fix = "Change the line the message names. shaders/package/palladion/shader.slang says what each kind of shader is given and what it may return."
+
+[SHADER_ADVICE]
+severity = "warning"
+summary = "The shader compiler warns of a line of a shader the scene brings with it."
+fix = "Read the line the message names; the shader is built as it stands."
+
+[SHADER_COMPILER]
+severity = "error"
+summary = "The shader compiler could not be asked, or a shader made it crash or run without end."
+fix = "Where the message names a shader, take its last change back and make it in smaller steps. Else build this checkout whole (cmake --build --preset release): the compiler stands beside palladiond."
+
 [SHADER_FIELD]
 severity = "error"
 summary = "What the scene gives a shader is not what its Params declares: a field is missing, unknown, given twice, or has another number of components. The message names the field and its type."

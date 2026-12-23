@@ -108,10 +108,8 @@ class Check {
              : s.width() || s.height() || s.format() != S::TexelFormat::Half)
       wrong(i, data ? "makes a texture of " + std::to_string(s.width()) + " x " + std::to_string(s.height()) + " texels; each side is 1 to " + std::to_string(kLargest)
                     : "states a texture's size or format, and makes none");
-    for (std::uint32_t k = 0; nodes_.Get(i)->properties() && k < nodes_.Get(i)->properties()->size(); ++k) stated(i, s, nodes_.Get(i)->properties()->Get(k)->id());
-    if (comp_.tracks())
-      for (const S::Track* t : *comp_.tracks())
-        if (t->node() == i && t->clips() && t->clips()->size()) stated(i, s, t->property());
+    if (data && states(i, S::PropertyId::Visible)) wrong(i, "states Visible, and is no effect to leave out");
+    if (data && states(i, S::PropertyId::ShaderReach)) wrong(i, "states a reach, and is no effect");
     std::set<std::string_view> named;
     const auto once = [&](std::string_view f) {
       if (f.empty()) field(i, "gives a field without a name");
@@ -142,15 +140,23 @@ class Check {
     if (const std::int64_t row = baked_shader(pkg_, i); row >= 0) against(i, s, *pkg_.baked()->shaders()->Get(std::uint32_t(row)));
   }
 
-  /// What a Shader node states by a property it has no use for.
-  void stated(std::uint32_t i, const S::Shader& s, S::PropertyId id) {
-    if (id == S::PropertyId::ShaderReach && s.point() != P::FrameFilter) wrong(i, "states a reach, and reads no pixel round its own; a FrameFilter does");
-    if (id == S::PropertyId::Visible && s.point() == P::DataTexel) wrong(i, "states Visible, and is no effect to leave out");
+  bool states(std::uint32_t i, S::PropertyId id) const {
+    if (const auto* p = nodes_.Get(i)->properties())
+      for (const S::Property* x : *p)
+        if (x->id() == id) return true;
+    if (comp_.tracks())
+      for (const S::Track* t : *comp_.tracks())
+        if (t->node() == i && t->property() == id && t->clips() && t->clips()->size()) return true;
+    return false;
   }
 
   /// What the scene gives against what the type declares.
   void against(std::uint32_t i, const S::Shader& s, const S::BakedShader& b) {
     if (b.point() != s.point()) return wrong(i, std::string("is a ") + S::EnumNameShaderPoint(s.point()) + ", and was built as a " + S::EnumNameShaderPoint(b.point()));
+    // Whether an effect reads the pixels round its own is known once its type is read.
+    if (const bool reach = states(i, S::PropertyId::ShaderReach); reach != (s.point() == P::FrameFilter) && s.point() != P::DataTexel)
+      wrong(i, reach ? "states a reach, and its type is an IFrameEffect, which reads no pixel round its own"
+                     : "states no reach, and its type is an IFrameFilter; how far from a pixel does it read?");
     struct Given {
       std::uint32_t node;
       const S::ShaderValue* value;
@@ -190,7 +196,7 @@ class Check {
             for (const Given& g : at->second) {
               if (g.value->element() >= f->elements())
                 field(g.node, "gives " + element_name(name, g.value->element(), true) + ", and " + is + " has " + std::to_string(f->elements()) + (f->elements() == 1 ? " element" : " elements"));
-              else if (g.value->size() != f->size())
+              else if (g.value->size() != f->size() && !(f->color() && g.value->size() == 4))  // a colour's alpha a float3 leaves
                 field(g.node, "gives " + is + " in " + std::to_string(g.value->size()) + " numbers, not " + std::to_string(f->size()));
               else
                 have[g.value->element()] = 1;

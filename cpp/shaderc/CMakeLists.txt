@@ -44,3 +44,4 @@ add_dependencies(pld_shaderc pld-shaderc)
 target_compile_definitions(pld_shaderc PRIVATE PLD_SHADERC="$<TARGET_FILE:pld-shaderc>")
 
 pld_test(pld_shaderc_test SOURCES tests/shaderc_test.cpp DEPS pld_shaderc pld_shaderc_code)
+target_compile_definitions(pld_shaderc_test PRIVATE PLD_SPIRV_VAL="${PALLADION_ENV_VULKAN_SDK}/bin/spirv-val")

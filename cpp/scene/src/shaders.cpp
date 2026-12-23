@@ -1,11 +1,14 @@
 #include "shaders.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
+#include <set>
 #include <string_view>
 
 #include "palladion/eval/shaders.h"
 #include "palladion/scene/hashes.h"
+#include "palladion/scene/shaders.h"
 
 namespace palladion::scene::detail {
 namespace {
@@ -65,7 +68,7 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
   return out;
 }
 
-std::vector<std::shared_ptr<const ShaderCall>> effects_at(const ShaderPlan& plan, const Scene& scene, bool& finite) {
+std::vector<std::shared_ptr<const ShaderCall>> effects_at(const ShaderPlan& plan, const PropertyAt& value, bool& finite) {
   std::vector<std::shared_ptr<const ShaderCall>> made(plan.shaders.size()), out;
   const auto call = [&](auto&& self, std::uint32_t k) -> const std::shared_ptr<const ShaderCall>& {
     if (made[k]) return made[k];
@@ -73,7 +76,7 @@ std::vector<std::shared_ptr<const ShaderCall>> effects_at(const ShaderPlan& plan
     auto c = std::make_shared<ShaderCall>(p.fixed);
     for (const ShaderPrep::Value& v : p.values)
       for (std::uint32_t x = 0; x < v.size; ++x) {
-        double given = scene.node(v.node)[S::PropertyId::ShaderElement][x];
+        double given = value(v.node, S::PropertyId::ShaderElement, x);
         finite = finite && std::isfinite(given) && (v.type != S::ShaderFieldType::Float || std::isfinite(float(given)));
         if (v.held) given = std::clamp(given, v.low, v.high);
         c->values.push_back(std::isfinite(given) ? eval::field_bits(v.type, given) : 0);
@@ -81,7 +84,7 @@ std::vector<std::shared_ptr<const ShaderCall>> effects_at(const ShaderPlan& plan
     for (std::size_t t = 0; t < p.made.size(); ++t)
       if (p.made[t] >= 0) c->textures[t].made = self(self, std::uint32_t(p.made[t]));
     if (c->point == S::ShaderPoint::FrameFilter) {
-      c->reach = float(scene.node(p.node)[S::PropertyId::ShaderReach][0]);
+      c->reach = float(value(p.node, S::PropertyId::ShaderReach, 0));
       finite = finite && std::isfinite(c->reach);
       if (!(c->reach > 0)) c->reach = 0;  // one zero
     }
@@ -89,8 +92,69 @@ std::vector<std::shared_ptr<const ShaderCall>> effects_at(const ShaderPlan& plan
     return made[k] = std::move(c);
   };
   for (const std::uint32_t k : plan.effects)
-    if (scene.node(plan.shaders[k].node)[S::PropertyId::Visible][0] != 0) out.push_back(call(call, k));
+    if (value(plan.shaders[k].node, S::PropertyId::Visible, 0) != 0) out.push_back(call(call, k));
   return out;
 }
 
 }  // namespace palladion::scene::detail
+
+namespace palladion::scene {
+
+namespace S = schema;
+
+std::optional<std::vector<std::shared_ptr<const ShaderCall>>> shader_calls(const eval::SceneEvaluator& scene, ir::Diagnostics& diagnostics) {
+  std::vector<std::shared_ptr<const ShaderCall>> out;
+  const auto plan = detail::shader_plan(eval::impl_of(scene), diagnostics);
+  if (!plan) return std::nullopt;
+  if (plan->effects.empty()) return out;
+  std::set<Hash> had;
+  const auto keep = [&](auto&& self, const std::shared_ptr<const ShaderCall>& c) -> void {
+    if (!had.insert(c->hash).second) return;
+    for (const ShaderCall::Texture& t : c->textures)
+      if (t.made) self(self, t.made);
+    out.push_back(c);
+  };
+  const std::int64_t last = std::max<std::int64_t>(scene.duration() - 1, 0);
+  bool finite = true;
+  const auto at = [&](std::int64_t eighths) {  // whether it asked what no frame before it did
+    const std::int64_t frame = last * eighths / 8;
+    bool here = true;
+    const std::size_t n = out.size();
+    const eval::EvaluatedScene now = scene.evaluate(scene.step_times(frame, {})[0]);
+    const auto value = [&](std::uint32_t node, S::PropertyId id, std::uint32_t x) { return now.nodes[node][id][x]; };
+    for (const auto& c : detail::effects_at(*plan, value, here)) keep(keep, c);
+    if (!here && finite)
+      diagnostics.add(ir::code("SHADER_FIELD"), "frame " + std::to_string(frame) + " gives a shader's field or its reach a value that is no finite number");
+    finite = finite && here;
+    return out.size() > n;
+  };
+  at(0);
+  if (const bool half = at(4), end = at(8); half || end)
+    for (const std::int64_t k : {1, 2, 3, 5, 7}) at(k);
+  if (!finite) return std::nullopt;
+  return out;
+}
+
+std::uint32_t reach_pixels(const ShaderCall& call, std::uint32_t height, double frame_height) {
+  if (call.point != S::ShaderPoint::FrameFilter) return 0;
+  const double pixels = call.reach_unit == S::ReachUnit::Pixel ? double(call.reach) : double(call.reach) * height / frame_height;
+  return std::uint32_t(std::clamp(std::ceil(pixels - 1e-4), 0.0, 16384.0));  // the reach is a float: 3 pixels are 3 again
+}
+
+std::vector<std::uint32_t> params_words(const S::BakedShader& shader, const ShaderCall& call) {
+  std::vector<std::uint32_t> out = call.values;
+  std::size_t at = 0;
+  for (const S::ShaderField* f : *shader.fields()) {
+    if (!eval::holds_numbers(f->type())) continue;
+    const std::size_t n = std::size_t(f->size()) * f->elements();
+    for (std::size_t k = 0; f->color() && k < n && at + k < out.size(); ++k) {
+      if (k % f->size() == 3) continue;  // alpha
+      const double c = std::bit_cast<float>(out[at + k]), a = std::fabs(c);
+      out[at + k] = std::bit_cast<std::uint32_t>(float(std::copysign(a <= 0.04045 ? a / 12.92 : std::pow((a + 0.055) / 1.055, 2.4), c)));
+    }
+    at += n;
+  }
+  return out;
+}
+
+}  // namespace palladion::scene

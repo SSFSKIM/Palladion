@@ -221,7 +221,7 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
         }
         tier1_first();
         effects_finite_ = true;
-        if (o_.shaders) effects_ = effects_at(*o_.shaders, *sc, effects_finite_);
+        if (o_.shaders) effects_ = effects_at(*o_.shaders, [&](std::uint32_t i, S::PropertyId id, std::uint32_t x) { return sc->node(i)[id][x]; }, effects_finite_);
       }
       sections_at(*sc);
       ctx_.counts->sections_ns +=

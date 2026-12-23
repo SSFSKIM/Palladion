@@ -553,6 +553,7 @@ table ShaderSampler {
 ///
 /// Its values are those at the frame's own instant, whatever the shutter.
 table Shader {
+  /// On the wire an effect may be a FrameEffect though its type is an IFrameFilter: the build reads the type.
   point:ShaderPoint (id: 0);
   source:ResourceRef (id: 1);  // a ShaderSource
   type_name:string (id: 2);

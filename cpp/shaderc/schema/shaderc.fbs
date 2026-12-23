@@ -36,6 +36,7 @@ table Compiled {
   fields:[Field];
   kernel:string;
   codes:[Code];     // none where a message is an error
+  line:uint;        // where the first file declares the type; 0 where it does not say
   examined:[ubyte]; // the SPIR-V that was read, with its lines, for Check: its values are pushed, whatever `codes` do
 }
 

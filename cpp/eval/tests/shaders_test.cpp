@@ -87,6 +87,8 @@ TEST(PackageShader, WhatAShaderNamesIsHeldToItsPoint) {
       {[](Look& l) { l.s.pkg->composition->effects = {0}; }, "is no Shader"},
       {[](Look& l) { l.s.pkg->composition->effects = {99}; }, "does not have"},
       {[](Look& l) { l.s.base(l.effect, P::ShaderReach, constant({1})); }, "reads no pixel round its own"},
+      {[](Look& l) { l.s.shader_of(l.effect).point = At::FrameFilter; }, "how far from a pixel does it read?"},
+      {[](Look& l) { l.s.base(l.paper, P::ShaderReach, constant({1})); }, "states a reach, and is no effect"},
       {[](Look& l) { l.s.base(l.paper, P::Visible, constant({0})); }, "no effect to leave out"},
       {[](Look& l) { l.s.base(l.amount, P::ShaderReach, constant({1})); }, "is a Shader's"},
       {[](Look& l) { l.s.base(l.effect, P::ShaderElement, constant({1, 0, 0, 0})); }, "what a ShaderValue gives"},

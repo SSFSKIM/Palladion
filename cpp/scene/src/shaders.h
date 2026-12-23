@@ -1,6 +1,7 @@
 // The shaders a scene uses (package.fbs Shader), as the writer of its frames reads them: made once, when it is opened.
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -34,8 +35,11 @@ struct ShaderPlan {
 /// Nothing, with the diagnostics, where the build has not compiled one of them.
 std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagnostics);
 
-/// What the frame whose first instant is `scene` does to its whole picture. False in `finite` where a value or a reach is
+/// A component of a node's property at the instant asked about.
+using PropertyAt = std::function<double(std::uint32_t node, S::PropertyId property, std::uint32_t component)>;
+
+/// What the frame whose first instant `value` tells of does to its whole picture. False in `finite` where a value or a reach is
 /// no finite number: a frame with one has no picture.
-std::vector<std::shared_ptr<const ShaderCall>> effects_at(const ShaderPlan& plan, const Scene& scene, bool& finite);
+std::vector<std::shared_ptr<const ShaderCall>> effects_at(const ShaderPlan& plan, const PropertyAt& value, bool& finite);
 
 }  // namespace palladion::scene::detail

@@ -2,12 +2,14 @@
 #include <gtest/gtest.h>
 
 #include <signal.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <thread>
 
 #include "palladion/shaderc/client.h"
@@ -130,6 +132,21 @@ TEST(Shaderc, AnEffectCompilesForBothTargetsAndTellsItsFields) {
   const std::string metal(c.codes[1]->code.begin(), c.codes[1]->code.end());
   EXPECT_TRUE(metal.starts_with("#pragma METAL fp contract(off)\n"));
   EXPECT_NE(metal.find("csPackage"), metal.npos);
+}
+
+TEST(Shaderc, WhatIsShippedIsValid) {
+  // Of each kind, and of values that are pushed and values that are not.
+  const std::string texel = "import palladion.shader;\nstruct T : IDataTexel { struct Params { bool3 b; float2x3 m[2]; }; typealias Texel = float4; static float4 eval(Params p, uint2 xy, uint2 extent, uint seed) { return float4(p.m[1][1], p.b.y ? 1.0 : 0.0); } };\n";
+  const std::string filter = "import palladion.shader;\nstruct F : IFrameFilter { struct Params { float2 d; Tex2DUint n; }; static float4 eval(Params p, FramePoint at, FrameIn f, uint seed) { return f.load(int2(p.d)) * float(p.n.Load(int3(0)).x); } };\n";
+  const std::pair<std::string, std::string> all[] = {{kLook, "Grade"}, {effect("return c * p.x;"), "E"}, {effect("return c;", ""), "E"}, {texel, "T"}, {filter, "F"}};
+  for (const auto& [text, type] : all) {
+    const auto r = client().ask(compile(text, type, type == "T"));
+    ASSERT_EQ(said(r->compiled->messages), "") << type;
+    const std::string path = ::testing::TempDir() + "pld_shipped_" + std::to_string(::getpid()) + ".spv";
+    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(r->compiled->codes[0]->code.data()), std::streamsize(r->compiled->codes[0]->code.size()));
+    EXPECT_EQ(std::system((std::string(PLD_SPIRV_VAL) + " --target-env vulkan1.3 " + path).c_str()), 0) << type;
+    std::remove(path.c_str());
+  }
 }
 
 TEST(Shaderc, WhatIsShippedIsWhatWasReadWithoutItsLines) {

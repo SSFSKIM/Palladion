@@ -204,6 +204,7 @@ class Job {
 
   bool fields() {
     out_->point = point_;
+    out_->line = declared_;
     TypeReflection* params = layout_->findTypeByName((q_.type_name + ".Params").c_str());
     if (!params || params->getKind() != TypeReflection::Kind::Struct) return say(q_.type_name + "'s Params is no struct");
     bool ok = true;
