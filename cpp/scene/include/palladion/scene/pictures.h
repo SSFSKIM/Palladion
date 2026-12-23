@@ -27,4 +27,8 @@ SoftPaint make_soft_picture(std::shared_ptr<const PictureContent> content, std::
 void paint_with(Draw2& d, const SoftPaint& paint, const Affine2d& place, const std::optional<Vec4>& tint, float alpha = 1,
                 bool inverse = false, float kept = 0);
 
+/// Whether a kept picture can be read where `to_frame` lays it: a map that slides, mirrors, scales, turns by a right angle,
+/// or turns by any and scales evenly. A draw of any other is drawn on the frame's own pixels.
+bool reads_kept(const Affine2d& to_frame);
+
 }  // namespace palladion::scene

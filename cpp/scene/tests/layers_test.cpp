@@ -1,0 +1,306 @@
+// Which draws of a frame become a kept picture (layers.h). The judge is the frame described without them: each picture
+// laid out again, draw by draw where it stands, gives that frame's list, its places, widths, colours and groups. Each case
+// also names what is kept and when, which a rule that kept nothing would miss.
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <random>
+#include <set>
+
+#include "corpus.h"
+#include "layers.h"
+#include "palladion/scene/compose.h"
+
+namespace palladion::scene::test {
+namespace {
+
+struct Told {
+  std::unique_ptr<Built> built;
+  std::shared_ptr<const OpenedScene> scene;
+};
+Told told(Package& s, Spans& span, std::int64_t frames) {
+  span.finish(frames);
+  Told out;
+  out.built = build(s);
+  ir::Diagnostics d;
+  if (out.built) out.scene = OpenedScene::open(out.built->file, d);
+  EXPECT_TRUE(out.scene) << messages(d);
+  return out;
+}
+std::shared_ptr<const FrameDescription> described(Worker& w, std::int64_t frame, bool layers, std::uint32_t steps = 1) {
+  ir::Diagnostics d;
+  auto out = w.describe(frame, {steps}, d, layers);
+  EXPECT_TRUE(out) << "frame " << frame << ": " << messages(d);
+  return out;
+}
+
+bool kept(const Draw2& d) { return d.picture && d.picture->soft && d.picture->kept > 0; }
+
+/// How many draws each kept picture of the step stands for, in paint order.
+std::vector<std::size_t> layers_of(const OverlayStep& s) {
+  std::vector<std::size_t> out;
+  for (const Draw2* d : s.draws)
+    if (kept(*d)) out.push_back(d->picture->soft->content->draws.size());
+  return out;
+}
+
+struct Laid {
+  std::vector<Draw2> draws;  // composed
+  std::vector<DrawGroup> groups;
+};
+Laid laid_out(const OverlayStep& s) {
+  Laid out;
+  std::vector<std::uint32_t> at;  // where each of its draws begins
+  std::vector<std::pair<std::uint32_t, const PictureContent*>> pictures;
+  for (const Draw2* d : s.draws) {
+    at.push_back(std::uint32_t(out.draws.size()));
+    if (!kept(*d)) {
+      if (auto c = composed_draw(*d, s.header)) out.draws.push_back(*std::move(c));
+      continue;
+    }
+    const PictureUse& use = *d->picture;
+    const Affine2d to = composed_affine(
+        d->place == Place::InView ? composed_affine(s.header->transform, d->placement) : Affine2d{1, 0, 0, 1, 0, 0}, use.place);
+    pictures.emplace_back(at.back(), use.soft->content.get());
+    for (Draw2 c : use.soft->content->draws) {
+      const Affine2d own{c.transform[0], c.transform[1], c.transform[2], c.transform[3], c.transform[4], c.transform[5]};
+      const Affine2d m = composed_affine(to, own);
+      for (std::size_t k = 0; k < 6; ++k) c.transform[k] = float(m[k]);
+      if (c.stroke) c.stroke->width *= float(std::hypot(to[0], to[1]));
+      if (use.tinted) c.color = {d->color[0], d->color[1], d->color[2], c.color[3]};
+      out.draws.push_back(std::move(c));
+    }
+  }
+  at.push_back(std::uint32_t(out.draws.size()));
+  for (DrawGroup g : s.groups) {
+    g.first = at[g.first], g.last = at[g.last], g.mask_first = at[g.mask_first];
+    out.groups.push_back(g);
+  }
+  for (const auto& [first, c] : pictures)
+    for (DrawGroup g : c->groups) {
+      g.first += first, g.last += first, g.mask_first += g.mask == MaskKind::None ? 0 : first;
+      out.groups.push_back(g);
+    }
+  std::ranges::sort(out.groups, [](const DrawGroup& a, const DrawGroup& b) { return std::tuple(a.first, ~a.last) < std::tuple(b.first, ~b.last); });
+  return out;
+}
+
+void expect_laid(const OverlayStep& layered, const OverlayStep& plain, const std::string& what) {
+  const Laid a = laid_out(layered), b = laid_out(plain);
+  ASSERT_EQ(a.draws.size(), b.draws.size()) << what;
+  for (std::size_t n = 0; n < a.draws.size(); ++n) {
+    const Draw2 &x = a.draws[n], &y = b.draws[n];
+    ASSERT_EQ(x.geometry.hash, y.geometry.hash) << what << ", draw " << n;
+    ASSERT_EQ(x.stroke.has_value(), y.stroke.has_value()) << what << ", draw " << n;
+    ASSERT_EQ(x.blend, y.blend) << what << ", draw " << n;
+    ASSERT_FLOAT_EQ(x.opacity, y.opacity) << what << ", draw " << n;
+    for (std::size_t k = 0; k < 6; ++k) ASSERT_NEAR(x.transform[k], y.transform[k], 1e-5 * std::max(1.f, std::fabs(y.transform[k]))) << what << ", draw " << n << ", " << k;
+    for (std::size_t k = 0; k < 4; ++k) ASSERT_FLOAT_EQ(x.color[k], y.color[k]) << what << ", draw " << n;
+    if (x.stroke) ASSERT_NEAR(x.stroke->width, y.stroke->width, 1e-5 * y.stroke->width) << what << ", draw " << n;
+  }
+  ASSERT_EQ(a.groups.size(), b.groups.size()) << what;
+  for (std::size_t n = 0; n < a.groups.size(); ++n) {
+    DrawGroup x = a.groups[n], y = b.groups[n];
+    if (x.mask == MaskKind::None) x.mask_first = y.mask_first = 0;
+    ASSERT_TRUE(x == y) << what << ", group " << n;
+  }
+}
+
+/// Every frame against the one without layers, and drawn by a worker of its own; per frame what was kept.
+std::vector<std::vector<std::size_t>> frames_of(const Told& t, const std::string& name, std::uint32_t steps = 1) {
+  std::vector<std::vector<std::size_t>> out;
+  if (!t.scene) return out;
+  Worker w(t.scene), plain(t.scene);
+  for (std::int64_t f = 0; f < t.scene->duration(); ++f) {
+    const std::string what = name + ", frame " + std::to_string(f);
+    const auto a = described(w, f, true, steps), b = described(plain, f, false, steps);
+    if (!a || !b) return out;
+    ir::Diagnostics d;
+    const auto again = OpenedScene::open(t.built->file, d);
+    Worker alone(again);
+    EXPECT_EQ(described(alone, f, true, steps)->digest, a->digest) << what << ": a frame described alone is another";
+    for (std::size_t k = 0; k < std::max(a->overlay.size(), b->overlay.size()); ++k)
+      expect_laid(*a->overlay[std::min(k, a->overlay.size() - 1)], *b->overlay[std::min(k, b->overlay.size() - 1)], what);
+    if (testing::Test::HasFatalFailure()) return out;
+    out.push_back(layers_of(*a->overlay[0]));
+    EXPECT_EQ(a->digest == b->digest, out.back().empty()) << what;
+  }
+  return out;
+}
+using Sizes = std::vector<std::size_t>;
+
+/// A square that covers the frame.
+std::uint32_t sheet(Package& s, std::uint32_t parent, double width = 0) {
+  const auto n = s.path(parent, unit_square());
+  styled(s, n, width);
+  s.base(n, P::Scale, constant({9, 5, 1}));
+  return n;
+}
+
+TEST(SceneLayers, WhatSlidesTogetherIsOnePictureAndRestsDrawn) {
+  Package s;
+  Spans span{s, {}};
+  sheet(s, 0);
+  const auto hills = s.group();
+  sheet(s, hills), sheet(s, hills), sheet(s, hills);
+  s.tween(hills, P::Translation, span(5, 30), constant({0, 0, 0}), constant({3, 1, 0}));
+  sheet(s, 0);
+  const Told t = told(s, span, 80);
+  const auto got = frames_of(t, "hills");
+  ASSERT_EQ(got.size(), 80u);
+  // It rests for five frames, too few to be drawn otherwise, and for good from the 35th on.
+  for (std::int64_t f = 0; f < 35; ++f) EXPECT_EQ(got[std::size_t(f)], Sizes{3}) << f;
+  for (std::int64_t f = 36; f < 80; ++f) EXPECT_EQ(got[std::size_t(f)], Sizes{}) << f;
+
+  Worker w(t.scene);
+  std::set<Hash> pictures;
+  for (const std::int64_t f : {0, 7, 20, 34})
+    for (const Draw2* d : described(w, f, true)->overlay[0]->draws)
+      if (kept(*d)) pictures.insert(d->picture->soft->hash);
+  EXPECT_EQ(pictures.size(), 1u) << "one picture for the whole move";
+}
+
+TEST(SceneLayers, WhatChangesInsideStaysDrawnAndPartsTheRest) {
+  Package s;
+  Spans span{s, {}};
+  const auto world = s.group();
+  s.tween(world, P::Translation, span(0, 100), constant({0, 0, 0}), constant({3, 1, 0}));
+  sheet(s, world), sheet(s, world), sheet(s, world);
+  const auto flag = sheet(s, world);
+  s.tween(flag, P::Translation, span(30, 10), constant({0, 0, 0}), constant({1, 0, 0}));
+  s.tween(flag, P::Translation, span(45, 5), constant({1, 0, 0}), constant({2, 0, 0}));  // too short a rest between
+  sheet(s, world), sheet(s, world), sheet(s, world);
+  const auto got = frames_of(told(s, span, 100), "a flag");
+  ASSERT_EQ(got.size(), 100u);
+  EXPECT_EQ(got[10], Sizes{7});
+  EXPECT_EQ(got[35], (Sizes{3, 3}));
+  EXPECT_EQ(got[42], (Sizes{3, 3}));
+  EXPECT_EQ(got[60], Sizes{7});
+}
+
+TEST(SceneLayers, ACameraZoomsItsStrokesAndAGroupDoesNot) {
+  for (const bool camera : {true, false}) {
+    Package s;
+    Spans span{s, {}};
+    const auto view = s.group();
+    const auto at = span(0, 40);
+    if (camera) {
+      s.pkg->composition->view_group = view;
+      s.tween(view, P::StrokeScale, at, constant({1}), constant({3}));
+    }
+    s.tween(view, P::Scale, at, constant({1, 1, 1}), constant({3, 3, 1}));
+    s.tween(view, P::Angle, at, constant({0}), constant({0.5}));
+    for (int k = 0; k < 3; ++k) sheet(s, view, 0.05);
+    const auto far = s.group(view);  // a layer of its own, held in the camera
+    s.base(far, P::Scale, constant({0.5, 0.5, 1}));
+    for (int k = 0; k < 9; ++k) sheet(s, far, 0.05);
+    const auto got = frames_of(told(s, span, 40), camera ? "a camera" : "a group");
+    ASSERT_EQ(got.size(), 40u);
+    for (const Sizes& f : got) EXPECT_EQ(f, camera ? Sizes{24} : Sizes{});
+  }
+}
+
+TEST(SceneLayers, WholeGroupsGoAndWhatBlendsWithTheGroundStays) {
+  Package s;
+  Spans span{s, {}};
+  auto& nodes = s.pkg->composition->nodes;
+  const auto world = s.group();
+  s.tween(world, P::Translation, span(0, 60), constant({0, 0, 0}), constant({3, 1, 0}));
+  const auto person = [&] {
+    const auto cut = s.group(world);
+    sheet(s, cut), sheet(s, cut);
+    nodes[s.path(cut, unit_square())]->part = S::Part::Clip;
+    const auto inner = s.group(cut);
+    s.base(inner, P::LayerOpacity, constant({0.5}));
+    nodes[inner]->isolate = true;
+    nodes[sheet(s, inner)]->blend = S::BlendMode::Multiply;
+    return std::pair{cut, inner};
+  };
+  sheet(s, world);
+  person();
+  const auto [cut, inner] = person();
+  nodes[sheet(s, world)]->blend = S::BlendMode::Multiply;
+  sheet(s, world), sheet(s, world);
+  s.tween(inner, P::LayerOpacity, span(30, 5), constant({0.5}), constant({0.1}));
+  const auto got = frames_of(told(s, span, 60), "groups");
+  ASSERT_EQ(got.size(), 60u);
+  // Inside the second person the multiplied sheet lies in no group that is always apart, but its own is.
+  EXPECT_EQ(got[10], Sizes{2}) << "the draws behind the multiplied one alone";
+  (void)cut;
+}
+
+TEST(SceneLayers, AChangeFartherOffThanTheReachChangesNoFrame) {
+  const auto film = [](bool longer) {
+    Package s;
+    Spans span{s, {}};
+    const auto world = s.group();
+    s.tween(world, P::Translation, span(0, 90), constant({0, 0, 0}), constant({3, 1, 0}));
+    sheet(s, world), sheet(s, world), sheet(s, world);
+    if (longer) s.tween(sheet(s, world), P::Translation, span(60, 10), constant({0, 0, 0}), constant({1, 0, 0}));
+    else sheet(s, world);
+    return told(s, span, 90);
+  };
+  const Told a = film(false), b = film(true);
+  ASSERT_TRUE(a.scene && b.scene);
+  Worker x(a.scene), y(b.scene);
+  for (std::int64_t f = 0; f <= 60 - detail::LayerRule::kReach; ++f)
+    EXPECT_EQ(described(x, f, true)->overlay[0]->list, described(y, f, true)->overlay[0]->list) << f;
+  EXPECT_NE(described(x, 65, true)->overlay[0]->list, described(y, 65, true)->overlay[0]->list);
+}
+
+// Trees of groups and draws whose places, sizes, widths, opacities, order and groups move at any time, under a camera or
+// not, at one shutter step and at two.
+TEST(SceneLayers, AnyTreeIsLaidAsWithoutThem) {
+  std::size_t some = 0, frames = 0;
+  for (std::uint32_t seed = 0; seed < (kSanitized ? 6u : 40u); ++seed) {
+    std::mt19937 rng(seed);
+    const auto pick = [&](int n) { return int(rng() % std::uint32_t(n)); };
+    const auto real = [&](double a, double b) { return a + (b - a) * double(rng() % 1000) / 1000; };
+    Package s;
+    Spans span{s, {}};
+    const std::int64_t length = 50;
+    const auto any = [&] {
+      const std::int64_t from = pick(5) ? pick(40) : 0;
+      return span(from, pick(6) == 0 ? 0 : 1 + pick(int(length - from)));
+    };
+    const auto view = s.group();
+    if (pick(2)) s.pkg->composition->view_group = view;
+    std::vector<std::uint32_t> groups{view};
+    if (pick(4)) s.tween(view, P::Translation, span(0, length), constant({0, 0, 0}), constant({real(-2, 2), real(-2, 2), 0}));
+    if (pick(2)) {
+      const auto at = any();
+      const double to = real(0.5, 2);
+      s.tween(view, P::Scale, at, constant({1, 1, 1}), constant({to, to, 1}));
+      if (pick(3)) s.tween(view, P::StrokeScale, at, constant({1}), constant({to}));
+    }
+    for (int n = 0; n < 30; ++n) {
+      const std::uint32_t parent = groups[std::size_t(pick(int(groups.size())))];
+      if (pick(5) == 0) {
+        const auto g = s.group(parent);
+        groups.push_back(g);
+        if (pick(2)) s.tween(g, P::Translation, any(), constant({0, 0, 0}), constant({real(-2, 2), 1, 0}));
+        if (pick(3) == 0) s.tween(g, P::Angle, any(), constant({0}), constant({real(-1, 1)}));
+        if (pick(4) == 0) s.tween(g, P::Scale, any(), constant({1, 1, 1}), constant({real(0.5, 2), pick(2) ? 1.5 : 0.7, 1}));
+        if (pick(5) == 0) s.tween(g, P::LayerOpacity, any(), constant({1}), constant({real(0, 1)}));
+        if (pick(5) == 0) s.tween(g, P::Opacity, any(), constant({1}), constant({real(0, 1)}));
+        if (pick(6) == 0) s.pkg->composition->nodes[g]->isolate = true;
+        if (pick(6) == 0) s.pkg->composition->nodes[sheet(s, g)]->part = S::Part::Clip;
+        continue;
+      }
+      const auto d = sheet(s, parent, pick(3) ? 0 : 0.05);
+      if (pick(10) == 0) s.tween(d, P::Translation, any(), constant({0, 0, 0}), constant({1, 0, 0}));
+      if (pick(14) == 0) s.tween(d, P::FillOpacity, any(), constant({1}), constant({0}));
+      if (pick(14) == 0) s.tween(d, P::ZIndex, any(), constant({0}), constant({3}));
+      if (pick(14) == 0) s.tween(d, P::StrokeWidth, any(), constant({0.05}), constant({0.1}));
+      if (pick(20) == 0) s.pkg->composition->nodes[d]->blend = S::BlendMode::Multiply;
+    }
+    const auto got = frames_of(told(s, span, length), "seed " + std::to_string(seed), seed % 4 == 3 ? 2 : 1);
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_EQ(got.size(), std::size_t(length)) << seed;
+    for (const Sizes& f : got) some += !f.empty(), ++frames;
+  }
+  EXPECT_GT(some, frames / 3) << "of " << frames;
+}
+
+}  // namespace
+}  // namespace palladion::scene::test

@@ -55,7 +55,12 @@ class StillFinder {
   ///
   /// It is the content as it lies in the space's coordinates (Place::Direct and Place::InView). A draw that K5.d's switch
   /// writes re-based (Place::Own) is cut to what the frame shows of it, so it is not one picture for several frames.
-  StillTimes find(std::span<const std::uint32_t> nodes, std::uint32_t space);
+  ///
+  /// `scaled`: a node whose StrokeScale is no change either, for whoever scales the strokes himself with what it gives
+  /// (the view group's, which its overlay step's header has).
+  StillTimes find(std::span<const std::uint32_t> nodes, std::uint32_t space, std::uint32_t scaled = eval::kWorldFrame);
+  /// When the size changes that the node's own place gives to what is under it: its Scale, or where a layout places it, its place.
+  StillTimes size(std::uint32_t node);
 
  private:
   void take(std::uint32_t slot);
@@ -70,10 +75,12 @@ class StillFinder {
   void take_properties(std::uint32_t node, std::span<const S::PropertyId> ids);
   void follow(std::uint32_t slot);
   void changes_of(std::span<const std::uint32_t> nodes, const Varies::Frames* present);
+  void walk();         // from the slots taken to what they are computed from: their changes into found_
+  StillTimes joined();  // out_
 
   const EvalImpl& e_;
   const Varies& v_;
-  std::uint32_t space_ = eval::kWorldFrame;
+  std::uint32_t space_ = eval::kWorldFrame, scaled_ = eval::kWorldFrame;
   std::vector<std::uint32_t> of_node_, at_node_;  // node n's slots are of_node_[at_node_[n], at_node_[n + 1])
   std::vector<std::uint32_t> seen_;               // per slot, the last search that took it
   std::uint32_t search_ = 0;
