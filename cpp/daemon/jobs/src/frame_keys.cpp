@@ -230,9 +230,12 @@ std::string loop_only(const schema::ScenePackage& package) {
   return {};
 }
 
+bool sooner_by_present(const schema::ScenePackage&) { return false; }
+
 PackageFacts facts_of(const dl::PackageFrames& package) {
   const schema::ScenePackage& scene = *package.container().package();
-  const PackageFacts out{package.frame_count(), package.frame_size(), rate_of(package), beats_of(scene), loop_only(scene)};
+  PackageFacts out{package.frame_count(), package.frame_size(), rate_of(package), beats_of(scene), loop_only(scene)};
+  out.sooner_by_present = out.loop_only.empty() && sooner_by_present(scene);
   const ir::Hash hash = package.container().package_hash;
   Facts& f = facts();
   std::lock_guard lock(f.m);

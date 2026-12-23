@@ -68,16 +68,14 @@ requirements and never relaxes a plan.
     gets the default.
   - `PALLADION_FRAME_PATH` says who draws a video (`palladion master`, `palladion chunks`,
     `scene.py --encode`) and a picture (`palladion frame`, `sheet`, `storyboard` and `preview`,
-    a script's own frame and sheets). Unset: on Linux the frame loop (C12), and the present
+    a script's own frame and sheets). Unset: the frame loop (C12), and the present
     renderer for what the loop refuses, which a line with `FRAME_LOOP_REFUSED` in the daemon's
-    log says, and of a video standard error and `--json`'s `loop_refused` too; on a Mac the
-    present renderer, but for a picture asked for while the loop makes a video, and for a
-    package that only the loop can draw (a gradient, a group that shows as one, a blend mode;
-    of a film, those shots, and its sheet whole), whose `render` and `keys` are the loop's on
-    Linux too. `present`: the
+    log says, and of a video standard error and `--json`'s `loop_refused` too. A package that
+    only the loop can draw (a gradient, a group that shows as one, a blend mode) has its
+    `render` and `keys` by the loop as well. `present`: the
     present renderer. `loop`: the loop alone, whose refusal is an error, and `render` and `keys`
     are the loop's too, while `pick`, `encode` and `render --entity` are refused there so far:
-    these five are the present renderer's where the variable isn't `loop`. So on Linux the
+    these five are the present renderer's where the variable isn't `loop`. So the
     render key that `frame` prints isn't the one `keys` gives; its `renderer` says who drew.
     The loop keeps no frame cache. One daemon serves unset and
     `present`; `loop` has its own, by its socket's name, and `palladion daemon status` and

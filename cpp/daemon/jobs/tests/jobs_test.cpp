@@ -590,8 +590,8 @@ TEST(Jobs, AReusedFrameIsALinkOrItsOwnBytes) {
   EXPECT_FALSE(fs::exists(daemon.dir / "000002.rgba.link.tmp"));
 }
 
-// What sends a package to the frame loop whatever the platform's default is: each kind of thing that it alone
-// draws, by the node that holds it. Nothing where there is none, or every scene of a Mac's would change its renderer.
+// What sends a package to the frame loop for its `render` and `keys` too: each kind of thing that it alone
+// draws, by the node that holds it. Nothing where there is none, or every scene's keys would change.
 TEST(LoopOnly, NamesWhatThePresentRendererDoesNotDraw) {
   const auto what = [](const std::function<void(et::Package&, std::uint32_t)>& change) {
     et::Package p;
