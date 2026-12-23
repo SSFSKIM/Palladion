@@ -53,3 +53,7 @@ include(tests/cpu_bench.cmake)
 add_executable(pld-n5-svg tests/svg/svg.cpp)
 target_link_libraries(pld-n5-svg PRIVATE pld_coverage2d_cpu)
 set_target_properties(pld-n5-svg PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+# A package's first frame on the CPU: what the SVG import writes against a browser's picture.
+add_executable(pld-n5-package tests/svg/package.cpp)
+target_link_libraries(pld-n5-package PRIVATE pld_coverage2d_cpu pld_scene pld_ir_build)
+set_target_properties(pld-n5-package PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

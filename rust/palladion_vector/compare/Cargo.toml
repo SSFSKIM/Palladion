@@ -7,6 +7,14 @@ description = "Draws SVG files and what the import wrote back from them, and com
 
 # A package of its own: resvg as published is the judge, and the import's crate patches usvg for everything
 # it builds with.
+[[bin]]
+name = "pld-svg-compare"
+path = "src/main.rs"
+
+[[bin]]
+name = "pld-svg-pictures"
+path = "src/pictures.rs"
+
 [dependencies]
 resvg = "=0.51.0"
 

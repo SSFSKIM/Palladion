@@ -441,7 +441,7 @@ impl Lower<'_> {
     }
 }
 
-const BLACK: Color = Color { r: 0, g: 0, b: 0 };
+pub(super) const BLACK: Color = Color { r: 0, g: 0, b: 0 };
 const WHITE: Color = Color { r: 255, g: 255, b: 255 };
 
 /// Whether the matrix gives one colour, whatever it is given.
@@ -582,7 +582,7 @@ fn faded(node: NodeId, mut items: Vec<Item>, by: f64) -> Vec<Item> {
 }
 
 /// The items' alpha in one colour. `full` makes everything they touch opaque.
-fn recolored(items: &[Item], color: Color, full: bool) -> Vec<Item> {
+pub(super) fn recolored(items: &[Item], color: Color, full: bool) -> Vec<Item> {
     let one = |item: &Item| match item {
         Item::Draw(d) => {
             let mut d = Draw { blend: Blend::Normal, ..d.clone() };
@@ -748,7 +748,7 @@ fn common(a: Rect, b: Rect) -> Option<Rect> {
 }
 
 /// Whether `a` holds all of `b`, but for what a file's rounded numbers leave out.
-fn holds(a: Rect, b: Rect) -> bool {
+pub(super) fn holds(a: Rect, b: Rect) -> bool {
     let little = 1e-4 * b.width().max(b.height());
     let a = a.inflate(little, little);
     a.x0 <= b.x0 && a.y0 <= b.y0 && a.x1 >= b.x1 && a.y1 >= b.y1
@@ -773,7 +773,7 @@ fn cut(node: NodeId, mut items: Vec<Item>, region: Rect) -> Vec<Item> {
 }
 
 /// How far a map that only moves does.
-fn moved(map: Affine) -> Option<Vec2> {
+pub(super) fn moved(map: Affine) -> Option<Vec2> {
     (map.with_translation(Vec2::ZERO) == Affine::IDENTITY).then_some(map.translation())
 }
 
@@ -1051,7 +1051,7 @@ fn outside(node: NodeId, items: Vec<Item>, by: Vec<Item>) -> Vec<Item> {
 }
 
 /// Whether a map keeps every shape's proportions.
-fn even(m: Affine) -> bool {
+pub(super) fn even(m: Affine) -> bool {
     let [a, b, c, d, ..] = m.as_coeffs();
     let little = 1e-6 * a.hypot(b);
     let same = |p: f64, q: f64| (p - q).abs() <= little;
@@ -1073,7 +1073,7 @@ fn style(width: f64, cap: Cap, join: Join) -> kurbo::Stroke {
 }
 
 /// What is drawn of a stroke: the path itself, or the outline of its stroke to fill.
-fn stroked(path: &BezPath, s: &Stroke, to: Affine) -> (BezPath, Ink) {
+pub(super) fn stroked(path: &BezPath, s: &Stroke, to: Affine) -> (BezPath, Ink) {
     if even(to) && s.dash.is_empty() && !matches!(s.join, Join::MiterClip(_)) {
         return (path.clone(), Ink::Stroke { width: s.width, cap: s.cap, join: s.join });
     }
