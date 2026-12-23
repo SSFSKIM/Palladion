@@ -333,13 +333,18 @@ void csSkyMaps(uint3 i : SV_DispatchThreadID) {
     uint n = tC[i.xy];
     for (uint k = 0; k < n; ++k) {
         Surf s = surf(i.xy, k); float num = 0, den = 0;
-        for (uint j = 0; j < P.n; ++j) {
-            Lamp L = dirs[j]; float c = -dot(s.n, L.w.xyz); if (c <= 0) continue; den += c; float3 gl = float3(dot(s.g, L.u.xyz), dot(s.g, L.v.xyz), dot(s.g, L.w.xyz)); if (gl.z >= 0) continue;
+        for (uint t = 0; t < (SHARE ? P.n / 16 : P.n); ++t) {
+            uint j = SHARE ? t * 16 + (share(i.xy) & 15) * 7 % 16 : t; Lamp L = dirs[j]; float c = -dot(s.n, L.w.xyz); if (c <= 0) continue; den += c; float3 gl = float3(dot(s.g, L.u.xyz), dot(s.g, L.v.xyz), dot(s.g, L.w.xyz)); if (gl.z >= 0) continue;
             float3 q = toLamp(L, s.p + s.g * (lift(s) + L.fit.z * 2 / kMap * SKYLIFT)); float texel = 2 * L.fit.z / kMap; float lod = log2(max(max(length(s.dx), length(s.dy)) / texel, 1)); float near = 0; num += c * arrivesPlane(L, mapXY(L, q, 0), q.z, 0, gl, j, j, lod, near);
         }
+#if SHARE  // what arrives and what could, apart: the filter evens out both, csRatio divides
+        outV[uint3(i.xy, k)] = float4(num, den, 1, 0); outD[uint3(i.xy, k)] = 1e3; continue;
+#endif
         outV[uint3(i.xy, k)] = float4(den > 0 ? num / den * (1 + s.n.z) * .5 : 0, 1, 1, 0);  // under the horizon there is ground
     }
 }
+[shader("compute")][numthreads(8, 8, 1)]
+void csRatio(uint3 i : SV_DispatchThreadID) { uint n = tC[i.xy]; for (uint k = 0; k < n; ++k) { float4 v = inV[uint3(i.xy, k)]; outV[uint3(i.xy, k)] = float4(v.y > 0 ? v.x / v.y * (1 + tN[uint3(i.xy, k)].z) * .5 : 0, 1, 1, 0); } }
 // What the picture's own depth can tell, for comparing: horizons in SLICES directions, STEPS places to each side, up to the reach.
 [shader("compute")][numthreads(8, 8, 1)]
 void csSkyScreen(uint3 i : SV_DispatchThreadID) {

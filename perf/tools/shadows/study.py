@@ -270,7 +270,10 @@ class Study:
             def f(e):
                 v = dict(stillM=[tex.create_view(mip=m, mip_count=1) for m in range(5)]);
                 if s.S.n[2]: v['moversM'] = [tm.create_view(mip=m, mip_count=1) for m in range(5)]
-                s.go(e, s.kernel('shadow', 'csSkyMaps', METHOD=9, PLANE=1, MAPSIZE=size, MOVERS=int(s.S.n[2] > 0), SKYLIFT=k.get('lift', .3)), z, {**mo, 'n': n}, dirs=dirs, outV=s.v[0], pointS=s.pt, linS=s.lin, **v, **s.surf)
+                sh = k.get('share', 0)
+                if sh: v['outD'] = s.D[0]
+                s.go(e, s.kernel('shadow', 'csSkyMaps', METHOD=9, PLANE=1, SHARE=sh, WIDE=0, MAPSIZE=size, MOVERS=int(s.S.n[2] > 0), SKYLIFT=k.get('lift', .3)), z, {**mo, 'n': n}, dirs=dirs, outV=s.v[1 if sh else 0], pointS=s.pt, linS=s.lin, **v, **s.surf)
+                if sh: s.shares(e, s.v[1], mo, wide=1); s.go(e, s.kernel('shadow', 'csRatio', METHOD=9), z, mo, inV=s.v[1], outV=s.v[0], **s.surf)
         else:
             out = s.v[0]
             def f(e): s.go(e, s.kernel('shadow', 'csSkyScreen', METHOD=9, SLICES=k['slices'], STEPS=k['steps']), z, mo, blue=s.blue, outV=s.v[0], **s.surf)
@@ -346,7 +349,7 @@ class Study:
         """The chosen way (fast.slang), its light in s.f['V']. old: another view's, whose light this one takes where it finds its surfaces there."""
         k = W.k; z = (s.w, s.h); tn = ((s.w + 7) // 8, (s.h + 7) // 8); cap = tn[0] * tn[1]; mo = dict(moment=s.vm); tlas = s.tlasA if sky else s.tlas
         if not hasattr(s, 'f'): s.f = s.fastroom()
-        f = s.f; D = dict(SAMPLES=k['n'], ALL=k.get('all', 0), SKY=int(sky), KEEN=k.get('keen', .5), LAMPS=2 if sky else s.nl, OWN=k.get('own', 16), GLASS=int(s.glassA > 0), GLASSALPHA=s.glassA); K = lambda n, **x: s.kernel('fast', n, **D, **x); T = lambda o: (f['args'], o); keys = dict(tK=f['K'], tS=f['S'])
+        f = s.f; D = dict(SAMPLES=k['n'], ALL=k.get('all', 0), ALONG=k.get('along', 1), LEAST=k.get('least', .8), CALM=k.get('calm', 16), SHORT=k.get('short', 0), NEAREST=k.get('nearest', 1), SKY=int(sky), KEEN=k.get('keen', .5), LAMPS=2 if sky else s.nl, OWN=k.get('own', 16), GLASS=int(s.glassA > 0), GLASSALPHA=s.glassA); K = lambda n, **x: s.kernel('fast', n, **D, **x); T = lambda o: (f['args'], o); keys = dict(tK=f['K'], tS=f['S'])
         s.go(e, K('csZero'), (1,), args=f['args'])
         if old:
             c, m = old['cam'], old['moment']; ty = math.tan(c[4] / 2); v4 = lambda v, q=0.: [*map(float, v), float(q)]
@@ -360,7 +363,7 @@ class Study:
         s.go(e, K('csGather', TILED=1), T(16), {**mo, 'pass': 0, 'n': cap}, inV=f['V'], inW=f['W'], outV=f['V2'], tiles=f['list'], **keys); s.go(e, K('csGather', TILED=1), T(0), {**mo, 'pass': 1, 'n': 0}, inV=f['V2'], inW=f['W'], outV=f['V'], tiles=f['list'], **keys)
     def fastroom(s):
         q = ((s.w + 3) // 4, (s.h + 3) // 4); cap = ((s.w + 7) // 8) * ((s.h + 7) // 8); us = U.unordered_access | U.shader_resource; b = lambda n, x=0: s.d.create_buffer(size=4 * n, struct_size=4, usage=us | x)
-        return dict(K=s.tex(FM.rg32_uint, 4), S=s.tex(FM.rg32_uint, 4), V=s.tex(FM.rgb10a2_unorm, 4), V2=s.tex(FM.rgb10a2_unorm, 4), D=s.tex(FM.r11g11b10_float, 4), B=s.tex(FM.r32_uint, w=q[0], h=q[1]), W=s.tex(FM.rgba16_float, w=q[0], h=q[1]), args=b(16, U.indirect_argument), list=b(2 * cap), own=b(2 * s.w * s.h))
+        return dict(K=s.tex(FM.rg32_uint, 4), S=s.tex(FM.rg32_uint, 4), V=s.tex(FM.rgb10a2_unorm, 4), V2=s.tex(FM.rgb10a2_unorm, 4), D=s.tex(FM.r11g11b10_float, 4), B=s.tex(FM.r32_uint, w=q[0], h=q[1]), W=s.tex(FM.rgba16_float, w=q[0], h=q[1]), args=b(16, U.indirect_argument), list=b(2 * cap), own=s.d.create_buffer(size=16 * s.w * s.h, struct_size=8, usage=us))
     def pack(s, e):
         if not hasattr(s, 'f'): s.f = s.fastroom()
         s.go(e, s.kernel('fast', 'csPack'), (s.w, s.h), dict(moment=s.vm), outK=s.f['K'], outS=s.f['S'], **s.surf)
@@ -416,9 +419,11 @@ def save(p, a):
 
 WAYS = {
     'U4': Way('U4', 'rays', share=4, more=.5, wide=1, keen=.5, first=1, adapt=1, n=4, calm=20), 'U4x': Way('U4x', 'rays', share=4, more=.5, wide=1, keen=.5, first=1, adapt=1, n=4, calm=20, own=32), 'U4n': Way('U4n', 'rays', share=4, more=.5, wide=1, keen=.5, first=1, adapt=1, n=4), 'U2': Way('U2', 'rays', share=4, more=.5, wide=1, keen=.5, first=1, adapt=1, n=2, calm=16), 'U4o': Way('U4o', 'rays', share=4, more=.5, wide=1, keen=.5, first=1, adapt=1, n=4, calm=20, own=1), 'U1': Way('U1', 'rays', share=4, more=.5, wide=1, keen=.5, first=1, adapt=1, n=1, calm=9),
-    'Z4a': Way('Z4a', 'rays', share=4, wide=1, fast=1, n=4, all=1), 'Z2a': Way('Z2a', 'rays', share=4, wide=1, fast=1, n=2, all=1), 'Z4': Way('Z4', 'rays', share=4, wide=1, fast=1, n=4), 'Z4x': Way('Z4x', 'rays', share=4, wide=1, fast=1, n=4, own=32), 'Z2': Way('Z2', 'rays', share=4, wide=1, fast=1, n=2), 'Z2r': Way('Z2r', 'rays', share=4, wide=1, fast=1, n=2, reuse=1), 'Z4r': Way('Z4r', 'rays', share=4, wide=1, fast=1, n=4, reuse=1),
+    'Y1': Way('Y1', 'rays', share=4, wide=1, fast=1, n=4, least=.8), 'Y2': Way('Y2', 'rays', share=4, wide=1, fast=1, n=4, least=.8, calm=32), 'Y3': Way('Y3', 'rays', share=4, wide=1, fast=1, n=4, least=.8, calm=32, own=32), 'Y4': Way('Y4', 'rays', share=4, wide=1, fast=1, n=4, least=.5, calm=99), 'Y5': Way('Y5', 'rays', share=4, wide=1, fast=1, n=4, least=.95, calm=32, own=32), 'V4': Way('V4', 'rays', share=4, wide=1, fast=1, n=4, along=0, least=.5), 'V2': Way('V2', 'rays', share=4, wide=1, fast=1, n=2, along=0, least=.5), 'Z4a': Way('Z4a', 'rays', share=4, wide=1, fast=1, n=4, all=1), 'Z2a': Way('Z2a', 'rays', share=4, wide=1, fast=1, n=2, all=1), 'Z4': Way('Z4', 'rays', share=4, wide=1, fast=1, n=4), 'Z4x': Way('Z4x', 'rays', share=4, wide=1, fast=1, n=4, own=32), 'Z2': Way('Z2', 'rays', share=4, wide=1, fast=1, n=2), 'Z2r': Way('Z2r', 'rays', share=4, wide=1, fast=1, n=2, reuse=1), 'Z4r': Way('Z4r', 'rays', share=4, wide=1, fast=1, n=4, reuse=1),
     **{f'skyf{n}': Way(f'skyf{n}', 'skyfast', n=n, keen=1.) for n in (1, 2, 4, 8)}, 'skyf4k': Way('skyf4k', 'skyfast', n=4, keen=.5),
     'L64s': Way('L64s', 'points', n=64, taps=4, map=1024, keen=.7, share=4, plane=1, BIAS=.3, atlas=1, ), 'L64': Way('L64', 'points', n=64, taps=4, keen=.7, share=4, plane=1, BIAS=.3, atlas=1, ), 'L16': Way('L16', 'points', n=16, taps=4, share=2, plane=1, BIAS=.3, atlas=1, keen=.7), 'L64t': Way('L64t', 'points', n=64, taps=8, map=1024, keen=.7, share=2, plane=1, BIAS=.3, atlas=1),
+    'skyms64': Way('skyms64', 'skymaps', n=64, size=1024, share=4), 'skyms128': Way('skyms128', 'skymaps', n=128, size=1024, share=4),
+    **{f'fill{n}': Way(f'fill{n}', 'skyfast', n=n, keen=1., short=1) for n in (1, 2, 4)},
     'sky4h': Way('sky4h', 'skyrays', n=4, w=.5), 'sky4w': Way('sky4w', 'skyrays', n=4, w=2.), **{f'sky{n}': Way(f'sky{n}', 'skyrays', n=n) for n in (1, 2, 4)}, **{f'skym{n}': Way(f'skym{n}', 'skymaps', n=n, size=1024) for n in (32, 64, 128)}, 'skym64h': Way('skym64h', 'skymaps', n=64, size=2048), 'gtao': Way('gtao', 'screen', slices=32, steps=32), 'gtao2': Way('gtao2', 'screen', slices=2, steps=8),
     'again': Way('again', 'exact', spp=1024),
     'A': Way('A', 'filter', search=16, taps=32), 'Ap': Way('Ap', 'filter', search=16, taps=32, plane=1, BIAS=.3), 'Ah': Way('Ah', 'filter', search=32, taps=64, plane=1, BIAS=.3, map=4096), 'At': Way('At', 'filter', search=16, taps=32, turn=1),

@@ -1,6 +1,6 @@
 // The chosen way, written for speed: shares of a lamp's points among neighbours by rays, rays of its own where a pixel is alone.
 // Passes: csPack (what a raster stage leaves), csFirst, csNeed, csRest, csEdges, csAlone, csOwn, csGather twice. csAgain: the second view of a blurred frame takes the first one's light.
-#include "common.slang"
+#include "surfaces.slang"
 #ifndef SAMPLES
 #define SAMPLES 4
 #endif
@@ -19,6 +19,18 @@
 #ifndef ALL  // every ray in every tile: to see what leaving them out does
 #define ALL 0
 #endif
+#ifndef NEAREST  // 1: the nearest thing in the way tells the edge's width, whatever the shape of the structure; 0: any
+#define NEAREST 0
+#endif
+#ifndef SHORT  // the fill alone: rays no longer than its reach
+#define SHORT 0
+#endif
+#ifndef CALM  // so many rays that agree are enough to ask no more
+#define CALM 16
+#endif
+#ifndef ALONG
+#define ALONG 1
+#endif
 #ifndef TILED
 #define TILED 0
 #endif
@@ -34,7 +46,7 @@ Texture2D<uint> tC;
 RWTexture2DArray<uint2> outK, outS;
 Texture2DArray<uint2> tK, tS;  // tK: depth, the triangle's normal and the number of surfaces; tS: the shading normal, the samples covered, the moving group; the triangle
 Texture2DArray<float4> inV;
-RWTexture2DArray<float4> outV;     // three lamps in ten bits; w: 1 where the pixel has asked for itself
+RWTexture2DArray<float4> outV;     // three lamps in ten bits; w in thirds: 0 shared; the pixel has asked for itself and 1 shares on along its row, 2 along its column, 3 with nobody
 Texture2DArray<float3> inD;
 RWTexture2DArray<float3> outD;     // the width of the edge, metres on the receiver
 RWTexture2D<uint> outB;  Texture2D<uint> inB;      // by 4 x 4 pixels: lamps that some ray missed, and that some ray reached
@@ -49,9 +61,14 @@ void csPack(uint3 i : SV_DispatchThreadID) {
     uint n = tC[i.xy]; if (n == 0) { outK[uint3(i.xy, 0)] = 0; return; }
     for (uint k = 0; k < n; ++k) { uint3 q = uint3(i.xy, k); float4 p = tP[q], s = tN[q]; uint tri = asuint(p.w) - 1; outK[q] = uint2(asuint(-dot(p.xyz - P.eye.xyz, P.rz.xyz)), oct(tG[q].xyz, 14) | n << 28); outS[q] = uint2(oct(s.xyz, 11) | uint(s.w + .5) << 22 | G[F[tri * 3]] << 26, tri); }
 }
-static const float2 kAt[4] = { float2(.375, .125), float2(.875, .375), float2(.125, .625), float2(.625, .875) };
+// The same straight from the triangles' numbers, as an engine would.
+[shader("compute")][numthreads(8, 8, 1)]
+void csKeys(uint3 i : SV_DispatchThreadID) {
+    if (any(i.xy >= P.size)) return; float4 pos[4]; float3 geo[4], shn[4]; float cov[4]; uint tri[4], mask[4]; uint n; surfaces(i.xy, n, pos, geo, shn, cov, tri, mask); if (n == 0) { outK[uint3(i.xy, 0)] = 0; return; }
+    for (uint k = 0; k < n; ++k) { uint3 q = uint3(i.xy, k); outK[q] = uint2(asuint(-dot(pos[k].xyz / cov[k] - P.eye.xyz, P.rz.xyz)), oct(normalize(geo[k]), 14) | n << 28); outS[q] = uint2(oct(shn[k], 11) | mask[k] << 22 | G[F[tri[k] * 3]] << 26, tri[k]); }
+}
 Surf surf(uint2 px, uint k, uint2 a, out uint g) {
-    uint b = tS[uint3(px, k)].x, m = b >> 22 & 15; float2 c = 0; for (uint s = 0; s < 4; ++s) if (m >> s & 1) c += kAt[s]; c /= max(countbits(m), 1);
+    uint b = tS[uint3(px, k)].x, m = b >> 22 & 15; float2 c = 0; for (uint s = 0; s < 4; ++s) if (m >> s & 1) c += kSample[s]; c /= max(countbits(m), 1);
     Surf s; s.p = P.eye.xyz + viewRay(float2(px) + c) * asfloat(a.x); s.g = unoct(a.y & 0xfffffff, 14); s.n = unoct(b & 0x3fffff, 11); s.cov = 1; s.tri = 0; g = b >> 26; footprint(s); return s;
 }
 float3 carry(float3 p, uint g, uint a, uint b) {
@@ -70,7 +87,7 @@ float ray(float3 o, float3 d, float far, uint mask, out float hit) {
     while (q.Proceed()) { if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) { v *= 1 - GLASSALPHA; hit = max(hit, q.CandidateTriangleRayT()); } }
     if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) { hit = q.CommittedRayT(); return 0; } return v;
 #else
-    RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES | RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q; q.TraceRayInline(tlas, RAY_FLAG_NONE, mask, r); q.Proceed();
+    RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES | RAY_FLAG_FORCE_OPAQUE> q; q.TraceRayInline(tlas, NEAREST ? RAY_FLAG_NONE : RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, mask, r); q.Proceed();
     if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) { hit = q.CommittedRayT(); return 0; } return 1;
 #endif
 }
@@ -88,7 +105,7 @@ void ask(Lamp L, Surf s, uint g, Pat a, inout float num, inout float den, inout 
 #endif
 void askSky(Surf s, uint g, float3 t, float3 b, Pat a, inout float3 o, inout float3 wide, inout float3 met) {
     float3 p = s.p + s.dx * a.px.x + s.dy * a.px.y; uint m = uint(a.more.x * 8); if (g != 0) p = carry(p, g, P.moment, m); float2 u = a.lamp * .5 + .5; float r = sqrt(u.x), f = 2 * kPi * u.y;
-    RayDesc q; q.Origin = p + s.g * (5e-4 + s.z * 1e-4); q.Direction = normalize(t * (r * cos(f)) + b * (r * sin(f)) + s.n * sqrt(1 - u.x)); q.TMin = 0; q.TMax = 1e4;
+    RayDesc q; q.Origin = p + s.g * (5e-4 + s.z * 1e-4); q.Direction = normalize(t * (r * cos(f)) + b * (r * sin(f)) + s.n * sqrt(1 - u.x)); q.TMin = 0; q.TMax = SHORT ? P.fill.w : 1e4;
     RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES | RAY_FLAG_FORCE_OPAQUE> c; c.TraceRayInline(tlas, RAY_FLAG_NONE, 1u << m, q); c.Proceed(); if (c.CommittedStatus() != COMMITTED_TRIANGLE_HIT) { o += float3(1, 1, 0); return; }
     float h = c.CommittedRayT(); bool in_ = h < P.fill.w; o.y += in_ ? h / P.fill.w * .5 : 1; wide += float3(h, in_ ? h : 0, 0); met += float3(1, in_ ? 1 : 0, 0);
 }
@@ -184,37 +201,39 @@ float3 weight(int a, float3 three, float3 five, float3 nine) { return a == 1 ? t
 void reach(float3 wd, float px, out float3 three, out float3 five, out float3 nine) { float3 x = wd / px * KEEN; three = saturate(x - .5); five = saturate(x * .5 - 1); nine = saturate(x * .125 - 1); }
 // Where too few neighbours lie on the surface, or the edge is too narrow to share, and the rays seen do not all agree.
 // They are listed, a surface of a pixel an entry with its lamps, and nothing else is written: what a pixel decides must not hang on which of its neighbours came first.
-RWStructuredBuffer<uint> own; StructuredBuffer<uint> owns;
-void listOwn(uint2 i, uint k, uint which) { uint o; InterlockedAdd(args[8], 1, o); own[o] = i.x | i.y << 13 | k << 26 | which << 28; }
+RWStructuredBuffer<uint2> own; StructuredBuffer<uint2> owns;
+void listOwn(uint2 i, uint k, uint which, uint along) { uint o; InterlockedAdd(args[8], 1, o); own[o] = uint2(i.x | i.y << 16, k | which << 2 | along << 5); }
 [shader("compute")][numthreads(8, 8, 1)]
 void csAlone(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
     uint2 i = tileOf(id, group, lane); if (any(i >= P.size)) return; float3 wd = widthAt(i); if (!any(wd > 0)) return;
     uint2 a = tK[uint3(i, 0)]; uint n = a.y >> 28;
     for (uint k = 0; k < n; ++k) {
-        if (k > 0) a = tK[uint3(i, k)]; float2 side; Near m = near(i, a, side); float3 cover = 1, lo = inV[uint3(i, k)].xyz, hi = lo; uint many = 1;
+        if (k > 0) a = tK[uint3(i, k)]; float2 side; Near m = near(i, a, side); float3 cover = 1, lo = inV[uint3(i, k)].xyz, hi = lo, part[2]; uint many = 1;
         for (uint ax = 0; ax < 2; ++ax) { int2 dir = ax == 0 ? int2(1, 0) : int2(0, 1); float3 three, five, nine; reach(wd, side[ax], three, five, nine); float3 W = 2;
-            for (int x = -2; x <= 2; ++x) { if (x == 0) continue; int2 q = int2(i) + dir * x; if (any(q < 0) || any(q >= int2(P.size))) continue; float w; uint j = match(m, q, w); if (j == 4) continue; float3 v = inV[uint3(q, j)].xyz; lo = min(lo, v); hi = max(hi, v); many++; W += w * weight(abs(x), three, five, 0); } cover *= W / 8; }
-        bool3 ask3 = cover < LEAST && wd > 0; if (many * SAMPLES >= 16) ask3 = ask3 && hi - lo > 2e-3; if (any(ask3)) listOwn(i, k, dot(uint3(ask3), uint3(1, 2, 4)));
+            for (int x = -2; x <= 2; ++x) { if (x == 0) continue; int2 q = int2(i) + dir * x; if (any(q < 0) || any(q >= int2(P.size))) continue; float w; uint j = match(m, q, w); if (j == 4) continue; float3 v = inV[uint3(q, j)].xyz; lo = min(lo, v); hi = max(hi, v); many++; W += w * weight(abs(x), three, five, 0); } part[ax] = W / 8; cover *= part[ax]; }
+        bool3 ask3 = cover < LEAST && wd > 0; if (many * SAMPLES >= CALM) ask3 = ask3 && hi - lo > 2e-3; if (!any(ask3)) continue;
+        bool row = ALONG && all(part[0] >= .9 || !ask3), col = ALONG && all(part[1] >= .9 || !ask3); listOwn(i, k, dot(uint3(ask3), uint3(1, 2, 4)), row ? 1 : col ? 2 : 3);  // a floor seen flat has neighbours along its rows, a leg along its columns
     }
 }
 [shader("compute")][numthreads(1, 1, 1)] void csOwnArgs(uint3 i : SV_DispatchThreadID) { args[12] = (args[8] + 63) / 64; args[13] = args[14] = 1; args[9] = args[8]; }
 [shader("compute")][numthreads(64, 1, 1)]
 void csOwn(uint3 id : SV_DispatchThreadID) {
-    if (id.x >= args[8]) return; uint e = owns[id.x]; uint2 i = uint2(e & 8191, e >> 13 & 8191); uint k = e >> 26 & 3, g; Surf s = surf(i, k, tK[uint3(i, k)], g); float3 v = outV[uint3(i, k)].xyz;
+    // Those that share on hold four sets of points between them, the others all the same one: other points would leave a pattern.
+    if (id.x >= args[8]) return; uint2 e = owns[id.x]; uint2 i = uint2(e.x & 0xffff, e.x >> 16); uint k = e.y & 3, along = e.y >> 5, set = along == 1 ? i.x & 3 : along == 2 ? i.y & 3 : 0, g; Surf s = surf(i, k, tK[uint3(i, k)], g); float3 v = outV[uint3(i, k)].xyz;
 #if SKY
-    { float3 o = 0, wide = 0, met = 0, t, b; basis(s.n, t, b); for (uint q = 0; q < OWN; ++q) askSky(s, g, t, b, pat[q], o, wide, met); outV[uint3(i, k)] = float4(o / OWN, 1); return; }
+    { float3 o = 0, wide = 0, met = 0, t, b; basis(s.n, t, b); for (uint q = 0; q < OWN; ++q) askSky(s, g, t, b, pat[set * 16 + q], o, wide, met); outV[uint3(i, k)] = float4(o / OWN, along / 3.); return; }
 #endif
-    for (uint j = 0; j < LAMPS; ++j) { if ((e >> (28 + j) & 1) == 0) continue; Lamp L = lamps[j]; if (!faces(L, s)) continue; float num = 0, den = 0, wide = 0, met = 0; for (uint t = 0; t < OWN; ++t) ask(L, s, g, pat[t], num, den, wide, met); v[j] = den > 0 ? num / den : 1; }
-    outV[uint3(i, k)] = float4(v, 1);
+    for (uint j = 0; j < LAMPS; ++j) { if ((e.y >> (2 + j) & 1) == 0) continue; Lamp L = lamps[j]; if (!faces(L, s)) continue; float num = 0, den = 0, wide = 0, met = 0; for (uint t = 0; t < OWN; ++t) ask(L, s, g, pat[set * 16 + t], num, den, wide, met); v[j] = den > 0 ? num / den : 1; }
+    outV[uint3(i, k)] = float4(v, along / 3.);
 }
 [shader("compute")][numthreads(8, 8, 1)]
 void csGather(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
     uint2 i = tileOf(id, group, lane); if (any(i >= P.size)) return; uint2 a = tK[uint3(i, 0)]; uint n = a.y >> 28; int2 dir = P.pass == 0 ? int2(1, 0) : int2(0, 1); float3 wd = widthAt(i); bool any_ = any(wd > 0);
     for (uint k = 0; k < n; ++k) {
-        float4 v0 = inV[uint3(i, k)]; if (!any_ || v0.w > .5) { outV[uint3(i, k)] = v0; continue; }
+        float4 v0 = inV[uint3(i, k)]; uint along = uint(v0.w * 3 + .5); if (!any_ || along == 3 || along == 2 - P.pass) { outV[uint3(i, k)] = v0; continue; }
         if (k > 0) a = tK[uint3(i, k)]; float2 side; Near m = near(i, a, side); float3 three, five, nine; reach(wd, side[P.pass], three, five, nine); int far = any(nine > 0) ? 4 : any(five > 0) ? 2 : 1; float3 sum = v0.xyz * 2, W = 2;
         for (int x = -far; x <= far; ++x) { if (x == 0) continue; int2 q = int2(i) + dir * x; if (any(q < 0) || any(q >= int2(P.size))) continue; float w; uint j = match(m, q, w); if (j == 4) continue; float3 f = w * weight(abs(x), three, five, nine); sum += inV[uint3(q, j)].xyz * f; W += f; }
-        outV[uint3(i, k)] = float4(sum / W, 0);
+        outV[uint3(i, k)] = float4(sum / W, v0.w);
     }
 }
 // The second view of a blurred frame: each surface looks where it stood in the first one. w: 1 where it was found; csOwn asks for the rest.
@@ -227,6 +246,6 @@ void csAgain(uint3 i : SV_DispatchThreadID) {
         float3 d = p - was.xyz; float z = -dot(d, wrz.xyz); float2 u = (float2(dot(d, wrx.xyz) / (z * wrx.w), -dot(d, wry.xyz) / (z * wry.w)) * .5 + .5) * float2(P.size) - .5; int2 b = int2(floor(u)); float2 f = u - b; float4 sum = 0; float tol = 1 / (length(s.dx) * 1.5 + 1e-4);
         for (int c = 0; c < 4; ++c) { int2 q = b + int2(c & 1, c >> 1); if (any(q < 0) || any(q >= int2(P.size))) continue; float wb = ((c & 1) != 0 ? f.x : 1 - f.x) * ((c >> 1) != 0 ? f.y : 1 - f.y); if (wb < .02) continue; uint2 o = oldK[uint3(q, 0)]; uint on = o.y >> 28; float2 ru = (float2(q) + .5) / float2(P.size) * 2 - 1; float3 r = wrx.xyz * ru.x * wrx.w - wry.xyz * ru.y * wry.w - wrz.xyz;
             for (uint j = 0; j < on; ++j) { if (j > 0) o = oldK[uint3(q, j)]; float w = saturate(1 - abs(dot(r * asfloat(o.x) - d, s.g)) * tol); if (w > 0 && dot(unoct(o.y & 0xfffffff, 14), s.g) > .9) { sum += float4(oldV[uint3(q, j)].xyz, 1) * wb * w; break; } } }
-        bool ok = sum.w > .2; outV[uint3(i.xy, k)] = float4(ok ? sum.xyz / sum.w : 1, ok ? 1 : 0); if (!ok) listOwn(i.xy, k, 7);
+        bool ok = sum.w > .2; outV[uint3(i.xy, k)] = float4(ok ? sum.xyz / sum.w : 1, ok ? 1 : 0); if (!ok) listOwn(i.xy, k, 7, 3);
     }
 }

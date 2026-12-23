@@ -1,28 +1,14 @@
 // Drawing the picture: what each of four samples sees, the surfaces of a pixel, shading, and comparing pictures.
-#include "common.slang"
+#include "surfaces.slang"
 struct VO { float4 pos : SV_Position; };
 [shader("vertex")] VO vsView(uint v : SV_VertexID) { float3 d = place(v, P.moment) - P.eye.xyz; VO o; o.pos = float4(dot(d, P.rx.xyz) / P.rx.w, dot(d, P.ry.xyz) / P.ry.w, .02, -dot(d, P.rz.xyz)); return o; }
 [shader("fragment")] uint fsView(uint id : SV_PrimitiveID) : SV_Target0 { return id + 1; }
 
-Texture2DMS<uint> ids;
 RWTexture2DArray<float4> outP, outG, outN;
 RWTexture2D<uint> outC;
-static const float2 kSample[4] = { float2(.375, .125), float2(.875, .375), float2(.125, .625), float2(.625, .875) };
 [shader("compute")][numthreads(8, 8, 1)]
 void csSurfaces(uint3 i : SV_DispatchThreadID) {
-    float4 pos[4] = {}; float3 geo[4] = {}, shn[4] = {}; uint mat[4] = {}; float cov[4] = {}; uint tri[4] = {}; uint mask[4] = {}; uint n = 0;
-    for (uint s = 0; s < 4; ++s) {
-        uint id = ids.Load(int2(i.xy), s); if (id == 0) continue; id--;
-        uint a = F[id * 3], b = F[id * 3 + 1], c = F[id * 3 + 2]; float3 A = place(a, P.moment), B = place(b, P.moment), C = place(c, P.moment);
-        float3 g = cross(B - A, C - A); if (dot(g, g) < 1e-20) continue; g = normalize(g); float3 d = viewRay(float2(i.xy) + kSample[s]); float back = dot(g, d) > 0 ? -1 : 1;
-        float3 p = P.eye.xyz + d * (dot(A - P.eye.xyz, g) / dot(d, g));
-        float3 e = cross(B - A, C - A); float q = dot(e, e); float u = saturate(dot(cross(C - B, p - B), e) / q), v = saturate(dot(cross(A - C, p - C), e) / q);
-        float3 m = normalize(placeN(a, P.moment) * u + placeN(b, P.moment) * v + placeN(c, P.moment) * max(1 - u - v, 0) + g * 1e-4); if (dot(m, g) < 0) m = -m;
-        g *= back; m *= back; uint k = 0; float px = 2 * P.ry.w / P.size.y * length(p - P.eye.xyz);
-        for (; k < n; ++k) if (mat[k] == M[id] && dot(shn[k], m) > .9 && abs(dot(p - pos[k].xyz / cov[k], geo[k] / cov[k])) < px * 1.5) break;  // one surface: same thing, normals and places agree
-        if (k == n) { n++; pos[k] = 0; geo[k] = 0; shn[k] = m; mat[k] = M[id]; tri[k] = id; cov[k] = 0; mask[k] = 0; }
-        pos[k] += float4(p, 0); geo[k] += g; shn[k] = normalize(shn[k] * cov[k] + m); cov[k] += 1; mask[k] |= 1u << s;
-    }
+    float4 pos[4]; float3 geo[4], shn[4]; float cov[4]; uint tri[4], mask[4]; uint n; surfaces(i.xy, n, pos, geo, shn, cov, tri, mask);
     outC[i.xy] = n;
     for (uint k = 0; k < 4; ++k) { if (k >= n) { outP[uint3(i.xy, k)] = 0; outG[uint3(i.xy, k)] = 0; continue; } outP[uint3(i.xy, k)] = float4(pos[k].xyz / cov[k], asfloat(tri[k] + 1)); outG[uint3(i.xy, k)] = float4(normalize(geo[k]), cov[k] / 4); outN[uint3(i.xy, k)] = float4(shn[k], mask[k]); }
 }
