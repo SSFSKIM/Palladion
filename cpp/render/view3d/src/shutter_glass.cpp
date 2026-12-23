@@ -215,10 +215,12 @@ void register_shutter_glass(Registry& r) {
     c.name = name, c.kind = gpu::SlotKind::Bytes, c.record_bytes = record;
     return c;
   };
+  // Where the layer has nothing, `near` alone says so.
+  const auto listed = [](Component c) { return c.defined_by = "near", c; };
   using enum gpu::Format;
   require(r.add_form({kGlassForm,
                       {texture("light", RGBA16Float, gpu::kTexColorTarget), texture("display", RGBA16Float, gpu::kTexColorTarget), texture("near", RG16Float, gpu::kTexColorTarget),
-                       bytes("tiles", 4), texture("ow", RGBA16Float), texture("s", RGBA16Float), texture("edge", R32Uint), bytes("store", 64)}, "", false}, &error));
+                       bytes("tiles", 4), listed(texture("ow", RGBA16Float)), listed(texture("s", RGBA16Float)), listed(texture("edge", R32Uint)), listed(bytes("store", 64))}, "", false}, &error));
   const NodeKind* wide = r.kind(kWideLit);
   if (!wide) throw std::logic_error("register_shutter_lookup: after register_lit");
   NodeKind k = *wide;
