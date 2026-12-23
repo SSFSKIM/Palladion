@@ -22,11 +22,11 @@ namespace {
 struct Tiles {
   int64_t x0, y0, x1, y1;  // by the layer's grid
 };
-Tiles tiles_of(const std::array<double, 4>& box, float cells) {
+Tiles tiles_of(const std::array<double, 4>& box, std::array<float, 2> cells) {
   // A pixel reads the tile its middle lies in, and its half and a cell's slope reach these cells further.
-  const double k = double(cells) / LAYER_TILE, out = double(LAYER_BORDER) / LAYER_TILE;
-  const Tiles t{int64_t(std::floor(box[0] * k - out)), int64_t(std::floor(-box[3] * k - out)), int64_t(std::ceil(box[2] * k + out)),
-                int64_t(std::ceil(-box[1] * k + out))};
+  const double k = double(cells[0]) / LAYER_TILE, l = double(cells[1]) / LAYER_TILE, out = double(LAYER_BORDER) / LAYER_TILE;
+  const Tiles t{int64_t(std::floor(box[0] * k - out)), int64_t(std::floor(-box[3] * l - out)), int64_t(std::ceil(box[2] * k + out)),
+                int64_t(std::ceil(-box[1] * l + out))};
   if (std::max({std::abs(t.x0), std::abs(t.y0), std::abs(t.x1), std::abs(t.y1)}) > int64_t(1) << 26)
     throw std::invalid_argument("coverage2d: a layer too large for its grid");
   return t;
@@ -34,7 +34,7 @@ Tiles tiles_of(const std::array<double, 4>& box, float cells) {
 int64_t below(int64_t v, int64_t d) { return v >= 0 ? v / d : -((-v + d - 1) / d); }
 }  // namespace
 
-std::optional<LayerPlace> layer_place(const std::array<double, 4>& box, float cells, int x, int y) {
+std::optional<LayerPlace> layer_place(const std::array<double, 4>& box, std::array<float, 2> cells, int x, int y) {
   const Tiles t = tiles_of(box, cells);
   const int64_t px = int64_t(x) * LAYER_PART, py = int64_t(y) * LAYER_PART;
   const int64_t x0 = std::max(t.x0, px), y0 = std::max(t.y0, py), x1 = std::min(t.x1, px + LAYER_PART), y1 = std::min(t.y1, py + LAYER_PART);
@@ -46,7 +46,7 @@ std::optional<LayerPlace> layer_place(const std::array<double, 4>& box, float ce
   return p;
 }
 
-std::vector<std::array<int32_t, 2>> layer_parts(const std::array<double, 4>& box, float cells) {
+std::vector<std::array<int32_t, 2>> layer_parts(const std::array<double, 4>& box, std::array<float, 2> cells) {
   const Tiles t = tiles_of(box, cells);
   std::vector<std::array<int32_t, 2>> out;
   for (int64_t y = below(t.y0, LAYER_PART); y * LAYER_PART < t.y1; ++y)
@@ -54,9 +54,8 @@ std::vector<std::array<int32_t, 2>> layer_parts(const std::array<double, 4>& box
   return out;
 }
 
-CellsJob layer_job(std::shared_ptr<const scene::PictureContent> content, float cells, const LayerPlace& p) {
-  const double s = cells;
-  return {std::move(content), {s, 0, 0, -s, -double(LAYER_TILE) * (p.x - int32_t(p.skip_x)), -double(LAYER_TILE) * (p.y - int32_t(p.skip_y))},
+CellsJob layer_job(std::shared_ptr<const scene::PictureContent> content, std::array<float, 2> cells, const LayerPlace& p) {
+  return {std::move(content), {double(cells[0]), 0, 0, -double(cells[1]), -double(LAYER_TILE) * (p.x - int32_t(p.skip_x)), -double(LAYER_TILE) * (p.y - int32_t(p.skip_y))},
           LAYER_TILE * p.drawn_across, LAYER_TILE * p.drawn_down, {true, false, 0}, {}, {}};
 }
 
@@ -118,12 +117,13 @@ LayerWords pack_layer(const Cells& cells, const LayerPlace& at) {
 }
 
 struct LayerCells::Impl {
-  using Name = std::array<uint32_t, 11>;
+  using Name = std::array<uint32_t, 12>;
   static Name of(const LayerName& n) {
     Name out;
     static_assert(sizeof n.content == 32);
     std::memcpy(out.data(), &n.content, 32);
-    out[8] = std::bit_cast<uint32_t>(n.cells), out[9] = uint32_t(n.x), out[10] = uint32_t(n.y);
+    for (size_t i = 0; i < 2; ++i) out[8 + i] = std::bit_cast<uint32_t>(n.cells[i]);
+    out[10] = uint32_t(n.x), out[11] = uint32_t(n.y);
     return out;
   }
   using Box = std::optional<std::array<double, 4>>;
@@ -201,10 +201,15 @@ StepLayers step_layers(const scene::FrameDescription& frame, size_t step, int wi
     const auto back = inverse(m);
     const double scale = std::hypot(m[0], m[1]), other = std::hypot(m[2], m[3]);
     constexpr double kEven = 1e-3;
-    if (!back || std::fabs(scale - other) > kEven * scale || std::fabs(m[0] * m[2] + m[1] * m[3]) > kEven * scale * other) continue;
-    const double rest = double(use.kept) * double(unit);
-    const float k = layer_cells(rest, std::sqrt(scale * other) / rest);
-    const Affine2d to_cells = after({k, 0, 0, -double(k), 0, 0}, *back);  // a pixel's place in cells
+    if (!back || std::fabs(m[0] * m[2] + m[1] * m[3]) > kEven * scale * other) continue;
+    const bool even = std::fabs(scale - other) <= kEven * scale;
+    const double rest = double(use.kept) * double(unit), both = std::sqrt(scale * other);
+    const std::array<double, 2> size{even ? both : scale, even ? both : other};
+    const std::array<float, 2> k{layer_cells(rest, size[0] / rest), layer_cells(rest, size[1] / rest)};
+    const Affine2d to_cells = after({k[0], 0, 0, -double(k[1]), 0, 0}, *back);  // a pixel's place in cells
+    // Turned: more than .003 of a cell at a pixel's corner.
+    const bool turned = std::min(std::fabs(m[0]), std::fabs(m[1])) > 1e-3 * scale;
+    if (turned && !even) continue;
     const Box seen = mapped(to_cells, {0, 0, double(width), double(height)});
     constexpr double kPart = LAYER_TILE * LAYER_PART;
     // The parts that a pixel's middle can lie in and that show anything.
@@ -235,15 +240,15 @@ StepLayers step_layers(const scene::FrameDescription& frame, size_t step, int wi
       auto& w = view->place;
       const auto put = [&](size_t at, double v) { w[at] = std::bit_cast<uint32_t>(float(std::fabs(v) < 0x1p-60 ? 0 : v)); };
       const Affine2d& t = to_cells;
-      const double r = std::max(2., std::sqrt(std::fabs(t[0] * t[3] - t[1] * t[2])));
+      const std::array<double, 2> r{std::max(2., double(k[0]) / size[0]), std::max(2., double(k[1]) / size[1])};
       for (size_t i = 0; i < 2; ++i) {
         put(LAYER_TURN + i, t[i]), put(LAYER_TURN + 2 + i, t[i + 2]);
         put(LAYER_FROM + i, .5 * (t[i] + t[i + 2]) + t[i + 4] - double(range[i]) * kPart);
       }
-      const double c = t[0] / r, n = t[1] / r, reach = (.5 * r + 1.5) * (std::fabs(c) + std::fabs(n));
-      put(LAYER_WIDE, r), put(LAYER_PER, 1 / r), put(LAYER_REACH, reach), put(LAYER_REACH + 1, reach), put(LAYER_AXES, c), put(LAYER_AXES + 1, n);
-      w[LAYER_ACROSS] = across, w[LAYER_ACROSS + 1] = down;
-      w[LAYER_TURNED] = std::min(std::fabs(c), std::fabs(n)) > 1e-3;  // else no corner of a pixel is off by more than .003 of a cell
+      const double c = t[0] / r[0], n = t[1] / r[0], reach = (.5 * r[0] + 1.5) * (std::fabs(c) + std::fabs(n));
+      put(LAYER_WIDE, r[0]), put(LAYER_PER, 1 / r[0]), put(LAYER_AXES, c), put(LAYER_AXES + 1, n);
+      put(LAYER_REACH, turned ? reach : r[1]), put(LAYER_REACH + 1, turned ? reach : 1 / r[1]);
+      w[LAYER_ACROSS] = across, w[LAYER_ACROSS + 1] = down, w[LAYER_TURNED] = turned;
       const Box at = widened(mapped(m, *box), 2, 2);
       view->reach = {int(std::clamp(std::floor(at[0]), 0., double(width))), int(std::clamp(std::floor(at[1]), 0., double(height))),
                      int(std::clamp(std::ceil(at[2]), 0., double(width))), int(std::clamp(std::ceil(at[3]), 0., double(height)))};

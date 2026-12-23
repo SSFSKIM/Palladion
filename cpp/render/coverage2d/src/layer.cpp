@@ -17,20 +17,21 @@ namespace palladion::render::coverage2d {
 
 graph::Params layer_params(const LayerName& n) {
   using graph::Value;
-  return {Value::of(n.content), Value::f32(n.cells), Value::i32(n.x), Value::i32(n.y)};
+  return {Value::of(n.content), Value::f32s(n.cells), Value::i32(n.x), Value::i32(n.y)};
 }
 LayerName layer_name(std::span<const graph::Value> p) {
   if (p.size() != 4) throw std::invalid_argument("coverage2d: a layer's node has four parameters");
-  return {p[0].hash, p[1].f[0], p[2].i, p[3].i};
+  return {p[0].hash, {p[1].f[0], p[1].f[1]}, p[2].i, p[3].i};
 }
 
 struct LayerStore::Impl {
-  using Name = std::array<uint32_t, 11>;
+  using Name = std::array<uint32_t, 12>;
   static Name of(const LayerName& n) {
     Name out;
     static_assert(sizeof n.content == 32);
     std::memcpy(out.data(), &n.content, 32);
-    out[8] = std::bit_cast<uint32_t>(n.cells), out[9] = uint32_t(n.x), out[10] = uint32_t(n.y);
+    for (size_t i = 0; i < 2; ++i) out[8 + i] = std::bit_cast<uint32_t>(n.cells[i]);
+    out[10] = uint32_t(n.x), out[11] = uint32_t(n.y);
     return out;
   }
   using Table = std::map<Name, std::shared_ptr<const LayerFacts>>;
@@ -153,15 +154,15 @@ void register_layer2d(graph::Registry& r, const Options& options) {
   const auto require = [&](bool ok) {
     if (!ok) throw std::logic_error("coverage2d: " + error);
   };
-  const auto param = [](const char* name, ParamType type) {
+  const auto param = [](const char* name, ParamType type, uint32_t count = 1) {
     ParamDecl p;
-    p.name = name, p.type = type;
+    p.name = name, p.type = type, p.count = decltype(p.count)(count);
     return p;
   };
   NodeKind k;
   k.id = kLayerKind;
   k.stage = Stage::Data;
-  k.params = {param("content", ParamType::Hash), param("cells", ParamType::F32), param("part_x", ParamType::I32), param("part_y", ParamType::I32)};
+  k.params = {param("content", ParamType::Hash), param("cells", ParamType::F32, 2), param("part_x", ParamType::I32), param("part_y", ParamType::I32)};
   k.output = fixed(ProductType{Domain::Data, Structure::Records, graph::Coverage::None, {}});
   k.reuse = Reuse::Shared;
   require(r.add_kind(std::move(k), &error));

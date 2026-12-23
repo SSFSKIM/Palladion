@@ -4,11 +4,11 @@
 //
 //  * The cells are counted from the origin of the content's space, x to the right and y down, in tiles of 16 x 16, and
 //    cut into parts of LAYER_PART tiles each way, which are drawn alone. How many there are to a unit goes in steps of the
-//    square root of 2 as a layer comes nearer (layer_cells), so that a long zoom makes few.
-//  * A pixel is a square of 2 to 2.83 cells a side, in whose every cell there is a slope that keeps its mean: 5 or 6 cells
+//    square root of 2 as a layer comes nearer (layer_cells), so that a long zoom makes few; along x and along y it may differ.
+//  * A pixel is 2 to 2.83 cells wide and high, in whose every cell there is a slope that keeps its mean: 5 or 6 cells
 //    along each axis count. One that lies askew takes every cell by the same weight along both of its own axes, over their
 //    sum. It reads the tile that its middle lies in and no other, since each has its neighbours' cells around it.
-//  * Only a map that slides, turns, mirrors or scales evenly is read so, and nothing over 3D, where a pixel's four samples
+//  * Only a map that slides, mirrors, scales, turns by a right angle, or turns by any and scales evenly, is read so, and nothing over 3D, where a pixel's four samples
 //    can differ. Any other draw of a kept content is drawn on the frame's own pixels, as one that is not kept.
 #pragma once
 #include <array>
@@ -27,7 +27,7 @@ namespace palladion::render::coverage2d {
 
 struct LayerName {
   ir::Hash content;
-  float cells = 0;       // to a unit
+  std::array<float, 2> cells{};  // to a unit, along x and along y
   int32_t x = 0, y = 0;  // the part
   bool operator==(const LayerName&) const = default;
 };
@@ -36,9 +36,9 @@ struct LayerName {
 float layer_cells(double rest, double zoom);
 
 // `box`: content_box of the content. Nullopt: the part shows nothing.
-std::optional<LayerPlace> layer_place(const std::array<double, 4>& box, float cells, int x, int y);
-std::vector<std::array<int32_t, 2>> layer_parts(const std::array<double, 4>& box, float cells);  // that show something
-CellsJob layer_job(std::shared_ptr<const scene::PictureContent> content, float cells, const LayerPlace& place);
+std::optional<LayerPlace> layer_place(const std::array<double, 4>& box, std::array<float, 2> cells, int x, int y);
+std::vector<std::array<int32_t, 2>> layer_parts(const std::array<double, 4>& box, std::array<float, 2> cells);  // that show something
+CellsJob layer_job(std::shared_ptr<const scene::PictureContent> content, std::array<float, 2> cells, const LayerPlace& place);
 
 // A part's words, as the pack pass writes them (coverage2d_pack.slang) but for the order that tiles take theirs in.
 LayerWords pack_layer(const Cells& cells, const LayerPlace& place);

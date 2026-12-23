@@ -271,7 +271,7 @@ int main(int argc, char** argv) try {
     const auto resources = l.wire.resources();
     const auto box = content_box(*content, resources);
     if (!box) continue;
-    const float cells = layer_cells(rest, 1);
+    const std::array<float, 2> cells{layer_cells(rest, 1), layer_cells(rest, 1)};
     std::vector<LayerName> names;
     for (const auto& [x, y] : layer_parts(*box, cells)) names.push_back({content->hash, cells, x, y});
     Off off;

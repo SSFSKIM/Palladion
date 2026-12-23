@@ -62,7 +62,8 @@ float4 layerAt(uint* table, uint64_t* products, uint place_, uint2 pixel) {
         uint* cells = w + 4;
         const uint4 turned = place[LAYER_TURNED / 4];
         if (turned.x == 0u) {
-            const LayerTaps x = LayerTaps(q.x - 0.5f * r, r, head.w), y = LayerTaps(q.y - 0.5f * r, r, head.w);
+            const float2 v_ = asfloat(grid.zw);
+            const LayerTaps x = LayerTaps(q.x - 0.5f * r, r, head.w), y = LayerTaps(q.y - 0.5f * v_.x, v_.x, v_.y);
             uint row = uint(y.first + LAYER_BORDER) * uint(LAYER_PITCH) + uint(x.first + LAYER_BORDER);
             for (uint b = 0u; b < y.count; ++b, row += uint(LAYER_PITCH)) {
                 float4 line = float4(0.0f);
