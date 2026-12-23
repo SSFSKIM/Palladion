@@ -43,7 +43,7 @@ struct ShadowFrame {
 
 // A surface's point, as rays leave it.
 struct Spot {
-    float3 at, flat, normal;
+    float3 at, flat, normal;  // the last as answering() has it
     float depth;
     float3 across, down;  // the pixel's two sides on the surface's plane
 };
@@ -58,6 +58,10 @@ void sides(SurfaceCamera c, float3 way, float depth, float3 flat, out float3 acr
     across -= way * (dot(across, flat) * into);
     down -= way * (dot(down, flat) * into);
 }
+// The normal that says which lamps, and which points of them, can light the surface, and by how much: here alone. A surface
+// whose material bends its normal after these passes must have its flat one, or a lamp that the bent one faces would be
+// taken as skipped, which is to say as arriving whole.
+float3 answering(Surface s) { return s.normal; }
 Spot spotOf(ShadowFrame* f, uint2 p, Surface s) {
     const SurfaceCamera c = f->camera;
     const float2 px = float2(p) + s.place;
@@ -65,7 +69,7 @@ Spot spotOf(ShadowFrame* f, uint2 p, Surface s) {
     Spot o;
     o.at = c.origin + way * s.depth;
     if (c.perspective == 0.0) o.at += c.across * px.x + c.down * px.y;
-    o.flat = s.flat, o.normal = s.normal, o.depth = s.depth;
+    o.flat = s.flat, o.normal = answering(s), o.depth = s.depth;
     sides(c, way, s.depth, s.flat, o.across, o.down);
     return o;
 }

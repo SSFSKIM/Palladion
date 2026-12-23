@@ -273,9 +273,7 @@ void register_shadows(Registry& r) {
   };
   param("lamps", ParamType::Hash), param("through", ParamType::Hash), param("first", ParamType::U32), param("step", ParamType::U32);
   param("whole", ParamType::Bool), param("shared", ParamType::U32), param("own", ParamType::U32);
-  Raster raster;
-  raster.grid = Grid::frame();
-  k.output = fixed({Domain::Data, Structure::PerPixel, Coverage::None, raster});
+  k.output = as_port(0);  // as large as the surfaces
   // Its records lie where the surfaces' product has its own, which another making of the same surfaces may order in
   // another way: the two are read together, so this one is not kept for a frame that would make the surfaces again.
   k.reuse = Reuse::Frame;

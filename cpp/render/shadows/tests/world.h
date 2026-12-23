@@ -316,13 +316,19 @@ struct World {
       for (U s = 0; s < unit.graph.segments.size(); ++s) segs.push_back({rec, s});
       const auto serial = d.submit(segs);
       ASSERT_NE(serial, 0u) << rec->refusal();
-      const auto done = d.wait(serial);
+      gpu::Outcome outcome = gpu::Outcome::Completed;
+      std::string what;
+      try {
+        (void)d.wait(serial);
+      } catch (const gpu::SubmissionFailed& e) {  // a rejected segment's too
+        outcome = e.outcome, what = e.what();
+      }
       for (SegmentOutcome& s : outcomes.back()) {
-        s.outcome = done.outcome;
+        s.outcome = outcome;
         if (s.verdict.retry) bad[n] = 1;
       }
-      if (!bad[n]) ASSERT_EQ(done.outcome, gpu::Outcome::Completed) << done.what;
-      if (ctx.time_each_dispatch || ctx.time_each_pass) read_times(unit, *rec);
+      if (!bad[n]) ASSERT_EQ(outcome, gpu::Outcome::Completed) << what;
+      if (outcome == gpu::Outcome::Completed && (ctx.time_each_dispatch || ctx.time_each_pass)) read_times(unit, *rec);
       a.frame->release();
       d.reclaim();
     }
