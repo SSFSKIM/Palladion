@@ -123,6 +123,20 @@ def run(which, script, out, env, size, change=lambda: None):
                             **{k: jobs["encode"][k] for k in ("frames", "rendered", "chunks", "chunks_made")}))
 
 
+def gone(runtime, wait=15):
+    """Waits for the ready process that `palladion preview` leaves for the next edit: it ends by itself once its daemon has."""
+    def ours():
+        for p in Path("/proc").glob("[0-9]*/environ"):
+            try:
+                if f"PALLADION_RUNTIME_DIR={runtime}".encode() in p.read_bytes().split(b"\0") and int(p.parent.name) != os.getpid():
+                    yield p.parent.name
+            except OSError:
+                pass  # another user's, or over already
+    until = time.monotonic() + wait
+    while any(ours()) and time.monotonic() < until:
+        time.sleep(.2)
+
+
 def sitting(directory, size, commands):
     """For each command a project of its own, edited in place shot after shot, each time into the same output, as at a desk."""
     from . import executor
@@ -148,6 +162,7 @@ def sitting(directory, size, commands):
                     print(which, kind, name, row["whole"], json.dumps(row["master"]), row["ahead"], flush=True)
         finally:
             executor.stop_private(suite.BIN/"palladion", env)
+            gone(runtime)
     record["complete"] = True
     (directory/"sitting.json").write_text(json.dumps(record, indent=1) + "\n")
 
