@@ -189,6 +189,14 @@ void csMaps(uint3 i : SV_DispatchThreadID) {
             }
             if (nb == 0) { o[j] = 1; continue; }
             float w = spread(L, c.z, zb / nb); float v = 0; float lod = max(lod0, log2(w * max(half_.x, half_.y) * 2 / sqrt(float(TAPS)) / texel) - .5);
+#if PLANE
+            float nr = 0; float3 q1 = c + off;
+            for (uint t = 0; t < TAPS; ++t) {
+                float2 x = x0 + mul(R, pat[SEARCH + t].lamp) * half_ * w + xx * pat[SEARCH + t].px.x + xy * pat[SEARCH + t].px.y; float zr; if (L.at.w > 0) zr = q1.z + dot(slope, x - q1.xy); else { float k = dot(gl, float3(x / D, 1)), m = dot(gl, q1); zr = abs(k) < 1e-3 || m / k < 0 ? q1.z : m / k; }
+                v += arrivesPlane(L, x, clamp(zr, q1.z - 2, q1.z + 2), 0, gl, j, j * MOVELAYERS + t % MOVELAYERS, min(lod, 4), nr);
+            }
+            o[j] = v / TAPS; continue;
+#endif
             for (uint t = 0; t < TAPS; ++t) {
                 float2 a = mul(R, pat[SEARCH + t].lamp) * half_ * w; float2 f = pat[SEARCH + t].px; float zr = L.at.w > 0 ? c.z + off.z + dot(slope, a) : c.z + off.z + dot(slope, a * c.z / D); zr += f.x * dx.z + f.y * dy.z;
                 v += arrives(L, x0 + a + xx * f.x + xy * f.y, min(zr, c.z + off.z + length(a)), j, j * MOVELAYERS + t % MOVELAYERS, min(lod, 4));
@@ -263,7 +271,13 @@ void csRays(uint3 i : SV_DispatchThreadID) {
         for (uint j = 0; j < P.lamps; ++j) {
             Lamp L = lamps[j]; if (!faces(L, s)) continue; float num = 0, den = 0, wide = 0, nb = 0;
             for (uint t = 0; t < SAMPLES; ++t) {
-                float2 u = frac(pat[t].lamp * .5 + .5 + b.xy + j * float2(.754878, .569840)); float2 f = frac(pat[t].px + .5 + b.zw + j * float2(.819173, .671044)) - .5; uint m = uint(frac(pat[t].more.x + b2.x + j * .618034) * 8); float3 p = s.p + s.dx * f.x + s.dy * f.y; if (g != 0) p = carry(p, g, P.moment, m);
+                
+#if SHARE
+                Pat a = pat[share(i.xy) * SAMPLES + t]; float2 u = a.lamp * .5 + .5, f = a.px; uint m = uint(a.more.x * 8);
+#else
+                float2 u = frac(pat[t].lamp * .5 + .5 + b.xy + j * float2(.754878, .569840)); float2 f = frac(pat[t].px + .5 + b.zw + j * float2(.819173, .671044)) - .5; uint m = uint(frac(pat[t].more.x + b2.x + j * .618034) * 8);
+#endif
+                float3 p = s.p + s.dx * f.x + s.dy * f.y; if (g != 0) p = carry(p, g, P.moment, m);
                 float dist, w; float3 d = towards(L, p, lampPoint(L, u), s.n, dist, w); if (w <= 0) continue; float hit; float v = ray(p + s.g * lift(s), d, dist - .001, 1u << m, hit); num += w * v; den += w;
                 if (v == 0) { wide += L.at.w > 0 ? hit * L.u.w * 2 : max(L.u.w, L.v.w) * 2 * hit / max(dist - hit, .05); nb++; }
             }
@@ -303,14 +317,15 @@ RWTexture2D<float4> outW;
 Texture2D<float4> inW;
 [shader("compute")][numthreads(8, 8, 1)]
 void csBlockWidth(uint3 i : SV_DispatchThreadID) {
-    float4 a = 0, c = 0; for (uint y = 0; y < 4; ++y) for (uint x = 0; x < 4; ++x) { uint2 q = i.xy * 4 + uint2(x, y); uint n = any(q >= P.size) ? 0 : tC[q]; for (uint k = 0; k < n; ++k) { float4 d = inD[uint3(q, k)]; float4 h = select(d > 0, 1, 0); a += d * h; c += h; } }
-    outW[i.xy] = float4(a / max(c, 1));
+    float4 a = 0, c = 0, most = 0; for (uint y = 0; y < 4; ++y) for (uint x = 0; x < 4; ++x) { uint2 q = i.xy * 4 + uint2(x, y); uint n = any(q >= P.size) ? 0 : tC[q]; for (uint k = 0; k < n; ++k) { float4 d = inD[uint3(q, k)]; most = max(most, inV[uint3(q, k)]); float4 h = select(d > 0, 1, 0); a += d * h; c += h; } }
+    outW[i.xy] = select(most > 0, a / max(c, 1), 0);  // nothing to even out where all is lit, or all dark
 }
 // 1 2 2 2 1 across and down for shares of 4 x 4, 1 2 1 where the edge is narrow: every share weighs the same, so an even light leaves no pattern.
 [shader("compute")][numthreads(8, 8, 1)]
 void csGatherShares(uint3 i : SV_DispatchThreadID) {
-    uint n = tC[i.xy]; int2 dir = P.pass == 0 ? int2(1, 0) : int2(0, 1); 
+    uint n = tC[i.xy]; int2 dir = P.pass == 0 ? int2(1, 0) : int2(0, 1);
     float4 wd = 0, wc = 0; { int2 t = (int2(i.xy) - 2) >> 2; for (int y = 0; y < 2; ++y) for (int x = 0; x < 2; ++x) { int2 q = clamp(t + int2(x, y), 0, (int2(P.size) + 3) / 4 - 1); float2 d = 1 - abs((float2(i.xy) + .5) / 4 - (float2(q) + .5)); float4 v = inW[q], g = max(d.x * d.y, 1e-3) * select(v > 0, 1, 0); wd += v * g; wc += g; } wd /= max(wc, 1e-6); }
+    if (!any(wd > 0)) { for (uint k = 0; k < n; ++k) outV[uint3(i.xy, k)] = inV[uint3(i.xy, k)]; return; }
     for (uint k = 0; k < n; ++k) {
         Surf s = surf(i.xy, k); float4 v0 = inV[uint3(i.xy, k)]; float px = length(P.pass == 0 ? s.dx : s.dy); float4 five = saturate(wd / px * .5 - 1), three = saturate(wd / px - .5); if (!any(three > 0)) { outV[uint3(i.xy, k)] = v0; continue; }
         float4 sum = v0 * 2, W = 2;

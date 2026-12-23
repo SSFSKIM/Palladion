@@ -88,7 +88,7 @@ void csCompare(uint3 i : SV_DispatchThreadID) {
     float3 e = lab(curC[i.xy].rgb) - lab(curR[i.xy].rgb); float4 o = float4(length(e), 0, 0, 1); float4 q = tP[uint3(i.xy, 0)];
     if (tC[i.xy] == 1 && G[F[(asuint(q.w) - 1) * 3]] == 0) {
         float3 d = q.xyz - was.xyz; float z = -dot(d, wrz.xyz); float2 u = float2(dot(d, wrx.xyz) / (z * wrx.w), -dot(d, wry.xyz) / (z * wry.w)) * .5 + .5; float4 b = prevP[uint2(clamp(u, 0, .9999) * float2(P.size))];
-        if (z > 0 && all(u > 0) && all(u < 1) && b.w != 0 && distance(b.xyz, q.xyz) < z * P.ry.w * 8 / P.size.y) { o.y = length(e - (lab(prevC.SampleLevel(lin, u, 0).rgb) - lab(prevR.SampleLevel(lin, u, 0).rgb))); o.z = 1; }
+        if (z > 0 && all(u > 0) && all(u < 1) && asuint(b.w) != 0 && distance(b.xyz, q.xyz) < z * P.ry.w * 8 / P.size.y) { o.y = length(e - (lab(prevC.SampleLevel(lin, u, 0).rgb) - lab(prevR.SampleLevel(lin, u, 0).rgb))); o.z = 1; }
     }
     outA[i.xy] = o;
 }

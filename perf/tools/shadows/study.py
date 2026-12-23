@@ -220,9 +220,9 @@ class Study:
         s.framekeep = keep; s.tlas, s.tlasA = out
 
     # ---- the answers
-    def exact(s, spp=1024, per=32, out=None):
+    def exact(s, spp=1024, per=32, out=None, first=0):
         s.clear(s.acc); k = s.kernel('shadow', 'csExact', MAPSIZE=s.mapsize, METHOD=9)
-        for i in range(spp // per): e = s.d.create_command_encoder(); s.go(e, k, (s.w, s.h), dict(spp=per, moment=s.vm, **{'pass': i}), acc=s.acc, tlas=s.tlas, **s.surf); s.submit(e)
+        for i in range(spp // per): e = s.d.create_command_encoder(); s.go(e, k, (s.w, s.h), dict(spp=per, moment=s.vm, **{'pass': i + first}), acc=s.acc, tlas=s.tlas, **s.surf); s.submit(e)
         s.mean(out)
     def mean(s, out): e = s.d.create_command_encoder(); s.go(e, s.kernel('shadow', 'csMean', MAPSIZE=s.mapsize, METHOD=9), (s.w, s.h, 4), tAcc=s.acc, outV=out); s.submit(e); s.d.wait()
     def ambient(s, spp=256):
@@ -255,7 +255,9 @@ class Study:
         if W.kind == 'rays': W.pat, a = s.sharepat(n * k['share']**2, n, False) if k.get('share') else s.raypat(n)
     def ask(s, e, W, out, moment=0):
         """The pixels' part of a way, into out."""
-        k = W.k; mv = int(s.S.n[2] > 0); D = dict(MAPSIZE=k.get('map', s.mapsize), MOVERS=mv, GLASS=int(s.glassA > 0), GLASSALPHA=s.glassA); size = (s.w, s.h); mo = dict(moment=moment)
+        k = W.k
+        if W.kind == 'exact': s.submit(e); s.exact(k['spp'], out=out, first=777); return s.d.create_command_encoder()
+        mv = int(s.S.n[2] > 0); D = dict(MAPSIZE=k.get('map', s.mapsize), MOVERS=mv, GLASS=int(s.glassA > 0), GLASSALPHA=s.glassA); size = (s.w, s.h); mo = dict(moment=moment)
         if W.kind in ('filter', 'points'):
             v = dict(still=W.still, cmp=s.cmp, pointS=s.pt, linS=s.lin, pat=W.pat, blue=s.blue, outV=out, **s.surf); 
             if mv: v['movers'] = W.movers
@@ -285,11 +287,11 @@ class Study:
     def shares(s, e, out, mo):
         F = dict(MAPSIZE=1, METHOD=9); k = s.kernel('shadow', 'csGatherShares', **F)
         if not hasattr(s, 'tw'): s.tw = s.tex(FM.rgba16_float, w=(s.w + 3) // 4, h=(s.h + 3) // 4)
-        s.go(e, s.kernel('shadow', 'csBlockWidth', **F), (s.tw.width, s.tw.height), mo, inD=s.D[0], outW=s.tw, **s.surf)
+        s.go(e, s.kernel('shadow', 'csBlockWidth', **F), (s.tw.width, s.tw.height), mo, inV=s.v[1], inD=s.D[0], outW=s.tw, **s.surf)
         s.go(e, k, (s.w, s.h), {**mo, 'pass': 0}, inV=s.v[1], inW=s.tw, outV=s.v[2], **s.surf); s.go(e, k, (s.w, s.h), {**mo, 'pass': 1}, inV=s.v[2], inW=s.tw, outV=out, **s.surf)
     def shade(s, e, vis, out, flags=0): s.go(e, s.kernel('picture', 'csShade'), (s.w, s.h), dict(flags=flags, moment=s.vm), tVis=vis, tAmb=s.amb, outA=out, tP=s.tP, tG=s.tG, tN=s.tN, tC=s.tC)
 
-    def picture(s, t, ways, shutter=0., spp=1024, views=None, flags=0, amb=256):
+    def picture(s, t, ways, shutter=0., spp=1024, views=None, flags=0, amb=256, raw=False):
         """Finished frames (sRGB-encoded floats) by name: the exact one and one a way. With a shutter, eight views across it are averaged."""
         s.frame(t, shutter); vs = range(REF) if shutter else [0]; names = ['exact'] + [W.name for W in ways]
         if not hasattr(s, 'sum'): s.sum, s.fin, s.out = {}, {}, s.tex(FM.rgba16_float, 4)
@@ -307,9 +309,10 @@ class Study:
             for W in ways:
                 s.fr = {**W.fr, 'lamps': base['lamps']}; e = s.d.create_command_encoder()
                 for p in W.parts.values(): p(e)
-                s.ask(e, W, s.out, v); s.shade(e, s.out, s.sum[W.name], flags); s.submit(e); s.fr = dict(base)
+                e = s.ask(e, W, s.out, v) or e; s.shade(e, s.out, s.sum[W.name], flags); s.submit(e); s.fr = dict(base)
             s.d.wait_for_idle()
         e = s.d.create_command_encoder(); [s.go(e, s.kernel('picture', 'csEncode'), (s.w, s.h), tA=s.sum[n], outA=s.fin[n]) for n in names]; s.submit(e); s.d.wait_for_idle()
+        if raw: return
         return {n: s.fin[n].to_numpy()[..., :3].astype(np.float32) for n in names}
 
 
@@ -319,9 +322,10 @@ def save(p, a):
 
 
 WAYS = {
-    'A': Way('A', 'filter', search=16, taps=32), 'At': Way('At', 'filter', search=16, taps=32, turn=1),
+    'again': Way('again', 'exact', spp=1024),
+    'A': Way('A', 'filter', search=16, taps=32), 'Ap': Way('Ap', 'filter', search=16, taps=32, plane=1, BIAS=.3), 'Ah': Way('Ah', 'filter', search=32, taps=64, plane=1, BIAS=.3, map=4096), 'At': Way('At', 'filter', search=16, taps=32, turn=1),
     'B': Way('B', 'rays', n=1, radius=8, maxr=32, passes=1), 'C': Way('C', 'rays', n=4, radius=3, maxr=12), 'B0': Way('B0', 'rays', n=1), 'C0': Way('C0', 'rays', n=4),
-    **{f'D{n}': Way(f'D{n}', 'points', n=n) for n in (4, 8, 16, 32, 64)}, **{f'P{n}': Way(f'P{n}', 'points', n=n, plane=1, BIAS=.3) for n in (8, 16, 32, 64)}, **{f'E{n}': Way(f'E{n}', 'points', n=n, plane=1, BIAS=.3, early=8) for n in (16, 32, 64)}, **{f'W{n}{x}': Way(f'W{n}{x}', 'points', n=n, plane=1, BIAS=.3, early=8, WIDEN=c / n**.5) for n in (16, 32, 64) for x, c in (('a', .5), ('b', 1.), ('c', 2.))}, **{f'X{n}': Way(f'X{n}', 'points', n=n, plane=1, BIAS=.3, early=8, WIDEN=1 / n**.5, atlas=1) for n in (16, 64)}, **{f'Y{n}': Way(f'Y{n}', 'points', n=n, plane=1, BIAS=.3, atlas=1) for n in (16, 64)}, **{f'I{n}': Way(f'I{n}', 'rays', n=n, share=4) for n in (1, 2, 4)}, 'I8': Way('I8', 'rays', n=8, share=2), **{f'J{t}': Way(f'J{t}', 'points', n=16 * t, taps=t, share=4, plane=1, BIAS=.3) for t in (1, 2, 4)}, **{f'F{n}': Way(f'F{n}', 'points', n=n, map=8192, mips=5) for n in (8, 16)}, **{f'S{n}': Way(f'S{n}', 'points', n=n, search=8) for n in (8, 16, 32, 64)},
+    **{f'D{n}': Way(f'D{n}', 'points', n=n) for n in (4, 8, 16, 32, 64)}, **{f'P{n}': Way(f'P{n}', 'points', n=n, plane=1, BIAS=.3) for n in (8, 16, 32, 64)}, **{f'E{n}': Way(f'E{n}', 'points', n=n, plane=1, BIAS=.3, early=8) for n in (16, 32, 64)}, **{f'W{n}{x}': Way(f'W{n}{x}', 'points', n=n, plane=1, BIAS=.3, early=8, WIDEN=c / n**.5) for n in (16, 32, 64) for x, c in (('a', .5), ('b', 1.), ('c', 2.))}, **{f'X{n}': Way(f'X{n}', 'points', n=n, plane=1, BIAS=.3, early=8, WIDEN=1 / n**.5, atlas=1) for n in (16, 64)}, **{f'Y{n}': Way(f'Y{n}', 'points', n=n, plane=1, BIAS=.3, atlas=1) for n in (16, 64)}, **{f'I{n}': Way(f'I{n}', 'rays', n=n, share=4) for n in (1, 2, 4)}, 'I8': Way('I8', 'rays', n=8, share=2), **{f'J{t}': Way(f'J{t}', 'points', n=16 * t, taps=t, share=4, plane=1, BIAS=.3) for t in (1, 2, 4)}, 'K1': Way('K1', 'points', n=16, taps=1, share=4, plane=1, BIAS=.3, atlas=1), 'K4': Way('K4', 'points', n=64, taps=4, share=4, plane=1, BIAS=.3, atlas=1), 'K44': Way('K44', 'points', n=16, taps=4, share=2, plane=1, BIAS=.3, atlas=1), **{f'F{n}': Way(f'F{n}', 'points', n=n, map=8192, mips=5) for n in (8, 16)}, **{f'S{n}': Way(f'S{n}', 'points', n=n, search=8) for n in (8, 16, 32, 64)},
 }
 if __name__ == '__main__':
     import time
