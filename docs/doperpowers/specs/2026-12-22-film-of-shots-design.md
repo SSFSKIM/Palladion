@@ -115,6 +115,38 @@ film = P.Film("shots/01_question.py", formula, "shots/04_end.py", music=[
 
 **The film's sheet** shows every shot: for `n` shots, `24 // n` pictures of each, at least one and at most six, from the middles of equal parts of what it shows; 24 to a page. A caption has the shot's name and the time in the shot, which is what `--scene` and `--at` take. The daemon's `sheet` job takes several packages for this and knows nothing of films.
 
+## Passages between shots
+
+> **Status, 2026-12-23:** proposed for the 49th landing, not built. Two authors of films asked for it (C10's ten-minute film, an author of the third round): "no fade between scenes of a film". The owner's ruling was "a cross-fade between two shots needs one scene *at first*"; this is what comes after. Each shot is still built by itself, so an edit still builds one shot.
+
+```python
+film = P.Film(
+    P.FadeThrough("#000", 1),          # first in the list: the film comes up from black
+    question,
+    P.Dissolve(.5),                    # half a second of both pictures
+    growth,
+    P.FadeThrough("#000", 1),          # half a second down, half a second up
+    ending,
+    P.FadeThrough("#000", 1),          # last: down to black
+)
+```
+
+- **A dissolve overlaps its two shots,** as in an editing program. The second starts while the first still has `.5` s to go, both keep moving, and the film is shorter by its length. The first shot's weight falls from 1 to 0 in equal steps, `n` frames of it being mixed `k/(n+1)`, so none of them is one shot alone.
+- **A fade through a colour doesn't overlap,** and the film's length stays. Its first half lies over the end of the one shot and its second over the start of the other, whatever moves or is said there. At the film's start or end it is one half, `1` s being the length written for both.
+- **The sound isn't faded by either.** A shot's speech is placed from the shot's own start, as at a cut, and plays at its full level under a passage; music goes on. Under a dissolve the speech of two shots may come to lie at one time: that is refused as at a cut, naming the two lines and what moves them (`until=`, `picture_from=`, a shorter dissolve).
+- **Where a shot is cut** (`until=`, `picture_from=`) is where its picture ends or starts, its part of the passage included.
+- `shot.start` and `shot.end`, where a `Music` may be placed, are where the shot's picture first and last shows. So two shots' overlap under a dissolve.
+- **The picture is mixed as the viewer sees it:** both finished frames, in the display's encoded values, as overlays are mixed (the root's rendering contract). Each shot is drawn exactly as it is alone.
+- `--at` in a passage gives the mixed frame, with the time in each shot in its caption, and the film's sheet has the middle of each passage between the two shots' own pictures. `--scene` shows a shot without it.
+- **Refused, by name:** a dissolve at the film's start or end, two passages side by side, a passage as long as a shot's picture or longer, two passages of one shot that would meet, a colour that isn't one, a length of no frame.
+- **Not offered:** wipes, and an object that travels from one shot into the next. The second is one scene.
+
+**The film file** becomes `palladion.film/2`: it has one more list, `passages`, always there: `{"after": <index of the shot before it, -1 at the start>, "kind": "dissolve", "frames": 15}` or `{"after": 1, "kind": "through", "color": "#000000", "frames": [15, 15]}` (its frames on each side, 0 where no shot is). A shot starts where the one before it ends, less the frames of a dissolve between them.
+
+**A mixed frame's key** is the hash of the two frames' own keys (or the one's and the colour), and its weight as a fraction. So a passage is its own part of the video, made again when a frame in it changes, and an edit elsewhere in either shot leaves it alone.
+
+**Drawing it** is one new thing in the engine: a frame made of two finished pictures, or of one and a colour, in the loop's film source. The present renderer refuses a film with a passage, by name.
+
 ## What it doesn't replace
 
 One long scene must stay fast too: a continuous 3D take, or a lesson whose objects live through many beats, can't be cut into packages. The work on presence (C12's `N1`), on the compile and on chunks goes on.
