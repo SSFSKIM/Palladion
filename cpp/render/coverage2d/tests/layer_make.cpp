@@ -186,9 +186,9 @@ struct World {
         const gpu::SegmentRef seg{rec, s};
         last = device.submit({&seg, 1});
         must(last != 0, "submit refused: " + rec->refusal());
+        const auto done = device.wait(last);
+        must(done.outcome == gpu::Outcome::Completed, "unit " + std::to_string(ui) + ", segment " + std::to_string(s) + " not completed: " + done.what);
       }
-      const auto done = device.wait(last);
-      must(done.outcome == gpu::Outcome::Completed, "not completed: " + done.what);
       device.wait(device.mark());
       for (uint32_t q = 0, open = UINT32_MAX; q < u.passes.size(); ++q) {
         if (u.passes[q].kind != graph::PassSite::Kind::Timestamp) continue;
