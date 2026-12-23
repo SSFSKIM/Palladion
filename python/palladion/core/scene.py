@@ -1251,11 +1251,11 @@ class _Emitter:
     def paint_use(self, n: N.Node, use: N.PaintUse | None) -> int | None:
         if use is None:
             return None
-        b, of = self.b, self.named(n, use.node, "is painted with")
+        b, of, place = self.b, self.named(n, use.node, "is painted with"), use.placed(n)
         fb.PaintUseStart(b)
         fb.PaintUseAddNode(b, of)
-        if use.place is not None:
-            fb.PaintUseAddPlace(b, fb.CreateAffine2d(b, use.place))
+        if place is not None:
+            fb.PaintUseAddPlace(b, fb.CreateAffine2d(b, place))
         fb.PaintUseAddUnit(b, N.UNITS[use.unit])
         return fb.PaintUseEnd(b)
 

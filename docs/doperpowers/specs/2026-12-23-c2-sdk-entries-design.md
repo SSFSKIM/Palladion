@@ -25,10 +25,10 @@ scene.play(sky.animate(run_time=6).set_fill(P.LinearGradient(*DUSK)), sun.animat
 
 - `P.LinearGradient(first, second, ...)`: even steps, from the top of the object to its bottom. `direction=P.RIGHT` turns it. A dict says where: `P.LinearGradient({0: NIGHT, .7: ROSE, 1: GOLD})`. A colour may be `(GOLD, .4)`, with an opacity.
 - `P.RadialGradient(middle, ..., edge)`: from the object's centre to its edge. `center=`, `radius=`, `focus=`.
-- It spans the object's own box and stays with it as it moves, turns, morphs. `start=` and `end=` (points of the scene) or `across=group` give one gradient to many objects: `for hill in hills: hill.set_fill(P.LinearGradient(A, B, across=hills))`.
+- It spans the object's own box and stays with it as it moves, turns, morphs. `start=` and `end=` (points of the scene) or `across=group` give one gradient to many objects, all as they stand before the first play, whatever moved them there: `for hill in hills: hill.set_fill(P.LinearGradient(A, B, across=hills))`.
 - `mix="oklab"` (the default), `"srgb"` or `"linear"`; `spread="pad"`, `"repeat"` or `"reflect"`.
 - Any colour, place or opacity in it may follow a tracker. One gradient animates to another whatever their stops are, and to and from a plain colour; linear to radial is refused.
-- `get_fill_color()` gives the gradient back. What needs one colour (`interpolate_color`, `get_color`) refuses one by name. `set_opacity` multiplies the opacities of its colours, so one of 0 stays 0. While a shape is drawn by `Create`, its gradient spans the finished shape.
+- `get_fill_color()` gives the gradient back. What needs one colour (`interpolate_color`) refuses one by name. `set_opacity` multiplies the opacities of its colours, so one of 0 stays 0. While a shape is drawn by `Create`, its gradient spans the finished shape.
 - `color=[A, B]` and `set_sheen_direction` mean what they mean in Manim, mixed in OKLab. `set_color_by_gradient` still colours the members of a group one by one.
 
 ### A lamp with a glow

@@ -25,10 +25,14 @@ took, until `set_fill` gives it one (`StyleMixin._unfilled`). `set_opacity(0)` t
 away: it hides, and `set_opacity(1)` shows. Everything else (text, an equation, a glyph, a
 dot) is as in Manim. `set_fill`, `set_stroke` and `set_opacity` on a `Group` reach its
 members (Manim's `Group` has no such methods and sets an unused attribute). Paint
-that the package cannot draw yet raises at the author's line: a gradient of colours
-on one shape, a gradient across the glyphs of a typeset node (one node until V2's
-glyph nodes), sheen, a background stroke, a cap style (with V1's stroke fields), and
-a surface's mesh lines (Manim's `Surface` strokes its faces).
+that the package cannot draw yet raises at the author's line: a gradient across the
+glyphs of a typeset node (one node until V2's glyph nodes), sheen, a background stroke,
+a cap style (with V1's stroke fields), and a surface's mesh lines (Manim's `Surface`
+strokes its faces).
+
+A gradient (`palladion.paint`) goes where a colour goes, and a getter gives it back. Manim's
+list of colours is one along the sheen's direction, mixed in OKLab. A path alone draws one
+(`paint.node`): what else has paint refuses it by name.
 """
 
 from __future__ import annotations
@@ -37,8 +41,11 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.core.nodes import _Path2D
+from palladion.ir import schema_fb as fb
 from palladion.theme.colors import BLACK, Color, ManimColor, _computed, _live, linear_to_srgb, srgb_to_linear
 from palladion.theme.colors import color as _color
+from palladion.paint import node as _gradients
+from palladion.paint.gradients import Gradient, faded, from_list
 
 from . import manim_math as mm
 from . import plain_reads
@@ -57,6 +64,10 @@ _FADING = False  # inside `fade`: it says nothing of its fill, which it may take
 
 STROKE_WIDTH_UNIT = 0.01
 _SHEEN = np.array((-1.0, 1.0, 0.0))
+
+_BLENDS = {"normal": fb.BlendMode.Normal, "plus": fb.BlendMode.Plus, "screen": fb.BlendMode.Screen,
+           "multiply": fb.BlendMode.Multiply, "darken": fb.BlendMode.Darken, "lighten": fb.BlendMode.Lighten,
+           "overlay": fb.BlendMode.Overlay, "soft-light": fb.BlendMode.SoftLight}
 
 STYLE_KEYWORDS = ("color", "fill_color", "fill_opacity", "stroke_color", "stroke_width", "stroke_opacity")
 
@@ -79,17 +90,32 @@ def apply_style(node, *, color=None, fill_color=None, fill_opacity=None, stroke_
     return node
 
 
-def _paint_color(c) -> Color:
+def _paint_color(c, handle=None):
+    """What an author gives for a colour of `handle`: a colour, or a gradient, which a list of colours is."""
+    if isinstance(c, Gradient):
+        return _drawn_gradient(c, handle)
     if type(c) is ManimColor:
         return c
     if _live(c):
         return _color(c)
     if isinstance(c, (list, tuple)) and c and not isinstance(c, Color) and not isinstance(c[0], (int, float)):
         if len(c) == 1:
-            return BLACK if c[0] is None else _color(c[0])
-        raise NotImplementedError("a gradient of colours across one shape is not drawn by the package yet: "
-                                  "colour its parts, or use set_color_by_gradient on a group")
+            return BLACK if c[0] is None else _paint_color(c[0], handle)
+        return _drawn_gradient(from_list(c, (-1.0, 1.0) if handle is None else handle.sheen_direction), handle)
     return _color(c)
+
+
+def _drawn_gradient(gradient, handle):
+    """`gradient`, where `handle` can be painted with one: a path, and a collection, which passes it on."""
+    node = None if handle is None else handle.node
+    if handle is not None and (_gradients.takes_gradients(node) or node is None or
+                               handle._owns_members() and not handle._paints()):
+        return gradient
+    who = "this" if handle is None else repr(handle)
+    raise NotImplementedError(
+        f"{gradient!r} given to {who}, which is painted with one colour: shapes made of paths take a gradient. " + (
+            "To colour the letters one by one, `set_color_by_gradient(a, b)`" if hasattr(handle, "_glyphs") else
+            "Give this one colour, or lay a shape with the gradient over it"))
 
 
 def _one_value(v, name: str):
@@ -118,6 +144,8 @@ def _is_zero(v) -> bool:
 def _or_none(color: Color, opacity):
     """Manim's `ManimColor(rgba[:3]) if rgba.any() else None`: black that is fully
     transparent reads as no colour."""
+    if isinstance(color, Gradient):
+        return color
     opacity = plain_reads.for_decision(opacity)
     if isinstance(opacity, (int, float)) and opacity == 0 and not any(tuple(color)):
         return None
@@ -132,6 +160,7 @@ def _pending(what: str, who: str):
 
 _SETTERS = "set_color", "set_fill", "set_stroke", "_set_paint", "_paints", "_say_fill", "_fills"
 _OWN_SETTERS: dict = {}  # by class: `_own_setters`
+_ONE_COLOR = frozenset((ManimColor, str, type(None)))  # the types of what is no gradient, nor a list of colours
 _MARKS = frozenset(("_taken_by", "_read_only", "_named"))  # an edit of a handle that has one is refused, or told of
 
 
@@ -197,6 +226,8 @@ class StyleMixin:
         if name == "stroke_width":
             return v / STROKE_WIDTH_UNIT if isinstance(v, float) else v * (1 / STROKE_WIDTH_UNIT)
         if name.endswith("color"):
+            if (gradient := _gradients.given(self.node, _gradients.part_of(name))) is not None:
+                return gradient
             return _computed(tuple(v))  # what the node holds, unchecked: the SDK's own value
         return v
 
@@ -205,12 +236,15 @@ class StyleMixin:
         if call is None:
             _handle._guard_edit(self)
         if name.endswith("color"):
-            value = _paint_color(value)
+            value = _paint_color(value, self)
         else:
             value = _one_value(value, name)
         if call is not None:  # journalled in node units; a collection's own style kept apart
             call.set_paint(self, name, value)
         elif self._paints():
+            if name.endswith("color") and isinstance(self.node, _Path2D):
+                _gradients.put(self.node, _gradients.part_of(name), value)
+                value = _gradients.middle(value) if isinstance(value, Gradient) else value
             apply_style(self.node, **{name: value})
             self._paint_written([name])
         elif self._material():
@@ -280,9 +314,10 @@ class StyleMixin:
         """`set_color(color)`, `set_fill(fill_color, fill_opacity)` and `set_stroke(stroke_color, stroke_width,
         stroke_opacity)` of a shape in the making: alone, on a node nobody has seen, so that nothing is to be
         refused or told. Where its class sets its paint its own way, or the handle was made before and an item has
-        it since (`m.__init__(...)` a second time), those three."""
+        it since (`m.__init__(...)` a second time), or a colour may be a gradient, those three."""
         if (_IN_CALL or _SHOWING or _FADING or fill_opacity is None or stroke_width is None or stroke_opacity is None
-                or _own_setters(type(self)) or not _MARKS.isdisjoint(self.__dict__)):
+                or _own_setters(type(self)) or not _MARKS.isdisjoint(self.__dict__)
+                or not (_ONE_COLOR >= {type(color), type(fill_color), type(stroke_color)})):
             self.set_color(color, family=False)
             self.set_fill(fill_color, fill_opacity, family=False)
             self.set_stroke(stroke_color, stroke_width, stroke_opacity, family=False)
@@ -442,8 +477,9 @@ class StyleMixin:
     def fade_to(self, color, alpha: float, family: bool = True):
         _guard_family(self, family)
         if self._has_own_points():
-            new_color = mm.interpolate_color(self.get_color(), _color(color), alpha)
-            self.set_color(_computed(new_color), family=False)
+            now = self.get_color()
+            self.set_color(faded(now, _color(color), alpha) if isinstance(now, Gradient) else
+                           _computed(mm.interpolate_color(now, _color(color), alpha)), family=False)
         if family:
             for s in self._submobjects:
                 s.fade_to(color, alpha)
@@ -507,9 +543,27 @@ class StyleMixin:
         else:
             self.node.z_index = value
 
+    def set_blend(self, mode: str):
+        """How what it draws meets what lies below it: "normal", "plus" (light added), "screen", "multiply", "darken",
+        "lighten", "overlay" or "soft-light". One that holds its members as a drawing of its own (axes, an equation, a
+        `Layer`) blends as one picture; any other group blends each of its members. It holds for the whole scene."""
+        if mode not in _BLENDS:
+            raise ValueError(f"blend is one of {', '.join(map(repr, _BLENDS))}, not {mode!r}")
+        if _handle.is_view(self) or _IN_CALL and CALL.get() is not None:
+            raise NotImplementedError(f"a blend mode does not change during the scene: give {self!r} its own when it is "
+                                      "made, or lay a copy with the other mode over it and fade from one to the other")
+        _guard_family(self)
+        if self.node is not None:
+            self.node.blend = _BLENDS[mode]
+        else:
+            for s in self._submobjects:
+                s.set_blend(mode)
+        return self
+
     def set_sheen(self, factor, direction=None, family: bool = True):
         if factor:
-            _pending("sheen (a gradient of the paint)", "C2's paint")
+            raise NotImplementedError("set_sheen is not in the package: write the light it adds as a gradient, "
+                                      "`shape.set_fill(P.LinearGradient(dark, light, direction=UL))`")
         if direction is not None:
             self.set_sheen_direction(direction, family=family)
         return self
@@ -520,6 +574,9 @@ class StyleMixin:
         mobs = self.get_family() if family else [self]
         for m in mobs:
             m.sheen_direction = np.array(direction, dtype=float)
+            for name in ("fill_color", "stroke_color"):  # a list of colours given before lies along it
+                if m._paints() and (listed := _gradients.listed(m.node, _gradients.part_of(name))) is not None:
+                    m._set_paint(name, [s.color for s in listed.stops])
         return self
 
     def get_sheen_direction(self) -> np.ndarray:
