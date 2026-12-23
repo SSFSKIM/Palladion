@@ -2829,6 +2829,34 @@ TEST(SceneEvaluation, AKernelIsOneWhateverElseItsSceneHas) {
   EXPECT_EQ(std::get<2>(alone).front(), 0.25f);  // its own read's value, though the scene's first is the other's
 }
 
+TEST(SceneEvaluation, WhatASurfaceIsComputedFromIsItsOwn) {
+  Package s;
+  s.camera();
+  const E time = s.b.time();
+  std::uint32_t surfaces[2];
+  for (int k : {0, 1}) {  // one function, each with a tracker of its own, and the time before it
+    S::NodeKindUnion tracker;
+    tracker.Set(S::TrackerT{});
+    auto r = std::make_unique<S::ReadT>();
+    r->node = s.add(std::move(tracker), 0, "Tracker");
+    r->channel = S::ReadChannel::Property;
+    r->property = P::Value;
+    s.base(r->node, P::Value, constant({0.25 + k, 0}));
+    s.pkg->composition->reads.push_back(std::move(r));
+    surfaces[k] = s.surface(0, s.b.param(0), s.b.param(1), time + s.b.read(std::uint32_t(k)));
+  }
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  const auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const std::int64_t at = e->grid().frame_start(7);
+  const EvaluatedScene scene = e->evaluate(at);
+  EXPECT_EQ(scene.nodes[surfaces[0]].geometry.resource, scene.nodes[surfaces[1]].geometry.resource);
+  for (int k : {0, 1})
+    EXPECT_EQ(e->surface_inputs(surfaces[k], scene), (std::vector<double>{FrameGrid::seconds(at), 0.25 + k}));
+  EXPECT_TRUE(e->surface_inputs(0, scene).empty());
+}
+
 // ------------------------------------------------------------------ refusals
 
 std::string refusal(Package& s) {

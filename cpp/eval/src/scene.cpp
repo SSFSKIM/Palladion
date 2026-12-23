@@ -2805,6 +2805,13 @@ void SceneEvaluator::release_scratch() const {
   drop(impl_->builder_scratch.mutex, impl_->builder_scratch.free);
 }
 
+std::vector<double> SceneEvaluator::surface_inputs(std::uint32_t node, const EvaluatedScene& scene) const {
+  std::vector<double> out;
+  for (std::uint32_t leaf : impl_->nodes[node].kernel.leaves)
+    out.push_back(leaf == kTimeLeaf ? FrameGrid::seconds(scene.time) : scene.reads[leaf & ~kReadLeaf]);
+  return out;
+}
+
 std::optional<std::span<const std::uint8_t>> SceneEvaluator::resource(const ir::Hash& hash) const {
   const auto& slots = impl_->container->resources;
   auto it = std::lower_bound(slots.begin(), slots.end(), hash,
