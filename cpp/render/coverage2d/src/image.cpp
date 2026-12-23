@@ -124,7 +124,7 @@ struct ImageStore::Impl {
     std::vector<std::shared_ptr<const ImageCopy>> copies;
     Deep deep;  // the last of them, where there is one past the first
     std::list<ir::Hash>::iterator used;
-    size_t bytes = 0;
+    size_t bytes = 0, counted = 0;  // of so many copies
   };
   struct Hashed {
     size_t operator()(const ir::Hash& h) const {
@@ -186,7 +186,7 @@ std::shared_ptr<const ImageCopy> ImageStore::copy(const ir::Hash& image, uint32_
   Impl& s = *impl_;
   const auto e = s.find(image);
   std::shared_ptr<const ImageCopy> out;
-  size_t bytes = 0;
+  size_t bytes = 0, counted = 0;
   {
     std::lock_guard lock(e->mutex);
     Impl::read(*e, image, resources);
@@ -211,13 +211,13 @@ std::shared_ptr<const ImageCopy> ImageStore::copy(const ir::Hash& image, uint32_
     }
     out = e->copies[k];
     for (const auto& c : e->copies) bytes += c->words.size() * 4;
-    bytes += e->deep.values.size() * 2;
+    bytes += e->deep.values.size() * 2, counted = e->copies.size();
   }
   std::vector<std::shared_ptr<Impl::Entry>> gone;  // freed outside the lock
   std::lock_guard lock(s.mutex);
   const auto it = s.entries.find(image);
-  if (it == s.entries.end() || it->second != e || bytes <= e->bytes) return out;
-  s.held += bytes - e->bytes, e->bytes = bytes;
+  if (it == s.entries.end() || it->second != e || counted <= e->counted) return out;
+  s.held = s.held - e->bytes + bytes, e->bytes = bytes, e->counted = counted;
   while (s.held > s.limit && s.order.back() != image) {
     const auto old = s.entries.find(s.order.back());
     s.held -= old->second->bytes;
