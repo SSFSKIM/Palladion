@@ -3705,7 +3705,8 @@ std::shared_ptr<const RegistrySnapshot> with_unused(const RegistrySnapshot& base
   Registry r(base);
   Implementation i = *r.implementation("t.tint", "t.tint");
   i.id = i.group = "t.tint.unused";
-  std::get<gpu::ComputePipelineDesc>(i.exec.pipelines.front()).label = "t.unused";
+  i.exec.modules.push_back(gpu::trace::module("t.unused", i.exec.modules.front()->noContract));
+  i.exec.pipelines.front() = gpu::ComputePipelineDesc{i.exec.modules.back(), "main", "t.unused"};
   EXPECT_TRUE(r.add_implementation(std::move(i)));
   return r.freeze();
 }
@@ -3830,6 +3831,30 @@ TEST(Beside, SetsThatShareABaseMakeEachPipelineOnce) {
   const auto warmed = Pipelines::warm(*B, device, second.get(), &e);
   ASSERT_TRUE(warmed) << e;
   EXPECT_EQ(warmed->created(), 0u);
+}
+
+TEST(Threading, MembersOfOneKernelHaveOnePipelineOfIt) {
+  World w;
+  Registry more(*w.snapshot());
+  Implementation twin = *more.implementation("t.tint", "t.tint");
+  twin.id = twin.group = "t.tint.twin";
+  ASSERT_TRUE(more.add_implementation(std::move(twin)));
+  const auto registry = more.freeze();
+  std::string e;
+  for (const bool beside : {false, true}) {
+    CountingDevice device(w.td->device());
+    const auto set = beside ? Pipelines::begin(*registry, device, nullptr, &e, 2) : Pipelines::warm(*registry, device, nullptr, &e, 2);
+    ASSERT_TRUE(set) << e;
+    std::promise<void> over;
+    set->settled([&](const std::string&) { over.set_value(); });
+    over.get_future().get();
+    const auto *one = set->of("t.tint", "t.tint"), *other = set->of("t.tint", "t.tint.twin");
+    ASSERT_TRUE(one && other);
+    EXPECT_EQ(*one, *other);
+    EXPECT_EQ(device.created, set->created());
+    EXPECT_EQ(set->size(), w.pipelines()->size() + one->size());
+    EXPECT_EQ(set->created(), w.pipelines()->created());
+  }
 }
 
 TEST(Beside, ARefusedPipelineIsToldToWhoUsesItAndMadeAgainByTheNextSet) {

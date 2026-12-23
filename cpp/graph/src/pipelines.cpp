@@ -38,6 +38,21 @@ std::shared_ptr<gpu::Pipeline> create(gpu::Device& device, const Desc& desc) {
       desc);
 }
 
+// Whether both make the same pipeline, whatever they call it: members of one group are often made of the same kernels.
+bool same(const Desc& a, const Desc& b) {
+  if (a.index() != b.index()) return false;
+  if (const auto* x = std::get_if<gpu::ComputePipelineDesc>(&a)) {
+    const auto& y = std::get<gpu::ComputePipelineDesc>(b);
+    return x->module == y.module && x->entry == y.entry;
+  }
+  const auto &x = std::get<gpu::RenderPipelineDesc>(a), &y = std::get<gpu::RenderPipelineDesc>(b);
+  const auto target = [](const gpu::ColorTargetDesc& s, const gpu::ColorTargetDesc& t) {
+    return s.format == t.format && s.blend == t.blend && s.src == t.src && s.dst == t.dst && s.writeMask == t.writeMask;
+  };
+  return x.module == y.module && x.vertex == y.vertex && x.fragment == y.fragment && std::ranges::equal(x.colors, y.colors, target) &&
+         x.depth == y.depth && x.depthCompare == y.depthCompare && x.depthWrite == y.depthWrite && x.samples == y.samples;
+}
+
 // A thread that makes what no frame waits for gives way to every other of the process, and of the machine.
 void give_way() {
 #if defined(__linux__)
@@ -90,7 +105,6 @@ struct Pipelines::Maker {
     std::condition_variable cv;
     std::deque<std::shared_ptr<Slot>> hurried, rest;
     std::uint32_t hurrying = 0, resting = 0;  // threads on either
-    std::size_t asked = 0;                    // slots that were hurried
     bool stop = false;
   };
   const std::shared_ptr<State> s;
@@ -204,7 +218,6 @@ struct Pipelines::Maker {
       };
       std::ranges::stable_sort(more, std::greater{}, code);
       const std::uint32_t most = std::max(2u, std::thread::hardware_concurrency());
-      s->asked += more.size();
       s->hurried.insert(s->hurried.end(), more.begin(), more.end());
       for (std::size_t k = 0; k < more.size() && s->hurrying < most && start(true); ++k) {}
       alone = !more.empty() && !s->hurrying;
@@ -234,6 +247,7 @@ std::shared_ptr<Pipelines> Pipelines::collect(const RegistrySnapshot& registry, 
     return fail("preset '" + preset->table.name + "' was resolved for another device class than " + gpu::className(cls));
   auto out = std::make_shared<Pipelines>();
   out->device_ = &device;
+  std::vector<std::shared_ptr<Slot>> all;  // each once
   // What `base` made is shared only for the same registered item: an implementation or fused form is immutable once
   // registered and shared by pointer between every snapshot made from the builder that registered it, so the item is
   // the executable's identity (its modules, entries, render state and pipeline order included). A set holds its items,
@@ -249,9 +263,15 @@ std::shared_ptr<Pipelines> Pipelines::collect(const RegistrySnapshot& registry, 
       std::shared_ptr<Slot> slot = before ? before->slots[k] : nullptr;
       const Slot::State state = slot ? slot->state.load() : Slot::State::Refused;
       if (state == Slot::State::Refused || (state != Slot::State::Made && !begun)) {
-        slot = std::make_shared<Slot>(item, e.pipelines[k], owner + ": its pipeline " + std::to_string(k));
-        todo.push_back(slot);
+        const auto it = std::ranges::find_if(all, [&](const auto& x) { return same(x->desc, e.pipelines[k]); });
+        if (it != all.end()) {
+          slot = *it;
+        } else {
+          slot = std::make_shared<Slot>(item, e.pipelines[k], owner + ": its pipeline " + std::to_string(k));
+          todo.push_back(slot);
+        }
       }
+      if (std::ranges::find(all, slot) == all.end()) all.push_back(slot);
       gpu::Pipeline* const made = slot->pipeline();
       entry.early.push_back(made ? made : slot.get());
       entry.slots.push_back(std::move(slot));
@@ -349,12 +369,6 @@ std::string Pipelines::await(std::span<gpu::Pipeline* const> wanted) const {
   const auto said = std::make_shared<std::promise<std::string>>();  // which the maker's thread may still be in
   first(wanted, [said](const std::string& refused) { said->set_value(refused); });
   return said->get_future().get();
-}
-
-std::size_t Pipelines::hurried() const {
-  if (!maker_) return 0;
-  const std::lock_guard l(maker_->s->m);
-  return maker_->s->asked;
 }
 
 const std::vector<gpu::Pipeline*>* Pipelines::of(std::string_view kind, std::string_view id) const {

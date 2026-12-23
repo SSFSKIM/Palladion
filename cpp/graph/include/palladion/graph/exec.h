@@ -955,9 +955,9 @@ class Pipelines {
   /// Owner, on any thread, also while frames recorded against `base` are in flight. The set holds every declared
   /// pipeline (Executable::pipelines) of each implementation registered for the device's class whose needs hold on it,
   /// and of each fused form that runs on the class. What `base` made for the same registered item (the Implementation
-  /// or FusedForm object, which a snapshot made from another shares by pointer) is shared; only the rest is created, so
-  /// an item registered again under the same kind and id, whatever its modules, entries or render state, gets pipelines
-  /// of its own. The set holds the items it was warmed from. It takes no lock of N3's (the layer's computePipeline and
+  /// or FusedForm object, which a snapshot made from another shares by pointer) is shared; only the rest is created, and
+  /// of a set's items that declare the same pipeline (one module and entry, one render state) once for all of them. The
+  /// set holds the items it was warmed from. It takes no lock of N3's (the layer's computePipeline and
   /// renderPipeline take the device's lock only to raise a refusal). Null, with `error` naming the implementation and
   /// its pipeline, when the device refuses one, or when `base` was warmed on another device.
   /// `threads`, the caller's among them, create the pipelines side by side: a driver that has none of them cached can
@@ -1003,10 +1003,8 @@ class Pipelines {
   static bool stands_in(const gpu::Pipeline* p);
   /// Puts what is made by now in place of its stand-ins, and says whether none is left.
   static bool fill(std::span<gpu::Pipeline*> pipelines);
-  std::size_t size() const { return held_; }        // pipelines held
-  std::size_t created() const { return created_; }  // of them, this set's own to make (the rest shared from `base`)
-  /// How many `first` has had made before others so far, of this set's and of those it shares threads with.
-  std::size_t hurried() const;
+  std::size_t size() const { return held_; }        // pipelines its items declare
+  std::size_t created() const { return created_; }  // different ones among them that this set made, or makes: not its base's
   const gpu::Device* device() const { return device_; }
 
  private:
@@ -1026,7 +1024,6 @@ class Pipelines {
   static std::shared_ptr<Pipelines> collect(const RegistrySnapshot&, gpu::Device&, const Pipelines* base, std::string* error,
                                             const ResolvedPreset*, bool begun, std::vector<std::shared_ptr<Slot>>& todo);
   const std::vector<gpu::Pipeline*>& list(const Entry& e) const { return complete() ? e.made : e.early; }
-  std::vector<gpu::Pipeline*> all() const;
 
   std::shared_ptr<Maker> maker_;  // null in a warmed set. The body goes before it, whose end waits for its threads
   std::shared_ptr<Body> body_ = std::make_shared<Body>();
