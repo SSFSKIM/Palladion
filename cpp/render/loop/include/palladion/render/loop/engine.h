@@ -204,6 +204,9 @@ struct EngineOptions {
   std::function<bool(JobId, AttemptId, const graph::Unit&)> refusePrepare;
   // Tests only: told of each instance made, on the thread that made it, before the core hears of it.
   std::function<void(JobId, std::uint32_t pos, bool retry, const graph::Instance&)> onInstance;
+  // Tests and measurements only: changes a frame's context before its first instance is made of it, such as to have each
+  // of its dispatches timed (graph::InstanceContext::time_each_dispatch).
+  std::function<void(graph::InstanceContext&)> onContext;
 };
 
 class Residents;
@@ -266,9 +269,10 @@ class Engine {
   };
   Holding holding();
   // Where a unit's record step goes: the placement call (gpu::Device::record) against the encoding (graph::record), and
-  // the placement token's contentions (two placement calls on one frame at once; none by the core's order).
+  // the placement token's contentions (two placement calls on one frame at once; none by the core's order). And before
+  // it the unit's CPU work, which writes what its passes read (graph::Instance's prepare).
   struct RecordTimes {
-    std::uint64_t units = 0, placeNs = 0, encodeNs = 0, contended = 0;
+    std::uint64_t units = 0, placeNs = 0, encodeNs = 0, contended = 0, writeNs = 0;
   };
   RecordTimes recordTimes() const;
   // Products a position of this job made though another position had kept them (counted once a position and product):

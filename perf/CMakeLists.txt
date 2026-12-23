@@ -27,3 +27,11 @@ add_executable(pld-cards-count EXCLUDE_FROM_ALL workloads/cards/count.cpp)
 target_link_libraries(pld-cards-count PRIVATE pld_package_source pld_coverage2d_node pld_view3d)
 target_compile_options(pld-cards-count PRIVATE -Wall -Wextra)
 set_target_properties(pld-cards-count PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+# What each stage of a 3D scene's frame costs in the frame loop (workloads/debris). driver_memory.cpp stands in front of two
+# entry points of the Vulkan loader.
+find_package(Vulkan REQUIRED)
+add_executable(pld-frame-stages EXCLUDE_FROM_ALL workloads/debris/stages.cpp "${CMAKE_SOURCE_DIR}/cpp/render/source/tests/driver_memory.cpp")
+target_link_libraries(pld-frame-stages PRIVATE pld_package_source pld_exprnodes pld_loop_engine pld_loop_outputs pld_loop_fused_outputs
+  pld_loop_sinks pld_coverage2d_node pld_view3d pld_gpu_trace Vulkan::Vulkan ${CMAKE_DL_LIBS})
+target_compile_options(pld-frame-stages PRIVATE -Wall -Wextra)
+set_target_properties(pld-frame-stages PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin" ENABLE_EXPORTS ON)
