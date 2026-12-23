@@ -141,7 +141,7 @@ uint cardsJoin(int2 p, uint pixel) {
         if (pass == 0u) {
             if (k == 0u) return 0u;
             debugAdd(3u, 1u), debugMax(4u, k);
-            base = bumpTakeGuarded((BumpCounter*)((uint*)gRes.report - 4), 8u * k);
+            base = bumpTakeGuarded((BumpCounter*)(uint64_t(gRes.report) - 16ull), 8u * k);
             if (bumpRefused(base)) return 0u;
             walk.loadOpaque(p);
         } else {
