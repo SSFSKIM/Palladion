@@ -438,9 +438,15 @@ def socket_path(build_id: str, directory: Path | None = None) -> Path:
 def _frame_path() -> str:
     """The part of a daemon's socket name for what it draws with, by $PALLADION_FRAME_PATH: "loop-" for the frame loop
     alone, and "" for the daemon of everything else (cpp/daemon/ipc's frame_path.h, the same rule)."""
+    return "loop-" if renderer_asked() == "loop" else ""
+
+
+def renderer_asked() -> str:
+    """$PALLADION_FRAME_PATH, which a request that draws carries as its `renderer`: "loop", "present", or "" for the
+    daemon's choice."""
     path = os.environ.get("PALLADION_FRAME_PATH", "")
     if path in ("", "present", "loop"):
-        return "loop-" if path == "loop" else ""
+        return path
     raise DaemonError(f"PALLADION_FRAME_PATH={path[:40]}{'...' if len(path) > 40 else ''} names no renderer: \"loop\" is "
                       "the frame loop, \"present\" the present renderer, and unset leaves it to the command")
 
