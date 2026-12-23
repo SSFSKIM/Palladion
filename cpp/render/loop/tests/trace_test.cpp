@@ -2605,20 +2605,22 @@ using StepsOf = std::function<std::uint32_t(std::uint32_t)>;
 class ShotSource final : public JobSource {
  public:
   ShotSource(const Rig& r, const graph::ResolvedPreset& preset, std::uint32_t steps, std::uint32_t positions,
-             const ViewOf& view, const NameOf& overlay, const NameOf& under = {})
-      : ShotSource(r, preset, [steps](std::uint32_t) { return steps; }, positions, view, overlay, under) {}
+             const ViewOf& view, const NameOf& overlay, const NameOf& under = {}, const NameOf& surface = {})
+      : ShotSource(r, preset, [steps](std::uint32_t) { return steps; }, positions, view, overlay, under, surface) {}
   // `under`: the picture is under a node of this name that reads it as a whole one (registerOver), as in a passage.
+  // `surface`: every view draws a surface of this name (registerSurface), as one given by a formula.
   ShotSource(const Rig& r, const graph::ResolvedPreset& preset, const StepsOf& stepsAt, std::uint32_t positions,
-             const ViewOf& view, const NameOf& overlay, const NameOf& under = {}) {
+             const ViewOf& view, const NameOf& overlay, const NameOf& under = {}, const NameOf& surface = {}) {
     for (std::uint32_t p = 0; p < positions; ++p) {
       const std::uint32_t steps = stepsAt(p);
       graph::GraphBuilder b(*r.w.snapshot());
       const std::array<float, 2> size{float(r.w.width), float(r.w.height)};
       const graph::NodeRef ov = b.add("engine.overlay2d", {hashOf(overlay(p)), graph::Value::f32s(size)});
-      std::vector<graph::Input> views, overlays;
+      std::vector<graph::Input> views, overlays, surfaces;
+      if (surface) surfaces.push_back(graph::Input::of(b.add("check.surface", {hashOf(surface(p))})));
       for (std::uint32_t k = 0; k < steps; ++k) {
         views.push_back(
-            graph::Input::of(b.add("engine.view3d", {hashOf(view(p, k)), hashOf("scene"), graph::Value::u32(k)}, {{}})));
+            graph::Input::of(b.add("engine.view3d", {hashOf(view(p, k)), hashOf("scene"), graph::Value::u32(k)}, {surfaces})));
         overlays.push_back(graph::Input::of(ov));
       }
       const graph::NodeRef comp =
@@ -2663,6 +2665,28 @@ void registerOver(graph::Registry& r) {
   ASSERT_TRUE(r.add_implementation(graph::test::impl("check.over", "check.over", "", {composite->forms.main, "", {}}, graph::test::generic), &e)) << e;
   for (const auto c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
     ASSERT_TRUE(r.prefer("check.over", c, {"check.over"}, &e)) << e;
+}
+
+// check.surface: what a view reads to draw a surface given by a formula, stored as engine.expr_surface is.
+void registerSurface(graph::Registry& r) {
+  graph::NodeKind k;
+  k.id = "check.surface";
+  k.stage = graph::Stage::Data;
+  k.params = {{"name", graph::ParamType::Hash}};
+  k.output = [](const graph::TypeArgs&) { return graph::ProductType{graph::Domain::Data, graph::Structure::Records, graph::Coverage::None, {}}; };
+  k.reuse = graph::Reuse::Shared;
+  std::string e;
+  ASSERT_TRUE(r.add_kind(std::move(k), &e)) << e;
+  graph::Component records;
+  records.name = "records";
+  records.kind = gpu::SlotKind::Bytes;
+  records.record_bytes = 16;
+  ASSERT_TRUE(r.add_form({"check.records", {records}, "", false}, &e)) << e;
+  graph::Implementation i = graph::test::impl("check.surface", "check.surface", "", {"check.records", "", {}}, graph::test::generic);
+  i.exec.outputs = [](const graph::SizeContext&) { return std::vector<std::vector<std::uint64_t>>{{256}}; };
+  ASSERT_TRUE(r.add_implementation(std::move(i), &e)) << e;
+  for (const auto c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
+    ASSERT_TRUE(r.prefer("check.surface", c, {"check.surface"}, &e)) << e;
 }
 
 // The engine under the production rule, and what it was seen to do: every instance made, and every work recorded.
@@ -2760,11 +2784,11 @@ struct ShotRig {
   }
   std::shared_ptr<TestSink> add(JobId id, Class cls, std::uint32_t steps, std::uint32_t positions, std::uint32_t window,
                                 const ViewOf& view, const NameOf& overlay, std::uint32_t side = 64,
-                                std::function<void(const Output&)> during = {}, const NameOf& under = {}) {
+                                std::function<void(const Output&)> during = {}, const NameOf& under = {}, const NameOf& surface = {}) {
     auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
     if (during) sink->during(std::move(during));
     EngineJob j = jobAt(r, id, cls, side, positions, window, sink);
-    j.source = std::make_shared<ShotSource>(r, *j.preset, steps, positions, view, overlay, under);
+    j.source = std::make_shared<ShotSource>(r, *j.preset, steps, positions, view, overlay, under, surface);
     r.engine->add(std::move(j));
     return sink;
   }
@@ -3014,6 +3038,38 @@ TEST(TraceLoop, WhatLiesUnderAStoredPictureIsNot) {
   EXPECT_EQ(run(Class::Master, kPositions, kMoving, true), (Stored{{"standin.abuf", 1}}));
   EXPECT_EQ(run(Class::Edit, 1, kStill, true), (Stored{{"standin.abuf", 1}, {"standin.composite", 1}, {"standin.tier0", 1}}));
   EXPECT_EQ(run(Class::Master, kPositions, kStill, false), (Stored{{"standin.abuf", 1}, {"standin.tier0", 1}}));
+}
+
+// The same rule without a passage: a surface under one view that stands still is not stored beside it, since whoever wants
+// the surface finds the view. Under a camera that moves it is stored once and every view reads it.
+TEST(TraceLoop, ASurfaceUnderAStoredViewIsNot) {
+  constexpr std::uint32_t kPositions = 12;
+  using Stored = std::map<std::string, std::uint32_t>;
+  for (const bool still : {true, false}) {
+    ShotRig w;
+    registerSurface(w.r.w.r);
+    const auto sink = w.add(1, Class::Master, 1, kPositions, 1, still ? ViewOf(kStill) : ViewOf(kMoving), kMoving, 64, {}, {}, named("surface"));
+    w.delivered(1, *sink, kPositions);
+    EXPECT_EQ(w.stored(1), (still ? Stored{{"standin.abuf", 1}} : Stored{{"check.surface", 1}})) << (still ? "still" : "moving");
+    EXPECT_LE(w.draws("check.surface"), 2u);
+    if (still) EXPECT_LE(w.draws("standin.abuf"), 2u);
+    else EXPECT_EQ(w.draws("standin.abuf"), kPositions);
+  }
+}
+
+// Nor where a position publishes the view though a later one had begun to, whose claim it takes over.
+TEST(TraceLoop, ASurfaceUnderAViewTakenOverIsNotStored) {
+  constexpr std::uint32_t kPositions = 12;
+  std::uint64_t takeovers = 0;
+  for (std::uint64_t seed = 1; seed <= 40; ++seed) {
+    ShotRig w(false, {}, [&](EngineOptions& o) { o.shuffleSeed = seed; });
+    registerSurface(w.r.w.r);
+    const auto sink = w.add(1, Class::Master, 1, kPositions, 6, kStill, kMoving, 64, {}, {}, named("surface"));
+    w.delivered(1, *sink, kPositions);
+    EXPECT_FALSE(w.stored(1).contains("check.surface")) << "seed " << seed;
+    w.r.engine->read([&](const Core& c) { takeovers += counters(c).takeovers; });
+  }
+  std::printf("[trace] claims taken over: %llu\n", (unsigned long long)takeovers);
 }
 
 // A view that comes back past the window, with more keys kept in between than the engine's shortest memory of them: kept

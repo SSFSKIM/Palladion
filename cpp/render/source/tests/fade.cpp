@@ -1,13 +1,16 @@
 // A package's frames through the loop, as they are and in a passage (film.h): faded to a colour, or, with a second
 // package, dissolved into the same frames of that one.
-//   pld-source-fade PACKAGE[,OTHER] WIDTH HEIGHT STEPS FIRST COUNT check|rate|film [tiles]
+//   pld-source-fade PACKAGE[,OTHER] WIDTH HEIGHT STEPS FIRST COUNT check|stores|rate|film [tiles]
 // check: each frame's bytes in the passage against the mix of the two pictures' own bytes, within one code but where the
 //   light was cut at white or black; and, of a dissolve, the bytes where one picture has all but a 2^-24th of the weight
 //   against that picture's own; and the first few, each in a job of its own. Under the API's validation.
+// stores: the frames as they are and the passage, each twice: with every shared product stored, and with those alone that
+//   the engine's rule stores (Engine::keeps). The bytes are the same, and both lists of what was stored are printed.
 // rate: the frames as they are and the passage in turn, five times, each in an engine of its own: frames a second, and the
 //   GPU's time a frame with one in flight.
 // film: COUNT frames of the one, COUNT of the passage and COUNT of the other (of a fade: of the one again), as one job;
-//   which positions were drawn more than once, there and where a cut stands in the passage's place.
+//   which positions were drawn more than once, for want of which capacities, there and where a cut stands in the
+//   passage's place.
 // tiles: the composite that reads a view's active tiles alone (setup.h, Parts::reads).
 // On Mesa's CPU driver, or the device that $PALLADION_GPU_ADAPTER names.
 #include <algorithm>
@@ -71,7 +74,8 @@ struct Drawn {
   double seconds = 0;
   std::uint64_t gpu_ns = 0;        // all frames', where asked for
   std::uint32_t frames = 0;
-  std::map<std::string, U> works;  // by the implementations that ran
+  std::map<std::string, U> works, stored;  // by the implementations that ran
+  std::map<U, std::map<std::string, std::uint64_t>> lacked;  // by position
   std::vector<U> again;
   std::vector<std::vector<std::uint8_t>> bytes;  // where kept
 };
@@ -92,10 +96,11 @@ class Program {
     mixing_.pipelines = source::warm_pipelines(*mixing_.registry, *mixing_.preset, device, plain_.pipelines.get());
   }
 
-  Drawn draw(const Film& f, bool keep = false, bool timed = false) {
+  Drawn draw(const Film& f, bool keep = false, bool timed = false, bool publishAll = false) {
     Drawn out;
     source::Works works;
     loop::EngineOptions options;
+    options.publishAll = publishAll;
     works.hook(options);
     std::optional<source::rate::GpuTimes> times;
     if (timed) times.emplace(device_), times->hook(options);
@@ -127,7 +132,7 @@ class Program {
     std::uint32_t asked = 0;
     for (U p = 0; p < film->positions(); ++p) asked += film->frames(0, p);
     require(!device_.errorCount() && out.frames == asked, "GPU errors, or frames missing");
-    out.works = works.drawn(), out.again = works.again(1);
+    out.works = works.drawn(), out.again = works.again(1), out.stored = works.stored(), out.lacked = works.lacked(1);
     if (times) times->finish(), out.gpu_ns = times->busy();
     return out;
   }
@@ -209,6 +214,25 @@ int check(Program& program, const std::vector<Package>& packages, std::int64_t f
   return off != 0;
 }
 
+int stores(Program& program, const std::vector<Package>& packages, std::int64_t first, U count) {
+  Film plain, passage;
+  for (const Package& p : packages) plain.shots.push_back(p.shot(first, count, program.shutter)), passage.shots.push_back(p.shot(0, 0, program.shutter));
+  passage.passages.push_back({0, mixes(first, packages.size() > 1 ? std::optional(first) : std::nullopt, count)});
+  std::size_t unlike = 0;
+  for (const Film* f : {&plain, &passage}) {
+    std::array<Drawn, 2> d{program.draw(*f, true, false, true), program.draw(*f, true)};
+    for (const bool rule : {false, true}) {
+      std::printf("%s, %s:\n", f == &plain ? "the frames as they are" : "the passage", rule ? "stored by the rule" : "everything stored");
+      for (const auto& [id, n] : d[rule].works) std::printf("  %4u %s, %u stored\n", n, id.c_str(), d[rule].stored[id]);
+    }
+    std::size_t off = 0;
+    for (std::size_t k = 0; k < d[0].bytes.size(); ++k) off += d[0].bytes[k] != d[1].bytes.at(k);
+    std::printf("%zu of %zu frames differ\n", off, d[0].bytes.size());
+    unlike += off;
+  }
+  return unlike != 0;
+}
+
 void rate(Program& program, const std::vector<Package>& packages, std::int64_t first, U count) {
   Film plain, faded;
   for (const Package& p : packages) plain.shots.push_back(p.shot(first, count, program.shutter)), faded.shots.push_back(p.shot(0, 0, program.shutter));
@@ -243,6 +267,14 @@ void film(Program& program, const std::vector<Package>& packages, std::int64_t f
     std::printf("%u frames, %s from %u: %.1f frames/s; %zu positions drawn again:", d.frames, passage ? "the passage's" : "the other's", count, d.frames / d.seconds, d.again.size());
     for (const U p : d.again) std::printf(" %u", p);
     std::printf("\n");
+    std::map<std::string, std::vector<std::pair<U, std::uint64_t>>> lacked;
+    for (const auto& [p, needs] : d.lacked)
+      for (const auto& [id, demand] : needs) lacked[id].push_back({p, demand});
+    for (const auto& [id, at] : lacked) {
+      std::printf("  too small, %s:", id.c_str());
+      for (const auto& [p, demand] : at) std::printf(" %u:%llu", p, (unsigned long long)demand);
+      std::printf("\n");
+    }
     if (turn < 2) print(d);
   }
 }
@@ -251,8 +283,8 @@ void film(Program& program, const std::vector<Package>& packages, std::int64_t f
 int main(int argc, char** argv) try {
   const std::string mode = argc >= 8 ? argv[7] : "";
   const bool tiles = argc == 9 && std::string(argv[8]) == "tiles";
-  require((mode == "check" || mode == "rate" || mode == "film") && (argc == 8 || tiles),
-          "usage: pld-source-fade PACKAGE[,OTHER] WIDTH HEIGHT STEPS FIRST COUNT check|rate|film [tiles]");
+  require((mode == "check" || mode == "stores" || mode == "rate" || mode == "film") && (argc == 8 || tiles),
+          "usage: pld-source-fade PACKAGE[,OTHER] WIDTH HEIGHT STEPS FIRST COUNT check|stores|rate|film [tiles]");
   const auto number = [&](int i) { return U(std::stoul(argv[i])); };
   std::vector<Package> packages;
   const std::string paths = argv[1];
@@ -267,7 +299,7 @@ int main(int argc, char** argv) try {
   const U first = number(5), count = number(6);
   std::string why;
   gpu::DeviceOptions options;
-  options.validation = mode == "check";
+  options.validation = mode == "check" || mode == "stores";
   options.submissionTiming = mode == "rate";
   const char* asked = std::getenv("PALLADION_GPU_ADAPTER");
   options.adapter = asked ? asked : "llvmpipe";
@@ -282,6 +314,7 @@ int main(int argc, char** argv) try {
   {
     Program program(*device, ir::blake3(ir::read_file(argv[0], why).value()), format, number(4), tiles);
     if (mode == "check") bad = check(program, packages, first, count);
+    else if (mode == "stores") bad = stores(program, packages, first, count);
     else if (mode == "rate") rate(program, packages, first, count);
     else film(program, packages, first, count);
   }

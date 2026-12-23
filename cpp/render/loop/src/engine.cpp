@@ -701,6 +701,9 @@ class Engine::Resolver final : public graph::Resolver {
     e_.core_.productAccepted(walk, k, s, bytes);
     if (s.answer == Resolved::Publish) {
       made.insert(k);
+      // Also where another position had begun it and no one asked whether to keep it: what lies under it goes by this.
+      const AttRt& a = *e_.atts_.at(att_);
+      e_.jobs_.at(a.job)->picks[{a.stream, a.pos}].keep[k] = false;
       return reply({graph::Answer::Publish, p, {}});
     }
     return reply({graph::Answer::Read, p, split});
