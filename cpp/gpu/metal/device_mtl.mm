@@ -1396,6 +1396,10 @@ id<MTLLibrary> MtlBackend::library(const ShaderModule& mod, std::string& error) 
         MTLCompileOptions* co = [MTLCompileOptions new];
         co.mathMode = MTLMathModeSafe;  // results must not depend on reassociation
         co.preserveInvariance = YES;
+        // The front end takes most of its time over the texture classes of <metal_stdlib>, and from 3.1 on they grow with
+        // each version: the engine's 175 modules took 57.6 s on an M2 Pro at the default version, and 12.5 s at this one,
+        // from which it makes the same arithmetic. A module that needs a later one would name it.
+        co.languageVersion = MTLLanguageVersion3_0;
         ld.options = co;
         ld.name = str(mod.id);
         NSError* err = nil;

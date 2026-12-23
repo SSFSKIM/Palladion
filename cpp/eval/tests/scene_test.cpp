@@ -2826,6 +2826,78 @@ TEST(SceneEvaluation, AKernelIsTheSurfacesSubgraphByHash) {
   EXPECT_FALSE(e->resource(ir::Hash{}));
 }
 
+TEST(SceneEvaluation, AKernelIsOneWhateverElseItsSceneHas) {
+  // The surface alone, and after one that shares a part of it and has a read of its own.
+  const auto kernel = [](bool other) {
+    Package s;
+    s.camera();
+    const auto read = [&](double value) {
+      S::NodeKindUnion tracker;
+      tracker.Set(S::TrackerT{});
+      auto r = std::make_unique<S::ReadT>();
+      r->node = s.add(std::move(tracker), 0, "Tracker");
+      r->channel = S::ReadChannel::Property;
+      r->property = P::Value;
+      s.base(r->node, P::Value, constant({value, 0}));
+      s.pkg->composition->reads.push_back(std::move(r));
+      return s.b.read(std::uint32_t(s.pkg->composition->reads.size()) - 1);
+    };
+    std::vector<E> aside;
+    if (other) aside.push_back(read(0.5));
+    const E rise = read(0.25);
+    if (other) {
+      const E u = s.b.param(0), v = s.b.param(1);
+      const E shared = rise * 2.0;
+      s.surface(0, u * shared, v * aside[0], s.b.time());
+    }
+    const E u = s.b.param(0), v = s.b.param(1);
+    const E x = u + 1.0, y = v * rise, z = u * v * (rise * 2.0) + s.b.time();
+    s.surface(0, x, y, z);
+    const auto b = build(s);
+    EXPECT_TRUE(b);
+    auto e = evaluator(*b);
+    EXPECT_TRUE(e);
+    const auto bytes = snapshot_of(*e, 7);
+    const auto* draws = root(bytes).tier1()->draws();
+    const auto* k = draws->Get(draws->size() - 1)->geometry_as_KernelGeometry();
+    ir::Hash h;
+    std::copy_n(k->kernel()->bytes()->data(), 32, h.bytes.begin());
+    return std::tuple(h, std::vector(k->outputs()->begin(), k->outputs()->end()),
+                      std::vector(k->params()->begin(), k->params()->end()));
+  };
+  const auto alone = kernel(false);
+  EXPECT_EQ(alone, kernel(true));
+  EXPECT_EQ(std::get<2>(alone).front(), 0.25f);  // its own read's value, though the scene's first is the other's
+}
+
+TEST(SceneEvaluation, WhatASurfaceIsComputedFromIsItsOwn) {
+  Package s;
+  s.camera();
+  const E time = s.b.time();
+  std::uint32_t surfaces[2];
+  for (int k : {0, 1}) {  // one function, each with a tracker of its own, and the time before it
+    S::NodeKindUnion tracker;
+    tracker.Set(S::TrackerT{});
+    auto r = std::make_unique<S::ReadT>();
+    r->node = s.add(std::move(tracker), 0, "Tracker");
+    r->channel = S::ReadChannel::Property;
+    r->property = P::Value;
+    s.base(r->node, P::Value, constant({0.25 + k, 0}));
+    s.pkg->composition->reads.push_back(std::move(r));
+    surfaces[k] = s.surface(0, s.b.param(0), s.b.param(1), time + s.b.read(std::uint32_t(k)));
+  }
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  const auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const std::int64_t at = e->grid().frame_start(7);
+  const EvaluatedScene scene = e->evaluate(at);
+  EXPECT_EQ(scene.nodes[surfaces[0]].geometry.resource, scene.nodes[surfaces[1]].geometry.resource);
+  for (int k : {0, 1})
+    EXPECT_EQ(e->surface_inputs(surfaces[k], scene), (std::vector<double>{FrameGrid::seconds(at), 0.25 + k}));
+  EXPECT_TRUE(e->surface_inputs(0, scene).empty());
+}
+
 // ------------------------------------------------------------------ refusals
 
 std::string refusal(Package& s) {

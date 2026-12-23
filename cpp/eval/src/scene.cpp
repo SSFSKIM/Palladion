@@ -1229,29 +1229,44 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
   }
 }
 
-/// The part of `graph` that `outputs` reach, renumbered in the same order.
-Graph extract(const Graph& graph, std::span<const std::uint32_t> outputs, std::vector<std::uint32_t>& renumbered) {
-  NodeMarks live(graph.nodes.size());
-  std::vector<std::uint32_t> reached, stack(outputs.begin(), outputs.end());
-  while (!stack.empty()) {
-    const std::uint32_t x = stack.back();
-    stack.pop_back();
-    if (!live.mark(x)) continue;
-    reached.push_back(x);
-    for (std::uint32_t o : graph.nodes[x].operands()) stack.push_back(o);
-  }
-  std::sort(reached.begin(), reached.end());  // operands precede their users
+/// The part of `graph` that `outputs` reach, as it is with nothing else in the scene: each node after its operands,
+/// in the order the outputs name them (the SDK's own), and a read's index its place in `leaves`, which has the scene's
+/// (KernelInfo). A frame's key has its bytes, and a frame draws one function whatever else its scene holds: the whole
+/// scene numbers its nodes and reads by all of it, one frame's own package (core/reach.py) by what that frame needs.
+Graph extract(const Graph& graph, std::span<const std::uint32_t> outputs, std::vector<std::uint32_t>& renumbered,
+              std::vector<std::uint32_t>& leaves) {
+  NodeMarks placed(graph.nodes.size());  // each with its place in the part
+  std::vector<std::uint32_t> stack;
   Graph out;
-  for (std::uint32_t k = 0; k < reached.size(); ++k) {
-    live.value(reached[k]) = k;
-    ExprNode n = graph.nodes[reached[k]];
-    for (std::uint32_t* o : {&n.a, &n.b, &n.c})
-      if (*o != kNone) *o = live.value(*o);
-    for (std::uint32_t& o : n.args) o = live.value(o);
-    out.nodes.push_back(std::move(n));
+  constexpr std::uint32_t kWaits = kNone;  // met, its operands not yet all placed
+  for (std::uint32_t output : outputs) {
+    stack.push_back(output);
+    while (!stack.empty()) {
+      const std::uint32_t x = stack.back();
+      const ExprNode& from = graph.nodes[x];
+      if (placed.mark(x)) {
+        placed.value(x) = kWaits;
+        const ExprNode::Operands operands = from.operands();
+        for (std::size_t k = operands.size(); k-- > 0;) stack.push_back(operands[k]);  // the first on top
+        continue;
+      }
+      stack.pop_back();
+      if (placed.value(x) != kWaits) continue;
+      placed.value(x) = std::uint32_t(out.nodes.size());
+      ExprNode n = from;
+      for (std::uint32_t* o : {&n.a, &n.b, &n.c})
+        if (*o != kNone) *o = placed.value(*o);
+      for (std::uint32_t& o : n.args) o = placed.value(o);
+      if (n.op == ExprOp::Time) leaves.push_back(kTimeLeaf);
+      if (n.op == ExprOp::Read) {
+        n.index = std::uint32_t(leaves.size());
+        leaves.push_back(kReadLeaf | from.index);
+      }
+      out.nodes.push_back(std::move(n));
+    }
   }
   renumbered.clear();
-  for (std::uint32_t o : outputs) renumbered.push_back(live.value(o));
+  for (std::uint32_t o : outputs) renumbered.push_back(placed.value(o));
   return out;
 }
 
@@ -1287,16 +1302,11 @@ bool Preparer::surface(std::uint32_t i, const S::ParametricSurface& s) {
   p.surface_time = timed(outputs);
 
   std::vector<std::uint32_t> renumbered;
-  const Graph kernel = extract(e_.graph, outputs, renumbered);
-  std::vector<std::uint8_t> bytes = serialize(kernel);
   KernelInfo& k = p.kernel;
+  std::vector<std::uint8_t> bytes = serialize(extract(e_.graph, outputs, renumbered, k.leaves));
   k.hash = ir::blake3(bytes);
   e_.derived.emplace(k.hash, std::move(bytes));
   std::copy(renumbered.begin(), renumbered.end(), k.outputs.begin());
-  for (const ExprNode& n : kernel.nodes) {
-    if (n.op == ExprOp::Time) k.leaves.push_back(kTimeLeaf);
-    if (n.op == ExprOp::Read) k.leaves.push_back(kReadLeaf | n.index);
-  }
   k.u_samples = s.u_samples();
   k.v_samples = s.v_samples();
   k.domain = {s.u_min(), s.u_max(), s.v_min(), s.v_max()};
@@ -2816,6 +2826,13 @@ void SceneEvaluator::release_scratch() const {
   drop(impl_->scratch.mutex, impl_->scratch.free_done);
   drop(impl_->step_scratch.mutex, impl_->step_scratch.free);
   drop(impl_->builder_scratch.mutex, impl_->builder_scratch.free);
+}
+
+std::vector<double> SceneEvaluator::surface_inputs(std::uint32_t node, const EvaluatedScene& scene) const {
+  std::vector<double> out;
+  for (std::uint32_t leaf : impl_->nodes[node].kernel.leaves)
+    out.push_back(leaf == kTimeLeaf ? FrameGrid::seconds(scene.time) : scene.reads[leaf & ~kReadLeaf]);
+  return out;
 }
 
 std::optional<std::span<const std::uint8_t>> SceneEvaluator::resource(const ir::Hash& hash) const {

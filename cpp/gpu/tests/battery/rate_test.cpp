@@ -50,7 +50,6 @@ TEST(PipelinedRate, TheRowAtEachDepthAfterABurstWithZeroDriverCallsOnAFramesPath
     Loop L(*d, *mix);
     const Shape A;
     const uint32_t frames = framesPerPoint();
-    L.burst(A, 8);
     std::printf("[gpu-battery] %s: pipelined rate, %u frames a point (fps; submit us/frame cpu, of it the queue "
                 "submission; lock waits on recording threads, us/frame; end-to-delivery us mean/max, held behind an "
                 "earlier; hook us mean/max; admissions waited; on a frame's path made/released, pressure frees; Metal "
@@ -58,10 +57,14 @@ TEST(PipelinedRate, TheRowAtEachDepthAfterABurstWithZeroDriverCallsOnAFramesPath
                 testkit::executor().c_str(), frames);
     for (uint32_t workers : workerArms())
     for (uint32_t depth : {1u, 2u, 3u, 4u, 6u, 8u}) {
+        // The point's own burst: what its frames hold all at once, whatever the device's speed. One burst before the row
+        // would not do: a row longer than DeviceOptions::reclaimKeptMs gives back what its first points do not use.
+        L.burst(A, depth);
+        ASSERT_FALSE(L.failed) << L.why;
         // The warm-up this depth needs: blocks of 2 * depth + 4 frames until one makes no driver object on a frame's
-        // path, at most 8. The burst provisioned the row's deepest point (8 frames held at once, whatever the device's
-        // speed), and a frame's command sets go back before its slot does, so the first block makes none; a pool that
-        // keeps growing never settles and fails here, a bound reached late shows as the frames the warm-up took.
+        // path, at most 8. The burst provisioned the point (its frames held at once), and a frame's command sets go back
+        // before its slot does, so the first block makes none; a pool that keeps growing never settles and fails here, a
+        // bound reached late shows as the frames the warm-up took.
         uint32_t warmed = 0;
         uint64_t lastBlock = ~0ull;
         for (uint32_t block = 0; block < 8 && lastBlock != 0; ++block) {
@@ -107,6 +110,15 @@ TEST(PipelinedRate, TheRowAtEachDepthAfterABurstWithZeroDriverCallsOnAFramesPath
                     (unsigned long long)in.admissionsWaited, (unsigned long long)made, (unsigned long long)released,
                     (unsigned long long)(r1.pressureFrees - r0.pressureFrees),
                     holds ? double(h1.ns - h0.ns) / 1e3 / double(holds) : 0.0, double(h1.maxNs) / 1e3);
+        const auto kind = [](const uint64_t(&by)[testkit::kMemoryKinds], testkit::MemoryKind k) {
+            return (unsigned long long)by[size_t(k)];
+        };
+        std::printf("[gpu-battery] %s: workers %u, depth %u: memory on any thread, made/freed: staging %llu/%llu, ranges "
+                    "%llu/%llu, all %llu/%llu\n",
+                    testkit::executor().c_str(), workers, depth, kind(in.backendAllocs, testkit::MemoryKind::Staging),
+                    kind(in.backendFrees, testkit::MemoryKind::Staging), kind(in.backendAllocs, testkit::MemoryKind::Resident),
+                    kind(in.backendFrees, testkit::MemoryKind::Resident), (unsigned long long)in.backendAllocsTotal(),
+                    (unsigned long long)in.backendFreesTotal());
         // The device's lock by role (us/frame waited: admitting, record, the rest of recording, submitting,
         // delivering, reclaiming) and the submitters' lock, from the timed arm; its longest single hold from an
         // instrumented arm of the same frames after it (holds timed: a clock read at each hold, so not the timed arm).
