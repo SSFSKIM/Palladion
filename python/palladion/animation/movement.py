@@ -76,6 +76,7 @@ from palladion import expr as X
 from palladion.theme import constants as C
 from palladion.timeline.animation import Animation, Change, _handles_only
 
+from palladion.mobject.frame import Placed
 from palladion.mobject.proportion import curve_lengths, point_at, sample_curve
 
 from . import _direct as D
@@ -214,7 +215,7 @@ def _path_point(path, name: str, moves: bool, as_built):
         top = top.parent
     if not _is_root(top):
         curves, off = _scene_curves(path)
-        return _built(np.asarray(curves, dtype=float), off)
+        return _built(curves, off)
     node, captured = path.node, not moves
     W = [[node.read_world(4 * col + row, captured=captured) for col in range(4)] for row in range(3)]
     lengths = _lengths_under(curves, W)
@@ -312,10 +313,14 @@ def _as_built(path):
 def _built(curves: np.ndarray, off: tuple):
     """`alpha -> the point` of a path as built: Manim's table of `curves` (scene
     coordinates), plus a translation that is an expression."""
+    turned = curves if isinstance(curves, Placed) else None  # by a value: a share of the length stays one
+    curves = np.asarray(curves if turned is None else turned.points, dtype=float)
     lengths = curve_lengths(curves)
 
     def at(alpha):
         p = point_at(curves, alpha, lengths)
+        if turned is not None:
+            p = turned.at(p)
         return tuple(p[d] if off[d] is None else off[d] + p[d] for d in range(3))
 
     return at

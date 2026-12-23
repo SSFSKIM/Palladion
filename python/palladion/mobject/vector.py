@@ -24,8 +24,8 @@ from palladion.theme import constants as C
 
 from . import manim_math as mm
 from .frame import mul
-from .placement import _linear_number, plain_scale
-from .values import fold
+from .placement import plain_scale
+from .values import fold, is_expr
 
 
 class VectorFamily:
@@ -46,9 +46,9 @@ class VectorFamily:
         return self
 
     def rotate(self, angle, axis=C.OUT, *, about_point=None, about_edge=None):
-        a = _linear_number(angle, "rotate")
         super().rotate(angle, axis, about_point=about_point, about_edge=about_edge)
-        return self.rotate_sheen_direction(a, axis)
+        a = fold(angle)  # by a value: the direction, which nothing draws, stays a number
+        return self if is_expr(a) else self.rotate_sheen_direction(float(a), axis)
 
     def rotate_sheen_direction(self, angle, axis=C.OUT, family: bool = True):
         for m in (self.get_family() if family else [self]):
@@ -85,9 +85,9 @@ class VectorFamily:
         `VMobject.apply_function` calls `Mobject.apply_function(function)`), so the
         function is applied about the origin."""
         paths, warped = self._warp_members("apply_function")
-        if any(m._T != (None, None, None) for m in paths):
+        if any(m._live or m._T != (None, None, None) for m in paths):
             raise TypeError("apply_function maps the points through a Python function, which cannot move a "
-                            "path whose position is an expression: a warp does (C3 AD8)")
+                            "path whose place, turn or size follows a value: a warp does (C3 AD8)")
         factor = self.pre_function_handle_to_anchor_scale_factor
         mapped = lambda points: np.apply_along_axis(function, 1, points)  # noqa: E731
         if not warped:

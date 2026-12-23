@@ -75,6 +75,7 @@ from .lag import is_typeset, lag_index, lag_units
 from . import stepping as _stepping
 from . import style as _style
 from .lowering import _check_move, _composed, _from_current, _placement_changes, _toward, _toward_arc
+from .frame import in_plane
 from .placement import OWN_READS_LIVE
 from .style import STROKE_WIDTH_UNIT, _is_zero, _one_value, _paint_color, undrawn_field
 from .values import Lin, as_point, fold, is_expr, lin_mid, lin_reduce, point, split_constant
@@ -1071,6 +1072,8 @@ class _View:
                                   f"{self._real!r}: a change of the points is a warp (C3 AD8): write it with V5's "
                                   "warp animations")
 
+    _live = False  # a path's node may turn it by a value; its view reads what the engine has, or refuses
+
     # A path's points and the translation beside them are written only by an edit of the
     # points, refused on a view before the shared node is touched (the path's setters
     # clear the node's transform before they lower the points).
@@ -1198,7 +1201,7 @@ class _View:
         of the box. The points are the path's own, constant in its node's coordinates,
         carried to the scene by the node's world transform captured at the start (any
         clip before may have moved it), then through the chain's edits, and reduced."""
-        from palladion.three_d.placing import turned_box
+        from .frame import turned_box
 
         if (solid := turned_box(self._real, ops, self._vs.captured)) is not None:
             return [Lin.of(x) for x in solid[0]], [Lin.of(x) for x in solid[1]]
@@ -1443,7 +1446,10 @@ class _View:
             return
         L = L.astype(float)
         if turn is None and np.any(np.abs(L - np.diag(np.diag(L))) > _TOL):
-            _refuse_linear(self, L, about)
+            plane = in_plane(L) if getattr(self._vs.builder, "WHOLE", False) else None
+            if plane is None or plane[2] is not None:
+                _refuse_linear(self, L, about)
+            turn = plane[0]
         self._ops.append(("affine", L, about, turn, next(_SEQ)))
         if turn is not None:
             self._turned = True
@@ -1810,7 +1816,7 @@ class _View:
             if material:
                 name = MATERIAL_PAINT[name]
                 if name == "base_color":
-                    if self.node.color_by is not None:  # its colours give way to the one
+                    if getattr(self.node, "color_by", None) is not None:  # its colours give way to the one
                         out.append(("color_by_share", (0.0,)))
                     target = tuple(srgb_to_linear(target))
             out.append((name, target))
@@ -2218,6 +2224,14 @@ def _refuse_linear(view, L, about) -> None:
     matrix = "[" + ", ".join("[" + ", ".join(num(x) for x in row) + "]" for row in M) + "]"
     point = "(" + ", ".join(num(c) for c in (about if about is not None else (0.0, 0.0, 0.0))) + ")"
     builder = view._vs.builder
+    if getattr(builder, "WHOLE", False):
+        from palladion.animation.updaters import UpdaterRefused
+
+        call = getattr(view._vs, "who", None)
+        raise UpdaterRefused(
+            f"{call() if call is not None else 'an updater'} maps {view._real!r} by the matrix {matrix} about {point}, which "
+            "leans or mirrors it aslant. A node holds a move, a turn and a size along its own axes, and no lean yet: turn "
+            f"it with `rotate`, size it with `scale` or `stretch`, or play `ApplyMatrix({matrix}, mob)` on the timeline")
     given = ", ".join(_builder_args(builder)) if builder is not None else "run_time=1"
     subject = builder.mobjects[0] if builder is not None else view._real  # what `.animate` was called on
     file, line = call_site()

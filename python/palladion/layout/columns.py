@@ -31,7 +31,7 @@ from palladion.expr import call_site
 from palladion.geometry import Line
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import VGroup
-from palladion.mobject.frame import frame_of
+from palladion.mobject.frame import frame_of, is_live, matmul3
 from palladion.mobject.handle import Mobject, family_nodes, is_view
 from palladion.mobject.in_frame import goes_with
 from palladion.mobject.membership import owner_of, scene_linear
@@ -662,10 +662,10 @@ def _reading(number, dim: int) -> tuple[int, float]:
     """Which way of a number's own runs along x (0) or y (1) of the scene, 0 where it reads and
     1 where it is high, and its sign there: a number may be turned by quarters."""
     above, M = scene_linear(number), frame_of(number).M
-    try:
-        row = np.asarray((M if above is None else above @ M)[dim, :2], dtype=float)
-    except (TypeError, ValueError):  # turned by a value
+    row = np.asarray(M if above is None else matmul3(above, M))[dim, :2]
+    if is_live(*row):  # turned by a value
         return dim, 1.
+    row = row.astype(float)
     own = int(np.argmax(np.abs(row)))
     return own, 1. if row[own] >= 0 else -1.
 

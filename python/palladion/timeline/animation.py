@@ -459,6 +459,9 @@ class Change:
     # A recorded absolute target at full eased progress. Unlike the
     # interpolant, it doesn't require a known outgoing value at the cut.
     destination: tuple | None = None
+    # It says what the property is to be (the turn and the size of a line whose ends are set), not by how much it
+    # changes: a value it followed is let go, as a place is by a placement (`timeline.mapped`).
+    places: bool = False
 
 
 TRANSFORM = frozenset(("translation", "angle", "rotation", "scale"))

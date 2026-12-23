@@ -3233,6 +3233,10 @@ class Compiler(PresenceMixin):
         # from the captured pose to the live binding. Do this after group
         # composition so a lagged member's offset, not its position, is clamped.
         mode = self._write_mode(node, c.prop, interval, by=c.by)
+        if mode is _Write.PERSIST and c.prop == "translation" and mapped.swings(node) and len(c.by or (1,)) == 1 and \
+                self.current is not None and not self._manim_clock() and mapped.maps((c.by or (self.current,))[0], c.prop) \
+                and mapped.places_itself(c):
+            mode = _Write.MAP  # a value turns it about a point off its middle: where it stands follows that value too
         if c.prop == "translation" and not self._manim_clock():
             mode = self._pivot_mode(c, interval, mode)
         if c.prop in _PAINT and not self._manim_clock() and (

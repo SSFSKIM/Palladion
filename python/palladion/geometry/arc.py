@@ -70,12 +70,12 @@ def _linspace(start, stop, num: int):
 
 def _choose(cond, if_true, if_false):
     """`where(cond, if_true, if_false)` per coordinate of two point arrays; a coordinate
-    the two hold as one number stays that number."""
+    the two hold as one number, but for rounding, stays that number."""
     a, b = np.asarray(if_true, dtype=object), np.asarray(if_false, dtype=object)
     out = np.empty(np.broadcast_shapes(a.shape, b.shape), dtype=object)
     for i, (x, y) in enumerate(zip(np.broadcast_to(a, out.shape).flat, np.broadcast_to(b, out.shape).flat,
                                     strict=True)):
-        out.flat[i] = x if (x is y or (not varies(x) and not varies(y) and x == y)) else X.where(cond, x, y)
+        out.flat[i] = x if (x is y or (not varies(x) and not varies(y) and abs(x - y) <= 1e-12)) else X.where(cond, x, y)
     return out.view(Vector)
 
 

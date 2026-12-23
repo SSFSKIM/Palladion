@@ -175,11 +175,10 @@ def copy_placed(handle, memo: dict | None = None, *, family=None):
     state (points, or its node's transform); a copied owner keeps its members, which it
     still maps. `memo` is `copy.deepcopy`'s, shared across one deep copy."""
     from .frame import affine_vector
-    from .membership import held, owner_of, scene_affine
+    from .membership import held, owner_of, scene_affine, scene_edits, undone
     from .owner import LayoutOwner
     from .slots import copy_slot, shifted
     from .typeset import Typeset
-    from .values import point
 
     memo = {} if memo is None else memo
     family = _handles(handle) if family is None else family
@@ -201,25 +200,23 @@ def copy_placed(handle, memo: dict | None = None, *, family=None):
                 continue
             baked = memo.pop(("placed", id(orig)), None)
             if baked is not None:
-                A, b = baked
-                Ai = np.linalg.inv(A)
                 item, back = isinstance(o, LayoutOwner), memo[id(orig)]
                 if item and isinstance(orig, Typeset) and "_correction" not in orig.__dict__:
                     back.__dict__.pop("_correction", None)
-                _bake(orig, memo, Ai, point(affine_vector(Ai, [-c for c in b], np.zeros(3))), held)
+                _bake(orig, memo, undone(baked), held)
                 if item:  # an item again, in the copy of its container
                     copy_slot(back, orig, shifted(orig))
             continue
         if o is None or id(o) in memo or id(orig) not in memo:  # not in it: a part of what a Transform replaced
             continue
-        A, b = scene_affine(orig)
+        edits = scene_edits(orig)
         item, new_item = isinstance(o, LayoutOwner), memo[id(orig)]
         if item and isinstance(orig, Typeset):
             new_item._leave_container(orig)
-        _bake(orig, memo, A, point(b), held)
+        _bake(orig, memo, edits, held)
         if item:  # a container the copy joins places it anew
-            copy_slot(new_item, None, affine_vector(A, shifted(orig), np.zeros(3)))
-        memo[("placed", id(orig))] = (A, b)
+            copy_slot(new_item, None, affine_vector(scene_affine(orig)[0], shifted(orig), np.zeros(3)))
+        memo[("placed", id(orig))] = edits
     return new
 
 
@@ -336,7 +333,8 @@ def rebind_reads(memo: dict) -> None:
             continue
         seen.add(id(obj))
         for name, value in vars(obj).items():
-            if name.startswith("_") and name not in ("_props", "_pts", "_style", "_background", "_correction"):
+            if name.startswith("_") and name not in ("_props", "_pts", "_style", "_background", "_correction",
+                                                                    "_alias", "_alias_closed"):
                 continue
             before = len(roots)
             expressions(value, roots)
@@ -372,24 +370,26 @@ def _handles(handle) -> list:
     return out
 
 
-def _bake(orig, memo: dict, A: np.ndarray, b, held) -> None:
+def _bake(orig, memo: dict, edits: list, held) -> None:
     from .slots import note_shift
+    from .values import point
 
     new = memo[id(orig)]
     if new._carries():
         try:
-            new._affine_own(lambda points: points @ A.T, A, np.zeros(3))
+            for A, b in edits:
+                new._affine_own(lambda points, A=A: points @ A.T, A, np.zeros(3))
+                new._shift_own(point(b))
         except TypeError as e:
             if "shear" not in str(e):
                 raise
             raise TypeError(f"{type(orig).__name__}.copy(): the composed transform of the owners above it and its "
                             "own node has a shear, which a node's transform cannot hold: copy the outer owner "
                             "instead") from e
-        new._shift_own(b)
         note_shift(new)
     elif new._owns_members():  # a grouping owner holds no transform: its members take the mapping
         for h in held(orig):
-            _bake(h, memo, A, b, held)
+            _bake(h, memo, edits, held)
 
 
 __all__ = ["copy_node", "copy_handle", "copy_placed"]

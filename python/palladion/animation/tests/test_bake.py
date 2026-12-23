@@ -17,7 +17,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from palladion import Add, AddUpdater, AnimationGroup, Dot, FadeIn, Indicate, ValueTracker, VGroup
+from palladion import Add, AddUpdater, AnimationGroup, Dot, FadeIn, Indicate, Square, ValueTracker, VGroup
 from palladion.animation import bake, running, updaters
 from palladion.animation.do import Do
 from palladion.animation.updaters import UpdaterRefused
@@ -374,6 +374,36 @@ def test_a_traced_updater_forced_through_the_bake_gives_its_traced_values(pld_ir
     assert n == len(ev.frames)
     for k in range(n):
         assert ev.prop("d", "translation", k) == traced.prop("d", "translation", k), k
+
+
+def test_a_turn_given_as_a_matrix_bakes_as_the_turn_and_a_lean_is_refused_by_name(pld_ir, tmp_path):
+    turns = []  # Python state, so the updater bakes
+
+    def film(edit):
+        d = Square(0.5)
+        d.node.key = "d"
+        d.shift(C.RIGHT).add_updater(edit)
+        s = scene(d, timeline=Sequential(Wait(0.5)))
+        baked(s)
+        return s
+
+    def matrix(m, dt):
+        turns.append(dt)
+        m.apply_matrix([[math.cos(.1), -math.sin(.1)], [math.sin(.1), math.cos(.1)]], about_point=C.UP)
+
+    def said(m, dt):
+        turns.append(dt)
+        m.rotate(.1, about_point=C.UP)
+
+    def leans(m, dt):
+        turns.append(dt)
+        m.apply_matrix([[1, .1], [0, 1]])
+
+    a, b = (golden.Evaluated(pld_ir, film(f), tmp_path, f.__name__) for f in (matrix, said))
+    for k in range(6):
+        np.testing.assert_allclose(a.points("d", k), b.points("d", k), atol=1e-9)
+    with pytest.raises(UpdaterRefused, match="the updater leans.*leans or mirrors it aslant.*`rotate`"):
+        film(leans)
 
 
 # -- acceptance 5: a time-varying read raises -----------------------------------------------------

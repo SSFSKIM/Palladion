@@ -14,7 +14,7 @@ from palladion import expr as X
 from palladion.mobject import plain_reads
 from palladion.mobject.animate import AnimationBuilder, _StyleRead
 from palladion.mobject.handle import settling
-from palladion.mobject.frame import add, linear_of, mul
+from palladion.mobject.frame import add, linear_of, matmul3, mul
 from palladion.mobject.membership import reachable, scene_affine, scene_linear
 from palladion.mobject.style import undrawn_field
 from palladion.mobject.typeset import Typeset
@@ -39,7 +39,7 @@ def _world(h, component):
         return float(col == 3)
     if col < 3:
         M, A = linear_of(h.node), scene_linear(h)
-        return (M if A is None else A @ M)[row, col]
+        return (M if A is None else matmul3(A, M))[row, col]
     t = h.node.base("translation")
     above = scene_affine(h)
     if above is None:

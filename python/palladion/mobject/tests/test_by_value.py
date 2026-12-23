@@ -1,0 +1,130 @@
+"""A place, a turn and a size by a value: the same script with a value and with the number it has at an instant say the
+same, of what is drawn and of what is read, whatever the object and the order of the edits.
+
+`film(value)` is written once and run twice: with `a + b * k.value`, and with the number for each value `k` is taken to.
+The numbers are the oracle, since every edit by a number goes into the points as Manim's does."""
+
+import numpy as np
+import pytest
+
+import palladion as P
+from palladion.animation.tests.golden import Evaluated
+from palladion.core import Group
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject import Owner
+
+AT = (1.0, 0.2, -0.7, 2.3)
+
+
+def path():
+    return P.VMobject(stroke_width=3).set_points_as_corners([(0, 0, 0), (1.2, .3, 0), (.9, 1.1, 0), (-.2, .7, 0)])
+
+
+def owned():
+    g = Group()
+    g.translation, g.angle, g.scale = (.4, -.3, 0.), .5, (1.3, 1.3, 1.3)
+    return Owner(g, P.Square(.8).shift(.3 * P.RIGHT), P.Line(P.ORIGIN, (1, .4, 0)))
+
+
+KINDS = {
+    "square": lambda: P.Square(1.1).shift((.3, -.2, 0)),
+    "circle": lambda: P.Circle(.6),
+    "triangle": lambda: P.Triangle().shift(.4 * P.RIGHT),
+    "path": path,
+    "line": lambda: P.Line((-.3, 0, 0), (1, .6, 0)),
+    "arrow": lambda: P.Arrow((-1, 0, 0), (1, .5, 0), buff=0),
+    "group": lambda: P.VGroup(P.Square(.7), P.Circle(.4).shift(P.RIGHT), path().scale(.5).shift(P.UP)),
+    "group in a group": lambda: P.VGroup(P.Triangle(), P.VGroup(P.Square(.4), P.Dot()).shift(P.UL)),
+    "owner": owned,
+}
+PATHS = ("square", "circle", "triangle", "path", "line")
+
+
+def edits(rng, kind):
+    """A list of `(name, numbers)`: each number a pair `(a, b)` for `a + b k`, `b` 0 where the script gives a number."""
+    def some(lo, hi, live=.6):
+        a = float(np.round(rng.uniform(lo, hi), 2))
+        return a, float(np.round(rng.uniform(-.5, .5), 2)) * bool(rng.random() < live)
+
+    def size():
+        a, b = some(.6, 1.6)
+        return max(a, .6), b / 4
+
+    out = []
+    names = ["rotate", "rotate_about", "rotate_edge", "scale", "scale_about", "shift", "move_to", "next_to", "set_width",
+             "align_to", "set_x", "flip"]
+    if kind != "arrow":  # a tip that was stretched is put back about the middle of its back, not half way round it
+        names.append("stretch")
+    for _ in range(rng.integers(3, 8)):
+        name = str(rng.choice(names))
+        out.append((name, [size()] if name in ("scale", "set_width", "scale_about", "stretch") else [some(-2, 2)]
+                    if name.startswith(("rotate", "set_x")) else [], [some(-2, 2), some(-2, 2)]))
+    return out
+
+
+def make(kind, script, value):
+    """`kind` after `script`, whose numbers are `value(a, b)`; and what it was read as after each edit."""
+    x, reads = KINDS[kind](), []
+    for name, first, at in script:
+        first, at = [value(*v) for v in first], [*(value(*v) for v in at), 0.]
+        by = P.Dot((.7, -.4, 0)) if name in ("next_to", "align_to") else None
+        {"rotate": lambda: x.rotate(first[0]), "rotate_about": lambda: x.rotate(first[0], about_point=at),
+         "rotate_edge": lambda: x.rotate(first[0], about_edge=P.LEFT), "scale": lambda: x.scale(first[0]),
+         "scale_about": lambda: x.scale(first[0], about_point=at), "shift": lambda: x.shift(at),
+         "move_to": lambda: x.move_to(at), "next_to": lambda: x.next_to(by, P.UP, buff=.1),
+         "set_width": lambda: x.set_width(first[0]), "align_to": lambda: x.align_to(by, P.DOWN),
+         "set_x": lambda: x.set_x(first[0]), "flip": lambda: x.flip(),
+         "stretch": lambda: x.stretch(first[0], 1)}[name]()
+        reads += [x.get_center(), x.get_corner(P.UR), (x.width, x.height, 0.)]
+        if kind in PATHS:
+            reads += [x.get_start(), x.get_end(), x.points[1]]
+            try:
+                reads += [x.point_from_proportion(.3), (x.get_arc_length(), 0., 0.)]
+            except DiagnosticError as e:  # where a value stretches it, what share of its length a point is changes
+                assert "needs this path's control points as numbers" in str(e)
+                reads += [None, None]
+    return x, reads
+
+
+def drawn(ev, x, frame):
+    return [ev.points(m.node.key, frame) for m in x.get_family() if len(getattr(m, "_pts", ()))]
+
+
+def key(x, name):
+    for i, m in enumerate(x.get_family()):
+        if m.node is not None:
+            m.node.key = f"{name}{i}"
+    return x
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("seed", range(150))
+def test_a_value_says_what_its_number_says(pld_ir, kind, seed):
+    rng = np.random.default_rng([seed, list(KINDS).index(kind)])
+    script = edits(rng, kind)
+    k = P.ValueTracker(AT[0])
+    while True:  # a lean is refused, by name, and by a value only: numbers bend the points
+        try:
+            x, reads = make(kind, script, lambda a, b: a + b * k.value if b else a)
+            break
+        except TypeError as e:
+            assert "shear" in str(e) and any(n in ("stretch", "flip") for n, *_ in script), (e, script)
+            script = script[:-1]
+    s = P.Scene(fps=10)
+    marks = [P.Dot(radius=.01, key=f"read{i}").move_to(r) for i, r in enumerate(reads) if r is not None]
+    s.add(k, key(x, "x"), *marks)
+    for v in AT[1:]:
+        s.play(k.animate(run_time=.1).set_value(v))
+    s.wait(.2)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    for frame, v in enumerate(AT):
+        want, read = make(kind, script, lambda a, b: a + b * v)
+        s2 = P.Scene(fps=10)
+        s2.add(key(want, "y"))
+        s2.wait(.1)
+        for a, b in zip(drawn(ev, x, frame), drawn(Evaluated(pld_ir.exe, s2, pld_ir.tmp, "still"), want, 0), strict=True):
+            np.testing.assert_allclose(a[:, :2], b[:, :2], atol=1e-5, err_msg=f"{script} at {v}")
+        for i, r in ((i, r) for i, (r, known) in enumerate(zip(read, reads, strict=True)) if known is not None):
+            p = ev.points(f"read{i}", frame)
+            np.testing.assert_allclose(((p.min(0) + p.max(0)) / 2)[:2], np.asarray(r, float)[:2], atol=1e-5,
+                                       err_msg=f"read {i} of {script} at {v}")

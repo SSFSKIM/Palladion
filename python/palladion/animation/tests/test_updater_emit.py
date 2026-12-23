@@ -19,6 +19,7 @@ import functools
 import gc
 import inspect
 import itertools
+import math
 import os
 import queue
 import random
@@ -1117,6 +1118,37 @@ def test_a_views_refusal_names_the_updaters_call(emitting):
         scene(sq, timeline=Sequential(Wait(0.5))).to_wire()
     assert str(e.value).startswith("the updater tilt calls rotate at test_updater_emit.py:")
     assert ".animate" not in str(e.value)
+
+
+def _turning(m, dt):
+    m.apply_matrix([[1.02 * math.cos(.1), -1.02 * math.sin(.1)], [1.02 * math.sin(.1), 1.02 * math.cos(.1)]],
+                   about_point=C.UP)
+
+
+def _turning_said(m, dt):
+    m.rotate(.1, about_point=C.UP).scale(1.02, about_point=C.UP)
+
+
+def test_a_turn_and_a_size_given_as_a_matrix_step_as_rotate_and_scale(emitting, pld_ir, tmp_path):
+    a, b = (Square(0.5).shift(C.RIGHT) for _ in range(2))
+    a.node.key, b.node.key = "a", "b"
+    a.add_updater(_turning)
+    b.add_updater(_turning_said)
+    ev = golden.Evaluated(pld_ir, scene(a, b, timeline=Sequential(Wait(0.5))), tmp_path)
+    for frame in range(int(FPS / 2)):
+        np.testing.assert_allclose(ev.points("a", frame), ev.points("b", frame), atol=1e-9)
+    assert abs(ev.prop("a", "angle", 3)[0]) > .2
+
+
+@pytest.mark.parametrize("matrix", [[[1, .1], [0, 1]], [[0, 1], [1, 0]]], ids=["a lean", "a mirror aslant"])
+def test_a_matrix_no_node_holds_is_refused_by_name_in_an_updater(emitting, matrix):
+    sq = Square(0.5)
+    if matrix[0][0]:
+        sq.add_updater(lambda m, dt: m.apply_matrix([[1, .1], [0, 1]]))
+    else:
+        sq.add_updater(lambda m, dt: m.apply_matrix([[0, 1], [1, 0]]))
+    with pytest.raises(UpdaterRefused, match="leans or mirrors it aslant.*`rotate`.*`ApplyMatrix"):
+        scene(sq, timeline=Sequential(Wait(0.5))).to_wire()
 
 
 def test_an_object_never_on_the_scene_is_not_updated(emitting, steps):

@@ -18,7 +18,7 @@ from palladion import expr as X
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.animate import PLACED_AGAIN
 from palladion.mobject.copying import shadowing
-from palladion.mobject.frame import add, linear_of
+from palladion.mobject.frame import add, linear_of, matmul3
 from palladion.mobject.membership import scene_affine, scene_linear
 from palladion.mobject.typeset import Typeset
 from palladion.mobject.values import is_expr
@@ -58,7 +58,7 @@ def _world(h) -> tuple[float, np.ndarray] | None:
     if any(is_expr(v) for name in ("translation", "scale", "angle", "rotation") for v in _each(node.base(name))):
         return None
     M, above = linear_of(node), scene_linear(h)
-    M = np.asarray(M if above is None else above @ M)
+    M = np.asarray(M if above is None else matmul3(above, M))
     t, world = list(node.base("translation")), scene_affine(h)
     if world is not None:
         A, b = world

@@ -1018,6 +1018,7 @@ class _Chain:
     """What a view's lowering asks of the `.animate` chain that owns it (`mobject.animate`):
     an updater's edit is taken whole, at progress 1."""
 
+    WHOLE = True  # nothing travels: a turn may be given as its matrix
     rate_func = staticmethod(lambda p: p)
     lag_ratio = 0.0
     site = ("<updater>", 0)

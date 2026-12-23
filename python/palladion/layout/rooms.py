@@ -85,6 +85,8 @@ class NumberRoom(Mobject):
     def hold(self, box) -> None:
         """The room is `box`, in the item's coordinates, where the number stands now."""
         a, _ = self._in_item(_PROBE.copy())
+        if a.dtype == object:  # turned or sized by a value, which no layout takes (`item_checks`)
+            return
         at = np.linalg.solve((a[1:] - a[0]).T, (corners(*box) - a[0]).T).T
         if len(self._corners) and np.allclose(at, self._corners, rtol=0., atol=1e-12):
             return
