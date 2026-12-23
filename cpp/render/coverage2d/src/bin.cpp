@@ -739,6 +739,32 @@ struct Summary {
     b.cover_words = at;
   }
 
+  // After finish()'s sums. What a picture paints can be as fine as an edge.
+  void varied(std::span<const Paint> paints, std::span<const Extent> extents) {
+    const size_t R = size_t(frame.r), B = size_t(frame.b);
+    std::vector<uint8_t> at(R*B);
+    const auto painted = [&](auto&& of) {
+      if (std::ranges::none_of(paints,of)) return;
+      std::vector<int64_t> store;
+      Difference boxes(frame.r,frame.b,store);
+      for (size_t d=0; d<extents.size(); ++d) if (of(paints[d])) boxes.insert(extents[d].box,1);
+      boxes.sum();
+      for (size_t y=0; y<B; ++y) for (size_t x=0; x<R; ++x) at[y*R+x] |= boxes.at(int(x),int(y)) != 0;
+    };
+    const auto count = [&] {  // with the eight around each
+      std::vector<uint8_t> wide(R*B);
+      for (size_t y=0; y<B; ++y) for (size_t x=0; x<R; ++x) wide[y*R+x] = at[y*R+x] | (x ? at[y*R+x-1] : 0) | (x+1 < R ? at[y*R+x+1] : 0);
+      U n = 0;
+      for (size_t y=0; y<B; ++y) for (size_t x=0; x<R; ++x) n += wide[y*R+x] | (y ? wide[(y-1)*R+x] : 0) | (y+1 < B ? wide[(y+1)*R+x] : 0);
+      return n;
+    };
+    for (size_t y=0; y<B; ++y) for (size_t x=0; x<R; ++x) at[y*R+x] = plus(segments.at(int(x),int(y)),single[y*R+x]) != 0;
+    painted([](const Paint& p) { return p.pictured(); });
+    out.bounds.edge_tiles = count();
+    painted([](const Paint& p) { return p.kind() != PAINT_SOLID && !p.pictured(); });
+    out.bounds.shaded_tiles = count()-out.bounds.edge_tiles;
+  }
+
   // The entries of a tile stay in `draws` once this has run.
   void finish(const GroupTable& table, std::span<const Paint> paints, std::span<const Extent> extents) {
     auto& c = out.constants;
@@ -751,18 +777,10 @@ struct Summary {
       b.max_entries = std::max(b.max_entries,n);
       const U n_segments = plus(segments.at(x,y),single[size_t(y)*frame.r+x]);
       b.max_tile_segments = std::max(b.max_tile_segments,n_segments);
-      b.edge_tiles += n_segments != 0;
       add(b.rank_pairs,times(n,n),"P4 rank pairs");
     }
     b.max_path_segments = std::min(b.max_path_segments,b.max_tile_segments);
-    if (std::ranges::any_of(paints,&Paint::pictured)) {  // and what a picture paints, which can be as fine as an edge
-      std::vector<int64_t> of;
-      Difference pictures(frame.r,frame.b,of);
-      for (size_t d=0; d<extents.size(); ++d) if (paints[d].pictured()) pictures.insert(extents[d].box,1);
-      pictures.sum();
-      for (int y=0; y<frame.b; ++y) for (int x=0; x<frame.r; ++x)
-        b.edge_tiles += pictures.at(x,y) && !plus(segments.at(x,y),single[size_t(y)*frame.r+x]);
-    }
+    varied(paints,extents);
     if (b.max_tile_segments > kMostTileSegments) throw Refused{"P6 tile segments"};
     if (out.folds) grouped(table,paints,extents);
     // One group per scan, at most G2_MAX_BLOCKS steps.

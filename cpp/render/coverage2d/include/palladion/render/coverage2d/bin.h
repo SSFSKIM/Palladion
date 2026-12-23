@@ -110,7 +110,9 @@ struct Bounds {
   uint32_t row_visits{}, max_row_visits{}, max_incidences{}, scan_blocks[2]{};
   uint32_t chords{}, max_chords{};
   std::array<uint32_t,7> groups{};
-  uint32_t edge_tiles{};  // the tiles a segment or an image can lie in
+  // For a kept layer (layer.h): the tiles that a segment or a picture can lie in, or beside; and of the others those that a
+  // gradient can. All the rest are one value, their neighbours' cells next to them too.
+  uint32_t edge_tiles{}, shaded_tiles{};
   // Of a step that folds: what its folded lists take, and by path tile the
   // edges whose coverage is taken by itself, their pixels, and the records
   // made of them (bin_layout.h).

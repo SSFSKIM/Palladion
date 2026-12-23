@@ -138,7 +138,7 @@ struct World {
     for (const LayerName& n : names) {
       const LayerInput* in = data->build(n, resources);
       must(in && in->facts->error.empty(), in ? in->facts->error : "no such layer");
-      bytes.push_back(4ull * (in->facts->place.first() + std::max<uint64_t>(in->facts->words, demand)));
+      bytes.push_back(4ull * (in->facts->place.first() + std::min<uint64_t>(in->facts->most_words, std::max<uint64_t>(in->facts->words, demand))));
       const auto made = b.add(kLayerKind, layer_params(n));
       list.push_back(graph::Input::of(b.add(kCapture, {graph::Value::u32(uint32_t(bytes.back()))}, {{graph::Input::of(made)}})));
     }
@@ -302,7 +302,7 @@ int main(int argc, char** argv) try {
         compare(r.words.at(0), in->facts->place, expected, off, kinds, used, opaque);
         for (const auto& [pass, ns] : world.run({name}, data, resources, true, demand).ns) passes[pass] += double(ns) * 1e-6;
       }
-      ms += least, tiles += in->facts->place.tiles(), given += std::max<uint64_t>(in->facts->words, demand);
+      ms += least, tiles += in->facts->place.tiles(), given += std::min<uint64_t>(in->facts->most_words, std::max<uint64_t>(in->facts->words, demand));
     }
     std::printf("%-14s %5zu %7llu %6llu %6llu %7llu %6llu %6llu %5.1f %5.2f %5d | %7.4f %6.3f | %6.2f %6.1f\n", l.name.c_str(), names.size(), (unsigned long long)tiles,
                 (unsigned long long)kinds[0], (unsigned long long)kinds[1], (unsigned long long)kinds[2], (unsigned long long)kinds[3], (unsigned long long)opaque,

@@ -126,9 +126,9 @@ const LayerInput* LayerData::build(const LayerName& name, const CpuResources& re
         facts->words = uint32_t(s->input.words->size() - place->first());
       } else {
         facts->folds = upload.folds, facts->counts = parts::front_counts(upload);
-        const auto& b = upload.bounds;
-        const uint64_t tiles = place->tiles(), edges = std::min<uint64_t>(tiles, b.edge_tiles + b.edge_tiles / 4 + 16);
-        facts->words = uint32_t(edges * LAYER_FULL_WORDS + (tiles - edges) * LAYER_EIGHTH_WORDS);
+        const uint32_t tiles = place->tiles(), edges = std::min(tiles, upload.bounds.edge_tiles), shaded = std::min(tiles - edges, upload.bounds.shaded_tiles);
+        const uint32_t plain = edges * LAYER_FULL_WORDS + (tiles - edges - shaded) * LAYER_ONE_WORDS;
+        facts->words = plain + shaded * LAYER_EIGHTH_WORDS, facts->most_words = plain + shaded * LAYER_FULL_WORDS;
       }
     } catch (const std::exception& e) {
       upload = {};

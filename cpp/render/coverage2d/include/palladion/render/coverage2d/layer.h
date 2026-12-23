@@ -32,9 +32,9 @@ struct LayerFacts {
   LayerPlace place;
   bool packed = false;  // the front passes can't take it: the CPU draws and packs it, to `words` words
   bool folds = false;
-  // The words that its tiles can take, by the tiles that an edge can lie in or beside, or a paint in: a first size, which
-  // the pack pass's own count corrects.
-  uint32_t words = 0;
+  // The words that its tiles are given, and the most that they can take. The two differ by the tiles that hold gradients
+  // alone, which are taken to be smooth; where they aren't, the pack pass's own count corrects it.
+  uint32_t words = 0, most_words = 0;
   std::vector<graph::Count> counts;
 };
 struct LayerInput {
