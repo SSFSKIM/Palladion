@@ -20,7 +20,7 @@ It is also where the engine's shading gets the form that later steps need: refle
 - [x] (2026-12-23) `L1`'s first half: the three looks through the preset and `--look`, film by default (#806, frozen at 004ed50f6, in the 47th landing's tree). Every look is within one 8-bit code of its reference on the L4; Metal is run with the landing's tree.
 - [x] (2026-12-23) `L5`'s functions, before their use: `shaders/light/lamps.slang` on `c5/lamps` holds the scattering, a sun with a width and rectangle lamps, with today's lamps to the same bits. Beside a brute-force picture the rectangles cannot be told apart by eye. Three rectangles cost about 0.25 ms at 1080p on an L4 that others were using, to be timed again on a quiet one. A review then found faults (a rectangle with an edge in the surface's plane went black at some points; a sun with a width was wrong at low views), all fixed at 4d97cca70 (#813, for the 48th). On an M2 Pro three rectangles cost 2.3 ms at 1080p, where the study had assumed 0.9; the reason is not known yet.
 - [ ] `L2`: a mesh's own or smooth normals and the stand-in lamps (#803); colour by value, with height as a formula surface's default (#810, on schema 40's branch). Both reviewed once and fixed; #803 is in the 47th's tree, #810 is the base of schema 41. Not begun: the thin lines, a formula as the value, values and colours for each vertex.
-- [ ] The shadow comparison: drawn, being timed on the L4.
+- [x] (2026-12-23) The shadow comparison: shared rays on the L4, kept maps on the Mac (below). The sky's price is open.
 
 ## Acceptance
 
@@ -115,20 +115,29 @@ What could speak against all this is the triangle fetch on very dense meshes, an
 
 **Light once for both views of a blurred frame.** The two views are 1/240 s apart at 60 pictures a second, and unblocked light hardly changes at a surface point in that time. The blur node already knows where a point lies in the other view, so the second view can read the first one's shading there and shade only what the first did not see, edge pixels (which hold several surfaces already averaged), and places whose four neighbours are not the same surface. The first view is then shaded whole, which turns round the order the node draws in today. The matte part is safe to share; highlights and later reflections depend on the view, and a picture of moving metal decides whether they are shaded twice. In the classroom 7 to 11% of the picture lies in tiles that need a search, so most of the second view should be readable; count it before building on it.
 
-**Four ways to a soft shadow, to be drawn and timed before one is chosen**, on the L4, in the finished moving picture, with a translucent caster among them:
+**Shadows: shared rays on the L4, kept maps on the Mac** (decided 2026-12-23 on moving pictures of the four scenes, a room behind blinds, and thin wires). The code, the layout for the engine's kernels and all numbers are in `perf/tools/shadows` on `c5/shadow-study` (`LAYOUT.md`, `RESULTS.md`), which joins `main` with `L4`.
 
-1. *Many kept maps, the favourite going in.* What stands still is known, so one depth map is kept for each of 16 to 64 points on the lamp, and a surface point reads one filtered tap from each. That is a true area shadow: the right width everywhere, right where two blockers overlap, no random numbers and so no grain, and what error is left stays on the surface it is on. It is plain drawing and texture reads, so both machines can use it. It has to survive: steps instead of grain in wide edges, memory (64 maps of 2048 at 16 bits are 512 MB a lamp), reads a pixel (a coarse least and greatest depth can answer wholly lit and wholly dark pixels), and a lamp or a shape that changes in every frame, where all the maps are drawn again.
-2. One map, and a filter whose width grows with the distance to the blocker.
-3. One ray a pixel over the lamp and a filter guided by the blocker's distance.
-4. Four rays and a small filter.
+*What both share.* A lamp is sampled at 64 fixed points (256 where an edge is wide). A pixel asks for a few of them, its neighbours for the others, and a small filter along the surface joins them. The pattern never changes with the frame number, so nothing boils and no frame reads another. Each surface in a pixel has its own light, up to four. A neighbour counts by its plane and normal, never by depth.
 
-Kept maps would lie in tiles on a grid fixed in the lamp's space, at a few levels of fineness. A tile's key is the lamp point, the level, the place and the still casters that touch it, and a frame alone decides which tiles it reads, so there is no fit to a shot that could change. Moving things are drawn on the same grid and joined by the nearer depth before the compare, which equals one map with everything in it. Each lamp point can stand for its own moment of the shutter, which blurs a moving thing's shadow without more maps. If maps win on the L4 there is one mechanism, hardware ray query stays with Phase 2, and the author sees on the Mac what the L4 will finish. Rays are asked from compute only, so glass reads a map until it is shaded at the fold.
+*On the L4: rays.* One ray a surface and lamp everywhere, the others only in tiles where first rays disagree, 16 of its own where a surface has too few neighbours. 2 rays a pixel for each view of a blurred frame, 4 for a frame without blur. The second view takes the first one's light where it finds its surfaces, which costs a quarter.
 
-The same maps over directions of the sky could give the sky's light with its occlusion for still things, without the depth picture's faults. It is tried in the classroom, where the sky comes through windows.
+| Lamps' light, quiet L4, ms | 1080p | 4K |
+|---|---|---|
+| classroom, one sun: first view | 1.13 | 2.77 |
+| gearbox, three large lamps: first view | 2.36 | 8.0 |
+| second view | 0.26 | 0.8 to 0.9 |
+
+The keys (0.45 and 1.74 a view) come on top unless they are one pass with `L3`'s fetch of the triangle, so they must be. Rigid things that move cost 0.13 a frame; a mesh that bends, 0.17 (92 thousand triangles) to 0.53 (827 thousand) a moment of the shutter to refit.
+
+*On the Mac: kept maps*, 16 a sun and 64 a lamp with an area, laid out by place, each texel compared with the receiver's own plane, moving things in maps of their own joined by the nearer depth before the compare. They take 134 MB a lamp. Beside the L4 at normal size the four scenes look the same; enlarged, thin sunlit stripes are softer (the classroom's mean difference is 1 code of 255, the others' under 0.2). Nothing is timed on a Mac yet.
+
+*Why not one way for both.* Maps on the L4 run out of cache: three lamps with their moving things take ten times what rays take. One map with a searched blocker had the wrong shape wherever two edges meet, and rays without sharing left a grain that moves with the camera. So `cpp/gpu/` gains acceleration structures and ray queries in compute on Vulkan now, as a device capability that Phase 2 takes over.
+
+*Open: the sky.* From shared rays it is within 1 % of exact, windows included, where the depth picture is wrong by 60 to 80 %. But it costs 3.4 ms at 1080p and 12.7 at 4K, which alone breaks acceptance 5. Cheaper forms are being tried: asked at fewer pixels, joined with the lamps' filter, or kept maps of directions for the sky with short rays for the fill.
 
 **Large lamps** by linearly transformed cosines, unshadowed and exact, times a shadow ratio found separately, so that noise enters only where a shadow edge is.
 
-**Occlusion** from the depth picture (GTAO) on both machines first. Its known faults are the pop at the picture's edge (draw a margin round the picture, or fade there) and halos round thin things. Two rays against the scene have neither and cost three times as much on the L4.
+**Occlusion.** The sky's light needs true visibility (above). The fill's darkening near other things may come from the depth picture (GTAO) where rays are slow. Its known faults are the pop at the picture's edge (draw a margin round the picture, or fade there) and halos round thin things.
 
 **The fill's colour**: what an author states; else a closed form over the lamps and the base colours (schema 41 below says when each is read), so that nobody has to guess it. The study's good result used the right average.
 
@@ -216,6 +225,7 @@ Proposed by `3d-light`, 2026-12-23; read by palladion-e4, incremental-animation 
 - (2026-12-22, `C5`'s dispatcher) The look is constant over a scene. A look that moves inside a scene is a grade, which belongs to the compositing of Phase 2.
 - (2026-12-22, `C5`'s dispatcher) Hardware ray query may come forward from Phase 2 for shadows on Vulkan, only if it beats a shadow map in the comparison.
 - (2026-12-23, `3d-light`) Many kept maps join the shadow comparison; how much light arrives is averaged over the pixel; one film pair (1.2, 1.18) turned about middle grey; vivid stays at exposure 0.
+- (2026-12-23, `3d-light`) Shadows by shared rays on the L4 and by kept maps on the Mac, against my own preference for one way on both: on the L4 maps cost up to ten times the rays, and the two pictures look the same at normal size.
 - (2026-12-23, `3d-light` and Palladion-advisor) The review's ten changes, each as the sections above now read.
 
 ## Outcomes & Retrospective
