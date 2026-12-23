@@ -84,6 +84,20 @@ def test_a_value_past_its_range_and_a_place_that_moves_leave_it_where_it_stands(
     assert middle._follow.anchor == (0.0, pytest.approx(-P.Text("0").height / 2 + .01, abs=.02))
 
 
+@pytest.mark.parametrize("edge, side", [(P.LEFT, 0), (P.RIGHT, 1)])
+def test_a_constant_that_comes_to_follow_a_value_keeps_its_edge(edge, side):
+    s, dot = P.Scene(fps=10), P.Dot(3 * P.RIGHT)
+    for value, known in ((P.ValueTracker(88.).value, True), (100 * dot.live.get_x(), False)):
+        n = P.DecimalNumber(1.5, font="Noto Serif", edge_to_fix=edge)
+        at, line = box(n)[side], n._digits_bottom()
+        n.set_value(value)
+        assert n._line_base() == pytest.approx(line, abs=1e-9)
+        if known:
+            assert box(n)[side] == pytest.approx(at, abs=1e-6)
+        s.add(dot, n)
+    s.to_wire()
+
+
 def test_in_a_line_of_words_it_is_as_large_as_they_are_and_of_one_face():
     line = P.Readout("Day ", P.Integer(12, mob_class=P.Text, font_size=36), " of 30")
     said = P.Text("Day 12 of 30", font_size=36)

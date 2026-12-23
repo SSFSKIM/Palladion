@@ -192,6 +192,11 @@ def _arranged(glyphs) -> dict:
 _PAINTS = ("get_fill_color", "get_fill_opacity", "get_stroke_color", "get_stroke_width", "get_stroke_opacity")
 
 
+def _edge(low: float, high: float, side: float) -> float:
+    """The end or the middle of an extent that `side` (of `edge_to_fix`) means."""
+    return low if side < 0 else high if side > 0 else (low + high) / 2
+
+
 class _Follow:
     """The following form's state (`following.py`): its format and composed source,
     the value tracker its first register reads, the anchor its layout keeps (None:
@@ -533,23 +538,25 @@ class DecimalNumber(SingleStringMathTex):
                 "edge": follow.edge[0]}
 
     def _even_anchor(self, follow: _Follow, structure) -> tuple[float, float]:
-        """Where one in a text's face stands: about its origin, or where the ink of the value it starts
-        from begins at `follow.left`."""
+        """Where one in a text's face stands: about its origin, or where what it shows as it starts has the
+        edge it keeps at `follow.at`."""
         cells, set_at = CHOICE.cells(follow.fmt, follow.composition, structure, self.node.style.font_size)
         if follow.anchor is None:
             digit = digit_cell(cells)
             return 0.0, -(digit.bottom + digit.top) / 2
-        places = {**self._even_places(follow), "anchor": (0.0, follow.anchor[1])}
-        at = lay_even(NUMBERS, self._start_value(follow.value.get_value()),
-                      CHOICE.layout_format(follow.fmt, follow.composition, structure), cells, set_at, **places)
-        return follow.left - at.box[0], follow.anchor[1]
+        start = self._start_value(follow.value.get_value())
+        shown = lay_even(NUMBERS, float(self.number) if start is None else start,
+                         CHOICE.layout_format(follow.fmt, follow.composition, structure), cells, set_at,
+                         **{**self._even_places(follow), "anchor": (0.0, follow.anchor[1])})
+        return follow.at - _edge(*shown.box[:2], follow.edge[0]), follow.anchor[1]
 
     def _set_evenly(self, anchor=None, side: float | None = None):
         """Gives the digits of a following number one width, as figures in a line of words have, so that
         nothing in it or after it moves but with the count of its digits. The slots have the edge it
         keeps (`edge_to_fix`, or `side` of it: -1 left, 0 the middle, 1 right) and the foot of its digits,
-        whichever digits show now; or their left end is at `anchor`. It keeps Manim's spacing where a change would leave something behind: its box at each
-        instant was read, or it is the timeline's. Returns what undoes it, None where nothing changed."""
+        whichever digits show now; or their left end is at `anchor`. It keeps Manim's spacing where a change
+        would leave something behind: its box at each instant was read, or it is the timeline's. Returns what
+        undoes it, None where nothing changed."""
         from palladion.plot.regions import at_base
 
         follow = self.__dict__.get("_follow")
@@ -558,20 +565,20 @@ class DecimalNumber(SingleStringMathTex):
             return None
         if follow.read or is_taken(self) or is_taken(follow.value):
             return None
-        left = None
+        at = None
         if anchor is not None:
             side = -1.0
+        elif follow.anchor is None or self._start_value(self.get_value()) is None:
+            return None
         elif follow.even:
-            left = float(at_base(follow.layout.box[0], "DecimalNumber"))
+            at = _edge(*(float(at_base(x, "DecimalNumber")) for x in follow.layout.box[:2]), side)
             anchor = None, follow.anchor[1]
         else:
-            if follow.anchor is None or self._start_value(self.get_value()) is None:
-                return None
             # Its digits stand where they did at the value it was made at, which no play changes.
             side, foot = follow.edge[0] if side is None else side, next(p.y for p in follow.layout.placed if p.role == "digit")
             anchor = follow.anchor[0], float(at_base(foot, "DecimalNumber")) - digit_cell(self._even_cells(follow)[0]).bottom
         fresh = _Follow(follow.fmt, follow.value, anchor, (side, None, 0.0), True, self._words)
-        fresh.left = left
+        fresh.at = at
         saved = follow, self._arranged, [(g.node, g.node.stated_properties()) for g in self._glyphs]
         with settling():
             for g, (_, choice, (tx, ty)) in zip(self._glyphs, self._encoded(fresh, self._structure), strict=True):
@@ -845,13 +852,13 @@ class DecimalNumber(SingleStringMathTex):
     def _arrange_words(self, drawn, anchor) -> list:
         """`_arrange` in a text's face: as the text sets it, and by what its author's buffs are more than
         Manim's own; its baseline is where it was."""
-        f, out, x = self._font_size, [], 0.0
+        f, out = self._font_size, []
         for k, (part, (role, _), ink) in enumerate(drawn):
             x = k * (self.digit_buff_per_font_unit - DIGIT_BUFF) * f + (self.unit_buff_per_font_unit * f if role == "unit" else 0)
             out.append((part, x, ink))
         l, r = min(x + ink[0] for _, x, ink in out), max(x + ink[2] for _, x, ink in out)
         e = 0.0 if anchor is None else self.edge_to_fix[0]
-        by = (0.0 if anchor is None else anchor[0]) - (l if e < 0 else r if e > 0 else (l + r) / 2)
+        by = (0.0 if anchor is None else anchor[0]) - _edge(l, r, e)
         y = -(min(ink[1] for *_, ink in out) + max(ink[3] for *_, ink in out)) / 2 if anchor is None else anchor[1]
         return [(part, [x + by, y, 0.0]) for part, x, _ in out]
 
@@ -860,8 +867,7 @@ class DecimalNumber(SingleStringMathTex):
         one in a text's face is its baseline's."""
         l, r, b, t = self._own_box()
         e = self.edge_to_fix
-        return (l if e[0] < 0 else r if e[0] > 0 else (l + r) / 2,
-                self._digits_bottom() if self._words else b if e[1] < 0 else t if e[1] > 0 else (b + t) / 2)
+        return _edge(l, r, e[0]), self._digits_bottom() if self._words else _edge(b, t, e[1])
 
     def _own_box(self) -> tuple[float, float, float, float]:
         """The box of its family as it stands, in its own coordinates: its glyphs and what
@@ -1066,7 +1072,7 @@ class DecimalNumber(SingleStringMathTex):
         else:
             anchor, edge, even = self._kept_point(), self.edge_to_fix, self._words
             if even:
-                left, anchor = self._own_box()[0], (None, anchor[1])
+                at, anchor = anchor[0], (None, anchor[1])
             current = float(self.number)
             cover = (*cover, current)
             tracker = ValueTracker(current) if tracker is None else tracker
@@ -1079,7 +1085,7 @@ class DecimalNumber(SingleStringMathTex):
                 self._revision = old + 1
                 self._follow = _Follow(fmt, tracker, anchor, edge, even, self._words)
                 if follow is None and even:
-                    self._follow.left = left
+                    self._follow.at = at
                 self._PARTS = False
                 self._source = Source([self._follow.composition.source], "")
                 self._resolution = resolve(self._source, ())
