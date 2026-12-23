@@ -172,14 +172,19 @@ struct TrackEval {
 struct KernelInfo {
   ir::Hash hash;
   std::array<std::uint32_t, 3> outputs{};  // x, y, z in the kernel's graph
-  /// The kernel's Time and Read leaves in node order: kTimeLeaf, or kReadLeaf | the
-  /// read's index in the scene (C3 AD6); in the kernel its index is its place here.
+  /// The kernel's Time and Read leaves in node order: kTimeLeaf, kReadLeaf | the
+  /// read's index in the scene (C3 AD6), or the output of `values` it is; in the kernel a
+  /// Read's index is its place here.
   std::vector<std::uint32_t> leaves;
+  /// What the surface reads of tables at one place for all of it, which its kernel has as Reads.
+  std::shared_ptr<const Program> values;  // null where there is none
   std::uint32_t u_samples = 0, v_samples = 0;
   std::array<double, 4> domain{};  // u_min, u_max, v_min, v_max
 };
 inline constexpr std::uint32_t kTimeLeaf = 0xFFFFFFFFu;
 inline constexpr std::uint32_t kReadLeaf = 0x80000000u;
+/// The values of the kernel's leaves in `scene`, a step's.
+std::vector<double> leaf_values(const KernelInfo& k, const EvaluatedScene& scene);
 
 class FormulaTable;  // formulas.h
 

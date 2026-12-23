@@ -2,7 +2,8 @@
 // SampledFunction resource that the build sorts and hashes like any other, the
 // scene evaluator binds it from the package alone, the package hash and frame keys
 // follow its samples, and the build refuses a table, component or resource it
-// cannot evaluate, and a parametric surface (a GPU kernel) that reaches one.
+// cannot evaluate, and a parametric surface (a GPU kernel) that reads one along itself;
+// what a surface reads at one place of a table is an input of its kernel.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -143,7 +144,7 @@ TEST(SampledInPackages, TheBuildRefusesATableItCannotEvaluate) {
   EXPECT_NE(kind.find("(Sampled)"), std::string::npos) << kind;
 }
 
-TEST(SampledInPackages, AParametricSurfaceThatReachesATableIsRefused) {
+TEST(SampledInPackages, ATableReadAlongASurfaceIsRefused) {
   std::uint32_t surface = 0, at = 0;
   const std::string m = refusal([&](Package& s) {
     const E u = s.b.param(0), v = s.b.param(1);
@@ -154,6 +155,91 @@ TEST(SampledInPackages, AParametricSurfaceThatReachesATableIsRefused) {
   EXPECT_NE(m.find("EXPR_SAMPLED_IN_KERNEL"), std::string::npos) << m;
   EXPECT_NE(m.find("(node " + std::to_string(surface) + ")"), std::string::npos) << m;
   EXPECT_NE(m.find("expression node " + std::to_string(at)), std::string::npos) << m;
+
+  // Its place comes from v by way of a loop, or is the turn of a loop that has the surface's point in it.
+  for (const bool turn : {false, true}) {
+    const std::string l = refusal([&](Package& s) {
+      const E u = s.b.param(0), v = s.b.param(1);
+      const auto sum = s.b.loop(3, {turn ? u : v}, [&](E k, std::span<const E> x) {
+        return std::vector<E>{x[0] + (turn ? sampled(s, 0, 2, 1, {0, 1, 0}, k) : k)};
+      });
+      s.surface(0, u, v, turn ? sum[0] : sampled(s, 0, 1, 1, {0, 1, 0}, sum[0]));
+    });
+    EXPECT_NE(l.find("EXPR_SAMPLED_IN_KERNEL"), std::string::npos) << turn << l;
+  }
+}
+
+/// A surface whose z is made of tables read at the time and at a tracker's value, alone, in products, in a condition and in
+/// a loop of their own; `scale` is a sample of one table.
+struct Tables {
+  Package s;
+  std::uint32_t surface = 0;
+  static constexpr double kRead = 0.375;
+
+  explicit Tables(double scale = 2) {
+    s.camera();
+    S::NodeKindUnion tracker;
+    tracker.Set(S::TrackerT{});
+    auto r = std::make_unique<S::ReadT>();
+    r->node = s.add(std::move(tracker), 0, "Tracker");
+    r->channel = S::ReadChannel::Property;
+    r->property = P::Value;
+    s.base(r->node, P::Value, constant({kRead, 0}));
+    s.pkg->composition->reads.push_back(std::move(r));
+    const E u = s.b.param(0), v = s.b.param(1), t = s.b.time();
+    const E wide = sampled(s, 0, 1, 2, {1, 0, scale, 5, 3, 1}, t, 0), high = sampled(s, 0, 1, 1, {0, 4, 1}, s.b.read(0));
+    const auto own = s.b.loop(3, {s.b.constant(0)}, [&](E k, std::span<const E> x) {
+      return std::vector<E>{x[0] + sampled(s, 0, 2, 1, {1, 10, 100}, k)};
+    });
+    const E sign = s.b.op(ExprOp::Select, s.b.op(ExprOp::Lt, wide, s.b.constant(1.5)), u, v);
+    surface = s.surface(0, u * (wide * high + t), v + own[0], sign * wide);
+  }
+};
+
+TEST(SampledInPackages, ASurfaceIsGivenWhatItReadsAtOnePlaceOfATable) {
+  Tables tables, moved(7);
+  const auto b = build(tables.s), c = build(moved.s);
+  ASSERT_TRUE(b && c);
+  const auto e = evaluator(*b), f = evaluator(*c);
+  ASSERT_TRUE(e && f);
+  const std::uint32_t surface = tables.surface;
+  for (const std::int64_t frame : {0, 7, 40}) {
+    const std::int64_t at = e->grid().frame_start(frame);
+    const double x = FrameGrid::seconds(at);
+    const EvaluatedScene scene = e->evaluate(at);
+    const double wide = rule(0, 1, 2, {1, 0, 2, 5, 3, 1}, 0, x), high = rule(0, 1, 1, {0, 4, 1}, 0, Tables::kRead);
+
+    // The kernel is an ordinary one, and with its inputs gives the formula's points.
+    const auto bytes = e->resource(scene.nodes[surface].geometry.resource);
+    ASSERT_TRUE(bytes);
+    const Graph g = from_schema(flatbuffers::GetRoot<S::ExprGraph>(bytes->data()));
+    EXPECT_TRUE(std::ranges::none_of(g.nodes, [](const ExprNode& n) { return n.op == ExprOp::Sampled; }));
+    const std::vector<double> inputs = e->surface_inputs(surface, scene);
+    EXPECT_EQ(inputs.size(), std::size_t(std::ranges::count_if(
+                                 g.nodes, [](const ExprNode& n) { return n.op == ExprOp::Read || n.op == ExprOp::Time; })));
+    const auto snapshot = snapshot_of(*e, frame);
+    const auto* draws = root(snapshot).tier1()->draws();
+    const auto* k = draws->Get(0)->geometry_as_KernelGeometry();
+    ASSERT_TRUE(k);
+    ASSERT_EQ(k->params()->size() % inputs.size(), 0u);
+    for (std::size_t i = 0; i < inputs.size(); ++i) EXPECT_EQ(k->params()->Get(std::uint32_t(i)), float(inputs[i])) << i;
+    std::string error;
+    const std::vector<std::uint32_t> outputs(k->outputs()->begin(), k->outputs()->end());
+    const auto program = Program::compile(g, outputs, 2, error);
+    ASSERT_TRUE(program) << error;
+    // A Read's index is its place among the leaves.
+    const double uv[] = {0.25, 0.75};
+    double xyz[3];
+    program->evaluate(Point{x, uv, inputs}, xyz);
+    EXPECT_DOUBLE_EQ(xyz[0], 0.25 * (wide * high + x));
+    EXPECT_DOUBLE_EQ(xyz[1], 0.75 + 111);
+    EXPECT_DOUBLE_EQ(xyz[2], (wide < 1.5 ? 0.25 : 0.75) * wide);
+
+    // Another table is another input of the same kernel.
+    const EvaluatedScene other = f->evaluate(at);
+    EXPECT_EQ(other.nodes[surface].geometry.resource, scene.nodes[surface].geometry.resource);
+    EXPECT_EQ(f->surface_inputs(surface, other) == inputs, frame == 0);
+  }
 }
 
 }  // namespace

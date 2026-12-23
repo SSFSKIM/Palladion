@@ -85,8 +85,9 @@ constexpr LowerRow kRows[] = {
      "the CPU value is fmod's (exact for operands of one sign) and this is not: within ea + k eb + u (2|a| + (3k + 1)|b|), a period "
      "more near a multiple, unbounded past a quotient of 2^22 (the operation table's f32 rule)"},
     {ExprOp::Sampled, "Sampled", T::None, F::CpuOnly, 0, "none",
-     "a sampled function reads a package resource and is evaluated on the CPU only: the build refuses it in a "
-     "parametric surface (EXPR_SAMPLED_IN_KERNEL), and lower() refuses it in any graph it is given"},
+     "a sampled function reads a package resource and is evaluated on the CPU only: read at one place for a whole "
+     "surface it is a Read of its kernel, at any other the build refuses it (EXPR_SAMPLED_IN_KERNEL), and lower() "
+     "refuses it in any graph it is given"},
 };
 
 }  // namespace
