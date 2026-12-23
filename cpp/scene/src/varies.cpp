@@ -360,6 +360,7 @@ Varies::Scratch Varies::scratch() const {
 }
 
 bool Varies::step_runs(const eval::ClipEval& ce, const eval::TrackEval& tr, Track& out) const {
+  auto& [bounds, moving, stepped, constant] = out;
   const std::int64_t F = frame_period_, n = (ce.end - ce.start) / F;
   const auto* v = ce.baked ? ce.baked->values() : nullptr;
   const std::size_t dims = tr.components;
@@ -383,10 +384,10 @@ bool Varies::step_runs(const eval::ClipEval& ce, const eval::TrackEval& tr, Trac
     std::int64_t j = i + 1;
     while (j < n && differs(j)) ++j;
     if (ce.copies) {
-      out.stepped.push_back({ce.start, ce.start + (i + 1) * F, ce.start + j * F, 0});
+      stepped.push_back({ce.start, ce.start + (i + 1) * F, ce.start + j * F, 0});
     } else {
-      out.moving.emplace_back(ce.start + i * F, ce.start + j * F);
-      out.bounds.insert(out.bounds.end(), {ce.start + i * F, ce.start + j * F});
+      moving.emplace_back(ce.start + i * F, ce.start + j * F);
+      bounds.insert(bounds.end(), {ce.start + i * F, ce.start + j * F});
     }
     i = j;
   }
@@ -394,10 +395,11 @@ bool Varies::step_runs(const eval::ClipEval& ce, const eval::TrackEval& tr, Trac
 }
 
 std::vector<std::int64_t> Varies::cuts_of(const Track& tr) const {
-  std::vector<std::int64_t> out = tr.bounds;
-  for (const Track::Stepped& c : tr.stepped)
+  const auto& [bounds, moving, stepped, constant] = tr;
+  std::vector<std::int64_t> out = bounds;
+  for (const Track::Stepped& c : stepped)
     for (std::int64_t t = c.first; t <= c.last; t += frame_period_) out.push_back(t);
-  if (!tr.stepped.empty()) {
+  if (!stepped.empty()) {
     std::sort(out.begin(), out.end());
     out.erase(std::unique(out.begin(), out.end()), out.end());
   }
