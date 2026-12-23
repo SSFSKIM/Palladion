@@ -133,3 +133,57 @@ The build at 8 moments is not what costs; the trace is, because nearly every til
 | 16,000, all, and the body | 12.1 | 100 | 2.6, 36 | 23, 282 | 3.7, 5.3 |
 
 The triangles do it, not the draws or the count of rocks: 4,000 and 16,000 rocks of the same triangles cost the same, and a draw for each of 16,000 rocks in place of one draw for all adds 0.2 ms of 3.5 in the first level (what recording them costs the processor is not in it). The first level is about a third of the time for the sun and a fifth for the lamps. For a sun the maps' whole price passes the rays' somewhere between 0.13 and 1.28 million moving triangles; for three large lamps they are the dearer at every count tried, by their reading alone. Their error is that of the texel: the field is 70 m wide. These are the L4's times and say nothing of a Mac's.
+
+## Leaving out rays that the key views could answer
+
+`known.py`. A key view keeps, for each surface and lamp, whether it and the 2 pixels about it on its plane are all lit or all dark (4 rays a pixel to the lamp, 2 bits a lamp). Where the key views that show a place agree, a frame asks no ray; near a moving thing's shadow it asks against the moving things alone. For a lamp that moves, as the diorama's sun does, a key view tests it where it stands between the key view before and the one after. 2 rays a pixel, moving camera, one view; the counts are means over a second.
+
+**It pays in the classroom and nowhere else, because the rays that go are the cheap ones.** Quiet L4, ms, middle of 40; "now" is the lamps' passes, "reading" what the verdicts add to the sky's own read of the key views:
+
+| | rays a frame, millions: today, now | gone | today | now + reading + key views' share = together |
+|---|---|---|---|---|
+| classroom 1080p | 3.4, 1.2 | 65 % | 0.72 | 0.42 + 0.08 + 0.08 = 0.58 |
+| key views of 540 lines | 3.4, 1.3 | 62 % | 0.73 | 0.43 + 0.08 + 0.03 = 0.53 |
+| classroom 4K, key views of 1080 | 10.2, 2.8 | 72 % | 2.11 | 0.63 + 0.68 + 0.09 = 1.39 |
+| diorama 1080p | 3.0, 1.2 | 60 % | 0.71 | 0.55 + 0.15 + 0.02 = 0.72 |
+| key views of 540 lines | 3.0, 1.3 | 55 % | 0.71 | 0.57 + 0.17 + 0.01 = 0.75 |
+| diorama 4K, key views of 1080 | 9.4, 3.1 | 67 % | 1.91 | 1.05 + 1.17 + 0.02 = 2.24 |
+| gearbox, three lamps, 1080p | 12.6, 9.9 | 21 % | 2.55 | 2.89 + 0.30 + 0.04 = 3.22 |
+| gearbox 4K, key views of 1080 | 38.9, 29.3 | 25 % | 9.45 | 9.44 + 1.98 + 0.04 = 11.5 |
+
+What becomes of the surfaces that face a lamp, by lamp, in 100, and the tiles:
+
+| | decided | near an edge | seen by neither | a mover near | on a mover | surfaces with no ray | tiles with no ray |
+|---|---|---|---|---|---|---|---|
+| classroom 1080p, 4K | 90.5, 90.5 | 6.8, 6.8 | 2.7, 2.7 | none | none | 92, 92 | 85, 88 |
+| diorama 1080p, 4K | 87.7, 87.8 | 11.8, 11.6 | 0.0 | 0.5 | 0.1 | 90, 90 | 84, 87 |
+| gearbox 1080p, 4K | 36.7, 37.1 | 26.0, 25.9 | 0.0 | 29.7 | 7.5 | 8, 8 | 7, 8 |
+
+Without the test over the lamp's way every surface of the diorama would count as "a lamp that moves", and nothing would be saved.
+
+**The picture does not suffer.** Three to four frames each, 1080p, error and crawl as above (mean, 99.9th):
+
+| | today | known |
+|---|---|---|
+| classroom | 0.035, 4.2 and 0.039, 4.5 | 0.034, 4.2 and 0.038, 4.5 |
+| diorama | 0.026, 2.6 and 0.011, 1.3 | 0.026, 2.6 and 0.011, 1.3 |
+| gearbox | 0.045, 1.8 and 0.017, 0.8 | 0.045, 1.8 and 0.017, 0.8 |
+| wires of 1 to 8 mm | 0.016, 1.6 and 0.013, 1.4 | the same |
+| blinds | 0.212, 2.2 and 0.082, 0.8 | the same |
+
+No thin shadow was lost or doubled. Wires and blinds: no decided pixel is off by a tenth of a lamp at 1080 lines, and 4 a frame, by at most a fifth, at 540; with 8 rays none. Classroom, frame 95: 87 pixels are worse by over 6 codes and 101 better, the largest patch 14 pixels, on a curved tube where 1 to 5 % of a very strong sun arrives and today's form is as far off. Diorama: 24 worse, 12 better, no patch over 3 pixels. 8 or 16 rays, or 3 pixels about, change little. A key view's change was crossed in the classroom alone (frame 98: 0.042 both ways). The errors at 4K were not measured.
+
+**Where today's time is**, ms a view: first rays, other rays, own rays, finding who is alone, filter, lists:
+
+| | first | other | own | alone | filter | lists | together | structure |
+|---|---|---|---|---|---|---|---|---|
+| classroom 1080p | 0.26 | 0.06 | 0.22 | 0.07 | 0.10 | 0.04 | 0.75 | none |
+| 4K | 1.04 | 0.14 | 0.35 | 0.13 | 0.21 | 0.07 | 1.94 | none |
+| diorama 1080p | 0.17 | 0.09 | 0.27 | 0.09 | 0.11 | 0.04 | 0.76 | 0.14 |
+| 4K | 0.71 | 0.20 | 0.48 | 0.15 | 0.22 | 0.08 | 1.83 | 0.14 |
+
+Only the first rays, and the few others where neighbours happen to disagree, can go: 0.17 to 0.26 ms at 1080p, and reading the verdicts takes 0.08 to 0.17 of it back.
+
+**The diorama's extra time**, of the lamps' light: nothing moving saves the structure's 0.14 ms and no more; water that lets light by adds 0.04 at 1080p and 0.11 at 4K; edges and lone surfaces (other, own, alone, filter) cost 0.11 more than the classroom's at 1080p and 0.22 at 4K, own rays 0.05 and 0.13 of it; its first rays cost less than the classroom's. For the sky, what moves costs 0.38 and 1.07 more.
+
+`fast.slang` now decides sharing lamp by lamp, as the engine does, and asks the other rays only of the lamps that a tile needs.
