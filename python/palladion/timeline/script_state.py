@@ -1631,11 +1631,14 @@ class ScriptState:
         shadow = self.touch(h)
         missing = {i for i, v in enumerate(result) if v is None}
         if isinstance(prop, tuple):  # a node of its gradient's
-            node, prop = self.inner(h, prop[0]), prop[1]
+            from palladion.paint.node import part_with
+
+            prop_node, prop = prop
+            node = self.inner(h, prop_node)
             if not missing:
                 setattr(node, prop, result if len(result) > 1 else result[0])
                 return
-            prop, result = "fill_color", (None,) * 3
+            prop, result = f"{part_with(h.node, prop_node)}_color", (None,) * 3
             missing = {0, 1, 2}
         if style and not missing:
             from palladion.mobject.style import undrawn_field

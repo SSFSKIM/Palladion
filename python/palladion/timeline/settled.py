@@ -209,6 +209,8 @@ class Cut:
         historical = self.state._scene().frame_clock == "manim"
         for change in item.changes():
             if id(change.node) in inner:  # a colour of a shape's gradient
+                if resumes_binding(change.node, change.prop, historical=historical):
+                    continue  # it follows a value, which comes back at the end
                 h, shadow = inner[id(change.node)], self.state.inner(inner[id(change.node)], change.node)
                 start = _components(shadow.base(change.prop))
                 to = change.destination if change.destination is not None else change.value(1., start)

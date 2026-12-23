@@ -1739,9 +1739,9 @@ class _View:
         if _keeps_own_paint(real) and _drop_own(real, name):  # and the real one's: a later chain reads what
             # this one draws, if the timeline plays this one first (`_own_paint_read_before`)
             real.__dict__["_own_cleared"] = frozenset((*real.__dict__.get("_own_cleared", ()), name))
-        value = _paint_color(value, real) if name.endswith("color") else _one_value(value, name)
+        value = _paint_color(value, real, self.sheen_direction) if name.endswith("color") else _one_value(value, name)
         if isinstance(value, Gradient) and self._paints():
-            _gradients.expect(real.node, _gradients.part_of(name), value)
+            _gradients.expect(real.node, _gradients.part_of(name), value, self._vs.builder._made_seq)
         if self._paints() or (self._material() and name in MATERIAL_PAINT):
             self._paint[name] = value * STROKE_WIDTH_UNIT if name == "stroke_width" else value
             own = real.node
