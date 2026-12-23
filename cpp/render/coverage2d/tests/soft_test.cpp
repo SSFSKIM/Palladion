@@ -140,6 +140,52 @@ TEST(Soft, APushMovesNoPixelByTheChangeOfMethod) {
   EXPECT_LT(step, 2);
 }
 
+TEST(Soft, AFlipSqueezesItFlat) {
+  // A card's turn about a line, through edge on: of 5 pixels of blur nothing is left along one axis.
+  SoftStore store;
+  for (const double degrees : {0., 40., 70., 80., 85., 88., 89., 89.9, 95., 150.}) {
+    const double by = std::cos(degrees * std::numbers::pi / 180);
+    EXPECT_LT(worst({{-20.3, -9.1, 15.2, 11.4}, {1, 1}, {5 * by, 0, 0, 1.6, .37, .21}}, 256, 64, &store), 1.5) << degrees;
+    EXPECT_LT(worst({{-20.3, -9.1, 15.2, 11.4}, {1, 1}, turned(30, 3 * by, 1.6, .37, .21)}, 192, 96, &store), 1.5) << degrees << ", turned";
+  }
+  EXPECT_EQ(store.made(), 1u);  // and it is one picture throughout
+}
+
+TEST(Soft, APanHoldsStill) {
+  // An eighth of a pixel a frame, over what a pixel's own mean leaves: whole pixels later it is the same picture.
+  SoftStore store;
+  const auto at = [&](double by, double px) {
+    return draw({soft({box(-9.1f, -6.2f, 8.3f, 7.9f), box(-3, -3, 4, 4, {1, .5f, .2f, 1})}, {1, 1}, turned(17, px, px, .37 + by, .21 - by))}, 128, 96, &store);
+  };
+  for (const double px : {.4, 1.1, 1.6, 4.}) {
+    double most = 0;
+    for (const double part : {0., .125, .5, .875}) {
+      const Overlay a = at(part, px), b = at(part + 3, px);
+      for (int y = 0; y < 90; ++y)
+        for (int x = 0; x < 120; ++x)
+          for (size_t k = 0; k < 4; ++k) most = std::max(most, double(std::fabs(pixel(a, 128, x, y)[k] - pixel(b, 128, x + 3, y + 3)[k])) * 255);
+    }
+    EXPECT_LT(most, .3) << px;
+  }
+}
+
+TEST(Soft, InLinearLightItFadesToNothingWithoutAStep) {
+  // From a pixel and a half to none, 2% of a pixel a frame.
+  std::vector<std::array<float, 4>> before;
+  double step = 0;
+  for (double px = 1.5; px > -.01; px -= .02) {
+    const Overlay got = draw({soft({box(-20.3f, -12.6f, 21.1f, 9.4f, {.1f, .2f, .7f, 1}), box(-7.3f, -6.1f, 8.2f, 14.7f, {1, .8f, 0, 1})}, {std::max(px, 0.), std::max(px, 0.)},
+                                   turned(20, 1, 1, .37, .21), {}, S::Interpolation::Linear)}, 64, 48);
+    std::vector<std::array<float, 4>> now;
+    for (int y = 0; y < 48; ++y)
+      for (int x = 0; x < 64; ++x) now.push_back(pixel(got, 64, x, y));
+    for (size_t i = 0; i < before.size(); ++i)
+      for (size_t k = 0; k < 4; ++k) step = std::max(step, double(std::fabs(now[i][k] - before[i][k])) * 255);
+    before = std::move(now);
+  }
+  EXPECT_LT(step, 6);
+}
+
 TEST(Soft, OneInsideAnotherIsOneWiderBlur) {
   const auto inner = [](double s) { return soft({box(-15, -10, 11, 12)}, {s, s}, {1, 0, 0, 1, 0, 0}, Vec4{0, 0, 0, 1}); };
   for (const double s : {3., 1.}) {
