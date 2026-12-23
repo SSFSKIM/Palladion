@@ -121,6 +121,69 @@ def test_a_plot_made_after_the_labels_may_not_run_through_them(shown):
         s.to_wire()
 
 
+PLAYS = {  # what is played between the label's place being taken and the new plot
+    "faded out": (lambda s, names, plot: [s.play(P.FadeOut(names)), s.play(P.Create(plot))], True),
+    "in one play": (lambda s, names, plot: s.play(P.FadeOut(names), P.Create(plot)), False),
+    "the plot goes first": (lambda s, names, plot: [s.play(P.FadeOut(plot)), s.play(P.FadeIn(names))], True),
+    "and comes back": (lambda s, names, plot: [s.play(P.FadeOut(names)), s.play(P.Create(plot)), s.play(P.FadeIn(names))], False),
+    "in a succession": (lambda s, names, plot: s.play(P.Succession(P.FadeOut(names), P.Create(plot), P.FadeIn(names))), False),
+    "a part stays": (lambda s, names, plot: [s.play(P.FadeOut(names[0][0])), s.play(P.Create(plot))], False),
+}
+
+
+@pytest.mark.parametrize("play", PLAYS)
+def test_a_plot_made_after_the_labels_where_one_was(play):
+    how, fine = PLAYS[play]
+    ax = plane()
+    dot = P.Dot(ax.c2p(1, 1))
+    label = P.VGroup(P.Dot(), word("here")).arrange() if play == "a part stays" else word("here")
+    names = P.CurveLabels({dot: label}, within=ax)
+    x, y = ax.p2c(names[dot].get_center())[:2]
+    late = ax.plot(lambda t: y + t - x, key="late")
+    s = scene_of(ax, dot, *([late] if play == "the plot goes first" else [names]))
+    how(s, names, late)
+    if fine:
+        s.to_wire()
+        return
+    with pytest.raises(ValueError, match="the plot 'late' was drawn after the labels were made.*labels last"):
+        s.to_wire()
+
+
+FILMS = {
+    "twice": lambda s, a, b: [s.play(P.FadeIn(a)), s.play(P.FadeOut(a)), s.wait(.2), s.play(P.FadeIn(a)), s.play(P.FadeOut(a))],
+    "becomes": lambda s, a, b: [s.play(P.Write(a)), s.play(P.ReplacementTransform(a, b)), s.play(P.FadeOut(b))],
+    "like": lambda s, a, b: [s.play(P.Write(a)), s.play(P.Transform(a, b)), s.play(P.FadeOut(a)), s.wait(.2)],
+    "matching": lambda s, a, b: [s.play(P.FadeIn(b)), s.play(P.TransformMatchingShapes(b, a)), s.play(P.FadeOut(a)), s.wait(.2)],
+    "lagged": lambda s, a, b: [s.play(P.LaggedStart(P.FadeIn(b), P.FadeIn(a), lag_ratio=.5)),
+                               s.play(P.LaggedStart(P.FadeOut(a), P.FadeOut(b), lag_ratio=.5)), s.wait(.2)],
+    "succession": lambda s, a, b: [s.play(P.Succession(P.FadeIn(a), P.FadeOut(a), P.FadeIn(b), P.FadeIn(a))), s.play(P.FadeOut(a, b))],
+    "group": lambda s, a, b: [s.play(P.Create(P.VGroup(a, b))), s.play(P.Uncreate(b)), s.play(P.Indicate(a)), s.play(P.FadeOut(a))],
+    "letters": lambda s, a, b: [s.play(P.FadeIn(a)), s.play(P.FadeOut(a)), s.wait(.2), s.play(P.FadeIn(a[0])), s.play(P.FadeOut(a[0]))],
+    "never off": lambda s, a, b: [s.play(P.FadeIn(a)), s.play(a.animate.set_opacity(.5)), s.play(P.FadeIn(b))],
+}
+
+
+@pytest.mark.parametrize("film", FILMS)
+def test_the_frames_a_thing_shows_in(film, tmp_path, pld_ir, monkeypatch):  # noqa: F811
+    """At no frame is a thing drawn that `_on_screen` says is not: what a label need not be clear of. And it says
+    so of a good part of what is not drawn."""
+    from palladion.layout import curve_labels
+    from palladion.timeline.compile import Compiler
+
+    a, b = P.Text("abc", key="a") if film == "letters" else P.Square(key="a"), P.Circle(key="b")
+    s, said = P.Scene(fps=10), {}
+    FILMS[film](s, a, b)
+    settle = Compiler._settle_forms
+    monkeypatch.setattr(Compiler, "_settle_forms", lambda c: (
+        said.update((m.key, curve_labels._on_screen(c, m)) for m in (a, b)), settle(c)))
+    ev = _run(s, tmp_path, pld_ir)
+    for key, spans in said.items():
+        shown = [key in ev.ids and ev.visible(key, f) for f in range(len(ev.frames))]
+        maybe = [any(a <= f < b for a, b in spans) for f in range(len(ev.frames))]
+        assert not any(drawn and not may for drawn, may in zip(shown, maybe)), (key, spans)
+        assert not any(shown) or sum(maybe) <= sum(shown) + 21, (key, spans)
+
+
 def test_a_plot_that_becomes_another_and_one_that_leaves():
     def drawn():
         ax = plane()
