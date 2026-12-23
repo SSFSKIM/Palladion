@@ -276,6 +276,7 @@ class StyleMixin:
                                           "yet: give it one colour, or animate it with `.animate.set_color(...)`")
             node.base_color = srgb_to_linear(value)
             node.color_by = None  # one colour now, whatever it was coloured by
+            node.maps = tuple(m for m in node.maps if m.kind != "color")
             self._style["material_color"] = value
         elif name == "fill_opacity":
             node.opacity = value

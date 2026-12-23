@@ -83,11 +83,16 @@ def pixels(path: Path, what: str) -> np.ndarray:
 
 @functools.lru_cache(maxsize=16)
 def _decoded(path: Path, _changed: int, _size: int, what: str) -> np.ndarray:
+    return decoded(path.read_bytes(), what)
+
+
+def decoded(data: bytes, what: str) -> np.ndarray:
+    """A picture file's bytes as `pixels` gives them."""
     # The toolchain's own ffmpeg, whose arithmetic these flags fix, so that every machine builds the same package.
-    asked = ["ffmpeg", "-v", "error", "-nostdin", "-i", f"file:{path}", "-frames:v", "1", "-sws_flags",
+    asked = ["ffmpeg", "-v", "error", "-i", "pipe:0", "-frames:v", "1", "-sws_flags",
              "accurate_rnd+full_chroma_int+full_chroma_inp+bitexact", "-pix_fmt", "rgba", "-c:v", "pam", "-f", "image2pipe", "-"]
     try:
-        run = subprocess.run(asked, capture_output=True, check=False)
+        run = subprocess.run(asked, input=data, capture_output=True, check=False)
     except FileNotFoundError:
         raise FileNotFoundError(f"{what}: a picture's file is read by ffmpeg, which is not on the path; tools/env puts it "
                                 "there") from None
@@ -95,7 +100,7 @@ def _decoded(path: Path, _changed: int, _size: int, what: str) -> np.ndarray:
     size = dict(line.split(b" ", 1) for line in head.splitlines() if b" " in line)
     if run.returncode or not end:
         why = run.stderr.decode(errors="replace").strip().splitlines()
-        raise ValueError(f"{what}: {str(path)!r} is not a picture ffmpeg reads" + (f": {why[-1]}" if why else ""))
+        raise ValueError(f"{what} is not a picture ffmpeg reads" + (f": {why[-1]}" if why else ""))
     return checked(np.frombuffer(rows, np.uint8).reshape(int(size[b"HEIGHT"]), int(size[b"WIDTH"]), 4), what)
 
 

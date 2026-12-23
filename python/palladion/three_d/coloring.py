@@ -17,6 +17,7 @@ from palladion.theme.colors import color as _color
 from palladion.theme.palettes import DEFAULT_PALETTE, palette_stops
 
 from . import placing
+from .images import ImagePaint, lay
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 stepping.register(globals())
@@ -142,7 +143,7 @@ def _value(color_by, what: str) -> str:
     _refuse(f'{what}(color_by={color_by!r}): write "height", "x" or "y"')
 
 
-def surface_color(node, what: str, *, color, default, color_by, palette, color_range) -> None:
+def surface_color(node, what: str, *, color, default, color_by, palette, color_range, closes=(False, False)) -> None:
     """Colours `node`. With nothing stated `default` colours it: a colour, or "height" by the default palette."""
     if color is not None and (color_by is not None or palette is not None or color_range is not None):
         _refuse(f"{what}(color=..., color_by=...): color= gives the surface one colour, and color_by=, palette= and "
@@ -152,6 +153,10 @@ def surface_color(node, what: str, *, color, default, color_by, palette, color_r
             color_by = "height"
         else:
             color = default
+    if isinstance(color, ImagePaint):
+        node.base_color = (1.0, 1.0, 1.0)
+        lay(node, what, color, "color", closes=closes)
+        return
     if color is not None:
         node.base_color = srgb_to_linear(_color(color))
         return
