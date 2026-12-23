@@ -74,13 +74,18 @@ bool validate_expressions(const schema::ScenePackage& package, ir::Diagnostics& 
 bool validate_expressions(const schema::ScenePackage& package, ir::Diagnostics& diagnostics,
                           const PackageResources& resources, std::vector<std::uint32_t>* deferred = nullptr,
                           std::optional<ReadGraph>* order = nullptr);
-/// The same, keeping in `through` the graph's facts through reads it computed
-/// (facts_through_reads; the evaluator's binding times, K1.e). Left empty when the
-/// package has no composition or fails before they are computed. With `order`, the read graph it
-/// made too (read_graph: a pure function of the package's composition), left empty likewise.
+/// What validation makes of a package's expressions on its way, for the evaluator, which needs the same: the graph,
+/// its tables not bound (bind_tables), and what its check found of each node (validate); the facts through reads
+/// (facts_through_reads: the binding times, K1.e); and the read graph (read_graph). Each a pure function of the
+/// package's composition. Empty where the package has none or fails before they are made.
+struct CheckedExpressions {
+  Graph graph;
+  std::vector<NodeFacts> facts, through;
+  std::optional<ReadGraph> order;
+};
+/// The same, keeping them in `made`.
 bool validate_expressions(const schema::ScenePackage& package, ir::Diagnostics& diagnostics,
-                          std::vector<NodeFacts>& through, const PackageResources* resources = nullptr,
-                          std::optional<ReadGraph>* order = nullptr);
+                          CheckedExpressions& made, const PackageResources* resources = nullptr);
 
 /// The narration clips (Composition.narrations, C1 K9): each names a blob in range whose role
 /// is "narration", and a Leaf interval under Timing.root whose min, preferred and max are its

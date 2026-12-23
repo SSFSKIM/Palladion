@@ -51,6 +51,27 @@ struct ValueSource {
   bool time = false;  // it reads time, itself or through a read (facts_through_reads): it varies (K1.e)
 };
 
+/// A node's base values by property: those it sets, and for any other the unset value, one table for every node (a node
+/// sets a few of them, and a package holds tens of thousands of nodes).
+class BaseValues {
+ public:
+  const ValueSource& operator[](std::size_t property) const {
+    const std::uint8_t at = at_[property];
+    return at ? set_[at - 1] : (*unset_)[property];
+  }
+  /// The value of `property`, to be written: its unset value when first asked for. Another property's reference does
+  /// not outlive this, unless room was reserved.
+  ValueSource& set(std::size_t property);
+  void reserve(std::size_t n) { set_.reserve(n); }
+
+ private:
+  using Unset = std::array<ValueSource, kPropertyCount>;
+  static const Unset& unset();
+  const Unset* unset_ = &unset();
+  std::array<std::uint8_t, kPropertyCount> at_{};  // its place in set_, plus one; 0 where it is unset
+  std::vector<ValueSource> set_;
+};
+
 /// What the evaluator computes once per clip, when first asked (captures.h): a
 /// clip's start and end values where they read another node, and its captures.
 /// Computing one never re-enters its flag: ClipGraph::check (captures.cpp) refuses
@@ -165,7 +186,7 @@ struct NodePrep {
   std::int32_t parent = -1;
   std::vector<std::uint32_t> children;  // in node order
   S::NodeKind kind = S::NodeKind::NONE;
-  std::array<ValueSource, kPropertyCount> base{};
+  BaseValues base;
   std::array<std::int32_t, kPropertyCount> track{};             // index into tracks, or -1
   S::Embedding embedding = S::Embedding::Screen;                // resolved
   S::RadiometricDomain domain = S::RadiometricDomain::Inherit;  // resolved, or Inherit
@@ -550,6 +571,7 @@ struct SceneEvaluator::Impl {
   FrameGrid grid{1, 1};
   std::int64_t duration = 0;
   Graph graph;
+  std::vector<NodeFacts> facts;  // of the graph's nodes (validate)
   std::vector<NodePrep> nodes;
   /// The nodes with an `ops_source` that can switch between the resource and its cut, ascending.
   std::vector<std::uint32_t> ops_on_resources;

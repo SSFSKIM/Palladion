@@ -39,15 +39,9 @@ bool any_of(std::uint64_t bits, std::span<const P> ids) {
 
 /// validate's binding times over the graph, a read a leaf: what has a Time leaf of its own.
 struct OwnTime {
-  std::vector<eval::NodeFacts> facts;
-  bool ok = false;
-  explicit OwnTime(const EvalImpl& e) {
-    std::string error;
-    facts = eval::validate(e.graph, error);
-    ok = error.empty();
-  }
+  const std::vector<eval::NodeFacts>& facts;
+  explicit OwnTime(const EvalImpl& e) : facts(e.facts) {}
   bool of(std::span<const std::uint32_t> outputs) const {
-    if (!ok) return true;
     for (std::uint32_t o : outputs)
       if (o >= facts.size() || facts[o].has_time) return true;
     return false;
