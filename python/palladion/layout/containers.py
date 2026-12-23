@@ -110,11 +110,13 @@ from palladion.mobject import manim_math as mm
 from palladion.mobject.copying import SHADOW
 from palladion.mobject.frame import add, authored, frame_of
 from palladion.mobject.handle import Mobject, _guard_edit, is_view
-from palladion.mobject.membership import held, last_held, members_now, owner_of, register_owner
+from palladion.mobject.membership import follow, held, last_held, members_now, owner_of, register_owner
 from palladion.mobject.owner import LayoutOwner, Owner
 from palladion.mobject.handle import settling
+from palladion.mobject.placement import OWN_READS_LIVE
 from palladion.mobject.plain_reads import Off
 from palladion.mobject.slots import from_slot, note_shift, shifted, to_slot
+from palladion.mobject.stepping import CALL, register as _hook
 from palladion.mobject.values import fold, is_expr
 from palladion.rate import linear
 
@@ -125,6 +127,9 @@ from . import members as _members
 from . import reach as _reach
 from . import relayout as _relayout
 from . import rooms as _rooms
+
+_IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
+_hook(globals())
 
 _CASE = guards.register(guards.Case(
     "UNFINISHED_LAYOUT_READ", lambda component: False,  # held by the SDK: the container raises it itself
@@ -232,21 +237,25 @@ class _ItemGroup(Owner):
 
 class _ItemRoom(_ItemGroup):
     """The group over an item that changes with a value and keeps a room that no value changes
-    (`rooms.py`). Its node is a small container as large as the room: two undrawn boxes, one on the
-    other, are in its flow, which meet at the item's baseline (the first baseline of a column is the
-    bottom of what is first in it), and the item's nodes are out of its flow, so the build measures the
-    room and draws the item over it. The build centres a container on its own origin, so the node is
-    moved by the middle of the room, which the item's nodes need not be about."""
+    (`rooms.py`). Its node is a small container that states the size of the room. A `Line` in its flow
+    ends at the item's baseline (the first baseline of a column is the bottom of what is first in it), and
+    the item's nodes are out of its flow, so the build measures the room and draws the item over it. The
+    build centres a container on its own origin, so the node is moved by the middle of the room, which the
+    item's nodes need not be about. Beside the item's nodes are the rooms of the numbers in it, which move
+    with them."""
 
     KEEPS_ROOM = True
 
     def __init__(self, obj: Mobject, container: _Container):
-        self.struts = [_rooms.Room(), _rooms.Room()]
-        self._room = self._middle = None
+        self.line, self.rooms = _rooms.Line(), []
+        self._room = self._middle = self._seen = None
         self._in_slot = True
         super().__init__(obj, container)
-        for s in self.struts:
-            s._parents[id(self)] = weakref.ref(self)
+        self.line._parents[id(self)] = weakref.ref(self)
+
+    def extras(self) -> list:
+        """What stands in its node beside the item."""
+        return [*self.rooms, self.line]
 
     @staticmethod
     def _made(obj):
@@ -279,7 +288,10 @@ class _ItemRoom(_ItemGroup):
         box = owner_of(self)
         if self.__dict__.get("_keeping") or self.__dict__.get("_played") or not self._submobjects or box is None:
             return
-        self._keeping = True
+        if self._seen is not None and _rooms.same(_rooms.state_of(self, self._seen[0]), self._seen[1]):
+            return  # nothing it is worked out from was edited since
+        self._keeping, self._seen = True, None
+        reads = OWN_READS_LIVE.set(False)  # the room stands still, whatever the placement that asks follows
         try:
             with settling(), Off():
                 _item_checks.refuse_unmeasured(box, self._submobjects[0])
@@ -288,26 +300,32 @@ class _ItemRoom(_ItemGroup):
                     (x0, y0, x1, y1), base = _rooms.room_of(self, box.node)
                 y0 = y0 if base is None else min(y0, base)
                 room = x0, y0, x1, y1, y0 if base is None else min(base, y1)
-                if room == self._room:
-                    return
-                off, w, h = self.off_slot(), x1 - x0, y1 - y0
-                self._room, self._middle = room, ((x0 + x1) / 2, (y0 + y1) / 2)
-                line = room[4] - self._middle[1]
-                self.struts[0].hold((-w / 2, line, w / 2, h / 2))
-                self.struts[1].hold((-w / 2, -h / 2, w / 2, line))
-                self.node.set_layout(width=w, height=h)
-                self._stand(off)
+                if room != self._room:
+                    off = self.off_slot()
+                    self._room, self._middle = room, ((x0 + x1) / 2, (y0 + y1) / 2)
+                    self.line.node.set_layout_item(height=y1 - room[4])
+                    self.node.set_layout(width=x1 - x0, height=y1 - y0)
+                    self._stand(off)
+            if (outside := _rooms.outside_of(self)) is not None:
+                self._seen = outside, _rooms.state_of(self, outside)
         finally:
+            OWN_READS_LIVE.reset(reads)
             del self._keeping
 
     def _placed_members(self) -> list:
-        return [*self._submobjects, *self.struts]
+        now = _rooms.numbers(self._submobjects[0]) if self._submobjects else []
+        if len(now) != len(self.rooms) or any(r.number is not n for r, n in zip(self.rooms, now, strict=True)):
+            kept = {id(r.number): r for r in self.rooms}
+            self.rooms, self._seen = [kept.get(id(n)) or _rooms.NumberRoom(n, self) for n in now], None
+            for r in self.rooms:
+                r._parents[id(self)] = weakref.ref(self)
+        return [*self._submobjects, *self.extras()]
 
     def _members_moving(self, entering: list, leaving: list):
+        entering, leaving = ([(h, o) for h, o in side if not isinstance(h, (_rooms.Line, _rooms.NumberRoom))]
+                             for side in (entering, leaving))
         undos = [super()._members_moving(entering, leaving)]
         for h, there in [*((h, False) for h, _ in entering), *((h, None) for h, _ in leaving)]:
-            if any(h is s for s in self.struts):
-                continue
             node, was = h.node, h.node.layout_item
             undos.append(lambda node=node, was=was: setattr(node, "layout_item", was))
             node.layout_item = None if there is None else {"in_flow": there}
@@ -329,8 +347,9 @@ class _ItemRoom(_ItemGroup):
 
     def _copied(self) -> None:
         super()._copied()
-        for s in self.struts:
-            s._parents[id(self)] = weakref.ref(self)
+        for h in self.extras():
+            h._parents[id(self)] = weakref.ref(self)
+        self._seen = None
         self._played = SHADOW[0] > 0
 
 
@@ -413,6 +432,8 @@ class _Container(LayoutOwner):
         leaves has its group released (V3's second rule: emptied, so the object's nodes are
         free) before the settlement, which then detaches the group's node. A refused change
         leaves the members, the groups and every link as they were."""
+        if not _IN_CALL or CALL.get() is None:  # in a baked call, `Mobject._set_members` says what cannot change there
+            _guard_edit(self, membership=True)
         before = list(self.__dict__.get("_item_groups", ()))
         held_now = self._submobjects
         keep: list = []
@@ -546,6 +567,10 @@ class _Container(LayoutOwner):
             for m in c._submobjects:  # a second number a group got
                 if isinstance(c._group_of(m), _ItemRoom):
                     _rooms.set_evenly(m)
+            for _, g in c.__dict__.get("_item_groups", ()):  # another number in it began to change, or no longer does
+                if isinstance(g, _ItemRoom) and any(h.node.parent is not g.node for h in g._placed_members()[1:]):
+                    changed = True
+                    follow(g)
             stack += [m for m in c._submobjects if isinstance(m, _Container)]
         return changed
 
