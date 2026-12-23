@@ -479,15 +479,20 @@ void drop_loop_memory() {
   g.presence.over();
 }
 
-Beside loop_beside() {
+bool loop_draws_pictures() {
   // One command asks for its video in several requests, with work of its own between them.
   constexpr auto kBetween = 5s;
   const LoopGpu& g = loop_state();
-  if (g.presence.videos()) return Beside::Now;
+  if (g.presence.videos()) return true;
   const auto last = g.last_video.load();
-  return last != std::chrono::steady_clock::duration{} && std::chrono::steady_clock::now().time_since_epoch() - last < kBetween
-             ? Beside::Soon
-             : Beside::No;
+  return last != std::chrono::steady_clock::duration{} && std::chrono::steady_clock::now().time_since_epoch() - last < kBetween;
 }
+
+namespace {
+std::atomic<bool> next_video{ipc::kVideosByLoop};  // whether it is expected to be the loop's
+}
+void loop_makes_videos(bool so) { next_video = so; }
+
+Beside loop_beside() { return loop_state().presence.videos() ? Beside::Now : next_video ? Beside::Soon : Beside::No; }
 
 }  // namespace palladion::daemon::jobs::detail

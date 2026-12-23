@@ -49,7 +49,7 @@
 //   - from the end of its job until it hangs up or has asked for nothing for `quiet`.
 // A master that runs hears of both (JobRequest::waiting) and makes room at its next cut. While pictures go
 // beside the device's job (Beside) none of this holds: a master then gives way to no edit, only to another patient
-// job. Just after such a job the next patient one still starts at once, a picture that waits alone going before it.
+// job. Such a master (Patient::BesidePictures) starts at once too, a picture that waits already going before it.
 #pragma once
 #include <chrono>
 #include <condition_variable>

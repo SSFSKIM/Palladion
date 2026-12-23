@@ -33,7 +33,7 @@ std::string seconds(SteadyClock::duration d) {
 
 constexpr auto kLooks = std::chrono::milliseconds(10);
 
-bool is_patient(const QueuedJob& job) { return job.job->patient == Patient::Yes; }
+bool is_patient(const QueuedJob& job) { return job.job->patient != Patient::No; }
 
 }  // namespace
 
@@ -324,7 +324,7 @@ std::deque<QueuedJob>::iterator JobQueue::next_locked(const Worker& worker, Stea
   const auto due = patient->since + turns_.bound;
   if (now >= due) return patient;
   if (other != queue_.end()) return other;
-  if (pictures_beside() != Beside::No) return patient;
+  if (patient->job->patient == Patient::BesidePictures && pictures_beside() != Beside::No) return patient;
   const auto held = edits_until_locked();
   if (now >= held) return patient;
   again = std::min(held, due);

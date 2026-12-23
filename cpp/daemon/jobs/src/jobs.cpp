@@ -562,12 +562,12 @@ JobReply beside_the_video(const JobRequest& q, JobReply (*job)(const JobRequest&
 }
 
 // A picture that somebody waits for, with who draws it: the present renderer, but the loop while it makes a video
-// (loop_beside), and always in a daemon of its own. What the loop does not draw beside a video the present renderer
+// (loop_draws_pictures), and always in a daemon of its own. What the loop does not draw beside a video the present renderer
 // does: the job begins again, and writes over what it had written.
 template <JobReply (*Job)(const JobRequest&, Painter)>
 JobReply painted(const JobRequest& q) {
   if (loop_alone()) return Job(q, Painter::Loop);
-  if (loop_beside() != Beside::No) try {
+  if (loop_draws_pictures()) try {
       return Job(q, Painter::Loop);
     } catch (const LoopRefusal& e) {
       std::fprintf(stderr, "palladiond: the present renderer draws beside the frame loop's video: %s\n", e.what());

@@ -78,7 +78,7 @@ struct LoopGpu {
   std::unique_ptr<gpu::Device> device;
   std::string kept_in;  // where the device's pipelines wait for the next daemon; empty: nowhere
   Presence presence;  // each request is in for its whole life
-  std::atomic<std::chrono::steady_clock::duration> last_video{};  // when it had made one (loop_beside)
+  std::atomic<std::chrono::steady_clock::duration> last_video{};  // when it had made one (loop_draws_pictures)
   std::atomic<const char*> held{nullptr};  // the job that the load guard may hold back, which the log then names
 
   std::mutex m;  // what is below: each of it is stable once made, but for a thread that is alone

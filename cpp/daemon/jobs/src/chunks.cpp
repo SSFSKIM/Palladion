@@ -90,6 +90,7 @@ Drawn path_of(const ChunkAsk& a, const flatbuffers::String* asked, bool cache_wr
     out.may_refuse = by.empty() && !loop_alone && (overlay.empty() || overlay == ipc::kTodaysOverlay);
     try {
       out.path = loop_chunks(a);
+      loop_makes_videos(true);
       return out;
     } catch (const LoopRefusal& e) {
       if (!out.may_refuse) throw;
@@ -98,6 +99,7 @@ Drawn path_of(const ChunkAsk& a, const flatbuffers::String* asked, bool cache_wr
     }
   }
   out.by = kPresent, out.may_refuse = false;
+  loop_makes_videos(false);
   require_drawable(a, false);
   try {
     out.path = present_chunks(a);
@@ -390,8 +392,8 @@ namespace detail {
 
 void register_chunk_jobs(JobRegistry& registry) {
   // An author who edits while a master is made goes first.
-  registry.add_flatbuffer<W::ChunkPlanRequest>("chunk_plan", Replay::Yes, chunk_plan_job, Calls::No, Patient::Yes);
-  registry.add_flatbuffer<W::ChunkEncodeRequest>("chunk_encode", Replay::Yes, chunk_encode_job, Calls::No, Patient::Yes);
+  registry.add_flatbuffer<W::ChunkPlanRequest>("chunk_plan", Replay::Yes, chunk_plan_job, Calls::No, Patient::BesidePictures);
+  registry.add_flatbuffer<W::ChunkEncodeRequest>("chunk_encode", Replay::Yes, chunk_encode_job, Calls::No, Patient::BesidePictures);
 }
 
 }  // namespace detail

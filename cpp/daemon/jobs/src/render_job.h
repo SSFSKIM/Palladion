@@ -64,9 +64,13 @@ bool drop_present_renderers();
 /// The other way round (loop_request.cpp): before the present renderer draws. Waits for a picture that the loop draws; while
 /// it makes a video it keeps all.
 void drop_loop_memory();
-/// Now while the loop makes a video, and Soon for a moment after. Then it draws the pictures too, ahead of the video's
-/// frames: the present renderer would have them wait for a part of the video, or empty the loop's memory. From any thread.
+/// Whether the loop draws the pictures: while it makes a video, and for a moment after. The present renderer would have
+/// them wait for a part of the video, or empty the loop's memory. From any thread, as the next two.
+bool loop_draws_pictures();
+/// The queue's answer for the videos' jobs: Now while the loop makes one, ahead of whose frames it draws pictures, and Soon
+/// where the next one is expected to be the loop's.
 Beside loop_beside();
+void loop_makes_videos(bool);  // who made the last one, or began to: the expectation. At first what the platform's default is.
 std::uint32_t backend_errors(Gpu& g);
 /// Whether the backend reported an error since `before`; then every renderer is dropped (jobs.cpp says why).
 bool drop_renderers_on_backend_errors(Gpu& g, std::uint32_t before);

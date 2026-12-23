@@ -131,15 +131,15 @@ enum class Lane : std::uint8_t {
 // Whether pictures go beside the device's job.
 enum class Beside : std::uint8_t {
   No,
-  Soon,  // no; but the last job that let them has just ended, and the next is about to be asked for
+  Soon,  // no; but the next Patient::BesidePictures job is one that lets them
   Now,
 };
 
 // Whether a job gives way to the jobs that do not. For the parts of a long piece of work nobody watches,
 // a master's: an author who edits meanwhile sees a picture without waiting for the master. A patient job
 // starts when no other waits in its lane and no client is in the middle of an edit, or when it has waited
-// for 10 s (Turns, job_queue.h). Where pictures go beside a master (Beside), no edit holds the next one up.
-enum class Patient : bool { No, Yes };
+// for 10 s (Turns, job_queue.h). BesidePictures: the same, but where pictures go beside it (Beside) no edit holds it up.
+enum class Patient : std::uint8_t { No, Yes, BesidePictures };
 
 // One read query of a call: its index within the call and what it reads, (read, state):
 // `read` in the job's own encoding, `state` a tag of the job's closed set. The daemon
