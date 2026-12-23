@@ -94,7 +94,7 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
     scene::Draw3 d;
     const float c = std::cos(turn) * size, q = std::sin(turn) * size;
     d.mesh = mesh;
-    d.model = {{c, q, 0, 0, -q * .8f, c * .8f, .6f * size, 0, q * .6f, -c * .6f, .8f * size, 0, x, y, z, 1}};
+    d.model = {scene::Mat4{c, q, 0, 0, -q * .8f, c * .8f, .6f * size, 0, q * .6f, -c * .6f, .8f * size, 0, x, y, z, 1}};
     d.domain = schema::RadiometricDomain::DisplayReferred;
     d.material = {colour, 0, .45f, {}};
     d.translucent = glass;
