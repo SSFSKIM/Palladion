@@ -156,6 +156,7 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
   source::Parts parts;
   parts.under = !arm.ends_with("views2-");
   parts.two_views = !parts.under || arm.ends_with("views2");
+  parts.lit = arm.ends_with("lit");
   if (arm == "regions") parts.reads = regions::ViewReads::ActiveTiles;
   // The controls restore the arithmetic of the composite or the output, which a form holds in one kernel of its own.
   if (mode == "default-contraction" || mode == "both") {
@@ -173,7 +174,7 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
     settings.output_width = format.width;
     settings.output_height = format.height;
     settings.shutter_steps = steps;
-    require(settings.samples_3d == 4 && settings.view_transform == "AgX film" && settings.output_transform == "sRGB",
+    require(settings.samples_3d == 4 && settings.view_transform.empty() && settings.output_transform == "sRGB",
             "expected 4x AgX to sRGB");
     if (mode == "passes") source::rate::time_nodes(preset);
   }, parts);
@@ -263,6 +264,7 @@ int main(int argc, char** argv) try {
   // stay on the device, as an encoder there takes them, with no encoder running.
   // views2, surface-views2: a moving shutter from two views and a lookup in place of one view for every step. With a -:
   // what both views hide is not looked for.
+  // lit, surface-lit: each view shaded from its surfaces, with no shadow.
   const std::string_view arm = argc >= 10 ? argv[9] : "";
   const bool set = argc == 14;
   const U pool = set ? number(argv[10]) : 3, window = set ? number(argv[11]) : 3, queueMs = set ? number(argv[12]) : 4,
@@ -274,7 +276,7 @@ int main(int argc, char** argv) try {
   const bool lengthy = mode == "long";
   require(argc == 9 ? trace || mode == "lavapipe" || mode == "hardware" || control
             : lengthy ? (arm == "plain" || arm == "kept") && count >= 4 * source::rate::kLongEnds
-                      : (timed || mode == "verify" || mode == "lavapipe") && (arm == "plain" || arm == "regions" || arm == "stored" || arm == "views2" || arm == "views2-" ||
+                      : (timed || mode == "verify" || mode == "lavapipe") && (arm == "plain" || arm == "regions" || arm == "stored" || arm == "views2" || arm == "views2-" || arm == "lit" ||
                                                                                           (timed && arm.starts_with("surface"))),
           "unknown executor or rate arm");
   require(media::validate(format).empty() && count >= 3 && steps, "invalid movie settings");

@@ -80,6 +80,8 @@ from palladion.mobject.membership import _is_root, _top
 from palladion.theme.constants import OUT
 from palladion.timeline.animation import Change
 
+from palladion.paint import node as _gradients
+
 from .family import End, align, tree
 
 _PAINT = ("fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width")
@@ -267,6 +269,15 @@ class Morphing(ManimAnimation):
                 node.cap = worn.cap  # frame on, since the picture keeps them when the morph has ended
                 if node.join != worn.join:
                     node.join, node.miter_limit = worn.join, worn.miter_limit
+            blends = {m.blend for m in (_drawn_node(s), _drawn_node(t)) if m is not None}
+            if len(blends) > 1:
+                raise NotImplementedError(f"{what} at {self.site[0]}:{self.site[1]}: its shapes have different blend modes, "
+                                          "and one shape that turns into another has one all through: give both the same, or "
+                                          "fade from one to the other")
+            node.blend = blends.pop() if blends else node.blend
+            for part in _gradients.PARTS:
+                _gradients.join(node, node.source, node.target, part, f"{what} at {self.site[0]}:{self.site[1]}",
+                                self._made_seq)
             if grouped:  # its member's band, among the pairs
                 node.z_index = _band(self._subject(s, t))
             pairs.append(_Pair(s, t, node.source, node.target, node))
@@ -500,12 +511,17 @@ class Morphing(ManimAnimation):
                            rate=lambda p, i=i: X.lift(self._progress(p, i, n)))
 
     def changes(self) -> list[Change]:
-        """Each pair's opacity, where it is not 1: `_opacity`'s factor at the pair's progress."""
+        """Each pair's opacity, where it is not 1: `_opacity`'s factor at the pair's progress; and what its gradients
+        hold, from the source's to the target's."""
         pairs = self._ready()
         n = len(pairs)
         out = []
         self._read = {}
         for i, pr in enumerate(pairs):
+            for part in _gradients.PARTS:
+                for node, prop, a, b in _gradients.joined(pr.node, pr.source_node, pr.target_node, part):
+                    out.append(Change(node, prop, lambda p, cur, i=i, a=a, b=b: tuple(
+                        x + (y - x) * self._progress(p, i, n) for x, y in zip(a, b, strict=True))))
             factor = self._opacity_plan(pr, self._read)[0]
             if factor is None:
                 continue

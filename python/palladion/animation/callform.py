@@ -259,6 +259,7 @@ class Call:
             v = r._paint[name]
             return v * (1 / STROKE_WIDTH_UNIT) if name == "stroke_width" else v
         self._refuse_paint_kinds(h, name, "reads")
+        self._refuse_gradient(h, name, "reads")
         if not h._paints():
             return self.style_of(h)[name]
         comps = self.read(h.node, name)
@@ -271,6 +272,7 @@ class Call:
         from palladion.mobject.style import STROKE_WIDTH_UNIT
 
         self._refuse_paint_kinds(h, name, "sets")
+        self._refuse_gradient(h, name, "sets", value)
         r = self.view(h)
         if h._paints():
             if any(n is not h.node for n in h._paint_nodes()):
@@ -293,6 +295,16 @@ class Call:
         if _keeps_own_paint(h):
             self.refuse(UpdaterRefused(f"{self.who()} {verb} the {name} of {h!r}, a typeset whose glyphs are not "
                                        "declared, whose own paint the bake does not record yet."))
+
+    def _refuse_gradient(self, h, name: str, verb: str, value=None) -> None:
+        from palladion.paint.gradients import Gradient
+        from palladion.paint.node import paint_of, part_of
+
+        if name.endswith("color") and h._paints() and (
+                isinstance(value, Gradient) or paint_of(h.node, part_of(name)) is not None):
+            self.refuse(UpdaterRefused(f"{self.who()} {verb} the {name} of {h!r}, which is a gradient. A gradient's own "
+                                       "numbers may follow a value: give the shape one once, as "
+                                       "`P.LinearGradient(interpolate_color(a, b, tracker.value), c)`."))
 
     def style_of(self, h) -> dict:
         """The handle's own undrawn style in this call: a copy of its record as earlier calls left it

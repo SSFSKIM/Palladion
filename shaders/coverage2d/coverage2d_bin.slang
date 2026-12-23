@@ -79,6 +79,12 @@ void binDraws(uint3 tid : SV_DispatchThreadID) {
     gWork[regOff(R_DENSE)] = gCtr[K_HARD] = 0u;
     gWork[regOff(R_DENSE)+1u] = gWork[regOff(R_DENSE)+2u] = 1u;
     gCtr[K_HARD+1u] = gCtr[K_HARD+2u] = 1u;
+    if (regCap(R_ARGS) != 0u) {  // of coverDraws, 64 groups a row, and of layTiles
+      const uint args = regOff(R_ARGS);
+      gWork[args] = 64u;
+      gWork[args+1u] = gWork[args+3u] = 0u;
+      gWork[args+2u] = gWork[args+4u] = gWork[args+5u] = 1u;
+    }
   }
   if (d < regCap(R_PT)) {
     gWork[at(R_PT,G2_PT_WORDS,d,0u)] = 0u;
@@ -377,6 +383,18 @@ float2 eval_curve(Curve c, uint npts, float t) {
                 ((a * c.q[0].y + b * c.q[1].y) + cc * c.q[2].y) + d * c.q[3].y);
 }
 
+// The end of chord i of k: off the curve by what gives curve and chords the same area (cpu_flat.cpp).
+float2 chord_end(Curve c, uint npts, uint i, uint k) {
+  const float t = divide(float(i),float(k)), n = float(k);
+  const float2 p = eval_curve(c,npts,t);
+  const float o = divide(1.0f,k < 4u ? (4.0f*n)*n : (6.0f*n)*(n-1.0f));
+  const float2 a = (c.q[0]-2.0f*c.q[1])+c.q[2];
+  if (npts == 3u) return p-o*a;
+  const float2 b = (c.q[1]-2.0f*c.q[2])+c.q[3];
+  const float w = 3.0f*o, s = 1.0f-t;
+  return p-w*(s*a+t*b);
+}
+
 bool outside_view(Curve q, uint npts) {
   float vx0 = -1.0, vy0 = -1.0, vx1 = float(cU(C_WA) + 1u), vy1 = float(cU(C_HA) + 1u);
   bool l = true, r = true, t = true, b = true;
@@ -461,7 +479,7 @@ void binCurves(uint3 tid : SV_DispatchThreadID) {
 float2 end_of(Curve cp, Curve q, uint np, uint j, uint chords, bool rev) {
   if (j == 0u) return cp.q[0];
   if (j == chords) return cp.q[np-1];
-  return eval_curve(q,np,divide(float(rev ? chords-j : j),float(chords)));
+  return chord_end(q,np,rev ? chords-j : j,chords);
 }
 void run_chord(uint i, uint mode) {
   const uint c = at(R_CHORD,G2_CHORD_WORDS,i,0u);
@@ -527,7 +545,7 @@ void binRows(uint3 tid : SV_DispatchThreadID) {
     ptb = gWork[xb + 5u] + uint(r * bw);
     const uint flags = gDraws[d * G2_DRAW_WORDS + 10u];
     rule = flags & 1u;
-    if ((flags & G2_GRADIENT) != 0u) solid = 0x10001u;  // no tile of it has one value
+    if ((flags & (G2_GRADIENT|G2_GROUPED)) != 0u) solid = 0x10001u;  // no tile of it has one value, or folding says
   }
   if (!live) return;
   largest(3,B_WIDTH,uint(bw));

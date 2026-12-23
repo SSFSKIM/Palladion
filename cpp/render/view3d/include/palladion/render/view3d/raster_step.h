@@ -36,7 +36,11 @@ struct Target {
   std::uint32_t width, height;  // of the textures; what is past the view's own corner in them is not drawn
   std::uint32_t margin;         // px that the view has on each side beyond the frame, whose place in it stays as it is
 };
+/// Of a node of this size that shows the frame's view: the frame itself, or one like surfaces.h's kWideSurfaces.
+Target target_of(const FrameData&, std::uint32_t width, std::uint32_t height);
 void upload(const void* frame, std::uint32_t step, const Target&, std::span<std::byte> uniforms, std::span<std::byte> records);
+/// Its light at `light`, where a view is lit as at another step than its own.
+void light_at(const void* frame, std::uint32_t light, std::span<std::byte> uniforms);
 void record(graph::RecordContext&, gpu::Pipeline* pipeline, std::uint32_t step, const Target&);
 /// The same once more in some of its tiles, over what is there: what a pixel shows without its nearest draw. Its pass's
 /// uses are the first one's, the colour ReadWrite, and these two. `nearest`: the texture of the draws' codes; `tiles`: a

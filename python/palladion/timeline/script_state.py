@@ -1613,6 +1613,14 @@ class ScriptState:
             self.mark_unknown(d.subject, leaf.item, f"could not be followed at the script's line "
                                                     f"({type(e).__name__}: {e})")
 
+    def inner(self, h, node):
+        """The shadow of `node`, one of the gradient of `h`'s."""
+        from palladion.paint.node import alike, nodes_of
+
+        shadow = self.touch(h).node
+        alike(shadow, h.node)
+        return dict(zip(map(id, nodes_of(h.node)), nodes_of(shadow), strict=True))[id(node)]
+
     def settle_field(self, item, h, prop, result, style, reason):
         """Publish known components and replace this channel's unknown set."""
         from palladion.layout.measure import keep_laid_out
@@ -1621,6 +1629,16 @@ class ScriptState:
 
         shadow = self.touch(h)
         missing = {i for i, v in enumerate(result) if v is None}
+        if isinstance(prop, tuple):  # a node of its gradient's
+            from palladion.paint.node import part_with
+
+            prop_node, prop = prop
+            node = self.inner(h, prop_node)
+            if not missing:
+                setattr(node, prop, result if len(result) > 1 else result[0])
+                return
+            prop, result = f"{part_with(h.node, prop_node)}_color", (None,) * 3
+            missing = {0, 1, 2}
         if style and not missing:
             from palladion.mobject.style import undrawn_field
             from palladion.theme.colors import _computed
@@ -1819,9 +1837,7 @@ class ScriptState:
                     copy_memo[id(h)] = there
                 return view if there is None else there
         from palladion.core.nodes import AVOIDS
-        from palladion.mobject.copying import _handles
         from palladion.mobject.handle import MEMBERSHIP
-        from palladion.mobject.membership import reachable
 
         # What a read of `h` answers changes only with a play (its marks and shadows), a
         # change of some family's members or an avoidance stated: kept per handle until then
@@ -1837,6 +1853,9 @@ class ScriptState:
                 return h
             if kept[2] == "shadow":
                 return self.memo[id(h)]
+        from palladion.mobject.copying import _handles
+        from palladion.mobject.membership import reachable
+
         try:
             # A source that wears its target answers from it; its own members say nothing of it.
             family = _handles(h) if copy_memo is not None else [h] if id(h) in self.worn else reachable([h])
@@ -2093,10 +2112,12 @@ def _placed_why(h, x) -> str:
 def _carries_updater(h):
     """The updater in force on `h` attached on the handle, once a play has run with `h` on
     the scene (its base taken by a play), else None."""
+    log = h.__dict__.get("_updaters")
+    if not log:
+        return None
     from palladion.mobject.handle import is_taken
 
-    log = h.__dict__.get("_updaters")
-    if not log or not is_taken(h):
+    if not is_taken(h):
         return None
     on: dict[int, object] = {}
     for event, _own in log:

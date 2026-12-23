@@ -29,7 +29,9 @@ when a pose declared there gives the width. Declaring the letters is not refused
 hand-over writes such a text on the lines the build gives it (`palladion.layout.lettered`),
 so its letters are written, morphed and animated where those lines put them.
 
-**Its face.** `font` names a linked family ("Noto Serif", "Palladion Text"); left empty,
+**Its face.** `font` names a linked family ("Noto Serif", "Noto Sans", "Noto Sans Mono",
+"Palladion Text"; "serif", "sans-serif" and "monospace" mean the first three, and another
+name is refused at its line with the list of those there are); left empty,
 the text takes the current theme's `font` when it is built (`palladion.theme.default`),
 Noto Serif unless a project set another: the face Manim's own default resolves to where
 the owner's videos were rendered. The family is written into the node, so a text's face
@@ -58,7 +60,7 @@ from palladion.mobject.handle import settling
 from palladion.mobject.style import apply_style
 from palladion.theme.colors import WHITE
 from palladion.theme.default import current_theme
-from palladion.theme.text import ITALIC, NORMAL, OBLIQUE, SLANTS, WEIGHTS, drawn_weight, weights_of
+from palladion.theme.text import ITALIC, ITALICS, NORMAL, OBLIQUE, SLANTS, WEIGHTS, drawn_weight, family_of, weights_of
 
 EM_PER_FONT_SIZE = 1 / 72
 # Manim's default `line_spacing`, which the typesetting library sets lines at, and the size Manim counts it
@@ -68,7 +70,7 @@ _STYLE = frozenset(("fill_color", "fill_opacity", "stroke_color", "stroke_width"
 
 
 class FontWeightWarning(UserWarning):
-    """A text asks for a weight its face does not have, and is drawn in the nearest one."""
+    """A text asks for a weight or a slant its face does not have, and is drawn in the nearest one."""
 
 
 def text_style(font_size: float, font: str = "", weight: str = NORMAL, slant: str = NORMAL) -> TextStyle:
@@ -86,6 +88,8 @@ def text_style(font_size: float, font: str = "", weight: str = NORMAL, slant: st
         warnings.warn_explicit(FontWeightWarning(
             f"{weight} is drawn as {drawn}: {family} is there in {' and '.join(weights_of(family))} only"),
             FontWeightWarning, *call_site())
+    if slant != NORMAL and family_of(family) not in ITALICS:
+        warnings.warn_explicit(FontWeightWarning(f"{slant} is drawn upright: {family} has no italic"), FontWeightWarning, *call_site())
     # the typesetting library takes weights up to 900
     return TextStyle(font_family=family, font_size=font_size * EM_PER_FONT_SIZE, weight=min(WEIGHTS[weight], 900),
                      italic=slant in (ITALIC, OBLIQUE))

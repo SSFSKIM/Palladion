@@ -333,15 +333,6 @@ def add_escape_case(code: str, applies: Callable[[Expr], bool], reads: str, reac
     _ESCAPES[code] = (applies, str(reads), str(reactive))
 
 
-def nodes(roots) -> list[Expr]:
-    """Every distinct node the expressions `roots` are made of, in no order: the quick walk."""
-    seen, layer = {}, {id(e): e for e in roots}
-    while layer:
-        seen.update(layer)
-        layer = {id(a): a for e in layer.values() for a in e.args if id(a) not in seen}
-    return list(seen.values())
-
-
 def leaves(*roots: Expr):
     """The leaves `roots` read (nodes without arguments: time, params, reads,
     loop variables, constants), each distinct leaf once, in order of first
@@ -395,6 +386,7 @@ def _operator(op: int, a, b):
 _NODES.setup(Expr, Op, Type, _lift, _operator)
 const, lift, _f64, _bool = _NODES.const, _NODES.lift, _NODES.f64, _NODES.boolean
 _unary, _binary, _compare = _NODES.unary, _NODES.binary, _NODES.compare
+pairwise, folded, reads_in, packed = _NODES.pairwise, _NODES.folded, _NODES.reads_in, _NODES.packed  # whole lists (`_nodes`)
 
 
 def holds(e, *ops) -> bool:

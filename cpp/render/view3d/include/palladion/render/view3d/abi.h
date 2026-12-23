@@ -10,9 +10,29 @@ struct Raster {
   std::uint32_t draw, double_sided;
   std::uint64_t glyphs, curves, words;
   std::uint64_t heads, counter, nodes;
+  std::uint64_t shaded;
+  std::uint32_t first_id, pad;
   std::uint64_t opaque_depth, opaque_draw;
 };
-static_assert(sizeof(Raster) == 104);
+static_assert(sizeof(Raster) == 120);
+
+// shade.slang: what a view's kernels shade from. `meshes`, by Chunk::mesh, are the frame's resident ones by place and
+// then its surfaces given as a formula, in the order of the view's list.
+struct Chunk {
+  std::uint32_t draw, mesh, vertices, indices;  // the last two in words from the mesh's address
+};
+static_assert(sizeof(Chunk) == 16);
+struct Shaded {
+  std::uint64_t step, draws, chunks, bits;  // then the meshes' addresses
+};
+static_assert(sizeof(Shaded) == 32);
+inline constexpr std::uint32_t kAddresses = 14;  // addresses.slang's, a dispatch
+struct Addresses {
+  std::uint64_t to;
+  std::uint32_t first, count;
+  std::uint64_t at[kAddresses];
+};
+static_assert(sizeof(Addresses) == 128);
 
 // resolve.slang: entities is zero without an ID output. report points to the edge
 // pool header (16 bytes, capacity in words), then max layers and truncated walk.
@@ -27,7 +47,7 @@ inline constexpr std::uint32_t kPixelsSide = 8;
 struct Resolve {
   std::uint64_t step, draws, heads, nodes, entities, report, store;
   std::uint32_t first_row, width;
-  std::uint64_t opaque_color, opaque_draw, opaque_depth;
+  std::uint64_t opaque_color /* where the kernel shades: Shaded's address */, opaque_draw, opaque_depth;
   std::uint64_t ow, s, edge, entity, depth;
 };
 static_assert(sizeof(Resolve) == 128);

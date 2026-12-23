@@ -1,23 +1,23 @@
-// The order 2D content is painted in at an instant (package.fbs ZIndex, PaintRank, Order and Node.order_by): siblings
-// by ZIndex, then PaintRank, then node order, a node before its children, and a node whose Order picks an entry beside
-// the node that entry names instead of among its own siblings. One walk for all that need it: the snapshot
-// (frame_snapshot.cpp), the frame description's reference order (cpp/scene writer.cpp, whose own walk of what varies is
-// checked against it) and the lint's.
+// The order 2D content is painted in at an instant (package.fbs ZIndex, PaintRank, Part, Order and Node.order_by):
+// siblings by paint_key, then node order, a node before its children, and a node whose Order picks an entry beside the
+// node that entry names instead of among its own siblings. One walk for all that need it: the snapshot
+// (frame_snapshot.cpp), the frame description's reference order and a SoftPicture's content (cpp/scene writer.cpp, whose
+// own walk of what varies is checked against the first) and the lint's.
 //
-// Where a layer comes to be drawn as one picture (C2's groups, schema 42), the picture of the layer the named node is in
-// is the run of what this walk emits between that layer's node and the last of its subtree: what stands beside a node
-// inside it is in the run by its place here. Its own layers' fades are then its own to carry (EvaluatedNode::opacity
-// is), and a clip, a mask or a blur of theirs can't be: that refusal belongs beside this file's others, in
-// validate.cpp's check_orders.
+// A node that shows as one is the run of what this walk emits between it and the last of its subtree, and of what stands
+// beside a node inside it: so a node placed there is in that node's picture (cpp/eval/src/groups.h), and out of those of
+// the layers it leaves, whose fades it takes with it.
 #pragma once
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <tuple>
 #include <utility>
 #include <vector>
 
+#include "palladion/eval/reads.h"
 #include "palladion/eval/scene.h"
 #include "palladion/ir/schema.h"
 
@@ -47,6 +47,11 @@ struct Ordered {
 /// The nodes of a validated composition that name others to be ordered by, ascending; empty for one that has none.
 std::vector<Ordered> ordered_nodes(const schema::Composition& composition);
 
+/// The nodes that `source`'s place may hold at some instant: it, `below` it (each node's children), and whatever may
+/// stand beside one of them, with its own. Each once, a node before what it holds.
+std::vector<std::uint32_t> may_hold(std::uint32_t source, std::span<const std::vector<std::uint32_t>> below,
+                                    std::span<const Ordered> ordered);
+
 /// Who stands beside whom at an instant. `at(i)` is node i's EvaluatedNode then.
 class Beside {
  public:
@@ -64,7 +69,7 @@ class Beside {
       if (const Ordered::Entry* e = o.at(n[schema::PropertyId::Order][0])) {
         const auto [z, rank] = key(n);
         places_.push_back({e->node, e->behind, z, rank, o.node});
-        away_.push_back(o.node);
+        away_.push_back({o.node, e->node});
       }
     }
     std::sort(places_.begin(), places_.end(), [](const Place& a, const Place& b) {
@@ -72,15 +77,21 @@ class Beside {
     });
   }
 
-  /// Where a node stands among those side by side with it; a value that is not a number is 0.
-  static std::pair<double, double> key(const EvaluatedNode& n) {
-    const auto z = [](double v) { return std::isnan(v) ? 0.0 : v; };
-    return {z(n[schema::PropertyId::ZIndex][0]), z(n[schema::PropertyId::PaintRank][0])};
+  /// Where a node stands among those side by side with it. What may be ordered is Content (validate.cpp check_orders).
+  static std::pair<double, double> key(const EvaluatedNode& n, schema::Part part = schema::Part::Content) {
+    return paint_key(part, n[schema::PropertyId::ZIndex][0], n[schema::PropertyId::PaintRank][0]);
   }
 
   bool empty() const { return places_.empty(); }
   /// Whether the node is not at its own place.
-  bool away(std::uint32_t node) const { return std::binary_search(away_.begin(), away_.end(), node); }
+  bool away(std::uint32_t node) const { return host(node).has_value(); }
+  /// The node it stands beside, or none at its own place.
+  std::optional<std::uint32_t> host(std::uint32_t node) const {
+    const auto x = std::partition_point(away_.begin(), away_.end(), [&](const auto& a) { return a.first < node; });
+    return x != away_.end() && x->first == node ? std::optional(x->second) : std::nullopt;
+  }
+  /// Those not at their own places, each with the node it stands beside.
+  std::span<const std::pair<std::uint32_t, std::uint32_t>> all() const { return away_; }
   /// Those on one side of `host`, in the order they are painted in.
   std::span<const Place> of(std::uint32_t host, bool behind) const {
     const auto side = [&](const Place& p) { return std::pair(p.host, p.behind); };
@@ -93,25 +104,41 @@ class Beside {
 
  private:
   std::vector<Place> places_;
-  std::vector<std::uint32_t> away_;  // ascending, as `ordered` is
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> away_;  // by node, as `ordered` is
 };
 
-/// Calls `emit` on the nodes under `siblings` that are visible, in paint order. `at(i)` is node i's EvaluatedNode,
-/// `children(i)` its children in node order. A hidden node's subtree is hidden with it, and what stands beside the
-/// node is not: its own visibility says whether it shows (scene.cpp's paint step).
-template <class NodeAt, class Children, class Emit>
+/// The nodes whose LayerOpacity fades node i, itself first and each once: those that hold its place, and those above i or
+/// above one of these, whose fades a node takes along where it stands (cpp/eval/src/groups.h). `parent(n)` is -1 for a
+/// root; `host(n)`, the node n stands beside, or none.
+template <class Parent, class Host>
+std::vector<std::uint32_t> layers_over(std::uint32_t i, const Parent& parent, const Host& host) {
+  std::vector<std::uint32_t> out;
+  for (std::int32_t at = std::int32_t(i); at >= 0;) {
+    for (std::int32_t a = at; a >= 0 && std::find(out.begin(), out.end(), std::uint32_t(a)) == out.end(); a = parent(std::uint32_t(a)))
+      out.push_back(std::uint32_t(a));
+    while (const std::optional<std::uint32_t> by = host(std::uint32_t(at))) at = std::int32_t(*by);
+    at = parent(std::uint32_t(at));
+  }
+  return out;
+}
+
+/// Calls `emit` on the nodes under `siblings` that `shows` holds of, in paint order. `at(i)` is node i's EvaluatedNode,
+/// `children(i)` its children in node order, `part(i)` what it is to its parent. No Source is painted. A hidden node's
+/// subtree is hidden with it, and what stands beside the node is not: its own visibility says whether it shows
+/// (scene.cpp's paint step).
+template <class NodeAt, class Children, class PartOf, class Shows, class Emit>
 void paint_in_order(std::span<const std::uint32_t> siblings, const Beside& beside, const NodeAt& at,
-                    const Children& children, Emit&& emit) {
+                    const Children& children, const PartOf& part, const Shows& shows, Emit&& emit) {
   std::vector<std::uint32_t> order(siblings.begin(), siblings.end());
-  if (!beside.empty()) std::erase_if(order, [&](std::uint32_t i) { return beside.away(i); });
-  std::stable_sort(order.begin(), order.end(),
-                   [&](std::uint32_t a, std::uint32_t b) { return Beside::key(at(a)) < Beside::key(at(b)); });
+  std::erase_if(order, [&](std::uint32_t i) { return part(i) == schema::Part::Source || beside.away(i); });
+  const auto key = [&](std::uint32_t i) { return Beside::key(at(i), part(i)); };
+  std::stable_sort(order.begin(), order.end(), [&](std::uint32_t a, std::uint32_t b) { return key(a) < key(b); });
   const auto whole = [&](auto&& self, std::uint32_t i) -> void {
     if (!beside.empty())
       for (const Beside::Place& p : beside.of(i, true)) self(self, p.node);
-    if (at(i).visible) {
+    if (shows(i)) {
       emit(i);
-      paint_in_order(children(i), beside, at, children, emit);
+      paint_in_order(children(i), beside, at, children, part, shows, emit);
     }
     if (!beside.empty())
       for (const Beside::Place& p : beside.of(i, false)) self(self, p.node);

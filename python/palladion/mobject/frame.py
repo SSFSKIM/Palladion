@@ -27,14 +27,16 @@ import numpy as np
 from palladion import expr as X
 from palladion.core.properties import UNSET
 from palladion.ir import schema_fb as fb
+from palladion.ir.schema_fb import ExprOp
 
-from .values import Lin, fold, is_expr, lin_reduce, split_constant
+from .values import Lin, fold, is_expr, lin_reduce, objects, split_constant
 
 _TOL = 1e-12
 _EYE = np.eye(3)
 _NONE3 = (None, None, None)
 _FLOATS = [float] * 4
 _UNTURNED = (0.0, 0.0, 0.0, 1.0)
+_MIRRORED = np.array([[1.0, -1.0, 1.0], [-1.0, 1.0, 1.0], [1.0, 1.0, 1.0]])  # a turn in the picture seen in a mirror
 _MOST = 256  # corners of an outline whose turned extent is worked out from expressions
 
 
@@ -124,18 +126,23 @@ def map_rows(a: np.ndarray, M=None, c=None) -> np.ndarray:
     if numeric:
         out = a if M is None else a @ np.asarray(M, dtype=float).T
         return out if c is None else out + np.asarray([fold(x) for x in c], dtype=float)
+    n = a.shape[0]
+    columns = [X.folded(a[:, j].tolist(), fold)[0] for j in range(3)]
+    if M is not None:
+        columns = [_sum_of_products(M[i], columns, n) for i in range(3)]
+    if c is not None:
+        columns = [X.pairwise(ExprOp.Add, v, [fold(x)] * n, add, True) for v, x in zip(columns, c, strict=True)]
     out = np.empty(a.shape, dtype=object)
-    for r in range(a.shape[0]):
-        row = [fold(x) for x in a[r]]
-        for i in range(3):
-            if M is None:
-                v = row[i]
-            else:
-                v = 0.0
-                for j in range(3):
-                    v = add(v, mul(M[i, j], row[j]))
-            out[r, i] = v if c is None else add(v, c[i])
+    for i, v in enumerate(columns):
+        out[:, i] = objects(v)
     return out
+
+
+def _sum_of_products(coefficients, columns: list, n: int) -> list:
+    v = [0.0] * n
+    for m, x in zip(coefficients, columns, strict=True):
+        v = X.pairwise(ExprOp.Add, v, X.pairwise(ExprOp.Mul, [fold(m)] * n, x, mul, True), add, True)
+    return v
 
 
 def matmul3(A, B) -> np.ndarray:
@@ -157,8 +164,7 @@ def matmul3(A, B) -> np.ndarray:
 def add_column(a: np.ndarray, i: int, c: float) -> None:
     """Adds the number `c` to column `i` of `a` in place (folding, for an object array)."""
     if a.dtype == object:
-        for r in range(a.shape[0]):
-            a[r, i] = add(a[r, i], c)
+        a[:, i] = objects(X.pairwise(ExprOp.Add, a[:, i].tolist(), [fold(c)] * a.shape[0], add, True))
     else:
         a[:, i] += c
 
@@ -469,8 +475,8 @@ class Frame:
         """Point groups in the node's coordinates, mapped to its parent's. Numbers under a turn or a size that
         follows a value are handed on as they are, with their map (`Placed`)."""
         live = self.M.dtype == object
-        size = lengthens(self.node) if live or any(isinstance(a, Placed) for a, _ in groups) else None
-        out = []
+        size = lengthens(self.node) if live or any([isinstance(a, Placed) for a, _ in groups]) else None
+        out, still = [], None
         for a, off in groups:
             if isinstance(a, Placed):
                 mapped = a.under(self.M, size)
@@ -478,6 +484,14 @@ class Frame:
                 mapped = Placed(a, self.M, size=size)
             else:
                 mapped = map_rows(a, self.M)
+                if off[0] is None and off[1] is None and off[2] is None:  # its place is the node's alone, split once
+                    if still is None:
+                        parts = [split_constant(v) for v in self.t]
+                        still = tuple([e for e, _ in parts]), [(i, c) for i, (_, c) in enumerate(parts) if c != 0]
+                    for i, c in still[1]:
+                        add_column(mapped, i, c)
+                    out.append((mapped, still[0]))
+                    continue
             exprs = []
             for i in range(3):
                 v = self.t[i]
@@ -527,11 +541,21 @@ def tilted(node) -> bool:
 
 
 def even(node) -> bool:
-    """Whether a node's size, as authored, is one number for x, y and z."""
-    size = [fold(c) for c in node.current("scale")]
+    """Whether a node's size, as authored, is one number for x, y and z, mirrored or not."""
+    size = [_signed(c)[1] for c in node.current("scale")]
     if any(is_expr(c) for c in size):
         return size[0] is size[1] is size[2]
     return size[0] > 0 and max(size) - min(size) <= _TOL * max(size)
+
+
+def hand(node) -> int:
+    """1 where the node, as authored, keeps the way round of what lies in the picture, -1 where it mirrors it or turns it
+    over, 0 where it stretches it or a value tilts it."""
+    x, y = (fold(c) for c in node.current("rotation")[:2])
+    if not even(node) or is_live(x, y):
+        return 0
+    (across, _), (up, _) = (_signed(c) for c in node.current("scale")[:2])
+    return int(across * up) if x * x + y * y <= .5 else -int(across * up)
 
 
 def _signed(v) -> tuple:
@@ -648,7 +672,11 @@ def edit_live(node, L, about) -> None:
     L = unrounded(np.asanyarray(L))
     q, angle, size, place = _authored_parts(node)
     along = along_axes(L)
-    flat = not solid(node) and _is(q[0], 0.0) and _is(q[1], 0.0)
+    flat = not solid(node)
+    if flat and not is_live(*q) and abs(q[2]) <= _TOL and abs(q[3]) <= _TOL:  # turned over by numbers: held as a mirror
+        angle, size = add(2 * math.atan2(q[1], q[0]), mul(-1.0, angle)), [size[0], *(_sized(-1.0, k) for k in size[1:])]
+        q = [*_UNTURNED]
+    flat = flat and _is(q[0], 0.0) and _is(q[1], 0.0)
     if along is not None and _alike(along[0], along[1]) and _alike(along[0], along[2]):
         size = [_sized(along[0], s) for s in size]
     elif flat and (plane := in_plane(L)) is not None:
@@ -708,23 +736,24 @@ def inverse(A) -> np.ndarray:
 
 def taken_in(L, A, Ai, keeps_shape):
     """`A^-1 L A`: an edit of the scene in the coordinates `A` places. A size of all three axes is the same there, and a
-    turn by a value the same turn about the axis as it lies there, where the owners keep shapes (`keeps_shape()`)."""
+    turn by a value the same turn about the axis as it lies there, where the owners keep shapes: `keeps_shape()` is then 1,
+    or -1 where they mirror the picture, in which a turn runs the other way."""
     if L.dtype != object and np.asarray(A).dtype != object:
         return matmul3(matmul3(Ai, L), A)
     along = along_axes(L)
     if along is not None and (_alike(along[0], along[1]) and _alike(along[0], along[2]) or along_axes(A) is not None):
         return L
     spun = L if isinstance(L, Turned) and L.axis is not None else None
-    if spun is not None and keeps_shape():
+    if spun is not None and (way := keeps_shape()):
         if is_live(*np.asarray(A).reshape(-1)):
             if all(_is(A[i, j], 0.0) for i, j in ((0, 2), (1, 2), (2, 0), (2, 1))) and abs(spun.axis[2]) == 1.0:
-                return L
+                return L if way > 0 else turned(spun.axis, mul(-1.0, spun.angle))
         else:
             axis = np.asarray(Ai, dtype=float) @ np.array(spun.axis)
             return turned(axis, spun.angle if np.linalg.det(np.asarray(A, dtype=float)) > 0 else mul(-1.0, spun.angle))
     if spun is None and (plane := in_plane(L)) is not None and plane[2] is None and all(
-            _is(A[i, j], 0.0) for i, j in ((0, 2), (1, 2), (2, 0), (2, 1))) and keeps_shape():
-        return L  # turns in one plane do not mind their order
+            _is(A[i, j], 0.0) for i, j in ((0, 2), (1, 2), (2, 0), (2, 1))) and (way := keeps_shape()):
+        return L if way > 0 else L * _MIRRORED  # turns in one plane do not mind their order
     raise TypeError("inside what is stretched unevenly, or turned by a value, this edit is a lean (a shear), which a node's "
                     "transform cannot hold: edit the object before what holds it is, or edit what holds it")
 

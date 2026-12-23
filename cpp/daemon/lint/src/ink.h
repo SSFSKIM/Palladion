@@ -53,11 +53,13 @@ inline double half_stroke(const eval::EvaluatedNode& n) {
   return eval::stroke_shows(width, n[schema::PropertyId::StrokeOpacity][0]) ? width / 2 : 0;
 }
 
+/// The scene at an instant as a viewer has it: each node's opacity with the LayerOpacity of the groups it shows in.
+eval::EvaluatedScene seen_at(const eval::SceneEvaluator& evaluator, const schema::Composition& c, std::int64_t flicks);
+
 /// Flattens resources once each. One per thread.
 class Ink {
  public:
-  Ink(const eval::SceneEvaluator& evaluator, const schema::Composition& c)
-      : evaluator_(evaluator), composition_(c), nodes_(*c.nodes()) {}
+  Ink(const eval::SceneEvaluator& evaluator, const schema::Composition& c);
   /// Node `i`'s outline in frame units, a trail's the part drawn by then (snapshot's range). Empty
   /// for a node with no 2D outline at hand (a mesh, a surface, an empty path).
   Outline outline(const eval::EvaluatedScene& s, std::uint32_t i);
@@ -72,16 +74,19 @@ class Ink {
   std::vector<std::uint32_t> cover(const eval::EvaluatedScene& s, std::uint32_t i,
                                    std::vector<std::pair<std::uint32_t, Box>>& under);
 
+  /// How much of what lies under it node `i`'s fill hides where it lies, from 0 to 1: nothing where it blends or a
+  /// gradient paints nothing, and under a gradient what its thinnest stop hides; nor in a group that is clipped, masked,
+  /// faded or blended as one, which may leave out any of it.
+  double hiding(const eval::EvaluatedScene& s, std::uint32_t i) const;
+
  private:
+  std::vector<char> thinned_;  // per node: it, or a group around it, is one of those
   const eval::SceneEvaluator& evaluator_;
   const schema::Composition& composition_;
   const flatbuffers::Vector<flatbuffers::Offset<schema::Node>>& nodes_;
   std::map<ir::Hash, Outline> local_;
 };
 
-/// How much of what lies under it node `i`'s fill hides where it lies, from 0 to 1: nothing where it blends or a gradient
-/// paints nothing, and under a gradient what its thinnest stop hides.
-double hiding(const schema::Node& node, const eval::EvaluatedNode& n);
 /// Whether `p` lies in the shape's fill, by its fill rule.
 bool inside(const Outline& shape, const Point& p);
 /// Whether the fill of `cover` hides everything the outline `under` holds: none of it lies outside,

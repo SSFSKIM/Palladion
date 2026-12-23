@@ -27,18 +27,16 @@ def write_wire(ir: bytes, resources: list[bytes]) -> bytes:
     entry i being ScenePackage.resources[i]."""
     table_offset = HEADER_SIZE
     ir_offset = _align(table_offset + len(resources) * ENTRY_SIZE)
+    head = bytearray(ir_offset)
     end = ir_offset + len(ir)
-    offsets = []
-    for r in resources:
-        offsets.append(_align(end))
-        end = offsets[-1] + len(r)
-    out = bytearray(end)
-    struct.pack_into("<4sIIIQQQQ", out, 0, MAGIC, VERSION, 0, len(resources), ir_offset, len(ir), table_offset, end)
-    for i, (r, off) in enumerate(zip(resources, offsets)):
-        struct.pack_into("<QQ", out, table_offset + i * ENTRY_SIZE + 32, off, len(r))
-        out[off:off + len(r)] = r
-    out[ir_offset:ir_offset + len(ir)] = ir
-    return bytes(out)
+    parts = [head, ir]
+    for i, r in enumerate(resources):
+        offset = _align(end)
+        struct.pack_into("<QQ", head, table_offset + i * ENTRY_SIZE + 32, offset, len(r))
+        parts += (bytes(offset - end), r)
+        end = offset + len(r)
+    struct.pack_into("<4sIIIQQQQ", head, 0, MAGIC, VERSION, 0, len(resources), ir_offset, len(ir), table_offset, end)
+    return b"".join(parts)  # a mesh's bytes are copied once
 
 
 @dataclass(frozen=True)

@@ -160,10 +160,8 @@ TEST(SceneOpening, TheCacheKeysByPackageAndModeAndOutlivesItsCallersBuffer) {
       EXPECT_EQ(to_snapshot(*desc), *oracle->snapshot(f, {1}, x));
     }
   }
-  // The bound: a third key evicts the least recently used; a held scene stays alive.
   ASSERT_TRUE(cache.open(another->file, d));
-  EXPECT_EQ(cache.counts().evicted, 1u);
-  EXPECT_EQ(cache.counts().entries, 2u);
+  EXPECT_EQ(cache.counts().opened, 3u);
   cache.clear();
   EXPECT_EQ(cache.counts().entries, 0u);
   Worker w(first);
@@ -175,6 +173,56 @@ TEST(SceneOpening, TheCacheKeysByPackageAndModeAndOutlivesItsCallersBuffer) {
   EXPECT_TRUE(refused.has_errors());
   EXPECT_EQ(cache.counts().uncached, 1u);
   EXPECT_EQ(cache.counts().entries, 0u);
+}
+
+/// The bounds: by entries or by bytes what was not used lately goes first, what somebody holds stays and is found again,
+/// and goes once nobody does.
+TEST(SceneOpening, TheCacheKeepsWhatIsHeldAndWhatWasUsedLately) {
+  std::vector<std::vector<std::uint8_t>> files;
+  std::vector<ir::Hash> hashes;
+  for (int k = 0; k < 4; ++k) {
+    Package s;
+    const auto n = s.path(0, unit_square());
+    styled(s, n);
+    s.base(n, P::Translation, constant({0.1 * k, 0, 0}));
+    s.t().root = s.frames(6);
+    const auto b = build(s);
+    ASSERT_TRUE(b);
+    files.push_back(b->file), hashes.push_back(b->container->package_hash);
+  }
+  ir::Diagnostics d;
+  const std::size_t one = [&] {
+    SceneCache alone;
+    const auto s = alone.open(files[0], d);
+    EXPECT_GE(s->held_bytes(), files[0].size() + s->counts().resident_scene_bytes);
+    EXPECT_EQ(alone.counts().bytes, s->held_bytes());
+    return s->held_bytes();
+  }();
+  SceneCache by_entries(2), by_bytes(100, 2 * one + one / 2);
+  for (SceneCache* c : {&by_entries, &by_bytes}) {
+    EXPECT_FALSE(c->find(hashes[0]));
+    ASSERT_TRUE(c->open(files[0], d)) << messages(d);
+    ASSERT_TRUE(c->open(files[1], d));
+    EXPECT_TRUE(c->find(hashes[0]));  // the last used from here on
+    ASSERT_TRUE(c->open(files[2], d));
+    EXPECT_FALSE(c->find(hashes[1]));
+    auto held = c->find(hashes[0]);
+    ASSERT_TRUE(held);
+    ASSERT_TRUE(c->open(files[1], d));
+    ASSERT_TRUE(c->open(files[3], d));
+    EXPECT_EQ(c->find(hashes[0]), held) << "a scene in use was dropped, and would be opened a second time";
+    EXPECT_EQ(c->counts().entries, 2u);
+    EXPECT_EQ(c->counts().opened, 5u);
+    held.reset();
+    ASSERT_TRUE(c->find(hashes[3]));
+    ASSERT_TRUE(c->open(files[2], d));
+    EXPECT_FALSE(c->find(hashes[0]));
+    EXPECT_EQ(c->counts().evicted, 4u);
+    held = c->find(hashes[3]);
+    c->trim(0);
+    EXPECT_EQ(c->counts().entries, 1u);
+    EXPECT_EQ(c->find(hashes[3]), held);
+  }
 }
 
 /// D8's creation count under concurrency: threads that open one cold key at once share one opened
@@ -599,8 +647,8 @@ TEST(SceneOpening, AnIdleWorkerHoldsNoEmptiedGeneration) {
   EXPECT_FALSE(o->realized().draws.empty());
 }
 
-/// C12's rule for a later frame (D7): its description takes one reference, on its worker's own hold
-/// (detail::ResidentHold), and none on what every worker shares: the opened scene's count and the
+/// C12's rule for a later frame (D7): its description takes one reference on its worker's own hold
+/// (detail::ResidentHold) and one on its frame's block, and none on what every worker shares: the opened scene's count and the
 /// generation's are what they were before it was made, at 1 and 8 shutter steps. A worker that
 /// ends leaves no hold behind.
 TEST(SceneOpening, ALaterFramesDescriptionTakesNoSharedReference) {
@@ -621,8 +669,11 @@ TEST(SceneOpening, ALaterFramesDescriptionTakesNoSharedReference) {
         ASSERT_TRUE(later) << name << ": " << messages(x);
         EXPECT_EQ(o.use_count(), scene_refs) << name << " at " << steps << " steps";
         EXPECT_EQ(generation.use_count(), generation_refs) << name << " at " << steps << " steps";
-        ASSERT_EQ(later->pins.size(), 1u) << name;
+        ASSERT_FALSE(later->pins.empty()) << name;
         EXPECT_EQ(later->pins[0].use_count(), 2) << name << ": the hold, kept by the opened scene and the description";
+        ASSERT_LE(later->pins.size(), 2u) << name;
+        if (later->pins.size() == 2)
+          EXPECT_EQ(later->pins[1].use_count(), 2) << name << ": the frame's block (D20), its worker's and the description's";
       }
       EXPECT_TRUE(o->impl().resident_holds.empty()) << name << ": a worker that ended left its hold";
       EXPECT_EQ(o.use_count(), 1) << name;
@@ -726,7 +777,7 @@ TEST(SceneOpening, AHeldDescriptionsStepsStayReadableAfterTheSlotsAreEmptied) {
         ASSERT_TRUE(w.describe(c.held + 3, {steps}, x)) << at << ": " << messages(x);  // realized again, in the new one
       }  // the worker ends: only the held description keeps the old generation
       ASSERT_FALSE(old.expired()) << at;
-      ASSERT_EQ(held->pins.size(), 1u) << at;
+      ASSERT_LE(held->pins.size(), 2u) << at;  // the generation's hold, and the block of a frame that wrote anything
       std::size_t draws = 0;
       for (const auto& step : held->overlay) {
         ASSERT_TRUE(step) << at;

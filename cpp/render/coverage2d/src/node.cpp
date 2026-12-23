@@ -28,9 +28,13 @@ static_assert(layout::g::size == sizeof(ComposePush) && layout::g::offset::found
               layout::g::offset::edged == offsetof(ComposePush, edged) &&
               layout::g::offset::columns == offsetof(ComposePush, columns) &&
               layout::g::offset::base == offsetof(ComposePush, base) &&
-              layout::g::offset::ids == offsetof(ComposePush, ids));
+              layout::g::offset::ids == offsetof(ComposePush, ids) && layout::g::offset::ends == offsetof(ComposePush, ends) &&
+              layout::g::offset::one == offsetof(ComposePush, one));
+static_assert(kMostLevels == 16);  // coverage2d_levels.slang's kMostBelow
 
-constexpr uint32_t kPipelines = 6, kPaintPipelines = 4;  // of either module: the second's draw ids or not as they are told
+constexpr uint32_t kPipelines = 6;       // of plain steps
+constexpr uint32_t kPaintPipelines = 4;  // of the others: they write the ids or not as `base` says
+constexpr uint32_t kLevelPipelines = 4;  // more of the others'
 constexpr char kPrefillPass[] = "coverage2d.prefill";
 static_assert(sizeof(Y5) == 16 && regions::kOverlayTile == kTile);
 
@@ -122,8 +126,9 @@ Sizes sizes_records(const SizeContext& c, const Options& o) {
     const TileLists& l = step.lists;
     const uint64_t tiles = uint64_t(l.tiles_x) * ((l.height + kTile - 1) / kTile);
     const uint64_t flat = uint64_t(l.empty.count) + l.flat.count;
-    if (l.empty.first != 0 || flat + l.edged.count != tiles) {
-      s.error = "coverage2d: the lists hold " + std::to_string(flat) + " + " + std::to_string(l.edged.count) + " of " +
+    const uint32_t edged = l.edged.count + l.few.count + l.many.count, complex = l.complex.count + l.few_complex.count + l.many_complex.count;
+    if (l.empty.first != 0 || flat + edged != tiles) {
+      s.error = "coverage2d: the lists hold " + std::to_string(flat) + " + " + std::to_string(edged) + " of " +
                 std::to_string(tiles) + " tiles";
       return;
     }
@@ -132,15 +137,16 @@ Sizes sizes_records(const SizeContext& c, const Options& o) {
     for (const size_t bytes : {n.tiles, n.words, n.paints}) s.slots.push_back(std::max<uint64_t>(bytes, 4));
     if (o.found) s.slots.push_back(tiles * kFoundWords * 4);
     const ListWork &e = l.edged_work, &x = l.complex_work;
-    s.counts = {{kTiles, tiles + l.edged.count + l.complex.count, 1},
-                {kEdgedTiles, l.edged.count, std::min(l.edged.count, 1u)},
+    s.counts = {{kTiles, tiles + edged + complex, 1},
+                {kEdgedTiles, edged, std::min(edged, 1u)},
                 {kEdgedEntries, e.entries, e.worst.entries},
                 {kEdgedPayload, e.payload, e.worst.payload},
                 {kEdgedDepth, e.worst.entries, e.worst.entries, true},
-                {kComplexTiles, l.complex.count, std::min(l.complex.count, 1u)},
+                {kComplexTiles, complex, std::min(complex, 1u)},
                 {kComplexEntries, x.batch_entries, x.worst.batch_entries},
                 {kComplexMasks, x.payload, x.worst.payload},
-                {kComplexDepth, x.worst.batch_entries, x.worst.batch_entries, true}};
+                {kComplexDepth, x.worst.batch_entries, x.worst.batch_entries, true},
+                {kLevelEntries, l.level_entries, l.most_level_entries}};
   });
 }
 
@@ -151,17 +157,10 @@ void cpu_records(const CpuContext& c) {
   count_stream(n.tiles + n.words + n.paints);
 }
 
-uint32_t point_samples() {
-  const auto& bits = tier0::standard_pattern().bits;
-  uint32_t packed = 0;
-  for (uint32_t k = 0; k < 4; ++k) packed |= uint32_t(bits[k]) << (8 * k);
-  return packed;
-}
-
 void record_prefill(RecordContext& c, const Options& o) {
   if (gpu::PassEncoder* e = c.open()) {
     const PrefillPush q{c.width, c.height, o.prefill_pattern, 0, e->handle(c.uses[0][0])};
-    e->dispatch(c.pipelines[kPipelines + kPaintPipelines], &q, sizeof q, (c.width + 7) / 8, (c.height + 7) / 8);
+    e->dispatch(c.pipelines[kPipelines + kPaintPipelines + kLevelPipelines], &q, sizeof q, (c.width + 7) / 8, (c.height + 7) / 8);
     e->end();
   }
 }
@@ -185,9 +184,11 @@ void record_records(RecordContext& c, const Options& o) {
   p.values = l.values.first;
   p.empties = l.empty.count, p.flats = l.flat.count, p.edged = l.edged.first;
   p.points = point_samples();
-  p.base = l.base | uint32_t(ids && !l.plain) << 31;
+  p.base = l.base | uint32_t(ids) << 31;
+  p.ends = l.ends;
   // The chunk's part of [at, at + all): tiles `first` on of a list. No place
   // is written twice, so nothing waits between the dispatches.
+  const uint32_t half = l.plain ? 0 : kPipelines, levels = kPipelines + kPaintPipelines;
   const auto dispatch = [&](const char* name, uint32_t pipeline, uint32_t list, uint64_t at, uint64_t all, uint32_t each = 1) {
     const uint64_t begin = std::max(c.chunk.begin, at), end = std::min(c.chunk.end, at + all);
     if (begin >= end) return;
@@ -196,17 +197,34 @@ void record_records(RecordContext& c, const Options& o) {
     const uint32_t rows = (groups - 1) / 65535 + 1;  // as few, and as full, as they can be
     p.columns = (groups - 1) / rows + 1;
     if (o.observe) o.observe({name, each, c.pass, c.chunk, p, p.columns, rows});
-    e->dispatch(c.pipelines[l.plain ? pipeline : kPipelines + (pipeline < 2 ? pipeline : pipeline / 2 + 1)], &p, sizeof p, p.columns, rows);
+    e->dispatch(c.pipelines[pipeline], &p, sizeof p, p.columns, rows);
   };
-  const uint64_t flat = uint64_t(l.empty.count) + l.flat.count, tiles = flat + l.edged.count;
-  dispatch("records", 0, l.flat.first, 0, tiles, 64);
-  if (ids) dispatch("flat ids", 1, l.flat.first, 0, flat);
-  dispatch("edged", ids ? 3 : 2, l.edged.first, tiles, l.edged.count);
-  dispatch("complex", ids ? 5 : 4, l.complex.first, tiles + l.edged.count, l.complex.count);
+  const uint64_t flat = uint64_t(l.empty.count) + l.flat.count;
+  uint64_t at = flat + l.edged.count + l.few.count + l.many.count;
+  dispatch("records", half, l.flat.first, 0, at, 64);
+  if (ids) dispatch("flat ids", half + 1, l.flat.first, 0, flat);
+  const auto drawn_list = [&](const char* name, uint32_t pipeline, const TileList& list) {
+    dispatch(name, pipeline, list.first, at, list.count);
+    at += list.count;
+  };
+  drawn_list("edged", l.plain ? 2 + ids : kPipelines + 2, l.edged);
+  drawn_list("few", levels, l.few), drawn_list("many", levels + 2, l.many);
+  drawn_list("complex", l.plain ? 4 + ids : kPipelines + 3, l.complex);
+  drawn_list("few complex", levels + 1, l.few_complex), drawn_list("many complex", levels + 3, l.many_complex);
   e->end();
 }
 
 }  // namespace
+
+std::shared_ptr<const gpu::ShaderModule> parts::paint_kernels(const Options& o) {
+  return o.paint_module ? o.paint_module : shaders::coverage2d_compose_paint();
+}
+uint32_t parts::point_samples() {
+  const auto& bits = tier0::standard_pattern().bits;
+  uint32_t packed = 0;
+  for (uint32_t k = 0; k < 4; ++k) packed |= uint32_t(bits[k]) << (8 * k);
+  return packed;
+}
 
 void register_coverage2d(Registry& r, const Options& o) {
   if (!r.form(regions::kOverlayTiled)) throw std::logic_error("coverage2d: register the composite first, with its overlay forms");
@@ -214,17 +232,21 @@ void register_coverage2d(Registry& r, const Options& o) {
   const auto module = o.module ? o.module : shaders::coverage2d_compose();
   // First, so that it is the group's choice wherever it fits.
   std::string error;
-  if (o.members != Options::Members::Records && !r.add_implementation(front_member(o), &error)) throw std::logic_error(error);
+  if (o.members != Options::Members::Records)
+    for (const bool grouped : {false, true})
+      if (!r.add_implementation(front_member(o, grouped), &error)) throw std::logic_error(error);
   if (o.members == Options::Members::Front) return;
   Implementation i = member(kRecords);
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-  const auto paints = o.paint_module ? o.paint_module : shaders::coverage2d_compose_paint();
+  const auto paints = paint_kernels(o);
   i.exec.modules = {module, paints};
   for (const char* e : {"coverage_records", "coverage_flat_ids", "coverage_edged", "coverage_edged_ids", "coverage_complex",
                         "coverage_complex_ids"})
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, e, "coverage2d." + std::string(e)});
   for (const char* e : {"coverage_records", "coverage_flat_ids", "coverage_edged_ids", "coverage_complex_ids"})
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{paints, e, "coverage2d." + std::string(e) + ".paint"});
+  for (const char* e : {"coverage_few", "coverage_few_complex", "coverage_many", "coverage_many_complex"})
+    i.exec.pipelines.push_back(gpu::ComputePipelineDesc{paints, e, "coverage2d." + std::string(e)});
   if (o.prefill) {
     i.exec.modules.push_back(o.prefill);
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{o.prefill, "prefill_ids", "coverage2d.prefill_ids"});

@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <functional>
 #include <set>
 
@@ -221,14 +222,14 @@ TEST(Lint, AContactNobodySeesIsNotReported) {
     line(p, -3, 0, 3, 0);
     text(p, 0, 0), text(p, 0.6, 0.1);
     shape(p, 0, 0, 7, 2);
-    EXPECT_EQ(codes(held(p)), "");
+    EXPECT_EQ(codes(held(p)), "COVERED");
   }
   {
     et::Package p;  // the card is between the two texts
     text(p, 0, 0);
     shape(p, 0, 0, 7, 2);
     text(p, 0.6, 0.1);
-    EXPECT_EQ(codes(held(p)), "");
+    EXPECT_EQ(codes(held(p)), "COVERED");
   }
 }
 
@@ -344,6 +345,25 @@ TEST(Lint, AStrikeOutABackingAndAFrameAreMeant) {
   }
 }
 
+TEST(Lint, ATextsOwnBackingIsNoLetterOfIt) {
+  for (const double opacity : {1.0, 0.75, 0.4}) {
+    et::Package p;
+    line(p, -3, 0.35, 3, 0.35);  // clear of the letters, behind the backing's upper part
+    line(p, -3, 0, 3, 0);
+    const std::uint32_t t = p.group();
+    p.pkg->composition->nodes[t]->type_name = "Text";
+    const std::uint32_t backing = p.path(t, box(2.4, 0.9));
+    p.pkg->composition->nodes[backing]->type_name = "BackgroundRectangle";
+    paint(p, backing, opacity, 0);
+    for (int k = 0; k < 4; ++k) {
+      const std::uint32_t g = p.path(t, box(0.3, 0.4));
+      p.base(g, P::Translation, constant({0.5 * (k - 1.5), 0, 0}));
+      paint(p, g, 1, 0);
+    }
+    EXPECT_EQ(codes(held(p)), opacity > 0.5 ? "" : "TEXT_STRUCK") << opacity;
+  }
+}
+
 TEST(Lint, ARingOrAThickLineOnSomeLettersIsNoStrikeOut) {
   et::Package ring;  // round one letter and through the next
   text(ring, 0, 0);
@@ -390,7 +410,7 @@ TEST(Lint, AShapeDrawnBesideAnotherCoversWhatItIsDrawnOver) {
 }
 
 TEST(Lint, AShapePaintedOverPartOfOneLetter) {
-  for (const auto& [x, says] : {std::pair{0.55, "TEXT_STRUCK"}, std::pair{0.45, "TEXT_STRUCK"}, std::pair{0.0, ""}, std::pair{0.63, ""}}) {
+  for (const auto& [x, says] : {std::pair{0.55, "TEXT_STRUCK"}, std::pair{0.45, "TEXT_STRUCK"}, std::pair{0.0, "COVERED"}, std::pair{0.63, ""}}) {
     et::Package p;  // the letter is 0.3 wide, the shape 1: over less than half of it, more, all, a graze
     text(p, 0, 0, 1);
     shape(p, x, 0, 1, 1);
@@ -405,8 +425,8 @@ TEST(Lint, AnAxisAndItsOwnNumeralsAndAPlanesGridAreMeant) {
   const std::uint32_t axis = p.path(axes, et::path_data({V::MoveTo, V::LineTo}, {-9, 0, 9, 0}));
   p.pkg->composition->nodes[axis]->type_name = "NumberLine";
   paint(p, axis, 0, 1);
-  text(p, 0, 0, 1, axes);
-  text(p, 7.1, 0, 1, axes);  // its last numeral, half past the edge
+  text(p, 0, 0, 1, axis);
+  text(p, 7.1, 0, 1, axis);  // its last numeral, half past the edge
   EXPECT_EQ(codes(held(p)), "");
   text(p, -3, 0);  // a caption set on the axis is not
   EXPECT_EQ(codes(held(p)), "TEXT_STRUCK");
@@ -429,7 +449,7 @@ TEST(Lint, TextPastTheFramesEdge) {
   et::Package masked;  // a cover as large as the frame: nothing of the text is left to be cut
   text(masked, 6.6, 0);
   shape(masked, 0, 0, 14.3, 8.1);
-  EXPECT_EQ(codes(held(masked)), "");
+  EXPECT_EQ(codes(held(masked)), "COVERED");
 }
 
 TEST(Lint, ANumeralPastTheEdgeIsMeantOnlyWhereItsAxisGoesOn) {
@@ -441,6 +461,59 @@ TEST(Lint, ANumeralPastTheEdgeIsMeantOnlyWhereItsAxisGoesOn) {
     text(p, 7.0, -0.5, 1, axis);
     EXPECT_EQ(codes(held(p)), end < 7.1 ? "TEXT_PAST_FRAME" : "");
   }
+}
+
+TEST(Lint, AnAxissNamePastTheEdgeIsNoNumeral) {
+  et::Package p;
+  const std::uint32_t axes = p.group();
+  p.pkg->composition->nodes[axes]->type_name = "Axes";
+  const std::uint32_t axis = p.path(axes, et::path_data({V::MoveTo, V::LineTo}, {-7.2, 0, 7.2, 0}));
+  p.pkg->composition->nodes[axis]->type_name = "NumberLine";
+  paint(p, axis, 0, 1);
+  text(p, 7.0, 0.5, 1, axes);
+  EXPECT_EQ(codes(held(p)), "TEXT_PAST_FRAME");
+}
+
+TEST(Lint, ALabelThatDipsPastTheEdgeAndComesBackIsCut) {
+  // From inside to `far`, and back or gone; the ink is 1.8 wide and the frame ends at 7.11.
+  auto dips = [](double far, bool back) {
+    et::Package p;
+    const std::uint32_t t = text(p, 5, 0), out = p.frames(30), home = p.frames(30), after = p.frames(60);
+    p.t().root = p.seq({p.frames(30), out, home, after});
+    p.tween(t, P::Translation, out, constant({5, 0, 0}), constant({far, 0, 0}));
+    p.tween(t, P::Translation, home, constant({far, 0, 0}), constant({back ? 5.0 : 2 * far - 5, 0, 0}));
+    return codes(lint_of(p));
+  };
+  EXPECT_EQ(dips(7, true), "TEXT_PAST_FRAME");
+  EXPECT_EQ(dips(7, false), "");
+  EXPECT_EQ(dips(6.2, true), "");
+}
+
+TEST(Lint, ATextThatFadesOrGrowsAsItGoesIsNotCut) {
+  for (const bool grows : {false, true}) {
+    et::Package p;
+    const std::uint32_t t = text(p, grows ? 0 : 5, 0), out = p.frames(50);
+    p.t().root = grows ? p.seq({p.frames(60), out}) : p.seq({p.frames(60), out, p.frames(60)});
+    if (grows) {
+      p.tween(t, P::Scale, out, constant({1, 1, 1}), constant({16, 16, 1}));  // to the cut, never all outside
+    } else {
+      p.tween(t, P::Translation, out, constant({5, 0, 0}), constant({7.4, 0, 0}));
+      p.tween(t, P::Opacity, out, constant({1}), constant({0}));
+      p.tween(t, P::Visible, p.t().intervals[p.t().root]->children.back(), constant({0}), constant({0}));
+    }
+    EXPECT_EQ(codes(lint_of(p)), "") << grows;
+  }
+}
+
+TEST(Lint, AHiddenTextsBackingIsHiddenWithIt) {
+  et::Package p;  // read by its value: a place kept
+  const std::uint32_t t = text(p, 0, 0), backing = p.path(t, box(2.4, 0.9));
+  p.pkg->composition->nodes[backing]->type_name = "BackgroundRectangle";
+  paint(p, backing, 1, 0);
+  p.base(t, P::Opacity, constant({0}));
+  EXPECT_EQ(codes(held(p)), "NEVER_SHOWN");
+  read(p, t, S::ReadChannel::World);
+  EXPECT_EQ(codes(held(p)), "");
 }
 
 TEST(Lint, ALettersStrokeCountsAtTheEdge) {
@@ -507,6 +580,64 @@ TEST(Lint, HiddenThroughoutIsNeverShown) {
   et::Package anchor;  // no paint of its own: a place kept, not a thing to show
   shape(anchor, 0, 0, 1, 1, 0, 0);
   EXPECT_EQ(codes(held(anchor)), "");
+}
+
+TEST(Lint, ASheetOverTheWholePictureIsToldOfOnce) {
+  auto street = [](double z, double opacity = 1, double width = 14.3) {
+    et::Package p;
+    const std::uint32_t sky = shape(p, 0, 0, width, 8.1, opacity);
+    p.pkg->composition->nodes[sky]->type_name = "Rectangle";
+    line_of(p, sky, 12);
+    p.base(sky, P::ZIndex, constant({z}));
+    for (int k = 0; k < 4; ++k) line_of(p, shape(p, 2 * k, 0, 1, 1), 20);
+    line_of(p, shape(p, 0, -3, 80, 1), 30);  // on past both edges
+    line_of(p, text(p, 0, 2), 40);
+    return held(p);
+  };
+  const ir::Diagnostics d = street(1);
+  ASSERT_EQ(codes(d), "COVERED") << et::messages(d);
+  EXPECT_EQ(d.items()[0].line, 12u);
+  EXPECT_NE(d.items()[0].message.find("and 3 more in every frame"), std::string::npos) << d.items()[0].message;
+  EXPECT_EQ(codes(street(-1)), "");
+  EXPECT_EQ(codes(street(1, 0.9)), "");       // a dark glass
+  EXPECT_EQ(codes(street(1, 1, 5)), "COVERED");  // only the text is all under it
+  et::Package tint;  // it darkens what it lies on
+  shape(tint, 0, 0, 1, 1);
+  tint.pkg->composition->nodes[shape(tint, 0, 0, 14.3, 8.1)]->blend = S::BlendMode::Multiply;
+  EXPECT_EQ(codes(held(tint)), "");
+}
+
+TEST(Lint, AGroupsClipOrMaskIsNoThingHidden) {
+  for (const auto part : {S::Part::Clip, S::Part::Mask, S::Part::Content})
+    for (const bool card : {false, true}) {
+      et::Package p;
+      const std::uint32_t g = p.group(), clip = p.path(g, box(1, 1));
+      paint(p, clip, 1, 0);
+      p.pkg->composition->nodes[clip]->part = part;
+      if (card) shape(p, 0, 0, 3, 3);
+      EXPECT_EQ(codes(held(p)), card && part == S::Part::Content ? "COVERED" : "") << int(part);
+    }
+}
+
+TEST(Lint, WhatIsSeenForAFrameOrBesideItsCoverIsNotCovered) {
+  for (const int late : {0, 1}) {  // the sheet comes on a frame after the square, or with it
+    et::Package p;
+    shape(p, 0, 0, 1, 1);
+    const std::uint32_t sheet = shape(p, 0, 0, 14.3, 8.1);
+    const std::uint32_t before = p.frames(late), after = p.frames(60);
+    p.t().root = p.seq({before, after});
+    p.base(sheet, P::Visible, constant({0}));
+    p.tween(sheet, P::Visible, after, constant({1}), constant({1}));
+    EXPECT_EQ(codes(lint_of(p)), late ? "" : "COVERED") << late;
+  }
+  et::Package p;  // its outline shows round a fill of its own size
+  shape(p, 0, 0, 1, 1, 1, 1);
+  shape(p, 0, 0, 1, 1);
+  EXPECT_EQ(codes(held(p)), "");
+  et::Package some;  // one line's parts, and one of them beside the card
+  for (const double x : {0., 0.5, 4.}) line_of(some, shape(some, x, 0, 0.3, 0.3), 20);
+  shape(some, 0, 0, 3, 3);
+  EXPECT_EQ(codes(held(some)), "");
 }
 
 TEST(Lint, ATextNeverShownWhoseWordsAnotherShowsKeepsAPlace) {
@@ -606,6 +737,43 @@ TEST(Lint, AGradientThatMovesIsMotion) {
   };
   EXPECT_EQ(codes(sky(true)), "");
   EXPECT_EQ(codes(sky(false)), "DEAD_AIR");
+}
+
+TEST(Lint, ATextInAGroupFadedAsOneTouchesNothing) {
+  const auto under = [](double outer, double inner) {
+    et::Package p;
+    text(p, 0, 0);
+    const auto g = p.group(), h = p.group(g);
+    p.base(g, P::LayerOpacity, constant({outer}));
+    p.base(h, P::LayerOpacity, constant({inner}));
+    text(p, 0.6, 0.1, 4, h);
+    return codes(held(p)).find("TEXT_OVERLAP") != std::string::npos;
+  };
+  EXPECT_TRUE(under(1, 1));
+  EXPECT_FALSE(under(0, 1));
+  EXPECT_FALSE(under(0.6, 0.6));  // 0.36 of it shows
+}
+
+TEST(Lint, ATextIsAsFaintAsTheLayersItStandsInAndThoseItLeft) {
+  // Two texts on each other, one of them drawn beside a shape: which layer holds it, and which the shape.
+  const auto under = [](double texts, double shapes, bool nested = false) {
+    et::Package p;
+    text(p, 0, 0);
+    const auto g = p.group(), h = p.group(nested ? g : 0);
+    p.base(g, P::LayerOpacity, constant({texts}));
+    p.base(h, P::LayerOpacity, constant({shapes}));
+    const auto other = shape(p, 5, 3, 1, 1);
+    p.pkg->composition->nodes[other]->parent = std::int32_t(h);
+    const auto words = text(p, 0.6, 0.1, 4, g);
+    p.pkg->composition->nodes[words]->order_by.emplace_back(other, S::OrderSide::InFront);
+    p.base(words, P::Order, constant({1}));
+    return codes(held(p)).find("TEXT_OVERLAP") != std::string::npos;
+  };
+  EXPECT_TRUE(under(1, 1));
+  EXPECT_FALSE(under(0, 1));
+  EXPECT_FALSE(under(1, 0));
+  EXPECT_FALSE(under(0.6, 0.6));     // 0.36 of it shows
+  EXPECT_TRUE(under(0.6, 1, true));  // one fade over both is not taken twice
 }
 
 TEST(Lint, AFillThatBlendsOrThinsOutHidesNothing) {
@@ -805,6 +973,32 @@ TEST(Moments, ASurfaceMovesWithWhatItsPointsAreComputedFrom) {
     p.tween(tracker, P::Value, go, constant({0, 0}), constant({5, 0}));
     EXPECT_EQ(settled(p).size(), 3u) << timed;
   }
+}
+
+TEST(Moments, SurfacesOfOneFunctionMoveEachWithItsOwnReads) {
+  for (const int moving : {0, 1})
+    for (const int hidden : {-1, 0, 1}) {
+      et::Package p;
+      p.camera();
+      std::array<std::uint32_t, 2> trackers;
+      std::array<palladion::eval::E, 2> values;
+      for (std::size_t k : {0, 1}) {
+        S::NodeKindUnion tracker;
+        tracker.Set(S::TrackerT{});
+        trackers[k] = p.add(std::move(tracker), 0, "Tracker");
+        p.base(trackers[k], P::Value, constant({0, 0}));
+        values[k] = p.b.read(read(p, trackers[k], S::ReadChannel::Property));
+        p.pkg->composition->reads.back()->property = P::Value;
+      }
+      for (int k : {0, 1}) {
+        const std::uint32_t n = p.surface(0, p.b.param(0), p.b.param(1), values[std::size_t(k)]);
+        if (k == hidden) p.base(n, P::Visible, constant({0}));
+      }
+      const std::uint32_t go = p.frames(10 * kSecond);
+      p.t().root = p.seq({go});
+      p.tween(trackers[std::size_t(moving)], P::Value, go, constant({0, 0}), constant({5, 0}));
+      EXPECT_EQ(settled(p).size(), hidden == moving ? 1u : 3u) << "tracker " << moving << " moves, hidden: " << hidden;
+    }
 }
 
 TEST(Moments, ALampThatGoesOutChangesWhatItLights) {
