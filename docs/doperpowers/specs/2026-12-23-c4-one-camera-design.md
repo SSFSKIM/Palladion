@@ -1,6 +1,6 @@
 # One camera for everything
 
-> **Parent:** [Phase 1](2026-12-05-phase1-studio-visual-core.md), child `C4`, its aim of 2026-12-23. Status: **proposed**, second draft, after the Phase 1 writer, `C5-3d-content`, `render-research` and `cinematic-2d` read the first; `C3` has not answered yet. A prototype outside the engine draws rules 1, 4, 5, 7 and 9; nothing is built in the engine. The study's shot, which the owner judges, can change any of it.
+> **Parent:** [Phase 1](2026-12-05-phase1-studio-visual-core.md), child `C4`, its aim of 2026-12-23. Status: **proposed**, third draft, after `C3`, the Phase 1 writer, `C5-3d-content`, `render-research` and `cinematic-2d` read the others. No objection is open. A prototype outside the engine draws rules 1, 4, 5, 7 and 9; nothing is built in the engine. The study's shot, which the owner judges, can change any of it.
 
 ## The picture
 
@@ -11,28 +11,30 @@ A scene that says nothing about depth is what it is today, to the byte, and pays
 ## What an author says
 
 ```python
-scene.add(sky.at_depth(400), hills.at_depth(90), crowd.at_depth(24), palm.at_depth(6))   # units from the camera
-scene.camera.aperture = 0.35
-scene.play(scene.camera.animate.travel(12), scene.camera.focus.animate.move_to(well))
-scene.add(gate.at_depth(40, seen_at=arrival))      # laid out for the frame as it is at that moment
+scene.add(sky.at_distance(400), hills.at_distance(90), crowd.at_distance(24), palm.at_distance(6))
+scene.add(floor.at_distance(bottom=5, top=100))
+scene.play(scene.camera.animate.travel(12).set(focus=well, aperture=0.35))
+scene.add(gate.at_distance(40, seen_at=arrival))      # laid out for the frame as it is at that moment
+scene.play(figure.animate.move_to_distance(12))       # walks up, and grows
+label.next_to(scene.camera.project(well), UP)         # where a thing of the world is seen
 ```
 
-Names are `C3`'s to settle.
+The names are `C3`'s (2026-12-23). `distance` and not `depth`, which in Manim is an object's extent along z. A layer is `C2`'s `P.Layer`; `at_distance` makes any group or shape one. There is one camera class, and the scene's is `scene.camera`, with `look_at`, `distance`, `azimuth`, `elevation`, `fov`, `focus`, `aperture` and `frame`, all of them values that may change or follow others.
 
 ## The rules
 
-**1. A layer keeps the look it was drawn with.** An author lays everything out in the frame's 8 units, as now, and gives a layer a depth. Seen from the camera it was laid out for, the picture is the same with depths and without; a layer twice as far away is a plane twice as large. So depth never disturbs a composition. The camera meant is the opening one, or the one at a moment the author names, so that a later composition is laid out like the first. *(Rejected: true sizes, where a layer shrinks as its depth grows and the layout is redone for every depth.)*
+**1. A layer keeps the look it was drawn with.** An author lays everything out in the frame's 8 units, as now, and gives a layer a depth. Seen from the camera it was laid out for, the picture is the same with depths and without; a layer twice as far away is a plane twice as large. So depth never disturbs a composition. The camera meant is the opening one, or the one at a moment the author names, so that a later composition is laid out like the first. This distance is where the layer is laid out: a constant, and the only thing that sets its scale. **Moving a thing to another distance is a movement:** it keeps its true size, so it grows, softens and passes others. What an author measures (`get_center`, `width`, `next_to`) stays in the layout's numbers, whatever the camera does. *(Rejected: true sizes, where a layer shrinks as its depth grows and the layout is redone for every depth.)*
 
-**2. A thing with a depth is in the world. A thing without one is flat:** drawn over the world, sharp, in its authored colours, and moved by `camera.frame` alone. That is every drawing of today, in 2D scenes and over 3D, and adding a 3D object to a scene changes nothing about the others. What is also fixed to the frame, as a caption is, does not follow `camera.frame` either.
+**2. A thing with a distance is in the world. A thing without one is flat:** drawn over the world, sharp, in its authored colours, and moved by `camera.frame` alone. That is every drawing of today, in 2D scenes and over 3D, and adding a 3D object to a scene changes nothing about the others. What is also fixed to the frame, as a caption is, does not follow `camera.frame` either.
 
 **3. The camera carries a frame plane, 20 units ahead of it, where the 8 units are true:** a vertical angle of 22.6 degrees, about a 50 mm lens on a wide frame, and where Manim's 3D camera stands. Three movements:
 - `camera.frame` moves the camera towards, away from and along that plane. For flat things this is today's pan and zoom exactly; the world, 3D included, shows parallax.
 - *Travel* moves the camera and its frame plane together, so it can pass the hills, and flat things stay where they are on the screen. A 3D camera's pose (`look_at`, distance, angles) is this movement in full. There is one camera: its pose, then the frame's shift and zoom on top.
 - *The lens*: a change of focal length, where everything grows alike, and a shift of the lens, which looks down or aside without turning, so that standing layers stay upright.
 
-**4. Between layers depth decides what covers what; inside one, `C3`'s drawing order does,** and between layers at one depth. There is no third rule.
+**4. Between layers depth decides what covers what; inside one, `C3`'s drawing order does,** and between layers at one depth. There is no third rule. A leaning layer is behind a standing one where it is farther and before it where it is nearer.
 
-**5. A layer is a picture of its own, laid on what is behind it by its own blend mode, as light.** Its drawings mix with each other by their own rules. Laid on normally, adding (a sunbeam, haze) or multiplying (a shade, a shadow thrown on the wall behind), a layer needs nothing else to act on the world behind it. No drawing blends with another layer by itself.
+**5. A layer is a picture of its own, laid on what is behind it by its own blend mode, as light.** Its drawings mix with each other by their own rules. Laid on normally, adding (a sunbeam, haze) or multiplying (a shade, a shadow thrown on the wall behind), a layer needs nothing else to act on the world behind it. Light added between layers does not stop at white: two beams of 0.8 make 1.6, for the finish to work on. No drawing blends with another layer by itself.
 
 **6. Focus is a place, and the aperture is a width in units.** Focus is a depth, a point or a drawing, and may move. `aperture` is how large, in the frame's units, a far point of light becomes when the frame plane is in focus; 0, the default, is no blur. A drawing at distance `d` with focus at `s` is blurred over `aperture · |d − s| / d`, measured at the focus. *(In f-stops the blur would need the scene's real size: a frame 8 metres high at f/2 has almost none, and one on a desk a great deal. Stops can be offered as a conversion that asks for that size.)*
 
@@ -46,7 +48,7 @@ Names are `C3`'s to settle.
 
 **11. A second camera is a value of the same kind.** A *view* is a drawing that shows the scene through one. A zoomed inset is a view whose frame is smaller; two views side by side are a split screen. Views do not show views.
 
-**The finish** (bloom, halation, grain, grade) is the world's. Flat things are laid on after it unless the author asks for it over everything.
+**The finish** (bloom, halation, grain, grade), where an author asks for one, covers everything but what is fixed to the frame, such as captions. The film contrast that 3D light gets by default stays on the world alone.
 
 ## What it asks of the renderer
 
@@ -55,6 +57,7 @@ Names are `C3`'s to settle.
 - **Two things break that and are said per paint or stroke:** a texture fixed to the screen (paper, halftone) and a line that keeps its width in pixels. Such a layer is drawn afresh.
 - **A drawing's clock is not the camera's:** a figure held on twos moves under a camera on ones.
 - **3D without a cut that shows** (`C5-3d-content`'s objection: a surface cut at a layer's plane leaves half-covered pixels on both sides, and a thin line of background between). A layer that needs no blur is a card in the 3D pass, tested sample by sample. For a blurred one, all the 3D is drawn, the layer is laid on it, and what stands before the plane is drawn again on top, so on the cut the same surface lies under itself. Glass before such a layer is cut or refused by name. Shadows, sky and fill are always the whole scene's.
+- **A soft floor spreads over the feet of who stands on it.** After a standing layer, the part of a leaning one that lies before it is laid on again where it is blurred, over the same floor, so that no cut shows. The prototype does this.
 - **The lens works on light, above white too.** A small bright thing becomes a bright disc.
 - **The still-overlay rule of `I4` stays** for flat things over sharp 3D. Over 3D that the lens has blurred they may meet the one finished value, as over motion blur.
 
@@ -70,6 +73,7 @@ Names are `C3`'s to settle.
 
 | | |
 |---|---|
-| Is `depth` a property of a top-level group, and may it change during a shot? I'd say yes to both; `render-research` says that a changing depth costs nothing | `C3`, with the schema's owner |
+| Which node carries the two properties, the constant distance and the movable one; refused under a clip, a mask or an isolated group | the schema's owner, number 46, once `C3` and `C4` have the shape |
+| Is a layered 2D scene blurred by the shutter by default? Flat 2D is sharp and finished 3D is blurred, by the owner's rulings; this lies between | the owner, on the shot with and without |
 | How much each rule is worth to the eye | the owner, on the shot |
 | A camera that breathes like a held one | later, an animation helper |
