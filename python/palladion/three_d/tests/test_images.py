@@ -58,7 +58,7 @@ def test_an_image_repeats_slides_and_turns_about_the_middle():
     assert np.allclose(node.scale[:2], (.25, .5)) and np.isclose(node.angle, np.pi / 2)
     c, s = 0, 1
     middle = np.array([[c, -s], [s, c]]) @ (np.array([2, 1]) * (.25, .5)) + node.translation[:2]  # two images along, one up
-    assert np.allclose(middle, (.75, .5))
+    assert np.allclose(middle, (.5, .5625))  # a quarter of its own width, which the turn points up
     t = P.ValueTracker(0)
     live = P.Box(color=P.ImagePaint(picture(), offset=(t.get_value(), 0))).node.maps[0].paint.node
     assert live.wrap[0] == fb.Spread.Repeat and not isinstance(live.translation[0], float)

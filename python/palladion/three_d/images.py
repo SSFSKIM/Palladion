@@ -29,8 +29,9 @@ class ImagePaint:
 
     It fills the surface's own square of u and v once, upright: round a sphere from pole to pole, round a cylinder's or a
     cone's side, on each face of a box, over the domain of a `ParametricSurface`, and by the `uvs=` of a `Mesh`.
-    `repeat=4`, or `repeat=(8, 2)`: so many times across and up. `offset=(x, y)` slides it, in parts of that square, and
-    `angle` turns it about the square's middle; each may follow a tracker or `P.time()`. `spread` is what lies past its edges:
+    `repeat=4`, or `repeat=(8, 2)`: so many times across and up. `angle` turns it about the square's middle and `offset=(x, y)` slides
+    it along its own width and height, in whole pictures, so that `offset=(X.time() / 4, 0)` comes round every 4 seconds; each
+    may follow a value. `spread` is what lies past its edges:
     "pad", its outermost pixels; "repeat", itself again; "reflect", itself mirrored; or two of them, across and up. Not given,
     it repeats where the surface closes and where `repeat` or a turn asks for more of it, and else pads.
     `pixelated=True`: its pixels are squares when seen from near.
@@ -67,10 +68,10 @@ class ImagePaint:
         more = [turned or is_live(r) or float(r) != 1 or is_live(o) or bool(o) for r, o in zip(self.repeat, self.offset)]
         wrap = tuple(s or ("repeat" if m or c else "pad") for s, m, c in zip(self.spread, more, closes))
         out = ImageNode(pixels, pixelated=self.pixelated, wrap=wrap)
-        x, y = self.offset
-        if turned:  # about the middle
+        x, y = (o / r for o, r in zip(self.offset, self.repeat))
+        if turned:  # about the middle, and it slides along its own ways
             c, s = X.cos(self.angle), X.sin(self.angle)
-            x, y = x + 0.5 - 0.5 * c + 0.5 * s, y + 0.5 - 0.5 * s - 0.5 * c
+            x, y = c * (x - 0.5) - s * (y - 0.5) + 0.5, s * (x - 0.5) + c * (y - 0.5) + 0.5
             out.angle = fold(self.angle)
         if is_live(x) or is_live(y) or x or y:
             out.translation = (fold(x), fold(y), 0.0)
