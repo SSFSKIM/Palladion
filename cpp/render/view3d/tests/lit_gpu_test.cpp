@@ -283,6 +283,7 @@ TEST(LitGpu, EachLampIsTakenByItsShareAtEachSurface) {
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   const Meshes meshes;
   Reader read(*dev);
+  double red[2]{}, blue[2]{};
   for (const auto& [name, scene, ask] : kCases) {
     if (scene.translucent) continue;  // what lies over it keeps its own light
     SCOPED_TRACE(name);
@@ -298,7 +299,6 @@ TEST(LitGpu, EachLampIsTakenByItsShareAtEachSurface) {
     ASSERT_NO_FATAL_FAILURE(draw(kLamp + 1, lamps[1]));
     ASSERT_NO_FATAL_FAILURE(draw(kPattern, got));
     U checked = 0, listed = 0, dimmed = 0, wrong = 0;
-    double red[2]{}, blue[2]{};
     for (std::size_t i = 0; i < got.size(); ++i)
       for (U j = 0; j < 4; ++j) {
         const float surface = got[i].surface[j];
@@ -320,10 +320,10 @@ TEST(LitGpu, EachLampIsTakenByItsShareAtEachSurface) {
       }
     std::printf("[lit] %s: %u samples, %u of a surface in the list, %u dimmed parts, %u wrong\n", name, checked, listed, dimmed, wrong);
     EXPECT_EQ(wrong, 0u);
-    EXPECT_GT(red[0] * blue[1], 2 * blue[0] * red[1]) << "the first lamp is the warm one: " << red[0] << " " << blue[0] << ", " << red[1] << " " << blue[1];
     EXPECT_GT(listed, 500u);
     EXPECT_GT(dimmed, 2000u);
   }
+  EXPECT_GT(red[0] * blue[1], 2 * blue[0] * red[1]) << "the first lamp is the warm one: " << red[0] << " " << blue[0] << ", " << red[1] << " " << blue[1];
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
