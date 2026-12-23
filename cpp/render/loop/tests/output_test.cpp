@@ -1486,9 +1486,9 @@ TEST(OutputReference, TheBlocksArePinned) {
     const auto b = output_block(t);
     return ir::blake3({reinterpret_cast<const std::uint8_t*>(b.data()), b.size_bytes()}).hex().substr(0, 16);
   };
-  EXPECT_EQ(hash(ir::OutputTransform::Rec709), "?");
-  EXPECT_EQ(hash(ir::OutputTransform::DisplayP3), "?");
-  EXPECT_EQ(hash(ir::OutputTransform::Pq), "?");
+  EXPECT_EQ(hash(ir::OutputTransform::Rec709), "e587c90f401eb629");
+  EXPECT_EQ(hash(ir::OutputTransform::DisplayP3), "4c2aa0ca5d744c4c");
+  EXPECT_EQ(hash(ir::OutputTransform::Pq), "e4f59d736f49a5a8");
 }
 
 // White is where each output has it: Rec.709's and Display P3's at the top of the range, PQ's at 203 cd/m2 with its peak

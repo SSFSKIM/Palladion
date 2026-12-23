@@ -1,0 +1,12 @@
+# C4's jobs (the camera, the finishing stage and what a frame's file holds).
+
+[[job]]
+# output-check: videos in sRGB, Rec.709, Display P3 and PQ (`palladion master --output-transform`), decoded and taken back to
+# light by their tags: the SDK's palette and 4,096 more colours within a CIEDE2000 of 1, in Screen and PlanarInWorld; the
+# tags and PQ's mastering display as ffprobe reads them. Then at 4K, which NVENC encodes in strips.
+name = "output-check"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'python3 cpp/media/tests/output_check.py --out "$PALLADION_ARTIFACTS" && python3 cpp/media/tests/output_check.py --size 3840x2160 --random 512 --out "$PALLADION_ARTIFACTS/4k"'
+groups = ["premerge"]
+timeout = 15

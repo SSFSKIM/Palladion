@@ -18,6 +18,7 @@
 #include "palladion/render/coverage2d/node.h"
 #include "palladion/render/exprnodes/node.h"
 #include "palladion/render/loop/engine.h"
+#include "palladion/render/loop/outputs.h"
 #include "palladion/render/loop/tally_view.h"
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/overlay2d/node.h"

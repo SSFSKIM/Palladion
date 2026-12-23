@@ -110,7 +110,7 @@ TEST(RasterOutputsGpu, AFrameHasOnePictureWhereverItsViewCameFrom) {
   TestStore store(*dev);
   for (const auto& [one_plane, output] : {std::pair{false, "sRGB"}, {true, "sRGB"}, {false, "PQ"}, {true, "Display P3"}}) {
     if (one_plane && dev->deviceClass() != gpu::DeviceClass::VulkanCore) continue;
-    const auto reg = registry(one_plane);
+    const auto reg = registry(one_plane, true, false, 64, true, output != std::string("sRGB"));
     std::string why;
     const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
     ASSERT_TRUE(pl) << why;

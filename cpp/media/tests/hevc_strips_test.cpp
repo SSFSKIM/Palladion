@@ -16,6 +16,7 @@
 #include <sstream>
 
 using namespace palladion::media;
+namespace ir = palladion::ir;
 
 namespace {
 

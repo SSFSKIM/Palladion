@@ -83,9 +83,9 @@ inline void register_overlay(Registry& r, bool tiled) {
 
 /// The production registry of an engine, with the surface kinds' two planes or their linear one, each written to
 /// Readback memory. `raster`: with the forms under test. `tiled`: overlays store only their tiles with ink.
-/// `shutter_fits`, `under`: register_shutter's.
+/// `shutter_fits`, `under`: register_shutter's. `beside`: only the forms of the outputs beside sRGB, or all but those.
 inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool raster = true, bool tiled = false,
-                                                       U shutter_fits = 64, bool under = true) {
+                                                       U shutter_fits = 64, bool under = true, std::optional<bool> beside = {}) {
   Registry r;
   register_today_kinds(r);
   exprnodes::register_kind(r);
@@ -111,7 +111,7 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
   add(surface(OutputKind::Surface10));
   EXPECT_TRUE(r.add_implementation(surface(OutputKind::Surface10, true), &why)) << why;  // preset_of names it
   for (FusedOutput o : loop::kFusedOutputs) {
-    if (one_plane ? planar(o) : linear(o)) continue;
+    if ((one_plane ? planar(o) : linear(o)) || beside.value_or(wide(o)) != wide(o)) continue;
     const auto form = [&](FusedForm f, U link, U passes) {  // before the capture
       if (planar(o) || linear(o)) f.chain.back().group = surface(kind_of(o), wide(o)).id;
       if (planar(o)) f.exec = loop::test::captured(std::move(f.exec), f.id, bits_of(o), link, passes);
