@@ -2,12 +2,12 @@
 
 **Yes, a little more accurate. In every one of 264 pictures drawn blind
 from 22 shots, at 1080p and at 4K, its 2D pass is nearer to the exact
-picture than today's.** 15 of the shots had no part in making it. No
+picture than the old one's.** 15 of the shots had no part in making it. No
 difference in the worst places can be seen without enlarging them, and
 in the finished files the encoder leaves nearly the same picture.
 
 [The new renderer's lead in speed](renderer-transfer.md) says nothing about
-this. Until now it had been checked against today's pictures only, and
+this. Until now it had been checked against the old one's pictures only, and
 against finer ones at four pixels.
 
 ## Against the exact picture
@@ -18,7 +18,7 @@ trapezoids and laid over each other without sampling
 either renderer). Six moments a shot, one in each sixth, chosen by a
 hash.
 
-| 1080p, today's → the new | Tuned, 4 shots | **Untouched, 15** | Examples, 3 |
+| 1080p, old → new | Tuned, 4 shots | **Untouched, 15** | Examples, 3 |
 |---|---:|---:|---:|
 | PSNR over all pixels | 59.7 → 60.3 dB | 59.6 → **60.3 dB** | 62.4 → 62.7 dB |
 | pixels more than 8 codes of 255 off, in a million | 301 → 231 | 154 → **97** | 157 → 139 |
@@ -28,7 +28,7 @@ hash.
 | finished file, luma, PSNR | 54.0 → 53.7 dB | 55.0 → 55.0 dB | 59.0 → 59.0 dB |
 | finished file, chroma, PSNR | 54.6 → 54.5 dB | 56.4 → 56.3 dB | 60.5 → 60.4 dB |
 
-| 4K, today's → the new | Tuned, 4 shots | **Untouched, 15** | Examples, 3 |
+| 4K, old → new | Tuned, 4 shots | **Untouched, 15** | Examples, 3 |
 |---|---:|---:|---:|
 | PSNR over all pixels | 62.5 → 62.8 dB | 62.3 → **62.7 dB** | 64.9 → 65.0 dB |
 | pixels more than 8 codes of 255 off, in a million | 176 → 160 | 98 → **83** | 95 → 92 |
@@ -52,7 +52,7 @@ made afterwards, among the untouched.
   same pixel. The new pass's worst is the larger in nine, all at 1080p, by at
   most four codes.
 
-![Six of the worst places, 48 pixels wide: exact, today's, the new one's, and eight times each one's error](renderer-quality.png)
+![Six of the worst places, 48 pixels wide: exact, the old one's, the new one's, and eight times each one's error](renderer-quality.png)
 
 ## In the finished files
 
@@ -62,19 +62,19 @@ each and compared with the exact one as Y, Cb and Cr.
 
 **The new files are 3% smaller and up to 0.3 dB further off in luma** (over
 a group; about a hundredth of a code). The difference comes from held
-pictures. Both renderers encode the first one equally well; today's goes on
+pictures. Both renderers encode the first one equally well; the old one goes on
 encoding it at every frame and comes closer, and the new one repeats it. 16
 of the shots hold a picture for 40 frames or more. The first 40 frames of
 their longest holds, at 1080p:
 
 | Luma PSNR of a hold's frame | 1st | 2nd | 4th | 6th | 40th |
 |---|---:|---:|---:|---:|---:|
-| `area_scale`, today's | 51.1 | 52.1 | 52.7 | 52.9 | 52.9 |
+| `area_scale`, the old | 51.1 | 52.1 | 52.7 | 52.9 | 52.9 |
 | `area_scale`, the new | 51.2 | 51.2 | 51.2 | 51.2 | 51.2 |
-| `tangent`, today's | 57.9 | 58.6 | 59.0 | 59.0 | 59.0 |
+| `tangent`, the old | 57.9 | 58.6 | 59.0 | 59.0 | 59.0 |
 | `tangent`, the new | 58.1 | 58.1 | 58.1 | 58.1 | 58.1 |
 
-In 11 of the 16 today's gains 1.0 to 2.0 dB by the sixth frame; in the other
+In 11 of the 16 the old one gains 1.0 to 2.0 dB by the sixth frame; in the other
 five, half a decibel or nothing. The new file's first frame is never more than 0.02
 dB behind.
 
@@ -89,7 +89,7 @@ PALLADION_2D=coverage2d`), 2026-12-22.
 ## What this doesn't say
 
 - The passes are drawn by their CPU forms, which the GPU's are tested
-  against: the new one to the byte, today's within one code. The files are
+  against: the new one to the byte, the old one's within one code. The files are
   the GPU's.
 - Both renderers and the exact picture take a stroke's outline from the
   same stroker, here at a thousandth of a pixel for the exact one. An error
