@@ -1,0 +1,237 @@
+// What an author's shader is written against: `import palladion.shader;`. C12 N6
+// (docs/doperpowers/plans/2026-12-11-p1-c12-n6-package-shaders.md); the engine's side is palladion.graph.package.
+//
+// An author writes a type that implements one of the interfaces below; the engine calls it. For all of them:
+//  - `Params` is a struct of numbers, vectors and matrices, then of Tex2D and Sampler handles: 80 bytes at most, handles
+//    last. The scene gives each its value; one that moves is an expression of time there, so a shader never sees the time.
+//  - A function returns the same for the same arguments. It has no pointer, no global and no binding, and no derivative
+//    either (ddx, Sample): what a pixel covers is passed in.
+//  - `seed` is a random number's only source, and stays the same while the picture does.
+//  - Colours are linear light in the sRGB primaries unless a point says otherwise.
+module shader;
+
+public typealias Tex2D = DescriptorHandle<Texture2D<float4>>;
+public typealias Tex2DUint = DescriptorHandle<Texture2D<uint>>;
+public typealias Sampler = DescriptorHandle<SamplerState>;
+
+// ---- Data: one texel of a field, a generated texture, or a table of instances --------------------------------------
+
+// `Texel` is float, float2, float4, uint, uint2 or uint4; the engine rounds it to the texture it is stored in. A table of instances is `count` records of `k` texels each.
+public interface IDataTexel {
+    associatedtype Params;
+    associatedtype Texel : ITexelElement;
+    static Texel eval(Params p, uint2 xy, uint2 extent, uint seed);
+}
+
+// ---- The whole frame, after the view transform: display-linear ------------------------------------------------------
+
+// From a pixel's own colour. `pos` is its centre, in pixels.
+public interface IFrameEffect {
+    associatedtype Params;
+    static float4 eval(Params p, float2 pos, float4 colour, uint seed);
+}
+
+// From the pixels round it too, as far as the reach the scene declares.
+public struct FrameIn {
+    internal Tex2D frame;
+    internal int2 centre;
+    internal int2 last;  // extent - 1
+    internal int reach;
+
+    // For the engine.
+    public __init(Tex2D frame, int2 centre, int2 extent, int reach) {
+        this.frame = frame;
+        this.centre = centre;
+        this.last = extent - 1;
+        this.reach = reach;
+    }
+    // The colour at `offset` from the pixel; beyond the reach or the frame's edge, that of the nearest pixel within.
+    public float4 load(int2 offset) {
+        const int2 d = clamp(offset, int2(-reach), int2(reach));
+        return frame.Load(int3(clamp(centre + d, int2(0), last), 0));
+    }
+}
+public interface IFrameFilter {
+    associatedtype Params;
+    static float4 eval(Params p, float2 pos, FrameIn frame, uint seed);
+}
+
+// ---- A surface's material -----------------------------------------------------------------------------------------
+
+// What a material reads of the mesh beyond its shape. A mesh that lacks one is refused by name when the film is built.
+public static const uint kReadsUv = 1u;
+public static const uint kReadsUv2 = 2u;
+public static const uint kReadsColor = 4u;
+public static const uint kReadsValue = 8u;
+
+// A normal, and how much the ones it stands for differ inside the pixel: the mean square of their angle to it. A
+// polished surface whose spread is left out sparkles.
+public struct SpreadNormal {
+    public float3 direction;  // in the scene; its length does not matter
+    public float spread;
+}
+
+// A point of a surface. ...X and ...Y are the change to the next pixel to the right and below.
+public struct MaterialPoint {
+    public float3 position, positionX, positionY;  // in the scene, metres
+    public float3 own, ownX, ownY;                 // in the surface's own space: a pattern of it moves with the surface
+    public float3 normal, normalX, normalY;        // unit, towards the viewer
+    public float3 flatNormal;                      // the triangle's, likewise
+    public float3 toEye;                           // unit
+    public bool front;                             // the side the triangle faces
+    public float2 uv, uvX, uvY;                    // kReadsUv
+    public float2 uv2, uv2X, uv2Y;                 // kReadsUv2
+    public float4 color;                           // kReadsColor
+    public float value;                            // kReadsValue
+    // For the engine: the mesh's tangent in the scene and its (u, v)'s hand, 1 or -1; a hand of 0 where it has none.
+    public float4 tangent;
+
+    // A texture over (u, v), filtered to what the pixel covers.
+    public float4 sample(Tex2D texture, Sampler sampler) { return texture.SampleGrad(sampler, uv, uvX, uvY); }
+    public float4 sample2(Tex2D texture, Sampler sampler) { return texture.SampleGrad(sampler, uv2, uv2X, uv2Y); }
+
+    // The normal a normal map gives: `n` is its texel times 2 minus 1, x along u and y along falling v (glTF's), `scale`
+    // its strength.
+    public SpreadNormal tangentNormal(float3 n, float scale = 1.0) {
+        float3 t = tangent.xyz, b;
+        if (tangent.w != 0.0) b = cross(normal, t) * tangent.w;
+        else {
+            // From how position and (u, v) change across the pixel.
+            const float3 across = cross(positionY, normal), down = cross(normal, positionX);
+            t = across * uvX.x + down * uvY.x;
+            b = -(across * uvX.y + down * uvY.y);
+            const float size = max(dot(t, t), dot(b, b));
+            const float inverse = size > 0.0 ? rsqrt(size) : 0.0;
+            t *= inverse;
+            b *= inverse;
+        }
+        SpreadNormal o;
+        const float3 turned = t * (n.x * scale) + b * (n.y * scale) + normal * n.z;
+        o.direction = dot(turned, turned) > 1e-12 ? turned : normal;
+        // Normals that were averaged are shorter. Less than kRoundingOfMap is only the rounding of 8 bits.
+        o.spread = saturate(2.0 * (1.0 - length(n)) - kRoundingOfMap) * scale * scale;
+        return o;
+    }
+}
+static const float kRoundingOfMap = 0.014;
+
+// How a surface scatters light and what it emits. Made by metalRough and changed by the functions of its own, whose
+// arguments are held to what each can mean; what it holds is the engine's.
+public struct Material {
+    internal float3 base;
+    internal float metal, roughness;
+    internal float3 radiance;
+    internal SpreadNormal bent;
+    internal bool bends;
+    internal float open;
+
+    // Light of its own, in cd/m2.
+    [mutating] internal void emit(float3 light) { radiance = max(light, 0.0); }
+    public Material emitting(float3 light) {
+        Material m = this;
+        m.emit(light);
+        return m;
+    }
+    // Another normal than the point's.
+    public Material withNormal(SpreadNormal n) {
+        Material m = this;
+        m.bent = n;
+        m.bends = true;
+        return m;
+    }
+    public Material withNormal(float3 direction, float spread = 0.0) {
+        SpreadNormal n;
+        n.direction = direction;
+        n.spread = spread;
+        return withNormal(n);
+    }
+    // The share of the light from all sides (the sky, the fill) that arrives, where the mesh does not show what holds it
+    // back: a texture's occlusion. No lamp is darkened by it.
+    public Material occluded(float share) {
+        Material m = this;
+        m.open = saturate(share);
+        return m;
+    }
+
+    // For the engine: the 16 bytes a surface's material is handed on in, `exposure` times its radiance.
+    public uint4 packed(float exposure) {
+        const uint3 b = uint3(sqrt(base) * 1023.0 + 0.5);
+        const uint4 u = uint4(float4(metal, roughness, sqrt(saturate(bent.spread)), open) * 255.0 + 0.5);
+        const uint flags = bends ? kBends : 0u;
+        return uint4(b.x | b.y << 10 | b.z << 20 | (flags & 3u) << 30, u.x | u.y << 8 | u.z << 16 | u.w << 24,
+                     sharedExponent(radiance * exposure), (bends ? octahedral(bent.direction) : 0u) | (flags >> 2) << 28);
+    }
+}
+
+// A metal (1) or not (0), rough (1) or polished (0). `base` is the colour of what it sends back.
+public Material metalRough(float3 base, float metal, float roughness) {
+    Material m;
+    m.base = saturate(base);
+    m.metal = saturate(metal);
+    m.roughness = saturate(roughness);
+    m.radiance = 0.0;
+    m.bent.direction = float3(0.0, 0.0, 1.0);
+    m.bent.spread = 0.0;
+    m.bends = false;
+    m.open = 1.0;
+    return m;
+}
+
+// `reads` is of kReads*.
+public interface ISurfaceMaterial {
+    associatedtype Params;
+    static const uint reads;
+    static Material eval(Params p, MaterialPoint at);
+}
+
+// ---- For the engine: a packed material read again ------------------------------------------------------------------
+
+// Bits a later kind of material sets are 0 in every record of this one.
+static const uint kBends = 1u;
+public struct MaterialRecord {
+    public float3 base;
+    public float metal, roughness;
+    public float3 emitted;  // radiance, pre-exposed
+    public float3 normal;   // unit, in the scene, on whichever side the author left it; the point's own where it is kept
+    public float spread;
+    public float open;
+}
+public MaterialRecord unpackMaterial(uint4 w, float3 normal) {
+    MaterialRecord o;
+    const float3 b = float3(uint3(w.x, w.x >> 10, w.x >> 20) & 1023u) / 1023.0;
+    const float4 u = float4(uint4(w.y, w.y >> 8, w.y >> 16, w.y >> 24) & 255u) / 255.0;
+    o.base = b * b;
+    o.metal = u.x;
+    o.roughness = u.y;
+    o.spread = u.z * u.z;
+    o.open = u.w;
+    o.emitted = fromSharedExponent(w.z);
+    o.normal = (w.x >> 30 & kBends) != 0u ? fromOctahedral(w.w & 0xfffffffu) : normal;
+    return o;
+}
+
+// Nine bits for each colour and five for their exponent, as the shared-exponent texture format has them.
+uint sharedExponent(float3 c) {
+    c = min(c, 65408.0);
+    const float top = max(max(c.r, c.g), c.b);
+    int e = top > 0.0 ? max(int(asuint(top) >> 23) - 127, -16) + 1 : -15;
+    if (uint(top * exp2(float(9 - e)) + 0.5) == 512u) ++e;
+    const uint3 m = uint3(c * exp2(float(9 - e)) + 0.5);
+    return m.x | m.y << 9 | m.z << 18 | uint(e + 15) << 27;
+}
+float3 fromSharedExponent(uint w) {
+    return float3(uint3(w, w >> 9, w >> 18) & 511u) * exp2(float(int(w >> 27) - 24));
+}
+uint octahedral(float3 n) {
+    n /= abs(n.x) + abs(n.y) + abs(n.z);
+    const float2 side = select(n.xy >= 0.0, float2(1.0), float2(-1.0));
+    const float2 p = n.z >= 0.0 ? n.xy : (1.0 - abs(n.yx)) * side;
+    const uint2 q = uint2(saturate(p * 0.5 + 0.5) * 16382.0 + 0.5);  // an even count of steps, so that an axis is exact
+    return q.x | q.y << 14;
+}
+float3 fromOctahedral(uint w) {
+    const float2 p = float2(uint2(w, w >> 14) & 16383u) / 8191.0 - 1.0;
+    float3 n = float3(p, 1.0 - abs(p.x) - abs(p.y));
+    if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * select(n.xy >= 0.0, float2(1.0), float2(-1.0));
+    return normalize(n);
+}
