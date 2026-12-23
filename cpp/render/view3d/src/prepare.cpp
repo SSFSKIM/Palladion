@@ -382,7 +382,7 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
       r.emission[3] = mat.roughness;
       r.params[0] = mat.metalness;
       const bool display = d.domain == schema::RadiometricDomain::DisplayReferred;
-      r.meta[0] = (d.translucent ? kFlagTranslucent : 0u) | (display ? kFlagDisplay : 0u);
+      r.meta[0] = (d.translucent ? kFlagTranslucent | (d.glass ? kFlagGlass : 0u) : 0u) | (display ? kFlagDisplay : 0u);
       r.meta[2] = i;
     }
 

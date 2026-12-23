@@ -116,7 +116,7 @@ Hash draw3_leaf(const Draw3& d, Bytes* preimage) {
   const Material& m = d.material;
   e.f32s(m.base_color).f32(m.metalness).f32(m.roughness).f32s(m.emission);
   const bool shadowless = !d.casts_shadows && d.domain == schema::RadiometricDomain::SceneReferred;
-  e.u8(d.translucent ? 1 : 0).u8(std::uint8_t(d.domain)).u8(std::uint8_t((d.double_sided ? 1 : 0) | (shadowless ? 2 : 0)));
+  e.u8(d.translucent ? 1 : 0).u8(std::uint8_t(d.domain)).u8(std::uint8_t((d.double_sided ? 1 : 0) | (shadowless ? 2 : 0) | (d.translucent && d.glass ? 4 : 0)));
   if (const auto& c = d.color_by)  // absent: the bytes from before it
     e.u8(std::uint8_t(c->value)).f32(c->low).f32(c->high).hash(c->stops ? c->stops->hash : Hash{}).f32(c->share);
   return e.done();

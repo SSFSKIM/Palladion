@@ -48,7 +48,9 @@ inline constexpr char kWideSurfaces[] = "engine.surfaces.wide";
 /// The same of the nearest transparent surface that a sample sees, where nothing opaque is before it: what light arrives at
 /// a pane, or at a thing that fades in, is asked for as at anything else. Only of what is lit and not wholly clear. What
 /// lies behind a sample's nearest is in no list. A frame asks for it only where it draws such a surface
-/// (FrameData::front). The shading of a transparent fragment finds its surface by frontSurface (surfaces.slang).
+/// (FrameData::front). One parameter more, the last, says of which draws: 0 of those that only fade now, 1 of those that
+/// are never opaque in the scene (scene::Draw3::glass). Neither kind hides the other here, so that a thing which begins to
+/// fade in before a pane takes no light from it, nor a pane from a thing that turns opaque behind it. The shading of a transparent fragment finds its surface by frontSurface (surfaces.slang).
 inline constexpr char kFrontSurfaces[] = "engine.surfaces.front";
 inline constexpr char kWideFrontSurfaces[] = "engine.surfaces.front.wide";  // as engine.surfaces.wide
 

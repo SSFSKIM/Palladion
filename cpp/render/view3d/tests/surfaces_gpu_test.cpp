@@ -106,6 +106,7 @@ void register_reader(Registry& r) {
 
 // ---- What opens the tiles ---------------------------------------------------------------------------------------
 
+enum class Of { View, Front, Glass, Under };  // Front: of what fades
 struct OpenPush {
   A from, tiles;
   U size[2], count, pad;
@@ -162,7 +163,6 @@ void register_open(Registry& r, const OpenWords& words) {
   ASSERT_TRUE(r.prefer(kOpen, gpu::DeviceClass::VulkanCore, {"open"}, &why)) << why;
 }
 
-enum class Of { View, Front, Under };
 struct Reader {
   gpu::Device& d;
   OpenWords words;
@@ -202,7 +202,8 @@ struct Reader {
     Params view{Value::of(desc->view->hash), Value::of(desc->scene3->hash), Value::u32(0)};
     const U across = width + 2 * margin, down = height + 2 * margin;
     if (margin) view.push_back(Value::u32(across)), view.push_back(Value::u32(down));
-    const std::string kind = of == Of::Under ? kWideUnderSurfaces : of == Of::Front ? margin ? kWideFrontSurfaces : kFrontSurfaces : margin ? kWideSurfaces : kSurfaces;
+    if (of == Of::Front || of == Of::Glass) view.push_back(Value::u32(of == Of::Glass));
+    const std::string kind = of == Of::Under ? kWideUnderSurfaces : of == Of::Front || of == Of::Glass ? margin ? kWideFrontSurfaces : kFrontSurfaces : margin ? kWideSurfaces : kSurfaces;
     std::vector<std::vector<Input>> inputs{formulas};
     if (of == Of::Under) inputs.push_back({Input::of(b.add(kOpen, view, {formulas}))});
     const auto found = b.add(kind, view, inputs);
@@ -263,7 +264,10 @@ struct Oracle {
       : width(frame_w + 2 * margin), height(frame_h + 2 * margin), pixels(std::size_t(width) * height) {
     const U w = width, h = height;
     for (int a = 0; a < 3; ++a) eye[a] = f.view3d.steps[0].camPos[a];
-    for (const U draw : of == Of::Front ? f.numbered() : f.view3d.opaque) {
+    const bool front = of == Of::Front || of == Of::Glass;
+    auto draws = f.view3d.opaque;
+    if (front) draws.insert(draws.end(), f.front(of == Of::Glass).begin(), f.front(of == Of::Glass).end());
+    for (const U draw : draws) {
       const DrawRecord& r = f.view3d.records[draw];
       const auto* mesh = flatbuffers::GetRoot<schema::MeshData>(meshes(f.source->scene3->draws[draw].mesh).data());
       const auto& p = *mesh->positions();
@@ -327,7 +331,7 @@ struct Oracle {
             }
       }
     }
-    if (of == Of::Front)
+    if (front)
       for (auto& pixel : pixels)
         for (Hit& hit : pixel)
           if (std::ranges::find(f.view3d.opaque, U(hit.draw)) != f.view3d.opaque.end()) hit.draw = -1;
@@ -353,7 +357,7 @@ TEST(SurfacesGpu, APixelHasTheSurfacesThatItsSamplesSee) {
   for (const auto& [scene, frame_width, frame_height, ns, margin, of] :
        {std::tuple{Scene{.back = true}, 128u, 72u, A(0), 0u, Of::View}, {Scene{.hills = true}, 250u, 141u, A(0), 0u, Of::View}, {Scene{.hills = true, .camera = .3f}, 128u, 72u, A(300'000), 0u, Of::View},
         {Scene{.back = true, .fov = .5f}, 128u, 72u, A(0), 48u, Of::View}, {Scene{.hills = true, .camera = .3f}, 131u, 61u, A(300'000), 21u, Of::View},
-        {Scene{.back = true, .glass = true}, 250u, 141u, A(0), 0u, Of::Front}, {Scene{.glass = true, .camera = .3f}, 128u, 72u, A(300'000), 21u, Of::Front}, {Scene{.glass = true}, 128u, 72u, A(0), 0u, Of::View},
+        {Scene{.back = true, .glass = true}, 250u, 141u, A(0), 0u, Of::Front}, {Scene{.glass = true, .camera = .3f}, 128u, 72u, A(300'000), 21u, Of::Front}, {Scene{.glass = true}, 250u, 141u, A(0), 0u, Of::Glass}, {Scene{.glass = true, .camera = .3f}, 128u, 72u, A(0), 21u, Of::Glass}, {Scene{.glass = true}, 128u, 72u, A(0), 0u, Of::View},
         {Scene{.back = true, .hills = true}, 250u, 141u, A(0), 24u, Of::Under}, {Scene{.hills = true, .camera = .3f}, 128u, 72u, A(300'000), 13u, Of::Under}}) {
     SCOPED_TRACE(::testing::Message() << frame_width << "x" << frame_height << " hills " << scene.hills << " margin " << margin << " of " << int(of));
     std::vector<Pixel> got;
@@ -472,7 +476,7 @@ TEST(SurfacesGpu, APixelHasTheSurfacesThatItsSamplesSee) {
     if (of == Of::Under) EXPECT_GT(closed, width * height / 4);
     EXPECT_GT(counts[1], 100u);
     EXPECT_GT(counts[2], 100u);
-    if (of == Of::Front) EXPECT_EQ(unlit, 0u);
+    if (of == Of::Front || of == Of::Glass) EXPECT_EQ(unlit, 0u);
     if (of == Of::View) EXPECT_GT(unlit, 100u);
     EXPECT_GT(exact, of == Of::View ? 500u : 100u);
     if (scene.back && of == Of::View) EXPECT_GT(behind, 100u);

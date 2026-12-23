@@ -228,6 +228,7 @@ struct Draw3 {
   schema::RadiometricDomain domain = schema::RadiometricDomain::DisplayReferred;
   bool double_sided = false;
   bool casts_shadows = false;  // it throws a shadow; never a display-referred draw
+  bool glass = false;          // of a translucent one: it is never opaque in the whole scene, not only fading now
   std::uint32_t entity = 0;
   Hash leaf;
 };

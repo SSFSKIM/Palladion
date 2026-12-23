@@ -15,7 +15,7 @@
 namespace palladion::render::view3d {
 
 inline constexpr std::uint32_t kMaxLights = 8;
-inline constexpr std::uint32_t kFlagTranslucent = 1, kFlagDisplay = 2;
+inline constexpr std::uint32_t kFlagTranslucent = 1, kFlagDisplay = 2, kFlagGlass = 4;
 
 // Shader records. The band and pool fields not known until recording are zero.
 struct StepUniforms {

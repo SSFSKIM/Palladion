@@ -168,7 +168,7 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
   b.light({{1, .2f, -.4f}, {.3f, .5f, 1}, 40});  // far past white
   if (!scene.lamp_goes) b.environment({.05f, .06f, .08f});
   const auto put = [&](const ir::Hash& mesh, float x, float y, float z, float size, float turn, bool lit, scene::Vec4 colour,
-                       float mirror = 1, bool translucent = false) {
+                       float mirror = 1, bool translucent = false, bool glass = false) {
     scene::Draw3 d;
     const float c = std::cos(turn) * size, s = std::sin(turn) * size;
     d.mesh = mesh;
@@ -176,7 +176,7 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
     d.domain = lit ? schema::RadiometricDomain::SceneReferred : schema::RadiometricDomain::DisplayReferred;
     d.material = {colour, lit ? .3f : 0.f, .45f, {}};
     d.double_sided = mesh == meshes.fan;
-    d.translucent = translucent;
+    d.translucent = translucent, d.glass = glass;
     d.entity = U(1 + x * 7 + 50);
     b.draw3(d);
   };
@@ -214,8 +214,9 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
   if (scene.translucent) put(meshes.cube, 0, 0, 2.f, .8f, .3f, true, {.5f, .5f, .5f, .4f}, 1, true);
   if (scene.glass) {
     put(meshes.hills, -.1f, .2f, .3f, 3.6f, .9f, true, {.3f, .6f, .8f, .35f}, 1, true);
-    put(meshes.cube, .4f, .5f, 1.1f, 1.3f, .7f, true, {.7f, .4f, .3f, .5f}, -1, true);
+    put(meshes.cube, .4f, .5f, 1.1f, 1.3f, .7f, true, {.7f, .4f, .3f, .5f}, -1, true, true);
     put(meshes.fan, -.6f, -.3f, 1.9f, 2.2f, .4f, true, {.5f, .6f, .3f, 1}, 1, true);
+    put(meshes.cube, -1.4f, -.7f, 1.6f, 1.5f, 1.2f, true, {.3f, .5f, .6f, .2f}, 1, true, true);
     put(meshes.cube, 0, 0, 3.f, 1.6f, .3f, false, {.5f, .5f, .5f, .4f}, 1, true);  // has its light
     put(meshes.cube, 0, 0, 3.5f, 1.4f, .3f, true, {.5f, .5f, .5f, 0}, 1, true);    // not to be seen
   }

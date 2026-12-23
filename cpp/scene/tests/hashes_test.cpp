@@ -625,6 +625,15 @@ TEST(SceneHashes, AShadowlessSurfaceIsAnotherDraw) {
   EXPECT_NE(draw3_leaf(d), draw3_leaf(w.m));
 }
 
+/// What is never opaque is another draw than what fades at this frame; for an opaque one it says nothing.
+TEST(SceneHashes, GlassIsAnotherDrawThanWhatFades) {
+  Draw3 d = World().m, glass = d;
+  d.translucent = false, glass.translucent = false, glass.glass = true;
+  EXPECT_EQ(draw3_leaf(d), draw3_leaf(glass));
+  d.translucent = glass.translucent = true;
+  EXPECT_NE(draw3_leaf(d), draw3_leaf(glass));
+}
+
 TEST(SceneHashes, GoldenBytesOfEveryKind) {
   const World w;
   const auto got = computed(w, nullptr);

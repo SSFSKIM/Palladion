@@ -83,10 +83,14 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
     }
   }
   numbered_ = view3d.opaque;
-  for (const std::uint32_t draw : view3d.translucent) {
-    bool seen = false;
-    for (std::size_t k = 0; k < view3d.steps3d && !seen; ++k) seen = view3d.records[k * view3d.record_count + draw].base[3] > 0;
-    if (seen && draws[draw].domain == schema::RadiometricDomain::SceneReferred) numbered_.push_back(draw);
+  for (const bool glass : {false, true}) {
+    if (glass) glass_ = numbered_.size();
+    for (const std::uint32_t draw : view3d.translucent) {
+      if (draws[draw].glass != glass || draws[draw].domain != schema::RadiometricDomain::SceneReferred) continue;
+      bool seen = false;
+      for (std::size_t k = 0; k < view3d.steps3d && !seen; ++k) seen = view3d.records[k * view3d.record_count + draw].base[3] > 0;
+      if (seen) numbered_.push_back(draw);
+    }
   }
   std::vector<std::pair<std::uint32_t, std::uint32_t>> triangles;
   triangles.reserve(numbered_.size());
@@ -1174,9 +1178,10 @@ static void draw(RecordContext& c, gpu::Pipeline* pipeline, std::span<const U> d
   if (draw_meshes(c, *e, pipeline, push, f, draws, kStepUses, c.nodes.front()->params[2].u)) e->end();
 }
 
-void record(RecordContext& c, gpu::Pipeline* pipeline, bool front) {
-  const auto& f = frame(c.frame);
-  draw(c, pipeline, front ? f.numbered() : f.view3d.opaque, nullptr);
+void record(RecordContext& c, gpu::Pipeline* pipeline, std::span<const U> over) {
+  auto draws = frame(c.frame).view3d.opaque;
+  draws.insert(draws.end(), over.begin(), over.end());
+  draw(c, pipeline, draws, nullptr);
 }
 void record_under(RecordContext& c, gpu::Pipeline* pipeline, gpu::Pipeline* open) { draw(c, pipeline, frame(c.frame).view3d.opaque, open); }
 

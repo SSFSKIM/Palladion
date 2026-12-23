@@ -62,6 +62,9 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, Of of) {
 }
 
 const FrameData& data_of(const void* frame) { return *regions::FrameContext::from(frame).producers.view; }
+// The draws that a node of engine.surfaces.front looks for.
+template <class Context>
+std::span<const U> front_of(const Context& c) { return data_of(c.frame).front(c.nodes.front()->params.back().u != 0); }
 
 // The records of the pixels' other surfaces: three a pixel at most.
 Bytes rest_records(const SizeContext& c) {
@@ -76,7 +79,7 @@ Sizes sizes(const SizeContext& c, Of of) {
   for (int k = 0; k < 3; ++k) s.slots.push_back(sizeof(gpu::BumpCounterWords));
   s.counts = raster_step::counts(c.frame, c.width, c.height);
   if (of == Of::Front)
-    for (const U draw : data_of(c.frame).front()) std::ranges::find(s.counts, "opaque", &Count::name)->total += data_of(c.frame).index_count(draw) / 3;
+    for (const U draw : front_of(c)) std::ranges::find(s.counts, "opaque", &Count::name)->total += data_of(c.frame).index_count(draw) / 3;
   s.counts.push_back({"rows", c.height, 1});
   if (rest_records(c) > (UINT32_MAX - Bytes(gpu::kBumpInFlight) * 3 * kRecordWords) / kRecordWords)
     s.error = "a view's surfaces exceed guarded pool addressing";
@@ -102,7 +105,7 @@ void record(RecordContext& c, Of of) {
     case Addresses: return id_step::record_addresses(c, c.pipelines[0]);
     case Numbers:
       if (of == Of::Under) return id_step::record_under(c, c.pipelines[1], c.pipelines[3]);
-      return id_step::record(c, c.pipelines[1], of == Of::Front);
+      return id_step::record(c, c.pipelines[1], of == Of::Front ? front_of(c) : std::span<const U>{});
     case Initialize:
     case Keep: c.list.copy(c.pass, 0, 0, sizeof(gpu::BumpCounterWords)); return;
     default: break;
@@ -114,10 +117,9 @@ void record(RecordContext& c, Of of) {
   e->bump({1, 0, U(c.sizes.output_bytes[0][SurfacesRest] / 4), 3 * kRecordWords, 0, gpu::BumpForm::Guarded});
   U from = 1;  // the first number that it looks for
   if (of == Of::Front) {
-    const auto& f = data_of(c.frame);
     from = UINT32_MAX;
-    for (const U draw : f.front())
-      if (const U first = f.triangle_ids().first[draw]) from = std::min(from, first);
+    for (const U draw : front_of(c))
+      if (const U first = data_of(c.frame).triangle_ids().first[draw]) from = std::min(from, first);
   }
   const Find push{e->address(c.uses[3][0]), e->address(c.uses[1][0]), e->address(out[SurfacesRest]), {0, begin}, {c.width, end}, from, 0,
                   e->handle(c.uses[0][0]), e->handle(out[SurfacesK]), e->handle(out[SurfacesS]), e->handle(out[SurfacesMore])};
@@ -147,7 +149,7 @@ std::vector<std::uint32_t> chunk_draws(const FrameData& f) {
 }
 
 namespace {
-void add_kind(Registry& r, std::string id, Grid grid, Reuse reuse, bool wide = false) {
+void add_kind(Registry& r, std::string id, Grid grid, Reuse reuse, bool wide = false, bool front = false) {
   const NodeKind* view = r.kind("engine.view3d");
   if (!view) throw std::logic_error("register_surfaces_kind: after the engine's kinds");
   NodeKind k;
@@ -170,6 +172,11 @@ void add_kind(Registry& r, std::string id, Grid grid, Reuse reuse, bool wide = f
       return t;
     };
   }
+  if (front) {
+    ParamDecl p;
+    p.name = "glass", p.type = ParamType::U32;
+    k.params.push_back(p);
+  }
   k.reuse = reuse;
   std::string error;
   if (!r.add_kind(std::move(k), &error)) throw std::logic_error("register_surfaces_kind: " + error);
@@ -188,8 +195,8 @@ void register_surfaces_kind(Registry& r) {
                       "", false}, &error));
   add_kind(r, kSurfaces, Grid::frame(), Reuse::Shared);
   add_kind(r, kWideSurfaces, Grid::frame(), Reuse::Frame, true);
-  add_kind(r, kFrontSurfaces, Grid::frame(), Reuse::Shared);
-  add_kind(r, kWideFrontSurfaces, Grid::frame(), Reuse::Frame, true);
+  add_kind(r, kFrontSurfaces, Grid::frame(), Reuse::Shared, false, true);
+  add_kind(r, kWideFrontSurfaces, Grid::frame(), Reuse::Frame, true, true);
 }
 
 namespace {

@@ -45,15 +45,17 @@ struct FrameData final {
   }
   const TriangleIds& triangle_ids() const { return ids_; }
   // The draws whose triangles have numbers, in the numbers' order: the opaque ones, then those whose nearest surfaces are
-  // engine.surfaces.front's, which are transparent, visible and lit.
+  // engine.surfaces.front's, which are transparent, visible and lit: first those that fade, then those of glass
+  // (scene::Draw3::glass).
   std::span<const std::uint32_t> numbered() const { return numbered_; }
-  std::span<const std::uint32_t> front() const { return numbered().subspan(view3d.opaque.size()); }
+  std::span<const std::uint32_t> front(bool glass) const { return glass ? numbered().subspan(glass_) : numbered().subspan(view3d.opaque.size(), glass_ - view3d.opaque.size()); }
 
  private:
   FrameData(std::shared_ptr<const scene::FrameDescription>, const schema::PresetSettingsT&, const ResourceFn&, loop::ResidentStore*, const FrameData*);
   std::shared_ptr<const loop::ResidentSet> residents_;
   std::vector<Mesh> meshes_;
   std::vector<std::uint32_t> numbered_;
+  std::size_t glass_ = 0;  // where those of glass begin
   TriangleIds ids_;
 };
 
