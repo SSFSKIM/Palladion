@@ -74,6 +74,12 @@ TileLists tile_lists(const CpuStep& step) {
   std::array<std::vector<uint32_t>, 3> with_edges, with_complex;  // without levels, a few, many
   std::vector<FlatValue> values;
   Record last;  // the entries behind the last value
+  const auto rare = [&](uint32_t entry) {
+    if (entry < kBorder) return PAINT_RARE(paints[entry & kIndexMask].what);
+    return (entry & ~kBorder) >> kBorderShift == 2 && paints.groups->ends[entry & kEndMask].blend > BLEND_MULTIPLY;
+  };
+  const bool some = std::ranges::any_of(paints.draws, [](const Paint& p) { return PAINT_RARE(p.what); }) ||
+                    (paints.groups && std::ranges::any_of(paints.groups->ends, [](const LevelEnd& e) { return e.blend > BLEND_MULTIPLY; }));
   out.tiles.reserve(v.index.size() + 64);
   for (size_t t = 0; t < v.index.size(); ++t) {
     const Index& ix = v.index[t];
@@ -94,7 +100,8 @@ TileLists tile_lists(const CpuStep& step) {
     if (c.levels > kMostLevels)
       throw std::invalid_argument("coverage2d: " + std::to_string(c.levels) + " levels of groups at one place; at most " +
                                   std::to_string(kMostLevels) + " can be drawn");
-    const size_t kind = c.levels == 1 ? 0 : c.levels <= kFewLevels ? 1 : 2;
+    const Record r = v.tile(t);
+    const size_t kind = c.levels > kFewLevels || (some && std::ranges::any_of(r.subspan(r[1] & kHasComplex ? 10 : 2, r[0]), rare)) ? 2 : c.levels - 1;
     with_edges[kind].insert(with_edges[kind].end(), {uint32_t(t), ix.offset});
     add(out.edged_work, edged(c));
     if (c.complex) {
@@ -102,7 +109,7 @@ TileLists tile_lists(const CpuStep& step) {
       add(out.complex_work, complex(c));
     }
     if (kind) {
-      const uint64_t n = c.levels * (c.entries + (c.complex ? complex(c).batch_entries : 0));
+      const uint64_t n = std::max(uint32_t(c.levels), kFewLevels) * (c.entries + (c.complex ? complex(c).batch_entries : 0));
       out.level_entries += n, out.most_level_entries = std::max(out.most_level_entries, n);
     }
   }

@@ -134,8 +134,8 @@ std::shared_ptr<const ColourList> make_list(const scene::StopList& stops, schema
       else hard.push_back(-h), hard.push_back(2 - h);
     }
 
-  // The least reach at which the mean over a pixel leaves a corner by more than a quarter of a code of 255: a quarter
-  // of the change of slope there times the reach.
+  // The least reach at which the mean over a pixel leaves a corner by more than a code of 255: a quarter of the change of
+  // slope there times the reach.
   double bend = 0;
   const auto slope = [&](size_t i, size_t k) {  // of the piece that starts at i
     const double length = double(e[i + 1].place) - e[i].place;
@@ -148,8 +148,9 @@ std::shared_ptr<const ColourList> make_list(const scene::StopList& stops, schema
     else bend = std::max({bend, std::fabs(first), std::fabs(end)}) * (spread == schema::Spread::Reflect ? 2 : 1);
   }
 
-  // The cells: as few as hold the colours, but for one in 32 at most.
-  constexpr uint32_t kMostBits = 8, kSteps = 4u << kMostBits;
+  // The cells: as few as hold the colours, but for one in 32 where a hard stop needs the entries. A corner that no cell's
+  // end meets is cut by the straight line of its cell, by a code of 1023 at most, or by half of one of 255 in the finest.
+  constexpr uint32_t kMostBits = 10, kSteps = 4u << kMostBits;
   std::vector<std::optional<D4>> made(kSteps + 1);
   const auto colour = [&](size_t i) -> const D4& {  // at i / kSteps
     if (!made[i]) made[i] = all.at(double(i) / kSteps);
@@ -157,26 +158,35 @@ std::shared_ptr<const ColourList> make_list(const scene::StopList& stops, schema
   };
   std::vector<char> plain;
   uint32_t bits = 0;
+  size_t others = 0;
   for (;; ++bits) {
-    const size_t cells = size_t(1) << bits;
-    size_t others = 0;
+    const size_t cells = size_t(1) << bits, each = kSteps / cells;
+    others = 0;
     plain.assign(cells, 1);
+    bool bent = false;
     for (size_t i = 0; i < cells; ++i) {
       const double step = 1 / double(cells), from = double(i) * step;
       for (const double h : hard) plain[i] = plain[i] && !(h > from - step && h < from + 2 * step);
-      if (plain[i]) {
-        const size_t each = kSteps / cells;
-        const D4 &c0 = colour(i * each), &c1 = colour((i + 1) * each);
-        const auto hold = [&](double u, const D4& c) {
-          for (size_t k = 0; k < 4; ++k) plain[i] = plain[i] && std::fabs(c[k] - (c0[k] + (c1[k] - c0[k]) * u)) <= .24 / 1023;
-        };
-        for (size_t k = 1; k < 4; ++k) hold(.25 * double(k), colour(i * each + k * each / 4));
-        for (const double s : all.places)
-          if (s > from && s < from + step) hold((s - from) / step, all.at(s));
+      if (!plain[i]) {
+        ++others;
+        continue;
       }
-      others += !plain[i];
+      const D4 &c0 = colour(i * each), &c1 = colour((i + 1) * each);
+      double off = 0, cut = 0;
+      const auto far = [&](double u, const D4& c) {
+        double d = 0;
+        for (size_t k = 0; k < 4; ++k) d = std::max(d, std::fabs(c[k] - (c0[k] + (c1[k] - c0[k]) * u)));
+        return d;
+      };
+      bool corner = false;
+      for (const double s : all.places)
+        if (s > from && s < from + step) corner = true, cut = std::max(cut, far((s - from) / step, all.at(s)));
+      for (size_t k = 1; k < 4; ++k) off = std::max(off, far(.25 * double(k), colour(i * each + k * each / 4)));
+      off = std::max(off, cut);
+      if (off <= (corner ? 1 : .24) / 1023) continue;
+      if (bits < kMostBits || off > .5 / 255) bent = true, plain[i] = 0, ++others;
     }
-    if (others * 32 <= cells || bits == kMostBits) break;
+    if (bits == kMostBits || (!bent && others * 32 <= cells)) break;
   }
 
   auto out = std::make_shared<ColourList>();
@@ -185,8 +195,9 @@ std::shared_ptr<const ColourList> make_list(const scene::StopList& stops, schema
   out->opaque = std::ranges::all_of(e, [](const Entry& x) { return fixed_of(x.color)[3] == kOne; });
   out->first = fixed_of(e.front().color), out->last = fixed_of(e.back().color);
   out->bits = bits;
-  out->fine = float(std::min(1., 1 / (255 * std::max(bend, 1e-9))));
+  out->fine = float(std::min(1., 4 / (255 * std::max(bend, 1e-9))));
   out->hard = !hard.empty();
+  out->plain = others == 0;
   const size_t cells = size_t(1) << bits, words = LIST_HEADER + 4 * cells + n * ENTRY_WORDS + cells;
   out->words.assign((words + 3) / 4 * 4, 0);
   uint32_t* w = out->words.data();
@@ -589,6 +600,7 @@ Paint paint_of(const scene::Draw2& d, const scene::Affine2d& px, int width, int 
   const float reach = std::bit_cast<float>(placed.place[PLACE_REACH]);
   placed.place[PLACE_FLAGS] |= list->bits << 8;
   if (reach <= list->fine && (!list->hard || reach * float(1u << list->bits) <= 1)) placed.place[PLACE_FLAGS] |= PLACE_PLAIN;
+  if (!list->plain || (placed.place[PLACE_FLAGS] & (PLACE_PLAIN | PLACE_OUTSIDE)) != PLACE_PLAIN) p.what |= PAINT_LONG;
   if (list->opaque && a == 1 && p.blend() == BLEND_NORMAL && !(placed.place[PLACE_FLAGS] & PLACE_OUTSIDE)) p.what |= PAINT_OPAQUE;
   p.gradient = uint32_t(gradients.size());
   placed.list = list;

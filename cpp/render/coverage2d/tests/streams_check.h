@@ -165,14 +165,18 @@ inline Seen check_streams(const CpuStep& step) {
   for (size_t i = 0; i < edged[kind].size() / 2; ++i) {
     const uint32_t t = take(edged[kind], i, 2);
     const uint32_t levels = step.counts()[t].levels;
-    hold(kind == (levels == 1 ? 0 : levels == 2 ? 1 : 2), "a tile in the list of other levels");
+    const auto r = v.tile(t);
+    const bool rare = std::ranges::any_of(r.subspan(r[1] & kHasComplex ? 10 : 2, r[0]), [&](uint32_t e) {
+      return e < kBorder ? PAINT_RARE(draws[e & kIndexMask].what) : ((e >> kBorderShift) & 3) == 2 && draws.groups->ends[e & kEndMask].blend > BLEND_MULTIPLY;
+    });
+    hold(kind == (rare || levels > 2 ? 2 : levels - 1), "a tile in the list of other levels");
     const auto w = plain_work(v.tile(t));
     const auto entries = v.tile(t).subspan(2, w.any_edged ? 0 : v.tile(t)[0]);
     const bool graded = std::ranges::any_of(entries, [&](uint32_t e) { return e < kBorder && draws[e & kIndexMask].kind() != PAINT_SOLID; });
     hold((w.any_edged || graded) && edged[kind][i * 2 + 1] == v.index[t].offset, "an edged tile's record differs");
     hold(edged_work(step, t) == w.edged && complex_work(step, t) == w.complex, "a tile's work differs");
     add(simple, w.edged);
-    if (levels > 1) level_entries += levels * (w.edged.entries + w.complex.batch_entries);
+    if (kind) level_entries += std::max(levels, 2u) * (w.edged.entries + w.complex.batch_entries);
     if (!w.any_complex) continue;
     hold(c * 2 < complex[kind].size() && complex[kind][c * 2] == t && complex[kind][c * 2 + 1] == v.index[t].offset, "a complex tile is missing");
     add(mask, w.complex);

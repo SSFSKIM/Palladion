@@ -211,7 +211,7 @@ uint row_of(uint d, uint taken) { return taken == 0u ? d : gDraws[cU(C_GROUP_OF)
 void put_steps(uint tile, uint first, Folding f) {
   const uint word = at(R_TCNT,1u,tile,0u);
   uint n = 0u, now = 1u, levels = 1u, deep = 0u, edged = 0u, own = 0u;
-  bool held = false, sampled = false, graded_ = false;
+  bool held = false, sampled = false, graded_ = false, rare = false;
   for (uint i=0u; i<f.steps; ++i) {
     const uint s = sStep[STEP(i)];
     if (s == G2_NONE) continue;
@@ -225,11 +225,16 @@ void put_steps(uint tile, uint first, Folding f) {
     if (kind == S_END) now = sMaskAt[OPEN(--deep)];
     levels = max(levels,now);
     if (kind == S_MASK) sampled = sampled || (group_of(k)[GF_FLAGS]&GROUP_LUMINANCE) != 0u;
-    if (kind == S_END) sampled = sampled || !linear(gDraws[cU(C_ENDS)+4u*(group_of(k)[GF_END]+(more>>16))+2u]&15u);
+    if (kind == S_END) {
+      const uint blend = gDraws[cU(C_ENDS)+4u*(group_of(k)[GF_END]+(more>>16))+2u]&15u;
+      sampled = sampled || !linear(blend);
+      rare = rare || blend > BLEND_MULTIPLY;
+    }
     if (kind != S_DRAW) continue;
     const uint flags = gDraws[G2_DRAW_WORDS*row_of(sDraw[ENT(k)],more>>16)+10u];
     sampled = sampled || !linear(PAINT_BLEND(flags>>8));
     graded_ = graded_ || (flags&G2_GRADIENT) != 0u;
+    rare = rare || PAINT_RARE(flags>>8);
     if ((sWhat[ENT(k)]&E_EDGED) != 0u) ++own;
     if ((sWhat[ENT(k)]&E_EDGED) != 0u || (more&0xffffu) != 0u) ++edged;
     for (uint c = more&0xffffu; c != 0u && (clip_of(c)&C_USED) == 0u; c = (clip_of(c)>>10)&1023u) sClip[ENT(c-1u)] |= C_USED;
@@ -250,7 +255,7 @@ void put_steps(uint tile, uint first, Folding f) {
   const bool fits = take(B_STEP_WORDS,n+2u*(edged+clips),steps) && take(B_COVERS,own+clips,covers) && take(B_HELD,1u,slot);
   if (!fits) return;
   const bool value = edged == 0u && !graded_;
-  const uint kind = levels == 1u ? 0u : levels == 2u ? 1u : 2u;
+  const uint kind = rare || levels > 2u ? 2u : levels-1u;
   const uint h = at(R_HELD,G2_HELD_WORDS,slot,0u), to = regOff(R_STEPS)+steps, list = at(R_COVERS,G2_COVER_WORDS,covers,0u);
   gWork[h] = tile;
   gWork[h+1u] = steps;

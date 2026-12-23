@@ -418,88 +418,54 @@ Drawn drawn(uint* table, uint4 v, float keep, uint what, uint2 pixel) {
     return r;
 }
 
-// kAcross by kDown pixels of a tile, which one lane draws: what they share, nearly all that is read, is read once. A
-// kernel that has other work for its lanes gains nothing by it (the front passes' tiles, measured).
-static const uint kAcross = 4, kDown = 1, kBlock = kAcross * kDown;
-uint2 inBlock(uint k) { return uint2(k % kAcross, k / kAcross); }
-uint2 blockAt(uint lane) { return uint2(lane % (16u / kAcross) * kAcross, lane / (16u / kAcross) * kDown); }
-
-struct Block {
-    uint4 color[kBlock];
-    // The colours of a draw (`drawn`) in the block whose first pixel is `origin`, where `met` has a pixel's bit.
-    static Block of(uint* table, uint4 v, uint what, uint2 origin, uint met) {
-        Block s;
-        [ForceUnroll] for (uint k = 0u; k < kBlock; ++k) s.color[k] = v;
-        const uint kind = what & 15u;
-        if (kind == PAINT_SOLID) return s;
+// The same where no paint and no blend is rare (PAINT_RARE).
+uint4 commonColour(uint* table, uint4 v, uint what, uint2 pixel) {
+    const uint kind = what & 15u;
+    if (kind == PAINT_SOLID) return v;
+    if (kind == PAINT_PICTURE) {  // one read of one alpha
         uint4* place = (uint4*)(table + v.x);
-        const uint4 head = kind == PAINT_PICTURE ? place[0] : uint4(0u);
-        if (kind == PAINT_PICTURE && (head.x & PICTURE_COLOUR) == 0u && head.y == 1u && head.z == 0x3F800000u) {
-            // An alpha that is read once: nearly all pictures.
-            const Kept kept = Kept(place, head.x);
-            const float4 tint = asfloat(place[PICTURE_TINT / 4]);
-            const bool inverse = (head.x & PICTURE_INVERSE) != 0u;
-            [ForceUnroll] for (uint k = 0u; k < kBlock; ++k) {
-                const int64_t2 at = kept.at(origin + inBlock(k));
-                float alpha = clamp(alphaMean(table, kept.cells, kept.cell(at), kept.weights(at)) * kWhole, 0.0f, 1.0f);
-                if (inverse) alpha = 1.0f - alpha;
-                s.color[k] = fixed4Of(alpha * tint);
-            }
-            return s;
-        }
-        if (kind == PAINT_LINEAR || kind == PAINT_RADIAL) {
-            const Place at = Place(table, v, what);
-            if ((at.flags & PLACE_PLAIN) != 0u) {
-                // Centres' colours: nearly all pixels.
-                const List list = List.of(table, v, at.flags, what);
-                uint rest = 0u;
-                [ForceUnroll] for (uint k = 0u; k < kBlock; ++k) {
-                    float t;
-                    float3 of;
-                    float4 c;
-                    const bool painted = at.coordinate(origin + inBlock(k), t, of);
-                    if (!list.plain(t, c) && painted) rest |= 1u << k;
-                    s.color[k] = painted ? shown(c, what, asfloat(v.w)) : uint4(0u);
-                }
-                met &= rest;
-            }
-        }
-        [loop] for (uint i = 0u; i < kBlock; ++i) {
-            if (((met >> i) & 1u) == 0u) continue;
-            const uint4 one = drawn(table, v, 1.0f, what & 0xFFFFFF0Fu, origin + inBlock(i)).color;
-            [ForceUnroll] for (uint k = 0u; k < kBlock; ++k) if (k == i) s.color[k] = one;
-        }
-        return s;
+        const uint flags = place[0].x;
+        const Kept kept = Kept(place, flags);
+        const int64_t2 at = kept.at(pixel);
+        const float alpha = clamp(alphaMean(table, kept.cells, kept.cell(at), kept.weights(at)) * kWhole, 0.0f, 1.0f);
+        return fixed4Of(((flags & PICTURE_INVERSE) != 0u ? 1.0f - alpha : alpha) * asfloat(place[PICTURE_TINT / 4]));
     }
-    // Lays the draw's colours over these.
-    [mutating] void lay(uint mode, Block s, uint met) {
-        if (mode == BLEND_NORMAL) {
-            [ForceUnroll] for (uint k = 0u; k < kBlock; ++k)
-                if (((met >> k) & 1u) != 0u) color[k] = s.color[k].w == kOne ? s.color[k] : min(over(color[k], s.color[k]), kOne);
-            return;
-        }
-        [loop] for (uint i = 0u; i < kBlock; ++i) {
-            if (((met >> i) & 1u) == 0u) continue;
-            uint4 below = uint4(0u), own = uint4(0u);
-            [ForceUnroll] for (uint k = 0u; k < kBlock; ++k) if (k == i) {
-                below = color[k];
-                own = s.color[k];
-            }
-            below = blend(mode, below, own);
-            [ForceUnroll] for (uint k = 0u; k < kBlock; ++k) if (k == i) color[k] = below;
-        }
-    }
-    // What the draw lets through of a 3D sample (`drawn`'s keep, where `keep` holds for a solid, normal draw).
-    float through(uint k, uint what, float keep) {
-        return (what & 255u) == 0u ? keep : PAINT_BLEND(what) == BLEND_PLUS ? 1.0f : float(kOne - color[k].w) * asfloat(0x33800000u);
-    }
-};
+    const Place place = Place(table, v, what);
+    float t;
+    float3 at;
+    float4 c;
+    place.coordinate(pixel, t, at);
+    List.of(table, v, place.flags, what).plain(t, c);
+    return shown(c, what, asfloat(v.w));
+}
+uint4 commonBlend(uint mode, uint4 d, uint4 s) {
+    if (mode == BLEND_NORMAL) return s.w == kOne ? s : min(over(d, s), kOne);
+    if (mode == BLEND_PLUS) return uint4(min(d.xyz + s.xyz, kOne), d.w);
+    const uint3 both = uint3(mulFixed(s.x, d.x), mulFixed(s.y, d.y), mulFixed(s.z, d.z));
+    const uint alpha = s.w + mulFixed(kOne - s.w, d.w);
+    const uint4 below = mulFixed4(d, s.w), above = mulFixed4(s, d.w);
+    const uint3 t = mode == BLEND_SCREEN ? above.xyz + below.xyz - min(both, below.xyz) : both;
+    const uint4 rest = mulFixed4(s, kOne - d.w) + mulFixed4(d, kOne - s.w);
+    return uint4(min(t + rest.xyz, kOne), alpha);
+}
+Drawn drawnBy<let RARE : bool>(uint* table, uint4 v, float keep, uint what, uint2 pixel) {
+    if (RARE) return drawn(table, v, keep, what, pixel);
+    Drawn r;
+    r.color = commonColour(table, v, what, pixel);
+    r.keep = keep;
+    r.mode = PAINT_BLEND(what);
+    if ((what & 255u) != 0u) r.keep = r.mode == BLEND_PLUS ? 1.0f : float(kOne - r.color.w) * asfloat(0x33800000u);
+    return r;
+}
+uint4 blendBy<let RARE : bool>(uint mode, uint4 d, uint4 s) { return RARE ? blend(mode, d, s) : commonBlend(mode, d, s); }
 #else
 uint4 blend(uint mode, uint4 d, uint4 s) { return over(d, s); }
 Drawn drawn(uint* table, uint4 v, float keep, uint what, uint2 pixel) {
     const Drawn r = { v, keep, BLEND_NORMAL };
     return r;
 }
+Drawn drawnBy<let RARE : bool>(uint* table, uint4 v, float keep, uint what, uint2 pixel) { return drawn(table, v, keep, what, pixel); }
+uint4 blendBy<let RARE : bool>(uint mode, uint4 d, uint4 s) { return blend(mode, d, s); }
 #endif
 
 // A complex pixel: 64 samples in at most six fragments. Loops over the
@@ -553,7 +519,7 @@ struct Fragments {
             }
     }
 
-    [mutating] void translucent(uint2 m, Drawn d) {
+    [mutating] void translucent<let RARE : bool>(uint2 m, Drawn d) {
         uint taken = 0u;
         [ForceUnroll] for (uint f = 0u; f < kFragments; ++f)
             if (any2(mask[f])) taken |= 1u << f;
@@ -568,7 +534,7 @@ struct Fragments {
                     below = color[f];
                     met = any2(mask[f] & m);
                 }
-            if (met) below = blend(d.mode, below, d.color);
+            if (met) below = blendBy<RARE>(d.mode, below, d.color);
             [ForceUnroll] for (uint f = 0u; f < kFragments; ++f) if (f == i) all_[f] = below;
         }
 #endif
@@ -600,11 +566,12 @@ struct Fragments {
         }
     }
 
-    [mutating] void apply(uint2 m, Drawn d) {
+    [mutating] void applyBy<let RARE : bool>(uint2 m, Drawn d) {
         if (!any2(m)) return;
         if (d.replaces()) opaque(m, d.color);
-        else translucent(m, d);
+        else translucent<RARE>(m, d);
     }
+    [mutating] void apply(uint2 m, Drawn d) { applyBy<true>(m, d); }
 
 #if PAINTS
     [mutating] void applyAll(Drawn d) { apply(uint2(0xFFFFFFFFu, 0xFFFFFFFFu), d); }

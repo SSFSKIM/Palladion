@@ -32,6 +32,7 @@ struct ColourList {
   ir::Hash stops;
   schema::Spread spread;
   bool opaque = false, hard = false;  // has it a hard stop?
+  bool plain = false;                 // every cell holds its colours
   uint32_t bits = 0;                  // PLACE_BITS
   float fine = 0;                     // with a reach past this a pixel needs the mean at every corner, else at hard stops alone
   C4 first, last, mean;               // before the first stop, after the last, and over the whole period

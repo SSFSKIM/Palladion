@@ -283,6 +283,7 @@ Paint paint_image(const scene::Draw2& d, const Affine2d& px, int width, int heig
   if (share > 0) at.copies[1] = store.copy(use.image, k + 1, resources);
   at.reach = {0, 0, width, height};
   if (opaque && a == 1 && p.blend() == BLEND_NORMAL) p.what |= PAINT_OPAQUE;
+  p.what |= PAINT_LONG;
   p.gradient = uint32_t(pictures.size());
   pictures.push_back(std::move(at));
   return p;
