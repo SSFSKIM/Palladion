@@ -15,4 +15,4 @@ project file.
 `classroom`, `ripple`, `diorama` and `gearbox` are the four scenes 3D light is judged by: at time 0
 they stand where the study's pictures do. Each keeps its lamps in one place, near the top. They make
 their shapes and their moving camera with `solid.py`, which is numpy and the core SDK. `SUPPORTED`
-does not list them.
+does not list them before each has run on a Mac.
