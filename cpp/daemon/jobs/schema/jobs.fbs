@@ -175,6 +175,8 @@ table KeysRequest {
   settings: RenderSettings;
   frames: [FrameDescriptor];  // empty: every frame
   package_hash: string;
+  // Whose keys: FrameReply's `renderer`, to compare with that picture's. Empty: those `render` gives its frames.
+  renderer: string;
 }
 table KeysReply {
   outcome: Outcome;
@@ -352,6 +354,7 @@ table FrameReply {
   typeset_calls: ulong;
   backend_errors: uint;
   job_seconds: double;   // the whole job in the daemon
+  renderer: string;      // who drew it, and named its keys: "loop", which draws the pictures beside its own video, or "present"
 }
 
 // solve: the timing solve alone of the wire container (resource 0), as `pld-ir solve` gives

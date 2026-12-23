@@ -31,7 +31,9 @@ std::string seconds(SteadyClock::duration d) {
   return buf;
 }
 
-bool is_patient(const QueuedJob& job) { return job.job->patient == Patient::Yes; }
+constexpr auto kLooks = std::chrono::milliseconds(10);
+
+bool is_patient(const QueuedJob& job) { return job.job->patient != Patient::No; }
 
 }  // namespace
 
@@ -269,9 +271,11 @@ bool SessionChannel::holds_turn() const {
 
 // ------------------------------------------------------------------ the queue
 
-JobQueue::JobQueue(std::string build_id, std::function<void()> wake, std::size_t processors, Turns turns)
-    : build_id_(std::move(build_id)), wake_(std::move(wake)), turns_(turns) {
+JobQueue::JobQueue(std::string build_id, std::function<void()> wake, std::size_t processors, Turns turns,
+                   std::function<Beside()> pictures_beside)
+    : build_id_(std::move(build_id)), wake_(std::move(wake)), turns_(turns), pictures_beside_(std::move(pictures_beside)) {
   workers_.emplace_back(Lane::Device);
+  workers_.emplace_back(Lane::Picture);
   for (std::size_t i = 0; i < std::max<std::size_t>(processors, 1); ++i) workers_.emplace_back(Lane::Processor);
 }
 
@@ -279,7 +283,9 @@ std::size_t JobQueue::processors_here() {
   return std::clamp<std::size_t>(std::thread::hardware_concurrency() / 4, 2, 8);
 }
 
-Lane JobQueue::lane_locked(const QueuedJob& job) const { return job.job->lane; }
+Lane JobQueue::lane_locked(const QueuedJob& job) const {
+  return job.job->lane == Lane::Picture && pictures_beside() != Beside::Now ? Lane::Device : job.job->lane;
+}
 
 bool JobQueue::may_edit_locked(std::uint64_t conn) const {
   const auto it = clients_.find(conn);
@@ -299,7 +305,7 @@ SteadyClock::time_point JobQueue::edits_until_locked() const {
 std::deque<QueuedJob>::iterator JobQueue::next_locked(const Worker& worker, SteadyClock::time_point now,
                                                       std::optional<SteadyClock::time_point>& again) {
   if (std::ranges::any_of(workers_, [](const Worker& w) { return !w.free() && w.alone; })) return queue_.end();
-  auto patient = queue_.end(), other = queue_.end();  // the first of each in this lane
+  auto patient = queue_.end(), beside = queue_.end(), other = queue_.end();  // the first of each in this lane
   for (auto it = queue_.begin(); it != queue_.end(); ++it) {
     const Lane lane = lane_locked(*it);
     if (lane == Lane::Alone) {
@@ -308,16 +314,24 @@ std::deque<QueuedJob>::iterator JobQueue::next_locked(const Worker& worker, Stea
       return first && std::ranges::all_of(workers_, &Worker::free) ? it : queue_.end();
     }
     auto& of = is_patient(*it) ? patient : other;
-    if (lane == worker.lane && of == queue_.end()) of = it;
+    if (lane != worker.lane) continue;
+    if (of == queue_.end()) of = it;
+    if (it->job->patient == Patient::BesidePictures && beside == queue_.end()) beside = it;
   }
+  // Nobody tells the queue when pictures begin to go beside the device's job: the pictures' worker looks while one waits.
+  if (worker.lane == Lane::Picture && other == queue_.end() &&
+      std::ranges::any_of(queue_, [](const QueuedJob& j) { return j.job->lane == Lane::Picture; }))
+    again = now + kLooks;
   if (patient == queue_.end()) return other;
   const auto due = std::max(patient->since, owed_at_) + turns_.bound - (turn_ ? SteadyClock::duration{} : owed_);
   if (now >= due) return patient;
   if (other != queue_.end()) return other;
   if (turn_) return patient;
   const auto held = edits_until_locked();
-  if (now >= held) return patient;
-  again = std::min(held, due);
+  const auto passed = patient->since + turns_.bound;  // by masters that wait for no edit, whose turns `due` counts from
+  if (now >= held || now >= passed) return patient;
+  if (beside != queue_.end() && pictures_beside() != Beside::No) return beside;
+  again = std::min({held, due, passed});
   return queue_.end();
 }
 
@@ -325,7 +339,7 @@ Waiting JobQueue::waiting(const Worker& worker) {
   std::lock_guard lock(m_);
   const auto now = SteadyClock::now();
   const bool their_turn = worker.patient && turn_ && now - worker.since < owed_;
-  if (!their_turn && now < edits_until_locked()) return Waiting::Edit;
+  if (pictures_beside() != Beside::Now && !their_turn && now < edits_until_locked()) return Waiting::Edit;
   Waiting who = Waiting::Nobody;
   for (const QueuedJob& j : queue_) {
     const Lane lane = lane_locked(j);
