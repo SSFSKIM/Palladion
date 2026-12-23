@@ -48,6 +48,15 @@ def _listed(found: dict) -> str:
     return ", ".join(what + places(names) + (f", {_HELD[what]}" if what in _HELD else "") for what, names in found.items())
 
 
+def _near(word: str, names: list) -> list:
+    return difflib.get_close_matches(word, names, 4, 0.5) or [
+        n for n in names if word.casefold() in n.casefold()][:4] or names[:8]
+
+
+def _some(names: list, near: list) -> str:
+    return ", ".join(map(repr, near)) + (" ..." if len(names) > len(near) else "")
+
+
 class _Named:
     """A part of a model: found by its name, and those it holds by theirs."""
 
@@ -85,20 +94,31 @@ class _Named:
                     + ", ".join(repr("/".join(p)) for p, _ in found[:6]) + (" ..." if len(found) > 6 else ""),
                     "Say which, with the names it hangs from.")
         names = list(dict.fromkeys(p[-1] for p, _ in self._below()))
-        near = difflib.get_close_matches(want[-1], names, 4, 0.5) or [
-            n for n in names if want[-1].casefold() in n.casefold()][:4] or names[:8]
-        _refuse("MODEL_PART_UNKNOWN", f"no part is named {value!r}" + (
-            f"; there is {', '.join(map(repr, near))}" + (" ..." if len(names) > len(near) else "") if near else ": it has none"),
+        _refuse("MODEL_PART_UNKNOWN", f"no part is named {value!r}"
+                + (f"; there is {_some(names, _near(want[-1], names))}" if names else ": it has none"),
             "Take a name that `print(model.parts())` lists.")
 
     def parts(self) -> str:
-        """Its parts by name, those a part holds under it, as text to print."""
-        lines = [f"{'  ' * (len(p) - 1)}{p[-1]}" for p, _ in self._below()]
-        return "\n".join(lines)
+        """Its parts by name, those a part holds under it, with what each is made of, as text to print."""
+        return "\n".join("  " * (len(p) - 1) + p[-1] + (
+            f" ({m.material})" if isinstance(m, ModelSurface) and m.material not in (None, m._name) else "")
+            for p, m in self._below())
+
+    def made_of(self, material: str) -> Group:
+        """Every part that wears the file's material of that name, as a group: `car.made_of("paint").set_color(P.RED)`."""
+        worn = [m for m in self.get_family() if isinstance(m, ModelSurface)]
+        if found := [m for m in worn if m.material == material]:
+            return self.get_group_class()(*found)
+        names = sorted({m.material for m in worn if m.material is not None})
+        _refuse("MODEL_PART_UNKNOWN", f"no part is made of {material!r}: "
+                + (f"there is {_some(names, _near(material, names))}" if names else "the file names no materials"),
+                "Take a name that `print(model.parts())` shows in brackets, or a part by its own name.")
 
 
 class ModelSurface(_Named, _Closed):
-    """What a model draws in one material."""
+    """What a model draws in one material, whose name in the file is `material`."""
+
+    material: str | None = None
 
 
 class ModelPart(_Named, Owner):
@@ -115,7 +135,7 @@ def _surface(piece: gltf.Piece, name: str, key: str) -> ModelSurface:
     if any(m.emission):
         node.emission = m.emission
     made = ModelSurface(node)
-    made._name = name
+    made._name, made.material = name, m.name or None
     return made
 
 

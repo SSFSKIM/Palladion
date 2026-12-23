@@ -44,11 +44,22 @@ def test_parts_by_name(robot):
     r = robot()
     assert r["head"].name == "head" and r["body"]["head"] is r["head"] and r["left arm/hand"] is r["left arm"]["hand"]
     assert r["red"] is r["body/red"] and r[0] is r["body"]
-    assert r.parts().split("\n") == ["body", "  steel", "  red", "  head", "  left arm", "    hand", "  right arm", "    hand"]
+    assert r.parts().split("\n") == ["body", "  steel", "  red", "  head (steel)", "  left arm",
+                                     "    hand (steel)", "  right arm", "    hand (steel)"]
     with pytest.raises(DiagnosticError, match="2 parts are named 'hand': 'body/left arm/hand', 'body/right arm/hand'"):
         r["hand"]
     with pytest.raises(DiagnosticError, match="no part is named 'Head'; there is 'head'"):
         r["Head"]
+
+
+def test_all_that_is_made_of_one_material(robot):
+    r = robot()
+    r.made_of("steel").set_color(P.GREEN)
+    assert r["head"].node.base_color == r["body/steel"].node.base_color == r["left arm/hand"].node.base_color
+    assert r["red"].node.base_color != r["head"].node.base_color
+    assert len(r["left arm"].made_of("steel")) == 1 and len(r.copy().made_of("steel")) == 4
+    with pytest.raises(DiagnosticError, match="no part is made of 'Steel': there is 'steel'"):
+        r.made_of("Steel")
 
 
 def test_it_stands_as_in_the_file_z_up_and_as_large_as_said(robot):
