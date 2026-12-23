@@ -477,6 +477,33 @@ TEST(Lint, ALabelThatDipsPastTheEdgeAndComesBackIsCut) {
   EXPECT_EQ(dips(6.2, true), "");
 }
 
+TEST(Lint, ATextThatFadesOrGrowsAsItGoesIsNotCut) {
+  for (const bool grows : {false, true}) {
+    et::Package p;
+    const std::uint32_t t = text(p, grows ? 0 : 5, 0), out = p.frames(50);
+    p.t().root = grows ? p.seq({p.frames(60), out}) : p.seq({p.frames(60), out, p.frames(60)});
+    if (grows) {
+      p.tween(t, P::Scale, out, constant({1, 1, 1}), constant({16, 16, 1}));  // to the cut, never all outside
+    } else {
+      p.tween(t, P::Translation, out, constant({5, 0, 0}), constant({7.4, 0, 0}));
+      p.tween(t, P::Opacity, out, constant({1}), constant({0}));
+      p.tween(t, P::Visible, p.t().intervals[p.t().root]->children.back(), constant({0}), constant({0}));
+    }
+    EXPECT_EQ(codes(lint_of(p)), "") << grows;
+  }
+}
+
+TEST(Lint, AHiddenTextsBackingIsHiddenWithIt) {
+  et::Package p;  // read by its value: a place kept
+  const std::uint32_t t = text(p, 0, 0), backing = p.path(t, box(2.4, 0.9));
+  p.pkg->composition->nodes[backing]->type_name = "BackgroundRectangle";
+  paint(p, backing, 1, 0);
+  p.base(t, P::Opacity, constant({0}));
+  EXPECT_EQ(codes(held(p)), "NEVER_SHOWN");
+  read(p, t, S::ReadChannel::World);
+  EXPECT_EQ(codes(held(p)), "");
+}
+
 TEST(Lint, ALettersStrokeCountsAtTheEdge) {
   for (const auto& [opacity, says] : {std::pair{1.0, "TEXT_PAST_FRAME"}, std::pair{0.0, ""}}) {
     et::Package p;  // the outline ends 0.04 inside, its stroke 0.06 past the edge

@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "palladion/daemon/lint/lint.h"
@@ -165,20 +166,21 @@ TEST(Jumps, WhatIsThereForTwoFramesHasNoPlaceToLeave) {
 }
 
 TEST(Jumps, TheWordsAfterANumberThatGainsADigitMoveUp) {
-  for (const double step : {0.4, 1.5}) {  // the digit's room, and much more
+  for (const auto& [step, y, type] : {std::tuple{0.4, 0.0, "DecimalNumber"}, std::tuple{1.5, 0.0, "DecimalNumber"},  // the digit's room, and much more
+                                      std::tuple{0.4, 2.0, "DecimalNumber"}, std::tuple{0.4, 0.0, "Text"}}) {  // elsewhere; a word typed out
     et::Package p;
     const std::uint32_t number = p.group(0);
-    p.pkg->composition->nodes[number]->type_name = "DecimalNumber";
+    p.pkg->composition->nodes[number]->type_name = type;
     square(p, 0.3, number);
     const std::uint32_t ones = square(p, 0.3, number), unit = square(p, 0.3);
     p.base(ones, P::Translation, constant({0.4, 0, 0}));
     p.base(ones, P::Opacity, constant({0}));
-    p.base(unit, P::Translation, constant({0.5, 0, 0}));
+    p.base(unit, P::Translation, constant({0.5, y, 0}));
     const std::uint32_t before = p.frames(30), cut = p.frames(0), after = p.frames(30);
     p.t().root = p.seq({before, cut, after});
     p.tween(ones, P::Opacity, cut, constant({1}), constant({1}));
-    p.tween(unit, P::Translation, cut, constant({0.5 + step, 0, 0}), constant({0.5 + step, 0, 0}));
-    EXPECT_EQ(said(p).empty(), step < 1) << said(p);
+    p.tween(unit, P::Translation, cut, constant({0.5 + step, y, 0}), constant({0.5 + step, y, 0}));
+    EXPECT_EQ(said(p).empty(), step < 1 && y == 0 && type == std::string("DecimalNumber")) << said(p);
   }
 }
 

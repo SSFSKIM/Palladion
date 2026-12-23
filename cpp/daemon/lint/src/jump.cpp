@@ -88,34 +88,47 @@ std::vector<Jump> jumps(const Elements& e, const S::Composition& c, const eval::
   std::mutex mutex;
   // Into the frame `at`, whose spots are `b`.
   auto look_at = [&](std::int64_t at, const Spots& p, const Spots& a, const Spots& b, const Spots& q) {
-    std::map<std::pair<std::int64_t, std::int64_t>, std::pair<double, std::set<std::uint32_t>>> together;  // by where it went
+    std::vector<std::uint32_t> moved;
     for (std::uint32_t i = 0; i < n; ++i)
-      if (a[i].seen && b[i].seen && far(a[i], b[i]) * b[i].scale >= least && same_size(a[i], b[i]) && jumped(p[i], a[i], b[i], q[i])) {
-        auto& [step, nodes] = together[{std::llround((b[i].x - a[i].x) * b[i].scale * 20), std::llround((b[i].y - a[i].y) * b[i].scale * 20)}];
-        step = std::max(step, far(a[i], b[i]) * b[i].scale);
-        nodes.insert(e.text[i] >= 0 ? std::uint32_t(e.text[i]) : i);
-      }
-    if (together.empty()) return;
-    // A number that gains or loses a digit makes room for it, and what stands beside it moves up by as much.
+      if (a[i].seen && b[i].seen && far(a[i], b[i]) * b[i].scale >= least && same_size(a[i], b[i]) && jumped(p[i], a[i], b[i], q[i]))
+        moved.push_back(i);
+    if (moved.empty()) return;
+    // A number that gains or loses a digit makes room for it, and what stands in its row moves up by as much.
     std::set<std::uint32_t> made_room;
     for (std::uint32_t i = 0; i < n; ++i)
       if (e.text[i] >= 0 && a[i].there != b[i].there) made_room.insert(std::uint32_t(e.text[i]));
-    double room = 0;
-    for (const std::uint32_t text : made_room) {
+    struct Number {
       Box was, is;
+      bool carried;
+    };
+    std::vector<Number> numbers;
+    for (const std::uint32_t text : made_room) {
+      if (!e.live(text) && !one_of(e.type_of(std::int32_t(text)), {"DecimalNumber", "Integer", "Variable"})) continue;
+      Number x{{}, {}, carried[text] != 0};
       for (std::uint32_t i = 0; i < n; ++i) {
         if (e.text[i] != std::int32_t(text)) continue;
-        for (const auto& [spot, box] : {std::pair{&a[i], &was}, std::pair{&b[i], &is}})
-          if (spot->there) box->add((spot->x - spot->w / 2) * spot->scale, 0), box->add((spot->x + spot->w / 2) * spot->scale, 0);
+        for (const auto& [spot, box] : {std::pair{&a[i], &x.was}, std::pair{&b[i], &x.is}})
+          if (spot->there) box->add({spot->x - spot->w / 2, spot->y - spot->h / 2, spot->x + spot->w / 2, spot->y + spot->h / 2});
       }
-      if (!was.empty() && !is.empty()) room = std::max(room, 1.5 * std::abs(was.width() - is.width()));
+      if (!x.was.empty() && !x.is.empty()) numbers.push_back(x);
+    }
+    auto moved_up = [&](std::uint32_t i) {
+      return std::any_of(numbers.begin(), numbers.end(), [&](const Number& x) {
+        return x.carried == (carried[i] != 0) && std::abs(b[i].y - a[i].y) < 0.1 * x.was.height() &&
+               a[i].y + a[i].h / 2 > x.was.y0 && a[i].y - a[i].h / 2 < x.was.y1 &&
+               std::abs(b[i].x - a[i].x) <= 1.5 * std::abs(x.was.width() - x.is.width());
+      });
+    };
+    std::map<std::pair<std::int64_t, std::int64_t>, std::pair<double, std::set<std::uint32_t>>> together;  // by where it went
+    for (const std::uint32_t i : moved) {
+      const std::uint32_t thing = e.text[i] >= 0 ? std::uint32_t(e.text[i]) : i;
+      if (made_room.contains(thing) || moved_up(i)) continue;
+      auto& [step, nodes] = together[{std::llround((b[i].x - a[i].x) * b[i].scale * 20), std::llround((b[i].y - a[i].y) * b[i].scale * 20)}];
+      step = std::max(step, far(a[i], b[i]) * b[i].scale);
+      nodes.insert(thing);
     }
     const std::lock_guard lock(mutex);
-    for (auto& [where, what] : together) {
-      if (where.second == 0 && what.first <= room) continue;
-      std::erase_if(what.second, [&](std::uint32_t i) { return made_room.contains(i); });
-      if (!what.second.empty()) out.push_back({at, {what.second.begin(), what.second.end()}, what.first});
-    }
+    for (const auto& [where, what] : together) out.push_back({at, {what.second.begin(), what.second.end()}, what.first});
   };
   // Every frame: a flash of one is what nobody finds by eye.
   constexpr std::int64_t kBlock = 64;

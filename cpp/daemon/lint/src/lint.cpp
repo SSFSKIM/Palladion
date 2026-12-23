@@ -108,7 +108,7 @@ std::vector<std::uint32_t> lines_of(const Elements& e) {
   std::map<std::pair<std::string, std::uint32_t>, std::uint32_t> first;
   for (std::uint32_t i = 0; i < out.size(); ++i) {
     const S::Provenance* p = e.nodes[i]->provenance();
-    out[i] = e.text[i] >= 0 ? std::uint32_t(e.text[i])
+    out[i] = e.whole[i] >= 0 ? std::uint32_t(e.whole[i])
              : p && p->file() ? first.try_emplace({p->file()->str(), p->line()}, i).first->second : i;
   }
   return out;
@@ -440,8 +440,8 @@ void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, i
     seen.add(w.seen);
   }
 
-  // Past the edge for less than that is a text sliding in or out, unless it comes from inside the
-  // frame and does not leave it: a label that follows something too close to the edge.
+  // Past the edge for less than that is a text sliding in or out, or fading as it goes, unless it
+  // comes from inside the frame and goes back: a label that follows something too close to the edge.
   for (auto& [text, at] : edges) {
     const auto told = lasting.find({code_of(Hit::Edge), text, text});
     if (told == lasting.end() || told->second.samples >= instants.in(kLasts)) continue;
@@ -452,8 +452,8 @@ void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, i
       if (at[k].second <= 0 || std::isinf(at[k].second)) continue;
       while (end < at.size() && at[end].second > 0 && !std::isinf(at[end].second) && at[end].first == at[end - 1].first + 1) ++end;
       const bool from_inside = k > 0 && at[k - 1].first + 1 == at[k].first && at[k - 1].second <= 0;
-      const bool leaves = end < at.size() && at[end - 1].first + 1 == at[end].first && std::isinf(at[end].second);
-      if (from_inside && !leaves) dips += end - k;
+      const bool back = end < at.size() && at[end - 1].first + 1 == at[end].first && at[end].second <= 0;
+      if (from_inside && back) dips += end - k;
     }
     if (dips >= instants.in(kDips)) told->second.enough = true;
   }
@@ -529,13 +529,13 @@ void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, i
                            n.kind_type() == S::NodeKind::Surface;
       if (!has_ink || seen.shown[line[i]]) continue;
       Line& l = lines[line[i]];
-      if (!l.count) l.first = e.text[i] >= 0 ? line[i] : i;
-      l.count = e.text[i] >= 0 ? 1 : l.count + 1;
+      if (!l.count) l.first = e.whole[i] >= 0 ? line[i] : i;
+      l.count = e.whole[i] >= 0 ? 1 : l.count + 1;
       l.painted |= seen.painted[i] != 0;
       l.drawn |= seen.drawn[i] != 0;
       l.reached |= seen.reached[i] != 0;
       l.cover = std::min(l.cover, seen.cover[i]);
-      l.helper |= e.helper[i] || (e.text[i] >= 0 && e.helper[std::uint32_t(e.text[i])]);  // a number is read by its group
+      l.helper |= e.helper[i] || (e.whole[i] >= 0 && e.helper[std::uint32_t(e.whole[i])]);  // a number is read by its group
     }
     std::erase_if(lines, [](const auto& l) { return !l.second.painted || (l.second.helper && !l.second.drawn); });
     return lines;
