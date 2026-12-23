@@ -21,6 +21,11 @@ Seen seenAt(uint word, int2 p) {
     }
     const Chunk chunk = chunkOf(SHADED, number);
     DrawRec d = SHADED->draws[chunk.draw];
+#ifdef PQ_NOFETCH
+    o.z = float(number & 1023u) * 1e-6 + 0.1, o.slope = float2(1e-7, 1e-7), o.id = chunk.draw << 16;
+    o.rg = packHalf2(d.base.r * d.base.a, d.base.g * d.base.a), o.ba = packHalf2(d.base.b * d.base.a, d.base.a);
+    return o;
+#endif
     const Corners t = cornersOf(number, chunk, d);
     const float3 w = t.shares(float2(p) + 0.5), at = t.point(w);
     const float4 row = float4(d.mvp[0].z, d.mvp[1].z, d.mvp[2].z, d.mvp[3].z);
@@ -35,7 +40,9 @@ Seen seenAt(uint word, int2 p) {
     const float alpha = d.base.a;
     d.base.rgb = surfaceColour(d, d.meta.w == 0u ? 0.0 : dot(d.base.rgb, at) + d.params.y);
     float3 c = d.base.rgb;
+#ifndef PQ_FLAT
     if ((d.meta.x & kFlagDisplay) == 0u) c = sceneRadiance<kLightsDynamic>(d, worldPoint(d, at), worldNormal(d, t.normal(w)), t.front);
+#endif
     o.rg = packHalf2(c.r * alpha, c.g * alpha), o.ba = packHalf2(c.b * alpha, alpha);
     return o;
 }
