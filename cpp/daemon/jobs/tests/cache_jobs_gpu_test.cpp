@@ -496,7 +496,7 @@ TEST(CacheJobsGpu, AFailedChunkLeavesTheOnesBeforeIt) {
     return n;
   };
   expect_refused([&] { encode(specs, std::string(64, '0')); }, "render epoch");
-  expect_refused([&] { encode({{0, 111, specs[0].key}}, epoch); }, "not of this package's plan");
+  expect_refused([&] { encode({{0, 111, specs[0].key}}, epoch); }, "not of its package's plan");
   expect_refused([&] { encode({{0, 50, specs[1].key}}, epoch); }, "are not those of chunk");
   EXPECT_EQ(count(out), 0u);
   EXPECT_FALSE(fs::exists(store));

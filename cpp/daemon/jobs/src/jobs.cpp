@@ -167,7 +167,7 @@ std::string overlay_name(const W::RenderSettings* s) { return s && s->overlay() 
 // before the device is opened, a renderer is made or anything is written (an old manifest stays).
 // The delegate decides (output_matches_frame), and its render_frames holds callers that do not
 // come through here to the same check. An unknown preset is resolve_builtin's to refuse.
-void require_drawable(const W::RenderSettings* s, const dl::PackageFrames& pkg, bool by_loop) {
+void require_drawable(const W::RenderSettings* s, const std::array<double, 2>& frame_size, bool by_loop) {
   if (const std::string overlay = overlay_name(s); !by_loop && !overlay.empty() && overlay != ipc::kTodaysOverlay)
     throw JobError(std::string(ipc::kOverlayVar) + "=" + overlay.substr(0, 40) + ": the present renderer has one 2D function, " +
                    ipc::kTodaysOverlay + "; another is the frame loop's to draw with");
@@ -175,7 +175,7 @@ void require_drawable(const W::RenderSettings* s, const dl::PackageFrames& pkg, 
   const std::optional<std::array<std::uint32_t, 2>> size =
       dl::builtin_output_size(name, s ? s->width() : 0, s ? s->height() : 0);
   std::string error;
-  if (size && !dl::output_matches_frame(pkg.frame_size(), (*size)[0], (*size)[1], &error))
+  if (size && !dl::output_matches_frame(frame_size, (*size)[0], (*size)[1], &error))
     throw JobError("preset " + name + ": " + error);
 }
 
@@ -351,14 +351,22 @@ void require_frames(const dl::PackageFrames& pkg, const char* job) {
 
 // ------------------------------------------------------------------ frames into a sink
 
-media::VideoFormat video_format(const dl::PackageFrames& pkg, const schema::PresetSettingsT& settings, const char* job) {
+std::array<std::int64_t, 2> rate_of(const dl::PackageFrames& pkg) {
   const S::Rational* rate = pkg.container().package()->frame_rate();
-  if (!rate || rate->num() <= 0 || rate->den() <= 0 || rate->num() > 0xFFFFFFFFll || rate->den() > 0xFFFFFFFFll)
+  return rate ? std::array<std::int64_t, 2>{rate->num(), rate->den()} : std::array<std::int64_t, 2>{0, 0};
+}
+
+media::VideoFormat video_format(const dl::PackageFrames& pkg, const schema::PresetSettingsT& settings, const char* job) {
+  return video_format(rate_of(pkg), settings, job);
+}
+
+media::VideoFormat video_format(std::array<std::int64_t, 2> rate, const schema::PresetSettingsT& settings, const char* job) {
+  if (rate[0] <= 0 || rate[1] <= 0 || rate[0] > 0xFFFFFFFFll || rate[1] > 0xFFFFFFFFll)
     throw JobError(std::string(job) + ": the package's frame rate is not one a stream can carry");
   media::VideoFormat format;
   format.width = settings.output_width;
   format.height = settings.output_height;
-  format.rate = {std::uint32_t(rate->num()), std::uint32_t(rate->den())};
+  format.rate = {std::uint32_t(rate[0]), std::uint32_t(rate[1])};
   if (const std::string why = media::validate(format); !why.empty()) throw JobError(std::string(job) + ": " + why);
   return format;
 }

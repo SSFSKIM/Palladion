@@ -249,6 +249,8 @@ class Engine {
   // contract rules out, state the engine should have had, or a source or a loader that threw. Where none did, what the job
   // asked for is what ended it, and another renderer may well draw it.
   bool faulted(JobId job) const;
+  // The position of its first stream that ended the job, where one did: what a source over several scenes tells them by.
+  std::optional<std::uint32_t> failedAt(JobId job);
   // Reads the core under its lock.
   void read(const std::function<void(const Core&)>& f) const;
   // What the engine holds now (a test's check that it lets go of what nothing needs).
@@ -426,7 +428,8 @@ class Engine {
   void dropHolds(AttemptId att, KeptSet kept);
   // A job's failure by name from outside the core (a sink's failed I/O, a refused description): no later commit check of
   // it passes.
-  void failJob(JobId job, Failure f, const std::string& text);
+  void failJob(JobId job, Failure f, const std::string& text) { failJob(job, f, text, nullptr); }
+  void failJob(JobId job, Failure f, const std::string& text, const Effect* at);  // `at`: of the position it is about
   bool dead(AttemptId att) const;
   bool stopped(JobId job);  // its commits are refused from now on
   Key keyOf(const ir::Hash& h);

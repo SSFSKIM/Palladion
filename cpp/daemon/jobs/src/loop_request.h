@@ -102,7 +102,7 @@ class LoopRequest {
  public:
   enum class For : bool { Pictures, Video };
   // `job` opens the messages. What is given outlives the request.
-  LoopRequest(const JobRequest&, const char* job, const dl::PackageFrames&, const W::RenderSettings*, For, Laps* = nullptr);
+  LoopRequest(const JobRequest&, const char* job, const W::RenderSettings*, For, Laps* = nullptr);
 
   const JobRequest& q;
   const char* const job;
@@ -124,8 +124,6 @@ class LoopRequest {
   }
   // Starts the pipelines beside what the request does next, where none are there.
   void warm();
-  // The package's scene, opened at the first call.
-  const std::shared_ptr<render::source::SceneWorkers>& scene();
 
   // What a request's jobs are made with.
   struct Making {
@@ -133,7 +131,8 @@ class LoopRequest {
     std::shared_ptr<const graph::ResolvedPreset> preset;
     std::shared_ptr<const graph::Pipelines> pipelines;
   };
-  Making make();
+  // `formulas`: those of every scene it draws (render/source's formulas_of; exprnodes::Package::join).
+  Making make(std::shared_ptr<const render::exprnodes::Package> formulas);
   // The daemon's engine, made at the first request that draws.
   render::loop::Engine& engine();
   // Has the engine give the device back what nobody reads, once the other requests are over. This one may have no job, and
@@ -142,7 +141,7 @@ class LoopRequest {
   // A stream's window in the engine: this machine's.
   static std::uint32_t window();
   // One stream of the source's positions into a sink. A master is what the load guard holds back on a busy host.
-  render::loop::EngineJob job_of(const Making&, std::shared_ptr<render::source::PackageSource>,
+  render::loop::EngineJob job_of(const Making&, std::shared_ptr<render::loop::JobSource>, std::uint32_t positions,
                                  std::shared_ptr<render::loop::Sink>, render::loop::Class = render::loop::Class::Master) const;
 
   // Errors the backend has reported since the request began.
@@ -156,11 +155,9 @@ class LoopRequest {
 
  private:
   std::shared_ptr<const graph::ResolvedPreset> preset_on(const graph::RegistrySnapshot&) const;
-  const dl::PackageFrames& package_;
   const W::RenderSettings* const settings_;
   Laps* const laps_;
   const std::uint64_t errors_;
-  std::shared_ptr<render::source::SceneWorkers> scene_;
 };
 
 // One request's jobs in the daemon's engine, whatever other requests' run beside them. However the request ends, no sink or

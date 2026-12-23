@@ -915,6 +915,40 @@ TEST(TraceLoop, RefusedProductFailsByName) {
   EXPECT_TRUE(r.sink->committed().empty());
 }
 
+// The position that ended a job is told apart from those beside it, in an engine that had other jobs before; a job that
+// ended well has none.
+TEST(TraceLoop, AFailedJobNamesItsPosition) {
+  struct Refusing final : JobSource {
+    explicit Refusing(std::shared_ptr<JobSource> s) : inner(std::move(s)) {}
+    std::shared_ptr<const Described> describe(std::uint32_t stream, std::uint32_t pos) override {
+      auto d = inner->describe(stream, pos);
+      if (pos != 3) return d;
+      auto no = std::make_shared<Described>(*d);
+      no->refusal = "no such picture";
+      return no;
+    }
+    std::shared_ptr<JobSource> inner;
+  };
+  Rig r(0, 0, 3, 0);
+  r.source = std::make_shared<TodaySource>(r.g, r.canonical, r.plan);
+  r.start(6, 4);
+  ASSERT_EQ(r.end(), Failure::None) << r.failureText();
+  EXPECT_EQ(r.engine->failedAt(kJob), std::nullopt);
+  EngineJob j;
+  j.spec.id = kJob + 1;
+  j.spec.window = 4;
+  j.spec.streams.push_back(StreamSpec{6, 0});
+  j.source = std::make_shared<Refusing>(r.source);
+  j.registry = r.w.snapshot();
+  j.preset = r.preset;
+  j.pipelines = r.w.pipelines();
+  j.sinks.push_back(std::make_shared<TestSink>(0, Consumer::Eager));
+  r.engine->add(std::move(j));
+  ASSERT_TRUE(r.engine->wait(kJob + 1, 30s));
+  EXPECT_EQ(r.engine->failure(kJob + 1), Failure::Instantiation);
+  EXPECT_EQ(r.engine->failedAt(kJob + 1), 3u);
+}
+
 // An admission and a resident range's allocation larger than the device's budget can ever hold, with the core's own
 // limit configured above the device's: each ends its job by name (the frame limit clamped to the device's, the core's
 // size check; the allocation, which no core check guards, the layer's size Never, which needs no lineage).
@@ -931,6 +965,7 @@ TEST(TraceLoop, TooLargeAdmissionEndsByName) {
   EXPECT_EQ(r.end(), Failure::Impossible);
   EXPECT_NE(r.failureText().find("ever hold"), std::string::npos) << r.failureText();
   EXPECT_FALSE(r.engine->faulted(kJob));
+  EXPECT_EQ(r.engine->failedAt(kJob), 0u);
   EXPECT_TRUE(r.sink->committed().empty());
 }
 TEST(TraceLoop, TooLargeAllocationEndsByName) {

@@ -20,7 +20,8 @@ using namespace std::chrono_literals;
 
 class LoopPictures final : public PicturePath {
  public:
-  explicit LoopPictures(const PictureAsk& a) : by_(a.q, a.job, a.package, a.settings, LoopRequest::For::Pictures, a.laps) {
+  explicit LoopPictures(const PictureAsk& a)
+      : package_(a.package), by_(a.q, a.job, a.settings, LoopRequest::For::Pictures, a.laps) {
     if (a.entity) refuse_elsewhere(std::string(a.job) + ": the frame loop gives no entity ids yet");
     m_ = {by_.render_epoch, by_.preset->key, by_.device, by_.preset->table.settings->output_width,
           by_.preset->table.settings->output_height};
@@ -64,9 +65,18 @@ class LoopPictures final : public PicturePath {
     throw LoopRefusal(why + "; without PALLADION_FRAME_PATH=loop the present renderer draws it");
   }
 
+  // Opened at the first call.
+  const std::shared_ptr<source::SceneWorkers>& scene() {
+    if (!scene_) scene_ = std::make_shared<source::SceneWorkers>(opened_scene(package_));
+    return scene_;
+  }
+
   const LoopRequest::Making& making() {
     if (!making_) try {
-        making_ = by_.make();
+        by_.warm();
+        const auto formulas = scene()->formulas;
+        by_.lap("scene");
+        making_ = by_.make(formulas);
       } catch (const LoopRefusal& e) {
         if (!errors()) refuse_elsewhere(by_.in_job(e));
         by_.refuse(e);
@@ -78,8 +88,8 @@ class LoopPictures final : public PicturePath {
 
   // One frame by the worker that then draws it, which has its values at hand.
   std::optional<std::vector<Shown>> describe(std::span<const std::int64_t> frames, ir::Diagnostics& d) {
-    if (frames.size() != 1) return describe_frames(by_.scene()->scene, frames, by_.shutter, d);
-    const auto description = by_.scene()->describe(frames[0], by_.shutter, d);
+    if (frames.size() != 1) return describe_frames(scene()->scene, frames, by_.shutter, d);
+    const auto description = scene()->describe(frames[0], by_.shutter, d);
     if (!description) return std::nullopt;
     return std::vector{shown_by(*description)};
   }
@@ -143,13 +153,13 @@ class LoopPictures final : public PicturePath {
     const LoopRequest::Making& by = making();
     if (drawn.empty()) return stats;
     Running run(by_);
-    const auto s = std::make_shared<source::PackageSource>(by_.scene(), std::move(drawn), by.registry, by.preset,
+    const auto s = std::make_shared<source::PackageSource>(scene(), std::move(drawn), by.registry, by.preset,
                                                            run.engine.residents(),
                                                            graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false},
                                                            source::ViewBounds::Whole, source::Positions::Frames,
                                                            std::span<const ir::Hash>{}, source::Rows::None, by_.g.overlay);
     by_.lap("engine");
-    run.add(by_.job_of(by, s, sink, order.many ? loop::Class::Master : loop::Class::Edit));
+    run.add(by_.job_of(by, s, s->positions(), sink, order.many ? loop::Class::Master : loop::Class::Edit));
     run.wait();  // the job calls nothing of this request's from here on; the engine lets go of it by itself
     if (thrown) std::rethrow_exception(thrown);
     run.refuse_failure();
@@ -157,9 +167,11 @@ class LoopPictures final : public PicturePath {
     return stats;
   }
 
+  const dl::PackageFrames& package_;
   LoopRequest by_;
   std::unique_lock<std::mutex> threads_{by_.g.threads_use, std::defer_lock};
   PictureMaker m_;
+  std::shared_ptr<source::SceneWorkers> scene_;
   std::optional<LoopRequest::Making> making_;
 };
 

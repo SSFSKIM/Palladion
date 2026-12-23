@@ -1,6 +1,6 @@
 # A film as a list of shots
 
-> **Status:** approved by the owner on 2026-12-22 ("Yes, build it"): a long video may be written as a list of shots that the engine joins, one long scene stays allowed, and a cross-fade between two shots needs one scene at first. Not built yet.
+> **Status:** approved by the owner on 2026-12-22 ("Yes, build it"): a long video may be written as a list of shots that the engine joins, one long scene stays allowed, and a cross-fade between two shots needs one scene at first. The engine's half is built: the film file, its sound, and the master as one job of the frame loop (`C7`'s plan, `D15`).
 
 **The proposal.** A film is a list of scenes joined by the engine. Each shot is a scene script of its own, built in its own clean process into its own package. The film's file names them in order and says where each is cut. One long scene keeps working as it does today.
 
