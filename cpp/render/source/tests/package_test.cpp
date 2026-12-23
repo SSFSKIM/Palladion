@@ -793,7 +793,7 @@ TEST(SceneWorkersPick, TheNearestAtOrBelowGoesThenTheNearestAbove) {
 
 TEST(SceneWorkersPick, EachFrameHasItsBytesWhicheverIdleWorkerTakesIt) {
   // Four threads describe a film's frames twice over in a shuffled order, so workers jump forward and back by any
-  // distance: every frame's digest is the one a fresh worker gives it (which worker goes is the test above's).
+  // distance: every frame's digest is the one a fresh worker gives it (the order of the choice is the test above's).
   using eval::test::constant;
   eval::test::Package p;
   const auto span = p.frames(48);
