@@ -1305,6 +1305,23 @@ class Build {
     return {};
   }
 
+  /// A shadow production's main product is a private one's, whatever fragment made or will make what the store holds
+  /// (own_layout_, which slot_product reads for a shadow alone).
+  std::string lay_out_shadow(std::uint32_t v) {
+    const PlanNode& pn = ctx_.plan->nodes[v];
+    const ProductAnswer& a = I_.answers[*pn.main];
+    if (!has_published(pn, I_.picks[v]) || (a.asked && a.answer == Answer::Keep)) return {};
+    Draft draft = std::move(draft_[v]);
+    std::vector<Piece> mains = std::move(layout_[*pn.main]), ids = pn.ids ? std::move(layout_[*pn.ids]) : std::vector<Piece>{};
+    draft_[v] = Draft{};
+    if (std::string e = draft_own(v, false); !e.empty()) return e;
+    own_layout_[*pn.main] = std::move(layout_[*pn.main]);
+    draft_[v] = std::move(draft);
+    layout_[*pn.main] = std::move(mains);
+    if (pn.ids) layout_[*pn.ids] = std::move(ids);
+    return {};
+  }
+
   /// The product at `q` is kept: its node's production is a private one's, laid out as such.
   std::string keep(std::uint32_t q) {
     const PlanProduct& pp = ctx_.plan->products[q];
@@ -1826,6 +1843,7 @@ class Build {
       if (std::string e = ensure(v); !e.empty()) return e;
       if (const auto it = unfit_.find(v); it != unfit_.end()) return refuse_unfit(v, it->second);
       Draft d;
+      if (std::string e = lay_out_shadow(v); !e.empty()) return e;
       if (std::string e = draft_node(v, with_ids, d); !e.empty()) return e;
       d.w.shadow = true;
       shadow_of_[v] = commit(d);
@@ -2314,7 +2332,7 @@ class Build {
           pieces(*prod.main, r.component, work.shadow && !main_here_[*u]);
           // Rays asked of structures that name others read those too (Form::names_inputs).
           if (u_stages & gpu::kStageCompute)
-            for (const std::uint32_t q : named_by(*prod.main)) pieces(q, SlotRef::kAll, false);
+            for (const std::uint32_t q : named_by(*prod.main)) pieces(q, SlotRef::kAll, work.shadow && !main_here_[P.products[q].node]);
         }
         break;
       }
@@ -3479,6 +3497,9 @@ class Build {
       const bool root = P.products[site.index].root && !held;
       // A recycled product's slot is never kept (no root is recycled): its storage serves the group's next product, so
       // what a retry would carry is no longer this one's. The retry draws the group again from its first step.
+      // Nor is one that names other products' structures: a retry may make those anew, and this is made again over them.
+      const Form* form = ctx_.registry->form(P.products[site.index].form);
+      if (form && form->names_inputs) continue;
       d.kept = d.carried || root || (!member.count(s) && site.last_segment >= 0 && site.last_segment < last_seg);
     }
     for (std::uint32_t w : u.works) {

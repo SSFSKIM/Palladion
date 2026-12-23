@@ -269,6 +269,13 @@ class Engine::Capacities final : public graph::CapacityTable {
     const auto it = t_.find(id);
     return it == t_.end() ? std::nullopt : it->second.past_guess(std::ranges::max(it->second.needed));
   }
+  // What a node's own capacity takes (Fragment::node_capacities): not an estimate from other frames, so it has no spare
+  // and no history. Forgotten, it costs the node one more retry.
+  std::optional<std::uint64_t> fact(const graph::CapacityId& id) const {
+    std::lock_guard l(m_);
+    const auto it = facts_.find(id);
+    return it == facts_.end() ? std::nullopt : std::optional(it->second);
+  }
   // What this request's own frames needed alone.
   std::optional<std::uint64_t> own(const graph::CapacityId& id) const {
     std::lock_guard l(m_);
@@ -278,6 +285,7 @@ class Engine::Capacities final : public graph::CapacityTable {
   // What a frame's size did not hold.
   void learn(const graph::CapacityId& id, std::uint64_t demand) override {
     std::lock_guard l(m_);
+    if (!id.node.is_zero()) return fact(id, demand);
     Needs& n = t_[id];
     n.past = std::min(n.past, demand);  // a size read here is no less than the guess, so this is above it as well
     n.need(demand);
@@ -285,6 +293,7 @@ class Engine::Capacities final : public graph::CapacityTable {
   // What one that held its size needed.
   void needed(const graph::CapacityId& id, std::uint64_t demand) {
     std::lock_guard l(m_);
+    if (!id.node.is_zero()) return fact(id, demand);
     t_[id].need(demand);
   }
   void requestEnded(bool keep) {
@@ -308,8 +317,15 @@ class Engine::Capacities final : public graph::CapacityTable {
       return most >= past ? std::optional(most) : std::nullopt;
     }
   };
+  void fact(const graph::CapacityId& id, std::uint64_t demand) {
+    if (facts_.size() >= kMostFacts && !facts_.contains(id)) facts_.clear();
+    std::uint64_t& f = facts_[id];
+    f = std::max(f, demand);
+  }
+  static constexpr std::size_t kMostFacts = 1 << 16;
   mutable std::mutex m_;
   std::map<graph::CapacityId, Needs> t_;
+  std::map<graph::CapacityId, std::uint64_t> facts_;  // by node
 };
 
 // How much of what the table holds a position asks for (FixedCapacities).
@@ -327,6 +343,7 @@ class Engine::FixedCapacities final : public graph::CapacityTable {
   FixedCapacities(Capacities& of, std::uint32_t spare, Sized at) : of_(of), spare_(spare), at_(at) {}
   std::optional<std::uint64_t> get(const graph::CapacityId& id) const override {
     auto it = read_.find(id);
+    if (!id.node.is_zero()) return it != read_.end() ? it->second : read_.emplace(id, of_.fact(id)).first->second;
     if (it == read_.end()) {
       const auto own = of_.own(id), all = at_.own ? own : of_.get(id);
       older_ |= all != own;
