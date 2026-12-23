@@ -34,10 +34,11 @@ reads the number it made (`VGroup(label, number).move_to(p)` does not follow the
 against a `.live` view or a point that varies), follow the value. Where Python cannot evaluate
 the start (another node's geometry), the value is laid out about the
 origin at every frame and its box reads follow the value. A read of one slot, a turn or
-scale of one, a selection by TeX or term, `font_size`, a copy, a layout container's
-placement (in its flow, or beneath a group item in it: at a static read of its tree and at
-the hand-over, since the build would lay out every glyph the slots can show) and a
-background rectangle are refused by name.
+scale of one, a selection by TeX or term, `font_size`, a copy, and a background rectangle
+are refused by name. A layout container gives it the room of its widest value, in its flow or
+beneath a group item in it (`layout/rooms.py`), and refuses one that states no `value_range`,
+at a static read of its tree and at the hand-over: the build would lay out every glyph the
+slots can show.
 
 Named differences from Manim 0.20.1:
 - a number keeps its turn and stretch across value changes: the new value is laid out

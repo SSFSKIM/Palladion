@@ -147,7 +147,7 @@ def test_its_digits_stand_on_the_baseline_of_the_row(grid, films) -> None:  # no
     np.testing.assert_allclose(low[[0, 1, 2, -1]], lines[0], atol=.012)
 
 
-def test_a_cell_named_by_an_area_and_an_area_of_the_page(films) -> None:  # noqa: F811
+def test_a_cell_named_by_an_area(films) -> None:  # noqa: F811
     v = P.ValueTracker(5.)
     line, n, words = readout(v), number(v), P.Text("words")
     g = P.Grid(width=8., height=4., columns=(5., "1fr"), areas=["eq side", "foot side"])
@@ -155,10 +155,17 @@ def test_a_cell_named_by_an_area_and_an_area_of_the_page(films) -> None:  # noqa
     slots = {id(m): s for m, s in g.base_slots()}
     assert slots[id(line)].x0 >= 1. > slots[id(n)].x0 and slots[id(n)].y1 <= slots[id(words)].y0 + 1e-6
     inside(films(sweep(v), g), rooms([line, n, words]))
-    v = P.ValueTracker(5.)
-    area = P.Area(1., -2., 5., 2.)
-    area.place(P.Flex(readout(v), named(v), P.Text("words"), direction="column", gap=.3))
-    s = P.Scene(fps=8)
+
+
+def test_a_card_in_an_area_of_the_page_holds_changing_lines(films) -> None:  # noqa: F811
+    """scene 31's card, `P.Flex(rolled, mean)`: its lines stand still at every value, inside the area."""
+    v, area = P.ValueTracker(5.), P.Area(1., -2., 4.5, 2.)
+    lines = readout(v), named(v), P.Text("words that are too long for one line of this area", font_size=30)
+    card = area.place(P.Flex(*lines, direction="column", gap=.3), align=P.LEFT)
+    where = rooms(lines)
+    assert (where[:, :2] >= [1. - .01, -2.]).all() and (where[:, 2:] <= [4.5 + .01, 2.]).all()
+    assert (where[:-1, 1] - where[1:, 3] > .2).all()
+    inside(films(sweep(v), card), where)
 
 
 # -- played -----------------------------------------------------------------------------------------------
@@ -269,6 +276,43 @@ def test_a_pose_of_the_layout_carries_it(films) -> None:  # noqa: F811
         assert left and all((b[:2] > room[:2] - .02).all() and (b[2:] < room[2:] + .02).all() for b in left), k
 
 
+@pytest.mark.parametrize("act", [
+    lambda s, w: s.play(P.ReplacementTransform(w[1], P.Text("other").move_to(centre(w[1])))),
+    lambda s, w: s.play(P.FadeTransform(w[1], P.Text("other").move_to(centre(w[1])))),
+    lambda s, w: s.play(P.Circumscribe(w[1])), lambda s, w: s.play(P.GrowFromCenter(w[1])),
+    lambda s, w: (s.play(w.animate.set_opacity(.3)), s.play(w[1].animate.set_color(P.RED))),
+    lambda s, w: s.play(w[1].animate.next_to(w[2], P.RIGHT)), lambda s, w: s.play(P.VGroup(w[0], w[1]).animate.shift(P.RIGHT)),
+    lambda s, w: s.play(P.LaggedStart(*[P.FadeIn(m) for m in w], lag_ratio=.5)),
+    lambda s, w: s.play(P.FadeIn(P.SurroundingRectangle(w[1])))],
+    ids=["replaced", "cross-faded", "circled", "grown", "painted", "put beside", "in another group", "in turn", "boxed"])
+@changing_items
+def test_the_vocabulary_plays_on_it_as_outside(make, act, films) -> None:  # noqa: F811
+    found = []
+    for whole, v in pair(make):
+        s = P.Scene(fps=8)
+        s.add(whole)
+        act(s, whole)
+        s.play(v.animate.set_value(TOP), run_time=.5)
+        found.append(films.of(s))
+    same_picture(*found)
+
+
+def test_the_layout_moves_after_a_readout_in_it_was_transformed(films) -> None:  # noqa: F811
+    def make():
+        return P.Text("first"), P.Readout("a ", P.Integer(35, font_size=36))
+
+    whole = P.Flex(*make(), direction="column")
+    free = P.VGroup(*[m.move_to(centre(x)) for m, x in zip(make(), whole, strict=True)])
+    found = []
+    for w in (whole, free):
+        s = P.Scene(fps=8)
+        s.add(w)
+        s.play(P.Transform(w[1], P.Text("other").move_to(centre(w[1]))))
+        s.play(w.animate.shift((1, 0, 0)))
+        found.append(films.of(s))
+    same_picture(*found)
+
+
 # -- the flow, and items that begin to change ---------------------------------------------------------------
 
 @changing_items
@@ -299,7 +343,6 @@ def test_a_number_a_play_changes_has_room_for_where_it_goes(grouped, films) -> N
     film = films.of(s)
     last = drawn(film, -1)
     last = last[last[:, 0].argsort()]
-    words = np.abs(last[:, 3] - last[:, 1] - drawn(film, 0)[:, 3].max() + drawn(film, 0)[:, 1].min()).argmin()
     assert len(last) == len(drawn(film, 0)) + 2
     assert all(b[0] - a[2] > .02 for a, b in zip(last, last[1:])), last  # the next word is not under the digits
 
@@ -309,12 +352,11 @@ def test_a_changing_number_added_to_an_item_gives_it_a_room() -> None:
     g = P.VGroup(P.Text("a"), P.Text("b")).arrange(P.RIGHT)
     row = P.Flex(g, P.Square(.4), gap=.2)
     before = leaf_slots(row)
-    n = number(v).next_to(g, P.RIGHT)
-    at = read(n)
+    n = number(v).next_to(g, P.RIGHT, buff=.3)
     g.add(n)
     after = leaf_slots(row)
     assert after[0][2] - after[0][0] > before[0][2] - before[0][0] + .5
-    np.testing.assert_allclose(read(n)[0] - read(g[1])[2], at[0] - read(g[1])[2] + (read(g[1])[0] - read(g[1])[0]), atol=5)
+    assert read(n)[0] - read(g[1])[2] == pytest.approx(.3, abs=1e-6)
     g.remove(n)
     np.testing.assert_allclose(leaf_slots(row), before, atol=1e-6)
 

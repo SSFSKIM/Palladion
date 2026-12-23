@@ -204,7 +204,7 @@ def copy_placed(handle, memo: dict | None = None, *, family=None):
                 if item:  # an item again, in the copy of its container
                     copy_slot(back, orig, shifted(orig))
             continue
-        if o is None or id(o) in memo:
+        if o is None or id(o) in memo or id(orig) not in memo:  # not in it: a part of what a Transform replaced
             continue
         A, b = scene_affine(orig)
         item, new_item = isinstance(o, LayoutOwner), memo[id(orig)]

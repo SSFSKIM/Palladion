@@ -428,6 +428,7 @@ def _following(h, *, whole: bool = False) -> list:
     """The numbers in `h` that follow a value, whose box a shadow gives at the value they start with: those
     the box of `h` goes by (a `Readout` and a layout are rooms, which no value changes), or `whole`, all."""
     from palladion.mobject.owner import LayoutOwner
+    from palladion.tex.numbers import DecimalNumber
 
     out, stack, seen = [], [h], set()
     while stack:
@@ -435,11 +436,22 @@ def _following(h, *, whole: bool = False) -> list:
         if id(x) in seen:
             continue
         seen.add(id(x))
-        if getattr(type(x), "_copy_refusal", None) is not None and x._copy_refusal():
+        if isinstance(x, DecimalNumber) and x.value_tracker is not None:
             out.append(x)
         elif whole or not (isinstance(x, LayoutOwner) or getattr(x, "KEEPS_ROOM", False) and not getattr(x, "LAYS_OUT", False)):
             stack.extend(x._placed_members())
     return out
+
+
+def _shadow_family(h) -> list:
+    """What a shadow of `h` copies. A number that follows a value has declared its digits by then: its
+    shadow shares the stores that place them, which the number itself makes."""
+    from palladion.mobject.copying import _handles
+
+    if numbers := _following(h, whole=True):
+        for x in numbers:
+            x._declare()
+    return _handles(h)
 
 
 def _no_shadow(numbers) -> _ShadowUnavailable:
@@ -485,26 +497,26 @@ class ScriptState:
         got = self.memo.get(id(h))
         if got is not None and _is_handle(got):
             return got
-        from palladion.mobject.copying import _handles, copy_placed, shadowing
+        from palladion.mobject.copying import copy_placed, shadowing
         from palladion.mobject.plain_reads import Off
 
         top = _top(h)
         with Off(), shadowing():  # a copy reads what the objects hold, never the script's state
-            family = _handles(top)
+            family = _shadow_family(top)
             # A selection can hold just one child of a transformed owner.
             # Keep that owner's frame: lowered writes are child-local, not
             # scene coordinates as in an author's detached copy.
             for member in family:
                 root = _top(member)
                 if root is not member and root is not top and not self.shadowed(root):
-                    other = _handles(root)
+                    other = _shadow_family(root)
                     copy_placed(root, self.memo, family=other)
                     self.pinned.extend(other)
             copy_placed(top, self.memo, family=family)
             self.pinned.extend(family)
             got = self.memo.get(id(h))
             if got is None:  # not reached from its owner (a part an owner holds beside its members)
-                family = _handles(h)
+                family = _shadow_family(h)
                 copy_placed(h, self.memo, family=family)
                 self.pinned.extend(family)
                 got = self.memo[id(h)]
@@ -1683,7 +1695,7 @@ class ScriptState:
         with Off(), contextlib.nullcontext() if authored or _following(h) else shadowing():
             poses = {k: v for k, v in self.memo.items() if (k[-1] if type(k) is tuple else k) not in base} if base else \
                 self.memo
-            return copy_at_poses(h, family, poses, memo)
+            return copy_at_poses(h, family if authored else _shadow_family(h), poses, memo)
 
 
 class _Moved:

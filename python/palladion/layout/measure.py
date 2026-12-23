@@ -37,7 +37,8 @@ What has no one answer is refused, naming the item: a kind of item the request c
 describe, a container or item whose sized inputs are expressions (its layout differs from
 frame to frame, so the read is the engine's: `item.live`), an item out of the flow, and a
 typeset that refuses to be laid out (`Typeset._check_layout_item`: a number that follows a
-value, whose glyphs change with it).
+value, whose glyphs change with it, and says no `value_range`; one that does is under a node as
+large as its room, `rooms.py`).
 
 The request is the base state's: a key pose declared on the timeline (`.animate` on a
 container) changes what the engine draws from its time on, never what Python reads.
@@ -54,7 +55,7 @@ from palladion.core import Equation, Flex, Grid, GridTrack, Node, Path, Text
 from palladion.core.nodes import ITEM_ALIGN
 from palladion.expr import Expr
 from palladion.ir import schema_fb as fb
-from palladion.mobject.membership import owner_of, reachable
+from palladion.mobject.membership import is_item_group, owner_of, reachable
 from palladion.mobject.typeset import (MeasureProviderUnset, RecordedBoxes, Typeset, TypesetRequest, node_request,
                                        measure_provider)
 from palladion.mobject.values import fold
@@ -257,7 +258,10 @@ def label(node: Node) -> str:
 
 
 def is_container(handle) -> bool:
-    return handle is not None and handle.node is not None and handle.node.KIND in _CONTAINERS
+    """Whether `handle` is a layout: not the group one makes over an item, which can be a small one of its own
+    (`containers._ItemRoom`)."""
+    return handle is not None and handle.node is not None and handle.node.KIND in _CONTAINERS \
+        and not is_item_group(handle)
 
 
 def chain(container) -> list:

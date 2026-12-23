@@ -44,6 +44,10 @@ settlement places (`_placed_members`) lists the group in the object's place. A s
 object, once it is an item, moves the group: an offset from its slot, as any item's. A text in
 it keeps its lines: a width reaches the container's own items only.
 
+An item that changes with a value and says how far (a number with a `value_range`, a `Readout`, a
+collection that holds one) is the room of its widest value: the owner over it is an `_ItemRoom`, a
+container as large as the room (`rooms.py`), and what is drawn is out of its flow.
+
 A handle has one place, so a member that is also a piece of another member is refused, and so
 is a piece two members share. An object another container holds is refused, naming it; one another
 owner holds, by the kernel's one-parent rule; so is `scene.add(obj)` while its container
