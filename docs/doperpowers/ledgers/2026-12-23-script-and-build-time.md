@@ -97,6 +97,8 @@ most of that is computed again.
 
 ## What was looked at and left
 
+The first two savings are estimates from the profile, not measured.
+
 - **Normals and positions as 32-bit floats** would halve these packages. It changes the schema, and after the above it
   buys about 0.4 s of reading_room's 13.5 and nothing visible elsewhere.
 - **Handing the wire over in shared memory** instead of through the socket: about 0.15 s for 175 MB, for a change to the
@@ -108,8 +110,8 @@ most of that is computed again.
 ## Not verified
 
 - No picture was drawn; that the packages are the same bytes, on all five shots, stands for it.
-- The Mac: the changed C++ and the mesh, writer and polygram tests passed on the mini, before the last two small fixes to
-  the SDK, and no whole shot was timed there.
-- The sanitizer build and the GPU tests were not run; Linux had the whole SDK suite, before those two fixes, and the
-  daemon's, client's, build's and package's tests.
+- No whole shot was timed on a Mac. The changed C++ and the mesh, writer and polygram tests passed on the mini.
+- The sanitizer build and the GPU tests were not run. Linux had the whole SDK suite and the daemon's, client's, build's
+  and package's tests. One SDK test fails there by its order in a worker, on the base too: `test_tick_placement.py` leaves
+  a `get_angle` on `NumberLine`, which `test_fix_in_frame.py[NumberLine]` then finds.
 - The exchange of files on a system other than ext4. Where Linux refuses it, the rename is as before.
