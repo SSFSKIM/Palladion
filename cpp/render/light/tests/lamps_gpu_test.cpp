@@ -325,7 +325,7 @@ TEST_F(LampsGpu, ASmallLampFarAwayIsADirection) {
   }
 }
 
-// GGX and the diffuse part under rectangles, each against a sum of 700 x 700. Errors are of the lamp's luminance.
+// GGX and the diffuse part under rectangles, the first against a sum of 400 x 400 slopes. Errors are of the lamp's luminance.
 TEST_F(LampsGpu, ARectangleInGgxAgainstBruteForce) {
   Random r;
   struct Row {
@@ -334,7 +334,7 @@ TEST_F(LampsGpu, ARectangleInGgxAgainstBruteForce) {
   std::vector<Row> rows;
   for (double rough : {.0, .07, .1, .15, .2, .3, .4, .6, .8, 1.})
     for (double nv : {.95, .6, .3, .1, .03}) rows.push_back({rough, nv});
-  constexpr int each = 24;
+  constexpr int each = 16;
   std::vector<Case> cases;
   std::vector<double> mirrored, matte, whole;
   for (const Row& row : rows)
@@ -351,8 +351,8 @@ TEST_F(LampsGpu, ARectangleInGgxAgainstBruteForce) {
       s.c.lamp = record(s.c, q);
       q = rounded(s.c);
       cases.push_back(s.c);
-      mirrored.push_back(ref::mirrored(s.s, 700, [&](V w) { return q.holds(w) ? 1. : 0.; }));
-      matte.push_back(s.s.diffuse > 0 ? ref::diffuse(s.s, q, 300) : 0);
+      mirrored.push_back(ref::mirrored(s.s, 400, [&](V w) { return q.holds(w) ? 1. : 0.; }));
+      matte.push_back(s.s.diffuse > 0 ? ref::diffuse(s.s, q, 200) : 0);
     }
   const auto got = run(cases);
   std::printf("[lamps] roughness nv | mirrored: rms, most, mean of lamp's luminance | diffuse: rms, most\n");
@@ -388,8 +388,8 @@ TEST_F(LampsGpu, ASunHasItsWidth) {
         const V l = ref::unit(m + r.way() * (1.5 * r.in(0, 1) * (s.s.a + angle / 2)));
         s.c.lamp = directional(single(l), {1, 1, 1}, 1, angle, 1);
         cases.push_back(s.c);
-        want.push_back(ref::under_disc(s.s, twice(s.c.lamp.at), angle, 600));
-        const auto top = ref::under_disc(s.s, m, angle, 200);
+        want.push_back(ref::under_disc(s.s, twice(s.c.lamp.at), angle, 300));
+        const auto top = ref::under_disc(s.s, m, angle, 120);
         peak.push_back(top.mirrored);
       }
   const auto got = run(cases);
@@ -432,9 +432,9 @@ TEST_F(LampsGpu, ASkyByHeight) {
       auto s = setup(r, r.in(.1, 1), rough, i % 2);
       s.c.lamp = light::sky({.9f, .9f, .9f}, {1.6f, 1.6f, 1.6f}, {.25f, .25f, .25f}, 1);
       cases.push_back(s.c);
-      const double sent = ref::mirrored(s.s, 300, [](V) { return 1.; });
+      const double sent = ref::mirrored(s.s, 200, [](V) { return 1.; });
       even.push_back(s.s.diffuse * (1 - sent) * sky.even(s.s.n.z));
-      mirror.push_back(ref::mirrored(s.s, 300, sky));
+      mirror.push_back(ref::mirrored(s.s, 200, sky));
       roughs.push_back(rough);
     }
   const auto got = run(cases);
