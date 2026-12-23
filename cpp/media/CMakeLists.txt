@@ -10,7 +10,7 @@ target_compile_options(pld_media_io PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_D
 
 # Final assembly (C7): encoded chunks joined, the narration mixed once, the captions. No device and no daemon: the
 # native command line links it.
-pld_library(pld_media_assembly SOURCES src/assembly.cpp src/captions.cpp src/loudness.cpp PUBLIC_DEPS pld_media_io)
+pld_library(pld_media_assembly SOURCES src/assembly.cpp src/captions.cpp src/loudness.cpp src/mp4.cpp PUBLIC_DEPS pld_media_io)
 target_compile_options(pld_media_assembly PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 
 # Media in (C7 D10): which frame of a locked clip is shown when, what its planes mean, and reading them. No device.
@@ -70,6 +70,8 @@ pld_test(pld_media_test SOURCES tests/media_test.cpp DEPS pld_media)
 # ffmpeg and read back.
 pld_test(pld_media_assembly_test SOURCES tests/captions_test.cpp tests/loudness_test.cpp tests/assembly_test.cpp
   DEPS pld_media_assembly)
+target_compile_definitions(pld_media_assembly_test PRIVATE
+  PLD_HEVC_REPEATS_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/hevc_repeats")
 
 pld_test(pld_media_clip_test SOURCES tests/clip_test.cpp tests/conform_test.cpp tests/placed_clip_test.cpp
   DEPS pld_media_clip)

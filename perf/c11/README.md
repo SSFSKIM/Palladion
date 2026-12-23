@@ -428,6 +428,8 @@ aims are drawn, written and read.
 [How much of a finished video an edit encodes again](chunk-edits.md):
 the shipped chunk cuts over 32 videos, each with an edit and with a
 longer hold.
+[How long an edit's picture takes while the same daemon makes a
+video](edit-during-master.md): one and two authors beside three films.
 
 Distinguish sheet completion from inspection of a revision. In the
 [12-cell audit](sheet-audit.md) three edits never appear at the

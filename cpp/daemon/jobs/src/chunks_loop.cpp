@@ -102,7 +102,7 @@ class LastScene {
 
 class LoopChunks final : public ChunkPath {
  public:
-  explicit LoopChunks(const ChunkAsk& a) : a_(a), by_(a.q, a.job, a.settings), g_(by_.g) {
+  explicit LoopChunks(const ChunkAsk& a) : a_(a), by_(a.q, a.job, a.settings, LoopRequest::For::Video), g_(by_.g) {
     m_.format = video_format(a.packages[0].facts.rate, *by_.preset->table.settings, a.job);
     m_.format.bits = a.bits;
     m_.stream = a.sink == "hardware" ? hardware_stream() : readback_stream();
@@ -131,6 +131,7 @@ class LoopChunks final : public ChunkPath {
     ChunkCounts out;
     for (bool again = false;; again = true) try {
         drawn(order, out);
+        g_.last_video = std::chrono::steady_clock::now().time_since_epoch();
         return out;
       } catch (const LoopRefusal& e) {
         ended();
@@ -140,7 +141,10 @@ class LoopChunks final : public ChunkPath {
         if (!again) freed = drop_present_renderers(), freed |= by_.let_go();
         if (!freed) throw LoopRefusal(by_.in_job(e), e.package, e.of_bits);
         std::fprintf(stderr, "palladiond: the frame loop tries again without what earlier jobs left: %s\n", e.what());
-        if (out.frames) return out;  // as if it made room: the next request asks for the rest
+        if (out.frames) {  // as if it made room: the next request asks for the rest
+          g_.last_video = std::chrono::steady_clock::now().time_since_epoch();
+          return out;
+        }
         for (ChunkFile& f : order.files) f.sources.clear();
       } catch (const std::runtime_error& e) {
         ended();
