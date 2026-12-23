@@ -20,10 +20,12 @@ computes nothing of what the daemon builds (FD3): no hash, no solve, no layout. 
 after the build starts from the `.pldn` and needs no Python (`palladion render` does the same
 from the package alone).
 
-`--shutter-angle` draws motion blur of that shutter length in every picture and in the video, 1 to 360
-degrees: 180 is a film camera's, 360 the whole frame. `--shutter-steps`, 1 to 8, asks for plain steps
-instead, for whoever wants a certain number of them: over the angle, or over 180 degrees with none given.
-Neither, or one step, is no blur.
+In the finished video (`--encode` with a `master` preset), frames with 3D in them have motion blur, by a film
+camera's shutter, 180 degrees, where the frame loop draws them: on Linux so far. Frames of 2D alone are
+sharp, and so is every other picture. `--shutter-angle` draws motion blur of that shutter length in every picture and in the video, 1 to
+360 degrees: 360 is the whole frame. `--shutter-steps`, 1 to 8, asks for plain steps instead, for whoever
+wants a certain number of them: over the angle, or over 180 degrees with none given. `--shutter-steps 1` is
+no blur anywhere.
 
 What a run leaves in `--out` (default `<script stem>.out/` beside the script):
 
@@ -56,7 +58,9 @@ What a run leaves in `--out` (default `<script stem>.out/` beside the script):
                        `palladion preview` keeps (spare.py), and the seconds it took from the SDK's
                        import, or from the spare taking it, to `palladion.run`
 
-The frame cache (FD6, FD14): every job that makes frames serves a frame whose render key has an
+The frame cache (FD6, FD14) is the present renderer's; the frame loop, which draws the frame, the sheet
+and the video on Linux ($PALLADION_FRAME_PATH, `.doperpowers/repo-facts.md`), keeps no frames. Every job of
+the present renderer that makes frames serves a frame whose render key has an
 entry under the cache root's frames/, and the sheet and render jobs write an entry for each frame
 they render, so a second run of an unchanged scene renders nothing; the encode job writes only
 with `--cache-write` (a cold write still costs too much beside an encode). `--no-cache` neither
@@ -140,7 +144,7 @@ from typing import NoReturn
 import flatbuffers
 
 from palladion.client import Client, DaemonError, JobFailed, Roots
-from palladion.client.client import BuildMismatch
+from palladion.client.client import BuildMismatch, renderer_asked
 from palladion.core import invocation
 from palladion.core.invocation import scene_script
 from palladion.client.verify import VerifyError, parse_schema, verify
@@ -273,10 +277,10 @@ def _parser(strict: bool) -> _Parser:
                         "(surface colours nearly as written) or soft (low contrast); flat 2D colours are the same in all")
     p.add_argument("--size", default=None, help="output size WxH, replacing the preset's")
     p.add_argument("--shutter-angle", type=_up_to(360), default=0, metavar="DEGREES",
-                   help="motion blur of this shutter length, 1 to 360 degrees (360 is the whole frame); no blur "
-                        "without this or --shutter-steps")
+                   help="motion blur of this shutter length, 1 to 360 degrees (360 is the whole frame); without this or "
+                        "--shutter-steps frames with 3D have 180 in a video of a master preset on Linux, and nothing else has any")
     p.add_argument("--shutter-steps", type=_up_to(8), default=0, metavar="N",
-                   help="plain steps, 1 to 8, for a certain number of them: over --shutter-angle, or 180 degrees")
+                   help="plain steps, 1 to 8, for a certain number of them: over --shutter-angle, or 180 degrees; 1 is no blur")
     p.add_argument("--out", default=None, help="output directory (default <stem>.out beside the script)")
     p.add_argument("--no-cache", action="store_true", help="read and write neither the frame cache nor the chunk store")
     p.add_argument("--cache-write", action="store_true",
@@ -633,7 +637,7 @@ class Runner:
                entity: bool = False, cache: bool = True) -> bool:
         b = flatbuffers.Builder(256)
         sid, pkg, o = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(str(out))
-        ph = b.CreateString(self.package_hash)
+        ph, by = b.CreateString(self.package_hash), b.CreateString(renderer_asked())
         st = self._settings(b, preset, size)
         J.RenderRequestStart(b)
         J.RenderRequestAddJobsSchema(b, sid)
@@ -644,6 +648,7 @@ class Runner:
         J.RenderRequestAddReuse(b, reuse)
         J.RenderRequestAddEntity(b, entity)
         J.RenderRequestAddCache(b, cache)
+        J.RenderRequestAddRenderer(b, by)
         b.Finish(J.RenderRequestEnd(b))
         payload, dt = self._job("render", bytes(b.Output()), (), "RenderReply")
         r = J.RenderReply.GetRootAs(payload, 0)
@@ -662,7 +667,7 @@ class Runner:
         one for each of `frames`: these two captioned, and numbered from `first_cell`."""
         b = flatbuffers.Builder(256)
         sid, pkg, o = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(str(out))
-        ph = b.CreateString(self.package_hash)
+        ph, by = b.CreateString(self.package_hash), b.CreateString(renderer_asked())
         st = self._settings(b, preset, size)
         if frames:
             J.SheetRequestStartFramesVector(b, len(frames))
@@ -685,6 +690,7 @@ class Runner:
             J.SheetRequestAddFirstFrame(b, run[0])
             J.SheetRequestAddLastFrame(b, run[1])
         J.SheetRequestAddCaptions(b, bool(frames or run))
+        J.SheetRequestAddRenderer(b, by)
         J.SheetRequestAddFirstCell(b, first_cell)
         b.Finish(J.SheetRequestEnd(b))
         return self._sheet(bytes(b.Output()))
@@ -717,6 +723,7 @@ class Runner:
             made.append(J.SheetPartEnd(b))
         pv = vector(J.SheetRequestStartPartsVector, made, b.PrependUOffsetTRelative)
         sid, o, st = b.CreateString(_schema_id()), b.CreateString(str(out)), self._settings(b, preset, size)
+        by = b.CreateString(renderer_asked())
         J.SheetRequestStart(b)
         J.SheetRequestAddJobsSchema(b, sid)
         J.SheetRequestAddParts(b, pv)
@@ -726,6 +733,7 @@ class Runner:
         J.SheetRequestAddCellWidth(b, 480)
         J.SheetRequestAddCache(b, cache)
         J.SheetRequestAddCaptions(b, True)
+        J.SheetRequestAddRenderer(b, by)
         J.SheetRequestAddFirstCell(b, first_cell)
         b.Finish(J.SheetRequestEnd(b))
         return self._sheet(bytes(b.Output()))
@@ -737,6 +745,7 @@ class Runner:
         self._record("sheet", dt, oc, {"out": (r.Out() or b"").decode(),
                                        "frames": [r.Frames(i) for i in range(r.FramesLength())],
                                        "rendered": r.Rendered(), "cached": r.Cached(),
+                                       "renderer": (r.Renderer() or b"").decode(),
                                        "typeset_calls": r.TypesetCalls(), "backend_errors": r.BackendErrors(),
                                        "job_seconds": round(r.JobSeconds(), 6)})
         return bool(oc and oc.Ok()) and r.BackendErrors() == 0
@@ -782,7 +791,7 @@ class Runner:
                   file=sys.stderr)
         b = flatbuffers.Builder(256)
         sid, pkg, o = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(str(out))
-        ph = b.CreateString(self.package_hash)
+        ph, by = b.CreateString(self.package_hash), b.CreateString(renderer_asked())
         st = self._settings(b, preset, size)
         J.FrameRequestStart(b)
         J.FrameRequestAddJobsSchema(b, sid)
@@ -792,6 +801,7 @@ class Runner:
         J.FrameRequestAddFrame(b, index)
         J.FrameRequestAddOut(b, o)
         J.FrameRequestAddCache(b, cache)
+        J.FrameRequestAddRenderer(b, by)
         b.Finish(J.FrameRequestEnd(b))
         payload, dt = self._job("frame", bytes(b.Output()), (), "FrameReply")
         r = J.FrameReply.GetRootAs(payload, 0)

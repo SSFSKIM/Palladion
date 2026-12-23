@@ -80,6 +80,7 @@ struct PositionPlan {
   std::vector<Key> reads;          // products it reads: produced in its own instance when the resolver says Publish
   std::vector<Key> beside{};       // ... of these, the ones its frame unit does not read (an ids root's product)
   std::vector<RangeNeed> ranges;   // the resident ranges it needs, its set
+  bool describedLate = false;      // its description ends at any point, not where it is asked for
   bool refuseBeforeRecordOnce = false;  // its first prepare is refused (short of its reservation)
   bool bindRefusedAfterGrowth = false;  // a growth granted in aggregate whose bind is refused (no arena of the kind)
 };
@@ -107,6 +108,7 @@ struct WorldConfig {
   std::uint32_t idleErrors = 0;        // with nothing live or outstanding: the next submission carries it
   std::uint32_t doneFaults = 0;        // final settlement: counted inside onDone, after its submission's outcome
   std::uint32_t earlyRooms = 0;        // a room waiter called inside whenRoom (a ticket the layer no longer keeps)
+  std::uint32_t resizes = 0;           // an admission answered that its instance is to be made again (Event::outgrown)
   std::uint32_t revokes = 0;           // external revocations (another stream's winner)
   std::uint32_t cancels = 0;           // attempts discarded and their positions produced again
   std::uint32_t loadSpikes = 0;        // a load sample above core.loadCeiling (a lower one follows while it is high)
@@ -220,6 +222,7 @@ struct Action {
     ForeignResident,  // another owner's resident memory comes back (WorldConfig::foreignResident)
     EndQuiet,  // editQuietNs pass since the last edit job, at any point while a master job runs
     LetGoIdle,  // Engine::letGoResidents (WorldConfig::letGoes)
+    SchedOutgrown,  // an admission finds that its instance's sizes have been outgrown (WorldConfig::resizes)
   };
   Kind kind = Kind::CoreStep;
   std::uint32_t index = 0;
@@ -229,7 +232,7 @@ const char* name(Action::Kind);
 // What a run saw (a named case's witness that its interleaving was reached).
 struct Witness {
   std::uint64_t gateRefusals = 0, staleRefusals = 0, stopRefusals = 0, earlyRooms = 0, growBeforeReturn = 0,
-                bindRefusals = 0, prepareRefusals = 0, takeovers = 0, abandoned = 0, colds = 0, revocations = 0,
+                bindRefusals = 0, prepareRefusals = 0, takeovers = 0, abandoned = 0, colds = 0, revocations = 0, resizes = 0,
                 drains = 0, drainFailures = 0, flushes = 0, debtCarriedByOther = 0, trustWithheld = 0, packs = 0,
                 packRejections = 0, idleSettled = 0, failClosed = 0, countBeforeDelivery = 0, parkedPrepares = 0,
                 parkedSubmits = 0, retries = 0, commits = 0, failedJobs = 0, completedJobs = 0, readerWaits = 0,
@@ -534,6 +537,7 @@ class World {
   std::map<Req, std::vector<Generation>> asked;  // prefix through the first refusal
   std::map<Req, std::uint64_t> refusedBytes;     // ... whose size was this
   bool learned = false;  // Action::Learn was taken
+  std::set<AttemptId> remade;  // told to be made again, and not yet answered otherwise: once a turn
   std::set<Core::PositionKey> untaught;  // sent cold after an overflow, with no retry made: the engine knows no size yet
   std::set<std::pair<std::uint32_t, std::uint32_t>> bare;  // stream, position: made for a last ask, with nothing to spare since
   std::set<Req> productWaiters;
@@ -581,7 +585,7 @@ class World {
   std::set<AttemptId> cancelTaken;
   std::vector<std::pair<Req, Serial>> markTrusts;  // onComplete(mark()) waiting: the mark's serial
   std::map<Req, RangeId> markRanges;               // ... of a range's copy
-  std::uint32_t usedSubmissionFaults = 0, usedLateFaults = 0, usedRecordingErrors = 0, usedIdle = 0, usedEarly = 0,
+  std::uint32_t usedSubmissionFaults = 0, usedLateFaults = 0, usedRecordingErrors = 0, usedIdle = 0, usedEarly = 0, usedResizes = 0,
                 usedRevokes = 0, usedCancels = 0, usedUncommittable = 0, usedDone = 0, usedJobCancels = 0, usedLetGoes = 0, usedLoadSpikes = 0, usedSyncGrow = 0;
   bool loadHigh = false;  // the last load sample the world gave was above the ceiling
   bool spun = false;      // WorldConfig::spin's bit
@@ -656,7 +660,7 @@ class World {
   std::string finalError(const Core&, const Ticket&) const;
   void post(Event e);
   void absorb(std::vector<Effect>& out);
-  void execSched(Core& core, const Effect& e, bool earlyRoom, bool idlePoint = false);
+  void execSched(Core& core, const Effect& e, bool earlyRoom, bool idlePoint = false, bool outgrown = false);
   void applyGuard(const Effect& e);
   void execPool(Core& core, const Effect& e);
   void endPrepare(Core& core, const Effect& e);

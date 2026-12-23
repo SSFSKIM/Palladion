@@ -63,6 +63,7 @@ gpu::PassEncoder* RecordContext::open() const {
   switch (p.kind) {
     case gpu::PassKind::Compute: return list.compute(pass);
     case gpu::PassKind::Native: return list.native(pass);
+    case gpu::PassKind::BuildStructures: return list.build(pass);
     case gpu::PassKind::Render: {
       // In fixed storage: recording runs on many threads at once, and a pass has at most one attachment per use.
       std::array<gpu::Attachment, 16> fixed;
@@ -112,6 +113,7 @@ std::shared_ptr<const Pipelines> Pipelines::warm(const RegistrySnapshot& registr
   };
   std::vector<Item> items;
   std::vector<Creation> todo;
+  std::vector<std::pair<Creation, std::size_t>> again;  // what an earlier item declares too, and where in `todo` that is
   // What `base` made is shared only for the same registered item: an implementation or fused form is immutable once
   // registered and shared by pointer between every snapshot made from the builder that registered it, so the item is
   // the executable's identity (its modules, entries, render state and pipeline order included). A set holds its items,
@@ -125,7 +127,13 @@ std::shared_ptr<const Pipelines> Pipelines::warm(const RegistrySnapshot& registr
         return;
       }
     i.entry.made.resize(e.pipelines.size());
-    for (std::size_t k = 0; k < e.pipelines.size(); ++k) todo.push_back({items.size(), k, nullptr});
+    for (std::size_t k = 0; k < e.pipelines.size(); ++k) {
+      const auto same = std::ranges::find_if(todo, [&](const Creation& c) {
+        return (c.item < items.size() ? items[c.item].exec : &e)->pipelines[c.pipeline] == e.pipelines[k];
+      });
+      if (same == todo.end()) todo.push_back({items.size(), k, nullptr});
+      else again.push_back({{items.size(), k, nullptr}, std::size_t(same - todo.begin())});
+    }
     items.push_back(std::move(i));
   };
   const auto chosen = [&](std::string_view kind, std::string_view group) { return !preset || preset->group(kind) == group; };
@@ -177,6 +185,8 @@ std::shared_ptr<const Pipelines> Pipelines::warm(const RegistrySnapshot& registr
     return fail((kind.empty() ? "fused form '" + id + "'" : "implementation '" + id + "' of kind '" + kind + "'") +
                 ": its pipeline " + std::to_string(todo[at].pipeline) + " was refused by the device");
   }
+  for (const auto& [to, from] : again)
+    items[to.item].entry.made[to.pipeline] = items[todo[from].item].entry.made[todo[from].pipeline];
   out->created_ = todo.size();
   for (Item& i : items) {
     for (const auto& p : i.entry.made) i.entry.raw.push_back(p.get());

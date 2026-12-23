@@ -72,7 +72,7 @@ Start with a `ValueTracker` even where `Rotating` or `MoveAlongPath` would do. T
 
 **Run it.** From a checkout with the release tools built, `tools/env python3 scene.py --encode --lint --out preview` writes `preview/scene.mp4`, and with a narration its captions, `scene.vtt`. For the finished video add `--preset master-1080p` or `--preset master-4k`: its samples have 10 bits, so slow gradients show no bands. `--bits 8` makes one for a player that can't show HEVC Main 10. While you are changing a scene, `tools/env build/release/bin/palladion preview scene.py --at 1.5` writes the full-size frame at 1.5 s, `scene.out/scene.frame.png`, before it builds the rest of the scene, then a contact sheet (`--no-sheet` leaves it out). An error elsewhere in the scene comes after the picture.
 
-`--shutter-angle 180` gives any of these commands motion blur of that shutter length, in degrees: 180 is a film camera's, 360 the whole frame. Without it there is none. `--shutter-steps N` is for a certain number of plain steps instead.
+On Linux the finished video (a `master` preset) has motion blur in every frame with 3D in it, by a film camera's shutter, 180 degrees; frames of 2D alone are sharp, and so is all that the other commands and presets write. `--shutter-angle 180` gives any of these commands motion blur of that shutter length, in degrees: 360 is the whole frame. `--shutter-steps 1` is no blur anywhere, and `--shutter-steps N` a certain number of plain steps.
 
 `P.Scene(look="vivid")` says how the light on 3D surfaces becomes colour: `film`, the default, has contrast; `vivid` keeps a surface close to the colour you gave it; `soft` is low in contrast, as 3D was drawn before there were looks. Flat 2D colours are the same in all three. `P.Film(..., look=)` is for every scene of a film that states none, and `--look` on any of these commands shows them all in one look, whatever they state.
 
@@ -333,9 +333,76 @@ rule = P.Underline(words)                       # under the text as it broke
 - A function in two pieces is one plot: `ax.plot(f, x_range=(0, 2), discontinuities=[1], dt=.25)` leaves out .75 to 1.25. Fill each piece by itself.
 - With `samples=n`, reads follow the straight pieces that are drawn, not the formula.
 
+## A scene in 3D
+
+Give a scene a solid, a surface or axes in space and it is seen in 3D, lit, from a camera that stands above and to one side. Heights are z (`P.OUT`), x runs to the right and y away. Here discs fill the solid that a curve sweeps about an axis:
+
+```python
+import palladion as P
+from palladion import expr as X
+
+REACH, COUNT = 4, 16
+
+def radius(x):
+    return X.sqrt(x)
+
+scene = P.Scene(fps=60)
+ax = P.ThreeDAxes(x_range=(0, REACH), y_range=(-2, 2), z_range=(-2, 2), equal_units=True, names=("$x$", "$y$", "$z$"))
+unit, step = ax.x_axis.get_unit_size(), REACH / COUNT
+curve = ax.plot_parametric_curve(lambda x: (x, 0, radius(x)), t_range=(0, REACH), color=P.YELLOW)
+discs = [P.Cylinder(radius=unit * float(radius(x)), height=.9 * unit * step, direction=P.RIGHT, color=P.BLUE).move_to(ax.c2p(x, 0, 0))
+         for x in (step * (k + .5) for k in range(COUNT))]
+view = scene.camera
+view.set(look_at=ax.c2p(REACH / 2, 0, 0), distance=25, azimuth=-45 * P.DEGREES, elevation=22 * P.DEGREES)
+name = view.label(P.MathTex(r"r=\sqrt{x}"), at=ax.c2p(3, 0, float(radius(3))), side=P.UP)
+
+scene.add(ax)
+scene.play(P.Create(curve), P.FadeIn(name))
+scene.play(P.LaggedStart(*(P.GrowFromCenter(d) for d in discs), lag_ratio=.2, run_time=3))
+scene.play(view.animate.orbit(-50 * P.DEGREES), run_time=4)
+P.run(scene)
+```
+
+- **The camera** looks at `look_at` (a point, or an object to follow) from `distance`, `azimuth` round and `elevation` up. Set them, animate them (`view.animate.set(look_at=ball, distance=12)`, `.orbit(azimuth, elevation)`), or give them a value: `view.azimuth = X.time() * .1` goes slowly round. A smaller distance with a wider `fov` makes near things larger beside far ones.
+- **2D things lie in the frame, in front.** Titles, formulas and layouts need nothing said. `view.label(words, at=ball)` keeps words beside a thing of the scene, upright and sharp; `view.project(point)` is the place in the frame for an arrow or a brace. `P.InWorld(mob)` puts a flat thing into the scene itself, as a sign on a wall.
+- **Solids:** `Sphere`, `Box(width, depth, height, bevel=.1)`, `Cylinder`, `Cone`, `Torus`, `Dot3D`, `Line3D(a, b)`, `Arrow3D(a, b)`. `P.Extrusion(shape, depth)` draws a flat shape up, its holes too; `P.SolidOfRevolution(profile, axis=P.RIGHT, angle=turned.value)` sweeps one about an axis. They move, turn about any axis (`P.Rotate(gear, P.PI, axis=P.RIGHT)`) and are placed as 2D things are. A radius, a height or an end follows a value: `P.Line3D(a.live.get_center(), b.live.get_center())`.
+- **Curves and surfaces:** `P.Curve3D(lambda t: (X.cos(t), X.sin(t), t/4), t_range=(0, 12))`, or `P.Curve3D(points)` through the points of a simulation; `P.ParametricSurface(f, u_range=, v_range=)`; `P.Mesh(vertices, faces)`; on axes `ax.plot_surface(lambda x, y: x*y)`. `Create` draws curves, lines, axes and formula surfaces on; a closed solid comes with `GrowFromCenter` or `FadeIn`.
+- **Numbers and names of axes** (`numbers=True`, `names=`) face the camera and are never hidden, so leave the numbers off where a surface covers the axes.
+- **Light** is there without a word. `casts_shadows=False` takes the shadow of one thing away, `metalness=` and `roughness=` say how it shines, `P.Scene(look=)` how the picture is developed.
+
 ## Graphs and flowcharts
 
 In `Graph`, `DiGraph` and `Flowchart` (`from palladion.chart import Flowchart`), links follow a moved vertex; take its label along: `P.VGroup(f.vertices["B"], f.labels["B"]).animate.shift(2*P.RIGHT)`. They look for no new way around others, so check the crossings. Move a vertex, do not morph it: a morphed one leaves its links behind. In a `Flex` or a `Grid` the links stay as they were laid out.
+
+## Paint with light
+
+A gradient goes wherever a colour goes, and `.animate` turns one into another:
+
+```python
+import palladion as P
+
+DAY, DUSK = ("#3d8bd4", "#bfe3f5"), ("#1b1546", "#d8467e", "#ffb45e")
+
+scene = P.Scene()
+sky = P.FullScreenRectangle(fill_color=P.LinearGradient(*DAY), fill_opacity=1, stroke_width=0)
+halo = P.Circle(3, fill_color=P.RadialGradient(("#ffd070", .8), ("#ffd070", 0)), fill_opacity=1, stroke_width=0,
+                blend="screen")
+sun = P.Circle(1, fill_color=P.RadialGradient("#fffbe0", "#ffd070"), fill_opacity=1, stroke_width=0)
+hills = P.VGroup(*(P.Ellipse(7, 3, fill_opacity=1, stroke_width=0).move_to((x, -3.4, 0)) for x in (-5, 0, 5)))
+hills.set_fill(P.LinearGradient("#12351f", "#4f9a5c", direction=P.RIGHT, across=hills))
+
+scene.add(sky, halo, sun, hills)
+scene.play(sky.animate(run_time=4).set_fill(P.LinearGradient(*DUSK)),
+           P.VGroup(halo, sun).animate(run_time=4).shift(2.5*P.DOWN))
+P.run(scene)
+```
+
+- **`P.LinearGradient(a, b, ...)`** runs from the top of the shape to its bottom. `direction=P.RIGHT` or `P.UR` turns it. `P.LinearGradient({0: a, .7: b, 1: c})` says where each colour lies, and `(a, .4)` gives a colour an opacity.
+- **`P.RadialGradient(a, b)`** runs from the middle to the sides. `focus=.4*P.UL` moves the brightest place up and left, as on a ball. One that ends in `(a, 0)` is a soft light.
+- **It lies in the shape's own box**, and goes with the shape. For one light over several shapes give each the same gradient `across=` their group. `start=` and `end=`, two points of the scene, or `at=` and `radius=`, place it by hand. Both count where things stand before the first play.
+- **A tracker may stand for any of its numbers**: a colour, its place, its opacity, an end.
+- A linear gradient does not turn into a radial one: lay a second shape over the first and fade it in. Letters take one colour each: `text.set_color_by_gradient(a, b)`.
+- **`blend=`**, or `.set_blend(...)`, says how a thing meets what lies below: `"plus"` and `"screen"` add light, `"multiply"` darkens as a shadow does, `"overlay"` and `"soft-light"` tint. It holds for the whole scene.
 
 ## What there is
 
@@ -363,6 +430,7 @@ In `Graph`, `DiGraph` and `Flowchart` (`from palladion.chart import Flowchart`),
 | draw through measured points | `ax.plot_line_graph(xs, ys)` |
 | draw a grid | `P.NumberPlane()` |
 | bend a grid | `plane = P.NumberPlane(...).prepare_for_nonlinear_transform()`, `P.ApplyPointwiseFunction(f, plane)`; back: `P.Transform(plane, flat)` with `flat = plane.copy()` made before |
+| fill or stroke with a gradient, light a scene | `fill_color=P.LinearGradient(a, b)`, `P.RadialGradient(a, (a, 0))`, `blend="screen"`: [above](#paint-with-light) |
 | **On screen** | |
 | lay one thing over another | `z_index=1` or `.set_z_index(-1)`; else what comes on later lies on top |
 | show something at once in a play | `P.Add(mob)`; `scene.add` is for before the first play |
@@ -375,6 +443,7 @@ In `Graph`, `DiGraph` and `Flowchart` (`from palladion.chart import Flowchart`),
 | bring something back as it was | `saved = mob.copy()` before it changes, then `P.Transform(mob, saved)`; `scene.camera.frame` too |
 | turn, or run along a path | `P.Rotating(mob, angle, about_point=p)`; `P.MoveAlongPath(dot, ax.plot(f))` |
 | move the view | `scene.camera.frame.animate.set(width=6).move_to(dot)`; following: `frame.move_to(dot.live.get_center())` before the first play; a cut: `frame.animate(run_time=0).set(width=4)` |
+| go round a 3D scene | `scene.camera.animate.orbit(60*P.DEGREES)`; for as long as it lasts: `scene.camera.azimuth = .1*X.time()` |
 | hold a title or a counter still while the view moves | `title.to_corner(P.UL).fix_in_frame()`, where it is made; axes hold what they draw too |
 | know the frame | `P.config.frame_width`, `P.config.frame_height`: 14.2 by 8 |
 | **Values** | |
@@ -385,7 +454,7 @@ In `Graph`, `DiGraph` and `Flowchart` (`from palladion.chart import Flowchart`),
 | tell the time | `X.time()`, seconds from the scene's start; `X.maximum(X.time(since=go), 0)`, from the start of the action `go` |
 | let an effect arrive later the farther it goes | `X.ago(x.value, distance / speed)`: what `x` was that long ago |
 
-There is no picture from a file or an array yet, no gradient fill and no magnifier.
+There is no picture from a file or an array yet, and no magnifier.
 
 Whole films to read: [a narrated proof](../examples/circle_area/scene.py), [a tangent that follows its curve](../examples/live_tangent/scene.py), [ranks of dice totals that cross](../examples/ranked_dice/scene.py).
 

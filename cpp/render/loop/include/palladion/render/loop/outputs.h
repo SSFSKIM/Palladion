@@ -86,17 +86,23 @@ std::uint32_t surface_pitch(std::uint32_t width, std::uint32_t bits = 8);
 std::uint64_t linear_surface_bytes(std::uint32_t width, std::uint32_t height, std::uint32_t bits = 8);
 
 /// What the pass that writes a linear plane says of it (shaders/loop/row_cells.slang): one 64-bit hash for each cell of
-/// 128x4 pixels of the even extent, row-major, in an own Readback slot that its judged point `kRowCellsPoint` names. Two
+/// the even extent, row-major, in an own Readback slot that its judged point names. A cell has one writer, a work group, so
+/// it has the shape of the pass's groups and lies in one band of kRowBand rows, and a chunk starts at a cell's top. Two
 /// pictures of one extent with the same hash in a cell have the same samples there, whichever pass wrote them.
-inline constexpr char kRowCellsPoint[] = "row cells";
-inline constexpr std::uint32_t kRowCell[2] = {128, 4};
-std::uint64_t row_cells_bytes(std::uint32_t width, std::uint32_t height);
-/// The slot, the judged point over it (which asks for nothing), and the finest chunk of a pass that writes it.
-graph::SlotTemplate row_cells_slot();
+struct RowCells {
+  const char* point;
+  std::uint32_t width, height;
+  constexpr std::uint32_t pairs() const { return height / 2; }  // of rows: the finest chunk of a pass that writes them
+};
+inline constexpr RowCells kWideCells{"row cells", 128, 4}, kSquareCells{"row cells of squares", 16, 16};
+inline constexpr RowCells kRowCells[] = {kWideCells, kSquareCells};
+std::uint64_t row_cells_bytes(const RowCells& of, std::uint32_t width, std::uint32_t height);
+/// The slot, and the judge of the point over it, which asks for nothing.
+graph::SlotTemplate row_cells_slot(const RowCells& of);
 graph::Judgement judge_row_cells(std::uint32_t point, std::span<const std::span<const std::byte>> words);
-inline constexpr std::uint32_t kRowCellPairs = kRowCell[1] / 2;
-/// The hash of each band of kRowBand rows (row_hashes.h), from the cells' words. Cheap enough for a completion's hook: a sum.
-RowHashes fold_row_cells(std::span<const std::byte> cells, std::uint32_t width, std::uint32_t height);
+/// The hash of each band of kRowBand rows (row_hashes.h), from the cells' words: the sum of its blocks' parts, whatever cells
+/// they are in. Cheap enough for a completion's hook.
+RowHashes fold_row_cells(const RowCells& of, std::span<const std::byte> cells, std::uint32_t width, std::uint32_t height);
 
 /// The matrix's rows in codes, as the present Converter's rows() makes them from kVideoTags (BT.709, limited range):
 /// code = ((r * row[0] + g * row[1]) + b * row[2]) + row[3], rounded and clamped to 0..255, or to 0..1023 for `bits` of 10. The loop cannot include

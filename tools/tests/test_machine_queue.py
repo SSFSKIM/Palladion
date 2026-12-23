@@ -85,7 +85,7 @@ def test_waiters_start_in_order_of_arrival_and_a_landing_before_them(tmp_path):
     assert q.waiting() == [] and q.running() == []
 
 
-def test_a_short_job_takes_the_next_gap_and_the_next_short_one_waits_for_a_long(tmp_path, clock):
+def test_short_jobs_take_the_next_gap_until_they_have_used_it_up(tmp_path, clock):
     q = queue(tmp_path, clock)
     short = lambda run, **kw: mq.Who(run, "j", mq.SHORT_MIN, arrived=clock.now(), **kw)  # noqa: E731
     with q.ticket(who(clock, "long")) as long:
@@ -94,9 +94,18 @@ def test_a_short_job_takes_the_next_gap_and_the_next_short_one_waits_for_a_long(
             assert q.waiting(s) == [land, s, long]
         assert not q.goes_first(short("s", timed=True)) and not q.goes_first(short("s", landing=True))
         assert not q.goes_first(who(clock, "s", limit=mq.SHORT_MIN + 1))
-        q.take(short("one"), quiet).close()
+        for used in range(0, mq.SHORT_RUN_S, 100):
+            assert q.goes_first(short("next")) and q.short_used() == used
+            s = q.take(short("one"), quiet)
+            clock.sleep(mq.SHORT_GAP_S + 30)  # it waits for the other CI: not its own time, and the same gap
+            s.begin()
+            clock.sleep(100)
+            s.close()
+            clock.sleep(5)
         assert not q.goes_first(short("two"))
-    # a second one has only its place by arrival until a while after the first, and then moves up
+        (q.q / "short").write_text(json.dumps({"end": clock.now()}))  # an older checkout's: one was the whole gap
+        assert not q.goes_first(short("two"))
+    # the next one has only its place by arrival until a while after the last, and then moves up
     order = []
     held = q.try_slot(who(clock, "busy"))
     with q.ticket(who(clock, "long")) as long:
@@ -268,6 +277,40 @@ def test_a_landing_waits_for_no_turn_and_ends_one(tmp_path, clock):
     q.take(who(clock), quiet).close()
     assert ran and ran[0] < 115  # the slot was free for it within a poll or two of its arrival
     assert clock.now() - t >= 110 + 300 + 20 * 60  # and the CI's whole turn came after
+
+
+def test_short_jobs_that_overlap_on_two_slots_use_the_gap_up_together(tmp_path, clock):
+    q, first = queue(tmp_path, clock, slots=2), []
+    short = lambda: mq.Who("s", "j", mq.SHORT_MIN, arrived=clock.now())  # noqa: E731
+    held = [q.try_slot(short())]
+    held[0].begin()
+    for _ in range(20):
+        clock.sleep(50)
+        first.append(q.goes_first(short()))
+        held.append(q.try_slot(short()))
+        held[-1].begin()
+        clock.sleep(50)
+        held.pop(0).close()
+    # the first runs for 100 s and each later one for 150: 0, 100, 250, 400, 550, then 700 s used
+    assert first == [True] * 5 + [False] * 15, first
+
+
+def test_short_jobs_stand_in_order_of_arrival(tmp_path, clock):
+    q, at = queue(tmp_path, clock), lambda s: mq.Who("s", "j", 1, arrived=clock.now() + s)
+    up = mq.Who("up", "j", 1, arrived=clock.now() + 20, ahead_h=3)
+    with q.ticket(at(9), True) as c, q.ticket(at(-9000), True) as a, q.ticket(at(0), True) as b, \
+            q.ticket(at(-86400)) as long, q.ticket(up, True) as moved:
+        assert q.waiting() == [moved, a, b, c, long]
+
+
+def test_a_job_moved_up_goes_before_earlier_ones_but_after_landings_and_short_jobs(tmp_path, clock):
+    q = queue(tmp_path, clock)
+    up = mq.Who("up", "j", 30, arrived=clock.now() + 60, ahead_h=2)
+    old = mq.Who("old", "j", 30, arrived=clock.now() - 3 * 3600)
+    with q.ticket(who(clock, "early")) as early, q.ticket(old) as older, q.ticket(up) as moved, \
+            q.ticket(who(clock, "s"), True) as short, q.ticket(who(clock, "land", landing=True)) as land:
+        assert q.waiting() == [land, short, older, moved, early]
+        assert q.show().count("moved up") == 1 and "of up (limit 30 min, moved up)" in q.show()
 
 
 def test_show_names_what_runs_what_waits_and_the_longest_wait(tmp_path, clock):

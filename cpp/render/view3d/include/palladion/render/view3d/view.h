@@ -66,18 +66,22 @@ inline const char* view_implementation(gpu::DeviceClass cls, CountLinks counts) 
   if (counts == CountLinks::Requested) return metal ? "abuf_requested.metal" : "abuf_requested";
   return metal ? "abuf_px_cs.metal" : "abuf_px_cs";
 }
-// How lists of 9 to 32 links are ordered: a list to a group and its four samples one after another (tail.slang), or four
-// lists to a group, each sorted once for the samples that see one order (tail_fours.slang). The bytes are the same. The
-// list member that carries the group's own name uses the device's sort. The second is not yet timed on Apple.
+// How lists of 9 to 128 links are ordered: a list to a group and its four samples one after another (tail.slang), or
+// each sorted once for the samples that see one order, four of the short ones to a group (tail_fours.slang). The bytes
+// are the same. The list member that carries the group's own name uses the device's sort. The second is not yet timed
+// on Apple.
 enum class TailSort { Serial, Parallel };
 inline TailSort device_tail_sort(gpu::DeviceClass cls) {
   return cls == gpu::DeviceClass::VulkanCore ? TailSort::Parallel : TailSort::Serial;
 }
 inline std::string tail_implementation(gpu::DeviceClass cls, CountLinks counts, TailSort sort) {
   std::string id = view_implementation(cls, counts);
-  if (sort != device_tail_sort(cls)) id += sort == TailSort::Parallel ? ".parallel32" : ".serial32";
+  if (sort != device_tail_sort(cls)) id += sort == TailSort::Parallel ? ".parallel" : ".serial";
   return id;
 }
+/// Whether a node of this kind needs the frame's FrameData (regions::Producers::view).
+bool reads_view(std::string_view kind);
+
 // Full-extent producer: cuts within the resolve bound dispatch work,
 // not pool storage. Oversized bindings require the separate band chain
 // across view and composite; this implementation refuses them by name.
@@ -90,6 +94,6 @@ void register_view3d(graph::Registry&, ViewStorage storage = ViewStorage::Stored
 // the device's own as a second list member of each identity group, for a
 // graph::Chooser to select by its tail_implementation name. Without this call
 // its pipelines are not warmed.
-void register_other_tail32(graph::Registry&, CountLinks counts = CountLinks::Granted);
+void register_other_tail_sort(graph::Registry&, CountLinks counts = CountLinks::Granted);
 
 }  // namespace palladion::render::view3d

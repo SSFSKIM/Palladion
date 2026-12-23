@@ -1078,8 +1078,14 @@ back, not the GPU. One thread on palladion-cpu, least of five, µs a picture:
   to the fit; the kernels flatten the rest as they do any curve. Of 32,676 fitted random
   curves nine stray by more than 1.2 of the tolerance, the worst by 1.62. A step that
   is straight, stops, or turns near the half width keeps its lines. Tier 0 keeps them too,
-  so its bytes are unchanged; the 2D function's stroke edges move by a hundredth of a
-  pixel or two at most, in its members alike.
+  so its bytes are unchanged.
+- **Chords take a curve's area.** Flattened as any curve, the outlines lay further in than
+  the short lines had: 6 to 7 codes of a full-contrast edge for 4, seen when N4 compared the
+  two renderers' pictures with ones drawn four times as large. The inner ends of every curve's
+  chords, fills' too, now lie off it by what makes the area between them nothing
+  (`chord_end`). `DrawnEdges` in `outline_test.cpp` holds edges to where the path says: over 18
+  sides of strokes their mean place is off by 0.0002 px at most (the short lines': 0.0045), their
+  rms is 0.012 px as theirs, and they take 15% fewer segments.
 - **The path store has no lock for a lookup.** With 16 workers its lock cost
   about 2,900 kilocycles a picture. A path made for one picture is kept only when it is
   asked for again; until then it lies in chunks that go round.

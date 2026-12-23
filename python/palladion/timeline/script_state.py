@@ -1614,6 +1614,14 @@ class ScriptState:
             self.mark_unknown(d.subject, leaf.item, f"could not be followed at the script's line "
                                                     f"({type(e).__name__}: {e})")
 
+    def inner(self, h, node):
+        """The shadow of `node`, one of the gradient of `h`'s."""
+        from palladion.paint.node import alike, nodes_of
+
+        shadow = self.touch(h).node
+        alike(shadow, h.node)
+        return dict(zip(map(id, nodes_of(h.node)), nodes_of(shadow), strict=True))[id(node)]
+
     def settle_field(self, item, h, prop, result, style, reason):
         """Publish known components and replace this channel's unknown set."""
         from palladion.layout.measure import keep_laid_out
@@ -1622,6 +1630,16 @@ class ScriptState:
 
         shadow = self.touch(h)
         missing = {i for i, v in enumerate(result) if v is None}
+        if isinstance(prop, tuple):  # a node of its gradient's
+            from palladion.paint.node import part_with
+
+            prop_node, prop = prop
+            node = self.inner(h, prop_node)
+            if not missing:
+                setattr(node, prop, result if len(result) > 1 else result[0])
+                return
+            prop, result = f"{part_with(h.node, prop_node)}_color", (None,) * 3
+            missing = {0, 1, 2}
         if style and not missing:
             from palladion.mobject.style import undrawn_field
             from palladion.theme.colors import _computed

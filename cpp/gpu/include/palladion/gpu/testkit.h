@@ -206,14 +206,14 @@ inline constexpr size_t kRoles = 7;
 // there one is made for each encoder begun; ArgumentTable: the pooled ones otherwise. ValidationCommandBuffer: Metal
 // under any validation takes a fresh command buffer for each it records and never pools it (the layer's defect on a
 // reused one: freshCommandBuffers, device_mtl.mm); CommandBuffer: the pooled ones otherwise. ResidencySet: Metal's set
-// changed or committed (the residency counts). A trace device counts Memory (allocate and free) and Texture (place
+// changed or committed (the residency counts). Structure: Vulkan's object over an acceleration structure's range. A trace device counts Memory (allocate and free) and Texture (place
 // and unplace): it has no driver, so nothing of the other classes and no encoders.
 enum class DriverClass : uint8_t {
     Memory, Buffer, Texture, TextureView, CommandBuffer, CommandPool, ArgumentTable, ValidationArgumentTable, PushChunk,
-    QueryPool, ResidencySet, ValidationCommandBuffer,
+    QueryPool, ResidencySet, ValidationCommandBuffer, Structure,
 };
-inline constexpr size_t kDriverClasses = 12;
-static_assert(size_t(DriverClass::ValidationCommandBuffer) + 1 == kDriverClasses, "kDriverClasses counts every class");
+inline constexpr size_t kDriverClasses = 13;
+static_assert(size_t(DriverClass::Structure) + 1 == kDriverClasses, "kDriverClasses counts every class");
 const char* driverClassName(DriverClass);
 struct DriverCounts {
     uint64_t made[kRoles] = {}, released[kRoles] = {}, residency[kRoles] = {};  // every class
