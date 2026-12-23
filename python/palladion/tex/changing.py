@@ -185,8 +185,8 @@ def _names_number(w, number) -> bool:
 
 _SERVED = ("only whole-number animations are served, each of the SDK's own classes on the SDK's own handles: a "
            "change of the value, FadeIn or FadeOut without lag_ratio, Indicate, one .animate.set_color or "
-           ".animate.set_opacity without lag_ratio, and Write, Create, Unwrite, Uncreate or DrawBorderThenFill at a "
-           "value showing the base value's slots")
+           ".animate.set_opacity without lag_ratio (beside it only moves and sizes of the whole), and Write, Create, "
+           "Unwrite, Uncreate or DrawBorderThenFill at a value showing the base value's slots")
 
 
 def _check_number(compiler, number) -> None:
@@ -255,7 +255,8 @@ def _check_number(compiler, number) -> None:
 def _served(w):
     """The kind of a whole-number animation a number whose value changes is served, matched
     by exact type, never by what a subclass might do: `"whole"` (FadeIn or FadeOut without
-    lag_ratio, Indicate, one non-lagged `.animate.set_color` or `.animate.set_opacity`),
+    lag_ratio, Indicate, one non-lagged `.animate.set_color` or `.animate.set_opacity`, in a
+    chain with moves and sizes of the whole or alone),
     `"reveal"` (Create, Uncreate, Write, Unwrite, DrawBorderThenFill, which draw the base
     value's slots), or None for anything else. Each subject's family must be the SDK's own
     classes (`_sdk_class`): an author's class reached by the animation (a `set_color`,
@@ -270,11 +271,19 @@ def _served(w):
     elif getattr(w, "lag_ratio", 0):
         return None
     elif type(w) in (FadeIn, FadeOut, Indicate) or (
-            type(w) is AnimationBuilder and [n for n, _, _ in w._calls] in (["set_color"], ["set_opacity"])):
+            type(w) is AnimationBuilder and _paints(w) in (["set_color"], ["set_opacity"])):
         kind = "whole"
     else:
         return None
     return kind if _sdk_built(w) else None
+
+
+def _paints(w) -> list:
+    """The calls of a chain but those that place or size the whole number, which write its node and none
+    of its glyphs."""
+    from palladion.mobject.animate import NODE_ONLY
+
+    return [n for n, args, kwargs in w._calls if n not in NODE_ONLY or n == "scale" and (len(args) > 1 or "scale_stroke" in kwargs)]
 
 
 def _sdk_built(w) -> bool:

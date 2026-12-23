@@ -14,6 +14,7 @@ refuse dependent reads by name rather than guessing a pose.
 from __future__ import annotations
 
 import bisect
+import contextlib
 import heapq
 import weakref
 
@@ -423,6 +424,18 @@ class _ShadowUnavailable(Exception):
     """A handle cannot stand in an independent snapshot of this play."""
 
 
+@contextlib.contextmanager
+def _unseen():
+    """Copies made here are read, never drawn: a number that follows a value lends itself to one."""
+    from palladion.mobject.copying import UNSEEN
+
+    token = UNSEEN.set(True)
+    try:
+        yield
+    finally:
+        UNSEEN.reset(token)
+
+
 def _shadow_family(h):
     # Check before copying any member into the shared memo. Catching
     # _copied() afterwards could leave a partial answer for another play.
@@ -476,7 +489,7 @@ class ScriptState:
         from palladion.mobject.plain_reads import Off
 
         top = _top(h)
-        with Off():  # a copy reads what the objects hold, never the script's state
+        with Off(), _unseen():  # a copy reads what the objects hold, never the script's state
             family = _shadow_family(top)
             # A selection can hold just one child of a transformed owner.
             # Keep that owner's frame: lowered writes are child-local, not
@@ -1575,7 +1588,7 @@ class ScriptState:
                 _refuse_placed(h, name, x)
             whole = True
         if copy_memo is not None:
-            return self._made_for_read(h, family, copy_memo)
+            return self._made_for_read(h, family, copy_memo, unseen=False)
         got = self.memo.get(id(h))
         if got is not None and _is_handle(got):
             if not partly:
@@ -1645,13 +1658,13 @@ class ScriptState:
         except TypeError:  # a handle no weak reference reaches: asked again each read
             pass
 
-    def _made_for_read(self, h, family, memo, *, base=()):
-        """A fresh graph for a whole copy or a read spanning several poses; `base`: the ids of the
-        handles that stand in it as they do before the timeline."""
+    def _made_for_read(self, h, family, memo, *, base=(), unseen: bool = True):
+        """A fresh graph for a whole copy or a read spanning several poses (`unseen`: read and thrown
+        away); `base`: the ids of the handles that stand in it as they do before the timeline."""
         from palladion.mobject.copying import copy_at_poses
         from palladion.mobject.plain_reads import Off
 
-        with Off():
+        with Off(), _unseen() if unseen else contextlib.nullcontext():
             poses = {k: v for k, v in self.memo.items() if (k[-1] if type(k) is tuple else k) not in base} if base else \
                 self.memo
             return copy_at_poses(h, family, poses, memo)

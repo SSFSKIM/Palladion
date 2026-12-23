@@ -11,6 +11,7 @@ the corresponding copies.
 from __future__ import annotations
 
 import weakref
+from contextvars import ContextVar
 
 import numpy as np
 
@@ -21,6 +22,11 @@ from .stepping import CALL
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
+
+
+# Set while a copy is made that nothing draws, to be read and thrown away: a number that follows a value
+# lends itself to it (`DecimalNumber._copy_refusal`).
+UNSEEN: ContextVar = ContextVar("palladion_unseen_copy", default=False)
 
 
 def copy_node(node: Node, memo: dict) -> Node:

@@ -782,12 +782,23 @@ class Placement:
             target = point_or_mobject.get_critical_point(aligned_edge)
             plain_reads.note(point_or_mobject, "get_critical_point", (aligned_edge,), {}, target, 2)
         else:
+            if hasattr(point_or_mobject, "type_scale"):  # a layout's `Area`
+                raise TypeError(f"move_to({point_or_mobject._label()}): an area is a rectangle, not a point: "
+                                "`mob.place_in(area)`, or `mob.animate.place_in(area)` in motion, fits the object to it and puts "
+                                "it there (align=P.ORIGIN for the middle)")
             target = as_point(point_or_mobject, "move_to")
         with _own_reads_against(target):
             point_to_align = self.get_critical_point(aligned_edge)
         self._put((target - point_to_align) * np.asarray(coor_mask))
         self._at_plot_point(point_or_mobject, coor_mask)
         return self
+
+    def place_in(self, area, align=C.UL, *, breaks=None) -> Placement:
+        """`area.place(mob, align)`, written from the object. `mob.animate.place_in(area)` moves it there from
+        where it is, sized as a placement there would size it, whatever size it has now:
+
+            scene.play(race.animate.place_in(page.area("small")))"""
+        return area.place(self, align, breaks=breaks)
 
     def replace(self, mobject, dim_to_match: int = 0, stretch: bool = False) -> Placement:
         boxed = mobject._base_box("points") is not None or mobject._base_box("anchor") is not None
