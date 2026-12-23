@@ -364,6 +364,7 @@ struct Decision {
   std::string what;
   bool overflow = false;  // its judged readbacks report a pool that overflowed
   std::uint32_t scale = 1;  // an overflow's words scaled by this (a later retry that needs more again)
+  std::uint32_t needs = 0;  // or what each pool needed, whether it held it (then not an overflow) or not
 };
 
 class Gpu {
@@ -410,7 +411,10 @@ class Gpu {
         for (std::uint32_t slot : s.readbacks) {
           std::span<std::byte> b = td_.bytes(*s.recording, slot);
           std::memset(b.data(), 0, b.size());
-          if (d.overflow && b.size() >= sizeof(gpu::BumpCounterWords)) {
+          if (d.needs && b.size() >= sizeof(gpu::BumpCounterWords)) {
+            const gpu::BumpCounterWords w{d.needs, d.needs - (d.overflow ? 1 : 0), 0, 0};
+            std::memcpy(b.data(), &w, sizeof w);
+          } else if (d.overflow && b.size() >= sizeof(gpu::BumpCounterWords)) {
             const gpu::BumpCounterWords w{1024 * d.scale, 256, 64 * d.scale, 0};  // used past its capacity, more refused
             std::memcpy(b.data(), &w, sizeof w);
           }
@@ -2502,6 +2506,7 @@ struct ShotRig {
   struct Asked {  // the capacities of a view as it was sized
     std::optional<std::uint64_t> nodes, store;
     bool demanded = false;  // by its own frame, not learned from another
+    std::uint32_t pos = 0;
   };
   std::mutex m;
   std::vector<Made> made;
@@ -2534,7 +2539,7 @@ struct ShotRig {
             w.onWalk(test::position_of(regions::FrameContext::from(c.frame)));
           {
             std::lock_guard l(w.m);
-            w.asked.push_back({c.learned[0], c.learned[1], c.demanded(0)});
+            w.asked.push_back({c.learned[0], c.learned[1], c.demanded(0), test::position_of(regions::FrameContext::from(c.frame))});
           }
           if (c.learned[0].value_or(0) <= w.mostNodes) return inner(c);
           graph::Sizes s;
@@ -3010,6 +3015,48 @@ TEST(TraceLoop, ALearnedSizeIsAskedForWithRoomToSpare) {
   }
   EXPECT_FALSE(keys[0].empty());
   EXPECT_EQ(keys[0], keys[1]);
+}
+
+// Where a shot's sizes climb by more than that within one window, each frame would be asked for with less than it needs, and
+// drawn twice. So a frame is asked for with what the frames before it say of the climb, and once that is seen no frame is
+// drawn twice; where the climb ends, the sizes are asked for as ever. The room to spare may be given up for want of
+// memory, and this with it.
+TEST(TraceLoop, ASizeThatClimbsIsAskedForAhead) {
+  constexpr std::uint32_t kPositions = 60, kFrom = 10, kTo = 40, kWindow = 3;
+  const auto demand = [](std::uint32_t p) {  // 6% a frame, 19% a window
+    double d = 5000;
+    for (std::uint32_t k = kFrom; k < std::min(p, kTo); ++k) d *= 1.06;
+    return std::uint32_t(d);
+  };
+  for (const std::uint32_t margin : {EngineOptions{}.capacityMargin, 0u}) {
+    ShotRig w(false, {}, [&](EngineOptions& o) { o.capacityMargin = margin; });
+    w.r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
+      Decision d;
+      d.needs = demand(segs.front().pos);
+      std::lock_guard l(w.m);
+      for (const ShotRig::Asked& a : w.asked)
+        if (a.pos == segs.front().pos) d.overflow = a.nodes.value_or(64 * 64) < d.needs || a.store.value_or(64 * 4) < d.needs;
+      return d;
+    };
+    const auto sink = w.add(1, Class::Master, 4, kPositions, kWindow, kMoving, kStill);
+    w.delivered(1, *sink, kPositions);
+    std::set<std::uint32_t> again;
+    for (const ShotRig::Made& x : w.of(1))
+      if (x.retry) again.insert(x.pos);
+    std::string at;
+    for (const std::uint32_t p : again) at += " " + std::to_string(p);
+    std::printf("[trace] sizes that climb, %u%% to spare: drawn twice%s\n", margin, at.c_str());
+    if (!margin) {
+      EXPECT_GE(again.size(), std::size_t(kTo - kFrom - 1)) << "the sizes do not climb";
+      continue;
+    }
+    EXPECT_EQ(std::ranges::count_if(again, [](std::uint32_t p) { return p > kFrom + 2 * kWindow; }), 0);
+    for (const ShotRig::Asked& a : w.asked) {
+      if (a.demanded || !a.nodes) continue;
+      EXPECT_LE(*a.nodes, demand(a.pos) * 1.4) << "position " << a.pos;
+      if (a.pos > kTo + 2 * kWindow) EXPECT_EQ(*a.nodes, demand(kTo) + (demand(kTo) * 12ull + 99) / 100) << "position " << a.pos;
+    }
+  }
 }
 
 // A frame that fits its limit without room to spare, and not with it, is made without: in the same attempt, still with
