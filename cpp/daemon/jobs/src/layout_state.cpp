@@ -286,7 +286,10 @@ bool plan_states(const S::ScenePackage& pkg, const Index& index, const Poses& de
         return lp::item(src[i].item[lp::field(vt)]);
       };
       Member& m = L.member[ii];
-      m.in_flow = I(S::LayoutItem::VT_IN_FLOW).in_flow() && !eval::is_definition(nodes->Get(i)->kind_type());
+      // A path without a source is a whole picture, which has no box (package.fbs, SoftPicture).
+      const S::Path2D* path = nodes->Get(i)->kind_as_Path2D();
+      m.in_flow = I(S::LayoutItem::VT_IN_FLOW).in_flow() && !eval::is_definition(nodes->Get(i)->kind_type()) &&
+                  eval::takes_room(nodes->Get(i)->part()) && !(path && path->source_type() == S::PathSource::NONE);
       m.order = I(S::LayoutItem::VT_ORDER).order();
       m.grow = I(S::LayoutItem::VT_GROW).grow();
       m.shrink = I(S::LayoutItem::VT_SHRINK).shrink();

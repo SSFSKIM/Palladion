@@ -457,7 +457,7 @@ inline Pixels finished(const NodeFrame& f) {
       uint32_t* to = p.records.data() + 4 * (tiles * k + t);
       if (!one_value(drawn, t)) {
         const auto r = drawn.view().tile(t);
-        const bool opaque = !drawn.paints().plain() && (drawn.paints().base || (r[r[1] & kHasComplex ? 10 : 2] & (kEdged | kOpaqueSolid)) == kOpaqueSolid);
+        const bool opaque = !f.data->find(step->hash)->lists.plain && (drawn.paints().base || (r[r[1] & kHasComplex ? 10 : 2] & (kEdged | kOpaqueSolid)) == kOpaqueSolid);
         to[0] = opaque ? regions::kOverlayOpaque : regions::kOverlayStored, to[1] = 256 * t;
       } else {
         const uint32_t across = (p.width + 15) / 16;
@@ -493,7 +493,7 @@ inline constexpr uint64_t kFinestNs = 8'000'000;
 inline Options finest(Options o = {}) {
   graph::Cost c;
   c.unit = graph::Cost::Fs::fs(kFinestNs * 1'000'000);
-  c.dispatches = 4;
+  c.dispatches = 8;
   o.costs = {{gpu::DeviceClass::AppleTile, c}, {gpu::DeviceClass::VulkanCore, c}};
   return records(std::move(o));
 }

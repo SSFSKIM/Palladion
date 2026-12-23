@@ -193,6 +193,10 @@ const char* name(Mutation m) {
     case Mutation::SecondWaits: return "second-waits";
     case Mutation::WaitsBesideEdit: return "waits-beside-edit";
     case Mutation::WaitsInQuiet: return "waits-in-quiet";
+    case Mutation::RetryHidesRejection: return "retry-hides-rejection";
+    case Mutation::RetryLostToEarlierRound: return "retry-lost-to-earlier-round";
+    case Mutation::CopyLostToRejection: return "copy-lost-to-rejection";
+    case Mutation::PackedAgain: return "packed-again";
   }
   return "?";
 }
@@ -3387,7 +3391,8 @@ void Core::onSerialFinal(const Event& e) {
     if (r.state != Range::State::Carried || r.carrier != e.serial) continue;
     if (config_.mutation != Mutation::StagingKeptAfterCarrier) residentHeld_ -= std::exchange(r.staging, 0);
     roomChanged();
-    const bool clean = e.outcome == Outcome::Completed && !e.errors;
+    // As the layer settles a copy: by the errors counted, and never by a rejection, which is about a unit (gpu.h, Staged).
+    const bool clean = !e.errors && (e.outcome == Outcome::Completed || config_.mutation != Mutation::CopyLostToRejection);
     if (clean && config_.settlement != Settlement::Final) {
       rangeState(r, Range::State::Published, config_.mutation == Mutation::RangeTrustedEarly);
       Effect m;
@@ -3406,6 +3411,10 @@ void Core::onSerialFinal(const Event& e) {
     settleReaders(r);
   }
   const bool rejectedClean = e.outcome != Outcome::Completed && e.errors == 0;
+  std::set<AttemptId> rejecting;  // whose units were rejected in it: verdicts of dead attempts too
+  if (rejectedClean)
+    for (const Effect::Entry& en : s.entries)
+      if (const Attempt* a = attempt(en.att); a && a->rounds[en.round].units[en.unit].reject) rejecting.insert(en.att);
   std::set<AttemptId> seen;
   for (const Effect::Entry& en : s.entries) {
     if (!seen.insert(en.att).second) continue;
@@ -3421,15 +3430,17 @@ void Core::onSerialFinal(const Event& e) {
       continue;
     }
     if (rejectedClean) {
-      // A pack's rejection with no incident: every attempt with work in it but the rejecting unit's own is Affected
-      // (cold, without the pack); its outputs are quarantined (S7).
-      bool ownReject = false;
-      for (const Effect::Entry& x : s.entries)
-        if (x.att == a->id) {
-          const Unit& u = a->rounds[x.round].units[x.unit];
-          ownReject |= u.reject || u.retry;
-        }
+      // A pack's rejection with no incident: every attempt with work in it is Affected (cold, without the pack), and its
+      // outputs are quarantined (S7). Only the one attempt whose units alone were rejected keeps its frames for a retry.
+      // An overflow private to its frame rejects nothing, so with it alone something else ended the submission.
+      bool ownReject = rejecting.size() == 1 && rejecting.contains(a->id);
+      if (config_.mutation == Mutation::RetryHidesRejection)
+        for (const Effect::Entry& x : s.entries)
+          if (x.att == a->id) ownReject |= a->rounds[x.round].units[x.unit].reject || a->rounds[x.round].units[x.unit].retry;
       if (!ownReject && !config_.keepCleanPackSegments && config_.mutation != Mutation::CommitAfterPackRejection) {
+        // Alone from now on, so one that overflowed too does so again with nobody beside it, and may retry: only a retry
+        // teaches the engine a size, or ends the job of a frame no size helps.
+        streams_[a->stream].positions[a->pos].alone = config_.mutation != Mutation::PackedAgain;
         cause(*a, Cause::PackRejection);
         tally_.add(&CoreCounters::cold);
         kill(*a, Death::Affected);
@@ -3460,6 +3471,12 @@ void Core::judge(Attempt& a) {
     if (auto it = submissions_.find(s); it != submissions_.end()) {
       errors += it->second.errors;
       const bool rejection = it->second.outcome != Outcome::Completed && it->second.errors == 0;
+      // One of an earlier round was ended by this attempt's own rejection, which this round answers: any other sent the
+      // attempt cold as it ended (onSerialFinal). What this round reads of that one is what its frame kept, from segments
+      // that completed before the rejected one (graph::cutoff; a rejection doesn't reach back). A product it reads, its
+      // own or another's, is trusted before the commit (finalCheck).
+      const bool earlier = std::ranges::none_of(r.units, [&](const Unit& u) { return u.serial == s; });
+      if (rejection && earlier && config_.mutation != Mutation::RetryLostToEarlierRound) continue;
       if (!(rejection && (config_.keepCleanPackSegments || config_.mutation == Mutation::CommitAfterPackRejection)))
         failed |= it->second.outcome != Outcome::Completed && !(retry || reject);
     }
@@ -4966,12 +4983,13 @@ bool Core::mastersMayWait() const {
 // recorded rounds of other attempts join it.
 bool Core::submitUnits(Attempt& a) {
   Round& r = round(a);
-  const std::uint32_t packMax = config_.conservative ? 1 : config_.packMax;
+  const auto alone = [&](const Attempt& x) { return streams_[x.stream].positions[x.pos].alone; };
+  const std::uint32_t packMax = config_.conservative || alone(a) ? 1 : config_.packMax;
   if (packMax > 1) {
     // A pack forms from attempts recorded together: wait for one that has everything admitted and is only preparing
     // or recording (finite work that waits on nothing), while the pack has room for it.
     for (const auto& [id, o] : attempts_) {
-      if (id == a.id || o.death != Death::None || o.phase != Phase::Admitting || o.rounds.empty()) continue;
+      if (id == a.id || o.death != Death::None || o.phase != Phase::Admitting || o.rounds.empty() || alone(o)) continue;
       bool ready = true;
       for (const Unit& u : o.rounds.back().units) ready &= u.admitted && u.grownOk;
       if (ready && r.units.size() + o.rounds.back().units.size() <= packMax) return false;
@@ -5019,7 +5037,7 @@ bool Core::submitUnits(Attempt& a) {
     for (AttemptId id : priority()) {
       if (units >= packMax) break;
       Attempt* o = attempt(id);
-      if (o == &a || o->phase != Phase::Recorded || o->death != Death::None) continue;
+      if (o == &a || o->phase != Phase::Recorded || o->death != Death::None || alone(*o)) continue;
       const std::uint64_t oc = chargeOf(*o);
       if (units + round(*o).units.size() > packMax) continue;
       if (!ledger_.fits(effClass(*o), charged + oc)) continue;
@@ -5760,7 +5778,8 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
     h(st.drainReq);
     for (const Position& p : st.positions)
       h(std::uint64_t(p.current) << 8 | p.described | p.describing << 1 | p.committed << 2 | p.stopped << 3 |
-        std::uint64_t(p.learned) << 40 | std::uint64_t(p.refusals) << 4 | std::uint64_t(p.bindWait != 0) << 39 |
+        std::uint64_t(p.learned) << 40 | std::uint64_t(p.refusals) << 4 | std::uint64_t(p.alone) << 38 |
+        std::uint64_t(p.bindWait != 0) << 39 |
         std::uint64_t(p.unwindWait) << 36 |
         std::uint64_t(p.countedReplay) << 34 | std::uint64_t(p.reclaimWoke) << 32 | std::uint64_t(p.reclaimDeaf) << 33);
     for (const Position& p : st.positions) {

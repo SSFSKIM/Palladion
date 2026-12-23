@@ -65,6 +65,14 @@ class BlendMode(object):
     SoftLight = 7
 
 
+# What a group's picture is multiplied by: its mask's alpha, or its mask's luminance times its alpha, the luminance
+# taken of sRGB-encoded values. None: it has no mask.
+class MaskKind(object):
+    None_ = 0
+    Alpha = 1
+    Luminance = 2
+
+
 # The number at a point of a surface that its colour is read by: a coordinate in the surface's own space, before its
 # transform; a formula of its two parameters; or a number given at each vertex of a mesh.
 class SurfaceValue(object):
@@ -205,6 +213,8 @@ class PropertyId(object):
     Power = 36
     HorizonColor = 37
     GroundColor = 38
+    LayerOpacity = 39
+    BlurSigma = 40
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.
@@ -388,6 +398,8 @@ class NodeKind(object):
     StopList = 20
     LinearGradient = 21
     RadialGradient = 22
+    SoftPicture = 23
+    ImagePaint = 24
 
 
 # How 2D content sits in the frame. Inherit takes the parent's; a root that
@@ -399,6 +411,22 @@ class Embedding(object):
     Screen = 1
     PlanarInWorld = 2
     Curve3D = 3
+
+
+# What a node is to its parent (Node.part). A clip or a mask is a child of the group it acts on, a Group, a
+# FlexContainer or a GridContainer, which has one of each at most, and it is placed in the group as any child is. It
+# takes no room in a layout and counts in no box but its own, and its ZIndex orders nothing. Hidden, it does not act.
+class Part(object):
+    Content = 0
+    # The group shows only inside this Path2D: its fill region, by its fill rule, whatever its paint, opacity and stroke.
+    # Where it has no points, nothing of the group shows.
+    Clip = 1
+    # The group's picture is multiplied by the picture of this node and its subtree (Node.mask_kind). No Opacity or
+    # LayerOpacity above it reaches it.
+    Mask = 2
+    # It is not painted: only the SoftPictures that name it, or a node under it, show it. It counts in its group's box and
+    # layout as Content does, and may be a root.
+    Source = 3
 
 
 # Duration bounds are integer Flicks (1/705,600,000 s); a bound of
@@ -2671,6 +2699,161 @@ def RadialGradientEnd(builder):
 
 
 
+# The blurred picture of what node `source` and its subtree draw, as a paint: a shadow, a glow and a blur are each a
+# path painted with one. It is a definition as a gradient is.
+#
+# In it: the draws, groups, clips and masks from the source down, as they stand in the source's own space, with the
+# stroke widths the source's StrokeScale and those below it give. Not in it: the source's own transform, Opacity,
+# LayerOpacity and blend mode, and whatever lies above the source, so what moves, turns or is zoomed in on whole keeps
+# one picture.
+#
+# It lies where its source lies: the source's place is carried into the user's coordinates at every instant through the
+# nearest node above both (the user itself, where it holds the source), and PaintUse.place acts after that, in the
+# user's coordinates; its unit is User. The Opacity and LayerOpacity of the source and of the nodes above it, up to
+# that nearest node, multiply its alpha; where one of these is not visible nothing is painted. A clip, a mask or a
+# blend mode above the source does not act on it.
+#
+# On a Path2D without a source, as the fill, one that is not inverse is painted whole, as far as it reaches. Such a path
+# has no box and takes no part in a layout.
+#
+# Refused: a source that holds the user, directly or through other pictures; one with 3D content or LatticeLines, or
+# that is a clip; a user on an in-world card; the interpolation OkLab.
+class SoftPicture(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = SoftPicture()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsSoftPicture(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def SoftPictureBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # SoftPicture
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # SoftPicture
+    def Source(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # SoftPicture
+    def Tinted(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # SoftPicture
+    def Inverse(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # The values whose weighted mean a blur takes: the sRGB-encoded ones, or the linear light they stand for.
+    # SoftPicture
+    def Interpolation(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+def SoftPictureStart(builder):
+    builder.StartObject(4)
+
+def SoftPictureAddSource(builder, source):
+    builder.PrependUint32Slot(0, source, 4294967295)
+
+def SoftPictureAddTinted(builder, tinted):
+    builder.PrependBoolSlot(1, tinted, 0)
+
+def SoftPictureAddInverse(builder, inverse):
+    builder.PrependBoolSlot(2, inverse, 0)
+
+def SoftPictureAddInterpolation(builder, interpolation):
+    builder.PrependUint8Slot(3, interpolation, 0)
+
+def SoftPictureEnd(builder):
+    return builder.EndObject()
+
+
+
+# An image as a paint: it fills (0, 0) to (1, 1) of its own space upright, its first row along y = 1. PaintUse.place and
+# unit act as on a gradient. Past its edge its outermost pixels go on.
+class ImagePaint(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = ImagePaint()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsImagePaint(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def ImagePaintBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # ImagePaint
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # ImagePaint
+    def Data(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = ResourceRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # ImagePaint
+    def Pixelated(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # ImagePaint
+    def Tinted(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+def ImagePaintStart(builder):
+    builder.StartObject(3)
+
+def ImagePaintAddData(builder, data):
+    builder.PrependStructSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(data), 0)
+
+def ImagePaintAddPixelated(builder, pixelated):
+    builder.PrependBoolSlot(1, pixelated, 0)
+
+def ImagePaintAddTinted(builder, tinted):
+    builder.PrependBoolSlot(2, tinted, 0)
+
+def ImagePaintEnd(builder):
+    return builder.EndObject()
+
+
+
 # A use of a definition: `place` takes its coordinates on, before `unit` does (absent: as they are).
 class PaintUse(object):
     __slots__ = ['_tab']
@@ -2735,7 +2918,7 @@ def PaintUseEnd(builder):
 
 
 
-# A 2D path. The order on a path (C3 AD8): the source's points, then warps (Warp
+# A 2D path. It has a source, but for one whose fill is a whole SoftPicture. The order on a path (C3 AD8): the source's points, then warps (Warp
 # clips on Geometry); the dash pattern is laid along the whole path, and the trim
 # cuts what it leaves. Absent `dash` draws the path whole.
 class Path2D(object):
@@ -2824,7 +3007,7 @@ class Path2D(object):
             return obj
         return None
 
-    # A gradient in place of FillColor, or of StrokeColor; FillOpacity and StrokeOpacity still apply. As SVG has it, a
+    # A gradient, a SoftPicture or an ImagePaint in place of FillColor, or of StrokeColor; FillOpacity and StrokeOpacity still apply. As SVG has it, a
     # gradient of one stop, one whose ends are the same point, or a radial one whose end radius is 0 paints its last
     # colour, and one with no stop, or in a Box without width or height, paints nothing.
     # Path2D
@@ -5101,9 +5284,9 @@ class Node(object):
             return obj
         return None
 
-    # How what the node draws meets what lies below it. Refused by name (BLEND_UNSUPPORTED) where it would need a
-    # group's picture: on a node that draws through others, and on one that can show a fill and a stroke at once;
-    # and any but Normal and Plus in a scene that has 3D content.
+    # How what the node and its subtree draw, as one picture, meets what lies below it. In a scene that has 3D content
+    # one other than Normal and Plus is refused by name (BLEND_UNSUPPORTED) where it would meet that content: anywhere
+    # but inside a group whose draws blend among themselves alone.
     # Node
     def Blend(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
@@ -5111,8 +5294,32 @@ class Node(object):
             return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
         return 0
 
+    # Node
+    def Part(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # What the node and its subtree draw blends among itself alone, not with what lies below. So it is without this where
+    # the node has a blend mode, a LayerOpacity that is not a constant 1, or a mask.
+    # Node
+    def Isolate(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(34))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # What of its Mask child counts; never None.
+    # Node
+    def MaskKind(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(36))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 1
+
 def NodeStart(builder):
-    builder.StartObject(14)
+    builder.StartObject(17)
 
 def NodeAddId(builder, id):
     builder.PrependUint64Slot(0, id, 0)
@@ -5158,6 +5365,15 @@ def NodeAddAvoid(builder, avoid):
 
 def NodeAddBlend(builder, blend):
     builder.PrependUint8Slot(13, blend, 0)
+
+def NodeAddPart(builder, part):
+    builder.PrependUint8Slot(14, part, 0)
+
+def NodeAddIsolate(builder, isolate):
+    builder.PrependBoolSlot(15, isolate, 0)
+
+def NodeAddMaskKind(builder, maskKind):
+    builder.PrependUint8Slot(16, maskKind, 1)
 
 def NodeEnd(builder):
     return builder.EndObject()
@@ -6878,6 +7094,111 @@ def GeneratedClipEnd(builder):
 
 
 
+# A sound effect on the timeline (C7; the SDK's `scene.add_sound`). Its event is the solved start of `interval`, or its
+# solved end with `at_end`, plus `offset`; the file's first sample plays `delay` after that, to the audio sample.
+# `interval` is any interval under Timing.root and only read: a sound is no leaf, so it never moves or lengthens the
+# timeline, and what of it lies outside the video is not heard. Sounds may overlap each other and narrations. The muxer
+# reads it; no picture does.
+class SoundClip(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = SoundClip()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsSoundClip(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def SoundClipBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # SoundClip
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # SoundClip
+    def Blob(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # SoundClip
+    def Interval(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # SoundClip
+    def AtEnd(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # SoundClip
+    def Offset(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return 0
+
+    # SoundClip
+    def Delay(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return 0
+
+    # SoundClip
+    def GainDb(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # SoundClip
+    def Name(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+def SoundClipStart(builder):
+    builder.StartObject(7)
+
+def SoundClipAddBlob(builder, blob):
+    builder.PrependUint32Slot(0, blob, 0)
+
+def SoundClipAddInterval(builder, interval):
+    builder.PrependUint32Slot(1, interval, 0)
+
+def SoundClipAddAtEnd(builder, atEnd):
+    builder.PrependBoolSlot(2, atEnd, 0)
+
+def SoundClipAddOffset(builder, offset):
+    builder.PrependInt64Slot(3, offset, 0)
+
+def SoundClipAddDelay(builder, delay):
+    builder.PrependInt64Slot(4, delay, 0)
+
+def SoundClipAddGainDb(builder, gainDb):
+    builder.PrependFloat64Slot(5, gainDb, 0.0)
+
+def SoundClipAddName(builder, name):
+    builder.PrependUOffsetTRelativeSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(name), 0)
+
+def SoundClipEnd(builder):
+    return builder.EndObject()
+
+
+
 # One assignment of a pose: on `node`, the members of `state` named in `fields` take
 # the values `state` gives them, and every other member keeps the value in force.
 # `fields` holds field ids of `state`'s table, strictly ascending; a Value member is
@@ -7374,8 +7695,33 @@ class Composition(object):
             return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
         return 0
 
+    # The scene's sound effects, in the order the script adds them.
+    # Composition
+    def Sounds(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = SoundClip()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Composition
+    def SoundsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Composition
+    def SoundsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
+        return o == 0
+
 def CompositionStart(builder):
-    builder.StartObject(13)
+    builder.StartObject(14)
 
 def CompositionAddNodes(builder, nodes):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(nodes), 0)
@@ -7436,6 +7782,12 @@ def CompositionAddViewGroup(builder, viewGroup):
 
 def CompositionAddLook(builder, look):
     builder.PrependUint8Slot(12, look, 0)
+
+def CompositionAddSounds(builder, sounds):
+    builder.PrependUOffsetTRelativeSlot(13, flatbuffers.number_types.UOffsetTFlags.py_type(sounds), 0)
+
+def CompositionStartSoundsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
 
 def CompositionEnd(builder):
     return builder.EndObject()
@@ -9352,6 +9704,91 @@ def MeshDataStartColorsVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
 
 def MeshDataEnd(builder):
+    return builder.EndObject()
+
+
+
+# An image, decoded where it was imported: 8 bits of sRGB-encoded red, green and blue and of straight alpha per pixel,
+# rows from the top, without padding.
+class ImageData(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = ImageData()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsImageData(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def ImageDataBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # ImageData
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # ImageData
+    def Width(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # ImageData
+    def Height(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # ImageData
+    def Pixels(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 1))
+        return 0
+
+    # ImageData
+    def PixelsAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint8Flags, o)
+        return 0
+
+    # ImageData
+    def PixelsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # ImageData
+    def PixelsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        return o == 0
+
+def ImageDataStart(builder):
+    builder.StartObject(3)
+
+def ImageDataAddWidth(builder, width):
+    builder.PrependUint32Slot(0, width, 0)
+
+def ImageDataAddHeight(builder, height):
+    builder.PrependUint32Slot(1, height, 0)
+
+def ImageDataAddPixels(builder, pixels):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(pixels), 0)
+
+def ImageDataStartPixelsVector(builder, numElems):
+    return builder.StartVector(1, numElems, 1)
+
+def ImageDataEnd(builder):
     return builder.EndObject()
 
 
@@ -11964,8 +12401,53 @@ def Tier1SectionEnd(builder):
 
 
 
-# `base`, the sRGB-encoded background, is present exactly when the frame has no 3D draw and no card and a draw of any
-# of its steps blends otherwise than normally: the draws then lie on it.
+# A run of a step's draws, [first, last), that shows as one (scene/description.h DrawGroup): its picture is faded,
+# blended, clipped and masked whole. A clip is its first draw, a fill whose paint shows nowhere; a mask its last draws,
+# from `mask_first` on (0 without a mask).
+class DrawGroup(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def SizeOf(cls):
+        return 20
+
+    # DrawGroup
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # DrawGroup
+    def First(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(0))
+    # DrawGroup
+    def Last(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(4))
+    # DrawGroup
+    def MaskFirst(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(8))
+    # DrawGroup
+    def Mask(self): return self._tab.Get(flatbuffers.number_types.Uint8Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(12))
+    # DrawGroup
+    def Clipped(self): return self._tab.Get(flatbuffers.number_types.BoolFlags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(13))
+    # DrawGroup
+    def Isolate(self): return self._tab.Get(flatbuffers.number_types.BoolFlags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(14))
+    # DrawGroup
+    def Blend(self): return self._tab.Get(flatbuffers.number_types.Uint8Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(15))
+    # DrawGroup
+    def Opacity(self): return self._tab.Get(flatbuffers.number_types.Float32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(16))
+
+def CreateDrawGroup(builder, first, last, maskFirst, mask, clipped, isolate, blend, opacity):
+    builder.Prep(4, 20)
+    builder.PrependFloat32(opacity)
+    builder.PrependUint8(blend)
+    builder.PrependBool(isolate)
+    builder.PrependBool(clipped)
+    builder.PrependUint8(mask)
+    builder.PrependUint32(maskFirst)
+    builder.PrependUint32(last)
+    builder.PrependUint32(first)
+    return builder.Offset()
+
+
+# `base`, the sRGB-encoded background, is present exactly when the frame has no 3D draw and no card and a draw or a
+# group of any of its steps blends otherwise than normally outside every isolated group: the draws then lie on it.
+# `groups`: in paint order, an outer one before those inside it, none without a draw or without an effect.
 class OverlayStep(object):
     __slots__ = ['_tab']
 
@@ -12022,8 +12504,31 @@ class OverlayStep(object):
             return obj
         return None
 
+    # OverlayStep
+    def Groups(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 20
+            obj = DrawGroup()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # OverlayStep
+    def GroupsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # OverlayStep
+    def GroupsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        return o == 0
+
 def OverlayStepStart(builder):
-    builder.StartObject(2)
+    builder.StartObject(3)
 
 def OverlayStepAddDraws(builder, draws):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(draws), 0)
@@ -12033,6 +12538,12 @@ def OverlayStepStartDrawsVector(builder, numElems):
 
 def OverlayStepAddBase(builder, base):
     builder.PrependStructSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(base), 0)
+
+def OverlayStepAddGroups(builder, groups):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(groups), 0)
+
+def OverlayStepStartGroupsVector(builder, numElems):
+    return builder.StartVector(20, numElems, 4)
 
 def OverlayStepEnd(builder):
     return builder.EndObject()

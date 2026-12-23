@@ -307,6 +307,34 @@ TEST_F(Assembly, TheMixIsTheSumAtOneGain) {
     EXPECT_LT(early, middle * 0.12);
 }
 
+// Whether the mix stays under its ceiling with them (a tick) or the limiter works (a crash).
+TEST_F(Assembly, AnEffectLeavesTheRestAtItsLevel) {
+    const RunResult r = run(pinnedTool("ffmpeg"), {"-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                                                   "sine=f=440:r=48000:d=2", "-c:a", "pcm_f32le", at("t.wav")});
+    ASSERT_EQ(r.status, 0) << r.err;
+    const Stem voice = stem(at("t.wav"), 0);
+    Mix alone;
+    std::string error;
+    ASSERT_TRUE(mix({voice}, 3 * kS, {}, &alone, &error)) << error;
+    for (const double gain : {-20.0, 12.0}) {
+        Stem hit = stem(click("one.wav", 48000, 0.4, 0), kS);
+        hit.effect = true;
+        hit.gainDb = gain;
+        Mix both;
+        ASSERT_TRUE(mix({voice, hit}, 3 * kS, {}, &both, &error)) << error;
+        EXPECT_EQ(both.gainDb, alone.gainDb);
+        EXPECT_EQ(both.loudnessIn, alone.loudnessIn);
+        EXPECT_GT(both.samples[48000] - alone.samples[48000], 0.02);
+        for (size_t i : {1000u, 20001u, 95000u}) EXPECT_EQ(both.samples[i], alone.samples[i]) << i;
+        for (const float x : both.samples) ASSERT_LE(std::fabs(x), std::pow(10, -1 / 20.0) + 1e-3);
+        EXPECT_EQ(both.limitedDb < -1, gain > 0);
+        // Alone it is heard as its file is.
+        ASSERT_TRUE(mix({hit}, 3 * kS, {}, &both, &error)) << error;
+        EXPECT_EQ(both.gainDb, 0);
+        if (gain < 0) EXPECT_NEAR(both.samples[48000], 16000 / 32768.0 / 10, 1e-6);
+    }
+}
+
 TEST_F(Assembly, SilenceIsNotRaised) {
     Mix m;
     std::string error;

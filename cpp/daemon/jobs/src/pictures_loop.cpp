@@ -157,7 +157,7 @@ class LoopPictures final : public PicturePath {
                                                            run.engine.residents(),
                                                            graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false},
                                                            source::ViewBounds::Whole, source::Positions::Frames,
-                                                           std::span<const ir::Hash>{}, source::Rows::None, by_.g.overlay);
+                                                           std::span<const ir::Hash>{}, by_.g.overlay);
     by_.lap("engine");
     run.add(by_.job_of(by, s, s->positions(), sink, order.many ? loop::Class::Master : loop::Class::Edit));
     run.wait();  // the job calls nothing of this request's from here on; the engine lets go of it by itself

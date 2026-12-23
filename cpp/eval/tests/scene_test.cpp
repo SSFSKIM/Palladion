@@ -2073,6 +2073,7 @@ std::vector<std::uint8_t> rich_snapshot(Package& s, std::unique_ptr<Built>& b, s
   const E t = s.b.param(0);
   s.pkg->composition->nodes[s.curve(0, t, t * t, -1, 1)]->blend = S::BlendMode::Plus;
   const auto stops = s.stop_list({{0, {1, 0, 0}}, {0.5, {0, 1, 0}, 0.5}, {1, {0, 0, 1}}});
+  s.pkg->composition->nodes[shape]->isolate = true;
   s.paint_with(shape, true, s.gradient<S::LinearGradientT>(stops, {0, 0, 0}, {1, 1, 0}, S::Spread::Repeat));
   s.paint_with(shape, false, s.gradient<S::RadialGradientT>(stops, {0.5, 0.5, 0.25}, {0.5, 0.75, 2}), S::PaintUnit::Box);
   // A draw under the 2D camera's view group: it carries Draw2D.scene_map.
