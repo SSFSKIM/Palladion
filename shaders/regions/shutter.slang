@@ -34,19 +34,25 @@ struct ViewRef {
     uint4* samples;  // View's, of the light
     uint records;
     uint index;      // which of Params' depths is its own
-    uint2 pad;
+    // Of its transparent layer, if it has one (engine.shutter.glass): the pixels that have some of it, whole, as a stored
+    // view has them.
+    uint wholeRecords;
+    uint layered;
+    uint4* wholeSamples;
+    uint4 pad;
     DescriptorHandle<Texture2D<float4>> ow;
     // `s` has the coverage beside the radiance, so that with one light only it is read
     DescriptorHandle<Texture2D<float4>> s;
+    DescriptorHandle<Texture2D<uint>> edge;
     DescriptorHandle<Texture2D<float2>> motion0;  // the rest as below
-    DescriptorHandle<Texture2D<float2>> motion1;
     DescriptorHandle<Texture2D<uint2>> near0;     // one over the distance, and one more than the draw; 0 where nothing is
-    DescriptorHandle<Texture2D<float2>> near1;
+    DescriptorHandle<Texture2D<float2>> motion1;
+    DescriptorHandle<Texture2D<float2>> near1;    // kNone at the edge of something solid before the layer, whose light is the whole pixel's
     DescriptorHandle<Texture2D<float4>> glass;
     DescriptorHandle<Texture2D<float4>> display;
-    DescriptorHandle<Texture2D<uint>> edge;
-    DescriptorHandle<Texture2D<float4>> sharpOw;
-    DescriptorHandle<Texture2D<float4>> sharpS;
+    DescriptorHandle<Texture2D<float4>> wholeOw;
+    DescriptorHandle<Texture2D<float4>> wholeS;
+    DescriptorHandle<Texture2D<uint>> wholeEdge;
 };
 #else
 struct ViewRef {
@@ -103,7 +109,7 @@ struct LookupPush {
 [[vk::push_constant]] ConstantBuffer<LookupPush> g;
 
 #ifdef GIVEN
-struct RefPush { uint4* to; uint2 first; uint4 time; uint4 a; uint4 b; uint4 c; uint4 d; uint4 e; uint4 f; };
+struct RefPush { uint4* to; uint2 pad; uint4 words[7]; };  // some of a record
 #else
 struct RefPush { uint4* to; uint2 first; uint4 a; uint4 b; uint4 c; uint4 d; uint4 e; uint4 time; };
 #endif
@@ -111,16 +117,10 @@ struct RefPush { uint4* to; uint2 first; uint4 a; uint4 b; uint4 c; uint4 d; uin
 [shader("compute")]
 [numthreads(1, 1, 1)]
 void csRefs() {
-    ref.to[0] = ref.time;
 #ifdef GIVEN
-    ref.to[1] = ref.a;
-    ref.to[2] = uint4(0u, 0u, ref.first);
-    ref.to[3] = ref.b;
-    ref.to[4] = ref.c;
-    ref.to[5] = ref.d;
-    ref.to[6] = ref.e;
-    ref.to[7] = ref.f;
+    for (uint k = 0; k < 7u; ++k) ref.to[k] = ref.words[k];
 #else
+    ref.to[0] = ref.time;
     ref.to[1] = uint4(0u, 0u, ref.first);
     ref.to[2] = ref.a;
     ref.to[3] = ref.b;
@@ -277,9 +277,18 @@ void csKinds(uint3 id : SV_DispatchThreadID) {
     // begins to move.
     const bool still = max(longest[0], longest[1]) < kStill;
     uint code = see ? kSees : 0u;
+#ifdef MOTION
+    // Where a transparent layer moves over it the lookup asks this of what stands still too.
+    for (uint k = 0; k < 2u && still && g.p->glass != 0u; ++k)
+        if (alike(k, 0, tile)) code |= 1u << (16u + 2u * k);
+#endif
     bool plain = !see;
     for (uint k = 0; k < g.p->views && !still; ++k) {
+#if defined(GIVEN) && !defined(MOTION)
+        if ((g.given[tile] >> (16u + 2u * k) & 1u) != 0u) code |= 1u << (16u + 2u * k);  // engine.shutter.motion has asked
+#else
         if (alike(k, 0, tile)) code |= 1u << (16u + 2u * k);
+#endif
         else plain = false;
         if (see && alike(k, 1, tile)) code |= 2u << (16u + 2u * k);
         const float reach = longest[k] * 0.5 + 1.0;
@@ -644,26 +653,32 @@ uint4 overlayOf(uint k, uint2 out, uint width) {
 // What stands still, as a frame of one step has it: the mean of the two views, which show the same but where a shadow moves
 // over it.
 View storedOf(ViewRef r) { return {r.samples, r.records, 1u, r.ow, r.s, r.edge}; }
+View wholeOf(ViewRef r) { return {r.wholeSamples, r.wholeRecords, 1u, r.wholeOw, r.wholeS, r.wholeEdge}; }
+bool listed(ViewRef r, uint2 xy) { return r.layered != 0u && r.near1.Load(int3(xy, 0)).y != 0.0; }
 struct Samples { float4 ow[4]; float3 s[4]; };
+void addSamples(inout Samples to, View v, uint2 xy) {
+    const uint edge = v.edge.Load(int3(xy, 0));
+    const bool stored = edge - 1u < v.records;
+    float4 ow = float4(0);
+    float3 s = float3(0);
+    if (!stored) { ow = v.ow.Load(int3(xy, 0)); s = v.s.Load(int3(xy, 0)).xyz; }
+    for (uint j = 0; j < 4u; ++j) {
+        if (stored) {
+            const uint4 w = v.samples[(edge - 1u) * 4u + j];
+            ow = float4(unpackHalf2(w.x), unpackHalf2(w.y));
+            s = float3(unpackHalf2(w.z), unpackHalf2(w.w).x);
+        }
+        to.ow[j] += 0.5 * ow;
+        to.s[j] += 0.5 * s;
+    }
+}
 Samples samplesOf<let glass : bool>(uint2 xy) {
     Samples to;
     for (uint j = 0; j < 4u; ++j) { to.ow[j] = float4(0); to.s[j] = float3(0); }
     [loop] for (uint k = 0; k < 2u; ++k) {
         const ViewRef r = g.views[k];
-        const uint edge = r.edge.Load(int3(xy, 0));
-        const bool stored = edge - 1u < r.records;
-        float4 ow = float4(0);
-        float3 s = float3(0);
-        if (!stored) { ow = r.ow.Load(int3(xy, 0)); s = r.s.Load(int3(xy, 0)).xyz; }
-        for (uint j = 0; j < 4u; ++j) {
-            if (stored) {
-                const uint4 v = r.samples[(edge - 1u) * 4u + j];
-                ow = float4(unpackHalf2(v.x), unpackHalf2(v.y));
-                s = float3(unpackHalf2(v.z), unpackHalf2(v.w).x);
-            }
-            to.ow[j] += 0.5 * ow;
-            to.s[j] += 0.5 * s;
-        }
+        if (glass && listed(r, xy)) addSamples(to, wholeOf(r), xy);
+        else addSamples(to, storedOf(r), xy);
     }
     return to;
 }
@@ -708,7 +723,9 @@ void sharp<let glass : bool>(uint2 xy, OverlayRec ov, out float4 ow, out float3 
     [loop] for (uint k = 0; k < 2u; ++k) {
         float4 a;
         float3 b;
-        contribution(storedOf(g.views[k]), xy, ov, a, b);
+        const ViewRef r = g.views[k];
+        if (glass && listed(r, xy)) contribution(wholeOf(r), xy, ov, a, b);
+        else contribution(storedOf(r), xy, ov, a, b);
         ow += 0.5 * a;
         s += 0.5 * b;
     }
@@ -772,6 +789,12 @@ void lightUnder(ViewRef r, float2 at, Over over, Layer layer, float near, out fl
         float4 a = storedLight(r, on);
         float3 b = float3(0);
         if (!oneLight()) b = r.s.Load(on).xyz;
+#ifdef GIVEN
+        if (r.layered != 0u && r.near1.Load(on).x == kNone) {
+            a = oneLight() ? r.wholeS.Load(on) : r.wholeOw.Load(on);
+            if (!oneLight()) b = r.wholeS.Load(on).xyz;
+        }
+#endif
         apart(a, b);
         bool covered = over == Over.Found && solidNear(r, on) <= near;
         if (over == Over.Own) {

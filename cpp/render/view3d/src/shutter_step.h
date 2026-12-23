@@ -2,6 +2,7 @@
 // shaders/regions/shutter.slang, and what follows from a frame's description. Private to the three (shutter.h).
 #pragma once
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -18,6 +19,8 @@ using Address = std::uint64_t;
 
 inline constexpr U kViews = 2;
 inline constexpr U kTile = 16, kMost = 8, kGiven = 64, kKinds = 4, kLists = 2 * 2;  // lists a tile: of layer and view, near and far
+// MotionLists: the lists of the solid surfaces, so many times the tiles, then each view's tiles' own.
+inline constexpr Address kOwnLists = kViews * 2;
 inline constexpr U kGeneral = 2;  // the kind of tile that searches
 inline constexpr Address kList = 8 + 4 * kMost;
 inline constexpr U kOverlays = 8;  // the most that a shutter has
@@ -38,17 +41,59 @@ struct Push {
   Address picture = 0;
 };
 struct OverlayPush { Address to = 0, pixels = 0, tiles = 0; };
-inline constexpr U kUnder = 8;  // flags
-// csRefs' with given views, and what it writes: a view's ViewRef.
-inline constexpr Address kGivenRef = 128;
+inline constexpr U kUnder = 8, kDisplayGlass = 16, kKept = 64;  // flags
+// A given view's ViewRef.
 struct GivenRef {
-  Address to = 0, ow = 0;
   float at = 0, from = 0, until = 0, none = 0;
   Address samples = 0;
   U records = 0, index = 0;
-  Address s = 0, motion = 0, glass_motion = 0, near = 0, glass_near = 0, glass = 0, display = 0, edge = 0, sharp_ow = 0, sharp_s = 0;
+  U whole_records = 0, layered = 0;
+  Address whole_samples = 0;
+  U pad[4]{};
+  Address ow = 0, s = 0, edge = 0, motion = 0, near = 0, glass_motion = 0, glass_near = 0, glass = 0, display = 0, whole_ow = 0, whole_s = 0, whole_edge = 0;
 };
-static_assert(sizeof(GivenRef) == 128);
+inline constexpr Address kGivenRef = sizeof(GivenRef);
+static_assert(kGivenRef == 160);
+// csRefs' with given views: seven words of 16 bytes of a record. All of one, in as many dispatches as that takes.
+struct RefWords {
+  Address to = 0, pad = 0;
+  std::array<U, 28> words{};
+};
+static_assert(sizeof(RefWords) == 128);
+template <class T>
+void put_record(gpu::PassEncoder& e, gpu::Pipeline* refs, Address to, const T& record) {
+  static_assert(sizeof(T) % 16 == 0);
+  constexpr std::size_t kPart = 112;
+  for (std::size_t at = 0;; at += kPart) {
+    if (at + kPart > sizeof(T)) at = sizeof(T) - kPart;  // the last overlaps the one before
+    RefWords p{to + at};
+    std::memcpy(p.words.data(), reinterpret_cast<const std::byte*>(&record) + at, kPart);
+    e.dispatch(refs, &p, sizeof p, 1);
+    if (at + kPart == sizeof(T)) return;
+  }
+}
+
+// motion.slang's.
+struct MotionPush {
+  Address draws = 0;
+  U width = 0, height = 0;
+  float scale = 0, tolerance = 0;
+  Address own = 0;
+  Address heads = 0, queues = 0, seen = 0;  // csMotionGlass'
+  U target_width = 0, target_height = 0;
+  float range = 0;
+  U pad = 0;
+  Address color = 0, depth = 0, ow = 0, s = 0, motion = 0, near = 0, shapes = 0;
+};
+struct GlassPush {
+  Address draws;
+  U width, height;
+  float scale, tolerance;
+  Address own, seen;
+  float range;
+  U pad;
+  Address near, solid, motion, shapes = 0;
+};
 
 // moved.slang's.
 struct Moved {
@@ -67,6 +112,12 @@ inline U usual_margin(U height) { return tiles((48 * height + 1079) / 1080) * kT
 inline float tolerance(U height) { return 4 * float(height) / 2160; }  // px between motions that count as one
 // Whether a pixel's light fits one texture, the rest of it being background (shutter.slang's ONE_LIGHT).
 bool one_light(const void* frame);
+// Whether the views have a layer of transparent surfaces and cards.
+inline bool has_layer(const scene::Scene3& s) {
+  return !s.cards.empty() || std::ranges::any_of(s.draws, [](const scene::Draw3& d) { return d.translucent; });
+}
+// Whether some transparent surface or card is display-referred.
+bool display_glass(const void* frame);
 // Whether a surface given as a formula has another shape at another step.
 bool changes(const scene::Draw3&);
 
@@ -95,8 +146,8 @@ void put_motions(const ShutterData&, U view, std::span<std::byte> to);
 
 // The pass that draws the motion of the draws that change their shape, those that are `translucent` or the others. Its uses
 // in this order: the shapes and their depth, the motions, the view's records, each different surface given as a formula,
-// and for `under` the texture of each pixel's nearest draw.
-void record_shapes(graph::RecordContext&, gpu::Pipeline*, U view, U steps, U width, U height, bool translucent, bool under = false);
+// and for `under` the texture of each pixel's nearest draw: its code (1), or one more than it (2).
+void record_shapes(graph::RecordContext&, gpu::Pipeline*, U view, U steps, U width, U height, bool translucent, U under = 0);
 void shape_uses(graph::PassTemplate&, const graph::NodeShape&);  // the surfaces', after the first four
 gpu::RenderPipelineDesc shape_pipeline();
 
@@ -116,6 +167,8 @@ struct Named {
 }  // namespace palladion::render::view3d::shutter_step
 
 namespace palladion::render::view3d {
+// engine.shutter.glass' kind, form and implementation (shutter_glass.cpp).
+void register_shutter_glass(graph::Registry&);
 // engine.shutter.motion's kind, form and implementation (shutter_motion.cpp), register_shutter_lookup's first part.
 void register_shutter_motion(graph::Registry&, std::uint32_t fits);
 }  // namespace palladion::render::view3d

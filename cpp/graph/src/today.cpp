@@ -227,8 +227,13 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     const Input motion = Input::of(b.add("engine.shutter.motion", std::move(all), {surfaces, {Input::of(one), Input::of(two)}}));
     const NodeRef under = b.add("engine.surfaces.under.wide", what(first), {surfaces, {motion}});
     const Input light = lit(one, first), later = lit(two, second, true), below = lit(under, first);
+    // The transparent layer of each view by itself, which nothing says yet how much light arrives at.
+    std::vector<Input> glass;
+    if (!s3.cards.empty() || std::ranges::any_of(s3.draws, [](const scene::Draw3& draw) { return draw.translucent; }))
+      for (const auto& [at, step] : {std::pair{light, first}, std::pair{later, second}})
+        glass.push_back(Input::of(b.add("engine.shutter.glass", {Value::of(view.hash), Value::of(s3.hash), Value::u32(step), Value::u32(steps / 2)}, {surfaces, {}, {}, {}, {}, {}, {}, {at}})));
     comp = b.add("engine.shutter.lookup", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash), Value::of(s3.hash), Value::u32(steps)},
-                 {surfaces, {motion}, {light, later, below}, {Input::of(under)}, ov.size() > 1 ? overlay_in : std::vector<Input>{overlay_in[0]}});
+                 {surfaces, {motion}, {light, later, below}, {Input::of(under)}, ov.size() > 1 ? overlay_in : std::vector<Input>{overlay_in[0]}, std::move(glass)});
   } else if (pair) {
     comp = b.add("engine.shutter", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash),
                                     Value::of(s3.hash), Value::u32(std::uint32_t(steps3))},

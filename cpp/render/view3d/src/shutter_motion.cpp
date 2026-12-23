@@ -20,8 +20,8 @@ using enum gpu::Access;
 
 enum Port : U { Formulas, Seen };
 enum Param : U { View, Scene, Steps, Width, Height, Overlays };
-enum Slot : U { Motions, Chunks = Motions + kViews, Values, Refs, Counts, Over, Given, Own, kRigid,
-                Records = kRigid, Uniforms = Records + kViews, Shapes = Uniforms + kViews, ShapeDepth, kAll };
+enum Slot : U { Motions, Chunks = Motions + kViews, Values, Refs, Counts, Over, Given, kRigid,
+                Records = kRigid, Shapes = Records + kViews, ShapeDepth, kAll };
 enum Pass : U { DrawShapes, Move, Views, ClearCounts, ClearOver, ClearKinds, ClearQueue, Sweep, Clear, Again, Distinct, Sort, Search, Count, Open };
 enum Pipeline : U { CsMoved, CsRefs, CsSweep, CsClear, CsAgain, CsLists, CsKinds, CsSearch, CsCount, CsOpen, DrawShape };
 struct Placed {
@@ -45,9 +45,9 @@ Fragment plan(std::span<const NodeShape> nodes, bool shapes) {
   using enum gpu::Memory;
   Fragment f;
   f.cpu = true;
-  f.slots = {{"motions0", Bytes, Stream}, {"motions1", Bytes, Stream}, {"chunks", Bytes, Stream}, {"values", Bytes, Stream}, {"views"}, {"counts"}, {"over"}, {"given"}, {"own"}};
+  f.slots = {{"motions0", Bytes, Stream}, {"motions1", Bytes, Stream}, {"chunks", Bytes, Stream}, {"values", Bytes, Stream}, {"views"}, {"counts"}, {"over"}, {"given"}};
   if (shapes)
-    f.slots.insert(f.slots.end(), {{"records0", Bytes, Stream}, {"records1", Bytes, Stream}, {"uniforms0", Bytes, Stream}, {"uniforms1", Bytes, Stream},
+    f.slots.insert(f.slots.end(), {{"records0", Bytes, Stream}, {"records1", Bytes, Stream},
                                    {"shapes", Texture, Scratch, gpu::Format::RGBA16Float, gpu::kTexColorTarget | gpu::kTexSampled, 4},
                                    {"shapes.depth", Texture, Scratch, gpu::Format::Depth32Float, gpu::kTexDepthTarget, 4}});
   const auto own = [](U s, gpu::Access a, U stage) { return UseTemplate{SlotRef::own(s), a, stage}; };
@@ -73,7 +73,7 @@ Fragment plan(std::span<const NodeShape> nodes, bool shapes) {
         return p;
       }
       case Move: {
-        auto p = compute({own(Chunks, Read, cs), own(Own, v ? ReadWrite : Write, cs)}, shapes ? 1 : kViews, 200'000);
+        auto p = compute({own(Chunks, Read, cs), product(MotionLists, v ? ReadWrite : Write, cs)}, shapes ? 1 : kViews, 200'000);
         for (U k = shapes ? v : 0; k < (shapes ? v + 1 : kViews); ++k) {
           p.uses.insert(p.uses.end(), {own(Motions + k, Read, cs), product(k ? MotionNear1 : MotionNear, Write, cs), product(Motion0 + k, Write, cs)});
           for (U component : {SurfacesK, SurfacesS, SurfacesMore, SurfacesRest}) p.uses.push_back({SlotRef::input(Seen, std::int32_t(k), component), Read, cs});
@@ -82,18 +82,18 @@ Fragment plan(std::span<const NodeShape> nodes, bool shapes) {
         return p;
       }
       case Views:
-        return compute({own(Refs, Write, cs), product(MotionNear, Read, cs), product(MotionNear1, Read, cs), product(Motion0, Read, cs), product(Motion1, Read, cs)}, kViews, 0);
+        return compute({own(Refs, Write, cs), product(MotionNear, Read, cs), product(MotionNear1, Read, cs), product(Motion0, Read, cs), product(Motion1, Read, cs)}, 2 * kViews, 0);
       case ClearCounts: return fill(own(Counts, Write, copy));
       case ClearOver: return fill(own(Over, Write, copy));
       case ClearKinds: return fill(product(MotionKinds, Write, copy));
       case ClearQueue: return fill(product(MotionQueue, Write, copy));
       case Sweep:
-        return lists({own(Own, Read, cs), own(Counts, ReadWrite, cs), own(Over, ReadWrite, cs), own(Given, Write, cs), product(MotionKinds, ReadWrite, cs)}, kViews, 10'000);
+        return lists({product(MotionLists, Read, cs), own(Counts, ReadWrite, cs), own(Over, ReadWrite, cs), own(Given, Write, cs), product(MotionKinds, ReadWrite, cs)}, kViews, 10'000);
       case Clear:
       case Again:
-        return lists({own(Own, Read, cs), own(Counts, Read, cs), own(Over, Read, indirect), own(Given, ReadWrite, cs), product(MotionKinds, ReadWrite, cs)}, kViews, 10'000);
-      case Distinct: return lists({own(Own, Read, cs), own(Counts, Read, cs), own(Given, Read, cs), product(MotionLists, Write, cs)}, kViews, 40'000);
-      case Sort: return lists({own(Own, Read, cs), product(MotionLists, Read, cs), product(MotionKinds, ReadWrite, cs), product(MotionQueue, ReadWrite, cs)}, 1, 10'000);
+        return lists({product(MotionLists, Read, cs), own(Counts, Read, cs), own(Over, Read, indirect), own(Given, ReadWrite, cs), product(MotionKinds, ReadWrite, cs)}, kViews, 10'000);
+      case Distinct: return lists({own(Counts, Read, cs), own(Given, Read, cs), product(MotionLists, ReadWrite, cs)}, kViews, 40'000);
+      case Sort: return lists({product(MotionLists, Read, cs), product(MotionKinds, ReadWrite, cs), product(MotionQueue, ReadWrite, cs)}, 1, 10'000);
       case Search:
         return lists({product(MotionLists, Read, cs), product(MotionKinds, ReadWrite, cs), product(MotionQueue, Read, indirect), product(MotionNear, Read, cs),
                       product(MotionNear1, Read, cs), product(Motion0, Read, cs), product(Motion1, Read, cs)}, 1, 1'000'000);
@@ -145,9 +145,8 @@ Sizes sizes(const SizeContext& c, bool shapes) {
   s.slots[Counts] = lists * 4;
   s.slots[Over] = 16;
   s.slots[Given] = lists * kGiven * 4;
-  s.slots[Own] = n * kViews * kList;
   if (shapes) {
-    for (U v = 0; v < kViews; ++v) s.slots[Records + v] = std::max<Address>(1, data.view->view3d.record_count) * sizeof(DrawRecord), s.slots[Uniforms + v] = sizeof(StepUniforms);
+    for (U v = 0; v < kViews; ++v) s.slots[Records + v] = std::max<Address>(1, data.view->view3d.record_count) * sizeof(DrawRecord);
     s.extents[Shapes] = s.extents[ShapeDepth] = {c.width, c.height};
     Address corners = 0;
     for (U draw : data.changing) corners += data.view->index_count(draw);
@@ -160,20 +159,22 @@ Sizes sizes(const SizeContext& c, bool shapes) {
 
 std::vector<std::vector<Address>> outputs(const SizeContext& c) {
   const Address n = tile_count(c.width, c.height);
-  return {{(kOpenWords + n) * 4, 0, 0, 0, 0, n * kViews * 2 * kList, n * 4, (4 + n) * kKinds * 4}};
+  return {{(kOpenWords + n) * 4, 0, 0, 0, 0, n * kOwnLists * kList + n * kViews * kList, n * 4, (4 + n) * kKinds * 4}};
 }
 
 void upload(const CpuContext& c, U fits, bool shapes) {
   const auto& data = data_of(c.frame);
   const U steps = c.nodes.front()->params[Steps].u;
+  std::array<std::byte, sizeof(StepUniforms)> step;  // no pass reads it
   for (U v = 0; v < kViews; ++v) {
     put_motions(data, v, c.stream[Motions + v]);
-    if (shapes) raster_step::upload(c.frame, part(v, steps).step, {c.width, c.height, data.margin}, c.stream[Uniforms + v], c.stream[Records + v]);
+    if (shapes) raster_step::upload(c.frame, part(v, steps).step, {c.width, c.height, data.margin}, step, c.stream[Records + v]);
   }
   const auto chunks = chunk_draws(*data.view);
   std::memcpy(c.stream[Chunks].data(), chunks.data(), chunks.size() * sizeof(U));
   Params p = params_of(c.frame, c.width, c.height, steps, fits);
   p.far = 0;  // the nearness kept is one over the distance
+  p.glass = has_layer(*regions::FrameContext::from(c.frame).description->scene3);
   std::memcpy(c.stream[Values].data(), &p, sizeof p);
 }
 
@@ -198,7 +199,7 @@ void record(RecordContext& c, bool shapes, std::span<const Placed> order) {
       const Part q = part(v, steps);
       const auto& eye = camera_of(c.frame, q.step);
       const auto depth = raster_depth(eye);
-      const Moved p{by.address(SlotRef::own(Motions + v)), by.address(SlotRef::own(Chunks)), by.address(seen(SurfacesRest)), by.address(SlotRef::own(Own)) + Address(v) * n * kList,
+      const Moved p{by.address(SlotRef::own(Motions + v)), by.address(SlotRef::own(Chunks)), by.address(seen(SurfacesRest)), by.address(out(MotionLists)) + (kOwnLists + v) * Address(n) * kList,
                     c.width, c.height, q.scale, tolerance(data.view->height), {depth[0], depth[1]}, eye.projection == schema::Projection::Perspective, 0,
                     by.handle(seen(SurfacesK)), by.handle(seen(SurfacesS)), by.handle(seen(SurfacesMore)), by.handle(out(v ? MotionNear1 : MotionNear)), by.handle(out(Motion0 + v)),
                     shapes ? by.handle(SlotRef::own(Shapes)) : 0};
@@ -211,10 +212,9 @@ void record(RecordContext& c, bool shapes, std::span<const Placed> order) {
     for (U v = 0; v < kViews; ++v) {
       const Part q = part(v, steps);
       GivenRef p;
-      p.to = by.address(SlotRef::own(Refs)) + v * kGivenRef;
       p.at = q.at, p.from = q.begin, p.until = q.end, p.index = v;
       p.near = by.handle(out(v ? MotionNear1 : MotionNear)), p.motion = by.handle(out(Motion0 + v));
-      e->dispatch(c.pipelines[CsRefs], &p, sizeof p, 1);
+      put_record(*e, c.pipelines[CsRefs], by.address(SlotRef::own(Refs)) + v * kGivenRef, p);
     }
     e->end();
     return;
@@ -224,7 +224,7 @@ void record(RecordContext& c, bool shapes, std::span<const Placed> order) {
   p.params = by.address(SlotRef::own(Values)), p.views = by.address(SlotRef::own(Refs));
   p.counts = by.address(SlotRef::own(Counts)), p.over = by.address(SlotRef::own(Over));
   p.given = by.address(pass == Open ? out(MotionTiles) : SlotRef::own(Given));
-  p.own = by.address(SlotRef::own(Own)), p.lists = by.address(out(MotionLists)), p.kinds = by.address(out(MotionKinds)), p.queue = by.address(out(MotionQueue));
+  p.lists = by.address(out(MotionLists)), p.own = p.lists + kOwnLists * Address(n) * kList, p.kinds = by.address(out(MotionKinds)), p.queue = by.address(out(MotionQueue));
   const auto each = [&](auto&& go) { for (U v = 0; v < kViews; ++v) p.which = v, go(); };
   switch (pass) {
     case Sweep: each([&] { e->dispatch(c.pipelines[CsSweep], &p, sizeof p, (n + 63) / 64); }); break;
