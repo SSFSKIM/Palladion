@@ -1,0 +1,186 @@
+"""How long an edit's picture takes while the same daemon makes a master, and what the master loses. See edit-during-master.md.
+
+    tools/env tools/measure --quiet-gpu python3 -u -B -m perf.c11.edit_during_master NEW_DIRECTORY [--films ...] [--renderers ...]
+
+An editor is `edit_preview`'s: it saves a fresh edit, runs `palladion preview scene.py --at T --no-sheet`, looks at the picture for
+a while, and edits again. First with the daemon to itself, then while masters of one film are made one after another. The
+clock of an edit starts before the file is written and ends when the command says the picture is there."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import shutil
+import statistics
+import subprocess
+import tempfile
+import threading
+import time
+
+from . import edit_preview, film, renderer_quality, suite
+from .evidence import require
+
+RECORD = Path(__file__).with_name("edit-during-master.json")
+PALLADION = suite.BIN/"palladion"
+FILMS = ("projectile", "raindrop", "film")  # a short shot, the library's heaviest flat one, and film.py's eleven shots
+EDITORS = (("vertex_form",), ("illustration",), ("classroom",), ("vertex_form", "classroom"))  # the last: two at once
+LOOK = 3.0  # how long an author looks at a picture before the next edit is saved
+
+
+def packages(directory, names):
+    for name in names:
+        if name == "film":
+            with film.Built(film.SHOTS, alone=False) as built:
+                shutil.copyfile(built.film, directory/"film.pldn")
+        else:
+            renderer_quality.package(name, directory)
+        yield name, directory/f"{name}.pldn"
+
+
+class Editor:
+    """One author at one scene. No edit's text comes twice."""
+    def __init__(self, scene, root, env):
+        self.scene, self.env, self.count = scene, env, 0
+        root.mkdir(parents=True, exist_ok=True)
+        self.script, self.text = edit_preview.stage(scene, root)
+
+    def edit(self):
+        _, at, old, new = edit_preview.SCENES[self.scene]
+        self.count += 1
+        command = [PALLADION, "preview", self.script, "--at", at, "--out", self.script.parent/"o", "--no-sheet"]
+        start = time.monotonic()
+        row = edit_preview.run(command, self.script, self.text.replace(old, new.format(self.count + 16)), self.env)
+        return dict(scene=self.scene, start=start, **row)
+
+    def work(self, enough):
+        """Edits until `enough` of them, whatever it means by that."""
+        rows = []
+        while not enough(rows):
+            time.sleep(LOOK)
+            rows.append(self.edit())
+        return rows
+
+
+def master(package, preset, env, directory):
+    start = time.monotonic()
+    out = directory/"master.mp4"
+    done = subprocess.run([PALLADION, "master", package, "--preset", preset, "--no-cache", "--out", out], env=env, capture_output=True, text=True)
+    require(done.returncode == 0, f"the master of {package.name} failed: {done.stderr[-2000:]}")
+    return dict(start=start, end=time.monotonic())
+
+
+def beside(package, preset, env, directory, editors, most):
+    """The editors at work while masters are made, until one of these masters had them from its start to its end
+    and there are eight edits, or for `most` seconds."""
+    masters, edits, over = [], [], threading.Event()
+
+    def film_after_film():
+        while not over.is_set():
+            masters.append(master(package, preset, env, directory))
+
+    begun = time.monotonic()
+    def enough(rows):
+        return time.monotonic() - begun > most or (len(rows) >= 8 and len(masters) >= 2)
+
+    with ThreadPoolExecutor(1 + len(editors)) as pool:
+        films = pool.submit(film_after_film)
+        time.sleep(1)
+        try:
+            for rows in pool.map(lambda e: e.work(enough), editors):
+                edits += rows
+        finally:
+            over.set()
+        films.result()
+    last = max(e["start"] + e["picture"] for e in edits)
+    for m in masters:
+        m["edits"] = sum(m["start"] < e["start"] and e["start"] + e["picture"] < m["end"] for e in edits)
+        m["whole"] = m["end"] <= last + LOOK  # edited from its start to its end
+    return masters, edits
+
+
+def measure(directory, films, renderers, preset, most):
+    directory.mkdir()
+    record = dict(film.host(), daemon=os.environ.get("PALLADION_DAEMON"), preset=preset, look_s=LOOK, complete=False, cells=[])
+    env = dict(os.environ, PALLADION_DAEMON_IDLE_EXIT="600")
+    env.setdefault("PALLADION_DAEMON", str(suite.BIN/"palladiond"))  # another build's, to compare two
+    made = dict(packages(directory, films))
+    for renderer in renderers:
+        for name, package in made.items():
+            with tempfile.TemporaryDirectory(prefix="c11-during-", dir="/tmp") as root:
+                env.update(PALLADION_RUNTIME_DIR=root, PALLADION_CACHE_DIR=f"{root}/cache", PALLADION_FRAME_PATH="present" if renderer == "present" else "")
+                try:
+                    alone = [master(package, preset, env, directory) for _ in range(4)][1:]
+                    editors = {s: Editor(s, Path(root)/"projects", env) for s in dict.fromkeys(s for g in EDITORS for s in g)}
+                    for group in EDITORS:
+                        who = [editors[s] for s in group]
+                        with ThreadPoolExecutor(len(who)) as pool:  # the first two start the spare and its keeper
+                            idle = [r for rows in pool.map(lambda e: e.work(lambda g: len(g) == 7)[2:], who) for r in rows]
+                        masters, during = beside(package, preset, env, directory, who, most)
+                        record["cells"].append(dict(renderer=renderer, film=name, editors=group, alone=alone, idle=idle, during=during, masters=masters))
+                        (directory/"record.json").write_text(json.dumps(record, indent=1) + "\n")
+                        print(line(pack(now=record)["now"]["cells"][-1]), flush=True)
+                finally:
+                    subprocess.run([PALLADION, "daemon", "stop", "--wait", "30"], env=env, capture_output=True)
+                    for _ in range(200):  # the spare's keeper sees its daemon go, and goes
+                        if not list(Path(root).glob("spare-*.sock")):
+                            break
+                        time.sleep(.02)
+    record["complete"] = True
+    (directory/"record.json").write_text(json.dumps(record, indent=1) + "\n")
+
+
+def pack(**records):
+    """{which daemon: measure()'s record}, with what the tables need of it."""
+    seconds = lambda rows: [round(r["end"] - r["start"], 3) for r in rows]
+    return {which: dict({k: r[k] for k in ("commit", "gpu", "cpus", "preset", "look_s")}, cells=[
+        dict(renderer=c["renderer"], film=c["film"], editors=c["editors"], alone=seconds(c["alone"]),
+             **{state: [round(e["picture"], 3) for e in c[state]] for state in ("idle", "during")},
+             masters=[dict(seconds=s, edits=m["edits"], whole=m["whole"]) for s, m in zip(seconds(c["masters"]), c["masters"])])
+        for c in r["cells"]]) for which, r in records.items()}
+
+
+def summary(cell):
+    """Seconds. `lost`: what a master took over its time alone, for each edit made in it."""
+    alone, whole = statistics.median(cell["alone"]), [m for m in cell["masters"] if m["whole"] and m["edits"]]
+    beside = [m["seconds"] for m in whole]
+    return dict(idle=statistics.median(cell["idle"]), during=statistics.median(cell["during"]), worst=max(cell["during"]),
+                edits=len(cell["during"]), master=alone, beside=statistics.median(beside) if whole else None,
+                lost=(sum(beside) - alone*len(whole))/sum(m["edits"] for m in whole) if whole else None)
+
+
+def line(cell):
+    s = summary(cell)
+    return (f"{cell['renderer']} | {cell['film']} | {' and '.join(cell['editors'])} | "
+            + " | ".join("—" if s[k] is None else f"{s[k]:.2f}" for k in ("idle", "during", "worst", "master", "beside", "lost")) + f" | {s['edits']}")
+
+
+def table(record):
+    """Seconds: the picture with the daemon to itself, then while a master is made, before and now, and the master."""
+    now = {(c["renderer"], c["film"], tuple(c["editors"])): summary(c) for c in record["now"]["cells"]}
+    before = {(c["renderer"], c["film"], tuple(c["editors"])): summary(c) for c in record["before"]["cells"]}
+    form = lambda v: "–" if v is None else f"{v:.0f}" if v >= 20 else f"{v:.1f}" if v >= 2 else f"{v:.2f}"
+    for key, n in now.items():
+        b = before[key]
+        yield (f"| {key[1]} | {' and '.join(f'`{e}`' for e in key[2])} | {form(n['idle'])} | {form(b['during'])} ({form(b['worst'])}) | "
+               f"{form(n['during'])} ({form(n['worst'])}) | {form(n['master'])} | {form(b['beside'])} | {form(n['beside'])} | {form(n['lost'])} |")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("directory", type=Path, nargs="?", help="where the measurement goes; without it, the tables from the record")
+    parser.add_argument("--pack", nargs=2, type=Path, metavar=("BEFORE", "NOW"), help="write the record anew from these two measurements")
+    parser.add_argument("--films", nargs="+", choices=FILMS, default=FILMS)
+    parser.add_argument("--renderers", nargs="+", choices=("loop", "present"), default=("loop",))
+    parser.add_argument("--preset", default="master-1080p")
+    parser.add_argument("--most", type=float, default=150, help="seconds at most of editing beside one film")
+    options = parser.parse_args()
+    if options.directory:
+        return measure(options.directory, options.films, options.renderers, options.preset, options.most)
+    if options.pack:
+        before, now = (json.loads((d/"record.json").read_text()) for d in options.pack)
+        RECORD.write_text(json.dumps(pack(before=before, now=now), indent=None, separators=(",", ":")) + "\n")
+    print("\n".join(table(json.loads(RECORD.read_text()))))
+
+
+if __name__ == "__main__":
+    main()
