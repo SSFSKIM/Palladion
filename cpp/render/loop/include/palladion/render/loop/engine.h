@@ -424,6 +424,8 @@ class Engine {
   // A job's failure by name from outside the core (a sink's failed I/O, a refused description): no later commit check of
   // it passes.
   void failJob(JobId job, Failure f, const std::string& text);
+  // ... because a node's own code threw, which is a fault (faults).
+  void failThrown(JobId job, std::uint32_t pos, const std::string& text);
   bool dead(AttemptId att) const;
   bool stopped(JobId job);  // its commits are refused from now on
   Key keyOf(const ir::Hash& h);

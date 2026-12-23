@@ -1460,6 +1460,53 @@ TEST(TraceLoop, EachThreadLeasesItsOwnBuilders) {
   }
 }
 
+// A node's code that throws, wherever the loop calls it on its threads, ends that job by name and as a fault. The process,
+// a job beside it and one after it go on.
+struct ThrowingNode : ::testing::TestWithParam<LeaseLog::Call> {};
+TEST_P(ThrowingNode, EndsItsJobAlone) {
+  using Call = LeaseLog::Call;
+  constexpr std::uint32_t kBad = 3;  // a position the other jobs do not have
+  graph::test::ExecOptions o;
+  o.wrap = [](const std::string& id, graph::Executable& x) {
+    if (id != "standin.encode") return;
+    const auto check = [](const void* frame) {
+      if (test::position_of(regions::FrameContext::from(frame)) == kBad) throw std::runtime_error("the node gave up");
+    };
+    x.plan = [inner = x.plan](std::span<const graph::NodeShape> s, const graph::PlanContext& c) {
+      graph::Fragment f = inner(s, c);
+      f.cpu = true;
+      return f;
+    };
+    if (GetParam() == Call::Sizes)
+      x.sizes = [check, inner = x.sizes](const graph::SizeContext& c) { return check(c.frame), inner ? inner(c) : graph::Sizes{}; };
+    x.cpu = [check, inner = x.cpu](const graph::CpuContext& c) {
+      if (GetParam() == Call::Cpu) check(c.frame);
+      if (inner) inner(c);
+    };
+    if (GetParam() == Call::Record)
+      x.record = [check, inner = x.record](graph::RecordContext& c) { check(c.frame), inner(c); };
+  };
+  Rig r(0, 0, /*threads=*/3, 0, {}, false, {}, o);
+  r.start(6, 3);
+  const auto beside = std::make_shared<TestSink>(0, Consumer::Eager), after = std::make_shared<TestSink>(0, Consumer::Eager);
+  r.engine->add(jobAt(r, kJob + 1, Class::Master, 64, 3, 2, beside));
+  EXPECT_EQ(r.end(), Failure::Instantiation);
+  EXPECT_NE(r.failureText().find("position 3"), std::string::npos) << r.failureText();
+  EXPECT_NE(r.failureText().find("the node gave up"), std::string::npos) << r.failureText();
+  EXPECT_GT(r.engine->faults(), 0u);  // so nothing else draws over it
+  r.engine->add(jobAt(r, kJob + 2, Class::Master, 64, 3, 2, after));
+  for (const auto& [id, sink] : {std::pair{kJob + 1, beside}, std::pair{kJob + 2, after}}) {
+    ASSERT_TRUE(r.engine->wait(id, 30s)) << "job " << id;
+    EXPECT_EQ(r.engine->failure(id), Failure::None) << r.engine->failureText(id);
+    EXPECT_EQ(sink->committed().size(), 3u);
+  }
+  EXPECT_LE(r.sink->committed().size(), kBad);
+  EXPECT_EQ(r.w.td->device().errorCount(), 0u);
+  checkLetGo(r);
+}
+INSTANTIATE_TEST_SUITE_P(TraceLoop, ThrowingNode, ::testing::Values(LeaseLog::Call::Cpu, LeaseLog::Call::Sizes, LeaseLog::Call::Record),
+                         [](const auto& p) { return p.param == LeaseLog::Call::Cpu ? "Prepare" : p.param == LeaseLog::Call::Sizes ? "Instantiate" : "Record"; });
+
 // A source that throws with its lease held gives the thread's builders back: the next job, on the same one thread, has
 // both in every call.
 TEST(TraceLoop, AThrowingSourceReturnsTheLease) {

@@ -1341,6 +1341,11 @@ void Engine::dropHolds(AttemptId att, KeptSet kept) {
   if (ended) reapDue();
 }
 
+void Engine::failThrown(JobId job, std::uint32_t pos, const std::string& text) {
+  ++faults_;
+  failJob(job, Failure::Instantiation, "position " + std::to_string(pos) + ": " + text);
+}
+
 void Engine::failJob(JobId job, Failure f, const std::string& text) {
   JobRt* j = nullptr;
   {
@@ -2251,6 +2256,18 @@ void Engine::execSched(const Effect& e) {
 // ---- Pool-lane effects --------------------------------------------------------------------------------------------
 
 namespace {
+// What was thrown, for people; called in a handler. Nothing thrown may leave a pool task: it would end the process, with
+// every job in it.
+std::string thrown(const std::string& by) {
+  try {
+    throw;
+  } catch (const std::exception& x) {
+    return *x.what() ? x.what() : by + " threw an exception with no text";
+  } catch (...) {
+    return by + " threw something that is no std::exception";
+  }
+}
+
 // The source's description of a position, never null: what it throws, and a null return, become a refusal.
 std::shared_ptr<const Described> describe(JobSource& src, std::uint32_t stream, std::uint32_t pos) {
   Builders& own = builders();
@@ -2259,11 +2276,8 @@ std::shared_ptr<const Described> describe(JobSource& src, std::uint32_t stream, 
   try {
     if (std::shared_ptr<const Described> d = src.describe(stream, pos)) return d;
     why = "the job's source returned no description";
-  } catch (const std::exception& x) {
-    why = x.what();
-    if (why.empty()) why = "the job's source threw an exception with no text";
   } catch (...) {
-    why = "the job's source threw something that is no std::exception";
+    why = thrown("the job's source");
   }
   auto d = std::make_shared<Described>();
   d->refusal = std::move(why);
@@ -2357,10 +2371,13 @@ void Engine::execPool(const Effect& e) {
       std::shared_ptr<gpu::Frame> frame;
       graph::InstanceContext ctx;
       std::shared_ptr<const Described> keep;  // the context ctx points into
+      JobId job = 0;
+      std::uint32_t pos = 0;
       {
         std::lock_guard l(eM_);
         auto it = atts_.find(e.att);
         if (it != atts_.end() && e.round < it->second->rounds.size()) {
+          job = it->second->job, pos = it->second->pos;
           inst = it->second->rounds[e.round];
           ctx = it->second->ctx;
           keep = it->second->described;
@@ -2372,7 +2389,13 @@ void Engine::execPool(const Effect& e) {
       if (ok) {
         Builders& own = builders();
         const regions::WorkerScope scope(&own.strips, &own.shapes, &own.coverage);  // S12: around prepare, which runs the unit's CPU work
-        ok = PlacementCalls(e).prepare(*inst, e.unit, *frame, ctx, &err);  // N3 forwards the policy to stream
+        try {
+          ok = PlacementCalls(e).prepare(*inst, e.unit, *frame, ctx, &err);  // N3 forwards the policy to stream
+        } catch (...) {
+          ok = false;
+          err = thrown("a node's CPU work");
+          failThrown(job, pos, err);  // first, so that the answer below finds its attempt dead and retries nothing
+        }
       } else {
         err = "no instance or frame";
       }
