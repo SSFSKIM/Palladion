@@ -39,7 +39,7 @@ class ImagePaint(Paint):
 
     It covers the shape, in its own proportions, from the middle. `width=3` (or `height=`) makes one picture 3 units wide
     and repeats it: paper, cloth, a wall. Both of them stretch it, and `repeat=4` is a quarter of the size that covers.
-    `offset=(.5, 0)` slides it by half a picture and `angle=` turns it about its middle; these four may follow a tracker
+    `offset=(.5, 0)` slides it by half a picture, along its own width, and `angle=` turns it about its middle; these four may follow a tracker
     or `X.time()`, and `.animate.set_fill(P.ImagePaint(same, offset=(1, 0)))` moves it.
 
     `across=` a group lays one picture over all of it: give each shape the same paint. `at=`, a point of the scene, is where
@@ -108,34 +108,39 @@ class ImagePaint(Paint):
                     "and move them by offset=")
         return None
 
-    # A picture is (0, 0) to (1, 1) in its node's space. The node's scale, angle and translation take it to one whose origin
-    # is the middle of where it lies, and there it stands about it.
-    def middle(self) -> tuple:
-        """Where its own middle comes to there."""
-        return tuple(o * s for o, s in zip(self.offset, self.scale))
-
+    # A picture is (0, 0) to (1, 1) in its node's space. The node's scale, angle and translation take it to a space whose
+    # origin is the middle of where it lies.
     def moves(self) -> tuple[tuple, tuple, tuple]:
         """The translation, angle and scale of its node."""
-        return corner(self.middle(), self.angle, self.scale), (self.angle,), (*self.scale, 1.0)
+        return corner(self.offset, self.angle, self.scale), (self.angle,), (*self.scale, 1.0)
 
     def moved(self, translation, angle, scale, color) -> ImagePaint:
         """The same picture, where a node with these numbers has it."""
         out = object.__new__(ImagePaint)
         out.__dict__.update(self.__dict__)
-        x, y = (-v for v in corner((0.0, 0.0), angle, scale)[:2])
-        out.offset = tuple((t + v) / s for t, v, s in zip(translation, (x, y), scale))
-        if not any(isinstance(v, Expr) for v in out.offset):
-            out.offset = tuple(0.0 if abs(v) < 1e-12 else round(v, 12) for v in out.offset)
+        out.offset = slid(translation, angle, scale)
         out.angle, out.scale = angle, tuple(scale[:2])
         out.color = None if self.color is None else color
         return out
 
 
-def corner(middle, angle, scale) -> tuple:
-    """Where the lower left corner of a picture is that stands about `middle`, turned by `angle` and as large as `scale`."""
-    c, s = (X.cos(angle), X.sin(angle)) if isinstance(angle, Expr) else (math.cos(angle), math.sin(angle))
-    x, y = scale[0] / 2, scale[1] / 2
-    return (middle[0] - (c * x - s * y), middle[1] - (s * x + c * y), 0.0)
+def _turn(angle) -> tuple:
+    return (X.cos(angle), X.sin(angle)) if isinstance(angle, Expr) else (math.cos(angle), math.sin(angle))
+
+
+def corner(offset, angle, scale) -> tuple:
+    """Where the lower left corner of a picture is that is turned by `angle` and as large as `scale`, its middle `offset`
+    pictures from the origin along its own sides."""
+    c, s = _turn(angle)
+    x, y = ((o - .5) * n for o, n in zip(offset, scale))
+    return c * x - s * y, s * x + c * y, 0.0
+
+
+def slid(at, angle, scale) -> tuple:
+    """The offset of a picture whose lower left corner is `at`."""
+    c, s = _turn(angle)
+    out = (c * at[0] + s * at[1]) / scale[0] + .5, (c * at[1] - s * at[0]) / scale[1] + .5
+    return out if any(isinstance(v, Expr) for v in out) else tuple(round(v, 12) + 0.0 for v in out)
 
 
 __all__ = ["ImagePaint"]

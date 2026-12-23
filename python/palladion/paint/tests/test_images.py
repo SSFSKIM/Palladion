@@ -11,6 +11,7 @@ import palladion as P
 from palladion import expr as X
 from palladion.ir import schema_fb as fb
 from palladion.paint import node as on
+from palladion.paint.images import corner, slid
 
 
 def picture(high: int = 2, wide: int = 4, alpha: int | None = None) -> np.ndarray:
@@ -99,8 +100,15 @@ def test_a_turn_is_about_its_middle() -> None:
     scene.add(s)
     scene.play(anim)
     scene.to_wire()
-    value = on.turning(s.node, "fill", P.ImagePaint(paper, width=4, offset=(1, 0), angle=P.PI), lambda p: p)
-    del value  # its start is read as an expression, which test_vector_jobs draws
+    assert on.turning(s.node, "fill", P.ImagePaint(paper, width=4, angle=1), lambda p: p) is not None
+    rng = np.random.default_rng(1)
+    for _ in range(20):
+        offset, angle, scale = rng.uniform(-2, 2, 2), rng.uniform(-7, 7), rng.uniform(.1, 3, 2)
+        at = corner(offset, angle, scale)
+        assert np.allclose(slid(at, angle, scale), offset)
+        c, s = math.cos(angle), math.sin(angle)
+        x, y = corner((0, 0), angle, scale)[:2]
+        assert np.allclose((x + c * scale[0] / 2 - s * scale[1] / 2, y + s * scale[0] / 2 + c * scale[1] / 2), 0)
 
 
 def test_numbers_that_follow_the_time() -> None:

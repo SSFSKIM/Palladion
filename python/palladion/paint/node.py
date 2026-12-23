@@ -31,7 +31,7 @@ from palladion.ir.schema_fb import PathVerb
 from palladion.theme.colors import Color, _computed
 
 from .gradients import Gradient, Paint, Stop, as_gradient, gradient_of
-from .images import ImagePaint, corner
+from .images import ImagePaint, corner, slid
 
 PARTS = ("fill", "stroke")
 _NAMES = {number: name for number, name in ((MIXES[n], n) for n in MIXES)}
@@ -436,13 +436,12 @@ def turning(node, part: str, paint, r_of):
     n = use.node
     if not n.clips("angle") and n.base("angle") == paint.angle:
         return None
-    (a0,), s0, (mx, my), (sx, sy) = _at_start(n, "angle"), _at_start(n, "scale"), paint.middle(), paint.scale
-    ox, oy, _ = corner((0.0, 0.0), a0, s0)
+    (a0,), s0 = _at_start(n, "angle"), _at_start(n, "scale")
 
     def value(p, cur):
         r = r_of(p)
-        return corner([c - o + r * (m - (c - o)) for c, o, m in zip(cur, (ox, oy), (mx, my))], a0 + r * (paint.angle - a0),
-                      [a + r * (b - a) for a, b in zip(s0, (sx, sy))])
+        toward = lambda start, end: [a + r * (b - a) for a, b in zip(start, end)]  # noqa: E731
+        return corner(toward(slid(cur, a0, s0), paint.offset), a0 + r * (paint.angle - a0), toward(s0, paint.scale))
 
     return value
 

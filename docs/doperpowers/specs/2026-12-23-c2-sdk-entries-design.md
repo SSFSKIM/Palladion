@@ -123,7 +123,7 @@ scene.play(coat.animate.set_fill(P.ImagePaint("art/tweed.png", width=.8, angle=4
 - **A picture is a colour**, as a gradient is: it goes where one goes, a getter gives it back, and `.animate` moves it. One class for flat shapes and 3D surfaces (`C5`'s `Textures`); the words that place one on a surface's own square place it on a flat shape in the scene.
 - **Without a size it covers its shape** in its own proportions: a photograph on a disc. **With one it repeats**: a texture has a size in the scene, whatever wears it. Its place is counted from the shape's middle, not from the scene's, so a photograph given a width stays centred; one sheet over many shapes is asked for by `across=`.
 - **It is laid where the shape stands before the timeline** and goes with the shape. A box that is followed at each instant, as a gradient's is, would stretch the picture when the shape's outline changes.
-- `offset` counts whole pictures, so that 1 is a loop without a jump at any size.
+- `offset` counts whole pictures along the picture's own sides, so that 1 is a loop without a jump at any size and turn.
 - **In one colour** (`color=`) it is as opaque as the picture is dark: what a scanned brush stroke is, on white.
 - Past its edges the 2D function repeats or mirrors it exactly (`cpp/render/coverage2d/src/image.cpp`): copies made of the endless picture, and coordinates in whole numbers, so that no seam shows at any size or turn and both executors agree.
 - Not yet: from one picture to another or from a colour to one within one shape (the renderer has one paint for each fill), `Transform` between shapes that wear one, and a picture on letters.

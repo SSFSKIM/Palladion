@@ -283,7 +283,12 @@ TEST(SceneCorpus, PicturesOfNodes) {
     s.whole_picture(badge, blur);
     s.tween(badge, P::Translation, span(10, 4), constant({0, 0, 0}), constant({-3, 0, 0}));
     const auto photo = shape(view);
-    s.paint_with(photo, true, s.image_paint(eval::test::image_data(2, 1, {255, 0, 0, 255, 0, 0, 255, 128}), false, view), S::PaintUnit::Box);
+    const auto print = s.image_paint(eval::test::image_data(2, 1, {255, 0, 0, 255, 0, 0, 255, 128}), false, view);
+    s.paint_with(photo, true, print, S::PaintUnit::Box);
+    // It is there again across and mirrored along, and slides and turns within its box.
+    nodes[print]->kind.AsImagePaint()->wrap_u = S::Spread::Repeat, nodes[print]->kind.AsImagePaint()->wrap_v = S::Spread::Reflect;
+    s.tween(print, P::Translation, span(4, 8), constant({0, 0, 0}), constant({1, 0.5, 0}));
+    s.tween(print, P::Angle, span(8, 4), constant({0}), constant({std::numbers::pi / 2}));
     span.finish(20);
     auto built = build(s);
     ASSERT_TRUE(built);
@@ -339,6 +344,12 @@ TEST(SceneCorpus, PicturesOfNodes) {
     // The image stands upright in its user's box, (-1, -1) to (1, 1): its first pixel's corner is the box's upper left one.
     EXPECT_EQ(first[3].place, (Affine2d{1, 0, 0, -2, -1, 1}));
     EXPECT_FALSE(first[3].image.is_zero());
+    EXPECT_EQ(first[3].wrap_u, S::Spread::Repeat);
+    EXPECT_EQ(first[3].wrap_v, S::Spread::Reflect);
+    // At 12 it has gone a whole picture across and half of one up, and stands a quarter turned about its lower left corner:
+    // a pixel to the right is one up. The box is two wide and high.
+    const Affine2d turned{0, 1, 2, 0, -1, 0};
+    for (std::size_t k = 0; k < 6; ++k) EXPECT_NEAR(waved[3].place[k], turned[k], 1e-12) << k;
   }
 }
 
