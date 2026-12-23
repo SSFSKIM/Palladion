@@ -13,7 +13,7 @@ each, 60 fps, silent. The first set reads the forty-seventh landing; another
 is made each time someone says that an aim is met.
 
 **Topics.** Ordered by a hash of the frozen tree's commit
-([`unseen.py`](unseen.py)), so nobody can know or choose them before. Mathematics
+([`unseen.py draw`](unseen.py)), so nobody can know or choose them before. Mathematics
 and science come from the [155 development chapters](panel/masters.md), by name
 only, without those the library uses; 3D and the film from the lists in the
 script, one topic each from mathematics, an object, an interior and the
@@ -31,20 +31,20 @@ likely want.
 or the SDK hears the topics. A writer's question about the SDK is answered from the guide, or
 goes down as something the guide lacks.
 
-**The reading.** On the frozen tree, an NVIDIA L4, the second video of a warm
-daemon, median of two:
+**The reading** (`unseen.py read`), on the frozen tree, an NVIDIA L4, one warm daemon for a size:
 
-- seconds from the built package to the finished 1080p60 file, and scaled to
-  five minutes; the same at 4K;
-- how many of its frames are distinct pictures;
+- seconds from the built package to the finished file by `palladion master`, a later
+  video of that daemon, mean of two, at 1080p and 4K; as a user gets it, and once
+  with 8 bits, as the library's earlier figures are;
+- how many of its frames are distinct pictures, and which renderer drew it;
 - the whole command, from nothing and after the writer's change;
 - for flat shots, the picture against [the exact area](renderer-quality.md).
 
 Each family's figure is the sum of its shots' seconds over the sum of their
-frames, beside the same figure of the library's shots. No shot is left out or
-replaced: one that can't be built, is refused, or is drawn by the old renderer
-or the CPU stays in the table as that. Four shots tell a large miss from a hit,
-not one within a tenth.
+frames, scaled to five minutes at 60 fps, beside the same figure of the library's
+shots. No shot is left out in silence or replaced: one that can't be built, is
+refused, or is drawn by the old renderer is named beside the figure. Four shots tell a
+large miss from a hit, not one within a tenth.
 
 **Afterwards** they join the library as development shots and close nothing
 again.
