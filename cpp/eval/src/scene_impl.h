@@ -51,6 +51,28 @@ struct ValueSource {
   bool time = false;  // it reads time, itself or through a read (facts_through_reads): it varies (K1.e)
 };
 
+/// A node's base values by property: those it sets, and for any other the unset value, one table for every node (a node
+/// sets a few of them, and a package holds tens of thousands of nodes).
+class BaseValues {
+ public:
+  const ValueSource& operator[](std::size_t property) const {
+    const std::uint8_t at = at_[property];
+    return at ? set_[at - 1] : (*unset_)[property];
+  }
+  /// The value of `property`, to be written: its unset value when first asked for. Another property's reference does
+  /// not outlive this, unless room was reserved.
+  ValueSource& set(std::size_t property);
+  void reserve(std::size_t n) { set_.reserve(n); }
+  std::size_t bytes() const { return set_.capacity() * sizeof(ValueSource); }  // of heap
+
+ private:
+  using Unset = std::array<ValueSource, kPropertyCount>;
+  static const Unset& unset();
+  const Unset* unset_ = &unset();
+  std::array<std::uint8_t, kPropertyCount> at_{};  // its place in set_, plus one; 0 where it is unset
+  std::vector<ValueSource> set_;
+};
+
 /// What the evaluator computes once per clip, when first asked (captures.h): a
 /// clip's start and end values where they read another node, and its captures.
 /// Computing one never re-enters its flag: ClipGraph::check (captures.cpp) refuses
@@ -151,7 +173,7 @@ struct KernelInfo {
   ir::Hash hash;
   std::array<std::uint32_t, 3> outputs{};  // x, y, z in the kernel's graph
   /// The kernel's Time and Read leaves in node order: kTimeLeaf, or kReadLeaf | the
-  /// read's index (C3 AD6).
+  /// read's index in the scene (C3 AD6); in the kernel its index is its place here.
   std::vector<std::uint32_t> leaves;
   std::uint32_t u_samples = 0, v_samples = 0;
   std::array<double, 4> domain{};  // u_min, u_max, v_min, v_max
@@ -165,7 +187,7 @@ struct NodePrep {
   std::int32_t parent = -1;
   std::vector<std::uint32_t> children;  // in node order
   S::NodeKind kind = S::NodeKind::NONE;
-  std::array<ValueSource, kPropertyCount> base{};
+  BaseValues base;
   std::array<std::int32_t, kPropertyCount> track{};             // index into tracks, or -1
   S::Embedding embedding = S::Embedding::Screen;                // resolved
   S::RadiometricDomain domain = S::RadiometricDomain::Inherit;  // resolved, or Inherit
@@ -195,6 +217,7 @@ struct NodePrep {
   NodeGeometry geometry;
   Bounds local_bounds;
   const S::PathData* path_data = nullptr;  // a PathResource's points, for box reads
+  const S::MeshData* mesh = nullptr;       // a mesh Surface's, for box reads
   // A ParametricCurve: sampled at evaluation, at the tolerance its world transform
   // gives (scene.cpp). One that does not vary with time keeps its samplings, one
   // per tolerance, in `samplings`.
@@ -590,6 +613,7 @@ struct SceneEvaluator::Impl {
   FrameGrid grid{1, 1};
   std::int64_t duration = 0;
   Graph graph;
+  std::vector<NodeFacts> facts;  // of the graph's nodes (validate)
   std::vector<NodePrep> nodes;
   /// The nodes with an `ops_source` that can switch between the resource and its cut, ascending.
   std::vector<std::uint32_t> ops_on_resources;
@@ -953,7 +977,9 @@ void read(const ValueSource& v, std::int64_t t, std::span<const double> reads, s
 void set_static_path(bool on);
 
 /// A path's points narrowed to float32 as the snapshot writes an InlinePath
-/// (frame_snapshot.cpp): a segment with a point float32 does not hold is left out.
+/// (frame_snapshot.cpp): a segment with a point float32 does not hold is left out. Into `g`, whose
+/// vectors keep the room they have, or by value.
+void narrowed_path(const EvaluatedPath& p, S::InlinePathT& g);
 S::InlinePathT narrowed_path(const EvaluatedPath& p);
 /// One point as narrowed_path narrows each: each coordinate cast to float32. A writer that
 /// stores a trail's head point by itself (N1) narrows it so, and equals the narrowed path there.

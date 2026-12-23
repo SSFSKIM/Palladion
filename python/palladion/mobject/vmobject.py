@@ -72,12 +72,12 @@ from . import guards
 from . import manim_math as mm
 from .frame import add, add_column, affine_vector, linear_of, map_rows
 from .handle import Mobject, _guard_edit
-from .membership import member_read, owner_of, scene_affine, to_scene
+from .membership import is_item_group, member_read, owner_of, scene_affine, to_scene
 from .placement import _EXPRESSION_PATH, _stack
 from . import stepping as _stepping
 from .stepping import CALL
 from .vector import VectorFamily
-from .values import Vector, as_point, fold, is_expr, pack, point, split_constant, static
+from .values import Static, Vector, as_point, fold, is_expr, objects, pack, point, split_constant, static
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
@@ -85,6 +85,8 @@ _stepping.register(globals())
 
 V = fb.PathVerb
 _NONE3 = (None, None, None)
+_ARRAYS = (np.ndarray, Static)
+_THIRDS = np.linspace(0, 1, 4).tolist()  # where a straight curve has its points
 
 
 def _identity(node) -> bool:
@@ -144,6 +146,87 @@ def _brief(e) -> str:
     return e._shown() if isinstance(e, Expr) else repr(e)
 
 
+_CURVES: dict[int, tuple] = {}  # by the number of curves of one unbroken subpath: its verbs, and its points' rows
+
+
+def _one_subpath(k: int) -> tuple[np.ndarray, np.ndarray]:
+    got = _CURVES.get(k)
+    if got is None:
+        verbs = np.full(k + 1, V.CubicTo, dtype=np.uint8)
+        verbs[0] = V.MoveTo
+        got = _CURVES[k] = verbs, np.insert(np.delete(np.arange(4 * k), np.s_[::4]), 0, 0)
+    return got
+
+
+def _unbroken(P: np.ndarray) -> bool:
+    """Whether each curve of the numbers `P` starts on the last one's end, to the bit, in the plane."""
+    if P.dtype == object or len(P) < 4:
+        return False
+    ends = P[3:-1:4, :2]
+    return bool((ends == P[4::4, :2]).all()) and bool(np.isfinite(ends).all())
+
+
+def _subpaths(P: np.ndarray, breaks, tolerance: float, alias: frozenset = frozenset()) -> list:
+    """`VMobject._structure`."""
+    if not breaks and _unbroken(P):
+        return [(0, 4 * (len(P) // 4))]
+    idx = np.arange(4, len(P), 4)
+    if P.dtype != object:
+        cut = idx[~_equal_2d(P[idx - 1], P[idx], tolerance)] if idx.size else idx
+    else:
+        ends, starts = P[3:-1:4, :2].tolist(), P[4::4, :2].tolist()
+        cut = [i for i, a, b in zip(idx, ends, starts, strict=True)
+               if not (a[0] is b[0] and a[1] is b[1] or _same(a, b, 2, tolerance, alias=alias))]
+    if breaks:
+        cut = sorted(set(cut).union(breaks))
+    bounds = [0, *[int(i) for i in cut], len(P)]
+    return [(i1, i1 + 4 * ((i2 - i1) // 4)) for i1, i2 in zip(bounds[:-1], bounds[1:], strict=True) if i2 - i1 >= 4]
+
+
+def _lowered(P: np.ndarray, structure) -> tuple[np.ndarray, np.ndarray]:
+    """`VMobject._lower` of the points `P`, whose subpaths `structure()` gives."""
+    if len(P) == 0:
+        return np.zeros(0, dtype=np.uint8), np.zeros(0, dtype=P.dtype)
+    if len(P) == 1:
+        return np.array([V.MoveTo, V.CubicTo], dtype=np.uint8), P[[0] * 4, :2].reshape(-1)
+    spans = structure()
+    if len(spans) == 1:
+        (start, end), = spans
+        verbs, rows = _one_subpath((end - start) // 4)
+        return verbs.copy(), P[start:end, :2][rows].reshape(-1)
+    spans = np.array(spans, dtype=int).reshape(-1, 2)
+    curves = (spans[:, 1] - spans[:, 0]) // 4
+    moves = np.cumsum(curves + 1) - curves - 1  # the place of each subpath's MoveTo among the verbs
+    verbs = np.full(curves.sum() + len(spans), V.CubicTo, dtype=np.uint8)
+    verbs[moves] = V.MoveTo
+    # A subpath's points, but for the first of each of its curves after the first, which the last one ends in.
+    first = np.repeat(spans[:, 0] - 4 * (np.cumsum(curves) - curves), curves) + 4 * np.arange(curves.sum())
+    rows = np.repeat(first, 3) + np.tile([1, 2, 3], len(first))
+    rows = np.insert(rows, 3 * (np.cumsum(curves) - curves), spans[:, 0])
+    return verbs, P[rows, :2].reshape(-1)
+
+
+# What a read of a plain path (`VMobject._plain_points`) does not ask, by the class's own names: one that answers
+# any of them its own way is read the long way.
+_READ_BY = ("_view_boxes", "_reduced", "_reduce_across_dimension", "_boundary_groups", "_carriers", "_geometry_family",
+            "_geo_kids", "_geo_skip", "_geometry_children", "_carries", "_reads_own", "_base_box", "_gives_boxes",
+            "_placed_groups", "_placed_local_groups", "_scene_groups", "_point_groups", "_anchor_array", "_view",
+            "_points", "_T", "_BOUNDARY_ANCHORS", "_equation")
+# The same for the edits that make a shape (`VMobject._takes_points`).
+_EDITED_BY = ("apply_points_function_about_point", "set_anchors_and_handles", "_carriers", "_geometry_family", "_geo_kids",
+              "_geo_skip", "_geometry_children", "_carries", "_shift_own", "_affine_own", "_shift_in", "_affine_in",
+              "_set_points", "_admit", "_fold", "_clear_transform", "_in_layout", "_move_translation", "_view", "_points",
+              "_T", "_equation")
+_OWN_WAY: dict[tuple, bool] = {}  # (class, names) -> whether it answers one of them its own way
+
+
+def _own_way(cls, names: tuple) -> bool:
+    known = _OWN_WAY.get((cls, names))
+    if known is None:
+        known = _OWN_WAY[cls, names] = any(getattr(cls, n, None) is not getattr(VMobject, n) for n in names)
+    return known
+
+
 class VMobject(VectorFamily, Mobject):
     _BOUNDARY_ANCHORS = True
     _VECTOR = True
@@ -154,7 +237,7 @@ class VMobject(VectorFamily, Mobject):
     expression_points = False  # a class whose points are expressions sets it (AD6)
 
     def __init__(self, fill_color=None, fill_opacity=None, stroke_color=None, stroke_opacity=None,
-                 stroke_width=None, *, color=None, z_index=0, key: str | None = None,
+                 stroke_width=None, *, color=None, z_index=0, blend: str = "normal", key: str | None = None,
                  expression_points: bool | None = None):
         """Paint not given is the current theme's (Manim's defaults in the default theme:
         white, no fill, strokes of width 4 at full opacity, mitred at a limit of 10 with
@@ -175,11 +258,12 @@ class VMobject(VectorFamily, Mobject):
         fill_opacity = theme.fill_opacity if fill_opacity is None else fill_opacity
         stroke_opacity = theme.stroke_opacity if stroke_opacity is None else stroke_opacity
         stroke_width = theme.stroke_width if stroke_width is None else stroke_width
-        self.set_color(theme.color if color is None else color, family=False)
-        self.set_fill(fill_color, fill_opacity, family=False)
-        self.set_stroke(stroke_color, stroke_width, stroke_opacity, family=False)
+        self._first_paint(theme.color if color is None else color, fill_color, fill_opacity, stroke_color, stroke_width,
+                          stroke_opacity)
         if z_index:
             self.z_index = z_index
+        if blend != "normal":
+            self.set_blend(blend)
         self.generate_points()
         if self._submobjects:
             self._paint_members()
@@ -267,6 +351,8 @@ class VMobject(VectorFamily, Mobject):
         if _IN_CALL and (call := CALL.get()) is not None:
             return call.points(self)
         node = self.node
+        if node.is_unplaced():
+            return self._pts, _NONE3
         # Only a script shadow retains a mapped view. Its node must keep the
         # original local path for live point reads; repeated ordinary reads at
         # the same cut needn't multiply that path by the same matrix again.
@@ -290,6 +376,8 @@ class VMobject(VectorFamily, Mobject):
     def _clear_transform(self) -> None:
         """Leaves the node only its translation's expression parts."""
         node = self.node
+        if node.is_unplaced():
+            return
         if not _identity(node):
             node.rotation, node.angle, node.scale = (0.0, 0.0, 0.0, 1.0), 0.0, (1.0, 1.0, 1.0)
         T, constant_part = [], False
@@ -346,22 +434,20 @@ class VMobject(VectorFamily, Mobject):
         expression on a constant path, and a captured read anywhere."""
         exprs = self._expression_path
         if isinstance(points, np.ndarray) and points.dtype != object:
-            a = points.astype(float).reshape(-1, 3) if points.size else np.zeros((0, 3))
+            a = np.asarray(points).astype(float).reshape(-1, 3) if points.size else np.zeros((0, 3))
             return a.astype(object) if exprs else a
         a = np.array(points, dtype=object)
         if a.size == 0:
             return np.zeros((0, 3), dtype=object if exprs else float)
-        flat = [fold(v) for v in a.reshape(-1)]
-        found = [v for v in flat if isinstance(v, Expr)]
-        if not found:
+        flat, varies, _ = X.folded(a.reshape(-1).tolist(), fold)
+        if not varies:
             a = np.array(flat, dtype=float).reshape(-1, 3)
             return a.astype(object) if exprs else a
+        found = [v for v in flat if isinstance(v, Expr)]
         if not exprs:
             self._refuse_constant(found[0])
         self._refuse_captured(found)
-        out = np.empty(len(flat), dtype=object)
-        out[:] = flat
-        return out.reshape(-1, 3)
+        return objects(flat).reshape(-1, 3)
 
     def _refuse_constant(self, e) -> None:
         name = type(self).__name__
@@ -370,10 +456,7 @@ class VMobject(VectorFamily, Mobject):
                         f"(`{name}(..., expression_points=True)`)")
 
     def _refuse_captured(self, exprs) -> None:
-        def captured(e) -> bool:
-            return e.op == fb.ExprOp.Read and getattr(e.owner, "captured", False)
-
-        if not any(map(captured, X.nodes(exprs))):
+        if not any([getattr(target, "captured", False) for target in X.reads_in(exprs)]):
             return
         for leaf in X.leaves(*exprs):
             if leaf.op == fb.ExprOp.Read and getattr(leaf.owner, "captured", False):
@@ -474,6 +557,10 @@ class VMobject(VectorFamily, Mobject):
         a = np.asarray(points)
         if a.dtype != object and self._T == _NONE3 and owner_of(self) is None:
             return a.astype(float).reshape(-1, 3)
+        if a.dtype == object and self._expression_path and self._T == _NONE3 and owner_of(self) is None:
+            flat, varies, plain = X.folded(a.reshape(-1, 3).reshape(-1).tolist(), fold)
+            if plain:  # as below, all at once
+                return objects(flat).reshape(-1, 3).view(Vector) if varies else np.array(flat, dtype=float).reshape(-1, 3)
         rows = [self._local(p) for p in a.reshape(-1, 3)]
         if not any(r.dtype == object for r in rows):
             return np.array(rows, dtype=float).reshape(-1, 3)
@@ -487,7 +574,7 @@ class VMobject(VectorFamily, Mobject):
         node = self.node
         verbs, points = self._lower()
         if isinstance(node, ExprPath):
-            node.verbs, node.points = verbs, tuple(lift(fold(c)) for c in points)
+            node.verbs, node.points = verbs, tuple(map(lift, X.folded(points.tolist(), fold)[0]))
         else:
             node.verbs, node.points = verbs, points.astype(float)
 
@@ -495,17 +582,7 @@ class VMobject(VectorFamily, Mobject):
         """The subpaths Cairo is told, as (start, end) index pairs of whole curves: a curve
         continues the last where its first point is the last's end (2D, `_same`). Whether a
         stroked subpath closes is the engine's, in scene units (C3 AD4)."""
-        tol, alias = self.tolerance_for_point_equality, self._alias
-        idx = np.arange(4, len(P), 4)
-        if P.dtype != object:
-            cut = idx[~_equal_2d(P[idx - 1], P[idx], tol)] if idx.size else idx
-        else:
-            cut = [i for i in idx if not _same(P[i - 1], P[i], 2, tol, alias=alias)]
-        if self._breaks:
-            cut = sorted(set(cut).union(self._breaks))
-        bounds = [0, *[int(i) for i in cut], len(P)]
-        return [(i1, i1 + 4 * ((i2 - i1) // 4)) for i1, i2 in zip(bounds[:-1], bounds[1:], strict=True)
-                if i2 - i1 >= 4]
+        return _subpaths(P, self._breaks, self.tolerance_for_point_equality, self._alias)
 
     def _learned(self, new: np.ndarray, mixes_z: bool) -> tuple[set, set]:
         """For `new`, an affine image of the path's own points index for index: each pair of
@@ -517,11 +594,12 @@ class VMobject(VectorFamily, Mobject):
         P = self._pts
         if len(P) < 4 or np.asarray(new).dtype != object:  # numbers are decided afresh where they land
             return set(), set()
+        spans, drawn = self._subpath_spans(), self._structure(P)
+        P, new = P.tolist(), np.asarray(new).tolist()
         tol, alias, closed = self.tolerance_for_point_equality, self._alias, self._alias_closed
         n = len(P) - len(P) % 4
-        spans = self._subpath_spans()
         pairs = {(i - 1, i) for i in range(4, n, 4)}
-        pairs |= {(i1, i2 - 1) for i1, i2 in self._structure(P)}
+        pairs |= {(i1, i2 - 1) for i1, i2 in drawn}
         pairs |= {(i1, i1 + 4 * ((i2 - i1) // 4) - 1) for i1, i2 in spans}
 
         def undecided(a: int, b: int, dims: int) -> set:
@@ -557,19 +635,11 @@ class VMobject(VectorFamily, Mobject):
         self._points = new
 
     def _lower(self) -> tuple[np.ndarray, np.ndarray]:
-        P = self._pts
-        if len(P) == 0:
-            return np.zeros(0, dtype=np.uint8), np.zeros(0, dtype=P.dtype)
-        spans = np.array(self._structure(P), dtype=int).reshape(-1, 2)
-        curves = (spans[:, 1] - spans[:, 0]) // 4
-        moves = np.cumsum(curves + 1) - curves - 1  # the place of each subpath's MoveTo among the verbs
-        verbs = np.full(curves.sum() + len(spans), V.CubicTo, dtype=np.uint8)
-        verbs[moves] = V.MoveTo
-        # A subpath's points, but for the first of each of its curves after the first, which the last one ends in.
-        first = np.repeat(spans[:, 0] - 4 * (np.cumsum(curves) - curves), curves) + 4 * np.arange(curves.sum())
-        rows = np.repeat(first, 3) + np.tile([1, 2, 3], len(first))
-        rows = np.insert(rows, 3 * (np.cumsum(curves) - curves), spans[:, 0])
-        return verbs, P[rows, :2].reshape(-1)
+        """The path's verbs and points for its node. A path of one point (a `VectorizedPoint`, a path
+        just started) is one null curve there, as Manim's `align_points` makes it: it draws nothing,
+        a morph grows from it or shrinks to it, and the engine's box of what holds it takes it in,
+        as a read in Python does."""
+        return _lowered(self._pts, lambda: self._structure(self._pts))
 
     def _reveal(self, start, end) -> list:
         """A path shows a part of itself by its visible range (`Mobject._reveal`): the
@@ -583,6 +653,18 @@ class VMobject(VectorFamily, Mobject):
                                       "with the node's trim in Proportion mode, or animate trim_start and trim_end")
         ends = (("trim_start", start), ("trim_end", end))
         return [Change(self.node, prop, lambda p, cur, f=f: (f(p),)) for prop, f in ends if f is not None]
+
+    def _plain_points(self) -> np.ndarray | None:
+        P = self._pts
+        if P.dtype == object or self._submobjects or _own_way(type(self), _READ_BY):
+            return None
+        return P if self.node.is_unplaced() and owner_of(self) is None else None  # not in a stepped bake's call either
+
+    def _takes_points(self) -> bool:
+        """Whether a constructor may give this path its points as numbers all at once, for the edits that make them:
+        nothing but the points is there yet to be edited, and no edit is the class's own."""
+        return self._pts.dtype != object and not self._submobjects and self.node.parent is None \
+            and self.node.is_unplaced() and not _own_way(type(self), _EDITED_BY)
 
     # -- the primitives of placement ---------------------------------------------------
     def _carries(self) -> bool:  # the path's own points: a clip on the node does not change how many
@@ -603,7 +685,8 @@ class VMobject(VectorFamily, Mobject):
     # shape, and the layout absorbs it.
     def _in_layout(self) -> bool:
         p = self.node.parent
-        return p is not None and p.KIND in (fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer)
+        return p is not None and p.KIND in (fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer) and \
+            not is_item_group(owner_of(self))
 
     def _fold_linear(self) -> None:
         """The node's constant linear part goes into the points; its translation stays."""
@@ -616,6 +699,8 @@ class VMobject(VectorFamily, Mobject):
     def _refuse_captured_operands(self, *values) -> None:
         """An edit's symbolic operands, refused for a captured read before any arithmetic
         (a product by a zero coordinate would hide it from the points)."""
+        if all([v is None or type(v) in _ARRAYS and v.dtype != object for v in values]):
+            return
         found = [c for v in values if v is not None for c in np.asarray(v, dtype=object).reshape(-1)
                  if isinstance(c, Expr)]
         if found:
@@ -634,8 +719,7 @@ class VMobject(VectorFamily, Mobject):
             if self._pts.dtype == object:
                 self._map_points(map_rows(self._pts, None, v), mixes_z=False)
             else:
-                self._points = self._points.astype("float")
-                self._points += v
+                self._points = self._points + v
             self._lower_to_node()
             return
         self._move_translation([add(self._T[i] if self._T[i] is not None else 0.0, v[i]) for i in range(3)])
@@ -718,7 +802,7 @@ class VMobject(VectorFamily, Mobject):
     def _anchor_array(self) -> np.ndarray:
         if self._points.shape[0] == 1:
             return self._points
-        s, e = self._points[::4], self._points[3::4]
+        s, e = self._points[:len(self._points) // 4 * 4:4], self._points[3::4]  # not a path just started after them
         return np.stack([s, e], axis=1).reshape(-1, 3)
 
     # -- building points (Manim's names) ------------------------------------------------
@@ -761,7 +845,7 @@ class VMobject(VectorFamily, Mobject):
     def _line_to(self, point) -> VMobject:
         self.throw_error_if_no_points()
         last = self._points[-1]
-        return self._curve_to(*(mm.interpolate(last, point, t) for t in np.linspace(0, 1, 4)[1:]))
+        return self._curve_to(*(mm.interpolate(last, point, t) for t in _THIRDS[1:]))
 
     def add_smooth_curve_to(self, *points) -> VMobject:
         if len(points) == 1:
@@ -817,7 +901,7 @@ class VMobject(VectorFamily, Mobject):
         new_points = np.empty((4 * start_corners.shape[0], 3), dtype=object if objects else float)
         new_points[::4] = start_corners
         new_points[3::4] = end_corners
-        for i, t in enumerate(np.linspace(0, 1, 4)):
+        for i, t in enumerate(_THIRDS):
             new_points[i::4] = mm.interpolate(start_corners, end_corners, t)
         # Manim drops a new path's lone start first; here the whole result is admitted at
         # once, so a refused corner leaves the path as it was.
@@ -829,7 +913,7 @@ class VMobject(VectorFamily, Mobject):
 
     def set_points_as_corners(self, points) -> VMobject:
         points = self._local_array(points)
-        return self.set_anchors_and_handles(*(mm.interpolate(points[:-1], points[1:], t) for t in np.linspace(0, 1, 4)))
+        return self.set_anchors_and_handles(*(mm.interpolate(points[:-1], points[1:], t) for t in _THIRDS))
 
     def set_points_smoothly(self, points) -> VMobject:
         self.set_points_as_corners(points)
@@ -952,7 +1036,11 @@ class VMobject(VectorFamily, Mobject):
         where a curve does not start where the last ended (3D)."""
         # an expression path's own points, whose values its aliases name; a constant path's as read
         P = self._pts if self._expression_path else self._points
-        split = [n for n in range(4, len(P), 4) if not self.consider_points_equals(P[n - 1], P[n])]
+        if P.dtype == object and type(self).consider_points_equals is VMobject.consider_points_equals:
+            rows, tol = P.tolist(), self.tolerance_for_point_equality
+            split = [n for n in range(4, len(P), 4) if not _same(rows[n - 1], rows[n], 3, tol, alias=self._alias)]
+        else:
+            split = [n for n in range(4, len(P), 4) if not self.consider_points_equals(P[n - 1], P[n])]
         if self._breaks:
             split = sorted(set(split).union(self._breaks))
         bounds = [0, *split, len(P)]

@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <new>
 #include <string>
 
 #include "palladion/ir/snapshot.h"
@@ -10,11 +12,21 @@
 
 namespace palladion::scene {
 
-std::shared_ptr<const Path32> make_path32(std::vector<std::uint8_t> verbs, std::vector<Vec2> points) {
+std::shared_ptr<const Path32> make_path32(const std::vector<std::uint8_t>& verbs, const std::vector<Vec2>& points) {
   auto p = std::make_shared<Path32>();
-  p->verbs = std::move(verbs);
-  p->points = std::move(points);
+  p->verbs.assign(verbs.begin(), verbs.end());
+  p->points.assign(points.begin(), points.end());
   p->hash = path32_hash(p->verbs, p->points);
+  return p;
+}
+
+Path32* place_path32(FrameBlock& block, const schema::InlinePathT& path) {
+  static_assert(sizeof(schema::Vec2f) == sizeof(Vec2));
+  // Never destroyed: its arrays are the block's, and it owns nothing else.
+  Path32* p = new (block.array<Path32>(1))
+      Path32{PathArray<std::uint8_t>(path.verbs.begin(), path.verbs.end(), PathAllocator<std::uint8_t>(&block)),
+             PathArray<Vec2>(path.points.size(), PathAllocator<Vec2>(&block)), {}};
+  if (!path.points.empty()) std::memcpy(p->points.data(), path.points.data(), path.points.size() * sizeof(Vec2));
   return p;
 }
 
@@ -34,19 +46,19 @@ void seal(ShaderCall& c) { c.hash = shader_call_hash(c); }
 std::shared_ptr<const OverlayStep> make_overlay_step(std::vector<const Draw2*> draws,
                                                      std::vector<std::shared_ptr<const void>> blocks,
                                                      std::optional<OverlayHeader> header) {
-  const Hash list = overlay_list_hash(draws);
-  return make_overlay_step(std::move(draws), std::move(blocks), header, list);
+  auto order = std::make_shared<const std::vector<const Draw2*>>(std::move(draws));
+  const std::span<const Draw2* const> listed = *order;
+  blocks.push_back(std::move(order));
+  return make_overlay_step(listed, std::move(blocks), header, overlay_list_hash(listed));
 }
 
-std::shared_ptr<const OverlayStep> make_overlay_step(std::vector<const Draw2*> draws,
+std::shared_ptr<const OverlayStep> make_overlay_step(std::span<const Draw2* const> draws,
                                                      std::vector<std::shared_ptr<const void>> blocks,
                                                      std::optional<OverlayHeader> header, const Hash& list) {
-  auto order = std::make_shared<const std::vector<const Draw2*>>(std::move(draws));
   auto s = std::make_shared<OverlayStep>();
   s->header = header;
-  s->draws = *order;
+  s->draws = draws;
   s->blocks = std::move(blocks);
-  s->blocks.push_back(std::move(order));
   s->list = list;
   s->hash = overlay_step_hash(s->header, s->list);
   return s;

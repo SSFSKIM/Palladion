@@ -3918,7 +3918,8 @@ std::uint32_t lifetime_fill_pattern(std::uint32_t fill, std::uint32_t lifetime) 
 float lifetime_fill_texel(std::uint32_t fill, std::uint32_t lifetime, gpu::Format format) {
   const std::uint32_t n = fill * 64 + lifetime;
   switch (format) {
-    case gpu::Format::R32Uint: return 0;
+    case gpu::Format::R32Uint:
+    case gpu::Format::RG32Uint: return 0;
     case gpu::Format::R16Float:
     case gpu::Format::RG16Float:
     case gpu::Format::RGBA16Float:
@@ -4384,7 +4385,7 @@ bool prepare(const Instance& inst, std::uint32_t ui, gpu::Frame& frame, [[maybe_
     std::vector<std::span<std::byte>> stream(work.fragment->slots.size());
     for (std::uint32_t t = 0; t < stream.size(); ++t)
       if (auto it = regions.find({w, t}); it != regions.end()) stream[t] = it->second;
-    CpuContext cc{work.nodes, work.sizes, stream, work.frame};
+    CpuContext cc{work.nodes, work.sizes, stream, work.frame, work.width, work.height};
     work.exec->cpu(cc);
   }
   return true;

@@ -1,6 +1,7 @@
 // engine.view3d's CPU output. No recording, mesh lookup or device lifetime is involved.
 #pragma once
 #include <cstddef>
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -27,6 +28,23 @@ struct StepUniforms {
   std::uint32_t band[4];
 };
 static_assert(sizeof(StepUniforms) == 352);
+
+// Where a pixel's lines of sight run in the scene's space: surfaces.slang's. Depths are distances along the view's axis in
+// the scene's units, also where the camera has a scale.
+struct SurfaceCamera {
+  float origin[3], perspective;
+  float ahead[3];
+  std::uint32_t width;
+  float across[3];
+  std::uint32_t height;
+  float down[3], pixel;
+};
+static_assert(sizeof(SurfaceCamera) == 64);
+// `width`, `height`: the frame's; with `margin` px more on each side, from whose corner pixels then count (surfaces.h's
+// kWideSurfaces).
+SurfaceCamera surface_camera(const scene::CameraStep&, std::uint32_t width, std::uint32_t height, std::uint32_t margin = 0);
+// The raster's depth at such a depth d: x + y / d in perspective, x + y * d else.
+std::array<float, 2> raster_depth(const scene::CameraStep&);
 
 struct DrawRecord {
   float mvp[16];

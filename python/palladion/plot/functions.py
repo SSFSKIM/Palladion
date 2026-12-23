@@ -75,7 +75,7 @@ class _ZRefused(NotImplementedError):
 
 
 def _z_refused(name: str) -> _ZRefused:
-    return _ZRefused(f"{name}: a 3D curve (z set) needs Curve3D, which is not evaluated yet")
+    return _ZRefused(f"{name}: a curve that leaves the plane (its z is not 0) is a P.Curve3D(function, t_range=...), or ax.plot_parametric_curve of a P.ThreeDAxes")
 
 
 def _planar(p, name: str) -> tuple:
@@ -407,6 +407,13 @@ class ParametricFunction(Mobject):
                 rows.append((float(x), float(y)))
         return SampledCurve(lambda i: rows[int(i)], (0, len(rows) - 1), len(rows), key=key, type_name=name,
                             **stroke)
+
+    def _settle_form(self, compiler) -> None:
+        """Settles nothing: says of a filled curve the engine would fill in pieces."""
+        if isinstance(self.node, CoreCurve):
+            from ._area_edge import check_fill
+
+            check_fill(self, compiler)
 
     # -- the reveal (C3 AD8; the kernel's `_reveal`, V5's reveals) -------------------------
     def _has_own_points(self) -> bool:

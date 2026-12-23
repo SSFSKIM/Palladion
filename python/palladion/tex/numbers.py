@@ -28,16 +28,21 @@ value at every frame by an updater (`add_updater(lambda m: m.set_value(f()))`): 
 made at that value and keeps the critical point of `edge_to_fix` where it was made, as
 Manim's `set_value` does and as `set_value(expr)` on a constant does. Its members are its
 slots, in reading order (not Manim's characters of the current string). A plain read of its
-box answers the value as it stands now, as a placement Manim makes when the scene is written
-reads the number it made (`VGroup(label, number).move_to(p)` does not follow the value); its
+box answers the value as it stands now (after a play, the one the plays left), as a placement
+Manim makes when the scene is written reads the number it made (`VGroup(label,
+number).move_to(p)` does not follow the value); its
 `.live` box, and its own box in a placement that follows something (under `always`, or
 against a `.live` view or a point that varies), follow the value. Where Python cannot evaluate
 the start (another node's geometry), the value is laid out about the
-origin at every frame and its box reads follow the value. A read of one slot, a turn or
-scale of one, a selection by TeX or term, `font_size`, a copy, a layout container's
-placement (in its flow, or beneath a group item in it: at a static read of its tree and at
-the hand-over, since the build would lay out every glyph the slots can show) and a
-background rectangle are refused by name.
+origin at every frame and its box reads follow the value. In a line of words (`P.Readout`), as an
+item of a `Flex` or a `Grid` and placed in an area, one with a `value_range` leaves Manim's spacing: its
+digits have one width, as a font sets them (`arrangement.lay_even`, `_set_evenly`), so nothing in it or
+after it moves but with their count. A read of one slot, a turn or
+scale of one, a selection by TeX or term, `font_size`, a copy, and a background rectangle
+are refused by name. A layout container gives it the room of its widest value, in its flow or
+beneath a group item in it (`layout/rooms.py`), and refuses one that states no `value_range`,
+at a static read of its tree and at the hand-over: the build would lay out every glyph the
+slots can show.
 
 Named differences from Manim 0.20.1:
 - a number keeps its turn and stretch across value changes: the new value is laid out
@@ -85,15 +90,15 @@ import numpy as np
 from palladion.core import Glyph
 from palladion.expr import Expr, Type, call_site
 from palladion.glyphs.typeset import _restore, _snapshot
+from palladion.mobject import plain_reads
 from palladion.mobject.placement import OWN_READS_LIVE
 from palladion.mobject.collection import VGroup
 from palladion.mobject.frame import frame_of
-from palladion.mobject.handle import is_taken, is_view, settling, take_with
-from palladion.mobject.membership import owner_of
+from palladion.mobject.handle import _guard_edit, is_taken, is_view, settling, take_with
 from palladion.mobject.tracker import ValueTracker
 from palladion.theme.constants import DEFAULT_FONT_SIZE, LEFT, RIGHT
 
-from .arrangement import GLYPHS, lay_out
+from .arrangement import GLYPHS, digit_cell, lay_even, lay_out
 from .digits import (EXPRESSIONS, MAX_DIGITS, NUMBERS, NumberFormat, check_range, digits_needed, rounded,
                      slots_for_range)
 from .following import CHOICE, TEXT, TrackerRegisters, compose, group
@@ -103,6 +108,7 @@ from .resolution import resolve
 from .source import Source
 
 _NAN_BOX = (math.nan, math.nan)
+DIGIT_BUFF = 0.001  # Manim's `digit_buff_per_font_unit`
 # What to write where a constant number with a background rectangle is to change its value.
 _PLATE_REMEDY = ("make the number of a tracker's value, `t = ValueTracker(...)` and `DecimalNumber(t.value, "
                  "include_background_rectangle=True)`, whose rectangle follows its width, and animate `t`")
@@ -153,10 +159,12 @@ class _Follow:
     """The following form's state (`following.py`): its format and composed source,
     the value tracker its first register reads, the anchor its layout keeps (None:
     Manim's constructor, centred on the origin at every frame) with `edge_to_fix`, and,
-    once declared, its registers, its layout and its nodes."""
+    once declared, its registers, its layout and its nodes. With `even` its digits have one
+    width (`arrangement.lay_even`), and `anchor` is on their baseline."""
 
-    def __init__(self, fmt: NumberFormat, value: ValueTracker, anchor, edge):
+    def __init__(self, fmt: NumberFormat, value: ValueTracker, anchor, edge, even: bool = False):
         self.fmt, self.value, self.anchor, self.edge = fmt, value, anchor, tuple(None if c is None else float(c) for c in edge)
+        self.even = even
         self.composition = compose(fmt)
         self.registers: list = []
         self.layout = None
@@ -250,7 +258,7 @@ class DecimalNumber(SingleStringMathTex):
     _PARTS = True
 
     def __init__(self, number: float = 0, num_decimal_places: int = 2, mob_class=MathTex, include_sign: bool = False,
-                 group_with_commas: bool = True, digit_buff_per_font_unit: float = 0.001, show_ellipsis: bool = False,
+                 group_with_commas: bool = True, digit_buff_per_font_unit: float = DIGIT_BUFF, show_ellipsis: bool = False,
                  unit: str | None = None, unit_buff_per_font_unit: float = 0,
                  include_background_rectangle: bool = False, edge_to_fix=LEFT, font_size: float = DEFAULT_FONT_SIZE,
                  stroke_width: float = 0, fill_opacity: float = 1.0, *, value_range=None, **kwargs):
@@ -412,11 +420,7 @@ class DecimalNumber(SingleStringMathTex):
         self._check_source()
         structure = self._ask_structure()
         keys = structure.keys()
-        regs = TrackerRegisters()
-        buff, gap = self._buffs()
-        encoded, layout = CHOICE.encode(follow.fmt, follow.composition, structure, follow.value.get_value(),
-                                        em=self.node.style.font_size, buff=buff, unit_gap=gap, anchor=follow.anchor,
-                                        edge=follow.edge, store=regs)
+        encoded = self._encoded(follow, structure)
         glyphs = []
         for j, (n, _, _) in enumerate(encoded):
             first = n.items[0][1]
@@ -437,9 +441,80 @@ class DecimalNumber(SingleStringMathTex):
         except BaseException:
             self._structure, self._glyphs = None, None
             raise
-        follow.registers, follow.layout, follow.nodes = regs.trackers, layout, [n for n, _, _ in encoded]
         self._settle_own_paint()
         self._arranged = _arranged(glyphs)
+
+    def _encoded(self, follow: _Follow, structure) -> list:
+        """Each slot's node with its choice and its place (`ChoiceEncoding.encode`), and gives `follow` its
+        registers, its layout and its nodes."""
+        regs, em, (buff, gap) = TrackerRegisters(), self.node.style.font_size, self._buffs()
+        what = follow.fmt, follow.composition, structure, follow.value.get_value()
+        if follow.even:
+            encoded, layout = CHOICE.encode_even(*what, em=em, store=regs, **self._even_places(follow))
+        else:
+            encoded, layout = CHOICE.encode(*what, em=em, buff=buff, unit_gap=gap, anchor=follow.anchor,
+                                            edge=follow.edge, store=regs)
+        follow.registers, follow.layout, follow.nodes = regs.trackers, layout, [n for n, _, _ in encoded]
+        return encoded
+
+    # -- digits of one width (`arrangement.lay_even`): in a line of words, and where a room is kept --
+    def _even_places(self, follow: _Follow) -> dict:
+        """How an evenly set number is spaced: as its font does, and by what its author's buffs are more
+        than Manim's own."""
+        buff, gap = self._buffs()
+        return {"spread": buff - DIGIT_BUFF * self._font_size, "unit_gap": gap - buff, "anchor": follow.anchor,
+                "edge": follow.edge[0]}
+
+    def _set_evenly(self, anchor=None):
+        """Gives the digits of a following number one width, as figures in a line of words have, so that
+        nothing in it or after it moves but with the count of its digits. The slots have the edge it
+        keeps (`edge_to_fix`) and the foot of its digits, whichever digits show now; or their left end is
+        at `anchor`. It keeps Manim's spacing where a change would leave something behind: its box at each
+        instant was read, or it is the timeline's. Returns what undoes it, None where nothing changed."""
+        from palladion.plot.regions import at_base
+
+        follow = self.__dict__.get("_follow")
+        if follow is None or self.__dict__.get("_shadow") or (follow.even and anchor is None):
+            return None
+        if follow.read or is_taken(self) or is_taken(follow.value):
+            return None
+        side = -1.0
+        if anchor is None:
+            if follow.anchor is None or self._start_value(self.get_value()) is None:
+                return None
+            # Its digits stand where they did at the value it was made at, which no play changes.
+            side, foot = follow.edge[0], next(p.y for p in follow.layout.placed if p.role == "digit")
+            anchor = follow.anchor[0], float(at_base(foot, "DecimalNumber")) - digit_cell(self._even_cells(follow)[0]).bottom
+        fresh = _Follow(follow.fmt, follow.value, anchor, (side, None, 0.0), even=True)
+        saved = follow, self._arranged, [(g.node, g.node.stated_properties()) for g in self._glyphs]
+        with settling():
+            for g, (_, choice, (tx, ty)) in zip(self._glyphs, self._encoded(fresh, self._structure), strict=True):
+                g.node.choice, g.node.translation = 0.0 if choice is None else choice, (0.0, 0.0, 0.0)
+                frame_of(g).edit(np.identity(3), None, [tx, ty, 0.0])
+        self._follow, self._arranged = fresh, _arranged(self._glyphs)
+
+        def undo() -> None:
+            self._follow, self._arranged, nodes = saved
+            for node, stated in nodes:
+                node.replace_stated_properties(stated)
+
+        return undo
+
+    def _even_cells(self, follow: _Follow) -> tuple[dict, dict]:
+        return CHOICE.cells(follow.fmt, follow.composition, self._structure, self.node.style.font_size)
+
+    def _slots_room(self, at: float | None = None) -> tuple:
+        """The box (left, bottom, right, top), in its own coordinates, of all that an evenly set number can
+        show over its `value_range` and at the value `at`, each digit as large as its slot, and how wide the
+        least of it is."""
+        follow, (low, high) = self._follow, self.value_range
+        cells, set_at = self._even_cells(follow)
+        cells.update(dict.fromkeys(map(str, range(10)), digit_cell(cells)))
+        fmt, places = CHOICE.layout_format(follow.fmt, follow.composition, self._structure), self._even_places(follow)
+        l, r, b, t = (np.array(side) for side in zip(*(
+            lay_even(NUMBERS, v, fmt, cells, set_at, **places).box
+            for v in (low, high, min(max(low, 0.0), high), *(() if at is None else (at,)))), strict=True))
+        return (float(l.min()), float(b.min()), float(r.max()), float(t.max())), float((r - l).min())
 
     def _taken_with(self) -> list:
         """A following number's value tracker is the timeline's with it: a base edit of the
@@ -480,16 +555,21 @@ class DecimalNumber(SingleStringMathTex):
         return super().select_term(term, occurrence)
 
     def _copy_refusal(self) -> str | None:
-        if self.__dict__.get("_follow") is not None:
+        from palladion.mobject.copying import SHADOW
+
+        if self.__dict__.get("_follow") is not None and not SHADOW[0]:
             return (f"{type(self).__name__} following {self._describe()}: a copy would follow the same value tracker, "
                     "so an animation of the original's value would move the copy's digits too")
         return None
 
     def _copied(self) -> None:
+        from palladion.mobject.copying import SHADOW
+
         super()._copied()
         if why := self._copy_refusal():
             raise NotImplementedError(why + ": make a second number of the same value "
                                       "(DecimalNumber(number.get_value()))")
+        self._shadow = SHADOW[0] > 0  # read and thrown away: its layout stays its original's
 
     def _following_box(self) -> tuple:
         """`(left, right, bottom, top)` of the following number, in its own coordinates:
@@ -503,21 +583,15 @@ class DecimalNumber(SingleStringMathTex):
         return super()._ink_box()
 
     def _unplaceable(self, container: str) -> NotImplementedError:
-        """The refusal of a following number as a layout item of `container` (named)."""
-        if getattr(owner_of(self), "KEEPS_ROOM", False):
-            return NotImplementedError(
-                f"a Readout whose number changes cannot be an item of {container}: the build lays items out before it "
-                "knows any value. Put the line in an area of the page, `page.area(\"note\").place(line)`, or stack it "
-                "with what it goes with, `VGroup(first, line).arrange(DOWN)`")
+        """The refusal of a following number that says no range as a layout item of `container` (named)."""
         return NotImplementedError(
-            f"{type(self).__name__} following {self._describe()}: it follows a value, so its ink changes with the "
-            f"value, and {container} would lay it out (as an item, or inside a group item) as one box over every "
-            "character it can show, not the box of the value shown: a layout cannot place it at build. Place it "
-            "by the container instead with next_to or move_to, which follow the value (`number.next_to(row, "
-            "RIGHT)`), or take the item holding it out of the flow (`row.layout(item, in_flow=False)`); in an area of the "
-            "page, place a group, `area.place(VGroup(words, number).arrange(RIGHT))`, which keeps room for the widest "
-            "value of its `value_range`; a number "
-            "of one value (`DecimalNumber(3.25)`) is an item like any other")
+            f"{type(self).__name__} following {self._describe()}: it follows a value, and {container} is laid out before "
+            "any value is known, so it cannot know the room the number needs. Say how far it goes, "
+            "`P.DecimalNumber(value, value_range=(low, high))`, and the layout keeps the room of its widest value "
+            "(`P.Readout(\"words \", number, \" words\")` is a whole line that stands still). Or place the number by the "
+            "container with next_to, which follows the value (`number.next_to(row, RIGHT)`), what holds it out of the "
+            "flow (`row.layout(item, in_flow=False)`). A number of one value (`DecimalNumber(3.25)`) is an item like any "
+            "other")
 
     def _check_layout_item(self, container) -> None:
         if self.__dict__.get("_follow") is not None:
@@ -537,9 +611,9 @@ class DecimalNumber(SingleStringMathTex):
                 raise self._unplaceable(label(container))
 
     def _point_groups(self, anchors: bool) -> list:
-        """A following number's extent: its box at its value as it stands now (every read at
-        its base value), as a placement made when the scene is written reads Manim's number
-        (`VGroup(label, number).move_to(p)` places by the box of the value it was made at).
+        """A following number's extent: its box at its value as it stands now (`_stands_at`), as a
+        placement made when the scene is written reads Manim's number (`VGroup(label,
+        number).move_to(p)` places by the box of the value it was made at).
         Read at each instant (the registers') where its own reads are live, in a placement
         that follows something (`OWN_READS_LIVE`: under `always`, or against a `.live` view or
         a point that varies), as Manim's updater re-reads it each frame, and where Python
@@ -555,7 +629,7 @@ class DecimalNumber(SingleStringMathTex):
 
             try:
                 now = tuple(float(c) for c in at_base((l, r, b, t), f"{type(self).__name__} following "
-                                                                    f"{self._describe()}"))
+                                                                    f"{self._describe()}", self._stands_at()))
             except (NotImplementedError, ValueError, TypeError, ArithmeticError, RecursionError):
                 now = None  # a value Python cannot evaluate at its start (or too deep for it): the box at each instant
         if now is None:
@@ -688,36 +762,47 @@ class DecimalNumber(SingleStringMathTex):
         first = next(i for i, (role, _) in enumerate(self._shown(float(self.number))) if role == "digit")
         return min(float(a[:, 1].min()) for a, _ in self._glyphs[first]._local_groups())
 
-    def _keep_room(self) -> tuple:
-        """Sets a following number so that at every value its left edge is at x = 0 and its digits
-        stand on y = 0 of its own coordinates. Gives the box (left, bottom, right, top) there of
-        everything its `value_range` lets it show, each digit as wide as the widest, and how wide
-        what it shows is by that measure: now, an expression that changes with the count of its
-        digits and not with which they are, and at the least."""
-        follow = self._follow
-        follow.anchor, follow.edge = (0.0, 0.0), (-1.0, None, 0.0)
-        if self._glyphs is not None:  # placed already by the edge it kept
-            self._become_following(None, ())
+    def _stands_at(self):
+        """`held` of `at_base` for a read of its box: its value as the plays so far left it
+        (`ScriptState.shown`), after a play. None before: every read at its base value."""
+        line = plain_reads.line()
+        value = None if line is None else line.shown(self)
+        if value is None:
+            return None
+        own = self._follow.value.node
+        return lambda node, prop: (value, 0.0) if node is own else node.current(prop)
+
+    def _value_now(self) -> float:
+        """The value by which a plain read takes its box."""
+        from palladion.plot.regions import at_base
+
+        return float(at_base(self._follow.value.node.read("value"), type(self).__name__, self._stands_at()))
+
+    def _line_base(self) -> float:
+        """The height the digits of a following number stand on at its value as it stands now, in its
+        own coordinates."""
+        from palladion.plot.regions import at_base
+
         self._declare()
+        return float(at_base(next(p.y for p in self._follow.layout.placed if p.role == "digit"), "DecimalNumber",
+                             self._stands_at()))
+
+    def _keep_room(self) -> tuple:
+        """Sets a following number in even slots (`_set_evenly`) from x = 0 on y = 0 of its own coordinates.
+        Gives the box (left, bottom, right, top) there of everything its `value_range` lets it show, and
+        how wide what it shows is by its slots: now, an expression that changes with the count of its digits
+        and not with which they are, and at the least."""
         follow = self._follow
-        typeset = follow.fmt, follow.composition, self._structure
-        boxes, fmt = CHOICE.boxes(*typeset, self.node.style.font_size), CHOICE.layout_format(*typeset)
-        widths, heights = zip(*(boxes[str(d)] for d in range(10)), strict=True)
-        largest = {**boxes, **dict.fromkeys(map(str, range(10)), (max(widths), max(heights)))}
-        buff, gap = self._buffs()
-        start = self._start_value(self.get_value())
-        low, high = self.value_range
-        ends = [low, high, min(max(low, 0.0), high), *(() if start is None else (start,))]
-        shown = [lay_out(NUMBERS, v, fmt, largest, buff=buff, unit_gap=gap, anchor=(0.0, 0.0), edge=follow.edge).box
-                 for v in ends]
-        l, r, b, t = (np.array(side, dtype=float) for side in zip(*shown, strict=True))
-        wide = {role: float(np.nan_to_num([boxes[g][0] for g in glyphs]).max()) for role, glyphs in (  # NaN: never shown
-            ("digit", "0123456789"), ("sign", "+-"), ("mark", "<>"), ("separator", ","), ("point", "."), ("dots", ["dots"]),
-            ("unit", ["unit"]))}
-        wide["unit"] += gap
-        now = sum((EXPRESSIONS.sel(p.shown, wide[p.role] + buff, 0.0) for p in follow.layout.placed), -buff)
-        follow.read = True  # of its registers, which a rebuild would replace
-        return (float(l.min()), float(b.min()), float(r.max()), float(t.max())), now, float(r.min())
+        set_here = follow.even and follow.anchor == (0.0, 0.0) and follow.edge[0] < 0
+        if not set_here and self._set_evenly((0.0, 0.0)) is None:
+            _guard_edit(self)  # the timeline's: it says so
+            raise NotImplementedError(
+                f"{type(self).__name__} following {self._describe()}: it is placed by a rule that reads its own box at "
+                "each instant (`.always`, or against what moves), and a line of words places its numbers itself: give the "
+                "line a number that nothing has placed yet, and place the line")
+        room, least = self._slots_room(self._start_value(self.get_value()))
+        self._follow.read = True  # of its registers, which a rebuild would replace
+        return room, EXPRESSIONS.sub(self._follow.layout.span[1], self._follow.layout.span[0]), least
 
     def _describe(self) -> str:
         return repr(self.number)
@@ -855,7 +940,7 @@ class DecimalNumber(SingleStringMathTex):
                     f"{type(self).__name__} following {self._describe()}: {list(cover)} needs more slots than its "
                     "range, and the timeline took its value tracker: give value_range= covering every value when "
                     "making it")
-            anchor, edge = follow.anchor, follow.edge
+            anchor, edge, even = follow.anchor, follow.edge, follow.even
             tracker = follow.value if tracker is None else tracker
             cover = (*cover, *(c for c in (follow.value.node.base("value")[0],) if isinstance(c, float)))
         else:
@@ -863,7 +948,7 @@ class DecimalNumber(SingleStringMathTex):
             e = self.edge_to_fix
             anchor = (l if e[0] < 0 else r if e[0] > 0 else (l + r) / 2,
                       b if e[1] < 0 else t if e[1] > 0 else (b + t) / 2)
-            edge = e
+            edge, even = e, False
             current = float(self.number)
             cover = (*cover, current)
             tracker = ValueTracker(current) if tracker is None else tracker
@@ -874,7 +959,7 @@ class DecimalNumber(SingleStringMathTex):
         try:
             with self._rebuilding():
                 self._revision = old + 1
-                self._follow = _Follow(fmt, tracker, anchor, edge)
+                self._follow = _Follow(fmt, tracker, anchor, edge, even)
                 self._PARTS = False
                 self._source = Source([self._follow.composition.source], "")
                 self._resolution = resolve(self._source, ())
@@ -1032,10 +1117,12 @@ class Variable(VGroup):
     edge kept, as Manim's updater keeps it: `variable.tracker.animate.set_value(5)`
     counts the value up. The tracker is the value's own value tracker
     (`variable.value.value_tracker`), so an animation or `set_value` of the value moves
-    the tracker too (in Manim the tracker's updater overrides them). Style keywords are
-    accepted and, as in Manim, change nothing that is drawn."""
+    the tracker too (in Manim the tracker's updater overrides them). `value_range=(low, high)`
+    says how far the value goes, so that a layout keeps the room of its widest. Style keywords
+    are accepted and, as in Manim, change nothing that is drawn."""
 
-    def __init__(self, var: float, label, var_type=DecimalNumber, num_decimal_places: int = 2, **kwargs):
+    def __init__(self, var: float, label, var_type=DecimalNumber, num_decimal_places: int = 2, *, value_range=None,
+                 **kwargs):
         super().__init__()
         if var_type not in (DecimalNumber, Integer):
             raise TypeError(f"Variable's var_type is DecimalNumber or Integer, not {var_type!r}")
@@ -1044,8 +1131,8 @@ class Variable(VGroup):
         start = 0.0 if start is None else start
         if not math.isfinite(start):
             raise ValueError(f"Variable shows a finite number, not {start!r}")
-        value = DecimalNumber(start, num_decimal_places=num_decimal_places) if var_type is DecimalNumber \
-            else Integer(start)
+        value = DecimalNumber(start, num_decimal_places=num_decimal_places, value_range=value_range) \
+            if var_type is DecimalNumber else Integer(start, value_range=value_range)
         self.tracker = ValueTracker(var)
         self.value = value
         self.label = MathTex(label) if isinstance(label, str) else label
