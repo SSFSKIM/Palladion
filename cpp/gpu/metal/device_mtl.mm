@@ -227,6 +227,7 @@ MTLPixelFormat toMtl(Format f) {
         case Format::RGBA16Float: return MTLPixelFormatRGBA16Float;
         case Format::R32Uint: return MTLPixelFormatR32Uint;
         case Format::RG32Uint: return MTLPixelFormatRG32Uint;
+        case Format::RGBA32Uint: return MTLPixelFormatRGBA32Uint;
         case Format::R32Float: return MTLPixelFormatR32Float;
         case Format::RG32Float: return MTLPixelFormatRG32Float;
         case Format::RGBA32Float: return MTLPixelFormatRGBA32Float;
@@ -1774,7 +1775,7 @@ void MtlList::beginEncoder(Encoder k, const PassOpen& po) {
                 if (a.poisonClear) {
                     // The pattern as the target's clear value (Vulkan's poisonClear, the same values).
                     const uint32_t p = a.poisonPattern;
-                    if (d.format == Format::R32Uint || d.format == Format::RG32Uint) {
+                    if (d.format == Format::R32Uint || d.format == Format::RG32Uint || d.format == Format::RGBA32Uint) {
                         c = MTLClearColorMake(double(p), double(p), double(p), double(p));
                     } else if (d.format == Format::R32Float || d.format == Format::RG32Float ||
                                d.format == Format::RGBA32Float) {

@@ -30,7 +30,7 @@
 namespace palladion::render::view3d {
 
 FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const schema::PresetSettingsT& s,
-                     const ResourceFn& resources, loop::ResidentStore& store)
+                     const ResourceFn& resources, loop::ResidentStore& store, std::vector<loop::ResidentRequest> also)
     : source(std::move(d)), width(s.output_width), height(s.output_height), steps(s.shutter_steps),
       view3d([&] {
         if (!source || !source->view || !source->scene3) throw std::invalid_argument("view3d: missing frame");
@@ -56,10 +56,11 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
   named.reserve(draws.size());
   for (std::size_t i = 0; i < draws.size(); ++i)
     if (draws[i].kind == scene::Draw3::Kind::Mesh) named.push_back(view3d.meshes[i]);
+  if (named.empty() && !also.empty()) residents_ = store.request(also);
   if (!named.empty()) {
     std::ranges::sort(named);
     named.erase(std::ranges::unique(named).begin(), named.end());
-    residents_ = resident_meshes(store, named, resources);
+    residents_ = resident_meshes(store, named, resources, std::move(also));
     for (std::size_t i = 0; i < draws.size(); ++i) {
       if (draws[i].kind != scene::Draw3::Kind::Mesh) continue;
       const std::uint32_t place = residents_->place(std::ranges::lower_bound(named, view3d.meshes[i]) - named.begin());

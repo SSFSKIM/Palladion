@@ -3919,7 +3919,8 @@ float lifetime_fill_texel(std::uint32_t fill, std::uint32_t lifetime, gpu::Forma
   const std::uint32_t n = fill * 64 + lifetime;
   switch (format) {
     case gpu::Format::R32Uint:
-    case gpu::Format::RG32Uint: return 0;
+    case gpu::Format::RG32Uint:
+    case gpu::Format::RGBA32Uint: return 0;
     case gpu::Format::R16Float:
     case gpu::Format::RG16Float:
     case gpu::Format::RGBA16Float:
