@@ -37,9 +37,9 @@ goes down as something the guide lacks.
 
 - seconds from the built package to the finished file by `palladion master`, a later
   video of that daemon, mean of two, at 1080p and 4K; as a user gets it, and one
-  with 8 bits, as the library's earlier figures are;
+  with 8 bits at 1080p, as the library's earlier figures are;
 - how many of its frames are distinct pictures, and which renderer drew it;
-- the whole command, from nothing and after the writer's change;
+- the whole command, from nothing and after the writer's change, at 1080p only;
 - for flat shots, six moments of each against [the exact area](renderer-quality.md)
   (`unseen.py pictures`, untimed): both renderers' pictures, and the finished
   files of 10 and of 8 bits. 3D has no exact picture, so it is looked at.

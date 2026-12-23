@@ -3,7 +3,8 @@
     python3 -B -m perf.c11.unseen draw TREE [--used TOPIC ...]
     tools/env tools/measure --quiet-gpu python3 -u -B -m perf.c11.unseen read SET NEW_DIRECTORY
     tools/env python3 -B -m perf.c11.unseen pictures DIRECTORY    # untimed, on any machine: that reading's flat pictures against the exact area
-    python3 -B -m perf.c11.unseen score DIRECTORY
+    python3 -B -m perf.c11.unseen pack SET DIRECTORY ...    # readings of one tree, a size each, into the set's record
+    python3 -B -m perf.c11.unseen score DIRECTORY    # a reading's, or a set's
 
 A set is unseen/SET/set.json, {"tree": ..., "shots": {NAME: {"family": ..., "topic": ...}}}, and for each name a directory with
 scene.py as its writer left it and changed.py, the same after the change they were asked for."""
@@ -18,6 +19,7 @@ import re
 import shutil
 from statistics import mean
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -26,6 +28,7 @@ from .evidence import require
 from .panel import masters
 
 SETS = Path(__file__).with_name("unseen")
+WHOLE = ("1920x1080",)  # where the whole command is timed too, and the 8-bit video
 
 SPACE = dict(
     mathematics=("a Möbius strip made from a rectangle", "the cone and the sections planes cut from it", "stereographic projection of a globe",
@@ -74,18 +77,26 @@ def video(package, out, env, size, *flags):
 
 
 def shot(source, directory, env, size):
-    """One shot's reading. What fails is its result, beside whatever came before it."""
+    """One shot's reading. What fails is its result, beside whatever came before it. At 4K only the videos: a heavy film is hours."""
     from . import film
     row, script = {}, directory/"scene.py"
     shutil.copytree(source, directory)
     whole = lambda r: {k: r[k] for k in ("wall_s", "plan_s", "draw_s", "join_s", "rendered", "kept")}
     try:
-        row["nothing"] = whole(film.finish(script, directory/"out", env, size))
+        if size in WHOLE:
+            row["nothing"] = whole(film.finish(script, directory/"out", env, size))
+        else:
+            done = subprocess.run([sys.executable, script, "--build", "--out", directory/"out"], env=env, capture_output=True, text=True, timeout=1800)
+            require(done.returncode == 0, f"no package: {done.stderr[-1500:]}")
         kept = directory/"written"  # the change is built into the same place
         shutil.copytree(directory/"out", kept, ignore=shutil.ignore_patterns("*.mp4"))
         package, = [p for p in (kept/"scene.film.json", kept/"scene.pldn") if p.exists()][:1]
-        # That command made this very video in this daemon, so each of these is a later one.
+        if size not in WHOLE:
+            row["first"] = video(package, directory/"master.mp4", env, size)
+        # The command, or that one, made this very video in this daemon, so each of these is a later one.
         row["masters"] = [video(package, directory/"master.mp4", env, size) for _ in range(2)]
+        if size not in WHOLE:
+            return row
         for _ in range(2):  # the first opens its encoders anew
             row["eight_bits"] = video(package, directory/"eight_bits.mp4", env, size, "--bits", "8")
         shutil.copyfile(source/"changed.py", script)
@@ -133,7 +144,7 @@ def against(task):
     from . import renderer_quality as quality
     directory, package, frame, at, fps, h = task
     movies = {n: quality.decoded(directory/f, at, fps, h*16//9, h, bits=b)
-              for n, f, b in (("coverage2d", "master.mp4", 10), ("eight_bits", "eight_bits.mp4", 8))}
+              for n, f, b in (("coverage2d", "master.mp4", 10), ("eight_bits", "eight_bits.mp4", 8)) if (directory/f).exists()}
     with tempfile.TemporaryDirectory(prefix="c11-unseen-") as tmp:
         try:
             return dict(frame=at, height=h, passes=quality.error(package, frame, h, Path(tmp), dict(os.environ), movies))
@@ -164,8 +175,9 @@ def accuracy(record, pictures, size):
     out = quality.score(pictures, height, families)
     for family, found in out.items():
         rows = [r["passes"]["eight_bits"]["file"][0] for s in pictures if families[s["shot"]] == family
-                for r in s["rows"] if r["height"] == height and "passes" in r]
-        found["eight_bits"] = dict(luma=10*log10(255**2/mean(rows)))
+                for r in s["rows"] if r["height"] == height and "eight_bits" in r.get("passes", ())]
+        if rows:
+            found["eight_bits"] = dict(luma=10*log10(255**2/mean(rows)))
     return out
 
 
@@ -185,6 +197,40 @@ def score(record, size):
     return out
 
 
+def pack(which, directories):
+    """Readings of the same tree and host, a size each, as the set's record: reading.json and pictures.json."""
+    found = [json.loads((d/"reading.json").read_text()) for d in directories]
+    require(all(r["complete"] and {k: r[k] for k in ("set", "shots", "gpu")} == {k: found[0][k] for k in ("set", "shots", "gpu")} for r in found), "not one set's readings")
+    record = dict(found[0], sizes={size: rows for r in found for size, rows in r["sizes"].items()})
+    record["commits"] = {size: r["commit"] for r in found for size in r["sizes"]}
+    del record["commit"]
+    (SETS/which/"reading.json").write_text(json.dumps(record, indent=1) + "\n")
+    seen = [json.loads((d/"pictures.json").read_text()) for d in directories if (d/"pictures.json").exists()]
+    if seen:
+        rows = [dict(shot=n, rows=[r for part in seen for s in part if s["shot"] == n for r in s["rows"]]) for n in record["shots"]]
+        (SETS/which/"pictures.json").write_text(json.dumps(rows, sort_keys=True, separators=(",", ":")) + "\n")
+
+
+def five_minutes(row):
+    """Seconds for 18,000 frames at the shot's own rate, or None without a video."""
+    return 18000*mean(m["seconds"] for m in row["masters"])/row["masters"][0]["frames"] if len(row.get("masters", ())) == 2 else None
+
+
+def table(record):
+    """The page's row for each shot, by family."""
+    small, large = (record["sizes"][s] for s in ("1920x1080", "3840x2160"))
+    out = ["| Shot | five minutes of it, 1080p | 4K | different pictures | the whole command, from nothing | after the change |", "|---|---:|---:|---:|---:|---:|"]
+    cell = lambda v, form: "–" if v is None else format(v, form)
+    for family in dict.fromkeys(a["family"] for a in record["shots"].values()):
+        out.append(f"| *{family}* | | | | | |")
+        for name in (n for n, a in record["shots"].items() if a["family"] == family):
+            row = small[name]
+            first = row["masters"][0] if row.get("masters") else None
+            out.append(f"| `{name}` | {cell(five_minutes(row), '.1f')} | {cell(five_minutes(large[name]), '.1f')} | {cell(first and first['rendered']/first['frames'], '.0%')} | "
+                       f"{cell(row.get('nothing', {}).get('wall_s'), '.0f')} | {cell(row.get('changed', {}).get('wall_s'), '.0f')} |")
+    return out
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -198,6 +244,9 @@ if __name__ == "__main__":
     p = sub.add_parser("pictures", help="untimed: a reading's flat pictures against the exact area")
     p.add_argument("directory", type=Path)
     p.add_argument("--jobs", type=int, default=6)
+    p = sub.add_parser("pack", help="readings of one tree as the set's record")
+    p.add_argument("set")
+    p.add_argument("directories", type=Path, nargs="+")
     p = sub.add_parser("score", help="a reading's figures by family")
     p.add_argument("directory", type=Path)
     args = parser.parse_args()
@@ -208,6 +257,8 @@ if __name__ == "__main__":
         read(args.set, args.directory.resolve(), args.sizes)
     elif args.command == "pictures":
         pictures(args.directory.resolve(), args.jobs)
+    elif args.command == "pack":
+        pack(args.set, args.directories)
     else:
         record, seen = json.loads((args.directory/"reading.json").read_text()), args.directory/"pictures.json"
         print(json.dumps({size: dict(speed=score(record, size), **(dict(pictures=accuracy(record, json.loads(seen.read_text()), size)) if seen.exists() else {}))
