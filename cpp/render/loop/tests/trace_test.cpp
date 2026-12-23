@@ -504,20 +504,24 @@ struct Rig {
   }
   // The sink is made and configured (`configure`) before the job is added and the GPU starts.
   void start(std::uint32_t positions, std::uint32_t window, std::uint32_t ring = 0, Consumer c = Consumer::Eager,
-             const std::function<void(TestSink&)>& configure = {}) {
+             const std::function<void(TestSink&)>& configure = {}, bool open = false) {
     sink = std::make_shared<TestSink>(ring, c);
     if (configure) configure(*sink);
+    gpu->start();
+    engine->add(job(kJob, Class::Master, StreamSpec{positions, ring, open}, window, sink));
+  }
+  EngineJob job(JobId id, Class cls, StreamSpec stream, std::uint32_t window, std::shared_ptr<Sink> to) {
     EngineJob j;
-    j.spec.id = kJob;
+    j.spec.id = id;
+    j.spec.cls = cls;
     j.spec.window = window;
-    j.spec.streams.push_back(StreamSpec{positions, ring});
+    j.spec.streams.push_back(stream);
     j.source = source ? source : std::make_shared<TodaySource>(g, canonical, plan);
     j.registry = w.snapshot();
     j.preset = preset;
     j.pipelines = w.pipelines();
-    j.sinks.push_back(sink);
-    gpu->start();
-    engine->add(std::move(j));
+    j.sinks.push_back(std::move(to));
+    return j;
   }
   Failure end() {
     EXPECT_TRUE(engine->wait(kJob, 30s)) << "the job did not end within its bound";
@@ -4163,6 +4167,41 @@ TEST(TraceLoop, AStreamsFirstFrameGoesAlone) {
 // room in vain holds none. One pool thread, so the walks end in the order of their frames. With more, those of later
 // frames can end first and take all the room; the first frame then takes it back from them (Core::winnerCover), and one
 // that was recorded is drawn again, as it must be.
+// A stream that is told of its positions while they are drawn, and runs dry between.
+TEST(TraceLoop, AnOpenStreamIsDrawnAsItGrows) {
+  Rig r;
+  r.start(0, 4, 0, Consumer::Eager, {}, true);
+  const auto nothingHeld = [&] {
+    const auto h = r.engine->holding();
+    return !h.attempts && !r.w.td->device().frameBudget().used();
+  };
+  std::uint32_t told = 0;
+  for (const std::uint32_t more : {1u, 6u}) {
+    r.engine->extend(kJob, 0, {.positions = told += more});
+    EXPECT_TRUE(within(20s, [&] { return r.sink->committed().size() == told; })) << r.sink->committed().size();
+    EXPECT_TRUE(within(5s, nothingHeld)) << r.engine->holding().attempts;
+    EXPECT_FALSE(r.engine->wait(kJob, 20ms));
+    EXPECT_FALSE(r.sink->finished());
+  }
+  // Dry, it holds up nobody: an author's picture, then another master.
+  for (const Class cls : {Class::Edit, Class::Master}) {
+    const JobId id = kJob + 1 + JobId(cls);
+    const auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
+    r.engine->add(r.job(id, cls, {2, 0}, 4, sink));
+    EXPECT_TRUE(r.engine->wait(id, 20s));
+    EXPECT_TRUE(r.engine->settle(id, 10s));
+    EXPECT_EQ(sink->committed().size(), 2u);
+  }
+  for (int i = 0; i < 3; ++i) r.engine->extend(kJob, 0, {.positions = ++told});  // while the one before is drawn
+  r.engine->extend(kJob, 0, {.positions = told, .last = true});
+  r.engine->extend(kJob, 0, {.positions = told + 2});  // too late
+  ASSERT_EQ(r.end(), Failure::None);
+  checkCommitted(r, told);
+  r.engine->extend(kJob, 0, {.positions = told + 4, .last = true});  // of a job that has ended
+  EXPECT_TRUE(r.engine->settle(10s));
+  EXPECT_EQ(r.sink->committed().size(), told);
+}
+
 TEST(TraceLoop, AWindowWiderThanTheBudgetHoldsDelivers) {
   constexpr std::uint32_t kSteps = 4, kPositions = 80, kFit = 8;
   std::uint64_t one = 0;
