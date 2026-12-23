@@ -7,6 +7,7 @@
 #include <numbers>
 #include <thread>
 
+#include "palladion/curve/flatten.h"
 #include "stroke_lists.h"
 
 namespace palladion::render::coverage2d {
@@ -123,8 +124,36 @@ TEST(StrokeOutline, OtherCamerasStayInTheOutline) {
   EXPECT_TRUE(plan(in_view(), noisy).key == plan(in_view(), camera(1.5)).key);
 }
 
-// The pair draws what the renderer's own outline draws: the same vertices,
-// where the closing distance has no say, to within rounding.
+// How far a point of `a` can be from `b`, both drawn in lines; every eighth of a line of `a` is looked at.
+double apart(const std::vector<std::vector<curve::Point>>& a, const std::vector<std::vector<curve::Point>>& b) {
+  double most = 0;
+  for (const auto& c : a) for (size_t i = 0; i < c.size(); ++i) for (int k = 0; k < 8; ++k) {
+    const auto p = c[i], q = c[(i + 1) % c.size()];
+    const double x = p.x + k / 8. * (q.x - p.x), y = p.y + k / 8. * (q.y - p.y);
+    double best = 1e30;
+    for (const auto& d : b) for (size_t j = 0; j < d.size(); ++j) {
+      const auto u = d[j], v = d[(j + 1) % d.size()];
+      const double dx = v.x - u.x, dy = v.y - u.y, l = dx * dx + dy * dy;
+      const double h = l > 0 ? std::clamp(((x - u.x) * dx + (y - u.y) * dy) / l, 0., 1.) : 0;
+      best = std::min(best, std::hypot(u.x + h * dx - x, u.y + h * dy - y));
+    }
+    most = std::max(most, best);
+  }
+  return most;
+}
+std::vector<std::vector<curve::Point>> contours(const curve::Path& p) {
+  std::vector<curve::Segment> segments;
+  std::vector<std::vector<curve::Point>> out;
+  curve::flatten(p, {}, 1e-3f, segments);
+  for (const auto& s : segments) {
+    if (out.empty() || !(out.back().back() == curve::Point{s.x0, s.y0})) out.push_back({{s.x0, s.y0}});
+    out.back().push_back({s.x1, s.y1});
+  }
+  return out;
+}
+
+// The pair draws what the renderer's own outline draws, where the closing distance has no say: the
+// two lie within what each may miss of the true one.
 TEST(StrokeOutline, ThePairIsTodaysOutline) {
   struct Case {
     const char* name;
@@ -147,12 +176,15 @@ TEST(StrokeOutline, ThePairIsTodaysOutline) {
     for (auto q : local.points()) device.push_back(to_px.apply(q));
     const auto today = curve::stroke_draw(local, {u[0], u[1], u[2], u[3], u[4], u[5]}, curve::Path::from(local.verbs(), device),
                                           {composed_width(d, c.camera) * 135, curve::Cap::Round, curve::Join::Miter, 4}, c.tolerance);
-    ASSERT_EQ(ours.points.size(), today.points().size());
-    for (size_t i = 0; i < ours.points.size(); ++i) {
-      const auto q = p.to_px.apply({ours.points[i][0], ours.points[i][1]});
-      EXPECT_NEAR(q.x, today.points()[i].x, 1e-3) << i;
-      EXPECT_NEAR(q.y, today.points()[i].y, 1e-3) << i;
-    }
+    EXPECT_LT(ours.points.size(), today.points().size() / 2);
+    std::vector<curve::Point> placed;
+    for (auto q : ours.points) placed.push_back(p.to_px.apply({q[0], q[1]}));
+    std::vector<curve::Verb> verbs;
+    for (auto v : ours.verbs) verbs.push_back(curve::Verb(v));
+    const auto a = contours(curve::Path::from(verbs, placed)), b = contours(today);
+    EXPECT_EQ(a.size(), b.size());
+    EXPECT_LT(apart(a, b), .04);
+    EXPECT_LT(apart(b, a), .04);
   }
 }
 

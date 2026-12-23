@@ -41,7 +41,7 @@ inline graph::Implementation member(const char* id) {
   return i;
 }
 
-// `grouped`: the one for steps with groups, else for all others.
-graph::Implementation front_member(const Options&, bool grouped);
+// `folds`: the one for steps with groups or paints, else for steps of solid draws.
+graph::Implementation front_member(const Options&, bool folds);
 
 }  // namespace palladion::render::coverage2d::parts

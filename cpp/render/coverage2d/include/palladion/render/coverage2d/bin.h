@@ -7,8 +7,9 @@
 #include "palladion/render/coverage2d/cpu.h"
 
 #include <array>
+#include <atomic>
 #include <memory>
-#include <shared_mutex>
+#include <mutex>
 #include <span>
 #include <string>
 #include <vector>
@@ -46,9 +47,12 @@ struct PathWords {
 // Named by content alone, so keeping one cannot change a picture. Bounded as
 // OutlineStore is: once a table holds half of `bytes`, another starts and
 // the one before last goes; what is still found is copied along. A step
-// that was built holds the tables it read (Upload::held).
+// that was built holds the tables it read (Upload::held). A path that a scene
+// generates is kept from the second time on that it is asked for: many are
+// drawn in one picture only, and those would push the others out.
 struct PathName;
 struct PathEntry;
+struct ChunkPool;
 class Chunks;
 class PathStore {
  public:
@@ -62,12 +66,17 @@ class PathStore {
   using Held = std::array<std::shared_ptr<const Table>, 2>;
   Held find(std::span<const PathName>, std::span<const PathEntry*> found, std::vector<uint32_t>& older) const;
   void keep(const Chunks& made);
+  bool again(const PathName&) const;  // whether it was asked before, as far as is remembered
+  const std::shared_ptr<ChunkPool>& pool() const { return pool_; }  // for those not to be kept
 
  private:
-  const size_t half_;
-  mutable std::shared_mutex m_;
+  static constexpr size_t kSeen = size_t(1) << 16;
+  const size_t half_, slots_;
+  mutable std::mutex m_;  // of the two pointers and what a table holds; never held for a lookup
   std::shared_ptr<Table> now_;
   std::shared_ptr<const Table> before_;
+  std::shared_ptr<ChunkPool> pool_;
+  std::unique_ptr<std::atomic<uint32_t>[]> seen_;  // a mark of the last name that fell on each place
 };
 
 struct Path {
@@ -101,19 +110,18 @@ struct Bounds {
   uint32_t row_visits{}, max_row_visits{}, max_incidences{}, scan_blocks[2]{};
   uint32_t chords{}, max_chords{};
   std::array<uint32_t,7> groups{};
-  // Of a step with groups: what its folded lists take, and by path tile the
+  // Of a step that folds: what its folded lists take, and by path tile the
   // edges whose coverage is taken by itself, their pixels, and the records
   // made of them (bin_layout.h).
   uint32_t step_words{}, held{}, covers{}, pixels{}, heads{}, chunk_words{}, cover_words{};
 };
 struct Upload {
   std::vector<Draw> draws;
-  // After them: with groups the rows of further paints, of all paints again as record.h's readers take them, and the
-  // base's; what the gradients' rows name; with groups their ends, and what folding reads (bin_layout.h).
+  // Of a step that folds, after them: the rows of further paints, of all paints again as record.h's readers take them,
+  // and the base's; what the painted ones' rows name; the groups' ends, and what folding reads (bin_layout.h).
   std::vector<uint32_t> tables;
-  bool plain = true;     // Paints::plain, and the step has no groups
-  bool grouped = false;  // some that clip or set draws apart
-  uint32_t rows = 0;     // paints, the further ones included
+  bool folds = false;  // groups that clip or set draws apart, a draw that isn't solid and normal, or a base
+  uint32_t rows = 0;   // paints, the further ones included
   std::vector<Path> paths;  // those a draw names, by offset
   std::vector<std::shared_ptr<const void>> held;  // what the paths lie in
   uint32_t path_words = 0;

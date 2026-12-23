@@ -142,6 +142,7 @@ int main(int argc, char** argv) try {
       const auto view = s->drawn->view();
       const auto draws = s->drawn->paints();
       std::array<double, 8> deep{};
+      std::array<double, 5> rare{};  // tiles with one of: a rare blend, then a rare gradient, picture, image; any
       double tiles = 0, ends = 0;
       const std::vector<uint32_t> list = [&] {
         std::vector<uint32_t> t(n.tiles / 4), w(n.words / 4), p(n.paints / 4);
@@ -153,15 +154,26 @@ int main(int argc, char** argv) try {
           const uint32_t* r = view.words.data() + list[of->first + 2 * i + 1];
           const uint32_t* e = r + (r[1] & 1 ? 10 : 2);
           ++tiles;
+          std::array<bool, 5> seen{};
+          for (uint32_t j = 0; j < r[0]; ++j)
+            if (e[j] >> 30 == 3) seen[0] = seen[0] || (((e[j] >> 28) & 3) == 2 && draws.groups->ends[e[j] & 0xfffffffu].blend > BLEND_MULTIPLY);
+            else {
+              const Paint& p = draws[e[j] & 0x3fffffffu];
+              seen[0] = seen[0] || p.blend() > BLEND_MULTIPLY;
+              if (p.what & PAINT_LONG) seen[p.kind() == PAINT_IMAGE ? 3 : p.kind() == PAINT_PICTURE ? 2 : 1] = true;
+            }
+          for (size_t k = 0; k < 4; ++k) rare[k] += seen[k], seen[4] = seen[4] || seen[k];
+          rare[4] += seen[4];
           for (uint32_t j = 0; j < r[0]; ++j) {
             if (e[j] >> 30 == 3) ++ends;
-            else ++deep[draws[e[j] & 0x3fffffffu].kind() + (e[j] >> 31 ? 4 : 0)];
+            else ++deep[std::min(draws[e[j] & 0x3fffffffu].kind(), PAINT_PICTURE) + (e[j] >> 31 ? 4 : 0)];
           }
         }
       std::printf("{\"file\": \"%s\", \"height\": %u, \"drawn_tiles\": %.0f, \"level_marks\": %.2f, \"whole\": {\"solid\": %.2f, \"linear\": %.2f, \"radial\": %.2f, "
-                  "\"picture\": %.2f}, \"edged\": {\"solid\": %.2f, \"linear\": %.2f, \"radial\": %.2f, \"picture\": %.2f}}\n",
+                  "\"picture\": %.2f}, \"edged\": {\"solid\": %.2f, \"linear\": %.2f, \"radial\": %.2f, \"picture\": %.2f}, "
+                  "\"rare_tiles\": {\"any\": %.0f, \"blend\": %.0f, \"gradient\": %.0f, \"picture\": %.0f, \"image\": %.0f}}\n",
                   name.c_str(), size.height, tiles, ends / tiles, deep[0] / tiles, deep[1] / tiles, deep[2] / tiles, deep[3] / tiles, deep[4] / tiles,
-                  deep[5] / tiles, deep[6] / tiles, deep[7] / tiles);
+                  deep[5] / tiles, deep[6] / tiles, deep[7] / tiles, rare[4], rare[0], rare[1], rare[2], rare[3]);
     }
     for (size_t i = 0; i < arms.size(); ++i) {
       std::printf("{\"file\": \"%s\", \"height\": %u, \"arm\": \"%s\"", name.c_str(), size.height, arms[i].name);
