@@ -220,6 +220,8 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
           origin_ = {cam[12], cam[13], cam[14]};
         }
         tier1_first();
+        effects_finite_ = true;
+        if (o_.shaders) effects_ = effects_at(*o_.shaders, *sc, effects_finite_);
       }
       sections_at(*sc);
       ctx_.counts->sections_ns +=
@@ -256,7 +258,8 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
   std::vector<Hash> steps;
   steps.reserve(d->overlay.size());
   for (const auto& s : d->overlay) steps.push_back(s->hash);
-  d->digest = sections_digest(d->view->hash, d->scene3->hash, steps, nullptr, d->view->look);
+  d->effects = std::move(effects_);
+  d->digest = sections_digest(d->view->hash, d->scene3->hash, steps, nullptr, d->view->look, d->effects);
   if (pin) d->pins.push_back(std::move(pin));
   return d;
 }

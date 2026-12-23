@@ -15,6 +15,7 @@
 #include "palladion/ir/container.h"
 #include "palladion/scene/frame_program.h"
 #include "program.h"
+#include "shaders.h"
 #include "writer.h"
 
 namespace palladion::scene {
@@ -149,6 +150,12 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
   if (!e.unbaked.empty()) {  // default options refuse a missing bake at creation; never reached
     diagnostics.add(ir::code("EVAL_UNSUPPORTED"), "a package with a bake missing is not opened by the frame program");
     return nullptr;
+  }
+
+  if (e.effects) {
+    auto plan = detail::shader_plan(e, diagnostics);
+    if (!plan) return nullptr;
+    o.shaders = std::make_shared<const detail::ShaderPlan>(std::move(*plan));
   }
 
   t = Clock::now();

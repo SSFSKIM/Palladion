@@ -29,6 +29,7 @@ std::shared_ptr<const StopList> make_stop_list(std::vector<GradientStop> stops, 
 }
 
 void seal(Draw3& d) { d.leaf = draw3_leaf(d); }
+void seal(ShaderCall& c) { c.hash = shader_call_hash(c); }
 
 std::shared_ptr<const OverlayStep> make_overlay_step(std::vector<const Draw2*> draws,
                                                      std::vector<std::shared_ptr<const void>> blocks,
@@ -196,6 +197,11 @@ void DescriptionBuilder::overlay_step(std::vector<Draw2> draws, std::optional<Ov
   if (!groups.empty()) overlay_.back() = with_groups(std::move(overlay_.back()), std::move(groups));
 }
 
+void DescriptionBuilder::effect(ShaderCall c) {
+  seal(c);
+  effects_.push_back(std::make_shared<const ShaderCall>(std::move(c)));
+}
+
 void DescriptionBuilder::pin(std::shared_ptr<const void> p) { pins_.push_back(std::move(p)); }
 
 std::shared_ptr<const FrameDescription> DescriptionBuilder::finish() {
@@ -209,7 +215,8 @@ std::shared_ptr<const FrameDescription> DescriptionBuilder::finish() {
   std::vector<Hash> steps;
   steps.reserve(d->overlay.size());
   for (const auto& s : d->overlay) steps.push_back(s->hash);
-  d->digest = sections_digest(d->view->hash, d->scene3->hash, steps, nullptr, d->view->look);
+  d->effects = std::move(effects_);
+  d->digest = sections_digest(d->view->hash, d->scene3->hash, steps, nullptr, d->view->look, d->effects);
   *this = DescriptionBuilder{};
   return d;
 }
@@ -296,6 +303,22 @@ class Integrity {
       draw2(in, *order[i]);
     }
     groups(at + ".content", inside);
+  }
+
+  void shader(const std::string& path, const ShaderCall* c, bool effect) {
+    using P = schema::ShaderPoint;
+    if (!c) return fail(path, "absent");
+    if (effect ? c->point != P::FrameEffect && c->point != P::FrameFilter : c->point != P::DataTexel)
+      fail(path + ".point", effect ? "is not one that takes the whole frame" : "makes no texture");
+    if (c->point == P::DataTexel ? !c->width || !c->height : c->width || c->height) fail(path, "a texture's size where it makes none, or none where it does");
+    if (!(c->reach >= 0) || !std::isfinite(c->reach) || (c->point != P::FrameFilter && c->reach != 0)) fail(path + ".reach", "below 0, not finite, or on what has none");
+    for (std::size_t k = 0; k < c->textures.size(); ++k) {
+      const ShaderCall::Texture& t = c->textures[k];
+      const std::string at = path + ".textures[" + std::to_string(k) + "]";
+      if (t.image.is_zero() != bool(t.made)) fail(at, "neither an image nor what a shader makes, or both");
+      if (t.made) shader(at, t.made.get(), false);
+    }
+    check(path, c->hash, shader_call_hash(*c), "hash");
   }
 
   void groups(const std::string& path, const OverlayStep& s) {
@@ -422,6 +445,7 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
     else
       in.fail("tier1", "its lights do not name their values at the same shutter steps");
   }
+  for (std::size_t k = 0; k < d.effects.size(); ++k) in.shader("effects[" + std::to_string(k) + "]", d.effects[k].get(), true);
   std::vector<Hash> steps;
   bool steps_whole = true;
   const bool based = needs_base(d);
@@ -473,7 +497,7 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
   else if (n > 1 && steps_whole && std::all_of(steps.begin() + 1, steps.end(), [&](const Hash& h) { return h == steps[0]; }))
     count.fail("overlay.steps", std::to_string(n) + " bit-identical entries; store them once (one frame has one encoding)");
   if (d.view && d.scene3 && steps_whole)
-    in.check("digest", d.digest, sections_digest(d.view->hash, d.scene3->hash, steps, nullptr, d.view->look), "sections digest");
+    in.check("digest", d.digest, sections_digest(d.view->hash, d.scene3->hash, steps, nullptr, d.view->look, d.effects), "sections digest");
   if (out.items().empty()) {  // else the snapshot would read what is absent or misnamed
     FrameDescription bare = d;  // a snapshot has no pictures yet: a colour of each one's own stands for it
     for (auto& step : bare.overlay) {

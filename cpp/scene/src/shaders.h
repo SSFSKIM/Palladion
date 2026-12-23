@@ -1,0 +1,41 @@
+// The shaders a scene uses (package.fbs Shader), as the writer of its frames reads them: made once, when it is opened.
+#pragma once
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <vector>
+
+#include "palladion/scene/description.h"
+#include "program.h"
+
+namespace palladion::scene::detail {
+
+struct ShaderPrep {
+  std::uint32_t node = 0;
+  /// The call but for what the scene animates: its values, its reach, and what its textures' shaders make.
+  ShaderCall fixed;
+  /// The numbers of its fields in order: `size` of them from the ShaderElement of `node`.
+  struct Value {
+    std::uint32_t node = 0;
+    S::ShaderFieldType type = S::ShaderFieldType::Float;
+    std::uint8_t size = 1;
+    bool held = false;  // to [low, high]
+    double low = 0, high = 0;
+  };
+  std::vector<Value> values;
+  std::vector<std::int32_t> made;  // per texture, the place in ShaderPlan::shaders of what makes it, or -1
+};
+
+struct ShaderPlan {
+  std::vector<ShaderPrep> shaders;     // each after those whose textures it reads
+  std::vector<std::uint32_t> effects;  // the scene's, by their places there
+};
+
+/// Nothing, with the diagnostics, where the build has not compiled one of them.
+std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagnostics);
+
+/// What the frame whose first instant is `scene` does to its whole picture. False in `finite` where a value or a reach is
+/// no finite number: a frame with one has no picture.
+std::vector<std::shared_ptr<const ShaderCall>> effects_at(const ShaderPlan& plan, const Scene& scene, bool& finite);
+
+}  // namespace palladion::scene::detail
