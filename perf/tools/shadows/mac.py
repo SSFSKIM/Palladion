@@ -4,12 +4,12 @@ from study import *
 from keyviews import KeySky
 
 
-def wall(S, f, tries=7):
+def wall(S, f, tries=5):
     def once(n):
         S.d.wait_for_idle(); e = S.d.create_command_encoder(); keep = []
         for _ in range(n): f(e); keep.append(getattr(S, 'framekeep', None))
         c = e.finish(); t = time.perf_counter(); S.d.submit_command_buffer(c); S.d.wait_for_idle(); return (time.perf_counter() - t) * 1e3
-    once(1); once(1); n = int(min(max(120 / max(once(2) / 2, .5), 2), 40)); a = [once(n) for _ in range(tries)]; b = [once(n // 2) for _ in range(tries)]; d = n - n // 2  # what the longer one has more: a buffer's start and end drop out. Recording is done before the clock starts
+    once(1); once(1); n = int(min(max(60 / max(once(2) / 2, .5), 2), 40)); a = [once(n) for _ in range(tries)]; b = [once(n // 2) for _ in range(tries)]; d = n - n // 2  # what the longer one has more: a buffer's start and end drop out. Recording is done before the clock starts
     return (min(a) - min(b)) / d, (float(np.median(a)) - float(np.median(b))) / d
 
 
