@@ -26,6 +26,12 @@ target_compile_definitions(pld-source-2d PRIVATE $<$<TARGET_EXISTS:pld_loop_enco
 add_executable(pld-source-runs tests/runs.cpp)
 target_link_libraries(pld-source-runs PRIVATE pld_package_source pld_exprnodes pld_loop_engine pld_loop_outputs pld_loop_fused_outputs
   pld_loop_sinks pld_overlay2d pld_view3d)
+# The closed-form fixtures through the loop (ci/jobs.d/c4.toml). It links nothing of the old renderer: from cpp/render/frame
+# come K6's fixtures and the build's table of view transforms.
+add_executable(pld-loop-closedform tests/closedform.cpp)
+target_link_libraries(pld-loop-closedform PRIVATE pld_package_source pld_exprnodes pld_coverage2d_node pld_loop_engine pld_loop_sinks
+  pld_closedform_s3 pld_closedform_k6 pld_closedform_c9 pld_closedform_c4 pld_reference_ocio pld_frame_shaders)
+target_include_directories(pld-loop-closedform PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/frame/src")
 add_executable(pld-source-warm tests/warm.cpp)
 target_link_libraries(pld-source-warm PRIVATE pld_package_source)
 # A bundle identifier of its own gives it a folder of its own in Apple's shader cache, which can be emptied without
@@ -57,7 +63,7 @@ add_executable(pld-source-legacy tests/legacy.cpp tests/driver_memory.cpp)
 target_link_libraries(pld-source-legacy PRIVATE pld_render_delegate pld_media ${CMAKE_DL_LIBS})
 # driver_memory.cpp stands in front of two loader entry points, also for a shared library's calls.
 set_target_properties(pld-first-3d pld-source-2d pld-source-legacy PROPERTIES ENABLE_EXPORTS ON)
-foreach(target pld-first-3d pld-source-2d pld-source-runs pld-source-spare pld-source-warm pld-source-legacy)
+foreach(target pld-first-3d pld-source-2d pld-source-runs pld-source-spare pld-source-warm pld-source-legacy pld-loop-closedform)
   target_compile_options(${target} PRIVATE -Wall -Wextra "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
   set_target_properties(${target} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 endforeach()
