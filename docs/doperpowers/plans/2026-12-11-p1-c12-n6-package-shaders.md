@@ -20,7 +20,7 @@ Two things decide whether that is true for an author. **The rules they must know
 - [x] (2026-12-23) M2, the engine's side, on the same branch: the compiler's process, the scan, the run and the build stage.
 - [x] (2026-12-23) M2, the author's side: the Python names (below). Reviewed in two halves; all eighteen findings but one taken (the report when a check runs out of steps is left out: an author can do nothing with it). Its example is `python/palladion/shader/tests/look`, which moves to `examples/` and into `docs/authoring.md` with M3, since nothing draws an effect before that.
 - [x] (2026-12-23) No shader that may not end is built (rule 1), the most a pixel can take is counted, and the textures of a shader with many values are pushed. Reviewed; the findings were in the bound of an `A or B`, in arrays read past their end or unset, and in floats that are none or infinite, and are closed.
-- [x] (2026-12-23) M3 on `c12/n6-draw`: drawn by the frame loop on an L4, on lavapipe and on an M2 Pro. Each picture equals what the checker reads in the same code, within one step of a half (2/256 where a texture is filtered), and is the same drawn whole and in parts. C5's textures and samplers pass on all three. Example `examples/print`, and "A look of your own" in `docs/authoring.md`.
+- [x] (2026-12-23) M3 on `c12/n6-draw`: drawn by the frame loop on an L4, on lavapipe and on an M2 Pro. Each picture equals what the checker reads in the same code, within one step of a half (2/256 where a texture is filtered), and is the same drawn whole and in parts. C5's textures and samplers pass on all three. Example `examples/print`, and "A look of your own" in `docs/authoring.md`. Reviewed: a film whose shots share a shader but not a frame height drew the second shot with the first one's code; that, a remembered plan that held its whole scene, and the resident store's count for sets of meshes and textures are closed, the first and the last with tests.
 - [ ] Left of M3: whether a neighbour's frames stall while a package's pipelines are made (below), and values read from memory timed against pushed ones. Both need a quiet L4.
 - [ ] M4 to M6.
 
@@ -215,6 +215,7 @@ Told to `C12`'s writer on 2026-12-23, with M3:
 
 ## Open
 
+- **A texture's staging refused three times ends the job** (`cpp/render/loop/src/residents.cpp`, load), though the device might have room later. Before textures no device we draw on came there. It takes memory pressure from another job at the very moment, and the job says why, so it is left.
 - A paint's place in its shape's undeformed space, beside the place on the shape: cinematic-2d asks for it for every paint. Additive to `PaintPoint`, once a deformed shape keeps it.
 - One store of kept pictures for a paint's picture, a layer that only moves and a layer filter's input: with render-research and light-transport when they come to it.
 - How a texture is named, stored and reached: C5-3d-content's proposal. `Tex2D` and `Sampler` stay the author's words.
