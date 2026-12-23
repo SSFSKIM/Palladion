@@ -773,6 +773,13 @@ class ShowIncreasingSubsets(_Prepared):
                 for f, s in self._ready() for m in s.family_members_with_points() for node in m._paint_nodes()
                 for prop in ("fill_opacity", "stroke_opacity") if prop != "fill_opacity" or fills(m, self._made_seq)]
 
+    def _check(self, compiler) -> None:
+        from palladion.mobject.animate import fills, refuse_filled_since
+
+        super()._check(compiler)
+        refuse_filled_since(compiler, self, [m for _, s in self._ready() for m in s.family_members_with_points()
+                                             if not fills(m, self._made_seq)], type(self).__name__)
+
 
 def _shown(opacity, cur):
     return (opacity,)

@@ -175,6 +175,62 @@ def test_a_line_written_before_the_one_that_fills_it_is_refused():
         s.to_wire()
 
 
+@pytest.mark.parametrize("show", [P.ShowIncreasingSubsets, P.Blink])
+def test_an_animation_written_before_the_line_that_fills_what_it_shows_is_refused(show):
+    s = P.Scene(fps=10)
+    g = P.VGroup(ring())
+    s.add(g)
+    shown, fill = show(g), g.animate.set_fill(opacity=1)
+    s.timeline = P.Sequential(fill, shown)
+    with pytest.raises(NotImplementedError, match=f"{show.__name__} of .*written while it had no fill"):
+        s.to_wire()
+
+
+def test_an_updater_goes_by_the_lines_before_it(tmp_path, pld_ir):  # noqa: F811
+    from palladion.animation import bake
+    from palladion.animation.updaters import UpdaterRefused
+
+    def dim(m, dt):
+        m.set_opacity(.2)
+
+    def written(m, fn=dim):
+        got = bake.Builder(bake._Working(None)).call(m, [(fn, .1)], 0)
+        return {name: tuple(v) for (_, name), (_, v, *_) in got.items() if name == "fill_opacity"}
+
+    early, late = ring(), ring()
+    early.add_updater(dim)
+    for m in (early, late):
+        m.animate.set_fill(opacity=.5)
+    P.AddUpdater(late, dim)
+    assert written(late) == {"fill_opacity": (.2,)}
+    with pytest.raises(UpdaterRefused, match="no fill where the updater was attached, and a later line of the script fills it"):
+        written(early)
+    assert written(ring(), lambda m, dt: m.set_fill(opacity=.5).set_opacity(0).set_opacity(.4)) == {"fill_opacity": (.4,)}
+
+    s = P.Scene(fps=10)
+    r, v = ring(), P.ValueTracker(1)
+    s.add(r, v)
+    s.play(r.animate.set_fill(opacity=.9))
+    s.play(P.AddUpdater(r, lambda m: m.set_opacity(v.get_value())))
+    s.play(v.animate.set_value(.4))
+    assert frames(s, tmp_path, pld_ir)[-1] == Counter({(.4, .4): 1})
+
+
+def test_a_fill_an_updater_wrote_is_not_left_behind():
+    s = P.Scene(fps=10)
+    r, v = ring(), P.ValueTracker(1)
+
+    def fill(m):
+        m.set_fill(opacity=v.get_value())
+
+    s.add(r.add_updater(fill), v)
+    s.play(v.animate.set_value(.6))
+    s.play(P.RemoveUpdater(r, fill))
+    s.play(r.animate.set_opacity(.3))
+    with pytest.raises(NotImplementedError, match="made without a fill, meets one that an updater has written"):
+        s.to_wire()
+
+
 def test_the_opacity_of_a_group_is_that_of_what_it_draws():
     label = P.VGroup(ring(), P.Line(), P.Dot())
     label.set_opacity(.3)

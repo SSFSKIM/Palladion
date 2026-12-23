@@ -216,7 +216,7 @@ class AnimationBuilder(Animation):
         it (`_own_paint_read_before`)."""
         self._collapsed_owners(compiler)
         self._own_paint_read_before(compiler)
-        self._filled_since(compiler)
+        refuse_filled_since(compiler, self, self._left_unfilled(), "`.animate.set_opacity`", chain=True)
         for node in dict.fromkeys(self._ends_nodes):
             for w in compiler.writers(node, "geometry"):
                 if w is not self and not compiler.before(self, w):
@@ -226,21 +226,10 @@ class AnimationBuilder(Animation):
                         f"its own points, and {type(w).__name__}{where} writes its geometry before it or beside it: "
                         "the ends it read are not where the line is. Write the ends' change before the geometry's")
 
-    def _filled_since(self, compiler) -> None:
-        """Refuses `set_opacity` of a shape that had no fill where the chain was written and has one
-        when it plays: its fill would keep the opacity it has."""
-        from palladion.morph.results import Result
-
-        for v in self._views.views.values():
-            if not v.__dict__.get("_unfilled") or "fill_opacity" in v._paint or not v._paints():
-                continue
-            base = {"base": v._real.paint("fill_opacity")} if isinstance(v._real, Result) else {}
-            held = compiler.held(v._real.node, "fill_opacity", at=self, **base)
-            if held is not None and held[0] > 0:
-                raise NotImplementedError(
-                    f"`.animate.set_opacity` of {v._real!r} was written while it had no fill, and it has one, of opacity "
-                    f"{held[0]:g}, when this plays. Write the line after the one that fills it, or say both here: "
-                    "`.animate.set_stroke(opacity=...).set_fill(opacity=...)`")
+    def _left_unfilled(self) -> list:
+        """The handles whose fill a `set_opacity` of the chain left alone."""
+        return [v._real for v in self._views.views.values()
+                if v.__dict__.get("_unfilled") and "stroke_opacity" in v._paint and "fill_opacity" not in v._paint]
 
     def _collapsed_owners(self, compiler) -> None:
         """Refuses an edit of a member whose owners' map is singular when it starts: a node
@@ -840,6 +829,10 @@ class _Views:
         if v is None:
             v = self._make(handle)
         return v
+
+    def fills(self, real) -> bool:
+        """Whether `real` has a fill for what these views record (`_View._fills`)."""
+        return fills(real, getattr(self.builder, "_made_seq", None))
 
     def viewed(self, arg):
         """An argument as a method of a view takes it: a handle (or a list of them) as its view."""
@@ -1540,7 +1533,7 @@ class _View:
         """Whether it has a fill where the chain stands: as the chain last said, else as the lines
         before it leave it."""
         if "_unfilled" not in self.__dict__:
-            self.__dict__["_unfilled"] = not fills(self._real, self._line())
+            self.__dict__["_unfilled"] = not self._vs.fills(self._real)
         return not self.__dict__["_unfilled"]
 
     def _say_fill(self, filled: bool) -> None:
@@ -1818,7 +1811,28 @@ def fills(real, line: int | None = None) -> bool:
     was made. Asked again at the build it answers the same, whatever the script says later."""
     said = real.__dict__.get("_fill_said", {})
     before = [at for at in said if line is None or at < line]
-    return said[max(before)] if before else real._fills()
+    return said[max(before)] if before else real._made_filled()
+
+
+def refuse_filled_since(compiler, item, handles, what: str, *, chain: bool = False) -> None:
+    """Refuses `item`, which gives `handles` an opacity and was written while they had no fill, where one of
+    them has a fill when it plays: that fill would keep the opacity it has."""
+    from palladion.morph.results import Result
+
+    both = "`.animate.set_stroke(opacity=...).set_fill(opacity=...)`"
+    for h in handles:
+        if not h._paints():
+            continue
+        base = {"base": h.paint("fill_opacity")} if isinstance(h, Result) else {}
+        held = compiler.held(h.node, "fill_opacity", at=item, **base)
+        if held is None and any(c.kind == "step" for c in h.node.clips("fill_opacity")):
+            raise NotImplementedError(
+                f"{what} of {h!r}, which was made without a fill, meets one that an updater has written, and leaves it "
+                f"as it is. Say both: {both}")
+        if held is not None and held[0] > 0:
+            raise NotImplementedError(
+                f"{what} of {h!r} was written while it had no fill, and it has one, of opacity {held[0]:g}, when this "
+                f"plays. Write the line after the one that fills it{f', or say both here: {both}' if chain else ''}")
 
 
 def _keeps_own_paint(real) -> bool:

@@ -43,6 +43,7 @@ from palladion.theme.colors import color as _color
 from . import manim_math as mm
 from . import plain_reads
 from . import stepping as _stepping
+from .frame import authored
 from .stepping import CALL
 from .values import fold, is_expr, pack
 
@@ -237,9 +238,13 @@ class StyleMixin:
 
     def _fills(self) -> bool:
         """Whether `set_opacity` writes its fill too."""
-        if not self._unfilled:
-            return True
-        return not _is_zero(self._get_paint("fill_opacity"))  # its node was given one
+        if _stepping_now():
+            return "fill_opacity" in CALL.get().view(self)._paint or CALL.get().fills(self)
+        return self._made_filled()
+
+    def _made_filled(self) -> bool:
+        """Whether it has a fill before the timeline: no mark, or a node that was given one."""
+        return not self._unfilled or not _is_zero(authored(self.node, "fill_opacity")[0])
 
     def _say_fill(self, filled: bool) -> None:
         if self._unfilled == filled and not _stepping_now():
