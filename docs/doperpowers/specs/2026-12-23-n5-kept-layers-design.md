@@ -1,6 +1,6 @@
 # Kept layers: draw a layer once, read it while it moves
 
-> **Parent:** the 2D function, `2026-12-22-c12-n5-2d-function-design.md` (`C12`, `N5`). Status: **proposed**. The reading is measured on a GPU; the making, the plan's rule and the owner's look at the clip are open.
+> **Parent:** the 2D function, `2026-12-22-c12-n5-2d-function-design.md` (`C12`, `N5`). Status: **being built** (the advisor's go, 2026-12-23; the owner gets the clips and can overrule). The reading and the making are measured on a GPU; the draw in a frame and the plan's rule are open.
 
 ## What it is for
 
@@ -20,7 +20,7 @@ It also fits `C4`'s camera, where a layer is a picture of its own whose place al
 | drawn, `light-transport`'s leaner kernels | 2.64 ms | not measured |
 | read from kept layers, pan | **0.52 ms** | **1.39 ms** |
 | read, zoom, at the ladder's costliest | 0.56 ms | 1.45 ms |
-| making all 14, each layer drawn alone at twice the size with today's passes | 14.1 ms | not measured |
+| making all 14 on the GPU, whole layers, also what lies outside the frame | 18.5 ms | 55 ms |
 
 The host's work for the drawing, 170 to 250 ms for this frame where nothing of it is kept, falls away for a kept layer too.
 
@@ -37,22 +37,44 @@ Contrast between neighbouring pixels stays within 2.6% of the exact frames' thro
 
 **Memory** for all 14 layers in view: 148 MB at 16 bits a channel, 77 MB at 8 bits between the least and the most in each tile; at 4K 348 and 187 MB. The 8 bits cost nothing in time and 0.027 of 255 in the mean.
 
+**Turned layers** (six layers turning 20 degrees each way once a second, 1080p, 30 frames). The pixel takes every cell by the straight filter's weight along both of its own axes, over their sum, so at no turn it is the straight filter.
+
+| | mean | off by more than 4 | by more than 12 | changing from frame to frame |
+|---|---|---|---|---|
+| **2 cells, a slope in each, 3 cells of border** | **0.062** | **0.36%** | **0.016%** | **0.11** |
+| the same with 5 cells of border | the same to four digits | | | |
+| 2.83 cells, 3 of border (or 4, or 5) | 0.037 | 0.14% | 0.003% | 0.065 |
+| 2 cells, four reads straight between cells | 0.091 | 0.76% | 0.10% | 0.16 |
+
+So a turn is read as well as a pan, and the border stays at 3 cells. The contrast between neighbours keeps 0.98 of the exact frames' (0.93 with the four reads, which is why they aren't taken).
+
+**Making on the GPU** (`engine.layer2d`, `pld-n5-layer-make`): every cell of the 14 layers is at most 0.56 of 255 from the CPU's, 0.002 to 0.017 in the mean. Packing takes 1.5 of the 18.5 ms at 1080p. The host lays a layer out in 1 to 5 ms; those with blurred pictures take 40 to 840 ms, because the CPU still draws their cells.
+
+| 14 layers | parts | tiles | full | held | room asked for | remade once for room |
+|---|---|---|---|---|---|---|
+| 1080p | 41 | 200,000 | 32% | 134 MB | 227 MB | 9 parts |
+| 4K | 63 | 778,000 | 31% | 475 MB | 844 MB | 12 parts |
+
+This is all of each layer; a frame of the pan sees about half.
+
 ## The design
 
 **1. A kept picture is a product of the render graph** (binding). It is the output of a node whose kind is shared between frames, so the frame loop's store of products already gives what is needed: one maker, readers in later frames that wait for it, eviction, and failure that reaches its readers. Its hash is of the layer's content, the size of its cells, the part of the layer and the format's version. Nothing of the frame, the camera or the job is in it. Whether the store holds it decides only whether the work is skipped.
 
-The same holds for the blurred pictures and images that `light-transport` now uploads for each frame: a second kind of node, whose one implementation uploads and whose other draws. So there is one store with two ways to fill it, and it is the one we have.
+The blurred pictures that the CPU draws are not products: hundreds of small ones a frame, with exact sizes, lie in the resident store (N3's and N4's leads, 2026-12-23).
 
-**2. The grid is the layer's own** (binding). Cells a unit are taken from a ladder of steps of √2: the first at which a pixel is at least 2 cells wide in this frame. The grid starts at the layer's origin. A layer is cut into parts of 4096 x 4096 cells, each drawn alone, so that its bytes don't depend on which parts the frame sees.
+One node makes one part: the front passes of the 2D function draw into scratch of the node's own, and one pass more packs it. So the overlay's node knows nothing of it.
 
-**3. Tiles of 16 x 16 cells, by kind** (provisional). A word a tile: empty; one value; smooth, held at 9 points; or full, 8 bits a channel between the tile's least and most, with 3 more cells on each side. What a tile is said to be holds for those 3 cells too. So a pixel reads the one tile its middle lies in, and an empty, plain or opaque tile is settled by its word.
+**2. The grid is the layer's own** (binding). Cells a unit are taken from a ladder of steps of √2 that starts at 2 cells a pixel for a layer at rest: the first at which a pixel is at least 2 cells wide in this frame. The grid starts at the layer's origin. A layer is cut into parts of 4048 x 4048 cells (253 tiles, so that with one more on each side they are what the passes take at once), each drawn alone, so that its bytes don't depend on which parts the frame sees.
 
-**4. The read.** The mean over the pixel, with a slope in every cell that keeps its mean: 5 x 5 cells in a pan, up to 6 x 6 in a zoom. In a smooth tile, the value at the pixel's middle. A turned layer needs a filter that isn't along the axes: open.
+**3. Tiles of 16 x 16 cells, by kind** (provisional). A word a tile: empty; one value; smooth, held at 9 points with a parabola through them along each axis; or full, 8 bits a channel between the tile's least and most, with 3 more cells on each side. What a tile is said to be holds for those 3 cells too. So a pixel reads the one tile its middle lies in, and an empty, plain or opaque tile is settled by its word.
+
+**4. The read.** The mean over the pixel, with a slope in every cell that keeps its mean: 5 x 5 cells in a pan, up to 6 x 6 in a zoom. In a smooth tile, the value at the pixel's middle. A turned layer: every cell by the same weight along both of the pixel's own axes, over their sum (measured above).
 
 **5. In the frame a kept layer is one draw in paint order**, painted by its picture. A tile whose draws are all kept layers is read front to back and stops at the first opaque one, by the kernel that was timed; in any other tile it is one more paint. `C4`'s blend of layers as light takes the same read and mixes otherwise.
 
 **6. When a layer is kept follows from the package and the frame, never from the job** (binding). It is kept if all of this holds:
-- its content is the same for at least 8 frames in a row around this one (provisional: the making above is paid back after about 7 reads, and less once it is leaner). So a drawing on twos is drawn, one held for half a second is kept;
+- its content is the same for at least 12 frames in a row around this one (provisional: the making above is paid back after 8 reads at 1080p and 10 at 4K, and less once it is leaner). So a drawing on twos is drawn, one held for half a second is kept;
 - it moves by sliding and scaling (and turning, once it is read well);
 - nothing in it is fixed to the screen, and no line keeps its width while the zoom changes;
 - its draws lie more than two deep on average: one or two plain draws are cheaper painted.
@@ -61,17 +83,18 @@ A frame drawn alone, in a shard or in a preview takes the same path to the same 
 
 **7. Edges between layers.** Shapes that share an edge inside one layer are as exact as today. A layer over 3D stays drawn in the first version. Two layers that share an edge are a case for the clip.
 
-**8. Motion blur** is one more read for each step of the shutter, about 0.5 ms at 1080p, where drawing costs the whole frame again.
+**8. Motion blur** is one more read for each step of the shutter, about 0.5 ms at 1080p, where drawing costs the whole frame again. A pan or a zoom is a straight move within the shutter, so one filter stretched along it may do for all of them (the advisor's): to try once the plain read is in.
+
+**9. In the scene a kept layer is a picture without a blur** (proposed). `scene::SoftPicture` already names a content in its own space, whatever its place, and a draw painted by one (`GeometryRef::Kind::Whole`) already lies in paint order with an opacity and a blend. With `sigma` 0 it is a layer; the same content with a `sigma` is that layer out of focus. So `C4`'s layers, and a camera over a still drawing, need no new kind of draw.
 
 ## Open, and what settles it
 
 | | |
 |---|---|
-| Does a kept layer look right in motion? | the owner, on the clip |
-| A product's size is known only once it has been made | with `palladion-e4`: a first estimate and the loop's retry, or a pool |
+| Does a kept layer look right in motion? | the advisor saw no difference in enlarged frames; the owner can overrule on the clips |
+| The host's count of the tiles that need room is 1.7 times what they take (1.0 to 4.0 by layer) | what makes it large: edges under opaque draws, and blurs that turn out smooth. The pack's own count comes back with the frame, so a layer that is made again after an eviction can ask for just that |
 | Who says for how many frames a content holds | the evaluator knows when a value next changes; to agree with `C4` and `incremental-animation` |
 | 9 cells of a spline at 1.5 cells a pixel, on a picture sharpened once (`cinematic-2d`'s test) | the same table; it would nearly halve memory and reads |
-| Reading turned layers | the table, with a turning camera |
 | Many layers made in one run of the passes | worth doing if first frames prove slow: the whole frame at that size takes 7 ms in one run, 14 in fourteen |
 
 ## Order of building
