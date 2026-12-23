@@ -37,7 +37,10 @@ float layer_cells(double rest, double zoom);
 
 // `box`: content_box of the content. Nullopt: the part shows nothing.
 std::optional<LayerPlace> layer_place(const std::array<double, 4>& box, std::array<float, 2> cells, int x, int y);
-std::vector<std::array<int32_t, 2>> layer_parts(const std::array<double, 4>& box, std::array<float, 2> cells);  // that show something
+// Those that show something, of all or of [x0, x1] x [y0, y1].
+using PartRange = std::array<int64_t, 4>;
+std::vector<std::array<int32_t, 2>> layer_parts(const std::array<double, 4>& box, std::array<float, 2> cells,
+                                                const PartRange& in = {INT32_MIN, INT32_MIN, INT32_MAX, INT32_MAX});
 CellsJob layer_job(std::shared_ptr<const scene::PictureContent> content, std::array<float, 2> cells, const LayerPlace& place);
 
 Cells drawn_cells(const CellsJob& job, const CpuResources&, SoftStore&);

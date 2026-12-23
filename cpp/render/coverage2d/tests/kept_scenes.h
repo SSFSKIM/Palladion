@@ -82,6 +82,19 @@ class KeptScenes {
     KeptScenes wide(77);
     const auto c = wide.content(2100, 9, true, false);
     out.push_back({"kept, four parts", frame({layer(c, even(1, 0, false, 10.3, -7.8), 1, 1), layer(c, even(1, .02, true, 30, 5), 1, 2, .5f)}, 320, 200), 320, 200});
+    // One that the front passes can't take, with too many draws in one place, so that the CPU makes it; on one that they can.
+    KeptScenes deep(79);
+    std::vector<scene::Draw2> heap;
+    for (int i = 0; i < 600; ++i) {
+      scene::Draw2 d;
+      const float x = float(deep.signed_(9)), y = float(deep.signed_(9));
+      d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 4}, {{x - 9, y - 7}, {x + 9, y - 6}, {x, y + 8}}));
+      d.transform = {1, 0, 0, 1, 0, 0};
+      d.color = {float(deep.unit()), float(deep.unit()), float(deep.unit()), .02f}, d.opacity = 1;
+      heap.push_back(d);
+    }
+    out.push_back({"kept, by the CPU", frame({layer(deep.content(60, 2, true, false), even(1, 0, false, 3.4, 1), 1, 1),
+                                             layer(scene::make_picture_content(std::move(heap), {}), even(1, .1, false, 5.2, -3.3), 1, 2)}, 96, 64), 96, 64});
     // A hundred of them on one another, half of what they show of nothing.
     KeptScenes many(78);
     std::vector<scene::Draw2> all;

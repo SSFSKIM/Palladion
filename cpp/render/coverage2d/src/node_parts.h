@@ -70,5 +70,6 @@ graph::Implementation front_member(const Options&, bool folds);
 std::vector<graph::Count> front_counts(const bin::Upload&);
 // The same of engine.layer2d.
 graph::Implementation layer_member(const Options&, bool folds);
+graph::Implementation packed_layer_member();
 
 }  // namespace palladion::render::coverage2d::parts

@@ -108,26 +108,35 @@ const LayerInput* LayerData::build(const LayerName& name, const CpuResources& re
   std::call_once(s->once, [&] {
     auto facts = std::make_shared<LayerFacts>();
     bin::Upload& upload = s->input.upload;
+    const auto known = store_->facts(name);
     try {
       const auto box = store_->cells()->box(*s->content, resources);
       const auto place = box ? layer_place(*box, name.cells, name.x, name.y) : std::nullopt;
       if (!place) throw std::invalid_argument("coverage2d: a part of a layer that shows nothing");
-      const CellsJob job = layer_job(s->content, name.cells, *place);
-      upload = bin::build(*cells_frame(job, resources), 0, int(job.width), int(job.height), resources, tier0::kFlattenTolerance,
-                          paths_.get(), true, soft_.get());
-      if (!upload) throw std::invalid_argument("coverage2d: a layer that the front passes cannot take: " + upload.refusal);
-      if (upload.paints.places.size() > parts::kMostPlaces) throw std::invalid_argument("coverage2d: too many pictures in a layer");
-      facts->place = *place, facts->folds = upload.folds, facts->counts = parts::front_counts(upload);
-      const auto& b = upload.bounds;
-      const uint64_t tiles = place->tiles(), edges = std::min<uint64_t>(tiles, b.edge_tiles + b.edge_tiles / 4 + 16);
-      facts->words = uint32_t(edges * LAYER_FULL_WORDS + (tiles - edges) * LAYER_EIGHTH_WORDS);
+      facts->place = *place;
+      if (!known || !known->packed) {
+        const CellsJob job = layer_job(s->content, name.cells, *place);
+        upload = bin::build(*cells_frame(job, resources), 0, int(job.width), int(job.height), resources, tier0::kFlattenTolerance,
+                            paths_.get(), true, soft_.get());
+      }
+      facts->packed = (known && known->packed) || !upload || upload.paints.places.size() > parts::kMostPlaces;
+      if (facts->packed) {
+        upload = {};
+        s->input.words = store_->cells()->words(name, s->content, resources);
+        facts->words = uint32_t(s->input.words->size() - place->first());
+      } else {
+        facts->folds = upload.folds, facts->counts = parts::front_counts(upload);
+        const auto& b = upload.bounds;
+        const uint64_t tiles = place->tiles(), edges = std::min<uint64_t>(tiles, b.edge_tiles + b.edge_tiles / 4 + 16);
+        facts->words = uint32_t(edges * LAYER_FULL_WORDS + (tiles - edges) * LAYER_EIGHTH_WORDS);
+      }
     } catch (const std::exception& e) {
       upload = {};
       *facts = {};
       facts->error = *e.what() ? e.what() : "coverage2d: a layer could not be laid out";
     }
     s->input.facts = facts;
-    store_->keep(name, std::move(facts));
+    if (facts->error.empty()) store_->keep(name, std::move(facts));  // what went wrong here may not again
     std::lock_guard lock(mutex_);
     s->ready = true;
   });
@@ -169,6 +178,7 @@ void register_layer2d(graph::Registry& r, const Options& options) {
   require(r.add_kind(std::move(k), &error));
   ensure_layer_form(r);
   for (const bool folds : {false, true}) require(r.add_implementation(parts::layer_member(options, folds), &error));
+  require(r.add_implementation(parts::packed_layer_member(), &error));
 }
 
 }  // namespace palladion::render::coverage2d
