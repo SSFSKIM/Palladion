@@ -137,8 +137,8 @@ struct World {
     std::vector<uint64_t> bytes;
     for (const LayerName& n : names) {
       const LayerInput* in = data->build(n, resources);
-      must(in && in->error.empty(), in ? in->error : "no such layer");
-      bytes.push_back(4ull * (in->place.first() + std::max<uint64_t>(in->words, demand)));
+      must(in && in->facts->error.empty(), in ? in->facts->error : "no such layer");
+      bytes.push_back(4ull * (in->facts->place.first() + std::max<uint64_t>(in->facts->words, demand)));
       const auto made = b.add(kLayerKind, n.params());
       list.push_back(graph::Input::of(b.add(kCapture, {graph::Value::u32(uint32_t(bytes.back()))}, {{graph::Input::of(made)}})));
     }
@@ -285,7 +285,7 @@ int main(int argc, char** argv) try {
       const auto data = LayerData::make({content});
       const LayerInput* in = data->build(name, resources);
       host += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
-      if (!in->error.empty()) throw std::runtime_error(l.name + ": " + in->error);
+      if (!in->facts->error.empty()) throw std::runtime_error(l.name + ": " + in->facts->error);
       double least = 1e30;
       uint64_t demand = 0;
       for (int lap = 0; lap < std::max(1, laps); ++lap) {
@@ -298,11 +298,11 @@ int main(int argc, char** argv) try {
         }
         least = std::min(least, double(r.all) * 1e-6);
         if (lap) continue;
-        const auto expected = draw_cells(layer_job(content, cells, in->place), resources, store);
-        compare(r.words.at(0), in->place, expected, off, kinds, used, opaque);
+        const auto expected = draw_cells(layer_job(content, cells, in->facts->place), resources, store);
+        compare(r.words.at(0), in->facts->place, expected, off, kinds, used, opaque);
         for (const auto& [pass, ns] : world.run({name}, data, resources, true, demand).ns) passes[pass] += double(ns) * 1e-6;
       }
-      ms += least, tiles += in->place.tiles(), given += std::max<uint64_t>(in->words, demand);
+      ms += least, tiles += in->facts->place.tiles(), given += std::max<uint64_t>(in->facts->words, demand);
     }
     std::printf("%-14s %5zu %7llu %6llu %6llu %7llu %6llu %6llu %5.1f %5.2f %5d | %7.4f %6.3f | %6.2f %6.1f\n", l.name.c_str(), names.size(), (unsigned long long)tiles,
                 (unsigned long long)kinds[0], (unsigned long long)kinds[1], (unsigned long long)kinds[2], (unsigned long long)kinds[3], (unsigned long long)opaque,

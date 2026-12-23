@@ -253,41 +253,47 @@ void front_sizes(const Upload& u, Sizes& s) {
   s.counts = counts(u);
 }
 
-// A layer's part.
-const LayerInput* layer_input(const regions::FrameContext& ctx, std::span<const Node* const> nodes) {
+const LayerData& layers(const regions::FrameContext& ctx) {
   if (!ctx.producers.layers) throw std::invalid_argument("the frame context holds no layers (coverage2d::LayerData::make)");
-  return ctx.producers.layers->build(LayerName::of(nodes.front()->params), ctx.resources);
+  return *ctx.producers.layers;
+}
+// Of a layer's part, asked in every frame that reads it.
+std::shared_ptr<const LayerFacts> layer_facts(const void* frame, std::span<const Node* const> nodes) {
+  const auto& ctx = regions::FrameContext::from(frame);
+  return layers(ctx).facts(LayerName::of(nodes.front()->params), ctx.resources);
 }
 bool fits_layer(const FitContext& c, bool folds) {
   try {
-    const LayerInput* in = layer_input(regions::FrameContext::from(c.frame), c.nodes);
+    const auto in = layer_facts(c.frame, c.nodes);
     if (!in) return c.within("a layer the frame does not have", 1, 0);
     if (!in->error.empty()) return c.within(in->error, 1, 0);
-    if (in->upload.folds != folds) return c.within(folds ? "a layer of solid draws without groups" : "a layer with groups or paints", 1, 0);
-    return c.within(counts(in->upload));
+    if (in->folds != folds) return c.within(folds ? "a layer of solid draws without groups" : "a layer with groups or paints", 1, 0);
+    return c.within(in->counts);
   } catch (const std::exception&) {
     return c.within("invalid frame data", 1, 0);
   }
 }
 // The words its product has room for: as counted on the host, or as a pass found, which the largest of another node's may
 // be too, so no more than all tiles full.
-uint64_t layer_words(const SizeContext& c, const LayerInput& in) {
+uint64_t layer_words(const SizeContext& c, const LayerFacts& in) {
   const uint64_t all = uint64_t(in.place.tiles()) * LAYER_FULL_WORDS;
   return std::min(all, std::max<uint64_t>(in.words, c.demand(0).value_or(0)));
 }
 std::vector<std::vector<uint64_t>> layer_outputs(const SizeContext& c) {
-  const LayerInput* in = layer_input(regions::FrameContext::from(c.frame), c.nodes);
+  const auto in = layer_facts(c.frame, c.nodes);
   return {{in && in->error.empty() ? 4 * (in->place.first() + layer_words(c, *in)) : 16}};
 }
 Sizes layer_sizes(const SizeContext& c) {
   Sizes s;
   try {
-    const LayerInput* in = layer_input(regions::FrameContext::from(c.frame), c.nodes);
+    const auto& ctx = regions::FrameContext::from(c.frame);
+    const LayerInput* in = layers(ctx).build(LayerName::of(c.nodes.front()->params), ctx.resources);
     if (!in) s.error = "the frame has no layer of the node's hash";
-    else s.error = in->error;
+    else s.error = in->facts->error;
     if (!s.error.empty()) return s;
+    const LayerPlace& place = in->facts->place;
     front_sizes(in->upload, s);
-    const U width = LAYER_TILE * in->place.drawn_across, height = LAYER_TILE * in->place.drawn_down;
+    const U width = LAYER_TILE * place.drawn_across, height = LAYER_TILE * place.drawn_down;
     s.slots.insert(s.slots.end(), {regions::overlay_pixel_bytes(width, height), regions::overlay_tile_bytes(width, height),
                                    4 * LAYER_REPORT_WORDS, 4 * LAYER_REPORT_WORDS, 4 * LAYER_REPORT_WORDS});
     const uint64_t limit = c.slot_bytes_limit ? c.slot_bytes_limit : UINT64_MAX;
@@ -303,15 +309,16 @@ Sizes layer_sizes(const SizeContext& c) {
 struct Drawing {
   const Upload& upload;
   U width, height;
-  const LayerInput* layer = nullptr;
+  const LayerPlace* layer = nullptr;
 };
 const Upload& upload(const void* frame, std::span<const Node* const> nodes);
 Drawing drawing(const void* frame, std::span<const Node* const> nodes, U width, U height) {
   if (nodes.front()->kind->id != kLayerKind) return {upload(frame, nodes), width, height};
   const auto& ctx = regions::FrameContext::from(frame);
   const LayerInput* in = ctx.producers.layers ? ctx.producers.layers->find(LayerName::of(nodes.front()->params)) : nullptr;
-  if (!in || !in->error.empty()) throw std::logic_error("coverage2d: a layer that was not sized");
-  return {in->upload, LAYER_TILE * in->place.drawn_across, LAYER_TILE * in->place.drawn_down, in};
+  if (!in || !in->facts->error.empty()) throw std::logic_error("coverage2d: a layer that was not sized");
+  const LayerPlace& at = in->facts->place;
+  return {in->upload, LAYER_TILE * at.drawn_across, LAYER_TILE * at.drawn_down, &at};
 }
 
 const Upload& upload(const void* frame, std::span<const Node* const> nodes) {
@@ -347,7 +354,7 @@ void cpu(const CpuContext& c) {
   const Drawing d = drawing(c.frame, c.nodes, 0, 0);
   const Upload& u = d.upload;
   if (d.layer) {
-    const uint64_t words = c.sizes.output_bytes.at(0).at(0) / 4 - d.layer->place.first();
+    const uint64_t words = c.sizes.output_bytes.at(0).at(0) / 4 - d.layer->first();
     const U start[LAYER_REPORT_WORDS] = {0, U(words)};
     std::memcpy(c.stream[layer_slot(ReportStart, u.folds)].data(), start, sizeof start);
   }
@@ -389,7 +396,7 @@ void composite(gpu::PassEncoder& e, const RecordContext& c, const Drawing& d, co
 void record_pack(RecordContext& c, const Drawing& d) {
   gpu::PassEncoder* e = c.open();
   if (!e) return;
-  const LayerPlace& at = d.layer->place;
+  const LayerPlace& at = *d.layer;
   const auto address = [&](U k) { return e->address(c.uses[k][0]); };
   const PackPush p{address(0), address(1), address(2), address(3), at.drawn_across, at.drawn_down, at.across, at.down, at.skip_x, at.skip_y, at.first()};
   e->bump({c.uses[3][0], 0, U(c.sizes.output_bytes.at(0).at(0) / 4 - at.first()), LAYER_FULL_WORDS});
@@ -550,6 +557,7 @@ Implementation front(Implementation i, const Options& o, bool folds, bool layer)
 }
 }  // namespace
 
+std::vector<Count> front_counts(const Upload& u) { return counts(u); }
 Implementation front_member(const Options& o, bool folds) { return front(member(folds ? kFrontGroups : kFront), o, folds, false); }
 Implementation layer_member(const Options& o, bool folds) {
   Implementation i;

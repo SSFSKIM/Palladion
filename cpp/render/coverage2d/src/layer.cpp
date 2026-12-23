@@ -1,8 +1,14 @@
 #include "palladion/render/coverage2d/layer.h"
 
 #include <algorithm>
+#include <array>
+#include <atomic>
+#include <bit>
 #include <cmath>
+#include <cstring>
+#include <map>
 #include <stdexcept>
+#include <utility>
 
 #include "node_parts.h"
 #include "palladion/render/tier0/strips.h"
@@ -66,6 +72,65 @@ CellsJob layer_job(std::shared_ptr<const scene::PictureContent> content, float c
           LAYER_TILE * p.drawn_across, LAYER_TILE * p.drawn_down, {true, false, 0}, {}, {}};
 }
 
+struct LayerStore::Impl {
+  using Name = std::array<uint32_t, 11>;
+  static Name of(const LayerName& n) {
+    Name out;
+    static_assert(sizeof n.content == 32);
+    std::memcpy(out.data(), &n.content, 32);
+    out[8] = std::bit_cast<uint32_t>(n.cells), out[9] = uint32_t(n.x), out[10] = uint32_t(n.y);
+    return out;
+  }
+  using Box = std::optional<std::array<double, 4>>;
+  struct Table {
+    std::map<Name, std::shared_ptr<const LayerFacts>> facts;
+    std::map<ir::Hash, Box> boxes;
+  };
+  template <class Of, class Key>
+  auto* find(Of Table::* of, const Key& key) {  // under the mutex
+    auto it = (now.*of).find(key);
+    if (it == (now.*of).end()) {
+      const auto old = (before.*of).find(key);
+      if (old == (before.*of).end()) return decltype(&it->second)(nullptr);
+      it = keep(of, key, old->second);
+    }
+    return &it->second;
+  }
+  template <class Of, class Key, class Value>
+  auto keep(Of Table::* of, const Key& key, Value value) {
+    if (now.facts.size() + now.boxes.size() >= most) before = std::exchange(now, {});
+    return (now.*of).insert_or_assign(key, std::move(value)).first;
+  }
+  std::mutex mutex;
+  size_t most;
+  Table now, before;
+  std::atomic<uint64_t> laid_out{0};
+};
+LayerStore::LayerStore(size_t most) : impl_(std::make_unique<Impl>()) { impl_->most = std::max<size_t>(most / 2, 1); }
+LayerStore::~LayerStore() = default;
+uint64_t LayerStore::laid_out() const { return impl_->laid_out; }
+
+std::optional<std::array<double, 4>> LayerStore::box(const scene::PictureContent& content, const CpuResources& resources) {
+  {
+    std::lock_guard lock(impl_->mutex);
+    if (const auto* have = impl_->find(&Impl::Table::boxes, content.hash)) return *have;
+  }
+  const auto made = content_box(content, resources);
+  std::lock_guard lock(impl_->mutex);
+  impl_->keep(&Impl::Table::boxes, content.hash, made);
+  return made;
+}
+std::shared_ptr<const LayerFacts> LayerStore::facts(const LayerName& name) const {
+  std::lock_guard lock(impl_->mutex);
+  const auto* have = impl_->find(&Impl::Table::facts, Impl::of(name));
+  return have ? *have : nullptr;
+}
+void LayerStore::keep(const LayerName& name, std::shared_ptr<const LayerFacts> facts) {
+  ++impl_->laid_out;
+  std::lock_guard lock(impl_->mutex);
+  impl_->keep(&Impl::Table::facts, Impl::of(name), std::move(facts));
+}
+
 struct LayerData::Slot {
   LayerName name;
   std::shared_ptr<const scene::PictureContent> content;
@@ -77,11 +142,19 @@ LayerData::LayerData() = default;
 LayerData::~LayerData() = default;
 
 std::shared_ptr<const LayerData> LayerData::make(std::vector<std::shared_ptr<const scene::PictureContent>> contents,
-                                                 std::shared_ptr<bin::PathStore> paths, std::shared_ptr<SoftStore> soft) {
+                                                 std::shared_ptr<LayerStore> store, std::shared_ptr<bin::PathStore> paths,
+                                                 std::shared_ptr<SoftStore> soft) {
   std::shared_ptr<LayerData> out(new LayerData);
   out->contents_ = std::move(contents), out->paths_ = std::move(paths);
+  out->store_ = store ? std::move(store) : std::make_shared<LayerStore>();
   out->soft_ = soft ? std::move(soft) : std::make_shared<SoftStore>();
   return out;
+}
+
+std::shared_ptr<const LayerFacts> LayerData::facts(const LayerName& name, const CpuResources& resources) const {
+  if (auto have = store_->facts(name)) return have;
+  const LayerInput* in = build(name, resources);
+  return in ? in->facts : nullptr;
 }
 
 const LayerInput* LayerData::build(const LayerName& name, const CpuResources& resources) const {
@@ -98,23 +171,27 @@ const LayerInput* LayerData::build(const LayerName& name, const CpuResources& re
     }
   }
   std::call_once(s->once, [&] {
-    LayerInput& in = s->input;
+    auto facts = std::make_shared<LayerFacts>();
+    bin::Upload& upload = s->input.upload;
     try {
-      const auto box = content_box(*s->content, resources);
+      const auto box = store_->box(*s->content, resources);
       const auto place = box ? layer_place(*box, name.cells, name.x, name.y) : std::nullopt;
       if (!place) throw std::invalid_argument("coverage2d: a part of a layer that shows nothing");
-      in.place = *place;
       const CellsJob job = layer_job(s->content, name.cells, *place);
-      in.upload = bin::build(*cells_frame(job, resources), 0, int(job.width), int(job.height), resources, tier0::kFlattenTolerance,
-                             paths_.get(), true, soft_.get());
-      if (!in.upload) throw std::invalid_argument("coverage2d: a layer that the front passes cannot take: " + in.upload.refusal);
-      const auto& b = in.upload.bounds;
+      upload = bin::build(*cells_frame(job, resources), 0, int(job.width), int(job.height), resources, tier0::kFlattenTolerance,
+                          paths_.get(), true, soft_.get());
+      if (!upload) throw std::invalid_argument("coverage2d: a layer that the front passes cannot take: " + upload.refusal);
+      facts->place = *place, facts->folds = upload.folds, facts->counts = parts::front_counts(upload);
+      const auto& b = upload.bounds;
       const uint64_t tiles = place->tiles(), edges = std::min<uint64_t>(tiles, b.edge_tiles + b.edge_tiles / 4 + 16);
-      in.words = uint32_t(edges * LAYER_FULL_WORDS + (tiles - edges) * LAYER_EIGHTH_WORDS);
+      facts->words = uint32_t(edges * LAYER_FULL_WORDS + (tiles - edges) * LAYER_EIGHTH_WORDS);
     } catch (const std::exception& e) {
-      in.upload = {};
-      in.error = *e.what() ? e.what() : "coverage2d: a layer could not be laid out";
+      upload = {};
+      *facts = {};
+      facts->error = *e.what() ? e.what() : "coverage2d: a layer could not be laid out";
     }
+    s->input.facts = facts;
+    store_->keep(name, std::move(facts));
     std::lock_guard lock(mutex_);
     s->ready = true;
   });

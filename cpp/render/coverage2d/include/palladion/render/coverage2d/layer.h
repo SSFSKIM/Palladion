@@ -54,22 +54,45 @@ std::optional<LayerPlace> layer_place(const std::array<double, 4>& box, float ce
 std::vector<std::array<int32_t, 2>> layer_parts(const std::array<double, 4>& box, float cells);  // that show something
 CellsJob layer_job(std::shared_ptr<const scene::PictureContent> content, float cells, const LayerPlace& place);
 
-// What a part is drawn from, laid out on the host.
-struct LayerInput {
-  std::string error;
+// What the graph asks of a part in every frame that reads it, whether or not it is made there.
+struct LayerFacts {
+  std::string error;  // it can't be drawn, and nothing below is set
   LayerPlace place;
-  bin::Upload upload;
+  bool folds = false;
   // The words that its tiles can take, by the tiles that an edge can lie in or beside, or a paint in: a first size, which
   // the pack pass's own count corrects.
   uint32_t words = 0;
+  std::vector<graph::Count> counts;
+};
+struct LayerInput {
+  std::shared_ptr<const LayerFacts> facts;
+  bin::Upload upload;  // what it is drawn from, laid out on the host
 };
 
-// The layers a frame may make or read. A part is laid out when it is first asked for.
+// Of the contents and parts that a render's frames named, by their names, so that a frame that only reads a layer lays
+// nothing out. Shared by its workers. Bounded: once a table is full another starts, and what is still found is copied.
+class LayerStore {
+ public:
+  explicit LayerStore(size_t most = 4096);
+  ~LayerStore();
+  std::optional<std::array<double, 4>> box(const scene::PictureContent&, const CpuResources&);  // content_box
+  std::shared_ptr<const LayerFacts> facts(const LayerName&) const;
+  void keep(const LayerName&, std::shared_ptr<const LayerFacts>);
+  uint64_t laid_out() const;  // parts, so far
+
+ private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
+
+// The layers a frame may make or read. A part is laid out when its node is sized, or where the store has no facts of it.
 class LayerData {
  public:
   static std::shared_ptr<const LayerData> make(std::vector<std::shared_ptr<const scene::PictureContent>> contents,
-                                               std::shared_ptr<bin::PathStore> paths = nullptr, std::shared_ptr<SoftStore> soft = nullptr);
+                                               std::shared_ptr<LayerStore> store = nullptr, std::shared_ptr<bin::PathStore> paths = nullptr,
+                                               std::shared_ptr<SoftStore> soft = nullptr);
   ~LayerData();
+  std::shared_ptr<const LayerFacts> facts(const LayerName&, const CpuResources&) const;  // null: the frame has no such content
   const LayerInput* build(const LayerName&, const CpuResources&) const;  // null: the frame has no such content
   const LayerInput* find(const LayerName&) const;                        // null: not built
 
@@ -77,6 +100,7 @@ class LayerData {
   struct Slot;
   LayerData();
   std::vector<std::shared_ptr<const scene::PictureContent>> contents_;
+  std::shared_ptr<LayerStore> store_;
   std::shared_ptr<bin::PathStore> paths_;
   std::shared_ptr<SoftStore> soft_;
   mutable std::mutex mutex_;

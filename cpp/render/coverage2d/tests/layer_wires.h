@@ -30,7 +30,7 @@ inline Layer read_layer(const std::string& file) {
   l.wire = read_wire(file);
   const auto& step = *l.wire.frame->overlay.at(0);
   l.groups = step.groups;
-  size_t blends = 0;
+  size_t blends = 0, paints[4]{}, images = 0;
   for (const auto* d : step.draws) {
     scene::Draw2 own = *d;
     if (d->place == scene::Place::Own) throw std::runtime_error("a draw with a map of its own");
@@ -42,9 +42,11 @@ inline Layer read_layer(const std::string& file) {
       own.place = scene::Place::Direct, own.placement = {}, own.width_in_view = 0;
     }
     blends += own.blend != schema::BlendMode::Normal;
+    ++paints[size_t(own.paint)], images += own.picture && !own.picture->soft;
     l.draws.push_back(std::move(own));
   }
-  std::printf("%-14s %4zu draws, %3zu groups, %zu draws blend otherwise\n", l.name.c_str(), l.draws.size(), l.groups.size(), blends);
+  std::printf("%-14s %4zu draws, %3zu groups, %zu draws blend otherwise; %zu solid, %zu linear, %zu radial, %zu blurred, %zu images\n", l.name.c_str(), l.draws.size(), l.groups.size(), blends,
+              paints[0], paints[1], paints[2], paints[3] - images, images);
   return l;
 }
 }  // namespace palladion::render::coverage2d::testing
