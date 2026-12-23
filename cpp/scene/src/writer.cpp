@@ -2796,9 +2796,11 @@ void Writer::tier1_first() {
     }
     if (!draws.empty()) runs3_.push_back({nullptr, std::move(draws)});
   }
-  for (std::uint32_t i : o_.card_roots) {
+  for (std::size_t k = 0; k < o_.card_roots.size(); ++k) {
+    const std::uint32_t i = o_.card_roots[k];
     if (!node(s0, i).visible) continue;
     if (auto c = card(i)) {
+      c->still = ctx_.layers && ctx_.layers->still_card(k, ctx_.frame);
       cards3_.push_back({i, {}});
       t.cards.push_back(std::move(*c));
     }

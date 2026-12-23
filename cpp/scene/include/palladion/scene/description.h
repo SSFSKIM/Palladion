@@ -314,7 +314,9 @@ struct Card {
   std::vector<Mat4> plane;  // per shutter step
   schema::RadiometricDomain domain = schema::RadiometricDomain::DisplayReferred;
   std::shared_ptr<const CardContent> content;
-  /// Its content stands still around this frame for long enough that a picture of it, made once, is worth keeping.
+  /// Its content stands still for so many frames about this one that a picture of it, made once, is worth keeping. Said
+  /// where the frame is described with kept layers (Worker::describe). In no hash: it is how the card is drawn, not what
+  /// it shows, and the graph names the pictures that a view reads.
   bool still = false;
   std::uint32_t entity = 0;
   Hash leaf;
