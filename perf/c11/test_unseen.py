@@ -154,3 +154,39 @@ def test_the_first_sets_page_says_what_its_record_holds():
     assert sum(all("refused" in r for r in s["rows"]) and bool(s["rows"]) for s in seen) == 7
     q = unseen.accuracy(record, seen, "1920x1080")
     assert [round(q[f]["coverage2d"]["luma"]-q[f]["eight_bits"]["luma"], 1) for f in ("mathematics", "science")] == [2.3, .7]
+
+
+def test_the_forty_eighths_page_says_what_its_records_hold():
+    judged, later, sharp = (json.loads((unseen.SETS/"1"/f"{n}.json").read_text()) for n in ("reading", "reading-48", "reading-48-sharp"))
+    raw = unseen.SETS.with_name("unseen-1-48.md").read_text()
+    page = " ".join(raw.replace("**", "").split())
+    lines = unseen.again(judged, later, sharp)
+    for table in ("\n".join(lines).split("\n\n")) + ["\n".join(unseen.loads(later))]:
+        assert table in raw
+    of = {line.split("|")[1].strip(): [c.strip(" *") for c in line.split("|")[2:-1]] for line in lines if line.startswith("| ") and "→" not in line}
+    whole = lambda *cells: tuple(f"{float(c):.0f}" for c in cells)
+    aim, before, now, bare, *_ = of["3D with light"]
+    assert "take {} s as a user gets them, {} without blur, and took {} before".format(*whole(now, bare, before)) in page
+    assert "The science shots, half of them with 3D, take {}, {} and {}.".format(*whole(of["science"][2], of["science"][3], of["science"][1])) in page
+    assert min(float(before)/float(bare), float(of["illustrated film"][1])/float(of["illustrated film"][3])) > 1.8
+    maths = {n: later["sizes"]["1920x1080"][n]["masters"] for n in ("accumulation", "fourier", "vector_spaces")}
+    assert "Without it, it takes {:.1f} s, as it did".format(18000*sum(m["seconds"] for r in maths.values() for m in r)/2/sum(r[0]["frames"] for r in maths.values())) in page
+    costs = sorted(float(c[3].split()[0]) for c in of.values() if c[3].endswith("times"))
+    assert len(costs) == 7 and f"Blur costs these shots {costs[0]} to {costs[-1]} times their time" in page
+    for name in ("kirchhoff", "container_port", "cats"):
+        assert f"`{name}` {of[f'`{name}`'][0]} → {of[f'`{name}`'][2]}" in page
+    took = lambda record, size, n: sum(m["seconds"] for m in record["sizes"][size][n]["masters"])/2
+    change = lambda size, n: took(later, size, n)/took(judged, size, n) - 1
+    assert f"`accumulation` {-change('1920x1080', 'accumulation'):.0%} quicker and `vector_spaces` {change('1920x1080', 'vector_spaces'):.0%} slower at 1080p" in page
+    wide = [-change("3840x2160", n) for n in ("accumulation", "fourier", "vector_spaces", "orbits", "rotation")]
+    assert f"At 4K all five are {100*min(wide):.0f} to {max(wide):.0%} quicker" in page
+    deep = [change("3840x2160", n)+1 for n in ("forces", "saddle", "hub_gear", "reading_room", "container_port")]
+    assert f"the four of 3D take {min(deep):.1f} to {max(deep):.1f} times what they took before" in page
+    small = {n: r["load"] for n, r in later["sizes"]["1920x1080"].items()}
+    ours = [small[n] for n in ("forces", "saddle", "hub_gear", "reading_room", "container_port", "cats")]
+    assert all(l["gpu"] > 84 and l["watts"] > 69.5 for l in ours) and f"between {min(l['mhz'] for l in ours):,.0f} and {max(l['mhz'] for l in ours):,.0f}" in page
+    assert max(l["watts"] for l in ours) < 72.5 and small["ivt"]["gpu"] < 7.5 and min(small[n]["processors"] for n in ("fourier", "ivt")) > 12.5
+    assert [round(later["sizes"]["3840x2160"][n]["load"]["encoder"]) for n in ("accumulation", "vector_spaces", "rotation")] == [94, 95, 97]
+    assert all(max(m["seconds"] for m in r["masters"]) < 1.04*min(m["seconds"] for m in r["masters"]) for size in later["sizes"].values() for r in size.values())
+    starts = [(unseen.script(judged["sizes"]["1920x1080"][n][k]), unseen.script(r[k])) for n, r in later["sizes"]["1920x1080"].items() if n != "ivt" for k in ("nothing", "changed")]
+    assert all(b < 1.02*a for a, b in starts)

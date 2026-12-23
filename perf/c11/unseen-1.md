@@ -93,6 +93,8 @@ taken apart within the day. Two of the causes change how this page is read:
   reading, so those after `kirchhoff` (`forces`, `rotation`, all 3D and `cats`) stand here for an author
   whose daemon has made such a shot. With #869 `orbits` takes 5.2 s after it.
 
+[All thirteen on the forty-eighth](unseen-1-48.md) are read since.
+
 ## Are the pictures right?
 
 | Against the exact area | Shots, pictures | the 2D pass before | **2D pass** | pixels more than 8 codes off, in a million | finished file, luma | the same with 8 bits |

@@ -15,7 +15,7 @@ import subprocess
 import tempfile
 import time
 
-from . import edit_preview, executor, film, renderer_quality, suite
+from . import edit_preview, executor, film, renderer_quality, suite, unseen
 from .edit_during_master import PALLADION, master
 from .evidence import require
 
@@ -25,6 +25,9 @@ EDITED = ("illustration", "live_tangent", "recap", "classroom", "expr_surface")
 MADE = ("vertex_form", "illustration", "physics", "gears", "worked", "four_shapes", "volume", "cube_shell")
 
 
+LOOK = 1.5  # seconds
+
+
 class Scene:
     """A scene that is edited, with a text for each edit that never came before."""
     def __init__(self, name, root, env):
@@ -32,6 +35,7 @@ class Scene:
         self.script, self.text = edit_preview.stage(name, root)
 
     def edit(self, *flags):
+        time.sleep(LOOK)  # at the picture before; the next builder loads meanwhile
         _, at, old, new = edit_preview.SCENES[self.name]
         self.count += 1
         return edit_preview.run([PALLADION, "preview", self.script, "--at", at, "--out", self.script.parent/"o", *flags],
@@ -76,13 +80,21 @@ def measure(directory, rounds, edits):
                         scenes[EDITED[k % len(EDITED)]].edit()
                     for name in MADE:
                         video(name)
+                before = time.monotonic(), *unseen.ticks()
                 row = dict(edits=n*edits, videos=n*len(MADE), **{p: [video(p) for _ in range(4)][1:] for p in PROBES})  # the first opens its scene anew
                 row["picture"] = [round(scenes["vertex_form"].edit("--no-sheet"), 3) for _ in range(5)]
+                after = time.monotonic(), *unseen.ticks()
+                busy = os.cpu_count() - (after[1]-before[1])/(after[0]-before[0])
+                row["others"] = round(max(0, busy - unseen.worked([before[2], after[2]])[0]/(after[0]-before[0])), 2)  # processors that weren't ours
                 record["rows"].append(dict(row, **held(root)))
                 (directory/"record.json").write_text(json.dumps(record, indent=1) + "\n")
                 print(*table(record)[-1:], flush=True)
         finally:
             executor.stop_private(PALLADION, env)
+            for _ in range(200):  # the spare builder's keeper sees its daemon go, and goes
+                if not list(Path(root).glob("spare-*.sock")):
+                    break
+                time.sleep(.02)
     record["complete"] = True
     (directory/"record.json").write_text(json.dumps(record, indent=1) + "\n")
 
@@ -90,9 +102,9 @@ def measure(directory, rounds, edits):
 def table(record):
     """The page's: a row for each time the daemon was asked."""
     middle = lambda v: f"{statistics.median(v):.2f}"
-    return [f"| Edits before | Videos before | {' | '.join(f'`{p}`, s' for p in record['probes'])} | An edit's picture, s | Memory, MB | GPU memory, MB |",
-            "|---:|---:|" + "---:|"*len(record["probes"]) + "---:|---:|---:|",
-            *(f"| {r['edits']} | {r['videos']} | {' | '.join(middle(r[p]) for p in record['probes'])} | {middle(r['picture'])} | {r['memory_mb']:,} | {r['gpu_mb']:,} |"
+    return [f"| Edits before | Videos before | {' | '.join(f'`{p}`, s' for p in record['probes'])} | An edit's picture, s | Memory, MB | GPU memory, MB | Processors of others |",
+            "|---:|---:|" + "---:|"*len(record["probes"]) + "---:|---:|---:|---:|",
+            *(f"| {r['edits']} | {r['videos']} | {' | '.join(middle(r[p]) for p in record['probes'])} | {middle(r['picture'])} | {r['memory_mb']:,} | {r['gpu_mb']:,} | {r['others']:.1f} |"
               for r in record["rows"])]
 
 

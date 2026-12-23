@@ -342,7 +342,7 @@ def table(record):
         for name in (n for n, a in record["shots"].items() if a["family"] == family):
             row = small[name]
             first = row["masters"][0] if row.get("masters") else None
-            waits = [f(row.get(k)) for k in ("nothing", "changed") for f in (lambda r: r and r["wall_s"], lambda r: r and r["wall_s"]-r["plan_s"]-r["draw_s"]-r["join_s"])]
+            waits = [f(row.get(k)) for k in ("nothing", "changed") for f in (lambda r: r and r["wall_s"], script)]
             out.append(f"| `{name}` | {cell(first and first['frames']/first['fps'], '.0f')} | {cell(first and first['rendered']/first['frames'], '.0%')} | "
                        f"{cell(five_minutes(row), '.1f')} | {cell(five_minutes(large[name]), '.1f')} | " + " | ".join(cell(w, '.1f') for w in waits) + " |")
     return out
@@ -367,7 +367,16 @@ def again(judged, later, sharp):
         one = took(bare[name]) if name in bare and name != "orbits" else None
         out.append(f"| `{name}` | {cell(took(judged['sizes'][small][name]))} | **{cell(took(row))}** | {cell(one)} | {f'{took(row)/one:.1f} times' if one else '–'} | "
                    f"{cell(took(judged['sizes'][large][name]))} | {cell(took(later['sizes'][large][name]))} |")
+    out += ["", "| Whole command, s | from nothing | of it script and package | after the change | of it script and package |", "|---|---:|---:|---:|---:|"]
+    for name, row in later["sizes"][small].items():
+        pairs = [[f(r["sizes"][small][name].get(k)) for r in (judged, later)] for k in ("nothing", "changed") for f in (lambda r: r and r["wall_s"], script)]
+        out.append(f"| `{name}` | " + " | ".join(f"{cell(a)} → {cell(b)}" for a, b in pairs) + " |")
     return out
+
+
+def script(whole):
+    """Seconds of a whole command before the renderer is asked for a picture."""
+    return whole and whole["wall_s"]-whole["plan_s"]-whole["draw_s"]-whole["join_s"]
 
 
 def slowed(record):
@@ -418,6 +427,9 @@ if __name__ == "__main__":
     p.add_argument("set")
     p.add_argument("directories", type=Path, nargs="+")
     p.add_argument("--name", default="reading", help="another reading of the set, beside the one it was judged by")
+    p = sub.add_parser("again", help="a later landing's tables beside the reading that a set was judged by")
+    p.add_argument("set")
+    p.add_argument("names", nargs=2, metavar="NAME", help="the records: as delivered, and without blur")
     p = sub.add_parser("score", help="a reading's figures by family")
     p.add_argument("directory", type=Path)
     args = parser.parse_args()
@@ -430,6 +442,9 @@ if __name__ == "__main__":
         pictures(args.directory.resolve(), args.jobs, args.shots)
     elif args.command == "pack":
         pack(args.set, args.directories, args.name)
+    elif args.command == "again":
+        judged, later, sharp = (json.loads((SETS/args.set/f"{n}.json").read_text()) for n in ("reading", *args.names))
+        print(*again(judged, later, sharp), "", *loads(later), sep="\n")
     else:
         record, seen = json.loads((args.directory/"reading.json").read_text()), args.directory/"pictures.json"
         if len(record["sizes"]) == 2:
