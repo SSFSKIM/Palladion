@@ -129,6 +129,10 @@ class Varies {
   bool any(std::int64_t frame, Span span, Scratch& scratch) const;
   /// Whether frames a and b need the same steps and none of them can vary over `span`.
   bool holds(std::int64_t a, std::int64_t b, Span span, Scratch& scratch) const;
+  /// When something changes: from `first` until `last`.
+  struct Change {
+    std::int64_t first, last;
+  };
   /// What makes nodes change in place, shape, opacity or in being shown, each by itself: the changes of their transform,
   /// paint and geometry steps and of all that those wait for. `always`: at every instant.
   struct Changes {
@@ -161,9 +165,6 @@ class Varies {
   /// [t0, t1] at least a frame long varies (any) exactly when some change has first <= t1 and t0 < last. (A step
   /// clip's value changes every frame of its run, so a span a frame long inside the run always holds a change; a
   /// shorter one may not.) Empty with `always()` set: every span varies.
-  struct Change {
-    std::int64_t first, last;
-  };
   const std::vector<Change>& changes() const { return changes_; }
   bool always() const { return always_; }
 
