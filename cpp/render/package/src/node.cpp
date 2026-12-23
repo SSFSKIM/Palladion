@@ -74,8 +74,8 @@ std::int64_t pipeline_of(const Impl& im, const Shader& shader) {
   return at < 0 ? -1 : im.pipeline[std::size_t(at)];
 }
 
-/// Measured with shader-cost (../tests/shader_cost.cpp) on an L4 and an M2 Pro. An operation took 45 to 75 fs and 240 to
-/// 450; a texel read beside its neighbours 2 to 5 ps on both, one far from them 60 to 70. An Apple GPU ends a dispatch that
+/// Measured with shader-cost (../tests/shader_cost.cpp) on an L4 and an M2 Pro. An operation took 45 to 90 fs and 240 to
+/// 580; a texel read beside its neighbours 2 to 5 ps on both, one far from them 60 to 70. An Apple GPU ends a dispatch that
 /// lasts, so its prices lean to the dear side. The operations are the most a pixel can take, each loop at its limit.
 Cost cost(gpu::DeviceClass cls) {
   const bool apple = cls == gpu::DeviceClass::AppleTile;

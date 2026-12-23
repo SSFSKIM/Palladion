@@ -21,8 +21,9 @@ Two things decide whether that is true for an author. **The rules they must know
 - [x] (2026-12-23) M2, the author's side: the Python names (below). Reviewed in two halves; all eighteen findings but one taken (the report when a check runs out of steps is left out: an author can do nothing with it). Its example is `python/palladion/shader/tests/look`, which moves to `examples/` and into `docs/authoring.md` with M3, since nothing draws an effect before that.
 - [x] (2026-12-23) No shader that may not end is built (rule 1), the most a pixel can take is counted, and the textures of a shader with many values are pushed. Reviewed; the findings were in the bound of an `A or B`, in arrays read past their end or unset, and in floats that are none or infinite, and are closed.
 - [x] (2026-12-23) M3 on `c12/n6-draw`: drawn by the frame loop on an L4, on lavapipe and on an M2 Pro. Each picture equals what the checker reads in the same code, within one step of a half (2/256 where a texture is filtered), and is the same drawn whole and in parts. C5's textures and samplers pass on all three. Example `examples/print`, and "A look of your own" in `docs/authoring.md`. Reviewed: a film whose shots share a shader but not a frame height drew the second shot with the first one's code; that, a remembered plan that held its whole scene, and the resident store's count for sets of meshes and textures are closed, the first and the last with tests.
-- [ ] Left of M3: whether a neighbour's frames stall while a package's pipelines are made (below), and values read from memory timed against pushed ones. Both need a quiet L4.
-- [ ] M4 to M6.
+- [ ] Left of M3: whether a neighbour's frames stall while a package's pipelines are made (below), on a quiet L4. Values read from memory cost next to nothing more than pushed ones, so that way stays.
+- [x] (2026-12-24) M4's measurements on `c12/n6-forms`, and the specialised form put off by them (Milestones, M4). What a shader costs is measured (`shader-cost`, `cpp/render/package/tests/shader_cost.cpp`) and stands in the node's cost and the checker's limits. A shader too much for a Mac's GPU at the frame's size is refused by its name. The wrapper calls the rounding by its own name, which takes about 8 ms off a compile.
+- [ ] Next, by the advisor's order and not of this child: a table read inside a surface's position where its argument varies over the surface (`EXPR_SAMPLED_IN_KERNEL`; cinematic-rendering takes the case where it does not). Then M5 and M6.
 
 ## Measured so far
 
@@ -42,6 +43,10 @@ Two things decide whether that is true for an author. **The rules they must know
 
 | The 8 s film of `examples/print` at 1080p and 30 a second, encoded, whole job: without / with its shaders | 0.19 / 0.47 s, so about 1.2 ms a frame | an L4 beside palladion-l4, load 30, not quiet |
 | The film without shaders, 12 times, while another request draws with shaders the daemon knows / with six it has never seen, one after another | at most 0.22 / 0.33 s; alone at most 0.19 | same |
+
+| A picture's operations, 14 shaders: each operation as the builder counts it, L4 / M2 Pro | 45 to 90 / 240 to 580 fs | an L4 beside palladion-l4 (load 27, the GPU to itself, at its power limit) and the mini |
+| A texel read beside the last one / far from it | 2 to 5 / 60 to 70 ps, on both | same |
+| Values read from memory against pushed ones, two light effects | 2 us at 1080p on the L4, nothing on the M2 Pro | same |
 
 A video beside new shaders took up to 0.1 s longer, which is about what the driver takes for their pipelines. The compile runs on the request's own thread, so what is shared is the driver or the processor; the machine was busy, so which one is still open.
 
@@ -129,7 +134,7 @@ The number and the form are agreed with palladion-architecture-design, whose the
 
 1. **No frame waits for a package's shaders and none is disturbed by them.** Loading goes by the one route `N3` left (a registry over the base snapshot, `add_implementation`, `freeze`, then warming), on an Owner thread. A shader that fails ends its own job with a message.
    **None can hang, by its form.** Every loop has a counter that moves one way by a step of a known least size, tested each round against a limit with a greatest value whatever the shader is given and reads; what a value of `Params` limits says that value too, by a `clamp` or a `[Range]`, to which the engine holds the scene's values in each frame. Anything else is refused at its line, with how to write it (`for (int i = 0; i < 200 && more; ++i)`). A lost device ends the daemon, so a watchdog in it would not keep a hang from other jobs, and a probe in a process of its own would hold a second device and make each preview wait for it. The engine's own kernels keep the same rule (4.6).
-   **And how much a pixel can take is known before any runs**: the build multiplies the limits. A loop of 2^20 rounds is refused, a pixel of over 1e9 operations too (a texel read counts 32), and above 2.5e6 the author is told at the heaviest line, which is about a second a frame at 1080p on an L4 (`Work`, `cpp/shaderc/include/palladion/shaderc/spirv.h`; estimates until M4 measures). A frame's dispatches are cut by the same number, as every node's are by its cost.
+   **And how much a pixel can take is known before any runs**: the build multiplies the limits. A loop of 2^20 rounds is refused, a pixel of over 1e9 operations too (a texel read counts 32), and above 1.3e6 the author is told at the heaviest line, which is up to a second a frame at 1080p on an M2 Pro and a fifth of one on an L4 (`Work`, `cpp/shaderc/include/palladion/shaderc/spirv.h`). A frame's dispatches are cut by the same number, as every node's are by its cost.
 2. **No key is silently wrong.** What can change a package kernel's output, and where it enters:
    - *The frame key, through the node's hash:* `point`; the source closure and the type's name; every value; every bound texture and sampler; a data texel's format and extent; and a filter's reach with its unit, since its loads are clamped to it. A repeat count that reads the output's extent (M5) enters as its expression and not as its value, or the preset would enter the frame key.
    - *The render key:* `Baked.generator`, for a frame whose graph holds a package kernel. The render epoch covers the daemon's build, and this code was made by whatever build made the package; without it, a rebuilt package would be answered with the frames of a wrapper since repaired. It is not in the frame key, which names the picture and not the tool.
@@ -170,7 +175,18 @@ The number and the form are agreed with palladion-architecture-design, whose the
 - **A lost GPU names the author's shaders**: the daemon writes into its log what it draws with, and a client whose daemon went away reads there whether the GPU was lost and with which shaders.
 - **The checker's comparison with the GPU, and the cost on that machine, wait for M4**, whose probe needs the same small target. No picture waits for them. That a backend draws what the checker's run gives is a test of the engine's, on every host.
 
-**M4. Specialised forms.** The frame effect inside the encode, the choice of rule 4, and its record. *Done when* both forms give the same bytes on every device class, and the chosen one is the faster of the two on the L4 and the mini for a light effect and for one that needs many registers.
+**M4. What a shader costs, and where it runs.** *Done:* the node's cost and the checker's limits are measured. *Put off by measurement:* the specialised form. In us a frame, for the 2D composite of one step, the effect and the encode:
+
+| | own pass, as built | inside the encode | inside the composite |
+|---|---|---|---|
+| a vignette with grain, L4, 1080p / 4K | 239 / 1268 | 155 / 957 | 129 / 589 |
+| the same, M2 Pro | 785 / 3043 | 628 / 2435 | 607 / 2390 |
+| 24 fields held at once (many registers), L4 | 706 / 3401 | 781 / 3791 | 668 / 2917 |
+| the same, M2 Pro | 3082 / 12301 | 3279 / 11625 | 3155 / 11216 |
+
+- The composite is the place for it, and not the encode: about as fast or faster in every row, and one kernel for a shader where the encode needs one for each output kind.
+- It is worth 0.11 ms a frame at 1080p on the L4 at most, and 0.18 on the M2 Pro. The composite is one of several passes (one step, several, several views, formula surfaces), each to be compiled again over the author's type. It enters no key and no schema and changes nothing an author writes, so it can come at any time. Rule 4 holds for it then.
+- **First, when this is taken up:** a composite that stores its picture in binary16 where an effect reads it. That alone brings 1268 to 835 us at 4K on the L4 and 239 to 175 at 1080p, and changes little on the M2 Pro (4% less to 7% more). It takes a second kind beside `engine.composite`, since a kind's form is one for a preset.
 
 **M5. The repeated kernel**, as the composite states it.
 
@@ -182,7 +198,7 @@ Each milestone is a landing. `C2`, `C4` and `C5` add their points from M1 on; wh
 
 | Question | Decision | Why |
 |---|---|---|
-| A set of values over 80 bytes, or an animated one (left open in `N6`) | Authors have no limit. The builder pushes what fits, and otherwise the wrapper reads the values from the frame's own memory. M3 times that against a pushed block before it is the only way; a texture packed by the builder is what replaces it if it loses | Both keep the author's type the same, so the author's rule can be fixed now and the mechanism later |
+| A set of values over 80 bytes, or an animated one (left open in `N6`) | Authors have no limit. The builder pushes what fits, and otherwise the wrapper reads the values from the frame's own memory. Timed: at most 2 us a 1080p frame dearer | Both keep the author's type the same, so the author's rule can be fixed now and the mechanism later |
 | Compile by running `slangc` | A process that stays, on the same pinned library | 0.1 s against 0.43 s for each run |
 | Identity, reach and repeat as expressions carried on the shader (4.11) | Reach is a property, identity is `Visible`; the repeat's count alone needs an expression of its own | They read the shader's values, which are properties already: evaluation, intervals, cycles and keys are then the ones that exist |
 | The CPU run by Slang's CPU target (4.11, part 3) | The engine interprets the SPIR-V that ships | M2, "How it is built" |
