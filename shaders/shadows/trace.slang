@@ -181,6 +181,14 @@ float letBy(CastScene glass, ShadowFrame* f, float3 from, float3 way, float far,
 #endif
 }
 
+// Where a mesh of few sides is shaded smooth, triangles near the line where the light ends still face the lamp by their
+// normals and no longer by themselves. A ray from one would go into the mesh, and the line would be drawn along the sides:
+// it goes along the triangle instead, over what falls away from it.
+float3 above(float3 way, float3 flat) {
+    const float over = dot(way, flat);
+    return over < 0.0 ? normalize(way - flat * over) : way;
+}
+
 // What a surface's rays to a lamp have found.
 struct Asked {
     float arrived, sent;  // light, of what could arrive
@@ -202,14 +210,14 @@ void ask<let what : Asks = Asks::Both>(CastScene scene, CastScene glass, ShadowF
     float far, weight;
     const float3 way = towards(l, at, a.lamp, s.normal, far, weight);
     if (weight <= 0.0) return;
-    const float3 from = at + s.flat * s.off;
+    const float3 from = at + s.flat * s.off, dir = above(way, s.flat);
     float hit = 0.0, v = 1.0;
     bool opaque = what != Asks::Glass;
 #ifdef GLASS
     opaque = opaque && f->solid != 0u;
 #endif
-    if (opaque && stopped(scene, from, way, far - s.off, mask, hit)) v = 0.0;
-    else if (what != Asks::Opaque) v = letBy(glass, f, from, way, far - s.off, mask, hit);
+    if (opaque && stopped(scene, from, dir, far - s.off, mask, hit)) v = 0.0;
+    else if (what != Asks::Opaque) v = letBy(glass, f, from, dir, far - s.off, mask, hit);
     o.arrived += weight * v;
     o.sent += weight;
     if (hit > 0.0) {
