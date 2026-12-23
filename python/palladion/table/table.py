@@ -76,11 +76,17 @@ from palladion.mobject.membership import add_as_drawn, owner_of
 from palladion.tex.members_frame import MembersFrame, node_handles
 from palladion.text import Text
 from palladion.theme.colors import BLACK, PURE_YELLOW, color as as_color
-from palladion.theme.constants import DOWN, LEFT, RIGHT, UP
+from palladion.theme.constants import DL, DOWN, LEFT, RIGHT, UP, UR
 
 
 class Table(KeyedGroup):
-    """Manim's `Table`: entries on a grid, with optional row and column labels, between lines."""
+    """Manim's `Table`: entries on a grid, with optional row and column labels, between lines.
+
+        P.Table([["a", "b"], ["c", "d"]], col_labels=[P.Text("one"), P.Text("two")], even_rows=True)
+
+    Each row is as tall as its tallest entry, as Manim's; with `even_rows=True` all are as tall as the
+    tallest of the table. An entry that changes, a number with a `value_range`, keeps the room of its
+    widest value. `arrange_in_grid_config` takes what `VGroup.arrange_in_grid` takes, as `col_alignments`."""
 
     # One object made of pieces (V8's protocol): a layout container refuses it as an item until
     # it has a node of its own, rather than laying its pieces out as separate items.
@@ -92,7 +98,7 @@ class Table(KeyedGroup):
                  include_background_rectangle: bool = False, background_rectangle_color=BLACK,
                  element_to_mobject=Text, element_to_mobject_config: dict | None = None,
                  arrange_in_grid_config: dict | None = None, line_config: dict | None = None, *,
-                 key: str | None = None, **kwargs) -> None:
+                 even_rows: bool = False, key: str | None = None, **kwargs) -> None:
         self.row_labels = row_labels
         self.col_labels = col_labels
         self.top_left_entry = top_left_entry
@@ -109,6 +115,11 @@ class Table(KeyedGroup):
         self.element_to_mobject_config = {} if element_to_mobject_config is None else element_to_mobject_config
         self.arrange_in_grid_config = {} if arrange_in_grid_config is None else arrange_in_grid_config
         self.line_config = {} if line_config is None else line_config
+        self._row_height = None  # with `even_rows`, that of every row's entries
+        if even_rows and (own := {"row_heights", "row_alignments"} & set(self.arrange_in_grid_config)):
+            raise TypeError(f"{type(self).__name__}(even_rows=True) sets the rows itself: leave out {own.pop()}= of "
+                            "arrange_in_grid_config, whose cell_alignment= says where in its row an entry stands")
+        self.even_rows = even_rows
         for row in table:
             if len(row) != len(table[0]):
                 raise ValueError("Not all rows in table have the same length.")
@@ -160,6 +171,9 @@ class Table(KeyedGroup):
 
         entries, sides = [m for row in table for m in row], self._sides()
         rooms = [as_large(m, sides[k % len(sides)]) for k, m in enumerate(entries)]
+        if self.even_rows:
+            self._row_height = max(r.height for r in rooms)
+            rooms = [self._as_large(r) for r in rooms]
         at = [r.get_center() for r in rooms]
         help_table = VGroup(*rooms)
         help_table.arrange_in_grid(rows=len(table), cols=len(table[0]), buff=(self.h_buff, self.v_buff),
@@ -176,11 +190,25 @@ class Table(KeyedGroup):
             return [{"l": -1.0, "r": 1.0}.get(a, 0.0) for a in named]
         return [float(config.get("cell_alignment", (0.0,))[0])] * n
 
-    def _rooms(self, group: VGroup) -> VGroup:
-        """The entries `group` as large as they can be, where they stand in the scene."""
-        from palladion.layout.rooms import rooms_of
+    def _as_large(self, m):
+        """What the table counts for its entry `m`: the entry, or the box of its widest value, as tall as every row."""
+        from palladion.layout.rooms import Room, as_large
 
-        return rooms_of(group) if MembersFrame([self.elements]).scene else group
+        m, height = as_large(m), self._row_height
+        if height is None or not m.has_points() and not m.family_members_with_points():  # an empty corner has no place
+            return m
+        frame = MembersFrame([self.elements] if "elements" in vars(self) else [])
+        (x0, y0), (x1, y1) = (frame.critical(m, d)[:2] for d in (DL, UR))
+        up = float(self.arrange_in_grid_config.get("cell_alignment", (0.0, 0.0))[1])
+        low = y0 + (y1 - y0 - height) * (1 + up) / 2
+        room = Room()
+        room.hold((x0, low, x1, low + height))
+        return frame.to_scene(room)
+
+    def _rooms(self, group: VGroup) -> VGroup:
+        """The entries `group` as large as the table counts them; itself where that is as they stand."""
+        rooms = [self._as_large(m) for m in group]
+        return group if all(a is b for a, b in zip(rooms, group, strict=True)) else VGroup(*rooms)
 
     def _add_labels(self, mob_table: list) -> list:
         if self.row_labels is not None:
@@ -366,6 +394,8 @@ class Table(KeyedGroup):
         super().scale(scale_factor, *args, **kwargs)  # a refused scale leaves the buffs as they were
         self.h_buff *= scale_factor
         self.v_buff *= scale_factor
+        if self._row_height is not None:
+            self._row_height *= scale_factor
         return self
 
 

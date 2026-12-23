@@ -158,7 +158,13 @@ class KeyedGroup(VGroup):
 
 
 class Matrix(KeyedGroup):
-    """Manim's `Matrix`: entries on a grid between two brackets."""
+    """Manim's `Matrix`: entries on a grid between two brackets.
+
+        P.Matrix([["1", "*"], ["-", "2"]], element_alignment_corner=P.ORIGIN)
+
+    As in Manim the entries of a column end at one line and stand on one level, which suits numbers;
+    `element_alignment_corner=ORIGIN` centres them. A number that changes and has a `value_range` keeps
+    the room of its widest value, in a `MobjectMatrix` or a `DecimalMatrix`."""
 
     # One object made of pieces (V8's protocol): a layout container refuses it as an item until
     # it has a node of its own, rather than laying its pieces out as separate items.
@@ -249,10 +255,10 @@ class Matrix(KeyedGroup):
     def _add_brackets(self, left: str = "[", right: str = "]", **kwargs):
         """Manim's brackets: an equation each, of an empty array as many rows tall as the
         entries need, stretched together to their height and put beside them."""
-        from palladion.layout.rooms import rooms_of
+        from palladion.layout.rooms import as_large
 
         frame = MembersFrame([self.elements])  # the scene's unless the entries share an owner
-        beside = rooms_of(self.elements) if frame.scene else self  # all that the entries can show
+        beside = VGroup(*map(as_large, self.elements)) if frame.scene else self  # all that the entries can show
         height = frame.length(beside, 1)
         n = int(height / BRACKET_HEIGHT) + 1
         empty_tex_array = "".join([r"\begin{array}{c}", *n * [r"\quad \\"], r"\end{array}"])
