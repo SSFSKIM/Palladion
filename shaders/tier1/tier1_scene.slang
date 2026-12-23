@@ -46,10 +46,5 @@ struct SceneParams {
 };
 ParameterBlock<SceneParams> gScene;
 
-// The light from all round at a surface whose normal's z is `up`, with nothing in its way.
-float3 openLight(float up) {
-    return gScene.step.env.rgb + up * float3(gScene.step.lightDir[0].w, gScene.step.lightDir[1].w, gScene.step.lightDir[2].w);
-}
-
 // The entity-table slot of a fragment key (draw << 16 | sub-element).
 uint entitySlot(uint key) { return gScene.draws[key >> 16].meta.z + (key & 0xFFFFu); }

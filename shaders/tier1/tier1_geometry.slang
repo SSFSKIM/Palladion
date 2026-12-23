@@ -52,6 +52,12 @@ float smithV(float nv, float nl, float a) {
     return 0.5 / max(gv + gl, 1e-7);
 }
 
+// The light from all round at a surface whose normal's z is `up`, with nothing in its way.
+[ForceInline]
+float3 openLight(float up) {
+    return gScene.step.env.rgb + up * float3(gScene.step.lightDir[0].w, gScene.step.lightDir[1].w, gScene.step.lightDir[2].w);
+}
+
 // The light count a shading entry point is compiled for: NL lights straight-line, or kLightsDynamic
 // for the loop over the step's count (band.y). Tier1Pass picks the entry point of the snapshot's
 // count, 0 to kLightsSpecialised, and the dynamic one above that (K6.f: the loop cost the build about
