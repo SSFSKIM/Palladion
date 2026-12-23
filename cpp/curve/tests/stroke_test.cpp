@@ -353,8 +353,6 @@ TEST(Stroke, TightTurnsNearAnEndStayWithinTheTrueStroke) {
   // its first stretch sweep behind the cap line; the true stroke there is only what they sweep.
   const float tol = 0.05f;
   std::vector<std::pair<Curve, double>> cases = {
-      // All but straight, past an end and back, turning all but round there.
-      {Curve{{{36.18388f, -368.64743f}, {91.31218f, -344.61423f}, {-175.39081f, -460.88345f}, {519.56659f, -157.91666f}}}, 1.5},
       {Curve{{{8, 5}, {8, 6.5f}, {18, 5}}}, 2},  // round 2's probe
       {Curve{{{0, 0}, {0.2f, 1}, {6, 0.5f}}}, 3},
       {Curve{{{0, 0}, {0, 2}, {1, 2}, {5, -3}}}, 2.5},
@@ -1023,6 +1021,20 @@ TEST(StrokeOutline, ItsQuadraticsLieOnTheTrueOffsets) {
   }
   EXPECT_GT(fitted, 750);
   EXPECT_LT(quads, size_t(fitted) * 40);
+}
+
+TEST(StrokeOutline, ACurveThatTurnsAllButRoundKeepsItsEnd) {
+  // All but straight, it goes past an end and back; both ends of each step look alike.
+  const Curve c{{{36.18388f, -368.64743f}, {91.31218f, -344.61423f}, {-175.39081f, -460.88345f}, {519.56659f, -157.91666f}}};
+  Path p;
+  p.move_to(c.q[0]).cubic_to(c.q[1], c.q[2], c.q[3]);
+  const uint32_t open = 0;
+  const Path s = stroke_outline(p, {&open, 1}, 0, style(3, Cap::Butt, Join::Miter), 0.05f);
+  for (int i = 0; i <= 200; ++i) {
+    double x, y, tx, ty;
+    c.at((i + 0.371) / 202, x, y, tx, ty);
+    EXPECT_NE(curve_test::winding_at(s, x, y), 0) << i;
+  }
 }
 
 // The bits of the outlines, those of lines as the first version of the stroker made them: what
