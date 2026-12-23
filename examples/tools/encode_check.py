@@ -35,7 +35,7 @@ from fractions import Fraction
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from replay_check import BIN, ROOT, scene_name, supported, validation_env  # noqa: E402
+from replay_check import BIN, ROOT, scene_name, settings_of, supported, validation_env  # noqa: E402
 
 COMPARE = ROOT / "build" / "release" / "bin" / "pld-compare"
 
@@ -151,8 +151,7 @@ def check(scene: str, flags: list[str], scratch: Path, dest: Path, env: dict, re
     # The package's rate: what the streams' timestamps must follow (each encode reports its own,
     # compared with it below).
     rate = Fraction(*build["rate"])
-    size = report.get("size") or [0, 0]
-    sized = ["--preset", report["preset"]] + (["--size", f"{size[0]}x{size[1]}"] if size[0] else [])
+    sized = settings_of(report)
     pkg = run_dir / "scene.pldn"
     bare = {k: v for k, v in env.items() if not k.startswith("PYTHON") and k != "VIRTUAL_ENV"}
 

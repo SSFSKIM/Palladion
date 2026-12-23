@@ -633,7 +633,7 @@ TEST(SceneEvaluation, AQueryReachingASpringNotBakedYetIsRefusedNamingTheChain) {
       "(node 3): Tracker (node 3).value follows a Spring (Composition.tracks[1] clip 0) that is not baked yet: "
       "springs are baked after this stage\n";
   ir::Diagnostics d;
-  EXPECT_FALSE(e->snapshot(3, 1, d));
+  EXPECT_FALSE(e->snapshot(3, {1}, d));
   EXPECT_EQ(messages(d), chain);
   ir::Diagnostics q;
   const std::uint32_t reader[] = {2}, other[] = {1};
@@ -740,7 +740,7 @@ TEST(SceneEvaluation, ASnapshotReachesOnlyTheCameraAndLightsItReads) {
     auto e = deferred(*b);
     if (!e) return std::string("no evaluator");
     ir::Diagnostics d;
-    return e->snapshot(3, 1, d) ? std::string() : messages(d);
+    return e->snapshot(3, {1}, d) ? std::string() : messages(d);
   };
   {  // screen content alone: Tier 1 reads no light, so a light's spring is not reached
     Package s;
@@ -913,7 +913,7 @@ TEST(SceneEvaluation, AFrameNotReachingASpringNotBakedYetIsTheFrameWithoutIt) {
   for (std::uint32_t steps : {1u, 4u})
     for (std::int64_t frame = 0; frame < 14; ++frame) {
       ir::Diagnostics d;
-      const auto got = e->snapshot(frame, steps, d);
+      const auto got = e->snapshot(frame, {steps}, d);
       ASSERT_TRUE(got) << messages(d);
       EXPECT_TRUE(d.items().empty()) << messages(d);
       EXPECT_EQ(*got, snapshot_of(*f, frame, steps)) << frame << " " << steps;
@@ -1553,7 +1553,7 @@ TEST(FrameSnapshot, EachPerStepVectorCollapsesOnItsOwn) {
   EXPECT_EQ(count(k0->params()), 0u);
   EXPECT_EQ(k1->leaf_count(), 1u);
   ASSERT_EQ(k1->params()->size(), 2u);
-  const auto times = e->step_times(5, 2);
+  const auto times = e->step_times(5, {2});
   EXPECT_EQ(k1->params()->Get(0), float(FrameGrid::seconds(times[0])));
   EXPECT_EQ(k1->params()->Get(1), float(FrameGrid::seconds(times[1])));
   EXPECT_EQ(times[1] - times[0], e->grid().frame_start(1) / 2);
@@ -1566,6 +1566,26 @@ TEST(FrameSnapshot, EachPerStepVectorCollapsesOnItsOwn) {
   const auto one = snapshot_of(*e, 5, 1);
   EXPECT_EQ(root(one).overlay()->steps()->size(), 1u);
   EXPECT_EQ(root(one).tier1()->draws()->Get(1)->geometry_as_KernelGeometry()->params()->size(), 1u);
+}
+
+TEST(Shutter, ItsStepsCoverTheAngleFromTheFramesStart) {
+  Package s;
+  s.path(0, unit_square());
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  const auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const std::int64_t start = e->grid().frame_start(7), length = e->grid().frame_start(8) - start;
+  for (std::uint32_t angle : {1u, 90u, 180u, 359u, 360u}) {
+    const auto times = e->step_times(7, {8, angle});
+    ASSERT_EQ(times.size(), 8u);
+    for (std::int64_t k = 0; k < 8; ++k) EXPECT_EQ(times[std::size_t(k)], start + k * angle * length / (8 * 360)) << angle;
+  }
+  for (const Shutter& bad : {Shutter{0}, Shutter{8, 0}, Shutter{8, 361}}) {
+    ir::Diagnostics d;
+    EXPECT_FALSE(e->snapshot(7, bad, d));
+    EXPECT_TRUE(d.contains("SNAPSHOT_INVALID"));
+  }
 }
 
 TEST(FrameSnapshot, AFrameWithNoTier1ContentHoldsTheEmptySection) {
@@ -1847,8 +1867,8 @@ TEST(FrameSnapshot, OverlayStepsThatDifferOnlyInEntityIdsCollapseToTheFirst) {
   ASSERT_EQ(count(o.steps()->Get(0)->draws()), 1u);  // the stroke (the fill's opacity is 0)
   EXPECT_EQ(o.steps()->Get(0)->draws()->Get(0)->entity(), a + 1);
   // Each step alone shows its own square.
-  EXPECT_FALSE(e->evaluate(e->step_times(0, 2)[1]).nodes[a].visible);
-  EXPECT_TRUE(e->evaluate(e->step_times(0, 2)[1]).nodes[b_node].visible);
+  EXPECT_FALSE(e->evaluate(e->step_times(0, {2})[1]).nodes[a].visible);
+  EXPECT_TRUE(e->evaluate(e->step_times(0, {2})[1]).nodes[b_node].visible);
 }
 
 TEST(FrameSnapshot, ACardFlattenedAlongZStillPlacesItsDraws) {
@@ -2336,7 +2356,7 @@ TEST(SceneEvaluation, AnOverlayCurvesToleranceIsThroughItsTwoDAffine) {
   ASSERT_TRUE(e);
   EXPECT_TRUE(e->evaluate(0).nodes[plot].geometry.path->complete);
   ir::Diagnostics d;
-  EXPECT_TRUE(e->snapshot(0, 1, d)) << messages(d);
+  EXPECT_TRUE(e->snapshot(0, {1}, d)) << messages(d);
 }
 
 TEST(SceneEvaluation, IntervalOvershootOnASmoothCurveIsNotAnExcursion) {
@@ -2451,7 +2471,7 @@ TEST(SceneEvaluation, AVerticalEndTangentIsCertifiedByTheValueBox) {
     EXPECT_LE(stray(*path, [&](double u) { return std::array{u, c.f(u)}; }, [](double x) { return x; }), tolerance)
         << c.name;
     ir::Diagnostics d;
-    EXPECT_TRUE(e->snapshot(0, 1, d)) << c.name << ": " << messages(d);
+    EXPECT_TRUE(e->snapshot(0, {1}, d)) << c.name << ": " << messages(d);
   }
 }
 
@@ -2621,7 +2641,7 @@ TEST(SceneEvaluation, ACurveBeyondTheSamplingLimitsIsNamedNotDrawnInPart) {
     EXPECT_TRUE(e) << messages(d);
     if (!e) return messages(d);
     EXPECT_FALSE(e->evaluate(0).nodes[1].geometry.path->complete);
-    EXPECT_FALSE(e->snapshot(0, 1, d));
+    EXPECT_FALSE(e->snapshot(0, {1}, d));
     return messages(d);
   };
   // An oscillation too fine for the budget of segment visits (2^19 periods: the
@@ -2656,7 +2676,7 @@ TEST(FrameSnapshot, OnlyGeometryADrawUsesMustBeResolved) {
     auto b = build(s);
     auto e = evaluator(*b);
     ir::Diagnostics d;
-    return e->snapshot(0, 2, d).has_value();
+    return e->snapshot(0, {2}, d).has_value();
   };
   EXPECT_TRUE(snap(false, 0));  // unresolved at both steps, but drawn at neither
   EXPECT_TRUE(snap(true, 1));   // unresolved at step 1 only, read at step 0
@@ -2897,7 +2917,7 @@ TEST(SceneEvaluation, UnsupportedContentIsNamed) {
     auto e = evaluator(*b);
     for (std::int64_t f : {std::numeric_limits<std::int64_t>::max(), std::numeric_limits<std::int64_t>::min()}) {
       ir::Diagnostics d;
-      EXPECT_FALSE(e->snapshot(f, 2, d));
+      EXPECT_FALSE(e->snapshot(f, {2}, d));
       EXPECT_NE(messages(d).find("outside the Flicks range"), std::string::npos) << messages(d);
     }
   }
@@ -2907,7 +2927,7 @@ TEST(SceneEvaluation, UnsupportedContentIsNamed) {
     auto b = build(s);
     auto e = evaluator(*b);
     ir::Diagnostics d;
-    EXPECT_FALSE(e->snapshot(0, 0, d));
+    EXPECT_FALSE(e->snapshot(0, {0}, d));
     EXPECT_TRUE(d.contains("SNAPSHOT_INVALID"));
   }
 }
@@ -3021,7 +3041,7 @@ TEST(StepClip, ARotationTakesTheShorterArcAtEveryShutterStep) {
   auto e = evaluator(*b);
   ASSERT_TRUE(e);
   for (std::int64_t frame : {0, 1})
-    for (std::int64_t t : e->step_times(frame, 8)) {
+    for (std::int64_t t : e->step_times(frame, {8})) {
       const std::int64_t i = t / s.frame, r = t - i * s.frame;
       std::array<double, 4> want{};
       if (r == 0)

@@ -716,7 +716,7 @@ TEST(LatticeSnapshot, BoundedWorkAtExtremeMagnificationsAndScales) {
       auto e = evaluator(*b);
       ASSERT_TRUE(e);
       ir::Diagnostics d;
-      const auto bytes = e->snapshot(0, 1, d);
+      const auto bytes = e->snapshot(0, {1}, d);
       if (!bytes) {  // refused as any draw is whose transform does not fit a float (the square's, at 1e300x)
         EXPECT_NE(messages(d).find("transform: holds a non-finite entry"), std::string::npos) << messages(d);
         EXPECT_GE(v, 1e300);
@@ -1511,7 +1511,7 @@ std::vector<Draw> draws_of(const std::vector<std::uint8_t>& bytes) {
 Frame read_frame(const Made& m, std::int64_t f) {
   Frame fr;
   fr.index = f;
-  const EvaluatedScene sc = m.e->evaluate(m.e->step_times(f, 1)[0]);
+  const EvaluatedScene sc = m.e->evaluate(m.e->step_times(f, {1})[0]);
   fr.world = sc.nodes[m.grid].world;
   fr.view = sc.nodes[m.view].world;
   fr.bytes = snapshot_of(*m.e, f);
@@ -2381,7 +2381,7 @@ TEST(M3Registered, Criterion6AtOneXTheMainDrawsAreManims) {
     const Plane& p = plane(name);
     const Made m = make(Rig{&p, Form::Plain, 1, true, false, {}}, Camera{});
     ASSERT_TRUE(m.e) << name;
-    const EvaluatedScene sc = m.e->evaluate(m.e->step_times(0, 1)[0]);
+    const EvaluatedScene sc = m.e->evaluate(m.e->step_times(0, {1})[0]);
     const Mat4& w = sc.nodes[m.grid].world;
     const double z = std::hypot(sc.nodes[m.view].world[0], sc.nodes[m.view].world[1]);
     const auto* fs = m.built->container->package()->composition()->frame_size();
@@ -2939,12 +2939,12 @@ TEST(M3Registered, Criterion11RankOne) {
     const Plane& p = plane(name);
     const Made m = make(Rig{&p, Form::RankOne, 1, false, false, {}}, Camera{});
     ASSERT_TRUE(m.e) << name;
-    const EvaluatedScene sc = m.e->evaluate(m.e->step_times(0, 1)[0]);
+    const EvaluatedScene sc = m.e->evaluate(m.e->step_times(0, {1})[0]);
     const Mat4& w = sc.nodes[m.grid].world;
     const bool exactly = w[0] == 1 && w[1] == 1 && w[4] == 1 && w[5] == 1 && w[12] == 0 && w[13] == 0;
     EXPECT_TRUE(exactly) << name << ": the node's world is (1, 1; 1, 1) to the bit";
     ir::Diagnostics dg;
-    const auto bytes = m.e->snapshot(0, 1, dg);
+    const auto bytes = m.e->snapshot(0, {1}, dg);
     ASSERT_TRUE(bytes) << name << ": " << messages(dg);
     std::vector<Span1> fam;  // the grid's draws in paint order: at 1x, family 1 then family 0
     double off = 0;
@@ -3015,7 +3015,7 @@ TEST(M3Registered, ReportedGeneratorTime) {
     std::int64_t frame = 0;
   };
   auto timed = [](const Made& m, std::int64_t frame, std::size_t& lines) {
-    const EvaluatedScene sc = m.e->evaluate(m.e->step_times(frame, 1)[0]);
+    const EvaluatedScene sc = m.e->evaluate(m.e->step_times(frame, {1})[0]);
     const Mat4 w = sc.nodes[m.grid].world;
     const double z = std::hypot(sc.nodes[m.view].world[0], sc.nodes[m.view].world[1]);
     std::string why;
@@ -3037,7 +3037,7 @@ TEST(M3Registered, ReportedGeneratorTime) {
     std::int64_t at = 0;
     std::size_t most = 0;
     for (std::int64_t f = 0; f < m.frames; ++f) {
-      const EvaluatedScene sc = m.e->evaluate(m.e->step_times(f, 1)[0]);
+      const EvaluatedScene sc = m.e->evaluate(m.e->step_times(f, {1})[0]);
       std::size_t n = 0;
       for (const auto& d : lattice_draws(s, sc.nodes[m.grid].world, std::hypot(sc.nodes[m.view].world[0], sc.nodes[m.view].world[1]),
                                          {kFrameW, kFrameH}))
@@ -3731,15 +3731,15 @@ Job run_job(double z, int d, std::int64_t every, const RigOpts& o = {}, std::int
   std::vector<std::pair<std::int64_t, std::vector<std::uint8_t>>> forward;  // criterion 3's
   for (std::int64_t i = first; i < end; i += every) {  // P1 or Z
     ir::Diagnostics dg;
-    const auto snap = r.e->snapshot(i, 1, dg);
+    const auto snap = r.e->snapshot(i, {1}, dg);
     // The two forms forced, for the crossing's second criterion.
     std::optional<std::vector<std::uint8_t>> plain_form, rebased_form;
     if (forms) {
       ir::Diagnostics d2;
       set_rebase_form(*r.e, RebaseForm::Plain);
-      plain_form = r.e->snapshot(i, 1, d2);
+      plain_form = r.e->snapshot(i, {1}, d2);
       set_rebase_form(*r.e, RebaseForm::Rebased);
-      rebased_form = r.e->snapshot(i, 1, d2);
+      rebased_form = r.e->snapshot(i, {1}, d2);
       set_rebase_form(*r.e, RebaseForm::Switch);
     }
     if (!snap) {
@@ -3750,7 +3750,7 @@ Job run_job(double z, int d, std::int64_t every, const RigOpts& o = {}, std::int
     const std::vector<std::uint8_t>& bytes = *snap;
     ++j.instants;
     if (o.purity) forward.emplace_back(i, bytes);
-    const EvaluatedScene sc = r.e->evaluate(r.e->step_times(i, 1)[0]);
+    const EvaluatedScene sc = r.e->evaluate(r.e->step_times(i, {1})[0]);
     const Aff vw = of_world(sc.nodes[r.view].world);
     const double zi = std::hypot(vw[0], vw[1]);  // the view's zoom at this instant
     const bool p1 = o.cam != Kind::Z;
@@ -4046,7 +4046,7 @@ Job run_job(double z, int d, std::int64_t every, const RigOpts& o = {}, std::int
     const auto t0 = std::chrono::steady_clock::now();
     auto same = [&](const SceneEvaluator& e, std::int64_t i, const std::vector<std::uint8_t>& want) {
       ir::Diagnostics dg;
-      const auto again = e.snapshot(i, 1, dg);
+      const auto again = e.snapshot(i, {1}, dg);
       ++j.purity_checked;
       if (!again || *again != want) ++j.purity_failed;
     };
@@ -4353,7 +4353,7 @@ TEST(K5dPhaseA, ExampleMagnitudes) {
     std::size_t draws = 0, over = 0;
     for (std::int64_t i = 0; i < frames; ++i) {
       ir::Diagnostics d2;
-      const auto snap = e->snapshot(i, 1, d2);
+      const auto snap = e->snapshot(i, {1}, d2);
       ASSERT_TRUE(snap) << messages(d2);
       const auto* steps = root(*snap).overlay() ? root(*snap).overlay()->steps() : nullptr;
       if (!steps) continue;
@@ -4451,7 +4451,7 @@ TEST(K5dPhaseA, OffscreenWriterTime) {
       const auto t0 = std::chrono::steady_clock::now();
       for (std::int64_t i = 0; i < kFrames; ++i) {
         ir::Diagnostics dg;
-        const auto snap = e->snapshot(i, steps, dg);
+        const auto snap = e->snapshot(i, {steps}, dg);
         ASSERT_TRUE(snap) << messages(dg);
       }
       per.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / kFrames);
@@ -4745,7 +4745,7 @@ TEST(K5dWriter, AWorldThatOverflowsIsRefusedAsBeforeInEitherForm) {
     ASSERT_TRUE(ev.e);
     set_rebase_form(*ev.e, form);
     ir::Diagnostics dg;
-    const auto snap = ev.e->snapshot(0, 1, dg);
+    const auto snap = ev.e->snapshot(0, {1}, dg);
     EXPECT_FALSE(snap) << "form " << int(form) << ": the frame is refused";
     EXPECT_NE(messages(dg).find("non-finite entry"), std::string::npos) << "form " << int(form) << ": " << messages(dg);
   }
@@ -4791,7 +4791,7 @@ TEST(K5dWriter, AMapFloat32CannotHoldRefusesBelowTheSwitchAndPastItTheFillAloneI
     ASSERT_TRUE(ev.e) << k.what;
     const std::uint64_t switched = switched_draws(*ev.e), rebased = rebased_draws(*ev.e), culled = culled_draws(*ev.e);
     ir::Diagnostics dg;
-    const auto snap = ev.e->snapshot(0, 1, dg);
+    const auto snap = ev.e->snapshot(0, {1}, dg);
     EXPECT_EQ(bool(snap), k.accepted) << k.what << ": " << messages(dg);
     if (!snap) {
       EXPECT_NE(messages(dg).find("scene_map"), std::string::npos) << k.what << ": " << messages(dg);
@@ -4814,7 +4814,7 @@ TEST(K5dWriter, AMapFloat32CannotHoldRefusesBelowTheSwitchAndPastItTheFillAloneI
     // The same frame in the plain form forced is refused: the change is the re-based form's.
     set_rebase_form(*ev.e, RebaseForm::Plain);
     ir::Diagnostics d2;
-    EXPECT_FALSE(ev.e->snapshot(0, 1, d2)) << k.what << ": the plain form refuses it";
+    EXPECT_FALSE(ev.e->snapshot(0, {1}, d2)) << k.what << ": the plain form refuses it";
     EXPECT_NE(messages(d2).find("scene_map"), std::string::npos) << k.what << ": " << messages(d2);
     set_rebase_form(*ev.e, RebaseForm::Switch);
   }
@@ -5308,7 +5308,7 @@ TEST(K5dCriteria, TheSupportedExamplesStayPlain) {
     for (std::int64_t i = 0; i < frames; ++i) {
       const std::uint64_t before = switched_draws(*e);  // counted at the decision, whatever is then written
       ir::Diagnostics d2;
-      ASSERT_TRUE(e->snapshot(i, 1, d2)) << messages(d2);
+      ASSERT_TRUE(e->snapshot(i, {1}, d2)) << messages(d2);
       over += switched_draws(*e) - before;
     }
     EXPECT_EQ(over, 0u) << name << ": draws past the switch over " << frames << " frames";

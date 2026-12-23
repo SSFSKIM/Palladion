@@ -215,6 +215,58 @@ void two_splits(const Bench& bench, std::vector<std::vector<std::uint8_t>>* capt
   EXPECT_FALSE(keys[kPicture] == keys[kPicture / 4]) << "the split size is in the key (stored_layout)";
 }
 
+/// g.shapes.shared > g.blur.shared > g.warp > g.encode with the ids of all three demanded, over a store that keeps the
+/// shared two, publishes each from a unit of its own, or has the frame's unit host them: one picture and one plane of
+/// ids each. The frame's unit draws a kept or a hosted one once, for both its products; one published from its own unit
+/// it draws again for its ids.
+void hosted_ids(const Exec& base, const ReuseWorld& w, std::vector<std::vector<std::uint8_t>>* captures) {
+  Exec ex = base;
+  ex.registry = w.registry;
+  ex.pipelines = w.bench.pipelines;
+  Run r;
+  r.width = r.height = kSide;
+  r.build = [](const RegistrySnapshot& reg) {
+    GraphBuilder b(reg);
+    const NodeRef shapes = b.add("g.shapes.shared", {Value::u32(5), Value::u32(16)});
+    const NodeRef blur = b.add("g.blur.shared", {Value::f32(2.0f)}, {{Input::of(shapes)}});
+    const NodeRef warp = b.add("g.warp", {Value::f32s(std::array<float, 4>{2.0f, -1.0f, 0.5f, -3.0f})}, {{Input::of(blur)}});
+    b.picture(warp);
+    b.root(RootKind::Output, b.add("g.encode", {}, {{Input::of(warp)}}));
+    for (const NodeRef n : {shapes, blur, warp}) b.root(RootKind::Ids, n);
+    return b.build();
+  };
+  std::vector<Capture> want;
+  std::uint64_t passes = 0;
+  for (const char* how : {"kept", "separate", "hosted"}) {
+    const std::string h = how;
+    r.name = "ids, " + h;
+    ex.policy = [h](const ProductRequest&) { return h == "kept" ? Answer::Keep : Answer::Publish; };
+    ex.own_unit = [h](const ProductRequest&) { return h == "separate"; };
+    const Outcome o = execute(ex, r);
+    ASSERT_EQ(o.error, "");
+    EXPECT_EQ(o.units, h == "separate" ? 3u : 1u) << r.name;
+    // Both shared kinds are drawn once by the frame's unit in every form: hosted for the picture and the ids at once,
+    // separate for the ids alone. A per-lifetime fill is a pass too, named for what it fills, and a stored product has none.
+    if (!ex.lifetime_fill) {
+      EXPECT_EQ(o.count(".shapes"), 1u) << r.name;
+      EXPECT_EQ(o.count(".blur"), 1u) << r.name;
+      if (h == "kept") passes = o.all_passes;
+      EXPECT_EQ(o.all_passes, passes + (h == "separate" ? 2 : 0))
+          << r.name << ": the shared two are drawn again only where separate";
+    }
+    ASSERT_EQ(o.captures.size(), 4u) << r.name;
+    for (std::size_t k = 0; k < 4; ++k) {
+      const Capture& c = o.captures[k];
+      EXPECT_EQ(c.bytes.size(), std::size_t(kSide) * kSide * (c.kind == RootKind::Ids ? 4 : 16)) << r.name << ", " << c.node;
+      keep(captures, c.bytes);
+      if (h == "kept" || !ex.kernels) continue;
+      EXPECT_EQ(words_apart(want[k].bytes, c.bytes), 0u)
+          << r.name << ": " << (c.kind == RootKind::Ids ? "the ids of " : "the picture, ") << c.node << ", differ from the kept frame's";
+    }
+    if (h == "kept") want = o.captures;
+  }
+}
+
 // ---- Other frames ----------------------------------------------------------------------------------------------------
 
 /// The seed of frame `g`'s source, where the frame `changed` has another.
@@ -378,6 +430,7 @@ void reuse_arm(const Exec& base, bool submit_waits, std::vector<std::vector<std:
   if (captures) captures->insert(captures->end(), c.pictures.begin(), c.pictures.end());
   fit_side(bench, captures);
   two_splits(bench, captures);
+  hosted_ids(base, w, captures);
   std::printf("graph-check reuse: %u frames over %zu fused forms; products read %u, published %u, kept %u; the arm %.0f ms\n",
               c.frames, cases.size(), c.read, c.published, c.kept, ms_since(begun));
 }

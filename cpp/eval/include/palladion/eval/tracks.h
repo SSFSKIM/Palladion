@@ -41,6 +41,7 @@
 #include <span>
 #include <vector>
 
+#include "palladion/eval/reads.h"
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/schema.h"
 
@@ -57,9 +58,11 @@ struct Predecessor {
 bool check_tracks(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
 
 /// Resolution on the solved times: conflicts, predecessors, the spring-start sink
-/// check. Expects a package that passed check_tracks (and rechecks it).
+/// check. Expects a package that passed check_tracks (and rechecks it). With `order`, the read
+/// graph validate_expressions made of this composition, check_captures takes it and makes none.
 std::optional<std::vector<Predecessor>> resolve_tracks(const schema::ScenePackage& package,
                                                        std::span<const schema::SolvedInterval> solved,
-                                                       ir::Diagnostics& diagnostics);
+                                                       ir::Diagnostics& diagnostics,
+                                                       std::optional<ReadGraph> order = std::nullopt);
 
 }  // namespace palladion::eval

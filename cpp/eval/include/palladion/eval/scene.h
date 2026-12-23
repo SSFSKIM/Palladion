@@ -86,6 +86,27 @@ namespace palladion::eval {
 /// Column-major 4x4 acting on column vectors: m[column * 4 + row].
 using Mat4 = std::array<double, 16>;
 
+/// A frame's shutter as it is drawn: `steps` instants, spread evenly over the first `angle` / 360 of the frame. They
+/// travel together, since steps alone do not say when they are.
+struct Shutter {
+  std::uint32_t steps = 1;
+  std::uint32_t angle = 360;  // whole degrees, 1 to 360; 360 is the whole frame
+  static Shutter of(const schema::PresetSettingsT& settings);
+  /// Why no frame can be drawn with it; empty when one can.
+  std::string fault() const;
+  bool operator==(const Shutter&) const = default;
+};
+
+/// Writes into a preset's settings what is drawn for the shutter a caller asks for, 0 being "not given". The one place
+/// that chooses how motion blur is made: called where a preset is resolved, before its key is taken, so the key covers
+/// what is drawn. An angle alone leaves the method to the engine; steps alone cover 180 degrees. One step shows the
+/// frame's start whatever the angle, so it is always the whole frame's, and has the key of no blur.
+void choose_shutter(schema::PresetSettingsT& settings, std::uint32_t steps, std::uint32_t angle);
+
+/// When step `step` of `frame`'s shutter opens: floor(step * angle * frame length / (360 * steps)) after the frame's
+/// start. Step 0 opens at the start whatever the shutter: the static path and a StepClip's hold rest on it.
+std::int64_t step_time(const FrameGrid& grid, std::int64_t frame, const Shutter& shutter, std::uint32_t step);
+
 inline constexpr std::size_t kPropertyCount = std::size_t(schema::PropertyId::MAX) + 1;
 
 /// An axis-aligned box in world coordinates (frame units for Screen content). Empty
@@ -395,18 +416,17 @@ class SceneEvaluator {
   /// bake (as bakes_available for that node).
   std::optional<ClipMemoValue> clip_memo(const Memo& memo, ir::Diagnostics& diagnostics) const;
 
-  /// The times of a frame's shutter steps: step s of n opens at
-  /// frame_start(frame) + floor(s * frame length / n), so the steps spread evenly
-  /// over the frame from its start. `frame` is in range (FrameGrid::frame_in_range).
-  std::vector<std::int64_t> step_times(std::int64_t frame, std::uint32_t shutter_steps) const;
+  /// The times of a frame's shutter steps, in order (step_time). `frame` is in range
+  /// (FrameGrid::frame_in_range).
+  std::vector<std::int64_t> step_times(std::int64_t frame, const Shutter& shutter) const;
 
-  /// The FrameSnapshot of `frame` under the preset's `shutter_steps`, serialized
+  /// The FrameSnapshot of `frame` under the preset's `shutter`, serialized
   /// (root FrameSnapshot), which validate_snapshot accepts; nothing, with the
-  /// diagnostics, otherwise: a frame out of range or zero steps (SNAPSHOT_INVALID),
+  /// diagnostics, otherwise: a frame out of range or a shutter at fault (SNAPSHOT_INVALID),
   /// a plot not resolved (PLOT_UNRESOLVED), a transform that is not finite at this
   /// frame (an overflowing scale, a camera of zero scale; SNAPSHOT_INVALID naming
   /// the field), or else a defect of the evaluator.
-  std::optional<std::vector<std::uint8_t>> snapshot(std::int64_t frame, std::uint32_t shutter_steps,
+  std::optional<std::vector<std::uint8_t>> snapshot(std::int64_t frame, const Shutter& shutter,
                                                     ir::Diagnostics& diagnostics) const;
 
   /// Bytes a snapshot names by hash: a resource of the package, or a kernel the

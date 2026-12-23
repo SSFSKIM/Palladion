@@ -34,7 +34,7 @@ int main(int argc, char** argv) try {
   Model model(pool);
   const int W = w * scale, H = h * scale;
   for (const auto& [frame, pixels] : wanted) {
-    const auto f = worker.describe(frame, 1, diag);
+    const auto f = worker.describe(frame, {1}, diag);
     if (!f || diag.has_errors()) throw std::runtime_error("cannot describe frame " + std::to_string(frame));
     render::tier0::OverlayLists lists;
     std::vector<std::vector<LastMap>> maps;

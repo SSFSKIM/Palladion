@@ -42,8 +42,12 @@ eval::Mat4 mat4_of(const std::array<double, 6>& a) {
 
 }  // namespace
 
-std::optional<ViewFormCounts> view_form_counts(std::span<const std::uint8_t> package, std::uint32_t shutter_steps,
+std::optional<ViewFormCounts> view_form_counts(std::span<const std::uint8_t> package, const eval::Shutter& shutter,
                                                std::int64_t first, std::int64_t last, ir::Diagnostics& diagnostics) {
+  if (const std::string fault = shutter.fault(); !fault.empty()) {
+    diagnostics.add(ir::code("SNAPSHOT_INVALID"), fault);
+    return std::nullopt;
+  }
   const std::vector<std::uint8_t> copy(package.begin(), package.end());
   auto container = ir::parse_container(copy, ir::Verify::Full, diagnostics);
   if (!container) return std::nullopt;
@@ -56,7 +60,7 @@ std::optional<ViewFormCounts> view_form_counts(std::span<const std::uint8_t> pac
   const eval::RebaseForm form = e.rebase.form.load(std::memory_order_relaxed);
   for (std::int64_t f = first; f < last; ++f) {
     ++out.frames;
-    for (const std::int64_t t : ev->step_times(f, std::max<std::uint32_t>(1, shutter_steps))) {
+    for (const std::int64_t t : ev->step_times(f, shutter)) {
       ++out.instants;
       eval::EvaluatedScene whole = ev->evaluate(t);
       const eval::StepScene sc(whole);

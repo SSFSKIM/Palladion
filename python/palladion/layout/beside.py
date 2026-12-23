@@ -214,6 +214,24 @@ class _Line:
             return None
         return float(self.along[top])
 
+    def any_crest(self, height: float) -> float | None:
+        """The same where the ends of the curve may be as high or higher, as a cosine's are: how far
+        along the highest point is that it comes down from both ways before it is higher."""
+        if (found := self.crest(height)) is not None or len(self.points) < 3:
+            return found
+        y = self.points[:, 1]
+
+        def falls(side) -> bool:  # `side`: the heights from the point on
+            over = np.flatnonzero(side > side[0] + 1e-6)
+            return side[0] - side[:over[0] if len(over) else None].min() >= height
+
+        tops = np.flatnonzero((y[1:-1] >= y[:-2]) & (y[1:-1] >= y[2:])) + 1
+        tops = [t for t in tops if falls(y[t::-1]) and falls(y[t:])]
+        if not tops:
+            return None
+        most = max(y[t] for t in tops)
+        return float(self.along[next(t for t in tops if y[t] >= most - 1e-3 * height)])
+
 
 @dataclass
 class _Places:
@@ -264,7 +282,7 @@ class Wish:
 def _asked(line: _Line, at, height: float) -> float | None:
     """How far along the author's `at` is; None for a crest the curve has not got."""
     if at == "crest":
-        return line.crest(height)
+        return line.any_crest(height)
     share = {"start": 0., "end": 1.}.get(at, at)
     return float(line.along[0] + share * (line.along[-1] - line.along[0]))
 

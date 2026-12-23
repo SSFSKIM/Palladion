@@ -119,7 +119,7 @@ set_tests_properties(pld_loop_model_shards_cover PROPERTIES TIMEOUT 120)
 
 # The production driver (engine.h): the core on threads against the layer and N3's instances.
 find_package(Threads REQUIRED)
-pld_library(pld_loop_engine SOURCES src/engine.cpp src/estimates.cpp PUBLIC_DEPS pld_loop pld_graph pld_gpu pld_render_context
+pld_library(pld_loop_engine SOURCES src/engine.cpp src/residents.cpp src/estimates.cpp PUBLIC_DEPS pld_loop pld_graph pld_gpu pld_render_context
   Threads::Threads DEPS pld_loop_outputs pld_render_tier0 pld_view3d_prepare pld_coverage2d_cpu)
 target_compile_options(pld_loop_engine PRIVATE ${_pld_loop_prefix_map})
 
@@ -128,7 +128,7 @@ target_compile_options(pld_loop_engine PRIVATE ${_pld_loop_prefix_map})
 pld_test(pld_loop_trace_test SOURCES tests/trace_test.cpp
   DEPS pld_loop_engine pld_motion_composite pld_render_tier0 pld_view3d_prepare pld_graph_exec_kinds pld_graph_test_kinds
        pld_gpu_trace)
-target_include_directories(pld_loop_trace_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/graph/tests")
+target_include_directories(pld_loop_trace_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/graph/tests" src)
 target_compile_options(pld_loop_trace_test PRIVATE ${_pld_loop_prefix_map})
 set_tests_properties(pld_loop_trace_test PROPERTIES TIMEOUT 300)
 
@@ -143,7 +143,7 @@ pld_test(pld_loop_residency_test SOURCES tests/residency_test.cpp DEPS pld_loop_
 add_executable(pld_loop_product_test tests/product_test.cpp)
 target_link_libraries(pld_loop_product_test PRIVATE
   pld_loop_engine pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace GTest::gtest_main)
-target_include_directories(pld_loop_product_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/graph/tests")
+target_include_directories(pld_loop_product_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/graph/tests" src)
 target_compile_options(pld_loop_product_test PRIVATE -Wall -Wextra ${_pld_loop_prefix_map})
 add_test(NAME pld_loop_product_test COMMAND pld_loop_product_test --gtest_filter=ProductWalk.Divergences:ProductWalk.DeviceCreation)
 if(PALLADION_SANITIZE OR PALLADION_THREAD_SANITIZE)

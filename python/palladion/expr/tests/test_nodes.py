@@ -82,6 +82,84 @@ def test_both_build_the_same_graph_and_refuse_the_same_operands():
     assert python["count"] > 200 and python == native
 
 
+# A graph's numbers and bytes, and what it refuses, with what a scene has least of: equal targets and tables, loops in
+# loops, a loop variable kept, numbers no field takes.
+GRAPHS = r"""
+import hashlib, json, random
+from palladion import expr as X
+from palladion.expr import Expr, Graph, Op, Type
+from palladion.ir import schema_fb as fb
+from palladion.ir.builder import builder, report
+class Target:
+    def __init__(self, k): self.k = k
+    def __hash__(self): return hash(self.k)
+    def __eq__(self, other): return self.k == other.k
+    def __repr__(self): return f"target {self.k}"
+t, p, kept, said = X.time(), X.param(0), [], []
+def said_of(f):
+    try: said.append(f())
+    except Exception as e: said.append([type(e).__name__, str(e)])
+def written(g, *exprs, tables={}, force=True):
+    b = builder(1); b.ForceDefaults(force)
+    refs = [g.write_ref(b, e) for e in exprs]
+    graph = g.write(b, tables)
+    fb.CompositionStart(b); fb.CompositionAddExpr(b, graph); b.Finish(fb.CompositionEnd(b))
+    return [refs, hashlib.sha256(bytes(b.Output())).hexdigest(), len(g.nodes), [repr(x) for x in (g.reads, g.tables, g.unbound)]]
+x = X.read(Target(1)) * X.read(Target(2)) + X.read(Target(1))
+deep = X.loop(4, (0., p, t), lambda k, a, b, c: (a + k * b, X.loop(3, b, lambda j, s: s + j * k * c), X.where(a < c, a, c)))
+table = lambda k: X.SampledTable(0., 1., [[1., k], [2., 4.], [k, 8.]])
+s = [X.Expr(Op.Sampled, Type.F64, (t * i,), 0., i % 2, table(i // 2)) for i in range(4)]
+for force in (True, False):
+    said_of(lambda: written(Graph(), (x, t), [*deep, x], (), force=force))
+    said_of(lambda: written(Graph(), s, tables={table(0): 7, table(1): 2**32 - 1}, force=force))
+    said_of(lambda: written(Graph(), force=force))
+said_of(lambda: written(Graph(), s, tables={table(0): 7}))
+said_of(lambda: written(Graph(), s, tables=None))
+X.loop(4, 0., lambda k, a: kept.extend((k, a)) or a + k)
+said_of(lambda: written(Graph(), (x, kept[1] + 1, kept[0])))
+def after_a_kept_variable():
+    g = Graph(); g.index(kept[1] * kept[0]); return [repr(g.unbound), g.unbound is kept[1]]
+said_of(after_a_kept_variable)
+for i in (-1, 2**32 - 1, 2**32, 2**62): said_of(lambda: written(Graph(), (X.param(i),)))
+said_of(lambda: written(Graph(), (Expr(Op.Add, Type.F64, (t, p, x, t)), Expr(Op.Loop, Type.Tuple, ()), Expr(Op.Neg, Type.F64, (t,), -0.0, 9))))
+r = random.Random(5); pool = [t, p, x, *deep, X.const(-0.0), X.const(float("nan"))]
+for i in range(3000): pool.append(r.choice(pool[-40:]) * r.choice(pool) + r.random())
+said_of(lambda: written(Graph(), *(r.sample(pool, 3) for _ in range(200))))
+print(json.dumps([X._nodes.report()["nodes"], report()["writer"], said]))
+"""
+
+
+def test_a_graph_is_the_same_from_either_nodes_and_either_writer():
+    compiled()
+    got = {}
+    for nodes in ("python", "compiled"):
+        for writer in ("python", "compiled"):
+            p = subprocess.run([sys.executable, "-c", GRAPHS], capture_output=True, text=True,
+                               env={**os.environ, "PALLADION_EXPR_NODES": nodes, "PALLADION_WIRE_WRITER": writer})
+            assert p.returncode == 0, p.stderr
+            *which, got[nodes, writer] = json.loads(p.stdout)
+            assert which == [nodes, writer]
+    want = got.pop(("python", "python"))
+    names = [said[0] for said in want if isinstance(said[0], str)]
+    assert names == ["KeyError", "ValueError", "ValueError", *names[3:]] and "outside its loop" in str(want)
+    for which, said in got.items():
+        for i, (a, b) in enumerate(zip(want, said, strict=True)):
+            assert a == b, (which, i)
+
+
+def test_a_graph_ends_with_what_holds_it():
+    e = time()
+    for i in range(200_000):
+        e = e + 1.0
+    g = X.Graph()
+    assert g.index(e) == 200_001 and g.index(e) == 200_001 and g.nodes[-1] is e and g.nodes[0].op == Op.Time
+    g.mine = g  # a ring
+    gone = [weakref.ref(e), weakref.ref(g)]
+    del e, g
+    gc.collect()
+    assert [r() for r in gone] == [None, None]
+
+
 def test_one_node_for_one_key():
     x = time() * 2 + param(0)
     assert time() * 2 + param(0) is x and Expr(x.op, x.type, list(x.args)) is x

@@ -60,6 +60,7 @@ from __future__ import annotations
 from palladion.rate import smooth
 from palladion.timeline.animation import Animation
 from palladion.timeline.composition import Succession
+from palladion.mobject.animate import _recorded
 
 
 class ScoreValue:
@@ -76,8 +77,6 @@ class ScoreValue:
         self.name = name
 
     def __get__(self, item, owner=None):
-        from palladion.mobject.animate import _recorded
-
         if item is None:
             return self
         try:

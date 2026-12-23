@@ -33,7 +33,7 @@ def current():
 
 _NO_NUMBER = ("ends on a rate function that gives no number at its end (a rate that reads a tracker or the time "
               "varies, and a play's end is never forced from it)")
-_NOOP, _EDIT, _REPLACE, _PARTIAL, _UNKNOWN = "noop", "edit", "replace", "partial", "unknown"
+_NOOP, _EDIT, _REPLACE, _POINTS_MOVED, _PARTIAL, _UNKNOWN = "noop", "edit", "replace", "points", "partial", "unknown"
 
 # What a read reads, for a mark that leaves some reads answered (`_Unknown.reads`): paint, a
 # box or position (what a morph's aligned points leave as they were), or the points
@@ -69,7 +69,7 @@ def _category(name: str) -> str:
 class _Decision:
     """What the leaf of a one-animation play does to the script state (`ScriptState._decide`):
     nothing, an edit of its subject's shadow that reads `operands`, the source of a
-    replacement, a mark that leaves some reads answered (`reads`, on `marks`), or unknown
+    replacement, new places for its subject's own points (`_Moved`), a mark that leaves some reads answered (`reads`, on `marks`), or unknown
     (`why`)."""
 
     __slots__ = ("kind", "subject", "operands", "why", "reads", "marks")
@@ -1296,6 +1296,11 @@ class ScriptState:
                 return _partway(r)
             return _Decision.partial(_touched(item), _POINTS, "leaves its points aligned to another shape's, which "
                                                               "this build does not follow at the script's line")
+        if hasattr(kind, "_points_at_end"):  # the subject's own points, each where the item says
+            r = _ends(item, 1.0, end)
+            if r == 0.0:
+                return _NOOP_DECISION
+            return _Decision(_POINTS_MOVED, item.mobjects[0]) if r == 1.0 else _partway(r)
         if kind in (ReplacementTransform, Transform, TransformMatchingTex):
             # 1: the source left wearing the target's state; 0: as it was. Either way its
             # points are aligned to the target's (its box as it is). Cases
@@ -1342,7 +1347,8 @@ class ScriptState:
             return False
         why, remedy = None, ""
         # A replacement takes its target's whole state, so its subject's own need not be known.
-        if self._marked(d.subject, whole=False) if d.kind == _EDIT else \
+        moves = d.kind == _EDIT and self.item_unknown and _only_shifts(leaf.item) and self._items_apart(d.subject)
+        if (not moves and self._marked(d.subject, whole=False)) if d.kind in (_EDIT, _POINTS_MOVED) else \
                 any(id(x) in self.unknown for x in _owners_above(d.subject)):
             earlier = self._left(d.subject)
             why = f"edits {d.subject!r}, which holds an object {earlier or 'whose state at this line is not known here'}"
@@ -1403,6 +1409,8 @@ class ScriptState:
                                   reads=_PLACING)
             return
         self.touch(d.subject)
+        if d.kind == _POINTS_MOVED:
+            return _Moved(self, d.subject, leaf.item)
         try:
             return Cut(self, leaf.item, writing, leaf.held)
         except Exception as e:  # noqa: BLE001 - a cut which needs the solve cannot answer here
@@ -1527,6 +1535,9 @@ class ScriptState:
             if inside_edit:
                 return None
             raise
+        items = self._items_apart(h) if copy_memo is None and self.item_unknown and _category(name) == "box" else None
+        if items:
+            return self._made_for_read(h, _handles(h), {}, base=items)
         partly = False  # a mark that leaves this read answered: the answer is not kept for another read
         placed = taken = False
         whole = False  # a read a placement leaves answered, of an object it moves as a whole
@@ -1579,6 +1590,34 @@ class ScriptState:
             return h if taken else None
         return self._made_for_read(h, _handles(h), {})
 
+    def _items_apart(self, h) -> set:
+        """The ids of what `h`'s layouts hold, where all that is not known of `h` is what an item of
+        a layout now draws; else none. A layout's box is the room its items were laid out in, which
+        no play lays out again whatever becomes of an item, so it is known where the layout stands."""
+        from palladion.mobject.membership import reachable
+        from palladion.mobject.owner import LayoutOwner
+
+        outside, items, stack = {}, set(), [h]
+        while stack:
+            x = stack.pop()
+            if id(x) in outside:
+                continue
+            outside[id(x)] = x
+            if isinstance(x, LayoutOwner) and id(x) in self.item_unknown:
+                items.update(id(m) for m in reachable([x])[1:])
+            else:
+                stack.extend(x._placed_members())
+        items -= outside.keys()
+        slots = {id(m) for targets in self._replacements.values() for m in targets} | self._replacements.keys()
+        if slots & (items | outside.keys()):  # which shape stands in a slot is not known
+            return set()
+        for x in _contributors(outside.values()):
+            if (id(x) in self.unknown or id(x) in self.updated or _carries_updater(x) is not None or _avoids(x)
+                    or getattr(x, "_grows_within", None) is not None
+                    or (id(x) in self.item_unknown and id(x) in outside and not isinstance(x, LayoutOwner))):
+                return set()
+        return items
+
     def _is_shadow(self, h) -> bool:
         ref = self._temps.get(id(h))
         if ref is not None and ref() is h:
@@ -1606,13 +1645,38 @@ class ScriptState:
         except TypeError:  # a handle no weak reference reaches: asked again each read
             pass
 
-    def _made_for_read(self, h, family, memo):
-        """A fresh graph for a whole copy or a read spanning several poses."""
+    def _made_for_read(self, h, family, memo, *, base=()):
+        """A fresh graph for a whole copy or a read spanning several poses; `base`: the ids of the
+        handles that stand in it as they do before the timeline."""
         from palladion.mobject.copying import copy_at_poses
         from palladion.mobject.plain_reads import Off
 
         with Off():
-            return copy_at_poses(h, family, self.memo, memo)
+            poses = {k: v for k, v in self.memo.items() if (k[-1] if type(k) is tuple else k) not in base} if base else \
+                self.memo
+            return copy_at_poses(h, family, poses, memo)
+
+
+class _Moved:
+    """A path's own points at the places an animation leaves them, its paint as it was."""
+
+    def __init__(self, state, subject, item):
+        self.state, self.subject, self.item = state, subject, item
+
+    def publish(self) -> None:
+        import numpy as np
+
+        from palladion.layout.measure import keep_laid_out_path
+        from palladion.mobject.handle import settling
+        from palladion.mobject.membership import scene_affine
+        from palladion.mobject.plain_reads import Off
+
+        with settling(), Off():
+            shadow, points = self.state.touch(self.subject), self.item._points_at_end()
+            keep_laid_out_path(shadow.node)
+            if (above := scene_affine(shadow)) is not None:  # drawn in a layout: in its coordinates
+                points = (points - above[1]) @ np.linalg.inv(above[0]).T
+            shadow._set_points(points)
 
 
 def _is_handle(v) -> bool:

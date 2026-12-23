@@ -335,7 +335,7 @@ class Axes(Owner, CoordinateSystem):
             for config in (self.x_axis_config, self.y_axis_config):
                 LiveRange._check(config.get("scaling"))
         if isinstance(x_range, BarRange):
-            self._trimmed, self._bar_places = x_range.trim, x_range.places
+            self._trimmed, self._bar_places, self._bar_sets = x_range.trim, x_range.places, x_range.sets
         if isinstance(numbers, (tuple, list)) and numbers and isinstance(numbers[0], Mapping):
             self._labelled = {text: float(v) for v, text in numbers[0].items() if isinstance(text, str)}
         cross = self._settle_cross(cross_at, (x_range, y_range), (axis_config, x_axis_config, y_axis_config))
@@ -378,6 +378,7 @@ class Axes(Owner, CoordinateSystem):
 
     _live_ranges = False
     _trimmed = 0.0  # what a `bar_range` left out (`Bars._in_range`)
+    _bar_sets: tuple = ()  # the places and the spacing of each set of bars it was given (`bars._spacing`)
     _bar_places: dict[str, float] | None = None  # where the bar of each name stands (`bars._places_of`)
     _labelled: Mapping[str, float] = MappingProxyType({})  # the labels by value of the x axis, as given
     _cross = None, None  # the value of each axis the other crosses at, where it is not `_origin_shift`'s
@@ -616,6 +617,8 @@ class Axes(Owner, CoordinateSystem):
 
     def plot_line_graph(self, x_values, y_values, z_values=None, line_color=PURE_YELLOW, add_vertex_dots: bool = True,
                         vertex_dot_radius: float | None = None, vertex_dot_style: dict | None = None, **kwargs):
+        """The points of two lists joined by straight lines: a `VDict` with `"line_graph"` and, unless
+        `add_vertex_dots=False`, `"vertex_dots"`."""
         return plot_line_graph(self, x_values, y_values, z_values, line_color, add_vertex_dots, vertex_dot_radius,
                                vertex_dot_style, **kwargs)
 

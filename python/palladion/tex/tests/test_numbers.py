@@ -424,18 +424,22 @@ def test_a_group_holding_an_old_character_is_refused_before_anything_changes(fak
 
 
 def test_what_can_fail_fails_before_the_tree_changes(fake) -> None:
-    from palladion.expr import time
-    d = Integer(12)
-    d.node.fill_color = (time(), 0, 0)  # a character's paint cannot be read
-    before = _state_without_reads(d)
-    with pytest.raises(Exception, match="TIME_VARYING_READ"):
-        d.set_value(345)
-    assert _state_without_reads(d) == before
     e = Integer(12)
+    before = _state_without_reads(e)
     e.include_background_rectangle = True
     with pytest.raises(NotImplementedError, match="include_background_rectangle"):
         e.set_value(345)
+    assert _state_without_reads(e) == before
     assert e.get_value() == 12 and e.node.source == "{1}{2}"
+
+
+def test_new_characters_take_a_colour_that_follows_a_value(fake) -> None:
+    from palladion.expr import Expr, time
+    d = Integer(12)
+    d.set_color((time(), 0, 0))
+    d.set_value(345)
+    d[0]  # declares its glyphs
+    assert all(isinstance(g.node.base("fill_color")[0], Expr) for g in d._glyphs) and len(d._glyphs) == 3
 
 
 def _state_without_reads(d) -> tuple:

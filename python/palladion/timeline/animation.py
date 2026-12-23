@@ -55,6 +55,10 @@ from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import stepping as _stepping
 from palladion.mobject.stepping import guard_score as _guard_score
 from palladion.rate import linear, smooth
+from palladion.mobject.handle import Mobject, family_nodes, take
+from palladion.core import Node
+from palladion.mobject import edits
+from palladion.mobject.plain_reads import SEQ
 
 _IN_CALL = False
 _stepping.register(globals())
@@ -225,9 +229,6 @@ def _stamping(init):
             if outer:
                 d.pop("_making", None)
         if outer:
-            from palladion.mobject import edits
-            from palladion.mobject.plain_reads import SEQ
-
             d["_made_seq"] = next(SEQ)
             edits.snapshot(self)
 
@@ -242,6 +243,11 @@ class Item:
     """A node of the timeline tree: an animation, a narration, or a group. Each takes its
     place in the making order the script's base edits share (`_made_seq`, `mobject.edits`) when
     its construction ends, so an edit its own constructor makes is before it."""
+
+    # What few items have, asked of every one: answered here, not by an exception (`Mobject._equation`).
+    _native_beat = False
+    _result_source = None
+    _layout_calls = None
 
     def _guard_recording(self, name: str) -> None:
         _guard_score(f"{type(self).__name__}.{name}")
@@ -406,8 +412,6 @@ class Item:
 
     def _taken(self) -> None:
         """This item joined a timeline tree: its handles' bases are the timeline's from now on."""
-        from palladion.mobject.handle import take
-
         take(self._handles(), self)
 
 
@@ -600,8 +604,6 @@ class Animation(Item):
     # -- change (AD7) ------------------------------------------------------------------
     def subjects(self):
         """The nodes this animation acts on: its subjects' families' (a collection's members')."""
-        from palladion.mobject.handle import family_nodes
-
         return family_nodes(self.mobjects, type(self).__name__)
 
     def outermost_subjects(self):
@@ -787,16 +789,12 @@ def _stand_in(item, held):
 
 def _handles_only(mobjects, what: str) -> None:
     """Refuses what is not a handle; an item names the handles it is given (`edits.name`)."""
-    from palladion.core import Node
-    from palladion.mobject.edits import name
-    from palladion.mobject.handle import Mobject
-
     for m in mobjects:
         if not isinstance(m, Mobject):
             if isinstance(m, Node):
                 raise TypeError(f"{what} takes handles, not core nodes: wrap it as Mobject(node)")
             raise TypeError(f"{what}: {type(m).__name__} is not a mobject")
-    name(mobjects)
+    edits.name(mobjects)
 
 
 # Manim's per-frame and lifecycle methods of an animation raise MANIM_IDIOM (compat/).
@@ -915,13 +913,28 @@ def _refuse_group_arguments(name: str, kwargs: dict) -> None:
         f"{plays} and scales their timings to its run time, or give each animation its own: {own}", file, line)
 
 
+@functools.cache
+def _states(cls: type, name: str) -> bool:
+    """Whether a class of `cls`'s says what `name` is (`ChangeSpeed.animations`)."""
+    return any(name in k.__dict__ for k in cls.__mro__)
+
+
+def held(item) -> list:
+    """What `item` holds, its `items` and then its `animations`. Most items hold neither, and asking them
+    by `getattr` costs an exception each (`compat.idioms`)."""
+    d, cls = getattr(item, "__dict__", {}), type(item)
+    out = [*item.items] if "items" in d or _states(cls, "items") else []
+    if "animations" in d or _states(cls, "animations"):
+        out += item.animations
+    return out
+
+
 def _take_tree(item: Item) -> None:
     stack = [item]
     while stack:
         it = stack.pop()
         it._taken()
-        stack.extend(getattr(it, "items", ()))
-        stack.extend(getattr(it, "animations", ()))
+        stack.extend(held(it))
 
 
 class Sequential(_Group):

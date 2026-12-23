@@ -15,7 +15,7 @@ from palladion.core.scene import layout_wire
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 
-from .measure import FlexLayout, GridLayout, LayoutRequest, _affine, _base, _planar_identity, label
+from .measure import FlexLayout, GridLayout, LayoutRequest, _affine, _base, _planar_identity, label, laid_out_path
 
 
 def _identify(out, source):
@@ -51,9 +51,10 @@ def projection_key(request: LayoutRequest, nodes: list[core.Node]):
         elif isinstance(source, core.Path):
             # Raw byte comparisons are valid for the core's own array
             # formats; let Path validate and normalize any other inputs.
-            if getattr(source.verbs, "dtype", None) != "uint8" or getattr(source.points, "dtype", None) != "float64":
+            verbs, points = laid_out_path(source)
+            if getattr(verbs, "dtype", None) != "uint8" or getattr(points, "dtype", None) != "float64":
                 return None
-            payload = (source.verbs.tobytes(), source.points.tobytes())
+            payload = (verbs.tobytes(), points.tobytes())
         elif isinstance(source, core.Text) and not source.children:
             payload = (source.source, source.style)
         elif isinstance(source, core.Equation) and source.engine == fb.TexEngine.Typst and not source.children:
@@ -70,7 +71,7 @@ def projection_key(request: LayoutRequest, nodes: list[core.Node]):
 def _geometry(source, page=None):
     """One leaf payload and, for external TeX, the page supplying its glyphs."""
     if isinstance(source, core.Path):
-        return core.Path(source.verbs, source.points), None
+        return core.Path(*laid_out_path(source)), None
     if isinstance(source, core.Text):
         return core.Text(source.source, style=source.style), None
     if isinstance(source, core.Equation):

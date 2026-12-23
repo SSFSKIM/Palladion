@@ -437,7 +437,8 @@ bool Preparer::run() {
   const PackageResources resources{[&](std::uint32_t r) { return e_.container->resource(r); },
                                    std::uint32_t(e_.container->resources.size()), points ? &*points : nullptr};
   std::vector<NodeFacts> through;  // facts through reads, as validation computed them
-  if (!validate_expressions(pkg, d_, through, &resources) || !check_tracks(pkg, d_) ||
+  std::optional<ReadGraph> graph;  // reads (C3 AD6): the order of evaluation's steps, and what each read reads
+  if (!validate_expressions(pkg, d_, through, &resources, &graph) || !check_tracks(pkg, d_) ||
       !check_sampled_expressions(pkg, resources.count, resources.bytes, d_))
     return false;
   e_.graph = package_graph(pkg, resources);  // from_schema's nodes, indexed as `through` is
@@ -595,9 +596,6 @@ bool Preparer::run() {
       if (e_.box_masked[i] && e_.nodes[i].parent >= 0) e_.box_masked[std::size_t(e_.nodes[i].parent)] = 1;
   }
 
-  // Reads (C3 AD6): the order of evaluation's steps, and what each read reads.
-  auto graph = read_graph(pkg, e_.graph, d_);
-  if (!graph) return false;
   // A property no node sets, tracks or reads has no step: it keeps the blank node's
   // unset value (and so no read waits on it).
   e_.order_of.assign(graph->order.size(), -1);
@@ -2504,12 +2502,29 @@ EvaluatedScene SceneEvaluator::evaluate_in(std::int64_t t, InstantState state,
 
 const SceneEvaluator::Impl& impl_of(const SceneEvaluator& e) { return *e.impl_; }
 
-std::vector<std::int64_t> SceneEvaluator::step_times(std::int64_t frame, std::uint32_t shutter_steps) const {
-  const std::int64_t start = impl_->grid.frame_start(frame);
-  const std::int64_t length = impl_->grid.frame_start(frame + 1) - start;
+Shutter Shutter::of(const S::PresetSettingsT& settings) { return {settings.shutter_steps, settings.shutter_angle}; }
+
+std::string Shutter::fault() const {
+  if (steps == 0) return "shutter_steps: 0; a preset has at least one shutter step";
+  if (angle == 0 || angle > 360)
+    return "shutter_angle: " + std::to_string(angle) + "; a shutter is open for 1 to 360 degrees of its frame";
+  return {};
+}
+
+void choose_shutter(S::PresetSettingsT& settings, std::uint32_t steps, std::uint32_t angle) {
+  if (steps == 0 && angle == 0) return;
+  settings.shutter_steps = steps ? steps : 8;  // how the engine draws an angle today
+  settings.shutter_angle = settings.shutter_steps == 1 ? 360 : angle ? angle : 180;
+}
+
+std::int64_t step_time(const FrameGrid& grid, std::int64_t frame, const Shutter& shutter, std::uint32_t step) {
+  const std::int64_t start = grid.frame_start(frame), length = grid.frame_start(frame + 1) - start;
+  return start + std::int64_t(__int128(step) * shutter.angle * length / (__int128(360) * shutter.steps));
+}
+
+std::vector<std::int64_t> SceneEvaluator::step_times(std::int64_t frame, const Shutter& shutter) const {
   std::vector<std::int64_t> out;
-  for (std::uint32_t s = 0; s < shutter_steps; ++s)
-    out.push_back(start + std::int64_t(__int128(s) * length / shutter_steps));
+  for (std::uint32_t s = 0; s < shutter.steps; ++s) out.push_back(step_time(impl_->grid, frame, shutter, s));
   return out;
 }
 

@@ -758,3 +758,19 @@ def test_a_plane_moved_by_an_animation_shows_its_boxs_edge(pld_ir_build) -> None
     segs = [seg for d in _segments(pld_ir_build.snapshot_json(12)) for seg in d[0]]
     left = min(min(a[0], b[0]) for a, b in segs)
     assert left == pytest.approx(-64 / 9 + 3, abs=1e-5)
+
+
+@pytest.mark.parametrize("after", ["FadeOut", "ReplacementTransform", "Uncreate", "a line alone"])
+def test_a_drawn_plane_can_leave_again(after, pld_ir_build) -> None:
+    """`Create` changes the plane's two forms over by the visibility of its lines, and a later
+    animation that takes the plane away writes who is on screen: each line comes on with the plane."""
+    import palladion as P
+
+    s, plane = P.Scene(fps=10), NumberPlane(x_range=(-3, 3, 1), y_range=(-2, 2, 1))
+    s.play(P.Create(plane))
+    s.play({"FadeOut": lambda: P.FadeOut(plane), "Uncreate": lambda: P.Uncreate(plane),
+            "ReplacementTransform": lambda: P.ReplacementTransform(plane, plane.copy().shift(P.UP)),
+            "a line alone": lambda: P.FadeOut(plane.background_lines[0])}[after]())
+    s.wait(.5)
+    r = pld_ir_build(s)
+    assert r.returncode == 0, r.stderr
