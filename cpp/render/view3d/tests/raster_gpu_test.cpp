@@ -106,9 +106,9 @@ TEST(RasterOutputsGpu, AFrameHasOnePictureWhereverItsViewCameFrom) {
   namespace reuse = graph::check::reuse;
   const Meshes meshes;
   TestStore store(*dev);
-  for (const bool linear : {false, true}) {
-    if (linear && dev->deviceClass() != gpu::DeviceClass::VulkanCore) continue;
-    const auto reg = registry(linear);
+  for (const bool one_plane : {false, true}) {
+    if (one_plane && dev->deviceClass() != gpu::DeviceClass::VulkanCore) continue;
+    const auto reg = registry(one_plane);
     std::string why;
     const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
     ASSERT_TRUE(pl) << why;
@@ -124,7 +124,7 @@ TEST(RasterOutputsGpu, AFrameHasOnePictureWhereverItsViewCameFrom) {
     };
     std::vector<reuse::Case> cases;
     for (const FusedOutput form : loop::kFusedOutputs) {
-      if (form == (linear ? FusedOutput::Planes : FusedOutput::Linear)) continue;
+      if (one_plane ? planar(form) : linear(form)) continue;
       const auto subject = [&](float camera) {
         Ask ask = size;
         ask.form = form;
