@@ -96,7 +96,7 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
 
 bool reads_view(std::string_view kind) {
   return kind == "engine.view3d" || kind == kShutter || kind == kSurfaces || kind == kLit || kind == kWideSurfaces || kind == kWideLit ||
-         kind == kFrontSurfaces || kind == kWideFrontSurfaces ||
+         kind == kFrontSurfaces || kind == kWideFrontSurfaces || kind == kWideUnderSurfaces ||
          kind.starts_with(kKeySurfaces);
 }
 
@@ -1021,6 +1021,12 @@ gpu::RenderPipelineDesc open_pipeline(std::string label) {
   return p;
 }
 
+// open.slang's.
+struct OpenPush {
+  alignas(16) float background[4];
+  U width, height, across, pad;
+  std::uint64_t tiles;
+};
 static void draw(RecordContext& c, gpu::Pipeline* pipeline, U k, bool keep_depth, const gpu::RenderArea& area,
                  const Under* under = nullptr, const Target& target = {}) {
   const auto& f = frame(c.frame);
@@ -1030,11 +1036,7 @@ static void draw(RecordContext& c, gpu::Pipeline* pipeline, U k, bool keep_depth
   auto* e = c.list.render(c.pass, targets, area);
   if (!e) return;
   if (under) {
-    struct {
-      alignas(16) float background[4];
-      U width, height, across, pad;
-      std::uint64_t tiles;
-    } open{{}, target.width, target.height, (c.width + 2 * target.margin + 15) / 16, 0, e->address(under->tiles) + 32};
+    OpenPush open{{}, target.width, target.height, (c.width + 2 * target.margin + 15) / 16, 0, e->address(under->tiles) + 32};
     std::ranges::copy(std::span(f.view3d.steps[k].background).first(3), open.background);
     e->drawIndirect(under->open, &open, sizeof open, under->tiles, 0);
   }
@@ -1096,6 +1098,17 @@ gpu::RenderPipelineDesc pipeline(std::string label) {
   p.colors = {{gpu::Format::R32Uint}};
   return p;
 }
+gpu::RenderPipelineDesc under_pipeline(std::string label) {
+  auto p = pipeline(std::move(label));
+  p.module = shaders::view_ids_under();
+  return p;
+}
+gpu::RenderPipelineDesc open_pipeline(std::string label) {
+  auto p = pipeline(std::move(label));
+  p.module = shaders::view_open(), p.vertex = "vsOpenPlace", p.fragment = "fsOpenIds";
+  p.depthCompare = gpu::CompareOp::Always;
+  return p;
+}
 gpu::ComputePipelineDesc addresses_pipeline() { return {shaders::addresses(), "csAddresses", "view3d.addresses"}; }
 
 Sizes sizes(const SizeContext& c) {
@@ -1142,17 +1155,30 @@ void record_addresses(RecordContext& c, gpu::Pipeline* pipeline, bool lit) {
   e->end();
 }
 
-void record(RecordContext& c, gpu::Pipeline* pipeline, bool front) {
+static void draw(RecordContext& c, gpu::Pipeline* pipeline, std::span<const U> draws, gpu::Pipeline* open) {
   const auto& f = frame(c.frame);
-  const gpu::Attachment targets[] = {{.use = 2}, {.use = 3, .store = false}};
+  gpu::Attachment targets[] = {{.use = 2}, {.use = 3, .store = false}};
+  if (open) targets[1].clearDepth = 1;  // the nearest there is: nothing is drawn but where a tile is opened
   auto* e = c.list.render(c.pass, targets, {});
   if (!e) return;
+  const std::size_t own = c.uses.size() - 2;  // of record_under's two
+  if (open) {
+    const raster_step::OpenPush push{{}, c.width, c.height, 0, 0, e->address(c.uses[own][0]) + kOpenWords * sizeof(U)};
+    e->drawIndirect(open, &push, sizeof push, c.uses[own][0], 0);
+  }
   if (auto* counts = regions::CounterScope::current()) counts->view_raster_pixels += Bytes(c.width) * c.height;
   abi::Raster push{};
   push.step = e->address(c.uses[0][0]);
   push.draws = e->address(c.uses[1][0]);
-  if (draw_meshes(c, *e, pipeline, push, f, front ? f.numbered() : f.view3d.opaque, kStepUses, c.nodes.front()->params[2].u)) e->end();
+  if (open) push.opaque_depth = e->handle(c.uses[own + 1][0]);
+  if (draw_meshes(c, *e, pipeline, push, f, draws, kStepUses, c.nodes.front()->params[2].u)) e->end();
 }
+
+void record(RecordContext& c, gpu::Pipeline* pipeline, bool front) {
+  const auto& f = frame(c.frame);
+  draw(c, pipeline, front ? f.numbered() : f.view3d.opaque, nullptr);
+}
+void record_under(RecordContext& c, gpu::Pipeline* pipeline, gpu::Pipeline* open) { draw(c, pipeline, frame(c.frame).view3d.opaque, open); }
 
 }  // namespace id_step
 

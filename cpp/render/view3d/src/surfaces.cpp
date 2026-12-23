@@ -29,10 +29,11 @@ struct Find {
 static_assert(sizeof(Find) == shaders::push::find_surfaces::g::size && sizeof(Find) <= gpu::kPushBytes);
 constexpr U kRecordWords = 4;
 
+enum class Of { View, Front, Under };  // which surfaces: engine.surfaces', engine.surfaces.front's, engine.surfaces.under's
 enum Slot : U { Initial = id_step::kSlots, Pool, Report };
 enum Pass : U { Addresses, Numbers, Initialize, FindSurfaces, Keep };
 
-Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
+Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, Of of) {
   constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy;
   Fragment f;
   f.cpu = true;
@@ -50,6 +51,11 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
               {"initialize pool", gpu::PassKind::Copy, 0, Axis::None, {{SlotRef::own(Initial), Read, copy}, {SlotRef::own(Pool), Write, copy}}, {}, {}},
               std::move(find),
               {"report", gpu::PassKind::Copy, 0, Axis::None, {{SlotRef::own(Pool), Read, copy}, {SlotRef::own(Report), Write, copy}}, {}, {}}};
+  if (of == Of::Under) {
+    const std::uint32_t open = std::uint32_t(nodes.front().inputs.size()) - 1;
+    f.passes[Numbers].uses.push_back({SlotRef::input(open, 0, OpenTiles), Read, gpu::kStageIndirect | gpu::kStageVertex});
+    f.passes[Numbers].uses.push_back({SlotRef::input(open, 0, OpenNear), Read, gpu::kStageFragment});
+  }
   f.judged = {{"surfaces", {Report}}};
   f.capacities = {"rest"};
   return f;
@@ -63,13 +69,13 @@ Bytes rest_records(const SizeContext& c) {
   return std::min(3 * pixels, c.learned[0].value_or(std::max<Bytes>(1, pixels / 8)));
 }
 
-Sizes sizes(const SizeContext& c, bool front) {
+Sizes sizes(const SizeContext& c, Of of) {
   Sizes s = id_step::sizes(c);
   if (!s.error.empty()) return s;
   s.slots[0] += sizeof(SurfaceCamera);
   for (int k = 0; k < 3; ++k) s.slots.push_back(sizeof(gpu::BumpCounterWords));
   s.counts = raster_step::counts(c.frame, c.width, c.height);
-  if (front)
+  if (of == Of::Front)
     for (const U draw : data_of(c.frame).front()) std::ranges::find(s.counts, "opaque", &Count::name)->total += data_of(c.frame).index_count(draw) / 3;
   s.counts.push_back({"rows", c.height, 1});
   if (rest_records(c) > (UINT32_MAX - Bytes(gpu::kBumpInFlight) * 3 * kRecordWords) / kRecordWords)
@@ -91,10 +97,12 @@ void upload(const CpuContext& c) {
   if (auto* counts = regions::CounterScope::current()) counts->view_stream_bytes += sizeof camera + sizeof pool;
 }
 
-void record(RecordContext& c, bool front) {
+void record(RecordContext& c, Of of) {
   switch (c.template_index) {
     case Addresses: return id_step::record_addresses(c, c.pipelines[0]);
-    case Numbers: return id_step::record(c, c.pipelines[1], front);
+    case Numbers:
+      if (of == Of::Under) return id_step::record_under(c, c.pipelines[1], c.pipelines[3]);
+      return id_step::record(c, c.pipelines[1], of == Of::Front);
     case Initialize:
     case Keep: c.list.copy(c.pass, 0, 0, sizeof(gpu::BumpCounterWords)); return;
     default: break;
@@ -105,7 +113,7 @@ void record(RecordContext& c, bool front) {
   const U begin = U(c.chunk.begin), end = U(c.chunk.end);
   e->bump({1, 0, U(c.sizes.output_bytes[0][SurfacesRest] / 4), 3 * kRecordWords, 0, gpu::BumpForm::Guarded});
   U from = 1;  // the first number that it looks for
-  if (front) {
+  if (of == Of::Front) {
     const auto& f = data_of(c.frame);
     from = UINT32_MAX;
     for (const U draw : f.front())
@@ -185,7 +193,7 @@ void register_surfaces_kind(Registry& r) {
 }
 
 namespace {
-void implement(Registry& r, std::string kind, bool front = false) {
+void implement(Registry& r, std::string kind, Of of = Of::View) {
   exprnodes::ensure_streams_form(r);
   Implementation i;
   i.kind = kind;
@@ -199,11 +207,16 @@ void implement(Registry& r, std::string kind, bool front = false) {
   x.modules = {shaders::addresses(), shaders::view_ids(), shaders::find_surfaces()};
   x.pipelines = {id_step::addresses_pipeline(), id_step::pipeline("surfaces.view"),
                  gpu::ComputePipelineDesc{x.modules[2], "csFindSurfaces", "surfaces.find"}};
-  x.plan = plan;
+  if (of == Of::Under) {
+    i.forms.inputs.push_back({kOpenForm});
+    x.modules[1] = shaders::view_ids_under(), x.modules.push_back(shaders::view_open());
+    x.pipelines[1] = id_step::under_pipeline("surfaces.under"), x.pipelines.push_back(id_step::open_pipeline("surfaces.open"));
+  }
+  x.plan = [of](std::span<const NodeShape> nodes, const PlanContext& pc) { return plan(nodes, pc, of); };
   x.outputs = [](const SizeContext& c) { return std::vector<std::vector<Bytes>>{{0, 0, 0, rest_records(c) * 16}}; };
-  x.sizes = [front](const SizeContext& c) { return sizes(c, front); };
+  x.sizes = [of](const SizeContext& c) { return sizes(c, of); };
   x.cpu = upload;
-  x.record = [front](RecordContext& c) { record(c, front); };
+  x.record = [of](RecordContext& c) { record(c, of); };
   x.judge = judge;
   std::string error;
   if (!r.add_implementation(std::move(i), &error) || !r.prefer(kind, gpu::DeviceClass::VulkanCore, {"surfaces.ids"}, &error))
@@ -213,8 +226,21 @@ void implement(Registry& r, std::string kind, bool front = false) {
 
 void register_surfaces(Registry& r) { 
   implement(r, kSurfaces), implement(r, kWideSurfaces);
-  implement(r, kFrontSurfaces, true), implement(r, kWideFrontSurfaces, true);
+  implement(r, kFrontSurfaces, Of::Front), implement(r, kWideFrontSurfaces, Of::Front);
 }
+
+void register_under_surfaces_kind(Registry& r) {
+  const NodeKind* wide = r.kind(kWideSurfaces);
+  if (!wide) throw std::logic_error("register_under_surfaces_kind: after register_surfaces_kind");
+  NodeKind k = *wide;
+  k.id = kWideUnderSurfaces;
+  PortDecl open;
+  open.name = "open";
+  k.inputs.push_back(open);
+  std::string error;
+  if (!r.add_kind(std::move(k), &error)) throw std::logic_error("register_under_surfaces_kind: " + error);
+}
+void register_under_surfaces(Registry& r) { implement(r, kWideUnderSurfaces, Of::Under); }
 
 std::string key_surfaces(U divide) { return kKeySurfaces + std::to_string(divide); }
 void register_key_surfaces(Registry& r) {

@@ -112,6 +112,25 @@ void csSurfaces(uint3 t : SV_DispatchThreadID) {
     }
 }
 
+// A node in the place of the one that opens tiles for engine.surfaces.under.wide: `count` words as they come, then a word a
+// pixel, the nearest draw's.
+struct OpenArgs {
+    uint* from;
+    uint* tiles;
+    uint2 size;
+    uint count, pad;
+    DescriptorHandle<WTexture2D<uint2>> near;
+};
+[[vk::push_constant]] ConstantBuffer<OpenArgs> gOpen;
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csOpen(uint3 t : SV_DispatchThreadID) {
+    if (any(t.xy >= gOpen.size)) return;
+    const uint at = t.y * gOpen.size.x + t.x;
+    if (at < gOpen.count) gOpen.tiles[at] = gOpen.from[at];
+    gOpen.near.Store(int2(t.xy), uint2(asuint(1.0), gOpen.from[gOpen.count + at]));
+}
+
 // A node in the place of one that makes shadows (view3d/lit.h, kLampSharesForm): shares that follow from the place alone,
 // so that a test knows each. `which` over 15: the lamp `which - 16` in full and the others not at all; 15: none; else a
 // pattern.

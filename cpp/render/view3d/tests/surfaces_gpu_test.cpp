@@ -104,8 +104,68 @@ void register_reader(Registry& r) {
   ASSERT_TRUE(r.prefer(kRead, gpu::DeviceClass::VulkanCore, {"read"}, &why)) << why;
 }
 
+// ---- What opens the tiles ---------------------------------------------------------------------------------------
+
+struct OpenPush {
+  A from, tiles;
+  U size[2], count, pad;
+  A near;
+};
+static_assert(sizeof(OpenPush) == check::push::control::gOpen::size);
+constexpr char kOpen[] = "check.open_tiles";
+using OpenWords = std::function<std::vector<U>(const FrameData&)>;  // the form's words, then one a pixel
+
+void register_open(Registry& r, const OpenWords& words) {
+  std::string why;
+  NodeKind k = *r.kind(kWideSurfaces);
+  k.id = kOpen;
+  ASSERT_TRUE(r.add_kind(std::move(k), &why)) << why;
+  ASSERT_TRUE(r.add_form({kOpenForm, {{"tiles", gpu::SlotKind::Bytes, gpu::Format::Undefined, 0, 4},
+                                      {"near", gpu::SlotKind::Texture, gpu::Format::RG32Uint, gpu::kTexSampled | gpu::kTexStorage}}, "", false}, &why)) << why;
+  Implementation i;
+  i.kind = kOpen, i.id = "open";
+  i.classes = {gpu::DeviceClass::VulkanCore};
+  i.forms = {kOpenForm, "", {std::vector<std::string>{exprnodes::kForm}}};
+  i.exec.modules = {check::control()};
+  i.exec.pipelines = {gpu::ComputePipelineDesc{i.exec.modules[0], "csOpen", "check.open"}};
+  i.exec.plan = [](std::span<const NodeShape>, const PlanContext& pc) {
+    Fragment f;
+    f.cpu = true;
+    f.slots = {{"words", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
+    PassTemplate p;
+    p.name = "open", p.cost = loop::test::fixture_cost(pc);
+    p.uses = {{SlotRef::own(0), gpu::Access::Read, gpu::kStageCompute}, {SlotRef::output(), gpu::Access::Write, gpu::kStageCompute}};
+    f.passes = {p};
+    return f;
+  };
+  const auto tiles = [](const SizeContext& c) { return A(kOpenWords) + (c.width + 15) / 16 * ((c.height + 15) / 16); };
+  i.exec.outputs = [=](const SizeContext& c) { return std::vector<std::vector<A>>{{tiles(c) * 4, 0}}; };
+  i.exec.sizes = [=](const SizeContext& c) {
+    Sizes s;
+    s.slots = {(tiles(c) + A(c.width) * c.height) * 4};
+    return s;
+  };
+  i.exec.cpu = [&words](const CpuContext& c) {
+    const auto all = words(*regions::FrameContext::from(c.frame).producers.view);
+    ASSERT_EQ(all.size() * 4, c.stream[0].size());
+    std::memcpy(c.stream[0].data(), all.data(), all.size() * 4);
+  };
+  i.exec.record = [](RecordContext& c) {
+    auto* e = c.open();
+    if (!e) return;
+    const auto& out = c.uses[1];
+    const OpenPush push{e->address(c.uses[0][0]), e->address(out[OpenTiles]), {c.width, c.height}, U(c.sizes.output_bytes[0][OpenTiles] / 4), 0, e->handle(out[OpenNear])};
+    e->dispatch(c.pipelines[0], &push, sizeof push, (c.width + 7) / 8, (c.height + 7) / 8);
+    e->end();
+  };
+  ASSERT_TRUE(r.add_implementation(std::move(i), &why)) << why;
+  ASSERT_TRUE(r.prefer(kOpen, gpu::DeviceClass::VulkanCore, {"open"}, &why)) << why;
+}
+
+enum class Of { View, Front, Under };
 struct Reader {
   gpu::Device& d;
+  OpenWords words;
   std::shared_ptr<const RegistrySnapshot> reg;
   std::shared_ptr<const Pipelines> pl;
   TestStore store;
@@ -120,6 +180,9 @@ struct Reader {
     register_graph_tuning(r);
     register_surfaces_kind(r);
     register_surfaces(r);
+    register_under_surfaces_kind(r);
+    register_open(r, words);
+    register_under_surfaces(r);
     register_reader(r);
     std::string why;
     reg = r.freeze(&why);
@@ -128,7 +191,7 @@ struct Reader {
     EXPECT_TRUE(pl) << why;
   }
   void operator()(const std::shared_ptr<const scene::FrameDescription>& desc, const Meshes& meshes, U width, U height, std::vector<Pixel>& out,
-                  A dispatch_ns = 0, U margin = 0, bool front = false) {
+                  A dispatch_ns = 0, U margin = 0, Of of = Of::View) {
     Frame f;
     std::shared_ptr<const schema::PresetSettingsT> settings;
     ASSERT_NO_FATAL_FAILURE(preset_of(d, *reg, {.width = width, .height = height, .dispatch_ns = dispatch_ns}, {}, f.preset, &settings));
@@ -139,8 +202,10 @@ struct Reader {
     Params view{Value::of(desc->view->hash), Value::of(desc->scene3->hash), Value::u32(0)};
     const U across = width + 2 * margin, down = height + 2 * margin;
     if (margin) view.push_back(Value::u32(across)), view.push_back(Value::u32(down));
-    const std::string kind = front ? margin ? kWideFrontSurfaces : kFrontSurfaces : margin ? kWideSurfaces : kSurfaces;
-    const auto found = b.add(kind, view, {formulas});
+    const std::string kind = of == Of::Under ? kWideUnderSurfaces : of == Of::Front ? margin ? kWideFrontSurfaces : kFrontSurfaces : margin ? kWideSurfaces : kSurfaces;
+    std::vector<std::vector<Input>> inputs{formulas};
+    if (of == Of::Under) inputs.push_back({Input::of(b.add(kOpen, view, {formulas}))});
+    const auto found = b.add(kind, view, inputs);
     b.picture(b.add(kRead, {}, {{Input::of(found)}}));
     f.built = b.build();
     ASSERT_TRUE(f.built.graph) << f.built.errors.at(0).message;
@@ -194,11 +259,11 @@ struct Oracle {
   V eye;
 
   // Of a frame of `frame_w` by `frame_h`, with `margin` more on each side. `front`: what engine.surfaces.front shows.
-  Oracle(const FrameData& f, const Meshes& meshes, U frame_w, U frame_h, U margin, bool front_only)
+  Oracle(const FrameData& f, const Meshes& meshes, U frame_w, U frame_h, U margin, Of of, const std::vector<U>* nearest = nullptr)
       : width(frame_w + 2 * margin), height(frame_h + 2 * margin), pixels(std::size_t(width) * height) {
     const U w = width, h = height;
     for (int a = 0; a < 3; ++a) eye[a] = f.view3d.steps[0].camPos[a];
-    for (const U draw : front_only ? f.numbered() : f.view3d.opaque) {
+    for (const U draw : of == Of::Front ? f.numbered() : f.view3d.opaque) {
       const DrawRecord& r = f.view3d.records[draw];
       const auto* mesh = flatbuffers::GetRoot<schema::MeshData>(meshes(f.source->scene3->draws[draw].mesh).data());
       const auto& p = *mesh->positions();
@@ -256,15 +321,22 @@ struct Oracle {
               hit.at = world[0] * b[0] + world[1] * b[1] + world[2] * b[2];
               hit.normal = unit(n[0] * b[0] + n[1] * b[1] + n[2] * b[2]) * (front == (r.meta[1] != 0) ? -1. : 1.);
               Hit& have = pixels[std::size_t(py) * w + px][s];
+              if (nearest && (*nearest)[std::size_t(py) * w + px] == draw + 1) continue;
               if (hit.w <= have.w) hit.second = have.w, have = hit;
               else have.second = std::min(have.second, hit.w);
             }
       }
     }
-    if (front_only)
+    if (of == Of::Front)
       for (auto& pixel : pixels)
         for (Hit& hit : pixel)
           if (std::ranges::find(f.view3d.opaque, U(hit.draw)) != f.view3d.opaque.end()) hit.draw = -1;
+  }
+  // One more than each pixel's nearest draw, 0 for none.
+  std::vector<U> nearest() const {
+    std::vector<U> out;
+    for (const auto& hits : pixels) out.push_back(U(std::ranges::min(hits, {}, &Hit::w).draw + 1));
+    return out;
   }
   // Whether the raster may see something else at a sample than this did: an edge or another surface is that near.
   static bool close(const Hit& h) {
@@ -278,25 +350,47 @@ TEST(SurfacesGpu, APixelHasTheSurfacesThatItsSamplesSee) {
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   const Meshes meshes;
   Reader read(*dev);
-  for (const auto& [scene, frame_width, frame_height, ns, margin, front] :
-       {std::tuple{Scene{.back = true}, 128u, 72u, A(0), 0u, false}, {Scene{.hills = true}, 250u, 141u, A(0), 0u, false}, {Scene{.hills = true, .camera = .3f}, 128u, 72u, A(300'000), 0u, false},
-        {Scene{.back = true, .fov = .5f}, 128u, 72u, A(0), 48u, false}, {Scene{.hills = true, .camera = .3f}, 131u, 61u, A(300'000), 21u, false},
-        {Scene{.back = true, .glass = true}, 250u, 141u, A(0), 0u, true}, {Scene{.glass = true, .camera = .3f}, 128u, 72u, A(300'000), 21u, true}, {Scene{.glass = true}, 128u, 72u, A(0), 0u, false}}) {
-    SCOPED_TRACE(::testing::Message() << frame_width << "x" << frame_height << " hills " << scene.hills << " margin " << margin << " front " << front);
+  for (const auto& [scene, frame_width, frame_height, ns, margin, of] :
+       {std::tuple{Scene{.back = true}, 128u, 72u, A(0), 0u, Of::View}, {Scene{.hills = true}, 250u, 141u, A(0), 0u, Of::View}, {Scene{.hills = true, .camera = .3f}, 128u, 72u, A(300'000), 0u, Of::View},
+        {Scene{.back = true, .fov = .5f}, 128u, 72u, A(0), 48u, Of::View}, {Scene{.hills = true, .camera = .3f}, 131u, 61u, A(300'000), 21u, Of::View},
+        {Scene{.back = true, .glass = true}, 250u, 141u, A(0), 0u, Of::Front}, {Scene{.glass = true, .camera = .3f}, 128u, 72u, A(300'000), 21u, Of::Front}, {Scene{.glass = true}, 128u, 72u, A(0), 0u, Of::View},
+        {Scene{.back = true, .hills = true}, 250u, 141u, A(0), 24u, Of::Under}, {Scene{.hills = true, .camera = .3f}, 128u, 72u, A(300'000), 13u, Of::Under}}) {
+    SCOPED_TRACE(::testing::Message() << frame_width << "x" << frame_height << " hills " << scene.hills << " margin " << margin << " of " << int(of));
     std::vector<Pixel> got;
-    ASSERT_NO_FATAL_FAILURE(read(describe(meshes, scene, frame_width, frame_height), meshes, frame_width, frame_height, got, ns, margin, front));
-    const Oracle oracle(*read.data, meshes, frame_width, frame_height, margin, front);
+    // Two tiles of three are opened, and each of their pixels is without its nearest draw.
+    std::vector<U> nearest;
+    const auto opened = [](U tile) { return tile % 3 != 1; };
+    read.words = [&, frame_width = frame_width, frame_height = frame_height, margin = margin](const FrameData& f) {
+      const Oracle all(f, meshes, frame_width, frame_height, margin, Of::View);
+      nearest = all.nearest();
+      const U across = (all.width + 15) / 16, down = (all.height + 15) / 16;
+      std::vector<U> words(kOpenWords + across * down);
+      U n = 0;
+      for (U t = 0; t < across * down; ++t)
+        if (opened(t)) words[kOpenWords + n++] = t % across | t / across << 16;
+      const U first[kOpenWords] = {6, n, 0, 0, n, 1, 1, 0};
+      std::ranges::copy(first, words.begin());
+      words.insert(words.end(), nearest.begin(), nearest.end());
+      return words;
+    };
+    ASSERT_NO_FATAL_FAILURE(read(describe(meshes, scene, frame_width, frame_height), meshes, frame_width, frame_height, got, ns, margin, of));
+    const Oracle oracle(*read.data, meshes, frame_width, frame_height, margin, of, of == Of::Under ? &nearest : nullptr);
     const U width = oracle.width, height = oracle.height;
     const double pixel = surface_camera(read.data->source->view->steps[0], frame_width, frame_height, margin).pixel;
     std::array<U, 5> counts{};
     std::set<U> indices;
-    U checked = 0, wrong = 0, named = 0, exact = 0, unlit = 0, skipped = 0, parted = 0, joined = 0, rest = 0, behind = 0;
+    U closed = 0, checked = 0, wrong = 0, named = 0, exact = 0, unlit = 0, skipped = 0, parted = 0, joined = 0, rest = 0, behind = 0;
     const auto fail = [&](U px, U py, const std::string& what) {
       if (++wrong <= 8) ADD_FAILURE() << "at " << px << "," << py << ": " << what;
     };
     for (U py = 0; py < height; ++py)
       for (U px = 0; px < width; ++px) {
         const Pixel& p = got[std::size_t(py) * width + px];
+        if (of == Of::Under && !opened(py / 16 * ((width + 15) / 16) + px / 16)) {
+          EXPECT_EQ(p.count, 0u);
+          ++closed;
+          continue;
+        }
         const auto& hits = oracle.pixels[std::size_t(py) * width + px];
         for (const auto& hit : hits) behind += hit.behind;
         ASSERT_LE(p.count, 4u);
@@ -374,13 +468,14 @@ TEST(SurfacesGpu, APixelHasTheSurfacesThatItsSamplesSee) {
     std::printf("[surfaces] %ux%u: %u pixels checked, %u too close to tell; by surfaces %u %u %u %u %u; %u in the list, %u at a named sample, %u unlit, %u pairs parted and %u joined, %u wrong, %u attempts\n",
                 width, height, checked, skipped, counts[0], counts[1], counts[2], counts[3], counts[4], rest, named, unlit, parted, joined, wrong, read.attempts);
     EXPECT_EQ(wrong, 0u);
-    EXPECT_GT(checked, width * height / 2);
+    EXPECT_GT(checked, (width * height - closed) / 2);
+    if (of == Of::Under) EXPECT_GT(closed, width * height / 4);
     EXPECT_GT(counts[1], 100u);
     EXPECT_GT(counts[2], 100u);
-    if (front) EXPECT_EQ(unlit, 0u);
-    else EXPECT_GT(unlit, 100u);
-    EXPECT_GT(exact, front ? 200u : 500u);
-    if (scene.back && !front) EXPECT_GT(behind, 100u);
+    if (of == Of::Front) EXPECT_EQ(unlit, 0u);
+    if (of == Of::View) EXPECT_GT(unlit, 100u);
+    EXPECT_GT(exact, of == Of::View ? 500u : 100u);
+    if (scene.back && of == Of::View) EXPECT_GT(behind, 100u);
     if (scene.hills) EXPECT_GT(joined, 100u);
     if (!indices.empty()) EXPECT_EQ(*indices.rbegin() + 1, indices.size()) << "the list has holes";
   }

@@ -52,6 +52,19 @@ inline constexpr char kWideSurfaces[] = "engine.surfaces.wide";
 inline constexpr char kFrontSurfaces[] = "engine.surfaces.front";
 inline constexpr char kWideFrontSurfaces[] = "engine.surfaces.front.wide";  // as engine.surfaces.wide
 
+/// Of what a pixel of a wide view shows without its nearest draw, in some tiles of 16 pixels alone; elsewhere a pixel has no
+/// surface. engine.shutter asks for it where something is seen that neither of its views shows. engine.surfaces.wide's
+/// ports and parameters, and one port more, `open`, which says where and what is left out: the first two components of a
+/// product in form kOpenForm, of the same size as the node's.
+///   tiles  words: {6, count, 0, 0}, a draw's; {count, 1, 1, 0}, a dispatch's; then each tile's column | row << 16
+///   near   RG32Uint, in y one more than the pixel's nearest draw, 0 for none
+inline constexpr char kWideUnderSurfaces[] = "engine.surfaces.under.wide", kOpenForm[] = "shutter_motion.v1";
+enum OpenComponent : std::uint32_t { OpenTiles, OpenNear };
+inline constexpr std::uint32_t kOpenWords = 8;  // before the tiles
+/// Its kind; and its implementation, for Vulkan alone, once the registry has kOpenForm.
+void register_under_surfaces_kind(graph::Registry&);
+void register_under_surfaces(graph::Registry&);
+
 /// The kinds and their form; after register_today_kinds.
 void register_surfaces_kind(graph::Registry&);
 /// Their implementation, for Vulkan alone.
