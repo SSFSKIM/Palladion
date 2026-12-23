@@ -1,6 +1,7 @@
 #include "palladion/scene/description.h"
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 
 #include "palladion/ir/snapshot.h"
@@ -15,6 +16,16 @@ std::shared_ptr<const Path32> make_path32(std::vector<std::uint8_t> verbs, std::
   p->points = std::move(points);
   p->hash = path32_hash(p->verbs, p->points);
   return p;
+}
+
+std::shared_ptr<const StopList> make_stop_list(std::vector<GradientStop> stops, schema::Interpolation interpolation,
+                                               bool premultiplied) {
+  auto l = std::make_shared<StopList>();
+  l->stops = std::move(stops);
+  l->interpolation = interpolation;
+  l->premultiplied = premultiplied;
+  l->hash = stop_list_hash(*l);
+  return l;
 }
 
 void seal(Draw3& d) { d.leaf = draw3_leaf(d); }
@@ -46,7 +57,19 @@ std::shared_ptr<const OverlayStep> with_header(std::shared_ptr<const OverlayStep
   s->header = header;
   s->draws = step->draws;
   s->list = step->list;
-  s->hash = overlay_step_hash(s->header, s->list);
+  s->base = step->base;
+  s->hash = overlay_step_hash(s->header, s->list, nullptr, s->base);
+  s->blocks.push_back(std::move(step));
+  return s;
+}
+
+std::shared_ptr<const OverlayStep> with_base(std::shared_ptr<const OverlayStep> step, const Vec3& base) {
+  auto s = std::make_shared<OverlayStep>();
+  s->header = step->header;
+  s->base = base;
+  s->draws = step->draws;
+  s->list = step->list;
+  s->hash = overlay_step_hash(s->header, s->list, nullptr, s->base);
   s->blocks.push_back(std::move(step));
   return s;
 }
@@ -105,12 +128,14 @@ void DescriptionBuilder::card(std::vector<Mat4> plane, schema::RadiometricDomain
   scene3_->cards.push_back(std::move(card));
 }
 
-void DescriptionBuilder::overlay_step(std::vector<Draw2> draws, std::optional<OverlayHeader> header) {
+void DescriptionBuilder::overlay_step(std::vector<Draw2> draws, std::optional<OverlayHeader> header,
+                                      std::optional<Vec3> base) {
   auto block = std::make_shared<std::vector<Draw2>>(std::move(draws));
   std::vector<const Draw2*> order;
   order.reserve(block->size());
   for (const Draw2& d : *block) order.push_back(&d);
   overlay_.push_back(make_overlay_step(std::move(order), {std::shared_ptr<const void>(std::move(block))}, header));
+  if (base) overlay_.back() = with_base(std::move(overlay_.back()), *base);
 }
 
 void DescriptionBuilder::pin(std::shared_ptr<const void> p) { pins_.push_back(std::move(p)); }
@@ -131,6 +156,14 @@ std::shared_ptr<const FrameDescription> DescriptionBuilder::finish() {
   return d;
 }
 
+bool needs_base(const FrameDescription& d) {
+  if (d.scene3 && !(d.scene3->draws.empty() && d.scene3->cards.empty())) return false;
+  return std::any_of(d.overlay.begin(), d.overlay.end(), [](const auto& s) {
+    return s && std::any_of(s->draws.begin(), s->draws.end(),
+                            [](const Draw2* x) { return x && x->blend != schema::BlendMode::Normal; });
+  });
+}
+
 // ---- validate_description ----------------------------------------------------------------------
 
 namespace {
@@ -144,6 +177,28 @@ class Integrity {
   }
   void check(const std::string& path, const Hash& stored, const Hash& recomputed, const char* what) {
     if (stored != recomputed) fail(path, std::string("its stored ") + what + " is not the hash of its values");
+  }
+
+  void gradient(const std::string& path, const Draw2& d) {
+    const Gradient& g = *d.gradient;
+    if (d.color[0] != 0 || d.color[1] != 0 || d.color[2] != 0) fail(path + ".color", "a colour under a gradient");
+    if (g.spread > schema::Spread::MAX) fail(path + ".gradient.spread", "not a spread");
+    const auto finite = [](const auto& v) { return std::all_of(v.begin(), v.end(), [](double x) { return std::isfinite(x); }); };
+    if (!finite(g.place) || !finite(g.from) || !finite(g.to) || !std::isfinite(g.from_radius) || !std::isfinite(g.to_radius))
+      fail(path + ".gradient", "holds a number that is not finite");
+    if (g.from_radius < 0 || g.to_radius < 0) fail(path + ".gradient", "a negative radius");
+    if (d.paint == PaintKind::Linear && (g.from_radius != 0 || g.to_radius != 0))
+      fail(path + ".gradient", "a radius on a linear gradient");
+    if (!g.stops || g.stops->stops.empty()) return fail(path + ".gradient.stops", "absent or empty");
+    if (g.stops->interpolation > schema::Interpolation::MAX) fail(path + ".gradient.stops.interpolation", "not an interpolation");
+    float last = 0;
+    for (const GradientStop& s : g.stops->stops) {
+      if (!(s.place >= last && s.place <= 1)) fail(path + ".gradient.stops", "a place outside [0, 1] or before the one it follows");
+      last = s.place;
+      for (const float c : s.color)
+        if (!(c >= 0 && c <= 1)) fail(path + ".gradient.stops", "a colour outside [0, 1]");
+    }
+    check(path + ".gradient.stops", g.stops->hash, stop_list_hash(*g.stops), "hash");
   }
 
   void draw2(const std::string& path, const Draw2& d) {
@@ -160,7 +215,12 @@ class Integrity {
     } else {
       fail(path + ".geometry", "kind " + std::to_string(unsigned(g.kind)) + " is not a GeometryRef kind");
     }
-    if (d.paint != PaintKind::Solid) fail(path + ".paint", "kind " + std::to_string(unsigned(d.paint)) + " is not a paint kind");
+    if (d.paint > PaintKind::Radial) fail(path + ".paint", "kind " + std::to_string(unsigned(d.paint)) + " is not a paint kind");
+    if ((d.paint != PaintKind::Solid) != bool(d.gradient))
+      fail(path + ".gradient", d.gradient ? "present on a solid paint" : "absent on a gradient's");
+    else if (d.gradient)
+      gradient(path, d);
+    if (d.blend > schema::BlendMode::MAX) fail(path + ".blend", "value " + std::to_string(unsigned(d.blend)) + " is not a blend mode");
     // The fields of its place and no other (description.h Draw2): what a place does not use holds
     // its default, so no two records that hash differently describe the same draw.
     switch (d.place) {
@@ -225,6 +285,7 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
   }
   std::vector<Hash> steps;
   bool steps_whole = true;
+  const bool based = needs_base(d);
   for (std::size_t k = 0; k < d.overlay.size(); ++k) {
     const std::string at = "overlay.steps[" + std::to_string(k) + "]";
     const OverlayStep* s = d.overlay[k].get();
@@ -233,6 +294,10 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       steps_whole = false;
       continue;
     }
+    if (bool(s->base) != based)
+      in.fail(at + ".base", based ? "absent in a frame without 3D that blends" : "present in a frame that has 3D or does not blend");
+    else if (based && d.view && *s->base != d.view->background)
+      in.fail(at + ".base", "is not the view's background");
     bool whole = true;
     for (std::size_t j = 0; j < s->draws.size(); ++j) {
       if (!s->draws[j]) {
@@ -244,7 +309,7 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
     }
     if (whole) {
       in.check(at + ".list", s->list, overlay_list_hash(s->draws), "list hash");
-      in.check(at, s->hash, overlay_step_hash(s->header, s->list), "hash");
+      in.check(at, s->hash, overlay_step_hash(s->header, s->list, nullptr, s->base), "hash");
     }
     for (std::size_t j = 0; j < s->draws.size(); ++j)
       if (s->draws[j] && s->draws[j]->place == Place::InView && !s->header)

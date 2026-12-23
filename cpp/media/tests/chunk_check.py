@@ -243,7 +243,8 @@ def main() -> int:
         listing = json.loads(Path(f"{out}.json").read_text())
         hold(frame_md5(out) == [h for f in b.files(listing) for h in frame_md5(f)], "and the video is its chunks")
 
-        # A sheet beside a master. On the frame loop's own daemon, which has no sheets yet, another video.
+        # A sheet during a master: the loop draws both at once, and the present renderer makes room for it between two chunks.
+        # On the frame loop's own daemon another video, which takes turns with the master.
         shutil.rmtree(b.store())
         p = subprocess.Popen(b.command(long, out, size="1280x720"), env=env, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, text=True)
@@ -263,7 +264,8 @@ def main() -> int:
         measured["sheet_beside_master_seconds"] = waited
         measured["long"] = result["encode"]
         # A video takes about as long as the rest of the master, so which of the two ends first says nothing.
-        hold(ok and (still or LOOP) and result["encode"]["jobs"] >= 2,
+        at_once = not LOOP and result["encode"].get("renderer") == "loop"
+        hold(ok and (still or LOOP) and (result["encode"]["jobs"] == 1 if at_once else result["encode"]["jobs"] >= 2),
              f"{'another video' if LOOP else 'a sheet'} during a master took {waited:.2f} s; the master went on, {result['encode']['jobs']} jobs in "
              f"{result['encode']['seconds']:.1f} s")
 

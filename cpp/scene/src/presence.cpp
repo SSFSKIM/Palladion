@@ -134,6 +134,7 @@ void Varies::index_presence(const EvaluatedScene& resident) {
       case Kind::Transform: transform_step[step.node] = std::int32_t(s); break;
       case Kind::Paint: paint_step[step.node] = std::int32_t(s); break;
       case Kind::Geometry: geometry_step[step.node] = std::int32_t(s); break;
+      case Kind::Gradient: break;  // nothing reads it but its node's draws
     }
   }
   std::vector<std::int32_t> slot_of(e_.order.size(), -1);
@@ -484,6 +485,16 @@ void Varies::index_presence(const EvaluatedScene& resident) {
         at(transform_step[n]);
         for (P q : kGeometryProps) prop(q);
         break;
+      case Kind::Gradient:
+        if (p.in_paint_box()) at(geometry_step[n]);
+        for (const auto& use : {p.fill_paint, p.stroke_paint}) {
+          if (!use) continue;
+          const auto of = [&](std::uint32_t node, P q) { at(prop_step[std::size_t(node) * K + std::size_t(q)]); };
+          for (P q : eval::kGradientProps) of(use->node, q);
+          for (std::uint32_t stop : use->stops)
+            for (P q : eval::kStopProps) of(stop, q);
+        }
+        break;
     }
   };
   {
@@ -613,6 +624,20 @@ void Varies::index_presence(const EvaluatedScene& resident) {
   epoch_always_ = std::move(epoch_always);
   presence_ = true;
   presence_off_.clear();
+}
+
+std::vector<std::uint64_t> Varies::labels() const {
+  std::vector<std::uint64_t> out(e_.order.size(), 0);
+  for (std::uint32_t s : ever_) out[s] = 1;
+  for (std::uint32_t epoch = 0; epoch < epochs(); ++epoch)
+    for (const Range* r = ranges_begin(epoch); r != ranges_end(epoch); ++r)
+      for (std::uint32_t slot = r->begin; slot < r->end; ++slot) {
+        std::uint64_t& x = out[ever_[slot]];
+        x = (x ^ (epoch + 2)) * 0x9e3779b97f4a7c15ull;
+        x ^= x >> 29;
+        x |= 1;
+      }
+  return out;
 }
 
 }  // namespace palladion::scene::detail

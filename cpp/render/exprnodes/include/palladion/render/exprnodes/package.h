@@ -55,6 +55,8 @@ class Package {
   /// with its error, so a node of it fails by name.
   static std::shared_ptr<const Package> open(const std::function<std::span<const std::uint8_t>(const ir::Hash&)>& resources,
                                              std::vector<SurfaceKey> keys);
+  /// The surfaces of all of them, each once: what one registry takes for a job over several packages.
+  static std::shared_ptr<const Package> join(std::span<const std::shared_ptr<const Package>> packages);
   /// The surface the node's (kernel, outputs) parameters name, or null.
   const Surface* find(const ir::Hash& kernel, const ir::Hash& outputs) const;
   const std::vector<Surface>& surfaces() const { return surfaces_; }

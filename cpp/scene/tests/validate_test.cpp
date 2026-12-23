@@ -126,6 +126,75 @@ TEST(SceneValidate, TheStepCountAndStoredOnceAreJudgedBeforeComposing) {
   EXPECT_TRUE(ok.items().empty()) << messages(ok);
 }
 
+/// A square painted by a gradient of these stops.
+Draw2 graded(std::vector<GradientStop> stops) {
+  Draw2 d = square(0);
+  d.paint = PaintKind::Linear;
+  d.color = {0, 0, 0, 1};
+  auto g = std::make_shared<Gradient>();
+  g->stops = make_stop_list(std::move(stops), S::Interpolation::Encoded, false);
+  g->to = {1, 0};
+  d.gradient = std::move(g);
+  return d;
+}
+
+TEST(SceneValidate, AGradientHasStopsInOrderAndNoColourOfItsOwn) {
+  const auto of = [](Draw2 d) {
+    DescriptionBuilder b;
+    b.view(sentinel_view());
+    b.overlay_step({std::move(d)});
+    return validate_description(*b.finish(), 1);
+  };
+  const std::vector<GradientStop> two = {{0, {1, 0, 0, 1}}, {1, {0, 0, 1, 1}}};
+  const std::string at = "overlay.steps[0].draws[0]";
+  EXPECT_EQ(messages(of(graded(two))), "");
+  Draw2 d = graded(two);
+  d.paint = PaintKind::Solid;
+  EXPECT_TRUE(names(of(d), at + ".gradient: present")) << messages(of(d));
+  d = square(0);
+  d.paint = PaintKind::Radial;
+  EXPECT_TRUE(names(of(d), at + ".gradient: absent")) << messages(of(d));
+  d = graded(two);
+  d.color = {1, 0, 0, 1};
+  EXPECT_TRUE(names(of(d), at + ".color")) << messages(of(d));
+  d = graded({{1, {1, 0, 0, 1}}, {0, {0, 0, 1, 1}}});
+  EXPECT_TRUE(names(of(d), at + ".gradient.stops")) << messages(of(d));
+  d = graded({});
+  EXPECT_TRUE(names(of(d), at + ".gradient.stops: absent or empty")) << messages(of(d));
+  d = graded(two);
+  auto g = std::make_shared<Gradient>(*d.gradient);
+  g->to_radius = 1;
+  d.gradient = g;
+  EXPECT_TRUE(names(of(d), at + ".gradient: a radius")) << messages(of(d));
+  auto l = std::make_shared<StopList>(*d.gradient->stops);
+  l->stops[1].color[1] = 0.5f;  // its hash stays the old one's
+  g = std::make_shared<Gradient>(*d.gradient);
+  g->to_radius = 0;
+  g->stops = l;
+  d.gradient = g;
+  EXPECT_TRUE(names(of(d), at + ".gradient.stops: its stored hash")) << messages(of(d));
+}
+
+TEST(SceneValidate, AFrameWithout3DThatBlendsLiesOnItsBackground) {
+  Draw2 screen = square(1);
+  screen.blend = S::BlendMode::Screen;
+  const auto of = [&](Draw2 d, std::optional<Vec3> base, bool card = false) {
+    DescriptionBuilder b;
+    View v = sentinel_view();
+    v.background = {0.25f, 0.5f, 0.75f};
+    b.view(std::move(v));
+    if (card) b.card({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -5, 1}}, S::RadiometricDomain::DisplayReferred, {square(2)});
+    b.overlay_step({std::move(d)}, std::nullopt, base);
+    return validate_description(*b.finish(), 1);
+  };
+  const Vec3 background = {0.25f, 0.5f, 0.75f};
+  EXPECT_EQ(messages(of(screen, background)), "");
+  EXPECT_TRUE(names(of(screen, std::nullopt), "overlay.steps[0].base: absent"));
+  EXPECT_TRUE(names(of(screen, Vec3{0.25f, 0.5f, 0}), "overlay.steps[0].base: is not the view's background"));
+  EXPECT_TRUE(names(of(square(0), background), "overlay.steps[0].base: present"));
+  EXPECT_TRUE(names(of(screen, background, true), "overlay.steps[0].base: present"));
+}
+
 // A card's draws are placed by the card's plane: direct, and no other place (D18).
 TEST(SceneValidate, ACardsDrawsAreDirect) {
   const Mat4 identity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};

@@ -4,24 +4,56 @@
 #include <algorithm>
 #include <atomic>
 #include <exception>
+#include <functional>
+#include <list>
 #include <mutex>
 #include <numeric>
 #include <thread>
 #include <utility>
 
 #include "palladion/daemon/ipc/frame_path.h"
+#include "palladion/ir/container.h"
+#include "palladion/render/source/package.h"
 #include "palladion/scene/scene_cache.h"
 
 namespace palladion::daemon::jobs::detail {
 
-std::shared_ptr<const scene::OpenedScene> opened_scene(const dl::PackageFrames& package) {
-  static scene::SceneCache cache(2);
+namespace {
+
+std::shared_ptr<const scene::OpenedScene> opened(const std::function<std::shared_ptr<const scene::OpenedScene>(
+                                                     scene::SceneCache&, ir::Diagnostics&)>& open) {
+  static scene::SceneCache& cache = []() -> scene::SceneCache& {
+    auto& made = *new scene::SceneCache(2);  // never destroyed: a package may be being opened at the process's end
+    // Ahead of the request only where the loop draws the pictures too: elsewhere few builds are followed by a video.
+    if (ipc::frame_path_from_env() == ipc::FramePath::Loop)
+      opened_packages().ahead([&made](const std::shared_ptr<const eval::OpenedPackage>& next) {
+        ir::Diagnostics said;
+        made.open(next, said);
+      });
+    return made;
+  }();
   ir::Diagnostics d;
-  std::shared_ptr<const scene::OpenedScene> scene = cache.open(package.container(), d);
+  std::shared_ptr<const scene::OpenedScene> scene = open(cache, d);
   if (scene) return scene;
   std::string why = "the package's scene cannot be opened";
   for (const ir::Diagnostic& i : d.items()) why += "\n" + i.to_json();
   throw JobError(why);
+}
+
+}  // namespace
+
+std::shared_ptr<const scene::OpenedScene> opened_scene(const dl::PackageFrames& package) {
+  return opened([&](scene::SceneCache& cache, ir::Diagnostics& d) { return cache.open(package.package(), d); });
+}
+
+std::shared_ptr<const scene::OpenedScene> opened_scene(const PackageFile& file) {
+  std::string error;
+  const std::optional<std::vector<std::uint8_t>> bytes = ir::read_file(file.path, error);
+  if (!bytes) throw JobError(file.path.string() + ": " + error);
+  auto scene = opened([&](scene::SceneCache& cache, ir::Diagnostics& d) { return cache.open(*bytes, d); });
+  if (scene->package_hash() != file.hash)
+    throw JobError("the package at " + file.path.string() + " is another one than its video was planned from");
+  return scene;
 }
 
 Shown shown_by(const scene::FrameDescription& d) {
@@ -69,37 +101,83 @@ std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const sc
   return std::nullopt;
 }
 
-FrameKeys frame_keys(const dl::PackageFrames& frames_of, const eval::Shutter& shutter, ir::Diagnostics& d) {
-  const ir::Hash package = frames_of.container().package_hash;
+namespace {
+
+constexpr std::size_t kFramesKept = std::size_t(1) << 20;  // nearly five hours at 60 a second, a film's shots among them
+constexpr std::size_t kPackagesKept = 4096;
+constexpr std::size_t kFormulaFrames = 256;  // what a formula counts for: 8 kB
+
+struct Facts {
+  std::mutex m;
+  std::list<std::pair<ir::Hash, PackageFacts>> kept;  // the last planned first
+};
+Facts& facts() {
+  static Facts f;
+  return f;
+}
+
+PackagePlan plan_of(const ir::Hash& package, const std::function<std::shared_ptr<const scene::OpenedScene>()>& open,
+                    const eval::Shutter& shutter, ir::Diagnostics& d) {
   struct Kept {
     ir::Hash package;
     eval::Shutter shutter;
-    FrameKeys keys;  // 32 bytes a frame
+    PackagePlan plan;
+    std::size_t frames() const { return plan->keys.size() + kFormulaFrames * plan->formulas->surfaces().size(); }
   };
   static std::mutex m;
   static std::vector<Kept> kept;  // the last used first
-  const auto find = [&]() -> FrameKeys {
+  const auto find = [&]() -> PackagePlan {
     const auto it = std::ranges::find_if(kept, [&](const Kept& k) { return k.package == package && k.shutter == shutter; });
     if (it == kept.end()) return nullptr;
     std::rotate(kept.begin(), it, it + 1);
-    return kept.front().keys;
+    return kept.front().plan;
   };
   {
     std::lock_guard lock(m);
-    if (FrameKeys keys = find()) return keys;
+    if (PackagePlan plan = find()) return plan;
   }
-  const std::shared_ptr<const scene::OpenedScene> scene = opened_scene(frames_of);
+  const std::shared_ptr<const scene::OpenedScene> scene = open();
   std::vector<std::int64_t> frames(std::size_t(scene->duration()));
   std::iota(frames.begin(), frames.end(), std::int64_t(0));
   const std::optional<std::vector<Shown>> shown = describe_frames(scene, frames, shutter, d);
   if (!shown) return nullptr;
-  auto keys = std::make_shared<std::vector<ir::Hash>>();
-  for (const Shown& s : *shown) keys->push_back(s.key);
+  auto plan = std::make_shared<PlannedFrames>();
+  for (const Shown& s : *shown) plan->keys.push_back(s.key);
+  plan->formulas = render::source::formulas_of(scene);
   std::lock_guard lock(m);
-  if (FrameKeys other = find()) return other;
-  kept.insert(kept.begin(), {package, shutter, std::move(keys)});
-  if (kept.size() > 8) kept.pop_back();
-  return kept.front().keys;
+  if (PackagePlan other = find()) return other;
+  kept.insert(kept.begin(), {package, shutter, std::move(plan)});
+  std::size_t remembered = 0;
+  std::erase_if(kept, [&](const Kept& k) { return (remembered += k.frames()) > kFramesKept && k.package != package; });
+  return kept.front().plan;
+}
+
+}  // namespace
+
+PackageFacts facts_of(const dl::PackageFrames& package) {
+  const PackageFacts out{package.frame_count(), package.frame_size(), rate_of(package)};
+  const ir::Hash hash = package.container().package_hash;
+  Facts& f = facts();
+  std::lock_guard lock(f.m);
+  std::erase_if(f.kept, [&](const auto& k) { return k.first == hash; });
+  f.kept.emplace_front(hash, out);
+  if (f.kept.size() > kPackagesKept) f.kept.pop_back();
+  return out;
+}
+
+std::optional<PackageFacts> facts_of(const ir::Hash& package) {
+  Facts& f = facts();
+  std::lock_guard lock(f.m);
+  const auto it = std::ranges::find(f.kept, package, &std::pair<ir::Hash, PackageFacts>::first);
+  return it == f.kept.end() ? std::nullopt : std::optional(it->second);
+}
+
+PackagePlan plan_of(const dl::PackageFrames& package, const eval::Shutter& shutter, ir::Diagnostics& d) {
+  return plan_of(package.container().package_hash, [&] { return opened_scene(package); }, shutter, d);
+}
+
+PackagePlan plan_of(const PackageFile& file, const eval::Shutter& shutter, ir::Diagnostics& d) {
+  return plan_of(file.hash, [&] { return opened_scene(file); }, shutter, d);
 }
 
 }  // namespace palladion::daemon::jobs::detail

@@ -2057,7 +2057,10 @@ std::vector<std::uint8_t> rich_snapshot(Package& s, std::unique_ptr<Built>& b, s
   s.base(shape, P::FillOpacity, constant({0.75}));
   s.tween(shape, P::Translation, all, constant({0, 0, 0}), constant({1, 0, 0}));
   const E t = s.b.param(0);
-  s.curve(0, t, t * t, -1, 1);
+  s.pkg->composition->nodes[s.curve(0, t, t * t, -1, 1)]->blend = S::BlendMode::Plus;
+  const auto stops = s.stop_list({{0, {1, 0, 0}}, {0.5, {0, 1, 0}, 0.5}, {1, {0, 0, 1}}});
+  s.paint_with(shape, true, s.gradient<S::LinearGradientT>(stops, {0, 0, 0}, {1, 1, 0}, S::Spread::Repeat));
+  s.paint_with(shape, false, s.gradient<S::RadialGradientT>(stops, {0.5, 0.5, 0.25}, {0.5, 0.75, 2}), S::PaintUnit::Box);
   // A draw under the 2D camera's view group: it carries Draw2D.scene_map.
   const auto view = s.group();
   s.pkg->composition->view_group = view;
@@ -2089,6 +2092,7 @@ TEST(FrameKeys, EverySemanticSnapshotFieldChangesTheKeyAndEntityIdsDoNot) {
   std::set<std::string> all;
   std::set<const reflection::Object*> seen;
   reachable(ir::object_of<S::FrameSnapshot>(), all, seen);
+  all.erase("palladion.schema.OverlayStep.base");  // of a frame without 3D alone (paint_test.cpp)
   for (const std::string& f : all) EXPECT_TRUE(fields.count(f)) << f << " is not held by the test's frame";
   // Every snapshot field is semantic but the entity ids (snapshot.fbs).
   const std::set<std::string> entity_ids = {"palladion.schema.Draw2D.entity", "palladion.schema.Tier1Draw.entity",

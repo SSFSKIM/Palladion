@@ -1,5 +1,7 @@
 #include "master.h"
 
+#include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <cmath>
@@ -9,8 +11,12 @@
 #include <fstream>
 #include <future>
 #include <iterator>
+#include <map>
 #include <optional>
 #include <random>
+#include <sstream>
+#include <thread>
+#include <utility>
 #include <vector>
 
 #include <fcntl.h>
@@ -45,7 +51,8 @@ struct Plan {
   media::Rate rate;
   std::uint64_t frames = 0;
   std::int64_t length = 0;
-  std::vector<media::Stem> stems;
+  std::vector<media::Stem> stems;    // the music's last
+  std::size_t music = 0;
   std::vector<std::string> digests;  // of the stems' files, in hex
   std::vector<media::Utterance> utterances;
   std::size_t narrations = 0;
@@ -70,14 +77,11 @@ std::string hex_of(std::span<const std::uint8_t> bytes) {
   return o;
 }
 
-// A sound in the blob store, its bytes those its name says.
+// A sound in the blob store. Its bytes are checked where they are decoded.
 bool resolve(const fs::path& blobs, const std::string& hex, const std::string& name, std::string* file) {
   const fs::path path = blobs / "sha256" / hex.substr(0, 2) / hex;
-  std::ifstream in(path, std::ios::binary);
-  if (!in) return say(name + ": its sound sha256:" + hex + " is not in the blob store " + blobs.string());
-  const std::vector<std::uint8_t> bytes(std::istreambuf_iterator<char>(in), {});
-  if (hex_of(curve::sha256(bytes)) != hex)
-    return say(name + ": " + path.string() + " does not hold the sound it is named for");
+  if (::access(path.c_str(), R_OK) != 0)
+    return say(name + ": its sound sha256:" + hex + " is not in the blob store " + blobs.string());
   *file = path.string();
   return true;
 }
@@ -87,11 +91,11 @@ bool resolve(const fs::path& blobs, const std::string& hex, const std::string& n
 // that is the whole video, `shot` is filled from it.
 bool add_shot(const MasterOptions& o, Film::Shot& shot, Plan& p, std::vector<std::pair<std::int64_t, std::int64_t>>& spoken) {
   const std::string which = p.film ? "shot \"" + shot.name + "\": " : "";
-  std::ifstream in(shot.package, std::ios::binary);
-  if (!in) return say(which + "cannot read the package " + shot.package.string());
-  const std::vector<std::uint8_t> file(std::istreambuf_iterator<char>(in), {});
+  std::string error;
+  const std::optional<std::vector<std::uint8_t>> file = ir::read_file(shot.package, error);
+  if (!file) return say(which + "cannot read the package: " + error);
   ir::Diagnostics d;
-  const std::optional<ir::Container> c = ir::parse_container(file, ir::Verify::Full, d);
+  const std::optional<ir::Container> c = ir::parse_container(*file, ir::Verify::Full, d);
   if (!c || !c->built()) {
     for (const ir::Diagnostic& x : d.items()) std::fprintf(stderr, "%s\n", x.to_json().c_str());
     return say(which + shot.package.string() + " is not a built package");
@@ -223,6 +227,7 @@ std::optional<Plan> plan_of(const MasterOptions& o) {
     if (!resolve(o.blobs, m.blob, s.name, &s.file)) return std::nullopt;
     p.digests.push_back(m.blob);
     p.stems.push_back(std::move(s));
+    ++p.music;
   }
   return p;
 }
@@ -300,12 +305,13 @@ struct Sound {
   std::uint64_t samples = 0;
   double loudness = -1e9, loudness_in = -1e9, gain_db = 0, limited_db = 0;
   bool kept = false;  // an earlier run's
+  std::vector<double> music;  // seconds each piece of music plays
   double seconds = 0;
 };
 
 // What the track is made of, and nothing of where it is used: an edit that moves no narration finds it again.
 std::string sound_key(const Plan& plan, const std::string& file, double loudness) {
-  std::string s = "palladion.sound.v3 " + file + " " + number17(loudness) + " " + std::to_string(plan.length);
+  std::string s = "palladion.sound.v4 " + file + " " + number17(loudness) + " " + std::to_string(plan.length);
   for (std::size_t i = 0; i < plan.stems.size(); ++i)
     s += "\n" + plan.digests[i] + " " + std::to_string(plan.stems[i].start) + " " + std::to_string(plan.stems[i].duration) + " " +
          std::to_string(plan.stems[i].fadeOut) + " " + std::to_string(plan.stems[i].from) + " " +
@@ -313,10 +319,55 @@ std::string sound_key(const Plan& plan, const std::string& file, double loudness
   return hex_of(ir::blake3({reinterpret_cast<const std::uint8_t*>(s.data()), s.size()}).bytes);
 }
 
+// The stems with each file decoded once, and kept with a store: what an edit leaves as it was is only read again. Nothing,
+// with the reason, when a file does not hold the bytes its name says.
+std::optional<std::vector<media::Stem>> decoded(const Plan& plan, const media::EntryDir& mine, const media::EntryDir* store,
+                                                std::string* error) {
+  std::vector<media::Stem> stems = plan.stems;
+  std::map<std::string, std::vector<std::size_t>> users;  // by file
+  for (std::size_t i = 0; i < stems.size(); ++i) users[plan.digests[i]].push_back(i);
+  const std::vector<std::pair<std::string, std::vector<std::size_t>>> files(users.begin(), users.end());
+  std::vector<std::string> wrong(files.size());
+  std::atomic<std::size_t> next{0};
+  std::vector<std::thread> threads;
+  for (std::size_t t = std::min<std::size_t>({8, files.size(), std::max(1u, std::thread::hardware_concurrency())}); t-- > 0;)
+    threads.emplace_back([&] {
+      for (std::size_t i; (i = next++) < files.size();) {
+        const auto& [digest, of] = files[i];
+        const std::string key = "decoded1-" + digest;
+        std::optional<media::Entry> e = store ? mine.link(*store, key, nullptr) : std::nullopt;
+        if (e && !media::EntryDir::intact(*e)) {
+          mine.remove(key);
+          store->remove(key);
+          e.reset();
+        }
+        if (!e) {
+          const media::Stem& s = stems[of[0]];
+          std::string why;
+          const auto bytes = ir::read_file(s.file, why);
+          if (!bytes || hex_of(curve::sha256(*bytes)) != digest) {
+            wrong[i] = s.name + ": " + s.file + " does not hold the sound it is named for";
+            continue;
+          }
+          // One that cannot be decoded is the mix's to refuse, by its name.
+          std::optional<media::EntryDir::Staged> staged = mine.stage(nullptr);
+          if (!staged || !media::decodeSound(s.file, (staged->path() / "sound.wav").string(), nullptr)) continue;
+          if (!(e = mine.publish(std::move(*staged), key, "sound.wav", {}, nullptr))) continue;
+          if (store) store->link(mine, key, nullptr);
+        }
+        for (const std::size_t k : of) stems[k].file = e->file.string();
+      }
+    });
+  for (std::thread& t : threads) t.join();
+  for (std::string& w : wrong)
+    if (!w.empty()) return *error = std::move(w), std::nullopt;
+  return stems;
+}
+
 bool make_sound(const Plan& plan, const MasterOptions& o, const media::EntryDir& mine, const media::EntryDir* store,
                 Sound* out, std::string* error) {
   const auto t0 = std::chrono::steady_clock::now();
-  const std::string file = o.sink == "readback" ? "track.mka" : "track.m4a";
+  const std::string file = o.sink == "readback" ? "track.mka" : "track.aac";
   const std::string key = sound_key(plan, file, o.loudness);
   std::optional<media::Entry> e = store ? mine.link(*store, key, nullptr) : std::nullopt;
   if (e && !media::EntryDir::intact(*e)) {
@@ -329,7 +380,17 @@ bool make_sound(const Plan& plan, const MasterOptions& o, const media::EntryDir&
     media::MixOptions m;
     m.loudness = o.loudness;
     media::Mix mix;
-    if (!media::mix(plan.stems, plan.length, m, &mix, error)) return false;
+    const std::optional<std::vector<media::Stem>> stems = decoded(plan, mine, store, error);
+    if (!stems || !media::mix(*stems, plan.length, m, &mix, error)) return false;
+    std::string music;
+    for (std::size_t i = plan.stems.size() - plan.music; i < plan.stems.size(); ++i) {
+      const media::Stem& s = plan.stems[i];
+      if (mix.played[i] == 0) {
+        *error = s.name + ": its offset, " + number(double(s.from) / media::kFlicksPerSecond) + " s, is at or past the end of its file";
+        return false;
+      }
+      music += (music.empty() ? "" : " ") + number17(mix.played[i]);
+    }
     std::optional<media::EntryDir::Staged> staged = mine.stage(error);
     if (!staged || !media::encodeSound(mix, (staged->path() / file).string(), error)) return false;
     e = mine.publish(std::move(*staged), key, file,
@@ -337,7 +398,8 @@ bool make_sound(const Plan& plan, const MasterOptions& o, const media::EntryDir&
                       {"loudness", number17(mix.loudness)},
                       {"loudness_in", number17(mix.loudnessIn)},
                       {"gain_db", number17(mix.gainDb)},
-                      {"limited_db", number17(mix.limitedDb)}},
+                      {"limited_db", number17(mix.limitedDb)},
+                      {"music", music}},
                      error);
     if (!e) return false;
     if (store) store->link(mine, key, nullptr);  // one not kept is only mixed again
@@ -347,6 +409,8 @@ bool make_sound(const Plan& plan, const MasterOptions& o, const media::EntryDir&
   out->samples = std::strtoull(e->fact("samples").c_str(), nullptr, 10);
   out->loudness = fact("loudness"), out->loudness_in = fact("loudness_in");
   out->gain_db = fact("gain_db"), out->limited_db = fact("limited_db");
+  std::istringstream music(e->fact("music"));
+  for (double s; music >> s;) out->music.push_back(s);
   out->seconds = seconds_since(t0);
   return true;
 }
@@ -397,7 +461,8 @@ std::string listing_of(const Plan& plan, const std::vector<Picture>& pictures, c
 bool master(Client& client, const MasterOptions& o) {
   if (o.out.extension() != (o.sink == "readback" ? ".mkv" : ".mp4"))
     return say(o.out.string() + ": the " + (o.sink == "readback" ? "lossless video's name ends in .mkv" : "video's name ends in .mp4"));
-  // Everything the package can be refused for comes before the render.
+  // What the package can be refused for comes before the render, but for a sound that is not what its name says, which is
+  // read where it is mixed.
   const std::optional<Plan> plan = plan_of(o);
   if (!plan) return false;
   if (!o.build_id.empty() && client.build_id() != o.build_id)
@@ -436,8 +501,8 @@ bool master(Client& client, const MasterOptions& o) {
                        [&] { return make_sound(*plan, o, mine, o.cache ? &sounds : nullptr, &track, &sound_error); });
 
   PictureOptions po;
-  po.preset = o.preset, po.sink = o.sink, po.width = o.width, po.height = o.height;
-  po.shutter_angle = o.shutter_angle, po.shutter_steps = o.shutter_steps;
+  po.preset = o.preset, po.look = o.look, po.sink = o.sink, po.width = o.width, po.height = o.height;
+  po.shutter_angle = o.shutter_angle, po.shutter_steps = o.shutter_steps, po.bits = o.bits;
   po.cache = o.cache, po.cache_write = o.cache_write;
   po.out = work->path(), po.by_epoch = true;
   if (o.cache) po.store = chunks;
@@ -480,6 +545,14 @@ bool master(Client& client, const MasterOptions& o) {
     join_seconds = seconds_since(t0);
     if (sound && track.loudness < -1e8)
       std::fprintf(stderr, "palladion: master: the narration is silent: is this a rehearsal's package?\n");
+    // Nothing in a picture shows it.
+    for (std::size_t i = 0; i < track.music.size(); ++i) {
+      const media::Stem& s = plan->stems[plan->stems.size() - plan->music + i];
+      const double start = double(s.start) / media::kFlicksPerSecond, length = double(s.duration) / media::kFlicksPerSecond;
+      if (length - track.music[i] > 0.1)
+        std::fprintf(stderr, "palladion: warning: %s is over at %s s of the film, and its place in it ends at %s s: its file is no longer\n",
+                     s.name.c_str(), number(start + track.music[i]).c_str(), number(start + length).c_str());
+    }
   }
   if (o.json) {
     std::string diagnostics;
@@ -495,7 +568,8 @@ bool master(Client& client, const MasterOptions& o) {
          ", \"reused\": " + n(p.reused) + ", \"cached\": " + n(p.cached) + ", \"kept\": " + n(p.kept) +
          ", \"chunks\": " + n(p.chunks.size()) + ", \"chunks_made\": " + n(made) + ", \"chunks_taken\": " + n(p.taken) + ", \"jobs\": " + n(p.jobs) +
          ", \"size\": [" + n(p.width) + ", " + n(p.height) + "], \"rate\": [" + n(p.rate.num) + ", " + n(p.rate.den) +
-         "], \"bitstream_bytes\": " + n(p.bitstream_bytes) + ", \"frame_bytes_read_on_cpu\": " +
+         "], \"bits\": " + n(p.bits) + ", \"bits_refused\": " + (p.bits_refused.empty() ? "null" : escape(p.bits_refused)) +
+         ", \"bitstream_bytes\": " + n(p.bitstream_bytes) + ", \"frame_bytes_read_on_cpu\": " +
          n(p.frame_bytes_read_on_cpu) + ", \"host_barriers\": " + n(p.host_barriers) + ", \"readbacks\": " +
          n(p.readbacks) + ", \"cache_readback_bytes\": " + n(p.cache_readback_bytes) + ", \"device\": " +
          escape(p.device) + ", \"renderer\": " + escape(p.renderer) + ", \"loop_refused\": " +

@@ -31,7 +31,7 @@ def digest(path):
 
 def pictures(path):
     out = subprocess.run([tool("ffprobe"), "-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries",
-                          "stream=nb_read_packets,codec_name,width,height,color_range,color_space,color_transfer,"
+                          "stream=nb_read_packets,codec_name,profile,pix_fmt,width,height,color_range,color_space,color_transfer,"
                           "color_primaries,avg_frame_rate", "-of", "json", str(path)],
                          capture_output=True, text=True, check=True).stdout
     stream, = json.loads(out)["streams"]
@@ -106,6 +106,8 @@ def main():
                         help="also the new core encoding only the strips of a 4K picture whose rows changed (below 2,112 lines: "
                              "whole pictures, those whose rows are all equal repeated)")
     parser.add_argument("--cold-strips", action="store_true", help="also --cold with --strips")
+    parser.add_argument("--ten", action="store_true",
+                        help="also each of the new core's rows, but --frames-too, in 10 bits a sample (HEVC Main 10)")
     args = parser.parse_args()
     if args.frames is not None and args.frames < 60:
         parser.error("need at least 60 frames")
@@ -117,6 +119,8 @@ def main():
                     ("", "runs", True), ("-each", "frames", args.frames_too), ("-cold", "cold", args.cold),
                     ("-two", "two", args.two), ("-cold-two", "cold-two", args.cold_two),
                     ("-strips", "strips", args.strips), ("-cold-strips", "cold-strips", args.cold_strips)) if asked})
+    if args.ten:
+        core.update({f"{row}-ten": (*arm[:-1], f"{arm[-1]}-10") for row, arm in list(core.items()) if arm[-1] != "frames"})
     rows = ["reuse", *(["draw"] if args.draw else []), *core]
     sizes = [tuple(map(int, s.split("x"))) for s in args.size] if args.size else video.SIZES
     out = args.output.resolve()
@@ -166,7 +170,10 @@ def main():
                 first, today = refs[shot]["reuse"][:2]
                 if file["nb_read_packets"] != len(package["keys"]) or (file["width"], file["height"]) != (width, height):
                     raise ValueError(f"{path.name}: {file}")
-                if any(got[k] != first[k] for k in SAME) or (row != "reuse" and file != data["files"][shot]["reuse"]["stream"]):
+                like = data["files"][shot]["reuse"]["stream"] if row != "reuse" else file
+                if row.endswith("-ten"):
+                    like = dict(like, profile="Main 10", pix_fmt="yuv420p10le")
+                if any(got[k] != first[k] for k in SAME) or file != like:
                     raise ValueError(f"{path.name}: another device, video or stream than today's")
                 data["files"][shot][row] = checked = dict(stream=file, bytes=got["file_bytes"], drawn=got["drawn"], **{k: got["encoder"][k] for k in ("coded", "equal", "in_strips", "strips") if row in core}, sha256=refs[shot][row][2])
                 if row != "reuse":

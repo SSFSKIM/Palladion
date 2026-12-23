@@ -21,31 +21,31 @@ void csPicture(uint3 t : SV_DispatchThreadID) {
 
 // The surface kind's planes, written into frame-local textures in place of a surface's, read back one word a byte: the
 // luma plane's codes, row-major, then the CbCr plane's, Cb before Cr. A load of an 8-bit code k gives k / 255, so the
-// code is the nearest integer to 255 times it.
+// code is the nearest integer to 255 times it; of a 16-bit plane, to 65535 times it.
 struct CapturePush {
     uint* bytes;
     uint width;   // the luma plane's extent (the even extent)
     uint height;
-    uint pad0;
+    uint most;    // 255, or 65535 for 16-bit planes
     uint pad1;
     DescriptorHandle<Texture2D<float>> luma;
     DescriptorHandle<Texture2D<float2>> chroma;
 };
 [[vk::push_constant]] ConstantBuffer<CapturePush> gCapture;
 
-uint code8(float v) { return uint(floor(v * 255.0 + 0.5)); }
+uint codeOf(float v) { return uint(floor(v * float(gCapture.most) + 0.5)); }
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csCapturePlanes(uint3 t : SV_DispatchThreadID) {
     const uint w = gCapture.width, h = gCapture.height;
     if (t.x >= w || t.y >= h) return;
-    gCapture.bytes[t.y * w + t.x] = code8(gCapture.luma.Load(int3(int2(t.xy), 0)));
+    gCapture.bytes[t.y * w + t.x] = codeOf(gCapture.luma.Load(int3(int2(t.xy), 0)));
     if (t.x >= w / 2u || t.y >= h / 2u) return;
     const float2 c = gCapture.chroma.Load(int3(int2(t.xy), 0));
     const uint i = w * h + (t.y * (w / 2u) + t.x) * 2u;
-    gCapture.bytes[i] = code8(c.x);
-    gCapture.bytes[i + 1u] = code8(c.y);
+    gCapture.bytes[i] = codeOf(c.x);
+    gCapture.bytes[i + 1u] = codeOf(c.y);
 }
 
 // ---- The composite's inputs ---------------------------------------------------------------------------------------
@@ -118,7 +118,10 @@ uint4 inkAt(uint2 xy) {
     const uint kind = pcg(i ^ 0x9e3779b9u) % 3u;
     const float a = kind == 0u ? 0.0 : kind == 1u ? 1.0 : draw(i, 40u);
     const float4 b = kind == 2u ? float4(draw(i, 41u), draw(i, 42u), draw(i, 43u), i % 5u == 0u ? 1.0 : 0.0) : float4(a);
-    return uint4(halves(float4(a * float3(draw(i, 44u), draw(i, 45u), draw(i, 46u)), a)), halves(b));
+    // Some have added light: more colour than alpha, or a colour and no alpha at all.
+    const float light = pcg(i ^ 0x2545f491u) % 4u == 0u ? 1.0 : 0.0;
+    const float3 rgb = a * float3(draw(i, 44u), draw(i, 45u), draw(i, 46u)) + light * float3(draw(i, 47u), draw(i, 48u), draw(i, 49u));
+    return uint4(halves(float4(min(rgb, 1.0), a)), halves(b));
 }
 struct Ink : IInk {
     uint4 at(uint2 xy) { return inkAt(xy); }

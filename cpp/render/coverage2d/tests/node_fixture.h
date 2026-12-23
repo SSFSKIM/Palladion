@@ -215,7 +215,8 @@ struct NodeFrame {
 
   NodeFrame(gpu::Device& dev, std::shared_ptr<const graph::RegistrySnapshot> reg, Frame frame,
             regions::ResourceFn paths, Size size = {}, uint32_t steps = 1, const Tuning& tuning = {},
-            graph::Chooser* chooser = nullptr, std::shared_ptr<const graph::Pipelines> warmed = {}, bool with_ids = true)
+            graph::Chooser* chooser = nullptr, std::shared_ptr<const graph::Pipelines> warmed = {}, bool with_ids = true,
+            LightSteps light = LightSteps::Cpu)
       : device(dev), d(std::move(frame)), pipelines(std::move(warmed)), ids(with_ids) {
     if (!pipelines) pipelines = graph::Pipelines::warm(*reg, device, nullptr, &error);
     if (!pipelines) return;
@@ -236,7 +237,7 @@ struct NodeFrame {
     settings = *p->settings;
     preset = graph::resolve_preset(*p, *reg, device.deviceClass(), device.facts(), &error);
     if (!preset) return;
-    data = FrameData::make(d);
+    data = FrameData::make(d, nullptr, nullptr, nullptr, light);
     regions::Producers producers;
     if (preset->group(kKind) == kGroup) producers.coverage = data;
     else producers.overlay = overlay2d::FrameData::make(*d);
@@ -454,8 +455,10 @@ inline Pixels finished(const NodeFrame& f) {
     const CpuStep& drawn = *f.data->find(step->hash)->drawn;
     for (uint32_t t = 0, n = uint32_t(tiles); t < n; ++t) {
       uint32_t* to = p.records.data() + 4 * (tiles * k + t);
-      if (drawn.view().index[t].length && drawn.counts()[t].edged) {
-        to[0] = regions::kOverlayStored, to[1] = 256 * t;
+      if (!one_value(drawn, t)) {
+        const auto r = drawn.view().tile(t);
+        const bool opaque = !drawn.paints().plain() && (drawn.paints().base || (r[r[1] & kHasComplex ? 10 : 2] & (kEdged | kOpaqueSolid)) == kOpaqueSolid);
+        to[0] = opaque ? regions::kOverlayOpaque : regions::kOverlayStored, to[1] = 256 * t;
       } else {
         const uint32_t across = (p.width + 15) / 16;
         std::memcpy(to, p.y5.data() + 4 * (plane * k + uint64_t(t / across * 16) * p.width + t % across * 16), 16);
