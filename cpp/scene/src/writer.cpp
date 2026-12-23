@@ -234,7 +234,7 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
   auto d = std::make_shared<FrameDescription>();
   const auto t0 = std::chrono::steady_clock::now();
   d->scene3 = tier1();
-  d->view = view(d->scene3->draws.empty() && d->scene3->cards.empty());
+  d->view = view(*d->scene3);
   ctx_.counts->sections_ns +=
       std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
   d->overlay = overlay();
@@ -244,7 +244,7 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
   std::vector<Hash> steps;
   steps.reserve(d->overlay.size());
   for (const auto& s : d->overlay) steps.push_back(s->hash);
-  d->digest = sections_digest(d->view->hash, d->scene3->hash, steps);
+  d->digest = sections_digest(d->view->hash, d->scene3->hash, steps, nullptr, d->view->look);
   if (pin) d->pins.push_back(std::move(pin));
   return d;
 }
@@ -281,6 +281,8 @@ void Writer::sections_at(const Scene& sc) {
     step.near = f32(n[P::NearClip][0]);
     step.far = f32(n[P::FarClip][0]);
     camera_steps_.push_back(step);
+    light_->add(origin_, [&](std::uint32_t i) -> const EvaluatedNode& { return node(sc, i); },
+                [&](std::uint32_t i) -> const eval::Mat4& { return world(at(sc, i), Reader::W9); });
   }
 }
 
@@ -2346,8 +2348,8 @@ std::vector<std::shared_ptr<const OverlayStep>> Writer::overlay() {
 
 void Writer::tier1_first() {
   // What Tier 1 reads at the frame's instant (its first step's scene): which nodes draw, their
-  // materials, the cards' content and the lights; each draw's and card's transform per step and a
-  // kernel's parameters per step are taken at each step (sections_at), and sealed in tier1().
+  // materials and the cards' content; each draw's and card's transform per step, a kernel's
+  // parameters and the light are taken at each step (sections_at), and sealed in tier1().
   scene3_ = std::make_shared<Scene3>();
   placed3_.clear();
   kernels3_.clear();
@@ -2370,26 +2372,8 @@ void Writer::tier1_first() {
       }
   }
   if (!t.draws.empty() || !t.cards.empty()) {
-    double env[3] = {0, 0, 0};
-    for (std::uint32_t i : o_.lights) {
-      const EvaluatedNode& n = node(s0, i);
-      if (!n.visible) continue;
-      const auto& color = n[P::LightColor];
-      const double strength = n[P::Illuminance][0];
-      if (prep(i).light == S::LightKind::Environment) {
-        for (int k = 0; k < 3; ++k) env[k] = env[k] + color[std::size_t(k)] * strength;
-        continue;
-      }
-      // Towards the light: the light shines along its local -Z.
-      const eval::Mat4& w = world(at(s0, i), Reader::W9);
-      double d[3] = {w[8], w[9], w[10]};
-      const double length = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-      if (length > 0)
-        for (double& v : d) v = v / length;
-      t.lights.push_back(
-          {{f32(d[0]), f32(d[1]), f32(d[2])}, {f32(color[0]), f32(color[1]), f32(color[2])}, f32(strength)});
-    }
-    t.environment = {f32(env[0]), f32(env[1]), f32(env[2])};
+    if (light_) light_->clear();
+    else light_.emplace(e_, o_.lights);
     exposure_ = f32(node(s0, std::uint32_t(e_.camera))[P::ExposureEv100][0]);
   }
 }
@@ -2415,6 +2399,15 @@ std::shared_ptr<const Scene3> Writer::tier1() {
       d.model = std::move(p.per_step);
       seal(d);
     }
+  }
+  if (!t.draws.empty() || !t.cards.empty()) {
+    eval::FrameLight light = light_->done();
+    for (eval::FrameLight::Lamp& l : light.lamps) {
+      const eval::NodePrep& p = prep(l.node);
+      t.lamps.push_back({p.light, p.sun_angle, p.width, p.height, p.two_sided, p.casts, std::move(l.value)});
+    }
+    t.sky = std::move(light.sky);
+    t.fill = std::move(light.fill);
   }
   t.hash = scene3_hash(t);
   return std::move(scene3_);
@@ -2462,6 +2455,7 @@ std::optional<Draw3> Writer::draw3d(std::uint32_t i) {
     d.material.emission = {0, 0, 0};
   }
   d.double_sided = p.double_sided;
+  d.casts = p.casts && d.domain == S::RadiometricDomain::SceneReferred;
   return d;
 }
 
@@ -2495,8 +2489,12 @@ std::optional<Card> Writer::card(std::uint32_t root) {
 
 // -- the view (Realizer::view) ---------------------------------------------------------------------
 
-std::shared_ptr<const View> Writer::view(bool tier1_empty) const {
+std::shared_ptr<const View> Writer::view(const Scene3& scene3) const {
+  const bool tier1_empty = scene3.draws.empty() && scene3.cards.empty();
   auto v = std::make_shared<View>();
+  const auto lit = [](const auto& x) { return x.domain == S::RadiometricDomain::SceneReferred; };
+  if (std::any_of(scene3.draws.begin(), scene3.draws.end(), lit) || std::any_of(scene3.cards.begin(), scene3.cards.end(), lit))
+    v->look = e_.look;  // nothing else shows it
   v->background = {f32(e_.background[0]), f32(e_.background[1]), f32(e_.background[2])};
   v->frame_size = {f32(e_.frame_size[0]), f32(e_.frame_size[1])};
   if (tier1_empty) {

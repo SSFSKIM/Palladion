@@ -1137,9 +1137,17 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
   const S::Tier1Section& t1 = *snap.tier1();
   const S::ViewSection& view = *snap.view();
   I.slugs.next_frame();
-  const uint32_t nlights = t1.lights() ? t1.lights()->size() : 0;
+  const uint32_t nlights = t1.lamps() ? t1.lamps()->size() : 0;
+  for (uint32_t l = 0; l < nlights; ++l)
+    if (t1.lamps()->Get(l)->kind() != S::LightKind::Directional)
+      refuse(ir::code("NOT_DRAWN_YET"), "tier1.lamps[" + std::to_string(l) + "]: a Rectangle light");
+  if (t1.fill()) refuse(ir::code("NOT_DRAWN_YET"), "tier1.fill: a fill");
+  if (const S::SkyLight* sky = t1.sky())
+    for (const S::SkyValue* v : *sky->values())
+      if (std::memcmp(&v->overhead(), &v->horizon(), sizeof(S::Vec3f)) || std::memcmp(&v->overhead(), &v->ground(), sizeof(S::Vec3f)))
+        refuse(ir::code("NOT_DRAWN_YET"), "tier1.sky: a sky that is not the same on all sides");
   if (nlights > kMaxLights)
-    refuse(ir::code("TIER1_LIGHTS_EXCEEDED"), "tier1.lights: " + std::to_string(nlights) + " directional lights, at most " + std::to_string(kMaxLights));
+    refuse(ir::code("TIER1_LIGHTS_EXCEEDED"), "tier1.lamps: " + std::to_string(nlights) + " lamps, at most " + std::to_string(kMaxLights));
   const uint32_t ndraws = t1.draws() ? t1.draws()->size() : 0;
   const uint32_t ncards = t1.cards() ? t1.cards()->size() : 0;
   // A fragment's key holds the draw in 16 bits, and 0xFFFFFFFF is no draw (tier1_list.slang).
@@ -1149,7 +1157,8 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
 
   PreparedPtr p(new Prepared);
   p->draw_count = ndraws + ncards;
-  bool per_step = view.steps()->size() > 1;
+  bool per_step = view.steps()->size() > 1 || (t1.sky() && t1.sky()->values()->size() > 1);
+  for (uint32_t l = 0; l < nlights; ++l) per_step = per_step || t1.lamps()->Get(l)->values()->size() > 1;
   for (uint32_t c = 0; c < ncards; ++c) per_step = per_step || t1.cards()->Get(c)->plane()->size() > 1;
   for (uint32_t i = 0; i < ndraws; ++i) {
     const S::Tier1Draw* d = t1.draws()->Get(i);
@@ -1248,17 +1257,25 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
       const double len = std::sqrt(b[0] * b[0] + b[1] * b[1] + b[2] * b[2]);
       for (int c = 0; c < 3; ++c) u.camBack[c] = float(len > 0 ? b[c] / len : 0);
     }
-    u.env[0] = float(double(t1.environment()->x()) * exposure);
-    u.env[1] = float(double(t1.environment()->y()) * exposure);
-    u.env[2] = float(double(t1.environment()->z()) * exposure);
+    // What a light is at this step: its one value, or the one the step names.
+    const auto now = [k](const auto& light) {
+      const auto* at = light.steps();
+      return light.values()->Get(at && at->size() ? at->Get(k) : 0);
+    };
+    if (const S::SkyLight* sky = t1.sky()) {
+      const S::Vec3f& e = now(*sky)->overhead();
+      u.env[0] = float(double(e.x()) * exposure);
+      u.env[1] = float(double(e.y()) * exposure);
+      u.env[2] = float(double(e.z()) * exposure);
+    }
     for (uint32_t l = 0; l < nlights; ++l) {
-      const S::DirectionalLight* L = t1.lights()->Get(l);
+      const S::LampValue* L = now(*t1.lamps()->Get(l));
       const double dir[3] = {L->direction()->x(), L->direction()->y(), L->direction()->z()};
       const double len = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
       const double col[3] = {L->color()->x(), L->color()->y(), L->color()->z()};
       for (int c = 0; c < 3; ++c) {
         u.lightDir[l][c] = float(len > 0 ? dir[c] / len : 0);
-        u.lightE[l][c] = float(col[c] * double(L->illuminance()) * exposure);
+        u.lightE[l][c] = float(col[c] * double(L->strength()) * exposure);
       }
     }
     for (int c = 0; c < 3; ++c) u.background[c] = bg[c];

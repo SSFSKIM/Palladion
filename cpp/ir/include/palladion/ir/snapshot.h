@@ -2,7 +2,9 @@
 // the check every producer of a snapshot runs, the evaluator and a hand-built test
 // snapshot alike, before the snapshot is hashed or rendered.
 #pragma once
+#include <array>
 #include <cstdint>
+#include <memory>
 #include <span>
 
 #include "palladion/ir/diagnostics.h"
@@ -17,10 +19,10 @@ namespace palladion::ir {
 /// kernel's params hold leaf_count or leaf_count * n values under the same rule,
 /// per step slice. It checks too that every required section and field is present,
 /// every enum and union holds a value or member it lists, an empty Tier-1 section
-/// comes with no lights, a zero environment, a zero exposure and the sentinel
-/// camera, the values a frame cannot show hold their one value, and every
-/// transform (a camera's view_from_world, a model, a plane, a draw's affine) is
-/// finite.
+/// comes with no lamps, sky or fill, a zero exposure and the sentinel camera, a lamp's,
+/// the sky's and the fill's values are in the order the steps take them, each once, the values a
+/// frame cannot show hold their one value, and every transform (a camera's view_from_world,
+/// a model, a plane, a draw's affine) is finite.
 ///
 /// It checks the snapshot's shape only, and reads no resource: whether leaf_count
 /// matches the hash-named ExprGraph, or any resource's contents match their use, is
@@ -42,6 +44,11 @@ namespace palladion::ir {
 /// which takes snapshots from anywhere, runs `Full`; the evaluator runs
 /// producer_snapshot_checks().
 enum class SnapshotChecks { Full, Producer };
+
+/// For a snapshot written by hand: a lamp of one value, a sun of the usual width that casts; and a sky of one
+/// radiance on all sides.
+std::unique_ptr<schema::LampT> still_sun(const std::array<float, 3>& direction, const std::array<float, 3>& color, float lux);
+std::unique_ptr<schema::SkyLightT> even_sky(const std::array<float, 3>& radiance);
 
 Diagnostics validate_snapshot(const schema::FrameSnapshot& snapshot, std::uint32_t shutter_steps,
                               SnapshotChecks checks = SnapshotChecks::Full);

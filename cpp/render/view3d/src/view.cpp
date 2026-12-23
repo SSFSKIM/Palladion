@@ -828,6 +828,12 @@ void upload(const CpuContext& c) {
   upload(c.frame, c.nodes.front()->params[2].u, {f.width, f.height, 0}, c.stream[0], c.stream[1]);
 }
 
+void light_at(const void* context, U light, std::span<std::byte> uniforms) {
+  const StepUniforms& from = frame(context).view3d.steps[light];
+  std::memcpy(uniforms.data() + offsetof(StepUniforms, env), from.env, sizeof from.env);
+  std::memcpy(uniforms.data() + offsetof(StepUniforms, lightDir), from.lightDir, sizeof from.lightDir + sizeof from.lightE);
+}
+
 void upload(const void* context, U k, const Target& t, std::span<std::byte> uniforms, std::span<std::byte> to) {
   const auto& f = frame(context);
   const auto& v = f.view3d;

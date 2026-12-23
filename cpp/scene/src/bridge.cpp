@@ -200,6 +200,7 @@ class Reader {
     r.background = vec(*background);
     r.frame_size = vec(*frame_size);
     r.exposure_ev100 = v.exposure_ev100();
+    r.look = v.look();
     if (const auto* steps = v.steps())
       for (flatbuffers::uoffset_t k = 0; k < steps->size(); ++k) {
         const S::CameraStep& c = *steps->Get(k);
@@ -207,6 +208,49 @@ class Reader {
         if (!m) return std::nullopt;
         r.steps.push_back({mat(*m), c.projection(), c.vertical_fov(), c.ortho_height(), c.near(), c.far()});
       }
+    return r;
+  }
+
+  std::optional<Lamp> lamp(const S::Lamp& l, const std::string& path) {
+    Lamp r;
+    r.kind = l.kind();
+    r.angle = l.angle(), r.width = l.width(), r.height = l.height();
+    const auto& table = reinterpret_cast<const flatbuffers::Table&>(l);
+    const auto two_sided = flag(table, S::Lamp::VT_TWO_SIDED, path + ".two_sided");
+    const auto casts = flag(table, S::Lamp::VT_CASTS, path + ".casts");
+    if (!two_sided || !casts) return std::nullopt;
+    r.two_sided = *two_sided, r.casts = *casts;
+    r.value.values.clear();
+    if (const auto* values = l.values())
+      for (flatbuffers::uoffset_t k = 0; k < values->size(); ++k) {
+        const S::LampValue& v = *values->Get(k);
+        const std::string at = path + ".values[" + std::to_string(k) + "]";
+        const S::Vec3f* direction = need(v.direction(), at + ".direction");
+        const S::Vec3f* color = need(v.color(), at + ".color");
+        const bool panel = r.kind == S::LightKind::Rectangle;
+        if (!direction || !color || (panel && !need(v.place(), at + ".place"))) return std::nullopt;
+        if (!panel && v.place()) return fail(at + ".place: present on a lamp that is no Rectangle"), std::nullopt;
+        r.value.values.push_back({vec(*direction), panel ? mat(*v.place()) : Mat4{}, vec(*color), v.strength()});
+      }
+    if (!within(r.value, l.steps(), path)) return std::nullopt;
+    return r;
+  }
+
+  std::optional<Within<SkyValue>> sky(const S::SkyLight& s) {
+    Within<SkyValue> r;
+    r.values.clear();
+    if (s.values())
+      for (const S::SkyValue* v : *s.values()) r.values.push_back({vec(v->overhead()), vec(v->horizon()), vec(v->ground())});
+    if (!within(r, s.steps(), "tier1.sky")) return std::nullopt;
+    return r;
+  }
+
+  std::optional<Within<Vec3>> fill(const S::FillLight& f) {
+    Within<Vec3> r;
+    r.values.clear();
+    if (f.values())
+      for (const S::Vec3f* v : *f.values()) r.values.push_back(vec(*v));
+    if (!within(r, f.steps(), "tier1.fill")) return std::nullopt;
     return r;
   }
 
@@ -256,7 +300,9 @@ class Reader {
     const auto& table = reinterpret_cast<const flatbuffers::Table&>(d);  // a table's private base
     const auto translucent = flag(table, S::Tier1Draw::VT_TRANSLUCENT, path + ".translucent");
     const auto double_sided = flag(table, S::Tier1Draw::VT_DOUBLE_SIDED, path + ".double_sided");
-    if (!translucent || !double_sided) return std::nullopt;
+    const auto casts = flag(table, S::Tier1Draw::VT_CASTS, path + ".casts");
+    if (!translucent || !double_sided || !casts) return std::nullopt;
+    r.casts = *casts;
     r.translucent = *translucent;
     r.domain = d.domain();
     r.double_sided = *double_sided;
@@ -266,6 +312,17 @@ class Reader {
   }
 
  private:
+  /// `steps` into `r`, whose values it names: what a record cannot read is refused here, the rest by validation.
+  template <class V>
+  bool within(Within<V>& r, const flatbuffers::Vector<std::uint16_t>* steps, const std::string& path) {
+    if (steps) r.steps.assign(steps->begin(), steps->end());
+    if (r.values.empty())
+      fail(path + ".values: none; what gives no light is not in the frame");
+    else if (std::any_of(r.steps.begin(), r.steps.end(), [&](std::uint16_t s) { return s >= r.values.size(); }))
+      fail(path + ".steps: a place past the values");
+    return !failed_;
+  }
+
   ir::Diagnostics& diagnostics_;
   bool failed_ = false;
 };
@@ -366,18 +423,22 @@ std::shared_ptr<const FrameDescription> describe_snapshot(const S::FrameSnapshot
   if (!v) return nullptr;
   out.view(std::move(*v));
 
-  if (const auto* lights = tier1->lights())
-    for (flatbuffers::uoffset_t k = 0; k < lights->size(); ++k) {
-      const S::DirectionalLight& l = *lights->Get(k);
-      const std::string at = "tier1.lights[" + std::to_string(k) + "]";
-      const S::Vec3f* direction = in.need(l.direction(), at + ".direction");
-      const S::Vec3f* color = in.need(l.color(), at + ".color");
-      if (!direction || !color) return nullptr;
-      out.light({vec(*direction), vec(*color), l.illuminance()});
+  if (const auto* lamps = tier1->lamps())
+    for (flatbuffers::uoffset_t k = 0; k < lamps->size(); ++k) {
+      auto l = in.lamp(*lamps->Get(k), "tier1.lamps[" + std::to_string(k) + "]");
+      if (!l) return nullptr;
+      out.lamp(std::move(*l));
     }
-  const S::Vec3f* environment = in.need(tier1->environment(), "tier1.environment");
-  if (!environment) return nullptr;
-  out.environment(vec(*environment));
+  if (const S::SkyLight* s = tier1->sky()) {
+    auto sky = in.sky(*s);
+    if (!sky) return nullptr;
+    out.sky(std::move(*sky));
+  }
+  if (const S::FillLight* f = tier1->fill()) {
+    auto fill = in.fill(*f);
+    if (!fill) return nullptr;
+    out.fill(std::move(*fill));
+  }
   if (const auto* draws = tier1->draws())
     for (flatbuffers::uoffset_t k = 0; k < draws->size(); ++k) {
       auto d = in.draw3(*draws->Get(k), "tier1.draws[" + std::to_string(k) + "]");
@@ -421,6 +482,7 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
     s.view->background = vec3f(v->background);
     s.view->frame_size = std::make_unique<S::Vec2f>(v->frame_size[0], v->frame_size[1]);
     s.view->exposure_ev100 = v->exposure_ev100;
+    s.view->look = v->look;
     for (const CameraStep& c : v->steps) {
       auto step = std::make_unique<S::CameraStepT>();
       step->view_from_world = std::make_unique<S::Mat4f>(mat4f(c.view_from_world));
@@ -434,14 +496,33 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
   }
   if (const Scene3* t = d.scene3.get()) {
     s.tier1 = std::make_unique<S::Tier1SectionT>();
-    for (const Light& l : t->lights) {
-      auto light = std::make_unique<S::DirectionalLightT>();
-      light->direction = vec3f(l.direction);
-      light->color = vec3f(l.color);
-      light->illuminance = l.illuminance;
-      s.tier1->lights.push_back(std::move(light));
+    for (const Lamp& l : t->lamps) {
+      auto lamp = std::make_unique<S::LampT>();
+      lamp->kind = l.kind;
+      lamp->angle = l.angle, lamp->width = l.width, lamp->height = l.height;
+      lamp->two_sided = l.two_sided, lamp->casts = l.casts;
+      for (const LampValue& v : l.value.values) {
+        auto value = std::make_unique<S::LampValueT>();
+        value->direction = vec3f(v.direction);
+        if (l.kind == S::LightKind::Rectangle) value->place = std::make_unique<S::Mat4f>(mat4f(v.place));
+        value->color = vec3f(v.color);
+        value->strength = v.strength;
+        lamp->values.push_back(std::move(value));
+      }
+      lamp->steps = l.value.steps;
+      s.tier1->lamps.push_back(std::move(lamp));
     }
-    s.tier1->environment = vec3f(t->environment);
+    if (!t->sky.dark()) {
+      s.tier1->sky = std::make_unique<S::SkyLightT>();
+      for (const SkyValue& v : t->sky.values)
+        s.tier1->sky->values.push_back(S::SkyValue(*vec3f(v.overhead), *vec3f(v.horizon), *vec3f(v.ground)));
+      s.tier1->sky->steps = t->sky.steps;
+    }
+    if (!t->fill.dark()) {
+      s.tier1->fill = std::make_unique<S::FillLightT>();
+      for (const Vec3& v : t->fill.values) s.tier1->fill->values.push_back(*vec3f(v));
+      s.tier1->fill->steps = t->fill.steps;
+    }
     for (const Draw3& r : t->draws) {
       auto draw = std::make_unique<S::Tier1DrawT>();
       draw->entity = r.entity;
@@ -479,6 +560,7 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
       draw->translucent = r.translucent;
       draw->domain = r.domain;
       draw->double_sided = r.double_sided;
+      draw->casts = r.casts;
       s.tier1->draws.push_back(std::move(draw));
     }
     for (const Card& c : t->cards) {

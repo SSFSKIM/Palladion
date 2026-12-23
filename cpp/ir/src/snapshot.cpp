@@ -1,5 +1,7 @@
 #include "palladion/ir/snapshot.h"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <initializer_list>
@@ -7,6 +9,7 @@
 #include <vector>
 
 #include "palladion/ir/hash.h"
+#include "palladion/ir/light.h"
 #include "palladion/ir/self_check.h"
 #include "palladion/ir/verifier.h"
 
@@ -253,11 +256,14 @@ struct Checker {
   }
 
   /// `tier1_empty`: the Tier-1 section is present with no draws and no cards, so
-  /// neither the camera nor the exposure shows in the frame.
-  void view(const At& at, const S::ViewSection& v, bool tier1_empty) {
+  /// neither the camera nor the exposure shows in the frame. `lit`: it has scene-referred content.
+  void view(const At& at, const S::ViewSection& v, bool tier1_empty, bool lit) {
     const auto* steps = v.steps();
     present(at(".background"), v.background());
     present(at(".frame_size"), v.frame_size());
+    if (v.look() > S::Look::MAX) fail(at(".look"), std::to_string(unsigned(v.look())) + ", not a look");
+    if (!lit && v.look() != S::Look::Film)
+      fail(at(".look"), "set in a frame without scene-referred 3D content, which alone has one; it holds Film");
     if (tier1_empty) {
       if (!zero_bits(v.exposure_ev100()))
         fail(at(".exposure_ev100"), "not zero with an empty Tier-1 section, which it cannot expose; it holds zero");
@@ -286,25 +292,94 @@ struct Checker {
     }
   }
 
+  /// A light's values and each step's place among them (snapshot.fbs header).
+  template <class V>
+  void within(const At& at, Within<V>& w, const flatbuffers::Vector<std::uint16_t>* steps) {
+    if (steps) w.steps.assign(steps->begin(), steps->end());
+    if (const char* why = w.problem(n)) return fail(at, why);
+    if (w.dark()) fail(at, "gives no light at any step; it is then not in the frame");
+    for (const V& v : w.values) {
+      std::array<float, sizeof(V) / sizeof(float)> x;
+      std::memcpy(x.data(), &v, sizeof v);
+      for (const float f : x)
+        if (!std::isfinite(f)) return fail(at, "holds a number that is not finite");
+    }
+  }
+
+  void lamp(const At& at, const S::Lamp& l) {
+    if (!one_of(at(".kind"), l.kind(), {S::LightKind::Directional, S::LightKind::Rectangle})) return;
+    boolean(at(".two_sided"), l, S::Lamp::VT_TWO_SIDED);
+    boolean(at(".casts"), l, S::Lamp::VT_CASTS);
+    const bool panel = l.kind() == S::LightKind::Rectangle;
+    const char* other = "a value on a lamp of another kind; it holds zero";
+    if (panel) {
+      if (!zero_bits(l.angle())) fail(at(".angle"), other);
+      if (!(l.width() > 0) || !std::isfinite(l.width())) fail(at(".width"), "not finite and above 0");
+      if (!(l.height() > 0) || !std::isfinite(l.height())) fail(at(".height"), "not finite and above 0");
+    } else {
+      if (!(l.angle() >= 0) || !std::isfinite(l.angle())) fail(at(".angle"), "not finite and at least 0");
+      if (!zero_bits(l.width())) fail(at(".width"), other);
+      if (!zero_bits(l.height())) fail(at(".height"), other);
+      if (l.two_sided()) fail(at(".two_sided"), other);
+    }
+    Within<LampValue> w;
+    w.values.clear();
+    for (flatbuffers::uoffset_t i = 0; l.values() && i < l.values()->size(); ++i) {
+      const S::LampValue& v = *l.values()->Get(i);
+      const At values = at(".values"), value = values[i];
+      const bool direction = present(value(".direction"), v.direction()), color = present(value(".color"), v.color());
+      if ((v.place() != nullptr) != panel)
+        return fail(value(".place"), panel ? "absent on a Rectangle" : "present on a lamp that is no Rectangle");
+      if (!direction || !color) return;
+      LampValue x;
+      x.direction = {v.direction()->x(), v.direction()->y(), v.direction()->z()};
+      x.color = {v.color()->x(), v.color()->y(), v.color()->z()};
+      x.strength = v.strength();
+      if (panel) {
+        std::memcpy(x.place.data(), v.place()->m()->data(), sizeof x.place);
+        if (x.direction != std::array<float, 3>{}) fail(value(".direction"), other);
+        double along = 0, across = 0, up = 0;
+        for (std::size_t k = 0; k < 3; ++k) {
+          const double a = x.place[k], b = x.place[4 + k];
+          along += a * b, across += a * a, up += b * b;
+        }
+        if (along * along > 1e-9 * across * up) fail(value(".place"), "a sheared panel; its sides are at right angles");
+      }
+      const float light = std::max({std::fabs(x.color[0] * x.strength), std::fabs(x.color[1] * x.strength), std::fabs(x.color[2] * x.strength)});
+      if (light == 0 && !same_light(x, LampValue{})) fail(value, "gives no light, and holds more than zeros");
+      w.values.push_back(x);
+    }
+    within(at(".values"), w, l.steps());
+  }
+
   void tier1(const At& at, const S::Tier1Section& t) {
-    const bool has_lights = t.lights() != nullptr && t.lights()->size() != 0;
     const bool has_draws = t.draws() != nullptr && t.draws()->size() != 0;
     const bool has_cards = t.cards() != nullptr && t.cards()->size() != 0;
-    if (present(at(".environment"), t.environment()) && !has_draws && !has_cards) {
-      static constexpr std::uint8_t kZero[sizeof(S::Vec3f)] = {};
-      if (std::memcmp(t.environment(), kZero, sizeof kZero) != 0)
-        fail(at(".environment"), "not zero in a section with no draws and no cards; the empty Tier-1 section "
-                                 "has no lights and a zero environment");
+    const bool has_lamps = t.lamps() != nullptr && t.lamps()->size() != 0;
+    if (!has_draws && !has_cards) {
+      const char* dark = "present in a section with no draws and no cards, which light shows nothing of";
+      if (has_lamps) fail(at(".lamps"), dark);
+      if (t.sky()) fail(at(".sky"), dark);
+      if (t.fill()) fail(at(".fill"), dark);
     }
-    if (has_lights && !has_draws && !has_cards)
-      fail(at(".lights"), "lights in a section with no draws and no cards; the empty Tier-1 section has no lights");
-    const At lights = at(".lights");
-    if (has_lights)
-      for (flatbuffers::uoffset_t i = 0; i < t.lights()->size(); ++i) {
-        const At light = lights[i];
-        present(light(".direction"), t.lights()->Get(i)->direction());
-        present(light(".color"), t.lights()->Get(i)->color());
-      }
+    const At lamps = at(".lamps");
+    if (has_lamps)
+      for (flatbuffers::uoffset_t i = 0; i < t.lamps()->size(); ++i) lamp(lamps[i], *t.lamps()->Get(i));
+    const auto floats = [](const S::Vec3f& v) { return std::array{v.x(), v.y(), v.z()}; };
+    if (const S::SkyLight* s = t.sky()) {
+      Within<SkyValue> w;
+      w.values.clear();
+      if (s->values())
+        for (const S::SkyValue* v : *s->values()) w.values.push_back({floats(v->overhead()), floats(v->horizon()), floats(v->ground())});
+      within(at(".sky"), w, s->steps());
+    }
+    if (const S::FillLight* f = t.fill()) {
+      Within<std::array<float, 3>> w;
+      w.values.clear();
+      if (f->values())
+        for (const S::Vec3f* v : *f->values()) w.values.push_back(floats(*v));
+      within(at(".fill"), w, f->steps());
+    }
     const At draws = at(".draws"), cards = at(".cards");
     if (has_draws)
       for (flatbuffers::uoffset_t i = 0; i < t.draws()->size(); ++i) {
@@ -348,6 +423,9 @@ struct Checker {
     domain(at(".domain"), d.domain());
     boolean(at(".translucent"), d, S::Tier1Draw::VT_TRANSLUCENT);
     boolean(at(".double_sided"), d, S::Tier1Draw::VT_DOUBLE_SIDED);
+    boolean(at(".casts"), d, S::Tier1Draw::VT_CASTS);
+    if (d.casts() && d.domain() == S::RadiometricDomain::DisplayReferred)
+      fail(at(".casts"), "set on a display-referred draw, which throws no shadow; it holds false");
     const At material = at(".material");
     if (const S::Material* m = d.material(); present(material, m)) {
       present(material(".base_color"), m->base_color());
@@ -394,6 +472,25 @@ struct Checker {
 
 }  // namespace
 
+std::unique_ptr<S::LampT> still_sun(const std::array<float, 3>& direction, const std::array<float, 3>& color, float lux) {
+  auto lamp = std::make_unique<S::LampT>();
+  lamp->angle = float(kSunAngle);
+  lamp->casts = true;
+  auto value = std::make_unique<S::LampValueT>();
+  value->direction = std::make_unique<S::Vec3f>(direction[0], direction[1], direction[2]);
+  value->color = std::make_unique<S::Vec3f>(color[0], color[1], color[2]);
+  value->strength = lux;
+  lamp->values.push_back(std::move(value));
+  return lamp;
+}
+
+std::unique_ptr<S::SkyLightT> even_sky(const std::array<float, 3>& radiance) {
+  auto sky = std::make_unique<S::SkyLightT>();
+  const S::Vec3f r(radiance[0], radiance[1], radiance[2]);
+  sky->values.push_back(S::SkyValue(r, r, r));
+  return sky;
+}
+
 Diagnostics validate_snapshot(const S::FrameSnapshot& snapshot, std::uint32_t shutter_steps, SnapshotChecks checks) {
   Diagnostics out;
   if (shutter_steps == 0) {
@@ -405,7 +502,11 @@ Diagnostics validate_snapshot(const S::FrameSnapshot& snapshot, std::uint32_t sh
   const bool tier1_empty = t != nullptr && (t->draws() == nullptr || t->draws()->size() == 0) &&
                            (t->cards() == nullptr || t->cards()->size() == 0);
   const At view{nullptr, "view"}, tier1{nullptr, "tier1"}, overlay{nullptr, "overlay"};
-  if (c.present(view, snapshot.view())) c.view(view, *snapshot.view(), tier1_empty);
+  const auto scene_referred = [](const auto* v) {
+    return v && std::any_of(v->begin(), v->end(), [](const auto* x) { return x->domain() == S::RadiometricDomain::SceneReferred; });
+  };
+  const bool lit = t != nullptr && (scene_referred(t->draws()) || scene_referred(t->cards()));
+  if (c.present(view, snapshot.view())) c.view(view, *snapshot.view(), tier1_empty, lit);
   if (c.present(tier1, t)) c.tier1(tier1, *t);
   if (c.present(overlay, snapshot.overlay())) {
     c.blends = false;  // a card's draws are not the overlay's

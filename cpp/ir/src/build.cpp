@@ -9,6 +9,7 @@
 
 #include "palladion/eval/bake.h"
 #include "palladion/eval/color_range.h"
+#include "palladion/eval/lights.h"
 #include "palladion/eval/morph_bake.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/resources.h"
@@ -380,7 +381,8 @@ bool validate_stage(PackageBuild& build, Diagnostics& diagnostics) {
   // springs bake before both.
   const bool springs = eval::check_springs_before_morphs(build.view(), diagnostics);
   const bool steps = eval::check_springs_before_steps(build.view(), diagnostics);
-  return expressions && tracks && resources && narrations && generated && springs && steps;
+  const bool drawn = build.allow_undrawn || eval::check_drawn(build.view(), diagnostics);
+  return expressions && tracks && resources && narrations && generated && springs && steps && drawn;
 }
 
 bool solve_stage(PackageBuild& build, Diagnostics& diagnostics) {
@@ -523,6 +525,21 @@ bool color_ranges(PackageBuild& build, Diagnostics& diagnostics) {
   return true;
 }
 
+/// Whether every Rectangle light keeps its sides at right angles (lights.h), on the package with every bake.
+bool rectangles(PackageBuild& build, Diagnostics& diagnostics) {
+  const auto* nodes = build.view().composition()->nodes();
+  bool any = false;
+  for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i)
+    if (const auto* l = nodes->Get(i)->kind_as_Light()) any = any || l->kind() == schema::LightKind::Rectangle;
+  if (!any) return true;
+  const auto so_far = build.closed_so_far(diagnostics);
+  if (!so_far) return false;
+  std::optional<Container> package = parse_container(so_far->file, Verify::Structure, diagnostics);
+  if (!package) return false;
+  package->verified = Verify::Full;  // its hashes were computed from these bytes just now
+  return eval::check_rectangles(*package, diagnostics);
+}
+
 }  // namespace
 
 bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads, eval::StepCallout* step_callout,
@@ -537,6 +554,7 @@ bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads,
   if (!trail_bakes(build, diagnostics)) return false;
   if (!morph_bakes(build, diagnostics)) return false;
   if (!color_ranges(build, diagnostics)) return false;
+  if (!rectangles(build, diagnostics)) return false;
 
   // A glyph's constant choice that reads a world or a box, which validation could not evaluate
   // (C3 AD9): on the package laid out and typeset, with the bakes written.
@@ -583,6 +601,7 @@ std::optional<BuiltPackage> build_package(std::span<const std::uint8_t> wire, Di
                                           const BuildOptions& options) {
   std::optional<PackageBuild> build = PackageBuild::from_wire(wire, diagnostics);
   if (!build) return std::nullopt;
+  build->allow_undrawn = options.allow_undrawn;
   if (!validate_stage(*build, diagnostics)) return std::nullopt;
   if (!solve_stage(*build, diagnostics)) return std::nullopt;
   if (!resolve_stage(*build, diagnostics)) return std::nullopt;

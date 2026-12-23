@@ -450,6 +450,7 @@ bool Preparer::run() {
   if (through.size() == facts_.size()) through_ = std::move(through);  // else every value is taken as timed
 
   if (const S::Vec3* bg = comp_->background()) e_.background = {bg->x(), bg->y(), bg->z()};
+  e_.look = comp_->look();
   if (const S::Vec2* fs = comp_->frame_size()) e_.frame_size = {fs->x(), fs->y()};
   e_.view_group = comp_->view_group();  // a node, or none (validate_expressions' check_view_group)
   // Curves are flattened to 2^-16 of the frame's height, in frame units (0.033 px at
@@ -719,9 +720,16 @@ bool Preparer::node(std::uint32_t i) {
     case S::NodeKind::Camera:
       p.projection = n.kind_as_Camera()->projection();
       return true;
-    case S::NodeKind::Light:
-      p.light = n.kind_as_Light()->kind();
+    case S::NodeKind::Light: {
+      const S::Light& l = *n.kind_as_Light();
+      p.light = l.kind();
+      p.casts = l.casts();
+      if (p.light == S::LightKind::Directional) p.sun_angle = float(l.angle());
+      p.width = float(l.width()), p.height = float(l.height());
+      p.two_sided = l.two_sided();
+      if (const S::Vec3* c = l.mean_color(); c && l.automatic()) p.surfaces = {true, {c->x(), c->y(), c->z()}, l.area()};
       return true;
+    }
     case S::NodeKind::Path2D:
     case S::NodeKind::Text:
     case S::NodeKind::Equation:
@@ -889,6 +897,7 @@ bool Preparer::geometry(std::uint32_t i) {
     case S::NodeKind::Surface: {
       const S::Surface& s = *n.kind_as_Surface();
       p.double_sided = s.double_sided();
+      p.casts = s.casts();
       if (s.color_by() && !color_by(i, *s.color_by())) return false;
       if (const S::ParametricSurface* ps = s.source_as_ParametricSurface()) return surface(i, *ps);
       if (const S::MeshResource* mr = s.source_as_MeshResource()) {

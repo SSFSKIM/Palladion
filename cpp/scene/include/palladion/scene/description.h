@@ -31,6 +31,7 @@
 
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/hash.h"
+#include "palladion/ir/light.h"
 #include "palladion/ir/schema.h"
 
 namespace palladion::scene {
@@ -179,6 +180,7 @@ struct Draw3 {
   bool translucent = false;
   schema::RadiometricDomain domain = schema::RadiometricDomain::DisplayReferred;
   bool double_sided = false;
+  bool casts = false;  // it throws a shadow; never a display-referred draw
   std::uint32_t entity = 0;
   Hash leaf;
 };
@@ -210,9 +212,26 @@ struct View {
   Vec2 frame_size{};
   float exposure_ev100 = 0;
   std::vector<CameraStep> steps;  // per shutter step
+  /// Film in a frame without scene-referred 3D content. The composite alone reads it, so it is in the frame's digest and
+  /// not in `hash`: another look draws no 3D view again.
+  schema::Look look = schema::Look::Film;
   Hash hash;
 };
 
+using ir::LampValue;
+using ir::SkyValue;
+using ir::Within;
+
+/// A sun or a panel (snapshot.fbs Lamp): what it is stands once, what it gives a value at a time.
+struct Lamp {
+  schema::LightKind kind = schema::LightKind::Directional;
+  float angle = float(ir::kSunAngle);  // a Directional's; else zero, as a field that is another kind's always is
+  float width = 0, height = 0;
+  bool two_sided = false, casts = true;
+  Within<LampValue> value;
+};
+
+/// A Directional lamp that holds still.
 struct Light {
   Vec3 direction{}, color{};
   float illuminance = 0;
@@ -220,8 +239,9 @@ struct Light {
 
 /// The 3D section (Tier1Section).
 struct Scene3 {
-  std::vector<Light> lights;
-  Vec3 environment{};
+  std::vector<Lamp> lamps;
+  Within<SkyValue> sky;  // dark where there is none, as the fill
+  Within<Vec3> fill;
   std::vector<Draw3> draws;
   std::vector<Card> cards;
   Hash hash;
@@ -272,6 +292,9 @@ struct Section {
   Hash hash;
 };
 
+/// Whether the section has light: a lamp, a sky or a fill.
+bool lit(const Scene3& s);
+
 /// Every section's kind and hash: the view, the 3D scene, each card's content in card order,
 /// each overlay step in step order.
 std::vector<Section> sections(const FrameDescription& d);
@@ -279,9 +302,11 @@ std::vector<Section> sections(const FrameDescription& d);
 /// The number of distinct 3D shutter steps: the largest count among the per-step vectors of the
 /// view and the 3D section, which the one encoding collapses to one entry when their steps are
 /// equal: the view's camera `steps`, every Draw3's `model`, every kernel Draw3's `params` counted
-/// in slices of `leaf_count`, and every Card's `plane`. So 1 when each holds one entry, else the
+/// in slices of `leaf_count`, every Card's `plane`, and the steps of every lamp, the sky and the fill. So 1 when each holds one entry, else the
 /// preset's count. (An overlay step's count is the description's `overlay.size()`.)
 std::size_t scene3_steps(const FrameDescription& d);
+/// The same without the light: 1 where the camera, the draws and the cards all hold still.
+std::size_t moving_steps(const FrameDescription& d);
 
 /// The digest of the section list (NX2), as the description holds it. Injective on the list
 /// of view, 3D and overlay-step hashes (the cards' content is inside the 3D section's hash).
@@ -294,8 +319,12 @@ inline const Hash& sections_digest(const FrameDescription& d) { return d.digest;
 class DescriptionBuilder {
  public:
   void view(View v);
+  void lamp(Lamp l);
   void light(const Light& l);
+  void sky(Within<SkyValue> s);
+  /// A sky that holds still and is `e` on all sides.
   void environment(const Vec3& e);
+  void fill(Within<Vec3> f);
   void draw3(Draw3 d);
   /// A card and its content, in paint order.
   void card(std::vector<Mat4> plane, schema::RadiometricDomain domain, std::vector<Draw2> content,

@@ -9,8 +9,9 @@
 //   canonical encodings do (every field but the entity, scalars by their bits), a
 //   kernel's params per step slice. A node whose evaluation no later step runs again
 //   draws at each later step its step-0 draws, the same objects (Realizer::overlay).
-// - What is not per step (the background, exposure, lights, materials, which Tier-1
-//   draws and cards exist, a card's draws) is read at the shutter's opening, step 0.
+// - What is not per step (the background, exposure, materials, which Tier-1 draws and
+//   cards exist, a card's draws) is read at the shutter's opening, step 0. A lamp, the sky
+//   and the fill hold the distinct values they take over the steps (frame_light.h).
 // - Tier 1 is view-relative: the world's axes with the origin at the camera's
 //   position at step 0. A frame with no Tier-1 draw and no card holds the empty
 //   section, a zero exposure and the sentinel camera.
@@ -103,6 +104,7 @@
 #include "palladion/ir/hash.h"
 #include "palladion/ir/self_check.h"
 #include "palladion/ir/snapshot.h"
+#include "frame_light.h"
 #include "scene_impl.h"
 
 namespace palladion::eval {
@@ -422,6 +424,9 @@ class Realizer {
     S::FrameSnapshotT& s = frame.tree();
     s.tier1 = tier1();
     s.view = view(s.tier1->draws.empty() && s.tier1->cards.empty());
+    const auto lit = [](const auto& x) { return x->domain == S::RadiometricDomain::SceneReferred; };
+    if (std::any_of(s.tier1->draws.begin(), s.tier1->draws.end(), lit) || std::any_of(s.tier1->cards.begin(), s.tier1->cards.end(), lit))
+      s.view->look = e_.look;  // nothing else shows it
     overlay(frame);
     // Draws that blend in a frame without 3D lie on the background (snapshot.fbs OverlayStep.base).
     if (e_.blends && s.tier1->draws.empty() && s.tier1->cards.empty() &&
@@ -852,30 +857,46 @@ class Realizer {
       if (p.card == std::int32_t(i))
         if (auto c = card(i)) t->cards.push_back(std::move(c));
     }
-    t->environment = std::make_unique<S::Vec3f>(0, 0, 0);
     if (t->draws.empty() && t->cards.empty()) return t;
-    double env[3] = {0, 0, 0};
-    for (std::uint32_t i = 0; i < e_.nodes.size(); ++i) {
-      const EvaluatedNode& n = s0.nodes[i];
-      if (prep(i).kind != S::NodeKind::Light || !n.visible) continue;
-      const auto& color = n[S::PropertyId::LightColor];
-      const double strength = n[S::PropertyId::Illuminance][0];
-      if (prep(i).light == S::LightKind::Environment) {
-        for (int k = 0; k < 3; ++k) env[k] = env[k] + color[k] * strength;
-        continue;
+    std::vector<std::uint32_t> lights;
+    for (std::uint32_t i = 0; i < e_.nodes.size(); ++i)
+      if (prep(i).kind == S::NodeKind::Light) lights.push_back(i);
+    LightSteps steps(e_, lights);
+    for (std::size_t k = 0; k < steps_.size(); ++k)
+      steps.add(origin_, [&](std::uint32_t i) -> const EvaluatedNode& { return steps_.node(k, i); },
+                [&](std::uint32_t i) -> const Mat4& { return steps_.node(k, i).world; });
+    const FrameLight light = steps.done();
+    const auto vec = [](const std::array<float, 3>& v) { return S::Vec3f(v[0], v[1], v[2]); };
+    for (const FrameLight::Lamp& l : light.lamps) {
+      const NodePrep& p = prep(l.node);
+      auto lamp = std::make_unique<S::LampT>();
+      lamp->kind = p.light;
+      lamp->angle = p.sun_angle;
+      lamp->width = p.width;
+      lamp->height = p.height;
+      lamp->two_sided = p.two_sided;
+      lamp->casts = p.casts;
+      for (const ir::LampValue& v : l.value.values) {
+        auto value = std::make_unique<S::LampValueT>();
+        value->direction = std::make_unique<S::Vec3f>(vec(v.direction));
+        if (p.light == S::LightKind::Rectangle) value->place = std::make_unique<S::Mat4f>(flatbuffers::span<const float, 16>(v.place));
+        value->color = std::make_unique<S::Vec3f>(vec(v.color));
+        value->strength = v.strength;
+        lamp->values.push_back(std::move(value));
       }
-      // Towards the light: the light shines along its local -Z.
-      double d[3] = {n.world[8], n.world[9], n.world[10]};
-      const double length = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-      if (length > 0)
-        for (double& v : d) v = v / length;
-      auto light = std::make_unique<S::DirectionalLightT>();
-      light->direction = std::make_unique<S::Vec3f>(f32(d[0]), f32(d[1]), f32(d[2]));
-      light->color = std::make_unique<S::Vec3f>(f32(color[0]), f32(color[1]), f32(color[2]));
-      light->illuminance = f32(strength);
-      t->lights.push_back(std::move(light));
+      lamp->steps = l.value.steps;
+      t->lamps.push_back(std::move(lamp));
     }
-    t->environment = std::make_unique<S::Vec3f>(f32(env[0]), f32(env[1]), f32(env[2]));
+    if (!light.sky.dark()) {
+      t->sky = std::make_unique<S::SkyLightT>();
+      for (const ir::SkyValue& v : light.sky.values) t->sky->values.push_back(S::SkyValue(vec(v.overhead), vec(v.horizon), vec(v.ground)));
+      t->sky->steps = light.sky.steps;
+    }
+    if (!light.fill.dark()) {
+      t->fill = std::make_unique<S::FillLightT>();
+      for (const auto& v : light.fill.values) t->fill->values.push_back(vec(v));
+      t->fill->steps = light.fill.steps;
+    }
     return t;
   }
 
@@ -945,6 +966,7 @@ class Realizer {
       d->material->emission = std::make_unique<S::Vec3f>(0, 0, 0);
     }
     d->double_sided = p.double_sided;
+    d->casts = p.casts && d->domain == S::RadiometricDomain::SceneReferred;
     return d;
   }
 

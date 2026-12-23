@@ -125,8 +125,10 @@ std::shared_ptr<const loop::RowHashes> PackageSource::rows_of(const graph::Graph
       overlay = true;
     } else if (node.kind->id == "engine.composite") {
       for (const auto& value : node.params) {
-        if (value.type != graph::ParamType::F32) return nullptr;
-        for (std::uint32_t k = 0; k < value.count; ++k) rest.push_back(std::bit_cast<std::uint32_t>(value.f[k]));
+        if (value.type == graph::ParamType::U32) rest.push_back(value.u);
+        else if (value.type != graph::ParamType::F32) return nullptr;
+        else
+          for (std::uint32_t k = 0; k < value.count; ++k) rest.push_back(std::bit_cast<std::uint32_t>(value.f[k]));
       }
     } else if (!node.kind->id.starts_with("engine.out.") || !node.params.empty()) {
       return nullptr;

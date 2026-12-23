@@ -179,19 +179,19 @@ void normalized(float* dst, double x, double y, double z) {
   }
 }
 
-StepUniforms lighting(const scene::Scene3& s, const scene::View& view, double exposure, uint32_t width, uint32_t height) {
+StepUniforms lighting(const scene::Scene3& s, const scene::View& view, uint32_t step, double exposure, uint32_t width, uint32_t height) {
   StepUniforms u{};
   u.size[0] = width;
   u.size[1] = height;
-  u.band[1] = uint32_t(s.lights.size());
+  u.band[1] = uint32_t(s.lamps.size());
   for (size_t c = 0; c < 3; ++c) {
-    u.env[c] = float(double(s.environment[c]) * exposure);
+    u.env[c] = float(double(s.sky.at(step).overhead[c]) * exposure);
     u.background[c] = round_half(float(srgb_decode(view.background[c])));
   }
-  for (size_t l = 0; l < s.lights.size(); ++l) {
-    const auto& light = s.lights[l];
+  for (size_t l = 0; l < s.lamps.size(); ++l) {
+    const auto& light = s.lamps[l].value.at(step);
     normalized(u.lightDir[l], light.direction[0], light.direction[1], light.direction[2]);
-    for (size_t c = 0; c < 3; ++c) u.lightE[l][c] = float(double(light.color[c]) * light.illuminance * exposure);
+    for (size_t c = 0; c < 3; ++c) u.lightE[l][c] = float(double(light.color[c]) * light.strength * exposure);
   }
   return u;
 }
@@ -313,7 +313,8 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
                    uint32_t width, uint32_t height) {
   const double exposure = 1.0 / (1.2 * std::exp2(double(view.exposure_ev100)));
   const double aspect = double(width) / height;
-  p.steps.assign(p.steps3d, lighting(s, view, exposure, width, height));
+  p.steps.reserve(p.steps3d);
+  for (uint32_t k = 0; k < p.steps3d; ++k) p.steps.push_back(lighting(s, view, k, exposure, width, height));
   p.record_count = p.draw_count + uint32_t(s.cards.size()) + uint32_t(p.glyphs.size());
   // Each distinct list of colours after them, once.
   constexpr uint32_t kColours = 256, kColourRecords = kColours / 4;  // tier1_geometry.slang
@@ -407,7 +408,13 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
 PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSettingsT& settings,
                      const ResourceFn& resources, SlugCache& shapes) {
   const auto& s = *desc.scene3;
-  if (s.lights.size() > kMaxLights) throw std::invalid_argument("tier1.lights: more than 8 directional lights");
+  if (s.lamps.size() > kMaxLights) throw std::invalid_argument("tier1.lamps: more than 8 lamps");
+  for (const auto& l : s.lamps)
+    if (l.kind != schema::LightKind::Directional) throw std::invalid_argument("tier1.lamps: a Rectangle light is not drawn yet");
+  if (!s.fill.dark()) throw std::invalid_argument("tier1.fill: a fill is not drawn yet");
+  for (const auto& v : s.sky.values)
+    if (v.overhead != v.horizon || v.overhead != v.ground)
+      throw std::invalid_argument("tier1.sky: a sky that is not the same on all sides is not drawn yet");
   // The high 16 bits of a fragment key are the draw; 0xFFFFFFFF means no draw.
   if (s.draws.size() + s.cards.size() > 65535) throw std::invalid_argument("tier1: more than 65535 mesh and card draws");
   const auto width = settings.output_width, height = settings.output_height;
@@ -416,7 +423,7 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
   PreparedView p;
   p.steps3d = uint32_t(scene::scene3_steps(desc));
   if (p.steps3d != 1 && p.steps3d != settings.shutter_steps) throw std::invalid_argument("view3d: shutter step count mismatch");
-  p.lights = uint32_t(s.lights.size());
+  p.lights = uint32_t(s.lamps.size());
   p.draw_count = uint32_t(s.draws.size() + s.cards.size());
   p.meshes.reserve(s.draws.size());
   p.entities.reserve(s.draws.size());

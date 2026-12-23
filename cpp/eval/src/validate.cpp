@@ -18,6 +18,7 @@
 
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/glyph_nodes.h"
+#include "palladion/eval/lights.h"
 #include "palladion/eval/morph_bake.h"
 #include "palladion/eval/path_ops.h"
 #include "palladion/eval/properties.h"
@@ -425,6 +426,19 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
       const schema::Surface* s = n.kind_as_Surface();
       return !s || !s->color_by();
     }
+    case schema::PropertyId::Power: {
+      const schema::Light* l = n.kind_as_Light();
+      return !l || l->kind() != schema::LightKind::Rectangle;
+    }
+    case schema::PropertyId::Illuminance: {
+      const schema::Light* l = n.kind_as_Light();
+      return l && l->kind() == schema::LightKind::Rectangle;
+    }
+    case schema::PropertyId::HorizonColor:
+    case schema::PropertyId::GroundColor: {
+      const schema::Light* l = n.kind_as_Light();
+      return !l || l->kind() != schema::LightKind::Sky;
+    }
     default: return false;
   }
 }
@@ -462,6 +476,14 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     const schema::NodeKind kind = nodes->Get(i)->kind_type();
     if (id == P::ColorByShare) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): color_by_share", " is a surface's that is coloured by value", "");
+      continue;
+    }
+    if (id == P::Power || id == P::Illuminance || id == P::HorizonColor || id == P::GroundColor) {
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name),
+             id == P::Power         ? " is a Rectangle light's strength, in lumens"
+             : id == P::Illuminance ? " is not a Rectangle light's strength; its Power is, in lumens"
+                                    : " is a Sky's",
+             "");
       continue;
     }
     if (id == P::StopOffset || id == P::GradientFrom || id == P::GradientTo) {
@@ -1955,6 +1977,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   members = check_property_kinds(pkg, diagnostics) && members;
   members = check_paints(pkg, diagnostics) && members;
   members = check_colors(pkg, diagnostics) && members;
+  members = check_lights(pkg, diagnostics) && members;
   members = check_path_ops(pkg, diagnostics) && members;
   members = check_morphs(pkg, diagnostics) && members;
   members = check_trails(pkg, diagnostics) && members;  // C3 V7 (trail.h)

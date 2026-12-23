@@ -18,6 +18,7 @@ pld_library(pld_eval
           src/trail.cpp
           src/path_place.cpp
           src/color_range.cpp
+          src/lights.cpp
   PUBLIC_DEPS pld_ir pld_curve)
 
 # S5's 20 reference expressions and sample points, for K1's tests and K8's CPU-match test.
