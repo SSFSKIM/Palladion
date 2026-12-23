@@ -13,7 +13,11 @@ picture (README.md has the counts), so that two of them differ by one thing:
     triangles=N  over the whole field (1,280,000). COUNT x 20 x n x n must give it: the mesh is an icosahedron whose
                  faces are cut n times along each edge.
     moving=X     the share of the rocks that turn and drift, each at its own rate: 0 (the default), 0.1, 1, or `one`
-    camera=still | moves    (still)
+    camera=still | moves | away    (still); away: turned round, so that the picture is empty
+    view=whole | inside     (whole) the field in front of the camera, or a flat cloud all round it, 60 m to its rim, whose
+                 rocks turn where they stand: five in six are outside the picture, and near ones hide most of the others
+    drop=outside | unseen   the rocks that no frame can show, or also those that others hide, are not in the scene at all;
+                 the hidden ones are listed in the file $DEBRIS_SEEN, which measure.py makes from the pictures' entity ids
     glass=X      the share of the rocks that let light through (0)
     seconds=S    (8) at 30 frames a second
     edit=K       one rock in front has the K-th of a row of colours, or with edit=move:K stands K centimetres aside
@@ -21,6 +25,7 @@ picture (README.md has the counts), so that two of them differ by one thing:
 """
 import json
 import math
+import os
 import sys
 import time
 from dataclasses import dataclass, field
@@ -49,6 +54,8 @@ class Spec:
     meshes: int = 0  # 0: as the kind has them
     moving: str = "0"
     camera: str = "still"
+    view: str = "whole"
+    drop: str = ""
     glass: float = 0.0
     body: int = 0
     seconds: float = 8.0
@@ -141,6 +148,29 @@ def scatter(count: int) -> dict:
                 way=r.normal(size=(count, 3)) * (.5, .2, .5), shade=r.uniform(.6, 1.3, count), tint=r.integers(0, len(COLOURS), count))
 
 
+def around(count: int) -> dict:
+    """A flat cloud with the camera in its middle: any count hides as much, so its rocks are the smaller the more there are."""
+    r = np.random.default_rng([11, 1])
+    even = lambda: (r.permutation(count) + r.uniform(0, 1, count)) / count  # noqa: E731
+    way, far = 2 * math.pi * even(), np.sqrt(3.5**2 + even() * (60.**2 - 3.5**2))
+    size = np.minimum((1 - even() * .995) ** -.33, 3.)
+    radius = .30 * math.sqrt(16000 / count) * size / math.sqrt(np.mean(size**2))
+    place = np.stack((far * np.sin(way), far * np.cos(way), (even() - .5) * 6), 1)
+    axis = r.normal(size=(count, 3))
+    axis /= np.linalg.norm(axis, axis=1, keepdims=True)
+    return dict(place=place, radius=radius, axis=axis, phase=r.uniform(0, 2 * math.pi, count), rate=r.uniform(.4, 2.2, count),
+                way=np.zeros((count, 3)), shade=r.uniform(.6, 1.3, count), tint=r.integers(0, len(COLOURS), count))
+
+
+def outside(place: np.ndarray, reach: np.ndarray) -> np.ndarray:
+    """Which balls no part of the still camera's picture can show: it stands at the origin and looks along +Y."""
+    down = math.tan(FOV / 2)
+    out = place[:, 1] < -reach
+    for a, t in ((0, down * 16 / 9), (2, down)):
+        out |= np.abs(place[:, a]) - place[:, 1] * t > reach * math.sqrt(1 + t * t)
+    return out
+
+
 def covered(x, y, radius) -> float:
     high = 180
     v, u = np.mgrid[:high, :high * 16 // 9] / high
@@ -157,7 +187,15 @@ def debris(spec: Spec, said: dict | None = None):
     s.timeline = s.beat(spec.seconds)
     points, triangles = ball(spec.cuts)
     shapes = [dict(positions=rock(points, m), indices=triangles) for m in range(spec.meshes)]
-    at = {k: v.tolist() for k, v in scatter(spec.count).items()}
+    field_ = (around if spec.view == "inside" else scatter)(spec.count)
+    gone = np.zeros(spec.count, bool)
+    if spec.drop:
+        if spec.view != "inside" or spec.camera != "still" or spec.drop not in ("outside", "unseen"):
+            raise SystemExit("debris: drop=outside or unseen, of view=inside and a camera that stands still")
+        gone = outside(field_["place"], field_["radius"] * max(float(np.linalg.norm(x["positions"], axis=1).max()) for x in shapes))
+        if spec.drop == "unseen":
+            gone[json.loads(Path(os.environ["DEBRIS_SEEN"]).read_text())["unseen"]] = True
+    at = {k: v.tolist() for k, v in field_.items()}
     front = min(range(spec.count), key=lambda i: math.dist(at["place"][i], (0, NEAR, 0)))
     body = None
     if spec.body:
@@ -168,7 +206,7 @@ def debris(spec: Spec, said: dict | None = None):
         from palladion import Mesh
     now = E.time()
     add = []
-    for i in range(spec.count):
+    for i in np.flatnonzero(~gone).tolist():
         shape = shapes[i % spec.meshes]
         if spec.handles:
             node = Mesh(shape["positions"], shape["indices"], key=f"rock-{i}").node
@@ -217,11 +255,13 @@ def debris(spec: Spec, said: dict | None = None):
         half = yaw / 2  # Rz(yaw) Rx(90 degrees)
         k = math.sqrt(.5)
         eye.rotation = (k * E.cos(half), k * E.sin(half), k * E.sin(half), k * E.cos(half))
+    elif spec.camera == "away":
+        eye.rotation = (0., math.sqrt(.5), math.sqrt(.5), 0.)
     else:
         eye.rotation = (math.sqrt(.5), 0., 0., math.sqrt(.5))
     s.add(sun, sky, eye)
     if said is not None:
-        said.update(meshes=t1 - t0, nodes=time.perf_counter() - t1)
+        said.update(objects=len(add), meshes=t1 - t0, nodes=time.perf_counter() - t1)
     return s
 
 
