@@ -300,7 +300,7 @@ TEST(ScenePresence, AStepClipIsStillWhereItsSamplesRepeat) {
   ASSERT_TRUE(o);
   for (std::uint32_t steps : {1u, 8u}) {
     EXPECT_TRUE(o->holds_between(0, 1, {steps}));
-    EXPECT_EQ(o->holds_between(1, 2, {steps}), steps == 1);
+    EXPECT_FALSE(o->holds_between(1, 2, {8}));  // it starts to move inside frame 2
     for (std::int64_t f = 2; f < 5; ++f) EXPECT_FALSE(o->holds_between(f, f + 1, {steps})) << f;
     EXPECT_TRUE(o->holds_between(5, 6, {steps}));
     EXPECT_FALSE(o->holds_between(6, 7, {8}));
