@@ -28,7 +28,10 @@ from palladion.core import nodes as N
 from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.expr.containers import expressions, mapped
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject import stepping as _stepping
 
+_IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
+_stepping.register(globals())
 Op = X.Op
 _SOON = 1e-7  # seconds: far under a frame, over the rounding of `time - seconds`
 _LINEAR = ("angle", "rotation", "scale")
@@ -56,13 +59,12 @@ def point_of(since):
 def guard(value) -> None:
     """Refuses what has no value a moment ago."""
     from palladion.mobject.handle import Mobject
-    from palladion.mobject.stepping import CALL
 
     if isinstance(value, Mobject):
         read = "value" if hasattr(value, "get_value") else "live.get_center()"
         raise TypeError(f"ago({type(value).__name__}, ...): a value a moment ago is of an expression or a point: write "
                         f"`ago(x.{read}, seconds)`")
-    if CALL.get() is not None:
+    if _IN_CALL and _stepping.CALL.get() is not None:
         raise NotImplementedError("ago(...) inside a function that is run at every frame: what it reads there are the "
                                   "frame's numbers, which have no past; write the value as an expression outside it")
 

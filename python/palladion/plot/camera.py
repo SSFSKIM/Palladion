@@ -67,6 +67,8 @@ from palladion.mobject import stepping as _stepping
 from palladion.timeline import view as V
 from palladion.timeline.animation import Animation
 
+_IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
+_stepping.register(globals())
 
 def camera_of(scene) -> Camera:
     """The scene's 2D camera (`scene.camera`), made on first call."""
@@ -221,7 +223,7 @@ class CameraFrame(_FrameReads):
         from palladion.timeline.script_state import current
 
         state = self._scene.__dict__.get("_script")
-        if state is None or state is not current() or _stepping.CALL.get() is not None:
+        if state is None or state is not current() or _IN_CALL and _stepping.CALL.get() is not None:
             return V.frame_of(self._scene)
         if state.frame_unknown is not None:
             item, why = state.frame_unknown
