@@ -424,9 +424,7 @@ class Realizer {
     S::FrameSnapshotT& s = frame.tree();
     s.tier1 = tier1();
     s.view = view(s.tier1->draws.empty() && s.tier1->cards.empty());
-    const auto lit = [](const auto& x) { return x->domain == S::RadiometricDomain::SceneReferred; };
-    if (std::any_of(s.tier1->draws.begin(), s.tier1->draws.end(), lit) || std::any_of(s.tier1->cards.begin(), s.tier1->cards.end(), lit))
-      s.view->look = e_.look;  // nothing else shows it
+    if (shows_light(*s.tier1)) s.view->look = e_.look;
     overlay(frame);
     // Draws that blend in a frame without 3D lie on the background (snapshot.fbs OverlayStep.base).
     if (e_.blends && s.tier1->draws.empty() && s.tier1->cards.empty() &&
@@ -844,6 +842,12 @@ class Realizer {
 
   // -- Tier 1 ---------------------------------------------------------------------
 
+  /// Ink is drawn unlit: what light there is, and its look, shows on scene-referred draws and cards alone.
+  static bool shows_light(const S::Tier1SectionT& t) {
+    const auto lit = [](const auto& x) { return x->domain == S::RadiometricDomain::SceneReferred; };
+    return std::any_of(t.draws.begin(), t.draws.end(), lit) || std::any_of(t.cards.begin(), t.cards.end(), lit);
+  }
+
   std::unique_ptr<S::Tier1SectionT> tier1() const {
     auto t = std::make_unique<S::Tier1SectionT>();
     const EvaluatedScene& s0 = steps_.scenes[0];
@@ -857,7 +861,7 @@ class Realizer {
       if (p.card == std::int32_t(i))
         if (auto c = card(i)) t->cards.push_back(std::move(c));
     }
-    if (t->draws.empty() && t->cards.empty()) return t;
+    if (!shows_light(*t)) return t;
     std::vector<std::uint32_t> lights;
     for (std::uint32_t i = 0; i < e_.nodes.size(); ++i)
       if (prep(i).kind == S::NodeKind::Light) lights.push_back(i);

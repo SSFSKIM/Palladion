@@ -19,8 +19,8 @@
 // a collapsed step's entity ids are those of the first step.
 //
 // Required fields (binding, same reason): the three sections are always present.
-// An empty Tier-1 section is present with no lamps, sky, fill, draws or cards (light shows
-// nothing without draws or cards), and
+// A Tier-1 section without scene-referred draws or cards holds no lamps, sky or fill, since
+// ink is drawn unlit. An empty one is present with no draws and no cards either, and
 // the view then holds a zero exposure_ev100 and one sentinel camera step: an
 // identity view_from_world (a zero matrix would be malformed), Perspective, and
 // zero for every other field, since no camera is observable. An empty overlay is

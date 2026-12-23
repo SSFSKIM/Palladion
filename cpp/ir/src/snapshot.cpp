@@ -352,12 +352,12 @@ struct Checker {
     within(at(".values"), w, l.steps());
   }
 
-  void tier1(const At& at, const S::Tier1Section& t) {
+  void tier1(const At& at, const S::Tier1Section& t, bool lit) {
     const bool has_draws = t.draws() != nullptr && t.draws()->size() != 0;
     const bool has_cards = t.cards() != nullptr && t.cards()->size() != 0;
     const bool has_lamps = t.lamps() != nullptr && t.lamps()->size() != 0;
-    if (!has_draws && !has_cards) {
-      const char* dark = "present in a section with no draws and no cards, which light shows nothing of";
+    if (!lit) {
+      const char* dark = "present in a section without scene-referred content, which light shows nothing of";
       if (has_lamps) fail(at(".lamps"), dark);
       if (t.sky()) fail(at(".sky"), dark);
       if (t.fill()) fail(at(".fill"), dark);
@@ -507,7 +507,7 @@ Diagnostics validate_snapshot(const S::FrameSnapshot& snapshot, std::uint32_t sh
   };
   const bool lit = t != nullptr && (scene_referred(t->draws()) || scene_referred(t->cards()));
   if (c.present(view, snapshot.view())) c.view(view, *snapshot.view(), tier1_empty, lit);
-  if (c.present(tier1, t)) c.tier1(tier1, *t);
+  if (c.present(tier1, t)) c.tier1(tier1, *t, lit);
   if (c.present(overlay, snapshot.overlay())) {
     c.blends = false;  // a card's draws are not the overlay's
     c.overlay(overlay, *snapshot.overlay());
