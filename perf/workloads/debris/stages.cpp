@@ -250,7 +250,7 @@ void drawn(const Given& g, const std::shared_ptr<const scene::OpenedScene>& scen
   gpu::DeviceOptions device_options;
   device_options.submissionTiming = true;
   if (const char* asked = std::getenv("PALLADION_GPU_ADAPTER")) device_options.adapter = asked;
-  if (std::getenv("VALIDATE")) device_options.validation = true;
+  if (std::getenv("GUARD")) device_options.guard = true;
   std::string why;
   auto device = gpu::Device::create(device_options, &why);
   require(device != nullptr, why);

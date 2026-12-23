@@ -5,6 +5,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -17,7 +18,7 @@ namespace palladion::gpu::detail {
 // How long work may be outstanding with no progress before the device aborts the process: a GPU's own watchdog cuts
 // off a command buffer that runs too long, so honest work completes something sooner. On Metal it is twice the
 // commit-feedback bound, which acts first.
-constexpr std::chrono::seconds kStallBound{20};
+inline const std::chrono::seconds kStallBound{std::getenv("PALLADION_GPU_ADAPTER") ? 400 : 20};  // trial: a CPU driver compiles for longer
 
 // The CPU time this process has consumed, all its threads (ns).
 uint64_t processCpuNs();
