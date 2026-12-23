@@ -8,6 +8,8 @@
 // enters no hash). An entry is made once, whoever asks, and kept through
 // retries: the streams' contents, or why there are none.
 #pragma once
+#include <array>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -18,6 +20,11 @@
 
 namespace palladion::render::regions {
 class FrameContext;
+}
+
+namespace palladion::render::loop {
+class ResidentSet;
+class ResidentStore;
 }
 
 namespace palladion::render::coverage2d {
@@ -47,6 +54,26 @@ struct FrontData {
 // is what the GPU is busy with.
 enum class LightSteps : uint8_t { Cpu, Gpu };
 
+// Which picture each draw of the frame described last was painted by. The frames of a job share one.
+class PictureHistory {
+ public:
+  using Draw = std::array<uint32_t, 4>;  // the step, the entity, which of its pictures, and which of that one's words
+  // Whether each stands still: its draw isn't known to have had another. They are the last from here on.
+  std::vector<bool> standing(const std::vector<std::pair<Draw, ir::Hash>>& now);
+
+ private:
+  std::mutex mutex_;
+  std::map<Draw, ir::Hash> last_;
+};
+// To keep a frame's standing pictures in the device's resident memory, where each is written once and not with every
+// frame. One that has just changed goes with the frame, as all do without this; the pixels are the same.
+struct KeepPictures {
+  loop::ResidentStore& store;
+  PictureHistory& history;
+  int width, height;
+  CpuResources resources;
+};
+
 class FrameData {
  public:
   // Any store may be missing: strokes are then expanded, tiles drawn, paths
@@ -58,7 +85,7 @@ class FrameData {
                                                std::shared_ptr<CpuReuse> reuse = nullptr,
                                                std::shared_ptr<bin::PathStore> paths = nullptr,
                                                LightSteps light = LightSteps::Cpu,
-                                               std::shared_ptr<SoftStore> soft = nullptr,
+                                               std::shared_ptr<SoftStore> soft = nullptr, const KeepPictures* keep = nullptr,
                                                std::shared_ptr<const std::vector<StepLayers>> layers = nullptr);
   ~FrameData();
 
@@ -80,6 +107,8 @@ class FrameData {
   const Overlay* finished(const ir::Hash& step) const;
 
   LightSteps light_steps() const { return light_; }
+  // The pictures that the frame reads from resident memory; null: none.
+  const std::shared_ptr<const loop::ResidentSet>& residents() const { return residents_; }
   size_t steps() const;
   size_t bytes() const;  // host memory held now
 
@@ -94,6 +123,8 @@ class FrameData {
   std::shared_ptr<bin::PathStore> paths_;
   std::shared_ptr<SoftStore> soft_;
   std::shared_ptr<const std::vector<StepLayers>> layers_;
+  std::shared_ptr<const loop::ResidentSet> residents_;
+  ResidentPlaces resident_;
   LightSteps light_ = LightSteps::Cpu;
   mutable std::once_flag once_;
   mutable std::unique_ptr<const CpuFrame> drawn_;  // needs the context's extent

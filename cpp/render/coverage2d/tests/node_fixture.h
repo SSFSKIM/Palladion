@@ -25,6 +25,7 @@
 #include "palladion/graph/today.h"
 #include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/coverage2d/node.h"
+#include "palladion/render/loop/residency.h"
 #include "palladion/render/overlay2d/node.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/scene/hashes.h"
@@ -221,8 +222,9 @@ struct NodeFrame {
   NodeFrame(gpu::Device& dev, std::shared_ptr<const graph::RegistrySnapshot> reg, Frame frame,
             regions::ResourceFn paths, Size size = {}, uint32_t steps = 1, const Tuning& tuning = {},
             graph::Chooser* chooser = nullptr, std::shared_ptr<const graph::Pipelines> warmed = {}, bool with_ids = true,
-            LightSteps light = LightSteps::Cpu, std::shared_ptr<LayerStore> store = {})
-      : device(dev), d(std::move(frame)), pipelines(std::move(warmed)), ids(with_ids), kept(store ? std::move(store) : std::make_shared<LayerStore>()) {
+            LightSteps light = LightSteps::Cpu, loop::ResidentStore* store = nullptr, std::shared_ptr<LayerStore> layer_store = {})
+      : device(dev), d(std::move(frame)), pipelines(std::move(warmed)), ids(with_ids),
+        kept(layer_store ? std::move(layer_store) : std::make_shared<LayerStore>()) {
     if (!pipelines) pipelines = graph::Pipelines::warm(*reg, device, nullptr, &error);
     if (!pipelines) return;
     auto p = graph::builtin_preset("preview", *reg);
@@ -245,6 +247,9 @@ struct NodeFrame {
     std::shared_ptr<const std::vector<StepLayers>> layers;  // where the class makes any, else they are drawn as others are
     if (preset->group(kLayerKind) == kGroup) layers = frame_layers(*d, int(size.width), int(size.height), paths, kept->cells());
     std::vector<std::vector<graph::Params>> read;
+    PictureHistory history;
+    std::optional<KeepPictures> keep;
+    if (store) keep.emplace(*store, history, int(size.width), int(size.height), paths);
     regions::Producers producers;
     if (layers) {
       for (const StepLayers& s : *layers) {
@@ -254,7 +259,7 @@ struct NodeFrame {
       }
       producers.layers = LayerData::make(contents_of(*layers), kept);
     }
-    data = FrameData::make(d, nullptr, nullptr, nullptr, light, nullptr, layers);
+    data = FrameData::make(d, nullptr, nullptr, nullptr, light, nullptr, keep ? &*keep : nullptr, layers);
     if (preset->group(kKind) == kGroup) producers.coverage = data;
     else producers.overlay = overlay2d::FrameData::make(*d);
     context = std::make_unique<regions::FrameContext>(d, settings, std::move(paths), std::move(producers));

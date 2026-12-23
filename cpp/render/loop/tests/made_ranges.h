@@ -6,6 +6,7 @@
 #include <functional>
 #include <memory>
 #include <span>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -31,6 +32,7 @@ inline std::byte madeByte(Made m, std::uint64_t at) { return std::byte(m.id * 31
 
 class MadeLoader final : public ResidentLoader {
  public:
+  explicit MadeLoader(std::string by = {}) : by_(std::move(by)) {}
   ResidentLayout measure(const ir::Hash& h) const override {
     ++measured;
     ResidentLayout l;
@@ -44,9 +46,12 @@ class MadeLoader final : public ResidentLoader {
     for (std::size_t i = 0; i < dst.size(); ++i) dst[i] = madeByte(madeOf(h), i);
     ++written;
   }
-  std::string name(const ir::Hash& h) const override { return "content " + std::to_string(madeOf(h).id); }
+  std::string name(const ir::Hash& h) const override { return by_ + "content " + std::to_string(madeOf(h).id); }
   std::function<void(Made)> onWrite;  // may throw
   mutable std::atomic<std::uint64_t> measured{0}, written{0};
+
+ private:
+  std::string by_;  // the client's name, before a content's
 };
 
 inline ResidentRequest madeRequest(const std::vector<Made>& of, std::shared_ptr<const ResidentLoader> loader = nullptr) {

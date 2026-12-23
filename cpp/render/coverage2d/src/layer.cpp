@@ -116,6 +116,7 @@ const LayerInput* LayerData::build(const LayerName& name, const CpuResources& re
       upload = bin::build(*cells_frame(job, resources), 0, int(job.width), int(job.height), resources, tier0::kFlattenTolerance,
                           paths_.get(), true, soft_.get());
       if (!upload) throw std::invalid_argument("coverage2d: a layer that the front passes cannot take: " + upload.refusal);
+      if (upload.paints.places.size() > parts::kMostPlaces) throw std::invalid_argument("coverage2d: too many pictures in a layer");
       facts->place = *place, facts->folds = upload.folds, facts->counts = parts::front_counts(upload);
       const auto& b = upload.bounds;
       const uint64_t tiles = place->tiles(), edges = std::min<uint64_t>(tiles, b.edge_tiles + b.edge_tiles / 4 + 16);

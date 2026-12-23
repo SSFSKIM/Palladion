@@ -18,6 +18,7 @@ namespace palladion::render::coverage2d {
 class CpuReuse;
 class LayerStore;
 class OutlineStore;
+class PictureHistory;
 class SoftStore;
 namespace bin { class PathStore; }
 }  // namespace palladion::render::coverage2d
@@ -110,6 +111,7 @@ class PackageSource final : public loop::JobSource {
   std::shared_ptr<coverage2d::bin::PathStore> paths_;
   std::shared_ptr<coverage2d::SoftStore> soft_;
   std::shared_ptr<coverage2d::LayerStore> layers_;  // null: the preset's class draws no kept layers
+  std::shared_ptr<coverage2d::PictureHistory> pictures_;
 };
 
 }  // namespace palladion::render::source

@@ -176,6 +176,36 @@ TEST(PlotBreaks, TheBudgetIsCheckedBeforeEvaluating) {
 }
 
 /// A value computed from NaN operands that is a number everywhere is plotted whole.
+/// A curve whose weights are read from a table at the frame's time, drawn at a frame that lies on a
+/// sample and at its neighbours in time: as many chords, and resolved.
+TEST(SampledCurves, AFrameOnASampleDrawsNoMoreThanTheFrameBeside) {
+  constexpr std::uint32_t kWaves = 14, kSamples = 241;  // 120 a second over 2 seconds
+  auto t = std::make_shared<SampledTable>();
+  t->domain_min = 0, t->domain_max = 2, t->dims = kWaves;
+  for (std::uint32_t k = 0; k < kSamples; ++k)
+    for (std::uint32_t w = 0; w < kWaves; ++w) t->values.push_back(std::sin(k * 0.05 + w) * 1.5 / (w + 1));
+  Builder b;
+  const E u = b.param(0);
+  E y = u * 0.5;
+  for (std::uint32_t w = 0; w < kWaves; ++w) y = y + b.sampled(t, 0, b.time(), w) * sin(u * ((w + 1) * kPi));
+  std::string error;
+  const std::uint32_t outputs[2] = {u.id, y.id};
+  auto p = Program::compile(b.graph, outputs, 1, error);
+  ASSERT_TRUE(p) << error;
+  auto drawn = [&](double seconds) {
+    const EvaluatedPath path = sample_curve(*p, 0, 1, seconds, {}, 0x1p-14);
+    EXPECT_TRUE(path.complete) << seconds;
+    return path.verbs.size();
+  };
+  for (int frame : {15, 30, 60, 75, 90}) {  // of 60 a second: each a sample, exactly
+    const double at = frame / 60.0;
+    ASSERT_EQ(at * 120, frame * 2);
+    const std::size_t beside = drawn(at + 0.25 / 120);
+    EXPECT_LT(beside, 2000u);
+    EXPECT_LT(drawn(at), beside * 5 / 4) << frame;
+  }
+}
+
 TEST(PlotBreaks, ANumberFromNaNOperandsIsDrawn) {
   Builder b;
   const E x = b.param(0);

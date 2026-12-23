@@ -14,9 +14,11 @@
 
 #include "palladion/ir/soft_reach.h"
 #include "palladion/render/coverage2d/layer_read.h"
+#include "palladion/render/coverage2d/layer_view.h"
 #include "palladion/render/coverage2d/outline.h"
 #include "palladion/render/tier0/fixed.h"
 #include "palladion/render/tier0/strips.h"
+#include "palladion/scene/compose.h"
 #include "palladion/scene/encoder.h"
 #include "palladion/scene/hashes.h"
 #include "maps.h"
@@ -47,22 +49,28 @@ std::vector<double> bell(double variance, double reach) {
   if (!(variance > 1e-9)) return {1};
   const int R = std::max(1, int(std::ceil(reach * std::sqrt(variance))));
   if (R > 4096) throw std::invalid_argument("coverage2d: a blur of zero width along one axis and of more than 1365 pixels along the other");
-  const auto sums = [&](double s) {
-    double all = 1, square = 0;
+  const auto sums = [&](double s) {  // the weights', their variance, and how that grows with s
+    double all = 1, square = 0, fourth = 0;
+    const double by = 1 / (s * s);
     for (int n = 1; n <= R; ++n) {
-      const double w = 2 * std::exp(-n * n / (2 * s * s));
-      all += w, square += w * n * n;
+      const double n2 = double(n) * n, w = 2 * std::exp(-.5 * n2 * by);
+      all += w, square += w * n2, fourth += w * n2 * n2;
     }
-    return std::array{all, square / all};
+    const double v = square / all;
+    return std::array{all, v, (fourth / all - v * v) * by / s};
   };
-  double low = 1e-3, high = 10 * std::sqrt(variance) + 1;
+  // Newton's steps, kept between two bounds.
+  double low = 1e-3, high = 10 * std::sqrt(variance) + 1, s = std::max(std::sqrt(variance), .3);
   for (int k = 0; k < 80; ++k) {
-    const double s = (low + high) / 2;
-    (sums(s)[1] < variance ? low : high) = s;
+    const auto [all, v, slope] = sums(s);
+    (v < variance ? low : high) = s;
+    const double next = s + (variance - v) / slope, to = next > low && next < high ? next : (low + high) / 2;
+    if (std::fabs(to - s) <= 1e-14 * s) break;
+    s = to;
   }
-  const double all = sums(high)[0];
+  const double all = sums(s)[0];
   std::vector<double> out;
-  for (int n = 0; n <= R; ++n) out.push_back(std::exp(-n * n / (2 * high * high)) / all);
+  for (int n = 0; n <= R; ++n) out.push_back(std::exp(-.5 * n * n / (s * s)) / all);
   return out;
 }
 
@@ -249,8 +257,8 @@ ir::Hash CellsJob::name() const {
   e.hash(content->hash).raw(to.data(), sizeof to).u32(width).u32(height);
   e.u32(uint32_t(mean.colour) | uint32_t(mean.linear) << 1 | uint32_t(kept) << 2 | uint32_t(bool(points)) << 3).u32(mean.encoded);
   const auto add = [&](const std::vector<Tap>& taps) {
-    e.u32(uint32_t(taps.size()));
-    for (const Tap& t : taps) e.u32(uint32_t(t.x)).u32(uint32_t(t.y)).u32(t.weight);
+    static_assert(sizeof(Tap) == 12);
+    e.u32(uint32_t(taps.size())).raw(taps.data(), taps.size() * sizeof(Tap));
   };
   add(along), add(across);
   if (points) add(points->along), add(points->across), e.u32(points->sharp);
@@ -328,26 +336,20 @@ struct SoftStore::Impl {
     std::list<ir::Hash>::iterator used;
     size_t bytes = 0;
   };
-  struct Hashed {
-    size_t operator()(const ir::Hash& h) const {
-      size_t v;
-      std::memcpy(&v, h.bytes.data(), sizeof v);
-      return v;
-    }
-  };
   size_t limit;
   mutable std::mutex mutex;
-  std::unordered_map<ir::Hash, std::shared_ptr<Entry>, Hashed> entries;
+  std::unordered_map<ir::Hash, std::shared_ptr<Entry>, NameHash> entries;
   std::list<ir::Hash> order;  // the last used first
   size_t held = 0;
   std::atomic<uint64_t> made{0};
   std::vector<std::unique_ptr<CpuExecutor>> idle;
   std::shared_ptr<OutlineStore> outlines = std::make_shared<OutlineStore>();
   ImageStore images;
+  std::mutex boxes_mutex;
+  std::unordered_map<ir::Hash, std::optional<Box>, NameHash> boxes;
 };
 
-SoftStore::SoftStore(size_t bytes) : impl_(std::make_unique<Impl>()) { impl_->limit = bytes; }
-SoftStore::~SoftStore() = default;
+SoftStore::SoftStore(size_t bytes) : impl_(std::make_shared<Impl>()) { impl_->limit = bytes; }
 uint64_t SoftStore::made() const { return impl_->made; }
 ImageStore& SoftStore::images() { return impl_->images; }
 size_t SoftStore::bytes() const {
@@ -455,6 +457,26 @@ Cells points_of(const CellsJob& job, const CpuResources& resources, SoftStore& i
   return out;
 }
 
+std::optional<Box> SoftStore::box(const scene::PictureContent& content, const CpuResources& resources) {
+  Impl& s = *impl_;
+  {
+    std::lock_guard lock(s.boxes_mutex);
+    if (const auto at = s.boxes.find(content.hash); at != s.boxes.end()) return at->second;
+  }
+  const auto made = content_box(content, resources);
+  std::lock_guard lock(s.boxes_mutex);
+  if (s.boxes.size() >= 1 << 16) s.boxes.clear();  // 6 MB
+  s.boxes.try_emplace(content.hash, made);
+  return made;
+}
+
+std::shared_ptr<const Later<Cells>> SoftStore::later(CellsJob job, const CpuResources& resources) {
+  const ir::Hash name = job.name();
+  const uint32_t W = job.width, H = job.height;
+  const size_t words = size_t(H) * Cells::pitch(W, job.mean.colour || job.points);
+  return std::make_shared<Later<Cells>>(name, W, H, words, [store = *this, job = std::move(job), resources]() mutable { return store.get(job, resources); });
+}
+
 std::shared_ptr<const Cells> SoftStore::get(const CellsJob& job, const CpuResources& resources) {
   Impl& s = *impl_;
   const ir::Hash name = job.name();
@@ -531,7 +553,7 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
     at.reach = layer->reach, at.layer = std::move(layer);
     return p;
   }
-  const auto box = content_box(*soft.content, resources);
+  const auto box = store.box(*soft.content, resources);
   if (!box) return everywhere();
   const Affine2d m = after(px, use.place);  // the picture's space to pixels
   const auto back = inverse(m);
@@ -549,6 +571,7 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
   const bool colour = !soft.alpha, linear = colour && soft.light == schema::Interpolation::Linear;
   p.what |= (colour ? PICTURE_COLOUR : 0) | (use.inverse ? PICTURE_INVERSE : 0);
   w[PICTURE_SHARE] = real(share);
+  p.what |= share < 1 ? PICTURE_OWN : 0;
   w[PICTURE_READS] = 1;
   for (size_t k = 0; k < 3; ++k) p.color[k] = use.tinted ? d.color[k] * a : a;
   const Box frame{0, 0, double(width), double(height)};
@@ -575,7 +598,8 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
     if (W >= 1 && H >= 1) {
       if (W * H > 0x1p26 || W > 65535 || H > 65535) throw std::invalid_argument("coverage2d: a blurred picture of more than 2^26 cells in view");
       CellsJob job{soft.content, {1 / u, 0, 0, -1 / v, -cells[0], -cells[1]}, uint32_t(W), uint32_t(H), {colour, linear, 0}, kept_pass(false, linear), kept_pass(true, linear), true};
-      at.kept = store.get(job, resources);
+      w[PICTURE_SIZE] = job.width | job.height << 16;
+      at.kept = store.later(std::move(job), resources), p.what |= PICTURE_KEPT;
       const Affine2d& t = to_cells;
       const double A = t[0] * t[0] + t[2] * t[2], B = t[0] * t[1] + t[2] * t[3], C = t[1] * t[1] + t[3] * t[3];
       const double most = (A + C) / 2 + std::hypot((A - C) / 2, B), turn = .5 * std::atan2(2 * B, A - C);
@@ -630,13 +654,14 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
       job.to[4] -= cells[0], job.to[5] -= cells[1];
       if (cells[2] - cells[0] > 65535 || cells[3] - cells[1] > 65535) throw std::invalid_argument("coverage2d: a blurred picture of more than 65535 pixels a side");
       job.width = uint32_t(cells[2] - cells[0]), job.height = uint32_t(cells[3] - cells[1]);
-      at.narrow = store.get(job, resources);
+      w[PICTURE_EXTENT] = job.width | job.height << 16;
+      at.narrow = store.later(job, resources);
       if (points) {
         constexpr double kSquare = 1. / 12;  // the variance of a pixel's square
         const double least = widths(ax, ay, cx, cy)[1], a = std::max(0., A - kSquare), c = std::max(0., C - kSquare), b = std::sqrt(a * c);
         const auto less = passes(a, c, std::clamp(B, -b, b));
         job.mean = {}, job.points = {less.first, less.second, whole(std::max(0., 1 - least * least / kSquare))};
-        at.points = store.get(job, resources);
+        at.points = store.later(std::move(job), resources);
       }
       w[PICTURE_CORNER] = uint32_t(int32_t(cells[0])), w[PICTURE_CORNER + 1] = uint32_t(int32_t(cells[1]));
       shows(cells);
@@ -651,6 +676,25 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
   p.gradient = uint32_t(pictures.size());
   pictures.push_back(std::move(at));
   return p;
+}
+
+std::vector<DrawnPicture> pictures_of(const scene::FrameDescription& frame, size_t step, int width, int height,
+                                      const CpuResources& resources, SoftStore& store, const StepLayers* layers) {
+  std::vector<DrawnPicture> out;
+  if (!frame.view || !frame.overlay.at(step)) return out;
+  const scene::OverlayStep& s = *frame.overlay[step];
+  std::vector<PlacedPicture> one;
+  for (const auto& d : s.draws) {
+    if (!d->picture || !scene::composed_shows(*d, s.header) || (layers && layers->of(*d))) continue;
+    one.clear();
+    try {
+      paint_picture(*d, to_pixels(*d, s.header, float(width) / frame.view->frame_size[0], width, height), width, height, resources, store, one, s.over_scene);
+    } catch (const std::exception&) {  // who draws it says why
+      continue;
+    }
+    for (PlacedPicture& p : one) out.push_back({d->entity, std::move(p)});
+  }
+  return out;
 }
 
 scene::Path32 whole_path(const PlacedPicture& picture) {

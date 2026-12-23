@@ -53,11 +53,15 @@ struct CellsJob {
 
 // Pictures kept across frames and shared by a render's workers, by all that their cells depend on, so keeping one
 // changes no byte. Bounded: what was used longest ago goes first. Two workers that want one at once make it once.
+// A copy is the same store.
 class SoftStore {
  public:
   explicit SoftStore(size_t bytes = size_t(256) << 20);
-  ~SoftStore();
   std::shared_ptr<const Cells> get(const CellsJob& job, const CpuResources& resources);
+  // The same, when they are asked for.
+  std::shared_ptr<const Later<Cells>> later(CellsJob job, const CpuResources& resources);
+  // content_box, kept by the content's hash.
+  std::optional<std::array<double, 4>> box(const scene::PictureContent& content, const CpuResources& resources);
   size_t bytes() const;    // held now
   uint64_t made() const;   // pictures drawn and blurred
   ImageStore& images();    // the package's, kept beside them under a bound of their own
@@ -65,7 +69,7 @@ class SoftStore {
  private:
   friend Cells draw_cells(const CellsJob&, const CpuResources&, SoftStore&);
   struct Impl;
-  std::unique_ptr<Impl> impl_;
+  std::shared_ptr<Impl> impl_;
 };
 
 // Milliseconds spent on this thread since `reset`: the coverage, the cells from its record, the two passes.
@@ -88,11 +92,20 @@ std::optional<std::array<double, 4>> content_box(const scene::PictureContent& co
 // The pixels that the blurred picture of `draw` can show in, x0, y0, x1, y1, of its content alone; nullopt: none.
 std::optional<std::array<double, 4>> picture_box(const scene::Draw2& draw, const scene::Affine2d& px, const CpuResources& resources);
 
-// A draw painted by a blurred picture or an image (paint_image), as paint_of's others. `px` takes the draw's geometry to pixels, y down. Where the
+// A draw painted by a blurred picture or an image (paint_image), as paint_of's others. It draws no picture. `px` takes the draw's geometry to pixels, y down. Where the
 // picture shows nothing, or no part of it is in the frame, the paint is clear. `layer`: of a kept one, where it is read
 // from its layer (step_layers).
 Paint paint_picture(const scene::Draw2& draw, const scene::Affine2d& px, int width, int height, const CpuResources& resources,
                     SoftStore& store, std::vector<PlacedPicture>& pictures, bool points = false, std::shared_ptr<const LayerView> layer = nullptr);
+
+// The pictures that a step's draws are painted by, in their order; those of a draw that can't be drawn left out,
+// and of one that reads a kept layer.
+struct DrawnPicture {
+  uint32_t entity;
+  PlacedPicture picture;
+};
+std::vector<DrawnPicture> pictures_of(const scene::FrameDescription& frame, size_t step, int width, int height,
+                                      const CpuResources& resources, SoftStore& store, const StepLayers* layers = nullptr);
 
 // The pixels it can show in, as a path in pixels, y down: the geometry of a draw that is the whole of it.
 scene::Path32 whole_path(const PlacedPicture& picture);

@@ -11,6 +11,7 @@
 #include <numeric>
 #include <optional>
 #include <stdexcept>
+#include <unordered_map>
 
 #include "palladion/render/coverage2d/image.h"
 #include "palladion/render/tier0/fixed.h"
@@ -22,6 +23,9 @@ namespace {
 // The kernels read four words at a time.
 static_assert(PAINT_WORDS == 8 && PLACE_WORDS % 4 == 0 && PICTURE_WORDS % 4 == 0 && LIST_HEADER % 4 == 0 && LIST_MEAN % 4 == 0 && ENTRY_WORDS == 8 && ENTRY_PLACE == 0 &&
               ENTRY_PER == 1 && ENTRY_COLOR == 2 && ENTRY_SUM == 4);
+constexpr std::array<uint32_t, PLACE_ADDRESSES> kAddresses PLACE_ADDRESS;
+static_assert(kAddresses[0] + 2 == PICTURE_FROM && kAddresses[0] + 2 == IMAGE_PITCH && kAddresses[1] + 2 == PICTURE_CORNER &&
+              kAddresses[1] + 2 == IMAGE_COARSER && kAddresses[2] - 1 == PICTURE_SHARE && kAddresses[2] - 1 == IMAGE_PER);
 
 constexpr uint32_t kOne = tier0::kFixedOne;
 using tier0::mul_fixed;
@@ -667,10 +671,11 @@ float spline(const Cells& cells, uint32_t x, uint32_t y, float a, float b, std::
 std::array<float, 4> read(const PlacedPicture& p, uint32_t what, int x, int y) {
   const std::span<const uint32_t> w = p.place;
   const auto real = [&](size_t at) { return std::bit_cast<float>(w[at]); };
-  const float share = real(PICTURE_SHARE);
+  const float share = !(what & PICTURE_KEPT) ? 0.f : what & PICTURE_OWN ? real(PICTURE_SHARE) : 1.f;
   const bool colour = what & PICTURE_COLOUR;
   std::array<float, 4> out{};
-  if (share != 0 && p.kept) {
+  if (what & PICTURE_KEPT) {
+    const Cells& cells = **p.kept;
     const uint32_t reads = w[PICTURE_READS];
     const std::array spread{real(PICTURE_SPREAD), real(PICTURE_SPREAD + 1), real(PICTURE_SPREAD + 2)};
     const std::array<uint32_t, 2> size{p.kept->width, p.kept->height};
@@ -685,17 +690,17 @@ std::array<float, 4> read(const PlacedPicture& p, uint32_t what, int x, int y) {
         first[i] = uint32_t(std::clamp(whole, 0.f, float(size[i] - 3))), part[i] = at - whole;
       }
       const float weight = reads == 1 ? 1.f : std::clamp(real(PICTURE_HALF) - std::fabs(float(k) - .5f * float(reads - 1)), 0.f, real(PICTURE_FLAT));
-      for (uint32_t i = colour ? 0 : 3; i < 4; ++i) out[i] += weight * spline(*p.kept, first[0], first[1], part[0], part[1], spread, i);
+      for (uint32_t i = colour ? 0 : 3; i < 4; ++i) out[i] += weight * spline(cells, first[0], first[1], part[0], part[1], spread, i);
     }
     if (reads != 1)
       for (float& c : out) c *= real(PICTURE_PER);
   }
-  if (share != 1) {
+  if (what & PICTURE_OWN) {
     const int64_t nx = int64_t(x) - int32_t(w[PICTURE_CORNER]), ny = int64_t(y) - int32_t(w[PICTURE_CORNER + 1]);
     const bool inside = p.narrow && nx >= 0 && ny >= 0 && nx < p.narrow->width && ny < p.narrow->height;
     for (uint32_t i = colour ? 0 : 3; i < 4; ++i) {
-      const float own = inside ? cell(p.narrow->at(uint32_t(nx), uint32_t(ny), i)) : 0.f;
-      out[i] = share == 0 ? own : share * out[i] + (1.f - share) * own;
+      const float own = inside ? cell((*p.narrow)->at(uint32_t(nx), uint32_t(ny), i)) : 0.f;
+      out[i] = what & PICTURE_KEPT ? share * out[i] + (1.f - share) * own : own;
     }
   }
   for (float& c : out) c = std::clamp(c * kWhole, 0.f, 1.f);
@@ -703,14 +708,15 @@ std::array<float, 4> read(const PlacedPicture& p, uint32_t what, int x, int y) {
 }
 
 // A picture's alphas at the four positions of 3D samples.
-std::array<float, 4> alphas(const PlacedPicture& p, int x, int y) {
+std::array<float, 4> alphas(const PlacedPicture& p, uint32_t what, int x, int y) {
   const std::span<const uint32_t> w = p.place;
   const auto real = [&](size_t at) { return std::bit_cast<float>(w[at]); };
   constexpr std::array<float, 4> kx POINTS_X, ky POINTS_Y;
   constexpr std::array<float, 3> kPoint{};
-  const float share = p.kept ? real(PICTURE_SHARE) : 0.f;
+  const float share = !(what & PICTURE_KEPT) ? 0.f : what & PICTURE_OWN ? real(PICTURE_SHARE) : 1.f;
   std::array<float, 4> out{};
-  if (p.kept) {
+  if (what & PICTURE_KEPT) {
+    const Cells& cells = **p.kept;
     const std::array<uint32_t, 2> size{p.kept->width, p.kept->height};
     const float middle = .5f * float(w[PICTURE_READS] - 1);
     std::array<float, 2> at;
@@ -723,15 +729,15 @@ std::array<float, 4> alphas(const PlacedPicture& p, int x, int y) {
         const float to = (at[i] + real(PICTURE_TURN + i) * kx[j]) + real(PICTURE_TURN + 2 + i) * ky[j], whole = std::floor(to);
         first[i] = uint32_t(std::clamp(whole, 0.f, float(size[i] - 3))), part[i] = to - whole;
       }
-      out[j] = spline(*p.kept, first[0], first[1], part[0], part[1], kPoint, 3);
+      out[j] = spline(cells, first[0], first[1], part[0], part[1], kPoint, 3);
     }
   }
-  if (share != 1) {
+  if (what & PICTURE_OWN) {
     const int64_t nx = int64_t(x) - int32_t(w[PICTURE_CORNER]), ny = int64_t(y) - int32_t(w[PICTURE_CORNER + 1]);
     const bool inside = p.points && nx >= 0 && ny >= 0 && nx < p.points->width && ny < p.points->height;
     for (uint32_t j = 0; j < 4; ++j) {
-      const float own = inside ? cell(p.points->at(uint32_t(nx), uint32_t(ny), j)) : 0.f;
-      out[j] = share == 0 ? own : share * out[j] + (1.f - share) * own;
+      const float own = inside ? cell((*p.points)->at(uint32_t(nx), uint32_t(ny), j)) : 0.f;
+      out[j] = what & PICTURE_KEPT ? share * out[j] + (1.f - share) * own : own;
     }
   }
   for (float& c : out) c = std::clamp(c * kWhole, 0.f, 1.f);
@@ -772,7 +778,7 @@ std::array<float, 4> keep_of(const Paint& p, const Paints& of, const C4& c, int 
   if (p.blend() == BLEND_PLUS) return all(1);
   const auto rest = [](uint32_t alpha) { return float(kOne - alpha) * 0x1p-24f; };
   if (p.kind() != PAINT_PICTURE || !(p.what & PICTURE_POINTS)) return all(rest(c[3]));
-  auto r = alphas(of.pictures[p.gradient], x, y);
+  auto r = alphas(of.pictures[p.gradient], p.what, x, y);
   for (float& v : r) v = rest(fixed((p.what & PICTURE_INVERSE ? 1.f - v : v) * p.color[3]));
   return r;
 }
@@ -828,18 +834,32 @@ C4 blend(uint32_t mode, const C4& d, const C4& s) {
   return r;
 }
 
-void PaintTable::end_at(std::span<uint32_t> own, size_t word) const {
-  if (word % 4 || word + pixel_words > UINT32_MAX) throw std::length_error("coverage2d: the pictures of a step do not fit its table");
-  for (const uint32_t i : named) own[i] += uint32_t(word);
-}
-void PaintTable::put_pixels(std::byte* to) const {
-  for (const auto& p : pixels) {
-    std::memcpy(to, p->data(), p->size() * 4);
-    to += (p->size() + 3) / 4 * 16;
-  }
+std::array<const std::shared_ptr<const PictureWords>, PLACE_ADDRESSES> PlacedPicture::sources() const {
+  if (copies[0]) return {copies[0], copies[1], nullptr};
+  return {kept, narrow, points};
 }
 
-PaintTable paint_table(const Paints& paints, size_t row_words) {
+void PaintTable::put_pictures(std::byte* to) const {
+  if (!places.empty()) std::memcpy(to, places.data(), places.size() * sizeof places[0]);
+  to += places.size() * sizeof places[0];
+  for (const Source& s : sources) {
+    if (s.resident) continue;
+    const auto made = s.of->make();
+    if (made->size() != s.of->words) throw std::logic_error("coverage2d: a picture is not as large as was said");
+    std::memcpy(to + s.own * 4, made->data(), made->size() * 4);
+  }
+}
+std::array<uint64_t, PLACE_ADDRESSES> PaintTable::addresses(size_t place, uint64_t own, std::span<const uint64_t> resident) const {
+  std::array<uint64_t, PLACE_ADDRESSES> out{};
+  for (size_t k = 0; k < out.size(); ++k)
+    if (const uint32_t n = reads[place][k]) {
+      const Source& s = sources[n - 1];
+      out[k] = s.resident ? resident[s.resident->range] + s.resident->offset : own + s.own * 4;
+    }
+  return out;
+}
+
+PaintTable paint_table(const Paints& paints, size_t row_words, const ResidentPlaces* resident) {
   PaintTable t;
   std::map<const ColourList*, uint32_t> named;
   std::vector<std::pair<const ColourList*, uint32_t>> lists;
@@ -862,49 +882,29 @@ PaintTable paint_table(const Paints& paints, size_t row_words) {
     }
     t.at.push_back({at, it->second});
   }
-  std::map<const void*, uint32_t> pixels;
-  // Where a picture's words are, from the first of all of them; a zero says that there is none, so the place of the word
-  // that says it is kept.
-  std::vector<uint32_t> here;
-  const auto name = [&](const auto& c, std::span<uint32_t> w, uint32_t to) {
-    auto [it, fresh] = pixels.try_emplace(c.get(), uint32_t(t.pixel_words));
-    if (fresh) {
-      t.pixels.push_back(std::shared_ptr<const std::vector<uint32_t>>(c, &c->words));
-      t.pixel_words += (c->words.size() + 3) / 4 * 4;
-      if (t.pixel_words > UINT32_MAX) throw std::length_error("coverage2d: too many pictures");
-    }
-    w[to] = it->second, here.push_back(to);
-  };
-  const auto put_place = [&](std::span<const uint32_t> w) {
-    t.pictures.push_back(place(w.size()));
-    const size_t at = t.pictures.back() - row_words;
-    std::ranges::copy(w, t.words.begin() + ptrdiff_t(at));
-    for (const uint32_t k : here) t.named.push_back(uint32_t(at + k));
-    here.clear();
-  };
+  std::unordered_map<ir::Hash, uint32_t, NameHash> known;
   for (const auto& p : paints.pictures) {
     if (p.layer) {
-      put_place(p.layer->table());
+      const auto w = p.layer->table();
+      t.pictures.push_back(place(w.size()));
+      std::ranges::copy(w, t.words.begin() + ptrdiff_t(t.pictures.back() - row_words));
       continue;
     }
-    auto w = p.place;
-    if (p.copies[0]) {
-      for (size_t k = 0; k < 2; ++k) {
-        if (!p.copies[k]) continue;
-        name(p.copies[k], w, IMAGE_COPIES + 2 * k);
-        w[IMAGE_COPIES + 2 * k + 1] = p.copies[k]->pitch();
-      }
-      put_place(w);
-      continue;
+    t.pictures.push_back(uint32_t(t.places.size() * (PICTURE_WORDS / 4)));
+    t.places.push_back(p.place);
+    auto& reads = t.reads.emplace_back();
+    for (size_t k = 0; const auto& of : p.sources()) {
+      uint32_t& to = reads[k++];
+      if (!of) continue;
+      const auto [it, fresh] = known.try_emplace(of->name, uint32_t(t.sources.size() + 1));
+      to = it->second;
+      if (!fresh) continue;
+      PaintTable::Source s{of, std::nullopt, t.own_words};
+      if (resident)
+        if (const auto at = resident->find(of->name); at != resident->end()) s.resident = at->second;
+      if (!s.resident) t.own_words += (of->words + 3) / 4 * 4;
+      t.sources.push_back(std::move(s));
     }
-    const auto put = [&](const std::shared_ptr<const Cells>& c, uint32_t to) {
-      if (!c) return;
-      name(c, w, to);
-      w[to + 1] = c->width | c->height << 16;
-    };
-    put(p.kept, PICTURE_KEPT), put(p.narrow, PICTURE_NARROW);
-    put(p.points, PICTURE_POINTS_AT);  // and their extent, the narrow one's
-    put_place(std::span(w).first(PICTURE_WORDS));
   }
   return t;
 }

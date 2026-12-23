@@ -69,12 +69,16 @@ Graph from_schema(const schema::ExprGraph* graph) {
 
 Graph package_graph(const schema::ScenePackage& package, const PackageResources& resources) {
   Graph g = from_schema(package.composition() ? package.composition()->expr() : nullptr);
+  bind_tables(g, resources);
+  return g;
+}
+
+void bind_tables(Graph& g, const PackageResources& resources) {
   for (const ExprNode& n : g.nodes) {
     if (n.op != ExprOp::Sampled || n.resource >= resources.count || g.tables.count(n.resource)) continue;
     if (auto t = sampled_table(resources.bytes(n.resource)))
       g.tables.emplace(n.resource, std::make_shared<const SampledTable>(std::move(*t)));
   }
-  return g;
 }
 
 std::unique_ptr<schema::ExprGraphT> to_schema(const Graph& graph) {
@@ -122,7 +126,23 @@ std::string at(std::uint32_t i, const ExprNode& n) {
   return "expression node " + std::to_string(i) + " (" + (name && *name ? name : "unknown op") + ")";
 }
 
+/// A Sampled node that reads a component its bound table does not have.
+std::string component_error(const Graph& graph, std::uint32_t i) {
+  const ExprNode& n = graph.nodes[i];
+  if (n.op != ExprOp::Sampled) return {};
+  const auto t = graph.tables.find(n.resource);
+  if (t == graph.tables.end() || !t->second || n.index < t->second->dims) return {};
+  return at(i, n) + ": reads component " + std::to_string(n.index) + " of a sampled function of " +
+         std::to_string(t->second->dims);
+}
+
 }  // namespace
+
+std::string sampled_error(const Graph& graph) {
+  for (std::uint32_t i = 0; i < graph.nodes.size(); ++i)
+    if (std::string e = component_error(graph, i); !e.empty()) return e;
+  return {};
+}
 
 std::string shape_error(const ExprNode& n, std::uint32_t i) {
   const OpRow* row = find_op(static_cast<std::uint32_t>(n.op));
@@ -203,10 +223,10 @@ std::vector<NodeFacts> validate(const Graph& graph, std::string& error) {
           if (row->result == Operand::Bool && n.type != ExprType::Bool) return fail(i, "the result is Bool");
       }
     }
-    if (n.op == ExprOp::Sampled)
-      if (auto t = graph.tables.find(n.resource); t != graph.tables.end() && t->second && n.index >= t->second->dims)
-        return fail(i, "reads component " + std::to_string(n.index) + " of a sampled function of " +
-                           std::to_string(t->second->dims));
+    if (std::string e = component_error(graph, i); !e.empty()) {
+      error = std::move(e);
+      return {};
+    }
 
     // Facts.
     f.has_time = n.op == ExprOp::Time;

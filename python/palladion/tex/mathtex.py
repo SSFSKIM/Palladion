@@ -577,7 +577,7 @@ class MathTex(SingleStringMathTex):
                 # Validate before declaring: even a part held before a failed
                 # construction must not expose partially painted glyphs.
                 if color is not None and not {"fill_color", "stroke_color"}.issubset(overridden):
-                    color = _paint_color(color)
+                    color = _paint_color(color, self)
                 plan.append((TexSelection(self, _group_finder(groups), tex_string=tex, what=f"tex {tex!r}"), color))
         for sel, _ in plan:
             sel._submobjects  # every selection resolved before any is painted

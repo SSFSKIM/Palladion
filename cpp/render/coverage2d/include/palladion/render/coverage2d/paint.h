@@ -12,10 +12,15 @@
 //    saturates at one. `plus` adds light and leaves the alpha.
 #pragma once
 #include <array>
+#include <atomic>
 #include <cstdint>
+#include <cstring>
+#include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
+#include <unordered_map>
 #include <vector>
 
 #include "palladion/render/coverage2d/paint_layout.h"
@@ -49,13 +54,52 @@ struct PlacedGradient {
   std::shared_ptr<const ColourList> list;
 };
 
+// What a picture is read from, by the name of all that it depends on. It is made when it is first asked for, by whoever
+// asks, on any thread: a frame's upload, a device's resident store, or a reader on the CPU.
+class PictureWords {
+ public:
+  virtual ~PictureWords() = default;
+  virtual std::shared_ptr<const std::vector<uint32_t>> make() const = 0;  // `words` of them; not kept here
+  const ir::Hash name;
+  const size_t words;
+
+ protected:
+  PictureWords(const ir::Hash& n, size_t w) : name(n), words(w) {}
+};
+template <class T>
+class Later final : public PictureWords {
+ public:
+  Later(const ir::Hash& name, uint32_t w, uint32_t h, size_t words, std::function<std::shared_ptr<const T>()> from)
+      : PictureWords(name, words), width(w), height(h), from_(std::move(from)) {}
+  std::shared_ptr<const std::vector<uint32_t>> make() const override {
+    auto made = from_();
+    return {made, &made->words};
+  }
+  const T& operator*() const {  // kept from here on
+    if (const T* at = at_.load(std::memory_order_acquire)) return *at;
+    std::lock_guard lock(mutex_);
+    if (!kept_) kept_ = from_();
+    at_.store(kept_.get(), std::memory_order_release);
+    return *kept_;
+  }
+  const T* operator->() const { return &**this; }
+  const uint32_t width, height;
+
+ private:
+  std::function<std::shared_ptr<const T>()> from_;
+  mutable std::mutex mutex_;
+  mutable std::shared_ptr<const T> kept_;
+  mutable std::atomic<const T*> at_{nullptr};
+};
+
 // A blurred picture's cells (soft.h makes them).
 struct Cells {
   uint32_t width = 0, height = 0;
   bool colour = false;
-  std::vector<uint32_t> words;  // as PICTURE_KEPT's
+  std::vector<uint32_t> words;  // paint_layout.h
   ir::Hash name;                // of all that made them
-  uint32_t pitch() const { return colour ? 2 * width : (width + 1) / 2; }
+  static uint32_t pitch(uint32_t width, bool colour) { return colour ? 2 * width : (width + 1) / 2; }
+  uint32_t pitch() const { return pitch(width, colour); }
   uint32_t at(uint32_t x, uint32_t y, uint32_t channel) const {  // channel 3 of an alpha alone is its one
     const uint32_t w = words[size_t(y) * pitch() + (colour ? 2 * x + channel / 2 : x / 2)];
     return (colour ? channel : x) & 1 ? w >> 16 : w & 0xffffu;
@@ -64,12 +108,13 @@ struct Cells {
 struct ImageCopy;  // image.h
 struct LayerView;  // layer_read.h
 struct PlacedPicture {
-  std::array<uint32_t, IMAGE_WORDS> place{};    // PICTURE_WORDS of them, or an image's; the words of the table in it are the table's to fill
-  std::shared_ptr<const Cells> kept, narrow;    // either may be missing
-  std::shared_ptr<const Cells> points;          // the narrow one's alphas at the four positions, with PICTURE_POINTS
-  std::array<std::shared_ptr<const ImageCopy>, 2> copies;  // of an image, whose place it then is
-  std::shared_ptr<const LayerView> layer;       // it is a kept one, and none of the above
-  std::array<int, 4> reach{};                   // the pixels it can show in: from, up to
+  std::array<uint32_t, PICTURE_WORDS> place{};       // a blurred picture's or an image's, without its addresses
+  std::shared_ptr<const Later<Cells>> kept, narrow;  // either may be missing
+  std::shared_ptr<const Later<Cells>> points;        // the narrow one's alphas at the four positions, with PICTURE_POINTS
+  std::array<std::shared_ptr<const Later<ImageCopy>>, 2> copies;  // of an image, whose place it then is
+  std::shared_ptr<const LayerView> layer;            // it is a kept layer's, and none of the above
+  std::array<int, 4> reach{};                        // the pixels it can show in: from, up to
+  std::array<const std::shared_ptr<const PictureWords>, PLACE_ADDRESSES> sources() const;  // as its addresses, null where there is none
 };
 
 struct Paint {
@@ -129,19 +174,43 @@ inline bool replaces(uint32_t mode, const C4& colour) { return mode == BLEND_NOR
 // What it lets through of the 3D scene where it covers, at the four positions of a pixel's samples.
 std::array<float, 4> keep_of(const Paint& paint, const Paints& of, const C4& colour, int x, int y);
 
-// What follows the `row_words` of a table's rows: each gradient's place, each list once, and each picture's place. The
-// pictures' own words, which can be megabytes, are named and not copied: they go last, from the word that `end_at` is told.
+// What of a frame's pictures the device's resident memory holds, by name: the place in the frame's set, and the byte from
+// that range's start.
+struct NameHash {
+  size_t operator()(const ir::Hash& h) const {
+    size_t v;
+    std::memcpy(&v, h.bytes.data(), sizeof v);
+    return v;
+  }
+};
+struct ResidentPlace {
+  uint32_t range;
+  uint64_t offset;
+};
+using ResidentPlaces = std::unordered_map<ir::Hash, ResidentPlace, NameHash>;
+
+// What follows the `row_words` of a table's rows: each gradient's place and each list once. The pictures' places come after
+// all else that a step uploads, and behind them the words of those pictures that are not resident, each once.
 struct PaintTable {
   std::vector<uint32_t> words;
-  std::vector<std::shared_ptr<const std::vector<uint32_t>>> pixels;  // each to four words
-  size_t pixel_words = 0;
-  std::vector<uint32_t> named;  // the words above that count from the first of the pixels
-  void end_at(std::span<uint32_t> own, size_t word) const;  // `own`: `words`, wherever they are now
-  void put_pixels(std::byte* to) const;
   std::vector<std::array<uint32_t, 2>> at;  // by gradient: its place, its list, from the table's start
-  std::vector<uint32_t> pictures;           // by picture: its place
+
+  struct Source {
+    std::shared_ptr<const PictureWords> of;
+    std::optional<ResidentPlace> resident;
+    size_t own = 0;  // else its first word among the frame's own
+  };
+  std::vector<uint32_t> pictures;  // by picture its PAINT_AT; a kept layer's place is among `words`, not `places`
+  std::vector<std::array<uint32_t, PICTURE_WORDS>> places;  // without the addresses
+  std::vector<Source> sources;
+  std::vector<std::array<uint32_t, PLACE_ADDRESSES>> reads;  // by place and address: 1 + a source; 0: none
+  size_t own_words = 0;
+  size_t picture_words() const { return places.size() * PICTURE_WORDS + own_words; }
+  void put_pictures(std::byte* to) const;  // the places, then the words, which are made here
+  // The addresses of a picture's place, that of the words behind the places and the set's being given.
+  std::array<uint64_t, PLACE_ADDRESSES> addresses(size_t place, uint64_t own, std::span<const uint64_t> resident) const;
 };
-PaintTable paint_table(const Paints& paints, size_t row_words);
+PaintTable paint_table(const Paints& paints, size_t row_words, const ResidentPlaces* resident = nullptr);
 // A draw's row.
 std::array<uint32_t, PAINT_WORDS> paint_row(const Paint& paint, const Paints& of, const PaintTable& table);
 
