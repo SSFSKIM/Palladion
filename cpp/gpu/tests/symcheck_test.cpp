@@ -143,6 +143,7 @@ void runScenario(Harness& h, uint32_t seed, bool metal, bool streamIndirect) {
         std::vector<ComponentDesc> comps(components, ComponentDesc{SlotKind::Bytes, 256, {}, "c"});
         auto p = d.product(d.derivedBudget(), comps, "product " + std::to_string(i));
         GenOptions o;
+        o.builds = h.rays();
         o.metal = metal, o.surfaces = false, o.keepSome = false, o.indirectFromStreamOnly = streamIndirect;
         GenSlot made;
         made.role = GenSlot::ProductMade;
@@ -214,6 +215,7 @@ void runScenario(Harness& h, uint32_t seed, bool metal, bool streamIndirect) {
         frameGraphs.reserve(graphs);
         for (uint32_t gi = 0; gi < graphs; ++gi) {
             GenOptions o;
+            o.builds = h.rays();
             o.metal = metal, o.surfaces = false, o.indirectFromStreamOnly = streamIndirect;
             o.firstKey = 100 + gi * 100;
             // Carry some of what the previous graph kept: its first use drawn as a read or a write.
@@ -373,6 +375,9 @@ void sweep(const Config& c, uint32_t seeds = kSeeds) {
 }
 
 TEST(SymCheck, EveryHazardIsOrderedOnVulkan) { sweep(kVulkan); }
+TEST(SymCheck, EveryHazardIsOrderedWithBuildsOfStructures) {
+    for (Config c : {kVulkan, kVulkanTransfer, kMetal}) c.rays = true, sweep(c, 1000);
+}
 TEST(SymCheck, EveryHazardIsOrderedOnVulkanWithTheTransferQueue) { sweep(kVulkanTransfer); }
 TEST(SymCheck, EveryHazardIsOrderedOnMetal) { sweep(kMetal); }
 // The oracle (a full dependency before every pass), the reference the battery compares Derived with, on fewer seeds.
@@ -719,6 +724,45 @@ void uploadRead(Harness& h) {
     h.completeAll();
 }
 
+// A structure built by one submission's graph as a product and asked by the next's; one built from a range just staged.
+void structureProduct(Harness& h) {
+    auto prod = h.d().product(h.d().derivedBudget(), {{SlotKind::Structure, 256, {}, "s"}}, "witness structure");
+    Builder pb;
+    const uint32_t made = pb.structureProduct(true), scratch = pb.scratch();
+    pb.build({{made, W, kStageStructure}, {scratch, W, kStageStructure}});
+    auto f1 = h.admit();
+    auto producer = h.record(f1, pb.build(), {.slots = {{prod, 0, nullptr, 0}, {}}});
+    Builder rb;
+    const uint32_t read = rb.structureProduct(false), out = rb.scratch();
+    rb.compute({{read, R, kStageCompute}, {out, W, kStageCompute}});
+    auto f2 = h.admit();
+    auto reader = h.record(f2, rb.build(), {.slots = {{prod, 0, nullptr, 0}, {}}});
+    h.submit({{producer, 0}});
+    h.submit({{reader, 0}});
+    h.completeAll();
+}
+void uploadBuild(Harness& h) {
+    auto range = h.upload("witness mesh");
+    Builder b;
+    b.build({{b.structure(), W, kStageStructure}, {b.scratch(), W, kStageStructure}}, kPassBuildPinned);
+    auto f = h.admit();
+    auto r = h.record(f, b.build());
+    EXPECT_TRUE(r->pin(range).ok());
+    h.submit({{r, 0}});
+    h.completeAll();
+}
+// Built, then named by the top-level structure's build, then asked: two dependencies of one list.
+void structureInList(Harness& h) {
+    Builder b;
+    const uint32_t bottom = b.structure(), top = b.structure(), scratch = b.scratch(), out = b.scratch();
+    b.build({{bottom, W, kStageStructure}, {scratch, W, kStageStructure}});
+    b.build({{top, W, kStageStructure}, {bottom, R, kStageStructure}, {scratch, RW, kStageStructure}});
+    b.compute({{top, R, kStageCompute}, {bottom, R, kStageCompute}, {out, W, kStageCompute}});
+    auto f = h.admit();
+    h.submit({{h.record(f, b.build()), 0}});
+    h.completeAll();
+}
+
 constexpr int kRAW = int(sc::Violation::ReadAfterWrite), kWAR = int(sc::Violation::WriteAfterRead);
 
 // A staged upload into a ResidentUsage::Index range, whose indices the next submission's first command (a Render pass
@@ -771,6 +815,16 @@ TEST(SymCheckWitness, Upload) {
     witness(kMetal, Mutation::Upload, uploadRead, kRAW);
 }
 TEST(SymCheckWitness, TransferWait) { witness(kVulkanTransfer, Mutation::TransferWait, uploadRead, kRAW); }
+TEST(SymCheckWitness, Structures) {
+    Config vulkan = kVulkan, metal = kMetal, transfer = kVulkanTransfer;
+    vulkan.rays = metal.rays = transfer.rays = true;
+    for (const Config& c : {vulkan, metal}) {
+        witness(c, Mutation::InList, structureInList, kRAW);
+        witness(c, Mutation::Product, structureProduct, kRAW);
+        witness(c, Mutation::Upload, uploadBuild, kRAW);
+    }
+    witness(transfer, Mutation::TransferWait, uploadBuild, kRAW);
+}
 // The index fetch of an Index range is ordered after its upload on each lowering (the unmutated half of each witness),
 // and each mutation that drops the upload's ordering leaves a read-after-write whose later end is the fetch: on Vulkan
 // at INDEX_INPUT, on Metal at the vertex stage (the model's M7).

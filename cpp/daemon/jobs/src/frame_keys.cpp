@@ -218,9 +218,37 @@ bool light_of(const schema::ScenePackage& p) {
 
 }  // namespace
 
+std::string loop_only(const schema::ScenePackage& package) {
+  const auto* nodes = package.composition() ? package.composition()->nodes() : nullptr;
+  const auto it = [&](std::uint32_t i, const std::string& does) {
+    const schema::Node& n = *nodes->Get(i);
+    return "node " + std::to_string(i) + (n.key() ? " ('" + n.key()->str().substr(0, 60) + "')" : "") + does +
+           ", which only the frame loop draws";
+  };
+  const std::string fades = " fades what it holds as one picture";
+  const auto is_one = [](const schema::Property& p) {  // and makes no group (ir::isolates)
+    const auto* c = p.value_as_Constant();
+    return c && c->values() && c->values()->size() == 1 && c->values()->Get(0) == 1;
+  };
+  for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
+    const schema::Node& n = *nodes->Get(i);
+    if (n.blend() != schema::BlendMode::Normal) return it(i, std::string(" blends by ") + schema::EnumNameBlendMode(n.blend()));
+    if (n.part() != schema::Part::Content || n.isolate()) return it(i, " is of a group that shows as one picture");
+    if (const auto* p = n.kind_as_Path2D(); p && (p->fill_paint() || p->stroke_paint()))
+      return it(i, " is painted by a gradient or a picture");
+    if (n.properties())
+      for (const schema::Property* p : *n.properties())
+        if (p->id() == schema::PropertyId::LayerOpacity && !is_one(*p)) return it(i, fades);
+  }
+  if (const auto* tracks = nodes ? package.composition()->tracks() : nullptr)
+    for (const schema::Track* t : *tracks)
+      if (t->property() == schema::PropertyId::LayerOpacity && t->node() < nodes->size()) return it(t->node(), fades);
+  return {};
+}
+
 PackageFacts facts_of(const dl::PackageFrames& package) {
-  const PackageFacts out{package.frame_count(), package.frame_size(), rate_of(package), beats_of(*package.container().package()),
-                         light_of(*package.container().package())};
+  const schema::ScenePackage& scene = *package.container().package();
+  const PackageFacts out{package.frame_count(), package.frame_size(), rate_of(package), beats_of(scene), light_of(scene), loop_only(scene)};
   const ir::Hash hash = package.container().package_hash;
   Facts& f = facts();
   std::lock_guard lock(f.m);

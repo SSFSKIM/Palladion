@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import fields, replace
 
 from palladion import core
+from palladion.core.nodes import _Paint
 from palladion.core.scene import layout_wire
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
@@ -132,6 +133,8 @@ def _beneath(source, out, page, group, skip=frozenset()) -> None:
         choices = []
         for child in original.children:
             if id(child) in skip or not group and not isinstance(child, core.Glyph):
+                continue
+            if isinstance(child, _Paint):  # what paints a shape has no extent
                 continue
             if not child.children and child.KIND in (fb.NodeKind.Tracker, fb.NodeKind.AudioStemNode):
                 continue

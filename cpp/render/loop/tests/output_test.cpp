@@ -328,6 +328,10 @@ class CaptureEncoder final : public gpu::PassEncoder {
   void drawIndirect(gpu::Pipeline*, const void*, std::uint32_t, std::uint32_t, std::uint64_t) override { ++indirect; }
   void drawIndexed(gpu::Pipeline*, const void*, std::uint32_t, const gpu::IndexSource&, U, U) override { ++indirect; }
   void bump(const gpu::BumpPool&) override {}
+  void buildBottom(std::span<const gpu::BottomBuild>) override {}
+  void buildTop(const gpu::TopBuild&) override {}
+  void compactedSizes(std::span<const gpu::StructurePlace>, std::uint32_t, std::uint64_t) override {}
+  void compact(const gpu::StructurePlace&, const gpu::StructurePlace&) override {}
   void* native() override { return nullptr; }
   void end() override { ++ends; }
   U indirect = 0, ends = 0;
@@ -340,6 +344,7 @@ class CaptureList final : public gpu::List {
   gpu::PassEncoder* native(std::uint32_t, gpu::NativeSafety) override { return nullptr; }
   bool copy(std::uint32_t, std::uint64_t, std::uint64_t, std::uint64_t, std::uint32_t, std::uint32_t) override { return false; }
   bool fill(std::uint32_t, std::uint64_t, std::uint64_t, std::uint32_t) override { return false; }
+  gpu::PassEncoder* build(std::uint32_t) override { return nullptr; }
   bool handOff(std::uint32_t) override { return false; }
   bool timestamp(std::uint32_t) override { return false; }
   bool end() override { return true; }
