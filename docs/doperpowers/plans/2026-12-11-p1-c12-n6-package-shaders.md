@@ -16,9 +16,9 @@ Two things decide whether that is true for an author. **The rules they must know
 - [x] (2026-12-23) This plan read by `C12`'s writer: accepted with four additions, which are in the text; it writes the changes to the composite.
 - [x] (2026-12-23) Read once for buildability: twelve findings, all taken. They moved the frame points to a record, closed five gaps in the key and widened the scan.
 - [x] (2026-12-23) The interface landed in the 48th (#846).
-- [ ] M1 rest: schema 45, on `c12/n6-schema`: the tables, their validation, the frame's description and its hashes are written; it goes in with M2's first half, which makes `Baked.shaders`.
+- [x] (2026-12-23) M1 rest: schema 45, on `c12/n6-schema`: the tables, their validation, the frame's description and its hashes. It goes into the 49th with M2.
 - [x] (2026-12-23) M2, the engine's side, on the same branch: the compiler's process, the scan, the run and the build stage.
-- [x] (2026-12-23) M2, the author's side: the Python names (below). Its example is `python/palladion/shader/tests/look`, which moves to `examples/` and into `docs/authoring.md` with M3, since nothing draws an effect before that.
+- [x] (2026-12-23) M2, the author's side: the Python names (below). Reviewed in two halves; all eighteen findings but one taken (the report when a check runs out of steps is left out: an author can do nothing with it). Its example is `python/palladion/shader/tests/look`, which moves to `examples/` and into `docs/authoring.md` with M3, since nothing draws an effect before that.
 - [ ] M3 to M6.
 
 ## Measured so far
@@ -137,8 +137,8 @@ The number and the form are agreed with palladion-architecture-design, whose the
 *How it is built*, `cpp/shaderc` (its CMakeLists names the parts) and `cpp/daemon/jobs/src/shader_stage.h`:
 - **The process forks itself for each request.** It loads the compiler and the engine's modules once; the child begins with all of that, so a request costs half of what a fresh session does. What a shader does to the compiler ends the child: a limit on its processor time, not on the clock, tells an endless loop from a busy machine. Metal's text is made in a second fork beside the SPIR-V.
 - **The CPU run interprets the SPIR-V that ships** (`spirv.h`, `Runner`), in place of Slang's CPU target. That target needs a C++ compiler on every Linux machine that builds, and a 107 MB library on a Mac; it compiles other code than the GPU runs; and it can only say that a result is no number. The interpreter knows the line, what made the number, a read past an array, a value never set, and steps without end, and needs no sandbox. The code is compiled with its lines, which changes nothing else of it, and they are taken out of what ships; so what was scanned and run is what is drawn.
-- **A result the standard leaves open is a fault**, since two devices may answer it differently: a NaN compared or clamped, a negative number made a `uint`, a whole number divided by 0. It is refused where the scene's values or a field's range reach it.
-- **The stage compiles beside the others**, writes the rows after the bakes, and tries each shader on the calls the finished scene makes at up to eight frames (`scene::shader_calls`). Answers are kept by the hash of all that went in, so an edit of the Python script compiles nothing.
+- **A result the standard leaves open is a fault**, since two devices may answer it differently (ask `isnan` first): a NaN compared or clamped, a negative number made a `uint`, a whole number divided by 0. It is refused where the scene's values or a field's range reach it.
+- **The stage compiles beside the others**, writes the rows after the bakes, and tries each shader on the calls the finished scene makes at up to eight frames (`scene::shader_calls`). Each moment is tried with its own textures, whose steps count with the shader's; a shader that takes all the steps a check has is tried at fewer places and on less of its ranges. Answers are kept by the hash of all that went in, so an edit of the Python script compiles nothing.
 - **One kernel for each shader**: a frame effect and a filter write binary16 (the frame's product), a data texel its own format, so the rounding follows from the node. The scene's frame height is a constant in the kernel's text: the pushed block has no room for it, and the frame's view is in the key with it.
 - **The generated block is flat**: plain words, then the handles; past 80 bytes the address of both stands in their place, and the code that is read is the pushed one (rule 3).
 
