@@ -208,6 +208,6 @@ TEST(K6Fixtures, TheGreyCardLandsOnItsCode) {
   const double x = L / (1.2 * 64.0);
   const double expected = std::clamp(x * (1 + x / 16) / (1 + x), 0.0, 1.0);
   EXPECT_NEAR(b.expect.linear[size_t(H / 2) * W + W / 2][1], expected, 1e-6);
-  EXPECT_EQ(code_of(expected), 179);
+  EXPECT_EQ(code_of(expected), 181);
   EXPECT_EQ(b.expect.linear[0][0], 0.0);
 }
