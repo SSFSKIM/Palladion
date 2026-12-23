@@ -1,5 +1,6 @@
 #include "palladion/render/exprnodes/kind.h"
 
+#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 #include <vector>
@@ -47,7 +48,7 @@ void register_kind(Registry& r) {
               param("leaf_steps", ParamType::U32),  param("leaves", ParamType::Hash)};
   k.output = fixed(ProductType{Domain::Data, Structure::Records, Coverage::None, {}});
   k.ids = false;
-  k.reuse = Reuse::Shared;
+  k.reuse = std::getenv("UNSEEN_LOCAL_EXPR") ? Reuse::Frame : Reuse::Shared;
   k.stochastic = false;
   k.frame_cache = false;
   std::string error;
