@@ -414,7 +414,7 @@ def main() -> int:
         under = [shot("question", packages["seams"], 0, lengths["seams"]), shot("area", packages["area"], 0, lengths["area"])]
         refused("two lines under a dissolve", ['shot "area"', 'shot "question"', "until= and picture_from=", "a shorter dissolve"],
                 under, passages=[dissolve(0, 60)])
-        refused("a dissolve as long as its shot", ['"dense" shows 450 frames', "its passages take 450"], [quiet, dense], passages=[dissolve(0, 450)])
+        refused("a dissolve as long as its shot", ['"dense" shows 450 frames', "its passages take 450"], [dense, quiet], passages=[dissolve(0, 450)])
         refused("two passages at one place", ["passage 2", "the same place"], [quiet, dense], passages=[dissolve(0, 9), fade(0, 9, 9)])
         if "PALLADION_FRAME_PATH" not in os.environ:
             refused("a passage and the present renderer", ['the dissolve from "quiet" to "dense" cannot be made', 'draws shot "quiet"', "PALLADION_FRAME_PATH"],
