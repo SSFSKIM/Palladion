@@ -1,0 +1,96 @@
+# C4 — From rendered layers to an output frame
+
+> **Parent:** [Phase 1](../specs/2026-12-05-phase1-studio-visual-core.md), child `C4`, read at f00641524 with root [`I4`](../specs/2026-12-05-palladion-design.md) and the [below-package design](../specs/2026-12-11-below-package-design.md), 4.7, 4.9, 4.11, 4.12, `N3` to `N5`. Dispatched 2026-12-23 to `C4-frame-output`. Code read at 3da684447, the forty-eighth landing's tree.
+
+## What this is for
+
+**Aim** (the owner, 2026-12-23): a virtual camera and a finishing stage good enough for cinematic 2D and 3D. In the owner's order: one camera for everything; motion blur without ghosts; HDR as a better picture; bloom, halation, grain and grading over the whole frame, with clean edges where 2D meets glowing 3D. The Phase 1 list is the minimum. Where a rule caps the picture, the owner sees both versions with their cost and chooses.
+
+The camera has [its own page](../specs/2026-12-23-c4-one-camera-design.md), agreed with `C3`, `C5`, `render-research` and `cinematic-2d`.
+
+## What is there
+
+| Acceptance | State | What shows it, or what is missing |
+|---|---|---|
+| Overlays mix in sRGB-encoded values, light is averaged linearly, the tone map runs once per class of steps | **holds** | `shaders/regions/compose_step.slang`; the loop's composite equals today's renderer word for word (`composite_gpu_test`, job group `n4-motion`), and today's renderer passes the closed-form fixtures (`reference`) |
+| Views within one code of OpenColorIO | **holds, on today's renderer** | `frame_gpu_test`, `EachOpenColorIOViewIsWithinOneCode…`, both backends. The test goes when `N7` removes that renderer |
+| An sRGB colour is the same bytes on sRGB output, under every look | **holds** | the output kinds equal the CPU reference exactly on both GPUs (`output_gpu_test`); looks: `package_test`. `PlanarInWorld`: only through today's renderer |
+| Rec.709, Display P3, PQ | **missing** | both renderers refuse them by name (`FRAME_OUTPUT_TRANSFORM_UNAVAILABLE`) |
+| Looks on PQ | **missing** | – |
+| Default video transform and its tags from the standards | **holds, reason not written down** | the file says what its samples are: BT.709 primaries and matrix, sRGB transfer (H.273 code 13), limited range, chroma at the centre. `encode-check` reads them back. See "The default stays" |
+| Mastering data | **missing** | belongs to PQ alone |
+| `TM(mean L)`, the swapped pair in both readings, the label on a moving emitter, the edge along an outline, the overlay over 90% of a pixel | **hold on today's renderer** | `reference` and `frame-xbackend`. **Missing on the frame loop**, which draws every finished video on Linux: no runner feeds it a fixture |
+| The 3D pass's buffers as a typed product | **holds** | `y10.v1`, `N3` and `N4` |
+| Fused output equals unfused | **holds** | `FusedOutputsGpu`, `RasterOutputsGpu`, for the sRGB outputs there are |
+| A second camera in a layer | **missing** | a composition has one camera (the first `Camera` node) and one view |
+| 2D motion blur that costs what the motion does | **missing** | every distinct step of a moving overlay is a whole overlay node, always eight of them, and fast shapes show as eight ghosts. Tiles that no moving draw touches are kept, so part of the cost does follow the motion |
+| Speed of `W-math` with and without blur | reported with each milestone | – |
+
+## Rules this plan keeps
+
+- An sRGB output's bytes do not move. Every kernel an sRGB video uses today keeps its bytes and its time; a slowdown past noise on an L4 is a defect of the milestone.
+- 2D without 3D pays nothing for a feature it does not use.
+- A combination that is not built is refused by name before the first frame, never drawn as something else.
+
+## Colour on other outputs
+
+**One working space for every output** *(a change to `I4`, proposed; the rest of this section rests on it).* `I4` has sources converted into the output's primaries first and mixes translucent overlays there. Then a half-transparent shape has another colour in the P3 file than in the sRGB one: over pairs of ordinary colours the median difference is ΔE2000 2.3 for P3 and 3.4 for BT.2020, and the largest 18 and 21 (Manim's palette: median 0.7 and 1.1, largest 8 and 9). Instead the picture stays in linear light over sRGB's primaries, graphics white at 1, and not clamped: a colour outside sRGB has a component below 0, a highlight one above 1. The output's one step at the end converts primaries, applies the transfer curve and makes the samples. So a mix looks the same in every file, no pass before the output changes, and coverage kept for one output serves another. Lost: nothing today, since every authored colour is sRGB. A P3 image or colour, when an author can write one, enters as components outside 0 to 1.
+
+**The outputs** (`settings.output_transform`, already in the preset's key; no schema change):
+
+| Name | Samples | Tags (primaries, transfer, matrix) | Chroma sits |
+|---|---|---|---|
+| `sRGB` | as today | 1, 13, 1 | centre, as today |
+| `Rec.709` | gamma 2.4 (BT.1886, how a reference display reads such a file) | 1, 1, 1 | centre, tagged |
+| `Display P3` | sRGB curve over P3-D65 | 12, 13, 1 | centre, tagged |
+| `PQ` | graphics white at 203 nits, peak 1,000 | 9, 16, 9, with ST 2086 and light-level data | top left, which H.265 asks of BT.2100 |
+
+- All but sRGB are **10-bit video only**: `engine.out.surface10`. An 8-bit video, a still or a sheet of another output is refused by name, and a sheet of such a film is drawn in sRGB.
+- One kernel for all three. It reads a 3×3 matrix and a table of straight segments, the form the 10-bit sRGB curve has now, so an output is data and not a pipeline. sRGB keeps its own path in the kernel.
+- *Advisory:* the table goes where the one-pass outputs already keep the views' tables. Chroma at the top left reads 15 pixels where the centre reads 8; whether PQ is then fused or stored is decided by its time on an L4.
+- The BT.709 file's curve is a choice: with the camera curve of BT.709 in place of BT.1886 the same samples would be shown lighter on a reference display. `Rec.709` is for whoever is told to deliver that; the default is not it.
+
+**The default stays** sRGB samples tagged as such. The tag is a standard code point and states exactly what the samples are, so whoever follows it shows the authored colour. YouTube's upload page says that it converts this transfer to BT.709's (read 2026-12-23).
+
+**Looks on PQ.** The picture up to about mid-brightness is the sRGB film's, and what the ordinary screen squeezes under white opens up to 1,000 nits. `vivid`: its own formula with the higher peak. `film` and `soft`: the same chain with a longer curve. `ACES 2.1`, which no look names, is refused on PQ. The curves are taste: the owner chooses on pictures, and until then PQ of a frame with 3D light is refused by name.
+
+An overlay that adds light saturates at white today, which on PQ would darken a highlight under a glow; there it stops at the brighter of white and what lies below.
+
+## The finish
+
+Whole-frame effects of the engine's own, at stage 6 (display-linear, white at 1, not clamped): bloom, halation, a grade whose values may change over a scene, grain last. Up to white a flat colour passes the screen's step unchanged; above it light rolls off towards white and pales, on an ordinary screen at once and on a PQ one up to 1,000 nits.
+
+**Clean edges where 2D meets glowing 3D** *(the rule `I4` leaves open; proposed)*. Bloom is split in two: `(1 − k)` of the sharp light and `k` of the spread light. The sharp part keeps `I4`'s rule sample by sample, so an edge along a bright outline has no fringe. The spread part is smooth across a pixel, so adding it once a pixel errs by no more than `k` times its own slope there. The shot shows it: a drawn ray over the sun in the well.
+
+## 2D motion blur
+
+For layers it is rule 7 of the camera's page: a layer is added up over as many instants as it moves pixels, so the cost follows the speed and fast things leave no ghosts. A kept layer makes each instant one read. For flat drawings, which change by themselves, two forms are measured before one is chosen: as many steps as the fastest shape moves pixels, tile by tile; and one pass in which each of a pixel's 64 sample points has its own instant.
+
+## Milestones
+
+| | What | Judged by |
+|---|---|---|
+| `M0` | **The shot.** Shot 3 of the owner's set with `cinematic-2d` (Syene at noon, through palms and people to a well), drawn by a prototype outside the engine: all four parts, the Phase 1 list alone, and each part left out; mixing as light and as displayed values, per use; with and without the shutter; in HDR too | the owner |
+| `M1` | **The fixtures on the frame loop.** Every closed-form fixture through the loop's own source, engine and outputs, one pass and unfused, on both GPUs; each view against OpenColorIO there. New: `PlanarInWorld` colour, a 12-layer stack | within 1 code of the CPU's expectation and across GPUs, the exact pixels exact. In the gate |
+| `M2` | **The camera, first part:** standing layers with a distance, travel, focus, aperture, the shutter layer by layer | against a reference that adds up samples over lens and shutter; a scene without distances: same bytes, same time; the time of a layered frame on an L4 beside its picture |
+| `M3` | **The finish** | each effect against its definition on the CPU, on both GPUs; a frame that asks for none pays nothing; the edge rule on the closed-form fixtures with a glow added |
+| `M4` | **`Rec.709`, `Display P3`, `PQ`** to the finished file on NVENC and VideoToolbox | samples equal to a CPU reference on both GPUs, stored and fused; in the decoded file ΔE2000 under 1 for flat colours, on 4,096 random ones and every palette colour; tags and mastering data read back by a parser that is not ours |
+| `M5` | **The looks on PQ** | the GPU within one 10-bit code of the curve's CPU definition; the owner's choice |
+| `M6` | **The camera, second part:** leaning layers, 3D in the same space, views | a leaning layer against the reference; no line at a layer's plane; a view at the scene's own camera equals the frame without it; two unseen scenes, a zoomed inset and a split screen |
+| `M7` | **Blur of flat drawings** | against 256 steps; time against speed in pixels a frame |
+| later | the look hook, `static float3 eval(Params, float3 light, float peak)`, with `C12`'s `N6` | after `M5`'s picture is chosen |
+
+For `M0`'s judgement to count as evidence of the built engine, one more shot, not seen before `M2`, `M3` and `M6` are frozen, is drawn by the engine itself.
+
+`M0` and `M1` run now. `M2` waits for the owner's word on the shot; `M4` does not, and goes beside it.
+
+## Not built, and why
+
+- **8-bit video, stills or sheets in another output.** PQ in 8 bits shows bands, and a P3 still has no user yet.
+- **MaxCLL and MaxFALL measured over the film.** They are written as unknown (0), which CTA-861.3 allows. Measuring them needs a reduction per frame and a value that crosses stored chunks.
+- **HLG, Dolby Vision, HDR10+.** Nobody asked.
+- **Playback checks** on phones, sites or players: ruled out by the owner, 2026-12-22.
+
+## Progress
+
+- 2026-12-23: the list above, from the code and the gate's jobs. The aim raised by the owner; the camera's page agreed after three drafts; `M0`'s prototype draws stand-ins (layers, a leaning floor, a traced well, shutter, lens, finish); `M1` under way on `c4/fixtures-on-loop`. Nothing is built in the engine.
