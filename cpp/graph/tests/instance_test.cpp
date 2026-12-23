@@ -12,6 +12,7 @@
 #include <exception>
 #include <iostream>
 #include <functional>
+#include <future>
 #include <map>
 #include <mutex>
 #include <set>
@@ -3519,79 +3520,6 @@ TEST(Records, ARecordsPortWithARasterCoverageOrResamplingIsNotRegistered) {
 
 // ---- The layer's threading model (M3, part 1) -------------------------------------------------------------------
 
-/// A device that forwards every call and counts the ones that create a driver object or device memory: what a steady
-/// frame's path must never call (the threading model: Recording creates and frees nothing).
-class CountingDevice : public gpu::Device {
- public:
-  explicit CountingDevice(gpu::Device& d) : d_(&d) {}
-  std::atomic<std::uint64_t> created = 0;
-  std::uint64_t pad = 0;  // added to need's textures per texture slot: a backend that pads (the trace device does not)
-  gpu::DeviceClass deviceClass() const override { return d_->deviceClass(); }
-  const gpu::DeviceFacts& facts() const override { return d_->facts(); }
-  const gpu::DeviceOptions& options() const override { return d_->options(); }
-  gpu::Budget& residentBudget() override { return d_->residentBudget(); }
-  gpu::Budget& derivedBudget() override { return d_->derivedBudget(); }
-  gpu::Budget& frameBudget() override { return d_->frameBudget(); }
-  gpu::Budget& surfaceBudget() override { return d_->surfaceBudget(); }
-  gpu::Admission admit(gpu::Budget& b, const gpu::Reservation& r) override { return d_->admit(b, r); }
-  std::uint64_t frameCharge(const gpu::Reservation& r) const override { return d_->frameCharge(r); }
-  std::uint64_t growCharge(std::uint64_t n) const override { return d_->growCharge(n); }
-  std::uint64_t stagingCharge(std::uint64_t n) const override { return d_->stagingCharge(n); }
-  gpu::Reservation need(const gpu::PassGraph& g) override {
-    gpu::Reservation r = d_->need(g);
-    for (const gpu::SlotDecl& s : g.slots)
-      if (s.own == gpu::Ownership::FrameLocal && !s.carried && s.kind == gpu::SlotKind::Texture) r.textures += pad;
-    return r;
-  }
-  std::shared_ptr<gpu::Recording> record(const std::shared_ptr<gpu::Frame>& f, const gpu::PassGraph& g,
-                                         const gpu::Bindings& b, const gpu::GraphLabels& l) override {
-    return d_->record(f, g, b, l);
-  }
-  gpu::Serial submit(std::span<const gpu::SegmentRef> s) override { return d_->submit(s); }
-  void onComplete(gpu::Serial s, std::function<void(const gpu::Completion&)> fn) override { d_->onComplete(s, std::move(fn)); }
-  gpu::Serial mark() override { return d_->mark(); }
-  gpu::Completion wait(gpu::Serial s) override { return d_->wait(s); }
-  gpu::Serial finished() const override { return d_->finished(); }
-  using gpu::Device::allocate;
-  std::shared_ptr<gpu::ResidentRange> allocate(gpu::Budget& b, std::uint64_t n, std::string l,
-                                               gpu::Lineage retryOf, gpu::ResidentUsage usage) override {
-    ++created;
-    return d_->allocate(b, n, std::move(l), retryOf, usage);
-  }
-  std::shared_ptr<gpu::ResidentRange> allocateTexture(gpu::Budget& b, const gpu::TextureDesc& t, std::string l,
-                                                      gpu::Lineage retryOf = {}) override {
-    ++created;
-    return d_->allocateTexture(b, t, std::move(l), retryOf);
-  }
-  std::unique_ptr<gpu::Staged> stage(const std::shared_ptr<gpu::ResidentRange>& r, gpu::Lineage retryOf = {}) override {
-    return d_->stage(r, retryOf);
-  }
-  gpu::Serial flushUploads() override { return d_->flushUploads(); }
-  std::shared_ptr<gpu::Product> product(gpu::Budget& b, std::vector<gpu::ComponentDesc> c, std::string l,
-                                        gpu::Lineage retryOf = {}) override {
-    ++created;
-    return d_->product(b, std::move(c), std::move(l), retryOf);
-  }
-  gpu::StructureSizes structureSizes(const gpu::StructureDesc& d) const override { return d_->structureSizes(d); }
-  std::shared_ptr<gpu::Pipeline> computePipeline(const gpu::ComputePipelineDesc& d) override {
-    ++created;
-    return d_->computePipeline(d);
-  }
-  std::shared_ptr<gpu::Pipeline> renderPipeline(const gpu::RenderPipelineDesc& d) override {
-    ++created;
-    return d_->renderPipeline(d);
-  }
-  gpu::Reclaimed reclaim() override { return d_->reclaim(); }
-  gpu::Outstanding outstanding() const override { return d_->outstanding(); }
-  std::uint64_t errorCount() const override { return d_->errorCount(); }
-  gpu::IncidentRead errors(std::uint64_t sinceId) const override { return d_->errors(sinceId); }
-  std::uint64_t tableAddress() const override { return d_->tableAddress(); }
-  gpu::ValidationState validationState() const override { return d_->validationState(); }
-
- private:
-  gpu::Device* d_;
-};
-
 /// Admits, prepares, records and submits every unit of an instance on the trace device, recording through `rec_dev`,
 /// and leaves its submissions pending; "" or what failed. The caller completes them and releases `frames`.
 std::string submit_all(gpu::trace::TraceDevice& td, gpu::Device& rec_dev, const Instance& inst, const InstanceContext& ctx,
@@ -3760,6 +3688,227 @@ TEST(Threading, TheFirstRefusalInOrderIsTheOneNamedWhateverEndsFirst) {
   RefusingDevice throwing(w.td->device(), order[1].second, order[3].second);
   throwing.throws = true;
   EXPECT_THROW(Pipelines::warm(*w.snapshot(), throwing, nullptr, &e, 4), std::runtime_error);
+}
+
+// Pipelines made beside the frames (Pipelines::begin): what a frame waits for is counted, not timed.
+
+/// The labels of the pipelines that recording the instance uses, by a set in which every one is made.
+std::set<std::string> used_labels(const Instance& inst) {
+  std::set<std::string> out;
+  for (const Work& w : inst.works)
+    for (const gpu::Pipeline* p : w.pipelines) out.insert(p->label());
+  return out;
+}
+
+/// The registry with one more implementation, which has a pipeline that no graph here uses, under its own label.
+std::shared_ptr<const RegistrySnapshot> with_unused(const RegistrySnapshot& base) {
+  Registry r(base);
+  Implementation i = *r.implementation("t.tint", "t.tint");
+  i.id = i.group = "t.tint.unused";
+  std::get<gpu::ComputePipelineDesc>(i.exec.pipelines.front()).label = "t.unused";
+  EXPECT_TRUE(r.add_implementation(std::move(i)));
+  return r.freeze();
+}
+
+TEST(Beside, AFrameWaitsForThePipelinesItUsesAndForNoOther) {
+  World w;
+  const ResolvedPreset pr = w.preset();
+  const Graph g = three_segments(*w.snapshot());
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  const Instantiated whole = instantiate(ctx);
+  ASSERT_TRUE(whole.instance) << whole.error;
+  EXPECT_TRUE(unmade(*whole.instance, w.td->device()).empty()) << "every one is made";
+
+  HoldingDevice device(w.td->device());
+  std::string e;
+  const auto set = Pipelines::begin(*w.snapshot(), device, nullptr, &e, 2);
+  ASSERT_TRUE(set) << e;
+  EXPECT_FALSE(set->complete());
+  ctx.pipelines = set, ctx.device = &device;
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  const std::vector<gpu::Pipeline*> wanted = unmade(*in.instance, device);
+  std::set<std::string> labels;
+  for (const gpu::Pipeline* x : wanted) labels.insert(x->label());
+  EXPECT_EQ(labels.size(), wanted.size()) << "one is named twice";
+  EXPECT_EQ(labels, used_labels(*whole.instance));
+  EXPECT_LT(wanted.size(), set->size()) << "the registry holds no more than the frame uses";
+
+  // The device makes these and no other: the frame is recorded and submitted while the rest are held.
+  device.let(labels);
+  EXPECT_EQ(set->await(wanted), "");
+  EXPECT_EQ(device.made(), labels);
+  std::vector<std::shared_ptr<gpu::Frame>> frames;
+  std::vector<std::shared_ptr<gpu::Recording>> recordings;
+  EXPECT_EQ(submit_all(*w.td, device, *in.instance, ctx, frames, recordings), "");
+  w.td->completeAll();
+  for (auto& f : frames) f->release();
+  EXPECT_FALSE(set->complete());
+
+  // And the rest are made without being asked for. Then nothing tells the set from one that was warmed.
+  std::promise<std::string> over;
+  set->settled([&](const std::string& refused) { over.set_value(refused); });
+  device.let_all();
+  EXPECT_EQ(over.get_future().get(), "");
+  EXPECT_TRUE(set->complete());
+  EXPECT_EQ(device.created, set->size());
+  EXPECT_EQ(set->created(), set->size());
+  for (const auto& i : w.snapshot()->implementations()) {
+    const auto *made = set->of(*i), *warmed = w.pipelines()->of(*i);
+    ASSERT_EQ(!made, !warmed) << i->id;
+    for (std::size_t k = 0; made && k < made->size(); ++k) {
+      EXPECT_FALSE(Pipelines::stands_in((*made)[k])) << i->id;
+      EXPECT_EQ((*made)[k]->label(), (*warmed)[k]->label());
+    }
+  }
+  const Instantiated later = instantiate(ctx);
+  ASSERT_TRUE(later.instance) << later.error;
+  EXPECT_TRUE(unmade(*later.instance, device).empty());
+}
+
+TEST(Beside, APassThatNobodyAskedForWaitsForItsOwnAsItRecords) {
+  World w;
+  const ResolvedPreset pr = w.preset();
+  const Graph g = chain(*w.snapshot(), {{"t.blur", amount(1)}, {"t.tint", tint(0.5f)}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  HoldingDevice device(w.td->device());
+  std::string e;
+  const auto set = Pipelines::begin(*w.snapshot(), device, nullptr, &e, 1);
+  ASSERT_TRUE(set) << e;
+  InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  ctx.pipelines = set, ctx.device = &device;
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  std::set<std::string> labels;
+  for (const gpu::Pipeline* x : unmade(*in.instance, device)) labels.insert(x->label());
+  std::vector<std::shared_ptr<gpu::Frame>> frames;
+  std::vector<std::shared_ptr<gpu::Recording>> recordings;
+  auto recorded = std::async(std::launch::async, [&] { return submit_all(*w.td, device, *in.instance, ctx, frames, recordings); });
+  EXPECT_EQ(recorded.wait_for(std::chrono::milliseconds(20)), std::future_status::timeout);
+  device.let(labels);
+  EXPECT_EQ(recorded.get(), "");
+  EXPECT_EQ(device.made(), labels);
+  w.td->completeAll();
+  for (auto& f : frames) f->release();
+  device.let_all();
+}
+
+TEST(Beside, SetsThatShareABaseMakeEachPipelineOnce) {
+  World w;
+  const auto A = w.snapshot();
+  Registry more(*A);
+  fused(more, "t.fuse.offset_tint", {{"t.offset", "t.offset", 0}, {"t.tint", "t.tint", 0}});
+  const auto B = more.freeze();
+  HoldingDevice device(w.td->device());
+  std::string e;
+  const auto first = Pipelines::begin(*A, device, nullptr, &e, 2);
+  ASSERT_TRUE(first) << e;
+  const auto second = Pipelines::begin(*B, device, first.get(), &e, 2);  // while the first has none
+  ASSERT_TRUE(second) << e;
+  EXPECT_EQ(second->created(), 1u) << "only the fused form's";
+  EXPECT_EQ(second->size(), first->size() + 1);
+  // Asked for of the second, made by the first's threads or their own, and there in both.
+  std::vector<gpu::Pipeline*> all;
+  for (const auto& i : A->implementations())
+    if (const auto* of = second->of(*i)) all.insert(all.end(), of->begin(), of->end());
+  device.let_all();
+  EXPECT_EQ(second->await(all), "");
+  std::promise<void> over[2];
+  first->settled([&](const std::string&) { over[0].set_value(); });
+  second->settled([&](const std::string&) { over[1].set_value(); });
+  for (auto& o : over) o.get_future().get();
+  EXPECT_TRUE(first->complete() && second->complete());
+  EXPECT_EQ(device.created, second->size());
+  for (const auto& i : A->implementations())
+    if (const auto* of = first->of(*i)) EXPECT_EQ(*second->of(*i), *of) << i->id;
+  // A warmed set shares what is made of a begun one, and waits for nothing.
+  const auto warmed = Pipelines::warm(*B, device, second.get(), &e);
+  ASSERT_TRUE(warmed) << e;
+  EXPECT_EQ(warmed->created(), 0u);
+}
+
+TEST(Beside, ARefusedPipelineIsToldToWhoUsesItAndMadeAgainByTheNextSet) {
+  World w;
+  const auto registry = with_unused(*w.snapshot());
+  const ResolvedPreset pr = w.preset();
+  const Graph g = chain(*w.snapshot(), {{"t.blur", amount(1)}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  const Instantiated whole = instantiate(ctx);
+  ASSERT_TRUE(whole.instance) << whole.error;
+  const std::string used = *used_labels(*whole.instance).begin();
+  const auto settled = [](const Pipelines& set) {
+    std::promise<std::string> over;
+    set.settled([&](const std::string& refused) { over.set_value(refused); });
+    return over.get_future().get();
+  };
+  // Records and submits the frame: "" or what failed.
+  const auto drawn = [&](const std::shared_ptr<const Pipelines>& set, gpu::Device& device) {
+    ctx.pipelines = set, ctx.device = &device;
+    const Instantiated in = instantiate(ctx);
+    if (!in.instance) return in.error;
+    std::vector<std::shared_ptr<gpu::Frame>> frames;
+    std::vector<std::shared_ptr<gpu::Recording>> recordings;
+    const std::string said = submit_all(*w.td, device, *in.instance, ctx, frames, recordings);
+    if (!said.empty()) recordings.back()->drop();
+    w.td->completeAll();
+    for (auto& f : frames) f->release();
+    return said;
+  };
+  for (const bool throws : {false, true})
+    for (const std::string& label : {std::string("t.unused"), used}) {
+      SCOPED_TRACE(label + (throws ? " throws" : " is refused"));
+      HoldingDevice device(w.td->device());
+      device.throws = throws;
+      device.refuse(label);
+      device.let_all();
+      std::string e;
+      const auto bad = Pipelines::begin(*registry, device, nullptr, &e, 2);
+      ASSERT_TRUE(bad) << e;
+      const std::string said = drawn(bad, device);
+      EXPECT_EQ(said.empty(), label != used) << said;
+      if (label == used) EXPECT_NE(said.find("was refused by the device"), std::string::npos) << said;
+      const std::string all = settled(*bad);
+      EXPECT_NE(all.find("was refused by the device"), std::string::npos) << all;
+      EXPECT_EQ(all.find("the driver gave up") != std::string::npos, throws) << all;
+      EXPECT_EQ(all.find("'t.tint.unused'") != std::string::npos, label != used) << all;
+      EXPECT_FALSE(bad->complete());
+
+      device.refuse("");
+      const std::uint64_t before = device.created;
+      const auto good = Pipelines::begin(*registry, device, bad.get(), &e, 2);
+      ASSERT_TRUE(good) << e;
+      EXPECT_EQ(settled(*good), "");
+      EXPECT_TRUE(good->complete());
+      EXPECT_EQ(good->created(), 1u) << "only what was refused is made again";
+      EXPECT_EQ(device.created, before + 1);
+      EXPECT_EQ(drawn(good, device), "");
+    }
+}
+
+TEST(Beside, TheLastSetWaitsForWhatIsUnderWayAndDropsTheRest) {
+  World w;
+  HoldingDevice device(w.td->device());
+  std::string e;
+  auto set = Pipelines::begin(*w.snapshot(), device, nullptr, &e, 2);
+  ASSERT_TRUE(set) << e;
+  ASSERT_GT(set->size(), 4u);
+  device.await_held(2);
+  bool told = false;
+  set->settled([&](const std::string&) { told = true; });
+  auto gone = std::async(std::launch::async, [&] { set.reset(); });
+  EXPECT_EQ(gone.wait_for(std::chrono::milliseconds(20)), std::future_status::timeout);
+  device.let_all();
+  gone.get();
+  EXPECT_EQ(device.created, 2u);
+  EXPECT_FALSE(told);
 }
 
 TEST(Threading, AnImplementationNotInTheInstancesSetIsRefusedByName) {

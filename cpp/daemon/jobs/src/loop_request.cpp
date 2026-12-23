@@ -172,52 +172,45 @@ void tell_errors(const gpu::Device& device, std::uint64_t before) {
     if (told++ < 20) std::fprintf(stderr, "palladiond: backend error: %s: %s\n", i.codeName.c_str(), i.text.c_str());
 }
 
-// A preset's pipelines: started, or started again where that failed. The driver's reason is in the log, since the request
-// that meets the failure may count its errors from after it.
-Drawing::Pipelines pipelines_for(LoopGpu& g, Drawing& by, const std::shared_ptr<const graph::ResolvedPreset>& preset) {
+// Has the log say so once a set is made, or that it can't be. The driver's reasons are there too, since the request that
+// meets a failure may count its errors from after it: they are those after `before`.
+void when_made(const LoopGpu& g, const graph::Pipelines& set, std::uint64_t before, std::function<void(double seconds)> well,
+               std::function<void()> badly = {}) {
+  set.settled([&g, before, well = std::move(well), badly = std::move(badly),
+               start = std::chrono::steady_clock::now()](const std::string& refused) {
+    tell_errors(*g.device, before);
+    if (refused.empty()) return well(seconds_since(start));
+    std::fprintf(stderr, "palladiond: %s\n", refused.c_str());
+    if (badly) badly();
+  });
+}
+
+// A preset's pipelines, on their way since the first request for them, and begun again where one of them failed.
+std::shared_ptr<const graph::Pipelines> pipelines_for(LoopGpu& g, Drawing& by, const graph::ResolvedPreset& preset) {
   const std::lock_guard l(g.m);
   std::string groups;
-  for (const auto& i : preset->table.implementations) groups += i->node + "=" + i->group + ";";
-  // Where they are there; null while they are made, or where that failed.
-  const auto made_by = [](const Drawing::Pipelines& p) -> std::shared_ptr<const graph::Pipelines> {
-    if (p.wait_for(0s) == std::future_status::ready) try {
-        return p.get();
-      } catch (const std::exception&) {
-      }
-    return nullptr;
-  };
-  if (const auto it = by.pipelines.find(groups);
-      it != by.pipelines.end() && (it->second.wait_for(0s) != std::future_status::ready || made_by(it->second)))
-    return it->second;
-  // Another preset's, for what both use. One that is under way is waited for: most of a preset's pipelines are the others' too.
+  for (const auto& i : preset.table.implementations) groups += i->node + "=" + i->group + ";";
+  const auto failed = [](const Drawing::Pipelines& p) { return p.failed->load(); };
+  if (const auto it = by.pipelines.find(groups); it != by.pipelines.end() && !failed(it->second)) return it->second.set;
+  // Beside another preset's: most of one's are the others' too, made by now or not.
   std::shared_ptr<const graph::Pipelines> base;
-  Drawing::Pipelines under_way;
-  for (const auto& [_, other] : by.pipelines) {
-    if (other.wait_for(0s) != std::future_status::ready) under_way = other;
-    else if (!base) base = made_by(other);
-  }
-  if (base) under_way = {};
-  return by.pipelines[groups] = std::async(std::launch::async, [&g, plain = by.plain, preset, base, under_way]() mutable {
-    const auto start = std::chrono::steady_clock::now();
-    if (under_way.valid()) try {
-        base = under_way.get();
-      } catch (const std::exception&) {  // which is its own request's to meet
-      }
-    const std::uint64_t before = g.device->errorCount();
-    try {
-      auto made = source::warm_pipelines(*plain, *preset, *g.device, base.get());
-      std::fprintf(stderr, "palladiond: the frame loop's %zu pipelines were ready in %.2f s, %zu of them made: %s, formulas by %s\n",
-                   made->size(), seconds_since(start), made->created(), std::string(preset->group("engine.overlay2d")).c_str(),
-                   schema::EnumNameExprEvaluator(preset->table.settings->expr_evaluator));
-      tell_errors(*g.device, before);
-      if (!g.kept_in.empty() && !g.device->savePipelines())
-        std::fprintf(stderr, "palladiond: the pipelines could not be kept in %s\n", g.kept_in.c_str());
-      return made;
-    } catch (...) {
-      tell_errors(*g.device, before);
-      throw;
-    }
-  });
+  for (const auto& [_, other] : by.pipelines)
+    if (!base || !failed(other)) base = other.set;
+  const auto bad = std::make_shared<std::atomic<bool>>(false);
+  const std::uint64_t before = g.device->errorCount();
+  auto set = source::begin_pipelines(*by.plain, preset, *g.device, base.get());
+  when_made(
+      g, *set, before,
+      [&g, size = set->size(), made = set->created(), overlay = std::string(preset.group("engine.overlay2d")),
+       formulas = schema::EnumNameExprEvaluator(preset.table.settings->expr_evaluator)](double seconds) {
+        std::fprintf(stderr, "palladiond: the frame loop's %zu pipelines were ready in %.2f s, %zu of them made: %s, formulas by %s\n",
+                     size, seconds, made, overlay.c_str(), formulas);
+        if (!g.kept_in.empty() && !g.device->savePipelines())
+          std::fprintf(stderr, "palladiond: the pipelines could not be kept in %s\n", g.kept_in.c_str());
+      },
+      [bad] { *bad = true; });
+  by.pipelines[groups] = {set, bad};
+  return set;
 }
 
 [[noreturn]] void end_daemon(const JobRequest& q, const std::string& why) {
@@ -402,21 +395,21 @@ void open_ahead(const std::filesystem::path& cache_root, std::string_view build_
   }).detach();
 }
 
-void LoopRequest::warm() { pipelines_for(g, drawing, preset); }
+void LoopRequest::warm() { pipelines_for(g, drawing, *preset); }
 
 LoopRequest::Making LoopRequest::make(std::shared_ptr<const render::exprnodes::Package> formulas) {
-  const Drawing::Pipelines pipelines = pipelines_for(g, drawing, preset);
   Making out;
-  out.pipelines = pipelines.get();  // throws what the compile threw
+  out.pipelines = pipelines_for(g, drawing, *preset);
   lap("pipelines");
   out.registry = drawing.plain, out.preset = preset;
   if (preset->table.settings->expr_evaluator == schema::ExprEvaluator::Kernel && !formulas->surfaces().empty()) {
-    const auto start = std::chrono::steady_clock::now();
     out.registry = source::add_kernels(*drawing.registry, std::move(formulas));
     out.preset = preset_on(*out.registry);  // the same key: a preset names the kernels' group, whichever scene's
-    out.pipelines = source::warm_pipelines(*out.registry, *out.preset, *g.device, out.pipelines.get());
-    std::fprintf(stderr, "palladiond: the formulas' %zu pipelines were ready in %.3f s\n", out.pipelines->created(),
-                 seconds_since(start));
+    const std::uint64_t before = g.device->errorCount();
+    out.pipelines = source::begin_pipelines(*out.registry, *out.preset, *g.device, out.pipelines.get());
+    when_made(g, *out.pipelines, before, [made = out.pipelines->created()](double seconds) {
+      std::fprintf(stderr, "palladiond: the formulas' %zu pipelines were ready in %.3f s\n", made, seconds);
+    });
     lap("formulas");
   }
   return out;

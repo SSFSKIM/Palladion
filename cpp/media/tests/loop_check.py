@@ -529,26 +529,27 @@ def main() -> int:
             return run("frame", packages["both"], "--preset", "preview", "--size", small, "--frame", "0", "--png", scratch / f"{name}.png",
                        env={**its, "PALLADION_2D": ""})
 
+        # A picture waits for its own pipelines, so the last of a set may come after it.
+        def until(log: Path, sets: int) -> tuple[int, int]:
+            for _ in range(3000):
+                if opened(log)[1] >= sets:
+                    break
+                time.sleep(0.02)
+            return opened(log)
+
         its, p, log = daemon("ahead")
         fine = run("lint", packages["both"], env=its).returncode == 0
-        for _ in range(3000):
-            if opened(log)[1]:
-                break
-            time.sleep(0.02)
-        ahead = opened(log)
+        ahead = until(log, 1)
         fine &= first_picture("ahead", its).returncode == 0 and opened(log) == (1, 1)
         run("daemon", "stop", env=its)
         its, p2, log = daemon("drawing")
-        meanwhile = first_picture("drawing", its).returncode == 0 and opened(log) == (1, 1)
+        meanwhile = first_picture("drawing", its).returncode == 0 and until(log, 1) == (1, 1)
         # A master's preset, asked for while a preview's pipelines are made, makes only what that one hasn't.
         shutil.rmtree(scratch / "cold", ignore_errors=True)
         run("daemon", "stop", env=its)
         its, p5, log = daemon("master", PALLADION_CACHE_DIR=str(scratch / "cold"), PALLADION_2D="")
         meanwhile &= run("frame", packages["both"], "--preset", "master-1080p", "--frame", "0", "--png", scratch / "m.png", env=its).returncode == 0
-        for _ in range(3000):
-            if opened(log)[1] == 2:
-                break
-            time.sleep(0.02)
+        until(log, 2)
         made = [int(n) for n in re.findall(r"pipelines were ready in [\d.]+ s, (\d+) of them made", log.read_text())]
         meanwhile &= len(made) == 2 and (sys.platform == "darwin" or made[1] < made[0] // 2)
         run("daemon", "stop", env=its)
@@ -574,15 +575,19 @@ def main() -> int:
         MASTERS = r"pipelines were ready in ([\d.]+) s, \d+ of them made: tier0"  # not those a new daemon opens with
 
         def ready(log: Path) -> float:
-            return float(re.search(MASTERS, log.read_text())[1])
+            for _ in range(3000):
+                if found := re.search(MASTERS, log.read_text()):
+                    return float(found[1])
+                time.sleep(0.02)
+            raise SystemExit(f"{log}: the pipelines were never ready:\n{log.read_text()[-3000:]}")
 
         kept = list((scratch / "cache/pipelines").glob("*"))  # the first daemon's, which drew with this preset too
         was = kept[0].stat() if kept else None
         its, p, log = daemon("told")
         made = run(*master, "--size", a.size, env=its).returncode == 0
+        found = ready(log)
         stopped = [run("daemon", "stop", env=its)]
         bad = [ends(p)]
-        found = ready(log)
         # A Mac's system keeps a program's by itself, and the CPU's driver keeps none.
         keeps = sys.platform != "darwin" and "llvmpipe" not in log.read_text()
         same = bool(kept) and (kept[0].stat().st_ino, kept[0].stat().st_mtime_ns) == (was.st_ino, was.st_mtime_ns)

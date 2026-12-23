@@ -99,15 +99,29 @@ std::shared_ptr<const graph::ResolvedPreset> make_preset(std::string_view name, 
   return std::make_shared<const graph::ResolvedPreset>(std::move(*resolved));
 }
 
-std::shared_ptr<const graph::Pipelines> warm_pipelines(const graph::RegistrySnapshot& registry,
-                                                       const graph::ResolvedPreset& preset, gpu::Device& device,
-                                                       const graph::Pipelines* base, std::uint32_t threads) {
+namespace {
+std::shared_ptr<const graph::Pipelines> pipelines_by(decltype(graph::Pipelines::warm)& make, const graph::RegistrySnapshot& registry,
+                                                     const graph::ResolvedPreset& preset, gpu::Device& device,
+                                                     const graph::Pipelines* base, std::uint32_t threads) {
   // All of them from cold on an M2 Pro: 12.2 s on one thread, 5.1 on four, 3.9 on eight.
   if (!threads) threads = std::clamp(std::thread::hardware_concurrency(), 1u, 8u);
   std::string why;
-  auto pipelines = graph::Pipelines::warm(registry, device, base, &why, threads, &preset);
+  auto pipelines = make(registry, device, base, &why, threads, &preset);
   if (!pipelines) throw std::runtime_error(why);
   return pipelines;
+}
+}  // namespace
+
+std::shared_ptr<const graph::Pipelines> warm_pipelines(const graph::RegistrySnapshot& registry,
+                                                       const graph::ResolvedPreset& preset, gpu::Device& device,
+                                                       const graph::Pipelines* base, std::uint32_t threads) {
+  return pipelines_by(graph::Pipelines::warm, registry, preset, device, base, threads);
+}
+
+std::shared_ptr<const graph::Pipelines> begin_pipelines(const graph::RegistrySnapshot& registry,
+                                                        const graph::ResolvedPreset& preset, gpu::Device& device,
+                                                        const graph::Pipelines* base, std::uint32_t threads) {
+  return pipelines_by(graph::Pipelines::begin, registry, preset, device, base, threads);
 }
 
 ir::Hash render_epoch(const ir::Hash& build, const graph::RegistrySnapshot& registry, gpu::Device& device) {

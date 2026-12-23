@@ -1528,6 +1528,7 @@ void Engine::schedulerLoop() {
     }
     readCharge(e);
     learnTiming(e);
+    if (e.fault) fault(e.job);
     std::vector<Effect> out;
     bool editDone = false, guard = false, held = false;
     {
@@ -2576,14 +2577,26 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
   // worker-local references: a later shared_ptr drop cannot wake a ticket
   // when the store still owns the generation.
   gpu::RoomTicket ticket;
+  Unmade unmade;
   try {
-    ticket = buildInstance(e, retry, d);
+    ticket = buildInstance(e, retry, d, unmade);
   } catch (...) {
     if (!dead(e.att)) fault(e.job);
     d.units.clear();
     d.text = placeOf(e.job, e.stream, e.pos) + ": " + thrown("a node");
+    unmade = {};
   }
   if (ticket) registerPlacement(e.req, ticket, true);
+  if (!unmade.pipelines.empty()) {
+    // The answer waits for them, and no thread of the pool does. The attempt's lease keeps the set until then.
+    ++inbox_->callbacks;
+    unmade.of->first(unmade.pipelines, [in = inbox_, d, job = e.job, at = placeOf(e.job, e.stream, e.pos)](const std::string& refused) mutable {
+      if (!refused.empty()) d.units.clear(), d.job = job, d.fault = true, d.text = at + ": " + refused;
+      in->post(std::move(d));
+      --in->callbacks;
+    });
+    return;
+  }
   post(d);
   if (productProbe_) productProbe_->posted(d);
 }
@@ -2612,7 +2625,7 @@ const graph::Form* surfaceRoot(const Described& d, const graph::RegistrySnapshot
 }
 }  // namespace
 
-gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
+gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unmade& unmade) {
   if (dead(e.att)) {
     return {};
   }
@@ -2822,6 +2835,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
   // The cold route's interim (L6): what the retry asked for is learned into the loop's table.
   for (const auto& [id, demand] : made.instance->demands) learnCapacity(id, demand);
   auto inst = std::make_shared<const graph::Instance>(std::move(*made.instance));
+  if (inst->pipelines && !inst->pipelines->complete()) unmade = {inst->pipelines, graph::unmade(*inst, dev_)};
   if (options_.onInstance) options_.onInstance(e.job, e.pos, retry, *inst);
   for (std::uint32_t u = 0; u < inst->units.size(); ++u) {
     const graph::Unit& unit = inst->units[u];

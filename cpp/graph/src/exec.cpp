@@ -2,14 +2,8 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <cstdint>
-#include <exception>
-#include <system_error>
-#include <thread>
-#include <type_traits>
 
-#include "palladion/graph/preset.h"
 #include "palladion/graph/registry.h"
 
 namespace palladion::graph {
@@ -88,118 +82,6 @@ gpu::PassEncoder* RecordContext::open() const {
     }
     default: return nullptr;
   }
-}
-
-std::shared_ptr<const Pipelines> Pipelines::warm(const RegistrySnapshot& registry, gpu::Device& device, const Pipelines* base,
-                                                 std::string* error, std::uint32_t threads, const ResolvedPreset* preset) {
-  const auto fail = [&](std::string m) -> std::shared_ptr<const Pipelines> {
-    if (error) *error = std::move(m);
-    return nullptr;
-  };
-  if (base && base->device_ != &device) return fail("the base set was warmed on another device");
-  const gpu::DeviceClass cls = device.deviceClass();
-  if (preset && gpu_class(preset->table.device_class) != cls)
-    return fail("preset '" + preset->table.name + "' was resolved for another device class than " + gpu::className(cls));
-  auto out = std::make_shared<Pipelines>();
-  out->device_ = &device;
-  struct Item {
-    std::pair<std::string, std::string> name;
-    const Executable* exec;
-    Entry entry;
-  };
-  struct Creation {
-    std::size_t item, pipeline;
-    std::exception_ptr threw;
-  };
-  std::vector<Item> items;
-  std::vector<Creation> todo;
-  // What `base` made is shared only for the same registered item: an implementation or fused form is immutable once
-  // registered and shared by pointer between every snapshot made from the builder that registered it, so the item is
-  // the executable's identity (its modules, entries, render state and pipeline order included). A set holds its items,
-  // so an item's address is never another's while a set that names it lives.
-  const auto add = [&](std::shared_ptr<const void> item, const Executable& e, std::string kind, std::string id) {
-    Item i{{std::move(kind), std::move(id)}, &e, {std::move(item), {}, {}}};
-    if (base)
-      if (auto it = base->entries_.find(i.name); it != base->entries_.end() && it->second.item == i.entry.item) {
-        i.entry.made = it->second.made;
-        items.push_back(std::move(i));
-        return;
-      }
-    i.entry.made.resize(e.pipelines.size());
-    for (std::size_t k = 0; k < e.pipelines.size(); ++k) todo.push_back({items.size(), k, nullptr});
-    items.push_back(std::move(i));
-  };
-  const auto chosen = [&](std::string_view kind, std::string_view group) { return !preset || preset->group(kind) == group; };
-  for (const auto& ip : registry.implementations()) {
-    const Implementation& i = *ip;
-    if (!i.runs_on(cls) || !chosen(i.kind, i.group_id())) continue;
-    if (!std::all_of(i.needs.begin(), i.needs.end(), [&](const Need& n) { return n.holds(device.facts()); })) continue;
-    add(ip, i.exec, i.kind, i.id);
-  }
-  for (const auto& [fid, f] : registry.fused_)
-    if (f->runs_on(cls) && std::ranges::all_of(f->chain, [&](const ChainLink& l) { return chosen(l.kind, l.group); }))
-      add(f, f->exec, "", f->id);
-
-  // Threads take the next one in order, so when one is refused every earlier one has been taken, and is finished.
-  std::atomic<std::size_t> next{0};
-  std::atomic<bool> stop{false};
-  const auto create = [&]() noexcept {
-    while (!stop) {
-      const std::size_t at = next.fetch_add(1);
-      if (at >= todo.size()) return;
-      Creation& c = todo[at];
-      std::shared_ptr<gpu::Pipeline>& made = items[c.item].entry.made[c.pipeline];
-      try {
-        made = std::visit(
-            [&](const auto& d) -> std::shared_ptr<gpu::Pipeline> {
-              if constexpr (std::is_same_v<std::decay_t<decltype(d)>, gpu::ComputePipelineDesc>) return device.computePipeline(d);
-              else return device.renderPipeline(d);
-            },
-            items[c.item].exec->pipelines[c.pipeline]);
-      } catch (...) {
-        c.threw = std::current_exception();
-      }
-      if (!made) stop = true;
-    }
-  };
-  {
-    std::vector<std::jthread> beside;
-    try {
-      while (beside.size() + 1 < std::min<std::size_t>(threads, todo.size())) beside.emplace_back(create);
-    } catch (const std::system_error&) {  // no more threads to be had: those there are make them all
-    }
-    create();
-  }
-  for (std::size_t at = 0; at < std::min(next.load(), todo.size()); ++at) {
-    const Item& i = items[todo[at].item];
-    if (i.entry.made[todo[at].pipeline]) continue;
-    if (todo[at].threw) std::rethrow_exception(todo[at].threw);
-    const auto& [kind, id] = i.name;
-    return fail((kind.empty() ? "fused form '" + id + "'" : "implementation '" + id + "' of kind '" + kind + "'") +
-                ": its pipeline " + std::to_string(todo[at].pipeline) + " was refused by the device");
-  }
-  out->created_ = todo.size();
-  for (Item& i : items) {
-    for (const auto& p : i.entry.made) i.entry.raw.push_back(p.get());
-    out->held_ += i.entry.made.size();
-    out->entries_.emplace(std::move(i.name), std::move(i.entry));
-  }
-  return out;
-}
-
-const std::vector<gpu::Pipeline*>* Pipelines::of(std::string_view kind, std::string_view id) const {
-  auto it = entries_.find(std::pair(std::string(kind), std::string(id)));
-  return it == entries_.end() ? nullptr : &it->second.raw;
-}
-
-const std::vector<gpu::Pipeline*>* Pipelines::of(const Implementation& i) const {
-  auto it = entries_.find(std::pair(i.kind, i.id));
-  return it == entries_.end() || it->second.item.get() != &i ? nullptr : &it->second.raw;
-}
-
-const std::vector<gpu::Pipeline*>* Pipelines::of(const FusedForm& f) const {
-  auto it = entries_.find(std::pair(std::string(), f.id));
-  return it == entries_.end() || it->second.item.get() != &f ? nullptr : &it->second.raw;
 }
 
 std::uint32_t parts_of(std::uint64_t bytes, std::uint32_t record_bytes, std::uint64_t limit) {

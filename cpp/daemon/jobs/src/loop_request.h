@@ -14,7 +14,6 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
-#include <future>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -38,9 +37,12 @@ namespace palladion::daemon::jobs::detail {
 struct Drawing {
   std::shared_ptr<const graph::RegistrySnapshot> registry;  // every scene's part, which names the frames' epoch
   std::shared_ptr<const graph::RegistrySnapshot> plain;     // with no formula's kernels: a scene's that has none
-  // The plain one's by the groups a preset chose, being made since the first request for one that will draw. The process's
-  // end waits for no thread of it (palladiond.cpp).
-  using Pipelines = std::shared_future<std::shared_ptr<const graph::Pipelines>>;
+  // The plain one's by the groups a preset chose, being made since the first request for one that will draw, beside the
+  // frames (graph::Pipelines::begin). The process's end waits for no thread of it (palladiond.cpp).
+  struct Pipelines {
+    std::shared_ptr<const graph::Pipelines> set;
+    std::shared_ptr<const std::atomic<bool>> failed;  // one was refused: the next request begins them again
+  };
   std::map<std::string, Pipelines> pipelines;
 };
 
