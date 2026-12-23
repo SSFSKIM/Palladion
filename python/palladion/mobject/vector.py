@@ -51,6 +51,9 @@ class VectorFamily:
         return self if is_expr(a) else self.rotate_sheen_direction(float(a), axis)
 
     def rotate_sheen_direction(self, angle, axis=C.OUT, family: bool = True):
+        from .placement import _direction
+
+        axis = _direction(axis)
         for m in (self.get_family() if family else [self]):
             m.sheen_direction = mm.rotate_vector(m.sheen_direction, angle, axis)
         return self

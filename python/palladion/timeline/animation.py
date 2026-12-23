@@ -935,6 +935,39 @@ def held(item) -> list:
     return out
 
 
+def played_again(item, seen: set | None = None):
+    """`item`, with a copy in the place of whatever in it has a place on the timeline already: an animation played a second
+    time plays again. One held to a moment of the scene can't."""
+    seen = set() if seen is None else seen
+    if "_play_site" in item.__dict__ or id(item) in seen:
+        if getattr(item, "placed_twice", None) is not None:  # a generated video, which says so itself
+            return item
+        new = item.copy()
+        inside = {id(it) for it in _walk(new)}
+        for it in _walk(new):
+            vars(it)["_made_seq"] = next(SEQ)
+            for name, point in (("at", it._at), ("until", it._until)):
+                if point is not None and id(getattr(point, "item", None) or getattr(point, "narration", None)) not in inside:
+                    what, (_, line) = type(it).__name__, it.site[:2]
+                    raise ValueError(f"the {what} of line {line} has been played, and `.{name}(...)` holds it to one moment of "
+                                     f"the scene. To play it again, hold a copy to another: `again = first.copy().{name}(...)`")
+        return new
+    seen.add(id(item))
+    for name in _SCORE_LISTS:
+        values = item.__dict__.get(name)
+        for k, it in enumerate(values if isinstance(values, list) else ()):
+            if isinstance(it, Item) and (new := played_again(it, seen)) is not it:
+                list.__setitem__(values, k, new)
+    return item
+
+
+def _walk(item: Item) -> list:
+    out = [item]
+    for it in out:
+        out += [c for c in held(it) if isinstance(c, Item)]
+    return out
+
+
 def _take_tree(item: Item) -> None:
     stack = [item]
     while stack:

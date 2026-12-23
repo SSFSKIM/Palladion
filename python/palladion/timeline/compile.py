@@ -2582,6 +2582,8 @@ class Compiler(PresenceMixin):
         if not self.__dict__.get("_declaration_begun"):
             raise RuntimeError("internal: on_lists is asked before the frame clock's declaration pass (ask it from "
                                "a handle's _declare_steps(compiler) on)")
+        if id(handle) in (belongs := self.__dict__.get("_belongs") or {}):  # a value is there while what it belongs to is
+            handle = belongs[id(handle)][1]
         run = self.__dict__.get("_on_lists_run")
         if run is None:
             from . import listpresence as LP
@@ -3600,7 +3602,7 @@ class Compiler(PresenceMixin):
     def _updaters(self, name: str) -> None:
         """Hands the updater emitter every handle the scene and its timeline reach, in
         Manim's update order (`reachable`: the scene's handles in `scene.mobjects` order,
-        each before its members), once per compile per phase, through the handle class's
+        each after the values that belong to it and before its members), once per compile per phase, through the handle class's
         hook `name` (`Mobject._plan_updaters`, before the leaves' clips are written, where
         `stepped` and `live` are declared; `Mobject._emit_updaters`, after them, where
         `writers` is known). The SDK's hooks do nothing; the emitter fills them, so the
@@ -3610,7 +3612,12 @@ class Compiler(PresenceMixin):
 
         handles = self.__dict__.get("_reached")
         if handles is None:
-            handles = self.__dict__["_reached"] = reachable(list(self.s._handles) + self.s._timeline_handles())
+            handles = reachable(list(self.s._handles) + self.s._timeline_handles())
+            known = {id(h) for h in handles}
+            belongs = {id(t): (t, h) for h in reversed(handles) for t in h.trackers if id(t) not in known}
+            if belongs:
+                handles = list({id(m): m for h in handles for m in (*(t for t in h.trackers if id(t) in belongs), h)}.values())
+            self.__dict__.update(_reached=handles, _belongs=belongs)
         getattr(Mobject, name)(self, list(handles))
 
     def _settle_forms(self) -> None:

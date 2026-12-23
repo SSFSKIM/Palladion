@@ -158,6 +158,22 @@ def _interleave(anchors1, handles1, handles2, anchors2) -> np.ndarray:
     return points
 
 
+def _level(P, L, T, about) -> tuple:
+    """An edit of points that follow values, without the depths that are only rounding (a flip by numbers leaves some):
+    each would be a depth that follows a value."""
+    small = lambda v: not is_expr(v) and abs(v) <= 1e-12  # noqa: E731
+    L, about = L.copy(), list(about)
+    for i, j in ((0, 2), (1, 2), (2, 0), (2, 1)):
+        if small(L[i, j]):
+            L[i, j] = 0.0
+    if small(T[2]) and small(about[2]):
+        T, about[2] = [*T[:2], 0.0], 0.0
+    if is_live(L[2, 2]):
+        P = P.copy()
+        P[[small(z) for z in P[:, 2]], 2] = 0.0
+    return P, L, T, about
+
+
 def _mixes_z(L) -> bool:
     """Whether a linear map's x or y takes anything from z."""
     return any(isinstance(fold(L[i, 2]), Expr) or fold(L[i, 2]) != 0 for i in (0, 1))
@@ -192,7 +208,7 @@ class VMobject(VectorFamily, Mobject):
                  expression_points: bool | None = None):
         """Paint not given is the current theme's (Manim's defaults in the default theme:
         white, no fill, strokes of width 4 at full opacity, mitred at a limit of 10 with
-        butt caps, as Cairo leaves them). As in Manim (`init_colors` after
+        butt caps, as Cairo leaves them); a shape given a `fill_color` is filled. As in Manim (`init_colors` after
         `generate_points`), the path's paint as it stands after `generate_points` (which
         may have changed it) reaches the members it made. `expression_points=True`
         (default: the class's attribute) is how a shape made of values says, before its
@@ -206,7 +222,7 @@ class VMobject(VectorFamily, Mobject):
         self._pts = np.zeros((0, 3), dtype=object if exprs else float)
         self._alias: frozenset = frozenset()  # pairs of values known as one (module docstring)
         self._alias_closed: frozenset = frozenset()  # the same, under the smoother's closure predicate
-        fill_opacity = theme.fill_opacity if fill_opacity is None else fill_opacity
+        fill_opacity = theme.filled(fill_color) if fill_opacity is None else fill_opacity
         stroke_opacity = theme.stroke_opacity if stroke_opacity is None else stroke_opacity
         stroke_width = theme.stroke_width if stroke_width is None else stroke_width
         self.set_color(theme.color if color is None else color, family=False)
@@ -760,9 +776,9 @@ class VMobject(VectorFamily, Mobject):
         if objects and L is not None:
             # An expression path: its points by object arithmetic, the about-point and the
             # translation through the translation (whose constant part folds into the points).
-            L = unrounded(L)
-            self._map_points(map_rows(self._pts, L), mixes_z=_mixes_z(L))
-            self._move_translation(moved_place(L, [0.0 if c is None else c for c in self._T], about))
+            P, L, T, about = _level(self._pts, L, [0.0 if c is None else c for c in self._T], about)
+            self._map_points(map_rows(P, L), mixes_z=_mixes_z(L))
+            self._move_translation(affine_vector(L, T, about))
             return
         if about.dtype != object and self._T == _NONE3:
             points = self._points - about

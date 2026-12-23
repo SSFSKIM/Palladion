@@ -184,10 +184,15 @@ def unrounded(L) -> np.ndarray:
 
 
 def moved_place(L, place, about) -> list:
-    """`L (place - about) + about` of a node's place: what `place` and `about` share of one value cancels."""
+    """`L (place - about) + about` of a node's place: what `place` and `about` share of one value cancels, and rounding
+    leaves no term that follows one."""
     if is_live(*place, *about):
         L = unrounded(L)
-    d = [0.0 if _is(d := less(v, c), 0.0) else d for v, c in zip(place, about, strict=True)]
+    live, d = is_live(*L.reshape(-1)), []
+    for v, c in zip(place, about, strict=True):
+        (ev, nv), (ec, nc) = split_constant(v), split_constant(c)
+        away = add(v, -c) if ev is not ec or ev is None else nv - nc
+        d.append(0.0 if (live or ev is not None) and _is(away, 0.0) else away)
     return [add(_sum(mul(L[i, j], d[j]) for j in range(3)), about[i]) for i in range(3)]
 
 

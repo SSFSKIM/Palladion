@@ -392,7 +392,7 @@ class Arc(TipableVMobject):
             return np.array(ORIGIN)
 
     def move_arc_center_to(self, point):
-        self.shift(point - self.get_arc_center())
+        self.shift(as_point(point) - self.get_arc_center())
         return self
 
     def stop_angle(self) -> float:
@@ -409,6 +409,7 @@ class ArcBetweenPoints(Arc):
         structural={"radius": "which side the arc bows to (the radius's sign) and whether it can join the points"},
     )
     def __init__(self, start, end, angle: float = TAU / 4, radius: float | None = None, **kwargs) -> None:
+        start, end = as_point(start, "start"), as_point(end, "end")
         if radius is not None:
             if varies(start) or varies(end):
                 refuse_varying(
@@ -431,7 +432,7 @@ class ArcBetweenPoints(Arc):
         if isinstance(angle, Expr):
             # Scene points: the translation the arc's centre installed is cleared first.
             self._T = (None, None, None)
-            self._set_points(_arc_between(as_point(start), as_point(end), angle, self.num_components - 1))
+            self._set_points(_arc_between(start, end, angle, self.num_components - 1))
         else:
             if angle == 0:
                 self.set_points_as_corners(np.array([LEFT, RIGHT]))
@@ -543,8 +544,8 @@ class Circle(Arc):
 
     @staticmethod
     def from_three_points(p1, p2, p3, **kwargs) -> Circle:
-        center = line_intersection(perpendicular_bisector([np.asarray(p1), np.asarray(p2)]),
-                                   perpendicular_bisector([np.asarray(p2), np.asarray(p3)]))
+        p1, p2, p3 = map(as_point, (p1, p2, p3))
+        center = line_intersection(perpendicular_bisector([p1, p2]), perpendicular_bisector([p2, p3]))
         radius = float(np.linalg.norm(p1 - center))
         return Circle(radius=radius, **kwargs).shift(center)
 

@@ -288,7 +288,7 @@ class ParametricFunction(Mobject):
         """VMobject's keywords and defaults (the current theme's paint)."""
         theme = current_theme()
         self.set_color(theme.color if color is None else color, family=False)
-        self.set_fill(fill_color, theme.fill_opacity if fill_opacity is None else fill_opacity, family=False)
+        self.set_fill(fill_color, theme.filled(fill_color) if fill_opacity is None else fill_opacity, family=False)
         self.set_stroke(stroke_color, theme.stroke_width if stroke_width is None else stroke_width,
                         theme.stroke_opacity if stroke_opacity is None else stroke_opacity, family=False)
         if z_index:

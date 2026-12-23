@@ -220,6 +220,23 @@ def copy_placed(handle, memo: dict | None = None, *, family=None):
     return new
 
 
+def own_values(handle, memo: dict, own: bool) -> None:
+    """Before `handle` is copied: the values that belong to it or to a part of it are copied with it, or (`own` False) are
+    the copy's as they are the original's."""
+    family = _handles(handle)
+    values = [t for h in family for t in h.trackers]
+    if not values:
+        return
+    if not own:
+        for t in values:
+            memo.setdefault(id(t), t)
+            memo.setdefault(id(t.node), t.node)
+        return
+    from palladion.animation.updaters import refuse_held
+
+    refuse_held(handle, family, values)
+
+
 def _alias(real, new, memo: dict):
     memo[id(real)] = new
     if real.node is not None and new.node is not None:
@@ -256,7 +273,7 @@ def copy_at_poses(handle, family, poses: dict, memo: dict, line: int):
 
     for real in family:
         shadow = poses.get(id(real))
-        if shadow is None:
+        if shadow is None or memo.get(id(real)) is real:  # shared with the copy (`own_values`)
             continue
         if id(shadow) not in memo:
             copy_placed(shadow, memo)
@@ -328,8 +345,8 @@ def rebind_reads(memo: dict) -> None:
         return None
 
     seen, roots, fields = set(), [], []
-    for obj in memo.values():
-        if not isinstance(obj, (Mobject, Node)) or id(obj) in seen:
+    for k, obj in memo.items():
+        if not isinstance(obj, (Mobject, Node)) or id(obj) in seen or k == id(obj):
             continue
         seen.add(id(obj))
         for name, value in vars(obj).items():

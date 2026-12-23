@@ -72,6 +72,8 @@ class Mobject(Placement, StyleMixin):
     _BOUNDARY_ANCHORS = False  # Manim's Mobject: get_points_defining_boundary is every point
     _VECTOR = False  # a VMobject in Manim's sense: a VGroup may hold it
     _VECTOR_MEMBERS = False  # a VGroup: its submobjects are VMobjects
+    _VALUE = False  # a number the scene reads (`ValueTracker`): it belongs to what it is added to, and is no part of it
+    trackers: tuple = ()  # the values added to this object, in order: a copy of it has its own, which its parts follow
     # The attributes a read of its place may settle on it (a typeset's centring and ink),
     # which an undone edit that read elsewhere in its layout puts back (`membership._Undo`).
     _READ_SETTLED: tuple[str, ...] = ()
@@ -302,6 +304,10 @@ class Mobject(Placement, StyleMixin):
 
     def _assert_valid_submobjects(self, mobjects) -> None:
         for i, m in enumerate(mobjects):
+            if getattr(m, "_VALUE", False):
+                raise TypeError(f"a value is no part of an object: `group.add(tracker)` makes it belong to one (it is then in "
+                                f"`group.trackers`, and a copy of the group has its own), where {m!r} stands among the members "
+                                f"(at index {i})")
             if not isinstance(m, Mobject) or (self._VECTOR_MEMBERS and not m._VECTOR):
                 if isinstance(m, Node):
                     raise TypeError(f"{type(self).__name__} takes handles, not core nodes: wrap it as Mobject(node)")
@@ -312,10 +318,24 @@ class Mobject(Placement, StyleMixin):
             if m is self:
                 raise ValueError(f"Cannot add {type(self).__name__} as a submobject of itself (at index {i}).")
 
+    def _own_values(self, mobjects) -> tuple:
+        """`mobjects` without the values among them (`ValueTracker`), which belong to this object from now on."""
+        values = [m for m in mobjects if getattr(m, "_VALUE", False)]
+        if not values:
+            return tuple(mobjects)
+        if _IN_CALL and (call := CALL.get()) is not None:
+            call.refuse_members(self, self._submobjects, [*self._submobjects, *values])
+        self.trackers = tuple(dict.fromkeys((*self.trackers, *values)))
+        return tuple(m for m in mobjects if not getattr(m, "_VALUE", False))
+
     def add(self, *mobjects) -> Mobject:
-        self._assert_valid_submobjects(mobjects)
-        self._member_op(("add", tuple(mobjects)),
-                        mm.list_update(self._submobjects, mm.remove_list_redundancies(list(mobjects))))
+        """Makes `mobjects` parts of this one, after those it has. A `ValueTracker` among them belongs to it from then on
+        without being a part (`trackers`): `girl.copy()` has a value of its own, and what followed the first's in `girl`
+        follows it."""
+        if not (parts := self._own_values(mobjects)) and mobjects:
+            return self
+        self._assert_valid_submobjects(parts)
+        self._member_op(("add", parts), mm.list_update(self._submobjects, mm.remove_list_redundancies(list(parts))))
         return self
 
     def insert(self, index: int, mobject) -> None:
@@ -325,12 +345,15 @@ class Mobject(Placement, StyleMixin):
         self._member_op(("insert", index, mobject), members)
 
     def add_to_back(self, *mobjects) -> Mobject:
+        mobjects = self._own_values(mobjects)
         self._assert_valid_submobjects(mobjects)
         self._member_op(("add_to_back", tuple(mobjects)),
                         list(dict.fromkeys(mobjects)) + _without(self._submobjects, mobjects))
         return self
 
     def remove(self, *mobjects) -> Mobject:
+        if any(m is t for m in mobjects for t in self.trackers):
+            self.trackers = tuple(t for t in self.trackers if all(t is not m for m in mobjects))
         self._member_op(("remove", tuple(mobjects)), _without(self._submobjects, mobjects))
         return self
 
@@ -355,7 +378,9 @@ class Mobject(Placement, StyleMixin):
     def get_grid(self, n_rows: int, n_cols: int, height=None, **kwargs):
         """OpenGL Mobject's: a group of `n_rows * n_cols` copies, arranged in a grid
         (`arrange_in_grid`'s keywords), scaled to `height` when given."""
-        grid = self.get_group_class()(*(self.copy() for _ in range(n_rows * n_cols)))
+        from .plain_reads import deepcopy_at_line
+
+        grid = self.get_group_class()(*(deepcopy_at_line(self, {}, own=True) for _ in range(n_rows * n_cols)))
         grid.arrange_in_grid(n_rows, n_cols, **kwargs)
         if height is not None:
             grid.set_height(height)
@@ -598,8 +623,8 @@ class Mobject(Placement, StyleMixin):
         """Handles outside its family that a copy of it copies with it through its
         attributes (a glyph's typeset, V6). A copy places them where they are drawn, as it
         places the family, so the copy sits where the original is: a subclass whose
-        attributes reach such a handle names it here."""
-        return []
+        attributes reach such a handle names it here. The values that belong to it are among them."""
+        return list(self.trackers)
 
     def _copied(self) -> None:
         """Called on a copy once its attributes are copied (not on an unpickled handle,
@@ -610,7 +635,8 @@ class Mobject(Placement, StyleMixin):
         """A new handle, and a new node with the same values, for this one and each of its
         family; identities are new (a copy is unkeyed) and the family's sharing is kept.
         It sits where the original is drawn: a copy that leaves an owner carries the
-        owners' mapping in its own state."""
+        owners' mapping in its own state. The values that belong to one of them (`trackers`) are copied
+        too; a value of anything else, or of nothing, is followed by both."""
         from .plain_reads import deepcopy_at_line
 
         return deepcopy_at_line(self, {})
