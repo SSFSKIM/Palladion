@@ -30,7 +30,7 @@ Brought brought_by(const std::shared_ptr<const scene::OpenedScene>& scene) {
   if (!scene) throw std::invalid_argument("scene workers require an opened scene");
   std::vector<exprnodes::SurfaceKey> keys;
   for (auto& f : scene->formulas()) keys.push_back({f.kernel, std::move(f.outputs)});
-  return {exprnodes::Package::open(resources_of(scene), std::move(keys)), package::Package::open(scene->container(), scene)};
+  return {exprnodes::Package::open(resources_of(scene), std::move(keys)), package::Package::open(scene->container())};
 }
 
 Brought join(std::span<const Brought> all) {

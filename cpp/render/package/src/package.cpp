@@ -21,9 +21,18 @@ const char* kernel_of(S::ShaderPoint p, bool half) {
 }
 bool half(S::TexelFormat f) { return f <= S::TexelFormat::Half4; }
 
+std::shared_ptr<const S::BakedShader> copied(const S::BakedShader& row) {
+  S::BakedShaderT all;
+  row.UnPackTo(&all);
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(S::BakedShader::Pack(b, &all));
+  const auto bytes = std::make_shared<const flatbuffers::DetachedBuffer>(b.Release());
+  return {bytes, flatbuffers::GetRoot<S::BakedShader>(bytes->data())};
+}
+
 }  // namespace
 
-std::shared_ptr<const Package> Package::open(const ir::Container& container, std::shared_ptr<const void> owner) {
+std::shared_ptr<const Package> Package::open(const ir::Container& container) {
   const S::ScenePackage& package = *container.package();
   const S::Baked* baked = package.baked();
   if (!baked || !baked->shaders() || !baked->shaders()->size()) return nullptr;
@@ -39,6 +48,7 @@ std::shared_ptr<const Package> Package::open(const ir::Container& container, std
   for (const S::Node* n : *comp.nodes())
     if (const S::Shader* s = n->kind_as_Shader(); s && s->point() == S::ShaderPoint::DataTexel) stored[{s->source()->index(), text(s->type_name())}].insert(s->format());
   for (const S::BakedShader* row : *baked->shaders()) {
+    const auto own = copied(*row);
     const auto texels = stored.find({row->source()->index(), text(row->type_name())});
     for (const bool of_half : {true, false}) {
       Shader x;
@@ -53,8 +63,7 @@ std::shared_ptr<const Package> Package::open(const ir::Container& container, std
       }
       x.name = text(row->type_name());
       x.program = scene::shader_program_hash(hash_of(row->source()), x.name, hash_of(build.module_()), text(build.compiler()));
-      x.row = row;
-      x.owner = owner;
+      x.row = own;
       const std::string kernel = kernel_of(x.point, of_half);
       auto module = std::make_shared<gpu::ShaderModule>();
       std::string entry;
@@ -106,6 +115,12 @@ std::shared_ptr<const Package> Package::join(std::span<const std::shared_ptr<con
 std::int64_t Package::find(const scene::ShaderCall& c) const {
   for (std::size_t k = 0; k < shaders_.size(); ++k)
     if (const Shader& s = shaders_[k]; s.program == c.program && s.point == c.point && (c.point != S::ShaderPoint::DataTexel || s.formats.count(c.format))) return std::int64_t(k);
+  return -1;
+}
+
+std::int64_t Package::find(const Shader& shader) const {
+  for (std::size_t k = 0; k < shaders_.size(); ++k)
+    if (const Shader& s = shaders_[k]; s.program == shader.program && s.module->id == shader.module->id) return std::int64_t(k);
   return -1;
 }
 
