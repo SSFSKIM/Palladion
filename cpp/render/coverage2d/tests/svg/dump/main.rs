@@ -183,6 +183,7 @@ fn main() {
         list.notes.extend(lowered.refused.iter().chain(&lowered.altered).map(|r| format!("outside: {}", r.what)));
         let reports = import.reports.iter();
         list.notes.extend(reports.map(|r| format!("{} {}: {}", r.code, r.name, r.text.replace('\n', " "))));
+        list.notes.sort();
         list.notes.dedup();
         let mut text = format!("size {} {}\n", pixels(w), pixels(h));
         list.notes.iter().for_each(|n| writeln!(text, "note {n}").unwrap());
