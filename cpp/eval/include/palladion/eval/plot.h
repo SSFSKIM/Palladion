@@ -98,8 +98,15 @@ PlotBreaks plot_breaks(const Program& program, double t0, double t1, const Box& 
 /// `params`, where given, is filled with each vertex's parameter, parallel to the
 /// verbs (C3 V7's plot reveal, path_ops.h apply_curve_ops): monotone along the
 /// vertices in the range's own direction, across its pieces too.
+///
+/// In `CurveForm::Cubics` a stretch may be a CubicTo in place of a chord: the cubic that has the curve's
+/// own points and slopes at its two ends, which are at its parameters 0 and 1 (between them the cubic's
+/// parameter is the share of the curve's). It is certified as a chord is, by the enclosure of the fourth
+/// derivative, so a smooth curve takes a fiftieth of the enclosures and a tenth of the vertices; where
+/// the curve has no such derivative (a corner, a pole's last steps) it is chords.
+enum class CurveForm : std::uint8_t { Lines, Cubics };
 EvaluatedPath sample_curve(const Program& program, double t0, double t1, double seconds,
                            std::span<const double> reads, double tolerance, std::vector<double>* params = nullptr,
-                           std::span<const double> cuts = {});
+                           std::span<const double> cuts = {}, CurveForm form = CurveForm::Lines);
 
 }  // namespace palladion::eval

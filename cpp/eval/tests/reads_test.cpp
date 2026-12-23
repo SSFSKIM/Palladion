@@ -686,7 +686,7 @@ TEST(ReadFrame, AReadInAFrameIsTheWorldReadThroughTheFramesInverse) {
                        {p, C::World, p, {}},           {sq, C::World, row, {}},        {f, C::AnchorBox, f, {}},
                        {f, C::PointsBox, f, {}},       {inner, C::PointsBox, inner, {}}, {inner, C::AnchorBox, f, {}},
                        {f, C::PointsBox, top, {}},     {mesh, C::PointsBox, inner, {}}, {sq, C::World, top, {}},
-                       {p, C::World, top, {}}};
+                       {p, C::World, top, {}},          {curve, C::AnchorBox, f, {}},  {curve, C::PointsBox, top, {}}};
   std::vector<E> leaves;
   for (Q& q : qs)
     for (std::uint32_t c = 0; c < (q.channel == C::World ? 16u : 6u); ++c) {
@@ -730,13 +730,14 @@ TEST(ReadFrame, AReadInAFrameIsTheWorldReadThroughTheFramesInverse) {
       if (m == sq || m == p) {
         for (auto [x, y] : {std::pair{-1.0, -1.0}, {1.0, -1.0}, {1.0, 1.0}, {-1.0, 1.0}}) extend_box(want, to, x, y, 0);
       } else if (m == curve) {
-        const auto& pts = sc.nodes[m].geometry.path->points;
+        // Its box, of either channel, is the line's own: its cubics' handles lie beyond it, their ends within.
+        const auto pts = in_chords(*sc.nodes[m].geometry.path, 1 << 16).points;
         for (std::size_t k = 0; k + 1 < pts.size(); k += 2) extend_box(want, to, pts[k], pts[k + 1], 0);
       } else if (m == mesh) {  // its local box's corners: [0, 1]^2 at z = 0
         for (auto [x, y] : {std::pair{0.0, 0.0}, {1.0, 0.0}, {0.0, 1.0}, {1.0, 1.0}}) extend_box(want, to, x, y, 0);
       }
     }
-    for (std::uint32_t c = 0; c < 6; ++c) EXPECT_NEAR(sc.reads[q.reads[c]], want[c], 1e-12) << what << " component " << c;
+    for (std::uint32_t c = 0; c < 6; ++c) EXPECT_NEAR(sc.reads[q.reads[c]], want[c], 1e-9) << what << " component " << c;
   }
 }
 

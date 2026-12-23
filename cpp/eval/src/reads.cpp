@@ -956,6 +956,24 @@ std::vector<std::uint32_t> NodeReach::Chains::to(std::uint32_t target) const {
 
 namespace {
 
+/// Gives `put` the points of the cubic with the four points x, y at `p` where, carried through `w`, it turns
+/// back along x, y or z.
+template <class Put>
+void turns(const double* p, const Mat4& w, Put&& put) {
+  for (int row = 0; row < 3; ++row) {
+    double v[4];
+    for (int k = 0; k < 4; ++k) v[k] = w[row] * p[2 * k] + w[4 + row] * p[2 * k + 1];
+    // The derivative over 3: a t^2 + 2 b t + c.
+    const double a = (v[3] - v[0]) - 3 * (v[2] - v[1]), b = (v[0] - v[1]) + (v[2] - v[1]), c = v[1] - v[0];
+    const double root = std::sqrt(b * b - a * c), q = -(b + std::copysign(root, b));
+    for (const double t : {q / a, c / q}) {
+      if (!(t > 0 && t < 1)) continue;  // none, a NaN
+      const double u = 1 - t, k[4] = {u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t};
+      put(k[0] * p[0] + k[1] * p[2] + k[2] * p[4] + k[3] * p[6], k[0] * p[1] + k[1] * p[3] + k[2] * p[5] + k[3] * p[7]);
+    }
+  }
+}
+
 /// subtree_box over the scene's node `at(m)`: a whole scene's, or a step's (scene_impl.h StepScene).
 template <class NodeAt>
 std::array<double, 6> box_of(std::uint32_t node, bool anchors, const NodeAt& at,
@@ -1000,17 +1018,20 @@ std::array<double, 6> box_of(std::uint32_t node, bool anchors, const NodeAt& at,
     }
     if (const auto p = path(m)) {
       const Mat4& w = in_frame ? in_frame(m) : n.world;
-      auto put = [&](std::size_t k) {
-        if (2 * k + 1 >= p->points.size()) return;
-        const double x = p->points[2 * k], y = p->points[2 * k + 1];
+      auto put_at = [&](double x, double y) {
         add(w[0] * x + w[4] * y + w[12], w[1] * x + w[5] * y + w[13], w[2] * x + w[6] * y + w[14]);
       };
-      if (!anchors) {
+      auto put = [&](std::size_t k) {
+        if (2 * k + 1 < p->points.size()) put_at(p->points[2 * k], p->points[2 * k + 1]);
+      };
+      if (!anchors && !p->traced) {
         for (std::size_t k = 0; 2 * k + 1 < p->points.size(); ++k) put(k);
         continue;
       }
       std::size_t at = 0;
       for (std::uint8_t v : p->verbs) {
+        if (p->traced && S::PathVerb(v) == S::PathVerb::CubicTo && at > 0 && 2 * at + 5 < p->points.size())
+          turns(&p->points[2 * at - 2], w, put_at);
         const auto verb = S::PathVerb(v);
         const std::size_t count = verb == S::PathVerb::Close     ? 0
                                   : verb == S::PathVerb::QuadTo  ? 2

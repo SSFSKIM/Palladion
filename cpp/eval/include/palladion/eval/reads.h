@@ -347,10 +347,13 @@ class NodeReach {
 struct LocalPath {
   std::span<const std::uint8_t> verbs;
   std::span<const double> points;
+  /// A curve sampled in cubics (plot.h CurveForm): neither its handles nor where one cubic ends and the
+  /// next begins are its author's, so its box, of either kind, is of the line itself.
+  bool traced = false;
 };
 
 /// The box of node `node`'s subtree in `scene` (the header): over every control
-/// point, or only the anchors (the on-curve points), each carried through its node's
+/// point, or only the anchors (the on-curve points), or of a `traced` path its line, each carried through its node's
 /// world transform, or through `in_frame(m)` when it is given (R(m) of a read in a
 /// frame); min x, y, z then max x, y, z, and zeros when the subtree has no point.
 /// `children` lists each node's children; `path(i)` gives node i's path, or nothing

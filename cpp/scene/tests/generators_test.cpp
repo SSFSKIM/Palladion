@@ -1053,7 +1053,7 @@ TEST(SceneGenerators, SlotsEmptiedWhileWorkersDescribeGiveTheSameBytesAndFreeNot
     for (int w = 0; w < 4; ++w)
       workers.emplace_back([&, w] {
         Worker worker(o);
-        for (int round = 0; round < 6; ++round)
+        for (int round = 0; round < 6 || (round < 500 && o->slot_counts().emptied < 2); ++round)
           for (std::int64_t f = 0; f < n; ++f) {
             ir::Diagnostics x;
             held[std::size_t(w)].emplace_back(f, worker.describe((f * (w + 1)) % n, {round % 2 ? 8u : 1u}, x));

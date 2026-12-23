@@ -33,7 +33,7 @@ struct Curve {
 constexpr double kTolerance = 0x1p-13;  // of a frame 8 units high
 
 template <class F>
-Curve sampled(F f, double t0, double t1, double tolerance = kTolerance) {
+Curve sampled(F f, double t0, double t1, double tolerance = kTolerance, CurveForm form = CurveForm::Lines) {
   Builder b;
   const E t = b.param(0);
   std::string error;
@@ -41,7 +41,7 @@ Curve sampled(F f, double t0, double t1, double tolerance = kTolerance) {
   auto p = Program::compile(b.graph, outputs, 1, error);
   EXPECT_TRUE(p) << error;
   Curve out;
-  out.path = sample_curve(*p, t0, t1, 0, {}, tolerance, &out.params);
+  out.path = sample_curve(*p, t0, t1, 0, {}, tolerance, &out.params, {}, form);
   EXPECT_EQ(out.params.size(), out.path.verbs.size());
   return out;
 }
@@ -111,6 +111,21 @@ TEST(LooseCurves, OnlyThePartThatDoesNotResolveIsLoose) {
     }
   }
   EXPECT_LE(worst, kTolerance);
+}
+
+TEST(LooseCurves, ALogarithmsPoleIsNothingToSay) {
+  // It goes down without end at one parameter, beside which every frame would be said to be off by any
+  // distance: as at any other pole, what is left out there is narrower than a break.
+  for (const CurveForm form : {CurveForm::Lines, CurveForm::Cubics}) {
+    const Curve curves[] = {sampled([](E t) { return log(abs(t)); }, -7, 7, kTolerance, form),
+                            sampled([](E t) { return log(abs(t - 0.3)); }, -7, 7, kTolerance, form),
+                            sampled([](E t) { return log(sqrt(t * t)); }, -3, 3, kTolerance, form),
+                            sampled([](E t) { return log(t); }, 0, 7, kTolerance, form)};
+    for (const Curve& c : curves) {
+      EXPECT_TRUE(c.path.complete) << c.path.loose.bound << " over " << c.path.loose.t0 << " to " << c.path.loose.t1;
+      EXPECT_LT(*std::ranges::min_element(c.path.points), -20);
+    }
+  }
 }
 
 TEST(LooseCurves, NoPoleIsEverDrawnAcross) {
@@ -281,7 +296,7 @@ TEST(LooseCurves, WhatNobodyCanSeeIsNotSaid) {
   // An oscillation finer than its sampling and a twentieth of a pixel high.
   Package s;
   s.t().root = s.frames(1);
-  s.curve(0, s.b.param(0), fast(s, s.b.param(0)) * 2e-4, 0, 1);
+  s.curve(0, s.b.param(0), sin(s.b.param(0) * std::ldexp(std::numbers::pi, 23)) * 2e-4, 0, 1);
   auto built = build(s);
   ASSERT_TRUE(built);
   auto e = evaluator(*built);

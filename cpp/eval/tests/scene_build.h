@@ -46,6 +46,27 @@ inline std::vector<std::uint8_t> path_verbs(const std::vector<S::PathVerb>& verb
   return path_verbs(v);
 }
 
+/// A path of moves, lines and cubics with each cubic as `n` chords: one point to a verb, and with n = 1
+/// the points its verbs end at.
+inline EvaluatedPath in_chords(const EvaluatedPath& p, int n = 1) {
+  EvaluatedPath out;
+  out.complete = p.complete, out.refusal = p.refusal, out.loose = p.loose;
+  const double* q = p.points.data();
+  for (std::uint8_t v : p.verbs) {
+    const bool cubic = v == std::uint8_t(S::PathVerb::CubicTo);
+    for (int i = 1; cubic && i < n; ++i) {
+      const double t = double(i) / n, u = 1 - t;
+      out.verbs.push_back(std::uint8_t(S::PathVerb::LineTo));
+      for (int k = 0; k < 2; ++k)
+        out.points.push_back(u * u * u * q[k - 2] + 3 * u * u * t * q[k] + 3 * u * t * t * q[k + 2] + t * t * t * q[k + 4]);
+    }
+    q += cubic ? 6 : 2;
+    out.verbs.push_back(cubic ? std::uint8_t(S::PathVerb::LineTo) : v);
+    out.points.insert(out.points.end(), q - 2, q);
+  }
+  return out;
+}
+
 /// The square [-1, 1]^2, closed.
 inline std::vector<std::uint8_t> unit_square() {
   using V = S::PathVerb;

@@ -361,6 +361,10 @@ struct EvaluatorOptions {
   /// writes as it goes, and its start and end are computed on first need, as a clip that
   /// reads is.
   bool step_stage = false;
+  /// For a build stage, whose bakes hold a curve's vertices or its box: a ParametricCurve is sampled in
+  /// chords alone (plot.h CurveForm::Lines), not in the cubics a frame draws. A morph pairs its ends'
+  /// points by their number, so its picture between them, and the package's bytes, are the chords'.
+  bool curves_in_lines = false;
   /// The bytes an evaluator keeps of its redraw slots' placed paths (C3's redraw floor; scene_impl.h
   /// PlacedMemo): past them an entry is placed again at its use, the same bits, never refused. 0 keeps
   /// none.

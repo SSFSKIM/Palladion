@@ -117,11 +117,19 @@ std::uint64_t curve_samplings() { return g_curve_samplings.load(std::memory_orde
 
 namespace {
 /// sample_curve, counted (curve_samplings).
-EvaluatedPath counted_sample(const Program& program, double t0, double t1, double seconds,
-                             std::span<const double> reads, double tolerance, std::span<const double> cuts,
+EvaluatedPath counted_sample(const Program& program, double t0, double t1, std::span<const double> reads,
+                             double tolerance, std::span<const double> cuts, CurveForm form,
                              std::vector<double>* params = nullptr) {
   g_curve_samplings.fetch_add(1, std::memory_order_relaxed);
-  return sample_curve(program, t0, t1, seconds, reads, tolerance, params, cuts);
+  return sample_curve(program, t0, t1, 0, reads, tolerance, params, cuts, form);
+}
+/// Cubics, but where what is made of the curve counts or moves its vertices: a warp carries a path's
+/// control points and is as fine as they lie, and Manim's dashes of unequal lengths are shares of the
+/// number of its pieces.
+CurveForm curve_form(const SceneEvaluator::Impl& e, const NodePrep& p) {
+  const bool counts = p.ops.dash && p.ops.manim && !p.ops.manim_dash.equal_lengths;
+  return e.curves_in_lines || counts || p.track[std::size_t(S::PropertyId::Geometry)] >= 0 ? CurveForm::Lines
+                                                                                           : CurveForm::Cubics;
 }
 /// A sampling's distances (EvaluatedPath::Loose), from the curve's units into shares of the frame's
 /// height: `tolerance` is 2^-16 of it there, or down to half that (run_geometry's power of two).
@@ -309,12 +317,6 @@ class Preparer {
     if (!through_) return true;
     for (std::uint32_t o : outputs)
       if (o < through_->size() && (*through_)[o].has_time) return true;
-    return false;
-  }
-  /// Whether the value has a Time leaf of its own (time through a read is the read's value).
-  bool own_time(std::span<const std::uint32_t> outputs) const {
-    for (std::uint32_t o : outputs)
-      if (o < facts_.size() && facts_[o].has_time) return true;
     return false;
   }
   bool reads(std::span<const std::uint32_t> outputs) const {
@@ -966,10 +968,8 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
       p.curve_time = timed(outputs);
       if (!p.curve_varies) {
         p.samplings = std::make_shared<NodePrep::Samplings>();
-      } else if (!own_time(outputs)) {
-        // It varies by its reads alone: what it reads through a read (time
-        // included) reaches its sampling as the read's value, which the slot keeps.
-        p.curve_reads = reads_of(e_.graph, outputs);
+      } else {
+        p.curve_split = std::make_shared<const Program::Split>(p.curve->split());
         p.last = std::make_shared<NodePrep::LastSampling>();
       }
       p.geometry.kind = NodeGeometry::Kind::Path;
@@ -1844,7 +1844,8 @@ std::array<double, 6> SceneEvaluator::Impl::read_box(const ReadEntry& e, const S
       e.node, e.channel == S::ReadChannel::AnchorBox, scene, children,
       [&](std::uint32_t m) -> std::optional<LocalPath> {
         const NodeGeometry& g = scene.node(m).geometry;
-        if (g.kind == NodeGeometry::Kind::Path && g.path) return LocalPath{g.path->verbs, g.path->points};
+        if (g.kind == NodeGeometry::Kind::Path && g.path)
+          return LocalPath{g.path->verbs, g.path->points, nodes[m].curve && curve_form(*this, nodes[m]) == CurveForm::Cubics};
         if (g.kind == NodeGeometry::Kind::Trail && nodes[m].trail && nodes[m].trail->baked)
           return LocalPath{{}, nodes[m].trail->points};  // its whole polyline; the box takes the range's
 
@@ -2032,6 +2033,15 @@ std::array<double, 4> tight_box(const Verbs& verbs, std::size_t count, const Poi
   return box;
 }
 
+/// The bounds of a plotted curve as it is drawn: a cubic's own, not its control points', which lie beyond it.
+Bounds curve_bounds(const EvaluatedPath& path) {
+  if (path.points.size() == 2 * path.verbs.size()) return path_bounds(path);  // chords alone
+  const auto b = tight_box(path.verbs, path.verbs.size(), path.points, path.points.size());
+  Bounds out;
+  if (b[0] <= b[2]) out.min = {b[0], b[1], 0}, out.max = {b[2], b[3], 0};
+  return out;
+}
+
 /// A node's box as PaintUnit::Box takes it: its geometry as it stands, before trim and dash.
 std::array<double, 4> tight_box(const NodePrep& p, const EvaluatedNode& n) {
   if (n.geometry.path)
@@ -2204,8 +2214,9 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
   // sampled under (apply_curve_ops); no path once a warp replaces it.
   CurveSampling cut_from;
   bool warped = false;  // a warp clip, active or held, holds its geometry
-  double curve_seconds = seconds, curve_tolerance_used = 0;
-  std::span<const double> curve_reads;
+  double curve_tolerance_used = 0;
+  const Program* curve = nullptr;    // the curve at `curve_values`, what it reads of this instant
+  std::vector<double> curve_values;
   if (p.curve) {
     // The frame tolerance in local units, through the largest stretch (singular
     // value) of the map the content is drawn through, rounded down to a power of
@@ -2247,59 +2258,46 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
     const auto& source = *p.curve_source;
     const auto cuts = curve_cuts(source);
     const bool by_param = p.ops.any && p.ops.mode == curve::TrimMode::Proportion;
-    auto sample = [&](double t_seconds, std::span<const double> reads, NodePrep::Sampling& out) {
+    curve = p.curve_split ? &p.curve_split->line : p.curve.get();
+    if (p.curve_split) {
+      curve_values.resize(p.curve_split->instant.output_count());
+      p.curve_split->instant.evaluate(Point{seconds, {}, scene.reads}, std::span<double>(curve_values));
+    }
+    auto sample = [&](NodePrep::Sampling& out) {
       std::vector<double> params;
-      auto path = std::make_shared<EvaluatedPath>(counted_sample(
-          *p.curve, source.t_min(), source.t_max(), t_seconds, reads, tolerance, cuts, by_param ? &params : nullptr));
+      auto path = std::make_shared<EvaluatedPath>(counted_sample(*curve, source.t_min(), source.t_max(), curve_values, tolerance,
+                                                                 cuts, curve_form(*this, p), by_param ? &params : nullptr));
       in_frames(*path, tolerance);
       out.path = std::move(path);
       if (by_param) out.params = std::make_shared<const std::vector<double>>(std::move(params));
-      out.bounds = path_bounds(*out.path);
+      out.bounds = curve_bounds(*out.path);
     };
-    // What the sampling was evaluated under, for the cut's own evaluations of the curve.
-    curve_seconds = seconds;
-    curve_reads = scene.reads;
-    if (p.last && g_curve_reuse.load(std::memory_order_relaxed)) {
+    if (p.last) {
       // Reused when what it read and the exponent are the same bits as the slot's; else
       // sampled outside the lock and put in the slot.
       auto same = [&](const NodePrep::LastSampling& last) {
-        if (!last.sampling.path || last.exponent != exponent) return false;
-        auto bits = [](double v) { return std::bit_cast<std::uint64_t>(v); };
-        const std::size_t r = p.curve_reads.size();
-        for (std::size_t k = 0; k < r; ++k)
-          if (bits(last.values[k]) != bits(scene.reads[p.curve_reads[k]])) return false;
-        return true;
+        return last.sampling.path && last.exponent == exponent &&
+               std::memcmp(last.values.data(), curve_values.data(), curve_values.size() * sizeof(double)) == 0;
       };
       NodePrep::Sampling sampling;
-      {
+      if (g_curve_reuse.load(std::memory_order_relaxed)) {
         std::lock_guard lock(p.last->mutex);
         if (same(*p.last)) sampling = p.last->sampling;
       }
       if (!sampling.path) {
-        sample(seconds, scene.reads, sampling);
-        std::vector<double> values;
-        values.reserve(p.curve_reads.size());
-        for (std::uint32_t r : p.curve_reads) values.push_back(scene.reads[r]);
+        sample(sampling);
         std::lock_guard lock(p.last->mutex);
         p.last->exponent = exponent;
-        p.last->values = std::move(values);
+        p.last->values = curve_values;
         p.last->sampling = sampling;
       }
-      local_bounds = sampling.bounds;
-      cut_from = {sampling.path, sampling.params, source.t_min(), source.t_max(), cuts};
-      n.geometry.path = std::move(sampling.path);
-    } else if (p.curve_varies) {
-      NodePrep::Sampling sampling;
-      sample(seconds, scene.reads, sampling);
       local_bounds = sampling.bounds;
       cut_from = {sampling.path, sampling.params, source.t_min(), source.t_max(), cuts};
       n.geometry.path = std::move(sampling.path);
     } else {
       std::lock_guard lock(p.samplings->mutex);
       auto& slot = p.samplings->by_exponent[exponent];
-      if (!slot.path) sample(0.0, {}, slot);
-      curve_seconds = 0.0;  // a constant curve is sampled at time 0, reading nothing
-      curve_reads = {};
+      if (!slot.path) sample(slot);  // a constant curve reads nothing
       local_bounds = slot.bounds;
       cut_from = {slot.path, slot.params, source.t_min(), source.t_max(), cuts};
       n.geometry.path = slot.path;
@@ -2361,17 +2359,16 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
           [&](double u) {
             std::array<double, 2> xy{};
             const double param[1] = {u};
-            p.curve->evaluate(Point{curve_seconds, param, curve_reads}, std::span<double>(xy.data(), 2));
+            curve->evaluate(Point{0, param, curve_values}, std::span<double>(xy.data(), 2));
             return xy;
           },
           [&](double t0, double t1) {
-            EvaluatedPath part = counted_sample(*p.curve, t0, t1, curve_seconds, curve_reads, curve_tolerance_used,
-                                                cut_from.cuts);
+            EvaluatedPath part = counted_sample(*curve, t0, t1, curve_values, curve_tolerance_used, cut_from.cuts, curve_form(*this, p));
             in_frames(part, curve_tolerance_used);
             return part;
           }};
       n.geometry.path = apply_curve_ops(p.ops, cut_from, context, n);
-      local_bounds = n.geometry.path ? path_bounds(*n.geometry.path) : Bounds{};
+      local_bounds = n.geometry.path ? curve_bounds(*n.geometry.path) : Bounds{};
     } else if (n.geometry.path) {
       n.geometry.path = apply_path_ops(p.ops, n.geometry.path, n);
       // A partial trim on a parameter its warp's points do not carry (C3 V7's head C): refused
@@ -2385,7 +2382,7 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
         refused->refusal = EvaluatedPath::Refusal::TrimUnderWarp;
         n.geometry.path = std::move(refused);
       }
-      local_bounds = n.geometry.path ? path_bounds(*n.geometry.path) : Bounds{};
+      local_bounds = !n.geometry.path ? Bounds{} : p.curve ? curve_bounds(*n.geometry.path) : path_bounds(*n.geometry.path);
     }
   }
   n.local_bounds = local_bounds;  // the clip's fast return reads them (drawn_path)
@@ -2406,6 +2403,7 @@ std::optional<SceneEvaluator> SceneEvaluator::create(const ir::Container& packag
   impl->defer_missing_bakes = options.defer_missing_bakes;
   impl->placed.set_cap(options.placed_bytes);
   impl->step_stage = options.step_stage && options.defer_missing_bakes;
+  impl->curves_in_lines = options.curves_in_lines;
   // Keys name resources by digest, so the bytes evaluated must be the bytes named:
   // a package not yet verified in full is verified here, once.
   if (package.verified != ir::Verify::Full && package.built()) {

@@ -27,6 +27,6 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # D2 read (#811, schema 40): both also give the box a gradient lies in, which the memo and the worker carry.
 # D2 read (as frame_snapshot.cpp above): a sampling's distances are put in shares of the frame from its tolerance
 # alone, which the memo's key holds, and lie in the path, which its value holds.
-run_geometry	23138258c08e45c94df197fe6a5c2ec4
+run_geometry	ae4ddc25194c108d8604571d0ae7e70a
 run_step's geometry case	5bc637ad3a3ace8c49d2ee3a082cc9d2
 warp	4f932bc16783ca59422dd96c69fcdee8

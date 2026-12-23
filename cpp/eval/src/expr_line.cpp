@@ -400,14 +400,16 @@ void LineProgram::enclose_op(const Op& op, std::size_t n) {
         done = true;
         break;
       case ExprOp::Sin:
-      case ExprOp::Cos: sine_lanes(op.op == ExprOp::Sin, lanes(a), to, n); done = true; break;
+      case ExprOp::Cos: sine_lanes(op.op == ExprOp::Sin, lanes(a), to, n, other_, kLanes); done = true; break;
       default: break;
     }
   }
   if (done && bounded(to)) {
     std::fill_n(to.mark, n, std::uint8_t(0));
+    other_made_ = true;
     return;
   }
+  other_made_ = false;
   for (std::size_t i = 0; i < n; ++i) enclose_one(op, i);
 }
 

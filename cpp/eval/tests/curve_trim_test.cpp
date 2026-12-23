@@ -69,8 +69,9 @@ XY curve_at(const SceneEvaluator& e, std::uint32_t node, const EvaluatedScene& s
 
 double distance(const XY& a, const XY& b) { return std::hypot(a[0] - b[0], a[1] - b[1]); }
 
-/// A point's distance from a polyline's segments (and lone points).
-double to_polyline(const XY& q, const EvaluatedPath& p) {
+/// A point's distance from a path's segments (and lone points), each cubic taken as chords.
+double to_polyline(const XY& q, const EvaluatedPath& path) {
+  const EvaluatedPath p = in_chords(path, 32);
   double best = std::numeric_limits<double>::infinity();
   for (std::size_t k = 0; k < p.verbs.size(); ++k) {
     const XY b{p.points[2 * k], p.points[2 * k + 1]};
@@ -135,16 +136,18 @@ void expect_visible_part(F make, double t0, double t1, double a, double b, const
   EXPECT_LE(distance(first_point(got), curve_at(*cut.e, cut.plot, sc, ta)), tol) << "start, s = " << a;
   EXPECT_LE(distance(last_point(got), curve_at(*cut.e, cut.plot, sc, tb)), tol) << "end, s = " << b;
   double worst = 0;
+  const EvaluatedPath fine = in_chords(got, 256);
   for (int k = 0; k <= 4000; ++k) {
     const double t = ta + (tb - ta) * (k / 4000.0);
-    worst = std::max(worst, to_polyline(curve_at(*cut.e, cut.plot, sc, t), got));
+    worst = std::max(worst, to_polyline(curve_at(*cut.e, cut.plot, sc, t), fine));
   }
   EXPECT_LE(worst, tol) << "a point of the curve over the interval is off the drawn part";
   // The interior: a contiguous run of the whole sampling's vertices, in order.
   if (got.verbs.size() > 2) {
-    const std::vector<double> inner(got.points.begin() + 2, got.points.end() - 2);
-    const auto at = std::search(all.points.begin(), all.points.end(), inner.begin(), inner.end());
-    EXPECT_NE(at, all.points.end()) << "the interior vertices are not the sampling's own, in order";
+    const EvaluatedPath part = in_chords(got), ends = in_chords(all);
+    const std::vector<double> inner(part.points.begin() + 2, part.points.end() - 2);
+    const auto at = std::search(ends.points.begin(), ends.points.end(), inner.begin(), inner.end());
+    EXPECT_NE(at, ends.points.end()) << "the interior vertices are not the sampling's own, in order";
   }
 }
 
@@ -353,7 +356,7 @@ TEST(CurveTrim, AnEndInABreakTakesTheNeighbouringPiecesEnd) {
   auto pole = [](Package&, E t) { return std::pair{t, 1.0 / (t - 0.5)}; };
   Trimmed whole(pole, 0, 1, 0, 1);
   ASSERT_TRUE(whole.e);
-  const EvaluatedPath& all = *whole.scene().nodes[whole.plot].geometry.path;
+  const EvaluatedPath all = in_chords(*whole.scene().nodes[whole.plot].geometry.path);
   ASSERT_EQ(runs(all), 2u);
   const std::size_t second = std::size_t(std::find(all.verbs.begin() + 1, all.verbs.end(), std::uint8_t(V::MoveTo)) -
                                          all.verbs.begin());
@@ -381,7 +384,7 @@ TEST(CurveTrim, AnEndInABreakTakesTheNeighbouringPiecesEnd) {
   }
   {
     Trimmed c(pole, 0, 1, 0.25, 0.75);  // across it: the break is the visible part's, nothing inside it
-    const EvaluatedPath& p = *c.scene().nodes[c.plot].geometry.path;
+    const EvaluatedPath p = in_chords(*c.scene().nodes[c.plot].geometry.path);
     EXPECT_EQ(runs(p), 2u);
     const std::size_t k = std::size_t(std::find(p.verbs.begin() + 1, p.verbs.end(), std::uint8_t(V::MoveTo)) -
                                       p.verbs.begin());
@@ -391,7 +394,8 @@ TEST(CurveTrim, AnEndInABreakTakesTheNeighbouringPiecesEnd) {
 }
 
 // The exact parameter ends of every run on a graph whose x is Param 0.
-std::vector<double> run_ends(const EvaluatedPath& p) {
+std::vector<double> run_ends(const EvaluatedPath& path) {
+  const EvaluatedPath p = in_chords(path);
   std::vector<double> ends;
   for (std::size_t k = 0; k < p.verbs.size(); ++k) {
     if (p.verbs[k] == std::uint8_t(V::MoveTo)) {
@@ -758,7 +762,7 @@ TEST(CurveTrim, ADashedCurvesDashesDoNotMoveAsTheTrimMoves) {
     if (ta_point) *ta_point = curve_at(*e, plot, sc, curve_param(a, 0, 2));
     if (tb_point) *tb_point = curve_at(*e, plot, sc, curve_param(b, 0, 2));
     if (tol) *tol = tolerance_of(*e);
-    return *sc.nodes[plot].geometry.path;
+    return in_chords(*sc.nodes[plot].geometry.path);
   };
   const EvaluatedPath whole = dashed(0, 1);
   ASSERT_EQ(runs(whole), 20u);
@@ -792,13 +796,13 @@ TEST(CurveTrim, ADashedCurvesDashesDoNotMoveAsTheTrimMoves) {
 // ------------------------------------------------------------------ an incomplete sampling (B8)
 
 TEST(CurveTrim, AWholeSamplingThatDoesNotResolveIsCutBySamplingTheVisibleRange) {
-  // sin(2^17 pi t) on [0, 1] is finer than its sampling reaches; its reveal to the first 1% samples
+  // sin(2^19 pi t) on [0, 1] is finer than its sampling reaches; its reveal to the first 1% samples
   // that range alone, and is drawn within the tolerance.
   Package s;
   const auto iv = s.frames(60);
   s.t().root = s.seq({iv});
   const E t = s.b.param(0);
-  const auto wave = [](E u) { return sin(u * std::ldexp(std::numbers::pi, 17)) / 8.0; };
+  const auto wave = [](E u) { return sin(u * std::ldexp(std::numbers::pi, 19)) / 8.0; };
   const auto plot = s.curve(0, t, wave(t), 0, 1);
   s.tween(plot, P::TrimEnd, iv, constant({0}), constant({0.01}));
   auto built = build(s);

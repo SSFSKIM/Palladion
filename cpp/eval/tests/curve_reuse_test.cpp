@@ -199,10 +199,10 @@ TEST(CurveReuse, AReadThatTurnsFromPlusToMinusZeroResamples) {
   expect_reuse(reused, 11, 20, true, "-0.0 held");
 }
 
-TEST(CurveReuse, ACurveWithATimeLeafTakesNoSlot) {
+TEST(CurveReuse, ACurveWithATimeLeafIsReusedWhileWhatItMakesOfTheTimeHolds) {
   // A curve reading a still tracker and time, which adds nothing to its value (time
-  // x 0): its samples are the same bits at every frame, but a curve whose sampling
-  // reads seconds is sampled at every instant, never reused.
+  // x 0, and which half of the ten frames it is): what it makes of the instant is the same numbers
+  // at every frame but the middle one, so it is sampled twice.
   Package s;
   Spans span{s, {}};
   const auto r = tracker(s);
@@ -210,10 +210,14 @@ TEST(CurveReuse, ACurveWithATimeLeafTakesNoSlot) {
   span.finish(10);
   const E t = s.b.param(0);
   const E k = read(s, r, C::Property, 0, P::Value);
-  const auto plot = s.curve(0, t * k * 2.0, sin(t * k * 6.0) + s.b.time() * 0.0, 0, 1);
+  const E half = select(lt(s.b.time(), s.b.constant(FrameGrid::seconds(5 * s.frame))), s.b.constant(1), s.b.constant(2));
+  const auto plot = s.curve(0, t * k * 2.0, sin(t * k * 6.0) * half + s.b.time() * 0.0, 0, 1);
   auto built = build(s);
   ASSERT_TRUE(built);
-  expect_reuse(reuse_by_frame(*built, plot, 10), 1, 10, false, "time leaf");
+  const auto reused = reuse_by_frame(*built, plot, 10);
+  expect_reuse(reused, 1, 5, true, "time leaf");
+  expect_reuse(reused, 5, 6, false, "time leaf");
+  expect_reuse(reused, 6, 10, true, "time leaf");
 }
 
 TEST(CurveReuse, WhatFollowsTheSamplingRunsAtEveryUse) {

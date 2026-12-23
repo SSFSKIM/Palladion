@@ -444,6 +444,172 @@ std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const Eval
   return clip_curve(path, local_bounds, world, narrowed_transform(world), half, grown_box_drops, cut_bounds, seams);
 }
 
+namespace {
+
+Bounds hull(const std::vector<double>& points) {
+  Bounds b;
+  if (points.empty()) return b;
+  b.min = b.max = {points[0], points[1], 0};
+  for (std::size_t k = 2; k < points.size(); k += 2)
+    for (int j = 0; j < 2; ++j) b.min[j] = std::min(b.min[j], points[k + j]), b.max[j] = std::max(b.max[j], points[k + j]);
+  return b;
+}
+
+/// A cubic, x and y of its four points.
+using Cubic = std::array<double, 8>;
+std::array<Cubic, 2> halved(const Cubic& p) {
+  std::array<Cubic, 2> out;
+  for (int k = 0; k < 2; ++k) {
+    const double a = 0.5 * (p[k] + p[2 + k]), b = 0.5 * (p[2 + k] + p[4 + k]), c = 0.5 * (p[4 + k] + p[6 + k]);
+    const double d = 0.5 * (a + b), e = 0.5 * (b + c), m = 0.5 * (d + e);
+    out[0][k] = p[k], out[0][2 + k] = a, out[0][4 + k] = d, out[0][6 + k] = m;
+    out[1][k] = m, out[1][2 + k] = e, out[1][4 + k] = c, out[1][6 + k] = p[6 + k];
+  }
+  return out;
+}
+
+/// Where a cubic lies against the box: its points' outcodes together, whether all are in it (and float32
+/// holds them), and whether they span no more than a quarter of the box's half extent on either axis.
+struct Lies {
+  int beyond = ~0;
+  bool in = true, small = true;
+  Lies(const Affine& m, const std::array<double, 2>& half, const Cubic& p) {
+    double lo[2] = {INFINITY, INFINITY}, hi[2] = {-INFINITY, -INFINITY};
+    for (int k = 0; k < 8; k += 2) {
+      const double x = m.x(p[k], p[k + 1]), y = m.y(p[k], p[k + 1]);
+      const int code = outcode(x, y, half);
+      beyond &= code;
+      in = in && !code && f32(p[k], p[k + 1]);
+      lo[0] = std::min(lo[0], x), hi[0] = std::max(hi[0], x), lo[1] = std::min(lo[1], y), hi[1] = std::max(hi[1], y);
+      if (!finite(x, y)) beyond = 15;  // nothing of it is drawn, as the snapshot leaves it out
+      if (beyond == 15) break;
+    }
+    small = hi[0] - lo[0] <= half[0] / 4 && hi[1] - lo[1] <= half[1] / 4;
+  }
+};
+constexpr int kHalvings = 64;  // of a cubic: from any that float32 holds to one within the box
+
+/// `path` with its cubics as chords, those that can show within `tolerance` world units of them.
+EvaluatedPath in_chords(const EvaluatedPath& path, const Affine& m, const std::array<double, 2>& half, double tolerance) {
+  EvaluatedPath out;
+  out.complete = path.complete, out.loose = path.loose;
+  const auto line = [&](double x, double y) {
+    out.verbs.push_back(std::uint8_t(S::PathVerb::LineTo));
+    out.points.insert(out.points.end(), {x, y});
+  };
+  const auto chords = [&](auto&& self, const Cubic& p, int left) -> void {
+    const auto turn = [&](int k) {  // the length of the second difference at control point k, in the world
+      const double x = p[2 * k - 2] - 2 * p[2 * k] + p[2 * k + 2], y = p[2 * k - 1] - 2 * p[2 * k + 1] + p[2 * k + 3];
+      return std::hypot(m.a * x + m.c * y, m.b * x + m.d * y);
+    };
+    if (Lies(m, half, p).beyond) return line(p[6], p[7]);
+    const double steps = std::ceil(std::sqrt(0.75 * std::max(turn(1), turn(2)) / tolerance));
+    if (!(steps <= 256) && left > 0) {
+      const auto [a, b] = halved(p);
+      self(self, a, left - 1);
+      return self(self, b, left - 1);
+    }
+    const int n = steps >= 1 ? int(std::min(steps, 256.0)) : 1;
+    for (int i = 1; i < n; ++i) {
+      const double t = double(i) / n, u = 1 - t;
+      const auto at = [&](int k) { return u * u * u * p[k] + 3 * u * u * t * p[2 + k] + 3 * u * t * t * p[4 + k] + t * t * t * p[6 + k]; };
+      line(at(0), at(1));
+    }
+    line(p[6], p[7]);
+  };
+  const double* q = path.points.data();
+  for (std::uint8_t v : path.verbs) {
+    if (v == std::uint8_t(S::PathVerb::CubicTo)) {
+      Cubic p;
+      std::copy_n(q - 2, 8, p.begin());
+      chords(chords, p, kHalvings);
+      q += 6;
+    } else {
+      out.verbs.push_back(v);
+      out.points.insert(out.points.end(), q, q + 2);
+      q += 2;
+    }
+  }
+  return out;
+}
+
+/// clip_curve of a path with cubics that is not wholly in the box, each cut as view_cut cuts one: a piece
+/// in the box is kept, one beyond an edge ends the run, and any other is halved until it spans no more
+/// than a quarter of the box's half extent: then it is over the frame's reach, and cut as its chord. A
+/// path the stroker may close, whose seam is the closure's business (curve_clip.h), is drawn in chords
+/// first; but none whose ends both lie beyond one edge (a plot's branch from pole to pole), where the line
+/// that closes it shows nothing.
+std::shared_ptr<const EvaluatedPath> clip_cubics(const std::shared_ptr<const EvaluatedPath>& path, const Mat4& world,
+                                                 const curve::Affine& to_scene, const std::array<double, 2>& half,
+                                                 std::size_t* grown_box_drops, Bounds* cut_bounds,
+                                                 std::vector<CutSeam>* seams, double reach) {
+  const Affine m(world);
+  const auto &verbs = path->verbs;
+  const auto &pts = path->points;
+  const auto code = [&](std::size_t at) { return outcode(m.x(pts[at], pts[at + 1]), m.y(pts[at], pts[at + 1]), half); };
+  bool closes = false;
+  for (std::size_t i = 0, at = 0, first = 0; i < verbs.size(); ++i) {  // `at`: the point verb i ends at
+    if (i) at += verbs[i] == std::uint8_t(S::PathVerb::CubicTo) ? 6 : 2;
+    if (verbs[i] == std::uint8_t(S::PathVerb::MoveTo)) first = at;
+    else if (i + 1 == verbs.size() || verbs[i + 1] == std::uint8_t(S::PathVerb::MoveTo))
+      closes |= !(code(first) & code(at)) && may_close(to_scene, pts[first], pts[first + 1], pts[at], pts[at + 1], reach);
+  }
+  if (closes) {
+    const auto lines = std::make_shared<const EvaluatedPath>(in_chords(*path, m, half, half[1] / kBoxFrames * 0x1p-17));
+    return clip_curve(lines, hull(lines->points), world, to_scene, half, grown_box_drops, cut_bounds, seams);
+  }
+  auto out = std::make_shared<EvaluatedPath>();
+  out->complete = path->complete, out->loose = path->loose;
+  bool pen = false;
+  const auto put = [&](S::PathVerb verb, std::initializer_list<double> xy) {
+    out->verbs.push_back(std::uint8_t(verb));
+    out->points.insert(out->points.end(), xy);
+  };
+  const auto line = [&](const double* a, const double* b) {
+    const auto c = cut_line(m, half, a[0], a[1], b[0], b[1], grown_box_drops);
+    if (c && (!pen || c->cut0)) put(S::PathVerb::MoveTo, {c->p0[0], c->p0[1]});
+    if (c) put(S::PathVerb::LineTo, {c->p1[0], c->p1[1]});
+    pen = c && !c->cut1;
+  };
+  const auto cubic = [&](auto&& self, const Cubic& p, int left) -> void {
+    const Lies lies(m, half, p);
+    if (lies.beyond) {
+      pen = false;
+    } else if (lies.in) {
+      if (!pen) put(S::PathVerb::MoveTo, {p[0], p[1]});
+      put(S::PathVerb::CubicTo, {p[2], p[3], p[4], p[5], p[6], p[7]});
+      pen = true;
+    } else if (lies.small || left == 0) {
+      line(&p[0], &p[6]);
+    } else {
+      const auto [a, b] = halved(p);
+      self(self, a, left - 1);
+      self(self, b, left - 1);
+    }
+  };
+  const double* q = pts.data();
+  for (std::size_t i = 0; i < verbs.size(); ++i) {
+    if (verbs[i] == std::uint8_t(S::PathVerb::MoveTo)) {
+      pen = false;
+      const bool alone = i + 1 == verbs.size() || verbs[i + 1] == std::uint8_t(S::PathVerb::MoveTo);
+      if (alone && f32(q[0], q[1]) && inside(m.x(q[0], q[1]), m.y(q[0], q[1]), half)) put(S::PathVerb::MoveTo, {q[0], q[1]});
+      q += 2;
+    } else if (verbs[i] == std::uint8_t(S::PathVerb::CubicTo)) {
+      Cubic p;
+      std::copy_n(q - 2, 8, p.begin());
+      cubic(cubic, p, kHalvings);
+      q += 6;
+    } else {
+      line(q - 2, q);
+      q += 2;
+    }
+  }
+  if (cut_bounds) *cut_bounds = hull(out->points);
+  return out;
+}
+
+}  // namespace
+
 std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const EvaluatedPath>& path,
                                                 const Bounds& local_bounds, const Mat4& world,
                                                 const curve::Affine& to_scene, const std::array<double, 2>& half,
@@ -461,8 +627,18 @@ std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const Eval
   for (double x : {local_bounds.min[0], local_bounds.max[0]})
     for (double y : {local_bounds.min[1], local_bounds.max[1]}) all_in = all_in && inside(m.x(x, y), m.y(x, y), half);
   if (all_in) return path;
-  for (std::uint8_t v : path->verbs)  // open polylines only: anything else passes as it is
-    if (v != std::uint8_t(S::PathVerb::MoveTo) && v != std::uint8_t(S::PathVerb::LineTo)) return path;
+  bool curved = false;
+  for (std::uint8_t v : path->verbs) {  // open paths of lines and cubics: anything else passes as it is
+    if (v == std::uint8_t(S::PathVerb::CubicTo)) curved = true;
+    else if (v != std::uint8_t(S::PathVerb::MoveTo) && v != std::uint8_t(S::PathVerb::LineTo)) return path;
+  }
+  // The gate's reach (may_close): where a re-based draw's anchor can lie, within the input's
+  // bounds; 0 where no seam is asked for, so the gate passes only what the plain draw can close.
+  const double reach =
+      seams ? std::max({std::abs(local_bounds.min[0]), std::abs(local_bounds.min[1]), std::abs(local_bounds.max[0]),
+                        std::abs(local_bounds.max[1])})
+            : 0.0;
+  if (curved) return clip_cubics(path, world, to_scene, half, grown_box_drops, cut_bounds, seams, reach);
 
   auto out = std::make_shared<EvaluatedPath>();
   out->complete = path->complete, out->loose = path->loose;
@@ -528,12 +704,6 @@ std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const Eval
     put(S::PathVerb::LineTo, p1[0], p1[1]);
     pen = !c1;
   };
-  // The gate's reach (may_close): where a re-based draw's anchor can lie, within the input's
-  // bounds; 0 where no seam is asked for, so the gate passes only what the plain draw can close.
-  const double reach =
-      seams ? std::max({std::abs(local_bounds.min[0]), std::abs(local_bounds.min[1]), std::abs(local_bounds.max[0]),
-                        std::abs(local_bounds.max[1])})
-            : 0.0;
   // When a subpath that draws ends (before input point `end`, its last point's outcode `code_last`):
   // one the clip cut that passes the closure's gate and whose narrowing keeps it whole is a seam
   // (curve_clip.h CutSeam). Where the stroker closes the uncut draw's, its closed form is written:

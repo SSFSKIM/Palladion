@@ -1126,7 +1126,9 @@ std::optional<std::vector<MorphBaked>> bake_morphs(const ir::Container& package,
                                                    ir::Diagnostics& d) {
   std::vector<MorphBaked> out;
   if (level.empty()) return out;
-  const auto e = SceneEvaluator::create(package, d);
+  EvaluatorOptions options;
+  options.curves_in_lines = true;
+  const auto e = SceneEvaluator::create(package, d, options);
   if (!e) return std::nullopt;
   const S::ScenePackage& pkg = *package.package();
   const S::Composition& comp = *pkg.composition();

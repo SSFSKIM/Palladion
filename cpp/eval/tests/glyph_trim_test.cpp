@@ -255,8 +255,8 @@ std::unique_ptr<Built> untrimmed() {
 
 TEST(GlyphTrim, APackageWithNoTrimKeepsItsBytesAndKeys) {
   // Every frame's snapshot bytes and frame key, at 1, 2 and 8 shutter steps, for a scene without a
-  // trim, digested; the snapshots' digest is trunk 7ec39866's, recorded on the CPU build machine
-  // (the bytes and keys together were trunk ab7a6eca's, before glyph trim, until the keys moved).
+  // trim, digested; recorded on the CPU build machine, last as its curve came to be drawn in cubics
+  // (trunk 7ec39866's before that, and before glyph trim).
   // Arithmetic only (no transcendental op): the same on every IEEE host. A change that means to
   // move these bytes records the new digest it prints.
   auto b = untrimmed();
@@ -280,8 +280,8 @@ TEST(GlyphTrim, APackageWithNoTrimKeepsItsBytesAndKeys) {
   std::printf("no-trim digests: snapshots %s, keys %s (package %s, schema version %u)\n", digest.c_str(),
               key_digest.c_str(), ir::blake3(b->file).hex().c_str(),
               b->container->package()->schema_version());
-  EXPECT_EQ(digest, "e6275808dc37618ab4fb764690c89c6cfcc975f8608c3d18aa6c9ab8ee3c9dc6");
-  EXPECT_EQ(key_digest, "d76d34f940066341a159f061be7b8ae26de6420ccd708d4291f0bcab6f38e287");
+  EXPECT_EQ(digest, "e2a2fef307f631338de8e610567f2bd2eb4539b1602c2f4aa259bb479494f25a");
+  EXPECT_EQ(key_digest, "14132c7989b16d18b2946a96a5a9d22758be58ca577567f6ce368bbb52ff8828");
 }
 
 TEST(GlyphTrim, OnlyAResourceWhoseRouteCanSwitchIsACandidate) {

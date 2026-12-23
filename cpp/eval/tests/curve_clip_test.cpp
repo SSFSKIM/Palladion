@@ -222,12 +222,36 @@ TEST(CurveClip, AChordAcrossTheWholeBoxIsCutAtBothEdges) {
     EXPECT_NEAR(z->points[k], (std::array<double, 4>{-0.024, -0.024, 2.024, 2.024})[k], 1e-7) << k;
 }
 
-TEST(CurveClip, OnlyAnOpenPolylineIsCut) {
-  const auto p = polyline({{V::MoveTo, {0, 0}}, {V::LineTo, {1e9, 0}}});
-  auto curved = std::make_shared<EvaluatedPath>(*p);
-  curved->verbs.push_back(std::uint8_t(V::CubicTo));
-  curved->points.insert(curved->points.end(), {1, 1, 2, 2, 3, 3});
-  EXPECT_EQ(clip_curve(curved, bounds_of(*curved), kIdentity, {10, 10}).get(), curved.get());
+TEST(CurveClip, ACubicIsCutWhereItLeavesTheBox) {
+  // What lies in the box is the cubic's own pieces, halved from it; the last of them, over the edge,
+  // ends on it as a chord. A path with a quadratic or a Close passes as it is.
+  auto p = std::make_shared<EvaluatedPath>();
+  p->verbs = verbs({V::MoveTo, V::CubicTo, V::CubicTo, V::LineTo});
+  p->points = {-2, -2, 0, 6, 4, -8, 5, 1e3, 6, 1e3, 7, 1e3, 8, 0, 9, 1};
+  p->complete = true;
+  Bounds cut;
+  const auto out = clip_curve(std::shared_ptr<const EvaluatedPath>(p), bounds_of(*p), kIdentity, {10, 10}, nullptr, &cut);
+  ASSERT_EQ(std::size_t(std::count(out->verbs.begin(), out->verbs.end(), std::uint8_t(V::MoveTo))), 2u);
+  EXPECT_GT(std::count(out->verbs.begin(), out->verbs.end(), std::uint8_t(V::CubicTo)), 1);
+  EXPECT_EQ(out->points[0], -2);
+  const EvaluatedPath fine = in_chords(*out, 64);
+  const std::size_t second = std::size_t(std::find(fine.verbs.begin() + 1, fine.verbs.end(), std::uint8_t(V::MoveTo)) -
+                                         fine.verbs.begin());
+  EXPECT_EQ(fine.points[2 * second - 1], 10);  // the way out, and the way back in
+  EXPECT_EQ(fine.points[2 * second + 1], 10);
+  EXPECT_EQ(fine.points[fine.points.size() - 2], 9);
+  EXPECT_EQ(fine.points.back(), 1);
+  EXPECT_LE(cut.max[1], 10);
+  const EvaluatedPath whole = in_chords(*p, 1 << 16);
+  for (std::size_t k = 0; k < fine.points.size(); k += 2) {
+    double off = 1e9;
+    for (std::size_t i = 0; i < whole.points.size(); i += 2)
+      off = std::min(off, std::hypot(whole.points[i] - fine.points[k], whole.points[i + 1] - fine.points[k + 1]));
+    EXPECT_LE(off, std::abs(fine.points[k + 1]) < 7.5 ? 0.03 : 0.3) << k / 2;
+  }
+  p->verbs.back() = std::uint8_t(V::Close), p->points.resize(p->points.size() - 2);
+  const std::shared_ptr<const EvaluatedPath> closed = p;
+  EXPECT_EQ(clip_curve(closed, bounds_of(*closed), kIdentity, {10, 10}), closed);
 }
 
 TEST(CurveClip, APointThatIsNotFiniteBreaksTheRunAsTheSnapshotWould) {
@@ -1441,11 +1465,11 @@ TEST(CurveClip, ANaNTheClipReturnsIsLeftOutByTheNarrowing) {
     p->complete = true;
     const std::shared_ptr<const EvaluatedPath> cp = p;
     const auto out = clip_curve(cp, bounds_of(*cp), kIdentity, half);
-    ASSERT_EQ(out, cp);  // a cubic: passed whole
-    const S::InlinePathT g = narrowed_path(*out);
+    // The first cubic is left out by the clip as by the writer; the second starts at its end.
+    EXPECT_EQ(out->verbs, verbs({V::MoveTo, V::CubicTo}));
+    EXPECT_EQ(out->points, (std::vector<double>{3, 3, 4, 4, 5, 5, 6, 6}));
+    const S::InlinePathT g = narrowed_path(*cp);
     EXPECT_TRUE(finite_floats(g));
-    // The first cubic left out; the second starts where the pen is, at the left-out
-    // cubic's end (3, 3), which float32 holds.
     EXPECT_EQ(g.verbs, verbs({V::MoveTo, V::MoveTo, V::CubicTo}));
     ASSERT_EQ(g.points.size(), 5u);
     EXPECT_EQ(g.points[1].x(), 3.0f);
@@ -2442,7 +2466,8 @@ TEST(CurveClip, ATrimmedCurveUnderAMovingViewDrawsAsTheSameVisiblePolylineUntrim
   // 20 frames while its TrimEnd rises from 0.05 to 1, so its cut moves with the trim and crosses
   // K5.d's switch (plain, then re-based). At every frame the snapshot draws what that frame draws
   // of a SampledCurve holding the frame's trimmed polyline, untrimmed (a NaN row between runs).
-  auto make = [](Package& s, const std::vector<double>* xy) {
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  auto make = [nan](Package& s, const std::vector<double>* xy) {
     const auto view = s.group();
     s.pkg->composition->view_group = view;
     const auto pan = s.frames(20);
@@ -2452,8 +2477,14 @@ TEST(CurveClip, ATrimmedCurveUnderAMovingViewDrawsAsTheSameVisiblePolylineUntrim
     if (xy) {
       plot = s.sampled(view, 0, 1, 2, *xy);
     } else {
-      const E t = s.b.param(0);
-      plot = s.curve(view, t * (12.0 / 14.0), (1.0 / t) * 0.75, -7, 7);
+      // 1/x in 4,000 points, dense at the pole: x = 7 s^3, a point's distance from it 3e-9 and more.
+      std::vector<double> graph;
+      for (int k = 0; k < 4000; ++k) {
+        const double u = (k - 1999.5) / 1999.5, x = 7 * u * u * u;
+        if (k == 2000) graph.insert(graph.end(), {nan, nan});
+        graph.insert(graph.end(), {x * (12.0 / 14.0), 0.75 / x});
+      }
+      plot = s.sampled(view, 0, 1, 2, graph);
       s.tween(plot, P::TrimEnd, pan, constant({0.05}), constant({1}));
     }
     k5d_clip_detail::stroke(s, plot);
@@ -2465,7 +2496,6 @@ TEST(CurveClip, ATrimmedCurveUnderAMovingViewDrawsAsTheSameVisiblePolylineUntrim
   ASSERT_TRUE(ba);
   auto ea = evaluator(*ba);
   ASSERT_TRUE(ea);
-  const double nan = std::numeric_limits<double>::quiet_NaN();
   std::size_t rebased = 0, plain = 0;
   for (std::uint32_t k = 0; k <= 20; ++k) {
     SCOPED_TRACE(k);

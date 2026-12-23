@@ -199,6 +199,9 @@ struct NodePrep {
   // gives (scene.cpp). One that does not vary with time keeps its samplings, one
   // per tolerance, in `samplings`.
   std::shared_ptr<const Program> curve;
+  // What it reads of an instant and the curve at those values (Program::split): sampled from the values
+  // alone, so an instant with the same ones has the same curve, whatever else its expressions reach.
+  std::shared_ptr<const Program::Split> curve_split;
   bool curve_varies = false;
   bool curve_time = false;  // it reads time, itself or through a read (K1.e)
   bool in_framed_box = false;  // under a box read in a frame (Read.frame): run_geometry's stretch
@@ -216,10 +219,8 @@ struct NodePrep {
   };
   std::shared_ptr<Samplings> samplings;
   bool clipped_curve = false;  // drawn cut to the box about the view (drawn_path; scene.cpp clips_curve)
-  // One that varies by what it reads alone (no Time leaf of its own; time through a
-  // read arrives as the read's value) keeps its latest sampling with the values it
-  // was sampled from: the values of `curve_reads` (the Read leaves its expressions
-  // reach, those that make it vary) and the tolerance exponent.
+  // One that varies keeps its latest sampling with the values it was sampled from: those its
+  // expressions read of the instant (curve_split) and the tolerance exponent.
   // Those are all sample_curve reads: the world transform reaches it only through
   // the tolerance exponent (anything else of the world that sampling comes to read
   // goes in the key, or the curve takes no slot). An instant whose values are the
@@ -230,12 +231,10 @@ struct NodePrep {
   // the store, never the sampling, so instants on several threads sample in parallel;
   // with different values they may replace each other's entry (time only: each gets
   // its own values' sampling).
-  // "No Time leaf" is validate's has_time over the whole expression (reads as leaves).
-  std::vector<std::uint32_t> curve_reads;
   struct LastSampling {
     std::mutex mutex;
     int exponent = 0;
-    std::vector<double> values;  // curve_reads' values
+    std::vector<double> values;  // the instant's
     Sampling sampling;           // no path until the first
   };
   std::shared_ptr<LastSampling> last;
@@ -592,6 +591,7 @@ struct SceneEvaluator::Impl {
   // reads the samples the stage has written of it (ClipEval::store), never one not yet
   // written. Only the stage appends to them, a whole order group at a time, on one thread.
   bool step_stage = false;
+  bool curves_in_lines = false;  // EvaluatorOptions::curves_in_lines
   struct StepSamples {
     std::vector<double> values;  // samples 0.. written so far, `components` each
   };

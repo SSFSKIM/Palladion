@@ -1284,6 +1284,7 @@ const SceneEvaluator* RangeEvaluator::Impl::evaluator(ir::Diagnostics& d) const 
     // one is refused (clip_memo, bakes_available), and one that reaches none is answered.
     EvaluatorOptions o;
     o.defer_missing_bakes = true;
+    o.curves_in_lines = true;
     ++work.scenes;
     scene = SceneEvaluator::create(*container, why, o);
     if (!scene) scene_failure = why.items();

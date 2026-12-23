@@ -12,8 +12,8 @@ namespace {
 
 TEST(ViewGroup, WithoutAViewGroupTheSnapshotsAreUnchanged) {
   // The content of view_group_scene.h under a plain group, no view group named. The digest of
-  // every frame's snapshot at 1, 2 and 8 shutter steps is trunk 7ec39866's, before the member,
-  // recorded on the CPU build machine. The frame keys are digested apart: each key hashes its
+  // every frame's snapshot at 1, 2 and 8 shutter steps was trunk 7ec39866's, before the member, until
+  // its curve came to be drawn in cubics; recorded on the CPU build machine. The frame keys are digested apart: each key hashes its
   // snapshot's canonical encoding, which holds a presence byte for every member of a Draw2D, the
   // absent scene map's included (ir/hash.h), so every key moves once with the member, as with any
   // member added to the snapshot (trunk's: 0ac0798c5c43f1ea1454bb8a9e2794b38f50e30e134033f6068a531653c8373f);
@@ -31,8 +31,8 @@ TEST(ViewGroup, WithoutAViewGroupTheSnapshotsAreUnchanged) {
   const std::string snapshots = ir::blake3(all.snapshots).hex(), keys = ir::blake3(all.keys).hex();
   std::printf("view-group-less digests: snapshots %s, keys %s (package %s, schema version %u)\n", snapshots.c_str(),
               keys.c_str(), ir::blake3(b->file).hex().c_str(), b->container->package()->schema_version());
-  EXPECT_EQ(snapshots, "30b3e9be58ecfea69b83359af5d96b3066ad693870da4799d5fb1d2036816e5e");
-  EXPECT_EQ(keys, "1242bedf9b552aa8e63b0f9327eb33bac71f054f1d83b61557da5727c13e0444");
+  EXPECT_EQ(snapshots, "96488f69d3ef3bd17f70b92118b1532c768cca4dd22c9ffb6806946fecc679ba");
+  EXPECT_EQ(keys, "358cbf040825cb0bb8bb468814f676f716757e1e013e25c156cedda83e410959");
 }
 
 }  // namespace

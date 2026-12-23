@@ -1719,9 +1719,11 @@ TEST(SceneCorpus, RefusedFrames) {
 
 TEST(SceneCorpus, UnresolvedPlotsAreDrawnAndSaidAsProductionSaysThem) {
   // An oscillation finer than the 64 doubles its parameter has, on a track that magnifies it, uncovered
-  // by a trim, and one that never varies, on the screen and on an in-world card: every frame stands, and
-  // every mode says of it what the snapshot says (expect_same compares the messages too).
-  for (const bool on_card : {false, true}) {
+  // by a trim, and one that never varies, on the screen, on an in-world card, and the last alone, when the
+  // whole overlay is resident: every frame stands, and every mode says of each frame what the snapshot
+  // says (expect_same compares the messages too).
+  for (const char* name : {"loose", "loose-on-a-card", "loose-and-resident"}) {
+    const bool on_card = std::string(name) == "loose-on-a-card", alone = std::string(name) == "loose-and-resident";
     Package s;
     Spans span{s, {}};
     const E x = (s.b.param(0) - 1.0) * 0x1p46;
@@ -1731,21 +1733,23 @@ TEST(SceneCorpus, UnresolvedPlotsAreDrawnAndSaidAsProductionSaysThem) {
       parent = s.group(0, S::Embedding::PlanarInWorld);
     }
     styled(s, s.curve(parent, x, sin(x * 100.0), 1, 1 + 0x1p-46), 0.02, 0);
-    const auto moving = s.curve(parent, x, sin(x * 100.0 + s.b.time()), 1, 1 + 0x1p-46);
-    styled(s, moving, 0.02, 0);
-    s.tween(moving, P::Scale, span(0, 4), constant({1, 1, 1}), constant({3, 3, 1}));
-    s.tween(moving, P::TrimEnd, span(2, 4), constant({0.5}), constant({1}));
+    if (!alone) {
+      const auto moving = s.curve(parent, x, sin(x * 100.0 + s.b.time()), 1, 1 + 0x1p-46);
+      styled(s, moving, 0.02, 0);
+      s.tween(moving, P::Scale, span(0, 4), constant({1, 1, 1}), constant({3, 3, 1}));
+      s.tween(moving, P::TrimEnd, span(2, 4), constant({0.5}), constant({1}));
+    }
     span.finish(8);
     auto built = build(s);
     ASSERT_TRUE(built);
-    const auto results = expect_same(on_card ? "loose-on-a-card" : "loose", *built);
+    const auto results = expect_same(name, *built);
     ASSERT_FALSE(results.empty());
     EXPECT_EQ(results[0].refused_both, 0u);
     ir::Diagnostics d;
     auto e = evaluator(*built);
     ASSERT_TRUE(e);
     EXPECT_TRUE(e->snapshot(3, {2}, d));
-    EXPECT_EQ(d.items().size(), 2u) << messages(d);
+    EXPECT_EQ(d.items().size(), alone ? 1u : 2u) << messages(d);
   }
 }
 

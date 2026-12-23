@@ -76,7 +76,8 @@ namespace detail {
 /// Everything a memoized geometry step reads (its sources' input list, D7): the node (its
 /// constants: the curve's or ExprPath's program, the curve's parameter range and declared cuts,
 /// the morph's bake, the path operations and their source, a glyph's items); every value its
-/// live reads took, in the step's order; the instant if its expressions read time themselves;
+/// live reads took, in the step's order, and the instant if its expressions read time themselves,
+/// or, of a curve, the values its expressions make of the two (NodePrep::curve_split);
 /// a glyph's Choice; a morph's progress; a trim's and dash's TrimStart, TrimEnd and DashOffset;
 /// a curve's tolerance exponent. A warp, a box read in a frame and every other source are run as
 /// they are (D3; open.cpp sets which nodes come here).
@@ -86,10 +87,18 @@ ir::Hash geometry_key(const OpenedScene::Impl& o, const Scene& sc, const eval::E
   const eval::NodePrep& p = o.e->nodes[i];
   const eval::EvaluatedNode& n = node(sc, i);
   Encoder h("palladion.scene.memo.geometry.v1");
-  h.u32(i).u64(step.reads.size());
-  for (std::uint32_t r : step.reads) h.u64(bits(sc.reads[r]));
-  h.u8(o.varies->geometry_time(i) ? 1 : 0);
-  if (o.varies->geometry_time(i)) h.u64(std::uint64_t(t));
+  h.u32(i);
+  if (p.curve_split) {
+    const eval::Program& instant = p.curve_split->instant;
+    std::vector<double> values(instant.output_count());
+    instant.evaluate(eval::Point{eval::FrameGrid::seconds(t), {}, sc.reads}, std::span<double>(values));
+    for (double v : values) h.u64(bits(v));
+  } else {
+    h.u64(step.reads.size());
+    for (std::uint32_t r : step.reads) h.u64(bits(sc.reads[r]));
+    h.u8(o.varies->geometry_time(i) ? 1 : 0);
+    if (o.varies->geometry_time(i)) h.u64(std::uint64_t(t));
+  }
   if (p.chooses) h.u64(bits(n[P::Choice][0]));
   if (p.morph) h.u64(bits(n[P::MorphProgress][0]));
   if (p.ops.any) h.u64(bits(n[P::TrimStart][0])).u64(bits(n[P::TrimEnd][0])).u64(bits(n[P::DashOffset][0]));
