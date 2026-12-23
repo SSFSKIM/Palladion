@@ -146,7 +146,8 @@ TEST(Layers, OnesUnderAndOverAllElseShowAsInTheirPlaces) {
     apart_->at(0).stack = nullptr;
     CpuExecutor by;
     const auto drawn = [&](const std::shared_ptr<const std::vector<StepLayers>>& as) {
-      return CpuFrame(scene.frame, scene.width, scene.height, testing::scene_images, .05f, Keys::Write, nullptr, nullptr, &soft, as).sizes(0, by).finish();
+      const CpuFrame frame(scene.frame, scene.width, scene.height, testing::scene_images, .05f, Keys::Write, nullptr, nullptr, &soft, as);
+      return frame.sizes(0, by).finish();
     };
     const Overlay a = drawn(layers), b = drawn(apart_);
     EXPECT_LT(apart(a, b).most, .2) << scene.name;

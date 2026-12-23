@@ -17,14 +17,13 @@ constexpr uint32_t kStackKernels = 4;
 
 struct StackPush {
   uint64_t paints = 0, products = 0, pixels = 0, records = 0;
-  uint32_t width = 0, height = 0, begin = 0, count = 0, columns = 0, layers = 0, under = 0, base = 0;
+  uint32_t width = 0, height = 0, begin = 0, count = 0, columns = 0, layers = 0, under = 0, base = 0, with_ids = 0, pad = 0;
   uint64_t ids = 0;
-  uint32_t with_ids = 0, pad = 0;
 };
 using Layout = shaders::push::coverage2d_stack::g;
 static_assert(offsetof(StackPush, columns) == Layout::offset::columns && offsetof(StackPush, base) == Layout::offset::base &&
               offsetof(StackPush, ids) == Layout::offset::ids && offsetof(StackPush, with_ids) == Layout::offset::with_ids &&
-              Layout::size <= sizeof(StackPush));
+              Layout::size == sizeof(StackPush));
 
 bool alone(const LayerStack* s) { return s && !s->drawn; }
 

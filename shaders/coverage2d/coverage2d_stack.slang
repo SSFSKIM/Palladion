@@ -20,8 +20,9 @@ struct Stack {
     uint layers;
     uint under;          // of them the first, under the other draws
     uint base;           // 1 + the row that the first of them lies on; 0: on nothing
-    DescriptorHandle<RWTexture2D<uint>> ids;
     uint with_ids;
+    uint pad;
+    DescriptorHandle<RWTexture2D<uint>> ids;
 };
 [[vk::push_constant]] ConstantBuffer<Stack> g;
 
