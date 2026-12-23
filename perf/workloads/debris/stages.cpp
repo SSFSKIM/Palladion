@@ -25,6 +25,7 @@
 #include <map>
 #include <memory>
 #include <numeric>
+#include <set>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -147,6 +148,19 @@ void cpu(const Given& g, const std::shared_ptr<const scene::OpenedScene>& scene,
     const auto t3 = Clock::now();
     const auto data = std::make_shared<const view3d::FrameData>(d, settings, resources, *engine.residents());
     const auto t4 = Clock::now();
+    if (i == 1) {
+      const auto& p = data->view3d;
+      double tris[2] = {}, kernels = 0, still = 0;
+      std::set<ir::Hash> meshes;
+      for (int k = 0; k < 2; ++k) for (const auto x : k ? p.translucent : p.opaque) tris[k] += data->index_count(x) / 3;
+      for (const auto& x : d->scene3->draws) { if (x.kind != scene::Draw3::Kind::Mesh) ++kernels; }
+      double glyph_curves = double(p.curves.size()) / 8;
+      row.add("n_opaque", double(p.opaque.size())), row.add("n_translucent", double(p.translucent.size()));
+      row.add("tri_opaque", tris[0]), row.add("tri_translucent", tris[1]), row.add("n_formula_surfaces", kernels);
+      row.add("n_cards", double(d->scene3->cards.size())), row.add("n_card_paths", double(p.glyphs.size())), row.add("card_curves", glyph_curves);
+      double overlay_draws = 0; for (const auto& o : d->overlay) if (o) overlay_draws += double(o->draws.size());
+      row.add("n_overlay_draws", overlay_draws);
+    }
     if (roots.two_views) (void)view3d::ShutterData(data);
     const auto t5 = Clock::now();
     scene::Scene3 again = *d->scene3;
