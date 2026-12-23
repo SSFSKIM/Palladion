@@ -32,7 +32,7 @@ groupshared uint sStep[G2_MOST_STEPS];  // kind << 30 | an entry's place, or a g
 groupshared uint sMore[G2_MOST_STEPS];  // groups taken over << 16 | 1 + the innermost clip
 groupshared uint sClip[G2_MAX_ENT];     // its entry | 1 + the clip around it << 10 | its new number << 20 | used << 31
 groupshared uint sOpen[G2_MOST_OPEN], sOpenClip[G2_MOST_OPEN], sMaskAt[G2_MOST_OPEN];
-groupshared uint sFirst[G2_MOST_LEVELS+2], sBegin[G2_MOST_LEVELS+2], sItems[G2_MOST_LEVELS+2], sLevel[G2_MOST_LEVELS+2];
+groupshared uint sFirst[G2_MOST_OPEN], sBegin[G2_MOST_OPEN], sItems[G2_MOST_OPEN], sLevel[G2_MOST_OPEN];  // at most G2_MOST_LEVELS
 
 static const uint E_EDGED = 1u<<31, E_OPAQUE = 1u<<30, E_WHITE = 1u<<29, E_NORMAL = 1u<<28, E_PLUS = 1u<<27;
 static const uint E_PATH_TILE = E_PLUS-1u;
@@ -40,8 +40,12 @@ static const uint S_BEGIN = 0u, S_MASK = 1u, S_END = 2u, S_DRAW = 3u;
 static const uint L_NORMAL = 1u, L_SOLID = 2u, L_WHITE = 4u, L_LIGHT = 8u;  // of a level's items (Fold::Level)
 static const uint C_USED = 1u<<31;
 
-// Clip c, by one more than its place. A compiler may read what a condition guards, so 0 has to be within the array too.
-uint clip_of(uint c) { return sClip[max(c,1u)-1u]; }
+// One lane folds, and a compiler may have the others read along, or read what a condition guards: whatever the place is, it
+// has to lie in its array.
+uint ENT(uint i) { return i&(G2_MAX_ENT-1u); }
+uint STEP(uint i) { return i&(G2_MOST_STEPS-1u); }
+uint OPEN(uint i) { return i&(G2_MOST_OPEN-1u); }
+uint clip_of(uint c) { return sClip[ENT(c-1u)]; }  // by one more than its place
 
 uint* group_of(uint k) { return gDraws+cU(C_GROUPS)+G2_GROUP_WORDS*k; }
 static const uint GF_FIRST = 0u, GF_LAST = 1u, GF_MASK = 2u, GF_PARENT = 3u, GF_FLAGS = 4u, GF_END = 5u;
@@ -50,40 +54,40 @@ struct Folding {
   uint steps, clips, open, levels;  // how many
   [mutating] void push(uint kind, uint at, uint clip) {
     if (steps < G2_MOST_STEPS) {  // as the host has proven
-      sStep[steps] = kind<<30|at;
-      sMore[steps] = clip;
+      sStep[STEP(steps)] = kind<<30|at;
+      sMore[STEP(steps)] = clip;
     }
     ++steps;
   }
   [mutating] void level() {  // one that begins behind the last step
-    sFirst[levels] = steps;
-    sBegin[levels] = steps-1u;
-    sItems[levels] = 0u;
-    sLevel[levels] = L_NORMAL;
+    sFirst[OPEN(levels)] = steps;
+    sBegin[OPEN(levels)] = steps-1u;
+    sItems[OPEN(levels)] = 0u;
+    sLevel[OPEN(levels)] = L_NORMAL;
     ++levels;
   }
   void drop(uint from, uint to) {
-    for (uint i=from; i<to; ++i) sStep[i] = G2_NONE;
+    for (uint i=from; i<to; ++i) sStep[STEP(i)] = G2_NONE;
   }
   [mutating] void close() {
     --open;
-    const uint k = sOpen[open]&0x7fffffffu;
-    const bool in_mask = (sOpen[open]>>31) != 0u;
+    const uint k = sOpen[OPEN(open)]&0x7fffffffu;
+    const bool in_mask = (sOpen[OPEN(open)]>>31) != 0u;
     uint* it = group_of(k);
     const uint flags = it[GF_FLAGS];
     if ((flags&GROUP_ISOLATED) == 0u) return;
     bool masked = (flags&GROUP_MASKED) != 0u, empty = masked && !in_mask;
     if (in_mask) {
       --levels;
-      const uint mask = sLevel[levels];
-      empty = sItems[levels] == 0u;
-      if (sItems[levels] == 1u && (mask&L_SOLID) != 0u && ((flags&GROUP_LUMINANCE) == 0u || (mask&L_WHITE) != 0u)) {
-        steps = sMaskAt[open];
+      const uint mask = sLevel[OPEN(levels)];
+      empty = sItems[OPEN(levels)] == 0u;
+      if (sItems[OPEN(levels)] == 1u && (mask&L_SOLID) != 0u && ((flags&GROUP_LUMINANCE) == 0u || (mask&L_WHITE) != 0u)) {
+        steps = sMaskAt[OPEN(open)];
         masked = false;
       }
     }
     --levels;
-    const uint first = sFirst[levels], begin = sBegin[levels], items = sItems[levels], what = sLevel[levels], below = levels-1u;
+    const uint first = sFirst[OPEN(levels)], begin = sBegin[OPEN(levels)], items = sItems[OPEN(levels)], what = sLevel[OPEN(levels)], below = levels-1u;
     if (empty || items == 0u) {
       steps = begin;
       return;
@@ -91,26 +95,26 @@ struct Folding {
     const bool normal = (flags&GROUP_NORMAL) != 0u, solid = (what&L_SOLID) != 0u, plain = (what&L_NORMAL) != 0u;
     if (!masked && normal && (flags&GROUP_WHOLE) != 0u && (solid || (plain && ((what&L_LIGHT) == 0u || items == 1u)))) {
       if (solid) {  // it hides what its level below holds
-        drop(sFirst[below],first);
-        sFirst[below] = first;
-        sItems[below] = items;
-        sLevel[below] = what;
+        drop(sFirst[OPEN(below)],first);
+        sFirst[OPEN(below)] = first;
+        sItems[OPEN(below)] = items;
+        sLevel[OPEN(below)] = what;
       } else {
-        sStep[begin] = G2_NONE;
-        sItems[below] += items;
-        sLevel[below] |= what&L_LIGHT;
+        sStep[STEP(begin)] = G2_NONE;
+        sItems[OPEN(below)] += items;
+        sLevel[OPEN(below)] |= what&L_LIGHT;
       }
       return;
     }
     if (!masked && plain && items == 1u) {
-      sMore[steps-1u] += 1u<<16;
-      sStep[begin] = G2_NONE;
+      sMore[STEP(steps-1u)] += 1u<<16;
+      sStep[STEP(begin)] = G2_NONE;
     } else {
       push(S_END,k,0u);
     }
-    sItems[below] += 1u;
-    if (!normal) sLevel[below] &= ~L_NORMAL;
-    if (((what&L_LIGHT) != 0u && !solid) || (flags&GROUP_PLUS) != 0u) sLevel[below] |= L_LIGHT;
+    sItems[OPEN(below)] += 1u;
+    if (!normal) sLevel[OPEN(below)] &= ~L_NORMAL;
+    if (((what&L_LIGHT) != 0u && !solid) || (flags&GROUP_PLUS) != 0u) sLevel[OPEN(below)] |= L_LIGHT;
   }
 };
 
@@ -119,40 +123,40 @@ Folding fold(uint n) {
   f.steps = f.clips = f.open = f.levels = 0u;
   f.level();
   for (uint i=0u; i<n; ) {
-    const uint d = sDraw[i], what = sWhat[i];
+    const uint d = sDraw[ENT(i)], what = sWhat[ENT(i)];
     while (f.open != 0u) {
-      if (group_of(sOpen[max(f.open,1u)-1u]&0x7fffffffu)[GF_LAST] > d) break;
+      if (group_of(sOpen[OPEN(f.open-1u)]&0x7fffffffu)[GF_LAST] > d) break;
       f.close();
     }
     uint around = G2_NONE, clip = 0u, last = 0u;
     if (f.open != 0u) {
       const uint o = f.open-1u;
-      around = sOpen[o]&0x7fffffffu;
+      around = sOpen[OPEN(o)]&0x7fffffffu;
       uint* it = group_of(around);
-      bool in_mask = (sOpen[o]>>31) != 0u;
+      bool in_mask = (sOpen[OPEN(o)]>>31) != 0u;
       if (!in_mask && (it[GF_FLAGS]&GROUP_MASKED) != 0u && it[GF_MASK] <= d) {
-        if (sItems[f.levels-1u] == 0u) last = it[GF_LAST];  // a mask of nothing
+        if (sItems[OPEN(f.levels-1u)] == 0u) last = it[GF_LAST];  // a mask of nothing
         else {
           in_mask = true;
-          sOpen[o] |= 1u<<31;
-          sMaskAt[o] = f.steps;
+          sOpen[OPEN(o)] |= 1u<<31;
+          sMaskAt[OPEN(o)] = f.steps;
           f.push(S_MASK,around,0u);
           f.level();
         }
       }
-      if (!in_mask) clip = sOpenClip[o];
+      if (!in_mask) clip = sOpenClip[OPEN(o)];
     }
-    uint k = sGroup[i];
+    uint k = sGroup[ENT(i)];
     if (last == 0u && k == around) {
       const uint top = f.levels-1u;
       if ((what&(E_EDGED|E_OPAQUE)) == E_OPAQUE && clip == 0u) {  // it hides what its level holds
-        f.steps = sFirst[top];
-        sItems[top] = 1u;
-        sLevel[top] = L_NORMAL|L_SOLID|((what&E_WHITE) != 0u ? L_WHITE : 0u);
+        f.steps = sFirst[OPEN(top)];
+        sItems[OPEN(top)] = 1u;
+        sLevel[OPEN(top)] = L_NORMAL|L_SOLID|((what&E_WHITE) != 0u ? L_WHITE : 0u);
       } else {
-        sItems[top] += 1u;
-        if ((what&E_NORMAL) == 0u) sLevel[top] &= ~L_NORMAL;
-        if ((what&E_PLUS) != 0u) sLevel[top] |= L_LIGHT;
+        sItems[OPEN(top)] += 1u;
+        if ((what&E_NORMAL) == 0u) sLevel[OPEN(top)] &= ~L_NORMAL;
+        if ((what&E_PLUS) != 0u) sLevel[OPEN(top)] |= L_LIGHT;
       }
       f.push(S_DRAW,i,clip);
       ++i;
@@ -170,13 +174,13 @@ Folding fold(uint n) {
       else {
         if ((flags&GROUP_CLIPPED) != 0u) {
           if ((what&E_EDGED) != 0u) {
-            sClip[f.clips] = i|clip<<10;
+            sClip[ENT(f.clips)] = i|clip<<10;
             clip = ++f.clips;
           }
           ++i;
         }
-        sOpen[f.open] = k;
-        sOpenClip[f.open] = clip;
+        sOpen[OPEN(f.open)] = k;
+        sOpenClip[OPEN(f.open)] = clip;
         ++f.open;
         if ((flags&GROUP_ISOLATED) != 0u) {
           f.push(S_BEGIN,k,0u);
@@ -185,7 +189,7 @@ Folding fold(uint n) {
         continue;
       }
     }
-    for (; i < n; ++i) if (sDraw[i] >= last) break;
+    for (; i < n; ++i) if (sDraw[ENT(i)] >= last) break;
   }
   while (f.open != 0u) f.close();
   return f;
@@ -195,45 +199,45 @@ bool linear(uint blend) { return blend == BLEND_NORMAL || blend == BLEND_SCREEN 
 // The row that a draw paints with once `taken` groups handed themselves to it.
 uint row_of(uint d, uint taken) { return taken == 0u ? d : gDraws[cU(C_GROUP_OF)+2u*d+1u]+taken-1u; }
 
-// The folded list, to where its reader is. An entry's place is masked where one is read, for the reason at `clip_of`.
+// The folded list, to where its reader is.
 void put_steps(uint tile, uint first, Folding f) {
   const uint word = at(R_TCNT,1u,tile,0u);
   uint n = 0u, now = 1u, levels = 1u, deep = 0u, edged = 0u, own = 0u;
   bool held = false, sampled = false, graded_ = false;
   for (uint i=0u; i<f.steps; ++i) {
-    const uint s = sStep[i];
+    const uint s = sStep[STEP(i)];
     if (s == G2_NONE) continue;
-    const uint kind = s>>30, k = s&0x3fffffffu, more = sMore[i];
-    sStep[n] = s;
-    sMore[n] = more;
+    const uint kind = s>>30, k = s&0x3fffffffu, more = sMore[STEP(i)];
+    sStep[STEP(n)] = s;
+    sMore[STEP(n)] = more;
     ++n;
     held = held || kind != S_DRAW || (more&0xffffu) != 0u;
-    if (kind == S_BEGIN) sMaskAt[deep++] = now;
+    if (kind == S_BEGIN) sMaskAt[OPEN(deep++)] = now;
     if (kind == S_BEGIN || kind == S_MASK) ++now;
-    if (kind == S_END) now = sMaskAt[--deep];
+    if (kind == S_END) now = sMaskAt[OPEN(--deep)];
     levels = max(levels,now);
     if (kind == S_MASK) sampled = sampled || (group_of(k)[GF_FLAGS]&GROUP_LUMINANCE) != 0u;
     if (kind == S_END) sampled = sampled || !linear(gDraws[cU(C_ENDS)+4u*(group_of(k)[GF_END]+(more>>16))+2u]&15u);
     if (kind != S_DRAW) continue;
-    const uint flags = gDraws[G2_DRAW_WORDS*row_of(sDraw[k&(G2_MAX_ENT-1u)],more>>16)+10u];
+    const uint flags = gDraws[G2_DRAW_WORDS*row_of(sDraw[ENT(k)],more>>16)+10u];
     sampled = sampled || !linear(PAINT_BLEND(flags>>8));
     graded_ = graded_ || (flags&G2_GRADIENT) != 0u;
-    if ((sWhat[k&(G2_MAX_ENT-1u)]&E_EDGED) != 0u) ++own;
-    if ((sWhat[k&(G2_MAX_ENT-1u)]&E_EDGED) != 0u || (more&0xffffu) != 0u) ++edged;
-    for (uint c = more&0xffffu; c != 0u && (clip_of(c)&C_USED) == 0u; c = (clip_of(c)>>10)&1023u) sClip[c-1u] |= C_USED;
+    if ((sWhat[ENT(k)]&E_EDGED) != 0u) ++own;
+    if ((sWhat[ENT(k)]&E_EDGED) != 0u || (more&0xffffu) != 0u) ++edged;
+    for (uint c = more&0xffffu; c != 0u && (clip_of(c)&C_USED) == 0u; c = (clip_of(c)>>10)&1023u) sClip[ENT(c-1u)] |= C_USED;
   }
   if (!held) {
     for (uint i=0u; i<n; ++i) {
-      const uint k = sStep[i]&0x3fffffffu, e = at(R_ENT,G2_ENT_WORDS,first+i,0u);
-      gWork[e] = row_of(sDraw[k&(G2_MAX_ENT-1u)],sMore[i]>>16);
-      gWork[e+1u] = sWhat[k&(G2_MAX_ENT-1u)]&E_PATH_TILE;
+      const uint k = sStep[STEP(i)]&0x3fffffffu, e = at(R_ENT,G2_ENT_WORDS,first+i,0u);
+      gWork[e] = row_of(sDraw[ENT(k)],sMore[STEP(i)]>>16);
+      gWork[e+1u] = sWhat[ENT(k)]&E_PATH_TILE;
     }
     gWork[word] = n|G2_ORDERED|(own == 0u && !graded_ && n <= G2_MAX_FLAT ? G2_FLAT : 0u);
     return;
   }
   uint clips = 0u;
   for (uint c=0u; c<f.clips; ++c)
-    if ((sClip[c]&C_USED) != 0u) sClip[c] |= clips++<<20;
+    if ((sClip[ENT(c)]&C_USED) != 0u) sClip[ENT(c)] |= clips++<<20;
   uint steps, covers, slot;
   const bool fits = take(B_STEP_WORDS,n+2u*(edged+clips),steps) && take(B_COVERS,own+clips,covers) && take(B_HELD,1u,slot);
   if (!fits) return;
@@ -249,31 +253,31 @@ void put_steps(uint tile, uint first, Folding f) {
   InterlockedAdd(gWork[args+3u],1u);
   const uint after = to+n+2u*edged;
   for (uint c=0u; c<f.clips; ++c) {
-    const uint w = sClip[c], up = (w>>10)&1023u;
+    const uint w = sClip[ENT(c)], up = (w>>10)&1023u;
     if ((w&C_USED) == 0u) continue;
     const uint k = (w>>20)&1023u, e = w&1023u;
     gWork[after+2u*k] = covers+k;
     gWork[after+2u*k+1u] = up == 0u ? G2_NONE : (clip_of(up)>>20)&1023u;
-    gWork[list+2u*k] = tile|(gDraws[G2_DRAW_WORDS*sDraw[e]+10u]&1u)<<30|1u<<31;
-    gWork[list+2u*k+1u] = sWhat[e]&E_PATH_TILE;
+    gWork[list+2u*k] = tile|(gDraws[G2_DRAW_WORDS*sDraw[ENT(e)]+10u]&1u)<<30|1u<<31;
+    gWork[list+2u*k+1u] = sWhat[ENT(e)]&E_PATH_TILE;
   }
   uint layer = 0u, next = clips;
   bool opaque = cU(C_BASE+3) != 0u;
   for (uint i=0u; i<n; ++i) {
-    const uint kind = sStep[i]>>30, k = sStep[i]&0x3fffffffu, taken = sMore[i]>>16, clip = sMore[i]&0xffffu;
+    const uint kind = sStep[STEP(i)]>>30, k = sStep[STEP(i)]&0x3fffffffu, taken = sMore[STEP(i)]>>16, clip = sMore[STEP(i)]&0xffffu;
     uint entry = 3u<<30|kind<<28;
     if (kind == S_END) entry |= group_of(k)[GF_END]+taken;
     if (kind == S_DRAW) {
-      const uint what = sWhat[k&(G2_MAX_ENT-1u)];
+      const uint what = sWhat[ENT(k)];
       const bool own_edge = (what&E_EDGED) != 0u;
-      entry = cU(C_ROWS)+row_of(sDraw[k&(G2_MAX_ENT-1u)],taken);
+      entry = cU(C_ROWS)+row_of(sDraw[ENT(k)],taken);
       if (own_edge || clip != 0u) {
         entry |= 1u<<31;
         gWork[to+n+2u*layer] = own_edge ? covers+next : G2_NONE;
         gWork[to+n+2u*layer+1u] = clip != 0u ? (clip_of(clip)>>20)&1023u : G2_NONE;
         ++layer;
         if (own_edge) {
-          gWork[list+2u*next] = tile|(gDraws[G2_DRAW_WORDS*sDraw[k&(G2_MAX_ENT-1u)]+10u]&1u)<<30;
+          gWork[list+2u*next] = tile|(gDraws[G2_DRAW_WORDS*sDraw[ENT(k)]+10u]&1u)<<30;
           gWork[list+2u*next+1u] = what&E_PATH_TILE;
           ++next;
         }
