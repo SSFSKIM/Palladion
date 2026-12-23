@@ -223,7 +223,7 @@ def test_members_that_turn_into_one_shape_keep_their_shadows() -> None:
     scene.play(change)
     scene.to_wire()
     stands = [s for s, _ in change._cast]
-    assert len(stands) == 2 and all(len(s._casts["shadow"]) == 1 for s in stands)
+    assert len(stands) == 2 and all(len(s._casts["shadow"]) == 2 for s in stands)
 
 
 def test_what_has_no_picture_of_its_own_is_refused() -> None:
