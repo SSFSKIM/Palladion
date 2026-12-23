@@ -3166,7 +3166,7 @@ TEST(Device, AnOwnersObjectsAreMadeWithNoLayerLockHeld) {
     const uint64_t resident = f.d().residentBudget().used(), derived = f.d().derivedBudget().used();
     f.t->refuseAllocationsAfter(0);
     EXPECT_EQ(f.d().allocate(f.d().residentBudget(), 256, "refused")->state(), RangeState::Refused);
-    EXPECT_EQ(f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 256, {}, "b"}}, "q")->state(), ProductState::Refused);
+    EXPECT_EQ(f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 4096, {}, "b"}}, "q")->state(), ProductState::Refused);
     EXPECT_FALSE(resized(p->resize(0, 1024)));
     EXPECT_EQ(f.t->surfaces(Format::R8Unorm, 16, 16, 1)[0], nullptr);
     EXPECT_EQ(f.d().residentBudget().used(), resident) << "a refused range kept its reservation";
@@ -13246,9 +13246,9 @@ TEST(Device, ARequestWithinTheLargestAllocationIsNotRoundedPastIt) {
         ASSERT_TRUE(resized(grown->resize(0, most - 1)));  // into what the parts left
         EXPECT_EQ(detail::instruments().backendAllocs[size_t(detail::MemKind::Product)], 3u);
         auto other = d.product(d.derivedBudget(), {part(most)}, "the other part");
-        auto made = d.product(d.derivedBudget(), {part(4 * KiB)}, "made");
+        auto made = d.product(d.derivedBudget(), {part(4 * KiB)}, "made");  // in what `grown` left
         ASSERT_TRUE(resized(made->resize(0, most)));  // none is left: the device makes it
-        EXPECT_EQ(detail::instruments().backendAllocs[size_t(detail::MemKind::Product)], 5u);
+        EXPECT_EQ(detail::instruments().backendAllocs[size_t(detail::MemKind::Product)], 4u);
         // Past it, the device is asked and refuses.
         EXPECT_EQ(d.allocate(b, most + 256, "too large")->state(), RangeState::Refused);
         frame->release();
@@ -13655,7 +13655,7 @@ TEST(Device, AFullCardsRefusalWithinTheLimitIsTheDevices) {
     t->capMemory(~uint64_t(0));
 }
 
-// Device::reclaim gives back what was let go and what a need sent to its free. A wait on another budget gains nothing
+// Device::reclaim gives back what is kept past its budget's room and what a need sent to its free. A wait on another budget gains nothing
 // from the frame pool, so the call an owner makes for it takes nothing from the pool.
 TEST(FramePool, AReclaimForAWaitOnAnotherBudgetKeepsTheFramePool) {
     DeviceOptions o;
@@ -13678,9 +13678,11 @@ TEST(FramePool, AReclaimForAWaitOnAnotherBudgetKeepsTheFramePool) {
     EXPECT_EQ(calls, 0);
     held.reset();  // the wait's own event: its credit
     EXPECT_EQ(calls, 1);
+    EXPECT_EQ(f.d().reclaim().freed(), 0u) << "what was let go is kept for the next";
+    derived.setLimit(1);
     const Reclaimed dropped = f.d().reclaim();
     ASSERT_TRUE(dropped);
-    EXPECT_EQ(dropped.retiredBytes, 48 * KiB);
+    EXPECT_EQ(dropped.keptBytes, 48 * KiB);
     EXPECT_EQ(dropped.freed(), 48 * KiB) << "more than what was let go";
     EXPECT_EQ(f.t->framePool().freed, 0u);
     EXPECT_EQ(f.t->framePool().idleBytes, 32 * MiB);
@@ -14518,12 +14520,10 @@ TEST(Frame, PoisonFillsAProductAsItsFirstProducerBindsIt) {
         };
         auto whole = make(256, 0x11);
         const uint64_t was = whole->location(0).buffer;
-        auto open = kept ? f.admit(1 * KiB) : std::shared_ptr<Frame>();
         whole.reset();
-        EXPECT_TRUE(f.d().reclaim());
-        EXPECT_EQ(f.d().outstanding().spareRanges, kept ? 1u : 0u);
+        EXPECT_EQ(f.d().outstanding().spareRanges, 1u);
+        if (!kept) giveBackKept(f.d(), f.d().derivedBudget());
         auto half = make(128, 0x22);
-        open.reset();
         ASSERT_EQ(half->location(0).buffer, was) << "the case is not over the first product's memory";
         for (int reader = 0; reader < 2; ++reader) {
             Builder b;
