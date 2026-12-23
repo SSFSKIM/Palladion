@@ -629,37 +629,59 @@ C4 straight(const C4& c, F&& f) {
 
 int64_t wide(std::span<const uint32_t> w, size_t at) { return int64_t(uint64_t(w[at + 1]) << 32 | w[at]); }
 
-// The spline over three by three cells, a cell past the edge being nothing: its value, and its second derivatives by
-// `spread`. All sums stay in 32 bits, since the cells hold a blur three of them wide.
-C4 spline(const Cells& cells, int64_t u, int64_t v, const std::array<int32_t, 3>& spread) {
-  const int64_t x = (u >> 32) - 1, y = (v >> 32) - 1;
-  if (x <= -3 || y <= -3 || x >= int64_t(cells.width) || y >= int64_t(cells.height)) return kClear;
-  const auto weights = [](int64_t at) {
-    const uint32_t a = uint32_t(at >> 17) & 32767u, b = 32768 - a, first = (b * b + 32768) >> 16, last = (a * a + 32768) >> 16;
-    return std::array{std::array{int32_t(first), int32_t(32768 - first - last), int32_t(last)}, std::array{int32_t(a) - 32768, 32768 - 2 * int32_t(a), int32_t(a)}};
-  };
-  const auto [p, dp] = weights(u);
-  const auto [q, dq] = weights(v);
-  const std::array halves{(q[0] + 1) >> 1, 16384 - ((q[0] + 1) >> 1) - ((q[2] + 1) >> 1), (q[2] + 1) >> 1};
-  C4 out = kClear;
-  for (uint32_t channel = cells.colour ? 0 : 3; channel < 4; ++channel) {
-    std::array<int32_t, 3> along, slope;
-    int32_t sum = 0;
-    for (size_t m = 0; m < 3; ++m) {
-      std::array<int32_t, 3> c{};
-      for (int64_t n = 0; n < 3; ++n)
-        if (y + int64_t(m) >= 0 && y + int64_t(m) < cells.height && x + n >= 0 && x + n < cells.width)
-          c[size_t(n)] = int32_t(cells.at(uint32_t(x + n), uint32_t(y + int64_t(m)), channel));
-      along[m] = int32_t((uint32_t(p[0] * c[0]) + uint32_t(p[1]) * uint32_t(c[1]) + uint32_t(p[2] * c[2]) + 16384) >> 15);
-      slope[m] = (dp[0] * (c[0] - c[1]) + dp[2] * (c[2] - c[1]) + 16384) >> 15;  // the three add up to nothing
-      const int32_t bent = c[0] - 2 * c[1] + c[2];
-      sum += halves[m] * (along[m] + ((spread[0] * bent + 8192) >> 14));
-    }
-    const int32_t across = (((dq[0] >> 1) * (slope[0] - slope[1]) + (dq[2] >> 1) * (slope[2] - slope[1])) + 8192) >> 14;
-    sum += spread[1] * (along[0] - 2 * along[1] + along[2]) + spread[2] * across;
-    sum = std::max(sum, 0);
-    out[channel] = std::min((uint32_t(sum) + (uint32_t(sum) >> 16) + 32) >> 6, kOne);
+// Pictures are read in binary32, each operation rounded by itself and in the order that is written here: what a cell
+// holds, a quadratic spline's weights and their sums. All values are 0 or far above the smallest normal one.
+float cell(uint32_t v) { return std::bit_cast<float>(v << 7 | 0x3f800000u) - 1.f; }  // of 2^16
+constexpr float kWhole = 0x1.0001p0f;  // a cell's 65535 to one
+uint32_t fixed(float v) { return (std::bit_cast<uint32_t>(v + 1.f) - 0x3f800000u) << 1; }  // [0, 1] to 2^-24
+
+// The spline over three by three cells from (x, y) on, (a, b) into the middle one, with its second derivatives by
+// `spread`: along each axis as the weights' own, and across.
+float spline(const Cells& cells, uint32_t x, uint32_t y, float a, float b, std::span<const float, 3> spread, uint32_t channel) {
+  const float e = 1.f - a, f = 1.f - b;
+  const float p0 = .5f * (e * e) + spread[0], p2 = .5f * (a * a) + spread[0], p1 = (1.f - p0) - p2;
+  const float q0 = .5f * (f * f) + spread[1], q2 = .5f * (b * b) + spread[1], q1 = (1.f - q0) - q2;
+  std::array<float, 3> along, slope;
+  for (uint32_t m = 0; m < 3; ++m) {
+    const float c0 = cell(cells.at(x, y + m, channel)), c1 = cell(cells.at(x + 1, y + m, channel)), c2 = cell(cells.at(x + 2, y + m, channel));
+    along[m] = (p0 * c0 + p1 * c1) + p2 * c2;
+    slope[m] = (a * c2 - e * c0) + (e - a) * c1;
   }
+  const float mean = (q0 * along[0] + q1 * along[1]) + q2 * along[2];
+  return spread[2] == 0 ? mean : mean + spread[2] * ((b * slope[2] - f * slope[0]) + (f - b) * slope[1]);
+}
+
+// What a picture holds at a pixel, in its own light; an alpha alone in the fourth.
+std::array<float, 4> read(const PlacedPicture& p, int x, int y) {
+  const std::span<const uint32_t> w = p.place;
+  const auto real = [&](size_t at) { return std::bit_cast<float>(w[at]); };
+  const float share = real(PICTURE_SHARE);
+  const bool colour = w[PICTURE_FLAGS] & PICTURE_COLOUR;
+  std::array<float, 4> out{};
+  if (share != 0 && p.kept) {
+    const uint32_t bits = PICTURE_BITS(w[PICTURE_FLAGS]), reads = w[PICTURE_READS];
+    const auto gain = [&](size_t at, int by) { return int64_t(int32_t(w[at])) * by; };
+    int64_t u = gain(PICTURE_TURN, x) + gain(PICTURE_TURN + 2, y) + wide(w, PICTURE_FROM);
+    int64_t v = gain(PICTURE_TURN + 1, x) + gain(PICTURE_TURN + 3, y) + wide(w, PICTURE_FROM + 2);
+    const std::array spread{real(PICTURE_SPREAD), real(PICTURE_SPREAD + 1), real(PICTURE_SPREAD + 2)};
+    const auto part = [&](int64_t at) { return std::bit_cast<float>(uint32_t(at) << (32 - bits) >> 9 | 0x3f800000u) - 1.f; };
+    // The three outermost cells on each side are 0, so all that lies past them is.
+    const auto first = [&](int64_t at, uint32_t size) { return uint32_t(std::clamp(int32_t(at >> bits), 0, int32_t(size) - 3)); };
+    for (uint32_t k = 0; k < reads; ++k, u += int32_t(w[PICTURE_STEP]), v += int32_t(w[PICTURE_STEP + 1]))
+      for (uint32_t i = colour ? 0 : 3; i < 4; ++i)
+        out[i] += spline(*p.kept, first(u, p.kept->width), first(v, p.kept->height), part(u), part(v), spread, i);
+    if (reads != 1)
+      for (float& c : out) c *= real(PICTURE_PER);
+  }
+  if (share != 1) {
+    const int64_t nx = int64_t(x) - int32_t(w[PICTURE_CORNER]), ny = int64_t(y) - int32_t(w[PICTURE_CORNER + 1]);
+    const bool inside = p.narrow && nx >= 0 && ny >= 0 && nx < p.narrow->width && ny < p.narrow->height;
+    for (uint32_t i = colour ? 0 : 3; i < 4; ++i) {
+      const float own = inside ? cell(p.narrow->at(uint32_t(nx), uint32_t(ny), i)) : 0.f;
+      out[i] = share == 0 ? own : share * out[i] + (1.f - share) * own;
+    }
+  }
+  for (float& c : out) c = std::clamp(c * kWhole, 0.f, 1.f);
   return out;
 }
 
@@ -670,43 +692,25 @@ C4 to_encoded(const C4& c) { return straight(c, code_of); }
 std::span<const uint32_t> encode_table() { return transfer().encode; }
 
 C4 picture_at(const PlacedPicture& p, int x, int y) {
-  const std::span<const uint32_t> w = p.place;
-  const uint32_t share = w[PICTURE_SHARE];
-  C4 kept = kClear, narrow = kClear;
-  if (share && p.kept) {
-    const int64_t X = 2 * int64_t(x) + 1, Y = 2 * int64_t(y) + 1, reads = w[PICTURE_READS];
-    const int64_t du = wide(w, PICTURE_STEP), dv = wide(w, PICTURE_STEP + 2);
-    int64_t u = wide(w, PICTURE_U) * X + wide(w, PICTURE_U + 2) * Y + wide(w, PICTURE_U + 4) - ((du * (reads - 1)) >> 1);
-    int64_t v = wide(w, PICTURE_V) * X + wide(w, PICTURE_V + 2) * Y + wide(w, PICTURE_V + 4) - ((dv * (reads - 1)) >> 1);
-    const std::array spread{int32_t(w[PICTURE_SPREAD]), int32_t(w[PICTURE_SPREAD + 1]), int32_t(w[PICTURE_SPREAD + 2])};
-    for (int64_t k = 0; k < reads; ++k, u += du, v += dv) {
-      const C4 c = spline(*p.kept, u, v, spread);
-      for (size_t i = 0; i < 4; ++i) kept[i] += c[i];
-    }
-    if (reads > 1)
-      for (uint32_t& c : kept) c = (c + uint32_t(reads) / 2) / uint32_t(reads);
-  }
-  if (share < kOne && p.narrow) {
-    const int64_t nx = int64_t(x) - int32_t(w[PICTURE_CORNER]), ny = int64_t(y) - int32_t(w[PICTURE_CORNER + 1]);
-    if (nx >= 0 && ny >= 0 && nx < p.narrow->width && ny < p.narrow->height)
-      for (uint32_t k = p.narrow->colour ? 0 : 3; k < 4; ++k) {
-        const uint32_t c = p.narrow->at(uint32_t(nx), uint32_t(ny), k);
-        narrow[k] = (c << 8) + (c >> 8) + (c >> 15);
-      }
-  }
-  C4 r;
-  for (size_t k = 0; k < 4; ++k) r[k] = share == kOne ? kept[k] : share == 0 ? narrow[k] : mul_fixed(kept[k], share) + mul_fixed(narrow[k], kOne - share);
-  return w[PICTURE_FLAGS] & PICTURE_LINEAR ? to_encoded(r) : r;
+  const auto c = read(p, x, y);
+  const C4 r{fixed(c[0]), fixed(c[1]), fixed(c[2]), fixed(c[3])};
+  return p.place[PICTURE_FLAGS] & PICTURE_LINEAR ? to_encoded(r) : r;
 }
 
 C4 colour_at(const Paint& p, const Paints& of, int x, int y) {
   C4 c;
   if (p.kind() == PAINT_PICTURE) {
     const PlacedPicture& at = of.pictures[p.gradient];
-    c = picture_at(at, x, y);
-    if (at.place[PICTURE_FLAGS] & PICTURE_INVERSE) c[3] = kOne - c[3];
-    const bool colour = at.place[PICTURE_FLAGS] & PICTURE_COLOUR;
-    for (size_t k = 0; k < 4; ++k) c[k] = mul_fixed(colour ? c[k] : c[3], at.place[PICTURE_TINT + k]);
+    const uint32_t flags = at.place[PICTURE_FLAGS];
+    const auto tint = [&](size_t k) { return std::bit_cast<float>(at.place[PICTURE_TINT + k]); };
+    if (flags & PICTURE_LINEAR) {
+      c = picture_at(at, x, y);
+      for (size_t k = 0; k < 4; ++k) c[k] = mul_fixed(c[k], fixed(tint(k)));
+      return c;
+    }
+    auto v = read(at, x, y);
+    if (flags & PICTURE_INVERSE) v[3] = 1.f - v[3];
+    for (size_t k = 0; k < 4; ++k) c[k] = fixed(v[flags & PICTURE_COLOUR ? k : 3] * tint(k));
     return c;
   }
   const auto gradients = of.gradients;
@@ -797,7 +801,8 @@ PaintTable paint_table(const Paints& paints, size_t row_words) {
         it->second = place(c->words.size());
         std::ranges::copy(c->words, t.words.begin() + ptrdiff_t(it->second - row_words));
       }
-      w[to] = it->second, w[to + 1] = c->width, w[to + 2] = c->height, w[to + 3] = c->pitch();
+      const uint32_t less = to == PICTURE_KEPT ? 3 : 0;
+      w[to] = it->second, w[to + 1] = c->width - less, w[to + 2] = c->height - less, w[to + 3] = c->pitch();
     };
     put(p.kept, PICTURE_KEPT), put(p.narrow, PICTURE_NARROW);
     if (w[PICTURE_FLAGS] & PICTURE_LINEAR) {

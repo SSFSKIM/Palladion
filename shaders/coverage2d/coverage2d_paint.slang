@@ -207,42 +207,64 @@ uint4 gradientAt(uint* table, uint4 v, uint what, uint2 pixel) {
     return before ? list.color(0u) : list.at(i, q);
 }
 
-// The cells of a picture: the first one's word, the width, the height, words a row.
-struct Cells {
-    uint* table;
-    uint4 at;
-    bool colour;
+// Pictures are read in binary32, in the operations and the order of paint.cpp's `spline` and `read`.
+float partOf(uint bits23) { return asfloat(bits23 | 0x3F800000u) - 1.0f; }
+float2 cellsOf(uint pair) { return float2(partOf((pair & 0xFFFFu) << 7), partOf((pair >> 16) << 7)); }
+uint fixedOf(float v) { return (asuint(v + 1.0f) - 0x3F800000u) << 1; }
 
-    uint4 cell(int x, int y) {  // one past the edge is nothing; an alpha alone is in w
-        if (uint(x) >= at.y || uint(y) >= at.z) return uint4(0u);
-        uint* row = table + at.x + uint(y) * at.w;
-        if (colour) {
-            const uint2 c = *(uint2*)(row + 2u * uint(x));
-            return uint4(c.x & 0xFFFFu, c.x >> 16, c.y & 0xFFFFu, c.y >> 16);
-        }
-        return uint4(0u, 0u, 0u, (row[uint(x) >> 1] >> ((uint(x) & 1u) << 4)) & 0xFFFFu);
-    }
-    // paint.cpp's `spline`.
-    uint4 spline(int64_t u, int64_t v, int3 spread) {
-        const int64_t x = (u >> 32) - 1l, y = (v >> 32) - 1l;
-        if (x <= -3l || y <= -3l || x >= int64_t(at.y) || y >= int64_t(at.z)) return uint4(0u);
-        const uint a = uint(u >> 17) & 32767u, b = 32768u - a, e = uint(v >> 17) & 32767u, f = 32768u - e;
-        const uint p0 = (b * b + 32768u) >> 16, p2 = (a * a + 32768u) >> 16, p1 = 32768u - p0 - p2;
-        const int h0 = int((((f * f + 32768u) >> 16) + 1u) >> 1), h2 = int((((e * e + 32768u) >> 16) + 1u) >> 1);
-        int4 along[3], slope[3];
-        int4 sum = int4(0);
-        [ForceUnroll] for (int m = 0; m < 3; ++m) {
-            const uint4 c0 = cell(int(x), int(y) + m), c1 = cell(int(x) + 1, int(y) + m), c2 = cell(int(x) + 2, int(y) + m);
-            along[m] = int4((p0 * c0 + p1 * c1 + p2 * c2 + 16384u) >> 15);
-            slope[m] = (-int(b) * int4(c0 - c1) + int(a) * int4(c2 - c1) + 16384) >> 15;
-            sum += (m == 0 ? h0 : m == 1 ? 16384 - h0 - h2 : h2) * (along[m] + ((spread.x * int4(c0 - 2u * c1 + c2) + 8192) >> 14));
-        }
-        const int4 across = ((-int(f) >> 1) * (slope[0] - slope[1]) + (int(e) >> 1) * (slope[2] - slope[1]) + 8192) >> 14;
-        sum += spread.y * (along[0] - 2 * along[1] + along[2]) + spread.z * across;
-        const uint4 r = uint4(max(sum, 0));
-        return min((r + (r >> 16) + 32u) >> 6, kOne);
+// The weights of three by three cells and of their slopes.
+struct Weights {
+    float a, e, b, f;
+    float3 p, q;
+    float cross;
+    __init(float2 at, float3 spread) {
+        a = at.x;
+        b = at.y;
+        e = 1.0f - a;
+        f = 1.0f - b;
+        const float p0 = 0.5f * (e * e) + spread.x, p2 = 0.5f * (a * a) + spread.x;
+        const float q0 = 0.5f * (f * f) + spread.y, q2 = 0.5f * (b * b) + spread.y;
+        p = float3(p0, (1.0f - p0) - p2, p2);
+        q = float3(q0, (1.0f - q0) - q2, q2);
+        cross = spread.z;
     }
 };
+// The mean of the cells that `cellsOfRow(m, c0, c1, c2)` gives.
+#define SPLINE(T, W, ROW)                                                                                   \
+    T along[3], slope[3];                                                                                   \
+    [ForceUnroll] for (uint m = 0u; m < 3u; ++m) {                                                          \
+        T c0, c1, c2;                                                                                       \
+        ROW                                                                                                 \
+        along[m] = (W.p.x * c0 + W.p.y * c1) + W.p.z * c2;                                                  \
+        slope[m] = (W.a * c2 - W.e * c0) + (W.e - W.a) * c1;                                                \
+    }                                                                                                       \
+    T mean = (W.q.x * along[0] + W.q.y * along[1]) + W.q.z * along[2];                                      \
+    if (W.cross != 0.0f) mean = mean + W.cross * ((W.b * slope[2] - W.f * slope[0]) + (W.f - W.b) * slope[1]); \
+    return mean;
+
+float alphaMean(uint* table, uint4 cells, uint2 at, Weights w) {
+    uint word = cells.x + at.y * cells.w + (at.x >> 1);
+    const uint odd = (at.x & 1u) << 4;
+    SPLINE(float, w,
+        const uint64_t four = ((uint64_t(table[word + 1u]) << 32) | uint64_t(table[word])) >> odd;
+        const float2 two = cellsOf(uint(four));
+        c0 = two.x;
+        c1 = two.y;
+        c2 = partOf((uint(four >> 32) & 0xFFFFu) << 7);
+        word += cells.w;)
+}
+float4 colourOf(uint* table, uint word) {
+    const uint2 c = *(uint2*)(table + word);
+    return float4(cellsOf(c.x), cellsOf(c.y));
+}
+float4 colourMean(uint* table, uint4 cells, uint2 at, Weights w) {
+    uint word = cells.x + at.y * cells.w + 2u * at.x;
+    SPLINE(float4, w,
+        c0 = colourOf(table, word);
+        c1 = colourOf(table, word + 2u);
+        c2 = colourOf(table, word + 4u);
+        word += cells.w;)
+}
 
 // From linear light to encoded, premultiplied; what a colour has beyond its alpha is light added to it.
 uint codeOf(uint* encode, uint v) {
@@ -266,37 +288,55 @@ uint4 toEncoded(uint* encode, uint4 c) {
 
 // A blurred picture as the draw's paint, whose tint and opacity are in the place.
 uint4 pictureAt(uint* table, uint first, uint2 pixel) {
-    const Place place = { (uint4*)(table + first) };
-    const uint4 head = place.w[0];
-    const uint flags = head.x, share = head.z;
+    uint4* place = (uint4*)(table + first);
+    const uint4 head = place[0];
+    const uint flags = head.x, reads = head.y;
+    const float share = asfloat(head.z);
     const bool colour = (flags & PICTURE_COLOUR) != 0u;
-    uint4 kept = uint4(0u), narrow = uint4(0u);
-    const Cells wide = { table, place.w[PICTURE_KEPT / 4u], colour }, own = { table, place.w[PICTURE_NARROW / 4u], colour };
-    if (share != 0u && wide.at.x != 0u) {
-        const int64_t2 p = int64_t2(2u * pixel + 1u);
-        const uint reads = head.y;
-        const int64_t du = word64(place.pair(PICTURE_STEP)), dv = word64(place.pair(PICTURE_STEP + 2));
-        int64_t u = place.times(place.pair(PICTURE_U), p.x) + place.times(place.pair(PICTURE_U + 2), p.y) + word64(place.pair(PICTURE_U + 4)) - ((du * int64_t(reads - 1u)) >> 1);
-        int64_t v = place.times(place.pair(PICTURE_V), p.x) + place.times(place.pair(PICTURE_V + 2), p.y) + word64(place.pair(PICTURE_V + 4)) - ((dv * int64_t(reads - 1u)) >> 1);
-        const int3 spread = int3(place.w[PICTURE_SPREAD / 4u].xyz);
+    float4 c = float4(0.0f);
+    const uint4 cells = place[PICTURE_KEPT / 4];
+    if (share != 0.0f && cells.x != 0u) {
+        const int4 turn = int4(place[PICTURE_TURN / 4]);
+        const uint4 from = place[PICTURE_FROM / 4], rest = place[PICTURE_SPREAD / 4];
+        const uint bits = PICTURE_BITS(flags);
+        int64_t u = int64_t(turn.x) * int64_t(pixel.x) + (int64_t(turn.z) * int64_t(pixel.y) + word64(from.xy));
+        int64_t v = int64_t(turn.y) * int64_t(pixel.x) + (int64_t(turn.w) * int64_t(pixel.y) + word64(from.zw));
         [loop] for (uint k = 0u; k < reads; ++k) {
-            kept += wide.spline(u, v, spread);
-            u += du;
-            v += dv;
+            // The three outermost cells on each side are 0, so all that lies past them is.
+            const uint2 at = uint2(clamp(int2(int(u >> bits), int(v >> bits)), int2(0), int2(cells.yz)));
+            const Weights w = Weights(float2(partOf((uint(u) << (32u - bits)) >> 9), partOf((uint(v) << (32u - bits)) >> 9)), asfloat(rest.xyz));
+            if (colour) c += colourMean(table, cells, at, w);
+            else c.w += alphaMean(table, cells, at, w);
+            if (reads == 1u) break;
+            const int2 step = int2(place[PICTURE_STEP / 4].xy);
+            u += int64_t(step.x);
+            v += int64_t(step.y);
         }
-        if (reads > 1u) kept = (kept + reads / 2u) / reads;
+        if (reads != 1u) c *= asfloat(rest.w);
     }
-    if (share < kOne && own.at.x != 0u) {
-        const int2 at = int2(pixel) - int2(place.pair(PICTURE_CORNER));
-        const uint4 c = own.cell(at.x, at.y);
-        narrow = (c << 8) + (c >> 8) + (c >> 15);
+    if (share != 1.0f) {
+        const uint4 narrow = place[PICTURE_NARROW / 4];
+        const uint2 at = pixel - place[PICTURE_STEP / 4].zw;
+        const bool inside = at.x < narrow.y && at.y < narrow.z;
+        float4 own = float4(0.0f);
+        if (inside && colour) own = colourOf(table, narrow.x + at.y * narrow.w + 2u * at.x);
+        if (inside && !colour) own.w = partOf(((table[narrow.x + at.y * narrow.w + (at.x >> 1)] >> ((at.x & 1u) << 4)) & 0xFFFFu) << 7);
+        c = share == 0.0f ? own : share * c + (1.0f - share) * own;
     }
-    uint4 c = share == kOne ? kept : share == 0u ? narrow : mulFixed4(kept, share) + mulFixed4(narrow, kOne - share);
-    if ((flags & PICTURE_LINEAR) != 0u) c = toEncoded(table + head.w, c);
-    if ((flags & PICTURE_INVERSE) != 0u) c.w = kOne - c.w;
-    if (!colour) c = uint4(c.w);
-    const uint4 tint = place.w[PICTURE_TINT / 4u];
-    return uint4(mulFixed(c.x, tint.x), mulFixed(c.y, tint.y), mulFixed(c.z, tint.z), mulFixed(c.w, tint.w));
+    const float whole = asfloat(0x3F800080u);  // a cell's 65535 to one
+    const float4 tint = asfloat(place[PICTURE_TINT / 4]);
+    if (!colour) {
+        const float alpha = clamp(c.w * whole, 0.0f, 1.0f);
+        c = float4((flags & PICTURE_INVERSE) != 0u ? 1.0f - alpha : alpha);
+    } else {
+        c = clamp(c * whole, float4(0.0f), float4(1.0f));
+        if ((flags & PICTURE_LINEAR) != 0u) {
+            const uint4 e = toEncoded(table + head.w, uint4(fixedOf(c.x), fixedOf(c.y), fixedOf(c.z), fixedOf(c.w)));
+            return mulFixed4(e, fixedOf(tint.w));  // it is not tinted
+        }
+    }
+    c = c * tint;
+    return uint4(fixedOf(c.x), fixedOf(c.y), fixedOf(c.z), fixedOf(c.w));
 }
 
 uint4 blend(uint mode, uint4 d, uint4 s) {

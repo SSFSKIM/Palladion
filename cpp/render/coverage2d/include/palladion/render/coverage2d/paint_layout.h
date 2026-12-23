@@ -60,22 +60,25 @@
 
 // A picture's place. Cells are 16 bits a channel, 65535 being one: an alpha alone two to a word, low half first, or
 // premultiplied in the blur's own light, red and green in a word, blue and alpha in the next. They follow in the table.
-#define PICTURE_WORDS 40
+// What a pixel of a kept alpha needs comes first, four words at a time. f32: a binary32.
+#define PICTURE_WORDS 32
 #define PICTURE_FLAGS 0
 #define PICTURE_COLOUR 1u   // four channels
 #define PICTURE_LINEAR 2u   // in linear light
 #define PICTURE_INVERSE 4u  // one less the alpha
+#define PICTURE_BITS(flags) ((flags) >> 8)  // below a cell in the kept picture's coordinates, 16 to 30
 #define PICTURE_READS 1     // of the kept picture, along the pixel's longer side
-#define PICTURE_SHARE 2     // of the kept picture, 2^-24; the rest is the narrow one's
+#define PICTURE_SHARE 2     // f32: of the kept picture; the rest is the narrow one's
 #define PICTURE_ENCODE 3    // the word of the table from linear light, where one is needed
-#define PICTURE_KEPT 4      // the cells' first word, width, height, words a row
-#define PICTURE_NARROW 8    // the same of the picture on the output's own pixels
-#define PICTURE_CORNER 12   // and the pixel of its first cell
-#define PICTURE_U 16        // A, B, C as a gradient's place has them, int64: where a pixel's centre lies, 2^-32 of a cell
-#define PICTURE_V 22
-#define PICTURE_STEP 28     // int64, along u and v: from one read to the next
-#define PICTURE_SPREAD 32   // int, 2^-14 square cells: what the spline's second derivatives count, along u, v, and across
-#define PICTURE_TINT 36     // the draw's colour premultiplied, 2^-24; where it is not tinted, its opacity in all four
+#define PICTURE_KEPT 4      // the cells' first word, width less 3, height less 3, words a row; none: PICTURE_SHARE is not read
+#define PICTURE_TURN 8      // int: what u, then v, gain by a pixel along x, then along y
+#define PICTURE_FROM 12     // int64: u and v at pixel 0's first read, less a cell
+#define PICTURE_SPREAD 16   // f32, square cells: what the spline's second derivatives count, along u, v, and across
+#define PICTURE_PER 19      // f32: 1 / reads
+#define PICTURE_TINT 20     // f32: the draw's colour premultiplied; where it is not tinted, its opacity in all four
+#define PICTURE_STEP 24     // int, along u and v: from one read to the next
+#define PICTURE_CORNER 26   // int: the pixel of the narrow picture's first cell
+#define PICTURE_NARROW 28   // the cells' first word, width, height, words a row, of the picture on the output's own pixels
 
 // From linear light, 2^-16, to sRGB-encoded, 2^-24: every fourth value below ENCODE_FINE, then every 64th.
 #define ENCODE_FINE 4096u

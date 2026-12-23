@@ -74,11 +74,12 @@ inline Seen check_streams(const CpuStep& step) {
       hold(p[0] % 4 == 0 && p[3] == 1u << 24, "a picture's row differs");
       const auto cells = [&](const std::shared_ptr<const Cells>& c, size_t at) {
         if (!c) return hold(w[at] == 0, "a picture that is not there");
-        hold(w[at] % 4 == 0 && w[at + 1] == c->width && w[at + 2] == c->height && w[at + 3] == c->pitch(), "a picture's extent differs");
+        const uint32_t less = at == PICTURE_KEPT ? 3 : 0;
+        hold(w[at] % 4 == 0 && w[at + 1] + less == c->width && w[at + 2] + less == c->height && w[at + 3] == c->pitch(), "a picture's extent differs");
         hold(std::ranges::equal(std::span(paints).subspan(w[at], c->words.size()), c->words), "a picture's cells differ");
       };
       cells(picture.kept, PICTURE_KEPT), cells(picture.narrow, PICTURE_NARROW);
-      hold(std::equal(w + PICTURE_CORNER, w + PICTURE_WORDS, picture.place.begin() + PICTURE_CORNER), "a picture's place differs");
+      hold(std::equal(w + PICTURE_TURN, w + PICTURE_NARROW, picture.place.begin() + PICTURE_TURN), "a picture's place differs");
       continue;
     }
     if (draws[i].kind() != PAINT_SOLID) {

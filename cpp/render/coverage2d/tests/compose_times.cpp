@@ -4,7 +4,7 @@
 // run it alone on the machine, with the clocks held (tools/measure
 // --hold-clocks), without validation (PALLADION_GPU_NO_VALIDATION=1).
 //
-//   pld-n5-compose-times LAPS PACKAGES|- [CAPTURE...|knot:POINTS[xCOPIES]...|paint:NAME|FILE.draws...]
+//   pld-n5-compose-times LAPS PACKAGES|- [CAPTURE...|knot:POINTS[xCOPIES]...|paint:NAME|FILE.draws|FILE.blurs...]
 //
 // A knot is a line of POINTS turning about inside 40 pixels, so all of it is in
 // a few tiles: the front passes' slowest kernel. COPIES of it are apart.
@@ -20,6 +20,7 @@
 #include <cstdio>
 #include <map>
 
+#include "blurs_file.h"
 #include "cpu_corpus.h"
 #include "draws_file.h"
 #include "node_fixture.h"
@@ -164,6 +165,13 @@ int main(int argc, char** argv) try {
     if (file.ends_with(".draws")) {
       for (const auto size : kSizes)
         measure(file.substr(file.rfind('/') + 1), palladion::render::coverage2d::testing::read_draws(file, int(size.width), int(size.height)), size,
+                [](const palladion::ir::Hash&) { return std::span<const uint8_t>{}; }, 1);
+      continue;
+    }
+    if (file.ends_with(".blurs")) {
+      const auto blurs = palladion::render::coverage2d::testing::read_blurs(file);
+      for (const auto size : kSizes)
+        measure(file.substr(file.rfind('/') + 1), palladion::render::coverage2d::testing::blurs_frame(blurs, int(size.width), int(size.height)), size,
                 [](const palladion::ir::Hash&) { return std::span<const uint8_t>{}; }, 1);
       continue;
     }

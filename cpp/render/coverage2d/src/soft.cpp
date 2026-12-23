@@ -25,7 +25,6 @@ namespace {
 
 using scene::Affine2d;
 using Box = std::array<double, 4>;
-constexpr uint32_t kOne = tier0::kFixedOne;
 
 Affine2d after(const Affine2d& m, const Affine2d& n) {  // m of n
   return {m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3],
@@ -71,6 +70,8 @@ class Spend {
   std::chrono::steady_clock::time_point at_ = std::chrono::steady_clock::now();
 };
 
+constexpr double kEmptyAround = 3;  // cells of 0 around a kept picture, so that a read past its edge is one of nothing
+uint32_t real(double v) { return std::bit_cast<uint32_t>(float(v)); }
 uint32_t whole(double v) { return uint32_t(std::floor(v * 65536 + .5)); }
 
 // exp(-n^2 / 2 s^2), s solved for so that their variance is exactly `variance`: the centre's weight, then one side's.
@@ -137,7 +138,6 @@ int reach_of(std::span<const Tap> taps, bool y) {
 }
 
 void put64(std::array<uint32_t, PICTURE_WORDS>& w, size_t at, double v) {
-  if (!(std::fabs(v) < 0x1p62)) throw std::invalid_argument("coverage2d: a picture placed too far away");
   const uint64_t bits = uint64_t(std::llround(v));
   w[at] = uint32_t(bits), w[at + 1] = uint32_t(bits >> 32);
 }
@@ -475,7 +475,7 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
     p.color = {}, p.what = BLEND_PLUS << 4;
     return p;
   };
-  const auto tint = [&](float of) { return tier0::to_fixed(use.tinted ? of * a : a); };
+  const auto tint = [&](float of) { return std::bit_cast<uint32_t>(use.tinted ? of * a : a); };
   const auto everywhere = [&] {  // the inverse of nothing
     if (!use.inverse) return nothing();
     p.color = {d.color[0] * a, d.color[1] * a, d.color[2] * a, a}, p.what = uint32_t(d.blend) << 4;
@@ -495,25 +495,27 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
   const double ax = m[0] * sx, ay = m[1] * sx, cx = m[2] * sy, cy = m[3] * sy;
   const double wide = widths(ax, ay, cx, cy)[0];
   const bool even = std::max(sx, sy) <= kUneven * std::min(sx, sy) && sx > 0 && sy > 0;
-  const double share = even ? std::clamp((wide - kKeptFrom) / (kKeptAlone - kKeptFrom), 0., 1.) : 0;
+  // To 2^-20, so that no rounding of a map asks for a picture that nothing is seen of.
+  const double share = even ? std::round(std::clamp((wide - kKeptFrom) / (kKeptAlone - kKeptFrom), 0., 1.) * 0x1p20) * 0x1p-20 : 0;
   const bool colour = !soft.alpha, linear = colour && soft.light == schema::Interpolation::Linear;
   w[PICTURE_FLAGS] = (colour ? PICTURE_COLOUR : 0) | (linear ? PICTURE_LINEAR : 0) | (use.inverse ? PICTURE_INVERSE : 0);
-  w[PICTURE_SHARE] = uint32_t(std::floor(share * kOne + .5));
+  w[PICTURE_SHARE] = real(share);
   w[PICTURE_READS] = 1;
-  for (size_t k = 0; k < 4; ++k) w[PICTURE_TINT + k] = k == 3 ? tier0::to_fixed(a) : tint(d.color[k]);
+  for (size_t k = 0; k < 4; ++k) w[PICTURE_TINT + k] = k == 3 ? std::bit_cast<uint32_t>(a) : tint(d.color[k]);
   const Box frame{0, 0, double(width), double(height)};
   Box reach{INFINITY, INFINITY, -INFINITY, -INFINITY};
   const auto shows = [&](const Box& b) { reach = {std::min(reach[0], b[0]), std::min(reach[1], b[1]), std::max(reach[2], b[2]), std::max(reach[3], b[3])}; };
 
-  if (w[PICTURE_SHARE]) {
+  if (share > 0) {
     const double u = sx / ir::kSoftCells, v = sy / ir::kSoftCells;
     // The window in cells, y down: all that the kernel reaches; of a very large picture what this frame can read.
-    Box cells{std::floor((*box)[0] / u) - ir::kSoftTaps, std::floor(-(*box)[3] / v) - ir::kSoftTaps,
-              std::ceil((*box)[2] / u) + ir::kSoftTaps, std::ceil(-(*box)[1] / v) + ir::kSoftTaps};
+    constexpr double kAround = ir::kSoftTaps + kEmptyAround;
+    Box cells{std::floor((*box)[0] / u) - kAround, std::floor(-(*box)[3] / v) - kAround,
+              std::ceil((*box)[2] / u) + kAround, std::ceil(-(*box)[1] / v) + kAround};
     const Affine2d down{1 / u, 0, 0, -1 / v, 0, 0}, to_cells = after(down, *back);  // a pixel's place in cells
     constexpr double kLarge = 1 << 22, kBlock = 256;
     if ((cells[2] - cells[0]) * (cells[3] - cells[1]) > kLarge) {
-      const double margin = ir::kSoftTaps + 4 + std::fabs(to_cells[0]) + std::fabs(to_cells[2]) + std::fabs(to_cells[1]) + std::fabs(to_cells[3]);
+      const double margin = kAround + 4 + std::fabs(to_cells[0]) + std::fabs(to_cells[2]) + std::fabs(to_cells[1]) + std::fabs(to_cells[3]);
       const Box seen = widened(mapped(to_cells, frame), margin, margin);
       for (size_t k = 0; k < 2; ++k) {
         cells[k] = std::max(cells[k], std::floor(seen[k] / kBlock) * kBlock);
@@ -526,23 +528,28 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
       CellsJob job{soft.content, {1 / u, 0, 0, -1 / v, -cells[0], -cells[1]}, uint32_t(W), uint32_t(H), {colour, linear, 0}, kept_pass(false), kept_pass(true)};
       at.kept = store.get(job, resources);
       const Affine2d& t = to_cells;
-      for (size_t k = 0; k < 2; ++k) {
-        const size_t to = k ? PICTURE_V : PICTURE_U;
-        put64(w, to, .5 * t[k] * 0x1p32), put64(w, to + 2, .5 * t[k + 2] * 0x1p32), put64(w, to + 4, (t[k + 4] - cells[k]) * 0x1p32);
-      }
       const double A = t[0] * t[0] + t[2] * t[2], B = t[0] * t[1] + t[2] * t[3], C = t[1] * t[1] + t[3] * t[3];
       const double most = (A + C) / 2 + std::hypot((A - C) / 2, B), turn = .5 * std::atan2(2 * B, A - C);
       const double lx = std::cos(turn) * std::sqrt(most), ly = std::sin(turn) * std::sqrt(most);
       const double reads = std::clamp(std::ceil(std::sqrt(most) / 4 - 1e-6), 1., 16.), less = (1 - 1 / (reads * reads)) / 24;
-      w[PICTURE_READS] = uint32_t(reads);
-      put64(w, PICTURE_STEP, lx / reads * 0x1p32), put64(w, PICTURE_STEP + 2, ly / reads * 0x1p32);
-      const auto part = [&](size_t k, double v) { w[PICTURE_SPREAD + k] = uint32_t(int32_t(std::lround(std::clamp(v, -.7, .7) * 16384))); };
+      // A pixel's extent is below 2^(30 - bits) cells. One of more than 2^14 has nothing left to see.
+      const int bits = std::clamp(30 - std::max(0, std::ilogb(std::sqrt(most)) + 1), 16, 30);
+      const auto put = [&](size_t to, double v) { w[to] = uint32_t(int32_t(std::llround(std::clamp(std::ldexp(v, bits), -0x1p31, 0x1p31 - 1)))); };
+      w[PICTURE_FLAGS] |= uint32_t(bits) << 8;
+      w[PICTURE_READS] = uint32_t(reads), w[PICTURE_PER] = real(1 / reads);
+      for (size_t k = 0; k < 2; ++k) {
+        const double step = (k ? ly : lx) / reads, from = .5 * (t[k] + t[k + 2]) + t[k + 4] - cells[k] - .5 * (reads - 1) * step - 1;
+        if (!(std::fabs(from) < 0x1p29)) throw std::invalid_argument("coverage2d: a picture placed too far away");
+        put(PICTURE_TURN + k, t[k]), put(PICTURE_TURN + 2 + k, t[k + 2]), put(PICTURE_STEP + k, step);
+        put64(w, PICTURE_FROM + 2 * k, std::ldexp(from, bits));
+      }
+      const auto part = [&](size_t k, double v) { w[PICTURE_SPREAD + k] = real(std::fabs(v) < 1e-6 ? 0 : std::clamp(v, -.7, .7)); };
       part(0, A / 24 - less * lx * lx), part(1, C / 24 - less * ly * ly), part(2, B / 12 - 2 * less * lx * ly);
       // A pixel's reads lie within its own extent.
-      shows(widened(mapped(after(m, *inverse(down)), widened(cells, 1.5, 1.5)), 1, 1));
+      shows(widened(mapped(after(m, *inverse(down)), widened(cells, 1.5 - kEmptyAround, 1.5 - kEmptyAround)), 1, 1));
     }
   }
-  if (w[PICTURE_SHARE] < kOne) {
+  if (share < 1) {
     // Down the wider axis along a slanted line, and across it first, less what the line's steps between two pixels add.
     const double A = ax * ax + cx * cx, C = ay * ay + cy * cy, B = ax * ay + cx * cy;
     const bool swap = A > C;
