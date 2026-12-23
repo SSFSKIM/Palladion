@@ -172,8 +172,8 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
   auto roots = roots_;
   roots.two_views = roots.two_views && !preset_->group(view3d::kShutter).empty() &&
                     view3d::shutter_draws(*description, settings.output_width, settings.output_height);
-  std::vector<std::shared_ptr<const rays::Casters>> casters;
-  std::vector<graph::NodeRef> scenes;
+  rays::Scenes casters;
+  std::optional<shadows::CastScenes> scenes;
   // A registry without a kind draws the lamps without their shadows and the light from all round with nothing in its way,
   // and the job says so (the daemon's tell_shadows).
   std::optional<sky::Lit> lit;
@@ -191,15 +191,14 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
     if (shadows::casts(*description) && registry_->kind(shadows::kLampSharesKind)) {
       rays::Casters::Choice choice;
       choice.bytes = [resources = resources_of(workers_->scene)](const ir::Hash& mesh) { return resources(mesh).size(); };
-      casters = rays::Scenes::of(description, settings.shutter_steps, choice).all();
+      casters = rays::Scenes::of(description, settings.shutter_steps, choice);
     }
-    if (!casters.empty())
+    if (casters.opaque || casters.translucent)
       roots.shares = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity,
                           const graph::TodayRoots::FirstView* first) {
-        if (scenes.empty())
-          for (const auto& c : casters) scenes.push_back(rays::add_scene(b, *c));
-        if (first) return shadows::add_shares_from_first(b, *description, surfaces, step, first->surfaces, first->shares, first->step, scenes);
-        return shadows::add_shares(b, *description, surfaces, scenes, step, whole, opacity);
+        if (!scenes) scenes = shadows::add_scenes(b, casters);
+        if (first) return shadows::add_shares_from_first(b, *description, surfaces, step, first->surfaces, first->shares, first->step, *scenes);
+        return shadows::add_shares(b, *description, surfaces, *scenes, step, whole, opacity);
       };
   }
   regions::ResourceFn resources = resources_of(workers_->scene);
@@ -267,8 +266,8 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
       if (view3d::reads_view(node.kind->id)) view_of();
       if (node.kind->id == view3d::kShutter) data.shutter = std::make_shared<const view3d::ShutterData>(data.view);
     }
-    if (!casters.empty())
-      data.rays = std::make_shared<const rays::FrameData>(casters, data.view->residents(), [&](std::uint32_t draw) {
+    if (casters.opaque || casters.translucent)
+      data.rays = std::make_shared<const rays::FrameData>(casters.all(), data.view->residents(), [&](std::uint32_t draw) {
         const auto& m = data.view->mesh(draw);
         return rays::FrameData::Mesh{m, m.place};
       });

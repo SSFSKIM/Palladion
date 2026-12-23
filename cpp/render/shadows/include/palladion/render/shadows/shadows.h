@@ -11,19 +11,21 @@
 // frame has nothing of it.
 //
 // Its implementations trace rays that neighbours share (shaders/shadows/shared_rays.slang) and need a device with rays: a
-// registry for one without holds none (register_shadows is not called), and whoever builds its graphs refuses such a frame
-// by name. Maps, where rays are slow, will be groups beside them.
+// registry for one without holds none (register_shadows is not called), and a frame there is drawn without them, which the
+// job says.
 //
 // The product is the same bytes wherever and beside whatever it is made: it reads this frame alone, and no answer hangs on
 // the order of threads. The records of `rest` lie where the surfaces' own do, which is any order; read them by the index.
 #pragma once
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
 
 #include "palladion/graph/graph.h"
 #include "palladion/graph/registry.h"
+#include "palladion/render/rays/rays.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/scene/description.h"
 
@@ -53,19 +55,28 @@ struct Rays {
 inline constexpr Rays kRays[] = {{4, 16}, {4, 32}, {2, 16}};
 std::string group_of(const Rays&);  // "shared_rays.4.16"
 
-/// Adds the nodes of a frame that casts(), for the view at 3D step `step`; or, where nothing but lamps changes in the
-/// shutter and one view shows all of it, with `whole`: each lamp then casts from where it is at each moment. In order,
-/// kNodeLamps casting lamps each: engine.lit3d's list. `scenes`: rays::Scenes' nodes, of those there are and in that order.
+/// A frame's rays::Scenes as nodes of its graph; at least one of the two.
+struct CastScenes {
+  std::optional<graph::NodeRef> opaque, translucent;
+};
+CastScenes add_scenes(graph::GraphBuilder&, const rays::Scenes&);
+
+/// Adds the nodes of a frame that casts(), for the view at 3D step `step`, as that step has everything; or, `whole`, the mean
+/// over the shutter, of the surfaces that the view shows: each of a surface's rays is of one of kMoments moments, and at that
+/// moment the lamp, the surface and what is in its way are where they were then. So a shadow that passes over a floor is
+/// drawn out on it, and what a moving thing carries with it stays sharp there. A surface whose shape changes stays as the
+/// view has it.
+/// In order, kNodeLamps casting lamps each: engine.lit3d's list.
 /// `opacity`: the most of any of these surfaces, where they are what is translucent (0 to 1): a thin veil asks fewer rays.
-/// Throws std::invalid_argument where that cannot be drawn.
+/// Throws std::invalid_argument where that cannot be drawn: of a single step, where a shutter has more than kMoments.
 std::vector<graph::NodeRef> add_shares(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef surfaces,
-                                       std::span<const graph::NodeRef> scenes, std::uint32_t step, bool whole, float opacity = 1);
+                                       const CastScenes& scenes, std::uint32_t step, bool whole, float opacity = 1);
 
 /// For a second view at `step` whose first, at `from`, has these surfaces and add_shares' `shares` of them, asked `whole`.
 /// Both views have the same size.
 std::vector<graph::NodeRef> add_shares_from_first(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef surfaces, std::uint32_t step,
                                                   graph::NodeRef first, std::span<const graph::NodeRef> shares, std::uint32_t from,
-                                                  std::span<const graph::NodeRef> scenes);
+                                                  const CastScenes& scenes);
 
 /// The kinds and their implementations. After view3d::register_lit_kind and rays::register_rays.
 void register_shadows(graph::Registry&);

@@ -18,7 +18,7 @@ using U = std::uint32_t;
 using A = std::uint64_t;
 using enum gpu::Access;
 
-enum : U { kLamps, kThrough, kFirst, kStep, kWhole, kOpacity, kFrom };  // parameters
+enum : U { kLamps, kThrough, kFirst, kStep, kWhole, kOpacity, kMoves, kFrom };  // parameters
 constexpr U kLight = view3d::LampSharesLight, kRest = view3d::LampSharesRest;
 
 // shared_rays.slang's.
@@ -136,13 +136,25 @@ Asked asked_of(const scene::Scene3& s, const Node& n) {
 constexpr float kClear = .8f;     // glass that lets by this much or more is asked apart
 constexpr U kGlassRays = 4;       // by a surface that asks for itself
 bool some_glass(const Node& n) { return n.params[kThrough].hash != ir::Hash{}; }
-A values_room(const Node& n, const scene::Scene3& s) { return sizeof(Frame) + (some_glass(n) ? s.draws.size() * 4 : 0); }
+bool some_moves(const Node& n) { return n.params[kMoves].hash != ir::Hash{}; }
+U variant(const Node& n) { return U(some_glass(n)) + 2 * U(some_moves(n)); }  // of variants()
+std::vector<std::shared_ptr<const gpu::ShaderModule>> variants() { return {shaders::shared_rays(), shaders::shared_rays_glass(), shaders::shared_rays_moves(), shaders::shared_rays_glass_moves()}; }
+const view3d::FrameData& view_of(const void* frame) {
+  const auto* view = regions::FrameContext::from(frame).producers.view.get();
+  if (!view) throw std::invalid_argument("shadows: the frame context holds no view");
+  return *view;
+}
+// What Frame and all that follows it come to.
+A values_room(const Node& n, const void* frame) {
+  const auto& d = *regions::FrameContext::from(frame).description;
+  return sizeof(Frame) + after_bytes(some_glass(n) ? d.scene3->draws.size() : 0, some_moves(n) ? movers(d, n.params[kStep].u) : Movers{},
+                                     some_moves(n) ? view3d::chunk_draws(view_of(frame)).size() : 0);
+}
 
 Sizes sizes(const SizeContext& c) {
   Sizes s;
   const A tiles = A((c.width + 7) / 8) * ((c.height + 7) / 8), own = own_room(c), rest = rest_room(c);
-  const auto& scene = *regions::FrameContext::from(c.frame).description->scene3;
-  s.slots = {values_room(*c.nodes[0], scene), kTileHead + 3 * 4 * tiles, kOwnHead + 8 * own, 8 * rest, 0, 0, 0, 0, kOwnHead};
+  s.slots = {values_room(*c.nodes[0], c.frame), kTileHead + 3 * 4 * tiles, kOwnHead + 8 * own, 8 * rest, 0, 0, 0, 0, kOwnHead};
   s.extents.resize(s.slots.size());
   for (const Of quarter : {Of::Seen, Of::Edge}) s.extents[U(quarter)] = {(c.width + 3) / 4, (c.height + 3) / 4};
   if (c.dispatch_limit && tiles > c.dispatch_limit)
@@ -159,9 +171,8 @@ A upload(const CpuContext& c, const Rays& rays, std::size_t scenes, U own) {
   const Asked a = asked_of(*d.scene3, n);
   Frame f{};
   const auto& views = d.view->steps;
-  const auto* view = regions::FrameContext::from(c.frame).producers.view.get();
-  if (!view) throw std::invalid_argument("shadows: the frame context holds no view");
-  f.camera = view3d::surface_camera(views[std::min<std::size_t>(a.step, views.size() - 1)], view->width, view->height, (c.width - view->width) / 2);
+  const auto& view = view_of(c.frame);
+  f.camera = view3d::surface_camera(views[std::min<std::size_t>(a.step, views.size() - 1)], view.width, view.height, (c.width - view.width) / 2);
   put_lamps(d, a, f);
   // A veil's light counts by its opacity, and so does what its shadows are off by.
   const float opacity = n.params[kOpacity].f[0];
@@ -172,16 +183,17 @@ A upload(const CpuContext& c, const Rays& rays, std::size_t scenes, U own) {
   put_glass(regions::FrameContext::from(c.frame).producers.rays.get(), f);
   f.room = U(c.sizes.output_bytes[0][kRest] / 4);
   f.list = U((c.sizes.slots[own] - kOwnHead) / 8);
-  std::memcpy(c.stream[0].data(), &f, sizeof f);
+  std::vector<U> taken;
   if (some_glass(n)) {
-    const auto through = lets_through(*d.scene3);
+    taken = taken_by(*d.scene3);
     // Clear glass takes little, and what it takes changes slowly over a lamp: a few rays tell it. Asked apart, a sheet that
     // takes most of the light would leave the picture half as far off again (perf/tools/shadows), and gain a tenth.
-    if (std::ranges::all_of(through, [](float v) { return v >= kClear; })) f.apart = kGlassRays;
-    std::memcpy(c.stream[0].data(), &f, sizeof f);
-    std::memcpy(c.stream[0].data() + sizeof f, through.data(), through.size() * 4);
+    if (std::ranges::all_of(taken, [](U t) { return t <= takes(1 - kClear); })) f.apart = kGlassRays;
   }
-  return values_room(n, *d.scene3);
+  const A more = some_moves(n) ? put_after(d, a.step, taken, movers(d, a.step), view3d::chunk_draws(view), f, c.stream[0].data() + sizeof f)
+                               : put_after(d, a.step, taken, {}, {}, f, c.stream[0].data() + sizeof f);
+  std::memcpy(c.stream[0].data(), &f, sizeof f);
+  return sizeof f + more;
 }
 
 void record(RecordContext& c) {
@@ -223,8 +235,7 @@ void record(RecordContext& c) {
     }
   }
   if (c.uses.size() > s.uses.size()) p.glass = e->handle(c.uses.back()[0]);
-  const bool glass = some_glass(*c.nodes[0]);
-  gpu::Pipeline* pipeline = c.pipelines[(glass ? steps().size() : 0) + k];
+  gpu::Pipeline* pipeline = c.pipelines[variant(*c.nodes[0]) * steps().size() + k];
   if (s.over >= kList) e->dispatchIndirect(pipeline, &p, sizeof p, sizes, 4 * (s.over - kList));
   else e->dispatch(pipeline, &p, sizeof p, (c.width + s.over - 1) / s.over, (c.height + s.over - 1) / s.over);
   e->end();
@@ -293,18 +304,12 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
   return f;
 }
 
-const view3d::FrameData& view_of(const void* frame) {
-  const auto* view = regions::FrameContext::from(frame).producers.view.get();
-  if (!view) throw std::invalid_argument("shadows: the frame context holds no view");
-  return *view;
-}
-
 Sizes sizes(const SizeContext& c) {
   const auto& scene = *regions::FrameContext::from(c.frame).description->scene3;
   const Node& n = *c.nodes[0];
   const A more = moved(scene, n.params[kStep].u, n.params[kFrom].u) ? 48 * scene.draws.size() + 4 * view3d::chunk_draws(view_of(c.frame)).size() : 0;
   Sizes s;
-  s.slots = {values_room(n, scene) + sizeof(Was) + more, kOwnHead + 8 * own_room(c), kOwnHead};
+  s.slots = {values_room(n, c.frame) + sizeof(Was) + more, kOwnHead + 8 * own_room(c), kOwnHead};
   return s;
 }
 
@@ -320,7 +325,7 @@ void record(RecordContext& c) {
     Push p{};
     p.frame = address(UValues), p.own = address(UOwn), p.rest = address(URest), p.others = address(UOthers);
     p.was_others = address(UWasOthers), p.was_rest = address(UWasRest);
-    p.after = U(values_room(n, *regions::FrameContext::from(c.frame).description->scene3));
+    p.after = U(values_room(n, c.frame));
     p.was_room = U(c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + UWasRest].slot].bytes / 4);
     p.light = handle(ULight), p.was_light = handle(UWasLight), p.k = handle(UK), p.s = handle(US), p.more = handle(UMore);
     p.was_k = handle(UWasK), p.was_more = handle(UWasMore);
@@ -331,7 +336,7 @@ void record(RecordContext& c) {
     p.light = handle(ULight), p.k = handle(UK), p.s = handle(US), p.more = handle(UMore);
     p.scene = p.glass = handle(UScene);
     if (c.uses.size() > UScene + 1) p.glass = handle(UScene + 1);
-    e->dispatchIndirect(c.pipelines[some_glass(n) ? 2 : 1], &p, sizeof p, c.uses[UOwn][0], 0);
+    e->dispatchIndirect(c.pipelines[1 + variant(n)], &p, sizeof p, c.uses[UOwn][0], 0);
   }
   e->end();
 }
@@ -348,16 +353,29 @@ struct Taken {
   std::span<const NodeRef> shares;
   U step;
 };
-std::vector<NodeRef> add(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, std::span<const NodeRef> scenes, U step, bool whole,
+std::vector<NodeRef> add(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, const CastScenes& scenes, U step, bool whole,
                          float opacity, const Taken* taken) {
   const std::vector<U> lamps = casting_lamps(*d.scene3);
   if (lamps.size() > kMostNodes * kNodeLamps) throw std::invalid_argument("shadows: more than " + std::to_string(kMostNodes * kNodeLamps) + " lamps that cast");
-  if (scene::scene3_steps(d) > kMoments)
+  if (!whole && scene::scene3_steps(d) > kMoments)
     throw std::invalid_argument("shadows: a shutter of " + std::to_string(scene::scene3_steps(d)) + " plain steps, past the " + std::to_string(kMoments) + " moments that rays tell apart");
-  const std::vector<float> through = lets_through(*d.scene3);
+  // What takes light counts by what the scene holds, not by what the draws say: a sheet scaled to nothing is in none.
+  const std::vector<U> through = scenes.translucent ? taken_by(*d.scene3) : std::vector<U>{};
   std::vector<Input> asked;
-  for (const NodeRef n : scenes) asked.push_back(Input::of(n));
-  if (asked.empty() || asked.size() > 2) throw std::invalid_argument("shadows: " + std::to_string(asked.size()) + " scenes of what casts");
+  for (const auto& n : {scenes.opaque, scenes.translucent})
+    if (n) asked.push_back(Input::of(*n));
+  if (asked.empty()) throw std::invalid_argument("shadows: no scene of what casts");
+  ir::Hash moving{};
+  if (const Movers m = whole ? movers(d, step) : Movers{}; m.any) {
+    std::vector<scene::Mat4> at;
+    std::vector<std::uint8_t> values(m.draws.size() * 4);
+    std::memcpy(values.data(), m.draws.data(), values.size());
+    for (const U i : m.draws)
+      for (const scene::Mat4& place : d.scene3->draws[i].model) at.push_back(place);
+    const auto* bytes = reinterpret_cast<const std::uint8_t*>(at.data());
+    values.insert(values.end(), bytes, bytes + at.size() * sizeof(scene::Mat4));
+    moving = hash_of(values.data(), values.size());
+  }
   if (taken && taken->shares.size() * kNodeLamps < lamps.size()) throw std::invalid_argument("shadows: a second view of other lamps than the first");
   std::vector<NodeRef> out;
   for (U first = 0; first < lamps.size(); first += kNodeLamps) {
@@ -370,7 +388,7 @@ std::vector<NodeRef> add(GraphBuilder& b, const scene::FrameDescription& d, Node
     std::memcpy(values.data() + sizeof f.lamp, &f.mask, 4);
     std::memcpy(values.data() + sizeof f.lamp + 4, &f.lamps, 4);
     std::vector<Value> params{Value::of(hash_of(values.data(), values.size())), Value::of(through.empty() ? ir::Hash{} : hash_of(through.data(), through.size() * 4)),
-                              Value::u32(first), Value::u32(step), Value::boolean(whole), Value::f32(opacity)};
+                              Value::u32(first), Value::u32(step), Value::boolean(whole), Value::f32(opacity), Value::of(moving)};
     if (!taken) {
       out.push_back(b.add(kLampSharesKind, std::move(params), {{Input::of(surfaces)}, asked}));
       continue;
@@ -390,11 +408,17 @@ std::vector<NodeRef> add(GraphBuilder& b, const scene::FrameDescription& d, Node
 }
 }  // namespace
 
-std::vector<NodeRef> add_shares(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, std::span<const NodeRef> scenes, U step, bool whole, float opacity) {
+CastScenes add_scenes(GraphBuilder& b, const rays::Scenes& casters) {
+  CastScenes out;
+  if (casters.opaque) out.opaque = rays::add_scene(b, *casters.opaque);
+  if (casters.translucent) out.translucent = rays::add_scene(b, *casters.translucent);
+  return out;
+}
+std::vector<NodeRef> add_shares(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, const CastScenes& scenes, U step, bool whole, float opacity) {
   return add(b, d, surfaces, scenes, step, whole, opacity, nullptr);
 }
 std::vector<NodeRef> add_shares_from_first(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, U step, NodeRef first,
-                                           std::span<const NodeRef> shares, U from, std::span<const NodeRef> scenes) {
+                                           std::span<const NodeRef> shares, U from, const CastScenes& scenes) {
   const Taken taken{first, shares, from};
   return add(b, d, surfaces, scenes, step, true, 1, &taken);
 }
@@ -417,7 +441,7 @@ void register_shadows(Registry& r) {
   };
   const auto param = [&](const char* name, ParamType type) { param_of(k, name, type); };
   param("lamps", ParamType::Hash), param("through", ParamType::Hash), param("first", ParamType::U32), param("step", ParamType::U32);
-  param("whole", ParamType::Bool), param("opacity", ParamType::F32);
+  param("whole", ParamType::Bool), param("opacity", ParamType::F32), param("moves", ParamType::Hash);
   k.output = as_port(0);  // as large as the surfaces
   // Its records lie where the surfaces' product has its own, which another making of the same surfaces may order in
   // another way: the two are read together, so this one is not kept for a frame that would make the surfaces again.
@@ -439,7 +463,7 @@ void register_shadows(Registry& r) {
     i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
     i.forms = {kLampSharesForm, "", {{view3d::kSurfacesForm}, {rays::kSceneForm}}};
     auto& x = i.exec;
-    x.modules = {shaders::shared_rays(), shaders::shared_rays_glass()};
+    x.modules = variants();
     for (const auto& module : x.modules)
       for (const Step& s : steps()) x.pipelines.push_back(gpu::ComputePipelineDesc{module, s.entry, std::string("shadows.") + s.name});
     x.plan = plan;
@@ -455,16 +479,17 @@ void register_shadows(Registry& r) {
     again.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
     again.forms = {kLampSharesForm, "", {{view3d::kSurfacesForm}, {view3d::kSurfacesForm}, {kLampSharesForm}, {rays::kSceneForm}}};
     auto& y = again.exec;
-    y.modules = {shaders::from_first(), shaders::shared_rays(), shaders::shared_rays_glass()};
-    y.pipelines = {gpu::ComputePipelineDesc{y.modules[0], "csFromFirst", "shadows.from_first"},
-                   gpu::ComputePipelineDesc{y.modules[1], "csOwn", "shadows.own"}, gpu::ComputePipelineDesc{y.modules[2], "csOwn", "shadows.own"}};
+    y.modules = variants();
+    y.modules.insert(y.modules.begin(), shaders::from_first());
+    y.pipelines = {gpu::ComputePipelineDesc{y.modules[0], "csFromFirst", "shadows.from_first"}};
+    for (std::size_t v = 1; v < y.modules.size(); ++v) y.pipelines.push_back(gpu::ComputePipelineDesc{y.modules[v], "csOwn", "shadows.own"});
     y.plan = second::plan;
     y.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, rest_room(c) * 4}}; };
     y.cpu = [asked](const CpuContext& c) {
       const Node& n = *c.nodes[0];
       const A after = upload(c, asked, n.inputs.at(second::Scenes).size(), second::Own);
       const auto& d = *regions::FrameContext::from(c.frame).description;
-      const auto& view = second::view_of(c.frame);
+      const auto& view = view_of(c.frame);
       const U step = n.params[kStep].u, from = n.params[kFrom].u;
       const auto camera = view3d::surface_camera(d.view->steps[std::min<std::size_t>(from, d.view->steps.size() - 1)], view.width, view.height, (c.width - view.width) / 2);
       put_was(camera, *d.scene3, step, from, moved(*d.scene3, step, from) ? view3d::chunk_draws(view) : std::vector<U>{}, c.stream[0].data() + after);

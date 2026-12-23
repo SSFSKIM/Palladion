@@ -153,9 +153,9 @@ void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lan
             if (s.lit) {
                 const Spot spot = spotOf(f, id.xy, s);
                 for (uint j = 0; j < f->lamps; ++j) {
-                    if (!faces(f->lamp[j], spot)) continue;
+                    if (!everFaces(f, j, spot)) continue;
                     Asked o = {};
-                    ask(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, k0), f->mask, o);
+                    ask(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, k0), o);
                     // All but a sliver of the lamp is under the horizon: it gives nothing that shows, and to look closer
                     // there would cost a quarter more rays of their own.
                     if (o.sent <= 0.0) continue;
@@ -232,7 +232,7 @@ void csRest(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : S
             const float3 width0 = widthOf(k == 0u ? read(g.width, p) : roomFor(s.index) ? g.spare[2u * s.index + 1u] : 0u);
             float3 light = 1.0, width = 0.0;
             for (uint j = 0; j < f->lamps; ++j) {
-                if (!faces(f->lamp[j], spot)) continue;
+                if (!everFaces(f, j, spot)) continue;
                 if ((lamps >> j & 1u) == 0u) {
                     light[j] = light0[j];
                     continue;
@@ -240,8 +240,9 @@ void csRest(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : S
                 Asked o = {};
                 {   // the first ray, as csFirst found it
                     const CastPoint a = pointFor(f, j, spot, share * f->rays + first);
+                    const Spot then = spotThen(f, spot, momentOf(a));
                     float far, weight;
-                    towards(lampAt(f, j, a), spot.at + spot.across * a.pixel.x + spot.down * a.pixel.y, a.lamp, spot.normal, far, weight);
+                    towards(lampAt(f, j, a), then.at + then.across * a.pixel.x + then.down * a.pixel.y, a.lamp, then.normal, far, weight);
                     if (weight > 0.0) o.arrived = weight * light0[j], o.sent = weight, o.width = width0[j], o.met = width0[j] > 0.0 ? 1.0 : 0.0;
                 }
 #ifdef GLASS
@@ -250,13 +251,13 @@ void csRest(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : S
                     // share theirs as they share the rest.
                     Asked by = {};
                     if (light0[j] > 0.0) by.arrived = light0[j], by.sent = 1.0;
-                    else ask<Asks::Glass>(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, share * f->rays + first), f->mask, by);
+                    else ask<Asks::Glass>(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, share * f->rays + first), by);
                     o.arrived = light0[j] > 0.0 ? o.sent : 0.0;
-                    for (uint t = 1; t < f->rays; ++t) ask<Asks::Opaque>(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, share * f->rays + (t ^ first)), f->mask, o);
+                    for (uint t = 1; t < f->rays; ++t) ask<Asks::Opaque>(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, share * f->rays + (t ^ first)), o);
                     if (by.sent > 0.0) o.arrived *= by.arrived / by.sent;
                 } else
 #endif
-                for (uint t = 1; t < f->rays; ++t) ask(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, share * f->rays + (t ^ first)), f->mask, o);
+                for (uint t = 1; t < f->rays; ++t) ask(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, share * f->rays + (t ^ first)), o);
                 if (o.sent > 0.0) light[j] = o.arrived / o.sent;
                 if (o.met > 0.0) width[j] = o.width / o.met;
             }
@@ -427,18 +428,18 @@ void csOwn(uint3 id : SV_DispatchThreadID) {
     const Spot spot = spotOf(f, px, s);
     float3 light = lightOf(ownLight(p, s.index));
     for (uint j = 0; j < f->lamps; ++j) {
-        if ((what >> (2u + j) & 1u) == 0u || !faces(f->lamp[j], spot)) continue;
+        if ((what >> (2u + j) & 1u) == 0u || !everFaces(f, j, spot)) continue;
         Asked o = {};
         const uint table = f->lamp[j].kind == kCastSun ? 0u : 1u;
 #ifdef GLASS
         if (f->apart != 0u) {
             Asked by = {};
-            for (uint t = 0; t < f->own; ++t) ask<Asks::Opaque>(g.scene, g.glass, f, j, spot, f->point[table][(16u * set + t) & (64u * f->rays - 1u)], f->mask, o);
-            for (uint t = 0; t < f->apart; ++t) ask<Asks::Glass>(g.scene, g.glass, f, j, spot, f->point[table][(16u * set + t) & (64u * f->rays - 1u)], f->mask, by);
+            for (uint t = 0; t < f->own; ++t) ask<Asks::Opaque>(g.scene, g.glass, f, j, spot, f->point[table][(16u * set + t) & (64u * f->rays - 1u)], o);
+            for (uint t = 0; t < f->apart; ++t) ask<Asks::Glass>(g.scene, g.glass, f, j, spot, f->point[table][(16u * set + t) & (64u * f->rays - 1u)], by);
             if (by.sent > 0.0) o.arrived *= by.arrived / by.sent;
         } else
 #endif
-        for (uint t = 0; t < f->own; ++t) ask(g.scene, g.glass, f, j, spot, f->point[table][(16u * set + t) & (64u * f->rays - 1u)], f->mask, o);
+        for (uint t = 0; t < f->own; ++t) ask(g.scene, g.glass, f, j, spot, f->point[table][(16u * set + t) & (64u * f->rays - 1u)], o);
         light[j] = o.sent > 0.0 ? o.arrived / o.sent : 1.0;
     }
     if (g.spare == nullptr) return keepLight(p, s.index, packLight(light));  // a second view's (from_first.slang)

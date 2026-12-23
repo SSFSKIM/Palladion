@@ -28,7 +28,8 @@ struct Frame {
   std::uint32_t lamps, rays, own, mask, room, list, turning, solid;
   float glass_lo[3];    // what everything translucent that casts lies within
   std::uint32_t apart;  // rays that ask it apart from what is opaque, or 0
-  float glass_hi[3], pad;
+  float glass_hi[3];
+  std::uint32_t moves;  // bytes from here to put_after's second part
   CastLamp lamp[kMoments][kNodeLamps];
   CastPoint point[2][kPoints];
 };
@@ -47,8 +48,22 @@ void put_lamps(const scene::FrameDescription&, const Asked&, Frame&);
 void put_points(std::uint32_t shared, Frame&);
 /// Where what is translucent lies: of a frame's casters, by the CPU's data of them.
 void put_glass(const rays::FrameData*, Frame&);
-/// By draw, what a translucent caster lets through; empty where none is.
-std::vector<float> lets_through(const scene::Scene3&);
+/// By draw, what a translucent caster takes of the light that goes through a side of it: 1 << 20 for each half, 1 << 30 for
+/// all. Of any other draw 0; empty where none is.
+std::vector<std::uint32_t> taken_by(const scene::Scene3&);
+std::uint32_t takes(float opacity);
+
+/// What of a view at `step` moves in the shutter, where it is asked about over all of it.
+struct Movers {
+  bool any = false;                  // a thing that casts or is lit: a ray is of one moment then
+  std::vector<std::uint32_t> draws;  // those whose surfaces move with a transform
+};
+Movers movers(const scene::FrameDescription&, std::uint32_t step);
+/// What follows Frame, as trace.slang has it: `taken` (taken_by's, or empty), and where `m.any` how each mover moves and
+/// whose each of view3d::chunk_draws' chunks is. put_after sets Frame::moves and gives the bytes, a multiple of 16.
+std::size_t after_bytes(std::size_t taken, const Movers& m, std::size_t chunks);
+std::size_t put_after(const scene::FrameDescription&, std::uint32_t step, std::span<const std::uint32_t> taken, const Movers& m,
+                      std::span<const std::uint32_t> chunks, Frame&, std::byte* to);
 
 /// from_first.slang's: where the first view of a shutter had what the second shows. Then, where some draw moves between
 /// their steps, twelve floats a draw, and view3d::chunk_draws.

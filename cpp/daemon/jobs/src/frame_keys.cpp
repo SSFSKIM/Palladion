@@ -235,20 +235,26 @@ std::string loop_only(const schema::ScenePackage& package) {
 
 std::string lamp_that_casts(const schema::ScenePackage& package) {
   const auto* nodes = package.composition() ? package.composition()->nodes() : nullptr;
-  std::string lamp;
-  bool surface = false;
-  for (std::uint32_t i = 0; nodes && i < nodes->size() && (lamp.empty() || !surface); ++i) {
+  const auto ink = [&](const schema::Node& of) {
+    const schema::Node* n = &of;
+    while (n->domain() == schema::RadiometricDomain::Inherit && n->parent() >= 0) n = nodes->Get(std::uint32_t(n->parent()));
+    return n->domain() == schema::RadiometricDomain::DisplayReferred;
+  };
+  bool surface = false, caster = false;
+  for (std::uint32_t i = 0; nodes && i < nodes->size() && !caster; ++i)
+    if (const auto* s = nodes->Get(i)->kind_as_Surface(); s && !ink(*nodes->Get(i))) surface = true, caster = s->casts_shadows();
+  if (!surface) return {};
+  for (std::uint32_t i = 0; i < nodes->size(); ++i) {
     const schema::Node& n = *nodes->Get(i);
-    surface |= n.kind_as_Surface() != nullptr;
     const schema::Light* l = n.kind_as_Light();
-    if (!l || !lamp.empty()) continue;
+    if (!l) continue;
     const bool sun = l->kind() == schema::LightKind::Directional, lamps = sun || l->kind() == schema::LightKind::Rectangle;
     const char* what = !lamps                ? " is light from all round, darker where things stand in its way"
-                       : l->casts_shadows() ? " is a lamp that casts shadows"
+                       : caster && l->casts_shadows() ? " is a lamp that casts shadows"
                        : sun && l->angular_size() != 0 && l->angular_size() != ir::kSunAngularSize ? " is a sun of a stated width" : nullptr;
-    if (what) lamp = "node " + std::to_string(i) + (n.key() ? " ('" + n.key()->str().substr(0, 60) + "')" : "") + what;
+    if (what) return "node " + std::to_string(i) + (n.key() ? " ('" + n.key()->str().substr(0, 60) + "')" : "") + what;
   }
-  return surface ? lamp : "";
+  return {};
 }
 
 std::string the_loops_alone(const PackageFacts& f, const std::function<bool()>& traces_rays) {
