@@ -244,9 +244,6 @@ void csMaps(uint3 i : SV_DispatchThreadID) {
                     num += w * arrives(L, mapXY(L, q, a.lamp), q.z, j * POINTS + l, j * POINTS + l, lod);
 #endif
                     den += w; }
-#ifdef TAPSHOW
-                if (t == TAPSHOW) { o = float4(mapUV(L, mapXY(L, q, a.lamp)), mapZ(L, q.z), arrives(L, mapXY(L, q, a.lamp), q.z, t, t, 0)); num = o.x; den = 1; outV[uint3(i.xy, k)] = o; return; }
-#endif
             }
             o[j] = den > 0 ? num / den : 1; if (nr > 0) ew[j] = spread(L, c.z, mapZinv(L, nr)) * k1 * (half_.x + half_.y);
 #endif
