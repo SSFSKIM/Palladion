@@ -150,7 +150,7 @@ std::unique_ptr<dl::PackageFrames> open_package(const JobRequest& q, const R& r,
 std::optional<dl::FrameCache> cache_of(const JobRequest& q, bool wanted, const ir::Hash& epoch);
 dl::RenderOptions render_options(Gpu& g, std::uint32_t errors, const ir::Hash& epoch,
                                  const std::optional<dl::FrameCache>& cache);
-void report_store_errors(const dl::RenderStats& s, ir::Diagnostics& d);
+void report_render(const dl::RenderStats& s, ir::Diagnostics& d);
 void require_frames(const dl::PackageFrames& pkg, const char* job);
 
 // ------------------------------------------------------------------ frames into a sink

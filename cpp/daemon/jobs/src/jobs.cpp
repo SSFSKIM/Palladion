@@ -34,6 +34,7 @@
 #include "palladion/media/video.h"
 #include "palladion/render/delegate/delegate.h"
 #include "palladion/render/delegate/frame_bound.h"
+#include "palladion/render/source/setup.h"
 #include "box_filter.h"
 #include "caption.h"
 #include "encode_seam.h"
@@ -339,11 +340,14 @@ dl::RenderOptions render_options(Gpu& g, std::uint32_t errors, const ir::Hash& e
   return o;
 }
 
-void report_store_errors(const dl::RenderStats& s, ir::Diagnostics& d) {
+void report_render(const dl::RenderStats& s, ir::Diagnostics& d) {
   if (s.store_errors)
     d.add(ir::code("FRAME_CACHE_WRITE_FAILED"), std::to_string(s.store_errors) +
                                                     " frame cache entr" + (s.store_errors == 1 ? "y" : "ies") +
                                                     " could not be written (each is only a later miss): " + s.store_error);
+  if (render::source::kShadows && s.without_shadows)
+    d.add(ir::code("LAMP_SHADOWS_NOT_DRAWN"), std::to_string(s.without_shadows) + " frame" + (s.without_shadows == 1 ? " states" : "s state") +
+                                                  " a lamp's shadows, and the renderer that drew " + (s.without_shadows == 1 ? "it" : "them") + " has none");
 }
 
 // Every frame-making job needs a frame to make (frame 0 of an empty scene is not one).
@@ -1099,7 +1103,7 @@ JobReply encode_job(const JobRequest& q) {
     throw JobError("encode: the " + sink_kind + " sink failed: " + sink_error);
   }
   refuse_on_backend_errors(g, errors, "encode");
-  report_store_errors(stats, d);
+  report_render(stats, d);
   // The old sidecar describes the old stream: it goes first, the stream takes its name, and the
   // new sidecar is written last, so a sidecar never describes another stream.
   const fs::path sidecar(out.string() + ".json");
