@@ -2054,13 +2054,13 @@ void VkBackend::recordBarrier(VkCommandBuffer cb, const Barrier& br) {
 VkList::VkList(VkBackend& backend, const ListContext&) : b(backend) { set = b.takeSet(); }
 static const bool kMarks = std::getenv("PALLADION_MARKS") != nullptr;
 void VkList::mark(const char* what) {
-    if (!kMarks || marked.size() >= 256) return;
+    if (!kMarks || marked.size() >= 1024) return;
     if (!marks) {
         VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
         qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
-        qi.queryCount = 256;
+        qi.queryCount = 1024;
         vkCreateQueryPool(b.dev, &qi, nullptr, &marks);
-        vkResetQueryPool(b.dev, marks, 0, 256);
+        vkResetQueryPool(b.dev, marks, 0, 1024);
     }
     vkCmdWriteTimestamp2(set.cb, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, marks, uint32_t(marked.size()));
     marked.push_back(what);
@@ -2263,7 +2263,6 @@ void VkList::drawIndexed(Pipeline& p, const void* push, uint32_t bytes, const Sl
     vkCmdBindIndexBuffer(set.cb, reinterpret_cast<VkBuffer>(indices.buffer), indices.offset + offset,
                          VK_INDEX_TYPE_UINT32);
     vkCmdDrawIndexed(set.cb, count, instances, 0, 0, 0);
-    mark(static_cast<VkPipe&>(p).label().c_str());
 }
 
 void VkList::close() {
