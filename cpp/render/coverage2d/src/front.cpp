@@ -26,6 +26,7 @@
 #include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/regions/composite.h"
 #include "palladion/shaders/pld_coverage2d_bin_shaders.h"
+#include "palladion/shaders/pld_coverage2d_shaders.h"
 
 namespace palladion::render::coverage2d::parts {
 namespace {
@@ -62,7 +63,7 @@ struct Operand {
 };
 enum Kernel : U { BinDraws, BinPrep, BinCurves, BinCount, BinRows, BinScan, BinPlace, Records, FineOne, FineBatch, FineAny, FlatIds, kKernels,
                   // The further ones of steps that fold.
-                  FoldGroups = kKernels, CoverDraws, LayTiles, Edged, EdgedComplex, Few, FewComplex, Many, ManyComplex, kAllKernels,
+                  FoldGroups = kKernels, CoverDraws, LayTiles, Edged, EdgedComplex, Few, FewComplex, Many, ManyComplex, LayersAlone, kAllKernels,
                   PackLayer = kAllKernels };  // a layer's node's, its last pipeline
 struct Stage {
   const char* name;
@@ -140,7 +141,7 @@ Cost price(Kernel k, gpu::DeviceClass device_class) {
     case LayTiles: return cost(8'000, 0, {{kFrontTiles, 10'000}});
     case Edged: {
       Cost c = cost(16'000, 0, {{kFrontTiles, 60'000}});
-      c.dispatches = 2 * V_KINDS + 2;
+      c.dispatches = 2 * V_KINDS + 3;
       return c;
     }
     default: break;
@@ -178,6 +179,7 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Op
   using enum gpu::Memory;
   constexpr auto Bytes = gpu::SlotKind::Bytes;
   const bool ids = shapes.front().ids;
+  const U layers = layer ? 0 : layers_of(shapes.front());
   Fragment f;
   f.cpu = true;
   f.slots = {{"constants", Bytes, Stream}, {"draws", Bytes, Stream}, {"paths", Bytes, Stream},
@@ -204,8 +206,10 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Op
                                            : SlotRef::output(Port::Ids),
                         x.access, x.stages});
     }
+    if (s.kernel == Edged && layers) read_products(p, U(f.slots.size()), layers);
     f.passes.push_back(std::move(p));
   }
+  if (layers) plan_products(f, layers);
   PassTemplate p;
   p.name = kReportPass;
   p.kind = gpu::PassKind::Copy;
@@ -260,7 +264,7 @@ const LayerData& layers(const regions::FrameContext& ctx) {
 // Of a layer's part, asked in every frame that reads it.
 std::shared_ptr<const LayerFacts> layer_facts(const void* frame, std::span<const Node* const> nodes) {
   const auto& ctx = regions::FrameContext::from(frame);
-  return layers(ctx).facts(LayerName::of(nodes.front()->params), ctx.resources);
+  return layers(ctx).facts(layer_name(nodes.front()->params), ctx.resources);
 }
 bool fits_layer(const FitContext& c, bool folds) {
   try {
@@ -287,7 +291,7 @@ Sizes layer_sizes(const SizeContext& c) {
   Sizes s;
   try {
     const auto& ctx = regions::FrameContext::from(c.frame);
-    const LayerInput* in = layers(ctx).build(LayerName::of(c.nodes.front()->params), ctx.resources);
+    const LayerInput* in = layers(ctx).build(layer_name(c.nodes.front()->params), ctx.resources);
     if (!in) s.error = "the frame has no layer of the node's hash";
     else s.error = in->facts->error;
     if (!s.error.empty()) return s;
@@ -315,7 +319,7 @@ const Upload& upload(const void* frame, std::span<const Node* const> nodes);
 Drawing drawing(const void* frame, std::span<const Node* const> nodes, U width, U height) {
   if (nodes.front()->kind->id != kLayerKind) return {upload(frame, nodes), width, height};
   const auto& ctx = regions::FrameContext::from(frame);
-  const LayerInput* in = ctx.producers.layers ? ctx.producers.layers->find(LayerName::of(nodes.front()->params)) : nullptr;
+  const LayerInput* in = ctx.producers.layers ? ctx.producers.layers->find(layer_name(nodes.front()->params)) : nullptr;
   if (!in || !in->facts->error.empty()) throw std::logic_error("coverage2d: a layer that was not sized");
   const LayerPlace& at = in->facts->place;
   return {in->upload, LAYER_TILE * at.drawn_across, LAYER_TILE * at.drawn_down, &at};
@@ -338,6 +342,7 @@ Sizes sizes(const SizeContext& c) {
       s.error = "coverage2d: the step was not laid out at the node's size";
     if (!s.error.empty()) return s;
     front_sizes(front->upload, s);
+    if (const size_t layers = c.nodes.front()->inputs.at(0).size()) s.slots.push_back(products_bytes(layers));
     const uint64_t limit = c.slot_bytes_limit ? c.slot_bytes_limit : UINT64_MAX;
     const uint64_t largest = std::max(std::ranges::max(s.slots), regions::overlay_pixel_bytes(c.width, c.height));
     if (largest > limit)
@@ -374,8 +379,10 @@ void composite(gpu::PassEncoder& e, const RecordContext& c, const Drawing& d, co
   ComposePush p;
   p.tiles = p.words = e.address(use[Cover]);
   p.paints = e.address(use[Draws]), p.pixels = e.address(use[Pixels]), p.records = e.address(use[Tiles]);
-  const bool ids = c.uses.size() > 4;
+  const bool ids = c.tmpl.uses.size() > 4 && c.tmpl.uses[4].slot == SlotRef::output(Port::Ids);
   if (ids) p.ids = e.handle(use[Ids]);
+  if (!d.layer)
+    if (const auto at = own_use(c, kOwn)) p.products = e.address(*at);
   p.width = d.width, p.height = d.height;
   p.count = UINT32_MAX, p.columns = 1;
   p.points = point_samples();
@@ -389,6 +396,7 @@ void composite(gpu::PassEncoder& e, const RecordContext& c, const Drawing& d, co
   constexpr Kernel kinds[2 * V_KINDS] = {Edged, Few, Many, EdgedComplex, FewComplex, ManyComplex};
   for (U k = 0; k < 2 * V_KINDS; ++k) draw(kinds[k], k, k);
   if (ids) draw(Many, V_VALUES + 1, V_VALUES);  // their ids; no reader takes the pixels
+  draw(LayersAlone, V_LAYERS_ARGS, V_LAYERS);
   p.one = V_FIRST - 1;
   draw(Many, V_VALUES, V_VALUES);
 }
@@ -413,15 +421,17 @@ void record(RecordContext& c, const Options& o) {
     c.list.copy(c.pass, 0, 0, 4 * LAYER_REPORT_WORDS);
     return;
   }
+  if (c.tmpl.name == kProductsPass) return record_products(c);
   const Drawing d = drawing(c.frame, c.nodes, c.width, c.height);
   if (c.tmpl.name == kLayerPack) return record_pack(c, d);
   const Upload& u = d.upload;
-  const Stage& s = stages(u.folds)[c.template_index];
+  const Stage& s = *std::ranges::find(stages(u.folds), c.tmpl.name, [](const Stage& t) { return std::string_view(t.name); });
   gpu::PassEncoder* e = c.open();
   if (!e) return;
   std::array<U, Ids + 1> use{};
   uint64_t at[Ids + 1] = {};
-  for (U k = 0; k < c.uses.size(); ++k) {
+  for (U k = 0; k < std::min(c.uses.size(), s.operands.size()); ++k) {  // what kept layers add comes after
+    if (c.uses[k].empty() || (s.operands[k].role == Ids && c.tmpl.uses[k].slot != SlotRef::output(Port::Ids))) continue;
     const Role role = s.operands[k].role;
     use[role] = c.uses[k][0];
     at[role] = role == Ids ? e->handle(use[role]) : e->address(use[role]);
@@ -518,7 +528,7 @@ void add_folds(Implementation& i, const Options& o) {
   for (const char* e : {"foldTiles", "coverDraws", "layTiles"})
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{groups, e, "coverage2d." + std::string(e)});
   // As the records member names them, which has them made already.
-  for (const std::string e : {"coverage_edged_ids.paint", "coverage_complex_ids.paint", "coverage_few", "coverage_few_complex", "coverage_many", "coverage_many_complex"})
+  for (const std::string e : {"coverage_edged_ids.paint", "coverage_complex_ids.paint", "coverage_few", "coverage_few_complex", "coverage_many", "coverage_many_complex", "coverage_layers"})
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{levels, e.substr(0, e.find('.')), "coverage2d." + e});
   if (i.exec.pipelines.size() != kAllKernels) throw std::logic_error("coverage2d: the front member's kernels");
 }
@@ -546,6 +556,9 @@ Implementation front(Implementation i, const Options& o, bool folds, bool layer)
   if (layer) {
     i.exec.modules.push_back(bin::shaders::coverage2d_pack());
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{bin::shaders::coverage2d_pack(), "packLayer", "coverage2d.packLayer"});
+  } else {
+    i.exec.modules.push_back(shaders::coverage2d_products());
+    i.exec.pipelines.push_back(products_pipeline());
   }
   i.exec.plan = [o, folds, layer](auto shapes, const PlanContext& pc) { return plan(shapes, pc, o, folds, layer); };
   if (layer) i.exec.fits = [folds](const FitContext& c) { return fits_layer(c, folds); }, i.exec.sizes = layer_sizes, i.exec.outputs = layer_outputs;

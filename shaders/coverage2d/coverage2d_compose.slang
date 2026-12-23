@@ -36,6 +36,7 @@ struct Compose {
     uint one;        // of the levels' kernels, not 0: the list's tiles have one value each, which goes to `records`, 256 tiles
                      // a group; and this is the word of `tiles` that says how many
     DescriptorHandle<WTexture2D<uint>> ids;
+    uint64_t* products;  // of a step that reads kept layers: where each of them is
 };
 [[vk::push_constant]] ConstantBuffer<Compose> g;
 
@@ -91,7 +92,7 @@ Row rowOf(uint entry) {
     uint4* at = (uint4*)g.paints + PAINT_WORDS / 4 * (entry & 0x3FFFFFFFu);
     return Row(at[0], at[1]);
 }
-Drawn drawnAt<let RARE : bool>(Row row, uint2 pixel) { return drawnBy<RARE>(g.paints, row, pixel); }
+Drawn drawnAt<let RARE : bool>(Row row, uint2 pixel) { return drawnBy<RARE>(g.paints, g.products, row, pixel); }
 bool based() { return PAINTS != 0 && (g.base & 0x7FFFFFFFu) != 0u; }
 uint4 baseColor() {
     if (!based()) return uint4(0u);

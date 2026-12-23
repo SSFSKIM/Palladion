@@ -13,6 +13,7 @@
 #include "palladion/curve/flatten.h"
 #include "palladion/render/coverage2d/grid.h"
 #include "palladion/render/coverage2d/groups.h"
+#include "palladion/render/coverage2d/layer_view.h"
 #include "palladion/render/coverage2d/soft.h"
 #include "palladion/render/coverage2d/streams.h"
 #include "palladion/scene/compose.h"
@@ -727,7 +728,7 @@ struct Summary {
       c[C_COVER+which] = at;
       add(at,words,"P5 cover offsets");
     };
-    part(V_LISTS,times(2*(V_VALUES+1),frame.size()));
+    part(V_LISTS,times(2*(V_VALUES+2),frame.size()));
     part(V_RAW,times(G2_RAW_WORDS,b.covers));
     part(V_PIXELS,times(3,b.pixels));
     part(V_HEADS,b.heads);
@@ -917,7 +918,7 @@ uint64_t drawn_points(const scene::FrameDescription& frame, size_t step, const C
 }
 
 Upload build(const scene::FrameDescription& frame, size_t step, int width, int height, const CpuResources& resources,
-             float tolerance, PathStore* kept, bool lanes, SoftStore* soft) try {
+             float tolerance, PathStore* kept, bool lanes, SoftStore* soft, const StepLayers* layers) try {
   if (width<=0 || height<=0 || width>kGridLimit || height>kGridLimit ||
       !(tolerance>0 && tolerance<=curve::kMaxDeviceTolerance) ||
       !frame.view || !(frame.view->frame_size[0]>0 && std::isfinite(frame.view->frame_size[0])))
@@ -994,7 +995,7 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     U original = index++;
     const auto to_px = d->gradient || d->picture ? to_pixels(*d,s.header,px,width,height) : scene::Affine2d{};
     if (d->picture && !soft) soft = &own.emplace();
-    const Paint paint = d->picture ? paint_picture(*d,to_px,width,height,resources,*soft,pictures,s.over_scene) : paint_of(*d,to_px,width,height,gradients);
+    const Paint paint = d->picture ? paint_picture(*d,to_px,width,height,resources,*soft,pictures,s.over_scene,layers ? layers->of(*d) : nullptr) : paint_of(*d,to_px,width,height,gradients);
     if ((d->color[3]*d->opacity == 0 && !clips) || at < hidden) continue;
     plain = plain && paint.plain();
     const auto& ref = d->geometry;
@@ -1003,7 +1004,7 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     LastMap map;
     const size_t start = bits.size();
     if (ref.kind == scene::GeometryRef::Kind::Whole) {  // whole pixels, so it has no edge that shows
-      if (paint.kind() != PAINT_PICTURE) continue;
+      if (!paint.pictured()) continue;
       const auto [x0,y0,x1,y1] = pictures[paint.gradient].reach;
       map = {float(x1-x0),0,0,float(y1-y0),{},{float(x0),float(y0)}};
       src = &square();

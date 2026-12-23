@@ -89,9 +89,10 @@ std::optional<std::array<double, 4>> content_box(const scene::PictureContent& co
 std::optional<std::array<double, 4>> picture_box(const scene::Draw2& draw, const scene::Affine2d& px, const CpuResources& resources);
 
 // A draw painted by a blurred picture or an image (paint_image), as paint_of's others. `px` takes the draw's geometry to pixels, y down. Where the
-// picture shows nothing, or no part of it is in the frame, the paint is clear.
+// picture shows nothing, or no part of it is in the frame, the paint is clear. `layer`: of a kept one, where it is read
+// from its layer (step_layers).
 Paint paint_picture(const scene::Draw2& draw, const scene::Affine2d& px, int width, int height, const CpuResources& resources,
-                    SoftStore& store, std::vector<PlacedPicture>& pictures, bool points = false);
+                    SoftStore& store, std::vector<PlacedPicture>& pictures, bool points = false, std::shared_ptr<const LayerView> layer = nullptr);
 
 // The pixels it can show in, as a path in pixels, y down: the geometry of a draw that is the whole of it.
 scene::Path32 whole_path(const PlacedPicture& picture);

@@ -139,7 +139,7 @@ struct World {
       const LayerInput* in = data->build(n, resources);
       must(in && in->facts->error.empty(), in ? in->facts->error : "no such layer");
       bytes.push_back(4ull * (in->facts->place.first() + std::max<uint64_t>(in->facts->words, demand)));
-      const auto made = b.add(kLayerKind, n.params());
+      const auto made = b.add(kLayerKind, layer_params(n));
       list.push_back(graph::Input::of(b.add(kCapture, {graph::Value::u32(uint32_t(bytes.back()))}, {{graph::Input::of(made)}})));
     }
     b.picture(b.add(kPicture, {}, {list}));

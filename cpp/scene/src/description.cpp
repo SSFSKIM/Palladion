@@ -278,6 +278,8 @@ class Integrity {
     if (u.inverse && !u.tinted) fail(at + ".inverse", "of a picture that is not tinted");
     if (!std::all_of(u.place.begin(), u.place.end(), [](double x) { return std::isfinite(x); }))
       fail(at + ".place", "holds a number that is not finite");
+    if (u.kept != 0 && !(u.kept > 0 && std::isfinite(u.kept) && u.soft && u.soft->sigma == std::array<double, 2>{} && !u.inverse))
+      fail(at + ".kept", "of what is not a picture without a blur, or not a size");
     if (!u.soft) {
       if (u.image.is_zero()) fail(at, "neither a blurred picture nor an image");
       return;

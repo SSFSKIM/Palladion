@@ -1,3 +1,4 @@
+#include "palladion/render/coverage2d/layer_read.h"
 #include "palladion/render/coverage2d/paint.h"
 
 #include <algorithm>
@@ -751,6 +752,11 @@ C4 colour_at(const Paint& p, const Paints& of, int x, int y) {
     for (size_t k = 0; k < 4; ++k) c[k] = fixed(v[p.what & PICTURE_COLOUR ? k : 3] * p.color[k]);
     return c;
   }
+  if (p.kind() == PAINT_LAYER) {
+    const auto v = of.pictures[p.gradient].layer->at(x, y);
+    for (size_t k = 0; k < 4; ++k) c[k] = fixed(v[p.what & PICTURE_COLOUR ? k : 3] * p.color[k]);
+    return c;
+  }
   if (p.kind() == PAINT_IMAGE) return image_at(of.pictures[p.gradient], p.color, x, y);
   const auto gradients = of.gradients;
   if (p.kind() == PAINT_SOLID) {
@@ -877,6 +883,10 @@ PaintTable paint_table(const Paints& paints, size_t row_words) {
     here.clear();
   };
   for (const auto& p : paints.pictures) {
+    if (p.layer) {
+      put_place(p.layer->table());
+      continue;
+    }
     auto w = p.place;
     if (p.copies[0]) {
       for (size_t k = 0; k < 2; ++k) {
@@ -904,7 +914,7 @@ std::array<uint32_t, PAINT_WORDS> paint_row(const Paint& p, const Paints& of, co
   if (p.kind() == PAINT_SOLID) {
     for (size_t k = 0; k < 4; ++k) r[k] = tier0::to_fixed(p.color[k]);
     r[PAINT_KEEP] = std::bit_cast<uint32_t>(1.f - p.color[3]);
-  } else if (p.kind() == PAINT_PICTURE || p.kind() == PAINT_IMAGE) {
+  } else if (p.pictured()) {
     for (size_t k = 0; k < 4; ++k) r[k] = std::bit_cast<uint32_t>(p.color[k]);
     r[PAINT_AT] = t.pictures[p.gradient];
   } else {

@@ -51,6 +51,7 @@ void draw2_parts(Encoder& e, const Draw2& d) {
   if (d.picture) {
     const PictureUse& u = *d.picture;
     e.hash(u.soft ? u.soft->hash : u.image).u8(picture_byte(u)).raw(u.place.data(), sizeof u.place);
+    if (u.kept != 0) e.f32(u.kept);
   }
 }
 

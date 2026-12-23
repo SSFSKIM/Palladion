@@ -385,6 +385,7 @@ uint4 alphasAt(uint* table, Row row, uint2 pixel) {
 }
 
 #include "coverage2d_image.slang"
+#include "coverage2d_layer.slang"
 
 uint4 blend(uint mode, uint4 d, uint4 s) {
     if (mode == BLEND_NORMAL) {
@@ -428,8 +429,8 @@ uint4 blend(uint mode, uint4 d, uint4 s) {
     return r;
 }
 
-// Without RARE for draws that are not PAINT_RARE.
-Drawn drawnBy<let RARE : bool>(uint* table, Row row, uint2 pixel) {
+// Without RARE for draws that are not PAINT_RARE. `products`: where the step's kept layers are.
+Drawn drawnBy<let RARE : bool>(uint* table, uint64_t* products, Row row, uint2 pixel) {
     Drawn r;
     const uint what = row.what(), kind = what & 15u;
     r.color = row.color;
@@ -437,6 +438,7 @@ Drawn drawnBy<let RARE : bool>(uint* table, Row row, uint2 pixel) {
     r.mode = PAINT_BLEND(what);
     if (kind == PAINT_PICTURE) r.color = pictureAt<RARE>(table, row, pixel);
     else if (RARE && kind == PAINT_IMAGE) r.color = imageAt(table, row, pixel);
+    else if (RARE && kind == PAINT_LAYER) r.color = fixed4Of(layerShown(table, products, row, pixel));
     else if (kind != PAINT_SOLID) r.color = gradientAt<RARE>(table, row, pixel);
     if ((what & 255u) != 0u) {
         uint4 alpha = uint4(r.color.w);
@@ -453,7 +455,7 @@ struct Row {
     uint entity() { return rest[PAINT_ENTITY - 4]; }
 };
 uint4 blend(uint mode, uint4 d, uint4 s) { return over(d, s); }
-Drawn drawnBy<let RARE : bool>(uint* table, Row row, uint2 pixel) { return solidOf(row.color, row.keep(), 0u); }
+Drawn drawnBy<let RARE : bool>(uint* table, uint64_t* products, Row row, uint2 pixel) { return solidOf(row.color, row.keep(), 0u); }
 #endif
 
 // A complex pixel: 64 samples in at most six fragments. Loops over the

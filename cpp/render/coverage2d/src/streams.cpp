@@ -72,10 +72,11 @@ TileLists tile_lists(const CpuStep& step) {
 
   require(out.ends % kEndWords == 0, "coverage2d: the ends lie across the table's words");
   std::vector<uint32_t> flat;
-  std::array<std::vector<uint32_t>, 3> with_edges, with_complex;  // without levels, a few, many
+  std::array<std::vector<uint32_t>, 4> with_edges, with_complex;  // without levels, a few, many; kept layers alone
   std::vector<FlatValue> values;
   Record last;  // the entries behind the last value
   const auto rare = [&](uint32_t entry) { return entry < kBorder && (paints[entry & kIndexMask].what & PAINT_RARE); };
+  const auto layer = [&](uint32_t entry) { return entry < kBorder && (paints[entry & kIndexMask].what & 255u) == PAINT_LAYER; };
   const bool some = std::ranges::any_of(paints.draws, [](const Paint& p) { return p.what & PAINT_RARE; });
   out.tiles.reserve(v.index.size() + 64);
   for (size_t t = 0; t < v.index.size(); ++t) {
@@ -98,7 +99,8 @@ TileLists tile_lists(const CpuStep& step) {
       throw std::invalid_argument("coverage2d: " + std::to_string(c.levels) + " levels of groups at one place; at most " +
                                   std::to_string(kMostLevels) + " can be drawn");
     const Record r = v.tile(t);
-    const size_t kind = c.levels > kFewLevels || (some && std::ranges::any_of(r.subspan(r[1] & kHasComplex ? 10 : 2, r[0]), rare)) ? 2 : c.levels - 1;
+    const bool layers = some && c.levels == 1 && !c.edged && std::ranges::all_of(r.subspan(2, r[0]), layer);
+    const size_t kind = layers ? 3 : c.levels > kFewLevels || (some && std::ranges::any_of(r.subspan(r[1] & kHasComplex ? 10 : 2, r[0]), rare)) ? 2 : c.levels - 1;
     with_edges[kind].insert(with_edges[kind].end(), {uint32_t(t), ix.offset});
     add(out.edged_work, edged(c));
     if (c.complex) {
@@ -121,6 +123,7 @@ TileLists tile_lists(const CpuStep& step) {
   if (!values.empty()) std::memcpy(value_words.data(), values.data(), values.size() * sizeof(FlatValue));
   out.values = append(value_words, 5);
   out.edged = append(with_edges[0], 2), out.few = append(with_edges[1], 2), out.many = append(with_edges[2], 2);
+  out.layers = append(with_edges[3], 2);
   out.complex = append(with_complex[0], 2), out.few_complex = append(with_complex[1], 2), out.many_complex = append(with_complex[2], 2);
   return out;
 }

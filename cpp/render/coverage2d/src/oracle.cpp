@@ -412,7 +412,8 @@ class Folder {
 
 WalkPaint walk_paint(const Paint& paint, const Paints& of, int x, int y) {
   const C4 color = colour_at(paint, of, x, y);
-  return {color, keep_of(paint, of, color, x, y), paint.blend(), paint.entity};
+  return {color, keep_of(paint, of, color, x, y), paint.blend(),
+          paint.kind() == PAINT_LAYER && color[3] == 0 ? PixelWalk::kNobody : paint.entity};  // where a layer shows nothing it is not picked
 }
 
 void step(PixelWalk& walk, uint32_t border, const GroupTable& groups) {

@@ -15,61 +15,13 @@
 
 namespace palladion::render::coverage2d {
 
-graph::Params LayerName::params() const {
+graph::Params layer_params(const LayerName& n) {
   using graph::Value;
-  return {Value::of(content), Value::f32(cells), Value::i32(x), Value::i32(y)};
+  return {Value::of(n.content), Value::f32(n.cells), Value::i32(n.x), Value::i32(n.y)};
 }
-LayerName LayerName::of(std::span<const graph::Value> p) {
+LayerName layer_name(std::span<const graph::Value> p) {
   if (p.size() != 4) throw std::invalid_argument("coverage2d: a layer's node has four parameters");
   return {p[0].hash, p[1].f[0], p[2].i, p[3].i};
-}
-
-float layer_cells(double rest, double zoom) {
-  if (!(rest > 0 && zoom > 0 && std::isfinite(rest) && std::isfinite(zoom))) throw std::invalid_argument("coverage2d: a layer without a size");
-  const int step = int(std::ceil(2 * std::log2(zoom) - 1e-6));  // the slack: a zoom of a step is that step
-  return float(2 * rest * std::ldexp(step & 1 ? 1.4142135623730951 : 1., step >> 1));
-}
-
-namespace {
-struct Tiles {
-  int64_t x0, y0, x1, y1;  // by the layer's grid
-};
-Tiles tiles_of(const std::array<double, 4>& box, float cells) {
-  // A cell more on each side, for what is rounded in a path's own coordinates.
-  const double k = double(cells) / LAYER_TILE, out = 1. / LAYER_TILE;
-  const Tiles t{int64_t(std::floor(box[0] * k - out)), int64_t(std::floor(-box[3] * k - out)), int64_t(std::ceil(box[2] * k + out)),
-                int64_t(std::ceil(-box[1] * k + out))};
-  if (std::max({std::abs(t.x0), std::abs(t.y0), std::abs(t.x1), std::abs(t.y1)}) > int64_t(1) << 26)
-    throw std::invalid_argument("coverage2d: a layer too large for its grid");
-  return t;
-}
-int64_t below(int64_t v, int64_t d) { return v >= 0 ? v / d : -((-v + d - 1) / d); }
-}  // namespace
-
-std::optional<LayerPlace> layer_place(const std::array<double, 4>& box, float cells, int x, int y) {
-  const Tiles t = tiles_of(box, cells);
-  const int64_t px = int64_t(x) * kLayerPart, py = int64_t(y) * kLayerPart;
-  const int64_t x0 = std::max(t.x0, px), y0 = std::max(t.y0, py), x1 = std::min(t.x1, px + kLayerPart), y1 = std::min(t.y1, py + kLayerPart);
-  if (x0 >= x1 || y0 >= y1) return std::nullopt;
-  LayerPlace p;
-  p.x = int32_t(x0), p.y = int32_t(y0), p.across = uint32_t(x1 - x0), p.down = uint32_t(y1 - y0);
-  p.skip_x = t.x0 < x0, p.skip_y = t.y0 < y0;
-  p.drawn_across = p.across + p.skip_x + (t.x1 > x1), p.drawn_down = p.down + p.skip_y + (t.y1 > y1);
-  return p;
-}
-
-std::vector<std::array<int32_t, 2>> layer_parts(const std::array<double, 4>& box, float cells) {
-  const Tiles t = tiles_of(box, cells);
-  std::vector<std::array<int32_t, 2>> out;
-  for (int64_t y = below(t.y0, kLayerPart); y * kLayerPart < t.y1; ++y)
-    for (int64_t x = below(t.x0, kLayerPart); x * kLayerPart < t.x1; ++x) out.push_back({int32_t(x), int32_t(y)});
-  return out;
-}
-
-CellsJob layer_job(std::shared_ptr<const scene::PictureContent> content, float cells, const LayerPlace& p) {
-  const double s = cells;
-  return {std::move(content), {s, 0, 0, -s, -double(LAYER_TILE) * (p.x - int32_t(p.skip_x)), -double(LAYER_TILE) * (p.y - int32_t(p.skip_y))},
-          LAYER_TILE * p.drawn_across, LAYER_TILE * p.drawn_down, {true, false, 0}, {}, {}};
 }
 
 struct LayerStore::Impl {
@@ -81,54 +33,36 @@ struct LayerStore::Impl {
     out[8] = std::bit_cast<uint32_t>(n.cells), out[9] = uint32_t(n.x), out[10] = uint32_t(n.y);
     return out;
   }
-  using Box = std::optional<std::array<double, 4>>;
-  struct Table {
-    std::map<Name, std::shared_ptr<const LayerFacts>> facts;
-    std::map<ir::Hash, Box> boxes;
-  };
-  template <class Of, class Key>
-  auto* find(Of Table::* of, const Key& key) {  // under the mutex
-    auto it = (now.*of).find(key);
-    if (it == (now.*of).end()) {
-      const auto old = (before.*of).find(key);
-      if (old == (before.*of).end()) return decltype(&it->second)(nullptr);
-      it = keep(of, key, old->second);
-    }
-    return &it->second;
-  }
-  template <class Of, class Key, class Value>
-  auto keep(Of Table::* of, const Key& key, Value value) {
-    if (now.facts.size() + now.boxes.size() >= most) before = std::exchange(now, {});
-    return (now.*of).insert_or_assign(key, std::move(value)).first;
+  using Table = std::map<Name, std::shared_ptr<const LayerFacts>>;
+  void keep(const Name& name, std::shared_ptr<const LayerFacts> facts) {  // under the mutex
+    if (now.size() >= most) before = std::exchange(now, {});
+    now.insert_or_assign(name, std::move(facts));
   }
   std::mutex mutex;
   size_t most;
   Table now, before;
   std::atomic<uint64_t> laid_out{0};
+  std::shared_ptr<LayerCells> cells = std::make_shared<LayerCells>();
 };
 LayerStore::LayerStore(size_t most) : impl_(std::make_unique<Impl>()) { impl_->most = std::max<size_t>(most / 2, 1); }
 LayerStore::~LayerStore() = default;
 uint64_t LayerStore::laid_out() const { return impl_->laid_out; }
+const std::shared_ptr<LayerCells>& LayerStore::cells() const { return impl_->cells; }
 
-std::optional<std::array<double, 4>> LayerStore::box(const scene::PictureContent& content, const CpuResources& resources) {
-  {
-    std::lock_guard lock(impl_->mutex);
-    if (const auto* have = impl_->find(&Impl::Table::boxes, content.hash)) return *have;
-  }
-  const auto made = content_box(content, resources);
-  std::lock_guard lock(impl_->mutex);
-  impl_->keep(&Impl::Table::boxes, content.hash, made);
-  return made;
-}
 std::shared_ptr<const LayerFacts> LayerStore::facts(const LayerName& name) const {
+  const auto key = Impl::of(name);
   std::lock_guard lock(impl_->mutex);
-  const auto* have = impl_->find(&Impl::Table::facts, Impl::of(name));
-  return have ? *have : nullptr;
+  if (const auto it = impl_->now.find(key); it != impl_->now.end()) return it->second;
+  const auto old = impl_->before.find(key);
+  if (old == impl_->before.end()) return nullptr;
+  auto facts = old->second;
+  impl_->keep(key, facts);
+  return facts;
 }
 void LayerStore::keep(const LayerName& name, std::shared_ptr<const LayerFacts> facts) {
   ++impl_->laid_out;
   std::lock_guard lock(impl_->mutex);
-  impl_->keep(&Impl::Table::facts, Impl::of(name), std::move(facts));
+  impl_->keep(Impl::of(name), std::move(facts));
 }
 
 struct LayerData::Slot {
@@ -174,7 +108,7 @@ const LayerInput* LayerData::build(const LayerName& name, const CpuResources& re
     auto facts = std::make_shared<LayerFacts>();
     bin::Upload& upload = s->input.upload;
     try {
-      const auto box = store_->box(*s->content, resources);
+      const auto box = store_->cells()->box(*s->content, resources);
       const auto place = box ? layer_place(*box, name.cells, name.x, name.y) : std::nullopt;
       if (!place) throw std::invalid_argument("coverage2d: a part of a layer that shows nothing");
       const CellsJob job = layer_job(s->content, name.cells, *place);

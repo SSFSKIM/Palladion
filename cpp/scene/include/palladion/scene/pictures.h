@@ -23,8 +23,8 @@ SoftPaint make_soft_picture(std::shared_ptr<const PictureContent> content, std::
                             schema::Interpolation light, bool tinted);
 
 /// Paints `d` with it: in `tint` where there is one (its alpha counts), else in the picture's own colours, times
-/// `alpha`. `inverse` needs a tint. `place` takes the content's space to d's geometry.
+/// `alpha`. `inverse` needs a tint. `place` takes the content's space to d's geometry. `kept`: PictureUse's.
 void paint_with(Draw2& d, const SoftPaint& paint, const Affine2d& place, const std::optional<Vec4>& tint, float alpha = 1,
-                bool inverse = false);
+                bool inverse = false, float kept = 0);
 
 }  // namespace palladion::scene

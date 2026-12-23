@@ -13,6 +13,7 @@
 #include <stdexcept>
 
 #include "palladion/ir/soft_reach.h"
+#include "palladion/render/coverage2d/layer_read.h"
 #include "palladion/render/coverage2d/outline.h"
 #include "palladion/render/tier0/fixed.h"
 #include "palladion/render/tier0/strips.h"
@@ -501,7 +502,7 @@ std::optional<Box> picture_box(const scene::Draw2& d, const Affine2d& px, const 
 }
 
 Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int height, const CpuResources& resources,
-                    SoftStore& store, std::vector<PlacedPicture>& pictures, bool points) {
+                    SoftStore& store, std::vector<PlacedPicture>& pictures, bool points, std::shared_ptr<const LayerView> layer) {
   for (const float v : {d.color[0], d.color[1], d.color[2], d.color[3], d.opacity})
     if (!(v >= 0 && v <= 1)) throw std::invalid_argument("coverage2d: color or opacity outside [0, 1]");
   if (d.blend > schema::BlendMode::MAX) throw std::invalid_argument("coverage2d: an unknown blend mode");
@@ -521,6 +522,15 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
     return p;
   };
   if (a == 0) return nothing();
+  if (layer) {
+    if (layer->parts.empty() || layer->reach[0] >= layer->reach[2] || layer->reach[1] >= layer->reach[3]) return nothing();
+    p.what = uint32_t(d.blend) << 4 | PAINT_LAYER | PAINT_RARE | (soft.alpha ? 0 : PICTURE_COLOUR);
+    for (size_t k = 0; k < 3; ++k) p.color[k] = use.tinted ? d.color[k] * a : a;
+    p.gradient = uint32_t(pictures.size());
+    PlacedPicture& at = pictures.emplace_back();
+    at.reach = layer->reach, at.layer = std::move(layer);
+    return p;
+  }
   const auto box = content_box(*soft.content, resources);
   if (!box) return everywhere();
   const Affine2d m = after(px, use.place);  // the picture's space to pixels

@@ -62,11 +62,13 @@ struct Cells {
   }
 };
 struct ImageCopy;  // image.h
+struct LayerView;  // layer_read.h
 struct PlacedPicture {
   std::array<uint32_t, IMAGE_WORDS> place{};    // PICTURE_WORDS of them, or an image's; the words of the table in it are the table's to fill
   std::shared_ptr<const Cells> kept, narrow;    // either may be missing
   std::shared_ptr<const Cells> points;          // the narrow one's alphas at the four positions, with PICTURE_POINTS
   std::array<std::shared_ptr<const ImageCopy>, 2> copies;  // of an image, whose place it then is
+  std::shared_ptr<const LayerView> layer;       // it is a kept one, and none of the above
   std::array<int, 4> reach{};                   // the pixels it can show in: from, up to
 };
 
@@ -78,7 +80,7 @@ struct Paint {
 
   uint32_t kind() const { return what & 15u; }
   uint32_t blend() const { return PAINT_BLEND(what); }
-  bool pictured() const { return kind() == PAINT_PICTURE || kind() == PAINT_IMAGE; }
+  bool pictured() const { return kind() >= PAINT_PICTURE; }
   bool plain() const { return !(what & 255u); }  // solid and normal
   bool opaque() const { return plain() ? color[3] == 1 : (what & PAINT_OPAQUE) != 0; }
 };

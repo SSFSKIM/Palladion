@@ -1,6 +1,7 @@
 // What a kept layer's words are (coverage2d_pack.slang writes them), for both languages.
 #pragma once
 #define LAYER_TILE 16
+#define LAYER_PART 253  // tiles each way of a part: with one more on each side they are what the front passes take at once
 #define LAYER_BORDER 3
 #define LAYER_PITCH 22  // LAYER_TILE and a border on each side
 #define LAYER_NEAR 16   // of 65535, a quarter of a 10-bit step: how far apart the values of LAYER_ONE are
@@ -17,3 +18,19 @@
 #define LAYER_FULL_WORDS 488
 // The pack pass's report: a bump counter's four, then the tiles of each kind.
 #define LAYER_REPORT_WORDS 8
+
+// A layer's place in the paint table (PAINT_LAYER), binary32 unless said, then LAYER_PART_WORDS for each of its parts that
+// the frame can see, row after row.
+#define LAYER_PLACE_WORDS 16
+#define LAYER_TURN 0    // what u, then v, gain by a pixel along x, then along y
+#define LAYER_FROM 4    // u and v, in cells, at pixel 0's middle, from the first part's corner
+#define LAYER_WIDE 6    // cells a pixel, 2 to 2.83
+#define LAYER_PER 7     // 1 / that
+#define LAYER_ACROSS 8  // whole: parts, across and down
+#define LAYER_REACH 10  // half of the cells along u, and along v, that a turned pixel takes some of
+#define LAYER_TURNED 12  // whole: 1 if the pixels don't lie along the cells
+#define LAYER_AXES 14   // a turned one's: along u and v, what a pixel's x is
+#define LAYER_PART_WORDS 8
+#define PART_FIRST 0    // int: its first tile, from the first part's corner
+#define PART_ACROSS 2   // whole: tiles, across and down; 0: it shows nothing
+#define PART_PRODUCT 4  // whole: which of the step's layers has it
