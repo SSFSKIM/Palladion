@@ -18,21 +18,28 @@ from .spring import over
 
 #: Nearer to where it goes than this (radians), and as slow a second, a bone stands: a still figure is then a still frame.
 STILL = 1e-5
+#: How much the air's speed adds to the damping.
+GUST = .5
 
 
 @dataclass(frozen=True)
 class Loose:
     """How a chain hangs. `frequency` (Hz) and `damping_ratio` are the first bone's spring; each further bone is `slower`.
     `weight`: how far it hangs by its own weight, whatever way its root is turned: 0 not at all, 1 altogether. `air`: how
-    much it streams behind when carried along, 1 as a spring in still air. `limit`: how far (radians) going fast may bend a
-    bone from where it would lie. `flutter`: how far it waves (radians) at a speed of one unit a second, `beat` times a second."""
+    much it streams behind when carried along, 1 as a spring in still air; `inertia` how much a jolt throws it. `limit`: how far
+    (radians) either may turn a bone from where it would lie. `bend`: how far from the bone before it a bone turns freely; it
+    never turns twice as far, so a chain that is thrown about does not roll itself up. `flutter`: how far it waves (radians) when carried fast, `beat` times a second.
+
+    Fast is said against the bones' own size and spring, so a chain does the same on a figure twice as large."""
 
     frequency: float = 1.8
     damping_ratio: float = .28
     slower: float = .88
     weight: float = .6
     air: float = 1.0
+    inertia: float = 1.0
     limit: float = 1.2
+    bend: float = .4
     flutter: float = 0.0
     beat: float = 3.0
 
@@ -56,21 +63,27 @@ def hanging(bones: Sequence, root: Sequence, turn, how: Loose = Loose(), *, duri
         was.value, went.value, swung.value = base, (0.0, 0.0), (way, 0.0)  # it begins at rest, where it hangs
         going = tuple((base[k] - was.read("value", k)) / dt for k in (0, 1))
 
-        def swing(s, base=base, going=going, way=way, went=went, i=i):
+        def swing(s, base=base, going=going, way=way, went=went, before=carrier, i=i):
             t, speed = s.value
             co, si = X.cos(t), X.sin(t)
             dx, dy = co * bx - si * by, si * bx + co * by
             drag = 2 * how.damping_ratio * w * how.air
-            fx, fy = (-(going[k] - went.read("value", k)) / dt - drag * going[k] for k in (0, 1))
+            fx, fy = (-how.inertia * (going[k] - went.read("value", k)) / dt - drag * going[k] for k in (0, 1))
             push = (dx * fy - dy * fx) / (size * size * w * w)
+            fast = X.sqrt(going[0] * going[0] + going[1] * going[1] + 1e-18) / (w * size)
             if how.flutter:
-                fast = X.sqrt(going[0] * going[0] + going[1] * going[1] + 1e-12)
-                push = push + how.flutter * fast * X.sin(2 * math.pi * how.beat * s.elapsed - 1.1 * i)
+                push = push + how.flutter * X.tanh(fast / 2) * X.sin(2 * math.pi * how.beat * s.elapsed - 1.1 * i)
             to = way + how.limit * X.tanh(push / how.limit)
             off = t - to
             off, speed = a * off + b * speed, c * off + d * speed
+            speed = speed * X.exp(-GUST * how.air * w * dt * fast)  # the faster the air, the less it swings to and fro in it
             still = (abs(off) < STILL) & (abs(speed) < STILL)
-            return X.where(still, to, to + off), X.where(still, 0.0, speed)
+            t = X.where(still, to, to + off)
+            if i:
+                past = X.maximum(abs(t - before) - how.bend, 0.0) / how.bend
+                t = X.where(past > 0, before + X.sign(t - before) * how.bend * (2 - X.exp(-past)), t)
+                speed = speed * X.exp(-past)
+            return t, X.where(still, 0.0, speed)
 
         swung.step("value", swing, during=during, updater=u)
         went.step("value", lambda s, going=going: going, during=during, updater=u)
