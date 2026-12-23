@@ -163,6 +163,7 @@ Comparison compare_with_production(const FrameDescription& got, std::span<const 
     // A copy of the step with each composed value that is within the bound taken from the snapshot,
     // then compared byte for byte (the step expanded where one side collapsed).
     S::OverlayStepT patched;
+    if (x.base) patched.base = std::make_unique<S::Vec3f>(*x.base);
     for (std::size_t j = 0; j < x.draws.size(); ++j)
       patched.draws.push_back(std::unique_ptr<S::Draw2DT>(new S::Draw2DT(*x.draws[j])));
     for (std::size_t j = 0; j < shown.size(); ++j) {

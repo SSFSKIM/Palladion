@@ -62,6 +62,26 @@ std::vector<OpenedScene::Formula> OpenedScene::formulas() const {
   return out;
 }
 
+OpenedScene::FormulaCounts OpenedScene::formula_counts() const {
+  FormulaCounts out;
+  auto t = Clock::now();
+  const eval::Formulas& f = *impl_->formulas();
+  out.index_ms = ms_since(t);
+  t = Clock::now();
+  const eval::Formulas::Counts c = f.counts();
+  out.make_ms = ms_since(t);
+  out.programs = c.groups, out.formulas = c.formulas, out.refused = c.refused, out.nodes = c.nodes;
+  out.ops = c.ops, out.runs = c.runs, out.bytes = c.bytes;
+  return out;
+}
+
+const std::shared_ptr<const eval::Formulas>& OpenedScene::Impl::formulas() const {
+  std::call_once(formulas_once, [&] {
+    formulas_made = std::make_shared<const eval::Formulas>(*e, resident.nodes, varies->labels());
+  });
+  return formulas_made;
+}
+
 std::shared_ptr<const OpenedScene> OpenedScene::open_file(const std::filesystem::path& path,
                                                           ir::Diagnostics& diagnostics, const OpenOptions& options) {
   const auto t0 = Clock::now();

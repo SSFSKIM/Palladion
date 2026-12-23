@@ -73,7 +73,7 @@ bool flatAt(uint2 xy, out float3 linear) {
     if ((g.flags & HAS_OVERLAY) != 0u) {
         if (g.overlayTiles == nullptr) return false;
         all = overlayTile(g.overlayTiles, min(xy, source() - 1u), low(g.extent));
-        if (all.x == OVERLAY_STORED) return false;
+        if (all.x >= OVERLAY_OPAQUE) return false;
     }
     linear = closeRun(float4(g.tables[0], g.tables[1], g.tables[2], 0), float4(0, 0, 0, 1), unpackOverlay(all));
     return true;

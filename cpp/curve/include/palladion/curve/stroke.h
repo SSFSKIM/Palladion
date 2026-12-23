@@ -17,6 +17,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -144,5 +145,25 @@ void closed_subpaths(std::span<const uint8_t> verbs, std::span<const std::array<
 // Throws as stroke() does, and std::invalid_argument when a subpath has no bit in `closed`.
 Path stroke_outline(const Path& path, std::span<const uint32_t> closed, float closing, const StrokeStyle& style,
                     float tolerance);
+
+// An outline as it is made: closed contours of lines, the points of contour i up to `ends[i]`.
+struct Contours {
+  std::vector<Point> points;
+  std::vector<uint32_t> ends;
+};
+// stroke_outline of a path given by its arrays and the linear part (a, b, c, d) of its map, into
+// memory kept from one outline to the next: the result holds until then. Of one thread.
+class Stroker {
+ public:
+  Stroker();
+  ~Stroker();
+  const Contours& outline(std::span<const uint8_t> verbs, std::span<const std::array<float, 2>> points,
+                          const std::array<float, 4>& linear, std::span<const uint32_t> closed, float closing,
+                          const StrokeStyle& style, float tolerance);
+
+ private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
 
 }  // namespace palladion::curve

@@ -170,3 +170,9 @@ def test_a_time_past_the_end_is_the_last_frame() -> None:
     s.add(a)
     s.play(a.animate.shift(P.UP))
     assert _wire(s, Fraction(9)) == _wire(s, Fraction(9, 10))
+
+
+def test_a_scene_of_no_length_has_a_first_frame() -> None:
+    s = P.Scene(fps=10)
+    s.play(P.Add(P.Square()))
+    assert _wire(s, Fraction(0)) == _wire(s)

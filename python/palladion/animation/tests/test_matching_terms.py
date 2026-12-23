@@ -52,10 +52,24 @@ def test_unisolated_x_split_or_merge_has_two_arms_and_only_one_extra_copy(split,
         np.testing.assert_allclose(opacity, sorted([1., t, t, 1. - t]), atol=1e-6)
 
 
-@pytest.mark.parametrize("pins", [[(-1, 0)], [(0, -1)], [(0, 0), (1, 0)], [(0, 0), (0, 0)], [(False, 0)]])
+@pytest.mark.parametrize("pins", [[(-1, 0)], [(0, -1)], [(0, 0), (1, 0)], [(0, 0), (0, 0)], [(False, 0)], [(None, None)],
+                                  [(0, None), (0, 0)]])
 def test_a_pin_must_address_one_unused_part_on_each_side(pins):
     with pytest.raises(ValueError, match="term_pairs"):
         P.TransformMatchingTex(P.MathTex("x", "x"), P.MathTex("x"), term_pairs=pins)
+
+
+def test_a_part_kept_out_of_the_match_fades_in_place(release, pld_ir, tmp_path):
+    """`(0, None)`: the source's `a` fades out where it is, and the target's comes in where it stands."""
+    a, b = P.MathTex("a", "+", "b").shift(2 * P.LEFT), P.MathTex("b", "+", "a").shift(2 * P.RIGHT)
+    s = P.Scene(fps=10)
+    s.add(a)
+    s.timeline = P.Sequential(P.TransformMatchingTex(a, b, term_pairs=[(0, None)], rate_func=linear, key="rewrite"),
+                              P.Wait(.1))
+    ev = _run(s, tmp_path, pld_ir)
+    paths = [k for k in ev.ids if k.startswith("rewrite.morph.")]
+    still = [k for k in paths if abs(midpoint(ev.points(k, 1)) - midpoint(ev.points(k, 9)))[0] < 1e-6]
+    assert len(paths) == 4 and len(still) == 2  # a out, a in; + and b travel
 
 
 def test_unmatched_target_glyphs_do_not_steal_the_source_selection(release, pld_ir, tmp_path):
@@ -199,3 +213,36 @@ def test_pin_upper_bounds_checked_against_both_held_formulas(pin, release):
                               P.TransformMatchingTex(a, b, term_pairs=[pin]))
     with pytest.raises(ValueError, match="term_pairs"):
         s.to_wire()
+
+
+@pytest.mark.parametrize("make", [lambda: P.MathTex("a=", "10")[1], lambda: P.Text("10"),
+                                  lambda: P.DecimalNumber(10, num_decimal_places=0)], ids=["a part", "a text", "a number"])
+@pytest.mark.parametrize("back", [False, True])
+def test_a_run_of_glyphs_and_a_whole_equation_pair_glyph_by_glyph(make, back, release):
+    """Not one glyph into both of the other's, as a group of one part would align in Manim."""
+    from palladion.morph.family import align, tree
+
+    run, whole = make(), P.MathTex("10")
+    for x in (run, whole):
+        getattr(x, "_declare", lambda: None)()
+    a, b = (whole, run) if back else (run, whole)
+    pairs = align(tree(a), tree(b), "a test")
+    assert len(pairs) == 2 and not any(e.faded or e.point for pair in pairs for e in pair)
+
+
+@pytest.mark.parametrize("plated", [(True, True), (True, False), (False, True)], ids=["both", "the source", "the target"])
+def test_a_background_rectangle_is_never_paired_with_a_letter(plated, release):
+    """It turns into the other's rectangle, or fades where it stands."""
+    from palladion.geometry import BackgroundRectangle
+    from palladion.morph.family import align, tree
+
+    a, b = P.Text("ab"), P.Text("cdefg")
+    for x, plate in zip((a, b), plated):
+        x._declare()
+        if plate:
+            x.add_background_rectangle()
+    pairs = align(tree(a), tree(b), "a test")
+    plates = [p for p in pairs if any(isinstance(e.handle, BackgroundRectangle) for e in p)]
+    assert plates == pairs[:1] and len(pairs) == 6
+    s, t = plates[0]
+    assert all(isinstance(e.handle, BackgroundRectangle) for e in (s, t)) and (s.faded, t.faded) == (not plated[0], not plated[1])

@@ -32,6 +32,13 @@ S::Hash256 hash_of(std::uint8_t first) {
   return S::Hash256(flatbuffers::span<const std::uint8_t, 32>(b));
 }
 
+std::vector<std::uint8_t> packed(const S::FrameSnapshotT& s) {
+  flatbuffers::FlatBufferBuilder fbb(4096);
+  fbb.ForceDefaults(true);
+  fbb.Finish(S::FrameSnapshot::Pack(fbb, &s));
+  return {fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()};
+}
+
 std::unique_ptr<S::Draw2DT> fill(std::uint8_t path, float tx, bool scene_map, std::uint32_t entity) {
   auto d = std::make_unique<S::Draw2DT>();
   d->entity = entity;
@@ -69,6 +76,25 @@ std::unique_ptr<S::Draw2DT> stroke(float tx, bool scene_map, std::uint32_t entit
   d->opacity = 0.9375f;
   if (scene_map) d->scene_map = affine(0.5f, 0.0625f, -0.75f, 2.25f, -5, 9);
   return d;
+}
+
+/// A gradient whose every number is its own, in [0, 1] with room for one bit where a snapshot asks it.
+std::unique_ptr<S::GradientPaintT> gradient(bool radial) {
+  auto g = std::make_unique<S::GradientPaintT>();
+  g->stops = std::make_unique<S::GradientStopsT>();
+  g->stops->places = {0.125f, 0.5f, 0.75f};
+  g->stops->colors = {S::Vec4f(0.125f, 0.25f, 0.375f, 0.5f), S::Vec4f(0.625f, 0.75f, 0.875f, 0.9375f),
+                      S::Vec4f(0.0625f, 0.1875f, 0.3125f, 0.4375f)};
+  g->stops->interpolation = radial ? S::Interpolation::OkLab : S::Interpolation::Linear;
+  g->stops->premultiplied = radial;
+  g->spread = radial ? S::Spread::Repeat : S::Spread::Reflect;
+  const double m[6] = {1.5, 0.25, -0.5, 2, 3.5, -4.5};
+  g->place = std::make_unique<S::Affine2d>(flatbuffers::span<const double, 6>(m));
+  g->from = std::make_unique<S::Vec2>(0.75, 1.25);
+  g->to = std::make_unique<S::Vec2>(2.75, -1.75);
+  if (radial) g->from_radius = 0.375, g->to_radius = 5.5;
+  g->alpha = 0.8125f;
+  return g;
 }
 
 std::unique_ptr<S::MaterialT> material(float alpha) {
@@ -152,11 +178,39 @@ std::vector<std::uint8_t> rich_snapshot() {
     step->draws.push_back(stroke(tx, true, 22));
     s.overlay->steps.push_back(std::move(step));
   }
+  auto linear = fill(98, 1, true, 23);
+  S::LinearPaintT lp;
+  lp.gradient = gradient(false);
+  linear->paint.Set(std::move(lp));
+  s.overlay->steps[1]->draws.push_back(std::move(linear));
+  auto radial = stroke(2, true, 24);
+  S::RadialPaintT rp;
+  rp.gradient = gradient(true);
+  radial->paint.Set(std::move(rp));
+  s.overlay->steps[1]->draws.push_back(std::move(radial));
+  return packed(s);
+}
 
-  flatbuffers::FlatBufferBuilder fbb(4096);
-  fbb.ForceDefaults(true);
-  fbb.Finish(S::FrameSnapshot::Pack(fbb, &s));
-  return {fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()};
+std::vector<std::uint8_t> blended_snapshot() {
+  S::FrameSnapshotT s;
+  s.view = std::make_unique<S::ViewSectionT>();
+  s.view->background = std::make_unique<S::Vec3f>(0.125f, 0.25f, 0.375f);
+  s.view->frame_size = std::make_unique<S::Vec2f>(14.25f, 8.0f);
+  s.view->exposure_ev100 = 0;  // it exposes nothing
+  auto c = std::make_unique<S::CameraStepT>();
+  c->view_from_world = std::make_unique<S::Mat4f>(translation(0));
+  c->projection = S::Projection::Perspective;
+  s.view->steps.push_back(std::move(c));
+  s.tier1 = std::make_unique<S::Tier1SectionT>();
+  s.tier1->environment = std::make_unique<S::Vec3f>(0.0f, 0.0f, 0.0f);
+  s.overlay = std::make_unique<S::OverlaySectionT>();
+  s.overlay->steps.push_back(std::make_unique<S::OverlayStepT>());
+  S::OverlayStepT& step = *s.overlay->steps[0];
+  step.draws.push_back(fill(97, 0, false, 21));
+  step.draws.push_back(fill(98, 1, false, 22));
+  step.draws[1]->blend = S::BlendMode::Multiply;
+  step.base = std::make_unique<S::Vec3f>(0.125f, 0.25f, 0.375f);
+  return packed(s);
 }
 
 void stored_bytes(const reflection::Object& o, const flatbuffers::Table& t, const std::uint8_t* base,
@@ -275,43 +329,46 @@ std::shared_ptr<const FrameDescription> describe(const std::vector<std::uint8_t>
 /// non_semantic changes the key; changing an entity id does not (the form of the present
 /// FrameKeys.EverySemanticSnapshotFieldChangesTheKeyAndEntityIdsDoNot, over descriptions).
 void every_semantic_field_changes_the_key(const KeyFn& key) {
-  const std::vector<std::uint8_t> bytes = rich_snapshot();
-  const ir::Diagnostics valid = ir::validate_snapshot(bytes, 2);
-  for (const auto& item : valid.items()) ADD_FAILURE() << "the rich snapshot: " << item.message;
-  const auto base = describe(bytes);
-  ASSERT_TRUE(base);
-  const ir::Hash k0 = key(*base);
-
-  std::vector<StoredByte> positions;
   std::set<std::string> fields;
-  stored_bytes(ir::object_of<S::FrameSnapshot>(), *flatbuffers::GetRoot<flatbuffers::Table>(bytes.data()), bytes.data(),
-               "snapshot", positions, fields);
-  // The snapshot holds every field the schema reaches, so each is changed below: a field added
-  // to snapshot.fbs fails here until the rich snapshot, and so the description, holds it.
+  std::size_t semantic = 0, entity = 0;
+  const auto each_byte = [&](const std::vector<std::uint8_t>& bytes, std::uint32_t steps, std::string_view under) {
+    const ir::Diagnostics valid = ir::validate_snapshot(bytes, steps);
+    for (const auto& item : valid.items()) ADD_FAILURE() << "the snapshot: " << item.message;
+    const auto base = describe(bytes);
+    ASSERT_TRUE(base);
+    const ir::Hash k0 = key(*base);
+    std::vector<StoredByte> positions;
+    stored_bytes(ir::object_of<S::FrameSnapshot>(), *flatbuffers::GetRoot<flatbuffers::Table>(bytes.data()),
+                 bytes.data(), "snapshot", positions, fields);
+    for (const StoredByte& at : positions) {
+      if (!at.path.starts_with(under)) continue;
+      std::vector<std::uint8_t> changed = bytes;
+      changed[at.offset] ^= 0x01;
+      const auto d = describe(changed);
+      ASSERT_TRUE(d) << at.path;
+      if (non_semantic(at.field)) {
+        EXPECT_EQ(key(*d), k0) << at.path << " (non_semantic) changes the key";
+        ++entity;
+      } else {
+        EXPECT_NE(key(*d), k0) << at.path << " does not change the key";
+        ++semantic;
+      }
+    }
+  };
+  each_byte(rich_snapshot(), 2, "snapshot");
+  each_byte(blended_snapshot(), 1, "snapshot.overlay");  // without 3D no camera is seen, and a key may leave it out
+  // The two hold every field the schema reaches, so each was changed above: a field added
+  // to snapshot.fbs fails here until one of them, and so the description, holds it.
   std::set<std::string> ids;
   for (const std::string& f : reachable_fields()) {
-    EXPECT_TRUE(fields.count(f)) << f << " is not held by the rich snapshot";
+    EXPECT_TRUE(fields.count(f)) << f << " is held by neither snapshot";
     if (non_semantic(f)) ids.insert(f);
   }
   EXPECT_EQ(ids, (std::set<std::string>{"palladion.schema.Draw2D.entity", "palladion.schema.InWorldCard.entity",
                                         "palladion.schema.Tier1Draw.entity"}));
 
-  std::size_t semantic = 0, entity = 0;
-  for (const StoredByte& at : positions) {
-    std::vector<std::uint8_t> changed = bytes;
-    changed[at.offset] ^= 0x01;
-    const auto d = describe(changed);
-    ASSERT_TRUE(d) << at.path;
-    if (non_semantic(at.field)) {
-      EXPECT_EQ(key(*d), k0) << at.path << " (non_semantic) changes the key";
-      ++entity;
-    } else {
-      EXPECT_NE(key(*d), k0) << at.path << " does not change the key";
-      ++semantic;
-    }
-  }
   EXPECT_GT(semantic, 1000u);
-  EXPECT_EQ(entity, 4u * 9u);  // nine entity ids of four bytes
+  EXPECT_EQ(entity, 4u * 13u);  // thirteen entity ids of four bytes
 }
 
 Draw2 solid(std::uint8_t path, float tx, std::uint32_t entity = 0) {

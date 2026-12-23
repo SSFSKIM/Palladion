@@ -59,6 +59,16 @@ class Misfit:
     needs: float | None
 
 
+class _Whole:
+    """What holds an object that did not fit, for its members: they may be shown and it dropped, and
+    a handle knows the ones it is a member of only weakly. No copy of a member copies it."""
+
+    __slots__ = ("mob",)
+
+    def __init__(self, mob):
+        self.mob = mob
+
+
 class _Setting(NamedTuple):
     """One way to set a typeset, at the size its author gave it: on which lines (None: as it
     is; an equation's or a paragraph's `breaking.Lines`; a text's source with its line
@@ -581,9 +591,11 @@ def _against(area, side, mob) -> np.ndarray:
 
 # -- numbers that follow a value -------------------------------------------------------------
 def _is_live(mob) -> bool:
+    """Whether it is a number that changes and that nothing keeps room for (a `Readout` does)."""
     from palladion.tex.numbers import DecimalNumber
 
-    return isinstance(mob, DecimalNumber) and mob.value_tracker is not None
+    return (isinstance(mob, DecimalNumber) and mob.value_tracker is not None
+            and not getattr(owner_of(mob), "KEEPS_ROOM", False))
 
 
 def _live_numbers(mob) -> list:
@@ -628,8 +640,15 @@ def _check_numbers(mob, site, who: str | None = None) -> None:
     that gives no range that no room is kept for it."""
     from .ink import pieces
 
-    if not any(_is_live(h) for h in mob.get_family()):
+    live = [h for h in mob.get_family() if _is_live(h)]
+    if not live:
         return
+    for n in live:
+        if n._start_value(n.get_value()) is None:  # `.live` of something: no box of it is a number
+            raise ValueError(
+                f"{who or f'place({label(mob)})'}: {label(n)} follows what another object draws (`.live`), so how wide "
+                "it starts is not known here. Write the line as P.Readout(\"words \", P.DecimalNumber(value, "
+                "value_range=(low, high)), \" words\"), which keeps the room of the widest value and stands still")
     parts = pieces(mob)
     for n in parts:
         if not _is_live(n):
@@ -647,7 +666,8 @@ def _check_numbers(mob, site, who: str | None = None) -> None:
                 raise ValueError(
                     f"{who or f'place({label(mob)})'}: {label(n)} is {now[2] - now[0]:.2f} wide and grows to {most[2] - most[0]:.2f} "
                     f"within its value_range={n.value_range}, over {label(other)} beside it. Put the number last in the "
-                    "row, give its unit as unit=, keep its other edge (edge_to_fix=P.RIGHT), or leave more room between")
+                    "row, give its unit as unit=, keep its other edge (edge_to_fix=P.RIGHT), or write the line as "
+                    "P.Readout(\"words \", number, \" words\"), which leaves the room")
 
 
 def _overlap(a, b) -> bool:
@@ -700,6 +720,11 @@ def place(area, mob, align, breaks):
     if misfit is not None:
         _MISFITS.add(misfit)
         mob._area_misfit = misfit
+        whole, stack = _Whole(mob), members_now(mob)
+        while stack:
+            h = stack.pop()
+            h._area_whole = whole
+            stack += members_now(h)
     move = _against(area, side, mob) + nudge
     mob.shift(move)
     if _live_numbers(mob):  # in from the edge its widest value would pass

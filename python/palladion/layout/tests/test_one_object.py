@@ -673,3 +673,14 @@ def test_an_object_left_with_one_piece_keeps_its_place_when_another_item_joins()
         change()
         assert row._group_of(arrow) is group and group.node.layout_item["width"] == (5.,)
         assert group.node.parent is row.node
+
+
+def test_an_item_alone_is_shown_in_the_timeline_and_scene_add_says_so():
+    import palladion as pl
+
+    row = pl.Flex(pl.Text("a"), pl.Text("b"))
+    s = pl.Scene(fps=30)
+    with pytest.raises(ValueError, match=r"scene.play\(P.Add\(member\)\)"):
+        s.add(row[0])
+    s.play(pl.Add(row[0]))
+    s.to_wire()

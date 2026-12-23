@@ -311,9 +311,10 @@ std::deque<QueuedJob>::iterator JobQueue::next_locked(const Worker& worker, Stea
     if (lane == worker.lane && of == queue_.end()) of = it;
   }
   if (patient == queue_.end()) return other;
-  const auto due = patient->since + turns_.bound;
+  const auto due = std::max(patient->since, owed_at_) + turns_.bound - (turn_ ? SteadyClock::duration{} : owed_);
   if (now >= due) return patient;
   if (other != queue_.end()) return other;
+  if (turn_) return patient;
   const auto held = edits_until_locked();
   if (now >= held) return patient;
   again = std::min(held, due);
@@ -322,7 +323,9 @@ std::deque<QueuedJob>::iterator JobQueue::next_locked(const Worker& worker, Stea
 
 Waiting JobQueue::waiting(const Worker& worker) {
   std::lock_guard lock(m_);
-  if (SteadyClock::now() < edits_until_locked()) return Waiting::Edit;
+  const auto now = SteadyClock::now();
+  const bool their_turn = worker.patient && turn_ && now - worker.since < owed_;
+  if (!their_turn && now < edits_until_locked()) return Waiting::Edit;
   Waiting who = Waiting::Nobody;
   for (const QueuedJob& j : queue_) {
     const Lane lane = lane_locked(j);
@@ -337,6 +340,18 @@ void JobQueue::left_locked(std::uint64_t conn) {
   if (!may_edit_locked(conn)) return;
   if (std::ranges::any_of(clients_, [](const auto& c) { return c.second.patient; }))
     clients_[conn].holds_until = SteadyClock::now() + turns_.quiet;
+}
+
+void JobQueue::waited_locked(const QueuedJob& patient, SteadyClock::time_point now) {
+  owed_ = std::min<SteadyClock::duration>(owed_ + (now - std::max(patient.since, owed_at_)), turns_.bound);
+  owed_at_ = now;
+  if (owed_ == turns_.bound) turn_ = true;
+}
+
+void JobQueue::ran_locked(SteadyClock::time_point since, SteadyClock::time_point now) {
+  owed_ = std::max<SteadyClock::duration>(owed_ - (now - since), {});
+  owed_at_ = now;
+  if (owed_ == SteadyClock::duration{}) turn_ = false;
 }
 
 JobQueue::~JobQueue() {
@@ -386,6 +401,7 @@ void JobQueue::drop(std::uint64_t conn) {
       const auto now = SteadyClock::now();
       if (it->second.holds_until > now) grace_until_ = now + turns_.grace;
       clients_.erase(it);
+      if (std::ranges::none_of(clients_, [](const auto& c) { return c.second.patient; })) owed_ = {}, turn_ = false;
     }
   }
   cv_.notify_all();  // what it held back may start now
@@ -590,6 +606,7 @@ void JobQueue::work(std::size_t worker) {
       own.conn = job.conn;
       own.patient = is_patient(job);
       own.since = SteadyClock::now();
+      if (own.patient) waited_locked(job, own.since);
       JobEvent started;
       started.started = true;
       started.worker = worker;
@@ -617,6 +634,7 @@ void JobQueue::work(std::size_t worker) {
     {
       std::lock_guard lock(m_);
       left_locked(done.conn);
+      if (own.patient) ran_locked(own.since, SteadyClock::now());
       if (hung_) after = nullptr;
       else events_.push_back(std::move(done));
       state = shutdown ? State::Stopped : State::HandingOff;

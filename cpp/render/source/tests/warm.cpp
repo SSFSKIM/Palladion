@@ -5,7 +5,8 @@
 //   pld-source-warm each | THREADS
 // each: one after another, the time of each, the slowest first. THREADS: all of them as the daemon makes them, on that
 // many. On the device that $PALLADION_GPU_ADAPTER names, or the default one. $PLD_PIPELINE_CACHE: the directory of the
-// GPU layer's own cache, saved once they are made, as the daemon does; without it that cache is off.
+// GPU layer's own cache, saved once they are made, as the daemon does; without it that cache is off. $PLD_OVERLAY: the
+// 2D function by name (Parts::overlay), where it is not the usual one.
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -34,7 +35,9 @@ int main(int argc, char** argv) try {
   const auto device = gpu::Device::create(options, &why);
   if (!device) throw std::runtime_error(why);
   std::printf("device %.0f ms, ", ms(opened));
-  const auto registry = render::source::add_kernels(*render::source::make_registry(device->deviceClass()),
+  render::source::Parts parts;
+  if (const char* overlay = std::getenv("PLD_OVERLAY")) parts.overlay = overlay;
+  const auto registry = render::source::add_kernels(*render::source::make_registry(device->deviceClass(), parts),
                                                     std::make_shared<const render::exprnodes::Package>());
   const auto preset = render::source::make_preset("master-1080p", *registry, *device);
   std::vector<std::pair<double, std::string>> each;

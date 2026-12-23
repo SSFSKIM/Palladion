@@ -47,6 +47,13 @@
 //     long lint is no edit);
 //   - from the end of its job until it hangs up or has asked for nothing for `quiet`.
 // A master that runs hears of both (JobRequest::waiting) and makes room at its next cut.
+//
+// That alone would leave a master nothing beside a client that never pauses. So the queue counts what the
+// masters are owed: it grows while a patient job waits and none runs, by the time that takes, and shrinks
+// while one runs. When it reaches `bound`, the masters have their turn until nothing is owed: only a job
+// that waits for their lane itself is then an edit to them, so the picture of one still waits for a cut at
+// most, and beside work in the other lane alone they have half of the device at worst. The count is the
+// queue's, not a job's: a master that yields and asks again goes on where it was.
 #pragma once
 #include <chrono>
 #include <condition_variable>
@@ -162,7 +169,7 @@ class SessionChannel final : public Session {
 struct Turns {
   std::chrono::milliseconds quiet{2000};   // since the last job of a client that is still there
   std::chrono::milliseconds grace{150};    // since such a client hung up: one preview is several processes, one after another
-  std::chrono::milliseconds bound{10000};  // in all, whatever waits: then it is admitted, and may make room again
+  std::chrono::milliseconds bound{10000};  // in all, over the jobs of every master: then they have a turn as long as that
   std::chrono::milliseconds work{5000};    // since a job began, or came, that needs another lane
 };
 
@@ -250,6 +257,9 @@ class JobQueue {
   bool may_edit_locked(std::uint64_t conn) const;
   // A job no longer has its worker: from now its client is in the middle of an edit, unless it is a master's.
   void left_locked(std::uint64_t conn);
+  // A patient job is admitted, or has ended: what the masters are owed then.
+  void waited_locked(const QueuedJob& patient, SteadyClock::time_point now);
+  void ran_locked(SteadyClock::time_point since, SteadyClock::time_point now);
   JobEvent run_job(QueuedJob& job, std::size_t worker);
   static void run_after(const std::string& job, const std::function<void()>& after);
   // The running job will not return in time (JobRequest::hung): answered for it, once, and the
@@ -271,6 +281,9 @@ class JobQueue {
   };
   std::map<std::uint64_t, Client> clients_;
   SteadyClock::time_point grace_until_{};
+  SteadyClock::duration owed_{};            // to the masters, `bound` at most,
+  SteadyClock::time_point owed_at_{};       // as counted when a patient job last started or ended
+  bool turn_ = false;                       // it reached `bound`, and has not been paid since
   std::deque<JobEvent> events_;
   std::vector<Worker> workers_;  // as many as there ever are
   std::uint64_t arrivals_ = 0;
