@@ -151,7 +151,7 @@ void Residents::seal(Set& set, bool stage) const {
   for (const auto& c : set.contents) {
     // What the layer charges: the range and its staged copy are each rounded alike.
     const std::uint64_t charge = dev_.stagingCharge(c->layout.bytes);
-    set.ranges.needs.push_back({c->id, charge, stage, stage ? copyNs(charge) : 0});
+    set.ranges.needs.push_back({c->id, charge, stage, stage ? copyNs(charge) : 0, c->layout.writeNs});
     bytes += charge;
     if (stage) staging = std::max(staging, charge);
   }
