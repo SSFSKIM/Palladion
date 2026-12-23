@@ -64,10 +64,11 @@ def test_each_kind_is_written_with_what_it_states():
     assert not d.Automatic()
 
 
-def test_what_is_not_stated_leaves_the_table_as_it_was():
+def test_what_is_not_stated_is_the_schemas_own():
     for kind in ("directional", "environment"):
         (t, _), = written(surface(), Light(kind=kind))
-        assert t._tab.Offset(6) == 0 and t.AngularSize() == pytest.approx(0.0093)  # no field after the kind
+        assert (t.AngularSize(), t.Width(), t.Height(), t.TwoSided(), t.CastsShadows(), t.Automatic(), t.Area()) == (
+            0.0093, 0, 0, False, True, False, 0)
     (t, _), = written(surface(), kind=fb.NodeKind.Surface, default_lights=False)
     assert t.Lines() is None and t.CastsShadows()
 

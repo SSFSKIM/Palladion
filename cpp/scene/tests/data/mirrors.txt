@@ -7,6 +7,7 @@
 # C2 read (schema 40): what a draw is painted by and how it blends (writer.cpp painted, varies, presence), a
 # gradient's step in the read graph, and the paint box a geometry step leaves (the memo's GeometryEffect).
 # C5 read (schema 41): a material's colour by value (writer.cpp kept_list, the description's ValueColor).
+# C5 read (schema 41): the frame's light, made for both writers by cpp/eval/src/frame_light.h; a draw's shadow; the look.
 # C2 read (schema 42): a step's groups (eval groups.h, which both use), the place of a clip and a mask among their
 # siblings (paint_key), a clip's one draw whatever is left of it (writer.cpp draws), and the base a group's blend needs.
 # A box read waits for its group's content, no clip or mask of it (varies.cpp takes the same nodes).

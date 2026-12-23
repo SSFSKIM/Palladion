@@ -337,6 +337,12 @@ std::set<std::string> reachable_fields() {
   return all;
 }
 
+bool names_a_light(const std::string& field) {
+  static const std::set<std::string> fields = {"palladion.schema.Lamp.kind", "palladion.schema.Lamp.steps",
+                                               "palladion.schema.SkyLight.steps", "palladion.schema.FillLight.steps"};
+  return fields.count(field) != 0;
+}
+
 bool non_semantic(const std::string& field) {
   const reflection::Object& o = ir::object(field.substr(0, field.rfind('.')));
   const std::string name = field.substr(field.rfind('.') + 1);
@@ -377,9 +383,7 @@ void every_semantic_field_changes_the_key(const KeyFn& key) {
       std::vector<std::uint8_t> changed = bytes;
       changed[at.offset] ^= 0x01;
       // A light of another kind has other fields, and a step names a value that is there: such a change is refused.
-      static const std::set<std::string> refused = {"palladion.schema.Lamp.kind", "palladion.schema.Lamp.steps",
-                                                    "palladion.schema.SkyLight.steps", "palladion.schema.FillLight.steps"};
-      if (ir::Diagnostics why; refused.count(at.field) && !describe_snapshot(changed, why)) continue;
+      if (ir::Diagnostics why; names_a_light(at.field) && !describe_snapshot(changed, why)) continue;
       const auto d = describe(changed);
       ASSERT_TRUE(d) << at.path;
       if (non_semantic(at.field)) {
@@ -405,7 +409,7 @@ void every_semantic_field_changes_the_key(const KeyFn& key) {
                                         "palladion.schema.Tier1Draw.entity"}));
 
   EXPECT_GT(semantic, 1000u);
-  EXPECT_EQ(entity, 4u * (16u + 8u));  // entity ids of four bytes: sixteen, and the 3D section's again
+  EXPECT_EQ(entity, 4u * (16u + 5u));  // entity ids of four bytes: sixteen, and the 3D section's again
 }
 
 Draw2 solid(std::uint8_t path, float tx, std::uint32_t entity = 0) {

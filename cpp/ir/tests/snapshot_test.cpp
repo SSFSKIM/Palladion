@@ -545,9 +545,9 @@ TEST(ValidateSnapshot, RefusesZeroStepsAndUnverifiedBuffers) {
 
 TEST(ValidateSnapshot, AFrameOfMoreTablesThanFlatBuffersDefaultAdmitsValidatesAndHasAKey) {
   // FlatBuffers' default verifier admits 1,000,000 tables; a frame of a third of a million filled
-  // draws at one shutter step holds more. The smallest such frame: Shape{}'s 21 tables and
-  // filled overlay draws of 3 tables each (Draw2D, PathGeometry, SolidPaint), to 1,000,002.
-  constexpr std::uint32_t kDefaultMaxTables = 1'000'000, kShapeTables = 21;
+  // draws at one shutter step holds more. The smallest such frame: Shape{}'s 23 tables and
+  // filled overlay draws of 3 tables each (Draw2D, PathGeometry, SolidPaint), to 1,000,001.
+  constexpr std::uint32_t kDefaultMaxTables = 1'000'000, kShapeTables = 23;
   constexpr std::uint32_t extra = (kDefaultMaxTables - kShapeTables) / 3 + 1;
   constexpr std::uint32_t tables = kShapeTables + 3 * extra;
   S::FrameSnapshotT f = snapshot(Shape{});

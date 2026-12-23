@@ -1498,7 +1498,7 @@ TEST(FrameSnapshot, APathStatingNoStrokeStyleGivesTheStrokeItAlwaysGave) {
   // purpose re-pins the digest; the rest of the test still checks the stroke.
   const auto bytes = stroked();
   ASSERT_FALSE(bytes.empty());
-  EXPECT_EQ(ir::blake3(bytes).hex(), "31302868970fb91a17283bc382b8d25bd66ac50dd770e975728925070fcb6716");
+  EXPECT_EQ(ir::blake3(bytes).hex(), "dc49ea5a4e741f8cd563847ea261753100f788c9d40c078d265efb3be4730f8f");
   std::unique_ptr<S::FrameSnapshotT> snap(root(bytes).UnPack());
   auto pack = [&] {
     flatbuffers::FlatBufferBuilder fbb;
@@ -2040,9 +2040,17 @@ std::vector<std::uint8_t> rich_snapshot(Package& s, std::unique_ptr<Built>& b, s
   s.t().root = all;
   const auto cam = s.camera();
   s.tween(cam, P::Translation, all, constant({0, -5, 0}), constant({0, -4, 0}));
-  s.light();
-  const auto env = s.light(0, S::LightKind::Environment);
-  s.base(env, P::LightColor, constant({0.2, 0.3, 0.4}));
+  s.pkg->composition->look = S::Look::Soft;
+  s.tween(s.light(), P::Illuminance, all, constant({1}), constant({2}));
+  const auto panel = s.light(0, S::LightKind::Rectangle);
+  auto& sides = *s.pkg->composition->nodes[panel]->kind.AsLight();
+  sides.width = 2, sides.height = 1;
+  s.base(panel, P::Power, constant({500}));
+  for (const auto kind : {S::LightKind::Sky, S::LightKind::Fill}) {
+    const auto all_round = s.light(0, kind);
+    s.base(all_round, P::LightColor, constant({0.2, 0.3, 0.4}));
+    s.tween(all_round, P::Illuminance, all, constant({1}), constant({2}));
+  }
   const E u = s.b.param(0), v = s.b.param(1);
   const auto valued = s.surface(0, u, v, sin(u * 0.5 + s.b.time()));
   auto by = std::make_unique<S::ColorByT>();
@@ -2075,7 +2083,7 @@ std::vector<std::uint8_t> rich_snapshot(Package& s, std::unique_ptr<Built>& b, s
   const auto framed = s.path(view, unit_square());
   s.base(framed, P::Translation, constant({0.5, 0, 0}));
   s.pkg->composition->background = std::make_unique<S::Vec3>(0.1, 0.2, 0.3);
-  b = build(s);
+  b = build(s, {}, true);
   if (!b) return {};
   e = evaluator(*b);
   if (!e) return {};

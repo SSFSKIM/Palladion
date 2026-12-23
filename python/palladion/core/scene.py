@@ -1066,8 +1066,7 @@ class _Emitter:
                 fb.SurfaceAddColorBy(b, by)
             if lines is not None:
                 fb.SurfaceAddLines(b, lines)
-            if not n.casts_shadows:
-                fb.SurfaceAddCastsShadows(b, False)
+            fb.SurfaceAddCastsShadows(b, n.casts_shadows)
             return fb.NodeKind.Surface, fb.SurfaceEnd(b)
         if isinstance(n, N.Camera):
             fb.CameraStart(b)
@@ -1098,20 +1097,15 @@ class _Emitter:
             surfaces = self.s._surfaces_lit() if n.automatic else None
             fb.LightStart(b)
             fb.LightAddKind(b, n.light_kind)
-            # What is not stated has no field, so such a light's bytes are what they were.
-            if n.angular_size != N.SUN_SIZE:
-                fb.LightAddAngularSize(b, n.angular_size)
-            if n.size is not None:
-                fb.LightAddWidth(b, n.size[0])
-                fb.LightAddHeight(b, n.size[1])
-            if n.two_sided:
-                fb.LightAddTwoSided(b, True)
-            if not n.casts_shadows:
-                fb.LightAddCastsShadows(b, False)
+            fb.LightAddAngularSize(b, n.angular_size)
+            fb.LightAddWidth(b, n.size[0] if n.size else 0.0)
+            fb.LightAddHeight(b, n.size[1] if n.size else 0.0)
+            fb.LightAddTwoSided(b, n.two_sided)
+            fb.LightAddCastsShadows(b, n.casts_shadows)
+            fb.LightAddAutomatic(b, surfaces is not None)
             if surfaces is not None:
-                fb.LightAddAutomatic(b, True)
                 fb.LightAddMeanColor(b, fb.CreateVec3(b, *surfaces[0]))
-                fb.LightAddArea(b, surfaces[1])
+            fb.LightAddArea(b, surfaces[1] if surfaces is not None else 0.0)
             return fb.NodeKind.Light, fb.LightEnd(b)
         fb.GroupStart(b)
         return fb.NodeKind.Group, fb.GroupEnd(b)
@@ -1632,8 +1626,7 @@ class _Emitter:
             fb.CompositionAddGenerated(b, generated_vec)
         if s._view_group is not None:  # none: no field, as before the member
             fb.CompositionAddViewGroup(b, view_group)
-        if s.look is not None and s.look != "film":
-            fb.CompositionAddLook(b, lighting.LOOKS[lighting.look(s.look)])
+        fb.CompositionAddLook(b, lighting.LOOKS[lighting.look(s.look) or "film"])
         composition = fb.CompositionEnd(b)
 
         entries = []

@@ -569,7 +569,8 @@ TEST(GlyphChoiceEval, WithoutAlternatesOrAChoiceTheSnapshotsAndKeysAreUnchanged)
   // Every frame's snapshot bytes and frame key, at 1, 2 and 8 shutter steps, digested; the snapshots'
   // digest is trunk 7ec39866's, recorded on the CPU build machine (the bytes and keys together were
   // cff4a786's, stage 1, before the pick, until the keys moved). The package's bytes hold the
-  // schema version, which moves at the slot: printed, compared by hand.
+  // schema version, which moves at the slot: printed, compared by hand. Schema 41 moved both once: a frame without light
+  // holds no environment, and the view holds its look.
   auto b = plain_glyphs();
   ASSERT_TRUE(b);
   auto e = evaluator(*b);
@@ -588,8 +589,8 @@ TEST(GlyphChoiceEval, WithoutAlternatesOrAChoiceTheSnapshotsAndKeysAreUnchanged)
   const std::string digest = ir::blake3(snapshots).hex(), key_digest = ir::blake3(keys).hex();
   std::printf("no-alternates digests: snapshots %s, keys %s (package %s, schema version %u)\n", digest.c_str(),
               key_digest.c_str(), ir::blake3(b->file).hex().c_str(), b->container->package()->schema_version());
-  EXPECT_EQ(digest, "5dd0f4f4d85a6cfc88fa51dbadb3d53979d61c8ddd9289416e41560810aa34cf");
-  EXPECT_EQ(key_digest, "27b02f69ced974196b39beb78065658d45f01062d5f9934e6f08d9d44bd55895");
+  EXPECT_EQ(digest, "ac4785f1275934986578ed78b0c65d37de7f0862c6b9340e28a56a687bee8280");
+  EXPECT_EQ(key_digest, "fdd6cbb366afbb12fc13027478c504ec3147e79d4edd93f2933d9bdc5d75ac46");
 }
 
 }  // namespace

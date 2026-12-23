@@ -124,7 +124,8 @@ namespace {
 /// Suns of the real one's width that cast, and one even sky, all of them still.
 bool usual_light(const Scene3& s) {
   const auto usual = [](const Lamp& l) {
-    return l.kind == schema::LightKind::Directional && l.angular_size == float(ir::kSunAngularSize) && l.casts_shadows && l.value.steps.empty();
+    return l.kind == schema::LightKind::Directional && l.angular_size == float(ir::kSunAngularSize) && l.casts_shadows &&
+           l.width == 0 && l.height == 0 && !l.two_sided && l.value.steps.empty();
   };
   const SkyValue& sky = s.sky.at(0);
   return std::all_of(s.lamps.begin(), s.lamps.end(), usual) && s.sky.steps.empty() && s.fill.dark() &&
