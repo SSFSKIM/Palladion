@@ -994,9 +994,6 @@ bool check_orders(const schema::ScenePackage& pkg, ir::Diagnostics& d, const Pac
         refuse(i, " is ordered by node " + std::to_string(by) + ", which the composition does not have");
         continue;
       }
-      if (e->side() > schema::OrderSide::MAX)
-        refuse(i, " is ordered by " + node_named(comp, by) + " on side " + std::to_string(unsigned(e->side())) +
-                      ", which is neither InFront (0) nor Behind (1)");
       if (by == i)
         refuse(i, " is ordered by itself; name another object");
       else if (holds_node(*nodes, i, by))

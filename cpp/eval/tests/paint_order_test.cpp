@@ -231,10 +231,10 @@ TEST(Order, WhatCannotPickIsRefusedByName) {
         s.spring(a, P::Order, iv, constant({1}), 100, 20);
       }),
       "is a spring");
-  has(refusal([](Package& s, auto a, auto b) {
-        s.pkg->composition->nodes[a]->order_by[0] = S::OrderBy(b, S::OrderSide(7));
-      }),
-      "side 7");
+  EXPECT_NE(refusal([](Package& s, auto a, auto b) {
+              s.pkg->composition->nodes[a]->order_by[0] = S::OrderBy(b, S::OrderSide(7));
+            }).find("order_by[0].side: 7, not a member of OrderSide"),
+            std::string::npos);
   has(refusal([](Package& s, auto a, auto) {
         s.pkg->composition->nodes[a]->order_by[0] = S::OrderBy(99, S::OrderSide::InFront);
       }),
