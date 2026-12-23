@@ -1036,7 +1036,7 @@ class Build {
     if (p) {
       w.pipelines = *p;
       w.warmed = true;
-      w.unmade = !ctx_.pipelines->complete() && !Pipelines::fill(w.pipelines);
+      w.unmade = beside_ && !Pipelines::fill(w.pipelines);
       return {};
     }
     if (!w.exec->record) return {};
@@ -3869,6 +3869,9 @@ class Build {
   }
 
   const InstanceContext& ctx_;
+  // Read once, before any of its lists: a set that completes meanwhile may have given stand-ins, and one that was complete
+  // gives none.
+  const bool beside_ = ctx_.pipelines && !ctx_.pipelines->complete();
   const Carry* carry_;
   Instance I_;
   gpu::DeviceClass cls_ = gpu::DeviceClass::VulkanCore;

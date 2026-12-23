@@ -3936,6 +3936,7 @@ TEST(Beside, ARefusedPipelineIsToldToWhoUsesItAndMadeAgainByTheNextSet) {
       EXPECT_EQ(said.empty(), label != used) << said;
       if (label == used) EXPECT_NE(said.find("was refused by the device"), std::string::npos) << said;
       const std::string all = settled(*bad);
+      EXPECT_TRUE(bad->refused());
       EXPECT_NE(all.find("was refused by the device"), std::string::npos) << all;
       EXPECT_EQ(all.find("the driver gave up") != std::string::npos, throws) << all;
       EXPECT_EQ(all.find("'t.tint.unused'") != std::string::npos, label != used) << all;
@@ -3946,7 +3947,7 @@ TEST(Beside, ARefusedPipelineIsToldToWhoUsesItAndMadeAgainByTheNextSet) {
       const auto good = Pipelines::begin(*registry, device, bad.get(), &e, 2);
       ASSERT_TRUE(good) << e;
       EXPECT_EQ(settled(*good), "");
-      EXPECT_TRUE(good->complete());
+      EXPECT_TRUE(good->complete() && !good->refused());
       EXPECT_EQ(good->created(), 1u) << "only what was refused is made again";
       EXPECT_EQ(device.created, before + 1);
       EXPECT_EQ(drawn(good, device), "");

@@ -95,10 +95,14 @@ struct Pipelines::Maker {
   Maker(const Maker&) = delete;
   Maker& operator=(const Maker&) = delete;
   ~Maker() {
+    // What the queues still hold goes here, and not with the last thread to leave: the device may go next.
+    std::deque<std::shared_ptr<Slot>> hurried, rest;
     std::unique_lock l(s->m);
     s->stop = true;
     s->cv.notify_all();
     s->cv.wait(l, [&] { return !s->hurrying && !s->resting; });
+    hurried.swap(s->hurried), rest.swap(s->rest);
+    l.unlock();
   }
 
   static std::shared_ptr<Slot> take(std::deque<std::shared_ptr<Slot>>& from) {
@@ -341,6 +345,12 @@ void Pipelines::settled(std::function<void(const std::string&)> then) const {
   std::vector<std::shared_ptr<Slot>> slots;
   for (const auto& [_, e] : body_->entries) slots.insert(slots.end(), e.slots.begin(), e.slots.end());
   maker_->wait(slots, false, std::move(then));
+}
+
+bool Pipelines::refused() const {
+  return maker_ && !complete() && std::ranges::any_of(body_->entries, [](const auto& x) {
+    return std::ranges::any_of(x.second.slots, [](const auto& slot) { return slot->state.load() == Slot::State::Refused; });
+  });
 }
 
 void Pipelines::first(std::span<gpu::Pipeline* const> wanted, std::function<void(const std::string&)> then) const {

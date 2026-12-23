@@ -986,6 +986,8 @@ class Pipelines {
                                                 std::uint32_t threads = 1, const ResolvedPreset* preset = nullptr);
   /// Whether every one is made. From then on the set is what `warm` makes.
   bool complete() const { return body_->complete.load(std::memory_order_acquire); }
+  /// Whether one was refused, as far as they are made: this set never completes, and a further one tries that one again.
+  bool refused() const;
   /// Has those of `wanted` that are not made yet made before any other, each on a thread of its own as far as the host has
   /// processors, and calls `then` once none of them is outstanding: here and now where none is, otherwise on the thread
   /// that made the last. It gets the refusal of the first of `wanted` that was refused, by name, or nothing. It throws

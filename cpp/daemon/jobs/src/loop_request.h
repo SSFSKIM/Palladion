@@ -41,11 +41,7 @@ struct Drawing {
   std::shared_ptr<const graph::RegistrySnapshot> plain;     // with no formula's kernels: a scene's that has none
   // The plain one's by the groups a preset chose, being made since the first request for one that will draw, beside the
   // frames (graph::Pipelines::begin). The process's end waits for no thread of it (palladiond.cpp).
-  struct Pipelines {
-    std::shared_ptr<const graph::Pipelines> set;
-    std::shared_ptr<const std::atomic<bool>> failed;  // one was refused: the next request begins them again
-  };
-  std::map<std::string, Pipelines> pipelines;
+  std::map<std::string, std::shared_ptr<const graph::Pipelines>> pipelines;
 };
 
 // Who is in the loop: requests, side by side, or one thread alone, which may then empty or replace what they share. Nobody

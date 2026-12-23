@@ -197,14 +197,12 @@ void tell_errors(const gpu::Device& device, std::uint64_t before) {
 
 // Has the log say so once a set is made, or that it can't be. The driver's reasons are there too, since the request that
 // meets a failure may count its errors from after it: they are those after `before`.
-void when_made(const LoopGpu& g, const graph::Pipelines& set, std::uint64_t before, std::function<void(double seconds)> well,
-               std::function<void()> badly = {}) {
-  set.settled([&g, before, well = std::move(well), badly = std::move(badly),
+void when_made(const LoopGpu& g, const graph::Pipelines& set, std::uint64_t before, std::function<void(double seconds)> well) {
+  set.settled([&g, before, well = std::move(well),
                start = std::chrono::steady_clock::now()](const std::string& refused) {
     tell_errors(*g.device, before);
     if (refused.empty()) return well(seconds_since(start));
     std::fprintf(stderr, "palladiond: %s\n", refused.c_str());
-    if (badly) badly();
   });
 }
 
@@ -213,18 +211,16 @@ void keep(const LoopGpu& g) {
     std::fprintf(stderr, "palladiond: the pipelines could not be kept in %s\n", g.kept_in.c_str());
 }
 
-// A preset's pipelines, on their way since the first request for them, and begun again where one of them failed.
+// A preset's pipelines, on their way since the first request for them, and begun again where one of them was refused.
 std::shared_ptr<const graph::Pipelines> pipelines_for(LoopGpu& g, Drawing& by, const graph::ResolvedPreset& preset) {
   const std::lock_guard l(g.m);
   std::string groups;
   for (const auto& i : preset.table.implementations) groups += i->node + "=" + i->group + ";";
-  const auto failed = [](const Drawing::Pipelines& p) { return p.failed->load(); };
-  if (const auto it = by.pipelines.find(groups); it != by.pipelines.end() && !failed(it->second)) return it->second.set;
+  if (const auto it = by.pipelines.find(groups); it != by.pipelines.end() && !it->second->refused()) return it->second;
   // Beside those of every preset and drawing before: most of one's are another's too, made by now or not.
   const graph::Pipelines* base = nullptr;
   for (const auto& [_, drawing] : g.drawings)
-    for (const auto& [__, other] : drawing.pipelines) base = other.set.get();
-  const auto bad = std::make_shared<std::atomic<bool>>(false);
+    for (const auto& [__, other] : drawing.pipelines) base = other.get();
   const std::uint64_t before = g.device->errorCount();
   auto set = source::begin_pipelines(*by.plain, preset, *g.device, base);
   when_made(
@@ -234,10 +230,8 @@ std::shared_ptr<const graph::Pipelines> pipelines_for(LoopGpu& g, Drawing& by, c
         std::fprintf(stderr, "palladiond: the frame loop's %zu pipelines were ready in %.2f s, %zu of them made: %s, formulas by %s\n",
                      size, seconds, made, overlay.c_str(), formulas);
         keep(g);
-      },
-      [bad] { *bad = true; });
-  by.pipelines[groups] = {set, bad};
-  return set;
+      });
+  return by.pipelines[groups] = std::move(set);
 }
 
 [[noreturn]] void end_daemon(const JobRequest& q, const std::string& why) {
@@ -497,7 +491,7 @@ LoopRequest::~LoopRequest() {
 #endif
   if (keeps) g.last_request = std::chrono::steady_clock::now();
   // On a thread that neither the answer nor the process's end waits for.
-  const auto unfinished = [](const auto& d) { return std::ranges::any_of(d.second.pipelines, [](const auto& p) { return !p.second.set->complete(); }); };
+  const auto unfinished = [](const auto& d) { return std::ranges::any_of(d.second.pipelines, [](const auto& p) { return !p.second->complete(); }); };
   if (!g.kept_in.empty() && std::ranges::any_of(g.drawings, unfinished)) try {
       std::thread([&g = g] { keep(g); }).detach();
     } catch (const std::system_error&) {  // the set's end saves them
