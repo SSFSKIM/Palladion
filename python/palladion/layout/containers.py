@@ -115,8 +115,8 @@ from palladion.mobject.owner import LayoutOwner, Owner
 from palladion.mobject.handle import settling
 from palladion.mobject.placement import OWN_READS_LIVE
 from palladion.mobject.plain_reads import Off
-from palladion.mobject.stepping import CALL
 from palladion.mobject.slots import from_slot, note_shift, shifted, to_slot
+from palladion.mobject.stepping import CALL, register as _hook
 from palladion.mobject.values import fold, is_expr
 from palladion.rate import linear
 
@@ -127,6 +127,9 @@ from . import members as _members
 from . import reach as _reach
 from . import relayout as _relayout
 from . import rooms as _rooms
+
+_IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
+_hook(globals())
 
 _CASE = guards.register(guards.Case(
     "UNFINISHED_LAYOUT_READ", lambda component: False,  # held by the SDK: the container raises it itself
@@ -429,7 +432,7 @@ class _Container(LayoutOwner):
         leaves has its group released (V3's second rule: emptied, so the object's nodes are
         free) before the settlement, which then detaches the group's node. A refused change
         leaves the members, the groups and every link as they were."""
-        if CALL.get() is None:  # in a baked call, `Mobject._set_members` says what cannot change there
+        if not _IN_CALL or CALL.get() is None:  # in a baked call, `Mobject._set_members` says what cannot change there
             _guard_edit(self, membership=True)
         before = list(self.__dict__.get("_item_groups", ()))
         held_now = self._submobjects
