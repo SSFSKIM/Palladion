@@ -2,7 +2,8 @@
 // region by region over all steps: A (the draw stream, abi::kDrawStride bytes a sample) for every step, then F, I and S,
 // each for every step; region B (the derivative stream) never in production (D15), and at its place, after A, only
 // where a harness fixture asks for it. One byte component of 4-byte records: every word is a uint32, floats as their
-// bits.
+// bits. A group's product holds its surfaces' streams one after another (groups.h): each is laid out as this header
+// says, from the surface's own offset on.
 //
 // This header is the layout's one statement for every consumer (engine.view3d's list port, the harnesses): it depends
 // on abi.h's constants alone, neither on prepass.h nor on cpp/rhi, and on no GPU. A consumer binds the product as a read
@@ -16,7 +17,7 @@
 namespace palladion::render::exprnodes {
 
 struct StreamsLayout {
-  std::uint32_t steps = 0;       // the product's steps: engine.expr_surface's `leaf_steps`
+  std::uint32_t steps = 0;       // the surface's: its leaves' (groups.h, leaf_steps)
   std::uint32_t count = 0;       // samples per step: u_samples x v_samples
   std::uint32_t cells = 0;       // grid cells per step, two triangles each: (u - 1)(v - 1)
   std::uint32_t seam_words = 0;  // seam words per step (abi.h S): ceil((u + v) / 64) where there are cells, else 0
@@ -24,7 +25,7 @@ struct StreamsLayout {
 
   static constexpr std::uint64_t kWord = 4;
 
-  /// Bytes from the product's start: step s's draw stream (P.xyz, N.xyz per sample, abi::kDrawStride bytes each).
+  /// Bytes from the surface's start: step s's draw stream (P.xyz, N.xyz per sample, abi::kDrawStride bytes each).
   std::uint64_t draw_offset(std::uint32_t s) const { return kWord * (std::uint64_t(s) * count * expr::abi::kStreamFloats); }
   /// Step s's derivative stream (dP/du, dP/dv per sample); only where `derivatives`.
   std::uint64_t derivative_offset(std::uint32_t s) const {
@@ -41,7 +42,7 @@ struct StreamsLayout {
   }
   /// Step s's seam words (the pre-pass's own: no reader of the streams reads them).
   std::uint64_t seam_offset(std::uint32_t s) const { return index_offset(steps) + kWord * std::uint64_t(s) * seam_words; }
-  /// The product's bytes.
+  /// The surface's bytes.
   std::uint64_t bytes() const { return seam_offset(steps); }
   /// Region ends, for a reader that compares region by region.
   std::uint64_t draw_bytes() const { return draw_offset(steps); }

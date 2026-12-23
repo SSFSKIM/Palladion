@@ -33,6 +33,7 @@ from palladion.ir.diagnostics import DiagnosticError
 
 from . import lighting
 from . import nodes as N
+from . import shaders
 from . import timing as T
 from .invocation import scene_script
 
@@ -119,7 +120,8 @@ class Scene:
                             'of your own as a Light(kind="fill", color=...)')
         self.fill_light = fill_light  # None: `lighting.DEFAULT_FILL`'s, where a lamp and nothing from all round is stated
         self.default_lights = bool(default_lights)  # `lighting.default_lamps` where no Light is stated
-        self._default_lamps: list[N.Light] | None = None  # once settled (`settle_light`)
+        self.default_camera = None  # `f(tree)`: the camera to write for a tree of 3D content without one, or None
+        self._default_lamps: list[N.Node] | None = None  # with that camera, once settled (`settle_light`)
         self._fills: dict[int, tuple] | None = None  # the automatic fills by id, each with what it reads, once settled
         self.root = N.Group(key=key, type_name="Scene")
         self.timeline: T.Interval | None = None
@@ -136,6 +138,7 @@ class Scene:
         self._sounds: list[tuple] = []  # digest, interval, at_end, offset, delay, gain_db, name (`sound`)
         self._layout_poses: list[N.LayoutPose] = []
         self._view_group: N.Node | None = None
+        self.effects: list[shaders.Shader] = []  # done to the whole picture, in this order
         if _register:  # a private measurement wire is never a script to report or materialize
             _made.append(weakref.ref(self, _made.remove))
 
@@ -423,10 +426,16 @@ class Scene:
 
     # -- default lamps -----------------------------------------------------------
     def _lamps_to_write(self, order=None) -> list[N.Light]:
-        """The lamps the wire adds to those stated: as settled, else by the whole tree (`order`, where it was walked)."""
-        if self._default_lamps is not None or not self.default_lights:
-            return self._default_lamps or []
-        return lighting.default_lamps(lighting.preorder(self.root) if order is None else order, self.fill_light)
+        """The camera and the lamps the wire adds to those stated: as settled, else by the whole tree (`order`, where it was
+        walked)."""
+        if self._default_lamps is not None:
+            return self._default_lamps
+        order = lighting.preorder(self.root) if order is None else list(order)
+        camera = None if self.default_camera is None else self.default_camera(order)
+        if camera is not None:
+            order.append((camera, 0))
+        lamps = lighting.default_lamps(order, self.fill_light) if self.default_lights else []
+        return lamps if camera is None else [camera, *lamps]
 
     def _fill_reads(self, lamp: N.Light) -> tuple | None:
         """What `lamp` reads of the scene's surfaces (`lighting.surfaces`) where it is an automatic fill: as settled."""
@@ -447,9 +456,9 @@ class Scene:
     # The scene's own state a compile may change, restored by `compiling()`; the rest
     # of its attributes are fixed at construction (tests enumerate both).
     _RESTORED = ("timeline", "background", "frame_size", "_intervals", "_grouped", "_constraints", "_cues",
-                 "_blobs", "_narrations", "_generated", "_sounds", "_layout_poses", "_view_group",
+                 "_blobs", "_narrations", "_generated", "_sounds", "_layout_poses", "_view_group", "effects",
                  "_default_lamps", "_fills")
-    _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "look", "fill_light", "_compiling", "_saved", "_broken")
+    _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "look", "fill_light", "default_camera", "_compiling", "_saved", "_broken")
 
     @contextlib.contextmanager
     def compiling(self, also=(), *, last: bool = False):
@@ -554,7 +563,7 @@ class Scene:
     @staticmethod
     def _copied(v):
         """A container or array copied, nested ones inside tuples included (Surface.mesh)."""
-        if isinstance(v, np.ndarray) and not v.flags.writeable:
+        if isinstance(v, np.ndarray) and not v.flags.writeable:  # shared, and nobody writes to it
             return v
         if isinstance(v, (list, set, dict, np.ndarray)):
             return v.copy()
@@ -883,6 +892,7 @@ class _Emitter:
         self.graph = Graph()
         self.resources: list[bytes] = []
         self._resource_index: dict[bytes, int] = {}
+        self._mesh_index: dict[tuple, int] = {}
         self._strings: dict[str, int] = {}
         # Equal tables are written once and shared (a buffer may be a DAG): most
         # nodes repeat the same constants, provenance lines and property lists.
@@ -1086,12 +1096,15 @@ class _Emitter:
                 fb.ParametricSurfaceAddVSamples(b, n.samples[1])
                 st, src = fb.SurfaceSource.ParametricSurface, fb.ParametricSurfaceEnd(b)
             else:
-                positions, indices, normals = n.mesh
-                fields = [(fb.MeshDataAddPositions, positions), (fb.MeshDataAddIndices, indices)]
-                if normals.size:  # none: no field, so a flat mesh's bytes are what they were before it
-                    fields.append((fb.MeshDataAddNormals, normals))
-                data = self._flat_resource(fb.MeshDataStart, fields, fb.MeshDataEnd)
-                r = self.resource(data)
+                shared = tuple(map(id, n.mesh))  # of arrays that the scene's nodes keep alive
+                r = self._mesh_index.get(shared)
+                if r is None:
+                    positions, indices, normals = n.mesh
+                    fields = [(fb.MeshDataAddPositions, positions), (fb.MeshDataAddIndices, indices)]
+                    if normals.size:  # none: no field, so a flat mesh's bytes are what they were before it
+                        fields.append((fb.MeshDataAddNormals, normals))
+                    r = self._mesh_index[shared] = self.resource(self._flat_resource(fb.MeshDataStart, fields,
+                                                                                     fb.MeshDataEnd))
                 fb.MeshResourceStart(b)
                 fb.MeshResourceAddData(b, fb.CreateResourceRef(b, r))
                 st, src = fb.SurfaceSource.MeshResource, fb.MeshResourceEnd(b)
@@ -1138,6 +1151,8 @@ class _Emitter:
             if n.trim_mode != fb.TrimMode.Proportion:
                 fb.GlyphAddTrimMode(b, n.trim_mode)
             return fb.NodeKind.Glyph, fb.GlyphEnd(b)
+        if isinstance(n, (shaders.Shader, shaders.ShaderValue)):
+            return shaders.write(self, n)
         if isinstance(n, N.Tracker):
             fb.TrackerStart(b)
             return fb.NodeKind.Tracker, fb.TrackerEnd(b)
@@ -1748,6 +1763,13 @@ class _Emitter:
             if id(s._view_group) not in self.node_index:
                 raise SceneInvalid(self._absent("the view group", s._view_group), s._view_group.site)
             view_group = self.node_index[id(s._view_group)]
+        effects = []
+        for e in s.effects:
+            if id(e) in self.node_index:
+                effects.append(self.node_index[id(e)])
+            elif only is None:
+                raise SceneInvalid(self._absent("an effect of the picture", e), e.site)
+        effects_vec = b.CreateNumpyVector(np.asarray(effects, np.uint32)) if effects else None
         reads_vec = self.vector(fb.CompositionStartReadsVector, reads)
         nodes_vec = self.vector(fb.CompositionStartNodesVector, node_offsets)
         tracks_vec = self.vector(fb.CompositionStartTracksVector, track_offsets)
@@ -1773,6 +1795,8 @@ class _Emitter:
             fb.CompositionAddGenerated(b, generated_vec)
         if sounds_vec is not None:
             fb.CompositionAddSounds(b, sounds_vec)
+        if effects_vec is not None:
+            fb.CompositionAddEffects(b, effects_vec)
         if s._view_group is not None:  # none: no field, as before the member
             fb.CompositionAddViewGroup(b, view_group)
         if s.look not in (None, "film"):  # which a wire that states none reads as

@@ -1742,9 +1742,9 @@ class Surface(Node):
     color_by_share = Prop(P.ColorByShare, 1)  # of its colour, what `color_by` gives; the rest is `base_color`
 
     def __init__(self, fn: Callable | None = None, *children: Node, u_range=(0.0, 1.0), v_range=(0.0, 1.0),
-                 samples=None, positions=None, indices=None, normals=None, crease: float | None = None, double_sided: bool = False,
-                 color_by: ColorBy | None = None, lines: SurfaceLines | None = None, casts_shadows: bool = True,
-                 resolution=None, **kw):
+                 samples=None, positions=None, indices=None, normals=None, crease: float | None = None,
+                 mesh: tuple | None = None, double_sided: bool = False, color_by: ColorBy | None = None,
+                 lines: SurfaceLines | None = None, casts_shadows: bool = True, resolution=None, **kw):
         if resolution is not None:
             if samples is not None:
                 raise TypeError("Surface: give samples= (grid vertices along u and v) alone; resolution= is its "
@@ -1756,7 +1756,9 @@ class Surface(Node):
         self.color_by = color_by
         self.lines = lines
         self.casts_shadows = bool(casts_shadows)
-        if fn is not None:
+        if mesh is not None:  # checked by its maker, and shared: many surfaces hold the same three arrays
+            self.mesh = mesh
+        elif fn is not None:
             if normals is not None or crease is not None or positions is not None or indices is not None:
                 raise TypeError("Surface: normals= and crease= belong to a mesh (positions=, indices=); a function's "
                                 "surface is shaded by its derivatives, and is one or the other")

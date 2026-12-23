@@ -1,0 +1,214 @@
+// The shaders a scene brings with it, through the build (C12 N6): compiled, tried and closed into the package; and each
+// fault told at the line that holds it, the shader's or the script's.
+#include <gtest/gtest.h>
+
+#include <functional>
+#include <set>
+#include <string>
+
+#include "palladion/daemon/jobs/build.h"
+#include "palladion/eval/shaders.h"
+#include "palladion/ir/container.h"
+#include "palladion/shaderc/client.h"
+#include "scene_build.h"
+#include "shader_stage.h"
+
+namespace jobs = palladion::daemon::jobs;
+namespace et = palladion::eval::test;
+namespace ev = palladion::eval;
+namespace ir = palladion::ir;
+namespace S = palladion::schema;
+
+namespace {
+
+using P = S::PropertyId;
+using At = S::ShaderPoint;
+
+const std::string kLook = R"(import palladion.shader;
+struct Paper : IDataTexel {
+    struct Params { int cells; };
+    typealias Texel = float2;
+    static float2 eval(Params p, uint2 xy, uint2 extent, uint seed) { return random(seed, 0, int3(int2(xy) / p.cells, 0)) * float2(1.0, 0.5); }
+};
+struct Grade : IFrameEffect {
+    struct Params { [Range(0.0, 1.0)] float amount; [Color] float3 ink; Tex2D paper; Sampler smp; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) {
+        const float2 t = p.paper.SampleLevel(p.smp, at.position, 0.0).xy;
+        return float4(lerp(c.rgb, p.ink * t.x, p.amount), c.a);
+    }
+};
+struct Smear : IFrameFilter {
+    struct Params { float radius; };
+    static float4 eval(Params p, FramePoint at, FrameIn frame, uint seed) {
+        const int n = min(int(p.radius / at.step), 64);
+        float4 s = 0.0;
+        for (int k = -n; k <= n; ++k) s += frame.load(int2(k, 0));
+        return s / float(2 * n + 1);
+    }
+};
+)";
+
+struct Film {
+  et::Package s;
+  std::uint32_t paper, grade, smear, amount, ink, radius;
+};
+Film film(const std::string& text = kLook) {
+  Film f;
+  et::Package& s = f.s;
+  f.paper = s.shader(At::DataTexel, "Paper", text);
+  s.shader_value(f.paper, "cells", {4});
+  f.grade = s.shader(At::FrameEffect, "Grade", text);
+  f.amount = s.shader_value(f.grade, "amount", {0.5});
+  f.ink = s.shader_value(f.grade, "ink", {1, 0, 0, 1});  // a colour with its alpha, which a float3 leaves
+  s.shader_texture(f.grade, "paper", {}, f.paper);
+  f.smear = s.shader(At::FrameEffect, "Smear", text);  // the build reads that it is a filter
+  f.radius = s.shader_value(f.smear, "radius", {0.1});
+  s.base(f.smear, P::ShaderReach, et::constant({0.3}));
+  s.pkg->composition->effects = {f.grade, f.smear};
+  return f;
+}
+
+std::string said(const ir::Diagnostics& d) {
+  std::string s;
+  for (const ir::Diagnostic& x : d.items()) s += std::string(x.code->code) + " " + x.file + ":" + std::to_string(x.line) + " " + x.message + "\n";
+  return s;
+}
+std::optional<ir::BuiltPackage> build(Film& f, ir::Diagnostics& d) {
+  jobs::BuildOptions o;
+  o.allow_undrawn = true;
+  return jobs::build_package(f.s.wire(), d, o);
+}
+std::string refused(Film f) {
+  ir::Diagnostics d;
+  EXPECT_FALSE(build(f, d));
+  return said(d);
+}
+std::string with(const std::string& from, const std::string& to) {
+  std::string s = kLook;
+  const auto at = s.find(from);
+  EXPECT_NE(at, s.npos) << from;
+  return s.replace(at, from.size(), to);
+}
+
+TEST(ShaderStage, AScenesShadersAreCompiledIntoItsPackage) {
+  Film f = film();
+  ir::Diagnostics d;
+  const auto built = build(f, d);
+  ASSERT_TRUE(built) << said(d);
+  EXPECT_EQ(said(d), "");
+  const auto c = ir::parse_container(built->file, ir::Verify::Full, d);
+  ASSERT_TRUE(c) << said(d);
+  const S::ScenePackage& pkg = *c->package();
+  ASSERT_TRUE(pkg.baked()->shaders());
+  ASSERT_EQ(pkg.baked()->shaders()->size(), 3u);
+  const S::BakedShader& paper = *pkg.baked()->shaders()->Get(0);
+  const S::BakedShader& smear = *pkg.baked()->shaders()->Get(2);
+  EXPECT_EQ(paper.type_name()->str(), "Paper");
+  EXPECT_EQ(smear.point(), At::FrameFilter);
+  EXPECT_EQ(paper.source()->index(), smear.source()->index());  // one text
+  EXPECT_GT(paper.operations(), 0u);
+  EXPECT_GT(smear.texture_reads(), 1u);  // each loop at its limit
+  std::set<std::string> codes;
+  for (const auto* b : *pkg.baked()->shaders())
+    for (const auto* code : *b->codes()) {
+      codes.insert(code->kernel()->str() + "." + S::EnumNameShaderTarget(code->target()));
+      const auto bytes = c->resource(code->code()->index());
+      flatbuffers::Verifier v(bytes.data(), bytes.size());
+      ASSERT_TRUE(v.VerifyBuffer<S::ShaderBinary>(nullptr));
+      const auto& binary = *flatbuffers::GetRoot<S::ShaderBinary>(bytes.data());
+      EXPECT_EQ(binary.entry()->str(), "csPackage");
+      EXPECT_GT(binary.code()->size(), 500u);
+    }
+  EXPECT_EQ(codes, (std::set<std::string>{"data_texel.half.Spirv", "data_texel.half.Metal", "frame_effect.Spirv", "frame_effect.Metal", "frame_filter.Spirv", "frame_filter.Metal"}));
+  // What the types decide is in the nodes, so in the keys.
+  const auto& nodes = *pkg.composition()->nodes();
+  EXPECT_EQ(nodes.Get(f.smear)->kind_as_Shader()->point(), At::FrameFilter);
+  EXPECT_EQ(nodes.Get(f.paper)->kind_as_Shader()->format(), S::TexelFormat::Half2);
+  ASSERT_EQ(nodes.Get(f.grade)->kind_as_Shader()->samplers()->size(), 1u);
+  EXPECT_TRUE(nodes.Get(f.grade)->kind_as_Shader()->samplers()->Get(0)->smooth());
+  const S::ShaderBuild& made = *pkg.baked()->shader_build();
+  EXPECT_FALSE(made.compiler()->str().empty());
+  EXPECT_EQ(std::memcmp(made.generator()->bytes()->data(), palladion::shaderc::generator().data(), 32), 0);
+  const auto module = c->resource(made.module_()->index());
+  EXPECT_EQ(flatbuffers::GetRoot<S::ShaderSource>(module.data())->files()->Get(0)->text()->string_view(), palladion::shaderc::published_module());
+}
+
+TEST(ShaderStage, ABuildAsksNothingItHasAnswersFor) {
+  Film f = film();
+  ir::Diagnostics d;
+  const auto first = build(f, d);
+  ASSERT_TRUE(first) << said(d);
+  const std::uint64_t before = jobs::detail::ShaderStage::asked();
+  Film again = film();
+  again.s.path(0, et::unit_square());  // the scene, and not its shaders
+  ASSERT_TRUE(build(again, d)) << said(d);
+  EXPECT_EQ(jobs::detail::ShaderStage::asked(), before);
+  Film same = film();
+  const auto second = build(same, d);
+  ASSERT_TRUE(second);
+  EXPECT_EQ(first->package_hash, second->package_hash);
+  // Another value is tried, and nothing compiled: one question.
+  Film other = film();
+  other.s.pkg->composition->nodes[other.amount]->properties.clear();
+  other.s.base(other.amount, P::ShaderElement, et::constant({0.25, 0, 0, 0}));
+  ASSERT_TRUE(build(other, d)) << said(d);
+  EXPECT_EQ(jobs::detail::ShaderStage::asked(), before + 1);
+}
+
+TEST(ShaderStage, AShaderOfNoFieldsIsOne) {
+  Film f;
+  const std::uint32_t e = f.s.shader(At::FrameEffect, "Invert", "import palladion.shader;\nstruct Invert : IFrameEffect {\n struct Params {};\n static float4 eval(Params p, FramePoint at, float4 c, uint seed) { return float4(1.0 - c.rgb, c.a); }\n};\n");
+  f.s.pkg->composition->effects = {e};
+  ir::Diagnostics d;
+  EXPECT_TRUE(build(f, d)) << said(d);
+}
+
+TEST(ShaderStage, EachUseIsTriedWithItsOwnTextures) {
+  // Paper of no cells divides by 0 only where the second effect reads it.
+  const std::string both = with("return random(seed, 0, int3(int2(xy) / p.cells, 0)) * float2(1.0, 0.5);", "return float2(p.cells);");
+  std::string divides = both;
+  const std::string from = "lerp(c.rgb, p.ink * t.x, p.amount)";
+  divides.replace(divides.find(from), from.size(), "c.rgb * p.ink * p.amount / t.x");
+  Film h = film(divides);
+  h.s.pkg->composition->effects = {h.grade};
+  ir::Diagnostics d;
+  EXPECT_TRUE(build(h, d)) << said(d);
+  Film i = film(divides);
+  const std::uint32_t none = i.s.shader(At::DataTexel, "Paper", divides);
+  i.s.shader_value(none, "cells", {0});
+  const std::uint32_t second = i.s.shader(At::FrameEffect, "Grade", divides);
+  i.s.shader_value(second, "amount", {0.5});
+  i.s.shader_value(second, "ink", {1, 0, 0, 1});
+  i.s.shader_texture(second, "paper", {}, none);
+  i.s.pkg->composition->effects = {i.grade, second};
+  EXPECT_NE(refused(std::move(i)).find("from a division"), std::string::npos);
+}
+
+TEST(ShaderStage, AFaultIsToldWhereItIs) {
+  const auto holds = [](const std::string& s, const std::string& what) { EXPECT_NE(s.find(what), s.npos) << "wanted: " << what << "\nsaid: " << s; };
+  // The five parts of the checker, each at the shader's line.
+  holds(refused(film(with("c.a);", "c.q);"))), "SHADER_SOURCE look.slang:11 ");
+  holds(refused(film(with(": IFrameEffect", ": IFrameEfect"))), "SHADER_SOURCE look.slang:7 undefined identifier 'IFrameEfect'");
+  holds(refused(film(with("p.paper.SampleLevel(p.smp, at.position, 0.0)", "p.paper.Sample(p.smp, at.position)"))), "SHADER_SOURCE look.slang:10 takes a derivative");
+  holds(refused(film(with("c.rgb, p.ink * t.x, p.amount)", "c.rgb, p.ink * t.x, sqrt(-p.amount))"))), "SHADER_SOURCE look.slang:11 \"Grade\" returns what is no number (NaN), from the square root of a negative number");
+  holds(refused(film(with("k <= n; ++k", "k <= n; k += 0"))), "SHADER_SOURCE look.slang:19 goes round a loop that nothing counts");
+  const std::string idle = refused(film(with("k <= n; ++k", "k <= n; k += 0")));  // the compiler's own word on it, once for the file
+  EXPECT_EQ(idle.find("not modifiying variable"), idle.rfind("not modifiying variable")) << idle;
+  Film f = film();
+  f.s.pkg->composition->nodes[f.smear]->properties.clear();
+  f.s.base(f.smear, P::ShaderReach, et::constant({0.02}));
+  holds(refused(std::move(f)), "\"Smear\" reads a pixel 4 away, and its reach there is 1");
+  // And at the script's, where the scene gives what the type does not take.
+  Film g = film();
+  g.s.pkg->composition->nodes[g.ink]->kind.AsShaderValue()->size = 2;
+  holds(refused(std::move(g)), "gives \"ink\", a float3 in 2 numbers");
+  Film h = film();
+  h.s.pkg->composition->nodes[h.smear]->properties.clear();
+  holds(refused(std::move(h)), "how far from a pixel does it read?");
+  // A value that is animated is tried where it goes.
+  Film a = film(with("p.amount), c.a", "log(0.6 - p.amount)), c.a"));
+  a.s.shader_of(a.grade);
+  holds(refused(std::move(a)), "the logarithm of");
+}
+
+}  // namespace

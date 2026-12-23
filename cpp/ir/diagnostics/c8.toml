@@ -6,6 +6,11 @@ severity = "warning"
 summary = "An element is part of the scene and is drawn in no frame: it stays hidden, transparent or without paint from the first frame to the last."
 fix = "Show it (add it, fade it in, give it a paint), or remove it from the scene."
 
+[COVERED]
+severity = "warning"
+summary = "An opaque shape lies over other elements in every frame they are in, so a viewer never sees them. Said once of the shape, whatever it hides."
+fix = "Put the shape behind them (`.set_z_index(-1)`, or add it first), or remove what is not meant to be seen; the message names the shape and what it hides."
+
 [TEXT_PAST_FRAME]
 severity = "warning"
 summary = "A text has ink past the frame's edge, or within a pixel of it, for a second or longer."

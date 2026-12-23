@@ -1207,6 +1207,10 @@ class _View:
         of the box. The points are the path's own, constant in its node's coordinates,
         carried to the scene by the node's world transform captured at the start (any
         clip before may have moved it), then through the chain's edits, and reduced."""
+        from palladion.three_d.placing import turned_box
+
+        if (solid := turned_box(self._real, ops, self._vs.captured)) is not None:
+            return [Lin.of(x) for x in solid[0]], [Lin.of(x) for x in solid[1]]
         local = getattr(self._real, "_local_points", None)
         if local is None:
             raise NotImplementedError(
@@ -1464,16 +1468,13 @@ class _View:
         from .placement import _direction, _linear_number
 
         a, axis_ = _linear_number(angle, "rotate"), _direction(axis)
-        if abs(axis_[0]) > _TOL or abs(axis_[1]) > _TOL or axis_[2] == 0:
-            h = self._real
-            raise NotImplementedError(f"`.animate.{_caller_name()}` of {h!r} about an axis other than OUT turns "
-                                      "it out of the plane, which Manim interpolates along chords: write "
-                                      f"ReplacementTransform({h!r}, {h!r}.copy().{_caller_name()}(angle, axis)) "
-                                      "instead, "
-                                      "the chain's other methods on the copy in the order written, which moves each "
-                                      "point along its chord as Manim's `.animate` does; the copy is what is on screen "
-                                      "after it")
-        self._vs.turning.append(a if axis_[2] > 0 else -a)
+        if abs(axis_[0]) > _TOL or abs(axis_[1]) > _TOL:  # in space: rigid, where Manim's points take their chords
+            from .spin import Turn
+
+            u = np.asarray(axis_, dtype=float)
+            self._vs.turning.append(Turn(tuple(float(c) for c in u / np.linalg.norm(u)), a))
+        else:
+            self._vs.turning.append(a if axis_[2] > 0 else -a)
         try:
             return super().rotate(angle, axis, about_point=about_point, about_edge=about_edge)
         finally:
@@ -1527,8 +1528,12 @@ class _View:
     def flip(self, axis=C.UP, *, about_point=None, about_edge=None):
         """Manim's flip under `.animate` interpolates the points along chords: a flip about an
         axis in the plane along x or y is a stretch by -1 across both other axes (z too, which
-        moves only what lies off the pivot's plane), and that motion."""
+        moves only what lies off the pivot's plane), and that motion. What is 3D is turned over."""
         from .placement import _direction
+        from .spin import solid
+
+        if any(solid(m._real.node) for m in self._carriers() if m._real.node is not None):
+            return self.rotate(C.PI, axis, about_point=about_point, about_edge=about_edge)
 
         a = _direction(axis)
         if abs(a[2]) < _TOL and (abs(a[0]) < _TOL) != (abs(a[1]) < _TOL):
@@ -1795,7 +1800,7 @@ class _View:
         if "value" in self._values:
             return self._values["value"]
         node = self._real.node
-        return tuple(node.read("value", i, captured=self._vs.captured) for i in range(2))
+        return tuple(node.read("value", i, captured=self._vs.captured) for i in range(type(node).value.components))
 
     def _set_tracked(self, components: tuple) -> None:
         self._values["value"] = tuple(fold(c) for c in components)
@@ -1987,7 +1992,7 @@ def _toward_changes(builder: AnimationBuilder, index: int, count: int, node, tar
     arc = getattr(builder, "_path_arc", None)  # an updater's chain has none: straight
     out = []
     for prop, target in targets:
-        if prop in points and arc is not None:
+        if prop in points and arc is not None and len(target) == 2:
             out.append(Change(node, prop, _toward_arc(target, r_of, arc), destination=target))
             continue
         numbers = all(isinstance(c, float) for c in target)

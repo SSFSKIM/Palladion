@@ -471,7 +471,7 @@ class ScriptState:
         self._sources = {}  # nodes taken by the scene or a play, not by a selection read
         self._updater_seen = False
         self.reading = False
-        self._include(scene._handles)
+        self._include(scene._handles + scene._effect_handles())
         self._scene = weakref.ref(scene)
         self.memo: dict = {}  # copy_placed's memo: id(real handle or node) -> its shadow
         self.pinned: list = []  # every real a shadow or a mark names, alive as long as the state
@@ -597,7 +597,7 @@ class ScriptState:
             target = e.owner
             node = getattr(target, "node", None)
             if (not isinstance(node, Tracker) or target.channel != "property" or
-                    target.property != Tracker.value.pid or id(node) in writing or node.clips("value")):
+                    target.property != type(node).value.pid or id(node) in writing or node.clips("value")):
                 return None
             key = id(node), target.component
             if key in held:

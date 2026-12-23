@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import random
 import shutil
 import statistics
 import subprocess
@@ -25,7 +26,8 @@ RECORD = Path(__file__).with_name("edit-during-master.json")
 PALLADION = suite.BIN/"palladion"
 FILMS = ("projectile", "raindrop", "film")  # a short shot, the library's heaviest flat one, and film.py's eleven shots
 EDITORS = (("vertex_form",), ("illustration",), ("classroom",), ("vertex_form", "classroom"))  # the last: two at once
-LOOK = 3.0  # how long an author looks at a picture before the next edit is saved
+LOOK = (1.5, 4.5)  # seconds an author looks at a picture before the next edit is saved, between these and never the same: a steady
+#                    look beside masters of its own length meets each at one point (raindrop's took 3 s, as the look then did)
 
 
 def packages(directory, names):
@@ -41,7 +43,7 @@ def packages(directory, names):
 class Editor:
     """One author at one scene. No edit's text comes twice."""
     def __init__(self, scene, root, env):
-        self.scene, self.env, self.count = scene, env, 0
+        self.scene, self.env, self.count, self.looks = scene, env, 0, random.Random(f"c11-look-v1/{scene}")
         root.mkdir(parents=True, exist_ok=True)
         self.script, self.text = edit_preview.stage(scene, root)
 
@@ -57,7 +59,7 @@ class Editor:
         """Edits until `enough` of them, whatever it means by that."""
         rows = []
         while not enough(rows):
-            time.sleep(LOOK)
+            time.sleep(self.looks.uniform(*LOOK))
             rows.append(self.edit())
         return rows
 
@@ -98,7 +100,7 @@ def beside(package, preset, env, directory, editors, most):
     last = max(e["start"] + e["picture"] for e in edits)
     for m in masters:
         m["edits"] = sum(m["start"] < e["start"] and e["start"] + e["picture"] < m["end"] for e in edits)
-        m["whole"] = m["end"] <= last + LOOK  # edited from its start to its end
+        m["whole"] = m["end"] <= last + LOOK[0]  # edited from its start to its end
     return masters, edits
 
 
@@ -183,7 +185,7 @@ def table(record):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("directory", type=Path, nargs="?", help="where the measurement goes; without it, the tables from the record")
-    parser.add_argument("--pack", nargs=2, type=Path, metavar=("BEFORE", "NOW"), help="write the record anew from these two measurements")
+    parser.add_argument("--pack", nargs="+", type=Path, metavar="DIRECTORY", help="write the record anew: the measurement before, then those of now, a film each or all in one")
     parser.add_argument("--films", nargs="+", choices=FILMS, default=FILMS)
     parser.add_argument("--renderers", nargs="+", choices=("loop", "present"), default=("loop",))
     parser.add_argument("--preset", default="master-1080p")
@@ -195,7 +197,10 @@ def main():
         require(options.tree or "PALLADION_DAEMON" not in os.environ, "PALLADION_DAEMON names a daemon: say its --tree")
         return measure(options.directory, options.films, options.renderers, options.preset, options.most, options.tree or film.host()["commit"], options.editors)
     if options.pack:
-        before, now = (json.loads((d/"record.json").read_text()) for d in options.pack)
+        before, now, *more = (json.loads((d/"record.json").read_text()) for d in options.pack)
+        host = lambda r: {k: v for k, v in r.items() if k != "cells"}
+        require(all(host(r) == host(now) for r in more), "not one tree's measurements")
+        now["cells"] += [c for r in more for c in r["cells"]]
         RECORD.write_text(json.dumps(pack(before=before, now=now), indent=None, separators=(",", ":")) + "\n")
     print("\n".join(table(json.loads(RECORD.read_text()))))
 

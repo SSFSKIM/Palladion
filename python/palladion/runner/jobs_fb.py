@@ -547,8 +547,15 @@ class RenderRequest(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return True
 
+    # RenderRequest
+    def Renderer(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
 def RenderRequestStart(builder):
-    builder.StartObject(9)
+    builder.StartObject(10)
 
 def RenderRequestAddJobsSchema(builder, jobsSchema):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(jobsSchema), 0)
@@ -579,6 +586,9 @@ def RenderRequestAddPackageHash(builder, packageHash):
 
 def RenderRequestAddCache(builder, cache):
     builder.PrependBoolSlot(8, cache, 1)
+
+def RenderRequestAddRenderer(builder, renderer):
+    builder.PrependUOffsetTRelativeSlot(9, flatbuffers.number_types.UOffsetTFlags.py_type(renderer), 0)
 
 def RenderRequestEnd(builder):
     return builder.EndObject()

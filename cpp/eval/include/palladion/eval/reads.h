@@ -268,10 +268,13 @@ inline constexpr schema::PropertyId kGradientProps[] = {schema::PropertyId::Grad
 inline constexpr schema::PropertyId kImageProps[] = {schema::PropertyId::Translation, schema::PropertyId::Angle, schema::PropertyId::Scale};
 inline constexpr schema::PropertyId kStopProps[] = {schema::PropertyId::StopOffset, schema::PropertyId::FillColor,
                                                     schema::PropertyId::Opacity};
+/// A shader of the package, or a value of one (package.fbs Shader).
+inline bool is_shader(schema::NodeKind k) { return k == schema::NodeKind::Shader || k == schema::NodeKind::ShaderValue; }
 /// A node that only what uses it sees (package.fbs LinearGradient).
 inline bool is_definition(schema::NodeKind k) {
   return k == schema::NodeKind::GradientStop || k == schema::NodeKind::StopList || k == schema::NodeKind::LinearGradient ||
-         k == schema::NodeKind::RadialGradient || k == schema::NodeKind::SoftPicture || k == schema::NodeKind::ImagePaint;
+         k == schema::NodeKind::RadialGradient || k == schema::NodeKind::SoftPicture || k == schema::NodeKind::ImagePaint ||
+         is_shader(k);
 }
 /// Whether a node counts in its parent's box and layout (package.fbs Part).
 inline bool takes_room(schema::Part part) { return part == schema::Part::Content || part == schema::Part::Source; }
@@ -377,6 +380,7 @@ class NodeReach {
 struct LocalPath {
   std::span<const std::uint8_t> verbs;
   std::span<const double> points;
+  std::span<const double> solid = {};  // a surface's points instead: x, y and z of each
 };
 
 /// The box of node `node`'s subtree in `scene` (the header): over every control
@@ -384,8 +388,11 @@ struct LocalPath {
 /// world transform, or through `in_frame(m)` when it is given (R(m) of a read in a
 /// frame); min x, y, z then max x, y, z, and zeros when the subtree has no point.
 /// `children` lists each node's children; `path(i)` gives node i's path, or nothing
-/// for a node without one, whose bounds' corners stand in (a surface): its world
-/// bounds, or its local bounds through `in_frame(m)`. For a StepTrail (trail.h) it gives
+/// for a node without one, whose bounds' corners stand in: its world
+/// bounds, or its local bounds through `in_frame(m)`. For a surface it gives the points it
+/// is drawn by (`solid`: a mesh's, asked for only under a transform that turns it, or a
+/// formula's over its grid), since the box of a turned box is larger than the turned solid's;
+/// with none given, its local bounds stand in. For a StepTrail (trail.h) it gives
 /// the whole polyline's points (no verbs), which the box indexes by segment: the drawn
 /// window's box carried through serves where each output coordinate takes one input
 /// coordinate, and those points, the window's and the head, under any other transform.

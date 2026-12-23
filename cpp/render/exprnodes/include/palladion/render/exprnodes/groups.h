@@ -1,0 +1,125 @@
+// The surfaces of a frame that are given as a formula, shared out among the nodes that evaluate them (engine.expr_surface,
+// kind.h), and where each one's streams lie in its node's product. The graph's builder, the evaluation and every reader
+// of the product take it from here, so nothing of it is stored in the graph but a hash of what a node evaluates.
+//
+// A node costs the loop and the GPU layer the same whatever it evaluates, and scenes show hundreds of surfaces of four
+// points: they share two nodes. Those whose formula reads nothing that changes (no leaf) are one, whose product is kept
+// for as long as the same ones are shown; the others are the second, evaluated together whenever one of them changes. One
+// that is itself a lot of work is a node of its own, so that it is not done again for a small neighbour's sake. The same
+// surface drawn in several places is evaluated once.
+//
+// Header-only, on layout.h and the scene's description: the graph's builder and engine.view3d link no evaluator.
+#pragma once
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
+#include <functional>
+#include <span>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+#include "palladion/ir/hash.h"
+#include "palladion/render/exprnodes/layout.h"
+#include "palladion/scene/description.h"
+
+namespace palladion::render::exprnodes {
+
+struct Member {
+  std::uint32_t draw = 0;    // its index in Scene3::draws
+  StreamsLayout layout;      // of its streams alone
+  std::uint64_t offset = 0;  // the bytes before them in the product
+  bool again = false;        // an earlier member of the group is the same surface: these are its streams
+};
+struct Group {
+  std::vector<Member> members;  // in the draws' order
+  std::uint64_t bytes = 0;      // the product's
+};
+
+inline constexpr std::uint64_t kAloneBytes = std::uint64_t(1) << 20;   // streams of this size and more have their own node
+inline constexpr std::uint64_t kGroupBytes = std::uint64_t(64) << 20;  // the others' product, at most
+
+/// 1 where the leaves are the same at every shutter step, or there are none; else the frame's shutter steps.
+inline std::uint32_t leaf_steps(const scene::Kernel& k) { return k.leaf_count ? std::uint32_t(k.params.size() / k.leaf_count) : 1; }
+/// Whether abi.h can lay the surface out. One it cannot is a node of its own, which refuses it by name.
+inline bool fits_layout(const scene::Kernel& k) {
+  return k.u_samples >= 2 && k.v_samples >= 2 && std::uint64_t(k.u_samples) * k.v_samples <= expr::abi::kMaxSamplesPerStep &&
+         leaf_steps(k) >= 1 && leaf_steps(k) <= expr::abi::kMaxSteps;
+}
+/// Whether the draw is a formula's with a grid: one without shows nothing, and nothing evaluates it.
+inline bool evaluated(const scene::Draw3& d) { return d.kind == scene::Draw3::Kind::Kernel && d.kernel.u_samples && d.kernel.v_samples; }
+
+/// Whether the evaluation reads the same of both, bit for bit: copies of an object in several places do.
+inline bool same_surface(const scene::Kernel& a, const scene::Kernel& b) {
+  return a.kernel == b.kernel && a.outputs == b.outputs && a.u_samples == b.u_samples && a.v_samples == b.v_samples &&
+         a.leaf_count == b.leaf_count && a.params.size() == b.params.size() && !std::memcmp(&a.domain, &b.domain, sizeof a.domain) &&
+         (a.params.empty() || !std::memcmp(a.params.data(), b.params.data(), a.params.size() * 4));
+}
+
+/// The nodes of a scene's surfaces, each by what it evaluates; element k of a reader's list of products is the k-th one's.
+inline std::vector<Group> groups_of(const scene::Scene3& s) {
+  constexpr std::size_t kNone = ~std::size_t(0);
+  std::vector<Group> out;
+  std::size_t open[2] = {kNone, kNone};  // the group that still takes surfaces with leaves, and without
+  std::unordered_multimap<std::size_t, std::pair<std::size_t, Member>> placed;  // the small ones, by what tells most apart
+  for (std::uint32_t i = 0; i < s.draws.size(); ++i) {
+    if (!evaluated(s.draws[i])) continue;
+    const scene::Kernel& k = s.draws[i].kernel;
+    Member m{i};
+    std::uint64_t bytes = 4;
+    if (fits_layout(k)) m.layout = streams_layout(k.u_samples, k.v_samples, leaf_steps(k)), bytes = m.layout.bytes();
+    if (!m.layout.count || bytes >= kAloneBytes) {
+      out.push_back({{m}, bytes});
+      continue;
+    }
+    std::size_t key = 0;
+    std::memcpy(&key, k.kernel.bytes.data(), sizeof key);
+    const auto mix = [&](const void* at, std::size_t bytes) {
+      key = key * 31 + std::hash<std::string_view>()({static_cast<const char*>(at), bytes});
+    };
+    const std::uint32_t grid[] = {k.u_samples, k.v_samples};
+    mix(k.params.data(), k.params.size() * 4), mix(&k.domain, sizeof k.domain), mix(grid, sizeof grid);
+    const auto [first, last] = placed.equal_range(key);
+    const auto same = std::find_if(first, last, [&](const auto& p) { return same_surface(s.draws[p.second.second.draw].kernel, k); });
+    if (same != last) {
+      const auto& [group, member] = same->second;
+      out[group].members.push_back({i, member.layout, member.offset, true});
+      continue;
+    }
+    std::size_t& at = open[k.leaf_count == 0];
+    if (at == kNone || out[at].bytes + bytes > kGroupBytes) at = out.size(), out.emplace_back();
+    m.offset = out[at].bytes;
+    out[at].members.push_back(m);
+    out[at].bytes += bytes;
+    placed.emplace(key, std::pair(at, m));
+  }
+  return out;
+}
+
+/// Everything that a group's evaluation reads, bit for bit (no -0.0 or NaN payload is made another), and nothing of where
+/// its surfaces stand or how they look: one that only moves keeps its product.
+inline ir::Hash group_hash(const scene::Scene3& s, const Group& g) {
+  std::vector<std::uint32_t> words;
+  const auto put = [&](const auto& from) {
+    const auto bytes = std::as_bytes(std::span(from));
+    static_assert(sizeof(from[0]) == 4 || sizeof(from[0]) == 1);
+    const std::size_t at = words.size();
+    words.resize(at + bytes.size() / 4);
+    if (!bytes.empty()) std::memcpy(words.data() + at, bytes.data(), bytes.size());
+  };
+  for (const Member& m : g.members) {
+    if (m.again) continue;
+    const scene::Kernel& k = s.draws[m.draw].kernel;
+    put(k.kernel.bytes);
+    const std::uint32_t counts[] = {std::uint32_t(k.outputs.size()), k.u_samples, k.v_samples, k.leaf_count, std::uint32_t(k.params.size())};
+    put(counts);
+    put(k.outputs);
+    put(k.domain);
+    put(k.params);
+  }
+  const auto bytes = std::as_bytes(std::span(words));
+  return ir::blake3({reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()});
+}
+
+}  // namespace palladion::render::exprnodes

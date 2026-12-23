@@ -12,8 +12,10 @@ from __future__ import annotations
 from .row import Row
 
 _SVG = "a file is read whole: `art = SVGMobject(\"file.svg\")`, and `art[\"id\"]` is its part of that id"
-_THREE_D = ("of 3D, this library has `ParametricSurface(...)`; `examples/expr_surface/scene.py` shows it with a camera "
-            "and lights. A flat drawing needs its corners projected by hand")
+_VIEW = "a scene's camera has its 3D view as values: `scene.camera.set(azimuth=theta, elevation=90*DEGREES - phi, distance=20)`. "
+_THREE_D_SCENE = (_VIEW + "Use a plain `Scene` for it. 2D objects stay fixed in the frame without being told")
+_MOVED = _VIEW + "`scene.play(scene.camera.animate.set(azimuth=..., elevation=..., distance=...))` moves it, and `.animate.orbit(angle)` turns it"
+_THREE_D = "of 3D, this library has `ParametricSurface(...)`, a `Mesh` of your own points, and solids"
 _TYPING = "use `Write(text)`, or `LaggedStart(*(FadeIn(c) for c in text.chars), lag_ratio=1)` letter by letter"
 _DOTS = "use a `VGroup` of `Dot`s"
 _HELD = ("to hold an object where it stands on screen while the camera moves, write `mob.fix_in_frame()` where it is "
@@ -26,9 +28,9 @@ _TOP = {
     "ImageMobjectFromCamera": _INSET,
     "VMobjectFromSVGPath": _SVG,
     "ZoomedScene": _INSET,
-    "ThreeDScene": _THREE_D, "SpecialThreeDScene": _THREE_D, "ThreeDAxes": _THREE_D, "Surface": _THREE_D,
-    "Sphere": _THREE_D, "Cube": _THREE_D, "Prism": _THREE_D, "Cylinder": _THREE_D, "Cone": _THREE_D,
-    "Torus": _THREE_D, "Line3D": _THREE_D, "Arrow3D": _THREE_D, "Dot3D": _THREE_D, "Polyhedron": _THREE_D,
+    "ThreeDScene": _THREE_D_SCENE, "SpecialThreeDScene": _THREE_D_SCENE,
+    "Surface": "use `ParametricSurface(func, u_range=..., v_range=...)`",
+    "Polyhedron": "use `Mesh(vertices, faces)`, its faces cut into triangles",
     "Graph": "it is not in `from palladion import *`: write `from palladion.chart import Graph`",
     "DiGraph": "it is not in `from palladion import *`: write `from palladion.chart import DiGraph`",
     "SampleSpace": "draw its parts as `Rectangle`s, or use `BarChart`",
@@ -45,10 +47,14 @@ _TOP = {
 _SCENE = {
     **dict.fromkeys(("activate_zooming", "get_zoom_factor", "get_zoom_in_animation", "zoomed_camera", "zoomed_display",
                      "get_zoomed_display_pop_out_animation"), _INSET),
-    **dict.fromkeys(("set_camera_orientation", "move_camera", "begin_ambient_camera_rotation",
-                     "stop_ambient_camera_rotation", "begin_3dillusion_camera_rotation",
-                     "add_fixed_orientation_mobjects"), _THREE_D),
+    "set_camera_orientation": _MOVED,
+    "move_camera": _MOVED,
+    **dict.fromkeys(("begin_ambient_camera_rotation", "stop_ambient_camera_rotation", "begin_3dillusion_camera_rotation"),
+                    _VIEW + "An azimuth that follows the time goes slowly round: with `from palladion import expr`, "
+                    "`scene.camera.azimuth = theta + rate * expr.time()`"),
     "add_fixed_in_frame_mobjects": _HELD,
+    "add_fixed_orientation_mobjects": "`scene.camera.label(words, at=point, side=UP)` keeps words upright beside a point or an "
+                                      "object of the 3D scene",
 }
 
 

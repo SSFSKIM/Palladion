@@ -238,6 +238,17 @@ const W::SheetReply* sheet_of_parts(Daemon& daemon, const std::vector<Part>& ask
   return daemon.call<W::SheetReply>("sheet", b);
 }
 
+// One shot that only the loop draws makes a film's sheet the loop's, with no renderer named.
+TEST(JobsGpu, ASheetOfPartsIsTheLoopsWhereOneOfThemIs) {
+  if (!have_device()) GTEST_SKIP();
+  Daemon daemon;
+  const std::string a = write_package(daemon.dir / "a.pldn", sliding_square(9)),
+                    b = write_package(daemon.dir / "b.pldn", sliding_square(9, {}, true));
+  const auto* r = sheet_of_parts(daemon, {{"a.pldn", a, {0}}, {"b.pldn", b, {8}}}, 2);
+  ASSERT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+  EXPECT_EQ(r->renderer()->str(), "loop");
+}
+
 TEST(JobsGpu, ASheetOfPartsHasTheCellsOfEachPackagesOwnSheet) {
   if (!have_device()) GTEST_SKIP();
   Daemon daemon;
