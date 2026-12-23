@@ -23,14 +23,17 @@ typesets.
 - `vendor/mitex/` — the LaTeX parser, patched (`vendor/mitex/PATCHES.md`); `mitex-specs/` —
   its command specification, embedded as committed JSON so that the build never runs a
   `typst` binary.
-- `fonts/` — the three families the library links. Two are GUST-licensed faces patched to
+- `fonts/` — the seven families the library links. Two are GUST-licensed faces patched to
   Computer Modern's metrics, renamed, with their licence, change notices and generating
   scripts: Palladion Math, New Computer Modern Math with classic TeX script constants,
   primes, ring and delimiter sizes (`fonts/README-PalladionMath.txt`); Palladion Text,
   Latin Modern Roman 10 with Computer Modern's kerns (`fonts/README-PalladionText.txt`),
   generated from GUST's archive pinned in `deps.d/k3.lock`. The third is Noto Serif,
   Debian's faces unmodified (OFL), the face of Manim's Pango text in the owner's render
-  image (`fonts/README-NotoSerif.txt`). Every linked face is in one allowlist, `FACES` in
+  image (`fonts/README-NotoSerif.txt`). Noto Sans and Noto Sans Mono are the sans and the
+  monospace face a text can name (`sans-serif`, `monospace`); Noto Sans Symbols 2 and Noto
+  Sans Math lend text the symbols, arrows and relations its own face lacks, in one fixed
+  order (`FALLBACK` in `src/world.rs`; `fonts/README-NotoSans.txt`). Every linked face is in one allowlist, `FACES` in
   `src/world.rs` (GUST or OFL only; no GPL face is linked, ledger rule 028f9cb).
   Equations and text in a LaTeX family are set against a font book of the LaTeX faces
   alone (`Shared::world`), so linking another face changes none of them. The faces lay

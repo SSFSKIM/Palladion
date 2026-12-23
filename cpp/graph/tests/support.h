@@ -151,7 +151,7 @@ inline Graph views(const RegistrySnapshot& r, std::uint32_t steps, std::vector<b
     vs.push_back(Input::of(view.back()));
     os.push_back(overlay_on.empty() || overlay_on[k] ? Input::of(ov) : Input::absent());
   }
-  const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)},
+  const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size), Value::u32(0)},
                              {std::move(vs), std::move(os)});
   b.picture(comp);
   b.root(RootKind::Output, b.add("engine.out.rgba8", {}, {{Input::of(comp)}}));

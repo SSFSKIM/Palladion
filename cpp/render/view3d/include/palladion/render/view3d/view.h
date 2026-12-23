@@ -1,10 +1,24 @@
 #pragma once
+#include <span>
 #include <string>
+#include <utility>
+#include <vector>
 #include "palladion/render/regions/context.h"
 #include "palladion/render/view3d/mesh.h"
 #include "palladion/render/view3d/prepare.h"
 
 namespace palladion::render::view3d {
+
+// The numbers of a frame's opaque triangles, for the devices whose raster holds them and whose kernels shade from them
+// (shaders/view3d/shade.slang). They are counted in chunks of 1 << bits, each draw beginning one, so that a number leads
+// to its draw with one read; as few chunks as 32 bits allow.
+struct TriangleIds {
+  std::uint32_t bits = 0, chunks = 0;
+  std::vector<std::uint32_t> first;  // per draw: the number of its first triangle, 0 where it is not opaque or empty
+};
+// `triangles`: how many each opaque draw has, in the order of the frame's, with its number among all draws. Throws where
+// they are more than 32 bits can tell apart.
+TriangleIds number_triangles(std::span<const std::pair<std::uint32_t, std::uint32_t>> triangles, std::size_t draws);
 
 // Prepared by the owner only for candidates that need a view. The caller
 // supplies the same description and settings to the shared FrameContext.
@@ -26,10 +40,12 @@ struct FrameData final {
     const auto* s = view3d.surface(draw);
     return s ? s->indices() : mesh(draw).index_count;
   }
+  const TriangleIds& triangle_ids() const { return ids_; }
 
  private:
   std::shared_ptr<const loop::ResidentSet> residents_;
   std::vector<Mesh> meshes_;
+  TriangleIds ids_;
 };
 
 // Optional bounds for restricted composition. Same draws, every shutter step.

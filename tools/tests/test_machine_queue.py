@@ -277,6 +277,7 @@ def test_show_names_what_runs_what_waits_and_the_longest_wait(tmp_path, clock):
     clock.sleep(900)  # it still waits for a CI job: none of its limit has gone
     with q.ticket(who(clock, "two")):
         assert "up to 30 min" in q.show()
+        assert q.show().startswith("next ") and "has not started" in q.show() and "has not started" in q.holder()
     s.begin()
     clock.sleep(600)
     with q.ticket(who(clock, "two", limit=15)), q.ticket(who(clock, "three", landing=True, limit=5)):

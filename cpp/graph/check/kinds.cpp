@@ -952,12 +952,12 @@ void register_check(Registry& r, const ModuleOf& module_of) {
         const std::uint32_t seed = node_seed(c.nodes[0]->hash);
         if (grain) {
           const auto a = f4(c.nodes[0]->params[1]);
-          EffectEncodePush<GrainParams> push{p.address(1), c.width, first, n, seed, 0, 0, {{a[0], a[1], a[2], a[3]}},
+          EffectEncodePush<GrainParams> push{p.address(1), c.width, first, n, seed, c.height, 0, {{a[0], a[1], a[2], a[3]}},
                                              p.handle(0)};
           dispatch(p, pl, push, groups(n, pl->groupThreads() == t[0] ? t[0] : 0));
         } else {
           const auto gain = f4(c.nodes[0]->params[1]), bias = f4(c.nodes[0]->params[2]);
-          EffectEncodePush<TintParams> push{p.address(1), c.width, first, n, seed, 0, 0,
+          EffectEncodePush<TintParams> push{p.address(1), c.width, first, n, seed, c.height, 0,
                                             {{gain[0], gain[1], gain[2], gain[3]}, {bias[0], bias[1], bias[2], bias[3]}},
                                             p.handle(0)};
           dispatch(p, pl, push, groups(n, pl->groupThreads() == t[0] ? t[0] : 0));

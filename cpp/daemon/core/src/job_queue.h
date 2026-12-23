@@ -48,6 +48,8 @@
 //     long lint is no edit);
 //   - from the end of its job until it hangs up or has asked for nothing for `quiet`.
 // A master that runs hears of both (JobRequest::waiting) and makes room at its next cut.
+// A client may say that it is no edit (Hello.no_edit): a film's scene that did not change, which is built
+// again beside the film's own master, only to be sure of it.
 //
 // That alone would leave a master nothing beside a client that never pauses. So the queue counts what the
 // masters are owed: it grows while a patient job waits and none runs, by the time that takes, and shrinks
@@ -186,6 +188,7 @@ struct QueuedJob {
   Bytes payload;
   std::vector<Bytes> resources;
   std::shared_ptr<SessionChannel> session;  // Calls::Yes jobs only
+  bool no_edit = false;                     // its client's word (Hello.no_edit)
   std::uint64_t arrival = 0;                // set by push(), as is
   SteadyClock::time_point since{};          // when it came
 };
@@ -260,7 +263,7 @@ class JobQueue {
   std::deque<QueuedJob>::iterator next_locked(const Worker& worker, SteadyClock::time_point now,
                                               std::optional<SteadyClock::time_point>& again);
   Waiting waiting(const Worker& worker);
-  // Whether the client is there and is no master.
+  // Whether the client is there, is no master, and has not said that it is no edit.
   bool may_edit_locked(std::uint64_t conn) const;
   // A job no longer has its worker: from now its client is in the middle of an edit, unless it is a master's.
   void left_locked(std::uint64_t conn);
@@ -285,6 +288,7 @@ class JobQueue {
   // The connections that have asked for a job and are still there.
   struct Client {
     bool patient = false;                   // it has asked for a patient job: a master
+    bool no_edit = false;                   // it said so
     SteadyClock::time_point holds_until{};  // it is in the middle of an edit until then, unless it asks again
   };
   std::map<std::uint64_t, Client> clients_;
