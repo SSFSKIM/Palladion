@@ -96,6 +96,22 @@ scene.play(P.Create(rim), P.FadeIn(face), P.Transform(shield, face))
 - `P.Outset(shape, amount, joints="round")`: the offset path of a shape, inward for a negative amount. `offset` stays the word for a shift. `shape.round_corners(radius)` on any path, as Manim's polygons have it: a corner too tight for the radius takes the largest that fits.
 - **Moving operands.** A shape that follows a value makes the result follow it: `P.Difference(plate, P.Circle(r.value))`, `shape.round_corners(r.value)`. That is computed in the engine at each frame and needs a node of its own, so it comes after the plain ones; until then it is refused by name.
 
+### A painted figure, taken apart
+
+```python
+head = P.trace("art/head.png", height=4)                    # writes art/head.trace.svg beside it
+brow = head.select(inside=P.Ellipse(width=1.5, height=.5).move_to((.3, 1.1, 0)))
+scene.play(brow.animate.shift(.1*P.UP), head.select(".cream").animate.set_fill("#d8e2f0"))
+poses = [P.trace("art/heads.png", crop=(x, 0, 300, 864), height=4) for x in range(0, 1500, 300)]
+```
+
+- The second source of artwork beside a drawn SVG: a picture from a painter or an image model, on the same parts, names and rigs. `P.trace` gives an `SVGMobject`; the tracing itself is an SVG file that an author can put right by hand, and an edited one is never written over.
+- **What a rig needs of it** (`C2-rigs`): areas that touch have the same curve, point for point; the lower goes on beneath the upper (whole beneath what lies in it, some pixels beneath what lies beside it), so what moves shows neither a seam nor a hole; few points, corners only where the drawing turns; lines apart from areas, each naming the areas beside it.
+- **What a film needs of it** (`cinematic-2d`): dark masses are areas in two or three inks with the lines on them kept; an area whose wash stops short of its line reaches the line's middle; about a second for a picture of 1536 by 864, once, since an unedited file is made anew only when the picture or what is asked changes.
+- It lies where `P.ImageMobject` of the picture lies, so drawings of one size stay in register when one takes another's place. `P.SVGMobject(page=True)` does the same for drawn files.
+- How it works is in `rust/palladion_vector/src/trace/`: colours in OKLab with hue counted double, lines found as what is darker than both sides close by, the borders of the areas as one planar map with each border fitted once.
+- A line has one width, its middle one. When the engine draws a width that varies along a line, the tracer has it for each point.
+
 ## What holds for all of them
 
 - Any frame drawn alone is the frame of the film (`Scene.to_wire(at=)`).
@@ -107,7 +123,7 @@ scene.play(P.Create(rim), P.FadeIn(face), P.Transform(shield, face))
 1. Gradients, `blend=`, a list of colours.
 2. `SVGMobject` and its parts, `Layer`, `ImageMobject`; shadows, glows, blur; `Union` and its kin, `Outset`, `round_corners`: one branch.
 3. `trace(picture)`: a painted or drawn picture as shapes, its areas closed and its lines as strokes along their middle, in a `Layer` of parts (asked for by `cinematic-2d` and `C2-rigs`).
-4. Moving operands; `fill_color=P.ImagePaint("paper.png", width=3)`; a picture of an artwork with its parts named, for choosing them (`fox.parts()` prints the tree).
+4. Groups that show one drawing by a number; moving operands; `fill_color=P.ImagePaint("paper.png", width=3)`; a picture of an artwork with its parts named, for choosing them (`fox.parts()` prints the tree).
 
 ## Open, for the owner, with pictures from the engine
 

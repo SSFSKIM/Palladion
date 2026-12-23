@@ -406,7 +406,7 @@ scene.play(fox.select(".fur").animate.set_fill("#7a8ba8"), P.FadeOut(fox["mouth"
 P.run(scene)
 ```
 
-- **Every part is an object.** `fox["arm"]` is the element with that id, else the layer or group with that name in the drawing program. `fox.select(".fur")`, `"#arm path"` and `"g.leg > circle"` give a group of all that fit. `fox[0]` is its first shape, as in Manim. A `<g>` is a `P.Layer`, a shape a path: move, turn, recolour, fade, copy them.
+- **Every part is an object.** `fox["arm"]` is the element with that id, else the layer or group with that name in the drawing program. `fox.select(".fur")`, `"#arm path"` and `"g.leg > circle"` give a group of all that fit; `fox.select(inside=shape)` what lies in a place. `fox[0]` is its first shape, as in Manim. A `<g>` is a `P.Layer`, a shape a path: move, turn, recolour, fade, copy them.
 - **What the file hides is there and not shown**, so other mouths and hands can wait in it: fade one out and another in.
 - Its middle is at the origin. `height=` or `width=` sizes it. `fill_color=` and the other colours paint the whole file.
 - Gradients, clips, masks, shadows, blurs and images are the file's. What could not be carried is said once, by element and line; `strict=True` stops there.
@@ -427,6 +427,29 @@ P.run(scene)
 
 - PNG, JPEG, WebP and GIF, or an array of numbers from 0 to 255, height by width, grey or with 3 or 4 colours. Transparent stays transparent. `height=` or `width=` sizes it; `pixelated=True` keeps its pixels square. A picture has its own colours: no `set_color` changes them. It turns into another with `P.FadeTransform`.
 - Give a picture you push in on more pixels than the frame has: at twice the size it needs twice as many.
+
+### A drawn picture as shapes
+
+```python
+import palladion as P
+
+scene = P.Scene()
+fox = P.trace("art/fox-painted.png", height=5, ground="white")
+print(fox.parts())  # areas from the back, named by their colours, then the lines over them
+
+tail = fox.select(inside=P.Ellipse(width=2, height=3).move_to((2.2, .4, 0)))
+scene.play(P.FadeIn(fox["areas"]), P.Create(fox["lines"]))
+scene.play(P.Rotate(tail, 15*P.DEGREES, about_point=(1.3, -.6, 0)), fox.select(".orange").animate.set_fill("#8fa3b8"))
+P.run(scene)
+```
+
+- `P.trace` turns a picture somebody drew, painted or had an image model make into an artwork of parts, as `P.SVGMobject` gives one. It suits flat and inked art; a photograph stays a `P.ImageMobject`. It lies where `P.ImageMobject` of the picture would.
+- **Areas are closed shapes, drawn lines are strokes** along their middle. An area has its colour's name as its class (`".tan"`) and a number within it (`"tan-3"`). `fox.select(".beside-tan-3")` are the lines along that area. An area goes on beneath what lies in it and a little beneath what lies beside it, so a part that moves some way leaves no hole.
+- **`select(inside=shape)`** takes the parts that lie in a place, on any artwork: an ear, a hand.
+- **The drawing is a file beside the picture**, `fox-painted.trace.svg`. Open it in a drawing program to put a point right or name a part: an edited file is used as it is and never written over. Remove it to trace anew. `svg=False` writes none.
+- `colors=8`, or a list of colours, where there come out too many or too few. `lines=False` for flat art whose thin shapes came out as strokes, `lines=True` for the other way. `tolerance=1.5` (pixels a curve may be off) for fewer points. `ground="white"` takes the paper away, or use a picture with a transparent ground.
+- `parts={"arm": (x, y, width, height)}` puts what lies in a box of pixels into a layer `fox["arm"]`. With `labels="fox-parts.png"`, a flat colour for each part over the same picture, `parts={"arm": "#ff0000"}` follows its shape.
+- One drawing of a sheet of several: `P.trace("heads.png", crop=(x, y, width, height))`. With crops of one size the drawings stay in register; SVG files drawn on pages of one size do with `P.SVGMobject(file, height=5, page=True)`.
 
 ## Shapes from shapes
 
@@ -501,6 +524,7 @@ P.run(scene)
 | fill or stroke with a gradient, light a scene | `fill_color=P.LinearGradient(a, b)`, `P.RadialGradient(a, (a, 0))`, `blend="screen"`: [above](#paint-with-light) |
 | lift a thing off the page, let it glow, blur it | `shadow=True`, `glow=True`, `.set_blur(.2)`: [above](#shadows-glows-focus) |
 | bring in drawn artwork and move its parts | `fox = P.SVGMobject("fox.svg", height=3)`, `fox["arm"]`: [above](#artwork-from-an-svg-file) |
+| take a drawn or painted picture apart and move its parts | `fox = P.trace("fox.png", height=4)`, `fox.select(inside=shape)`: [above](#a-drawn-picture-as-shapes) |
 | show a photograph or a painted picture | `P.ImageMobject("lake.jpg", width=16)`: [above](#a-picture-from-a-file) |
 | join, cut, grow or round shapes | `P.Union(a, b)`, `P.Difference(a, b)`, `P.Outset(a, .1)`, `a.round_corners(.2)`: [above](#shapes-from-shapes) |
 | **On screen** | |

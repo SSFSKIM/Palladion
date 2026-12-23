@@ -15,7 +15,7 @@ use kurbo::{BezPath, ParamCurve, PathSeg, Point, Shape, Vec2};
 
 use crate::svg::pixels::{Decoded, decode};
 use field::{Grid, Lab, dist, lab, nearest, rgb};
-use fit::{Run, fit};
+use fit::{Cubic, Run, fit, keep_in};
 use map::Map;
 use regions::GROUND;
 
@@ -298,9 +298,16 @@ impl Traced {
             let t = (long / (i.1 + long)) as f32;
             (0..3).for_each(|k| i.0[k] += (l.color[k] - i.0[k]) * t);
             i.1 += long;
-            let mut path = BezPath::new();
-            path.move_to(f.begins);
-            f.curves.iter().for_each(|(_, [a, b, c])| path.curve_to(*a, *b, *c));
+            let drawn = |curves: &[Cubic]| {
+                let mut path = BezPath::new();
+                path.move_to(f.begins);
+                curves.iter().for_each(|[a, b, c]| path.curve_to(*a, *b, *c));
+                path
+            };
+            let mut curves: Vec<Cubic> = f.curves.iter().map(|c| c.1).collect();
+            let within = drawn(&curves).bounding_box();
+            keep_in(f.begins, &mut curves, within);
+            let mut path = drawn(&curves);
             if l.closed {
                 path.close_path();
             }

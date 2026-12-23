@@ -5,10 +5,10 @@
 //! joined. Where three areas meet the borders end, in a joint.
 use std::collections::HashMap;
 
-use kurbo::{Point, Vec2};
+use kurbo::{BezPath, Point, Shape, Vec2};
 
 use super::field::Grid;
-use super::fit::{Cubic, Run, fit};
+use super::fit::{Cubic, Run, fit, keep_in};
 
 /// A border from joint to joint, or closed, with one area on its left all along and one on its right.
 pub struct Border {
@@ -181,7 +181,33 @@ impl Map {
         }
         let mut map = Map { loops: loops(&borders, &leaves, count), borders };
         map.curves(&joints, tolerance, rough);
+        map.boxed();
         map
+    }
+
+    /// Leaves no handle outside the box of an area whose border it is on.
+    fn boxed(&mut self) {
+        for _ in 0..3 {
+            let mut cut = false;
+            for area in 1..self.loops.len() {
+                let own: Vec<usize> = self.loops[area].iter().flatten().map(|w| w.0).collect();
+                let boxes = own.iter().map(|&b| {
+                    let b = &self.borders[b];
+                    let mut path = BezPath::new();
+                    path.move_to(b.begins);
+                    b.curves.iter().for_each(|[p, q, r]| path.curve_to(*p, *q, *r));
+                    path.bounding_box()
+                });
+                let Some(within) = boxes.reduce(|a, b| a.union(b)) else { continue };
+                for b in own {
+                    let b = &mut self.borders[b];
+                    cut |= keep_in(b.begins, &mut b.curves, within);
+                }
+            }
+            if !cut {
+                break;
+            }
+        }
     }
 
     /// Fits the borders: two that go on into one another at a joint as one, so that an edge doesn't bend where

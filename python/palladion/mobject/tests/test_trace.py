@@ -1,0 +1,186 @@
+"""`trace`: a picture as shapes, the file it writes beside the picture, and parts chosen by where they lie."""
+
+from __future__ import annotations
+
+import os
+import struct
+import warnings
+import zlib
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+import palladion as P
+from palladion.glyphs.structure import TypesetToolProvider
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject import set_measure_provider
+from palladion.mobject.trace import TraceWarning
+
+ROOT = Path(__file__).resolve().parents[4]
+
+
+@pytest.fixture(autouse=True)
+def tool():
+    tool = next((p for p in (ROOT / "build" / d / "bin" / "pld-measure" for d in ("release", "debug")) if p.exists()), None)
+    if tool is None:
+        if os.environ.get("PALLADION_REQUIRE_TYPESET_TOOL"):
+            pytest.fail("pld-measure is not built")
+        pytest.skip("pld-measure is not built")
+    previous = set_measure_provider(TypesetToolProvider(tool))
+    yield
+    set_measure_provider(previous)
+
+
+def png(path: Path, pixels: np.ndarray) -> Path:
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    h, w = pixels.shape[:2]
+    rows = b"".join(b"\0" + row.tobytes() for row in pixels.astype(np.uint8))
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
+                     + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+    return path
+
+
+def discs(*all_, size=(160, 120)) -> np.ndarray:
+    """Discs (x, y, radius, colour), the later over the earlier, on nothing."""
+    w, h = size
+    y, x = np.mgrid[:h, :w] + .5
+    out = np.zeros((h, w, 4))
+    for cx, cy, r, color in all_:
+        cover = np.clip(r + .5 - np.hypot(x - cx, y - cy), 0, 1)[:, :, None]
+        out[:, :, :3] = np.where(cover > 0, out[:, :, :3] * (1 - cover) * (out[:, :, 3:] > 0) + np.array(color) * np.maximum(cover, out[:, :, 3:] == 0),
+                                 out[:, :, :3])
+        out[:, :, 3:] = np.maximum(out[:, :, 3:], 255 * cover)
+    return np.rint(out)
+
+
+CREAM, INK, RED = (240, 225, 190), (40, 25, 20), (200, 40, 30)
+HEAD = (60, 50, 40, CREAM), (45, 45, 7, INK), (75, 45, 7, INK), (60, 70, 9, RED)
+
+
+@pytest.fixture
+def head(tmp_path) -> Path:
+    return png(tmp_path / "head.png", discs(*HEAD))
+
+
+def test_a_picture_lies_where_the_image_of_it_would(head) -> None:
+    traced, image = P.trace(head, height=6), P.ImageMobject(head, height=6)
+    face = traced.select(".cream")
+    assert image.get_center() == pytest.approx([0, 0, 0])
+    # The face's middle is 20 pixels left of the picture's and 10 above it, at 20 pixels to the unit.
+    assert face.get_center() == pytest.approx([-1, .5, 0], abs=.02) and face.width == pytest.approx(4, abs=.04)
+    assert P.trace(head).select(".cream").width == pytest.approx(face.width * 8 * 120 / 1080 / 6)
+    assert P.trace(head, width=8).select(".cream").width == pytest.approx(face.width)
+    crop = P.trace(head, crop=(20, 10, 80, 80), height=4)
+    assert crop.select(".cream").get_center() == pytest.approx([0, 0, 0], abs=.02)
+
+
+def test_its_parts_are_found_by_colour_and_by_place(head) -> None:
+    traced = P.trace(head, height=6)
+    assert isinstance(traced, P.SVGMobject) and [m.node.key for m in traced["areas"]][0] == "cream-1"
+    eyes = traced.select(".black")
+    assert len(eyes) == 2 and traced["black-1"] in list(eyes)
+    left = P.Circle(.6).move_to([-1.75, .75, 0])
+    assert list(traced.select(inside=left)) == [next(e for e in eyes if e.get_center()[0] < -1.5)]
+    assert len(traced.select(inside=P.Circle(2.1).move_to([-1, .5, 0]))) == 4
+    assert len(traced.select(".black", inside=P.Rectangle(width=9, height=6))) == 2
+    # Where the picture has gone, its parts are.
+    traced.shift(3*P.RIGHT).scale(.5)
+    assert len(traced.select(inside=P.Circle(.4).move_to(next(iter(eyes))))) == 1
+    with pytest.raises(KeyError, match="lies inside"):
+        traced.select(inside=P.Dot([-6, -3, 0]))
+    with pytest.raises(TypeError, match="inside=shape"):
+        traced.select()
+    scene = P.Scene()
+    scene.play(P.FadeIn(traced))
+    scene.play(traced.select(".red").animate.set_fill(P.BLUE))
+    assert scene.to_wire()
+
+
+def test_a_ring_holds_nothing_in_its_middle(head) -> None:
+    traced = P.trace(head, height=6)
+    ring = P.Difference(P.Circle(2.5).move_to([-1, .5, 0]), P.Circle(1.9).move_to([-1, .5, 0]))
+    with pytest.raises(KeyError):
+        traced.select(inside=ring)
+
+
+def test_the_drawing_is_written_once_and_an_edited_one_kept(head) -> None:
+    file = head.with_name("head.trace.svg")
+    P.trace(head, height=6)
+    first = file.read_bytes()
+    assert b"traced from head.png (160 by 120 pixels)" in first
+    stamp = file.stat().st_mtime_ns
+    P.trace(head, height=3)  # the size is not the drawing's
+    assert file.stat().st_mtime_ns == stamp
+    # Told otherwise, or the picture changed: made anew.
+    P.trace(head, colors=2)
+    assert file.read_bytes() != first
+    P.trace(head)
+    assert file.read_bytes() == first
+    edited = first.replace(b'id="red-1"', b'id="mouth"')
+    file.write_bytes(edited)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert P.trace(head, height=6)["mouth"].width == pytest.approx(18 / 20, abs=.03)
+    with pytest.warns(TraceWarning, match="head.trace.svg was edited"):
+        P.trace(head, colors=2, height=6)["mouth"]
+    png(head, discs(*HEAD[:2]))
+    with pytest.warns(TraceWarning, match="Remove or rename"):
+        P.trace(head)["mouth"]
+    assert file.read_bytes() == edited
+    # A drawing program that drops what it doesn't know leaves the author's own file too.
+    bare = edited[edited.index(b"<svg"):]
+    file.write_bytes(bare)
+    assert P.trace(head, height=6)["mouth"].width == pytest.approx(18 / 20, abs=.03) and file.read_bytes() == bare
+
+
+def test_a_drawing_goes_where_it_is_told_or_nowhere(head, tmp_path) -> None:
+    P.trace(head, svg=False)
+    P.trace(head, svg=tmp_path / "face.svg", crop=(20, 10, 80, 80))
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["face.svg", "head.png"]
+    P.trace(head, crop=(20, 10, 80, 80))
+    assert (tmp_path / "head.20-10-80-80.trace.svg").exists()
+    with pytest.warns(TraceWarning, match="could not be written"):
+        assert P.trace(head, svg=tmp_path / "none" / "face.svg", height=6).select(".cream")
+
+
+def test_parts_are_layers_of_their_own(head, tmp_path) -> None:
+    traced = P.trace(head, parts={"eyes": (35, 35, 50, 20), "mouth": (45, 60, 30, 20)}, height=6, svg=False)
+    assert isinstance(traced["eyes"], P.Layer) and len(traced["eyes"].select(".black")) == 2
+    assert len(traced["mouth"].select("path")) == 1 and len(traced["areas"].select("path")) == 1
+    labels = png(tmp_path / "labels.png", discs((60, 50, 60, (255, 0, 0)), (60, 70, 14, (0, 0, 255))))
+    traced = P.trace(head, parts={"face": P.PURE_RED, "mouth": "#0000ff"}, labels=labels, height=6, svg=False)
+    assert len(traced["mouth"].select(".red")) == 1 and len(traced["face"].select(".black")) == 2
+
+
+@pytest.mark.parametrize("told, says", [
+    ({"colors": 0}, "up to 256"), ({"tolerance": 0}, "above 0"), ({"crop": (0, 0, 0, 5)}, "crop="),
+    ({"parts": {"my arm": (0, 0, 5, 5)}}, "one word"), ({"parts": {"arm": "red"}}, "labels="),
+    ({"parts": {"lines": (0, 0, 5, 5)}}, "another name"), ({"crop": (150, 0, 20, 20)}, "160 by 120")])
+def test_what_makes_no_sense_is_refused(head, told, says) -> None:
+    with pytest.raises((ValueError, DiagnosticError), match=says):
+        P.trace(head, svg=False, **told)
+
+
+def test_what_is_no_picture_is_refused(head, tmp_path) -> None:
+    with pytest.raises(ValueError, match="SVGMobject"):
+        P.trace(Path(__file__).parent / "data" / "walker.svg")
+    text = tmp_path / "note.txt"
+    text.write_text("a note")
+    with pytest.raises(DiagnosticError, match="PICTURE_UNREADABLE.*note.txt"):
+        P.trace(text)
+    with pytest.raises(DiagnosticError, match="transparent"):
+        P.trace(png(tmp_path / "empty.png", np.zeros((9, 9, 4))))
+    assert not list(tmp_path.glob("*.svg"))
+
+
+def test_drawings_of_one_series_stay_in_register(tmp_path) -> None:
+    pages = []
+    for k, (x, r) in enumerate([(40, 12), (60, 20)]):
+        path = tmp_path / f"{k}.svg"
+        path.write_text(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50"><circle cx="{x}" cy="25" r="{r}"/></svg>')
+        pages.append(P.SVGMobject(path, height=5, page=True))
+    assert [p.get_center()[0] for p in pages] == pytest.approx([-1, 1]) and [p.height for p in pages] == pytest.approx([2.4, 4])
+    assert P.SVGMobject(tmp_path / "0.svg", width=20, page=True).height == pytest.approx(4.8)

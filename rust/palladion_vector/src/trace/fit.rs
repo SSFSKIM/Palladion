@@ -1,6 +1,6 @@
 //! Curves through the points a tracing gives, a pixel or less apart: smoothed along their length, with a corner only
 //! where the drawing has one, and as few cubics as the tolerance allows.
-use kurbo::{Point, Vec2};
+use kurbo::{CubicBez, ParamCurve, ParamCurveExtrema, Point, Rect, Vec2};
 
 /// A cubic by its last three points; the first is where the one before ends.
 pub type Cubic = [Point; 3];
@@ -305,6 +305,36 @@ pub fn fit(run: &Run, tolerance: f64, rough: f64, sharp: bool) -> Fitted {
     }
     let back = |i: usize| if run.closed { (i + first) % n } else { i };
     Fitted { begins: points[0], curves: ends.into_iter().map(|(i, c, _)| (back(i), c)).collect() }
+}
+
+/// Cuts the curves whose handles stick out of `within`, the box of what they are part of, where they touch it: the box
+/// of a shape is taken from all its points, handles too, as Manim's is. Whether any was cut.
+pub fn keep_in(begins: Point, curves: &mut Vec<Cubic>, within: Rect) -> bool {
+    let sticks = |p: Point| p.x < within.x0 - 0.02 || p.x > within.x1 + 0.02 || p.y < within.y0 - 0.02 || p.y > within.y1 + 0.02;
+    if !curves.iter().any(|c| sticks(c[0]) || sticks(c[1])) {
+        return false;
+    }
+    let mut out = Vec::with_capacity(curves.len() + 4);
+    let mut from = begins;
+    for &[a, b, c] in curves.iter() {
+        let whole = CubicBez::new(from, a, b, c);
+        from = c;
+        let mut last = 0.0;
+        if sticks(a) || sticks(b) {
+            for t in whole.extrema() {
+                if t - last > 0.02 && t < 0.98 {
+                    let part = whole.subsegment(last..t);
+                    out.push([part.p1, part.p2, part.p3]);
+                    last = t;
+                }
+            }
+        }
+        let part = if last > 0.0 { whole.subsegment(last..1.0) } else { whole };
+        out.push([part.p1, part.p2, c]);
+    }
+    let cut = out.len() > curves.len();
+    *curves = out;
+    cut
 }
 
 #[cfg(test)]
