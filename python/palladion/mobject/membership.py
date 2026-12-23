@@ -42,6 +42,8 @@ import numpy as np
 
 from palladion.core import Node
 
+from . import in_frame
+
 # An owner's node names its owner, so the chain of owners above a handle is its node's
 # parents. The link is part of the node and handle graph (a node and its owner hold each
 # other): an owner lives exactly as long as something reaches it, a member that is still
@@ -168,6 +170,59 @@ def _targets(h) -> list:
     return [h]
 
 
+def is_item_group(owner) -> bool:
+    """Whether `owner` is the group a layout container made over an item of it (`Owner.LAYS_OUT`)."""
+    from .owner import LayoutOwner
+
+    return getattr(owner, "LAYS_OUT", False) and not isinstance(owner, LayoutOwner)
+
+
+def item_group(handle):
+    """The group a layout container made over `handle`, an item of it drawn with several nodes
+    (`Owner.LAYS_OUT`), whose place in the layout is the item's; None for anything else."""
+    from .owner import LayoutOwner
+
+    for ref in list(handle._parents.values()):
+        o = ref()
+        if is_item_group(o) and any(m is handle for m in o._submobjects):
+            return o
+    return None
+
+
+def item_group_above(handle):
+    """The group a layout container made over the item `handle` is, or is wholly in; None where it is
+    in none, and for a view."""
+    from .handle import is_view
+    from .owner import LayoutOwner
+
+    if is_view(handle):
+        return None
+    if (group := item_group(handle)) is not None:
+        return group
+    found, stack = None, [handle]
+    while stack:
+        h = stack.pop()
+        if h.node is None:
+            stack += members_now(h)
+            continue
+        o = owner_of(h)
+        while o is not None and not o.LAYS_OUT:
+            o = owner_of(o)
+        if o is None or isinstance(o, LayoutOwner) or (found is not None and found is not o):
+            return None
+        found = o
+    return found
+
+
+def keeps_placed(h) -> bool:
+    """Whether `h` was put where it was drawn as it joined what holds it now: the nearest owner
+    above it that converts what joins it, or places it, `KEEPS_MEMBERS_PLACED`."""
+    o = owner_of(h)
+    while o is not None and not o.RIGID and not o.KEEPS_MEMBERS_PLACED:
+        o = owner_of(o)
+    return o is not None and o.KEEPS_MEMBERS_PLACED
+
+
 def _placing_owner(h):
     """The nearest owner above `h` that places it: grouping owners hold no transform."""
     o = owner_of(h)
@@ -281,16 +336,16 @@ def add_as_drawn(collection, *mobjects):
                 old, err = scene_affine(h), None
             except Exception as e:
                 old, err = None, e
-            before[id(h)] = (_placing(h), old, err)
+            before[id(h)] = (_placing(h), old, err, keeps_placed(h))
         frames = _frames(collection)  # before the add, which may move a slot in them
         collection.add(*args)
         edits = []
         for h in handles:
-            (old_owner, old_item), old, err = before[id(h)]
+            (old_owner, old_item), old, err, kept = before[id(h)]
             new_owner, new_item = _placing(h)
             if new_owner is old_owner and new_item is old_item:
                 continue
-            if any(getattr(o, "KEEPS_MEMBERS_PLACED", False) for o in (old_owner, new_owner)):  # the hook converts (#62)
+            if kept or keeps_placed(h):  # the hook converts (#62)
                 continue
             if old_item is h and _layout_item(h) not in (None, h):
                 raise TypeError(f"add_as_drawn: {h!r} is an item of a layout container, and would be drawn inside "
@@ -426,6 +481,7 @@ def link(parent, old: list, new: list) -> None:
             m._parents.pop(id(parent), None)
     for m in new:
         m._parents[id(parent)] = weakref.ref(parent)
+    in_frame.joined(parent, new)
 
 
 def follow(handle) -> None:
@@ -449,6 +505,14 @@ def follow(handle) -> None:
 
 def _label(n: Node) -> str:
     return n.type_name if n.key is None else f"{n.type_name} {n.key!r}"
+
+
+def _holder(n: Node, p: Node) -> tuple[str, Node]:
+    """What holds `n`, a child of `p`, in words, and the node to name for it: the layout, where `p` is
+    the group a layout made over one of its items."""
+    if is_item_group(getattr(p, _OWNER, None)) and p.parent is not None:
+        return f"{_label(n)} is in {_label(p)}, an item of {_label(p.parent)}", p.parent
+    return f"{_label(n)} is a member of {_label(p)}", p
 
 
 def _is_root(n: Node | None) -> bool:
@@ -645,6 +709,7 @@ def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset()
         p = n.parent
         if p is None or id(p) in owners or p is root:
             return
+        held_by, whole = _holder(n, p)
         if _is_root(p):
             if claimant is not None and root is None and _top(claimant) is p:
                 return  # an owner on that scene takes it
@@ -652,8 +717,8 @@ def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset()
                 raise ValueError(f"{what}: {_label(n)} is on another scene")
             raise ValueError(f"{what}: {_label(n)} is on a scene already (scene.add): give it to the "
                              f"{claimant.type_name} before adding the {claimant.type_name} to the scene")
-        raise ValueError(f"{what}: {_label(n)} is a member of {_label(p)}, which is not added with it: add the "
-                         f"{p.type_name} instead, or remove the member from it first{_alone(what)}")
+        raise ValueError(f"{what}: {held_by}, which is not added with it: add the "
+                         f"{whole.type_name} instead, or remove the member from it first{_alone(what)}")
 
     for nid in parent:
         check_current(nodes[nid], owner_of(nid))
@@ -668,9 +733,9 @@ def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset()
                 while id(o) in parent:
                     o = owner_of(id(o))
                 if id(o) not in top_level:
-                    p = owner_of(id(n))
-                    raise ValueError(f"{what}: {_label(n)} is a member of {_label(p)}, which is not added with it: "
-                                     f"add the {p.type_name} instead, or remove the member from it first{_alone(what)}")
+                    held_by, whole = _holder(n, owner_of(id(n)))
+                    raise ValueError(f"{what}: {held_by}, which is not added with it: "
+                                     f"add the {whole.type_name} instead, or remove the member from it first{_alone(what)}")
                 continue
             check_current(n, None)
             on_root.append(n)

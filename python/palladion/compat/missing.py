@@ -15,15 +15,16 @@ _IMAGE = ("no picture file can be drawn in a scene. Draw it from shapes; for an 
           "small `Rectangle`s, each filled with `interpolate_color(low, high, value)`")
 _SVG = ("an SVG file cannot be read. Build the outline from its points, with `Polygon(...)`, `Polygram(...)` or a "
         "`VMobject` and `set_points_smoothly`")
-_VIEW = ("a 3D scene is seen by a camera that you add: `view = Camera3D(look_at=ORIGIN, distance=10, azimuth=theta, "
-         "elevation=90*DEGREES - phi)`, `scene.add(view)`. ")
+_VIEW = "a scene's camera has its 3D view as values: `scene.camera.set(azimuth=theta, elevation=90*DEGREES - phi, distance=20)`. "
 _THREE_D_SCENE = (_VIEW + "Use a plain `Scene` for it. 2D objects stay fixed in the frame without being told")
-_MOVED = _VIEW + "`scene.play(view.animate.set(azimuth=..., elevation=..., distance=...))` moves it, and `.animate.orbit(angle)` turns it"
+_MOVED = _VIEW + "`scene.play(scene.camera.animate.set(azimuth=..., elevation=..., distance=...))` moves it, and `.animate.orbit(angle)` turns it"
 _THREE_D = "of 3D, this library has `ParametricSurface(...)`, a `Mesh` of your own points, and solids"
 _TYPING = "use `Write(text)`, or `LaggedStart(*(FadeIn(c) for c in text.chars), lag_ratio=1)` letter by letter"
 _DOTS = "use a `VGroup` of `Dot`s"
 _REGION = ("shapes are not combined. For a hole, use `Cutout(shape, hole)`; for the area two curves bound, "
            "`axes.get_area(curve, bounded_graph=other)`; otherwise write the outline as a `Polygon` or a `VMobject`")
+_HELD = ("to hold an object where it stands on screen while the camera moves, write `mob.fix_in_frame()` where it is "
+         "made, and add or play it as any other")
 _INSET = ("there is no second view of a scene inside its frame. Zoom the whole view with "
           "`scene.camera.frame.animate.scale(.4).move_to(point)`, or draw the detail a second time, larger, beside the "
           "first; for a plot, a `LiveRange` zooms the axes and leaves the rest")
@@ -35,7 +36,7 @@ _TOP = {
     "VMobjectFromSVGPath": _SVG,
     "ZoomedScene": _INSET,
     "ThreeDScene": _THREE_D_SCENE, "SpecialThreeDScene": _THREE_D_SCENE,
-    "ThreeDAxes": "use an `Arrow3D` for each axis, and `view.label(MathTex(\"x\"), at=arrow.tip)` of a `Camera3D` for its name",
+    "ThreeDAxes": "use an `Arrow3D` for each axis, and `scene.camera.label(MathTex(\"x\"), at=arrow.tip)` for its name",
     "Surface": "use `ParametricSurface(func, u_range=..., v_range=...)`",
     "Polyhedron": "use `Mesh(vertices, faces)`, its faces cut into triangles",
     "Union": _REGION, "Difference": _REGION, "Intersection": _REGION, "Exclusion": _REGION,
@@ -58,10 +59,10 @@ _SCENE = {
     "set_camera_orientation": _MOVED,
     "move_camera": _MOVED,
     **dict.fromkeys(("begin_ambient_camera_rotation", "stop_ambient_camera_rotation", "begin_3dillusion_camera_rotation"),
-                    _VIEW + "An azimuth that follows the time goes slowly round: `view.azimuth = theta + rate * time()`"),
-    "add_fixed_in_frame_mobjects": "2D objects are fixed in the frame as they are: `scene.add(title)`",
-    "add_fixed_orientation_mobjects": "`view.label(words, at=point, side=UP)` of a `Camera3D` keeps words upright beside a "
-                                      "point or an object of the 3D scene",
+                    _VIEW + "An azimuth that follows the time goes slowly round: `scene.camera.azimuth = theta + rate * time()`"),
+    "add_fixed_in_frame_mobjects": _HELD,
+    "add_fixed_orientation_mobjects": "`scene.camera.label(words, at=point, side=UP)` keeps words upright beside a point or an "
+                                      "object of the 3D scene",
 }
 
 

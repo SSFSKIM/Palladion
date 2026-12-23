@@ -40,6 +40,7 @@ from palladion.expr import Expr
 from palladion.geometry.arc import Circle
 from palladion.geometry.line import Arrow, Line
 from palladion.mobject import Mobject, VGroup, plain_reads
+from palladion.mobject.in_frame import keeping, keeps_with_it
 from palladion.mobject.owner import Owner
 from palladion.mobject.values import Vector, as_point, fold
 from palladion.mobject.values import point as make_point
@@ -106,6 +107,7 @@ def _shift_onto_screen(mob, **kwargs):
     return mob
 
 
+@keeps_with_it
 class CoordinateSystem(GraphMethods):
     """What every coordinate system has: conversions, its axes, labels and coordinates."""
 
@@ -249,6 +251,7 @@ class CoordinateSystem(GraphMethods):
         return 0
 
 
+@keeps_with_it
 class Axes(Owner, CoordinateSystem):
     """Two number lines and the map between axis coordinates and the scene (Manim's `Axes`).
 
@@ -432,7 +435,7 @@ class Axes(Owner, CoordinateSystem):
                     for own in configs[1:]]
         fit = _fit.of_axes(f"{type(self).__name__}(within=...)" if within is not None else type(self).__name__,
                            ranges, lengths, (self.x_axis_config, self.y_axis_config), excluded, within, names, numbers_, self._UNITS,
-                           equal, views, cross, (None, None) if share is None else share.places)
+                           equal, views, cross, *(() if share is None else (share.places, share.least)))
         self._cross = tuple(p.cross for p in fit.plans)
         if share is not None:
             share.plans = fit.plans
@@ -619,8 +622,8 @@ class Axes(Owner, CoordinateSystem):
                         vertex_dot_radius: float | None = None, vertex_dot_style: dict | None = None, **kwargs):
         """The points of two lists joined by straight lines: a `VDict` with `"line_graph"` and, unless
         `add_vertex_dots=False`, `"vertex_dots"`."""
-        return plot_line_graph(self, x_values, y_values, z_values, line_color, add_vertex_dots, vertex_dot_radius,
-                               vertex_dot_style, **kwargs)
+        return self._drew(plot_line_graph(self, x_values, y_values, z_values, line_color, add_vertex_dots,
+                                          vertex_dot_radius, vertex_dot_style, **kwargs))
 
     def plot_bars(self, values, at=None, *, width: float = .85, color=BLUE, fill_opacity: float = 1.,
                   stroke_width: float = 0., stroke_color=None, baseline: float | None = None,
@@ -644,10 +647,11 @@ class Axes(Owner, CoordinateSystem):
         bar. Bars given by name stand over their names there, in whatever order the dict has them,
         and a name the axes were not made with is refused. Bars finer than their gaps can show are
         drawn as one outline."""
-        return Bars(self, values, at, width=width, color=color, fill_opacity=fill_opacity, stroke_width=stroke_width,
-                    stroke_color=stroke_color, baseline=baseline, key=key)
+        return self._drew(Bars(self, values, at, width=width, color=color, fill_opacity=fill_opacity,
+                               stroke_width=stroke_width, stroke_color=stroke_color, baseline=baseline, key=key))
 
 
+@keeps_with_it
 class PolarPlane(Axes):
     """Axes for the radius, with circles and rays behind them (Manim's `PolarPlane`)."""
 
@@ -738,6 +742,7 @@ class PolarPlane(Axes):
     def get_axes(self) -> VGroup:
         return self.axes
 
+    @keeping
     def get_vector(self, coords, **kwargs) -> Arrow:
         kwargs["buff"] = 0
         return Arrow(self.coords_to_point(0, 0), self.coords_to_point(*coords), **kwargs)
