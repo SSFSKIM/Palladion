@@ -26,6 +26,7 @@ from pathlib import Path
 from palladion.core.lighting import look as named_look
 from palladion.core.timing import to_flicks
 from palladion.expr import call_site
+from palladion.sound import sound_path
 from palladion.timeline.animation import _Anchor
 
 __all__ = ["Film", "Music", "Shot"]
@@ -110,9 +111,7 @@ class Music:
 
     def __init__(self, file, /, *, start=None, end=None, offset=0, gain_db=0., fade_in=0, fade_out=0):
         self.site = call_site()
-        if not isinstance(file, (str, os.PathLike)):
-            raise TypeError(f"music is a sound file's path, not {file!r}")
-        self.path = os.path.normpath(os.path.expanduser(os.fspath(file)))
+        self.path = sound_path(file, "music")
         self.name = Path(self.path).stem
         for what, at in (("start", start), ("end", end), ("offset", offset), ("fade_in", fade_in), ("fade_out", fade_out)):
             if at is None and what in ("start", "end") or isinstance(at, ShotPoint) and what in ("start", "end"):
