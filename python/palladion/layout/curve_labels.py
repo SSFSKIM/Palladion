@@ -24,6 +24,7 @@ from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import plain_reads
 from palladion.mobject.frame import authored
 from palladion.mobject.handle import Mobject, family_nodes, is_view
+from palladion.mobject.in_frame import goes_with
 from palladion.mobject.typeset import Typeset
 from palladion.mobject.values import as_point, fold, is_expr, split_constant
 from palladion.tex.matrix import KeyedGroup
@@ -35,6 +36,7 @@ from .beside import Curve, Mark, NoPlace, Point, Wish, choose, to_curve, to_mark
 from .columns import _named, _numbers, _one_shift, _returns, _same, _stands
 from .fitting import SMALLEST, AreaFitWarning, _box, _check_numbers, _kept_room
 from .ink import Later, Reads, Unread, line_of, mark_of, pieces, reach_of
+from .moving_points import together
 
 _AT = "start", "end", "crest"
 _SIDES = {tuple(v): name for v, name in ((UP, "P.UP"), (DOWN, "P.DOWN"), (LEFT, "P.LEFT"), (RIGHT, "P.RIGHT"))}
@@ -77,7 +79,8 @@ class CurveLabels(KeyedGroup):
 
     **A point that moves**, `P.Dot(ax.i2gp(x.value, curve))`, takes its label with it. The label is clear
     of everything wherever the point comes to rest while it shows, and goes round the point where it must
-    change sides between two rests. Make such labels before the first play.
+    change sides between two rests. It leaves a `LiveRange` plot with its dot. Make such labels before the
+    first play, and fade one out before there is no room for it: from then on nothing keeps clear of it.
 
     `at` says where along the curve: "start", "end", "crest", or a share of its length from 0 to 1.
     `side` says on which side: `P.UP`, `P.DOWN`, `P.LEFT`, `P.RIGHT`. Each is one for all the labels
@@ -102,8 +105,9 @@ class CurveLabels(KeyedGroup):
         super().__init__(key=key)
         self._plan = _Plan(_pairs(labels), within, at, side, clear_of, buff)
         self.add(*self._plan.labels)
-        for label in self._plan.labels:
-            label._curve_plan = self._plan
+        goes_with(self, *(m for m in (within, *self._plan.curves) if isinstance(m, Mobject)))
+        for k, label in enumerate(self._plan.labels):
+            label._curve_plan = self._plan, k
             for m in label.get_family():  # it may be shown without the others, and in parts
                 if m.node is not None and getattr(m, "_settle_form", None) is None:
                     m._settle_form = self._plan.settle
@@ -232,6 +236,8 @@ class _Plan:
                 t.found_at_build = True
             for k, (label, t) in enumerate(zip(self.labels, self.stores)):
                 self._put(label, self.follow[k].place() if k in self.follow else (t.read("value", 0), t.read("value", 1)), 1.)
+                if k in self.follow:  # and is seen where it is, at the edge of a live plot
+                    label._at_plot_point(self._mark(k))
         except Unread as e:
             raise ValueError(f"CurveLabels: {e}") from None
         else:
@@ -301,14 +307,13 @@ class _Plan:
         """The curves, what else is drawn and the room there is; `standing` gives what stands for
         each where the plays have left it. Without `drawn`, less what nobody named."""
         room, marks = self._room(reads, standing, drawn)
-        once = getattr(reads, "once", None) or (lambda key, make: make())
         curves = []
         for k, curve in enumerate(self.curves if standing is None else map(standing, self.curves)):
             if _is_point(curve):
                 curves.append(self._point(k, curve, reads, standing))
                 continue
             try:
-                runs, whole = once(("curve", k), lambda curve=curve: line_of(curve, reads, room))
+                runs, whole = reads.once(("curve", k), lambda curve=curve: line_of(curve, reads, room))
             except Unread as e:
                 raise Unread(f"{self._called(k)} cannot be read before the scene plays: {e}. {_STILL}") from None
             if (by := self._carried(curve, self._called(k), reads, standing)).any():
@@ -327,21 +332,26 @@ class _Plan:
     def _point(self, k, spot, reads: Reads, standing) -> Point:
         """A marked point where it stands: the middle of its dot, and how far that reaches."""
         name = self._called(k)
-        at = self._center(spot)
-        if isinstance(spot, _Spot):
-            reach, by = [0.], np.zeros(2)
-        else:
+
+        def measured(reads):
             with plain_reads.Off():
-                reach = [spot.get_width() / 2]
-            by = self._carried(spot, name, reads, standing)
+                reach = 0. if isinstance(spot, _Spot) else spot.get_width() / 2
+            return [reads.over(list(self._center(spot))), reads.over([reach])], None
+
+        by = np.zeros(2) if isinstance(spot, _Spot) else self._carried(spot, name, reads, standing)
         try:
-            at, reach = reads.over(list(at)).reshape(-1, 2), float(reads.over(reach).max())
+            (at, reach), _ = reads.rows(("point", k), measured)
         except Unread as e:
             raise Unread(f"{name} cannot be read before the scene plays: {e}") from None
+        at, reach = at.reshape(-1, 2), float(reach.max())
         if np.ptp(at, axis=0).max() > 1e-6 and k not in self.follow:
             raise Unread(f"{name} moves, and {_named(self.labels[k])} would stay where it is. Name it with "
                          "P.LabelColumn([(point, label)])")
         return Point(name, [at[:1] + by], reach + (0. if isinstance(spot, _Spot) else reach_of(spot, reads)))
+
+    def _mark(self, k: int):
+        """A marked point as the author gave it: a dot, or a place."""
+        return self.curves[k].given if isinstance(self.curves[k], _Spot) else self.curves[k]
 
     @staticmethod
     def _center(spot) -> tuple:
@@ -367,7 +377,6 @@ class _Plan:
 
     def _room(self, reads, standing, drawn: bool = True) -> tuple:
         stand = standing or (lambda m: m)
-        once = getattr(reads, "once", None) or (lambda key, make: make())
         named = []
         if isinstance(self.within, Area):
             room = tuple(float(v) for v in (self.within.x0, self.within.y0, self.within.x1, self.within.y1))
@@ -382,8 +391,7 @@ class _Plan:
             if fitted is not None and abs(turn[0, 1]) + abs(turn[1, 0]) > 1e-6:
                 raise Unread("the axes are turned or sheared, so the room they have is no rectangle of the page: give the "
                              "labels an area, within=P.Area(x0, y0, x1, y1), or make them first and turn it all as one")
-            boxes = [once(("axes", n), lambda parts=parts: mark_of("", parts, reads, (-1e3, -1e3, 1e3, 1e3)))
-                     for n, (_, parts, _) in enumerate(named)]
+            boxes = [reads.mark(("axes", n), "", parts, (-1e3, -1e3, 1e3, 1e3)) for n, (_, parts, _) in enumerate(named)]
             by = self._carried(ax, "the plot", reads, standing)
             at = np.concatenate([b.boxes.reshape(-1, 2) for b in boxes] + [b.points for b in boxes]) + by
             room = (*at.min(axis=0), *at.max(axis=0))
@@ -398,7 +406,7 @@ class _Plan:
         for n, (name, parts, whole) in enumerate(named):
             by = self._carried(whole, name, reads, standing)
             try:
-                mark = once(("mark", n), lambda: mark_of(name, parts, reads, _shifted(room, -by)))
+                mark = reads.mark(("mark", n), name, parts, _shifted(room, -by))
                 marks.append(Mark(name, mark.points + by, mark.reach, [f + by for f in mark.fills],
                                   mark.boxes + np.tile(by, 2)))
             except Unread as e:
@@ -407,16 +415,17 @@ class _Plan:
         return room, marks
 
     # -- the places --------------------------------------------------------------------------
-    def _choose(self, curves, marks, room, who, which=None) -> tuple:
+    def _choose(self, curves, marks, room, who, which=None, more=None) -> tuple:
         """The labels' middles and the scale they are drawn at, 1 where there is room: of all of them,
-        or of those `which` lists."""
+        or of those `which` lists. `more` is what each alone keeps off."""
         which = range(len(self.labels)) if which is None else which
         sizes, wishes = [self.sizes[k] for k in which], [self.wishes[k] for k in which]
         smallest = 1. if self.follow or any(self.live[k] for k in which) else SMALLEST
         tries = [(1., 2), *([(.92, 2), (smallest, 2)] if smallest < 1 else []), (smallest, 3)]
         for scale, closest in tries:
             try:
-                places = choose(curves, [(w * scale, h * scale) for w, h in sizes], room, marks, self.buff, wishes, closest)
+                places = choose(curves, [(w * scale, h * scale) for w, h in sizes], room, marks, self.buff, wishes, closest,
+                                more)
             except NoPlace as e:
                 last, last.which = e, which[e.which]
                 continue
@@ -427,7 +436,7 @@ class _Plan:
             return places, scale
         for scale in (.75, .65, .55):  # what to write instead
             try:
-                choose(curves, [(w * scale, h * scale) for w, h in sizes], room, marks, self.buff, wishes, 3)
+                choose(curves, [(w * scale, h * scale) for w, h in sizes], room, marks, self.buff, wishes, 3, more)
             except NoPlace:
                 continue
             raise ValueError(f"{who}: {self._refused(last)}. All of them fit at {scale:g} of their size")
@@ -522,10 +531,19 @@ class _Plan:
                      for p in m.get_family()}
             self.drawn += [m for m in self.within._drawn() if id(m) not in known and id(m) in held]
         try:
-            places, scale = moving_points.place(self, compiler, reads, keys, who, _nodes)
+            places, scale = moving_points.place(self, compiler, reads, keys, who, self._shown(compiler), _on_screen)
         except NoPlace as e:
             raise ValueError(f"{who}: {self._refused(e)}") from None
         self._keep(compiler, places, scale, reads)
+
+    def _shown(self, compiler) -> list:
+        """`_on_screen` of each label, with its copies, which stand where it does."""
+        spans = [[] for _ in self.labels]
+        for h in compiler._declaring_handles():
+            plan, k = vars(h).get("_curve_plan", (None, 0))
+            if plan is self:
+                spans[k] += _on_screen(compiler, h)
+        return [_joined(s) for s in spans]
 
     def _keep(self, compiler, places, scale, reads) -> None:
         """Puts the places found in the stores."""
@@ -579,7 +597,7 @@ class _Plan:
                                  "one, P.VGroup(ax, *curves, names)")
 
     def _check_new(self, compiler, held, room, who, places) -> None:
-        """Refuses the label of a point that a plot made after the labels runs through."""
+        """Refuses the label of a point that a plot made after the labels runs through while both show."""
         if isinstance(self.within, Area) or not any(map(_is_point, self.curves)):
             return
         known, reads = {id(m) for m in self.drawn}, Reads(compiler)
@@ -591,11 +609,12 @@ class _Plan:
                 mark = mark_of("", pieces(m), reads, room)
             except Unread:
                 continue
-            for label, (at, size) in zip(self.labels, places):
+            for label, (at, size), shown in zip(self.labels, places, self._shown(compiler)):
                 at, half = np.asarray(at, dtype=float)[None], np.asarray(size, dtype=float) / 2
-                if to_mark(at, half, mark)[0] < .02 and any(id(p) in held for p in label.get_family()):
+                if to_mark(at, half, mark)[0] < .02 and together(shown, _on_screen(compiler, m)):
                     raise ValueError(f"{who}: {_drawn_name(m)} was drawn after the labels were made, and runs through "
-                                     f"{_named(label)}: make the labels last")
+                                     f"{_named(label)}: make the labels last, or fade that one out before "
+                                     "the other comes")
 
     def _refuse_moves(self, compiler, shown, who) -> str | None:
         """Every animation that moves a curve, or a thing to keep clear of, moves the labels with
@@ -797,6 +816,77 @@ def _gone(compiler, label, item) -> bool:
     parts = [p for whole in pieces(label) or [label] for p in (
         whole.submobjects if getattr(whole, "KEEPS_ROOM", False) else [whole])]
     return all(_part_gone(compiler, part, item) for part in parts)
+
+
+def _on_screen(compiler, mob) -> list[tuple[float, float]]:
+    """The spans of frames in which any part of `mob` may be drawn, by what the animations bring on and take
+    off (what `timeline.presence` draws by). Where that is not certain they are longer than it shows, and they
+    are all of time where nothing is known."""
+    if "_screen_changes" not in vars(compiler):
+        compiler._screen_changes = list(_changes(compiler))
+    present = vars(compiler).get("present")
+    present, spans = compiler._present_now() if present is None else present, []
+    for node in _nodes([mob]).values():
+        chain, up = {id(node)}, node
+        while (up := up.parent) is not None:
+            chain.add(id(up))
+        own = [c[:4] for c in compiler._screen_changes if chain & c[4] or id(node) in c[5]]
+        if any(math.isnan(f) for _, _, start, end in own for f in (start, end)):
+            return [(-math.inf, math.inf)]
+        since = -math.inf if id(node) in present else None
+        for frame, on in sorted((start if at == "start" else end, at != "off") for item, at, start, end in own
+                                if at != "off" or not any(b != "off" and other is not item and start <= first < end
+                                                          for other, b, first, _ in own)):  # brought back meanwhile
+            if on and since is None:
+                since = frame
+            elif not on and since is not None:
+                spans, since = [*spans, (since, frame)], None
+        if since is not None:
+            spans.append((since, math.inf))
+    return _joined(spans) or [(-math.inf, math.inf)]
+
+
+def _joined(spans) -> list[tuple[float, float]]:
+    out = []
+    for a, b in sorted(spans):
+        if out and a <= out[-1][1]:
+            out[-1] = out[-1][0], max(b, out[-1][1])
+        else:
+            out.append((a, b))
+    return out
+
+
+def _changes(compiler):
+    """Each animation that brings nodes on at its "start" or "end" or takes them "off", with its frames, the
+    nodes, and what those are parts of, which it brings on in part. What becomes another thing is on as long
+    as it does."""
+    from palladion.timeline.animation import Animation
+
+    for item in compiler.items:
+        if not isinstance(item, Animation):
+            continue
+        swaps, late = compiler.replacements.of(item), [h for h, _ in item.introduces_at_end()]
+        joins = item._presence()[0] if getattr(item, "_layout_calls", None) else ()  # a pose of a container
+        for at, handles in (("start", [*item.introduces(), *(h for h, _ in swaps), *late, *joins]), ("end", late),
+                            ("off", [*item.removes(), *(h for _, h in swaps)])):
+            if nodes := {id(n): n for h in handles for n in compiler._nodes_at(item, h)}:
+                wholes = set()
+                for n in nodes.values() if at != "off" else ():
+                    while (n := n.parent) is not None:
+                        wholes.add(id(n))
+                yield item, at, *_frames(compiler, item), nodes.keys(), wholes
+
+
+def _frames(compiler, item) -> tuple[float, float]:
+    """The frames an animation starts at and has cleaned up by: a member of a group with the group."""
+    from palladion.timeline.composition import AnimationGroup
+
+    start, end = (moving_points.frame_of(compiler, item, at) for at in ("start", "end"))
+    while (place := compiler.places.get(id(item))) is not None and (item := place.parent) is not None:
+        first, last = (moving_points.frame_of(compiler, item, at) for at in ("start", "end"))
+        start = first if math.isnan(start) else start
+        end = last if math.isnan(end) else max(end, last) if isinstance(item, AnimationGroup) else end
+    return start, end
 
 
 def _part_gone(compiler, label, item) -> bool:

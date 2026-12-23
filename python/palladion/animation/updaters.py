@@ -362,6 +362,7 @@ import numpy as np
 
 from palladion.expr import Expr, call_site
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject.making_order import SEQ
 from palladion.mobject.stepping import TRACING as _STEPPING
 
 from ._base import ManimAnimation
@@ -480,7 +481,8 @@ def _node_name(node) -> str:
 _LOG = "_updaters"
 
 
-_CALLS = itertools.count()  # the order of the script's calls on handles, across handles
+_CALLS = SEQ  # the order of the script's calls on handles, across handles and among its items
+_LINES = "_updater_lines"  # on a handle: `(fn, n)` for each line that attached an updater to it
 
 
 @dataclass(frozen=True, eq=False)
@@ -676,6 +678,11 @@ class _ScoreEdit(DiagnosticError):
     """A forbidden write, never a request to retry the updater as a Python bake."""
 
 
+class _FilledLater(_ScoreEdit, UpdaterRefused):
+    """`set_opacity` in an updater, of a shape that a later line fills (`fills_for`): a bake would step the
+    same updater from the same line."""
+
+
 def _refuse_edit(error: _ScoreEdit | Inadmissible) -> None:
     for trace in _STEPPING.traces:  # a nested trace can have its own catch
         if trace.score_edit is None:
@@ -725,6 +732,7 @@ def add_updater(handle, update_function, index=None, call_updater=False):
     _refuse_in_step(handle, "add_updater")
     index = _checked(update_function, index, "add_updater")
     n, site = next(_CALLS), call_site()
+    handle.__dict__.setdefault(_LINES, []).append((update_function, n))
     _record(handle, _Event("add", update_function, index, site, n=n, call=bool(call_updater)))
     if call_updater:
         left = _call_now(handle, update_function)
@@ -733,6 +741,23 @@ def add_updater(handle, update_function, index=None, call_updater=False):
         else:
             _made(handle, update_function, n)
     return handle
+
+
+def fills_for(real, carrier, fn) -> bool:
+    """Whether `real` has a fill for the updater `fn` of `carrier`: as the script had it where the updater was
+    attached (`animate.fills`). Refused where a later line fills it: the one step it is made into sets the
+    same properties at every frame."""
+    from palladion.mobject.animate import fills
+
+    line = min((n for f, n in getattr(carrier, "__dict__", {}).get(_LINES, ()) if f == fn), default=0)
+    filled = fills(real, line)
+    if not filled and any(given and n > line for n, given in real.__dict__.get("_fill_said", {}).items()):
+        _refuse_edit(_FilledLater(
+            "MANIM_FORM_UNSUPPORTED",
+            f"{_updater_name(fn)} calls set_opacity on {real!r}, which had no fill where the updater was attached, and a "
+            "later line of the script fills it: attach it after that line, with `AddUpdater(mob, fn)`, or call "
+            "`m.set_stroke(opacity=...)` and `m.set_fill(opacity=...)` in it.", *call_site()))
+    return filled
 
 
 def remove_updater(handle, update_function):
@@ -930,6 +955,7 @@ class _AddUpdater(_UpdaterItem):
         index = _checked(update_function, index, ITEMS["add"])
         super().__init__(mobject, update_function, index=index)
         self.call_updater = bool(call_updater)
+        mobject.__dict__.setdefault(_LINES, []).append((update_function, next(_CALLS)))
 
 
 class _RemoveUpdater(_UpdaterItem):
@@ -1127,6 +1153,9 @@ def _family_views():
             self.log: list = []  # (view, method, (file, line), the updater) the author's code reached
             self.current = None  # the updater running
             self.capture = None  # the trace's `_Capture`, where an attribute the author sets is state
+
+        def fills(self, real) -> bool:
+            return fills_for(real, getattr(self.capture, "arg", None), self.current)
 
         def _held_handle(self, h) -> None:
             """The real handle behind `h` (itself, or the handle a view of any family is

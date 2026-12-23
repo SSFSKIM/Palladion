@@ -10,7 +10,7 @@ its own parameters exactly once:
   built. Given an expression that varies, it raises AD3's guard at the author's line;
   given a constant expression, it is passed on as the number it is.
 - `targets`: mobjects the shape is sized or placed from; a live read (`target.live`)
-  makes the shape follow them (AD4 item 5).
+  makes the shape follow them (AD4 item 5). The shape is held in the frame with them.
 - `passed`: handed on to a superclass's constructor (or to the pieces the shape is
   built from), whose own classification applies; one that varies makes the shape an
   expression path too, as its pieces are.
@@ -31,6 +31,7 @@ import numpy as np
 from palladion.expr import Expr, call_site
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import Mobject, VMobject
+from palladion.mobject.in_frame import goes_with
 from palladion.mobject.style import STYLE_KEYWORDS
 from palladion.mobject.values import fold
 
@@ -217,6 +218,10 @@ def classified(*, expression=(), structural: dict[str, str] | None = None, targe
                 init(*ba.args, **ba.kwargs)
             else:
                 init(self, *args, **kwargs)
+            for name in params.targets:  # held in the frame with what it is made about
+                given = ba.arguments.get(name)
+                goes_with(self, *(m for m in (given if isinstance(given, (list, tuple)) else (given,))
+                                  if isinstance(m, Mobject)))
 
         return __init__
 

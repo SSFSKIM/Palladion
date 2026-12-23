@@ -42,6 +42,23 @@ class FollowsRefused(DiagnosticError, NotImplementedError):
     """A `Transform` of, or onto, something that follows (MANIM_FORM_UNSUPPORTED)."""
 
 
+def _wears_its_fill(item) -> None:
+    """The lines after `item` that name its source mean the target's look, its fill or none among it
+    (`animate.fills`), unless the rate brings the source back."""
+    from palladion.mobject.animate import fills
+    from palladion.mobject.making_order import SEQ
+
+    source, filled = item.mobject, fills(item.target_mobject)
+    if fills(source) == filled:
+        return
+    try:
+        back = float(item.alpha(1.0)) == 0
+    except Exception:  # noqa: BLE001 - a rate that gives no number here: not known to come back
+        back = False
+    if not back:
+        source.__dict__["_fill_said"] = {**source.__dict__.get("_fill_said", {}), next(SEQ): filled}
+
+
 class ReplacementTransform(Morphing):
     """Morphs `mobject` into `target_mobject` and leaves the target in its place.
 
@@ -69,6 +86,7 @@ class ReplacementTransform(Morphing):
                          rate_func=rate_func, lag_ratio=lag_ratio, reverse_rate_function=reverse_rate_function,
                          name=name, remover=remover, suspend_mobject_updating=suspend_mobject_updating,
                          introducer=introducer, key=key)
+        _wears_its_fill(self)
 
     _own_changes = None  # set where the source draws the change itself
 
@@ -127,6 +145,7 @@ class Transform(Morphing):
                          rate_func=rate_func, lag_ratio=lag_ratio, reverse_rate_function=reverse_rate_function,
                          name=name, remover=remover, suspend_mobject_updating=suspend_mobject_updating,
                          introducer=introducer, key=key)
+        _wears_its_fill(self)
 
     def drawn_elsewhere(self):
         return [(self.mobject, self.target_mobject, "play_and_after")]

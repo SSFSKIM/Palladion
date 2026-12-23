@@ -416,16 +416,20 @@ streams as a time estimate.
 
 [Eleven of the library's shots as one narrated scene](film.md): what a
 frame costs once its shot stands inside eleven minutes of others.
-[Forty-three shots in three ways](renderer-transfer.md): whether the new
-renderer's lead holds on shots nobody tuned it on.
+[Forty-three shots with the new renderer and the one before](renderer-transfer.md),
+at 1080p and 4K: whether its lead holds on shots nobody tuned it on.
 [Its pictures against the exact area](renderer-quality.md), before and
 after encoding.
+[Shots nobody here has seen](unseen.md): how the ones that decide the speed
+aims are drawn, written and read.
 
 ## Edits during a master
 
 [How much of a finished video an edit encodes again](chunk-edits.md):
 the shipped chunk cuts over 32 videos, each with an edit and with a
 longer hold.
+[How long an edit's picture takes while the same daemon makes a
+video](edit-during-master.md): one and two authors beside three films.
 
 Distinguish sheet completion from inspection of a revision. In the
 [12-cell audit](sheet-audit.md) three edits never appear at the

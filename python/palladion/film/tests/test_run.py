@@ -308,9 +308,9 @@ print(json.dumps(dict(ok=True, encode=dict(ok=True, seconds=1), master=dict(shot
     status, err = said("--encode", "--no-cache")
     assert status == 1 and "palladion: both.mp4 is an earlier run's" in err and (out / "both.film.json").exists()
     assert json.loads((out / "report.json").read_text())["status"] == 1
-    status, err = said("--encode", "--sink", "readback")
+    status, err = said("--encode", "--sink", "readback", "--bits", "8")
     a = json.loads(calls.read_text())
-    assert status == 0 and a[a.index("--sink") + 1] == "readback" and a[4] == str(out / "both.mkv") and "earlier" not in err
+    assert status == 0 and a[a.index("--sink") + 1] == "readback" and a[a.index("--bits") + 1] == "8" and a[4] == str(out / "both.mkv") and "earlier" not in err
     monkeypatch.setattr(runner.Runner, "sheet_of_parts", lambda *a, **kw: False)
     status, err = said("--encode", "--sheet")
     assert status == 1 and "earlier" not in err  # the sheet failed, and the video is this run's

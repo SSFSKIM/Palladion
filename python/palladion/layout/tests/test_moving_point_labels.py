@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import math
+from collections import Counter
+
 import numpy as np
 import pytest
 
 import palladion as P
 from palladion.animation.tests.conftest import pld_ir  # noqa: F401
 from palladion.animation.tests.test_transform_owned_build import _run
+from palladion.layout import ink, moving_points
 from palladion.layout.tests.test_beside import far
 from palladion.layout.tests.test_curve_labels import boxes, corners, points, scene_of
 from palladion.layout.tests.test_number_items import measured  # noqa: F401
@@ -127,6 +131,240 @@ def test_only_where_it_rests_while_its_label_shows_counts(tmp_path, pld_ir):  # 
     film(False).to_wire()
     with pytest.raises(ValueError, match="no clear place for the label 'a name' beside the point .* where the value it follows is -3: in its"):
         film(True).to_wire()
+
+
+def two(f="hill", a=-1., b=1.5, shown=lambda names: [names, *corners(names[0]), *corners(names[1])]):
+    """A curve with a dot at each of two values, their names, and the scene of it all."""
+    ax, values = plane(), (P.ValueTracker(a), P.ValueTracker(b))
+    curve = ax.plot(CURVES[f])
+    dots = [P.Dot(ax.i2gp(v.value, curve), key=k) for v, k in zip(values, ("one", "two"))]
+    names = P.CurveLabels({dots[0]: word("A"), dots[1]: word("B")}, within=ax)
+    s = scene_of(*values, ax, curve, *dots, *shown(names))
+    return ax, curve, values, dots, names, s
+
+
+def test_a_label_that_has_left_need_not_be_clear_later(tmp_path, pld_ir):  # noqa: F811
+    """A secant closes into a tangent: the name of the point that goes has left by then."""
+    def film(left):
+        ax, curve, (a, b), dots, names, s = two()
+        s.add(ax.get_secant_line(a.value, b.value, curve, length=4, key="line"))
+        if left:
+            s.play(P.FadeOut(names[dots[1]]))
+        s.play(b.animate.set_value(-1.))
+        return ax, s
+
+    ax, s = film(True)
+    ev = _run(s, tmp_path, pld_ir)
+    last, own = len(ev.frames) - 1, points(ax, lambda v: number(CURVES["hill"], v), -3, 3)
+    for frame, dot, name in ((0, "one", "A"), (0, "two", "B"), (last, "one", "A")):
+        at, size, spot = follow(ev, dot, name, len(ev.frames))[frame]
+        ends = ev.points("line", frame)[[0, -1], :2]
+        assert .05 < far(at, size, spot[None]) < .55
+        assert min(far(at, size, own), far(at, size, ends[0] + np.linspace(0, 1, 200)[:, None] * (ends[1] - ends[0]))) > .03
+    with pytest.raises(ValueError, match="no clear place for the label 'B' beside the point 'two' where the value it follows is -1: in its way are .*the point 'one'"):
+        film(False)[1].to_wire()  # both names at one place
+
+
+@pytest.mark.parametrize("faded", [True, False])
+def test_a_label_goes_with_its_dot_out_of_a_live_plot(faded, tmp_path, pld_ir):  # noqa: F811
+    f, view = CURVES["cubic"], P.LiveRange((-3, 3), (.5, 1.5))
+    ax = P.Axes(x_range=view, y_range=(-4, 4), within=P.Area(-6., -3.4, 6., 3.4), numbers=True)
+    curve = ax.plot(f)
+    dots = {name: P.Dot(ax.i2gp(x, curve), key=f"dot {name}") for name, x in (("max", -1), ("min", 1))}
+    names = P.CurveLabels({dot: word(name) for name, dot in dots.items()}, within=ax)
+    s = scene_of(ax, curve, *dots.values(), names, *(c for dot in dots.values() for c in corners(names[dot])))
+    if faded:
+        s.play(P.FadeOut(names[dots["max"]]))
+    s.play(view.to(1))
+    s.play(view.to(0))
+    ev = _run(s, tmp_path, pld_ir)
+    n, out = len(ev.frames), 60 if faded else 30
+    for frame in range(n):
+        there = float.fromhex(ev.node("dot max", frame)["opacity"]) * ev.visible("dot max", frame)
+        shown = float.fromhex(ev.node("max", frame)["opacity"]) * ev.visible("max", frame)
+        assert shown <= there + 1e-9 if faded else abs(shown - there) < 1e-9, frame
+        assert there == (0. if frame == out else 1. if frame in (0, n - 1) else there)
+    for name in ("max", "min"):
+        track = follow(ev, f"dot {name}", name, n)
+        for frame in (0, *([out] if name == "min" else []), n - 1):
+            at, size, spot = track[frame]
+            low, high = (-3, 3) if frame != out else (.5, 1.5)
+            own = np.array([(np.interp(x, (low, high), (ev_x0, ev_x1)), ax.y_axis.n2p(number(f, x))[1])
+                            for x in np.linspace(low, high, 400)
+                            for ev_x0, ev_x1 in [(ax.x_axis.get_start()[0], ax.x_axis.get_end()[0])] if abs(number(f, x)) <= 4])
+            assert far(own[np.argmin(np.hypot(*(own - spot).T))], (0., 0.), spot[None]) < .05
+            assert .05 < far(at, size, spot[None]) < .8 and far(at, size, own) > .03, (name, frame)
+
+
+PLAYS = {
+    "at once": lambda s, a, b: s.play(a.animate(run_time=2).set_value(1.), b.animate.set_value(-1.)),
+    "a group": lambda s, a, b: s.play(P.AnimationGroup(a.animate(run_time=2).set_value(1.), b.animate.set_value(-1.))),
+    "a lag": lambda s, a, b: s.play(P.LaggedStart(a.animate.set_value(1.), b.animate.set_value(-1.), lag_ratio=.4)),
+    "a succession": lambda s, a, b: s.play(P.Succession(a.animate.set_value(1.), b.animate.set_value(-1.)), rate_func=P.linear),
+    "back": lambda s, a, b: [s.play(a.animate(rate_func=P.there_and_back_with_pause).set_value(1.)), s.play(a.animate.set_value(2.))],
+    "to the other": lambda s, a, b: [s.play(a.animate.set_value(1.)), s.play(b.animate.set_value(a.value - 2.5)),
+                                     s.play(a.animate.set_value(2.))],
+    "with the other": lambda s, a, b: [s.play(a.animate.set_value(1.), b.animate.set_value(a.value - 2.5)), s.wait(.2),
+                                       s.play(a.animate.set_value(0.))],
+}
+
+
+@pytest.mark.parametrize("play", PLAYS)
+def test_a_value_is_where_the_film_has_it(play, tmp_path, pld_ir, monkeypatch):  # noqa: F811
+    routes = []  # of the values that move
+    monkeypatch.setattr(moving_points, "_route", lambda *a, own=moving_points._route: routes.append(own(*a)) or routes[-1])
+    ax, curve, (a, b), dots, names, s = two()
+    s.wait(.1)
+    PLAYS[play](s, a, b)
+    ev = _run(s, tmp_path, pld_ir)
+    for dot in ("one", "two"):
+        drawn = [float(ax.p2c([*ev.points(dot, f)[:, :2].mean(axis=0), 0.])[0]) for f in range(len(ev.frames))]
+        off = [np.abs(np.array([r.at(f) for f in range(len(drawn))]) - drawn).max() for r in routes]
+        assert np.ptp(drawn) < 1e-6 or min(off) < 2e-3, (dot, off)
+
+
+def test_a_label_that_never_shows_asks_for_no_room():
+    """And one that only a copy of it shows does."""
+    def film(also):
+        ax, curve, (a, b), dots, names, s = two(shown=lambda names: [names[0], *([names[1].copy()] if also else [])])
+        s.play(b.animate.set_value(-1.))
+        return s
+
+    film(False).to_wire()
+    with pytest.raises(ValueError, match="no clear place for the label 'B'"):
+        film(True).to_wire()
+
+
+@pytest.mark.parametrize("how", ["with the zoom", "after it", "added"])
+def test_a_label_fades_in_and_out_as_its_dot_leaves(how, tmp_path, pld_ir):  # noqa: F811
+    """The plot fades it as it fades its dot, whatever fades of its own are played before and after."""
+    view = P.LiveRange((-3, 3), (.5, 1.5))
+    ax = P.Axes(x_range=view, y_range=(-4, 4), within=P.Area(-6., -3.4, 6., 3.4), numbers=True)
+    curve = ax.plot(CURVES["cubic"])
+    dot = P.Dot(ax.i2gp(-1, curve), key="dot")
+    names = P.CurveLabels({dot: word("max")}, within=ax)
+    s = scene_of(ax, curve, dot)
+    s.play(P.Add(names) if how == "added" else P.FadeIn(names))
+    if how == "with the zoom":
+        s.play(view.to(1), P.FadeOut(names, dot))  # (a fade played meanwhile takes the place of the plot's)
+    else:
+        s.play(view.to(1))
+        s.play(view.to(0), *([P.FadeOut(names)] if how == "after it" else []))
+    ev = _run(s, tmp_path, pld_ir)
+    much = [[float.fromhex(ev.node(k, f)["opacity"]) * ev.visible(k, f) for k in ("max", "dot")] for f in range(len(ev.frames))]
+    assert all(name <= point + 1e-9 for name, point in much) and max(name for name, _ in much) > .9
+    assert how == "after it" or all(abs(name - point) < 1e-9 for name, point in much[30 if how == "with the zoom" else 0:])
+
+
+HOW = {"in one play": lambda a, b: [a, b], "in a group": lambda a, b: [P.AnimationGroup(a, b)],
+       "one after another": lambda a, b: [P.LaggedStart(a, b, lag_ratio=.4)]}
+
+
+@pytest.mark.parametrize("how", HOW)
+def test_points_that_change_places_never_meet_at_rest(how, tmp_path, pld_ir):  # noqa: F811
+    ax, curve, (a, b), dots, names, s = two(a=-2., b=2.)
+    s.play(*HOW[how](a.animate.set_value(2.), b.animate.set_value(-2.)))
+    ev = _run(s, tmp_path, pld_ir)
+    own = points(ax, lambda v: number(CURVES["hill"], v), -3, 3)
+    for dot, name in (("one", "A"), ("two", "B")):
+        track = follow(ev, dot, name, len(ev.frames))
+        for at, size, spot in (track[0], track[-1]):
+            assert .05 < far(at, size, spot[None]) < .55 and far(at, size, own) > .03
+
+
+def test_where_the_order_is_not_known_any_value_may_meet_any(monkeypatch):
+    ax, curve, (a, b), dots, names, s = two(a=-2., b=2.)
+    s.play(a.animate.set_value(2.), b.animate.set_value(-2.))
+    s.to_wire()
+    monkeypatch.setattr(moving_points, "frame_of", lambda *_: math.nan)
+    with pytest.raises(ValueError, match="no clear place .* where the values are (-2, -2|2, 2)"):
+        s.to_wire()
+
+
+def test_the_moments_a_label_shows_at_rest():
+    def route(first, *moves):
+        r = object.__new__(moving_points._Route)
+        r.clips = [(a, b, np.linspace(v, w, len(moving_points.PARTS))) for a, b, v, w in moves]
+        r.first, r.moves, r.known = first, [moving_points._Move(*clip) for clip in r.clips], True
+        return r
+
+    always, inf = [(-math.inf, math.inf)], math.inf
+    a, b = route(0., (30, 60, 0., 1.), (60, 90, 1., 2.)), route(0., (75, 120, 0., 3.))
+    rests = moving_points._rests([a, b], [0], always)
+    assert rests == {(0., 0.): [(-inf, 30)], (1., 0.): [(60, 60)], (2., 1.): [(90, 120)], (2., 3.): [(120, inf)]}
+    assert moving_points._rests([a, b], [1], always) == {
+        (0., 0.): [(-inf, 60)], (1., 0.): [(60, 75)], (2., 3.): [(120, inf)]}
+    assert moving_points._rests([a, b], [0], [(-inf, 60)]) == {(0., 0.): [(-inf, 30)]}
+    assert moving_points._rests([a, b], [0], [(40, 100)]) == {(1., 0.): [(60, 60)], (2., 1.): [(90, 100)]}
+    assert moving_points._rests([a, b], [], [(65, 100)]) == {(1. + 5 / 30, 0.): [(65, 90)], (2., 1.): [(90, 100)]}
+    a.known = False
+    assert set(moving_points._rests([a, b], [0], [(-inf, 60)])) == {(0., 0.), (1., 0.), (2., 0.)}
+
+
+@pytest.mark.parametrize("name, start", [("cubic", -2.4), ("wave", -1.), ("cubic", 0.)])
+@pytest.mark.parametrize("rate", [P.there_and_back, P.there_and_back_with_pause, P.wiggle], ids=["back", "pause", "wiggle"])
+def test_a_point_that_goes_and_comes_back_is_off_its_curve_on_the_way(name, start, rate, tmp_path, pld_ir):  # noqa: F811
+    f = CURVES[name]
+    ax, x = plane(), P.ValueTracker(start)
+    curve = ax.plot(f)
+    dot = P.Dot(ax.i2gp(x.value, curve), key="dot")
+    names = P.CurveLabels({dot: word("P")}, within=ax)
+    s = scene_of(x, ax, curve, dot, names, *corners(names[dot]))
+    s.play(x.animate(rate_func=rate).set_value(2.2))
+    ev = _run(s, tmp_path, pld_ir)
+    n, own = len(ev.frames), points(ax, lambda v: number(f, v), -3, 3)
+    gaps = [far(at, size, own) for at, size, _ in follow(ev, "dot", "P", n)]
+    assert np.mean(np.array(gaps) < .01) <= .25
+    assert min(gaps[0], gaps[-1]) > .03
+    if rate is P.there_and_back_with_pause:  # it rests there
+        assert gaps[n // 2] > .03
+
+
+@pytest.mark.parametrize("dots", [1, 4])
+def test_a_part_is_measured_once_however_many_labels_and_instants_there_are(dots, monkeypatch):
+    seen, placed = Counter(), ink._placed
+    monkeypatch.setattr(ink, "_placed", lambda part: (seen.update([id(part)]), placed(part))[1])
+    view = P.LiveRange((-3, 3), (-1.5, 2.5))
+    ax = P.Axes(x_range=view, y_range=(-4, 4), within=P.Area(-6., -3.4, 6., 3.4), numbers=True)
+    curve = ax.plot(CURVES["cubic"])
+    points_ = [P.Dot(ax.i2gp(x, curve)) for x in (1., -1., 0., 2.)[:dots]]
+    s = scene_of(ax, curve, *points_, P.CurveLabels({d: word(f"p{k}") for k, d in enumerate(points_)}, within=ax))
+    s.play(view.to(1))
+    s.to_wire()
+    assert len(seen) > 20 and max(seen.values()) <= 2
+
+
+def test_what_comes_into_a_live_plot_later_is_kept_clear_of(tmp_path, pld_ir):  # noqa: F811
+    """A bar stands outside at first, where the plot is not measured, and beside the point in the end."""
+    view = P.LiveRange((-3, 3), (4, 6))
+    ax = P.Axes(x_range=view, y_range=(-4, 4), within=P.Area(-6., -3.4, 6., 3.4), numbers=True)
+    dot = P.Dot(ax.c2p(5, 0), key="dot")
+    lid = P.Square(1., key="lid").move_to(ax.c2p(5, 1))
+    free, names = (P.CurveLabels({dot: word(k)}, within=ax, clear_of=c) for k, c in (("free", []), ("P", [lid])))
+    s = scene_of(ax, dot, lid, names, free, *corners(names[dot]), *corners(free[dot]))
+    s.play(view.to(1))
+    ev = _run(s, tmp_path, pld_ir)
+    last = len(ev.frames) - 1
+    for key, clear in (("P", True), ("free", False)):
+        (at, size), = boxes(ev, [key], last).values()
+        box = ev.points("lid", last)[:, :2]
+        middle, extent = (box.min(axis=0) + box.max(axis=0)) / 2, np.ptp(box, axis=0)
+        assert np.any(np.abs(at - middle) >= (size + extent) / 2) == clear, key
+
+
+def test_a_plot_that_comes_when_the_names_have_gone():
+    def film(fade):
+        ax, curve, (a, b), dots, names, s = two(a=-2., b=2.)
+        s.play(a.animate.set_value(-1.))
+        if fade:
+            s.play(P.FadeOut(names))
+        late = [ax.plot(lambda x, k=k: 1.6 + k + 0 * x) for k in np.linspace(-1.5, 1.5, 13)]  # all about where A rests
+        s.play(*(P.Create(c) for c in late))
+        return s
+
+    film(True).to_wire()
+    with pytest.raises(ValueError, match="no clear place for the label 'A'.*another plot on the axes"):
+        film(False).to_wire()
 
 
 def test_a_point_given_by_a_value_that_does_not_move():

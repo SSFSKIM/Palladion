@@ -28,8 +28,8 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-// While others wait, a job works this long before it makes room: opening an encoder takes a third of a second on the L4,
-// so two masters taking turns at every chunk would spend their time on that.
+// While another master waits, a job works this long before it makes room: opening an encoder takes a third of a second on
+// the L4, so two masters taking turns at every chunk would spend their time on that. An author's edit does not wait for it.
 constexpr double kBeforeYielding = 1.5;
 
 std::string sink_of(const flatbuffers::String* s, const char* job) {
@@ -42,12 +42,26 @@ std::string sink_of(const flatbuffers::String* s, const char* job) {
 constexpr const char* kLoop = "loop";
 constexpr const char* kPresent = "present";
 
-// Who draws a request's chunks, by jobs.fbs's `renderer`.
+// The presets of a finished video, whose samples have 10 bits unless the request says 8 (owner's ruling, 2026-12-22). A
+// quick look's have 8.
+bool finished(const W::RenderSettings* s) { return preset_name(s).starts_with("master-"); }
+
+// Whether the present renderer's encoder writes its pictures, which have 8 bits, into a stream of 10. So every shot of a
+// film has one depth, whoever draws it, and one that the loop refuses costs the others nothing.
+#ifdef __APPLE__
+constexpr bool kPresentStreamsTen = false;
+#else
+constexpr bool kPresentStreamsTen = true;
+#endif
+
+// Who draws a request's chunks, by jobs.fbs's `renderer`, and with how many bits a sample, by its `bits`.
 struct Drawn {
   std::unique_ptr<ChunkPath> path;
   const char* by = kPresent;
   bool may_refuse = false;  // it is the loop by the daemon's choice, so what it refuses is the present renderer's
-  std::string refused;      // why the loop does not draw it, where it was asked first
+  bool may_shorten = false;  // its 10 bits are the daemon's choice: where the encoder does not take them, it is made of 8
+  std::uint32_t bits = 8;
+  std::string refused;  // why the loop does not draw it, where it was asked first
 };
 
 // How a message names one of several packages.
@@ -75,29 +89,41 @@ void tell_refusal(const std::string& why) {
 }
 
 // `stand_in`: whether the present renderer is asked where the loop refuses; else there is no path then.
-Drawn path_of(const ChunkAsk& a, const flatbuffers::String* asked, bool cache_write, bool stand_in) {
+Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write, bool stand_in) {
   const std::string by = asked ? asked->str() : "";
   if (!by.empty() && by != kLoop && by != kPresent)
     throw JobError(std::string(a.job) + ": renderer " + by.substr(0, 40) + " is not \"loop\" or \"present\"");
+  if (a.bits != 0 && a.bits != 8 && a.bits != 10)
+    throw JobError(std::string(a.job) + ": a video has samples of 8 or 10 bits, not " + std::to_string(a.bits));
+  const bool deep = a.bits == 10, chosen_here = a.bits == 0;
+  if (deep && a.sink != "hardware") throw JobError(std::string(a.job) + ": only the hardware sink writes samples of 10 bits");
+  if (deep && by == kPresent)
+    throw JobError(std::string(a.job) + ": the present renderer draws samples of 8 bits; the frame loop draws them of 10");
   Drawn out;
   const bool loop_alone = ipc::frame_path_from_env() == ipc::FramePath::Loop;
   const std::string overlay = overlay_name(a.settings);
   // The frame cache is the present renderer's.
-  if (by == kLoop || loop_alone || (by.empty() && ipc::kVideosByLoop && !cache_write)) {
+  const bool by_loop = by == kLoop || loop_alone || (by.empty() && (deep || (ipc::kVideosByLoop && !cache_write)));
+  if (chosen_here) a.bits = a.sink == "hardware" && finished(a.settings) && (by_loop || kPresentStreamsTen) ? 10 : 8;
+  out.may_shorten = chosen_here && a.bits == 10;
+  if (by_loop) {
     require_drawable(a, true);
-    out.by = kLoop;
-    // A 2D function that was asked for by name is the loop's or nobody's.
-    out.may_refuse = by.empty() && !loop_alone && (overlay.empty() || overlay == ipc::kTodaysOverlay);
+    out.by = kLoop, out.bits = a.bits;
+    // A 2D function that was asked for by name is the loop's or nobody's, and so are samples of 10 bits.
+    out.may_refuse = by.empty() && !loop_alone && !deep && (overlay.empty() || overlay == ipc::kTodaysOverlay);
     try {
       out.path = loop_chunks(a);
+      loop_makes_videos(true);
       return out;
     } catch (const LoopRefusal& e) {
       if (!out.may_refuse) throw;
       tell_refusal(out.refused = e.what());
       if (!stand_in) return out;
     }
+    if (!kPresentStreamsTen) a.bits = 8;
   }
-  out.by = kPresent, out.may_refuse = false;
+  out.by = kPresent, out.bits = a.bits, out.may_refuse = false, out.may_shorten &= a.bits == 10;
+  loop_makes_videos(false);
   require_drawable(a, false);
   try {
     out.path = present_chunks(a);
@@ -144,7 +170,7 @@ JobReply chunk_plan_job(const JobRequest& q) {
                    " are not all of this package, which has " + std::to_string(pkg->frame_count()));
   const std::vector<ChunkPackage> packages{
       {{resolve(q, r.package(), "package"), pkg->container().package_hash}, facts_of(*pkg)}};
-  const Drawn drawn = path_of({q, "chunk_plan", packages, r.settings(), sink}, r.renderer(), r.cache_write(), true);
+  const Drawn drawn = path_of({q, "chunk_plan", packages, r.settings(), sink, r.bits()}, r.renderer(), r.cache_write(), true);
   if (!drawn.refused.empty()) d.add(ir::code("FRAME_LOOP_REFUSED"), drawn.refused);
   const ChunkMaker& maker = drawn.path->maker();
   const media::VideoFormat& format = maker.format;
@@ -182,6 +208,7 @@ JobReply chunk_plan_job(const JobRequest& q) {
   b.add_preset_key(pk);
   b.add_width(format.width);
   b.add_height(format.height);
+  b.add_bits(std::uint8_t(drawn.bits));
   b.add_rate_num(format.rate.num);
   b.add_rate_den(format.rate.den);
   b.add_device(dev);
@@ -225,7 +252,7 @@ struct Chunk {
 JobReply chunk_encode_job(const JobRequest& q) {
   const auto start = Clock::now();
   const W::ChunkEncodeRequest& r = request<W::ChunkEncodeRequest>(q);
-  const std::uint64_t calls = typeset_calls();
+  const std::uint64_t calls = typeset_calls_on_this_thread();
   ir::Diagnostics d;
   flatbuffers::FlatBufferBuilder fbb;
   const std::optional<std::vector<ChunkPackage>> packages = packages_of(q, r, d);
@@ -245,10 +272,10 @@ JobReply chunk_encode_job(const JobRequest& q) {
         !ir::Hash::from_hex(chunks.back().key))
       throw JobError("chunk_encode: chunk " + std::to_string(i) + " is not of its package's plan");
   }
-  const ChunkAsk asked{q, "chunk_encode", *packages, r.settings(), sink_kind};
+  const ChunkAsk asked{q, "chunk_encode", *packages, r.settings(), sink_kind, r.bits()};
   const Drawn drawn = path_of(asked, r.renderer(), r.cache_write(), false);
   // The loop, a plan's choice, refuses: the client asks for the present renderer's plan.
-  const auto refused = [&](const std::string& why, std::uint32_t package) {
+  const auto refused = [&](const std::string& why, std::uint32_t package, bool bits = false) {
     std::vector<flatbuffers::Offset<W::ChunkDone>> done;
     std::uint64_t frames = 0, rendered = 0;
     for (const Chunk& c : chunks)
@@ -256,7 +283,7 @@ JobReply chunk_encode_job(const JobRequest& q) {
         done.push_back(W::CreateChunkDoneDirect(fbb, c.key.c_str(), false, &c.sources));
         frames += c.sources.size(), rendered += std::uint64_t(std::ranges::count(c.sources, W::ChunkFrameSource::Rendered));
       }
-    d.add(ir::code("FRAME_LOOP_REFUSED"), why);
+    d.add(bits ? ir::code("TEN_BITS_REFUSED") : ir::code("FRAME_LOOP_REFUSED"), why);
     const auto oc = outcome(fbb, false, d);
     const auto dv = fbb.CreateVector(done);
     const auto text = fbb.CreateString(why);
@@ -267,6 +294,7 @@ JobReply chunk_encode_job(const JobRequest& q) {
     b.add_rendered(rendered);
     b.add_reused(frames - rendered);
     b.add_refused(text);
+    b.add_refused_bits(bits);
     b.add_refused_package(package);
     b.add_job_seconds(seconds_since(start));
     return reply_of(fbb, b.Finish());
@@ -343,9 +371,16 @@ JobReply chunk_encode_job(const JobRequest& q) {
                            .cache = r.cache(),
                            .cache_write = r.cache_write(),
                            .whole = [&](std::size_t i) { publish(*todo[i]); },
-                           .make_room = [&] { return q.waiting && (*q.waiting)() && seconds_since(start) > kBeforeYielding; }},
+                           .make_room = [&] {
+                             const Waiting who = q.waiting ? (*q.waiting)() : Waiting::Nobody;
+                             return who == Waiting::Edit || (who == Waiting::PatientJob && seconds_since(start) > kBeforeYielding);
+                           }},
                           d);
     } catch (const LoopRefusal& e) {
+      if (e.of_bits && drawn.may_shorten) {
+        std::fprintf(stderr, "palladiond: TEN_BITS_REFUSED: this video's samples have 8 bits: %s\n", e.what());
+        return refused(e.what(), e.package, true);
+      }
       if (!drawn.may_refuse) throw;
       tell_refusal(e.what());
       keep_sources();
@@ -374,7 +409,7 @@ JobReply chunk_encode_job(const JobRequest& q) {
   b.add_host_barriers(counts.host_barriers);
   b.add_readbacks(counts.readbacks);
   b.add_cache_readback_bytes(counts.cache_readback_bytes);
-  b.add_typeset_calls(typeset_calls() - calls);
+  b.add_typeset_calls(typeset_calls_on_this_thread() - calls);
   b.add_backend_errors(path->errors());
   b.add_store_error(se);
   b.add_job_seconds(seconds_since(start));
@@ -386,8 +421,9 @@ JobReply chunk_encode_job(const JobRequest& q) {
 namespace detail {
 
 void register_chunk_jobs(JobRegistry& registry) {
-  registry.add_flatbuffer<W::ChunkPlanRequest>("chunk_plan", Replay::Yes, chunk_plan_job);
-  registry.add_flatbuffer<W::ChunkEncodeRequest>("chunk_encode", Replay::Yes, chunk_encode_job);
+  // An author who edits while a master is made goes first.
+  registry.add_flatbuffer<W::ChunkPlanRequest>("chunk_plan", Replay::Yes, chunk_plan_job, Calls::No, Patient::BesidePictures);
+  registry.add_flatbuffer<W::ChunkEncodeRequest>("chunk_encode", Replay::Yes, chunk_encode_job, Calls::No, Patient::BesidePictures);
 }
 
 }  // namespace detail

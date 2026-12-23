@@ -108,19 +108,9 @@ def _tree(root) -> list:
     return out
 
 
-def _has_moment(e) -> bool:
-    seen, stack = set(), [e]
-    while stack:
-        x = stack.pop()
-        if id(x) not in seen:
-            seen.add(id(x))
-            if x.op in (X.AT, X.SINCE):
-                return True
-            stack.extend(x.args)
-    return False
-
-
 class _Moments:
+    KINDS = "tween", "progress", "expr"  # the clips that say their value at any instant
+
     def __init__(self, compiler):
         self.compiler, self.solved = compiler, None
         self.plain: dict[int, X.Expr] = {}  # expressions with no moment in them, kept so their ids stay theirs
@@ -135,7 +125,7 @@ class _Moments:
         new = {}
         for e in expressions(v, []):
             if id(e) not in self.plain and id(e) not in new:
-                if _has_moment(e):
+                if X.holds(e, X.AT, X.SINCE):
                     new[id(e)] = self.at(e, None, clip=clip)
                 else:
                     self.plain[id(e)] = e
@@ -169,12 +159,12 @@ class _Moments:
         return done[id(e)]
 
     def _then(self, e, when, params, clip) -> _When:
-        """The instant an `ago` names, its own time read at `when`."""
+        """The instant an `ago` names, its own time read at `when`: the scene's start where it lies before it."""
         t = self.at(e, when, params, clip)
         if not (t.has_time or t.has_param or t.has_loop):
-            t = float(t)
+            t = max(float(t), 0.0)
             return _When(t, round(t * FLICKS_PER_SECOND))
-        return _When(t)
+        return _When(X.maximum(t, 0.0))
 
     def _leaf(self, x, when, params, clip):
         if x.op == Op.Param and params is not None and x.index in params:
@@ -191,7 +181,7 @@ class _Moments:
             when = _When(start / FLICKS_PER_SECOND, start, "capture")
         if o.channel == "property":
             return self.property(o.node, o.node.property_names()[o.property], o.component, when, clip)
-        return self.place(replace(o, captured=False), when)
+        return self.place(replace(o, captured=False), when, clip)
 
     # -- when things play ---------------------------------------------------------------------
     def _solve(self):
@@ -205,10 +195,13 @@ class _Moments:
             self.solved = c.require_solve()
         return self.solved
 
+    def _frames_of(self, interval) -> tuple[int, int] | None:
+        return self.compiler._interval_frames(interval, self._solve())
+
     def _span(self, clip) -> tuple[int, int]:
         """The clip's solved start and end, in Flicks."""
         c = self.compiler
-        frames = c._interval_frames(clip.interval, self._solve())
+        frames = self._frames_of(clip.interval)
         if frames is None:
             raise RuntimeError(f"internal error: no solved frames for the clip of {clip.prop.name} written at "
                                f"{clip.site[0]}:{clip.site[1]}")
@@ -217,9 +210,8 @@ class _Moments:
     def _seconds_of(self, point) -> float:
         """A point of the timeline, in seconds from the scene's start."""
         c = self.compiler
-        solved = self._solve()
         anchor, offset = c.point(point)
-        start, end = c._interval_frames(anchor.target, solved)
+        start, end = self._frames_of(anchor.target)
         return ((start if anchor.kind == 1 else end) * c.core.frame + int(offset)) / FLICKS_PER_SECOND
 
     # -- a property at an instant -----------------------------------------------------------------
@@ -248,7 +240,7 @@ class _Moments:
         for c in node.clips(name):
             if c is asking and when.side == "capture":
                 continue
-            if c.additive or c.kind not in ("tween", "progress", "expr"):
+            if c.additive or c.kind not in self.KINDS:
                 self._refuse(f"{name} of {_label(node)} is moved by {_KINDS.get(c.kind, 'a change added to another')} "
                              f"(at {c.site[0]}:{c.site[1]})")
             if c.kind == "tween" and name in _MIXED:
@@ -284,8 +276,8 @@ class _Moments:
         if when.flicks is not None:
             t = min(when.flicks, end)
             p = 1.0 if end == start else (t - start) / (end - start)
-            if live and when.flicks >= end > start:
-                when = _When(end / FLICKS_PER_SECOND, end, "left")
+            if live and when.flicks >= end:  # held from its end; a cut reads its own instant
+                when = _When(end / FLICKS_PER_SECOND, end, "left" if end > start else "now")
             return self._shape(node, clip, k, p, (t - start) / FLICKS_PER_SECOND, when)
         length = (end - start) / FLICKS_PER_SECOND
         since = when.time - start / FLICKS_PER_SECOND
@@ -321,8 +313,9 @@ class _Moments:
         return a + (b - a) * r
 
     # -- a place at an instant ---------------------------------------------------------------------
-    def place(self, o, when: _When):
-        """A world transform's or a box's component at `when`, where moves alone change it."""
+    def place(self, o, when: _When, asking=None):
+        """A world transform's or a box's component at `when`, where moves alone change it, `asking` (a clip
+        that captures it) not counted."""
         axis = o.component % (4 if o.channel == "world" else 3)
         now = X.read(o)
         chain, n = [], o.node
@@ -348,7 +341,7 @@ class _Moments:
                 continue
             upright = all(_plain(a) for a in chain[chain.index(m) + 1:])
             for j in range(3) if not upright else (axis,):
-                step = self.property(m, "translation", j, when) - m.read("translation", j)
+                step = self.property(m, "translation", j, when, asking) - m.read("translation", j)
                 out = out + (step if upright else step * X.read(replace(
                     o, node=m.parent, channel="world", component=4 * j + axis)))
         return out

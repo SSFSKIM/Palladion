@@ -389,6 +389,19 @@ _unary, _binary, _compare = _NODES.unary, _NODES.binary, _NODES.compare
 pairwise, folded, reads_in = _NODES.pairwise, _NODES.folded, _NODES.reads_in  # whole lists (`_nodes`)
 
 
+def holds(e, *ops) -> bool:
+    """Whether `e` or an operand of it, at any depth, is one of `ops`."""
+    seen, stack = set(), [e]
+    while stack:
+        x = stack.pop()
+        if id(x) not in seen:
+            seen.add(id(x))
+            if x.op in ops:
+                return True
+            stack.extend(x.args)
+    return False
+
+
 def time(since=None) -> Expr:
     """Absolute scene time in seconds (FD6: the only way it enters an expression).
 

@@ -132,10 +132,23 @@ def _morph_into_what_a_spring_moves(s):
     s.timeline = P.Parallel(P.ReplacementTransform(a, b, run_time=2), P.Sequential(P.Wait(1), spring))
 
 
+def _reads_a_moment_ago(s):
+    """A value and a place of an earlier play, a delay that grows along a curve, and an action's own clock."""
+    from palladion import expr as X
+
+    x, dot = P.ValueTracker(0), P.Dot(P.DOWN)
+    s.add(dot, P.Dot([X.ago(x.value, .5), 1, 0]), P.Dot(X.ago(dot.live.get_center(), .7) + P.UP),
+          P.ParametricFunction(lambda u: (u, X.ago(x.value, u / 2), 0), t_range=(0, 3)))
+    s.play(x.animate.set_value(2))
+    s.play(go := dot.animate.shift(P.RIGHT), x.animate.set_value(1))
+    s.play(P.Add(P.Square(X.maximum(X.time(since=go), .1))))
+    s.wait(1)
+
+
 @pytest.mark.usefixtures("needs_solver", "daemon")
 @pytest.mark.parametrize("make", [_folded, _moved_binding, _traced, _zoomed, _letters, _updaters, _captured, _morphs,
                                   _camera, _warp_of_a_moved_shape, _starts_from_anothers,
-                                  _morph_into_what_a_spring_moves])
+                                  _morph_into_what_a_spring_moves, _reads_a_moment_ago])
 def test_one_frame_alone_is_the_whole_scenes(tmp_path, make) -> None:
     s = P.Scene(fps=10)
     builder = Builder(tmp_path.resolve())

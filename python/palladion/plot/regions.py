@@ -70,9 +70,9 @@ class _AtBase(X._Eval):
     """An expression's value with every read at its base value (the value authored for
     the property it reads, itself evaluated so) and time at the scene's start."""
 
-    def __init__(self, who: str, held=None) -> None:
+    def __init__(self, who: str, held=None, when=None) -> None:
         super().__init__()
-        self.who, self.other = who, held
+        self.who, self.other, self.when = who, held, when
         self.reading: set = set()
         self.held: list = []
 
@@ -82,6 +82,8 @@ class _AtBase(X._Eval):
             if v is None:
                 v = self.memo[id(e)] = self._read(e.owner, frame)
             return v
+        if self.when is not None and e.op in (Op.Time, X.AT, X.SINCE):
+            return np.float64(self.when(e))
         if e.op == Op.Time:
             return np.float64(0.0)
         return super().value(e, frame)
@@ -110,10 +112,10 @@ class _AtBase(X._Eval):
             self.reading.discard(target)
 
 
-def at_base(values, who: str, held=None) -> np.ndarray:
+def at_base(values, who: str, held=None, when=None) -> np.ndarray:
     """`values` (numbers and expressions, any shape) with every read at its base value, or at the
-    one `held(node, property)` gives."""
-    ev = _AtBase(who, held)
+    one `held(node, property)` gives, at the scene's start, or at the time `when(expression)` gives."""
+    ev = _AtBase(who, held, when)
     a = np.asarray(values, dtype=object)
     with np.errstate(all="ignore"):
         out = [float(ev.value(v, None)) if isinstance(v, Expr) else float(v) for v in a.reshape(-1)]
@@ -149,16 +151,11 @@ class MovingRegion(Mobject):
     def _settle_form(self, compiler) -> None:
         """The vertices the edge of an area needs to be the curve drawn, at every value the clips take it
         to. Its box for placement stays that of the vertices it was made with."""
-        from palladion.layout.ink import Unread
-
         from ._area_edge import MITER
 
         if self._edges is None or not isinstance(self.node, ExprPath) or len(self.node.points) != 2 * len(self._vertices):
             return
-        try:
-            points = self._edges.settled(compiler)
-        except (Unread, NotImplementedError):  # it follows what only the engine knows
-            return
+        points = self._edges.settled(compiler)
         if points is not None:
             self.node.verbs = np.array([PathVerb.MoveTo] + [PathVerb.LineTo] * (len(points) - 1) + [PathVerb.Close], dtype=np.uint8)
             self.node.points = tuple(X.lift(c) for p in points for c in p[:2])

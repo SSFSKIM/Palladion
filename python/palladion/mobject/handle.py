@@ -49,6 +49,7 @@ import numpy as np
 
 from palladion.compat import idioms
 from palladion.core import Node
+from palladion.core.nodes import Morph, _Path2D
 
 from . import in_frame
 from . import manim_math as mm
@@ -56,7 +57,7 @@ from .membership import linked
 from .placement import Placement
 from . import stepping as _stepping
 from .stepping import CALL
-from .style import StyleMixin
+from .style import StyleMixin, _is_zero
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
@@ -94,6 +95,8 @@ class Mobject(Placement, StyleMixin):
             raise TypeError(f"Mobject(node) wraps a core node and takes nothing else, not {sorted(manim_kwargs)}")
         self.node = node
         self._init_family()
+        if isinstance(node, _Path2D) and not isinstance(node, Morph) and _is_zero(node.base("fill_opacity")):
+            self._unfilled = True  # until a statement gives it a fill (`StyleMixin._unfilled`)
 
     def _init_family(self) -> None:
         self._submobjects: list[Mobject] = []
@@ -340,8 +343,10 @@ class Mobject(Placement, StyleMixin):
     def fix_in_frame(self) -> Mobject:
         """Holds the object where it stands on screen while the 2D camera moves and zooms (a title, a
         counter in a corner), over the picture and for the whole scene: `title.to_corner(UL).fix_in_frame()`.
-        A group holds its members, those it takes later included. What is made about it (`Underline`,
-        `SurroundingRectangle`, `Brace`, `Flash`, `Circumscribe`) is held with it."""
+        A group holds its members, those it takes later included. What is made of it or about it (`Brace`,
+        `SurroundingRectangle`, `DashedVMobject`, `Cutout`, `Flash`) is held with it, and so is what held axes
+        draw and label (`ax.plot(f)`, `ax.get_area(...)`). What is made of a point, `P.Dot(ax.c2p(1, 2))`, is
+        not: call it there too."""
         in_frame.fix(self)
         return self
 

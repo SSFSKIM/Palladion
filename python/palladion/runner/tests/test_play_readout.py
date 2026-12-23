@@ -15,9 +15,9 @@ s = P.Scene(fps=30)
 clock = P.DecimalNumber(P.expr.time(), value_range=(0, 4))
 marker = P.Dot()
 s.add(clock, marker)
-at = clock.get_center()[0]
+left = clock.get_left()[0]
 s.play(clock.animate.shift(P.RIGHT))
-assert abs(clock.get_center()[0] - at - 1) < 1e-9  # at the value it starts at, as before the play
+assert abs(clock.get_left()[0] - left - 1) < 1e-5 and abs(clock.width - P.DecimalNumber(1.).width) < 1e-5
 s.play(marker.animate(run_time=0).next_to(clock, P.UP))
 s.play(P.Add(P.Dot(clock.live.get_center() + P.DOWN)))
 s.play(clock.animate.shift(P.RIGHT))

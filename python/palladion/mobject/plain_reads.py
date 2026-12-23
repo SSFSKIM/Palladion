@@ -44,6 +44,7 @@ reads the base in Manim too, and no rule here tells that one from a read after i
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import sys
 import warnings
@@ -128,6 +129,47 @@ class Off:
     def __exit__(self, *exc):
         global _OFF
         _OFF -= 1
+
+
+_CUT: list = [None]  # the script state whose cut is being taken (`at_cut`)
+_ASKED: list = [None]  # `(handle, name, the frame that reads it)` of the outermost read under way after a play
+
+
+@contextlib.contextmanager
+def at_cut(state, cut):
+    """While held, a box that follows a value is read where the edit `cut` starts (`timeline/settled.py`)."""
+    _CUT[0], state.cut = state, cut
+    try:
+        yield
+    finally:
+        _CUT[0] = state.cut = None
+
+
+def line():
+    """The script state that says what a value is where a box is now read, or None where the box is read as
+    it was made: before any play, in a compile, in a stepped bake's call (`current` serves its values)."""
+    state = _CUT[0] or HOOK[0]
+    if state is None or _CUT[0] is None and (_OFF or _IN_CALL or not state.plays or state._scene() is None):
+        return None
+    return state
+
+
+def asked() -> tuple | None:
+    """The read under way, `(handle, name, whether the handle itself reads it, as it is put in its place)`."""
+    if _ASKED[0] is None:
+        return None
+    handle, name, frame = _ASKED[0]
+    return handle, name, frame is None or _internal(frame.f_code.co_filename) and frame.f_locals.get("self") is handle
+
+
+@contextlib.contextmanager
+def placing(handle):
+    """While held, what is read is read to put `handle` in its place."""
+    was, _ASKED[0] = _ASKED[0], (handle, "get_center", None)
+    try:
+        yield
+    finally:
+        _ASKED[0] = was
 
 
 def _holds_expr(value) -> bool:
@@ -218,14 +260,14 @@ def deepcopy_at_line(handle, memo):
     from palladion.core import Node
     from palladion.layout.measure import forget_plays
 
-    from .copying import copy_placed, rebind_reads
+    from .copying import SHADOW, copy_placed, rebind_reads
 
     if _OFF or _IN_CALL or "_real" in handle.__dict__:
         return copy_placed(handle, memo)
     there = _there(handle, "copy", 2, copy_memo=memo)
     result = copy_placed(handle, memo) if there is None else there
     rebind_reads(memo)
-    for v in memo.values():
+    for v in () if SHADOW[0] else memo.values():
         if isinstance(v, Node):
             forget_plays(v)
     return result
@@ -295,22 +337,29 @@ def for_decision(value):
 def _recorded(name: str, fn, *, record: bool = True):
     @functools.wraps(fn)
     def read(self, *args, **kwargs):
-        background = name.startswith("get_stroke_") and (args[0] if args else kwargs.get("background", False))
-        there = _there(self, name.replace("get_", "get_background_") if background else name, 2)
-        if there is not None:
-            state = HOOK[0]
-            if state.reading:
-                return fn(there, *args, **kwargs)
-            state.reading = True  # resolve the complete result, apart from Python decisions
-            try:
-                out = fn(there, *args, **kwargs)
-                return _at_line(state, out) if _holds_expr(out) else out
-            finally:
-                state.reading = False
-        out = fn(self, *args, **kwargs)
-        if record:
-            note(self, name, args, kwargs, out, 2)
-        return out
+        outermost = _ASKED[0] is None and HOOK[0] is not None and not _OFF
+        if outermost:
+            _ASKED[0] = self, name, sys._getframe(1)
+        try:
+            background = name.startswith("get_stroke_") and (args[0] if args else kwargs.get("background", False))
+            there = _there(self, name.replace("get_", "get_background_") if background else name, 2)
+            if there is not None:
+                state = HOOK[0]
+                if state.reading:
+                    return fn(there, *args, **kwargs)
+                state.reading = True  # resolve the complete result, apart from Python decisions
+                try:
+                    out = fn(there, *args, **kwargs)
+                    return _at_line(state, out) if _holds_expr(out) else out
+                finally:
+                    state.reading = False
+            out = fn(self, *args, **kwargs)
+            if record:
+                note(self, name, args, kwargs, out, 2)
+            return out
+        finally:
+            if outermost:
+                _ASKED[0] = None
 
     read.plain_read = True
     return read
@@ -427,6 +476,20 @@ def _drawing(h) -> list:
     return [x for m in held(h) if flowing(m.node) or is_item_group(h) for x in _drawing(m)]
 
 
+def _stays_in_its_room(item) -> bool:
+    """Whether what `item`, an item of a layout, draws is inside the room the layout keeps for it at
+    every value of the numbers in it, so that the room alone says how far the two reach."""
+    from palladion.layout.fitting import _box, _kept_room
+
+    from .membership import is_item_group, owner_of
+
+    group = owner_of(item)
+    if group is None or not is_item_group(group) or not group.struts:
+        return False
+    needed, room = _kept_room(item), np.array([_box(s) for s in group.struts])
+    return bool(np.all(needed[:2] >= room[:, :2].min(axis=0) - 1e-6) and np.all(needed[2:] <= room[:, 2:].max(axis=0) + 1e-6))
+
+
 def _box_component(h, channel: str, component: int):
     """Component (0-2 min x, y, z; 3-5 max) of the box placement reads reduce for handle `h`
     at its base, over its anchors ("anchor_box") or every point ("points_box"): what the
@@ -434,7 +497,13 @@ def _box_component(h, channel: str, component: int):
     from .placement import _end
     from .values import lin_reduce
 
-    groups = [g for m in _drawing(h) for g in m._placed_groups(channel == "anchor_box") if len(g[0])]
+    groups = []
+    for m in _drawing(h):
+        try:
+            groups += [g for g in m._placed_groups(channel == "anchor_box") if len(g[0])]
+        except _NotNumbers:
+            if not _stays_in_its_room(m):
+                raise
     if not groups:
         raise _NotNumbers
     d, low = component % 3, component < 3

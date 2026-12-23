@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -359,7 +360,12 @@ struct JobRun {
   std::vector<Bytes> resources;
   Bytes payload;
   std::string build_id = std::string(64, '0');
-  d::JobRequest q(FakeSession& s) { return d::JobRequest{"session.build", roots, payload, resources, build_id, &s}; }
+  std::uint64_t arrival = 0;
+  d::JobRequest q(FakeSession& s) {
+    d::JobRequest q{"session.build", roots, payload, resources, build_id, &s};
+    q.arrival = arrival;
+    return q;
+  }
 };
 
 const W::SessionBuildReply& reply_of(const d::JobReply& r) {
@@ -508,9 +514,9 @@ TEST(SessionRebuildIsNamed, ARefusalOrADeadBuilderIsAFailureNotTheOutcome) {
 
 // ------------------------------------------------------------------ 10. Publish.OverlapOneDestination
 
-// Two session builds finishing to one destination: built one after the other, then held at
-// their commit points and released together, so their publications overlap. A reader sees
-// only one build's whole package or the other's, and no temporary is left.
+// Two session builds finishing to one destination: the first is held at its commit point until
+// the second's package is staged too, and only then does the second commit. A reader sees only
+// one build's whole package or the other's, the later request's stays, and no temporary is left.
 TEST(Publish, TwoSessionBuildsToOneDestination) {
   const fs::path dir = fresh_dir("overlap");
   const fs::path dest = dir / "scene.pldn";
@@ -533,6 +539,9 @@ TEST(Publish, TwoSessionBuildsToOneDestination) {
     cv.notify_all();
     cv.wait(lock, [&] { return go; });
   };
+  const auto staged = [&] {
+    return std::ranges::count_if(fs::directory_iterator(dir), [&](const auto& e) { return e.path() != dest; });
+  };
   std::atomic<bool> stop{false};
   std::atomic<int> seen{0}, torn{0};
   std::thread reader([&] {
@@ -550,6 +559,7 @@ TEST(Publish, TwoSessionBuildsToOneDestination) {
   for (int i = 0; i < 2; ++i) {
     builds.emplace_back([&, i] {
       JobRun run{{}, {scene_wire(i == 0 ? 30 : 45)}, request(dest)};
+      run.arrival = 1 + i;
       FakeSession s;
       s.at_commit = hold;
       try {
@@ -564,14 +574,17 @@ TEST(Publish, TwoSessionBuildsToOneDestination) {
     // The second builds only once the first waits at its commit; a build that ends without
     // reaching it fails the test here, not by a hang.
     std::unique_lock lock(m);
-    cv.wait(lock, [&] { return at_commit == i + 1 || finished > 0; });  // earlier builds hold, unfinished
-    if (at_commit != i + 1) {
+    cv.wait(lock, [&] { return at_commit == 1 || finished > 0; });
+    if (finished > 0) {
       ADD_FAILURE() << "build " << i << " ended without reaching its commit point";
       break;
     }
   }
+  for (int waits = 0; staged() < 2 && waits < 60000; ++waits) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
   {
     std::lock_guard lock(m);
+    EXPECT_EQ(at_commit, 1) << "two commits at once";
     go = true;
   }
   cv.notify_all();
@@ -584,11 +597,39 @@ TEST(Publish, TwoSessionBuildsToOneDestination) {
   EXPECT_EQ(torn.load(), 0) << "a reader saw a destination that is neither build's whole package";
   std::ifstream in(dest, std::ios::binary);
   const std::vector<std::uint8_t> last((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-  EXPECT_TRUE(last == expected[0] || last == expected[1]);
+  EXPECT_TRUE(last == expected[1]) << "the later request's package";
   std::vector<fs::path> left;
   for (const auto& e : fs::directory_iterator(dir))
     if (e.path() != dest) left.push_back(e.path());
   EXPECT_TRUE(left.empty()) << "a temporary was left behind";
+  fs::remove_all(dir);
+}
+
+// A session computes for as long as its client does, so an earlier request may end after a later one.
+TEST(Publish, AnEarlierSessionThatEndsLaterLeavesTheLaterOnesPackage) {
+  const fs::path dir = fresh_dir("order");
+  const fs::path dest = dir / "scene.pldn";
+  const auto build = [&](std::uint64_t arrival, std::int64_t frames, bool open = true) {
+    JobRun run{{}, {scene_wire(frames)}, request(dest)};
+    run.arrival = arrival;
+    FakeSession s;
+    s.open = open;
+    return reply_of(registry().find("session.build")->run(run.q(s))).build()->package_hash()->str();
+  };
+  const auto held = [&] {
+    std::ifstream in(dest, std::ios::binary);
+    const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    ir::Diagnostics d;
+    const auto c = ir::parse_container(bytes, ir::Verify::Full, d);
+    return c ? c->package_hash.hex() : "no package";
+  };
+  const std::string later = build(12, 20);
+  EXPECT_EQ(held(), later);
+  EXPECT_NE(build(11, 10), later) << "each is answered for its own";
+  EXPECT_EQ(held(), later);
+  EXPECT_THROW(build(11, 10, false), d::SessionEnded) << "an ended session is told so, published or not";
+  EXPECT_EQ(std::distance(fs::directory_iterator(dir), fs::directory_iterator()), 1) << "a staged file was left";
+  EXPECT_EQ(build(13, 30), held());
   fs::remove_all(dir);
 }
 

@@ -2,6 +2,7 @@
 #include <chrono>
 #include <exception>
 #include <map>
+#include <mutex>
 #include <utility>
 
 #include "frame_keys.h"
@@ -19,7 +20,8 @@ using namespace std::chrono_literals;
 
 class LoopPictures final : public PicturePath {
  public:
-  explicit LoopPictures(const PictureAsk& a) : package_(a.package), by_(a.q, a.job, a.settings, a.laps) {
+  explicit LoopPictures(const PictureAsk& a)
+      : package_(a.package), by_(a.q, a.job, a.settings, LoopRequest::For::Pictures, a.laps) {
     if (a.entity) refuse_elsewhere(std::string(a.job) + ": the frame loop gives no entity ids yet");
     m_ = {by_.render_epoch, by_.preset->key, by_.device, by_.preset->table.settings->output_width,
           by_.preset->table.settings->output_height};
@@ -36,12 +38,14 @@ class LoopPictures final : public PicturePath {
     return out;
   }
 
-  void ready(ir::Diagnostics&) override { making(); }
-
-  render::tier0::ThreadPool& threads() override {
+  void ready(ir::Diagnostics&) override {
+    making();
+    // The request's own thread takes the workers, and gives them back at its end: a delivery is on another.
+    if (!threads_.owns_lock()) threads_.lock();
     if (!by_.g.threads) by_.g.threads = std::make_unique<render::tier0::ThreadPool>(int(loop::usableCpus()));
-    return *by_.g.threads;
   }
+
+  render::tier0::ThreadPool& threads() override { return *by_.g.threads; }
 
   dl::RenderStats draw(std::span<const std::int64_t> frames, const PictureOrder& order,
                        const std::function<void(const Picture&)>& deliver, ir::Diagnostics& d) override {
@@ -73,6 +77,9 @@ class LoopPictures final : public PicturePath {
         const auto formulas = scene()->formulas;
         by_.lap("scene");
         making_ = by_.make(formulas);
+      } catch (const LoopRefusal& e) {
+        if (!errors()) refuse_elsewhere(by_.in_job(e));
+        by_.refuse(e);
       } catch (const std::runtime_error& e) {
         by_.refuse(e);
       }
@@ -162,6 +169,7 @@ class LoopPictures final : public PicturePath {
 
   const dl::PackageFrames& package_;
   LoopRequest by_;
+  std::unique_lock<std::mutex> threads_{by_.g.threads_use, std::defer_lock};
   PictureMaker m_;
   std::shared_ptr<source::SceneWorkers> scene_;
   std::optional<LoopRequest::Making> making_;

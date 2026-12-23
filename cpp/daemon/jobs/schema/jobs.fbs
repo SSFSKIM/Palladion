@@ -175,6 +175,8 @@ table KeysRequest {
   settings: RenderSettings;
   frames: [FrameDescriptor];  // empty: every frame
   package_hash: string;
+  // Whose keys: FrameReply's `renderer`, to compare with that picture's. Empty: those `render` gives its frames.
+  renderer: string;
 }
 table KeysReply {
   outcome: Outcome;
@@ -352,6 +354,7 @@ table FrameReply {
   typeset_calls: ulong;
   backend_errors: uint;
   job_seconds: double;   // the whole job in the daemon
+  renderer: string;      // who drew it, and named its keys: "loop", which draws the pictures beside its own video, or "present"
 }
 
 // solve: the timing solve alone of the wire container (resource 0), as `pld-ir solve` gives
@@ -446,6 +449,10 @@ table ChunkPlanRequest {
   // The frames planned, [first, end), as a video of their own: a shot of a film may be cut. 0 and 0: all.
   first: long;
   end: long;
+  // Of the video's samples: 8, or 10 (HEVC Main 10, from the frame loop's hardware sink). 0: the daemon's choice, 10 for
+  // the hardware video of a finished preset, else 8. The present renderer's pictures have 8 bits in a stream
+  // of 10 too, and on a Mac in one of 8.
+  bits: ubyte = 0;
 }
 table ChunkPlanReply {
   outcome: Outcome;
@@ -466,9 +473,10 @@ table ChunkPlanReply {
   colour_config: string;
   renderer: string;      // who draws: "loop" or "present"
   refused: string;       // why the frame loop does not, where the daemon's choice fell on it first; else empty
+  bits: ubyte;           // of the video's samples: 8 or 10
 }
 
-// chunk_encode: makes `chunks` (of a plan of the same package, settings and sink) entries of the
+// chunk_encode: makes `chunks` (of a plan of the same package, settings, sink and bits) entries of the
 // directory `out` (media/store.h), which is there and the caller's own, and of the store at `store` too when one is given. One that
 // either already holds is not made again. A chunk is published when all its frames were delivered
 // and the backend reported no error, and stays when a later one fails, or the daemon goes.
@@ -495,6 +503,7 @@ table ChunkEncodeRequest {
   renderer: string;      // as in the plan's request
   // Where not empty, in place of `package` and `package_hash`: all at one rate, each fitting the settings' size.
   packages: [PackageRef];
+  bits: ubyte = 0;       // as in the plan's request; 8 where the plan has 8
 }
 enum ChunkFrameSource : ubyte { Rendered, Reused, Cached }
 table ChunkDone {
@@ -523,4 +532,6 @@ table ChunkEncodeReply {
   // renderer's from its first frame to its last, and a film's shot is a video in this. `done` has what was made before.
   refused: string;
   refused_package: uint;
+  // It refuses only the 10 bits, which were the daemon's choice: the client asks for the plan of 8.
+  refused_bits: bool;
 }

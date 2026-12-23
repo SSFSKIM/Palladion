@@ -9,7 +9,14 @@ std::string validate(const VideoFormat& f) {
         return "frame size " + std::to_string(f.width) + "x" + std::to_string(f.height) +
                ": the width must be a positive multiple of 4 and the height a positive multiple of 2";
     if (f.rate.num == 0 || f.rate.den == 0) return "frame rate " + f.rate.str() + " is not positive";
+    if (f.bits != 8 && f.bits != 10) return "samples of " + std::to_string(f.bits) + " bits: a video has 8 or 10";
     return {};
+}
+
+std::string validateEightBits(const VideoFormat& f) {
+    std::string why = validate(f);
+    if (why.empty() && f.bits != 8) why = "this sink writes 8 bits a sample, not 10";
+    return why;
 }
 
 std::vector<std::string> ffmpegTagArgs() {

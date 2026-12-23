@@ -18,7 +18,6 @@ import functools
 import numpy as np
 
 from palladion.mobject import Group, Mobject, VGroup
-from palladion.mobject.in_frame import goes_with
 from palladion.mobject.style import STYLE_KEYWORDS
 from palladion.mobject.values import point
 from palladion.theme.colors import BLACK, PURE_YELLOW, RED
@@ -64,7 +63,6 @@ class SurroundingRectangle(RoundedRectangle):
                          corner_radius=corner_radius, **kwargs)
         self.buff = buff
         self.move_to(center)
-        goes_with(self, *mobjects)
 
 
 class BackgroundRectangle(SurroundingRectangle):
@@ -121,8 +119,6 @@ class Cross(VGroup):
             self.replace(mobject, stretch=True)
         self.scale(scale_factor)
         self.set_stroke(color=stroke_color, width=stroke_width)
-        if mobject is not None:
-            goes_with(self, mobject)
 
     @property
     def key(self) -> str | None:
@@ -147,7 +143,6 @@ class Underline(Line):
         self.buff = buff
         self.match_width(mobject)
         self.next_to(mobject, DOWN, buff=self.buff)
-        goes_with(self, mobject)
 
 
 __all__ = ["SurroundingRectangle", "BackgroundRectangle", "Cross", "Underline"]

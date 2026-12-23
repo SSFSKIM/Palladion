@@ -2,18 +2,21 @@
 
 The place of such a label is an offset from its point, found when the scene is built, on numbers, from
 where the values the point follows are taken:
-- wherever the point comes to rest while its label is on screen, the label stands as `beside` would have
-  it, clear of everything drawn then;
+- wherever the point comes to rest while its label is on screen (`_rests`: the moments the film has, by the
+  solved frames of the moves), the label stands as `beside` would have it, clear of everything drawn then;
 - on the way it keeps off the curve its point runs along, and off the rest where it can. Where it has to
   change sides, between two rests, it goes round its point and passes the curve quickly.
 Along one value the offset is a function of it (`_along_its_way`), so the picture at a value is the same
 whenever and however the value gets there. A point that follows several keeps one offset. The labels
 read the offset from stores, as the other labels read their places.
+
+What is drawn is measured once for all the values looked at (`_Film`).
 """
 
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 from itertools import product
 
 import numpy as np
@@ -23,12 +26,13 @@ from palladion.core import Tracker
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.values import fold
 
-from .beside import CLOSER, FAR, OPEN, SPACING, Mark, NoPlace, Point, _around, _clear, _Places, to_curve, to_mark
-from .ink import Reads, Unread, _base
+from .beside import CLOSER, FAR, OPEN, SPACING, Mark, NoPlace, Point, _around, _clear, _Places, _within, to_curve
+from .ink import Reads, Unread, _base, mark_of
 
 GRID = 65           # values looked at along the way of one
 TOUCH = .02         # units: nearer than this, two things touch
 TURNS = .3          # what a label pays for each unit it goes about its point
+PARTS = np.linspace(0., 1., 257)  # of a move, at which a value is read
 STEP = .15, .3, .6, math.inf  # units it may go from one of the values to the next: more where that is not enough
 OWN, OTHER, OUT = 10., 3., 6.  # and for the whole of the way on its own curve, on another thing, outside
 
@@ -44,30 +48,6 @@ class Follow:
         return tuple(a + self.by.read("value", k) for k, a in enumerate(self.at))
 
 
-class _At(Reads):
-    """`reads` with some values held at numbers. What reads none of them is worked out once."""
-
-    def __init__(self, reads: Reads, held: dict, memo: dict):
-        self.__dict__.update(reads.__dict__)
-        self._now, self._held, self._memo, self._hit = {**reads._now, **held}, held.keys(), memo, False
-
-    def followed(self, exprs) -> list:
-        found = super().followed(exprs)
-        left = [k for k in found if (id(k[0]), k[1], k[2]) not in self._held]
-        self._hit |= len(left) < len(found)
-        return left
-
-    def once(self, key, make):
-        if key in self._memo:
-            return self._memo[key]
-        before, self._hit = self._hit, False
-        got = make()
-        if not self._hit:
-            self._memo[key] = got
-        self._hit |= before
-        return got
-
-
 def followed(plan, reads: Reads) -> list:
     """The values that move any of the labelled points."""
     found = {}
@@ -79,107 +59,399 @@ def followed(plan, reads: Reads) -> list:
     return list(found.values())
 
 
-def _route(compiler, reads: Reads, key, shown) -> tuple[list[float], list[tuple[float, float]]]:
-    """Where a value rests while the labels are on screen (`shown`, a span of frames), and the moves
-    it makes then, from one number to another."""
-    node, prop, k = key
-    n = getattr(type(node), prop).components
-    now = [float(reads.over([_base(node, prop, j)]).ravel()[0]) for j in range(n)]
-    stops, moves = [(now[k], -math.inf)], []
-    for clip in node.clips(prop):
-        if clip.additive or clip.kind not in ("tween", "progress"):
-            raise Unread("the value it follows is moved by steps, which are not known before the scene plays")
-        if clip.kind == "tween":
-            rate = 1. if clip.rate is None else float(reads.over([clip.rate], np.array([1.])).ravel()[0])
-            ends = [float(reads.over([v]).ravel()[0]) for v in clip.end[:n]]
-            starts = now if not isinstance(clip.start, tuple) else [float(reads.over([v]).ravel()[0]) for v in clip.start[:n]]
-            now = [a + rate * (b - a) for a, b in zip(starts, ends)]
-        else:
-            starts, p = np.array(now).reshape(n, 1, 1), np.array([[1.]])
-            held = {(id(node), prop, j): starts[j] for j in range(n)}
-            now = [float(reads.over([e], p, starts, held).ravel()[0]) for e in clip.expr[:n]]
-        item = reads._items.get(id(clip.interval))
-        start, end = _frame(compiler, item, "start"), _frame(compiler, item, "end")
-        moves.append((stops[-1][0], now[k], start, end))
-        stops.append((now[k], end))
-    if any(math.isnan(v) for m in moves for v in m[2:]) or any(a[3] > b[2] for a, b in zip(moves, moves[1:])):
-        shown = -math.inf, math.inf  # the order is not known: it may rest at each while they show
-    leaves = [m[2] for m in moves] + [math.inf]
-    rests = [v for (v, since), until in zip(stops, leaves) if since < shown[1] and until > shown[0]]
-    return rests, [(a, b) for a, b, start, end in moves if start < shown[1] and end > shown[0] and a != b]
+# -- when ------------------------------------------------------------------------------------
+
+@dataclass
+class _Move:
+    """A value on its way from one rest to the next, between two frames; `way` is what it is at even steps."""
+
+    start: float
+    end: float
+    way: np.ndarray
 
 
-def _frame(compiler, item, at: str) -> float:
+class _Route:
+    """What a value does in the film: the number it starts at, and its moves in turn. `known` says whether
+    their order is. `made` are those there are: it may read other values on its way (`b.animate.set_value(a.value)`)."""
+
+    def __init__(self, compiler, reads: Reads, key, made: dict):
+        node, prop, k = key
+        n = getattr(type(node), prop).components
+
+        def number(v) -> float:
+            got = reads.over([v]).ravel()
+            if np.ptp(got) > 1e-9:
+                raise Unread("a value it follows is another value until it is moved by itself, so where it moves from is not "
+                             "known. Give it a number to start at")
+            return float(got[0])
+
+        now = [number(_base(node, prop, j)) for j in range(n)]
+        self.first, self.clips, self.moves = now[k], [], []
+        for clip in node.clips(prop):
+            if clip.additive or clip.kind not in ("tween", "progress"):
+                raise Unread("the value it follows is moved by steps, which are not known before the scene plays")
+            item = reads._items.get(id(clip.interval))
+            start, end = frame_of(compiler, item, "start"), frame_of(compiler, item, "end")
+            if clip.kind == "tween":
+                rate = PARTS if clip.rate is None else reads.over([clip.rate], PARTS).reshape(-1, len(PARTS))[0]
+                starts = now if not isinstance(clip.start, tuple) else [number(v) for v in clip.start[:n]]
+                ways = [a + rate * (number(b) - a) for a, b in zip(starts, clip.end[:n])]
+            else:
+                starts = np.array(now).reshape(n, 1, 1)
+                held = {(id(node), prop, j): starts[j] for j in range(n)}
+                for other in reads.followed(clip.expr[:n]):
+                    if (name := (id(other[0]), other[1], other[2])) not in held:
+                        its = _route(compiler, reads, other, made)
+                        if not its.known or math.isnan(start + end):
+                            raise Unread("a value it follows moves to where another value is then, at a time that is not known "
+                                         "before the scene plays")
+                        held[name] = np.array([[its.at(f) for f in start + (end - start) * PARTS]])
+                ways = [reads.over([e], PARTS[None, :], starts, held).reshape(-1, len(PARTS))[0] for e in clip.expr[:n]]
+            now = [float(way[-1]) for way in ways]
+            self.clips.append((start, end, ways[k]))
+            self.moves += _legs(ways[k], start, end)
+        self.known = not any(math.isnan(f) for m in self.moves for f in (m.start, m.end)) and all(
+            a.end <= b.start for a, b in zip(self.moves, self.moves[1:]))
+
+    def at(self, frame: float) -> float:
+        now = self.first
+        for start, end, way in self.clips:
+            if frame > start:
+                now = float(way[-1] if frame >= end else np.interp((frame - start) / (end - start), PARTS, way))
+        return now
+
+    def stops(self, spans) -> list[float]:
+        """The numbers it rests at in `spans` of frames, or at any time where their order is not known."""
+        values = [self.first, *(float(m.way[-1]) for m in self.moves)]
+        if not self.known:
+            return values
+        since, until = [-math.inf, *(m.end for m in self.moves)], [*(m.start for m in self.moves), math.inf]
+        return [v for v, a, b in zip(values, since, until) if together([(a, b)], spans)]
+
+    def passes(self, spans) -> list[float]:
+        """The ends of each of its moves in `spans`, and as far as it goes past them (`there_and_back`)."""
+        out = []
+        for m in self.moves:
+            if not self.known or any(m.start < b and m.end > a for a, b in spans):
+                ends, slack = sorted((float(m.way[0]), float(m.way[-1]))), 1e-9 * np.ptp(m.way)
+                low, high = float(m.way.min()), float(m.way.max())
+                out += [low if low < ends[0] - slack else ends[0], high if high > ends[1] + slack else ends[1]]
+        return out
+
+
+def _route(compiler, reads: Reads, key, made: dict) -> _Route:
+    name = id(key[0]), key[1], key[2]
+    if name not in made:
+        made[name] = None  # being made
+        made[name] = _Route(compiler, reads, key, made)
+    if made[name] is None:
+        raise Unread("a value it follows is worked out from itself")
+    return made[name]
+
+
+def _legs(way: np.ndarray, start: float, end: float) -> list[_Move]:
+    """A move, or several where the value stays for a while on the way: at the far end of a
+    `there_and_back_with_pause`, or before and after its own part of a `LaggedStart`."""
+    n = len(way) - 1
+    stays = np.concatenate([[0], np.abs(np.diff(way)) <= 1e-9 * np.ptp(way), [0]]).astype(int)
+    out, at = [], 0
+    for a, b in [*np.flatnonzero(np.diff(stays)).reshape(-1, 2), (n, n)]:
+        if b - a < 4 and a < n:
+            continue
+        if a > at:
+            leaves, comes = np.ceil(start + (end - start) * at / n), np.floor(start + (end - start) * a / n)
+            out.append(_Move(float(leaves), float(np.maximum(leaves, comes)), way[at:a + 1]))
+        at = b
+    return out
+
+
+def frame_of(compiler, item, at: str) -> float:
+    """The solved frame of an animation's "start" or "end", nan where it is not known."""
     try:
         return math.nan if item is None else float(compiler.solved_frame(item, at))
     except (DiagnosticError, NotImplementedError, RuntimeError, ValueError):
         return math.nan
 
 
-def _shown(compiler, labels, nodes_of) -> tuple[float, float]:
-    """The frames between which any of the labels is on screen, as far as the timeline says."""
-    from palladion.timeline.animation import manim_flags
+def together(a, b) -> bool:
+    """Whether a span of frames of `a` meets one of `b`; one frame alone is a span too."""
+    return any(p[0] < max(q[1], q[0] + .5) and q[0] < max(p[1], p[0] + .5) for p in a for q in b)
 
-    first, last = [], []
-    listed = {id(p) for m in getattr(compiler.s, "mobjects", ()) for p in m.get_family()}
-    for label in labels:
-        mine = nodes_of([label]).keys()
-        on, off = [], []
-        for item in compiler.items:
-            introduces, removes = manim_flags(item)
-            if (introduces or removes) and mine & nodes_of(item.mobjects).keys():
-                (off if removes else on).append(_frame(compiler, item, "end" if removes else "start"))
-        there = not on or any(id(p) in listed for p in label.get_family())
-        first.append(-math.inf if there or any(map(math.isnan, on)) else min(on))
-        last.append(max(off) if off and not any(map(math.isnan, off)) and (not on or max(off) > max(on)) else math.inf)
-    return min(first), max(last)
+
+def _rests(routes, own, spans) -> dict[tuple, list]:
+    """The values, one for each of `routes`, at every moment of the film at which none of those `own`
+    moves and the label shows (`spans` of frames), as another value comes to rest or it does; and the
+    frames that is so for. The label is to be clear at each."""
+    if not all(r.known for r in routes):  # any may meet any
+        return dict.fromkeys(product(*(r.stops(spans) for r in routes)), [(-math.inf, math.inf)])
+    ends, out = sorted({m.end for r in routes for m in r.moves}), {}
+    for on, off in spans:
+        for t in [on, *(f for f in ends if on < f < off)]:
+            leaves = min((m.start for n in own for m in routes[n].moves if m.end > t), default=math.inf)
+            if leaves < t or leaves == t == on:
+                continue
+            until = min(leaves, off, *(f for f in ends if f > t))
+            out.setdefault(tuple(r.at(t) for r in routes), []).append((t, until))
+    return out
+
+
+# -- what is drawn ---------------------------------------------------------------------------
+
+class _Rows(Reads):
+    """`reads` with some values held at a row of numbers each, for all rows at once."""
+
+    class Mixed(Exception):
+        """It follows another value too."""
+
+    def __init__(self, reads: Reads, held: dict):
+        self.__dict__.update(reads.__dict__)
+        self._others, self._held = reads._now, held
+
+    def followed(self, exprs) -> list:
+        if any((id(node), prop, k) not in self._held for node, prop, k in super().followed(exprs)):
+            raise _Rows.Mixed
+        return []
+
+    def over(self, exprs, along=None, starts=(), held=None, counts=None) -> np.ndarray:
+        lead = [1] * (1 if along is None else np.ndim(along))
+        self._now = {**self._others, **{key: v.reshape(-1, *lead) for key, v in self._held.items()}}
+        return super().over(exprs, along, starts, held, counts)
+
+    def swept(self, exprs, along=None, room=None) -> tuple[np.ndarray, float]:
+        got = self.over(exprs, along)
+        return got.reshape(len(got), -1, 2), 0.
+
+
+class _Row(Reads):
+    """The same for one row. What was measured for all is taken from there, what follows none of them is
+    measured once, and what they only shift is measured once and shifted."""
+
+    def __init__(self, film: _Film, row: int):
+        self.__dict__.update(film.reads.__dict__)
+        self._film, self._row, self._hit, self._many = film, row, False, False
+        self._now = {**film.reads._now, **{key: float(v[row]) for key, v in film.held.items()}}
+
+    def followed(self, exprs) -> list:
+        found = super().followed(exprs)
+        left = [(node, prop, k) for node, prop, k in found if (id(node), prop, k) not in self._film.held]
+        self._hit |= len(left) < len(found)
+        return left
+
+    def rows(self, key, make):
+        kept = self._film.kept
+        if key not in kept:
+            try:
+                kept[key] = make(self._film.all)
+            except _Rows.Mixed:
+                kept[key] = None
+        if kept[key] is None:
+            return make(self)
+        arrays, more = kept[key]
+        self._many |= any(len(a) > 1 for a in arrays)
+        return [a[min(self._row, len(a) - 1)][None] for a in arrays], more
+
+    def once(self, key, make):
+        kept = self._film.once
+        if key in kept:
+            return kept[key]
+        self._hit = self._many = False
+        got = make()
+        if not (self._hit or self._many):
+            kept[key] = got
+        return got
+
+    def mark(self, key, name: str, parts, room) -> Mark:
+        kept = self._film.once
+        if key not in kept:
+            kept[key] = self._sorted(parts, room)
+        still, shifts, which, rest = kept[key]
+        by = shifts[:, min(self._row, shifts.shape[1] - 1)]
+        points, boxes = still.points + by[which[0]], still.boxes + np.tile(by[which[1]], 2)
+        fills, reach = [f + by[n] for f, n in zip(still.fills, which[2])], still.reach
+        if rest:
+            more = mark_of(name, rest, self, room)
+            points, boxes = np.concatenate([points, more.points]), np.concatenate([boxes, more.boxes])
+            fills, reach = fills + more.fills, max(reach, more.reach)
+        return Mark(name, points, reach, fills, boxes)
+
+    def _sorted(self, parts, room) -> tuple:
+        """The parts that no value changes but by a shift: one mark of them as they are in the first row,
+        their shifts in each, `(parts, rows, 2)`, and which of them each point, box and outline is of; and
+        the parts that are left."""
+        from palladion.plot.functions import ParametricFunction
+
+        marks, shifts, rest, first = [], [], [], _Row(self._film, 0)
+        for part in parts:
+            first._hit = first._many = False
+            mark, by = mark_of("", [part], first, room), np.zeros((1, 2))
+            if first._many:  # (the room says where the poles of a curve are: it is measured in each row)
+                by = None if isinstance(part, ParametricFunction) else _shift(self._film.kept[part][0])
+            if first._hit or by is None:
+                rest.append(part)
+                continue
+            if first._many:  # whole: what is outside in the first row may come in
+                mark = mark_of("", [part], first, (-math.inf, -math.inf, math.inf, math.inf))
+            marks.append(mark), shifts.append(by)
+        rows = max(map(len, shifts), default=1)
+        which = [np.repeat(np.arange(len(marks)), [len(of(m)) for m in marks]).astype(int) for of in (
+            lambda m: m.points, lambda m: m.boxes, lambda m: m.fills)]
+        still = Mark("", np.concatenate([np.zeros((0, 2)), *(m.points for m in marks)]), max((m.reach for m in marks), default=0.),
+                     [f for m in marks for f in m.fills], np.concatenate([np.zeros((0, 4)), *(m.boxes for m in marks)]))
+        return still, np.array([np.broadcast_to(by, (rows, 2)) for by in shifts]).reshape(-1, rows, 2), which, rest
+
+
+def _shift(arrays) -> np.ndarray | None:
+    """How far a part is shifted in each row from where it is in the first; None where it is more than a shift."""
+    rows, by = max(map(len, arrays)), None
+    for a in arrays:
+        at = np.flatnonzero(np.isfinite(a).all(axis=(0, 2)))
+        if not a.shape[1]:
+            continue
+        if len(a) < rows or not len(at):
+            return None
+        by = a[:, at[0]] - a[0, at[0]] if by is None else by
+        off = a - a[0] - by[:, None]
+        if (np.isfinite(a) != np.isfinite(a[0])).any() or np.abs(off[np.isfinite(off)]).max() > 1e-9:
+            return None
+    return by
 
 
 class _Instant:
-    """What is drawn when the values the points follow are at `values`."""
+    """What is drawn at one row of the values."""
 
-    def __init__(self, plan, reads: Reads, keys, values, memo):
-        held = {(id(k[0]), k[1], k[2]): float(v) for k, v in zip(keys, values)}
-        self.curves, self.marks, self.room = plan._look(_At(reads, held, memo))
-        self.values = values
-        self.placed: list[Mark] = []  # the labels already placed
+    def __init__(self, curves: list, marks: list[Mark], room: tuple):
+        self.curves, self.marks, self.room, self._boxes = curves, marks, room, None
+
+    def touched(self, at, half, than: float) -> np.ndarray:
+        """Which of the boxes (middles `at`, half sizes `half`) are nearer than this to each thing drawn,
+        `(boxes, things)`: the curves in their order, then the marks."""
+        if self._boxes is None:  # each point is a box of no size
+            things = [*(Mark("", np.concatenate(c.runs), c.reach) for c in self.curves), *self.marks]
+            sizes = [len(t.points) for t in things], [len(t.boxes) for t in things]
+            points, boxes = np.concatenate([t.points for t in things]), np.concatenate([t.boxes for t in things])
+            which = np.concatenate([np.repeat(np.arange(len(things)), n) for n in sizes])
+            self._boxes = (np.concatenate([points, (boxes[:, :2] + boxes[:, 2:]) / 2]),
+                           np.concatenate([np.zeros_like(points), (boxes[:, 2:] - boxes[:, :2]) / 2]),
+                           np.concatenate([np.repeat([t.reach for t in things], sizes[0]), np.zeros(len(boxes))]), which)
+            self._fills = [(n, f, f.min(axis=0), f.max(axis=0)) for n, t in enumerate(things) for f in t.fills]
+        middles, halves, reach, which = self._boxes
+        low, high = at.min(axis=0) - half - than, at.max(axis=0) + half + than
+        far = halves + reach[:, None]
+        near = np.flatnonzero(((middles + far >= low) & (middles - far <= high)).all(axis=1))
+        off = np.maximum(np.abs(middles[near] - at[:, None]) - halves[near] - half, 0.)
+        hit = np.sqrt((off * off).sum(axis=2)) - reach[near] < than
+        out = np.zeros((len(at), len(self.curves) + len(self.marks)), dtype=bool)
+        for n in np.unique(which[near]):
+            out[:, n] = hit[:, which[near] == n].any(axis=1)
+        for n, outline, least, most in self._fills:
+            if (most >= low).all() and (least <= high).all():
+                out[:, n] |= _within(at, outline)
+        return out
 
 
-def place(plan, compiler, reads: Reads, keys, who, nodes_of) -> tuple[list, float]:
+class _Film:
+    """What is drawn at each of `rows`, numbers for `keys`, the values the points follow. Each part is
+    measured once, for all rows (`_Rows`), and an instant is put together from that (`_Row`)."""
+
+    def __init__(self, plan, compiler, reads: Reads, keys, rows, spans, on_screen):
+        self.plan, self.reads, self.keys, self.index = plan, reads, keys, {row: n for n, row in enumerate(rows)}
+        self.held = {(id(node), prop, k): v for (node, prop, k), v in zip(keys, np.array(rows, dtype=float).T)}
+        self.all, self.kept, self.once, self.instants = _Rows(reads, self.held), {}, {}, {}
+        self.offsets = {}  # of the labels already placed: the offset from its point at a row
+        self._spans = {id(label): span for label, span in zip(plan.labels, spans)}
+        self._on_screen = lambda mob: on_screen(compiler, mob)
+        self._seen = [None if (much := getattr(plan._mark(k), "_plot_opacity", None)) is None or k not in plan.follow
+                      else self._opacity(much) for k in range(len(plan.labels))]
+
+    def _opacity(self, much) -> np.ndarray | None:
+        try:
+            return self.all.over([much]).ravel()
+        except _Rows.Mixed:
+            return None
+
+    def __getitem__(self, row) -> _Instant:
+        if row not in self.instants:
+            self.instants[row] = _Instant(*self.plan._look(_Row(self, self.index[row])))
+        return self.instants[row]
+
+    def seen(self, k: int, row) -> bool:
+        """Whether point `k` is inside the live plot it is on."""
+        much = self._seen[k]
+        return much is None or much[min(self.index[row], len(much) - 1)] > 1e-6
+
+    def shows(self, mob, frames) -> bool:
+        """Whether `mob` may be on screen at some of `frames`, spans of them."""
+        if id(mob) not in self._spans:
+            self._spans[id(mob)] = self._on_screen(mob)
+        return together(self._spans[id(mob)], frames)
+
+    def around(self, k: int, row, frames) -> tuple[list[Point], list[Mark]]:
+        """What label `k` keeps off at a row, at `frames`, beside what is named: the other points whose names
+        show then, and the marks of the rest that shows, those names among it."""
+        i, plan = self[row], self.plan
+        points, marks = [], [m for m, mob in zip(i.marks[len(i.marks) - len(plan.drawn):], plan.drawn) if self.shows(mob, frames)]
+        for j, c in enumerate(i.curves):
+            if j == k or not isinstance(c, Point) or not self.seen(j, row):
+                continue
+            if self.shows(plan.labels[j], frames):
+                points.append(c)
+                if j in self.offsets:
+                    marks.append(_box_mark(plan, j, c.at + self.offsets[j](row)))
+            elif plan._mark(j) is plan.curves[j] and self.shows(plan.curves[j], frames) and not (
+                    isinstance(own := i.curves[k], Point) and np.hypot(*(c.at - own.at)) + c.reach <= own.reach + TOUCH):
+                marks.append(Mark(c.name, c.at[None], c.reach))  # a dot that is not named, and not under this one
+        return points, marks
+
+
+# -- the places ------------------------------------------------------------------------------
+
+def place(plan, compiler, reads: Reads, keys, who, spans, on_screen) -> tuple[list, float]:
     """Finds every place of a plan with a point that moves: the middles of the labels that stay, None for
-    those that go, whose offsets are stored; and the scale of the ones that stay."""
+    those that go, whose offsets are stored; and the scale of the ones that stay. `spans` are those of the
+    frames each label shows in, and `on_screen(compiler, mob)` those of another object."""
     if len(keys) > 3:
         raise ValueError(f"{who}: the points follow {len(keys)} values at once: label them apart, a CurveLabels for each")
-    shown = _shown(compiler, plan.labels, nodes_of)
-    routes = [_route(compiler, reads, key, shown) for key in keys]
-    rests = list(dict.fromkeys(product(*(r for r, _ in routes))))
-    if len(rests) > 40:
-        raise ValueError(f"{who}: the points come to rest at {len(rests)} places while their labels show: label them in "
-                         "parts, and fade each out before the next")
-    memo: dict = {}
-    at_rest = [_Instant(plan, reads, keys, v, memo) for v in rests]
+    made = {}
+    routes = [_route(compiler, reads, key, made) for key in keys]
     movers = [k for k, f in plan.follow.items() if np.ptp(reads.over(list(f.at)).reshape(-1, 2), axis=0).max() > 1e-6]
     still = [k for k in range(len(plan.labels)) if k not in movers]
-    ways = []  # where each label and its point go
-    for k in movers:
-        mine = {(id(node), prop, c) for node, prop, c in reads.followed(plan.follow[k].at)}
+    rests, walks, rows = {}, {}, {}
+    for k in range(len(plan.labels)):
+        mine = {(id(node), prop, c) for node, prop, c in reads.followed(plan.follow[k].at)} if k in movers else ()
         own = [n for n, (node, prop, c) in enumerate(keys) if (id(node), prop, c) in mine]
-        tries, clear = _clear_at_rest(plan, k, at_rest)
-        if len(own) == 1 and routes[own[0]][1]:
-            ways += _along_its_way(plan, k, reads, keys, own[0], routes, rests, tries, clear, at_rest, memo)
+        rests[k] = _rests(routes, own, spans[k])
+        if k in movers and len(rests[k]) > 40:
+            raise ValueError(f"{who}: the points come to rest at {len(rests[k])} places while their labels show: label them "
+                             "in parts, and fade each out before the next")
+        first = next(iter(rests[k]), None) or tuple(r.at(spans[k][0][0] if spans[k] else -math.inf) for r in routes)
+        if len(own) == 1 and (passes := routes[own[0]].passes(spans[k])):
+            n, ends = own[0], [*(row[own[0]] for row in rests[k]), *passes]
+            walks[k] = n, [(*first[:n], float(v), *first[n + 1:]) for v in np.linspace(min(ends), max(ends), GRID)]
+        elif not rests[k]:  # on the way all the time it shows: where it comes on, and where it goes
+            rests[k] = {tuple(r.at(f) for r in routes): [(f, f)] for span in spans[k] for f in span}
+        rows |= dict.fromkeys([first, *rests[k], *(walks[k][1] if k in walks else ())])
+    film, ways = _Film(plan, compiler, reads, keys, list(rows), spans, on_screen), []  # where each label and its point go
+    for k in movers:
+        at_rest = {row: frames for row, frames in rests[k].items() if film.seen(k, row)}
+        tries, costs = _clear_at_rest(film, k, at_rest)
+        if k in walks:
+            ways += [(k, way) for way in _along_its_way(film, k, *walks[k], at_rest, tries, costs)]
         else:
-            _one_offset(plan, k, tries, clear, at_rest)
-        for i in at_rest:
-            i.placed.append(Mark(i.curves[k].name, i.curves[k].at[None], i.curves[k].reach))
+            _one_offset(film, k, tries, costs)
     places, scale = [None] * len(plan.labels), 1.
     if still:
         curves, marks, room = plan._look(reads, drawn=False)
-        curves, count = [curves[k] for k in still], len(marks)
-        marks += [m for i in at_rest for m in (*i.marks[count:], *i.placed)]
+        curves, by = [curves[k] for k in still], []
+        for k in still:
+            by.append([])
+            for row, frames in rests[k].items():
+                points, more = film.around(k, row, frames)
+                by[-1] += [*more, *(Mark(p.name, p.at[None], p.reach) for p in points)]
+        passing = [[way for j, way in ways if together(spans[j], spans[k])] for k in still]
         try:  # off all that goes by, or off where it rests
-            got, scale = plan._choose(curves, [*marks, *ways], room, who, still)
+            got, scale = plan._choose(curves, marks, room, who, still, [a + b for a, b in zip(by, passing)])
         except ValueError:
-            got, scale = plan._choose(curves, marks, room, who, still)
+            got, scale = plan._choose(curves, marks, room, who, still, by)
         for k, at in zip(still, got):
             places[k] = at
     return places, scale
@@ -193,29 +465,35 @@ def _box_mark(plan, k, at) -> Mark:
     return Mark(_named(plan.labels[k]), boxes=np.hstack([at - half, at + half]))
 
 
-def _clear_at_rest(plan, k: int, at_rest) -> tuple[_Places, np.ndarray]:
+def _clear_at_rest(film: _Film, k: int, rests) -> tuple[_Places, np.ndarray]:
     """Offsets of label `k` from its point to try, and what each costs at each rest, `(rests, offsets)`:
     infinite where it is not clear there."""
-    half, wish = np.array(plan.sizes[k]) / 2, plan.wishes[k]
+    plan = film.plan
+    half, wish, reach = np.array(plan.sizes[k]) / 2, plan.wishes[k], film[next(iter(film.index))].curves[k].reach
+    pictures = []
+    for row, frames in rests.items():
+        i, (points, marks) = film[row], film.around(k, row, frames)
+        named = [c for c in i.curves if not isinstance(c, Point)]
+        pictures.append((row, i, [i.curves[k], *named, *points], [*i.marks[:len(i.marks) - len(plan.drawn)], *marks]))
     for level, (share, nearer) in enumerate(CLOSER):
         buff = plan.buff * share
-        point = Point("", [np.zeros((1, 2))], at_rest[0].curves[k].reach)
+        point = Point("", [np.zeros((1, 2))], reach)
         tries = _around(point, half, buff, [plan.buff * f for f in FAR] if level == len(CLOSER) - 1 else ())
         tries = tries.keep(np.arange(len(tries.at)) % 2 == 0)
         own = to_curve(tries.at, half, point)
         tries.at = tries.at + tries.out * (buff + tries.extra - own)[:, None]  # a corner comes nearer
-        costs, blocks = np.full((len(at_rest), len(tries.at)), math.inf), None
-        for n, i in enumerate(at_rest):
-            spot = i.curves[k].at
+        costs, blocks = np.full((len(rests), len(tries.at)), math.inf), None
+        for n, (row, i, curves, marks) in enumerate(pictures):
+            spot = curves[0].at
             here = _Places(spot + tries.at, np.tile(spot, (len(tries.at), 1)), tries.out, np.arange(len(tries.at)) * 1.,
                            tries.above, tries.extra, tries.cost)
             if wish.side is not None:
                 here = here.keep(here.out @ np.asarray(wish.side, dtype=float)[:2] > .5)
-            left, near, found = _clear(here, k, i.curves, half, i.room, [*i.marks, *i.placed], buff, nearer)
+            left, near, found = _clear(here, 0, curves, half, i.room, marks, buff, nearer)
             if not len(left.at):
                 blocks = [(name, c) for name, c in found.most_common() if c]
-                at = ", ".join(f"{v:.4g}" for v in i.values)
-                when = f"where the value it follows is {at}" if len(i.values) == 1 else f"where the values are {at}"
+                at = ", ".join(f"{v:.4g}" for v in row)
+                when = f"where the value it follows is {at}" if len(row) == 1 else f"where the values are {at}"
                 break
             costs[n, left.along.astype(int)] = left.cost + 1. - np.minimum(near, OPEN) / OPEN + 2. * left.extra
         if blocks is None:
@@ -223,34 +501,35 @@ def _clear_at_rest(plan, k: int, at_rest) -> tuple[_Places, np.ndarray]:
     raise NoPlace(k, blocks, when=when)
 
 
-def _one_offset(plan, k: int, tries: _Places, costs, at_rest) -> None:
+def _one_offset(film: _Film, k: int, tries: _Places, costs) -> None:
     """The offset that is clear at every rest and costs least."""
-    total = costs.sum(axis=0)
+    total = costs.sum(axis=0) if len(costs) else tries.cost
     if not np.isfinite(total).any():
         raise NoPlace(k, [("one place beside it wherever it comes to rest", 1)])
     by = tries.at[int(np.argmin(total))]
-    for i in at_rest:
-        i.placed.append(_box_mark(plan, k, i.curves[k].at + by))
-    plan.follow[k].by.value = tuple(map(float, by + plan.off[k]))
+    film.offsets[k] = lambda row: by
+    film.plan.follow[k].by.value = tuple(map(float, by + film.plan.off[k]))
 
 
-def _along_its_way(plan, k, reads, keys, own: int, routes, rests, tries, costs, at_rest, memo) -> list[Mark]:
-    """The offset as a function of the one value the point follows: of those clear at each rest, and
-    between them, the way round the point that costs least. Gives all that the label and its point pass."""
-    half, (stops, moves) = np.array(plan.sizes[k]) / 2, routes[own]
-    ends = [*stops, *(v for m in moves for v in m)]
-    low, high = min(ends), max(ends)
-    grid = np.linspace(low, high, GRID)
-    step = grid[1] - grid[0]
-    price, count = np.zeros((GRID, len(tries.at))), len(tries.at)
-    walk = [_Instant(plan, reads, keys, [v if n == own else r for n, r in enumerate(rests[0])], memo) for v in grid]
-    rides = _rides(k, walk)
+def _along_its_way(film: _Film, k: int, own: int, walk, rests, tries, costs) -> list[Mark]:
+    """The offset as a function of the one value the point follows, over the rows of `walk`: of those clear
+    at each rest, and between them, the way round the point that costs least. Gives all that the label and
+    its point pass."""
+    plan, rows, walk = film.plan, walk, [film[row] for row in walk]
+    half, grid, count = np.array(plan.sizes[k]) / 2, np.array([row[own] for row in rows]), len(tries.at)
+    low, high, step = grid[0], grid[-1], grid[1] - grid[0]
+    price = np.zeros((GRID, count))
+    rides = np.all([i.touched(i.curves[k].at[None], np.zeros(2), SPACING)[0] for i in walk], axis=0)  # is on all the way
     for n, i in enumerate(walk):
+        if not film.seen(k, rows[n]):
+            continue
         at = i.curves[k].at + tries.at
         out = np.any((at - half < np.array(i.room[:2])) | (at + half > np.array(i.room[2:])), axis=1)
         price[n] = OUT * out + .3 * tries.cost + tries.extra
-        for j, thing, find in _things(i, k):
-            price[n] += np.where(find(at, half, thing) < TOUCH, OWN if j in rides else OTHER, 0.)
+        touched = i.touched(at, half, TOUCH)
+        for j in np.flatnonzero(touched.any(axis=0)):
+            if j != k:
+                price[n] += np.where(touched[:, j], OWN if rides[j] else OTHER, 0.)
     price /= GRID
     held = np.zeros(GRID, dtype=bool)
     pairs = set()  # the values on either side of a rest have one place, the rest's
@@ -279,33 +558,12 @@ def _along_its_way(plan, k, reads, keys, own: int, routes, rests, tries, costs, 
         smooth = by.copy()
         smooth[1:-1] = .5 * by[1:-1] + .25 * (by[:-2] + by[2:])
         by = np.where(held[:, None], by, smooth)
-    for i in at_rest:
-        spot = np.array([np.interp(i.values[own], grid, by[:, c]) for c in (0, 1)])
-        i.placed.append(_box_mark(plan, k, i.curves[k].at + spot))
-    node, prop, c = keys[own]
+    film.offsets[k] = lambda row: np.array([np.interp(row[own], grid, by[:, c]) for c in (0, 1)])
+    (node, prop, c), store = film.keys[own], plan.follow[k].by
     table = X.SampledTable(low, high, by + plan.off[k])
-    v = node.read(prop, c)
-    plan.follow[k].by.value = tuple(X.sampled(table, v, i) for i in (0, 1))
+    store.value = tuple(X.sampled(table, node.read(prop, c), i) for i in (0, 1))
     spots = np.array([i.curves[k].at for i in walk])
     return [_box_mark(plan, k, spots + by), Mark(walk[0].curves[k].name, spots, walk[0].curves[k].reach)]
 
 
-def _things(i: _Instant, k: int):
-    """All that is drawn at an instant but the point itself, each with a name of its own."""
-    for j, c in enumerate(i.curves):
-        if j != k:
-            yield ("curve", j), c, to_curve
-    for j, m in enumerate(i.marks):
-        yield ("mark", j), m, to_mark
-
-
-def _rides(k: int, walk) -> set:
-    """What the point is on all the way."""
-    on = None
-    for i in walk:
-        here = {j for j, thing, find in _things(i, k) if find(i.curves[k].at[None], np.zeros(2), thing)[0] < SPACING}
-        on = here if on is None else on & here
-    return on or set()
-
-
-__all__ = ["Follow", "followed", "place"]
+__all__ = ["Follow", "followed", "frame_of", "place", "together"]

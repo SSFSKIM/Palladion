@@ -99,3 +99,14 @@ def test_what_the_page_says_of_the_files():
     assert abs(losses["raindrop"]) < .05
     # every shot that loses a quarter of a decibel saves a tenth of its file or more
     assert all(size[n]["coverage2d"] < .9*size[n]["tier0"] for n, loss in losses.items() if loss > .25)
+
+
+def test_what_the_page_says_of_3d():
+    found = json.loads(study.SOLIDS.read_text())
+    assert set(found) == set(study.solids())
+    for name, row in found.items():
+        assert row["frames"] == suite.SHOTS[name][3]
+        line, = [line for line in PAGE.splitlines() if line.startswith(f"| `{name}`,")]
+        said = [f"{row['frames']:,}", *("{least_db} dB, {worst} code{s}".format(**row[h], s="s"*(row[h]["worst"] > 1)) for h in ("1080", "2160"))]
+        assert [c.strip() for c in line.split("|")[2:-1]] == said
+    assert "up to 16 codes" in PAGE and max(r[h]["worst"] for r in found.values() for h in ("1080", "2160")) == 16

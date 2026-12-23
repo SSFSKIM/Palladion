@@ -8,8 +8,10 @@ import pytest
 import palladion as P
 from palladion.animation.tests.conftest import pld_ir  # noqa: F401
 from palladion.animation.tests.test_transform_owned_build import _run
+from palladion.layout.tests.test_item_animations import drawn, films  # noqa: F401
 from palladion.layout.tests.test_number_items import ink, measured, name, read  # noqa: F401
 from palladion.runner.tests.test_runner import needs_daemon, runtime  # noqa: F401
+from palladion.tex.tests.test_following_number import drawn as drawn_by
 
 pytestmark = [needs_daemon, pytest.mark.usefixtures("measured")]
 
@@ -56,26 +58,45 @@ def test_what_it_is_placed_by_does_not_change_with_the_value(pld_ir, tmp_path): 
     assert np.ptp(digits[:, 0]) < .03 and np.ptp(digits[:, 2]) > np.ptp(digits[:, 0])
 
 
-def test_the_words_after_a_number_move_only_with_the_count_of_its_digits(pld_ir, tmp_path):  # noqa: F811
+def test_nothing_in_the_line_moves_but_with_the_count_of_the_digits(films):  # noqa: F811
+    """While a number counts, each digit stands in the middle of its slot, and what follows at one distance."""
     v = P.ValueTracker(-10.)
-    n = number(v.value, -100, 2000)
-    line = P.Readout("total ", n, " euros", ", ", number(v.value * 2, -200, 4000))
+    line = P.Readout("total ", number(v.value, -100, 2000), " euros", ", ", number(v.value * 2, -200, 4000))
     before, room = read(line[0]), read(line)
-    line[2].node.key = "euros"
-    name(n)
     s = P.Scene(fps=60)
     s.add(v, line)
     s.play(v.animate(rate_func=P.linear, run_time=2).set_value(2000))
-    ev, seen, ends = _run(s, tmp_path, pld_ir), {}, []
-    for f in range(121):
-        value = -10 + 2010 * f / 120
-        at, box = float.fromhex(ev.node("euros", f)["world"][12]), ink(ev, n, f)
-        seen.setdefault((len(f"{abs(round(value, 1)):,.1f}"), round(value, 1) < 0), set()).add(round(at, 6))
-        ends.append(at - box[2])
-        assert box[0] > before[2]
-    assert all(len(places) == 1 for places in seen.values()) and len(seen) >= 4
-    assert max(ends) - min(ends) < .2  # a 1 is narrower than the other digits
+    film, stood, gaps, em = films.of(s), {}, [], line[1].node.style.font_size
+    for f in range(120):
+        shown = f"{round(-10 + 2010 * f / 120, 1):,.1f}"
+        boxes = drawn(film, f)[:, :4]
+        glyphs = boxes[boxes[:, 0].argsort()][1:2 + len(shown)]  # after "total", to "euros"
+        middles = (glyphs[:-1, 0] + glyphs[:-1, 2]) / 2
+        assert glyphs[0, 0] > before[2]
+        for i, x in enumerate([*middles, glyphs[-1, 0]]):
+            stood.setdefault((len(shown), shown[0] == "-", i), []).append(x)
+        gaps.append(glyphs[-1, 0] - middles[-1])
+        apart = [b - a for a, b, two in zip(middles, middles[1:], zip(shown, shown[1:])) if "".join(two).isdigit()]
+        np.testing.assert_allclose(apart, .5 * em, atol=.03 * em)  # the font's advance
+    assert len({(count, minus) for count, minus, _ in stood}) >= 4
+    assert max(np.ptp(x) for x in stood.values()) < .03 * em and np.ptp(gaps) < .03 * em
     assert read(line) == pytest.approx(room)
+
+
+@pytest.mark.parametrize("value", [-1111.11, -7.25, 0., 14.71, 120.4, 1111.17, 4488.])
+@pytest.mark.parametrize("more", [{}, {"unit": r"\%"}, {"unit": "^\\circ", "num_decimal_places": 0}, {"include_sign": True},
+                                  {"num_decimal_places": 2, "show_ellipsis": True}], ids=["plain", "unit", "raised", "sign", "dots"])
+def test_a_number_in_a_line_is_set_as_one_equation_would_set_it(value, more):
+    """Its glyphs stand to one another as the build sets the same string, with no arrangement of Manim's."""
+    v = P.ValueTracker(value)
+    n = number(v.value, -5000, 5000, **more)
+    P.Readout("is ", n, " so")
+    whole = P.DecimalNumber(value, font_size=36, **{"num_decimal_places": 1, **more})
+    em, src = whole.node.style.font_size, whole.node.source.encode()
+    want = np.array([it.ink[:2] for it in whole._structure.items]) * em
+    got = np.array([at for _, *at in drawn_by(n)])
+    assert [t for t, *_ in drawn_by(n)] == [src[a:b].decode() for a, b in (it.source for it in whole._structure.items)]
+    np.testing.assert_allclose(got - got[0], want - want[0], atol=2e-3 * em)
 
 
 def test_it_moves_and_scales_as_one_object():

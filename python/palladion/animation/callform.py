@@ -67,8 +67,9 @@ class Call:
     """The context of one handle call or admitted `Do` (`mobject.stepping.CALL`), from entry to
     return, refusal or exception. `who()` names the updater (or the `Do`) for refusals."""
 
-    def __init__(self, source: running.Source, who, chain, *, role_change=None):
+    def __init__(self, source: running.Source, who, chain, *, role_change=None, carrier=None):
         self.role_change = role_change
+        self.carrier = carrier  # the handle whose updaters it runs; None for a `Do`
         self.reads = running.ConcreteReads(source)
         self.who = who
         self.builder = chain  # the lowering's `Change.chain` (an updater's edit, taken whole)
@@ -176,6 +177,15 @@ class Call:
     def _note_unserved(self, what: str) -> None:
         if self.unserved is None:
             self.unserved = self._unserved(what)
+
+    def fills(self, h) -> bool:
+        """Whether `h` has a fill for the updater that is running (`updaters.fills_for`)."""
+        from . import bake, updaters
+
+        try:
+            return updaters.fills_for(h, self.carrier, getattr(bake._STEP, "fn", None))
+        except UpdaterRefused as e:
+            self.refuse(e)
 
     # -- reads ----------------------------------------------------------------------------
     def read(self, node, prop: str) -> tuple:

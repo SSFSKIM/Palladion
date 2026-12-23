@@ -6,6 +6,7 @@ from __future__ import annotations
 import bisect
 import math
 import numbers
+import re
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from fractions import Fraction
 from typing import NamedTuple
@@ -234,25 +235,34 @@ def _extremes(f, a: float, b: float) -> list[float]:
     return out
 
 
+_ESCAPED = re.compile(r"\\[%#&$_{} ]")   # a character of a unit's name, written as TeX has it
+_SPECIAL = re.compile(r"(?<!\\)[%#&$ ]")  # one that TeX would not set as it is; ^ and _ make m^2 and CO_2
+
+
 class multiples_of:
     r"""Writes the numbers of an axis as multiples of `unit`, named by `symbol`: π/2, π, 3π/2, or
-    45°, 90°. Given as `numbers=` of either axis, whether its range stays or is a `LiveRange`:
+    45°, 90°, or 20%, 40%. Given as `numbers=` of either axis, whether its range stays or is a `LiveRange`:
 
         P.Axes(x_range=(0, P.TAU, P.PI / 2), numbers=(P.multiples_of(P.PI, r"\pi"), True), ...)
         P.Axes(x_range=(0, P.TAU), numbers=(P.multiples_of(P.DEGREES, "°"), True), ...)  # an axis in radians
+        P.Axes(y_range=(0, 1), numbers=(True, P.multiples_of(.01, "%")), ...)            # a share of 1
 
     The axis then steps by round multiples of the unit where the range leaves it the step.
-    `symbol` is TeX for a constant (`r"\pi"`), counted in fractions, or a unit's name (`"°"`, `"cm"`),
-    counted in decimals. `P.multiples_of(1, "°")` is for an axis whose values are in degrees."""
+    `symbol` is TeX for a constant (`r"\pi"`), counted in fractions, or a unit's name (`"°"`, `"%"`, `"cm"`,
+    `"m^2"`), counted in decimals. `P.multiples_of(1, "°")` is for an axis whose values are in degrees."""
 
     def __init__(self, unit: float, symbol: str):
         if not isinstance(unit, numbers.Real) or isinstance(unit, bool) or not (math.isfinite(unit) and unit > 0):
             raise ValueError(f"multiples_of({unit!r}, ...): the unit is a number above 0, as P.PI")
-        if not isinstance(symbol, str) or not symbol.strip(" $"):
+        given = re.sub(r"^[ $]+|(?<!\\)[ $]+$", "", symbol) if isinstance(symbol, str) else ""
+        if not given:
             raise ValueError(f"multiples_of({unit!r}, {symbol!r}): name the unit, as r\"\\pi\" or \"°\"")
-        self.unit, self.symbol = float(unit), symbol.strip(" $")
-        self.turns = self.symbol in ("°", r"^\circ", r"\degree")
-        self.fractions = not self.turns and "\\" in self.symbol
+        self.unit, self.symbol = float(unit), given
+        self.turns = given in ("°", r"^\circ", r"\degree")
+        self.fractions = not self.turns and "\\" in _ESCAPED.sub("", given)
+        name = _SPECIAL.sub(lambda c: "\\" + c[0], given)
+        apart = "" if name.startswith(r"\%") else r"\,"  # as people set them: 45° and 50% closed up, 5 cm not
+        self._after = r"^\circ" if self.turns else rf"{apart}\mathrm{{{name}}}"
 
     def __repr__(self) -> str:
         return f"multiples_of({self.unit!r}, {self.symbol!r})"
@@ -261,7 +271,7 @@ class multiples_of:
         n = float(v) / self.unit
         if not self.fractions:
             text = f"{round(n, 9) + 0.:.9f}".rstrip("0").rstrip(".")
-            return f"${text}^\\circ$" if self.turns else f"${text}\\,\\mathrm{{{self.symbol}}}$"
+            return f"${text}{self._after}$"
         q = Fraction(n).limit_denominator(64)
         if abs(float(q) - n) > 1e-9 * max(1., abs(n)):
             raise ValueError(f"{self!r}: {float(v):g} is {n:.6g} of the unit, no simple fraction of it: give the axis a step "

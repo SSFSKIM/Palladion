@@ -32,6 +32,8 @@ class Recorded(ManimAnimation):
     author's line. A constructor only checks that its subjects are handles and keeps its
     arguments."""
 
+    _SAID = None  # the name the author wrote, where this is a part of that animation
+
     def __init__(self, mobject, *, backwards: bool = False, **kwargs):
         super().__init__(mobject, **kwargs)
         self.backwards = backwards
@@ -46,6 +48,7 @@ class Recorded(ManimAnimation):
         # are asked (`changes`).
         vars(self)["target"] = self.mobjects[0].animate(lag_ratio=self.lag_ratio)
         self.target.site = self.site
+        vars(self.target)["_made_seq"] = self._made_seq  # it says what it does at this one's line (`animate.fills`)
         self._record(self.target)
         return None
 
@@ -64,6 +67,12 @@ class Recorded(ManimAnimation):
                                       "`container.animate.<method>(...)` on the timeline")
         chain.rate_func = self._shape
         return chain.changes()
+
+    def _check(self, compiler) -> None:
+        from palladion.mobject.animate import refuse_filled_since
+
+        super()._check(compiler)
+        refuse_filled_since(compiler, self, self.target._left_unfilled(), self._SAID or type(self).__name__)
 
     def _handles(self) -> list:
         """The subject and the handles among the arguments the edits read (a mobject as a
