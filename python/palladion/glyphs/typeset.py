@@ -67,6 +67,7 @@ typesetter's order (AD9); the display order is a permutation of them.
 from __future__ import annotations
 
 import contextlib
+import warnings
 import weakref
 
 import numpy as np
@@ -88,6 +89,10 @@ from palladion.ir.schema_fb import ExprOp
 
 from .parts import GlyphSelection, TypesetGlyph
 from .structure import Structure, ask_structure
+
+
+class UnseenColorWarning(UserWarning):
+    """A colour was given to the node of a text or a number, which draws nothing itself."""
 
 
 def drawn_keys(members, memo: dict | None = None) -> list:
@@ -1166,10 +1171,10 @@ class GlyphTypeset(Typeset):
         for name, call in (("fill_color", "set_color"), ("stroke_color", "set_stroke")):
             if self._glyphs and _live(self.node.base(name)) \
                     and not any(_live(g.node.base(name)) for g in self._glyphs):
-                raise ValueError(f"{type(self).__name__}: its node's {name} follows a value, but the node draws "
-                                 f"nothing: each of its glyphs has a colour of its own. Write `mob.{call}(...)`, which gives the colour to "
-                                 "them, in place of setting it on `mob.node`")
-
+                said = (f"{type(self).__name__}: its node's {name} follows a value, but the node draws nothing: each of "
+                        f"its glyphs has a colour of its own. Write `mob.{call}(...)`, which gives the colour to "
+                        "them, in place of setting it on `mob.node`")
+                warnings.warn_explicit(UnseenColorWarning(said), UnseenColorWarning, *self.node.site[:2])
 
 
 __all__ = ["GlyphTypeset"]
