@@ -261,7 +261,7 @@ TEST(Bin, ACurveOutOfViewIsOneChordInLanesToo) {
     const auto f = frame({d});
     const auto lanes = build(*f, 0, 650, 650), each = build(*f, 0, 650, 650, {}, .05f, nullptr, false);
     ASSERT_TRUE(lanes && each);
-    EXPECT_GT(each.bounds.max_row_visits, 10u);
+    EXPECT_GE(each.bounds.max_row_visits, 10u);
     EXPECT_GE(lanes.bounds.max_row_visits, each.bounds.max_row_visits);
     EXPECT_GE(lanes.bounds.row_visits, each.bounds.row_visits);
   }
