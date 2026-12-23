@@ -416,7 +416,7 @@ class LoopChunks final : public ChunkPath {
     take();                                          // collected from here on
     for (const Share& s : shares) {
       const loop::Failure failure = run.engine.failure(s.id);
-      if (failure == loop::Failure::Sink && !s.encoder.opened().empty()))
+      if (failure == loop::Failure::Sink && !s.encoder.opened().empty())
         throw LoopRefusal(run.engine.failureText(s.id), s.film.packages[0], a_.bits == 10);
       if (!stopped || failure != loop::Failure::Cancelled) s.film.refuse_failure(run, s.id);
     }
