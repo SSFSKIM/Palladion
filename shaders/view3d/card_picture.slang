@@ -36,14 +36,14 @@ float4 cardCells(LayerSpot spot) {
     const uint4 ends = ((uint4*)spot.words)[0];
     const uint2 own = uint2(spot.q) + uint(LAYER_BORDER);
     const float4 v = (layerWide(ends.xy) + layerBytes(spot.words[4u + own.y * uint(LAYER_PITCH) + own.x]) * layerWide(ends.zw) * (1.0f / 255.0f)) * (1.0f / 65535.0f);
-    return float4(min(v.rgb, v.a), v.a);
+    return min(v, float4(1.0));
 }
-// What the card shows at a pixel: display-linear light times alpha.
+// What the card shows at a pixel: display-linear light times alpha. What a colour has beyond its alpha is light that was
+// added to it, and adds here too, as it would over black.
+float cardLight1(float v, float a) { return (a > 0.0 ? cardDecode1(min(v / a, 1.0)) * a : 0.0) + cardDecode1(max(v - a, 0.0)); }
 float4 cardLight(LayerSpot spot) {
     const float4 e = cardCells(spot);
-    if (e.a <= 0.0) return float4(0);
-    const float3 s = e.rgb / e.a;
-    return float4(float3(cardDecode1(s.r), cardDecode1(s.g), cardDecode1(s.b)) * e.a, e.a);
+    return float4(cardLight1(e.r, e.a), cardLight1(e.g, e.a), cardLight1(e.b, e.a), e.a);
 }
 float4 cardPicture(Shaded* v, uint card, uint2 p) {
     CardPicture* all = cardPictures(v);
