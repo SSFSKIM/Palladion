@@ -3,6 +3,8 @@ from page to page, and nothing left of an earlier run's. The strip (`--strip A-B
 
 from __future__ import annotations
 
+from fractions import Fraction
+
 import flatbuffers
 import pytest
 
@@ -15,14 +17,16 @@ def _reply(kind: str, frames=()) -> bytes:
     J.OutcomeStart(b)
     J.OutcomeAddOk(b, True)
     ok = J.OutcomeEnd(b)
-    start, vector = getattr(J, f"{kind}Start"), getattr(J, f"{kind}StartFramesVector")
-    vector(b, len(frames))
-    for f in reversed(frames):
-        b.PrependInt64(f)
-    fv = b.EndVector()
-    start(b)
+    listed = getattr(J, f"{kind}StartFramesVector", None)  # none in a FrameReply
+    if listed:
+        listed(b, len(frames))
+        for f in reversed(frames):
+            b.PrependInt64(f)
+        fv = b.EndVector()
+    getattr(J, f"{kind}Start")(b)
     getattr(J, f"{kind}AddOutcome")(b, ok)
-    getattr(J, f"{kind}AddFrames")(b, fv)
+    if listed:
+        getattr(J, f"{kind}AddFrames")(b, fv)
     if kind == "StoryboardReply":
         J.StoryboardReplyAddPage(b, 12)
     b.Finish(getattr(J, f"{kind}End")(b))
@@ -101,6 +105,35 @@ def test_a_sheet_of_parts_asks_for_each_packages_frames_under_its_labels(tmp_pat
     parts = [("a.pldn", "0" * 64, [40, 8], ["a 0:01.3", "a 0:00.2"]), ("b.pldn", "1" * 64, [3], None)]
     assert r.sheet_of_parts(parts, tmp_path / "film.sheet.png", "preview", (0, 0), first_cell=25)
     assert asked == parts
+
+
+def test_a_frame_made_of_two_pictures_is_asked_for_as_one(tmp_path, monkeypatch):
+    r = runner.Runner(out=tmp_path, stem="film", project=tmp_path)
+    asked = []
+
+    def job(name, payload, resources=(), root=""):
+        runner._check(payload, "SheetRequest" if name == "sheet" else "FrameRequest")
+        if name == "sheet":
+            q = J.SheetRequest.GetRootAs(payload, 0)
+            assert [q.Parts(i).Package() for i in range(q.PartsLength())] == [b"a.pldn", None, None]
+            of = [(q.Parts(i), q.Parts(i).Mixed(0), q.Parts(i).Labels(0).decode()) for i in (1, 2)]
+        else:
+            q = J.FrameRequest.GetRootAs(payload, 0)
+            assert (q.Package(), q.Out().decode()) == (None, str(tmp_path / "film.frame.png"))
+            of = [(q, q.Mixed(), None)]
+        for holds, m, label in of:
+            refs = [(holds.Packages(i).Path().decode(), holds.Packages(i).Hash().decode()) for i in range(holds.PackagesLength())]
+            over = m.Color() if m.Over() == J.Over.Color else (*refs[m.OverPackage()], m.OverFrame())
+            asked.append((runner.Mixed((*refs[m.Package()], m.Frame()), over, Fraction(m.WeightNum(), m.WeightDen())), label))
+        return _reply("SheetReply" if name == "sheet" else "FrameReply"), 0.1
+
+    monkeypatch.setattr(r, "_job", job)
+    a, b = ("a.pldn", "0" * 64, 285), ("b.pldn", "1" * 64, 7)
+    two, one = runner.Mixed(a, b, Fraction(8, 16)), runner.Mixed(b, 0x102030, Fraction(1))
+    parts = [("a.pldn", "0" * 64, [40], ["a"]), (two, "a > b"), (one, "b > #102030")]
+    assert r.sheet_of_parts(parts, tmp_path / "film.sheet.png", "preview", (0, 0))
+    assert r.mixed_frame(two, tmp_path / "film.frame.png", "preview", (0, 0), Fraction(19, 2))
+    assert asked == [(two, "a > b"), (one, "b > #102030"), (two, None)]
 
 
 @pytest.mark.parametrize("text", ["12", "9-3", "-3-9", "3-", "3-9,12", "3-99999999999"])
