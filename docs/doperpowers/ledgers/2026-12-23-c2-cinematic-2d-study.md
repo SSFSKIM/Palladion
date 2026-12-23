@@ -68,7 +68,7 @@ Ranked by what a viewer sees. Costs are GPU milliseconds a frame on an L4, 1080p
 | 8 | **One layer's outline as another's shadow or mask;** a lamp as a thing in the scene | paints, camera | one more read of a kept picture | layer distances (`C4`) |
 | 9 | **Paper, washes that stop short of the line, grain that dissolves an edge** | package paints | halftone and paper over the whole frame 0.05 / 1.2 (B) | pattern paints fixed to the screen or to the object; a short path for a repeating picture over the whole frame |
 | 10 | **Light above white inside a layer** | paints, `C4` | none in time; it fixes the format of kept pictures | decided before that format is |
-| 11 | **Textured lines of varying width** | the 2D function | 300 lines of 150 points 0.15 / 0.6 (B) | a stroke that stays one down to the pixel: width along it, place along and across |
+| 11 | **Textured lines of varying width** | the 2D function | 300 lines of 150 points 0.15 / 0.6, 1,500 lines 3.3 / 4.7 (B); the lists of which piece touches which tile were made beforehand and are not in it | a stroke that stays one down to the pixel: width along it, place along and across. An outline, made on the processor or on the GPU, loses both |
 | 12 | **Halftone and hatching from a tone** | a layer filter | see 9 | the filter knows both the layer's place and the frame's |
 
 **A cheaper form where the price is high.** The lens is the one dear item, above all at 4K. Three cheaper forms: a layer past 10 pixels of blur drawn at half size; focus that stands still, so that each blurred layer is made once; colours shifted apart instead of blurred, as Spider-Verse and Wolfwalkers do.
