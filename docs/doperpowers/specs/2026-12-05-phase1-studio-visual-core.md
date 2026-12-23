@@ -503,6 +503,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
 - **Acceptance:**
   - **M1 — First full-length video:** as soon as `C3`'s mathematics, `C6`'s speech, `C7`'s encode and assembly and `C8`'s basic lint have merged, a narrated mathematics video of at least 8 minutes with real speech builds and renders on trunk and stays in CI. The owner looks at it.
   - **M2 — Three videos:** the `A1` videos exist as scripts in the repository with their lockfiles, masters and captions, each authored by agents; the owner has reviewed each, and every engine defect they named is fixed.
+  - **M2b — The video that decides:** at least one more, on a topic chosen only after the three are done and the engine and the SDK are frozen for it, held to the same checks and reviewed by the owner (`A1`, "What counts as evidence"). Its brief is written by a session that did not build the parts it uses. If it forces a change of the engine or the SDK, it joins the regression videos and another topic follows.
   - **M3 — Records:** the scheduling and speech-sync checks of `A1`; wall-clock, attempts and provider cost per finished minute.
   - Every defect found is fixed on trunk through the child that owns the code, or logged with the owner's agreement to ship with it.
 - **Edges:** `blocked-by: C1`; closes after `C2`–`C9` and `C12`; `blocks: —`.
