@@ -1,5 +1,6 @@
-"""What a drawing bent by named marks costs on today's core, each point an expression: a constant weight for every mark
-times the mark's place, summed. `--points` in paths of 100, `--marks` moving marks."""
+"""What a drawing bent by named marks costs: `--points` in paths of 100, `--marks` moving marks. `--how sum` writes each
+path as the outline's own columns and a 32-bit matrix of weights (core `LinearPath`); `--how points` each point as an
+expression, a constant weight for every mark times the mark's place, summed."""
 import argparse
 import json
 import subprocess
@@ -8,12 +9,14 @@ from pathlib import Path
 
 import numpy as np
 
-from palladion.core import ExprPath, Scene, Tracker
+from palladion.core import ExprPath, LinearPath, Scene, Tracker
+from palladion.core.linear import AT_REST
 from palladion.ir import schema_fb as fb
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--bin", type=Path, required=True), ap.add_argument("--out", type=Path, required=True)
 ap.add_argument("--points", type=int, default=2000), ap.add_argument("--marks", type=int, default=30)
+ap.add_argument("--how", choices=("sum", "points"), default="sum")
 a = ap.parse_args()
 a.out.mkdir(parents=True, exist_ok=True)
 rng, clock, V = np.random.default_rng(1), time.perf_counter, fb.PathVerb
@@ -29,11 +32,14 @@ for i in range(a.marks):
     s.add(m)
 for k in range(a.points // 100):
     W = rng.normal(0, .2, (100, a.marks))
-    pts = [tuple(sum(float(w) * m[c] for w, m in zip(row, marks)) for c in (0, 1)) for row in W]
-    n = ExprPath([V.MoveTo] + [V.CubicTo] * 33, pts, key=f"p{k}")
+    verbs = [V.MoveTo] + [V.CubicTo] * 33
+    if a.how == "sum":
+        n = LinearPath(verbs, [(rng.normal(0, 3, (100, 2)), AT_REST), (W.astype(np.float32), marks)], key=f"p{k}")
+    else:
+        n = ExprPath(verbs, [tuple(sum(float(w) * m[c] for w, m in zip(row, marks)) for c in (0, 1)) for row in W], key=f"p{k}")
     n.fill_opacity = 1.0
     s.add(n)
-T = {"points": a.points, "marks": a.marks, "script": clock() - t}
+T = {"how": a.how, "points": a.points, "marks": a.marks, "script": clock() - t}
 t = clock()
 wire = s.to_wire()
 (a.out / "m.wire").write_bytes(wire)
@@ -50,4 +56,4 @@ M, X = rng.normal(size=(a.points, a.marks)), rng.normal(size=(a.marks, 2))
 for _ in range(200):
     M @ X
 T["numpy_product_ms"] = (clock() - t) * 5
-print(json.dumps({k: round(v, 3) for k, v in T.items()}))
+print(json.dumps({k: v if isinstance(v, str) else round(v, 3) for k, v in T.items()}))
