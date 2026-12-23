@@ -919,6 +919,26 @@ The two exceptions are its two losses:
   its pictures from strips and not 10,128. Rows as close as the CPU's, from what
   the front passes wrote, would let a 4K film have both.
 
+**The rule itself, both exceptions in it** (a loaded L4 at 7 to 14, alternated): the
+film at 1080p 8.42–8.64 s against 9.38–9.78, the same film as one long scene
+9.89–10.08 against 11.59–12.10, `volume` 0.67–0.72 against 0.68–0.80. The film at 4K
+asks for rows, so nothing changes there.
+
+**Motion blur is not an exception, though cheap shots lose by it.** Each of the eight
+shutter steps is a run of the front passes, on the one GPU. Seconds at 1080p with
+`--shutter-angle 180`:
+
+| | From 12,000 points | Every step |
+|---|---:|---:|
+| the film | 37.4–37.5 | **27.4–27.6** |
+| `physics` | 12.0 | **4.2–4.3** |
+| linearity | **1.28–1.35** | 2.27–2.32 |
+| projectile | **2.2–2.5** | 4.4–4.7 |
+
+(Without three runs on a busier host: `physics` at 20 and 24 s, projectile at 5.7,
+all from 12,000 points.) The film gains 10 s, so the GPU keeps these too. To win the cheap shots back, lay out and bin once
+what the steps share; most of a blurred frame's draws are the same in all eight.
+
 The source decides it for each frame (`LightSteps`, `frame_data.h`), from the
 frame's graph and the job, so a render still repeats the choice.
 
