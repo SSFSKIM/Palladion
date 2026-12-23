@@ -146,6 +146,12 @@ struct Fixture {
                         e->end();
                         break;
                     }
+                    case PassKind::BuildStructures: {
+                        PassEncoder* e = list->build(p);
+                        if (!e) return false;
+                        e->end();
+                        break;
+                    }
                     case PassKind::Copy: ok &= list->copy(p, 0, 0, 16); break;
                     case PassKind::Fill: ok &= list->fill(p, 0, 16, 7); break;
                     case PassKind::HandOff: ok &= list->handOff(p); break;
@@ -16622,6 +16628,165 @@ TEST(Budget, ARangeReturnedBetweenAGrantAndItsRecordCanChangeFirstFit) {
     ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
     EXPECT_EQ(frame->reserved(), 19 * kUnit);
     EXPECT_EQ(f.d().frameBudget().used(), 19 * kUnit);
+}
+
+// The stream regions of a graph are placed before it (Frame::stream), so a growth for it covers those the frame has not:
+// here one of 8 units, where the frame's chunk has room for one of 1 unit and holds the third already. In a budget with
+// exactly that much room the regions and the graph place with nothing more charged. Before the growth the region is refused.
+TEST(Budget, AGrowthForAGraphCoversTheStreamRegionsTheFrameHasNot) {
+    Fixture f(DeviceClass::VulkanCore, units(1024));
+    Budget& b = *f.d().frameBudget().child("placement", 23 * kUnit);
+    auto frame = f.d().admit(b, {4 * kUnit, 4 * kUnit, 0, 0, {}}).frame;
+    auto filler = f.d().admit(b, {8 * kUnit, 0, 0, 0, {}}).frame;
+    ASSERT_TRUE(frame && filler);
+    ASSERT_FALSE(frame->stream(7, 2 * kUnit).bytes.empty());
+    Builder g;
+    const uint32_t big = g.stream(8 * kUnit, 8), small = g.stream(kUnit, 9), held = g.stream(2 * kUnit, 7);
+    const uint32_t out = g.scratch(7 * kUnit);
+    g.compute({{big, R, kStageCompute}, {small, R, kStageCompute}, {held, R, kStageCompute}, {out, W, kStageCompute}});
+    const PassGraph graph = g.build();
+    EXPECT_EQ(frame->shortfall(graph), 15 * kUnit) << "8 of stream memory and 7 of scratch, beyond a slack of 0";
+    EXPECT_TRUE(frame->stream(8, 8 * kUnit).bytes.empty());
+    std::vector<bool> calls;
+    EXPECT_EQ(frame->grow(graph, [&](bool ok, const std::string&) { calls.push_back(ok); }), Grow::Waiting);
+    filler->release();
+    EXPECT_EQ(calls, (std::vector<bool>{true}));
+    EXPECT_EQ(frame->reserved(), 23 * kUnit);
+    for (const uint32_t s : {big, small, held}) {
+        const SlotDecl& d = graph.slots[s];
+        EXPECT_FALSE(frame->stream(d.key, d.bytes).bytes.empty()) << s;
+        if (s == big) EXPECT_EQ(frame->shortfall(graph), 0u) << "the graph's part of the grant is still there";
+    }
+    auto r = f.record(frame, graph);
+    ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    EXPECT_EQ(frame->reserved(), 23 * kUnit) << "a charge after the grant";
+}
+
+// A stream slot whose region is smaller than it takes a new one, and the old one's range is the next region's: unless a
+// recording holds it.
+TEST(Budget, AGrowthForAGraphSeesAnOutgrownStreamRegionReturn) {
+    for (const bool recorded : {false, true}) {
+        SCOPED_TRACE(recorded);
+        Fixture f(DeviceClass::VulkanCore, units(1024));
+        auto frame = f.admit(1 * kUnit, 4 * kUnit);
+        ASSERT_FALSE(frame->stream(101, 4 * kUnit).bytes.empty());
+        std::shared_ptr<Recording> live;
+        if (recorded) {
+            Builder g;
+            const uint32_t s = g.stream(4 * kUnit, 101), out = g.scratch(kUnit);
+            g.compute({{s, R, kStageCompute}, {out, W, kStageCompute}});
+            live = f.record(frame, g.build());
+            ASSERT_EQ(live->state(), RecordingState::Recording) << live->refusal();
+        }
+        Builder g;
+        const uint32_t moved = g.stream(6 * kUnit, 101), next = g.stream(4 * kUnit, 102);
+        const uint32_t rb = g.readback(kUnit);
+        g.copy(moved, rb);
+        g.copy(next, rb);
+        const PassGraph graph = g.build();
+        const uint64_t more = frame->shortfall(graph), reserved = frame->reserved();
+        EXPECT_EQ(more, (recorded ? 11 : 7) * kUnit);
+        ASSERT_EQ(frame->grow(graph, {}), Grow::Granted);
+        for (const uint32_t s : {moved, next}) ASSERT_FALSE(frame->stream(graph.slots[s].key, graph.slots[s].bytes).bytes.empty());
+        auto r = f.record(frame, graph);
+        ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+        EXPECT_EQ(frame->reserved(), reserved + more);
+    }
+}
+
+// A growth for a graph that waits is served as its stream regions find room on the frame itself. A recording lets go of a
+// region that the graph outgrows, and gives the frame nothing else back: the graph's second region fits where it was.
+TEST(Budget, AWaitingGrowthForAGraphIsServedWhenARecordingLetsGoOfAnOutgrownRegion) {
+    Fixture f(DeviceClass::VulkanCore, units());
+    auto frame = f.admit(1 * kUnit, 16 * kUnit);
+    ASSERT_FALSE(frame->stream(101, 4 * kUnit).bytes.empty());
+    Builder first;
+    const uint32_t s = first.stream(4 * kUnit, 101), out = first.scratch(kUnit);
+    first.slot(out).kept = true;
+    first.compute({{s, R, kStageCompute}, {out, W, kStageCompute}});
+    auto live = f.record(frame, first.build());
+    ASSERT_EQ(live->state(), RecordingState::Recording) << live->refusal();
+    f.submitAll(live);
+    auto other = f.admit(4 * kUnit);
+    f.d().frameBudget().setLimit(f.d().frameBudget().used());
+    Builder g;
+    g.stream(12 * kUnit, 101), g.stream(4 * kUnit, 102);
+    const PassGraph graph = g.build();
+    ASSERT_EQ(frame->shortfall(graph), 4 * kUnit);
+    std::vector<bool> calls;
+    ASSERT_EQ(frame->grow(graph, [&](bool ok, const std::string&) { calls.push_back(ok); }), Grow::Waiting);
+    f.t->completeAll();
+    EXPECT_EQ(calls, (std::vector<bool>{true}));
+    EXPECT_EQ(frame->reserved(), 17 * kUnit) << "granted with nothing charged";
+    EXPECT_EQ(frame->shortfall(graph), 0u);
+    other->release();
+}
+
+// Or its owner places the graph's second region first, where it fits exactly: what the first one lacks is then less, and
+// the budget has that much.
+TEST(Budget, AWaitingGrowthForAGraphIsServedWhenItsOwnerPlacesARegion) {
+    Fixture f(DeviceClass::VulkanCore, units());
+    auto frame = f.admit(1 * kUnit, 4 * kUnit);
+    auto other = f.admit(4 * kUnit);
+    f.d().frameBudget().setLimit(f.d().frameBudget().used() + 3 * kUnit);
+    Builder g;
+    g.stream(3 * kUnit, 101), g.stream(4 * kUnit, 102);
+    const PassGraph graph = g.build();
+    ASSERT_EQ(frame->shortfall(graph), 4 * kUnit);
+    std::vector<bool> calls;
+    ASSERT_EQ(frame->grow(graph, [&](bool ok, const std::string&) { calls.push_back(ok); }), Grow::Waiting);
+    ASSERT_FALSE(frame->stream(102, 4 * kUnit).bytes.empty());
+    EXPECT_EQ(calls, (std::vector<bool>{true}));
+    EXPECT_EQ(frame->reserved(), 8 * kUnit);
+    EXPECT_EQ(frame->shortfall(graph), 0u);
+    other->release();
+}
+
+// Any frame and any graph: once its growth is granted, its stream regions and then the graph place with nothing charged.
+// Sizes on both sides of 1 MiB, where a chunk may take a size class above its block.
+TEST(Budget, AfterItsGrowthAGraphAndItsStreamRegionsChargeNothing) {
+    std::mt19937 rng(48);
+    const auto pick = [&](uint32_t n) { return uint32_t(rng() % n); };
+    const auto bytes = [&] { return pick(3) ? 256 * uint64_t(1 + pick(64)) : MiB / 2 + 256 * uint64_t(pick(8192)); };
+    uint32_t grown = 0, moved = 0;
+    for (uint32_t k = 0; k < 400; ++k) {
+        SCOPED_TRACE(k);
+        DeviceOptions o;
+        o.budgets.frame = 256 * MiB;
+        Fixture f(DeviceClass::VulkanCore, o);
+        auto frame = f.admit(bytes(), bytes(), pick(2) ? bytes() : 0);
+        const auto graph = [&] {
+            Builder g;
+            const uint32_t rb = g.readback(bytes());
+            g.fill(rb);
+            for (uint32_t s = 0, n = pick(4); s < n; ++s) g.copy(g.stream(bytes(), 100 + s), rb);
+            for (uint32_t s = 0, n = 1 + pick(4); s < n; ++s) {
+                const uint32_t x = g.scratch(bytes(), 1000 + pick(1u << 20) * 8 + s);
+                g.slot(x).kept = !pick(2);
+                g.compute({{x, W, kStageCompute}});
+            }
+            return g.build();
+        };
+        for (uint32_t round = 0; round < 3; ++round) {
+            const PassGraph now = graph();
+            const uint64_t more = frame->shortfall(now), reserved = frame->reserved();
+            ASSERT_EQ(frame->grow(now, {}), Grow::Granted);
+            grown += more > 0;
+            for (const SlotDecl& d : now.slots)
+                if (d.memory == Memory::Stream && d.kind == SlotKind::Bytes) {
+                    moved += round > 0;
+                    ASSERT_FALSE(frame->stream(d.key, d.bytes).bytes.empty());
+                }
+            auto r = f.record(frame, now);
+            ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+            ASSERT_EQ(frame->reserved(), reserved + more);
+            f.submitAll(r);
+            if (pick(2)) f.t->completeAll();
+        }
+        f.t->completeAll();
+    }
+    EXPECT_GT(grown, 400u);
+    EXPECT_GT(moved, 400u);
 }
 
 // The walk to the least figure is bounded by the figure at which every new chunk takes its size class, not by a count

@@ -44,6 +44,10 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass, c
 std::shared_ptr<const graph::RegistrySnapshot> add_kernels(const graph::RegistrySnapshot&,
                                                            std::shared_ptr<const exprnodes::Package> formulas);
 
+// The registry with the node that a source with TodayRoots::two_views asks for (Parts::two_views). What the two have in
+// common they share, their compiled pipelines too.
+std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::RegistrySnapshot&);
+
 // A built-in preset on a device; `change` edits it first (its size, a program's own settings). The three below throw
 // std::runtime_error, by name, for what the device or the registry refuses.
 std::shared_ptr<const graph::ResolvedPreset> make_preset(std::string_view name, const graph::RegistrySnapshot&,

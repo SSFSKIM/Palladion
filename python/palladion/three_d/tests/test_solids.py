@@ -159,3 +159,17 @@ def test_what_a_solid_cannot_be_is_named(make, says):
     with pytest.raises(DiagnosticError, match=says) as e:
         make(P.ValueTracker(1).value)
     assert e.value.code == "SOLID_INVALID"
+
+
+def test_a_surface_drawn_on_to_its_end_is_the_surface() -> None:
+    """`tests/parity/authoring` compares what `Create` leaves on screen by all but its formula, and reads this for that."""
+    from palladion.three_d.coloring import grid_points
+
+    made = P.ParametricSurface(lambda u, v: (u, v, X.sin(u) * v), u_range=(-1.3, 2.1), v_range=(0.2, 1))
+    rest = grid_points(made.node)
+    made._reveal(None, lambda p: p)  # its shares hold 0 and 1
+    ways = [np.linspace(-1.3, 2.1, made.node.samples[0]), np.linspace(0.2, 1, made.node.samples[1])]
+    grid = [(u, v) for u in ways[0] for v in ways[1]]
+    assert len(grid) == len(rest)
+    for (u, v), at in list(zip(grid, rest))[::97]:
+        np.testing.assert_allclose(now(X.substitute(made.node.components, {0: u, 1: v})), at, atol=1e-12)
