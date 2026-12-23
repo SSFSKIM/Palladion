@@ -12717,6 +12717,9 @@ TEST(Device, WhatIsKeptForReuseStaysWithinItsBudget) {
                     double(most) / double(MiB));
         EXPECT_GT(most, 8 * MiB) << "little was ever kept: the case says nothing";
         EXPECT_LT(made, frames / 3) << "sizes that differ a little did not find each other's memory";
+        live.resize(4);
+        b.setLimit(b.used() + 2 * MiB);
+        EXPECT_LE(f.d().outstanding().spareBytes, 2 * MiB) << "a lowered limit left kept memory past it";
         open->release();
     }
 }
@@ -12770,6 +12773,7 @@ TEST(Device, ARefusalWithKeptMemoryWaitsForItsSweepAndIsServed) {
         SCOPED_TRACE(some ? "four ranges kept" : "nothing kept");
         DeviceOptions o;
         o.budgets.resident = 1 * MiB;
+        int calls = 0, asked = 0;  // before the device, whose end calls a waiter still registered
         Fixture f(DeviceClass::VulkanCore, o);
         Budget& b = f.d().residentBudget();
         auto open = f.admit(256);
@@ -12777,7 +12781,6 @@ TEST(Device, ARefusalWithKeptMemoryWaitsForItsSweepAndIsServed) {
         for (int i = 0; i < 4; ++i) ranges.push_back(f.d().allocate(b, 32 * KiB, "range"));
         if (some) ranges.clear();
         f.t->capMemory(f.t->liveBytes());
-        int calls = 0, asked = 0;
         std::shared_ptr<ResidentRange> r;
         const auto ask = [&](Lineage lineage) {
             ++asked;
