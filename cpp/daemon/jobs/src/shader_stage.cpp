@@ -134,6 +134,7 @@ bool ShaderStage::write(ir::PackageBuild& build, ir::Diagnostics& d) {
     say(d, ir::code("SHADER_COMPILER"), *build.view().composition()->nodes()->Get(sources_[0].node), e.what());
     return false;
   }
+  std::set<std::tuple<ir::Hash, std::string, std::uint32_t, std::string>> told;  // a file is compiled for each type of it
   for (const Source& x : sources_) {
     const S::Node& node = *build.view().composition()->nodes()->Get(x.node);
     if (const std::string t = trouble(x.got, x.type, "compiled"); !t.empty()) {
@@ -142,8 +143,9 @@ bool ShaderStage::write(ir::PackageBuild& build, ir::Diagnostics& d) {
       continue;
     }
     for (const auto& m : x.got->compiled->messages) {
-      say(d, m->error ? ir::code("SHADER_SOURCE") : ir::code("SHADER_ADVICE"), node, m->text, m->file, m->line);
       ok = ok && !m->error;
+      if (!told.emplace(x.hash, m->file, m->line, m->text).second) continue;
+      say(d, m->error ? ir::code("SHADER_SOURCE") : ir::code("SHADER_ADVICE"), node, m->text, m->file, m->line);
     }
   }
   if (!ok) return false;
