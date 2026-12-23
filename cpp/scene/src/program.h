@@ -176,12 +176,12 @@ class Varies {
  private:
   struct Track {  // per Impl::tracks, by N1's clip classes
     std::vector<std::int64_t> bounds;                            // clip starts and ends, sorted, unique
-    std::vector<std::pair<std::int64_t, std::int64_t>> moving;  // [start, end) a moving clip runs, merged
-    /// Each step clip of a discrete property (D11) whose value can change: its value is sample
-    /// clamp(t - start, 0, end - start) / F (F = frame_start(1), as the evaluator reads it), so it
-    /// changes exactly at start + kF for k = 1 .. (end - start) / F, from `first` to `last`, and
-    /// holds inside a frame. Sorted by `first`; `reach` is the latest `last` of this clip and every
-    /// one before it, so a query stops at the first clip back whose reach is behind the span.
+    std::vector<std::pair<std::int64_t, std::int64_t>> moving;  // [start, end) a moving clip changes, merged
+    /// Each stretch of a step clip that copies its samples (D11) over which they differ from one frame to the next: its
+    /// value is sample clamp(t - start, 0, end - start) / F (F = frame_start(1), as the evaluator reads it), so it
+    /// changes exactly at start + kF, from `first` to `last`, and holds inside a frame. Sorted by `first`; `reach` is
+    /// the latest `last` of this stretch and every one before it, so a query stops at the first back whose reach is
+    /// behind the span.
     struct Stepped {
       std::int64_t start, first, last, reach;
     };
@@ -194,6 +194,10 @@ class Varies {
     std::vector<std::uint32_t> placed;   // nodes whose layout pose or travel the value folds in
   };
 
+  /// A step clip's stretches of change, from its samples, into `out`; false where it has none to read (it is moving).
+  bool step_runs(const eval::ClipEval& ce, const eval::TrackEval& tr, Track& out) const;
+  /// The instants at which a track whose moving clips don't run can take another value.
+  std::vector<std::int64_t> cuts_of(const Track& tr) const;
   bool clips_vary(const Track& tr, Span span) const;
   bool placement_varies(std::uint32_t node, Span span) const;  // a layout key pose or a travel
   bool own_varies(const EvalStep& step, Span span) const;

@@ -9,15 +9,18 @@
 //    (facts_through_reads), which makes a reader of anything with a track vary at every
 //    instant; here a value's own time is its expression's own Time leaf, a read being a leaf.
 // 2. A clip's class is N1's: constant over its run, a ProgressClip for which
-//    progress_clip_varies is false on those own-time facts; stepped, a StepClip of a discrete
-//    property (D11: it changes at a frame's start and holds inside a frame); moving, every other
-//    clip, known or not (D3). ClipEval::holds is never read.
+//    progress_clip_varies is false on those own-time facts; stepped, a StepClip that copies its
+//    samples (D11: of a discrete property, or held: it changes at a frame's start and holds inside
+//    a frame); moving, every other clip, known or not (D3). ClipEval::holds is never read. A
+//    StepClip's samples are baked, so it changes where they do and is still where they repeat.
 // 3. Over all time it gives the resident set.
 // 4. Between any two instants, in either order, it gives the steps to run again.
 //
 // What a source of change is, line by line, is static_path.cpp's; a change there is carried
 // here with a fixture (D2), and the tripwire names this file.
 #include <algorithm>
+#include <bit>
+#include <cmath>
 #include <string>
 
 #include "program.h"
@@ -144,14 +147,9 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
         }
       }
       out.constant[c] = constant;
-      const eval::PropertyInfo* info = eval::property_info(tr.property);
-      const bool stepped = ce.kind == S::ClipContent::StepClip && info && info->discrete && !trail_track[t];
-      if (stepped && ce.start < ce.end) {
-        // A clip shorter than a frame period never changes value.
-        if (const std::int64_t k = (ce.end - ce.start) / frame_period_; k >= 1)
-          out.stepped.push_back({ce.start, ce.start + frame_period_, ce.start + k * frame_period_, 0});
-      } else if (!constant && ce.start < ce.end)
-        out.moving.emplace_back(ce.start, ce.end);
+      if (constant || ce.start >= ce.end) continue;
+      if (ce.kind == S::ClipContent::StepClip && !trail_track[t] && step_runs(ce, tr, out)) continue;
+      out.moving.emplace_back(ce.start, ce.end);
     }
     std::sort(out.bounds.begin(), out.bounds.end());
     out.bounds.erase(std::unique(out.bounds.begin(), out.bounds.end()), out.bounds.end());
@@ -359,6 +357,51 @@ Varies::Scratch Varies::scratch() const {
   s.step.assign(ever_.size(), 0);
   s.read.assign(reads_.size(), -1);
   return s;
+}
+
+bool Varies::step_runs(const eval::ClipEval& ce, const eval::TrackEval& tr, Track& out) const {
+  const std::int64_t F = frame_period_, n = (ce.end - ce.start) / F;
+  const auto* v = ce.baked ? ce.baked->values() : nullptr;
+  const std::size_t dims = tr.components;
+  if (!v || ce.baked->step() != F || dims == 0 || v->size() != std::size_t(n + 1) * dims) return false;
+  if (!ce.copies && tr.property == P::Rotation) return false;  // normalized between samples, copied at them
+  const double* x = v->data();
+  // Whether sample i's value and the next one's differ, or, where they are mixed, the frame between them is not one
+  // value to the bit: from + (to - from) u is `from` for two equal samples unless that is -0.0.
+  auto differs = [&](std::int64_t i) {
+    for (std::size_t j = std::size_t(i) * dims, end = j + dims; j < end; ++j)
+      if (std::bit_cast<std::uint64_t>(x[j]) != std::bit_cast<std::uint64_t>(x[j + dims]) ||
+          (!ce.copies && x[j] == 0 && std::signbit(x[j])))
+        return true;
+    return false;
+  };
+  for (std::int64_t i = 0; i < n;) {
+    if (!differs(i)) {
+      ++i;
+      continue;
+    }
+    std::int64_t j = i + 1;
+    while (j < n && differs(j)) ++j;
+    if (ce.copies) {
+      out.stepped.push_back({ce.start, ce.start + (i + 1) * F, ce.start + j * F, 0});
+    } else {
+      out.moving.emplace_back(ce.start + i * F, ce.start + j * F);
+      out.bounds.insert(out.bounds.end(), {ce.start + i * F, ce.start + j * F});
+    }
+    i = j;
+  }
+  return true;
+}
+
+std::vector<std::int64_t> Varies::cuts_of(const Track& tr) const {
+  std::vector<std::int64_t> out = tr.bounds;
+  for (const Track::Stepped& c : tr.stepped)
+    for (std::int64_t t = c.first; t <= c.last; t += frame_period_) out.push_back(t);
+  if (!tr.stepped.empty()) {
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+  }
+  return out;
 }
 
 bool Varies::reached(std::uint32_t s, const Scratch& sc) const {

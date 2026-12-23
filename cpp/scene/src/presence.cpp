@@ -5,7 +5,8 @@
 //    that is a function of time alone (no read, no time of its own in its base) holds its value between two of its track's
 //    clip bounds wherever no clip runs that can change it (varies.cpp's classes, and a Tween between two equal constants,
 //    whose value is its `from`: properties.cpp tween_value), so it is evaluated once per such piece, through the
-//    evaluator's own step; a piece some other clip runs over shows. One that reads is enclosed piece by piece over
+//    evaluator's own step, a step clip that copies its samples cut where they change; a piece some other clip runs over
+//    shows. One that reads is enclosed piece by piece over
 //    intervals. Any other Visible step shows at every instant.
 // 2. Present: the node's own Visible and every ancestor's can be nonzero. That is the evaluator's inherited visibility
 //    (scene.cpp's paint step), so where a node is not present it is hidden, at every instant of every frame not present.
@@ -110,6 +111,9 @@ bool constant_tween(const eval::ClipEval& c, const eval::TrackEval& tr) {
   return true;
 }
 
+/// A step clip whose samples the evaluator copies, so that it changes only at Varies::cuts_of's instants.
+bool copied(const eval::ClipEval& c) { return c.kind == S::ClipContent::StepClip && c.copies && c.baked; }
+
 }  // namespace
 
 void Varies::index_presence(const EvaluatedScene& resident) {
@@ -169,7 +173,7 @@ void Varies::index_presence(const EvaluatedScene& resident) {
     std::vector<std::pair<std::int64_t, std::int64_t>> runs;
     for (std::size_t c = 0; c < tr.clips.size(); ++c) {
       const eval::ClipEval& ce = tr.clips[c];
-      if (ce.start < ce.end && !(c < own.constant.size() && own.constant[c]) && !constant_tween(ce, tr))
+      if (ce.start < ce.end && !(c < own.constant.size() && own.constant[c]) && !constant_tween(ce, tr) && !copied(ce))
         runs.emplace_back(ce.start, ce.end);
     }
     std::sort(runs.begin(), runs.end());
@@ -190,8 +194,7 @@ void Varies::index_presence(const EvaluatedScene& resident) {
     const Scene view(own, std::span<const eval::EvaluatedNode>(resident.nodes), std::span<const std::int32_t>(place));
     for (std::uint32_t n : pieces) {
       const std::size_t vs = std::size_t(prop_step[std::size_t(n) * K + std::size_t(P::Visible)]);
-      // The track's clip bounds (Track's first member: unpacked, as varies.cpp's own_changes does).
-      const auto& [bounds, moving, stepped, constant] = tracks_[std::size_t(e_.nodes[n].track[std::size_t(P::Visible)])];
+      const std::vector<std::int64_t> bounds = cuts_of(tracks_[std::size_t(e_.nodes[n].track[std::size_t(P::Visible)])]);
       const Spans& u = unsure[n];
       std::size_t k = 0;
       for (std::size_t i = 0; i <= bounds.size(); ++i) {
@@ -259,7 +262,7 @@ void Varies::index_presence(const EvaluatedScene& resident) {
         std::vector<std::pair<std::int64_t, std::int64_t>> runs;
         for (std::size_t c = 0; c < tr.clips.size(); ++c) {
           const eval::ClipEval& ce = tr.clips[c];
-          if (ce.start < ce.end && !(c < own.constant.size() && own.constant[c]) && !constant_tween(ce, tr))
+          if (ce.start < ce.end && !(c < own.constant.size() && own.constant[c]) && !constant_tween(ce, tr) && !copied(ce))
             runs.emplace_back(ce.start, ce.end);
         }
         std::sort(runs.begin(), runs.end());
@@ -302,7 +305,7 @@ void Varies::index_presence(const EvaluatedScene& resident) {
       cut_touched.push_back(r);
       const EvalImpl::ReadEntry& re = e_.read_entries[r];
       if (source[r] == Source::Pieces) {
-        const auto& [b, moving, stepped, constant] = tracks_[std::size_t(e_.nodes[re.node].track[std::size_t(re.property)])];
+        const std::vector<std::int64_t> b = cuts_of(tracks_[std::size_t(e_.nodes[re.node].track[std::size_t(re.property)])]);
         cuts.insert(cuts.end(), b.begin(), b.end());
       } else if (source[r] == Source::Program) {
         for (std::uint32_t r2 : step_reads(r)) self(self, r2);

@@ -277,6 +277,7 @@ class Clip:
     release: bool = False  # absent from its end: the property returns to what it would be without it
     site: tuple = ("<unknown>", 0)
     updater: object = None  # step: its Updater, which orders it among a frame's step clips
+    hold: bool = False  # step: each sample is the value for its whole frame
 
 
 _DEFER = [False]  # whether a clip's functions wait to be traced (`deferring`)
@@ -762,16 +763,17 @@ class Node:
 
     # -- a recurrence, iterated once per frame and baked (C3 AD13) -------------------
     def step(self, prop: str, fn, *, during, updater: Updater | None = None, release: bool = False,
-             site=None) -> Clip:
+             hold: bool = False, site=None) -> Clip:
         """Steps `prop` once per frame over `during` by `fn(s)`, which returns the
         property's components from a `StepState`: `s.value` the value at the previous
         frame (the current value on the absolute layer at the clip's start), `s.dt` the
         frame period in seconds, `s.elapsed` the seconds since the clip's start and
         `s.progress` the clip's progress, both at the frame being stepped. The build
         iterates it and bakes one sample per frame; playback is that sample at a frame,
-        held for the whole frame on a discrete property (visible, choice), and between
-        frames on any other mixed as a tween mixes (a rotation by the shorter arc). Reads in it (`node.read(...)`) are the scene's; marked
-        captured, taken at the clip's start.
+        held for the whole frame on a discrete property (visible, choice) or with `hold`,
+        and between frames on any other mixed as a tween mixes (a rotation by the shorter
+        arc). Reads in it (`node.read(...)`) are the scene's; marked captured, taken at the
+        clip's start.
 
         `fn` may be a sequence of such functions: they run in order on one state (each
         one's `s.value` the one before's result) and trace to one step, which is how two
@@ -814,7 +816,7 @@ class Node:
         if updater is not None and not isinstance(updater, Updater):
             raise TypeError(f"{what}: updater is an Updater or None, not {type(updater).__name__}")
         clip = Clip(p, during, "step", expr=value, release=bool(release), site=site_of(site),
-                    updater=Updater() if updater is None else updater)
+                    updater=Updater() if updater is None else updater, hold=bool(hold))
         self._clips.append(clip)
         return clip
 
