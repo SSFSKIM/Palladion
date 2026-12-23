@@ -99,7 +99,7 @@ TEST(Package, LampShares) {
       std::map<std::string, double> of;
       double all = 0;
       for (const auto& [name, ns] : w.times) {
-        const std::string pass = name.find('/') == std::string::npos ? name : name.substr(name.rfind('/') + 1);
+        const std::string pass = name.substr(name.find('.', name.find('#')) + 1);  // kind#node.pass
         of[pass] += double(ns) / 1e6;
         if (pass.starts_with("shadows.")) all += double(ns) / 1e6;
       }
