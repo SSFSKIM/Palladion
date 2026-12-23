@@ -15,8 +15,11 @@ _IMAGE = ("no picture file can be drawn in a scene. Draw it from shapes; for an 
           "small `Rectangle`s, each filled with `interpolate_color(low, high, value)`")
 _SVG = ("an SVG file cannot be read. Build the outline from its points, with `Polygon(...)`, `Polygram(...)` or a "
         "`VMobject` and `set_points_smoothly`")
-_THREE_D = ("of 3D, this library has `ParametricSurface(...)`; `examples/expr_surface/scene.py` shows it with a camera "
-            "and lights. A flat drawing needs its corners projected by hand")
+_VIEW = ("a 3D scene is seen by a camera that you add: `view = Camera3D(look_at=ORIGIN, distance=10, azimuth=theta, "
+         "elevation=90*DEGREES - phi)`, `scene.add(view)`. ")
+_THREE_D_SCENE = (_VIEW + "Use a plain `Scene` for it. 2D objects stay fixed in the frame without being told")
+_MOVED = _VIEW + "`scene.play(view.animate.set(azimuth=..., elevation=..., distance=...))` moves it, and `.animate.orbit(angle)` turns it"
+_THREE_D = "of 3D, this library has `ParametricSurface(...)`, a `Mesh` of your own points, and solids"
 _TYPING = "use `Write(text)`, or `LaggedStart(*(FadeIn(c) for c in text.chars), lag_ratio=1)` letter by letter"
 _DOTS = "use a `VGroup` of `Dot`s"
 _REGION = ("shapes are not combined. For a hole, use `Cutout(shape, hole)`; for the area two curves bound, "
@@ -31,9 +34,10 @@ _TOP = {
     "SVGMobject": _SVG,
     "VMobjectFromSVGPath": _SVG,
     "ZoomedScene": _INSET,
-    "ThreeDScene": _THREE_D, "SpecialThreeDScene": _THREE_D, "ThreeDAxes": _THREE_D, "Surface": _THREE_D,
-    "Sphere": _THREE_D, "Cube": _THREE_D, "Prism": _THREE_D, "Cylinder": _THREE_D, "Cone": _THREE_D,
-    "Torus": _THREE_D, "Line3D": _THREE_D, "Arrow3D": _THREE_D, "Dot3D": _THREE_D, "Polyhedron": _THREE_D,
+    "ThreeDScene": _THREE_D_SCENE, "SpecialThreeDScene": _THREE_D_SCENE,
+    "ThreeDAxes": "use an `Arrow3D` for each axis, and `view.label(MathTex(\"x\"), at=arrow.tip)` of a `Camera3D` for its name",
+    "Surface": "use `ParametricSurface(func, u_range=..., v_range=...)`",
+    "Polyhedron": "use `Mesh(vertices, faces)`, its faces cut into triangles",
     "Union": _REGION, "Difference": _REGION, "Intersection": _REGION, "Exclusion": _REGION,
     "Graph": "it is not in `from palladion import *`: write `from palladion.chart import Graph`",
     "DiGraph": "it is not in `from palladion import *`: write `from palladion.chart import DiGraph`",
@@ -51,9 +55,13 @@ _TOP = {
 _SCENE = {
     **dict.fromkeys(("activate_zooming", "get_zoom_factor", "get_zoom_in_animation", "zoomed_camera", "zoomed_display",
                      "get_zoomed_display_pop_out_animation"), _INSET),
-    **dict.fromkeys(("set_camera_orientation", "move_camera", "begin_ambient_camera_rotation",
-                     "stop_ambient_camera_rotation", "begin_3dillusion_camera_rotation",
-                     "add_fixed_in_frame_mobjects", "add_fixed_orientation_mobjects"), _THREE_D),
+    "set_camera_orientation": _MOVED,
+    "move_camera": _MOVED,
+    **dict.fromkeys(("begin_ambient_camera_rotation", "stop_ambient_camera_rotation", "begin_3dillusion_camera_rotation"),
+                    _VIEW + "An azimuth that follows the time goes slowly round: `view.azimuth = theta + rate * time()`"),
+    "add_fixed_in_frame_mobjects": "2D objects are fixed in the frame as they are: `scene.add(title)`",
+    "add_fixed_orientation_mobjects": "`view.label(words, at=point, side=UP)` of a `Camera3D` keeps words upright beside a "
+                                      "point or an object of the 3D scene",
 }
 
 

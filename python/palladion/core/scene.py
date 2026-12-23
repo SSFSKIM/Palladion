@@ -521,6 +521,8 @@ class Scene:
     @staticmethod
     def _copied(v):
         """A container or array copied, nested ones inside tuples included (Surface.mesh)."""
+        if isinstance(v, np.ndarray) and not v.flags.writeable:  # shared, and nobody writes to it
+            return v
         if isinstance(v, (list, set, dict, np.ndarray)):
             return v.copy()
         if isinstance(v, tuple) and any(isinstance(x, (list, set, dict, np.ndarray, tuple)) for x in v):
@@ -840,6 +842,7 @@ class _Emitter:
         self.graph = Graph()
         self.resources: list[bytes] = []
         self._resource_index: dict[bytes, int] = {}
+        self._mesh_index: dict[tuple, int] = {}
         self._strings: dict[str, int] = {}
         # Equal tables are written once and shared (a buffer may be a DAG): most
         # nodes repeat the same constants, provenance lines and property lists.
@@ -1043,12 +1046,15 @@ class _Emitter:
                 fb.ParametricSurfaceAddVSamples(b, n.samples[1])
                 st, src = fb.SurfaceSource.ParametricSurface, fb.ParametricSurfaceEnd(b)
             else:
-                positions, indices, normals = n.mesh
-                fields = [(fb.MeshDataAddPositions, positions), (fb.MeshDataAddIndices, indices)]
-                if normals.size:  # none: no field, so a flat mesh's bytes are what they were before it
-                    fields.append((fb.MeshDataAddNormals, normals))
-                data = self._flat_resource(fb.MeshDataStart, fields, fb.MeshDataEnd)
-                r = self.resource(data)
+                shared = tuple(map(id, n.mesh))  # of arrays that the scene's nodes keep alive
+                r = self._mesh_index.get(shared)
+                if r is None:
+                    positions, indices, normals = n.mesh
+                    fields = [(fb.MeshDataAddPositions, positions), (fb.MeshDataAddIndices, indices)]
+                    if normals.size:  # none: no field, so a flat mesh's bytes are what they were before it
+                        fields.append((fb.MeshDataAddNormals, normals))
+                    r = self._mesh_index[shared] = self.resource(self._flat_resource(fb.MeshDataStart, fields,
+                                                                                     fb.MeshDataEnd))
                 fb.MeshResourceStart(b)
                 fb.MeshResourceAddData(b, fb.CreateResourceRef(b, r))
                 st, src = fb.SurfaceSource.MeshResource, fb.MeshResourceEnd(b)

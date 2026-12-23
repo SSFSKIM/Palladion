@@ -1,8 +1,11 @@
-"""What an author says of a surface's colour: one `color=`, or `color_by=` with a `palette=` and a `color_range=`."""
+"""What every 3D surface is as an object: its place and size, and what an author says of its colour, one `color=`, or
+`color_by=` with a `palette=` and a `color_range=`."""
 
 from __future__ import annotations
 
 import math
+
+import numpy as np
 
 from palladion.core import ColorBy
 from palladion.expr import call_site
@@ -11,11 +14,55 @@ from palladion.theme.colors import srgb_to_linear
 from palladion.theme.colors import color as _color
 from palladion.theme.palettes import DEFAULT_PALETTE, palette_stops
 
+from . import placing
+
 _AXES = {"height": "z", "x": "x", "y": "y", "z": "z"}
 
 
 class SurfaceHandle(Mobject):
-    """A lit surface."""
+    """A lit surface. `get_center`, `width`, `depth` and the rest answer from the points it is drawn by; one that
+    changes shape answers through `.live`."""
+
+    def _points(self) -> np.ndarray:
+        """Its own points, n x 3, before its node's transform."""
+        node = self.node
+        if node.mesh is not None:
+            return node.mesh[0].reshape(-1, 3)
+        if any(c.has_time for c in node.components):  # a tracker's value, another object's place, the time
+            raise TypeError(f"{self!r} changes shape as the scene plays, so it has no one place or size: read it at each "
+                            "moment, `surface.live.get_center()`, or place things by numbers")
+        kept = self.__dict__.get("_grid_points")
+        if kept is None or kept[0] is not node.components or kept[1] != node.samples:
+            kept = self._grid_points = node.components, node.samples, grid_points(node)
+        return kept[2]
+
+    def _point_groups(self, anchors: bool) -> list:
+        return placing.map_points(self.node, self._points())
+
+    def get_critical_point(self, direction):
+        from palladion.mobject.handle import is_view
+        from palladion.mobject.membership import owner_of
+        from palladion.mobject.placement import _direction
+        from palladion.mobject.stepping import CALL
+        from palladion.mobject.values import point
+
+        if (is_view(self) or CALL.get() is not None or self._submobjects or owner_of(self) is not None
+                or placing.numbers(self.node)):
+            return super().get_critical_point(direction)
+        toward = np.sign(_direction(direction))  # said outright, so that what follows it stays a short expression
+        middle, half = placing.live_box(self.node, self._points())
+        return point([placing.add(m, placing.mul(float(s), h)) for m, h, s in zip(middle, half, toward)])
+
+    def _has_own_points(self) -> bool:
+        return True
+
+    def _frame_edit(self, L, about, v) -> None:
+        from palladion.mobject.handle import CALL, _guard_edit
+
+        if (call := CALL.get()) is not None:
+            call.refuse_edit(self, "the frame")
+        _guard_edit(self)
+        placing.edit(self.node, L, about, v)
 
     @property
     def casts_shadows(self) -> bool:
@@ -25,6 +72,19 @@ class SurfaceHandle(Mobject):
     @casts_shadows.setter
     def casts_shadows(self, value) -> None:
         self.node.casts_shadows = bool(value)
+
+
+def grid_points(node) -> np.ndarray:
+    """The points of a formula's surface that does not change, those the engine draws it by."""
+    from palladion.layout.ink import _Over
+
+    nu, nv = node.samples
+    u = np.repeat(np.linspace(*node.u_range, nu), nv)
+    v = np.tile(np.linspace(*node.v_range, nv), nu)
+    over = _Over([u, v], {})
+    with np.errstate(all="ignore"):
+        points = np.stack([np.broadcast_to(np.asarray(over.value(c, None), float), u.shape) for c in node.components], 1)
+    return points[np.isfinite(points).all(1)]
 
 
 def _refuse(message: str):
