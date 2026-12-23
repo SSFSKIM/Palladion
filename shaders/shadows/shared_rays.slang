@@ -35,10 +35,10 @@ struct Push {
     uint2 light;    // the lamps' shares
     uint2 between;  // the same between the filter's two passes
     uint2 width;    // of the edge that the first ray met, by lamp; from csOwn on, of one that asked, the lamps it asked
-    uint2 seen;     // by 4 x 4: which lamps some first ray reached, and missed
+    uint2 seen;     // by 4 x 4: what its first rays found, ten bits a lamp (packSeen)
     uint2 edge;     // by 4 x 4: the edges' mean width, metres on the receiver, by lamp
-    uint2 pad;
-    CastScene scene;
+    CastScene glass;  // what casts and is translucent, apart, where anything is
+    CastScene scene;  // what is opaque
     DescriptorHandle<Texture2D<uint2>> k;  // and these three with `others`, the view's Surfaces
     DescriptorHandle<Texture2D<uint2>> s;
     DescriptorHandle<Texture2D<uint>> more;
@@ -115,14 +115,23 @@ uint shareOf(uint2 p) {
 }
 uint firstOf(uint share, uint rays) { return (share ^ share >> 2) & (rays - 1u); }
 
-groupshared uint groupSeen[4];
+// What a 4 x 4's first rays found of a lamp: the one share that all of them did, 0 to kSame - 1; that they differ; or that
+// none was asked. Behind glass, too, most of a picture finds one share everywhere, and needs no more.
+static const uint kSame = 1021u, kDiffer = 1022u, kNone = 1023u;
+uint packSeen(float low, float high) { return low > high ? kNone : high - low > 2e-3 ? kDiffer : min(uint(low * float(kSame - 1u) + .5), kSame - 1u); }
+
 groupshared uint groupRest;
 groupshared float3 groupLow[64], groupHigh[64], groupWidth[64], groupMet[64];
+
+uint inQuarter(uint2 quarter, uint q) { return quarter.x * 4u + (q & 3u) + (quarter.y * 4u + (q >> 2)) * 8u; }
+void lowHigh(uint2 quarter, out float3 low, out float3 high) {
+    low = 1.0, high = 0.0;
+    for (uint q = 0; q < 16; ++q) low = min(low, groupLow[inQuarter(quarter, q)]), high = max(high, groupHigh[inQuarter(quarter, q)]);
+}
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : SV_GroupIndex) {
-    if (at < 4u) groupSeen[at] = 0u;
     if (at == 0u) groupRest = 0u;
     GroupMemoryBarrierWithGroupSync();
     if (all(id.xy == 0u)) {
@@ -130,7 +139,7 @@ void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lan
         g.own[1] = g.own[2] = 1u;
         g.own[kOwnGiven] = g.frame->list, g.own[kOwnGiven + 1u] = g.frame->room;
     }
-    uint bits = 0u;
+    float3 low = 1.0, high = 0.0;  // of nothing: low > high
     ShadowFrame* f = g.frame;
     if (all(id.xy < size())) {
         const int2 p = int2(id.xy);
@@ -146,11 +155,11 @@ void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lan
                 for (uint j = 0; j < f->lamps; ++j) {
                     if (!faces(f->lamp[j], spot)) continue;
                     Asked o = {};
-                    ask(g.scene, f, j, spot, pointFor(f, j, spot, k0), o);
+                    ask(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, k0), f->mask, o);
                     if (o.sent <= 0.0) continue;
                     light[j] = o.arrived / o.sent;
                     width[j] = o.width;
-                    bits |= (light[j] < .999 ? 1u << j : 0u) | (light[j] > .001 ? 16u << j : 0u);
+                    low[j] = min(low[j], light[j]), high[j] = max(high[j], light[j]);
                 }
             }
             keepLight(p, s.index, packLight(light));
@@ -158,41 +167,55 @@ void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lan
             else if (roomFor(s.index)) g.spare[2u * s.index + 1u] = packWidth(width);
         }
     }
-    if (bits != 0u) InterlockedOr(groupSeen[(lane.x >> 2) + (lane.y >> 2) * 2u], bits);
+    groupLow[at] = low, groupHigh[at] = high;
     GroupMemoryBarrierWithGroupSync();
     if (at == 0u && groupRest != 0u) InterlockedMax(g.own[kOwnRest], groupRest);
     if (at < 4u) {
-        const uint2 b = group.xy * 2u + uint2(at & 1u, at >> 1);
-        if (all(b < blocks())) write(g.seen, int2(b), groupSeen[at]), setEdge(int2(b), 0.0);
+        const uint2 quarter = uint2(at & 1u, at >> 1), b = group.xy * 2u + quarter;
+        lowHigh(quarter, low, high);
+        if (all(b < blocks())) write(g.seen, int2(b), packSeen(low.x, high.x) | packSeen(low.y, high.y) << 10 | packSeen(low.z, high.z) << 20), setEdge(int2(b), 0.0);
     }
 }
 
-void list(uint which, uint2 tile) {
+// A tile, and where it matters the lamps that it is listed for: 14, 14 and 3 bits.
+void list(uint which, uint2 tile, uint lamps = 0u) {
     uint o;
     InterlockedAdd(g.tiles[4u * which], 1u, o);
-    g.tiles[tileList(which) + o] = tile.x | tile.y << 16;
+    g.tiles[tileList(which) + o] = tile.x | tile.y << 14 | lamps << 28;
+}
+uint2 tileAt(uint which, uint group, out uint lamps) {
+    const uint t = g.tiles[tileList(which) + group];
+    lamps = t >> 28;
+    return uint2(t & 0x3fffu, t >> 14 & 0x3fffu);
 }
 uint2 tileAt(uint which, uint group) {
-    const uint t = g.tiles[tileList(which) + group];
-    return uint2(t & 0xffffu, t >> 16);
+    uint lamps;
+    return tileAt(which, group, lamps);
 }
 
-// 256 first rays about a tile say whether it needs more.
+// 256 first rays about a tile say which lamps it needs more of.
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csNeed(uint3 id : SV_DispatchThreadID) {
     if (any(id.xy >= tilesOf())) return;
     const int2 b = int2(id.xy) * 2, last = int2(blocks()) - 1;
-    uint m = 0u;
+    uint3 low = kNone, high = 0u;
     for (int y = -1; y <= 2; ++y)
-        for (int x = -1; x <= 2; ++x) m |= read(g.seen, clamp(b + int2(x, y), 0, last));
-    if ((m & m >> 4 & 15u) != 0u) list(kNeed, id.xy);
+        for (int x = -1; x <= 2; ++x) {
+            const uint w = read(g.seen, clamp(b + int2(x, y), 0, last));
+            const uint3 v = uint3(w & 1023u, w >> 10 & 1023u, w >> 20);
+            low = min(low, v), high = max(high, select(v == kNone, uint3(0u), v));
+        }
+    // Two shares a thousandth apart are one that was rounded two ways.
+    const bool3 needs = low != kNone && (high == kDiffer || high > low + 2u);
+    if (any(needs)) list(kNeed, id.xy, dot(uint3(needs), uint3(1u, 2u, 4u)));
 }
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csRest(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : SV_GroupIndex) {
-    const uint2 tile = tileAt(kNeed, group.x), id = tile * 8u + lane.xy;
+    uint lamps;
+    const uint2 tile = tileAt(kNeed, group.x, lamps), id = tile * 8u + lane.xy;
     ShadowFrame* f = g.frame;
     float3 low = 1.0, high = 0.0, widths = 0.0, met = 0.0;
     if (all(id < size())) {
@@ -208,6 +231,10 @@ void csRest(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : S
             float3 light = 1.0, width = 0.0;
             for (uint j = 0; j < f->lamps; ++j) {
                 if (!faces(f->lamp[j], spot)) continue;
+                if ((lamps >> j & 1u) == 0u) {
+                    light[j] = light0[j];
+                    continue;
+                }
                 Asked o = {};
                 {   // the first ray, as csFirst found it
                     const CastPoint a = pointFor(f, j, spot, share * f->rays + first);
@@ -215,7 +242,19 @@ void csRest(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : S
                     towards(lampAt(f, j, a), spot.at + spot.across * a.pixel.x + spot.down * a.pixel.y, a.lamp, spot.normal, far, weight);
                     if (weight > 0.0) o.arrived = weight * light0[j], o.sent = weight, o.width = width0[j], o.met = width0[j] > 0.0 ? 1.0 : 0.0;
                 }
-                for (uint t = 1; t < f->rays; ++t) ask(g.scene, f, j, spot, pointFor(f, j, spot, share * f->rays + (t ^ first)), o);
+#ifdef GLASS
+                if (f->apart != 0u) {
+                    // What the glass lets by changes little over a lamp: the first ray's stands for all, and neighbours
+                    // share theirs as they share the rest.
+                    Asked by = {};
+                    if (light0[j] > 0.0) by.arrived = light0[j], by.sent = 1.0;
+                    else ask<Asks::Glass>(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, share * f->rays + first), f->mask, by);
+                    o.arrived = light0[j] > 0.0 ? o.sent : 0.0;
+                    for (uint t = 1; t < f->rays; ++t) ask<Asks::Opaque>(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, share * f->rays + (t ^ first)), f->mask, o);
+                    if (by.sent > 0.0) o.arrived *= by.arrived / by.sent;
+                } else
+#endif
+                for (uint t = 1; t < f->rays; ++t) ask(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, share * f->rays + (t ^ first)), f->mask, o);
                 if (o.sent > 0.0) light[j] = o.arrived / o.sent;
                 if (o.met > 0.0) width[j] = o.width / o.met;
             }
@@ -228,13 +267,9 @@ void csRest(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : S
     GroupMemoryBarrierWithGroupSync();
     if (at >= 4u) return;
     const uint2 quarter = uint2(at & 1u, at >> 1);
-    low = 1.0, high = 0.0, widths = 0.0, met = 0.0;
-    for (uint y = 0; y < 4; ++y)
-        for (uint x = 0; x < 4; ++x) {
-            const uint q = quarter.x * 4u + x + (quarter.y * 4u + y) * 8u;
-            low = min(low, groupLow[q]), high = max(high, groupHigh[q]);
-            widths += groupWidth[q], met += groupMet[q];
-        }
+    lowHigh(quarter, low, high);
+    widths = 0.0, met = 0.0;
+    for (uint q = 0; q < 16; ++q) widths += groupWidth[inQuarter(quarter, q)], met += groupMet[inQuarter(quarter, q)];
     const uint2 b = tile * 2u + quarter;
     if (all(b < blocks())) setEdge(int2(b), select(high - low > 2e-3, max(widths / max(met, 1.0), 1e-6), float3(0.0)));
 }
@@ -393,9 +428,18 @@ void csOwn(uint3 id : SV_DispatchThreadID) {
         if ((what >> (2u + j) & 1u) == 0u || !faces(f->lamp[j], spot)) continue;
         Asked o = {};
         const uint table = f->lamp[j].kind == kCastSun ? 0u : 1u;
-        for (uint t = 0; t < f->own; ++t) ask(g.scene, f, j, spot, f->point[table][(16u * set + t) & (64u * f->rays - 1u)], o);
+#ifdef GLASS
+        if (f->apart != 0u) {
+            Asked by = {};
+            for (uint t = 0; t < f->own; ++t) ask<Asks::Opaque>(g.scene, g.glass, f, j, spot, f->point[table][(16u * set + t) & (64u * f->rays - 1u)], f->mask, o);
+            for (uint t = 0; t < f->apart; ++t) ask<Asks::Glass>(g.scene, g.glass, f, j, spot, f->point[table][(16u * set + t) & (64u * f->rays - 1u)], f->mask, by);
+            if (by.sent > 0.0) o.arrived *= by.arrived / by.sent;
+        } else
+#endif
+        for (uint t = 0; t < f->own; ++t) ask(g.scene, g.glass, f, j, spot, f->point[table][(16u * set + t) & (64u * f->rays - 1u)], f->mask, o);
         light[j] = o.sent > 0.0 ? o.arrived / o.sent : 1.0;
     }
+    if (g.spare == nullptr) return keepLight(p, s.index, packLight(light));  // a second view's (from_first.slang)
     keepLight(p, s.index, packLight(light, goes));
     const uint asked = what >> 2 & 7u;
     if (s.index == kFirstSurface) write(g.width, p, asked);

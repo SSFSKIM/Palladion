@@ -36,7 +36,12 @@ struct ShadowFrame {
     uint room;     // records of the pixels' other surfaces
     uint list;     // surfaces that may ask for themselves
     uint turning;  // whether the lamps differ from moment to moment
-    uint pad;
+    uint solid;    // whether anything opaque casts, where something translucent does
+    float3 glassLo; // what everything translucent that casts lies within
+    uint apart;     // how many rays of a surface ask what is translucent, where that is asked apart from what is opaque; 0:
+                    // every ray that nothing opaque ends does
+    float3 glassHi;
+    float pad1;
     CastLamp lamp[kNodeLamps * kMoments];
     CastPoint point[2][kPoints];  // for a sun, over a disc; for a rectangle
 };
@@ -100,34 +105,42 @@ float3 towards(CastLamp l, float3 from, float2 on, float3 normal, out float far,
 }
 
 typedef DescriptorHandle<RaytracingAccelerationStructure> CastScene;
-// How much of the light on a way arrives, and how far off the nearest thing stands that takes some: the nearest and not
-// any, so that an edge's width does not hang on how the structure is laid out. A thing that is not opaque lets its share
-// through, whatever the order, and counts by the farthest.
-float arriving(CastScene scene, ShadowFrame* f, float3 from, float3 way, float far, uint mask, out float hit) {
+RayDesc rayOf(float3 from, float3 way, float far) {
     RayDesc r;
     r.Origin = from;
     r.Direction = way;
     r.TMin = 0.0;
     r.TMax = far;
-    hit = 0.0;
-#ifdef GLASS
+    return r;
+}
+// Whether anything opaque stands in a way, and how far off the nearest does: the nearest and not any, so that an edge's
+// width does not hang on how the structure is laid out.
+bool stopped(CastScene scene, float3 from, float3 way, float far, uint mask, inout float hit) {
+    RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
+    q.TraceRayInline(scene, RAY_FLAG_NONE, mask, rayOf(from, way, far));
+    q.Proceed();
+    if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return false;
+    hit = q.CommittedRayT();
+    return true;
+}
+// How much of the light on a way what is translucent lets by, whatever the order; it counts by the farthest that the way
+// meets. Those things lie in a scene of their own (rays::Scenes). Most ways pass by them all, and asking costs as much as
+// the other scene did: so their box first.
+float letBy(CastScene glass, ShadowFrame* f, float3 from, float3 way, float far, uint mask, inout float hit) {
     float through = 1.0;
+#ifdef GLASS
+    const float3 slope = select(abs(way) < 1e-12, float3(1e-12), way);
+    const float3 a = (f->glassLo - from) / slope, b = (f->glassHi - from) / slope, near = min(a, b), beyond = max(a, b);
+    if (max(max(near.x, near.y), max(near.z, 0.0)) > min(min(beyond.x, beyond.y), min(beyond.z, far))) return 1.0;
     RayQuery<RAY_FLAG_NONE> q;
-    q.TraceRayInline(scene, RAY_FLAG_NONE, mask, r);
+    q.TraceRayInline(glass, RAY_FLAG_NONE, mask, rayOf(from, way, far));
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
             through *= ((float*)(f + 1))[q.CandidateInstanceID()];
             hit = max(hit, q.CandidateTriangleRayT());
         }
-#else
-    const float through = 1.0;
-    RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
-    q.TraceRayInline(scene, RAY_FLAG_NONE, mask, r);
-    q.Proceed();
 #endif
-    if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return through;
-    hit = q.CommittedRayT();
-    return 0.0;
+    return through;
 }
 
 // What a surface's rays to a lamp have found.
@@ -137,15 +150,24 @@ struct Asked {
 };
 uint momentOf(CastPoint a) { return min(uint(a.moment * float(kMoments)), kMoments - 1u); }
 CastLamp lampAt(ShadowFrame* f, uint lamp, CastPoint a) { return f->lamp[f->turning != 0u ? kNodeLamps * momentOf(a) + lamp : lamp]; }
-void ask(CastScene scene, ShadowFrame* f, uint lamp, Spot s, CastPoint a, inout Asked o) {
+// Which of the two scenes a ray asks.
+enum Asks { Both, Opaque, Glass };
+// `mask`: the moments whose things the ray can meet; the view's own, or that of the moment that `a` falls in.
+void ask<let what : Asks = Asks::Both>(CastScene scene, CastScene glass, ShadowFrame* f, uint lamp, Spot s, CastPoint a, uint mask, inout Asked o) {
     const CastLamp l = lampAt(f, lamp, a);
-    const float3 from = s.at + s.across * a.pixel.x + s.down * a.pixel.y;
+    const float3 at = s.at + s.across * a.pixel.x + s.down * a.pixel.y;
     float far, weight;
-    const float3 way = towards(l, from, a.lamp, s.normal, far, weight);
+    const float3 way = towards(l, at, a.lamp, s.normal, far, weight);
     if (weight <= 0.0) return;
-    float hit;
     // Off the surface along the triangle's own normal, by 0.5 mm and what a depth's last bits are worth.
-    const float v = arriving(scene, f, from + s.flat * (5e-4 + s.depth * 1e-4), way, far - .001, f->mask, hit);
+    const float3 from = at + s.flat * (5e-4 + s.depth * 1e-4);
+    float hit = 0.0, v = 1.0;
+    bool opaque = what != Asks::Glass;
+#ifdef GLASS
+    opaque = opaque && f->solid != 0u;
+#endif
+    if (opaque && stopped(scene, from, way, far - .001, mask, hit)) v = 0.0;
+    else if (what != Asks::Opaque) v = letBy(glass, f, from, way, far - .001, mask, hit);
     o.arrived += weight * v;
     o.sent += weight;
     if (hit > 0.0) {

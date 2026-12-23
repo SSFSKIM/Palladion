@@ -92,6 +92,7 @@ struct Alike {
 };
 template <class F>
 Alike alike(const std::vector<scene::Draw3>& draws, const std::function<std::size_t(const ir::Hash&)>& bytes, F&& takes) {
+  static const double kTogether = std::getenv("TOGETHER") ? std::atof(std::getenv("TOGETHER")) * 1048576 : double(rays::kTogether);
   // Whether a group ends with this mesh: a chance as large as its part of a whole group, thrown by its own hash.
   const auto ends = [&](const ir::Hash& mesh, std::size_t size) {
     std::uint32_t thrown;
@@ -109,7 +110,7 @@ Alike alike(const std::vector<scene::Draw3>& draws, const std::function<std::siz
     const scene::Draw3& draw = draws[i];
     if (draw.kind != scene::Draw3::Kind::Mesh || draw.translucent || draw.model.empty() || !takes(i)) continue;
     const std::size_t size = bytes ? bytes(draw.mesh) : 0;
-    if (size > kTogether / 4) continue;
+    if (double(size) > kTogether / 4) continue;
     std::uint64_t words[sizeof(scene::Mat4) / 8], hash = draw.model.size();
     std::memcpy(words, draw.model.data(), sizeof words);
     for (const std::uint64_t w : words) hash = std::rotl((hash ^ w) * 0x9E3779B97F4A7C15ull, 29);
@@ -164,7 +165,10 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
   auto out = std::make_shared<Casters>();
   out->moments = moments;
   std::array<std::unordered_map<ir::Hash, std::uint32_t, HashOfHash>, 2> meshes;  // of what is opaque or not: a mesh's structure
-  const auto takes = [&](std::uint32_t i) { return blocks(draws[i], choice.blockers) && (choice.only.empty() || choice.only[i]); };
+  const auto takes = [&](std::uint32_t i) {
+    return blocks(draws[i], choice.blockers) && (choice.only.empty() || choice.only[i]) &&
+           (choice.kind == Kind::Both || draws[i].translucent == (choice.kind == Kind::Translucent));
+  };
   const Alike same = alike(draws, choice.bytes, takes);
   std::size_t moving = 0;
   for (const scene::Draw3& draw : draws) moving += blocks(draw, choice.blockers) && draw.model.size() > 1;
@@ -229,6 +233,12 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
   }
   if (out->placed.empty()) return nullptr;
   if (out->structures.size() > (1u << 24)) throw std::length_error("rays: more structures than an instance's 24 bits name");
+  // Which structure of which part each place in `structures` is, and then every instance.
+  scene::Encoder e("palladion.rays.placed.v1");
+  e.u64(out->structures.size());
+  for (const Casters::Structure& s : out->structures) e.u32(s.part).u32(s.ordinal);
+  e.u64(out->placed.size()).raw(out->placed.data(), out->placed.size() * sizeof(Placed));
+  out->key = e.done();
   out->description = std::move(d);
   return out;
 }
@@ -281,23 +291,62 @@ NodeRef add_scene(GraphBuilder& b, const Casters& c) {
                                       {{Input::of(streams)}})));
     }
   }
-  // Which structure of which part each place in `structures` is, and then every instance.
-  scene::Encoder e("palladion.rays.placed.v1");
-  e.u64(c.structures.size());
-  for (const Casters::Structure& s : c.structures) e.u32(s.part).u32(s.ordinal);
-  e.u64(c.placed.size()).raw(c.placed.data(), c.placed.size() * sizeof(Placed));
-  return b.add(kSceneRays, {Value::of(e.done()), Value::u32(std::uint32_t(c.placed.size()))}, {std::move(parts)});
+  return b.add(kSceneRays, {Value::of(c.key), Value::u32(std::uint32_t(c.placed.size()))}, {std::move(parts)});
 }
 
-FrameData::FrameData(std::shared_ptr<const Casters> c, std::shared_ptr<const loop::ResidentSet> set,
+Scenes Scenes::of(const std::shared_ptr<const scene::FrameDescription>& d, std::uint32_t steps, Casters::Choice choice) {
+  Scenes out;
+  choice.kind = Casters::Kind::Opaque, out.opaque = Casters::of(d, steps, kMoments, choice);
+  choice.kind = Casters::Kind::Translucent, out.translucent = Casters::of(d, steps, kMoments, choice);
+  return out;
+}
+
+std::vector<std::shared_ptr<const Casters>> Scenes::all() const {
+  std::vector<std::shared_ptr<const Casters>> out;
+  for (const auto& c : {opaque, translucent})
+    if (c) out.push_back(c);
+  return out;
+}
+
+FrameData::FrameData(std::vector<std::shared_ptr<const Casters>> s, std::shared_ptr<const loop::ResidentSet> set,
                      const std::function<Mesh(std::uint32_t)>& mesh)
-    : casters(std::move(c)), residents(std::move(set)) {
-  if (!casters) throw std::invalid_argument("rays: a frame's data without its casters");
-  for (const Casters::Part& p : casters->parts) {
-    if (!p.mesh) continue;
-    auto& of = meshes_[p.meshes];
-    for (std::uint32_t k = std::uint32_t(of.size()); k <= p.more.size(); ++k) of.push_back(mesh(p.draw_of(k)));
+    : scenes(std::move(s)), residents(std::move(set)) {
+  for (const auto& c : scenes) {
+    if (!c) throw std::invalid_argument("rays: a frame's data without its casters");
+    for (const Casters::Part& p : c->parts) {
+      if (!p.mesh) continue;
+      auto& of = meshes_[p.meshes];
+      for (std::uint32_t k = std::uint32_t(of.size()); k <= p.more.size(); ++k) of.push_back(mesh(p.draw_of(k)));
+    }
   }
+  constexpr float kFar = 1e30f;
+  translucent_.lo.fill(kFar), translucent_.hi.fill(-kFar);
+  for (const auto& c : scenes)
+    for (const Placed& at : c->placed) {
+      const Casters::Part& p = c->parts[c->structures[at.what & 0xffffff].part];
+      if (p.opaque) continue;
+      regions::Box local;
+      if (p.mesh) local = meshes_.at(p.meshes)[0].bounds;
+      else local.lo.fill(-kFar), local.hi.fill(kFar);
+      for (int r = 0; r < 3; ++r) {
+        const float* m = at.transform + 4 * r;
+        double lo = m[3], hi = m[3];
+        for (int k = 0; k < 3; ++k) {
+          const double a = double(m[k]) * local.lo[k], b = double(m[k]) * local.hi[k];
+          lo += std::min(a, b), hi += std::max(a, b);
+        }
+        // What a ray's floats and the device's own are out by, and never without a thickness.
+        const double more = 1e-4 * std::max({std::abs(lo), std::abs(hi), hi - lo}) + 1e-6;
+        translucent_.lo[r] = std::min(translucent_.lo[r], float(std::max(lo - more, -double(kFar))));
+        translucent_.hi[r] = std::max(translucent_.hi[r], float(std::min(hi + more, double(kFar))));
+      }
+    }
+}
+
+const Casters& FrameData::casters(const ir::Hash& key) const {
+  for (const auto& c : scenes)
+    if (c->key == key) return *c;
+  throw std::invalid_argument("rays: the frame's casters are not the node's");
 }
 
 std::span<const FrameData::Mesh> FrameData::meshes(const ir::Hash& h) const {

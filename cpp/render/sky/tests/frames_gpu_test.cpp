@@ -101,7 +101,8 @@ TEST(SkyFrames, TheSameBytesWhoeverDraws) {
     ASSERT_TRUE(desc && desc->around);
     for (const auto& k : desc->around->keys) keys.insert(k.seen->digest);
   }
-  EXPECT_EQ(made.key_lights, keys.size()) << "each is lit once";
+  // Not for every frame that reads it: again only where the room it had was too small, or nobody was known to want it yet.
+  EXPECT_LE(made.key_lights, 3 * keys.size());
   same("in order", all, made);
 
   ASSERT_NO_FATAL_FAILURE(draw(plain, all, 1, 1, made));

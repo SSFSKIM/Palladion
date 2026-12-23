@@ -145,7 +145,9 @@ void register_lit_kind(Registry& r) {
   light.name = "light", light.format = gpu::Format::R32Uint, light.usage = gpu::kTexSampled | gpu::kTexStorage | gpu::kTexCopySrc;
   Component rest;
   rest.name = "rest", rest.kind = gpu::SlotKind::Bytes, rest.record_bytes = 4, rest.defined_by = "light";
-  require(r.add_form({kLampSharesForm, {light, rest}, "", false}, &error));
+  Component asked;
+  asked.name = "asked", asked.kind = gpu::SlotKind::Bytes, asked.record_bytes = 4;
+  require(r.add_form({kLampSharesForm, {light, rest, asked}, "", false}, &error));
   Component first;
   first.name = "light", first.format = gpu::Format::RGBA16Float, first.usage = gpu::kTexSampled | gpu::kTexStorage | gpu::kTexCopySrc;
   Component others;

@@ -26,8 +26,10 @@ inline constexpr char kLit[] = "engine.lit3d";
 /// How a node that makes shadows says how much of its lamps arrives (shaders/shadows/arrives.slang).
 ///   light  R32Uint  a pixel's first surface: 10 bits a lamp; all light where it shows nothing
 ///   rest   words    the other surfaces', by Surface::index
+///   asked  words    what rays to the node's lamps are asked with, for a kernel that asks more; its maker says when it is
+///                   written, and nothing here reads it
 inline constexpr char kLampSharesForm[] = "lamp_shares.v1";
-enum LampSharesComponent : std::uint32_t { LampSharesLight, LampSharesRest };
+enum LampSharesComponent : std::uint32_t { LampSharesLight, LampSharesRest, LampSharesAsked };
 /// How much of the light from all round arrives (cpp/render/sky; shaders/sky/parts.slang): four halves a surface, of the
 /// light from overhead, from the horizon and from the ground, and of a fill's.
 ///   light  RGBA16Float  a pixel's first surface; where it shows nothing, nothing

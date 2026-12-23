@@ -491,7 +491,7 @@ Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::
       for (const Input& part : port) out.emplace(g.nodes()[part.node.index].hash, data);
   };
   const auto rays_of = [](const std::shared_ptr<const rays::Casters>& casters, const std::shared_ptr<const view3d::FrameData>& data) {
-    return std::make_shared<const rays::FrameData>(casters, data->residents(), [&](U draw) {
+    return std::make_shared<const rays::FrameData>(std::vector{casters}, data->residents(), [&](U draw) {
       const auto& m = data->mesh(draw);
       return rays::FrameData::Mesh{m, m.place};
     });

@@ -50,7 +50,7 @@ struct Looks {
 struct CheckPush {
   A frame, looks, seen, others, rest[2];
   U where, room, row, pad;
-  A scene, k, s, more, first[2];
+  A glass, scene, k, s, more, first[2];
 };
 static_assert(sizeof(CheckPush) <= 128 && sizeof(CheckPush) == check::push::check::gCheck::size);
 inline constexpr char kCheck[] = "check.lamp_shares";
@@ -64,6 +64,8 @@ struct Ask {
   U step = 0;
   bool whole = false;
   Rays rays = kRays[0];
+  std::optional<U> from;  // the step of a first view, asked whole, that this one takes its light from
+  bool kept = false;  // compare by what the first node asked with, as another kernel's rays would
 };
 
 inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
@@ -73,7 +75,7 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
   k.conversion = Conversion::Ingest;
   PortDecl surfaces, scene, shares;
   surfaces.name = "surfaces", scene.name = "scene", scene.structure = Structure::Records;
-  shares.name = "shares", shares.list = true;
+  scene.list = true, shares.name = "shares", shares.list = true;
   k.inputs = {surfaces, scene, shares};
   ParamDecl nonce;
   nonce.name = "nonce";
@@ -93,7 +95,7 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
   i.forms = {"check.seen", "", {{view3d::kSurfacesForm}, {rays::kSceneForm}, {kLampSharesForm}}};
   i.exec.modules = {check::check(), check::check_glass()};
   i.exec.pipelines = {gpu::ComputePipelineDesc{i.exec.modules[0], "csCheck", "check"}, gpu::ComputePipelineDesc{i.exec.modules[1], "csCheck", "check.glass"}};
-  i.exec.plan = [](std::span<const NodeShape> n, const PlanContext&) {
+  i.exec.plan = [ask](std::span<const NodeShape> n, const PlanContext&) {
     using enum gpu::Access;
     constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy;
     Fragment f;
@@ -101,10 +103,11 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
     f.slots = {{"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"looks", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"seen"}};
     PassTemplate p, q;
     p.name = "check";
-    p.uses = {{SlotRef::own(0), Read, cs}, {SlotRef::own(1), Read, cs}, {SlotRef::own(2), Write, cs}, {SlotRef::input(1), Read, cs}};
+    p.uses = {{SlotRef::own(0), Read, cs}, {SlotRef::own(1), Read, cs}, {SlotRef::own(2), Write, cs}, {SlotRef::input(1, 0), Read, cs}, {SlotRef::input(1, n[0].inputs[1].size() == 2), Read, cs}};
     for (U k = 0; k < 4; ++k) p.uses.push_back({SlotRef::input(0, 0, k), Read, cs});
     for (U e = 0; e < n[0].inputs[2].size(); ++e)
       for (U k = 0; k < 2; ++k) p.uses.push_back({SlotRef::input(2, std::int32_t(e), k), Read, cs});
+    if (ask->kept) p.uses.push_back({SlotRef::input(2, 0, view3d::LampSharesAsked), Read, cs});
     q.name = "back", q.kind = gpu::PassKind::Copy;
     q.uses = {{SlotRef::own(2), Read, copy}, {SlotRef::output(), Write, copy}};
     f.passes = {p, q};
@@ -126,8 +129,11 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
     Frame f{};
     f.camera = view3d::surface_camera(d.view->steps[std::min<std::size_t>(ask->step, d.view->steps.size() - 1)], ask->width, ask->height);
     put_lamps(d, {{lamps.begin(), lamps.begin() + std::min<std::size_t>(lamps.size(), kNodeLamps)}, ask->step, ask->whole}, f);
+    const auto through = lets_through(*d.scene3);
+    std::ranges::fill(f.glass_lo, -1e30f), std::ranges::fill(f.glass_hi, 1e30f);  // asked everywhere: it is what the box is checked by
+    f.solid = through.empty() || c.nodes[0]->inputs.at(1).size() == 2;
     std::memcpy(c.stream[0].data(), &f, sizeof f);
-    if (const auto through = lets_through(*d.scene3); !through.empty()) std::memcpy(c.stream[0].data() + sizeof f, through.data(), through.size() * 4);
+    if (!through.empty()) std::memcpy(c.stream[0].data() + sizeof f, through.data(), through.size() * 4);
     Looks l{};
     const double exposure = 1 / (1.2 * std::exp2(double(d.view->exposure_ev100)));
     const auto& fill = d.scene3->fill.at(ask->step);
@@ -151,15 +157,16 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
     auto* e = c.open();
     if (!e) return;
     const auto& d = *regions::FrameContext::from(c.frame).description;
-    const auto in = [&](U component) { return c.uses[4 + component][0]; };
+    const auto in = [&](U component) { return c.uses[5 + component][0]; };
     CheckPush p{};
     p.k = e->handle(in(view3d::SurfacesK)), p.s = e->handle(in(view3d::SurfacesS)), p.more = e->handle(in(view3d::SurfacesMore));
     p.others = e->address(in(view3d::SurfacesRest));
-    for (std::size_t j = 0; 8 + 2 * j < c.uses.size(); ++j) p.first[j] = e->handle(c.uses[8 + 2 * j][0]), p.rest[j] = e->address(c.uses[9 + 2 * j][0]);
+    for (std::size_t j = 0; 10 + 2 * j < c.uses.size(); ++j) p.first[j] = e->handle(c.uses[9 + 2 * j][0]), p.rest[j] = e->address(c.uses[10 + 2 * j][0]);
     // By the place among those that cast, which the kernel counts by.
     for (U j = 0; j < casting_lamps(*d.scene3).size(); ++j) p.where |= (j + 1) << 4 * j;
     p.room = ~0u;
-    p.frame = e->address(c.uses[0][0]), p.looks = e->address(c.uses[1][0]), p.seen = e->address(c.uses[2][0]), p.scene = e->handle(c.uses[3][0]);
+    p.frame = e->address(c.uses[0][0]), p.looks = e->address(c.uses[1][0]), p.seen = e->address(c.uses[2][0]), p.scene = e->handle(c.uses[3][0]), p.glass = e->handle(c.uses[4][0]);
+    if (ask->kept) p.frame = e->address(c.uses.back()[0]);
     if (ask->read)
       for (; p.row < c.height; p.row += ask->exact ? kBand : c.height)
         e->dispatch(c.pipelines[lets_through(*d.scene3).empty() ? 0 : 1], &p, sizeof p, (c.width + 7) / 8, ((ask->exact ? kBand : c.height) + 7) / 8);
@@ -211,7 +218,7 @@ struct World {
     p->settings->output_width = ask->width, p->settings->output_height = ask->height;
     p->settings->samples_3d = 4;
     for (auto& line : p->class_preferences)
-      if (line->node == kLampSharesKind) line->implementations = {group_of(ask->rays)};
+      if (line->node == kLampSharesKind || line->node == kLampSharesFromFirst) line->implementations = {group_of(ask->rays)};
     settings = std::make_shared<const schema::PresetSettingsT>(*p->settings);
     preset = resolve_preset(*p, *registry, d.deviceClass(), d.facts(), &why);
     ASSERT_TRUE(preset) << why;
@@ -223,17 +230,25 @@ struct World {
              std::shared_ptr<const exprnodes::Package> formulas) {
     times.clear(), reports.clear(), seen.clear();
     ASSERT_TRUE(casts(*desc));
-    const auto casters = rays::Casters::of(desc, settings->shutter_steps);
-    ASSERT_TRUE(casters);
+    const auto casters = rays::Scenes::of(desc, settings->shutter_steps).all();
+    ASSERT_FALSE(casters.empty());
     GraphBuilder b(*registry);
     std::vector<Input> products;
     for (const auto& draw : desc->scene3->draws)
       if (draw.kind == scene::Draw3::Kind::Kernel) products.push_back(Input::of(b.add(kExprSurface, expr_surface_params(draw.kernel))));
-    const auto surfaces = b.add(view3d::kSurfaces, {Value::of(desc->view->hash), Value::of(desc->scene3->hash), Value::u32(ask->step)}, {products});
-    const auto scene = rays::add_scene(b, *casters);
+    const auto seen_at = [&](U step) {
+      return b.add(view3d::kSurfaces, {Value::of(desc->view->hash), Value::of(desc->scene3->hash), Value::u32(step)}, {products});
+    };
+    const auto surfaces = seen_at(ask->step);
+    std::vector<NodeRef> scenes;
+    std::vector<Input> asked;
+    for (const auto& c : casters) scenes.push_back(rays::add_scene(b, *c)), asked.push_back(Input::of(scenes.back()));
     std::vector<Input> shares;
-    for (const NodeRef n : add_shares(b, *desc, surfaces, scene, ask->step, ask->whole)) shares.push_back(Input::of(n));
-    b.picture(b.add(kCheck, {Value::u32(0)}, {{Input::of(surfaces)}, {Input::of(scene)}, shares}));
+    const auto was = ask->from ? seen_at(*ask->from) : surfaces;
+    auto made = add_shares(b, *desc, was, scenes, ask->from.value_or(ask->step), ask->whole || ask->from, ask->kept);
+    if (ask->from) made = add_shares_from_first(b, *desc, surfaces, ask->step, was, made, *ask->from, scenes);
+    for (const NodeRef n : made) shares.push_back(Input::of(n));
+    b.picture(b.add(kCheck, {Value::u32(0)}, {{Input::of(surfaces)}, asked, shares}));
     auto built = b.build();
     ASSERT_TRUE(built.graph) << built.errors.at(0).to_string();
     const Canonical canon = canonical(*built.graph);

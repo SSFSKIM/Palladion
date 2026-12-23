@@ -1,4 +1,5 @@
-// The scene for rays: what throws a shadow in a frame, as nodes of its graph that give one structure to ask rays of.
+// The scene for rays: what throws a shadow in a frame, as nodes of its graph that give one structure to ask rays of, or
+// two (Scenes).
 //
 //   const auto casters = rays::Casters::of(*description, shutter_steps);       // null: nothing throws a shadow
 //   if (casters) inputs = {{Input::of(rays::add_scene(builder, *casters))}};   // a port of Data, Records
@@ -92,12 +93,15 @@ struct Casters {
   std::vector<Part> parts;
   std::vector<Structure> structures;
   std::vector<Placed> placed;
+  ir::Hash key;  // of what is above, but for the parts' own hashes
   std::shared_ptr<const scene::FrameDescription> description;
   /// Which draws. Without `blockers`, those that cast a shadow; with them, for light from all round, every one that is
   /// opaque too, whatever it says of a lamp's shadow: a wall that casts none still keeps the sky out. And of these, where
   /// `only` is not empty, those with a byte that is not 0 there. The structures of single meshes are the same nodes for all.
+  enum class Kind : std::uint8_t { Both, Opaque, Translucent };
   struct Choice {
     bool blockers = false;
+    Kind kind = Kind::Both;
     std::span<const std::uint8_t> only{};
     std::function<std::size_t(const ir::Hash&)> bytes{};  // of a mesh's content; without it none counts as large
   };
@@ -116,20 +120,34 @@ inline constexpr std::size_t kTogether = 32u << 20;
 /// Adds the scene's node, and those it reads, to a graph over `casters`' frame.
 graph::NodeRef add_scene(graph::GraphBuilder&, const Casters& casters);
 
-/// The frame's data for the nodes (regions::Producers::rays): the casters and their meshes, resident.
+/// A frame's casters as two scenes, either null where it holds nothing. The opaque ones are crossed by the device alone; a
+/// kernel has to look at every translucent triangle itself, and where the two lie in one structure at those before a wall
+/// too, for rays that the wall ends. So ask the opaque first, and the translucent only for what it lets by.
+struct Scenes {
+  std::shared_ptr<const Casters> opaque, translucent;
+  static Scenes of(const std::shared_ptr<const scene::FrameDescription>&, std::uint32_t steps, Casters::Choice = {});
+  std::vector<std::shared_ptr<const Casters>> all() const;  // those there are, in that order
+};
+
+/// The frame's data for the nodes (regions::Producers::rays): every scene's casters, and their meshes, resident.
 struct FrameData final {
   struct Mesh : view3d::PackedMesh {
     std::uint32_t place = 0;  // in `residents`
   };
   /// `mesh` gives a mesh draw's by the draw's index (view3d::FrameData::mesh).
-  FrameData(std::shared_ptr<const Casters>, std::shared_ptr<const loop::ResidentSet> residents,
+  FrameData(std::vector<std::shared_ptr<const Casters>>, std::shared_ptr<const loop::ResidentSet> residents,
             const std::function<Mesh(std::uint32_t draw)>& mesh);
-  const std::shared_ptr<const Casters> casters;
+  const std::vector<std::shared_ptr<const Casters>> scenes;
   const std::shared_ptr<const loop::ResidentSet> residents;
+  const Casters& casters(const ir::Hash& key) const;    // of a scene (Casters::key); throws for any other
   std::span<const Mesh> meshes(const ir::Hash&) const;  // of a part (Casters::Part::meshes); throws for any other
+  /// What the translucent casters of all scenes lie within, at every moment, and a little more; without end where one of
+  /// them is a formula surface, whose reach the CPU does not know. Where there are none, it holds nothing.
+  const regions::Box& translucent_box() const { return translucent_; }
 
  private:
   std::map<ir::Hash, std::vector<Mesh>> meshes_;
+  regions::Box translucent_;
 };
 
 /// The kinds, their forms and their implementations. A formula surface of several steps is built at one and refitted to
