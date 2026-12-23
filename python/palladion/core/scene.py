@@ -548,6 +548,8 @@ class Scene:
     @staticmethod
     def _copied(v):
         """A container or array copied, nested ones inside tuples included (Surface.mesh)."""
+        if isinstance(v, np.ndarray) and not v.flags.writeable:
+            return v
         if isinstance(v, (list, set, dict, np.ndarray)):
             return v.copy()
         if isinstance(v, tuple) and any(isinstance(x, (list, set, dict, np.ndarray, tuple)) for x in v):

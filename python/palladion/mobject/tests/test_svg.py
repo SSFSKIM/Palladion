@@ -124,3 +124,29 @@ def test_the_whole_file_painted_and_what_could_not_be_carried(tmp_path) -> None:
         P.SVGMobject(odd, strict=True)
     with pytest.raises(FileNotFoundError, match="beside the script"):
         P.SVGMobject("no-such.svg")
+
+
+def test_a_picture_file_and_an_array_of_pixels(tmp_path) -> None:
+    import struct
+    import zlib
+
+    pixels = np.arange(5 * 7 * 4, dtype=np.uint8).reshape(5, 7, 4) | 1
+    pixels[:, :, 3] = 255
+    chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))  # noqa: E731
+    path = tmp_path / "small.png"
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 7, 5, 8, 6, 0, 0, 0))
+                     + chunk(b"IDAT", zlib.compress(b"".join(b"\0" + row.tobytes() for row in pixels))) + chunk(b"IEND", b""))
+    a = P.ImageMobject(path, height=2.5)
+    assert np.array_equal(a.get_pixel_array(), pixels) and (a.width, a.height) == (3.5, 2.5)
+    b = P.ImageMobject(pixels[:, :, :3] / 255., width=7)
+    assert np.array_equal(b.get_pixel_array(), pixels) and b.height == 5
+    assert b.copy().get_pixel_array() is b.get_pixel_array() and b.copy().node.fill_paint.node.parent is not b.node
+    scene = P.Scene()
+    b.set_color(P.RED).set_shadow()
+    scene.play(P.FadeIn(P.Layer(a, clip=P.Circle(1))), P.FadeIn(b))
+    scene.play(b.animate.rotate(1).set_opacity(.5))
+    assert scene.to_wire() and scene.to_wire(at=1.5)
+    with pytest.raises(ValueError, match="SVGMobject"):
+        P.ImageMobject(WALKER)
+    with pytest.raises(ValueError, match="shape"):
+        P.ImageMobject(np.zeros((2, 2, 2)))

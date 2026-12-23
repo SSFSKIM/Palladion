@@ -403,7 +403,7 @@ def _copied_value(v):
     """`v` with its containers and arrays new, nested ones included; anything else
     (an Expr, a number, a frozen style, a node it names) shared."""
     if isinstance(v, np.ndarray):
-        return v.copy()
+        return v.copy() if v.flags.writeable else v  # one nobody writes (a picture's pixels) is shared
     if isinstance(v, list):
         return [_copied_value(x) for x in v]
     if isinstance(v, dict):

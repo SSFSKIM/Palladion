@@ -26,6 +26,7 @@ from .svg import SVGMobject
 from .handle import Mobject, family_nodes
 from .helpers import __all__ as _helpers
 from .helpers import *  # noqa: F401,F403  (Manim's vector and curve helpers)
+from .picture import ImageMobject
 from .owner import LayoutOwner, Owner
 from .style import STROKE_WIDTH_UNIT, apply_style
 from .typeset import (MeasureProvider, MeasureProviderUnavailable, MeasureProviderUnset, RecordedBoxes, Typeset,
@@ -41,4 +42,4 @@ from .vmobject import VectorizedPoint, VMobject
 np = _np
 
 __all__ = ["Mobject", "VMobject", "VectorizedPoint", "Group", "VGroup", "VDict", "CurvesAsSubmobjects",
-           "InWorld", "Layer", "Shadow", "Glow", "SVGMobject", "ValueTracker", "ComplexValueTracker", "np", *_helpers]
+           "InWorld", "Layer", "Shadow", "Glow", "SVGMobject", "ImageMobject", "ValueTracker", "ComplexValueTracker", "np", *_helpers]

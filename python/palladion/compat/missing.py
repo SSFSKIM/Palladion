@@ -11,8 +11,6 @@ from __future__ import annotations
 
 from .row import Row
 
-_IMAGE = ("no picture file can be drawn in a scene. Draw it from shapes; for an array of numbers, make a `VGroup` of "
-          "small `Rectangle`s, each filled with `interpolate_color(low, high, value)`")
 _SVG = "a file is read whole: `art = SVGMobject(\"file.svg\")`, and `art[\"id\"]` is its part of that id"
 _THREE_D = ("of 3D, this library has `ParametricSurface(...)`; `examples/expr_surface/scene.py` shows it with a camera "
             "and lights. A flat drawing needs its corners projected by hand")
@@ -25,7 +23,6 @@ _INSET = ("there is no second view of a scene inside its frame. Zoom the whole v
           "first; for a plot, a `LiveRange` zooms the axes and leaves the rest")
 
 _TOP = {
-    "ImageMobject": _IMAGE,
     "ImageMobjectFromCamera": _INSET,
     "VMobjectFromSVGPath": _SVG,
     "ZoomedScene": _INSET,
