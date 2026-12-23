@@ -53,6 +53,22 @@ def test_corners_stay_round(closed):
         assert np.linalg.norm(p - tip, axis=1).min() < 0.01
 
 
+@pytest.mark.parametrize("closed", [False, True])
+def test_no_part_of_a_tube_stands_within_another_at_a_corner(closed):
+    corners = np.array([(0, 0, 0), (2, 0, 0), (2, 2, 0), (1, 2, 1), (-1, 1, 1)], float)
+    p, t, n = tubes.tube(corners, 0.1, 32, closed)
+    ends = np.vstack([corners, corners[:1]]) if closed else corners
+    gone = np.full(len(p), np.inf)
+    for a, b in zip(ends, ends[1:]):
+        s = np.clip((p - a) @ (b - a) / ((b - a) @ (b - a)), 0, 1)
+        gone = np.minimum(gone, np.linalg.norm(p - a - s[:, None] * (b - a), axis=1))
+    assert gone.min() > 0.1 - 1e-9
+    volume = (np.cross(p[t[:, 0]], p[t[:, 1]]) * p[t[:, 2]]).sum() / 6
+    assert volume > 0
+    face = np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]])
+    assert ((n[t].sum(1) * face).sum(1) > -1e-9).all()
+
+
 def test_the_smooth_curve_through_points():
     a = np.linspace(0, 2 * math.pi, 24, endpoint=False)
     ring, at = tubes.bent(np.stack([np.cos(a), np.sin(a), 0 * a], -1), True, 1e-4)

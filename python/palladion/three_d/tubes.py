@@ -149,19 +149,47 @@ def _lid(out: np.ndarray, direction: np.ndarray, sign: float) -> np.ndarray:
     return c[:, None, None] * out + sign * np.sin(a)[:, None, None] * direction
 
 
-def _skin(middles: np.ndarray, out: np.ndarray, radius: float) -> tuple:
-    points = (middles[:, None] + radius * out).reshape(-1, 3)
+def _about(points: np.ndarray, at: np.ndarray, directions: np.ndarray, out: np.ndarray, radius: float,
+           closed: bool) -> np.ndarray:
+    """Where the points of each ring stand from its middle. On the inside of a corner the tube before it and the one after
+    end where they meet, so that neither is seen within the other through a tube that lets light through."""
+    found = radius * out
+    n = len(points)
+    for i in np.unique(at % n):
+        rings = np.nonzero(at % n == i)[0]
+        share = np.linspace(0, 1, len(rings))
+        if closed and i == 0:  # half a corner at the end and half at the start, the ring between them in both
+            half = len(rings) // 2
+            rings, share = np.r_[rings[half:], rings[:half]], np.r_[np.linspace(0, .5, half), np.linspace(.5, 1, half)]
+        if len(rings) < 3:
+            continue
+        d, share = directions[rings], share[:, None, None]
+        middle = d[len(d) // 2]
+        turned = np.cross(d[0], middle)
+        axis, half = _unit(turned), math.atan2(float(np.linalg.norm(turned)), float(d[0] @ middle))
+        room = 0.5 * min(np.linalg.norm(points[i] - points[i - 1]), np.linalg.norm(points[(i + 1) % n] - points[i]))
+        inwards = radius * (out[rings] * np.cross(axis, d)[:, None]).sum(-1, keepdims=True)  # rings x sides x 1
+        along = radius * (out[rings] @ axis)[..., None] * axis
+        back = np.minimum(inwards * math.tan(half), room)
+        comes, leaves = (inwards * np.cross(axis, way) + sign * back * way for way, sign in ((d[0], -1), (d[-1], 1)))
+        found[rings] = np.where(inwards > 1e-12 * radius, along + (1 - share) * comes + share * leaves, found[rings])
+    return found
+
+
+def _skin(middles: np.ndarray, out: np.ndarray, radius: float, about: np.ndarray | None = None) -> tuple:
+    points = (middles[:, None] + (radius * out if about is None else about)).reshape(-1, 3)
     return points, shapes._solid_triangles(points, shapes.lattice(*out.shape[:2])), out.reshape(-1, 3)
 
 
 def tube(points: np.ndarray, radius: float, sides: int, closed: bool = False) -> shapes.Shape:
     """A tube of `radius` along straight pieces through `points`, round at its corners and its two ends."""
-    _, middles, directions, out = _rings(points, sides, closed)
+    at, middles, directions, out = _rings(points, sides, closed)
+    about = _about(points, at, directions, out, radius, closed)
     if not closed:
         first, last = _lid(out[0], directions[0], -1.0)[::-1], _lid(out[-1], directions[-1], 1.0)
         middles = np.concatenate([np.repeat(middles[:1], len(first), 0), middles, np.repeat(middles[-1:], len(last), 0)])
-        out = np.concatenate([first, out, last])
-    return shapes.Shape(*_skin(middles, out, radius))
+        out, about = np.concatenate([first, out, last]), np.concatenate([radius * first, about, radius * last])
+    return shapes.Shape(*_skin(middles, out, radius, about))
 
 
 class Stretch(NamedTuple):
@@ -181,7 +209,8 @@ def stretches(points: np.ndarray, radius: float, sides: int, closed: bool = Fals
     lid = _lid(out[0], directions[0], -1.0)[::-1]
     start = shapes.Shape(*_skin(np.repeat(middles[:1], len(lid) + 1, 0), np.concatenate([lid, out[:1]]), radius))
     lid = _lid(out[-1], directions[-1], 1.0)
-    rest = shapes.Shape(*_skin(np.concatenate([middles, np.repeat(middles[-1:], len(lid), 0)]), np.concatenate([out, lid]), radius))
+    about = np.concatenate([_about(points, at, directions, out, radius, closed), radius * lid])
+    rest = shapes.Shape(*_skin(np.concatenate([middles, np.repeat(middles[-1:], len(lid), 0)]), np.concatenate([out, lid]), radius, about))
     found, a = [], 0
     while at[a] < at[-1]:
         b = a + 1
