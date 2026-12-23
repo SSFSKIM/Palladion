@@ -31,6 +31,10 @@ VSOut vsMesh(VSIn i, uint draw : SV_VulkanInstanceID) {
     return o;
 }
 
+#if PQ_LIGHT
+#include "lamps.slang"
+#include "lobe_cells.slang"
+#endif
 // ---- shading (palladion/render/tier1/tier1.h states the model) ---------------------------------
 
 // [ForceInline] on what a tile fragment computes: Slang inlines it, so no call of it is left for the
@@ -74,6 +78,29 @@ void addLight(inout float3 L, uint k, float3 n, float3 v, float nv, float a, flo
     }
 }
 
+#if PQ_LIGHT
+struct LobeHere : ILobeTable { uint4 cell(uint i) { return kLobeCellsHere[i]; } };
+[ForceInline]
+float3 litRadiance(DrawRec d, float3 world, float3 nIn, bool front, Footprint f) {
+    float3 n = normalize(nIn);
+    if (front == (d.meta.y != 0u)) n = -n;
+    float3 v = gScene.step.camPos.w > 0.5 ? normalize(gScene.step.camPos.xyz - world) : gScene.step.camBack.xyz;
+    Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, world, n, v);
+    s.width = widthInPixel(s.width, f);
+    const Lobe lobe = lobeOf(s, LobeHere());
+    const float z = float(gScene.step.band.w);  // zero, which the compiler does not know
+    float3 L = s.emitted;
+    Lamp sun; sun.at = gScene.step.lightDir[0].xyz; sun.kind = 1u; sun.x = float3(z); sun.size = 0.00465 + z; sun.y = float3(z); sun.flags = 0u;
+    sun.light = gScene.step.lightE[0].rgb; sun.unused = 0.0;
+    Lamp sky = sun; sky.kind = 3u; sky.x = float3(0.2, 0.22, 0.25) + z; sky.y = float3(0.1, 0.08, 0.07) + z; sky.light = float3(0.1, 0.2, 0.4) + z;
+    Lamp even = sun; even.kind = 4u; even.light = gScene.step.env.rgb;
+    L += lampLight<1u << kLampSun>(s, lobe, sun).total() * (1.0 - z);
+    L += lampLight<1u << kLampSky>(s, lobe, sky).total() * (1.0 - z);
+    L += lampLight<1u << kLampEven>(s, lobe, even).total();
+    return L * manyBounces(s, lobe);
+}
+#endif
+
 // A SceneReferred surface's radiance, pre-exposed, straight (not times alpha), under NL lights.
 [ForceInline]
 float3 sceneRadiance<let NL : int>(DrawRec d, float3 world, float3 nIn, bool front) {
@@ -101,6 +128,11 @@ float4 shade<let NL : int>(VSOut i, bool front) {
     DrawRec d = gScene.draws[i.draw];
     float alpha = d.base.a;
     if ((d.meta.x & kFlagDisplay) != 0) return float4(d.base.rgb * alpha, alpha);
+#if PQ_LIGHT
+    const Footprint f = { ddx(i.world), ddy(i.world), ddx(normalize(i.nrm)), ddy(normalize(i.nrm)) };
+    return float4(litRadiance(d, i.world, i.nrm, front, f) * alpha, alpha);
+#else
     return float4(sceneRadiance<NL>(d, i.world, i.nrm, front) * alpha, alpha);
+#endif
 }
 

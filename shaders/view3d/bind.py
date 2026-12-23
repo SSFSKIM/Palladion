@@ -51,7 +51,7 @@ import palladion.gpu.bump;
     # A kernel of another library that shades from triangle numbers (shade.slang) has the records, and its own push block.
     scene = read("scene")
     emit("scene_types", "#pragma once\n" + scene[scene.index("static const uint kFlagTranslucent"):scene.index("struct SceneParams {")])
-    for name in ("raster", "resolve", "shade"):
+    for name in ("raster", "resolve", "shade", "lamps", "lobe_cells"):
         emit(name, (here / f"{name}.slang").read_text())
 
     geom = replace(read("geometry"), "VSOut vsMesh(VSIn i, uint draw : SV_VulkanInstanceID) {", """VSOut vsMesh(uint vid : SV_VertexID) {

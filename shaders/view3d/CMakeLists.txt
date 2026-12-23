@@ -21,7 +21,7 @@ set(_poison "${_gen}/view_poison.slang")
 set(_poison_shade "${_gen}/view_poison_shade.slang")
 add_custom_command(OUTPUT ${_modules} ${_exact} "${_poison}" "${_poison_shade}"
   COMMAND "${PLD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/bind.py" "${_old}" "${_gen}"
-  DEPENDS ${_sources} bind.py raster.slang resolve.slang tail.slang tail_order.slang tail_fours.slang fours_order.slang pixels.slang lists.slang samples.slang resolve_pixel.slang
+  DEPENDS ${_sources} bind.py lamps.slang lobe_cells.slang raster.slang resolve.slang tail.slang tail_order.slang tail_fours.slang fours_order.slang pixels.slang lists.slang samples.slang resolve_pixel.slang
           tail_route.slang request_count.slang tail_enqueue.slang resolve_store.slang ids.slang shade.slang VERBATIM)
 # Match the production compiler's contraction policy; no graph fusion of these modules but the opaque raster, which a
 # form may run as it is (graph::FusedForm).

@@ -2,6 +2,7 @@
 // (shaders/view3d/shade.slang): the same draws, depths and records. A pass before all others writes down the addresses
 // that such a kernel reads, which are known only while the frame is recorded.
 #pragma once
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -12,7 +13,10 @@ namespace palladion::render::view3d::id_step {
 
 /// Whether a class's opaque raster holds triangle numbers and kernels shade from them. On Apple, where that has not been
 /// timed, fragments shade.
-constexpr bool shades(gpu::DeviceClass c) { return c == gpu::DeviceClass::VulkanCore; }
+inline bool shades(gpu::DeviceClass c) {
+  static const bool fragments = std::getenv("PQ_FRAGMENTS") != nullptr;
+  return c == gpu::DeviceClass::VulkanCore && !fragments;
+}
 
 /// raster_step's slots, with the numbers (R32Uint at 4x, 0 where nothing is drawn) where the colour was, and the
 /// addresses, abi::Shaded, after them.
