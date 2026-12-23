@@ -10,6 +10,7 @@
 //   LAYER_FULL    the least and the span of its values, then a word a cell, borders and all: 8 bits a channel of the span
 // The tiles take their words in no fixed order; whoever reads one finds the same in it.
 import palladion.gpu.bump;
+#include "../tier1/half16.slang"
 #include "overlay_record.slang"
 #include "../../cpp/render/coverage2d/include/palladion/render/coverage2d/layer_layout.h"
 
@@ -58,7 +59,7 @@ void packLayer(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         const bool there = all(t >= 0) && all(t < int2(int(g.drawn_across), int(g.drawn_down)));
         sRecords[lane] = there ? g.tiles[uint(t.y) * g.drawn_across + uint(t.x)] : uint4(0u);
     }
-    if (lane < 4u) sLeast[lane] = 0xFFFFu, sMost[lane] = 0u;
+    if (lane < 4u) { sLeast[lane] = 0xFFFFu; sMost[lane] = 0u; }
     if (lane == 0u) sBent = 0u;
     GroupMemoryBarrierWithGroupSync();
     bool same = sRecords[4].x < OVERLAY_OPAQUE;
