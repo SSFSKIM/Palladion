@@ -226,6 +226,8 @@ bool well_formed(const NodeKind& k, std::string* error) {
     if (k.identity->input >= k.inputs.size()) return fail("an identity reading no port");
     const PortDecl& in = k.inputs[k.identity->input];
     if (in.list || in.other_frames) return fail("an identity reading a list or another frame ('" + in.name + "')");
+    // Its readers would read another context's node through ports of their own.
+    if (in.other_contexts) return fail("an identity reading whole pictures ('" + in.name + "'), which may be of another context");
   }
   return true;
 }
