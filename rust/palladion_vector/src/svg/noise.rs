@@ -17,7 +17,14 @@ const MOST: f64 = 4096.0 * 4096.0;
 /// The noise over `region`, and how many times larger than the file it may be drawn before it turns soft, if
 /// ever. `scale` is the size of its space's units in the file's picture, whose longer side is `side`.
 /// `alpha`: its colour is not read.
-pub fn picture(t: &Turbulence, linear: bool, region: Rect, scale: [f64; 2], side: f64, alpha: bool) -> (Pixels, Option<f64>) {
+pub fn picture(
+    t: &Turbulence,
+    linear: bool,
+    region: Rect,
+    scale: [f64; 2],
+    side: f64,
+    alpha: bool,
+) -> (Pixels, Option<f64>) {
     let octaves = u32::try_from(t.num_octaves).unwrap_or(1).min(24);
     let base = [t.base_frequency_x, t.base_frequency_y].map(f64::from);
     let base = if base.iter().all(|f| *f >= 0.0) { base } else { [0.0; 2] };
@@ -46,9 +53,10 @@ pub fn picture(t: &Turbulence, linear: bool, region: Rect, scale: [f64; 2], side
     turbulence(Target::new(&mut pixels, w, h, 0, 0), &kernel);
     if linear && !alpha {
         let from = pixels.clone();
-        convert(Source::new(&from, w, h, 0, 0), Target::new(&mut pixels, w, h, 0, 0), ColorSpace::LinearRgb, ColorSpace::Srgb);
+        let (from, to) = (Source::new(&from, w, h, 0, 0), Target::new(&mut pixels, w, h, 0, 0));
+        convert(from, to, ColorSpace::LinearRgb, ColorSpace::Srgb);
     }
-    let place = Affine::translate(region.origin().to_vec2()) * Affine::scale_non_uniform(1.0 / dense[0], 1.0 / dense[1]);
+    let place = Affine::scale_non_uniform(1.0 / dense[0], 1.0 / dense[1]).then_translate(region.origin().to_vec2());
     let data = Arc::new(png(&pixels, w, h, alpha));
     (Pixels { size: [w.into(), h.into()], place, media_type: "image/png", data, pixelated: false }, soft)
 }

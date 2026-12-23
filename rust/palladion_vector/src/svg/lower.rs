@@ -189,6 +189,10 @@ impl Lower<'_> {
         if !drawn(node.blend) {
             return self.refuse(format!("blend mode {}", node.blend), id);
         }
+        if node.blend == Blend::PlusLighter {
+            let what = "plus-lighter: adds light, and no alpha where nothing lies below";
+            self.altered.push(Remark { what: what.into(), node: id });
+        }
         let clip = match node.clip.as_ref().map(|u| doc.clip_region(&doc.clips(u, id))) {
             None => None,
             Some(Ok(region)) => region,
@@ -609,7 +613,12 @@ fn hard(items: &[Item]) -> bool {
 fn solid(items: &[Item]) -> bool {
     items.iter().all(|item| match item {
         Item::Draw(d) => {
-            d.opacity == 1.0 && matches!(&d.paint, Ground::Color(_) | Ground::Pixels(Pixels { media_type: "image/jpeg", .. }))
+            let covers = match &d.paint {
+                Ground::Color(_) => true,
+                Ground::Pixels(p) => p.opaque(),
+                _ => false,
+            };
+            covers && d.opacity == 1.0
         }
         Item::Group(g) => g.opacity == 1.0 && g.mask.is_none() && solid(&g.items),
     })
