@@ -605,7 +605,9 @@ PyObject* install(PyObject*, PyObject* module) {
 template <class T>
 struct Numbers : Bytes {
   Numbers(PyObject* o, char format, int flags = 0) : Bytes(o, PyBUF_ND | PyBUF_C_CONTIGUOUS | PyBUF_FORMAT | flags) {
-    if (v.itemsize != sizeof(T) || !v.format || v.format[0] != format || v.format[1]) {
+    std::string_view kind = v.format ? v.format : "";
+    if (!kind.empty() && std::string_view("@=<").find(kind[0]) != std::string_view::npos) kind.remove_prefix(1);  // the order here, stated
+    if (v.itemsize != sizeof(T) || kind != std::string_view(&format, 1)) {
       PyErr_Format(PyExc_TypeError, "unit_normals takes arrays of float64, float64 and uint32");
       throw Raised{};  // the base releases the buffer
     }
