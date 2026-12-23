@@ -96,12 +96,12 @@ double summed(const CastLamp& l, std::array<double, 2> at, F&& through, int side
     }
   return got / all;
 }
-/// What a way from the floor's point at `at` meets of thin plates.
+/// What a way from the floor's point at `at` meets of thin plates, each with two sides that take their part.
 inline double left(const std::vector<Box>& plates, std::array<double, 2> at, const double (&d)[3]) {
   double out = 1;
   for (const Box& p : plates) {
     const double t = p.at[2] / d[2];
-    if (std::abs(at[0] + d[0] * t - p.at[0]) < p.half[0] && std::abs(at[1] + d[1] * t - p.at[1]) < p.half[1]) out *= 1 - p.alpha;
+    if (std::abs(at[0] + d[0] * t - p.at[0]) < p.half[0] && std::abs(at[1] + d[1] * t - p.at[1]) < p.half[1]) out *= (1 - p.alpha) * (1 - p.alpha);
   }
   return out;
 }

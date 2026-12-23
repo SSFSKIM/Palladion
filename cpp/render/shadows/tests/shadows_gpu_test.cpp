@@ -21,13 +21,13 @@ struct Off {
 };
 /// Every seventh pixel of the floor against `expected`.
 template <class F>
-Off off(const World& w, F&& expected, U lamp = 0) {
+Off off(const World& w, F&& expected, U lamp = 0, float tall = 2) {
   Off o;
   for (U y = 3; y < w.ask->height; y += 7)
     for (U x = 3; x < w.ask->width; x += 7) {
       const Seen& s = w.seen[std::size_t(y) * w.ask->width + x];
       if (std::abs(s.arrives[3] - 20) > .001f) continue;  // the plate
-      const double e = expected(place(*w.ask, x, y)), a = std::abs(s.arrives[lamp] - e);
+      const double e = expected(place(*w.ask, x, y, tall)), a = std::abs(s.arrives[lamp] - e);
       o.mean += a, o.worst = std::max(o.worst, a), ++o.pixels;
       o.half += e > .02 && e < .98;
     }
@@ -45,20 +45,20 @@ TEST(ShadowsGpu, ASunsEdgeIsAsWideAsTheSunIsSeen) {
   ASSERT_NO_FATAL_FAILURE(w.open());
   for (const auto& [angle, height] : {std::pair{.0093f, .5f}, {.0093f, 3.f}, {.05f, 1.f}, {.1f, 2.f}}) {
     const Box plate{{-8, 0, height}, {8, 8, 1e-4f}};
-    const auto d = above({box(kFloor), box(plate)}, {sun({0, 0, 1}, angle)});
+    const double r = height * std::tan(angle / 2);
+    const float tall = 8 * float(r);  // the camera sees the floor from where the plate ends, on half the picture
+    const auto d = above({box(kFloor), box(plate)}, {sun({0, 0, 1}, angle)}, tall);
     w.capacities = {};
     ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
-    const double r = height * std::tan(angle / 2);
-    // The camera sees the floor from where the plate ends.
     const Off o = off(w, [&](std::array<double, 2> at) {
       const double x = std::clamp(at[0] / r, -1., 1.);
       return .5 + (x * std::sqrt(1 - x * x) + std::asin(x)) / M_PI;
-    });
+    }, 0, tall);
     std::printf("[shadows] a sun of %.4f, a plate %.1f m up, an edge of %.1f mm: %.4f off in the middle, %.3f at most, of %u, %u in part shadow\n", angle,
                 height, 2000 * r, o.mean, o.worst, o.pixels, o.half);
     EXPECT_LT(o.mean, .002);
     EXPECT_LT(o.worst, .15);
-    EXPECT_GT(o.half, 40u);
+    EXPECT_GT(o.half, 1000u);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
