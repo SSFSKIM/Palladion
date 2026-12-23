@@ -182,6 +182,21 @@ TEST(ShutterGpu, TheEdgeOfASolidThingBeforeGlassHasNoRim) {
     EXPECT_LE(ours, 20);
     EXPECT_LT(rms(two, exposure), .6);
   }
+  // The still box before the pane, in tiles where nothing moves: as in a frame of one step, whatever the overlay.
+  for (Shutter s : {Shutter{.overlay = true, .edges = true}, {.moving_overlay = true, .edges = true}}) {
+    const auto two = draw(s, true), like = s.overlay ? [&] { s.only = 2; return draw(s); }() : draw(s);
+    std::size_t differ = 0;
+    std::set<std::uint8_t> values;
+    for (U y = 80; y < 112; ++y)
+      for (U x = 0; x < kWidth / 2 * 4; ++x) {
+        const std::size_t i = std::size_t(y) * kWidth * 4 + x;
+        differ += std::abs(int(two[i]) - like[i]) > 1;
+        values.insert(like[i]);
+      }
+    std::printf("[shutter] still edges before a pane: %zu values differ by more than one code, of %zu kinds\n", differ, values.size());
+    EXPECT_EQ(differ, 0u);
+    EXPECT_GT(values.size(), 8u);
+  }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

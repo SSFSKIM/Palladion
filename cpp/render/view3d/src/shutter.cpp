@@ -876,6 +876,8 @@ bool shutter_draws(const scene::FrameDescription& d, U width, U height) {
   const U margin = most_margin(height);
   // Each sample of a pixel with glass has a texel of its own under overlays that differ.
   if (d.overlay.size() > 1 && 2 * (std::max(width, height) + 2 * margin) > 16384) return false;
+  // Every pixel may be listed then, 256 to a group of one dispatch.
+  if (d.overlay.size() > 1 && Address(width) * height > Address(65535) * 256) return false;
   if (width > 32768 || height > 32768 || Address(tiles(width + 2 * margin)) * tiles(height + 2 * margin) > 65535) return false;
   return true;
 }
