@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -101,7 +102,7 @@ constexpr U slot(U view, ViewSlot s) { return view * kViewSlots + s; }
 // glass_step's own slots. What a frame has nothing for is one pixel or tile large.
 enum GlassSlot : U { Light, Display, GlassNear, GlassMotion, kGlassSlots };
 constexpr U kShared = kViews * kGlassSlots;
-enum GlassShared : U { SharpOw = kShared, SharpS, Seen, Shapes, ShapeDepth, kGlassFirst };
+enum GlassShared : U { SharpOw = kShared, SharpS, Layers, Seen, Shapes, ShapeDepth, kGlassFirst };
 // With an overlay for each step, after all others: the pixels where they differ.
 struct Glass {
   U base;
@@ -111,7 +112,7 @@ struct Glass {
   U end() const { return base + kGlassFirst + glass_step::kSlots; }
 };
 Glass glass_of(bool under) { return {under ? U(kUnderSlots) : U(kSlots)}; }
-enum Pass : U { Raster, ClearHeads, InitPools, ClearSeen, ClearGlass, ClearDisplay, BuildGlass, ShapesOf, MotionOf, GlassArguments, GlassResolve, ShapesOfGlass, MotionOfGlass, ReportGlass,
+enum Pass : U { Raster, ClearHeads, InitPools, ClearSeen, ClearGlass, ClearDisplay, BuildGlass, ShapesOf, MotionOf, GlassArguments, GlassLayers, GlassResolve, ShapesOfGlass, MotionOfGlass, ReportGlass,
                 Views, ClearCounts, ClearOver, ClearKinds, ClearQueue, Sweep, Clear, Again, Distinct, Sort, ClearVaried, Shade, ShadeOver,
                 // The layer under the nearest surfaces, over the samples that the still tiles have been copied from.
                 RasterUnder, ShapesUnder, MotionUnder, ViewUnder, ShadeHidden, ClearOpened, ClearHidden };
@@ -135,7 +136,7 @@ std::vector<Placed> order(const Member& m, bool overlays) {
     }
     out.push_back({MotionOf, v});
     if (m.glass)
-      for (Pass p : {GlassArguments, GlassResolve, ShapesOfGlass, MotionOfGlass}) out.push_back({p, v});
+      for (Pass p : {GlassArguments, GlassLayers, GlassResolve, ShapesOfGlass, MotionOfGlass}) out.push_back({p, v});
   }
   if (m.glass) out.push_back({ReportGlass});
   for (Pass p : {Views, ClearCounts, ClearOver, ClearKinds, ClearQueue, Sweep, Clear, Again, Distinct, Sort}) out.push_back({p});
@@ -168,8 +169,9 @@ float tolerance(U height) { return 4 * float(height) / 2160; }  // px between mo
 // Whether a pixel's light fits one texture, the rest of it being background (shutter.slang's ONE_LIGHT).
 constexpr U kUnder = 8;
 bool one_light(const void* frame) {
-  return std::ranges::none_of(regions::FrameContext::from(frame).description->scene3->draws,
-                              [](const scene::Draw3& d) { return !d.translucent && d.domain == schema::RadiometricDomain::DisplayReferred; });
+  const auto& s = *regions::FrameContext::from(frame).description->scene3;
+  const auto display = [](const auto& d) { return d.domain == schema::RadiometricDomain::DisplayReferred; };
+  return std::ranges::none_of(s.draws, display) && std::ranges::none_of(s.cards, display);
 }
 // Whether some transparent surface or card is display-referred.
 bool display_glass(const void* frame) {
@@ -286,6 +288,7 @@ std::string name_of(Pass p, U view) {
     case ShapesOfGlass: return of("glass.shapes");
     case MotionOf: return of("motion");
     case GlassArguments: return of("glass.arguments");
+    case GlassLayers: return of("glass.layer");
     case GlassResolve: return of("glass.lists");
     case MotionOfGlass: return of("glass.motion");
     case ReportGlass: return "shutter.glass.report";
@@ -346,7 +349,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
     for (U v = 0; v < kViews; ++v)
       f.slots.insert(f.slots.end(), {texture("glass", gpu::Format::RGBA16Float, target), texture("glass.display", gpu::Format::RGBA16Float, target),
                                      texture("glass.near", gpu::Format::RG16Float, target), texture("glass.motion", gpu::Format::RG16Float)});
-    f.slots.insert(f.slots.end(), {texture("sharp.ow", gpu::Format::RGBA16Float), texture("sharp.s", gpu::Format::RGBA16Float), {"glass.tiles"},
+    f.slots.insert(f.slots.end(), {texture("sharp.ow", gpu::Format::RGBA16Float), texture("sharp.s", gpu::Format::RGBA16Float), {"glass.layers"}, {"glass.tiles"},
                                    {"shapes", Texture, Scratch, gpu::Format::RGBA16Float, gpu::kTexColorTarget | gpu::kTexSampled, 4},
                                    {"shapes.depth", Texture, Scratch, gpu::Format::Depth32Float, gpu::kTexDepthTarget, 4}});
     std::ranges::copy(glass_step::slots(), std::back_inserter(f.slots));
@@ -392,6 +395,14 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
       if (use.slot.space == SlotRef::Space::Own) use.slot.index = to[use.slot.index];
     return p;
   };
+  // What a view's transparent layer is made of and written to; for the kernel that stores where that is, too.
+  const auto glass_layer = [&](PassTemplate& p, U v, gpu::Access sharp) {
+    for (U s : {glass.layer(v, Light), glass.layer(v, Display), glass.layer(v, GlassNear), slot(v, Ow), slot(v, S)}) p.uses.push_back(own(s, ReadWrite, cs));
+    p.uses.push_back(own(slot(v, Near), Read, cs));
+    if (v) return;
+    for (GlassShared s : {SharpOw, SharpS}) p.uses.push_back(own(glass.shared(s), sharp, cs));
+    if (!several) overlay_uses(p);
+  };
   const Uses layer{own(UnderOw, Read, cs), own(UnderS, Read, cs), own(UnderMotion, Read, cs), own(UnderNear, Read, cs)};
   const U layers = glassy ? 2 : 1;
   const auto pass = [&](Pass which, U v) -> PassTemplate {
@@ -418,12 +429,15 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
         return p;
       }
       case GlassArguments: return glass_step::arguments(o);
+      case GlassLayers: {
+        auto p = compute({own(glass.shared(Layers), v ? Write : ReadWrite, cs), own(Color, Read, cs)}, 1, 0);
+        glass_layer(p, v, Write);
+        return p;
+      }
       case GlassResolve: {
         auto p = glass_step::resolve(o);
-        for (GlassSlot s : {Light, Display, GlassNear}) p.uses.push_back(own(glass.layer(v, s), ReadWrite, cs));
-        if (v) return p;
-        for (GlassShared s : {SharpOw, SharpS}) p.uses.push_back(own(glass.shared(s), Write, cs));
-        if (!several) overlay_uses(p);
+        p.uses.push_back(own(glass.shared(Layers), Read, cs));
+        glass_layer(p, v, ReadWrite);
         return p;
       }
       case MotionOfGlass:
@@ -589,9 +603,10 @@ Sizes sizes(const SizeContext& c, const Member& member) {
     }
     const Extent sharp = several ? Extent{2 * room.width, 2 * room.height} : whole;  // each of a pixel's samples
     s.extents[glass.shared(SharpOw)] = any ? sharp : none;
-    s.extents[glass.shared(SharpS)] = any && (!one || display) ? sharp : none;
+    s.extents[glass.shared(SharpS)] = any && !one ? sharp : none;
     const auto& changing = f.producers.shutter->changing;
     s.extents[glass.shared(Shapes)] = s.extents[glass.shared(ShapeDepth)] = changing.empty() ? none : whole;
+    s.slots[glass.shared(Layers)] = kViews * kRef;
     s.slots[glass.shared(Seen)] = 16 + n * 4;
     if (!glass_step::sizes(c, any ? room.width : 1, any ? room.height : 1, kViews, glass.own(0), s)) return s;
     Address corners = 0;
@@ -729,19 +744,25 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     e->end();
     return;
   }
-  if (pass == GlassResolve) {
-    const bool display = display_glass(c.frame);
-    glass_step::Layer l;
-    l.extent = c.height << 16 | c.width, l.range = range;
-    l.flags = margin | (display ? glass_step::kDisplay : 0) | (view ? 0 : glass_step::kSharp | (overlays > 1 ? glass_step::kEach : 0)) | (one && !display ? glass_step::kOne : 0);
-    l.raster = handle(Color), l.light = handle(glass.layer(view, Light)), l.near = handle(glass.layer(view, GlassNear));
-    if (display) l.display = handle(glass.layer(view, Display));
-    if (!view) {
-      l.overlay = address(SlotRef::input(Overlay, 0, regions::OverlayPixels)), l.overlay_tiles = address(SlotRef::input(Overlay, 0, regions::OverlayTiles));
-      l.sharp_ow = handle(glass.shared(SharpOw));
-      if (!one || display) l.sharp_s = handle(glass.shared(SharpS));
+  if (pass == GlassLayers) {
+    if (glassy) {
+      // glass_pixel.slang's GlassLayer.
+      const U flags = margin | (display_glass(c.frame) ? glass_step::kDisplay : 0) | (one ? glass_step::kOne : 0) |
+                      (view ? 0 : glass_step::kSharp | (overlays > 1 ? glass_step::kEach : 0));
+      RefPush p{address(SlotRef::own(glass.shared(Layers))) + view * kRef, 0, 0, handle(Color), handle(slot(view, Near)), handle(slot(view, Ow)), handle(slot(view, S)),
+                handle(glass.layer(view, Light)), handle(glass.layer(view, Display)), handle(glass.layer(view, GlassNear)), 0, 0,
+                std::bit_cast<float>(c.height << 16 | c.width), std::bit_cast<float>(flags), range};
+      if (!view) {
+        p.sharp_ow = handle(glass.shared(SharpOw)), p.sharp_s = handle(glass.shared(SharpS));
+        if (overlays < 2) p.ow = address(SlotRef::input(Overlay, 0, regions::OverlayPixels)), p.s = address(SlotRef::input(Overlay, 0, regions::OverlayTiles));
+      }
+      e->dispatch(c.pipelines[CsRefs], &p, sizeof p, 1);
     }
-    glass_step::record_resolve(c, *e, glass_pipelines(), view, pixels, l);
+    e->end();
+    return;
+  }
+  if (pass == GlassResolve) {
+    glass_step::record_resolve(c, *e, glass_pipelines(), view, pixels, address(SlotRef::own(glass.shared(Layers))) + view * kRef);
     e->end();
     return;
   }
@@ -798,7 +819,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
   p.flags = f.view() << 8 | 1 | (under ? kUnder : 0) | overlays << 16;
   if (glassy) {
     const bool display = display_glass(c.frame);
-    p.flags |= (display ? kDisplayGlass : 0) | (one && !display ? kSharpOne : 0);
+    p.flags |= (display ? kDisplayGlass : 0) | (one ? kSharpOne : 0);
   }
   for (const auto& [s, to] : {std::pair{Tables, &p.tables}, {Values, &p.params}, {Refs, &p.views}, {Own, &p.own}, {Counts, &p.counts}, {Over, &p.over},
                               {Given, &p.given}, {Lists, &p.lists}, {Kinds, &p.kinds}, {Queue, &p.queue}})

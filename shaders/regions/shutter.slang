@@ -28,7 +28,7 @@ struct ViewRef {
     DescriptorHandle<Texture2D<float2>> motion0;  // of the solid surfaces
     DescriptorHandle<Texture2D<float2>> motion1;  // of the transparent ones
     DescriptorHandle<Texture2D<float2>> near0;    // the depth as draw_code.slang keeps it, and the draw's code (view3d/draw_code.slang)
-    DescriptorHandle<Texture2D<float2>> near1;    // the same, 0 where the layer has nothing
+    DescriptorHandle<Texture2D<float2>> near1;    // the same, no more than 0 where the layer has nothing; no code where sharpOw has none
     DescriptorHandle<Texture2D<float4>> glass;    // the transparent layer's radiance, and the coverage of what has it
     DescriptorHandle<Texture2D<float4>> display;  // its display-linear light, and what it takes of the light behind it
     // The first view's: its samples as the draws left them, and its pixels with a transparent surface as a frame of one step
@@ -71,12 +71,12 @@ struct LookupPush {
 };
 [[vk::push_constant]] ConstantBuffer<LookupPush> g;
 
-struct RefPush { uint4* to; uint2 first; uint4 a; uint4 b; uint4 c; uint4 d; uint4 e; float4 time; };
+struct RefPush { uint4* to; uint2 first; uint4 a; uint4 b; uint4 c; uint4 d; uint4 e; uint4 time; };
 [[vk::push_constant]] ConstantBuffer<RefPush> ref;
 [shader("compute")]
 [numthreads(1, 1, 1)]
 void csRefs() {
-    ref.to[0] = asuint(ref.time);
+    ref.to[0] = ref.time;
     ref.to[1] = uint4(0u, 0u, ref.first);
     ref.to[2] = ref.a;
     ref.to[3] = ref.b;
@@ -305,14 +305,14 @@ int3 clamped(float2 at) { return int3(clamp(int2(floor(at)), int2(0), int2(g.p->
 // The transparent layer's where it has something, else the solid surface's.
 float2 motionAt<let layer : uint>(ViewRef r, float2 at) {
     const int3 p = clamped(at);
-    return layer == 1u && r.near1.Load(p).y != 0.0 ? r.motion1.Load(p) : r.motion0.Load(p);
+    return layer == 1u && r.near1.Load(p).x > 0.0 ? r.motion1.Load(p) : r.motion0.Load(p);
 }
-static const float kNone = -2.0;  // farther than where nothing solid is
+static const float kNone = -2.0;  // farther than where nothing solid is; view3d/glass_pixel.slang's
 float nearAt<let layer : uint>(ViewRef r, float2 at) {
     const int3 p = clamped(at);
     if (layer == 0u) return r.near0.Load(p).x;
-    const float2 near = r.near1.Load(p);
-    return near.y != 0.0 ? near.x : kNone;
+    const float near = r.near1.Load(p).x;
+    return near > 0.0 ? near : kNone;
 }
 // The nearness of the transparent layer at `place` for the pixel `at`: its own where something solid hides the layer there.
 float nearOf(ViewRef r, float2 at, float2 place) {
@@ -344,7 +344,7 @@ Shares sharesOf(ViewRef r, Bilinear q, float near, float2 at) {
         const bool2 far = bool2((j & 1u) != 0u, (j & 2u) != 0u);
         to.at[j] = int3(far.x ? q.b.x : q.a.x, far.y ? q.b.y : q.a.y, 0);
         to.share[j] = (far.x ? q.f.x : 1.0 - q.f.x) * (far.y ? q.f.y : 1.0 - q.f.y);
-        if (r.near1.Load(to.at[j]).y == 0.0 && r.near0.Load(to.at[j]).x > near) to.share[j] = 0.0;
+        if (r.near1.Load(to.at[j]).x <= 0.0 && r.near0.Load(to.at[j]).x > near) to.share[j] = 0.0;
         sum += to.share[j];
     }
     for (uint j = 0; j < 4u; ++j) {
@@ -475,12 +475,12 @@ Hit place<let layer : uint, let again : bool>(uint k, uint tile, float2 at, floa
             // pane's edge is as near as the pane.)
             if (layer == 1u) {
                 const float2 q = at - f * hit.motion, before = r.near1.Load(clamped(q));
-                if (r.near0.Load(clamped(q)).x < hit.near && (before.y == 0.0 || behind(before.x, hit.near))) hit.near = kNone;
+                if (r.near0.Load(clamped(q)).x < hit.near && (before.x <= 0.0 || behind(before.x, hit.near))) hit.near = kNone;
             }
             return hit;
         }
     }
-    if (layer == 1u && r.near1.Load(clamped(at)).y == 0.0) {  // `here` is of what lies behind: no transparent surface is known of
+    if (layer == 1u && r.near1.Load(clamped(at)).x <= 0.0) {  // `here` is of what lies behind: no transparent surface is known of
         hit.near = kNone;
         return hit;
     }

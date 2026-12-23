@@ -186,7 +186,7 @@ void csGlassMotion(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i 
     if (ours) {
         const float2 near = layer.near.Load(int3(xy, 0));
         float2 motion;
-        if (near.y != 0.0) {
+        if (near.x > 0.0) {
             const DrawMotion d = layer.draws[drawOf(near.y)];
             const float4 p = float4(float2(xy) + 0.5, depthOf(near.x, layer.range), 1.0);
             if (changes(d)) motion = shapeMotion(layer.shapes, int2(xy), near.y);
