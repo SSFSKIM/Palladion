@@ -504,7 +504,7 @@ class Walk:
             body |= {f"{name} arm": (-1 if side == ahead else 1) * facing * how.arms for side, name in enumerate(SIDES)}
         else:
             c = 1 if at[k] > at[1 - k] else -1  # the side the weight is on
-            body = {"loin": c * how.sway, "chest": -c * how.tilt, "head": c * (.7 * how.tilt + how.head)}
+            body = {"loin": c * how.sway, "chest": -c * (how.sway + how.tilt), "head": c * (.7 * how.tilt + how.head)}
             for name, arm in zip(SIDES, self.arms):
                 side = s.side[arm[2]]
                 body[f"{name} arm"] = side * how.arms * (.8 if name == weight else 1.2) + c * how.tilt
@@ -540,12 +540,15 @@ class Walk:
         """How long it takes at its gaits' pace, or one part of it does, the arms' coming to rest included."""
         return sum(float(p.seconds(np.linspace(0, p.end, round(p.end * ROWS) + 1))[-1]) for p in (self.parts if part is None else [self.parts[part]]))
 
-    def clock(self, part: int) -> X.SampledTable:
-        """q over the seconds since a part began, at its gaits' pace."""
-        p = self.parts[part]
-        q = np.linspace(0, p.end, round(p.end * ROWS) + 1)
-        t = p.seconds(q)
-        return X.SampledTable(0.0, float(t[-1]), self.stops[part] + np.interp(np.linspace(0, t[-1], len(q)), t, q))
+    def taken(self, at, begins: Sequence[float] = (0.0,)) -> np.ndarray:
+        """The steps taken at each second of `at`, at the gaits' pace, when each part begins at its second of `begins`."""
+        if len(begins) != len(self.parts):
+            raise ValueError(f"{len(begins)} beginnings for {len(self.parts)} parts of a walk: it says when each begins")
+        at, q = np.asarray(at, float), 0.0
+        for p, stop, start in zip(self.parts, self.stops, begins):
+            along = np.linspace(0, p.end, round(p.end * ROWS) + 1)
+            q = np.where(at >= start, stop + np.interp(at - start, p.seconds(along), along), q)
+        return q
 
     def moves(self, q, m=X, *, alive=None) -> Moves:
         """What the walk adds to a pose at `q`, a number (`m=numpy`) or an expression. `alive`, the scene's seconds, lets the

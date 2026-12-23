@@ -16,10 +16,11 @@ from palladion.rig.bend import Marks, bendable
 from palladion.rig.chain import Chain
 from palladion.rig.loose import Loose, hanging
 from palladion.rig.pose import Controls, act
-from palladion.rig.skeleton import Skeleton
+from palladion.rig.skeleton import Moves, Skeleton
 from palladion.rig.skin import Between, OnJoint
 from palladion.rig.spring import following
-from palladion.rig.walk import GAITS, Sole, Walk, together
+from palladion.rig.stance import EASY, answer
+from palladion.rig.walk import GAITS, Sole, Walk
 
 ART, FPS, ZOOM, GROUND, DEG = Path(__file__).parent / "boy", 24, 4.3, -2.95, np.pi / 180
 
@@ -79,14 +80,17 @@ def figure() -> Skeleton:
 
 
 class Boy:
-    """The figure in a scene: `walks` as (walk, when it begins), `ways` his controls through an act, `waving` when his hand is
-    open, `blinks` the moments his eyes close. `group` holds him, in units where he is 1.26 high and began at 0."""
+    """The figure in a scene: a `walk`, `begins` the seconds at which each of its parts does, `ways` his controls through an act,
+    `waving` when his hand is open, `blinks` the moments his eyes close. `group` holds him, in units where he is 1.26 high and
+    began at 0."""
 
-    def __init__(self, s: Scene, seconds: float, walks, ways=None, waving=None, blinks=(), key=""):
-        sk = walks[0][0].of
-        self.s, self.sk, self.walks, self.key, self.count, now = s, sk, walks, key, [0, 0, 0], X.time()
+    def __init__(self, s: Scene, seconds: float, walk: Walk, begins, ways=None, waving=None, blinks=(), key=""):
+        sk = walk.of
+        self.s, self.sk, self.walk, self.key, self.count, now = s, sk, walk, key, [0, 0, 0], X.time()
         ways = ways or {}
         times = np.arange(0, round(seconds * FPS) + 1) / FPS
+        self.q = walk.taken(times, begins)
+        self.steps = X.SampledTable(0, times[-1], self.q)
         names = list(ways)
         table = X.SampledTable(0, times[-1], np.stack([ways[n](times) for n in names], axis=1)) if names else None
         self.joints = joints = self._solved({n: X.sampled(table, now, i) for i, n in enumerate(names)}, now, X)
@@ -129,21 +133,16 @@ class Boy:
         self.group.add(*layer.values())
 
     def _solved(self, controls, t, m):
-        q = [m.minimum(m.maximum((t - start) * walk.gait.pace, 0.0), walk.end) for walk, start in self.walks]
-        if m is np:
-            q = [float(v) for v in q]
-        move = together(*(walk.moves(v, m=m) for (walk, _), v in zip(self.walks, q)))
-        turn, swing = dict(move.turn), dict(move.swing)
-        for (joint, what), v in controls.items():
-            into = {"turn": turn, "swing": swing}.get(what)
-            if into is not None:
-                into[joint] = into.get(joint, 0.0) + v
-        kept = {} if m is np else {"keep": self._keep}
-        return self.sk.solve(turn, swing=swing, shift=move.shift, reaches=move.reaches, at=move.at, m=m, **kept)
+        q = X.sampled(self.steps, t) if m is X else float(self.q[round(t * FPS)])
+        moves = self.walk.moves(q, m, alive=t) + Moves.said(controls)
+        late = (lambda key, v: v) if m is np else lambda key, v: self._late(f"answer {key}", v, *{"lean": (2.0, .55), "head": (1.6, .45)}[key])
+        moves = moves + answer(self.sk, moves.turn, back="body", arms=("left arm", "right arm"), late=late, m=m)
+        return self.sk.placed(moves, m, **({} if m is np else {"keep": self._keep}))
 
-    def far(self, t: float) -> float:
-        """How far he has gone at a moment."""
-        return sum(float(w.rows(np.clip((t - at) * w.gait.pace, 0, w.end))["x"][0]) for w, at in self.walks)
+    @property
+    def far(self) -> np.ndarray:
+        """How far he has gone at each frame."""
+        return self.walk.rows(self.q)["x"]
 
     def _keep(self, kind, joint, v):
         t = Tracker(key=f"{self.key}{joint} {kind}")
@@ -256,14 +255,13 @@ class Boy:
 def scene(walk="happy", push=1.0, backdrop: Path | None = None) -> Scene:
     """He looks up, walks, stops, waves, and runs off."""
     sk, s, now = figure(), Scene(fps=FPS), X.time()
-    first = Walk(sk, 3.0, GAITS[walk].pushed(push).but(pace=2.5), sole=SOLE)
-    last = Walk(sk, 6.4, GAITS["run"].but(pace=3.7), sole=SOLE)
+    way = Walk(sk, 3.0, GAITS[walk].pushed(push).but(pace=2.5), sole=SOLE, stand=EASY).then(6.4, GAITS["run"].but(pace=3.7), stand=None)
     go = .7
-    stop = go + first.closed / first.gait.pace
+    stop = go + way.parts[0].closed / 2.5
     off = stop + 2.55
     frames = round((off + 1.75) * FPS)
     s.timeline = s.seq(s.beat(frames / FPS))
-    print(f"walks at {go:.2f} s, {first.steps} steps; stands at {stop:.2f}; runs at {off:.2f}, {last.steps} steps; {frames} frames")
+    print(f"walks at {go:.2f} s, {way.parts[0].steps} steps; stands at {stop:.2f}; runs at {off:.2f}, {way.parts[1].steps} steps; {frames} frames")
     # What he does besides walking: a glance up, and a wave.
     c = Controls(sk)
     P = lambda **kw: c.pose({k.replace("_", " "): v * DEG for k, v in kw.items()})  # noqa: E731
@@ -272,9 +270,9 @@ def scene(walk="happy", push=1.0, backdrop: Path | None = None) -> Scene:
     ways = act({.32: P(head=12, chest=2), go: P(head=2, chest=-3), stop - .15: P(chest=0), stop + .12: P(chest=4, head=-3), w: P(chest=-3, right_shoulder=-14, right_elbow=26),
                 w + .33: UP, w + .52: OUT, w + .74: UP, w + .94: OUT, w + 1.16: UP | P(chest=3), w + 1.36: OUT,
                 w + 1.95: c.rest.only("body", "right arm") | P(chest=7, head=-4), off + .3: c.rest.only("body")}, c.rest, overlap=.045)
-    boy = Boy(s, frames / FPS, [(first, go), (last, off)], ways, X.where((now >= w + .1) & (now < w + 1.7), 1.0, 0.0), (.36, stop + .12, stop + 2.1))
+    boy = Boy(s, frames / FPS, way, (go, off), ways, X.where((now >= w + .1) & (now < w + 1.7), 1.0, 0.0), (.36, stop + .12, stop + 2.1))
     # The world: the camera goes with him a little late.
-    x = np.minimum([boy.far(t) for t in np.arange(0, frames + 1) / FPS], 3.0 + 1.6)
+    x = np.minimum(boy.far, 3.0 + 1.6)
     kernel = np.hanning(2 * int(.55 * FPS) + 1)
     pad = len(kernel) // 2
     camera = X.sampled(X.SampledTable(0, frames / FPS, np.convolve(np.pad(x, pad, mode="edge"), kernel / kernel.sum(), "valid") + .28), now)
@@ -296,8 +294,8 @@ def lineup(gaits, seconds=6.0) -> Scene:
         leg = Walk(sk, 1.0, g, sole=SOLE).leg
         pace = g.pace * 1.3  # he is small
         by = g.stride * leg * (round(pace * (seconds + 1)) + 2)
-        boy = Boy(s, seconds, [(Walk(sk, by, g.but(pace=pace), sole=SOLE), -1.2 / pace * 2)], key=f"{name} ")
-        x = np.array([boy.far(t) for t in np.arange(0, round(seconds * FPS) + 1) / FPS])
+        boy = Boy(s, seconds, Walk(sk, by, g.but(pace=pace), sole=SOLE), (-1.2 / pace * 2,), key=f"{name} ")
+        x = boy.far
         smooth = np.poly1d(np.polyfit(np.arange(len(x)), x, 1))(np.arange(len(x)))
         camera = X.sampled(X.SampledTable(0, seconds, smooth), now)
         cell, world = Group(key=f"{name} cell"), Group(key=f"{name} world")
@@ -313,7 +311,7 @@ def lineup(gaits, seconds=6.0) -> Scene:
         cell.add(world)
         cell.translation = ((i % 3 - 1) * wide, (.55, -3.55)[i // 3], 0)
         s.add(cell)
-        print(name, "{} shapes, {} curves, {} cut".format(*boy.count), f"{boy.walks[0][0].steps} steps")
+        print(name, "{} shapes, {} curves, {} cut".format(*boy.count), f"{boy.walk.steps} steps")
     return s
 
 

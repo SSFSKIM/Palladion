@@ -90,15 +90,16 @@ def answer(of: Skeleton, turn: Mapping[str, object], *, back: str, arms, much: f
     and the head after it."""
     spine = [j for j in of.own[back] if of.parent[j]]
     trunk = math.hypot(*of.bone(spine[0]))
-    lean = late("lean", much * leaned(of, turn, arms, m))
-    out = Moves(swing={spine[0]: .085 * lean}, turn={}, at=(-.05 * trunk * lean, 0.0))
-    carrier = None
+    carrier, shift, raised = None, {}, 0.0
     for c in arms:
-        top, mid, _ = of.limb(c)
+        top, mid, end = of.limb(c)
         if top in of.own[c]:
             carrier = of.parent[top]
             up = .5 * (1 - m.cos(turn.get(top, 0.0)))  # 0 hanging, 1 straight up
-            out.shift[top] = 0.0, .16 * much * math.hypot(*of.bone(mid)) * up
+            shift[top] = 0.0, .16 * much * math.hypot(*of.bone(mid)) * up
+            raised = raised + (of.profile or of.side[end]) * up  # it takes its side of the chest up with it
+    lean = late("lean", much * (leaned(of, turn, arms, m) + .8 * raised))
+    out = Moves(swing={spine[0]: .085 * lean}, turn={}, shift=shift, at=(-.05 * trunk * lean, 0.0))
     if carrier in spine:
         out.turn[carrier] = .05 * lean
     if len(spine) > 1:
