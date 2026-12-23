@@ -157,7 +157,7 @@ struct World {
     ASSERT_TRUE(preset) << why;
     const auto settings = std::make_shared<const schema::PresetSettingsT>(*p->settings);
 
-    Lit lit = Lit::of(desc, *preset);
+    Lit lit = Lit::of(desc, *preset, {});
     GraphBuilder b(*registry);
     const auto surfaces = b.add(view3d::kSurfaces, {Value::of(desc->view->hash), Value::of(desc->scene3->hash), Value::u32(step)}, {{}});
     const auto light = lit.add(b, surfaces, step, whole);

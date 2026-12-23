@@ -208,6 +208,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   auto roots = roots_;
   roots.two_views = roots.two_views && !preset_->group(view3d::kShutter).empty() &&
                     view3d::shutter_draws(*description, settings.output_width, settings.output_height);
+  // Of all the scenes for rays, so that they cut what stands together in the same way and share its structures.
+  const auto mesh_bytes = [&](const ir::Hash& mesh) { return resources(mesh).size(); };
   rays::Scenes casters;
   std::optional<shadows::CastScenes> scenes;
   // A registry without a kind draws the lamps without their shadows and the light from all round with nothing in its way,
@@ -216,7 +218,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   if (description->around && registry_->kind(sky::kSkyLight)) {
     roots.lit = true;
     try {
-      lit = sky::Lit::of(description, preset);
+      lit = sky::Lit::of(description, preset, mesh_bytes);
     } catch (const std::invalid_argument& e) {
       return refuse(e.what());
     }
@@ -226,7 +228,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     roots.lit = true;
     if (shadows::casts(*description) && registry_->kind(shadows::kLampSharesKind)) {
       rays::Casters::Choice choice;
-      choice.bytes = [&](const ir::Hash& mesh) { return resources(mesh).size(); };
+      choice.bytes = mesh_bytes;
       casters = rays::Scenes::of(description, settings.shutter_steps, choice);
     }
     if (casters.opaque || casters.translucent)

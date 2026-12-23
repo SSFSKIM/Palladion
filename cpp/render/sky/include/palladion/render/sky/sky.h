@@ -11,7 +11,7 @@
 // a surface it asks for itself. What moves asks for itself too, and so do the still surfaces near it, for how much it takes
 // from them. So a frame's light is a function of the frame, whoever draws it and whatever is still kept.
 //
-//   const Lit lit = Lit::of(description, preset);  // throws std::invalid_argument for one that cannot be drawn
+//   const Lit lit = Lit::of(description, preset, bytes);  // throws std::invalid_argument for one that cannot be drawn
 //   roots.around = [&](GraphBuilder& b, NodeRef surfaces, std::uint32_t step, bool whole, float opacity) { return lit.add(b, surfaces, step, whole, opacity); };
 //   ... build the graph, make the frame's data, then
 //   described.others = lit.contexts(graph, view, resources, formulas, kept);
@@ -66,10 +66,19 @@ std::uint32_t divide_of(const graph::ResolvedPreset&);
 
 struct KeptViews;
 
+/// What is in the way of a frame's light from all round, each null where it holds nothing; without `all` nothing is.
+struct Casting {
+  std::shared_ptr<const rays::Casters> all, moving, still;  // where nothing moves, `still` is `all`
+  bool moves = false;
+  std::vector<std::shared_ptr<const rays::Casters>> keys;  // by Around::keys: what stands in each
+  /// `bytes`: rays::Casters::Choice's. As the lamps' scenes have it, so that all of them share the meshes' structures.
+  static Casting of(const std::shared_ptr<const scene::FrameDescription>&, std::uint32_t steps, const std::function<std::size_t(const ir::Hash&)>& bytes);
+};
+
 class Lit {
  public:
-  /// Of a frame with an Around.
-  static Lit of(std::shared_ptr<const scene::FrameDescription>, const graph::ResolvedPreset&);
+  /// Of a frame with an Around. `bytes`: Casting's.
+  static Lit of(std::shared_ptr<const scene::FrameDescription>, const graph::ResolvedPreset&, const std::function<std::size_t(const ir::Hash&)>& bytes);
   /// The node of a view over `surfaces`, an engine.surfaces or one of the like; none where nothing is in any light's way.
   /// `opacity`: the most of any of these surfaces: a thin veil asks fewer rays.
   std::optional<graph::NodeRef> add(graph::GraphBuilder&, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity = 1);
@@ -89,7 +98,7 @@ class Lit {
   std::shared_ptr<const scene::FrameDescription> d_;
   schema::PresetSettingsT settings_;
   std::uint32_t divide_ = 1;
-  std::shared_ptr<const rays::Casters> all_, moving_, still_;
+  std::shared_ptr<const rays::Casters> all_, moving_, still_;  // Casting's
   bool moved_ = false;
   std::vector<Key> keys_;
   std::optional<graph::NodeRef> all_at_, moving_at_, still_at_;

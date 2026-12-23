@@ -415,30 +415,38 @@ U divide_of(const ResolvedPreset& p) {
   return std::min(divide, view3d::kMostDivide);
 }
 
-Lit Lit::of(std::shared_ptr<const scene::FrameDescription> d, const ResolvedPreset& preset) {
+Casting Casting::of(const std::shared_ptr<const scene::FrameDescription>& d, U steps, const std::function<std::size_t(const ir::Hash&)>& bytes) {
+  const scene::Around& a = *d->around;
+  const auto of = [&](std::span<const std::uint8_t> only) { return rays::Casters::of(d, steps, kMoments, {.blockers = true, .only = only, .bytes = bytes}); };
+  Casting out;
+  out.all = of({});
+  if (!out.all) return out;
+  std::vector<std::uint8_t> moving(a.still.size());
+  for (std::size_t i = 0; i < moving.size(); ++i) {
+    moving[i] = !a.still[i];
+    out.moves = out.moves || (moving[i] && d->scene3->draws[i].domain == schema::RadiometricDomain::SceneReferred);
+  }
+  out.still = out.moves ? of(a.still) : out.all;
+  if (out.moves) out.moving = of(moving);
+  if (out.still)
+    for (const scene::KeyView& k : a.keys) out.keys.push_back(rays::Casters::of(k.seen, 1, kMoments, {.blockers = true, .bytes = bytes}));
+  return out;
+}
+
+Lit Lit::of(std::shared_ptr<const scene::FrameDescription> d, const ResolvedPreset& preset, const std::function<std::size_t(const ir::Hash&)>& bytes) {
   if (!d || !d->around) throw std::invalid_argument("sky: a frame that no light from all round falls on");
   const scene::Around& a = *d->around;
   if (a.still.size() != d->scene3->draws.size() || a.keys.size() > kMostKeys) throw std::invalid_argument("sky: the frame's draws or key views are not what it says of them");
   Lit l;
   const auto& settings = *preset.table.settings;
   l.settings_ = settings, l.divide_ = divide_of(preset);
-  const auto of = [&](std::span<const std::uint8_t> only) { return rays::Casters::of(d, settings.shutter_steps, kMoments, {.blockers = true, .only = only}); };
-  l.all_ = of({});
+  Casting c = Casting::of(d, settings.shutter_steps, bytes);
+  l.all_ = std::move(c.all), l.moving_ = std::move(c.moving), l.still_ = std::move(c.still), l.moved_ = c.moves;
   l.d_ = d;
   if (!l.all_) return l;
   if (scene::scene3_steps(*d) > kMoments)
     throw std::invalid_argument("sky: a shutter of " + std::to_string(scene::scene3_steps(*d)) + " plain steps, past the " + std::to_string(kMoments) + " moments that rays tell apart");
-  std::vector<std::uint8_t> moving(a.still.size());
-  bool some = false;
-  for (std::size_t i = 0; i < moving.size(); ++i) {
-    moving[i] = !a.still[i];
-    some = some || (moving[i] && d->scene3->draws[i].domain == schema::RadiometricDomain::SceneReferred);
-  }
-  l.still_ = some ? of(a.still) : l.all_;
-  if (some) l.moving_ = of(moving);
-  l.moved_ = some;
-  if (l.still_)
-    for (const scene::KeyView& k : a.keys) l.keys_.push_back({k.seen, rays::Casters::of(k.seen, 1, kMoments, {.blockers = true}), {}, {}, {}, {}});
+  for (std::size_t k = 0; k < c.keys.size(); ++k) l.keys_.push_back({a.keys[k].seen, std::move(c.keys[k]), {}, {}, {}, {}});
   return l;
 }
 
