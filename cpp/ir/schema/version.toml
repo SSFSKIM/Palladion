@@ -24,6 +24,5 @@
 # 44: Composition.sounds (SoundClip): sound effects placed at events of the timeline.
 # 45: shaders the package brings with it: Shader and ShaderValue with ShaderElement and ShaderReach, their source and code
 #     as resources, Composition.effects, Baked.shaders and Baked.shader_build.
-# 46: a snapshot's 3D draw says that it is never opaque in the scene (snapshot.fbs Tier1Draw.glass).
-version = 46
+version = 45
 fingerprint = "d612f4e3ef29eed3b3bea422c5bf29319adf5ab926746cd49360d92cb8910e06"
