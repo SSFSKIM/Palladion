@@ -23,14 +23,13 @@
 #include "trace.slang"
 
 struct Push {
-    Surfaces surfaces;
     ShadowFrame* frame;
     uint* tiles;   // three lists of tiles: their dispatches' arguments, in 16 words, and then the lists one after another
     uint* own;     // the surfaces that ask for themselves. 8 words first: arguments, count, the most of `rest` that any pixel
                    // names, and from kOwnGiven the room for each of these two; then two words a surface
     uint* rest;    // of a pixel's other surfaces, by Surface::index: the light
     uint* spare;   // of the same: the light between the two passes of the filter, and the first ray's width; two words each
-    CastScene scene;
+    uint4* others;  // Surfaces::rest
     // Handles of textures, as a pass has them: to read alone, or to write.
     uint2 light;    // the lamps' shares
     uint2 between;  // the same between the filter's two passes
@@ -38,6 +37,10 @@ struct Push {
     uint2 seen;     // by 4 x 4: which lamps some first ray reached, and missed
     uint2 edge;     // by 4 x 4: the edges' mean width, metres on the receiver, by lamp
     uint2 pad;
+    CastScene scene;
+    DescriptorHandle<Texture2D<uint2>> k;  // and these three with `others`, the view's Surfaces
+    DescriptorHandle<Texture2D<uint2>> s;
+    DescriptorHandle<Texture2D<uint>> more;
 };
 [[vk::push_constant]] ConstantBuffer<Push> g;
 uint read(uint2 handle, int2 p) { return DescriptorHandle<Texture2D<uint>>(handle).Load(int3(p, 0)); }
@@ -77,16 +80,16 @@ struct Pixel {
 };
 Pixel pixelAt(int2 p) {
     Pixel o;
-    o.first = g.surfaces.k.Load(int3(p, 0));
+    o.first = g.k.Load(int3(p, 0));
     o.count = o.first.y >> 28;
-    o.more = o.count > 1u ? g.surfaces.more.Load(int3(p, 0)) : 0u;
+    o.more = o.count > 1u ? g.more.Load(int3(p, 0)) : 0u;
     return o;
 }
 uint indexIn(Pixel x, uint k) { return k == 0u ? kFirstSurface : x.more + k - 1u; }
-uint2 keyIn(Pixel x, uint k) { return k == 0u ? x.first : g.surfaces.rest[x.more + k - 1u].xy; }
+uint2 keyIn(Pixel x, uint k) { return k == 0u ? x.first : g.others[x.more + k - 1u].xy; }
 Surface surfaceIn(Pixel x, int2 p, uint k) {
-    if (k == 0u) return unpackSurface(x.first, g.surfaces.s.Load(int3(p, 0)), kFirstSurface);
-    const uint4 r = g.surfaces.rest[x.more + k - 1u];
+    if (k == 0u) return unpackSurface(x.first, g.s.Load(int3(p, 0)), kFirstSurface);
+    const uint4 r = g.others[x.more + k - 1u];
     return unpackSurface(r.xy, r.zw, x.more + k - 1u);
 }
 // What is kept for a surface: a texel of its pixel's first, a record of another's; past the room, nothing.
@@ -291,7 +294,7 @@ Plane planeOf(uint2 p, uint2 key, out float2 side) {
 // Which of a neighbour's surfaces is this one, and how well: its point within a pixel and a half of the plane, its normal
 // within some 25 degrees. None: false.
 bool matching(Plane m, int2 p, out uint index, out float weight) {
-    const uint2 first = g.surfaces.k.Load(int3(p, 0));
+    const uint2 first = g.k.Load(int3(p, 0));
     const uint n = first.y >> 28;
     index = kFirstSurface;
     weight = 0.0;
@@ -299,9 +302,9 @@ bool matching(Plane m, int2 p, out uint index, out float weight) {
     weight = saturate(1.0 - abs(along(m, float2(p) + .5, asfloat(first.x)) - m.at) * m.tolerance);
     if (weight > 0.0 && dot(fromOctahedral(first.y, 14), m.flat) > .9) return true;
     if (n == 1u) return false;
-    const uint more = g.surfaces.more.Load(int3(p, 0));
+    const uint more = g.more.Load(int3(p, 0));
     for (uint j = 0; j + 1u < n; ++j) {
-        const uint2 key = g.surfaces.rest[more + j].xy;
+        const uint2 key = g.others[more + j].xy;
         weight = saturate(1.0 - abs(along(m, float2(p) + .5, asfloat(key.x)) - m.at) * m.tolerance);
         index = more + j;
         if (weight > 0.0 && dot(fromOctahedral(key.y, 14), m.flat) > .9) return true;

@@ -2,8 +2,8 @@
 // has view3d/surfaces.slang's Surface already.
 #pragma once
 struct LampShare {  // one engine.lamp_shares' product
-    DescriptorHandle<Texture2D<uint>> first;  // of pixels' first surfaces
-    uint* rest;                               // of the others, by Surface::index
+    uint* rest;                               // of pixels' other surfaces, by Surface::index
+    DescriptorHandle<Texture2D<uint>> first;  // of their first
 };
 // shadows.h's LampShares, whose `fill` writes it.
 struct LampShares {

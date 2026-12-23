@@ -22,9 +22,9 @@ enum : U { kLight, kRest };                                          // the prod
 
 // shared_rays.slang's.
 struct Push {
-  view3d::Surfaces surfaces;
-  A frame, tiles, own, rest, spare, scene;
+  A frame, tiles, own, rest, spare, others;
   A light, between, width, seen, edge, pad;
+  A scene, k, s, more;
 };
 static_assert(sizeof(Push) == 128 && sizeof(Push) == shaders::push::shared_rays::g::size && sizeof(Push) <= gpu::kPushBytes);
 constexpr A kTileHead = 64, kOwnHead = 32;  // bytes
@@ -189,8 +189,8 @@ void record(RecordContext& c) {
       case Of::Edge: p.edge = e->handle(at[0]); break;
       case Of::Report: break;
       case Of::Surfaces:
-        p.surfaces = {e->handle(at[view3d::SurfacesK]), e->handle(at[view3d::SurfacesS]), e->handle(at[view3d::SurfacesMore]),
-                      e->address(at[view3d::SurfacesRest])};
+        p.k = e->handle(at[view3d::SurfacesK]), p.s = e->handle(at[view3d::SurfacesS]), p.more = e->handle(at[view3d::SurfacesMore]);
+        p.others = e->address(at[view3d::SurfacesRest]);
         break;
       case Of::Scene: p.scene = e->handle(at[0]); break;
       case Of::Light: p.light = e->handle(at[0]); break;

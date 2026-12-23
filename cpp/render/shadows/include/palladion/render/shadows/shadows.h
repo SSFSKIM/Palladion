@@ -57,7 +57,7 @@ std::vector<graph::NodeRef> add_shares(graph::GraphBuilder&, const scene::FrameD
 struct LampShares {
   std::uint32_t where = 0, room = 0;
   struct Part {
-    std::uint64_t first = 0, rest = 0;  // a handle, an address
+    std::uint64_t rest = 0, first = 0;  // an address, a handle
   };
   std::array<Part, kMostNodes> part;
 };

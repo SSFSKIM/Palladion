@@ -16,13 +16,19 @@ struct Seen {
     float4 arrives, arrived;  // at the first surface, of the first node's lamps; and its depth
 };
 struct CheckPush {
-    Surfaces surfaces;
-    LampShares shares;
     ShadowFrame* frame;
     Looks* looks;
     Seen* seen;
+    uint4* others;  // Surfaces::rest
+    uint* rest0;    // LampShares', of two nodes at most
+    uint* rest1;
+    uint where, room, row, pad;
     CastScene scene;
-    uint row, pad;
+    DescriptorHandle<Texture2D<uint2>> k;
+    DescriptorHandle<Texture2D<uint2>> s;
+    DescriptorHandle<Texture2D<uint>> more;
+    DescriptorHandle<Texture2D<uint>> first0;
+    DescriptorHandle<Texture2D<uint>> first1;
 };
 [[vk::push_constant]] ConstantBuffer<CheckPush> gCheck;
 
@@ -73,11 +79,17 @@ void csCheck(uint3 id : SV_DispatchThreadID) {
     if (p.x >= f->camera.width || p.y >= f->camera.height) return;
     float4* colours = (float4*)(looks + 1);
     uint* chunks = (uint*)(colours + looks->draws);
+    const Surfaces surfaces = { gCheck.others, gCheck.k, gCheck.s, gCheck.more };
+    LampShares shares;
+    shares.where = gCheck.where, shares.room = gCheck.room;
+    shares.part[0] = { gCheck.rest0, gCheck.first0 };
+    shares.part[1] = { gCheck.rest1, gCheck.first1 };
+    shares.part[2] = shares.part[0];
     Seen o = {};
-    const uint count = surfaceCount(gCheck.surfaces, int2(p));
+    const uint count = surfaceCount(surfaces, int2(p));
     uint covered = 0u, others = 0u;
     for (uint k = 0; k < count; ++k) {
-        const Surface s = surfaceAt(gCheck.surfaces, int2(p), k);
+        const Surface s = surfaceAt(surfaces, int2(p), k);
         const Spot spot = spotOf(f, p, s);
         const float3 base = colours[surfaceDraw(chunks, s)].rgb;
         float3 near = looks->fill, exact = looks->fill;
@@ -85,7 +97,7 @@ void csCheck(uint3 id : SV_DispatchThreadID) {
         for (uint j = 0; j < f->lamps; ++j) {
             float a = 1.0, e = 1.0;
             if (s.lit) {
-                a = lampArrives(gCheck.shares, int2(p), s, j);
+                a = lampArrives(shares, int2(p), s, j);
                 e = looks->exact != 0u && faces(f->lamp[j], spot) ? exactly(f, j, spot, p, looks->exact) : a;
             }
             const float3 light = given(f, j, spot, looks->light[j]);

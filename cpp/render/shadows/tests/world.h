@@ -47,12 +47,11 @@ struct Looks {
   float light[8][4];
 };
 struct CheckPush {
-  view3d::Surfaces surfaces;
-  LampShares shares;
-  A frame, looks, seen, scene;
-  U row, pad;
+  A frame, looks, seen, others, rest[2];
+  U where, room, row, pad;
+  A scene, k, s, more, first[2];
 };
-static_assert(sizeof(CheckPush) == 128 && sizeof(CheckPush) == check::push::check::gCheck::size);
+static_assert(sizeof(CheckPush) <= 128 && sizeof(CheckPush) == check::push::check::gCheck::size);
 inline constexpr char kCheck[] = "check.lamp_shares";
 inline constexpr U kBand = 16;  // rows to a dispatch of many rays
 
@@ -151,11 +150,12 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
     const auto& d = *regions::FrameContext::from(c.frame).description;
     const auto& in = c.uses[3];
     CheckPush p{};
-    p.surfaces = {e->handle(in[view3d::SurfacesK]), e->handle(in[view3d::SurfacesS]), e->handle(in[view3d::SurfacesMore]), e->address(in[view3d::SurfacesRest])};
-    for (std::size_t j = 5; j < c.uses.size(); ++j) p.shares.part[j - 5] = {e->handle(c.uses[j][0]), e->address(c.uses[j][1])};
+    p.k = e->handle(in[view3d::SurfacesK]), p.s = e->handle(in[view3d::SurfacesS]), p.more = e->handle(in[view3d::SurfacesMore]);
+    p.others = e->address(in[view3d::SurfacesRest]);
+    for (std::size_t j = 5; j < c.uses.size(); ++j) p.first[j - 5] = e->handle(c.uses[j][0]), p.rest[j - 5] = e->address(c.uses[j][1]);
     // By the place among those that cast, which the kernel counts by.
-    for (U j = 0; j < casting_lamps(*d.scene3).size(); ++j) p.shares.where |= (j + 1) << 4 * j;
-    p.shares.room = ~0u;
+    for (U j = 0; j < casting_lamps(*d.scene3).size(); ++j) p.where |= (j + 1) << 4 * j;
+    p.room = ~0u;
     p.frame = e->address(c.uses[0][0]), p.looks = e->address(c.uses[1][0]), p.seen = e->address(c.uses[2][0]), p.scene = e->handle(c.uses[4][0]);
     if (ask->read)
       for (; p.row < c.height; p.row += ask->exact ? kBand : c.height)
