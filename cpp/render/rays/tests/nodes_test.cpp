@@ -151,6 +151,113 @@ TEST_F(Traced, AMeshIsStoredAtTheSizeItIsFoundToTake) {
   EXPECT_EQ(told, 1u);
 }
 
+/// A kind that asks the scene as a 3D view would: Shared, with ids, and judged after each of its two passes.
+void register_looked(Registry& r) {
+  NodeKind k = *r.kind(kCast);
+  k.id = "check.looked", k.ids = true, k.reuse = Reuse::Shared;
+  std::string why;
+  ASSERT_TRUE(r.add_kind(std::move(k), &why)) << why;
+  Component c;
+  c.name = "entity", c.kind = gpu::SlotKind::Bytes, c.record_bytes = 4;
+  ASSERT_TRUE(r.add_form({"check.ids", {c}, ""}, &why)) << why;
+  Implementation i;
+  i.kind = "check.looked", i.id = "looked";
+  i.classes = {gpu::DeviceClass::VulkanCore};
+  i.forms = {"check.hits", "check.ids", {{kSceneForm}, {exprnodes::kForm}}};
+  i.exec.plan = [](std::span<const NodeShape> n, const PlanContext&) {
+    using enum gpu::Access;
+    Fragment f;
+    f.slots = {{"probe"}, {"early", gpu::SlotKind::Bytes, gpu::Memory::Readback}, {"late", gpu::SlotKind::Bytes, gpu::Memory::Readback}};
+    for (U k = 0; k < 2; ++k) {
+      PassTemplate p, q;
+      p.name = "ask";
+      p.uses = {{SlotRef::input(0), Read, gpu::kStageCompute}, {SlotRef::own(0), Write, gpu::kStageCompute}};
+      if (k) p.uses.push_back({SlotRef::output(), Write, gpu::kStageCompute});
+      if (k && n[0].ids) p.uses.push_back({SlotRef::output(Port::Ids), Write, gpu::kStageCompute});
+      q.name = "tell", q.kind = gpu::PassKind::Copy;
+      q.uses = {{SlotRef::own(0), Read, gpu::kStageCopy}, {SlotRef::own(1 + k), Write, gpu::kStageCopy}};
+      f.passes.push_back(std::move(p)), f.passes.push_back(std::move(q));
+      f.judged.push_back({k ? "late" : "early", {1 + k}});
+    }
+    f.capacities = {"probe"};
+    return f;
+  };
+  i.exec.sizes = [](const SizeContext&) {
+    Sizes s;
+    s.slots = {256, 4, 4};
+    return s;
+  };
+  i.exec.judge = [](std::uint32_t, std::span<const std::span<const std::byte>>) { return Judgement{}; };
+  i.exec.record = [](RecordContext& c) {
+    if (c.tmpl.kind == gpu::PassKind::Copy) c.list.copy(c.pass, 0, 0, 4);
+    else if (auto* e = c.open()) (void)e->handle(c.uses[0].at(0)), e->end();
+  };
+  ASSERT_TRUE(r.add_implementation(std::move(i), &why)) << why;
+  ASSERT_TRUE(r.prefer("check.looked", gpu::DeviceClass::VulkanCore, {"looked"}, &why)) << why;
+}
+
+// Ids asked of a view that the store holds: the view, the scene and its meshes are made again, privately, for them.
+TEST_F(Traced, IdsOfAStoredViewAreAskedOfAPrivateScene) {
+  open(1);
+  w->also = register_looked;
+  ASSERT_NO_FATAL_FAILURE(w->open());
+  w->asker = "check.looked";
+  const auto d = frame({draw(meshes().cube, {at(0)}), draw(meshes().hills, {at(1)})});
+  ASSERT_NO_FATAL_FAILURE(ask(d));
+  for (const CapacityId& c : w->attempts.back().capacities)
+    if (!c.node.is_zero()) w->capacities.learn(c, 100'001);  // so that a published one is laid out at less than it is built in
+  for (const bool meshes_kept : {true, false}) {
+    w->ids = true;
+    ASSERT_NO_FATAL_FAILURE(ask(d));
+    EXPECT_EQ(ran(true), Names{});
+    EXPECT_EQ(ran(false).count("scene_rays"), 3u);
+    EXPECT_EQ(ran(false).count("mesh_rays"), 2u);
+    EXPECT_EQ(ran(false).count("looked"), 4u);
+    if (meshes_kept)
+      for (const ProductAnswer& a : w->attempts.back().answers)
+        if (a.product && a.product->label().find("check.hits") == std::string::npos) w->resolver.forget(a.key);
+  }
+}
+
+// A frame made again after its scene was built carries what it kept, and not the scene: a mesh that it names may have
+// been made anew meanwhile.
+TEST_F(Traced, ARetryBuildsAPrivateSceneAgain) {
+  open(1);
+  w->also = register_looked;
+  ASSERT_NO_FATAL_FAILURE(w->open());
+  w->asker = "check.looked";
+  w->resolver.policy = [](const ProductRequest& r) { return r.label.starts_with(kPartForm) ? Answer::Publish : Answer::Keep; };
+  const auto d = frame({draw(meshes().cube, {at(0)}), draw(meshes().hills, {at(1)})});
+  U told = 0;
+  w->change = [&](InstanceContext& c) {
+    const Instantiated in = instantiate(c);
+    ASSERT_TRUE(in.instance) << in.error;
+    const Unit& of = in.instance->units.back();
+    ASSERT_EQ(of.graph.segments.size(), 2u);
+    std::vector<UnitOutcome> outcomes;
+    for (const Unit& u : in.instance->units) outcomes.emplace_back(u.graph.segments.size());
+    for (const JudgedSegment& j : of.judged)
+      if (j.segment == 1) {
+        Verdict& v = outcomes.back()[1].verdict;
+        v.retry = true, v.count = 1, v.demands[0] = {in.instance->works[j.work].capacities[0], 512}, ++told;
+      }
+    w->resolver.forget();  // the meshes'
+    const Instantiated again = retry(*in.instance, outcomes, c);
+    ASSERT_TRUE(again.instance) << again.error;
+    const Unit& u = again.instance->units.back();
+    U scenes = 0;
+    for (U s = 0; s < u.slots.size(); ++s)
+      if (u.graph.slots[s].kind == gpu::SlotKind::Structure && u.graph.slots[s].own == gpu::Ownership::FrameLocal) {
+        ++scenes;
+        EXPECT_FALSE(u.graph.slots[s].carried) << u.labels.slots[s];
+      }
+    EXPECT_EQ(scenes, 1u);
+    w->resolver.forget();
+  };
+  ASSERT_NO_FATAL_FAILURE(ask(d));
+  EXPECT_EQ(told, 1u);
+}
+
 TEST_F(Traced, ASurfaceIsRefittedOrRebuiltFromStepToStep) {
   open(8);
   ASSERT_NO_FATAL_FAILURE(w->open());

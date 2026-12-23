@@ -40,6 +40,7 @@ struct Set final : loop::ResidentSet {
   const loop::ResidentKey& key(std::uint32_t p) const override { return keys.at(p); }
   const loop::ResidentLayout& layout(std::uint32_t p) const override { return layouts.at(p); }
   std::vector<palladion::gpu::Pin> pin(const palladion::graph::RecordContext&) const override { return {}; }
+  palladion::gpu::Pin pin(const palladion::graph::RecordContext&, std::uint32_t) const override { return {}; }
 };
 struct Describing final : loop::ResidentStore {
   std::shared_ptr<const loop::ResidentSet> request(const loop::ResidentRequest& r) override {

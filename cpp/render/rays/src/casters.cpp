@@ -1,10 +1,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <map>
 #include <span>
 #include <stdexcept>
-#include <tuple>
+#include <unordered_map>
+#include <utility>
 
 #include "palladion/graph/preset.h"
 #include "palladion/graph/today.h"
@@ -23,19 +23,37 @@ Vec cross(const Vec& a, const Vec& b) {
 }
 float dot(const Vec& a, const Vec& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 
+// Whether the matrix is finite and has a volume no thinner than instance_transform would leave it, told without a
+// division: nearly every caster's is, in frames of a hundred thousand of them. False decides nothing.
+bool plainly_solid(const scene::Mat4& m) {
+  const Vec a{m[0], m[1], m[2]}, b{m[4], m[5], m[6]}, c{m[8], m[9], m[10]};
+  const float volume = dot(cross(a, b), c), longest = std::max({dot(a, a), dot(b, b), dot(c, c)});
+  const float moved = (m[12] + m[13] + m[14]) * 0.f;  // not a number where one is without end
+  return volume * volume > 1e-12f * longest * longest * longest && moved == 0;
+}
+
 // The matrix as an instance takes it, which has to have an inverse. One that flattens a thing still casts: it keeps a
 // millionth of a thickness. One that leaves a line or a point does not: false.
 bool instance_transform(const scene::Mat4& m, float (&out)[12]) {
+  if (plainly_solid(m)) {
+    for (int r = 0; r < 3; ++r)
+      for (int k = 0; k < 4; ++k) out[4 * r + k] = m[4 * k + r];
+    return true;
+  }
   std::array<Vec, 3> c;
-  for (int k = 0; k < 3; ++k) c[k] = {m[4 * k], m[4 * k + 1], m[4 * k + 2]};
-  for (float x : m)
-    if (!std::isfinite(x)) return false;
-  float most = 0;
-  for (const Vec& v : c) most = std::max({most, std::abs(v[0]), std::abs(v[1]), std::abs(v[2])});
-  if (!(most > 0)) return false;
-  std::array<Vec, 3> u = c;  // of a largest component of 1, so that no product below leaves a float's range
+  float most = 0, sum = 0;
+  for (int k = 0; k < 4; ++k)
+    for (int r = 0; r < 3; ++r) {
+      const float x = m[4 * k + r];
+      sum += x * 0.f;  // not a number, of one that is none or without end
+      if (k < 3) c[k][r] = x, most = std::max(most, std::abs(x));
+    }
+  if (sum != 0 || !(most > 0)) return false;
+  std::array<Vec, 3> u = c;  // of a largest component of about 1, so that no product below leaves a float's range
+  const float less = 1 / most;
+  if (!std::isfinite(less)) return false;  // smaller than anything a frame shows
   for (Vec& v : u)
-    for (float& x : v) x /= most;
+    for (float& x : v) x *= less;
   constexpr float kThin = 1e-6f;
   if (const float volume = dot(cross(u[0], u[1]), u[2]); std::abs(volume) < kThin) {
     int flat = 0;  // the column that the other two are widest apart without
@@ -55,6 +73,14 @@ bool instance_transform(const scene::Mat4& m, float (&out)[12]) {
   }
   return true;
 }
+
+struct HashOfHash {
+  std::size_t operator()(const ir::Hash& h) const {
+    std::size_t out;
+    std::memcpy(&out, h.bytes.data(), sizeof out);
+    return out;
+  }
+};
 
 std::uint32_t leaf_steps(const scene::Kernel& k) {
   return k.leaf_count ? std::uint32_t(k.params.size() / k.leaf_count) : 1;
@@ -86,9 +112,18 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
   if (draws.size() > (1u << 24)) throw std::length_error("rays: more draws than an instance's 24 bits name");
   auto out = std::make_shared<Casters>();
   out->moments = moments;
-  std::map<std::pair<ir::Hash, bool>, std::uint32_t> meshes;  // (mesh, opaque) -> its structure
+  std::array<std::unordered_map<ir::Hash, std::uint32_t, HashOfHash>, 2> meshes;  // of what is opaque or not: a mesh's structure
+  std::size_t moving = 0;
+  for (const scene::Draw3& draw : draws) moving += draw.casts_shadows && draw.model.size() > 1;
+  out->placed.reserve(draws.size() + moving * (moment_steps(steps, moments).size() - 1));
   for (std::uint32_t i = 0; i < draws.size(); ++i) {
     const scene::Draw3& draw = draws[i];
+    // A description of many draws lies all over memory.
+    if (i + 8 < draws.size()) {
+      if (const scene::Draw3& soon = draws[i + 4]; !soon.model.empty())
+        for (std::size_t k = 0; k < soon.model.size(); ++k) __builtin_prefetch(&soon.model[k]);
+      for (std::size_t at = 0; at < sizeof draw; at += 64) __builtin_prefetch(reinterpret_cast<const char*>(&draws[i + 8]) + at);
+    }
     if (!draw.casts_shadows || draw.domain != schema::RadiometricDomain::SceneReferred || draw.model.empty()) continue;
     const bool mesh = draw.kind == scene::Draw3::Kind::Mesh, opaque = !draw.translucent;
     if (!mesh && (draw.kernel.u_samples < 2 || draw.kernel.v_samples < 2)) continue;  // no triangle
@@ -98,7 +133,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
     const auto name = [&] {
       if (first != ~0u) return;
       if (mesh) {
-        const auto [it, fresh] = meshes.emplace(std::pair{draw.mesh, opaque}, std::uint32_t(out->structures.size()));
+        const auto [it, fresh] = meshes[opaque].emplace(draw.mesh, std::uint32_t(out->structures.size()));
         first = it->second;
         if (!fresh) return;
       } else {
@@ -110,20 +145,24 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
     };
     if (!mesh) at = moment_steps(of_leaves, moments);
     const std::size_t from = out->placed.size();
-    for (std::uint32_t m = 0; m < kMoments; ++m) {
+    for (std::uint32_t m = 0; m < kMoments;) {
+      const auto shows = [&](std::uint32_t at_moment) {
+        return std::pair{draw.model.size() == 1 ? 0 : moment_step(at_moment, steps, moments), moment_step(at_moment, of_leaves, moments)};
+      };
+      const auto now = shows(m);
+      std::uint32_t mask = 0;
+      for (; m < kMoments && shows(m) == now; ++m) mask |= 1u << m;
       Placed p;
-      const std::uint32_t s = draw.model.size() == 1 ? 0 : moment_step(m, steps, moments);
-      if (!instance_transform(draw.model.at(s), p.transform)) continue;
+      if (!instance_transform(draw.model.at(now.first), p.transform)) continue;
       name();
       std::uint32_t ordinal = 0;
-      if (of_leaves > 1) ordinal = std::uint32_t(std::ranges::find(at, moment_step(m, of_leaves, moments)) - at.begin());
-      p.index = i | 1u << (24 + m);
+      if (of_leaves > 1) ordinal = std::uint32_t(std::ranges::find(at, now.second) - at.begin());
+      p.index = i | mask << 24;
       p.what = (first + ordinal) | gpu::instanceFlags(gpu::Instance::Opacity::AsBuilt) << 24;
-      // A place it already takes at another moment is one instance.
-      const auto same = std::find_if(out->placed.begin() + std::ptrdiff_t(from), out->placed.end(), [&](const Placed& q) {
-        return q.what == p.what && std::memcmp(q.transform, p.transform, sizeof p.transform) == 0;
-      });
-      if (same != out->placed.end()) same->index |= p.index;
+      // At rest from one step to the next, it is one instance.
+      if (Placed* last = out->placed.size() > from ? &out->placed.back() : nullptr;
+          last && last->what == p.what && std::memcmp(last->transform, p.transform, sizeof p.transform) == 0)
+        last->index |= p.index;
       else out->placed.push_back(p);
     }
   }

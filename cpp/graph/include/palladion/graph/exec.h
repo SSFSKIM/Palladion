@@ -118,7 +118,8 @@ struct Form {
   ///   - a pass that asks rays of the product (a Read at kStageCompute) reads those too. The lowering adds the uses, and
   ///     the kind that asks wires the one product and no other;
   ///   - the product is stored only over products: where one of those inputs is kept, so is it, and nobody is asked;
-  ///   - a stored one is an answer only while it names the very products those inputs have now (ProductRequest::names).
+  ///   - a stored one is an answer only while it names the very products those inputs have now (ProductRequest::names);
+  ///   - a retry carries no private one over from the attempt before it, and makes it again.
   /// Of a form whose every component is a Structure (Registry::add_form).
   bool names_inputs = false;
   bool operator==(const Form&) const = default;
