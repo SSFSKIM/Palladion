@@ -59,9 +59,10 @@ others.
 
 ## Checked
 
-resvg's own suite, drawn from the patched tree on palladion-cpu, 2026-12-23: 1,821 of 1,829 tests pass. The other
-8 turn text or markers and differ by at most 7 pixels each, from part 5 alone: with tiny-skia's rotation all
-passed. The import's own check: the document written back as SVG and drawn by the unpatched resvg
+resvg's own suite, drawn from the patched tree on palladion-cpu, 2026-12-23: 1,819 of 1,829 tests pass. Of the other
+10, 8 turn text or markers and differ by at most 7 pixels each, from part 5: with tiny-skia's rotation all
+passed. Two are part 7's: in one a Devanagari word gets the joined form its font has, which resvg left apart, and in
+one the spaces of an Arabic text stay in the text's own font. The import's own check: the document written back as SVG and drawn by the unpatched resvg
 equals the original in 878 of 880 illustrations (the other two repeat ids, part 6) and in 1,814 of the suite's
 1,817 readable files (the other three have an edge on a pixel boundary, and are equal at another size).
 Not reported upstream.
