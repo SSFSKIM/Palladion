@@ -173,6 +173,7 @@ def test_what_does_not_turn_into_a_picture_says_so() -> None:
         class Letters:
             node, _glyphs = object(), ()
             _owns_members = _paints = lambda self: True
+            _material = lambda self: False
 
         _drawn_gradient(a, Letters())
     for wrong in ({"width": 0}, {"spread": "wrap"}, {"width": 2, "repeat": 2}, {"offset": 1}):
