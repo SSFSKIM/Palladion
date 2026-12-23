@@ -601,6 +601,15 @@ public:
     virtual ~Budget() = default;
     virtual const std::string& name() const = 0;
     virtual uint64_t limit() const = 0;
+    // What new requests are held to now. For the device's frame budget, the smaller of its limit and what the system's
+    // budget leaves new frames (Release, "The system's budget"): on a card that others fill it is below the limit, and an
+    // owner that reckons with the limit alone finds room where an admission answers Wait. For every other budget, and
+    // for a child of the frame budget, its own limit. From any thread, with no lock and no driver call. Beside a changed
+    // limit it changes only as the system's budget is read: as the device opens, at each reclaim step, and once a second
+    // while it is lowered. A rise is a marked change, which calls the admissions that wait under the frame budget; a fall
+    // calls nobody (Reclaimed::frameBound tells it to who reclaims). It is an estimate's, not a limit: it counts the
+    // memory of the GPU's own heap alone, and a frame larger than it is admitted once no other frame holds any.
+    virtual uint64_t bound() const { return limit(); }
     virtual uint64_t used() const = 0;
     // Changes the limit, under the device's lock, from any thread (an owner's call). Raising it is a real return: every
     // waiter under the root whose retry now gets further is answered, as a release answers it. Lowering it revokes
@@ -933,8 +942,8 @@ struct SurfaceAnswer {
 // keeps a part of the heap out of its budget.
 // Passed, a step frees everything idle of that heap, and from then new frames are held to what is left of it beside the
 // other frames', until the frame budget's limit fits again.
-// The bound, a share's or what is left, counts that heap's memory alone, on a discrete GPU neither staging nor readback
-// memory. While it is lowered the device's reclaim thread reads the budget once a second; on a device
+// The bound, a share's or what is left (Budget::bound), counts that heap's memory alone, on a discrete GPU neither
+// staging nor readback memory. While it is lowered the device's reclaim thread reads the budget once a second; on a device
 // without one, each Device::reclaim its owner calls does. The bound is an
 // estimate's, so it refuses nothing for good: a frame larger than it waits until no other frame has memory of that
 // heap, and an admitted frame's growth goes by the limit. The budget's rise is a marked change (below).
@@ -2008,6 +2017,7 @@ struct Reclaimed {
     uint64_t keptBytes = 0;     // ranges' and products' memory kept for reuse, released (a kept image owns none)
     uint64_t retiredBytes = 0;  // memory on the retire list (let go on a frame's path or held by the backend) released
     uint64_t speculativeBytes = 0;  // released: memory a refused or undone call made and never published
+    uint64_t frameBound = 0;  // the frame budget's bound() as the step left it, the system's budget just read; 0: not allowed
     // `freed()`: the non-speculative bytes of device memory whose release this reclaim step completed on the calling
     // thread, whoever started the free. Examples are a free this call started that the backend released at once, a
     // free a serial held that this step found due and released, and a free an earlier call sent to the retire list
