@@ -1885,7 +1885,7 @@ void MtlList::open(const PassOpen& po) {
     switch (po.kind) {
         case PassKind::Compute:
         case PassKind::Render:
-        case PassKind::Build: break;  // a Build pass is refused by name: no facts().rays here
+        case PassKind::BuildStructures: break;  // a Build pass is refused by name: no facts().rays here
         case PassKind::Native: nativeOpen = encoder != nil; break;
         case PassKind::Copy: {
             id<MTL4ComputeCommandEncoder> ce = computeEncoder();

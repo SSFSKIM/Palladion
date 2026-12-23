@@ -102,7 +102,7 @@ struct Work {
 // Opens each pass of the recording's one list by its kind, calls `what` for it, and ends it.
 void each(Recording& r, const PassGraph& g, const std::function<void(PassEncoder*, uint32_t)>& what) {
     for (uint32_t p = 0; p < g.passes.size(); ++p) {
-        PassEncoder* e = g.passes[p].kind == PassKind::Build ? r.list(0)->build(p) : r.list(0)->compute(p);
+        PassEncoder* e = g.passes[p].kind == PassKind::BuildStructures ? r.list(0)->build(p) : r.list(0)->compute(p);
         if (!e) return;
         what(e, p), e->end();
     }
@@ -337,7 +337,7 @@ TEST(Rays, AKeptSlotWrittenAgainIsNotTheOneNamed) {
         auto r = w.record(frame);
         EXPECT_EQ(r->state(), RecordingState::Recording) << r->refusal();
         each(*r, g, [&](PassEncoder* e, uint32_t p) {
-            if (g.passes[p].kind != PassKind::Build) return;
+            if (g.passes[p].kind != PassKind::BuildStructures) return;
             if (g.uses[g.passes[p].firstUse].slot == s) w.bottom(e, StructurePlace{0, 0, w.b.structure});
             else w.top(e);
         });

@@ -137,7 +137,7 @@ inline GenGraph randomGraph(std::mt19937& rng, const GenOptions& o) {
         const bool build = o.builds && coin(30);
         const uint32_t kind = build ? 12 : pick(o.timestamps ? 12 : 11);
         if (build) {  // one structure or both, from byte slots, with scratch, or one read by the other's build
-            pd.kind = PassKind::Build;
+            pd.kind = PassKind::BuildStructures;
             if (coin(50)) pd.flags = kPassBuildPinned;
             for (uint32_t s = 0; s < n; ++s) {
                 if (!structure(s) || !coin(70)) continue;
@@ -250,7 +250,7 @@ inline GenGraph randomGraph(std::mt19937& rng, const GenOptions& o) {
             g.passes.push_back(pd);
         } else {
             if (gs.role == GenSlot::Structure) {
-                PassDecl pd{PassKind::Build, uint32_t(g.uses.size()), 1, 0};
+                PassDecl pd{PassKind::BuildStructures, uint32_t(g.uses.size()), 1, 0};
                 g.uses.push_back({s, Access::Write, kStageStructure});
                 g.passes.push_back(pd);
                 used[s] = true;

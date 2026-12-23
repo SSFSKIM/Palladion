@@ -151,7 +151,7 @@ enum class PassKind : uint8_t {
     Native,      // recorded with the backend's own API through the native seam
     HandOff,     // ends the graph's use of the encoder surfaces it names (gpu.h, encoder surfaces)
     Timestamp,   // one GPU timestamp, read by its pass index; it orders the queue, so it is part of the shape
-    Build,       // builds, refits and compacting copies of acceleration structures (gpu.h, "Rays")
+    BuildStructures,  // a Build pass: builds, refits and compacting copies of acceleration structures (gpu.h, "Rays")
 };
 
 enum PassFlags : uint32_t {

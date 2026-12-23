@@ -454,7 +454,7 @@ TEST(Rays, ARefitMeetsWhatARebuildMeets) {
         const Pin p = r->pin(range), pr = r->pin(rayRange);
         auto captured = Captured::on(r, {hits[0], hits[1]});
         const Serial s = recordAndSubmit(*d, r, graph, 0, *f, [&](List& l, uint32_t pass, Frame&) {
-            PassEncoder* e = graph.passes[pass].kind == PassKind::Build ? l.build(pass) : l.compute(pass);
+            PassEncoder* e = graph.passes[pass].kind == PassKind::BuildStructures ? l.build(pass) : l.compute(pass);
             if (!e) return false;
             const auto use = [&](uint32_t slot) { return useOf(graph, pass, slot); };
             if (pass == 0) {
@@ -854,7 +854,7 @@ TEST(RaysCost, AMeshOfAHundredThousandTriangles) {
                 const PassKind kind = graph.passes[pass].kind;
                 if (kind == PassKind::Timestamp) return l.timestamp(pass);
                 if (kind == PassKind::Copy) return l.copy(pass, 0, 0, uint64_t(kW) * kH * 4);
-                PassEncoder* e = kind == PassKind::Build ? l.build(pass) : l.compute(pass);
+                PassEncoder* e = kind == PassKind::BuildStructures ? l.build(pass) : l.compute(pass);
                 if (!e) return false;
                 const auto use = [&](uint32_t slot) { return useOf(graph, pass, slot); };
                 const StructurePlace mine{0, 0, b.size.structure};

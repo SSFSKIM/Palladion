@@ -5353,7 +5353,7 @@ void PassImpl::drawIndexed(Pipeline* p, const void* push, uint32_t pushBytes, co
 bool PassImpl::building(const char* call) {
     RecordingImpl& r = *list->rec;
     if (!r.live()) return false;
-    if (open && r.graph->passes[pass].kind == PassKind::Build) return true;
+    if (open && r.graph->passes[pass].kind == PassKind::BuildStructures) return true;
     refuseBuild(call, open ? "a pass that is not a Build pass" : "the pass is not open");
     return false;
 }
@@ -5631,7 +5631,7 @@ void PassImpl::compact(const StructurePlace& from, const StructurePlace& into) {
 std::string RecordingImpl::unnamedStructure(uint32_t p) const {
     const PassGraph& g = *graph;
     const PassDecl& pd = g.passes[p];
-    if (pd.kind == PassKind::Build) return {};
+    if (pd.kind == PassKind::BuildStructures) return {};
     for (uint32_t i = pd.firstUse; i < pd.firstUse + pd.useCount; ++i) {
         const uint32_t top = g.uses[i].slot;
         if (g.slots[top].kind != SlotKind::Structure) continue;
@@ -5761,7 +5761,7 @@ bool ListImpl::open(uint32_t pass, PassKind kind, const char* call, const std::f
     enc.list = this, enc.pass = pass;
     enc.pools.clear();
     enc.open = kind == PassKind::Compute || kind == PassKind::Render || kind == PassKind::Native ||
-               kind == PassKind::Build;
+               kind == PassKind::BuildStructures;
     tlRecording = r.id_;
     if (nat) {
         PassOpen po;
@@ -5944,7 +5944,7 @@ bool ListImpl::handOff(uint32_t pass) {
     });
 }
 bool ListImpl::timestamp(uint32_t pass) { return open(pass, PassKind::Timestamp, "timestamp"); }
-PassEncoder* ListImpl::build(uint32_t pass) { return open(pass, PassKind::Build, "build") ? &enc : nullptr; }
+PassEncoder* ListImpl::build(uint32_t pass) { return open(pass, PassKind::BuildStructures, "build") ? &enc : nullptr; }
 
 #if PALLADION_GPU_PIPELINE_GUARD
 // The pipeline guard's registry: each pipeline's uses outstanding (a list that drew or dispatched with it, until its
@@ -7364,7 +7364,7 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                     if (g.slots[s].kind == SlotKind::Structure)
                         why = "slot " + r->slotName(s) + " holds acceleration structures, and " + rayRefusal(facts_);
                 for (uint32_t p = 0; p < g.passes.size() && why.empty(); ++p)
-                    if (g.passes[p].kind == PassKind::Build)
+                    if (g.passes[p].kind == PassKind::BuildStructures)
                         why = "pass " + r->passName(p) + " builds acceleration structures, and " + rayRefusal(facts_);
             }
             // Multisampled textures this recording makes (its frame-local ones): each format, use and count one

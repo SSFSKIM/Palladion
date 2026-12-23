@@ -180,7 +180,7 @@ public:
                         if (e) e->end();
                         break;
                     }
-                    case PassKind::Build: list->build(p)->end(); break;
+                    case PassKind::BuildStructures: list->build(p)->end(); break;
                     case PassKind::Copy: list->copy(p, 0, 0, 16); break;
                     case PassKind::Fill: list->fill(p, 0, 16, 0); break;
                     case PassKind::HandOff: list->handOff(p); break;

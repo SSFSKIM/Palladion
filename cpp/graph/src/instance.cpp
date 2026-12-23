@@ -141,7 +141,7 @@ EncoderKind encoder_kind(const gpu::PassDecl& d) {
     case gpu::PassKind::Compute:
     case gpu::PassKind::Copy:
     case gpu::PassKind::Fill:
-    case gpu::PassKind::Build: return EncoderKind::SharesCompute;
+    case gpu::PassKind::BuildStructures: return EncoderKind::SharesCompute;
     default: return EncoderKind::OwnEncoder;  // Render, Native; HandOff and Timestamp are placed after ordering
   }
 }

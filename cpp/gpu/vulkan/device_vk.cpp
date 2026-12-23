@@ -2255,7 +2255,7 @@ void VkList::open(const PassOpen& po) {
     VkCommandBuffer cb = set.cb;
     switch (po.kind) {
         case PassKind::Compute:
-        case PassKind::Build: break;
+        case PassKind::BuildStructures: break;
         case PassKind::Native: nativeOpen = true; break;
         case PassKind::Render: {
             std::vector<VkRenderingAttachmentInfo> colors;

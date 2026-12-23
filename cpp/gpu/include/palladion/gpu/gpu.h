@@ -1619,7 +1619,8 @@ struct IndexSource {
 // A structure takes the bytes and the alignment structureSizes and DeviceFacts::rays give it, and is charged, pooled,
 // kept and freed as its slot's memory is.
 //
-// Passes. Building, refitting, measuring and compacting are the work of Build passes, whose uses are:
+// Passes. Building, refitting, measuring and compacting are the work of Build passes
+// (PassKind::BuildStructures), whose uses are:
 //  - a Structure slot: a Write where structures are built or copied; a Read of what is refitted from, copied, measured
 //    or named by an instance; a ReadWrite where they are refitted in place;
 //  - a build's scratch: a Write of a frame-local Scratch slot;

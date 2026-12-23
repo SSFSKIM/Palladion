@@ -513,18 +513,18 @@ TEST(Validate, BuildPassesAndStructureSlots) {
         b.pass(k, uses, flags);
         return b.build();
     };
-    expectValid(graph(PassKind::Build, {{0, W, kStageStructure}, {1, R, kStageStructure}, {2, R, kStageStructure}, {3, RW, kStageStructure}}));
-    expectValid(graph(PassKind::Build, {{0, RW, kStageStructure}}, kPassBuildPinned));
-    expectValid(graph(PassKind::Build, {{0, R, kStageStructure}, {2, W, kStageCopy}}));
+    expectValid(graph(PassKind::BuildStructures, {{0, W, kStageStructure}, {1, R, kStageStructure}, {2, R, kStageStructure}, {3, RW, kStageStructure}}));
+    expectValid(graph(PassKind::BuildStructures, {{0, RW, kStageStructure}}, kPassBuildPinned));
+    expectValid(graph(PassKind::BuildStructures, {{0, R, kStageStructure}, {2, W, kStageCopy}}));
     expectValid(graph(PassKind::Compute, {{0, R, kStageCompute}, {2, W, kStageCompute}}));
     expectRule(graph(PassKind::Compute, {{0, W, kStageCompute}}), 8);
     expectRule(graph(PassKind::Compute, {{0, R, kStageCompute}}, kPassBuildPinned), 8);
     expectRule(graph(PassKind::Compute, {{2, R, kStageStructure}}), 8);
     expectRule(graph(PassKind::Render, {{0, R, kStageFragment}}), 8);
     expectRule(graph(PassKind::Copy, {{0, R, kStageCopy}, {2, W, kStageCopy}}), 8);
-    expectRule(graph(PassKind::Build, {{0, W, kStageStructure}, {2, R, kStageCompute}}), 8);
-    expectRule(graph(PassKind::Build, {{0, W, kStageStructure}, {2, R, kStageCopy}}), 8);
-    expectRule(graph(PassKind::Build, {{0, W, kStageCopy}}), 8);
+    expectRule(graph(PassKind::BuildStructures, {{0, W, kStageStructure}, {2, R, kStageCompute}}), 8);
+    expectRule(graph(PassKind::BuildStructures, {{0, W, kStageStructure}, {2, R, kStageCopy}}), 8);
+    expectRule(graph(PassKind::BuildStructures, {{0, W, kStageCopy}}), 8);
     // A structure is no more read before it was built than a byte slot is before it was written.
     Builder unbuilt;
     unbuilt.compute({{unbuilt.structure(), R, kStageCompute}});
@@ -538,7 +538,7 @@ TEST(Validate, BuildPassesAndStructureSlots) {
     PassGraph bytes = graph(PassKind::Compute, {{0, R, kStageCompute}});
     bytes.slots[1].kind = SlotKind::Bytes;
     EXPECT_NE(shapeOf(graph(PassKind::Compute, {{0, R, kStageCompute}})), shapeOf(bytes));
-    EXPECT_EQ(encoderUseOf(graph(PassKind::Build, {{0, W, kStageStructure}}), 1, DeviceClass::AppleTile), EncoderUse::SharesCompute);
+    EXPECT_EQ(encoderUseOf(graph(PassKind::BuildStructures, {{0, W, kStageStructure}}), 1, DeviceClass::AppleTile), EncoderUse::SharesCompute);
 }
 
 }  // namespace

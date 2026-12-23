@@ -133,7 +133,7 @@ struct Fixture {
                         e->end();
                         break;
                     }
-                    case PassKind::Build: {
+                    case PassKind::BuildStructures: {
                         PassEncoder* e = list->build(p);
                         if (!e) return false;
                         e->end();
