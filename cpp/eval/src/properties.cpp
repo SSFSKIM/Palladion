@@ -50,6 +50,9 @@ constexpr PropertyInfo kRows[] = {
     {P::Geometry, "geometry", 0, {}},
     {P::Choice, "choice", 1, {0}, true},
     {P::PaintRank, "paint_rank", 1, {0}},
+    {P::StopOffset, "stop_offset", 1, {0}},
+    {P::GradientFrom, "gradient_from", 3, {0, 0, 0}},
+    {P::GradientTo, "gradient_to", 3, {1, 0, 0}},
 };
 
 constexpr bool in_order() {

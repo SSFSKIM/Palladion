@@ -79,5 +79,16 @@ enum FillRule : ubyte { NonZero = 0, EvenOdd = 1 }
 enum LineJoin : ubyte { Miter = 0, Round = 1, Bevel = 2 }
 enum LineCap : ubyte { Butt = 0, Round = 1, Square = 2 }
 
+/// What a gradient does past its two ends.
+enum Spread : ubyte { Pad = 0, Reflect = 1, Repeat = 2 }
+
+/// The space in which a gradient's colours are interpolated between two stops: the sRGB-encoded values, the linear
+/// light they stand for, or OKLab.
+enum Interpolation : ubyte { Encoded = 0, Linear = 1, OkLab = 2 }
+
+/// How a 2D draw meets what lies below it, in sRGB-encoded values: over it (Normal); its light added, the alpha below
+/// kept (Plus); or the W3C compositing document's mode of that name. A step's sum saturates at white.
+enum BlendMode : ubyte { Normal = 0, Plus = 1, Screen = 2, Multiply = 3, Darken = 4, Lighten = 5, Overlay = 6, SoftLight = 7 }
+
 /// How a node's colour values are interpreted (root I4).
 enum RadiometricDomain : ubyte { Inherit = 0, DisplayReferred = 1, SceneReferred = 2 }

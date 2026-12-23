@@ -16,6 +16,7 @@
 #include "palladion/ir/container.h"
 #include "palladion/scene/description.h"
 #include "palladion/scene/frame_program.h"
+#include "formulas.h"
 #include "scene_impl.h"
 
 namespace palladion::scene::detail {
@@ -81,8 +82,8 @@ class Varies {
 
   /// Scratch for one thread's queries (a worker's): sized once, cleared after each query.
   struct Scratch {
-    std::vector<std::uint32_t> properties;  // per node with a step of ever() (node_slot_), by PropertyId bit
-    std::vector<char> transform, paint;     // per node with a step of ever() (D6: a worker's state follows them)
+    std::vector<std::uint64_t> properties;  // per node with a step of ever() (node_slot_), by PropertyId bit
+    std::vector<char> transform, paint, geometry;     // per node with a step of ever() (D6: a worker's state follows them)
     // D19: per such node, its transform and its paint carried only (what the header carries varies,
     // nothing else), and for a node outside the group the Visible or Opacity part of its paint.
     std::vector<char> transform_carried, paint_carried, paint_vo;
@@ -154,6 +155,9 @@ class Varies {
   const std::vector<Change>& changes() const { return changes_; }
   bool always() const { return always_; }
 
+  /// Per step of Impl::order, what eval::Formulas takes: 0 where it never varies, else a label shared by
+  /// the steps needed at the same epochs.
+  std::vector<std::uint64_t> labels() const;
   /// Those that can vary at some time (over all time).
   const std::vector<std::uint32_t>& ever() const { return ever_; }
   /// Per node: whether some step of it can vary at some time.
@@ -419,6 +423,12 @@ struct OpenedScene::Impl {
   std::unique_ptr<detail::Varies> varies;
   OpenStages stages;
   OpenCounts counts;
+
+  /// The scene's formulas (eval::Formulas), made when a worker first asks for several instants.
+  mutable std::atomic<std::uint32_t> alone{0};  // frames of one instant described before that
+  mutable std::once_flag formulas_once;
+  mutable std::shared_ptr<const eval::Formulas> formulas_made;
+  const std::shared_ptr<const eval::Formulas>& formulas() const;
 
   /// The scene at `resident_time`, every step run; its `in_frame` empty. Never written after
   /// open returns (D6): a worker copies it, and a resident record reads it.

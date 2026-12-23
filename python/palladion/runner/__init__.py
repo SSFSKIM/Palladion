@@ -7,8 +7,8 @@ run elsewhere (`python3 -m`, `-c`, standard input, a REPL, a console script), `r
 the usage status unless it is given the script it means, `run(scene, script=...)`.
 
     python3 scene.py [--build] [--lint] [--dump] [--sheet] [--storyboard] [--strip A-B] [--render] [--encode] [--all]
-                     [--preset NAME] [--size WxH] [--shutter-angle DEGREES] [--shutter-steps N]
-                     [--sink hardware|readback] [--out DIR]
+                     [--preset NAME] [--size WxH] [--look NAME] [--shutter-angle DEGREES]
+                     [--shutter-steps N] [--sink hardware|readback] [--out DIR]
                      [--no-cache] [--cache-write] [--blob-root DIR] [--rehearse] [--strict]
                      [--at SECONDS] [--scene NAME]
 
@@ -229,6 +229,9 @@ class _Parser(argparse.ArgumentParser):
         raise FlagError(message)
 
 
+LOOKS = ("film", "vivid", "soft")  # palladion/ir/look.h's
+
+
 def main_flags(argv: list[str] | None = None, *, strict: bool = True) -> argparse.Namespace:
     """The run's flags from `argv` (default `sys.argv[1:]`). A command line that does not parse
     ends the process with the usage text and status, and `--help` prints the help and ends it;
@@ -257,6 +260,9 @@ def _parser(strict: bool) -> _Parser:
     p.add_argument("--strip", default=None, metavar="A-B",
                    help="a sheet of frames A to B, at most twelve even ones: how something moves")
     p.add_argument("--preset", default="preview", help="render preset (default preview)")
+    p.add_argument("--look", choices=LOOKS, default=None,
+                   help="how 3D light becomes colour: film (the presets' own: contrast), vivid (surface colours "
+                        "nearly as written) or soft (low contrast); flat 2D colours are the same in all")
     p.add_argument("--size", default=None, help="output size WxH, replacing the preset's")
     p.add_argument("--shutter-angle", type=_up_to(360), default=0, metavar="DEGREES",
                    help="motion blur of this shutter length, 1 to 360 degrees (360 is the whole frame); no blur "
@@ -473,6 +479,7 @@ class Runner:
     needs_blobs: bool = False  # the scene names a blob: the build checks it in C6's store
     package_hash: str = ""  # the build's: every later request names the package by it (Y8)
     shutter: tuple[int, int] = (0, 0)  # --shutter-angle and --shutter-steps, 0 where not given: of every picture
+    look: str = ""  # --look, of every picture too; the preset's own when empty
     report: dict = field(default_factory=lambda: {"format": "palladion.run-report/0", "jobs": [], "client": []})
     client: Client | None = None
     label: str = ""
@@ -599,6 +606,7 @@ class Runner:
 
     def _settings(self, b: flatbuffers.Builder, preset: str, size: tuple[int, int]) -> int:
         name, overlay = b.CreateString(preset), b.CreateString(os.environ.get("PALLADION_2D", ""))
+        look = b.CreateString(self.look)
         J.RenderSettingsStart(b)
         J.RenderSettingsAddPreset(b, name)
         J.RenderSettingsAddWidth(b, size[0])
@@ -606,6 +614,7 @@ class Runner:
         J.RenderSettingsAddOverlay(b, overlay)  # as frame_path.h's overlay_from_env
         J.RenderSettingsAddShutterAngle(b, self.shutter[0])
         J.RenderSettingsAddShutterSteps(b, self.shutter[1])
+        J.RenderSettingsAddLook(b, look)
         return J.RenderSettingsEnd(b)
 
     def render(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, reuse: bool = True,
@@ -866,6 +875,7 @@ class Runner:
         cmd += ["--package-hash", self.package_hash] if self.package_hash else []
         for flag, value in zip(("--shutter-angle", "--shutter-steps"), self.shutter):
             cmd += [flag, str(value)] if value else []
+        cmd += ["--look", self.look] if self.look else []
         cmd += [] if cache else ["--no-cache"]
         cmd += ["--cache-write"] if cache_write else []
         t0 = time.perf_counter()
@@ -1404,8 +1414,10 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     store = getattr(scene, "selected_blob_store", None)
     blob_root = flags.blob_root if flags.blob_root is not None else (store.root if store is not None else None)
     runner = Runner(out=out, stem=stem, project=_project_root(script_path.parent), blob_root=blob_root,
-                    needs_blobs=bool(core.blobs), shutter=(flags.shutter_angle, flags.shutter_steps))
+                    needs_blobs=bool(core.blobs), shutter=(flags.shutter_angle, flags.shutter_steps),
+                    look=flags.look or "")
     runner.report.update({**_script_of(flags, script_path), "preset": flags.preset, "size": list(size),
+                          "look": runner.look,
                           "shutter_angle": flags.shutter_angle, "shutter_steps": flags.shutter_steps, "cache": cache,
                           "builder": invocation.builder()})
     status = EXIT_OK

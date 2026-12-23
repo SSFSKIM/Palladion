@@ -295,10 +295,10 @@ print(json.dumps(dict(ok=True, encode=dict(ok=True, seconds=1), master=dict(shot
     script, out = lesson(bench, "question, tall"), bench.root / "encoded"
     film = P.Film(P.Shot(str(script), scene="question"), P.Shot(str(script), scene="tall"))
     said = lambda *flags: (P.run(film, [*flags, "--out", str(out)], script=bench.root / "both.py"), capsys.readouterr().err)  # noqa: E731
-    status, err = said("--encode", "--size", "640x360", "--shutter-angle", "180", "--cache-write")
+    status, err = said("--encode", "--size", "640x360", "--look", "soft", "--shutter-angle", "180", "--cache-write")
     a = json.loads(calls.read_text())
     assert status == 0 and a[:5] == ["master", str(out / "both.film.json"), "--json", "--out", str(out / "both.mp4")], err
-    assert "--package-hash" not in a and {"--build-id", "--cache-write", "640x360", "180"} <= set(a)
+    assert "--package-hash" not in a and {"--build-id", "--cache-write", "640x360", "soft", "180"} <= set(a)
     report = json.loads((out / "report.json").read_text())
     assert [(j["job"], j["ok"]) for j in report["jobs"]] == [("encode", True), ("master", True)]
     assert report["jobs"][1]["shots"] == 2

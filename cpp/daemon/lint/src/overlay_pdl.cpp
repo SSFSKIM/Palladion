@@ -250,6 +250,7 @@ std::vector<std::uint8_t> overlay_pdl(const S::FrameSnapshot& snap, const Resour
     const S::Draw2D* d = step->draws()->Get(std::uint32_t(di));
     const std::string at = "overlay.steps[0].draws[" + std::to_string(di) + "]";
     if (!d->transform()) refuse(at, "no transform");
+    if (d->blend()) refuse(at, "a blend mode other than Normal");
     const S::SolidPaint* paint = d->paint_as_SolidPaint();
     if (!paint || !paint->color()) refuse(at, "a paint other than solid");
     const S::Vec4f& c = *paint->color();

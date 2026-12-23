@@ -10,7 +10,6 @@
 #include <thread>
 #include <utility>
 
-#include "frame_keys.h"
 #include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/outline.h"
@@ -270,9 +269,8 @@ void Running::refuse_failure(loop::JobId id) const {
   throw JobError(engine.failureText(id));
 }
 
-LoopRequest::LoopRequest(const JobRequest& request, const char* name, const dl::PackageFrames& package,
-                         const W::RenderSettings* settings, Laps* laps)
-    : q(request), job(name), g(loop_gpu(q.roots.cache)), alone(g.requests), drawing(drawing_of(g, overlay_of(settings))), package_(package),
+LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::RenderSettings* settings, Laps* laps)
+    : q(request), job(name), g(loop_gpu(q.roots.cache)), alone(g.requests), drawing(drawing_of(g, overlay_of(settings))),
       settings_(settings), laps_(laps), errors_(g.device->errorCount()) {
   preset = preset_on(*drawing.plain);
   if (const std::string overlay = overlay_of(settings); preset->group("engine.overlay2d") != overlay)
@@ -294,6 +292,7 @@ std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph:
         throw std::runtime_error("output size " + std::to_string(width) + "x" + std::to_string(height) + " is outside this "
                                  "device's 2D texture limit: each side from 1 to " + std::to_string(most) + " pixels");
       set_shutter(*p.settings, settings_);
+      set_look(*p.settings, settings_);
     });
   } catch (const std::runtime_error& e) {
     throw LoopRefusal("preset " + named + ": " + e.what());
@@ -302,22 +301,15 @@ std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph:
 
 void LoopRequest::warm() { pipelines_for(g, drawing, preset); }
 
-const std::shared_ptr<source::SceneWorkers>& LoopRequest::scene() {
-  if (!scene_) scene_ = std::make_shared<source::SceneWorkers>(opened_scene(package_));
-  return scene_;
-}
-
-LoopRequest::Making LoopRequest::make() {
+LoopRequest::Making LoopRequest::make(std::shared_ptr<const render::exprnodes::Package> formulas) {
   const Drawing::Pipelines pipelines = pipelines_for(g, drawing, preset);
-  const source::SceneWorkers& from = *scene();
-  lap("scene");
   Making out;
   out.pipelines = pipelines.get();  // throws what the compile threw
   lap("pipelines");
   out.registry = drawing.plain, out.preset = preset;
-  if (preset->table.settings->expr_evaluator == schema::ExprEvaluator::Kernel && !from.formulas->surfaces().empty()) {
+  if (preset->table.settings->expr_evaluator == schema::ExprEvaluator::Kernel && !formulas->surfaces().empty()) {
     const auto start = std::chrono::steady_clock::now();
-    out.registry = source::add_kernels(*drawing.registry, from.formulas);
+    out.registry = source::add_kernels(*drawing.registry, std::move(formulas));
     out.preset = preset_on(*out.registry);  // the same key: a preset names the kernels' group, whichever scene's
     out.pipelines = source::warm_pipelines(*out.registry, *out.preset, *g.device, out.pipelines.get());
     std::fprintf(stderr, "palladiond: the formulas' %zu pipelines were ready in %.3f s\n", out.pipelines->created(),
@@ -363,7 +355,7 @@ LoopRequest::~LoopRequest() {
 
 std::uint32_t LoopRequest::window() { return loop::defaultWindow(loop::defaultPoolThreads(loop::usableCpus()), 1); }
 
-loop::EngineJob LoopRequest::job_of(const Making& by, std::shared_ptr<source::PackageSource> from,
+loop::EngineJob LoopRequest::job_of(const Making& by, std::shared_ptr<loop::JobSource> from, std::uint32_t positions,
                                     std::shared_ptr<loop::Sink> sink, loop::Class cls) const {
   loop::EngineJob out;
   out.registry = by.registry;
@@ -371,8 +363,8 @@ loop::EngineJob LoopRequest::job_of(const Making& by, std::shared_ptr<source::Pa
   out.pipelines = by.pipelines;
   out.renderEpoch = render_epoch;
   out.spec.cls = cls;
-  out.spec.window = std::min(window(), from->positions());
-  out.spec.streams.push_back({from->positions(), 0});
+  out.spec.window = std::min(window(), positions);
+  out.spec.streams.push_back({positions, 0});
   out.source = std::move(from);
   out.sinks.push_back(std::move(sink));
   return out;
