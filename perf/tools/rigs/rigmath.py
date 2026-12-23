@@ -263,6 +263,42 @@ def globe(points, centre, radii, yaw, pitch=0.0, depth=None, lift=0.0):
     return np.stack([X, Y], -1) + c, Z / rz
 
 
+def on_globe(points, centre, radii, depth=None, lift=0.0):
+    """A front drawing's points in space: (x, y, z) from the head's centre, z towards the viewer."""
+    P, (rx, ry) = A(points, float) - A(centre, float), radii
+    q = np.minimum(np.hypot(P[..., 0] / rx, P[..., 1] / ry), .999)
+    z = (rx if depth is None else depth) * np.sqrt(1 - q * q)
+    return np.concatenate([P, z[..., None]], -1) * (1 + lift)
+
+
+def seen(space, yaw, pitch=0.0):
+    """Points in space turned by yaw (positive: towards +x) and pitch (positive: up) as they are seen, with their
+    depth as the third column."""
+    X, Y, Z = np.moveaxis(A(space, float), -1, 0)
+    X, Z = X * math.cos(yaw) + Z * math.sin(yaw), Z * math.cos(yaw) - X * math.sin(yaw)
+    Y, Z = Y * math.cos(pitch) + Z * math.sin(pitch), Z * math.cos(pitch) - Y * math.sin(pitch)
+    return np.stack([X, Y, Z], -1)
+
+
+def turned(space, yaw, views, pitch=0.0):
+    """A feature of a turning head: it travels as its points in space do, on arcs, and is exactly the drawing at each
+    angle where there is one. `views` is {yaw: points}, from the head's centre; between two of them what the drawings
+    add to the turned points is mixed. With no view it is the turned points alone."""
+    at = seen(space, yaw, pitch)[..., :2]
+    if not views:
+        return at
+    keys = sorted(views)
+    more = np.stack([A(views[k], float) - seen(space, k)[..., :2] for k in keys])
+    return at + blend(between(yaw, keys), more)
+
+
+def corrected(d, s, angle, keys):
+    """A limb's drawing corrected at a bend: `keys` is {angle: how far the points at (s, d) lie further out}, each an
+    array like d. The corrections are drawn in the limb's own coordinates, so they stay on it however it moves."""
+    ks = sorted(keys)
+    return d + blend(between(angle, ks), np.stack([np.broadcast_to(A(keys[k], float), np.shape(d)) for k in ks]))
+
+
 # -- motion ------------------------------------------------------------------------------------
 
 

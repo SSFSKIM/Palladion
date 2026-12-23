@@ -144,6 +144,17 @@ def test_walk_plants_its_feet():
         assert abs(b[-1] - D) < 1e-9 and np.diff(b, 2).max() < 1e-4
 
 
+def test_turning_head():
+    pts = rng.uniform(-.25, .25, (6, 2))
+    sp = R.on_globe(pts, (0, 0), (.4, .45))
+    views = {0: pts, .8: R.seen(sp, .8)[:, :2] + rng.uniform(-.03, .03, (6, 2)), 1.5: rng.uniform(-.3, .4, (6, 2))}
+    for k, v in views.items():
+        assert np.abs(R.turned(sp, k, views) - v).max() < 1e-12  # each drawing is met exactly
+    path = np.stack([R.turned(sp, y, views) for y in np.linspace(0, 1.5, 301)])
+    assert np.abs(np.diff(path, axis=0)).max() < .02 and np.abs(np.diff(path, 2, axis=0)).max() < .001  # no jump
+    assert np.abs(R.turned(sp, .4, {}) - R.globe(pts, (0, 0), (.4, .45), .4)[0]).max() < 1e-12
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"):
