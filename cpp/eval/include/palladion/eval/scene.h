@@ -400,6 +400,11 @@ class SceneEvaluator {
   /// evaluator derived from it (an ExprGraph buffer). Nothing for any other hash.
   std::optional<std::span<const std::uint8_t>> resource(const ir::Hash& hash) const;
 
+  /// Lets go of the storage kept for the next frames (their steps' scenes, the builders, the instants' states), which grows
+  /// with the scene and the steps: hundreds of MB for a large one. For an evaluator kept with nobody asking it. It changes
+  /// no value, and is safe beside other calls, which keep what they hold.
+  void release_scratch() const;
+
   struct Impl;
   friend const Impl& impl_of(const SceneEvaluator&);  // for tests (scene_impl.h)
   friend Impl& layout_impl_of(SceneEvaluator&);       // for set_layout alone (scene_impl.h)

@@ -200,6 +200,10 @@ std::unique_ptr<PackageFrames> PackageFrames::open(std::shared_ptr<const eval::O
   return p;
 }
 
+PackageFrames::~PackageFrames() {
+  if (evaluator_) evaluator_->release_scratch();
+}
+
 std::unique_ptr<PackageFrames> PackageFrames::open(const std::filesystem::path& path, ir::Diagnostics& diagnostics) {
   std::string error;
   std::optional<std::vector<std::uint8_t>> bytes = ir::read_file(path, error);
